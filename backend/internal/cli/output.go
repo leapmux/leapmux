@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"reflect"
@@ -215,9 +216,22 @@ func (p *Printer) Failure(e *Error) {
 	}
 }
 
-// FailureRecord writes a bare NDJSON error with a kind that distinguishes it
-// from other records emitted by the command.
-func (p *Printer) FailureRecord(e *Error) error {
+// PartialResult emits preflight details before reporting why the operation failed.
+func (p *Printer) PartialResult(result any, err error) error {
+	if printErr := p.Result(result); printErr != nil {
+		return errors.Join(err, printErr)
+	}
+	if p.Format != FormatNDJSON {
+		return err
+	}
+	e := FromError(err)
+	if printErr := p.failureRecord(e); printErr != nil {
+		return errors.Join(err, printErr)
+	}
+	return &ExitStatus{Code: e.ExitCode()}
+}
+
+func (p *Printer) failureRecord(e *Error) error {
 	return writeJSONLine(completeWriter{w: p.Out}, struct {
 		Kind string `json:"kind"`
 		errorEnvelope

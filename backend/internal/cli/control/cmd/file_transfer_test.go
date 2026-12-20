@@ -68,6 +68,11 @@ func TestFileTransferDryRunConflict(t *testing.T) {
 	defer m.Close()
 	startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A")}, fileTransferIPC{m})
 	t.Setenv(controlenv.WorkerIDVariable, "worker-A")
+	t.Run("stdout", func(t *testing.T) {
+		result := runControl(t, "file", "get", "--worker", "worker-A", "--dry-run", source, "-")
+		require.Equal(t, 0, result.Code, result.Stderr)
+		require.Equal(t, float64(4), result.envelope(t).Data["bytes"])
+	})
 	for _, direction := range []string{"put", "get"} {
 		t.Run(direction, func(t *testing.T) {
 			out := runControl(t, "file", direction, "--worker", "worker-A", "--dry-run", source, destination)
@@ -127,4 +132,27 @@ func TestFileTransferUploadFinishChannelClose(t *testing.T) {
 	failure := out.Failure(t)
 	require.Equal(t, cli.CodeUnavailable, failure.Code)
 	require.Contains(t, failure.Message, "upload outcome unknown, inspect the destination before retrying")
+}
+
+func TestFileTransferLostFinish(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	path := filepath.Join(dir, "input")
+	require.NoError(t, os.WriteFile(path, []byte("data"), 0600))
+	disp := funcDispatcher(func(_ context.Context, _ channel.Caller, req *pb.InnerRpcRequest, w channel.ResponseWriter) {
+		var upload pb.UploadFilesRequest
+		if err := proto.Unmarshal(req.Payload, &upload); err != nil {
+			t.Error(err)
+			return
+		}
+		if upload.Finish {
+			_ = w.SendError(int32(codes.DeadlineExceeded), "lost acknowledgement")
+			return
+		}
+		writeProtoResponse(w, &pb.UploadFilesResponse{Id: "upload", ChunkLimit: 1024})
+	})
+	startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A")}, disp)
+	t.Setenv(controlenv.WorkerIDVariable, "worker-A")
+	out := runControl(t, "file", "put", "--worker", "worker-A", path, "/destination")
+	require.Contains(t, out.Failure(t).Message, "upload outcome unknown")
 }

@@ -46,7 +46,6 @@ func (u *upload) close() {
 	defer u.mu.Unlock()
 	u.done = true
 	_ = u.file.Close()
-	_ = os.Remove(u.file.Name())
 }
 
 func (m *Manager) UploadFiles(ctx context.Context, c channel.Caller, r *pb.UploadFilesRequest, budget int64) (*pb.UploadFilesResponse, error) {
@@ -69,7 +68,7 @@ func (m *Manager) uploadFiles(ctx context.Context, c channel.Caller, r *pb.Uploa
 			_, err := transfer.Publish(ctx, o, nil)
 			return &pb.UploadFilesResponse{Size: o.Size}, err
 		}
-		f, err := os.CreateTemp("", "leapmux-upload-*")
+		f, err := transfer.NewSpool()
 		if err != nil {
 			return nil, err
 		}
@@ -93,6 +92,10 @@ func (m *Manager) uploadFiles(ctx context.Context, c channel.Caller, r *pb.Uploa
 	if r.Finish {
 		defer m.retire(s, 0)
 	}
+	return u.appendChunk(ctx, r, publish)
+}
+
+func (u *upload) appendChunk(ctx context.Context, r *pb.UploadFilesRequest, publish func(context.Context, *pb.TransferOptions, io.Reader) (int64, error)) (*pb.UploadFilesResponse, error) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if err := u.ctx.Err(); err != nil {
@@ -101,24 +104,21 @@ func (m *Manager) uploadFiles(ctx context.Context, c channel.Caller, r *pb.Uploa
 	if u.done || r.Offset != u.offset || int64(len(r.Chunk)) > u.opts.Size-u.offset {
 		return nil, errors.New("invalid upload offset")
 	}
-	n, err := u.file.Write(r.Chunk)
+	n, err := u.file.WriteAt(r.Chunk, u.offset)
 	if err != nil {
 		u.done = true
 		return nil, err
 	}
 	u.offset += int64(n)
-	res := &pb.UploadFilesResponse{Id: s.id, Size: u.offset}
+	res := &pb.UploadFilesResponse{Id: r.Id, Size: u.offset}
 	if r.Finish {
 		u.done = true
 		if u.offset != u.opts.Size {
 			return nil, io.ErrUnexpectedEOF
 		}
-		if _, err = u.file.Seek(0, io.SeekStart); err != nil {
-			return nil, err
-		}
 		publishCtx, done := u.requestContext(ctx)
 		defer done()
-		res.Files, err = publish(publishCtx, u.opts, u.file)
+		res.Files, err = publish(publishCtx, u.opts, io.NewSectionReader(u.file, 0, u.offset))
 	}
 	return res, err
 }
@@ -142,7 +142,7 @@ func (m *Manager) openDownload(ctx context.Context, c channel.Caller, o *pb.Tran
 	lifetime, cancel := context.WithCancel(m.ctx)
 	d := &download{fileSession: fileSession{ctx: lifetime, cancel: cancel}}
 	d.mu.Lock()
-	s, err := m.admit(c, d, d.close)
+	s, err := m.admitSession(c, d, d.close, false)
 	if err != nil {
 		d.mu.Unlock()
 		cancel()

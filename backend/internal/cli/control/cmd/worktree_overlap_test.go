@@ -140,7 +140,7 @@ func TestDevelopmentOverlapCompletion(t *testing.T) {
 			return
 		}
 		writeProtoResponse(w, &pb.ListGitWorktreesResponse{Worktrees: []*pb.GitWorktreeEntry{
-			{Path: "/repo", Branch: "main"}, {Path: "/second", Branch: "duplicate"}, {Path: "/third", Branch: "duplicate"},
+			{Path: "/repo", Branch: "main"}, {Path: "/space ", Branch: "topic"}, {Path: "/second", Branch: "duplicate"}, {Path: "/third", Branch: "duplicate"},
 		}})
 	})
 	startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A")}, dispatch)
@@ -152,6 +152,8 @@ func TestDevelopmentOverlapCompletion(t *testing.T) {
 	out = runControlText(t, "__complete", "wt", "preview", "--dir", "/repo", "path:/se")
 	require.Equal(t, 0, out.Code, out.Stderr)
 	require.Contains(t, out.Stdout, "path:/second")
+	out = runControlText(t, "__complete", "wt", "overlap", "--dir", "/repo", "/space")
+	require.Contains(t, out.Stdout, "/space \t")
 	for _, command := range []string{"verify", "status"} {
 		tree := NewCommand()
 		leaf, _, err := tree.Find([]string{"worktree", command})
@@ -227,4 +229,30 @@ func TestDevelopmentRecordCompletion(t *testing.T) {
 		require.Contains(t, out.Stdout, tc.included)
 		require.NotContains(t, out.Stdout, tc.excluded)
 	}
+}
+
+func TestDevelopmentOverlapHeartbeat(t *testing.T) {
+	var calls atomic.Int32
+	dispatch := overlapTestIPC(func(*pb.CompareWorktreesRequest) (*pb.CompareWorktreesResponse, codes.Code) {
+		row := &pb.CheckoutChanges{Path: "/a"}
+		res := &pb.CompareWorktreesResponse{Revision: "one", Base: "base", ObservedBase: "base", Checkouts: []*pb.CheckoutChanges{row}}
+		switch calls.Add(1) {
+		case 1:
+		case 2:
+			row.Agents = []string{"new-agent"}
+		case 3:
+			row.Error = "temporary"
+			res.Revision = "partial"
+		case 4:
+		default:
+			return nil, codes.InvalidArgument
+		}
+		return res, codes.OK
+	})
+	startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A")}, dispatch)
+	t.Setenv(controlenv.WorkerIDVariable, "worker-A")
+	out := runControl(t, "wt", "overlap", "--dir", t.TempDir(), "--follow")
+	require.Contains(t, out.Stdout, "new-agent")
+	require.Contains(t, out.Stdout, "temporary")
+	require.Equal(t, int32(5), calls.Load())
 }

@@ -1492,7 +1492,6 @@ func (svc *Service) shutdown() {
 	svc.setupLifecycle.Lock()
 	svc.cancelSetup()
 	svc.setupLifecycle.Unlock()
-	svc.development.Close()
 
 	// Set the Output-level shutdown latch too: a shutdown-driven StopAll below
 	// must leave background-task rows ACTIVE so the NEXT boot's RestoreState
@@ -1520,6 +1519,11 @@ func (svc *Service) shutdown() {
 	// what the screen bytes happen to end with. See broadcastTerminalsDisconnected.
 	notified := make(map[string]struct{})
 	svc.broadcastTerminalsDisconnected(notified)
+	developmentDone := make(chan struct{})
+	go func() {
+		defer close(developmentDone)
+		svc.development.Close()
+	}()
 	svc.ShutdownDeadline.Wait(svc.setupRefresh.DoneChan(), "skill refresh did not finish before Worker shutdown")
 	// Cancel startups waiting on interactive user confirmation prompts before
 	// stopping creations, background loops, or waiting on inputQueueIdle so
@@ -1726,6 +1730,7 @@ func (svc *Service) shutdown() {
 	// one reads the registry and broadcasts, so both must finish while the
 	// context below is still live and before the caller closes the database.
 	// After StopAll, which is what produces the exits that spawn them.
+	svc.ShutdownDeadline.Wait(developmentDone, "development operations still ran at Worker shutdown")
 	activityFinished := svc.Output.waitActivityRefreshesUntil(svc.ShutdownDeadline)
 	svc.stopSemanticEventReaders(inputQueueFinished && nativeRestartsFinished && closesFinished && outputFinished && activityFinished &&
 		len(agentStartups) == 0 && len(terminalStartups) == 0 && len(agentExits) == 0 && len(terminalExits) == 0)

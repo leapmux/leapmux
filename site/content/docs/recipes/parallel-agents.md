@@ -144,7 +144,7 @@ leapmux worktree status --worker "id:$WORKER" "$SNAP" --files
 leapmux worktree verify --worker "id:$WORKER" --snapshot "$SNAP" --require-current -- task lint-backend
 ```
 
-Stop on failure. Review any excluded work. The preview leaves the source checkouts intact. Merge or cherry-pick the verified commits only after checking their revisions and confirming the result is current. Once integrated, close the finished agent tabs and choose what happens to each worktree:
+Stop on failure. Review any excluded work. The preview leaves the source checkouts intact. Merge or cherry-pick the verified commits only after checking their revisions and confirming the result is current. Run the checks again on the integrated branch. A merge resolution, a new base commit or a test that reads Git history can change the result. After the checks pass, close the finished agent tabs and choose what happens to each worktree:
 
 ```sh
 # Discard temporary worktrees whose commits are already merged (or rejected attempts)

@@ -88,31 +88,38 @@ func newWorktreeCommands() []*cobra.Command {
 		}, Next: []string{"leapmux worktree status <run> --worker <source> --logs", "leapmux worktree cancel <run> --worker <source>"}, FlagComplete: statusRefs, Complete: records, Run: runIntegrationStatus}),
 	}
 	for _, name := range []string{"cancel", "forget"} {
+		run := runIntegrationCancel
 		short := "Stop a verification run on all its Workers"
 		if name == "forget" {
+			run = runIntegrationForget
 			short = "Remove an inactive snapshot or run and its retained data"
 		}
-		commands = append(commands, cli.NewLeaf(cli.Leaf{Use: name + " <id>", Short: short, Flags: addWorkerFlag, Destructive: true, Mutates: true, QuietUnsupported: true, Complete: records, Run: runIntegrationStatus}))
+		commands = append(commands, cli.NewLeaf(cli.Leaf{Use: name + " <id>", Short: short, Flags: addWorkerFlag, Destructive: true, Mutates: true, QuietUnsupported: true, Complete: records, Run: run}))
+	}
+	for _, cmd := range commands {
+		if cmd.Name() != "overlap" {
+			withSshPolicy(cmd, commandSshPolicy{ambientWorker: true, temporaryCheck: func(*cli.Invocation) (bool, bool) { return false, false }})
+		}
 	}
 	return commands
 }
 
 type overlapReport struct {
-	Worker     string                `json:"worker"`
-	Base       string                `json:"base"`
-	BaseRef    string                `json:"base_ref"`
-	Observed   string                `json:"observed_base"`
-	Coverage   string                `json:"coverage"`
-	Inspected  int                   `json:"inspected"`
-	Skipped    int                   `json:"skipped"`
-	Paths      map[string][]string   `json:"paths"`
-	Checkouts  []*pb.CheckoutChanges `json:"checkouts"`
-	Merges     []*pb.MergeCheck      `json:"merges,omitempty"`
-	Cleared    []string              `json:"cleared,omitempty"`
-	Reconciled bool                  `json:"reconciled,omitempty"`
-	wide       bool
-	proposed   bool
-	restart    string
+	Worker        string                `json:"worker"`
+	Base          string                `json:"base"`
+	BaseRef       string                `json:"base_ref"`
+	Observed      string                `json:"observed_base"`
+	Coverage      string                `json:"coverage"`
+	Inspected     int                   `json:"inspected"`
+	Skipped       int                   `json:"skipped"`
+	Paths         map[string][]string   `json:"paths"`
+	Checkouts     []*pb.CheckoutChanges `json:"checkouts"`
+	Merges        []*pb.MergeCheck      `json:"merges,omitempty"`
+	Cleared       []string              `json:"cleared,omitempty"`
+	Reconciled    bool                  `json:"reconciled,omitempty"`
+	wide          bool
+	contributions map[string][]pathContribution
+	restart       string
 }
 
 func (o overlapReport) RenderText(w io.Writer) error {
@@ -143,7 +150,7 @@ func (o overlapReport) RenderText(w io.Writer) error {
 	}
 	paths := o.Paths
 	if !o.wide {
-		paths = overlapPaths(o.Checkouts, o.proposed, cli.ShortID)
+		paths = displayPaths(o.contributions, cli.ShortID)
 	}
 	for _, p := range slices.Sorted(maps.Keys(paths)) {
 		fmt.Fprintf(&b, "%s  %s\n", p, strings.Join(paths[p], " · "))
@@ -167,7 +174,7 @@ func (o overlapReport) RenderText(w io.Writer) error {
 func overlapOf(worker string, res *pb.CompareWorktreesResponse, proposed bool) overlapReport {
 	o := overlapReport{
 		Worker: worker, Base: res.Base, BaseRef: res.BaseRef, Observed: res.ObservedBase,
-		Coverage: "complete", Checkouts: res.Checkouts, Merges: res.Merges, proposed: proposed,
+		Coverage: "complete", Checkouts: res.Checkouts, Merges: res.Merges,
 	}
 	for _, row := range res.Checkouts {
 		if row.Error == "" {
@@ -179,12 +186,31 @@ func overlapOf(worker string, res *pb.CompareWorktreesResponse, proposed bool) o
 	if o.Skipped > 0 {
 		o.Coverage = "partial"
 	}
-	o.Paths = overlapPaths(o.Checkouts, proposed, func(id string) string { return id })
+	o.contributions = overlapPaths(o.Checkouts, proposed)
+	o.Paths = displayPaths(o.contributions, func(id string) string { return id })
 	return o
 }
 
-func overlapPaths(checkouts []*pb.CheckoutChanges, proposed bool, displayID func(string) string) map[string][]string {
-	paths := map[string][]string{}
+type pathContribution struct {
+	checkout        string
+	agents, changes []string
+}
+
+func displayPaths(entries map[string][]pathContribution, displayID func(string) string) map[string][]string {
+	paths := make(map[string][]string, len(entries))
+	for path, rows := range entries {
+		for _, row := range rows {
+			label := row.checkout
+			for _, id := range row.agents {
+				label += " " + displayID(id)
+			}
+			paths[path] = append(paths[path], label+" ("+strings.Join(row.changes, ", ")+")")
+		}
+	}
+	return paths
+}
+func overlapPaths(checkouts []*pb.CheckoutChanges, proposed bool) map[string][]pathContribution {
+	paths := map[string][]pathContribution{}
 	branchCounts := make(map[string]int, len(checkouts))
 	for _, r := range checkouts {
 		branchCounts[r.Branch]++
@@ -208,15 +234,12 @@ func overlapPaths(checkouts []*pb.CheckoutChanges, proposed bool, displayID func
 		} else if branchCounts[r.Branch] > 1 {
 			name += " " + r.Path
 		}
-		for _, id := range r.Agents {
-			name += " " + displayID(id)
-		}
 		for path, changes := range states {
-			paths[path] = append(paths[path], name+" ("+strings.Join(changes, ", ")+")")
+			paths[path] = append(paths[path], pathContribution{name, r.Agents, changes})
 		}
 	}
 	if !proposed {
-		maps.DeleteFunc(paths, func(_ string, v []string) bool { return len(v) < 2 })
+		maps.DeleteFunc(paths, func(_ string, v []pathContribution) bool { return len(v) < 2 })
 	}
 	return paths
 }
@@ -355,9 +378,7 @@ func runOverlap(inv *cli.Invocation) (any, error) {
 				continue
 			}
 		}
-		if req.Previous == res.Revision && follow {
-			continue
-		}
+
 		req.PinnedBase = res.Base
 		req.Previous = res.Revision
 		report := overlapOf(worker, &res, len(req.Paths) > 0)
@@ -384,7 +405,7 @@ func runOverlap(inv *cli.Invocation) (any, error) {
 		if err = inv.Printer.Record(report); err != nil {
 			return nil, err
 		}
-		if code := report.exit(fail); code != 0 {
+		if code := report.exit(fail); code != 0 && (!follow || fail != "" || report.Coverage == "complete") {
 			return nil, &cli.ExitStatus{Code: code}
 		}
 		if !follow {

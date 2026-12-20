@@ -243,7 +243,8 @@ func TestTransferDownloadRetirementWaitsForRead(t *testing.T) {
 		t.Error("shutdown completed while a retiring transfer still held staging")
 	case <-time.After(100 * time.Millisecond):
 	}
-	assert.FileExists(t, staged)
+	_, statErr := d.source.File.Stat()
+	assert.NoError(t, statErr, "the active read still owns its open file")
 	locked = false
 	d.mu.Unlock()
 	select {

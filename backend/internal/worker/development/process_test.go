@@ -183,7 +183,7 @@ func TestProcessLifetimeFixture(t *testing.T) {
 	case "descendant":
 		time.Sleep(time.Minute)
 		os.Exit(0)
-	case "parent", "parent-with-writer":
+	case "parent", "parent-fast", "parent-with-writer":
 		child := exec.Command(os.Args[0], "-test.run=^TestProcessLifetimeFixture$")
 		child.Env = append(os.Environ(), "LM_EXEC_LIFETIME=descendant")
 		procutil.DetachFromTerminal(child)
@@ -194,6 +194,9 @@ func TestProcessLifetimeFixture(t *testing.T) {
 			os.Exit(21)
 		}
 		_, _ = fmt.Fprintln(os.Stdout, child.Process.Pid)
+		if mode == "parent-with-writer" {
+			os.Exit(7)
+		}
 		if _, err := io.Copy(io.Discard, os.Stdin); err != nil {
 			os.Exit(22)
 		}
@@ -225,7 +228,7 @@ func TestProcessFinishesAfterParent(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows Job Objects contain descendants without process-table observation")
 	}
-	for _, mode := range []string{"parent", "parent-with-writer"} {
+	for _, mode := range []string{"parent", "parent-fast", "parent-with-writer"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
 			ctx := testutil.WallClockContext(t)
@@ -252,7 +255,9 @@ func TestProcessFinishesAfterParent(t *testing.T) {
 				// Complete a process-table observation while the root waits on stdin.
 				advanceProcessClock(ctx, clock, time.Second)
 			}
-			call(&pb.ExecuteProcessRequest{Id: first.Id, Eof: true})
+			if mode != "parent-with-writer" {
+				call(&pb.ExecuteProcessRequest{Id: first.Id, Eof: true})
+			}
 			result := call(&pb.ExecuteProcessRequest{Id: first.Id})
 			if mode == "parent-with-writer" {
 				require.Contains(t, result.Failure, "process output did not drain")
@@ -560,4 +565,33 @@ func TestProcessNonpollableDrain(t *testing.T) {
 	b, err := io.ReadAll(p)
 	require.NoError(t, err)
 	require.Equal(t, []byte{0, 255, 10}, b)
+}
+
+func TestProcessLateDeadline(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestProcessLifetimeFixture$")
+	cmd.Env = append(os.Environ(), "LM_EXEC_LIFETIME=short-output")
+	owned, err := startTrackedCommand(cmd, quartz.NewReal(), io.Discard, io.Discard)
+	require.NoError(t, err)
+	require.NoError(t, owned.owner.Wait())
+	cancel(context.DeadlineExceeded)
+	result, cause := owned.wait(ctx, nil)
+	require.Nil(t, cause)
+	require.False(t, result.TimedOut)
+	require.NotNil(t, result.ExitCode)
+	require.Zero(t, *result.ExitCode)
+}
+
+func TestCommandOverridePath(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	exe, err := os.Executable()
+	require.NoError(t, err)
+	program := filepath.Base(exe)
+	cmd, err := command(t.Context(), &pb.ProcessSpec{Argv: []string{program}, Env: []string{"PATH=" + filepath.Dir(exe)}}, dir)
+	require.NoError(t, err)
+	require.NoError(t, cmd.Err)
+	require.Equal(t, exe, cmd.Path)
 }

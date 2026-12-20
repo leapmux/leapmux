@@ -243,7 +243,7 @@ func TestIntegrationReplayAfterRestart(t *testing.T) {
 func TestIntegrationManifestPages(t *testing.T) {
 	t.Parallel()
 	root := testutil.NewGitRepo(t)
-	for i := range 128 {
+	for i := range 513 {
 		require.NoError(t, os.WriteFile(filepath.Join(root, fmt.Sprintf("file-%03d", i)), []byte("hello"), 0600))
 	}
 	gitTest(t, root, "add", ".")
@@ -270,7 +270,7 @@ func TestIntegrationManifestPages(t *testing.T) {
 			break
 		}
 	}
-	require.Len(t, names, 128)
+	require.Len(t, names, 513)
 	require.Greater(t, pages, 1)
 	_, err = m.InspectIntegration(t.Context(), c, &pb.InspectIntegrationRequest{Id: r.Id, Forget: true}, 16384)
 	require.NoError(t, err)

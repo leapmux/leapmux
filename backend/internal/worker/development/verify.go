@@ -80,6 +80,9 @@ func lookupRun(dir string, req *pb.VerifyIntegrationRequest, budget int64) (*pb.
 		if !same {
 			return nil, fmt.Errorf("%w: request ID has different inputs", ErrRefused)
 		}
+		if err := fitRun(old, budget); err != nil {
+			return nil, err
+		}
 		reply := &pb.VerifyIntegrationResponse{Run: old, State: "existing"}
 		if err = checkBudget(reply, budget); err != nil {
 			return nil, err
@@ -118,8 +121,21 @@ func (m *Manager) reserve(ctx context.Context, dir string, req *pb.VerifyIntegra
 	if snapshot.Expires <= m.clock.Now().Unix() {
 		return nil, errors.New("snapshot expired")
 	}
-	if run.RequireCurrent && freshness(ctx, &snapshot) != "current" {
-		return nil, fmt.Errorf("%w: snapshot is no longer current", ErrRefused)
+	if run.RequireCurrent {
+		current := m.inspectFreshness(ctx, &snapshot)
+		// A competing reservation or deletion may have won during Git I/O.
+		if m.ctx.Err() != nil {
+			return nil, context.Canceled
+		}
+		if replay, err := lookupRun(dir, req, budget); err != nil || replay.Run != nil {
+			return replay, err
+		}
+		if current != "current" || snapshot.Expires <= m.clock.Now().Unix() {
+			return nil, fmt.Errorf("%w: snapshot is no longer current", ErrRefused)
+		}
+		if _, err := os.Stat(filepath.Join(path, metadata)); err != nil {
+			return nil, err
+		}
 	}
 	run.Id = "r_" + rand.Text()
 	run.Candidate = snapshot.Candidate
@@ -196,25 +212,34 @@ func recordObservation(dir string, req *pb.VerifyIntegrationRequest, budget int6
 	}
 	old, next := run.Dispatch[req.Target], req.Observation
 	if old == nil || next == nil || observationPhase(next.State) == 0 ||
-		next.Cleanup != "" && next.Cleanup != "pending" && next.Cleanup != "complete" {
+		next.Cleanup != "" && next.Cleanup != "pending" && next.Cleanup != "complete" && next.Cleanup != "unconfirmed" {
 		return nil, errors.New("missing target or invalid observation")
+	}
+	canonical := reconcileObservation(old, next)
+	run.Dispatch[req.Target] = canonical
+	reply := &pb.VerifyIntegrationResponse{Run: proto.CloneOf(run)}
+	if err := fitRun(reply.Run, budget); err != nil {
+		return nil, err
+	}
+	if proto.Equal(old, canonical) {
+		return reply, atomicfile.SyncDirectory(dir)
+	}
+	return reply, save(dir, run)
+}
+
+// Trim only the outgoing view. A subsequent reader may have a larger budget.
+func fitRun(run *pb.VerificationRun, budget int64) error {
+	if err := checkRunBudget(run, budget); err == nil {
+		return nil
 	}
 	limit, err := sourceObservationLimit(run, budget)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	canonical := fitObservation(reconcileObservation(old, next), limit)
-	run.Dispatch[req.Target] = canonical
-	reply := &pb.VerifyIntegrationResponse{Run: run}
-	if err := checkRunBudget(run, budget); err != nil {
-		return nil, err
+	for worker, row := range run.Dispatch {
+		run.Dispatch[worker] = fitObservation(row, limit)
 	}
-	if !proto.Equal(old, canonical) {
-		if err := save(dir, run); err != nil {
-			return nil, err
-		}
-	}
-	return reply, nil
+	return checkRunBudget(run, budget)
 }
 
 // sourceObservationLimit reserves the same space for each target. Charge the
@@ -236,7 +261,7 @@ func sourceObservationLimit(run *pb.VerificationRun, budget int64) (int, error) 
 	}
 	limit := int((budget - verificationEnvelopeBytes - int64(fixed)) / int64(len(run.Targets)))
 	exitCode := int32(-1)
-	mandatory := &pb.TargetResult{State: "interrupted", Cleanup: "complete", ExitCode: &exitCode}
+	mandatory := &pb.TargetResult{State: "interrupted", Cleanup: "unconfirmed", ExitCode: &exitCode}
 	if limit < proto.Size(mandatory) {
 		return 0, errors.New("verification result metadata exceeds channel budget")
 	}
@@ -288,6 +313,14 @@ func (m *Manager) VerifyIntegration(ctx context.Context, c channel.Caller, r *pb
 	}
 	switch r.Action {
 	case "preflight":
+		if r.LaunchBytes < 0 || r.LaunchBytes > budget {
+			return nil, errors.New("target launch metadata exceeds channel budget")
+		}
+		// Include the target's checkout path, outcome and the nested run field.
+		sample := &pb.VerifyIntegrationResponse{Directory: filepath.Join(dir, "job_r_abcdefghijklmnopqrstuvwxyz", "checkout"), Platform: runtime.GOOS + "/" + runtime.GOARCH}
+		if err := checkJobBudget(sample, budget-r.LaunchBytes-int64(protowire.SizeTag(1)+protowire.SizeVarint(uint64(r.LaunchBytes)))); err != nil {
+			return nil, err
+		}
 		limit := verificationUploadLimit(budget)
 		if limit <= 0 {
 			return nil, errors.New("verification chunk exceeds channel budget")
@@ -306,6 +339,29 @@ func (m *Manager) VerifyIntegration(ctx context.Context, c channel.Caller, r *pb
 		return recordObservation(filepath.Join(dir, r.Id), r, budget)
 	}
 	path := filepath.Join(dir, "job_"+r.Id)
+	for m.imports[path] != nil {
+		active := m.imports[path]
+		if r.Action == "cancel" {
+			active.cancel()
+		}
+		m.records.Unlock()
+		select {
+		case <-active.done:
+		case <-ctx.Done():
+		}
+		m.records.Lock()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if m.ctx.Err() != nil {
+			return nil, context.Canceled
+		}
+	}
+	if pending := m.pendingResults[path]; pending != nil {
+		if err := m.persistResult(path, pending); err != nil {
+			return nil, fmt.Errorf("verification %s, cannot persist result: %w", pending.State, err)
+		}
+	}
 	job := &pb.VerifyIntegrationResponse{}
 	err = load(path, job)
 	if errors.Is(err, fs.ErrNotExist) && (r.Action == "prepare" || r.Action == "cancel") {
@@ -355,6 +411,9 @@ func (m *Manager) VerifyIntegration(ctx context.Context, c channel.Caller, r *pb
 			return nil, err
 		}
 	}
+	if r.Action == "status" && job.Detail != "" {
+		setJobDetail(job, job.Detail, budget)
+	}
 	if err = checkBudget(job, budget); err != nil {
 		return nil, err
 	}
@@ -390,10 +449,16 @@ func (m *Manager) VerifyIntegration(ctx context.Context, c channel.Caller, r *pb
 	}
 	if r.Action == "status" {
 		if r.Offset >= 0 {
-			job.Logs, job.Eof, err = page(filepath.Join(path, "output"), r.Offset, logLimit)
+			output := filepath.Join(path, "output")
+			offset := r.Offset
+			if r.LogTail {
+				if info, statErr := os.Stat(output); statErr == nil {
+					offset = max(0, info.Size()-min(2048, int64(logLimit)))
+				}
+			}
+			job.Logs, job.Eof, err = page(output, offset, logLimit)
 			if errors.Is(err, fs.ErrNotExist) {
-				job.Eof = true
-				err = nil
+				job.LogsUnavailable, job.Eof, err = true, true, nil
 			}
 		}
 		return job, err
@@ -437,7 +502,7 @@ func (m *Manager) VerifyIntegration(ctx context.Context, c channel.Caller, r *pb
 		}
 		if !m.ready[path] {
 			// A ready receipt can survive a crash that loses checkout writes.
-			if err = materialize(ctx, path, job.Run); err != nil {
+			if err = m.importPack(ctx, path, job.Run); err != nil {
 				return nil, failPreparation(path, job, err, budget)
 			}
 			m.ready[path] = true
@@ -485,7 +550,7 @@ func (m *Manager) VerifyIntegration(ctx context.Context, c channel.Caller, r *pb
 		if err = sealIncomingPack(path); err != nil {
 			return nil, failPreparation(path, job, err, budget)
 		}
-		if err = materialize(ctx, path, job.Run); err != nil {
+		if err = m.importPack(ctx, path, job.Run); err != nil {
 			return nil, failPreparation(path, job, err, budget)
 		}
 		job.State = "ready"
@@ -497,6 +562,38 @@ func (m *Manager) VerifyIntegration(ctx context.Context, c channel.Caller, r *pb
 	default:
 		return nil, errors.New("invalid verification transition")
 	}
+}
+
+type packImport struct {
+	done   chan struct{}
+	cancel context.CancelFunc
+}
+
+// Callers hold records. Other jobs can progress while Git runs. The immutable
+// snapshot is private to the reader. Reservations revalidate before publishing.
+func (m *Manager) inspectFreshness(ctx context.Context, s *pb.PreviewIntegrationResponse) string {
+	m.records.Unlock()
+	defer m.records.Lock()
+	return freshness(ctx, s)
+}
+
+// Keep exclusive ownership of this checkout while releasing the records lock.
+// Cancellation joins this import before changing the receipt or deleting files.
+func (m *Manager) importPack(ctx context.Context, path string, run *pb.VerificationRun) error {
+	work, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(m.ctx, cancel)
+	defer stop()
+	active := &packImport{done: make(chan struct{}), cancel: cancel}
+	m.imports[path] = active
+	m.jobs.Add(1)
+	defer m.jobs.Done()
+	m.records.Unlock()
+	err := materialize(work, path, run)
+	m.records.Lock()
+	delete(m.imports, path)
+	close(active.done)
+	return errors.Join(err, work.Err(), m.ctx.Err())
 }
 
 func validCandidateID(id, format string) bool {
@@ -514,7 +611,7 @@ func verificationUploadLimit(budget int64) int32 {
 func checkJobBudget(job *pb.VerifyIntegrationResponse, budget int64) error {
 	// Allow for state, cleanup, exit code, EOF and the advertised chunk limit.
 	reply := proto.CloneOf(job)
-	reply.State, reply.Cleanup = "interrupted", "complete"
+	reply.State, reply.Cleanup = "interrupted", "unconfirmed"
 	exitCode := int32(-1)
 	reply.ExitCode = &exitCode
 	reply.Eof, reply.Truncated = true, true
@@ -542,6 +639,9 @@ func limitDetail(detail string, limit int) string {
 
 func failPreparation(path string, job *pb.VerifyIntegrationResponse, err error, budget int64) error {
 	job.State = "failed"
+	if errors.Is(err, context.Canceled) {
+		job.State = "cancelled"
+	}
 	setJobDetail(job, err.Error(), budget)
 	return errors.Join(err, finishJob(path, job))
 }
@@ -561,10 +661,29 @@ func removeForgottenData(path string) error {
 	return atomicfile.SyncDirectory(path)
 }
 
-func finishJob(path string, job *pb.VerifyIntegrationResponse) error {
-	if err := removeCandidate(path); err == nil {
-		job.Cleanup = "complete"
+func (m *Manager) persistResult(path string, job *pb.VerifyIntegrationResponse) error {
+	if err := finishJob(path, job); err != nil {
+		return err
 	}
+	delete(m.pendingResults, path)
+	return nil
+}
+
+func finishJob(path string, job *pb.VerifyIntegrationResponse) error {
+	// A restart during removal must preserve the observed command outcome.
+	if err := save(path, job); err != nil {
+		return err
+	}
+	if job.Cleanup == "complete" {
+		return nil
+	}
+	if err := removeCandidate(path); err != nil {
+		return nil
+	}
+	if job.Cleanup == "unconfirmed" {
+		return nil
+	}
+	job.Cleanup = "complete"
 	return save(path, job)
 }
 
@@ -613,7 +732,8 @@ func (m *Manager) launch(path string, job *pb.VerifyIntegrationResponse, budget 
 	if duration == 0 {
 		duration = retention
 	}
-	ctx, stop := context.WithTimeout(ctx, duration)
+	ctx, expire := context.WithCancelCause(ctx)
+	stop := m.processDeadline(duration, expire)
 	cmd, err := command(ctx, job.Run.Command, job.Directory)
 	if err != nil {
 		cancel()
@@ -657,6 +777,12 @@ func (m *Manager) launch(path string, job *pb.VerifyIntegrationResponse, budget 
 		delete(m.running, path)
 		job.ExitCode = result.ExitCode
 		detail := result.Failure
+		if owned.cleanupUnconfirmed {
+			job.Cleanup = "unconfirmed"
+		}
+		if closeErr != nil {
+			detail = strings.TrimSpace(detail + " Cannot close verification log: " + closeErr.Error())
+		}
 		job.Truncated = log.truncated
 		switch {
 		case result.TimedOut:
@@ -665,14 +791,17 @@ func (m *Manager) launch(path string, job *pb.VerifyIntegrationResponse, budget 
 			job.State = "cancelled"
 		case closeErr != nil:
 			job.State = "failed"
-			detail = closeErr.Error()
 		case result.ExitCode != nil && *result.ExitCode == 0:
 			job.State = "passed"
 		default:
 			job.State = "failed"
 		}
 		setJobDetail(job, detail, budget)
-		_ = finishJob(path, job)
+		// The next read or sweep retries publication before interpreting
+		// a previous running receipt as an interrupted job.
+		if err := m.persistResult(path, job); err != nil {
+			m.pendingResults[path] = job
+		}
 	}()
 	return reply, nil
 }

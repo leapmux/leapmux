@@ -36,6 +36,9 @@ import (
 // hand-written here, but WSReadLimit reads the contract's chunk cap so the
 // two cannot drift apart.
 const (
+	// MaxDevelopmentChunk limits each exec or file transfer payload.
+	MaxDevelopmentChunk = 64 << 10
+
 	// WSReadLimit is the WebSocket per-message read limit for channel relays.
 	// It must exceed contracts.MaxCiphertextForChunk to accommodate the
 	// 4-byte length prefix and protobuf framing of a ChannelMessage; the

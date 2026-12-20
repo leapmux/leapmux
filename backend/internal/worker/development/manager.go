@@ -12,11 +12,13 @@ import (
 	"time"
 
 	"github.com/coder/quartz"
+	"github.com/leapmux/leapmux/channelwire"
+	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 )
 
 const lease = time.Minute
-const MaxChunk = 64 << 10
+const MaxChunk = channelwire.MaxDevelopmentChunk
 
 var ErrRefused = errors.New("operation refused")
 
@@ -47,18 +49,20 @@ type session struct {
 }
 
 type Manager struct {
-	root, home string
-	clock      quartz.Clock
-	ctx        context.Context
-	cancel     context.CancelFunc
-	mu         sync.Mutex
-	sessions   map[string]*session
-	jobs       sync.WaitGroup
-	records    sync.Mutex
-	running    map[string]context.CancelFunc
-	ready      map[string]bool
-	staging    map[string]bool
-	sweep      *quartz.Timer
+	root, home     string
+	clock          quartz.Clock
+	ctx            context.Context
+	cancel         context.CancelFunc
+	mu             sync.Mutex
+	sessions       map[string]*session
+	jobs           sync.WaitGroup
+	records        sync.Mutex
+	running        map[string]context.CancelFunc
+	imports        map[string]*packImport
+	pendingResults map[string]*pb.VerifyIntegrationResponse
+	ready          map[string]bool
+	staging        map[string]bool
+	sweep          *quartz.Timer
 }
 
 func New(dataDir, home string, clock quartz.Clock) *Manager {
@@ -66,7 +70,7 @@ func New(dataDir, home string, clock quartz.Clock) *Manager {
 	m := &Manager{
 		root: dataDir, home: home, clock: clock, ctx: ctx, cancel: cancel,
 		sessions: map[string]*session{}, running: map[string]context.CancelFunc{},
-		ready: map[string]bool{}, staging: map[string]bool{},
+		imports: make(map[string]*packImport), pendingResults: make(map[string]*pb.VerifyIntegrationResponse), ready: map[string]bool{}, staging: map[string]bool{},
 	}
 	m.scheduleSweep()
 	return m
@@ -92,7 +96,9 @@ func (m *Manager) Close() {
 }
 
 func (s *session) close() {
-	s.timer.Stop()
+	if s.timer != nil {
+		s.timer.Stop()
+	}
 	if s.stop != nil {
 		s.stop()
 	}
@@ -100,6 +106,12 @@ func (s *session) close() {
 }
 
 func (m *Manager) admit(c channel.Caller, v any, cleanup func()) (*session, error) {
+	return m.admitSession(c, v, cleanup, true)
+}
+
+// A session being prepared is under the opening request's deadline. Its
+// inactivity lease starts only when the caller can make a second request.
+func (m *Manager) admitSession(c channel.Caller, v any, cleanup func(), idle bool) (*session, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if len(m.sessions) >= 64 || m.ctx.Err() != nil || c.UserID.String() == "" {
@@ -113,7 +125,9 @@ func (m *Manager) admit(c channel.Caller, v any, cleanup func()) (*session, erro
 		s.stop = context.AfterFunc(s.owner.direct.Context(), func() { m.retire(s, 0) })
 	}
 	m.sessions[s.id] = s
-	m.renew(s)
+	if idle {
+		m.renew(s)
+	}
 	return s, nil
 }
 

@@ -520,3 +520,77 @@ func TestWorktreeOverlapIgnoresUnusedMergePolicy(t *testing.T) {
 	_, err = m.CompareWorktrees(t.Context(), channel.Caller{}, req, 1<<20)
 	require.ErrorContains(t, err, "merge.default")
 }
+
+func TestWorktreeCapturePolicy(t *testing.T) {
+	for _, mode := range []string{"committed", "crlf", "ignored", "filemode", "single"} {
+		t.Run(mode, func(t *testing.T) {
+			root, a, _ := worktrees(t)
+			req := &pb.WorktreeInputs{Dir: root, Base: "main", Selectors: []string{a}}
+			file := filepath.Join(a, "shared")
+			switch mode {
+			case "committed":
+				req.Committed = true
+				gitTest(t, a, "update-index", "--assume-unchanged", "shared")
+			case "crlf":
+				require.NoError(t, os.WriteFile(filepath.Join(a, ".gitattributes"), []byte("shared text eol=crlf\n"), 0600))
+				gitTest(t, a, "add", ".gitattributes")
+				gitTest(t, a, "commit", "-m", "policy")
+				require.NoError(t, os.Remove(file))
+				gitTest(t, a, "checkout", "--", "shared")
+			case "ignored":
+				home := t.TempDir()
+				t.Setenv("HOME", home)
+				t.Setenv("USERPROFILE", home)
+				t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(home, ".gitconfig"))
+				ignore := filepath.Join(home, "ignore")
+				require.NoError(t, os.WriteFile(ignore, []byte("generated\n"), 0600))
+				gitTest(t, a, "config", "--global", "core.excludesFile", ignore)
+				require.NoError(t, os.WriteFile(filepath.Join(a, "generated"), nil, 0600))
+			case "filemode":
+				if runtime.GOOS == "windows" {
+					t.Skip("needs Unix permissions")
+				}
+				gitTest(t, a, "config", "core.filemode", "false")
+				require.NoError(t, os.Chmod(file, 0700))
+			}
+			require.Empty(t, gitTest(t, a, "status", "--porcelain"))
+			m := New(t.TempDir(), root, quartz.NewReal())
+			defer m.Close()
+			caller := channel.LocalAgentCaller(userid.MustNew("user"))
+			if mode == "single" {
+				report, err := m.CompareWorktrees(t.Context(), caller, &pb.CompareWorktreesRequest{Inputs: req, CheckMerge: true}, verificationBudget)
+				require.NoError(t, err)
+				require.Len(t, report.Merges, 1)
+				require.Equal(t, "clean", report.Merges[0].State)
+				return
+			}
+			res, err := m.PreviewIntegration(t.Context(), caller, &pb.PreviewIntegrationRequest{Inputs: req}, verificationBudget)
+			require.NoError(t, err)
+			require.Empty(t, res.Refusal)
+			require.NotEmpty(t, res.Id)
+			require.Equal(t, "current", freshness(t.Context(), res))
+		})
+	}
+}
+func TestIntegrationExecutable(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix file modes")
+	}
+	g := gitSpace{dir: t.TempDir(), format: "sha1"}
+	require.NoError(t, g.init(t.Context()))
+	blob := strings.TrimSpace(gitTest(t, g.dir, "hash-object", "-w", filepath.Join(g.dir, ".git", "HEAD")))
+	gitTest(t, g.dir, "update-index", "--add", "--cacheinfo", "100755,"+blob+",tool")
+	tree := strings.TrimSpace(gitTest(t, g.dir, "write-tree"))
+	head, err := g.commit(t.Context(), tree)
+	require.NoError(t, err)
+	files, err := g.candidateFiles(t.Context(), head)
+	require.NoError(t, err)
+	gitTest(t, g.dir, "config", "core.filemode", "false")
+	// Simulate a filesystem that drops 100755 by checking out the same
+	// blob without its executable bit, against the original manifest.
+	gitTest(t, g.dir, "update-index", "--cacheinfo", "100644,"+blob+",tool")
+	other, err := g.commit(t.Context(), strings.TrimSpace(gitTest(t, g.dir, "write-tree")))
+	require.NoError(t, err)
+	require.ErrorContains(t, g.checkoutCandidate(t.Context(), other, files), "executable")
+}

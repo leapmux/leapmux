@@ -178,10 +178,9 @@ func TestEphemeralSSHReceiptLogs(t *testing.T) {
 	ctx := logging.WithLogger(t.Context(), slog.New(slog.NewTextHandler(&receipt, nil)))
 	hub, err := StartEphemeralSshHub(ctx)
 	require.NoError(t, err)
-	slog.Info("standalone hub fixture")
 	require.NoError(t, hub.Close())
 	require.Empty(t, stderr.String())
-	require.Contains(t, receipt.String(), "standalone hub fixture")
+	require.Contains(t, receipt.String(), "hub listening")
 	slog.Info("after hub close")
 	require.Contains(t, stderr.String(), "after hub close")
 }

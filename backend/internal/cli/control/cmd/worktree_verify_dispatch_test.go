@@ -242,8 +242,12 @@ func TestVerifyDispatchInterruptedUploadCleansStaging(t *testing.T) {
 		require.Equal(t, "complete", result.Cleanup)
 		require.NoDirExists(t, result.Directory)
 	}
-	_, err := f.completed(ctx, verifyWorkerC, id)
-	require.ErrorIs(t, err, fs.ErrNotExist, "the CLI never sent prepare to the third target")
+	third, err := f.completed(ctx, verifyWorkerC, id)
+	if !errors.Is(err, fs.ErrNotExist) {
+		require.NoError(t, err)
+		require.Equal(t, "cancelled", third.State)
+		require.Equal(t, "complete", third.Cleanup)
+	}
 	require.NoFileExists(t, f.marker)
 }
 
@@ -379,7 +383,7 @@ func TestVerifyDispatchCorruptSecondPack(t *testing.T) {
 			if worker == verifyTestSource {
 				firstReady.Store(err == nil && res.GetState() == "ready")
 			} else {
-				corruptRefused.Store(firstReady.Load() && err != nil)
+				corruptRefused.Store(err != nil)
 			}
 		}
 		return res, err
@@ -387,7 +391,8 @@ func TestVerifyDispatchCorruptSecondPack(t *testing.T) {
 	f.ipc(t, verifyWorkerB)
 	out := runControlIn(t, "", f.args("--json", "--allow-transfer", "--on", "id:"+verifyTestSource, "--on", "id:"+verifyWorkerB)...)
 	require.NotEqual(t, cli.ExitOK, out.Code, out.Stderr)
-	require.True(t, corruptRefused.Load(), "the second target rejected a corrupt pack after the first confirmed readiness")
+	require.True(t, firstReady.Load())
+	require.True(t, corruptRefused.Load(), "the second target rejected a corrupt pack")
 	require.Zero(t, starts.Load())
 	require.NoFileExists(t, f.marker)
 }
@@ -524,10 +529,11 @@ func TestVerifyMixedChannelBudgets(t *testing.T) {
 
 func TestVerifyWindowsIPCHint(t *testing.T) {
 	t.Parallel()
-	route := agentLaunchReceipt{socketURL: "npipe://./pipe/leapmux"}
+	route := commandRoute{socketURL: "npipe://./pipe/leapmux"}
 	for _, verb := range []string{"status", "cancel"} {
 		cmd := verificationCommand(verb, "worker-A", verifyTestRunID)
-		require.Equal(t, cmd, route.routeCommand(cmd))
+		require.Contains(t, route.routeCommand(cmd), route.socketURL)
+		require.Contains(t, route.routeCommand(cmd), cmd)
 	}
 }
 
@@ -541,4 +547,147 @@ func TestVerifyMarkerFixture(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, file.Close())
 	os.Exit(9)
+}
+
+func TestVerifyTargetPrivacy(t *testing.T) {
+	t.Parallel()
+	run := verifyTestRun(verifyWorkerB, verifyWorkerC)
+	run.CaptureInputs = &pb.WorktreeInputs{Dir: "/private"}
+	run.TargetSelectors = []string{"name:private"}
+	run.SnapshotSelector = "private"
+	run.RequestId = "private"
+	sent := targetLaunch(run)
+	require.Empty(t, sent.Targets)
+	require.Empty(t, sent.TargetSelectors)
+	require.Nil(t, sent.CaptureInputs)
+	require.Empty(t, sent.SnapshotSelector)
+	require.Empty(t, sent.RequestId)
+	require.Equal(t, run.Command, sent.Command)
+	require.Len(t, run.Targets, 2)
+}
+
+func TestVerifyDispatchEachStart(t *testing.T) {
+	f := newVerifyDispatchFixture(t, verifyWorkerB)
+	var starts atomic.Int32
+	f.verifyHook = func(_ context.Context, _ string, in *pb.VerifyIntegrationRequest, next func() (*pb.VerifyIntegrationResponse, error)) (*pb.VerifyIntegrationResponse, error) {
+		res, err := next()
+		if in.Action == "start" && starts.Add(1) == 1 {
+			err = os.WriteFile(filepath.Join(f.repo, "tracked"), []byte("after start"), 0600)
+		}
+		return res, err
+	}
+	f.ipc(t, verifyWorkerB)
+	result := runControlIn(t, "", f.args("--json", "--detach", "--require-current", "--allow-transfer", "--on", "id:"+verifyTestSource, "--on", "id:"+verifyWorkerB)...)
+	require.Equal(t, cli.ExitRefused, result.Code, result.Stderr)
+	require.Equal(t, int32(1), starts.Load())
+}
+
+func TestVerifyPreparing(t *testing.T) {
+	run := verifyTestRun(verifyTestSource)
+	var calls atomic.Int32
+	startVerifyTestIPC(t, verifyTestRPC{inspect: verifyRunInspection(run, "current"), verify: func(_ context.Context, r *pb.VerifyIntegrationRequest) (*pb.VerifyIntegrationResponse, codes.Code) {
+		if r.Action == "record" {
+			run.Dispatch[r.Target] = r.Observation
+			return &pb.VerifyIntegrationResponse{Run: proto.CloneOf(run)}, codes.OK
+		}
+		if calls.Add(1) == 1 {
+			return &pb.VerifyIntegrationResponse{State: "ready"}, codes.OK
+		}
+		return &pb.VerifyIntegrationResponse{State: "passed"}, codes.OK
+	}})
+	result := runControl(t, "wt", "status", run.Id, "--follow", "--timeout", "10s")
+	require.Equal(t, 0, result.Code, result.Stderr)
+	require.Equal(t, "passed", result.envelope(t).Data["outcome"])
+}
+func TestVerifyPendingReplay(t *testing.T) {
+	run := verifyTestRun(verifyTestSource)
+	startVerifyTestIPC(t, verifyTestRPC{verify: func(_ context.Context, r *pb.VerifyIntegrationRequest) (*pb.VerifyIntegrationResponse, codes.Code) {
+		if r.Action != "lookup" {
+			return nil, codes.InvalidArgument
+		}
+		return &pb.VerifyIntegrationResponse{Run: run, State: "existing"}, codes.OK
+	}})
+	result := runControlIn(t, "", "--json", "wt", "verify", "--detach", "--snapshot", verifyTestSnapshotID, "--request-id", "retry", "--", "task")
+	require.Equal(t, "reserved", result.envelope(t).Data["outcome"])
+}
+
+func TestVerifyForgetExpired(t *testing.T) {
+	startVerifyTestIPC(t, verifyTestRPC{inspect: func(_ context.Context, r *pb.InspectIntegrationRequest) (*pb.InspectIntegrationResponse, codes.Code) {
+		if r.Forget {
+			return &pb.InspectIntegrationResponse{}, codes.OK
+		}
+		return nil, codes.NotFound
+	}})
+	out := runControl(t, "wt", "forget", verifyTestSnapshotID)
+	require.Equal(t, 0, out.Code, out.Stderr)
+}
+func TestVerifyPreflightAdmission(t *testing.T) {
+	f := newVerifyDispatchFixture(t, verifyWorkerB)
+	f.ipc(t, verifyWorkerB)
+	f.verifyHook = func(ctx context.Context, worker string, req *pb.VerifyIntegrationRequest, next func() (*pb.VerifyIntegrationResponse, error)) (*pb.VerifyIntegrationResponse, error) {
+		if worker == verifyWorkerB {
+			return f.managers[worker].VerifyIntegration(ctx, verifyFixtureCaller(), req, 1024)
+		}
+		return next()
+	}
+	args := append(f.args("--dry-run", "--on", verifyWorkerB), strings.Repeat("x", 2048))
+	out := runControlIn(t, "", args...)
+	require.NotZero(t, out.Code)
+	require.NoFileExists(t, f.marker)
+}
+
+func TestVerifyLogTail(t *testing.T) {
+	run := verifyTestRun(verifyTestSource)
+	run.Dispatch[verifyTestSource] = &pb.TargetResult{State: "failed"}
+	var fetched atomic.Int64
+	startVerifyTestIPC(t, verifyTestRPC{inspect: verifyRunInspection(run, "current"), verify: func(_ context.Context, r *pb.VerifyIntegrationRequest) (*pb.VerifyIntegrationResponse, codes.Code) {
+		res := &pb.VerifyIntegrationResponse{State: "failed"}
+		if r.Offset >= 0 {
+			count := 8192
+			if r.LogTail {
+				count = 2048
+			}
+			res.Logs = []byte(strings.Repeat("a", count))
+			res.Eof = true
+			fetched.Add(int64(count))
+		}
+		return res, codes.OK
+	}})
+	out := runControl(t, "wt", "status", run.Id)
+	require.Contains(t, out.Stdout, strings.Repeat("a", 2048))
+	require.Equal(t, int64(2048), fetched.Load())
+}
+
+func TestVerifyParallel(t *testing.T) {
+	for _, action := range []string{"prepare", "status"} {
+		t.Run(action, func(t *testing.T) {
+			f := newVerifyDispatchFixture(t, verifyWorkerB, verifyWorkerC)
+			f.ipc(t, verifyWorkerB, verifyWorkerC)
+			var arrivals atomic.Int32
+			var timedOut atomic.Bool
+			both := make(chan struct{})
+			f.verifyHook = func(ctx context.Context, _ string, r *pb.VerifyIntegrationRequest, next func() (*pb.VerifyIntegrationResponse, error)) (*pb.VerifyIntegrationResponse, error) {
+				if r.Action == action && (action != "status" || r.Offset == -1) {
+					switch arrivals.Add(1) {
+					case 1:
+						select {
+						case <-both:
+						case <-ctx.Done():
+							return nil, ctx.Err()
+						case <-time.After(2 * time.Second):
+							timedOut.Store(true)
+						}
+					case 2:
+						close(both)
+					}
+				}
+				return next()
+			}
+			args := f.args("--json", "--allow-transfer", "--on", "id:"+verifyWorkerB, "--on", "id:"+verifyWorkerC)
+			out := runControlIn(t, "", args...)
+			require.Equal(t, cli.ExitFailure, out.Code, out.Stderr)
+			require.GreaterOrEqual(t, arrivals.Load(), int32(2))
+			require.False(t, timedOut.Load())
+		})
+	}
 }

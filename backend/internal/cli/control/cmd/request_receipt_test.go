@@ -647,7 +647,7 @@ func TestAgentLaunchReceipt_FreezeOfATemporaryHubGivesNoCommand(t *testing.T) {
 func TestAgentLaunchReceipt_FinishErrorExplainsATemporaryHub(t *testing.T) {
 	lost := connect.NewError(connect.CodeUnavailable, "the launch reply was lost")
 	uncertain := wrapRetryReceipt(lost, retryStageDuringSend, retryReceipt{RequestID: "request-1"})
-	temporary := agentLaunchReceipt{attemptID: "attempt-1", ephemeral: true}
+	temporary := agentLaunchReceipt{attemptID: "attempt-1", commandRoute: commandRoute{ephemeral: true}}
 	hintsOf := func(t *testing.T, err error) []string {
 		var status *cli.ExitStatus
 		require.NotErrorAs(t, err, &status, "the error must keep its envelope")
@@ -1641,7 +1641,7 @@ func TestLaunchReceipt_ReplaysAnEmptyDirectoryFromInsideATab(t *testing.T) {
 func expectedSocketPrefix() string {
 	socket := os.Getenv(controlenv.SocketVariable)
 	if strings.HasPrefix(socket, "npipe:") {
-		return ""
+		return "if ($env:" + controlenv.SocketVariable + " -cne " + shellquote.PowerShell.Quote(socket) + ") { throw 'Run this command in the original LeapMux tab' }; "
 	}
 	return controlenv.SocketVariable + "=" + shellquote.POSIX.Arg(socket) + " "
 }

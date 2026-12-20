@@ -2,6 +2,7 @@ package hubtransport
 
 import (
 	"context"
+	"log/slog"
 	"net"
 	"net/http"
 	"sync"
@@ -373,4 +374,23 @@ func rawListener(t *testing.T, handle func(net.Conn)) string {
 		}
 	}()
 	return ln.Addr().String()
+}
+
+type heldProbeLog struct{ entered, release chan struct{} }
+
+func (w heldProbeLog) Write(b []byte) (int, error) { close(w.entered); <-w.release; return len(b), nil }
+func TestProbeBlockedLogger(t *testing.T) {
+	t.Parallel()
+	p := newProber("http://hub.invalid", nil)
+	p.run = func(context.Context) verdict { return verdictUnsupported }
+	done := make(chan struct{})
+	w := heldProbeLog{make(chan struct{}), make(chan struct{})}
+	defer close(w.release)
+	go p.runProbe(done, slog.New(slog.NewTextHandler(w, nil)))
+	<-w.entered
+	select {
+	case <-done:
+	default:
+		t.Fatal("diagnostic output holds callers")
+	}
 }

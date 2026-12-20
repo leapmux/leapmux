@@ -292,6 +292,9 @@ func TestIntegrationVerificationBudget(t *testing.T) {
 		require.NotEmpty(t, row.Detail)
 		require.Less(t, len(row.Detail), len(detail))
 		require.True(t, strings.HasPrefix(detail, row.Detail))
+		larger, err := m.InspectIntegration(t.Context(), caller, &pb.InspectIntegrationRequest{Id: res.Run.Id}, verificationBudget*4)
+		require.NoError(t, err)
+		require.Len(t, larger.Run.Dispatch["source"].Detail, len(detail))
 	})
 	t.Run("logs", func(t *testing.T) {
 		run := isolatedVerificationRun("b", m.clock.Now())
@@ -587,4 +590,136 @@ func TestIntegrationRefusesEmulatedSymlinks(t *testing.T) {
 	files, err := repo.candidateFiles(ctx, candidate)
 	require.NoError(t, err)
 	require.ErrorContains(t, repo.checkoutCandidate(ctx, candidate, files), "cannot represent candidate file type")
+}
+
+func TestIntegrationFinalReceipt(t *testing.T) {
+	t.Parallel()
+	m, c, _ := verificationFixture(t)
+	dir, err := m.storage(c)
+	require.NoError(t, err)
+	run := isolatedVerificationRun("r", m.clock.Now())
+	path := filepath.Join(dir, "job_"+run.Id)
+	checkout := filepath.Join(path, "checkout")
+	require.NoError(t, os.MkdirAll(checkout, 0700))
+	job := &pb.VerifyIntegrationResponse{Run: run, State: "ready", Directory: checkout, Cleanup: "pending"}
+	m.records.Lock()
+	_, err = m.launch(path, job, verificationBudget)
+	if err != nil {
+		m.records.Unlock()
+		t.Fatal(err)
+	}
+	// Block atomic replacement before the child can publish its verdict.
+	record := filepath.Join(path, metadata)
+	err = os.Rename(record, record+".running")
+	if err == nil {
+		err = os.Mkdir(record, 0700)
+	}
+	m.records.Unlock()
+	require.NoError(t, err)
+	m.jobs.Wait()
+	require.DirExists(t, checkout)
+	require.NoError(t, os.Remove(record))
+	require.NoError(t, os.Rename(record+".running", record))
+	got, err := m.VerifyIntegration(t.Context(), c, &pb.VerifyIntegrationRequest{Action: "status", Id: run.Id, Offset: -1}, verificationBudget)
+	require.NoError(t, err)
+	require.Equal(t, "passed", got.State)
+	require.Equal(t, "complete", got.Cleanup)
+	require.NoDirExists(t, checkout)
+	var saved pb.VerifyIntegrationResponse
+	require.NoError(t, load(path, &saved))
+	require.Equal(t, "passed", saved.State)
+}
+
+func TestIntegrationPolicyFreshness(t *testing.T) {
+	t.Parallel()
+	m, c, s := verificationFixture(t)
+	for _, change := range []string{"config", "attributes"} {
+		t.Run(change, func(t *testing.T) {
+			if change == "config" {
+				gitTest(t, m.home, "config", "merge.renames", "false")
+				defer gitTest(t, m.home, "config", "--unset", "merge.renames")
+			} else {
+				require.NoError(t, os.WriteFile(filepath.Join(m.home, ".git", "info", "attributes"), []byte("shared merge=binary\n"), 0600))
+			}
+			require.Equal(t, "stale", freshness(t.Context(), s))
+			req := verificationRequest(s)
+			req.Run.RequireCurrent = true
+			_, err := m.VerifyIntegration(t.Context(), c, req, verificationBudget)
+			require.ErrorIs(t, err, ErrRefused)
+		})
+	}
+}
+func TestWorktreeLinkedBase(t *testing.T) {
+	t.Parallel()
+	_, a, _ := worktrees(t)
+	m := New(t.TempDir(), a, quartz.NewReal())
+	defer m.Close()
+	gitTest(t, a, "commit", "--allow-empty", "-m", "linked")
+	r := &pb.CompareWorktreesRequest{Inputs: &pb.WorktreeInputs{Dir: a, Base: "HEAD", Selectors: []string{a}}}
+	res, err := m.CompareWorktrees(t.Context(), channel.Caller{}, r, verificationBudget)
+	require.NoError(t, err)
+	require.Equal(t, strings.TrimSpace(gitTest(t, a, "rev-parse", "HEAD")), res.Base)
+	r.PinnedBase = res.Base
+	gitTest(t, a, "commit", "--allow-empty", "-m", "move")
+	res, err = m.CompareWorktrees(t.Context(), channel.Caller{}, r, verificationBudget)
+	require.NoError(t, err)
+	require.Equal(t, r.PinnedBase, res.Base)
+	require.NotEqual(t, res.Base, res.ObservedBase)
+}
+
+func TestIntegrationMissingLog(t *testing.T) {
+	t.Parallel()
+	m, c, _ := verificationFixture(t)
+	dir, err := m.storage(c)
+	require.NoError(t, err)
+	run := isolatedVerificationRun("g", m.clock.Now())
+	require.NoError(t, saveNew(filepath.Join(dir, "job_"+run.Id), &pb.VerifyIntegrationResponse{Run: run, State: "passed", Cleanup: "complete"}))
+	got, err := m.VerifyIntegration(t.Context(), c, &pb.VerifyIntegrationRequest{Action: "status", Id: run.Id}, verificationBudget)
+	require.NoError(t, err)
+	require.True(t, got.LogsUnavailable)
+	require.Equal(t, "passed", got.State)
+}
+
+func TestIntegrationCommitExclusions(t *testing.T) {
+	t.Parallel()
+	m, c, s := verificationFixture(t)
+	s.Inputs.Committed = true
+	require.NoError(t, os.WriteFile(filepath.Join(m.home, "shared"), []byte("excluded"), 0600))
+	require.NoError(t, os.WriteFile(filepath.Join(m.home, "ignored-by-selection"), nil, 0600))
+	snap, err := m.PreviewIntegration(t.Context(), c, &pb.PreviewIntegrationRequest{Inputs: s.Inputs}, verificationBudget)
+	require.NoError(t, err)
+	require.NotEmpty(t, snap.Id)
+	require.Contains(t, snap.Checkouts[0].Unstaged, "shared")
+	require.Contains(t, snap.Checkouts[0].Untracked, "ignored-by-selection")
+}
+
+func TestIntegrationExpiredVisibility(t *testing.T) {
+	t.Parallel()
+	m, c, s := verificationFixture(t)
+	dir, err := m.storage(c)
+	require.NoError(t, err)
+	s.Expires = m.clock.Now().Unix() - 1
+	require.NoError(t, save(filepath.Join(dir, s.Id), s))
+	res, err := m.InspectIntegration(t.Context(), c, &pb.InspectIntegrationRequest{Id: "s_", CompleteId: true}, verificationBudget)
+	require.NoError(t, err)
+	require.Empty(t, res.MatchingIds)
+}
+func TestIntegrationSweepDetail(t *testing.T) {
+	t.Parallel()
+	clock := testutil.NewQuartzMock(t)
+	m := New(t.TempDir(), t.TempDir(), clock)
+	defer m.Close()
+	c := channel.LocalAgentCaller(userid.MustNew("test"))
+	run := isolatedVerificationRun("h", clock.Now())
+	res, err := m.VerifyIntegration(t.Context(), c, &pb.VerifyIntegrationRequest{Action: "prepare", Id: run.Id, Run: run}, verificationBudget)
+	require.NoError(t, err)
+	budget := int64(proto.Size(res) + verificationEnvelopeBytes + 24)
+	require.NoError(t, checkJobBudget(res, budget))
+	res.State = "running"
+	res.ChunkLimit = 0
+	require.NoError(t, save(filepath.Dir(res.Directory), res))
+	clock.Advance(launchWindow).MustWait(t.Context())
+	got, err := m.VerifyIntegration(t.Context(), c, &pb.VerifyIntegrationRequest{Action: "status", Offset: -1, Id: run.Id}, budget)
+	require.NoError(t, err)
+	require.Equal(t, "interrupted", got.State)
 }

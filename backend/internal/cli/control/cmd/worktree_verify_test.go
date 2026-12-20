@@ -404,6 +404,7 @@ func TestVerifyFollowVerdictPrecedence(t *testing.T) {
 		code      int
 	}{
 		{"stale", []string{verifyTestSource}, "passed", "stale", "stale", "complete", cli.ExitRefused},
+		{"unknown", []string{verifyTestSource}, "passed", "unknown", "unverifiable", "complete", cli.ExitRefused},
 		{"partial", []string{verifyTestSource, "worker-B"}, "failed", "current", "unknown", "partial", cli.ExitUnavailable},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -483,6 +484,10 @@ func TestVerifySnapshotTextExplainsConflictAndWorkingEdits(t *testing.T) {
 	require.Contains(t, out.String(), "Unstaged edits supersede staged content in test.go")
 	require.Contains(t, out.String(), "No candidate created. No checkouts changed.")
 	require.Contains(t, out.String(), "worktree overlap --worker id:worker-A --base main --dir '/tmp/work tree' --check-merge -- branch:feature branch:tests")
+	out.Reset()
+	report.Inputs.Working, report.Inputs.Committed = false, true
+	require.NoError(t, report.RenderText(&out))
+	require.NotContains(t, out.String(), "worktree overlap")
 }
 
 func TestVerifyReplayDirectCaptureUsesResolvedInputs(t *testing.T) {

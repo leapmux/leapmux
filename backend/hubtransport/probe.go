@@ -163,6 +163,7 @@ func (p *prober) runProbe(done chan struct{}, logger *slog.Logger) {
 		p.undecidedUntil = p.now().Add(undecidedCooldown)
 	}
 	p.mu.Unlock()
+	close(done)
 
 	if result == verdictUnsupported {
 		p.logNoH2COnce.Do(func() {
@@ -170,7 +171,6 @@ func (p *prober) runProbe(done chan struct{}, logger *slog.Logger) {
 				"endpoint", p.endpointURL)
 		})
 	}
-	close(done)
 }
 
 // probe runs one probe under its own deadline.

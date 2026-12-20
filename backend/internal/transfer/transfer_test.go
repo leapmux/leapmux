@@ -514,11 +514,12 @@ func TestTransferParentMovesAfterCheck(t *testing.T) {
 			require.NoError(t, os.Mkdir(parentDir, 0700))
 			return renameStaged(root, stage, name, replace)
 		})
-		require.NoError(t, err)
 		if moveSucceeded {
+			require.ErrorContains(t, err, "published")
 			_, err = os.Lstat(dest)
 			require.ErrorIs(t, err, fs.ErrNotExist)
 		} else {
+			require.NoError(t, err)
 			require.NoError(t, os.Rename(parentDir, moved))
 		}
 		published := filepath.Join(moved, "out")

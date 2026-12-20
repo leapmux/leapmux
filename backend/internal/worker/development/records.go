@@ -103,6 +103,38 @@ func load(dir string, msg proto.Message) error {
 	return proto.Unmarshal(b, msg)
 }
 
+func removeSourceRecord(path string) error {
+	if err := os.RemoveAll(path); err != nil {
+		return err
+	}
+	return atomicfile.SyncDirectory(filepath.Dir(path))
+}
+
+// A fixed entry count gives random access by file offset. Keep the wire
+// budget independent of the number of files in each storage block.
+const manifestBlockEntries = 256
+
+func manifestPath(dir string, index int64) string {
+	return filepath.Join(dir, fmt.Sprintf("manifest-%d.pb", index/manifestBlockEntries))
+}
+
+func saveManifest(dir string, files []*pb.CandidateFile) error {
+	for offset := 0; ; offset += manifestBlockEntries {
+		end := min(len(files), offset+manifestBlockEntries)
+		page := &pb.InspectIntegrationResponse{Files: files[offset:end], Eof: end == len(files)}
+		b, err := proto.Marshal(page)
+		if err != nil {
+			return err
+		}
+		if err = atomicfile.WriteFileDurable(manifestPath(dir, int64(offset)), b, 0600); err != nil {
+			return err
+		}
+		if end-offset < manifestBlockEntries {
+			return nil
+		}
+	}
+}
+
 func resolveRecord(dir, id string) (string, error) {
 	if len(id) < 6 || !strings.HasPrefix(id, "s_") && !strings.HasPrefix(id, "r_") || strings.ContainsAny(id, "/\\:.") {
 		return "", errors.New("expected a snapshot or run ID")
@@ -165,24 +197,34 @@ func activeRun(run *pb.VerificationRun, now time.Time) bool {
 	return now.Before(time.Unix(run.Expires, 0).Add(2*retention+skew)) && !inactiveRun(run)
 }
 
+func visibleSnapshot(dir string, s *pb.PreviewIntegrationResponse, now time.Time) bool {
+	return s.Expires > now.Unix() || pinned(dir, s.Id, now)
+}
+
 func pinned(dir, id string, now time.Time) bool {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return true
 	}
+	pins, ok := activeSnapshots(dir, entries, now)
+	return !ok || pins[id]
+}
+
+func activeSnapshots(dir string, entries []os.DirEntry, now time.Time) (map[string]bool, bool) {
+	pins := map[string]bool{}
 	for _, e := range entries {
-		if !strings.HasPrefix(e.Name(), "r_") {
+		if !e.IsDir() || !runID.MatchString(e.Name()) {
 			continue
 		}
 		var run pb.VerificationRun
 		if load(filepath.Join(dir, e.Name()), &run) != nil {
-			return true
+			return nil, false
 		}
-		if run.SnapshotId == id && activeRun(&run, now) {
-			return true
+		if activeRun(&run, now) {
+			pins[run.SnapshotId] = true
 		}
 	}
-	return false
+	return pins, true
 }
 
 func (m *Manager) scheduleSweep() {
@@ -209,13 +251,19 @@ func (m *Manager) scheduleSweep() {
 func (m *Manager) sweepOwner(dir string) {
 	now := m.clock.Now()
 	entries, _ := os.ReadDir(dir)
+	pins, known := activeSnapshots(dir, entries, now)
 	for _, e := range entries {
 		if !e.IsDir() {
 			continue
 		}
 		path := filepath.Join(dir, e.Name())
-		if m.running[path] != nil {
+		if m.running[path] != nil || m.imports[path] != nil {
 			continue
+		}
+		if pending := m.pendingResults[path]; pending != nil {
+			if m.persistResult(path, pending) != nil {
+				continue
+			}
 		}
 		var expired bool
 		switch {
@@ -227,7 +275,7 @@ func (m *Manager) sweepOwner(dir string) {
 			expired = !m.staging[path]
 		case strings.HasPrefix(e.Name(), "s_"):
 			var s pb.PreviewIntegrationResponse
-			expired = load(path, &s) == nil && s.Expires <= now.Unix() && !pinned(dir, s.Id, now)
+			expired = known && load(path, &s) == nil && s.Expires <= now.Unix() && !pins[s.Id]
 		case strings.HasPrefix(e.Name(), "r_"):
 			var run pb.VerificationRun
 			expired = load(path, &run) == nil && now.After(time.Unix(run.Expires, 0).Add(retention)) && !activeRun(&run, now)
@@ -280,9 +328,21 @@ func (m *Manager) InspectIntegration(ctx context.Context, c channel.Caller, r *p
 			return nil, err
 		}
 		result := &pb.InspectIntegrationResponse{}
+		now := m.clock.Now()
+		var pins map[string]bool
+		known := false
+		if strings.HasPrefix(r.Id, "s_") {
+			pins, known = activeSnapshots(dir, entries, now)
+		}
 		for _, e := range entries {
 			if !e.IsDir() || !strings.HasPrefix(e.Name(), r.Id) {
 				continue
+			}
+			if strings.HasPrefix(e.Name(), "s_") {
+				var snapshot pb.PreviewIntegrationResponse
+				if load(filepath.Join(dir, e.Name()), &snapshot) != nil || known && snapshot.Expires <= now.Unix() && !pins[snapshot.Id] {
+					continue
+				}
 			}
 			if len(result.MatchingIds) >= 100 || int64(proto.Size(result)+len(e.Name())+8) > budget {
 				break
@@ -306,7 +366,10 @@ func (m *Manager) InspectIntegration(ctx context.Context, c channel.Caller, r *p
 			if !inactiveRun(run) {
 				return nil, fmt.Errorf("%w: verification is active or unconfirmed", ErrRefused)
 			}
-			return res, os.RemoveAll(path)
+			return res, removeSourceRecord(path)
+		}
+		if err := fitRun(run, budget); err != nil {
+			return nil, err
 		}
 		res.Run = run
 		path = filepath.Join(dir, run.SnapshotId)
@@ -323,9 +386,9 @@ func (m *Manager) InspectIntegration(ctx context.Context, c channel.Caller, r *p
 		if pinned(dir, s.Id, now) {
 			return nil, fmt.Errorf("%w: snapshot has active runs", ErrRefused)
 		}
-		return res, os.RemoveAll(path)
+		return res, removeSourceRecord(path)
 	}
-	if s.Expires <= now.Unix() && !pinned(dir, s.Id, now) {
+	if !visibleSnapshot(dir, s, now) {
 		if res.Run != nil {
 			res.Freshness = "expired"
 			return res, checkBudget(res, budget)
@@ -338,11 +401,22 @@ func (m *Manager) InspectIntegration(ctx context.Context, c channel.Caller, r *p
 		return res, err
 	}
 	if r.Files {
-		var manifest pb.InspectIntegrationResponse
-		if err = load(filepath.Join(path, "manifest"), &manifest); err != nil {
+		if r.Offset < 0 {
+			return nil, errors.New("invalid manifest offset")
+		}
+		b, err := os.ReadFile(manifestPath(path, r.Offset))
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, errors.New("invalid manifest offset")
+		}
+		if err != nil {
 			return nil, err
 		}
-		if r.Offset < 0 || r.Offset > int64(len(manifest.Files)) {
+		var manifest pb.InspectIntegrationResponse
+		if err = proto.Unmarshal(b, &manifest); err != nil {
+			return nil, err
+		}
+		index := int(r.Offset % manifestBlockEntries)
+		if index > len(manifest.Files) {
 			return nil, errors.New("invalid manifest offset")
 		}
 		res.Eof = true
@@ -350,7 +424,7 @@ func (m *Manager) InspectIntegration(ctx context.Context, c channel.Caller, r *p
 			return nil, err
 		}
 		remaining := budget - verificationEnvelopeBytes - int64(proto.Size(res))
-		for _, f := range manifest.Files[r.Offset:] {
+		for _, f := range manifest.Files[index:] {
 			remaining -= int64(protowire.SizeTag(2) + protowire.SizeBytes(proto.Size(f)))
 			if remaining < 0 {
 				if len(res.Files) == 0 {
@@ -360,12 +434,12 @@ func (m *Manager) InspectIntegration(ctx context.Context, c channel.Caller, r *p
 			}
 			res.Files = append(res.Files, f)
 		}
-		res.Eof = int(r.Offset)+len(res.Files) == len(manifest.Files)
+		res.Eof = manifest.Eof && index+len(res.Files) == len(manifest.Files)
 		return res, nil
 	}
 	if res.Run == nil {
 		res.Snapshot = s
 	}
-	res.Freshness = freshness(ctx, s)
+	res.Freshness = m.inspectFreshness(ctx, s)
 	return res, checkBudget(res, budget)
 }

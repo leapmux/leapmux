@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -13,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/leapmux/leapmux/channelwire"
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	rpc "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
@@ -118,29 +120,45 @@ func (d *execDiagnostics) text() string {
 }
 
 func runWorkerExecWithReceipt(inv *cli.Invocation, status string, spec *pb.ProcessSpec) error {
+	lock, err := lockControlOutput(status, false)
+	if err != nil {
+		return err
+	}
+	defer lock.close()
+	status = lock.path
 	if _, err := os.Lstat(status); err == nil {
 		return cli.Newf(cli.CodeConflict, "choose a new status file").WithExitCode(cli.ExitRefused)
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	var code int
-	err := atomicfile.CreateStreamDurable(status, 0600, func(out io.Writer) error {
+	var observed workerExecResult
+	err = atomicfile.CreateStreamDurable(status, 0600, func(out io.Writer) error {
 		var diagnostics execDiagnostics
 		receiptInv, printer := *inv, *inv.Printer
 		printer.NoticeOut = &diagnostics
 		receiptInv.Printer = &printer
 		receiptInv.Context = logging.WithLogger(inv.Context, slog.New(slog.NewTextHandler(&diagnostics, &slog.HandlerOptions{Level: logging.Level})))
 		result, exitCode, runErr := executeWorkerProcess(&receiptInv, spec)
+		observed = result
 		code = exitCode
 		result.Diagnostics = diagnostics.text()
 		key := "data"
 		if runErr != nil {
 			key = "error"
-			result.Outcome = ""
+			if result.Outcome == "unknown" {
+				result.Outcome = ""
+			}
 		}
 		return json.NewEncoder(out).Encode(map[string]workerExecResult{key: result})
 	})
 	if err != nil {
+		if observed.ExitCode != nil {
+			return fmt.Errorf("command exited with code %d, but status file publication failed: %w", *observed.ExitCode, err)
+		}
+		if observed.Outcome != "" {
+			return fmt.Errorf("command outcome %s, but status file publication failed: %w", observed.Outcome, err)
+		}
 		return err
 	}
 	if code != 0 {
@@ -184,7 +202,10 @@ func executeWorkerProcess(inv *cli.Invocation, spec *pb.ProcessSpec) (workerExec
 			code = cli.ExitInterrupted
 		}
 		result = workerExecResult{Origin: "leapmux", Outcome: outcome, Code: problem.Code, Message: problem.Message,
-			Disposition: "outcome_unknown", Hints: problem.Hints, Candidates: problem.Candidates}
+			Hints: problem.Hints, Candidates: problem.Candidates}
+		if outcome == "unknown" {
+			result.Disposition = "outcome_unknown"
+		}
 	}
 	return result, code, err
 }
@@ -195,7 +216,7 @@ func streamProcess(ctx context.Context, inv *cli.Invocation, w workerCall, spec 
 	if err := w.Call(ctx, method, &pb.ExecuteProcessRequest{Start: spec}, &first); err != nil {
 		return err
 	}
-	if first.Id == "" || first.ChunkLimit <= 0 || first.ChunkLimit > 64<<10 {
+	if first.Id == "" || first.ChunkLimit <= 0 || first.ChunkLimit > channelwire.MaxDevelopmentChunk {
 		return errors.New("invalid process session")
 	}
 	ctx, cancel := context.WithCancelCause(ctx)
@@ -213,13 +234,20 @@ func streamProcess(ctx context.Context, inv *cli.Invocation, w workerCall, spec 
 		}
 	}
 	if spec.Stdin {
+		input, release := commandInput(ctx, inv.Stdin)
+		finished := make(chan struct{})
+		defer func() { cancel(nil); <-finished; release() }()
 		go func() {
+			defer close(finished)
 			buf := make([]byte, first.ChunkLimit)
 			for ctx.Err() == nil {
-				n, readErr := inv.Stdin.Read(buf)
-				if readErr != nil && readErr != io.EOF {
-					cancel(readErr)
-					return
+				n, readErr := input.Read(buf)
+				if n == 0 && readErr != io.EOF {
+					if readErr != nil {
+						cancel(readErr)
+						return
+					}
+					continue
 				}
 				if ctx.Err() != nil {
 					return
@@ -232,6 +260,10 @@ func streamProcess(ctx context.Context, inv *cli.Invocation, w workerCall, spec 
 					if cli.FromError(err).Code != cli.CodeNotFound {
 						cancel(err)
 					}
+					return
+				}
+				if readErr != nil && readErr != io.EOF {
+					cancel(readErr)
 					return
 				}
 				if readErr == io.EOF || ack.Failure != "" {

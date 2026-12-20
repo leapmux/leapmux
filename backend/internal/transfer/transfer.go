@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/util/useronly"
 )
 
 const MaxBytes int64 = 2 << 30
@@ -24,7 +25,21 @@ type Source struct {
 	Directory, Executable bool
 }
 
-func (s *Source) Close() error { return errors.Join(s.File.Close(), os.Remove(s.File.Name())) }
+func (s *Source) Close() error { return s.File.Close() }
+
+// NewSpool removes the directory entry before writing any payload. The OS
+// releases the data when the last handle closes, including on process exit.
+// useronly.CreateTemp shares deletion on Windows.
+func NewSpool() (*os.File, error) {
+	file, err := useronly.CreateTemp(os.TempDir(), "leapmux-transfer-*")
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Remove(file.Name()); err != nil {
+		return nil, errors.Join(err, file.Close(), os.Remove(file.Name()))
+	}
+	return file, nil
+}
 
 type limitedWriter struct {
 	ctx       context.Context
@@ -45,7 +60,7 @@ func (w *limitedWriter) Write(p []byte) (int, error) {
 }
 
 func Prepare(ctx context.Context, opts *pb.TransferOptions, stdin io.Reader) (*Source, error) {
-	file, err := os.CreateTemp("", "leapmux-transfer-*")
+	file, err := NewSpool()
 	if err != nil {
 		return nil, err
 	}
@@ -244,7 +259,16 @@ func publish(ctx context.Context, o *pb.TransferOptions, in io.Reader, rename fu
 	if err = ctx.Err(); err != nil {
 		return 0, err
 	}
-	return count, rename(root, tmp, name, old != nil)
+	if err := rename(root, tmp, name, old != nil); err != nil {
+		return 0, err
+	}
+	// Only the pinned directory can receive the rename. If another
+	// process moved it, do not delete the published file or retry.
+	current, err = reopenTransferParent(root, name)
+	if err != nil {
+		return count, fmt.Errorf("published in the original directory, but the destination directory changed: %w", err)
+	}
+	return count, current.Close()
 }
 
 func renameStaged(root *os.Root, stage, name string, replace bool) error {

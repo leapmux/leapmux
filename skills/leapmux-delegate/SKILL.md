@@ -156,7 +156,7 @@ Never trust a delegated summary blindly:
    leapmux worktree verify --worker "id:$W1" --snapshot "$SNAP" --require-current -- task lint-backend
    ```
 
-   Substitute the actual base and project checks. Stop on each failure. Resolve conflicts with the responsible agents. Record the run IDs and inspect uncertain outcomes before retrying. Confirm the inputs are current before integrating. Merge or cherry-pick only when authorized. Recheck the integrated result when it differs from the verified candidate.
+   Substitute the actual base and project checks. Stop on each failure. Resolve conflicts with the responsible agents. Record the run IDs and inspect uncertain outcomes before retrying. Confirm the inputs are current before integrating. Merge or cherry-pick only when authorized. Run the checks again on the integrated branch before closing agents. A merge resolution or a check that needs Git history can change the result.
 3. After you integrate the verified commits, close the exact cohort with `leapmux agent close "$A1" "$A2" --worktree keep`. Inspect each checkout again before removal. Use the same recorded Worker ID and verified absolute path for both commands. The plain `worktree remove` also deletes the checkout's branch, and only when the branch's commits are merged into the main checkout's HEAD or into the branch's upstream. A merge inside a linked worktree does not count, because the command reads HEAD through the repository's common directory. In every other case, such as a cherry-pick or an apply, pass `--keep-branch`. Never pass `--force` unless the user asks.
 
    ```sh

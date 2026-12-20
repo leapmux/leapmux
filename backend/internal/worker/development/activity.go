@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -82,17 +83,30 @@ func (m *Manager) InspectWorktreeActivity(ctx context.Context, _ channel.Caller,
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
 	res := &pb.InspectWorktreeActivityResponse{}
-	processes, err := ps.ProcessesWithContext(ctx)
+	var group sync.WaitGroup
+	var forgeErr, listenerErr error
+	var conns []netinfo.ConnectionStat
+	group.Go(func() {
+		work, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		res.PullRequest, forgeErr = pullRequest(work, root)
+	})
+	group.Go(func() {
+		work, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		conns, listenerErr = netinfo.ConnectionsWithContext(work, "tcp")
+	})
+	scan, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	processes, err := ps.ProcessesWithContext(scan)
 	if err != nil {
 		res.Warnings = append(res.Warnings, "process inspection unavailable")
 	}
 	ids := map[int32]bool{}
 	partial := false
 	for _, p := range processes {
-		dir, err := p.CwdWithContext(ctx)
+		dir, err := p.CwdWithContext(scan)
 		if err != nil || dir == "" {
 			partial = true
 			continue
@@ -101,7 +115,7 @@ func (m *Manager) InspectWorktreeActivity(ctx context.Context, _ channel.Caller,
 		if err != nil || !filepath.IsLocal(rel) {
 			continue
 		}
-		name, err := p.NameWithContext(ctx)
+		name, err := p.NameWithContext(scan)
 		if err != nil || name == "" {
 			partial = true
 		}
@@ -112,8 +126,8 @@ func (m *Manager) InspectWorktreeActivity(ctx context.Context, _ channel.Caller,
 	if partial {
 		res.Warnings = append(res.Warnings, "some process details are unavailable")
 	}
-	conns, err := netinfo.ConnectionsWithContext(ctx, "tcp")
-	if err != nil {
+	group.Wait()
+	if listenerErr != nil {
 		res.Warnings = append(res.Warnings, "listening port inspection unavailable")
 	}
 	for _, conn := range conns {
@@ -123,9 +137,8 @@ func (m *Manager) InspectWorktreeActivity(ctx context.Context, _ channel.Caller,
 	}
 	slices.Sort(res.Processes)
 	slices.Sort(res.Listeners)
-	res.PullRequest, err = pullRequest(ctx, root)
-	if err != nil {
-		res.Warnings = append(res.Warnings, err.Error())
+	if forgeErr != nil {
+		res.Warnings = append(res.Warnings, forgeErr.Error())
 	}
 	if int64(proto.Size(res))+64 > budget {
 		return nil, fmt.Errorf("%w: activity exceeds channel budget", ErrRefused)

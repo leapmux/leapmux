@@ -9,6 +9,7 @@
  * without repeating the OAuth login flow.
  */
 
+import type { Buffer } from 'node:buffer'
 import { execFile, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
@@ -413,6 +414,28 @@ export async function runCLILocalText(args: string[], options?: {
     LEAPMUX_CONTROL_CONFIG_DIR: configDir,
   }
   return execTextCLI(binaryPath, args, env, options?.cwd, options?.allowNonZero ?? false)
+}
+
+/** Preserve byte streams and return the child exit code, including nonzero exits. */
+export async function runCLIBinary(cli: CLIConfigDir, args: string[], input?: Buffer) {
+  const { binaryPath, cliArgs, env } = controlProcess(cli, args, undefined, false)
+  const command = execFileAsync(binaryPath, cliArgs, {
+    encoding: 'buffer',
+    env,
+    killSignal: 'SIGKILL',
+    timeout: 30_000,
+  })
+  command.child.stdin?.end(input)
+  try {
+    const { stdout, stderr } = await command
+    return { code: 0, stdout, stderr }
+  }
+  catch (err) {
+    const failure = err as { code?: number | string, stdout: Buffer, stderr: Buffer }
+    if (typeof failure.code !== 'number')
+      throw err
+    return { code: failure.code, stdout: failure.stdout, stderr: failure.stderr }
+  }
 }
 
 async function execTextCLI(

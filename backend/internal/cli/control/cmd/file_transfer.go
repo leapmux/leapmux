@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"time"
 
+	"github.com/leapmux/leapmux/channelwire"
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	rpc "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
@@ -49,7 +50,7 @@ func runTransfer(inv *cli.Invocation, put bool) (any, error) {
 	}
 	local, remote := inv.Arg("local"), inv.Arg("remote")
 	o := &pb.TransferOptions{Path: remote, Recursive: boolFlag(inv, "recursive"), DryRun: boolFlag(inv, "dry-run"), Mkdir: boolFlag(inv, "mkdir"), Overwrite: boolFlag(inv, "overwrite")}
-	if local == "" || remote == "" || remote == "-" || local == "-" && (o.Recursive || !put && inv.Printer.Format != cli.FormatText) {
+	if local == "" || remote == "" || remote == "-" || local == "-" && (o.Recursive || !put && !o.DryRun && inv.Printer.Format != cli.FormatText) {
 		return nil, cli.Usagef("provide a local path or - and an absolute Worker path")
 	}
 	s, err := openStreamSession(inv)
@@ -77,16 +78,7 @@ func runTransfer(inv *cli.Invocation, put bool) (any, error) {
 			result.Failure = cause.Message
 		}
 		if o.DryRun {
-			if printErr := inv.Printer.Result(result); printErr != nil {
-				return nil, errors.Join(err, printErr)
-			}
-			if inv.Printer.Format == cli.FormatNDJSON {
-				problem := cli.FromError(err)
-				if printErr := inv.Printer.FailureRecord(problem); printErr != nil {
-					return nil, errors.Join(err, printErr)
-				}
-				return nil, &cli.ExitStatus{Code: problem.ExitCode()}
-			}
+			return nil, inv.Printer.PartialResult(result, err)
 		}
 		return nil, err
 	}
@@ -98,7 +90,13 @@ func runTransfer(inv *cli.Invocation, put bool) (any, error) {
 
 func uploadSource(ctx context.Context, inv *cli.Invocation, w workerCall, local string, o *pb.TransferOptions, result *transferResult) error {
 	const method = rpc.WorkerDevelopmentServiceUploadFilesProcedure
-	src, err := transfer.Prepare(ctx, &pb.TransferOptions{Path: local, Recursive: o.Recursive}, inv.Stdin)
+	var input io.Reader
+	if local == "-" {
+		var release func()
+		input, release = commandInput(ctx, inv.Stdin)
+		defer release()
+	}
+	src, err := transfer.Prepare(ctx, &pb.TransferOptions{Path: local, Recursive: o.Recursive}, input)
 	if err != nil {
 		return err
 	}
@@ -109,7 +107,7 @@ func uploadSource(ctx context.Context, inv *cli.Invocation, w workerCall, local 
 	if err = w.Call(ctx, method, &pb.UploadFilesRequest{Open: o}, &open); err != nil || o.DryRun {
 		return err
 	}
-	if open.Id == "" || open.ChunkLimit <= 0 || open.ChunkLimit > 64<<10 {
+	if open.Id == "" || open.ChunkLimit <= 0 || open.ChunkLimit > channelwire.MaxDevelopmentChunk {
 		return errors.New("invalid upload session")
 	}
 	done := false

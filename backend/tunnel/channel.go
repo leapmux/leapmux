@@ -696,8 +696,7 @@ type TransportClosedError struct{ cause error }
 func (e *TransportClosedError) Error() string { return e.cause.Error() }
 func (e *TransportClosedError) Unwrap() error { return e.cause }
 
-// recordCloseErr records the first transport error that ended the channel's
-// receive loop so callers waking on ch.ctx.Done() receive the underlying
+// recordCloseErr records the first transport error that ended the channel so callers waking on ch.ctx.Done() receive the underlying
 // failure (such as a WebSocket CloseError) instead of context.Canceled.
 func (ch *Channel) recordCloseErr(err error) {
 	if err == nil {
@@ -809,16 +808,11 @@ func (ch *Channel) waitForRPCResponse(ctx context.Context, respCh <-chan *leapmu
 		defer fallbackTimer.Stop(callRequestTimeoutTag)
 		fallbackCh = fallbackTimer.C
 	}
+	// The receiver never closes respCh. A peer can close the channel
+	// immediately after sending a complete response.
+	var resp *leapmuxv1.InnerRpcResponse
 	select {
-	case resp := <-respCh:
-		// No closed/nil arm: respCh is never closed and recvLoop never delivers nil
-		// (see Close). A close-time wake-up arrives on ch.ctx.Done() below instead --
-		// an arm here claiming otherwise would tell the next reader that a bare
-		// receive is safe, which is the one thing that would hang forever.
-		if err := channelwire.ErrorOf(resp.GetError()); err != nil {
-			return nil, err
-		}
-		return resp, nil
+	case resp = <-respCh:
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	case <-fallbackCh:
@@ -827,8 +821,16 @@ func (ch *Channel) waitForRPCResponse(ctx context.Context, respCh <-chan *leapmu
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		return nil, ch.closedErr()
+		select {
+		case resp = <-respCh:
+		default:
+			return nil, ch.closedErr()
+		}
 	}
+	if err := channelwire.ErrorOf(resp.GetError()); err != nil {
+		return nil, err
+	}
+	return resp, nil
 }
 
 // SendRPCNoWait sends an inner RPC after atomically installing all handlers.
@@ -1126,7 +1128,11 @@ func (ch *Channel) sendInnerRaw(ctx context.Context, correlationID uint64, msg *
 			}
 			writeCtx, cancelWrite := context.WithTimeout(ch.ctx, channelFrameWriteTimeout)
 			defer cancelWrite()
-			return channelwire.WriteChannelMessage(writeCtx, ch.ws, frame)
+			err = channelwire.WriteChannelMessage(writeCtx, ch.ws, frame)
+			if err != nil && !ch.Closed() {
+				ch.recordCloseErr(err)
+			}
+			return err
 		}); err != nil {
 		// An encrypt failure (nonce exhaustion) abandons this message BETWEEN
 		// chunks and a write failure means the transport is broken: either way
@@ -1530,7 +1536,7 @@ func (ch *Channel) routeResponse(correlationID uint64, resp *leapmuxv1.InnerRpcR
 // own request via deliverRPCError, mirroring the worker's per-request sendError,
 // so one bad frame never tears down the shared channel.
 func (ch *Channel) deliverTooLarge(correlationID uint64, message string) {
-	logging.FromContext(ch.ctx).Warn("tunnel channel frame rejected; erroring request",
+	logging.FromContext(ch.ctx).Warn("tunnel channel rejected the frame and failed the request",
 		"channel_id", ch.channelID, "correlation_id", correlationID, "reason", message)
 	ch.deliverRPCError(correlationID, errCodeResourceExhausted, message)
 }

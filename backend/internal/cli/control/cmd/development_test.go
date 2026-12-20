@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/coder/quartz"
-	"github.com/leapmux/leapmux/channelwire"
+
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	rpc "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
@@ -34,12 +34,7 @@ func (d developmentIPC) DispatchWith(ctx context.Context, c channel.Caller, req 
 		return
 	}
 	err := d.manager.ExecuteProcess(ctx, c, &r, 16384, func(res *pb.ExecuteProcessResponse) {
-		b, err := proto.Marshal(res)
-		if err != nil {
-			_ = w.SendError(int32(codes.Internal), err.Error())
-			return
-		}
-		_ = w.SendResponse(channelwire.NewPayloadResponse(b))
+		writeProtoResponse(w, res)
 	})
 	if err != nil {
 		_ = w.SendError(int32(codes.InvalidArgument), err.Error())
@@ -96,12 +91,7 @@ type execFrames struct{ frames []*pb.ExecuteProcessResponse }
 func (d *execFrames) DispatchWith(_ context.Context, _ channel.Caller, _ *pb.InnerRpcRequest, w channel.ResponseWriter) {
 	frame := d.frames[0]
 	d.frames = d.frames[1:]
-	b, err := proto.Marshal(frame)
-	if err != nil {
-		_ = w.SendError(int32(codes.Internal), err.Error())
-		return
-	}
-	_ = w.SendResponse(channelwire.NewPayloadResponse(b))
+	writeProtoResponse(w, frame)
 }
 
 func TestDevelopmentCLIIdleFrame(t *testing.T) {
@@ -124,12 +114,7 @@ func (d *overlapSequence) DispatchWith(_ context.Context, _ channel.Caller, _ *p
 	}
 	next := d.replies[0]
 	d.replies = d.replies[1:]
-	b, err := proto.Marshal(next)
-	if err != nil {
-		_ = w.SendError(int32(codes.Internal), err.Error())
-		return
-	}
-	_ = w.SendResponse(channelwire.NewPayloadResponse(b))
+	writeProtoResponse(w, next)
 }
 
 func TestDevelopmentCLIFollowOnlyMeaningfulChanges(t *testing.T) {

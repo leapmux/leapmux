@@ -1,34 +1,13 @@
-import type { CLIConfigDir } from './helpers/cli'
 import { Buffer } from 'node:buffer'
-import { spawn } from 'node:child_process'
 import { copyFileSync, existsSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { basename, delimiter, join } from 'node:path'
 import process from 'node:process'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
-import { controlProcess, mintCLITokenForAdmin, runCLI, runCLIText } from './helpers/cli'
+import { mintCLITokenForAdmin, runCLI, runCLIBinary, runCLIText } from './helpers/cli'
 import { withNativeWorker } from './helpers/nativeWorker'
 import { createTestDirectory } from './helpers/runDirectory'
 import { addWorktree, commitFile, git, initGitRepo } from './helpers/worktree'
-
-async function binaryCLI(cli: CLIConfigDir, args: string[], input?: Buffer) {
-  const { binaryPath, cliArgs, env } = controlProcess(cli, args, undefined, false)
-  const child = spawn(binaryPath, cliArgs, { env })
-  const stdout: Buffer[] = []
-  const stderr: Buffer[] = []
-  child.stdout.on('data', chunk => stdout.push(chunk))
-  child.stderr.on('data', chunk => stderr.push(chunk))
-  const code = await new Promise<number | null>((resolve, reject) => {
-    child.on('error', reject)
-    child.on('close', resolve)
-    child.stdin.end(input)
-  })
-  return {
-    code,
-    stdout: Buffer.concat(stdout),
-    stderr: Buffer.concat(stderr),
-  }
-}
 
 test('preserves binary streams and refuses accidental replacement', async ({ leapmuxServer }) => {
   const cli = await mintCLITokenForAdmin(leapmuxServer)
@@ -36,11 +15,11 @@ test('preserves binary streams and refuses accidental replacement', async ({ lea
   const input = Buffer.from([0, 255, 13, 10, 37, 128])
   const file = join(dir, 'remote')
   const flags = ['--worker', leapmuxServer.workerId]
-  const upload = await binaryCLI(cli, ['file', 'put', ...flags, '-', file], input)
+  const upload = await runCLIBinary(cli, ['file', 'put', ...flags, '-', file], input)
   expect(upload.code, upload.stderr.toString()).toBe(0)
   expect(readFileSync(file)).toEqual(input)
-  expect((await binaryCLI(cli, ['file', 'put', ...flags, '-', file], Buffer.from('replace'))).code).toBe(5)
-  const downloaded = await binaryCLI(cli, ['file', 'get', ...flags, file, '-'])
+  expect((await runCLIBinary(cli, ['file', 'put', ...flags, '-', file], Buffer.from('replace'))).code).toBe(5)
+  const downloaded = await runCLIBinary(cli, ['file', 'get', ...flags, file, '-'])
   expect(downloaded.code, downloaded.stderr.toString()).toBe(0)
   expect(downloaded.stdout).toEqual(input)
   await runCLI(cli, [
@@ -52,7 +31,7 @@ test('preserves binary streams and refuses accidental replacement', async ({ lea
   ])
   expect(readFileSync(join(dir, 'copy'))).toEqual(input)
   const receipt = join(dir, 'status')
-  const result = await binaryCLI(cli, [
+  const result = await runCLIBinary(cli, [
     'worker',
     'exec',
     leapmuxServer.workerId,

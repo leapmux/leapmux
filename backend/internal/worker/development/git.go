@@ -16,6 +16,7 @@ import (
 	"unicode/utf8"
 
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/envutil"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
 	"github.com/leapmux/leapmux/util/pathutil"
 	"github.com/leapmux/leapmux/util/procutil"
@@ -24,6 +25,7 @@ import (
 // gitSpace keeps writes, attributes and merge configuration off the source repository.
 type gitSpace struct {
 	dir, objects, format string
+	normalizeText        bool
 	sourceAttributes     []byte
 	mergePolicy          mergePolicy
 }
@@ -92,7 +94,12 @@ func (g *gitSpace) init(ctx context.Context) error {
 		}
 	}
 	g.sourceAttributes = attributes
-	attributes = append(attributes, "\n* -text -ident -filter -working-tree-encoding -eol -crlf\n"...)
+	if g.normalizeText {
+		// Compare with Git's built-in eol rules but never run an external filter.
+		attributes = append(attributes, "\n* -filter -working-tree-encoding\n"...)
+	} else {
+		attributes = append(attributes, "\n* -text -ident -filter -working-tree-encoding -eol -crlf\n"...)
+	}
 	return os.WriteFile(filepath.Join(info, "attributes"), attributes, 0600)
 }
 func (g gitSpace) treeDiff(ctx context.Context, a, b string) ([]string, error) {
@@ -188,34 +195,11 @@ func (g gitSpace) merge(ctx context.Context, current, next string) (string, *pb.
 	if err != nil && !conflicted {
 		return "", nil, err
 	}
-	parts := gitutil.SplitNUL([]byte(raw))
-	if len(parts) < 2 || !utf8.ValidString(raw) {
-		return "", nil, errors.New("invalid merge result from Git")
+	result, err := parseMergeResult(raw, conflicted)
+	if err != nil {
+		return "", nil, err
 	}
-	stageEnd := slices.Index(parts[1:], "") + 1
-	if stageEnd == 0 {
-		return "", nil, errors.New("invalid merge paths from Git")
-	}
-	var candidates, reasons []string
-	for i := stageEnd + 1; i < len(parts); {
-		count, parseErr := strconv.Atoi(parts[i])
-		if parseErr != nil || count < 0 || count > len(parts)-i-3 {
-			return "", nil, errors.New("invalid merge message from Git")
-		}
-		kind, message := parts[i+count+1], parts[i+count+2]
-		if kind == "Auto-merging" {
-			if count != 1 {
-				return "", nil, errors.New("invalid content merge path from Git")
-			}
-			candidates = append(candidates, parts[i+1])
-		}
-		if conflicted {
-			reasons = append(reasons, strings.TrimSpace(message))
-		}
-		i += count + 3
-	}
-	slices.Sort(candidates)
-	unsupported, err := g.unsupportedMergePaths(ctx, current, slices.Compact(candidates))
+	unsupported, err := g.unsupportedMergePaths(ctx, current, result.candidates)
 	if err != nil {
 		return "", nil, err
 	}
@@ -225,10 +209,46 @@ func (g gitSpace) merge(ctx context.Context, current, next string) (string, *pb.
 		}, nil
 	}
 	if conflicted {
-		return "", &pb.MergeCheck{State: "conflict", Paths: parts[1:stageEnd], Detail: strings.Join(reasons, "\n")}, nil
+		return "", &pb.MergeCheck{State: "conflict", Paths: result.conflicts, Detail: result.detail}, nil
 	}
-	nextCommit, err := g.commit(ctx, parts[0], current, next)
+	nextCommit, err := g.commit(ctx, result.tree, current, next)
 	return nextCommit, &pb.MergeCheck{State: "clean"}, err
+}
+
+type mergeResult struct {
+	tree, detail          string
+	candidates, conflicts []string
+}
+
+func parseMergeResult(raw string, conflicted bool) (mergeResult, error) {
+	parts := gitutil.SplitNUL([]byte(raw))
+	if len(parts) < 2 || !utf8.ValidString(raw) {
+		return mergeResult{}, errors.New("invalid merge result from Git")
+	}
+	stageEnd := slices.Index(parts[1:], "") + 1
+	if stageEnd == 0 {
+		return mergeResult{}, errors.New("invalid merge paths from Git")
+	}
+	var candidates, reasons []string
+	for i := stageEnd + 1; i < len(parts); {
+		count, parseErr := strconv.Atoi(parts[i])
+		if parseErr != nil || count < 0 || count > len(parts)-i-3 {
+			return mergeResult{}, errors.New("invalid merge message from Git")
+		}
+		kind, message := parts[i+count+1], parts[i+count+2]
+		if kind == "Auto-merging" {
+			if count != 1 {
+				return mergeResult{}, errors.New("invalid content merge path from Git")
+			}
+			candidates = append(candidates, parts[i+1])
+		}
+		if conflicted {
+			reasons = append(reasons, strings.TrimSpace(message))
+		}
+		i += count + 3
+	}
+	slices.Sort(candidates)
+	return mergeResult{tree: parts[0], candidates: slices.Compact(candidates), conflicts: parts[1:stageEnd], detail: strings.Join(reasons, "\n")}, nil
 }
 
 func (g gitSpace) unsupportedMergePaths(ctx context.Context, current string, candidates []string) ([]string, error) {
@@ -298,7 +318,7 @@ func parseStagedIndexDelta(data string) (string, error) {
 	return delta.String(), nil
 }
 
-func (g gitSpace) capture(ctx context.Context, entry gitutil.WorktreeEntry, common string, include map[string]int) (capturedCheckout, error) {
+func (g gitSpace) capture(ctx context.Context, entry gitutil.WorktreeEntry, common string, include map[string]int, committed bool) (capturedCheckout, error) {
 	path := entry.Path
 	var captured capturedCheckout
 	read := func(args ...string) (string, error) { return g.git(ctx, nil, append([]string{"-C", path}, args...)...) }
@@ -324,6 +344,15 @@ func (g gitSpace) capture(ctx context.Context, entry gitutil.WorktreeEntry, comm
 	if ref != want {
 		return captured, errors.New("checkout branch changed during capture")
 	}
+	captured.gitDir, captured.head = native.GitDir, head
+	if committed {
+		tree, err := read("rev-parse", "HEAD^{tree}")
+		if err != nil {
+			return captured, err
+		}
+		captured.staged, captured.trackedWorking, captured.working = tree, tree, tree
+		return captured, nil
+	}
 	index, err := read("ls-files", "--stage", "-z")
 	if err != nil {
 		return captured, err
@@ -340,7 +369,17 @@ func (g gitSpace) capture(ctx context.Context, entry gitutil.WorktreeEntry, comm
 			return captured, errors.New("unresolved, sparse or assume-unchanged index")
 		}
 	}
-	others, err := read("ls-files", "--others", "--exclude-standard", "-z")
+	// ls-files does not run clean filters. Let it read the Worker's
+	// exclusion rules without inheriting repository routing overrides.
+	cmd := g.command(ctx, "-C", path, "ls-files", "--others", "--exclude-standard", "-z")
+	cmd.Env = envutil.FilterEnv(cmd.Env, "GIT_CONFIG_GLOBAL", "HOME", "XDG_CONFIG_HOME", "USERPROFILE")
+	for _, key := range []string{"HOME", "USERPROFILE", "XDG_CONFIG_HOME"} {
+		if value, ok := os.LookupEnv(key); ok {
+			cmd.Env = append(cmd.Env, key+"="+value)
+		}
+	}
+	raw, err := cmd.Output()
+	others := string(raw)
 	if err != nil {
 		return captured, err
 	}
@@ -377,8 +416,12 @@ func (g gitSpace) capture(ctx context.Context, entry gitutil.WorktreeEntry, comm
 	if _, err = g.git(ctx, strings.NewReader(index), "update-index", "-z", "--index-info"); err != nil {
 		return captured, err
 	}
+	fileMode, err := read("config", "--type=bool", "--default=true", "core.fileMode")
+	if err != nil {
+		return captured, err
+	}
 	update := func(args ...string) error {
-		_, err := g.git(ctx, nil, append([]string{"-C", path, "--git-dir=" + filepath.Join(g.dir, ".git"), "--work-tree=" + path, "add"}, args...)...)
+		_, err := g.git(ctx, nil, append([]string{"-C", path, "-c", "core.fileMode=" + fileMode, "--git-dir=" + filepath.Join(g.dir, ".git"), "--work-tree=" + path, "add"}, args...)...)
 		return err
 	}
 	if err = update("-u"); err != nil {
@@ -404,7 +447,7 @@ func (g gitSpace) capture(ctx context.Context, entry gitutil.WorktreeEntry, comm
 			return captured, err
 		}
 	}
-	captured.gitDir, captured.head, captured.staged, captured.untracked = native.GitDir, head, staged, untracked
+	captured.staged, captured.untracked = staged, untracked
 	captured.trackedWorking = working
 	return captured, nil
 }

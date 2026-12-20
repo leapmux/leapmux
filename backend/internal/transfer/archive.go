@@ -116,7 +116,7 @@ func copyRegular(root *os.Root, name string, before fs.FileInfo, out io.Writer) 
 	if !before.Mode().IsRegular() || before.Size() > MaxBytes {
 		return fmt.Errorf("unsupported file %q", name)
 	}
-	f, err := root.Open(name)
+	f, err := root.OpenFile(name, os.O_RDONLY|captureFlags, 0)
 	if err != nil {
 		return err
 	}

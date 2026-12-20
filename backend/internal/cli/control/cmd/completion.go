@@ -504,7 +504,7 @@ func completeWorktrees(cmd *cobra.Command, word string, selectors bool) ([]strin
 		}
 		var out []string
 		add := func(value, label string) {
-			if value != "" && strings.HasPrefix(value, word) && termsanitize.SingleLine(value) == value && strings.TrimSpace(value) == value {
+			if value != "" && strings.HasPrefix(value, word) && termsanitize.SingleLine(value) == value {
 				out = append(out, formatCompletionCandidate(value, label))
 			}
 		}

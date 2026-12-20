@@ -160,6 +160,7 @@ message PreviewIntegrationResponse {
   int64 expires = 8;
   string refusal = 9;
   string object_format = 10;
+  string merge_policy_revision = 11;
 }
 message InspectIntegrationRequest {
   string id = 1;
@@ -219,6 +220,10 @@ message VerifyIntegrationRequest {
   bool allow_transfer = 6;
   string target = 7;
   TargetResult observation = 8;
+  // Read only the final bytes of the retained log.
+  bool log_tail = 9;
+  // Size of the target launch descriptor. Preflight sends no command bytes.
+  int64 launch_bytes = 10;
 }
 message VerifyIntegrationResponse {
   VerificationRun run = 1;
@@ -232,4 +237,5 @@ message VerifyIntegrationResponse {
   bool eof = 9;
   int32 chunk_limit = 10;
   bool truncated = 11;
+  bool logs_unavailable = 12;
 }

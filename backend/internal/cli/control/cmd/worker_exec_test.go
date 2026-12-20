@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/leapmux/leapmux/hubtransport"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control/controltest"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
@@ -231,7 +233,6 @@ func TestWorkerExecChannelCloseReceipt(t *testing.T) {
 			args := []string{"worker", "exec", "worker-B", "--status-file", receipt}
 			code := cli.CodeUnavailable
 			if transport == "sibling relay" {
-				code = cli.CodeWorkerOffline
 				h.relayFromWorkerA.Store(true)
 				endpoint, err := hubtransport.New(h.url)
 				require.NoError(t, err)
@@ -315,3 +316,140 @@ func TestWorkerExecStatusSeparatesConnectionNotices(t *testing.T) {
 		})
 	}
 }
+
+func TestWorkerExecTimeoutReceipt(t *testing.T) {
+	startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A")}, execResultFixture{result: &pb.ExecuteProcessResponse{TimedOut: true}})
+	t.Setenv(controlenv.WorkerIDVariable, "worker-A")
+	receipt := filepath.Join(t.TempDir(), "status")
+	result := runControlText(t, "wk", "exec", "self", "--status-file", receipt, "--", "program")
+	require.Equal(t, cli.ExitWaitEnded, result.Code)
+	data, err := os.ReadFile(receipt)
+	require.NoError(t, err)
+	var saved struct{ Error workerExecResult }
+	require.NoError(t, json.Unmarshal(data, &saved))
+	require.Equal(t, "timed_out", saved.Error.Outcome)
+	require.Empty(t, saved.Error.Disposition)
+}
+
+type unusualInput struct{ empty bool }
+
+func (r *unusualInput) Read(p []byte) (int, error) {
+	if !r.empty {
+		r.empty = true
+		return 0, nil
+	}
+	return copy(p, "last"), io.ErrUnexpectedEOF
+}
+
+func TestWorkerExecInputContract(t *testing.T) {
+	var reads atomic.Int32
+	written := make(chan string, 1)
+	disp := funcDispatcher(func(ctx context.Context, _ channel.Caller, req *pb.InnerRpcRequest, w channel.ResponseWriter) {
+		var in pb.ExecuteProcessRequest
+		if err := proto.Unmarshal(req.Payload, &in); err != nil {
+			t.Error(err)
+			return
+		}
+		switch {
+		case in.Start != nil:
+			writeProtoResponse(w, &pb.ExecuteProcessResponse{Id: "process", ChunkLimit: 128})
+		case in.Cancel:
+			writeProtoResponse(w, &pb.ExecuteProcessResponse{})
+		case len(in.Input) > 0:
+			written <- string(in.Input)
+			writeProtoResponse(w, &pb.ExecuteProcessResponse{})
+		default:
+			if reads.Add(1) > 1 {
+				writeProtoResponse(w, &pb.ExecuteProcessResponse{Failure: "duplicate reader"})
+				return
+			}
+			<-ctx.Done()
+		}
+	})
+	startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A")}, disp)
+	t.Setenv(controlenv.WorkerIDVariable, "worker-A")
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	code := cli.Execute(ctx, leapmuxRoot(NewCommand()), []string{"wk", "exec", "self", "--stdin", "--", "cat"}, &unusualInput{}, io.Discard, io.Discard)
+	require.NotZero(t, code)
+	require.LessOrEqual(t, reads.Load(), int32(1))
+	select {
+	case data := <-written:
+		require.Equal(t, "last", data)
+	default:
+		t.Fatal("lost final bytes")
+	}
+}
+
+func TestWorkerExecStatusCollision(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	var calls atomic.Int32
+	disp := funcDispatcher(func(ctx context.Context, _ channel.Caller, req *pb.InnerRpcRequest, w channel.ResponseWriter) {
+		var in pb.ExecuteProcessRequest
+		if err := proto.Unmarshal(req.Payload, &in); err != nil {
+			t.Error(err)
+			return
+		}
+		if in.Start != nil && calls.Add(1) == 1 {
+			close(entered)
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return
+			}
+		}
+		execResultFixture{result: &pb.ExecuteProcessResponse{ExitCode: proto.Int32(17)}}.DispatchWith(ctx, channel.Caller{}, req, w)
+	})
+	startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A")}, disp)
+	t.Setenv(controlenv.WorkerIDVariable, "worker-A")
+	dest := filepath.Join(t.TempDir(), "status")
+	args := []string{"wk", "exec", "self", "--status-file", dest, "--", "program"}
+	live := runControlLive(t, args...)
+	ctx := testutil.DeadlineContext(t)
+	receive(t, ctx, entered)
+	second := runControlText(t, args...)
+	err := os.WriteFile(dest, []byte("external"), 0600)
+	close(release)
+	first := receive(t, ctx, live.code)
+	require.NoError(t, err)
+	require.Equal(t, int32(1), calls.Load())
+	require.Equal(t, cli.ExitRefused, second.Code)
+	require.NotZero(t, first)
+	require.Contains(t, receive(t, ctx, live.errOut.lines), "17")
+	data, err := os.ReadFile(dest)
+	require.NoError(t, err)
+	require.Equal(t, "external", string(data))
+}
+
+type stalledInput struct {
+	File    *os.File
+	entered chan struct{}
+}
+
+func (s *stalledInput) Read(b []byte) (int, error) { close(s.entered); return s.File.Read(b) }
+func TestFileTransferInputCancel(t *testing.T) {
+	r, w, err := os.Pipe()
+	require.NoError(t, err)
+	defer func() { _ = r.Close() }()
+	defer func() { _ = w.Close() }()
+	stalled := &stalledInput{File: r, entered: make(chan struct{})}
+	startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A")}, execResultFixture{})
+	t.Setenv(controlenv.WorkerIDVariable, "worker-A")
+	ctx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	finished := make(chan int, 1)
+	go func() {
+		finished <- cli.Execute(ctx, leapmuxRoot(NewCommand()), []string{"file", "put", "--worker", "self", "-", "/dest"}, stalled, io.Discard, io.Discard)
+	}()
+	receive(t, testutil.DeadlineContext(t), stalled.entered)
+	cancel(cli.ErrInterrupted)
+	select {
+	case code := <-finished:
+		require.Equal(t, cli.ExitInterrupted, code)
+	case <-time.After(2 * time.Second):
+		_ = w.Close()
+		<-finished
+		t.Fatal("stdin read did not stop")
+	}
+}
+func (s *stalledInput) SetReadDeadline(d time.Time) error { return s.File.SetReadDeadline(d) }

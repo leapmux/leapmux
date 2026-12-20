@@ -149,3 +149,29 @@ func TestDevelopmentComparisonChecksRequestBudget(t *testing.T) {
 	require.EqualValues(t, codes.FailedPrecondition, writer.errors[0].code)
 	require.Contains(t, writer.errors[0].message, "request exceeds")
 }
+
+func TestDevelopmentComparisonMode(t *testing.T) {
+	t.Parallel()
+	_, d, _ := setupTestService(t)
+	root := initRepo(t)
+	r := &pb.CompareWorktreesRequest{Inputs: &pb.WorktreeInputs{Dir: root, Base: "HEAD", Working: true}}
+	w := newTestWriter()
+	dispatch(d, rpc.WorkerDevelopmentServiceCompareWorktreesProcedure, r, w)
+	require.Len(t, w.errors, 1)
+	require.EqualValues(t, codes.InvalidArgument, w.errors[0].code)
+}
+func TestDevelopmentComparisonModeBudget(t *testing.T) {
+	t.Parallel()
+	_, d, _ := setupTestService(t)
+	root := initRepo(t)
+	for i := range 50 {
+		require.NoError(t, os.WriteFile(filepath.Join(root, strings.Repeat("a", i+1)), nil, 0600))
+	}
+	req := &pb.CompareWorktreesRequest{Inputs: &pb.WorktreeInputs{Dir: root, Base: "HEAD"}, Paths: []string{"a"}}
+	data, err := proto.Marshal(req)
+	require.NoError(t, err)
+	writer := comparisonBudgetWriter{testResponseWriter: newTestWriter(), budget: 1024}
+	dispatchTestRequest(d, t.Context(), channel.LocalAgentCaller(userid.MustNew("user-1")), &pb.InnerRpcRequest{Method: rpc.WorkerDevelopmentServiceCompareWorktreesProcedure, Payload: data}, writer)
+	require.Empty(t, writer.errors)
+	require.Len(t, writer.responses, 1)
+}

@@ -7,6 +7,8 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+const captureFlags = 0
+
 type fileRenameInformation struct {
 	replaceIfExists uint32
 	rootDirectory   windows.Handle

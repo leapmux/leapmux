@@ -23,6 +23,7 @@ import (
 )
 
 type process struct {
+	owner  *procutil.ProcessOwner
 	input  sync.Mutex
 	read   sync.Mutex
 	stdin  io.WriteCloser
@@ -73,7 +74,31 @@ func command(ctx context.Context, spec *pb.ProcessSpec, dir string) (*exec.Cmd, 
 			return nil, errors.New("invalid environment assignment")
 		}
 	}
-	cmd := exec.CommandContext(ctx, spec.Argv[0], spec.Argv[1:]...)
+	program := spec.Argv[0]
+	if filepath.Base(program) == program {
+		for i := len(spec.Env) - 1; i >= 0; i-- {
+			key, path, _ := strings.Cut(spec.Env[i], "=")
+			if key != "PATH" && (runtime.GOOS != "windows" || !strings.EqualFold(key, "PATH")) {
+				continue
+			}
+			program = ""
+			for _, base := range filepath.SplitList(path) {
+				if !filepath.IsAbs(base) {
+					continue
+				}
+				if resolved, err := exec.LookPath(filepath.Join(base, spec.Argv[0])); err == nil {
+					program = resolved
+					break
+				}
+			}
+			if program == "" {
+				return nil, fmt.Errorf("cannot find %q in the supplied PATH", spec.Argv[0])
+			}
+			break
+		}
+	}
+	cmd := exec.CommandContext(ctx, program, spec.Argv[1:]...)
+	cmd.Args[0] = spec.Argv[0]
 	cmd.Dir = dir
 	cmd.Env = envutil.PinEnv(envutil.StripByPrefix(cmd.Environ(), "LEAPMUX_CONTROL_"), spec.Env...)
 	procutil.DetachFromTerminal(cmd)
@@ -125,10 +150,11 @@ func (p *commandOutputPipe) Read(buf []byte) (int, error) {
 // trackedCommand keeps the pipe and process results independent. os/exec
 // suppresses its copy error when the native wait also returns an ExitError.
 type trackedCommand struct {
-	owner        *procutil.ProcessOwner
-	readEnds     [2]*commandOutputPipe
-	copyErrors   chan error
-	stopTracking func() error
+	owner              *procutil.ProcessOwner
+	readEnds           [2]*commandOutputPipe
+	copyErrors         chan error
+	stopTracking       func() error
+	cleanupUnconfirmed bool
 }
 
 func startTrackedCommand(cmd *exec.Cmd, clock quartz.Clock, stdout, stderr io.Writer) (*trackedCommand, error) {
@@ -189,6 +215,9 @@ func (c *trackedCommand) closeOutput() {
 func (c *trackedCommand) wait(ctx context.Context, stopDeadline context.CancelFunc) (*pb.ExecuteProcessResponse, error) {
 	waitErr := c.owner.Wait()
 	cause := context.Cause(ctx)
+	if cause != nil && !c.owner.CanceledWhileRunning() && c.owner.ProcessState() != nil && c.owner.ProcessState().Success() {
+		cause = nil
+	}
 	if stopDeadline != nil {
 		stopDeadline()
 	}
@@ -201,6 +230,7 @@ func (c *trackedCommand) wait(ctx context.Context, stopDeadline context.CancelFu
 	for range c.readEnds {
 		drainErr = errors.Join(drainErr, <-c.copyErrors)
 	}
+	c.cleanupUnconfirmed = cleanupErr != nil || errors.Is(drainErr, os.ErrDeadlineExceeded)
 	return commandOutcome(c.owner, cause, waitErr, cleanupErr, drainErr), cause
 }
 
@@ -234,6 +264,11 @@ func commandOutcome(owner *procutil.ProcessOwner, cause, waitErr, cleanupErr, dr
 		res.Failure = err.Error()
 	}
 	return res
+}
+
+func (m *Manager) processDeadline(duration time.Duration, stop context.CancelCauseFunc) context.CancelFunc {
+	timer := m.clock.AfterFunc(duration, func() { stop(context.DeadlineExceeded) })
+	return func() { timer.Stop() }
 }
 
 func (m *Manager) startProcess(c channel.Caller, spec *pb.ProcessSpec, limit int32) (*pb.ExecuteProcessResponse, error) {
@@ -287,6 +322,7 @@ func (m *Manager) startProcess(c channel.Caller, spec *pb.ProcessSpec, limit int
 		m.retire(s, 0)
 		return nil, err
 	}
+	p.owner = owned.owner
 	started = true
 	stopInput := func() bool { return false }
 	if stdin := p.stdin; stdin != nil {
@@ -295,8 +331,7 @@ func (m *Manager) startProcess(c channel.Caller, spec *pb.ProcessSpec, limit int
 	}
 	var stopTimeout context.CancelFunc
 	if spec.TimeoutMs > 0 {
-		timer := m.clock.AfterFunc(time.Duration(spec.TimeoutMs)*time.Millisecond, func() { stop(context.DeadlineExceeded) })
-		stopTimeout = func() { timer.Stop() }
+		stopTimeout = m.processDeadline(time.Duration(spec.TimeoutMs)*time.Millisecond, stop)
 	}
 	go func() {
 		defer m.jobs.Done()
@@ -385,6 +420,11 @@ func (p *process) writeInput(r *pb.ExecuteProcessRequest) (*pb.ExecuteProcessRes
 	}
 	closed := errors.Is(err, os.ErrClosed) || processInputPipeClosed(err)
 	if closed || r.Eof {
+		// A child may leave its parent as soon as stdin reaches EOF.
+		// CaptureBeforeStop retains any capture error for the final result.
+		if r.Eof && !closed && runtime.GOOS != "windows" {
+			_ = p.owner.CaptureBeforeStop()
+		}
 		closeErr := p.stdin.Close()
 		p.stdin = nil
 		if closeErr != nil && !errors.Is(closeErr, os.ErrClosed) {

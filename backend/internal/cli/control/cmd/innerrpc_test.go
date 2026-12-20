@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/leapmux/leapmux/channelwire"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -617,4 +618,28 @@ func TestCallInnerRPCProcessInputUsesUntimedIPCLane(t *testing.T) {
 	require.Error(t, err)
 	require.Equal(t, cli.CodeUnavailable, cli.FromError(err).Code)
 	require.NoError(t, <-inputDone)
+}
+
+func TestCallBulk(t *testing.T) {
+	startSpawnIPC(t, &recordingHub{}, funcDispatcher(func(ctx context.Context, _ channel.Caller, _ *leapmuxv1.InnerRpcRequest, w channel.ResponseWriter) {
+		select {
+		case <-time.After(120 * time.Millisecond):
+			writeProtoResponse(w, &leapmuxv1.ExecuteProcessResponse{})
+		case <-ctx.Done():
+		}
+	}))
+	peer, err := control.NewClientFromEnv("")
+	require.NoError(t, err)
+	ipc := peer.(*control.WorkerIPCClient)
+	capped := *ipc.HTTPClient
+	capped.Timeout = 50 * time.Millisecond
+	ipc.HTTPClient = &capped
+	call := workerCall{ipc: ipc, workerID: "worker-A"}
+	for method, request := range map[string]proto.Message{
+		leapmuxv1connect.WorkerDevelopmentServiceDownloadFilesProcedure:     &leapmuxv1.DownloadFilesRequest{Open: &leapmuxv1.TransferOptions{Path: "/source"}},
+		leapmuxv1connect.WorkerDevelopmentServiceUploadFilesProcedure:       &leapmuxv1.UploadFilesRequest{Finish: true},
+		leapmuxv1connect.WorkerDevelopmentServiceVerifyIntegrationProcedure: &leapmuxv1.VerifyIntegrationRequest{Action: "ready"},
+	} {
+		t.Run(method, func(t *testing.T) { require.NoError(t, call.Call(t.Context(), method, request, nil)) })
+	}
 }

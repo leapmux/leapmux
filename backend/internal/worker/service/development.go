@@ -30,111 +30,156 @@ func registerDevelopmentHandlers(d ownerOnlyRegistrar, svc *Service) {
 	registerDevelopment(d, svc, rpc.WorkerDevelopmentServiceUploadFilesProcedure, svc.development.UploadFiles)
 	registerDevelopment(d, svc, rpc.WorkerDevelopmentServiceDownloadFilesProcedure, svc.development.DownloadFiles)
 	registerDevelopment(d, svc, rpc.WorkerDevelopmentServiceInspectWorktreeActivityProcedure, svc.development.InspectWorktreeActivity)
-	registerDevelopment(d, svc, rpc.WorkerDevelopmentServiceCompareWorktreesProcedure, svc.development.CompareWorktrees)
-	registerDevelopment(d, svc, rpc.WorkerDevelopmentServicePreviewIntegrationProcedure, svc.development.PreviewIntegration)
-	registerDevelopment(d, svc, rpc.WorkerDevelopmentServiceInspectIntegrationProcedure, svc.development.InspectIntegration)
-	registerDevelopment(d, svc, rpc.WorkerDevelopmentServiceVerifyIntegrationProcedure, svc.development.VerifyIntegration)
+	registerOwnerGuarded(d, rpc.WorkerDevelopmentServiceCompareWorktreesProcedure, dispatchTracked, svc.handleCompareWorktrees)
+	registerOwnerGuarded(d, rpc.WorkerDevelopmentServicePreviewIntegrationProcedure, dispatchTracked, svc.handlePreviewIntegration)
+	registerOwnerGuarded(d, rpc.WorkerDevelopmentServiceInspectIntegrationProcedure, dispatchTracked, svc.handleInspectIntegration)
+	registerOwnerGuarded(d, rpc.WorkerDevelopmentServiceVerifyIntegrationProcedure, dispatchTracked, svc.handleVerifyIntegration)
 }
 
 func registerDevelopment[T any, R decodedRequest[T], Out proto.Message](d ownerOnlyRegistrar, svc *Service, method string, call func(context.Context, channel.Caller, R, int64) (Out, error)) {
 	registerOwnerGuarded(d, method, dispatchTracked, func(ctx context.Context, c channel.Caller, r R, w channel.ResponseWriter) {
 		budget := svc.payloadBudget(w)
-		var inputs *pb.WorktreeInputs
-		var filters []func(string) bool
-		switch req := any(r).(type) {
-		case *pb.CompareWorktreesRequest:
-			if int64(proto.Size(req)) > budget {
-				_ = w.SendError(int32(codes.FailedPrecondition), "comparison request exceeds channel budget, select fewer worktrees or paths")
-				return
-			}
-			inputs = req.Inputs
-			for _, p := range req.Paths {
-				if strings.HasSuffix(p, "/") {
-					p += "**"
-				}
-				match, err := compilePathGlobPattern(p)
-				if err != nil || !filepath.IsLocal(p) {
-					sendInvalidArgument(w, "provide a repository-relative path or glob")
-					return
-				}
-				filters = append(filters, match)
-			}
-		case *pb.PreviewIntegrationRequest:
-			if refuseUngranted(w, c, pb.Scope_SCOPE_FILE_READ) {
-				return
-			}
-			inputs = req.Inputs
-		case *pb.InspectIntegrationRequest:
-			if refuseUngranted(w, c, pb.Scope_SCOPE_FILE_READ) {
-				return
-			}
-			if strings.HasPrefix(req.Id, "r_") && refuseUngranted(w, c, pb.Scope_SCOPE_WORKER_EXEC) {
-				return
-			}
-		case *pb.VerifyIntegrationRequest:
-			if req.Action == "reserve" || req.Action == "record" || req.Action == "lookup" {
-				if refuseUngranted(w, c, pb.Scope_SCOPE_GIT_READ) || refuseUngranted(w, c, pb.Scope_SCOPE_FILE_READ) {
-					return
-				}
-				if (req.Action == "reserve" || req.Action == "lookup") && req.GetRun().GetSource() != svc.WorkerID {
-					sendInvalidArgument(w, "wrong source Worker")
-					return
-				}
-			}
-			if req.Action == "prepare" && req.GetRun().GetSource() != svc.WorkerID && !req.AllowTransfer {
-				sendPermissionDenied(w, "remote verification requires --allow-transfer")
-				return
-			}
-		}
-		if inputs != nil {
-			if len(inputs.IncludeUntracked) > 0 && refuseUngranted(w, c, pb.Scope_SCOPE_FILE_READ) {
-				return
-			}
-			expectedBranches := map[string]string{}
-			for i, s := range inputs.Selectors {
-				if s == "self" {
-					sel, err := svc.resolveCallingWorktree(ctx, c)
-					if err != nil {
-						sendValidationError(w, err)
-						return
-					}
-					inputs.Selectors[i] = "path:" + sel.GetPath()
-				} else if name, ok := strings.CutPrefix(s, "branch:"); ok {
-					_, entry, err := svc.resolveGitWorktree(ctx, inputs.Dir, &pb.GitWorktreeSelector{Selector: &pb.GitWorktreeSelector_Branch{Branch: name}})
-					if errors.Is(err, errGitWorktreeAmbiguous) {
-						_ = w.SendErrorWithDetails(int32(codes.NotFound), err.Error(), pb.RpcErrorDomain_RPC_ERROR_DOMAIN_UNSPECIFIED, pb.RpcErrorReason_RPC_ERROR_REASON_AMBIGUOUS_WORKTREE)
-						return
-					}
-					if errors.Is(err, errGitWorktreeNotFound) {
-						sendNotFoundError(w, err.Error())
-						return
-					}
-					if err != nil {
-						sendValidationError(w, err)
-						return
-					}
-					inputs.Selectors[i] = "path:" + entry.Path
-					expectedBranches[entry.Path] = entry.Branch
-				}
-			}
-			if len(expectedBranches) > 0 {
-				ctx = development.WithExpectedWorktreeBranches(ctx, expectedBranches)
-			}
-		}
 		out, err := call(ctx, c, r, budget)
-		if err != nil {
-			sendDevelopmentError(w, method, err)
+		sendDevelopmentResult(w, method, out, err)
+	})
+}
+
+func sendDevelopmentResult(w channel.ResponseWriter, method string, out proto.Message, err error) {
+	if err != nil {
+		sendDevelopmentError(w, method, err)
+		return
+	}
+	sendProtoResponse(w, out)
+}
+
+func (svc *Service) resolveDevelopmentInputs(ctx context.Context, c channel.Caller, inputs *pb.WorktreeInputs, w channel.ResponseWriter) (context.Context, bool) {
+	if inputs != nil {
+		expectedBranches := map[string]string{}
+		for i, s := range inputs.Selectors {
+			if s == "self" {
+				sel, err := svc.resolveCallingWorktree(ctx, c)
+				if err != nil {
+					sendValidationError(w, err)
+					return ctx, false
+				}
+				inputs.Selectors[i] = "path:" + sel.GetPath()
+			} else if name, ok := strings.CutPrefix(s, "branch:"); ok {
+				_, entry, err := svc.resolveGitWorktree(ctx, inputs.Dir, &pb.GitWorktreeSelector{Selector: &pb.GitWorktreeSelector_Branch{Branch: name}})
+				if errors.Is(err, errGitWorktreeAmbiguous) {
+					_ = w.SendErrorWithDetails(int32(codes.NotFound), err.Error(), pb.RpcErrorDomain_RPC_ERROR_DOMAIN_UNSPECIFIED, pb.RpcErrorReason_RPC_ERROR_REASON_AMBIGUOUS_WORKTREE)
+					return ctx, false
+				}
+				if errors.Is(err, errGitWorktreeNotFound) {
+					sendNotFoundError(w, err.Error())
+					return ctx, false
+				}
+				if err != nil {
+					sendValidationError(w, err)
+					return ctx, false
+				}
+				inputs.Selectors[i] = "path:" + entry.Path
+				expectedBranches[entry.Path] = entry.Branch
+			}
+		}
+		if len(expectedBranches) > 0 {
+			ctx = development.WithExpectedWorktreeBranches(ctx, expectedBranches)
+		}
+	}
+	return ctx, true
+}
+
+func (svc *Service) handleCompareWorktrees(ctx context.Context, c channel.Caller, req *pb.CompareWorktreesRequest, w channel.ResponseWriter) {
+	const method = rpc.WorkerDevelopmentServiceCompareWorktreesProcedure
+	budget := svc.payloadBudget(w)
+	var filters []func(string) bool
+
+	if len(req.Inputs.GetIncludeUntracked()) > 0 && refuseUngranted(w, c, pb.Scope_SCOPE_FILE_READ) {
+		return
+	}
+	if req.Inputs.GetCommitted() || req.Inputs.GetWorking() || len(req.Inputs.GetIncludeUntracked()) > 0 {
+		sendInvalidArgument(w, "comparison supports tracked working changes only")
+		return
+	}
+	if int64(proto.Size(req)) > budget {
+		_ = w.SendError(int32(codes.FailedPrecondition), "comparison request exceeds channel budget, select fewer worktrees or paths")
+		return
+	}
+
+	for _, p := range req.Paths {
+		if strings.HasSuffix(p, "/") {
+			p += "**"
+		}
+		match, err := compilePathGlobPattern(p)
+		if err != nil || !filepath.IsLocal(p) {
+			sendInvalidArgument(w, "provide a repository-relative path or glob")
 			return
 		}
-		if result, ok := any(out).(*pb.CompareWorktreesResponse); ok {
-			svc.decorateComparison(ctx, c, result, filters)
-			if int64(proto.Size(result)) > budget {
-				_ = w.SendError(int32(codes.FailedPrecondition), "comparison with attached tabs exceeds channel budget, select fewer checkouts")
-				return
-			}
+		filters = append(filters, match)
+	}
+	ctx, ok := svc.resolveDevelopmentInputs(ctx, c, req.Inputs, w)
+	if !ok {
+		return
+	}
+	out, err := svc.development.CompareWorktrees(ctx, c, req, budget)
+	if err == nil {
+		svc.decorateComparison(ctx, c, out, filters)
+		if int64(proto.Size(out)) > budget {
+			_ = w.SendError(int32(codes.FailedPrecondition), "comparison with attached tabs exceeds channel budget, select fewer checkouts")
+			return
 		}
-		sendProtoResponse(w, out)
-	})
+	}
+	sendDevelopmentResult(w, method, out, err)
+}
+
+func (svc *Service) handlePreviewIntegration(ctx context.Context, c channel.Caller, req *pb.PreviewIntegrationRequest, w channel.ResponseWriter) {
+	const method = rpc.WorkerDevelopmentServicePreviewIntegrationProcedure
+	budget := svc.payloadBudget(w)
+
+	if refuseUngranted(w, c, pb.Scope_SCOPE_FILE_READ) {
+		return
+	}
+
+	ctx, ok := svc.resolveDevelopmentInputs(ctx, c, req.Inputs, w)
+	if !ok {
+		return
+	}
+	out, err := svc.development.PreviewIntegration(ctx, c, req, budget)
+	sendDevelopmentResult(w, method, out, err)
+}
+
+func (svc *Service) handleInspectIntegration(ctx context.Context, c channel.Caller, req *pb.InspectIntegrationRequest, w channel.ResponseWriter) {
+	const method = rpc.WorkerDevelopmentServiceInspectIntegrationProcedure
+	budget := svc.payloadBudget(w)
+
+	if refuseUngranted(w, c, pb.Scope_SCOPE_FILE_READ) {
+		return
+	}
+	if strings.HasPrefix(req.Id, "r_") && refuseUngranted(w, c, pb.Scope_SCOPE_WORKER_EXEC) {
+		return
+	}
+	out, err := svc.development.InspectIntegration(ctx, c, req, budget)
+	sendDevelopmentResult(w, method, out, err)
+}
+
+func (svc *Service) handleVerifyIntegration(ctx context.Context, c channel.Caller, req *pb.VerifyIntegrationRequest, w channel.ResponseWriter) {
+	const method = rpc.WorkerDevelopmentServiceVerifyIntegrationProcedure
+	budget := svc.payloadBudget(w)
+
+	if req.Action == "reserve" || req.Action == "record" || req.Action == "lookup" {
+		if refuseUngranted(w, c, pb.Scope_SCOPE_GIT_READ) || refuseUngranted(w, c, pb.Scope_SCOPE_FILE_READ) {
+			return
+		}
+		if (req.Action == "reserve" || req.Action == "lookup") && req.GetRun().GetSource() != svc.WorkerID {
+			sendInvalidArgument(w, "wrong source Worker")
+			return
+		}
+	}
+	if req.Action == "prepare" && req.GetRun().GetSource() != svc.WorkerID && !req.AllowTransfer {
+		sendPermissionDenied(w, "remote verification requires --allow-transfer")
+		return
+	}
+	out, err := svc.development.VerifyIntegration(ctx, c, req, budget)
+	sendDevelopmentResult(w, method, out, err)
 }
 
 func sendDevelopmentError(w channel.ResponseWriter, method string, err error) {

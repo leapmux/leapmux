@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/fsnotify/fsnotify"
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
@@ -20,10 +21,15 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+type mergeInput struct {
+	checkout *pb.CheckoutChanges
+	tip      string
+}
+
 type comparison struct {
 	gitSpace
 	result *pb.CompareWorktreesResponse
-	tips   []string
+	inputs []mergeInput
 }
 
 func selectEntries(entries []gitutil.WorktreeEntry, selectors []string) ([]gitutil.WorktreeEntry, error) {
@@ -89,7 +95,7 @@ func inspect(ctx context.Context, tmp string, in *pb.WorktreeInputs, pin string,
 	if len(entries) == 0 {
 		return nil, errors.New("no matching worktrees")
 	}
-	g := gitSpace{dir: tmp}
+	g := gitSpace{dir: tmp, normalizeText: !in.Working}
 	format, err := g.git(ctx, nil, "--git-dir="+common, "rev-parse", "--show-object-format")
 	if err != nil {
 		return nil, err
@@ -103,7 +109,7 @@ func inspect(ctx context.Context, tmp string, in *pb.WorktreeInputs, pin string,
 	if ref == "" {
 		ref, rev = "origin/HEAD", "refs/remotes/origin/HEAD"
 	}
-	observed, err := g.git(ctx, nil, "--git-dir="+common, "rev-parse", "--verify", "--end-of-options", rev+"^{commit}")
+	observed, err := g.git(ctx, nil, "-C", in.Dir, "rev-parse", "--verify", "--end-of-options", rev+"^{commit}")
 	if err != nil {
 		if pin == "" {
 			locals, listErr := g.git(ctx, nil, "--git-dir="+common, "for-each-ref", "--format=%(refname)", "refs/heads", "refs/tags")
@@ -147,13 +153,13 @@ func inspect(ctx context.Context, tmp string, in *pb.WorktreeInputs, pin string,
 				continue
 			}
 		}
-		captures[i], failures[i] = g.capture(ctx, entry, common, include)
+		captures[i], failures[i] = g.capture(ctx, entry, common, include, in.Committed)
 	}
 	for i, entry := range entries {
 		var row *pb.CheckoutChanges
 		err := failures[i]
 		if err == nil {
-			current, captureErr := g.capture(ctx, entry, common, include)
+			current, captureErr := g.capture(ctx, entry, common, include, in.Committed)
 			switch {
 			case captureErr != nil:
 				err = fmt.Errorf("checkout changed during capture: %w", captureErr)
@@ -172,7 +178,7 @@ func inspect(ctx context.Context, tmp string, in *pb.WorktreeInputs, pin string,
 				Error: strings.ToValidUTF8(err.Error(), "�"),
 			}
 		}
-		result.Checkouts = append(result.Checkouts, row)
+
 		tip := row.Head
 		if !in.Committed && row.Error == "" && (len(row.Staged)+len(row.Unstaged)+len(include) > 0) {
 			tip, err = g.commit(ctx, row.Tree, row.Head)
@@ -180,7 +186,10 @@ func inspect(ctx context.Context, tmp string, in *pb.WorktreeInputs, pin string,
 				return nil, err
 			}
 		}
-		cmp.tips = append(cmp.tips, tip)
+		cmp.inputs = append(cmp.inputs, mergeInput{row, tip})
+	}
+	for _, input := range cmp.inputs {
+		result.Checkouts = append(result.Checkouts, input.checkout)
 	}
 	for p, count := range include {
 		if count != 1 {
@@ -190,8 +199,20 @@ func inspect(ctx context.Context, tmp string, in *pb.WorktreeInputs, pin string,
 	return cmp, nil
 }
 
+func (c *comparison) policyRevision(ctx context.Context, dir string) (string, error) {
+	policy, err := c.readMergePolicy(ctx, dir)
+	if err != nil {
+		return "", err
+	}
+	c.mergePolicy = policy
+	hash := fnv.New64a()
+	_, _ = fmt.Fprintf(hash, "%q %q %q %q %t", c.sourceAttributes, policy.options, policy.defaultDriver, policy.externalDrivers, policy.renormalize)
+	return fmt.Sprintf("%x", hash.Sum64()), nil
+}
+
 func (c *comparison) pairs(ctx context.Context) error {
-	for i, a := range c.tips {
+	for i, input := range c.inputs {
+		a := input.tip
 		first := ""
 		if a != "" {
 			var verdict *pb.MergeCheck
@@ -200,21 +221,21 @@ func (c *comparison) pairs(ctx context.Context) error {
 			if err != nil {
 				return err
 			}
-			if first == "" {
-				verdict.Sources = []string{c.result.Checkouts[i].Path}
+			if first == "" || len(c.inputs) == 1 {
+				verdict.Sources = []string{input.checkout.Path}
 				c.result.Merges = append(c.result.Merges, verdict)
 			}
 		}
-		for j := i + 1; j < len(c.tips); j++ {
+		for j := i + 1; j < len(c.inputs); j++ {
 			verdict := &pb.MergeCheck{State: "unknown"}
-			if first != "" && c.tips[j] != "" {
+			if first != "" && c.inputs[j].tip != "" {
 				var err error
-				_, verdict, err = c.merge(ctx, first, c.tips[j])
+				_, verdict, err = c.merge(ctx, first, c.inputs[j].tip)
 				if err != nil {
 					return err
 				}
 			}
-			verdict.Sources = []string{c.result.Checkouts[i].Path, c.result.Checkouts[j].Path}
+			verdict.Sources = []string{input.checkout.Path, c.inputs[j].checkout.Path}
 			c.result.Merges = append(c.result.Merges, verdict)
 		}
 	}
@@ -236,17 +257,50 @@ func (m *Manager) CompareWorktrees(ctx context.Context, _ channel.Caller, r *pb.
 		if res.Revision != r.Previous || heartbeat {
 			return res, nil
 		}
-		timer := m.clock.NewTimer(2 * time.Second)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return nil, ctx.Err()
-		case <-m.ctx.Done():
-			timer.Stop()
-			return nil, context.Canceled
-		case <-timer.C:
+		if err := m.waitForCheckoutChanges(ctx, res, deadline); err != nil {
+			return nil, err
 		}
 	}
+}
+
+// Directory events wake an idle observer early. Always recapture at the
+// heartbeat because nested paths and Git metadata may not emit a root event.
+func (m *Manager) waitForCheckoutChanges(ctx context.Context, res *pb.CompareWorktreesResponse, deadline time.Time) error {
+	var changes <-chan fsnotify.Event
+	var failures <-chan error
+	delay := deadline.Sub(m.clock.Now())
+	watcher, err := fsnotify.NewWatcher()
+	if err == nil {
+		defer func() { _ = watcher.Close() }()
+		for _, row := range res.Checkouts {
+			if row.Error != "" {
+				continue
+			}
+			if err = watcher.Add(row.Path); err != nil {
+				break
+			}
+		}
+		changes, failures = watcher.Events, watcher.Errors
+	}
+	if err != nil {
+		delay = min(delay, 2*time.Second)
+	}
+	timer := m.clock.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-m.ctx.Done():
+		return context.Canceled
+	case <-timer.C:
+	case err := <-failures:
+		if err != nil && ctx.Err() != nil {
+			return ctx.Err()
+		}
+		// A watch overflow requires a fresh comparison, just like a change.
+	case <-changes:
+	}
+	return nil
 }
 
 // Revisions describe the captured inputs before the merge. A changed live
@@ -257,7 +311,7 @@ func compare(ctx context.Context, dir string, r *pb.CompareWorktreesRequest, bud
 		return nil, err
 	}
 	res := cmp.result
-	if int64(proto.Size(res))+64 > budget {
+	if len(r.Paths) == 0 && int64(proto.Size(res))+64 > budget {
 		return nil, fmt.Errorf("%w: comparison exceeds channel budget, select fewer checkouts", ErrRefused)
 	}
 	b, err := proto.Marshal(res)
@@ -267,12 +321,11 @@ func compare(ctx context.Context, dir string, r *pb.CompareWorktreesRequest, bud
 	hash := fnv.New64a()
 	_, _ = hash.Write(b)
 	if r.CheckMerge {
-		policy, err := cmp.readMergePolicy(ctx, r.Inputs.Dir)
+		revision, err := cmp.policyRevision(ctx, r.Inputs.Dir)
 		if err != nil {
 			return nil, err
 		}
-		cmp.mergePolicy = policy
-		_, _ = fmt.Fprintf(hash, "%q %q %q %q %t", cmp.sourceAttributes, policy.options, policy.defaultDriver, policy.externalDrivers, policy.renormalize)
+		_, _ = hash.Write([]byte(revision))
 	}
 	res.Revision = fmt.Sprintf("%x", hash.Sum64())
 	pending := "pending:" + res.Revision
@@ -287,7 +340,7 @@ func compare(ctx context.Context, dir string, r *pb.CompareWorktreesRequest, bud
 			res.Merges = []*pb.MergeCheck{{State: "pending"}}
 		}
 	}
-	if int64(proto.Size(res))+64 > budget {
+	if len(r.Paths) == 0 && int64(proto.Size(res))+64 > budget {
 		return nil, fmt.Errorf("%w: comparison exceeds channel budget, select fewer checkouts", ErrRefused)
 	}
 	return res, nil

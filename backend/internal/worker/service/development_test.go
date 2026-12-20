@@ -167,7 +167,7 @@ func TestDevelopmentAccess(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			w := newTestWriter()
-			dispatchScoped(d, test.grant, rpc.WorkerDevelopmentServiceCompareWorktreesProcedure, &pb.CompareWorktreesRequest{Inputs: inputs}, w)
+			dispatchScoped(d, test.grant, rpc.WorkerDevelopmentServiceCompareWorktreesProcedure, &pb.CompareWorktreesRequest{Inputs: &pb.WorktreeInputs{Dir: repo, Base: "main", Selectors: []string{"branch:main"}}}, w)
 			requireOK(t, w)
 			var comparison pb.CompareWorktreesResponse
 			require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &comparison))

@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -33,7 +34,11 @@ func freshness(ctx context.Context, s *pb.PreviewIntegrationResponse) string {
 	if err != nil {
 		return "unknown"
 	}
-	if cmp.result.Base != s.Base || len(s.Checkouts) != len(cmp.result.Checkouts) {
+	revision, err := cmp.policyRevision(ctx, s.Inputs.Dir)
+	if err != nil {
+		return "unknown"
+	}
+	if revision != s.MergePolicyRevision || cmp.result.Base != s.Base || len(s.Checkouts) != len(cmp.result.Checkouts) {
 		return "stale"
 	}
 	for i, row := range s.Checkouts {
@@ -50,9 +55,9 @@ func freshness(ctx context.Context, s *pb.PreviewIntegrationResponse) string {
 }
 
 type candidateFile struct {
-	path    string
-	size    int64
-	symlink bool
+	path                string
+	size                int64
+	symlink, executable bool
 }
 
 func (g gitSpace) candidateFiles(ctx context.Context, candidate string) ([]candidateFile, error) {
@@ -78,7 +83,7 @@ func (g gitSpace) candidateFiles(ctx context.Context, candidate string) ([]candi
 			return nil, errors.New("candidate exceeds size limit")
 		}
 		remaining -= size
-		files = append(files, candidateFile{path: path, size: size, symlink: fields[0] == "120000"})
+		files = append(files, candidateFile{path: path, size: size, symlink: fields[0] == "120000", executable: fields[0] == "100755"})
 	}
 	return files, nil
 }
@@ -117,17 +122,21 @@ func (m *Manager) PreviewIntegration(ctx context.Context, c channel.Caller, r *p
 	}
 	res := &pb.PreviewIntegrationResponse{Base: cmp.result.Base, Inputs: in, Checkouts: cmp.result.Checkouts, ObjectFormat: cmp.format}
 	for _, row := range res.Checkouts {
+		if in.Committed {
+			cmp.describeExclusions(ctx, row)
+		}
 		if !in.Committed && !in.Working && len(row.Staged)+len(row.Unstaged)+len(row.Untracked) > 0 {
 			res.Refusal = fmt.Sprintf("%s has local changes. Choose --committed or --working and explicitly include new files", row.Path)
 			return res, checkBudget(res, budget)
 		}
 	}
-	cmp.mergePolicy, err = cmp.readMergePolicy(ctx, in.Dir)
+	res.MergePolicyRevision, err = cmp.policyRevision(ctx, in.Dir)
 	if err != nil {
 		return nil, err
 	}
 	head := res.Base
-	for i, tip := range cmp.tips {
+	for _, input := range cmp.inputs {
+		tip := input.tip
 		step := &pb.MergeCheck{State: "skipped"}
 		if head != "" {
 			head, step, err = cmp.merge(ctx, head, tip)
@@ -135,7 +144,7 @@ func (m *Manager) PreviewIntegration(ctx context.Context, c channel.Caller, r *p
 				return nil, err
 			}
 		}
-		step.Sources = []string{res.Checkouts[i].Path}
+		step.Sources = []string{input.checkout.Path}
 		res.Steps = append(res.Steps, step)
 	}
 	if head == "" {
@@ -170,10 +179,7 @@ func (m *Manager) PreviewIntegration(ctx context.Context, c channel.Caller, r *p
 		return nil, err
 	}
 	defer removeStaging()
-	if err = os.Mkdir(filepath.Join(staging, "manifest"), 0700); err != nil {
-		return nil, err
-	}
-	if err = save(filepath.Join(staging, "manifest"), manifest); err != nil {
+	if err = saveManifest(staging, manifest.Files); err != nil {
 		return nil, err
 	}
 	f, err := os.Create(filepath.Join(staging, packName))
@@ -201,6 +207,21 @@ func (m *Manager) PreviewIntegration(ctx context.Context, c channel.Caller, r *p
 		return nil, err
 	}
 	return res, publishDirectory(staging, filepath.Join(dir, res.Id))
+}
+
+// The candidate and its freshness depend only on the committed tips.
+// A failed inspection of excluded local edits cannot invalidate them.
+func (c *comparison) describeExclusions(ctx context.Context, row *pb.CheckoutChanges) {
+	entry := gitutil.WorktreeEntry{Path: row.Path, Branch: row.Branch}
+	capture, err := c.capture(ctx, entry, filepath.Dir(c.objects), nil, false)
+	if err == nil && capture.head == row.Head {
+		if view, err := c.checkoutChanges(ctx, entry, c.result.Base, capture, nil); err == nil {
+			row.Staged, row.Unstaged, row.Untracked = view.Staged, view.Unstaged, view.Untracked
+			row.ExcludedUntracked = view.ExcludedUntracked
+			return
+		}
+	}
+	row.Error = "local edits were excluded and could not be listed"
 }
 
 func sealIncomingPack(dir string) error {
@@ -297,6 +318,9 @@ func (g gitSpace) checkoutCandidate(ctx context.Context, head string, files []ca
 			return err
 		}
 		mode := info.Mode()
+		if runtime.GOOS != "windows" && mode.IsRegular() && !file.symlink && (mode&0100 != 0) != file.executable {
+			return fmt.Errorf("%w: checkout cannot represent executable bit at %q", ErrRefused, file.path)
+		}
 		if file.symlink && mode&os.ModeSymlink == 0 || !file.symlink && !mode.IsRegular() {
 			return fmt.Errorf("%w: checkout cannot represent candidate file type at %q", ErrRefused, file.path)
 		}

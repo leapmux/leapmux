@@ -147,6 +147,10 @@ func resolveExistingPathPrefix(absPath string) string {
 }
 
 func openEventCheckpoint(path string) (*eventCheckpointFile, error) {
+	return lockControlOutput(path, true)
+}
+
+func lockControlOutput(path string, checkpoint bool) (*eventCheckpointFile, error) {
 	path, err := filepath.Abs(path)
 	if err != nil {
 		return nil, cli.Wrap(cli.CodeUsage, err, "resolve checkpoint path")
@@ -175,8 +179,10 @@ func openEventCheckpoint(path string) (*eventCheckpointFile, error) {
 	if checkpointPathInsideDir(resolveExistingPathPrefix(path), resolvedLockDir) {
 		return nil, cli.Usagef("choose a checkpoint path outside the event lock directory")
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return nil, cli.Wrap(cli.CodeUsage, err, "create checkpoint directory")
+	if checkpoint {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return nil, cli.Wrap(cli.CodeUsage, err, "create checkpoint directory")
+		}
 	}
 	// Resolve the parent so two paths through different directory symlinks
 	// contend for the same lock. The checkpoint itself must be a regular file.
@@ -188,7 +194,9 @@ func openEventCheckpoint(path string) (*eventCheckpointFile, error) {
 	if checkpointPathInsideDir(path, resolvedLockDir) {
 		return nil, cli.Usagef("choose a checkpoint path outside the event lock directory")
 	}
-	_ = repopaths.EnsureExcludedIfInside(path)
+	if checkpoint {
+		_ = repopaths.EnsureExcludedIfInside(path)
+	}
 	sum := sha256.Sum256([]byte(canonicalCheckpointKey(path)))
 	lockPath := filepath.Join(lockDir, hex.EncodeToString(sum[:])+".lock")
 	lock, err := filelock.Open(lockPath, false)
@@ -202,6 +210,9 @@ func openEventCheckpoint(path string) (*eventCheckpointFile, error) {
 	}
 	if !held {
 		_ = lock.Close()
+		if !checkpoint {
+			return nil, cli.Newf(cli.CodeConflict, "another command is writing this status file").WithExitCode(cli.ExitRefused)
+		}
 		return nil, cli.Newf(cli.CodeConflict, "another events process is using this checkpoint")
 	}
 	return &eventCheckpointFile{path: path, lock: lock}, nil
