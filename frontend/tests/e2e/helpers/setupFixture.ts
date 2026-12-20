@@ -4,6 +4,7 @@ import { constants, copyFileSync, existsSync, mkdirSync, realpathSync, writeFile
 import { delimiter, join } from 'node:path'
 import process from 'node:process'
 import { promisify } from 'node:util'
+import { ohMyPiAgentDirectory } from './ohMyPiEnvironment'
 import { isInsideDirectory } from './runRoot'
 
 const execute = promisify(execFile)
@@ -76,20 +77,31 @@ export function setupWorkerFixtureEnvironment(runRoot: string, dataDir: string, 
     if ((err as NodeJS.ErrnoException).code !== 'EEXIST')
       throw err
   }
-  if (base.CLAUDE_CONFIG_DIR) {
-    const source = join(base.CLAUDE_CONFIG_DIR, 'settings.json')
-    const copy = join(env.CLAUDE_CONFIG_DIR!, 'settings.json')
+  function copySetting(from: string, to: string, file: string) {
+    const source = join(from, file)
+    const copy = join(to, file)
     if (!isInsideDirectory(source, runRoot) || !isInsideDirectory(copy, home))
-      throw new Error('Claude fixture settings must stay inside the private run.')
-    if (existsSync(source) && !existsSync(copy)) {
-      try {
-        copyFileSync(source, copy, constants.COPYFILE_EXCL)
-      }
-      catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== 'EEXIST')
-          throw err
-      }
+      throw new Error('Provider fixture settings must stay inside the private run.')
+    if (!existsSync(source) || existsSync(copy))
+      return
+    mkdirSync(to, { recursive: true, mode: 0o700 })
+    try {
+      copyFileSync(source, copy, constants.COPYFILE_EXCL)
     }
+    catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST')
+        throw err
+    }
+  }
+  if (base.CLAUDE_CONFIG_DIR)
+    copySetting(base.CLAUDE_CONFIG_DIR, env.CLAUDE_CONFIG_DIR!, 'settings.json')
+  // Oh My Pi resolves the mock profile relative to each Worker's HOME.
+  // Keep sessions and credentials private to that Worker.
+  if (base.HOME && base.OMP_PROFILE) {
+    const from = ohMyPiAgentDirectory(base.HOME, base.OMP_PROFILE)
+    const to = ohMyPiAgentDirectory(home, base.OMP_PROFILE)
+    for (const file of ['models.yml', 'config.yml', 'mcp.json'])
+      copySetting(from, to, file)
   }
   return env
 }

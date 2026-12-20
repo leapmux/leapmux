@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { ohMyPiAgentDirectory } from './ohMyPiEnvironment'
 import { setupFixtureEnvironment, setupWorkerFixtureEnvironment } from './setupFixture'
 
 describe('setupFixtureEnvironment', () => {
@@ -51,6 +52,39 @@ describe('setupFixtureEnvironment', () => {
 })
 
 describe('setupWorkerFixtureEnvironment', () => {
+  it('copies only the Oh My Pi mock configuration and keeps Worker edits on restart', () => {
+    const root = mkdtempSync(join(tmpdir(), 'setup-omp-'))
+    try {
+      const base = {
+        HOME: join(root, 'suite'),
+        OMP_PROFILE: 'test',
+      }
+      const source = ohMyPiAgentDirectory(base.HOME, base.OMP_PROFILE)
+      mkdirSync(source, { recursive: true })
+      const settings = ['models.yml', 'config.yml', 'mcp.json']
+      for (const file of [...settings, 'auth.json'])
+        writeFileSync(join(source, file), file)
+      const data = join(root, 'worker')
+      const worker = setupWorkerFixtureEnvironment(root, data, base)
+      const target = ohMyPiAgentDirectory(worker.HOME!, base.OMP_PROFILE)
+      for (const file of settings)
+        expect(readFileSync(join(target, file), 'utf8')).toBe(file)
+      expect(existsSync(join(target, 'auth.json'))).toBe(false)
+      writeFileSync(join(target, 'config.yml'), 'worker')
+      setupWorkerFixtureEnvironment(root, data, base)
+      expect(readFileSync(join(target, 'config.yml'), 'utf8')).toBe('worker')
+      expect(readFileSync(join(source, 'config.yml'), 'utf8')).toBe('config.yml')
+      const outside = {
+        ...base,
+        HOME: tmpdir(),
+      }
+      expect(() => setupWorkerFixtureEnvironment(root, data, outside)).toThrow('private run')
+    }
+    finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   it('prevents the zsh first-run wizard and preserves the startup file on restart', () => {
     const root = mkdtempSync(join(tmpdir(), 'setup-zsh-'))
     try {

@@ -20,6 +20,7 @@ func TestManualResumeIdentity(t *testing.T) {
 	}{
 		{"empty steps projection", `{"update":{"mainTrajectoryUpdate":{"stepsUpdate":{}}}}`, http.StatusOK, true},
 		{"zero steps", `{"update":{"mainTrajectoryUpdate":{"stepsUpdate":{"totalLength":0}}}}`, http.StatusOK, true},
+		{"null projection", `{"update":{"mainTrajectoryUpdate":{"stepsUpdate":null}}}`, http.StatusOK, false},
 		{"missing projection", `{"update":{"mainTrajectoryUpdate":{}}}`, http.StatusOK, false},
 		{"failed addressed read", "", http.StatusNotFound, false},
 	} {

@@ -492,7 +492,10 @@ func (a *Agent) applyUpdate(state *cascadeState, update agentStateUpdate, firstO
 		}
 		state.trajectoryID = update.TrajectoryID
 	}
-	patch := update.MainTrajectory.StepsUpdate
+	var patch stepsPatch
+	if steps := update.MainTrajectory.StepsUpdate; steps != nil {
+		patch = *steps
+	}
 	if patch.TotalLength > 0 {
 		state.stepCount = patch.TotalLength
 	}

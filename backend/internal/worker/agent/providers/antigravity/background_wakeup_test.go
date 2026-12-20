@@ -121,7 +121,7 @@ func TestAntigravityBackgroundCommandCompletionHoldsWakeupPendingUntilWakeupTurn
 		Status:          cascadeStatusIdle,
 		FullyIdle:       false,
 		BackgroundTasks: &backgroundTasksPatch{TotalLength: 0},
-		MainTrajectory: trajectoryPatch{StepsUpdate: stepsPatch{
+		MainTrajectory: trajectoryPatch{StepsUpdate: &stepsPatch{
 			Indices: []int{0}, Steps: []json.RawMessage{doneCmd}, TotalLength: 1,
 		}},
 	})
@@ -160,7 +160,7 @@ func TestAntigravityKilledBackgroundCommandClearsWakeupPendingOnFullyIdle(t *tes
 		Status:          cascadeStatusIdle,
 		FullyIdle:       false,
 		BackgroundTasks: &backgroundTasksPatch{TotalLength: 0},
-		MainTrajectory: trajectoryPatch{StepsUpdate: stepsPatch{
+		MainTrajectory: trajectoryPatch{StepsUpdate: &stepsPatch{
 			Indices: []int{0}, Steps: []json.RawMessage{canceledCmd}, TotalLength: 1,
 		}},
 	})
@@ -241,7 +241,7 @@ func TestAntigravitySplitFrameRemovalRefinesUnknownOutcomeAcrossAllStates(t *tes
 			feedUpdate(t, a, agentStateUpdate{
 				Status:    tc.removalStatus,
 				FullyIdle: tc.removalIdle,
-				MainTrajectory: trajectoryPatch{StepsUpdate: stepsPatch{
+				MainTrajectory: trajectoryPatch{StepsUpdate: &stepsPatch{
 					Indices: []int{0}, Steps: []json.RawMessage{json.RawMessage(tc.finalStepJSON)}, TotalLength: 1,
 				}},
 			})
@@ -298,7 +298,7 @@ func TestAntigravityReconnectReconcilesClosingBackgroundAfterStepPersistError(t 
 		Status:          cascadeStatusIdle,
 		FullyIdle:       true,
 		BackgroundTasks: &backgroundTasksPatch{TotalLength: 0},
-		MainTrajectory: trajectoryPatch{StepsUpdate: stepsPatch{
+		MainTrajectory: trajectoryPatch{StepsUpdate: &stepsPatch{
 			Indices: []int{1}, Steps: []json.RawMessage{json.RawMessage("{invalid")}, TotalLength: 2,
 		}},
 	}, false)
@@ -425,7 +425,7 @@ func TestAntigravityInterruptWhileIdleWithWakeupPendingCancelsCascade(t *testing
 		Status:          cascadeStatusIdle,
 		FullyIdle:       false,
 		BackgroundTasks: &backgroundTasksPatch{TotalLength: 0},
-		MainTrajectory: trajectoryPatch{StepsUpdate: stepsPatch{
+		MainTrajectory: trajectoryPatch{StepsUpdate: &stepsPatch{
 			Indices: []int{0}, Steps: []json.RawMessage{doneCmd}, TotalLength: 1,
 		}},
 	})
@@ -505,7 +505,7 @@ func TestAntigravityRetiredCascadeStillOpensChildrenRegisteredInLastFrame(t *tes
 	require.NoError(t, a.applyUpdate(worker, agentStateUpdate{
 		Status:    cascadeStatusIdle,
 		FullyIdle: true,
-		MainTrajectory: trajectoryPatch{StepsUpdate: stepsPatch{
+		MainTrajectory: trajectoryPatch{StepsUpdate: &stepsPatch{
 			Indices: []int{0}, Steps: []json.RawMessage{invokeStep}, TotalLength: 1,
 		}},
 	}, false))

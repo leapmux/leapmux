@@ -257,10 +257,11 @@ func (r antigravityRPC) readStepCount(ctx context.Context, conversationID string
 	_, err := r.consumeStream(ctx, conversationID, pastEveryStep, func(update agentStateUpdate) error {
 		// A status frame has no step projection. An empty step projection
 		// still identifies a conversation and represents a valid zero count.
-		if !update.MainTrajectory.stepsPresent {
+		steps := update.MainTrajectory.StepsUpdate
+		if steps == nil {
 			return nil
 		}
-		count = update.MainTrajectory.StepsUpdate.TotalLength
+		count = steps.TotalLength
 		return errStepCountRead
 	})
 	if errors.Is(err, errStepCountRead) {

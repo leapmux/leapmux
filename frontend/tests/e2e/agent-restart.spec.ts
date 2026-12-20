@@ -40,7 +40,10 @@ async function stripRestart(page: Page, id: string) {
     await page.keyboard.press('ArrowDown')
   await expect(action).toBeFocused()
   await page.keyboard.press('Enter')
-  return restartDialog(page)
+  const dialog = await restartDialog(page)
+  // Enter activates Cancel if the review still disables Restart Tab.
+  await expect(dialog.getByRole('button', { name: 'Restart Tab' })).toBeEnabled()
+  return dialog
 }
 
 test('restarts the selected root from the strip by keyboard', async ({ page, authenticatedWorkspace, leapmuxServer, modelScript }) => {
@@ -55,7 +58,6 @@ test('restarts the selected root from the strip by keyboard', async ({ page, aut
   await fillComposer(page, 'Review the pending draft')
   const dialog = await stripRestart(page, agentId)
   await dialog.getByText('View affected tabs').press('Enter')
-  await expect(dialog.getByRole('button', { name: 'Restart Tab' })).toBeEnabled()
   await expectRestartThemes(dialog)
   await page.keyboard.press('Escape')
   await expect(dialog).toBeHidden()
