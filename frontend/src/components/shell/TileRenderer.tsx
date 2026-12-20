@@ -83,7 +83,7 @@ import { createImperativeRef } from '~/lib/imperativeRef'
 import { createStableKeys } from '~/lib/keyedRows'
 import { descendantsLeavesFirst, getLayoutBridge, tabWorkspaces } from '~/lib/layout'
 import { optionalProp } from '~/lib/optionalProp'
-import { detectFlavor, parentDirectory, relativeUnder } from '~/lib/paths'
+import { basename, detectFlavor, parentDirectory, relativeUnder } from '~/lib/paths'
 import { isReservedOfflineDocumentHost } from '~/lib/url'
 import { hasGoalSurface } from '~/stores/chatGoal'
 import { draftTabLabel, isDraftDirty } from '~/stores/draftTabs.store'
@@ -305,13 +305,14 @@ export function createTileRenderer(opts: TileRendererOpts) {
   const { agentOps, termOps } = opts.ops
   const mruEditorDeps = opts.mruEditorDeps
   const openBrowserPage = opts.openInSystemBrowser
+  const openBrowserTab = opts.onOpenBrowserTab
   const openOfflineArtifactTab = (
     hostWorkerId: string,
     workingDir: string,
     address: MessageInitShape<typeof ArtifactAddressSchema>,
     title?: string,
   ) => {
-    opts.onOpenBrowserTab?.({
+    openBrowserTab?.({
       hostWorkerId,
       workingDir,
       offline: true,
@@ -1913,6 +1914,18 @@ export function createTileRenderer(opts: TileRendererOpts) {
                       workspaceId={ft()?.workspaceId ?? ''}
                       tileId={tileId}
                       workspaceArchived={isActiveWorkspaceArchived()}
+                      onOpenInOfflineBrowserTab={openBrowserTab && (content => openBrowserTab({
+                        hostWorkerId: ft()?.workerId ?? '',
+                        workingDir: fileRootPath(),
+                        offline: true,
+                        initialDocument: {
+                          source: {
+                            case: 'inline',
+                            value: { content, mediaType: 'text/html' },
+                          },
+                          title: basename(filePath()),
+                        },
+                      }))}
                       onOpenArtifact={(address) => {
                         const current = ft()
                         if (current?.workerId)
@@ -2082,7 +2095,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                             }
                             const current = artifact()
                             if (current?.workerId) {
-                              opts.onOpenBrowserTab?.({
+                              openBrowserTab?.({
                                 hostWorkerId: current.workerId,
                                 workingDir: artifactWorkingDir(),
                                 ...(prov.sanitizedUrl

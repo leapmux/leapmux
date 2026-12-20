@@ -3,12 +3,14 @@ import type { HtmlPreviewAnchorHandle } from '~/components/artifacts/ArtifactHtm
 import type { RenderReadiness } from '~/components/chat/renderReadiness'
 import type { SelectionDestination } from '~/components/common/selectionDestination'
 import type { FileNavigationTarget } from '~/lib/linkFragments'
+import Globe from 'lucide-solid/icons/globe'
 import { parse as parseHtml } from 'parse5'
 import { createEffect, createMemo, createRenderEffect, createSignal, Show, untrack } from 'solid-js'
 import { ArtifactHtmlPreview, LOADING_HTML_PREVIEW_ANCHOR_HANDLE } from '~/components/artifacts/ArtifactHtmlPreview'
+import { IconButton } from '~/components/common/IconButton'
 import { PillGroup } from '~/components/common/PillGroup'
 import { showWarnToast } from '~/components/common/Toast'
-import { MAX_ARTIFACT_MARKUP_BYTES } from '~/generated/contracts/artifacts'
+import { MAX_ARTIFACT_MARKUP_BYTES, MAX_ARTIFACT_SOURCE_BYTES } from '~/generated/contracts/artifacts'
 import { formatBytes } from '~/lib/formatBytes'
 import { formatAnchorNotFoundMessage, resolveNavigationLineRange } from '~/lib/linkFragments'
 import { floatingToolbarClearancePx } from '~/styles/tokens'
@@ -59,6 +61,7 @@ export function HtmlFileView(props: {
   visible: boolean
   mode?: 'source' | 'preview' | undefined
   onModeChange?: ((mode: 'source' | 'preview') => void) | undefined
+  onOpenInOfflineBrowserTab?: ((bytes: Uint8Array) => void) | undefined
   readiness?: RenderReadiness | undefined
   isTruncated?: boolean | undefined
   navigationTarget?: FileNavigationTarget | undefined
@@ -83,7 +86,14 @@ export function HtmlFileView(props: {
       props.onModeChange?.('source')
   })
   const [anchorHandle, setAnchorHandle] = createSignal<HtmlPreviewAnchorHandle>(LOADING_HTML_PREVIEW_ANCHOR_HANDLE)
-  const eligible = () => props.totalSize <= MAX_ARTIFACT_MARKUP_BYTES && props.bytes.length === props.totalSize
+  const complete = () => props.bytes.length === props.totalSize
+  const eligible = () => complete() && props.totalSize <= MAX_ARTIFACT_MARKUP_BYTES
+  const openOffline = createMemo(() => {
+    const open = props.onOpenInOfflineBrowserTab
+    if (!open || !complete() || props.totalSize === 0 || props.totalSize > MAX_ARTIFACT_SOURCE_BYTES)
+      return undefined
+    return () => open(props.bytes)
+  })
   const effectiveMode = (): 'source' | 'preview' => (eligible()
     ? mode()
     : 'source')
@@ -180,6 +190,9 @@ export function HtmlFileView(props: {
           onSelect={selectMode}
           small
         />
+        <Show when={openOffline()} keyed>
+          {open => <IconButton icon={Globe} size="lg" title="Open in offline Browser tab" onClick={open} />}
+        </Show>
         <Show when={!eligible()}>
           <span role="status">{`HTML preview requires a complete file of ${formatBytes(MAX_ARTIFACT_MARKUP_BYTES)} or less.`}</span>
         </Show>
@@ -208,6 +221,7 @@ export function HtmlFileView(props: {
             visible={props.visible}
             readiness={props.readiness}
             onAnchorHandle={setAnchorHandle}
+            onOpenInOfflineBrowserTab={openOffline()}
           />
         </div>
       </Show>

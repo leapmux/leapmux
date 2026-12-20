@@ -4,7 +4,7 @@ import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
 import { batch, createEffect, createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createRenderReadinessScope } from '~/components/chat/renderReadiness'
-import { MAX_ARTIFACT_MARKUP_BYTES } from '~/generated/contracts/artifacts'
+import { MAX_ARTIFACT_MARKUP_BYTES, MAX_ARTIFACT_SOURCE_BYTES } from '~/generated/contracts/artifacts'
 
 const showWarnToastMock = vi.fn()
 vi.mock('~/components/common/Toast', () => ({
@@ -94,6 +94,47 @@ afterEach(() => {
 })
 
 describe('HtmlFileView', () => {
+  it('opens the current complete HTML bytes from Preview and Source', () => {
+    const open = vi.fn()
+    const [content, setContent] = createSignal(bytes)
+    const [size, setSize] = createSignal(bytes.length)
+    const [available, setAvailable] = createSignal(true)
+    const action = () => screen.queryByRole('button', { name: 'Open in offline Browser tab' })
+    render(() => (
+      <HtmlFileView
+        bytes={content()}
+        totalSize={size()}
+        filePath="/work/report.html"
+        visible
+        onOpenInOfflineBrowserTab={available()
+          ? open
+          : undefined}
+      />
+    ))
+    fireEvent.click(action()!)
+    expect(open).toHaveBeenCalledExactlyOnceWith(bytes)
+    fireEvent.click(screen.getByRole('radio', { name: 'Source' }))
+    const updated = new TextEncoder().encode('<p>New version</p>')
+    setContent(updated)
+    expect(action()).toBeNull()
+    setSize(updated.length)
+    fireEvent.click(action()!)
+    expect(open).toHaveBeenLastCalledWith(updated)
+    setAvailable(false)
+    expect(action()).toBeNull()
+    setAvailable(true)
+    setContent(new Uint8Array())
+    setSize(0)
+    expect(action()).toBeNull()
+    const oversized = new Uint8Array(MAX_ARTIFACT_SOURCE_BYTES + 1)
+    setContent(oversized)
+    setSize(oversized.length)
+    expect(action()).toBeNull()
+    setContent(oversized.subarray(1))
+    setSize(MAX_ARTIFACT_SOURCE_BYTES)
+    expect(action()).toBeEnabled()
+  })
+
   it('starts in Preview for complete eligible bytes, places Preview before Source, and falls back to Source if the file becomes ineligible', () => {
     const [visible, setVisible] = createSignal(true)
     const [totalSize, setTotalSize] = createSignal(bytes.length)

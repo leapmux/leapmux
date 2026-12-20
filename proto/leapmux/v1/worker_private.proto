@@ -514,8 +514,8 @@ message ImageTabPayload {
   string title = 4;
 }
 
-// InlineBrowserArtifactDocument carries UTF-8 HTML or SVG bytes directly when
-// the source artifact lives on another Worker.
+// InlineBrowserArtifactDocument carries UTF-8 HTML or SVG bytes from a file
+// viewer or an artifact on another Worker.
 message InlineBrowserArtifactDocument {
   // Raw UTF-8 bytes (<= maxArtifactSourceBytes).
   bytes content = 1;
@@ -527,7 +527,7 @@ message BrowserArtifactDocument {
   oneof source {
     // Same-Worker artifact reference resolved locally on open (HTML or SVG only).
     ArtifactAddress address = 1;
-    // Cross-Worker fallback when the artifact lives on another Worker.
+    // The selected file snapshot or the contents of a remote artifact.
     InlineBrowserArtifactDocument inline = 2;
   }
   string title = 3;
@@ -563,7 +563,7 @@ message BrowserTabPayload {
   // When true, the tab's EgressProxy denies all external/LAN/loopback dials
   // and serves only its own staged .doc.leapmux.invalid documents.
   bool offline = 7;
-  // Initial HTML/SVG artifact document staged into <DataDir>/browser/documents/<tab_id>/
+  // Initial HTML or SVG document staged into <DataDir>/browser/documents/<tab_id>/
   // on tab creation. Requires `offline == true`, `url == ""`, and `network_worker_id == ""`.
   BrowserArtifactDocument initial_document = 8;
 }

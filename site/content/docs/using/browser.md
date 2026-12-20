@@ -235,13 +235,15 @@ The toolbar keeps a record of what agents did in the tab:
 
 When a page asks for files, such as through an `<input type="file">`, the tab opens a dialog that shows the page and the types that it accepts. Switch between **From this device** (**Choose files…**) and **From Artifacts** to attach Worker-local artifacts directly without downloading and re-uploading over the network: at most 8 files, and at most 15 MiB in total. **Cancel** gives the page no file. An agent gives a page a file with `leapmux browser upload` instead.
 
-### Offline artifact preview
+### Offline file and artifact previews
 
 {{< tip-of-the-day >}}
 Open HTML artifacts from a blank Browser tab and use Select element offline to send exact feedback to an agent.
 {{< /tip-of-the-day >}}
 
-HTML and SVG artifacts can open in a **hermetic offline browser tab** from an artifact tab (**Open in offline Browser tab**) or from the **HTML artifacts in this workspace** section on a blank browser tab. An offline preview tab displays an **Offline preview** badge in the control banner, renders full Chromium features such as `<canvas>` and WebGL, supports **Select element** (`⌖`) for visual feedback, and blocks every external, LAN, and loopback network connection inside its egress proxy.
+Select **Open in offline Browser tab** for an [HTML file](/docs/using/file-browser/#html-previews) or an HTML or SVG artifact. A file opens at the version you are viewing without creating an artifact. You can also open saved artifacts from **HTML artifacts on this Worker** on a blank Browser tab.
+
+The **Offline preview** badge identifies a tab that blocks all external, LAN, and loopback connections. Chromium runs scripts and supports features such as `<canvas>` and WebGL. Use **Select element** (`⌖`) for visual feedback.
 
 ## Open a page in your system browser
 

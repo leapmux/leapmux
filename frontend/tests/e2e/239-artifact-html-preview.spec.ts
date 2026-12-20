@@ -1,5 +1,7 @@
 import type { Download, Locator, Page } from '@playwright/test'
 import type { Buffer } from 'node:buffer'
+import type { CLIConfigDir } from './helpers/cli'
+import type { WorkspaceFixture } from './helpers/workspace'
 import { readFile, rename, stat, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import process from 'node:process'
@@ -14,6 +16,7 @@ import { unframeBytes } from '~/lib/channelFraming'
 import { procedureOf } from '~/lib/rpcProcedure'
 import { excludedCssLiterals, previewCssLiterals } from '~/test-support/artifactCssCases'
 import { test as base } from './fixtures'
+import { browserEval, browserPane, browserPaneIds, waitForBrowserFrame, waitForNewBrowserPaneId } from './helpers/browserTabs'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { approveNativeToolsUntil } from './helpers/nativeToolExecution'
 import { withNativeWorker } from './helpers/nativeWorker'
@@ -527,21 +530,17 @@ test('runs the published artifact through the same preview and disposes it when 
   await expect(preview).toHaveCount(0)
 })
 
-test('reads and downloads exact Working, HEAD, and Staged bytes from Git', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
-  const directory = reportDirectory(authenticatedWorkspace)
-  const cli = await mintCLITokenForAdmin(leapmuxServer)
-  const file = visibleOnly(page.getByTestId('file-viewer-content'))
-  const mode = (name: string) => file.getByRole('radio', { name, exact: true })
-  const preview = file.getByRole('region', { name: 'HTML preview' })
-  const open = async (path: string, view: string) => {
+function htmlFileOpener(page: Page, cli: CLIConfigDir, workspace: WorkspaceFixture, workerId: string) {
+  const directory = reportDirectory(workspace)
+  return async (path: string, view: 'working' | 'head' | 'staged') => {
     const { id } = await runCLI(cli, [
       'file',
       'open',
       join(directory, path),
       '--worker',
-      leapmuxServer.workerId,
+      workerId,
       '--workspace',
-      authenticatedWorkspace.workspaceId,
+      workspace.workspaceId,
       '--dir',
       directory,
       '--view-mode',
@@ -552,6 +551,49 @@ test('reads and downloads exact Working, HEAD, and Staged bytes from Git', async
     await expect(tab).toHaveAttribute('aria-selected', 'true')
     return id
   }
+}
+
+test('opens the displayed HTML file offline from Source and a preview diagnostic without publishing it', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+  const directory = reportDirectory(authenticatedWorkspace)
+  const cli = await mintCLITokenForAdmin(leapmuxServer)
+  const file = visibleOnly(page.getByTestId('file-viewer-content'))
+  const artifacts = async () => ((await runCLI(cli, ['artifact', 'list']) as { artifacts?: unknown[] }).artifacts ?? [])
+  const before = await artifacts()
+  const openOffline = async (button: Locator, heading: string) => {
+    const panes = new Set(await browserPaneIds(page))
+    await button.click()
+    const id = await waitForNewBrowserPaneId(page, panes, 'the file opens in a new Browser tab')
+    await expect(browserPane(page, id).getByTestId('browser-offline-badge')).toBeVisible()
+    await waitForBrowserFrame(page, id, 0)
+    await expect.poll(() => browserEval(cli, id, 'document.querySelector("h1")?.textContent')).toBe(heading)
+  }
+  const open = htmlFileOpener(page, cli, authenticatedWorkspace, leapmuxServer.workerId)
+  await open('versions.html', 'staged')
+  await expect(file.getByRole('heading', { name: 'Indexed copy' })).toBeVisible()
+  await file.getByRole('radio', { name: 'Source' }).click()
+  // Move the index after the viewer loads. Reading the path or the index
+  // again would open a different document from the one on screen.
+  git(directory, ['add', '--', 'versions.html'])
+  await openOffline(file.getByRole('button', { name: 'Open in offline Browser tab' }), 'Indexed copy')
+
+  await writeFile(join(directory, 'canvas.htm'), `<h1>Static summary</h1><canvas></canvas>
+    <script>
+      const context = document.querySelector('canvas').getContext('2d')
+      context.fillRect(0, 0, 1, 1)
+      document.querySelector('h1').textContent = 'Canvas alpha ' + context.getImageData(0, 0, 1, 1).data[3]
+    </script>`)
+  await open('canvas.htm', 'working')
+  await openOffline(file.getByTestId('artifact-html-open-offline-browser'), 'Canvas alpha 255')
+  expect(await artifacts()).toEqual(before)
+})
+
+test('reads and downloads exact Working, HEAD, and Staged bytes from Git', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+  const directory = reportDirectory(authenticatedWorkspace)
+  const cli = await mintCLITokenForAdmin(leapmuxServer)
+  const file = visibleOnly(page.getByTestId('file-viewer-content'))
+  const mode = (name: string) => file.getByRole('radio', { name, exact: true })
+  const preview = file.getByRole('region', { name: 'HTML preview' })
+  const open = htmlFileOpener(page, cli, authenticatedWorkspace, leapmuxServer.workerId)
   const report = await open('versions.html', 'working')
   let stagedDownload: string | undefined
   for (const [version, label, bytes] of [

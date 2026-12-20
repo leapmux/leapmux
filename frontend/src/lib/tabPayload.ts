@@ -41,7 +41,7 @@ export type TabPayloadView
       boundAgentId: string
       /** The network Worker, or empty to use the Worker that runs the browser. */
       networkWorkerId: string
-      /** When true, the tab runs in hermetic offline artifact preview mode. */
+      /** When true, the tab previews a file or artifact with network access blocked. */
       offline?: boolean
       /** The Worker's revision. An optimistic creation has no revision yet. */
       revision?: bigint
@@ -187,7 +187,7 @@ export function browserTabPayload(browser: {
   networkWorkerId: string
   /** Hermetic offline mode (no external/LAN/loopback network access). */
   offline?: boolean
-  /** Optional initial HTML/SVG artifact document staged on tab creation. */
+  /** Optional initial HTML or SVG document staged on tab creation. */
   initialDocument?: MessageInitShape<typeof BrowserArtifactDocumentSchema>
 }): MessageInitShape<typeof TabPayloadSchema> {
   return {

@@ -83,6 +83,28 @@ describe('FileViewer HTML', () => {
     vi.useRealTimers()
   })
 
+  it('withdraws the offline Browser action when the workspace is archived', async () => {
+    const [archived, setArchived] = createSignal(false)
+    const open = vi.fn()
+    const file = workingPreview('<p>Working copy</p>', 'current')
+    vi.mocked(workerFile.readFile).mockResolvedValue(file)
+    render(() => (
+      <FileViewer
+        workerId="w1"
+        filePath="/repo/index.htm"
+        visible
+        workspaceArchived={archived()}
+        onOpenInOfflineBrowserTab={open}
+      />
+    ))
+    const name = 'Open in offline Browser tab'
+    fireEvent.click(await screen.findByRole('button', { name }))
+    expect(open).toHaveBeenCalledExactlyOnceWith(file.content)
+    setArchived(true)
+    expect(screen.queryByRole('button', { name })).toBeNull()
+    expect(screen.getByRole('radio', { name: 'Preview' })).toBeChecked()
+  })
+
   it('keeps a running Working preview through a transient file check failure', async () => {
     vi.useFakeTimers()
     const markup = '<p>Current report</p>'
@@ -187,7 +209,7 @@ describe('FileViewer HTML', () => {
     expect(workerFile.readFile).toHaveBeenCalledTimes(4)
   })
 
-  it('shows HEAD and Staged HTML while the Working copy is missing', async () => {
+  it('opens only the selected Git snapshot offline while the Working copy is missing', async () => {
     vi.mocked(workerFile.readFile).mockRejectedValue(new Error('Working file is missing'))
     const head = '<h1>HEAD report</h1>'
     const staged = '<h1>Staged report</h1>'
@@ -205,18 +227,38 @@ describe('FileViewer HTML', () => {
       })
     })
     const [mode, setMode] = createSignal<FileViewMode>('working')
-    render(() => <FileViewer workerId="w1" filePath="/repo/index.html" fileViewMode={mode()} visible />)
+    const open = vi.fn()
+    const action = () => screen.queryByRole('button', { name: 'Open in offline Browser tab' })
+    render(() => (
+      <FileViewer
+        workerId="w1"
+        filePath="/repo/index.html"
+        fileViewMode={mode()}
+        visible
+        onOpenInOfflineBrowserTab={open}
+      />
+    ))
     await screen.findByText('Working file is missing')
+    expect(action()).toBeNull()
 
     for (const [ref, markup] of [
       ['head', head],
       ['staged', staged],
     ] as const) {
       setMode(ref)
+      expect(action()).toBeNull()
       await waitFor(() => expect(screen.getByRole('radio', { name: 'Preview' })).toHaveAttribute('aria-checked', 'true'))
       expect(screen.queryByText('Working file is missing')).toBeNull()
       expect(screen.getByTestId('file-actions-trigger')).toBeVisible()
       expect(screen.getByRole('status')).toHaveTextContent(markup)
+      fireEvent.click(action()!)
+      expect(open).toHaveBeenLastCalledWith(new TextEncoder().encode(markup))
     }
+    expect(open).toHaveBeenCalledTimes(2)
+    expect(workerGit.readGitFile).toHaveBeenCalledTimes(2)
+    vi.mocked(workerGit.readGitFile).mockRejectedValueOnce(new Error('HEAD is unavailable'))
+    setMode('head')
+    await screen.findByText('HEAD is unavailable')
+    expect(action()).toBeNull()
   })
 })

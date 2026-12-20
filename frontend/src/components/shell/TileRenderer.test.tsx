@@ -3681,6 +3681,30 @@ describe('StartupPromptDialog', () => {
       expect(toastSpies.warn).toHaveBeenCalledTimes(2)
     })
 
+    it('opens the file snapshot on its Worker with the current directory and only the file name as title', async () => {
+      const s = createSetup()
+      const tileId = s.layoutStore.focusedTileId()!
+      s.addFile('report', tileId)
+      const onOpenBrowserTab = vi.fn()
+      renderRenderer(s, tileId, { onOpenBrowserTab })
+      await screen.findByTestId('file-viewer')
+      s.metadata.patch('report', { filePath: 'C:\\Repo\\docs\\report.htm', workingDir: 'C:\\Repo' })
+      const content = new TextEncoder().encode('<p>서울</p>')
+      fileViewerState.props!.onOpenInOfflineBrowserTab!(content)
+      expect(onOpenBrowserTab).toHaveBeenCalledExactlyOnceWith({
+        hostWorkerId: 'worker-1',
+        workingDir: 'C:\\Repo',
+        offline: true,
+        initialDocument: {
+          source: {
+            case: 'inline',
+            value: { content, mediaType: 'text/html' },
+          },
+          title: 'report.htm',
+        },
+      })
+    })
+
     it('opens an offline Browser tab from ArtifactTabView and from BrowserPane offline artifact launchpad', async () => {
       const s = createSetup()
       const tileId = s.layoutStore.focusedTileId()!

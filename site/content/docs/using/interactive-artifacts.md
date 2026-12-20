@@ -122,7 +122,7 @@ The isolated HTML preview supports:
 
 The `leapmux-artifacts` skill and its [Writing artifacts](/skills/leapmux-artifacts/references/artifact-authoring.md) guide list the supported operations, limits, and a runnable slider example.
 
-Use **Open in offline Browser tab** in the artifact header (or on a preview diagnostic callout, or via **HTML artifacts in this workspace** on a blank Browser tab) when an HTML or SVG artifact needs full Chromium rendering such as `<canvas>` or WebGL; the tab renders offline with zero network egress and supports **Select element** (`⌖`) for visual feedback. Use **Source** or **Download HTML source** to inspect or save the raw text.
+For full Chromium rendering, select **Open in offline Browser tab** in the artifact header, beside **Preview** and **Source** in the file viewer, or in a preview warning or error. The [offline Browser tab](/docs/using/browser/#offline-file-and-artifact-previews) supports `<canvas>`, WebGL, and **Select element** (`⌖`) for visual feedback. It blocks network access. Use **Source** or **Download HTML source** to inspect or save the raw text of an HTML artifact.
 
 Active preview runs the isolated QuickJS WebAssembly Web Worker identically in both web browsers and LeapMux Desktop.
 

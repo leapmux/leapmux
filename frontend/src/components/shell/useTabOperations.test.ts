@@ -847,6 +847,58 @@ describe('useTabOperations', () => {
         })
       })
 
+      it('shares pending opens only for the same HTML snapshot when file names match', async () => {
+        await createRoot(async (dispose) => {
+          try {
+            const { ops } = setup()
+            const pending = deferred<Record<string, unknown>>()
+            mockRegisterTabPayload.mockImplementationOnce(() => pending.promise)
+            const open = (content: Uint8Array) => ops.handleBrowserOpen({
+              hostWorkerId: 'w-1',
+              workingDir: '/work',
+              offline: true,
+              initialDocument: {
+                source: {
+                  case: 'inline',
+                  value: { content, mediaType: 'text/html' },
+                },
+                title: 'index.html',
+              },
+            })
+            const first = new TextEncoder().encode('<p>A</p>')
+            const second = new TextEncoder().encode('<p>B</p>')
+            open(first)
+            open(first)
+            open(second)
+            await flush()
+            expect(mockRegisterTabPayload).toHaveBeenCalledTimes(2)
+            expect(mockRegisterTabPayload.mock.calls[1]?.[1]).toMatchObject({
+              payload: {
+                kind: {
+                  case: 'browser',
+                  value: {
+                    url: '',
+                    networkWorkerId: '',
+                    offline: true,
+                    initialDocument: {
+                      source: {
+                        case: 'inline',
+                        value: { content: second, mediaType: 'text/html' },
+                      },
+                    },
+                  },
+                },
+              },
+            })
+            pending.resolve({})
+            await settle()
+          }
+          finally {
+            dispose()
+          }
+        })
+      })
+
       it('opens offline artifact browser tabs with empty url, empty networkWorkerId, offline true, and distinct dedup keys', async () => {
         await createRoot(async (dispose) => {
           try {

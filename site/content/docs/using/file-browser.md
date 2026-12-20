@@ -114,7 +114,9 @@ Open any `.html` file in the file viewer to see its static Preview (or click Run
 
 Open a `.html` or `.htm` file to open its static **Preview** (at most **10 MiB**), or switch to **Source**. Select **Run preview** to start a supported script. Changing the file or Git version stops any running preview and reloads the current view. **Head** and **Staged** show the selected Git version. You can download its exact bytes when the HTML file is at most **10 MiB**. **Working** reads or downloads the current file.
 
-Use [Interactive Artifacts](/docs/using/interactive-artifacts/) to save a separate revision that can outlive changes to the file.
+For full Chromium rendering, select the globe (**Open in offline Browser tab**) beside **Preview** and **Source**. Preview warnings and errors also offer this action. LeapMux opens a snapshot of the selected version without saving an artifact. The tab runs scripts automatically and blocks network access. Later file edits do not change the snapshot.
+
+This action requires an unarchived workspace and a complete, nonempty HTML file of at most **10 MiB**. Use [Interactive Artifacts](/docs/using/interactive-artifacts/) to save a separate revision that can outlive changes to the file.
 
 ## Inline diffs
 

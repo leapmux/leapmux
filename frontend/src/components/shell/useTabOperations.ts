@@ -128,7 +128,7 @@ export type BrowserOpen
     workingDir: string
     /** Hermetic offline mode (no external/LAN/loopback network access). */
     offline: true
-    /** Initial HTML/SVG artifact document staged on tab creation. */
+    /** Initial HTML or SVG document staged on tab creation. */
     initialDocument?: MessageInitShape<typeof BrowserArtifactDocumentSchema>
     url?: never
     networkWorkerId?: never
@@ -917,6 +917,11 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     return true
   }
 
+  // Repeated clicks share the same byte array. A reload or a different Git
+  // version supplies a new array even when the file name stays the same.
+  const inlineDocumentIds = new WeakMap<Uint8Array, number>()
+  let nextInlineDocumentId = 0
+
   /**
    * Open a Browser tab on `open.hostWorkerId`, after the selected tab of the
    * focused tile.
@@ -943,14 +948,22 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
       ? open.initialDocument
       : undefined
     const docSource = initialDocument?.source
-    const inlineMediaType = docSource?.case === 'inline'
-      ? docSource.value.mediaType ?? ''
-      : ''
-    const docKey = initialDocument
-      ? (docSource?.case === 'address' && docSource.value.ref
-          ? `${docSource.value.ref.artifactId ?? ''}:${docSource.value.ref.revisionId ?? ''}`
-          : `${inlineMediaType}:${initialDocument.title ?? ''}`)
-      : undefined
+    let docKey: (string | number | undefined)[] | undefined
+    if (docSource?.case === 'address') {
+      const ref = docSource.value.ref
+      docKey = ['address', ref?.artifactId, ref?.revisionId]
+    }
+    else if (docSource?.case === 'inline') {
+      const { content, mediaType } = docSource.value
+      if (content && !inlineDocumentIds.has(content))
+        inlineDocumentIds.set(content, ++nextInlineDocumentId)
+      docKey = [
+        'inline',
+        mediaType,
+        initialDocument?.title,
+        content && inlineDocumentIds.get(content),
+      ]
+    }
     const key = isOffline
       ? JSON.stringify([
           url,

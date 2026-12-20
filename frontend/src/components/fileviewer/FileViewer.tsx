@@ -240,6 +240,7 @@ export const FileViewer: Component<{
   tileId?: string | undefined
   workspaceArchived?: boolean | undefined
   onOpenArtifact?: ((address: ArtifactAddress) => void) | undefined
+  onOpenInOfflineBrowserTab?: ((bytes: Uint8Array) => void) | undefined
 }> = (props) => {
   const [loading, setLoading] = createSignal(true)
   const [error, setError] = createSignal<string | null>(null)
@@ -307,6 +308,7 @@ export const FileViewer: Component<{
   // HTML reloads and Git ref switches on the same path, while still unmounting
   // `HtmlFileView` so any active script preview retires immediately on reload.
   const [htmlMode, setHtmlMode] = createSignal<'source' | 'preview' | undefined>(undefined)
+  const openHtmlOffline = () => props.workspaceArchived ? undefined : props.onOpenInOfflineBrowserTab
   createComputed(on(
     () => [
       workerIdValue(),
@@ -1451,6 +1453,7 @@ export const FileViewer: Component<{
                       visible={props.visible !== false}
                       mode={htmlMode()}
                       onModeChange={setHtmlMode}
+                      onOpenInOfflineBrowserTab={openHtmlOffline()}
                       readiness={htmlReadiness}
                       selectionDestination={props.selectionDestination}
                     />
@@ -1533,6 +1536,7 @@ export const FileViewer: Component<{
                         visible={props.visible !== false}
                         mode={htmlMode()}
                         onModeChange={setHtmlMode}
+                        onOpenInOfflineBrowserTab={openHtmlOffline()}
                         readiness={htmlReadiness}
                         isTruncated={isTruncated()}
                         navigationTarget={pendingNavigationTarget()}
