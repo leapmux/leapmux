@@ -3,8 +3,10 @@ package tunnel
 import (
 	"context"
 	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -20,6 +22,23 @@ import (
 	noiseutil "github.com/leapmux/leapmux/internal/noise"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 )
+
+func TestChannelCloseReasonSurvivesConcurrentWriteFailure(t *testing.T) {
+	t.Parallel()
+	policy := websocket.CloseError{Code: websocket.StatusPolicyViolation, Reason: contracts.CloseReasonTooManyConnections}
+	for _, order := range [][]error{{net.ErrClosed, policy}, {policy, net.ErrClosed}} {
+		ch := &Channel{}
+		for _, err := range order {
+			ch.recordCloseErr(err)
+		}
+		ch.recordCloseErr(websocket.CloseError{Code: websocket.StatusNormalClosure})
+		assertPolicyCloseError(t, ch.transportCloseErr())
+	}
+	ch := &Channel{}
+	ch.recordCloseErr(os.ErrDeadlineExceeded)
+	ch.recordCloseErr(policy)
+	require.ErrorIs(t, ch.transportCloseErr(), os.ErrDeadlineExceeded)
+}
 
 func TestOpenChannelPreservesWebSocketCloseReasonOnImmediatePolicyClose(t *testing.T) {
 	key, err := noiseutil.GenerateCompositeKeypair()

@@ -61,6 +61,33 @@ func (f execResultFixture) DispatchWith(_ context.Context, _ channel.Caller, req
 	_ = w.SendResponse(channelwire.NewPayloadResponse(data))
 }
 
+func TestWorkerExecExplicitTarget(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		args  []string
+		valid bool
+	}{
+		{[]string{"self", "--", "uname"}, true},
+		{[]string{"--ssh", "build", "--", "uname"}, true},
+		{[]string{"--ssh", "build", "--"}, false},
+		{[]string{"--ssh", "", "--", "uname"}, false},
+		{[]string{"--", "uname"}, false},
+		{[]string{"--", "uname", "-m"}, false},
+		{[]string{"self", "other", "--", "uname"}, false},
+		{[]string{"", "--", "uname"}, false},
+	} {
+		cmd, _, err := NewCommand().Find([]string{"worker", "exec"})
+		require.NoError(t, err)
+		require.NoError(t, cmd.ParseFlags(tc.args))
+		err = cmd.ValidateArgs(cmd.Flags().Args())
+		if tc.valid {
+			require.NoError(t, err, "%q", tc.args)
+		} else {
+			require.Error(t, err, "%q", tc.args)
+		}
+	}
+}
+
 func TestWorkerExecStructuredResult(t *testing.T) {
 	for _, tc := range []struct {
 		name    string

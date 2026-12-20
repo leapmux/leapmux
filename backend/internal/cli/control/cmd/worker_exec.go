@@ -28,10 +28,14 @@ const execCleanupScope = "On Unix, cleanup covers only the command and its obser
 
 func newWorkerExecCommand() *cobra.Command {
 	cmd := cli.NewLeaf(cli.Leaf{
-		Use: "exec [worker] [flags] -- <program> [arg...]", Short: "Run a command without a terminal and return its exit status",
+		Use: "exec <worker> [flags] -- <program> [arg...]", Short: "Run a command without a terminal and return its exit status",
 		Long:    "Provide a Worker or --ssh. Pass literal arguments after --. Use sh -c explicitly for shell syntax. Redirection is local. Raw output preserves both byte streams. With --json, each output chunk uses base64 and the last record gives the process outcome. " + execCleanupScope + " If a tab or relay loses the start reply, the Worker requests termination after 60 seconds of inactivity. Check before retrying.",
 		Mutates: true, QuietUnsupported: true,
-		Examples: []cli.Example{{Command: "leapmux worker exec self -- uname -m"}, {Command: "leapmux worker exec name:build --stdin -- gzip -c < data > data.gz"}},
+		Examples: []cli.Example{
+			{Command: "leapmux worker exec self -- uname -m"},
+			{Command: "leapmux worker exec name:build --stdin -- gzip -c < data > data.gz"},
+			{Command: "leapmux worker exec --ssh build -- uname -m"},
+		},
 		Flags: func(f *pflag.FlagSet) {
 			f.String("dir", "", "absolute directory on the Worker (default: home)")
 			f.StringArray("env", nil, "environment assignment KEY=VALUE, repeatable")
@@ -39,6 +43,20 @@ func newWorkerExecCommand() *cobra.Command {
 			f.String("status-file", "", "save the process or transport result at a new local path")
 			f.Duration("timeout", 0, "stop the remote process after this duration (maximum 24h)")
 		}, Complete: completeTargets, Run: runWorkerExec})
+	// An explicit SSH host supplies the required target. Cobra counts
+	// program arguments after -- together with the positional Worker.
+	validate := cmd.Args
+	cmd.Args = func(cmd *cobra.Command, args []string) error {
+		targets := cmd.ArgsLenAtDash()
+		host, _ := explicitSsh(cmd)
+		if targets > 1 || targets == 0 && host == "" {
+			return cli.Usagef("select one Worker or pass --ssh")
+		}
+		if targets == 0 {
+			args = append([]string{host}, args...)
+		}
+		return validate(cmd, args)
+	}
 	cli.DisallowInheritedFlags(cmd, "fields", "wide", "no-header")
 	return withSshPolicy(cmd, commandSshPolicy{ambientWorker: true, temporary: temporarySshAllow})
 }
@@ -73,9 +91,6 @@ func runWorkerExec(inv *cli.Invocation) (any, error) {
 	targets, argv, err := splitCommand(inv)
 	if err != nil {
 		return nil, err
-	}
-	if len(targets) > 1 || len(targets) == 0 && !inv.Changed("ssh") {
-		return nil, cli.Usagef("select one Worker or pass --ssh")
 	}
 	inv.Args = targets
 	status := stringFlag(inv, "status-file")

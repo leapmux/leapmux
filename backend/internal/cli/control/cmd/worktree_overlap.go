@@ -77,6 +77,12 @@ func newWorktreeCommands() []*cobra.Command {
 				f.Bool("detach", false, "return the run ID after submission")
 				f.Bool("dry-run", false, "check target access and show what would transfer without running the command")
 				f.Duration("timeout", 0, "execution time per Worker (default and maximum 24h)")
+				for _, name := range []string{"dir", workerFlag, "base", "working", "committed", "include-untracked", "snapshot", "require-current"} {
+					cli.SetFlagGroup(f, name, "Source")
+				}
+				for _, name := range []string{"on", "allow-transfer", "detach", "dry-run", "timeout", requestIDFlag} {
+					cli.SetFlagGroup(f, name, "Execution")
+				}
 			}, Next: []string{"leapmux worktree status <run> --worker <source> --follow", "leapmux worktree cancel <run> --worker <source>"}, FlagComplete: verifyRefs, Complete: complete, Examples: []cli.Example{{Command: "leapmux worktree verify --base main branch:api branch:cli -- task lint-backend"}}, Run: runVerify}),
 		cli.NewLeaf(cli.Leaf{Use: "status <id>", Short: "Inspect a snapshot or verification run", Long: "Check each target and the source freshness separately. On Unix, complete cleanup covers the checkout, the command and its observed descendants. A detached child can escape observation. If cleanup is unconfirmed, inspect the Worker before retrying. LeapMux refuses to forget an unconfirmed run.", QuietUnsupported: true, Flags: func(f *pflag.FlagSet) {
 			addWorkerFlag(f)
@@ -85,7 +91,8 @@ func newWorktreeCommands() []*cobra.Command {
 			f.String("on", "", "show output for this execution Worker")
 			f.BoolP("follow", "f", false, "wait for completion and return the run verdict")
 			f.Duration("timeout", 0, "limit the wait without cancelling execution")
-		}, Next: []string{"leapmux worktree status <run> --worker <source> --logs", "leapmux worktree cancel <run> --worker <source>"}, FlagComplete: statusRefs, Complete: records, Run: runIntegrationStatus}),
+		}, Examples: []cli.Example{{Command: "leapmux worktree status r_ABCDEFGH --follow --logs"}},
+			Next: []string{"leapmux worktree status <run> --worker <source> --logs", "leapmux worktree cancel <run> --worker <source>"}, FlagComplete: statusRefs, Complete: records, Run: runIntegrationStatus}),
 	}
 	for _, name := range []string{"cancel", "forget"} {
 		run := runIntegrationCancel
@@ -94,7 +101,11 @@ func newWorktreeCommands() []*cobra.Command {
 			run = runIntegrationForget
 			short = "Remove an inactive snapshot or run and its retained data"
 		}
-		commands = append(commands, cli.NewLeaf(cli.Leaf{Use: name + " <id>", Short: short, Flags: addWorkerFlag, Destructive: true, Mutates: true, QuietUnsupported: true, Complete: records, Run: run}))
+		commands = append(commands, cli.NewLeaf(cli.Leaf{
+			Use: name + " <id>", Short: short, Flags: addWorkerFlag,
+			Examples:    []cli.Example{{Command: "leapmux worktree " + name + " r_ABCDEFGH"}},
+			Destructive: true, Mutates: true, QuietUnsupported: true, Complete: records, Run: run,
+		}))
 	}
 	for _, cmd := range commands {
 		if cmd.Name() != "overlap" {

@@ -37,8 +37,9 @@ func TestRunCLIExplicitRouting(t *testing.T) {
 		wantStderr string
 	}{
 		{
-			name:       "bare command prints the root help",
-			args:       nil,
+			name: "bare command prints the root help",
+			// Cobra reads the test binary's own flags when SetArgs receives nil.
+			args:       []string{},
 			wantCode:   cli.ExitOK,
 			wantStdout: rootHelpGolden,
 		},
@@ -305,7 +306,7 @@ const rootHelpGolden = "LeapMux runs coding agents and terminals on your machine
 	"Files & Git:\n" +
 	"  file          List, read, search, glob, and open files on a worker\n" +
 	"  git           Read and change the git state of a directory on a worker\n" +
-	"  worktree      List, inspect, create, and remove git worktrees on a worker\n" +
+	"  worktree      Compare, verify and manage Git worktrees on a Worker\n" +
 	"\n" +
 	"Layout & Windows:\n" +
 	"  tile          Split, close and arrange the tiles of a workspace\n" +

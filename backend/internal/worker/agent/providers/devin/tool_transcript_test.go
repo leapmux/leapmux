@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
+	"testing/synctest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -126,19 +126,36 @@ func TestDevinToolTranscriptAddsALateResultWithoutAnotherEvent(t *testing.T) {
 	source := f.transcript.SourceForTest()
 	original := closingUpdate(t, "call_1", "read", "completed", "1 line")
 	pending := map[string]agent.MessageContent{"call_1": {Original: original}}
-	location := source.Locate("")
-	stored := make(chan struct{})
-	go func() {
-		defer close(stored)
-		time.Sleep(3 * devinStorePollInterval)
+	synctest.Test(t, func(t *testing.T) {
+		read := startPendingRead(t, source, pending, t.Context())
 		f.storeMessage(devinTestSession, storedTool("call_1", "alpha"))
+		assert.Contains(t, string(read()["call_1"]), "alpha")
+	})
+}
+
+// The store read must finish before cancellation or insertion of a late row.
+// Inside synctest the poll timer cannot fire while this goroutine runs.
+func startPendingRead(t *testing.T, source tooltranscript.Source, pending map[string]agent.MessageContent, ctx context.Context) func() map[string][]byte {
+	t.Helper()
+	var supplements map[string][]byte
+	var err error
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		supplements, err = source.ReadSupplements(ctx, source.Locate(""), pending, false)
 	}()
-
-	supplements, err := source.ReadSupplements(t.Context(), location, pending, false)
-
-	<-stored
-	require.NoError(t, err)
-	assert.Contains(t, string(supplements["call_1"]), "alpha")
+	synctest.Wait()
+	select {
+	case <-done:
+		t.Fatalf("interim read returned before all results arrived: %v", err)
+	default:
+	}
+	return func() map[string][]byte {
+		t.Helper()
+		<-done
+		require.NoError(t, err)
+		return supplements
+	}
 }
 
 func TestDevinToolTranscriptStopsWaitingForAMissingResult(t *testing.T) {
@@ -150,14 +167,17 @@ func TestDevinToolTranscriptStopsWaitingForAMissingResult(t *testing.T) {
 		"call_1": {Original: closingUpdate(t, "call_1", "read", "completed", "1 line")},
 		"call_2": {Original: closingUpdate(t, "call_2", "read", "completed", "1 line")},
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
-	defer cancel()
-	supplements, err := source.ReadSupplements(ctx, source.Locate(""), pending, false)
-	require.NoError(t, err, "a later pass reads the rest")
-	assert.Contains(t, string(supplements["call_1"]), "alpha")
-	assert.NotContains(t, supplements, "call_2")
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		read := startPendingRead(t, source, pending, ctx)
+		cancel()
+		supplements := read()
+		assert.Contains(t, string(supplements["call_1"]), "alpha")
+		assert.NotContains(t, supplements, "call_2")
+	})
 
-	supplements, err = source.ReadSupplements(t.Context(), source.Locate(""), pending, true)
+	supplements, err := source.ReadSupplements(t.Context(), source.Locate(""), pending, true)
 	require.NoError(t, err)
 	assert.Len(t, supplements, 1, "a final pass reads the store once")
 }

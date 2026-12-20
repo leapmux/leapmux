@@ -254,6 +254,9 @@ func TestProcessFinishesAfterParent(t *testing.T) {
 			child, ok := procutil.IdentifyProcess(pid)
 			require.True(t, ok)
 			defer func() { _, _ = child.Kill() }()
+			live := procutil.InspectLiveProcess(pid)
+			require.True(t, live.Alive)
+			require.Positive(t, live.StartToken)
 			if mode == "parent" {
 				// Complete a process-table observation while the root waits on stdin.
 				advanceProcessClock(ctx, clock, time.Second)
@@ -269,7 +272,9 @@ func TestProcessFinishesAfterParent(t *testing.T) {
 			}
 			require.Empty(t, result.Failure)
 			require.EqualValues(t, 7, result.GetExitCode())
-			require.False(t, child.Runs(), "the Worker reported completion while the detached descendant still ran")
+			// An exited orphan keeps its PID until the system reaps it.
+			require.False(t, procutil.InspectLiveProcess(pid).SameProcess(live.StartToken),
+				"the Worker reported completion while the detached descendant still ran")
 		})
 	}
 }

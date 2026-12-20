@@ -454,6 +454,10 @@ leapmux worktree status <id> [flags]
 
 _Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
+```sh
+leapmux worktree status r_ABCDEFGH --follow --logs
+```
+
 ### `leapmux worktree cancel`
 
 Stop a verification run on all its Workers.
@@ -466,6 +470,10 @@ leapmux worktree cancel <id> [flags]
 
 _Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
+```sh
+leapmux worktree cancel r_ABCDEFGH
+```
+
 ### `leapmux worktree forget`
 
 Remove an inactive snapshot or run and its retained data.
@@ -477,6 +485,10 @@ leapmux worktree forget <id> [flags]
 ```
 
 _Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux worktree forget r_ABCDEFGH
+```
 
 ## `leapmux file`
 

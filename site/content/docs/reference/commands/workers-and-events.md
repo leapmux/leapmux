@@ -139,7 +139,7 @@ Provide a Worker or `--ssh`. Pass literal arguments after --. Use sh -c explicit
 _Mutates state · Does not support `-q` / `--quiet`._
 
 ```text
-leapmux worker exec [worker] [flags] -- <program> [arg...]
+leapmux worker exec <worker> [flags] -- <program> [arg...]
 ```
 
 | Flag | Description |
@@ -150,11 +150,12 @@ leapmux worker exec [worker] [flags] -- <program> [arg...]
 | `--status-file string` | save the process or transport result at a new local path |
 | `--timeout duration` | stop the remote process after this duration (maximum 24h) (default: 0s) |
 
-_Common: `[worker]` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `<worker>` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux worker exec self -- uname -m
 leapmux worker exec name:build --stdin -- gzip -c < data > data.gz
+leapmux worker exec --ssh build -- uname -m
 ```
 
 ### `leapmux worker rename`

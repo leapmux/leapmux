@@ -696,14 +696,14 @@ type TransportClosedError struct{ cause error }
 func (e *TransportClosedError) Error() string { return e.cause.Error() }
 func (e *TransportClosedError) Unwrap() error { return e.cause }
 
-// recordCloseErr records the first transport error that ended the channel so callers waking on ch.ctx.Done() receive the underlying
-// failure (such as a WebSocket CloseError) instead of context.Canceled.
+// Keep the first transport error unless a write observed a closed socket
+// before the reader delivered the peer's WebSocket close reason.
 func (ch *Channel) recordCloseErr(err error) {
 	if err == nil {
 		return
 	}
 	ch.closeErrMu.Lock()
-	if ch.closeErr == nil {
+	if ch.closeErr == nil || (errors.Is(ch.closeErr, net.ErrClosed) && websocket.CloseStatus(err) != -1) {
 		ch.closeErr = &TransportClosedError{cause: err}
 	}
 	ch.closeErrMu.Unlock()
