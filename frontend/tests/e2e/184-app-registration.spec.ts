@@ -57,6 +57,44 @@ test.describe('app registration visibility', () => {
       await expect(list.getByRole('checkbox', { name, exact: true })).toBeChecked()
   })
 
+  test('terminal control keeps command execution checked when editing an app', async ({ page, leapmuxServer }) => {
+    const cookie = await elevatedAdminSessionViaAPI(leapmuxServer.hubUrl)
+    const { clientId } = await registerAppViaAPI(leapmuxServer.hubUrl, cookie, {
+      clientName: 'Terminal controller',
+      redirectUris: ['https://example.com/callback'],
+      scopes: ['SCOPE_TERMINAL_WRITE'],
+      visibility: 'APP_VISIBILITY_PRIVATE',
+      clientType: 'APP_CLIENT_TYPE_PUBLIC',
+    })
+    await loginViaToken(page, cookie)
+    await page.goto('/')
+    await openPreferencesDialog(page, 'apps')
+    const row = page.getByTestId(`app-registration-${clientId}`)
+    await row.getByRole('button', { name: 'Edit', exact: true }).click()
+    const form = page.getByTestId(`edit-app-form-${clientId}`)
+    for (const name of ['worker:read', 'worker:exec', 'terminal:read']) {
+      const input = form.getByRole('checkbox', { name, exact: true })
+      await expect(input).toBeChecked()
+      await expect(input).toBeDisabled()
+    }
+    await form.getByRole('checkbox', { name: 'terminal:write', exact: true }).uncheck()
+    const execute = form.getByRole('checkbox', { name: 'worker:exec', exact: true })
+    await expect(execute).toBeEnabled()
+    await expect(execute).toBeChecked()
+    await execute.uncheck()
+    await expect(execute).not.toBeChecked()
+    await form.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(form).toBeHidden()
+
+    await page.reload()
+    await openPreferencesDialog(page, 'apps')
+    await row.getByRole('button', { name: 'Edit', exact: true }).click()
+    await expect(form.getByRole('checkbox', { name: 'terminal:write', exact: true })).not.toBeChecked()
+    await expect(execute).not.toBeChecked()
+    await expect(form.getByRole('checkbox', { name: 'terminal:read', exact: true })).toBeChecked()
+    await expect(form.getByRole('checkbox', { name: 'worker:read', exact: true })).toBeDisabled()
+  })
+
   test('a second account can neither see nor authorize a private app', async ({ page, leapmuxServer }) => {
     const hubUrl = leapmuxServer.hubUrl
 

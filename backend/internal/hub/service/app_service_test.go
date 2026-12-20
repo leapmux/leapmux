@@ -1161,14 +1161,9 @@ func TestAppService_ANarrowingSucceedsWhenTheOLDCeilingIsUnreadable(t *testing.T
 	assert.Nil(t, row.RevokedAt)
 }
 
-// TestAppService_UpdateClosesTheCeiling pins the one rule an edit could
-// silently break: the stored ceiling states its implications, exactly as both
-// registration builders do. The edit screen pre-fills independent checkboxes
-// from the closed set, so an owner who unchecks an implied permission writes
-// an unclosed ceiling -- and everything downstream (loadBearer's narrowing,
-// the consent leg's subset test, applyCeilingChange) reads the raw column.
-// Without the closure, terminal:write alone silently stripped terminal:read
-// and worker:read from every credential the app held.
+// TestAppService_UpdateClosesTheCeiling checks that API clients can submit
+// terminal control alone. Both registration and edits must store every
+// implied scope because validation intersects the stored grant and ceiling.
 func TestAppService_UpdateClosesTheCeiling(t *testing.T) {
 	t.Parallel()
 
@@ -1183,22 +1178,22 @@ func TestAppService_UpdateClosesTheCeiling(t *testing.T) {
 	row, err := env.store.OAuthClients().Get(ctx, app.GetApp().GetClientId())
 	require.NoError(t, err)
 	assert.Contains(t, row.Scopes, "terminal:read", "registration closes the ceiling")
+	assert.Contains(t, strings.Fields(row.Scopes), "worker:exec")
 
 	_, err = env.client.UpdateApp(authedReq(ctx, &leapmuxv1.UpdateAppRequest{
 		ClientId:      app.GetApp().GetClientId(),
 		ReplaceScopes: true,
-		// terminal:write ALONE, the exact list the pre-filled checkboxes send
-		// when an owner unchecks the implied members.
-		Scopes: []leapmuxv1.Scope{leapmuxv1.Scope_SCOPE_TERMINAL_WRITE},
+		Scopes:        []leapmuxv1.Scope{leapmuxv1.Scope_SCOPE_TERMINAL_WRITE},
 	}, env.admin))
 	require.NoError(t, err)
 
 	row, err = env.store.OAuthClients().Get(ctx, app.GetApp().GetClientId())
 	require.NoError(t, err)
 	assert.Contains(t, row.Scopes, "terminal:read",
-		"an edit closes the ceiling, so the implied permission survives the uncheck")
+		"an edit preserves the implied read permission")
 	assert.Contains(t, row.Scopes, "worker:read",
 		"the channel a terminal needs stays open")
+	assert.Contains(t, strings.Fields(row.Scopes), "worker:exec", "an update retains execution while terminal control is granted")
 }
 
 // TestAppService_IncludeRevokedListsRetiredRegistrations pins the widened

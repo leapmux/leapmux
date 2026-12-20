@@ -41,24 +41,22 @@ var grantableTokens = contracts.ScopeToken
 // so the two directions cannot disagree.
 var scopesByToken = contracts.ScopeByToken
 
-// grantableOrder lists every grantable scope in enum order, which is the
-// canonical order this package sorts by. Enum order groups the families
-// (account, workspace, worker, agent, terminal, file, git, tunnel, admin,
-// artifact, browser), so
-// one order serves the stored string, the token response and the consent
-// screen -- and a second ordering cannot drift from it.
+// grantableOrder gives stored grants and token responses a stable enum
+// order. The consent screen groups the same scopes by contract category.
 var grantableOrder = contracts.GrantableScopes
 
 // impliedBy states what a grant EXPANDS to at the mint.
 //
-// Three families, and each is a case where granting one scope without the
-// other would promise something the hub cannot deliver:
+// The Hub expands the following permissions:
 //
 //   - Every WORKER-SURFACE scope implies worker:read, because the channel it
 //     needs cannot be opened without it.
 //   - Every WRITE implies its own read. An app that may type into a terminal
 //     but may not read the output cannot see what it typed, and the consent
 //     screen would state a boundary that means nothing.
+//   - Terminal control implies worker:exec because a terminal already
+//     lets an app run arbitrary commands. Execution alone grants no
+//     access to interactive terminals through the API.
 //   - Every admin:* scope implies admin:read, because administering a thing
 //     starts with listing it.
 //
@@ -244,7 +242,7 @@ func (s ScopeSet) String() string {
 }
 
 // Tokens renders the set as its RFC 6749 section 3.3 tokens, in the CANONICAL
-// order -- the order scope.proto declares, which groups a family together.
+// order declared in scope.proto.
 //
 // It is what String joins, so a caller that wants the list and a caller that
 // wants the string read the same walk. A non-grantable value has no token and
@@ -321,7 +319,7 @@ func Parse(raw string) (ScopeSet, error) {
 
 // Close expands a grant by its implications, and it runs at the MINT.
 //
-// See impliedBy for the three implication families. Closing here rather than at
+// See impliedBy for the implication rules. Closing here rather than at
 // each gate keeps the stored set, the consent screen, the token response and
 // every enforcement point reading the same value.
 //

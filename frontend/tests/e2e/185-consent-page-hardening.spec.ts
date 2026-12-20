@@ -93,7 +93,7 @@ test.describe('consent page hardening', () => {
 
   // Every permission is spelled out as a SENTENCE. A consent screen that
   // listed scope tokens would ask somebody to approve `terminal:write` without
-  // telling them it runs any command on their machine.
+  // explaining that the app can run arbitrary commands.
   test('states each permission in a sentence a person can act on', async ({ page, leapmuxServer }) => {
     const hubUrl = leapmuxServer.hubUrl
     const cookie = await elevatedAdminSessionViaAPI(hubUrl)
@@ -109,7 +109,17 @@ test.describe('consent page hardening', () => {
     await page.goto(consentURL(hubUrl, clientId))
 
     // The CONSEQUENCE, always beside the token -- never a token on its own.
-    await expect(page.getByText(/runs any command on your machine/)).toBeVisible()
+    const granted = page.locator('.scopes li.granted')
+    for (const [token, sentence] of Object.entries({
+      'terminal:read': 'Read the output of your terminal sessions.',
+      'terminal:write': 'Open and control your terminal sessions, including running arbitrary commands.',
+      'worker:exec': 'Run arbitrary commands on your machines without opening a terminal.',
+    })) {
+      const row = granted.filter({
+        has: page.getByText(token, { exact: true }),
+      })
+      await expect(row.locator('.scope-sentence')).toHaveText(`${sentence} (granted)`)
+    }
     await expect(page.getByText(/inside your private network/)).toBeVisible()
 
     // The page shows both: `.scope-token` names the permission and

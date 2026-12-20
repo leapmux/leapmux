@@ -115,10 +115,9 @@ func (h *OAuthServerHandler) refreshRetryResponse(row *store.APIToken, pair auth
 
 // handleTokenRefresh runs the RFC 6749 section 6 refresh grant.
 //
-// It accepts a NARROWING `scope` parameter, which section 6 permits and which
-// is the only direction a refresh may move: the value is intersected with the
-// stored grant, so a request for something the account never granted yields the
-// granted set rather than the requested one, and a request for LESS persists.
+// An explicit scope may narrow the grant. If any requested or implied
+// permission exceeds the effective grant, the Hub returns invalid_scope
+// without rotating the credential.
 func (h *OAuthServerHandler) handleTokenRefresh(w http.ResponseWriter, r *http.Request) {
 	refresh := r.FormValue("refresh_token")
 	if refresh == "" {
@@ -248,8 +247,8 @@ func (h *OAuthServerHandler) refresh(ctx context.Context, r *http.Request, parse
 	// rather than only invalidating the cached secret: an open Noise channel
 	// carries the scope set announced at its handshake, and the hub cannot
 	// renegotiate a session it cannot read, so closing it is the only way to
-	// take the authority back. A widening or an unchanged grant is
-	// cache-and-extend, as a plain rotation always was.
+	// take the authority back. An unchanged grant only needs cache
+	// invalidation and an updated expiry.
 	//
 	// ONE call takes both effects, so a narrowing refresh cannot leave every
 	// channel running at the withdrawn authority because the caller made two
@@ -289,9 +288,9 @@ type refreshScopeDecision struct {
 
 // narrowedRefreshScope applies RFC 6749 section 6's scope rule.
 //
-// A refresh may ask for LESS and never for more, so the requested set is
-// intersected with the grant. An empty request keeps the grant unchanged,
-// which is what a client that does not care sends.
+// A refresh can only narrow a grant. An explicit request must fit within
+// the permissions the credential can still use, including every implied
+// permission. An empty request keeps the stored grant unchanged.
 //
 // It answers a refreshScopeDecision rather than positional values; the struct
 // states why stored and reported are two different things:
@@ -331,6 +330,9 @@ func (h *OAuthServerHandler) narrowedRefreshScope(row *store.APIToken, requested
 		if parseErr != nil {
 			return refreshScopeDecision{}, parseErr
 		}
+		// Validate the exact set we will store. Otherwise a newly implied
+		// permission could enter the grant without the user's consent.
+		asked = asked.Close()
 		// A request for something the credential cannot reach is REFUSED, not
 		// quietly intersected away.
 		//
@@ -353,7 +355,7 @@ func (h *OAuthServerHandler) narrowedRefreshScope(row *store.APIToken, requested
 			}
 			return refreshScopeDecision{}, errors.New("a refresh may narrow a grant and never widen it")
 		}
-		next = asked.Close()
+		next = asked
 	}
 	storable, err := next.Storable()
 	if err != nil {

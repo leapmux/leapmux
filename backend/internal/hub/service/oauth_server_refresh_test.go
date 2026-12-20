@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -51,4 +52,29 @@ func TestRefreshFlightKeySeparatesClientCredentials(t *testing.T) {
 
 	// The raw secret never appears in the key: only its digest does.
 	assert.NotContains(t, refreshFlightKey(parsed, "", legit), "right")
+}
+
+func TestRefreshTerminalGrant(t *testing.T) {
+	t.Parallel()
+	const terminal = "worker:read terminal:read terminal:write"
+	const all = terminal + " worker:exec"
+	h := &OAuthServerHandler{}
+	row := &store.APIToken{GrantedScopes: terminal, ClientScopes: all}
+	unchanged, err := h.narrowedRefreshScope(row, "")
+	require.NoError(t, err)
+	require.Equal(t, terminal, unchanged.stored)
+	_, err = h.narrowedRefreshScope(row, "terminal:write")
+	require.ErrorContains(t, err, "never widen")
+	row.GrantedScopes, row.ClientScopes = all, terminal
+	_, err = h.narrowedRefreshScope(row, "terminal:write")
+	require.ErrorContains(t, err, "not registered")
+	row.ClientScopes = all
+	retained, err := h.narrowedRefreshScope(row, "terminal:write")
+	require.NoError(t, err)
+	require.Equal(t, all, retained.stored)
+	require.Equal(t, all, retained.reported)
+	reduced, err := h.narrowedRefreshScope(row, "worker:exec")
+	require.NoError(t, err)
+	require.Equal(t, "worker:read worker:exec", reduced.stored)
+	require.True(t, reduced.narrowed)
 }

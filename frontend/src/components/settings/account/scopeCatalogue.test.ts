@@ -54,13 +54,20 @@ describe('scopeCatalogue', () => {
     expect(impliedScopes([Scope.WORKSPACE_WRITE])).toEqual(new Set([Scope.WORKSPACE_READ]))
   })
 
-  // The hub's ScopeSet.Close iterates to a fixed point, so terminal:write
-  // reaches worker:read through terminal:read -- a one-pass expansion would
-  // stop short and submit a set the hub widens anyway.
-  it('closes transitively', () => {
-    expect(closeScopes([Scope.TERMINAL_WRITE])).toEqual(
-      [Scope.WORKER_READ, Scope.TERMINAL_READ, Scope.TERMINAL_WRITE].sort((a, b) => a - b),
-    )
+  it('includes execution with terminal control while keeping both narrower grants independent', () => {
+    const control = closeScopes([Scope.TERMINAL_WRITE])
+    expect(control).toEqual([
+      Scope.WORKER_READ,
+      Scope.TERMINAL_READ,
+      Scope.TERMINAL_WRITE,
+      Scope.WORKER_EXEC,
+    ])
+    expect(impliedScopes(control)).toEqual(new Set([Scope.WORKER_READ, Scope.TERMINAL_READ, Scope.WORKER_EXEC]))
+    expect(closeScopes([Scope.WORKER_EXEC])).toEqual([Scope.WORKER_READ, Scope.WORKER_EXEC])
+    expect(closeScopes([Scope.TERMINAL_READ])).toEqual([Scope.WORKER_READ, Scope.TERMINAL_READ])
+  })
+
+  it('includes the read permissions of agent and artifact writes', () => {
     expect(closeScopes([Scope.AGENT_WRITE])).toEqual(
       [Scope.WORKER_READ, Scope.AGENT_READ, Scope.AGENT_WRITE].sort((a, b) => a - b),
     )

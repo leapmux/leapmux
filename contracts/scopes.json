@@ -48,13 +48,13 @@
     },
     "SCOPE_TERMINAL_READ": {
       "token": "terminal:read",
-      "description": "Read terminal output and metadata. This is a monitoring dashboard.",
-      "consentSentence": "Read the output of your terminals."
+      "description": "Read terminal session output and metadata.",
+      "consentSentence": "Read the output of your terminal sessions."
     },
     "SCOPE_TERMINAL_WRITE": {
       "token": "terminal:write",
-      "description": "Type into a terminal. This is arbitrary code execution on the account's machine.",
-      "consentSentence": "Type into your terminals, which runs any command on your machine."
+      "description": "Open and control terminal sessions. Includes terminal:read and worker:exec.",
+      "consentSentence": "Open and control your terminal sessions, including running arbitrary commands."
     },
     "SCOPE_FILE_READ": {
       "token": "file:read",
@@ -128,8 +128,8 @@
     },
     "SCOPE_WORKER_EXEC": {
       "token": "worker:exec",
-      "description": "Run non-interactive commands and verification checks on a Worker.",
-      "consentSentence": "Run arbitrary commands on your machines."
+      "description": "Run arbitrary commands and verification checks without opening a terminal.",
+      "consentSentence": "Run arbitrary commands on your machines without opening a terminal."
     },
     "SCOPE_FILE_WRITE": {
       "token": "file:write",
@@ -242,7 +242,8 @@
     ],
     "SCOPE_TERMINAL_WRITE": [
       "SCOPE_WORKER_READ",
-      "SCOPE_TERMINAL_READ"
+      "SCOPE_TERMINAL_READ",
+      "SCOPE_WORKER_EXEC"
     ],
     "SCOPE_FILE_READ": [
       "SCOPE_WORKER_READ"

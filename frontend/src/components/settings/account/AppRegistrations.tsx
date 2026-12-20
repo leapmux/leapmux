@@ -106,11 +106,9 @@ function createAppFormFields(initial?: { name: string, uri: string, redirects: s
       <fieldset>
         <legend>Permissions this app may ask for</legend>
         {/*
-          Grouped the way scope.proto's own sections group it, each scope with
-          the sentence its proto comment states: a ceiling is a decision, and a
-          bare list of tokens makes the reader guess at what "workspace:write"
-          reaches. The accessible name of each checkbox stays the bare token,
-          which is the name a consent screen and a stored grant both read.
+          The scope contract supplies the categories and descriptions.
+          Keep the token as the accessible name so the same permission
+          is identifiable in the form, consent screen and stored grant.
         */}
         <ul class={styles.scopeChoiceList}>
           <For each={SCOPE_CATEGORIES}>
@@ -338,10 +336,7 @@ const EditAppForm: Component<{
         replaceRedirectUris: true,
         redirectUris: fields.redirectList(),
         replaceScopes: true,
-        // CLOSED, for the same reason the register path closes: the hub
-        // stores the expanded ceiling, and the edit pre-fills from what it
-        // stored -- a bare ticked set here would strip the implied scopes on
-        // every round trip through this form.
+        // Submit the expanded ceiling that the form shows and the Hub stores.
         scopes: fields.closedScopes(),
       })
       props.onSaved('App updated.', resp.app)

@@ -433,7 +433,18 @@ func TestDevelopmentScopes(t *testing.T) {
 		stored, err := authscope.MustNew(grant).Storable()
 		require.NoError(t, err)
 		assert.Equal(t, token, stored)
-		assert.False(t, authscope.MustNew(leapmuxv1.Scope_SCOPE_FILE_READ, leapmuxv1.Scope_SCOPE_GIT_READ, leapmuxv1.Scope_SCOPE_TERMINAL_WRITE).Close().Allows(grant))
+		assert.False(t, authscope.MustNew(leapmuxv1.Scope_SCOPE_FILE_READ, leapmuxv1.Scope_SCOPE_GIT_READ, leapmuxv1.Scope_SCOPE_TERMINAL_READ).Close().Allows(grant))
 		assert.False(t, authscope.MustNew(grant).Close().Allows(leapmuxv1.Scope_SCOPE_TERMINAL_WRITE))
 	}
+}
+
+func TestTerminalExecutionGrants(t *testing.T) {
+	t.Parallel()
+	for _, scope := range authscope.Grantable() {
+		closed := authscope.MustNew(scope).Close()
+		wantExec := scope == leapmuxv1.Scope_SCOPE_WORKER_EXEC || scope == leapmuxv1.Scope_SCOPE_TERMINAL_WRITE
+		assert.Equal(t, wantExec, closed.Allows(leapmuxv1.Scope_SCOPE_WORKER_EXEC), scope.String())
+	}
+	assert.Equal(t, "worker:read terminal:read terminal:write worker:exec", authscope.MustNew(leapmuxv1.Scope_SCOPE_TERMINAL_WRITE).Close().String())
+	assert.Equal(t, "worker:read worker:exec", authscope.MustNew(leapmuxv1.Scope_SCOPE_WORKER_EXEC).Close().String())
 }

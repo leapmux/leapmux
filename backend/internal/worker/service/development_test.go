@@ -319,3 +319,40 @@ func TestDevelopmentRejectsOverlappingProcessReads(t *testing.T) {
 		})
 	}
 }
+
+func TestTerminalExecutionGrants(t *testing.T) {
+	t.Parallel()
+	_, d, _ := setupTestService(t)
+	for _, tc := range []struct {
+		scope         pb.Scope
+		exec, control bool
+	}{
+		{pb.Scope_SCOPE_TERMINAL_WRITE, true, true},
+		{pb.Scope_SCOPE_TERMINAL_READ, false, false},
+		{pb.Scope_SCOPE_WORKER_EXEC, true, false},
+	} {
+		t.Run(tc.scope.String(), func(t *testing.T) {
+			grant := authscope.MustNew(tc.scope).Close()
+			w := newTestWriter()
+			dispatchScoped(d, grant, rpc.WorkerDevelopmentServiceVerifyIntegrationProcedure, &pb.VerifyIntegrationRequest{Action: "preflight"}, w)
+			if tc.exec {
+				requireOK(t, w)
+			} else {
+				require.Len(t, w.errors, 1)
+				require.Equal(t, codePermissionDenied, w.errors[0].code)
+			}
+			w = newTestWriter()
+			dispatchScoped(d, grant, rpc.WorkerDevelopmentServiceExecuteProcessProcedure, &pb.ExecuteProcessRequest{Id: "missing"}, w)
+			require.Len(t, w.errors, 1)
+			if tc.exec {
+				require.EqualValues(t, codes.NotFound, w.errors[0].code)
+			} else {
+				require.Equal(t, codePermissionDenied, w.errors[0].code)
+			}
+			w = newTestWriter()
+			dispatchScoped(d, grant, rpc.WorkerTerminalServiceSendInputProcedure, &pb.SendInputRequest{TerminalId: "missing", Data: []byte("ls")}, w)
+			require.Len(t, w.errors, 1)
+			require.Equal(t, tc.control, w.errors[0].code != codePermissionDenied)
+		})
+	}
+}
