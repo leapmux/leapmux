@@ -104,6 +104,10 @@ func TestStopTargetRejectsAnAbsentRegistration(t *testing.T) {
 	m := agent.NewManager(testRegistry, nil)
 	_, err := m.CaptureStopTarget("missing")
 	assert.ErrorIs(t, err, agent.ErrAgentNotFound)
+	missing, stopped, err := m.RestartTarget("missing")
+	require.NoError(t, err)
+	assert.True(t, stopped)
+	assert.Empty(t, missing.InstanceID())
 	var target agent.StopTarget
 	assert.False(t, target.IsCurrent())
 	assert.False(t, target.EscalationReady())
@@ -144,9 +148,15 @@ func TestStopTargetRefusesAnExitingProvider(t *testing.T) {
 	<-exited
 	_, err = m.CaptureStopTarget("exiting")
 	assert.ErrorIs(t, err, agent.ErrAgentNotFound)
+	_, stopped, err := m.RestartTarget("exiting")
+	assert.ErrorIs(t, err, agent.ErrAgentNotFound)
+	assert.False(t, stopped)
 	assert.False(t, m.AgentAlive("exiting"))
 	close(release)
 	m.StopAndWaitAgent("exiting")
+	_, stopped, err = m.RestartTarget("exiting")
+	assert.NoError(t, err)
+	assert.True(t, stopped)
 }
 
 func TestInterruptUnavailableErrorMessage(t *testing.T) {
@@ -163,4 +173,58 @@ func TestInterruptUnavailableErrorMessage(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) { t.Parallel(); assert.Equal(t, tc.want, tc.value.Error()) })
 	}
+}
+
+func TestStopTargetInstanceID(t *testing.T) {
+	t.Parallel()
+	var zero agent.StopTarget
+	assert.Empty(t, zero.InstanceID())
+	exiting, finish := make(chan struct{}), make(chan struct{})
+	m := agent.NewManager(testRegistry, func(agent.ProcessExit) { close(exiting); <-finish })
+	live := newLivingAgent()
+	_, err := m.StartAgentWith(t.Context(), agent.Options{AgentID: "live", WorkingDir: t.TempDir()}, agenttest.Nop(), func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) { return live, nil })
+	require.NoError(t, err)
+	defer m.StopAndWaitAgent("live")
+	defer close(finish)
+	target, err := m.CaptureStopTarget("live")
+	require.NoError(t, err)
+	retained := target.InstanceID()
+	live.Stop()
+	<-exiting
+	assert.False(t, target.IsCurrent())
+	assert.NotEmpty(t, retained)
+	assert.Equal(t, retained, target.InstanceID())
+	m.PutAgentForTest("a", agenttest.IdleAgent{})
+	first, err := m.CaptureStopTarget("a")
+	require.NoError(t, err)
+	id := first.InstanceID()
+	require.NotEmpty(t, id)
+	m.PutAgentForTest("a", agenttest.IdleAgent{})
+	next, err := m.CaptureStopTarget("a")
+	require.NoError(t, err)
+	assert.False(t, first.IsCurrent())
+	assert.True(t, next.IsCurrent())
+	assert.Equal(t, id, first.InstanceID())
+	assert.NotEqual(t, id, next.InstanceID())
+}
+
+func TestTryLockAgent(t *testing.T) {
+	t.Parallel()
+	m := agent.NewManager(testRegistry, nil)
+	release := m.LockAgent("a")
+	rejected, ok := m.TryLockAgent("a")
+	assert.False(t, ok)
+	assert.Nil(t, rejected)
+	assert.Equal(t, 1, m.LifecycleLockCallersForTest("a"))
+	other, ok := m.TryLockAgent("b")
+	require.True(t, ok)
+	other()
+	release()
+	unlock, ok := m.TryLockAgent("a")
+	require.True(t, ok)
+	_, ok = m.TryLockAgent("a")
+	assert.False(t, ok)
+	unlock()
+	assert.Zero(t, m.LifecycleLockCallersForTest("a"))
+	assert.Zero(t, m.LifecycleLockCallersForTest("b"))
 }

@@ -260,6 +260,9 @@ type Provider interface {
 	// with `~`. A token provider ignores it. The caller has it either way, and
 	// OpenAgent already hands the same value to `normalizeWorkingDir`.
 	ResolveResumeHandle(handle, homeDir string) (string, error)
+	// ResumeFileIdentity reads the immutable ID from a resolved file handle.
+	// A file whose identity cannot be read still returns isFile=true.
+	ResumeFileIdentity(handle string) (id string, isFile bool, err error)
 	// ListStoredSessions enumerates the resumable sessions this provider's OWN
 	// storage holds for the query's working directory, newest first.
 	//
@@ -428,8 +431,10 @@ func (ProviderDefaults) ExtractTodoEvent(string, []byte, func() []byte) (todoeve
 	return todoevents.Event{}, false
 }
 
-// ResolveResumeHandle defaults to the TOKEN rule, which is what every provider
-// but Pi issues. `validate.ValidateSessionID` states that rule and says why each
+func (ProviderDefaults) ResumeFileIdentity(string) (string, bool, error) { return "", false, nil }
+
+// ResolveResumeHandle defaults to the token rule. Pi and Oh My Pi also accept files.
+// `validate.ValidateSessionID` states that rule and says why each
 // half of it exists -- above all the leading hyphen, which one argv element is
 // enough to turn into a flag. The token rule refuses rather than normalizes, so
 // an accepted handle comes back exactly as it arrived.

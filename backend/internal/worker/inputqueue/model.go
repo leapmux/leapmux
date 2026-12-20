@@ -109,6 +109,8 @@ var (
 	// (see editRefusal), and an agent can send a message to itself, so the text
 	// claims no other agent.
 	ErrAgentMessageEdit = errors.New("an agent wrote this message, so it cannot be edited; delete it and send your own")
+	// ErrChildRestartPending identifies a refusal before native delivery.
+	ErrChildRestartPending = errors.New("the parent agent is restarting")
 	// ErrPlannedRestart refuses an explicit dispatch while the Worker replaces
 	// the agent process. The durable pause_owner records the restart, so the
 	// refusal survives a Worker restart that leaves the marker behind.
@@ -495,7 +497,12 @@ func (e *DeliveryError) Unwrap() error {
 	return e.Err
 }
 
+type ChildSteerAdmission interface {
+	CheckChildSteer(agentID string) error
+}
+
 type Dispatcher interface {
+	LoginRecoveryRequired(agentID string) bool
 	// PrepareContext runs context replacement (clear or restart) for an item
 	// that requires it before the store reserves its transcript seq and
 	// passthrough span lines.

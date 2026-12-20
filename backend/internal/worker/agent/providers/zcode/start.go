@@ -142,6 +142,7 @@ func prepareZCodeAgent(ctx context.Context, opts agent.Options, sink agent.Provi
 	stdout, stderrPipe := pipes.Stdout(), pipes.Stderr()
 
 	a := &Agent{
+		resumeOutput: opts.ResumeOutput, resumeFrames: providerkit.NewResumeFrames(opts.ResumeOutput),
 		configDir:                 configDir,
 		Process:                   providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: "zcode", ShutdownGrace: registration.ShutdownGrace}, pipes, ctx, cancel),
 		sink:                      sink,
@@ -277,13 +278,18 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	// setter reports the value the app-server settled on rather than the requested
 	// one. A failure here is not fatal: the session runs on the app-server's own
 	// choice, which the snapshot already recorded, and the user can change it.
-	a.applyStartupSettings(p.launchRequest, timeout)
+	if a.resumeOutput == nil {
+		a.applyStartupSettings(p.launchRequest, timeout)
+	}
 
 	if err := a.subscribe(timeout); err != nil {
 		cleanup()
 		return nil, a.FormatStartupError(MethodSessionSubscribe, err)
 	}
 
+	if a.resumeOutput != nil {
+		a.applyStartupSettings(p.launchRequest, timeout)
+	}
 	a.Mu.Lock()
 	sessionID := a.sessionID
 	a.Mu.Unlock()

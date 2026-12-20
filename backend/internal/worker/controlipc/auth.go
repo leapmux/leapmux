@@ -19,6 +19,7 @@ import (
 // TokenInfo describes the credentials a spawned process presents over
 // the local IPC socket.
 type TokenInfo struct {
+	ResumeAuthority interface{ OutputAdmitted() bool } `json:"-"`
 	// UserID is the typed identity the factory already proved non-zero;
 	// carrying userid.UserID rather than a string keeps this from becoming a
 	// second, untyped copy of Router.UserID that could drift from it and that

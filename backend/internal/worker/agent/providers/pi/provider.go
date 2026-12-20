@@ -3,10 +3,14 @@ package pi
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"os"
+	"strings"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/sessionstore"
 )
 
 // piProvider consolidates lifecycle notifications and recognizes the interrupt frame.
@@ -94,3 +98,32 @@ func (piProvider) SyntheticInterruptNotice() string { return "" }
 
 // PermissionModeFromRawInput: Pi has no set_permission_mode raw control frame.
 func (piProvider) PermissionModeFromRawInput(string) (string, bool) { return "", false }
+
+func (piProvider) ResumeFileIdentity(handle string) (string, bool, error) {
+	if !providerkit.SessionFileHandleIsPath(handle) {
+		return "", false, nil
+	}
+	id, err := restartFileIdentity(handle)
+	return id, true, err
+}
+
+func restartFileIdentity(path string) (string, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", errors.New("the selected session is not a regular file")
+	}
+	lines, _, err := sessionstore.JSONLHead(path, sessionstore.JSONLProbeBytes)
+	if err != nil {
+		return "", err
+	}
+	if len(lines) > 0 {
+		var header piSessionHeader
+		if json.Unmarshal(lines[0], &header) == nil && header.Type == "session" && strings.TrimSpace(header.ID) != "" {
+			return header.ID, nil
+		}
+	}
+	return "", errors.New("the selected file has no valid session ID")
+}

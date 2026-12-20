@@ -8,6 +8,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/id"
+	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 	"github.com/leapmux/leapmux/internal/util/sqltime"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
@@ -78,18 +79,13 @@ func (svc *Service) createAgentRecordWithTranscriptUsing(ctx context.Context, qu
 		return err
 	}
 	if resumeSessionID != "" {
-		svc.nativeForkMu.Lock()
-		held := svc.nativeForkReaders[nativeSessionKey{params.AgentProvider, resumeSessionID}] > 0
-		svc.nativeForkMu.Unlock()
-		if held {
-			return fmt.Errorf("%w. Wait for the fork to finish", errNativeSessionAlreadyOpen)
+		if err := svc.checkResumeOwnership(ctx, queries, params.AgentProvider, params.ID, resumeSessionID, params.SelectedFileSessionID); err != nil {
+			return err
 		}
 	}
 	params.PendingResumeSessionID = resumeSessionID
 	if err := svc.createAgentRecordUsing(ctx, queries, params); err != nil {
-		if open, checkErr := queries.HasOpenAgentForNativeSession(ctx, db.HasOpenAgentForNativeSessionParams{
-			AgentProvider: params.AgentProvider, SessionID: resumeSessionID, TargetAgentID: params.ID,
-		}); resumeSessionID != "" && checkErr == nil && open {
+		if resumeSessionID != "" && sqlitedb.IsUniqueConstraint(err) {
 			return errNativeSessionAlreadyOpen
 		}
 		return fmt.Errorf("create resumed agent: %w", err)
@@ -218,4 +214,35 @@ func remapArchivedAgentID(mappedIDs map[string]string, oldID string) (string, er
 		return "", fmt.Errorf("unknown archived child agent %q", oldID)
 	}
 	return newID, nil
+}
+
+// The caller holds the immediate write transaction until it claims the session.
+func (svc *Service) checkResumeOwnership(ctx context.Context, q *db.Queries, provider leapmuxv1.AgentProvider, agentID, handle, fileID string) error {
+	svc.nativeForkMu.Lock()
+	held := svc.nativeSessionHeldForForkLocked(provider, handle) || svc.nativeSessionHeldForForkLocked(provider, fileID)
+	svc.nativeForkMu.Unlock()
+	if held {
+		return fmt.Errorf("%w. Wait for the fork to finish", errNativeSessionAlreadyOpen)
+	}
+	for _, key := range resumeKeys(handle, fileID) {
+		open, err := q.HasOpenAgentForNativeSession(ctx, db.HasOpenAgentForNativeSessionParams{AgentProvider: provider, SessionID: key, TargetAgentID: agentID})
+		if err != nil {
+			return err
+		}
+		if open {
+			return errNativeSessionAlreadyOpen
+		}
+	}
+	return nil
+}
+
+func resumeKeys(handle, fileID string) []string {
+	if fileID == "" || fileID == handle {
+		return []string{handle}
+	}
+	return []string{handle, fileID}
+}
+
+func (svc *Service) nativeSessionHeldForForkLocked(provider leapmuxv1.AgentProvider, handle string) bool {
+	return handle != "" && svc.nativeForkReaders[nativeSessionKey{provider, handle}] > 0
 }

@@ -753,3 +753,46 @@ func TestFactory_SpawnedSocketEndsTunnelSessionsWhenTheWorkerStops(t *testing.T)
 	require.NoError(t, err)
 	requireSessionEnded(t, msg.GetEnded(), endWorkerStopping)
 }
+
+type testResumeAuthority struct{ atomic.Bool }
+
+func (a *testResumeAuthority) OutputAdmitted() bool { return a.Load() }
+
+func TestFactory_ResumeAuthority(t *testing.T) {
+	t.Parallel()
+	f := &controlipc.Factory{SocketDir: socketDirectory(t), WorkerID: "worker-A"}
+	for _, admit := range []bool{true, false} {
+		authority := &testResumeAuthority{}
+		envs, cleanup, err := f.AgentSpawning(service.AgentSpawnInfo{UserID: userid.MustNew("user-1"), WorkerID: "worker-A", TabID: "agent-1", ResumeAuthority: authority})
+		require.NoError(t, err)
+		t.Cleanup(cleanup)
+		var sock, token string
+		for _, e := range envs {
+			if v, ok := strings.CutPrefix(e, "LEAPMUX_CONTROL_SOCK="); ok {
+				sock = v
+			}
+			if v, ok := strings.CutPrefix(e, "LEAPMUX_CONTROL_TOKEN="); ok {
+				token = v
+			}
+		}
+		require.NotEmpty(t, token)
+		client := ipcServiceClient(t, sock, token, unaryTestClient)
+		_, err = client.Whoami(t.Context(), &leapmuxv1.WhoamiRequest{})
+		assert.Error(t, err)
+		authority.Store(admit)
+		reply, err := client.Whoami(t.Context(), &leapmuxv1.WhoamiRequest{})
+		if admit {
+			require.NoError(t, err)
+			assert.Equal(t, "agent-1", reply.GetTabId())
+		} else {
+			assert.Error(t, err)
+		}
+		cleanup()
+		_, err = client.Whoami(t.Context(), &leapmuxv1.WhoamiRequest{})
+		assert.Error(t, err)
+	}
+	envs, cleanup, err := f.TerminalSpawning(service.TerminalSpawnInfo{UserID: userid.MustNew("user-1"), WorkerID: "worker-A", TabID: "term"})
+	require.NoError(t, err)
+	defer cleanup()
+	assert.Equal(t, "term", dialAndWhoami(t, envs).GetTabId())
+}

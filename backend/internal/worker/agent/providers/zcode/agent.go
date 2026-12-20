@@ -25,6 +25,9 @@ import (
 // only the pending-map mechanics, through Correlator[int64]. See
 // protocol.go for the framing rules and rpc.go for the transport.
 type Agent struct {
+	resumeOutput   *agent.ResumeOutput
+	resumeFrames   *providerkit.ResumeFrames
+	resumeSnapshot *zcodeStateSnapshot
 	providerkit.Process
 	providerkit.Correlator[int64]
 

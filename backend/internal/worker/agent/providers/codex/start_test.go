@@ -18,6 +18,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -192,7 +193,7 @@ func TestHelperCodexConcurrentStartup(t *testing.T) {
 			}
 		case "config/read":
 			send(request.ID, "result", `{"config":{}}`)
-		case "thread/start":
+		case "thread/start", "thread/resume":
 			cwd, err := os.Getwd()
 			require.NoError(t, err)
 			rootJSON, err := json.Marshal(cwd)
@@ -222,4 +223,38 @@ func TestHelperCodexConcurrentStartup(t *testing.T) {
 		}
 	}
 	os.Exit(0)
+}
+
+func TestRestartThreadIdentity(t *testing.T) {
+	for _, id := range []string{"thread-1", "other"} {
+		t.Run(id, func(t *testing.T) {
+			// The fake CLI changes PATH.
+			agenttest.InstallFakeCLI(t, agenttest.FakeCLI{Binary: "codex", HelperRun: "TestHelperCodexConcurrentStartup", WantEnv: "LEAPMUX_TEST_CODEX_STARTUP"})
+			ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
+			defer cancel()
+			var proof *agent.ResumeOutput
+			proof = agent.NewResumeOutput(id, id, func(agent.ResumeProof) error { return proof.CommitIfPending(func() error { return nil }) }, cancel)
+			sink := &agenttest.Sink{}
+			started, err := Start(ctx, agent.Options{AgentID: "restart", WorkingDir: t.TempDir(), Shell: testutil.TestShell(), Session: agent.ResumeSession(id), ResumeOutput: proof}, agent.NewProviderServices(sink))
+			if started != nil {
+				defer func() { started.Stop(); _ = started.Wait() }()
+			}
+			if id == "other" {
+				require.Error(t, err)
+				assert.Zero(t, sink.SettingsRefreshCount())
+				return
+			}
+			require.NoError(t, err)
+			assert.True(t, proof.OutputAdmitted())
+		})
+	}
+}
+
+func TestRestartThreadIdentityRequiresReply(t *testing.T) {
+	t.Parallel()
+	decision := agent.NewResumeOutput("expected", "expected", nil, nil)
+	a := &Agent{resumeOutput: decision, resumeFrames: providerkit.NewResumeFrames(decision)}
+	handleCodexOutput(a, providerkit.ParseLine([]byte(`{"id":4,"method":"item/commandExecution/requestApproval","params":{"threadId":"expected"}}`)))
+	_, _, err := decision.Decision()
+	require.ErrorIs(t, err, agent.ErrResumeUnverified)
 }

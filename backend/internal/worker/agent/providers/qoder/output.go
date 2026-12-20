@@ -51,6 +51,26 @@ func (a *Agent) readOutputLoop(scanner *bufio.Scanner) {
 
 // handleOutput dispatches one NDJSON frame.
 func (a *Agent) handleOutput(line *providerkit.ParsedLine) {
+	if a.resumeOutput != nil && !a.resumeOutput.OutputAdmitted() {
+		if line.Type == frameTypeControlRequest {
+			if !a.answerDaemonAuthentication(line.Raw) {
+				a.resumeOutput.Reject(agent.ErrResumeUnverified)
+			}
+			return
+		}
+		if line.Type == contracts.QoderFrameKindSystem && providerkit.StringField(line.Raw, "subtype") == contracts.QoderSystemSubtypeInit && providerkit.StringField(line.Raw, "parent_tool_use_id") == "" {
+			if observed := providerkit.StringField(line.Raw, "session_id"); observed != "" && observed != a.opts.Session.ResumeID() {
+				a.resumeOutput.Reject(agent.ErrResumeUnverified)
+				return
+			}
+		}
+	}
+	if a.resumeFrames.Hold(line.Raw, func(raw []byte) { a.dispatchResumeFrame(providerkit.ParseLine(raw)) }) {
+		return
+	}
+	a.dispatchResumeFrame(line)
+}
+func (a *Agent) dispatchResumeFrame(line *providerkit.ParsedLine) {
 	a.outputMu.Lock()
 	defer a.outputMu.Unlock()
 	if a.routeChildFrame(line.Raw) {

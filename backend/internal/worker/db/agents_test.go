@@ -128,3 +128,117 @@ func TestUpdateAgentSessionHandlePreservesSessionStartSeq(t *testing.T) {
 	assert.Equal(t, "session-uuid-2", agentRow.AgentSessionID)
 	assert.Empty(t, agentRow.ResumeHandle, "new session ID must clear stale resume_handle")
 }
+
+func TestAgentRestartResumeIntent(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	provider := leapmuxv1.AgentProvider_AGENT_PROVIDER_PI
+	for _, operation := range []string{"confirm", "clear", "close", "replace", "move"} {
+		t.Run(operation, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			_, q := openMigratedWorkerDB(t)
+			const id = "root"
+			handle, fileID := "thread-a", ""
+			if operation != "confirm" {
+				handle, fileID = "/a.jsonl", "thread-a"
+			}
+			require.NoError(t, q.CreateAgent(ctx, queries.CreateAgentParams{ID: id, AgentProvider: provider, PendingResumeSessionID: handle, SelectedFileSessionID: fileID, Resumed: 1}))
+			read := func() queries.Agent { t.Helper(); a, err := q.GetAgentByID(ctx, id); require.NoError(t, err); return a }
+			for range 2 {
+				require.NoError(t, q.SetAgentStartupError(ctx, queries.SetAgentStartupErrorParams{ID: id, StartupError: "launch failed"}))
+				a := read()
+				require.Empty(t, a.PendingResumeSessionID)
+				require.Equal(t, handle, a.FailedResumeHandle)
+				require.Equal(t, fileID, a.SelectedFileSessionID)
+				for _, key := range []string{handle, "thread-a"} {
+					open, err := q.HasOpenAgentForNativeSession(ctx, queries.HasOpenAgentForNativeSessionParams{AgentProvider: provider, SessionID: key, TargetAgentID: "other"})
+					require.NoError(t, err)
+					assert.False(t, open)
+				}
+			}
+			claim := func(key string, want int64) {
+				t.Helper()
+				n, err := q.ClaimFailedAgentResume(ctx, queries.ClaimFailedAgentResumeParams{ID: id, Handle: key, SelectedFileSessionID: fileID})
+				require.NoError(t, err)
+				require.Equal(t, want, n)
+			}
+			archive := func(set bool) {
+				t.Helper()
+				n, err := q.SetAgentWorkspaceArchived(ctx, queries.SetAgentWorkspaceArchivedParams{ID: id, WorkspaceArchived: set})
+				require.NoError(t, err)
+				require.EqualValues(t, 1, n)
+			}
+			setID := func(value string) {
+				t.Helper()
+				require.NoError(t, q.UpdateAgentSessionID(ctx, queries.UpdateAgentSessionIDParams{ID: id, AgentSessionID: value}))
+			}
+			claim("stale", 0)
+			archive(true)
+			claim(handle, 0)
+			require.Equal(t, handle, read().FailedResumeHandle)
+			archive(false)
+			switch operation {
+			case "close":
+				_, err := q.CloseAgent(ctx, id)
+				require.NoError(t, err)
+				claim(handle, 0)
+			case "clear":
+				setID("")
+				claim(handle, 0)
+			default:
+				claim(handle, 1)
+				claim(handle, 0)
+				n, err := q.SetAgentRestartError(ctx, queries.SetAgentRestartErrorParams{ID: id, StartupError: "again"})
+				require.NoError(t, err)
+				require.EqualValues(t, 1, n)
+				require.Equal(t, handle, read().PendingResumeSessionID)
+				setID("thread-a")
+				mark := func(session string, want int64) {
+					t.Helper()
+					n, err := q.MarkAgentRestartResume(ctx, queries.MarkAgentRestartResumeParams{ID: id, SessionID: session})
+					require.NoError(t, err)
+					require.Equal(t, want, n)
+				}
+				mark("stale", 0)
+				archive(true)
+				mark("thread-a", 0)
+				archive(false)
+				mark("thread-a", 1)
+				setID("thread-a")
+				assert.True(t, read().RestartResume)
+				if operation == "move" {
+					require.NoError(t, q.UpdateAgentSessionHandle(ctx, queries.UpdateAgentSessionHandleParams{ID: id, ResumeHandle: "/new.jsonl"}))
+					assert.Equal(t, "/new.jsonl", read().ResumeHandle)
+					assert.True(t, read().RestartResume)
+				}
+				if operation == "replace" {
+					setID("thread-b")
+				} else {
+					setID("")
+				}
+			}
+			a := read()
+			assert.False(t, a.RestartResume)
+			assert.Empty(t, a.FailedResumeHandle)
+			assert.Empty(t, a.SelectedFileSessionID)
+			assert.Empty(t, a.PendingResumeSessionID)
+		})
+	}
+	for _, other := range [][2]string{{"thread-a", ""}, {"/b.jsonl", "thread-a"}, {"/a.jsonl", "thread-b"}} {
+		for _, reverse := range []bool{false, true} {
+			_, q := openMigratedWorkerDB(t)
+			insert := func(id string, pair [2]string) error {
+				return q.CreateAgent(ctx, queries.CreateAgentParams{ID: id, AgentProvider: provider, PendingResumeSessionID: pair[0], SelectedFileSessionID: pair[1]})
+			}
+			first, second := [2]string{"/a.jsonl", "thread-a"}, other
+			if reverse {
+				first, second = second, first
+			}
+			require.NoError(t, insert("first", first))
+			require.ErrorContains(t, insert("second", second), "UNIQUE")
+			require.NoError(t, q.SetAgentStartupError(ctx, queries.SetAgentStartupErrorParams{ID: "first", StartupError: "failed"}))
+			require.NoError(t, insert("second", second))
+		}
+	}
+}

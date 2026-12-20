@@ -813,3 +813,22 @@ func TestNotificationLiveProofMatchesStoredDiscoverySource(t *testing.T) {
 	assert.Equal(t, storageProof, page.GetMessages()[0].GetArtifactDiscoveryFingerprint())
 	assert.Equal(t, live.GetSupplementalContent(), page.GetMessages()[0].GetSupplementalContent())
 }
+
+type replaceOnMarshal func()
+
+func (f replaceOnMarshal) MarshalJSON() ([]byte, error) { f(); return []byte(`"late"`), nil }
+
+func TestNotificationRestartOrigin(t *testing.T) {
+	t.Parallel()
+	svc, sink, id, _ := setupBgTaskTestWithService(t)
+	sink.UpdateSessionID("old")
+	sink.PersistLeapMuxNotification(map[string]any{"type": "system", "text": replaceOnMarshal(func() {
+		replacement := newTestRootOutputSink(t, svc.Output, id, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
+		replacement.UpdateSessionID("new")
+	})})
+	rows, err := svc.Queries.ListAllMessagesByAgentID(t.Context(), db.ListAllMessagesByAgentIDParams{AgentID: id})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.True(t, rows[0].TranscriptOnly)
+	assert.Equal(t, "old", rows[0].AgentSessionID)
+}

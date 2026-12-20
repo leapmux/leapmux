@@ -131,6 +131,7 @@ export interface DropdownTriggerProps {
 export interface ContextMenuTargetProps {
   /** See `DropdownMenuProps.contextMenuFor`. */
   contextMenuFor?: Accessor<HTMLElement | undefined>
+  contextMenuKeyboardTarget?: Accessor<HTMLElement | undefined>
 }
 
 /**
@@ -186,6 +187,7 @@ export interface DropdownMenuProps {
    * the chat message rows, whose menu is a singleton host and not this component.
    */
   'contextMenuFor'?: Accessor<HTMLElement | undefined>
+  'contextMenuKeyboardTarget'?: Accessor<HTMLElement | undefined>
 
   /** Popover content. */
   'children': JSX.Element
@@ -1137,6 +1139,9 @@ export function DropdownMenu(props: DropdownMenuProps) {
   }
 
   const resolveTriggerFocusTarget = (): HTMLElement | undefined => {
+    const keyboardTarget = props.contextMenuKeyboardTarget?.()
+    if (keyboardTarget?.isConnected)
+      return keyboardTarget
     if (!(triggerEl instanceof HTMLElement))
       return undefined
     if (triggerEl.style.display === 'contents') {
@@ -1343,6 +1348,7 @@ export function DropdownMenu(props: DropdownMenuProps) {
     if (!el)
       return
     const detach = attachContextMenuGesture(el, {
+      keyboardTarget: () => props.contextMenuKeyboardTarget?.(),
       onOpen: (press) => {
         setPressAnchor(press)
         if (!popoverEl)

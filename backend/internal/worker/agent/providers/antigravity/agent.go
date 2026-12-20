@@ -33,6 +33,7 @@ const (
 // Agent owns one agy process and the language server inside it. Each cascade
 // receives live updates through its own HTTP stream.
 type Agent struct {
+	resumeOutput *agent.ResumeOutput
 	providerkit.JSONRPCProcess
 	sink       agent.ProviderServices
 	rpc        antigravityRPC
@@ -841,4 +842,21 @@ func isInputNotRegistered(err error) bool {
 // (executeControlReply). The language server takes no other raw frame.
 func (a *Agent) SendRawInput(input agent.RawInput) error {
 	return a.executeControlReply(input.Data, input.ControlInstanceID)
+}
+
+func (a *Agent) ChildRouteReady(key string) bool {
+
+	a.Mu.Lock()
+	defer a.Mu.Unlock()
+	child := a.cascades[key]
+	if !a.cascadeCurrentLocked(child) || child.parent == nil || a.sessionSwitching || child.closed || child.connectErr != nil {
+		return false
+	}
+	select {
+	case <-child.connected:
+		return true
+	default:
+		return false
+	}
+
 }

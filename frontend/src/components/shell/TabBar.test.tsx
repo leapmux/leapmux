@@ -143,7 +143,8 @@ vi.mock('~/lib/systemInfo', async (importOriginal) => {
 
 // Mock DropdownMenu to render children directly (jsdom lacks popover API)
 vi.mock('~/components/common/DropdownMenu', async () => {
-  const { createSignal, createContext } = await import('solid-js')
+  const { createSignal, createContext, createEffect, onCleanup } = await import('solid-js')
+  const { attachContextMenuGesture } = await import('~/components/common/contextMenuGesture')
   return {
     DropdownMenuOpen: createContext(() => true),
     createContextMenuAnchor: () => {
@@ -151,6 +152,15 @@ vi.mock('~/components/common/DropdownMenu', async () => {
       return [anchor, setAnchor]
     },
     DropdownMenu(props: any) {
+      createEffect(() => {
+        const row = props.contextMenuFor?.()
+        if (row && props.contextMenuKeyboardTarget) {
+          onCleanup(attachContextMenuGesture(row, {
+            keyboardTarget: props.contextMenuKeyboardTarget,
+            onOpen: () => row.dispatchEvent(new Event('strip-menu-open', { bubbles: true })),
+          }))
+        }
+      })
       const trigger = () => typeof props.trigger === 'function'
         ? props.trigger({
             'aria-expanded': false,
@@ -310,6 +320,44 @@ afterEach(() => {
 })
 
 describe('tabBar archived prop', () => {
+  it.each(['F10', 'ContextMenu'])('opens the strip menu once for %s on its tab button', async (key) => {
+    const run = vi.fn()
+    const close = vi.fn()
+    const { container } = render(() => (
+      <PreferencesProvider>
+        <TabBar
+          {...defaultProps}
+          tabs={[
+            {
+              ...makeTab(TabType.AGENT, 'root'),
+              parentTabId: '',
+            },
+          ]}
+          onClose={close}
+          tabItemOps={{
+            restartAction: tab => ({
+              agentId: tab.id,
+              kind: 'gateway',
+              label: 'Restart Hermes Gateway…',
+              disabled: false,
+              run,
+            }),
+          }}
+        />
+      </PreferencesProvider>
+    ))
+    const opened = vi.fn()
+    container.addEventListener('strip-menu-open', opened)
+    const button = screen.getByRole('tab')
+    button.focus()
+    await fireEvent.keyDown(button, { key, shiftKey: key === 'F10' })
+    await waitFor(() => expect(opened).toHaveBeenCalledOnce())
+    expect(button).toHaveFocus()
+    screen.getByText('Restart Hermes Gateway…').click()
+    expect(run).toHaveBeenCalledOnce()
+    expect(close).not.toHaveBeenCalled()
+  })
+
   it('shows shortcut hints on dialog menu items', () => {
     activateBindings(WORKSPACE_KEYBINDINGS, 'workspace')
     render(() => (

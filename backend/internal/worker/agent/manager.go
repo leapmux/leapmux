@@ -261,6 +261,22 @@ func (m *Manager) LifecycleLockCallersForTest(agentID string) int {
 // race the "agent already running" check in StartAgent. The returned function
 // releases the lock — callers should defer it.
 func (m *Manager) LockAgent(agentID string) func() {
+	entry, release := m.retainLifecycleLock(agentID)
+	entry.mu.Lock()
+	return func() { entry.mu.Unlock(); release() }
+}
+
+// TryLockAgent refuses contention instead of queuing another replacement.
+func (m *Manager) TryLockAgent(agentID string) (func(), bool) {
+	entry, release := m.retainLifecycleLock(agentID)
+	if !entry.mu.TryLock() {
+		release()
+		return nil, false
+	}
+	return func() { entry.mu.Unlock(); release() }, true
+}
+
+func (m *Manager) retainLifecycleLock(agentID string) (*lifecycleEntry, func()) {
 	m.mu.Lock()
 	entry, ok := m.lifecycleLocks[agentID]
 	if !ok {
@@ -270,9 +286,7 @@ func (m *Manager) LockAgent(agentID string) func() {
 	entry.refcount++
 	m.mu.Unlock()
 
-	entry.mu.Lock()
-	return func() {
-		entry.mu.Unlock()
+	return entry, func() {
 		m.mu.Lock()
 		entry.refcount--
 		if entry.refcount == 0 {
@@ -377,6 +391,15 @@ func (m *Manager) Registry() *Registry {
 }
 
 func (m *Manager) startAgentWith(ctx context.Context, opts Options, sink ProviderServices, start StartFunc, background bool) (map[string]string, error) {
+	decision := opts.ResumeOutput
+	registered := false
+	if decision != nil {
+		defer func() {
+			if !registered {
+				decision.Reject(ErrResumeUnverified)
+			}
+		}()
+	}
 	commitPendingPreset := opts.CommitPendingPermissionPreset
 	opts.CommitPendingPermissionPreset = nil
 	if err := opts.CheckRequiredPermissionPreset(opts.Get); err != nil {
@@ -434,7 +457,7 @@ func (m *Manager) startAgentWith(ctx context.Context, opts Options, sink Provide
 			return nil, err
 		}
 		startInvoked = true
-		return start(ctx, opts, sink)
+		return start(ctx, opts, servicesForResume(decision, sink))
 	}
 	provider, err := func() (Agent, error) {
 		if !background {
@@ -448,6 +471,9 @@ func (m *Manager) startAgentWith(ctx context.Context, opts Options, sink Provide
 		return invokeStart()
 	}()
 	if err != nil {
+		if decision != nil {
+			decision.Reject(err)
+		}
 		if startInvoked {
 			retainFailedStartBackgroundTasks(opts.AgentID, sink)
 		}
@@ -462,7 +488,18 @@ func (m *Manager) startAgentWith(ctx context.Context, opts Options, sink Provide
 		retainFailedStartBackgroundTasks(opts.AgentID, sink)
 		return nil, err
 	}
-	if commitPendingPreset != nil {
+	deferred := false
+	if decision != nil {
+		deferred, err = decision.deferSettings(confirmedOptions, groups)
+		if err != nil {
+			decision.Reject(err)
+			provider.Stop()
+			_ = provider.Wait()
+			retainFailedStartBackgroundTasks(opts.AgentID, sink)
+			return nil, err
+		}
+	}
+	if commitPendingPreset != nil && !deferred {
 		if err := commitPendingPreset(ctx); err != nil {
 			provider.Stop()
 			_ = provider.Wait()
@@ -477,6 +514,7 @@ func (m *Manager) startAgentWith(ctx context.Context, opts Options, sink Provide
 	// has run, and so cannot have its own requests wiped by it.
 	done := make(chan struct{})
 	entry := newAgentRegistration(provider, done)
+	entry.resumeOutput = decision
 
 	m.mu.Lock()
 	if m.closed {
@@ -491,7 +529,8 @@ func (m *Manager) startAgentWith(ctx context.Context, opts Options, sink Provide
 		return nil, ErrManagerClosed
 	}
 	m.agents[opts.AgentID] = entry
-	if len(groups) > 0 {
+	registered = true
+	if !deferred && len(groups) > 0 {
 		m.cachedOptionGroups[opts.AgentID] = cachedCatalog{groups: groups, model: optionids.CurrentValue(groups, OptionIDModel), registration: entry}
 	}
 	m.mu.Unlock()
@@ -519,6 +558,13 @@ func (m *Manager) startAgentWith(ctx context.Context, opts Options, sink Provide
 		// between the reads, mislabeling the registry rows as 'interrupted'
 		// (crash) instead of 'stopped' (user action).
 		stopped := provider.IsStopped()
+		if decision != nil {
+			if stopped {
+				decision.Reject(context.Canceled)
+			} else {
+				decision.Reject(ErrResumeUnverified)
+			}
+		}
 		if stopped {
 			slog.Info("agent stopped",
 				"agent_id", opts.AgentID,
@@ -545,7 +591,7 @@ func (m *Manager) startAgentWith(ctx context.Context, opts Options, sink Provide
 		onExit := m.onExit
 		m.mu.RUnlock()
 		if onExit != nil {
-			onExit(ProcessExit{AgentID: opts.AgentID, Err: err, Stopped: stopped, Output: sink})
+			onExit(ProcessExit{ResumeOutput: opts.ResumeOutput, AgentID: opts.AgentID, Err: err, Stopped: stopped, Output: sink})
 		}
 
 		m.mu.Lock()
@@ -1460,8 +1506,27 @@ type ExitHandler func(ProcessExit)
 // ProcessExit retains the output services of the physical process that ended.
 // A replacement may already have published a different sink for the same agent ID.
 type ProcessExit struct {
-	AgentID string
-	Err     error
-	Stopped bool
-	Output  OutputEffectServices
+	ResumeOutput *ResumeOutput
+	AgentID      string
+	Err          error
+	Stopped      bool
+	Output       OutputEffectServices
+}
+
+// GatewayViewerBinding samples the viewer without holding the manager
+// mutex. A replacement cannot inherit the sampled connection.
+func (m *Manager) GatewayViewerBinding(id string) (GatewayBinding, string, bool) {
+	target, err := m.CaptureStopTarget(id)
+	if err != nil {
+		return GatewayBinding{}, "", false
+	}
+	viewer, ok := target.entry.provider.(GatewayViewer)
+	if !ok {
+		return GatewayBinding{}, "", false
+	}
+	binding, ok := viewer.GatewayBinding()
+	if !ok || !target.IsCurrent() {
+		return GatewayBinding{}, "", false
+	}
+	return binding, target.InstanceID(), true
 }

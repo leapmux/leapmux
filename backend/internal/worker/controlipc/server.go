@@ -172,6 +172,10 @@ func withAuth(h *handler, next http.Handler) http.Handler {
 			http.Error(w, "invalid token", http.StatusUnauthorized)
 			return
 		}
+		if info.ResumeAuthority != nil && !info.ResumeAuthority.OutputAdmitted() {
+			http.Error(w, "the agent has not verified its session", http.StatusForbidden)
+			return
+		}
 		next.ServeHTTP(w, r.WithContext(contextWithToken(r.Context(), info, token)))
 	})
 }

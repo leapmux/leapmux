@@ -128,7 +128,7 @@ Commands accept targets (`<agent>`, `<terminal>`, `<tab>`, `<workspace>`, `<work
 | `ssh:<target>` | `ssh:gpu-box`, `ssh:alice@10.0.0.42:2222` | Remote SSH host resolved to its managed Worker (bootstraps automatically when needed). |
 | Bare title or Worker name | `reviewer` | Case-insensitive match across tab/workspace titles and Worker names. |
 | `self` | `self` | The calling tab, tile, workspace, or Worker inside a managed tab. |
-| `parent` / `children` | `parent`, `children` | Inside an agent tab: the spawning parent agent (`parent`) or all direct child agents (`children`) — both provider subagents and agents opened or forked by this tab (`spawned_by_agent_id`) — on `agent wait`, `agent requests`, `agent interrupt`, and `agent close`. |
+| `parent` / `children` | `parent`, `children` | Inside an agent tab: the spawning parent agent (`parent`) or all direct child agents (`children`) — both provider subagents and agents opened or forked by this tab (`spawned_by_agent_id`) — on `agent wait`, `agent requests`, `agent interrupt`, `agent restart`, and `agent close`. |
 
 Read-only commands default to `self` inside a tab; mutating commands require an explicit target. Tab-opening commands (`agent open`, `terminal open`, `file open`) default `--workspace`, `--tile`, `--worker`, and `--dir` to the calling tab's context. Pass `--workspace <ws>` to narrow ambiguous tab lookups.
 
@@ -139,6 +139,8 @@ source tile in that workspace when available, then the parent's tile. An
 explicit workspace, tile, or relative anchor must be in the parent's workspace. `--top-level` conflicts with either child flag.
 Use `leapmux tab set-parent <tab> <parent>` to attach an open tab, or
 `leapmux tab set-parent <tab> --top-level` to detach it. Workspace `tree` shows these links; agent lineage selectors continue to follow the agent's execution history.
+
+Use `leapmux agent restart 87a19d5f 54cba291` to replace two processes in place. Supply one or more explicit selectors. Both targets must own independent processes. A `children` selection containing a provider-managed subagent fails before any restart. Hermes uses the shared gateway review in the app.
 
 ## Targeting remote SSH hosts
 
@@ -223,6 +225,10 @@ In CLI scripts, pass `-q` for bare IDs or `--json` for structured output; exit c
   - **Self-target** (`--allow-self`) — blocks closing or deleting the tab, tile, window, or workspace running the command.
   - **Busy tab** (`--allow-busy`) — blocks closing an active agent turn, running terminal process, or workspace with busy tabs or dirty worktrees.
   - **Last worktree tab** — requires an explicit choice when closing the last tab on a Git worktree or dirty branch. Use `--worktree keep|push|discard` where a single tab supports those choices.
+
+For `agent restart`, use `--allow-busy` only to authorize interrupting work, including subagents and pending prompts. Restarting the caller also requires `--allow-self`. The caller goes last and may exit before it receives the result.
+
+The CLI checks every target first and stops at the first execution failure. An earlier success stands. Check the reported completed, failed and unattempted IDs before making another request. If a reply is lost, inspect the tab before trying again. A successful result can include `identity_pending` when the next message must verify the session, and `paused_child_ids` for queues that still need review before Resume.
 
 Closing a parent checks its full subtree across Workers, including descendants
 in other tiles. Use `--worktree keep` for a cascade. Use separate Git commands

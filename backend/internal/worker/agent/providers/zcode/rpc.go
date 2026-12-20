@@ -192,6 +192,10 @@ func (a *Agent) routeZCodeRPC(line *providerkit.ParsedLine) (handler func(), con
 	if classifyZCodeMessage(line) != zcodeMessageServerRequest {
 		return nil, false
 	}
+	if a.resumeOutput != nil && !a.resumeOutput.OutputAdmitted() && (line.Method == contracts.ZCodeMethodRequestPermission || line.Method == contracts.ZCodeMethodRequestUserInput) {
+		a.resumeOutput.Reject(agent.ErrResumeUnverified)
+		return nil, true
+	}
 	// The handler runs on its own goroutine and outlives this call, which is safe
 	// without a copy: ReadOutput allocates a fresh buffer per line, and
 	// json.RawMessage.UnmarshalJSON copies into its own allocation on top of that. So
@@ -296,6 +300,12 @@ func (a *Agent) answerRuntimePreferences(id json.RawMessage) {
 // live stream triggers replay; everything else dispatches through
 // handleZCodeOutput.
 func (a *Agent) handleOutput(line *providerkit.ParsedLine) {
+	if a.resumeFrames.Hold(line.Raw, func(raw []byte) { a.dispatchResumeFrame(providerkit.ParseLine(raw)) }) {
+		return
+	}
+	a.dispatchResumeFrame(line)
+}
+func (a *Agent) dispatchResumeFrame(line *providerkit.ParsedLine) {
 	if line.Method == NotifySessionEvent {
 		event, ok := parseZCodeEvent(line.Params)
 		if ok {

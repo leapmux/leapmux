@@ -76,6 +76,8 @@ export interface WorkerSectionContentProps {
   workerInfo: (id: string) => WorkerInfo | null
   workerName?: ((id: string) => string) | undefined
   onAddTunnel: (target: AddTunnelTarget) => void
+  isWorkerStreamOnline?: ((id: string) => boolean) | undefined
+  onRestartHermesGateway?: ((workerId: string) => void) | undefined
   onDeregister: (worker: Worker) => void
   onRename?: ((target: WorkerRenameTarget) => Promise<void>) | undefined
   onRegisterWorker?: () => void
@@ -782,6 +784,19 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
       >
         <For each={workerIds()}>
           {(workerId) => {
+            const gatewayAction = () => {
+              const scope = auth.workerTrustScope()
+              const owned = () => {
+                const current = workersById().get(workerId)
+                return !!scope.userId && identityIsLive(scope) && current?.online && props.isWorkerStreamOnline?.(workerId) !== false && current.registeredBy === scope.userId
+              }
+              if (!props.onRestartHermesGateway || !owned())
+                return undefined
+              return () => {
+                if (owned())
+                  props.onRestartHermesGateway?.(workerId)
+              }
+            }
             const worker = createMemo<Worker>(previous => workersById().get(workerId) ?? previous, untrack(workersById).get(workerId)!)
             const workerTunnels = () => tunnel.tunnelsForWorker(workerId)
             const linkedSsh = () => reconnect.linkedHost(workerId)
@@ -958,6 +973,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                             }
                           },
                           onDeleteAllTunnels: () => deletion.open({ kind: 'all', workerId }),
+                          onRestartHermesGateway: gatewayAction(),
                           onDevtools: () => openDevtools(canonicalRouteForWorker(props.workers, workerId)),
                           onDeregister: () => props.onDeregister(worker()),
                         }}

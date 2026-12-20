@@ -219,7 +219,13 @@ describe('channelRpc', () => {
     expect(onSendFailure).toHaveBeenCalledOnce()
   })
 
-  it.each([RpcErrorReason.TAB_CREATION_REFUSED, RpcErrorReason.UNSPECIFIED])('retains the creation refusal reason %i', async (reason) => {
+  it.each([
+    RpcErrorReason.TAB_CREATION_REFUSED,
+    RpcErrorReason.AGENT_LOGIN_REQUIRED,
+    RpcErrorReason.AGENT_RESTART_STALE,
+    RpcErrorReason.AGENT_RESTART_FAILED,
+    RpcErrorReason.UNSPECIFIED,
+  ])('retains the RPC refusal reason %i', async (reason) => {
     const ch = makeChannel()
     const { mux } = makeMux()
     const pending = mux.call(ch, 'OpenAgent', new Uint8Array())

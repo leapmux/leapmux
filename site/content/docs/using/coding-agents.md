@@ -63,6 +63,21 @@ The **Resume an existing session** menu merges LeapMux's own agent history with 
 
 Most resumption happens automatically: tabs and transcripts survive Hub restarts, Worker restarts, and browser reconnects. When LeapMux respawns a process, it reconnects through the provider's native resume mechanism. If native resume fails, LeapMux reports the error and keeps the saved transcript instead of replacing it with an empty session; send `/clear` to begin fresh.
 
+### Restarting an agent
+
+After changing a CLI, login or MCP configuration, choose **Restart Agent…** to replace the process in its existing tab. Open the tab menu in the strip or workspace sidebar, use the composer **[+]** menu, or use the button in a startup error. A provider-managed subagent shares its parent's process. Choose the root agent instead.
+
+1. Review **This Tab**, the default. The dialog keeps the tab you chose even if another workspace is active.
+2. To restart more agents of the same provider, choose **This Worker** or **All Workers**. Counts include eligible roots across writable workspaces. If some checks fail, manual restart can proceed with the verified subset. Review the exclusions.
+3. Expand **View affected tabs** to exclude individual tabs. Check the selected count and active work. Restart can interrupt turns, prompts, background work and subagents, including work that starts before shutdown.
+4. Choose **Restart Tab**, the button showing the selected count, or **Stop Work and Restart**. If the provider requests instructions, use **Review instructions**. For a group, use **View Results**.
+
+The tab keeps its placement, directories, settings, draft, transcript and queue. LeapMux asks the provider to resume the saved conversation. Some providers verify it only on your next message. A tab whose state changed can be skipped. **Review Again** starts a fresh check. A confirmed failure on one tab leaves the others eligible to proceed. If a reply is lost, check that tab first. Later tabs are **Not attempted** and reconnecting does not restart them.
+
+A saved transcript can remain readable even if the provider cannot resume the session. For example, Claude Code can allocate an ID before it writes the first turn. Fix the login or configuration and choose **Restart Agent…** in the error banner to retry. To deliberately start fresh, send `/clear`. If delivery is paused, check the queue order and choose **Resume** when ready. A manual pause survives restart. Check any child queues listed in the result before resuming them. A provider such as Copilot may be unable to confirm a route to a child.
+
+For a Hermes root, the Worker owner sees **Restart Hermes Gateway…** in those same four places. **This Worker** and **All Workers** affect whole services. There is no individual tab restart. An unattached tab cannot identify the service. Use the Worker shortcut to check it directly. The collapsed **View affected gateways** list shows profiles and allows whole-gateway exclusions. One confirmation covers the selected services and disclosed cleanup. Other clients can lose work. [Check the gateway and its clients](/docs/admin/managing-workers/#restarting-a-hermes-gateway) separately after restart.
+
 ### Forking sessions
 
 {{< tip-of-the-day >}}
@@ -115,7 +130,9 @@ flowchart LR
   Queue --> Order{"Priority order"}
   Order -->|"1. Immediate items"| Ready{"Queue state"}
   Order -->|"2. Scheduled items (by time)"| Ready
-  Ready -->|"Paused or waiting auth"| Hold["Hold until Resume Queue or Recover login"]
+  Ready -->|"Ordinary pause"| Hold["Resume Queue when ready"]
+  Ready -->|"Login required"| Review["Review affected tabs"]
+  Review -->|"Recover login"| Check["Recheck login and any separate pause"]
   Ready -->|"Running turn"| Dispatch{"Head action"}
   Dispatch -->|"Wait"| Next["Deliver when turn ends"]
   Dispatch -->|"Steer"| Inject["Inject into active turn"]
@@ -139,12 +156,19 @@ Click Pause Queue to hold pending prompts, drag rows to reorder them, or click E
 | **Move up** / **Move down** (or drag grip) | Reorders waiting items within the same group (immediate items, or scheduled items sharing one timestamp). |
 | **Edit** / **Take Over** | Loads a queued item back into the composer to change its text or schedule. Shows **Take Over** if another device is editing it. |
 | **Delete** | Removes a waiting item (requires a second confirmation click). |
-| **Retry** | Re-attempts delivery after a failed send. |
+| **Retry** | Retries a failed input after any required login recovery. Confirm uncertain delivery separately because a retry can duplicate an input. |
 | **Steer** | Injects the item into a running turn on providers that support mid-turn steering. The item moves ahead of the items that wait for the turn to end, and those items still follow when the turn ends. |
 | **Preempt** | Interrupts the active turn and dispatches the item next, ahead of the other waiting items, on providers that support preemption instead of steering. |
-| **Pause Queue** / **Resume Queue** | Holds or resumes delivery. While paused, the Send button reads **Queue**. When paused for authentication recovery, the button reads **Recover login**. |
+| **Pause Queue** / **Resume Queue** | Holds or resumes delivery. While paused, the Send button reads **Queue**. |
+| **Recover login** | Opens the review from the warning above the queue, even when the queue is empty. |
 
-With an **empty composer** while a turn runs, pressing `⌘Enter` / `Ctrl+Enter` resumes a paused queue (or opens **Recover login** when login recovery is required) and then triggers **Steer** or **Preempt** on the first queued item that offers it, in one step. A paused queue holds every item: no steer or preemption goes through a pause, so its rows offer neither button until you resume it. With **Send and steer** on (the default, in the composer's **+** menu), the send key steers a new message straight into the running turn, and the send key with `⌥` / `Alt` added sends it to the queue; see [Send keys and Send and steer](/docs/using/keyboard-shortcuts/#send-keys-and-send-and-steer). If a provider drops a steered item before reading it (for example, after an interrupt), LeapMux re-queues it automatically and notes that in the transcript.
+When Codex needs a new login, sign in on the indicated Worker. Choose **Recover login** in the warning. The same review starts on **This Tab** and includes only captured login issues. Healthy tabs and issues that appear later stay out. An incomplete check blocks the affected wider scope. Use a narrower verified scope or **Retry checks**.
+
+Approval uses each Worker's current login and can interrupt work. Check the results, then choose **Done**. Unsent input can continue unless a separate pause holds it. Failed and uncertain inputs still require a deliberate retry. The warning clears only when the Worker reports that the issue has cleared. If sign-in is still required, sign in and reopen the warning for a fresh approval. If no replacement survived, the queue remains paused and **Resume** is available.
+
+With an empty composer, `⌘Enter` / `Ctrl+Enter` takes an offered queue action first. An ordinary pause can resume. If login blocks progress, the shortcut opens the review without approving recovery. A login pause without current process details waits for a refresh.
+
+With **Send and steer** on (the default, in the composer's **+** menu), the send key steers a new message straight into the running turn, and the send key with `⌥` / `Alt` added sends it to the queue; see [Send keys and Send and steer](/docs/using/keyboard-shortcuts/#send-keys-and-send-and-steer). If a provider drops a steered item before reading it (for example, after an interrupt), LeapMux re-queues it automatically and notes that in the transcript.
 
 ZCode and Hermes take text during a running turn. The Worker saves each steered image under `.leapmux/uploads/steer-images/` (inside the workspace's `$LEAPMUX_DIR` directory at the Git worktree root, or the working directory outside Git) and adds its path to the text. LeapMux tries to exclude these uploads from Git. Dirac can also receive saved PDF paths during a turn. On ZCode, CodeBuddy, Kiro, and Hermes, an item with a PDF waits for the next turn. ZCode, CodeBuddy, and Hermes receive the contents of text files. On Kiro and Dirac, an item with a text file waits for the next turn. On all five providers, an item with any other attachment that cannot be steered also waits for the next turn.
 
@@ -217,7 +241,7 @@ LeapMux deduplicates prompts across reconnects and discards stale answers if the
 Press `Shift+Tab` inside the composer to toggle plan mode, or click status chips to change model and effort live.
 {{< /tip-of-the-day >}}
 
-{{< screenshot src="composer-plus-menu" alt="LeapMux composer plus menu open above the status bar chips, showing Attach file, Model, Effort, Permission Mode, git branch, Agent info, Smart and Bypass permissions, and Enter-key send toggles" caption="Use the status bar chips or the composer [+] menu to switch model, effort, permission mode, branch, or Enter-key behavior mid-session." >}}
+{{< screenshot src="composer-plus-menu" alt="LeapMux composer plus menu open above the status bar chips, showing Attach file, Model, Effort, Permission Mode, git branch, Agent info, Restart Agent, Smart and Bypass permissions, and Enter-key send toggles" caption="Use the composer [+] menu to review an agent restart or change settings mid-session." >}}
 
 The status bar beneath the composer displays chips for the current git branch, model, reasoning effort, and mode. Click any chip — or open the **[+]** menu — to change settings, inspect context usage and rate limits under **Agent info**, or toggle **Show status bar**. Pickers with more than seven options switch to a searchable list automatically.
 
@@ -251,4 +275,4 @@ See **[Transcript Navigation](/docs/using/transcript-navigation/)** for the full
 
 ## Driving agents from the CLI
 
-Every workflow in this chapter — opening agents, sending messages with `--wait` or `--output-schema`, inspecting and reordering the input queue, answering approval prompts, and switching models — has a scriptable CLI counterpart in `leapmux agent`. See [CLI Guide](/docs/using/cli-guide/) for authentication, targets, and automation patterns, and [Control Command Reference — Agents](/docs/reference/commands/agents/) for every command and flag.
+Use `leapmux agent restart 87a19d5f 54cba291` for two independent agents. Check their session IDs and settings with `leapmux agent get <agent> --options`. Use `leapmux agent recoveries` and `leapmux agent recover <agent>` for login recovery. The Hermes service action is available to the Worker owner in the app. See [CLI Guide](/docs/using/cli-guide/) for authentication, targets, and automation patterns, and [Control Command Reference — Agents](/docs/reference/commands/agents/) for every command and flag.

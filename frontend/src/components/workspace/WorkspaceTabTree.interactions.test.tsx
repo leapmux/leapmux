@@ -2794,6 +2794,39 @@ describe('WorkspaceTabTree unified flat places', () => {
     }
   })
 
+  it('routes an inactive sidebar root to its owner gateway review', () => {
+    const run = vi.fn()
+    const select = vi.fn()
+    renderTree(() => (
+      <WorkspaceTabTree
+        repoGitStore={repoGitStore}
+        tabs={[
+          {
+            ...makeTab(TabType.AGENT, 'viewer'),
+            parentTabId: '',
+          },
+        ]}
+        activeTabKey={null}
+        onTabClick={select}
+        tabItemOps={{
+          restartAction: tab => ({
+            agentId: tab.id,
+            kind: 'gateway',
+            label: 'Restart Hermes Gateway…',
+            disabled: false,
+            run,
+          }),
+        }}
+        isLocalWorkerFn={() => false}
+        isWorkerStreamOnline={() => true}
+        workspaceId="ws-1"
+      />
+    ))
+    screen.getByText('Restart Hermes Gateway…').click()
+    expect(run).toHaveBeenCalledOnce()
+    expect(select).not.toHaveBeenCalled()
+  })
+
   it('threads reopen closed tab actions into the sidebar tab context menu', () => {
     const onReopenClosedTab = vi.fn()
     const [canReopen, setCanReopen] = createSignal(false)

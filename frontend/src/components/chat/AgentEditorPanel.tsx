@@ -15,7 +15,7 @@ import type { PromptSuggestion } from '~/stores/chatPromptSuggestion'
 import type { TurnRetryOffer } from '~/stores/chatTurnRetryOffer'
 import type { ControlRequest } from '~/stores/control.store'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
-import type { Tab } from '~/stores/tab.types'
+import type { AgentRestartAction, Tab } from '~/stores/tab.types'
 import Pause from 'lucide-solid/icons/pause'
 import Play from 'lucide-solid/icons/play'
 import SendHorizontal from 'lucide-solid/icons/send-horizontal'
@@ -29,13 +29,14 @@ import { Spinner } from '~/components/common/Spinner'
 import { showWarnToast } from '~/components/common/Toast'
 import { Tooltip } from '~/components/common/Tooltip'
 import { usePreferences } from '~/context/PreferencesContext'
-import { AgentActivityState, AgentInputQueuePauseReason, AgentProvider, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentActivityState, AgentInputQueuePauseReason, AgentInputState, AgentProvider, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import { createGuardedFetch } from '~/hooks/createGuardedFetch'
 import { EDITOR_MIN_HEIGHT } from '~/lib/editor/editorMinHeight'
 import { keepFocusOnPress } from '~/lib/focusRetention'
 import { flavorFromOs } from '~/lib/paths'
 import { rateLimitResetTooltip, rateLimitStatusLabel } from '~/lib/rateLimitUtils'
 import { dismissSoftKeyboard } from '~/lib/softKeyboard'
+import { validRecovery } from '~/models/agentInputRecovery'
 import { requestInstanceId } from '~/stores/control.store'
 import { registerEditorRef } from '~/stores/editorRef.store'
 import { registerChatPanel, unregisterChatPanel } from '~/stores/focusedChatPanel.store'
@@ -48,6 +49,7 @@ import { createAgentComposerActionStateStore } from './agentComposerActionState'
 import { useAgentInfoCard } from './AgentInfoCard'
 import { AgentInputQueue } from './AgentInputQueue'
 import { AgentInputQueuePauseBanner } from './AgentInputQueuePauseBanner'
+import { isDeliveryFailedState, queueHeadIndex, requiresLoginRecovery } from './agentInputQueuePolicy'
 import { clearAttachments as clearCachedAttachments } from './attachments'
 import { AttachmentStrip } from './AttachmentStrip'
 import * as styles from './ChatView.css'
@@ -145,6 +147,7 @@ export interface AgentEditorPanelProps {
    * Requests interruption and settles after the owner reports any delivery
    * failure. The panel keeps its loading state for this complete interval.
    */
+  restartAction?: AgentRestartAction | undefined
   onInterrupt?: () => void | Promise<void>
   /**
    * Whether Interrupt can target this agent alone. Omit (or pass true) for a
@@ -232,11 +235,8 @@ const AgentInputQueuePauseButton: Component<{
   paused: boolean
   busy: boolean
   onToggle: () => void
-  recoveryRequired?: boolean
 }> = (props) => {
   const label = () => {
-    if (props.recoveryRequired)
-      return 'Recover login'
     if (!props.paused)
       return 'Pause Queue'
     return 'Resume Queue'
@@ -252,7 +252,7 @@ const AgentInputQueuePauseButton: Component<{
         data-testid="queue-pause-button"
       >
         <Icon
-          icon={props.paused || props.recoveryRequired
+          icon={props.paused
             ? Play
             : Pause}
           size="sm"
@@ -369,18 +369,28 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
     if (agent?.supportsStoredSecrets && agent.workerId)
       setStoredSecretsWorker(agent.workerId)
   }
-  const canOpenInputRecovery = () => !!props.inputQueue?.processRecovery && !!props.onRecoverInputProcess
+  const recoveryRequired = () => requiresLoginRecovery(props.inputQueue)
   const openInputRecovery = () => {
     const recovery = props.inputQueue?.processRecovery
-    if (recovery)
+    if (queueControlsShown() && !pauseInFlight() && validRecovery(recovery))
       props.onRecoverInputProcess?.(recovery)
   }
   const toggleInputQueuePause = () => {
-    if (canOpenInputRecovery())
-      openInputRecovery()
-    else
+    if (!recoveryRequired() && queueControlsShown())
       void setQueuePaused(props.agentId, !queuePaused())
   }
+  const canRetry = (agentId: string, item: QueuedAgentInput) => {
+    const items = props.inputQueue?.items ?? []
+    const head = items[queueHeadIndex(items)]
+    return agentId === props.agentId && queueControlsShown() && !recoveryRequired()
+      && head?.id === item.id && head.version === item.version && head.state === item.state
+      && !head.editOwnerClientId && isDeliveryFailedState(head.state)
+  }
+  createEffect(() => {
+    const retry = uncertainRetry()
+    if (retry && !canRetry(retry.agentId, retry.item))
+      setUncertainRetry()
+  })
   // The queue-edit session owns the open edit and everything it holds. The
   // panel creates it BEFORE `useChatAttachments`, because `attachmentDraftKey`
   // is that hook's input, and calls `bindAttachments` below with that hook's
@@ -898,13 +908,15 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
           : ''}
       >
         <AgentInputQueuePauseBanner
-          {...(canOpenInputRecovery()
-            ? { onRecover: openInputRecovery }
-            : {})}
+          recoveryRequired={queueControlsShown() && recoveryRequired()}
+          providerLabel={currentProviderLabel()}
+          onRecover={validRecovery(props.inputQueue?.processRecovery) && props.onRecoverInputProcess
+            ? openInputRecovery
+            : undefined}
           paused={queuePaused() && queueControlsShown()}
           busy={pauseInFlight()}
           reason={queuePauseReason()}
-          onResume={() => void setQueuePaused(props.agentId, false)}
+          onResume={toggleInputQueuePause}
         />
         <TurnRetryOfferBanner
           offer={props.onRetryTurn ? props.turnRetryOffer : undefined}
@@ -955,6 +967,8 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
           }}
           onMove={(item, beforeInputId) => fireQueueRpc(props.onMoveQueueItem?.(props.agentId, item, beforeInputId))}
           onRetry={(item, confirmUncertain) => {
+            if (!canRetry(props.agentId, item))
+              return
             if (confirmUncertain)
               setUncertainRetry({ agentId: props.agentId, item })
             else
@@ -962,9 +976,6 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
           }}
           onSteer={item => fireQueueRpc(props.onSteerQueueItem?.(props.agentId, item))}
           onPreempt={item => fireQueueRpc(props.onPreemptQueueItem?.(props.agentId, item))}
-          {...(canOpenInputRecovery()
-            ? { onRecover: openInputRecovery }
-            : {})}
         />
         <Show when={!ctrl.activeControlRequest()}>
           <AttachmentStrip attachments={attachments} onRemove={removeAttachment} />
@@ -1121,6 +1132,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
             // The `[+]` menu stays available during control requests (settings/mode
             // remain adjustable); only "Attach file" is disabled inside it.
             <ComposerPlusMenu
+              restartAction={props.restartAction}
               optionGroups={props.agent?.optionGroups}
               optionValues={currentOptionValues()}
               onAttachFile={() => fileInputRef?.click()}
@@ -1184,9 +1196,6 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
                   layout: 'fullWidth' as const,
                   node: () => (
                     <div class={styles.controlActionCluster}>
-                      <Show when={queueControlsShown() && canOpenInputRecovery()}>
-                        <AgentInputQueuePauseButton paused={queuePaused()} busy={pauseInFlight()} recoveryRequired onToggle={openInputRecovery} />
-                      </Show>
                       <ControlRequestActions
                         request={request}
                         answerState={answerState}
@@ -1220,8 +1229,8 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
                   layout: 'corner' as const,
                   node: () => (
                     <div class={styles.actionCluster} data-testid="composer-actions">
-                      <Show when={queueControlsShown()}>
-                        <AgentInputQueuePauseButton paused={queuePaused()} busy={pauseInFlight()} recoveryRequired={canOpenInputRecovery()} onToggle={toggleInputQueuePause} />
+                      <Show when={queueControlsShown() && !recoveryRequired()}>
+                        <AgentInputQueuePauseButton paused={queuePaused()} busy={pauseInFlight()} onToggle={toggleInputQueuePause} />
                       </Show>
                       <Show when={ctrl.showInterrupt()}>
                         {/*
@@ -1351,9 +1360,12 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
             title="Retry uncertain input?"
             confirmLabel="Retry"
             onConfirm={() => {
-              const { agentId, item } = retry()
+              const pending = uncertainRetry()
+              if (!pending || pending !== retry())
+                return
               setUncertainRetry()
-              fireQueueRpc(props.onRetryQueueItem?.(agentId, item, true))
+              if (pending.item.state === AgentInputState.DELIVERY_UNCERTAIN && canRetry(pending.agentId, pending.item))
+                fireQueueRpc(props.onRetryQueueItem?.(pending.agentId, pending.item, true))
             }}
             onCancel={() => setUncertainRetry()}
             data-testid="retry-uncertain-input-dialog"

@@ -561,6 +561,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
   // it to stay live. Reading it once here would freeze the row at whatever the
   // tab looked like when it mounted.
   const renderTabRow = (tab: () => Tab, dnd: TabRowDnd | undefined, surface: TabRowSurface) => {
+    const [keyboardTarget, setKeyboardTarget] = createSignal<HTMLButtonElement>()
     const row = dnd?.row
     const isClosing = () => props.closingTabKeys?.has(tabKey(tab())) ?? false
     const canRename = () => canRenameTab(props.archived, tab())
@@ -610,6 +611,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
           fallback={(
             <button
               type="button"
+              ref={setKeyboardTarget}
               role="tab"
               data-drag-row-body=""
               class={styles.selectTab}
@@ -671,7 +673,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
             omitted, not undefined: absent is what hides each item. */}
         <TabContextMenu
           {...(dnd?.rowEl !== undefined
-            ? { contextMenuFor: dnd.rowEl }
+            ? { contextMenuFor: dnd.rowEl, contextMenuKeyboardTarget: keyboardTarget }
             : {})}
           data-testid={surface.menuTestId}
           {...(props.tabItemOps?.onLocateTab

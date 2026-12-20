@@ -319,3 +319,18 @@ func TestRouter_WatchWorkerPrivateEvents_FiltersAndRelay(t *testing.T) {
 		assert.Equal(t, req.GetTerminalIds(), decoded.GetTerminalIds())
 	})
 }
+
+func TestRouterRestartAgent(t *testing.T) {
+	t.Parallel()
+	svc, _, router := newRouterService(t)
+	_, err := svc.DB.ExecContext(t.Context(), "INSERT INTO agents (id) VALUES ('self')")
+	require.NoError(t, err)
+	payload, err := proto.Marshal(&leapmuxv1.RestartAgentRequest{AgentId: "self"})
+	require.NoError(t, err)
+	token := controlipc.TokenInfo{TabID: "self", UserID: router.UserID, WorkerID: router.WorkerID, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}
+	reply, err := router.CallInner(t.Context(), token, "worker."+leapmuxv1connect.WorkerAgentServiceRestartAgentProcedure, payload, "")
+	require.NoError(t, err)
+	assert.Equal(t, int32(codes.FailedPrecondition), reply.GetError().GetCode())
+	assert.Contains(t, reply.GetError().GetMessage(), "--allow-self")
+	assert.False(t, svc.Agents.HasAgent("self"))
+}

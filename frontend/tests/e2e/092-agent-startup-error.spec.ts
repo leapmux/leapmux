@@ -2,6 +2,7 @@ import type { TimingWorker } from './helpers/timingFixture'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
 import { openAgentViaAPI } from './helpers/api'
+import { restartDialog } from './helpers/restart'
 import { withTimingWorker } from './helpers/timingFixture'
 import { loginViaToken, openWorkspace, sendMessage } from './helpers/ui'
 import { withTestWorkspace } from './helpers/workspace'
@@ -30,8 +31,21 @@ startupErrorTest.describe('agent startup error', () => {
       await expect(errorPanel.locator('h2')).toContainText('failed to start')
       await expect(errorPanel.locator('pre code')).toBeVisible()
 
+      await errorPanel.getByRole('button', { name: 'Restart Agent…' }).click()
+      const review = await restartDialog(page)
+      const original = await errorPanel.elementHandle()
+      await review.getByRole('button', { name: 'Restart Tab' }).click()
+      await expect.poll(() => original!.evaluate(node => node.isConnected)).toBe(false)
+      await original!.dispose()
+      await expect(errorPanel.getByRole('button', { name: 'Restart Agent…' })).toBeEnabled()
+      await expect(errorPanel.locator('pre code')).toBeVisible()
+
       // The Worker retains the input as a failed queue item.
       await sendMessage(page, 'hello')
+      const warning = page.getByTestId('queue-pause-banner').filter({ visible: true })
+      await expect(warning).toContainText('the agent stopped')
+      await expect(page.getByTestId('agent-input-queue')).toContainText('Queued')
+      await warning.getByRole('button', { name: 'Resume', exact: true }).click()
       await expect(page.getByTestId('agent-input-queue')).toContainText('Failed')
       await expect(page.getByTestId('agent-input-queue')).toContainText('hello')
     })

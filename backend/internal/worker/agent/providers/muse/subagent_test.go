@@ -1104,3 +1104,20 @@ func TestPDFInputRechecksMuseRoute(t *testing.T) {
 		})
 	}
 }
+
+func TestRestartChildRoute(t *testing.T) {
+	t.Parallel()
+
+	a, _ := testAgent(t)
+	child := &sessionState{childKey: "key", childID: "child-agent", parentSessionID: "session", subagentID: "native-child"}
+	a.sessions["child"] = child
+	assert.False(t, a.ChildRouteReady("missing"))
+	assert.False(t, a.ChildRouteReady("key"))
+	child.childViewPrefix = childViewPrefixReady
+	assert.True(t, a.ChildRouteReady("key"))
+	child.turnID = "active"
+	assert.True(t, a.ChildRouteReady("key"))
+	a.sessions["session"].retired = true
+	assert.False(t, a.ChildRouteReady("key"))
+
+}

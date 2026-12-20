@@ -11,7 +11,7 @@ import {
   QueuedAgentInputSchema,
   QueuedInputDispatch,
 } from '~/generated/proto/leapmux/v1/agent_pb'
-import { dispatchRowAction, isDeliveryFailedState, isLockedInputState, mayHoldBackQueueRow, movableSegmentIds, queueAdvanceAction, queueHeadIndex, queueRowAction, resolveQueueDrop, resolveQueueMove, shareReorderSegment } from './agentInputQueuePolicy'
+import { dispatchRowAction, isDeliveryFailedState, isLockedInputState, mayHoldBackQueueRow, movableSegmentIds, queueAdvanceAction, queueHeadIndex, queueRowAction, requiresLoginRecovery, resolveQueueDrop, resolveQueueMove, shareReorderSegment } from './agentInputQueuePolicy'
 
 describe('queueHeadIndex', () => {
   it('skips awaiting-echo rows', () => {
@@ -506,5 +506,17 @@ describe('movableSegmentIds', () => {
 
   it('marks nothing in an empty queue', () => {
     expect(movableSegmentIds([])).toEqual(new Set())
+  })
+})
+
+describe('requiresLoginRecovery', () => {
+  it('keeps a missing identity separate from an ordinary pause', () => {
+    expect(requiresLoginRecovery(undefined)).toBe(false)
+    for (const pauseReason of [AgentInputQueuePauseReason.MANUAL, AgentInputQueuePauseReason.UNSPECIFIED, AgentInputQueuePauseReason.PROCESS_RECOVERY]) {
+      const snapshot = create(AgentInputQueueSnapshotSchema, { pauseReason })
+      expect(requiresLoginRecovery(snapshot)).toBe(pauseReason === AgentInputQueuePauseReason.PROCESS_RECOVERY)
+      snapshot.processRecovery = create(AgentInputProcessRecoverySchema)
+      expect(requiresLoginRecovery(snapshot)).toBe(true)
+    }
   })
 })

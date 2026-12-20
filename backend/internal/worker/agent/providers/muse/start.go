@@ -43,7 +43,8 @@ func launchArgs(opts agent.Options) ([]string, error) {
 }
 
 func openMuseCatalog(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (*Agent, func() error, error) {
-	a := &Agent{dispatcher: &outputDispatcher{}, sink: agent.NewModelProgressResetSink(sink), opts: opts, settings: make(optionmap.Map), sessions: make(map[string]*sessionState)}
+	a := &Agent{
+		resumeOutput: opts.ResumeOutput, resumeFrames: providerkit.NewResumeFrames(opts.ResumeOutput), dispatcher: &outputDispatcher{}, sink: agent.NewModelProgressResetSink(sink), opts: opts, settings: make(optionmap.Map), sessions: make(map[string]*sessionState)}
 	c, err := prepareConnection(ctx, opts, Registration(), nil)
 	if err != nil {
 		return nil, nil, err

@@ -74,20 +74,27 @@ func (svc *Service) preparePendingPermissionPreset(ctx context.Context, opts age
 	}
 	agentID := opts.AgentID
 	opts.CommitPendingPermissionPreset = func(ctx context.Context) error {
-		row, err := svc.Queries.GetAgentByID(ctx, agentID)
-		if err != nil {
+		if err := commitPendingPreset(ctx, svc.Queries, agentID, pending, selection.GetOptions()); err != nil {
 			return err
-		}
-		if row.PendingPermissionPreset != pending {
-			return errPendingPermissionPresetChanged
-		}
-		result, err := writeAgentOptionsAndPendingPreset(ctx, svc.Queries, row, sql.NullInt64{}, selection.GetOptions())
-		result.report(agentID)
-		if err != nil {
-			return fmt.Errorf("confirm the pending permission preset: %w", err)
 		}
 		svc.publishAgentState(bgCtx(), agentID, "", 0)
 		return nil
 	}
 	return opts, nil
+}
+
+func commitPendingPreset(ctx context.Context, q *db.Queries, agentID string, pending sql.NullInt64, options OptionMap) error {
+	row, err := q.GetAgentByID(ctx, agentID)
+	if err != nil {
+		return err
+	}
+	if row.PendingPermissionPreset != pending {
+		return errPendingPermissionPresetChanged
+	}
+	result, err := writeAgentOptionsAndPendingPreset(ctx, q, row, sql.NullInt64{}, options)
+	result.report(agentID)
+	if err != nil {
+		return fmt.Errorf("confirm the pending permission preset: %w", err)
+	}
+	return nil
 }

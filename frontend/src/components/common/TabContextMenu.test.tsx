@@ -31,6 +31,45 @@ vi.mock('~/components/common/DropdownMenu', () => ({
 }))
 
 describe('TabContextMenu', () => {
+  it('keeps one restart row after Fork for the clicked nested root', () => {
+    const run = vi.fn()
+    const [pending, setPending] = createSignal(false)
+    const [archived, setArchived] = createSignal(false)
+    const [closing, setClosing] = createSignal(false)
+    const tab: Tab = {
+      id: 'other',
+      type: TabType.AGENT,
+      workspaceId: 'inactive',
+      parentTabId: 'parent',
+    }
+    render(() => (
+      <TabContextMenu
+        {...sharedTabMenuActions(tab, {
+          onFork: vi.fn(),
+          restartAction: clicked => ({
+            agentId: clicked.id,
+            kind: 'gateway',
+            label: 'Restart Hermes Gateway…',
+            disabled: pending(),
+            run,
+          }),
+        }, archived())}
+        isClosing={closing()}
+      />
+    ))
+    const row = () => screen.getByRole('menuitem', { name: 'Restart Hermes Gateway…' })
+    expect(screen.getByText('Fork Agent…').nextElementSibling).toBe(row())
+    row().click()
+    setPending(true)
+    expect(row()).toBeDisabled()
+    setPending(false)
+    setClosing(true)
+    expect(row()).toBeDisabled()
+    expect(run).toHaveBeenCalledOnce()
+    setArchived(true)
+    expect(screen.queryByRole('menuitem')).toBeNull()
+  })
+
   it('opens a fresh sibling from the current agent or terminal and disables the action during close', () => {
     const onNewWithSameSettings = vi.fn()
     const [archived, setArchived] = createSignal(false)

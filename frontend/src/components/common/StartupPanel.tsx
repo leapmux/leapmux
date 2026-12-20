@@ -46,6 +46,7 @@ export const StartupBody: Component<{
 export const StartupErrorBody: Component<{
   title: JSX.Element
   error: string
+  children?: JSX.Element
 }> = props => (
   <StartupBody
     title={props.title}
@@ -54,5 +55,7 @@ export const StartupErrorBody: Component<{
         <code>{props.error || 'Unknown error'}</code>
       </pre>
     )}
-  />
+  >
+    {props.children}
+  </StartupBody>
 )

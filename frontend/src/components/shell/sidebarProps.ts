@@ -113,6 +113,7 @@ export interface SidebarSharedOptionalProps {
   /** Cached display-name lookup for Workers before full `WorkerInfo` hydrates. */
   workerNameFn?: ((id: string) => string) | undefined
   /** Rename a Worker or SSH host inline from the Workers sidebar section. */
+  onRestartHermesGateway?: ((workerId: string) => void) | undefined
   onRenameWorker?: ((target: WorkerRenameTarget) => Promise<void>) | undefined
   /** Open build details for a Worker and show the available recovery options. */
   onOpenVersionMismatch?: ((workerId: string) => void) | undefined

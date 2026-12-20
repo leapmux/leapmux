@@ -348,6 +348,36 @@ describe('createAgentInputQueueOperations queue commands', () => {
     expect(store.get('agent-1')?.revision).toBe(6n)
   })
 
+  it.each([false, true])('rejects a conflicting Advance reply at the watch revision (paused=%s)', async (paused) => {
+    const { ops, store } = setup({
+      workerByAgent: { a: 'w' },
+    })
+    const watch = snapshotOf(7n, [])
+    const reply = snapshotOf(7n, [])
+    const held = paused ? watch : reply
+    held.pauseReason = AgentInputQueuePauseReason.PROCESS_RECOVERY
+    store.apply('a', watch)
+    const applied = vi.fn()
+    store.onApply(applied)
+    advanceAgentInputQueue.mockResolvedValueOnce({ snapshot: reply })
+    expect(await ops.advanceInputQueue('a')).toBeUndefined()
+    expect(store.get('a')).toEqual(watch)
+    expect(applied).not.toHaveBeenCalled()
+    advanceAgentInputQueue.mockResolvedValueOnce({ snapshot: watch })
+    expect(await ops.advanceInputQueue('a')).toBe(watch)
+    expect(applied).toHaveBeenCalledOnce()
+  })
+
+  it('warns once and rejects a failed Advance', async () => {
+    const { ops } = setup({
+      workerByAgent: { a: 'w' },
+    })
+    const error = new Error('offline')
+    advanceAgentInputQueue.mockRejectedValueOnce(error)
+    await expect(ops.advanceInputQueue('a')).rejects.toBe(error)
+    expect(showWarnToast).toHaveBeenCalledExactlyOnceWith('Failed to advance input queue', error)
+  })
+
   // The snapshot no longer states its agent, so the explicit agentId passed
   // at call time is the key the answer goes under even if focus moves.
   it('stores a pause answer under the requested agent after the focus moves', async () => {

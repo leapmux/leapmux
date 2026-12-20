@@ -64,7 +64,7 @@ Any command accepting `<agent>`, `<tab>`, `<terminal>`, `<workspace>`, or `<work
 
 - `self` — the calling tab, tile, workspace, or Worker (read-only commands default to `self`)
 - `parent` — the spawning parent of the calling agent (on `agent` or `tab` commands), whether a provider subagent parent or the tab that opened or forked this agent (`spawned_by_agent_id`)
-- `children` — all direct child agents of the calling agent, including both provider subagents and agents opened or forked by this tab (`spawned_by_agent_id`), on multi-agent commands (`agent wait`, `agent requests`, `agent interrupt`, and `agent close`)
+- `children` — all direct child agents of the calling agent, including both provider subagents and agents opened or forked by this tab (`spawned_by_agent_id`), on multi-agent commands (`agent wait`, `agent requests`, `agent interrupt`, `agent restart`, and `agent close`)
 - Full ID or a unique ID prefix of at least 4 characters (3+ characters for request/queue handles)
 - `id:<id>` — exact ID (any length) or unique 4+ character ID prefix, without matching titles or names
 - `name:<name>` — Worker name
@@ -159,6 +159,8 @@ leapmux agent send "$A" "The API moved to /v2/users. Use it in the client." --st
 
 - Open supervised helper tabs with `--child --no-focus` inside a managed tab. From an external shell, pass `--parent id:<coordinator> --no-focus`. Use `--top-level` for handoff.
 - Pass `--permissions bypass` to `leapmux agent open`, `leapmux agent fork`, or `leapmux agent set` only when the user explicitly authorizes Bypass for the work. On `agent open`, use it in place of `--prefer-permissions smart`. Bypass skips routine approval prompts. Provider rules still apply.
+- Run `leapmux agent restart <agent>...` only with explicit consent and only for independent roots. A mixed `children` selection that includes a provider-managed child fails before restart. Use the app for a shared Hermes gateway. For login recovery, use `agent recover` only after sign-in and approval.
+- Restarting active work requires `--allow-busy`. Replacing the caller requires separate consent with `--allow-self` and can end the command before its reply. Check the tab before trying again if the result is unknown.
 - Destructive commands enforce safety guards; never pass an override unless the user explicitly asks:
   - Self-target operations refuse `self` unless `--allow-self` is passed.
   - `agent close`, `tab close`, and `terminal close` require `--worktree keep|push|discard` when closing the last tab on a git worktree, and refuse active turns unless `--allow-busy` is passed.

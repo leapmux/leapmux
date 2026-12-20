@@ -2005,3 +2005,23 @@ func TestControlStorePreservesSpanIDAcrossUpsertAndRestore(t *testing.T) {
 	require.True(t, found)
 	assert.Equal(t, "s1", restored.SpanID)
 }
+
+func TestControlPublicationRestartRejection(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t, retentionDatabase(t))
+	const id = "duplicate"
+	row := seedRecoveryAgent(t, svc, id, "thread")
+	sink := newTestRootOutputSink(t, svc.Output, id, row.AgentProvider)
+	svc.Output.NoteAgentProcessStarted(id)
+	request := agent.ControlRequest{NonBlocking: true, RequestID: "question", Payload: []byte(`{"question":"pending"}`), SpanID: "original"}
+	require.NoError(t, sink.PublishControlRequest(request))
+	original := requireLookupControlRequest(t, t.Context(), svc.Output, id, "question")
+	svc.Output.WaitActivityRefreshes()
+	replace := func() { newTestRootOutputSink(t, svc.Output, id, row.AgentProvider) }
+	svc.Output.beforeRepeatedControlCommit = replace
+	request.SpanID = "stale"
+	require.NoError(t, sink.PublishControlRequest(request))
+	after := requireLookupControlRequest(t, t.Context(), svc.Output, id, "question")
+	assert.Equal(t, original.ClaimToken, after.ClaimToken)
+	assert.Equal(t, "original", after.SpanID)
+}

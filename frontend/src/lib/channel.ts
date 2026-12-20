@@ -790,7 +790,7 @@ export class ChannelManager {
     workerId: string,
     method: DescMethodUnary<I, O>,
     req: MessageInitShape<I>,
-    opts?: { timeoutMs?: number, signal?: AbortSignal, waitWhileConnected?: boolean, assertBeforeSend?: () => void, existingOnly?: boolean },
+    opts?: { timeoutMs?: number, signal?: AbortSignal, waitWhileConnected?: boolean, assertBeforeSend?: (retirement: AbortSignal) => void, existingOnly?: boolean },
     scope = this.captureOpenScope(),
   ): Promise<MessageShape<O>> {
     const procedure = procedureOf(method)
@@ -827,7 +827,10 @@ export class ChannelManager {
     let responsePayload
     try {
       const replyWait = opts?.waitWhileConnected ? 'while-connected' : opts?.timeoutMs
-      opts?.assertBeforeSend?.()
+      const selected = this.pool.get(channelId)
+      if (!selected || selected.retirement.signal.aborted)
+        throw channelNotOpenError()
+      opts?.assertBeforeSend?.(selected.retirement.signal)
       responsePayload = await this.call(channelId, procedure, payload, replyWait, signal)
     }
     catch (err) {

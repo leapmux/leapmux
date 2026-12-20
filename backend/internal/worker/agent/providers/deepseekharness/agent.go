@@ -21,6 +21,7 @@ import (
 
 // Agent owns one native Web process and one root Session.
 type Agent struct {
+	resumeOutput *agent.ResumeOutput
 	providerkit.Process
 	sink         agent.ProviderServices
 	rpc          remoteRPC

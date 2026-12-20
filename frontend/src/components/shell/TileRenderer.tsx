@@ -1,5 +1,6 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { Accessor, Component } from 'solid-js'
+import type { AgentRestart } from './agentRestart'
 import type { NewTabTarget } from './AppShellDialogs'
 import type { LocalLinkActivationSource } from './localLinkActivation'
 import type { createMobileOverlayState } from './MobileLayout'
@@ -21,7 +22,7 @@ import type { LabelRequest, LandmarkLabelCache } from '~/components/chat/timelin
 import type { StoredReadPosition } from '~/components/chat/timeline/readPosition'
 import type { BranchMenuActions, BranchRefActions } from '~/components/workspace/branchActions'
 import type { WorkspaceStartActions } from '~/components/workspace/workspaceStartActions'
-import type { AgentInputProcessRecovery, AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ArtifactAddress, ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { SetTabParentCommand } from '~/generated/proto/leapmux/v1/layout_pb'
 import type { createLoadingSignal } from '~/hooks/createLoadingSignal'
@@ -29,7 +30,6 @@ import type { ImperativeRef } from '~/lib/imperativeRef'
 import type { TabCloseTopology } from '~/lib/layout'
 import type { PathFlavor } from '~/lib/paths'
 import type { TerminalPresence } from '~/lib/presence/terminalPresence'
-import type { InputRecoveryTarget } from '~/models/agentInputRecovery'
 import type { AgentActivityStore } from '~/stores/agentActivity.store'
 import type { createAgentInputQueueStore } from '~/stores/agentInputQueue.store'
 import type { createAgentSessionStore } from '~/stores/agentSession.store'
@@ -56,8 +56,8 @@ import { ArtifactTabView } from '~/components/artifacts/ArtifactTabView'
 import { BrowserPane } from '~/components/browser/BrowserPane'
 import { publishBrowserCaptureArtifact } from '~/components/browser/publishBrowserCaptureArtifact'
 import { AgentEditorPanel } from '~/components/chat/AgentEditorPanel'
-import { queueAdvanceAction } from '~/components/chat/agentInputQueuePolicy'
-import { AgentInputRecoveryDialog } from '~/components/chat/AgentInputRecoveryDialog'
+import { queueAdvanceAction, requiresLoginRecovery } from '~/components/chat/agentInputQueuePolicy'
+import { AgentRestartDialog } from '~/components/chat/AgentRestartDialog'
 import { AgentStartupPromptDialog } from '~/components/chat/AgentStartupPromptDialog'
 import { ChatImageViewer } from '~/components/chat/ChatImageViewer'
 import { ChatView } from '~/components/chat/ChatView'
@@ -85,6 +85,7 @@ import { descendantsLeavesFirst, getLayoutBridge, tabWorkspaces } from '~/lib/la
 import { optionalProp } from '~/lib/optionalProp'
 import { basename, detectFlavor, parentDirectory, relativeUnder } from '~/lib/paths'
 import { isReservedOfflineDocumentHost } from '~/lib/url'
+import { validRecovery } from '~/models/agentInputRecovery'
 import { hasGoalSurface } from '~/stores/chatGoal'
 import { draftTabLabel, isDraftDirty } from '~/stores/draftTabs.store'
 import { buildTilePredicateMap, CLOSE_MODE_NONE, getAllTileIds } from '~/stores/layout.store'
@@ -94,7 +95,7 @@ import { buildCloseFloatingWindowCommand, buildCloseTileCommand, buildReplaceGri
 import { workerBrowserInfoStore } from '~/stores/workerBrowserInfo.store'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { createAgentInputQueueOperations } from './agentInputQueueOperations'
-import { createAgentInputRecoveryOperations } from './agentInputRecoveryOperations'
+import { sameRecoverySnapshot } from './agentInputRecoveryOperations'
 import * as styles from './AppShell.css'
 import { createBrowserAgentDirectory } from './browserAgentDirectory'
 import { EmptyTilePlaceholder } from './EmptyTilePlaceholder'
@@ -180,6 +181,7 @@ interface TileRendererOpts {
     setIsTabEditing: (tileId: string, fn: () => boolean) => () => void
     isTabEditing: () => boolean
     closingTabKeys: () => Set<string>
+    restart: AgentRestart
     tabItemOps?: TabItemOps
   }
   /** New-tab loading flags + dialog handles. */
@@ -1562,6 +1564,10 @@ export function createTileRenderer(opts: TileRendererOpts) {
                 get agentWorking() { return agentThinking(agentId) },
                 get progress() { return agentSessionStore.getProgress(agentId) },
                 get agentStatus() { return agent()?.agentStatus },
+                get restartAction() {
+                  const tab = agent()
+                  return tab && opts.tab.tabItemOps?.restartAction?.(tab)
+                },
                 get startupError() { return agent()?.startupError },
                 get startupMessage() { return agent()?.startupMessage },
                 get onOpenStartupPrompt() {
@@ -2342,24 +2348,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
     focusedAgentId,
     forceScrollToBottom: () => forceScrollToBottomRef()?.(),
   })
-  const inputRecoveryOps = createAgentInputRecoveryOperations({
-    view,
-    store: agentInputQueueStore,
-    workerName: workerId => workerInfoStore.getName(workerId),
-  })
-  // The shell keeps this confirmation across responsive editor remounts and
-  // focus changes, including while the approved requests are still running.
-  const [inputRecoveryTarget, setInputRecoveryTarget] = createSignal<InputRecoveryTarget>()
-  const requestInputRecovery = (agentId: string, recovery: AgentInputProcessRecovery) => {
-    if (inputRecoveryTarget())
-      return
-    try {
-      setInputRecoveryTarget(inputRecoveryOps.captureTarget(agentId, recovery))
-    }
-    catch (error) {
-      showWarnToast('Could not open login recovery', error)
-    }
-  }
+  const requestInputRecovery = opts.tab.restart.requestLoginRecovery
 
   // Refs for ChatDropZone integration: addFiles and triggerSend from AgentEditorPanel.
   const addFilesRef = createImperativeRef<(files: FileList | File[]) => Promise<number>>()
@@ -2471,6 +2460,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
     return (
       <MarkdownLocalLinkProvider value={editorLocalLinkContext}>
         <AgentEditorPanel
+          restartAction={focusedAgentTab() && opts.tab.tabItemOps?.restartAction?.(focusedAgentTab()!)}
           suppressAutoFocus={() => isTabEditing() || chatHandlers.get(agentId())?.api.isOutlineOpen() === true}
           onSubmittedDraftCleared={() => chatHandlers.get(agentId())?.api.noteScrollRange()}
           agentId={agentId()}
@@ -2573,31 +2563,34 @@ export function createTileRenderer(opts: TileRendererOpts) {
     const state = opts.agentComposerActionStates.forAgent(agentId)
     if (state.advanceInFlight() || state.pauseInFlight())
       return
-    const offered = queueAdvanceAction(view.getAgentTab(agentId)?.queuedInputDispatch, snapshot.items)
-    // When login recovery blocks the queue and no row action (such as a
-    // steerable QUESTION_ANSWER) can run first, open the approval dialog
-    // directly with no Worker round trip.
-    if (!offered && snapshot.processRecovery) {
-      chatHandlers.get(agentId)?.api.noteReaderInput()
-      requestInputRecovery(agentId, snapshot.processRecovery)
+    const offered = snapshot.pauseReason !== AgentInputQueuePauseReason.PROCESS_RECOVERY
+      && queueAdvanceAction(view.getAgentTab(agentId)?.queuedInputDispatch, snapshot.items)
+    if (!offered && requiresLoginRecovery(snapshot)) {
+      if (validRecovery(snapshot.processRecovery)) {
+        chatHandlers.get(agentId)?.api.noteReaderInput()
+        requestInputRecovery(agentId, snapshot.processRecovery)
+      }
       return
     }
     if (!offered && snapshot.pauseReason === AgentInputQueuePauseReason.UNSPECIFIED)
       return
     chatHandlers.get(agentId)?.api.noteReaderInput()
     state.setAdvanceInFlight(true)
+    let updated
     try {
-      const updated = await queueOps.advanceInputQueue(agentId)
-      // Open login recovery only while this tab stays focused and writable, so
-      // an in-flight advance does not pop a modal over another tab.
-      if (updated?.processRecovery && !isActiveWorkspaceArchived() && focusedAgentId() === agentId && !isSubagentReadOnly(agentId))
-        requestInputRecovery(agentId, updated.processRecovery)
+      updated = await queueOps.advanceInputQueue(agentId)
     }
     catch {
-      // runQueueRpc already surfaced the warning toast.
+      // The queue command already showed the warning.
+      return
     }
     finally {
       state.setAdvanceInFlight(false)
+    }
+    if (updated && validRecovery(updated.processRecovery) && sameRecoverySnapshot(agentInputQueueStore.get(agentId), updated)
+      && !isActiveWorkspaceArchived() && focusedAgentId() === agentId && !isSubagentReadOnly(agentId)
+      && !state.pauseInFlight() && !state.advanceInFlight()) {
+      requestInputRecovery(agentId, updated.processRecovery)
     }
   }
 
@@ -2670,8 +2663,8 @@ export function createTileRenderer(opts: TileRendererOpts) {
             </Dialog>
           )}
         </Show>
-        <Show when={inputRecoveryTarget()} keyed>
-          {target => <AgentInputRecoveryDialog current={target} actions={inputRecoveryOps} onClose={() => setInputRecoveryTarget()} />}
+        <Show when={opts.tab.restart.review()} keyed>
+          {review => <AgentRestartDialog review={review} />}
         </Show>
       </Portal>
     ),

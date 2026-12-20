@@ -42,6 +42,10 @@ To reuse a setup, right-click an agent or terminal in the tab bar or workspace s
 - **Agent** starts a fresh conversation with the same provider, directories, model, effort, permissions, and other saved options. To copy the conversation too, choose **Fork Agent…** instead.
 - **Terminal** starts a new shell with the same shell program, working directory, and start directory. It does not rerun the initial command or follow a later `cd`.
 
+To keep the tab and resume its saved conversation, choose [**Restart Agent…**](/docs/using/coding-agents/#restarting-an-agent). Right-click or long-press the tab, or focus it and press `Shift+F10` or the Menu key. Use the arrow keys and Enter to choose the action. Review **This Tab**, **This Worker** or **All Workers**. Nesting a tab does not prevent restart if the agent owns its own process. A provider-managed child shares the root process.
+
+A Hermes root offers the Worker owner **Restart Hermes Gateway…** instead. Review **This Worker** or **All Workers**. [Gateway restart](/docs/admin/managing-workers/#restarting-a-hermes-gateway) affects every served profile.
+
 In **Options**, choose **Child tab** and select a parent agent or terminal. The parent's **New child tab…** action also offers **File**. File, image, artifact and provider-native transcript tabs cannot be parents.
 
 A child can use a different Worker, repository, branch, worktree, or working directory. The workspace sidebar keeps the child nested under its parent and displays an interactive checkout or folder pill on the child row instead of creating a duplicate checkout group. The child keeps its own checkout and tile.

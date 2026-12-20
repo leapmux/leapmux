@@ -253,6 +253,9 @@ func (a *agentInputQueueAdapter) Dispatch(item inputqueue.DispatchItem) (inputqu
 		if err != nil {
 			return inputqueue.DispatchResult{}, err
 		}
+		if err := a.childOwnerReady(row.OwnerAgentID); err != nil {
+			return inputqueue.DispatchResult{}, err
+		}
 		if !svc.Agents.AgentAlive(row.OwnerAgentID) {
 			return inputqueue.DispatchResult{}, &inputqueue.DeliveryError{Err: agent.ErrAgentNotFound, Outcome: inputqueue.DispatchNotReady}
 		}
@@ -451,6 +454,9 @@ func (a *agentInputQueueAdapter) Steer(item inputqueue.DispatchItem) (inputqueue
 		if rowErr != nil {
 			return inputqueue.DispatchResult{}, rowErr
 		}
+		if err := a.childOwnerReady(row.OwnerAgentID); err != nil {
+			return inputqueue.DispatchResult{}, err
+		}
 		if !a.svc.Agents.AgentAlive(row.OwnerAgentID) {
 			return inputqueue.DispatchResult{}, &inputqueue.DeliveryError{Err: agent.ErrAgentNotFound, Outcome: inputqueue.DispatchNotReady}
 		}
@@ -519,6 +525,27 @@ func (a *agentInputQueueAdapter) PrepareSteer(agentID string) {
 	a.svc.Agents.PrepareSteer(agentID)
 }
 
+func (a *agentInputQueueAdapter) childOwnerReady(ownerID string) error {
+	if state, ok := a.svc.AgentStartup.readSnapshot(ownerID); ok && state.manualRestart {
+		return &inputqueue.DeliveryError{Err: inputqueue.ErrChildRestartPending, Outcome: inputqueue.DispatchPending}
+	}
+	return nil
+}
+
+func (a *agentInputQueueAdapter) CheckChildSteer(id string) error {
+	if a.svc.Agents.HasAgent(id) {
+		return nil
+	}
+	route, err := a.svc.queueChildRouteRow(id)
+	if err != nil {
+		return err
+	}
+	if err = a.childOwnerReady(route.OwnerAgentID); err != nil {
+		return inputqueue.ErrPlannedRestart
+	}
+	return nil
+}
+
 func (a *agentInputQueueAdapter) SteerPolicy(agentID string) (agent.SteerPolicy, error) {
 	if a.svc.Agents.HasAgent(agentID) {
 		return a.svc.Agents.SteerPolicy(agentID), nil
@@ -531,6 +558,11 @@ func (a *agentInputQueueAdapter) SteerPolicy(agentID string) (agent.SteerPolicy,
 		return agent.SteerPolicy{}, err
 	}
 	return a.svc.Agents.ChildSteerPolicy(row.OwnerAgentID), nil
+}
+
+func (a *agentInputQueueAdapter) LoginRecoveryRequired(agentID string) bool {
+	required, _ := a.svc.Agents.InputProcessRecoveryState(agentID)
+	return required
 }
 
 func (a *agentInputQueueAdapter) SupportsSteering(agentID string) bool {
@@ -934,7 +966,7 @@ func sendQueueError(sender channel.ResponseWriter, err error) bool {
 	switch {
 	case errors.Is(err, inputqueue.ErrNotFound), errors.Is(err, sql.ErrNoRows):
 		sendNotFoundError(sender, err.Error())
-	case errors.Is(err, inputqueue.ErrConflict), errors.Is(err, inputqueue.ErrEditOwned),
+	case errors.Is(err, inputqueue.ErrPlannedRestart), errors.Is(err, inputqueue.ErrConflict), errors.Is(err, inputqueue.ErrEditOwned),
 		errors.Is(err, agent.ErrInputProcessRestartRequired),
 		errors.Is(err, inputqueue.ErrEditOwnerMismatch), errors.Is(err, inputqueue.ErrVersionConflict),
 		errors.Is(err, inputqueue.ErrNotHead), errors.Is(err, inputqueue.ErrRetryState),

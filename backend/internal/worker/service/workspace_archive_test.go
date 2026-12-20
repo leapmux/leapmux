@@ -707,6 +707,8 @@ func TestWorkspaceArchive_RefusesEveryWriteRPCOnAnArchivedTab(t *testing.T) {
 	}{
 		{leapmuxv1connect.WorkerAgentServiceRenameAgentProcedure, &leapmuxv1.RenameAgentRequest{AgentId: agentID, Title: "after"}},
 		{leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{Tab: agentTabIdent(agentID)}},
+		{leapmuxv1connect.WorkerAgentServiceRestartAgentProcedure, &leapmuxv1.RestartAgentRequest{AgentId: agentID}},
+		{leapmuxv1connect.WorkerAgentServiceInspectAgentRestartProcedure, &leapmuxv1.InspectAgentRestartRequest{AgentId: agentID}},
 		{leapmuxv1connect.WorkerAgentServiceInterruptAgentProcedure, &leapmuxv1.InterruptAgentRequest{AgentId: agentID}},
 		{leapmuxv1connect.WorkerAgentServiceRemoveAgentSecretProcedure, &leapmuxv1.RemoveAgentSecretRequest{
 			AgentId: agentID, Secret: &leapmuxv1.AgentStoredSecret{Name: "API_KEY", Scope: leapmuxv1.AgentSecretScope_AGENT_SECRET_SCOPE_GLOBAL},
@@ -819,6 +821,8 @@ func TestWorkspaceArchive_RefusesEveryWriteRPCOnAnArchivedTab(t *testing.T) {
 		leapmuxv1connect.WorkerTerminalServiceOpenTerminalProcedure:              "creates a tab, so it addresses no archived one",
 		leapmuxv1connect.WorkerPrivateServiceSetQuakePanelProcedure:              "addresses the workspace, not one tab",
 		leapmuxv1connect.WorkerSystemServiceUpdateWorkerSkillsProcedure:          "configures Worker-wide agent skills, not a tab or workspace",
+		leapmuxv1connect.WorkerSystemServiceReviewHermesGatewayRestartProcedure:  "the owner controls the shared gateway on this Worker",
+		leapmuxv1connect.WorkerSystemServiceRestartHermesGatewayProcedure:        "the owner controls the shared gateway on this Worker",
 		leapmuxv1connect.WorkerSystemServiceRenameWorkerProcedure:                "renames the Worker itself, not a tab or workspace",
 		leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure:           "TestArtifactPublicationRefusesAnArchivedTurn checks the scoped IPC caller at commit",
 		leapmuxv1connect.WorkerArtifactServiceDiscoverArtifactsProcedure:         "derives snapshots from saved history while leaving the archived transcript intact",

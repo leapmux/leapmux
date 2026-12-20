@@ -553,3 +553,12 @@ func (a *Agent) InterruptChild(childKey string, stop agent.StopContext) error {
 	}
 	return failures
 }
+
+func (a *Agent) ChildRouteReady(key string) bool {
+
+	a.Mu.Lock()
+	defer a.Mu.Unlock()
+	child := a.children[key]
+	return child != nil && child.descriptor.Mode == "continuable" && a.streamFailure == nil && !a.StoppedLocked()
+
+}

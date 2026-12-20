@@ -307,6 +307,11 @@ func (a *Agent) openRootSession(ctx context.Context, opts agent.Options) (openCo
 		if info.ParentID != "" {
 			return info, "", providerkit.ResumeFailedError(resumeID, errors.New("a native subagent must be opened through its owning conversation"))
 		}
+		if opts.ResumeOutput != nil {
+			if err := opts.ResumeOutput.Confirm(agent.ResumeProof{ExpectedID: resumeID, ObservedID: info.ID}); err != nil {
+				return info, "", err
+			}
+		}
 		return info, "", a.rpc.setDirectoryGrants(ctx, info, rules)
 	}
 	request := openCodeSessionCreate{Metadata: directoryMetadata(rules), Permissions: rules, Location: &openCodeLocation{Directory: opts.WorkingDir}}

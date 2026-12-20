@@ -156,6 +156,7 @@ function pressBelongsToEmbeddedUi(e: PointerEvent | MouseEvent): boolean {
 }
 
 export interface ContextMenuGestureOptions {
+  keyboardTarget?: () => HTMLElement | undefined
   /**
    * Open the menu at `press`, or re-point an already-open one at it.
    *
@@ -632,7 +633,7 @@ export function attachContextMenuGesture(
 
   const onKeyDown = (event: KeyboardEvent) => {
     const opensMenu = event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')
-    if (!opensMenu || event.target !== el || event.defaultPrevented || event.repeat || pointerId !== null || fired)
+    if (!opensMenu || (event.target !== el && event.target !== opts.keyboardTarget?.()) || event.defaultPrevented || event.repeat || pointerId !== null || fired)
       return
     if (opts.selectableText && selectionInside(el))
       return

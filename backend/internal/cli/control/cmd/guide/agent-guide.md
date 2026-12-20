@@ -22,6 +22,10 @@ Worker's own CLI directly.
 - `tab close`, `agent close`, `terminal close`, `tile close`, `tile remove-grid`,
   `window close`, `workspace delete`, and `terminal restart --replace` refuse to
   remove or replace the tab that runs the command. `--allow-self` overrides that.
+- Restart only independent agents with explicit user consent. For
+  `agent restart`, `--allow-busy` authorizes interruption and `--allow-self`
+  authorizes replacing the caller. The caller goes last and may lose its reply.
+  Check the tab before trying again after a disconnect.
 - `tab close` requires `--allow-busy` when work is in progress or the Worker
   cannot check the tab's activity. The same rule — plus dirty git worktree and
   unpushed commit checks — applies when a multi-tab `tab close`, `tile close`,
@@ -120,9 +124,13 @@ An argument such as `<agent>`, `<tab>`, `<workspace>`, or `<worker>` takes:
 - `self` for the tab, tile, workspace, or worker running the command.
 - `parent` (in an agent tab, on `agent` or `tab` commands) for the spawning
   parent agent; `children` (on multi-agent commands: `agent wait`,
-  `agent requests`, `agent interrupt`, and `agent close`) for all direct child
+  `agent requests`, `agent interrupt`, `agent restart`, and `agent close`) for all direct child
   agents, both provider subagents and agents opened or forked by this tab
   (`spawned_by_agent_id`).
+
+For `agent restart`, a mixed `children` selection that includes a native
+subagent fails before any process stops. Choose explicit independent roots.
+The Worker owner reviews Hermes gateways in the app.
 
 A command that only reads defaults to `self` inside a tab: `leapmux agent get`
 shows your own agent. Outside a tab, `leapmux context use --hub ... --worker ...
@@ -197,6 +205,10 @@ leapmux agent answer "$A" --option 2
 leapmux agent set "$A" --permissions smart
 ```
 
+Restart selected roots with `leapmux agent restart 87a19d5f 54cba291`.
+For a login issue, use `leapmux agent recoveries`. After sign-in and
+explicit approval, run `leapmux agent recover "$A"` for the affected process.
+
 Inspect messages, transcripts, goals, usage, and manage the input queue:
 
 ```sh
@@ -210,6 +222,7 @@ leapmux agent usage "$A"
 leapmux agent queue list "$A"
 leapmux agent queue steer "$A"
 leapmux agent queue preempt "$A"
+# Complete any required login recovery before retrying a failed input.
 leapmux agent queue retry "$A"
 # A plain send waits until the agent's current turn ends. --steer delivers the
 # message into that turn, and --preempt interrupts the turn:

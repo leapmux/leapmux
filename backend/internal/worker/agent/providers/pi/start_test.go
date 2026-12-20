@@ -1,11 +1,15 @@
 package pi
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/leapmux/leapmux/internal/util/optionids"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // applyLaunchSettings runs after the first get_state, which recorded the level that the new
@@ -71,4 +75,59 @@ func TestPi_ApplyLaunchSettings_StatesAutoAfterTheModel(t *testing.T) {
 	snapshot := rig.agent.SettingsSnapshot().ConfirmedOptions()
 	assert.Equal(t, "gpt-5.5", snapshot[agent.OptionIDModel])
 	assert.Equal(t, agent.EffortAuto, snapshot[agent.OptionIDEffort])
+}
+
+func TestRestartFileIdentity(t *testing.T) {
+	t.Parallel()
+	provider := piProvider{}
+	id, file, err := provider.ResumeFileIdentity("token")
+	require.NoError(t, err)
+	require.False(t, file)
+	require.Empty(t, id)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "s.jsonl")
+	for _, bad := range []string{path, dir} {
+		id, file, err = provider.ResumeFileIdentity(bad)
+		assert.Error(t, err)
+		assert.True(t, file)
+		assert.Empty(t, id)
+	}
+	for _, entry := range []struct{ contents, want string }{
+		{"", ""}, {"{", ""}, {`{"type":"title"}`, ""}, {`{"type":"session","id":" "}`, ""},
+		{`{"type":"session","version":2,"id":"a"}`, "a"},
+		{`{"type":"session","version":3,"id":"b"}`, "b"},
+		{`{"type":"title"}
+{"type":"session","version":2,"id":"c"}`, ""},
+	} {
+		require.NoError(t, os.WriteFile(path, []byte(entry.contents), 0600))
+		id, file, err = provider.ResumeFileIdentity(path)
+		require.True(t, file)
+		assert.Equal(t, entry.want, id)
+		assert.Equal(t, entry.want == "", err != nil)
+	}
+	for _, id := range []string{"c", "other", ""} {
+		require.NoError(t, os.WriteFile(path, []byte(`{"type":"session","id":"c"}`), 0600))
+		var proof *agent.ResumeOutput
+		proof = agent.NewResumeOutput("/old.jsonl", "c", func(agent.ResumeProof) error { return proof.CommitIfPending(func() error { return nil }) }, nil)
+		a := &Agent{resumeOutput: proof, sessionID: id, sessionFile: path}
+		err := a.verifyResumeFile()
+		if id == "other" {
+			require.Error(t, err)
+			assert.False(t, proof.OutputAdmitted())
+		} else {
+			require.NoError(t, err)
+			assert.Equal(t, "c", a.sessionID)
+		}
+	}
+
+}
+
+func TestRestartFileIdentityBlocksEarlyDialog(t *testing.T) {
+	t.Parallel()
+	proof := agent.NewResumeOutput("handle", "session", nil, nil)
+	a := &Agent{resumeOutput: proof, resumeFrames: providerkit.NewResumeFrames(proof)}
+	line := providerkit.ParseLine([]byte(`{"type":"extension_ui_request","id":"dialog","method":"confirm"}`))
+	handlePiOutput(a, line)
+	_, _, err := proof.Decision()
+	require.ErrorIs(t, err, agent.ErrResumeUnverified)
 }

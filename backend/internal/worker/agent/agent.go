@@ -1458,6 +1458,9 @@ type InputReadinessLease interface{ Release() }
 // Its readiness notification, rather than a turn event, releases queued input.
 var ErrInputPending = errors.New("an earlier input awaits native admission")
 
+// ChildRouteReporter checks an existing child route without activating it.
+type ChildRouteReporter interface{ ChildRouteReady(key string) bool }
+
 // ChildSteerer lets a provider send input to a child conversation in its
 // process. Queue dispatch resolves the child registry row and drives the owner.
 // Providers that cannot send direct child input do not implement this interface.

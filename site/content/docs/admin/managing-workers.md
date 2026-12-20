@@ -151,11 +151,28 @@ When the Hub reports an offline Worker online again, this client retries any wai
 **Revocation vs. transient errors:** If the Hub reports that the Worker was deregistered or deleted, a standalone Worker clears its local credentials and exits. If the Hub refuses the Worker's pinned public keys, the Worker stops and keeps its state. For other refusals (such as proxy `401`/`403` errors), the Worker keeps retrying.
 {{< /callout >}}
 
+## Restarting a Hermes gateway
+
+**A gateway restart affects every served profile.** It can stop chats, bots and jobs outside LeapMux. Other clients may need to reconnect. On Linux, the service's shared cleanup can also stop commands and service processes left by other exited Hermes gateways under the same OS account. The warning identifies the selected Workers with that cleanup.
+
+As the owner of an online Worker, choose **Restart Hermes Gateway…** in its **Workers** menu or from a Hermes tab. A tab must have a verified live connection to that service. If the tab failed to connect, use the Worker menu to check the service directly.
+
+1. Review **This Worker**. The Worker menu can verify a gateway even when no LeapMux tab is attached. An empty list of verified tabs says nothing about external clients.
+2. Choose **All Workers** to include your other online Workers with verified connected Hermes tabs. This requirement also applies to the originating Worker. Two Workers that reach the same gateway share one entry.
+3. Expand **View affected gateways** to see the Worker routes, services, profiles and verified tabs. The list starts collapsed. You can exclude entire gateways in **All Workers**. Each selected gateway includes every profile, even profiles without a visible tab.
+4. Check the impact and cleanup warnings above the list. **Restart Gateway** or **Restart N Gateways** confirms the displayed selection and cleanup in one step. A review expires after 60 seconds. Use **Check Again** if the review expires or a connection changes.
+
+LeapMux requires a verified `hermes-gateway.service` user unit on Linux or an installed `ai.hermes.gateway` LaunchAgent on macOS. It refuses unmanaged services. On macOS 26 the loaded restart policy may be unavailable, in which case verification fails. LeapMux leaves the service configuration intact.
+
+A busy gateway or one whose activity cannot be verified receives no restart signal. New work can delay replacement. **Ready** means a replacement serves the reviewed profiles. Check each client and reconnect any tab that needs it. **Dismiss** leaves an accepted operation running. Use **View Results** to see its outcome.
+
+If the connection drops after approval, restart may still happen. LeapMux reports **Unconfirmed**, leaves subsequent gateways **Not attempted** and never retries automatically. Check the service and its clients on the indicated Worker before making a new decision.
+
 ## Deregistering a Worker
 
 Deregistering tells the Hub to forget the Worker and terminate every active workspace tab and terminal running on it.
 
-{{< screenshot src="worker-context-menu" alt="LeapMux Workers sidebar context menu for gpu-devbox displaying Name, Version, Built at, OS, and the Deregister action" caption="Open a Worker's context menu in the left sidebar to inspect its version, build time, and OS, or to deregister it (LeapMux Desktop also exposes tunnel controls here)." >}}
+{{< screenshot src="worker-context-menu" alt="LeapMux Workers sidebar context menu for gpu-devbox showing version information, Restart Hermes Gateway and Deregister" caption="Open a Worker's context menu in the left sidebar to inspect its version, review a Hermes gateway restart, or deregister it (LeapMux Desktop also exposes tunnel controls here)." >}}
 
 - **From the web app:** open the Worker's context menu and select **Deregister...** (for SSH-hosted Workers, this action is replaced by **Remove SSH host...**, which deregisters the linked Worker by default unless you clear **Deregister linked LeapMux Worker**).
 - **As an administrator over RPC:**

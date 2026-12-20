@@ -2200,6 +2200,47 @@ describe('ChatView', () => {
     expect(screen.getByText('Starting Claude Code…')).toBeInTheDocument()
   })
 
+  it.each([true, false])('keeps the owner restart action on a failed Hermes viewer (history=%s)', (history) => {
+    const run = vi.fn()
+    const [away, setAway] = createSignal(history)
+    const [agentStatus, setStatus] = createSignal(AgentStatus.STARTUP_FAILED)
+    render(() => (
+      <PreferencesProvider>
+        <ChatView
+          messages={history
+            ? [
+                makeMessage('user', 'hello', 'm1'),
+              ]
+            : []}
+          agentLifecycle={{
+            agentStatus: agentStatus(),
+            providerLabel: 'Hermes',
+            startupError: 'Viewer unavailable',
+            restartAction: {
+              agentId: 'a',
+              kind: 'gateway',
+              label: 'Restart Hermes Gateway…',
+              disabled: false,
+              run,
+            },
+          }}
+          pagination={{
+            hasNewerMessages: away(),
+          }}
+        />
+      </PreferencesProvider>
+    ))
+    if (history)
+      expect(screen.queryByText('Viewer unavailable')).toBeNull()
+    setAway(false)
+    const banner = screen.getByTestId('agent-startup-error')
+    expect(banner).toHaveTextContent('Viewer unavailable')
+    fireEvent.click(within(banner).getByRole('button', { name: 'Restart Hermes Gateway…' }))
+    expect(run).toHaveBeenCalledOnce()
+    setStatus(AgentStatus.ACTIVE)
+    expect(screen.queryByTestId('agent-startup-error')).toBeNull()
+  })
+
   it('renders the startup-error banner with the server error on STARTUP_FAILED', () => {
     render(() => (
       <PreferencesProvider>

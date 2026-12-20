@@ -163,6 +163,14 @@ func start(ctx context.Context, opts agent.Options, sink agent.ProviderServices,
 			return nil, err
 		}
 	}
+	if opts.ResumeOutput != nil {
+		if len(resume) != 2 {
+			return nil, agent.ErrResumeUnverified
+		}
+		if err := opts.ResumeOutput.CheckFileArgument(resume[1], restartFileIdentity, providerkit.SessionFileHandleIsPath(resume[1])); err != nil {
+			return nil, err
+		}
+	}
 	registration := Registration()
 	directory, err := opts.AgentDirs.New(ctx, *registration.AgentDir)
 	if err != nil {
@@ -214,6 +222,9 @@ func start(ctx context.Context, opts agent.Options, sink agent.ProviderServices,
 		}
 	}
 	if err == nil {
+		err = a.verifyResumeFile()
+	}
+	if err == nil {
 		if value := opts.Options[OptionFastMode]; value != "" {
 			a.Mu.Lock()
 			current := strconv.FormatBool(a.fastMode)
@@ -225,6 +236,7 @@ func start(ctx context.Context, opts agent.Options, sink agent.ProviderServices,
 	}
 	a.sessionMu.Unlock()
 	if err != nil {
+		a.resumeFrames.Discard()
 		cleanup()
 		return nil, a.FormatStartupError("", err)
 	}
@@ -237,6 +249,7 @@ func start(ctx context.Context, opts agent.Options, sink agent.ProviderServices,
 		a.sink.UpdateSessionHandle(sessionFile)
 	}
 	a.sink.BroadcastStatusActive(sessionID)
+	a.resumeFrames.Release()
 	a.startupSnapshot.Store(false)
 	a.refreshSessionStatsAsync()
 	return a, nil
@@ -291,6 +304,7 @@ func launchOhMyPi(ctx context.Context, opts agent.Options, sink agent.ProviderSe
 	stdout, stderrPipe := pipes.Stdout(), pipes.Stderr()
 
 	a := &Agent{
+		resumeOutput: opts.ResumeOutput, resumeFrames: providerkit.NewResumeFrames(opts.ResumeOutput),
 		directory:     spec.directory,
 		Process:       providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: "omp", ShutdownGrace: registration.ShutdownGrace, Clock: clock}, pipes, ctx, cancel),
 		sink:          agent.NewModelProgressResetSink(sink),
@@ -389,4 +403,30 @@ func (a *Agent) awaitReady(timeout time.Duration) (readyFrame, error) {
 	case <-timer.C:
 		return readyFrame{}, fmt.Errorf("omp sent no ready frame within %s", timeout)
 	}
+}
+
+func (a *Agent) verifyResumeFile() error {
+	if a.resumeOutput == nil {
+		return nil
+	}
+	a.Mu.Lock()
+	id, path := a.sessionID, a.sessionFile
+	a.Mu.Unlock()
+	if path != "" {
+		observed, err := restartFileIdentity(path)
+		if err != nil {
+			return err
+		}
+		if id != "" && id != observed {
+			return agent.ErrResumeUnverified
+		}
+		id = observed
+	}
+	if err := a.resumeOutput.Confirm(agent.ResumeProof{ExpectedID: id, ObservedID: id, VerifiedHandle: path}); err != nil {
+		return err
+	}
+	a.Mu.Lock()
+	a.sessionID = id
+	a.Mu.Unlock()
+	return nil
 }

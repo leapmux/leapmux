@@ -11,6 +11,7 @@ import (
 	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
@@ -664,4 +665,35 @@ func TestInputRecoveryIdleQuestionAnswerRecoversFirst(t *testing.T) {
 
 func fmtRestartRequired() error {
 	return fmt.Errorf("%w: the Codex login that this process holds cannot accept further input", agent.ErrInputProcessRestartRequired)
+}
+
+func TestInputRecoveryReplyReason(t *testing.T) {
+	t.Parallel()
+	svc, d, starts := newInputRecoveryFixture(t, func(int) func(int) error { return func(int) error { return fmtRestartRequired() } })
+	const id = "login"
+	seedRecoveryAgent(t, svc, id, "thread")
+	enqueueRecoveryInput(t, svc, id, "held")
+	recoveryQueuedItem(t, svc, id, "held")
+	proposal := svc.inputProcessRecovery(id)
+	require.NotNil(t, proposal)
+	send := func(p *leapmuxv1.AgentInputProcessRecovery) leapmuxv1.RpcErrorReason {
+		t.Helper()
+		w := newTestWriter()
+		dispatch(d, leapmuxv1connect.WorkerAgentInputServiceRecoverAgentInputProcessProcedure, &leapmuxv1.RecoverAgentInputProcessRequest{AgentId: id, Recovery: p}, w)
+		require.Len(t, w.errors, 1)
+		return w.errors[0].reason
+	}
+	assert.Equal(t, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_AGENT_LOGIN_REQUIRED, send(proposal))
+	assert.Equal(t, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_UNSPECIFIED, send(proposal))
+	assert.Equal(t, 2, starts.count())
+	next := svc.inputProcessRecovery(id)
+	require.NotNil(t, next)
+	svc.startAgentFn = func(context.Context, agent.Options, agent.ProviderServices) (map[string]string, error) {
+		return nil, assert.AnError
+	}
+	assert.Equal(t, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_AGENT_RESTART_FAILED, send(next))
+	snapshot, err := svc.InputQueue.Snapshot(t.Context(), id)
+	require.NoError(t, err)
+	require.Len(t, snapshot.Items, 1)
+	assert.Equal(t, "held", snapshot.Items[0].ID)
 }

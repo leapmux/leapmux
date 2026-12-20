@@ -6,7 +6,7 @@ import { Code } from '@connectrpc/connect'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MLKEM_PUBLIC_KEY_SIZE, P521_PUBLIC_KEY_SIZE, SLHDSA_PUBLIC_KEY_SIZE } from '~/generated/contracts/wire'
 import { host, ServiceHost } from '~/generated/proto/leapmux/v1/access_pb'
-import { WorkerAgentInputService, WorkerAgentService } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentInputProcessRecoverySchema, AgentProvider, WorkerAgentInputService, WorkerAgentService } from '~/generated/proto/leapmux/v1/agent_pb'
 import { WorkerArtifactService } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { WorkerBrowserService } from '~/generated/proto/leapmux/v1/browser_pb'
 import { EncryptionMode, GetWorkerHandshakeParamsResponseSchema } from '~/generated/proto/leapmux/v1/channel_pb'
@@ -78,6 +78,7 @@ vi.mock('~/lib/keyPinStore', async importOriginal => ({
 }))
 
 vi.mock('~/api/transport', () => ({
+  workspaceBootstrapTimeoutMs: () => 60000,
   transport: { unary: seams.unary },
   apiLoadingTimeoutMs: () => 30_000,
 }))
@@ -123,6 +124,137 @@ describe('callWorker retries an Unavailable reply', () => {
     callWorkerMock.mockRejectedValueOnce(refusal).mockResolvedValue({})
     await expect(workerGit.removeReviewedWorktree('w-1', { path: '/wt' }, { retryUnavailable: false })).rejects.toBe(refusal)
     expect(callWorkerMock).toHaveBeenCalledOnce()
+  })
+
+  it.each([
+    'unavailable',
+    'account',
+    'capability',
+    'login',
+    'gateway',
+    'unhydrated',
+  ])('checks the actual replacement client after channel setup for %s', async (mode) => {
+    const { restartFixture, observation, receipt, recoveryFor } = await import('~/components/shell/agentRestart.test-support')
+    const f = restartFixture(mode === 'gateway'
+      ? AgentProvider.HERMES
+      : AgentProvider.CODEX)
+    const loading = deferred<void>()
+    const release = deferred<void>()
+    const delivered = vi.fn()
+    const channel = new AbortController().signal
+    let inspections = 0
+    callWorkerMock.mockImplementation(async (worker, method, req, opts) => {
+      if (method === WorkerAgentService.method.inspectAgentRestart) {
+        inspections++
+        return {
+          snapshot: observation(req.agentId),
+        }
+      }
+      if (method === WorkerSystemService.method.reviewHermesGatewayRestart) {
+        opts.assertBeforeSend(channel)
+        return receipt(worker, req.candidateAgentIds)
+      }
+      if (method === WorkerAgentInputService.method.listAgentInputRecoveries) {
+        return {
+          targets: worker === 'a'
+            ? [
+                {
+                  agentId: '0',
+                  recovery: recoveryFor('0'),
+                },
+              ]
+            : [],
+        }
+      }
+      loading.resolve()
+      await release.promise
+      opts.assertBeforeSend(channel)
+      delivered(method)
+      throw unavailable()
+    })
+    if (mode === 'unhydrated')
+      f.patch('1', { agentProvider: undefined, supportsAgentRestart: undefined })
+    const review = f.open(mode === 'login'
+      ? 'login'
+      : mode === 'gateway'
+        ? 'gateway'
+        : 'process')
+    if (mode === 'unhydrated')
+      review.chooseScope('worker')
+    await vi.waitFor(() => expect(review.check('all').checking).toBe(false))
+    if (mode === 'unhydrated') {
+      for (const target of review.selected()) {
+        if (target.kind === 'process' && target.placement.agentId !== '1')
+          review.toggle(target.key)
+      }
+    }
+    const pending = review.submit()
+    await loading.promise
+    if (mode === 'account')
+      f.account.abort()
+    if (mode === 'capability' || mode === 'unhydrated') {
+      f.patch(mode === 'capability'
+        ? '0'
+        : '1', { supportsAgentRestart: false })
+    }
+    if (mode === 'login')
+      f.setPendingMove(true)
+    if (mode === 'gateway')
+      f.setOwner(false)
+    release.resolve()
+    await pending
+    expect(delivered).toHaveBeenCalledTimes(mode === 'unavailable'
+      ? 1
+      : 0)
+    if (mode === 'unavailable')
+      expect(review.results()[0]?.status).toBe('unconfirmed')
+    if (mode === 'unhydrated')
+      expect(inspections).toBe(7)
+    if (mode === 'account')
+      expect(review.results()).toEqual([])
+  })
+
+  it('attempts a recovery mutation once after an Unavailable reply', async () => {
+    const { createAgentInputRecoveryOperations } = await import('~/components/shell/agentInputRecoveryOperations')
+    const { createAgentInputQueueStore } = await import('~/stores/agentInputQueue.store')
+    const tab = {
+      id: 'a',
+      type: TabType.AGENT,
+      workerId: 'w-1',
+      workspaceId: 'ws',
+    } as const
+    const operations = createAgentInputRecoveryOperations({
+      view: {
+        all: () => [tab],
+        getAgentTab: () => tab,
+      },
+      workerName: id => id,
+      store: createAgentInputQueueStore(),
+    })
+    const target = operations.captureTarget(tab.id, create(AgentInputProcessRecoverySchema, {
+      agentProvider: AgentProvider.CODEX,
+      agentSessionId: 's',
+      processInstanceId: 'p',
+      outputGeneration: 1n,
+    }))
+    callWorkerMock.mockRejectedValueOnce(unavailable()).mockResolvedValue({})
+    expect(await operations.recoverTargets([target])).toMatchObject([
+      { status: 'unconfirmed' },
+    ])
+    expect(callWorkerMock).toHaveBeenCalledOnce()
+  })
+
+  it.each(['reviewHermesGatewayRestart', 'restartHermesGateway'] as const)('forwards the channel lifetime and disables retry for %s', async (method) => {
+    const { workerSystem } = await import('./workerRpc')
+    const lifetime = new AbortController().signal
+    const assertBeforeSend = vi.fn()
+    callWorkerMock.mockImplementation(async (_id, _method, _req, opts) => {
+      opts.assertBeforeSend(lifetime)
+      throw unavailable()
+    })
+    await expect(workerSystem[method]('w-1', {}, { retryUnavailable: false, assertBeforeSend })).rejects.toMatchObject({ code: Code.Unavailable })
+    expect(callWorkerMock).toHaveBeenCalledOnce()
+    expect(assertBeforeSend).toHaveBeenCalledExactlyOnceWith(lifetime)
   })
 
   it('passes the synchronous send guard to the channel manager', async () => {

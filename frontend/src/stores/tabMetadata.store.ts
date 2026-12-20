@@ -153,6 +153,7 @@ export interface AgentMeta {
   acceptsInterrupt?: boolean | undefined
   supportsFork?: boolean | undefined
   supportsStoredSecrets?: boolean | undefined
+  supportsAgentRestart?: boolean | undefined
   /** How a queued input reaches the agent while its turn runs (see AgentInfo.queued_input_dispatch). */
   queuedInputDispatch?: QueuedInputDispatch | undefined
   providerChildKey?: string | undefined
@@ -654,6 +655,7 @@ export function agentStateLevelMetadata(
     forkedFromAgentId: level.forkedFromAgentId,
     supportsFork: level.supportsFork,
     supportsStoredSecrets: level.supportsStoredSecrets,
+    supportsAgentRestart: level.supportsAgentRestart,
     backgroundTaskStatus: level.backgroundTaskStatus,
     resumeHandle: level.resumeHandle,
     permissionPresets: [...level.permissionPresets],

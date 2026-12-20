@@ -179,10 +179,22 @@ var piDialogMethods = map[string]struct{}{
 
 // handlePiOutput dispatches a single parsed Pi event line.
 func handlePiOutput(a *Agent, line *providerkit.ParsedLine) {
+	if line.Type == contracts.PiEventExtensionUIRequest && a.resumeOutput != nil && !a.resumeOutput.OutputAdmitted() {
+		if _, blocking := piDialogMethods[providerkit.StringField(line.Raw, "method")]; blocking {
+			a.resumeFrames.Discard()
+			a.resumeOutput.Reject(agent.ErrResumeUnverified)
+			return
+		}
+	}
 	var observedAt time.Time
 	if line.Type == contracts.PiEventAgentStart || line.Type == contracts.PiEventAgentSettled {
 		// Read the clock before enqueue and outside Mu. Replay keeps this time.
 		observedAt = a.Clock().Now()
+	}
+	if a.resumeFrames.Hold(line.Raw, func(raw []byte) {
+		a.interruptOutput.enqueue(providerkit.ParseLine(raw), observedAt, a.dispatchPiOutput)
+	}) {
+		return
 	}
 	a.interruptOutput.enqueue(line, observedAt, a.dispatchPiOutput)
 }

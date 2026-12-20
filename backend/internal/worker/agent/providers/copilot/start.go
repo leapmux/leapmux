@@ -12,6 +12,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/optionmap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
 )
 
@@ -63,6 +64,7 @@ func openCopilotCatalogSession(ctx context.Context, opts agent.Options, sink age
 		return nil, nil, fmt.Errorf("copilot fleet: %w", err)
 	}
 	a := &Agent{
+		resumeOutput: opts.ResumeOutput, resumeFrames: providerkit.NewResumeFrames(opts.ResumeOutput),
 		sink: agent.NewModelProgressResetSink(sink), opts: opts,
 		options: optionmap.Map{copilotOptionFleet: strconv.FormatBool(fleet)},
 	}
@@ -104,10 +106,15 @@ func openCopilotCatalogSession(ctx context.Context, opts agent.Options, sink age
 	a.stateMu.Lock()
 	a.sessionID = id
 	a.stateMu.Unlock()
-	if _, err := connection.openSession(opts, id, opts.Session.IsResume() || opts.Session.IsFork(), opts.EffectiveStartupTimeout()); err != nil {
+	opened, err := connection.openSession(opts, id, opts.Session.IsResume() || opts.Session.IsFork(), opts.EffectiveStartupTimeout())
+	if err == nil && a.resumeOutput != nil {
+		err = a.resumeOutput.Confirm(agent.ResumeProof{ExpectedID: id, ObservedID: opened.SessionID})
+	}
+	if err != nil {
 		cleanup()
 		return nil, nil, connection.FormatStartupError("native session initialization", err)
 	}
+	a.resumeFrames.Release()
 	modelData, err := connection.requestSession(id, "model.list", nil, opts.EffectiveStartupTimeout())
 	if err != nil {
 		cleanup()

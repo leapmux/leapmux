@@ -44,21 +44,12 @@ export interface AgentInputQueuePauseBannerProps {
   /** A resume RPC is in flight, so the button refuses a second press. */
   busy?: boolean
   onResume?: () => void
-  onRecover?: () => void
+  recoveryRequired?: boolean
+  providerLabel?: string
+  onRecover?: (() => void) | undefined
 }
 
 /**
- * States that the queue is paused, and why.
- *
- * It reads `paused` alone, never the item count, because the case that needs it
- * most is the empty one: the queue pauses itself, the list renders nothing, and
- * the next message the user sends parks in a queue that will not drain. The
- * pause toggle in the composer's action cluster is not an answer there -- it is
- * icon-only below `sm`, so its whole signal is an icon that swapped.
- *
- * Resume is repeated here rather than pointed at, because the toggle sits in a
- * different row from the sentence a user just read.
- *
  * ONE node carries the sentence, and it is ALWAYS mounted. A live region that
  * appears together with its content announces nothing on several screen
  * readers, and several pause reasons arrive with no user action to
@@ -70,27 +61,45 @@ export interface AgentInputQueuePauseBannerProps {
  * flex flow, so it opens no gap; once the queue pauses the same node becomes
  * the visible banner.
  */
-export const AgentInputQueuePauseBanner: Component<AgentInputQueuePauseBannerProps> = props => (
-  <div
-    class={props.paused ? styles.banner : srOnly}
-    role="status"
-    aria-live="polite"
-    data-testid={props.paused ? 'queue-pause-banner' : undefined}
-  >
-    <Show when={props.paused}>
-      <Icon icon={PauseCircle} size="xs" class={styles.icon} />
-      <span class={styles.text}>{pauseSentence(props.reason)}</span>
-      <button
-        class={`outline ${styles.resume}`}
-        type="button"
-        disabled={props.busy}
-        onClick={() => props.onRecover
-          ? props.onRecover()
-          : props.onResume?.()}
-        data-testid="queue-pause-banner-resume"
-      >
-        {props.onRecover ? 'Recover login' : 'Resume'}
-      </button>
-    </Show>
-  </div>
-)
+export const AgentInputQueuePauseBanner: Component<AgentInputQueuePauseBannerProps> = (props) => {
+  const recovery = () => props.recoveryRequired || (props.paused && props.reason === AgentInputQueuePauseReason.PROCESS_RECOVERY)
+  const visible = () => props.paused || recovery()
+  const sentence = () => {
+    const reason = props.paused
+      ? pauseSentence(props.reason)
+      : ''
+    if (!recovery() || props.reason === AgentInputQueuePauseReason.PROCESS_RECOVERY)
+      return reason
+    return [reason, `${props.providerLabel || 'The agent'} needs login recovery.`].filter(Boolean).join(' ')
+  }
+  return (
+    <div
+      class={visible()
+        ? styles.banner
+        : srOnly}
+      role="status"
+      aria-live="polite"
+      data-testid={visible()
+        ? 'queue-pause-banner'
+        : undefined}
+    >
+      <Show when={visible()}>
+        <Icon icon={PauseCircle} size="xs" class={styles.icon} />
+        <span class={styles.text}>{sentence()}</span>
+        <button
+          class={`outline ${styles.resume}`}
+          type="button"
+          disabled={props.busy || (recovery() && !props.onRecover)}
+          onClick={() => recovery()
+            ? props.onRecover?.()
+            : props.onResume?.()}
+          data-testid="queue-pause-banner-resume"
+        >
+          {recovery()
+            ? 'Recover login'
+            : 'Resume'}
+        </button>
+      </Show>
+    </div>
+  )
+}

@@ -2,7 +2,7 @@
 -- title_auto_generated column. The caller answers it from the request, because
 -- only the client knows whether the user kept the suggestion it pre-filled.
 -- name: CreateAgent :exec
-INSERT INTO agents (id, working_dir, title, title_auto_generated, options, agent_provider, resumed, pending_resume_session_id, spawned_by_agent_id, forked_from_agent_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+INSERT INTO agents (id, working_dir, title, title_auto_generated, options, agent_provider, resumed, pending_resume_session_id, selected_file_session_id, spawned_by_agent_id, forked_from_agent_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 
 -- name: SetAgentDirectories :execrows
 UPDATE agents SET scratch_id = ?, additional_dirs = ? WHERE id = ?;
@@ -13,7 +13,7 @@ UPDATE agents SET scratch_id = ?, additional_dirs = ? WHERE id = ?;
 SELECT EXISTS (
   SELECT 1 FROM agents AS a
   WHERE a.agent_provider = sqlc.arg(agent_provider)
-    AND COALESCE(NULLIF(a.agent_session_id,''), NULLIF(a.pending_resume_session_id,'')) = sqlc.arg(session_id)
+    AND COALESCE(NULLIF(a.agent_session_id,''), NULLIF(a.selected_file_session_id,''), NULLIF(a.pending_resume_session_id,'')) = sqlc.arg(session_id)
     AND a.id <> sqlc.arg(target_agent_id)
     AND a.closed_at IS NULL
     AND a.parent_agent_id IS NULL
@@ -21,8 +21,8 @@ SELECT EXISTS (
   UNION ALL
   SELECT 1 FROM agents AS a
   WHERE a.agent_provider = sqlc.arg(agent_provider)
-    AND a.resume_handle = sqlc.arg(session_id)
-    AND a.resume_handle <> ''
+    AND COALESCE(NULLIF(a.resume_handle,''), NULLIF(a.pending_resume_session_id,'')) = sqlc.arg(session_id)
+    AND (a.resume_handle <> '' OR a.pending_resume_session_id <> '')
     AND a.id <> sqlc.arg(target_agent_id)
     AND a.closed_at IS NULL
     AND a.parent_agent_id IS NULL
@@ -130,7 +130,7 @@ SELECT hosted_agents.agent_id, hosted_agents.root_id FROM hosted_agents;
 -- already closed". closeTabCommon needs that to decide whether a
 -- WORKTREE_ACTION_REMOVE is a user-confirmed delete or a stale client asking
 -- to force-remove a directory that nobody looks at.
-UPDATE agents SET closed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), pending_resume_session_id = ''
+UPDATE agents SET closed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'), pending_resume_session_id = '', failed_resume_handle = '', selected_file_session_id = ''
 WHERE id = ? AND closed_at IS NULL;
 
 -- RenameAgent is a user typing a title, so it clears title_auto_generated and
@@ -157,6 +157,9 @@ UPDATE agents
 SET agent_session_id = sqlc.arg(agent_session_id),
     resume_handle = CASE WHEN agent_session_id = sqlc.arg(agent_session_id) AND sqlc.arg(agent_session_id) <> '' THEN resume_handle ELSE '' END,
     pending_resume_session_id = '',
+    failed_resume_handle = '',
+    selected_file_session_id = '',
+    restart_resume = CASE WHEN agent_session_id = sqlc.arg(agent_session_id) AND sqlc.arg(agent_session_id) <> '' THEN restart_resume ELSE FALSE END,
     pending_fork_handle = '',
     pending_fork_seq = 0,
     resumed = CASE WHEN sqlc.arg(agent_session_id) = '' THEN 0 ELSE resumed END,
@@ -168,7 +171,7 @@ WHERE agents.id = sqlc.arg(id);
 -- unchanged so transcript joins and HasUserMessages stay intact across
 -- session-file relocations and restarts.
 -- name: UpdateAgentSessionHandle :exec
-UPDATE agents SET resume_handle = sqlc.arg(resume_handle), pending_resume_session_id = '' WHERE agents.id = sqlc.arg(id);
+UPDATE agents SET resume_handle = sqlc.arg(resume_handle), pending_resume_session_id = '', failed_resume_handle = '', selected_file_session_id = '' WHERE agents.id = sqlc.arg(id);
 
 -- name: BindChildSessionID :execrows
 UPDATE agents SET agent_session_id = sqlc.arg(agent_session_id)
@@ -292,8 +295,33 @@ RETURNING *;
 
 -- name: SetAgentStartupError :exec
 UPDATE agents SET startup_error = sqlc.arg(startup_error),
+  failed_resume_handle = CASE
+    WHEN sqlc.arg(startup_error) = '' THEN ''
+    WHEN pending_resume_session_id <> '' AND agent_session_id = '' AND resume_handle = ''
+    THEN pending_resume_session_id ELSE failed_resume_handle END,
   pending_resume_session_id = CASE WHEN sqlc.arg(startup_error) <> '' THEN '' ELSE pending_resume_session_id END
 WHERE id = sqlc.arg(id);
+
+-- name: ClaimFailedAgentResume :execrows
+UPDATE agents
+SET pending_resume_session_id = failed_resume_handle, failed_resume_handle = '', resumed = 1
+WHERE id = sqlc.arg(id) AND parent_agent_id IS NULL AND closed_at IS NULL
+  AND workspace_archived = 0 AND startup_error <> ''
+  AND selected_file_session_id = sqlc.arg(selected_file_session_id)
+  AND failed_resume_handle = sqlc.arg(handle) AND failed_resume_handle <> ''
+  AND pending_resume_session_id = '' AND pending_fork_handle = ''
+  AND agent_session_id = '' AND resume_handle = '';
+
+-- name: MarkAgentRestartResume :execrows
+UPDATE agents SET restart_resume = TRUE
+WHERE id = sqlc.arg(id) AND agent_session_id = sqlc.arg(session_id)
+  AND agent_session_id <> '' AND parent_agent_id IS NULL
+  AND closed_at IS NULL AND workspace_archived = 0;
+
+-- name: SetAgentRestartError :execrows
+UPDATE agents SET startup_error = sqlc.arg(startup_error)
+WHERE id = sqlc.arg(id) AND parent_agent_id IS NULL
+  AND closed_at IS NULL AND workspace_archived = 0;
 
 -- SetAgentWorkspaceArchived changes only the cached workspace lifecycle state.
 -- The row stays open, and all transcript and worktree data stays unchanged.
@@ -647,6 +675,9 @@ SELECT EXISTS (
       AND (a.closed_at IS NULL OR a.rowid > src.rowid)
       AND (a.agent_session_id = src.agent_session_id AND src.agent_session_id <> ''
            OR a.resume_handle <> '' AND a.resume_handle = sqlc.arg(handle)
-           OR a.pending_resume_session_id <> '' AND a.pending_resume_session_id = sqlc.arg(handle)
+           OR a.pending_resume_session_id <> '' AND (
+               a.pending_resume_session_id = sqlc.arg(handle)
+               OR a.selected_file_session_id <> '' AND a.selected_file_session_id = sqlc.arg(handle)
+               OR src.agent_session_id <> '' AND src.agent_session_id IN (a.selected_file_session_id, a.pending_resume_session_id))
            OR a.agent_session_id <> '' AND a.agent_session_id = sqlc.arg(handle))
 ) AS newer;

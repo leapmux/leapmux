@@ -19,6 +19,8 @@ import (
 
 // Agent owns one native host and the root and child sessions that the host serves.
 type Agent struct {
+	resumeOutput *agent.ResumeOutput
+	resumeFrames *providerkit.ResumeFrames
 	*connection
 	sink                     agent.ProviderServices
 	opts                     agent.Options

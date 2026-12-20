@@ -171,6 +171,7 @@ interface RenderPanelOptions {
   controlStore?: ReturnType<typeof createControlStore>
   onControlAnswer?: AgentEditorPanelProps['onControlAnswer']
   onSettingChange?: AgentEditorPanelProps['onSettingChange']
+  restartAction?: AgentEditorPanelProps['restartAction']
   onInterrupt?: AgentEditorPanelProps['onInterrupt']
   agentActivity?: AgentActivityState
   optionGroups?: AgentInfo['optionGroups']
@@ -205,6 +206,7 @@ function renderPanel(options: RenderPanelOptions = {}, wrapper?: ParentComponent
     <PreferencesProvider>
       <AgentEditorPanel
         agentId="a1"
+        restartAction={options.restartAction}
         agent={agent({
           workerId,
           agentProvider: options.agentProvider ?? AgentProvider.CLAUDE_CODE,
@@ -1502,6 +1504,26 @@ describe('agent editor panel composer emptiness', () => {
 })
 
 describe('agent editor panel', () => {
+  it('offers the Hermes action from the composer without submitting a draft', async () => {
+    const run = vi.fn()
+    const onSendMessage = vi.fn()
+    renderPanel({
+      agentProvider: AgentProvider.HERMES,
+      restartAction: {
+        agentId: 'a1',
+        kind: 'gateway',
+        label: 'Restart Hermes Gateway…',
+        disabled: false,
+        run,
+      },
+      onSendMessage,
+    })
+    await fireEvent.click(screen.getByTestId('composer-plus-trigger'))
+    await fireEvent.click(screen.getByText('Restart Hermes Gateway…'))
+    expect(run).toHaveBeenCalledOnce()
+    expect(onSendMessage).not.toHaveBeenCalled()
+  })
+
   it.each([false, true])('requests recovery for an empty unpaused queue without answering a control (blocking control=%s)', async (blockingControl) => {
     const recovery = create(AgentInputProcessRecoverySchema, {
       outputGeneration: 4n,
@@ -1527,8 +1549,10 @@ describe('agent editor panel', () => {
       onRecoverInputProcess,
       onSetQueuePaused,
     })
-    expect(screen.getByTestId('queue-pause-button')).toHaveAttribute('aria-label', 'Recover login')
-    await fireEvent.click(screen.getByTestId('queue-pause-button'))
+    expect(screen.queryByTestId('queue-pause-button')).toBeNull()
+    const banner = screen.getByTestId('queue-pause-banner')
+    expect(banner).not.toHaveTextContent(/paused/i)
+    await fireEvent.click(within(banner).getByRole('button', { name: 'Recover login' }))
     expect(onRecoverInputProcess).toHaveBeenCalledExactlyOnceWith(recovery)
     expect(onSetQueuePaused).not.toHaveBeenCalled()
     expect(onControlAnswer).not.toHaveBeenCalled()
@@ -2889,7 +2913,8 @@ function renderQueuePanel(
     queuedInputDispatch?: QueuedInputDispatch
   } = {},
 ) {
-  const { queuedInputDispatch, ...rest } = options
+  const { queuedInputDispatch, inputQueue, ...rest } = options
+  const [queue, setQueue] = createSignal(inputQueue)
   const [agentId, setAgentId] = createSignal('a1')
   const view = render(() => (
     <PreferencesProvider>
@@ -2901,11 +2926,16 @@ function renderQueuePanel(
         repoGitStore={createRepoGitStore()}
         onSendMessage={() => {}}
         queueClientId="client-a"
+        {...(queue()
+          ? {
+              inputQueue: queue()!,
+            }
+          : {})}
         {...rest}
       />
     </PreferencesProvider>
   ))
-  return { ...view, setAgentId }
+  return { ...view, setAgentId, setQueue }
 }
 
 // Each queue command carries the agent beside the item, because a queued
@@ -3011,21 +3041,54 @@ describe('agent editor panel queue commands', () => {
     expect(onRetryQueueItem).toHaveBeenCalledExactlyOnceWith('a1', expect.objectContaining({ id: 'head-1' }), false)
   })
 
-  // The confirmation holds the agent it opened for. A tab switch while the
-  // dialog is open must not send the retry to the agent the panel shows now.
-  it('retries an uncertain input for the agent it asked about, after the panel moves', async () => {
+  it.each([
+    'agent',
+    'proposal',
+    'pause',
+    'head',
+    'version',
+    'edit',
+    'state',
+  ])('invalidates uncertain retry when the %s changes', async (change) => {
     const onRetryQueueItem = vi.fn().mockResolvedValue(undefined)
-    const { setAgentId } = renderQueuePanel({
-      inputQueue: headQueue(AgentInputState.DELIVERY_UNCERTAIN),
-      onRetryQueueItem,
-    })
-
-    await fireEvent.click(within(screen.getByTestId('queued-input-head-1')).getByRole('button', { name: 'Retry' }))
-    setAgentId('a2')
-    const dialog = screen.getByTestId('retry-uncertain-input-dialog')
-    await fireEvent.click(within(dialog).getByRole('button', { name: 'Retry' }))
-
-    expect(onRetryQueueItem).toHaveBeenCalledExactlyOnceWith('a1', expect.objectContaining({ id: 'head-1' }), true)
+    const original = headQueue(AgentInputState.DELIVERY_UNCERTAIN)
+    const { setAgentId, setQueue } = renderQueuePanel({ inputQueue: original, onRetryQueueItem })
+    const open = () => fireEvent.click(within(screen.getByTestId('queued-input-head-1')).getByRole('button', { name: 'Retry' }))
+    await open()
+    const retry = within(screen.getByTestId('retry-uncertain-input-dialog')).getByRole('button', { name: 'Retry' })
+    const next = headQueue(AgentInputState.DELIVERY_UNCERTAIN)
+    const head = next.items[0]!
+    switch (change) {
+      case 'agent': setAgentId('a2')
+        break
+      case 'proposal': next.processRecovery = create(AgentInputProcessRecoverySchema, {
+        outputGeneration: 1n,
+        agentProvider: AgentProvider.CODEX,
+        processInstanceId: 'p',
+        agentSessionId: 's',
+      })
+        break
+      case 'pause': next.pauseReason = AgentInputQueuePauseReason.PROCESS_RECOVERY
+        break
+      case 'head': head.id = 'replacement'
+        break
+      case 'version': head.version++
+        break
+      case 'edit': head.editOwnerClientId = 'remote'
+        break
+      case 'state': head.state = AgentInputState.FAILED
+        break
+    }
+    setQueue(next)
+    await fireEvent.click(retry)
+    expect(onRetryQueueItem).not.toHaveBeenCalled()
+    expect(original.items[0]?.state).toBe(AgentInputState.DELIVERY_UNCERTAIN)
+    setAgentId('a1')
+    setQueue(original)
+    expect(screen.queryByTestId('retry-uncertain-input-dialog')).toBeNull()
+    await open()
+    await fireEvent.click(within(screen.getByTestId('retry-uncertain-input-dialog')).getByRole('button', { name: 'Retry' }))
+    expect(onRetryQueueItem).toHaveBeenCalledExactlyOnceWith('a1', original.items[0], true)
   })
 
   it('catches synchronous throws from onSetQueuePaused and marks pause in flight before calling it', async () => {

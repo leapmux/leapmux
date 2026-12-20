@@ -1,5 +1,6 @@
 import type { ProviderPermissionPresets } from '~/components/chat/providerSettings'
 import type { AvailableOptionGroup } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { AgentRestartAction } from '~/stores/tab.types'
 import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
 import { batch, createSignal } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
@@ -140,6 +141,7 @@ describe('ComposerPlusMenu structure freeze', () => {
     .map(el => el.getAttribute('data-testid'))
 
   function renderLive(sources: {
+    restart?: () => AgentRestartAction | undefined
     groups: () => AvailableOptionGroup[]
     presets?: () => ProviderPermissionPresets
     branch?: () => string | undefined
@@ -147,6 +149,7 @@ describe('ComposerPlusMenu structure freeze', () => {
   }) {
     render(() => (
       <ComposerPlusMenu
+        restartAction={sources.restart?.()}
         optionGroups={sources.groups()}
         optionValues={{}}
         {...(sources.presets === undefined
@@ -182,6 +185,41 @@ describe('ComposerPlusMenu structure freeze', () => {
    *
    * The same hazard `OptionGroupPopover` freezes one level down.
    */
+  it('holds the original restart label and disables the row on a target change', async () => {
+    const run = vi.fn()
+    const original: AgentRestartAction = {
+      agentId: 'a',
+      kind: 'gateway',
+      label: 'Restart Hermes Gateway…',
+      disabled: false,
+      run,
+    }
+    const [restart, setRestart] = createSignal<AgentRestartAction | undefined>(original)
+    renderLive({
+      groups: () => [],
+      restart,
+    })
+    await fireEvent.click(screen.getByTestId('composer-plus-trigger'))
+    const row = screen.getByText('Restart Hermes Gateway…')
+    expect(row.previousElementSibling?.tagName).toBe('HR')
+    expect(row.nextElementSibling?.tagName).toBe('HR')
+    for (const change of [
+      { agentId: 'b' },
+      { disabled: true },
+      { kind: 'process' as const },
+    ]) {
+      setRestart({
+        ...original,
+        ...change,
+      })
+      expect(row).toBeDisabled()
+      row.click()
+    }
+    setRestart(undefined)
+    expect(row).toBeDisabled()
+    expect(run).not.toHaveBeenCalled()
+  })
+
   it('does not move a row under the pointer when a push lands mid-open', async () => {
     const [groups, setGroups] = createSignal<AvailableOptionGroup[]>([
       group('model', 'Model', 1, ['sonnet']),

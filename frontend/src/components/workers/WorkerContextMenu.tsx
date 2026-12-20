@@ -34,6 +34,7 @@ export interface WorkerContextMenuWorker {
   hasTunnels: boolean
   onAddTunnel: () => void
   onDeleteAllTunnels: () => void
+  onRestartHermesGateway?: (() => void) | undefined
   onDevtools?: () => void
   onDeregister: () => void
 }
@@ -203,9 +204,9 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
   const hasInfo = () => infoRows().length > 0
   const hasBeforeRename = () => !showsMention() && hasInfo()
   const hasBeforeDevtools = () => !props.onRename && hasBeforeRename()
-  const hasBeforeRetry = () => !props.worker?.onDevtools && hasBeforeDevtools()
+  const hasBeforeRetry = () => !props.worker?.onDevtools && !props.worker?.onRestartHermesGateway && hasBeforeDevtools()
   const hasPrimaryItems = () =>
-    Boolean(clientAction() || props.worker?.onDevtools || props.onRename || showsMention() || hasInfo())
+    Boolean(clientAction() || props.worker?.onRestartHermesGateway || props.worker?.onDevtools || props.onRename || showsMention() || hasInfo())
   const hasTunnelItems = () =>
     Boolean(isTunnelAvailable() && (props.worker?.online || props.worker?.hasTunnels) && props.worker)
   const hasBeforeTunnels = () => canManageSsh() || hasPrimaryItems()
@@ -261,6 +262,18 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
               onClick={() => worker().onDevtools?.()}
             >
               Developer Tools…
+            </button>
+          </>
+        )}
+      </Show>
+      <Show when={props.worker?.onRestartHermesGateway}>
+        {restart => (
+          <>
+            <Show when={!props.worker?.onDevtools && hasBeforeDevtools()}>
+              <hr />
+            </Show>
+            <button type="button" role="menuitem" onClick={() => restart()()}>
+              Restart Hermes Gateway…
             </button>
           </>
         )}

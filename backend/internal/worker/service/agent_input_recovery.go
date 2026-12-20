@@ -178,32 +178,17 @@ func (svc *Service) recoverAgentInputProcess(agentID string, approved *leapmuxv1
 			return
 		}
 		if oldProcessEnded {
-			// Publish before releasing the restart marker. A resumed runtime
-			// can already own work, and the drain must observe that work.
-			provider, release := svc.Agents.LockProvider(agentID)
-			release()
-			if provider != nil {
-				provider.PublishTurnActive()
-			}
+			svc.publishReplacementTurn(agentID, preparedTarget)
 		}
 		unlock := svc.Agents.LockAgent(agentID)
 		defer unlock()
-		if oldProcessEnded && returnErr == nil && (!preparedTarget.IsCurrent() || !svc.Agents.AgentAlive(agentID)) {
-			returnErr = notReadyInput(errors.New("the replacement process exited or changed before login recovery completed"))
+		if !oldProcessEnded {
+			returnErr = errors.Join(returnErr, restart.FinishInputRecovery(bgCtx(), false, 0))
+			return
 		}
-		reason := leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_UNSPECIFIED
-		if returnErr != nil {
-			reason = leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_AGENT_STOPPED
-			if required, _ := svc.Agents.InputProcessRecoveryState(agentID); required {
-				reason = leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_PROCESS_RECOVERY
-			}
-		}
-		if err := restart.FinishInputRecovery(bgCtx(), oldProcessEnded, reason); err != nil {
-			returnErr = errors.Join(returnErr, err)
-		}
-		if oldProcessEnded && returnErr == nil && (!preparedTarget.IsCurrent() || !svc.Agents.AgentAlive(agentID)) {
-			returnErr = notReadyInput(errors.New("the replacement process exited or changed before login recovery completed"))
-		}
+		returnErr = svc.finishPreparedReplacement(agentID, preparedTarget, returnErr, func(reason leapmuxv1.AgentInputQueuePauseReason) error {
+			return restart.FinishInputRecovery(bgCtx(), true, reason)
+		})
 	}()
 	err := func() error {
 		unlock := svc.Agents.LockAgent(agentID)
@@ -269,7 +254,8 @@ func registerAgentInputRecoveryHandlers(d ownerOnlyRegistrar, svc *Service) {
 		})
 	registerAgentGuardedByID(d, leapmuxv1connect.WorkerAgentInputServiceRecoverAgentInputProcessProcedure, dispatchPlain,
 		func(_ context.Context, _ channel.Caller, request *leapmuxv1.RecoverAgentInputProcessRequest, sender channel.ResponseWriter) {
-			if sendQueueError(sender, svc.recoverAgentInputProcess(request.GetAgentId(), request.GetRecovery())) {
+			err := svc.recoverAgentInputProcess(request.GetAgentId(), request.GetRecovery())
+			if sendReplacementError(sender, err) || sendQueueError(sender, err) {
 				return
 			}
 			snapshot, err := svc.InputQueue.Snapshot(bgCtx(), request.GetAgentId())
@@ -330,6 +316,8 @@ func (svc *Service) currentHostedAgent(ctx context.Context, agentID string) (boo
 		observation.GetArchiveState() == leapmuxv1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ACTIVE, nil
 }
 
+var errAgentNotHosted = errors.New("the agent is unavailable on the current Worker registration")
+
 func (svc *Service) requireCurrentHostedAgent(agentID string) error {
 	ctx, cancel := context.WithTimeout(bgCtx(), svc.creationAttemptTimeout())
 	defer cancel()
@@ -338,7 +326,60 @@ func (svc *Service) requireCurrentHostedAgent(agentID string) error {
 		return notReadyInput(err)
 	}
 	if !allowed {
-		return notReadyInput(errors.New("the agent is unavailable on the current Worker registration"))
+		return notReadyInput(errAgentNotHosted)
+	}
+	return nil
+}
+
+func (svc *Service) publishReplacementTurn(id string, target agent.StopTarget) {
+	provider, release := svc.Agents.LockProvider(id)
+	release()
+	if provider != nil && target.IsCurrent() {
+		provider.PublishTurnActive()
+	}
+}
+
+func (svc *Service) replacementPauseReason(id string, err error) leapmuxv1.AgentInputQueuePauseReason {
+	if err == nil {
+		return leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_UNSPECIFIED
+	}
+	if required, _ := svc.Agents.InputProcessRecoveryState(id); required {
+		return pauseLogin
+	}
+	return pauseStopped
+}
+
+func (svc *Service) classifyReplacementFailure(id string, target agent.StopTarget, err error) error {
+	if errors.Is(err, agent.ErrInputProcessRestartRequired) && target.IsCurrent() {
+		if proposal := svc.inputProcessRecovery(id); proposal != nil && proposal.ProcessInstanceId == target.InstanceID() {
+			return &replacementError{leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_AGENT_LOGIN_REQUIRED, err}
+		}
+	}
+	return &replacementError{leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_AGENT_RESTART_FAILED, err}
+}
+
+// The caller owns the lifecycle lock. A resume can restore a live turn,
+// so the provider publishes its turn before this final queue release.
+func (svc *Service) finishPreparedReplacement(id string, target agent.StopTarget, preparation error, finish func(leapmuxv1.AgentInputQueuePauseReason) error) error {
+	verify := func() error {
+		if !target.IsCurrent() {
+			return notReadyInput(errors.New("the replacement process exited or changed before preparation completed"))
+		}
+		_, err := svc.readOpenAgentForLaunch(id)
+		return err
+	}
+	if preparation == nil {
+		preparation = verify()
+	}
+	reason := svc.replacementPauseReason(id, preparation)
+	if err := finish(reason); err != nil {
+		preparation = errors.Join(preparation, fmt.Errorf("could not settle the agent input queue: %w", err))
+	}
+	if preparation == nil {
+		preparation = verify()
+	}
+	if preparation != nil {
+		return svc.classifyReplacementFailure(id, target, preparation)
 	}
 	return nil
 }

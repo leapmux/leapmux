@@ -67,7 +67,7 @@ func (m *Manager) LiveOptionGroups(agentID string, provider leapmuxv1.AgentProvi
 	p := entry.providerOrNil()
 	exiting := entry != nil && entry.exiting
 	m.mu.RUnlock()
-	if p == nil || exiting {
+	if p == nil || exiting || !entry.resumeOutput.SettingsReady() {
 		return nil
 	}
 
@@ -107,7 +107,7 @@ func (m *Manager) resolveLiveCatalog(agentID string, provider leapmuxv1.AgentPro
 	exiting := entry != nil && entry.exiting
 	cached = m.cachedOptionGroups[agentID]
 	m.mu.RUnlock()
-	if !ok {
+	if !ok || !entry.resumeOutput.SettingsReady() {
 		return nil, false, false, cached
 	}
 	// Snapshot the live catalog once: each p.OptionGroups() call re-locks the provider and rebuilds

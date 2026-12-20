@@ -1085,14 +1085,15 @@ func (s *Store) pauseForPlannedRestart(ctx context.Context, agentID string) (Sna
 }
 
 type inputRecoveryPause struct {
-	reason leapmuxv1.AgentInputQueuePauseReason
-	owner  pauseOwner
+	manualRestart bool
+	reason        leapmuxv1.AgentInputQueuePauseReason
+	owner         pauseOwner
 }
 
 // pauseForInputRecovery runs with the manager's exclusive restart guard.
 // A stored marker then belongs to an already completed guard. Adopt eligible
 // process pauses, and retain previous authority for a refused approval.
-func (s *Store) pauseForInputRecovery(ctx context.Context, agentID string) (Snapshot, inputRecoveryPause, error) {
+func (s *Store) pauseForInputRecovery(ctx context.Context, agentID string, temporaryReason leapmuxv1.AgentInputQueuePauseReason) (Snapshot, inputRecoveryPause, error) {
 	q, err := s.beginStateTx(ctx, agentID)
 	if err != nil {
 		return Snapshot{}, inputRecoveryPause{}, err
@@ -1103,7 +1104,10 @@ func (s *Store) pauseForInputRecovery(ctx context.Context, agentID string) (Snap
 	if err := q.tx.QueryRowContext(ctx, `SELECT pause_reason, pause_owner FROM agent_input_queue_state WHERE agent_id = ?`, agentID).Scan(&reason, &owner); err != nil {
 		return Snapshot{}, inputRecoveryPause{}, err
 	}
-	previous := inputRecoveryPause{reason: workerdb.StorageEnumValue(reason), owner: pauseOwner(workerdb.StorageEnumValue(owner))}
+	previous := inputRecoveryPause{manualRestart: temporaryReason == leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_AGENT_STOPPED, reason: workerdb.StorageEnumValue(reason), owner: pauseOwner(workerdb.StorageEnumValue(owner))}
+	if previous.reason == leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_PROCESS_RECOVERY {
+		temporaryReason = previous.reason
+	}
 	if previous.owner == pauseOwnerPlannedRestart {
 		previous.owner = pauseOwnerAgentStopped
 	}
@@ -1115,7 +1119,7 @@ WHERE agent_id = ?`,
 		pauseOwnerAgentStopped, pauseOwnerPlannedRestart,
 		leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_PROCESS_RECOVERY,
 		leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_AGENT_STOPPED,
-		leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_PROCESS_RECOVERY,
+		temporaryReason,
 		pauseOwnerAgentStopped, pauseOwnerPlannedRestart,
 		leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_PROCESS_RECOVERY,
 		leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_AGENT_STOPPED,
@@ -1124,7 +1128,9 @@ WHERE agent_id = ?`,
 		return Snapshot{}, inputRecoveryPause{}, err
 	}
 	q.staged.restarting = true
-	q.staged.bypassBackgroundWorkInputID = ""
+	if !previous.manualRestart {
+		q.staged.bypassBackgroundWorkInputID = ""
+	}
 	snapshot, err := q.commitSnapshot(ctx)
 	return snapshot, previous, err
 }
@@ -1163,7 +1169,9 @@ WHERE agent_id = ?`,
 		}
 	}
 	q.staged.restarting = false
-	q.staged.bypassBackgroundWorkInputID = ""
+	if !previous.manualRestart || oldProcessEnded {
+		q.staged.bypassBackgroundWorkInputID = ""
+	}
 	snapshot, err := q.commitSnapshot(ctx)
 	return snapshot, true, err
 }
@@ -1388,10 +1396,14 @@ func (s *Store) RefreshForBackgroundWork(ctx context.Context, agentID string) (S
 // ListQueuedAgentIDsInTree returns distinct agent IDs in rootAgentID's agent
 // tree that currently have at least one queued item.
 func (s *Store) ListQueuedAgentIDsInTree(ctx context.Context, rootAgentID string) ([]string, error) {
+	return ListQueuedAgentIDsInTreeTx(ctx, s.db, rootAgentID)
+}
+
+func ListQueuedAgentIDsInTreeTx(ctx context.Context, tx db.DBTX, rootAgentID string) ([]string, error) {
 	if !validateIdentity(rootAgentID) {
 		return nil, fmt.Errorf("%w: agent ID is required", ErrInvalidInput)
 	}
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := tx.QueryContext(ctx, `
 		WITH RECURSIVE tree(agent_id) AS (
 			SELECT ?
 			UNION
@@ -2034,6 +2046,34 @@ func (s *Store) requeuePrepared(ctx context.Context, agentID, inputID string, di
 		return Snapshot{}, err
 	}
 	defer q.rollback()
+	return q.requeuePrepared(ctx, inputID, disposition, activeTurnSteerable)
+}
+
+func (s *Store) settleUnsentChild(ctx context.Context, agentID string, proof unsentChildReservation) (Snapshot, bool, error) {
+	q, err := s.beginTx(ctx, agentID)
+	if err != nil {
+		return Snapshot{}, false, err
+	}
+	defer q.rollback()
+	item, _, found, err := getItemWithEphemeral(ctx, q.tx, agentID, proof.inputID, false, &q.staged)
+	if err != nil || !found || item.Version != proof.version || item.State != leapmuxv1.AgentInputState_AGENT_INPUT_STATE_DISPATCHING || item.ReservedSeq != proof.seq {
+		return Snapshot{}, false, err
+	}
+	if proof.seq == 0 {
+		var attempt string
+		if err := q.tx.QueryRowContext(ctx, `SELECT steer_attempt_id FROM agent_input_queue_items WHERE agent_id=? AND id=?`, agentID, proof.inputID).Scan(&attempt); err != nil {
+			return Snapshot{}, false, err
+		}
+		if proof.attempt == "" || proof.attempt != attempt {
+			return Snapshot{}, false, nil
+		}
+	}
+	snapshot, err := q.requeuePrepared(ctx, proof.inputID, requeuePendingInput, false)
+	return snapshot, err == nil, err
+}
+
+func (q *queueTx) requeuePrepared(ctx context.Context, inputID string, disposition requeueTurnDisposition, activeTurnSteerable bool) (Snapshot, error) {
+	agentID := q.agentID
 	if _, err := absorbQueuedAutoRetry(ctx, q.tx, agentID, inputID, &q.staged, q.now); err != nil {
 		return Snapshot{}, err
 	}
@@ -2877,6 +2917,10 @@ func (s *Store) ResumeAfterArchive(ctx context.Context, agentID string) (Snapsho
 }
 
 func (s *Store) Retry(ctx context.Context, agentID, inputID string, confirmUncertain bool) (Snapshot, error) {
+	return s.retryAtRevision(ctx, agentID, inputID, confirmUncertain, nil)
+}
+
+func (s *Store) retryAtRevision(ctx context.Context, agentID, inputID string, confirmUncertain bool, expectedRevision *uint64) (Snapshot, error) {
 	q, err := s.beginTx(ctx, agentID)
 	if err != nil {
 		return Snapshot{}, err
@@ -2900,6 +2944,14 @@ func (s *Store) Retry(ctx context.Context, agentID, inputID string, confirmUncer
 	}
 	if q.staged.restarting {
 		return Snapshot{}, ErrPlannedRestart
+	}
+	state, exists, err := readQueueStateRow(ctx, q.tx, agentID)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	if workerdb.StorageEnumValue(state.reason) == leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_PROCESS_RECOVERY ||
+		expectedRevision != nil && (!exists || uint64(state.revision) != *expectedRevision) {
+		return Snapshot{}, ErrConflict
 	}
 	// The user's Retry of a failed automatic retry returns it to QUEUED,
 	// beside the newer retry of its kind that a report may have queued.

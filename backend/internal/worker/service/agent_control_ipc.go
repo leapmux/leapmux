@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/leapmux/leapmux/internal/util/agentlabels"
@@ -140,20 +141,35 @@ func (svc *Service) remintControlIPC(
 // a socket that no longer answers. The caller reports the failure and keeps the
 // agent on its current settings; the next relaunch mints again.
 func (svc *Service) remintAgentControlIPC(opts agent.Options, phase string) ([]string, error) {
+	envs, _, err := svc.mintAgentControlResource(opts, phase)
+	return envs, err
+}
+
+func (svc *Service) mintAgentControlResource(opts agent.Options, phase string) ([]string, bool, error) {
 	owner := svc.RegisteredBy()
 	launchID := id.Generate()
-	envs, _, err := svc.remintControlIPC(tabKindAgent, opts.AgentID, phase, owner, launchID, func() ([]string, func(), error) {
-		return svc.ControlIPC.AgentSpawning(AgentSpawnInfo{
+	return svc.remintControlIPC(tabKindAgent, opts.AgentID, phase, owner, launchID, func() ([]string, func(), error) {
+		info := AgentSpawnInfo{
 			UserID:          owner,
 			WorkerID:        svc.WorkerID,
 			TabID:           opts.AgentID,
 			ControlLaunchID: launchID,
 			WorkingDir:      opts.WorkingDir,
 			AgentProvider:   agentlabels.CLIAlias(opts.AgentProvider),
-		})
+		}
+		if opts.ResumeOutput != nil {
+			info.ResumeAuthority = opts.ResumeOutput
+		}
+		return svc.ControlIPC.AgentSpawning(info)
 	})
-	return envs, err
 }
+
+type controlRequirement uint8
+
+const (
+	controlBestEffort controlRequirement = iota
+	controlRequired
+)
 
 // agentLauncher is the shape of the ways a relaunch reaches a process:
 // startAgent for a tab with no live process, restartAgentLocked for one that
@@ -231,26 +247,32 @@ func (svc *Service) mintAndLaunch(
 	sink agent.ProviderServices,
 	launch agentLauncher,
 ) (map[string]string, error) {
-	confirmed, _, err := svc.mintAndLaunchReportingStep(ctx, phase, opts, sink, launch)
+	confirmed, _, err := svc.mintAndLaunchReportingStep(ctx, phase, opts, sink, launch, controlBestEffort)
 	return confirmed, err
 }
 
 // mintAndLaunchReportingStep is mintAndLaunch for a caller that must tell the
 // two failures apart, and it reports whether the LAUNCH ran.
 //
-// The distinction is not cosmetic: a mint that fails returns before the launch,
-// so a restarting caller never stopped its old process and that process is still
-// serving the tab. A launch that fails ran restartAgentLocked's stop first, so
-// the tab has NO process. A caller that treats the two alike either reports a
-// healthy agent that is gone, or tears down settings for an agent that is fine.
+// Automatic callers can mint before stopping a live process. Manual
+// restart stops first and requires ownership of the replacement socket.
 func (svc *Service) mintAndLaunchReportingStep(
 	ctx context.Context,
 	phase string,
 	opts agent.Options,
 	sink agent.ProviderServices,
-	launch agentLauncher,
+	launch agentLauncher, requirement controlRequirement,
 ) (confirmed map[string]string, launched bool, err error) {
-	remoteEnvs, err := svc.remintAgentControlIPC(opts, phase)
+	var remoteEnvs []string
+	if requirement == controlRequired {
+		var owned bool
+		remoteEnvs, owned, err = svc.mintAgentControlResource(opts, phase)
+		if err == nil && svc.ControlIPC != nil && !owned {
+			return nil, false, errors.New("the Worker could not create a control socket for the replacement")
+		}
+	} else {
+		remoteEnvs, err = svc.remintAgentControlIPC(opts, phase)
+	}
 	if err != nil {
 		return nil, false, err
 	}

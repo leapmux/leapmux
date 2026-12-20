@@ -13,6 +13,7 @@ import { showInfoToast, showWarnToast } from '~/components/common/Toast'
 import { AgentInputKind, AgentInputQueuePauseReason, AgentInputState } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ChannelError } from '~/lib/channelError'
 import { createAgentInputEnqueueRetry } from './agentInputEnqueueRetry'
+import { applyRecoverySnapshot } from './agentInputRecoveryOperations'
 
 const ENQUEUE_REFUSAL_CODES = new Set([
   Code.InvalidArgument,
@@ -190,8 +191,19 @@ export function createAgentInputQueueOperations(deps: {
     await runQueueRpc(agentId, 'Failed to change queue pause state', workerAgentInput.setAgentInputQueuePaused, { paused })
   }
   const advanceInputQueue = async (agentId: string): Promise<AgentInputQueueSnapshot | undefined> => {
-    const response = await runQueueRpc(agentId, 'Failed to advance input queue', workerAgentInput.advanceAgentInputQueue, {})
-    return response.snapshot
+    const workerId = deps.view.getAgentTab(agentId)?.workerId
+    if (!workerId)
+      return undefined
+    try {
+      const { snapshot } = await workerAgentInput.advanceAgentInputQueue(workerId, { agentId })
+      return deps.view.getAgentTab(agentId)?.workerId === workerId && applyRecoverySnapshot(deps.store, agentId, snapshot)
+        ? snapshot
+        : undefined
+    }
+    catch (error) {
+      showWarnToast('Failed to advance input queue', error)
+      throw error
+    }
   }
   // The composer queues a user message. A control answer's typed reason reaches the
   // agent through AnswerControl, which the Worker queues itself.

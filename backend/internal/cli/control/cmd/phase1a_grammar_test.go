@@ -67,6 +67,7 @@ func TestPhase1A_RemovedCommandsAreRejected(t *testing.T) {
 }
 
 type phase1aWorker struct {
+	restarted            []string
 	mu                   sync.Mutex
 	sentNotifications    []*leapmuxv1.NotifyRequest
 	clearedNotifications []string
@@ -112,6 +113,11 @@ func (w *phase1aWorker) DispatchWith(ctx context.Context, _ channel.Caller, req 
 		_ = proto.Unmarshal(req.GetPayload(), &in)
 		w.clearedStatuses = append(w.clearedStatuses, in.GetKey())
 		writeProtoResponse(writer, &leapmuxv1.SetTabStatusResponse{Key: in.GetKey()})
+	case leapmuxv1connect.WorkerAgentServiceRestartAgentProcedure:
+		var in leapmuxv1.RestartAgentRequest
+		_ = proto.Unmarshal(req.GetPayload(), &in)
+		w.restarted = append(w.restarted, in.AgentId)
+		writeProtoResponse(writer, restartSuccess())
 	case leapmuxv1connect.WorkerAgentServiceInterruptAgentProcedure:
 		var in leapmuxv1.InterruptAgentRequest
 		_ = proto.Unmarshal(req.GetPayload(), &in)
@@ -165,8 +171,8 @@ func (w *phase1aWorker) DispatchWith(ctx context.Context, _ channel.Caller, req 
 	case leapmuxv1connect.WorkerAgentServiceListAgentsProcedure:
 		writeProtoResponse(writer, &leapmuxv1.ListAgentsResponse{
 			Agents: []*leapmuxv1.AgentInfo{
-				{Id: "ag-aaaa1111", ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE},
-				{Id: "ag-bbbb2222", ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE},
+				{Id: "ag-aaaa1111", SupportsAgentRestart: true, AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE},
+				{Id: "ag-bbbb2222", SupportsAgentRestart: true, AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE},
 			},
 		})
 	case leapmuxv1connect.WorkerTerminalServiceListTerminalsProcedure:
@@ -396,6 +402,11 @@ func TestPhase1A_SymmetricTypedVerbsAndVariadicTargets(t *testing.T) {
 	require.True(t, ok)
 	require.Len(t, agents, 2)
 	assert.Equal(t, []string{"ag-aaaa1111", "ag-bbbb2222"}, w.getInterrupted())
+
+	runControl(t, "agent", "restart", "ag-aaaa1111", "ag-bbbb2222", "ag-aaaa1111").Data(t)
+	w.mu.Lock()
+	assert.Equal(t, []string{"ag-aaaa1111", "ag-bbbb2222"}, w.restarted)
+	w.mu.Unlock()
 
 	// Variadic agent queue remove deletes back-to-front so removing the head
 	// never promotes a later queued input into dispatch before it is deleted.

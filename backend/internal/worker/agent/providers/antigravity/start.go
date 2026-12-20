@@ -166,6 +166,7 @@ func connectAntigravity(ctx context.Context, opts agent.Options, sink agent.Prov
 		return nil, autoCapability{}, nil, err
 	}
 	a := newAgentState(sink, antigravityRPC{timeout: opts.EffectiveAPITimeout()}, opts.WorkingDir, quartz.NewReal())
+	a.resumeOutput = opts.ResumeOutput
 	a.JSONRPCProcess = providerkit.JSONRPCProcess{Process: providerkit.NewProcess(opts, providerkit.ProcessLaunch{
 		ProviderName: "agy", ShutdownGrace: registration.ShutdownGrace,
 		StopSignal: antigravityStopSignal,
@@ -241,7 +242,7 @@ func (a *Agent) probeAutoAndLoadCatalog(ctx context.Context) (autoCapability, er
 }
 
 func (a *Agent) seedStepCount(ctx context.Context, root *cascadeState) error {
-	return a.retryLanguageServerRead(ctx, func(ctx context.Context) error {
+	err := a.retryLanguageServerRead(ctx, func(ctx context.Context) error {
 		count, err := a.rpc.readStepCount(ctx, root.id)
 		if err != nil {
 			return err
@@ -251,6 +252,10 @@ func (a *Agent) seedStepCount(ctx context.Context, root *cascadeState) error {
 		a.Mu.Unlock()
 		return nil
 	})
+	if err == nil && a.resumeOutput != nil && !a.resumeOutput.OutputAdmitted() {
+		return a.resumeOutput.Confirm(agent.ResumeProof{ExpectedID: root.id, ObservedID: root.id})
+	}
+	return err
 }
 
 func (a *Agent) waitForRoot(ctx context.Context, root *cascadeState, timeout time.Duration) error {

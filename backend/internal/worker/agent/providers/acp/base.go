@@ -93,6 +93,7 @@ const (
 // Base extends JSONRPCProcess with the fields and methods that every ACP agent
 // shares. The package documentation lists the ACP providers.
 type Base struct {
+	resumeOutput         *agentapi.ResumeOutput
 	additionalDirs       []string
 	additionalDirsInArgs bool
 	rootCallbacks        rootTranscriptCallbacks
@@ -2036,6 +2037,7 @@ func (b *Base) startACPHandshake(
 	initParams json.RawMessage,
 	sessionCfg SessionConfig,
 ) (*SessionResult, error) {
+	b.resumeOutput = opts.ResumeOutput
 	initResp, err := b.initializeACP(stdout, stderr, initParams, opts.EffectiveStartupTimeout())
 	if err != nil {
 		return nil, err
@@ -2144,6 +2146,12 @@ func (b *Base) startACPHandshake(
 		return nil, b.FormatStartupError(sessionMethod, fmt.Errorf("response returned the source session ID %q", forkID))
 	}
 
+	if b.resumeOutput != nil {
+		if err := b.resumeOutput.Confirm(agentapi.ResumeProof{ExpectedID: resumeID, ObservedID: session.SessionID}); err != nil {
+			cleanup()
+			return nil, err
+		}
+	}
 	// The reader starts before initialization completes.
 	// Buffer session updates until startup installs the session identity and settings.
 	// Protect shared protocol fields with b.Mu.
@@ -3920,6 +3928,30 @@ func (b *Base) HandleOutput(content []byte) {
 // It routes session updates and permission requests. It offers every other
 // method to the provider's extraMethod, and persists what that leaves.
 func (b *Base) handleACPOutput(line *providerkit.ParsedLine) {
+	if b.resumeOutput != nil {
+		updates := &b.sessionUpdates
+		updates.mu.Lock()
+		if updates.resuming {
+			if len(updates.pending) >= providerkit.MaxResumeFrames || len(line.Raw) > contracts.MaxMessageSize-updates.resumeBytes || line.HasID() && !b.resumeOutput.OutputAdmitted() {
+				updates.pending = nil
+				updates.mu.Unlock()
+				b.resumeOutput.Reject(agentapi.ErrResumeUnverified)
+				return
+			}
+			updates.pending = append(updates.pending, bufferedSessionUpdate{raw: slices.Clone(line.Raw), startup: true})
+			updates.resumeBytes += len(line.Raw)
+			updates.mu.Unlock()
+			return
+		}
+		updates.mu.Unlock()
+		if !b.resumeOutput.OutputAdmitted() {
+			return
+		}
+	}
+	b.dispatchACPOutput(line)
+}
+
+func (b *Base) dispatchACPOutput(line *providerkit.ParsedLine) {
 	defer b.FlushRegistryObservations()
 	switch line.Method {
 	case acpMethodSessionUpdate:

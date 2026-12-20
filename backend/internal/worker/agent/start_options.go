@@ -148,6 +148,7 @@ func (s SessionInit) Validate() error {
 
 // Options configures one agent process start.
 type Options struct {
+	ResumeOutput   *ResumeOutput `json:"-"`
 	AgentID        string
 	WorkingDir     string
 	AdditionalDirs []string

@@ -213,6 +213,7 @@ export interface AgentTab extends BaseTab {
   supportsFork?: boolean | undefined
   /** Whether the running agent's runtime stores secrets that the user can list and remove (AgentInfo.supports_stored_secrets). */
   supportsStoredSecrets?: boolean | undefined
+  supportsAgentRestart?: boolean | undefined
   /**
    * How a queued input reaches the agent while its turn runs: Steer, Preempt,
    * or neither. The worker computes it from the live provider, and the client
@@ -403,7 +404,16 @@ export function isPayloadBackedTabType(type: TabType): boolean {
   return type === TabType.FILE || type === TabType.IMAGE || type === TabType.ARTIFACT || type === TabType.ARTIFACTS || type === TabType.BROWSER
 }
 
+export interface AgentRestartAction {
+  agentId: string
+  kind: 'process' | 'gateway'
+  label: 'Restart Agent…' | 'Restart Hermes Gateway…'
+  disabled: boolean
+  run: () => void
+}
+
 export interface TabItemOps {
+  restartAction?: (tab: AgentTab) => AgentRestartAction | undefined
   onClose?: (tab: Tab) => void
   onCloseTabs?: (tabs: readonly Tab[]) => void
   onRename?: (tab: Tab, title: string) => void

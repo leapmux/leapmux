@@ -1,10 +1,12 @@
 import type { Component } from 'solid-js'
+import type { AgentRestartAction } from '~/stores/tab.types'
 import { Match, Show, Switch } from 'solid-js'
 import { StartupErrorBody, StartupSpinner } from '~/components/common/StartupPanel'
 import * as startupPanelStyles from '~/components/common/StartupPanel.css'
 import { AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 
 export interface AgentStartupBannerProps {
+  restartAction?: AgentRestartAction | undefined
   status: AgentStatus | undefined
   providerLabel: string | undefined
   startupError: string | undefined
@@ -52,7 +54,15 @@ export const AgentStartupBanner: Component<AgentStartupBannerProps> = (props) =>
           <StartupErrorBody
             title={`${props.providerLabel ?? 'Agent'} failed to start`}
             error={props.startupError ?? ''}
-          />
+          >
+            <Show when={props.restartAction}>
+              {action => (
+                <button type="button" class="outline" disabled={action().disabled} onClick={() => action().run()}>
+                  {action().label}
+                </button>
+              )}
+            </Show>
+          </StartupErrorBody>
         </div>
       </Match>
     </Switch>

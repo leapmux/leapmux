@@ -476,3 +476,7 @@ func (a *Agent) ClearContext() (string, error) { return "", agent.ErrContextClea
 
 // SendRawInput delivers the answer of a control request.
 func (a *Agent) SendRawInput(input agent.RawInput) error { return a.answerControl(input) }
+
+func (a *Agent) GatewayBinding() (agent.GatewayBinding, bool) {
+	return a.gateway.binding()
+}

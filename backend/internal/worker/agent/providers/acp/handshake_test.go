@@ -720,3 +720,74 @@ func TestAdditionalDirectoriesAreRenegotiatedAfterRestart(t *testing.T) {
 		})
 	}
 }
+
+func TestStartACPHandshake_RestartIdentity(t *testing.T) {
+	t.Parallel()
+	for _, id := range []string{"expected", "other", ""} {
+		t.Run("reply "+id, func(t *testing.T) {
+			t.Parallel()
+			rig := newHandshakeRig(t, &handshakePeer{}, Hooks{}, nil, func(method string) json.RawMessage {
+				if method == MethodInitialize {
+					return json.RawMessage(`{"protocolVersion":1}`)
+				}
+				data, err := json.Marshal(map[string]string{"sessionId": id})
+				if err != nil {
+					panic(err)
+				}
+				return data
+			})
+			var proof *agent.ResumeOutput
+			proof = agent.NewResumeOutput("expected", "expected", func(agent.ResumeProof) error { return proof.CommitIfPending(func() error { return nil }) }, nil)
+			_, err := rig.handshake(agent.Options{WorkingDir: "/work", Session: agent.ResumeSession("expected"), ResumeOutput: proof}, acpDefaultSessionConfig)
+			if id == "other" {
+				require.Error(t, err)
+				assert.Empty(t, rig.base.CurrentSessionID())
+				return
+			}
+			require.NoError(t, err)
+			assert.True(t, proof.OutputAdmitted())
+			assert.Equal(t, "expected", rig.base.CurrentSessionID())
+		})
+	}
+}
+
+func TestStartACPHandshake_RestartOrdering(t *testing.T) {
+	t.Parallel()
+	b, _ := newACPTurnBase(t, agenttest.NopStdin(io.Discard))
+	proof := agent.ResumeProof{ExpectedID: "root", ObservedID: "root"}
+	b.resumeOutput = agent.NewResumeOutput("root", "root", func(agent.ResumeProof) error {
+		return b.resumeOutput.CommitIfPending(func() error { return nil })
+	}, nil)
+	b.beginSessionUpdates()
+	var order []string
+	emit := func(method string) {
+		b.handleACPOutput(providerkit.ParseLine([]byte(fmt.Sprintf(`{"jsonrpc":"2.0","method":%q,"params":{}}`, method))))
+	}
+	b.hooks.ExtraMethod = func(line *providerkit.ParsedLine) bool {
+		order = append(order, line.Method)
+		if line.Method == "first" {
+			emit("last")
+		}
+		return true
+	}
+	emit("first")
+	emit("second")
+	require.NoError(t, b.resumeOutput.Confirm(proof))
+	emit("third")
+	assert.Empty(t, order, "a notification during local setup must wait")
+	b.finishSessionUpdates()
+	assert.Equal(t, []string{"first", "second", "third", "last"}, order)
+}
+
+func TestStartACPHandshake_RestartOverflow(t *testing.T) {
+	t.Parallel()
+	b, _ := newACPTurnBase(t, agenttest.NopStdin(io.Discard))
+	b.resumeOutput = agent.NewResumeOutput("root", "root", nil, nil)
+	b.beginSessionUpdates()
+	for range providerkit.MaxResumeFrames + 1 {
+		b.handleACPOutput(providerkit.ParseLine([]byte(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"root","update":{}}}`)))
+	}
+	_, _, err := b.resumeOutput.Decision()
+	require.Error(t, err)
+	assert.Empty(t, b.sessionUpdates.pending)
+}

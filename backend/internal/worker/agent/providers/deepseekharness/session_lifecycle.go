@@ -37,6 +37,14 @@ func (a *Agent) createSession(ctx context.Context, resume string) (string, error
 		if err != nil {
 			return "", err
 		}
+		if a.resumeOutput != nil {
+			if !stored {
+				return "", fmt.Errorf("the saved DeepSeek Harness session is missing")
+			}
+			if err := a.resumeOutput.Confirm(agent.ResumeProof{ExpectedID: resume, ObservedID: resume}); err != nil {
+				return "", err
+			}
+		}
 		if stored {
 			return resume, nil
 		}

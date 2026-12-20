@@ -139,8 +139,9 @@ type HubBridge interface {
 // exported entrypoints project their service-package input into this
 // shape so the listen/acquire/cleanup wiring is in one place.
 type spawnCommon struct {
-	UserID   userid.UserID
-	WorkerID string
+	ResumeAuthority interface{ OutputAdmitted() bool } `json:"-"`
+	UserID          userid.UserID
+	WorkerID        string
 	// SocketID identifies the spawned entity's socket. A quake terminal has
 	// no TabID, so its own identity must determine the socket path.
 	SocketID string
@@ -185,6 +186,7 @@ func (f *Factory) spawn(socketKind SocketKind, sc spawnCommon) ([]string, func()
 	socketURL := SocketURL(f.SocketDir, sc.WorkerID, socketKind, sc.SocketID)
 	token := MintToken()
 	tokenInfo := TokenInfo{
+		ResumeAuthority: sc.ResumeAuthority,
 		UserID:          sc.UserID,
 		WorkerID:        sc.WorkerID,
 		TabID:           sc.TabID,
@@ -228,6 +230,7 @@ func (f *Factory) spawn(socketKind SocketKind, sc spawnCommon) ([]string, func()
 // AgentSpawning satisfies service.ControlIPCFactory.
 func (f *Factory) AgentSpawning(info service.AgentSpawnInfo) ([]string, func(), error) {
 	return f.spawn(SocketKindAgent, spawnCommon{
+		ResumeAuthority: info.ResumeAuthority,
 		UserID:          info.UserID,
 		WorkerID:        info.WorkerID,
 		SocketID:        info.TabID,

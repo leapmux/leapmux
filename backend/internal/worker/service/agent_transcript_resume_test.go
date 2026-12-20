@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
 	"testing"
 	"time"
@@ -294,6 +296,88 @@ func TestFailedNativeResumeReleasesPendingClaim(t *testing.T) {
 
 	secondID := openTranscriptResumeAgent(t, dispatcher, workingDir, "session-a1", provider)
 	assert.NotEqual(t, firstID, secondID)
+	retry, d, starts := manualRestartFixture(t)
+	start := retry.startAgentFn
+	retry.startAgentFn = svc.startAgentFn
+	retryID := openTranscriptResumeAgent(t, d, workingDir, "session-a1", provider)
+	drainAllInFlight(retry)
+	row, err := retry.Queries.GetAgentByID(t.Context(), retryID)
+	require.NoError(t, err)
+	assert.Empty(t, resumeStoredSession.sessionID(retry, row))
+	retry.startAgentFn = start
+	require.NotNil(t, restartRPC(t, d, retryID, nil).GetRestarted())
+	assert.Equal(t, []string{"session-a1"}, starts.launches())
+}
+
+func TestRestartAgentFileSelection(t *testing.T) {
+	t.Parallel()
+	svc, d, starts := manualRestartFixture(t)
+	svc.startAgentFn = func(context.Context, agent.Options, agent.ProviderServices) (map[string]string, error) {
+		return nil, errors.New("refused")
+	}
+	dir := t.TempDir()
+	file := filepath.Join(dir, "session.jsonl")
+	write := func(id string) {
+		require.NoError(t, os.WriteFile(file, []byte(fmt.Sprintf(`{"type":"session","version":2,"id":%q}`, id)), 0600))
+	}
+	write("session-a")
+	id := openTranscriptResumeAgent(t, d, dir, file, leapmuxv1.AgentProvider_AGENT_PROVIDER_OH_MY_PI)
+	drainAllInFlight(svc)
+	write("session-b")
+	row, err := svc.Queries.GetAgentByID(t.Context(), id)
+	require.NoError(t, err)
+	assert.Equal(t, "session-a", row.SelectedFileSessionID)
+	assert.Equal(t, file, row.FailedResumeHandle)
+	assert.Empty(t, storedResumeHandle(row))
+	recorder := &agentIPCRecorder{}
+	svc.ControlIPC = recorder
+	_, err = svc.restartAgent(t.Context(), &leapmuxv1.RestartAgentRequest{AgentId: id})
+	require.Error(t, err)
+	assert.Zero(t, recorder.mints)
+	assert.Zero(t, starts.count())
+	write("session-a")
+	svc.startAgentFn = func(ctx context.Context, opts agent.Options, services agent.ProviderServices) (map[string]string, error) {
+		return svc.Agents.StartAgentWith(ctx, opts, services, func(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
+			if err := opts.ResumeOutput.Confirm(agent.ResumeProof{ExpectedID: "session-a", ObservedID: "session-a", VerifiedHandle: file}); err != nil {
+				return nil, err
+			}
+			return starts.start(ctx, opts, sink)
+		})
+	}
+	require.NotNil(t, restartRPC(t, d, id, nil).GetRestarted())
+	assert.Equal(t, []string{file}, starts.launches())
+	after := requireAgentRow(t, svc, id)
+	assert.Equal(t, "session-a", after.AgentSessionID)
+	assert.Equal(t, file, after.ResumeHandle)
+	assert.Empty(t, after.SelectedFileSessionID)
+	assert.Empty(t, after.FailedResumeHandle)
+	require.Error(t, svc.claimFailedResume(t.Context(), row))
+}
+
+func TestRestartAgentForkReservation(t *testing.T) {
+	t.Parallel()
+	svc, _ := transcriptResumeService(t, retentionDatabase(t))
+	ctx := t.Context()
+	dir := t.TempDir()
+	provider := leapmuxv1.AgentProvider_AGENT_PROVIDER_PI
+	seedTranscriptSource(t, svc, "source", dir, "thread-a", provider, true)
+	source, err := svc.Queries.GetAgentByID(ctx, "source")
+	require.NoError(t, err)
+	tx, err := svc.DB.BeginTx(ctx, nil)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback() }()
+	require.NoError(t, svc.createAgentRecordWithTranscriptUsing(ctx, svc.Queries.WithTx(tx), db.CreateAgentParams{ID: "other", WorkingDir: dir, AgentProvider: provider}, "thread-a"))
+	// Force immediate lock refusal on the second connection while the resume is uncommitted.
+	_, err = svc.DB.ExecContext(ctx, "PRAGMA busy_timeout=0")
+	require.NoError(t, err)
+	released := false
+	release, err := svc.holdNativeFork(ctx, source, func() { released = true })
+	if release != nil {
+		defer release()
+	}
+	require.Error(t, err, "a reader must not enter during the pending resume")
+	require.True(t, released)
+	require.Empty(t, svc.nativeForkReaders)
 }
 
 func TestClosingAResumedTabReleasesPendingClaim(t *testing.T) {
@@ -761,6 +845,76 @@ func TestArtifactDiscoveryBeforeOrAfterCloneSurvivesSecondResume(t *testing.T) {
 			assert.Equal(t, second, got.GetView().GetOrigin().GetAgentId())
 			assert.True(t, proto.Equal(saved.GetRevision().GetRef(), discover(again).GetRevision().GetRef()))
 			assertArtifactTableCounts(t, svc, map[string]int{"artifact_revisions": 1, "artifact_message_refs": 3})
+		})
+	}
+}
+
+func TestRestartAgentForkReservationBothKeys(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"reader first", "ordinary commit", "ordinary rollback", "manual reclaim", "newer closed", "cancel"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			svc, _ := transcriptResumeService(t, retentionDatabase(t))
+			ctx := t.Context()
+			dir := t.TempDir()
+			const provider = leapmuxv1.AgentProvider_AGENT_PROVIDER_OH_MY_PI
+			seedTranscriptSource(t, svc, "source", dir, "thread-a", provider, false)
+			file := filepath.Join(dir, "prior.jsonl")
+			require.NoError(t, svc.Queries.UpdateAgentSessionHandle(ctx, db.UpdateAgentSessionHandleParams{ID: "source", ResumeHandle: file}))
+			_, err := svc.Queries.CloseAgent(ctx, "source")
+			require.NoError(t, err)
+			source := requireAgentRow(t, svc, "source")
+			other := db.CreateAgentParams{ID: "other", WorkingDir: dir, AgentProvider: provider, SelectedFileSessionID: "thread-a"}
+			alias := filepath.Join(dir, "other.jsonl")
+			if mode == "ordinary commit" || mode == "ordinary rollback" {
+				tx, err := svc.DB.BeginTx(ctx, nil)
+				require.NoError(t, err)
+				defer func() { _ = tx.Rollback() }()
+				require.NoError(t, svc.createAgentRecordWithTranscriptUsing(ctx, svc.Queries.WithTx(tx), other, alias))
+				if mode == "ordinary commit" {
+					require.NoError(t, tx.Commit())
+				} else {
+					require.NoError(t, tx.Rollback())
+				}
+			} else {
+				require.NoError(t, svc.createAgentRecordWithTranscript(ctx, other, alias))
+				require.NoError(t, svc.Queries.SetAgentStartupError(ctx, db.SetAgentStartupErrorParams{ID: "other", StartupError: "refused"}))
+			}
+			if mode == "manual reclaim" {
+				require.NoError(t, svc.claimFailedResume(ctx, requireAgentRow(t, svc, "other")))
+			}
+			if mode == "newer closed" {
+				seedTranscriptSource(t, svc, "newer", dir, "thread-a", provider, true)
+				require.ErrorIs(t, svc.claimFailedResume(ctx, requireAgentRow(t, svc, "other")), errResumeChanged)
+				assert.Equal(t, alias, requireAgentRow(t, svc, "other").FailedResumeHandle)
+			}
+			if mode == "cancel" {
+				stopped, cancel := context.WithCancel(ctx)
+				cancel()
+				ctx = stopped
+			}
+			releases := 0
+			release, err := svc.holdNativeFork(ctx, source, func() { releases++ })
+			if mode == "reader first" || mode == "ordinary rollback" {
+				require.NoError(t, err)
+				require.Len(t, svc.nativeForkReaders, 2)
+				if mode == "reader first" {
+					pending := requireAgentRow(t, svc, "other")
+					require.Error(t, svc.claimFailedResume(ctx, pending))
+					for i, key := range []string{file, "thread-a"} {
+						params := db.CreateAgentParams{ID: fmt.Sprintf("conflict-%d", i), WorkingDir: dir, AgentProvider: provider}
+						require.Error(t, svc.createAgentRecordWithTranscript(ctx, params, key))
+					}
+					release()
+					require.NoError(t, svc.claimFailedResume(ctx, pending))
+				}
+				release()
+			} else {
+				require.Error(t, err)
+				assert.Nil(t, release)
+			}
+			assert.Equal(t, 1, releases)
+			assert.Empty(t, svc.nativeForkReaders)
 		})
 	}
 }

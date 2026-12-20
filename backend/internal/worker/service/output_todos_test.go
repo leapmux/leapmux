@@ -1738,3 +1738,21 @@ func TestOutputTodos_AllMutationPathsPublishAgentStateLevel(t *testing.T) {
 		waitForTodoCounts(t, rec, agentID, 2, 1)
 	})
 }
+
+func TestOutputTodosRestartRejection(t *testing.T) {
+	t.Parallel()
+	const providerID = leapmuxv1.AgentProvider_AGENT_PROVIDER_MUSE_CODE
+	plugin := &reentrantTranscriptProvider{Provider: testRegistry.Plugin(providerID), stage: "extract"}
+	svc, _, _ := setupTestService(t, withRegistry(registryWithPlugin(t, providerID, plugin)))
+	const id = "retired"
+	require.NoError(t, svc.Queries.CreateAgent(t.Context(), db.CreateAgentParams{ID: id, WorkingDir: t.TempDir(), AgentProvider: providerID}))
+	sink := newTestRootOutputSink(t, svc.Output, id, providerID)
+	plugin.reenter = func() { newTestRootOutputSink(t, svc.Output, id, providerID) }
+	plugin.armed.Store(true)
+	written, err := sink.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"method":"session/todoListChanged","params":{}}`)})
+	require.NoError(t, err)
+	require.True(t, written)
+	todos, err := svc.Output.LoadTodos(t.Context(), id)
+	require.NoError(t, err)
+	assert.Empty(t, todos)
+}

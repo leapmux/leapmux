@@ -112,6 +112,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	}
 	stdout, stderr := pipes.Stdout(), pipes.Stderr()
 	a := &Agent{
+		resumeOutput: opts.ResumeOutput, resumeFrames: providerkit.NewResumeFrames(opts.ResumeOutput),
 		JSONRPCProcess: providerkit.JSONRPCProcess{Process: providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: "Command Code", ShutdownGrace: registration.ShutdownGrace}, pipes, ctx, cancel)},
 		runtimeDir:     directory, bridgeSecret: secret, outputDone: make(chan struct{}),
 		workingDir: opts.WorkingDir, homeDir: opts.HomeDir, clock: quartz.NewReal(),
@@ -320,10 +321,16 @@ func (a *Agent) initializeSession(opts agent.Options) error {
 	if opts.Session.IsFork() && !agent.ValidForkID(opts.Session.ForkID(), state.Session.ID) {
 		return fmt.Errorf("the Command Code fork returned its source session")
 	}
+	if opts.ResumeOutput != nil {
+		if err := opts.ResumeOutput.Confirm(agent.ResumeProof{ExpectedID: opts.Session.ResumeID(), ObservedID: state.Session.ID}); err != nil {
+			return err
+		}
+	}
 	a.Mu.Lock()
 	err = a.adoptStateLocked(state)
 	a.Mu.Unlock()
 	if err == nil {
+		a.resumeFrames.Release()
 		err = a.confirmLaunchEffort(launchEffort(opts), timeout)
 	}
 	return err

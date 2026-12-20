@@ -472,6 +472,7 @@ func (svc *Service) agentStateLevelWithTurns(ctx context.Context, a *db.Agent, r
 		QueuedInputDispatch:    svc.queuedInputDispatch(a, live.running),
 		ForkedFromAgentId:      a.ForkedFromAgentID,
 		SupportsFork:           svc.forkCapabilities(a, ended).UnavailableReason == "",
+		SupportsAgentRestart:   svc.supportsAgentRestart(a),
 		SupportsStoredSecrets:  svc.agentStoresSecrets(a),
 		ResumeHandle:           a.ResumeHandle,
 		PermissionPresets:      svc.Agents.Registry().PermissionPresets(a.AgentProvider),

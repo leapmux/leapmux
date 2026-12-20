@@ -29,6 +29,20 @@ const codexMethodThreadClosed = "thread/closed"
 
 // handleCodexOutput dispatches one native JSON-RPC frame under outputMu.
 func handleCodexOutput(a *Agent, line *providerkit.ParsedLine) {
+	// A server call can hold up the resume response. Never authorize it
+	// before the thread is known or make the reader wait for that reply.
+	if a.resumeOutput != nil && line.Method != "" && line.HasID() && !a.resumeOutput.OutputAdmitted() {
+		a.resumeFrames.Discard()
+		a.resumeOutput.Reject(agent.ErrResumeUnverified)
+		return
+	}
+	if a.resumeFrames.Hold(line.Raw, func(raw []byte) { a.dispatchResumeFrame(providerkit.ParseLine(raw)) }) {
+		return
+	}
+	a.dispatchResumeFrame(line)
+}
+
+func (a *Agent) dispatchResumeFrame(line *providerkit.ParsedLine) {
 	a.outputMu.Lock()
 	defer a.outputMu.Unlock()
 	a.handleCodexOutputLocked(line)

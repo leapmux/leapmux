@@ -248,3 +248,26 @@ func TestManager_StartupCacheKeepsAnUnknownModelStampWithoutAModelGroup(t *testi
 	assert.Nil(t, optionids.GroupByID(cached, agent.OptionIDModel), "a model stamp cannot invent a catalog group")
 	assert.Empty(t, model, "a catalog without a model group has no known model stamp")
 }
+
+func TestManager_DeferredCatalog(t *testing.T) {
+	t.Parallel()
+	m := agent.NewManager(catalogRegistry(), nil)
+	p := &blockingStub{waitCh: make(chan struct{})}
+	exit := sync.OnceFunc(func() { close(p.waitCh) })
+	t.Cleanup(func() { exit(); m.StopAndWaitAgent("pending") })
+	var decision *agent.ResumeOutput
+	decision = agent.NewResumeOutput("thread", "thread", func(agent.ResumeProof) error { return decision.CommitIfPending(func() error { return nil }) }, nil)
+	decision.OnDeferredSettings(func(map[string]string, []*leapmuxv1.AvailableOptionGroup) error { return nil })
+	decision.AwaitFirstInput()
+	_, err := m.StartAgentWith(t.Context(), agent.Options{ResumeOutput: decision, AgentID: "pending", WorkingDir: t.TempDir()}, agenttest.Nop(), func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) { return p, nil })
+	require.NoError(t, err)
+	p.groups = []*leapmuxv1.AvailableOptionGroup{{Id: "unverified"}}
+	assert.Empty(t, m.LiveOptionGroups("pending", staticCatalogProvider))
+	saved := []*leapmuxv1.AvailableOptionGroup{{Id: "saved"}}
+	groups, live := m.OptionGroupsForRowWithLive("pending", staticCatalogProvider, "", saved)
+	assert.False(t, live)
+	assert.NotNil(t, optionids.GroupByID(groups, "saved"))
+	require.NoError(t, decision.Confirm(agent.ResumeProof{ObservedID: "thread", ExpectedID: "thread"}))
+	<-decision.Settled()
+	assert.NotNil(t, optionids.GroupByID(m.LiveOptionGroups("pending", staticCatalogProvider), "unverified"))
+}

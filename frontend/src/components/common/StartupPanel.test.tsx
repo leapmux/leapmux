@@ -38,6 +38,11 @@ describe('StartupBody', () => {
 })
 
 describe('StartupErrorBody (back-compat layered on StartupBody)', () => {
+  it('places a retry after the original failure', () => {
+    render(() => <StartupErrorBody title="Failed" error="Unavailable"><button type="button">Retry</button></StartupErrorBody>)
+    expect(document.querySelector('pre')?.nextElementSibling).toContainElement(screen.getByRole('button', { name: 'Retry' }))
+  })
+
   it('renders the title and the danger-styled error details block', () => {
     render(() => <StartupErrorBody title="Terminal failed to start" error="exec: not found" />)
     expect(screen.getByRole('heading', { level: 2 })).toHaveTextContent('Terminal failed to start')
@@ -50,5 +55,6 @@ describe('StartupErrorBody (back-compat layered on StartupBody)', () => {
     render(() => <StartupErrorBody title="Boom" error="" />)
     const codeEl = document.querySelector('pre code')
     expect(codeEl!.textContent).toBe('Unknown error')
+    expect(screen.queryByRole('button')).toBeNull()
   })
 })

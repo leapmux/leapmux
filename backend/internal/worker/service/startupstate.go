@@ -42,6 +42,7 @@ const (
 //     PTY was registered in the Manager, so runTerminalStartup can apply
 //     it the moment StartTerminal returns.
 type startupEntry struct {
+	manualRestart     bool
 	creation          *creationOperation
 	creationResult    creationStartupOutcome
 	creationHandedOff bool
@@ -360,6 +361,7 @@ func (r *startupCore) startupWindowOpen(id string) bool {
 
 // claimMode states how claim treats the id and what the new entry means.
 type claimMode struct {
+	manualRestart bool
 	// replaceFailed lets the claim replace a FAILED entry. See begin.
 	replaceFailed bool
 	// replacement marks the new entry as a process replacement.
@@ -420,18 +422,25 @@ func (r *startupCore) closeClaims() {
 	r.mu.Unlock()
 }
 
-// claim is the one body of begin, beginColdStart and beginReplacement. The mode
-// states whether the caller may replace a failed entry, and what the new entry
-// means; see the three callers.
+func (r *startupCore) beginManualRestart(id string, cancel context.CancelFunc) *startupEntry {
+	h, _ := r.claim(id, cancel, claimMode{replaceFailed: true, manualRestart: true})
+	return h
+}
+
+// claim admits a startup and records its ownership until finishEntry.
 func (r *startupCore) claim(id string, cancel context.CancelFunc, mode claimMode) (*startupEntry, claimOutcome) {
 	r.mu.Lock()
-	if r.claimsClosed {
+	if r.claimsClosed || mode.manualRestart && r.promptsClosed {
 		r.mu.Unlock()
 		return nil, claimRefusedShuttingDown
 	}
 	if r.closeInProgress[id] > 0 {
 		r.mu.Unlock()
 		return nil, claimRefusedClosing
+	}
+	if mode.manualRestart && r.inflight[id] != nil {
+		r.mu.Unlock()
+		return nil, claimRefusedInFlight
 	}
 	var replaced *startupEntry
 	if existing, claimed := r.entries[id]; claimed {
@@ -449,14 +458,15 @@ func (r *startupCore) claim(id string, cancel context.CancelFunc, mode claimMode
 		replaced = existing
 	}
 	entry := &startupEntry{
-		id:           id,
-		cancel:       cancel,
-		resizeSignal: make(chan struct{}, 1),
-		resizePermit: make(chan struct{}, 1),
-		done:         make(chan struct{}),
-		finished:     make(chan struct{}),
-		replacement:  mode.replacement,
-		enclosing:    r.inflight[id],
+		id:            id,
+		cancel:        cancel,
+		resizeSignal:  make(chan struct{}, 1),
+		resizePermit:  make(chan struct{}, 1),
+		done:          make(chan struct{}),
+		finished:      make(chan struct{}),
+		replacement:   mode.replacement,
+		manualRestart: mode.manualRestart,
+		enclosing:     r.inflight[id],
 	}
 	r.entries[id] = entry
 	r.inflight[id] = entry
@@ -753,14 +763,14 @@ func (r *startupCore) resolvePrompt(id, promptID string, proceed bool) error {
 }
 
 // cancelPendingPromptsForShutdown latches promptsClosed and unblocks every
-// startup currently waiting on a user confirmation prompt so graceful shutdown
+// manual restart and each startup waiting on a prompt so graceful shutdown
 // never stalls behind a modal dialog or records a spurious STARTUP_FAILED.
 func (r *startupCore) cancelPendingPromptsForShutdown() {
 	r.mu.Lock()
 	r.promptsClosed = true
 	var toCancel []context.CancelFunc
 	for _, entry := range r.entries {
-		if entry == nil || entry.failed || entry.prompt == nil {
+		if entry == nil || entry.failed || entry.prompt == nil && !entry.manualRestart {
 			continue
 		}
 		for _, claim := range r.detachEntryLocked(entry, stampShutdownClaim) {
@@ -1214,6 +1224,7 @@ func newStartupRegistry[S ~int32](clock quartz.Clock, entityName string, unspec,
 
 // startupState is one atomic snapshot of a tracked entry in startupRegistry.
 type startupState[S ~int32] struct {
+	manualRestart  bool
 	status         S
 	startupError   string
 	startupMessage string
@@ -1239,6 +1250,7 @@ func (r *startupRegistry[S]) readSnapshot(id string) (startupState[S], bool) {
 	}
 	return startupState[S]{
 		status:         r.startingStatus,
+		manualRestart:  entry.manualRestart,
 		startupMessage: entry.startupMessage,
 		startupPrompt:  prompt,
 	}, true

@@ -29,6 +29,7 @@ import (
 const eventuallyWait = 30 * time.Second
 
 type recordingDispatcher struct {
+	loginRecoveryRequired func(string) bool
 	// refusedKind lets a test refuse one kind the way a subagent refuses a
 	// clear or a compact.
 	refusedKind      leapmuxv1.AgentInputKind
@@ -2384,72 +2385,77 @@ func TestManagerAdvanceStaysPausedWhenItsSteerFailsOrIsNotReady(t *testing.T) {
 
 func TestManagerAdvanceRespectsLoginRecovery(t *testing.T) {
 	t.Parallel()
+	for _, required := range []bool{true, false} {
+		t.Run(fmt.Sprintf("live requirement %v", required), func(t *testing.T) {
+			t.Parallel()
 
-	t.Run("blocks user message steer and resume when recovery is required", func(t *testing.T) {
-		t.Parallel()
-		_, store := newStoreFixture(t)
-		dispatcher := &recordingDispatcher{steering: true}
-		manager := NewManager(store, dispatcher, &recordingObserver{})
-		t.Cleanup(manager.StopAndWait)
+			t.Run("blocks user message steer and resume when recovery is required", func(t *testing.T) {
+				t.Parallel()
+				_, store := newStoreFixture(t)
+				dispatcher := &recordingDispatcher{steering: true}
+				manager := NewManager(store, dispatcher, &recordingObserver{})
+				t.Cleanup(manager.StopAndWait)
 
-		_, err := store.SetPaused(t.Context(), "agent-1", true, leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_PROCESS_RECOVERY)
-		require.NoError(t, err)
-		_, err = manager.TurnStarted(t.Context(), "agent-1", true)
-		require.NoError(t, err)
-		_, err = store.Enqueue(t.Context(), NewItem{ID: "h1", AgentID: "agent-1", Text: "blocked", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE})
-		require.NoError(t, err)
+				_, err := store.SetPaused(t.Context(), "agent-1", true, leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_PROCESS_RECOVERY)
+				require.NoError(t, err)
+				_, err = manager.TurnStarted(t.Context(), "agent-1", true)
+				require.NoError(t, err)
+				_, err = store.Enqueue(t.Context(), NewItem{ID: "h1", AgentID: "agent-1", Text: "blocked", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE})
+				require.NoError(t, err)
 
-		snapshot, err := manager.Advance(t.Context(), "agent-1", func(string) bool { return true })
-		require.NoError(t, err)
-		assert.True(t, snapshot.Paused)
-		assert.Equal(t, leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_PROCESS_RECOVERY, snapshot.PauseReason)
-		dispatcher.mu.Lock()
-		assert.Empty(t, dispatcher.steered)
-		assert.Empty(t, dispatcher.prepared)
-		dispatcher.mu.Unlock()
-	})
+				snapshot, err := manager.Advance(t.Context(), "agent-1", func(string) bool { return required })
+				require.NoError(t, err)
+				assert.True(t, snapshot.Paused)
+				assert.Equal(t, leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_PROCESS_RECOVERY, snapshot.PauseReason)
+				dispatcher.mu.Lock()
+				assert.Empty(t, dispatcher.steered)
+				assert.Empty(t, dispatcher.prepared)
+				dispatcher.mu.Unlock()
+			})
 
-	// A user's steer never goes through a pause, so the advance leaves the
-	// answer alone. The automatic drain still steers it through the
-	// process-recovery pause, because the agent waits for that answer.
-	t.Run("leaves a question answer to the automatic drain when recovery is required", func(t *testing.T) {
-		t.Parallel()
-		_, store := newStoreFixture(t)
-		dispatcher := &recordingDispatcher{steering: true}
-		manager := NewManager(store, dispatcher, &recordingObserver{})
-		t.Cleanup(manager.StopAndWait)
+			// A user's steer never goes through a pause, so the advance leaves the
+			// answer alone. The automatic drain still steers it through the
+			// process-recovery pause, because the agent waits for that answer.
+			t.Run("leaves a question answer to the automatic drain when recovery is required", func(t *testing.T) {
+				t.Parallel()
+				_, store := newStoreFixture(t)
+				dispatcher := &recordingDispatcher{steering: true}
+				manager := NewManager(store, dispatcher, &recordingObserver{})
+				t.Cleanup(manager.StopAndWait)
 
-		_, err := store.SetPaused(t.Context(), "agent-1", true, leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_PROCESS_RECOVERY)
-		require.NoError(t, err)
-		// Set the active turn without waking the background drain. This test drives Advance itself.
-		_, _, err = store.TurnStarted(t.Context(), "agent-1", true)
-		require.NoError(t, err)
-		_, err = store.Enqueue(t.Context(), NewItem{ID: "q1", AgentID: "agent-1", Text: "yes", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_QUESTION_ANSWER})
-		require.NoError(t, err)
+				_, err := store.SetPaused(t.Context(), "agent-1", true, leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_PROCESS_RECOVERY)
+				require.NoError(t, err)
+				// Set the active turn without waking the background drain. This test drives Advance itself.
+				_, _, err = store.TurnStarted(t.Context(), "agent-1", true)
+				require.NoError(t, err)
+				_, err = store.Enqueue(t.Context(), NewItem{ID: "q1", AgentID: "agent-1", Text: "yes", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_QUESTION_ANSWER})
+				require.NoError(t, err)
 
-		snapshot, err := manager.Advance(t.Context(), "agent-1", func(string) bool { return true })
-		require.NoError(t, err)
-		assert.True(t, snapshot.Paused)
-		require.Len(t, snapshot.Items, 1)
-		assert.False(t, snapshot.Items[0].CanSteer, "no user steer goes through the pause")
-		assert.True(t, snapshot.SteersAnswerAutomatically)
-		dispatcher.mu.Lock()
-		assert.Empty(t, dispatcher.steered)
-		dispatcher.mu.Unlock()
+				snapshot, err := manager.Advance(t.Context(), "agent-1", func(string) bool { return required })
+				require.NoError(t, err)
+				assert.True(t, snapshot.Paused)
+				require.Len(t, snapshot.Items, 1)
+				assert.False(t, snapshot.Items[0].CanSteer, "no user steer goes through the pause")
+				assert.True(t, snapshot.SteersAnswerAutomatically)
+				dispatcher.mu.Lock()
+				assert.Empty(t, dispatcher.steered)
+				dispatcher.mu.Unlock()
 
-		manager.scheduleDrain("agent-1")
-		require.Eventually(t, func() bool {
-			dispatcher.mu.Lock()
-			defer dispatcher.mu.Unlock()
-			return slices.Equal(dispatcher.steered, []string{"q1"})
-		}, eventuallyWait, 10*time.Millisecond)
-		waitForDrainToSettle(t, manager, "agent-1")
-		after, err := store.Snapshot(t.Context(), "agent-1")
-		require.NoError(t, err)
-		assert.True(t, after.Paused, "the drain keeps the recovery pause")
-		assert.Empty(t, after.Items)
-	})
+				manager.scheduleDrain("agent-1")
+				require.Eventually(t, func() bool {
+					dispatcher.mu.Lock()
+					defer dispatcher.mu.Unlock()
+					return slices.Equal(dispatcher.steered, []string{"q1"})
+				}, eventuallyWait, 10*time.Millisecond)
+				waitForDrainToSettle(t, manager, "agent-1")
+				after, err := store.Snapshot(t.Context(), "agent-1")
+				require.NoError(t, err)
+				assert.True(t, after.Paused, "the drain keeps the recovery pause")
+				assert.Empty(t, after.Items)
+			})
 
+		})
+	}
 	// The advance resumes before it steers, so a recovery proposal that appears
 	// during the steer stops nothing. The recovery's own path pauses the queue.
 	t.Run("resumes before a steer that a later recovery proposal does not stop", func(t *testing.T) {
@@ -3736,4 +3742,61 @@ func newRecordingManager(t *testing.T) (*Store, *recordingDispatcher, *Manager) 
 	manager := NewManager(store, dispatcher, &recordingObserver{})
 	t.Cleanup(manager.StopAndWait)
 	return store, dispatcher, manager
+}
+
+func (d *recordingDispatcher) LoginRecoveryRequired(id string) bool {
+	return d.loginRecoveryRequired != nil && d.loginRecoveryRequired(id)
+}
+
+func TestManagerRetryLoginAdmission(t *testing.T) {
+	t.Parallel()
+	for _, conflict := range []string{"issue", "revision", "restart"} {
+		t.Run(conflict, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			_, store := newStoreFixture(t)
+			d := &recordingDispatcher{}
+			m := NewManager(store, d, &recordingObserver{})
+			defer m.StopAndWait()
+			const id = "agent-1"
+			_, err := store.Enqueue(ctx, NewItem{ID: "retry", AgentID: id, Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "uncertain"})
+			require.NoError(t, err)
+			prepared, _, err := store.PrepareDispatch(ctx, id, false)
+			require.NoError(t, err)
+			require.NotNil(t, prepared)
+			before, err := store.FailDispatch(ctx, id, "retry", assert.AnError, true)
+			require.NoError(t, err)
+			var guard *PlannedRestart
+			d.loginRecoveryRequired = func(id string) bool {
+				_, err := m.Snapshot(ctx, id)
+				require.NoError(t, err)
+				switch conflict {
+				case "revision":
+					_, err = m.RefreshSnapshot(ctx, id)
+				case "restart":
+					guard, err = m.BeginManualRestart(ctx, id)
+				case "issue":
+					return true
+				}
+				require.NoError(t, err)
+				return false
+			}
+			_, err = m.Retry(ctx, id, "retry", true)
+			if guard != nil {
+				require.NoError(t, guard.FinishInputRecovery(ctx, false, 0))
+				require.ErrorIs(t, err, ErrPlannedRestart)
+			} else {
+				require.ErrorIs(t, err, ErrConflict)
+			}
+			after, err := m.Snapshot(ctx, id)
+			require.NoError(t, err)
+			assert.Equal(t, before.Items, after.Items)
+			assert.Equal(t, before.PauseReason, after.PauseReason)
+			assert.Empty(t, d.dispatches())
+			d.loginRecoveryRequired = nil
+			_, err = m.Retry(ctx, id, "retry", true)
+			require.NoError(t, err)
+			assert.Equal(t, []string{"retry"}, d.dispatches())
+		})
+	}
 }

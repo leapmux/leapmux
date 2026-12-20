@@ -58,6 +58,7 @@ type SendFunc func(msg *leapmuxv1.ConnectRequest) error
 // worker-side RPC handler. Its methods ARE the handlers; RegisterAll wires
 // them into the inner-RPC dispatcher.
 type Service struct {
+	gatewayRestart     gatewayRestartState
 	nativeForkMu       sync.Mutex
 	nativeForkReaders  map[nativeSessionKey]int
 	development        *development.Manager
@@ -289,6 +290,7 @@ type Service struct {
 	// shutdownDone closes when the one cleanup owner returns. lifecycleMu
 	// protects publication, and every later shutdown caller joins this signal.
 	shutdownDone       chan struct{}
+	settingsUpdates    map[string]int
 	nativeTurnRestarts map[string]struct{}
 	// nativeTurnRestartsInFlight counts the restart goroutines that
 	// reserveNativeTurnRestart admitted, so Shutdown can wait for them until
@@ -1278,17 +1280,19 @@ func validateAgentRecordProvider(params db.CreateAgentParams) error {
 // the launch that follows still replaces the session for each provider that
 // states its new session at the launch.
 func (svc *Service) clearAgentSessionID(agentID string) {
-	if err := svc.Queries.UpdateAgentSessionID(bgCtx(), db.UpdateAgentSessionIDParams{
-		AgentSessionID: "",
-		ID:             agentID,
-	}); err != nil {
-		slog.Warn("failed to clear the stored agent session id",
-			"agent_id", agentID, "error", err)
-		return
+	if err := svc.resetStoredSession(agentID); err != nil {
+		slog.Warn("failed to clear the stored agent session ID", "agent_id", agentID, "error", err)
+	}
+}
+
+func (svc *Service) resetStoredSession(agentID string) error {
+	if err := svc.Queries.UpdateAgentSessionID(bgCtx(), db.UpdateAgentSessionIDParams{ID: agentID}); err != nil {
+		return err
 	}
 	// The next start opens a new Codex thread, so the questions of the cleared
 	// session can never be answered.
 	svc.Output.RetireNonBlockingControlRequestsOutsideSession(agentID, "")
+	return nil
 }
 
 func (svc *Service) getAgentByID(ctx context.Context, agentID string) (db.Agent, error) {
@@ -1408,6 +1412,7 @@ func (svc *Service) HandleAgentProcessExit(exit agent.ProcessExit) {
 	// this handler broadcasts no AgentStatusChange, so without it a lost process
 	// left every watching tab showing work that had already died.
 	svc.Output.NoteAgentProcessExited(agentID, exit.Output)
+	svc.finishRejectedResume(exit)
 }
 
 // abandonUnownedTurn reconciles the input queue with a process boundary. It is
@@ -1484,6 +1489,7 @@ func (svc *Service) Shutdown() {
 	// join completion rather than inferring completion from the latch.
 	svc.shuttingDown.Store(true)
 	svc.lifecycleMu.Unlock()
+	svc.gatewayRestart.shutdown()
 	defer close(done)
 	svc.shutdown()
 }

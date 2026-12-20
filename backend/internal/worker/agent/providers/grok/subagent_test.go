@@ -1434,3 +1434,17 @@ func TestGrokSteerChildRetriesTransientBindFailure(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "msg-retry", receipt.InputID)
 }
+
+func TestRestartChildRoute(t *testing.T) {
+	t.Parallel()
+
+	a, _, requests := newGrokAgent(t, agent.Options{}, nil)
+	assert.False(t, a.ChildRouteReady("missing"))
+	a.HandleOutput(spawned(t, "no-address", "No address", nil))
+	assert.False(t, a.ChildRouteReady("no-address"))
+	a.HandleOutput(spawned(t, "owned", "Owned child", map[string]any{"agentAddress": "aa1.owned"}))
+	assert.True(t, a.ChildRouteReady("owned"))
+	syncPeer(t, a)
+	assert.Empty(t, requestsFor(requests(), "_x.ai/subagent/message"))
+
+}

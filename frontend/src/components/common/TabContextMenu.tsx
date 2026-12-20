@@ -1,6 +1,6 @@
 import type { Component } from 'solid-js'
 import type { ContextMenuTargetProps, DropdownMenuProps } from '~/components/common/DropdownMenu'
-import type { Tab, TabItemOps } from '~/stores/tab.types'
+import type { AgentRestartAction, Tab, TabItemOps } from '~/stores/tab.types'
 import { Show } from 'solid-js'
 import { DropdownMenu, DropdownMenuItemContent } from '~/components/common/DropdownMenu'
 import { optionalProp } from '~/lib/optionalProp'
@@ -30,6 +30,7 @@ export interface TabContextMenuProps extends ContextMenuTargetProps {
   'onDetach'?: () => void
   'onNewWithSameSettings'?: () => void
   'onOpenChild'?: () => void
+  'restartAction'?: AgentRestartAction
   'onFork'?: () => void
   'onJumpToSourceAgent'?: () => void
   /** Reopen the most recently closed tab in this workspace. Omit to hide (e.g., archived workspace). */
@@ -49,6 +50,9 @@ export function sharedTabMenuActions(tab: Tab, actions: TabItemOps | undefined, 
   if (archived || !actions || tab.parentTabId === undefined)
     return {}
   return {
+    ...optionalProp('restartAction', isAgentTab(tab)
+      ? actions.restartAction?.(tab)
+      : undefined),
     ...(actions.onChooseParent && {
       onChooseParent: () => actions.onChooseParent?.(tab),
     }),
@@ -82,6 +86,7 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
     || props.onNewWithSameSettings
     || props.onOpenChild
     || props.onFork
+    || props.restartAction
     || props.onChooseParent
     || props.onDetach
     || props.onJumpToSourceAgent,
@@ -92,6 +97,7 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
     <Show when={hasAnyItem()}>
       <DropdownMenu
         trigger={props.trigger}
+        {...optionalProp('contextMenuKeyboardTarget', props.contextMenuKeyboardTarget)}
         {...(props.contextMenuFor !== undefined
           ? { contextMenuFor: props.contextMenuFor }
           : {})}
@@ -123,6 +129,21 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
         </Show>
         <Show when={props.onFork}>
           {fork => <button type="button" role="menuitem" onClick={() => fork()()}>Fork Agent…</button>}
+        </Show>
+        <Show when={props.restartAction}>
+          {action => (
+            <button
+              type="button"
+              role="menuitem"
+              disabled={props.isClosing || action().disabled}
+              onClick={() => {
+                if (!props.isClosing && !action().disabled)
+                  action().run()
+              }}
+            >
+              {action().label}
+            </button>
+          )}
         </Show>
         <Show when={props.onChooseParent}>
           {choose => <button type="button" role="menuitem" onClick={() => choose()()}>{props.onDetach ? 'Change Tab Parent…' : 'Make Child Tab…'}</button>}

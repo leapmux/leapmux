@@ -4010,3 +4010,120 @@ func TestClaudeRateLimitEventNeedsTheActiveWindow(t *testing.T) {
 		assert.Zero(t, sink.AutoCancelCount(), fields)
 	}
 }
+
+func TestRestartClaudeInit(t *testing.T) {
+	t.Parallel()
+	for _, id := range []string{"", "other", "expected"} {
+		t.Run("init "+id, func(t *testing.T) {
+			t.Parallel()
+			sink := &outputTestSink{}
+			a := newTestAgent(agent.NewProviderServices(sink))
+			a.sessionID = "expected"
+			a.resumeOutput = agent.NewResumeOutput("expected", "expected", func(agent.ResumeProof) error { return a.resumeOutput.CommitIfPending(func() error { return nil }) }, nil)
+			a.resumeFrames = providerkit.NewResumeFrames(a.resumeOutput)
+			a.HandleOutput([]byte(`{"type":"system","subtype":"init","isReplay":true,"session_id":"old"}`))
+			a.HandleOutput([]byte(`{"type":"system","subtype":"init","parent_tool_use_id":"child","session_id":"child"}`))
+			assert.Zero(t, sink.SessionIDCount())
+			a.HandleOutput([]byte(`{"type":"system","subtype":"init","session_id":"` + id + `"}`))
+			if id == "expected" {
+				assert.Equal(t, 1, sink.SessionIDCount())
+				assert.Equal(t, "expected", sink.LastSessionID())
+				a.HandleOutput([]byte(`{"type":"system","subtype":"init","session_id":"new"}`))
+				assert.Equal(t, "new", sink.LastSessionID())
+			} else {
+				assert.Empty(t, sink.SessionIDs())
+				assert.Equal(t, "expected", a.sessionID)
+			}
+		})
+	}
+}
+
+func TestRestartClaudeInitFirstDelivery(t *testing.T) {
+	t.Parallel()
+	for _, result := range []string{"match", "mismatch", "early result", "cancel", "timeout", "EOF"} {
+		t.Run(result, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
+			defer cancel()
+			clock := testutil.NewQuartzMock(t)
+			sink := &outputTestSink{}
+			input := make(chan []byte, 2)
+			writer := agenttest.NopStdin(agenttest.WriterFunc(func(data []byte) (int, error) {
+				input <- bytes.Clone(data)
+				return len(data), nil
+			}))
+			done := make(chan struct{})
+			close(done)
+			a := &Agent{
+				Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{
+					AgentID: "delayed", ProviderName: "claude", Stdin: writer, Ctx: ctx, Cancel: cancel, Clock: clock, ProcessDone: done,
+				}),
+				sessionID: "saved", sink: agent.NewProviderServices(sink), resumeBudget: time.Minute,
+			}
+			defer a.Process.Stop()
+			a.resumeOutput = agent.NewResumeOutput("saved", "saved", func(agent.ResumeProof) error {
+				return a.resumeOutput.CommitIfPending(func() error { return nil })
+			}, cancel)
+			a.resumeOutput.AwaitFirstInput()
+			a.resumeFrames = providerkit.NewResumeFrames(a.resumeOutput)
+			type response struct {
+				receipt agent.NativeInputReceipt
+				err     error
+			}
+			reply := make(chan response, 1)
+			go func() {
+				receipt, err := a.SendInput("first", nil)
+				reply <- response{receipt, err}
+			}()
+			var line []byte
+			select {
+			case line = <-input:
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			_, err := a.SendInputForSession("saved", "second", nil)
+			require.ErrorIs(t, err, agent.ErrAgentBusy)
+			_, err = a.SteerInput(agent.SteerRequest{})
+			require.ErrorIs(t, err, agent.ErrSteeringUnsupported)
+			select {
+			case <-reply:
+				t.Fatal("delivery completed before verification")
+			default:
+			}
+			switch result {
+			case "match", "early result":
+				if result == "early result" {
+					a.HandleOutput([]byte(`{"type":"result","subtype":"success","session_id":"saved"}`))
+				}
+				a.HandleOutput([]byte(`{"type":"system","subtype":"init","session_id":"saved"}`))
+			case "mismatch":
+				a.HandleOutput([]byte(`{"type":"system","subtype":"init","session_id":"foreign"}`))
+			case "EOF":
+				a.readerFinalReservation = make(chan struct{})
+				a.flushHeldAPIError()
+				select {
+				case <-a.readerFinalReservation:
+				default:
+					t.Fatal("unreleased reader")
+				}
+			case "timeout":
+				clock.Advance(time.Minute).MustWait(t.Context())
+			case "cancel":
+				cancel()
+			}
+			got := <-reply
+			if result == "match" || result == "early result" {
+				require.NoError(t, got.err)
+				assert.NotEmpty(t, got.receipt.InputID)
+				assert.Contains(t, string(line), got.receipt.InputID)
+				assert.Equal(t, "saved", got.receipt.SessionID)
+				assert.Equal(t, 1, sink.SessionIDCount())
+			} else {
+				assert.ErrorIs(t, got.err, agent.ErrDeliveryUncertain)
+				assert.Empty(t, got.receipt)
+				assert.Zero(t, sink.SessionIDCount())
+			}
+			assert.Empty(t, input)
+		})
+	}
+}

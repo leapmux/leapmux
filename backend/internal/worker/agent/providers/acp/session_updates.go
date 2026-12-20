@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
 // acpSessionUpdates buffers session/update notifications during initialization and session replacement.
@@ -14,6 +15,10 @@ import (
 type acpSessionUpdates struct {
 	mu        sync.Mutex
 	buffering bool
+	// During a manual resume, stage every notification in the same FIFO.
+	// An extension hook can reenter this buffer while it drains.
+	resuming    bool
+	resumeBytes int
 	// pending keeps standard and provider notifications in received order.
 	pending []bufferedSessionUpdate
 	// replayCutoff is the length of pending at the moment the reader routed the
@@ -26,6 +31,7 @@ type acpSessionUpdates struct {
 }
 
 type bufferedSessionUpdate struct {
+	startup       bool
 	sessionID     string
 	rootSessionID string
 	raw           json.RawMessage
@@ -111,6 +117,8 @@ func (b *Base) dispatchBufferedSessionUpdate(update bufferedSessionUpdate) {
 func (b *Base) beginSessionUpdates() {
 	b.sessionUpdates.mu.Lock()
 	b.sessionUpdates.buffering = true
+	b.sessionUpdates.resuming = b.resumeOutput != nil && !b.resumeOutput.OutputAdmitted()
+	b.sessionUpdates.resumeBytes = 0
 	b.sessionUpdates.replayCutoff = -1
 	b.sessionUpdates.mu.Unlock()
 }
@@ -138,13 +146,39 @@ func (b *Base) finishSessionUpdates() {
 	if !b.sessionUpdates.buffering {
 		return
 	}
-	pending := b.sessionUpdates.pending
 	cutoff := b.sessionUpdates.replayCutoff
-	b.sessionUpdates.pending = nil
-	b.sessionUpdates.buffering = false
 	b.sessionUpdates.replayCutoff = -1
-	for index, update := range pending {
-		if index < cutoff && update.dispatch == nil && isConversationReplay(update.raw) {
+	b.sessionUpdates.buffering = false
+	defer func() {
+		b.sessionUpdates.pending = nil
+		b.sessionUpdates.resuming = false
+		b.sessionUpdates.resumeBytes = 0
+	}()
+	if b.resumeOutput != nil && !b.resumeOutput.OutputAdmitted() {
+		return
+	}
+	for len(b.sessionUpdates.pending) > 0 {
+		update := b.sessionUpdates.pending[0]
+		b.sessionUpdates.pending[0] = bufferedSessionUpdate{}
+		b.sessionUpdates.pending = b.sessionUpdates.pending[1:]
+		replay := cutoff > 0
+		cutoff--
+		if update.startup {
+			b.sessionUpdates.resumeBytes -= len(update.raw)
+			line := providerkit.ParseLine(update.raw)
+			if replay && line.Method == acpMethodSessionUpdate && isConversationReplay(line.Params) {
+				continue
+			}
+			// Normal dispatch may take this lock. Keep resuming set so
+			// the reader queues later notifications behind this one.
+			func() {
+				b.sessionUpdates.mu.Unlock()
+				defer b.sessionUpdates.mu.Lock()
+				b.dispatchACPOutput(line)
+			}()
+			continue
+		}
+		if replay && update.dispatch == nil && isConversationReplay(update.raw) {
 			slog.Debug("Drop ACP session replay covered by the load reply", "provider", b.ProviderName(), "agent_id", b.AgentID())
 			continue
 		}

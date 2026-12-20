@@ -732,3 +732,39 @@ func TestUnchangedEnrichment_ChangesNothing(t *testing.T) {
 	assert.Equal(t, workerdb.StorageEnumValue(before.Completion), workerdb.StorageEnumValue(updated.Completion))
 	assert.Equal(t, before.SupplementalRevision+1, updated.SupplementalRevision)
 }
+
+func TestCapturedEnrichmentRestartRejection(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := manualRestartFixture(t)
+	row := seedRecoveryAgent(t, svc, "enrichment", "native")
+	sink := newTestRootOutputSink(t, svc.Output, row.ID, row.AgentProvider)
+	original := []byte(`{"text":"earlier"}`)
+	content := sink.CaptureMessage(agent.MessageContent{Original: original, Completion: agent.MessageCompletionComplete, IdempotencyKey: "prior"}, agent.SpanInfo{})
+	require.NoError(t, sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content, agent.SpanInfo{}))
+	stored, err := sink.ReadMessageByIdempotencyKey("native", "prior")
+	require.NoError(t, err)
+	require.NotNil(t, stored)
+	receipt := agent.NewMessageEnrichmentReceipt()
+	change := agent.MessageEnrichment{Publication: content.Publication, AgentSessionID: "native", Seq: stored.Seq, OriginalContent: original, Completion: agent.MessageCompletionInterrupted, WriteReceipt: receipt}
+	var candidate agent.ProviderServices
+	svc.startAgentFn = func(ctx context.Context, opts agent.Options, services agent.ProviderServices) (map[string]string, error) {
+		return svc.Agents.StartAgentWith(ctx, opts, services, func(_ context.Context, _ agent.Options, destination agent.ProviderServices) (agent.Agent, error) {
+			candidate = destination
+			return nil, assert.AnError
+		})
+	}
+	_, err = svc.restartAgent(t.Context(), &leapmuxv1.RestartAgentRequest{AgentId: row.ID})
+	require.Error(t, err)
+	require.NotNil(t, candidate)
+	written, err := candidate.EnrichMessage(change)
+	assert.ErrorIs(t, err, agent.ErrResumeUnverified)
+	assert.False(t, written)
+	_, _, _, committed := receipt.CommittedEnrichment()
+	assert.False(t, committed)
+	written, err = sink.EnrichMessage(change)
+	require.NoError(t, err)
+	assert.True(t, written)
+	_, revision, _, committed := receipt.CommittedEnrichment()
+	assert.True(t, committed)
+	assert.EqualValues(t, 1, revision)
+}

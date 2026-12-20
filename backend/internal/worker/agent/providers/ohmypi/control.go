@@ -88,6 +88,16 @@ func (h dialogHeader) deadline() time.Duration {
 	return providerkit.DialogTimeoutDuration(h.Timeout)
 }
 
+func blockingDialog(method string) bool {
+	switch method {
+	case contracts.OhMyPiDialogMethodSelect, contracts.OhMyPiDialogMethodConfirm,
+		contracts.OhMyPiDialogMethodInput, contracts.OhMyPiDialogMethodEditor,
+		contracts.OhMyPiDialogMethodForm:
+		return true
+	}
+	return false
+}
+
 // handleExtensionUIRequest routes one extension_ui_request frame.
 //
 // The dialog methods block omp until the host answers. Every dialog -- the form
@@ -100,15 +110,15 @@ func (a *Agent) handleExtensionUIRequest(raw []byte) {
 		slog.Warn("omp extension_ui_request decode failed", "agent_id", a.AgentID(), "error", err)
 		return
 	}
-	switch head.Method {
-	case contracts.OhMyPiDialogMethodSelect, contracts.OhMyPiDialogMethodConfirm,
-		contracts.OhMyPiDialogMethodInput, contracts.OhMyPiDialogMethodEditor,
-		contracts.OhMyPiDialogMethodForm:
+	if blockingDialog(head.Method) {
 		if head.ID == "" {
 			slog.Warn("omp dialog without an id", "agent_id", a.AgentID(), "method", head.Method)
 			return
 		}
 		a.publishDialog(head, raw)
+		return
+	}
+	switch head.Method {
 	case contracts.OhMyPiExtensionMethodCancel:
 		a.withdrawDialog(head.TargetID)
 	case contracts.OhMyPiExtensionMethodNotify, contracts.OhMyPiExtensionMethodOpenURL:

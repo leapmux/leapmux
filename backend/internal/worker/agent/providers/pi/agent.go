@@ -27,6 +27,8 @@ import (
 // Agent does not embed JSONRPCProcess because the marshal/decode shape differs.
 // It shares only the pending-map mechanics through Correlator[string].
 type Agent struct {
+	resumeOutput *agent.ResumeOutput
+	resumeFrames *providerkit.ResumeFrames
 	providerkit.Process
 	providerkit.Correlator[string]
 

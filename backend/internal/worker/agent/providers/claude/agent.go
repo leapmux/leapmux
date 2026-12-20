@@ -18,6 +18,10 @@ import (
 
 // Agent manages a single Claude Code process.
 type Agent struct {
+	resumeOutput        *agent.ResumeOutput
+	resumeFrames        *providerkit.ResumeFrames
+	resumeBudget        time.Duration
+	firstInputPending   bool
 	providerkit.Process // shared process lifecycle (Stop, Wait, Stderr, etc.)
 
 	model      string
@@ -621,6 +625,9 @@ func (a *Agent) SupportsSteering() bool { return true }
 // the CLI reads every block. The refusal depends on the input alone, so it
 // comes before the turn check.
 func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
+	if !a.resumeOutput.SettingsReady() {
+		return agent.NativeInputReceipt{}, agent.ErrSteeringUnsupported
+	}
 	classified := agent.ClassifyAttachments(request.Attachments)
 	for _, attachment := range classified {
 		if attachment.Kind != contracts.AttachmentMediaKindText && attachment.Kind != contracts.AttachmentMediaKindImage {
@@ -663,7 +670,17 @@ func (a *Agent) sendClaudeInput(expected *string, content string, attachments []
 	}
 	// Serialize input writes without blocking state updates or Stop on the process mutex.
 	a.inputMu.Lock()
-	defer a.inputMu.Unlock()
+	unlock := sync.OnceFunc(a.inputMu.Unlock)
+	defer unlock()
+	if a.firstInputPending {
+		return agent.NativeInputReceipt{}, agent.ErrAgentBusy
+	}
+	verify := !a.resumeOutput.SettingsReady()
+	if verify {
+		if _, _, err := a.resumeOutput.Decision(); err != nil {
+			return agent.NativeInputReceipt{}, err
+		}
+	}
 
 	a.Mu.Lock()
 	if err := providerkit.CheckInputSession(expected, a.sessionID); err != nil {
@@ -691,7 +708,49 @@ func (a *Agent) sendClaudeInput(expected *string, content string, attachments []
 	}
 	a.Mu.Unlock()
 	a.retireUnprovedClaudeReply(retired)
-	writeErr := a.WriteStdin(data)
+	if verify {
+		a.firstInputPending = true
+		defer func() { a.inputMu.Lock(); a.firstInputPending = false; a.inputMu.Unlock() }()
+		timer := a.Clock().NewTimer(a.resumeBudget, "Claude resume proof")
+		defer timer.Stop("Claude resume proof")
+		written, err := a.EnqueueStdin(data)
+		unlock()
+		if err != nil {
+			a.Mu.Lock()
+			if a.inputReply == reply {
+				a.inputReply = nil
+			}
+			a.awaitedInputRevision = 0
+			a.Mu.Unlock()
+			return agent.NativeInputReceipt{}, err
+		}
+		verified := a.resumeOutput.Settled()
+		for written != nil || verified != nil {
+			select {
+			case err := <-written:
+				if err != nil {
+					a.resumeOutput.Reject(err)
+					return agent.NativeInputReceipt{}, agent.ErrDeliveryUncertain
+				}
+				written = nil
+			case <-verified:
+				if !a.resumeOutput.SettingsReady() {
+					return agent.NativeInputReceipt{}, agent.ErrDeliveryUncertain
+				}
+				verified = nil
+			case <-timer.C:
+				a.resumeOutput.Reject(agent.ErrResumeUnverified)
+				return agent.NativeInputReceipt{}, agent.ErrDeliveryUncertain
+			case <-a.Context().Done():
+				a.resumeOutput.Reject(a.Context().Err())
+				return agent.NativeInputReceipt{}, agent.ErrDeliveryUncertain
+			}
+		}
+	}
+	var writeErr error
+	if !verify {
+		writeErr = a.WriteStdin(data)
+	}
 	a.Mu.Lock()
 	var receipt agent.NativeInputReceipt
 	if reply != nil {

@@ -16,7 +16,7 @@ import { workspaceBootstrapTimeoutMs } from '~/api/transport'
 import { onArtifactHistoryChange } from '~/components/artifacts/artifactHistory'
 import { createAgentComposerActionStateStore } from '~/components/chat/agentComposerActionState'
 import { useMarkdownLocalLinks } from '~/components/chat/markdownLocalLinks'
-import { AgentInputKind, AgentInputProcessRecoverySchema, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputRecoveryTargetSchema, AgentInputState, AgentProvider, AgentStartupPromptSchema, AgentStatus, LandmarkKind, MessageSource, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentInputKind, AgentInputProcessRecoverySchema, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputRecoveryTargetSchema, AgentInputState, AgentProvider, AgentRestartConfirmationSchema, AgentStartupPromptSchema, AgentStatus, LandmarkKind, MessageSource, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ArtifactAddressSchema, ArtifactBrowserProvenanceSchema, ArtifactRevisionSchema, ArtifactRevisionViewSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TabArtifactViewMode, TabDisplayMode, TabFileViewMode, TabPresentationSchema } from '~/generated/proto/leapmux/v1/tab_creation_pb'
@@ -46,6 +46,8 @@ import { useTestStorage } from '~/test-support/persistentStorage'
 import { installControllableResizeObserver } from '~/test-support/resizeObserverStub'
 import { createCanonicalTabPublisher } from '~/test-support/tabPublication'
 import { createTestFloatingWindowStore, createTestTabStores } from '~/test-support/tabStores'
+import { createAgentInputRecoveryOperations } from './agentInputRecoveryOperations'
+import { createAgentRestart } from './agentRestart'
 import { createMobileOverlayState } from './MobileLayout'
 import { mruAgentEditorDeps } from './mruAgentEditorDeps'
 import { createTileRenderer } from './TileRenderer'
@@ -262,6 +264,7 @@ const advanceAgentReadPosition = vi.hoisted(() => vi.fn(async () => ({})))
 const renameTerminal = vi.hoisted(() => vi.fn(async () => ({})))
 const enqueueAgentInput = vi.hoisted(() => vi.fn(async () => ({ snapshot: undefined })))
 const advanceAgentInputQueue = vi.hoisted(() => vi.fn(async (): Promise<{ snapshot: AgentInputQueueSnapshot | undefined }> => ({ snapshot: undefined })))
+const inspectAgentRestart = vi.hoisted(() => vi.fn())
 const listAgentInputRecoveries = vi.hoisted(() => vi.fn())
 const recoverAgentInputProcess = vi.hoisted(() => vi.fn())
 const publishArtifact = vi.hoisted(() => vi.fn())
@@ -275,6 +278,7 @@ vi.mock('~/api/workerRpc', async (importOriginal) => {
     },
     workerAgent: {
       ...actual.workerAgent,
+      inspectAgentRestart,
       renameAgent,
       getAgentMessages,
       getAgentReadPosition,
@@ -407,6 +411,25 @@ interface RenderRendererOptions {
 function renderRenderer(s: RendererSetup, focusedTileId: string, options: RenderRendererOptions = {}) {
   const forceScrollToBottomRef = options.forceScrollToBottomRef ?? createImperativeRef<() => void>()
   return render(() => {
+    const queues = options.agentInputQueueStore ?? createAgentInputQueueStore()
+    const signal = new AbortController().signal
+    const workerName = (id: string) => id
+    const restart = createAgentRestart({
+      view: s.view,
+      account: () => ({ userId: 'user', signal }),
+      layoutState: s.harness.bridge.speculativeState,
+      renderedTabs: () => Object.values(s.harness.bridge.speculativeState()?.tabs ?? {}),
+      writable: () => !options.isActiveWorkspaceArchived?.(),
+      online: () => true,
+      owned: () => true,
+      blocked: () => false,
+      workerName,
+      workspaceName: id => id,
+      reveal: vi.fn(),
+      focused: () => undefined,
+      queues,
+      recovery: createAgentInputRecoveryOperations({ view: s.view, store: queues, workerName }),
+    })
     const r = createTileRenderer({
       agentComposerActionStates: options.agentComposerActionStates ?? createAgentComposerActionStateStore(),
       // Same factory production uses, so the test exercises the real
@@ -423,7 +446,7 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
         metadata: s.metadata,
         selection: s.selection,
         chatStore: options.chatStore ?? createChatStore(),
-        agentInputQueueStore: options.agentInputQueueStore ?? createAgentInputQueueStore(),
+        agentInputQueueStore: queues,
         controlStore: options.controlStore ?? createControlStore(),
         agentActivityStore: createAgentActivityStore(),
         layoutStore: s.layoutStore,
@@ -487,6 +510,8 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
         activeWorkspace: options.activeWorkspace ?? (() => ({ id: s.workspaceId })),
       },
       tab: {
+        restart,
+        tabItemOps: { restartAction: restart.actionFor },
         handleTabSelect: options.handleTabSelect ?? (() => {}),
         handleTabClose: s.handleTabClose as (tab: Tab) => Promise<boolean>,
         closeTabTree: options.closeTabTree ?? (async () => true),
@@ -555,6 +580,21 @@ afterEach(() => {
   advanceAgentInputQueue.mockReset()
   advanceAgentInputQueue.mockResolvedValue({ snapshot: undefined })
   listAgentInputRecoveries.mockReset()
+  inspectAgentRestart.mockReset().mockImplementation(async (_worker, { agentId }) => {
+    const id = agentId === 'a1'
+      ? 4
+      : 7
+    return {
+      snapshot: create(AgentRestartConfirmationSchema, {
+        agentId,
+        agentProvider: AgentProvider.CODEX,
+        outputGeneration: BigInt(id),
+        processInstanceId: `process-${id}`,
+        agentSessionId: `session-${id}`,
+        sessionLifetimeId: 'lifetime',
+      }),
+    }
+  })
   setupCleanups.splice(0).forEach(dispose => dispose())
   setLayoutBridge(null)
   fileViewerState.props = undefined
@@ -1671,8 +1711,8 @@ describe('createTileRenderer recovery dialog', () => {
     })
     const [composerShown, setComposerShown] = createSignal(true)
     renderRenderer(s, tileId, { withComposer: true, composerShown, agentInputQueueStore: queues })
-    await fireEvent.click(screen.getByTestId('queue-pause-button'))
-    await waitFor(() => expect(screen.getByTestId('input-recovery-summary')).toHaveTextContent('1 Codex tab on 1 worker'))
+    await fireEvent.click(screen.getByTestId('queue-pause-banner-resume'))
+    await waitFor(() => expect(screen.getByTestId('input-recovery-summary')).toHaveTextContent('1 Codex tab on worker-1'))
     const dialog = screen.getByTestId('input-recovery-dialog')
 
     // The shell replaces only the editor when the responsive layout changes.
@@ -1680,7 +1720,7 @@ describe('createTileRenderer recovery dialog', () => {
     expect(screen.queryByTestId('agent-editor-panel')).not.toBeInTheDocument()
     expect(screen.getByTestId('input-recovery-dialog')).toBe(dialog)
     setComposerShown(true)
-    await fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Recover all Codex tabs with login issues' }))
+    await fireEvent.click(within(dialog).getByRole('radio', { name: /All Workers/ }))
     await fireEvent.click(within(dialog).getByRole('button', { name: 'Recover login' }))
     expect(recoverAgentInputProcess).toHaveBeenCalledTimes(2)
     expect(recoverAgentInputProcess).toHaveBeenCalledWith(
@@ -1688,6 +1728,9 @@ describe('createTileRenderer recovery dialog', () => {
       { agentId: 'a1', recovery: firstRecovery },
       {
         timeoutMs: workspaceBootstrapTimeoutMs(),
+        assertBeforeSend: expect.any(Function),
+        retryUnavailable: false,
+        signal: expect.any(AbortSignal),
       },
     )
     expect(recoverAgentInputProcess).toHaveBeenCalledWith(
@@ -1695,6 +1738,9 @@ describe('createTileRenderer recovery dialog', () => {
       { agentId: 'a2', recovery: secondRecovery },
       {
         timeoutMs: workspaceBootstrapTimeoutMs(),
+        assertBeforeSend: expect.any(Function),
+        retryUnavailable: false,
+        signal: expect.any(AbortSignal),
       },
     )
 
@@ -1703,7 +1749,7 @@ describe('createTileRenderer recovery dialog', () => {
     setComposerShown(true)
     expect(screen.getByTestId('agent-editor-panel')).toHaveAttribute('data-agent-id', 'a2')
     // A second editor cannot replace an approval whose requests are running.
-    await fireEvent.click(screen.getByTestId('queue-pause-button'))
+    await fireEvent.click(screen.getByTestId('queue-pause-banner-resume'))
     expect(screen.getByTestId('input-recovery-dialog')).toBe(dialog)
     expect(listAgentInputRecoveries).toHaveBeenCalledTimes(2)
     expect(within(dialog).getByRole('button', { name: 'Recover login' })).toBeDisabled()
@@ -2468,8 +2514,68 @@ describe('createTileRenderer advanceFocusedInputQueue', () => {
     expect(advanceAgentInputQueue).not.toHaveBeenCalled()
   })
 
+  it('keeps a recovery pause with no proposal even with an offered answer', async () => {
+    const { renderer } = setupAdvance({
+      dispatch: QueuedInputDispatch.STEER,
+      snapshot: create(AgentInputQueueSnapshotSchema, {
+        revision: 1n,
+        pauseReason: AgentInputQueuePauseReason.PROCESS_RECOVERY,
+        items: [
+          {
+            id: 'q',
+            kind: AgentInputKind.QUESTION_ANSWER,
+            state: AgentInputState.QUEUED,
+            canSteer: true,
+          },
+        ],
+      }),
+    })
+    await renderer.advanceFocusedInputQueue()
+    expect(advanceAgentInputQueue).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('input-recovery-dialog')).toBeNull()
+  })
+
+  it.each([2n, 3n])('keeps a clean watch snapshot ahead of an Advance reply at revision %s', async (revision) => {
+    const pending = deferred<{ snapshot: ReturnType<typeof create<typeof AgentInputQueueSnapshotSchema>> }>()
+    advanceAgentInputQueue.mockReturnValueOnce(pending.promise)
+    const { renderer, agentInputQueueStore } = setupAdvance({
+      dispatch: QueuedInputDispatch.STEER,
+      snapshot: create(AgentInputQueueSnapshotSchema, {
+        revision: 1n,
+        items: [
+          {
+            id: 'u',
+            kind: AgentInputKind.USER_MESSAGE,
+            state: AgentInputState.QUEUED,
+            canSteer: true,
+          },
+        ],
+      }),
+    })
+    const press = renderer.advanceFocusedInputQueue()
+    expect(advanceAgentInputQueue).toHaveBeenCalledOnce()
+    const clean = create(AgentInputQueueSnapshotSchema, { revision: 3n })
+    agentInputQueueStore.apply('a1', clean)
+    pending.resolve({
+      snapshot: create(AgentInputQueueSnapshotSchema, {
+        revision,
+        processRecovery: recovery(),
+      }),
+    })
+    await press
+    expect(agentInputQueueStore.get('a1')).toEqual(clean)
+    expect(screen.queryByTestId('input-recovery-dialog')).toBeNull()
+  })
+
   it('opens login recovery directly without an RPC when recovery blocks the queue', async () => {
-    listAgentInputRecoveries.mockResolvedValue({ targets: [] })
+    listAgentInputRecoveries.mockResolvedValue({
+      targets: [
+        create(AgentInputRecoveryTargetSchema, {
+          agentId: 'a1',
+          recovery: recovery(),
+        }),
+      ],
+    })
     const { renderer } = setupAdvance({
       dispatch: QueuedInputDispatch.STEER,
       snapshot: create(AgentInputQueueSnapshotSchema, {
@@ -2494,21 +2600,35 @@ describe('createTileRenderer advanceFocusedInputQueue', () => {
     expect(screen.getByTestId('input-recovery-dialog')).toBeInTheDocument()
   })
 
-  it('opens login recovery after advancing a steerable head while the tab remains focused across a composer remount', async () => {
+  it('opens login recovery after advancing a later answer while the tab remains focused across a composer remount', async () => {
     const pending = deferred<{ snapshot: ReturnType<typeof create<typeof AgentInputQueueSnapshotSchema>> }>()
     advanceAgentInputQueue.mockReturnValueOnce(pending.promise)
-    listAgentInputRecoveries.mockResolvedValue({ targets: [] })
+    listAgentInputRecoveries.mockResolvedValue({
+      targets: [
+        create(AgentInputRecoveryTargetSchema, {
+          agentId: 'a1',
+          recovery: recovery(),
+        }),
+      ],
+    })
     const [composerShown, setComposerShown] = createSignal(true)
     const { renderer } = setupAdvance({
       composerShown,
       dispatch: QueuedInputDispatch.STEER,
       snapshot: create(AgentInputQueueSnapshotSchema, {
         revision: 1n,
-        pauseReason: AgentInputQueuePauseReason.PROCESS_RECOVERY,
+        pauseReason: AgentInputQueuePauseReason.UNSPECIFIED,
         processRecovery: recovery(),
         items: [
           {
+            id: 'feedback',
+            kind: AgentInputKind.CONTROL_FEEDBACK,
+            state: AgentInputState.QUEUED,
+            reorderSegment: 1,
+          },
+          {
             id: 'q1',
+            reorderSegment: 1,
             text: 'yes',
             kind: AgentInputKind.QUESTION_ANSWER,
             state: AgentInputState.QUEUED,

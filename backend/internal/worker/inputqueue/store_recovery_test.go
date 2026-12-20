@@ -69,7 +69,7 @@ func TestRecoveryResumeKeepsFailedUncertainAndManualState(t *testing.T) {
 			}
 			before, err := store.Snapshot(t.Context(), "agent-1")
 			require.NoError(t, err)
-			_, previous, err := store.pauseForInputRecovery(t.Context(), "agent-1")
+			_, previous, err := store.pauseForInputRecovery(t.Context(), "agent-1", leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_PROCESS_RECOVERY)
 			require.NoError(t, err)
 			after, changed, err := store.finishInputRecovery(t.Context(), "agent-1", previous, true, leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_UNSPECIFIED)
 			require.NoError(t, err)
@@ -129,7 +129,7 @@ func TestRecoveryRefusalRestoresThePreviousPause(t *testing.T) {
 				_, err := database.ExecContext(t.Context(), "UPDATE agent_input_queue_state SET pause_reason = ?, pause_owner = ? WHERE agent_id = ?", paused.reason, paused.owner, "agent-1")
 				require.NoError(t, err)
 			}
-			_, previous, err := store.pauseForInputRecovery(t.Context(), "agent-1")
+			_, previous, err := store.pauseForInputRecovery(t.Context(), "agent-1", leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_PROCESS_RECOVERY)
 			require.NoError(t, err)
 			_, _, err = store.finishInputRecovery(t.Context(), "agent-1", previous, false, leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_AGENT_STOPPED)
 			require.NoError(t, err)
@@ -145,7 +145,7 @@ func TestRecoveryCompletionPreservesReplacementWorkAndNewPauseAuthority(t *testi
 		t.Run(newPause, func(t *testing.T) {
 			t.Parallel()
 			_, store := newStoreFixture(t)
-			_, previous, err := store.pauseForInputRecovery(t.Context(), "agent-1")
+			_, previous, err := store.pauseForInputRecovery(t.Context(), "agent-1", leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_PROCESS_RECOVERY)
 			require.NoError(t, err)
 			_, _, err = store.TurnStarted(t.Context(), "agent-1", true)
 			require.NoError(t, err)

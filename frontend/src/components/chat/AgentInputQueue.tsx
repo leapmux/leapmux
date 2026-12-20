@@ -22,14 +22,14 @@ import { DragHandle } from '~/components/common/DragHandle'
 import { Icon } from '~/components/common/Icon'
 import { Tooltip } from '~/components/common/Tooltip'
 import { GuardedPointerSensor } from '~/components/shell/guardedPointerSensor'
-import { AgentInputKind, AgentInputState } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentInputKind, AgentInputQueuePauseReason, AgentInputState } from '~/generated/proto/leapmux/v1/agent_pb'
 import { formatLocalDateTime } from '~/lib/dateFormat'
 import { attachDragActivators } from '~/lib/dragActivators'
 import { createGuardedSortableRow } from '~/lib/dragRow'
 import { formatBytes } from '~/lib/formatBytes'
 import { createKeyedRows, KeyedFor } from '~/lib/keyedRows'
 import * as styles from './AgentInputQueue.css'
-import { dragIdOf, isDeliveryFailedState, isLockedInputState, movableSegmentIds, queueHeadIndex, queueRowAction, resolveQueueDrop, resolveQueueMove, shareReorderSegment } from './agentInputQueuePolicy'
+import { dragIdOf, isDeliveryFailedState, isLockedInputState, movableSegmentIds, queueHeadIndex, queueRowAction, requiresLoginRecovery, resolveQueueDrop, resolveQueueMove, shareReorderSegment } from './agentInputQueuePolicy'
 import { agentMessageSenderLabel } from './agentMessageSender'
 import { ClippedMarkdownPreview } from './ClippedMarkdownPreview'
 import { capitalize } from './rendererUtils'
@@ -60,7 +60,6 @@ export interface AgentInputQueueProps {
   onDelete: (item: QueuedAgentInput) => void
   onMove: (item: QueuedAgentInput, beforeInputId: string) => void
   onRetry: (item: QueuedAgentInput, confirmUncertain: boolean) => void
-  onRecover?: () => void
   onSteer: (item: QueuedAgentInput) => void
   onPreempt: (item: QueuedAgentInput) => void
 }
@@ -375,7 +374,8 @@ export const AgentInputQueue: Component<AgentInputQueueProps> = (props) => {
     // for this row: it can only add a false term.
     const requiresTakeover = () => editedByOther() || (!item().editOwnerClientId && anyItemIsEdited())
     const retryable = () => isDeliveryFailedState(item().state)
-    const canRecover = () => !!props.snapshot?.processRecovery && !!props.onRecover && isHead() && !isLocked() && !item().editOwnerClientId
+    const heldDiagnostic = () => isHead() && item().state === AgentInputState.QUEUED
+      && props.snapshot?.pauseReason === AgentInputQueuePauseReason.PROCESS_RECOVERY
     // The edit slot holds ONE button, and who owns the edit decides
     // which. A memo keeps the five cases in one place, so the icon,
     // the name and the handler of a case cannot drift apart.
@@ -482,7 +482,14 @@ export const AgentInputQueue: Component<AgentInputQueueProps> = (props) => {
               {` · ${attachmentLabel(item())}`}
             </Show>
           </div>
-          <Show when={item().error}><div class={styles.error}>{item().error}</div></Show>
+          <Show when={item().error}>
+            <Show when={heldDiagnostic()} fallback={<div class={styles.error}>{item().error}</div>}>
+              <details>
+                <summary>Details</summary>
+                <div class={styles.error}>{item().error}</div>
+              </details>
+            </Show>
+          </Show>
         </div>
         <div class={styles.actions}>
           <RowAction
@@ -520,15 +527,12 @@ export const AgentInputQueue: Component<AgentInputQueueProps> = (props) => {
           >
             <Icon icon={Trash} size="xs" />
           </ConfirmButton>
-          <Show when={isHead() && retryable() && !item().editOwnerClientId && !canRecover()}>
+          <Show when={isHead() && retryable() && !item().editOwnerClientId && !requiresLoginRecovery(props.snapshot)}>
             <RowAction
               icon={RotateCcw}
               label="Retry"
               onClick={() => props.onRetry(item(), item().state === AgentInputState.DELIVERY_UNCERTAIN)}
             />
-          </Show>
-          <Show when={canRecover()}>
-            <LabelledRowAction icon={RotateCcw} label="Recover login" tooltip="Recover login" onClick={() => props.onRecover?.()} />
           </Show>
           {/*
             Steer and Preempt stay last, so the one button that still shows a

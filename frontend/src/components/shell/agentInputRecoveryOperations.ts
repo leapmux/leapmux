@@ -1,20 +1,67 @@
-import type { AgentInputProcessRecovery } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { AgentInputProcessRecovery, AgentInputQueueSnapshot } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { InputRecoveryActions, InputRecoveryDiscovery, InputRecoveryResult, InputRecoveryTarget, InputRecoveryWorkerFailure } from '~/models/agentInputRecovery'
 import type { createAgentInputQueueStore } from '~/stores/agentInputQueue.store'
 import type { TabView } from '~/stores/tabView'
 import { clone } from '@bufbuild/protobuf'
+import { Code } from '@connectrpc/connect'
 import { workspaceBootstrapTimeoutMs } from '~/api/transport'
 import { workerAgentInput } from '~/api/workerRpc'
-import { AgentInputProcessRecoverySchema, AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import { requiresLoginRecovery } from '~/components/chat/agentInputQueuePolicy'
+import { AgentInputProcessRecoverySchema, AgentInputQueuePauseReason } from '~/generated/proto/leapmux/v1/agent_pb'
+import { RpcErrorReason } from '~/generated/proto/leapmux/v1/channel_pb'
+import { ChannelError } from '~/lib/channelError'
 import { formatErrorMessage } from '~/lib/errors'
 import { mapWithConcurrency } from '~/lib/mapWithConcurrency'
-import { inputRecoveryTargetKey } from '~/models/agentInputRecovery'
+import { inputRecoveryTargetKey, sameRecovery, validRecovery } from '~/models/agentInputRecovery'
 import { isAgentTab } from '~/stores/tab.types'
 
-const REQUEST_CONCURRENCY = 4
+export const REQUEST_CONCURRENCY = 4
+
+type QueueStore = Pick<ReturnType<typeof createAgentInputQueueStore>, 'apply' | 'get'>
+
+export function sameRecoverySnapshot(current: AgentInputQueueSnapshot | undefined, reply: AgentInputQueueSnapshot): boolean {
+  return current?.revision === reply.revision && sameRecovery(current.processRecovery, reply.processRecovery)
+    && (current.pauseReason === AgentInputQueuePauseReason.PROCESS_RECOVERY) === (reply.pauseReason === AgentInputQueuePauseReason.PROCESS_RECOVERY)
+}
+
+// The Worker samples the process separately from the persisted queue revision.
+// Two replies at the same revision cannot order a change in process identity.
+export function applyRecoverySnapshot(store: QueueStore, id: string, reply: AgentInputQueueSnapshot | undefined): reply is AgentInputQueueSnapshot {
+  if (!reply || reply.revision < 0n || !Array.isArray(reply.items) || (reply.processRecovery && !validRecovery(reply.processRecovery)))
+    return false
+  const current = store.get(id)
+  if (current?.revision === reply.revision && !sameRecoverySnapshot(current, reply))
+    return false
+  return store.apply(id, reply) && sameRecoverySnapshot(store.get(id), reply)
+}
+
+export function replacementFailure(error: unknown) {
+  if (error instanceof ChannelError && error.source === 'rpc') {
+    if (error.code === Code.FailedPrecondition) {
+      if (error.reason === RpcErrorReason.AGENT_LOGIN_REQUIRED)
+        return 'login'
+      if (error.reason === RpcErrorReason.AGENT_RESTART_FAILED)
+        return 'failed'
+      if (error.reason === RpcErrorReason.AGENT_RESTART_STALE)
+        return 'skipped'
+    }
+    if ([
+      Code.Aborted,
+      Code.InvalidArgument,
+      Code.NotFound,
+      Code.PermissionDenied,
+      Code.Unauthenticated,
+      Code.Unimplemented,
+      Code.FailedPrecondition,
+    ].includes(error.code)) {
+      return 'refused'
+    }
+  }
+  return 'unconfirmed'
+}
 
 function copyRecovery(recovery: AgentInputProcessRecovery): AgentInputProcessRecovery {
-  if (recovery.outputGeneration <= 0n || !recovery.agentSessionId || !recovery.processInstanceId || recovery.agentProvider === AgentProvider.UNSPECIFIED)
+  if (!validRecovery(recovery))
     throw new Error('The recovery target is incomplete. Reopen Recover login and try again.')
   return clone(AgentInputProcessRecoverySchema, recovery)
 }
@@ -31,6 +78,7 @@ function copyTarget(target: InputRecoveryTarget): InputRecoveryTarget {
 type WorkerDiscovery = {
   kind: 'targets'
   targets: readonly InputRecoveryTarget[]
+  originChanged: boolean
 } | {
   kind: 'failure'
   failure: InputRecoveryWorkerFailure
@@ -38,7 +86,7 @@ type WorkerDiscovery = {
 
 export function createAgentInputRecoveryOperations(deps: {
   view: Pick<TabView, 'all' | 'getAgentTab'>
-  store: Pick<ReturnType<typeof createAgentInputQueueStore>, 'apply'>
+  store: QueueStore
   workerName: (workerId: string) => string
 }): InputRecoveryActions {
   const captureTarget = (agentId: string, recovery: AgentInputProcessRecovery): InputRecoveryTarget => {
@@ -55,28 +103,40 @@ export function createAgentInputRecoveryOperations(deps: {
     }
   }
 
-  const discoverTargets = async (current: InputRecoveryTarget): Promise<InputRecoveryDiscovery> => {
+  const discoverTargets: InputRecoveryActions['discoverTargets'] = async (current, placements, guard): Promise<InputRecoveryDiscovery> => {
     const captured = copyTarget(current)
     const currentKey = inputRecoveryTargetKey(captured)
     // Capture placement once. Tabs created after discovery are not approved by
     // an already open dialog, and tabs on other workers retain their channels.
-    const knownTabs = deps.view.all().filter(isAgentTab).flatMap(tab => tab.workerId
+    const knownTabs = placements ?? deps.view.all().filter(isAgentTab).flatMap(tab => tab.workerId
       ? [
           { workerId: tab.workerId, agentId: tab.id },
         ]
       : [])
     const knownKeys = new Set(knownTabs.map(inputRecoveryTargetKey))
-    knownKeys.add(currentKey)
+    if (!placements)
+      knownKeys.add(currentKey)
     const workerIds = [
       ...new Set([
-        captured.workerId,
+        ...(!placements
+          ? [captured.workerId]
+          : []),
         ...knownTabs.map(tab => tab.workerId),
       ]),
     ]
     const readings = await mapWithConcurrency<string, WorkerDiscovery>(workerIds, REQUEST_CONCURRENCY, async (workerId) => {
       const workerName = deps.workerName(workerId)
       try {
-        const response = await workerAgentInput.listAgentInputRecoveries(workerId, { agentProvider: captured.recovery.agentProvider })
+        const assertBeforeSend = () => {
+          if (guard && (guard.signal.aborted || !knownTabs.some(tab => tab.workerId === workerId && guard.current(tab.agentId, workerId))))
+            throw new Error('The Worker is unavailable.')
+        }
+        assertBeforeSend()
+        const request = { agentProvider: captured.recovery.agentProvider }
+        const response = guard
+          ? await workerAgentInput.listAgentInputRecoveries(workerId, request, { signal: guard.signal, assertBeforeSend, retryUnavailable: false })
+          : await workerAgentInput.listAgentInputRecoveries(workerId, request)
+        assertBeforeSend()
         const targets: InputRecoveryTarget[] = []
         const seen = new Set<string>()
         for (const record of response.targets) {
@@ -95,10 +155,12 @@ export function createAgentInputRecoveryOperations(deps: {
             title: record.title,
             recovery: copyRecovery(record.recovery),
           }
+          if (key === currentKey && !sameRecovery(captured.recovery, target.recovery))
+            return { kind: 'targets', targets: [], originChanged: true }
           if (key !== currentKey)
             targets.push(target)
         }
-        return { kind: 'targets', targets }
+        return { kind: 'targets', targets, originChanged: workerId === captured.workerId && !seen.has(currentKey) }
       }
       catch (error) {
         return {
@@ -120,42 +182,118 @@ export function createAgentInputRecoveryOperations(deps: {
         related.push(...reading.targets)
     }
     related.sort((left, right) => left.workerName.localeCompare(right.workerName) || left.title.localeCompare(right.title) || left.agentId.localeCompare(right.agentId))
+    const originChanged = readings.some(reading => reading.kind === 'targets' && reading.originChanged)
     return {
       current: captured,
-      targets: [captured, ...related],
+      originChanged,
+      targets: originChanged
+        ? []
+        : knownKeys.has(currentKey)
+          ? [captured, ...related]
+          : related,
       failures,
     }
   }
 
-  const recoverTargets = async (targets: readonly InputRecoveryTarget[]): Promise<readonly InputRecoveryResult[]> => {
+  const reconcileLogin: InputRecoveryActions['reconcileLogin'] = async (target, guard) => {
+    const { workerId, agentId, workerName } = target
+    const assertBeforeSend = () => {
+      if (guard.signal.aborted || !guard.current(agentId, workerId))
+        throw new Error('The tab changed.')
+    }
+    const check = `Check the tab and its queue on ${workerName}.`
+    try {
+      assertBeforeSend()
+      const { snapshot } = await workerAgentInput.listAgentInputQueue(workerId, { agentId }, {
+        signal: guard.signal,
+        assertBeforeSend,
+        retryUnavailable: false,
+      })
+      assertBeforeSend()
+      if (!applyRecoverySnapshot(deps.store, agentId, snapshot))
+        return check
+      if (snapshot.processRecovery)
+        return `Sign in on ${workerName}, then choose Recover login again.`
+    }
+    catch {
+      // A failed read cannot change a known failure into a success.
+    }
+    return check
+  }
+
+  const recoverTargets: InputRecoveryActions['recoverTargets'] = async (targets, guard, completed) => {
     const captured = Array.from(targets, copyTarget)
     const keys = captured.map(inputRecoveryTargetKey)
     if (new Set(keys).size !== keys.length)
       throw new Error('Each tab can occur only once in a recovery approval.')
-    return mapWithConcurrency<InputRecoveryTarget, InputRecoveryResult>(captured, REQUEST_CONCURRENCY, async (target) => {
+    const current = (id: string, worker: string) => deps.view.getAgentTab(id)?.workerId === worker
+      && (!guard || (!guard.signal.aborted && guard.current(id, worker)))
+    const previous = new Map(captured.map(target => [
+      target.agentId,
+      deps.store.get(target.agentId),
+    ]))
+    const recover = async (target: InputRecoveryTarget): Promise<InputRecoveryResult> => {
+      const { workerId, agentId, workerName, recovery } = target
+      let refused = false
+      const assertBeforeSend = () => {
+        const snapshot = deps.store.get(agentId)
+        const proposal = snapshot?.processRecovery
+        const changed = proposal
+          ? !sameRecovery(proposal, recovery)
+          : !!previous.get(agentId)?.processRecovery || previous.get(agentId)?.revision !== snapshot?.revision
+        if (changed || !current(agentId, workerId) || guard?.canSend?.(agentId) === false) {
+          refused = true
+          throw new Error('The tab or login issue changed.')
+        }
+      }
       try {
-        const response = await workerAgentInput.recoverAgentInputProcess(
-          target.workerId,
-          { agentId: target.agentId, recovery: target.recovery },
-          {
-            timeoutMs: workspaceBootstrapTimeoutMs(),
-          },
-        )
-        if (!response.snapshot)
-          throw new Error('Recovery could not be confirmed. Check this tab before trying again.')
-        deps.store.apply(target.agentId, response.snapshot)
-        if (response.snapshot.processRecovery)
-          throw new Error('The worker still reports a login issue. Sign in on that worker, then reopen Recover login.')
+        assertBeforeSend()
+        const { snapshot } = await workerAgentInput.recoverAgentInputProcess(workerId, { agentId, recovery }, {
+          timeoutMs: workspaceBootstrapTimeoutMs(),
+          retryUnavailable: false,
+          assertBeforeSend,
+          ...(guard && { signal: guard.signal }),
+        })
+        if (!current(agentId, workerId) || !applyRecoverySnapshot(deps.store, agentId, snapshot))
+          return { target, status: 'unconfirmed', message: 'Check this tab before trying again.' }
+        if (requiresLoginRecovery(snapshot)) {
+          return {
+            target,
+            status: 'failed',
+            message: snapshot.processRecovery
+              ? `Sign in on ${workerName}, then choose Recover login again.`
+              : `Check the startup error and the queue on ${workerName}.`,
+          }
+        }
         return { target, status: 'recovered' }
       }
       catch (error) {
+        const status = refused
+          ? 'skipped'
+          : replacementFailure(error)
+        if (status === 'login') {
+          const message = await reconcileLogin(target, { current, signal: guard?.signal ?? new AbortController().signal })
+          return { target, status: 'failed', message }
+        }
         return {
           target,
-          status: 'unconfirmed',
-          message: formatErrorMessage(error, 'Recovery could not be confirmed.'),
+          status,
+          message: status === 'failed'
+            ? `Check the startup error and the queue on ${workerName}.`
+            : formatErrorMessage(error, 'Recovery could not be confirmed.'),
         }
       }
+    }
+    return mapWithConcurrency(captured, REQUEST_CONCURRENCY, async (target) => {
+      const result = await recover(target)
+      completed?.(result)
+      return result
     })
   }
-  return { captureTarget, discoverTargets, recoverTargets }
+  return {
+    captureTarget,
+    discoverTargets,
+    recoverTargets,
+    reconcileLogin,
+  }
 }

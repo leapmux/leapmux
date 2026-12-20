@@ -1016,3 +1016,12 @@ func (a *Agent) closeAllShells() {
 		providerkit.LogRegistryRefusal("ohmypi", "close", a.sink.CloseBackgroundTask(rowKey, bgtask.StatusStopped))
 	}
 }
+
+func (a *Agent) ChildRouteReady(key string) bool {
+
+	a.Mu.Lock()
+	defer a.Mu.Unlock()
+	child := a.childForKeyLocked(key)
+	return child != nil && child.conv != nil
+
+}

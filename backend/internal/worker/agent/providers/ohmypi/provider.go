@@ -3,12 +3,15 @@ package ohmypi
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"os"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/util/jsonfield"
 	"github.com/leapmux/leapmux/internal/util/optionmap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/sessionstore"
 )
 
 // ompProvider is Oh My Pi's stateless plugin for its native protocol.
@@ -121,4 +124,32 @@ func (ompProvider) ResolveProviderData(content agent.MessageContent) []byte {
 		return content.Original
 	}
 	return resolved
+}
+
+func (ompProvider) ResumeFileIdentity(handle string) (string, bool, error) {
+	if !providerkit.SessionFileHandleIsPath(handle) {
+		return "", false, nil
+	}
+	id, err := restartFileIdentity(handle)
+	return id, true, err
+}
+
+func restartFileIdentity(path string) (string, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() {
+		return "", errors.New("the selected session is not a regular file")
+	}
+	lines, _, err := sessionstore.JSONLHead(path, sessionstore.JSONLProbeBytes)
+	if err != nil {
+		return "", err
+	}
+	if len(lines) > 0 {
+		if id := ohMyPiHeaderSessionID(lines); id != "" {
+			return id, nil
+		}
+	}
+	return "", errors.New("the selected file has no valid session ID")
 }

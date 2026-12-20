@@ -36,6 +36,8 @@ func registerSysInfoHandlers(d ownerOnlyRegistrar, svc *Service) {
 	})
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerSystemServiceGetBrowserAvailabilityProcedure, dispatchPlain, svc.handleGetBrowserAvailability)
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerSystemServiceRenameWorkerProcedure, dispatchTracked, svc.handleRenameWorker)
+	registerOwnerGuarded(d.withMetadataOnlyPayloadLogs(), leapmuxv1connect.WorkerSystemServiceReviewHermesGatewayRestartProcedure, dispatchTracked, svc.handleReviewHermesGatewayRestart)
+	registerOwnerGuarded(d.withMetadataOnlyPayloadLogs(), leapmuxv1connect.WorkerSystemServiceRestartHermesGatewayProcedure, dispatchTracked, svc.handleRestartHermesGateway)
 	registerSkillsHandlers(d, svc)
 	registerDevtools(d, svc)
 }

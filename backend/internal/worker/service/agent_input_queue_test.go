@@ -883,7 +883,7 @@ func TestAgentProcessExitPausesRootAndChildQueues(t *testing.T) {
 func TestSendQueueErrorMapsSteeringStateToFailedPrecondition(t *testing.T) {
 	t.Parallel()
 
-	for _, queueErr := range []error{inputqueue.ErrTurnEnded, inputqueue.ErrSteeringState, inputqueue.ErrScheduled} {
+	for _, queueErr := range []error{inputqueue.ErrTurnEnded, inputqueue.ErrSteeringState, inputqueue.ErrScheduled, inputqueue.ErrPlannedRestart} {
 		writer := newTestWriter()
 		assert.True(t, sendQueueError(writer, queueErr))
 		require.Len(t, writer.rejections(), 1)
@@ -3750,4 +3750,82 @@ func TestQueuedClearRechecksHostingBeforeReplacingContext(t *testing.T) {
 	require.ErrorContains(t, err, "unavailable on the current Worker registration")
 	assert.Zero(t, starts)
 	assert.Equal(t, session, requireAgentRow(t, svc, agentID).AgentSessionID)
+}
+
+func TestAgentInputQueueRetryDuringRecovery(t *testing.T) {
+	t.Parallel()
+	for _, live := range []bool{true, false} {
+		for _, uncertain := range []bool{true, false} {
+			t.Run(fmt.Sprintf("proposal %v uncertain %v", live, uncertain), func(t *testing.T) {
+				t.Parallel()
+				ctx := t.Context()
+				svc, d, starts := newInputRecoveryFixture(t, nil)
+				const id = "retry"
+				seedRecoveryAgent(t, svc, id, "thread")
+				require.NoError(t, svc.ensureAgentRunning(id, resumeStoredSession, interactiveStart))
+				_, err := svc.InputQueue.SetPaused(ctx, id, true)
+				require.NoError(t, err)
+				_, err = svc.InputQueue.Enqueue(ctx, inputqueue.NewItem{AgentID: id, ID: "held", Text: "retry", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE})
+				require.NoError(t, err)
+				state := leapmuxv1.AgentInputState_AGENT_INPUT_STATE_FAILED
+				if uncertain {
+					state = leapmuxv1.AgentInputState_AGENT_INPUT_STATE_DELIVERY_UNCERTAIN
+				}
+				_, err = svc.DB.ExecContext(ctx, "UPDATE agent_input_queue_items SET state=?,error='previous failure' WHERE agent_id=?", state, id)
+				require.NoError(t, err)
+				if live {
+					a := starts.fake(0)
+					a.mu.Lock()
+					a.recoveryRequired = true
+					a.mu.Unlock()
+				} else {
+					_, err = svc.InputQueue.Pause(ctx, id, leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_PROCESS_RECOVERY)
+					require.NoError(t, err)
+				}
+				before, err := svc.InputQueue.Snapshot(ctx, id)
+				require.NoError(t, err)
+				w := newTestWriter()
+				dispatch(d, leapmuxv1connect.WorkerAgentInputServiceRetryQueuedAgentInputProcedure, &leapmuxv1.RetryQueuedAgentInputRequest{AgentId: id, InputId: "held", ConfirmDeliveryUncertain: true}, w)
+				require.Len(t, w.errors, 1)
+				assert.Equal(t, int32(codes.FailedPrecondition), w.errors[0].code)
+				after, err := svc.InputQueue.Snapshot(ctx, id)
+				require.NoError(t, err)
+				assert.Equal(t, before, after)
+				sent, _ := starts.fake(0).sent()
+				assert.Empty(t, sent)
+			})
+		}
+	}
+}
+
+type sessionResetFault struct {
+	db.DBTX
+	writes atomic.Int32
+}
+
+func (f *sessionResetFault) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	if strings.Contains(query, "-- name: UpdateAgentSessionID ") && f.writes.Add(1) == 1 {
+		return nil, assert.AnError
+	}
+	return f.DBTX.ExecContext(ctx, query, args...)
+}
+
+func TestQueuedClearResetFailure(t *testing.T) {
+	t.Parallel()
+	svc, starts := newInputRecoveryService(t, nil)
+	row := seedRecoveryAgent(t, svc, "clear", "thread")
+	fault := &sessionResetFault{DBTX: svc.DB}
+	svc.Queries = db.New(fault)
+	publish, err := svc.prepareClearContext(row.ID)
+	assert.ErrorIs(t, err, assert.AnError)
+	assert.Nil(t, publish)
+	assert.Zero(t, starts.count())
+	assert.EqualValues(t, 1, fault.writes.Load())
+	retained, err := svc.Queries.GetAgentByID(t.Context(), row.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "thread", retained.AgentSessionID)
+	assert.NotEmpty(t, retained.StartupError)
+	_, err = svc.prepareClearContext(row.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []string{""}, starts.launches())
 }

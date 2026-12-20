@@ -176,7 +176,9 @@ var agentHandlerCases = []agentHandlerCase{
 	{leapmuxv1connect.WorkerAgentServiceGetAgentSnapshotProcedure, func(id string) proto.Message {
 		return &leapmuxv1.GetAgentSnapshotRequest{AgentId: id}
 	}},
-	// InterruptAgent is agent-ID-scoped via registerAgentGuarded.
+	{leapmuxv1connect.WorkerAgentServiceRestartAgentProcedure, func(id string) proto.Message { return &leapmuxv1.RestartAgentRequest{AgentId: id} }},
+	{leapmuxv1connect.WorkerAgentServiceInspectAgentRestartProcedure, func(id string) proto.Message { return &leapmuxv1.InspectAgentRestartRequest{AgentId: id} }},
+	// InterruptAgent is agent-ID-scoped via registerAgentGuardedByID.
 	{leapmuxv1connect.WorkerAgentServiceInterruptAgentProcedure, func(id string) proto.Message {
 		return &leapmuxv1.InterruptAgentRequest{AgentId: id}
 	}},
@@ -652,6 +654,8 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 		ownerGuardedProbe{leapmuxv1connect.WorkerSystemServiceUpdateWorkerSkillsProcedure, leapmuxv1connect.WorkerSystemServiceUpdateWorkerSkillsProcedure, func() proto.Message {
 			return &leapmuxv1.UpdateWorkerSkillsRequest{SyncNow: true}
 		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerSystemServiceReviewHermesGatewayRestartProcedure, leapmuxv1connect.WorkerSystemServiceReviewHermesGatewayRestartProcedure, func() proto.Message { return &leapmuxv1.ReviewHermesGatewayRestartRequest{} }},
+		ownerGuardedProbe{leapmuxv1connect.WorkerSystemServiceRestartHermesGatewayProcedure, leapmuxv1connect.WorkerSystemServiceRestartHermesGatewayProcedure, func() proto.Message { return &leapmuxv1.RestartHermesGatewayRequest{} }},
 		ownerGuardedProbe{leapmuxv1connect.WorkerSystemServiceRenameWorkerProcedure, leapmuxv1connect.WorkerSystemServiceRenameWorkerProcedure, func() proto.Message {
 			return &leapmuxv1.RenameWorkerRequest{Name: "GPU Box"}
 		}},

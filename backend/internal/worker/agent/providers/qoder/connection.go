@@ -114,9 +114,15 @@ func (a *Agent) openDaemonSession(workerArgs []string) error {
 	if opened.SessionID == "" {
 		return fmt.Errorf("the Qoder daemon did not identify the opened session")
 	}
+	if proof := a.opts.ResumeOutput; proof != nil {
+		if err := proof.Confirm(agent.ResumeProof{ExpectedID: a.opts.Session.ResumeID(), ObservedID: opened.SessionID}); err != nil {
+			return err
+		}
+	}
 	a.mu.Lock()
 	a.sessionID = opened.SessionID
 	a.mu.Unlock()
+	a.resumeFrames.Release()
 	if err := a.initializeStream(); err != nil {
 		return fmt.Errorf("initialize Qoder stream: %w", err)
 	}

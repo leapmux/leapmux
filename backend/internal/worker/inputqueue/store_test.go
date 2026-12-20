@@ -3427,7 +3427,7 @@ func TestStoreBackgroundWorkBypassAndSelectiveClearing(t *testing.T) {
 		t.Run("pauseForInputRecovery and finishInputRecovery", func(t *testing.T) {
 			t.Parallel()
 			_, store := setupWithBypass(t)
-			_, prev, err := store.pauseForInputRecovery(ctx, "agent-1")
+			_, prev, err := store.pauseForInputRecovery(ctx, "agent-1", leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_PROCESS_RECOVERY)
 			require.NoError(t, err)
 			assertCleared(t, store)
 

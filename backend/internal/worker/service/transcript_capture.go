@@ -9,12 +9,12 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 )
 
-// nativeSessionLifetime uses a non-zero field so each allocation has a distinct
-// address instead of aliasing Go's runtime.zerobase.
-type nativeSessionLifetime struct{ marker byte }
+// The opaque ID lets a review distinguish two adoptions of the same session.
+type nativeSessionLifetime struct{ id string }
 
 // nativeSessionFact is the sink's sole native-session identity.
 // Each session replacement receives a new fact and lifetime.
@@ -23,8 +23,8 @@ type nativeSessionFact struct {
 	lifetime *nativeSessionLifetime
 }
 
-func newNativeSessionFact(id string) *nativeSessionFact {
-	return &nativeSessionFact{id: id, lifetime: &nativeSessionLifetime{marker: 1}}
+func newNativeSessionFact(sessionID string) *nativeSessionFact {
+	return &nativeSessionFact{id: sessionID, lifetime: &nativeSessionLifetime{id: id.Generate()}}
 }
 
 func (f *nativeSessionFact) sameLifetime(other *nativeSessionFact) bool {

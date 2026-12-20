@@ -4,6 +4,7 @@ import type { WorkingTreeInfo } from '~/components/common/WorkingTree'
 import type { BranchMenuActions } from '~/components/workspace/branchActions'
 import type { AvailableOptionGroup } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { EnterKeyMode } from '~/lib/browserPreferences'
+import type { AgentRestartAction } from '~/stores/tab.types'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import Paperclip from 'lucide-solid/icons/paperclip'
 import Plus from 'lucide-solid/icons/plus'
@@ -120,6 +121,7 @@ export interface ComposerPlusMenuProps {
    * Opens the secrets that the agent's runtime stores for its shell commands.
    * Omit to hide the item, as for an agent whose runtime stores none.
    */
+  restartAction?: AgentRestartAction | undefined
   onOpenStoredSecrets?: () => void
 }
 
@@ -159,12 +161,13 @@ interface MenuStructure {
    */
   branchActions?: BranchMenuActions
   agentInfo?: () => JSX.Element
+  restart?: Pick<AgentRestartAction, 'agentId' | 'kind' | 'label'>
   openStoredSecrets?: () => void
 }
 
 /** Whether `s` draws anything BETWEEN the attach item and the view toggles. */
 function hasMenuRows(s: MenuStructure): boolean {
-  return s.groupIds.length > 0 || !!s.branchName || !!s.agentInfo || !!s.openStoredSecrets || s.permissionActions.length > 0
+  return s.groupIds.length > 0 || !!s.branchName || !!s.agentInfo || !!s.openStoredSecrets || !!s.restart || s.permissionActions.length > 0
 }
 
 interface PermissionAction {
@@ -267,9 +270,20 @@ export function ComposerPlusMenu(props: ComposerPlusMenuProps): JSX.Element {
       next.agentInfo = props.agentInfo
     if (props.onOpenStoredSecrets !== undefined)
       next.openStoredSecrets = props.onOpenStoredSecrets
+    if (props.restartAction) {
+      const { agentId, kind, label } = props.restartAction
+      next.restart = { agentId, kind, label }
+    }
     return next
   })
 
+  const liveRestart = () => {
+    const held = structure().restart
+    const action = props.restartAction
+    return action && held?.agentId === action.agentId && held.kind === action.kind && !action.disabled
+      ? action
+      : undefined
+  }
   const groupIds = () => structure().groupIds
   const permissionActions = () => structure().permissionActions
   const branchName = () => structure().branchName
@@ -368,7 +382,7 @@ export function ComposerPlusMenu(props: ComposerPlusMenuProps): JSX.Element {
           its usage. Guarded on BOTH sides, so an agent that reports no option
           groups, or none of the session items, cannot leave this rule stranded
           against the one above or below it. */}
-      <Show when={groupIds().length > 0 && (branchName() || agentInfo() || openStoredSecrets())}>
+      <Show when={groupIds().length > 0 && (branchName() || agentInfo() || openStoredSecrets() || structure().restart)}>
         <hr />
       </Show>
 
@@ -458,6 +472,14 @@ export function ComposerPlusMenu(props: ComposerPlusMenuProps): JSX.Element {
             onClick={() => open()()}
           >
             Stored Secrets…
+          </button>
+        )}
+      </Show>
+
+      <Show when={structure().restart}>
+        {held => (
+          <button type="button" role="menuitem" disabled={!liveRestart()} onClick={() => liveRestart()?.run()}>
+            {held().label}
           </button>
         )}
       </Show>

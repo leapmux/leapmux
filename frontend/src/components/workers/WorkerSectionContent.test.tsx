@@ -181,6 +181,8 @@ function TestSection(props: TestSectionProps) {
 }
 
 function renderSection(opts?: {
+  streamOnline?: (id: string) => boolean
+  onRestartHermesGateway?: (workerId: string) => void
   workers?: Worker[]
   tunnels?: TunnelInfo[]
   store?: TunnelStore
@@ -229,6 +231,8 @@ function renderSection(opts?: {
       <TabTunnelProvider actions={opts?.tabTunnels ?? NO_TAB_TUNNELS}>
         <TestSection
           workers={workers}
+          isWorkerStreamOnline={opts?.streamOnline}
+          onRestartHermesGateway={opts?.onRestartHermesGateway}
           workerInfo={() => defaultWorkerInfo}
           onAddTunnel={onAddTunnel}
           onDeregister={onDeregister}
@@ -2290,6 +2294,29 @@ describe('WorkerSectionContent ssh hosts unification', () => {
         sshInteractiveAuth: false,
       }))
     }
+  })
+
+  it('uses only the direct registered route owned by this user while online', () => {
+    const restart = vi.fn()
+    renderSection({
+      streamOnline: id => id !== 'lost',
+      onRestartHermesGateway: restart,
+
+      workers: [
+        makeWorker('direct'),
+        makeWorker('lost'),
+        makeWorker('other', 'user-2'),
+        {
+          ...makeWorker('offline'),
+          online: false,
+        },
+      ],
+    })
+    const item = screen.getByText('Restart Hermes Gateway…')
+    item.click()
+    expect(restart).toHaveBeenCalledExactlyOnceWith('direct')
+    authState.setUserId?.('user-3')
+    expect(screen.queryByText('Restart Hermes Gateway…')).toBeNull()
   })
 
   it('opens developer tools targeting the clicked Worker route from the Worker context menu', () => {

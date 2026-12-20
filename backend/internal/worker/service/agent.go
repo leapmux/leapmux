@@ -117,9 +117,15 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 			content := r.GetContent()
 			isInterrupt := svc.Agents.Registry().IsInterrupt(dbAgent.AgentProvider, content)
 			var stop *agentStopRequest
-			var target agent.StopTarget
+			unlock := svc.Agents.LockAgent(agentID)
+			err := svc.checkRestartMutation(agentID)
+			target, _ := svc.Agents.CaptureStopTarget(agentID)
+			unlock()
+			if err != nil {
+				sendFailedPrecondition(sender, err.Error())
+				return
+			}
 			if isInterrupt {
-				target, _ = svc.Agents.CaptureStopTarget(agentID)
 				// The raw interrupt frame is the fallback stop path, so it opens
 				// the stop exactly as the RPC does, in the same order. This
 				// handler rejected a child above, so the agent is its own root.
@@ -138,7 +144,18 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 				if stop != nil {
 					return target.SendRawInput(agent.RawInput{Data: data, Stop: stop.Context()})
 				}
-				return svc.Agents.SendRawInput(agentID, agent.RawInput{Data: data})
+				if target.InstanceID() == "" {
+					if _, permission := svc.Agents.Registry().Plugin(dbAgent.AgentProvider).PermissionModeFromRawInput(content); permission {
+						return errRestartActivity
+					}
+					unlock := svc.Agents.LockAgent(agentID)
+					defer unlock()
+					if err := svc.checkRestartMutation(agentID); err != nil {
+						return err
+					}
+					target, _ = svc.Agents.CaptureStopTarget(agentID)
+				}
+				return target.SendRawInput(agent.RawInput{Data: data})
 			}
 			if err := svc.handleControlRequestMessage(agentID, dbAgent.AgentProvider, content, deliver); err != nil {
 				if stop != nil {
@@ -859,6 +876,10 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 				return
 			}
 
+			if err := svc.checkRestartMutation(agentID); err != nil {
+				sendFailedPrecondition(sender, err.Error())
+				return
+			}
 			provider := dbAgent.AgentProvider
 			// A permission preset is the provider's settings change under a standard
 			// name, so it joins the requested options before anything reads them.
@@ -905,6 +926,7 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 				pending = sql.NullInt64{Int64: int64(preset.GetKind()), Valid: true}
 			}
 			delta := optionsChangeDelta(oldOptions, storedOptions)
+			defer svc.trackSettingsUpdate(agentID)()
 			var optimistic optionsCASResult
 			if !live || pending != dbAgent.PendingPermissionPreset {
 				optimistic, err = writeAgentOptionsAndPendingPreset(bgCtx(), svc.Queries, dbAgent, pending, delta)
@@ -1024,6 +1046,9 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 			}
 			sendProtoResponse(sender, response)
 		})
+
+	registerAgentGuardedByID(d, leapmuxv1connect.WorkerAgentServiceRestartAgentProcedure, dispatchTracked, svc.handleRestartAgent)
+	registerAgentGuardedByID(d, leapmuxv1connect.WorkerAgentServiceInspectAgentRestartProcedure, dispatchTracked, svc.handleInspectAgentRestart)
 
 	// InterruptAgent sends a signal to the agent subprocess; the signal
 	// delivery must happen even if the requesting client disconnects mid-
@@ -1716,6 +1741,16 @@ type agentLiveness struct {
 func (svc *Service) sampleAgentLiveness(agentID string, processRuns func() bool) agentLiveness {
 	startup := svc.readAgentStartup(agentID)
 	running := processRuns()
+	// The manager keeps the registration until its exit callback finishes.
+	if running && svc.Output != nil && svc.Agents != nil && !svc.Agents.AgentAlive(agentID) {
+		if root, ok := svc.Output.rootSinks.Load(agentID); ok {
+			if decision := root.(*agentOutputSink).resumeOutput; decision != nil {
+				if _, _, failure := decision.Decision(); failure != nil && !errors.Is(failure, context.Canceled) {
+					running = false
+				}
+			}
+		}
+	}
 	if startup == nil && !running {
 		startup = svc.readAgentStartup(agentID)
 	}
@@ -1740,7 +1775,7 @@ func (svc *Service) agentLivenessOf(a *db.Agent) agentLiveness {
 
 // deriveAgentStatus computes status, startupError, startupMessage, and
 // startupPrompt for an agent, in priority order:
-//  1. runtime Manager — if the agent is currently running, ACTIVE wins.
+//  1. A running agent reports ACTIVE unless a manual restart still owns startup.
 //  2. in-memory startup registry — STARTING / STARTUP_FAILED while a
 //     startup is in flight or has just failed. The current phase
 //     message and any pending startup prompt are surfaced so a
@@ -1753,7 +1788,7 @@ func (svc *Service) agentLivenessOf(a *db.Agent) agentLiveness {
 // It reads nothing from the runtime itself. live holds both runtime reads, so
 // the two cannot come from different moments in the wrong order.
 func deriveAgentStatus(a *db.Agent, live agentLiveness) startupState[leapmuxv1.AgentStatus] {
-	if live.running {
+	if live.running && (live.startup == nil || !live.startup.manualRestart) {
 		return startupState[leapmuxv1.AgentStatus]{status: leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE}
 	}
 	if startup := live.startup; startup != nil {
@@ -1835,6 +1870,7 @@ func (svc *Service) agentToProtoWithTurns(a *db.Agent, live agentLiveness, gs *l
 		ForkedFromAgentId:     a.ForkedFromAgentID,
 		SupportsFork:          fork.UnavailableReason == "",
 		ForkCapabilities:      fork,
+		SupportsAgentRestart:  svc.supportsAgentRestart(a),
 		SupportsStoredSecrets: svc.agentStoresSecrets(a),
 	}
 
@@ -2387,7 +2423,7 @@ func (svc *Service) relaunchForStartupSettingsChange(agentID string, provider le
 		if sourceErr != nil {
 			return nil, false, sourceErr
 		}
-		confirmed, launched, launchErr := svc.mintAndLaunchReportingStep(hold.launchContext(), "restart", opts, sink, svc.restartAgentLocked)
+		confirmed, launched, launchErr := svc.mintAndLaunchReportingStep(hold.launchContext(), "restart", opts, sink, svc.restartAgentLocked, controlBestEffort)
 		if launchErr == nil {
 			hold.keepContext()
 		}
@@ -3444,31 +3480,20 @@ func (svc *Service) restartAgentPreservingSession(dbAgent db.Agent, optionsFor f
 			return nil, false, readErr
 		}
 		resumeSessionID = svc.resolveResumeSessionIDForAgent(agentID, current)
-		options := optionsFor(current)
-		roots, err := storedAgentDirectories(current)
+		agentOpts, release, err := svc.storedLaunchOptions(current, resumeSessionID, optionsFor)
 		if err != nil {
 			return nil, false, err
 		}
-		agentOpts := svc.launchOptionsForAgent(current, roots)
-		agentOpts.Session = agent.ResumeSession(resumeSessionID)
-		if current.PendingForkHandle != "" {
-			session, release, holdErr := svc.holdStoredFork(bgCtx(), current.ForkedFromAgentID, current.PendingForkHandle, current.PendingForkSeq)
-			if holdErr != nil {
-				return nil, false, holdErr
-			}
+		if release != nil {
 			defer release()
-			agentOpts.Session = session
-			agentOpts.ForkSourceAgentID = current.ForkedFromAgentID
 		}
-		agentOpts.Options = options
 		agentOpts.RequiredPermissionPreset = preset
-		agentOpts.NewSessionDefaultOptionIDs = defaultSourcedOptionIDs(svc.Agents.Registry(), options, current.AgentProvider)
 		agentOpts.ConfirmStartupPrompt = svc.relaunchStartupPromptConfirmer(agentID, hold.handle)
 		sink, sourceErr := svc.Output.NewRootSink(agentID, current.AgentProvider)
 		if sourceErr != nil {
 			return nil, false, sourceErr
 		}
-		confirmed, launched, launchErr := svc.mintAndLaunchReportingStep(hold.launchContext(), "restart", agentOpts, sink, svc.restartAgentLocked)
+		confirmed, launched, launchErr := svc.mintAndLaunchReportingStep(hold.launchContext(), "restart", agentOpts, sink, svc.restartAgentLocked, controlBestEffort)
 		if launchErr != nil {
 			launchErr = svc.classifyHoldLaunchError(hold.handle, launchErr)
 			rowUnavailable = isLaunchRowUnavailableError(launchErr)
@@ -4074,19 +4099,7 @@ func (svc *Service) prepareClearContext(agentID string) (func(), error) {
 	// StartAgent below doesn't fail with "agent already running".
 	svc.Agents.StopAndWaitAgent(agentID)
 
-	svc.Output.ClearAgentRuntimeState(agentID)
-
-	// Clear span tracking state from the previous session.
-	svc.Output.ResetSpanTracker(agentID)
-
-	// Forget the cleared session before the launch, because the launch never
-	// resumes it. A provider can state its new session only after the launch.
-	// If the row kept the cleared session until then, the agent would report
-	// it, and a cold start in that window would resume it and bring back the
-	// context that the user cleared. The write also comes before NewRootSink,
-	// which reads the stored session as the scope of the new transcript rows.
-	svc.clearAgentSessionID(agentID)
-
+	resetFailed := false
 	// Restart the agent with a fresh context.
 	// A fresh process needs a fresh control socket -- see remintAgentControlIPC.
 	// mintAndLaunch keeps the mint failure and the start failure on one exit, so
@@ -4104,6 +4117,14 @@ func (svc *Service) prepareClearContext(agentID string) (func(), error) {
 	}
 	launchOptions.ConfirmStartupPrompt = svc.relaunchStartupPromptConfirmer(agentID, promptHandle)
 	confirmedSettings, err := func() (map[string]string, error) {
+		// Clear the durable identity before retiring conversation questions
+		// or creating the sink that reads the new transcript scope.
+		if err := svc.resetStoredSession(agentID); err != nil {
+			resetFailed = true
+			return nil, err
+		}
+		svc.Output.ClearAgentRuntimeState(agentID)
+		svc.Output.ResetSpanTracker(agentID)
 		sink, sourceErr := svc.Output.NewRootSink(agentID, dbAgent.AgentProvider)
 		if sourceErr != nil {
 			return nil, sourceErr
@@ -4138,14 +4159,20 @@ func (svc *Service) prepareClearContext(agentID string) (func(), error) {
 		// A launch can state its new session and then fail. Forget that
 		// session also, so that no cold start resumes a session that no
 		// process holds.
-		svc.clearAgentSessionID(agentID)
+		if !resetFailed {
+			svc.clearAgentSessionID(agentID)
+		}
 		// Persist the error and broadcast STARTUP_FAILED so the frontend
 		// transitions out of the STARTING state we entered above; otherwise
 		// the startup panel would stay stuck on the "Restarting…" label. The
 		// registry write sits between the two, for the reason failStartup
 		// states.
 		errMsg := err.Error()
-		svc.persistAgentStartupError(agentID, errMsg)
+		if resetFailed {
+			err = errors.Join(err, svc.setRestartError(agentID, errMsg))
+		} else {
+			svc.persistAgentStartupError(agentID, errMsg)
+		}
 		if recovery.handle != nil {
 			recovery.fail(svc, errMsg)
 		} else if hold.handle != nil {
@@ -4229,6 +4256,9 @@ func (svc *Service) resolveResumeSessionID(agentID, currentSessionID string, res
 // resolveResumeSessionIDForAgent retries a manually selected native session
 // after a Worker crash that happened before the provider confirmed its ID.
 func (svc *Service) resolveResumeSessionIDForAgent(agentID string, row db.Agent) string {
+	if row.RestartResume {
+		return storedResumeHandle(row)
+	}
 	return svc.resolveResumeSessionID(agentID, storedResumeHandle(row), row.Resumed)
 }
 
@@ -4282,6 +4312,31 @@ func (p resumePolicy) sessionID(svc *Service, row db.Agent) string {
 		return storedResumeHandle(row)
 	}
 	return svc.resolveResumeSessionIDForAgent(row.ID, row)
+}
+
+func (svc *Service) storedLaunchOptions(row db.Agent, resumeID string, selectOptions func(db.Agent) OptionMap) (agent.Options, func(), error) {
+	roots, err := storedAgentDirectories(row)
+	if err != nil {
+		return agent.Options{}, nil, err
+	}
+	opts := svc.launchOptionsForAgent(row, roots)
+	if selectOptions == nil {
+		opts = applyDBSettingsToAgentOptions(svc.Agents.Registry(), opts, &row)
+	} else {
+		opts.Options = selectOptions(row)
+		opts.NewSessionDefaultOptionIDs = defaultSourcedOptionIDs(svc.Agents.Registry(), opts.Options, row.AgentProvider)
+	}
+	opts.Session = agent.ResumeSession(resumeID)
+	if row.PendingForkHandle == "" {
+		return opts, nil, nil
+	}
+	session, release, err := svc.holdStoredFork(bgCtx(), row.ForkedFromAgentID, row.PendingForkHandle, row.PendingForkSeq)
+	if err != nil {
+		return agent.Options{}, nil, err
+	}
+	opts.Session = session
+	opts.ForkSourceAgentID = row.ForkedFromAgentID
+	return opts, release, nil
 }
 
 // ensureAgentRunning starts the agent process if it is not already running.
@@ -4446,17 +4501,11 @@ func (svc *Service) ensureAgentRunning(agentID string, resume resumePolicy, prio
 	}
 	// From the row read above, under the lock and after the join: a session ID
 	// that a caller resolved earlier can predate a startup that moved it.
-	roots, err := storedAgentDirectories(dbAgent)
+	launchOptions, release, err := svc.storedLaunchOptions(dbAgent, resume.sessionID(svc, dbAgent), nil)
 	if err != nil {
 		return err
 	}
-	session := agent.ResumeSession(resume.sessionID(svc, dbAgent))
-	if dbAgent.PendingForkHandle != "" {
-		var release func()
-		session, release, err = svc.holdStoredFork(bgCtx(), dbAgent.ForkedFromAgentID, dbAgent.PendingForkHandle, dbAgent.PendingForkSeq)
-		if err != nil {
-			return err
-		}
+	if release != nil {
 		defer release()
 	}
 	// Register the start before anything can observe it. The registry is what
@@ -4506,11 +4555,6 @@ func (svc *Service) ensureAgentRunning(agentID string, resume resumePolicy, prio
 	// open path's env vars belonged to a process that is gone (or to a previous
 	// worker process, after a restart). Without this the auto-started agent
 	// comes up with no `leapmux control` at all.
-	launchOptions := applyDBSettingsToAgentOptions(svc.Agents.Registry(), svc.launchOptionsForAgent(dbAgent, roots), &dbAgent)
-	launchOptions.Session = session
-	if session.IsFork() {
-		launchOptions.ForkSourceAgentID = dbAgent.ForkedFromAgentID
-	}
 	if priority != backgroundStart {
 		launchOptions.ConfirmStartupPrompt = svc.startupPromptConfirmer(agentID, handle, nil)
 	}
@@ -4589,6 +4633,9 @@ func (svc *Service) handleControlRequestMessage(agentID string, provider leapmux
 		unlock := svc.Agents.LockAgent(agentID)
 		defer unlock()
 
+		if err := svc.checkRestartMutation(agentID); err != nil {
+			return err
+		}
 		svc.setAgentPermissionMode(agentID, mode)
 
 		if !svc.Agents.HasAgent(agentID) {

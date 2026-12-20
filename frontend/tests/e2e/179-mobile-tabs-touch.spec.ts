@@ -8,12 +8,18 @@ import { test } from './fixtures'
 import { openAgentViaAPI } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { boxCenter, mouseDragOnto } from './helpers/drag'
+import { setupFixtureRequired } from './helpers/fixtureRequirements'
+import { fixtureService, gatewayCommand, hasIsolatedGatewaySuite, withHermesGatewayFixture } from './helpers/hermesGatewayFixture'
+import { prepareGatewayFleet } from './helpers/hermesGatewayUI'
+import { expectRestartFits, expectRestartThemes, inspectRoot, restartDialog } from './helpers/restart'
 import { retryUntilPass } from './helpers/retryUntilPass'
-import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
+import { sayExactly, sendScriptedMarkdownTurn, sendScriptedTurn } from './helpers/scriptedTurn'
 import { tabIdSelector } from './helpers/tabSelectors'
 import { activeXterm } from './helpers/terminal'
+import { expectToastRecorded } from './helpers/toast'
 import { COARSE_POINTER_METRICS, touchDown, touchDragGripOnto, touchHold, touchSwipe, touchTap } from './helpers/touch'
 import { appMenuTrigger, assistantBubbles, chatScrollContainer, composerEditor, openAppAs, stableBox, visibleLauncher, workspaceRow } from './helpers/ui'
+import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
 
 /**
  * The mobile tab UI and the touch drag model.
@@ -219,6 +225,100 @@ test.describe('mobile tab sheet (phone)', () => {
 
     // The hold did not also reorder anything.
     expect(await rows.allTextContents()).toEqual(before)
+  })
+
+  async function heldMenu(page: Page, agentId: string) {
+    const chip = page.getByTestId('tab-chip')
+    const rows = await chip.getAttribute('aria-expanded') === 'true'
+      ? page.getByTestId('tab-sheet-row')
+      : await openSheet(page)
+    const source = rows.and(page.locator(tabIdSelector(agentId)))
+    const before = await rows.allTextContents()
+    const box = await stableBox(source)
+    const hold = await touchDown(page, box.x + box.width / 2, box.y + box.height / 2)
+    const menu = page.locator('[data-testid="tab-sheet-row-menu"]:popover-open')
+    try {
+      await expect(menu).toBeVisible()
+    }
+    finally {
+      await hold.end()
+    }
+    await expect(menu).toBeVisible()
+    expect(await rows.allTextContents()).toEqual(before)
+    return menu
+  }
+
+  test('reviews an agent by long press and confirms from the composer', async ({ page, authenticatedWorkspace, leapmuxServer, modelScript }) => {
+    await sendScriptedTurn(page, modelScript, sayExactly('Mobile restart history.'))
+    const { agentId, workspaceId } = authenticatedWorkspace
+    await waitForAgentStartupViaAPI(leapmuxServer.hubUrl, leapmuxServer.adminToken, leapmuxServer.workerId, workspaceId)
+    const before = await inspectRoot(leapmuxServer, agentId)
+    await (await heldMenu(page, agentId)).getByRole('menuitem', { name: 'Restart Agent…' }).tap()
+    const dialog = await restartDialog(page)
+    await expect(dialog).toContainText('Manual pauses stay in place')
+    await expectRestartFits(dialog)
+    await dialog.getByRole('button', { name: 'Cancel' }).tap()
+    expect((await inspectRoot(leapmuxServer, agentId)).processInstanceId).toBe(before.processInstanceId)
+    const chip = page.getByTestId('tab-chip')
+    if (await chip.getAttribute('aria-expanded') === 'true')
+      await page.keyboard.press('Escape')
+    await page.getByTestId('composer-plus-trigger').tap()
+    await page.getByRole('menuitem', { name: 'Restart Agent…' }).tap()
+    await dialog.getByRole('button', { name: 'Restart Tab' }).tap()
+    await expectToastRecorded(page, /Restarted /)
+    expect((await inspectRoot(leapmuxServer, agentId)).processInstanceId).not.toBe(before.processInstanceId)
+    await expect(chip).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  test('keeps scope choices and exclusions usable at 320 pixels', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+    const { agentId, workspaceId } = authenticatedWorkspace
+    await openTwoAgentTabs(leapmuxServer, workspaceId)
+    await waitForAgentStartupViaAPI(leapmuxServer.hubUrl, leapmuxServer.adminToken, leapmuxServer.workerId, workspaceId, 3)
+    const original = await inspectRoot(leapmuxServer, agentId)
+    await page.setViewportSize({ width: 320, height: 480 })
+    await (await heldMenu(page, agentId)).getByRole('menuitem', { name: 'Restart Agent…' }).tap()
+    const dialog = await restartDialog(page)
+    for (const scope of [/This Worker/, /All Workers/])
+      await dialog.getByRole('radio', { name: scope }).tap()
+    await dialog.getByText('View affected tabs').tap()
+    await dialog.getByRole('checkbox', { name: /Alpha/ }).tap()
+    await expect(dialog.getByRole('button', { name: 'Restart 2 Tabs' })).toBeInViewport()
+    await expectRestartThemes(dialog)
+    await dialog.getByRole('button', { name: 'Cancel' }).tap()
+    expect(await inspectRoot(leapmuxServer, agentId)).toEqual(original)
+  })
+
+  test('reviews Hermes gateways by touch without restarting a viewer', setupFixtureRequired, async ({ page, emptyWorkspace, leapmuxServer }) => {
+    test.skip(!hasIsolatedGatewaySuite(), gatewayCommand)
+    await withHermesGatewayFixture(leapmuxServer, [
+      {
+        name: 'Studio',
+        service: fixtureService(),
+      },
+      {
+        name: 'Laptop',
+        service: fixtureService('REVIEWED_LAUNCH_AGENT'),
+      },
+    ], async (workers) => {
+      await page.setViewportSize({ width: 1100, height: 780 })
+      const open = await prepareGatewayFleet(page, leapmuxServer, emptyWorkspace.workspaceId, workers)
+      const id = await open(workers[0]!)
+      await open(workers[1]!)
+      await page.setViewportSize({ width: 320, height: 440 })
+      await (await heldMenu(page, id)).getByRole('menuitem', { name: 'Restart Hermes Gateway…' }).tap()
+      const dialog = await restartDialog(page, true)
+      await dialog.getByRole('radio', { name: /All Workers/ }).tap()
+      await expect(dialog).toContainText('2 gateways selected · 6 profiles')
+      await expect(dialog.getByText(/Shared cleanup on Studio/)).toBeInViewport({ ratio: 1 })
+      await expectRestartThemes(dialog)
+      await dialog.getByText('View affected gateways').tap()
+      await dialog.getByRole('checkbox', { name: /Studio/ }).tap()
+      await expect(dialog).toContainText('1 gateway selected · 3 profiles')
+      await expect(dialog).not.toContainText('Shared cleanup')
+      await expectRestartFits(dialog)
+      await dialog.getByRole('button', { name: 'Cancel' }).tap()
+      expect(workers.map(w => w.restarts)).toEqual([0, 0])
+    })
   })
 
   test('reveals a new tab with the same settings after a long press in the sheet', async ({ page, authenticatedWorkspace }) => {

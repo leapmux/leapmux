@@ -370,3 +370,12 @@ func (a *Agent) requestRecovery() {
 		stream.requestRecovery()
 	}
 }
+
+func (a *Agent) ChildRouteReady(key string) bool {
+
+	a.Mu.Lock()
+	defer a.Mu.Unlock()
+	run := a.runs[key]
+	return run != nil && run.parentID != "" && run.ctx.Err() == nil
+
+}

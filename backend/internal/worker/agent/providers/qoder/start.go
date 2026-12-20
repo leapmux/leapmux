@@ -171,6 +171,7 @@ func spawnQoder(ctx context.Context, opts agent.Options, sink agent.ProviderServ
 	stdout, stderrPipe := pipes.Stdout(), pipes.Stderr()
 
 	a := &Agent{
+		resumeOutput: opts.ResumeOutput, resumeFrames: providerkit.NewResumeFrames(opts.ResumeOutput),
 		Process:        providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: "qoder", ShutdownGrace: registration.ShutdownGrace}, pipes, ctx, cancel),
 		sink:           agent.NewModelProgressResetSink(sink),
 		opts:           opts,

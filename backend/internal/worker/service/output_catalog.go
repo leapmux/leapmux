@@ -308,7 +308,7 @@ func (sink *agentOutputSink) admitCatalog(operation *catalogOperation, prepared 
 	committed = true
 	if prepared.event != nil {
 		if prepared.status != nil && prepared.status.GetStatus() != leapmuxv1.AgentStatus_AGENT_STATUS_UNSPECIFIED {
-			sink.h.watcher.EnqueueAgentEventAndFact(sink.agentID, prepared.event, semanticevents.AgentFactInput{
+			sink.enqueueProviderStatus(prepared.event, semanticevents.AgentFactInput{
 				Status: &semanticevents.AgentStatusFact{
 					Status:       prepared.status.GetStatus(),
 					StartupError: prepared.status.GetStartupError(),
@@ -548,4 +548,23 @@ func (sink *agentOutputSink) admitSettingsRefresh(operation *catalogOperation, p
 	settlement.row.Options = result.options
 	settlement.optionsChanged = result.wrote
 	return result, settlement, catalogFailure{}, false
+}
+
+func (sink *agentOutputSink) holdRestartStatus(held bool) {
+	sink.restartStatusMu.Lock()
+	sink.restartStatusHeld = held
+	sink.restartStatusMu.Unlock()
+}
+
+// Option events still apply during readiness. Only the lifecycle owner
+// can publish ACTIVE until the replacement finishes preparation.
+func (sink *agentOutputSink) enqueueProviderStatus(event *leapmuxv1.AgentEvent, fact semanticevents.AgentFactInput) {
+	root := sink.turnPublisherSink()
+	root.restartStatusMu.Lock()
+	defer root.restartStatusMu.Unlock()
+	if root.restartStatusHeld && fact.Status != nil && fact.Status.Status == leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE {
+		sink.h.watcher.EnqueueAgentEvent(sink.agentID, event)
+		return
+	}
+	sink.h.watcher.EnqueueAgentEventAndFact(sink.agentID, event, fact)
 }

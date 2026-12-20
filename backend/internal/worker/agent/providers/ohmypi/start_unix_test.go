@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -160,6 +161,9 @@ func runFakeOmp(scenario, recordDir string, args []string) int {
 			continue
 		}
 		for _, frame := range fakeOmpReply(scenario, thinking, command.ID, command.Type, command.Enabled) {
+			if i := slices.Index(args, "--resume"); scenario == ompScenarioGoal && i >= 0 && i+1 < len(args) {
+				frame = strings.ReplaceAll(frame, fakeOmpSessionFile, args[i+1])
+			}
 			write(frame)
 		}
 	}
@@ -484,6 +488,26 @@ func TestStartReportsAnOmpThatExitsBeforeItIsReady(t *testing.T) {
 
 // A goal that omp reports while the session opens is the resumed session's own
 // goal, so it is a snapshot. A goal change during a run is news.
+func TestRestartFileIdentityReleasesNotifications(t *testing.T) {
+	installFakeOmp(t, ompScenarioGoal)
+	opts := ompStartOptions(t)
+	path := filepath.Join(opts.WorkingDir, "session.jsonl")
+	require.NoError(t, os.WriteFile(path, []byte(`{"type":"session","version":3,"id":"`+fakeOmpSessionID+`"}`), 0600))
+	opts.Session = agent.ResumeSession(path)
+	opts.ResumeOutput = agent.NewResumeOutput(path, fakeOmpSessionID, func(proof agent.ResumeProof) error {
+		assert.Equal(t, path, proof.VerifiedHandle)
+		return opts.ResumeOutput.CommitIfPending(func() error { return nil })
+	}, nil)
+	a, sink := startFakeOmp(t, opts)
+	require.True(t, opts.ResumeOutput.OutputAdmitted())
+	require.Len(t, sink.Goals(), 1)
+	assert.True(t, sink.Goals()[0].Snapshot)
+	require.NoError(t, agenttest.SendInput(a, "finish", nil))
+	waitFor(t, func() bool { return len(sink.Goals()) == 2 })
+	assert.False(t, sink.Goals()[1].Snapshot)
+	assert.Equal(t, agent.GoalStatusDone, sink.Goals()[1].Status)
+}
+
 func TestStartReportsTheResumedGoalAsASnapshot(t *testing.T) {
 	installFakeOmp(t, ompScenarioGoal)
 	a, sink := startFakeOmp(t, ompStartOptions(t))

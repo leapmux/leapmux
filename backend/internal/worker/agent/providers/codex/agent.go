@@ -41,6 +41,8 @@ type codexOpenCompaction struct {
 
 // Agent manages a single Codex app-server process.
 type Agent struct {
+	resumeOutput               *agent.ResumeOutput
+	resumeFrames               *providerkit.ResumeFrames
 	providerkit.JSONRPCProcess // shared process lifecycle + JSON-RPC plumbing
 	outputMu                   sync.Mutex
 	// turnDispatchMu orders input writes, settings changes, and context replacement.
