@@ -1,8 +1,11 @@
 import type { Tab } from '~/stores/tab.types'
 import { render } from '@solidjs/testing-library'
+import { createSignal } from 'solid-js'
 import { describe, expect, it } from 'vitest'
+import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TabTypeIcon } from './TabTypeIcon'
+import * as styles from './TabTypeIcon.css'
 
 /** The lucide glyph that the icon draws, by its `lucide-<name>` class. */
 function glyphOf(tab: Tab): string | undefined {
@@ -56,5 +59,62 @@ describe('TabTypeIcon', () => {
     expect(glyphOf({ type: TabType.FILE, id: 'f1', workspaceId: 'ws-1' })).toBe('lucide-file-text')
     expect(glyphOf({ type: TabType.IMAGE, id: 'i1', workspaceId: 'ws-1' })).toBe('lucide-image')
     expect(glyphOf({ type: TabType.TERMINAL, id: 't1', workspaceId: 'ws-1' })).toBe('lucide-terminal')
+  })
+
+  it('toggles the working animation class and attribute reactively on agent, subagent, and terminal icons', () => {
+    const [working, setWorking] = createSignal(false)
+    const agent = render(() => (
+      <TabTypeIcon
+        tab={{
+          type: TabType.AGENT,
+          id: 'a1',
+          workspaceId: 'ws-1',
+          agentProvider: AgentProvider.CLAUDE_CODE,
+          parentAgentId: 'root-1',
+        }}
+        working={working()}
+      />
+    ))
+    const terminal = render(() => (
+      <TabTypeIcon
+        tab={{
+          type: TabType.TERMINAL,
+          id: 't1',
+          workspaceId: 'ws-1',
+        }}
+        working={working()}
+      />
+    ))
+    const file = render(() => (
+      <TabTypeIcon
+        tab={{
+          type: TabType.FILE,
+          id: 'f1',
+          workspaceId: 'ws-1',
+        }}
+        working={true}
+      />
+    ))
+
+    const agentWrap = agent.container.firstElementChild as HTMLElement
+    const terminalWrap = terminal.container.firstElementChild as HTMLElement
+    expect(agentWrap).not.toHaveAttribute('data-working')
+    expect(agentWrap).not.toHaveClass(styles.working)
+    expect(terminalWrap).not.toHaveAttribute('data-working')
+    expect(terminalWrap).not.toHaveClass(styles.working)
+
+    setWorking(true)
+    expect(agentWrap).toHaveAttribute('data-working', 'true')
+    expect(agentWrap).toHaveClass(styles.working)
+    expect(terminalWrap).toHaveAttribute('data-working', 'true')
+    expect(terminalWrap).toHaveClass(styles.working)
+
+    setWorking(false)
+    expect(agentWrap).not.toHaveAttribute('data-working')
+    expect(agentWrap).not.toHaveClass(styles.working)
+    expect(terminalWrap).not.toHaveAttribute('data-working')
+    expect(terminalWrap).not.toHaveClass(styles.working)
+
+    expect(file.container.querySelector('[data-working]')).toBeNull()
   })
 })

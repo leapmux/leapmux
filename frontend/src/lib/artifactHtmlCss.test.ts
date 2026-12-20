@@ -34,6 +34,8 @@ describe('preview CSS', () => {
         border-radius: calc(100% / 2) var(--gap, 0) / 0 1em;
         border-color: var(${token}, teal) rgb(0 0 0 / 50%);
         background: radial-gradient(ellipse at top, var(--a, red), blue) right / contain repeat;
+        background-image: conic-gradient(at top, var(--a, teal) 40%, var(--b, gray) 0);
+        --ring: conic-gradient(from 0.5rad, #0f766e 0%, transparent 60%);
       ">Sample</p>`)
     expect(parsed.diagnostics).toEqual([])
     const tree = readPreviewTree(toPreviewTreePayload(parsed))
@@ -42,6 +44,8 @@ describe('preview CSS', () => {
       { property: 'border-radius', value: 'calc(100% / 2) var(--gap, 0) / 0 1em' },
       { property: 'border-color', value: `var(${token}, teal) rgb(0 0 0 / 50%)` },
       { property: 'background', value: 'radial-gradient(ellipse at top, var(--a, red), blue) right / contain repeat' },
+      { property: 'background-image', value: 'conic-gradient(at top, var(--a, teal) 40%, var(--b, gray) 0)' },
+      { property: '--ring', value: 'conic-gradient(from 0.5rad, #0f766e 0%, transparent 60%)' },
     ])
   })
 
@@ -77,6 +81,17 @@ describe('preview CSS', () => {
       ['background', 'linear-gradient(red, blue) center / cover fixed'],
       ['background', 'linear-gradient(red, blue) center / cover no-repeat, url(example.png)'],
       ['background', 'radial-gradient(circle at center, red, var(--a, var(--b)))'],
+      ['background', 'conic-gradient(to right, red, blue)'],
+      ['background', 'conic-gradient(circle, red, blue)'],
+      ['background', 'conic-gradient(ellipse, red, blue)'],
+      ['background', 'conic-gradient(from 90deg at top left, red, blue)'],
+      ['background', 'conic-gradient(from 90deg, red 10px, blue 20px)'],
+      ['background', 'conic-gradient(from 90deg, red)'],
+      ['background', 'conic-gradient(from 90deg, red, var(--a, var(--b)))'],
+      ['background', 'linear-gradient(circle, red, blue)'],
+      ['background', 'linear-gradient(ellipse, red, blue)'],
+      ['background', 'linear-gradient(from 90deg, red, blue)'],
+      ['background', 'radial-gradient(90deg, red, blue)'],
     ] as const) {
       parsed.nodes[0]!.declarations = [
         { property, value },

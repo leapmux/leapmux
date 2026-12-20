@@ -3,7 +3,7 @@ import type { ParsedArtifactHtml } from './artifactHtmlParser'
 import type { PreviewDiagnostic, PreviewRequest, PreviewRequestIdentity, PreviewResponse, ProjectionControlValue, ProjectionNode, ProjectionPatch } from './artifactHtmlProtocol'
 import { getQuickJS } from 'quickjs-emscripten'
 import { guestPrelude } from './artifactHtmlGuestPrelude'
-import { allowProjectionPatch, GUEST_PROTOCOL_CONFIG, HTML_PREVIEW_LIMITS, isControlProjectionTag, isGeometryAttribute, projectionUpdateTargets } from './artifactHtmlProtocol'
+import { allowBodyPatch, allowProjectionPatch, GUEST_PROTOCOL_CONFIG, HTML_PREVIEW_LIMITS, isControlProjectionTag, isGeometryAttribute, projectionUpdateTargets } from './artifactHtmlProtocol'
 
 const timerIdPattern = /^[1-9]\d{0,9}$/u
 const cleanDiagnostic = (value: string) => value.replaceAll(/[\r\n]+/gu, ' ').slice(0, HTML_PREVIEW_LIMITS.maxDiagnosticLength)
@@ -228,7 +228,10 @@ export async function createArtifactHtmlGuest(
         : vm.typeof(value) === 'boolean'
           ? vm.eq(value, vm.true)
           : readGuestString(value, maxLength)
-      if (attribute !== undefined && finalValue !== undefined && allowProjectionPatch(target.tag, attribute, finalValue)) {
+      const allowed = target.isBody
+        ? allowBodyPatch(attribute ?? '', finalValue ?? null)
+        : allowProjectionPatch(target.tag, attribute ?? '', finalValue ?? null)
+      if (attribute !== undefined && finalValue !== undefined && allowed) {
         if (!geometry.tryApply(nodeId, attribute, finalValue)) {
           diagnostic('The script exceeded the SVG geometry limit.')
           return vm.false
@@ -336,13 +339,23 @@ export async function createArtifactHtmlGuest(
       disposition(guestConfig.error)
       return
     }
+    const bodyAttrs = vm.evalCode(`JSON.parse(${JSON.stringify(JSON.stringify(parsed.bodyAttributes))})`, 'preview-body.js', { type: 'global' })
+    if (bodyAttrs.error) {
+      setup.value.dispose()
+      json.value.dispose()
+      guestConfig.value.dispose()
+      disposition(bodyAttrs.error)
+      return
+    }
     const prepared = vm.callFunction(setup.value, vm.undefined, [
       json.value,
       emit,
       schedule,
       cancel,
       guestConfig.value,
+      bodyAttrs.value,
     ])
+    bodyAttrs.value.dispose()
     guestConfig.value.dispose()
     setup.value.dispose()
     json.value.dispose()

@@ -42,9 +42,9 @@ import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { rowContextMenuTrigger } from '~/components/common/moreHorizontalTrigger'
 import { NotificationDot } from '~/components/common/NotificationDot'
 import { sharedTabMenuActions, TabContextMenu } from '~/components/common/TabContextMenu'
+import { TabProgressWash } from '~/components/common/TabProgressWash'
 import { TabStatusBadge } from '~/components/common/TabStatusBadge'
 import { TabTypeIcon } from '~/components/common/TabTypeIcon'
-import { TerminalProgressBar } from '~/components/common/TerminalProgressBar'
 import { showWarnToast } from '~/components/common/Toast'
 import { Tooltip } from '~/components/common/Tooltip'
 import { WorkingTreeIcon, workingTreeKindLabel, WorkingTreeRows } from '~/components/common/WorkingTree'
@@ -59,13 +59,21 @@ import { createKeyedRows, createKeyLookup, createStableKeys, KeyedFor } from '~/
 import { shallowEqualArrays } from '~/lib/shallowEqual'
 import { CheckoutPinsContext } from '~/stores/checkoutPins.store'
 import { diffStatsFromRepo, repoKey } from '~/stores/repoGit'
-import { canCloseTab, canRenameTab, isSubagentTab, tabDisplayLabel, tabKey, tabTooltipShowWhen, tabTooltipText, terminalDisplayStatus, terminalProgressVisible } from '~/stores/tab.helpers'
+import { canCloseTab, canRenameTab, isSubagentTab, isTabWorking, tabDisplayLabel, tabKey, tabProgressView, tabTooltipShowWhen, tabTooltipText, terminalDisplayStatus } from '~/stores/tab.helpers'
 import { isImageTab } from '~/stores/tab.types'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { terminalStatusClassList } from '../shell/terminalStatus'
 import { RowLabelWithStats } from '../tree/gitStatusUtils'
 import * as shared from '../tree/sharedTree.css'
-import { actionSlot, primaryAction, sidebarActions, sidebarActionsCluster } from '../tree/sidebarActions.css'
+import {
+  actionSlot,
+  actionSlotResting,
+  primaryAction,
+  rowWithRestingAction,
+  rowWithRestingClusterAction,
+  sidebarActions,
+  sidebarActionsCluster,
+} from '../tree/sidebarActions.css'
 import { bindBranchActions, WORKER_OFFLINE_BRANCH_REASON, WORKER_OFFLINE_NEW_TAB_REASON } from './branchActions'
 import { BranchContextMenu } from './BranchContextMenu'
 import { repoOriginUrlFromKey } from './branchKeys'
@@ -102,11 +110,12 @@ import {
 export const RolledUpNotificationDot: Component<{
   folded: () => boolean
   tabs: () => readonly Tab[]
+  class?: string | undefined
 }> = (props) => {
   const marked = createMemo(() => props.folded() && anyTabHasNotification(props.tabs()))
   return (
     <Show when={marked()}>
-      <NotificationDot testId="sidebar-tab-notification" />
+      <NotificationDot testId="sidebar-tab-notification" class={props.class} />
     </Show>
   )
 }
@@ -437,6 +446,7 @@ const ChildContextPill: Component<{ context: ChildContext }> = (props) => {
 const TabLeaf: Component<{
   tab: Tab
   terminalStatus: TerminalDisplayStatus | undefined
+  isWorking: boolean
   workspaceId: string
   depth: number
   isActive: boolean
@@ -472,6 +482,7 @@ const TabLeaf: Component<{
     : undefined
   const becomingParent = () => tabDrag?.parentDropId?.() === parentDropId
   const isNativeSubagent = () => isSubagentTab(props.tab)
+  const hasNotificationDot = () => Boolean(props.tab.hasNotification || props.hiddenChildNotification)
   /* eslint-disable solid/reactivity -- stable identifier for the draggable row */
   const dragRow = createGuardedDraggableRow(
     `${SIDEBAR_TAB_PREFIX}${props.workspaceId}:${props.tab.type}:${props.tab.id}`,
@@ -496,6 +507,9 @@ const TabLeaf: Component<{
       class={`${shared.node} ${css.leafNode} ${props.isActive ? shared.nodeSelected : ''} ${dragRow.isActiveDraggable ? css.leafDragging : ''} ${isNativeSubagent()
         ? css.nativeSubagentRow
         : ''}`}
+      classList={{
+        [rowWithRestingAction]: hasNotificationDot(),
+      }}
       style={{
         'padding-left': `${4 + props.depth * 16}px`,
         ...dragRow.style(),
@@ -572,7 +586,7 @@ const TabLeaf: Component<{
           {tabDisplayLabel(props.tab)}
         </span>
       </Show>
-      <TabTypeIcon tab={props.tab} class={css.tabIcon} />
+      <TabTypeIcon tab={props.tab} working={props.isWorking} class={css.tabIcon} />
       <Show
         when={!props.isEditing}
         fallback={(
@@ -624,11 +638,8 @@ const TabLeaf: Component<{
       <Show when={props.tab.tabStatus}>
         {status => <TabStatusBadge status={status()} />}
       </Show>
-      <Show when={props.tab.hasNotification || props.hiddenChildNotification}>
-        <NotificationDot testId="sidebar-tab-notification" />
-      </Show>
-      <Show when={terminalProgressVisible(props.tab)}>
-        <TerminalProgressBar tab={props.tab} />
+      <Show when={tabProgressView(props.tab)}>
+        {progress => <TabProgressWash progress={progress()} />}
       </Show>
       <DragHandle activators={dragRow.gripActivators} testId="sidebar-tab-drag-handle" />
       <div class={sidebarActions}>
@@ -650,30 +661,35 @@ const TabLeaf: Component<{
             }}
           />
         </Show>
-        <TabContextMenu
-          {...sharedTabMenuActions(props.tab, props.tabItemOps, props.archived)}
-          {...(props.onJumpToSourceAgent
-            ? { onJumpToSourceAgent: props.onJumpToSourceAgent }
-            : {})}
-          {...(props.onReopenClosedTab
-            ? {
-                onReopenClosedTab: props.onReopenClosedTab,
-                canReopenClosedTab: Boolean(props.canReopenClosedTab),
-              }
-            : {})}
-          trigger={rowContextMenuTrigger({ 'data-testid': 'workspace-tab-menu-trigger', 'title': 'Tab Actions' })}
-          contextMenuFor={rowEl}
-          data-testid="tab-tree-leaf-menu"
-          {...(props.onRename !== undefined
-            ? { onRename: props.onRename }
-            : {})}
-          {...(props.canClose && props.onClose !== undefined
-            ? { onClose: props.onClose }
-            : {})}
-          {...(props.isClosing !== undefined
-            ? { isClosing: props.isClosing }
-            : {})}
-        />
+        <div class={actionSlot}>
+          <Show when={hasNotificationDot()}>
+            <NotificationDot testId="sidebar-tab-notification" class={actionSlotResting} />
+          </Show>
+          <TabContextMenu
+            {...sharedTabMenuActions(props.tab, props.tabItemOps, props.archived)}
+            {...(props.onJumpToSourceAgent
+              ? { onJumpToSourceAgent: props.onJumpToSourceAgent }
+              : {})}
+            {...(props.onReopenClosedTab
+              ? {
+                  onReopenClosedTab: props.onReopenClosedTab,
+                  canReopenClosedTab: Boolean(props.canReopenClosedTab),
+                }
+              : {})}
+            trigger={rowContextMenuTrigger({ 'data-testid': 'workspace-tab-menu-trigger', 'title': 'Tab Actions' })}
+            contextMenuFor={rowEl}
+            data-testid="tab-tree-leaf-menu"
+            {...(props.onRename !== undefined
+              ? { onRename: props.onRename }
+              : {})}
+            {...(props.canClose && props.onClose !== undefined
+              ? { onClose: props.onClose }
+              : {})}
+            {...(props.isClosing !== undefined
+              ? { isClosing: props.isClosing }
+              : {})}
+          />
+        </div>
       </div>
     </div>
   )
@@ -773,6 +789,7 @@ const TabLeafSlot: Component<{ tab: Tab, depth: number, childNodes: readonly Tab
           }
         : undefined}
       terminalStatus={terminalDisplayStatus(props.tab, sel.isWorkerStreamOnline)}
+      isWorking={!sel.archived() && isTabWorking(props.tab, sel.isWorkerStreamOnline)}
       workspaceId={sel.workspaceId()}
       depth={props.depth}
       isActive={tabKey(props.tab) === sel.activeTabKey()}
@@ -869,6 +886,12 @@ const PlaceRowShell: Component<{
     })
   }
   const containsCurrent = () => sel.currentAncestor() === props.placeKey
+  const hasStart = () => !sel.archived() && Boolean(props.start)
+  // Read `sel.isCollapsed` first so an expanded group never subscribes to its
+  // children's per-tab notification signals.
+  const hasRolledUpNotification = createMemo(() =>
+    sel.isCollapsed(props.placeKey) && anyTabHasNotification(sel.liveTabs(flattenTabNodes(props.nodes))),
+  )
   createEffect(on(() => sel.isCollapsed(props.placeKey), (collapsed) => {
     const el = row()
     if (collapsed && el?.nextElementSibling?.contains(document.activeElement))
@@ -884,6 +907,10 @@ const PlaceRowShell: Component<{
         }}
         class={`${shared.node} ${css.placeRow}`}
         aria-description={props.description}
+        classList={{
+          [rowWithRestingClusterAction]: hasRolledUpNotification() && hasStart(),
+          [rowWithRestingAction]: hasRolledUpNotification() && !hasStart(),
+        }}
         data-place={props.placeKey}
         data-contains-current={containsCurrent() || undefined}
         tabIndex={!expandable() && props.pinned && props.onRowEl
@@ -938,16 +965,12 @@ const PlaceRowShell: Component<{
           </Tooltip>
         </Show>
         {props.trailing}
-        <RolledUpNotificationDot
-          folded={() => sel.isCollapsed(props.placeKey)}
-          tabs={() => sel.liveTabs(flattenTabNodes(props.nodes))}
-        />
-        <Show when={(!sel.archived() && props.start) || rowActions() !== undefined}>
-          <div class={!sel.archived() && props.start
+        <Show when={hasStart() || rowActions() !== undefined || hasRolledUpNotification()}>
+          <div class={hasStart()
             ? sidebarActionsCluster
             : sidebarActions}
           >
-            <Show when={!sel.archived() && props.start}>
+            <Show when={hasStart() && props.start}>
               {start => (
                 <IconButton
                   icon={Plus}
@@ -963,7 +986,14 @@ const PlaceRowShell: Component<{
                 />
               )}
             </Show>
-            {rowActions()}
+            <Show when={rowActions() !== undefined || hasRolledUpNotification()}>
+              <div class={actionSlot}>
+                <Show when={hasRolledUpNotification()}>
+                  <NotificationDot testId="sidebar-tab-notification" class={actionSlotResting} />
+                </Show>
+                {rowActions()}
+              </div>
+            </Show>
           </div>
         </Show>
       </div>

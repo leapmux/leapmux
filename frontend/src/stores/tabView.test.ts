@@ -7,7 +7,7 @@ import type { createTestLayoutStore } from '~/test-support/tabStores'
 import { create } from '@bufbuild/protobuf'
 import { createEffect, createRoot, createSignal } from 'solid-js'
 import { describe, expect, it } from 'vitest'
-import { AgentProvider, AgentStatus, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentActivityState, AgentProvider, AgentStatus, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { NodeKind } from '~/generated/proto/leapmux/v1/layout_pb'
 import { TabAttentionKind, TabAttentionStateSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
@@ -15,6 +15,7 @@ import { KEY_TAB_TITLES, localStorageSet, setStorageAccountForTests } from '~/li
 import { getLayoutBridge } from '~/lib/layout'
 import { addTestTab, installTestLayoutBridge, seedWorkspace, withTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createTestTabStores, projectionMemo } from '~/test-support/tabStores'
+import { createAgentActivityStore } from './agentActivity.store'
 import { tabKey } from './tab.helpers'
 import { createTabMetadataStore, liveTabIds } from './tabMetadata.store'
 import { createTabStatusStore } from './tabStatus.store'
@@ -2072,6 +2073,55 @@ describe('tabView', () => {
         // Optimistic pendingAckSeq hides notification at 0 ms before ackSeq catches up.
         setPendingAck(3)
         expect(view.getAgentTab('root-att')?.hasNotification).toBe(false)
+
+        dispose()
+      })
+    })
+  })
+
+  it('joins live AgentActivityState onto AgentTab reactively per agent', () => {
+    withTestLayoutBridge((harness) => {
+      createRoot((dispose) => {
+        const { state, projection } = projectionMemo()
+        const metadata = createTabMetadataStore()
+        const statuses = createTabStatusStore()
+        const agentActivity = createAgentActivityStore()
+        const view = createTabView({
+          projection,
+          state,
+          metadata,
+          statuses,
+          agentActivity,
+        })
+
+        addTestTab({
+          type: TabType.AGENT,
+          id: 'a1',
+          tileId: harness.rootTileId,
+          position: 'a',
+          workerId: 'wkr-1',
+        })
+        addTestTab({
+          type: TabType.AGENT,
+          id: 'a2',
+          tileId: harness.rootTileId,
+          position: 'b',
+          workerId: 'wkr-1',
+        })
+
+        const beforeA2 = view.getAgentTab('a2')
+        expect(view.getAgentTab('a1')?.agentActivityState).toBeUndefined()
+        expect(beforeA2?.agentActivityState).toBeUndefined()
+
+        agentActivity.apply('a1', AgentActivityState.WORKING)
+        expect(view.getAgentTab('a1')?.agentActivityState).toBe(AgentActivityState.WORKING)
+        expect(view.getAgentTab('a2')).toBe(beforeA2)
+
+        agentActivity.apply('a1', AgentActivityState.WAITING_FOR_USER)
+        expect(view.getAgentTab('a1')?.agentActivityState).toBe(AgentActivityState.WAITING_FOR_USER)
+
+        agentActivity.forget('a1')
+        expect(view.getAgentTab('a1')?.agentActivityState).toBeUndefined()
 
         dispose()
       })

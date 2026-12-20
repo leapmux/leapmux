@@ -7,12 +7,13 @@ import { createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMobileOverlayState } from '~/components/shell/MobileLayout'
 import { TabBar } from '~/components/shell/TabBar'
+import * as tabBarStyles from '~/components/shell/TabBar.css'
 import * as terminalStatusStyles from '~/components/shell/terminalStatus.css'
 import { PreferencesProvider } from '~/context/PreferencesContext'
-import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentActivityState, AgentProvider, AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { SetupCapabilityState, SetupNoteSeverity } from '~/generated/proto/leapmux/v1/setup_pb'
-import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
+import { TerminalProgress_State, TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { loadBrowserPrefs } from '~/lib/browserPreferences'
 import { KEY_BROWSER_PREFS, localStorageClearForTests, localStorageSet } from '~/lib/browserStorage'
 import { WORKSPACE_KEYBINDINGS } from '~/lib/shortcuts/defaults'
@@ -206,6 +207,8 @@ vi.mock('~/components/shell/TabBar.css', () => ({
   tabIcon: 'tabIcon',
   tabText: 'tabText',
   tabEditInput: 'tabEditInput',
+  tabTrailingSlot: 'tabTrailingSlot',
+  tabTrailingResting: 'tabTrailingResting',
   tabClose: 'tabClose',
   tooltipTrigger: 'tooltipTrigger',
   newTabWrapper: 'newTabWrapper',
@@ -1038,8 +1041,11 @@ describe('TabBar tab status', () => {
     const status = within(builder).getByTestId('tab-status')
     expect(status).toHaveAttribute('data-tone', 'warning')
     expect(within(status).getByTestId('tab-status-text')).toHaveTextContent('Running the tests')
-    expect(within(status).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '40')
+    const progress = within(builder).getByRole('progressbar', { name: 'Running the tests' })
+    expect(progress).toHaveAttribute('aria-valuenow', '40')
+    expect(progress).toHaveAttribute('data-tone', 'warning')
     expect(within(shell).queryByTestId('tab-status')).toBeNull()
+    expect(within(shell).queryByRole('progressbar')).toBeNull()
   })
 
   it('follows a status that is set, replaced and cleared on a live row', () => {
@@ -2169,4 +2175,231 @@ it('renders Reopen closed tab in More options, mobile menu, and TabContextMenu, 
     </PreferencesProvider>
   ))
   expect(screen.queryByTestId('tab-menu-reopen-closed')).not.toBeInTheDocument()
+})
+
+it('marks working agent and terminal icons in TabBar while keeping attention-only, offline, and archived tabs static', () => {
+  const workerOnline = createWorkerOnlineStore()
+  const workingAgent: Tab = {
+    type: TabType.AGENT,
+    id: 'a-work',
+    workspaceId: 'ws-1',
+    workerId: 'w1',
+    title: 'Working agent',
+    agentProvider: AgentProvider.CLAUDE_CODE,
+    agentStatus: AgentStatus.ACTIVE,
+    agentActivityState: AgentActivityState.WORKING,
+  }
+  const attentionAgent: Tab = {
+    type: TabType.AGENT,
+    id: 'a-attn',
+    workspaceId: 'ws-1',
+    workerId: 'w1',
+    title: 'Waiting agent',
+    agentProvider: AgentProvider.CODEX,
+    agentStatus: AgentStatus.ACTIVE,
+    agentActivityState: AgentActivityState.WAITING_FOR_USER,
+    hasNotification: true,
+  }
+  const workingTerminal: Tab = {
+    type: TabType.TERMINAL,
+    id: 't-work',
+    workspaceId: 'ws-1',
+    workerId: 'w1',
+    title: 'Build shell',
+    status: TerminalStatus.READY,
+    progressState: TerminalProgress_State.NORMAL,
+    progressPercent: 50,
+  }
+
+  const [archived, setArchived] = createSignal(false)
+  render(() => (
+    <PreferencesProvider>
+      <TabBar
+        {...defaultProps}
+        tabs={[workingAgent, attentionAgent, workingTerminal]}
+        activeTabKey={tabKey(workingAgent)}
+        archived={archived()}
+        isWorkerStreamOnline={workerOnline.isOnline}
+      />
+    </PreferencesProvider>
+  ))
+
+  const rows = screen.getAllByTestId('tab')
+  expect(rows[0]!.querySelector('[data-working="true"]')).not.toBeNull()
+  expect(rows[1]!.querySelector('[data-working="true"]')).toBeNull()
+  expect(within(rows[1]!).getByTestId('tab-notification')).toBeInTheDocument()
+  expect(rows[2]!.querySelector('[data-working="true"]')).not.toBeNull()
+
+  // Offline worker suppresses working animations.
+  workerOnline.setOnline('w1', false)
+  expect(rows[0]!.querySelector('[data-working="true"]')).toBeNull()
+  expect(rows[2]!.querySelector('[data-working="true"]')).toBeNull()
+
+  // Restoring worker online re-enables them; archiving suppresses them.
+  workerOnline.setOnline('w1', true)
+  expect(rows[0]!.querySelector('[data-working="true"]')).not.toBeNull()
+  setArchived(true)
+  expect(rows[0]!.querySelector('[data-working="true"]')).toBeNull()
+  expect(rows[2]!.querySelector('[data-working="true"]')).toBeNull()
+})
+
+it('marks the active working tab icon in the mobile TabBar chip', () => {
+  const mobile = createMobileOverlayState()
+  const workingAgent: Tab = {
+    type: TabType.AGENT,
+    id: 'a-mobile-work',
+    workspaceId: 'ws-1',
+    workerId: 'w1',
+    title: 'Mobile working agent',
+    agentProvider: AgentProvider.CLAUDE_CODE,
+    agentStatus: AgentStatus.ACTIVE,
+    agentActivityState: AgentActivityState.WORKING,
+  }
+  render(() => (
+    <PreferencesProvider>
+      <TabBar
+        {...defaultProps}
+        tabs={[workingAgent]}
+        activeTabKey={tabKey(workingAgent)}
+        mobile={{
+          overlay: mobile.overlay,
+          onCloseSheet: mobile.closeSheet,
+          onToggleSheet: mobile.toggleSheet,
+          onToggleDrawer: mobile.toggleDrawer,
+        }}
+      />
+    </PreferencesProvider>
+  ))
+
+  const chip = screen.getByTestId('tab-chip')
+  expect(chip.querySelector('[data-working="true"]')).not.toBeNull()
+})
+
+it('renders a single unified progress wash on TabBar tabs and mobile chip for OSC 9;4 and tabStatus', () => {
+  const mobile = createMobileOverlayState()
+  const oscTerminal: Tab = {
+    type: TabType.TERMINAL,
+    id: 't-osc',
+    workspaceId: 'ws-1',
+    workerId: 'w1',
+    title: 'Docker push',
+    status: TerminalStatus.READY,
+    progressState: TerminalProgress_State.PAUSED,
+    progressPercent: 75,
+  }
+  const bothTerminal: Tab = {
+    type: TabType.TERMINAL,
+    id: 't-both',
+    workspaceId: 'ws-1',
+    workerId: 'w1',
+    title: 'Deploy',
+    status: TerminalStatus.READY,
+    progressState: TerminalProgress_State.NORMAL,
+    progressPercent: 90,
+    tabStatus: { text: 'Uploading', progressPercent: 35, tone: 'success' },
+  }
+
+  const { unmount } = render(() => (
+    <PreferencesProvider>
+      <TabBar
+        {...defaultProps}
+        tabs={[oscTerminal, bothTerminal]}
+        activeTabKey={tabKey(oscTerminal)}
+      />
+    </PreferencesProvider>
+  ))
+
+  const [oscRow, bothRow] = screen.getAllByTestId('tab')
+  const oscBar = within(oscRow!).getByRole('progressbar', { name: 'Terminal progress' })
+  expect(oscBar).toHaveAttribute('aria-valuenow', '75')
+  expect(oscBar).toHaveAttribute('data-tone', 'warning')
+
+  // Only one progressbar renders when both tabStatus and OSC 9;4 are present,
+  // and tabStatus takes precedence.
+  const bothBars = within(bothRow!).getAllByRole('progressbar')
+  expect(bothBars).toHaveLength(1)
+  expect(bothBars[0]).toHaveAttribute('aria-valuenow', '35')
+  expect(bothBars[0]).toHaveAttribute('data-tone', 'success')
+  unmount()
+
+  render(() => (
+    <PreferencesProvider>
+      <TabBar
+        {...defaultProps}
+        tabs={[oscTerminal]}
+        activeTabKey={tabKey(oscTerminal)}
+        mobile={{
+          overlay: mobile.overlay,
+          onCloseSheet: mobile.closeSheet,
+          onToggleSheet: mobile.toggleSheet,
+          onToggleDrawer: mobile.toggleDrawer,
+        }}
+      />
+    </PreferencesProvider>
+  ))
+  const chipBar = within(screen.getByTestId('tab-chip')).getByRole('progressbar')
+  expect(chipBar).toHaveAttribute('aria-valuenow', '75')
+  expect(chipBar).toHaveAttribute('data-tone', 'warning')
+})
+
+it('shares the trailing slot between NotificationDot and tab close button on desktop strip tabs', () => {
+  const markedAgent: Tab = {
+    type: TabType.AGENT,
+    id: 'a-marked',
+    workspaceId: 'ws-1',
+    workerId: 'w1',
+    title: 'Marked agent',
+    agentProvider: AgentProvider.CLAUDE_CODE,
+    agentStatus: AgentStatus.ACTIVE,
+    hasNotification: true,
+  }
+  const quietAgent: Tab = {
+    type: TabType.AGENT,
+    id: 'a-quiet',
+    workspaceId: 'ws-1',
+    workerId: 'w1',
+    title: 'Quiet agent',
+    agentProvider: AgentProvider.CODEX,
+    agentStatus: AgentStatus.ACTIVE,
+  }
+  const [archived, setArchived] = createSignal(false)
+  const [closingKeys, setClosingKeys] = createSignal<Set<string>>(new Set())
+
+  render(() => (
+    <PreferencesProvider>
+      <TabBar
+        {...defaultProps}
+        tabs={[markedAgent, quietAgent]}
+        activeTabKey={tabKey(quietAgent)}
+        archived={archived()}
+        closingTabKeys={closingKeys()}
+      />
+    </PreferencesProvider>
+  ))
+
+  const [markedRow, quietRow] = screen.getAllByTestId('tab')
+  const dot = within(markedRow!).getByTestId('tab-notification')
+  const closeBtn = within(markedRow!).getByTestId('tab-close')
+  const slot = dot.closest(`.${tabBarStyles.tabTrailingSlot}`)
+  expect(slot).not.toBeNull()
+  expect(closeBtn.closest(`.${tabBarStyles.tabTrailingSlot}`)).toBe(slot)
+  expect(dot.className).toContain(tabBarStyles.tabTrailingResting)
+  expect(closeBtn).not.toHaveAttribute('data-closing')
+
+  // Closing marks the close button so CSS keeps the spinner visible over the dot.
+  setClosingKeys(new Set([
+    tabKey(markedAgent),
+  ]))
+  expect(closeBtn).toHaveAttribute('data-closing', 'true')
+  setClosingKeys(new Set<string>())
+
+  // Quiet tabs still place the close button in the same trailing slot.
+  expect(within(quietRow!).queryByTestId('tab-notification')).toBeNull()
+  expect(within(quietRow!).getByTestId('tab-close').closest(`.${tabBarStyles.tabTrailingSlot}`)).not.toBeNull()
+
+  // Archived tabs omit the slot when quiet, and keep the dot in the slot when marked.
+  setArchived(true)
+  expect(within(markedRow!).queryByTestId('tab-close')).toBeNull()
+  expect(within(markedRow!).getByTestId('tab-notification').closest(`.${tabBarStyles.tabTrailingSlot}`)).not.toBeNull()
+  expect(quietRow!.querySelector(`.${tabBarStyles.tabTrailingSlot}`)).toBeNull()
 })

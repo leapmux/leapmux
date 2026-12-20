@@ -23,6 +23,9 @@ export const previewCssLiterals = [
   ['grid-template-columns', 'repeat(auto-fill, minmax(10vmin, 1fr))'],
   ['background', 'radial-gradient(circle at center, red, blue)'],
   ['background', 'linear-gradient(to right, transparent, #fff) center / cover no-repeat'],
+  ['background', 'conic-gradient(from 90deg at center, #0f766e 0deg 90deg, transparent 90deg 360deg)'],
+  ['background', 'conic-gradient(red 0%, blue 50%, red 100%)'],
+  ['background-image', 'conic-gradient(from -45deg, red 0.25turn, blue 0.75turn)'],
 ] as const
 
 // These declarations have valid CSS grammar but exceed the preview policy.

@@ -5,7 +5,17 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { base as iconButtonBase } from '~/components/common/IconButton.css'
 import { extractStyleCallBlock } from '~/test-support/styleSource'
-import { menuTrigger, primaryAction, sidebarActions, sidebarActionsCluster, sidebarActionsTop } from './sidebarActions.css'
+import {
+  actionSlot,
+  actionSlotResting,
+  menuTrigger,
+  primaryAction,
+  rowWithRestingAction,
+  rowWithRestingClusterAction,
+  sidebarActions,
+  sidebarActionsCluster,
+  sidebarActionsTop,
+} from './sidebarActions.css'
 
 const source = readFileSync(
   join(dirname(fileURLToPath(import.meta.url)), 'sidebarActions.css.ts'),
@@ -90,8 +100,32 @@ describe('sidebarActions.css', () => {
     expect(source).toMatch(
       /globalStyle\(`:hover > \$\{sidebarActions\} \$\{menuTrigger\}, :hover > \$\{sidebarActions\} \$\{primaryAction\}`[\s\S]{0,120}?pointerEvents:\s*'auto'/,
     )
+    expect(source).toMatch(
+      /globalStyle\(`:hover > \$\{sidebarActions\} \$\{actionSlot\}:has\(\$\{menuTrigger\}\) \$\{actionSlotResting\}`[\s\S]{0,120}?opacity:\s*0/,
+    )
+    expect(source).toMatch(
+      /\$\{sidebarActions\}:has\(\$\{primaryAction\}:focus-visible\) \$\{actionSlot\}:has\(\$\{menuTrigger\}\) \$\{actionSlotResting\}`[\s\S]{0,80}?opacity:\s*0/,
+    )
+    expect(source).toMatch(
+      /globalStyle\(`\$\{sidebarActions\} \$\{actionSlot\}:not\(:has\(\$\{actionSlotResting\}\)\)`[\s\S]{0,120}?'\(pointer: coarse\)'[\s\S]{0,80}?display:\s*'contents'/,
+    )
+    expect(source).toMatch(
+      /globalStyle\(`:hover > \$\{sidebarActions\}:has\(\$\{menuTrigger\}, \$\{primaryAction\}\)`[\s\S]{0,120}?visibleActions/,
+    )
+
+    const restingRow = extractStyleCallBlock(source, 'rowWithRestingAction')
+    expect(restingRow).toContain('paddingRight: restingActionReserve')
+    const restingClusterRow = extractStyleCallBlock(source, 'rowWithRestingClusterAction')
+    expect(restingClusterRow).toContain('paddingRight: restingActionReserve')
+    expect(restingClusterRow).toContain(`'(pointer: coarse)'`)
+    expect(restingClusterRow).toContain('paddingRight: sidebarActionRight')
+
     expect(sidebarActionsCluster).toContain(sidebarActions)
     expect(primaryAction).not.toBe('')
+    expect(actionSlot).not.toBe('')
+    expect(actionSlotResting).not.toBe('')
+    expect(rowWithRestingAction).not.toBe('')
+    expect(rowWithRestingClusterAction).not.toBe('')
   })
 
   it('shares one right-edge alignment rail across section headers and every sidebar section row', () => {

@@ -1,4 +1,4 @@
-import type { AgentStartupPrompt, AgentStatus, AvailableOptionGroup, PermissionPreset, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { AgentActivityState, AgentStartupPrompt, AgentStatus, AvailableOptionGroup, PermissionPreset, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import type { TabAttentionKind as ProtoTabAttentionKind } from '~/generated/proto/leapmux/v1/worker_private_pb'
@@ -174,6 +174,8 @@ export interface AgentTab extends BaseTab {
   type: TabType.AGENT
   agentProvider?: AgentProvider | undefined
   agentStatus?: AgentStatus | undefined
+  /** Worker-published live activity level joined from `AgentActivityStore`, when known. */
+  agentActivityState?: AgentActivityState | undefined
   agentSessionId?: string | undefined
   resumeHandle?: string | undefined
   // Current (optimistically-updated) selections, keyed by option-group id. Every

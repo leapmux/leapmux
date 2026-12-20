@@ -1,5 +1,6 @@
 import type { ToolKindRenderer } from './renderer'
 import Eye from 'lucide-solid/icons/eye'
+import { Show } from 'solid-js'
 import { relativizePath } from '~/lib/paths'
 import { readFileBodyText } from '../../model/readFileResult'
 import { COLLAPSED_RESULT_ROWS } from '../collapse'
@@ -20,16 +21,23 @@ export const readRenderer: ToolKindRenderer<'read'> = {
     return renderReadTitle(readPath, call.request.offset, call.request.limit, context?.workingDir, context?.homeDir) ?? call.title ?? 'Read'
   },
   result(call, view) {
+    const hasBody = () => call.images.length === 0
+      || Boolean(call.result.lines && call.result.lines.length > 0)
+      || Boolean(call.result.fallbackContent)
+      || Boolean(call.result.leading && call.result.leading.length > 0)
+      || Boolean(call.result.trailing && call.result.trailing.length > 0)
     return (
-      <ReadFileResultBody
-        source={call.result}
-        {...(call.request.path !== undefined
-          ? { path: call.request.path }
-          : {})}
-        {...(view.context !== undefined
-          ? { context: view.context }
-          : {})}
-      />
+      <Show when={hasBody()}>
+        <ReadFileResultBody
+          source={call.result}
+          {...(call.request.path !== undefined
+            ? { path: call.request.path }
+            : {})}
+          {...(view.context !== undefined
+            ? { context: view.context }
+            : {})}
+        />
+      </Show>
     )
   },
   resultMeta(call) {

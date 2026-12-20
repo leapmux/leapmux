@@ -16,43 +16,34 @@ describe('TabStatusBadge', () => {
     vi.restoreAllMocks()
   })
 
-  it('draws the text in the tone, with a ring that states the progress', () => {
+  it('draws the text in the tone without a ring or dot when progress is reported on the row wash', () => {
     render(() => <TabStatusBadge status={{ text: 'Migrating rows', progressPercent: 40, tone: 'warning' }} />)
 
     const badge = screen.getByTestId('tab-status')
     expect(badge).toHaveAttribute('data-tone', 'warning')
     expect(screen.getByTestId('tab-status-text')).toHaveTextContent('Migrating rows')
-    const ring = screen.getByRole('progressbar', { name: 'Migrating rows' })
-    expect(ring).toHaveAttribute('aria-valuenow', '40')
-    expect(ring).toHaveAttribute('aria-valuemin', '0')
-    expect(ring).toHaveAttribute('aria-valuemax', '100')
-    expect(ring.style.getPropertyValue('--tab-status-progress')).toBe('40%')
+    expect(screen.queryByRole('progressbar')).toBeNull()
+    expect(badge.querySelector('[aria-hidden="true"]')).toBeNull()
   })
 
-  // 0 is a progress: an empty ring, not the dot of a status without one.
-  it('draws an empty ring for a progress of 0', () => {
+  // 0 is a progress: the enclosing row wash renders it, so no dot is drawn here.
+  it('omits the dot for a progress of 0', () => {
     render(() => <TabStatusBadge status={{ text: 'Starting', progressPercent: 0, tone: 'neutral' }} />)
 
-    const ring = screen.getByRole('progressbar')
-    expect(ring).toHaveAttribute('aria-valuenow', '0')
-    expect(ring.style.getPropertyValue('--tab-status-progress')).toBe('0%')
+    const badge = screen.getByTestId('tab-status')
+    expect(screen.queryByRole('progressbar')).toBeNull()
+    expect(badge.querySelector('[aria-hidden="true"]')).toBeNull()
   })
 
   // The dot still shows that the tab has a status where a compact tile hides
   // the text.
-  it('draws a dot and no ring without a progress', () => {
+  it('draws a dot when there is no progress', () => {
     render(() => <TabStatusBadge status={{ text: 'Waiting', progressPercent: undefined, tone: 'neutral' }} />)
 
     expect(screen.queryByRole('progressbar')).toBeNull()
     const badge = screen.getByTestId('tab-status')
     expect(badge).toHaveAttribute('data-tone', 'neutral')
     expect(badge.querySelectorAll('[aria-hidden="true"]')).toHaveLength(1)
-  })
-
-  it('draws no dot beside a ring', () => {
-    render(() => <TabStatusBadge status={{ text: 'Migrating rows', progressPercent: 40, tone: 'neutral' }} />)
-
-    expect(screen.getByTestId('tab-status').querySelector('[aria-hidden="true"]')).toBeNull()
   })
 
   it('states the text alone in its tooltip without a progress', () => {
@@ -76,25 +67,24 @@ describe('TabStatusBadge', () => {
   it('follows a status that changes in place', () => {
     const [status, setStatus] = createSignal<TabStatusView>({ text: 'Building', progressPercent: 10, tone: 'neutral' })
     render(() => <TabStatusBadge status={status()} />)
+    expect(screen.getByTestId('tab-status').querySelector('[aria-hidden="true"]')).toBeNull()
 
     setStatus({ text: 'Build failed', progressPercent: undefined, tone: 'error' })
     expect(screen.getByTestId('tab-status-text')).toHaveTextContent('Build failed')
     expect(screen.getByTestId('tab-status')).toHaveAttribute('data-tone', 'error')
-    expect(screen.queryByRole('progressbar')).toBeNull()
+    expect(screen.getByTestId('tab-status').querySelectorAll('[aria-hidden="true"]')).toHaveLength(1)
   })
 
-  it('draws a ring in place of the dot when a progress arrives, and follows it', () => {
+  it('hides the dot when a progress arrives and restores it when cleared', () => {
     const [status, setStatus] = createSignal<TabStatusView>({ text: 'Queued', progressPercent: undefined, tone: 'neutral' })
     render(() => <TabStatusBadge status={status()} />)
-    expect(screen.queryByRole('progressbar')).toBeNull()
+    expect(screen.getByTestId('tab-status').querySelectorAll('[aria-hidden="true"]')).toHaveLength(1)
 
     setStatus({ text: 'Migrating rows', progressPercent: 10, tone: 'neutral' })
-    const ring = screen.getByRole('progressbar', { name: 'Migrating rows' })
     expect(screen.getByTestId('tab-status').querySelector('[aria-hidden="true"]')).toBeNull()
 
-    setStatus({ text: 'Migrating rows', progressPercent: 90, tone: 'neutral' })
-    expect(ring).toHaveAttribute('aria-valuenow', '90')
-    expect(ring.style.getPropertyValue('--tab-status-progress')).toBe('90%')
+    setStatus({ text: 'Queued', progressPercent: undefined, tone: 'neutral' })
+    expect(screen.getByTestId('tab-status').querySelectorAll('[aria-hidden="true"]')).toHaveLength(1)
   })
 
   it('states the new text and progress in its tooltip after a change', () => {

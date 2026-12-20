@@ -151,8 +151,9 @@ globalStyle(`${sidebarActions} ${menuTrigger}`, {
 })
 
 /**
- * A right-edge slot where a resting indicator (`StatusDot` or spinner) stays
- * in flow and the row's `menuTrigger` floats centered over it on hover.
+ * A right-edge slot where a resting indicator (`StatusDot`, `NotificationDot`,
+ * or spinner) stays aligned to the 24px action rail and the row's `menuTrigger`
+ * floats centered over it on hover.
  *
  * Sized to `iconSize.container.md` (24px) so both the resting indicator and
  * the 24px trigger center on the same horizontal column as `sidebarActions`
@@ -192,7 +193,63 @@ export const actionSlotResting = style({
   pointerEvents: 'none',
 })
 
-globalStyle(`:hover > ${sidebarActions} ${actionSlotResting}`, {
+// On coarse pointers `menuTrigger` is hidden (`display: none`). Collapse an
+// empty `actionSlot` with `display: contents` (NEVER `display: none`, which
+// would also hide the sibling `<DropdownMenu>` popover inside `<ot-dropdown>`
+// and break long-press / right-click context menus) so an in-flow
+// `sidebarActionsCluster` keeps its persistent `primaryAction` flush with the
+// right alignment rail while preserving the 24px slot whenever a resting
+// indicator is shown.
+globalStyle(`${sidebarActions} ${actionSlot}:not(:has(${actionSlotResting}))`, {
+  '@media': {
+    '(pointer: coarse)': {
+      display: 'contents',
+    },
+  },
+})
+
+const restingActionReserve = `calc(${sidebarActionRight} + ${iconSize.container.md} + var(--space-1))`
+
+/**
+ * Reserves the trailing 24px `actionSlot` column on a row whose floating
+ * `sidebarActions` tray currently shows an `actionSlotResting` indicator, so
+ * long labels, badges, and touch drag handles stop before the dot without
+ * shifting the floating tray's `right` anchor.
+ */
+export const rowWithRestingAction = style({
+  selectors: {
+    '&&': {
+      paddingRight: restingActionReserve,
+    },
+  },
+})
+
+/**
+ * Same reserve for rows whose tray uses `sidebarActionsCluster`: reserves
+ * the trailing slot while the cluster floats, and restores `sidebarActionRight`
+ * on coarse pointers where the cluster enters flex flow and reserves its own width.
+ */
+export const rowWithRestingClusterAction = style({
+  'selectors': {
+    '&&': {
+      paddingRight: restingActionReserve,
+    },
+  },
+  '@media': {
+    '(pointer: coarse)': {
+      selectors: {
+        '&&': {
+          paddingRight: sidebarActionRight,
+        },
+      },
+    },
+  },
+})
+
+// Only fade the resting indicator when `actionSlot` actually holds a
+// `menuTrigger` to replace it; a dot-only tray (for example on an archived
+// branch group or pending group) keeps its indicator visible on hover.
+globalStyle(`:hover > ${sidebarActions} ${actionSlot}:has(${menuTrigger}) ${actionSlotResting}`, {
   '@media': {
     '(hover: hover)': {
       opacity: 0,
@@ -201,10 +258,14 @@ globalStyle(`:hover > ${sidebarActions} ${actionSlotResting}`, {
 })
 
 // The menu can be open without a hover (opened by keyboard, or the pointer
-// moved away while it is up). `:has` keeps the pair in step for that case too.
-globalStyle(`${actionSlot}:has([aria-expanded="true"]) ${actionSlotResting}, ${actionSlot}:has(${menuTrigger}:focus-visible) ${actionSlotResting}`, {
-  opacity: 0,
-})
+// moved away while it is up), and focusing a sibling `primaryAction` reveals
+// `menuTrigger` alongside it. `:has` keeps the pair in step for all three cases.
+globalStyle(
+  `${actionSlot}:has([aria-expanded="true"]) ${actionSlotResting}, ${actionSlot}:has(${menuTrigger}:focus-visible) ${actionSlotResting}, ${sidebarActions}:has(${primaryAction}:focus-visible) ${actionSlot}:has(${menuTrigger}) ${actionSlotResting}`,
+  {
+    opacity: 0,
+  },
+)
 
 const visibleActions = {
   ...floatingActionSurface('var(--sidebar-row-surface, var(--card))'),
@@ -217,7 +278,7 @@ globalStyle(
   visibleActions,
 )
 
-globalStyle(`:hover > ${sidebarActions}`, {
+globalStyle(`:hover > ${sidebarActions}:has(${menuTrigger}, ${primaryAction})`, {
   '@media': { '(hover: hover)': visibleActions },
 })
 

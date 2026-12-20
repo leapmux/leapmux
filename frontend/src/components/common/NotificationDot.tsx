@@ -29,6 +29,13 @@ import * as styles from './NotificationDot.css'
  */
 export const NotificationDot: Component<{
   testId: 'tab-notification' | 'sidebar-tab-notification'
+  class?: string | undefined
 }> = props => (
-  <span class={styles.notificationDot} data-testid={props.testId} aria-hidden="true" />
+  <span
+    class={props.class
+      ? `${styles.notificationDot} ${props.class}`
+      : styles.notificationDot}
+    data-testid={props.testId}
+    aria-hidden="true"
+  />
 )

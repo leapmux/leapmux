@@ -99,6 +99,94 @@ describe('antigravity read extraction', () => {
     expect(antigravityReadImages(step).map(image => image.data)).toEqual(['aGVsbG8='])
     expect(antigravityReadRequest(step)).toEqual({ path: '/p/image.png' })
   })
+
+  it('extracts file-backed images from generic read_file binary steps with or without media entries', () => {
+    const noticeOnly = antigravityStep({
+      type: 'CORTEX_STEP_TYPE_GENERIC',
+      status: 'CORTEX_STEP_STATUS_DONE',
+      metadata: {
+        toolCall: { id: 'read-img-1', name: 'read_file', argumentsJson: '{"Path":"/workspace/shots/sidebar.png"}' },
+      },
+      generic: {
+        result: {
+          result: 'Created At: 2026-12-20T22:56:44+09:00\nCompleted At: 2026-12-20T22:56:46+09:00\nShowing binary file of type image/png (MediaResolution=high)',
+        },
+      },
+    })!
+    expect(antigravityReadImages(noticeOnly)).toEqual([
+      { filePath: '/workspace/shots/sidebar.png', mimeType: 'image/png' },
+    ])
+
+    const withMedia = antigravityStep({
+      type: 'CORTEX_STEP_TYPE_GENERIC',
+      status: 'CORTEX_STEP_STATUS_DONE',
+      metadata: {
+        toolCall: { id: 'read-img-2', name: 'read_file', argumentsJson: '{"Path":"/workspace/shots/doc.pdf"}' },
+      },
+      generic: {
+        result: {
+          result: 'Showing binary file of type application/pdf',
+          media: [
+            { mimeType: 'image/png', uri: 'file:///cache/page-1.png' },
+            { mime_type: 'image/jpeg', uri: '/cache/page-2.jpg' },
+            { mimeType: 'application/pdf', uri: '/workspace/shots/doc.pdf' },
+          ],
+        },
+      },
+    })!
+    expect(antigravityReadImages(withMedia)).toEqual([
+      { filePath: '/cache/page-1.png', mimeType: 'image/png' },
+      { filePath: '/cache/page-2.jpg', mimeType: 'image/jpeg' },
+    ])
+
+    const withTempMedia = antigravityStep({
+      type: 'CORTEX_STEP_TYPE_GENERIC',
+      status: 'CORTEX_STEP_STATUS_DONE',
+      metadata: {
+        toolCall: { id: 'read-img-3', name: 'read_file', argumentsJson: '{"Path":"/workspace/shots/sidebar.png"}' },
+      },
+      generic: {
+        result: {
+          result: 'Showing binary file of type image/png (MediaResolution=high)',
+          media: [
+            { mime_type: 'image/png', uri: '/Users/u/.gemini/brain/id/.tempmediaStorage/media_123.png' },
+          ],
+        },
+      },
+    })!
+    expect(antigravityReadImages(withTempMedia)).toEqual([
+      { filePath: '/workspace/shots/sidebar.png', mimeType: 'image/png' },
+    ])
+
+    const viewFileUriOnly = antigravityStep({
+      type: 'CORTEX_STEP_TYPE_VIEW_FILE',
+      status: 'CORTEX_STEP_STATUS_DONE',
+      metadata: {
+        toolCall: { id: 'read-img-4', name: 'read_file', argumentsJson: '{"Path":"/workspace/shots/banner.webp"}' },
+      },
+      viewFile: {
+        absolutePathUri: 'file:///workspace/shots/banner.webp',
+        mediaData: { mimeType: 'image/webp', uri: 'file:///workspace/shots/banner.webp' },
+      },
+    })!
+    expect(antigravityReadImages(viewFileUriOnly)).toEqual([
+      { filePath: '/workspace/shots/banner.webp', mimeType: 'image/webp' },
+    ])
+
+    const nonImageBinary = antigravityStep({
+      type: 'CORTEX_STEP_TYPE_GENERIC',
+      status: 'CORTEX_STEP_STATUS_DONE',
+      metadata: {
+        toolCall: { id: 'read-pdf', name: 'read_file', argumentsJson: '{"Path":"/workspace/report.pdf"}' },
+      },
+      generic: {
+        result: {
+          result: 'Showing binary file of type application/pdf',
+        },
+      },
+    })!
+    expect(antigravityReadImages(nonImageBinary)).toEqual([])
+  })
 })
 
 describe('antigravityReadRequest', () => {

@@ -1,12 +1,15 @@
-import type { AllowedDeclaration, PreviewDiagnostic, PreviewDiagnosticsSummary, PreviewTreePayload, ProjectionKeyframes, ProjectionNode, ProjectionPatch, ProjectionStyle, projectionUpdateTargets } from './artifactHtmlProtocol'
+import type { AllowedDeclaration, AttributeValue, PreviewDiagnostic, PreviewDiagnosticsSummary, PreviewTreePayload, ProjectionKeyframes, ProjectionNode, ProjectionPatch, ProjectionStyle, projectionUpdateTargets } from './artifactHtmlProtocol'
 import { MAX_ARTIFACT_MARKUP_BYTES } from '~/generated/contracts/artifacts'
 import { isObject } from '~/lib/jsonPick'
 import { allowProjectionDeclaration, allowProjectionImportant, allowProjectionMediaQuery } from './artifactHtmlCss'
 import {
+  allowBodyAttribute,
+  allowBodyPatch,
   allowProjectionAttribute,
   allowProjectionPatch,
   HTML_PREVIEW_LIMITS,
   isProjectionNodeID,
+  isProjectionPatchNodeID,
   isProjectionTag,
   isSvgProjectionTag,
   SvgGeometryBudget,
@@ -88,9 +91,24 @@ function readNodes(value: unknown): value is ProjectionNode[] {
   return true
 }
 
+function readBodyAttributes(value: unknown): value is AttributeValue[] {
+  if (!Array.isArray(value) || value.length > 24)
+    return false
+  const names = new Set<string>()
+  for (const attribute of value) {
+    if (!isObject(attribute) || typeof attribute.name !== 'string' || names.has(attribute.name)
+      || typeof attribute.value !== 'string' || !allowBodyAttribute(attribute.name, attribute.value)) {
+      return false
+    }
+    names.add(attribute.name)
+  }
+  return true
+}
+
 export function readPreviewTree(value: Record<string, unknown>): PreviewTreePayload | undefined {
-  const { nodes, style, keyframes, scripts } = value
-  if (!readNodes(nodes) || !readStyles(style) || !readKeyframes(keyframes) || style.length + keyframes.length > HTML_PREVIEW_LIMITS.styleRules
+  const { nodes, bodyAttributes, style, keyframes, scripts } = value
+  if (!readNodes(nodes) || (bodyAttributes !== undefined && !readBodyAttributes(bodyAttributes))
+    || !readStyles(style) || !readKeyframes(keyframes) || style.length + keyframes.length > HTML_PREVIEW_LIMITS.styleRules
     || typeof scripts !== 'boolean') {
     return undefined
   }
@@ -118,6 +136,9 @@ export function readPreviewTree(value: Record<string, unknown>): PreviewTreePayl
   }
   return {
     nodes,
+    ...(bodyAttributes !== undefined && bodyAttributes.length > 0
+      ? { bodyAttributes }
+      : {}),
     style,
     keyframes,
     scripts,
@@ -144,7 +165,7 @@ export function readProjectionPatches(value: unknown, { elements, geometry }: Re
   geometry.beginBatch()
   const patches: ProjectionPatch[] = []
   for (const patch of value) {
-    if (!isObject(patch) || !isProjectionNodeID(patch.nodeId))
+    if (!isObject(patch) || !isProjectionPatchNodeID(patch.nodeId))
       return undefined
     const target = elements.get(patch.nodeId)
     if (target === undefined)
@@ -158,10 +179,14 @@ export function readProjectionPatches(value: unknown, { elements, geometry }: Re
     const attribute = patch.attribute
     const attributeValue = patch.value
     if (typeof attribute !== 'string' || (attributeValue !== null && typeof attributeValue !== 'string' && typeof attributeValue !== 'boolean' && typeof attributeValue !== 'number')
-      || (typeof attributeValue === 'number' && !Number.isFinite(attributeValue)) || !allowProjectionPatch(target.tag, attribute, attributeValue)
-      || !geometry.tryApply(patch.nodeId, attribute, attributeValue)) {
+      || (typeof attributeValue === 'number' && !Number.isFinite(attributeValue))) {
       return undefined
     }
+    const allowedPatch = target.isBody
+      ? allowBodyPatch(attribute, attributeValue)
+      : allowProjectionPatch(target.tag, attribute, attributeValue)
+    if (!allowedPatch || !geometry.tryApply(patch.nodeId, attribute, attributeValue))
+      return undefined
     patches.push({ nodeId: patch.nodeId, attribute, value: attributeValue })
   }
   return patches

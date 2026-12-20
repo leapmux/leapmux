@@ -6,7 +6,7 @@ import { create } from '@bufbuild/protobuf'
 import { describe, expect, it } from 'vitest'
 import { __resetProviderRegistryForTest, registerProvider } from '~/components/chat/providers/registry'
 import { resolvedCurrent } from '~/components/chat/settingsGroups'
-import { AgentInfoSchema, AgentProvider, AgentStartupPromptSchema, AgentStatus, AvailableOptionGroupSchema, AvailableOptionSchema, PermissionPresetKind, PermissionPresetSchema, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentActivityState, AgentInfoSchema, AgentProvider, AgentStartupPromptSchema, AgentStatus, AvailableOptionGroupSchema, AvailableOptionSchema, PermissionPresetKind, PermissionPresetSchema, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import { GitRepoStatusSchema, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TerminalInfoSchema, TerminalProgress_State, TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { clearSettingsLabelCache, getCachedSettingsGroupLabel } from '~/lib/settingsLabelCache'
@@ -16,7 +16,7 @@ import { repoKey } from './repoGit'
 // failed a 5s test on a cold Vite cache. `./tab.helpers` already pulls
 // `./repoGit` into the static graph, so nothing here forces the dynamic form.
 import { createRepoGitStore } from './repoGit.store'
-import { agentTabSupportsInterrupt, agentTabToInfo, canCloseTab, canRenameTab, deriveOptionGroupTabFields, descendantAgentTabs, isSteerableAgentTab, isSubagentTab, isTabReadyForGitStatus, keepLiveTerminalStatus, LIVE_CATALOG_FIELDS, LIVE_STATUS_FIELDS, openedTerminalMetadata, planOptimisticRepoGit, protoToAgentTabFields, resolveOptimisticGitInfo, rootAgentIdFor, setOptionValue, tabDisplayLabel, tabTooltipShowWhen, tabTooltipText, TERMINAL_LIVE_STATUS_FIELDS, terminalDisplayStatus, terminalMetadata, terminalProgressView, withoutClientHeldTerminalFields, withoutLiveCatalogFields, withoutLiveStatusFields } from './tab.helpers'
+import { agentTabSupportsInterrupt, agentTabToInfo, canCloseTab, canRenameTab, deriveOptionGroupTabFields, descendantAgentTabs, isSteerableAgentTab, isSubagentTab, isTabReadyForGitStatus, isTabWorking, keepLiveTerminalStatus, LIVE_CATALOG_FIELDS, LIVE_STATUS_FIELDS, openedTerminalMetadata, planOptimisticRepoGit, protoToAgentTabFields, resolveOptimisticGitInfo, rootAgentIdFor, setOptionValue, tabDisplayLabel, tabProgressView, tabTooltipShowWhen, tabTooltipText, TERMINAL_LIVE_STATUS_FIELDS, terminalDisplayStatus, terminalMetadata, withoutClientHeldTerminalFields, withoutLiveCatalogFields, withoutLiveStatusFields } from './tab.helpers'
 import { TERMINAL_DISCONNECTED } from './tab.types'
 import { createTabMetadataStore } from './tabMetadata.store'
 
@@ -844,6 +844,76 @@ describe('terminalDisplayStatus', () => {
   })
 })
 
+describe('isTabWorking', () => {
+  const online = () => true
+  const offline = () => false
+  const agent = (over: Partial<AgentTab> = {}): AgentTab => ({
+    type: TabType.AGENT,
+    id: 'a1',
+    workspaceId: 'ws-1',
+    workerId: 'w1',
+    agentStatus: AgentStatus.ACTIVE,
+    ...over,
+  })
+  const terminal = (over: Partial<TerminalTab> = {}): TerminalTab => ({
+    type: TabType.TERMINAL,
+    id: 't1',
+    workspaceId: 'ws-1',
+    workerId: 'w1',
+    status: TerminalStatus.READY,
+    ...over,
+  })
+
+  it('returns true for an active WORKING agent and false for IDLE, WAITING_FOR_USER, or unknown activity', () => {
+    expect(isTabWorking(agent({ agentActivityState: AgentActivityState.WORKING }), online)).toBe(true)
+    expect(isTabWorking(agent({ agentStatus: undefined, agentActivityState: AgentActivityState.WORKING, workerId: undefined }), online)).toBe(true)
+    expect(isTabWorking(agent({ agentActivityState: AgentActivityState.IDLE }), online)).toBe(false)
+    expect(isTabWorking(agent({ agentActivityState: AgentActivityState.WAITING_FOR_USER }), online)).toBe(false)
+    expect(isTabWorking(agent({ agentActivityState: undefined }), online)).toBe(false)
+  })
+
+  it('returns true for a STARTING agent unless a startup prompt blocks it', () => {
+    expect(isTabWorking(agent({ agentStatus: AgentStatus.STARTING }), online)).toBe(true)
+    const prompt = create(AgentStartupPromptSchema, {
+      promptId: 'p1',
+      title: 'Trust folder?',
+    })
+    expect(isTabWorking(agent({ agentStatus: AgentStatus.STARTING, startupPrompt: prompt }), online)).toBe(false)
+  })
+
+  it('returns false for INACTIVE, STARTUP_FAILED, or offline agents even with WORKING activity', () => {
+    expect(isTabWorking(agent({ agentStatus: AgentStatus.INACTIVE, agentActivityState: AgentActivityState.WORKING }), online)).toBe(false)
+    expect(isTabWorking(agent({ agentStatus: AgentStatus.STARTUP_FAILED, agentActivityState: AgentActivityState.WORKING }), online)).toBe(false)
+    expect(isTabWorking(agent({ agentActivityState: AgentActivityState.WORKING }), offline)).toBe(false)
+    expect(isTabWorking(agent({ agentStatus: AgentStatus.STARTING }), offline)).toBe(false)
+  })
+
+  it('returns true for STARTING terminals and READY terminals with active OSC 9;4 progress', () => {
+    expect(isTabWorking(terminal({ status: TerminalStatus.STARTING }), online)).toBe(true)
+    expect(isTabWorking(terminal({ progressState: TerminalProgress_State.NORMAL, progressPercent: 40 }), online)).toBe(true)
+    expect(isTabWorking(terminal({ progressState: TerminalProgress_State.INDETERMINATE }), online)).toBe(true)
+  })
+
+  it('returns false for idle, paused, errored, exited, failed, or offline terminals', () => {
+    expect(isTabWorking(terminal({ progressState: undefined }), online)).toBe(false)
+    expect(isTabWorking(terminal({ progressState: TerminalProgress_State.UNSPECIFIED }), online)).toBe(false)
+    expect(isTabWorking(terminal({ progressState: TerminalProgress_State.PAUSED }), online)).toBe(false)
+    expect(isTabWorking(terminal({ progressState: TerminalProgress_State.ERROR }), online)).toBe(false)
+    expect(isTabWorking(terminal({ status: TerminalStatus.EXITED, progressState: TerminalProgress_State.NORMAL }), online)).toBe(false)
+    expect(isTabWorking(terminal({ status: TerminalStatus.STARTUP_FAILED, progressState: TerminalProgress_State.NORMAL }), online)).toBe(false)
+    expect(isTabWorking(terminal({ status: TerminalStatus.STARTING }), offline)).toBe(false)
+    expect(isTabWorking(terminal({ progressState: TerminalProgress_State.NORMAL }), offline)).toBe(false)
+  })
+
+  it('returns false for payload-backed tab types', () => {
+    expect(isTabWorking(file(), online)).toBe(false)
+    expect(isTabWorking({ type: TabType.BROWSER, id: 'b1', workspaceId: 'ws-1' }, online)).toBe(false)
+    expect(isTabWorking({ type: TabType.IMAGE, id: 'i1', workspaceId: 'ws-1' }, online)).toBe(false)
+    expect(isTabWorking({ type: TabType.ARTIFACT, id: 'ar1', workspaceId: 'ws-1' }, online)).toBe(false)
+    expect(isTabWorking({ type: TabType.ARTIFACTS, id: 'ars1', workspaceId: 'ws-1' }, online)).toBe(false)
+  })
+})
+
 describe('terminalMetadata convergence', () => {
   it('clears startup fields on a re-hydration', () => {
     const metadata = createTabMetadataStore()
@@ -1038,25 +1108,91 @@ describe('openedTerminalMetadata', () => {
   })
 })
 
-describe('terminalProgressView', () => {
-  it('clamps the percent into 0..100 and states it in words', () => {
-    expect(terminalProgressView(terminal({ progressPercent: 150, progressState: TerminalProgress_State.NORMAL }))).toEqual({
+describe('tabProgressView', () => {
+  it('derives clamped determinate progress and semantic tones from terminal OSC 9;4', () => {
+    expect(tabProgressView(terminal({ progressPercent: 150, progressState: TerminalProgress_State.NORMAL }))).toEqual({
       percent: 100,
       indeterminate: false,
-      label: '100%',
+      tone: 'neutral',
+      label: 'Terminal progress',
+      valueText: '100%',
     })
-    expect(terminalProgressView(terminal({ progressPercent: -5, progressState: TerminalProgress_State.NORMAL }))).toEqual({
+    expect(tabProgressView(terminal({ progressPercent: -5, progressState: TerminalProgress_State.PAUSED }))).toEqual({
       percent: 0,
       indeterminate: false,
-      label: '0%',
+      tone: 'warning',
+      label: 'Terminal progress',
+      valueText: '0%',
+    })
+    expect(tabProgressView(terminal({ progressPercent: 30, progressState: TerminalProgress_State.ERROR }))).toEqual({
+      percent: 30,
+      indeterminate: false,
+      tone: 'error',
+      label: 'Terminal progress',
+      valueText: '30%',
     })
   })
 
-  it('states work of no known percent as in progress', () => {
-    expect(terminalProgressView(terminal({
+  it('states indeterminate OSC 9;4 progress with no percent', () => {
+    expect(tabProgressView(terminal({
       progressPercent: 40,
       progressState: TerminalProgress_State.INDETERMINATE,
-    }))).toEqual({ percent: 40, indeterminate: true, label: 'In progress' })
+    }))).toEqual({
+      percent: undefined,
+      indeterminate: true,
+      tone: 'neutral',
+      label: 'Terminal progress',
+      valueText: 'In progress',
+    })
+  })
+
+  it('prefers explicit tabStatus progress over terminal OSC 9;4 and falls back when tabStatus has none', () => {
+    expect(tabProgressView(terminal({
+      progressPercent: 80,
+      progressState: TerminalProgress_State.NORMAL,
+      tabStatus: { text: 'Migrating rows', progressPercent: 40, tone: 'warning' },
+    }))).toEqual({
+      percent: 40,
+      indeterminate: false,
+      tone: 'warning',
+      label: 'Migrating rows',
+      valueText: '40%',
+    })
+
+    // Clamps out-of-range tabStatus percentages and preserves explicit 0%.
+    expect(tabProgressView(terminal({
+      tabStatus: { text: 'Starting', progressPercent: 0, tone: 'neutral' },
+    }))).toEqual({
+      percent: 0,
+      indeterminate: false,
+      tone: 'neutral',
+      label: 'Starting',
+      valueText: '0%',
+    })
+    expect(tabProgressView(terminal({
+      tabStatus: { text: 'Over', progressPercent: 150, tone: 'success' },
+    }))?.percent).toBe(100)
+    expect(tabProgressView(terminal({
+      tabStatus: { text: 'Under', progressPercent: -10, tone: 'error' },
+    }))?.percent).toBe(0)
+
+    expect(tabProgressView(terminal({
+      progressPercent: undefined,
+      progressState: TerminalProgress_State.NORMAL,
+      tabStatus: { text: 'Waiting', progressPercent: undefined, tone: 'neutral' },
+    }))).toEqual({
+      percent: 0,
+      indeterminate: false,
+      tone: 'neutral',
+      label: 'Terminal progress',
+      valueText: '0%',
+    })
+  })
+
+  it('returns undefined when neither tabStatus nor terminal OSC 9;4 reports progress', () => {
+    expect(tabProgressView(terminal({ progressState: TerminalProgress_State.UNSPECIFIED }))).toBeUndefined()
+    expect(tabProgressView(terminal({ progressState: undefined }))).toBeUndefined()
+    expect(tabProgressView(file())).toBeUndefined()
   })
 })
 

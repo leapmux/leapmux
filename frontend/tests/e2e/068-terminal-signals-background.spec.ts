@@ -41,8 +41,15 @@ test.describe('Terminal signals while backgrounded', () => {
     await agentTab.click()
     await expect(agentTab).toHaveAttribute('aria-selected', 'true')
 
-    // Bell badges the backgrounded terminal.
-    await expect(termTab.locator('[data-testid="tab-notification"]')).toBeVisible()
+    // Bell badges the backgrounded terminal in the same trailing slot as its close button.
+    const tabDot = termTab.locator('[data-testid="tab-notification"]')
+    const tabClose = termTab.locator('[data-testid="tab-close"]')
+    await expect(tabDot).toBeVisible()
+    await expect(tabDot).toHaveCSS('opacity', '1')
+    await expect(tabClose).toHaveCSS('opacity', '0')
+    const dotBox = (await tabDot.boundingBox())!
+    const closeBox = (await tabClose.boundingBox())!
+    expect(Math.abs((dotBox.x + dotBox.width / 2) - (closeBox.x + closeBox.width / 2))).toBeLessThanOrEqual(1)
 
     // The OSC title arrives without the tab being visible -- as the tab's
     // TOOLTIP, not its label. The worker gives every terminal the name `Terminal <Name>`
@@ -50,6 +57,8 @@ test.describe('Terminal signals while backgrounded', () => {
     // live overlay (`ptyTitle`) that yields to it; the worker never persists it
     // either (see the SignalTitle case in terminal.go).
     await termTab.hover()
+    await expect(tabDot).toHaveCSS('opacity', '0')
+    await expect(tabClose).toHaveCSS('opacity', '1')
     await expect(page.locator('[role="tooltip"]').filter({ hasText: 'newtitle' })).toBeVisible()
 
     // ...and the label is still the name the worker assigned, which is the

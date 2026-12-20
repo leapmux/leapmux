@@ -19,7 +19,7 @@ import { antigravityCommandResult, antigravityExecuteRequest } from './execute'
 import { antigravityFileChange, antigravityLandedChanges } from './fileEdit'
 import { antigravityMcpRequest, antigravityMcpResult } from './mcp'
 import { antigravityQuestionRequest, antigravityQuestionResult } from './question'
-import { antigravityReadImages, antigravityReadRequest, antigravityReadResult } from './read'
+import { antigravityReadImages, antigravityReadRequest, antigravityReadResult, isAntigravityBinaryImageNotice } from './read'
 import { antigravityFinishReport } from './report'
 import { antigravityPostMessageRequest, antigravitySwarmRequest, antigravitySwarmResult } from './swarm'
 import { antigravityGenericResult, antigravityStepDeclined, antigravityStepFailed, antigravityStepOpen, antigravityToolName } from './toolCommon'
@@ -310,11 +310,20 @@ export const ANTIGRAVITY_TOOL_READERS: ToolCallSpecReaderTable<AntigravityToolFa
   },
   read: (facts): ToolCallSpecVariant<'read'> => {
     const request = requestFor('read', facts)
-    return early('read', facts, request) ?? {
+    const initial = early('read', facts, request)
+    if (initial)
+      return initial
+    const images = antigravityReadImages(facts.step)
+    const binaryImageOnly = images.length > 0
+      && !pickObject(facts.step.raw, 'viewFile')
+      && isAntigravityBinaryImageNotice(facts.text)
+    return {
       kind: 'read',
       request,
-      result: genericFallback(facts, 'viewFile') ?? antigravityReadResult(facts.step),
-      images: antigravityReadImages(facts.step),
+      result: binaryImageOnly
+        ? { lines: null, fallbackContent: '' }
+        : (genericFallback(facts, 'viewFile') ?? antigravityReadResult(facts.step)),
+      images,
     }
   },
   edit: fileChangeReader('edit'),

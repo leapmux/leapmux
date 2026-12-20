@@ -1,3 +1,4 @@
+import type { AgentActivityStore } from './agentActivity.store'
 import type { AgentTab, ArtifactsTab, ArtifactTab, BrowserTab, FileTab, ImageTab, Tab, TerminalTab } from './tab.types'
 import type { TabMetadataStore } from './tabMetadata.store'
 import type { TabStatusStore } from './tabStatus.store'
@@ -101,6 +102,12 @@ export interface CreateTabViewOpts {
    * `workerMetaSync`) supplying fine-grained speculative title overlays.
    */
   metaSync?: WorkerMetaSyncRegistry
+  /**
+   * Optional agent activity store supplying each agent's live published
+   * `AgentActivityState` so tabs can reflect active work without plumbing the
+   * store through every tab surface.
+   */
+  agentActivity?: Pick<AgentActivityStore, 'publishedStateIfKnown'>
 }
 
 /**
@@ -434,6 +441,7 @@ export function createTabView(opts: CreateTabViewOpts) {
           type: TabType.AGENT,
           agentProvider: m.agentProvider,
           agentStatus: m.agentStatus,
+          agentActivityState: opts.agentActivity?.publishedStateIfKnown(r.tabId),
           agentSessionId: m.agentSessionId,
           resumeHandle: m.resumeHandle,
           scratchId: m.scratchId,
