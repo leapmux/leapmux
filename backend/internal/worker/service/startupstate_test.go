@@ -1836,3 +1836,57 @@ func TestStartupCore_PromptGuardsAndShutdownCancel(t *testing.T) {
 		core.finishEntry(open)
 	})
 }
+
+func TestManualRestartClaim(t *testing.T) {
+	t.Parallel()
+	for _, action := range []string{"close", "archive", "shutdown", "prompt", "success"} {
+		t.Run(action, func(t *testing.T) {
+			t.Parallel()
+			reg := newAgentStartupRegistry(testutil.NewQuartzMock(t))
+			const id = "manual"
+			first := reg.begin(id, func() {})
+			require.NotNil(t, first)
+			require.Nil(t, reg.beginManualRestart(id, func() {}))
+			reg.fail(first, "failed")
+			require.Nil(t, reg.beginManualRestart(id, func() {}))
+			reg.finishEntry(first)
+			release := reg.holdCloseAdmission(id)
+			require.Nil(t, reg.beginManualRestart(id, func() {}))
+			release()
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			h := reg.beginManualRestart(id, cancel)
+			require.NotNil(t, h)
+			reg.succeed(id, first)
+			snap, ok := reg.readSnapshot(id)
+			require.True(t, ok)
+			assert.True(t, snap.manualRestart)
+			assert.Equal(t, leapmuxv1.AgentStatus_AGENT_STATUS_STARTING, deriveAgentStatus(nil, agentLiveness{running: true, startup: &snap}).status)
+			switch action {
+			case "close":
+				reg.cancelAndClear(id, keepWorktreeOnClose)
+			case "archive":
+				reg.cancelForArchive(id)
+			case "prompt":
+				_, _, ok := reg.setPrompt(h, &leapmuxv1.AgentStartupPrompt{PromptId: "p"}, "wait", "proceed")
+				require.True(t, ok)
+				reg.cancelPendingPromptsForShutdown()
+			case "shutdown":
+				reg.cancelPendingPromptsForShutdown()
+			case "success":
+				reg.succeed(id, h)
+			}
+			if action != "success" {
+				assert.ErrorIs(t, ctx.Err(), context.Canceled)
+			}
+			require.Nil(t, reg.beginManualRestart(id, func() {}))
+			reg.finishEntry(h)
+			reg.WaitForInFlight()
+			if action == "shutdown" {
+				require.Nil(t, reg.beginManualRestart(id, func() {}))
+			}
+			_, ok = reg.readSnapshot(id)
+			assert.False(t, ok)
+		})
+	}
+}

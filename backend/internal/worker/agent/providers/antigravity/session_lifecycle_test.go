@@ -271,7 +271,7 @@ func TestAntigravityCompactionFollowsNativeCommandAndCheckpoint(t *testing.T) {
 			a, sink := testAgent(t)
 			a.sink.AdoptNativeSession(a.root.id)
 			emit := func(index int, step json.RawMessage) {
-				feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusRunning, MainTrajectory: trajectoryPatch{StepsUpdate: stepsPatch{Indices: []int{index}, Steps: []json.RawMessage{step}}}})
+				feedUpdate(t, a, agentStateUpdate{Status: cascadeStatusRunning, MainTrajectory: trajectoryPatch{StepsUpdate: &stepsPatch{Indices: []int{index}, Steps: []json.RawMessage{step}}}})
 			}
 			emit(0, command)
 			emit(0, command)

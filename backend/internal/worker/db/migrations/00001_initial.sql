@@ -51,6 +51,9 @@ CREATE TABLE agents (
     -- confirmed session ID, so the picker uses it only to exclude an open
     -- handle. The provider's session update clears it atomically.
     pending_resume_session_id TEXT NOT NULL DEFAULT '',
+    selected_file_session_id TEXT NOT NULL DEFAULT '',
+    failed_resume_handle TEXT NOT NULL DEFAULT '',
+    restart_resume BOOLEAN NOT NULL DEFAULT FALSE CHECK (restart_resume IN (0, 1)),
     -- A provider can mint its fork only on the first prompt.
     pending_fork_handle TEXT NOT NULL DEFAULT '',
     pending_fork_seq INTEGER NOT NULL DEFAULT 0,
@@ -154,13 +157,13 @@ CREATE INDEX idx_agents_provider_working_dir ON agents(agent_provider, working_d
 -- column so the unconfirmed handle never looks like provider history.
 CREATE UNIQUE INDEX idx_agents_open_native_owner
     ON agents(agent_provider,
-      COALESCE(NULLIF(agent_session_id,''), NULLIF(pending_resume_session_id,'')))
+      COALESCE(NULLIF(agent_session_id,''), NULLIF(selected_file_session_id,''), NULLIF(pending_resume_session_id,'')))
     WHERE closed_at IS NULL AND parent_agent_id IS NULL
       AND (agent_session_id <> '' OR pending_resume_session_id <> '');
 CREATE UNIQUE INDEX idx_agents_open_resume_handle
-    ON agents(agent_provider, resume_handle)
+    ON agents(agent_provider, COALESCE(NULLIF(resume_handle,''), NULLIF(pending_resume_session_id,'')))
     WHERE closed_at IS NULL AND parent_agent_id IS NULL
-      AND resume_handle <> '';
+      AND (resume_handle <> '' OR pending_resume_session_id <> '');
 -- Finds the newest closed Worker tree with retained messages for a native
 -- session before OpenAgent copies its transcripts into the new tree.
 CREATE INDEX idx_agents_closed_native_session

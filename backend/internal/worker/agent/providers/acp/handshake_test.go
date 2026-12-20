@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/coder/quartz"
+	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
@@ -717,6 +718,163 @@ func TestAdditionalDirectoriesAreRenegotiatedAfterRestart(t *testing.T) {
 			require.Len(t, restartedPeer.recorded(), 1)
 			require.Equal(t, MethodInitialize, restartedPeer.recorded()[0].Method)
 			require.Zero(t, restarted.sink.StatusActiveCount())
+		})
+	}
+}
+
+func TestStartACPHandshake_RestartIdentity(t *testing.T) {
+	t.Parallel()
+	for _, id := range []string{"expected", "other", ""} {
+		t.Run("reply "+id, func(t *testing.T) {
+			t.Parallel()
+			rig := newHandshakeRig(t, &handshakePeer{}, Hooks{}, nil, func(method string) json.RawMessage {
+				if method == MethodInitialize {
+					return json.RawMessage(`{"protocolVersion":1}`)
+				}
+				data, err := json.Marshal(map[string]string{"sessionId": id})
+				if err != nil {
+					panic(err)
+				}
+				return data
+			})
+			var proof *agent.ResumeOutput
+			proof = agent.NewResumeOutput("expected", "expected", func(agent.ResumeProof) error { return proof.CommitIfPending(func() error { return nil }) }, nil)
+			_, err := rig.handshake(agent.Options{WorkingDir: "/work", Session: agent.ResumeSession("expected"), ResumeOutput: proof}, acpDefaultSessionConfig)
+			if id == "other" {
+				require.Error(t, err)
+				assert.Empty(t, rig.base.CurrentSessionID())
+				return
+			}
+			require.NoError(t, err)
+			assert.True(t, proof.OutputAdmitted())
+			assert.Equal(t, "expected", rig.base.CurrentSessionID())
+		})
+	}
+}
+
+func TestStartACPHandshake_RestartMixedTraffic(t *testing.T) {
+	t.Parallel()
+	for _, nativeCall := range []string{"session/request_permission", "fs/read_text_file", "terminal/create"} {
+		t.Run(nativeCall, func(t *testing.T) {
+			t.Parallel()
+			peer := &handshakePeer{linesBefore: map[string][]string{
+				MethodSessionResume: {
+					`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"expected","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"staged"}}}}`,
+					fmt.Sprintf(`{"jsonrpc":"2.0","id":19,"method":%q,"params":{"sessionId":"expected"}}`, nativeCall),
+				},
+			}}
+			rig := newHandshakeRig(t, peer, Hooks{}, nil, func(method string) json.RawMessage {
+				if method == MethodInitialize {
+					return json.RawMessage(`{"protocolVersion":1}`)
+				}
+				return json.RawMessage(`{"sessionId":"expected"}`)
+			})
+			var proof *agent.ResumeOutput
+			proof = agent.NewResumeOutput("expected", "expected", func(agent.ResumeProof) error {
+				return proof.CommitIfPending(func() error { return nil })
+			}, nil)
+			_, err := rig.handshake(agent.Options{WorkingDir: "/work", Session: agent.ResumeSession("expected"), ResumeOutput: proof}, SessionConfig{NewMethod: MethodSessionNew, ResumeMethod: MethodSessionResume})
+			require.ErrorIs(t, err, agent.ErrResumeUnverified)
+			assert.False(t, proof.OutputAdmitted())
+			rig.base.Stop()
+			require.Empty(t, rig.sink.PublishedControls())
+			require.Empty(t, rig.sink.Messages())
+			assert.Empty(t, rig.base.CurrentSessionID())
+		})
+	}
+}
+
+func TestStartACPHandshake_RestartOrdering(t *testing.T) {
+	t.Parallel()
+	b, _ := newACPTurnBase(t, agenttest.NopStdin(io.Discard))
+	proof := agent.ResumeProof{ExpectedID: "root", ObservedID: "root"}
+	b.resumeOutput = agent.NewResumeOutput("root", "root", func(agent.ResumeProof) error {
+		return b.resumeOutput.CommitIfPending(func() error { return nil })
+	}, nil)
+	b.resumeFrames = providerkit.NewResumeFrames(b.resumeOutput)
+	b.beginSessionUpdates()
+	var order []string
+	emit := func(method string) {
+		b.handleACPOutput(providerkit.ParseLine([]byte(fmt.Sprintf(`{"jsonrpc":"2.0","method":%q,"params":{}}`, method))))
+	}
+	b.hooks.ExtraMethod = func(line *providerkit.ParsedLine) bool {
+		order = append(order, line.Method)
+		if line.Method == "first" {
+			emit("last")
+		}
+		return true
+	}
+	emit("first")
+	emit("second")
+	require.NoError(t, b.resumeOutput.Confirm(proof))
+	emit("third")
+	assert.Empty(t, order, "a notification during local setup must wait")
+	b.finishSessionUpdates()
+	assert.Equal(t, []string{"first", "second", "third", "last"}, order)
+}
+
+func TestStartACPHandshake_RestartOverflow(t *testing.T) {
+	t.Parallel()
+	b, _ := newACPTurnBase(t, agenttest.NopStdin(io.Discard))
+	b.resumeOutput = agent.NewResumeOutput("root", "root", nil, nil)
+	b.resumeFrames = providerkit.NewResumeFrames(b.resumeOutput)
+	b.beginSessionUpdates()
+	for range providerkit.MaxResumeFrames + 1 {
+		b.handleACPOutput(providerkit.ParseLine([]byte(`{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"root","update":{}}}`)))
+	}
+	_, _, err := b.resumeOutput.Decision()
+	require.Error(t, err)
+	assert.Empty(t, b.sessionUpdates.pending)
+	testutil.Receive(t, b.resumeFrames.Done(), "discarded resume frames")
+}
+
+func TestStartACPHandshake_RestartAdmittedBurst(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name           string
+		count, padding int
+	}{
+		{"record limit", providerkit.MaxResumeFrames + 1, 0},
+		{"byte limit", 2, contracts.MaxMessageSize / 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			b, _ := newACPTurnBase(t, agenttest.NopStdin(io.Discard))
+			b.resumeOutput = agent.NewResumeOutput("root", "root", func(agent.ResumeProof) error {
+				return b.resumeOutput.CommitIfPending(func() error { return nil })
+			}, nil)
+			b.resumeFrames = providerkit.NewResumeFrames(b.resumeOutput)
+			b.beginSessionUpdates()
+			entered, resume, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			unblock := sync.OnceFunc(func() { close(resume) })
+			defer unblock()
+			var got []string
+			b.hooks.ExtraMethod = func(line *providerkit.ParsedLine) bool {
+				if line.Method == "first" {
+					close(entered)
+					<-resume
+				}
+				got = append(got, line.Method)
+				return true
+			}
+			emit := func(method, padding string) {
+				b.HandleOutput([]byte(fmt.Sprintf(`{"jsonrpc":"2.0","method":%q,"params":{"padding":%q}}`, method, padding)))
+			}
+			emit("first", "")
+			require.NoError(t, b.resumeOutput.Confirm(agent.ResumeProof{ExpectedID: "root", ObservedID: "root"}))
+			go func() { defer close(done); b.finishSessionUpdates() }()
+			testutil.Receive(t, entered, "first admitted frame")
+			want := []string{"first"}
+			padding := strings.Repeat("x", tc.padding)
+			for i := range tc.count {
+				method := fmt.Sprintf("frame-%d", i)
+				emit(method, padding)
+				want = append(want, method)
+			}
+			unblock()
+			testutil.Receive(t, done, "ordered drain")
+			emit("live", "")
+			assert.Equal(t, append(want, "live"), got)
 		})
 	}
 }

@@ -45,14 +45,48 @@ func (a *Agent) readOutputLoop(scanner *bufio.Scanner) {
 			close(a.outputDone)
 		}
 	}()
-	a.ReadOutput(scanner, a.handlePendingControlResponse, a.handleOutput)
+	a.ReadOutputWithEOF(scanner, a.handlePendingControlResponse, a.handleOutput, a.resumeFrames.ReaderExited)
+	a.resumeFrames.WaitForDrain()
 	a.finishStream()
 }
 
 // handleOutput dispatches one NDJSON frame.
 func (a *Agent) handleOutput(line *providerkit.ParsedLine) {
+	if a.resumeOutput != nil {
+		if line.Type == frameTypeControlRequest && !a.resumeOutput.OutputAdmitted() {
+			if a.answerDaemonAuthentication(line.Raw) || a.resumeFrames.RejectIfUnadmitted(agent.ErrResumeUnverified) {
+				return
+			}
+		}
+		if a.isForeignResumeInit(line) && a.resumeFrames.RejectIfUnadmitted(agent.ErrResumeUnverified) {
+			return
+		}
+		if a.resumeFrames.Hold(line.Raw, func(raw []byte) {
+			a.dispatchResumeFrame(providerkit.ParseLine(raw))
+		}) {
+			return
+		}
+	}
+	a.dispatchResumeFrame(line)
+}
+func (a *Agent) isForeignResumeInit(line *providerkit.ParsedLine) bool {
+	if line.Type != contracts.QoderFrameKindSystem ||
+		providerkit.StringField(line.Raw, "subtype") != contracts.QoderSystemSubtypeInit ||
+		providerkit.StringField(line.Raw, "parent_tool_use_id") != "" {
+		return false
+	}
+	observed := providerkit.StringField(line.Raw, "session_id")
+	return observed != "" && observed != a.opts.Session.ResumeID()
+}
+
+func (a *Agent) dispatchResumeFrame(line *providerkit.ParsedLine) {
 	a.outputMu.Lock()
 	defer a.outputMu.Unlock()
+	// Stream initialization can emit another init after the FIFO drains.
+	// Only a later conversation change can replace the verified session.
+	if !a.startupComplete && a.resumeOutput != nil && a.isForeignResumeInit(line) {
+		return
+	}
 	if a.routeChildFrame(line.Raw) {
 		return
 	}

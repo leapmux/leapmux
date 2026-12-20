@@ -138,7 +138,7 @@ func TestMuseConnectionRejectsMalformedHandshakesAndClosesTheOwnedHost(t *testin
 			opts, registration, env, path := museRoleLaunch(t, museRoleHostSpec{Initialize: json.RawMessage(raw)})
 			c, err := prepareConnection(museRoleContext(t), opts, registration, env)
 			require.NoError(t, err)
-			require.Error(t, c.initialize(opts, nil, nil))
+			require.Error(t, c.initialize(opts, nil, nil, nil))
 			assert.True(t, c.IsStopped())
 			assert.True(t, c.Cmd().ProcessState.Exited())
 			records := museRoleRecords(t, path)
@@ -152,7 +152,7 @@ func TestMuseConnectionPreservesTheNativeHandshakeRefusal(t *testing.T) {
 	opts, registration, env, path := museRoleLaunch(t, museRoleHostSpec{InitializeError: json.RawMessage(`{"code":-32000,"message":"The native schema is unavailable"}`)})
 	c, err := prepareConnection(museRoleContext(t), opts, registration, env)
 	require.NoError(t, err)
-	require.ErrorContains(t, c.initialize(opts, nil, nil), "The native schema is unavailable")
+	require.ErrorContains(t, c.initialize(opts, nil, nil, nil), "The native schema is unavailable")
 	assert.True(t, c.Cmd().ProcessState.Exited())
 	assert.Equal(t, "$closed", museRoleRecords(t, path)[2].Method)
 }
@@ -288,7 +288,7 @@ func TestMuseConnectionPreservesHandshakeAndOwnedCleanupFailures(t *testing.T) {
 			opts, registration, env, path := museRoleLaunch(t, spec)
 			connection, err := prepareConnection(museRoleContext(t), opts, registration, env)
 			require.NoError(t, err)
-			err = connection.initialize(opts, nil, nil)
+			err = connection.initialize(opts, nil, nil, nil)
 			require.ErrorContains(t, err, cause)
 			var nativeExit *exec.ExitError
 			require.ErrorAs(t, err, &nativeExit)

@@ -660,6 +660,8 @@ export function buildSectionDef(
           workerInfo={ctx.workerInfoFn}
           workerName={ctx.workerNameFn}
           onAddTunnel={ctx.onAddTunnel}
+          isWorkerStreamOnline={ctx.isWorkerStreamOnline}
+          onRestartHermesGateway={ctx.onRestartHermesGateway}
           onDeregister={ctx.onDeregisterWorker}
           {...(ctx.onRenameWorker !== undefined
             ? { onRename: ctx.onRenameWorker }

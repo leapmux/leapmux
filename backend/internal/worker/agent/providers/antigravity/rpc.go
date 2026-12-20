@@ -253,21 +253,31 @@ func (r antigravityRPC) status(ctx context.Context) error {
 var errStepCountRead = errors.New("antigravity step count read")
 
 func (r antigravityRPC) readStepCount(ctx context.Context, conversationID string) (int, error) {
+	return r.readStepProjection(ctx, conversationID, false)
+}
+
+func (r antigravityRPC) readStepProjection(ctx context.Context, conversationID string, requireProjection bool) (int, error) {
 	var count int
-	delivered, err := r.consumeStream(ctx, conversationID, pastEveryStep, func(update agentStateUpdate) error {
-		count = update.MainTrajectory.StepsUpdate.TotalLength
+	_, err := r.consumeStream(ctx, conversationID, pastEveryStep, func(update agentStateUpdate) error {
+		// A status frame has no step projection. An empty step projection
+		// still identifies a conversation and represents a valid zero count.
+		steps := update.MainTrajectory.StepsUpdate
+		if steps == nil {
+			if !requireProjection {
+				return errStepCountRead
+			}
+			return nil
+		}
+		count = steps.TotalLength
 		return errStepCountRead
 	})
 	if errors.Is(err, errStepCountRead) {
 		return count, nil
 	}
-	if err != nil {
-		return 0, err
+	if err == nil {
+		err = io.EOF
 	}
-	if !delivered {
-		return 0, io.EOF
-	}
-	return count, nil
+	return 0, err
 }
 
 func encodeStreamRequest(conversationID, subscriberID string, startIndex int) ([]byte, error) {

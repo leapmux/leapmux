@@ -34,7 +34,7 @@ func startCopilotConnectionForTest(t *testing.T, opts agent.Options, handle prov
 	if err != nil {
 		return nil, err
 	}
-	connection.startReading(handle)
+	connection.startReading(handle, nil)
 	if err := connection.verifyNativeProtocol(opts); err != nil {
 		return nil, err
 	}
@@ -256,11 +256,25 @@ func TestHelperCopilotNativeConnection(t *testing.T) {
 			}
 			approvalFlag = params.Experiments.Flags["AUTO_APPROVAL"]
 			mode, permissionMode = "interactive", initialPermissionMode
+			if os.Getenv("LEAPMUX_TEST_COPILOT_RESUME_OUTPUT") == "true" {
+				for _, text := range []string{"first", "second"} {
+					frame, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": "session.event", "params": map[string]any{
+						"sessionId": sessionID,
+						"event":     map[string]any{"type": "assistant.message", "data": map[string]any{"messageId": text, "content": text}},
+					}})
+					require.NoError(t, err)
+					send(frame)
+				}
+			}
 			if replacement := os.Getenv("LEAPMUX_TEST_COPILOT_SESSION_RETURN_ID"); replacement != "" {
 				params.SessionID = replacement
 			}
-			result, err = json.Marshal(map[string]any{"sessionId": params.SessionID})
-			require.NoError(t, err)
+			if os.Getenv("LEAPMUX_TEST_COPILOT_SESSION_NO_ID") == "true" {
+				result = json.RawMessage(`{}`)
+			} else {
+				result, err = json.Marshal(map[string]any{"sessionId": params.SessionID})
+				require.NoError(t, err)
+			}
 		} else if request.Method == "sessions.close" {
 			sessionClosed = true
 			result = json.RawMessage(`{"closed":true}`)
@@ -586,7 +600,7 @@ func TestCopilotNativeConnectionDeliversNothingBeforeItsReaderStarts(t *testing.
 	require.Error(t, err, "a connection with no reader delivers no response")
 
 	delivered := make(chan []byte, 8)
-	connection.startReading(func(line *providerkit.ParsedLine) { delivered <- line.Raw })
+	connection.startReading(func(line *providerkit.ParsedLine) { delivered <- line.Raw }, nil)
 	require.NoError(t, connection.verifyNativeProtocol(opts))
 	select {
 	case <-delivered:

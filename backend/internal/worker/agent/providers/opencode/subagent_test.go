@@ -221,3 +221,23 @@ func TestNativeChildExecutionStartedRevivesFinishedRow(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, bgtask.StatusRunning, item.Status)
 }
+
+func TestRestartChildRoute(t *testing.T) {
+	t.Parallel()
+
+	rpc := openCodeTestRPC(t, func(w http.ResponseWriter, _ *http.Request) {
+		t.Error("unexpected native request")
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+	a, _ := assemblyAgent(t, rpc)
+	assert.False(t, a.ChildRouteReady("ses_1"))
+	assert.False(t, a.ChildRouteReady("ses_child"))
+	a.dispatch.Lock()
+	run, err := a.installChildLocked(openCodeSessionInfo{ID: "ses_child", ParentID: "ses_1", Agent: "general"}, a.root, "spawn")
+	a.dispatch.Unlock()
+	require.NoError(t, err)
+	assert.True(t, a.ChildRouteReady("ses_child"))
+	run.cancel()
+	assert.False(t, a.ChildRouteReady("ses_child"))
+
+}

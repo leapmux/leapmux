@@ -2,6 +2,7 @@ package service
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/binary"
@@ -18,6 +19,7 @@ import (
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/util/msgcodec"
 	"github.com/leapmux/leapmux/internal/util/sqltime"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	workerdb "github.com/leapmux/leapmux/internal/worker/db"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
@@ -812,4 +814,71 @@ func TestNotificationLiveProofMatchesStoredDiscoverySource(t *testing.T) {
 	assert.NotEqual(t, row.ID, page.GetMessages()[0].GetId())
 	assert.Equal(t, storageProof, page.GetMessages()[0].GetArtifactDiscoveryFingerprint())
 	assert.Equal(t, live.GetSupplementalContent(), page.GetMessages()[0].GetSupplementalContent())
+}
+
+type replaceOnMarshal func()
+
+func (f replaceOnMarshal) MarshalJSON() ([]byte, error) { f(); return []byte(`"late"`), nil }
+
+func TestNotificationRestartOrigin(t *testing.T) {
+	t.Parallel()
+	svc, sink, id, _ := setupBgTaskTestWithService(t)
+	sink.UpdateSessionID("old")
+	row := requireAgentRow(t, svc, id)
+	var rejected agent.ProviderServices
+	root := requireRootOutputSink(t, svc.Output, id)
+	decision := agent.NewResumeOutput("old", "old", nil, nil)
+	_, err := svc.Agents.StartAgentWith(t.Context(), agent.Options{AgentID: id, WorkingDir: row.WorkingDir, ResumeOutput: decision},
+		agent.NewProviderServices(root), func(_ context.Context, _ agent.Options, destination agent.ProviderServices) (agent.Agent, error) {
+			rejected = destination
+			decision.Reject(assert.AnError)
+			return nil, assert.AnError
+		})
+	require.ErrorIs(t, err, assert.AnError)
+	rejectedNotice := map[string]any{"type": "system", "text": "candidate"}
+	rejected.PersistLeapMuxNotification(rejectedNotice)
+	require.Empty(t, readAllNotifications(t, svc.Queries, id))
+
+	marshaling, resume := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(resume) })
+	defer release()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		sink.PersistLeapMuxNotification(map[string]any{"type": "system", "text": replaceOnMarshal(func() {
+			close(marshaling)
+			<-resume
+		})})
+	}()
+	testutil.Receive(t, marshaling, "admitted notice serialization")
+	replacement := newTestRootOutputSink(t, svc.Output, id, row.AgentProvider)
+	replacement.UpdateSessionID("new")
+	watch := &testResponseWriter{channelID: "resume-notification"}
+	registerAgentWatch(svc, watch.channelID, id, watch)
+	current := svc.Output.AgentActivitySnapshot(id, id)
+	rejected.PersistLeapMuxNotification(rejectedNotice)
+	release()
+	testutil.Receive(t, done, "historical notice")
+	rows, err := svc.Queries.ListAllMessagesByAgentID(t.Context(), db.ListAllMessagesByAgentIDParams{AgentID: id})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.True(t, rows[0].TranscriptOnly)
+	assert.Equal(t, "old", rows[0].AgentSessionID)
+	assert.Equal(t, current, svc.Output.AgentActivitySnapshot(id, id))
+	for _, stream := range watch.streamsSnapshot() {
+		if row := decodeWatchAgentEvent(t, stream).GetAgentMessage(); row != nil {
+			assert.True(t, row.GetTranscriptOnly())
+		}
+	}
+	todos, err := svc.Output.LoadTodos(t.Context(), id)
+	require.NoError(t, err)
+	assert.Empty(t, todos)
+
+	svc.Output.CleanupAgent(id)
+	rejected.PersistLeapMuxNotification(rejectedNotice)
+	svc.Output.PersistLeapMuxNotification(id, row.AgentProvider, map[string]any{"type": "system", "text": "worker"})
+	rows, err = svc.Queries.ListAllMessagesByAgentID(t.Context(), db.ListAllMessagesByAgentIDParams{AgentID: id})
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	assert.False(t, rows[1].TranscriptOnly)
 }

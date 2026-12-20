@@ -44,7 +44,9 @@ const (
 // string `id`, and the response echoes it on a flat {type:"response"} frame. The
 // agent shares only the pending-map mechanics, through Correlator[string].
 type Agent struct {
-	steers providerkit.SteerLedger
+	resumeOutput *agent.ResumeOutput
+	resumeFrames *providerkit.ResumeFrames
+	steers       providerkit.SteerLedger
 	providerkit.Process
 	providerkit.Correlator[string]
 

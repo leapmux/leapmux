@@ -14,6 +14,8 @@ import (
 type acpSessionUpdates struct {
 	mu        sync.Mutex
 	buffering bool
+	// Only the reader changes this flag after startup.
+	loadingHistory bool
 	// pending keeps standard and provider notifications in received order.
 	pending []bufferedSessionUpdate
 	// replayCutoff is the length of pending at the moment the reader routed the
@@ -122,14 +124,28 @@ func (b *Base) beginSessionUpdates() {
 func (b *Base) markSessionReplayCutoff() {
 	b.sessionUpdates.mu.Lock()
 	if b.sessionUpdates.buffering && b.sessionUpdates.replayCutoff < 0 {
+		b.sessionUpdates.loadingHistory = false
 		b.sessionUpdates.replayCutoff = len(b.sessionUpdates.pending)
 	}
 	b.sessionUpdates.mu.Unlock()
 }
 
+func (b *Base) rejectResumeOnReaderExit() {
+	if b.resumeOutput == nil {
+		return
+	}
+	b.resumeFrames.ReaderExited()
+	if !b.resumeOutput.OutputAdmitted() {
+		b.finishSessionUpdates()
+	}
+}
+
 // finishSessionUpdates replays buffered notifications before live dispatch can overtake them.
 // Call it without b.Mu or turnMu because dispatch can acquire both locks.
 func (b *Base) finishSessionUpdates() {
+	// Release after unlocking because a provider hook can reenter session
+	// dispatch. ResumeFrames keeps new arrivals behind the current drain.
+	defer b.resumeFrames.Release()
 	b.sessionUpdates.mu.Lock()
 	defer func() {
 		b.sessionUpdates.mu.Unlock()
@@ -138,13 +154,22 @@ func (b *Base) finishSessionUpdates() {
 	if !b.sessionUpdates.buffering {
 		return
 	}
-	pending := b.sessionUpdates.pending
 	cutoff := b.sessionUpdates.replayCutoff
-	b.sessionUpdates.pending = nil
-	b.sessionUpdates.buffering = false
 	b.sessionUpdates.replayCutoff = -1
-	for index, update := range pending {
-		if index < cutoff && update.dispatch == nil && isConversationReplay(update.raw) {
+	b.sessionUpdates.buffering = false
+	defer func() {
+		b.sessionUpdates.pending = nil
+	}()
+	if b.resumeOutput != nil && !b.resumeOutput.OutputAdmitted() {
+		return
+	}
+	for len(b.sessionUpdates.pending) > 0 {
+		update := b.sessionUpdates.pending[0]
+		b.sessionUpdates.pending[0] = bufferedSessionUpdate{}
+		b.sessionUpdates.pending = b.sessionUpdates.pending[1:]
+		replay := cutoff > 0
+		cutoff--
+		if replay && update.dispatch == nil && isConversationReplay(update.raw) {
 			slog.Debug("Drop ACP session replay covered by the load reply", "provider", b.ProviderName(), "agent_id", b.AgentID())
 			continue
 		}

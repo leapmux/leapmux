@@ -307,7 +307,7 @@ func (svc *Service) publishAgentControls(ctx context.Context, agentID string) {
 	if svc == nil || svc.PrivateEvents == nil || svc.Queries == nil || agentID == "" {
 		return
 	}
-	owner := svc.RegisteredBy()
+	owner := svc.agentPublicationOwner(agentID)
 	if owner.IsZero() {
 		return
 	}
@@ -397,7 +397,7 @@ func (svc *Service) agentStateLevelWithTurns(ctx context.Context, a *db.Agent, r
 
 	// Reuse the already-resolved rootAgentID instead of running the recursive
 	// GetRootAgentID CTE a second time inside agentProcessRunning.
-	live := svc.sampleAgentLiveness(a.ID, func() bool { return svc.agentsHasAgentFor(a, rootAgentID) })
+	live := svc.sampleAgentLiveness(a.ID, func() bool { return svc.agentProcessRunningForRoot(a, rootAgentID) })
 	if live.running && !svc.agentMayReportActive(rootAgentID) {
 		live.running = false
 	}
@@ -472,6 +472,7 @@ func (svc *Service) agentStateLevelWithTurns(ctx context.Context, a *db.Agent, r
 		QueuedInputDispatch:    svc.queuedInputDispatch(a, live.running),
 		ForkedFromAgentId:      a.ForkedFromAgentID,
 		SupportsFork:           svc.forkCapabilities(a, ended).UnavailableReason == "",
+		SupportsAgentRestart:   svc.supportsAgentRestart(a),
 		SupportsStoredSecrets:  svc.agentStoresSecrets(a),
 		ResumeHandle:           a.ResumeHandle,
 		PermissionPresets:      svc.Agents.Registry().PermissionPresets(a.AgentProvider),
@@ -515,7 +516,7 @@ func (svc *Service) publishAgentState(ctx context.Context, agentID, clientID str
 	if svc == nil || svc.PrivateEvents == nil || svc.Queries == nil || agentID == "" {
 		return
 	}
-	owner := svc.RegisteredBy()
+	owner := svc.agentPublicationOwner(agentID)
 	if owner.IsZero() {
 		return
 	}

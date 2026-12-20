@@ -3,6 +3,9 @@ import type { ChildProcess } from 'node:child_process'
 import type { ServerInfo } from '../fixtures'
 import type { ServerOutput } from './serverOutput'
 import { rmSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { isObject } from '../../../src/lib/jsonPick'
 import { deregisterWorkerViaAPI, listOnlineWorkerIDsViaAPI, mintRegistrationKeyViaAPI, waitForNewOnlineWorkerViaAPI } from './api'
 import { cleanupOnFailure, finishCleanup, withCleanup } from './cleanup'
 import { stopProcess } from './process'
@@ -260,6 +263,23 @@ function requireRunning(proc: ChildProcess, subject: string): void {
     throw new Error(`${subject} exited already: code ${proc.exitCode}, signal ${proc.signalCode}.`)
 }
 
+// A registered Worker can exit before the Hub reports it online. Read only
+// the identity from the private fixture registration to deregister it.
+async function readFixtureWorkerID(dataDir: string, hubUrl: string): Promise<string | undefined> {
+  let record: unknown
+  try {
+    record = JSON.parse(await readFile(join(dataDir, 'credentials.json'), 'utf8'))
+  }
+  catch (error) {
+    if (isObject(error) && error.code === 'ENOENT')
+      return
+    throw error
+  }
+  if (!isObject(record) || record.hub_url !== hubUrl || typeof record.worker_id !== 'string' || !record.worker_id)
+    throw new Error('The isolated Worker registration has an invalid identity.')
+  return record.worker_id
+}
+
 type NativeWorkerServer = Pick<ServerInfo, 'hubUrl' | 'adminToken' | 'workerId'> & Partial<Pick<ServerInfo, 'agentEnv'>>
 
 export interface NativeWorker<Server extends NativeWorkerServer> {
@@ -294,7 +314,7 @@ export interface NativeWorkerOptions {
 export async function withNativeWorker<Server extends NativeWorkerServer>(
   server: Server,
   options: NativeWorkerOptions,
-  use: (worker: NativeWorker<Server>) => Promise<void>,
+  use: (worker: NativeWorker<Server>, stop: () => Promise<void>) => Promise<void>,
 ): Promise<void> {
   const privateDirectories = options.privateDirectories ?? []
   let agentEnv: Record<string, string>
@@ -309,6 +329,7 @@ export async function withNativeWorker<Server extends NativeWorkerServer>(
   const dataDir = createTestDirectory(`${options.dataDirPrefix}-`)
   const output = createServerOutput()
   // The registration sets these from its callback, which the control flow analysis of TypeScript cannot follow.
+  let stopping: Promise<void> | undefined
   const worker: { proc?: ChildProcess, registration?: ChildProcess, id?: string } = {}
   try {
     await withCleanup(async () => {
@@ -333,6 +354,15 @@ export async function withNativeWorker<Server extends NativeWorkerServer>(
       })
       worker.id = registered.workerId
       const exit = watchProcessExit(registered.proc, 'The private Worker')
+      // A planned disconnect keeps the Hub registration until the scenario ends.
+      const stop = () => {
+        if (!stopping) {
+          requireRunning(registered.proc, 'The private Worker')
+          exit.dispose()
+          stopping = stopProcess(registered.proc)
+        }
+        return stopping
+      }
       try {
         await Promise.race([
           use({
@@ -347,7 +377,7 @@ export async function withNativeWorker<Server extends NativeWorkerServer>(
             workerId: registered.workerId,
             dataDir,
             output,
-          }),
+          }, stop),
           exit.failure,
         ])
       }
@@ -364,12 +394,14 @@ export async function withNativeWorker<Server extends NativeWorkerServer>(
       await finishCleanup([
         (async () => {
           if (proc || (current.exitCode === null && current.signalCode === null))
-            await stopProcess(current)
+            await (stopping ?? stopProcess(current))
           requirePhysicalExit(current)
         })(),
-        id
-          ? deregisterWorkerViaAPI(server.hubUrl, server.adminToken, id)
-          : Promise.resolve(),
+        (async () => {
+          const workerId = id ?? await readFixtureWorkerID(dataDir, server.hubUrl)
+          if (workerId)
+            await deregisterWorkerViaAPI(server.hubUrl, server.adminToken, workerId)
+        })(),
       ])
     })
   }

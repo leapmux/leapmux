@@ -146,6 +146,7 @@ func connectDeepSeekHarness(ctx context.Context, opts agent.Options, sink agent.
 	}
 	stdout, stderr := pipes.Stdout(), pipes.Stderr()
 	a := newAgent(agent.NewModelProgressResetSink(sink), opts.WorkingDir)
+	a.resumeOutput = opts.ResumeOutput
 	a.Process = providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: "dsh", ShutdownGrace: registration.ShutdownGrace}, pipes, ctx, cancel)
 	a.directory = directory
 	a.imageReceipts = imageReceipts

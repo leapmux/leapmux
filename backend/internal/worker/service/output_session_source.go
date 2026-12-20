@@ -37,6 +37,10 @@ func (source nativeSessionSource) currentLocked() bool {
 	return source.observation == nil || source.sink.sessionObservation == source.observation
 }
 
+func (source nativeSessionSource) currentPermissionPublisherLocked() bool {
+	return source.currentLocked() && source.sink.ownsControlPublisher() && !source.publisher.processOutputRetired.Load()
+}
+
 // An explicit unknown session retains its fact and expires when the sink learns an identity.
 func (sink *agentOutputSink) capturedNativeSessionSource(captured agent.CapturedTranscript) (nativeSessionSource, error) {
 	content := captured.FrozenContent()

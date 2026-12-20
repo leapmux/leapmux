@@ -41,6 +41,71 @@ service WorkerSystemService {
   rpc RenameWorker(RenameWorkerRequest) returns (RenameWorkerResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
   }
+  rpc ReviewHermesGatewayRestart(ReviewHermesGatewayRestartRequest) returns (ReviewHermesGatewayRestartResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
+  }
+  rpc RestartHermesGateway(RestartHermesGatewayRequest) returns (RestartHermesGatewayResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
+  }
+}
+
+enum GatewayReviewRefusal {
+  GATEWAY_REVIEW_REFUSAL_UNSPECIFIED = 0;
+  GATEWAY_REVIEW_REFUSAL_BUSY = 1;
+  GATEWAY_REVIEW_REFUSAL_UNVERIFIED = 2;
+  GATEWAY_REVIEW_REFUSAL_UNSUPPORTED = 3;
+  GATEWAY_REVIEW_REFUSAL_STALE = 4;
+  GATEWAY_REVIEW_REFUSAL_UNMATCHED = 5;
+}
+
+enum GatewayRestartOutcome {
+  GATEWAY_RESTART_OUTCOME_UNSPECIFIED = 0;
+  GATEWAY_RESTART_OUTCOME_BUSY = 1;
+  GATEWAY_RESTART_OUTCOME_UNVERIFIED = 2;
+  GATEWAY_RESTART_OUTCOME_UNSUPPORTED = 3;
+  GATEWAY_RESTART_OUTCOME_STALE = 4;
+  GATEWAY_RESTART_OUTCOME_READY = 5;
+  GATEWAY_RESTART_OUTCOME_UNCONFIRMED = 6;
+}
+
+enum GatewayRestartService {
+  GATEWAY_RESTART_SERVICE_UNSPECIFIED = 0;
+  GATEWAY_RESTART_SERVICE_SYSTEMD_USER = 1;
+  GATEWAY_RESTART_SERVICE_LAUNCH_AGENT = 2;
+}
+
+message ReviewHermesGatewayRestartRequest {
+  repeated string candidate_agent_ids = 1;
+  string origin_agent_id = 2;
+  bool worker_shortcut = 3;
+}
+
+message GatewayRestartProfile {
+  string label = 1;
+  repeated string agent_ids = 2;
+}
+
+message ReviewHermesGatewayRestartResponse {
+  oneof result {
+    GatewayRestartReceipt reviewed = 1;
+    GatewayReviewRefusal refusal = 2;
+  }
+}
+
+message GatewayRestartReceipt {
+  string review_id = 1;
+  repeated GatewayRestartProfile profiles = 2;
+  GatewayRestartService service = 3;
+  bool has_shared_cleanup = 4;
+  string instance_key = 5;
+}
+
+message RestartHermesGatewayRequest {
+  string review_id = 1;
+}
+
+message RestartHermesGatewayResponse {
+  GatewayRestartOutcome outcome = 1;
 }
 
 message PingRequest {}

@@ -20,6 +20,8 @@ import (
 
 // Agent owns one native connection and its current session.
 type Agent struct {
+	resumeOutput *agent.ResumeOutput
+	resumeFrames *providerkit.ResumeFrames
 	*copilotConnection
 	sink agent.ProviderServices
 	opts agent.Options

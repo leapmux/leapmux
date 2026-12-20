@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
@@ -29,6 +30,15 @@ func (a *Agent) HandleOutput(content []byte) {
 }
 
 func (a *Agent) handleOutput(line *providerkit.ParsedLine) {
+	if line == nil || line.HasID() && a.resumeFrames.RejectIfUnadmitted(agent.ErrResumeUnverified) {
+		return
+	}
+	if line.Type != bridgeFrameType && a.resumeFrames.Hold(line.Raw, func(raw []byte) { a.dispatchResumeFrame(providerkit.ParseLine(raw)) }) {
+		return
+	}
+	a.dispatchResumeFrame(line)
+}
+func (a *Agent) dispatchResumeFrame(line *providerkit.ParsedLine) {
 	a.dispatchMu.Lock()
 	defer a.dispatchMu.Unlock()
 	if a.IsDiscardingOutput() || line == nil {

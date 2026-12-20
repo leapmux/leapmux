@@ -123,7 +123,7 @@ func plannerStep(status, text string) json.RawMessage {
 }
 
 func updateWithSteps(status string, indices []int, steps []json.RawMessage) agentStateUpdate {
-	return agentStateUpdate{Status: status, FullyIdle: status == cascadeStatusIdle, MainTrajectory: trajectoryPatch{StepsUpdate: stepsPatch{
+	return agentStateUpdate{Status: status, FullyIdle: status == cascadeStatusIdle, MainTrajectory: trajectoryPatch{StepsUpdate: &stepsPatch{
 		Indices: indices, Steps: steps, TotalLength: len(indices),
 	}}}
 }

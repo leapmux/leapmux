@@ -148,10 +148,13 @@ func (s SessionInit) Validate() error {
 
 // Options configures one agent process start.
 type Options struct {
+	ResumeOutput   *ResumeOutput `json:"-"`
 	AgentID        string
 	WorkingDir     string
 	AdditionalDirs []string
 	ScratchID      string
+	// SkipGitExclude preserves the Git exclude file during an explicit restart.
+	SkipGitExclude bool `json:"-"`
 	// Session specifies whether this launch starts fresh, resumes an existing
 	// native session, or forks conversation history from one.
 	Session SessionInit

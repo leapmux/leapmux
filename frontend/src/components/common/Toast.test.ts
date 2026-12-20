@@ -38,6 +38,16 @@ describe('showWarnToast', () => {
     expect(shown[0]!.duration).toBe(3000)
     expect(shown[0]!.el.textContent).toContain('a transient problem')
   })
+  it('dismisses a mounted warning when its owner disposes it', () => {
+    const dismiss = showWarnToast('Check the selected tab')
+    const toast = shown[0]!.el
+    expect(toast.isConnected).toBe(true)
+
+    dismiss()
+    expect(toast).toHaveAttribute('data-exiting')
+    toast.dispatchEvent(new Event('transitionend'))
+    expect(toast.isConnected).toBe(false)
+  })
 })
 
 describe('showInfoToast', () => {

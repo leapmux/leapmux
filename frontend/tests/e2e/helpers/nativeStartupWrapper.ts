@@ -111,6 +111,7 @@ export interface NativeStartupWrapper {
   scriptPath: string
   endpoint: { port: number, nonce: string }
   entry: Promise<NativeStartupEntry>
+  launchAttempts: () => number
   release: () => Promise<void>
   dispose: () => Promise<void>
 }
@@ -188,6 +189,7 @@ export async function createNativeStartupWrapper(
   const nonce = randomUUID()
   const sockets = new Set<Socket>()
   let held: Socket | undefined
+  let attempts = 0
   let completed = false
   let disposed = false
   let resolveEntry!: (value: NativeStartupEntry) => void
@@ -228,7 +230,12 @@ export async function createNativeStartupWrapper(
         || !('nonce' in value) || value.nonce !== nonce
         || !('pid' in value) || typeof value.pid !== 'number' || !Number.isSafeInteger(value.pid) || value.pid <= 0
         || !('argv' in value) || !Array.isArray(value.argv) || !value.argv.every(item => typeof item === 'string')
-        || completed || disposed) {
+        || disposed) {
+        socket.end('{"error":"The startup handshake was refused."}\n')
+        return
+      }
+      attempts++
+      if (completed) {
         socket.end('{"error":"The startup handshake was refused."}\n')
         return
       }
@@ -324,6 +331,7 @@ if(!runtime){run()}else{
     scriptPath,
     endpoint,
     entry,
+    launchAttempts: () => attempts,
     async release() {
       await entry
       if (!held || held.destroyed || disposed)

@@ -559,7 +559,9 @@ func (a *Agent) refreshSettingsFromAgent(timeout time.Duration) map[string]struc
 	if chosenEffort != "" {
 		refresh[agent.OptionIDEffort] = chosenEffort
 	}
-	a.sink.PersistSettingsRefresh(refresh)
+	if a.resumeOutput.SettingsReady() {
+		a.sink.PersistSettingsRefresh(refresh)
+	}
 	return observed
 }
 

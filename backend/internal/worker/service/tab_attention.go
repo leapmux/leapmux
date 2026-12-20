@@ -104,7 +104,7 @@ func (svc *Service) RecordTabAttention(
 		return
 	}
 	if svc.PrivateEvents != nil {
-		svc.PrivateEvents.PublishTabAttention(svc.RegisteredBy(), tabAttentionProto(row))
+		svc.PrivateEvents.PublishTabAttention(svc.agentPublicationOwner(tabID), tabAttentionProto(row))
 	}
 }
 

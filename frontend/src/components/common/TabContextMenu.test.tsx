@@ -8,14 +8,19 @@ import { formatShortcut } from '~/lib/shortcuts/display'
 import { activateBindings } from '~/lib/shortcuts/keybindings'
 import { sharedTabMenuActions, TabContextMenu } from './TabContextMenu'
 
-/** Records what the mocked DropdownMenu last received for `contextMenuFor`. */
-const captured: { contextMenuFor?: () => HTMLElement | undefined } = {}
+/** Records the menu anchor and transition handler from the DropdownMenu mock. */
+const captured: {
+  contextMenuFor?: () => HTMLElement | undefined
+  onBeforeToggle?: (opening: boolean) => void
+} = {}
 
 // Mock DropdownMenu to render children directly (jsdom lacks the popover API).
 vi.mock('~/components/common/DropdownMenu', () => ({
   DropdownMenu(props: any) {
     // eslint-disable-next-line solid/reactivity -- capturing the accessor itself for the assertion, not reading it
     captured.contextMenuFor = props.contextMenuFor
+    // eslint-disable-next-line solid/reactivity -- keep the event callback to simulate opening the menu
+    captured.onBeforeToggle = props.onBeforeToggle
     return <>{props.children}</>
   },
   DropdownMenuItemContent(props: any) {
@@ -31,6 +36,48 @@ vi.mock('~/components/common/DropdownMenu', () => ({
 }))
 
 describe('TabContextMenu', () => {
+  it('keeps one restart row after Fork for the clicked nested root', () => {
+    const run = vi.fn()
+    const [pending, setPending] = createSignal(false)
+    const [archived, setArchived] = createSignal(false)
+    const [closing, setClosing] = createSignal(false)
+    const tab: Tab = {
+      id: 'other',
+      type: TabType.AGENT,
+      workspaceId: 'inactive',
+      parentTabId: 'parent',
+    }
+    render(() => (
+      <TabContextMenu
+        {...sharedTabMenuActions(tab, {
+          onFork: vi.fn(),
+          restartAction: clicked => ({
+            agentId: clicked.id,
+            kind: 'gateway',
+            label: 'Restart Hermes Gateway…',
+            disabled: pending(),
+            run,
+          }),
+        }, archived())}
+        isClosing={closing()}
+      />
+    ))
+    captured.onBeforeToggle?.(true)
+    const row = () => screen.getByRole('menuitem', { name: 'Restart Hermes Gateway…' })
+    expect(screen.getByText('Fork Agent…').nextElementSibling).toBe(row())
+    row().click()
+    setPending(true)
+    expect(row()).toBeDisabled()
+    setPending(false)
+    setClosing(true)
+    expect(row()).toBeDisabled()
+    expect(run).toHaveBeenCalledOnce()
+    setArchived(true)
+    expect(row()).toBeDisabled()
+    captured.onBeforeToggle?.(false)
+    expect(screen.queryByRole('menuitem')).toBeNull()
+  })
+
   it('opens a fresh sibling from the current agent or terminal and disables the action during close', () => {
     const onNewWithSameSettings = vi.fn()
     const [archived, setArchived] = createSignal(false)

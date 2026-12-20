@@ -8,10 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os/exec"
 	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/coder/quartz"
@@ -4008,5 +4010,260 @@ func TestClaudeRateLimitEventNeedsTheActiveWindow(t *testing.T) {
 		a.HandleOutput([]byte(`{"type":"rate_limit_event","rate_limit_info":{"rateLimitType":"five_hour",` + fields + `}}`))
 		assert.Zero(t, sink.AutoScheduleCount(), fields)
 		assert.Zero(t, sink.AutoCancelCount(), fields)
+	}
+}
+
+func TestRestartClaudeInit(t *testing.T) {
+	t.Parallel()
+	for _, id := range []string{"", "other", "expected"} {
+		t.Run("init "+id, func(t *testing.T) {
+			t.Parallel()
+			sink := &outputTestSink{}
+			a := newTestAgent(agent.NewProviderServices(sink))
+			a.sessionID = "expected"
+			a.resumeOutput = agent.NewResumeOutput("expected", "expected", func(agent.ResumeProof) error { return a.resumeOutput.CommitIfPending(func() error { return nil }) }, nil)
+			a.resumeFrames = providerkit.NewResumeFrames(a.resumeOutput)
+			a.HandleOutput([]byte(`{"type":"system","subtype":"init","isReplay":true,"session_id":"old"}`))
+			a.HandleOutput([]byte(`{"type":"system","subtype":"init","parent_tool_use_id":"child","session_id":"child"}`))
+			assert.Zero(t, sink.SessionIDCount())
+			a.HandleOutput([]byte(`{"type":"system","subtype":"init","session_id":"` + id + `"}`))
+			if id == "expected" {
+				assert.Equal(t, 1, sink.SessionIDCount())
+				assert.Equal(t, "expected", sink.LastSessionID())
+				a.HandleOutput([]byte(`{"type":"system","subtype":"init","session_id":"new"}`))
+				assert.Equal(t, "new", sink.LastSessionID())
+			} else {
+				assert.Empty(t, sink.SessionIDs())
+				assert.Equal(t, "expected", a.sessionID)
+			}
+		})
+	}
+}
+
+func TestRestartClaudeInitFirstDelivery(t *testing.T) {
+	t.Parallel()
+	for _, result := range []string{"match", "mismatch", "early result", "cancel", "timeout", "EOF", "zero write", "partial write"} {
+		t.Run(result, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
+			defer cancel()
+			clock := testutil.NewQuartzMock(t)
+			sink := &outputTestSink{}
+			input := make(chan []byte, 2)
+			writer := agenttest.NopStdin(agenttest.WriterFunc(func(data []byte) (int, error) {
+				input <- bytes.Clone(data)
+				switch result {
+				case "zero write":
+					return 0, io.ErrClosedPipe
+				case "partial write":
+					return 1, io.ErrClosedPipe
+				}
+				return len(data), nil
+			}))
+			done := make(chan struct{})
+			close(done)
+			a := &Agent{
+				Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{
+					AgentID: "delayed", ProviderName: "claude", Stdin: writer, Ctx: ctx, Cancel: cancel, Clock: clock, ProcessDone: done,
+				}),
+				sessionID: "saved", sink: agent.NewProviderServices(sink), resumeBudget: time.Minute,
+			}
+			defer a.Process.Stop()
+			a.resumeOutput = agent.NewResumeOutput("saved", "saved", func(agent.ResumeProof) error {
+				return a.resumeOutput.CommitIfPending(func() error { return nil })
+			}, cancel)
+			a.resumeOutput.AwaitFirstInput()
+			a.resumeFrames = providerkit.NewResumeFrames(a.resumeOutput)
+			type response struct {
+				receipt agent.NativeInputReceipt
+				err     error
+			}
+			reply := make(chan response, 1)
+			go func() {
+				receipt, err := a.SendInput("first", nil)
+				reply <- response{receipt, err}
+			}()
+			var line []byte
+			select {
+			case line = <-input:
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+			if result == "zero write" || result == "partial write" {
+				got := testutil.Receive(t, reply, "write result")
+				assert.Empty(t, got.receipt)
+				assert.ErrorIs(t, got.err, io.ErrClosedPipe)
+				assert.Equal(t, result == "partial write", errors.Is(got.err, agent.ErrDeliveryUncertain))
+				if result == "zero write" {
+					assert.Nil(t, a.inputReply)
+					assert.Zero(t, a.awaitedInputRevision)
+				}
+				return
+			}
+			_, err := a.SendInputForSession("saved", "second", nil)
+			require.ErrorIs(t, err, agent.ErrAgentBusy)
+			_, err = a.SteerInput(agent.SteerRequest{})
+			require.ErrorIs(t, err, agent.ErrSteeringUnsupported)
+			select {
+			case <-reply:
+				t.Fatal("delivery completed before verification")
+			default:
+			}
+			switch result {
+			case "match", "early result":
+				if result == "early result" {
+					a.HandleOutput([]byte(`{"type":"result","subtype":"success","session_id":"saved"}`))
+				}
+				a.HandleOutput([]byte(`{"type":"system","subtype":"init","session_id":"saved"}`))
+			case "mismatch":
+				a.HandleOutput([]byte(`{"type":"system","subtype":"init","session_id":"foreign"}`))
+			case "EOF":
+				a.readerFinalReservation = make(chan struct{})
+				a.flushHeldAPIError()
+				select {
+				case <-a.readerFinalReservation:
+				default:
+					t.Fatal("unreleased reader")
+				}
+			case "timeout":
+				clock.Advance(time.Minute).MustWait(t.Context())
+			case "cancel":
+				cancel()
+			}
+			got := <-reply
+			if result == "match" || result == "early result" {
+				require.NoError(t, got.err)
+				assert.NotEmpty(t, got.receipt.InputID)
+				assert.Contains(t, string(line), got.receipt.InputID)
+				assert.Equal(t, "saved", got.receipt.SessionID)
+				assert.Equal(t, 1, sink.SessionIDCount())
+			} else {
+				assert.ErrorIs(t, got.err, agent.ErrDeliveryUncertain)
+				assert.Empty(t, got.receipt)
+				assert.Zero(t, sink.SessionIDCount())
+			}
+			assert.Empty(t, input)
+		})
+	}
+}
+
+type heldResumeInitSink struct {
+	outputTestSink
+	entered, resume chan struct{}
+}
+
+func (s *heldResumeInitSink) UpdateSessionID(id string) {
+	close(s.entered)
+	<-s.resume
+	s.outputTestSink.UpdateSessionID(id)
+}
+
+func TestRestartClaudeInitDrainsBeforeDeliveryAndEOF(t *testing.T) {
+	t.Parallel()
+	for _, earlyEOF := range []bool{true, false} {
+		t.Run(fmt.Sprintf("EOF before settlement=%t", earlyEOF), func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				settingsStarted, settingsResume := make(chan struct{}), make(chan struct{})
+				finishSettings := sync.OnceFunc(func() { close(settingsResume) })
+				defer finishSettings()
+				sink := &heldResumeInitSink{entered: make(chan struct{}), resume: make(chan struct{})}
+				releaseInit := sync.OnceFunc(func() { close(sink.resume) })
+				defer releaseInit()
+				var proof *agent.ResumeOutput
+				proof = agent.NewResumeOutput("saved", "saved", func(agent.ResumeProof) error {
+					return proof.CommitIfPending(func() error { return nil })
+				}, cancel)
+				proof.AwaitFirstInput()
+				proof.OnDeferredSettings(func(map[string]string, []*leapmuxv1.AvailableOptionGroup) error {
+					close(settingsStarted)
+					<-settingsResume
+					return nil
+				})
+				manager := agent.NewManager(claudeTestRegistry, nil)
+				_, err := manager.StartAgentWith(ctx, agent.Options{AgentID: "delayed", WorkingDir: dir, ResumeOutput: proof},
+					agenttest.Nop(), func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) {
+						return agenttest.NewRunningAgent("delayed"), nil
+					})
+				require.NoError(t, err)
+				defer manager.StopAndWaitAgent("delayed")
+
+				input := make(chan struct{}, 1)
+				writer := agenttest.NopStdin(agenttest.WriterFunc(func(data []byte) (int, error) {
+					input <- struct{}{}
+					return len(data), nil
+				}))
+				processDone := make(chan struct{})
+				a := &Agent{
+					Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{
+						AgentID: "delayed", ProviderName: "claude", Stdin: writer, Ctx: ctx, Cancel: cancel, ProcessDone: processDone, Cmd: &exec.Cmd{},
+					}),
+					sessionID: "saved", sink: agent.NewProviderServices(sink), resumeBudget: time.Minute,
+					resumeOutput: proof, resumeFrames: providerkit.NewResumeFrames(proof),
+				}
+				stdout, peer := io.Pipe()
+				a.startOutputReader(bufio.NewScanner(stdout))
+				defer func() {
+					releaseInit()
+					finishSettings()
+					_ = peer.Close()
+					a.Stop()
+				}()
+				delivery := make(chan error, 1)
+				go func() { _, err := a.SendInput("first", nil); delivery <- err }()
+				<-input
+				_, err = io.WriteString(peer, `{"type":"result","subtype":"success","session_id":"saved"}`+"\n"+
+					`{"type":"system","subtype":"init","session_id":"saved"}`+"\n")
+				require.NoError(t, err)
+				<-settingsStarted
+				matched, unregister, err := a.controlReplies.Register("while-settling")
+				require.NoError(t, err)
+				defer unregister()
+				control := `{"type":"control_response","response":{"request_id":"while-settling","subtype":"success"}}`
+				_, err = io.WriteString(peer, control+"\n")
+				require.NoError(t, err)
+				assert.JSONEq(t, control, string(<-matched))
+				if earlyEOF {
+					require.NoError(t, peer.Close())
+					synctest.Wait()
+					select {
+					case <-a.readerFinalReservation:
+						t.Error("EOF reserved its position before settings settled")
+					default:
+					}
+				}
+				finishSettings()
+				<-sink.entered
+				if !earlyEOF {
+					require.NoError(t, peer.Close())
+				}
+				synctest.Wait()
+				select {
+				case <-a.readerFinalReservation:
+					t.Error("EOF reserved its position while the verified init was held")
+				default:
+				}
+				select {
+				case <-a.ProcessDone():
+					t.Error("the reader marked the process exited while it still owned a result")
+				default:
+				}
+				assert.Empty(t, delivery, "delivery must wait for the previously received result")
+				releaseInit()
+				require.NoError(t, <-delivery)
+				<-a.readerFinalReservation
+				synctest.Wait()
+				assert.Equal(t, 1, sink.SessionIDCount())
+				a.Mu.Lock()
+				assert.Positive(t, a.turnEndRevision, "the earlier result ended the admitted turn before cleanup")
+				assert.False(t, a.turnActive)
+				a.Mu.Unlock()
+				require.Len(t, sink.Messages(), 1)
+				assert.True(t, sink.Messages()[0].TurnEnd)
+			})
+		})
 	}
 }

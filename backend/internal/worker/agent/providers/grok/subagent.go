@@ -1086,3 +1086,7 @@ func (a *Agent) handleTaskCompleted(update json.RawMessage) {
 		Mode:     acp.ModeCloseOnly,
 	})
 }
+
+func (a *Agent) ChildRouteReady(key string) bool {
+	return a.ActiveChildTurnState(key).Active
+}

@@ -18,6 +18,10 @@ import (
 
 // Agent manages a single Claude Code process.
 type Agent struct {
+	resumeOutput        *agent.ResumeOutput
+	resumeFrames        *providerkit.ResumeFrames
+	resumeBudget        time.Duration
+	firstInputPending   bool
 	providerkit.Process // shared process lifecycle (Stop, Wait, Stderr, etc.)
 
 	model      string
@@ -621,6 +625,9 @@ func (a *Agent) SupportsSteering() bool { return true }
 // the CLI reads every block. The refusal depends on the input alone, so it
 // comes before the turn check.
 func (a *Agent) SteerInput(request agent.SteerRequest) (agent.NativeInputReceipt, error) {
+	if !a.resumeOutput.SettingsReady() {
+		return agent.NativeInputReceipt{}, agent.ErrSteeringUnsupported
+	}
 	classified := agent.ClassifyAttachments(request.Attachments)
 	for _, attachment := range classified {
 		if attachment.Kind != contracts.AttachmentMediaKindText && attachment.Kind != contracts.AttachmentMediaKindImage {
@@ -663,7 +670,25 @@ func (a *Agent) sendClaudeInput(expected *string, content string, attachments []
 	}
 	// Serialize input writes without blocking state updates or Stop on the process mutex.
 	a.inputMu.Lock()
-	defer a.inputMu.Unlock()
+	unlock := sync.OnceFunc(a.inputMu.Unlock)
+	defer unlock()
+	if a.firstInputPending {
+		return agent.NativeInputReceipt{}, agent.ErrAgentBusy
+	}
+	verify := false
+	if a.resumeFrames != nil {
+		select {
+		case <-a.resumeFrames.Done():
+			verify = !a.resumeOutput.SettingsReady()
+		default:
+			verify = true
+		}
+	}
+	if verify {
+		if _, _, err := a.resumeOutput.Decision(); err != nil {
+			return agent.NativeInputReceipt{}, err
+		}
+	}
 
 	a.Mu.Lock()
 	if err := providerkit.CheckInputSession(expected, a.sessionID); err != nil {
@@ -691,7 +716,32 @@ func (a *Agent) sendClaudeInput(expected *string, content string, attachments []
 	}
 	a.Mu.Unlock()
 	a.retireUnprovedClaudeReply(retired)
-	writeErr := a.WriteStdin(data)
+	if verify {
+		a.firstInputPending = true
+		defer func() { a.inputMu.Lock(); a.firstInputPending = false; a.inputMu.Unlock() }()
+		timer := a.Clock().NewTimer(a.resumeBudget, "Claude resume proof")
+		defer timer.Stop("Claude resume proof")
+		written, err := a.EnqueueStdin(data)
+		unlock()
+		if err == nil {
+			err = a.awaitResumeDelivery(written, timer.C)
+		}
+		if err != nil {
+			a.Mu.Lock()
+			if a.inputReply == reply {
+				a.inputReply = nil
+			}
+			if a.awaitedInputRevision == a.turnInputRevision {
+				a.awaitedInputRevision = 0
+			}
+			a.Mu.Unlock()
+			return agent.NativeInputReceipt{}, err
+		}
+	}
+	var writeErr error
+	if !verify {
+		writeErr = a.WriteStdin(data)
+	}
 	a.Mu.Lock()
 	var receipt agent.NativeInputReceipt
 	if reply != nil {
@@ -714,6 +764,42 @@ func (a *Agent) sendClaudeInput(expected *string, content string, attachments []
 		return agent.NativeInputReceipt{}, fmt.Errorf("write stdin: %w", writeErr)
 	}
 	return receipt, nil
+}
+
+func (a *Agent) awaitResumeDelivery(written <-chan error, expired <-chan time.Time) error {
+	drained, canceled := a.resumeFrames.Done(), a.Context().Done()
+	for written != nil || drained != nil {
+		select {
+		case err := <-written:
+			if err != nil {
+				a.resumeOutput.Reject(err)
+				return err
+			}
+			written = nil
+			continue
+		case <-drained:
+			drained = nil
+		case <-expired:
+			a.resumeOutput.Reject(agent.ErrResumeUnverified)
+			expired = nil
+		case <-canceled:
+			a.resumeOutput.Reject(a.Context().Err())
+			canceled = nil
+		}
+		if !a.resumeOutput.SettingsReady() {
+			// A completed write can prove that zero bytes reached the pipe.
+			// Never wait for a blocked writer after cancellation or timeout.
+			select {
+			case err := <-written:
+				if err != nil {
+					return err
+				}
+			default:
+			}
+			return agent.ErrDeliveryUncertain
+		}
+	}
+	return nil
 }
 
 func (a *Agent) checkClaudeSteerStateLocked() error {

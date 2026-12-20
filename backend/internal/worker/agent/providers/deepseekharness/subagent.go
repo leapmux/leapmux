@@ -334,16 +334,11 @@ func (a *Agent) sendChild(childKey, content string, attachments []*leapmuxv1.Att
 		delivery = "steer"
 	}
 	a.Mu.Lock()
-	if a.streamFailure != nil || a.StoppedLocked() {
-		a.Mu.Unlock()
-		return inputReceipt, fmt.Errorf("DeepSeek Harness cannot send input after its native process stops")
-	}
-	child := a.children[childKey]
-	if child == nil || child.descriptor.Mode != "continuable" {
-		a.Mu.Unlock()
-		return inputReceipt, agent.ErrChildOperationUnsupported
-	}
+	child, routeErr := a.childInputRouteLocked(childKey)
 	a.Mu.Unlock()
+	if routeErr != nil {
+		return inputReceipt, routeErr
+	}
 
 	child.sendMu.Lock()
 	defer child.sendMu.Unlock()
@@ -552,4 +547,22 @@ func (a *Agent) InterruptChild(childKey string, stop agent.StopContext) error {
 		a.dispatchMu.Unlock()
 	}
 	return failures
+}
+
+func (a *Agent) ChildRouteReady(key string) bool {
+	a.Mu.Lock()
+	defer a.Mu.Unlock()
+	_, err := a.childInputRouteLocked(key)
+	return err == nil
+}
+
+func (a *Agent) childInputRouteLocked(key string) (*nativeChild, error) {
+	if a.streamFailure != nil || a.StoppedLocked() {
+		return nil, fmt.Errorf("DeepSeek Harness cannot send input after its native process stops")
+	}
+	child := a.children[key]
+	if child == nil || child.descriptor.Mode != "continuable" {
+		return nil, agent.ErrChildOperationUnsupported
+	}
+	return child, nil
 }

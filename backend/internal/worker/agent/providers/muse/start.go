@@ -43,13 +43,17 @@ func launchArgs(opts agent.Options) ([]string, error) {
 }
 
 func openMuseCatalog(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (*Agent, func() error, error) {
-	a := &Agent{dispatcher: &outputDispatcher{}, sink: agent.NewModelProgressResetSink(sink), opts: opts, settings: make(optionmap.Map), sessions: make(map[string]*sessionState)}
+	a := &Agent{
+		resumeOutput: opts.ResumeOutput, resumeFrames: providerkit.NewResumeFrames(opts.ResumeOutput), dispatcher: &outputDispatcher{}, sink: agent.NewModelProgressResetSink(sink), opts: opts, settings: make(optionmap.Map), sessions: make(map[string]*sessionState)}
 	c, err := prepareConnection(ctx, opts, Registration(), nil)
 	if err != nil {
 		return nil, nil, err
 	}
 	a.connection = c
-	if err = c.initialize(opts, a.handleOutput, func() { a.retireHost(c.ProcessExitCompletion()) }); err != nil {
+	if err = c.initialize(opts, a.handleOutput, a.resumeFrames.ReaderExited, func() {
+		a.resumeFrames.WaitForDrain()
+		a.retireHost(c.ProcessExitCompletion())
+	}); err != nil {
 		return nil, nil, err
 	}
 	resumeID := opts.Session.ResumeID()

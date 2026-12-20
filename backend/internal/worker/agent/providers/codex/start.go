@@ -192,6 +192,15 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 		<-modelCatalog
 		return nil, &agent.PermissionPresetSessionError{ResumeHandle: thread.ID, Err: err}
 	}
+	if a.resumeOutput != nil {
+		if err := a.resumeOutput.Confirm(agent.ResumeProof{ExpectedID: opts.Session.ResumeID(), ObservedID: thread.ID}); err != nil {
+			a.resumingThread.Store(false)
+			a.resumeFrames.Discard()
+			cleanup()
+			<-modelCatalog
+			return nil, err
+		}
+	}
 	// Under the lock: the read loop has been running since before the handshake
 	// and reads threadID through isMainThreadID on every routed notification.
 	a.Mu.Lock()
@@ -201,6 +210,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	a.permissionsAcknowledged = true
 	a.threadID = thread.ID
 	a.Mu.Unlock()
+	a.resumeFrames.Release()
 	a.resumingThread.Store(false)
 	sink.UpdateSessionID(thread.ID)
 	sink.BroadcastStatusActive(thread.ID)
@@ -269,8 +279,9 @@ func connectCodex(ctx context.Context, opts agent.Options, sink agent.ProviderSe
 
 	// Every setting that the reader reads is set here, before the reader starts. The
 	// reader reads the permission settings to decide a standing approval, so a write
-	// after `go ReadOutputLoop` would race it.
+	// after the reader starts would race it.
 	a := &Agent{
+		resumeOutput: opts.ResumeOutput, resumeFrames: providerkit.NewResumeFrames(opts.ResumeOutput),
 		JSONRPCProcess:    providerkit.JSONRPCProcess{Process: providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: "codex", ShutdownGrace: registration.ShutdownGrace}, pipes, ctx, cancel)},
 		model:             opts.Model(),
 		effort:            opts.Effort(),
@@ -293,7 +304,7 @@ func connectCodex(ctx context.Context, opts agent.Options, sink agent.ProviderSe
 
 	// Read stdout JSONL in background.
 	scanner := a.NewOutputScanner(stdout)
-	go a.ReadOutputLoop(scanner, a.handleOutput)
+	go a.ReadOutputLoopWithEOF(scanner, a.handleOutput, a.resumeFrames.ReaderExited)
 
 	cleanup := func() {
 		a.Stop()

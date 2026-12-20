@@ -109,6 +109,8 @@ var (
 	// (see editRefusal), and an agent can send a message to itself, so the text
 	// claims no other agent.
 	ErrAgentMessageEdit = errors.New("an agent wrote this message, so it cannot be edited; delete it and send your own")
+	// ErrChildRestartPending identifies a refusal before native delivery.
+	ErrChildRestartPending = errors.New("the parent agent is restarting")
 	// ErrPlannedRestart refuses an explicit dispatch while the Worker replaces
 	// the agent process. The durable pause_owner records the restart, so the
 	// refusal survives a Worker restart that leaves the marker behind.
@@ -495,7 +497,12 @@ func (e *DeliveryError) Unwrap() error {
 	return e.Err
 }
 
+type ChildSteerAdmission interface {
+	CheckChildSteer(agentID string) error
+}
+
 type Dispatcher interface {
+	LoginRecoveryRequired(agentID string) bool
 	// PrepareContext runs context replacement (clear or restart) for an item
 	// that requires it before the store reserves its transcript seq and
 	// passthrough span lines.
@@ -505,12 +512,13 @@ type Dispatcher interface {
 	PrepareSteer(agentID string)
 	SteerPolicy(agentID string) (agent.SteerPolicy, error)
 	SupportsSteering(agentID string) bool
-	// Interrupt cancels the agent's active turn without any of the stop-side
+	// CaptureInterrupt pins the current process without calling it. Invoke
+	// the returned function outside the queue lock. It skips the stop-side
 	// bookkeeping the InterruptAgent RPC applies (queue pause, control
 	// withdrawal). Preempt is its only caller: the queued item it unblocks
 	// dispatches through the ordinary turn-end drain, and that drain must not
 	// find a stop-pause holding it.
-	Interrupt(agentID string) error
+	CaptureInterrupt(agentID string) func() error
 	// SupportsPreemption answers whether Preempt may be offered for this agent:
 	// a running provider that cannot steer but can interrupt.
 	SupportsPreemption(agentID string) bool

@@ -137,9 +137,16 @@ func (a *Agent) openSession(origin agent.SessionInit, start sessionStart, timeou
 		return decodedErr
 	}
 	if resume != "" {
+		if a.resumeOutput != nil && !a.resumeOutput.OutputAdmitted() {
+			if err := a.resumeOutput.Confirm(agent.ResumeProof{ExpectedID: resume, ObservedID: a.sessionID}); err != nil {
+				return err
+			}
+		}
 		if err := a.restoreChildRoutes(a.sessionID, history, head); err != nil {
+			a.resumeFrames.Discard()
 			return fmt.Errorf("restore the Muse child conversations: %w", err)
 		}
+		a.resumeFrames.Release()
 	}
 	if fork != "" {
 		// session/fork takes no launch options. Confirm the requested model

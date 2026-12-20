@@ -181,6 +181,8 @@ function TestSection(props: TestSectionProps) {
 }
 
 function renderSection(opts?: {
+  streamOnline?: (id: string) => boolean
+  onRestartHermesGateway?: (workerId: string) => void
   workers?: Worker[]
   tunnels?: TunnelInfo[]
   store?: TunnelStore
@@ -229,6 +231,8 @@ function renderSection(opts?: {
       <TabTunnelProvider actions={opts?.tabTunnels ?? NO_TAB_TUNNELS}>
         <TestSection
           workers={workers}
+          isWorkerStreamOnline={opts?.streamOnline}
+          onRestartHermesGateway={opts?.onRestartHermesGateway}
           workerInfo={() => defaultWorkerInfo}
           onAddTunnel={onAddTunnel}
           onDeregister={onDeregister}
@@ -2290,6 +2294,80 @@ describe('WorkerSectionContent ssh hosts unification', () => {
         sshInteractiveAuth: false,
       }))
     }
+  })
+
+  it('uses only the direct registered route owned by this user while online', () => {
+    const restart = vi.fn()
+    renderSection({
+      streamOnline: id => id !== 'lost',
+      onRestartHermesGateway: restart,
+
+      workers: [
+        makeWorker('direct'),
+        makeWorker('lost'),
+        makeWorker('other', 'user-2'),
+        {
+          ...makeWorker('offline'),
+          online: false,
+        },
+      ],
+    })
+    const item = screen.getByText('Restart Hermes Gateway…')
+    item.click()
+    expect(restart).toHaveBeenCalledExactlyOnceWith('direct')
+    authState.setUserId?.('user-3')
+    expect(screen.queryByText('Restart Hermes Gateway…')).toBeNull()
+  })
+
+  it('routes the linked SSH restart to the owned registered Worker', () => {
+    const restart = vi.fn()
+    const sshHost = (id: string, workerId: string): ManagedSshHost => ({
+      gatewayWorkerId: 'ssh-route',
+      host: create(SshHostSchema, {
+        id,
+        workerId,
+        config: create(SshHostConfigSchema, { target: id, displayName: id }),
+        status: create(SshHostStatusSchema, {
+          state: workerId ? SshHostState.CONNECTED : SshHostState.DISCONNECTED,
+        }),
+      }),
+    })
+    const tunnelStore = createTunnelStore(authState.scope!)
+    render(() => (
+      <TunnelProvider store={tunnelStore}>
+        <TabTunnelProvider actions={NO_TAB_TUNNELS}>
+          <TestSection
+            workers={[
+              makeWorker('registered-ssh-worker'),
+              makeWorker('other-ssh-worker', 'user-2'),
+            ]}
+            sshHosts={[
+              sshHost('owned-host', 'registered-ssh-worker'),
+              sshHost('other-host', 'other-ssh-worker'),
+              sshHost('unlinked-host', ''),
+            ]}
+            workerInfo={() => defaultWorkerInfo}
+            onAddTunnel={vi.fn()}
+            onDeregister={vi.fn()}
+            onRestartHermesGateway={restart}
+          />
+        </TabTunnelProvider>
+      </TunnelProvider>
+    ))
+
+    const rows = screen.getAllByTestId('worker-row')
+    const linked = rows.find(row => row.dataset.workerId === 'registered-ssh-worker')!
+    const other = rows.find(row => row.dataset.workerId === 'other-ssh-worker')!
+    expect(within(linked).getByTestId('worker-ssh-badge')).toBeInTheDocument()
+    expect(within(other).getByTestId('worker-ssh-badge')).toBeInTheDocument()
+    const label = 'Restart Hermes Gateway…'
+    expect(within(other).queryByText(label)).toBeNull()
+    expect(within(screen.getByTestId('ssh-host-row')).queryByText(label)).toBeNull()
+    const item = within(linked).getByText(label)
+    expect(screen.getAllByText(label)).toEqual([item])
+
+    fireEvent.click(item)
+    expect(restart).toHaveBeenCalledExactlyOnceWith('registered-ssh-worker')
   })
 
   it('opens developer tools targeting the clicked Worker route from the Worker context menu', () => {

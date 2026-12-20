@@ -343,6 +343,7 @@ message AgentStateLevel {
   map<string, string> option_values = 46;
   // See AgentInfo.supports_stored_secrets.
   bool supports_stored_secrets = 47;
+  bool supports_agent_restart = 48;
 }
 
 message AgentStateRemoved {

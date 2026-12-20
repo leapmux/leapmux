@@ -2794,6 +2794,55 @@ describe('WorkspaceTabTree unified flat places', () => {
     }
   })
 
+  it('requires a fresh sidebar menu before inspecting a moved inactive root', () => {
+    const inspect = vi.fn()
+    const select = vi.fn()
+    const [tile, setTile] = createSignal('tile-1')
+    renderTree(() => (
+      <WorkspaceTabTree
+        repoGitStore={repoGitStore}
+        tabs={[
+          {
+            ...makeTab(TabType.AGENT, 'viewer'),
+            parentTabId: '',
+            tileId: tile(),
+          },
+        ]}
+        activeTabKey={null}
+        onTabClick={select}
+        tabItemOps={{
+          restartAction: (tab) => {
+            const captured = tab.tileId
+            return {
+              agentId: tab.id,
+              kind: 'gateway',
+              label: 'Restart Hermes Gateway…',
+              get disabled() { return captured !== tile() },
+              run: () => inspect(tab.id, captured),
+            }
+          },
+        }}
+        isLocalWorkerFn={() => false}
+        isWorkerStreamOnline={() => true}
+        workspaceId="ws-1"
+      />
+    ))
+    const trigger = screen.getByTestId('workspace-tab-menu-trigger')
+    trigger.click()
+    const held = screen.getByText('Restart Hermes Gateway…')
+    setTile('tile-2')
+    held.click()
+    expect(inspect).not.toHaveBeenCalled()
+    expect(held).toBeDisabled()
+    const menu = screen.getByTestId('tab-tree-leaf-menu')
+    menu.hidePopover()
+
+    menu.showPopover()
+    screen.getByText('Restart Hermes Gateway…').click()
+    expect(inspect).toHaveBeenCalledExactlyOnceWith('viewer', 'tile-2')
+    expect(select).not.toHaveBeenCalled()
+  })
+
   it('threads reopen closed tab actions into the sidebar tab context menu', () => {
     const onReopenClosedTab = vi.fn()
     const [canReopen, setCanReopen] = createSignal(false)

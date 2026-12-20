@@ -174,6 +174,7 @@ var harnessWorkerProcedures = []string{
 	leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure,
 	leapmuxv1connect.WorkerPrivateServiceGetTabPayloadProcedure,
 	leapmuxv1connect.WorkerAgentServiceListAgentsProcedure,
+	leapmuxv1connect.WorkerAgentServiceRestartAgentProcedure,
 	leapmuxv1connect.WorkerAgentServiceListControlRequestsProcedure,
 	leapmuxv1connect.WorkerAgentServiceAnswerControlProcedure,
 	leapmuxv1connect.WorkerAgentServiceListAvailableProvidersProcedure,

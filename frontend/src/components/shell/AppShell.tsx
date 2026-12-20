@@ -134,6 +134,8 @@ import { workerInfoStore } from '~/stores/workerInfo.store'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
 import { createWorkspaceStore } from '~/stores/workspace.store'
 import { srOnly } from '~/styles/shared.css'
+import { createAgentInputRecoveryOperations } from './agentInputRecoveryOperations'
+import { createAgentRestart } from './agentRestart'
 import * as styles from './AppShell.css'
 import { AppShellDialogs } from './AppShellDialogs'
 import { createBranchDeletionRecovery } from './branchDeletionRecovery'
@@ -2703,7 +2705,36 @@ export const AppShell: Component = () => {
       : `${tabDisplayLabel(tab)} moved to the top level.`)
     return true
   }
+  const startupBannerVisibleRef = createImperativeRef<(id: string) => boolean>()
+  const restart = createAgentRestart({
+    account: auth.workerTrustScope,
+    view: tabView,
+    layoutState,
+    renderedTabs: () => projection()?.renderedTabs ?? [],
+    writable: isWorkspaceMutatableById,
+    online: isWorkerAvailableForLaunch,
+    owned: (id, userId) => workerSection.workers().some(worker => worker.id === id && worker.registeredBy === userId),
+    blocked: (tab) => {
+      const state = agentComposerActionStates.forAgent(tab.id)
+      return tabOps.closingTabKeys().has(tabKey(tab)) || settingsLoading.pendingAxes(tab.id).size > 0
+        || state.advanceInFlight() || state.pauseInFlight()
+    },
+    focused: () => activeTab()?.id,
+    startupBannerVisible: id => startupBannerVisibleRef()?.(id) === true,
+    reveal: revealTab,
+    workerName: workerInfoStore.getName,
+    workspaceName: id => workspaceStore.state.workspaces.find(ws => ws.id === id)?.title ?? id,
+    queues: agentInputQueueStore,
+    recovery: createAgentInputRecoveryOperations({
+      view: tabView,
+      store: agentInputQueueStore,
+      workerName: workerInfoStore.getName,
+    }),
+  })
+  onCleanup(auth.onAccountEnd(restart.reset))
+  onCleanup(restart.reset)
   const sharedTabActions = {
+    restartAction: restart.actionFor,
     onNewWithSameSettings: (tab) => {
       if (!isWorkspaceMutatableById(tab.workspaceId) || tabOps.closingTabKeys().has(tabKey(tab)))
         return
@@ -2866,6 +2897,7 @@ export const AppShell: Component = () => {
       setIsTabEditing: tabOps.setIsTabEditing,
       isTabEditing: tabOps.isTabEditing,
       closingTabKeys: tabOps.closingTabKeys,
+      restart,
       tabItemOps: sharedTabActions,
     },
     newTab: {
@@ -2915,6 +2947,7 @@ export const AppShell: Component = () => {
       ? openBrowserPageInSystemBrowser
       : undefined,
   })
+  startupBannerVisibleRef.set(tileRenderer.startupBannerVisible)
   isFocusedChatOutlineOpenRef = tileRenderer.isFocusedChatOutlineOpen
 
   useChatAutoFocus(() => tileRenderer.focusedAgentId())
@@ -3167,6 +3200,7 @@ export const AppShell: Component = () => {
     workerNameFn: workerInfoStore.getName,
     isWorkerStreamOnline: workerOnline.isOnline,
     onAddTunnel: workerSection.openAddTunnel,
+    onRestartHermesGateway: workerId => restart.requestGatewayRestart(workerId),
     onDeregisterWorker: workerSection.openWorkerSettings,
     onRenameWorker: workerSection.renameWorker,
     onOpenVersionMismatch: workerSection.openVersionMismatchDetails,

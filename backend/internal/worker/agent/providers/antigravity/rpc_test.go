@@ -118,9 +118,9 @@ func (r *measuredStateReader) Read(p []byte) (int, error) {
 	return r.Reader.Read(p)
 }
 
-func metadataStream(blocks int) io.Reader {
+func metadataStream(blocks int, projection string) io.Reader {
 	const prefix = `{"update":{"mainTrajectoryUpdate":{"generatorMetadata":[`
-	const suffix = `{}],"stepsUpdate":{"totalLength":513}}}}`
+	suffix := `{}],"stepsUpdate":` + projection + `}}}`
 	block := strings.Repeat(`{"payload":"a small metadata value"},`, 1024)
 	var header [5]byte
 	binary.BigEndian.PutUint32(header[1:], uint32(len(prefix)+blocks*len(block)+len(suffix)))
@@ -133,7 +133,10 @@ func metadataStream(blocks int) io.Reader {
 
 func TestAntigravitySkipsMetadataWithoutReadingAWholeFrame(t *testing.T) {
 	t.Parallel()
-	reader := &measuredStateReader{Reader: metadataStream(256)}
+	reader := &measuredStateReader{Reader: io.MultiReader(
+		metadataStream(256, `{"totalLength":513}`),
+		metadataStream(256, `{}`),
+	)}
 	var counts []int
 	delivered, err := consumeStateStream(reader, func(update agentStateUpdate) error {
 		counts = append(counts, update.MainTrajectory.StepsUpdate.TotalLength)
@@ -141,7 +144,7 @@ func TestAntigravitySkipsMetadataWithoutReadingAWholeFrame(t *testing.T) {
 	})
 	require.ErrorIs(t, err, io.EOF)
 	assert.True(t, delivered)
-	assert.Equal(t, []int{513, 514}, counts)
+	assert.Equal(t, []int{513, 514, 0, 514}, counts)
 	assert.LessOrEqual(t, reader.largest, connectReadBufferBytes)
 }
 
@@ -172,7 +175,7 @@ func BenchmarkAntigravityMetadata(b *testing.B) {
 		b.Run(fmt.Sprint(blocks), func(b *testing.B) {
 			b.ReportAllocs()
 			for b.Loop() {
-				_, err := consumeStateStream(metadataStream(blocks), func(agentStateUpdate) error { return nil })
+				_, err := consumeStateStream(metadataStream(blocks, `{"totalLength":513}`), func(agentStateUpdate) error { return nil })
 				if !errors.Is(err, io.EOF) {
 					b.Fatal(err)
 				}
@@ -207,6 +210,19 @@ func TestAntigravityFrameEndError(t *testing.T) {
 	frame[0] = 2
 	_, err := consumeStateStream(bytes.NewReader(frame), func(agentStateUpdate) error { return nil })
 	assert.True(t, isStreamNotFound(err), "%v", err)
+}
+
+func TestOrdinaryResumeAcceptsStatusOnly(t *testing.T) {
+	t.Parallel()
+	rpc := testAntigravityRPC(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", connectJSONContentType)
+		_, _ = w.Write(encodeSingleFrame([]byte(`{"update":{"status":"RUNNING"}}`)))
+	})
+	count, err := rpc.readStepCount(t.Context(), "cascade")
+	require.NoError(t, err)
+	assert.Zero(t, count)
+	_, err = rpc.forkConversation(t.Context(), "cascade")
+	require.ErrorContains(t, err, "no steps to fork")
 }
 
 func TestAntigravityReadStepCount(t *testing.T) {

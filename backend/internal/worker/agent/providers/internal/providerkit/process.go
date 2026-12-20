@@ -1074,7 +1074,12 @@ type LineHandler func(line *ParsedLine)
 // ReadOutput reads JSONL lines from stdout and decodes each envelope once.
 // The interceptor consumes responses that it handles. The output handler receives every other line.
 func (p *Process) ReadOutput(scanner *bufio.Scanner, intercept outputInterceptor, handle LineHandler) {
-	p.ReadLines(scanner, func(line []byte) {
+	p.ReadOutputWithEOF(scanner, intercept, handle, nil)
+}
+
+// ReadOutputWithEOF lets the reader finish staged output before it records process exit.
+func (p *Process) ReadOutputWithEOF(scanner *bufio.Scanner, intercept outputInterceptor, handle LineHandler, beforeExit func()) {
+	p.readLines(scanner, func(line []byte) {
 		parsed := &ParsedLine{Raw: line}
 		if err := json.Unmarshal(line, parsed); err != nil {
 			slog.Warn("invalid agent output JSON", "agent_id", p.agentID, "error", err)
@@ -1084,7 +1089,7 @@ func (p *Process) ReadOutput(scanner *bufio.Scanner, intercept outputInterceptor
 			return
 		}
 		handle(parsed)
-	})
+	}, beforeExit)
 }
 
 // NewOutputScanner applies the live line limit and exact shell framing.
@@ -1116,6 +1121,10 @@ func (p *Process) finishDispatch() {
 // A handler can apply backpressure while an OS stdin write completes.
 // It must not wait for a response that this same reader must deliver, because that wait creates a deadlock.
 func (p *Process) ReadLines(scanner *bufio.Scanner, handle func(line []byte)) {
+	p.readLines(scanner, handle, nil)
+}
+
+func (p *Process) readLines(scanner *bufio.Scanner, handle func(line []byte), beforeExit func()) {
 	p.skipPreamble(scanner)
 
 	firstLineTraced := false
@@ -1144,6 +1153,9 @@ func (p *Process) ReadLines(scanner *bufio.Scanner, handle func(line []byte)) {
 		handle(lineCopy)
 	}
 
+	if beforeExit != nil {
+		beforeExit()
+	}
 	p.finishOutput(scanner)
 }
 

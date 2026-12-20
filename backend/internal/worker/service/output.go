@@ -173,12 +173,13 @@ func unwrapNotifContent(data []byte) (*notifThreadWrapper, error) {
 // OutputHandler manages agent output persistence and broadcasting.
 // It holds shared state accessed by per-agent ProviderServices instances.
 type OutputHandler struct {
-	planStates           sync.Map // agent ID -> *planState
-	outputQueueMu        sync.Mutex
-	outputQueues         map[string]*agent.OutputQueue
-	outputClock          quartz.Clock
-	outputRetriesStopped bool
-	queries              *db.Queries
+	beforeRepeatedControlCommit func()
+	planStates                  sync.Map // agent ID -> *planState
+	outputQueueMu               sync.Mutex
+	outputQueues                map[string]*agent.OutputQueue
+	outputClock                 quartz.Clock
+	outputRetriesStopped        bool
+	queries                     *db.Queries
 	// db backs the agent_todos snapshot transaction (delete-all + N
 	// inserts). Tests that don't exercise the snapshot path may pass
 	// nil; the snapshot writer then falls back to a non-transactional
@@ -1187,6 +1188,14 @@ func (h *OutputHandler) snapshotSpanLines(agentID, connectorSpanID string) strin
 // NewRootSink creates the checked output services of one physical root process.
 // Virtual children retain their creating parent's services through ChildSink.
 func (h *OutputHandler) NewRootSink(agentID string, agentProvider leapmuxv1.AgentProvider) (agent.ProviderServices, error) {
+	root, err := h.newRootSink(agentID, agentProvider, false)
+	if err != nil {
+		return nil, err
+	}
+	return agent.NewProviderServices(root), nil
+}
+
+func (h *OutputHandler) newRootSink(agentID string, agentProvider leapmuxv1.AgentProvider, holdStatus bool) (*agentOutputSink, error) {
 	if h.queries == nil {
 		return nil, errors.New("the root output source has no store")
 	}
@@ -1199,7 +1208,7 @@ func (h *OutputHandler) NewRootSink(agentID string, agentProvider leapmuxv1.Agen
 	}
 	gen := h.outputGenSeq.Add(1)
 	h.currentOutputGen.Store(agentID, gen)
-	s := &agentOutputSink{
+	s := &agentOutputSink{restartStatusHeld: holdStatus,
 		h: h, agentID: agentID, rootAgentID: agentID,
 		agentProvider: agentProvider, plugin: h.agents.Registry().Plugin(agentProvider),
 		outputGeneration: gen,
@@ -1224,7 +1233,7 @@ func (h *OutputHandler) NewRootSink(agentID string, agentProvider leapmuxv1.Agen
 	h.enqueueProgressClears(retiredIDs)
 	mutation.Unlock()
 	h.drainProgressClears(retiredIDs)
-	return agent.NewProviderServices(s), nil
+	return s, nil
 }
 
 // lockRootSinkMutation records admission before it waits for settings settlement.
@@ -1320,7 +1329,10 @@ func (s *agentOutputSink) detachChildSink(agentID string) *agentOutputSink {
 
 // agentOutputSink supplies every provider-service facet for one agent.
 type agentOutputSink struct {
-	h *OutputHandler
+	restartStatusMu   sync.Mutex
+	restartStatusHeld bool
+	resumeOutput      *agent.ResumeOutput
+	h                 *OutputHandler
 	// agentID is THIS sink's agent id (a child id for a child sink).
 	agentID string
 	// root is the sink this one came from, and nil for a root sink. It is the
@@ -1813,7 +1825,7 @@ func (s *agentOutputSink) PublishControlRequest(request agent.ControlRequest) er
 	if request.AgentSessionID == "" {
 		request.AgentSessionID = s.currentMessageSessionID()
 	}
-	requestID, payload := request.RequestID, request.Payload
+	requestID := request.RequestID
 	if requestID == "" {
 		return fmt.Errorf("control request ID is empty")
 	}
@@ -1837,6 +1849,28 @@ func (s *agentOutputSink) PublishControlRequest(request agent.ControlRequest) er
 	if !s.ownsControlPublisher() {
 		return nil
 	}
+	source := nativeSessionSource{sink: s, publisher: s.turnPublisherSink()}
+	source.session = s.currentMessageSessionFact()
+	source.publisherSession = source.publisher.currentMessageSessionFact()
+	var prior string
+	for {
+		err := s.publishControlFrom(source, request, nativeInputIDs, &prior)
+		if !errors.Is(err, errControlLeaseBusy) {
+			return err
+		}
+		release := source.lock()
+		current := source.currentLocked()
+		release()
+		if !current {
+			return nil
+		}
+	}
+}
+
+var errControlLeaseBusy = errors.New("the control publisher is changing")
+
+func (s *agentOutputSink) publishControlFrom(source nativeSessionSource, request agent.ControlRequest, nativeInputIDs []string, prior *string) error {
+	requestID, payload := request.RequestID, request.Payload
 	st, scope, release := s.h.lockControlMutation(s.agentID, s.rootAgentID)
 	publication := controlPublication{}
 	defer func() { s.finishControlPublication(st, publication, release) }()
@@ -1981,7 +2015,7 @@ func (s *agentOutputSink) PublishControlRequest(request agent.ControlRequest) er
 			bytes.Equal(current.Payload, payload) && current.AgentSessionID == request.AgentSessionID {
 			claimToken = current.ClaimToken
 		}
-		stored, err := s.h.queries.StoreControlRequest(bgCtx(), db.StoreControlRequestParams{
+		params := db.StoreControlRequestParams{
 			AgentID:        s.agentID,
 			AgentSessionID: request.AgentSessionID,
 			RequestID:      requestID,
@@ -1989,11 +2023,26 @@ func (s *agentOutputSink) PublishControlRequest(request agent.ControlRequest) er
 			ClaimToken:     claimToken,
 			SourceSeq:      request.SourceSeq,
 			SpanID:         request.SpanID,
-		})
+		}
+		var stored db.StoreControlRequestRow
+		var err error
+		if *prior != "" && (!hasCurrent || current.ClaimToken != *prior) {
+			return nil
+		}
+		if hasCurrent {
+			*prior = current.ClaimToken
+			var committed bool
+			stored, committed, err = s.storeRepeatedControl(source, params, *prior)
+			if err == nil && !committed {
+				return nil
+			}
+		} else {
+			stored, err = s.h.queries.StoreControlRequest(bgCtx(), params)
+		}
 		if err != nil {
 			return fmt.Errorf("store control request: %w", err)
 		}
-		if !s.ownsControlPublisher() {
+		if !hasCurrent && !s.ownsControlPublisher() {
 			_, retireErr := s.h.queries.DeleteControlRequestInstance(bgCtx(), db.DeleteControlRequestInstanceParams{
 				AgentID: s.agentID, RequestID: requestID, ClaimToken: stored.ClaimToken,
 			})
@@ -2162,7 +2211,7 @@ func (s *agentOutputSink) UpdateSessionHandle(handle string) {
 			s.h.onAgentStateChanged(s.agentID)
 		}
 	}()
-	if !s.registeredCurrent() {
+	if !s.registeredCurrent() || s.agentID == s.rootAgentID && s.processOutputRetired.Load() {
 		return
 	}
 	existingAgent, err := s.h.queries.GetAgentByID(bgCtx(), s.agentID)
@@ -2173,10 +2222,7 @@ func (s *agentOutputSink) UpdateSessionHandle(handle string) {
 	if existingAgent.ResumeHandle == handle {
 		return
 	}
-	if err := s.h.queries.UpdateAgentSessionHandle(bgCtx(), db.UpdateAgentSessionHandleParams{
-		ResumeHandle: handle,
-		ID:           s.agentID,
-	}); err != nil {
+	if err := s.storeSessionHandle(s.h.queries, handle); err != nil {
 		failureMessage, failure = "failed to store agent session handle", err
 		return
 	}
@@ -2230,7 +2276,7 @@ func (s *agentOutputSink) updateSessionID(sessionID string, update nativeSession
 			s.h.RetireNonBlockingControlRequestsOutsideSession(s.agentID, sessionID)
 		}
 	}()
-	if !s.registeredCurrent() {
+	if !s.registeredCurrent() || s.agentID == s.rootAgentID && s.processOutputRetired.Load() {
 		if bindChild {
 			return agent.ErrChildIdentityRefused
 		}
@@ -2283,10 +2329,7 @@ func (s *agentOutputSink) updateSessionID(sessionID string, update nativeSession
 	}
 
 	if existingAgent.AgentSessionID != sessionID {
-		if err := s.h.queries.UpdateAgentSessionID(bgCtx(), db.UpdateAgentSessionIDParams{
-			AgentSessionID: sessionID,
-			ID:             s.agentID,
-		}); err != nil {
+		if err := s.storeSessionIdentity(s.h.queries, sessionID); err != nil {
 			failureMessage, failure = "failed to store agent session ID", err
 			return err
 		}
@@ -2323,45 +2366,56 @@ func (s *agentOutputSink) bindChildSessionLocked(sessionID string) (bool, error)
 }
 
 func (s *agentOutputSink) UpdatePermissionMode(mode string) {
-	dbAgent, fetchErr := s.h.queries.GetAgentByID(bgCtx(), s.agentID)
-	oldMode := ""
-	if fetchErr == nil {
-		oldMode = parseOptions(dbAgent.Options)[agent.OptionIDPermissionMode]
-		// Merge ONLY the permission-mode key via compare-and-swap, not a full-map blob
-		// write built on this snapshot: UpdatePermissionMode holds no lifecycle lock and
-		// runs on the agent's output/reader goroutine, so a concurrent writer (an RPC
-		// UpdateAgentSettings landing effort, or a PersistSettingsRefresh) could otherwise
-		// have its change clobbered when our full-map write replays the stale snapshot --
-		// the exact race casPersistOptions exists to prevent.
-		settled, err := s.casPersistOptions(dbAgent.Options, map[string]string{agent.OptionIDPermissionMode: mode})
-		settled.report(s.agentID)
-		if err != nil {
-			slog.Warn("failed to persist permission mode", "agent_id", s.agentID, "error", err)
-		} else {
-			// A concurrent settings refresh can confirm the same mode first.
-			// Even when this comparison writes nothing, publish the confirmed options.
-			dbAgent.Options = settled.options
-		}
+	source := nativeSessionSource{sink: s, publisher: s.turnPublisherSink()}
+	release := source.lock()
+	source.session = s.currentMessageSessionFact()
+	source.publisherSession = source.publisher.currentMessageSessionFact()
+	current := source.currentPermissionPublisherLocked()
+	release()
+	if !current {
+		return
 	}
 
-	// Broadcast updated option groups on FULL WatchEvents, record semantic ACTIVE
-	// status, and publish updated AgentStateLevel on PrivateEvents.
-	if fetchErr == nil {
-		sc := s.buildStatusChange(dbAgent, leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, dbAgent.AgentSessionID)
-		optChanged := newAgentOptionGroupsChanged(s.h.agents, &dbAgent, sc.GetOptionGroups())
-		s.h.watcher.EnqueueAgentEventAndFact(s.agentID, &leapmuxv1.AgentEvent{
-			AgentId: s.agentID,
-			Event:   &leapmuxv1.AgentEvent_OptionGroupsChanged{OptionGroupsChanged: optChanged},
-		}, semanticevents.AgentFactInput{
-			Status: &semanticevents.AgentStatusFact{Status: sc.GetStatus()},
-		})
-		s.h.watcher.DrainAgentEvents(s.agentID)
-		if s.h.onAgentStateChanged != nil {
-			s.h.onAgentStateChanged(s.agentID)
-		}
+	dbAgent, err := s.h.queries.GetAgentByID(bgCtx(), s.agentID)
+	if err != nil {
+		slog.Warn("failed to read the agent for a permission mode update", "agent_id", s.agentID, "error", err)
+		return
+	}
+	oldMode := parseOptions(dbAgent.Options)[agent.OptionIDPermissionMode]
+	release = source.lock()
+	if !source.currentPermissionPublisherLocked() {
+		release()
+		return
+	}
+	// Merge only the permission mode. A concurrent settings write can confirm
+	// this mode first, so even a no-op comparison returns the confirmed options.
+	settled, err := s.casPersistOptions(dbAgent.Options, map[string]string{agent.OptionIDPermissionMode: mode})
+	release()
+	settled.report(s.agentID)
+	if err != nil {
+		slog.Warn("failed to persist permission mode", "agent_id", s.agentID, "error", err)
+	} else {
+		dbAgent.Options = settled.options
 	}
 
-	// Broadcast settings_changed notification for the chat view.
+	sc := s.buildStatusChange(dbAgent, leapmuxv1.AgentStatus_AGENT_STATUS_ACTIVE, dbAgent.AgentSessionID)
+	optChanged := newAgentOptionGroupsChanged(s.h.agents, &dbAgent, sc.GetOptionGroups())
+	release = source.lock()
+	if !source.currentPermissionPublisherLocked() {
+		release()
+		return
+	}
+	s.enqueueProviderStatus(&leapmuxv1.AgentEvent{
+		AgentId: s.agentID,
+		Event:   &leapmuxv1.AgentEvent_OptionGroupsChanged{OptionGroupsChanged: optChanged},
+	}, semanticevents.AgentFactInput{
+		Status: &semanticevents.AgentStatusFact{Status: sc.GetStatus()},
+	})
+	release()
+	s.h.watcher.DrainAgentEvents(s.agentID)
+	if s.h.onAgentStateChanged != nil {
+		s.h.onAgentStateChanged(s.agentID)
+	}
 	s.NotifyPermissionModeChanged(oldMode, mode)
 }
 
@@ -3399,18 +3453,19 @@ func (h *OutputHandler) PersistLeapMuxNotification(agentID string, agentProvider
 }
 
 func (h *OutputHandler) persistLeapMuxNotification(agentID string, agentProvider leapmuxv1.AgentProvider, content map[string]interface{}, sink *agentOutputSink) {
+	var message agent.MessageContent
+	if sink != nil {
+		message = sink.CaptureMessage(message, agent.SpanInfo{})
+	}
 	contentJSON, err := json.Marshal(content)
 	if err != nil {
 		slog.Warn("marshal notification content", "agent_id", agentID, "error", err)
 		return
 	}
 	mode := notificationThreaded
-	message := agent.MessageContent{Original: contentJSON}
+	message.Original = contentJSON
 	if content[contracts.NotificationFieldType] == contracts.NotificationTypeApiRetryResolved {
 		mode = notificationRetryResolution
-		if sink != nil {
-			message = sink.CaptureMessage(message, agent.SpanInfo{})
-		}
 	}
 	if _, err := h.writeNotification(agentID, agentProvider, h.agents.Registry().Plugin(agentProvider), leapmuxv1.MessageSource_MESSAGE_SOURCE_LEAPMUX, message, mode); err != nil {
 		slog.Warn("failed to persist notification", "agent_id", agentID, "error", err)
@@ -3449,4 +3504,48 @@ func (s *agentOutputSink) captureWrite(content agent.MessageContent, span agent.
 	content = s.CaptureMessage(content, span)
 	owner, err := s.capturedOwner(content)
 	return content, owner, err
+}
+
+// A repeated question can keep its claim while changing its span. Roll back
+// the update if its publisher retired while SQLite was writing it.
+func (s *agentOutputSink) storeRepeatedControl(source nativeSessionSource, params db.StoreControlRequestParams, prior string) (db.StoreControlRequestRow, bool, error) {
+	var zero db.StoreControlRequestRow
+	ctx := bgCtx()
+	tx, err := s.h.db.BeginTx(ctx, nil)
+	if err != nil {
+		return zero, false, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := s.h.queries.WithTx(tx)
+	current, err := q.GetControlRequest(ctx, db.GetControlRequestParams{AgentID: params.AgentID, RequestID: params.RequestID})
+	if errors.Is(err, sql.ErrNoRows) {
+		return zero, false, nil
+	}
+	if err != nil || current.ClaimToken != prior {
+		return zero, false, err
+	}
+	updated, err := q.StoreControlRequest(ctx, params)
+	if err != nil {
+		return zero, false, err
+	}
+	if hook := s.h.beforeRepeatedControlCommit; hook != nil {
+		hook()
+	}
+	// Never wait for a transcript writer while holding the SQLite writer.
+	lock := s.h.transcriptMutationMutex(s.rootAgentID)
+	if !lock.TryRLock() {
+		return zero, false, errControlLeaseBusy
+	}
+	defer lock.RUnlock()
+	if !s.h.rootSinkMu.TryRLock() {
+		return zero, false, errControlLeaseBusy
+	}
+	defer s.h.rootSinkMu.RUnlock()
+	if !source.currentLocked() || !s.ownsControlPublisher() || source.publisher.processOutputRetired.Load() {
+		return zero, false, nil
+	}
+	if err = tx.Commit(); err != nil {
+		return zero, false, err
+	}
+	return updated, true, nil
 }

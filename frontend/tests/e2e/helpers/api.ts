@@ -696,15 +696,16 @@ export async function mintRegistrationKeyViaAPI(
   hubUrl: string,
   cookie: string,
 ): Promise<string> {
-  const data = await callHub<{ registrationKey?: string }>(
+  const { registrationKey } = await callHub<{ registrationKey?: unknown }>(
     hubUrl,
     'WorkerManagementService/CreateRegistrationKey',
     {},
     { cookie, operation: 'mintRegistrationKeyViaAPI' },
   )
-  if (!data.registrationKey)
-    throw new Error('mintRegistrationKeyViaAPI: empty key in response')
-  return data.registrationKey
+  // Match id.Generate before passing the Hub response to the Worker CLI.
+  if (typeof registrationKey !== 'string' || !/^[A-Z0-9]{48}$/i.test(registrationKey))
+    throw new Error('The Hub returned an invalid Worker registration key.')
+  return registrationKey
 }
 
 /**
@@ -756,6 +757,8 @@ export interface AgentServer {
 export interface OpenAgentOptions {
   /** The model ID. The open request carries it in the options map, the one place that a model comes from. */
   model?: string
+  /** Existing directories in addition to the working directory. */
+  additionalDirs?: string[]
   /** Reopen this exact native session rather than create a new session. */
   agentSessionId?: string
   /** Fork conversation history from this source agent tab rather than create a new session. */
@@ -856,6 +859,7 @@ export async function openAgentViaAPI(
         },
       },
       workingDir: workingDir ?? '',
+      additionalDirs: options.additionalDirs ?? [],
       ...(sessionSource !== undefined
         ? { sessionSource }
         : {}),

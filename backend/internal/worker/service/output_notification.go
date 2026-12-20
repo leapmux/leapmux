@@ -60,6 +60,7 @@ func (h *OutputHandler) writeNotification(agentID string, provider leapmuxv1.Age
 	if err := agent.ValidateMessageCompletion(content); err != nil {
 		return false, err
 	}
+	providerCapture := content.Publication != nil
 	var owner *transcriptOwner
 	rootID := h.resolveRoot(agentID, "")
 	if content.Publication == nil {
@@ -127,12 +128,28 @@ func (h *OutputHandler) writeNotification(agentID string, provider leapmuxv1.Age
 		if err == nil {
 			resolved := agent.ResolveMessageContent(plugin, content.Clone())
 			if event, present := plugin.ExtractTodoEvent("", resolved, nil); present {
-				if items, changed, applyErr := h.applyTodoEvent(agentID, cloneTodoEvent(event)); applyErr != nil {
-					slog.Warn("apply a notification todo event", "agent_id", agentID, "error", applyErr)
-				} else if changed {
+				var release func()
+				if providerCapture {
+					src := nativeSessionSource{sink: owner.sink, publisher: owner.sink.turnPublisherSink(), session: owner.session, publisherSession: owner.publisherSession}
+					release = src.lock()
+					if !src.currentLocked() || src.publisher.processOutputRetired.Load() {
+						release()
+						h.watcher.DrainAgentEvents(agentID)
+						return write.message != nil, nil
+					}
+				}
+				items, changed, applyErr := h.applyTodoEvent(agentID, cloneTodoEvent(event))
+				if changed && applyErr == nil {
 					h.enqueueTodoChange(agentID, items)
 					todoChanged = true
 				}
+				if release != nil {
+					release()
+				}
+				if applyErr != nil {
+					slog.Warn("apply a notification todo event", "agent_id", agentID, "error", applyErr)
+				}
+
 			}
 		}
 		h.watcher.DrainAgentEvents(agentID)

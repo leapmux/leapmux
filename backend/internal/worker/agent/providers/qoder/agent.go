@@ -18,6 +18,9 @@ import (
 
 // Agent owns one Qoder process and the session it serves.
 type Agent struct {
+	resumeOutput    *agent.ResumeOutput
+	resumeFrames    *providerkit.ResumeFrames
+	startupComplete bool // protected by outputMu
 	providerkit.Process
 
 	sink      agent.ProviderServices

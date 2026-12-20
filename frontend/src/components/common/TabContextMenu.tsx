@@ -1,7 +1,7 @@
 import type { Component } from 'solid-js'
 import type { ContextMenuTargetProps, DropdownMenuProps } from '~/components/common/DropdownMenu'
-import type { Tab, TabItemOps } from '~/stores/tab.types'
-import { Show } from 'solid-js'
+import type { AgentRestartAction, Tab, TabItemOps } from '~/stores/tab.types'
+import { createSignal, Show } from 'solid-js'
 import { DropdownMenu, DropdownMenuItemContent } from '~/components/common/DropdownMenu'
 import { optionalProp } from '~/lib/optionalProp'
 import { getPrimaryShortcutHintText } from '~/lib/shortcuts/display'
@@ -30,6 +30,7 @@ export interface TabContextMenuProps extends ContextMenuTargetProps {
   'onDetach'?: () => void
   'onNewWithSameSettings'?: () => void
   'onOpenChild'?: () => void
+  'restartAction'?: AgentRestartAction
   'onFork'?: () => void
   'onJumpToSourceAgent'?: () => void
   /** Reopen the most recently closed tab in this workspace. Omit to hide (e.g., archived workspace). */
@@ -49,6 +50,9 @@ export function sharedTabMenuActions(tab: Tab, actions: TabItemOps | undefined, 
   if (archived || !actions || tab.parentTabId === undefined)
     return {}
   return {
+    ...optionalProp('restartAction', isAgentTab(tab)
+      ? actions.restartAction?.(tab)
+      : undefined),
     ...(actions.onChooseParent && {
       onChooseParent: () => actions.onChooseParent?.(tab),
     }),
@@ -75,6 +79,13 @@ export function sharedTabMenuActions(tab: Tab, actions: TabItemOps | undefined, 
  * a right-click that falls through to the browser's own.
  */
 export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
+  const [heldRestart, setHeldRestart] = createSignal<AgentRestartAction>()
+  const canRestart = () => {
+    const held = heldRestart()
+    const current = props.restartAction
+    return !!held && !!current && held.agentId === current.agentId && held.kind === current.kind
+      && !props.isClosing && !held.disabled && !current.disabled
+  }
   const hasPrimaryItems = () => Boolean(
     props.onRename
     || props.onLocate
@@ -82,16 +93,19 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
     || props.onNewWithSameSettings
     || props.onOpenChild
     || props.onFork
+    || heldRestart()
     || props.onChooseParent
     || props.onDetach
     || props.onJumpToSourceAgent,
   )
-  const hasAnyItem = () => hasPrimaryItems() || Boolean(props.onReopenClosedTab || props.onClose)
+  const hasAnyItem = () => hasPrimaryItems() || Boolean(props.restartAction || props.onReopenClosedTab || props.onClose)
 
   return (
     <Show when={hasAnyItem()}>
       <DropdownMenu
         trigger={props.trigger}
+        onBeforeToggle={opening => setHeldRestart(opening ? props.restartAction : undefined)}
+        {...optionalProp('contextMenuKeyboardTarget', props.contextMenuKeyboardTarget)}
         {...(props.contextMenuFor !== undefined
           ? { contextMenuFor: props.contextMenuFor }
           : {})}
@@ -123,6 +137,21 @@ export const TabContextMenu: Component<TabContextMenuProps> = (props) => {
         </Show>
         <Show when={props.onFork}>
           {fork => <button type="button" role="menuitem" onClick={() => fork()()}>Fork Agent…</button>}
+        </Show>
+        <Show when={heldRestart()}>
+          {action => (
+            <button
+              type="button"
+              role="menuitem"
+              disabled={!canRestart()}
+              onClick={() => {
+                if (canRestart())
+                  action().run()
+              }}
+            >
+              {action().label}
+            </button>
+          )}
         </Show>
         <Show when={props.onChooseParent}>
           {choose => <button type="button" role="menuitem" onClick={() => choose()()}>{props.onDetach ? 'Change Tab Parent…' : 'Make Child Tab…'}</button>}

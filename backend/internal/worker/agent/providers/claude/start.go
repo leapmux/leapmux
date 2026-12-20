@@ -158,7 +158,9 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	// does not write <new>.jsonl during initialize; Claude creates the forked transcript only
 	// when turn 1 executes and emits system/init. Skip persisting the unmaterialized UUID here
 	// so pre-turn-1 relaunches keep the fork session origin instead of failing --resume <new>.
-	if !opts.Session.IsFork() {
+	if opts.ResumeOutput != nil {
+		opts.ResumeOutput.AwaitFirstInput()
+	} else if !opts.Session.IsFork() {
 		a.sink.UpdateSessionID(a.sessionID)
 	}
 
@@ -294,6 +296,7 @@ func spawnClaude(ctx context.Context, opts agent.Options, sink agent.ProviderSer
 	stdout, stderrPipe := pipes.Stdout(), pipes.Stderr()
 
 	a := &Agent{
+		resumeOutput: opts.ResumeOutput, resumeFrames: providerkit.NewResumeFrames(opts.ResumeOutput), resumeBudget: opts.EffectiveStartupTimeout(),
 		Process:                providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: "claude", ShutdownGrace: registration.ShutdownGrace}, pipes, ctx, cancel),
 		model:                  launchModel,
 		sessionID:              activeSessionID,

@@ -72,7 +72,6 @@ function renderQueue(overrides: {
     onRetry: vi.fn(),
     onSteer: vi.fn(),
     onPreempt: vi.fn(),
-    onRecover: vi.fn(),
   }
   // A SIGNAL, not a fixed value, because the Worker pushes a whole new snapshot
   // for every queue event -- new objects, new array, same ids. `push` replays
@@ -141,7 +140,7 @@ describe('AgentInputQueue', () => {
     expect(queue.style.minHeight).toBe('')
   })
 
-  it('offers recovery for held input without retrying it', async () => {
+  it('keeps recovery off the held row', async () => {
     const handlers = renderQueue({
       recovery: true,
       items: [
@@ -149,8 +148,7 @@ describe('AgentInputQueue', () => {
       ],
     })
     const row = within(screen.getByTestId('queued-input-held'))
-    await fireEvent.click(row.getByRole('button', { name: 'Recover login' }))
-    expect(handlers.onRecover).toHaveBeenCalledOnce()
+    expect(row.queryByRole('button', { name: 'Recover login' })).toBeNull()
     expect(handlers.onRetry).not.toHaveBeenCalled()
     expect(handlers.onSteer).not.toHaveBeenCalled()
   })
@@ -164,8 +162,7 @@ describe('AgentInputQueue', () => {
     })
     const row = within(screen.getByTestId('queued-input-uncertain'))
     expect(row.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
-    await fireEvent.click(row.getByRole('button', { name: 'Recover login' }))
-    expect(handlers.onRecover).toHaveBeenCalledOnce()
+    expect(row.queryByRole('button', { name: 'Recover login' })).toBeNull()
     expect(handlers.onRetry).not.toHaveBeenCalled()
   })
   it('labels an awaiting-echo row and disables its actions', () => {
@@ -1168,7 +1165,6 @@ describe('AgentInputQueue with the queue store', () => {
   function renderFromStore(queuedInputDispatch = QueuedInputDispatch.NONE) {
     const store = createAgentInputQueueStore()
     const handlers = {
-      onRecover: vi.fn(),
     }
     let revision = 0n
     render(() => (
@@ -1305,7 +1301,7 @@ describe('AgentInputQueue with the queue store', () => {
     expect(screen.getByTestId('queued-input-sent')).toBeInTheDocument()
   })
 
-  it('shows at once a row that waits for a login recovery, and offers the recovery on that row', () => {
+  it('shows at once a row that waits for a login recovery, without a duplicate recovery action', () => {
     const recovery = create(AgentInputProcessRecoverySchema, {
       outputGeneration: 1n,
       agentSessionId: 'session-1',
@@ -1320,8 +1316,17 @@ describe('AgentInputQueue with the queue store', () => {
       item('sent'),
       item('later', { scheduledAt: FUTURE, reorderSegment: 2 }),
     ], { processRecovery: recovery })
-    expect(within(screen.getByTestId('queued-input-sent')).getByRole('button', { name: 'Recover login' })).toBeInTheDocument()
+    expect(within(screen.getByTestId('queued-input-sent')).queryByRole('button', { name: 'Recover login' })).toBeNull()
     expect(within(screen.getByTestId('queued-input-later')).queryByRole('button', { name: 'Recover login' })).toBeNull()
+    queue.apply([
+      item('sent', { error: 'Held for login' }),
+    ], { pauseReason: AgentInputQueuePauseReason.PROCESS_RECOVERY })
+    expect(screen.getByText('Held for login').closest('details')).toHaveProperty('open', false)
+    queue.apply([
+      item('sent', { state: AgentInputState.DELIVERY_UNCERTAIN, error: 'Unknown receipt' }),
+    ], { pauseReason: AgentInputQueuePauseReason.PROCESS_RECOVERY })
+    expect(screen.getByText('Unknown receipt').closest('details')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
   })
 
   it('keeps showing a scheduled row whose schedule an edit clears', () => {

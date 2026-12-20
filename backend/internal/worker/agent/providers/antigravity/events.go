@@ -91,7 +91,9 @@ func readExecutorTermination(raw json.RawMessage) (executorTermination, bool) {
 }
 
 type trajectoryPatch struct {
-	StepsUpdate stepsPatch `json:"stepsUpdate"`
+	// A nil patch gives no step count. Decode directly so the stream
+	// decoder can skip large generator metadata in the same trajectory.
+	StepsUpdate *stepsPatch `json:"stepsUpdate"`
 }
 
 type stepsPatch struct {

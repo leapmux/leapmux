@@ -492,6 +492,7 @@ An agent cannot answer its own requests.`,
 			Complete: completeTargets,
 			Run:      runAgentInterrupt,
 		}), "Prompts & Control"),
+		cli.SetCommandGroup(newAgentRestartCommand(), "Prompts & Control"),
 		cli.SetCommandGroup(newAgentClearCommand(), "Prompts & Control"),
 		cli.SetCommandGroup(newAgentCompactCommand(), "Prompts & Control"),
 		cli.SetCommandGroup(cli.NewLeaf(cli.Leaf{

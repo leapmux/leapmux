@@ -36,7 +36,7 @@ export function nativeStartupShellEnvironment(
 export async function withNativeStartupWorker(
   context: ManagedNativeScenarioContext,
   launch: NativeStartupLaunch,
-  options: NativeStartupWrapperOptions & { workerEnvironment?: (wrapper: NativeStartupWrapper) => NodeJS.ProcessEnv },
+  options: NativeStartupWrapperOptions & { workerName?: string, workerEnvironment?: (wrapper: NativeStartupWrapper) => NodeJS.ProcessEnv },
   use: (workerId: string, wrapper: NativeStartupWrapper, worker: NativeWorker<ManagedNativeScenarioContext['leapmuxServer']>) => Promise<void>,
 ): Promise<void> {
   const server = context.leapmuxServer
@@ -47,7 +47,7 @@ export async function withNativeStartupWorker(
     const shellEnvironment = nativeStartupShellEnvironment(createTestDirectory('native-startup-shell-'), wrapper.directory, hubSpawnEnv(server.agentEnv))
     await withNativeWorker(server, {
       dataDirPrefix: 'native-startup-worker',
-      workerName: 'Native startup test',
+      workerName: options.workerName ?? 'Native startup test',
       env: {
         ...shellEnvironment,
         ...options.workerEnvironment?.(wrapper),

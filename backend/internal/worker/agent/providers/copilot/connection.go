@@ -96,8 +96,8 @@ func startCopilotConnectionWithClock(parent context.Context, opts agent.Options,
 
 // startReading starts the goroutine that reads the runtime's frames. The caller
 // adopted the connection before this call, so the handler finds every field it reads.
-func (c *copilotConnection) startReading(handle providerkit.LineHandler) {
-	go c.ReadOutputLoop(c.pendingScanner, handle)
+func (c *copilotConnection) startReading(handle providerkit.LineHandler, beforeExit func()) {
+	go c.ReadOutputLoopWithEOF(c.pendingScanner, handle, beforeExit)
 }
 
 // verifyNativeProtocol confirms that the runtime speaks the protocol this provider

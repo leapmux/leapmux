@@ -535,6 +535,30 @@ describe('attachContextMenuGesture', () => {
       expect(onOpen).toHaveBeenCalledExactlyOnceWith({ clientX: 40, clientY: 122 })
     })
 
+    it.each(['ContextMenu', 'F10'])('opens only for the designated nested tab on %s', (key) => {
+      detach()
+      const tab = document.createElement('button')
+      const close = document.createElement('button')
+      row.append(tab, close)
+      detach = attachContextMenuGesture(row, {
+        onOpen,
+        keyboardTarget: () => tab,
+      })
+      for (const button of [close, tab]) {
+        button.focus()
+        const event = new KeyboardEvent('keydown', {
+          key,
+          shiftKey: key === 'F10',
+          bubbles: true,
+          cancelable: true,
+        })
+        button.dispatchEvent(event)
+        vi.runAllTimers()
+        expect(event.defaultPrevented).toBe(button === tab)
+      }
+      expect(onOpen).toHaveBeenCalledOnce()
+    })
+
     /** Windows dispatches `contextmenu` on button RELEASE, so no button is down. */
     function rightClick(x = 150): MouseEvent {
       const e = new MouseEvent('contextmenu', {

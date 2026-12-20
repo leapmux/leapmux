@@ -58,14 +58,14 @@ func openConnection(ctx context.Context, opts agent.Options, registration agent.
 	if err != nil {
 		return nil, err
 	}
-	if err = c.initialize(opts, handle, nil); err != nil {
+	if err = c.initialize(opts, handle, nil, nil); err != nil {
 		return nil, err
 	}
 	return c, nil
 }
 
 // initialize starts the reader after the caller installs the prepared transport.
-func (c *connection) initialize(opts agent.Options, handle providerkit.LineHandler, closed func()) error {
+func (c *connection) initialize(opts agent.Options, handle providerkit.LineHandler, beforeExit, closed func()) error {
 	if err := c.StartCmd(); err != nil {
 		return err
 	}
@@ -73,13 +73,13 @@ func (c *connection) initialize(opts agent.Options, handle providerkit.LineHandl
 	c.DrainStderr(c.stderr)
 	go func() {
 		defer close(c.outputDone)
-		c.ReadOutputLoop(c.NewOutputScanner(c.stdout), func(line *providerkit.ParsedLine) {
+		c.ReadOutputLoopWithEOF(c.NewOutputScanner(c.stdout), func(line *providerkit.ParsedLine) {
 			if handle != nil {
 				handle(line)
 			} else if line.HasID() {
 				c.RefuseUnsupportedRequest(line)
 			}
-		})
+		}, beforeExit)
 		if closed != nil {
 			closed()
 		}

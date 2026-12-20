@@ -379,3 +379,21 @@ func (s *controlRequestStore) listByAgentIDs(ctx context.Context, queries *db.Qu
 	}
 	return byAgent, nil
 }
+
+// The caller holds s.mu for reading. A new child can publish before the
+// stored tree read includes its ID.
+func (s *controlRequestStore) hasBlockingForRestartLocked(tree []string, root *agentOutputSink) bool {
+	for _, id := range tree {
+		if len(s.blocking[id]) != 0 {
+			return true
+		}
+	}
+	for _, requests := range s.blocking {
+		for _, request := range requests {
+			if request.publisher == root {
+				return true
+			}
+		}
+	}
+	return false
+}

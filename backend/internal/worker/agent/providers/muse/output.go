@@ -14,6 +14,15 @@ import (
 )
 
 func (a *Agent) handleOutput(line *providerkit.ParsedLine) {
+	if line != nil && line.HasID() && a.resumeFrames.RejectIfUnadmitted(agent.ErrResumeUnverified) {
+		return
+	}
+	if a.resumeFrames.Hold(line.Raw, func(raw []byte) { a.dispatchResumeFrame(providerkit.ParseLine(raw)) }) {
+		return
+	}
+	a.dispatchResumeFrame(line)
+}
+func (a *Agent) dispatchResumeFrame(line *providerkit.ParsedLine) {
 	func() {
 		a.dispatcher.mu.Lock()
 		defer a.dispatcher.mu.Unlock()

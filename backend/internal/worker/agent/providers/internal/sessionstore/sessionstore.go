@@ -237,11 +237,19 @@ func SortAndCapEntries(found []Entry, limit int) []Entry {
 // working directory and disappeared from the picker.
 // JSONLTail uses a strict size comparison.
 func JSONLHead(path string, maxBytes int64) (lines [][]byte, atEOF bool, err error) {
-	f, err := os.Open(path)
+	f, err := openJSONLHead(path)
 	if err != nil {
 		return nil, false, err
 	}
 	defer func() { _ = f.Close() }()
+
+	info, err := f.Stat()
+	if err != nil {
+		return nil, false, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, false, &os.PathError{Op: "read session header", Path: path, Err: errors.New("the selected session is not a regular file")}
+	}
 
 	buf := make([]byte, maxBytes+1)
 	n, err := io.ReadFull(f, buf)
@@ -654,3 +662,17 @@ func TrimTitle(title string) string {
 // maxStoredSessionTitleRunes limits titles from foreign stores. A menu row holds much less text.
 // The limit controls response size, not layout.
 const maxStoredSessionTitleRunes = 120
+
+// ReadJSONLSessionID leaves the header format to the provider.
+func ReadJSONLSessionID(path string, decode func([][]byte) string) (string, error) {
+	lines, _, err := JSONLHead(path, JSONLProbeBytes)
+	if err != nil {
+		return "", err
+	}
+	if len(lines) > 0 {
+		if id := decode(lines); id != "" {
+			return id, nil
+		}
+	}
+	return "", errors.New("the selected file has no valid session ID")
+}

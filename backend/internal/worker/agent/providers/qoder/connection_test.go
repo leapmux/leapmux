@@ -50,6 +50,9 @@ type daemonHandshakeStdin struct {
 	frames      []map[string]json.RawMessage
 	failure     string
 	directories string
+	beforeOpen  []string
+	initFrame   string
+	output      func([]byte)
 }
 
 func (s *daemonHandshakeStdin) Write(raw []byte) (int, error) {
@@ -95,10 +98,22 @@ func (s *daemonHandshakeStdin) Write(raw []byte) (int, error) {
 	case "mcp_status":
 		payload = `{"servers":[]}`
 	}
+	output := s.output
+	if output == nil {
+		output = s.agent.HandleOutput
+	}
+	if request.Subtype == "initialize" && s.initFrame != "" {
+		output([]byte(s.initFrame))
+	}
+	if request.Subtype == "daemon.open_session" {
+		for _, early := range s.beforeOpen {
+			output([]byte(early))
+		}
+	}
 	if s.failure == request.Subtype {
-		s.agent.HandleOutput([]byte(fmt.Sprintf(`{"type":"control_response","response":{"subtype":"error","request_id":%q,"error":"native refusal"}}`, id)))
+		output([]byte(fmt.Sprintf(`{"type":"control_response","response":{"subtype":"error","request_id":%q,"error":"native refusal"}}`, id)))
 	} else {
-		s.agent.HandleOutput([]byte(fmt.Sprintf(`{"type":"control_response","session_id":%q,"response":{"subtype":"success","request_id":%q,"response":%s}}`, session, id, payload)))
+		output([]byte(fmt.Sprintf(`{"type":"control_response","session_id":%q,"response":{"subtype":"success","request_id":%q,"response":%s}}`, session, id, payload)))
 	}
 	return len(raw), nil
 }

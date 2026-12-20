@@ -395,7 +395,7 @@ describe('ChannelManager callWorker', () => {
     const owner = h.mgr.getOrOpenChannel('w1')
     await h.mockWs.waitForOpenListener()
     let valid = true
-    const assertBeforeSend = vi.fn(() => {
+    const assertBeforeSend = vi.fn((_signal: AbortSignal) => {
       if (!valid)
         throw new Error('target changed')
     })
@@ -417,6 +417,19 @@ describe('ChannelManager callWorker', () => {
     await h.sendResponseFromWorker(id, Number(msg.correlationId), new Uint8Array())
     await accepted
     expect(assertBeforeSend).toHaveBeenCalledTimes(2)
+    const lifetime = assertBeforeSend.mock.calls[0]![0]
+    expect(lifetime).toBe(assertBeforeSend.mock.calls[1]![0])
+    expect(lifetime.aborted).toBe(false)
+    await h.mgr.closeChannel(id)
+    expect(lifetime.aborted).toBe(true)
+    await h.openTestChannel('w1')
+    const sent = h.mockWs.sent.length
+    assertBeforeSend.mockImplementation((signal) => {
+      if (signal !== lifetime)
+        throw new Error('channel changed')
+    })
+    await expect(send()).rejects.toThrow('channel changed')
+    expect(h.mockWs.sent).toHaveLength(sent)
   })
 
   it('cancels only the aborted caller while a shared Worker handshake is pending', async () => {

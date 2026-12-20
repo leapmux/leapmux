@@ -3,8 +3,10 @@ package acp
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/util/testutil"
@@ -357,6 +359,50 @@ func bufferedSessionUpdates(b *Base) int {
 	b.sessionUpdates.mu.Lock()
 	defer b.sessionUpdates.mu.Unlock()
 	return len(b.sessionUpdates.pending)
+}
+
+func TestRestartDiscardsLoadReplayBeforeBuffering(t *testing.T) {
+	t.Parallel()
+	chunk := func(text string) string {
+		return string(acptest.Chunk("stored-1", contracts.ACPUpdateAgentMessageChunk, text))
+	}
+	for name, history := range map[string][]string{
+		"many":  slices.Repeat([]string{chunk("OLD")}, providerkit.MaxResumeFrames+1),
+		"large": slices.Repeat([]string{chunk(strings.Repeat("x", contracts.MaxMessageSize/32))}, 32),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			peer := &handshakePeer{
+				linesBefore: map[string][]string{MethodInitialize: {chunk("EARLY")}, MethodSessionLoad: history, MethodSessionPrompt: {chunk("NEW")}},
+				linesAfter:  map[string][]string{MethodSessionLoad: {chunk("LIVE")}},
+			}
+			var proof *agent.ResumeOutput
+			proof = agent.NewResumeOutput("stored-1", "", func(agent.ResumeProof) error {
+				return proof.CommitIfPending(func() error { return nil })
+			}, nil)
+			b, sink, _ := runHandshakeForTest(t, peer, Hooks{},
+				agent.Options{WorkingDir: "/work", Session: agent.ResumeSession("stored-1"), ResumeOutput: proof},
+				acpDefaultSessionConfig, func(method string) json.RawMessage {
+					switch method {
+					case MethodInitialize:
+						return json.RawMessage(`{"protocolVersion":1}`)
+					case MethodSessionPrompt:
+						return json.RawMessage(`{"stopReason":"end_turn"}`)
+					default:
+						return json.RawMessage(`{}`)
+					}
+				})
+			require.True(t, proof.OutputAdmitted())
+			// The peer writes LIVE after the load reply. A later reply proves
+			// that the reader staged it before the next prompt starts.
+			_, err := b.SendRequest("test/barrier", nil, 30*time.Second)
+			require.NoError(t, err)
+			b.finishSessionUpdates()
+			require.NoError(t, agenttest.SendInput(b, "NEXT", nil))
+			testutil.RequireEventually(t, func() bool { return !b.PromptActive() })
+			assert.Equal(t, []string{"text:LIVE", "text:NEW"}, assembledTexts(t, sink.Messages()))
+		})
+	}
 }
 
 // A chunk that the agent writes right after its session/load reply is live

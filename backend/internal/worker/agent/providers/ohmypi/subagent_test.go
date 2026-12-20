@@ -1411,3 +1411,19 @@ func TestChildPDFUploadChecksStoppedBeforeWriteAndReleasesSessionMu(t *testing.T
 		assert.False(t, lockedDuringUpload, "child PDF upload must not hold sessionMu")
 	})
 }
+
+func TestRestartChildRoute(t *testing.T) {
+	t.Parallel()
+
+	r := newRig(t)
+	assert.False(t, r.agent.ChildRouteReady("missing"))
+	r.emit(frameTaskStart, frameStarted, subagentEvent("Probe", `{"type":"agent_start"}`))
+	key := subagentRowKey(r.agent.sessionID, "Probe")
+	assert.True(t, r.agent.ChildRouteReady(key))
+	assert.Empty(t, r.commandsOfType("steer_subagent"))
+	r.agent.Mu.Lock()
+	r.agent.childForKeyLocked(key).conv = nil
+	r.agent.Mu.Unlock()
+	assert.False(t, r.agent.ChildRouteReady(key))
+
+}

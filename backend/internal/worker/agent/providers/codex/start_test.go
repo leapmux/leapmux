@@ -18,6 +18,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -192,7 +193,7 @@ func TestHelperCodexConcurrentStartup(t *testing.T) {
 			}
 		case "config/read":
 			send(request.ID, "result", `{"config":{}}`)
-		case "thread/start":
+		case "thread/start", "thread/resume":
 			cwd, err := os.Getwd()
 			require.NoError(t, err)
 			rootJSON, err := json.Marshal(cwd)
@@ -209,7 +210,16 @@ func TestHelperCodexConcurrentStartup(t *testing.T) {
 				// first turn/start.
 				send(request.ID, "error", `{"code":-32602,"message":"thread/start stated an effort"}`)
 			} else {
+				withGoals := request.Method == "thread/resume" && os.Getenv("LEAPMUX_TEST_CODEX_RESUME_GOALS") == "true"
+				if withGoals {
+					_, err := fmt.Fprintln(os.Stdout, goalFrame("thread-1", "null", "requested goal", "active", 0, 0, 1))
+					require.NoError(t, err)
+				}
 				send(request.ID, "result", prefix+`"thread":{"id":"thread-1"},"model":"account-model"`+threadEffort+`}`)
+				if withGoals {
+					_, err := fmt.Fprintln(os.Stdout, goalFrame("foreign", "null", "foreign goal", "active", 0, 0, 1))
+					require.NoError(t, err)
+				}
 				send(modelID, "result", catalog)
 			}
 		default:
@@ -222,4 +232,44 @@ func TestHelperCodexConcurrentStartup(t *testing.T) {
 		}
 	}
 	os.Exit(0)
+}
+
+func TestRestartThreadIdentity(t *testing.T) {
+	for _, id := range []string{"thread-1", "other"} {
+		t.Run(id, func(t *testing.T) {
+			// The fake CLI changes PATH.
+			agenttest.InstallFakeCLI(t, agenttest.FakeCLI{Binary: "codex", HelperRun: "TestHelperCodexConcurrentStartup", WantEnv: "LEAPMUX_TEST_CODEX_STARTUP"})
+			t.Setenv("LEAPMUX_TEST_CODEX_RESUME_GOALS", "true")
+			ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
+			defer cancel()
+			var proof *agent.ResumeOutput
+			proof = agent.NewResumeOutput(id, id, func(agent.ResumeProof) error { return proof.CommitIfPending(func() error { return nil }) }, cancel)
+			sink := &agenttest.Sink{}
+			started, err := Start(ctx, agent.Options{AgentID: "restart", WorkingDir: t.TempDir(), Shell: testutil.TestShell(), Session: agent.ResumeSession(id), ResumeOutput: proof}, agent.NewProviderServices(sink))
+			if started != nil {
+				defer func() { started.Stop(); _ = started.Wait() }()
+			}
+			if id == "other" {
+				require.Error(t, err)
+				assert.Zero(t, sink.SettingsRefreshCount())
+				assert.Empty(t, sink.Goals())
+				return
+			}
+			require.NoError(t, err)
+			assert.True(t, proof.OutputAdmitted())
+			goals := sink.Goals()
+			require.Len(t, goals, 1)
+			assert.Equal(t, "requested goal", goals[0].Objective)
+			assert.True(t, goals[0].Snapshot)
+		})
+	}
+}
+
+func TestRestartThreadIdentityRequiresReply(t *testing.T) {
+	t.Parallel()
+	decision := agent.NewResumeOutput("expected", "expected", nil, nil)
+	a := &Agent{resumeOutput: decision, resumeFrames: providerkit.NewResumeFrames(decision)}
+	handleCodexOutput(a, providerkit.ParseLine([]byte(`{"id":4,"method":"item/commandExecution/requestApproval","params":{"threadId":"expected"}}`)))
+	_, _, err := decision.Decision()
+	require.ErrorIs(t, err, agent.ErrResumeUnverified)
 }

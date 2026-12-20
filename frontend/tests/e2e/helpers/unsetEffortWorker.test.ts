@@ -40,7 +40,7 @@ function startWorker(): void {
       workerId: 'private-worker',
       dataDir: '/private/data',
       output: createServerOutput(),
-    })
+    }, vi.fn(async () => {}))
   })
 }
 

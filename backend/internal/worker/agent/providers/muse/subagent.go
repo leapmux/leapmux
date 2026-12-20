@@ -787,3 +787,13 @@ func sessionRegistryRowKeys(sessionID string, state *sessionState) []string {
 	slices.Sort(result)
 	return result
 }
+
+func (a *Agent) ChildRouteReady(key string) bool {
+
+	a.stateMu.Lock()
+	defer a.stateMu.Unlock()
+	_, child := a.ownedChildRoute(key)
+	err := child.checkChildInput(false)
+	return err == nil || errors.Is(err, agent.ErrAgentBusy)
+
+}

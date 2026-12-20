@@ -11,6 +11,7 @@ import (
 	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
@@ -20,6 +21,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/inputqueue"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
 
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/claude/claudetest"
 )
@@ -226,9 +228,9 @@ func newInputRecoveryService(t *testing.T, prepareFor func(launch int) func(call
 
 // newInputRecoveryFixture is newInputRecoveryService that also returns the
 // dispatcher, for a test that drives the service through its RPCs.
-func newInputRecoveryFixture(t *testing.T, prepareFor func(launch int) func(call int) error) (*Service, *testServiceDispatcher, *recoveryStarts) {
+func newInputRecoveryFixture(t *testing.T, prepareFor func(launch int) func(call int) error, options ...setupOption) (*Service, *testServiceDispatcher, *recoveryStarts) {
 	t.Helper()
-	svc, dispatcher, _ := setupTestService(t)
+	svc, dispatcher, _ := setupTestService(t, options...)
 	// Recovery tests exercise the production exit cleanup as well as launch.
 	svc.Agents.SetOnExit(svc.HandleAgentProcessExit)
 	t.Cleanup(func() {
@@ -330,6 +332,27 @@ func TestInputRecoveryReplacesStaleProcessAndDeliversOnce(t *testing.T) {
 	assert.EqualValues(t, 1, row.Resumed)
 	assert.Equal(t, "thread-1", row.AgentSessionID)
 	assert.Nil(t, svc.inputProcessRecovery(id), "healthy replacement input needs no further approval")
+}
+
+func TestInputRecoveryObservationOrder(t *testing.T) {
+	t.Parallel()
+	svc, _, starts := manualRestartFixture(t)
+	row := seedRecoveryAgent(t, svc, "login-order", "session")
+	require.NoError(t, svc.ensureAgentRunning(row.ID, resumeStoredSession, interactiveStart))
+	snapshot, err := svc.InputQueue.Snapshot(t.Context(), row.ID)
+	require.NoError(t, err)
+	before := svc.queueSnapshotProto(snapshot)
+	require.Nil(t, before.ProcessRecovery)
+	process := starts.fake(0)
+	process.mu.Lock()
+	process.recoveryRequired = true
+	process.mu.Unlock()
+	after := svc.queueSnapshotProto(snapshot)
+	require.NotNil(t, after.ProcessRecovery)
+	assert.Equal(t, before.Revision, after.Revision)
+	assert.NotEmpty(t, after.WorkerBootId)
+	assert.Equal(t, before.WorkerBootId, after.WorkerBootId)
+	assert.Greater(t, after.ObservationSequence, before.ObservationSequence)
 }
 
 func TestInputRecoveryStillSignedOutRetainsInputAndThread(t *testing.T) {
@@ -664,4 +687,68 @@ func TestInputRecoveryIdleQuestionAnswerRecoversFirst(t *testing.T) {
 
 func fmtRestartRequired() error {
 	return fmt.Errorf("%w: the Codex login that this process holds cannot accept further input", agent.ErrInputProcessRestartRequired)
+}
+
+func TestInputRecoveryReplyReason(t *testing.T) {
+	t.Parallel()
+	svc, d, starts := newInputRecoveryFixture(t, func(int) func(int) error { return func(int) error { return fmtRestartRequired() } })
+	const id = "login"
+	seedRecoveryAgent(t, svc, id, "thread")
+	enqueueRecoveryInput(t, svc, id, "held")
+	recoveryQueuedItem(t, svc, id, "held")
+	proposal := svc.inputProcessRecovery(id)
+	require.NotNil(t, proposal)
+	send := func(p *leapmuxv1.AgentInputProcessRecovery) leapmuxv1.RpcErrorReason {
+		t.Helper()
+		w := newTestWriter()
+		dispatch(d, leapmuxv1connect.WorkerAgentInputServiceRecoverAgentInputProcessProcedure, &leapmuxv1.RecoverAgentInputProcessRequest{AgentId: id, Recovery: p}, w)
+		require.Len(t, w.errors, 1)
+		return w.errors[0].reason
+	}
+	assert.Equal(t, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_AGENT_LOGIN_REQUIRED, send(proposal))
+	assert.Equal(t, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_UNSPECIFIED, send(proposal))
+	assert.Equal(t, 2, starts.count())
+	next := svc.inputProcessRecovery(id)
+	require.NotNil(t, next)
+	svc.startAgentFn = func(context.Context, agent.Options, agent.ProviderServices) (map[string]string, error) {
+		return nil, assert.AnError
+	}
+	assert.Equal(t, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_AGENT_RESTART_FAILED, send(next))
+	snapshot, err := svc.InputQueue.Snapshot(t.Context(), id)
+	require.NoError(t, err)
+	require.Len(t, snapshot.Items, 1)
+	assert.Equal(t, "held", snapshot.Items[0].ID)
+}
+
+func TestInputRecoveryQueueSettlementStoreFault(t *testing.T) {
+	t.Parallel()
+	var installFault func() error
+	svc, d, starts := newInputRecoveryFixture(t, func(launch int) func(int) error {
+		if launch == 1 {
+			return staleFirstInputPreparation(launch)
+		}
+		return func(int) error { return installFault() }
+	})
+	const id = "login-queue-fault"
+	seedRecoveryAgent(t, svc, id, "thread")
+	enqueueRecoveryInput(t, svc, id, "held")
+	recoveryQueuedItem(t, svc, id, "held")
+	proposal := svc.inputProcessRecovery(id)
+	require.NotNil(t, proposal)
+	installFault = func() error {
+		_, err := svc.DB.ExecContext(t.Context(), `CREATE TRIGGER fail_login_queue_release
+BEFORE UPDATE OF pause_owner ON agent_input_queue_state
+WHEN NEW.agent_id = 'login-queue-fault'
+BEGIN SELECT RAISE(ABORT, 'private queue settlement diagnostic'); END`)
+		return err
+	}
+	w := newTestWriter()
+	dispatch(d, leapmuxv1connect.WorkerAgentInputServiceRecoverAgentInputProcessProcedure,
+		&leapmuxv1.RecoverAgentInputProcessRequest{AgentId: id, Recovery: proposal}, w)
+	require.Len(t, w.errors, 1)
+	assert.EqualValues(t, codes.Internal, w.errors[0].code)
+	assert.Equal(t, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_AGENT_RESTART_FAILED, w.errors[0].reason)
+	assert.NotContains(t, w.errors[0].message, "private queue settlement diagnostic")
+	assert.Equal(t, []string{"", "thread"}, starts.launches())
+	assert.True(t, svc.Agents.AgentAlive(id))
 }

@@ -3,21 +3,27 @@ import type { CodexAuthEnvironment } from '../helpers/codexAuthEnvironment'
 import type { ManagedNativeScenarioContext, NativeContextFixtures, NativeScenarioContext } from '../helpers/nativeScenario'
 import type { NativeStartupLaunch, NativeStartupWrapper } from '../helpers/nativeStartupWrapper'
 import type { NativeWorker } from '../helpers/nativeWorker'
+import type { RpcMark } from '../helpers/timingFixture'
 import { expect } from '@playwright/test'
-import { AgentInputQueuePauseReason, AgentInputState } from '../../../src/generated/proto/leapmux/v1/agent_pb'
+import { AgentInputQueuePauseReason, AgentInputState, WorkerAgentInputService } from '../../../src/generated/proto/leapmux/v1/agent_pb'
+import { procedureOf } from '../../../src/lib/rpcProcedure'
 import { codexTest } from '../codex-fixtures'
 import { withCleanup } from '../helpers/cleanup'
 import { CODEX_AUTH_OTHER_ACCOUNT, CODEX_AUTH_SAME_ACCOUNT, withCodexAuthEnvironment } from '../helpers/codexAuthEnvironment'
 import { ruleRequest } from '../helpers/mockModelScript'
 import { sendNativeAnswer } from '../helpers/nativeConversation'
-import { readNativeInputQueue } from '../helpers/nativeInputQueueIdle'
+import { readNativeInputQueue, readNativeQueueState } from '../helpers/nativeInputQueueIdle'
 import { currentNativeAgent, nativeModelConversationTurns, nativeScenarioModelContextText, nativeTextStep } from '../helpers/nativeScenario'
 import { withNativeStartupWorker } from '../helpers/nativeStartupWorker'
-import { isAlive, listProcesses, withDescendants } from '../helpers/processTree'
+import { isAlive, listProcesses } from '../helpers/processTree'
+import { composerRestart, expectRestartFits, expectRestartThemes } from '../helpers/restart'
 import { retryUntilPass } from '../helpers/retryUntilPass'
 import { createTestDirectory } from '../helpers/runDirectory'
-import { assistantBubbles, inputQueue, openWorkspace, queuePauseButton, sendMessage, tabById, waitForAgentIdle } from '../helpers/ui'
+import { installRpcListeners } from '../helpers/timingFixture'
+import { COARSE_POINTER_METRICS, touchSwipe } from '../helpers/touch'
+import { assistantBubbles, composerEditor, inputQueue, openWorkspace, PLATFORM_MOD, queuePauseButton, sendMessage, tabById, visibleOnly, waitForAgentIdle } from '../helpers/ui'
 import { openProviderAgent } from '../helpers/workspace'
+import { codexProcessIds, singleCodexPid } from './processIds'
 import { CODEX_AGENT, nativeContext, nativeLaunch } from './scenarios'
 
 /**
@@ -42,30 +48,6 @@ function passThroughLaunch(context: Parameters<typeof nativeLaunch>[0]): NativeS
     holdWhen: ['no-launch-is-held'],
     passThroughWhen: ['app-server'],
   }
-}
-
-/**
- * The codex app-server processes that one private Worker owns, as pids. The
- * startup wrapper's own launcher also includes `app-server` in its command, so a
- * row under the wrapper directory is the wrapper, not a runtime.
- */
-function codexProcessIds(workerDataDir: string, wrapperDirectory: string): number[] {
-  const rows = listProcesses()
-  const worker = rows.find(row => row.command.includes(workerDataDir))
-  if (!worker)
-    throw new Error(`The private Worker of ${workerDataDir} is absent from the process table.`)
-  const owned = new Set(withDescendants(rows, [worker.pid]))
-  return rows
-    .filter(row => owned.has(row.pid) && row.command.includes('app-server') && !row.command.includes(wrapperDirectory))
-    .map(row => row.pid)
-    .sort((a, b) => a - b)
-}
-
-/** Require exactly one codex process and return its pid. */
-function singleCodexPid(workerDataDir: string, wrapperDirectory: string): number {
-  const pids = codexProcessIds(workerDataDir, wrapperDirectory)
-  expect(pids, 'the tab owns exactly one codex process').toHaveLength(1)
-  return pids[0]!
 }
 
 /** Send a prompt whose turn fails at the authentication layer, and wait for the turn to end. */
@@ -99,6 +81,7 @@ async function withCodexAuthScenario(
   fixtures: NativeContextFixtures,
   directoryPrefix: string,
   use: (scenario: CodexAuthScenario) => Promise<void>,
+  workerName = 'Native startup test',
 ): Promise<void> {
   const initial = await nativeContext(fixtures)
   await withCodexAuthEnvironment({
@@ -106,6 +89,7 @@ async function withCodexAuthScenario(
     homeDir: createTestDirectory(directoryPrefix),
   }, async (auth) => {
     await withNativeStartupWorker(initial, passThroughLaunch(initial), {
+      workerName,
       workerEnvironment: () => auth.workerEnvironment,
     }, async (workerId, wrapper, worker) => {
       const server = { ...fixtures.leapmuxServer, workerId }
@@ -177,6 +161,12 @@ async function sendRecoveredAnswer(
   await expect(queuePauseButton(context.page)).toHaveAttribute('aria-label', 'Pause Queue')
 }
 
+async function expectEmptyQueue(server: ManagedNativeScenarioContext['leapmuxServer'], agentId: string) {
+  await retryUntilPass(async () => {
+    expect((await readNativeInputQueue(server, agentId)).items).toEqual([])
+  })
+}
+
 /** Require that unsubmitted input waits for approval of its current physical process. */
 async function expectRecoveryInput(context: ManagedNativeScenarioContext) {
   const agent = await currentNativeAgent(context)
@@ -196,14 +186,19 @@ async function expectRecoveryInput(context: ManagedNativeScenarioContext) {
 }
 
 /** Open a confirmation without authorizing any process replacement. */
-async function openRecoveryDialog(context: NativeScenarioContext): Promise<Locator> {
-  await context.page.getByRole('button', { name: 'Recover login', exact: true }).filter({ visible: true }).first().click()
+async function openRecoveryDialog(context: NativeScenarioContext, workerName = 'Native startup test'): Promise<Locator> {
+  const warning = context.page.getByTestId('queue-pause-banner').filter({ visible: true })
+  await expect(warning).toHaveCount(1)
+  const button = warning.getByRole('button', { name: 'Recover login', exact: true })
+  await button.click()
   const dialog = context.page.getByTestId('input-recovery-dialog')
   await expect(dialog).toBeVisible()
-  await expect(dialog).toContainText('Any running work in the selected tabs and their subagents will be interrupted.')
-  await expect(dialog).toContainText('Failed and uncertain inputs are not retried.')
-  await expect(dialog.getByRole('checkbox', { name: 'Recover all Codex tabs with login issues' })).not.toBeChecked()
-  await expect(dialog.getByTestId('input-recovery-summary')).toHaveText('1 Codex tab on 1 worker')
+  await expect(dialog).toContainText('Use each Worker’s current Codex login.')
+  await expect(dialog).toContainText('Only tabs with login issues are included.')
+  await expect(dialog).toContainText(/Recovery stops .*subagents/)
+  await expect(dialog).toContainText('Failed or uncertain inputs won’t be retried.')
+  await expect(dialog.getByRole('radio', { name: /This Tab/ })).toBeChecked()
+  await expect(dialog.getByTestId('input-recovery-summary')).toContainText(`1 Codex tab on ${workerName}`)
   await expect(dialog.getByRole('button', { name: 'Recover login', exact: true })).toBeEnabled()
   return dialog
 }
@@ -214,7 +209,8 @@ async function approveRecovery(dialog: Locator, recovered = 1, total = 1): Promi
   await expect(dialog.getByTestId('input-recovery-result-summary')).toHaveText(`Recovered ${recovered} of ${total} Codex ${total === 1
     ? 'tab'
     : 'tabs'}.`)
-  await dialog.getByRole('button', { name: 'Done', exact: true }).click()
+  await expect(dialog.getByRole('button', { name: 'Done', exact: true })).toBeFocused()
+  await dialog.page().keyboard.press('Enter')
   await expect(dialog).not.toBeVisible()
 }
 
@@ -295,7 +291,8 @@ codexTest('recovers after approval when the refresh token expires and the same a
       priorPrompt: 'Turn before the login expired.',
       priorAnswer: 'The healthy turn completed.',
       beforeApproval: async (dialog) => {
-        await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
+        await page.keyboard.press('Escape')
+        await expect(dialog).toBeHidden()
         await expect(dialog).not.toBeVisible()
       },
     })
@@ -370,7 +367,7 @@ codexTest('retains the input while signed out and delivers it after the login', 
     const signedOutDialog = await openRecoveryDialog(context)
     await signedOutDialog.getByRole('button', { name: 'Recover login', exact: true }).click()
     await expect(signedOutDialog.getByTestId('input-recovery-result-summary')).toHaveText('Recovered 0 of 1 Codex tab.')
-    await expect(signedOutDialog.getByTestId('input-recovery-results')).toContainText('sign-in')
+    await expect(signedOutDialog.getByTestId('input-recovery-results')).toContainText('Sign in on Native startup test')
     await signedOutDialog.getByRole('button', { name: 'Done', exact: true }).click()
     expect((await expectRecoveryInput(context)).id).toBe(retained.id)
     expectContentGenerations(auth, refusedBefore, ['old-1'])
@@ -635,9 +632,9 @@ codexTest('recovers only the approved batch across workers and requires approval
 
       const viewport = page.viewportSize()
       const dialog = await openRecoveryDialog(second.context)
-      const batchChoice = dialog.getByRole('checkbox', { name: 'Recover all Codex tabs with login issues' })
-      await batchChoice.check()
-      await expect(dialog.getByTestId('input-recovery-summary')).toHaveText('2 Codex tabs on 2 workers')
+      const fleet = dialog.getByRole('radio', { name: /All Workers/ })
+      await fleet.click()
+      await expect(dialog.getByTestId('input-recovery-summary')).toHaveText('2 Codex tabs on 2 Workers')
       const list = dialog.getByTestId('input-recovery-targets')
       await expect(list).not.toBeVisible()
       await expect(list.locator('li')).toHaveCount(2)
@@ -651,8 +648,8 @@ codexTest('recovers only the approved batch across workers and requires approval
         await expect(page.getByTestId('mobile-swipe-band')).toBeVisible()
         expect(await capturedDialog.evaluate(element => element.isConnected && element === document.querySelector('[data-testid="input-recovery-dialog"]')), 'the same confirmation remains mounted across the layout change').toBe(true)
         await expect(dialog).toBeVisible()
-        await expect(batchChoice).toBeChecked()
-        await expect(dialog.getByTestId('input-recovery-summary')).toHaveText('2 Codex tabs on 2 workers')
+        await expect(fleet).toBeChecked()
+        await expect(dialog.getByTestId('input-recovery-summary')).toHaveText('2 Codex tabs on 2 Workers')
         await expect(list.locator('li')).toHaveCount(2)
         await dialog.getByText('View affected tabs', { exact: true }).click()
         await expect(list.locator('li')).toHaveCount(2)
@@ -664,14 +661,21 @@ codexTest('recovers only the approved batch across workers and requires approval
 
         // Clone only presentation rows, without creating more native processes.
         // Remove them synchronously so no cloned row can enter the approval action.
+        await page.setViewportSize({ width: 320, height: 480 })
+        await expectRestartFits(dialog)
+        const row = list.getByRole('checkbox').first()
+        await row.press('Space')
+        await expect(dialog.getByTestId('input-recovery-summary')).toContainText('1 excluded')
+        await row.press('Space')
         const geometry = await list.evaluate((element) => {
+          const scroller = element.closest('section')!
           const row = element.firstElementChild
           if (!row)
             throw new Error('The affected-tab list has no row to clone.')
           const clones = Array.from({ length: 128 }, () => row.cloneNode(true))
           try {
             element.append(...clones)
-            element.scrollTop = element.scrollHeight
+            scroller.scrollTop = scroller.scrollHeight
             const dialog = element.closest('[data-testid="input-recovery-dialog"]')
             if (!dialog)
               throw new Error('The affected-tab list has no recovery dialog.')
@@ -681,23 +685,23 @@ codexTest('recovers only the approved batch across workers and requires approval
               bottom: button.getBoundingClientRect().bottom,
             }))
             return {
-              height: element.clientHeight,
-              scrollHeight: element.scrollHeight,
-              scrollTop: element.scrollTop,
-              overflow: getComputedStyle(element).overflowY,
-              viewportHeight: window.innerHeight,
+              height: scroller.clientHeight,
+              scrollHeight: scroller.scrollHeight,
+              scrollTop: scroller.scrollTop,
+              overflow: getComputedStyle(scroller).overflowY,
+              viewportHeight: window.visualViewport!.height,
               buttons,
             }
           }
           finally {
             for (const clone of clones)
               clone.parentNode?.removeChild(clone)
-            element.scrollTop = 0
+            scroller.scrollTop = 0
           }
         })
         expect(geometry.overflow).toBe('auto')
         expect(geometry.height).toBeGreaterThan(0)
-        expect(geometry.height).toBeLessThan(geometry.viewportHeight / 2)
+        expect(geometry.height).toBeLessThan(geometry.viewportHeight)
         expect(geometry.scrollHeight).toBeGreaterThan(geometry.height)
         expect(geometry.scrollTop).toBeGreaterThan(0)
         expect(geometry.buttons.map(button => button.text)).toEqual(['Cancel', 'Recover login'])
@@ -800,5 +804,249 @@ codexTest('keeps the process through an ordinary permission failure', async ({ a
     expect(auth.contentGenerations()).toEqual(['old-1', 'old-1', 'old-1'])
     expectSameThread(before, await currentNativeAgent(context))
     expect(singleCodexPid(worker.dataDir, wrapper.directory)).toBe(pid)
+  })
+})
+
+codexTest('preserves the queued prompt when a restart still needs login', async ({ authenticatedEmptyWorkspace, page, modelScript, leapmuxServer }) => {
+  const workspaceId = authenticatedEmptyWorkspace.workspaceId
+  await withCodexAuthScenario({
+    page,
+    modelScript,
+    leapmuxServer,
+    workspaceId,
+  }, 'auth-restart-', async ({ auth, server, context, worker, wrapper }) => {
+    const { agentId } = await openProviderAgent(server, workspaceId, CODEX_AGENT)
+    await openWorkspace(page, workspaceId)
+    await selectAgent(context, agentId)
+    await sendNativeAnswer(context, 'Prior login question.', 'Prior login answer.')
+    const before = await currentNativeAgent(context)
+    const old = singleCodexPid(worker.dataDir, wrapper.directory)
+    auth.logout()
+    await sendFailingTurn(context, auth, 'Use the expired account.')
+    const prompt = 'Deliver the held prompt once.'
+    await sendMessage(page, modelScript.prompt(prompt))
+    const held = await expectRecoveryInput(context)
+    const review = await composerRestart(page)
+    await review.getByRole('button', { name: 'Restart Tab' }).click()
+    await expect.poll(() => isAlive(old)).toBe(false)
+    expect((await expectRecoveryInput(context)).id).toBe(held.id)
+    const signedOut = singleCodexPid(worker.dataDir, wrapper.directory)
+    expect(signedOut).not.toBe(old)
+    await expect(page.getByRole('button', { name: 'Recover login' })).toHaveCount(1)
+    auth.login(CODEX_AUTH_SAME_ACCOUNT)
+    const alreadyDelivered = (await modelScript.status()).requests.length
+    const index = await modelScript.queue(nativeTextStep(context, 'The held prompt completed.'))
+    await approveRecovery(await openRecoveryDialog(context))
+    await modelScript.waitForSteps(index + 1)
+    await waitForAgentIdle(page)
+    expect(isAlive(signedOut)).toBe(false)
+    await expectEmptyQueue(server, agentId)
+    const delivered = (await modelScript.status()).requests.slice(alreadyDelivered)
+    expect(delivered).toHaveLength(1)
+    const turns = nativeModelConversationTurns(delivered[0]!)
+    expect(turns.filter(turn => turn.role === 'user' && turn.text.includes(prompt))).toHaveLength(1)
+    expect(turns.filter(turn => turn.role === 'assistant' && turn.text.includes('Prior login answer.'))).toHaveLength(1)
+    expect(turns.filter(turn => turn.role === 'user' && turn.text.includes('Prior login question.'))).toHaveLength(1)
+    expectSameThread(before, await currentNativeAgent(context))
+    await expect(page.getByTestId('queue-pause-banner')).toBeHidden()
+  })
+})
+
+async function openLoginRoots(scenario: CodexAuthScenario, count: number) {
+  const ids: string[] = []
+  const { context, server } = scenario
+  for (let index = 0; index < count; index++) {
+    const { agentId } = await openProviderAgent(server, context.workspaceId, CODEX_AGENT, { title: `Review ${index + 1}` })
+    await selectAgent(context, agentId)
+    await sendNativeAnswer(context, `Initial question ${agentId}`, `Initial reply ${agentId}`)
+    ids.push(agentId)
+  }
+  return ids
+}
+
+async function requireLogin(scenario: CodexAuthScenario, ids: string[]) {
+  const { context, auth } = scenario
+  auth.login(CODEX_AUTH_OTHER_ACCOUNT)
+  for (const id of ids) {
+    await selectAgent(context, id)
+    await sendFailingTurn(context, auth, `Expired login ${id}`)
+    await sendMessage(context.page, context.modelScript.prompt(`Queued ${id}`))
+    await expectRecoveryInput(context)
+  }
+}
+
+codexTest('recovers login on this Worker from the queue warning', async ({ authenticatedEmptyWorkspace, page, modelScript, leapmuxServer }) => {
+  const fixtures = {
+    page,
+    modelScript,
+    leapmuxServer,
+    workspaceId: authenticatedEmptyWorkspace.workspaceId,
+  }
+  await withCodexAuthScenario(fixtures, 'login-studio-', async (local) => {
+    await withCodexAuthScenario(fixtures, 'login-laptop-', async (remote) => {
+      const first = await openLoginRoots(local, 2)
+      const second = await openLoginRoots(remote, 1)
+      const previous = codexProcessIds(local.worker.dataDir, local.wrapper.directory)
+      const remotePid = singleCodexPid(remote.worker.dataDir, remote.wrapper.directory)
+      const { agentId } = await openProviderAgent(local.server, fixtures.workspaceId, CODEX_AGENT)
+      await selectAgent(local.context, agentId)
+      const gate = 'healthy-login'
+      await modelScript.queue({
+        ...nativeTextStep(local.context, 'Healthy turn.'),
+        gate,
+      })
+      await sendMessage(page, modelScript.prompt('Hold a healthy turn.'))
+      await modelScript.waitForGate(gate)
+      const healthy = codexProcessIds(local.worker.dataDir, local.wrapper.directory).find(id => !previous.includes(id))!
+      await requireLogin(remote, second)
+      await requireLogin(local, first)
+      await installRpcListeners(page)
+      const recoveryRequests = () => page.evaluate((method) => {
+        const browser = window as Window & { __rpcMarks?: RpcMark[] }
+        return browser.__rpcMarks!.filter(mark => mark.type === 'rpc-send' && mark.method === method).length
+      }, procedureOf(WorkerAgentInputService.method.recoverAgentInputProcess))
+      const dialog = await openRecoveryDialog(local.context, 'Studio')
+      await expect(dialog).toContainText(/Review 2.*Studio/)
+      const worker = dialog.getByRole('radio', { name: /This Worker/ })
+      await worker.click()
+      await expect(worker).toContainText('2 tabs')
+      await dialog.getByRole('radio', { name: /All Workers/ }).click()
+      await expect(dialog.getByTestId('input-recovery-summary')).toContainText('3 Codex tabs on 2 Workers')
+      const targets = dialog.getByText('View affected tabs')
+      await targets.click()
+      await expect(dialog.getByRole('checkbox', { name: /Review 1.*Laptop/ })).toHaveCount(1)
+      await expect(dialog.getByRole('checkbox', { name: /Review [12].*Studio/ })).toHaveCount(2)
+      await worker.click()
+      await expect(dialog.getByRole('checkbox')).toHaveCount(2)
+      await expect(dialog.getByRole('checkbox', { name: /Laptop/ })).toHaveCount(0)
+      for (const pid of [...previous, healthy, remotePid])
+        expect(isAlive(pid)).toBe(true)
+      expect(await recoveryRequests()).toBe(0)
+      await modelScript.rule(...first.map(id => ({
+        name: id,
+        once: true,
+        when: { user: `Queued ${id}` },
+        respond: nativeTextStep(local.context, `Recovered ${id}`),
+      })))
+      await approveRecovery(dialog, 2, 2)
+      expect(await recoveryRequests()).toBe(2)
+      for (const pid of previous)
+        expect(isAlive(pid)).toBe(false)
+      const warning = visibleOnly(page.getByTestId('queue-pause-banner'))
+      for (const id of first) {
+        await expectEmptyQueue(local.server, id)
+        await selectAgent(local.context, id)
+        await expect(warning).toBeHidden()
+      }
+      expect(isAlive(healthy)).toBe(true)
+      expect(isAlive(remotePid)).toBe(true)
+      const remoteId = second[0]!
+      await selectAgent(remote.context, remoteId)
+      const retained = await expectRecoveryInput(remote.context)
+      const remoteQueue = () => readNativeQueueState(remote.server, remoteId)
+      const queueBefore = await remoteQueue()
+      const editor = composerEditor(page)
+      await expect(editor).toHaveText('')
+      await editor.press(`${PLATFORM_MOD}+Enter`)
+      await expect(dialog.getByRole('radio', { name: /This Tab/ })).toBeChecked()
+      await expect(dialog).toContainText(/Review 1.*Laptop/)
+      await page.keyboard.press('Escape')
+      await expect(dialog).toBeHidden()
+      expect(await recoveryRequests()).toBe(2)
+      expect(singleCodexPid(remote.worker.dataDir, remote.wrapper.directory)).toBe(remotePid)
+      expect(await remoteQueue()).toEqual(queueBefore)
+
+      remote.auth.logout()
+      const signedOut = await openRecoveryDialog(remote.context, 'Laptop')
+      await signedOut.getByRole('button', { name: 'Recover login', exact: true }).click()
+      await expect(signedOut.getByTestId('input-recovery-result-summary')).toHaveText('Recovered 0 of 1 Codex tab.')
+      await expect(signedOut.getByTestId('input-recovery-results')).toContainText('Sign in on Laptop, then choose Recover login again.')
+      await signedOut.getByRole('button', { name: 'Done' }).click()
+      await expect(signedOut).toBeHidden()
+      await expect(warning.getByRole('button', { name: 'Recover login', exact: true })).toBeVisible()
+      expect((await expectRecoveryInput(remote.context)).id).toBe(retained.id)
+      expect(await recoveryRequests()).toBe(3)
+      expect(isAlive(remotePid)).toBe(false)
+      const signedOutPid = singleCodexPid(remote.worker.dataDir, remote.wrapper.directory)
+
+      remote.auth.login(CODEX_AUTH_SAME_ACCOUNT)
+      const retry = await openRecoveryDialog(remote.context, 'Laptop')
+      expect(await recoveryRequests()).toBe(3)
+      expect(isAlive(signedOutPid)).toBe(true)
+      expect((await expectRecoveryInput(remote.context)).id).toBe(retained.id)
+      const reply = 'Recovered the Laptop input.'
+      await modelScript.rule({
+        name: remoteId,
+        once: true,
+        when: { user: `Queued ${remoteId}` },
+        respond: nativeTextStep(remote.context, reply),
+      })
+      await approveRecovery(retry)
+      expect(await recoveryRequests()).toBe(4)
+      expect(isAlive(signedOutPid)).toBe(false)
+      await expect(assistantBubbles(page).filter({ hasText: reply }).first()).toBeVisible()
+      await expectEmptyQueue(remote.server, remoteId)
+      await expect(warning).toBeHidden()
+      expect(isAlive(healthy)).toBe(true)
+      await modelScript.releaseGate(gate)
+    }, 'Laptop')
+  }, 'Studio')
+})
+
+codexTest.describe('login recovery on a phone', () => {
+  codexTest.use(COARSE_POINTER_METRICS)
+  codexTest('excludes a tab by touch and cancels without replacing either process', async ({ authenticatedEmptyWorkspace, page, modelScript, leapmuxServer }) => {
+    const fixtures = {
+      page,
+      modelScript,
+      leapmuxServer,
+      workspaceId: authenticatedEmptyWorkspace.workspaceId,
+    }
+    await withCodexAuthScenario(fixtures, 'auth-touch-', async (local) => {
+      await page.setViewportSize({ width: 1200, height: 800 })
+      const ids = await openLoginRoots(local, 6)
+      await requireLogin(local, ids)
+      const before = codexProcessIds(local.worker.dataDir, local.wrapper.directory)
+      await page.setViewportSize({ width: 320, height: 440 })
+      const warning = page.getByTestId('queue-pause-banner').filter({ visible: true })
+      await warning.getByRole('button', { name: 'Recover login' }).tap()
+      const dialog = page.getByTestId('input-recovery-dialog')
+      await dialog.getByRole('radio', { name: /This Worker/ }).tap()
+      await dialog.getByText('View affected tabs').tap()
+      const boxes = dialog.getByRole('checkbox')
+      await expect(boxes).toHaveCount(ids.length)
+      const spacing = await dialog.locator('details').evaluate(async (details) => {
+        const targets = details.querySelector('ul')!
+        // Oat translates the list while the disclosure opens.
+        await Promise.all(targets.getAnimations().map(animation => animation.finished))
+        const summary = details.querySelector('summary')!.getBoundingClientRect()
+        const list = targets.getBoundingClientRect()
+        return {
+          above: list.top - summary.bottom,
+          below: details.getBoundingClientRect().bottom - Number.parseFloat(getComputedStyle(details).borderBottomWidth) - list.bottom,
+        }
+      })
+      expect(spacing.below).toBeGreaterThan(0)
+      expect(Math.abs(spacing.below - spacing.above)).toBeLessThanOrEqual(1)
+      const body = dialog.locator('section')
+      await expect(boxes.last()).not.toBeInViewport({ ratio: 1 })
+      const area = await body.boundingBox()
+      expect(area).not.toBeNull()
+      const { x, y, width, height } = area!
+      for (let swipe = 0; swipe < 3; swipe++) {
+        await touchSwipe(page, {
+          from: { x: x + width / 2, y: y + height - 20 },
+          to: { x: x + width / 2, y: y + 20 },
+        })
+      }
+      await expect.poll(() => body.evaluate(element => element.scrollTop)).toBeGreaterThan(0)
+      await expect(boxes.last()).toBeInViewport({ ratio: 1 })
+      await boxes.last().tap()
+      await expect(dialog.getByTestId('input-recovery-summary')).toContainText('1 excluded')
+      await expectRestartThemes(dialog)
+      await expect(dialog.getByRole('button', { name: 'Recover login' })).toBeInViewport()
+      await dialog.getByRole('button', { name: 'Cancel' }).tap()
+      expect(codexProcessIds(local.worker.dataDir, local.wrapper.directory)).toEqual(before)
+    })
   })
 })

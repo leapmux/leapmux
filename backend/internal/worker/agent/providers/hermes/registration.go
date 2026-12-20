@@ -38,7 +38,8 @@ func fastModeGroup(current string) *leapmuxv1.AvailableOptionGroup {
 
 // Registration states how the Worker finds Hermes and which options it offers.
 func Registration() agent.Registration {
-	return agent.Registration{
+	return viewerRegistration(agent.Registration{
+		SharedGateway:       newGatewayOperator(),
 		Fork:                agent.ForkSupport{ActiveSource: true, StoredSource: true},
 		Provider:            leapmuxv1.AgentProvider_AGENT_PROVIDER_HERMES,
 		Plugin:              hermesProvider{},
@@ -60,5 +61,5 @@ func Registration() agent.Registration {
 		EnvModelKey:  "LEAPMUX_HERMES_DEFAULT_MODEL",
 		EnvEffortKey: "LEAPMUX_HERMES_DEFAULT_EFFORT",
 		AgentDir:     ptrconv.Ptr(agentDirSpec()),
-	}
+	})
 }

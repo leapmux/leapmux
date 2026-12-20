@@ -487,6 +487,30 @@ _Common: `<agent>...`, `--workspace` (see [common arguments and flags](#common-a
 leapmux agent interrupt 87a19d5f
 ```
 
+### `leapmux agent restart`
+
+Replace each agent process and resume its saved conversation with its current settings. Restart only independent agents. A provider-managed child shares its parent's process.
+
+The Worker checks for active work before stopping each agent. Restarting can interrupt turns, prompts, background tasks and subagents. The command stops at the first failure. If the connection ends, check the tab before trying again. A startup prompt can require an answer in the app or through agent startup.
+
+_Mutates state._
+
+```text
+leapmux agent restart <agent>... [flags]
+```
+
+| Flag | Description |
+|---|---|
+| `--allow-busy` | allow interruption of active work on each selected agent |
+| `--allow-self` | restart the calling agent last, even if this ends the command before it receives a reply |
+
+_Common: `<agent>...`, `--workspace` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux agent restart 87a19d5f title:Reviewer
+leapmux agent restart self --allow-self --allow-busy
+```
+
 ### `leapmux agent clear`
 
 Clear an agent's context. The command queues a clear. When the agent reads it, the Worker stops the agent's process and starts the provider again in a fresh session, in the same tab. The transcript keeps the earlier messages.

@@ -1059,6 +1059,15 @@ func (a *Agent) HandleOutput(content []byte) {
 }
 
 func (a *Agent) handleNativeOutput(line *providerkit.ParsedLine) {
+	if line != nil && line.HasID() && a.resumeFrames.RejectIfUnadmitted(agent.ErrResumeUnverified) {
+		return
+	}
+	if a.resumeFrames.Hold(line.Raw, func(raw []byte) { a.dispatchResumeFrame(providerkit.ParseLine(raw)) }) {
+		return
+	}
+	a.dispatchResumeFrame(line)
+}
+func (a *Agent) dispatchResumeFrame(line *providerkit.ParsedLine) {
 	a.outputMu.Lock()
 	defer a.outputMu.Unlock()
 	if line.Method != copilotMethodSessionEvent {

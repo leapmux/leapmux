@@ -261,6 +261,22 @@ func (m *Manager) LifecycleLockCallersForTest(agentID string) int {
 // race the "agent already running" check in StartAgent. The returned function
 // releases the lock — callers should defer it.
 func (m *Manager) LockAgent(agentID string) func() {
+	entry, release := m.retainLifecycleLock(agentID)
+	entry.mu.Lock()
+	return func() { entry.mu.Unlock(); release() }
+}
+
+// TryLockAgent refuses contention instead of queuing another replacement.
+func (m *Manager) TryLockAgent(agentID string) (func(), bool) {
+	entry, release := m.retainLifecycleLock(agentID)
+	if !entry.mu.TryLock() {
+		release()
+		return nil, false
+	}
+	return func() { entry.mu.Unlock(); release() }, true
+}
+
+func (m *Manager) retainLifecycleLock(agentID string) (*lifecycleEntry, func()) {
 	m.mu.Lock()
 	entry, ok := m.lifecycleLocks[agentID]
 	if !ok {
@@ -270,9 +286,7 @@ func (m *Manager) LockAgent(agentID string) func() {
 	entry.refcount++
 	m.mu.Unlock()
 
-	entry.mu.Lock()
-	return func() {
-		entry.mu.Unlock()
+	return entry, func() {
 		m.mu.Lock()
 		entry.refcount--
 		if entry.refcount == 0 {
@@ -377,6 +391,15 @@ func (m *Manager) Registry() *Registry {
 }
 
 func (m *Manager) startAgentWith(ctx context.Context, opts Options, sink ProviderServices, start StartFunc, background bool) (map[string]string, error) {
+	decision := opts.ResumeOutput
+	registered := false
+	if decision != nil {
+		defer func() {
+			if !registered {
+				decision.Reject(ErrResumeUnverified)
+			}
+		}()
+	}
 	commitPendingPreset := opts.CommitPendingPermissionPreset
 	opts.CommitPendingPermissionPreset = nil
 	if err := opts.CheckRequiredPermissionPreset(opts.Get); err != nil {
@@ -403,14 +426,14 @@ func (m *Manager) startAgentWith(ctx context.Context, opts Options, sink Provide
 		}
 	}
 
-	// Every agent start passes here, so this is where the LeapMux directory
-	// of the working directory leaves `git status` (FinalizeAgentEnv gives
-	// the agent its path as LEAPMUX_DIR). Best effort: Git keeps showing the
-	// directory when the exclude file cannot be written, and the agent still
-	// works. The file I/O stays outside m.mu.
-	if err := repopaths.EnsureExcluded(opts.WorkingDir); err != nil {
-		slog.Warn("The Worker could not add the .leapmux directories to the Git exclude file.",
-			"agent_id", opts.AgentID, "working_dir", opts.WorkingDir, "error", err)
+	// Keep the launch's LeapMux directory out of `git status`.
+	// If Git cannot write the exclude file, it can still show the directory.
+	// The agent can run either way. The file I/O stays outside m.mu.
+	if !opts.SkipGitExclude {
+		if err := repopaths.EnsureExcluded(opts.WorkingDir); err != nil {
+			slog.Warn("The Worker could not add the .leapmux directories to the Git exclude file.",
+				"agent_id", opts.AgentID, "working_dir", opts.WorkingDir, "error", err)
+		}
 	}
 
 	// Throttle the SPAWN, not the agent, and only a background one. start blocks
@@ -434,7 +457,7 @@ func (m *Manager) startAgentWith(ctx context.Context, opts Options, sink Provide
 			return nil, err
 		}
 		startInvoked = true
-		return start(ctx, opts, sink)
+		return start(ctx, opts, servicesForResume(decision, sink))
 	}
 	provider, err := func() (Agent, error) {
 		if !background {
@@ -448,26 +471,40 @@ func (m *Manager) startAgentWith(ctx context.Context, opts Options, sink Provide
 		return invokeStart()
 	}()
 	if err != nil {
+		if decision != nil {
+			decision.Reject(err)
+		}
 		if startInvoked {
 			retainFailedStartBackgroundTasks(opts.AgentID, sink)
 		}
 		return nil, err
 	}
 
-	groups := provider.OptionGroups()
-	confirmedOptions := provider.SettingsSnapshot().ConfirmedOptions()
-	if err := opts.CheckRequiredPermissionPreset(confirmedOptions.Get); err != nil {
+	abandon := func(cause error) (map[string]string, error) {
+		if decision != nil {
+			decision.Reject(cause)
+		}
 		provider.Stop()
 		_ = provider.Wait()
 		retainFailedStartBackgroundTasks(opts.AgentID, sink)
-		return nil, err
+		return nil, cause
 	}
-	if commitPendingPreset != nil {
+
+	groups := provider.OptionGroups()
+	confirmedOptions := provider.SettingsSnapshot().ConfirmedOptions()
+	if err := opts.CheckRequiredPermissionPreset(confirmedOptions.Get); err != nil {
+		return abandon(err)
+	}
+	deferred := false
+	if decision != nil {
+		deferred, err = decision.deferSettings(confirmedOptions, groups)
+		if err != nil {
+			return abandon(err)
+		}
+	}
+	if commitPendingPreset != nil && !deferred {
 		if err := commitPendingPreset(ctx); err != nil {
-			provider.Stop()
-			_ = provider.Wait()
-			retainFailedStartBackgroundTasks(opts.AgentID, sink)
-			return nil, err
+			return abandon(err)
 		}
 	}
 
@@ -477,6 +514,7 @@ func (m *Manager) startAgentWith(ctx context.Context, opts Options, sink Provide
 	// has run, and so cannot have its own requests wiped by it.
 	done := make(chan struct{})
 	entry := newAgentRegistration(provider, done)
+	entry.resumeOutput = decision
 
 	m.mu.Lock()
 	if m.closed {
@@ -485,13 +523,11 @@ func (m *Manager) startAgentWith(ctx context.Context, opts Options, sink Provide
 		// know nothing about it: stop it here and wait it out, or its exit
 		// handler would run unjoined against a closed database.
 		m.mu.Unlock()
-		provider.Stop()
-		_ = provider.Wait()
-		retainFailedStartBackgroundTasks(opts.AgentID, sink)
-		return nil, ErrManagerClosed
+		return abandon(ErrManagerClosed)
 	}
 	m.agents[opts.AgentID] = entry
-	if len(groups) > 0 {
+	registered = true
+	if !deferred && len(groups) > 0 {
 		m.cachedOptionGroups[opts.AgentID] = cachedCatalog{groups: groups, model: optionids.CurrentValue(groups, OptionIDModel), registration: entry}
 	}
 	m.mu.Unlock()
@@ -519,6 +555,13 @@ func (m *Manager) startAgentWith(ctx context.Context, opts Options, sink Provide
 		// between the reads, mislabeling the registry rows as 'interrupted'
 		// (crash) instead of 'stopped' (user action).
 		stopped := provider.IsStopped()
+		if decision != nil {
+			if stopped {
+				decision.Reject(context.Canceled)
+			} else {
+				decision.Reject(ErrResumeUnverified)
+			}
+		}
 		if stopped {
 			slog.Info("agent stopped",
 				"agent_id", opts.AgentID,
@@ -545,7 +588,7 @@ func (m *Manager) startAgentWith(ctx context.Context, opts Options, sink Provide
 		onExit := m.onExit
 		m.mu.RUnlock()
 		if onExit != nil {
-			onExit(ProcessExit{AgentID: opts.AgentID, Err: err, Stopped: stopped, Output: sink})
+			onExit(ProcessExit{ResumeOutput: opts.ResumeOutput, AgentID: opts.AgentID, Err: err, Stopped: stopped, Output: sink})
 		}
 
 		m.mu.Lock()
@@ -1283,6 +1326,24 @@ func (m *Manager) HasAgent(agentID string) bool {
 	return ok
 }
 
+// AgentReportsRunning samples one registration for status. Ordinary registrations
+// remain active through cleanup. A failed resume reports its failure during cleanup.
+func (m *Manager) AgentReportsRunning(agentID string) bool {
+	m.mu.RLock()
+	entry := m.agents[agentID]
+	if entry == nil {
+		m.mu.RUnlock()
+		return false
+	}
+	exiting, decision := entry.exiting, entry.resumeOutput
+	m.mu.RUnlock()
+	if !exiting || decision == nil {
+		return true
+	}
+	_, _, failure := decision.Decision()
+	return failure == nil || errors.Is(failure, context.Canceled)
+}
+
 // RunningAgent returns the live provider of an agent, or nil when none runs.
 //
 // It takes NO lifecycle lock, so a caller that already holds LockAgent can use
@@ -1460,8 +1521,27 @@ type ExitHandler func(ProcessExit)
 // ProcessExit retains the output services of the physical process that ended.
 // A replacement may already have published a different sink for the same agent ID.
 type ProcessExit struct {
-	AgentID string
-	Err     error
-	Stopped bool
-	Output  OutputEffectServices
+	ResumeOutput *ResumeOutput
+	AgentID      string
+	Err          error
+	Stopped      bool
+	Output       OutputEffectServices
+}
+
+// GatewayViewerBinding samples the viewer without holding the manager
+// mutex. A replacement cannot inherit the sampled connection.
+func (m *Manager) GatewayViewerBinding(id string) (GatewayBinding, string, bool) {
+	target, err := m.CaptureStopTarget(id)
+	if err != nil {
+		return GatewayBinding{}, "", false
+	}
+	viewer, ok := target.entry.provider.(GatewayViewer)
+	if !ok {
+		return GatewayBinding{}, "", false
+	}
+	binding, ok := viewer.GatewayBinding()
+	if !ok || !target.IsCurrent() {
+		return GatewayBinding{}, "", false
+	}
+	return binding, target.InstanceID(), true
 }

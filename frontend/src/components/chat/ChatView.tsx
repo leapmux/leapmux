@@ -20,7 +20,7 @@ import type { BackgroundTaskItem } from '~/stores/chatBackgroundTasks'
 import type { LiveCompaction } from '~/stores/chatCompaction'
 import type { GoalSurface } from '~/stores/chatGoal'
 import type { LandingRefillPages, ViewportHistoryIntent } from '~/stores/chatTypes'
-import type { ArtifactViewMode } from '~/stores/tab.types'
+import type { AgentRestartAction, ArtifactViewMode } from '~/stores/tab.types'
 
 import ArrowDown from 'lucide-solid/icons/arrow-down'
 import { createComputed, createEffect, createMemo, createSignal, createUniqueId, For, Match, on, onCleanup, onMount, Show, Switch, untrack } from 'solid-js'
@@ -143,6 +143,7 @@ export interface ChatScrollApi {
   noteScrollRange: () => void
   readHistoryIntent: () => ViewportHistoryIntent | undefined
   getScrollState: () => ChatScrollState | undefined
+  startupBannerVisible: () => boolean
   forceScrollToBottom: () => void
   pageScroll: (direction: -1 | 1) => void
   step: (target: StepTarget, direction: -1 | 1) => void
@@ -199,6 +200,7 @@ export interface AgentLifecycleProps {
    */
   agentStatus?: AgentStatus | undefined
   /** Error text from the backend's AgentStatusChange.startup_error. */
+  restartAction?: AgentRestartAction | undefined
   startupError?: string | undefined
   /** Phase label from AgentStatusChange.startup_message while STARTING (e.g. "Checking Git status…"). */
   startupMessage?: string | undefined
@@ -1422,6 +1424,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
   createEffect(on(() => [
     props.agentLifecycle?.startupMessage,
     props.agentLifecycle?.startupError,
+    !!props.agentLifecycle?.restartAction,
     Boolean(props.agentLifecycle?.onOpenStartupPrompt),
   ], restickAfterCommit))
 
@@ -1468,6 +1471,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
     props.onScrollApiReady?.({
       noteScrollRange: scroll.noteScrollRange,
       getScrollState: scroll.getScrollState,
+      startupBannerVisible: () => !props.pagination?.hasNewerMessages && scroll.atBottom(),
       readHistoryIntent: scroll.readHistoryIntent,
       forceScrollToBottom: () => {
         timeline.navigator.clearOrigin()
@@ -1616,6 +1620,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
                 <Switch fallback={<div class={styles.emptyChat}>Send a message to start</div>}>
                   <Match when={props.agentLifecycle?.agentStatus === AgentStatus.STARTING || props.agentLifecycle?.agentStatus === AgentStatus.STARTUP_FAILED}>
                     <AgentStartupBanner
+                      restartAction={props.agentLifecycle?.restartAction}
                       status={props.agentLifecycle?.agentStatus}
                       providerLabel={props.agentLifecycle?.providerLabel}
                       startupError={props.agentLifecycle?.startupError}
@@ -1904,6 +1909,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
                     otherwise a STARTING restart would paint the banner mid-history.
                   */}
                     <AgentStartupBanner
+                      restartAction={props.agentLifecycle?.restartAction}
                       status={props.agentLifecycle?.agentStatus}
                       providerLabel={props.agentLifecycle?.providerLabel}
                       startupError={props.agentLifecycle?.startupError}

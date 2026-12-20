@@ -81,8 +81,9 @@ func IncludeDirectoryArgs(provider string, dirs []string) ([]string, error) {
 // static catalog, and its option policy. Each provider states one Registration,
 // and NewRegistry collects them; nothing mutates a Registration after that.
 type Registration struct {
-	Fork        ForkSupport
-	Directories DirectorySupport
+	SharedGateway GatewayOperator
+	Fork          ForkSupport
+	Directories   DirectorySupport
 	// ShutdownGrace permits the native relay to drain before forced process cleanup.
 	// Zero selects the common process grace.
 	ShutdownGrace time.Duration
@@ -582,3 +583,31 @@ func (r *Registry) ListAvailable(ctx context.Context, shellPath string, useLogin
 	}
 	return result, true
 }
+
+// GatewayOperator controls a shared service independently of its viewers.
+type GatewayOperator interface {
+	Review(context.Context, Options) (GatewayReview, error)
+	Restart(context.Context, Options, GatewayReview, func() error) error
+}
+
+type GatewayReview struct {
+	Service       leapmuxv1.GatewayRestartService
+	SharedCleanup bool
+	InstanceKey   string
+	Profiles      []GatewayProfile
+	Target        GatewayTarget
+}
+
+type GatewayProfile struct{ Label, ProfileID string }
+type GatewayTarget interface{ SameTarget(GatewayTarget) bool }
+
+var (
+	ErrGatewayBusy        = errors.New("the gateway has active work")
+	ErrGatewayUnverified  = errors.New("could not verify the gateway")
+	ErrGatewayUnsupported = errors.New("a verified gateway user service is required")
+	ErrGatewayStale       = errors.New("the gateway review expired or changed")
+	ErrGatewayUnconfirmed = errors.New("the gateway restart may still happen")
+)
+
+type GatewayBinding struct{ InstanceID, ProfileID string }
+type GatewayViewer interface{ GatewayBinding() (GatewayBinding, bool) }

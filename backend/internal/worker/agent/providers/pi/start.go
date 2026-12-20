@@ -135,6 +135,14 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 			return nil, err
 		}
 	}
+	if opts.ResumeOutput != nil {
+		if len(resumeArgs) != 2 {
+			return nil, agent.ErrResumeUnverified
+		}
+		if err := opts.ResumeOutput.CheckFileArgument(resumeArgs[1], restartFileIdentity, providerkit.SessionFileHandleIsPath(resumeArgs[1])); err != nil {
+			return nil, err
+		}
+	}
 	registration := Registration()
 	directory, err := opts.AgentDirs.New(ctx, *registration.AgentDir)
 	if err != nil {
@@ -148,7 +156,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	}
 	baseArgs := append([]string{"--mode", "rpc", "--extension", extensionPath}, resumeArgs...)
 
-	a, _, err := launchPi(ctx, opts, sink, piLaunchSpec{
+	a, cleanup, err := launchPi(ctx, opts, sink, piLaunchSpec{
 		baseArgs:            baseArgs,
 		directory:           directory,
 		steerBridge:         steerBridge,
@@ -159,6 +167,11 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	}
 
 	timeout := opts.EffectiveStartupTimeout()
+	if err := a.verifyResumeFile(); err != nil {
+		cleanup()
+		return nil, err
+	}
+	a.resumeFrames.Release()
 	commandsKnown := a.refreshPiCommands(timeout)
 	a.schedulePiGoalRefresh(true)
 
@@ -251,6 +264,7 @@ func launchPi(ctx context.Context, opts agent.Options, sink agent.ProviderServic
 	// session runs (effectiveThinkingLevel), and applyLaunchSettings then states the
 	// stored effort.
 	a := &Agent{
+		resumeOutput: opts.ResumeOutput, resumeFrames: providerkit.NewResumeFrames(opts.ResumeOutput),
 		Process:     providerkit.NewProcess(opts, providerkit.ProcessLaunch{ProviderName: "pi", ShutdownGrace: registration.ShutdownGrace}, pipes, ctx, cancel),
 		model:       opts.Model(),
 		provider:    cmp.Or(opts.Options[OptionProvider], DefaultProvider),
@@ -267,7 +281,7 @@ func launchPi(ctx context.Context, opts agent.Options, sink agent.ProviderServic
 	a.DrainStderr(stderrPipe)
 
 	scanner := a.NewOutputScanner(stdout)
-	go a.ReadOutput(scanner, a.handlePiResponse, a.handleOutput)
+	go a.ReadOutputWithEOF(scanner, a.handlePiResponse, a.handleOutput, a.resumeFrames.ReaderExited)
 
 	cleanup := func() {
 		a.Stop()
@@ -331,4 +345,21 @@ func (a *Agent) applyLaunchSettings(model, effort string, timeout time.Duration)
 	if err := a.applyThinkingLevel(effort, timeout); err != nil {
 		slog.Warn("pi set_thinking_level on startup failed", "agent_id", a.AgentID(), "level", effort, "error", err)
 	}
+}
+
+func (a *Agent) verifyResumeFile() error {
+	if a.resumeOutput == nil {
+		return nil
+	}
+	a.Mu.Lock()
+	id, path := a.sessionID, a.sessionFile
+	a.Mu.Unlock()
+	id, err := a.resumeOutput.ConfirmOpenedFile(id, path, restartFileIdentity)
+	if err != nil {
+		return err
+	}
+	a.Mu.Lock()
+	a.sessionID = id
+	a.Mu.Unlock()
+	return nil
 }

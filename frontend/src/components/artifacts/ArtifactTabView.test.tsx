@@ -791,7 +791,7 @@ describe('ArtifactTabView', () => {
       })
     })
     const saveSpy = vi.spyOn(fileDownload, 'saveBytesFile').mockResolvedValue(null)
-    const warnSpy = vi.spyOn(toast, 'showWarnToast').mockImplementation(() => {})
+    const warnSpy = vi.spyOn(toast, 'showWarnToast').mockReturnValue(() => {})
 
     render(() => (
       <ArtifactTabView

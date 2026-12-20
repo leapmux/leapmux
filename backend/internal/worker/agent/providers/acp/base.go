@@ -93,6 +93,8 @@ const (
 // Base extends JSONRPCProcess with the fields and methods that every ACP agent
 // shares. The package documentation lists the ACP providers.
 type Base struct {
+	resumeOutput         *agentapi.ResumeOutput
+	resumeFrames         *providerkit.ResumeFrames
 	additionalDirs       []string
 	additionalDirsInArgs bool
 	rootCallbacks        rootTranscriptCallbacks
@@ -2005,7 +2007,7 @@ func (b *Base) initializeACP(stdout, stderr io.ReadCloser, initParams json.RawMe
 	b.beginSessionUpdates()
 
 	scanner := b.NewOutputScanner(stdout)
-	go b.ReadOutputLoop(scanner, b.handleOutput)
+	go b.ReadOutputLoopWithEOF(scanner, b.handleOutput, b.rejectResumeOnReaderExit)
 
 	initResp, err := b.SendRequest(MethodInitialize, initParams, timeout)
 	if err != nil {
@@ -2036,6 +2038,11 @@ func (b *Base) startACPHandshake(
 	initParams json.RawMessage,
 	sessionCfg SessionConfig,
 ) (*SessionResult, error) {
+	b.resumeOutput = opts.ResumeOutput
+	b.resumeFrames = providerkit.NewResumeFrames(opts.ResumeOutput)
+	// The reader can receive history even during initialize. The matching
+	// load reply ends this window before the next line is read.
+	b.sessionUpdates.loadingHistory = opts.ResumeOutput != nil && opts.Session.IsResume() && sessionCfg.ResumeMethod == MethodSessionLoad
 	initResp, err := b.initializeACP(stdout, stderr, initParams, opts.EffectiveStartupTimeout())
 	if err != nil {
 		return nil, err
@@ -2144,6 +2151,12 @@ func (b *Base) startACPHandshake(
 		return nil, b.FormatStartupError(sessionMethod, fmt.Errorf("response returned the source session ID %q", forkID))
 	}
 
+	if b.resumeOutput != nil {
+		if err := b.resumeOutput.Confirm(agentapi.ResumeProof{ExpectedID: resumeID, ObservedID: session.SessionID}); err != nil {
+			cleanup()
+			return nil, err
+		}
+	}
 	// The reader starts before initialization completes.
 	// Buffer session updates until startup installs the session identity and settings.
 	// Protect shared protocol fields with b.Mu.
@@ -3905,7 +3918,7 @@ func (b *Base) handleACPCancelRequest(params json.RawMessage) {
 	b.WithdrawControlRequest(b.sink, identity.Key)
 }
 
-// handleOutput dispatches one parsed output line as the providerkit.LineHandler for ReadOutputLoop.
+// handleOutput dispatches one parsed output line from the native reader.
 func (b *Base) handleOutput(line *providerkit.ParsedLine) {
 	slog.Debug("acp HandleOutput", "provider", b.ProviderName(), "agent_id", b.AgentID(), "method", line.Method, "len", len(line.Raw))
 	b.handleACPOutput(line)
@@ -3920,6 +3933,22 @@ func (b *Base) HandleOutput(content []byte) {
 // It routes session updates and permission requests. It offers every other
 // method to the provider's extraMethod, and persists what that leaves.
 func (b *Base) handleACPOutput(line *providerkit.ParsedLine) {
+	if frames := b.resumeFrames; frames != nil {
+		if line.HasID() {
+			if frames.RejectIfUnadmitted(agentapi.ErrResumeUnverified) {
+				return
+			}
+		} else if line.Method == acpMethodSessionUpdate && b.sessionUpdates.loadingHistory && isConversationReplay(line.Params) {
+			return
+		}
+		if frames.Hold(line.Raw, func(raw []byte) { b.dispatchACPOutput(providerkit.ParseLine(raw)) }) {
+			return
+		}
+	}
+	b.dispatchACPOutput(line)
+}
+
+func (b *Base) dispatchACPOutput(line *providerkit.ParsedLine) {
 	defer b.FlushRegistryObservations()
 	switch line.Method {
 	case acpMethodSessionUpdate:

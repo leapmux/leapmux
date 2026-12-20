@@ -263,6 +263,15 @@ describe('protoToAgentTabFields git status', () => {
   })
 })
 
+describe('agent restart capability', () => {
+  it.each([false, true])('round trips supportsAgentRestart=%s', (supportsAgentRestart) => {
+    const info = create(AgentInfoSchema, { supportsAgentRestart })
+    const fields = protoToAgentTabFields(createRepoGitStore(), 'w', info)
+    expect(fields.supportsAgentRestart).toBe(supportsAgentRestart)
+    expect(agentTabToInfo({ id: 'a', type: TabType.AGENT, ...fields } as Tab)?.supportsAgentRestart).toBe(supportsAgentRestart)
+  })
+})
+
 // The worker states what a child tab may do. The tab keeps both answers, so the
 // composer and the Interrupt control read the worker's decision.
 describe('protoToAgentTabFields child capabilities', () => {

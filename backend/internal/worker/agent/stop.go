@@ -23,7 +23,8 @@ func (e *InterruptUnavailableError) Error() string {
 // agentRegistration identifies one provider instance without comparing Agent values.
 // Manager.mu guards done and exiting. The provider remains fixed.
 type agentRegistration struct {
-	provider Agent
+	resumeOutput *ResumeOutput
+	provider     Agent
 	// instanceID identifies this physical process registration. Output writer
 	// generations can advance before a replacement stops the previous process.
 	instanceID string
@@ -51,14 +52,43 @@ type StopTarget struct {
 }
 
 func (m *Manager) CaptureStopTarget(agentID string) (StopTarget, error) {
-	m.mu.RLock()
-	entry := m.agents[agentID]
-	available := entry != nil && !entry.exiting
-	m.mu.RUnlock()
-	if !available {
+	target, stopped, err := m.RestartTarget(agentID)
+	if stopped {
 		return StopTarget{}, fmt.Errorf("%w: %s", ErrAgentNotFound, agentID)
 	}
-	return StopTarget{manager: m, agentID: agentID, entry: entry}, nil
+	return target, err
+}
+
+// RestartTarget distinguishes an absent process from an unfinished exit.
+func (m *Manager) RestartTarget(agentID string) (StopTarget, bool, error) {
+	return m.captureRegistration(agentID, false)
+}
+
+// PermissionTarget treats a settled process in exit cleanup as stopped.
+// Its next launch reads the persisted mode without a write to the dead pipe.
+func (m *Manager) PermissionTarget(agentID string) (StopTarget, bool, error) {
+	return m.captureRegistration(agentID, true)
+}
+
+func (m *Manager) captureRegistration(agentID string, permission bool) (StopTarget, bool, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	entry := m.agents[agentID]
+	if entry == nil || permission && entry.exiting && entry.resumeOutput.SettingsReady() {
+		return StopTarget{}, true, nil
+	}
+	if entry.exiting {
+		return StopTarget{}, false, fmt.Errorf("%w: %s", ErrAgentNotFound, agentID)
+	}
+	return StopTarget{manager: m, agentID: agentID, entry: entry}, false, nil
+}
+
+// InstanceID stays with the captured registration through exit and replacement.
+func (t StopTarget) InstanceID() string {
+	if t.entry == nil {
+		return ""
+	}
+	return t.entry.instanceID
 }
 
 func (t StopTarget) IsCurrent() bool {
@@ -136,4 +166,16 @@ func (s StopContext) PreserveOpenSpans() {
 	if s.preserveOpenSpans != nil {
 		s.preserveOpenSpans()
 	}
+}
+
+func (t StopTarget) ChildRouteReady(key string) bool {
+	if key == "" || !t.IsCurrent() {
+		return false
+	}
+	reporter, ok := t.entry.provider.(ChildRouteReporter)
+	return ok && reporter.ChildRouteReady(key) && t.IsCurrent()
+}
+
+func (t StopTarget) SettingsReady() bool {
+	return t.entry != nil && t.entry.resumeOutput.SettingsReady()
 }

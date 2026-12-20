@@ -539,3 +539,9 @@ func TestEpochMillis(t *testing.T) {
 	assert.True(t, EpochMillis(0).IsZero())
 	assert.True(t, EpochMillis(-1).IsZero())
 }
+
+func TestJSONLHeadRejectsNonRegularFile(t *testing.T) {
+	t.Parallel()
+	_, _, err := JSONLHead(os.DevNull, JSONLProbeBytes)
+	require.ErrorContains(t, err, "not a regular file")
+}

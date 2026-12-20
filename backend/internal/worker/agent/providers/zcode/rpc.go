@@ -192,6 +192,21 @@ func (a *Agent) routeZCodeRPC(line *providerkit.ParsedLine) (handler func(), con
 	if classifyZCodeMessage(line) != zcodeMessageServerRequest {
 		return nil, false
 	}
+	switch line.Method {
+	case contracts.ZCodeMethodRequestPermission, contracts.ZCodeMethodRequestUserInput:
+		if a.resumeFrames.RejectIfUnadmitted(agent.ErrResumeUnverified) {
+			return nil, true
+		}
+		// Earlier staged invocations supply the control's span. Reserve the
+		// request in stream order and keep the reply off the reader goroutine.
+		if a.resumeFrames.Hold(line.Raw, func(raw []byte) {
+			answer := a.prepareZCodeControl(providerkit.ParseLine(raw))
+			go answer()
+		}) {
+			return nil, true
+		}
+		return a.prepareZCodeControl(line), true
+	}
 	// The handler runs on its own goroutine and outlives this call, which is safe
 	// without a copy: ReadOutput allocates a fresh buffer per line, and
 	// json.RawMessage.UnmarshalJSON copies into its own allocation on top of that. So
@@ -204,13 +219,14 @@ func (a *Agent) routeZCodeRPC(line *providerkit.ParsedLine) (handler func(), con
 		answer := a.prepareZCodeRuntimeHeaderAnswer(line.ID, line.Params)
 		return func() { a.answerProviderRuntimeHeaders(line.ID, line.Params, answer) }, true
 	}
-	switch line.Method {
-	case contracts.ZCodeMethodRequestPermission:
-		return a.zcodePermissionHandler(line.ID, line.Params), true
-	case contracts.ZCodeMethodRequestUserInput:
-		return a.zcodeUserInputHandler(line.ID, line.Params, line.Raw), true
-	}
 	return func() { a.handleServerRequest(line) }, true
+}
+
+func (a *Agent) prepareZCodeControl(line *providerkit.ParsedLine) func() {
+	if line.Method == contracts.ZCodeMethodRequestPermission {
+		return a.zcodePermissionHandler(line.ID, line.Params)
+	}
+	return a.zcodeUserInputHandler(line.ID, line.Params, line.Raw)
 }
 
 // interceptResponse is the ReadOutput interceptor. It returns true when it
@@ -296,6 +312,12 @@ func (a *Agent) answerRuntimePreferences(id json.RawMessage) {
 // live stream triggers replay; everything else dispatches through
 // handleZCodeOutput.
 func (a *Agent) handleOutput(line *providerkit.ParsedLine) {
+	if a.resumeFrames.Hold(line.Raw, func(raw []byte) { a.dispatchResumeFrame(providerkit.ParseLine(raw)) }) {
+		return
+	}
+	a.dispatchResumeFrame(line)
+}
+func (a *Agent) dispatchResumeFrame(line *providerkit.ParsedLine) {
 	if line.Method == NotifySessionEvent {
 		event, ok := parseZCodeEvent(line.Params)
 		if ok {

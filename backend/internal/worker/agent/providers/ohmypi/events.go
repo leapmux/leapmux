@@ -63,6 +63,18 @@ func (a *Agent) dispatchConversationEvent(c *conversation, eventType string, raw
 // caller waited for, and every rpc_chunk frame, never reach it: interceptFrame
 // consumed them.
 func (a *Agent) handleFrame(line *providerkit.ParsedLine) {
+	blocking := line.Type == contracts.OhMyPiEventHostToolCall || line.Type == contracts.OhMyPiEventHostUriRequest ||
+		line.Type == contracts.OhMyPiEventExtensionUIRequest && blockingDialog(providerkit.StringField(line.Raw, "method"))
+	if blocking && a.resumeFrames.RejectIfUnadmitted(agent.ErrResumeUnverified) {
+		return
+	}
+	if line.Type != contracts.OhMyPiEventReady && a.resumeFrames.Hold(line.Raw, func(raw []byte) { a.dispatchResumeFrame(providerkit.ParseLine(raw)) }) {
+		return
+	}
+	a.dispatchResumeFrame(line)
+}
+
+func (a *Agent) dispatchResumeFrame(line *providerkit.ParsedLine) {
 	a.outputMu.Lock()
 	defer a.outputMu.Unlock()
 	slog.Debug("omp frame", "agent_id", a.AgentID(), "type", line.Type, "len", len(line.Raw))

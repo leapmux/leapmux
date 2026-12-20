@@ -1578,3 +1578,19 @@ func TestChildTurnStateAndInterruptChildTolerateNilSinkAndEmptyStreams(t *testin
 		require.NoError(t, a.InterruptChild("native-child", agent.StopContext{}))
 	})
 }
+
+func TestRestartChildRoute(t *testing.T) {
+	t.Parallel()
+
+	a := newOfflineAgent(t, &agenttest.Sink{})
+	child := &nativeChild{descriptor: nativeChildDescriptor{ID: "child", Parent: "native-root", Mode: "one-shot"}}
+	a.children["child"] = child
+	assert.False(t, a.ChildRouteReady("missing"))
+	assert.False(t, a.ChildRouteReady("child"))
+	child.descriptor.Mode = "continuable"
+	child.active = true
+	assert.True(t, a.ChildRouteReady("child"))
+	a.streamFailure = assert.AnError
+	assert.False(t, a.ChildRouteReady("child"))
+
+}

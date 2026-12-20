@@ -3,6 +3,7 @@ package claude
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"encoding/json/jsontext"
 	"errors"
@@ -193,6 +194,53 @@ func (a *Agent) handleClaudeOutput(content []byte, msgType string) {
 		msgType = envelope.Type
 	}
 
+	if a.resumeOutput != nil {
+		live := claudeIsLiveRootFrame(content)
+		initFrame := msgType == claudeMsgTypeSystem && providerkit.StringField(content, "subtype") == contracts.ClaudeHiddenSystemSubtypeInit
+		if initFrame && !live {
+			return
+		}
+		if !a.resumeOutput.OutputAdmitted() {
+			observed := providerkit.StringField(content, "session_id")
+			a.Mu.Lock()
+			expected := a.sessionID
+			a.Mu.Unlock()
+			if live && observed != "" && observed != expected || msgType == claudeMsgTypeControlRequest {
+				a.resumeOutput.Reject(agent.ErrResumeUnverified)
+				a.resumeFrames.Discard()
+				return
+			}
+			if initFrame {
+				if err := a.resumeOutput.Confirm(agent.ResumeProof{ExpectedID: expected, ObservedID: observed}); err != nil {
+					a.resumeFrames.Discard()
+					return
+				}
+				frame := bytes.Clone(content)
+				release := func() {
+					if !a.resumeOutput.SettingsReady() {
+						a.resumeFrames.Discard()
+						return
+					}
+					a.dispatchClaudeOutput(frame, msgType)
+					a.resumeFrames.Release()
+				}
+				select {
+				case <-a.resumeOutput.Settled():
+					release()
+				default:
+					go func() { <-a.resumeOutput.Settled(); release() }()
+				}
+				return
+			}
+		}
+		if a.resumeFrames.Hold(content, func(raw []byte) { a.dispatchClaudeOutput(raw, msgType) }) {
+			return
+		}
+	}
+	a.dispatchClaudeOutput(content, msgType)
+}
+
+func (a *Agent) dispatchClaudeOutput(content []byte, msgType string) {
 	slog.Debug("HandleOutput", "agent_id", a.AgentID(), "type", msgType, "len", len(content))
 	switch msgType {
 	case "stream_event":
@@ -1850,13 +1898,39 @@ func (a *Agent) startOutputReader(scanner *bufio.Scanner) {
 }
 
 func (a *Agent) readOutputLoop(scanner *bufio.Scanner) {
-	a.ReadOutput(scanner, a.handlePendingControlResponse, a.handleOutput)
+	a.ReadOutputWithEOF(scanner, a.handlePendingControlResponse, a.handleOutput, a.joinResumeOutputAtEOF)
 	a.flushHeldAPIError()
+}
+
+// joinResumeOutputAtEOF lets the sole drainer finish before the reader marks
+// the process exited. Turn effects still observe the launch that received them.
+func (a *Agent) joinResumeOutputAtEOF() {
+	if a.resumeOutput == nil {
+		return
+	}
+	if !a.resumeOutput.OutputAdmitted() {
+		if a.IsStopped() {
+			a.resumeOutput.Reject(context.Canceled)
+		} else {
+			a.resumeOutput.Reject(io.EOF)
+		}
+		if !a.resumeOutput.OutputAdmitted() {
+			a.resumeFrames.Discard()
+		}
+	}
+	<-a.resumeFrames.Done()
 }
 
 // flushHeldAPIError reserves the reader's last position after every stdout frame.
 func (a *Agent) flushHeldAPIError() {
 	a.finalHoldOnce.Do(func() {
+		a.joinResumeOutputAtEOF()
+		if !a.resumeOutput.SettingsReady() {
+			if a.readerFinalReservation != nil {
+				close(a.readerFinalReservation)
+			}
+			return
+		}
 		const label = "flush Claude API error at EOF"
 		route, err := a.reserveRoutedClaudeRootOutput(label, func(func()) claudeRootSequence {
 			a.resetTranscriptIndex()

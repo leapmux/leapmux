@@ -100,7 +100,11 @@ Step across chat prompts with [[cmd:chat.previousPrompt]] / [[cmd:chat.nextPromp
 **Windows AltGr layouts:** On a keyboard layout that types characters with `AltGr`, `Ctrl+Alt+E`, `Ctrl+Alt+O`, and `Ctrl+Alt+B` also fire for `AltGr+E`, `AltGr+O`, and `AltGr+B` because Windows reports `AltGr` as `Ctrl+Alt`. Give those three commands other chords in **Preferences → Keyboard Shortcuts** — see [Customizing shortcuts](#customizing-shortcuts).
 {{< /callout >}}
 
-When a turn is running and the composer is empty, `⌘Enter` / `Ctrl+Enter` acts on the input queue in one step: it resumes a paused queue (or opens **Recover login** when paused for authentication recovery), and then triggers **Steer** or **Preempt** on the first queued item that offers it. When the composer has text, an attachment, or a pending prompt, `⌘Enter` / `Ctrl+Enter` submits the composer instead.
+With an empty composer, `⌘Enter` / `Ctrl+Enter` takes the first offered **Steer** or **Preempt** action, including an eligible question answer. It can also resume an ordinary pause. If no action is offered and the Worker reports a login issue, the shortcut opens **Recover login** directly. An advance that reports a new issue can also open the review while the same writable tab remains focused.
+
+A login pause without a current process proposal waits for a refresh. Opening the review alone never resumes, steers or preempts held input. Check the selected scope and explicitly choose **Recover login** to proceed.
+
+When the composer has text, an attachment, or a pending prompt, `⌘Enter` / `Ctrl+Enter` submits the composer instead.
 
 ### Send keys and Send and steer
 

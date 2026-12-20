@@ -27,6 +27,7 @@ export const icon = style({
 export const text = style({
   flex: 1,
   minWidth: 0,
+  overflowWrap: 'anywhere',
 })
 
 /**

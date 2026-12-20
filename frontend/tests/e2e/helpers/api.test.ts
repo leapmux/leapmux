@@ -37,6 +37,7 @@ import {
   listWorkersViaAPI,
   loginViaAPI,
   logoutViaAPI,
+  mintRegistrationKeyViaAPI,
   openAgentViaAPI,
   resetHubSettingsViaAPI,
   signUpViaAPI,
@@ -123,6 +124,34 @@ describe('callHub loopback transport', () => {
     expect(headers.get('Cookie')).toBe('private-session')
     expect(init?.method).toBe('POST')
     expect(init?.body).toBe('{}')
+  })
+})
+
+describe('mintRegistrationKeyViaAPI', () => {
+  const key = 'Az09'.repeat(12)
+
+  it('preserves a generated key for Worker registration', async () => {
+    const transport = vi.fn(async () => Response.json({ registrationKey: key }))
+    vi.stubGlobal('fetch', transport)
+    await expect(mintRegistrationKeyViaAPI(hubUrl, 'session')).resolves.toBe(key)
+    expect(transport).toHaveBeenCalledWith(`${hubUrl}/leapmux.v1.WorkerManagementService/CreateRegistrationKey`, expect.objectContaining({
+      method: 'POST',
+      headers: expect.objectContaining({ Cookie: 'session' }),
+    }))
+  })
+
+  it.each([
+    undefined,
+    null,
+    '',
+    [key],
+    key.slice(1),
+    `${key}a`,
+    `-${key.slice(1)}`,
+    `${key.slice(1)}\n`,
+  ].map(registrationKey => ({ registrationKey })))('rejects an invalid registration key in response %#', async ({ registrationKey }) => {
+    vi.stubGlobal('fetch', async () => Response.json({ registrationKey }))
+    await expect(mintRegistrationKeyViaAPI(hubUrl, 'session')).rejects.toThrow('The Hub returned an invalid Worker registration key.')
   })
 })
 

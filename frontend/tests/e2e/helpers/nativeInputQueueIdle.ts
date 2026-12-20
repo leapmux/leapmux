@@ -29,6 +29,12 @@ export async function readNativeInputQueue(server: AgentWatchServer, agentId: st
   return snapshot
 }
 
+/** Compare queue contents across reads while retaining the Worker boot and queue revision. */
+export async function readNativeQueueState(server: AgentWatchServer, agentId: string) {
+  const { observationSequence: _sequence, ...state } = await readNativeInputQueue(server, agentId)
+  return state
+}
+
 /** Read authoritative input queue state for one acknowledged Worker subscription. */
 export class NativeInputQueueIdleCollector {
   subscribed = false

@@ -90,3 +90,24 @@ func TestAntigravityFailedChildStreamCanReopenAndStop(t *testing.T) {
 	a.streamCancel()
 	a.streamWG.Wait()
 }
+
+func TestRestartChildRoute(t *testing.T) {
+	t.Parallel()
+
+	a, _ := testAgent(t)
+	defer a.streamCancel()
+	child := newCascadeState("child", a.sink.ChildSink("child-agent"), a.generation, false)
+	child.parent = a.root
+	a.cascades[child.id] = child
+	assert.False(t, a.ChildRouteReady("unknown"))
+	assert.False(t, a.ChildRouteReady(a.root.id))
+	assert.False(t, a.ChildRouteReady(child.id))
+	close(child.connected)
+	assert.True(t, a.ChildRouteReady(child.id))
+	a.sessionSwitching = true
+	assert.False(t, a.ChildRouteReady(child.id))
+	a.sessionSwitching = false
+	child.closed = true
+	assert.False(t, a.ChildRouteReady(child.id))
+
+}

@@ -16,7 +16,7 @@ import { workspaceBootstrapTimeoutMs } from '~/api/transport'
 import { onArtifactHistoryChange } from '~/components/artifacts/artifactHistory'
 import { createAgentComposerActionStateStore } from '~/components/chat/agentComposerActionState'
 import { useMarkdownLocalLinks } from '~/components/chat/markdownLocalLinks'
-import { AgentInputKind, AgentInputProcessRecoverySchema, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputRecoveryTargetSchema, AgentInputState, AgentProvider, AgentStartupPromptSchema, AgentStatus, LandmarkKind, MessageSource, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentInputKind, AgentInputProcessRecoverySchema, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputRecoveryTargetSchema, AgentInputState, AgentProvider, AgentRestartConfirmationSchema, AgentStartupPromptSchema, AgentStatus, LandmarkKind, MessageSource, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ArtifactAddressSchema, ArtifactBrowserProvenanceSchema, ArtifactRevisionSchema, ArtifactRevisionViewSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TabArtifactViewMode, TabDisplayMode, TabFileViewMode, TabPresentationSchema } from '~/generated/proto/leapmux/v1/tab_creation_pb'
@@ -34,6 +34,7 @@ import { createDraftTabStore, draftTabLabel } from '~/stores/draftTabs.store'
 import { repoKey } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { tabKey } from '~/stores/tab.helpers'
+import { setTabParent } from '~/stores/tabOps'
 import { workerBrowserInfoStore } from '~/stores/workerBrowserInfo.store'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
@@ -46,6 +47,8 @@ import { useTestStorage } from '~/test-support/persistentStorage'
 import { installControllableResizeObserver } from '~/test-support/resizeObserverStub'
 import { createCanonicalTabPublisher } from '~/test-support/tabPublication'
 import { createTestFloatingWindowStore, createTestTabStores } from '~/test-support/tabStores'
+import { createAgentInputRecoveryOperations } from './agentInputRecoveryOperations'
+import { createAgentRestart } from './agentRestart'
 import { createMobileOverlayState } from './MobileLayout'
 import { mruAgentEditorDeps } from './mruAgentEditorDeps'
 import { createTileRenderer } from './TileRenderer'
@@ -262,6 +265,7 @@ const advanceAgentReadPosition = vi.hoisted(() => vi.fn(async () => ({})))
 const renameTerminal = vi.hoisted(() => vi.fn(async () => ({})))
 const enqueueAgentInput = vi.hoisted(() => vi.fn(async () => ({ snapshot: undefined })))
 const advanceAgentInputQueue = vi.hoisted(() => vi.fn(async (): Promise<{ snapshot: AgentInputQueueSnapshot | undefined }> => ({ snapshot: undefined })))
+const inspectAgentRestart = vi.hoisted(() => vi.fn())
 const listAgentInputRecoveries = vi.hoisted(() => vi.fn())
 const recoverAgentInputProcess = vi.hoisted(() => vi.fn())
 const publishArtifact = vi.hoisted(() => vi.fn())
@@ -275,6 +279,7 @@ vi.mock('~/api/workerRpc', async (importOriginal) => {
     },
     workerAgent: {
       ...actual.workerAgent,
+      inspectAgentRestart,
       renameAgent,
       getAgentMessages,
       getAgentReadPosition,
@@ -346,6 +351,7 @@ function fakeLauncher(drafts: DraftTabStore) {
 }
 
 interface RenderRendererOptions {
+  account?: () => { userId: string, signal: AbortSignal }
   launcher?: Launcher
   onOpenArtifact?: NonNullable<Parameters<typeof createTileRenderer>[0]['onOpenArtifact']>
   onRevealArtifactOrigin?: NonNullable<Parameters<typeof createTileRenderer>[0]['onRevealArtifactOrigin']>
@@ -407,6 +413,26 @@ interface RenderRendererOptions {
 function renderRenderer(s: RendererSetup, focusedTileId: string, options: RenderRendererOptions = {}) {
   const forceScrollToBottomRef = options.forceScrollToBottomRef ?? createImperativeRef<() => void>()
   return render(() => {
+    const queues = options.agentInputQueueStore ?? createAgentInputQueueStore()
+    const signal = new AbortController().signal
+    const workerName = (id: string) => id
+    const restart = createAgentRestart({
+      view: s.view,
+      account: options.account ?? (() => ({ userId: 'user', signal })),
+      layoutState: s.harness.bridge.speculativeState,
+      renderedTabs: () => Object.values(s.harness.bridge.speculativeState()?.tabs ?? {}),
+      writable: () => !options.isActiveWorkspaceArchived?.(),
+      online: () => true,
+      owned: () => true,
+      blocked: () => false,
+      workerName,
+      workspaceName: id => id,
+      reveal: vi.fn(),
+      focused: () => undefined,
+      startupBannerVisible: () => false,
+      queues,
+      recovery: createAgentInputRecoveryOperations({ view: s.view, store: queues, workerName }),
+    })
     const r = createTileRenderer({
       agentComposerActionStates: options.agentComposerActionStates ?? createAgentComposerActionStateStore(),
       // Same factory production uses, so the test exercises the real
@@ -423,7 +449,7 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
         metadata: s.metadata,
         selection: s.selection,
         chatStore: options.chatStore ?? createChatStore(),
-        agentInputQueueStore: options.agentInputQueueStore ?? createAgentInputQueueStore(),
+        agentInputQueueStore: queues,
         controlStore: options.controlStore ?? createControlStore(),
         agentActivityStore: createAgentActivityStore(),
         layoutStore: s.layoutStore,
@@ -487,6 +513,8 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
         activeWorkspace: options.activeWorkspace ?? (() => ({ id: s.workspaceId })),
       },
       tab: {
+        restart,
+        tabItemOps: { restartAction: restart.actionFor },
         handleTabSelect: options.handleTabSelect ?? (() => {}),
         handleTabClose: s.handleTabClose as (tab: Tab) => Promise<boolean>,
         closeTabTree: options.closeTabTree ?? (async () => true),
@@ -555,6 +583,21 @@ afterEach(() => {
   advanceAgentInputQueue.mockReset()
   advanceAgentInputQueue.mockResolvedValue({ snapshot: undefined })
   listAgentInputRecoveries.mockReset()
+  inspectAgentRestart.mockReset().mockImplementation(async (_worker, { agentId }) => {
+    const id = agentId === 'a1'
+      ? 4
+      : 7
+    return {
+      snapshot: create(AgentRestartConfirmationSchema, {
+        agentId,
+        agentProvider: AgentProvider.CODEX,
+        outputGeneration: BigInt(id),
+        processInstanceId: `process-${id}`,
+        agentSessionId: `session-${id}`,
+        sessionLifetimeId: 'lifetime',
+      }),
+    }
+  })
   setupCleanups.splice(0).forEach(dispose => dispose())
   setLayoutBridge(null)
   fileViewerState.props = undefined
@@ -1621,14 +1664,6 @@ describe('TileRenderer close-tile flow', () => {
 // The branch-action guard and the ref it produces are one function now, tested
 // beside it in `~/components/workspace/branchActions.test.ts`.
 
-/**
- * A send must move the transcript to the live tail.
- *
- * `useChatScroll` only auto-scrolls a reader who already sits at the bottom, so
- * nothing else moves a reader who scrolled up into old history. The composer's
- * enqueue handler owns this, and it must scroll BEFORE the RPC: a slow or a
- * failed enqueue must still land the reader on the tail.
- */
 describe('createTileRenderer recovery dialog', () => {
   it('keeps the confirmation and mixed results across responsive editor remounts', async () => {
     const s = createSetup()
@@ -1661,7 +1696,8 @@ describe('createTileRenderer recovery dialog', () => {
       ],
     }))
     const finish = deferred<void>()
-    recoverAgentInputProcess.mockReset().mockImplementation(async (workerId: string) => {
+    recoverAgentInputProcess.mockReset().mockImplementation(async (workerId: string, _request, options) => {
+      options.assertBeforeSend(new AbortController().signal)
       await finish.promise
       if (workerId === 'worker-2')
         throw new Error('The second worker disconnected.')
@@ -1671,8 +1707,8 @@ describe('createTileRenderer recovery dialog', () => {
     })
     const [composerShown, setComposerShown] = createSignal(true)
     renderRenderer(s, tileId, { withComposer: true, composerShown, agentInputQueueStore: queues })
-    await fireEvent.click(screen.getByTestId('queue-pause-button'))
-    await waitFor(() => expect(screen.getByTestId('input-recovery-summary')).toHaveTextContent('1 Codex tab on 1 worker'))
+    await fireEvent.click(screen.getByTestId('queue-pause-banner-resume'))
+    await waitFor(() => expect(screen.getByTestId('input-recovery-summary')).toHaveTextContent('1 Codex tab on worker-1'))
     const dialog = screen.getByTestId('input-recovery-dialog')
 
     // The shell replaces only the editor when the responsive layout changes.
@@ -1680,14 +1716,19 @@ describe('createTileRenderer recovery dialog', () => {
     expect(screen.queryByTestId('agent-editor-panel')).not.toBeInTheDocument()
     expect(screen.getByTestId('input-recovery-dialog')).toBe(dialog)
     setComposerShown(true)
-    await fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Recover all Codex tabs with login issues' }))
-    await fireEvent.click(within(dialog).getByRole('button', { name: 'Recover login' }))
+    await fireEvent.click(within(dialog).getByRole('radio', { name: /All Workers/ }))
+    const confirm = within(dialog).getByRole('button', { name: 'Recover login' })
+    await waitFor(() => expect(confirm).toBeEnabled())
+    await fireEvent.click(confirm)
     expect(recoverAgentInputProcess).toHaveBeenCalledTimes(2)
     expect(recoverAgentInputProcess).toHaveBeenCalledWith(
       'worker-1',
       { agentId: 'a1', recovery: firstRecovery },
       {
         timeoutMs: workspaceBootstrapTimeoutMs(),
+        assertBeforeSend: expect.any(Function),
+        retryUnavailable: false,
+        signal: expect.any(AbortSignal),
       },
     )
     expect(recoverAgentInputProcess).toHaveBeenCalledWith(
@@ -1695,6 +1736,9 @@ describe('createTileRenderer recovery dialog', () => {
       { agentId: 'a2', recovery: secondRecovery },
       {
         timeoutMs: workspaceBootstrapTimeoutMs(),
+        assertBeforeSend: expect.any(Function),
+        retryUnavailable: false,
+        signal: expect.any(AbortSignal),
       },
     )
 
@@ -1703,7 +1747,7 @@ describe('createTileRenderer recovery dialog', () => {
     setComposerShown(true)
     expect(screen.getByTestId('agent-editor-panel')).toHaveAttribute('data-agent-id', 'a2')
     // A second editor cannot replace an approval whose requests are running.
-    await fireEvent.click(screen.getByTestId('queue-pause-button'))
+    await fireEvent.click(screen.getByTestId('queue-pause-banner-resume'))
     expect(screen.getByTestId('input-recovery-dialog')).toBe(dialog)
     expect(listAgentInputRecoveries).toHaveBeenCalledTimes(2)
     expect(within(dialog).getByRole('button', { name: 'Recover login' })).toBeDisabled()
@@ -1719,6 +1763,14 @@ describe('createTileRenderer recovery dialog', () => {
   })
 })
 
+/**
+ * A send must move the transcript to the live tail.
+ *
+ * `useChatScroll` only auto-scrolls a reader who already sits at the bottom, so
+ * nothing else moves a reader who scrolled up into old history. The composer's
+ * enqueue handler owns this, and it must scroll BEFORE the RPC: a slow or a
+ * failed enqueue must still land the reader on the tail.
+ */
 describe('TileRenderer composer send', () => {
   it('keeps both scroll callbacks on the focused tile when another chat mounts', () => {
     const s = createSetup()
@@ -2328,8 +2380,10 @@ describe('createTileRenderer advanceFocusedInputQueue', () => {
     if (options.snapshot)
       agentInputQueueStore.apply('a1', options.snapshot)
     const agentComposerActionStates = createAgentComposerActionStateStore()
+    const [account, setAccount] = createSignal({ userId: 'user', signal: new AbortController().signal })
     let renderer!: ReturnType<typeof createTileRenderer>
     renderRenderer(s, tileId, {
+      account,
       agentInputQueueStore,
       agentComposerActionStates,
       ...(options.archived
@@ -2346,6 +2400,7 @@ describe('createTileRenderer advanceFocusedInputQueue', () => {
       agentInputQueueStore,
       agentComposerActionStates,
       renderer,
+      setAccount,
     }
   }
 
@@ -2468,8 +2523,68 @@ describe('createTileRenderer advanceFocusedInputQueue', () => {
     expect(advanceAgentInputQueue).not.toHaveBeenCalled()
   })
 
+  it('keeps a recovery pause with no proposal even with an offered answer', async () => {
+    const { renderer } = setupAdvance({
+      dispatch: QueuedInputDispatch.STEER,
+      snapshot: create(AgentInputQueueSnapshotSchema, {
+        revision: 1n,
+        pauseReason: AgentInputQueuePauseReason.PROCESS_RECOVERY,
+        items: [
+          {
+            id: 'q',
+            kind: AgentInputKind.QUESTION_ANSWER,
+            state: AgentInputState.QUEUED,
+            canSteer: true,
+          },
+        ],
+      }),
+    })
+    await renderer.advanceFocusedInputQueue()
+    expect(advanceAgentInputQueue).not.toHaveBeenCalled()
+    expect(screen.queryByTestId('input-recovery-dialog')).toBeNull()
+  })
+
+  it.each([2n, 3n])('keeps a clean watch snapshot ahead of an Advance reply at revision %s', async (revision) => {
+    const pending = deferred<{ snapshot: ReturnType<typeof create<typeof AgentInputQueueSnapshotSchema>> }>()
+    advanceAgentInputQueue.mockReturnValueOnce(pending.promise)
+    const { renderer, agentInputQueueStore } = setupAdvance({
+      dispatch: QueuedInputDispatch.STEER,
+      snapshot: create(AgentInputQueueSnapshotSchema, {
+        revision: 1n,
+        items: [
+          {
+            id: 'u',
+            kind: AgentInputKind.USER_MESSAGE,
+            state: AgentInputState.QUEUED,
+            canSteer: true,
+          },
+        ],
+      }),
+    })
+    const press = renderer.advanceFocusedInputQueue()
+    expect(advanceAgentInputQueue).toHaveBeenCalledOnce()
+    const clean = create(AgentInputQueueSnapshotSchema, { revision: 3n })
+    agentInputQueueStore.apply('a1', clean)
+    pending.resolve({
+      snapshot: create(AgentInputQueueSnapshotSchema, {
+        revision,
+        processRecovery: recovery(),
+      }),
+    })
+    await press
+    expect(agentInputQueueStore.get('a1')).toEqual(clean)
+    expect(screen.queryByTestId('input-recovery-dialog')).toBeNull()
+  })
+
   it('opens login recovery directly without an RPC when recovery blocks the queue', async () => {
-    listAgentInputRecoveries.mockResolvedValue({ targets: [] })
+    listAgentInputRecoveries.mockResolvedValue({
+      targets: [
+        create(AgentInputRecoveryTargetSchema, {
+          agentId: 'a1',
+          recovery: recovery(),
+        }),
+      ],
+    })
     const { renderer } = setupAdvance({
       dispatch: QueuedInputDispatch.STEER,
       snapshot: create(AgentInputQueueSnapshotSchema, {
@@ -2494,21 +2609,35 @@ describe('createTileRenderer advanceFocusedInputQueue', () => {
     expect(screen.getByTestId('input-recovery-dialog')).toBeInTheDocument()
   })
 
-  it('opens login recovery after advancing a steerable head while the tab remains focused across a composer remount', async () => {
+  it('opens login recovery after advancing a later answer while the tab remains focused across a composer remount', async () => {
     const pending = deferred<{ snapshot: ReturnType<typeof create<typeof AgentInputQueueSnapshotSchema>> }>()
     advanceAgentInputQueue.mockReturnValueOnce(pending.promise)
-    listAgentInputRecoveries.mockResolvedValue({ targets: [] })
+    listAgentInputRecoveries.mockResolvedValue({
+      targets: [
+        create(AgentInputRecoveryTargetSchema, {
+          agentId: 'a1',
+          recovery: recovery(),
+        }),
+      ],
+    })
     const [composerShown, setComposerShown] = createSignal(true)
     const { renderer } = setupAdvance({
       composerShown,
       dispatch: QueuedInputDispatch.STEER,
       snapshot: create(AgentInputQueueSnapshotSchema, {
         revision: 1n,
-        pauseReason: AgentInputQueuePauseReason.PROCESS_RECOVERY,
+        pauseReason: AgentInputQueuePauseReason.UNSPECIFIED,
         processRecovery: recovery(),
         items: [
           {
+            id: 'feedback',
+            kind: AgentInputKind.CONTROL_FEEDBACK,
+            state: AgentInputState.QUEUED,
+            reorderSegment: 1,
+          },
+          {
             id: 'q1',
+            reorderSegment: 1,
             text: 'yes',
             kind: AgentInputKind.QUESTION_ANSWER,
             state: AgentInputState.QUEUED,
@@ -2570,6 +2699,50 @@ describe('createTileRenderer advanceFocusedInputQueue', () => {
     await press
 
     expect(screen.queryByTestId('input-recovery-dialog')).not.toBeInTheDocument()
+  })
+
+  it.each(['placement', 'account'] as const)('keeps a late Advance from opening recovery after %s changes', async (change) => {
+    const pending = deferred<{ snapshot: ReturnType<typeof create<typeof AgentInputQueueSnapshotSchema>> }>()
+    advanceAgentInputQueue.mockReturnValueOnce(pending.promise)
+    const { s, tileId, renderer, setAccount } = setupAdvance({
+      dispatch: QueuedInputDispatch.STEER,
+      snapshot: create(AgentInputQueueSnapshotSchema, {
+        revision: 1n,
+        items: [
+          {
+            id: 'h1',
+            kind: AgentInputKind.USER_MESSAGE,
+            state: AgentInputState.QUEUED,
+            canSteer: true,
+          },
+        ],
+      }),
+    })
+    const parent = s.addAgent('parent', tileId)
+    s.selection.setActiveById(TabType.AGENT, 'a1')
+    const press = renderer.advanceFocusedInputQueue()
+    expect(advanceAgentInputQueue).toHaveBeenCalledExactlyOnceWith('worker-1', { agentId: 'a1' })
+
+    if (change === 'placement') {
+      const tab = s.view.getAgentTab('a1')!
+      expect(await setTabParent(tab, parent.id)).toBe(true)
+      expect(s.view.getAgentTab('a1')?.parentTabId).toBe(parent.id)
+    }
+    else {
+      setAccount({ userId: 'next', signal: new AbortController().signal })
+    }
+    expect(renderer.focusedAgentId()).toBe('a1')
+    pending.resolve({
+      snapshot: create(AgentInputQueueSnapshotSchema, {
+        revision: 2n,
+        pauseReason: AgentInputQueuePauseReason.PROCESS_RECOVERY,
+        processRecovery: recovery(),
+      }),
+    })
+    await press
+
+    expect(screen.queryByTestId('input-recovery-dialog')).not.toBeInTheDocument()
+    expect(listAgentInputRecoveries).not.toHaveBeenCalled()
   })
 
   it('does not open login recovery if the workspace archives or the subagent becomes read-only while advance is in flight', async () => {
@@ -2972,6 +3145,39 @@ describe('StartupPromptDialog', () => {
     })
 
     expect(screen.getByTestId('agent-startup-prompt-dialog')).toBe(dialogBefore)
+  })
+
+  it('counts a startup banner in an unfocused split only while its chat is displayed', async () => {
+    const s = createSetup()
+    const initialTile = s.layoutStore.focusedTileId()!
+    const rightTile = s.layoutStore.splitTile(initialTile, 'horizontal')!
+    const leftTile = s.layoutStore.owner().findHeirTile(rightTile)!
+    s.addAgent('focused-agent', leftTile, 'Focused', 'worker-1')
+    s.addAgent('restarting-agent', rightTile, 'Restarting', 'worker-1')
+    s.addAgent('other-agent', rightTile, 'Other', 'worker-1')
+    s.metadata.patch('restarting-agent', {
+      agentStatus: AgentStatus.STARTING,
+      startupMessage: 'Waiting for the replacement',
+    })
+    s.selection.setActiveById(TabType.AGENT, 'restarting-agent')
+    s.layoutStore.setFocusedTile(leftTile, s.workspaceId)
+    s.selection.setActiveById(TabType.AGENT, 'focused-agent')
+
+    let renderer!: ReturnType<typeof createTileRenderer>
+    renderRenderer(s, leftTile, {
+      extraTileIds: [rightTile],
+      onRenderer: result => renderer = result,
+    })
+
+    expect(renderer.focusedAgentId()).toBe('focused-agent')
+    const banner = await screen.findByText('Waiting for the replacement')
+    const panel = banner.closest('[role="tabpanel"]')!
+    expect(panel.className).not.toMatch(/tilePaneHidden/)
+    expect(renderer.startupBannerVisible('restarting-agent')).toBe(true)
+
+    s.selection.setActiveById(TabType.AGENT, 'other-agent')
+    expect(panel.className).toMatch(/tilePaneHidden/)
+    expect(renderer.startupBannerVisible('restarting-agent')).toBe(false)
   })
 
   it('does not auto-open for an unfocused split tile and opens when clicking Review instructions', async () => {
@@ -3377,6 +3583,7 @@ describe('StartupPromptDialog', () => {
       chatViewState.props!.onScrollApiReady!({
         readHistoryIntent: () => undefined,
         getScrollState: () => undefined,
+        startupBannerVisible: () => false,
         forceScrollToBottom: vi.fn(),
         noteScrollRange: vi.fn(),
         pageScroll: vi.fn(),
@@ -3500,6 +3707,7 @@ describe('StartupPromptDialog', () => {
       chatViewState.props!.onScrollApiReady!({
         readHistoryIntent: () => undefined,
         getScrollState: () => undefined,
+        startupBannerVisible: () => false,
         forceScrollToBottom: vi.fn(),
         noteScrollRange: vi.fn(),
         pageScroll: vi.fn(),
@@ -3532,6 +3740,7 @@ describe('StartupPromptDialog', () => {
       chatViewState.props!.onScrollApiReady!({
         readHistoryIntent: () => undefined,
         getScrollState: () => undefined,
+        startupBannerVisible: () => false,
         forceScrollToBottom: vi.fn(),
         noteScrollRange: vi.fn(),
         pageScroll: vi.fn(),
@@ -3567,6 +3776,7 @@ describe('StartupPromptDialog', () => {
       chatViewState.props!.onScrollApiReady!({
         readHistoryIntent: () => undefined,
         getScrollState: () => undefined,
+        startupBannerVisible: () => false,
         forceScrollToBottom: vi.fn(),
         noteScrollRange: vi.fn(),
         pageScroll: vi.fn(),

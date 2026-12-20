@@ -9,6 +9,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/optionmap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/sessionstore"
 )
 
 // ompProvider is Oh My Pi's stateless plugin for its native protocol.
@@ -121,4 +122,16 @@ func (ompProvider) ResolveProviderData(content agent.MessageContent) []byte {
 		return content.Original
 	}
 	return resolved
+}
+
+func (ompProvider) ResumeFileIdentity(handle string) (string, bool, error) {
+	if !providerkit.SessionFileHandleIsPath(handle) {
+		return "", false, nil
+	}
+	id, err := restartFileIdentity(handle)
+	return id, true, err
+}
+
+func restartFileIdentity(path string) (string, error) {
+	return sessionstore.ReadJSONLSessionID(path, ohMyPiHeaderSessionID)
 }

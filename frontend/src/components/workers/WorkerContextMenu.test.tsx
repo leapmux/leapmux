@@ -111,6 +111,7 @@ describe('WorkerContextMenu', () => {
     const { isTunnelAvailable } = await import('~/api/platformBridge')
     vi.mocked(isTunnelAvailable).mockReturnValue(true)
     const onDevtools = vi.fn()
+    const onRestartHermesGateway = vi.fn()
     render(() => (
       <ContextSelectionComposer.Provider value={() => ({
         title: 'Recent agent',
@@ -136,6 +137,7 @@ describe('WorkerContextMenu', () => {
             onAddTunnel: vi.fn(),
             onDeleteAllTunnels: vi.fn(),
             onDevtools,
+            onRestartHermesGateway,
             onDeregister: vi.fn(),
           }}
           workerMention="Worker build-box"
@@ -152,6 +154,9 @@ describe('WorkerContextMenu', () => {
     const tunnelIdx = items.indexOf('Add Tunnel…')
     expect(mentionIdx).toBeGreaterThan(-1)
     expect(devToolsIdx).toBe(mentionIdx + 1)
+    expect(items.indexOf('Restart Hermes Gateway…')).toBe(devToolsIdx + 1)
+    screen.getByText('Restart Hermes Gateway…').click()
+    expect(onRestartHermesGateway).toHaveBeenCalledOnce()
     expect(tunnelIdx).toBeGreaterThan(devToolsIdx)
 
     screen.getByTestId('worker-menu-devtools').click()

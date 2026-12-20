@@ -1,5 +1,5 @@
 import type { AgentInputQueueSnapshot, QueuedAgentInput } from '~/generated/proto/leapmux/v1/agent_pb'
-import { AgentInputState, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentInputQueuePauseReason, AgentInputState, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 
 /**
  * Pure browser-side policy for the agent input queue: input-state predicates,
@@ -146,6 +146,11 @@ function workerAdmittedAction(
   return admitted
     ? action
     : undefined
+}
+
+// A pause can outlive the proposal that identified the process.
+export function requiresLoginRecovery(snapshot: AgentInputQueueSnapshot | undefined): boolean {
+  return !!snapshot?.processRecovery || snapshot?.pauseReason === AgentInputQueuePauseReason.PROCESS_RECOVERY
 }
 
 /** The action that the keyboard chord takes, and the row that it acts on. */

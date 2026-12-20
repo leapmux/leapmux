@@ -114,7 +114,7 @@ func (a *Agent) openSession(resumeID string, timeout time.Duration) error {
 	a.lockZCodeSessionLifecycle()
 	snap, err := a.openSessionState(resumeID, timeout)
 	a.unlockZCodeSessionLifecycle()
-	if err == nil {
+	if err == nil && (a.resumeOutput == nil || a.resumeOutput.OutputAdmitted()) {
 		// Goal reporting can call the sink, so it runs outside the lifecycle lock.
 		a.reportZCodeGoal(snap.Session.Target, true)
 	}
@@ -209,7 +209,16 @@ func (a *Agent) openSessionState(resumeID string, timeout time.Duration) (zcodeS
 		if snap.Session.SessionID != resumeID {
 			return zcodeStateSnapshot{}, providerkit.ResumeFailedError(resumeID, errors.New("ZCode returned a different session"))
 		}
-		a.applyCompleteSessionSnapshot(snap)
+		if a.resumeOutput != nil && !a.resumeOutput.OutputAdmitted() {
+			// Subscribe needs only the native address and snapshot watermark.
+			a.Mu.Lock()
+			a.sessionID = resumeID
+			a.lastSeq = snap.Runtime.EventSeq
+			a.resumeSnapshot = &snap
+			a.Mu.Unlock()
+		} else {
+			a.applyCompleteSessionSnapshot(snap)
+		}
 		return snap, nil
 	}
 
@@ -393,6 +402,24 @@ func (a *Agent) subscribe(timeout time.Duration) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", MethodSessionSubscribe, err)
 	}
+	if a.resumeOutput != nil && !a.resumeOutput.OutputAdmitted() {
+		a.Mu.Lock()
+		snap := a.resumeSnapshot
+		valid := snap != nil && a.zcodeSessionLifetimeCurrentLocked(identity)
+		a.Mu.Unlock()
+		if !valid {
+			return errNoZCodeSession
+		}
+		if err := a.resumeOutput.Confirm(agent.ResumeProof{ExpectedID: snap.Session.SessionID, ObservedID: *resp.SessionID}); err != nil {
+			return err
+		}
+		a.Mu.Lock()
+		a.resumeSnapshot = nil
+		a.Mu.Unlock()
+		// The identity proof already established the native lifetime in the Worker.
+		a.applyCompleteSessionSnapshot(*snap)
+		a.reportZCodeGoal(snap.Session.Target, true)
+	}
 	// The receipt's identity applies to ID-less entries too. A session replacement
 	// during this request must not admit its events or watermark to the new lifetime.
 	a.dispatchMu.Lock()
@@ -408,6 +435,7 @@ func (a *Agent) subscribe(timeout time.Duration) error {
 		a.admitZCodeEventLocked(event)
 	}
 	a.unlockZCodeDispatch()
+	a.resumeFrames.Release()
 	if err := a.ensureZCodeReplayThrough(a.Context(), sessionID, *resp.EventSeq, epoch); err != nil {
 		return fmt.Errorf("recover %s events: %w", MethodSessionSubscribe, err)
 	}

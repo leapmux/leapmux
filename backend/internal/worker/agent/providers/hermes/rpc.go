@@ -12,6 +12,7 @@ import (
 	"github.com/coder/quartz"
 	"github.com/coder/websocket"
 
+	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
@@ -750,4 +751,15 @@ func (c *gatewayClient) deliver(frame gatewayFrame) {
 		call.observe(frame.Result)
 	}
 	call.done <- frame
+}
+
+// giveUp also closes ready. The connection can still exist until the
+// failure callback returns, so readiness alone cannot prove membership.
+func (c *gatewayClient) binding() (agent.GatewayBinding, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed || c.conn == nil || c.ctx == nil || c.ctx.Err() != nil || c.failure != nil || !isClosed(c.ready) || c.profileID == "" || c.instance == "" {
+		return agent.GatewayBinding{}, false
+	}
+	return agent.GatewayBinding{InstanceID: c.instance, ProfileID: c.profileID}, true
 }
