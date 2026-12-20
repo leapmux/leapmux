@@ -548,10 +548,6 @@ describe('AgentLaunchFields title', () => {
     vi.clearAllMocks()
   })
 
-  // The pre-filled default has to keep the shape the worker's plan-mode
-  // auto-rename accepts (`^Agent [A-Z][A-Za-z]+$`). A title the user leaves
-  // alone is then still overwritable by a plan title, exactly as the
-  // worker-picked name it replaced was.
   it('keeps a deliberately empty title invalid across remount', async () => {
     const launch = testLaunch('agent', 'w-1', '/tmp')
     const mounted = renderDialog(undefined, launch)
@@ -582,9 +578,7 @@ describe('AgentLaunchFields title', () => {
     renderDialog()
 
     const input = await screen.findByTestId('title-input') as HTMLInputElement
-    // The pool has hundreds of names, so a single re-roll can legitimately
-    // repeat. Click until the value changes rather than asserting one click
-    // differs, which would be flaky by construction.
+    // Independent draws can repeat the same name.
     const first = input.value
     for (let i = 0; i < 50 && input.value === first; i++)
       fireEvent.click(screen.getByTestId('title-regenerate'))

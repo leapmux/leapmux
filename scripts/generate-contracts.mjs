@@ -1336,7 +1336,7 @@ export const EFFORT_AUTO = ${jsonString(v.modelSentinels.effortAuto)} as const
 // ---------------------------------------------------------------------------
 
 export function checkTabNames(v) {
-  mustBe(v.titlePrefixes.agent !== v.titlePrefixes.terminal, 'tab-names.json', 'the agent and terminal title prefixes must differ -- a shared prefix makes "Agent Gabe" and "Terminal Gabe" the same title, and plan-mode auto-rename keys on the agent prefix alone')
+  mustBe(v.titlePrefixes.agent !== v.titlePrefixes.terminal, 'tab-names.json', 'the agent and terminal title prefixes must differ so readers can distinguish tabs with the same name')
   for (let i = 1; i < v.names.length; i++) {
     mustBe(v.names[i - 1] < v.names[i], 'tab-names.json', `names must be sorted: ${jsonString(v.names[i])} follows ${jsonString(v.names[i - 1])}`)
   }

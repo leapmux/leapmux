@@ -176,9 +176,7 @@ describe('TerminalLaunchFields title', () => {
     renderDialog()
 
     const input = await screen.findByTestId('title-input') as HTMLInputElement
-    // The pool has hundreds of names, so a single re-roll can legitimately
-    // repeat. Click until the value changes rather than asserting one click
-    // differs, which would be flaky by construction.
+    // Independent draws can repeat the same name.
     const first = input.value
     for (let i = 0; i < 50 && input.value === first; i++)
       fireEvent.click(screen.getByTestId('title-regenerate'))

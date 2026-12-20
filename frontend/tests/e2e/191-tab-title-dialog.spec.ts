@@ -1,11 +1,17 @@
 import type { Locator, Page } from '@playwright/test'
 import { expect } from '@playwright/test'
+import { TAB_NAMES } from '~/generated/contracts/tab-names'
 import { frontendRoot } from '~/test-support/sourceTree'
 import { test } from './fixtures'
 import { openLocalDraft } from './helpers/localDraft'
 import { branchGroupRow, clickBranchMenuItem, loginViaToken, openAgentLauncher, openTerminalLauncher, openWorkspace, selectedTabRow, setWorkingDir, tabById, visibleLauncher, waitForWorker } from './helpers/ui'
 import { listAgentsViaAPI, listTerminalsViaAPI, waitForWorkerTabTitle } from './helpers/workerTabs'
 import { createGitRepo, createWorkspaceWithWorktreeViaAPI } from './helpers/worktree'
+
+async function expectPooledTitle(input: Locator, prefix: 'Agent' | 'Terminal') {
+  await expect(input).toHaveValue(new RegExp(`^${prefix} [A-Z][A-Za-z]+$`))
+  expect(TAB_NAMES).toContain((await input.inputValue()).slice(prefix.length + 1))
+}
 
 // Title persistence checks read the Worker's stored, cleaned title through its RPC.
 // The sidebar can reflect private local metadata before the Worker stores that title.
@@ -47,17 +53,14 @@ test.describe('Tab title in the create dialogs', () => {
 
     const titleInput = dialog.getByTestId('title-input')
 
-    // The default carries the shape the worker's plan-mode auto-rename
-    // accepts, so a title left alone stays overwritable by a plan title.
-    await expect(titleInput).toHaveValue(/^Agent [A-Z][A-Za-z]+$/)
+    await expectPooledTitle(titleInput, 'Agent')
 
-    // Re-roll until the value moves: the pool holds hundreds of names, so one
-    // click can legitimately draw the same one.
+    // Independent draws can repeat the same name.
     const first = await titleInput.inputValue()
     for (let i = 0; i < 50 && await titleInput.inputValue() === first; i++)
       await dialog.getByTestId('title-regenerate').click()
     await expect(titleInput).not.toHaveValue(first)
-    await expect(titleInput).toHaveValue(/^Agent [A-Z][A-Za-z]+$/)
+    await expectPooledTitle(titleInput, 'Agent')
 
     // An emptied title blocks submit rather than letting the worker silently
     // re-name the tab from its own pool.
@@ -92,7 +95,7 @@ test.describe('Tab title in the create dialogs', () => {
     await waitForWorker(page)
 
     const titleInput = dialog.getByTestId('title-input')
-    await expect(titleInput).toHaveValue(/^Terminal [A-Z][A-Za-z]+$/)
+    await expectPooledTitle(titleInput, 'Terminal')
 
     // The Shell chip's refresh button inside its popover exercises the hook's manual retry.
     await dialog.getByTestId('shell-select-menu-trigger').click()
@@ -151,12 +154,12 @@ test.describe('Tab title in the create dialogs', () => {
 
     await dialog.getByRole('radio', { name: 'Create New Worktree', exact: true }).click()
     const titleInput = dialog.getByTestId('title-input')
-    await expect(titleInput).toHaveValue(/^Agent [A-Z][A-Za-z]+$/)
+    await expectPooledTitle(titleInput, 'Agent')
 
     // The generated prefix follows the toggle, so the tab never carries the
     // other kind's name...
     await dialog.getByRole('radio', { name: 'Terminal' }).click()
-    await expect(titleInput).toHaveValue(/^Terminal [A-Z][A-Za-z]+$/)
+    await expectPooledTitle(titleInput, 'Terminal')
 
     // ...but a name the user typed survives the flip.
     await titleInput.fill('  Auth   fix  ')

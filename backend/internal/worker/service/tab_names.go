@@ -17,11 +17,8 @@ import (
 // with no --title -- which is why the pool cannot live in the frontend alone:
 // that arrangement left CLI-created tabs nameless.
 
-// pickTabName returns a uniformly random name from the pool. With hundreds of
-// names, collisions are improbable for typical workspaces; we chose
-// random-with-collisions over query-the-DB-to-dedup because the spawn hot
-// path doesn't need a name uniqueness invariant -- duplicates are cosmetic
-// and the user can rename either tab.
+// pickTabName draws uniformly without checking existing titles. Duplicates
+// are cosmetic, so opening a tab needs no database query for uniqueness.
 func pickTabName() string {
 	return contracts.TabNames[rand.IntN(len(contracts.TabNames))]
 }

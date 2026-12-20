@@ -1944,13 +1944,34 @@ describe('checkTabNames', () => {
     expect(checkTabNames(readContract('tab-names'))).toEqual({})
   })
 
+  it('covers the alphabet without letting any initial dominate the pool', () => {
+    const { names } = readContract('tab-names')
+    const byInitial = Object.groupBy(names, name => name[0])
+    expect(Object.keys(byInitial)).toHaveLength(26)
+    for (const [initial, group] of Object.entries(byInitial))
+      expect(group.length / names.length, initial).toBeLessThanOrEqual(0.055)
+  })
+
+  it('keeps names distinct when readers miss a repeated letter or confuse similar glyphs', () => {
+    const { names } = readContract('tab-names')
+    // Check each misreading separately. Combining them also merges distinct names.
+    const misreadings = [
+      name => name.replace(/(.)\1+/g, '$1'),
+      name => name.replaceAll('l', 'i'),
+      name => name.replaceAll('b', 'd'),
+      name => name.replace(/^Il/, 'I'),
+    ]
+    for (const misread of misreadings) {
+      const groups = Object.values(Object.groupBy(names, misread))
+      expect(groups.filter(group => group.length > 1)).toEqual([])
+    }
+  })
+
   it('accepts a well-formed contract', () => {
     expect(checkTabNames(ok())).toEqual({})
   })
 
   // Equal prefixes collapse "Agent Gabe" and "Terminal Gabe" into one title.
-  // Plan mode uses the agent prefix for automatic renames. It could then
-  // overwrite terminal titles.
   it('rejects equal title prefixes', () => {
     expectContractError(
       () => checkTabNames({

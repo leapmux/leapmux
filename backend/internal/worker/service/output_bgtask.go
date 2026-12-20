@@ -1189,10 +1189,8 @@ func (s *agentOutputSink) resolveStoredChildAgent(ctx context.Context, reg bgTas
 	// ways, and both are routine: the provider had none to give (Claude's
 	// routeSubagentMessage passes "" by design, and Codex's collabChildTitle
 	// answers "" for a thread it has not titled yet), or cleaning removed
-	// every character of the one it gave. Both take the SAME fallback
-	// OpenAgent takes, so one rule titles every untitled agent row, and two
-	// untitled subagents stay apart in the tab strip -- a fixed literal would
-	// label them identically.
+	// every character of the one it gave. Use the same pool as OpenAgent
+	// so untitled subagents are less likely to share a label.
 	//
 	// CreateChildAgent marks title_auto_generated = 1. When a later
 	// EnsureChildAgent arrives with a non-empty cleaned title,

@@ -3,10 +3,8 @@ import { describe, expect, it } from 'vitest'
 import { AGENT_TITLE_PREFIX, TAB_NAMES, TERMINAL_TITLE_PREFIX } from '~/generated/contracts/tab-names'
 import { randomAgentTitle, randomTerminalTitle } from '~/lib/tabTitles'
 
-// The shape the WORKER's plan-mode auto-rename accepts. A pre-filled title
-// that stopped matching would silently stop being overwritable by a plan
-// title, so this is asserted here and not only in the Go suite.
-const AGENT_AUTO_TITLE = new RegExp(`^${AGENT_TITLE_PREFIX} [A-Z][A-Za-z]+$`)
+// The shape keeps titles readable. Plan mode checks title_auto_generated.
+const AGENT_TITLE_SHAPE = new RegExp(`^${AGENT_TITLE_PREFIX} [A-Z][A-Za-z]+$`)
 
 describe('randomAgentTitle', () => {
   it('draws a name from the shared pool', () => {
@@ -18,8 +16,8 @@ describe('randomAgentTitle', () => {
     }
   })
 
-  it('produces the shape the worker treats as auto-generated', () => {
-    expect(randomAgentTitle()).toMatch(AGENT_AUTO_TITLE)
+  it('joins the prefix and one capitalized name with a space', () => {
+    expect(randomAgentTitle()).toMatch(AGENT_TITLE_SHAPE)
   })
 
   // A picker that collapsed to one name (a lost Math.random, an off-by-one on
@@ -48,9 +46,7 @@ describe('randomTerminalTitle', () => {
     }
   })
 
-  // A terminal title must not read as an auto-generated AGENT title, or the
-  // worker's plan-mode rename would treat a terminal's name as overwritable.
-  it('does not match the agent auto-title shape', () => {
-    expect(randomTerminalTitle()).not.toMatch(AGENT_AUTO_TITLE)
+  it('uses a distinct prefix from agent titles', () => {
+    expect(randomTerminalTitle()).not.toMatch(AGENT_TITLE_SHAPE)
   })
 })
