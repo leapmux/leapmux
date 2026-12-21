@@ -14,7 +14,6 @@ import type { Sidebar } from '~/generated/proto/leapmux/v1/section_pb'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
 
 import { createEffect, createMemo, createSignal, onCleanup } from 'solid-js'
-import { usePreferences } from '~/context/PreferencesContext'
 import { registerSidebarFileTreeOps } from '~/lib/fileTreeOps'
 import { focusedRepoKeyFromTab, gitStatusProbePath } from '~/stores/repoGit'
 import { buildSectionDef } from './buildSectionDef'
@@ -53,7 +52,6 @@ export interface SidebarCommonProps
  */
 export function useSidebarCore(props: SidebarCommonProps, side: Sidebar) {
   const store = props.sectionStore
-  const prefs = usePreferences()
 
   // Captured from CollapsibleSidebar's expandSectionRef callback.
   let expandSection: ((sectionId: string) => void) | undefined
@@ -200,7 +198,7 @@ export function useSidebarCore(props: SidebarCommonProps, side: Sidebar) {
     filesSectionHandle,
     setFilesSectionHandle,
     get showArtifacts() { return props.showArtifacts },
-    get showUsage() { return prefs.showSidebarUsageStrip() },
+    get showUsage() { return props.showUsage },
     get artifactWorkers() { return props.artifactWorkers },
     get openArtifacts() { return props.openArtifacts },
     get activeArtifactTarget() { return props.activeArtifactTarget },

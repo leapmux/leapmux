@@ -10,6 +10,11 @@ import (
 	"testing"
 	"time"
 
+	// TestParseUsageRange needs a zone with daylight saving time, which
+	// time.FixedZone cannot express. The embedded database lets LoadLocation
+	// find one on hosts without a zone database, such as the Windows runners.
+	_ "time/tzdata"
+
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
 	"github.com/stretchr/testify/assert"

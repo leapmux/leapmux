@@ -103,6 +103,7 @@ function context(over: Partial<SectionDefContext> = {}): SectionDefContext {
     activeBackgroundTasksFailed: false,
     attentionItems: [],
     showArtifacts: true,
+    showUsage: true,
   }
   return Object.defineProperties(base, Object.getOwnPropertyDescriptors(over)) as unknown as SectionDefContext
 }

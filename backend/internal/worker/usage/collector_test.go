@@ -167,8 +167,12 @@ func TestQuotaCollectorCacheSingleflightRetryAfterAndIsolation(t *testing.T) {
 	assert.Equal(t, int32(1), claudeCalls.Load())
 	assert.Equal(t, int32(1), codexCalls.Load())
 	assert.GreaterOrEqual(t, notifyCount.Load(), int32(1))
-	require.Len(t, results[0].Snapshots, 1)
-	assert.InDelta(t, 0.42, results[0].Snapshots[0].GetUtilization(), 1e-9)
+	// A caller can start after the shared poll ends and be served from cache.
+	// That caller must still read the polled snapshot, so every caller holds it.
+	for i, resp := range results {
+		require.Len(t, resp.Snapshots, 1, "caller %d", i)
+		assert.InDelta(t, 0.42, resp.Snapshots[0].GetUtilization(), 1e-9, "caller %d", i)
+	}
 
 	// Verify per-provider error isolation: Codex error recorded while Claude succeeded.
 	var codexStatus *leapmuxv1.UsageQuotaRefreshStatus
@@ -226,6 +230,58 @@ func TestQuotaCollectorCacheSingleflightRetryAfterAndIsolation(t *testing.T) {
 	_, err = collector.Refresh(t.Context(), []leapmuxv1.AgentProvider{leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX}, false)
 	require.NoError(t, err)
 	assert.Equal(t, int32(2), codexCalls.Load())
+}
+
+func TestQuotaCollectorReportsRejectedSnapshotAndKeepsTheFetch(t *testing.T) {
+	t.Parallel()
+
+	clock := testutil.NewQuartzMock(t)
+	clock.Set(time.Date(2026, 12, 21, 12, 0, 0, 0, time.UTC))
+	st, _ := openTestUsageStore(t, clock)
+
+	claude := leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE
+	var polls atomic.Int32
+	plugin := &stubUsageProvider{
+		pollFn: func(context.Context, agent.StoredSessionQuery) (agent.UsageQuotaPollResult, error) {
+			polls.Add(1)
+			u := 0.5
+			return agent.UsageQuotaPollResult{
+				Snapshots: []agent.UsageQuotaObservation{{
+					BucketKey:   "five_hour",
+					Utilization: &u,
+					// Outside the CHECK range of usage_quota_snapshots.status, so the store rejects the snapshot.
+					Status:     leapmuxv1.UsageQuotaStatus(99),
+					ObservedAt: clock.Now().UTC(),
+				}},
+			}, nil
+		},
+	}
+	reg, err := agent.NewRegistry(testStubRegistration(claude, plugin))
+	require.NoError(t, err)
+
+	var notifyCount atomic.Int32
+	collector := NewQuotaCollector(QuotaCollectorConfig{
+		Store:          st,
+		Registry:       reg,
+		Clock:          clock,
+		OnQuotaChanged: func(context.Context) { notifyCount.Add(1) },
+	})
+
+	resp, err := collector.Refresh(t.Context(), []leapmuxv1.AgentProvider{claude}, false)
+	require.NoError(t, err)
+	require.Len(t, resp.ProviderStatuses, 1)
+	assert.Contains(t, resp.ProviderStatuses[0].ErrorMessage, "CHECK constraint failed")
+	assert.False(t, resp.ProviderStatuses[0].ServedFromCache)
+	assert.Empty(t, resp.Snapshots)
+	assert.Zero(t, notifyCount.Load(), "a rejected snapshot changes no stored quota")
+
+	// The poll succeeded, so a local store failure does not make the provider
+	// due again: a refresh within the cache TTL serves from cache.
+	cached, err := collector.Refresh(t.Context(), []leapmuxv1.AgentProvider{claude}, false)
+	require.NoError(t, err)
+	assert.Equal(t, int32(1), polls.Load())
+	require.Len(t, cached.ProviderStatuses, 1)
+	assert.True(t, cached.ProviderStatuses[0].ServedFromCache)
 }
 
 func TestQuotaCollectorRecordPassivePersistsNotifiesWithoutActivePoll(t *testing.T) {

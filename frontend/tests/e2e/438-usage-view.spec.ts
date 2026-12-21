@@ -48,6 +48,16 @@ interface UsageLimitsCLI {
   }>
 }
 
+interface UsageSessionsCLI {
+  sessions: Array<{
+    provider: string
+    agent_id?: string
+    is_live_tab?: boolean
+    turns: number
+    total_tokens: number
+  }>
+}
+
 test('covers Usage tab, sidebar strip, quick popover, launcher badge, operational control, preferences, reload, and CLI parity', async ({
   page,
   leapmuxServer,
@@ -335,8 +345,13 @@ test('covers Usage tab, sidebar strip, quick popover, launcher badge, operationa
     await expect(restoredUsageView.getByTestId('usage-hero-value')).not.toHaveText('0')
     await expect(visibleOnly(page.getByTestId('usage-sidebar-footer')).first()).toBeVisible()
 
-    // 13. Control CLI JSON parity: `leapmux usage overview --json` & `leapmux usage limits --json`.
+    // 13. Control CLI JSON parity: `leapmux usage`, `usage overview`, `usage limits`, and `usage sessions`.
     const cli = await mintCLITokenForAdmin(leapmuxServer)
+    // Without a subcommand, `leapmux usage` runs `usage overview` over its default 7-day range.
+    const defaultOverviewJson = await runCLI(cli, ['usage']) as UsageOverviewCLI
+    expect(defaultOverviewJson.turns).toBeGreaterThanOrEqual(1)
+    expect(defaultOverviewJson.providers.some(p => p.provider === 'Codex' && p.total_tokens >= 128_000)).toBe(true)
+
     const overviewJson = await runCLI(cli, ['usage', 'overview', '--range', '30d']) as UsageOverviewCLI
     expect(overviewJson.total_tokens).toBeGreaterThanOrEqual(128_000)
     expect(overviewJson.turns).toBeGreaterThanOrEqual(1)
@@ -347,5 +362,20 @@ test('covers Usage tab, sidebar strip, quick popover, launcher badge, operationa
     expect(codexQuota).toBeDefined()
     expect(codexQuota?.utilization ?? 0).toBeGreaterThanOrEqual(0.92)
     expect(codexQuota?.workers.length).toBeGreaterThanOrEqual(1)
+
+    // The shared dev Worker also holds the Codex sessions of other specs, so a
+    // generous limit keeps this tab's session in the newest-first list.
+    const sessionsJson = await runCLI(cli, [
+      'usage',
+      'sessions',
+      '--provider',
+      'codex',
+      '--limit',
+      '1000',
+    ]) as UsageSessionsCLI
+    const liveSession = sessionsJson.sessions.find(s => s.agent_id === agentId)
+    expect(liveSession).toMatchObject({ provider: 'Codex', is_live_tab: true })
+    expect(liveSession?.turns).toBeGreaterThanOrEqual(1)
+    expect(liveSession?.total_tokens).toBeGreaterThanOrEqual(128_000)
   })
 })

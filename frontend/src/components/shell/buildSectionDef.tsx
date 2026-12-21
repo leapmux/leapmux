@@ -90,8 +90,6 @@ export interface SectionDefContext
   setArtifactsSectionHandle: (handle: ArtifactsSectionHandle | undefined) => void
   artifactsCount?: Accessor<number> | undefined
   setArtifactsCount?: ((count: number) => void) | undefined
-  /** Whether the Usage sidebar section is visible (defaults to true when omitted). */
-  showUsage?: boolean | undefined
 }
 
 function AttentionToggle(props: { count: number, expanded: boolean, onChange: (visible: boolean) => void }) {
@@ -709,7 +707,7 @@ export function buildSectionDef(
       defaultOpen: true,
       collapsible: true,
       draggable: true,
-      visible: ctx.showUsage !== false,
+      visible: ctx.showUsage,
       ...(defaultSize !== undefined
         ? { defaultSize }
         : {}),

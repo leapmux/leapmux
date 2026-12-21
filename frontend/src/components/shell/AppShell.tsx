@@ -3352,6 +3352,7 @@ export const AppShell: Component = () => {
     onExpandSectionRef: registerExpandSection,
     onActivateLocalLink: handleActivateLocalLink,
     get showArtifacts() { return showArtifacts() },
+    get showUsage() { return preferences.showSidebarUsageStrip() },
     get artifactWorkers() { return activeWorkspaceArtifactWorkers() },
     get openArtifacts() { return activeWorkspaceOpenArtifacts() },
     get activeArtifactTarget() { return activeArtifactTarget() },

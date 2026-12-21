@@ -5,14 +5,14 @@ type: docs
 weight: 11
 ---
 
-The **Usage** view aggregates token metrics, estimated API-equivalent costs, subscription quota headroom, credit balances, active burning tabs, and scheduled usage-limit retries across all connected Workers and coding-agent providers. Open it at any time with `Cmd+U` (`Ctrl+U` on Linux and Windows), from the collapsible **Usage** section in the left sidebar, or from the collapsed sidebar rail pill.
+The **Usage** view aggregates token metrics, estimated API-equivalent costs, subscription quota headroom, credit balances, active burning tabs, and scheduled usage-limit retries across all connected Workers and coding-agent providers. Open it with `⌘U` / `Ctrl+U`, from the collapsible **Usage** section in the left sidebar, or from the collapsed sidebar rail pill.
 
 {{< video-clip src="usage-dashboard" alt="Walkthrough of the Usage dashboard toggling Cache Read on the daily stacked chart, switching to Limits to inspect rolling quota windows and credit balances, expanding a session in Sessions to inspect per-turn token buckets, and opening the frosted sidebar Usage Limits quick popover" caption="Inspect daily token buckets and cache efficiency in Overview, rolling quota windows and balances in Limits, per-turn breakdowns in Sessions, and live headroom from the sidebar quick popover." >}}
 
 ## Sidebar Usage section and quick popover
 
 {{< tip-of-the-day >}}
-Click the Usage section in the sidebar (or press Cmd+U / Ctrl+U) to inspect tightest quota windows, balances, and active burning tabs across every Worker.
+Click the Usage section in the sidebar (or press [[cmd:app.openUsage]]) to inspect tightest quota windows, balances, and active burning tabs across every Worker.
 {{< /tip-of-the-day >}}
 
 Every workspace includes a collapsible **Usage** section right below **Workers** in the left sidebar, expanded by default. You can collapse, reorder, or drag it to the right sidebar like any other sidebar section. When the sidebar collapses to its 45px rail, a compact pill icon displays the tightest active utilization percentage.
@@ -28,7 +28,7 @@ Clicking the sidebar summary opens the frosted **Usage Limits** quick popover:
 
 ## Overview mode
 
-The **Usage** workspace tab (`Cmd+U` / `Ctrl+U`) is deduplicated per workspace — pressing the shortcut again focuses the existing Usage tab instead of opening a second one.
+The **Usage** workspace tab (`⌘U` / `Ctrl+U`) is deduplicated per workspace — pressing the shortcut again focuses the existing Usage tab instead of opening a second one.
 
 **Overview** combines quota urgency and historical spend in one scrollable dashboard:
 

@@ -55,6 +55,16 @@ func newDevinUsageStore(t *testing.T, home string) *sql.DB {
 	return agenttest.NewFixtureDB(t, path, devinUsageStoreDDL)
 }
 
+// clearDevinDataDirEnv clears each variable that devinDataDir reads. A test agent has no
+// environment observation, so it resolves sessions.db from the process environment. With
+// both variables empty, it resolves the same path under the home directory of the test as
+// newDevinUsageStore. Otherwise a runner's APPDATA points it at another directory on Windows.
+func clearDevinDataDirEnv(t *testing.T) {
+	t.Helper()
+	t.Setenv("XDG_DATA_HOME", "")
+	t.Setenv("APPDATA", "")
+}
+
 func insertDevinUsageNode(t *testing.T, db *sql.DB, sessionID string, nodeID int64, parentNodeID any, chatMessage string, createdAt int64, metadata string) {
 	t.Helper()
 	_, err := db.Exec(
@@ -71,7 +81,7 @@ func insertDevinUsageNode(t *testing.T, db *sql.DB, sessionID string, nodeID int
 //     matching ScanUsageHistory
 //   - AfterWaitCleanup drains usageWork cleanly via CloseAndWait
 func TestDevinLiveSessionsDBCaptureResumeWatermarkAndParity(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", "")
+	clearDevinDataDirEnv(t)
 	home := t.TempDir()
 	db := newDevinUsageStore(t, home)
 	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
@@ -157,7 +167,7 @@ func TestDevinLiveSessionsDBCaptureResumeWatermarkAndParity(t *testing.T) {
 // autonomous -> failed prompt -> prompted (SendPreparedPrompt with empty inputID)
 // -> prompted with both agent_stopped stats and session/prompt usage (no double-count).
 func TestDevinFallbackMultiTurnWithoutSessionsDB(t *testing.T) {
-	t.Setenv("XDG_DATA_HOME", "")
+	clearDevinDataDirEnv(t)
 	p := newDevinPeer(t, nil)
 	p.agent.SetModelForTest("claude-sonnet-4-6")
 

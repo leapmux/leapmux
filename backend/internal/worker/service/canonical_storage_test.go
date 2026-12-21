@@ -335,6 +335,12 @@ func TestAllDatetimeColumnsStoreCanonicalLayout(t *testing.T) {
 		ModelPattern: "custom-model",
 		UpdatedAt:    sqltime.NewSQLiteTime(now),
 	}))
+	require.NoError(t, queries.UpsertUsageQuotaRefreshState(ctx, gendb.UpsertUsageQuotaRefreshStateParams{
+		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		LastFetchedAt: sqltime.SQLiteNullTimeOf(now),
+		RetryAfter:    sqltime.SQLiteNullTimeOf(now.Add(time.Minute)),
+		UpdatedAt:     sqltime.NewSQLiteTime(now),
+	}))
 
 	offenders, columns, err := sqlitedb.FindNonCanonicalDatetimes(ctx, sqlDB, "goose_db_version")
 	require.NoError(t, err)

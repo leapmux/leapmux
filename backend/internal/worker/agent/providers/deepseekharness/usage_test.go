@@ -227,8 +227,9 @@ func TestDeepSeekLiveQuotaRefresherBalanceProfileAndRace(t *testing.T) {
 	res, err := a.RefreshUsageQuota(context.Background())
 	require.NoError(t, err)
 
+	// RefreshUsageQuota issues the two calls concurrently, so either may arrive first.
 	calledMu.Lock()
-	assert.Equal(t, []string{"account/getBalance", "account/getProfile"}, calledMethods)
+	assert.ElementsMatch(t, []string{"account/getBalance", "account/getProfile"}, calledMethods)
 	calledMu.Unlock()
 
 	require.NotNil(t, res.Account)

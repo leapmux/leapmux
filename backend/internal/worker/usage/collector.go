@@ -290,6 +290,20 @@ func (c *QuotaCollector) refreshOne(
 		res, err := c.pollProvider(pollCtx, provider)
 		nowAfter := c.clock.Now().UTC()
 
+		// Store the polled snapshots before the state below marks the provider
+		// fresh. checkCacheLocked lets a caller skip the poll while the provider
+		// is fresh, and that caller reads the snapshots from the store.
+		updated := false
+		var persistErr error
+		if err == nil && (res.Account != nil || len(res.Snapshots) > 0) {
+			var identityKey string
+			if res.Account != nil {
+				identityKey = res.Account.IdentityKey
+			}
+			persistErr = c.store.UpsertQuotaSnapshots(pollCtx, provider, identityKey, res.Account, res.Snapshots)
+			updated = persistErr == nil
+		}
+
 		c.mu.Lock()
 		st := c.states[provider]
 		if st == nil {
@@ -345,22 +359,11 @@ func (c *QuotaCollector) refreshOne(
 		if !retryAfter.IsZero() && retryAfter.After(nowAfter) {
 			status.RetryAfter = retryAfter.Format(time.RFC3339)
 		}
-		if err != nil {
+		switch {
+		case err != nil:
 			status.ErrorMessage = err.Error()
-			return refreshOneOutcome{status: status, updated: false}, nil
-		}
-
-		updated := false
-		if res.Account != nil || len(res.Snapshots) > 0 {
-			var identityKey string
-			if res.Account != nil {
-				identityKey = res.Account.IdentityKey
-			}
-			if persistErr := c.store.UpsertQuotaSnapshots(pollCtx, provider, identityKey, res.Account, res.Snapshots); persistErr != nil {
-				status.ErrorMessage = persistErr.Error()
-				return refreshOneOutcome{status: status, updated: false}, nil
-			}
-			updated = true
+		case persistErr != nil:
+			status.ErrorMessage = persistErr.Error()
 		}
 		return refreshOneOutcome{status: status, updated: updated}, nil
 	})
