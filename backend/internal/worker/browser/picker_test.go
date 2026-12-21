@@ -1850,6 +1850,33 @@ func TestCropPNGSubtractsClippedNegativeMargin(t *testing.T) {
 	mu.Unlock()
 }
 
+func TestCropPNGStaysWithinViewportToPreserveFixedLayout(t *testing.T) {
+	t.Parallel()
+	f := newSessionFixture(t, nil)
+	hookPickAnswers(f)
+	var mu sync.Mutex
+	var beyondViewport []bool
+	f.server.hook("Page.captureScreenshot", func(params json.RawMessage) (any, error) {
+		var p struct {
+			CaptureBeyondViewport bool `json:"captureBeyondViewport"`
+		}
+		_ = json.Unmarshal(params, &p)
+		mu.Lock()
+		beyondViewport = append(beyondViewport, p.CaptureBeyondViewport)
+		mu.Unlock()
+		return map[string]any{"data": base64.StdEncoding.EncodeToString([]byte("png"))}, nil
+	})
+	s := f.session("tab-pick-within-viewport", "")
+	f.open(s)
+	p := pageOf(t, s, "")
+
+	assert.Equal(t, []byte("png"), p.cropPNG(t.Context(), &leapmuxv1.BrowserRect{X: 600, Y: 540, Width: 96, Height: 36}))
+	mu.Lock()
+	require.Len(t, beyondViewport, 1)
+	assert.False(t, beyondViewport[0], "cropPNG must not set captureBeyondViewport, which hides scrollbars and shifts position:fixed right-aligned elements")
+	mu.Unlock()
+}
+
 func TestPickerPointerSkipsHitTestForNonIframeChildren(t *testing.T) {
 	t.Parallel()
 	f := newSessionFixture(t, nil)
