@@ -580,7 +580,7 @@ describe('ArtifactsSection', () => {
       />
     ))
     fireEvent.click(screen.getByRole('radio', { name: 'All' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Load more' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Load More' }))
     await screen.findByText('B-earlier')
     expect(list.mock.calls.at(-1)).toEqual([
       'B',
@@ -601,7 +601,7 @@ describe('ArtifactsSection', () => {
       b.reject(new Error('network'))
     await settle()
     expect(screen.getByText('B-item')).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Load more' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Load More' })).toBeDisabled()
     exact.reject(new ChannelError('rpc', 'denied', { code: Code.PermissionDenied }))
     await settle()
 
@@ -609,7 +609,7 @@ describe('ArtifactsSection', () => {
     if (outcome === 'success') {
       expect(screen.getByText('B-item')).toBeVisible()
       expect(screen.getByText('B-earlier')).toBeVisible()
-      expect(screen.getByRole('button', { name: 'Load more' })).toBeDisabled()
+      expect(screen.getByRole('button', { name: 'Load More' })).toBeDisabled()
       expect(screen.queryByText('B-new')).toBeNull()
       handle!.locateArtifact('B', 'B-item')
       await settle()
@@ -619,7 +619,7 @@ describe('ArtifactsSection', () => {
     else {
       expect(screen.queryByText('B-item')).toBeNull()
       expect(screen.queryByText('B-earlier')).toBeNull()
-      expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Load More' })).toBeNull()
       expect(screen.getByRole('button', { name: 'Retry' })).toBeVisible()
     }
     if (outcome === 'pending')
@@ -630,7 +630,7 @@ describe('ArtifactsSection', () => {
     expect(screen.queryByText('B-item')).toBeNull()
     if (outcome === 'success') {
       expect(screen.getByText('B-new')).toBeVisible()
-      fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Load More' }))
       await screen.findByText('B-tail')
       expect(list.mock.calls.at(-1)).toEqual([
         'B',
@@ -640,7 +640,7 @@ describe('ArtifactsSection', () => {
     }
     else {
       expect(screen.queryByText('B-new')).toBeNull()
-      expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Load More' })).toBeNull()
     }
   })
 
@@ -679,7 +679,7 @@ describe('ArtifactsSection', () => {
     ))
     fireEvent.click(screen.getByRole('radio', { name: 'All' }))
     await screen.findByText('B-item')
-    expect(screen.getByRole('button', { name: 'Load more' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Load More' })).toBeEnabled()
 
     bCatalog = preparing.promise
     list.mockClear()
@@ -708,7 +708,7 @@ describe('ArtifactsSection', () => {
     await settle()
     expect(screen.getByText('A-item')).toBeVisible()
     expect(screen.queryByText('B-item')).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Load More' })).toBeNull()
     expect(onCountChange).toHaveBeenLastCalledWith(1)
     expect(scroll).not.toHaveBeenCalled()
 
@@ -716,13 +716,13 @@ describe('ArtifactsSection', () => {
     await settle()
     expect(screen.getByText('A-item')).toBeVisible()
     expect(screen.queryByText('B-stale')).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Load More' })).toBeNull()
     expect(onCountChange).toHaveBeenLastCalledWith(1)
 
     sibling.resolve(resultFor('A-new'))
     await screen.findByText('A-new')
     expect(screen.queryByText('B-stale')).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Load More' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Retry' })).toBeVisible()
     expect(onCountChange).toHaveBeenLastCalledWith(1)
     expect(scroll).not.toHaveBeenCalled()
@@ -735,7 +735,7 @@ describe('ArtifactsSection', () => {
     revalidate.resolve(resultWithCursor('fresh', 'B-new'))
     await screen.findByText('B-new')
     expect(exactCalls()).toHaveLength(1)
-    expect(screen.getByRole('button', { name: 'Load more' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Load More' })).toBeEnabled()
     expect(scroll).not.toHaveBeenCalled()
     freshExact.resolve(resultFor('deep'))
     await screen.findByText('deep')
@@ -961,7 +961,7 @@ describe('ArtifactsSection', () => {
     render(() => <ArtifactsSection workers={workers()} workspaceId="ws" />)
     fireEvent.click(screen.getByRole('button', { name: 'Filter by worker' }))
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'A' }))
-    fireEvent.click(await screen.findByText('Load more'))
+    fireEvent.click(await screen.findByText('Load More'))
     await screen.findByText('earlier')
     list.mockClear()
     disconnect(true)
@@ -1001,7 +1001,7 @@ describe('ArtifactsSection', () => {
       />
     ))
     fireEvent.click(screen.getByRole('radio', { name: 'All' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Load more' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Load More' }))
     await screen.findByText('earliest')
     expect(count).toHaveBeenLastCalledWith(3)
     handle!.locateArtifact('A', 'deep')

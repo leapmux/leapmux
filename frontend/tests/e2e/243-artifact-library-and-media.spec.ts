@@ -858,7 +858,7 @@ for (const kind of ['png', 'pdf', 'md', 'html']) {
     await artifactViewer(page, title).getByRole('button', {
       name: kind === 'html'
         ? 'Open interactive preview'
-        : 'Open in tab',
+        : 'Open in Tab',
     }).click()
     const tab = selectedTabRow(page, title)
     await expect(tab).toBeVisible()
@@ -874,7 +874,7 @@ for (const kind of ['png', 'pdf', 'md', 'html']) {
       const viewer = artifactViewer(reader, title)
       const version = viewer.getByTestId('artifact-version-trigger')
       await expect(version).toHaveText('Version 1')
-      const openRevision = (n: number) => viewer.getByRole('button', { name: `View revision ${n}` })
+      const openRevision = (n: number) => viewer.getByRole('button', { name: `View Revision ${n}` })
       if (kind === 'png') {
         await publish(2)
         await viewer.getByRole('radio', { name: 'Compare' }).click()
@@ -970,7 +970,7 @@ for (const kind of ['png', 'pdf', 'md', 'html']) {
         await settleFrames(reader)
       }
       if (kind === 'pdf') {
-        await viewer.getByRole('button', { name: 'Next page' }).click()
+        await viewer.getByRole('button', { name: 'Next Page' }).click()
         await viewer.getByRole('button', { name: 'Reset zoom' }).click()
         await viewer.getByRole('button', { name: 'Zoom in' }).click()
       }
@@ -1154,7 +1154,7 @@ for (const mobile of [false, true]) {
           const body = (mobile
             ? library.getByTestId('artifacts-library-mobile-list')
             : library.getByRole('table')).locator('..')
-          const more = library.getByRole('button', { name: 'Load more' })
+          const more = library.getByRole('button', { name: 'Load More' })
           await expect(localRows).toHaveCount(50)
           await more.click()
           await expect(localRows).toHaveCount(100)

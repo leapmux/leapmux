@@ -420,7 +420,7 @@ describe('ArtifactsLibraryTabView', () => {
     fireEvent.click(row('c'), { shiftKey: true })
     expect(screen.getByLabelText('Select a')).not.toBeChecked()
     expect(screen.getByLabelText('Select c')).toBeChecked()
-    fireEvent.click(screen.getByRole('button', { name: 'Restore selected' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Restore Selected' }))
     await settle()
     expect(unhide).toHaveBeenCalledExactlyOnceWith('A', { artifactId: 'c' }, undefined)
     expect(hide).not.toHaveBeenCalled()
@@ -491,7 +491,7 @@ describe('ArtifactsLibraryTabView', () => {
     fireEvent.click(await screen.findByLabelText('Select A'))
     fireEvent.click(screen.getByLabelText('Select B'))
     list.mockClear()
-    const button = screen.getByText(hidden ? 'Restore selected' : 'Hide selected')
+    const button = screen.getByText(hidden ? 'Restore Selected' : 'Hide Selected')
     const dispatch = hidden ? unhide : hide
     fireEvent.click(button)
     await settle()

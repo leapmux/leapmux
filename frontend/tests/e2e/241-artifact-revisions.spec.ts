@@ -161,7 +161,7 @@ test('preserves viewer position in a pinned CSV table and its source across reco
   ].join('\n')
   const original = csv('0006')
   await sendScriptedMarkdownTurn(page, modelScript, { prompt: 'Show the first build sample.', answer: `First build sample\n\n${csvBlock(original)}` })
-  await assistantBubbles(page).filter({ hasText: 'First build sample' }).getByRole('button', { name: 'Turn into artifact' }).click()
+  await assistantBubbles(page).filter({ hasText: 'First build sample' }).getByRole('button', { name: 'Turn into Artifact' }).click()
   const viewer = artifactViewer(page, 'CSV table')
   await expect(viewer.getByRole('cell', { name: '0006-0', exact: true })).toBeVisible()
   const oldRevisionId = await readViewerId(viewer)
@@ -218,12 +218,12 @@ test('preserves viewer position in a pinned CSV table and its source across reco
       const label = `Build sample ${n}`
       await sendScriptedMarkdownTurn(page, modelScript, { prompt: `Show build sample ${n}.`, answer: `${label}\n\n${csvBlock(csv(marker))}` })
       const candidate = assistantBubbles(page).filter({ hasText: label })
-      await candidate.getByRole('button', { name: 'Add as version…' }).click()
+      await candidate.getByRole('button', { name: 'Add as Version…' }).click()
       const picker = page.getByRole('dialog', { name: 'Save as revision' })
       await picker.getByRole('button', { name: 'Choose a base revision' }).click()
       await csvBaseRevisionOption(picker, baseId, n - 1).click()
-      await picker.getByRole('button', { name: 'Save revision', exact: true }).click()
-      await expect(candidate.getByRole('button', { name: `Open saved revision ${n}` })).toBeVisible()
+      await picker.getByRole('button', { name: 'Save Revision', exact: true }).click()
+      await expect(candidate.getByRole('button', { name: `Open Saved Revision ${n}` })).toBeVisible()
     }
 
     async function verifyPinned() {
@@ -235,7 +235,7 @@ test('preserves viewer position in a pinned CSV table and its source across reco
       await exactDownload(pinned, original, /-v1\.csv$/u)
     }
 
-    const openRevision = (n: number) => pinned.getByRole('button', { name: `View revision ${n}` })
+    const openRevision = (n: number) => pinned.getByRole('button', { name: `View Revision ${n}` })
     async function switchAndReturn(n: number, marker: string) {
       const openNew = openRevision(n)
       await expect(openNew).toBeVisible()

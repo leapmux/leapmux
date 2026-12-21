@@ -987,7 +987,7 @@ for (const view of ['working', 'staged'] as const) {
     await replace('one')
     await htmlFileOpener(page, cli, authenticatedWorkspace, leapmuxServer.workerId)(name, view)
     const file = visibleOnly(page.getByTestId('file-viewer-content'))
-    const run = file.getByRole('button', { name: 'Run preview' })
+    const run = file.getByRole('button', { name: 'Run Preview' })
     await run.click()
     await expect(file.getByText('Running one')).toBeVisible()
     const closed = page.workers().find(w => packedWorkerURL(w.url()))!.waitForEvent('close')
@@ -1090,7 +1090,7 @@ test('preserves viewer position while a retired report waits for replacement ima
       await tabById(page, id).click()
       channel = fromJson(OpenChannelResponseSchema, await (await opening).json()).channelId
       const file = visibleOnly(page.getByTestId('file-viewer-content'))
-      const run = file.getByRole('button', { name: 'Run preview' })
+      const run = file.getByRole('button', { name: 'Run Preview' })
       const ready = async () => {
         const images = file.getByRole('region', { name: 'HTML preview' }).locator('img')
         await expect.poll(() => images.evaluateAll(nodes => nodes.map(el => (el as HTMLImageElement).naturalHeight))).toEqual([1500, 1500])

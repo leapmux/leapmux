@@ -119,7 +119,7 @@ describe('ArtifactHtmlPreview', () => {
     await waitFor(() => expect(PreviewWorker.instances[0]?.finishInit).toBeDefined())
     const worker = PreviewWorker.instances[0]!
     if (phase !== 'initializing') {
-      fireEvent.click(await screen.findByRole('button', { name: 'Run preview' }))
+      fireEvent.click(await screen.findByRole('button', { name: 'Run Preview' }))
       if (phase === 'running') {
         await screen.findByText('Preview running.')
         fireEvent.input(previewRoot().querySelector('input')!, {
@@ -161,7 +161,7 @@ describe('ArtifactHtmlPreview', () => {
       get retired() { return retired() },
     })
     render(() => <ArtifactHtmlPreview bytes={bytes()} filePreview={filePreview()} visible />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Run preview' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Run Preview' }))
     await screen.findByText('Preview running.')
     retire(true)
     expect(PreviewWorker.instances[0]!.terminate).toHaveBeenCalledOnce()
@@ -170,7 +170,7 @@ describe('ArtifactHtmlPreview', () => {
       setBytes(html('Recovered'))
       setFilePreview({ retired: false })
     })
-    const run = await screen.findByRole('button', { name: 'Run preview' })
+    const run = await screen.findByRole('button', { name: 'Run Preview' })
     const recovery = PreviewWorker.instances[1]!
     expect(previewRoot().querySelector('p')).toHaveTextContent('Recovered')
     expect(recovery.requests.map(request => request.type)).toEqual(['init'])

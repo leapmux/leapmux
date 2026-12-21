@@ -456,7 +456,7 @@ describe('ArtifactPdf', () => {
     const [bytes, replace] = createSignal(new Uint8Array([1]))
     render(() => <ArtifactPdf bytes={bytes()} title="Report" visible view={family} />)
     await waitFor(() => expect(pdfMockState.deferredRenders).toHaveLength(1))
-    const next = screen.getByRole('button', { name: 'Next page' })
+    const next = screen.getByRole('button', { name: 'Next Page' })
     pdfMockState.numPages = pages
     replace(new Uint8Array([2]))
     expect(pdfMockState.loadingTasksCreated).toHaveLength(2)

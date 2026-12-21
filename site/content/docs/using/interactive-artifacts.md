@@ -28,7 +28,7 @@ Draw a Mermaid flowchart that shows a CI job moving from the queue to a runner, 
 Click Turn into Artifact on an inline diagram or table to version it, compare revisions, or export offline HTML.
 {{< /tip-of-the-day >}}
 
-A single visual can appear inline in Chat. Select **Turn into Artifact** to save it on demand and inspect it in an artifact tab inside the same tile (once saved, the action switches to **Open in Tab**). For Mermaid diagrams, **Turn into Artifact** sits directly inside the diagram card's header toolbar. The **Version** menu lists available revisions. A newer revision updates the menu and adds **View revision N** to the header. The current revision stays open until you choose another. Use **Message** (or the back-to-message icon on narrow screens) to return to the source when it is available.
+A single visual can appear inline in Chat. Select **Turn into Artifact** to save it on demand and inspect it in an artifact tab inside the same tile (once saved, the action switches to **Open in Tab**). For Mermaid diagrams, **Turn into Artifact** sits directly inside the diagram card's header toolbar. The **Version** menu lists available revisions. A newer revision updates the menu and adds **View Revision N** to the header. The current revision stays open until you choose another. Use **Message** (or the back-to-message icon on narrow screens) to return to the source when it is available.
 
 {{< screenshot src="interactive-artifacts" alt="A saved Mermaid diagram in a LeapMux artifact tab with version, source, and download controls" >}}
 
