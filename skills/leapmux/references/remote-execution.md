@@ -1,6 +1,6 @@
 # Run a remote command or transfer files
 
-Use the ordinary shell for local commands. Use a terminal when a process needs a PTY or a persistent interactive session. When files already exist on the Worker, run a trusted non-interactive program directly.
+Use the ordinary shell for local commands. Use a terminal when a process needs a PTY or a persistent interactive session. When files already exist on the Worker, run a trusted non-interactive program there instead of transferring them. A read-only command, or a build or test in an existing checkout, needs no authorization. Obtain authorization before a command that cannot be undone or changes anything outside its checkout, such as a deletion, a push, a service restart, or a software install. An authorization covers only the commands and Workers that it names, and it does not cover a Worker that you inferred.
 
 ```sh
 leapmux worker exec name:build --dir /srv/app --timeout 10m -- task lint-backend

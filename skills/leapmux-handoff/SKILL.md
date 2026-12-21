@@ -30,7 +30,7 @@ Inspect `leapmux worker list`, `leapmux agent providers`, and `leapmux git statu
 
 ## 2. Prepare an Accurate Briefing
 
-For clean-session handoffs (`agent fork self --fresh` or `agent open`), create `$LEAPMUX_DIR/tmp` (`mkdir -p "${LEAPMUX_DIR:?}/tmp"`) and write the briefing under `$LEAPMUX_DIR/tmp/` (for example `$LEAPMUX_DIR/tmp/handoff-brief.md`) from the 7-section template at the end of this section. Follow these rules:
+For clean-session handoffs (`agent fork self --fresh` or `agent open`), create `$LEAPMUX_DIR/tmp` (`mkdir -p "${LEAPMUX_DIR:?}/tmp"`) and write the briefing under `$LEAPMUX_DIR/tmp/` (for example `$LEAPMUX_DIR/tmp/handoff-brief.md`) from the template at the end of this section. Follow these rules:
 
 - **Preserve exact task scope.** Never turn an *investigate-only* or *plan-only* task into an *implement* task (or vice versa).
 - **Never fabricate verification.** Do not claim a build, lint, or test passed unless that command ran and succeeded in the current worktree; list unverified checks explicitly under Remaining Work.

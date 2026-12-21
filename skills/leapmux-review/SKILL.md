@@ -1,6 +1,6 @@
 ---
 name: leapmux-review
-description: Spawn an independent read-only LeapMux reviewer agent (preferring a contrasting provider family) for a second opinion on a design, plan, or git diff. Use when the user asks for a review, audit, or second opinion. Do not use to edit code (use `leapmux-delegate`) or to run multi-agent debates on open design dilemmas (use `leapmux-council`).
+description: Spawn an independent read-only LeapMux reviewer agent (preferring a contrasting provider family) for a second opinion on a design, plan, or git diff. Use when the user asks for a second opinion, or for a review by another agent or provider. Do not use when the user asks you to review or audit something yourself, to edit code (use `leapmux-delegate`), or to run multi-agent debates on open design dilemmas (use `leapmux-council`).
 user-invocable: true
 argument-hint: "[--provider <provider>] [/<skill>|$<skill>] <question, plan, or diff target>"
 ---
@@ -35,7 +35,7 @@ For machine-consumable findings, pair `--wait` with `--output-schema`:
 
 ```sh
 leapmux agent open \
-  --provider codex \
+  --provider "$PROVIDER" \
   --prefer-permissions smart \
   --title review-auth \
   --child \

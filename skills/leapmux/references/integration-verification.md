@@ -1,6 +1,6 @@
 # Verify an ordered integration
 
-Review each diff. Use one source Worker and an explicit base. Supply checkout paths in merge order. A preview saves a private, history-free candidate without updating the source refs, indexes or files. A disposable checkout cannot restrict the effects of a command. Run trusted commands within the user's authorization.
+Review each diff. Use one source Worker and an explicit base. Supply checkout paths in merge order. A preview saves a private, history-free candidate without updating the source refs, indexes or files. A disposable checkout cannot restrict the effects of a command, so run only the project's own checks, such as its lint and test targets, or a command that the user gave.
 
 Set `SOURCE_WORKER` to the source Worker ID and `REPO` to the absolute repository path on that Worker. A tab on the source Worker can supply `--worker` implicitly. A tab in the source repository can also supply `--dir`.
 
