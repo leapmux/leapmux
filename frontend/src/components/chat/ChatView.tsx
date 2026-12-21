@@ -1428,12 +1428,23 @@ export const ChatView: Component<ChatViewProps> = (props) => {
     Boolean(props.agentLifecycle?.onOpenStartupPrompt),
   ], restickAfterCommit))
 
-  // Thinking indicator: while agentWorking stays true and the indicator is already
-  // shown, its thinking-token count climbs (a frequent reasoning-only-turn signal) and
-  // can wrap the verb row to a taller line -- growth that does NOT move the auto-scroll
-  // signature and that onExpandTick only catches during the expand/mount animation.
-  createEffect(on(() => props.agentLifecycle?.progress?.thinkingTokens, restickAfterCommit))
-  createEffect(on(() => props.agentLifecycle?.progress?.output?.bytes, restickAfterCommit))
+  // Thinking indicator and compaction tail siblings: while agentWorking stays true or
+  // compaction toggles, progress counts, status chips, or the compaction notice can
+  // appear, disappear, or wrap the verb row -- changes that do not move the auto-scroll
+  // signature and that onExpandTick only catches during expand/mount/collapse.
+  createEffect(on(() => {
+    const tailHidden = Boolean(props.pagination?.hasNewerMessages)
+    const compaction = tailHidden ? undefined : props.agentLifecycle?.liveCompaction
+    return [
+      props.agentLifecycle?.progress?.thinkingTokens,
+      props.agentLifecycle?.progress?.output?.bytes,
+      props.agentLifecycle?.backgroundTasks?.length,
+      props.agentLifecycle?.todos?.length,
+      props.agentLifecycle?.goal?.current?.status,
+      Boolean(compaction),
+      compaction?.trigger,
+    ]
+  }, restickAfterCommit))
   createEffect(on(() => {
     const retry = props.pagination?.hasNewerMessages ? undefined : props.agentLifecycle?.liveModelAPIRetry
     return [

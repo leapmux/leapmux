@@ -368,11 +368,12 @@ export const ThinkingIndicator: Component<ThinkingIndicatorProps> = (props) => {
   // freshly-laid-out indicator's SVG / font load can still nudge
   // scrollHeight up after the initial paint and leave a re-mounted
   // ChatView scrolled just above the indicator).
-  const runExpandTickLoop = () => {
+  const runExpandTickLoop = (durationMs = 700) => {
+    cancelAnimationFrame(tickRafId)
     const start = performance.now()
     const tick = () => {
       props.onExpandTick?.()
-      if (performance.now() - start < 700) {
+      if (performance.now() - start < durationMs) {
         tickRafId = requestAnimationFrame(tick)
       }
     }
@@ -459,19 +460,27 @@ export const ThinkingIndicator: Component<ThinkingIndicatorProps> = (props) => {
     else {
       wasVisible = false
       cancelAnimationFrame(expandRafId)
-      cancelAnimationFrame(tickRafId)
       setExpanded(false)
-      if (untrack(present) && presenceTimer === undefined) {
-        const version = ++presenceVersion
-        presenceTimer = setTimeout(() => {
-          presenceTimer = undefined
-          if (version === presenceVersion) {
-            setPresent(false)
-            // Record the collapsed scroll range before subsequent composer growth
-            // or incoming rows can mask the browser clamp as an upward reader scroll.
-            props.onExpandTick?.()
-          }
-        }, ROW_COLLAPSE_TOTAL_MS)
+      if (untrack(present)) {
+        // Record each frame of the height-collapse transition so the scroll hook
+        // notes the browser clamp before incoming rows or a quick re-expand can
+        // mask it as an upward reader scroll.
+        runExpandTickLoop(ROW_COLLAPSE_TOTAL_MS + motion.medium)
+        if (presenceTimer === undefined) {
+          const version = ++presenceVersion
+          presenceTimer = setTimeout(() => {
+            presenceTimer = undefined
+            if (version === presenceVersion) {
+              setPresent(false)
+              // Record the collapsed scroll range before subsequent composer growth
+              // or incoming rows can mask the browser clamp as an upward reader scroll.
+              props.onExpandTick?.()
+            }
+          }, ROW_COLLAPSE_TOTAL_MS)
+        }
+      }
+      else {
+        cancelAnimationFrame(tickRafId)
       }
     }
 

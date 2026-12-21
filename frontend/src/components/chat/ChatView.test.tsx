@@ -3308,6 +3308,112 @@ describe('ChatView', () => {
     view.unmount()
   })
 
+  it('keeps bottom stickiness when hasNewerMessages briefly unmounts and restores tail siblings', async () => {
+    let setHasNewer!: (next: boolean) => void
+    let setLiveCompaction!: (next: { trigger?: string } | undefined) => void
+    let setTodoCount!: (count: number) => void
+    const messages = [
+      {
+        ...makeMessage('assistant', 'Working on it', 'msg-1'),
+        seq: 1n,
+      },
+    ]
+
+    const view = render(() => {
+      const [hasNewer, updateHasNewer] = createSignal(false)
+      const [liveCompaction, updateLiveCompaction] = createSignal<{ trigger?: string } | undefined>(undefined)
+      const [todoCount, updateTodoCount] = createSignal(0)
+      setHasNewer = updateHasNewer
+      setLiveCompaction = updateLiveCompaction
+      setTodoCount = updateTodoCount
+      const todos = () => Array.from({
+        length: todoCount(),
+      }, (_, i) => ({
+        id: `t-${i}`,
+        rowKey: `id:t-${i}`,
+        content: `Task ${i}`,
+        activeForm: '',
+        status: 'pending' as const,
+      }))
+      return (
+        <PreferencesProvider>
+          <ChatView
+            messages={messages}
+            pagination={{
+              hasNewerMessages: hasNewer(),
+            }}
+            agentLifecycle={{
+              todos: todos(),
+              ...(liveCompaction() !== undefined
+                ? {
+                    liveCompaction: liveCompaction(),
+                  }
+                : {}),
+            }}
+          />
+        </PreferencesProvider>
+      )
+    })
+
+    const chatContainer = screen.getByTestId('chat-container')
+    const messageList = chatContainer.firstElementChild?.firstElementChild as HTMLDivElement
+
+    const clientHeight = 500
+    let scrollHeight = 1052
+    let scrollTop = 0
+    Object.defineProperty(messageList, 'scrollTop', {
+      configurable: true,
+      get: () => scrollTop,
+      set: (value: number) => {
+        scrollTop = Math.max(0, Math.min(value, scrollHeight - clientHeight))
+      },
+    })
+    Object.defineProperty(messageList, 'scrollHeight', {
+      configurable: true,
+      get: () => scrollHeight,
+    })
+    Object.defineProperty(messageList, 'clientHeight', {
+      configurable: true,
+      get: () => clientHeight,
+    })
+
+    await reportChatViewportSize(view, 800, clientHeight)
+    scrollTop = scrollHeight - clientHeight // 552
+    fireEvent.scroll(messageList)
+    await flushAnimationFrame()
+
+    // Setting hasNewerMessages hides tail siblings, shrinking scrollHeight and clamping scrollTop.
+    scrollHeight = 1000
+    scrollTop = Math.min(scrollTop, scrollHeight - clientHeight) // 500
+    setHasNewer(true)
+
+    // Clearing hasNewerMessages before a scroll event arrives restores tail siblings and scrollHeight.
+    scrollHeight = 1052
+    setHasNewer(false)
+    await flushAnimationFrame()
+    await Promise.resolve()
+
+    expect(scrollTop).toBe(552)
+    expect(screen.queryByRole('button', { name: 'Scroll to bottom' })).toBeNull()
+
+    // A compaction indicator appearing at the tail also re-sticks to the bottom.
+    scrollHeight = 1120
+    setLiveCompaction({ trigger: 'auto' })
+    await flushAnimationFrame()
+    await Promise.resolve()
+    await waitFor(() => expect(scrollTop).toBe(620))
+    expect(screen.queryByRole('button', { name: 'Scroll to bottom' })).toBeNull()
+
+    // Status chips (e.g. todos) appearing inside ThinkingIndicator also re-stick if they wrap.
+    scrollHeight = 1160
+    setTodoCount(2)
+    await flushAnimationFrame()
+    await Promise.resolve()
+    await waitFor(() => expect(scrollTop).toBe(660))
+    expect(screen.queryByRole('button', { name: 'Scroll to bottom' })).toBeNull()
+    view.unmount()
+  })
+
   it('does not snap to bottom when a new message arrives before older-message anchoring finishes', async () => {
     const initialMessages = [
       makeMessage('assistant', 'Newest 1', 'msg-100'),

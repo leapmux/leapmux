@@ -2,7 +2,7 @@ import type { ScrollHarness } from './useChatScroll.testkit'
 import { batch, createMemo, createRoot } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 import { triggerResizeObserversSync } from '~/test-support/resizeObserverStub'
-import { deferredJump, innerScrollerTarget, installScrollTestEnv, mountScrollHarness, mountWithPendingJump, settleJump } from './useChatScroll.testkit'
+import { deferredJump, innerScrollerTarget, installScrollTestEnv, messagesAtSeqs, mountScrollHarness, mountWithPendingJump, settleJump } from './useChatScroll.testkit'
 
 installScrollTestEnv()
 
@@ -1894,6 +1894,103 @@ describe('useChatScroll follow mode with staged rows', () => {
     h.reachTarget()
     expect(h.div.getScrollTop()).toBe(h.maxScrollTop())
     expect(h.hook.isFollowing()).toBe(true)
+    h.dispose()
+  })
+
+  it('keeps follow mode when hasNewerMessages briefly hides and restores tail siblings before a scroll event', () => {
+    const h = mountScrollHarness({ scrollHeight: 5000, clientHeight: 500 })
+    expect(h.div.getScrollTop()).toBe(4500)
+    expect(h.hook.isFollowing()).toBe(true)
+    expect(h.hook.atBottom()).toBe(true)
+
+    // Setting hasNewerMessages unmounts tail siblings (e.g. ThinkingIndicator) in the same
+    // render pass, shrinking scrollHeight and clamping scrollTop down by their height.
+    const indicatorHeight = 52
+    h.div.setScrollHeight(5000 - indicatorHeight)
+    expect(h.div.getScrollTop()).toBe(4500 - indicatorHeight)
+    h.setHasNewer(true)
+
+    // Clearing hasNewerMessages before the browser delivers the clamped scroll event
+    // remounts the tail siblings, restoring scrollHeight while scrollTop is still clamped.
+    h.div.setScrollHeight(5000)
+    h.setHasNewer(false)
+
+    expect(h.hook.isFollowing()).toBe(true)
+    expect(h.hook.atBottom()).toBe(true)
+    expect(h.div.getScrollTop()).toBe(4500)
+
+    // Delivering the scroll event afterward must not misread the earlier clamp as an upward scroll.
+    h.hook.handlers.onScroll()
+    expect(h.hook.isFollowing()).toBe(true)
+    expect(h.hook.atBottom()).toBe(true)
+    expect(h.div.getScrollTop()).toBe(4500)
+    h.dispose()
+  })
+
+  it('preserves a real upward scroll that happens before hasNewerMessages hides and restores tail siblings', () => {
+    const h = mountScrollHarness({ scrollHeight: 5000, clientHeight: 500 })
+    expect(h.div.getScrollTop()).toBe(4500)
+
+    // The reader scrolls up before the event fires, then hasNewerMessages hides and restores tail siblings.
+    h.div.setScrollTop(4000)
+    h.div.setScrollHeight(4948)
+    h.setHasNewer(true)
+    h.div.setScrollHeight(5000)
+    h.setHasNewer(false)
+
+    expect(h.hook.isFollowing()).toBe(false)
+    expect(h.hook.atBottom()).toBe(false)
+    expect(h.div.getScrollTop()).toBe(4000)
+
+    h.hook.handlers.onScroll()
+    expect(h.hook.isFollowing()).toBe(false)
+    expect(h.div.getScrollTop()).toBe(4000)
+    h.dispose()
+  })
+
+  it('resticks past restored tail siblings when hasNewerMessages clears in the same update as an older prepend', () => {
+    const h = mountScrollHarness({
+      scrollHeight: 5000,
+      clientHeight: 500,
+      hasNewer: false,
+      messages: messagesAtSeqs([10, 11]),
+    })
+    expect(h.div.getScrollTop()).toBe(4500)
+
+    // Hide tail siblings and deliver the clamped scroll event so seen matches 4448.
+    h.div.setScrollHeight(4948)
+    h.setHasNewer(true)
+    h.hook.handlers.onScroll()
+    expect(h.div.getScrollTop()).toBe(4448)
+
+    // Clear hasNewerMessages (restoring tail siblings) alongside a pure older prepend,
+    // which skips the auto-scroll effect's tail branch.
+    h.div.setScrollHeight(5000)
+    batch(() => {
+      h.setMessages(messagesAtSeqs([9, 10, 11]))
+      h.setHasNewer(false)
+    })
+
+    expect(h.hook.isFollowing()).toBe(true)
+    expect(h.hook.atBottom()).toBe(true)
+    expect(h.div.getScrollTop()).toBe(4500)
+    h.dispose()
+  })
+
+  it('keeps a scrolled-up reader in place when hasNewerMessages toggles false -> true -> false', async () => {
+    const h = mountScrollHarness({ scrollHeight: 5000, clientHeight: 500 })
+    await h.anchoredAt(1500)
+    expect(h.hook.isFollowing()).toBe(false)
+    expect(h.hook.atBottom()).toBe(false)
+
+    h.div.setScrollHeight(4948)
+    h.setHasNewer(true)
+    h.div.setScrollHeight(5000)
+    h.setHasNewer(false)
+
+    expect(h.hook.isFollowing()).toBe(false)
+    expect(h.hook.atBottom()).toBe(false)
+    expect(h.div.getScrollTop()).toBe(1500)
     h.dispose()
   })
 })

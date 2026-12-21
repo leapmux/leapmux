@@ -1924,21 +1924,25 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollResult {
     viewportRefreshFrame.push()
   }, { defer: true }))
 
-  // Enter follow mode when the tail becomes live under a reader who waited at the loaded
-  // bottom. ChatView adds the tail siblings (the thinking indicator, banners) in the same
-  // update that clears `hasNewerMessages`, before this effect runs, so a fresh position
-  // check alone would find that reader above the bottom by their height. The atBottom
-  // signal still holds the last check. The paginator merges a newer page in one update
-  // and clears the flag in a later one, so the geometry effect of the merge lowered the
-  // signal first when rows landed below the reader.
+  // Keep follow mode and the recorded scroll range in step when `hasNewerMessages`
+  // toggles. ChatView unmounts the tail siblings (the thinking indicator, banners) in the
+  // same update that sets `hasNewerMessages`, shrinking scrollHeight and clamping
+  // scrollTop; recording that range prevents a subsequent regrowth (clearing the flag or
+  // appending rows before a `scroll` event delivers) from reading as an upward move.
+  // When the flag clears, ChatView mounts those siblings before this effect runs, so a
+  // fresh position check alone would find the view above the bottom by their height; the
+  // atBottom signal still holds the last check for a reader who waited at the loaded
+  // bottom, and a reader already following the tail re-sticks immediately past them.
   createEffect(on(hasNewerMessages, (hasNewer) => {
-    if (hasNewer)
+    if (hasNewer) {
+      noteScrollRange()
       return
+    }
     // No position check ran while the pane was hidden, so the signal can be stale there;
     // the resize flush of the show runs the check.
     if (!visibleListEl())
       return
-    if (enterTailAtBottom(untrack(atBottom)))
+    if (enterTailAtBottom(untrack(atBottom)) || untrack(isFollowing))
       restickIfAtBottom()
     checkPosition()
   }, { defer: true }))

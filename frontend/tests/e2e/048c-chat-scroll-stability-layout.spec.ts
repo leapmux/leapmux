@@ -19,7 +19,7 @@ import {
   wheelChatUp,
 } from './helpers/chatScrollStability'
 import { observeSettledReceipts, waitForIdleSoundReceipt } from './helpers/turnEndSound'
-import { agentTabs, chatScrollContainer, focusComposer, openTerminalViaUI, PLATFORM_MOD, sendMessage, waitForAgentIdle, waitForAgentStarted } from './helpers/ui'
+import { agentTabs, chatScrollContainer, focusComposer, openAgentViaUI, openTerminalViaUI, PLATFORM_MOD, sendMessage, waitForAgentIdle, waitForAgentStarted } from './helpers/ui'
 
 /**
  * The chat view keeps what the reader sees in place when the layout around the content changes: the height of the
@@ -212,6 +212,50 @@ test.describe('chat scroll stability when the layout changes', () => {
     await waitForRewrap(page, before!.rowHeight)
 
     await expectParagraphHeld(page, before!, 'after the chat shows again at the new width')
+  })
+
+  test('keeps a follower at the bottom with the thinking indicator visible after switching across multiple tabs while working', async ({ page, authenticatedWorkspace, modelScript }) => {
+    await seedLongAnswer(page, modelScript)
+    await expectAtBottom(page, 'after the initial turn')
+
+    const gate = 'chat-scroll-multi-tab-working'
+    await modelScript.queue({
+      text: markedParagraphs('W', 12, FILLER),
+      gate,
+    })
+    await sendMessage(page, modelScript.prompt('Keep working while switching tabs.'))
+    await modelScript.waitForGate(gate)
+    await waitForThinkingIndicator(page)
+    await waitForScrollRest(page)
+
+    const firstTab = page.locator(`[data-testid="tab"][data-tab-id="${authenticatedWorkspace.agentId}"]`)
+    await openAgentViaUI(page)
+    await openAgentViaUI(page)
+    const terminalId = await openTerminalViaUI(page)
+    const tabB = page.locator('[data-testid="tab"][data-tab-type="agent"]').nth(1)
+    const tabC = page.locator('[data-testid="tab"][data-tab-type="agent"]').nth(2)
+    const termTab = page.locator(`[data-testid="tab"][data-tab-id="${terminalId}"]`)
+
+    // Cycle across several tabs (A -> B -> C -> Terminal -> B -> A) while Agent A stays working.
+    await tabB.click()
+    await tabC.click()
+    await termTab.click()
+    await tabB.click()
+    await firstTab.click()
+    await expect(chatScrollContainer(page)).toBeVisible()
+    await waitForScrollRest(page)
+
+    await expectAtBottom(page, 'after returning to the working agent tab')
+    await expect(page.getByRole('button', { name: 'Scroll to bottom' })).toBeHidden()
+    const indicator = chatScrollContainer(page).getByTestId('thinking-indicator')
+    await expect(indicator).toBeInViewport({ ratio: 1 })
+
+    // Releasing the gated response confirms follow mode stayed active.
+    await modelScript.releaseGate(gate)
+    await waitForAgentIdle(page)
+    await waitForScrollRest(page)
+    await expectAtBottom(page, 'after the working turn finishes')
+    await expect(page.getByRole('button', { name: 'Scroll to bottom' })).toBeHidden()
   })
 
   test.describe('at a device pixel ratio of 1.5', () => {

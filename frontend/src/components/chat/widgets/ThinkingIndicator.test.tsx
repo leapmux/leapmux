@@ -178,6 +178,86 @@ describe('thinking indicator token count', () => {
     }
   })
 
+  it('ticks onExpandTick during the collapse transition before display none so mid-collapse clamps are recorded', () => {
+    vi.useFakeTimers()
+    const realRaf = globalThis.requestAnimationFrame
+    const realCancelRaf = globalThis.cancelAnimationFrame
+    const frames = new Map<number, FrameRequestCallback>()
+    let nextId = 1
+    globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+      const id = nextId++
+      frames.set(id, cb)
+      return id
+    }) as typeof globalThis.requestAnimationFrame
+    globalThis.cancelAnimationFrame = ((id: number) => {
+      frames.delete(id)
+    }) as typeof globalThis.cancelAnimationFrame
+    const flushFrame = (now: number) => {
+      const pending = [
+        ...frames.entries(),
+      ]
+      frames.clear()
+      for (const [, cb] of pending)
+        cb(now)
+    }
+    try {
+      const [visible, setVisible] = createSignal(true)
+      const onExpandTick = vi.fn()
+      render(() => (
+        <ThinkingIndicator
+          visible={visible()}
+          paused={true}
+          onExpandTick={onExpandTick}
+        />
+      ))
+      // Drain the initial mount tick loop past its 700ms window.
+      vi.advanceTimersByTime(800)
+      flushFrame(performance.now())
+      onExpandTick.mockClear()
+
+      // Start collapsing: onExpandTick must fire on animation frames while grid-template-rows shrinks.
+      setVisible(false)
+      vi.advanceTimersByTime(motion.medium)
+      flushFrame(performance.now())
+      expect(onExpandTick).toHaveBeenCalled()
+
+      // Re-expanding mid-collapse replaces the collapse tick loop instead of running two concurrent loops.
+      onExpandTick.mockClear()
+      setVisible(true)
+      // expandRafId + one tickRafId = 2 scheduled frames (not 3).
+      expect(frames.size).toBe(2)
+      vi.advanceTimersByTime(16)
+      flushFrame(performance.now())
+      expect(onExpandTick).toHaveBeenCalledTimes(1)
+    }
+    finally {
+      globalThis.requestAnimationFrame = realRaf
+      globalThis.cancelAnimationFrame = realCancelRaf
+      vi.useRealTimers()
+    }
+  })
+
+  it('schedules no tick loop when initially hidden', () => {
+    const realRaf = globalThis.requestAnimationFrame
+    const rafSpy = vi.fn(() => 1)
+    globalThis.requestAnimationFrame = rafSpy as unknown as typeof globalThis.requestAnimationFrame
+    try {
+      const onExpandTick = vi.fn()
+      render(() => (
+        <ThinkingIndicator
+          visible={false}
+          paused={true}
+          onExpandTick={onExpandTick}
+        />
+      ))
+      expect(rafSpy).not.toHaveBeenCalled()
+      expect(onExpandTick).not.toHaveBeenCalled()
+    }
+    finally {
+      globalThis.requestAnimationFrame = realRaf
+    }
+  })
+
   it('keeps the wrapper in layout when shown again before hide cleanup fires', () => {
     vi.useFakeTimers()
     const realRaf = globalThis.requestAnimationFrame
