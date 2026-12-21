@@ -6,6 +6,7 @@ import type {
 } from './artifactCatalog'
 import type { LibraryFocus } from './libraryPosition'
 import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
+import Check from 'lucide-solid/icons/check'
 import CornerDownRight from 'lucide-solid/icons/corner-down-right'
 import CornerUpLeft from 'lucide-solid/icons/corner-up-left'
 import Download from 'lucide-solid/icons/download'
@@ -13,9 +14,10 @@ import ExternalLink from 'lucide-solid/icons/external-link'
 import Eye from 'lucide-solid/icons/eye'
 import EyeOff from 'lucide-solid/icons/eye-off'
 import LinkHorizontal from 'lucide-solid/icons/link-horizontal'
-import { createMemo, createSelector, createSignal, For, Show } from 'solid-js'
+import { createMemo, createSelector, createSignal, createUniqueId, For, Show } from 'solid-js'
 import { RelativeTime } from '~/components/chat/RelativeTime'
 import { ClippedText } from '~/components/common/ClippedText'
+import { Icon } from '~/components/common/Icon'
 import { IconButton } from '~/components/common/IconButton'
 import { PillGroup } from '~/components/common/PillGroup'
 import { RefreshButton } from '~/components/common/RefreshButton'
@@ -345,7 +347,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
     { key: 'size', label: 'Size' },
   ])
 
-  const renderRowActions = (entry: ArtifactCatalogEntry) => {
+  const renderRowActions = (entry: ArtifactCatalogEntry, status?: JSX.Element) => {
     const info = () => catalogEntryInfo(entry, props.openArtifacts)
     const openTitle = () => {
       const label = info().title
@@ -419,6 +421,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
             />
           </Show>
         </Show>
+        {status}
       </div>
     )
   }
@@ -510,14 +513,23 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
                 <For each={sortedEntries()}>
                   {(entry) => {
                     const info = () => catalogEntryInfo(entry, props.openArtifacts)
+                    const isSelected = () => isSelectedKey(info().key)
+                    const selectionId = createUniqueId()
+                    const selectionStatus = (
+                      <Show when={isSelected()}>
+                        <span id={selectionId} class={styles.librarySelection}>
+                          <Icon icon={Check} size="xs" aria-hidden="true" />
+                          Selected
+                        </span>
+                      </Show>
+                    )
                     return (
                       <div
-                        class={[
-                          styles.libraryMobileCard,
-                          info().isActive
-                            ? styles.libraryRowActive
-                            : '',
-                        ].filter(Boolean).join(' ')}
+                        class={styles.libraryMobileCard}
+                        classList={{
+                          [styles.libraryRowSelected]: isSelected(),
+                          [styles.libraryRowActive]: !isSelected() && info().isActive,
+                        }}
                         data-artifact-mobile-row={info().artifactId}
                         data-artifact-worker={entry.workerId}
                       >
@@ -526,6 +538,9 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
                             type="button"
                             class={styles.libraryTitleButton}
                             data-artifact-row-action="open-title"
+                            aria-describedby={isSelected()
+                              ? selectionId
+                              : undefined}
                             onClick={() => openCatalogEntry(entry, props.onOpenArtifact)}
                           >
                             <span>{info().title}</span>
@@ -549,7 +564,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
                             <span class={`badge compact ${styles.libraryStatus}`} data-variant="secondary">Hidden</span>
                           </Show>
                         </div>
-                        {renderRowActions(entry)}
+                        {renderRowActions(entry, selectionStatus)}
                       </div>
                     )
                   }}

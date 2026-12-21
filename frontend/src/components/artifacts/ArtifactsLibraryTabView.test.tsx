@@ -1,3 +1,4 @@
+import type { ArtifactTab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
@@ -5,20 +6,24 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { workerArtifact } from '~/api/workerRpc'
 import * as toast from '~/components/common/Toast'
 import {
+  ArtifactAddressSchema,
   ArtifactKind,
   ArtifactSummarySchema,
   HideArtifactResponseSchema,
   ListArtifactsResponseSchema,
   UnhideArtifactResponseSchema,
 } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import * as mobileLayout from '~/hooks/useIsMobileLayout'
 import * as clipboard from '~/lib/clipboard'
 import * as systemInfo from '~/lib/systemInfo'
+import { tabKey } from '~/stores/tab.helpers'
 import { deferred, settle } from '~/test-support/async'
 import { hoverForTooltip, stubClipped, stubFitting, unhoverTooltip } from '~/test-support/clipStub'
 import { createManualFrames } from '~/test-support/manualFrames'
-import { artifactEntryKey } from './artifactCatalog'
+import { artifactEntryKey, createOpenArtifactTabsIndex } from './artifactCatalog'
 import { invalidateArtifactHistory } from './artifactHistory'
+import { libraryRowActive, libraryRowSelected } from './artifactsLibrary.css'
 import { ArtifactsLibraryTabView } from './ArtifactsLibraryTabView'
 
 function summary(opts: {
@@ -170,6 +175,64 @@ describe('ArtifactsLibraryTabView', () => {
     await settle()
     paint()
     expect(body.scrollTop).toBe(88)
+  })
+
+  it('identifies only retained selections on mobile and removes their indicators on Clear', async () => {
+    const [mobile, narrow] = createSignal(false)
+    // eslint-disable-next-line solid/reactivity -- the component tracks the accessor returned by the mock
+    vi.spyOn(mobileLayout, 'useIsMobileLayout').mockReturnValue(mobile)
+    const selected = item('shared')
+    const second = item('second')
+    const other = item('shared')
+    other.latest!.revision!.title = 'Other Worker'
+    const activeTab: ArtifactTab = {
+      id: 'open',
+      type: TabType.ARTIFACT,
+      workspaceId: 'ws',
+      workerId: 'A',
+      artifactAddress: create(ArtifactAddressSchema, { ref: selected.latest!.revision!.ref }),
+    }
+    vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async worker => create(ListArtifactsResponseSchema, {
+      artifacts: worker === 'A'
+        ? [selected, second]
+        : [other],
+    }))
+    const view = render(() => {
+      const openArtifacts = createOpenArtifactTabsIndex(() => [activeTab], () => tabKey(activeTab))
+      return <ArtifactsLibraryTabView visible workers={workers} workspaceId="ws" openArtifacts={openArtifacts()} onOpenArtifact={vi.fn()} />
+    })
+    fireEvent.click(await screen.findByLabelText('Select shared'))
+    fireEvent.click(screen.getByLabelText('Select second'))
+    narrow(true)
+
+    const cards = screen.getByTestId('artifacts-library-mobile-list')
+    const title = (name: string) => within(cards).getByRole('button', { name })
+    const selectedCard = title('shared').closest<HTMLElement>('[data-artifact-mobile-row]')!
+    expect(screen.getByText('2 selected')).toBeVisible()
+    expect(within(cards).queryByRole('checkbox')).toBeNull()
+    expect(within(cards).getAllByText('Selected')).toHaveLength(2)
+    expect(selectedCard).toHaveClass(libraryRowSelected)
+    expect(selectedCard).not.toHaveClass(libraryRowActive)
+    expect(within(selectedCard).getByText('Open')).toBeVisible()
+    expect(title('shared')).toHaveAccessibleDescription('Selected')
+    expect(title('second')).toHaveAccessibleDescription('Selected')
+    expect(title('shared').getAttribute('aria-describedby')).not.toBe(title('second').getAttribute('aria-describedby'))
+    expect(title('Other Worker')).not.toHaveAccessibleDescription('Selected')
+    expect(title('Other Worker').closest('[data-artifact-mobile-row]')).not.toHaveClass(libraryRowSelected)
+
+    const action = within(selectedCard).getByRole('button', { name: 'Download shared' })
+    action.focus()
+    invalidateArtifactHistory('A')
+    await settle()
+    expect(action).toHaveFocus()
+    expect(within(cards).getAllByText('Selected')).toHaveLength(2)
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
+    expect(view.container.querySelectorAll('[data-artifact-mobile-row]')).toHaveLength(3)
+    expect(within(cards).queryByText('Selected')).toBeNull()
+    expect(selectedCard).not.toHaveClass(libraryRowSelected)
+    expect(selectedCard).toHaveClass(libraryRowActive)
+    expect(title('shared')).not.toHaveAttribute('aria-describedby')
+    expect(screen.queryByText('2 selected')).toBeNull()
   })
 
   it('restores the same row action after the layout and available actions change', async () => {
