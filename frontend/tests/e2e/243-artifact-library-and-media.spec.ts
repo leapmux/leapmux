@@ -1013,6 +1013,7 @@ for (const kind of ['png', 'pdf', 'md', 'html']) {
         await viewer.getByRole('radio', { name: 'Source' }).click()
         const source = body.locator('pre')
         await expect(source).toContainText('Section 40 version 2')
+        await settleFrames(reader)
         expect(await source.evaluate(el => el.scrollTop)).toBe(280)
         await version.click()
         await viewer.getByRole('menuitemradio', { name: /^Version 1\b/u }).click()
