@@ -106,6 +106,9 @@ func TestArtifactAndFileRPCLogsOmitDistinctPrivateData(t *testing.T) {
 	fileRead := leapmuxv1connect.WorkerFileServiceReadFileProcedure
 	callArtifactRPC(t, dispatcher, reader, fileRead, &leapmuxv1.ReadFileRequest{Path: path}, &working)
 	assert.Equal(t, workingMarker, string(working.GetContent()))
+	var metadata leapmuxv1.GetGitFileMetadataResponse
+	callArtifactRPC(t, dispatcher, reader, leapmuxv1connect.WorkerGitServiceGetGitFileMetadataProcedure, &leapmuxv1.GetGitFileMetadataRequest{Path: path}, &metadata)
+	assert.True(t, metadata.GetHead().GetExists())
 	var head leapmuxv1.ReadGitFileResponse
 	gitRead := leapmuxv1connect.WorkerGitServiceReadGitFileProcedure
 	gitReq := &leapmuxv1.ReadGitFileRequest{Path: path, Ref: leapmuxv1.GitFileRef_GIT_FILE_REF_HEAD}
@@ -133,7 +136,7 @@ func TestArtifactAndFileRPCLogsOmitDistinctPrivateData(t *testing.T) {
 	output := logs.String()
 	for _, method := range []string{publish, staging, leapmuxv1connect.WorkerArtifactServiceGetArtifactProcedure,
 		leapmuxv1connect.WorkerArtifactServiceDiscoverArtifactsProcedure,
-		registerViewer, getViewer, fileRead, gitRead} {
+		registerViewer, getViewer, fileRead, gitRead, leapmuxv1connect.WorkerGitServiceGetGitFileMetadataProcedure} {
 		assert.Contains(t, output, "method="+method)
 	}
 	assert.Contains(t, output, "private request")

@@ -20,6 +20,7 @@ import { previewResp, readResp, statResp } from '~/test-support/workerRpcMocks'
 
 const statFileImpl = vi.fn()
 const readFileImpl = vi.fn()
+const getGitFileMetadata = vi.fn()
 const readGitFileImpl = vi.fn(async (..._args: unknown[]) => ({
   exists: false,
   content: new Uint8Array(),
@@ -37,6 +38,7 @@ vi.mock('~/api/workerRpc', () => ({
     readFile: (...args: unknown[]) => readFileImpl(...args),
   },
   workerGit: {
+    getGitFileMetadata: (...args: unknown[]) => getGitFileMetadata(...args),
     // `.then` hands out a promise that the spy never saw. A vi.fn spy attaches
     // handlers to the promise it returns, which marks a rejection as handled and
     // would hide one that the viewer leaves unhandled.
@@ -1074,6 +1076,18 @@ describe('FileViewer diff mode', () => {
           blobOid: (head ? 'f' : oid).repeat(40),
         }
       })
+      getGitFileMetadata.mockImplementation(async () => ({
+        head: {
+          exists: true,
+          blobOid: 'f'.repeat(40),
+          totalSize: BigInt('header\nbase\n'.length),
+        },
+        staged: {
+          exists: true,
+          blobOid: oid.repeat(40),
+          totalSize: BigInt(`header\n${value}\n`.length),
+        },
+      }))
       const view = render(() => <FileViewer workerId="one" filePath="/test" fileViewMode="unified-diff" fileDiffBase="head-vs-staged" />)
       await vi.advanceTimersByTimeAsync(0)
       await vi.waitFor(() => expect(composedTextContent(view.container)).toContain('old'))

@@ -12,6 +12,7 @@ import type { PayloadOpenOrigin } from './useTabCreation'
 import type { BrowserOpen, StructuralClose } from './useTabOperations'
 import type { useTerminalOperations } from './useTerminalOperations'
 import type { ArtifactCatalogWorkerTarget, OpenArtifactTabInfo } from '~/components/artifacts/artifactCatalog'
+import type { LibraryFocus } from '~/components/artifacts/libraryPosition'
 import type { SystemBrowserTarget } from '~/components/browser/openInSystemBrowser'
 import type { AgentComposerActionStateStore } from '~/components/chat/agentComposerActionState'
 import type { AgentLifecycleProps, ChatScrollApi, ChatTimelineProps } from '~/components/chat/ChatView'
@@ -47,12 +48,13 @@ import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
 import type { WorkerOnlineStore } from '~/stores/workerOnline.store'
-import { createEffect, createMemo, createSignal, For, mapArray, onCleanup, Show, untrack } from 'solid-js'
+import { createComputed, createEffect, createMemo, createSignal, For, mapArray, on, onCleanup, Show, untrack } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import { workerAgent } from '~/api/workerRpc'
 import { createOpenArtifactTabsIndex, createWorkspaceArtifactWorkers, libraryArtifactAddress } from '~/components/artifacts/artifactCatalog'
 import { ArtifactsLibraryTabView } from '~/components/artifacts/ArtifactsLibraryTabView'
 import { ArtifactTabView } from '~/components/artifacts/ArtifactTabView'
+import { focusedLibraryAction } from '~/components/artifacts/libraryPosition'
 import { BrowserPane } from '~/components/browser/BrowserPane'
 import { publishBrowserCaptureArtifact } from '~/components/browser/publishBrowserCaptureArtifact'
 import { AgentEditorPanel } from '~/components/chat/AgentEditorPanel'
@@ -394,6 +396,23 @@ export function createTileRenderer(opts: TileRendererOpts) {
       : null
   }
   const focusedTab = () => getActiveTabForTile(layoutStore.focusedTileId()) ?? undefined
+  // The shell replaces the entire tile tree at the mobile breakpoint.
+  // Only the same library mounted in this update may take the old focus.
+  let pendingFocus: { tabId: string, workspaceId: string, focus: LibraryFocus } | undefined
+  createComputed(on(isMobileLayout, () => {
+    pendingFocus = undefined
+    const tab = focusedTab()
+    if (tab?.type !== TabType.ARTIFACTS)
+      return
+    const focus = focusedLibraryAction(document.getElementById(`panel-${tab.id}`))
+    if (focus) {
+      pendingFocus = { tabId: tab.id, workspaceId: tab.workspaceId, focus }
+      queueMicrotask(() => {
+        pendingFocus = undefined
+      })
+    }
+  }, { defer: true }))
+
   // Only the focused tile owns the shell callbacks. A background chat can
   // finish mounting after the focused chat registers.
   createEffect(() => {
@@ -2185,6 +2204,13 @@ export function createTileRenderer(opts: TileRendererOpts) {
               return (
                 <div role="tabpanel" id={`panel-${libraryTabId}`} class={styles.tilePane} classList={{ [styles.tilePaneHidden]: !visible() }}>
                   <ArtifactsLibraryTabView
+                    takeFocus={() => {
+                      if (pendingFocus?.tabId !== libraryTabId || pendingFocus.workspaceId !== libraryTab()?.workspaceId)
+                        return undefined
+                      const { focus } = pendingFocus
+                      pendingFocus = undefined
+                      return focus
+                    }}
                     workers={libraryWorkers()}
                     workspaceId={libraryTab()?.workspaceId ?? ''}
                     workspaceArchived={isActiveWorkspaceArchived()}

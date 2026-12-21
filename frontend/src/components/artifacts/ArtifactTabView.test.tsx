@@ -1634,11 +1634,17 @@ describe('ArtifactTabView', () => {
     expect(onRevision).not.toHaveBeenCalled()
   })
 
-  it('restores both HTML scroll panes after Retry and delayed image sizing, clamped to the smaller revision', async () => {
+  it('restores both HTML scroll panes after Retry, a failed projection and delayed image sizing', async () => {
+    let rejectProjection = true
     vi.spyOn(artifactHtmlWorker, 'createArtifactHtmlWorkerClient').mockImplementation((_, _generation, markup, _reducedMotion, callbacks) => {
       let disposed = false
       queueMicrotask(() => {
         if (!disposed) {
+          if (rejectProjection && markup.includes('Smaller preview')) {
+            rejectProjection = false
+            callbacks.onFailure({ reason: 'Preview stopped before painting.' })
+            return
+          }
           callbacks.onTree(toPreviewTreePayload(parseArtifactHtml(markup)))
           callbacks.onReady()
         }
@@ -1719,6 +1725,11 @@ describe('ArtifactTabView', () => {
     outer.scrollLeft = 0
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     const next = await screen.findByRole('region', { name: 'HTML preview' })
+    await screen.findByText(/Preview stopped before painting/u)
+    frames.runFrames()
+    expect(outer).toMatchObject({ scrollTop: 0, scrollLeft: 0 })
+    expect(next).toMatchObject({ scrollTop: 0, scrollLeft: 0 })
+    fireEvent.click(screen.getByRole('button', { name: 'Reset preview' }))
     await waitFor(() => expect(next.shadowRoot?.querySelector('img')).toBeTruthy())
     expect(next.shadowRoot?.querySelector('p')).toHaveTextContent('Smaller preview')
     expect(next).not.toBe(first)

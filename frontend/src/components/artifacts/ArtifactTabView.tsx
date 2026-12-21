@@ -370,6 +370,12 @@ function ArtifactReader(props: ArtifactTabViewProps) {
 
   const contentReadiness = createRenderReadinessScope({ drawsOwnSkeleton: true })
 
+  // A failed projection can show diagnostics without a tree. Do not
+  // consume the saved offsets until the replacement images settle.
+  const [staticRegion, setStaticRegion] = createSignal<HTMLElement>()
+  const measurable = () => contentReadiness.measurable()
+    && (document()?.kind !== 'html' || !!staticRegion())
+
   let bodyRef: HTMLDivElement | undefined
   const scrollTarget = createMemo(() => {
     const familyId = displayedBody()?.revision.ref?.artifactId
@@ -388,7 +394,7 @@ function ArtifactReader(props: ArtifactTabViewProps) {
     key: scrollTarget,
     identity: displayedBody,
     visible: scrollVisible,
-    measurable: contentReadiness.measurable,
+    measurable,
     readPosition: target => target.family.scroll[target.mode] ?? {
       outer: { top: 0, left: 0 },
     },
@@ -604,7 +610,7 @@ function ArtifactReader(props: ArtifactTabViewProps) {
     <SelectionQuotePopover
       class={artifactReader}
       destination={quoteDestination()}
-      active={scrollVisible() && !!body() && contentReadiness.measurable()}
+      active={scrollVisible() && !!body() && measurable()}
       resolveQuoteContext={resolveArtifactQuoteContext}
     >
       <section
@@ -757,6 +763,7 @@ function ArtifactReader(props: ArtifactTabViewProps) {
                       visible={scrollVisible()}
                       dataOnly={view() === 'data'}
                       readiness={contentReadiness}
+                      onStaticMount={setStaticRegion}
                       onFragmentNavigation={position.cancelRestore}
                       onOpenInOfflineBrowserTab={canOpenInOfflineBrowser()
                         ? openInOfflineBrowserTab

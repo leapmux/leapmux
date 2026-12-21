@@ -2,13 +2,18 @@ import type { Accessor } from 'solid-js'
 import { createComputed, on, onCleanup, onMount } from 'solid-js'
 import { artifactEntryKey } from './artifactCatalog'
 
+export interface LibraryFocus {
+  key: string
+  action: string
+}
+
 interface LibraryAnchor {
   order: string[]
   key?: string | undefined
   offset: number
   top: number
   left: number
-  focus?: { key: string, action: string } | undefined
+  focus?: LibraryFocus | undefined
 }
 
 const rowSelector = '[data-artifact-row], [data-artifact-mobile-row]'
@@ -16,19 +21,40 @@ function keyOf(row: HTMLElement) {
   return artifactEntryKey(row.dataset.artifactWorker!, row.dataset.artifactRow ?? row.dataset.artifactMobileRow!)
 }
 
+export function focusedLibraryAction(container: HTMLElement | null): LibraryFocus | undefined {
+  const active = document.activeElement
+  const action = active?.getAttribute('data-artifact-row-action')
+  const row = action && active?.closest<HTMLElement>(rowSelector)
+  return action && row && container?.contains(row)
+    ? {
+        key: keyOf(row),
+        action,
+      }
+    : undefined
+}
+
 export function createLibraryPosition(options: {
   body: Accessor<HTMLElement | undefined>
+  takeFocus?: (() => LibraryFocus | undefined) | undefined
   order: Accessor<string[]>
   awaitingRows: Accessor<boolean>
   visible: Accessor<boolean>
   mobile: Accessor<boolean>
 }) {
+  let incoming: LibraryFocus | undefined
+  let cancelFocus: AbortController | undefined
+  function clearIncoming() {
+    cancelFocus?.abort()
+    cancelFocus = undefined
+    incoming = undefined
+  }
   let anchor: LibraryAnchor | undefined
   let cancel: (() => void) | undefined
   function reset() {
     cancel?.()
     cancel = undefined
     anchor = undefined
+    clearIncoming()
   }
 
   function capture() {
@@ -37,21 +63,12 @@ export function createLibraryPosition(options: {
       return
     const top = body.getBoundingClientRect().top
     const rows = body.querySelectorAll<HTMLElement>(rowSelector)
-    const active = document.activeElement
-    const action = active?.getAttribute('data-artifact-row-action')
-    const focusedRow = action && active?.closest<HTMLElement>(rowSelector)
-    const focus = action && focusedRow && body.contains(focusedRow)
-      ? {
-          key: keyOf(focusedRow),
-          action,
-        }
-      : undefined
     anchor = {
       order: options.order(),
       top: body.scrollTop,
       left: body.scrollLeft,
       offset: 0,
-      focus,
+      focus: focusedLibraryAction(body),
     }
     if (body.scrollTop === 0)
       return
@@ -94,15 +111,22 @@ export function createLibraryPosition(options: {
         ? body.scrollTop + row.getBoundingClientRect().top - body.getBoundingClientRect().top - saved.offset
         : saved.top
       body.scrollLeft = saved.left
-      if (saved.focus && document.activeElement === document.body) {
-        const { key, action } = saved.focus
-        rows.get(key)?.querySelector<HTMLElement>(`[data-artifact-row-action="${CSS.escape(action)}"]`)?.focus({ preventScroll: true })
+      const focus = saved.focus ?? incoming
+      clearIncoming()
+      if (focus && document.activeElement === document.body) {
+        const { key, action } = focus
+        const target = rows.get(key)
+        const control = target?.querySelector<HTMLElement>(`[data-artifact-row-action="${CSS.escape(action)}"]`)
+          ?? target?.querySelector<HTMLElement>('[data-artifact-row-action="open-title"]')
+        control?.focus({ preventScroll: true })
       }
     })
     cancel = () => cancelAnimationFrame(frame)
   }
 
   createComputed(on([options.visible, options.mobile], ([visible], previous) => {
+    if (!visible)
+      clearIncoming()
     if (previous?.[0])
       capture()
     if (visible)
@@ -112,12 +136,19 @@ export function createLibraryPosition(options: {
   }))
   onMount(() => {
     const body = options.body()!
+    if (options.visible())
+      incoming = options.takeFocus?.()
     const events = [
       'wheel',
       'pointerdown',
       'touchstart',
       'keydown',
     ]
+    if (incoming) {
+      cancelFocus = new AbortController()
+      for (const event of [...events, 'focusin'])
+        document.addEventListener(event, clearIncoming, { capture: true, signal: cancelFocus.signal })
+    }
     for (const event of events)
       body.addEventListener(event, reset, true)
     onCleanup(() => {

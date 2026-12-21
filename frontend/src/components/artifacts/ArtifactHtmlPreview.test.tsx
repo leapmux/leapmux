@@ -228,16 +228,15 @@ describe('ArtifactHtmlPreview', () => {
         bytes={bytes}
         visible
         readiness={scope}
-        waitForImageLayout={kind === 'saved'}
-        onStaticMount={kind === 'file'
-          ? mounted
+        filePreview={kind === 'file'
+          ? { retired: false }
           : undefined}
+        onStaticMount={mounted}
       />
     ))
     await waitFor(() => expect(previewRoot().querySelector('img')).not.toBeNull())
     expect(scope.measurable()).toBe(true)
-    if (kind === 'file')
-      expect(mounted).toHaveBeenCalledExactlyOnceWith(previewRoot().host)
+    expect(mounted).toHaveBeenCalledExactlyOnceWith(previewRoot().host)
     expect(complete).toHaveBeenCalled()
     complete.mockRestore()
   })
@@ -265,16 +264,18 @@ describe('ArtifactHtmlPreview', () => {
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:local')
     const complete = vi.spyOn(HTMLImageElement.prototype, 'complete', 'get').mockReturnValue(false)
     const onAnchorHandle = vi.fn<(handle: HtmlPreviewAnchorHandle) => void>()
+    const mounted = vi.fn()
     const scope = createRenderReadinessScope({ drawsOwnSkeleton: true })
     const src = btoa(String.fromCharCode(...animatedPng(2)))
     const bytes = new TextEncoder().encode(`<h2 id="section">Section</h2><img src="data:image/png;base64,${src}">`)
     render(() => (
-      <ArtifactHtmlPreview bytes={bytes} visible readiness={scope} onAnchorHandle={onAnchorHandle} waitForImageLayout />
+      <ArtifactHtmlPreview bytes={bytes} visible readiness={scope} onAnchorHandle={onAnchorHandle} onStaticMount={mounted} />
     ))
     await waitFor(() => expect(onAnchorHandle.mock.lastCall?.[0].status).toBe('ready'))
     const image = previewRoot().querySelector('img')!
-    expect(scope.measurable()).toBe(false)
+    expect(mounted).not.toHaveBeenCalled()
     fireEvent.error(image)
+    expect(mounted).toHaveBeenCalledExactlyOnceWith(previewRoot().host)
     expect(scope.measurable()).toBe(true)
     complete.mockRestore()
   })

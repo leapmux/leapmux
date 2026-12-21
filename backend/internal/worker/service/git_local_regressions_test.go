@@ -100,6 +100,121 @@ func TestReadGitFile_NestedBlobPaths(t *testing.T) {
 	}
 }
 
+func gitMetadata(t *testing.T, d testRPCDispatcher, path string) *leapmuxv1.GetGitFileMetadataResponse {
+	t.Helper()
+	w := newTestWriter()
+	dispatch(d, leapmuxv1connect.WorkerGitServiceGetGitFileMetadataProcedure, &leapmuxv1.GetGitFileMetadataRequest{Path: path}, w)
+	require.Empty(t, w.errors)
+	require.Len(t, w.responses, 1)
+	var reply leapmuxv1.GetGitFileMetadataResponse
+	require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &reply))
+	return &reply
+}
+
+func TestGitFileMetadata(t *testing.T) {
+	t.Parallel()
+	dir := canonicalRepoDir(t)
+	path := filepath.Join(dir, "nested", "empty.txt")
+	_, d, w := setupTestService(t)
+	dispatch(d, leapmuxv1connect.WorkerGitServiceGetGitFileMetadataProcedure, &leapmuxv1.GetGitFileMetadataRequest{Path: path + "\n"}, w)
+	require.Len(t, w.errors, 1)
+	assert.EqualValues(t, codes.PermissionDenied, w.errors[0].code)
+	require.Empty(t, w.responses)
+
+	missing := gitMetadata(t, d, path)
+	require.NotNil(t, missing.GetHead())
+	require.NotNil(t, missing.GetStaged())
+	assert.False(t, missing.GetHead().GetExists())
+	assert.False(t, missing.GetStaged().GetExists())
+
+	require.NoError(t, os.Mkdir(filepath.Dir(path), 0o700))
+	require.NoError(t, os.WriteFile(path, nil, 0o600))
+	run(t, dir, "git", "add", ".")
+	added := gitMetadata(t, d, path)
+	require.NotNil(t, added.GetHead())
+	assert.False(t, added.GetHead().GetExists())
+	assert.True(t, added.GetStaged().GetExists())
+	assert.Zero(t, added.GetStaged().GetTotalSize())
+	assert.Equal(t, strings.TrimSpace(run(t, dir, "git", "rev-parse", ":0:nested/empty.txt")), added.GetStaged().GetBlobOid())
+	run(t, dir, "git", "commit", "-m", "empty")
+	require.NoError(t, os.WriteFile(path, []byte("changed"), 0o600))
+	run(t, dir, "git", "add", ".")
+	w = newTestWriter()
+	dispatch(d, leapmuxv1connect.WorkerGitServiceReadGitFileProcedure, &leapmuxv1.ReadGitFileRequest{
+		Path: path, Ref: leapmuxv1.GitFileRef_GIT_FILE_REF_STAGED, ExpectedBlobOid: added.GetStaged().GetBlobOid(),
+	}, w)
+	require.Len(t, w.errors, 1)
+	assert.EqualValues(t, codes.Aborted, w.errors[0].code)
+	run(t, dir, "git", "rm", "-f", "--", "nested/empty.txt")
+	deleted := gitMetadata(t, d, path)
+	assert.Equal(t, added.GetStaged().GetBlobOid(), deleted.GetHead().GetBlobOid())
+	require.NotNil(t, deleted.GetStaged())
+	assert.False(t, deleted.GetStaged().GetExists())
+	tree := gitMetadata(t, d, filepath.Dir(path))
+	require.NotNil(t, tree.GetHead())
+	assert.False(t, tree.GetHead().GetExists())
+}
+
+func TestGitFileMetadataPartialFailure(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("The Git launcher is a POSIX script")
+	}
+	dir := initRepo(t)
+	path := filepath.Join(dir, "staged")
+	require.NoError(t, os.WriteFile(path, []byte("data"), 0o600))
+	run(t, dir, "git", "add", ".")
+	_, d, _ := setupTestService(t)
+	t.Setenv("LEAPMUX_TEST_ORIGINAL_GIT_PATH", os.Getenv("PATH"))
+	putGitLauncherOnPath(t, `#!/bin/sh
+export PATH="$LEAPMUX_TEST_ORIGINAL_GIT_PATH"
+case " $* " in
+  *" HEAD:staged "*) exit 23 ;;
+esac
+exec "$REAL_GIT" "$@"
+`)
+	reply := gitMetadata(t, d, path)
+	assert.Nil(t, reply.GetHead())
+	assert.True(t, reply.GetStaged().GetExists())
+	assert.EqualValues(t, 4, reply.GetStaged().GetTotalSize())
+}
+
+func TestGitFileMetadataProcessCount(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("The Git launcher is a POSIX script")
+	}
+	dir := addLinkedWorktree(t, initRepo(t), "metadata")
+	path := filepath.Join(dir, "report name ")
+	require.NoError(t, os.WriteFile(path, []byte("head"), 0o600))
+	run(t, dir, "git", "add", ".")
+	run(t, dir, "git", "commit", "-m", "committed version")
+	require.NoError(t, os.WriteFile(path, []byte("index"), 0o600))
+	run(t, dir, "git", "add", ".")
+	_, d, _ := setupTestService(t)
+	logPath := filepath.Join(t.TempDir(), "launches")
+	t.Setenv("GIT_LAUNCH_LOG", logPath)
+	t.Setenv("LEAPMUX_TEST_ORIGINAL_GIT_PATH", os.Getenv("PATH"))
+	putGitLauncherOnPath(t, `#!/bin/sh
+export PATH="$LEAPMUX_TEST_ORIGINAL_GIT_PATH"
+case " $* " in
+  *" --show-toplevel "*) command=discover ;;
+  *" rev-parse "*) command=resolve ;;
+  *" cat-file --batch-check "*) command=metadata ;;
+  *) command=other ;;
+esac
+printf '%s\n' "$command" >> "$GIT_LAUNCH_LOG"
+exec "$REAL_GIT" "$@"
+`)
+	response := gitMetadata(t, d, path)
+	require.True(t, response.GetHead().GetExists())
+	require.True(t, response.GetStaged().GetExists())
+	assert.EqualValues(t, 4, response.GetHead().GetTotalSize())
+	assert.EqualValues(t, 5, response.GetStaged().GetTotalSize())
+	assert.NotEqual(t, response.GetHead().GetBlobOid(), response.GetStaged().GetBlobOid())
+	launches, err := os.ReadFile(logPath)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"discover", "resolve", "resolve", "metadata"}, strings.Fields(string(launches)))
+}
+
 func TestReadGitFileMissingParent(t *testing.T) {
 	t.Parallel()
 	for ref, want := range map[leapmuxv1.GitFileRef]string{

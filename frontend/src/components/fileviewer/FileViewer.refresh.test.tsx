@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerFile, workerGit } from '~/api/workerRpc'
 import { FILE_READ_LIMIT_BYTES } from '~/generated/contracts/file-read'
 import { ReadFileResponseSchema, StatFileResponseSchema } from '~/generated/proto/leapmux/v1/file_pb'
-import { GitFileRef, ReadGitFileResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
+import { GetGitFileMetadataResponseSchema, GitFileRef, ReadGitFileResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { setStorageAccountForTests } from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
 import { deferred } from '~/test-support/async'
@@ -27,6 +27,7 @@ vi.mock('~/api/workerRpc', () => ({
   },
   workerGit: {
     readGitFile: vi.fn(),
+    getGitFileMetadata: vi.fn(),
   },
 }))
 
@@ -46,6 +47,7 @@ vi.mock('./MarkdownFileView', () => ({
 const read = vi.mocked(workerFile.readFile)
 const stat = vi.mocked(workerFile.statFile)
 const git = vi.mocked(workerGit.readGitFile)
+const metadata = vi.mocked(workerGit.getGitFileMetadata)
 const tick = (ms = 2000) => vi.advanceTimersByTimeAsync(ms)
 const encode = (s: string) => new TextEncoder().encode(s)
 function reply(value: string, time = '2026-01-01T00:00:00Z', probe = false) {
@@ -73,6 +75,7 @@ describe('FileViewer refresh', () => {
     read.mockReset()
     stat.mockReset()
     git.mockReset()
+    metadata.mockReset()
   })
 
   it.each(['notes.txt', 'notes.md', 'README'])('refreshes equal metadata and keeps stable nodes for %s', async (filePath) => {
@@ -237,6 +240,12 @@ describe('FileViewer refresh', () => {
     }))
     read.mockImplementation(async (_, { limit }) => reply('<p>same</p>', undefined, limit === 1n))
 
+    const stamp = {
+      exists: true,
+      blobOid: 'a'.repeat(40),
+      totalSize: BigInt(content.length),
+    }
+    metadata.mockResolvedValue(create(GetGitFileMetadataResponseSchema, { head: stamp, staged: stamp }))
     for (const base of ['head-vs-working', 'head-vs-staged'] as const) {
       git.mockClear()
       read.mockClear()
@@ -256,9 +265,16 @@ describe('FileViewer refresh', () => {
       expect(git).toHaveBeenCalledTimes(refCount)
       expect(read).toHaveBeenCalledTimes(workingCount)
       await tick(1)
-      expect(git).toHaveBeenCalledTimes(refCount * 2)
       expect(read).toHaveBeenCalledTimes(workingCount * 2)
-      expect(git.mock.calls.at(-1)?.[1].limit).toBe(1n)
+      if (base === 'head-vs-staged') {
+        expect(metadata).toHaveBeenCalledExactlyOnceWith('one', { path: '/report.html' }, expect.anything())
+        expect(git).toHaveBeenCalledTimes(2)
+      }
+      else {
+        expect(metadata).not.toHaveBeenCalled()
+        expect(git).toHaveBeenCalledTimes(2)
+        expect(git.mock.calls.at(-1)?.[1].limit).toBe(1n)
+      }
       view.unmount()
     }
   })
@@ -282,6 +298,18 @@ describe('FileViewer refresh', () => {
     await tick(0)
     await settleWorkerReplies()
     expect(composedTextContent(container)).toContain('after')
+    metadata.mockResolvedValue(create(GetGitFileMetadataResponseSchema, {
+      head: {
+        exists: true,
+        blobOid: 'c'.repeat(40),
+        totalSize: 6n,
+      },
+      staged: {
+        exists: true,
+        blobOid: 'd'.repeat(40),
+        totalSize: 5n,
+      },
+    }))
     git.mockReturnValueOnce(held.promise).mockRejectedValueOnce(refusal)
     read.mockRejectedValueOnce(refusal)
     await tick()
@@ -295,6 +323,18 @@ describe('FileViewer refresh', () => {
 
   it.each(['head', 'staged', 'unified-diff'] as const)('extends short %s reads on reconnect without a new object ID', async (mode) => {
     const [online, connect] = createSignal(true)
+    metadata.mockResolvedValue(create(GetGitFileMetadataResponseSchema, {
+      head: {
+        exists: true,
+        blobOid: 'a'.repeat(40),
+        totalSize: 12n,
+      },
+      staged: {
+        exists: true,
+        blobOid: 'b'.repeat(40),
+        totalSize: 11n,
+      },
+    }))
     let capacity = 5
     git.mockImplementation(async (_, { ref, limit }) => {
       const head = ref === GitFileRef.HEAD
@@ -324,8 +364,44 @@ describe('FileViewer refresh', () => {
     git.mockClear()
     await tick()
     expect(git.mock.calls.map(([, request]) => request.limit)).toEqual(mode === 'unified-diff'
-      ? [1n, 1n]
+      ? []
       : [1n])
+    expect(metadata).toHaveBeenCalledTimes(mode === 'unified-diff'
+      ? 2
+      : 0)
+  })
+
+  it('keeps an inconclusive pair but clears it when one side disappears during a partial metadata failure', async () => {
+    git.mockImplementation(async (_, { ref }) => {
+      const text = ref === GitFileRef.HEAD
+        ? 'before'
+        : 'after'
+      return create(ReadGitFileResponseSchema, {
+        exists: true,
+        content: encode(text),
+        totalSize: BigInt(text.length),
+        blobOid: text[0]!.repeat(40),
+      })
+    })
+    metadata.mockResolvedValueOnce(create(GetGitFileMetadataResponseSchema, {
+      staged: {
+        exists: true,
+        blobOid: 'a'.repeat(40),
+        totalSize: 5n,
+      },
+    })).mockResolvedValueOnce(create(GetGitFileMetadataResponseSchema, { staged: {} }))
+    const { container } = render(() => (
+      <FileViewer workerId="one" filePath="/pair" fileViewMode="unified-diff" fileDiffBase="head-vs-staged" />
+    ))
+    await tick(0)
+    await settleWorkerReplies()
+    expect(composedTextContent(container)).toContain('after')
+    await tick()
+    expect(composedTextContent(container)).toContain('after')
+    await tick()
+    expect(composedTextContent(container)).not.toContain('after')
+    expect(screen.getByText(/could not check HEAD/i)).toBeVisible()
+    expect(git).toHaveBeenCalledTimes(2)
   })
 
   it('updates the Working metadata in the comparison menu without changing the diff', async () => {

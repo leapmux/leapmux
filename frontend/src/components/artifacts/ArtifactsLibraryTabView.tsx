@@ -4,6 +4,7 @@ import type {
   ArtifactCatalogWorkerTarget,
   OpenArtifactTabInfo,
 } from './artifactCatalog'
+import type { LibraryFocus } from './libraryPosition'
 import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import CornerDownRight from 'lucide-solid/icons/corner-down-right'
 import CornerUpLeft from 'lucide-solid/icons/corner-up-left'
@@ -56,6 +57,7 @@ export interface ArtifactsLibraryTabViewProps {
   workspaceId: string
   workspaceArchived?: boolean | undefined
   visible: boolean
+  takeFocus?: () => LibraryFocus | undefined
   openArtifacts?: ReadonlyMap<string, OpenArtifactTabInfo> | undefined
   onOpenArtifact: (workerId: string, address: ArtifactAddress, title?: string) => void
   onOpenArtifactAsChild?: ((workerId: string, address: ArtifactAddress, title?: string) => void) | undefined
@@ -158,6 +160,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
   let body: HTMLDivElement | undefined
   const position = createLibraryPosition({
     body: () => body,
+    takeFocus: () => props.takeFocus?.(),
     order: () => sortedEntries().map(entryKey),
     awaitingRows: catalog.awaitingRows,
     mobile: isMobile,

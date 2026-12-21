@@ -25,6 +25,7 @@ import '~/test-support/preloadPierreSurface'
 // diff of another consumer arrives.
 // ---------------------------------------------------------------------------
 
+const metadata = vi.fn()
 const readGitFileImpl = vi.fn()
 
 vi.mock('~/api/workerRpc', () => ({
@@ -37,6 +38,7 @@ vi.mock('~/api/workerRpc', () => ({
     readFile: vi.fn(async () => previewResp(new TextEncoder().encode('working'))),
   },
   workerGit: {
+    getGitFileMetadata: (...args: unknown[]) => metadata(...args),
     readGitFile: (...args: unknown[]) => readGitFileImpl(...args),
   },
 }))
@@ -69,6 +71,7 @@ vi.mock('~/api/platformBridge', async () => {
 afterEach(() => {
   resetPierreWorkerPoolForTests()
   readGitFileImpl.mockReset()
+  metadata.mockReset()
   vi.mocked(workerFile.readFile).mockClear()
 })
 
@@ -105,6 +108,18 @@ describe('FileViewer diff mode', () => {
           blobOid: version.oid,
         }
       })
+      metadata.mockImplementation(async () => ({
+        head: {
+          exists: true,
+          blobOid: head.oid,
+          totalSize: BigInt(head.text.length),
+        },
+        staged: {
+          exists: true,
+          blobOid: staged.oid,
+          totalSize: BigInt(staged.text.length),
+        },
+      }))
       const status = create(GitFileStatusEntrySchema, { path: 'a', stagedStatus: GitFileStatusCode.MODIFIED })
       render(() => <FileViewer workerId="one" filePath="/a" fileViewMode="unified-diff" fileDiffBase="head-vs-staged" gitFileStatus={status} />)
       await vi.advanceTimersByTimeAsync(0)
@@ -119,7 +134,8 @@ describe('FileViewer diff mode', () => {
       }
       await vi.advanceTimersByTimeAsync(2000)
       const requests = readGitFileImpl.mock.calls.map(([, request]) => request)
-      expect(requests.filter(request => request.limit === 1n).map(request => request.ref)).toEqual([GitFileRef.HEAD, GitFileRef.STAGED])
+      expect(metadata).toHaveBeenCalledExactlyOnceWith('one', { path: '/a' }, expect.anything())
+      expect(requests.filter(request => request.limit === 1n)).toEqual([])
       const replacements = requests.filter(request => request.limit !== 1n)
       expect(replacements).toHaveLength(2)
       expect(replacements).toEqual(expect.arrayContaining([
@@ -183,6 +199,18 @@ describe('FileViewer diff mode', () => {
           blobOid: oid.get(value)!,
         }
       })
+      metadata.mockImplementation(async () => ({
+        head: {
+          exists: true,
+          blobOid: oid.get(head),
+          totalSize: BigInt(head.length),
+        },
+        staged: {
+          exists: true,
+          blobOid: oid.get(staged),
+          totalSize: BigInt(staged.length),
+        },
+      }))
       const [base, setBase] = createSignal<'head-vs-staged' | 'head-vs-working'>('head-vs-staged')
       render(() => (
         <FileViewer workerId="one" filePath="/live-diff.txt" fileViewMode={mode} fileDiffBase={base()} />

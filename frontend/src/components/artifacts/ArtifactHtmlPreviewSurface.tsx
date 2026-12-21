@@ -3,7 +3,6 @@ import type { PreviewDiagnostic } from '~/lib/artifactHtmlProtocol'
 import type { readPreviewTree } from '~/lib/artifactHtmlValidation'
 import { batch, createEffect, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import { useMarkdownLocalLinks } from '~/components/chat/markdownLocalLinks'
-import { useRenderReadiness } from '~/components/chat/renderReadiness'
 import { useUntrustedLinkConfirm } from '~/components/common/untrustedLinkConfirm'
 import { MAX_ARTIFACT_MARKUP_BYTES } from '~/generated/contracts/artifacts'
 import { hasBlockingDiagnostic } from '~/lib/artifactHtmlProtocol'
@@ -40,8 +39,6 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
   const [logs, setLogs] = createSignal<string[]>([])
   const [phase, setPhase] = createSignal<'initializing' | 'static' | 'starting' | 'running' | 'stopped'>('initializing')
   const [imageUnavailable, setImageUnavailable] = createSignal(false)
-  const [imageLayoutPending, setImageLayoutPending] = createSignal(false)
-  useRenderReadiness(() => ({ readiness: props.readiness }), imageLayoutPending)
   const [restart, setRestart] = createSignal(0)
   const localLinks = useMarkdownLocalLinks()
   const confirmLink = useUntrustedLinkConfirm()
@@ -132,7 +129,7 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
       )
       setImageUnavailable(projection.imageUnavailable)
       const notify = untrack(() => props.onStaticMount)
-      if (!notify && !untrack(() => props.readiness))
+      if (!notify)
         return
       const images = new Set(shadow.querySelectorAll<HTMLImageElement>('img[src]'))
       const listeners = new AbortController()
@@ -140,13 +137,11 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
         if (!images.delete(event.currentTarget as HTMLImageElement) || images.size)
           return
         listeners.abort()
-        setImageLayoutPending(false)
-        notify?.(element)
+        notify(element)
       }
       clearImageLayout = () => {
         listeners.abort()
-        setImageLayoutPending(false)
-        notify?.(undefined)
+        notify(undefined)
       }
       for (const image of images) {
         image.addEventListener('load', settled, { signal: listeners.signal })
@@ -154,10 +149,9 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
         if (image.complete)
           images.delete(image)
       }
-      setImageLayoutPending(images.size > 0)
       if (!images.size) {
         listeners.abort()
-        notify?.(element)
+        notify(element)
       }
     }
     if (filePreview?.retired) {

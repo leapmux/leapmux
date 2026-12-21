@@ -132,6 +132,20 @@ type gitBlobRange struct {
 	expectedOID string
 }
 
+func resolveGitBlobOID(ctx context.Context, repoRoot, spec string) (string, error) {
+	oid, err := gitutil.Output(ctx, repoRoot, "--no-replace-objects", "rev-parse", "--verify", "--quiet", spec)
+	if err != nil {
+		// `--verify --quiet` exits with 1, and prints nothing, for a name that
+		// resolves to no object. Every other failure is an error of the read.
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+			return "", errGitBlobNotFound
+		}
+		return "", fmt.Errorf("resolve %s: %w", spec, err)
+	}
+	return strings.TrimSpace(oid), nil
+}
+
 // readGitBlobRange reads the requested portion and the size of the blob that
 // spec identifies. It returns errGitBlobNotFound when spec gives no blob.
 //
@@ -140,20 +154,13 @@ type gitBlobRange struct {
 // that ID to `git cat-file --batch`, which reads one name per line. A path can
 // contain a newline. The reader allocates only enough bytes for the range.
 func readGitBlobRange(ctx context.Context, repoRoot, spec string, req gitBlobRange) (gitBlob, error) {
-	oid, err := gitutil.Output(ctx, repoRoot, "--no-replace-objects", "rev-parse", "--verify", "--quiet", spec)
+	oid, err := resolveGitBlobOID(ctx, repoRoot, spec)
 	if err != nil {
-		// `--verify --quiet` exits with 1, and prints nothing, for a name that
-		// resolves to no object. Every other failure is an error of the read.
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
-			if req.expectedOID != "" {
-				return gitBlob{}, errGitBlobChanged
-			}
-			return gitBlob{}, errGitBlobNotFound
+		if req.expectedOID != "" && errors.Is(err, errGitBlobNotFound) {
+			return gitBlob{}, errGitBlobChanged
 		}
-		return gitBlob{}, fmt.Errorf("resolve %s: %w", spec, err)
+		return gitBlob{}, err
 	}
-	oid = strings.TrimSpace(oid)
 	if req.expectedOID != "" && req.expectedOID != oid {
 		return gitBlob{}, errGitBlobChanged
 	}
@@ -198,12 +205,7 @@ func readGitBlobRange(ctx context.Context, repoRoot, spec string, req gitBlobRan
 	return gitBlob{}, readErr
 }
 
-// readBatchBlobRange reads the header from `git cat-file --batch`, skips to the
-// requested offset and reads the selected bytes. A limit of zero skips the
-// content read. A missing object or a tree returns errGitBlobNotFound unless
-// the request requires a particular object ID and the object changed.
-func readBatchBlobRange(r io.Reader, req gitBlobRange) (gitBlob, error) {
-	br := bufio.NewReader(r)
+func readBatchBlobHeader(br *bufio.Reader, expectedOID string) (gitBlob, error) {
 	header, err := br.ReadString('\n')
 	if err != nil {
 		return gitBlob{}, fmt.Errorf("read the header of git cat-file: %w", err)
@@ -211,7 +213,7 @@ func readBatchBlobRange(r io.Reader, req gitBlobRange) (gitBlob, error) {
 	fields := strings.Fields(header)
 	switch {
 	case len(fields) == 2 && (fields[1] == "missing" || fields[1] == "ambiguous"):
-		if req.expectedOID != "" {
+		if expectedOID != "" {
 			return gitBlob{}, errGitBlobChanged
 		}
 		return gitBlob{}, errGitBlobNotFound
@@ -219,17 +221,30 @@ func readBatchBlobRange(r io.Reader, req gitBlobRange) (gitBlob, error) {
 		return gitBlob{}, fmt.Errorf("unexpected header of git cat-file: %q", strings.TrimSpace(header))
 	case fields[1] != "blob":
 		return gitBlob{}, errGitBlobNotFound
-	case req.expectedOID != "" && fields[0] != req.expectedOID:
+	case expectedOID != "" && fields[0] != expectedOID:
 		return gitBlob{}, errGitBlobChanged
 	}
 	size, err := strconv.ParseInt(fields[2], 10, 64)
 	if err != nil || size < 0 {
 		return gitBlob{}, fmt.Errorf("unexpected size in the header of git cat-file: %q", fields[2])
 	}
+	return gitBlob{totalSize: size, oid: fields[0]}, nil
+}
+
+// readBatchBlobRange reads the header from `git cat-file --batch`, skips to the
+// requested offset and reads the selected bytes. A limit of zero skips the
+// content read. A missing object or a tree returns errGitBlobNotFound unless
+// the request requires a particular object ID and the object changed.
+func readBatchBlobRange(r io.Reader, req gitBlobRange) (gitBlob, error) {
+	br := bufio.NewReader(r)
+	blob, err := readBatchBlobHeader(br, req.expectedOID)
+	if err != nil {
+		return gitBlob{}, err
+	}
+	size := blob.totalSize
 	if req.offset < 0 || req.offset > size {
 		return gitBlob{}, errGitBlobOffset
 	}
-	blob := gitBlob{totalSize: size, oid: fields[0]}
 	count := min(size-req.offset, max(req.limit, 0))
 	if count == 0 {
 		return blob, nil
@@ -426,6 +441,27 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 		svc.handleGetGitFileStatus(ctx, r, sender, gitutil.GetWorktreeStatusSummary)
 	})
 
+	registerOwnerGuarded(d, leapmuxv1connect.WorkerGitServiceGetGitFileMetadataProcedure, dispatchPlain, func(ctx context.Context, caller channel.Caller, r *leapmuxv1.GetGitFileMetadataRequest, sender channel.ResponseWriter) {
+		path, err := validate.ResolveLiteralPath(r.GetPath(), svc.HomeDir)
+		if err != nil {
+			sendPermissionDenied(sender, "access denied")
+			return
+		}
+		ctx, cancel := context.WithTimeout(ctx, gitReadTimeout)
+		defer cancel()
+		root, relative, err := gitFileLocation(ctx, path)
+		if err != nil {
+			sendInternalError(sender, err.Error())
+			return
+		}
+		head, staged := gitFileMetadata(ctx, root, relative)
+		if head == nil && staged == nil {
+			sendInternalError(sender, "failed to read Git file metadata")
+			return
+		}
+		sendProtoResponse(sender, &leapmuxv1.GetGitFileMetadataResponse{Head: head, Staged: staged})
+	})
+
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerGitServiceReadGitFileProcedure, dispatchPlain, func(ctx context.Context, caller channel.Caller, r *leapmuxv1.ReadGitFileRequest, sender channel.ResponseWriter) {
 		absPath, err := validate.ResolveLiteralPath(r.GetPath(), svc.HomeDir)
 		if err != nil {
@@ -446,20 +482,9 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 		ctx, cancel := context.WithTimeout(ctx, gitReadTimeout)
 		defer cancel()
 
-		fileDir, lookupPath, err := resolveGitFileDirectory(absPath)
+		repoRoot, relPath, err := gitFileLocation(ctx, absPath)
 		if err != nil {
-			sendInternalError(sender, "failed to resolve file directory")
-			return
-		}
-		repoRoot, err := gitutil.QueryToplevel(ctx, fileDir)
-		if err != nil {
-			sendInternalError(sender, "not a git repository")
-			return
-		}
-
-		relPath, err := filepath.Rel(repoRoot, lookupPath)
-		if err != nil {
-			sendInternalError(sender, "failed to compute relative path")
+			sendInternalError(sender, err.Error())
 			return
 		}
 
@@ -477,9 +502,7 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 			return
 		}
 
-		// A tree path in a git spec separates its parts with "/" only, while
-		// filepath.Rel separates them with "\" on Windows.
-		blob, err := readGitBlobRange(ctx, repoRoot, refStr+":"+filepath.ToSlash(relPath), gitBlobRange{
+		blob, err := readGitBlobRange(ctx, repoRoot, refStr+":"+relPath, gitBlobRange{
 			limit: limit, offset: r.GetOffset(), expectedOID: r.GetExpectedBlobOid(),
 		})
 		if errors.Is(err, errGitBlobChanged) {
@@ -917,6 +940,76 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerGitServiceGetBranchDeletionStatusProcedure, dispatchPlain, svc.handleGetBranchDeletionStatus)
 
 	registerGitOpsHandlers(d, svc)
+}
+
+func gitFileLocation(ctx context.Context, path string) (root, relative string, err error) {
+	dir, lookup, err := resolveGitFileDirectory(path)
+	if err != nil {
+		return "", "", errors.New("failed to resolve file directory")
+	}
+	root, err = gitutil.QueryToplevel(ctx, dir)
+	if err != nil {
+		return "", "", errors.New("not a git repository")
+	}
+	relative, err = filepath.Rel(root, lookup)
+	if err != nil {
+		return "", "", errors.New("failed to compute relative path")
+	}
+	// Git uses slash separators in tree paths, including on Windows.
+	return root, filepath.ToSlash(relative), nil
+}
+
+// Resolve each ref independently. Only object IDs enter Git's line-based
+// batch input. A failed resolution must not look like a deleted file.
+func gitFileMetadata(ctx context.Context, root, relative string) (head, staged *leapmuxv1.GitFileMetadata) {
+	var refs [2]*leapmuxv1.GitFileMetadata
+	var ids [2]string
+	var group sync.WaitGroup
+	for i, spec := range []string{"HEAD:" + relative, ":0:" + relative} {
+		group.Go(func() {
+			oid, err := resolveGitBlobOID(ctx, root, spec)
+			switch {
+			case errors.Is(err, errGitBlobNotFound):
+				refs[i] = &leapmuxv1.GitFileMetadata{}
+			case err == nil:
+				ids[i] = oid
+			}
+		})
+	}
+	group.Wait()
+
+	var input strings.Builder
+	for _, oid := range ids {
+		if oid != "" {
+			input.WriteString(oid)
+			input.WriteByte('\n')
+		}
+	}
+	if input.Len() == 0 {
+		return refs[0], refs[1]
+	}
+	cmd := gitutil.NewGitCmd(ctx, "-C", root, "--no-replace-objects", "cat-file", "--batch-check")
+	cmd.Stdin = strings.NewReader(input.String())
+	output, err := cmd.Output()
+	if err != nil {
+		// A ref that did not resolve to an object still has a conclusive
+		// absence even when the other ref's metadata could not be read.
+		return refs[0], refs[1]
+	}
+	reader := bufio.NewReader(bytes.NewReader(output))
+	for i, oid := range ids {
+		if oid == "" {
+			continue
+		}
+		blob, err := readBatchBlobHeader(reader, oid)
+		switch {
+		case errors.Is(err, errGitBlobNotFound):
+			refs[i] = &leapmuxv1.GitFileMetadata{}
+		case err == nil:
+			refs[i] = &leapmuxv1.GitFileMetadata{Exists: true, BlobOid: blob.oid, TotalSize: blob.totalSize}
+		}
+	}
+	return refs[0], refs[1]
 }
 
 // Git needs an existing working directory even when only the index or HEAD

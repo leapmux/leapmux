@@ -1,5 +1,6 @@
 import type { ComparedVersions, VersionRead } from './versionDiff'
 import type { FilePreviewState } from '~/components/artifacts/ArtifactHtmlPreview'
+import type { ReadFileResponse } from '~/generated/proto/leapmux/v1/file_pb'
 import type { FileViewMode } from '~/lib/fileType'
 import type { SelectedGitBlob } from '~/lib/readGitBlob'
 import { Code } from '@connectrpc/connect'
@@ -34,15 +35,24 @@ function previewState() {
   return state
 }
 
-export interface WorkingSnapshot {
-  bytes: Uint8Array | null
+interface SnapshotMetadata {
   mode: FileViewMode
   totalSize: bigint
   modTime: string
-  digest?: string
-  coverage: 'prefix' | 'whole' | 'metadata'
+}
+
+interface VerifiedSnapshot extends SnapshotMetadata {
+  coverage: 'prefix' | 'whole'
+  bytes: Uint8Array
+  digest: string
   filePreview?: ReturnType<typeof previewState> | undefined
 }
+
+export type WorkingSnapshot = VerifiedSnapshot | (SnapshotMetadata & {
+  coverage: 'metadata'
+  bytes: null
+  filePreview?: never
+})
 
 export type GitVersionRead = VersionRead & {
   selection: SelectedGitBlob
@@ -65,7 +75,7 @@ export interface GitModeLoad {
   content: GitModeContent
   head?: GitVersionRead | null
   staged?: GitVersionRead | null
-  working?: WorkingSnapshot | null
+  working?: VerifiedSnapshot | null
 }
 
 const GIT_READ_LIMIT = BigInt(FILE_READ_LIMIT_BYTES)
@@ -124,13 +134,27 @@ function digestOf(digest: Uint8Array): string {
   return uint8ArrayToBase64(digest)
 }
 
+function verifiedSnapshot(
+  response: ReadFileResponse,
+  mode: FileViewMode,
+  coverage: VerifiedSnapshot['coverage'],
+): VerifiedSnapshot {
+  return {
+    mode,
+    bytes: response.content,
+    modTime: response.modTime,
+    totalSize: response.totalSize,
+    coverage,
+    digest: digestOf(response.previewSha256),
+  }
+}
+
 export async function readWorkingSnapshot(source: ViewerSource, signal: AbortSignal, hex: boolean): Promise<WorkingSnapshot> {
-  const { workerId, filePath: path, mode } = source
+  const { workerId, filePath: path } = source
   const ext = extname(path)
   const binary = isLikelyBinaryExt(ext)
   const image = isImageExt(ext)
   const html = isHtmlExt(ext)
-  const diff = mode !== 'working'
   if (binary && !hex) {
     return {
       ...await statWorkingFile(source, signal),
@@ -147,9 +171,9 @@ export async function readWorkingSnapshot(source: ViewerSource, signal: AbortSig
     maxBytes,
     verifyPreview: true,
   })
-  let coverage: WorkingSnapshot['coverage'] = 'prefix'
+  let coverage: VerifiedSnapshot['coverage'] = 'prefix'
   let response
-  if (!diff && !hex && (image || html)) {
+  if (!hex && (image || html)) {
     const max = html ? MAX_ARTIFACT_MARKUP_BYTES : MAX_FILE_IMAGE_BYTES
     response = await readWhole(max)
     if (response.totalSize <= BigInt(max)) {
@@ -178,7 +202,7 @@ export async function readWorkingSnapshot(source: ViewerSource, signal: AbortSig
   let detected = binary
     ? 'binary' as const
     : detectFileViewModeFromExt(ext, response.content)
-  if (!diff && detected === 'image' && response.totalSize <= BigInt(MAX_FILE_IMAGE_BYTES)) {
+  if (detected === 'image' && response.totalSize <= BigInt(MAX_FILE_IMAGE_BYTES)) {
     if (readTruncated(response)) {
       digestOf(response.previewSha256)
       response = await readWhole(MAX_FILE_IMAGE_BYTES)
@@ -190,7 +214,7 @@ export async function readWorkingSnapshot(source: ViewerSource, signal: AbortSig
     }
     coverage = 'whole'
   }
-  const digest = digestOf(response.previewSha256)
+  const snapshot = verifiedSnapshot(response, detected, coverage)
   if (binary && response.totalSize === 0n) {
     return {
       mode: 'binary',
@@ -200,23 +224,14 @@ export async function readWorkingSnapshot(source: ViewerSource, signal: AbortSig
       coverage: 'metadata',
     }
   }
-  return {
-    mode: detected,
-    bytes: response.content,
-    modTime: response.modTime,
-    totalSize: response.totalSize,
-    coverage,
-    digest,
-    filePreview: detected === 'html' && !diff
-      ? previewState()
-      : undefined,
-  }
+  if (detected === 'html')
+    snapshot.filePreview = previewState()
+  return snapshot
 }
 
 export function hasShortWorkingPrefix(snapshot: WorkingSnapshot): boolean {
-  const bytes = snapshot.bytes
-  return snapshot.coverage === 'prefix' && bytes !== null
-    && bytes.length < FILE_READ_LIMIT_BYTES && BigInt(bytes.length) < snapshot.totalSize
+  return snapshot.coverage === 'prefix'
+    && snapshot.bytes.length < FILE_READ_LIMIT_BYTES && BigInt(snapshot.bytes.length) < snapshot.totalSize
 }
 
 export async function checkWorkingSnapshot(source: ViewerSource, old: WorkingSnapshot, signal: AbortSignal): Promise<WorkingSnapshot | undefined> {
@@ -229,6 +244,10 @@ export async function checkWorkingSnapshot(source: ViewerSource, old: WorkingSna
       ...info,
     }
   }
+  return checkVerifiedSnapshot(source, old, signal)
+}
+
+async function checkVerifiedSnapshot(source: ViewerSource, old: VerifiedSnapshot, signal: AbortSignal) {
   const prefix = old.coverage === 'prefix'
   const reply = await readSnapshot(source, signal, prefix, true)
   // Whole previews above the markup limit return metadata without a digest.
@@ -242,13 +261,13 @@ export async function checkWorkingSnapshot(source: ViewerSource, old: WorkingSna
     : { ...old, modTime: reply.modTime }
 }
 
-export async function checkGitVersion(source: ViewerSource, ref: GitFileRef, signal: AbortSignal): Promise<GitStamp> {
+async function checkGitVersion(source: ViewerSource, ref: GitFileRef, signal: AbortSignal): Promise<GitStamp> {
   const reply = await workerGit.readGitFile(source.workerId, { path: source.filePath, ref, limit: 1n }, { signal })
   signal.throwIfAborted()
   return reply
 }
 
-export async function readGitVersion(source: ViewerSource, ref: GitFileRef, signal: AbortSignal, stamp?: GitStamp): Promise<GitVersionRead | null> {
+async function readGitVersion(source: ViewerSource, ref: GitFileRef, signal: AbortSignal, stamp?: GitStamp): Promise<GitVersionRead | null> {
   if (stamp && !stamp.exists)
     return null
   const { workerId, filePath: path, mode } = source
@@ -300,10 +319,25 @@ export async function loadGitMode(source: ViewerSource, previous: GitModeLoad | 
   const pairController = new AbortController()
   const signal = AbortSignal.any([parentSignal, pairController.signal])
 
+  const staged = source.mode === 'diff:head-vs-staged'
+  const metadata = staged && previous?.head !== undefined && previous.staged !== undefined
+    ? await workerGit.getGitFileMetadata(source.workerId, { path: source.filePath }, { signal })
+    : undefined
+  signal.throwIfAborted()
+
   async function version(ref: GitFileRef, old: GitVersionRead | null | undefined) {
     if (old === undefined)
       return readGitVersion(source, ref, signal)
-    const stamp = await checkGitVersion(source, ref, signal)
+    const stamp = metadata
+      ? ref === GitFileRef.HEAD
+        ? metadata.head
+        : metadata.staged
+      : await checkGitVersion(source, ref, signal)
+    if (!stamp) {
+      throw new Error(ref === GitFileRef.HEAD
+        ? 'Could not check HEAD.'
+        : 'Could not check the staged file.')
+    }
     if (old === null
       ? !stamp.exists
       : stamp.exists && stamp.blobOid === old.selection.oid && stamp.totalSize === old.selection.totalSize && !old.filePreview?.retired) {
@@ -342,13 +376,14 @@ export async function loadGitMode(source: ViewerSource, previous: GitModeLoad | 
     const old = previous ? previous.working : retained
     try {
       if (old?.coverage === 'prefix') {
-        const same = await checkWorkingSnapshot(source, old, signal)
+        const same = await checkVerifiedSnapshot(source, old, signal)
         if (!same)
           changed()
         else if (!resume || !hasShortWorkingPrefix(same))
           return same
       }
-      return await readWorkingSnapshot(source, signal, false)
+      const reply = await readSnapshot(source, signal, true, false)
+      return verifiedSnapshot(reply, detectFileViewModeFromExt(extname(source.filePath), reply.content), 'prefix')
     }
     catch (error) {
       if (error instanceof ChannelError && error.source === 'rpc' && error.code === Code.NotFound) {
@@ -359,7 +394,6 @@ export async function loadGitMode(source: ViewerSource, previous: GitModeLoad | 
       throw error
     }
   }
-  const staged = source.mode === 'diff:head-vs-staged'
   // A transient failure still allows a binary verdict from the other side.
   // A refusal invalidates the pair immediately, even if the other read stalls.
   async function readSide<T>(read: Promise<T>): Promise<PromiseSettledResult<T>> {
@@ -425,7 +459,7 @@ export async function loadGitMode(source: ViewerSource, previous: GitModeLoad | 
     ? ABSENT_VERSION
     : 'selection' in other
       ? other
-      : limitedVersion({ content: other.bytes!, totalSize: other.totalSize })
+      : limitedVersion({ content: other.bytes, totalSize: other.totalSize })
   return {
     ...pair,
     content: {

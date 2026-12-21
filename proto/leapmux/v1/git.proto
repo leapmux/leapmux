@@ -17,6 +17,10 @@ service WorkerGitService {
   rpc GetGitFileStatus(GetGitFileStatusRequest) returns (GetGitFileStatusResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_GIT_READ };
   }
+  // Check both sides of a HEAD versus Staged comparison without reading content.
+  rpc GetGitFileMetadata(GetGitFileMetadataRequest) returns (GetGitFileMetadataResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_GIT_READ };
+  }
   rpc ReadGitFile(ReadGitFileRequest) returns (ReadGitFileResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_GIT_READ };
   }
@@ -399,6 +403,24 @@ enum GitFileRef {
   GIT_FILE_REF_UNSPECIFIED = 0;
   GIT_FILE_REF_HEAD = 1;
   GIT_FILE_REF_STAGED = 2;
+}
+
+message GetGitFileMetadataRequest {
+  string path = 1;
+}
+
+message GitFileMetadata {
+  bool exists = 1;
+  string blob_oid = 2;
+  int64 total_size = 3;
+}
+
+// Both fields use the same checkout. Git resolves each ref independently.
+// An omitted field means the lookup failed. A missing file has exists=false.
+// Use expected_blob_oid on subsequent reads to detect a ref change.
+message GetGitFileMetadataResponse {
+  GitFileMetadata head = 1;
+  GitFileMetadata staged = 2;
 }
 
 message ReadGitFileRequest {

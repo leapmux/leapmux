@@ -16,6 +16,8 @@ import * as clipboard from '~/lib/clipboard'
 import * as systemInfo from '~/lib/systemInfo'
 import { deferred, settle } from '~/test-support/async'
 import { hoverForTooltip, stubClipped, stubFitting, unhoverTooltip } from '~/test-support/clipStub'
+import { createManualFrames } from '~/test-support/manualFrames'
+import { artifactEntryKey } from './artifactCatalog'
 import { invalidateArtifactHistory } from './artifactHistory'
 import { ArtifactsLibraryTabView } from './ArtifactsLibraryTabView'
 
@@ -197,6 +199,61 @@ describe('ArtifactsLibraryTabView', () => {
     const restore = await frame.promise
     restore(0)
     expect(screen.getByRole('button', { name: 'Download family' })).toHaveFocus()
+  })
+
+  it.each([
+    'restore',
+    'other focus',
+    'blur',
+    'hidden',
+    'missing',
+  ])('handles a remounted library with %s while its rows load', async (action) => {
+    const frames = createManualFrames()
+    vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation(frames.requestFrame)
+    vi.spyOn(globalThis, 'cancelAnimationFrame').mockImplementation(frames.cancelFrame)
+    const reply = deferred<ReturnType<typeof create<typeof ListArtifactsResponseSchema>>>()
+    vi.spyOn(workerArtifact, 'listArtifacts').mockReturnValue(reply.promise)
+    const [visible, show] = createSignal(true)
+    const view = render(() => (
+      <ArtifactsLibraryTabView
+        workers={[workers[0]!]}
+        workspaceId="ws"
+        visible={visible()}
+        takeFocus={() => ({
+          key: artifactEntryKey('A', 'family'),
+          action: 'download',
+        })}
+        onOpenArtifact={vi.fn()}
+      />
+    ))
+    const body = view.container.querySelector('[data-testid="artifacts-library-tab"]')!.lastElementChild!
+    Object.defineProperty(body, 'clientHeight', { value: 120 })
+    const search = screen.getByRole('searchbox')
+    if (action === 'other focus')
+      search.focus()
+    if (action === 'blur') {
+      search.focus()
+      search.blur()
+    }
+    if (action === 'hidden') {
+      show(false)
+      show(true)
+    }
+    reply.resolve(create(ListArtifactsResponseSchema, {
+      artifacts: [
+        item(action === 'missing'
+          ? 'different'
+          : 'family'),
+      ],
+    }))
+    await settle()
+    frames.runFrames()
+    if (action === 'restore')
+      expect(screen.getByRole('button', { name: 'Download family' })).toHaveFocus()
+    else if (action === 'other focus')
+      expect(search).toHaveFocus()
+    else
+      expect(document.body).toHaveFocus()
   })
 
   it('keeps the current selection when a refresh finishes after a checkbox change', async () => {
