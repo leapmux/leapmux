@@ -484,20 +484,31 @@ func (a *Agent) fetchAccountInfo(ctx context.Context) (agent.UsageAccountInfo, b
 }
 
 // RefreshUsageQuota implements agent.LiveQuotaRefresher by querying
-// GetUserStatus (with GetAuthStatus fallback) and RetrieveUserQuotaSummary
-// over the live language server RPC connection.
+// RetrieveUserQuotaSummary (and lazily GetUserStatus with GetAuthStatus
+// fallback when account metadata is not yet cached) over the live language
+// server RPC connection.
 func (a *Agent) RefreshUsageQuota(ctx context.Context) (agent.UsageQuotaPollResult, error) {
 	var result agent.UsageQuotaPollResult
 
-	if info, ok, err := a.fetchAccountInfo(ctx); err == nil && ok {
-		infoCopy := info
-		result.Account = &infoCopy
-		a.Mu.Lock()
-		a.accountIdentityKey = info.IdentityKey
-		discarding := a.IsDiscardingOutput()
-		a.Mu.Unlock()
-		if !discarding {
-			a.sink.RecordUsageAccount(info)
+	a.Mu.Lock()
+	if a.usageAccount != nil {
+		cp := *a.usageAccount
+		result.Account = &cp
+	}
+	a.Mu.Unlock()
+
+	if result.Account == nil {
+		if info, ok, err := a.fetchAccountInfo(ctx); err == nil && ok {
+			infoCopy := info
+			result.Account = &infoCopy
+			a.Mu.Lock()
+			a.accountIdentityKey = info.IdentityKey
+			a.usageAccount = &infoCopy
+			discarding := a.IsDiscardingOutput()
+			a.Mu.Unlock()
+			if !discarding {
+				a.sink.RecordUsageAccount(info)
+			}
 		}
 	}
 
@@ -505,10 +516,12 @@ func (a *Agent) RefreshUsageQuota(ctx context.Context) (agent.UsageQuotaPollResu
 	if err != nil {
 		return result, err
 	}
-	observations := summary.quotaObservations(a.clock.Now().UTC(), leapmuxv1.UsageQuotaProvenance_USAGE_QUOTA_PROVENANCE_ACTIVE_RPC)
+	now := a.clock.Now().UTC()
+	observations := summary.quotaObservations(now, leapmuxv1.UsageQuotaProvenance_USAGE_QUOTA_PROVENANCE_ACTIVE_RPC)
 	result.Snapshots = observations
 
 	a.Mu.Lock()
+	a.lastQuotaRefreshAt = now
 	current := a.cascadeCurrentLocked(a.root) && !a.IsDiscardingOutput()
 	a.Mu.Unlock()
 	if current {

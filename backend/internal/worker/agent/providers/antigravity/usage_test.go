@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -350,6 +351,56 @@ func TestAntigravityQuotaRecordsAICreditsBankedResetsAndUserStatus(t *testing.T)
 	// RefreshUsageQuota returns snapshots to QuotaCollector instead of calling
 	// RecordUsageQuota directly (avoiding double persistence/broadcast).
 	assert.Empty(t, sink.UsageQuotas())
+}
+
+func TestAntigravityRefreshUsageQuotaCachesAccountAndStartsPostTurnCooldown(t *testing.T) {
+	t.Parallel()
+
+	mockClock := quartz.NewMock(t)
+	mockClock.Set(time.Date(2026, 12, 21, 8, 30, 0, 0, time.UTC))
+
+	sink := &agenttest.Sink{Plugin: Registration().Plugin}
+	a := newAgentState(agent.NewProviderServices(sink), antigravityRPC{}, t.TempDir(), mockClock)
+	t.Cleanup(a.streamCancel)
+	a.Mu.Lock()
+	a.installRoot("cascade", false)
+	a.Mu.Unlock()
+
+	var userStatusCalls atomic.Int32
+	var quotaCalls atomic.Int32
+	a.rpc = testAntigravityRPC(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case languageServerService + "GetUserStatus":
+			userStatusCalls.Add(1)
+			_, _ = w.Write([]byte(`{"userStatus":{"email":"dev@example.org","g1Tier":"PRO"}}`))
+		case languageServerService + "RetrieveUserQuotaSummary":
+			quotaCalls.Add(1)
+			_, _ = w.Write([]byte(`{"response":{"buckets":[{"bucketId":"gemini-5h","remainingFraction":0.6}]}}`))
+		default:
+			_, _ = w.Write([]byte(`{}`))
+		}
+	})
+	defer a.accountRefreshWork.CloseAndWait()
+
+	res1, err := a.RefreshUsageQuota(t.Context())
+	require.NoError(t, err)
+	require.NotNil(t, res1.Account)
+	assert.Equal(t, int32(1), userStatusCalls.Load())
+	assert.Equal(t, int32(1), quotaCalls.Load())
+
+	// Second active refresh reuses cached account info without another GetUserStatus RPC.
+	res2, err := a.RefreshUsageQuota(t.Context())
+	require.NoError(t, err)
+	require.NotNil(t, res2.Account)
+	assert.Equal(t, res1.Account.IdentityKey, res2.Account.IdentityKey)
+	assert.Equal(t, int32(1), userStatusCalls.Load(), "GetUserStatus must not repeat once cached")
+	assert.Equal(t, int32(2), quotaCalls.Load())
+
+	// An immediate post-turn endTurn within 60s skips RetrieveUserQuotaSummary.
+	a.beginTurn(a.root)
+	require.NoError(t, a.endTurn(a.root, agent.MessageCompletionComplete))
+	a.accountRefreshWork.CloseAndWait()
+	assert.Equal(t, int32(2), quotaCalls.Load())
 }
 
 func TestAntigravityUserStatusFallsBackToAuthStatus(t *testing.T) {

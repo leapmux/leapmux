@@ -16,6 +16,12 @@ const (
 	// QuotaCacheTTL is the minimum per-Worker coalesced cache interval for
 	// on-demand quota refreshes when force is false.
 	QuotaCacheTTL = 5 * time.Minute
+	// QuotaForceCooldown is the minimum per-Worker interval enforced between
+	// active quota refreshes even when force is true.
+	QuotaForceCooldown = 60 * time.Second
+	// QuotaRateLimitBackoff is the default cooldown applied when a provider
+	// reports a rate-limit error without an explicit RetryAfter timestamp.
+	QuotaRateLimitBackoff = 15 * time.Minute
 	// LiveBurnWindow is the rolling window used by LiveTracker to compute
 	// tokens_per_min and decay idle burning tabs.
 	LiveBurnWindow = 5 * time.Minute

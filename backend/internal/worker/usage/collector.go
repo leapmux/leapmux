@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -272,8 +273,12 @@ func (c *QuotaCollector) refreshOne(
 			st = &providerFetchState{}
 			c.states[provider] = st
 		}
-		if !res.RetryAfter.IsZero() && res.RetryAfter.After(nowAfter) {
-			st.retryAfter = res.RetryAfter.UTC()
+		retryAfterCandidate := res.RetryAfter
+		if retryAfterCandidate.IsZero() && isRateLimitQuotaError(err) {
+			retryAfterCandidate = nowAfter.Add(QuotaRateLimitBackoff)
+		}
+		if !retryAfterCandidate.IsZero() && retryAfterCandidate.After(nowAfter) {
+			st.retryAfter = retryAfterCandidate.UTC()
 		}
 		if err == nil {
 			st.lastFetchedAt = nowAfter
@@ -342,13 +347,47 @@ func (c *QuotaCollector) checkCacheLocked(
 			ErrorMessage:    st.lastError,
 		}, true
 	}
-	if !force && !st.lastFetchedAt.IsZero() && now.Sub(st.lastFetchedAt) < QuotaCacheTTL {
-		return &leapmuxv1.UsageQuotaRefreshStatus{
-			AgentProvider:   provider,
-			ServedFromCache: true,
-		}, true
+	if !st.lastFetchedAt.IsZero() {
+		elapsed := now.Sub(st.lastFetchedAt)
+		if force && elapsed < QuotaForceCooldown {
+			return &leapmuxv1.UsageQuotaRefreshStatus{
+				AgentProvider:   provider,
+				ServedFromCache: true,
+				RetryAfter:      st.lastFetchedAt.Add(QuotaForceCooldown).UTC().Format(time.RFC3339),
+			}, true
+		}
+		if !force && elapsed < QuotaCacheTTL {
+			return &leapmuxv1.UsageQuotaRefreshStatus{
+				AgentProvider:   provider,
+				ServedFromCache: true,
+			}, true
+		}
 	}
 	return nil, false
+}
+
+func isRateLimitQuotaError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	for _, needle := range []string{
+		"429",
+		"too many requests",
+		"resource_exhausted",
+		"resource exhausted",
+		"rate limit",
+		"rate_limit",
+		"rate-limit",
+		"ratelimit",
+		"quota exceeded",
+		"quota_exceeded",
+	} {
+		if strings.Contains(msg, needle) {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *QuotaCollector) pollProvider(ctx context.Context, provider leapmuxv1.AgentProvider) (agent.UsageQuotaPollResult, error) {

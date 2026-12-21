@@ -547,3 +547,21 @@ func TestCodexScanUsageHistory_AbsentSessionsDirIsEmpty(t *testing.T) {
 	assert.Empty(t, records)
 	assert.Empty(t, res.UpdatedCursors)
 }
+
+func TestCodexPassiveRateLimitsMarksCompleteSnapshot(t *testing.T) {
+	t.Parallel()
+
+	a, sink, _ := newCodexAgentForRPCRequests(t, func(codexRecordedRequest) agenttest.RPCReply {
+		return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
+	})
+
+	payload := []byte(`{"method":"account/rateLimits/updated","params":{"rateLimits":{"limitId":"codex","primary":{"usedPercent":45,"windowDurationMins":300,"resetsAt":1893456000},"secondary":{"usedPercent":22,"windowDurationMins":10080,"resetsAt":1894000000}}}}`)
+	a.HandleOutput(payload)
+
+	quotas := sink.UsageQuotas()
+	require.Len(t, quotas, 1)
+	require.Len(t, quotas[0].Observations, 2)
+	for _, obs := range quotas[0].Observations {
+		assert.True(t, obs.CompleteSnapshot, "passive Codex rate-limit envelope must refresh QuotaCollector TTL")
+	}
+}

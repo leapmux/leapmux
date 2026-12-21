@@ -263,6 +263,28 @@ func antigravityWindowSpec(window string) (rateLimitType string, durationSecs in
 	}
 }
 
+func (a *Agent) quotaRefreshWithinCooldown() bool {
+	a.Mu.Lock()
+	last := a.lastQuotaRefreshAt
+	a.Mu.Unlock()
+	if last.IsZero() {
+		return false
+	}
+	return a.clock.Now().UTC().Sub(last) < antigravityQuotaRefreshCooldown
+}
+
+func (a *Agent) schedulePostTurnQuotaRefresh() {
+	if a.quotaRefreshWithinCooldown() {
+		return
+	}
+	a.accountRefreshWork.Run("quota", func() {
+		if a.quotaRefreshWithinCooldown() {
+			return
+		}
+		a.refreshAccountQuota()
+	})
+}
+
 func (a *Agent) refreshAccountQuota() {
 	ctx, generation, current := a.accountRefreshContext()
 	if !current {
@@ -273,10 +295,14 @@ func (a *Agent) refreshAccountQuota() {
 		slog.Debug("antigravity refresh account quota", "agent_id", a.AgentID(), "error", err)
 		return
 	}
+	now := a.clock.Now().UTC()
 	values := summary.rateLimitValues()
-	observations := summary.quotaObservations(a.clock.Now().UTC(), leapmuxv1.UsageQuotaProvenance_USAGE_QUOTA_PROVENANCE_PASSIVE_STREAM)
+	observations := summary.quotaObservations(now, leapmuxv1.UsageQuotaProvenance_USAGE_QUOTA_PROVENANCE_PASSIVE_STREAM)
 	a.Mu.Lock()
 	current = a.accountRefreshCurrentLocked(ctx, generation)
+	if current {
+		a.lastQuotaRefreshAt = now
+	}
 	accountIdentityKey := a.accountIdentityKey
 	a.Mu.Unlock()
 	if !current {
@@ -285,9 +311,11 @@ func (a *Agent) refreshAccountQuota() {
 	if len(observations) > 0 && accountIdentityKey == "" {
 		if info, ok, infoErr := a.fetchAccountInfo(ctx); infoErr == nil && ok {
 			accountIdentityKey = info.IdentityKey
+			infoCopy := info
 			a.Mu.Lock()
 			if a.accountRefreshCurrentLocked(ctx, generation) {
 				a.accountIdentityKey = info.IdentityKey
+				a.usageAccount = &infoCopy
 			} else {
 				current = false
 			}

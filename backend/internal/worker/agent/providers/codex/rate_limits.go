@@ -97,6 +97,9 @@ func (a *Agent) handleRateLimitsUpdated(content []byte, params json.RawMessage) 
 	}
 	providerkit.ReplaceRateLimits(a.sink, merged)
 	if len(observations) > 0 {
+		for i := range observations {
+			observations[i].CompleteSnapshot = true
+		}
 		a.sink.RecordUsageQuota(a.currentAccountIdentityKey(), observations)
 	}
 

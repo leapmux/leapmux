@@ -28,6 +28,7 @@ const (
 	antigravityStopTimerTag            = "antigravity-stop"
 	antigravityStreamRetryFirst        = 100 * time.Millisecond
 	antigravityStreamRetryMax          = 5 * time.Second
+	antigravityQuotaRefreshCooldown    = 60 * time.Second
 )
 
 // Agent owns one agy process and the language server inside it. Each cascade
@@ -72,6 +73,8 @@ type Agent struct {
 	swarmPath            string
 	slashDiscoveryFailed bool
 	accountIdentityKey   string
+	usageAccount         *agent.UsageAccountInfo
+	lastQuotaRefreshAt   time.Time
 }
 
 type cascadeState struct {

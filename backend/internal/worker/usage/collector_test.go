@@ -507,6 +507,7 @@ func TestQuotaCollectorPassiveCompleteFlagAndFailover(t *testing.T) {
 	assert.Equal(t, int32(0), claudeStatelessCalls.Load())
 
 	// 4. Account-only stateless PollUsageQuota does NOT mask a live error.
+	clock.Advance(QuotaForceCooldown)
 	liveByProvider.Store(leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, []agent.LiveQuotaRefresher{
 		&stubLiveRefresher{
 			fn: func(context.Context) (agent.UsageQuotaPollResult, error) {
@@ -521,6 +522,7 @@ func TestQuotaCollectorPassiveCompleteFlagAndFailover(t *testing.T) {
 	assert.Equal(t, int32(1), claudeStatelessCalls.Load())
 
 	// 5. Stateless PollUsageQuota with real snapshots recovers from a broken live pipe unless DisableStatelessFallback is set.
+	clock.Advance(QuotaForceCooldown)
 	liveByProvider.Store(leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, []agent.LiveQuotaRefresher{
 		&stubLiveRefresher{
 			fn: func(context.Context) (agent.UsageQuotaPollResult, error) {
@@ -534,6 +536,7 @@ func TestQuotaCollectorPassiveCompleteFlagAndFailover(t *testing.T) {
 	assert.Empty(t, respFallback.ProviderStatuses[0].ErrorMessage)
 	assert.Equal(t, int32(2), museStatelessCalls.Load())
 
+	clock.Advance(QuotaForceCooldown)
 	liveByProvider.Store(leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, []agent.LiveQuotaRefresher{
 		&stubLiveRefresher{
 			fn: func(context.Context) (agent.UsageQuotaPollResult, error) {
@@ -546,4 +549,109 @@ func TestQuotaCollectorPassiveCompleteFlagAndFailover(t *testing.T) {
 	require.Len(t, respDisabled.ProviderStatuses, 1)
 	assert.Contains(t, respDisabled.ProviderStatuses[0].ErrorMessage, "scoped endpoint failed")
 	assert.Equal(t, int32(2), museStatelessCalls.Load(), "DisableStatelessFallback must skip PollUsageQuota")
+}
+
+func TestQuotaCollectorForceCooldownAndInferredRateLimitBackoff(t *testing.T) {
+	t.Parallel()
+
+	clock := testutil.NewQuartzMock(t)
+	now := time.Date(2026, 12, 21, 15, 0, 0, 0, time.UTC)
+	clock.Set(now)
+	st, _ := openTestUsageStore(t, clock)
+
+	var claudeCalls atomic.Int32
+	claudePlugin := &stubUsageProvider{
+		pollFn: func(context.Context, agent.StoredSessionQuery) (agent.UsageQuotaPollResult, error) {
+			claudeCalls.Add(1)
+			u := 0.30
+			return agent.UsageQuotaPollResult{
+				Snapshots: []agent.UsageQuotaObservation{{
+					BucketKey:        "five_hour",
+					Utilization:      &u,
+					Status:           leapmuxv1.UsageQuotaStatus_USAGE_QUOTA_STATUS_ALLOWED,
+					SourceProvenance: leapmuxv1.UsageQuotaProvenance_USAGE_QUOTA_PROVENANCE_ACTIVE_RPC,
+					ObservedAt:       clock.Now().UTC(),
+				}},
+			}, nil
+		},
+	}
+
+	var agyCalls atomic.Int32
+	agyPlugin := &stubUsageProvider{
+		pollFn: func(context.Context, agent.StoredSessionQuery) (agent.UsageQuotaPollResult, error) {
+			agyCalls.Add(1)
+			// Return a rate-limit error without setting RetryAfter explicitly.
+			return agent.UsageQuotaPollResult{}, errors.New("rpc error: code = RESOURCE_EXHAUSTED desc = quota exceeded")
+		},
+	}
+
+	reg, err := agent.NewRegistry(
+		testStubRegistration(leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, claudePlugin),
+		testStubRegistration(leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI, agyPlugin),
+	)
+	require.NoError(t, err)
+
+	collector := NewQuotaCollector(QuotaCollectorConfig{
+		Store:    st,
+		Registry: reg,
+		Clock:    clock,
+	})
+
+	// Initial fetch succeeds for Claude and triggers inferred 15m backoff for Antigravity.
+	resp1, err := collector.Refresh(t.Context(), []leapmuxv1.AgentProvider{
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI,
+	}, false)
+	require.NoError(t, err)
+	assert.Equal(t, int32(1), claudeCalls.Load())
+	assert.Equal(t, int32(1), agyCalls.Load())
+
+	var agyStatus *leapmuxv1.UsageQuotaRefreshStatus
+	for _, ps := range resp1.ProviderStatuses {
+		if ps.AgentProvider == leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI {
+			agyStatus = ps
+		}
+	}
+	require.NotNil(t, agyStatus)
+	assert.Equal(t, now.Add(QuotaRateLimitBackoff).Format(time.RFC3339), agyStatus.RetryAfter)
+
+	// Within QuotaForceCooldown (60s), even force=true serves Claude from cache and skips polling.
+	clock.Advance(30 * time.Second)
+	respCooldown, err := collector.Refresh(t.Context(), []leapmuxv1.AgentProvider{
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI,
+	}, true)
+	require.NoError(t, err)
+	assert.Equal(t, int32(1), claudeCalls.Load(), "force=true must honor QuotaForceCooldown")
+	assert.Equal(t, int32(1), agyCalls.Load(), "force=true must honor inferred QuotaRateLimitBackoff")
+	for _, ps := range respCooldown.ProviderStatuses {
+		assert.True(t, ps.ServedFromCache)
+		assert.NotEmpty(t, ps.RetryAfter)
+	}
+
+	// Past QuotaForceCooldown (60s) but still inside QuotaCacheTTL (5m):
+	// force=false stays cached, force=true polls Claude while Antigravity stays backed off.
+	clock.Advance(31 * time.Second)
+	respStillCached, err := collector.Refresh(t.Context(), []leapmuxv1.AgentProvider{
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+	}, false)
+	require.NoError(t, err)
+	assert.True(t, respStillCached.ProviderStatuses[0].ServedFromCache)
+	assert.Equal(t, int32(1), claudeCalls.Load())
+
+	_, err = collector.Refresh(t.Context(), []leapmuxv1.AgentProvider{
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI,
+	}, true)
+	require.NoError(t, err)
+	assert.Equal(t, int32(2), claudeCalls.Load(), "force=true polls once QuotaForceCooldown elapses")
+	assert.Equal(t, int32(1), agyCalls.Load(), "Antigravity remains backed off during 15m window")
+
+	// Past the 15m inferred backoff: Antigravity is eligible to poll again.
+	clock.Advance(QuotaRateLimitBackoff)
+	_, err = collector.Refresh(t.Context(), []leapmuxv1.AgentProvider{
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI,
+	}, false)
+	require.NoError(t, err)
+	assert.Equal(t, int32(2), agyCalls.Load())
 }
