@@ -30,7 +30,7 @@ import { quotePosixShellArgument } from './helpers/shellArguments'
 import { waitForWorkerPin } from './helpers/storage'
 import { installRpcListeners } from './helpers/timingFixture'
 import { touchHold } from './helpers/touch'
-import { expandSidebarSection, openAppAs, openWorkspace, sendMessage, sidebarSectionHeader, tabById, waitForControlBanner } from './helpers/ui'
+import { composerEditor, expandSidebarSection, openAppAs, openWorkspace, sendMessage, sidebarSectionHeader, tabById, waitForControlBanner } from './helpers/ui'
 import { listTerminalsViaAPI, waitForAgentStartupViaAPI } from './helpers/workerTabs'
 import { withTestWorkspace } from './helpers/workspace'
 import { createGitRepo } from './helpers/worktree'
@@ -253,6 +253,8 @@ test('reviews every workspace and replaces only the selected process after a fre
           await page.setViewportSize(size)
           await expect(trigger).toBeVisible()
           await page.keyboard.press('Escape')
+          await expect(dialog).toBeHidden()
+          await expect(composerEditor(page)).toBeEditable()
           await expect(trigger).toBeFocused()
           await review(page, workerId)
           const added = await runCLI(cli, [

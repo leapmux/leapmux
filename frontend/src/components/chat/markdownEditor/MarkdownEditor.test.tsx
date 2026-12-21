@@ -303,6 +303,7 @@ describe('MarkdownEditor autofocus', () => {
 
   afterEach(() => {
     clearDraft(FOCUS_KEY)
+    releaseGatedDraft()
   })
 
   /** Render the composer with the keyboard already elsewhere. */
@@ -338,6 +339,23 @@ describe('MarkdownEditor autofocus', () => {
 
     expect(document.activeElement).toBe(document.querySelector('.ProseMirror'))
     elsewhere.remove()
+  })
+
+  it.each([true, false])('checks whether another control took focus while the initial draft loaded (%s)', async (restored) => {
+    gateDraftRead(FOCUS_KEY)
+    const { elsewhere, ready } = renderWithFocusElsewhere()
+    const { getByRole } = render(() => <button type="button">Worker menu</button>)
+    const trigger = getByRole('button', { name: 'Worker menu' })
+    await settleUntil(gatedReadStarted)
+    elsewhere.remove()
+    if (restored)
+      trigger.focus()
+    releaseGatedDraft()
+    await waitFor(() => expect(ready()).toBe(true))
+
+    const editor = document.querySelector('.ProseMirror')
+    expect(restored ? trigger : editor).toHaveFocus()
+    expect(editor).toHaveAttribute('contenteditable', 'true')
   })
 
   it('leaves the keyboard alone while the shell suppresses the autofocus', async () => {
