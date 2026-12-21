@@ -444,6 +444,11 @@ type messageEnvelope struct {
 	IsAPIErrorMessage bool   `json:"is_api_error_message"`
 	IsSynthetic       bool   `json:"isSynthetic"`
 	UUID              string `json:"uuid"`
+	RequestID         string `json:"requestId"`
+	RequestIDSnake    string `json:"request_id"`
+	SessionID         string `json:"session_id"`
+	SessionIDCamel    string `json:"sessionId"`
+	Timestamp         string `json:"timestamp"`
 	ParentToolUseID   string `json:"parent_tool_use_id"`
 	ToolUseID         string `json:"tool_use_id"`
 	TaskDescription   string `json:"task_description"`
@@ -458,14 +463,11 @@ type messageEnvelope struct {
 		Flagged            bool   `json:"flagged"`
 	} `json:"origin"`
 	Message struct {
-		Role       string          `json:"role"`
-		RawContent json.RawMessage `json:"content"`
-		Usage      *struct {
-			InputTokens              int64 `json:"input_tokens"`
-			OutputTokens             int64 `json:"output_tokens"`
-			CacheCreationInputTokens int64 `json:"cache_creation_input_tokens"`
-			CacheReadInputTokens     int64 `json:"cache_read_input_tokens"`
-		} `json:"usage"`
+		ID         string              `json:"id"`
+		Model      string              `json:"model"`
+		Role       string              `json:"role"`
+		RawContent json.RawMessage     `json:"content"`
+		Usage      *claudeMessageUsage `json:"usage"`
 	} `json:"message"`
 	ToolUseResult json.RawMessage `json:"tool_use_result"`
 	// CostUSD reads Claude Code's OWN name for the turn cost. This tag must stay
@@ -1511,6 +1513,9 @@ func (a *Agent) claudeCodeHandleRateLimitEvent(content []byte) {
 			contracts.RateLimitUpdateFieldValues: map[string]any{rlInfo.RateLimitType: tier},
 		},
 	})
+	isUsingOverage := rlInfo.IsUsingOverage != nil && *rlInfo.IsUsingOverage
+	a.setRateLimitOverage(rlInfo.RateLimitType, isUsingOverage)
+	a.recordClaudeRateLimitQuota(rlInfo.RateLimitType, rlInfo.Status, rlInfo.Utilization, rlInfo.ResetsAt, isUsingOverage)
 
 	// Persist the raw `rate_limit_event` envelope verbatim as an
 	// agent-emitted notification. The frontend's claudeRateLimitsFromMessage

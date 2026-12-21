@@ -91,5 +91,11 @@ export function makeFakePrefs() {
     setDirectoryPickerShowHidden: vi.fn(),
     setDesktopNotifications: vi.fn(),
     setShowHiddenMessages: vi.fn(),
+    showSidebarUsageStrip: () => true,
+    setShowSidebarUsageStrip: vi.fn(),
+    usagePaceMode: () => 'workday' as const,
+    setUsagePaceMode: vi.fn(),
+    usageRedactPii: () => false,
+    setUsageRedactPii: vi.fn(),
   }
 }

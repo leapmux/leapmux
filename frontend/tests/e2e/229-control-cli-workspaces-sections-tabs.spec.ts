@@ -228,8 +228,9 @@ test.describe('control CLI workspaces, sections, tabs, and notifications', () =>
     const initialSections = await runCLI(cli, ['section', 'list']) as {
       sections: Array<{ id: string, type: string, name: string }>
     }
-    expect(initialSections.sections).toHaveLength(7)
+    expect(initialSections.sections).toHaveLength(8)
     expect(initialSections.sections).toContainEqual(expect.objectContaining({ type: 'artifacts' }))
+    expect(initialSections.sections).toContainEqual(expect.objectContaining({ type: 'usage' }))
     expect(initialSections.sections).not.toContainEqual(expect.objectContaining({ type: 'needs_attention' }))
 
     await expect(runCLI(cli, [

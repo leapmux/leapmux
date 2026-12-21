@@ -31,9 +31,10 @@ type Agent struct {
 	samplingCtx    context.Context
 	samplingCancel context.CancelFunc
 
-	sessionMu sync.RWMutex
-	stateMu   sync.Mutex
-	sessionID string
+	sessionMu          sync.RWMutex
+	stateMu            sync.Mutex
+	sessionID          string
+	accountIdentityKey string
 	// options holds the settings that the session runs. Its effort is the effort that
 	// someone chose through LeapMux, "" when nobody chose one:
 	//   - A level, once session.create, session.resume or setNativeEffortLevel states it.
@@ -95,6 +96,9 @@ type Agent struct {
 	// from storing the same thought twice. outputMu guards both fields.
 	reasoningSeen  map[string]struct{}
 	reasoningOrder []string
+	// usageSeq numbers fallback live usage records when the runtime omits
+	// accounting sequence and event ID. outputMu guards it.
+	usageSeq uint64
 
 	controlMu        sync.Mutex
 	controls         map[string]*copilotPendingControl

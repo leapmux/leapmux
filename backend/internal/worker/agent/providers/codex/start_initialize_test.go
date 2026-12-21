@@ -28,7 +28,6 @@ func TestCodexInitializeParamsCarryTheOptOutList(t *testing.T) {
 		"thread/reverted",
 		"turn/diff/updated",
 		contracts.CodexMethodTurnModerationMetadata,
-		contracts.CodexMethodAccountUpdated,
 		"account/gatewayOAuth/changed",
 		contracts.CodexMethodThreadStarted,
 		"thread/readState/changed",
@@ -38,7 +37,6 @@ func TestCodexInitializeParamsCarryTheOptOutList(t *testing.T) {
 		contracts.CodexMethodSkillsChanged,
 		contracts.CodexMethodRemoteControlStatusChanged,
 		contracts.CodexMethodHookStarted,
-		"rawResponse/completed",
 		"item/fileChange/patchUpdated",
 		"model/rerouted",
 	}, optedOut)

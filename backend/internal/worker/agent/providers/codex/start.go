@@ -51,8 +51,6 @@ var codexOptedOutNotificationMethods = []string{
 	// Opaque moderation metadata. The Codex TUI ignores it.
 	contracts.CodexMethodTurnModerationMetadata,
 	// Account state that LeapMux does not display.
-	contracts.CodexMethodAccountUpdated,
-	// Account state that LeapMux does not display.
 	codexMethodAccountGatewayOAuthChanged,
 	// LeapMux reads the thread/start response.
 	contracts.CodexMethodThreadStarted,
@@ -70,8 +68,6 @@ var codexOptedOutNotificationMethods = []string{
 	contracts.CodexMethodRemoteControlStatusChanged,
 	// A hook start has no outcome and no content.
 	contracts.CodexMethodHookStarted,
-	// The typed turn and token-usage notifications carry this state.
-	codexMethodRawResponseCompleted,
 	// An off-by-default streaming feature that would write one raw row per update.
 	codexMethodItemFileChangePatchUpdated,
 	// The paired warning explains the reroute, and the model display follows

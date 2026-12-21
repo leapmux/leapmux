@@ -47,8 +47,14 @@ type Agent struct {
 	uncertainChildInterrupts map[string]museUncertainInput       // A stop cannot discard an unresolved input.
 	// profiles are the built-in profiles that the host offers (museProfileCatalog), and
 	// profileID is the profile that the root session committed. stateMu guards both.
-	profiles  museProfileCatalog
-	profileID string
+	profiles           museProfileCatalog
+	profileID          string
+	accountIdentityKey string
+	// quotaWindow and quotaWeekly retain the last seen 5h and 7d quota windows
+	// so partial single-window usage updates never erase the sibling window or
+	// treat an omitted window as recovered. stateMu guards both.
+	quotaWindow *nativeQuotaWindow
+	quotaWeekly *nativeQuotaWindow
 }
 
 type museSteerKey struct {
@@ -79,40 +85,42 @@ const (
 )
 
 type sessionState struct {
-	subscriptionLock     chan struct{}
-	controls             map[string]controlState
-	sink                 agent.ProviderServices
-	turnID               string
-	items                map[string]*itemState
-	itemIndex            *nativeItemIndex
-	completed            map[string]turnCompletionState
-	log                  *nativeLog
-	toolUses             int32
-	generation           providerkit.GenerationBuffer
-	retry                providerkit.RetryResolution
-	retryItems           map[string]bool
-	retryNotices         []agent.CapturedTranscript
-	compactionLive       map[string]bool
-	childKey             string
-	childID              string
-	parentSessionID      string
-	subagentID           string
-	retired              bool
-	finalizations        []*turnFinalization
-	nextItemOrder        uint64
-	viewRecovery         *viewRecovery
-	viewOverlap          map[[32]byte]struct{}
-	childViewRequested   bool
-	childViewPrefix      childViewPrefixState
-	acceptedViewCursor   *string
-	projection           *childProjection
-	openingPrompt        *childOpeningPrompt
-	childInputCommands   map[string]*museChildInputCommand
-	nativeTurn           childNativeTurnState
-	nativeHead           *childNativeHead
-	settledChildControls map[string]*childControlSettlement
-	contextUsage         *nativeContextUsage
-	tokenUsage           *nativeTokenUsage
+	subscriptionLock      chan struct{}
+	controls              map[string]controlState
+	sink                  agent.ProviderServices
+	turnID                string
+	items                 map[string]*itemState
+	itemIndex             *nativeItemIndex
+	completed             map[string]turnCompletionState
+	log                   *nativeLog
+	toolUses              int32
+	generation            providerkit.GenerationBuffer
+	retry                 providerkit.RetryResolution
+	retryItems            map[string]bool
+	retryNotices          []agent.CapturedTranscript
+	compactionLive        map[string]bool
+	childKey              string
+	childID               string
+	parentSessionID       string
+	subagentID            string
+	retired               bool
+	finalizations         []*turnFinalization
+	nextItemOrder         uint64
+	viewRecovery          *viewRecovery
+	viewOverlap           map[[32]byte]struct{}
+	childViewRequested    bool
+	childViewPrefix       childViewPrefixState
+	acceptedViewCursor    *string
+	projection            *childProjection
+	openingPrompt         *childOpeningPrompt
+	childInputCommands    map[string]*museChildInputCommand
+	nativeTurn            childNativeTurnState
+	nativeHead            *childNativeHead
+	settledChildControls  map[string]*childControlSettlement
+	contextUsage          *nativeContextUsage
+	tokenUsage            *nativeTokenUsage
+	lastCumulativeCostUSD float64
+	hasCumulativeCostUSD  bool
 	// interruptedTurnID is the current turn after Muse admits its interrupt. Muse 1.5.0
 	// commits the text that the interrupt cuts as a completed item, and that frame equals
 	// the frame of a whole text. Only the cancelled turn end states the cut.
@@ -210,9 +218,10 @@ type inputPart struct {
 }
 
 var (
-	_ agent.Agent            = (*Agent)(nil)
-	_ agent.InputSteerer     = (*Agent)(nil)
-	_ agent.ContextCompactor = (*Agent)(nil)
+	_ agent.Agent              = (*Agent)(nil)
+	_ agent.InputSteerer       = (*Agent)(nil)
+	_ agent.ContextCompactor   = (*Agent)(nil)
+	_ agent.LiveQuotaRefresher = (*Agent)(nil)
 )
 
 func inputParts(text string, classified []agent.ClassifiedAttachment) ([]inputPart, error) {

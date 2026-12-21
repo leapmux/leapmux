@@ -588,6 +588,9 @@ func (a *Agent) resetZCodeSessionCountersLocked() {
 	a.planEnabled = false
 	a.planObserved = false
 	a.pendingExitMode = ""
+	a.lastUsageRowID = 0
+	a.pendingUsageSessionID = ""
+	a.fallbackUsageTurnSeq = 0
 }
 
 // createResumedZCodeTurnLocked adopts the active turn a resume snapshot
@@ -672,6 +675,7 @@ func (a *Agent) ClearContext() (string, error) {
 	if sessionID == "" {
 		return "", fmt.Errorf("the new ZCode session has no ID")
 	}
+	a.seedZCodeUsageWatermark(a.usageReadContext(), sessionID)
 	err := a.subscribe(timeout)
 	if oldSessionID != "" && oldSessionID != sessionID {
 		go a.retireZCodeSession(oldSessionID)

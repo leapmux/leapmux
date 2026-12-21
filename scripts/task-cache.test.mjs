@@ -125,6 +125,136 @@ describe('spinner source generation', () => {
   })
 })
 
+describe('pricing catalog source generation', () => {
+  function pricingFixture() {
+    mkdirSync(scratch, { recursive: true })
+    const dir = track(mkdtempSync(join(scratch, 'pricing-generation-')))
+    const upstreamPath = join(dir, 'upstream-litellm.json')
+    const upstreamContent = JSON.stringify({
+      'claude-opus-4-6': {
+        mode: 'chat',
+        input_cost_per_token: 0.000005,
+        cache_read_input_token_cost: 5e-7,
+        cache_creation_input_token_cost: 0.00000625,
+        output_cost_per_token: 0.000025,
+      },
+    })
+    writeFileSync(upstreamPath, upstreamContent)
+
+    const env = {
+      ...process.env,
+      RUNNER_OS: process.platform === 'win32'
+        ? 'Windows'
+        : process.platform === 'darwin'
+          ? 'macOS'
+          : 'Linux',
+      HOME: join(dir, 'home with spaces'),
+      USERPROFILE: join(dir, 'home with spaces'),
+      TASK_TEMP_DIR: join(dir, '.task'),
+      PRICING_CATALOG_URL: pathToFileURL(upstreamPath).href,
+    }
+    const active = rootActivePath('pricing-catalog', 'sources', env, dir)
+    const config = Bun.YAML.parse(readFileSync(join(root, 'Taskfile.yaml'), 'utf8'))
+    const tasks = Object.fromEntries(['fetch-pricing-catalog', 'generate-pricing-catalog'].map(name => [name, config.tasks[name]]))
+    write(dir, 'Taskfile.yaml', Bun.YAML.stringify({
+      version: '3',
+      method: 'checksum',
+      vars: {
+        PRICING_CACHE_DIR: dirname(active),
+      },
+      tasks,
+    }))
+    for (const file of [
+      'task-state.mjs',
+      'sync-generated.mjs',
+      'fetch-pricing-catalog.mjs',
+      'generate-pricing-catalog.mjs',
+    ]) {
+      mkdirSync(join(dir, 'scripts'), { recursive: true })
+      cpSync(join(root, 'scripts', file), join(dir, 'scripts', file))
+    }
+    mkdirSync(join(dir, 'backend/internal/worker/usage'), { recursive: true })
+    cpSync(
+      join(root, 'backend/internal/worker/usage/pricing_catalog_baseline.json'),
+      join(dir, 'backend/internal/worker/usage/pricing_catalog_baseline.json'),
+    )
+    write(dir, 'versions.env', '')
+    const key = cacheKey('pricing-catalog', { week: '2026-W45' }, env)
+    const generate = () => spawnSync('task', ['generate-pricing-catalog'], { cwd: dir, env, encoding: 'utf8' })
+    return {
+      dir,
+      env,
+      active,
+      upstreamPath,
+      upstreamContent,
+      key,
+      generate,
+    }
+  }
+
+  it.each(['missing', 'empty', 'zero-byte'])('recovers a writer miss with %s sources', async (state) => {
+    const { dir, env, active, upstreamContent, key, generate } = pricingFixture()
+    await activateCacheSnapshot({
+      kind: 'pricing-catalog',
+      key,
+      writer: true,
+      workspace: dir,
+      env,
+    })
+    if (state === 'missing')
+      rmSync(active, { recursive: true })
+    if (state === 'zero-byte')
+      writeFiles(dir, { [join(active, 'litellm_model_prices.json')]: '' })
+    const result = generate()
+    expect(result.status, result.stdout + result.stderr).toBe(0)
+    const generated = JSON.parse(readFileSync(join(dir, 'backend/internal/worker/usage/generated/pricing_catalog.json'), 'utf8'))
+    expect(generated.models['claude-opus-4-6'].inputUsdPerMtokMicros).toBe(5_000_000)
+    expect(generated.models['gpt-5.4-codex'].inputUsdPerMtokMicros).toBe(2_500_000)
+    const prepared = await prepareCacheSnapshot({
+      kind: 'pricing-catalog',
+      key,
+      workspace: dir,
+      env,
+    })
+    expect(prepared.result).toBe('ready')
+    expect(readFileSync(join(rootPayloadPath('pricing-catalog', 'sources', env, dir), 'litellm_model_prices.json'), 'utf8')).toBe(upstreamContent)
+  })
+
+  it('uses a restored source-only snapshot without a reachable remote', async () => {
+    const { dir, env, upstreamPath, upstreamContent, key, generate } = pricingFixture()
+    writeFiles(dir, { [join(rootPayloadPath('pricing-catalog', 'sources', env, dir), 'litellm_model_prices.json')]: upstreamContent })
+    await activateCacheSnapshot({
+      kind: 'pricing-catalog',
+      key,
+      matchedKey: key,
+      writer: true,
+      workspace: dir,
+      env,
+    })
+    rmSync(upstreamPath)
+    const result = generate()
+    expect(result.status, result.stdout + result.stderr).toBe(0)
+    const generated = JSON.parse(readFileSync(join(dir, 'backend/internal/worker/usage/generated/pricing_catalog.json'), 'utf8'))
+    expect(generated.models['claude-opus-4-6'].inputUsdPerMtokMicros).toBe(5_000_000)
+  })
+
+  it('preserves generated files when downloading the missing sources fails', async () => {
+    const { dir, env, upstreamPath, key, generate } = pricingFixture()
+    await activateCacheSnapshot({
+      kind: 'pricing-catalog',
+      key,
+      writer: true,
+      workspace: dir,
+      env,
+    })
+    rmSync(upstreamPath)
+    write(dir, 'backend/internal/worker/usage/generated/pricing_catalog.json', 'previous output')
+    const result = generate()
+    expect(result.status).not.toBe(0)
+    expect(readFileSync(join(dir, 'backend/internal/worker/usage/generated/pricing_catalog.json'), 'utf8')).toBe('previous output')
+  })
+})
+
 describe('Task tool contexts', () => {
   it('restricts tool probes to tasks that use each context', () => {
     const config = productionTaskfile

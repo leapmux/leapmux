@@ -32,6 +32,10 @@
     "TAB_TYPE_BROWSER": {
       "wireToken": "browser",
       "parseAliases": []
+    },
+    "TAB_TYPE_USAGE": {
+      "wireToken": "usage",
+      "parseAliases": []
     }
   }
 }

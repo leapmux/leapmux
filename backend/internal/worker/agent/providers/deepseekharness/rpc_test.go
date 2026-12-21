@@ -62,7 +62,7 @@ func responseLossRPC(t *testing.T) (remoteRPC, func() []lostResponseRequest) {
 
 func TestRemoteRPCReadReplaysAReusedConnectionAfterResponseLoss(t *testing.T) {
 	t.Parallel()
-	for _, method := range []string{"goals/get", "session/attachment", "session/projections", "models/catalog", "permissionPresets/catalog", "session/page"} {
+	for _, method := range []string{"goals/get", "session/attachment", "session/projections", "models/catalog", "permissionPresets/catalog", "session/page", "account/getBalance", "account/getProfile"} {
 		t.Run(method, func(t *testing.T) {
 			t.Parallel()
 			rpc, requests := responseLossRPC(t)

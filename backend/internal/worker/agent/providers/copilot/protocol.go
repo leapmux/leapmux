@@ -7,11 +7,12 @@ import (
 
 // copilotEvent keeps native data undecoded until its event handler needs specific fields.
 type copilotEvent struct {
-	ID       string          `json:"id"`
-	Type     string          `json:"type"`
-	AgentID  string          `json:"agentId"`
-	ParentID string          `json:"parentId"`
-	Data     json.RawMessage `json:"data"`
+	ID        string          `json:"id"`
+	Type      string          `json:"type"`
+	AgentID   string          `json:"agentId"`
+	ParentID  string          `json:"parentId"`
+	Timestamp string          `json:"timestamp"`
+	Data      json.RawMessage `json:"data"`
 	// Ephemeral marks an event that the runtime itself does not write to its session
 	// log. Every streaming delta carries it. LeapMux reports those as live progress and
 	// never persists them, because the runtime sends the finished message separately and

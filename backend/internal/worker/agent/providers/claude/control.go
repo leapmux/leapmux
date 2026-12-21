@@ -21,6 +21,27 @@ import (
 // reason: admin settings, plan circuit-breaker, or unsupported model).
 const autoModeUnavailableErrorPrefix = "Cannot set permission mode to auto"
 
+// claudeCodeAccountInfo holds account metadata reported by Claude Code's
+// `initialize` control response (or `get_usage` / `auth status`).
+type claudeCodeAccountInfo struct {
+	Email            string `json:"email"`
+	Organization     string `json:"organization"`
+	OrganizationName string `json:"organizationName"`
+	OrgName          string `json:"orgName"`
+	OrgID            string `json:"orgId"`
+	OrganizationID   string `json:"organizationId"`
+	OrganizationUUID string `json:"organizationUuid"`
+	AccountID        string `json:"accountId"`
+	AccountUUID      string `json:"accountUuid"`
+	PlanTier         string `json:"planTier"`
+	SubscriptionType string `json:"subscriptionType"`
+	RateLimitTier    string `json:"rateLimitTier"`
+	AuthMode         string `json:"authMode"`
+	AuthMethod       string `json:"authMethod"`
+	TokenSource      string `json:"tokenSource"`
+	APIKeySource     string `json:"apiKeySource"`
+}
+
 // claudeCodeControlResult holds the outcome of a pending control request.
 type claudeCodeControlResult struct {
 	Success               bool
@@ -39,6 +60,7 @@ type claudeCodeControlResult struct {
 	// host allowlist ever widens.
 	Models            []claudeCodeModelInfo
 	UnavailableModels []claudeCodeModelInfo
+	Account           *claudeCodeAccountInfo
 	RawResponse       json.RawMessage
 }
 
@@ -270,12 +292,13 @@ func parseClaudeControlResult(raw json.RawMessage) claudeCodeControlResult {
 
 	// Parse known fields from the inner response object.
 	var innerResponse struct {
-		Mode                  string                `json:"mode"`
-		OutputStyle           string                `json:"output_style"`
-		AvailableOutputStyles []string              `json:"available_output_styles"`
-		FastModeState         string                `json:"fast_mode_state"`
-		Models                []claudeCodeModelInfo `json:"models"`
-		UnavailableModels     []claudeCodeModelInfo `json:"unavailable_models"`
+		Mode                  string                 `json:"mode"`
+		OutputStyle           string                 `json:"output_style"`
+		AvailableOutputStyles []string               `json:"available_output_styles"`
+		FastModeState         string                 `json:"fast_mode_state"`
+		Models                []claudeCodeModelInfo  `json:"models"`
+		UnavailableModels     []claudeCodeModelInfo  `json:"unavailable_models"`
+		Account               *claudeCodeAccountInfo `json:"account"`
 	}
 	if len(envelope.Response.Response) > 0 {
 		// Keep the fields that decode before a type mismatch.
@@ -295,6 +318,7 @@ func parseClaudeControlResult(raw json.RawMessage) claudeCodeControlResult {
 		FastModeState:         innerResponse.FastModeState,
 		Models:                innerResponse.Models,
 		UnavailableModels:     innerResponse.UnavailableModels,
+		Account:               innerResponse.Account,
 		RawResponse:           envelope.Response.Response,
 	}
 }

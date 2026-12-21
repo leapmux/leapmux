@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
@@ -487,6 +488,7 @@ func (b *Base) persistRootFailure(writer agent.TranscriptServices, note map[stri
 
 type acpRootPromptRequest struct {
 	sessionID          string
+	requestID          string
 	target             *acpTranscriptTarget
 	answered           *acpTurnSnapshot
 	beforeDispatch     acpTurnSnapshot
@@ -610,7 +612,19 @@ func (b *Base) sendOwnedPromptDetachedLocked(sessionID string, target *acpTransc
 			return nil, err
 		}
 	}
-	request := &acpRootPromptRequest{sessionID: sessionID, target: target, nativeReplyManaged: nativeSender != nil}
+	requestID := ""
+	if target != nil {
+		requestID = target.inputReceipt.InputID
+	}
+	if requestID == "" {
+		requestID = id.Generate()
+	}
+	request := &acpRootPromptRequest{
+		sessionID:          sessionID,
+		requestID:          requestID,
+		target:             target,
+		nativeReplyManaged: nativeSender != nil,
+	}
 	b.turnMu.Lock()
 	b.rootPromptRequest = request
 	b.turnMu.Unlock()

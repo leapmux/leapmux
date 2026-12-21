@@ -736,6 +736,7 @@ For the latest version, see [NOTICE.md on GitHub](https://github.com/leapmux/lea
 - [Hack 3.3.0 (MIT AND Bitstream-Vera)](#hack-330-mit-and-bitstream-vera)
 - [Inter 4.1 (OFL-1.1)](#inter-41-ofl-11)
 - [iTerm2-Color-Schemes (terminal palettes) (MIT)](#iterm2-color-schemes-terminal-palettes-mit)
+- [litellm (MIT)](#litellm-mit)
 - [Nord (theme palette) (MIT)](#nord-theme-palette-mit)
 - [Nord Light for VS Code (light syntax themes) (MIT)](#nord-light-for-vs-code-light-syntax-themes-mit)
 - [Oh My Pi brand mark (MIT)](#oh-my-pi-brand-mark-mit)
@@ -99754,6 +99755,36 @@ SOFTWARE.
 This license covers the iTerm-Color-Schemes repository collection of themes. 
 
 The copyright/license for each individual theme belongs to the author of that theme.
+```
+
+### litellm (MIT)
+
+Source: <https://github.com/BerriAI/litellm>
+
+The offline model pricing catalog at `backend/internal/worker/usage/generated/pricing_catalog.json` merges model token prices from LiteLLM's MIT-licensed `model_prices_and_context_window.json` during the `generate-pricing-catalog` task.
+
+```
+MIT License
+
+Copyright (c) 2023 Berri AI
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ```
 
 ### Nord (theme palette) (MIT)

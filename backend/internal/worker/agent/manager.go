@@ -514,6 +514,7 @@ func (m *Manager) startAgentWith(ctx context.Context, opts Options, sink Provide
 	// has run, and so cannot have its own requests wiped by it.
 	done := make(chan struct{})
 	entry := newAgentRegistration(provider, done)
+	entry.agentProvider = opts.AgentProvider
 	entry.resumeOutput = decision
 
 	m.mu.Lock()
@@ -1403,6 +1404,44 @@ func (m *Manager) RootPIDs() map[string]int32 {
 		}
 	}
 	return pids
+}
+
+// LiveQuotaCandidate pairs an active agent's ID and provider with its
+// LiveQuotaRefresher implementation.
+type LiveQuotaCandidate struct {
+	AgentID       string
+	AgentProvider leapmuxv1.AgentProvider
+	Refresher     LiveQuotaRefresher
+}
+
+// LiveQuotaCandidates returns all non-exiting agents that implement
+// LiveQuotaRefresher, taking a single read-lock snapshot.
+func (m *Manager) LiveQuotaCandidates() []LiveQuotaCandidate {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var out []LiveQuotaCandidate
+	for id, entry := range m.agents {
+		if entry == nil || entry.exiting {
+			continue
+		}
+		if refresher, ok := entry.provider.(LiveQuotaRefresher); ok {
+			out = append(out, LiveQuotaCandidate{
+				AgentID:       id,
+				AgentProvider: entry.agentProvider,
+				Refresher:     refresher,
+			})
+		}
+	}
+	slices.SortFunc(out, func(a, b LiveQuotaCandidate) int {
+		if a.AgentID < b.AgentID {
+			return -1
+		}
+		if a.AgentID > b.AgentID {
+			return 1
+		}
+		return 0
+	})
+	return out
 }
 
 // ListAgentIDs returns the IDs of all currently tracked agents.

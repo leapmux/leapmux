@@ -303,6 +303,10 @@ func classifyWorkerStateUpdate(u *leapmuxv1.WorkerStateUpdate) (privateStateKey,
 		return privateStateKey{domain: leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_CLOSE_OUTCOMES, entityKey: fmt.Sprintf("%d:%s:%s", tab.GetTabType(), tab.GetTabId(), v.TabCloseFinished.GetCloseId())}, true
 	case *leapmuxv1.WorkerStateUpdate_ArtifactRevisionSubscriptionReady:
 		return privateStateKey{domain: leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_ARTIFACTS, entityKey: "ready"}, true
+	case *leapmuxv1.WorkerStateUpdate_UsageQuota:
+		return privateStateKey{domain: leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_USAGE, entityKey: "quota"}, true
+	case *leapmuxv1.WorkerStateUpdate_UsageLiveActivity:
+		return privateStateKey{domain: leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_USAGE, entityKey: "live-activity"}, true
 	default:
 		return privateStateKey{}, false
 	}
@@ -366,7 +370,8 @@ func tabIdentEntityIDs(tabType leapmuxv1.TabType, tabID string) (agentID, termin
 		leapmuxv1.TabType_TAB_TYPE_IMAGE,
 		leapmuxv1.TabType_TAB_TYPE_ARTIFACT,
 		leapmuxv1.TabType_TAB_TYPE_ARTIFACTS,
-		leapmuxv1.TabType_TAB_TYPE_BROWSER:
+		leapmuxv1.TabType_TAB_TYPE_BROWSER,
+		leapmuxv1.TabType_TAB_TYPE_USAGE:
 	}
 	return "", ""
 }

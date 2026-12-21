@@ -21,7 +21,9 @@ var devinKnownNotifications = map[string]bool{
 	"_cognition.ai/revert/stepsUpdated": true,
 	// A failed prompt leaves the context of the model. The failure states it.
 	"_cognition.ai/revert/historyRewound": true,
-	// The prompt reply and `agent_stopped` state the same numbers.
+	// Live usage reads committed message_nodes rows from sessions.db (with
+	// agent_stopped / session/prompt fallback), so turn_stats stays ignored to
+	// avoid double-counting.
 	"_cognition.ai/turn_stats": true,
 	// The end of a thinking block carries no owner, so it fits no transcript.
 	"_cognition.ai/thinking_complete":  true,

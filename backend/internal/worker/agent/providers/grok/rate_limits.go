@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
@@ -66,17 +68,35 @@ func (a *Agent) reportUsageLimit(err error) {
 	if !weekly {
 		return
 	}
+	now := a.Clock().Now().UTC()
 	window := map[string]any{
 		contracts.RateLimitFieldRateLimitType: contracts.RateLimitTypeSevenDay,
 		contracts.RateLimitFieldStatus:        contracts.RateLimitStatusExceeded,
 	}
+	label := "7-Day Rate Limit"
+	var resetsAt *time.Time
 	if delay := weeklyResetDelay(strings.TrimSpace(resetText)); delay > 0 {
-		reset := a.Clock().Now().Add(delay)
+		reset := now.Add(delay)
+		resetsAt = &reset
+		label = "7-Day Rate Limit (estimated reset)"
 		window[contracts.RateLimitFieldResetsAt] = reset.Unix()
-		window[contracts.RateLimitFieldLabel] = "7-Day Rate Limit (estimated reset)"
+		window[contracts.RateLimitFieldLabel] = label
 		a.Sink().ScheduleUsageLimitRetry(reset, rpc.Data)
 	}
 	providerkit.ReplaceRateLimits(a.Sink(), map[string]any{contracts.RateLimitTypeSevenDay: window})
+	util := 1.0
+	a.Sink().RecordUsageQuota("", []agent.UsageQuotaObservation{{
+		BucketKey:          contracts.RateLimitTypeSevenDay,
+		PrimitiveKind:      leapmuxv1.UsageQuotaPrimitive_USAGE_QUOTA_PRIMITIVE_ROLLING_WINDOW,
+		Label:              label,
+		RateLimitType:      contracts.RateLimitTypeSevenDay,
+		Utilization:        &util,
+		Status:             leapmuxv1.UsageQuotaStatus_USAGE_QUOTA_STATUS_EXCEEDED,
+		ResetsAt:           resetsAt,
+		SourceProvenance:   leapmuxv1.UsageQuotaProvenance_USAGE_QUOTA_PROVENANCE_REACTIVE_ERROR,
+		WindowDurationSecs: int64((7 * 24 * time.Hour).Seconds()),
+		ObservedAt:         now,
+	}})
 }
 
 func (a *Agent) clearUsageLimit() {

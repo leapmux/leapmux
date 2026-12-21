@@ -43,10 +43,11 @@ import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import type { createLayoutStore, SplitOrientation, TilePredicates } from '~/stores/layout.store'
 import type { LayoutOwner } from '~/stores/layoutOwner'
 import type { createRepoGitStore } from '~/stores/repoGit.store'
-import type { AgentTab, ArtifactsTab, ArtifactTab, ArtifactViewMode, BrowserTab, FileDisplayMode, FileTab, ImageTab, Tab, TabItemOps, TerminalTab } from '~/stores/tab.types'
+import type { AgentTab, ArtifactsTab, ArtifactTab, ArtifactViewMode, BrowserTab, FileDisplayMode, FileTab, ImageTab, Tab, TabItemOps, TerminalTab, UsageTab } from '~/stores/tab.types'
 import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
+import type { UsageWorkerTarget } from '~/stores/usage.store'
 import type { WorkerOnlineStore } from '~/stores/workerOnline.store'
 import { createComputed, createEffect, createMemo, createSignal, For, mapArray, on, onCleanup, Show, untrack } from 'solid-js'
 import { Portal } from 'solid-js/web'
@@ -75,6 +76,7 @@ import { resolveBrowserMenuInfo } from '~/components/common/NewTabMenuItems'
 import { showWarnToast } from '~/components/common/Toast'
 import { FileViewer } from '~/components/fileviewer/FileViewer'
 import { pageScrollFocusedTerminal, TerminalView } from '~/components/terminal/TerminalView'
+import { UsageTabView } from '~/components/usage/UsageTabView'
 import { bindBranchActions, focusedBranchAction } from '~/components/workspace/branchActions'
 import { tabGitToplevelForKey } from '~/components/workspace/branchKeys'
 import { bindNewTabActions } from '~/components/workspace/workspaceStartActions'
@@ -280,6 +282,8 @@ interface TileRendererOpts {
    * Open in system browser.
    */
   openInSystemBrowser?: ((target: SystemBrowserTarget) => void) | undefined
+  /** Known Workers (online and offline) rendered by `UsageTabView`. */
+  usageWorkers?: Accessor<readonly UsageWorkerTarget[]> | undefined
   /**
    * Shared landmark-label cache instantiated by the shell alongside `chatStore`
    * so store invalidations and rail/outline reads observe the same cache.
@@ -1412,6 +1416,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
       const artifacts: ArtifactsTab[] = []
       const terminal: TerminalTab[] = []
       const browser: BrowserTab[] = []
+      const usage: UsageTab[] = []
       for (const t of view.forTile(tileId)) {
         if (t.type === TabType.AGENT)
           agent.push(t)
@@ -1427,6 +1432,8 @@ export function createTileRenderer(opts: TileRendererOpts) {
           terminal.push(t)
         else if (t.type === TabType.BROWSER)
           browser.push(t)
+        else if (t.type === TabType.USAGE)
+          usage.push(t)
       }
       return {
         agent,
@@ -1436,6 +1443,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
         artifacts,
         terminal,
         browser,
+        usage,
       }
     })
     // The panes below key their `<For>`s on TAB IDs, not on the `Tab` objects.
@@ -1460,6 +1468,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
     const tileArtifactTabIds = createStableKeys(() => tabsByType().artifact, t => t.id)
     const tileArtifactsTabIds = createStableKeys(() => tabsByType().artifacts, t => t.id)
     const tileBrowserTabIds = createStableKeys(() => tabsByType().browser, t => t.id)
+    const tileUsageTabIds = createStableKeys(() => tabsByType().usage, t => t.id)
     const tileTerminals = () => tabsByType().terminal
     const hasTerminals = () => tileTerminals().length > 0
     const inactiveDrafts = () => drafts?.stripForTile(tileId, view.forTile(tileId)).flatMap(item =>
@@ -2301,6 +2310,37 @@ export function createTileRenderer(opts: TileRendererOpts) {
                         workerId: networkWorkerId(),
                         ...page,
                       })}
+                  />
+                </div>
+              )
+            }}
+          </For>
+
+          <For each={tileUsageTabIds()}>
+            {(usageTabId) => {
+              const visible = () => tab()?.type === TabType.USAGE && tab()?.id === usageTabId
+              return (
+                <div role="tabpanel" id={`panel-${usageTabId}`} class={styles.tilePane} classList={{ [styles.tilePaneHidden]: !visible() }}>
+                  <UsageTabView
+                    tabId={usageTabId}
+                    visible={visible()}
+                    workers={opts.usageWorkers?.()}
+                    tabMetadata={metadata}
+                    onFocusTab={(targetTabId) => {
+                      const target = view.getAgentTab(targetTabId)
+                        ?? view.getTerminalTab(targetTabId)
+                        ?? view.getFileTab(targetTabId)
+                        ?? view.getBrowserTab(targetTabId)
+                      if (target)
+                        revealTab(target)
+                    }}
+                    onInterruptAgent={(workerId, agentId) =>
+                      workerAgent.interruptAgent(workerId, { agentId }).then(() => undefined)}
+                    onJumpToAgentTurn={(agentId) => {
+                      const target = view.getAgentTab(agentId)
+                      if (target)
+                        revealTab(target)
+                    }}
                   />
                 </div>
               )

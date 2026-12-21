@@ -479,6 +479,38 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServiceListTabAttentionProcedure, leapmuxv1connect.WorkerPrivateServiceListTabAttentionProcedure, func() proto.Message {
 			return &leapmuxv1.ListTabAttentionRequest{}
 		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServiceQueryUsageOverviewProcedure, leapmuxv1connect.WorkerPrivateServiceQueryUsageOverviewProcedure, func() proto.Message {
+			return &leapmuxv1.QueryUsageOverviewRequest{}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServiceQueryUsageSessionsProcedure, leapmuxv1connect.WorkerPrivateServiceQueryUsageSessionsProcedure, func() proto.Message {
+			return &leapmuxv1.QueryUsageSessionsRequest{}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServiceQueryUsageSessionTurnsProcedure, leapmuxv1connect.WorkerPrivateServiceQueryUsageSessionTurnsProcedure, func() proto.Message {
+			return &leapmuxv1.QueryUsageSessionTurnsRequest{
+				AgentProvider:  leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+				AgentSessionId: "sess-1",
+			}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServiceListUsageQuotasProcedure, leapmuxv1connect.WorkerPrivateServiceListUsageQuotasProcedure, func() proto.Message {
+			return &leapmuxv1.ListUsageQuotasRequest{}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServiceRefreshUsageQuotasProcedure, leapmuxv1connect.WorkerPrivateServiceRefreshUsageQuotasProcedure, func() proto.Message {
+			return &leapmuxv1.RefreshUsageQuotasRequest{}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServiceListUsagePriceOverridesProcedure, leapmuxv1connect.WorkerPrivateServiceListUsagePriceOverridesProcedure, func() proto.Message {
+			return &leapmuxv1.ListUsagePriceOverridesRequest{}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServiceSetUsagePriceOverrideProcedure, leapmuxv1connect.WorkerPrivateServiceSetUsagePriceOverrideProcedure, func() proto.Message {
+			return &leapmuxv1.SetUsagePriceOverrideRequest{
+				Override: &leapmuxv1.UsagePriceOverride{ModelPattern: "my-model", InputUsdPerMtokMicros: 1_000_000},
+			}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServiceGetUsageConfigProcedure, leapmuxv1connect.WorkerPrivateServiceGetUsageConfigProcedure, func() proto.Message {
+			return &leapmuxv1.GetUsageConfigRequest{}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServiceUpdateUsageConfigProcedure, leapmuxv1connect.WorkerPrivateServiceUpdateUsageConfigProcedure, func() proto.Message {
+			return &leapmuxv1.UpdateUsageConfigRequest{}
+		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure, leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure, func() proto.Message {
 			return &leapmuxv1.RegisterTabPayloadRequest{Creation: &leapmuxv1.TabCreation{TabId: "tab-1"}, Payload: fileTabPayload("/tmp/x", "")}
 		}},

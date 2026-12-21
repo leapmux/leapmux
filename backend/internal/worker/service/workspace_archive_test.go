@@ -832,6 +832,9 @@ func TestWorkspaceArchive_RefusesEveryWriteRPCOnAnArchivedTab(t *testing.T) {
 		leapmuxv1connect.WorkerArtifactServiceHideArtifactProcedure:              "TestArtifactLibraryHideAndUnhideRespectsArchiveBoundaries checks caller and author archive state in the write transaction",
 		leapmuxv1connect.WorkerArtifactServiceUnhideArtifactProcedure:            "TestArtifactLibraryHideAndUnhideRespectsArchiveBoundaries checks caller and author archive state in the write transaction",
 		leapmuxv1connect.WorkerArtifactServiceUpdateArtifactTabRevisionProcedure: "TestUpdateArtifactTabRevisionValidationAndAuthorizationGuards checks the tab and source archive state in the write transaction",
+		leapmuxv1connect.WorkerPrivateServiceUpdateUsageConfigProcedure:          "configures Worker-wide usage retention and local history scan consent, not a tab or workspace",
+		leapmuxv1connect.WorkerPrivateServiceSetUsagePriceOverrideProcedure:      "configures Worker-wide model pricing overrides, not a tab or workspace",
+		leapmuxv1connect.WorkerPrivateServiceRefreshUsageQuotasProcedure:         "refreshes Worker-wide provider quota snapshots, not a tab or workspace",
 	}
 	gates := registerAllWithGuards(channel.NewDispatcher(), svc)
 	for method := range gates {

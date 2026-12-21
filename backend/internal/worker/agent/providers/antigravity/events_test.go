@@ -64,11 +64,13 @@ func TestAntigravityFirstOpenIndexSkipsBackgroundSteps(t *testing.T) {
 }
 
 func TestAntigravityModelUsageUnmarshal(t *testing.T) {
-	t.Run("parses string and numeric counters and skips non-counter values", func(t *testing.T) {
+	t.Run("parses string and numeric counters and structured metadata", func(t *testing.T) {
 		var usage antigravityModelUsage
 		raw := []byte(`{
 			"inputTokens": "2118",
 			"outputTokens": 194,
+			"thinkingOutputTokens": "120",
+			"responseOutputTokens": 74,
 			"zeroTokens": "0",
 			"zeroNumber": 0,
 			"maxTokens": "9223372036854775807",
@@ -78,27 +80,38 @@ func TestAntigravityModelUsageUnmarshal(t *testing.T) {
 			"list": [1, 2],
 			"empty": null,
 			"model": "MODEL_PLACEHOLDER_M532",
+			"apiProvider": "API_PROVIDER_GOOGLE_GEMINI",
+			"responseId": "resp-abc-123",
 			"responseHeader": {"sessionID": "-4651990807555912056"}
 		}`)
 		require.NoError(t, json.Unmarshal(raw, &usage))
-		assert.Equal(t, antigravityModelUsage{
-			"inputTokens":  2118,
-			"outputTokens": 194,
-			"zeroTokens":   0,
-			"zeroNumber":   0,
-			"maxTokens":    9223372036854775807,
-		}, usage)
+		assert.Equal(t, map[string]int64{
+			"inputTokens":          2118,
+			"outputTokens":         194,
+			"thinkingOutputTokens": 120,
+			"responseOutputTokens": 74,
+			"zeroTokens":           0,
+			"zeroNumber":           0,
+			"maxTokens":            9223372036854775807,
+		}, usage.Counts)
+		assert.Equal(t, "MODEL_PLACEHOLDER_M532", usage.Model)
+		assert.Equal(t, "API_PROVIDER_GOOGLE_GEMINI", usage.APIProvider)
+		assert.Equal(t, "resp-abc-123", usage.ResponseID)
+		assert.Equal(t, int64(120), usage.ThinkingOutputTokens)
+		assert.True(t, usage.HasThinkingOutputTokens)
+		assert.Equal(t, int64(74), usage.ResponseOutputTokens)
+		assert.True(t, usage.HasResponseOutputTokens)
 	})
 
-	t.Run("resets to nil on null, empty object, or non-counter-only object", func(t *testing.T) {
+	t.Run("resets counts to nil on null, empty object, or metadata-only object", func(t *testing.T) {
 		for _, payload := range []string{
 			`null`,
 			`{}`,
 			`{"model":"M532","responseHeader":{"sessionID":"1"}}`,
 		} {
-			usage := antigravityModelUsage{"stale": 1}
+			usage := antigravityModelUsage{Counts: map[string]int64{"stale": 1}, Model: "stale"}
 			require.NoError(t, json.Unmarshal([]byte(payload), &usage), payload)
-			assert.Nil(t, usage, payload)
+			assert.Nil(t, usage.Counts, payload)
 		}
 	})
 

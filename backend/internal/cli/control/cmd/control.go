@@ -41,13 +41,13 @@ import (
 // health state tokens to their table cell tones.
 func leapmuxStateClassifier(value string) cli.StateTone {
 	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "idle", "ready", "active", "online", "connected", "ok", "pass", "running", "completed", "succeeded", "up_to_date":
+	case "idle", "ready", "active", "online", "connected", "ok", "pass", "running", "completed", "succeeded", "up_to_date", "allowed":
 		return cli.StateToneGreen
-	case "working", "starting", "connecting", "reconnecting", "pending", "paused", "warn", "queued", "dispatching", "outdated", "modified":
+	case "working", "starting", "connecting", "reconnecting", "pending", "paused", "warn", "warning", "queued", "dispatching", "outdated", "modified":
 		return cli.StateToneYellow
 	case "waiting_for_user":
 		return cli.StateToneMagenta
-	case "error", "exited", "startup_failed", "failed", "stopped", "interrupted", "offline", "fail", "closed", "canceled", "unmanaged":
+	case "error", "exited", "startup_failed", "failed", "stopped", "interrupted", "offline", "fail", "closed", "canceled", "unmanaged", "exceeded":
 		return cli.StateToneRed
 	case "not_installed", "disconnected", "ended_with_unknown_outcome":
 		return cli.StateToneDim
@@ -77,6 +77,7 @@ func Attach(root *cobra.Command, versionOverride func() string) {
 		newEventsCommand(),
 		newNotifyCommand(),
 		newNotificationCommand(),
+		newUsageCommand(),
 		newFileCommand(),
 		newGitCommand(),
 		newWorktreeCommand(),

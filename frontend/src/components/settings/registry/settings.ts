@@ -1,5 +1,6 @@
 import type { CategoryId, SentinelShape, SettingBinding, SettingControl, SettingScope } from '../types'
 import type { DualPreference, PreferencesState } from '~/context/PreferencesContext'
+import type { UsagePaceMode } from '~/lib/browserPreferences'
 import { getCapabilities } from '~/api/platformBridge'
 import {
   START_MINIMIZED_MINIMIZED,
@@ -811,6 +812,112 @@ export const browserSettings: BrowserSettingDecl[] = [
     scope: 'dual',
     sentinel: 'nullable',
     bind: prefs => dualScalar(prefs.dual.directoryPickerShowHidden),
+  },
+
+  // --- Usage ---
+  {
+    id: 'usage.showSidebarUsageStrip',
+    category: 'usage',
+    label: 'Sidebar usage strip',
+    help: 'Show the ambient quota headroom strip at the bottom of the left sidebar.',
+    keywords: [
+      'usage',
+      'quota',
+      'limits',
+      'sidebar',
+      'footer',
+      'headroom',
+    ],
+    scope: 'browser',
+    control: { kind: 'toggle' },
+    sentinel: 'default-on',
+    bind: prefs => browserToggle(prefs.showSidebarUsageStrip, prefs.setShowSidebarUsageStrip),
+    resetBrowser: prefs => prefs.setShowSidebarUsageStrip(true),
+  },
+  {
+    id: 'usage.paceMode',
+    category: 'usage',
+    label: 'Quota pace mode',
+    help: 'How pace ticks project even quota consumption across rolling windows.',
+    keywords: [
+      'usage',
+      'pace',
+      'workday',
+      'continuous',
+      'quota',
+      'burn',
+    ],
+    scope: 'browser',
+    control: {
+      kind: 'enum',
+      options: [
+        { value: 'workday', label: 'Workday (Mon–Fri)' },
+        { value: 'continuous', label: 'Continuous (24/7)' },
+      ],
+    },
+    sentinel: 'nullable',
+    bind: prefs => ({
+      value: prefs.usagePaceMode,
+      set: v => prefs.setUsagePaceMode(v as UsagePaceMode),
+    }),
+    resetBrowser: prefs => prefs.setUsagePaceMode('workday'),
+  },
+  {
+    id: 'usage.redactPii',
+    category: 'usage',
+    label: 'Redact account identifiers',
+    help: 'Mask account emails, organization names, and workspace paths across Usage views and exports.',
+    keywords: [
+      'usage',
+      'privacy',
+      'redact',
+      'pii',
+      'email',
+      'screenshot',
+    ],
+    scope: 'browser',
+    control: { kind: 'toggle' },
+    sentinel: 'default-off',
+    bind: prefs => browserToggle(prefs.usageRedactPii, prefs.setUsageRedactPii),
+    resetBrowser: prefs => prefs.setUsageRedactPii(false),
+  },
+  {
+    id: 'usage.workerConfig',
+    category: 'usage',
+    label: 'Worker history retention & local CLI scanning',
+    help: 'Configure SQLite retention days (0 = unlimited) and per-provider local CLI history scanning on each Worker.',
+    keywords: [
+      'usage',
+      'retention',
+      'history',
+      'scan',
+      'consent',
+      'worker',
+      'sqlite',
+    ],
+    scope: 'browser',
+    control: { kind: 'custom', id: 'usageWorkerConfig' },
+    sentinel: 'nullable',
+    bind: () => CUSTOM_EDITOR_OWNS_ITS_VALUE,
+  },
+  {
+    id: 'usage.priceOverrides',
+    category: 'usage',
+    label: 'Model pricing overrides',
+    help: 'Set custom USD per 1M token rates or catalog aliases for unpriced models across online Workers.',
+    keywords: [
+      'usage',
+      'price',
+      'pricing',
+      'cost',
+      'override',
+      'model',
+      'rate',
+    ],
+    scope: 'browser',
+    control: { kind: 'custom', id: 'usagePriceOverrides' },
+    sentinel: 'nullable',
+    bind: () => CUSTOM_EDITOR_OWNS_ITS_VALUE,
   },
 
   // --- Shortcuts ---

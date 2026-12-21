@@ -190,7 +190,7 @@ func (a *Agent) handleEvent(raw []byte) {
 	case contracts.CommandCodeEventToolCompleted, contracts.CommandCodeEventToolErrored, contracts.CommandCodeEventToolDenied, contracts.CommandCodeEventToolHookBlocked:
 		a.finishTool(raw, event)
 	case contracts.CommandCodeEventModelRequestEnd:
-		a.recordUsage(event.Usage)
+		a.recordModelRequestUsage(wrapper.Seq, event)
 	case contracts.CommandCodeEventCompactionStart:
 		a.Mu.Lock()
 		a.compacting = true
@@ -241,8 +241,12 @@ func (a *Agent) handleEvent(raw []byte) {
 		a.sink.UpdatePermissionMode(event.Mode)
 	case contracts.CommandCodeEventConfigSettingChanged:
 		// A later native state reply confirms the applied settings.
-	case contracts.CommandCodeEventRunStart, contracts.CommandCodeEventRunEnd:
-		// Native run_end repeats the whole session. turn/completed owns the boundary.
+	case contracts.CommandCodeEventRunStart:
+		// turn/started owns the boundary.
+	case contracts.CommandCodeEventRunEnd:
+		// Native run_end repeats the whole session; turn/completed owns the boundary.
+		// Extract any turn usage payload carried on run_end.result.
+		a.recordRunEndUsage(wrapper.Seq, event)
 	case eventThinkingStart, eventMessageStart, eventMessageUpdate, eventTurnStart, eventTurnEnd,
 		eventModelRequestStart, eventToolRunning, eventInterrupted, eventSessionTitled,
 		eventModelTrace, eventToolInputCoerced, eventToolInputRepaired:

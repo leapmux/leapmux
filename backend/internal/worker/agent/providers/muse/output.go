@@ -83,6 +83,8 @@ func (a *Agent) dispatchOutput(line *providerkit.ParsedLine) {
 	if state == nil {
 		if line.Method == contracts.MuseMethodUsageChanged && identity.SessionID == "" {
 			a.handleUsage(line.Params, a.sink)
+		} else if line.Method == methodAccountChanged && identity.SessionID == "" {
+			a.handleAccountChanged(line.Params, a.sink)
 		} else {
 			slog.Debug("ignore a Muse event without an owned session", "method", line.Method, "session", identity.SessionID)
 		}

@@ -58,6 +58,8 @@ func TestAntigravityQuotaPublishesNativeGroupsAndWindows(t *testing.T) {
 	assert.ElementsMatch(t, []string{
 		languageServerService + "GetCascadeModelConfigData",
 		languageServerService + "RetrieveUserQuotaSummary",
+		languageServerService + "GetUserStatus",
+		languageServerService + "GetAuthStatus",
 	}, requests)
 	mu.Unlock()
 	value, ok := sink.LastSessionInfoValue(contracts.SessionInfoKeyRateLimits)

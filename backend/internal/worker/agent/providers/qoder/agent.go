@@ -29,6 +29,7 @@ type Agent struct {
 
 	mu                       sync.Mutex
 	sessionID                string
+	accountIdentityKey       string
 	model                    string
 	models                   []qoderModelEntry
 	modelsReported           bool

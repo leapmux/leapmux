@@ -798,6 +798,7 @@ describe('buildProtoRows', () => {
       'chat': true,
       'terminal': true,
       'files': true,
+      'usage': true,
       'shortcuts': true,
       'advanced': true,
       'account': true,

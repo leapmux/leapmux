@@ -113,7 +113,7 @@ func TestMuseUnknownNotificationPreservesItsExactNativeBytes(t *testing.T) {
 func TestMuseMethodVerdictsStoreNothing(t *testing.T) {
 	for _, method := range []string{
 		"session/branchChanged", "session/nameChanged", "session/permissionProfileChanged", "session/viewHealthChanged",
-		"turn/retracted", "turn/foregroundCompleted", "skill/changed", "account/changed", "account/loginCompleted",
+		"turn/retracted", "turn/foregroundCompleted", "skill/changed", "account/loginCompleted",
 		"mcpServer/oauthLoginCompleted", "session/listChanged", "session/started", "session/closed", "session/statusChanged",
 	} {
 		t.Run(method, func(t *testing.T) {

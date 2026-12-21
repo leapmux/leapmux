@@ -39,6 +39,7 @@ const tabTypes = {
   [TabType.ARTIFACT]: 'Artifact',
   [TabType.ARTIFACTS]: 'Artifacts Library',
   [TabType.BROWSER]: 'Browser',
+  [TabType.USAGE]: 'Usage',
 } satisfies Record<TabType, string>
 
 function parentDetails(tabs: readonly Tab[]) {

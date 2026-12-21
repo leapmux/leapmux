@@ -32,6 +32,26 @@ type Agent struct {
 	scriptedTools bool
 	// forksSessions records that the agent advertises the steps of a session.
 	forksSessions bool
+	// lastUsageNodeID is the highest message_nodes.node_id already emitted or
+	// seeded for the current session in sessions.db.
+	lastUsageNodeID int64
+	// promptFallbackRecorded guards fallback live usage capture (when
+	// sessions.db is absent) against double-counting between agent_stopped and
+	// session/prompt for a single prompt. Reset in PromptPrepared and
+	// clearProviderState; autonomous turns (turnID != "") stay independent.
+	promptFallbackRecorded bool
+	// usageSessionGen increments on clearProviderState so in-flight async
+	// sessions.db reads from an outgoing session cannot advance the new
+	// session's watermark.
+	usageSessionGen uint64
+	// pendingUsageFallbacks holds queued fallback records for turns completed
+	// when sessions.db may be absent. Drained or discarded by usageWork.
+	pendingUsageFallbacks []agent.UsageRecord
+
+	// usageWork serializes and coalesces asynchronous sessions.db usage reads
+	// off Base.sessionMu.RLock. Kept outside turnState so clearProviderState
+	// never overwrites it; drained in AfterWaitCleanup via CloseAndWait.
+	usageWork providerkit.CoalescingWork
 
 	steers acp.SteerEchoTracker
 	// retries resolves the notice of a model request that Devin sent again.
@@ -58,6 +78,7 @@ var (
 	_ agent.ChildInterrupter     = (*Agent)(nil)
 	_ agent.ForkCapable          = (*Agent)(nil)
 	_ agent.SessionForker        = (*Agent)(nil)
+	_ agent.LiveQuotaRefresher   = (*Agent)(nil)
 )
 
 // SteerRowAtEcho answers true: Devin echoes each user message when the model reads
@@ -175,6 +196,10 @@ func (a *Agent) clearProviderState() {
 	a.planExit = planExitState{}
 	// The session swap ended the turn that a compaction held.
 	a.compaction = compactionState{lastID: a.compaction.lastID}
+	a.lastUsageNodeID = 0
+	a.promptFallbackRecorded = false
+	a.pendingUsageFallbacks = nil
+	a.usageSessionGen++
 	a.stateMu.Unlock()
 	a.exits.reset()
 }

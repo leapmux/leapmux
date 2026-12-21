@@ -126,6 +126,8 @@ describe('section default sizes', () => {
       .toBe(SECTION_DEFAULT_SIZES[SectionType.TODOS])
     expect(buildSectionDef(sectionOf(SectionType.BACKGROUND_TASKS, 'Background tasks'), context()).defaultSize)
       .toBe(SECTION_DEFAULT_SIZES[SectionType.BACKGROUND_TASKS])
+    expect(buildSectionDef(sectionOf(SectionType.USAGE, 'Usage'), context()).defaultSize)
+      .toBe(SECTION_DEFAULT_SIZES[SectionType.USAGE])
   })
 
   it('uses the requested 0.40:0.25:0.15:0.20 right-sidebar ratio', () => {
@@ -671,5 +673,26 @@ describe('artifacts section', () => {
       context({ showArtifacts: true }),
     )
     expect(shown.visible).toBe(true)
+  })
+
+  it('builds Usage as a collapsible, draggable, expanded-by-default section with railElement and open-tab action', () => {
+    const onOpenUsageTab = vi.fn()
+    const definition = buildSectionDef(
+      sectionOf(SectionType.USAGE, 'Usage'),
+      context({ onOpenUsageTab }),
+    )
+    expect(definition.defaultOpen).toBe(true)
+    expect(definition.collapsible).toBe(true)
+    expect(definition.draggable).toBe(true)
+    expect(definition.railOnly).toBeUndefined()
+    expect(definition.testId).toBe('section-header-usage')
+    expect(definition.railElement).toBeTypeOf('function')
+
+    const { getByTestId } = render(() => definition.headerActions?.())
+    getByTestId('sidebar-open-usage-tab').click()
+    expect(onOpenUsageTab).toHaveBeenCalledWith('overview')
+
+    expect(buildSectionDef(sectionOf(SectionType.USAGE, 'Usage'), context({ showUsage: false })).visible).toBe(false)
+    expect(buildSectionDef(sectionOf(SectionType.USAGE, 'Usage'), context({ showUsage: true })).visible).toBe(true)
   })
 })

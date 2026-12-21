@@ -398,6 +398,24 @@ function deserializeItem(raw: unknown): ClosedTabItem | undefined {
           : {}),
       }
     }
+    case 'usage': {
+      const originalTabId = optionalNonEmptyString(raw.originalTabId)
+      const workerId = optionalNonEmptyString(raw.workerId)
+      if (!originalTabId || !workerId)
+        return undefined
+      const label = optionalNonEmptyString(raw.label) ?? 'Usage'
+      const tileId = optionalNonEmptyString(raw.tileId)
+      return {
+        kind: 'usage',
+        originalTabId,
+        label,
+        workerId,
+        workingDir: stringValue(raw.workingDir),
+        ...(tileId !== undefined
+          ? { tileId }
+          : {}),
+      }
+    }
     default:
       return undefined
   }

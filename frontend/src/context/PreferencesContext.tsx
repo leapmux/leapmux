@@ -2,7 +2,7 @@ import type { Accessor, ParentComponent } from 'solid-js'
 import type { WorkerTrustScope } from './AuthContext'
 import type { SettingQuakeOrientation } from '~/generated/contracts/user-settings'
 import type { SettingDescriptor, SettingValue } from '~/generated/proto/leapmux/v1/settings_pb'
-import type { BrowserPreferences, BrowserPrefValue, EnterKeyMode, TerminalRendererPreference } from '~/lib/browserPreferences'
+import type { BrowserPreferences, BrowserPrefValue, EnterKeyMode, TerminalRendererPreference, UsagePaceMode } from '~/lib/browserPreferences'
 import type { StorageAccount } from '~/lib/browserStorage'
 import type { UserKeybindingOverride } from '~/lib/shortcuts/types'
 import type { SyncDispatchOutcome } from '~/lib/sync/syncEngine'
@@ -213,6 +213,15 @@ export interface PreferencesState {
    */
   desktopNotifications: () => boolean
   setDesktopNotifications: (value: boolean) => void
+  /** Whether the ambient Usage quota strip is shown in the left sidebar footer (browser-only, default on). */
+  showSidebarUsageStrip: () => boolean
+  setShowSidebarUsageStrip: (value: boolean) => void
+  /** Quota pace-tick mode: workday (Mon–Fri) or continuous (24/7) (browser-only, default `'workday'`). */
+  usagePaceMode: () => UsagePaceMode
+  setUsagePaceMode: (value: UsagePaceMode) => void
+  /** Whether account emails and org identifiers are redacted across Usage views (browser-only, default off). */
+  usageRedactPii: () => boolean
+  setUsageRedactPii: (value: boolean) => void
 
   /**
    * Every dual-tier preference, addressed by name.
@@ -697,6 +706,22 @@ export const PreferencesProvider: ParentComponent = (props) => {
   // --- Browser-only preferences ---
   const [revealAfterDownload, setRevealAfterDownload] = createBrowserToggle('revealAfterDownload', true)
   const [desktopNotifications, setDesktopNotifications] = createBrowserToggle('desktopNotifications', false)
+  const [showSidebarUsageStrip, setShowSidebarUsageStrip] = createBrowserToggle('showSidebarUsageStrip', true)
+  const [usageRedactPii, setUsageRedactPii] = createBrowserToggle('usageRedactPii', false)
+
+  const [usagePaceMode, setUsagePaceModeSignal] = createSignal<UsagePaceMode>('workday')
+  deviceTier.push({
+    storageName: KEY_BROWSER_PREFS,
+    seed: prefs => setUsagePaceModeSignal(
+      oneOf<UsagePaceMode>('workday', 'continuous')(prefs?.usagePaceMode) ?? 'workday',
+    ),
+  })
+  const setUsagePaceMode = (value: UsagePaceMode) => {
+    setUsagePaceModeSignal(value)
+    updateBrowserPref('usagePaceMode', value === 'workday'
+      ? undefined
+      : value)
+  }
 
   // A stored value is UNTRUSTED. `localStorageGet` casts rather than
   // checks, and the document it reads is editable by hand and outlives the
@@ -1518,6 +1543,12 @@ export const PreferencesProvider: ParentComponent = (props) => {
       setDirectoryPickerShowHidden,
       desktopNotifications,
       setDesktopNotifications,
+      showSidebarUsageStrip,
+      setShowSidebarUsageStrip,
+      usagePaceMode,
+      setUsagePaceMode,
+      usageRedactPii,
+      setUsageRedactPii,
       showComposerStatusBar: dualSettings.showComposerStatusBar.resolved,
       setShowComposerStatusBar,
       steerOnSend: dualSettings.steerOnSend.resolved,

@@ -123,6 +123,14 @@ export type ClosedTabItem
     workingDir: string
     tileId?: string | undefined
   }
+  | {
+    kind: 'usage'
+    originalTabId: string
+    label: string
+    workerId: string
+    workingDir: string
+    tileId?: string | undefined
+  }
 
 export interface ClosedTabEntry {
   id: string
@@ -384,6 +392,20 @@ export function closedTabItemFromTab(tab: Tab, meta?: TabMetadata): ClosedTabIte
         return undefined
       return {
         kind: 'artifacts',
+        originalTabId: tab.id,
+        label,
+        workerId: tab.workerId,
+        workingDir: tab.workingDir ?? '',
+        ...(tileId
+          ? { tileId }
+          : {}),
+      }
+    }
+    case TabType.USAGE: {
+      if (!tab.workerId)
+        return undefined
+      return {
+        kind: 'usage',
         originalTabId: tab.id,
         label,
         workerId: tab.workerId,

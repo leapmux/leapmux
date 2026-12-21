@@ -17,7 +17,7 @@ var qoderStrippedEnvKeys = []string{
 var qoderLaunchEnvPins = []string{
 	qoderSDKCustomProvidersEnv,
 	"QODER_SITE=GLOBAL", "QODER_NO_RC=1", "QODER_FORCE_FILE_STORAGE=1", "QODER_HTTPDNS=0",
-	"QODER_MCP_LAZY=0",
+	"QODER_MCP_LAZY=0", "QODER_EXPOSE_TOKEN_USAGE=1",
 }
 
 const qoderSDKCustomProvidersEnv = "QODER_SDK_CUSTOM_BASE_URL_BYOK=1"

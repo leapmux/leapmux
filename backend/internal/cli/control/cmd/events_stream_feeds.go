@@ -94,7 +94,8 @@ func (s *eventStream) privateStreamFilter() streamevents.PrivateStreamFilter {
 				leapmuxv1.TabType_TAB_TYPE_IMAGE,
 				leapmuxv1.TabType_TAB_TYPE_ARTIFACT,
 				leapmuxv1.TabType_TAB_TYPE_ARTIFACTS,
-				leapmuxv1.TabType_TAB_TYPE_BROWSER:
+				leapmuxv1.TabType_TAB_TYPE_BROWSER,
+				leapmuxv1.TabType_TAB_TYPE_USAGE:
 			}
 		}
 	}
@@ -136,7 +137,8 @@ func (s *eventStream) syncFeeds() {
 			leapmuxv1.TabType_TAB_TYPE_IMAGE,
 			leapmuxv1.TabType_TAB_TYPE_ARTIFACT,
 			leapmuxv1.TabType_TAB_TYPE_ARTIFACTS,
-			leapmuxv1.TabType_TAB_TYPE_BROWSER:
+			leapmuxv1.TabType_TAB_TYPE_BROWSER,
+			leapmuxv1.TabType_TAB_TYPE_USAGE:
 		}
 	}
 	needFor := func(info *workerTabs) bool {

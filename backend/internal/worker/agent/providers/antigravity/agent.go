@@ -71,6 +71,7 @@ type Agent struct {
 	slashCommands        []listedSlashCommand
 	swarmPath            string
 	slashDiscoveryFailed bool
+	accountIdentityKey   string
 }
 
 type cascadeState struct {
@@ -113,12 +114,22 @@ type cascadeState struct {
 	planPath        string
 	contextWindow   int64
 	contextTokens   int64
-	rowOpen         bool
-	closed          bool
-	connectErr      error
-	streamDone      chan struct{}
-	connected       chan struct{}
-	connectedOnce   sync.Once
+	// lastCostUSDMicros tracks the highest cumulative server-estimated USD cost
+	// observed from AgentStateUpdate.costSummary for this cascade so follow-up
+	// frames only emit positive deltas.
+	lastCostUSDMicros int64
+	// pendingCostTotalMicros / pendingCostDeltaMicros stage a frame's positive
+	// costSummary delta so a completed PLANNER_RESPONSE step in the same frame
+	// can carry it directly before the frame falls back to a cost-delta record.
+	pendingCostTotalMicros int64
+	pendingCostDeltaMicros int64
+	lastSubagentCostMicros map[string]int64
+	rowOpen                bool
+	closed                 bool
+	connectErr             error
+	streamDone             chan struct{}
+	connected              chan struct{}
+	connectedOnce          sync.Once
 
 	// A native /compact input starts progress. Its checkpoint carries the same execution ID.
 	manualCompactionExecutionID *string
@@ -184,6 +195,7 @@ type stepState struct {
 	thinking           string
 	toolStep           bool
 	modelUsage         antigravityModelUsage
+	usageRecorded      bool
 	raw                json.RawMessage
 	// finish marks the step that ends a workflow agent with its report.
 	finish bool
@@ -308,7 +320,8 @@ func newCascadeState(id string, sink agent.ProviderServices, generation uint64, 
 		steps: map[int]*stepState{}, turnSteps: map[int]struct{}{}, childKeys: map[string]*childKey{},
 		background: map[string]backgroundTask{}, closingBackground: map[string]backgroundTask{},
 		unknownOutcomeBackground: map[string]backgroundTask{}, controls: map[int]*antigravityControl{},
-		connected: make(chan struct{}),
+		lastSubagentCostMicros: map[string]int64{},
+		connected:              make(chan struct{}),
 	}
 }
 
@@ -520,6 +533,7 @@ func (a *Agent) applyUpdate(state *cascadeState, update agentStateUpdate, firstO
 	if update.Status == cascadeStatusRunning || update.Status == cascadeStatusBusy {
 		start = a.beginTurnLocked(state, queue)
 	}
+	a.stageCostSummaryLocked(state, update.CostSummary)
 	a.Mu.Unlock()
 	a.publishTurnStart(start)
 
@@ -545,10 +559,17 @@ func (a *Agent) applyUpdate(state *cascadeState, update agentStateUpdate, firstO
 			a.Mu.Unlock()
 			if step, err := decodeStep(raw); err == nil {
 				a.Mu.Lock()
+				shouldRecordUsage := false
 				if state.steps[index] == previous && previous.consumed {
 					previous.modelUsage = step.Metadata.ModelUsage
+					shouldRecordUsage = !previous.usageRecorded &&
+						step.Type == contracts.AntigravityStepTypePlannerResponse &&
+						step.Metadata.ModelUsage.hasTokens()
 				}
 				a.Mu.Unlock()
+				if shouldRecordUsage {
+					a.recordPlannerStepUsage(state, index, step)
+				}
 			} else {
 				slog.Warn("antigravity decode consumed step failed", "agent_id", a.AgentID(), "cascade_id", state.id, "step_index", index, "error", err)
 			}
@@ -597,6 +618,10 @@ func (a *Agent) applyUpdate(state *cascadeState, update agentStateUpdate, firstO
 	}
 	if update.ContextWindowUsage != nil {
 		a.publishContextUsage(state, update.ContextWindowUsage)
+	}
+	if a.acceptsCascadeUpdate(state) {
+		a.flushPendingCostSummary(state)
+		a.applySubagentCosts(state, update.CostSummary, update.SubagentCosts)
 	}
 	if a.acceptsCascadeUpdate(state) {
 		if update.Status == cascadeStatusIdle {

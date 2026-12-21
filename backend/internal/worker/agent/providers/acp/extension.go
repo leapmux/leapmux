@@ -20,6 +20,8 @@ type PromptOutcome struct {
 	Err        error
 	Stopped    bool
 	StopReason string
+	Response   json.RawMessage
+	RequestID  string
 }
 
 // PromptEnding describes the native end frame and any failure note that the provider already wrote.

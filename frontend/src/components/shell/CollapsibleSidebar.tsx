@@ -70,8 +70,12 @@ export interface SidebarSectionDef {
    * In the expanded sidebar it renders `content` at the bottom without a collapsible header.
    */
   railOnly?: boolean
-  /** Full custom element for the rail (overrides default icon button). */
-  railElement?: JSX.Element
+  /**
+   * Full custom element factory for the rail (overrides default icon button).
+   * Called once per mounted section ID so reactive updates never remount an
+   * open popover anchored to the rail trigger.
+   */
+  railElement?: () => JSX.Element
   /** Rail position: 'top' (default) or 'bottom'. */
   railPosition?: 'top' | 'bottom'
   /** data-testid for the section container element. */

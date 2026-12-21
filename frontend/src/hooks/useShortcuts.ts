@@ -39,6 +39,7 @@ export interface UseShortcutsProps {
 
   launcher?: Launcher
   onReopenClosedTab?: () => void | Promise<boolean>
+  onOpenUsageTab?: () => void | Promise<boolean>
   openAgentDraft: (target: NewTabTarget) => void
   openTerminalDraft: (target: NewTabTarget) => void
   openBrowserDraft: (target: NewTabTarget) => void
@@ -220,6 +221,9 @@ export function useShortcuts(props: UseShortcutsProps): void {
       props.launcher.expand(draft.id)
   }, 'View')
   cmd('app.newWorkspaceDialog', 'New Workspace Dialog', () => newWorkspaceDialog.open({}), 'App')
+  cmd('app.openUsage', 'Open Usage', () => {
+    void props.onOpenUsageTab?.()
+  }, 'App')
   cmd('app.refreshNewTab', 'Refresh New Tab', () => {
     const draft = activeDraftIncludingImplicit()
     if (draft)

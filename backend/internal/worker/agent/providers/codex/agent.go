@@ -193,6 +193,13 @@ type Agent struct {
 	// retry owns the gap between the stopped turn and its replacement. Mu protects it.
 	// Each operation retains its own cancellation state after this pointer changes.
 	retry *codexTurnRetry
+	// accountIdentityKey holds the canonical non-secret usage identity key from
+	// account/read or account/updated (e.g. "codex:acct:<id>"). Guarded by Mu.
+	accountIdentityKey string
+	// rateLimitsByLimitID holds the latest rate-limit windows per limit slot so
+	// updates for one limitId (e.g. "codex_spark") never clobber another (e.g. "primary").
+	// Guarded by Mu.
+	rateLimitsByLimitID map[string]codexRateLimitSlotState
 }
 
 // codexMainTurn owns one main turn's identity and retry state. Agent.Mu protects it.

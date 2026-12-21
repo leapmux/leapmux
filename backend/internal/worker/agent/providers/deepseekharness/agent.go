@@ -23,21 +23,22 @@ import (
 type Agent struct {
 	resumeOutput *agent.ResumeOutput
 	providerkit.Process
-	sink         agent.ProviderServices
-	rpc          remoteRPC
-	workingDir   string
-	opMu         sync.Mutex
-	steerMu      sync.Mutex
-	writeMu      sync.Mutex
-	dispatchMu   sync.Mutex
-	conn         *websocket.Conn
-	streamCancel context.CancelFunc
-	streamDone   chan struct{}
-	ready        chan struct{}
-	readyOnce    sync.Once
-	sessionID    string
-	clientID     string
-	catalog      modelCatalog
+	sink               agent.ProviderServices
+	rpc                remoteRPC
+	workingDir         string
+	opMu               sync.Mutex
+	steerMu            sync.Mutex
+	writeMu            sync.Mutex
+	dispatchMu         sync.Mutex
+	conn               *websocket.Conn
+	streamCancel       context.CancelFunc
+	streamDone         chan struct{}
+	ready              chan struct{}
+	readyOnce          sync.Once
+	sessionID          string
+	accountIdentityKey string
+	clientID           string
+	catalog            modelCatalog
 	// selection is the model and effort that the session runs. Its effort is the
 	// effort that the agent reports only while effortChosen holds.
 	selection modelSelection

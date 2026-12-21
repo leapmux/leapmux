@@ -23,6 +23,7 @@ import { ResumeSessionField } from '~/components/shell/ResumeSessionField'
 import { TitleInput } from '~/components/shell/TitleInput'
 import { WorkerLaunchPanel } from '~/components/shell/WorkerLaunchPanel'
 import { WorkerSelector } from '~/components/shell/WorkerSelector'
+import { UsageLauncherBadge } from '~/components/usage/UsageLauncherBadge'
 import { usePreferences } from '~/context/PreferencesContext'
 import { createSessionIdState } from '~/hooks/createSessionIdState'
 import { useWorkerAgentProviderSelection } from '~/hooks/useAgentProviderSelection'
@@ -562,6 +563,12 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
             defaultHint={optionsHint()}
             controlsId={optionsPanelId}
           />
+          <UsageLauncherBadge
+            provider={agentProvider()}
+            workerId={worker.workerId() || undefined}
+            onlyWhenConstrained
+            variant="chip"
+          />
         </LauncherContextBar>
       </WorkerLaunchPanel>
       <div
@@ -638,6 +645,7 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
                   refreshingProvider: picker.refreshingProvider,
                   onRefreshProviderCatalog: provider => void picker.onRefreshProviderCatalog(provider),
                   disabled: Boolean(props.forkHeader),
+                  workerId: () => worker.workerId() || undefined,
                   onSelect: handleSelectProviderModel,
                 }}
                 optionGroups={projectedOptionGroups}

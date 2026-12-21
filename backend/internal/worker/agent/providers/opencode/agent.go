@@ -37,6 +37,9 @@ type Agent struct {
 	shellWorkers    sync.WaitGroup
 	// usageRefresh asks the usage loop for a read (rate_limits.go).
 	usageRefresh chan struct{}
+	// usageWorkspaceID caches the Console workspace ID from /api/experimental/usage/limits.
+	// Guarded by a.Mu.
+	usageWorkspaceID string
 }
 
 type openCodeRun struct {
@@ -46,6 +49,8 @@ type openCodeRun struct {
 	tools                 *openCodeToolStreams
 	lastSeq               int64
 	stepModels            map[string]openCodeModelRef
+	stepCredentials       map[string]string
+	workspaceIdentity     func() string
 	childAgentID          string
 	spawnSpanID           string
 	childLease            *agent.ChildSinkLease
@@ -65,6 +70,7 @@ var (
 	_ agent.ContextCompactor    = (*Agent)(nil)
 	_ agent.SteerEchoReporter   = (*Agent)(nil)
 	_ agent.SteerSurvivor       = (*Agent)(nil)
+	_ agent.LiveQuotaRefresher  = (*Agent)(nil)
 )
 
 func (a *Agent) rootRun() (*openCodeRun, error) {
@@ -279,7 +285,20 @@ func (a *Agent) newRun(info openCodeSessionInfo, sink agent.ProviderServices) (*
 	a.Mu.Lock()
 	catalog := a.catalog
 	a.Mu.Unlock()
-	run := &openCodeRun{cancel: cancel, lastSeq: -1, ended: make(map[string]bool)}
+	run := &openCodeRun{
+		cancel:  cancel,
+		lastSeq: -1,
+		ended:   make(map[string]bool),
+		workspaceIdentity: func() string {
+			a.Mu.Lock()
+			id := a.usageWorkspaceID
+			a.Mu.Unlock()
+			if id == "" {
+				return ""
+			}
+			return openCodeWorkspaceIdentityKey(id)
+		},
+	}
 	runtime, err := newOpenCodeSessionRuntime(ctx, a.rpc, info, catalog, openCodeSessionServices{
 		sink: sink,
 		claimTurnSequence: func() uint64 {

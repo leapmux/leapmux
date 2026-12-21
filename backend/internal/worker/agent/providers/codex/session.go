@@ -323,7 +323,7 @@ func (a *Agent) checkInputAuthentication() error {
 		return errors.New("codex account/read: response did not specify requiresOpenaiAuth")
 	}
 	if providerkit.RawKindOf(result.Account) == providerkit.RawValue {
-		if err := validateCodexAccount(result.Account); err != nil {
+		if err := a.validateCodexAccount(result.Account); err != nil {
 			return fmt.Errorf("codex account/read: invalid account: %w", err)
 		}
 	} else if *result.RequiresOpenaiAuth {
@@ -340,9 +340,10 @@ func (a *Agent) checkInputAuthentication() error {
 }
 
 // validateCodexAccount validates the native tagged account structure without
-// interpreting subscription entitlements. The account itself is optional;
+// interpreting subscription entitlements, and records the canonical non-secret
+// account metadata for usage attribution. The account itself is optional;
 // callers handle an omitted or null account before this function.
-func validateCodexAccount(raw json.RawMessage) error {
+func (a *Agent) validateCodexAccount(raw json.RawMessage) error {
 	var account map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &account); err != nil {
 		return fmt.Errorf("expected an account object: %w", err)
@@ -353,7 +354,7 @@ func validateCodexAccount(raw json.RawMessage) error {
 	}
 	switch kind {
 	case "apiKey", "gcp":
-		return nil
+		// Valid; record account metadata below.
 	case "chatgpt":
 		if _, exists := account["email"]; !exists {
 			return errors.New("the ChatGPT account did not specify email")
@@ -375,7 +376,6 @@ func validateCodexAccount(raw json.RawMessage) error {
 		if plan == "" {
 			return errors.New("the ChatGPT account did not specify a plan type")
 		}
-		return nil
 	case "amazonBedrock":
 		if rawManaged, exists := account["usesCodexManagedCredentials"]; exists {
 			var managed *bool
@@ -386,8 +386,11 @@ func validateCodexAccount(raw json.RawMessage) error {
 				return errors.New("usesCodexManagedCredentials cannot be null")
 			}
 		}
-		return nil
 	default:
 		return errors.New("unsupported account type")
 	}
+	if info, ok := parseCodexAccountInfo(raw); ok {
+		a.recordAccountInfo(info)
+	}
+	return nil
 }

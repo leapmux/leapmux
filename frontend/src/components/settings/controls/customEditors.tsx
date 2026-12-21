@@ -10,6 +10,7 @@ import { AppRegistrations } from '../account/AppRegistrations'
 import { LocalWorkerSettingRow } from '../desktop/LocalWorkerSettingRow'
 import { SshAuthSettingRow } from '../desktop/SshAuthSettingRow'
 import { DevtoolsControl } from '../devtools/DevtoolsControl'
+import { UsagePriceOverridesEditor, UsageWorkerConfigEditor } from '../UsageSettingsEditors'
 import { KeybindingsControl } from './KeybindingsControl'
 import { KeyPinsControl } from './KeyPinsControl'
 import { NetworkAccessControl } from './NetworkAccessControl'
@@ -110,4 +111,8 @@ export const CUSTOM_EDITORS: Record<CustomEditorId, CustomEditorComponent> = {
   desktopLocalWorker: LocalWorkerSettingRow,
   /** Device-local interactive SSH authentication settings and diagnostics. */
   desktopSshAuth: SshAuthSettingRow,
+  /** Per-Worker Usage history retention and per-provider local CLI scan opt-in. */
+  usageWorkerConfig: UsageWorkerConfigEditor,
+  /** Multi-Worker custom model pricing overrides editor. */
+  usagePriceOverrides: UsagePriceOverridesEditor,
 }

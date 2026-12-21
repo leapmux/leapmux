@@ -180,9 +180,22 @@ func (b *Base) finishOwnedPromptRequest(sessionID string, target *acpTranscriptT
 	turn := b.takeRootPromptLocked(!stopped)
 	b.turnMu.Unlock()
 	b.sessionUpdates.mu.Unlock()
+	var requestID string
+	if request != nil {
+		requestID = request.requestID
+	}
+	if requestID == "" {
+		requestID = id.Generate()
+	}
 	var ending PromptEnding
 	if b.hooks.PromptEnded != nil {
-		ending = b.hooks.PromptEnded(PromptOutcome{Err: err, Stopped: stopped, StopReason: acpStopReason(response)})
+		ending = b.hooks.PromptEnded(PromptOutcome{
+			Err:        err,
+			Stopped:    stopped,
+			StopReason: acpStopReason(response),
+			Response:   response,
+			RequestID:  requestID,
+		})
 	}
 	proof := proveACPInputReply(request, turn, response, err, stopped)
 	switch {

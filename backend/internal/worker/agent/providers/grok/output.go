@@ -36,6 +36,9 @@ type turnState struct {
 	// that a finished background task starts `remote-turn-<id>` in the queue,
 	// and `task-completed-<call>#<id>` on its content and its turn_completed.
 	agentTurnContent string
+	// totalCostUSDMicros accumulates provider-reported turn costs for the
+	// current session so SessionInfo broadcasts total_cost_usd cleanly.
+	totalCostUSDMicros int64
 }
 
 // grokPromptIDKey is the `_meta` key of a prompt's id, which Grok takes from
@@ -221,6 +224,9 @@ func (a *Agent) reportContextInUse(metadata map[string]json.RawMessage) {
 		return
 	}
 	usage := providerkit.ContextUsageMap(providerkit.ContextTokenCounts{Input: tokens})
+	if window := a.CurrentModelContextWindow(); window > 0 {
+		usage[contracts.ContextUsageFieldContextWindow] = window
+	}
 	a.Sink().BroadcastSessionInfo(map[string]any{contracts.SessionInfoKeyContextUsage: usage})
 }
 

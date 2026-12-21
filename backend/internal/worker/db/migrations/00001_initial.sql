@@ -734,7 +734,7 @@ CREATE TABLE worker_tab_payloads (
     user_id      TEXT NOT NULL CHECK (user_id <> ''),
     tab_id       TEXT NOT NULL,
     -- TabType of the tab this payload belongs to: 3 = FILE, 4 = IMAGE,
-    -- 5 = ARTIFACT, 6 = ARTIFACTS, 7 = BROWSER.
+    -- 5 = ARTIFACT, 6 = ARTIFACTS, 7 = BROWSER, 8 = USAGE.
     -- TestWorkerTabPayloadTypesMatchThePayloadKinds pins the set to the kinds
     -- of TabPayload's oneof. Stored rather than derived from the payload so
     -- tab_locations can project it without decoding a blob, and so a row whose
@@ -747,7 +747,7 @@ CREATE TABLE worker_tab_payloads (
     -- newOwnedTabKey and bootstrap's payload-tab filter -- have no default
     -- case, so an out-of-range row would be keyed against nothing in the hub's
     -- tab list and reaped as an orphan.
-    tab_type     INTEGER NOT NULL CHECK (typeof(tab_type) = 'integer') CHECK (tab_type BETWEEN 3 AND 7),
+    tab_type     INTEGER NOT NULL CHECK (typeof(tab_type) = 'integer') CHECK (tab_type BETWEEN 3 AND 8),
     -- The serialized leapmux.v1.TabPayload. Opaque here on purpose: the shared
     -- columns beside it are exactly what shared code reads, and the kind-
     -- specific half belongs to the kind. Adding a payload kind is a proto
@@ -1089,7 +1089,7 @@ CREATE TABLE tab_creations (
     worker_id TEXT NOT NULL CHECK (worker_id <> ''),
     tab_id TEXT NOT NULL,
     -- TabType ordinal. TestTabCreationEnumColumnsMatchProto pins the range.
-    tab_type INTEGER NOT NULL CHECK (typeof(tab_type) = 'integer') CHECK (tab_type BETWEEN 1 AND 7),
+    tab_type INTEGER NOT NULL CHECK (typeof(tab_type) = 'integer') CHECK (tab_type BETWEEN 1 AND 8),
     request_hash BLOB NOT NULL CHECK (length(request_hash) = 32),
     request_payload BLOB NOT NULL,
     publication_payload BLOB NOT NULL,
@@ -1294,7 +1294,195 @@ CREATE INDEX idx_tab_attention_unacked
     ON tab_attention(tab_type, tab_id)
     WHERE attention_seq > ack_seq;
 
+-- Dedicated singleton for Worker usage configuration (isolated from worker_settings
+-- so ClearDisplayName never wipes retention_days).
+CREATE TABLE usage_settings (
+    singleton      INTEGER PRIMARY KEY CHECK (singleton = 1),
+    retention_days INTEGER NOT NULL DEFAULT 92
+        CHECK (typeof(retention_days) = 'integer' AND retention_days >= 0),
+    updated_at     DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+-- Canonical non-secret account/plan identities per AgentProvider.
+-- TestAgentProviderColumnChecksMatchProto checks the agent_provider list.
+CREATE TABLE usage_accounts (
+    id             TEXT PRIMARY KEY NOT NULL CHECK (id <> ''),
+    agent_provider INTEGER NOT NULL
+        CHECK (typeof(agent_provider) = 'integer')
+        CHECK (agent_provider IN (1, 2, 4, 6, 8, 10, 13, 14, 15, 16, 24, 27, 28, 30, 31)),
+    identity_key   TEXT NOT NULL CHECK (identity_key <> ''),
+    display_label  TEXT NOT NULL DEFAULT '',
+    email_redacted TEXT NOT NULL DEFAULT '',
+    plan_tier      TEXT NOT NULL DEFAULT '',
+    auth_mode      TEXT NOT NULL DEFAULT '',
+    org_name       TEXT NOT NULL DEFAULT '',
+    updated_at     DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    UNIQUE (agent_provider, identity_key)
+);
+
+-- Deduplicated turn/request usage events with 5 mutually exclusive token buckets.
+-- source_origin stores UsageSourceOrigin (1..2); cost_source stores UsageCostSource (1..6).
+-- Only authoritative costs (PROVIDER_REPORTED, SERVER_ESTIMATE, CREDITS_ONLY) persist in
+-- cost_usd_micros; non-authoritative rows store cost_source = 5 (UNPRICED) and resolve
+-- catalog/override estimates dynamically at query time.
+-- enum_column_numbering_test.go pins all enum ranges.
+CREATE TABLE usage_events (
+    id                          TEXT PRIMARY KEY NOT NULL CHECK (id <> ''),
+    agent_provider              INTEGER NOT NULL
+        CHECK (typeof(agent_provider) = 'integer')
+        CHECK (agent_provider IN (1, 2, 4, 6, 8, 10, 13, 14, 15, 16, 24, 27, 28, 30, 31)),
+    dedup_key                   TEXT NOT NULL CHECK (dedup_key <> ''),
+    source_origin               INTEGER NOT NULL
+        CHECK (typeof(source_origin) = 'integer')
+        CHECK (source_origin BETWEEN 1 AND 2),
+    agent_id                    TEXT NOT NULL DEFAULT '',
+    agent_session_id            TEXT NOT NULL DEFAULT '',
+    parent_session_id           TEXT NOT NULL DEFAULT '',
+    subagent_role               TEXT NOT NULL DEFAULT '',
+    account_id                  TEXT REFERENCES usage_accounts(id) ON DELETE SET NULL,
+    model_id                    TEXT NOT NULL DEFAULT '',
+    serving_model_id            TEXT NOT NULL DEFAULT '',
+    working_dir                 TEXT NOT NULL DEFAULT '',
+    workspace_hint              TEXT NOT NULL DEFAULT '',
+    occurred_at                 DATETIME NOT NULL,
+    uncached_input_tokens       INTEGER NOT NULL DEFAULT 0 CHECK (typeof(uncached_input_tokens) = 'integer' AND uncached_input_tokens >= 0),
+    cache_read_tokens           INTEGER NOT NULL DEFAULT 0 CHECK (typeof(cache_read_tokens) = 'integer' AND cache_read_tokens >= 0),
+    cache_write_tokens          INTEGER NOT NULL DEFAULT 0 CHECK (typeof(cache_write_tokens) = 'integer' AND cache_write_tokens >= 0),
+    non_reasoning_output_tokens INTEGER NOT NULL DEFAULT 0 CHECK (typeof(non_reasoning_output_tokens) = 'integer' AND non_reasoning_output_tokens >= 0),
+    reasoning_tokens            INTEGER NOT NULL DEFAULT 0 CHECK (typeof(reasoning_tokens) = 'integer' AND reasoning_tokens >= 0),
+    cost_usd_micros             INTEGER NOT NULL DEFAULT 0 CHECK (typeof(cost_usd_micros) = 'integer' AND cost_usd_micros >= 0),
+    cost_source                 INTEGER NOT NULL
+        CHECK (typeof(cost_source) = 'integer')
+        CHECK (cost_source BETWEEN 1 AND 6),
+    credits_amount_micros       INTEGER NOT NULL DEFAULT 0 CHECK (typeof(credits_amount_micros) = 'integer' AND credits_amount_micros >= 0),
+    credits_unit                TEXT NOT NULL DEFAULT '',
+    latency_ms                  INTEGER NOT NULL DEFAULT 0 CHECK (typeof(latency_ms) = 'integer' AND latency_ms >= 0),
+    ttft_ms                     INTEGER NOT NULL DEFAULT 0 CHECK (typeof(ttft_ms) = 'integer' AND ttft_ms >= 0),
+    is_overage                  INTEGER NOT NULL DEFAULT 0 CHECK (is_overage IN (0, 1)),
+    UNIQUE (agent_provider, dedup_key)
+);
+CREATE INDEX idx_usage_events_occurred ON usage_events(occurred_at, agent_provider);
+CREATE INDEX idx_usage_events_session ON usage_events(agent_provider, agent_session_id, occurred_at);
+CREATE INDEX idx_usage_events_parent_session ON usage_events(agent_provider, parent_session_id)
+    WHERE parent_session_id <> '';
+
+-- Pre-aggregated UTC-hour rollups for sub-50ms 30d/90d/custom queries across any client timezone.
+-- Keyed by cost_source so authoritative costs stay separate from UNPRICED rows resolved at query time.
+CREATE TABLE usage_hourly_rollups (
+    utc_hour_bucket             TEXT NOT NULL CHECK (utc_hour_bucket <> ''),
+    agent_provider              INTEGER NOT NULL
+        CHECK (typeof(agent_provider) = 'integer')
+        CHECK (agent_provider IN (1, 2, 4, 6, 8, 10, 13, 14, 15, 16, 24, 27, 28, 30, 31)),
+    account_id                  TEXT NOT NULL DEFAULT '',
+    model_id                    TEXT NOT NULL DEFAULT '',
+    serving_model_id            TEXT NOT NULL DEFAULT '',
+    working_dir                 TEXT NOT NULL DEFAULT '',
+    workspace_hint              TEXT NOT NULL DEFAULT '',
+    source_origin               INTEGER NOT NULL
+        CHECK (typeof(source_origin) = 'integer')
+        CHECK (source_origin BETWEEN 1 AND 2),
+    cost_source                 INTEGER NOT NULL
+        CHECK (typeof(cost_source) = 'integer')
+        CHECK (cost_source BETWEEN 1 AND 6),
+    uncached_input_tokens       INTEGER NOT NULL DEFAULT 0 CHECK (typeof(uncached_input_tokens) = 'integer' AND uncached_input_tokens >= 0),
+    cache_read_tokens           INTEGER NOT NULL DEFAULT 0 CHECK (typeof(cache_read_tokens) = 'integer' AND cache_read_tokens >= 0),
+    cache_write_tokens          INTEGER NOT NULL DEFAULT 0 CHECK (typeof(cache_write_tokens) = 'integer' AND cache_write_tokens >= 0),
+    non_reasoning_output_tokens INTEGER NOT NULL DEFAULT 0 CHECK (typeof(non_reasoning_output_tokens) = 'integer' AND non_reasoning_output_tokens >= 0),
+    reasoning_tokens            INTEGER NOT NULL DEFAULT 0 CHECK (typeof(reasoning_tokens) = 'integer' AND reasoning_tokens >= 0),
+    cost_usd_micros             INTEGER NOT NULL DEFAULT 0 CHECK (typeof(cost_usd_micros) = 'integer' AND cost_usd_micros >= 0),
+    turn_count                  INTEGER NOT NULL DEFAULT 0 CHECK (typeof(turn_count) = 'integer' AND turn_count >= 0),
+    subagent_tokens             INTEGER NOT NULL DEFAULT 0 CHECK (typeof(subagent_tokens) = 'integer' AND subagent_tokens >= 0),
+    overage_tokens              INTEGER NOT NULL DEFAULT 0 CHECK (typeof(overage_tokens) = 'integer' AND overage_tokens >= 0),
+    zero_cache_turns            INTEGER NOT NULL DEFAULT 0 CHECK (typeof(zero_cache_turns) = 'integer' AND zero_cache_turns >= 0),
+    credits_amount_micros       INTEGER NOT NULL DEFAULT 0 CHECK (typeof(credits_amount_micros) = 'integer' AND credits_amount_micros >= 0),
+    credits_unit                TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (utc_hour_bucket, agent_provider, account_id, model_id, serving_model_id, working_dir, source_origin, cost_source)
+);
+CREATE INDEX idx_usage_hourly_rollups_provider_hour
+    ON usage_hourly_rollups(agent_provider, utc_hour_bucket);
+
+-- Latest quota / rate-limit / balance snapshot per (agent_provider, account_id, bucket_key).
+-- primitive_kind (1..3), status (1..4), source_provenance (1..5) store proto ordinals.
+CREATE TABLE usage_quota_snapshots (
+    agent_provider       INTEGER NOT NULL
+        CHECK (typeof(agent_provider) = 'integer')
+        CHECK (agent_provider IN (1, 2, 4, 6, 8, 10, 13, 14, 15, 16, 24, 27, 28, 30, 31)),
+    account_id           TEXT NOT NULL DEFAULT '',
+    bucket_key           TEXT NOT NULL CHECK (bucket_key <> ''),
+    primitive_kind       INTEGER NOT NULL
+        CHECK (typeof(primitive_kind) = 'integer')
+        CHECK (primitive_kind BETWEEN 1 AND 3),
+    label                TEXT NOT NULL DEFAULT '',
+    rate_limit_type      TEXT NOT NULL DEFAULT '',
+    utilization          REAL,
+    amount_used_micros   INTEGER NOT NULL DEFAULT 0 CHECK (typeof(amount_used_micros) = 'integer' AND amount_used_micros >= 0),
+    amount_limit_micros  INTEGER NOT NULL DEFAULT 0 CHECK (typeof(amount_limit_micros) = 'integer' AND amount_limit_micros >= 0),
+    amount_remaining_micros INTEGER CHECK (amount_remaining_micros IS NULL OR (typeof(amount_remaining_micros) = 'integer' AND amount_remaining_micros >= 0)),
+    amount_currency      TEXT NOT NULL DEFAULT '',
+    status               INTEGER NOT NULL
+        CHECK (typeof(status) = 'integer')
+        CHECK (status BETWEEN 1 AND 4),
+    resets_at            DATETIME,
+    resets_on            TEXT NOT NULL DEFAULT '',
+    is_using_overage     INTEGER NOT NULL DEFAULT 0 CHECK (is_using_overage IN (0, 1)),
+    is_unlimited         INTEGER NOT NULL DEFAULT 0 CHECK (is_unlimited IN (0, 1)),
+    source_provenance    INTEGER NOT NULL
+        CHECK (typeof(source_provenance) = 'integer')
+        CHECK (source_provenance BETWEEN 1 AND 5),
+    window_duration_secs INTEGER NOT NULL DEFAULT 0 CHECK (typeof(window_duration_secs) = 'integer' AND window_duration_secs >= 0),
+    banked_resets        INTEGER NOT NULL DEFAULT 0 CHECK (typeof(banked_resets) = 'integer' AND banked_resets >= 0),
+    observed_at          DATETIME NOT NULL,
+    PRIMARY KEY (agent_provider, account_id, bucket_key)
+);
+
+-- Incremental resumable scanner cursors per provider and source path.
+CREATE TABLE usage_scan_cursors (
+    agent_provider INTEGER NOT NULL
+        CHECK (typeof(agent_provider) = 'integer')
+        CHECK (agent_provider IN (1, 2, 4, 6, 8, 10, 13, 14, 15, 16, 24, 27, 28, 30, 31)),
+    source_path    TEXT NOT NULL CHECK (source_path <> ''),
+    byte_offset    INTEGER NOT NULL DEFAULT 0 CHECK (typeof(byte_offset) = 'integer' AND byte_offset >= 0),
+    file_mtime_ns  INTEGER NOT NULL DEFAULT 0 CHECK (typeof(file_mtime_ns) = 'integer' AND file_mtime_ns >= 0),
+    guard_hash     TEXT NOT NULL DEFAULT '',
+    last_rowid     INTEGER NOT NULL DEFAULT 0 CHECK (typeof(last_rowid) = 'integer' AND last_rowid >= 0),
+    updated_at     DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    PRIMARY KEY (agent_provider, source_path)
+);
+
+-- Per-provider local history scan opt-in state. consent stores UsageScanConsent (1..3).
+CREATE TABLE usage_provider_scan_prefs (
+    agent_provider  INTEGER PRIMARY KEY NOT NULL
+        CHECK (typeof(agent_provider) = 'integer')
+        CHECK (agent_provider IN (1, 2, 4, 6, 8, 10, 13, 14, 15, 16, 24, 27, 28, 30, 31)),
+    consent         INTEGER NOT NULL DEFAULT 1
+        CHECK (typeof(consent) = 'integer')
+        CHECK (consent BETWEEN 1 AND 3),
+    last_scanned_at DATETIME,
+    last_error      TEXT NOT NULL DEFAULT '',
+    updated_at      DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
+-- User-configured per-model pricing overrides and model alias mappings.
+CREATE TABLE usage_price_overrides (
+    model_pattern                  TEXT PRIMARY KEY NOT NULL CHECK (model_pattern <> ''),
+    alias_target                   TEXT NOT NULL DEFAULT '',
+    input_usd_per_mtok_micros      INTEGER NOT NULL DEFAULT 0 CHECK (typeof(input_usd_per_mtok_micros) = 'integer' AND input_usd_per_mtok_micros >= 0),
+    cache_read_usd_per_mtok_micros INTEGER NOT NULL DEFAULT 0 CHECK (typeof(cache_read_usd_per_mtok_micros) = 'integer' AND cache_read_usd_per_mtok_micros >= 0),
+    cache_write_usd_per_mtok_micros INTEGER NOT NULL DEFAULT 0 CHECK (typeof(cache_write_usd_per_mtok_micros) = 'integer' AND cache_write_usd_per_mtok_micros >= 0),
+    output_usd_per_mtok_micros     INTEGER NOT NULL DEFAULT 0 CHECK (typeof(output_usd_per_mtok_micros) = 'integer' AND output_usd_per_mtok_micros >= 0),
+    reasoning_usd_per_mtok_micros  INTEGER NOT NULL DEFAULT 0 CHECK (typeof(reasoning_usd_per_mtok_micros) = 'integer' AND reasoning_usd_per_mtok_micros >= 0),
+    updated_at                     DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
 -- +goose Down
+DROP TABLE IF EXISTS usage_price_overrides;
+DROP TABLE IF EXISTS usage_provider_scan_prefs;
+DROP TABLE IF EXISTS usage_scan_cursors;
+DROP TABLE IF EXISTS usage_quota_snapshots;
+DROP TABLE IF EXISTS usage_hourly_rollups;
+DROP TABLE IF EXISTS usage_events;
+DROP TABLE IF EXISTS usage_accounts;
+DROP TABLE IF EXISTS usage_settings;
 DROP TABLE IF EXISTS tab_attention;
 DROP TABLE IF EXISTS worker_settings;
 DROP TABLE IF EXISTS provider_option_catalogs;

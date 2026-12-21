@@ -2143,15 +2143,18 @@ if [ "$1" = timeout ]; then exit "$APT_FETCH_STATUS"; fi
     }
   })
 
-  it('saves the Tauri and spinner snapshots after a complete packaging build', () => {
-    // The setup restores both tool caches as a writer without a fallback.
+  it('saves the Tauri, spinner, and pricing catalog snapshots after a complete packaging build', () => {
+    // The setup restores these tool caches as a writer without a fallback.
     const steps = setupSteps()
     const tauri = steps.find(step => step.id === 'tauri-restore')
     const spinners = steps.find(step => step.id === 'spinners-restore')
+    const pricing = steps.find(step => step.id === 'pricing-catalog-restore')
     expect(tauri.with.writer).toBe('true')
     expect(tauri.with['restore-keys']).toBeUndefined()
     expect(spinners.with.writer).toBe('true')
     expect(spinners.with['restore-keys']).toBeUndefined()
+    expect(pricing.with.writer).toBe('true')
+    expect(pricing.with['restore-keys']).toBeUndefined()
     // Every job that completes a packaging build publishes the tool caches;
     // none of them saves compiled caches.
     for (const file of ['.github/workflows/ci.yaml', '.github/workflows/desktop-artifacts.yaml']) {
@@ -2162,6 +2165,7 @@ if [ "$1" = timeout ]; then exit "$APT_FETCH_STATUS"; fi
           continue
         const tauriSave = (job.steps ?? []).find(step => step.name === 'Save the Tauri tool snapshot')
         const spinnerSave = (job.steps ?? []).find(step => step.name === 'Save the spinner source snapshot')
+        const pricingSave = (job.steps ?? []).find(step => step.name === 'Save the pricing catalog source snapshot')
         if (tauriSave !== undefined) {
           expect(tauriSave.uses, file).toBe('./.github/actions/save-cache-snapshot')
           expect(tauriSave.with).toEqual({
@@ -2181,6 +2185,11 @@ if [ "$1" = timeout ]; then exit "$APT_FETCH_STATUS"; fi
             ? 'steps.setup.outputs.spinner-cache-key'
             : 'steps.setup.outputs.spinner-cache-key'),
         })
+        expect(pricingSave, `${file}:${jobName}`).toBeDefined()
+        expect(pricingSave.with).toEqual({
+          kind: 'pricing-catalog',
+          key: expression('steps.setup.outputs.pricing-catalog-cache-key'),
+        })
       }
     }
     // The artifact macOS job has no Tauri save step at all; the CI macOS
@@ -2190,7 +2199,7 @@ if [ "$1" = timeout ]; then exit "$APT_FETCH_STATUS"; fi
     expect(macos.steps.some(step => step.name === 'Save the Tauri tool snapshot')).toBe(false)
   })
 
-  it('keys the Tauri tools by the resolved Tauri CLI and keeps the spinner subtree in the clone directory', () => {
+  it('keys the Tauri tools by the resolved Tauri CLI and keeps the spinner and pricing subtrees in their cache directories', () => {
     const tauri = setupSteps().find(step => step.id === 'tauri-restore')
     const keys = setupSteps().find(step => step.id === 'tool-keys')
     expect(keys.run).toContain('tauri_cli_hash="$(node scripts/tauri-cli-version.mjs --hash)"')
@@ -2200,6 +2209,10 @@ if [ "$1" = timeout ]; then exit "$APT_FETCH_STATUS"; fi
     expect(spinners.with.kind).toBe('spinners')
     expect(spinners.with.key).toBe(expression('steps.tool-keys.outputs.spinners'))
     expect(rootActivePath('spinners', 'spinners', { RUNNER_OS: 'Linux', HOME: '/home/fixture' }, '/work')).toBe('/home/fixture/.cache/awesome-claude-spinners/spinners')
+    const pricing = setupSteps().find(step => step.id === 'pricing-catalog-restore')
+    expect(pricing.with.kind).toBe('pricing-catalog')
+    expect(pricing.with.key).toBe(expression('steps.tool-keys.outputs[\'pricing-catalog\']'))
+    expect(rootActivePath('pricing-catalog', 'sources', { RUNNER_OS: 'Linux', HOME: '/home/fixture' }, '/work')).toBe('/home/fixture/.cache/leapmux-pricing-catalog/sources')
   })
 
   it('restores and saves the compiled Renovate RE2 engine around the extraction', () => {
@@ -2516,10 +2529,11 @@ describe('cache workflow execution', () => {
         '.github/actions/setup-build/action.yaml',
         'tool-keys',
         {
-          apt: 'apt-packages',
-          homebrew: 'homebrew-downloads',
-          tauri: 'tauri-tools',
-          spinners: 'spinners',
+          'apt': 'apt-packages',
+          'homebrew': 'homebrew-downloads',
+          'tauri': 'tauri-tools',
+          'spinners': 'spinners',
+          'pricing-catalog': 'pricing-catalog',
         },
       ],
       [

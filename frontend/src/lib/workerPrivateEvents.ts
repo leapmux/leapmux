@@ -12,6 +12,7 @@
 import type { Message } from '@bufbuild/protobuf'
 import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
+import type { UsageLiveActivityLevel, UsageQuotaStateLevel } from '~/generated/proto/leapmux/v1/usage_pb'
 import type {
   AgentControlsState,
   AgentInputQueueRevisionLevel,
@@ -126,6 +127,10 @@ export interface OpenWorkerPrivateEventStreamOpts {
   onGitRepo?: (evt: GitRepoStateLevel, meta: WorkerPrivateEventMeta) => void
   /** Authoritative input queue revision for one agent. */
   onAgentInputQueueRevision?: (evt: AgentInputQueueRevisionLevel, meta: WorkerPrivateEventMeta) => void
+  /** Authoritative usage quota snapshots and accounts for this Worker (bootstrap and live updates). */
+  onUsageQuota?: (evt: UsageQuotaStateLevel, meta: WorkerPrivateEventMeta) => void
+  /** Authoritative live burning tabs and scheduled usage-limit retries for this Worker. */
+  onUsageLiveActivity?: (evt: UsageLiveActivityLevel, meta: WorkerPrivateEventMeta) => void
   /**
    * Optional callback for `TabPayloadRegistered` events — fires both
    * during the bootstrap replay and on live updates. Idempotent on the
@@ -497,6 +502,12 @@ export function openWorkerPrivateEventStream(opts: OpenWorkerPrivateEventStreamO
                       break
                     case 'agentInputQueueRevision':
                       opts.onAgentInputQueueRevision?.(u.value, meta)
+                      break
+                    case 'usageQuota':
+                      opts.onUsageQuota?.(u.value, meta)
+                      break
+                    case 'usageLiveActivity':
+                      opts.onUsageLiveActivity?.(u.value, meta)
                       break
                   }
                   break

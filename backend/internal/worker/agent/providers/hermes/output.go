@@ -412,6 +412,7 @@ func (a *Agent) completeTurn(event gatewayEvent) {
 	a.handBackDroppedSteers(end, completion)
 	content := a.eventContent(event)
 	content.Completion = completion
+	durationMS := max(0, a.clock.Since(a.out.startedAt).Milliseconds())
 	a.persistTurnEnd(content, completion)
 	a.out.replies.Finish(admissionID, outcome, a.sink)
 	a.scheduleRetry(event.Payload, end, completion)
@@ -421,6 +422,7 @@ func (a *Agent) completeTurn(event gatewayEvent) {
 		}
 	}
 	a.out.coveredUntil = a.clock.Now()
+	a.enqueueCompletedTurnUsage(admissionID, durationMS, end.Usage)
 	a.clearTurn(admissionID)
 }
 
@@ -760,6 +762,8 @@ func (a *Agent) applySessionUpdate(event gatewayEvent) {
 		a.mu.Lock()
 		a.settings.effortDeferred = false
 		a.mu.Unlock()
+	case operationReset, operationClear:
+		a.resetUsageTracking()
 	}
 }
 

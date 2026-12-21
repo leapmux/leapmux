@@ -144,6 +144,9 @@ type conversation struct {
 	// toolUses counts the tool calls of a subagent's run. The session's own count
 	// is Process.TurnToolUses.
 	toolUses int
+	// advisorCostUsd tracks cumulative advisor cost reported on a child conversation
+	// so totalCost updates emit monotonic deltas.
+	advisorCostUsd float64
 }
 
 func newConversation(sink agent.ProviderServices, childID string) *conversation {
@@ -615,6 +618,8 @@ func (a *Agent) handleMessageEnd(c *conversation, raw []byte) {
 		content := agent.MessageContent{Original: raw}
 		if c.isRoot() {
 			content = a.assistantMessageContent(raw)
+		} else {
+			a.recordChildAssistantUsage(c, raw)
 		}
 		a.Mu.Lock()
 		discard := c.ttsrPending && message.StopReason == contracts.OhMyPiStopReasonAborted

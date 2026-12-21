@@ -88,6 +88,7 @@ func (a *Agent) begin(ctx context.Context, opts agent.Options, env map[string]st
 		for _, message := range snapshot.Messages {
 			a.out.lastRowID = max(a.out.lastRowID, message.RowID)
 		}
+		a.seedUsageWatermark(ctx, snapshot.SessionID)
 	}
 	if a.adoptSnapshot(snapshot) {
 		store := a.readSwitches(ctx)

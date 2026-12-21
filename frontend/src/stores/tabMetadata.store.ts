@@ -1,4 +1,4 @@
-import type { ArtifactViewMode, FileDiffBase, FileOpenSource, FileViewMode, TabAttentionEvent, TabAttentionKind } from './tab.types'
+import type { ArtifactViewMode, FileDiffBase, FileOpenSource, FileViewMode, TabAttentionEvent, TabAttentionKind, UsageViewMode } from './tab.types'
 import type { AgentActivityState, AgentGoalSnapshot, AgentStartupPrompt, AvailableOptionGroup, BackgroundTaskStatus, PermissionPreset, PermissionPresetKind, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -300,12 +300,26 @@ export interface BrowserMeta {
   browserPayloadRevision?: bigint | undefined
 }
 
+export interface UsageModeRequest {
+  mode: UsageViewMode
+  nonce: number
+}
+
+export interface UsageMeta {
+  /**
+   * Client-local requested Usage sub-view mode with a monotonic nonce (`null` clears).
+   * Read directly from metadata by `UsageTabView` (never by `tabView.assemble`)
+   * so switching sub-views does not re-run the O(all-tabs) join or remount the view.
+   */
+  usageModeTarget?: UsageModeRequest | null | undefined
+}
+
 /**
  * Everything about a tab the CRDT does not carry. The intersection is what
  * `patch` accepts, so a caller may still write any field -- see `SharedMeta`
  * for why that laxity is deliberate rather than an oversight.
  */
-export type TabMetadata = SharedMeta & AgentMeta & TerminalMeta & StartupMeta & FileMeta & ImageMeta & BrowserMeta & {
+export type TabMetadata = SharedMeta & AgentMeta & TerminalMeta & StartupMeta & FileMeta & ImageMeta & BrowserMeta & UsageMeta & {
   artifactAddress?: ArtifactAddress | undefined
   artifactViewMode?: ArtifactViewMode | undefined
   artifactOriginAgentId?: string | undefined
@@ -335,6 +349,9 @@ export function tabPayloadMetadata(payload: TabPayloadView): TabMetadata {
     return { ...shared, artifactAddress: payload.address }
   switch (payload.kind) {
     case 'artifactLibrary':
+      assignDefined(shared, 'workingDir', payload.workingDir || undefined)
+      return shared
+    case 'usage':
       assignDefined(shared, 'workingDir', payload.workingDir || undefined)
       return shared
     case 'file':

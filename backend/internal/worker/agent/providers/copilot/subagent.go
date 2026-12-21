@@ -28,6 +28,7 @@ type copilotNativeChild struct {
 	ownerAgentID    string
 	workerAgentID   string
 	nativeAgentID   string
+	role            string
 	spawnToolCallID string
 	// background is true for a subagent that runs in the background. Copilot
 	// keeps such a subagent after each turn, idle, for a later message; a
@@ -151,8 +152,10 @@ func (a *Agent) startNativeSubagent(raw []byte, event copilotEvent) {
 	}
 	child := &copilotNativeChild{
 		sink: owner.ChildSink(workerAgentID), owner: owner, ownerAgentID: ownerAgentID,
-		workerAgentID: workerAgentID, nativeAgentID: event.AgentID, spawnToolCallID: started.ToolCallID,
-		background: background,
+		workerAgentID: workerAgentID, nativeAgentID: event.AgentID,
+		role:            sessionstore.FirstNonBlank(started.AgentName, started.AgentDisplayName, input.Name),
+		spawnToolCallID: started.ToolCallID,
+		background:      background,
 	}
 	if a.children == nil {
 		a.children = make(map[string]*copilotNativeChild)

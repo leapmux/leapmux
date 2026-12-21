@@ -23,7 +23,7 @@ import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { onStorageAccountChange } from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
-import { artifactLibraryTabPayload, artifactTabPayload, browserTabPayload, fileTabPayload, imageTabPayload } from '~/lib/tabPayload'
+import { artifactLibraryTabPayload, artifactTabPayload, browserTabPayload, fileTabPayload, imageTabPayload, usageTabPayload } from '~/lib/tabPayload'
 import { DEFAULT_TERMINAL_COLS, DEFAULT_TERMINAL_ROWS } from '~/lib/terminal'
 import { draftTabLabel } from '~/stores/draftTabs.store'
 import { canParentTab } from '~/stores/tab.types'
@@ -389,6 +389,15 @@ export function useClosedTabReopen(opts: UseClosedTabReopenOpts) {
       focusExistingTab(existing, select)
       return true
     }
+    if (item.kind === 'usage') {
+      const existing = opts.view.forWorkspace(workspaceId).find(
+        tab => tab.type === TabType.USAGE,
+      )
+      if (!existing)
+        return false
+      focusExistingTab(existing, select)
+      return true
+    }
     return false
   }
 
@@ -409,7 +418,7 @@ export function useClosedTabReopen(opts: UseClosedTabReopenOpts) {
       ...(resolvedTileId
         ? { tileId: resolvedTileId }
         : {}),
-      ...(item.kind !== 'artifacts' && parentTabId
+      ...(item.kind !== 'artifacts' && item.kind !== 'usage' && parentTabId
         ? { parentTabId }
         : {}),
       select,
@@ -561,6 +570,15 @@ export function useClosedTabReopen(opts: UseClosedTabReopenOpts) {
           ...baseOrigin,
           request: {
             payload: artifactLibraryTabPayload(item.workingDir),
+          },
+        })
+        break
+      }
+      case 'usage': {
+        ok = await opts.creation.registerPayload({
+          ...baseOrigin,
+          request: {
+            payload: usageTabPayload(item.workingDir),
           },
         })
         break

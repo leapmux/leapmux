@@ -85,6 +85,7 @@ interface UseTabOperationsOpts {
    * from reaching the path that retires a tab.
    */
   workerOnlineState: (workerId: string) => boolean | undefined
+  onlineWorkerIds?: (() => ReadonlySet<string>) | undefined
   openBrowserDraft: (target: NewTabTarget) => void
   onScratchClosed?: (workspaceId: string, workerId: string, path: string) => void
   /** Answers "would closing this tab interrupt running work". */
@@ -629,6 +630,8 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     getCurrentTabContext,
     getActiveWorkspaceId,
     isWorkspaceArchived: opts.isWorkspaceArchived,
+    workerOnlineState: opts.workerOnlineState,
+    onlineWorkerIds: opts.onlineWorkerIds,
     onArchivedPreview: opts.onArchivedPreview,
     onFocusExistingTab: opts.onFocusExistingTab,
   })
@@ -701,7 +704,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
 
     // Decide phase (checkout-backed tabs only): the tab stays visible (with a
     // spinner) while we await the worker's last-tab inspection and, if needed,
-    // the user's dialog choice. Viewer-only tabs (`IMAGE`, `ARTIFACTS`) skip
+    // the user's dialog choice. Viewer-only tabs (`IMAGE`, `ARTIFACTS`, `USAGE`) skip
     // this phase and flow straight into the shared Hub-retirement + Worker-close
     // commit tail below.
     //
@@ -1035,6 +1038,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     findArtifactTab: payloadOpen.findArtifactTab,
     handleArtifactOpen: payloadOpen.handleArtifactOpen,
     handleOpenArtifactsLibrary: payloadOpen.handleOpenArtifactsLibrary,
+    handleOpenUsageTab: payloadOpen.handleOpenUsageTab,
     closeArtifactViewerById,
     // `handleImageOpen` is deliberately NOT exported. `handleChatImageOpen` is
     // the entry point, and the file-vs-image decision it makes is the reason

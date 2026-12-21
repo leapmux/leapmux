@@ -153,6 +153,19 @@ Settings for external editors, downloads, and the directory picker:
 | **Reveal after download** (desktop only) | This device | Toggle (also in save dialog) | On | Highlights saved files in Finder, Explorer, or your Linux file manager. |
 | **Hidden files in directory picker** | Dual-tier | Toggle (also in directory picker) | On | Lists dotfiles inside the **Working Directory** picker. |
 
+## Usage
+
+Configure the Usage dashboard (`⌘U` / `Ctrl+U`), ambient sidebar quota strip, and per-Worker usage collection:
+
+| Setting | Scope | Control | Default | What it does |
+| --- | --- | --- | --- | --- |
+| **Sidebar usage strip** | This device | Toggle | On | Shows or hides the ambient quota headroom strip at the bottom of the left sidebar and the collapsed rail pill button. |
+| **Quota pace mode** | This device | Choice | Workday (Mon–Fri) | Selects whether quota pace ticks calculate expected burn over Monday–Friday workdays or continuously (24/7). |
+| **Redact account identifiers** | This device | Toggle | Off | Masks account emails, organization names, and workspace paths across Usage views and CSV/JSON exports. |
+
+- **Worker history retention & local CLI scanning** — pick a target Worker (or click **Apply to All Online Workers**) to configure how many days of usage history its SQLite store retains (`0` keeps history indefinitely) and toggle read-only incremental scanning of local CLI transcripts per provider.
+- **Model pricing overrides** — add, edit, or remove custom USD-per-1M-token rates or catalog aliases for unpriced models. Changes sync across all online Workers and report any offline Workers that were skipped.
+
 ## Keyboard Shortcuts and Advanced
 
 {{< screenshot src="preferences-keyboard-shortcuts" alt="LeapMux Preferences Keyboard Shortcuts table showing commands, bindings, and Default or Custom source badges" caption="Remap workspace keybindings under Preferences → Keyboard Shortcuts." >}}

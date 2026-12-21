@@ -762,6 +762,7 @@ func (a *Agent) Stop() {
 		_, _ = a.sendZCodeRequest(MethodSessionStop, map[string]any{"sessionId": sessionID}, zcodeStopTimeout)
 	}
 	a.Process.Stop()
+	a.usageRefresh.CloseAndWait()
 	a.stopAllZCodeTurnWatchers()
 	a.cancelAllZCodeRuntimeHeaderAnswers()
 	a.withdrawPendingControls()
@@ -776,6 +777,7 @@ func (a *Agent) Stop() {
 // Wait retains unfinished model output after an unexpected process exit.
 func (a *Agent) Wait() error {
 	err := a.Process.Wait()
+	a.usageRefresh.CloseAndWait()
 	a.dispatchMu.Lock()
 	a.retireZCodeSessionObservationLocked()
 	a.unlockZCodeDispatch()

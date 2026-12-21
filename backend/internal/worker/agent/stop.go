@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/id"
 )
 
@@ -23,8 +24,9 @@ func (e *InterruptUnavailableError) Error() string {
 // agentRegistration identifies one provider instance without comparing Agent values.
 // Manager.mu guards done and exiting. The provider remains fixed.
 type agentRegistration struct {
-	resumeOutput *ResumeOutput
-	provider     Agent
+	resumeOutput  *ResumeOutput
+	provider      Agent
+	agentProvider leapmuxv1.AgentProvider
 	// instanceID identifies this physical process registration. Output writer
 	// generations can advance before a replacement stops the previous process.
 	instanceID string

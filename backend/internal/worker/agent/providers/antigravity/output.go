@@ -37,7 +37,13 @@ func (a *Agent) applyStep(state *cascadeState, index int, step antigravityStep, 
 	}
 	if record.consumed {
 		record.modelUsage = step.Metadata.ModelUsage
+		shouldRecordUsage := !record.usageRecorded &&
+			step.Type == contracts.AntigravityStepTypePlannerResponse &&
+			step.Metadata.ModelUsage.hasTokens()
 		a.Mu.Unlock()
+		if shouldRecordUsage {
+			a.recordPlannerStepUsage(state, index, step)
+		}
 		return nil
 	}
 	previousStatus := record.status
@@ -231,6 +237,11 @@ func (a *Agent) persistStep(state *cascadeState, index int, step antigravityStep
 	landmark := leapmuxv1.LandmarkKind_LANDMARK_KIND_UNSPECIFIED
 	switch step.Type {
 	case contracts.AntigravityStepTypePlannerResponse:
+		// Record durable 5-bucket usage strictly once per completed PLANNER_RESPONSE
+		// step before checking for textless early exit or splitting into :thinking + text.
+		if step.Metadata.ModelUsage.hasTokens() {
+			a.recordPlannerStepUsage(state, index, step)
+		}
 		text, thinking := step.PlannerResponse.visibleContent()
 		if text == "" && thinking == "" {
 			a.finalizeStep(state, index, step, spanID)
@@ -767,7 +778,7 @@ func (a *Agent) turnEndFrame(state *cascadeState, completion agent.MessageComple
 		if record.toolStep && record.consumed {
 			uses++
 		}
-		for key, value := range record.modelUsage {
+		for key, value := range record.modelUsage.Counts {
 			usage[key] += value
 		}
 	}

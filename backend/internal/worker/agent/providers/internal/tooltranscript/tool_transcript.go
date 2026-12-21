@@ -297,6 +297,7 @@ type directTranscriptFacets struct {
 	agent.AutoRetryServices
 	agent.ChildServices
 	agent.BackgroundTaskServices
+	agent.UsageServices
 }
 
 type directTranscriptSession struct {
@@ -375,6 +376,7 @@ func (s *Transcript) DirectProviderServicesForQueue(queue *agent.OutputQueue) (a
 			AutoRetryServices:      s.direct,
 			ChildServices:          directTranscriptChildren{ChildServices: s.direct, transcript: s},
 			BackgroundTaskServices: s.direct,
+			UsageServices:          s.direct,
 		}),
 		queue: s.queue,
 	}, true

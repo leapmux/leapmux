@@ -40,7 +40,7 @@ describe('cache snapshot core', () => {
     })
     it('defines one policy for every supported kind', () => {
       const kinds = cacheKinds()
-      expect(kinds).toHaveLength(16)
+      expect(kinds).toHaveLength(17)
       for (const kind of kinds) {
         const policy = cachePolicy(kind)
         expect(policy.kind).toBe(kind)
@@ -59,6 +59,7 @@ describe('cache snapshot core', () => {
         'homebrew-downloads',
         'native-go',
         'native-rust',
+        'pricing-catalog',
         'renovate-re2',
         'site-go',
         'site-go-modules',
@@ -124,6 +125,7 @@ describe('cache snapshot core', () => {
       expect(partitionPrefix('docker-go', { ...linux, RUNNER_ARCH: 'ARM64' })).toEndWith('-arm64-go1.27.1-')
       expect(partitionPrefix('renovate-re2', linux)).toBe(`renovate-re2-${CACHE_SNAPSHOT_VERSION}-Linux-X64-ubuntu24-node24-bun1.4.4-task3.46.0-`)
       expect(partitionPrefix('spinners', linux)).toBe(`spinners-${CACHE_SNAPSHOT_VERSION}-Linux-`)
+      expect(partitionPrefix('pricing-catalog', linux)).toBe(`pricing-catalog-${CACHE_SNAPSHOT_VERSION}-Linux-`)
       expect(partitionPrefix('cli-tools', linux)).toBe(`cli-tools-${CACHE_SNAPSHOT_VERSION}-Linux-X64-`)
       expect(partitionPrefix('chrome-for-testing', linux)).toBe(`chrome-for-testing-${CACHE_SNAPSHOT_VERSION}-Linux-X64-`)
     })
@@ -167,9 +169,11 @@ describe('cache snapshot core', () => {
       expect(() => cacheKey('native-go', { hash, week: '2027-W53' }, linux)).toThrow('ISO UTC week')
     })
 
-    it('composes the spinner key from the week alone', () => {
+    it('composes the spinner and pricing catalog keys from the week alone', () => {
       expect(cacheKey('spinners', { week: '2027-W01' }, linux)).toBe(`spinners-${CACHE_SNAPSHOT_VERSION}-Linux-2027-W01`)
       expect(() => cacheKey('spinners', { hash, week: '2027-W01' }, linux)).toThrow('carries no hash segment')
+      expect(cacheKey('pricing-catalog', { week: '2027-W01' }, linux)).toBe(`pricing-catalog-${CACHE_SNAPSHOT_VERSION}-Linux-2027-W01`)
+      expect(() => cacheKey('pricing-catalog', { hash, week: '2027-W01' }, linux)).toThrow('carries no hash segment')
     })
 
     it('composes the content-addressed tool keys from the hash without a week', () => {
@@ -246,6 +250,10 @@ describe('cache snapshot core', () => {
           { week: '2027-W01' },
         ],
         [
+          'pricing-catalog',
+          { week: '2027-W01' },
+        ],
+        [
           'renovate-re2',
           { hash: `${hash}-${'b'.repeat(64)}`, week: '2027-W01' },
         ],
@@ -302,6 +310,7 @@ describe('cache snapshot core', () => {
         'cli-tools',
         'chrome-for-testing',
         'spinners',
+        'pricing-catalog',
         'apt-packages',
         'homebrew-downloads',
         'tauri-tools',
@@ -479,10 +488,13 @@ describe('cache snapshot core', () => {
       expect(() => activeRootsFor('chrome-for-testing', env, '/work')).toThrow('RUNNER_TEMP')
     })
 
-    it('resolves the spinner subtree inside the clone that Task owns', () => {
+    it('resolves the spinner and pricing catalog subtrees inside the caches that Task owns', () => {
       const roots = activeRootsFor('spinners', linux, '/work')
       expect(roots[0].active).toBe(join('/home/fixture', '.cache', 'awesome-claude-spinners', 'spinners'))
       expect(roots[0].payload).toEndWith(join('/', 'spinners'))
+      const pricingRoots = activeRootsFor('pricing-catalog', linux, '/work')
+      expect(pricingRoots[0].active).toBe(join('/home/fixture', '.cache', 'leapmux-pricing-catalog', 'sources'))
+      expect(pricingRoots[0].payload).toEndWith(join('/', 'sources'))
     })
 
     it('resolves a root payload and active path by name', () => {

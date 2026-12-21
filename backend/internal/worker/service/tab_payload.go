@@ -182,6 +182,8 @@ func tabPayloadType(payload *leapmuxv1.TabPayload) (leapmuxv1.TabType, error) {
 		return leapmuxv1.TabType_TAB_TYPE_ARTIFACT, nil
 	case *leapmuxv1.TabPayload_ArtifactLibrary:
 		return leapmuxv1.TabType_TAB_TYPE_ARTIFACTS, nil
+	case *leapmuxv1.TabPayload_Usage:
+		return leapmuxv1.TabType_TAB_TYPE_USAGE, nil
 	case *leapmuxv1.TabPayload_Browser:
 		// Only the RPC entry checks caller rights, creator, and binding.
 		// Stored payloads and events have no caller.
@@ -210,7 +212,8 @@ func isPayloadTabType(t leapmuxv1.TabType) bool {
 		leapmuxv1.TabType_TAB_TYPE_IMAGE,
 		leapmuxv1.TabType_TAB_TYPE_ARTIFACT,
 		leapmuxv1.TabType_TAB_TYPE_ARTIFACTS,
-		leapmuxv1.TabType_TAB_TYPE_BROWSER:
+		leapmuxv1.TabType_TAB_TYPE_BROWSER,
+		leapmuxv1.TabType_TAB_TYPE_USAGE:
 		return true
 	case leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED,
 		leapmuxv1.TabType_TAB_TYPE_AGENT,
@@ -245,7 +248,7 @@ func tabPayloadLinkDir(payload *leapmuxv1.TabPayload) string {
 // so they always store "". FILE tabs normalize the caller's working dir with
 // the file's own directory as fallback.
 func resolveTabPayloadWorkingDir(payload *leapmuxv1.TabPayload) (string, error) {
-	if payload.GetArtifact() != nil || payload.GetImage() != nil {
+	if payload.GetArtifact() != nil || payload.GetImage() != nil || payload.GetUsage() != nil {
 		return "", nil
 	}
 	raw := payload.GetWorkingDir()

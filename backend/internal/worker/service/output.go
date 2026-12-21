@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"math"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -35,6 +36,7 @@ import (
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/spantrack"
 	"github.com/leapmux/leapmux/internal/worker/todoevents"
+	"github.com/leapmux/leapmux/internal/worker/usage"
 	"github.com/leapmux/leapmux/internal/worker/wakelock"
 )
 
@@ -400,6 +402,11 @@ type OutputHandler struct {
 
 	// wakeLock prevents system sleep while there is agent/terminal activity.
 	wakeLock *wakelock.ActivityTracker
+
+	// usage captures live provider token usage, account info, quota snapshots,
+	// and rolling burn activity. Set by Service.SetUsageEngine before agents run.
+	usage              atomic.Pointer[usage.Engine]
+	usageWorkspaceHint atomic.Pointer[func(string) string]
 
 	now func() time.Time
 }
@@ -1119,6 +1126,14 @@ func (h *OutputHandler) ClearAgentRuntimeState(agentID string) {
 	// by callbacks after finishControlPublication released the lock.
 	if _, retiredIDs, _, retired := h.retireAgentState(agentID); retired {
 		h.finishAgentCleanup(agentID, retiredIDs)
+		if eng := h.usage.Load(); eng != nil {
+			for _, id := range retiredIDs {
+				eng.OnAgentClosed(id)
+			}
+		}
+	}
+	if eng := h.usage.Load(); eng != nil {
+		eng.OnAgentClosed(agentID)
 	}
 }
 
@@ -1379,6 +1394,10 @@ type agentOutputSink struct {
 	// is JSON anyway, so the cached bytes line up exactly with what the
 	// frontend would observe.
 	sessionInfoMu   sync.Mutex
+	usageMetaMu     sync.Mutex
+	usageMetaLoaded bool
+	usageTitle      string
+	usageWorkingDir string
 	lastSessionInfo map[string][]byte
 	// The root mutation lock and sessionInfoMu both protect retirement writes.
 	processOutputRetired   atomic.Bool
@@ -1582,6 +1601,14 @@ func (s *agentOutputSink) SetTurnState(state agent.TurnState, seq uint64) {
 	change.activity.mu.Unlock()
 	mutation.Unlock()
 	s.h.finishTurnActive(change)
+	if eng := s.h.usage.Load(); eng != nil {
+		var meta *usage.LiveAgentMeta
+		if state.Active {
+			m := s.resolveUsageAgentMeta(s.h.bgTaskCtx(), "")
+			meta = &m
+		}
+		eng.OnTurnStateChanged(s.agentID, state.Active, meta)
+	}
 	if s.h.turnState != nil {
 		s.h.turnState(s.agentID, admission)
 	}
@@ -2571,6 +2598,14 @@ func (s *agentOutputSink) BroadcastSessionInfo(info map[string]interface{}) {
 	}
 	if enqueued {
 		s.h.watcher.DrainAgentEvents(s.agentID)
+		if rawCtx, ok := info[contracts.SessionInfoKeyContextUsage]; ok {
+			if eng := s.h.usage.Load(); eng != nil {
+				if reading, hasCtx := extractContextUsage(rawCtx); hasCtx {
+					m := s.resolveUsageAgentMeta(s.h.bgTaskCtx(), "")
+					eng.OnContextUsage(s.agentID, reading, &m)
+				}
+			}
+		}
 	}
 }
 
@@ -3548,4 +3583,190 @@ func (s *agentOutputSink) storeRepeatedControl(source nativeSessionSource, param
 		return zero, false, err
 	}
 	return updated, true, nil
+}
+
+// SetUsageEngine wires the Worker usage Engine and optional workspace hint
+// resolver onto OutputHandler.
+func (h *OutputHandler) SetUsageEngine(eng *usage.Engine, hintFn func(string) string) {
+	h.usage.Store(eng)
+	if hintFn != nil {
+		h.usageWorkspaceHint.Store(&hintFn)
+	} else {
+		h.usageWorkspaceHint.Store(nil)
+	}
+}
+
+func (s *agentOutputSink) resolveUsageAgentMeta(ctx context.Context, workingDir string) usage.LiveAgentMeta {
+	meta := usage.LiveAgentMeta{
+		AgentID:    s.agentID,
+		Provider:   s.agentProvider,
+		WorkingDir: workingDir,
+	}
+	s.usageMetaMu.Lock()
+	loaded := s.usageMetaLoaded
+	cachedTitle := s.usageTitle
+	cachedDir := s.usageWorkingDir
+	s.usageMetaMu.Unlock()
+
+	if !loaded && s.h.queries != nil {
+		if row, err := s.h.queries.GetAgentByID(ctx, s.agentID); err == nil {
+			cachedTitle = row.Title
+			cachedDir = row.WorkingDir
+			s.usageMetaMu.Lock()
+			s.usageTitle = cachedTitle
+			s.usageWorkingDir = cachedDir
+			s.usageMetaLoaded = true
+			s.usageMetaMu.Unlock()
+		}
+	}
+	meta.Title = cachedTitle
+	if meta.WorkingDir == "" {
+		meta.WorkingDir = cachedDir
+	}
+	if meta.WorkingDir != "" {
+		if hintFnPtr := s.h.usageWorkspaceHint.Load(); hintFnPtr != nil && *hintFnPtr != nil {
+			meta.WorkspaceHint = (*hintFnPtr)(meta.WorkingDir)
+		}
+	}
+	return meta
+}
+
+func extractContextUsage(raw interface{}) (usage.ContextUsageReading, bool) {
+	if raw == nil {
+		return usage.ContextUsageReading{}, false
+	}
+	var obj map[string]interface{}
+	switch v := raw.(type) {
+	case map[string]interface{}:
+		obj = v
+	case []byte:
+		if err := json.Unmarshal(v, &obj); err != nil {
+			return usage.ContextUsageReading{}, false
+		}
+	case json.RawMessage:
+		if err := json.Unmarshal(v, &obj); err != nil {
+			return usage.ContextUsageReading{}, false
+		}
+	default:
+		b, err := json.Marshal(v)
+		if err != nil {
+			return usage.ContextUsageReading{}, false
+		}
+		if err := json.Unmarshal(b, &obj); err != nil {
+			return usage.ContextUsageReading{}, false
+		}
+	}
+	if obj == nil {
+		return usage.ContextUsageReading{}, false
+	}
+
+	var reading usage.ContextUsageReading
+
+	var tokensFloat float64
+	var hasTokens bool
+	if tokens, ok := jsonNumberFloat(obj[contracts.ContextUsageFieldContextTokens]); ok && !math.IsNaN(tokens) && !math.IsInf(tokens, 0) && tokens >= 0 {
+		tokensFloat = tokens
+		hasTokens = true
+	} else {
+		var componentSum float64
+		for _, key := range []string{
+			contracts.ContextUsageFieldInputTokens,
+			contracts.ContextUsageFieldCacheCreationInputTokens,
+			contracts.ContextUsageFieldCacheReadInputTokens,
+			contracts.ContextUsageFieldOutputTokens,
+		} {
+			if n, ok := jsonNumberFloat(obj[key]); ok && !math.IsNaN(n) && !math.IsInf(n, 0) {
+				if n > 0 {
+					componentSum += n
+				}
+				hasTokens = true
+			}
+		}
+		if hasTokens {
+			tokensFloat = componentSum
+		}
+	}
+	if hasTokens && tokensFloat > 0 {
+		if tokensFloat >= float64(math.MaxInt64) {
+			reading.ContextTokens = math.MaxInt64
+		} else {
+			reading.ContextTokens = int64(math.Round(tokensFloat))
+		}
+	}
+
+	var windowFloat float64
+	if window, ok := jsonNumberFloat(obj[contracts.ContextUsageFieldContextWindow]); ok && !math.IsNaN(window) && !math.IsInf(window, 0) && window > 0 {
+		windowFloat = window
+		if window >= float64(math.MaxInt64) {
+			reading.ContextWindow = math.MaxInt64
+		} else {
+			reading.ContextWindow = int64(math.Round(window))
+		}
+	}
+
+	for _, key := range []string{contracts.ContextUsageFieldUsagePercent, "percentage"} {
+		if f, ok := jsonNumberFloat(obj[key]); ok && !math.IsNaN(f) && !math.IsInf(f, 0) {
+			v := f
+			reading.ContextPercent = &v
+			break
+		}
+	}
+	if reading.ContextPercent == nil && windowFloat > 0 && hasTokens {
+		v := (tokensFloat / windowFloat) * 100
+		reading.ContextPercent = &v
+	}
+
+	if reading.ContextPercent == nil && reading.ContextTokens == 0 && reading.ContextWindow == 0 {
+		return usage.ContextUsageReading{}, false
+	}
+	return reading, true
+}
+
+func jsonNumberFloat(v interface{}) (float64, bool) {
+	switch n := v.(type) {
+	case float64:
+		return n, true
+	case float32:
+		return float64(n), true
+	case int:
+		return float64(n), true
+	case int64:
+		return float64(n), true
+	case int32:
+		return float64(n), true
+	case json.Number:
+		f, err := n.Float64()
+		return f, err == nil
+	default:
+		return 0, false
+	}
+}
+
+func (s *agentOutputSink) RecordUsage(rec agent.UsageRecord) {
+	eng := s.h.usage.Load()
+	if eng == nil {
+		return
+	}
+	ctx := s.h.bgTaskCtx()
+	meta := s.resolveUsageAgentMeta(ctx, rec.WorkingDir)
+	if rec.WorkingDir == "" {
+		rec.WorkingDir = meta.WorkingDir
+	}
+	eng.RecordLiveUsage(ctx, s.agentProvider, meta, rec)
+}
+
+func (s *agentOutputSink) RecordUsageAccount(info agent.UsageAccountInfo) {
+	eng := s.h.usage.Load()
+	if eng == nil {
+		return
+	}
+	eng.RecordLiveAccount(s.h.bgTaskCtx(), s.agentProvider, info)
+}
+
+func (s *agentOutputSink) RecordUsageQuota(accountIdentityKey string, observations []agent.UsageQuotaObservation) {
+	eng := s.h.usage.Load()
+	if eng == nil {
+		return
+	}
+	eng.RecordLiveQuota(s.h.bgTaskCtx(), s.agentProvider, accountIdentityKey, observations)
 }

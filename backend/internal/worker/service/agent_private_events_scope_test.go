@@ -78,6 +78,17 @@ func TestPrivateEventVisibleRestrictsEntitiesByScope(t *testing.T) {
 	assert.True(t, privateEventVisible(termOnly, terminalState), "terminal:read sees non-quake terminal state")
 	assert.False(t, privateEventVisible(termOnly, quakeState), "quake terminal state requires terminal:read + file:read")
 	assert.True(t, privateEventVisible(termAndFile, quakeState), "terminal:read + file:read sees quake terminal state")
+
+	usageQuota := wrapStateUpdate(&leapmuxv1.WorkerStateUpdate{
+		Update: &leapmuxv1.WorkerStateUpdate_UsageQuota{UsageQuota: &leapmuxv1.UsageQuotaStateLevel{}},
+	})
+	usageLive := wrapStateUpdate(&leapmuxv1.WorkerStateUpdate{
+		Update: &leapmuxv1.WorkerStateUpdate_UsageLiveActivity{UsageLiveActivity: &leapmuxv1.UsageLiveActivityLevel{}},
+	})
+	assert.False(t, privateEventVisible(fileOnly, usageQuota), "file:read must not see usage quota")
+	assert.False(t, privateEventVisible(fileOnly, usageLive), "file:read must not see usage live activity")
+	assert.True(t, privateEventVisible(agentAndFile, usageQuota), "agent:read sees usage quota")
+	assert.True(t, privateEventVisible(agentAndFile, usageLive), "agent:read sees usage live activity")
 }
 
 func TestPrivateEventVisibleRestrictsImagePayloadsByAgentScope(t *testing.T) {
@@ -251,6 +262,12 @@ func TestPrivateEventVisibleCoversEveryEventKind(t *testing.T) {
 		}},
 		"agent_input_queue_revision": {Update: &leapmuxv1.WorkerStateUpdate_AgentInputQueueRevision{
 			AgentInputQueueRevision: &leapmuxv1.AgentInputQueueRevisionLevel{AgentId: "a1", Revision: 1},
+		}},
+		"usage_quota": {Update: &leapmuxv1.WorkerStateUpdate_UsageQuota{
+			UsageQuota: &leapmuxv1.UsageQuotaStateLevel{},
+		}},
+		"usage_live_activity": {Update: &leapmuxv1.WorkerStateUpdate_UsageLiveActivity{
+			UsageLiveActivity: &leapmuxv1.UsageLiveActivityLevel{},
 		}},
 	}
 	cmdFixtures := map[protoreflect.Name]*leapmuxv1.WorkerLiveCommand{

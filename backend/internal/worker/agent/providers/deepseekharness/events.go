@@ -36,6 +36,10 @@ type sessionStream struct {
 	// contextWindow is the native context window of the model of this Session, in tokens,
 	// or 0 while the native process has stated none. Only the Remote reader reads and writes it.
 	contextWindow int64
+	// provider and model track the active route from request/context events on this stream.
+	// Only the Remote reader reads and writes them under dispatchMu.
+	provider string
+	model    string
 	// resumed is true for child streams opened from a root snapshot's subagentCatalog.
 	resumed bool
 	// replay holds transient snapshot replay state while replayChildSnapshot runs.

@@ -24,8 +24,9 @@ import type { WorkerTrustScope } from '~/lib/workerTrustScope'
 import type { FatalCloseInfo } from '~/lib/wsCloseCodes'
 import type { GoalAction, GoalSurface } from '~/stores/chatGoal'
 import type { SavedViewportScroll } from '~/stores/chatTypes'
-import type { ArtifactViewMode, FileOpenSource, Tab, TabItemOps, TerminalTab } from '~/stores/tab.types'
+import type { ArtifactViewMode, FileOpenSource, Tab, TabItemOps, TerminalTab, UsageViewMode } from '~/stores/tab.types'
 import type { TabView } from '~/stores/tabView'
+import type { UsageWorkerTarget } from '~/stores/usage.store'
 import { useLocation, useNavigate, useSearchParams } from '@solidjs/router'
 import { batch, createComputed, createEffect, createMemo, createRoot, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js'
 import { isTauriApp, isTunnelAvailable, localWorkerId } from '~/api/platformBridge'
@@ -135,6 +136,7 @@ import { createTabSelectionStore, useSelectionSweep } from '~/stores/tabSelectio
 import { createTabStatusStore } from '~/stores/tabStatus.store'
 import { createTabTunnelStore } from '~/stores/tabTunnel.store'
 import { createTabView } from '~/stores/tabView'
+import { usageStore } from '~/stores/usage.store'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
 import { createWorkspaceStore } from '~/stores/workspace.store'
@@ -1442,6 +1444,7 @@ export const AppShell: Component = () => {
     getScrollState: () => getScrollStateRef()?.(),
     getActiveWorkspaceId: () => workspace.activeWorkspaceId() ?? undefined,
     workerOnlineState: workerId => workerOnlineState(workerSection.workers(), workerId),
+    onlineWorkerIds: () => onlineWorkerIdSet(workerSection.workers()),
     isWorkspaceArchived,
     onArchivedPreview: (preview) => {
       if (isMobileLayout())
@@ -2923,6 +2926,20 @@ export const AppShell: Component = () => {
   const browserTab = createBrowserTabIdentity()
   onCleanup(browserTab.dispose)
 
+  const usageWorkers = createMemo<UsageWorkerTarget[]>(() =>
+    workerSection.workers().map(w => ({
+      id: w.id,
+      name: workerInfoStore.getName(w.id) || w.id,
+      online: w.online,
+    })),
+  )
+
+  createEffect(() => {
+    const ids = workerSection.workers().map(w => w.id)
+    if (ids.length > 0)
+      void usageStore.hydrateOfflineCache(ids)
+  })
+
   const tileRenderer = createTileRenderer({
     agentComposerActionStates,
     mruEditorDeps,
@@ -3005,6 +3022,7 @@ export const AppShell: Component = () => {
     openInSystemBrowser: isTunnelAvailable()
       ? openBrowserPageInSystemBrowser
       : undefined,
+    usageWorkers,
   })
   startupBannerVisibleRef.set(tileRenderer.startupBannerVisible)
   isFocusedChatOutlineOpenRef = tileRenderer.isFocusedChatOutlineOpen
@@ -3056,6 +3074,7 @@ export const AppShell: Component = () => {
     openBrowserDraft,
     launcher,
     onReopenClosedTab: () => closedTabReopen.reopenLast(),
+    onOpenUsageTab: () => tabOps.handleOpenUsageTab(),
     newWorkspaceDialog,
     hasActiveWorkspace: () => activeWorkspace() !== null,
     toggleFloatingTab: handleToggleFloatingTab,
@@ -3264,6 +3283,9 @@ export const AppShell: Component = () => {
     onDeregisterWorker: workerSection.openWorkerSettings,
     onRenameWorker: workerSection.renameWorker,
     onOpenVersionMismatch: workerSection.openVersionMismatchDetails,
+    onOpenUsageTab: (mode?: UsageViewMode) => {
+      void tabOps.handleOpenUsageTab(undefined, mode)
+    },
     resolvePendingReason: (workerId: string): PendingReason => {
       const hubState = workerOnlineState(workerSection.workers(), workerId)
       if (hubState === false)

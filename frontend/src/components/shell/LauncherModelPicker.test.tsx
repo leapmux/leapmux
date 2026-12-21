@@ -8,7 +8,17 @@ import {
   AvailableOptionGroupSchema,
   AvailableOptionSchema,
 } from '~/generated/proto/leapmux/v1/agent_pb'
+import {
+  UsageAccountSchema,
+  UsageQuotaPrimitive,
+  UsageQuotaProvenance,
+  UsageQuotaSnapshotSchema,
+  UsageQuotaStateLevelSchema,
+  UsageQuotaStatus,
+} from '~/generated/proto/leapmux/v1/usage_pb'
 import { KEY_MRU_LAUNCHER_MODELS, localStorageRemove } from '~/lib/browserStorage'
+import { usageStore } from '~/stores/usage.store'
+import { withPreferences } from '~/test-support/preferencesProvider'
 import { LauncherModelPicker, PROVIDER_MODEL_PREVIEW_LIMIT, selectPreviewModels } from './LauncherModelPicker'
 
 function makeCatalogs() {
@@ -479,5 +489,55 @@ describe('LauncherModelPicker', () => {
     expect(event.defaultPrevented).toBe(true)
     expect(onSelect).not.toHaveBeenCalled()
     expect(onSubmit).not.toHaveBeenCalled()
+  })
+
+  it('renders live quota headroom badges on provider rows for the selected worker', () => {
+    try {
+      usageStore.applyQuotaState('w-1', create(UsageQuotaStateLevelSchema, {
+        accounts: [
+          create(UsageAccountSchema, {
+            id: 'acc-claude',
+            agentProvider: AgentProvider.CLAUDE_CODE,
+            identityKey: 'claude-work',
+            displayLabel: 'Work',
+          }),
+        ],
+        snapshots: [
+          create(UsageQuotaSnapshotSchema, {
+            agentProvider: AgentProvider.CLAUDE_CODE,
+            accountId: 'acc-claude',
+            bucketKey: 'five_hour',
+            primitiveKind: UsageQuotaPrimitive.ROLLING_WINDOW,
+            label: '5-Hour Window',
+            utilization: 0.87,
+            status: UsageQuotaStatus.ALLOWED_WARNING,
+            windowDurationSecs: 18000n,
+            observedAt: new Date().toISOString(),
+            sourceProvenance: UsageQuotaProvenance.PASSIVE_STREAM,
+          }),
+        ],
+      }))
+
+      const catalogs = makeCatalogs()
+      render(withPreferences(() => (
+        <LauncherModelPicker
+          provider={() => AgentProvider.CLAUDE_CODE}
+          modelId={() => 'opus'}
+          catalogs={() => catalogs}
+          availableProviders={() => catalogs.map(c => c.provider)}
+          workerId={() => 'w-1'}
+          onSelect={vi.fn()}
+        />
+      )))
+
+      fireEvent.click(screen.getByTestId('launcher-model-picker-trigger'))
+      const claudeRow = screen.getByTestId(`agent-provider-option-${AgentProvider.CLAUDE_CODE}`)
+      expect(claudeRow.textContent).toContain('87% 5h')
+      const codexRow = screen.getByTestId(`agent-provider-option-${AgentProvider.CODEX}`)
+      expect(codexRow.querySelector('[data-testid^="usage-launcher-badge-"]')).toBeNull()
+    }
+    finally {
+      usageStore.applyQuotaState('w-1', create(UsageQuotaStateLevelSchema, { accounts: [], snapshots: [] }))
+    }
   })
 })

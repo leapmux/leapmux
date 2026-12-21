@@ -20,12 +20,14 @@ import { Icon } from '~/components/common/Icon'
 import { RefreshButton } from '~/components/common/RefreshButton'
 import { MAX_DRAWN_OPTIONS } from '~/components/common/SelectMenu'
 import { Tooltip } from '~/components/common/Tooltip'
+import { resolveProviderHeadroom, UsageLauncherBadge } from '~/components/usage/UsageLauncherBadge'
 import { sortAgentProvidersByName } from '~/lib/agentProviders'
 import {
   getRecentLauncherModels,
   MAX_RECENT_LAUNCHER_MODELS,
   touchRecentLauncherModel,
 } from '~/lib/mruAgentProviders'
+import { usageStore } from '~/stores/usage.store'
 import * as styles from './LauncherModelPicker.css'
 
 /** Max models shown per expanded provider before offering "Show All (N)". */
@@ -106,6 +108,8 @@ export interface LauncherModelPickerProps {
   /** When true (e.g., Fork copying history), provider is fixed while model selection remains available if offered. */
   disabled?: boolean | undefined
   compact?: boolean | undefined
+  /** Optional Worker ID to scope provider headroom badges to the selected Worker. */
+  workerId?: Accessor<string | undefined> | undefined
   onClose?: (() => void) | undefined
 }
 
@@ -134,8 +138,18 @@ const ProviderModelSection: Component<{
   onToggleShowAll: (provider: AgentProvider) => void
   onHoverRow: () => void
   onChoose: (provider: AgentProvider, modelId: string | undefined) => void
+  workerId?: Accessor<string | undefined> | undefined
 }> = (props) => {
   const provider = () => props.section().provider
+  const headroom = createMemo(() =>
+    resolveProviderHeadroom(
+      usageStore,
+      provider(),
+      {
+        workerId: props.workerId?.(),
+      },
+    ),
+  )
   const isExpanded = createMemo(() =>
     props.searching()
     || props.singleProvider()
@@ -188,6 +202,9 @@ const ProviderModelSection: Component<{
           kind="radio"
           label={props.section().label}
           leading={<AgentProviderIcon provider={provider()} size={styles.PROVIDER_ICON_PX} />}
+          detail={headroom()
+            ? () => <UsageLauncherBadge provider={provider()} workerId={props.workerId?.()} headroom={headroom()} />
+            : undefined}
           checked={isProviderHeaderSelected()}
           class={styles.providerHeader}
           highlight={props.query()}
@@ -723,6 +740,7 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
                           onToggleShowAll={toggleShowAllModels}
                           onHoverRow={clearHighlight}
                           onChoose={choose}
+                          workerId={props.workerId}
                         />
                       )}
                     </Show>

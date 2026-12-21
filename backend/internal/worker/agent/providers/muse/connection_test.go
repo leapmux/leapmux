@@ -315,7 +315,7 @@ func TestMuseInitializeOptsOutOfTheCommandPlaneNoise(t *testing.T) {
 	require.NoError(t, json.Unmarshal(records[1].Params, &initialize))
 	assert.Equal(t, []string{
 		"session/statusChanged", "session/started", "session/closed", "skill/changed",
-		"account/changed", "account/loginCompleted", "mcpServer/oauthLoginCompleted",
+		"account/loginCompleted", "mcpServer/oauthLoginCompleted",
 		"session/branchChanged", "session/nameChanged", "turn/foregroundCompleted",
 		"turn/modelAttemptStarted",
 	}, initialize.Capabilities.Methods)

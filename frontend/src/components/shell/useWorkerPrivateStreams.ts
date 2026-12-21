@@ -21,6 +21,7 @@ import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabStatusStore } from '~/stores/tabStatus.store'
 import type { TabTunnelStore } from '~/stores/tabTunnel.store'
 import type { TabView } from '~/stores/tabView'
+import type { UsageStore } from '~/stores/usage.store'
 import type { WorkerOnlineStore } from '~/stores/workerOnline.store'
 import { createComputed, createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
 import { createStore, reconcile } from 'solid-js/store'
@@ -46,6 +47,7 @@ import { createWorkerRetryWaits } from '~/lib/workerRetryWaits'
 import { tabDisplayLabel } from '~/stores/tab.helpers'
 import { attentionStorageTabKey, attentionTabKindFromProto } from '~/stores/tabAttentionAck.store'
 import { tabAttentionKey, tabPayloadMetadata } from '~/stores/tabMetadata.store'
+import { usageStore } from '~/stores/usage.store'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 
 type ControlStoreLike = Pick<ReturnType<typeof createControlStore>, 'reconcileAgentControls'> & Partial<Pick<ReturnType<typeof createControlStore>, 'clearProviderRequests'>>
@@ -112,6 +114,8 @@ export interface UseWorkerPrivateStreamsOpts {
   sshGatewayWorkerIds?: () => ReadonlySet<string>
   /** Multi-gateway SSH hosts store updated from `SshHostsChanged` events. */
   sshHosts?: Pick<SshHostsStore, 'setGatewayHosts' | 'removeGateway'>
+  /** Optional Usage store receiving pushed quota/live-activity updates and offline transitions (defaults to shared `usageStore`). */
+  usageStore?: Pick<UsageStore, 'applyQuotaState' | 'applyLiveActivity' | 'markWorkerOffline'>
   /**
    * Returns true when `terminalId` currently has a `FULL` `WatchEvents` stream
    * open so xterm teardown stays in-band on `TerminalClosed` while background
@@ -220,6 +224,7 @@ const PRE_BOOTSTRAP_DISCONNECT_THRESHOLD = 2
 export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
   const { isWaiting, setWaiting } = createWorkerRetryWaits()
   const metaSync = opts.metaSync ?? workerMetaSync
+  const usage = opts.usageStore ?? usageStore
 
   const privateStreams = new Map<string, PrivateStreamEntry>()
   const lastKnownBootIdByWorker = new Map<string, string>()
@@ -456,6 +461,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
         setWorkerStreamStatus(workerId, undefined)
         setPersistentDisconnect(workerId, undefined)
         metaSync.resetWorker(workerId)
+        usage.markWorkerOffline(workerId)
       }
     }
 
@@ -864,6 +870,14 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
           opts.metadata.applyAgentInputQueueRevision(workerId, evt.agentId, evt.revision)
           opts.onAgentInputQueueRevision?.(workerId, evt.agentId, evt.revision)
         },
+        onUsageQuota: (evt) => {
+          if (isCurrent())
+            usage.applyQuotaState(workerId, evt)
+        },
+        onUsageLiveActivity: (evt) => {
+          if (isCurrent())
+            usage.applyLiveActivity(workerId, evt)
+        },
         onAgentTurnEnd: (evt) => {
           if (!isCurrent())
             return
@@ -927,6 +941,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
               setWorkerStreamStatus(workerId, 'disconnected')
             opts.pins?.disconnectWorker(workerId)
             markWorkerOnline(workerId, false)
+            usage.markWorkerOffline(workerId)
           }
         },
         onConnectError: (err) => {
@@ -945,6 +960,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
               }
             }
             markWorkerOnline(workerId, false)
+            usage.markWorkerOffline(workerId)
           }
         },
         onFatalExit: () => {
@@ -957,6 +973,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
           privateStreams.delete(workerId)
           forgetWorkerState(workerId)
           setWorkerStreamStatus(workerId, 'disconnected')
+          usage.markWorkerOffline(workerId)
         },
         onTabTunnelsChanged: (sessions) => {
           // The stream's Worker is the host of each session. The event does

@@ -36,13 +36,18 @@ var silentSessionEvents = map[string]struct{}{
 }
 
 type assistantMessageEventData struct {
-	Turn    *int64 `json:"turn"`
-	Message struct {
+	Turn     *int64 `json:"turn"`
+	Provider string `json:"provider"`
+	Model    string `json:"model"`
+	Message  struct {
+		Model   string `json:"model"`
 		Content []struct {
 			Type string `json:"type"`
 		} `json:"content"`
+		Usage *nativeAssistantUsage `json:"usage"`
 	} `json:"message"`
-	Interrupted bool `json:"interrupted"`
+	Usage       *nativeAssistantUsage `json:"usage"`
+	Interrupted bool                  `json:"interrupted"`
 }
 
 // handleSessionEvent preserves the original event bytes and native block order.
@@ -129,6 +134,9 @@ func (a *Agent) applySessionEvent(stream *sessionStream, event sessionEvent, raw
 				reply.recordText(blockContent.IdempotencyKey)
 			}
 		}
+		// Record token usage strictly once per assistant/message event outside
+		// the per-block loop, never per :block:<idx> row.
+		a.recordAssistantUsage(stream, event, data)
 	case contracts.DeepseekHarnessEventUserMessage:
 		var message struct {
 			Source struct {
@@ -260,7 +268,9 @@ func (a *Agent) applySessionEvent(stream *sessionStream, event sessionEvent, raw
 			code, _ := providerkit.RawString(failure.Code)
 			status, _ := providerkit.RawInt64(failure.Status)
 			if completion == agent.MessageCompletionError && code == "QUOTA" && status == 429 && event.Time > 0 {
-				providerkit.ScheduleReportedQuotaReset(a.sink, failure.Message, time.UnixMilli(event.Time), event.Data)
+				observedAt := time.UnixMilli(event.Time).UTC()
+				providerkit.ScheduleReportedQuotaReset(a.sink, failure.Message, observedAt, event.Data)
+				a.recordQuotaError(observedAt)
 			} else if completion == agent.MessageCompletionComplete {
 				a.sink.CancelUsageLimitRetry(nil)
 			}
@@ -358,16 +368,27 @@ func (a *Agent) applySessionEvent(stream *sessionStream, event sessionEvent, raw
 	return nil
 }
 
-// learnContextWindow takes the context window from the data of a native `request/context` event.
-// The native process states the window when the provider, the model, or the window changes, and
-// the usage of an assistant message states none, so the Worker keeps the last valid window of
-// the Session. A value that is not a positive safe integer leaves the last valid window.
+// learnContextWindow takes the context window, provider, and model from the data of a
+// native `request/context` event. The native process states these when the provider, the
+// model, or the window changes, and the usage of an assistant message states none, so the
+// Worker keeps the last valid values of the Session. A window that is not a positive safe
+// integer leaves the last valid window.
 func (s *sessionStream) learnContextWindow(data []byte) {
 	var request struct {
 		ContextWindow *int64 `json:"contextWindow"`
+		Provider      string `json:"provider"`
+		Model         string `json:"model"`
 	}
-	if json.Unmarshal(data, &request) == nil && request.ContextWindow != nil {
-		s.setContextWindow(*request.ContextWindow)
+	if json.Unmarshal(data, &request) == nil {
+		if request.ContextWindow != nil {
+			s.setContextWindow(*request.ContextWindow)
+		}
+		if p := strings.TrimSpace(request.Provider); p != "" {
+			s.provider = p
+		}
+		if m := strings.TrimSpace(request.Model); m != "" {
+			s.model = m
+		}
 	}
 }
 

@@ -1,5 +1,5 @@
 import type { DraftTab } from './draftTabs.store'
-import type { AgentTab, ArtifactsTab, ArtifactTab, BrowserTab, FileTab, ImageTab, Tab, TerminalTab } from './tab.types'
+import type { AgentTab, ArtifactsTab, ArtifactTab, BrowserTab, FileTab, ImageTab, Tab, TerminalTab, UsageTab } from './tab.types'
 import type { FileAttachment } from '~/components/chat/attachments'
 import { create } from '@bufbuild/protobuf'
 import { unwrap } from 'solid-js/store'
@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { deserializeClosedTabs, serializeClosedTabs } from './closedTabs.persistence'
 import {
   closedTabItemFromTab,
   createClosedTabStore,
@@ -515,5 +516,38 @@ describe('closedTabItemFromTab', () => {
     expect(badDisplayMode?.kind === 'file' && 'displayMode' in badDisplayMode).toBe(false)
     expect(closedTabItemFromTab({ ...file, filePath: '' })).toBeUndefined()
     expect(closedTabItemFromTab({ ...file, workerId: '' } as Tab)).toBeUndefined()
+  })
+
+  it('persists and restores closed usage tabs across reload', () => {
+    const usageTab: UsageTab = {
+      type: TabType.USAGE,
+      id: 'usage-1',
+      workspaceId: 'ws-1',
+      workerId: 'w-1',
+      workingDir: '/repo',
+      tileId: 'tile-usage',
+    }
+    const item = closedTabItemFromTab(usageTab)
+    expect(item).toEqual({
+      kind: 'usage',
+      originalTabId: 'usage-1',
+      label: 'Usage',
+      workerId: 'w-1',
+      workingDir: '/repo',
+      tileId: 'tile-usage',
+    })
+
+    const store = createClosedTabStore()
+    store.push({
+      id: 'entry-usage',
+      workspaceId: 'ws-1',
+      closedAt: 1700000000000,
+      label: 'Usage',
+      items: [item!],
+    })
+    const serialized = serializeClosedTabs(store)
+    const restored = deserializeClosedTabs(serialized)
+    expect(restored['ws-1']).toHaveLength(1)
+    expect(restored['ws-1']?.[0]?.items).toEqual([item])
   })
 })

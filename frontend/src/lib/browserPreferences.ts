@@ -29,6 +29,7 @@ import {
 
 export type EnterKeyMode = 'enter-sends' | 'cmd-enter-sends'
 export type TerminalRendererPreference = 'auto' | 'webgl' | 'canvas'
+export type UsagePaceMode = 'workday' | 'continuous'
 
 /**
  * Browser-level preferences stored as a single JSON object.
@@ -160,6 +161,21 @@ export interface BrowserPreferences {
    * Whether the working-directory picker lists hidden dotfiles. Default on.
    */
   directoryPickerShowHidden?: boolean
+  /**
+   * Whether the ambient Usage quota strip is shown in the left sidebar footer.
+   * Default on.
+   */
+  showSidebarUsageStrip?: boolean
+  /**
+   * Quota pace-tick calculation mode: workday-aware (Mon–Fri) or continuous (24/7).
+   * Default `'workday'`.
+   */
+  usagePaceMode?: UsagePaceMode
+  /**
+   * Whether account emails and org identifiers are redacted across Usage views.
+   * Default off.
+   */
+  usageRedactPii?: boolean
 }
 
 /** Load the consolidated browser preferences. */

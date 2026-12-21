@@ -53,6 +53,8 @@ func (a *Agent) dispatchConversationEvent(c *conversation, eventType string, raw
 		c.ttsrPending = true
 		a.Mu.Unlock()
 		a.persistConversationNotification(c, raw)
+	case contracts.OhMyPiEventAdvisorCostChanged:
+		a.handleAdvisorCostChanged(c, raw)
 	default:
 		return false
 	}
@@ -132,12 +134,11 @@ func (a *Agent) dispatchResumeFrame(line *providerkit.ParsedLine) {
 		// The withdrawal of a host call. LeapMux registers no host tool and no
 		// host URI scheme, and refuses every call at once, so nothing is pending.
 	case contracts.OhMyPiEventSessionInfoUpdate,
-		contracts.OhMyPiEventAdvisorCostChanged,
 		contracts.OhMyPiEventAdvisorYielded, contracts.OhMyPiEventConfigWarningsChanged,
 		contracts.OhMyPiEventTodoAutoClear, contracts.OhMyPiEventSessionSettled,
 		contracts.OhMyPiEventQueueUpdate:
-		// LeapMux gives its tabs their own names. The advisor and the
-		// configuration warnings have no row.
+		// LeapMux gives its tabs their own names. Advisor yield notices and
+		// configuration warnings have no transcript row.
 		// omp 18.2.11 declares todo_auto_clear and never sends it.
 		//
 		// omp 18.6.0 sends session_settled after each final agent_end, when no

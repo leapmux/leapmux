@@ -58,12 +58,174 @@ type agentStateUpdate struct {
 	ExecutionStatus struct {
 		ModelRequest *modelRequestStatus `json:"modelRequest"`
 	} `json:"executionStatus"`
-	ContextWindowUsage *contextWindowUsage   `json:"contextWindowUsage"`
-	BackgroundTasks    *backgroundTasksPatch `json:"backgroundTasksUpdate"`
+	ContextWindowUsage *contextWindowUsage      `json:"contextWindowUsage"`
+	BackgroundTasks    *backgroundTasksPatch    `json:"backgroundTasksUpdate"`
+	CostSummary        *antigravityCostSummary  `json:"costSummary"`
+	SubagentCosts      antigravitySubagentCosts `json:"subagentCosts"`
 	// ExecutorMetadata states how the cascade's latest execution ended. It
 	// stays raw because it also carries the whole cascade config, and a field
 	// of another shape must not fail the update (executorTermination).
 	ExecutorMetadata json.RawMessage `json:"executorMetadata"`
+}
+
+// antigravityCostSummary decodes server-estimated USD cost totals from
+// AgentStateUpdate.costSummary, including optional per-child subagentCosts.
+type antigravityCostSummary struct {
+	TotalCostUSD  *float64
+	SubagentCosts antigravitySubagentCosts
+}
+
+func (c *antigravityCostSummary) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		*c = antigravityCostSummary{}
+		return nil
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(trimmed, &raw); err != nil {
+		return err
+	}
+	var parsed antigravityCostSummary
+	for _, key := range []string{"totalCostUsd", "estimatedCostUsd", "costUsd"} {
+		if value, ok := raw[key]; ok {
+			if amount, valid := parseModelUsageFloat(value); valid {
+				parsed.TotalCostUSD = &amount
+				break
+			}
+		}
+	}
+	if subRaw, ok := raw["subagentCosts"]; ok {
+		var sub antigravitySubagentCosts
+		if err := json.Unmarshal(subRaw, &sub); err == nil {
+			parsed.SubagentCosts = sub
+		}
+	}
+	*c = parsed
+	return nil
+}
+
+// antigravitySubagentCost captures one child cascade's server-estimated cost.
+type antigravitySubagentCost struct {
+	CascadeID string
+	CostUSD   float64
+	Model     string
+	Role      string
+}
+
+// antigravitySubagentCosts decodes subagentCosts from either a JSON object
+// keyed by child cascade ID (mapping to a number, string, or cost object) or
+// a JSON array of child cost objects.
+type antigravitySubagentCosts map[string]antigravitySubagentCost
+
+func (s *antigravitySubagentCosts) UnmarshalJSON(data []byte) error {
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		*s = nil
+		return nil
+	}
+	switch trimmed[0] {
+	case '{':
+		var entries map[string]json.RawMessage
+		if err := json.Unmarshal(trimmed, &entries); err != nil {
+			return err
+		}
+		parsed := make(antigravitySubagentCosts, len(entries))
+		for cascadeID, raw := range entries {
+			cascadeID = strings.TrimSpace(cascadeID)
+			if cascadeID == "" {
+				continue
+			}
+			if entry, ok := parseSubagentCostEntry(cascadeID, raw); ok {
+				parsed[cascadeID] = entry
+			}
+		}
+		if len(parsed) == 0 {
+			*s = nil
+			return nil
+		}
+		*s = parsed
+		return nil
+	case '[':
+		var items []json.RawMessage
+		if err := json.Unmarshal(trimmed, &items); err != nil {
+			return err
+		}
+		parsed := make(antigravitySubagentCosts, len(items))
+		for _, raw := range items {
+			if entry, ok := parseSubagentCostEntry("", raw); ok && entry.CascadeID != "" {
+				parsed[entry.CascadeID] = entry
+			}
+		}
+		if len(parsed) == 0 {
+			*s = nil
+			return nil
+		}
+		*s = parsed
+		return nil
+	default:
+		return fmt.Errorf("subagentCosts must be an object or array")
+	}
+}
+
+func parseSubagentCostEntry(defaultID string, raw json.RawMessage) (antigravitySubagentCost, bool) {
+	if amount, ok := parseModelUsageFloat(raw); ok {
+		return antigravitySubagentCost{CascadeID: defaultID, CostUSD: amount}, defaultID != ""
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return antigravitySubagentCost{}, false
+	}
+	id := defaultID
+	if id == "" {
+		for _, key := range []string{"cascadeId", "conversationId", "subagentId", "id"} {
+			if value, ok := providerkit.RawString(obj[key]); ok && strings.TrimSpace(value) != "" {
+				id = strings.TrimSpace(value)
+				break
+			}
+		}
+	}
+	if id == "" {
+		return antigravitySubagentCost{}, false
+	}
+	var cost float64
+	hasCost := false
+	for _, key := range []string{"totalCostUsd", "estimatedCostUsd", "costUsd", "cost"} {
+		if value, ok := obj[key]; ok {
+			if amount, valid := parseModelUsageFloat(value); valid {
+				cost = amount
+				hasCost = true
+				break
+			}
+		}
+	}
+	if !hasCost {
+		return antigravitySubagentCost{}, false
+	}
+	model, _ := providerkit.RawString(obj["model"])
+	role, _ := providerkit.RawString(obj["role"])
+	return antigravitySubagentCost{
+		CascadeID: id,
+		CostUSD:   cost,
+		Model:     strings.TrimSpace(model),
+		Role:      strings.TrimSpace(role),
+	}, true
+}
+
+func parseModelUsageFloat(raw json.RawMessage) (float64, bool) {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return 0, false
+	}
+	var text string
+	if err := json.Unmarshal(trimmed, &text); err == nil {
+		number, parseErr := strconv.ParseFloat(strings.TrimSpace(text), 64)
+		return number, parseErr == nil
+	}
+	var number float64
+	if err := json.Unmarshal(trimmed, &number); err == nil {
+		return number, true
+	}
+	return 0, false
 }
 
 // executorTermination is how the language server states that an execution
@@ -173,30 +335,75 @@ type antigravityInputItem struct {
 	} `json:"item"`
 }
 
-// antigravityModelUsage decodes integer token counters from metadata.modelUsage
-// while ignoring non-counter fields such as model names and nested objects like
-// responseHeader.
-type antigravityModelUsage map[string]int64
+// antigravityModelUsage decodes integer token counters and structured identity
+// metadata (responseId, model, apiProvider, thinkingOutputTokens,
+// responseOutputTokens) from metadata.modelUsage while ignoring unrecognized
+// non-counter fields such as responseHeader.
+type antigravityModelUsage struct {
+	Counts                  map[string]int64
+	Model                   string
+	APIProvider             string
+	ResponseID              string
+	ThinkingOutputTokens    int64
+	ResponseOutputTokens    int64
+	HasThinkingOutputTokens bool
+	HasResponseOutputTokens bool
+}
+
+func (u antigravityModelUsage) hasTokens() bool {
+	if u.ThinkingOutputTokens > 0 || u.ResponseOutputTokens > 0 {
+		return true
+	}
+	for _, key := range []string{
+		"inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens",
+		"thinkingOutputTokens", "responseOutputTokens", "thinkingTokens", "reasoningTokens",
+	} {
+		if u.Counts[key] > 0 {
+			return true
+		}
+	}
+	return false
+}
 
 func (u *antigravityModelUsage) UnmarshalJSON(data []byte) error {
 	trimmed := bytes.TrimSpace(data)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
-		*u = nil
+		*u = antigravityModelUsage{}
 		return nil
 	}
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(trimmed, &raw); err != nil {
 		return err
 	}
-	parsed := make(antigravityModelUsage)
+	var parsed antigravityModelUsage
+	counts := make(map[string]int64)
 	for key, value := range raw {
 		if number, ok := parseModelUsageCount(value); ok {
-			parsed[key] = number
+			counts[key] = number
 		}
 	}
-	if len(parsed) == 0 {
-		*u = nil
-		return nil
+	if len(counts) > 0 {
+		parsed.Counts = counts
+	}
+	if model, ok := providerkit.RawString(raw["model"]); ok {
+		parsed.Model = strings.TrimSpace(model)
+	}
+	if apiProvider, ok := providerkit.RawString(raw["apiProvider"]); ok {
+		parsed.APIProvider = strings.TrimSpace(apiProvider)
+	}
+	if responseID, ok := providerkit.RawString(raw["responseId"]); ok {
+		parsed.ResponseID = strings.TrimSpace(responseID)
+	}
+	if v, ok := counts["thinkingOutputTokens"]; ok {
+		parsed.ThinkingOutputTokens = v
+		parsed.HasThinkingOutputTokens = true
+	} else if v, ok := counts["thinkingTokens"]; ok {
+		parsed.ThinkingOutputTokens = v
+		parsed.HasThinkingOutputTokens = true
+	}
+	if v, ok := counts["responseOutputTokens"]; ok {
+		parsed.ResponseOutputTokens = v
+		parsed.HasResponseOutputTokens = true
 	}
 	*u = parsed
 	return nil
@@ -228,11 +435,13 @@ type antigravityStep struct {
 			Name          string `json:"name"`
 			ArgumentsJSON string `json:"argumentsJson"`
 		} `json:"toolCall"`
-		ModelUsage  antigravityModelUsage `json:"modelUsage"`
-		ExecutionID string                `json:"executionId"`
+		ModelUsage     antigravityModelUsage `json:"modelUsage"`
+		GeneratorModel string                `json:"generatorModel"`
+		ExecutionID    string                `json:"executionId"`
 		// CreatedAt is the time at which the language server created the step,
 		// in RFC 3339.
-		CreatedAt string `json:"createdAt"`
+		CreatedAt   string `json:"createdAt"`
+		CompletedAt string `json:"completedAt"`
 		// SourceTrajectoryStepInfo states the cascade whose trajectory holds
 		// the step.
 		SourceTrajectoryStepInfo struct {

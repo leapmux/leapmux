@@ -82,6 +82,12 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     admin: false,
   },
   {
+    id: 'usage',
+    title: 'Usage',
+    category: 'usage',
+    admin: false,
+  },
+  {
     id: 'shortcuts',
     title: 'Keyboard Shortcuts',
     category: 'shortcuts',

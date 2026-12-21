@@ -87,6 +87,13 @@ jobs:
           kind: spinners
           key: ${{ steps.setup.outputs.spinner-cache-key }}
 
+      - name: Save the pricing catalog source snapshot
+        if: steps.setup.outputs.pricing-catalog-save-required == 'true'
+        uses: ./.github/actions/save-cache-snapshot
+        with:
+          kind: pricing-catalog
+          key: ${{ steps.setup.outputs.pricing-catalog-cache-key }}
+
       - name: Diagnose linuxdeploy (on failure)
         # Tauri discards linuxdeploy output on failure and reports only "failed to run linuxdeploy".
         # Run the wrapper and extracted AppRun directly to retain their diagnostics, as ci.yaml does.
@@ -154,6 +161,13 @@ jobs:
         with:
           kind: spinners
           key: ${{ steps.setup.outputs.spinner-cache-key }}
+
+      - name: Save the pricing catalog source snapshot
+        if: steps.setup.outputs.pricing-catalog-save-required == 'true'
+        uses: ./.github/actions/save-cache-snapshot
+        with:
+          kind: pricing-catalog
+          key: ${{ steps.setup.outputs.pricing-catalog-cache-key }}
 
       - name: Tar unsigned .app for the signing job
         # tar preserves symlinks/permissions inside the .app bundle that
@@ -393,6 +407,13 @@ jobs:
         with:
           kind: spinners
           key: ${{ steps.setup.outputs.spinner-cache-key }}
+
+      - name: Save the pricing catalog source snapshot
+        if: steps.setup.outputs.pricing-catalog-save-required == 'true'
+        uses: ./.github/actions/save-cache-snapshot
+        with:
+          kind: pricing-catalog
+          key: ${{ steps.setup.outputs.pricing-catalog-cache-key }}
 
       - name: Package CLI server zip
         shell: pwsh

@@ -59,6 +59,9 @@ type stateResponse struct {
 
 type nativeEvent struct {
 	Type         string          `json:"type"`
+	ID           string          `json:"id"`
+	EntryID      string          `json:"entryId"`
+	RequestID    string          `json:"requestId"`
 	ToolCallID   string          `json:"toolCallId"`
 	ToolName     string          `json:"toolName"`
 	Input        json.RawMessage `json:"input"`
@@ -71,8 +74,12 @@ type nativeEvent struct {
 	HookOutput   string          `json:"hookOutput"`
 	Error        json.RawMessage `json:"error"`
 	Model        string          `json:"model"`
+	Effort       string          `json:"effort"`
 	Mode         string          `json:"mode"`
 	Usage        *nativeUsage    `json:"usage"`
+	TokensUsed   json.RawMessage `json:"tokensUsed"`
+	DurationMS   int64           `json:"durationMs"`
+	Timestamp    json.RawMessage `json:"timestamp"`
 	Background   bool            `json:"background"`
 	SubagentType string          `json:"subagentType"`
 	Description  string          `json:"description"`
@@ -82,10 +89,13 @@ type nativeEvent struct {
 }
 
 type nativeUsage struct {
-	Input      int64 `json:"inputTokens"`
-	Output     int64 `json:"outputTokens"`
-	CacheRead  int64 `json:"cacheReadTokens"`
-	CacheWrite int64 `json:"cacheWriteTokens"`
+	Input           int64  `json:"inputTokens"`
+	Output          int64  `json:"outputTokens"`
+	CacheRead       int64  `json:"cacheReadTokens"`
+	CacheWrite      int64  `json:"cacheWriteTokens"`
+	ReasoningTokens int64  `json:"reasoningTokens"`
+	Model           string `json:"model"`
+	Effort          string `json:"effort"`
 }
 
 type contentBlock struct {
