@@ -1,6 +1,10 @@
 // @vitest-environment jsdom
+import { fireEvent } from '@solidjs/testing-library'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { SHOW_DELAY_MS } from '~/components/common/Tooltip'
 import { ChannelError, channelNotOpenError } from '~/lib/channelError'
+import { clippedText } from '~/styles/shared.css'
+import { hoverForTooltip, stubClipped, stubFitting, stubRect, unhoverTooltip } from '~/test-support/clipStub'
 import { ACTION_TOAST_MS, dismissNotificationToast, NOTIFICATION_TOAST_MS, showInfoToast, showNotificationToast, showStickyWarnToast, showWarningNotificationToast, showWarnToast, showWarnToastUnlessDisconnected, showWarnToastWithLoggedCause } from './Toast'
 
 // The toast host is a runtime global the design system installs; jsdom has no
@@ -73,7 +77,7 @@ describe('showInfoToast', () => {
     expect(actions?.style.gridColumn).toBe('1 / -1')
     expect(actions?.style.display).toBe('flex')
     expect(actions?.style.justifyContent).toBe('flex-end')
-    const button = mounted.querySelector<HTMLButtonElement>('.toast-actions > [data-toast-action]')
+    const button = mounted.querySelector<HTMLButtonElement>('.toast-actions [data-toast-action]')
     expect(button?.textContent).toBe('Copy')
     expect(button?.type).toBe('button')
     expect(button?.classList.contains('outline')).toBe(true)
@@ -85,6 +89,117 @@ describe('showInfoToast', () => {
     expect(mounted.getAttribute('data-exiting')).toBe('')
     await new Promise(resolve => setTimeout(resolve, 0))
     expect(mounted.isConnected).toBe(false)
+  })
+
+  it('constrains the action button to the toast width with a single-line ellipsis label', () => {
+    const run = vi.fn()
+    const label = `Open ${'very-long-tab-title-'.repeat(8)}`
+    showInfoToast('Done', { label, run })
+
+    const mounted = shown[0]!.el
+    const actions = mounted.querySelector<HTMLElement>(':scope > .toast-actions')
+    expect(actions?.style.minWidth).toBe('0px')
+    expect(actions?.style.maxWidth).toBe('100%')
+
+    const button = mounted.querySelector<HTMLButtonElement>('.toast-actions [data-toast-action]')
+    expect(button?.style.maxWidth).toBe('100%')
+    expect(button?.style.minWidth).toBe('0px')
+
+    const labelEl = button?.querySelector<HTMLElement>(':scope > .toast-action-label')
+    expect(labelEl).not.toBeNull()
+    expect(labelEl?.textContent).toBe(label)
+    expect(labelEl?.classList.contains(clippedText)).toBe(true)
+
+    // Clicking the inner label span bubbles to the button and runs the action once.
+    labelEl!.click()
+    expect(run).toHaveBeenCalledOnce()
+    expect(mounted.getAttribute('data-exiting')).toBe('')
+  })
+
+  it('shows a Tooltip for a clipped action label on hover and focus, stays silent when it fits, and hides on exit', async () => {
+    vi.useFakeTimers()
+    const originalShowPopover = HTMLElement.prototype.showPopover
+    HTMLElement.prototype.showPopover = vi.fn()
+    try {
+      const label = `Open ${'very-long-tab-title-'.repeat(6)}`
+      const run = vi.fn()
+      showInfoToast('Done', { label, run })
+
+      const mounted = shown[0]!.el
+      const button = mounted.querySelector<HTMLButtonElement>('[data-toast-action]')!
+      const labelEl = button.querySelector<HTMLElement>('.toast-action-label')!
+
+      // When the label fits, hovering shows no tooltip.
+      stubFitting(button)
+      stubFitting(labelEl)
+      expect(hoverForTooltip(button)).toBeNull()
+      unhoverTooltip(button)
+
+      // When the inner label clips, hovering the button reveals the full label.
+      stubRect(button, {
+        top: 10,
+        left: 10,
+        right: 90,
+        bottom: 36,
+        width: 80,
+        height: 26,
+      })
+      stubClipped(labelEl)
+      const hoverTip = hoverForTooltip(button)
+      expect(hoverTip).not.toBeNull()
+      expect(hoverTip?.textContent).toBe(label)
+      expect(button.getAttribute('aria-describedby')).toBe(hoverTip?.id)
+
+      // Leaving dismisses the tooltip.
+      unhoverTooltip(button)
+      expect(document.querySelector('[role="tooltip"]')).toBeNull()
+
+      // Keyboard focus on the button also reveals the tooltip when clipped.
+      fireEvent.focusIn(button)
+      vi.advanceTimersByTime(SHOW_DELAY_MS)
+      const focusTip = document.querySelector<HTMLElement>('[role="tooltip"]')
+      expect(focusTip?.textContent).toBe(label)
+
+      // Clicking the button dismisses both the tooltip and the toast.
+      button.click()
+      expect(document.querySelector('[role="tooltip"]')).toBeNull()
+      expect(run).toHaveBeenCalledOnce()
+
+      // Hovering a fading toast cannot open a new tooltip.
+      expect(hoverForTooltip(button)).toBeNull()
+
+      // Removing a toast via Oat's own data-exiting + remove() hides any open
+      // tooltip and disposes the Solid root cleanly.
+      showInfoToast('Auto-dismiss', {
+        label,
+        run: vi.fn(),
+      })
+      const second = shown[1]!.el
+      const secondBtn = second.querySelector<HTMLButtonElement>('[data-toast-action]')!
+      const secondLabel = secondBtn.querySelector<HTMLElement>('.toast-action-label')!
+      stubRect(secondBtn, {
+        top: 10,
+        left: 10,
+        right: 90,
+        bottom: 36,
+        width: 80,
+        height: 26,
+      })
+      stubClipped(secondLabel)
+      expect(hoverForTooltip(secondBtn)?.textContent).toBe(label)
+
+      second.setAttribute('data-exiting', '')
+      await Promise.resolve()
+      expect(document.querySelector('[role="tooltip"]')).toBeNull()
+
+      second.remove()
+      await Promise.resolve()
+      expect(second.querySelector('[data-toast-action]')).toBeNull()
+    }
+    finally {
+      HTMLElement.prototype.showPopover = originalShowPopover
+      vi.useRealTimers()
+    }
   })
 
   // The toast stays on screen while it fades out, and its button with it.
@@ -343,7 +458,9 @@ describe('showNotificationToast', () => {
     const el = shown[0]!.el
     expect(el.querySelector('.toast-title')?.textContent).toBe('Build failed')
     expect(el.querySelector('.toast-body')?.textContent).toBe('error: 3 tests failed\nFAIL ./cli')
-    expect(el.querySelector('.toast-source')?.textContent).toBe('From Builder')
+    const source = el.querySelector<HTMLElement>('.toast-source')
+    expect(source?.textContent).toBe('From Builder')
+    expect(source?.style.overflowWrap).toBe('anywhere')
   })
 
   // Text from a process must never become markup.

@@ -7,7 +7,7 @@ It is the single source of truth for repository architecture, setup, commands, c
 - **Project constraints & contracts:** pre-release schema/protobuf numbering rules, `contracts/*.json`, JSON Schema validation, `versions.env`
 - **Daily workflows:** `task` targets for generation, builds, linting (`task lint-desktop`), site media, Docker, and `NOTICE`
 - **Backend conventions:** ASCII `sqlc` files, proto-enum ordinal columns, provider boundaries and file roles, best-effort failure and Git handling
-- **Frontend conventions:** three-layer chat render pipeline, Warm Precision design language, `.css.ts` rules, direct imports, `<Tooltip>`, `<PillGroup>`/`<DropdownMenu>`, and `~/lib/browserStorage`
+- **Frontend conventions:** three-layer chat render pipeline, Warm Precision design language, `.css.ts` rules, direct imports, `<Tooltip>`/`<ClippedText>`, `<PillGroup>`/`<DropdownMenu>`, and `~/lib/browserStorage`
 - **Testing & CI:** Go (`t.Parallel()`, `-short`, `quartz.Clock`, `WriteExecutable`, `SQLContainer`), Vitest (titles, co-location, `happy-dom` vs `jsdom`), Playwright E2E authoring rules, feature matrix, and Renovate/CI operations
 
 The rules below govern how AI coding agents execute work in this repository.

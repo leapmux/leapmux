@@ -1,6 +1,10 @@
+import { createSignal } from 'solid-js'
+import { render } from 'solid-js/web'
 import { isDisconnectError } from '~/api/workerErrors'
+import { Tooltip } from '~/components/common/Tooltip'
 import { formatErrorMessage } from '~/lib/errors'
 import { createLogger } from '~/lib/logger'
+import { clippedText } from '~/styles/shared.css'
 
 const log = createLogger('toast')
 
@@ -158,6 +162,13 @@ export function dismissNotificationToast(id: string) {
  */
 const liveSticky = new Map<string, HTMLElement>()
 
+interface ToastActionLifecycle {
+  onExit: () => void
+  dispose: () => void
+}
+
+const toastActionLifecycles = new WeakMap<HTMLElement, ToastActionLifecycle>()
+
 /**
  * Fill a toast's message element. A string is one line of text. A
  * notification is three parts, each its own element, and each set through
@@ -193,32 +204,102 @@ function fillToastMessage(el: HTMLElement, content: string | NotificationToastCo
     source.className = 'toast-source'
     source.style.color = 'var(--muted-foreground)'
     source.style.fontSize = 'var(--text-8)'
+    source.style.overflowWrap = 'anywhere'
     source.textContent = `From ${content.sourceTabTitle}`
     el.appendChild(source)
   }
 }
 
 /**
- * Add the button of an action as a right-aligned footer row spanning the full
- * width of the toast. The label is set through `textContent`, as the text is.
- * The click handler is not set here: the host mounts a copy of the toast (see
- * `renderToast`).
+ * Mount the button of an action onto the live toast node as a right-aligned
+ * footer row spanning the full width of the toast.
+ *
+ * Mounted after `host.toast.el` because Oat mounts `el.cloneNode(true)`, which
+ * drops listeners and Solid reactive ownership. Uses `clippedText` directly
+ * (exception 4 in `~/styles/shared.css.ts`) inside a `<Tooltip showWhen="clipped">`
+ * wrapping the `<button>` so hover on any part of the button and keyboard focus
+ * on the button open the full-label tooltip when the inner label clips.
  */
-function appendToastAction(el: HTMLElement, action: ToastAction) {
+function mountToastAction(mounted: HTMLElement, action: ToastAction) {
   const actions = document.createElement('div')
   actions.className = 'toast-actions'
   actions.style.gridColumn = '1 / -1'
+  actions.style.minWidth = '0'
+  actions.style.maxWidth = '100%'
   actions.style.display = 'flex'
   actions.style.flexWrap = 'wrap'
   actions.style.justifyContent = 'flex-end'
   actions.style.gap = 'var(--space-2)'
-  const button = document.createElement('button')
-  button.type = 'button'
-  button.className = 'outline small'
-  button.setAttribute('data-toast-action', '')
-  button.textContent = action.label
-  actions.appendChild(button)
-  el.appendChild(actions)
+  mounted.appendChild(actions)
+
+  const [exiting, setExiting] = createSignal(false)
+
+  const onClick = () => {
+    // A toast that is leaving runs nothing: its button stays on screen while
+    // it fades out, and one toast means one run.
+    if (mounted.hasAttribute('data-exiting'))
+      return
+    // Dismissed first, so an action that throws still takes its toast away.
+    // The click stays a user gesture for the action either way, which a
+    // clipboard write needs.
+    dismissToast(mounted)
+    action.run()
+  }
+
+  const disposeRoot = render(() => (
+    <Tooltip
+      text={exiting()
+        ? undefined
+        : action.label}
+      showWhen="clipped"
+    >
+      <button
+        type="button"
+        class="outline small"
+        data-toast-action=""
+        style={{ 'max-width': '100%', 'min-width': '0' }}
+        on:click={onClick}
+      >
+        <span class={`toast-action-label ${clippedText}`}>{action.label}</span>
+      </button>
+    </Tooltip>
+  ), actions)
+
+  let disposed = false
+  let observer: MutationObserver | undefined
+  const dispose = () => {
+    if (disposed)
+      return
+    disposed = true
+    observer?.disconnect()
+    toastActionLifecycles.delete(mounted)
+    disposeRoot()
+  }
+
+  // Oat's auto-dismiss timer removes the toast without calling `dismissToast`,
+  // and tests can clear the container directly. Watch both `data-exiting` and
+  // parent disconnection so the tooltip suppresses on fade-out and the Solid
+  // root never leaks after the toast leaves the DOM.
+  observer = new MutationObserver(() => {
+    if (!mounted.isConnected) {
+      dispose()
+      return
+    }
+    if (mounted.hasAttribute('data-exiting'))
+      setExiting(true)
+  })
+  observer.observe(mounted, {
+    attributes: true,
+    attributeFilter: ['data-exiting'],
+  })
+  if (mounted.parentElement) {
+    observer.observe(mounted.parentElement, { childList: true })
+  }
+
+  toastActionLifecycles.set(mounted, {
+    onExit: () => setExiting(true),
+    dispose,
+  })
 }
 
 // A duration of 0 keeps the toast until the user dismisses it. Plain messages
@@ -281,9 +362,6 @@ function renderToast(
   closeBtn.textContent = '\u00D7'
   toast.appendChild(closeBtn)
 
-  if (action)
-    appendToastAction(toast, action)
-
   // Oat's toastEl() mounts `el.cloneNode(true)`, never the node it was handed,
   // and cloneNode copies attributes but not property-assigned handlers. So a
   // handler wired here, before the call, is dropped from the copy the user
@@ -302,17 +380,7 @@ function renderToast(
     liveSticky.set(message, mounted)
   }
   if (action) {
-    mounted.querySelector('[data-toast-action]')?.addEventListener('click', () => {
-      // A toast that is leaving runs nothing: its button stays on screen while
-      // it fades out, and one toast means one run.
-      if (mounted.hasAttribute('data-exiting'))
-        return
-      // Dismissed first, so an action that throws still takes its toast away.
-      // The click stays a user gesture for the action either way, which a
-      // clipboard write needs.
-      dismissToast(mounted)
-      action.run()
-    })
+    mountToastAction(mounted, action)
   }
 
   mounted.querySelector('[data-close]')?.addEventListener('click', () => {
@@ -355,10 +423,12 @@ function dismissToast(el: HTMLElement) {
     return
   }
   el.setAttribute('data-exiting', '')
+  toastActionLifecycles.get(el)?.onExit()
 
   const container = el.parentElement
   const cleanup = () => {
     el.remove()
+    toastActionLifecycles.get(el)?.dispose()
     if (container && container.children.length === 0) {
       container.hidePopover()
     }

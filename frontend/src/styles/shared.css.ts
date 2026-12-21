@@ -155,7 +155,7 @@ export const emptyState = style({
  * `~/components/common/ClippedText` pairs the two, and is what a caller should
  * reach for.
  *
- * Take this style directly in these three cases only, and record which one
+ * Take this style directly in these four cases only, and record which one
  * applies at the site:
  * 1. The label is not a plain string. It is arbitrary JSX, or it must hold a
  *    child element such as a link.
@@ -163,6 +163,9 @@ export const emptyState = style({
  *    receives no pointer events, or it is a drag image.
  * 3. The rule must reach an element that `ClippedText` does not render -- a
  *    `globalStyle` on a class that a rehype plugin emits, for example.
+ * 4. The label sits inside an interactive control wrapped in
+ *    `<Tooltip showWhen="clipped">`, so hover and keyboard focus on the whole
+ *    control open the tooltip while the inner label clips.
  *
  * A caller that renders through `ClippedText` must NOT compose this style into
  * the class it passes. The component already applies it, and a second owner

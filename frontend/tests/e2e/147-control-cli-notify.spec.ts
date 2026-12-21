@@ -170,4 +170,70 @@ test.describe('control CLI notify', () => {
       await expect(workspaceRow(page, workspaceId)).toHaveAttribute('data-active', 'true')
     })
   })
+
+  test('truncates a long action button label inside the toast card without overflowing', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    const longTitle = 'Refactoring the authentication middleware and session token persistence pipeline across workers'
+    const opened = await runCLI(cli, [
+      'terminal',
+      'open',
+      '--workspace',
+      authenticatedWorkspace.workspaceId,
+      '--worker',
+      leapmuxServer.workerId,
+      '--title',
+      longTitle,
+    ]) as OpenedTerminal
+    await expect(tabById(page, opened.id)).toBeVisible()
+    await tabById(page, authenticatedWorkspace.agentId).click()
+
+    await runCLI(cli, [
+      'notify',
+      'Long destination ready',
+      '--tab',
+      opened.id,
+    ])
+
+    const toast = notificationToast(page, 'Long destination ready')
+    const button = toast.getByRole('button', { name: `Open ${longTitle}` })
+    await expect(button).toBeVisible()
+
+    const geometry = await toast.evaluate((toastEl) => {
+      const btn = toastEl.querySelector<HTMLElement>('[data-toast-action]')!
+      const label = btn.querySelector<HTMLElement>('.toast-action-label')
+      const toastRect = toastEl.getBoundingClientRect()
+      const btnRect = btn.getBoundingClientRect()
+      return {
+        toastLeft: toastRect.left,
+        toastRight: toastRect.right,
+        toastWidth: toastRect.width,
+        btnLeft: btnRect.left,
+        btnRight: btnRect.right,
+        btnWidth: btnRect.width,
+        hasLabelSpan: label !== null,
+        labelTextOverflow: label
+          ? getComputedStyle(label).textOverflow
+          : '',
+        labelClipped: label
+          ? label.scrollWidth > label.clientWidth
+          : false,
+      }
+    })
+
+    expect(geometry.btnLeft).toBeGreaterThanOrEqual(geometry.toastLeft)
+    expect(geometry.btnRight).toBeLessThanOrEqual(geometry.toastRight + 0.5)
+    expect(geometry.btnWidth).toBeLessThan(geometry.toastWidth)
+    expect(geometry.hasLabelSpan).toBe(true)
+    expect(geometry.labelTextOverflow).toBe('ellipsis')
+    expect(geometry.labelClipped).toBe(true)
+
+    await button.hover()
+    const tooltip = page.getByRole('tooltip')
+    await expect(tooltip).toBeVisible()
+    await expect(tooltip).toHaveText(`Open ${longTitle}`)
+
+    await button.click()
+    await expect(tooltip).toBeHidden()
+    await expect(tabById(page, opened.id)).toHaveAttribute('aria-selected', 'true')
+  })
 })
