@@ -84,11 +84,15 @@ export function formatPercent(ratio: number, decimals = 0): string {
 /** Formats a native credit or wallet amount from micro-units (`1_000_000` = 1 unit). */
 export function formatNativeAmount(micros: bigint, currency: string): string {
   const value = Number(micros) / 1_000_000
+  const sign = value < 0
+    ? '-'
+    : ''
+  const abs = Math.abs(value)
   const upper = currency.trim().toUpperCase()
   if (upper === 'USD' || upper === '$')
-    return `$${value.toFixed(2)}`
+    return `${sign}$${abs.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
   if (upper === 'CNY' || upper === 'RMB' || upper === '¥')
-    return `¥${value.toFixed(2)}`
+    return `${sign}¥${abs.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
   const formatted = Math.abs(value - Math.round(value)) < 0.005
     ? Math.round(value).toLocaleString('en-US')
     : value.toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 2 })

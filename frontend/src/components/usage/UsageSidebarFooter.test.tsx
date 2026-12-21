@@ -527,6 +527,7 @@ describe('UsageSidebarFooter', () => {
 
     const urgency = screen.getByTestId('usage-strip-urgency')
     expect(urgency.className.split(/\s+/)).toContain(clippedText)
+    expect(urgency.textContent).not.toMatch(/^Claude\b/)
 
     vi.useFakeTimers()
     try {

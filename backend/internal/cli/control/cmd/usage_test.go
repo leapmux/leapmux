@@ -1092,6 +1092,10 @@ func TestFormatUsageCost_BoundaryCases(t *testing.T) {
 	assert.Equal(t, "Credits", formatSessionCost(0, leapmuxv1.UsageCostSource_USAGE_COST_SOURCE_UNSPECIFIED, 100, 500_000))
 	assert.Equal(t, "~$0.0025", formatSessionCost(2_500, leapmuxv1.UsageCostSource_USAGE_COST_SOURCE_USER_OVERRIDE, 100, 0))
 	assert.Equal(t, "~$1.20", formatSessionCost(1_200_000, leapmuxv1.UsageCostSource_USAGE_COST_SOURCE_SERVER_ESTIMATE, 100, 0))
+	assert.Equal(t, "$1,234.56", formatUSDMicros(1_234_560_000))
+	assert.Equal(t, "$91,388.27", formatUSDMicros(91_388_270_000))
+	assert.Equal(t, "-$30,289.18", formatUSDMicros(-30_289_180_000))
+	assert.Equal(t, "$1,250.00 / $5,000.00", formatQuotaAmount(1_250_000_000, 5_000_000_000, nil, "USD"))
 }
 
 func TestUsageCLI_RegressionPriorPeriodOnlyOverlapAndLimitOverflow(t *testing.T) {

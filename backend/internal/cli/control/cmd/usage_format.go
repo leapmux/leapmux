@@ -164,11 +164,42 @@ func formatUSDMicros(micros int64) string {
 	if micros == 0 {
 		return "$0.00"
 	}
-	usd := float64(micros) / 1e6
-	if math.Abs(usd) < 0.01 {
-		return fmt.Sprintf("$%.4f", usd)
+	sign := ""
+	if micros < 0 {
+		sign = "-"
 	}
-	return fmt.Sprintf("$%.2f", usd)
+	abs := math.Abs(float64(micros)) / 1e6
+	if abs < 0.01 {
+		return fmt.Sprintf("%s$%.4f", sign, abs)
+	}
+	return fmt.Sprintf("%s$%s", sign, formatGroupedDecimal(fmt.Sprintf("%.2f", abs)))
+}
+
+// formatGroupedDecimal inserts 3-digit comma separators into the integer part
+// of a non-negative decimal string (e.g. "91388.27" -> "91,388.27").
+func formatGroupedDecimal(raw string) string {
+	intPart, fracPart, hasDot := strings.Cut(raw, ".")
+	n := len(intPart)
+	if n <= 3 {
+		return raw
+	}
+	var b strings.Builder
+	b.Grow(len(raw) + (n-1)/3)
+	lead := n % 3
+	if lead > 0 {
+		b.WriteString(intPart[:lead])
+	}
+	for i := lead; i < n; i += 3 {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(intPart[i : i+3])
+	}
+	if hasDot {
+		b.WriteByte('.')
+		b.WriteString(fracPart)
+	}
+	return b.String()
 }
 
 func formatCreditsMicros(micros int64, unit string) string {

@@ -7,6 +7,8 @@ weight: 11
 
 The **Usage** view aggregates token metrics, estimated API-equivalent costs, subscription quota headroom, credit balances, active burning tabs, and scheduled usage-limit retries across all connected Workers and coding-agent providers. Open it at any time with `Cmd+U` (`Ctrl+U` on Linux and Windows), from the collapsible **Usage** section in the left sidebar, or from the collapsed sidebar rail pill.
 
+{{< video-clip src="usage-dashboard" alt="Walkthrough of the Usage dashboard toggling Cache Read on the daily stacked chart, switching to Limits to inspect rolling quota windows and credit balances, expanding a session in Sessions to inspect per-turn token buckets, and opening the frosted sidebar Usage Limits quick popover" caption="Inspect daily token buckets and cache efficiency in Overview, rolling quota windows and balances in Limits, per-turn breakdowns in Sessions, and live headroom from the sidebar quick popover." >}}
+
 ## Sidebar Usage section and quick popover
 
 {{< tip-of-the-day >}}

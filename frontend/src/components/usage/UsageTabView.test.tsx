@@ -1288,6 +1288,11 @@ describe('UsageTabView', () => {
     expect(overageNote.textContent).toContain('30.0M')
     expect(overageNote.textContent).toContain('21.4%')
     expect(overageNote.textContent).toContain('Overage')
+
+    // Redundant provider prefix ("Codex Credits" under "Codex") is stripped cleanly on Overview & Limits cards.
+    const tightestStrip = screen.getByTestId('usage-tightest-limits-strip')
+    expect(tightestStrip.textContent).not.toContain('Codex · Codex')
+    expect(tightestStrip.textContent).toContain('Credits')
     expect(screen.getByTestId('usage-tightest-limits-strip').textContent).toContain('Overage active')
 
     // Limits shows Codex balance inline on the account card, Overage active on the balance-only card, and Unlimited for Copilot.

@@ -13,6 +13,7 @@ export const CLIP_KEYS = [
   'queue',
   'navigation',
   'browser',
+  'usage',
 ] as const
 
 export type ClipKey = typeof CLIP_KEYS[number]

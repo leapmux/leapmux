@@ -34,20 +34,39 @@ function compactProviderName(snap: DeduplicatedQuotaSnapshot): string {
   return full.replace(/\s+(Code|CLI|Harness|Build)$/i, '')
 }
 
-function urgencyHint(snap: DeduplicatedQuotaSnapshot, redactPii: boolean): { text: string, tone: 'danger' | 'warn' | 'muted' } | null {
-  const prov = compactProviderName(snap)
+function urgencyHint(
+  snap: DeduplicatedQuotaSnapshot,
+  redactPii: boolean,
+  omitProvider: boolean,
+): { text: string, tone: 'danger' | 'warn' | 'muted' } | null {
+  const prov = omitProvider
+    ? ''
+    : compactProviderName(snap)
   const acct = !redactPii && snap.account?.displayLabel
-    ? ` ${snap.account.displayLabel}`
+    ? snap.account.displayLabel
     : ''
+  const prefix = [prov, acct].filter(Boolean).join(' ')
+  const withPrefix = (suffix: string) => prefix
+    ? `${prefix} ${suffix}`
+    : suffix
   if (snap.pace.etaLabel === 'Limit reached') {
-    return { text: `${prov}${acct} limit reached`, tone: 'danger' }
+    return {
+      text: withPrefix('limit reached'),
+      tone: 'danger',
+    }
   }
   if (snap.pace.runsOutBeforeReset && snap.pace.etaLabel) {
     const suffix = snap.pace.etaLabel.replace(/^Runs out in /, '')
-    return { text: `${prov}${acct} ${suffix} left`, tone: 'danger' }
+    return {
+      text: withPrefix(`${suffix} left`),
+      tone: 'danger',
+    }
   }
   if (snap.pace.paceDelta !== null && snap.pace.paceDelta > 0.08) {
-    return { text: `${prov}${acct} +${Math.round(snap.pace.paceDelta * 100)}% above pace`, tone: 'warn' }
+    return {
+      text: withPrefix(`+${Math.round(snap.pace.paceDelta * 100)}% above pace`),
+      tone: 'warn',
+    }
   }
   return null
 }
@@ -80,9 +99,10 @@ export function UsageSidebarFooter(props: UsageSidebarFooterProps): JSX.Element 
   const visibleMeters = createMemo(() => quotas().tightestWindows.slice(0, 3))
   const overflowCount = createMemo(() => Math.max(0, quotas().tightestWindows.length - visibleMeters().length))
   const topUrgency = createMemo(() => {
-    const first = visibleMeters()[0]
+    const meters = visibleMeters()
+    const first = meters[0]
     return first
-      ? urgencyHint(first, redactPii())
+      ? urgencyHint(first, redactPii(), meters.length === 1)
       : null
   })
 

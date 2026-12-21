@@ -20,6 +20,7 @@ import {
   formatUsageCost,
   formatUsdMicros,
   isBalanceOnlyCreditQuota,
+  stripRedundantProviderPrefix,
   UNASSIGNED_WORKSPACE_LABEL,
 } from '~/lib/usageAggregation'
 import { UsageHeatmap } from './UsageHeatmap'
@@ -95,9 +96,10 @@ function limitCardMeta(item: DeduplicatedQuotaSnapshot, nowMs: number): {
 } {
   const providerName = agentProviderLabel(item.agentProvider)
   const acct = item.account?.displayLabel || item.account?.planTier || ''
+  const bucketLabel = stripRedundantProviderPrefix(item.snapshot.label || item.bucketKey, providerName)
   const title = acct
-    ? `${providerName} · ${acct} (${item.snapshot.label || item.bucketKey})`
-    : `${providerName} · ${item.snapshot.label || item.bucketKey}`
+    ? `${providerName} · ${acct} (${bucketLabel})`
+    : `${providerName} · ${bucketLabel}`
 
   const resetText = formatQuotaResetLabel(item.snapshot.resetsAt, item.snapshot.resetsOn, nowMs)
 

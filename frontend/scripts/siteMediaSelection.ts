@@ -20,6 +20,7 @@ export const CLIP_MEDIA_NAMES: Readonly<Record<ClipKey, string>> = {
   queue: 'input-queue-steering',
   navigation: 'transcript-navigation',
   browser: 'browser-tab-workflow',
+  usage: 'usage-dashboard',
 }
 
 /** Whether a clip depends on the seeded wsMain 3-tile workspace. */
@@ -31,6 +32,7 @@ const CLIP_NEEDS_MAIN_WORKSPACE: Readonly<Record<ClipKey, boolean>> = {
   queue: true,
   navigation: false,
   browser: false,
+  usage: true,
 }
 
 export type ScreenshotGroup

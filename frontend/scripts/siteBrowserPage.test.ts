@@ -64,6 +64,7 @@ describe('startSiteBrowserPageServer', () => {
     expect(response.headers['cache-control']).toBe('no-store')
     expect(Number(response.headers['content-length'])).toBe(Buffer.byteLength(response.body, 'utf8'))
     expect(response.body).toContain(`<title>${SETTINGS_PAGE_TITLE}</title>`)
+    expect(response.body).toMatch(/<link rel="icon" href="data:image\/svg\+xml,/)
   })
 
   it('keeps the query of the settings page out of the path it matches', async () => {

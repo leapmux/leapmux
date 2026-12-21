@@ -113,8 +113,10 @@ function formatAxisValue(value: number, metric: UsageChartMetric): string {
   }
   if (metric === 'cost') {
     const usd = value / 1_000_000
+    if (usd >= 10_000)
+      return `$${(usd / 1_000).toFixed(1)}K`
     if (usd >= 100)
-      return `$${Math.round(usd)}`
+      return `$${Math.round(usd).toLocaleString('en-US')}`
     if (usd >= 1) {
       return `$${usd.toFixed(usd >= 10
         ? 0

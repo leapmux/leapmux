@@ -617,12 +617,16 @@ function finalizeCostSummary(acc: CostAccumulator): UsageCostSummary {
   }
 }
 
-/** Formats micro-USD (1 USD = 1_000_000 micros) as a fixed currency string. */
+/** Formats micro-USD (1 USD = 1_000_000 micros) as a comma-grouped currency string. */
 export function formatUsdMicros(micros: bigint): string {
   const usd = Number(micros) / 1_000_000
-  if (usd > 0 && usd < 0.01)
-    return `$${usd.toFixed(4)}`
-  return `$${usd.toFixed(2)}`
+  const sign = usd < 0
+    ? '-'
+    : ''
+  const abs = Math.abs(usd)
+  if (abs > 0 && abs < 0.01)
+    return `${sign}$${abs.toFixed(4)}`
+  return `${sign}$${abs.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 }
 
 /** Formats a quota amount in micro-units using USD formatting or the provider's native unit. */
@@ -1807,4 +1811,23 @@ export function deduplicateQuotas(
     tightestWindows,
     pooledProviders,
   }
+}
+
+/**
+ * Strip a redundant leading provider name (e.g. `"Codex Credits"` under a
+ * `"Codex"` header -> `"Credits"`) when the provider is already displayed.
+ */
+export function stripRedundantProviderPrefix(label: string, providerName: string): string {
+  const trimmed = label.trim()
+  const prov = providerName.trim()
+  if (!trimmed || !prov)
+    return trimmed
+  const lower = trimmed.toLowerCase()
+  const lowerProv = prov.toLowerCase()
+  if (lower.startsWith(lowerProv)) {
+    const rest = trimmed.slice(prov.length).replace(/^[\s·:\-—]+/, '').trim()
+    if (rest)
+      return rest
+  }
+  return trimmed
 }

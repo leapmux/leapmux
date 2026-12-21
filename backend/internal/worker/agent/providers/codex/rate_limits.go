@@ -370,18 +370,21 @@ func codexRateLimitStatusToProto(status string) leapmuxv1.UsageQuotaStatus {
 
 func codexQuotaBucketLabel(limitID, limitName, rateLimitType string) string {
 	windowLabel := rateLimitType
+	fullWindowLabel := rateLimitType
 	switch rateLimitType {
 	case contracts.RateLimitTypeFiveHour:
 		windowLabel = "5h"
+		fullWindowLabel = "5-hour window"
 	case contracts.RateLimitTypeSevenDay:
 		windowLabel = "7d"
+		fullWindowLabel = "7-day window"
 	}
 	prefix := strings.TrimSpace(limitName)
 	if prefix == "" && !isCodexPrimaryLimitID(limitID) {
 		prefix = strings.TrimSpace(limitID)
 	}
-	if prefix == "" {
-		return windowLabel
+	if prefix == "" || strings.EqualFold(prefix, rateLimitType) {
+		return fullWindowLabel
 	}
 	return prefix + " " + windowLabel
 }
@@ -452,7 +455,7 @@ func codexSnapshotToQuotaObservations(
 			out = append(out, agent.UsageQuotaObservation{
 				BucketKey:             quotaLimitID + ":credits",
 				PrimitiveKind:         leapmuxv1.UsageQuotaPrimitive_USAGE_QUOTA_PRIMITIVE_CREDIT_BALANCE,
-				Label:                 "Codex Credits",
+				Label:                 "Credits",
 				AmountRemainingMicros: remPtr,
 				AmountCurrency:        "USD",
 				Status:                status,

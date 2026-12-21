@@ -34,12 +34,12 @@ export async function captureUsageViews(
   await waitForTheme(page, 'light')
   await resetLeftSidebarScroll(page)
 
-  // Wait for passive quota observations from the completed turns to reach the sidebar strip.
+  // Wait for Claude, Codex, and OpenCode quota meters to reach the sidebar strip.
   const stripTrigger = page.locator('[data-testid="usage-sidebar-strip-trigger"]:visible').first()
   await stripTrigger.waitFor({ state: 'visible', timeout: 15_000 })
-  await waitFor('usage sidebar strip populated with quota meters', async () => {
+  await waitFor('usage sidebar strip populated with Claude, Codex, and OpenCode meters', async () => {
     const text = await stripTrigger.textContent()
-    return Boolean(text && text.includes('%'))
+    return Boolean(text && text.includes('Claude') && text.includes('Codex') && text.includes('OpenCode'))
   }, 15_000)
 
   // 1. Sidebar Usage section + frosted quick popover (light & dark).

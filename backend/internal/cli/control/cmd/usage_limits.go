@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -474,9 +475,13 @@ func formatQuotaAmount(usedMicros, limitMicros int64, remainingMicros *int64, cu
 		v := float64(micros) / 1e6
 		switch strings.ToUpper(unit) {
 		case "USD":
-			return fmt.Sprintf("$%.2f", v)
+			return formatUSDMicros(micros)
 		case "CNY":
-			return fmt.Sprintf("CNY %.2f", v)
+			sign := ""
+			if micros < 0 {
+				sign = "-"
+			}
+			return fmt.Sprintf("%sCNY %s", sign, formatGroupedDecimal(fmt.Sprintf("%.2f", math.Abs(v))))
 		case "":
 			return fmt.Sprintf("%.2f", v)
 		default:

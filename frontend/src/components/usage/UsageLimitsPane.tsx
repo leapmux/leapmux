@@ -14,7 +14,7 @@ import { Icon } from '~/components/common/Icon'
 import { showInfoToast, showWarnToast } from '~/components/common/Toast'
 import { Tooltip } from '~/components/common/Tooltip'
 import { UsageQuotaProvenance } from '~/generated/proto/leapmux/v1/usage_pb'
-import { formatCreditQuotaReadout, isBalanceOnlyCreditQuota } from '~/lib/usageAggregation'
+import { formatCreditQuotaReadout, isBalanceOnlyCreditQuota, stripRedundantProviderPrefix } from '~/lib/usageAggregation'
 import {
   formatCompactTokens,
   formatNativeAmount,
@@ -413,7 +413,7 @@ export function UsageLimitsPane(props: UsageLimitsPaneProps): JSX.Element {
                       {credit => (
                         <div class={styles.meterHeader} data-testid={`usage-account-balance-${credit.bucketKey}`}>
                           <span>
-                            <strong>{credit.snapshot.label || credit.bucketKey}</strong>
+                            <strong>{stripRedundantProviderPrefix(credit.snapshot.label || credit.bucketKey, agentProviderLabel(credit.agentProvider))}</strong>
                             <Show when={credit.snapshot.isUsingOverage}>
                               {' '}
                               <span class={`${styles.tag} ${styles.tagWarn}`}>Overage active</span>
@@ -485,7 +485,7 @@ export function UsageLimitsPane(props: UsageLimitsPaneProps): JSX.Element {
                       <>
                         <div class={styles.meterHeader}>
                           <span>
-                            {credit.snapshot.label || credit.bucketKey}
+                            {stripRedundantProviderPrefix(credit.snapshot.label || credit.bucketKey, agentProviderLabel(credit.agentProvider))}
                             <Show when={credit.snapshot.isUsingOverage}>
                               {' '}
                               <span class={`${styles.tag} ${styles.tagWarn}`}>Overage active</span>
@@ -504,7 +504,7 @@ export function UsageLimitsPane(props: UsageLimitsPaneProps): JSX.Element {
                       variant="full"
                       label={(
                         <span>
-                          {credit.snapshot.label || credit.bucketKey}
+                          {stripRedundantProviderPrefix(credit.snapshot.label || credit.bucketKey, agentProviderLabel(credit.agentProvider))}
                           <Show when={credit.snapshot.isUsingOverage}>
                             {' '}
                             <span class={`${styles.tag} ${styles.tagWarn}`}>Overage active</span>

@@ -23,6 +23,7 @@ import {
   detectOverlappingWorkers,
   formatCreditQuotaReadout,
   formatUsageCost,
+  formatUsdMicros,
   isBalanceOnlyCreditQuota,
   mergeUsageOverviews,
   planWeightForTier,
@@ -1086,5 +1087,14 @@ describe('deduplicateQuotas', () => {
     expect(digestMerged.totalTokens).toBe(1000n)
     expect(digestMerged.overageTokens).toBe(400n)
     expect(digestMerged.overageShare).toBeCloseTo(0.4, 6)
+  })
+
+  it('formats USD amounts with 3-digit comma separators across magnitudes', () => {
+    expect(formatUsdMicros(0n)).toBe('$0.00')
+    expect(formatUsdMicros(2_500n)).toBe('$0.0025')
+    expect(formatUsdMicros(18_500_000n)).toBe('$18.50')
+    expect(formatUsdMicros(1_234_560_000n)).toBe('$1,234.56')
+    expect(formatUsdMicros(91_388_270_000n)).toBe('$91,388.27')
+    expect(formatUsdMicros(-30_289_180_000n)).toBe('-$30,289.18')
   })
 })
