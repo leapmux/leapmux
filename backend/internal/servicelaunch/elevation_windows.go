@@ -3,13 +3,13 @@
 package servicelaunch
 
 import (
+	"bufio"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"os"
 	"runtime"
@@ -33,11 +33,14 @@ const nativeHelperFlag = "--native-service-helper"
 type nativeOperation string
 
 const (
-	nativeInstallService  nativeOperation = "install-service"
-	nativeRemoveService   nativeOperation = "remove-service"
-	nativeGrantBatchRight nativeOperation = "grant-batch-right"
-	nativeInstallTask     nativeOperation = "install-task"
-	nativeRemoveTask      nativeOperation = "remove-task"
+	nativeGrantServiceRight      nativeOperation = "grant-service-right"
+	nativePreparedInstallService nativeOperation = "install-prepared-service"
+	nativePreparedInstallTask    nativeOperation = "install-prepared-task"
+	nativeInstallService         nativeOperation = "install-service"
+	nativeRemoveService          nativeOperation = "remove-service"
+	nativeGrantBatchRight        nativeOperation = "grant-batch-right"
+	nativeInstallTask            nativeOperation = "install-task"
+	nativeRemoveTask             nativeOperation = "remove-task"
 )
 
 type nativeOperationRequest struct {
@@ -77,23 +80,42 @@ func runElevatedOperation(ctx context.Context, request nativeOperationRequest) (
 }
 
 func runElevatedOperationWithHelper(ctx context.Context, helper string, request nativeOperationRequest) (result error) {
-	if err := ctx.Err(); err != nil {
+	op, err := prepareNativeOperation(ctx, helper, request)
+	if err != nil {
 		return err
+	}
+	defer func() { result = errors.Join(result, op.Close()) }()
+	return op.Commit(ctx)
+}
+
+type preparedNativeOperation struct {
+	connection net.Conn
+	reader     *bufio.Reader
+	process    windows.Handle
+	local      func(context.Context) error
+	finished   bool
+}
+
+// The caller owns any password used by an in-process operation until Close.
+func prepareNativeOperation(ctx context.Context, helper string, request nativeOperationRequest) (op *preparedNativeOperation, result error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	if err := validateNativeOperation(request, lifecycle.CurrentAccountID()); err != nil {
-		return err
+		return nil, err
 	}
-	// Native definitions consume the private specification at launch. The
-	// privileged helper needs no provider environment or runtime overrides.
 	request.Spec.RuntimeArguments = nil
 	request.Spec.RuntimeEnvironment = nil
 	request.Spec.EnvironmentFile = nil
 	if windows.GetCurrentProcessToken().IsElevated() {
-		return executeNativeOperation(ctx, request)
+		if request.Operation.install() && !sameWindowsExecutable(request.Spec.Executable) {
+			return nil, errors.New("the native installation request must run this LeapMux executable")
+		}
+		return &preparedNativeOperation{local: func(ctx context.Context) error { return executeNativeOperation(ctx, request) }}, nil
 	}
 	var nonce [16]byte
 	if _, err := rand.Read(nonce[:]); err != nil {
-		return err
+		return nil, err
 	}
 	pipe := nativeHelperPipePrefix + hex.EncodeToString(nonce[:])
 	sid := lifecycle.CurrentAccountID()
@@ -102,57 +124,132 @@ func runElevatedOperationWithHelper(ctx context.Context, helper string, request 
 		InputBufferSize:    65536, OutputBufferSize: 65536,
 	})
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer func() { result = errors.Join(result, listener.Close()) }()
-	process, err := launchElevatedHelper(helper, pipe, os.Getpid())
-	if err != nil {
-		return err
-	}
-	defer func() { result = errors.Join(result, windows.CloseHandle(process)) }()
-	// Authorization finishes before this deadline begins.
-	operationCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
-	defer cancel()
+	p := &preparedNativeOperation{}
 	defer func() {
-		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cleanupCancel()
-		result = errors.Join(result, waitNativeHelper(cleanupCtx, process))
-	}()
-	expected, err := windows.GetProcessId(process)
-	if err != nil {
-		return err
-	}
-	stopAccept := context.AfterFunc(operationCtx, func() { _ = listener.Close() })
-	defer stopAccept()
-	var connection net.Conn
-	for {
-		connection, err = listener.Accept()
-		if err != nil {
-			return errors.Join(err, operationCtx.Err())
+		if result != nil {
+			result = errors.Join(result, p.Close())
+			op = nil
 		}
-		peer, err := pipePeerProcess(connection, true)
+	}()
+	defer func() { result = errors.Join(result, listener.Close()) }()
+	p.process, err = launchElevatedHelper(helper, pipe, os.Getpid())
+	if err != nil {
+		return nil, err
+	}
+	expected, err := windows.GetProcessId(p.process)
+	if err != nil {
+		return nil, err
+	}
+	prepareCtx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	stop := context.AfterFunc(prepareCtx, func() { _ = listener.Close() })
+	defer stop()
+	for {
+		conn, err := listener.Accept()
+		if err != nil {
+			return nil, errors.Join(err, prepareCtx.Err())
+		}
+		peer, err := pipePeerProcess(conn, true)
 		if err == nil && peer == expected {
+			p.connection = conn
 			break
 		}
-		_ = connection.Close()
+		_ = conn.Close()
 		if err != nil {
-			return err
+			return nil, err
 		}
 	}
-	defer func() { result = errors.Join(result, connection.Close()) }()
-	stopIO := context.AfterFunc(operationCtx, func() { _ = connection.Close() })
-	defer stopIO()
-	if err := json.NewEncoder(connection).Encode(request); err != nil {
-		return errors.Join(err, operationCtx.Err())
+	p.reader = bufio.NewReaderSize(p.connection, 65536)
+	if err := p.exchange(prepareCtx, request); err != nil {
+		return nil, err
+	}
+	return p, nil
+}
+
+func (p *preparedNativeOperation) exchange(ctx context.Context, message any) error {
+	conn := p.connection
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
+	if err := json.NewEncoder(p.connection).Encode(message); err != nil {
+		return errors.Join(err, ctx.Err())
 	}
 	var reply nativeOperationReply
-	if err := json.NewDecoder(io.LimitReader(connection, 65536)).Decode(&reply); err != nil {
-		return errors.Join(err, operationCtx.Err())
+	if err := readNativeMessage(p.reader, &reply); err != nil {
+		return errors.Join(err, ctx.Err())
 	}
-	if reply.Error != "" {
+	if reply.Error != "" || reply.Code != 0 {
 		return &windowsOperationError{code: reply.Code, message: reply.Error}
 	}
+	return ctx.Err()
+}
+
+func (p *preparedNativeOperation) check() error {
+	if p.finished {
+		return errUnprepared
+	}
+	if p.local != nil {
+		return nil
+	}
+	state, err := windows.WaitForSingleObject(p.process, 0)
+	if err != nil {
+		return err
+	}
+	if state != uint32(windows.WAIT_TIMEOUT) {
+		return errors.New("the prepared helper exited before shutdown")
+	}
+	peer, err := pipePeerProcess(p.connection, true)
+	if err != nil {
+		return err
+	}
+	pid, err := windows.GetProcessId(p.process)
+	if err != nil || peer != pid {
+		return errors.New("the prepared helper connection changed")
+	}
 	return nil
+}
+
+type nativeDecision struct {
+	Commit bool `json:"commit"`
+}
+
+func (p *preparedNativeOperation) Commit(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := p.check(); err != nil {
+		return err
+	}
+	p.finished = true
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	if p.local != nil {
+		return p.local(ctx)
+	}
+	return p.exchange(ctx, nativeDecision{Commit: true})
+}
+
+func (p *preparedNativeOperation) Close() error {
+	var result error
+	if p.connection != nil {
+		if !p.finished {
+			if err := p.connection.SetWriteDeadline(time.Now().Add(5 * time.Second)); err == nil {
+				result = json.NewEncoder(p.connection).Encode(nativeDecision{})
+			}
+		}
+		result = errors.Join(result, p.connection.Close())
+		p.connection = nil
+	}
+	if p.process != 0 {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		result = errors.Join(result, waitNativeHelper(ctx, p.process), windows.CloseHandle(p.process))
+		p.process = 0
+	}
+	p.local = nil
+	p.finished = true
+	return result
 }
 
 func pipePeerProcess(connection net.Conn, client bool) (uint32, error) {
@@ -176,6 +273,15 @@ func pipePeerProcess(connection net.Conn, client bool) (uint32, error) {
 	return process, nil
 }
 
+func (op nativeOperation) install() bool {
+	switch op {
+	case nativeInstallService, nativeInstallTask, nativePreparedInstallService, nativePreparedInstallTask:
+		return true
+	default:
+		return false
+	}
+}
+
 func validateNativeOperation(request nativeOperationRequest, account string) error {
 	spec := request.Spec
 	if err := ValidateLaunchSpec(spec); err != nil {
@@ -192,18 +298,18 @@ func validateNativeOperation(request nativeOperationRequest, account string) err
 		return err
 	}
 	switch request.Operation {
-	case nativeInstallService, nativeRemoveService:
+	case nativeInstallService, nativePreparedInstallService, nativeGrantServiceRight, nativeRemoveService:
 		if spec.Startup != lifecycle.StartupBoot {
 			return fmt.Errorf("a Windows service requires boot startup")
 		}
-	case nativeGrantBatchRight, nativeInstallTask, nativeRemoveTask:
+	case nativeGrantBatchRight, nativeInstallTask, nativePreparedInstallTask, nativeRemoveTask:
 		if spec.Startup != lifecycle.StartupLogin {
 			return fmt.Errorf("the batch logon right requires login startup")
 		}
 	default:
 		return fmt.Errorf("the native operation is not supported")
 	}
-	installation := request.Operation == nativeInstallService || request.Operation == nativeInstallTask
+	installation := request.Operation.install()
 	if installation && len(request.Password) == 0 {
 		return fmt.Errorf("service setup requires the selected account password")
 	}
@@ -213,30 +319,58 @@ func validateNativeOperation(request nativeOperationRequest, account string) err
 	return nil
 }
 
+type nativeOperationActions struct {
+	grant          func(LaunchSpec, string) error
+	logon          func(LaunchSpec, []byte, uint32) error
+	installService func(context.Context, LaunchSpec, []byte) error
+	removeService  func(context.Context, LaunchSpec) error
+	installTask    func(context.Context, LaunchSpec, []byte) error
+	removeTask     func(context.Context, LaunchSpec) error
+}
+
 func executeNativeOperation(ctx context.Context, request nativeOperationRequest) error {
+	actions := nativeOperationActions{
+		grant: grantWindowsLogonRight, logon: validateWindowsLogon,
+		installService: upsertWindowsService, removeService: removeWindowsService,
+		installTask: upsertWindowsTask, removeTask: removeWindowsTask,
+	}
+	return actions.execute(ctx, request)
+}
+
+func (a nativeOperationActions) execute(ctx context.Context, request nativeOperationRequest) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	switch request.Operation {
+	case nativeGrantServiceRight:
+		return a.grant(request.Spec, "SeServiceLogonRight")
+	case nativePreparedInstallService:
+		if err := a.logon(request.Spec, request.Password, 5); err != nil {
+			return err
+		}
+		return a.installService(ctx, request.Spec, request.Password)
+	case nativePreparedInstallTask:
+		// upsertWindowsTask validates batch logon before registering the task.
+		return a.installTask(ctx, request.Spec, request.Password)
 	case nativeInstallService:
-		if err := grantWindowsLogonRight(request.Spec, "SeServiceLogonRight"); err != nil {
+		if err := a.grant(request.Spec, "SeServiceLogonRight"); err != nil {
 			return err
 		}
-		if err := validateWindowsLogon(request.Spec, request.Password, 5); err != nil {
+		if err := a.logon(request.Spec, request.Password, 5); err != nil {
 			return err
 		}
-		return upsertWindowsService(ctx, request.Spec, request.Password)
+		return a.installService(ctx, request.Spec, request.Password)
 	case nativeRemoveService:
-		return removeWindowsService(ctx, request.Spec)
+		return a.removeService(ctx, request.Spec)
 	case nativeGrantBatchRight:
-		return grantWindowsLogonRight(request.Spec, "SeBatchLogonRight")
+		return a.grant(request.Spec, "SeBatchLogonRight")
 	case nativeInstallTask:
-		if err := grantWindowsLogonRight(request.Spec, "SeBatchLogonRight"); err != nil {
+		if err := a.grant(request.Spec, "SeBatchLogonRight"); err != nil {
 			return err
 		}
-		return upsertWindowsTask(ctx, request.Spec, request.Password)
+		return a.installTask(ctx, request.Spec, request.Password)
 	case nativeRemoveTask:
-		return removeWindowsTask(ctx, request.Spec)
+		return a.removeTask(ctx, request.Spec)
 	default:
 		return fmt.Errorf("the native operation is not supported")
 	}
@@ -270,28 +404,74 @@ func RunNativeHelper(args []string) (bool, error) {
 		return true, err
 	}
 	defer func() { _ = connection.Close() }()
-	peer, err := pipePeerProcess(connection, false)
-	if err != nil || peer != uint32(parent) {
-		return true, fmt.Errorf("the native pipe server does not match the invoking process")
+	checks := nativeHelperChecks{
+		peer:    func(c net.Conn) (uint32, error) { return pipePeerProcess(c, false) },
+		account: nativeParentAccount, executable: sameWindowsExecutable,
 	}
-	account, err := nativeParentAccount(peer, parentStart)
+	return true, serveNativeHelper(ctx, connection, uint32(parent), parentStart, checks, executeNativeOperation, func() { os.Exit(1) })
+}
+
+type nativeHelperChecks struct {
+	peer       func(net.Conn) (uint32, error)
+	account    func(uint32, uint64) (string, error)
+	executable func(string) bool
+}
+
+func serveNativeHelper(ctx context.Context, connection net.Conn, parent uint32, parentStart uint64, checks nativeHelperChecks, execute func(context.Context, nativeOperationRequest) error, terminate func()) error {
+	peer, err := checks.peer(connection)
+	if err != nil || peer != parent {
+		return fmt.Errorf("the native pipe server does not match the invoking process")
+	}
+	account, err := checks.account(peer, parentStart)
 	if err != nil {
-		return true, err
+		return err
 	}
-	stopIO := context.AfterFunc(ctx, func() { _ = connection.Close() })
-	defer stopIO()
-	decoder := json.NewDecoder(io.LimitReader(connection, 16<<20))
-	decoder.DisallowUnknownFields()
+	deadline, _ := ctx.Deadline()
+	if err := connection.SetDeadline(deadline); err != nil {
+		return err
+	}
+	reader := bufio.NewReaderSize(connection, 16<<20)
 	var request nativeOperationRequest
-	if err := decoder.Decode(&request); err != nil {
-		return true, fmt.Errorf("the native helper received an invalid request")
+	defer func() { clear(request.Password) }()
+	if err := readNativeMessage(reader, &request); err != nil {
+		return err
 	}
-	defer clear(request.Password)
+	if request.Spec.RuntimeArguments != nil || request.Spec.RuntimeEnvironment != nil || request.Spec.EnvironmentFile != nil {
+		return errors.New("a native helper cannot accept runtime overrides")
+	}
 	if err := validateNativeOperation(request, account); err != nil {
-		return true, err
+		return err
 	}
-	if (request.Operation == nativeInstallService || request.Operation == nativeInstallTask) && !sameWindowsExecutable(request.Spec.Executable) {
-		return true, fmt.Errorf("the native installation request must run this LeapMux executable")
+	if request.Operation.install() && !checks.executable(request.Spec.Executable) {
+		return errors.New("the native installation request must run this LeapMux executable")
+	}
+	if err := json.NewEncoder(connection).Encode(nativeOperationReply{}); err != nil {
+		return err
+	}
+	// Other prompts and the shutdown wait can exceed the I/O deadline.
+	// Only the parent holds the other endpoint. Its exit also ends this read.
+	if err := connection.SetDeadline(time.Time{}); err != nil {
+		return err
+	}
+	var decision nativeDecision
+	if err := readNativeMessage(reader, &decision); err != nil {
+		return errors.New("invalid native helper decision")
+	}
+	if !decision.Commit {
+		return nil
+	}
+	confirmedAccount, err := checks.account(peer, parentStart)
+	if err != nil {
+		return err
+	}
+	if confirmedAccount != account {
+		return errors.New("the native helper parent account changed")
+	}
+	execution, finish := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer finish()
+	deadline, _ = execution.Deadline()
+	if err := connection.SetWriteDeadline(deadline); err != nil {
+		return err
 	}
 	// A configuration helper must not outlive its parent while a native call
 	// blocks. Closing the private pipe ends this helper process; it never ends
@@ -300,24 +480,27 @@ func RunNativeHelper(args []string) (bool, error) {
 	watcherDone := make(chan struct{})
 	go func() {
 		defer close(watcherDone)
-		_, _ = io.Copy(io.Discard, connection)
-		if !complete.Load() {
-			os.Exit(1)
+		if _, err := reader.ReadByte(); err == nil || !complete.Load() {
+			// Any input after commit violates the protocol. A read failure
+			// during execution also means the parent can no longer receive a reply.
+			finish()
+			_ = connection.Close()
+			terminate()
 		}
 	}()
-	stopDeadline := context.AfterFunc(ctx, func() {
-		if !complete.Load() {
-			os.Exit(1)
+	stopDeadline := context.AfterFunc(execution, func() {
+		if errors.Is(execution.Err(), context.DeadlineExceeded) && !complete.Load() {
+			terminate()
 		}
 	})
 	defer stopDeadline()
-	operationErr := executeNativeOperation(ctx, request)
+	operationErr := execute(execution, request)
 	complete.Store(true)
 	reply := nativeOperationReply{}
 	if operationErr != nil {
 		reply.Code = credentialErrorCode(operationErr)
 		if reply.Code == 0 {
-			reply.Error = fmt.Sprintf("Windows could not complete %s: %v", request.Operation, operationErr)
+			reply.Error = nativeFailureMessage(string(request.Operation), operationErr)
 		} else {
 			reply.Error = fmt.Sprintf("Windows could not complete %s (code %d): %v", request.Operation, reply.Code, syscall.Errno(reply.Code))
 		}
@@ -329,7 +512,7 @@ func RunNativeHelper(args []string) (bool, error) {
 	writeErr := json.NewEncoder(connection).Encode(reply)
 	closeErr := connection.Close()
 	<-watcherDone
-	return true, errors.Join(writeErr, closeErr)
+	return errors.Join(writeErr, closeErr)
 }
 
 func nativeParentAccount(processID uint32, expectedStart uint64) (string, error) {

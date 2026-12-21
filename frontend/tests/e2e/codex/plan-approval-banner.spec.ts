@@ -72,7 +72,7 @@ codexTest.describe('Codex Plan Mode Prompt', () => {
     await expect(pills.getByRole('radio', { name: 'Bypass' })).toHaveAttribute('aria-checked', 'false')
 
     await enterControlFeedback(page, REVISE_PLAN_PROMPT)
-    await expect(planReviewButton(page, 'reject')).toHaveText('Send feedback')
+    await expect(planReviewButton(page, 'reject')).toHaveText('Send Feedback')
     await expect(planReviewButton(page, 'approve')).toHaveCount(0)
     await expect(control('plan-clear-context-checkbox')).toHaveCount(0)
     await expect(control('control-permissions-pill-group')).toHaveCount(0)

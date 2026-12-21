@@ -58,6 +58,20 @@ func Stop(ctx context.Context, role Role, dataDirectory string) (bool, error) {
 	return stopWithRequester(ctx, role, dataDirectory, RequestStop)
 }
 
+// StopAttempt refuses a replacement even if the first endpoint closes
+// without replying and discovery reads a different runtime record.
+func StopAttempt(ctx context.Context, role Role, dataDirectory, attemptID string) (bool, error) {
+	if attemptID == "" {
+		return false, errors.New("a stop requires a nonempty attempt ID")
+	}
+	return stopWithRequester(ctx, role, dataDirectory, func(ctx context.Context, r RuntimeRecord) (StopResponse, error) {
+		if r.AttemptID != attemptID {
+			return StopResponse{}, errors.New("the running attempt changed before shutdown")
+		}
+		return RequestStop(ctx, r)
+	})
+}
+
 func stopWithRequester(ctx context.Context, role Role, dataDirectory string, request func(context.Context, RuntimeRecord) (StopResponse, error)) (bool, error) {
 	var response StopResponse
 	var record RuntimeRecord

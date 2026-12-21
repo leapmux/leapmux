@@ -40,7 +40,7 @@ export const SshHostKeyDialog: Component<SshHostKeyDialogProps> = (props) => {
   const title = () => (isChanged()
     ? 'SSH host key changed'
     : 'Verify SSH host key')
-  const trustLabel = () => props.actionLabel || 'Trust & connect'
+  const trustLabel = () => props.actionLabel || 'Trust & Connect'
   const resetHint = () => {
     const gw = props.gatewayName?.trim()
     return gw

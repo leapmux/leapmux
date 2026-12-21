@@ -86,7 +86,7 @@ export const SshAuthDialog: Component<SshAuthDialogProps> = (props) => {
       return 'Unlock'
     if (isHardwarePin())
       return 'Continue'
-    return 'Sign in'
+    return 'Sign In'
   })
 
   const hostSummary = createMemo(() => {

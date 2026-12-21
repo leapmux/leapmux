@@ -218,7 +218,7 @@ describe('WorkerSetupPanel', () => {
     fireEvent.click(screen.getByTestId('worker-setup-enable-local'))
     await waitFor(() => expect(mockSetEnabled).toHaveBeenCalledTimes(2))
 
-    fireEvent.click(screen.getByTestId('worker-setup-register-worker'))
+    fireEvent.click(screen.getByRole('button', { name: 'Register Another Machine…' }))
     expect(onRegisterWorker).toHaveBeenCalledOnce()
   })
 
@@ -265,7 +265,7 @@ describe('WorkerSetupPanel', () => {
     ))
 
     expect(screen.getByTestId('worker-setup-web-card')).toHaveTextContent('Register an SSH-capable Worker')
-    fireEvent.click(screen.getByTestId('worker-setup-register-worker'))
+    fireEvent.click(screen.getByRole('button', { name: 'Register a Worker…' }))
     expect(onRegisterWorker).toHaveBeenCalledOnce()
 
     expect(screen.queryByTestId('ssh-cli-instructions')).not.toBeInTheDocument()
@@ -273,7 +273,7 @@ describe('WorkerSetupPanel', () => {
     expect(screen.getByTestId('ssh-cli-auth-command')).toHaveTextContent(`leapmux auth login --hub 'https://hub.example.com'`)
     expect(screen.getByTestId('ssh-cli-bridge-command')).toHaveTextContent('leapmux ssh bridge <host>')
 
-    fireEvent.click(screen.getByTestId('copy-ssh-cli-bridge'))
+    fireEvent.click(screen.getByRole('button', { name: 'Copy the SSH Bridge Command' }))
     await waitFor(() => expect(navigator.clipboard.writeText).toHaveBeenCalledWith('leapmux ssh bridge <host>'))
     cleanup()
 
@@ -301,6 +301,7 @@ describe('WorkerSetupPanel', () => {
       />
     ))
     expect(screen.getByTestId('worker-setup-web-card')).toHaveTextContent('Offline: Build Box')
+    expect(screen.getByRole('button', { name: 'Register Another Worker…' })).toBeVisible()
     cleanup()
 
     // ssh-disabled variant for online worker with ssh_enabled: false.
@@ -392,6 +393,6 @@ describe('LocalWorkerOffer', () => {
       resetEpoch: 1,
     })
     expect(await screen.findByTestId('register-local-offer-error')).toHaveTextContent('failed to boot')
-    expect(screen.getByTestId('register-local-offer-enable')).toHaveTextContent('Retry local Worker')
+    expect(screen.getByTestId('register-local-offer-enable')).toHaveTextContent('Retry Local Worker')
   })
 })

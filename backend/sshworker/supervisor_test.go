@@ -4798,8 +4798,10 @@ while IFS= read -r line; do
     break
   fi
 done
-exec <&-
 printf 'LMX_OS=linux\nLMX_ARCH=amd64\nLMX_HOST=drop\nLMX_HOME=/tmp\nLMX_DATA_DIR=/tmp\nLMX_WRITABLE=1\nLMX_NOEXEC=0\nLMX_CURL=0\nLMX_WGET=0\nLMX_TAR=0\nLMX_GZIP=0\nLMX_SHA256=1\nLMX_CACHED=\nLMX_FALLBACK_CACHED=\nLMX_EXIST=/usr/local/bin/leapmux\nLMX_EXIST_VER=0.4.0\nLMX_AGENTS=\n__LEAPMUX_PROBE_END__\n'
+while IFS= read -r line; do case "$line" in 'REVIEWED_BINARY '*) break;; esac; done
+exec <&-
+echo REVIEWED_MISS
 exit 1
 `
 		testutil.WriteExecutable(t, fakeSSH, script)
@@ -4843,6 +4845,7 @@ while IFS= read -r line; do
 done
 printf '%%s\n' "$$" > %s
 printf 'LMX_OS=linux\nLMX_ARCH=amd64\nLMX_HOST=badpath\nLMX_HOME=/tmp\nLMX_DATA_DIR=/tmp\nLMX_WRITABLE=1\nLMX_NOEXEC=0\nLMX_CURL=0\nLMX_WGET=0\nLMX_TAR=0\nLMX_GZIP=0\nLMX_SHA256=1\nLMX_CACHED=\nLMX_FALLBACK_CACHED=\nLMX_EXIST=/usr/local/bin/leap\rmux\nLMX_EXIST_VER=0.4.0\nLMX_AGENTS=\n__LEAPMUX_PROBE_END__\n'
+while IFS= read -r line; do case "$line" in 'REVIEWED_BINARY '*) echo REVIEWED_MISS; break;; esac; done
 cat >/dev/null
 `, shellquote.ForOS("linux").Arg(pidFile))
 		testutil.WriteExecutable(t, fakeSSH, script)
@@ -5417,4 +5420,37 @@ func TestSupervisorConnect_RestartWorkerWithoutForceReconnect_AndStageOrder(t *t
 	require.NotEqual(t, -1, regIdx, "expected REGISTERING stage in %v", recorded)
 	require.NotEqual(t, -1, restartIdx, "expected RESTARTING_WORKER stage in %v", recorded)
 	assert.Greater(t, restartIdx, regIdx, "RESTARTING_WORKER must occur after REGISTERING in %v", recorded)
+}
+
+func TestReviewedLifecycleMissingBinary(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fake SSH")
+	}
+	fake := filepath.Join(t.TempDir(), "ssh")
+	command := filepath.Join(t.TempDir(), "command")
+	testutil.WriteExecutable(t, fake, "#!/bin/sh\nprintf '%s\\n' \"$@\" > "+shellquote.POSIX.Arg(command)+"\necho LMX_NO_BINARY\n")
+	s, err := NewSupervisor(SupervisorConfig{Runner: &Runner{SSHBinary: fake}})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = s.Shutdown(context.Background()) })
+	spec := HostSpec{ID: "host", OwnerUserID: "owner", WorkerID: "remote", Config: &leapmuxv1.SshHostConfig{Target: "fixture"}}
+	spec.OverrideBinaryPath = fake
+	spec.HubScope = "https://hub.example.test"
+	spec.DirectHubURL = spec.HubScope
+	spec.Config.TransportMode = leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_DIRECT
+	s.mu.Lock()
+	h := s.getOrCreateHostWithoutMutatingLocked(spec)
+	h.generation = 1
+	h.status.State = leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED
+	s.mu.Unlock()
+	reply := s.ApplyReviewedLifecycle(t.Context(), spec, ReviewChannel{Owner: spec.OwnerUserID, Hub: spec.HubScope, Lifetime: t, Live: func() bool { return true }}, &leapmuxv1.ApplySshWorkerLifecycleRequest{
+		Target: &leapmuxv1.SshWorkerLifecycleTarget{HostId: spec.ID, Config: spec.Config, WorkerId: spec.WorkerID, AttemptId: strings.Repeat("1", 32), Generation: 1, RuntimeId: h.runtimeID},
+		Action: leapmuxv1.WorkerLifecycleAction_WORKER_LIFECYCLE_ACTION_STOP, ReviewId: strings.Repeat("2", 32),
+	})
+	require.Equal(t, leapmuxv1.WorkerLifecycleOutcome_WORKER_LIFECYCLE_OUTCOME_UNAVAILABLE, reply.Outcome)
+	data, err := os.ReadFile(command)
+	require.NoError(t, err)
+	sum, err := sha256File(fake)
+	require.NoError(t, err)
+	require.Contains(t, string(data), "reviewed-"+HubKey(spec.OwnerUserID, spec.ID)+" override-"+sum[:12])
 }

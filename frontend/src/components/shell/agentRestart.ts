@@ -999,7 +999,7 @@ export function createAgentRestart(deps: Dependencies) {
     const { target, index, total } = step
     const action = promptId && target.kind !== 'gateway'
       ? {
-          label: 'Review instructions',
+          label: 'Review Instructions',
           run() {
             const { agentId, workerId } = target.placement
             const fresh = deps.view.getAgentTab(agentId)

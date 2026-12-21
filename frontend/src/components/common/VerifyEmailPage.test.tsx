@@ -324,7 +324,7 @@ describe('VerifyEmailPage', () => {
 
     const resendButton = await screen.findByTestId('verify-email-resend')
     expect(resendButton).toBeDisabled()
-    expect(resendButton).toHaveTextContent(/Resend code \(0:42\)/)
+    expect(resendButton).toHaveTextContent(/Resend Code \(0:42\)/)
   })
 
   it('clicking Resend issues the RPC and shows a status line on success', async () => {

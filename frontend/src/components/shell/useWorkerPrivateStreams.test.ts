@@ -1508,7 +1508,7 @@ describe('useWorkerPrivateStreams commands and statuses', () => {
           }),
         })
         const content = showUserNotification.mock.calls[0]?.[0] as UserNotificationContent | undefined
-        expect(content?.destination?.label).toBe('Open tab')
+        expect(content?.destination?.label).toBe('Open Tab')
         content?.destination?.run()
         expect(s.revealTab).not.toHaveBeenCalled()
       }

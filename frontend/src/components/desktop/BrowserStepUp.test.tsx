@@ -28,7 +28,7 @@ function renderStepUp() {
 }
 
 async function startCeremony() {
-  fireEvent.click(await screen.findByRole('button', { name: 'Verify in your browser' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Verify in Your Browser' }))
   await vi.waitFor(() => expect(browserAuthDriver.openExternalUrl).toHaveBeenCalled())
 }
 
@@ -48,7 +48,7 @@ describe('BrowserStepUp', () => {
     browserAuthDriver.emit({ ceremonyId: 'c-1', ok: false, failure: 'the code expired' })
 
     expect(await screen.findByText('the code expired')).toBeInTheDocument()
-    expect(await screen.findByRole('button', { name: 'Verify in your browser' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Verify in Your Browser' })).toBeInTheDocument()
     expect(onElevated).not.toHaveBeenCalled()
     expect(mockReloadUser).not.toHaveBeenCalled()
   })
@@ -71,7 +71,7 @@ describe('BrowserStepUp', () => {
     browserAuthDriver.emit({ ceremonyId: 'c-1', ok: true, failure: '' })
 
     expect(await screen.findByText(/could not read the verified session/i)).toBeInTheDocument()
-    expect(await screen.findByRole('button', { name: 'Verify in your browser' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Verify in Your Browser' })).toBeInTheDocument()
     expect(onElevated).not.toHaveBeenCalled()
   })
 
@@ -81,7 +81,7 @@ describe('BrowserStepUp', () => {
 
     expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull()
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Open again' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Again' }))
 
     await vi.waitFor(() => expect(browserAuthDriver.openExternalUrl).toHaveBeenCalledTimes(2))
     expect(browserAuthDriver.openExternalUrl).toHaveBeenNthCalledWith(2, 'https://hub.example/authorize')
@@ -99,7 +99,7 @@ describe('BrowserStepUp', () => {
     renderStepUp()
     await startCeremony()
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Copy link' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy Link' }))
 
     await vi.waitFor(() => expect(copyTextToClipboard).toHaveBeenCalledExactlyOnceWith('https://hub.example/authorize'))
     expect(directWrite).not.toHaveBeenCalled()

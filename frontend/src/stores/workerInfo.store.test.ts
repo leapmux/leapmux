@@ -106,6 +106,27 @@ describe('workerInfoStore', () => {
     })
   })
 
+  it('keeps process attempts and operation identifiers out of both caches', async () => {
+    const id = uniqueWorkerId()
+    mockGetWorkerSystemInfo.mockResolvedValueOnce({
+      ...makeRespFor(id),
+      attemptId: 'attempt',
+      restartOperationId: 'operation',
+      launchKind: 3,
+    })
+    const store = createWorkerInfoStore()
+    await store.fetchWorkerInfo(id)
+    for (const cached of [
+      store.workerInfo(id),
+      await getWorkerInfo(id),
+    ]) {
+      expect(cached?.name).toBe(`worker-${id}`)
+      expect(cached).not.toHaveProperty('attemptId')
+      expect(cached).not.toHaveProperty('restartOperationId')
+      expect(cached).not.toHaveProperty('launchKind')
+    }
+  })
+
   it('hydrates sshHostsEnabled, sshAvailable, and sshManaged from GetWorkerSystemInfoResponse', async () => {
     await createRoot(async (dispose) => {
       const id = uniqueWorkerId()

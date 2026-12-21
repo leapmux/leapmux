@@ -706,7 +706,7 @@ fn show_native_quit_fallback(shell: Arc<DesktopShell>, prompt_id: u64, busy: Loc
         .title("Quit LeapMux")
         .kind(MessageDialogKind::Warning)
         .buttons(MessageDialogButtons::OkCancelCustom(
-            "Quit anyway".to_string(),
+            "Quit Anyway".to_string(),
             "Cancel".to_string(),
         ));
     if let Some(window) = shell.app_handle.get_webview_window(MAIN_WINDOW_LABEL) {

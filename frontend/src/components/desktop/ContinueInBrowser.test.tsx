@@ -49,7 +49,7 @@ describe('ContinueInBrowser', () => {
     window.history.replaceState({}, '', '/setup?x=1')
     renderContinue()
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Open in browser' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Open in Browser' }))
 
     await vi.waitFor(() => {
       expect(mockOpenExternalUrl).toHaveBeenCalledExactlyOnceWith('https://hub.example/setup?x=1')
@@ -59,7 +59,7 @@ describe('ContinueInBrowser', () => {
   it('reads the system info and the user again on a check', async () => {
     renderContinue()
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Check again' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Check Again' }))
 
     await vi.waitFor(() => {
       expect(mockLoadSystemInfo).toHaveBeenCalledExactlyOnceWith(true)

@@ -136,7 +136,7 @@ describe('LoginPage', () => {
     fireEvent.input(screen.getByLabelText('Password'), {
       target: { value: 'correct-horse-battery-staple' },
     })
-    expect(screen.getByRole('button', { name: 'Sign in' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Sign In' })).toBeEnabled()
   })
 
   // This pins the bootstrap race. The system-info getters are plain module
@@ -178,8 +178,8 @@ describe('LoginPage', () => {
       expect(screen.getByLabelText('Username')).toBeInTheDocument()
     })
     expect(screen.getByLabelText('Password')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Sign in' })).toBeInTheDocument()
-    expect(screen.queryByText(/Sign in with/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Sign In' })).toBeInTheDocument()
+    expect(screen.queryByText(/Sign In with/)).not.toBeInTheDocument()
   })
 
   // Autofill lands before the bootstrap effect picks a field to focus, so
@@ -229,9 +229,9 @@ describe('LoginPage', () => {
     renderLoginPage()
 
     await vi.waitFor(() => {
-      expect(screen.getByText(/Sign in with Google/)).toBeInTheDocument()
+      expect(screen.getByText(/Sign In with Google/)).toBeInTheDocument()
     })
-    expect(screen.getByText(/Sign in with GitHub/)).toBeInTheDocument()
+    expect(screen.getByText(/Sign In with GitHub/)).toBeInTheDocument()
     expect(screen.getByText('or')).toBeInTheDocument()
     expect(screen.getByLabelText('Username')).toBeInTheDocument()
   })
@@ -249,10 +249,10 @@ describe('LoginPage', () => {
     renderLoginPage()
 
     await vi.waitFor(() => {
-      expect(screen.getByText(/Sign in with TestProvider/)).toBeInTheDocument()
+      expect(screen.getByText(/Sign In with TestProvider/)).toBeInTheDocument()
     })
 
-    const link = screen.getByText(/Sign in with TestProvider/).closest('a')
+    const link = screen.getByText(/Sign In with TestProvider/).closest('a')
     expect(link).toHaveAttribute('href', '/auth/idp/p1/login')
   })
 
@@ -279,7 +279,7 @@ describe('LoginPage', () => {
     renderLoginPage()
 
     await vi.waitFor(() => {
-      expect(screen.getByText(/Sign in with Corporate Azure Active Directory/)).toBeInTheDocument()
+      expect(screen.getByText(/Sign In with Corporate Azure Active Directory/)).toBeInTheDocument()
     })
   })
 
@@ -292,7 +292,7 @@ describe('LoginPage', () => {
     fireEvent.input(screen.getByLabelText('Password'), {
       target: { value: 'secret' },
     })
-    expect(screen.getByRole('button', { name: 'Sign in' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Sign In' })).toBeDisabled()
   })
 
   it('disables Sign in button when password is empty', async () => {
@@ -304,16 +304,16 @@ describe('LoginPage', () => {
     fireEvent.input(screen.getByLabelText('Username'), {
       target: { value: 'alice' },
     })
-    expect(screen.getByRole('button', { name: 'Sign in' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Sign In' })).toBeDisabled()
   })
 
   it('disables Sign in button when both fields are empty', async () => {
     renderLoginPage()
     await vi.waitFor(() => {
-      expect(screen.getByRole('button', { name: 'Sign in' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Sign In' })).toBeInTheDocument()
     })
 
-    expect(screen.getByRole('button', { name: 'Sign in' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Sign In' })).toBeDisabled()
   })
 
   it('enables Sign in button when both fields have values', async () => {
@@ -328,7 +328,7 @@ describe('LoginPage', () => {
     fireEvent.input(screen.getByLabelText('Password'), {
       target: { value: 'secret' },
     })
-    expect(screen.getByRole('button', { name: 'Sign in' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Sign In' })).toBeEnabled()
   })
 
   it('requires a solved captcha before Sign in unlocks when the hub enables captcha', async () => {
@@ -349,17 +349,17 @@ describe('LoginPage', () => {
     // credentials filled — the disable half of the predicate the old test
     // never drove.
     expect(screen.getByTestId('captcha-field')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Sign in' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Sign In' })).toBeDisabled()
 
     // The widget reports a solve: the button unlocks and the payload and
     // honeypot ride on the login call.
     setMockCaptchaPayload('ZmFrZS1wYXlsb2Fk')
     await vi.waitFor(() => {
-      expect(screen.getByRole('button', { name: 'Sign in' })).toBeEnabled()
+      expect(screen.getByRole('button', { name: 'Sign In' })).toBeEnabled()
     })
 
     mockLogin.mockImplementation(() => Promise.resolve())
-    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Sign In' }))
     await vi.waitFor(() => {
       expect(mockLogin).toHaveBeenCalledWith('alice', 'secret', {
         captcha: { payload: 'ZmFrZS1wYXlsb2Fk', honeypot: '' },
@@ -383,13 +383,13 @@ describe('LoginPage', () => {
     })
     // Both credentials are filled; the only blocker is the unanswered
     // captcha question.
-    expect(screen.getByRole('button', { name: 'Sign in' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Sign In' })).toBeDisabled()
 
     // The mock's loaded flag is a real signal, so the flip alone re-runs
     // the disabled expression.
     setSystemInfoMock({ loaded: true })
     await vi.waitFor(() => {
-      expect(screen.getByRole('button', { name: 'Sign in' })).toBeEnabled()
+      expect(screen.getByRole('button', { name: 'Sign In' })).toBeEnabled()
     })
   })
 
@@ -407,14 +407,14 @@ describe('LoginPage', () => {
     fireEvent.input(screen.getByLabelText('Password'), {
       target: { value: 'secret' },
     })
-    const form = screen.getByRole('button', { name: 'Sign in' }).closest('form')!
+    const form = screen.getByRole('button', { name: 'Sign In' }).closest('form')!
 
     form.requestSubmit()
     await settle()
     expect(mockLogin).not.toHaveBeenCalled()
 
     setSystemInfoMock({ loaded: true })
-    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Sign in' })).toBeEnabled())
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Sign In' })).toBeEnabled())
     form.requestSubmit()
     await vi.waitFor(() => expect(mockLogin).toHaveBeenCalledOnce())
   })
@@ -431,7 +431,7 @@ describe('LoginPage', () => {
     fireEvent.input(screen.getByLabelText('Password'), {
       target: { value: 'secret' },
     })
-    const form = screen.getByRole('button', { name: 'Sign in' }).closest('form')!
+    const form = screen.getByRole('button', { name: 'Sign In' }).closest('form')!
 
     form.requestSubmit()
     expect(await screen.findByRole('button', { name: 'Signing in...' })).toBeDisabled()
@@ -471,11 +471,11 @@ describe('LoginPage', () => {
     fireEvent.input(screen.getByLabelText('Password'), {
       target: { value: 'secret' },
     })
-    expect(screen.getByRole('button', { name: 'Sign in' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Sign In' })).toBeDisabled()
 
     fireCaptchaUnavailable()
     await vi.waitFor(() => {
-      expect(screen.getByRole('button', { name: 'Sign in' })).toBeEnabled()
+      expect(screen.getByRole('button', { name: 'Sign In' })).toBeEnabled()
     })
   })
 
@@ -496,7 +496,7 @@ describe('LoginPage', () => {
     fireEvent.input(screen.getByTestId('website-field'), {
       target: { value: 'http://spam.example' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Sign In' }))
     await vi.waitFor(() => {
       expect(mockLogin).toHaveBeenCalledWith('alice', 'secret', {
         captcha: { payload: '', honeypot: 'http://spam.example' },
@@ -523,7 +523,7 @@ describe('LoginPage', () => {
       target: { value: 'secret' },
     })
 
-    const button = screen.getByRole('button', { name: 'Sign in' })
+    const button = screen.getByRole('button', { name: 'Sign In' })
     fireEvent.click(button)
 
     // Wait for login to complete.
@@ -535,7 +535,7 @@ describe('LoginPage', () => {
     await new Promise(r => setTimeout(r, 0))
 
     // The button should never revert to 'Sign in' after a successful login.
-    expect(screen.queryByRole('button', { name: 'Sign in' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Sign In' })).not.toBeInTheDocument()
   })
 
   // A login that SUCCEEDED but could not report its account recovers. The
@@ -558,10 +558,10 @@ describe('LoginPage', () => {
     fireEvent.input(screen.getByLabelText('Password'), {
       target: { value: 'secret' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Sign In' }))
 
     expect(await screen.findByTestId('signin-recovery')).toHaveTextContent('account read failed')
-    expect(screen.queryByRole('button', { name: 'Sign in' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Sign In' })).not.toBeInTheDocument()
     expect(screen.queryByTestId('app-home')).not.toBeInTheDocument()
     expect(mockLogin).toHaveBeenCalledOnce()
   })
@@ -584,7 +584,7 @@ describe('LoginPage', () => {
     fireEvent.input(screen.getByLabelText('Password'), {
       target: { value: 'secret' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Sign In' }))
 
     // Flat user-owned home is `/` (no org slug).
     expect(await screen.findByTestId('app-home')).toBeInTheDocument()
@@ -608,7 +608,7 @@ describe('LoginPage', () => {
     fireEvent.input(screen.getByLabelText('Password'), {
       target: { value: 'secret' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Sign In' }))
 
     expect(await screen.findByTestId('verify-email-page')).toBeInTheDocument()
   })
@@ -624,7 +624,7 @@ describe('LoginPage', () => {
     fireEvent.input(screen.getByLabelText('Password'), {
       target: { value: 'secret' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Sign In' }))
 
     expect(await screen.findByTestId('app-home')).toBeInTheDocument()
     expect(mockLogin).toHaveBeenCalledExactlyOnceWith('alice', 'secret', expect.any(Object), { redirect: '/?from=cli' })
@@ -645,7 +645,7 @@ describe('LoginPage', () => {
       fireEvent.input(screen.getByLabelText('Password'), {
         target: { value: 'secret' },
       })
-      fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Sign In' }))
 
       await vi.waitFor(() => expect(assign).toHaveBeenCalledExactlyOnceWith(consent))
       expect(screen.queryByTestId('app-home')).not.toBeInTheDocument()
@@ -666,7 +666,7 @@ describe('LoginPage', () => {
     fireEvent.input(screen.getByLabelText('Password'), {
       target: { value: 'secret' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Sign In' }))
 
     expect(await screen.findByTestId('verify-email-page')).toBeInTheDocument()
   })
@@ -678,7 +678,7 @@ describe('LoginPage', () => {
       target: { value: 'alice' },
     })
     fireEvent.click(screen.getByRole('radio', { name: 'Passkey' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Sign in with passkey' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Sign In with Passkey' }))
 
     expect(await screen.findByTestId('app-home')).toBeInTheDocument()
     expect(mockLoginWithPasskey).toHaveBeenCalledExactlyOnceWith('alice', expect.any(Object), { redirect: '/?from=cli' })
@@ -697,9 +697,9 @@ describe('LoginPage', () => {
     fireEvent.input(screen.getByLabelText('Password'), {
       target: { value: 'secret' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Sign In' }))
 
-    expect(await screen.findByRole('button', { name: 'Sign in' })).toBeEnabled()
+    expect(await screen.findByRole('button', { name: 'Sign In' })).toBeEnabled()
     expect(mockLogin).toHaveBeenCalledOnce()
     expect(screen.queryByTestId('app-home')).not.toBeInTheDocument()
     expect(screen.queryByTestId('verify-email-page')).not.toBeInTheDocument()
@@ -797,7 +797,7 @@ describe('LoginPage', () => {
     fireEvent.input(screen.getByLabelText('Password'), {
       target: { value: 'secret' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Sign In' }))
     expect(await screen.findByRole('button', { name: 'Signing in...' })).toBeDisabled()
     fireEvent.click(screen.getByRole('button', { name: 'Signing in...' }))
     expect(mockLogin).toHaveBeenCalledOnce()
@@ -818,11 +818,11 @@ describe('LoginPage', () => {
     fireEvent.input(screen.getByLabelText('Password'), {
       target: { value: 'secret' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Sign in' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Sign In' }))
     await vi.waitFor(() => {
       expect(mockLogin).toHaveBeenCalledOnce()
     })
-    expect(await screen.findByRole('button', { name: 'Sign in' })).toBeEnabled()
+    expect(await screen.findByRole('button', { name: 'Sign In' })).toBeEnabled()
     expect(mockLoadSystemInfo).toHaveBeenCalledWith(true)
   })
 })

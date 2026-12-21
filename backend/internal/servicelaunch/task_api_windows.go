@@ -249,7 +249,7 @@ func upsertWindowsTask(ctx context.Context, spec LaunchSpec, password []byte) er
 				return fmt.Errorf("the existing scheduled task belongs to another account")
 			}
 			if snapshot.active() && !snapshot.matches(spec) {
-				return fmt.Errorf("stop the scheduled task before changing its configuration")
+				return errStopTaskBeforeChange
 			}
 			if snapshot.State == 0 {
 				return fmt.Errorf("the scheduled task's current state is unknown")
@@ -304,7 +304,7 @@ func removeWindowsTask(ctx context.Context, spec LaunchSpec) error {
 				return fmt.Errorf("the scheduled task belongs to another account")
 			}
 			if snapshot.active() || snapshot.State == 0 {
-				return fmt.Errorf("stop the scheduled task before removing its startup definition")
+				return errStopTaskBeforeRemove
 			}
 			return nil
 		})

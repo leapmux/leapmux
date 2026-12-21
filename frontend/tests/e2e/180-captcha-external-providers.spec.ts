@@ -129,7 +129,7 @@ turnstileTest.describe('captcha provider: turnstile', () => {
 
     // Submit stays locked until the token exists; checking the fake
     // checkbox mints one through the callback, unlocking the form.
-    const submit = page.getByRole('button', { name: 'Sign in' })
+    const submit = page.getByRole('button', { name: 'Sign In' })
     const checkbox = page.locator('[data-turnstile-checkbox]')
     await expect(checkbox).toBeVisible()
     await expect(submit).toBeDisabled()
@@ -154,7 +154,7 @@ recaptchaTest.describe('captcha provider: recaptcha_v3', () => {
 
     // v3 is invisible: no checkbox, no altcha widget — and submit unlocks
     // once the executed token arrives.
-    const submit = page.getByRole('button', { name: 'Sign in' })
+    const submit = page.getByRole('button', { name: 'Sign In' })
     await expect(page.locator('altcha-widget')).toHaveCount(0)
     await expect(page.locator('[data-turnstile-checkbox]')).toHaveCount(0)
     await expect(submit).toBeEnabled()

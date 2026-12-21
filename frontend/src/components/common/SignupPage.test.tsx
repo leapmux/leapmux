@@ -89,7 +89,7 @@ async function submitPasswordSignup() {
   fireEvent.input(screen.getByLabelText('Confirm Password'), {
     target: { value: 'strongpass1' },
   })
-  fireEvent.click(screen.getByRole('button', { name: 'Sign up' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Sign Up' }))
 }
 
 describe('SignupPage routing', () => {
@@ -207,8 +207,8 @@ describe('SignupPage', () => {
       expect(screen.getByLabelText('Username')).toBeInTheDocument()
     })
     expect(screen.getByLabelText('New Password')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Sign up' })).toBeInTheDocument()
-    expect(screen.queryByText(/Sign up with/)).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Sign Up' })).toBeInTheDocument()
+    expect(screen.queryByText(/Sign Up with/)).not.toBeInTheDocument()
   })
 
   it('renders oauth buttons with password form when providers configured', async () => {
@@ -224,7 +224,7 @@ describe('SignupPage', () => {
     renderSignupPage()
 
     await vi.waitFor(() => {
-      expect(screen.getByText(/Sign up with Google/)).toBeInTheDocument()
+      expect(screen.getByText(/Sign Up with Google/)).toBeInTheDocument()
     })
     expect(screen.getByText(/or create an account with email/)).toBeInTheDocument()
     expect(screen.getByLabelText('Username')).toBeInTheDocument()

@@ -8,6 +8,7 @@ import { deferred, flush } from '~/test-support/async'
 import { createLocalWorkerController, formatLocalWorkerStatus } from './createLocalWorkerController'
 
 const mockGetStatus = vi.hoisted(() => vi.fn())
+const mockReviewed = vi.hoisted(() => vi.fn())
 const mockSetEnabled = vi.hoisted(() => vi.fn())
 const mockConfirmStop = vi.hoisted(() => vi.fn())
 const mockStatusState = vi.hoisted(() => ({
@@ -32,6 +33,7 @@ vi.mock('~/api/platformBridge', () => ({
   platformBridge: {
     localWorkerStatus: () => mockStatusState.get(),
     getLocalWorkerStatus: (...a: unknown[]) => mockGetStatus(...a),
+    stopReviewedLocalWorker: mockReviewed,
     setLocalWorkerEnabled: (...a: unknown[]) => mockSetEnabled(...a),
   },
 }))
@@ -135,6 +137,33 @@ describe('formatLocalWorkerStatus', () => {
 })
 
 describe('createLocalWorkerController', () => {
+  it('submits one guarded stop without the Preferences confirmation or fallback', async () => {
+    const { scope } = makeScope()
+    const target = {
+      resetEpoch: 1,
+      stopReview: { workerId: 'w', instanceId: 'i', reviewId: 'review' },
+    }
+    const reply = deferred<void>()
+    mockReviewed.mockReturnValueOnce(reply.promise)
+    const { ctrl, dispose } = createRoot(dispose => ({
+      ctrl: createLocalWorkerController({
+        scope: () => scope,
+      }),
+      dispose,
+    }))
+    await flush()
+    const first = ctrl.stopReviewed(target)
+    expect(await ctrl.stopReviewed(target)).toBe(false)
+    expect(mockReviewed).toHaveBeenCalledExactlyOnceWith(scope, target)
+    reply.reject(new Error('changed'))
+    expect(await first).toBe(false)
+    expect(ctrl.error()).toContain('changed')
+    dispose()
+    expect(await ctrl.stopReviewed(target)).toBe(false)
+    expect(mockConfirmStop).not.toHaveBeenCalled()
+    expect(mockSetEnabled).not.toHaveBeenCalled()
+  })
+
   it('skips fetching when inactive and fetches once when active', async () => {
     const { scope } = makeScope()
     const [active, setActive] = createSignal(false)

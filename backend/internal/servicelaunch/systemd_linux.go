@@ -21,6 +21,8 @@ import (
 // integrated with the graphical-session lifecycle for login startup, or
 // a system service with User= and Group= for boot startup.
 type systemdManager struct {
+	sessions     SessionMonitor
+	sudo         sudoRunner
 	runSystemctl func(ctx context.Context, args []string, user bool, escalated bool) ([]byte, error)
 	readFile     func(path string) ([]byte, error)
 	writeFile    func(context.Context, LaunchSpec, string, []byte) error
@@ -30,6 +32,8 @@ type systemdManager struct {
 
 func newSystemdManager() *systemdManager {
 	return &systemdManager{
+		sessions:     newLinuxSessionMonitor(),
+		sudo:         runSudo,
 		runSystemctl: runSystemctlCommand,
 		readFile:     os.ReadFile,
 		writeFile:    publishNativeDefinition,
@@ -191,10 +195,6 @@ func (m *systemdManager) Inspect(ctx context.Context, spec LaunchSpec) (NativeSt
 	return status, nil
 }
 
-func (*systemdManager) AuthorizeStart(ctx context.Context, spec LaunchSpec) error {
-	return authorizeNativeStart(ctx, spec)
-}
-
 func (m *systemdManager) Install(ctx context.Context, spec LaunchSpec) error {
 	if err := ValidateLaunchSpec(spec); err != nil {
 		return err
@@ -206,18 +206,8 @@ func (m *systemdManager) Install(ctx context.Context, spec LaunchSpec) error {
 	if _, err := spec.LoadEnvironment(); err != nil {
 		return err
 	}
-	if spec.Startup == lifecycle.StartupLogin {
-		out, err := m.runSystemctl(ctx, []string{"show", "graphical-session.target", "--property=LoadState", "--property=ActiveState"}, true, false)
-		if err != nil {
-			return fmt.Errorf("cannot verify graphical-session support; choose boot startup for headless use: %w", err)
-		}
-		properties := nativeProperties(out)
-		if properties["LoadState"] != "loaded" || properties["ActiveState"] != "active" {
-			return fmt.Errorf("this desktop does not expose an active graphical-session.target; choose boot startup for headless use")
-		}
-	}
-	if spec.Startup == lifecycle.StartupBoot && m.groupOf(spec.AccountName) == "" {
-		return fmt.Errorf("cannot resolve the selected account's primary group")
+	if err := m.checkPrerequisites(ctx, spec); err != nil {
+		return err
 	}
 	if err := m.writeFile(ctx, spec, path, m.definitionUnit(spec)); err != nil {
 		return fmt.Errorf("servicelaunch: write the definition: %w", err)
@@ -225,10 +215,10 @@ func (m *systemdManager) Install(ctx context.Context, spec LaunchSpec) error {
 	// enable WITHOUT --now: configuration never starts the service.
 	// Reload after publication so the manager sees the complete definition.
 	user := spec.Startup == lifecycle.StartupLogin
-	if _, err := m.runSystemctl(ctx, []string{"daemon-reload"}, user, !user); err != nil {
+	if _, err := m.runSystemctl(ctx, commandsForSystemd(spec).reload, user, !user); err != nil {
 		return err
 	}
-	_, err = m.runSystemctl(ctx, []string{"enable", systemdUnitName(spec)}, user, !user)
+	_, err = m.runSystemctl(ctx, commandsForSystemd(spec).enable, user, !user)
 	return err
 }
 
@@ -240,10 +230,10 @@ func (m *systemdManager) Start(ctx context.Context, spec LaunchSpec) error {
 		return err
 	}
 	user := spec.Startup == lifecycle.StartupLogin
-	if _, err := m.runSystemctl(ctx, []string{"daemon-reload"}, user, !user); err != nil {
+	if _, err := m.runSystemctl(ctx, commandsForSystemd(spec).reload, user, !user); err != nil {
 		return err
 	}
-	_, err := m.runSystemctl(ctx, []string{"start", systemdUnitName(spec)}, user, !user)
+	_, err := m.runSystemctl(ctx, commandsForSystemd(spec).start, user, !user)
 	return err
 }
 
@@ -257,7 +247,7 @@ func (m *systemdManager) Stop(ctx context.Context, spec LaunchSpec) error {
 
 func (m *systemdManager) Remove(ctx context.Context, spec LaunchSpec) error {
 	user := spec.Startup == lifecycle.StartupLogin
-	if _, err := m.runSystemctl(ctx, []string{"disable", systemdUnitName(spec)}, user, !user); err != nil {
+	if _, err := m.runSystemctl(ctx, commandsForSystemd(spec).disable, user, !user); err != nil {
 		return err
 	}
 	path, err := m.definitionPath(spec)
@@ -267,7 +257,7 @@ func (m *systemdManager) Remove(ctx context.Context, spec LaunchSpec) error {
 	if err := m.remove(ctx, spec, path); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("servicelaunch: remove the definition: %w", err)
 	}
-	_, err = m.runSystemctl(ctx, []string{"daemon-reload"}, user, !user)
+	_, err = m.runSystemctl(ctx, commandsForSystemd(spec).reload, user, !user)
 	return err
 }
 
@@ -289,4 +279,109 @@ func systemdFirstLines(text string, n int) []string {
 		lines = lines[:n]
 	}
 	return lines
+}
+
+var _ StartPreparer = (*systemdManager)(nil)
+
+type systemdCommands struct {
+	disable, reload, enable, start []string
+}
+
+func commandsForSystemd(spec LaunchSpec) systemdCommands {
+	unit := systemdUnitName(spec)
+	return systemdCommands{disable: []string{"disable", unit}, reload: []string{"daemon-reload"}, enable: []string{"enable", unit}, start: []string{"start", unit}}
+}
+
+func (m *systemdManager) PrepareStart(ctx context.Context, p StartPreparation) (PreparedStart, error) {
+	if !p.Configure && p.Desired.Startup == lifecycle.StartupLogin {
+		// A manual start of an installed unit needs a graphical login.
+		// Only installation depends on the desktop activating the target.
+		sessions, err := m.sessions.Sessions(ctx, AccountRef{ID: p.Desired.AccountID, Name: p.Desired.AccountName})
+		if err != nil {
+			return nil, err
+		}
+		if stop, _ := LastSessionRule(sessions, nil); stop {
+			return nil, fmt.Errorf("login startup requires an active desktop session")
+		}
+	} else if err := m.checkPrerequisites(ctx, p.Desired); err != nil {
+		return nil, err
+	}
+	var commands [][]string
+	if p.Configure && p.Previous != nil && p.Previous.Startup == lifecycle.StartupBoot && p.Desired.Startup != p.Previous.Startup {
+		old := *p.Previous
+		path, err := m.definitionPath(old)
+		if err != nil {
+			return nil, err
+		}
+		def, err := commandsForDefinition(old, path)
+		if err != nil {
+			return nil, err
+		}
+		c := commandsForSystemd(old)
+		commands = append(commands, systemctlBoot(c.disable), def.remove, systemctlBoot(c.reload))
+	}
+	if p.Desired.Startup == lifecycle.StartupBoot {
+		c := commandsForSystemd(p.Desired)
+		if p.Configure {
+			path, err := m.definitionPath(p.Desired)
+			if err != nil {
+				return nil, err
+			}
+			def, err := commandsForDefinition(p.Desired, path)
+			if err != nil {
+				return nil, err
+			}
+			commands = append(commands, def.install, def.rename, systemctlBoot(c.reload), systemctlBoot(c.enable))
+		}
+		commands = append(commands, systemctlBoot(c.reload), systemctlBoot(c.start))
+	}
+	prepared := *m
+	u, err := prepareUnixStart(ctx, p, &prepared, commands, m.sudo)
+	if err != nil {
+		return nil, err
+	}
+	prepared.runSystemctl = func(ctx context.Context, args []string, user, elevated bool) ([]byte, error) {
+		if !elevated {
+			return m.runSystemctl(ctx, args, user, false)
+		}
+		out, err := u.execute(ctx, systemctlBoot(args))
+		if err != nil {
+			return out, fmt.Errorf("systemctl %s: %w: %s", args[0], err, out)
+		}
+		return out, nil
+	}
+	prepared.writeFile = func(ctx context.Context, spec LaunchSpec, path string, data []byte) error {
+		if spec.Startup == lifecycle.StartupLogin {
+			return m.writeFile(ctx, spec, path, data)
+		}
+		return u.publish(ctx, spec, path, data)
+	}
+	prepared.remove = func(ctx context.Context, spec LaunchSpec, path string) error {
+		if spec.Startup == lifecycle.StartupLogin {
+			return m.remove(ctx, spec, path)
+		}
+		return u.remove(ctx, spec, path)
+	}
+	return u, nil
+}
+
+func systemctlBoot(args []string) []string {
+	return append(append([]string{"/usr/bin/systemctl"}, args...), "--no-ask-password")
+}
+
+func (m *systemdManager) checkPrerequisites(ctx context.Context, spec LaunchSpec) error {
+	if spec.Startup == lifecycle.StartupLogin {
+		out, err := m.runSystemctl(ctx, []string{"show", "graphical-session.target", "--property=LoadState", "--property=ActiveState"}, true, false)
+		if err != nil {
+			return fmt.Errorf("cannot verify graphical-session support; choose boot startup for headless use: %w", err)
+		}
+		properties := nativeProperties(out)
+		if properties["LoadState"] != "loaded" || properties["ActiveState"] != "active" {
+			return fmt.Errorf("this desktop does not expose an active graphical-session.target; choose boot startup for headless use")
+		}
+	}
+	if spec.Startup == lifecycle.StartupBoot && m.groupOf(spec.AccountName) == "" {
+		return fmt.Errorf("cannot resolve the selected account's primary group")
+	}
+	return nil
 }

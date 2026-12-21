@@ -124,12 +124,26 @@ func (s *Supervisor) watchBridgeAndReconnect(
 			s.mu.Unlock()
 			return
 		}
+		reservation := h.lifecycle
 		if h.live == current {
 			h.live = nil
+			if h.stagedRefresh != nil {
+				h.stagedRefresh.cancel()
+			}
 		}
 		s.mu.Unlock()
 
 		current.close(s.closeTimeoutFor(current.ephemeral))
+		if reservation != nil {
+			select {
+			case <-ctx.Done():
+				return
+			case <-reservation.done:
+				if reservation.noReconnect {
+					return
+				}
+			}
+		}
 
 		if exited {
 			return
@@ -165,7 +179,7 @@ func (s *Supervisor) watchBridgeAndReconnect(
 
 		// Check whether auto-reconnect should run.
 		s.mu.Lock()
-		stopReconnect := h.generation != gen || h.explicitDisconnect || h.workerDeleted || s.draining || s.shutdown || spec.EphemeralRunID != ""
+		stopReconnect := h.generation != gen || h.explicitDisconnect || h.restartUnconfirmed || h.workerDeleted || s.draining || s.shutdown || spec.EphemeralRunID != ""
 		if stopReconnect {
 			if h.generation == gen && !h.explicitDisconnect && !s.draining && !s.shutdown {
 				st := cloneStatus(h.status)
@@ -247,6 +261,7 @@ func (s *Supervisor) watchBridgeAndReconnect(
 			// supplies no registration key so remote state.json is reused, and
 			// allows silent vault/keyring credential reuse with zero UI modal.
 			newWorkerID, newBridge, newAwaiting, recErr := s.runConnectAttempt(ctx, latestSpec, gen, ConnectOptions{
+				Automatic:             true,
 				WaitOnline:            true,
 				AllowSilentVaultReuse: true,
 			}, nil)
@@ -284,7 +299,7 @@ func (s *Supervisor) watchBridgeAndReconnect(
 			// Stop auto-reconnecting on permanent security/auth errors so the
 			// user sees the actionable error immediately.
 			code := ErrorCodeOf(recErr)
-			if isPermanentReconnectError(code) {
+			if errors.Is(recErr, ErrWorkerPaused) || isPermanentReconnectError(code) {
 				s.mu.Lock()
 				if h.generation == gen && !h.explicitDisconnect {
 					applyErrorStatusLocked(h, recErr)
@@ -323,6 +338,10 @@ func applyConnectedStatusLocked(h *managedHost) *leapmuxv1.SshHostStatus {
 func applyErrorStatusLocked(h *managedHost, err error) *leapmuxv1.SshHostStatus {
 	st := cloneStatus(h.status)
 	st.State = leapmuxv1.SshHostState_SSH_HOST_STATE_ERROR
+	if errors.Is(err, ErrWorkerPaused) {
+		st.State = leapmuxv1.SshHostState_SSH_HOST_STATE_DISCONNECTED
+		st.ReconnectAttempt = 0
+	}
 	st.Stage = leapmuxv1.SshHostStage_SSH_HOST_STAGE_UNSPECIFIED
 	st.StageDetail = ""
 	st.ProgressPercent = -1

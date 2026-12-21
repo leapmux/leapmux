@@ -32,18 +32,21 @@ import (
 )
 
 type fakeManagedWorker struct {
-	workerID    string
-	busy        busywork.Snapshot
-	waitCh      chan struct{}
-	stopOnce    sync.Once
-	waitErrMu   sync.Mutex
-	waitErr     error
-	onStop      func()
-	onInspect   func(context.Context) busywork.Snapshot
-	wakeCount   atomic.Int32
-	stopCalled  atomic.Int32
-	waitCalled  atomic.Int32
-	inspectHits atomic.Int32
+	beforeWaitReturns func()
+	beforeAdmit       func()
+	validated         atomic.Int32
+	workerID          string
+	busy              busywork.Snapshot
+	waitCh            chan struct{}
+	stopOnce          sync.Once
+	waitErrMu         sync.Mutex
+	waitErr           error
+	onStop            func()
+	onInspect         func(context.Context) busywork.Snapshot
+	wakeCount         atomic.Int32
+	stopCalled        atomic.Int32
+	waitCalled        atomic.Int32
+	inspectHits       atomic.Int32
 }
 
 func newFakeManagedWorker(workerID string, busy busywork.Snapshot) *fakeManagedWorker {
@@ -64,6 +67,20 @@ func (f *fakeManagedWorker) InspectBusyWork(ctx context.Context) busywork.Snapsh
 		return f.onInspect(ctx)
 	}
 	return f.busy
+}
+
+func (f *fakeManagedWorker) AdmitReviewedStop(ctx context.Context, id string, admit func() error) error {
+	f.validated.Add(1)
+	if id != "review" {
+		return errors.New("invalid review")
+	}
+	if f.beforeAdmit != nil {
+		f.beforeAdmit()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return admit()
 }
 
 func (f *fakeManagedWorker) Stop() error {
@@ -90,6 +107,9 @@ func (f *fakeManagedWorker) exitWith(err error) {
 func (f *fakeManagedWorker) Wait() error {
 	f.waitCalled.Add(1)
 	<-f.waitCh
+	if f.beforeWaitReturns != nil {
+		f.beforeWaitReturns()
+	}
 	f.waitErrMu.Lock()
 	defer f.waitErrMu.Unlock()
 	return f.waitErr
@@ -2639,4 +2659,228 @@ func TestDefaultDesktopWorkersDirIsInTheDataRoot(t *testing.T) {
 	dir, err := defaultDesktopWorkersDir()
 	require.NoError(t, err)
 	assert.Equal(t, filepath.Join(accountpaths.DataRootIn(os.Getenv, home), "desktop", "workers"), dir)
+}
+
+func runningDesktopFixture(t *testing.T) (*App, *HubProxy, *fakeManagedWorker, *desktoppb.SetLocalWorkerEnabledRequest) {
+	t.Helper()
+	dir := t.TempDir()
+	app := NewApp("")
+	t.Cleanup(func() { require.NoError(t, app.Shutdown()) })
+	m := app.localWorker
+	m.workersDir = func() (string, error) { return dir, nil }
+	proxy, _ := newInMemoryDistributedProxy(t, app, "http://hub.example.test", "usr", "cookie")
+	handle := newFakeManagedWorker("worker", busywork.Snapshot{})
+	m.startManaged = func(_ context.Context, cfg worker.ManagedConfig) (managedWorkerHandle, error) {
+		cfg.OnConnectionState(worker.ConnectionState{Connected: true})
+		return handle, nil
+	}
+	status, err := m.GetStatus(proxy, "usr")
+	require.NoError(t, err)
+	ctx := t.Context()
+	running, err := m.SetLocalWorkerEnabled(ctx, ctx, ctx, proxy, "usr", status.ResetEpoch, true)
+	require.NoError(t, err)
+	require.Equal(t, desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_CONNECTED, running.State)
+	return app, proxy, handle, &desktoppb.SetLocalWorkerEnabledRequest{ExpectedUserId: "usr", ResetEpoch: running.ResetEpoch, StopReview: &desktoppb.LocalWorkerStopReview{WorkerId: running.WorkerId, InstanceId: running.InstanceId, ReviewId: "review"}}
+}
+
+func TestReviewedDisableRejectsReplacement(t *testing.T) {
+	t.Parallel()
+	app, proxy, handle, req := runningDesktopFixture(t)
+	req.StopReview.InstanceId = uuid.NewString()
+	_, err := app.SetLocalWorkerEnabled(t.Context(), req)
+	assert.Error(t, err)
+	assert.Zero(t, handle.stopCalled.Load())
+	status, err := app.localWorker.GetStatus(proxy, "usr")
+	require.NoError(t, err)
+	assert.True(t, status.Enabled)
+}
+
+func TestDisableReportsStopFailure(t *testing.T) {
+	t.Parallel()
+	app, proxy, handle, req := runningDesktopFixture(t)
+	handle.waitErrMu.Lock()
+	handle.waitErr = assert.AnError
+	handle.waitErrMu.Unlock()
+	req.StopReview = nil
+	_, err := app.SetLocalWorkerEnabled(t.Context(), req)
+	assert.ErrorIs(t, err, assert.AnError)
+	assert.EqualValues(t, 1, handle.stopCalled.Load())
+	status, err := app.localWorker.GetStatus(proxy, "usr")
+	require.NoError(t, err)
+	assert.False(t, status.Enabled)
+	assert.Equal(t, desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_ERROR, status.State)
+	assert.Empty(t, status.InstanceId)
+}
+
+func TestDisableWaitsForPreference(t *testing.T) {
+	t.Parallel()
+	app, _, handle, req := runningDesktopFixture(t)
+	m := app.localWorker
+	m.stateMu.Lock()
+	path := filepath.Join(m.activeInstance.dataDir, localWorkerPrefFileName)
+	m.stateMu.Unlock()
+	handle.onStop = func() {
+		require.NoError(t, os.Remove(path))
+		require.NoError(t, os.Mkdir(path, 0o700))
+	}
+	var disabled atomic.Bool
+	m.onStatus = func(s *desktoppb.LocalWorkerStatus) {
+		if s.State == desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_DISABLED {
+			disabled.Store(true)
+		}
+	}
+	req.StopReview = nil
+	_, err := app.SetLocalWorkerEnabled(t.Context(), req)
+	require.Error(t, err)
+	assert.False(t, disabled.Load(), "the watcher announced disabled before the preference write failed")
+}
+
+func TestReviewedDisableGuards(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{"worker", "instance", "epoch", "user", "invalid review", "empty review", "enable", "canceled", "failure", "success"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			app, proxy, handle, req := runningDesktopFixture(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var writes, locks atomic.Int32
+			m := app.localWorker
+			m.lockSshCredentials = func() { locks.Add(1) }
+			m.saveDisabled = func(dir string, pref localWorkerPreference) error {
+				writes.Add(1)
+				current, err := m.GetStatus(proxy, "usr")
+				assert.NoError(t, err)
+				assert.Equal(t, desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_STOPPING, current.State)
+				if scenario == "failure" {
+					return assert.AnError
+				}
+				return writeLocalWorkerPreference(dir, pref)
+			}
+			switch scenario {
+			case "worker":
+				req.StopReview.WorkerId = "other"
+			case "instance":
+				req.StopReview.InstanceId = ""
+			case "epoch":
+				req.ResetEpoch = 0
+			case "user":
+				req.ExpectedUserId = "other"
+			case "invalid review":
+				req.StopReview.ReviewId = "invalid"
+			case "empty review":
+				req.StopReview.ReviewId = ""
+			case "enable":
+				req.Enabled = true
+			case "canceled":
+				cancel()
+			}
+			resp, err := app.SetLocalWorkerEnabled(ctx, req)
+			if scenario == "success" {
+				require.NoError(t, err)
+				require.False(t, resp.Status.Enabled)
+				require.Empty(t, resp.Status.WorkerId)
+				require.Empty(t, resp.Status.InstanceId)
+			} else {
+				require.Error(t, err)
+			}
+			status, err := m.GetStatus(proxy, "usr")
+			require.NoError(t, err)
+			assert.Equal(t, scenario != "success", status.Enabled)
+			if scenario == "failure" {
+				assert.Equal(t, desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_ERROR, status.State)
+				assert.Contains(t, status.ErrorMessage, "may start again")
+			}
+			if scenario == "failure" || scenario == "success" {
+				assert.EqualValues(t, 1, handle.stopCalled.Load())
+				assert.EqualValues(t, 1, handle.validated.Load())
+				assert.EqualValues(t, 1, writes.Load())
+				assert.EqualValues(t, 1, locks.Load())
+			} else {
+				assert.Zero(t, handle.stopCalled.Load())
+				assert.Zero(t, writes.Load())
+			}
+		})
+	}
+}
+
+func TestReviewedDisableResetOrdering(t *testing.T) {
+	t.Parallel()
+	for _, phase := range []string{"during review validation", "before watcher completion", "after preference commit decision"} {
+		t.Run(phase, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				app, proxy, handle, req := runningDesktopFixture(t)
+				manager := app.localWorker
+				hubOrigin, err := huburl.Origin(proxy.base)
+				require.NoError(t, err)
+				dataDir, err := manager.dataDirFor(hubOrigin, req.ExpectedUserId)
+				require.NoError(t, err)
+				paused, release := make(chan struct{}), make(chan struct{})
+				var writes, staleDisabledEvents atomic.Int32
+				manager.onStatus = func(status *desktoppb.LocalWorkerStatus) {
+					if status.ResetEpoch == req.ResetEpoch && status.State == desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_DISABLED {
+						staleDisabledEvents.Add(1)
+					}
+				}
+				releasePause := sync.OnceFunc(func() { close(release) })
+				defer releasePause()
+				pause := func() { close(paused); <-release }
+				switch phase {
+				case "during review validation":
+					handle.beforeAdmit = pause
+				case "before watcher completion":
+					handle.beforeWaitReturns = pause
+				}
+				commitWon := phase == "after preference commit decision"
+				manager.saveDisabled = func(dir string, pref localWorkerPreference) error {
+					if commitWon {
+						pause()
+					}
+					assert.Equal(t, dataDir, dir)
+					assert.Equal(t, localWorkerPreference{HubURL: hubOrigin, UserID: req.ExpectedUserId}, pref)
+					writes.Add(1)
+					return writeLocalWorkerPreference(dir, pref)
+				}
+				result := make(chan error, 1)
+				go func() {
+					response, err := app.SetLocalWorkerEnabled(t.Context(), req)
+					assert.Nil(t, response, "a superseded request must not return a status")
+					result <- err
+				}()
+				<-paused
+				if phase == "before watcher completion" {
+					assert.EqualValues(t, 1, handle.validated.Load())
+					assert.EqualValues(t, 1, handle.stopCalled.Load(), "review admission must precede reset")
+				}
+				reset := make(chan error, 1)
+				go func() { _, err := manager.ResetLocalWorker(req.ResetEpoch); reset <- err }()
+				assertLocalWorkerPending(t, reset, "reset must join the old operation")
+				releasePause()
+				resultErr := <-result
+				switch phase {
+				case "during review validation":
+					require.ErrorIs(t, resultErr, context.Canceled)
+				case "before watcher completion":
+					require.EqualError(t, resultErr, "local worker session was reset")
+				case "after preference commit decision":
+					require.EqualError(t, resultErr, "local worker session was reset during the preference write")
+				}
+				require.NoError(t, <-reset)
+				assert.Zero(t, staleDisabledEvents.Load())
+				current, err := manager.GetStatus(proxy, req.ExpectedUserId)
+				require.NoError(t, err)
+				assert.Equal(t, req.ResetEpoch+1, current.ResetEpoch)
+				assert.Equal(t, !commitWon, current.Enabled)
+				pref, found, err := readLocalWorkerPreference(dataDir, hubOrigin, req.ExpectedUserId)
+				require.NoError(t, err)
+				require.True(t, found)
+				assert.Equal(t, !commitWon, pref.Enabled)
+				if commitWon {
+					assert.EqualValues(t, 1, writes.Load())
+				} else {
+					assert.Zero(t, writes.Load())
+				}
+			})
+		})
+	}
 }

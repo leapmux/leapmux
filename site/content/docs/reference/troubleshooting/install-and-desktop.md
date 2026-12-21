@@ -26,7 +26,7 @@ Click **Open System Settings** on the card, enable **LeapMux Desktop** under **P
 Running `leapmux` in a terminal prints `command not found` after installing LeapMux Desktop.
 
 **Cause**
-On macOS, LeapMux Desktop installs `leapmux` and `lmx` into `~/.local/bin` only after you turn on **Terminal** in **Preferences → Developer tools** (or accept the first-run **Set up** prompt) and open a new shell so `~/.local/bin` is on your `PATH`. (On Linux, the `.deb` package installs `/usr/bin/leapmux` automatically, and on Windows, the `.msi` installer installs `cli\leapmux.exe` and adds it to your user `PATH`; only the Linux `.AppImage` bundles no CLI binary.)
+On macOS, LeapMux Desktop installs `leapmux` and `lmx` into `~/.local/bin` only after you turn on **Terminal** in **Preferences → Developer tools** (or accept the first-run **Set Up** prompt) and open a new shell so `~/.local/bin` is on your `PATH`. (On Linux, the `.deb` package installs `/usr/bin/leapmux` automatically, and on Windows, the `.msi` installer installs `cli\leapmux.exe` and adds it to your user `PATH`; only the Linux `.AppImage` bundles no CLI binary.)
 
 **Fix**
 Open **Preferences → Developer tools** in LeapMux Desktop on macOS, turn on **Terminal**, and open a new shell (see [Set up developer tools](/docs/using/cli-guide/#set-up-developer-tools)), or install the standalone `leapmux` binary from the [Download page](/download/).
@@ -61,7 +61,7 @@ Use boot startup, which runs even when nobody is logged in:
 leapmux daemon hub start --startup=boot
 ```
 
-Boot startup asks for `sudo` to install the service unit; LeapMux still runs as your account.
+Linux checks for a graphical session before stopping the old instance. Boot startup requires `sudo` to start even an installed unit, and to install or remove it. The service runs as your account.
 
 ### Script fails on noninteractive setup
 
@@ -78,6 +78,8 @@ Pass both flags explicitly:
 leapmux daemon worker start --startup=boot --yes
 ```
 
+`--yes` cannot supply an account password, grant a logon right or approve elevation. Prepare OS permissions separately. If authorization fails before shutdown, the old instance stays up. If a grant expires after shutdown begins, the noninteractive command can fail and leave the instance stopped. Check status before starting it again.
+
 ### Service fails after Windows password change
 
 **Symptom**
@@ -87,7 +89,7 @@ leapmux daemon worker start --startup=boot --yes
 Windows stores a copy of your account password to launch the scheduled task or service, and that stored password is now stale.
 
 **Fix**
-Run `leapmux daemon <mode> enable` and enter your new Windows password when prompted.
+Check `status` first. Stop a running instance before repair. Run `leapmux daemon <mode> enable` and enter your new Windows password when prompted. Approve the required batch or service logon right if appropriate. Start the same instance. An unchanged definition alone cannot establish that Windows still accepts its saved password.
 
 ### Service definition missing or modified
 
@@ -109,7 +111,7 @@ Run `leapmux daemon <mode> enable` to rewrite the native service entry from the 
 The instance did not finish closing databases and stopping agents within `--timeout` (3 minutes by default).
 
 **Fix**
-Run `leapmux daemon <mode> status` until it reports `stopped`, or pass a longer `--timeout` to `stop`.
+Run `leapmux daemon <mode> status` and `leapmux daemon <mode> logs` with the original `--config` and `--data-dir`. A timeout ends the wait. Shutdown can continue. Verify which instance is running before retrying. If shutdown finished and startup failed, correct the reported cause and run `start` with the same selectors.
 
 ### Command refuses while instance is running
 

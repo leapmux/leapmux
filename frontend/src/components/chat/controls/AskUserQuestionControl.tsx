@@ -285,7 +285,7 @@ export const AskUserQuestionContent: Component<{
                         <CollapsibleList
                           items={q().options}
                           maxVisible={4}
-                          moreLabel={n => `Show ${pluralize(n, 'more option')}\u2026`}
+                          moreLabel={n => `Show ${pluralize(n, 'More Option')}\u2026`}
                           renderItem={opt => (
                             <QuestionOptionItem
                               option={opt}
@@ -306,7 +306,7 @@ export const AskUserQuestionContent: Component<{
                   <CollapsibleList
                     items={q().options}
                     maxVisible={4}
-                    moreLabel={n => `Show ${pluralize(n, 'more option')}\u2026`}
+                    moreLabel={n => `Show ${pluralize(n, 'More Option')}\u2026`}
                     renderItem={opt => (
                       <QuestionOptionItem
                         option={opt}

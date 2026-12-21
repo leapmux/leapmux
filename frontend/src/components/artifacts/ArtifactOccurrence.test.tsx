@@ -71,13 +71,13 @@ describe('ArtifactOccurrence', () => {
       </ArtifactOccurrence>
     ))
 
-    expect(screen.getByRole('button', { name: 'Turn into artifact' })).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Add as version…' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Turn into Artifact' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Add as Version…' })).toBeVisible()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Turn into artifact' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Turn into Artifact' }))
     await waitFor(() => expect(open).toHaveBeenCalledOnce())
     expect(save).toHaveBeenCalledWith('md:v1:0:0:20')
-    expect(screen.getByRole('button', { name: 'Open in tab' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Open in Tab' })).toBeVisible()
   })
 
   it('shows contextual Add as version… when a saved sibling of the same kind exists', () => {
@@ -124,8 +124,8 @@ describe('ArtifactOccurrence', () => {
       </ArtifactOccurrence>
     ))
 
-    expect(screen.getByRole('button', { name: 'Add as version…' })).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Turn into artifact' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Add as Version…' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Turn into Artifact' })).toBeVisible()
   })
 
   it('renders artifact actions inside a host header without adding a second footer bar', () => {
@@ -159,9 +159,9 @@ describe('ArtifactOccurrence', () => {
     ))
 
     const header = screen.getByTestId('mermaid-host-header')
-    expect(within(header).getByRole('button', { name: 'Turn into artifact' })).toBeVisible()
-    expect(within(header).getByRole('button', { name: 'Add as version…' })).toBeVisible()
-    expect(screen.getAllByRole('button', { name: 'Turn into artifact' })).toHaveLength(1)
+    expect(within(header).getByRole('button', { name: 'Turn into Artifact' })).toBeVisible()
+    expect(within(header).getByRole('button', { name: 'Add as Version…' })).toBeVisible()
+    expect(screen.getAllByRole('button', { name: 'Turn into Artifact' })).toHaveLength(1)
   })
 
   it('hides save and promotion actions when the workspace is archived', () => {
@@ -196,8 +196,8 @@ describe('ArtifactOccurrence', () => {
       </ArtifactOccurrence>
     ))
 
-    expect(screen.queryByRole('button', { name: 'Turn into artifact' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Add as version…' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Turn into Artifact' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Add as Version…' })).toBeNull()
   })
 
   it('reserves the framed footer slot during premeasurement without rendering interactive buttons', () => {
@@ -237,8 +237,8 @@ describe('ArtifactOccurrence', () => {
     expect(placeholderFooter).not.toBeNull()
     expect(placeholderFooter?.getAttribute('aria-hidden')).toBe('true')
     expect(placeholderFooter?.querySelector(`.${artifactOccurrenceActions}`)).not.toBeNull()
-    expect(placeholderFooter?.textContent).toContain('Turn into artifact')
-    expect(placeholderFooter?.textContent).toContain('Add as version…')
+    expect(placeholderFooter?.textContent).toContain('Turn into Artifact')
+    expect(placeholderFooter?.textContent).toContain('Add as Version…')
     expect(screen.queryAllByRole('button')).toHaveLength(0)
   })
 

@@ -1535,3 +1535,14 @@ func (r *startupCore) waitForTabStartup(ctx context.Context, tabID string) error
 	r.mu.Unlock()
 	return r.waitForFinishedContext(ctx, entry)
 }
+
+func (r *startupCore) hasPendingStartup() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, entry := range r.inflight {
+		if len(entry.unfinishedClaimsLocked()) != 0 {
+			return true
+		}
+	}
+	return false
+}

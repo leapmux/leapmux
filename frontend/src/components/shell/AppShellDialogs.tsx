@@ -311,7 +311,7 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
         {state => (
           <ConfirmDialog
             title="Empty archive"
-            confirmLabel="Delete all"
+            confirmLabel="Delete All"
             danger
             onConfirm={() => {
               state.resolve(true)

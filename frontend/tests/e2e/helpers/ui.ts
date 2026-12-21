@@ -1196,7 +1196,7 @@ export async function submitLoginForm(page: Page, username: string, password: st
   await page.getByLabel('Username').fill(username)
   await page.getByLabel('Password').fill(password)
   await solveCaptchaViaUI(page)
-  await page.getByRole('button', { name: 'Sign in' }).click()
+  await page.getByRole('button', { name: 'Sign In' }).click()
 }
 
 /**
@@ -1242,7 +1242,7 @@ export async function loginViaUI(page: Page, username = TEST_ADMIN_USERNAME, pas
         // action timeout on a disabled button.
         try {
           await solveCaptchaViaUI(page)
-          await page.getByRole('button', { name: 'Sign in' }).click()
+          await page.getByRole('button', { name: 'Sign In' }).click()
         }
         catch (resubmitError) {
           // The form cannot submit again. Another attempt returns the same failure.
@@ -1339,7 +1339,7 @@ export async function signUpViaUI(page: Page, username: string, password: string
   await page.getByLabel('New Password').fill(password)
   await page.getByLabel('Confirm Password').fill(password)
   await solveCaptchaViaUI(page)
-  await page.getByRole('button', { name: 'Sign up' }).click()
+  await page.getByRole('button', { name: 'Sign Up' }).click()
 }
 
 /** Sign up with a passkey via the signup form (virtual authenticator must be enabled). */
@@ -1357,7 +1357,7 @@ export async function signUpWithPasskeyViaUI(
   await page.getByLabel('Email').fill(email)
   await page.getByRole('radio', { name: 'Passkey' }).click()
   await solveCaptchaViaUI(page)
-  await page.getByRole('button', { name: 'Sign up with passkey' }).click()
+  await page.getByRole('button', { name: 'Sign Up with Passkey' }).click()
   await expect(page).not.toHaveURL(/\/signup(?:\?.*)?$/)
 }
 
@@ -1370,7 +1370,7 @@ export async function loginWithPasskeyViaUI(page: Page, username: string) {
   if (await passkeyRadio.isVisible().catch(() => false))
     await passkeyRadio.click()
   await solveCaptchaViaUI(page)
-  await page.getByRole('button', { name: /Sign in with passkey/i }).click()
+  await page.getByRole('button', { name: /Sign In with Passkey/i }).click()
   await expect(page).toHaveURL(/\/$/)
   await appMenuTrigger(page).waitFor({ state: 'visible' })
 }
@@ -1396,7 +1396,7 @@ export async function openAccountSettings(page: Page) {
 export async function logoutViaUI(page: Page) {
   await openAppMenu(page)
   await page.getByText('Log Out').click()
-  await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Sign In' })).toBeVisible()
 }
 
 /**
@@ -2716,7 +2716,7 @@ export function launcherPrompt(scope: Page | Locator): Locator {
 }
 
 export async function selectScratchFolder(launcher: Locator, options?: { viaKeyboard?: boolean }): Promise<void> {
-  const scratchBtn = launcher.getByRole('button', { name: 'Use Scratch folder', exact: true })
+  const scratchBtn = launcher.getByRole('button', { name: 'Use Scratch Folder', exact: true })
   if (!await scratchBtn.isVisible())
     await launcher.getByTestId('choose-primary').click()
   if (options?.viaKeyboard)
@@ -2879,7 +2879,7 @@ export async function setWorkingDir(page: Page, dirPath: string) {
       el.dispatchEvent(new InputEvent('input', { bubbles: true }))
     }, dirPath, step)
     await pathInput.press('Enter', step)
-    await dialog.getByRole('button', { name: 'Use folder', exact: true }).click(step)
+    await dialog.getByRole('button', { name: 'Use Folder', exact: true }).click(step)
     await expect.poll(() => primaryDirectoryPath(dialog), step).toBe(dirPath)
   }).toPass()
 }

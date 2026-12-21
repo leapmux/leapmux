@@ -178,10 +178,10 @@ describe('LauncherModelPicker', () => {
     expect(screen.queryByTestId(`launcher-model-option-${AgentProvider.OPENCODE}-model-12`)).toBeNull()
 
     const showAll = screen.getByTestId(`launcher-provider-show-all-${AgentProvider.OPENCODE}`)
-    expect(showAll).toHaveTextContent('Show all (12)')
+    expect(showAll).toHaveTextContent('Show All (12)')
     fireEvent.click(showAll)
     expect(screen.getByTestId(`launcher-model-option-${AgentProvider.OPENCODE}-model-12`)).toBeInTheDocument()
-    expect(showAll).toHaveTextContent('Show fewer')
+    expect(showAll).toHaveTextContent('Show Fewer')
     fireEvent.click(showAll)
     expect(screen.queryByTestId(`launcher-model-option-${AgentProvider.OPENCODE}-model-12`)).toBeNull()
 

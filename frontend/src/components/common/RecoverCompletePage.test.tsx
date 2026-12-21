@@ -64,20 +64,20 @@ describe('recover complete page', () => {
     renderRecoverCompletePage('/recover-account/complete')
     expect(await screen.findByText('Missing recovery token. Open the link from your email.')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Request a new link' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Set new password' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Set New Password' })).not.toBeInTheDocument()
   })
 
   it('keeps Set new password disabled until the new password fields match', async () => {
     renderRecoverCompletePage('/recover-account/complete?token=recovery-token')
-    expect(await screen.findByRole('button', { name: 'Set new password' })).toBeDisabled()
+    expect(await screen.findByRole('button', { name: 'Set New Password' })).toBeDisabled()
     fireEvent.input(screen.getByLabelText('New Password'), {
       target: { value: 'newpass123' },
     })
-    expect(screen.getByRole('button', { name: 'Set new password' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Set New Password' })).toBeDisabled()
     fireEvent.input(screen.getByLabelText('Confirm Password'), {
       target: { value: 'newpass123' },
     })
-    expect(screen.getByRole('button', { name: 'Set new password' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Set New Password' })).toBeEnabled()
   })
 
   it('navigates to login after a successful recovery and does not re-enable submit', async () => {
@@ -92,7 +92,7 @@ describe('recover complete page', () => {
     fireEvent.input(screen.getByLabelText('Confirm Password'), {
       target: { value: 'newpass123' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Set new password' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Set New Password' }))
     expect(await screen.findByRole('button', { name: 'Recovering…' })).toBeDisabled()
     fireEvent.click(screen.getByRole('button', { name: 'Recovering…' }))
     expect(mockCompleteAccountRecoveryPassword).toHaveBeenCalledOnce()
@@ -110,7 +110,7 @@ describe('recover complete page', () => {
     await screen.findByRole('radiogroup', { name: 'Recovery method' })
     fireEvent.click(screen.getByRole('radio', { name: 'Passkey' }))
     expect(screen.queryByLabelText('New Password')).not.toBeInTheDocument()
-    const submit = screen.getByRole('button', { name: 'Recover with passkey' })
+    const submit = screen.getByRole('button', { name: 'Recover with Passkey' })
     expect(submit).toBeEnabled()
     fireEvent.click(submit)
     await vi.waitFor(() => {
@@ -147,11 +147,11 @@ describe('recover complete page', () => {
     renderRecoverCompletePage('/recover-account/complete?token=recovery-token')
     await screen.findByRole('radiogroup', { name: 'Recovery method' })
     fireEvent.click(screen.getByRole('radio', { name: 'Passkey' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Recover with passkey' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Recover with Passkey' }))
     await vi.waitFor(() => {
       expect(mockBeginAccountRecoveryPasskey).toHaveBeenCalledOnce()
     })
-    expect(screen.getByRole('button', { name: 'Recover with passkey' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Recover with Passkey' })).toBeEnabled()
     expect(screen.queryByTestId('login-page')).not.toBeInTheDocument()
   })
 
@@ -162,11 +162,11 @@ describe('recover complete page', () => {
     renderRecoverCompletePage('/recover-account/complete?token=recovery-token')
     await screen.findByRole('radiogroup', { name: 'Recovery method' })
     fireEvent.click(screen.getByRole('radio', { name: 'Passkey' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Recover with passkey' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Recover with Passkey' }))
 
     expect(await screen.findByText(/authenticator broke/)).toBeInTheDocument()
     expect(mockFinishAccountRecoveryPasskey).not.toHaveBeenCalled()
-    expect(screen.getByRole('button', { name: 'Recover with passkey' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Recover with Passkey' })).toBeEnabled()
     expect(screen.queryByTestId('login-page')).not.toBeInTheDocument()
   })
 
@@ -187,11 +187,11 @@ describe('recover complete page', () => {
     fireEvent.input(screen.getByLabelText('Confirm Password'), {
       target: { value: 'newpass123' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Set new password' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Set New Password' }))
     await vi.waitFor(() => {
       expect(mockCompleteAccountRecoveryPassword).toHaveBeenCalledOnce()
     })
-    expect(await screen.findByRole('button', { name: 'Set new password' })).toBeEnabled()
+    expect(await screen.findByRole('button', { name: 'Set New Password' })).toBeEnabled()
     expect(mockLoadSystemInfo).toHaveBeenCalledWith(true)
   })
 })

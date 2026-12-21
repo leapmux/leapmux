@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"strings"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	internalconfig "github.com/leapmux/leapmux/internal/config"
 	"github.com/leapmux/leapmux/internal/servicelaunch"
+	workerconfig "github.com/leapmux/leapmux/internal/worker/config"
 	"github.com/leapmux/leapmux/lifecycle"
 )
 
@@ -291,6 +293,97 @@ func acquireNativeStartup(ctx context.Context, configuration *lifecycleConfigura
 	return directory, nil
 }
 
+// The operation lock excludes another CLI. The runtime and the service
+// manager can still change while the account owner answers a prompt.
+type nativeStartEvidence struct {
+	record            lifecycle.RuntimeRecord
+	attempt           string
+	registration      lifecycle.RegistrationStatus
+	savedRegistration *workerconfig.State
+	settings          runtimeSettings
+	environment       servicelaunch.EnvironmentSources
+	native            servicelaunch.NativeStatus
+	oldNative         servicelaunch.NativeStatus
+}
+
+func captureNativeStart(ctx context.Context, configuration *lifecycleConfiguration, controller *servicelaunch.Controller, launch servicelaunch.LaunchSpec, saved *lifecycle.ServiceSpec, running bool) (nativeStartEvidence, error) {
+	var e nativeStartEvidence
+	if err := ctx.Err(); err != nil {
+		return e, err
+	}
+	current, err := controller.ReadSpec()
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return e, err
+	}
+	if (err == nil) != (saved != nil) || saved != nil && !current.Equal(*saved) {
+		return e, errors.New("the saved service selection changed")
+	}
+	e.environment, err = launch.LoadEnvironmentSources()
+	if err != nil {
+		return e, err
+	}
+	if e.settings, err = nativeRuntimeSettings(launch, e.environment); err != nil {
+		return e, err
+	}
+	paths := lifecycle.PathsOf(configuration.dataDirectory)
+	held, err := lifecycle.ProbeRuntimeLock(paths)
+	if err != nil {
+		return e, err
+	}
+	if held != running {
+		return e, errors.New("the running instance changed during startup preparation")
+	}
+	e.record, err = lifecycle.ReadRuntimeRecord(paths.RuntimeRecord)
+	if err != nil && (held || !errors.Is(err, os.ErrNotExist)) {
+		return e, err
+	}
+	if held {
+		probe, cancel := context.WithTimeout(ctx, defaultStatusTimeout)
+		defer cancel()
+		status, err := lifecycle.Observe(probe, configuration.dataDirectory)
+		if err != nil {
+			return e, err
+		}
+		if status.Process.State != lifecycle.ProcessRunning || status.Attempt.ID == nil || *status.Attempt.ID == "" || *status.Attempt.ID != e.record.AttemptID || e.record.InstanceID != launch.InstanceID {
+			return e, errors.New("cannot verify the running attempt before restart")
+		}
+		e.attempt = e.record.AttemptID
+		e.registration = status.Registration
+	}
+	if launch.Mode == lifecycle.RoleWorker {
+		cfg := workerconfig.Config{DataDir: launch.DataDirectory}
+		e.savedRegistration, err = cfg.UsableRegistration()
+		if err != nil {
+			return e, err
+		}
+		if held && (e.registration.State != lifecycle.RegistrationRegistered ||
+			e.registration.WorkerID == nil || *e.registration.WorkerID != e.savedRegistration.WorkerID ||
+			e.registration.HubURL == nil || *e.registration.HubURL != e.savedRegistration.HubURL) {
+			return e, errors.New("the live and saved Worker registrations differ")
+		}
+	}
+	e.native, err = controller.Manager.Inspect(ctx, launch)
+	if err != nil {
+		return e, err
+	}
+	switching := saved != nil && saved.Startup != launch.Startup
+	if switching {
+		old := launch
+		old.Startup = saved.Startup
+		if previous, err := servicelaunch.LaunchSpecFromService(*saved); err == nil {
+			old = previous
+		}
+		e.oldNative, err = controller.Manager.Inspect(ctx, old)
+		if err != nil {
+			return e, err
+		}
+	}
+	if (e.native.Running && (switching || !held || e.record.Execution != lifecycle.ExecutionService)) || e.oldNative.Running && (!held || e.record.Execution != lifecycle.ExecutionService) {
+		return e, errors.New("cannot verify the active native service against a running instance")
+	}
+	return e, nil
+}
+
 // executeNativeStart starts through the native manager. Restart shares the
 // operation lock and runtime wait budget across stop and start.
 func executeNativeStart(ctx context.Context, printer *cli.Printer, in io.Reader, line lifecycleCommandLine, deps modeDependencies) (res lifecycleActionResult, result error) {
@@ -330,16 +423,18 @@ func executeNativeStart(ctx context.Context, printer *cli.Printer, in io.Reader,
 	if err != nil {
 		return lifecycleActionResult{}, err
 	}
-	if err := validateNativeConfiguration(launch); err != nil {
+	capture := func() (nativeStartEvidence, error) {
+		return captureNativeStart(ctx, configuration, controller, launch, selection.saved, directory == nil)
+	}
+	evidence, err := capture()
+	if err != nil {
 		return lifecycleActionResult{}, err
 	}
-	needsConfiguration := selection.saved == nil || !selection.saved.Equal(spec)
-	if !needsConfiguration {
-		native, inspectErr := controller.Manager.Inspect(ctx, launch)
-		if inspectErr != nil {
-			return lifecycleActionResult{}, inspectErr
+	needsConfiguration := selection.saved == nil || !selection.saved.Equal(spec) || !evidence.native.Installed || !evidence.native.DefinitionMatches
+	if selection.startup == lifecycle.StartupBoot && (runtime.GOOS == "linux" || runtime.GOOS == "darwin") {
+		if err := writeSetupText(errOut, "Starting the boot service requires sudo authorization.\n"); err != nil {
+			return lifecycleActionResult{}, err
 		}
-		needsConfiguration = !native.Installed || !native.DefinitionMatches
 	}
 	if needsConfiguration {
 		change, previewErr := controller.Preview(ctx, spec)
@@ -359,24 +454,57 @@ func executeNativeStart(ctx context.Context, printer *cli.Printer, in io.Reader,
 			}, nil
 		}
 	}
-	if err := validateNativeConfiguration(launch); err != nil {
+	verify := func() error {
+		current, err := capture()
+		if err != nil {
+			return err
+		}
+		if !reflect.DeepEqual(current, evidence) {
+			return errors.New("the instance or its configuration changed during authorization. Run the command again")
+		}
+		return ctx.Err()
+	}
+	if needsConfiguration {
+		if err := verify(); err != nil {
+			return lifecycleActionResult{}, err
+		}
+	}
+	prepared, closePrepared, err := controller.PrepareStart(ctx, servicelaunch.StartPreparation{Desired: launch, Configure: needsConfiguration, Running: directory == nil})
+	if err != nil {
 		return lifecycleActionResult{}, err
 	}
-	previous, previousErr := lifecycle.ReadRuntimeRecord(lifecycle.PathsOf(configuration.dataDirectory).RuntimeRecord)
-	if previousErr != nil && !errors.Is(previousErr, os.ErrNotExist) {
-		return lifecycleActionResult{}, previousErr
+	defer func() { result = errors.Join(result, closePrepared()) }()
+	if err := prepared.RecheckStart(ctx); err != nil {
+		return lifecycleActionResult{}, err
 	}
+	if err := verify(); err != nil {
+		return lifecycleActionResult{}, err
+	}
+	var failureStage string
+	defer func() {
+		if result != nil && failureStage != "" {
+			var commands strings.Builder
+			printNextCommandsTo(&commands, serviceSelection(spec), "status", "start")
+			result = fmt.Errorf("%s: %w\nCheck status before starting again.%s", failureStage, result, commands.String())
+		}
+	}()
 	remaining := options.timeout
 	var stoppedPtr *bool
 	if verb == "restart" {
 		stopStarted := time.Now()
 		stopCtx, cancel := context.WithTimeout(ctx, remaining)
-		stopped, stopErr := stopLifecycleInstanceWithController(stopCtx, errOut, configuration, deps.controller)
+		failureStage = "shutdown could not be confirmed"
+		stopped, stopErr := stopLifecycleInstanceWithController(stopCtx, errOut, configuration, deps.controller, &evidence.attempt)
 		cancel()
 		if stopErr != nil {
 			return lifecycleActionResult{}, stopErr
 		}
 		stoppedPtr = &stopped
+		if stopped {
+			failureStage = "the instance stopped but startup preparation did not finish"
+		} else {
+			failureStage = ""
+		}
 		if printer == nil || printer.Format == cli.FormatText {
 			if stopped {
 				_, _ = fmt.Fprintln(errOut, "Stopped.")
@@ -395,20 +523,38 @@ func executeNativeStart(ctx context.Context, printer *cli.Printer, in io.Reader,
 			}
 		}
 	}
-	// Consent and native configuration authorization do not consume the runtime wait budget.
-	if needsConfiguration {
-		// An interrupt never stops a change halfway.
-		if err := controller.Apply(context.WithoutCancel(ctx), spec); err != nil {
-			return lifecycleActionResult{}, err
-		}
-	}
-	if _, err := launch.LoadEnvironment(); err != nil {
+	if err := ctx.Err(); err != nil {
 		return lifecycleActionResult{}, err
 	}
-	if authorizer, ok := controller.Manager.(servicelaunch.StartAuthorizer); ok {
-		if err := authorizer.AuthorizeStart(ctx, launch); err != nil {
+	if needsConfiguration {
+		// Finish publication once it starts, even on an interrupt.
+		if err := prepared.Apply(context.WithoutCancel(ctx), spec); err != nil {
 			return lifecycleActionResult{}, err
 		}
+	}
+	current, err := controller.ReadSpec()
+	if err != nil {
+		return lifecycleActionResult{}, err
+	}
+	if !current.Equal(spec) {
+		return lifecycleActionResult{}, errors.New("the saved launch changed before start")
+	}
+	environment, err := launch.LoadEnvironmentSources()
+	if err != nil {
+		return lifecycleActionResult{}, err
+	}
+	if !reflect.DeepEqual(environment, evidence.environment) {
+		return lifecycleActionResult{}, errors.New("the environment changed before start")
+	}
+	settings, err := nativeRuntimeSettings(launch, environment)
+	if err != nil {
+		return lifecycleActionResult{}, err
+	}
+	if !reflect.DeepEqual(settings, evidence.settings) {
+		return lifecycleActionResult{}, errors.New("the runtime configuration changed before start")
+	}
+	if err := ctx.Err(); err != nil {
+		return lifecycleActionResult{}, err
 	}
 	if directory != nil {
 		if err := directory.Close(); err != nil {
@@ -420,9 +566,12 @@ func executeNativeStart(ctx context.Context, printer *cli.Printer, in io.Reader,
 	defer spin.Stop()
 	startCtx, cancel := context.WithTimeout(ctx, remaining)
 	defer cancel()
-	if err := controller.Manager.Start(startCtx, launch); err != nil {
+	if failureStage != "" {
+		failureStage = "the instance stopped and native startup failed"
+	}
+	if err := prepared.Manager.Start(startCtx, launch); err != nil {
 		spin.Stop()
-		notes, diagnosticErr := controller.Manager.Diagnose(startCtx, launch)
+		notes, diagnosticErr := prepared.Manager.Diagnose(startCtx, launch)
 		for _, note := range notes {
 			_, _ = fmt.Fprintln(errOut, note)
 		}
@@ -442,13 +591,16 @@ func executeNativeStart(ctx context.Context, printer *cli.Printer, in io.Reader,
 		beforePrint:       spin.Stop,
 		mode:              mode,
 		timeout:           remaining,
-		previousAttempt:   previous.AttemptID,
+		previousAttempt:   evidence.record.AttemptID,
 		expectedExecution: lifecycle.ExecutionService,
 		observe: func(ctx context.Context) (lifecycle.Status, error) {
 			return observeNativeStartupWithController(ctx, configuration, deps.controller)
 		},
 	})
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			failureStage = "startup readiness timed out"
+		}
 		return lifecycleActionResult{}, err
 	}
 	statusWord := "started"
@@ -619,7 +771,7 @@ func printChangePreview(out io.Writer, mode string, change servicelaunch.Configu
 		fmt.Fprintf(&text, "  %s\n", line)
 	}
 	if change.RequiresElevation {
-		fmt.Fprintf(&text, "\nAdministrator authorization is required: %s\n", change.ElevationReason)
+		fmt.Fprintf(&text, "\nAdministrator authorization is required. %s\n--yes confirms the configuration only. The operating system can still request authorization.\n", change.ElevationReason)
 	}
 	return writeSetupText(out, text.String())
 }

@@ -1429,7 +1429,7 @@ describe('BrowserViewport', () => {
         [BrowserMouseAction.MOVE, 640, 400],
       ])
       const button = screen.getByTestId('browser-use-element')
-      expect(button).toHaveTextContent('Use this element')
+      expect(button).toHaveTextContent('Use This Element')
       // Above the finger, centered on it.
       expect(button.style.left).toBe('320px')
       expect(button.style.top).toBe('352px')

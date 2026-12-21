@@ -667,7 +667,7 @@ function CarouselExpandedDialog(props: CarouselExpandedDialogProps): JSX.Element
                         class={styles.goToSlideButton}
                         onClick={() => props.onJumpToSlide(slideIndex)}
                       >
-                        Go to slide
+                        Go to Slide
                       </button>
                     </div>
                     <div class={styles.slideBody} data-markdown-document="">

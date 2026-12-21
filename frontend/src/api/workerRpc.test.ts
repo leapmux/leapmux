@@ -249,7 +249,15 @@ describe('callWorker retries an Unavailable reply', () => {
     expect(callWorkerMock).toHaveBeenCalledOnce()
   })
 
-  it.each(['reviewHermesGatewayRestart', 'restartHermesGateway'] as const)('forwards the channel lifetime and disables retry for %s', async (method) => {
+  it.each([
+    'reviewHermesGatewayRestart',
+    'restartHermesGateway',
+    'reviewWorkerLifecycle',
+    'applyWorkerLifecycle',
+    'stageSshWorkerRefresh',
+    'discardSshWorkerRefresh',
+    'applySshWorkerLifecycle',
+  ] as const)('forwards the channel lifetime and disables retry for %s', async (method) => {
     const { workerSystem } = await import('./workerRpc')
     const lifetime = new AbortController().signal
     const assertBeforeSend = vi.fn()
@@ -257,9 +265,45 @@ describe('callWorker retries an Unavailable reply', () => {
       opts.assertBeforeSend(lifetime)
       throw unavailable()
     })
-    await expect(workerSystem[method]('w-1', {}, { retryUnavailable: false, assertBeforeSend })).rejects.toMatchObject({ code: Code.Unavailable })
+    const options = {
+      retryUnavailable: false,
+      assertBeforeSend,
+      existingOnly: true,
+      waitWhileConnected: true,
+      signal: new AbortController().signal,
+      requiredPin: {
+        pin: { firstSeen: 1, publicKeyHex: 'ab' },
+        removalRevision: 4,
+      },
+    }
+    await expect(workerSystem[method]('w-1', {}, options)).rejects.toMatchObject({ code: Code.Unavailable })
+    expect(callWorkerMock.mock.calls[0]?.[1]).toBe(WorkerSystemService.method[method])
+    expect(callWorkerMock.mock.calls[0]?.[3]).toBe(options)
     expect(callWorkerMock).toHaveBeenCalledOnce()
     expect(assertBeforeSend).toHaveBeenCalledExactlyOnceWith(lifetime)
+  })
+
+  it.each([
+    'reviewWorkerLifecycle',
+    'applyWorkerLifecycle',
+    'stageSshWorkerRefresh',
+    'discardSshWorkerRefresh',
+    'applySshWorkerLifecycle',
+  ] as const)('does not retry %s after the caller aborts', async (method) => {
+    const { workerSystem } = await import('./workerRpc')
+    const abort = new AbortController()
+    const sent = deferred<void>()
+    callWorkerMock.mockImplementation(async (_, __, ___, opts) => {
+      sent.resolve()
+      await new Promise<void>(resolve => opts.signal.addEventListener('abort', resolve, { once: true }))
+      throw unavailable()
+    })
+    const pending = workerSystem[method]('w-1', {}, { signal: abort.signal })
+    await sent.promise
+    abort.abort()
+    await expect(pending).rejects.toThrow('provider scan did not finish; retry')
+    expect(callWorkerMock).toHaveBeenCalledOnce()
+    expect(callWorkerMock.mock.calls[0]?.[1]).toBe(WorkerSystemService.method[method])
   })
 
   it('passes the synchronous send guard to the channel manager', async () => {

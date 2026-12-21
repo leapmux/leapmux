@@ -88,7 +88,7 @@ Opening a file from a git filter picks its initial viewer mode automatically:
 Select lines in any read-only file tab and click Quote to insert the exact snippet and line range into chat.
 {{< /tip-of-the-day >}}
 
-To retrieve files from a closed Scratch agent, select its Worker in **Agent**, open the folder picker and choose **Previous Scratch folders**, select the retained path and open the tab. Use **Files** to browse the folder or save files.
+To retrieve files from a closed Scratch agent, select its Worker in **Agent**, open the folder picker and choose **Previous Scratch Folders**, select the retained path and open the tab. Use **Files** to browse the folder or save files.
 Use **Open as child…** in a file's context menu to choose its parent tab. Open the same file under a different parent or in a different diff mode when you want a separate tab.
 
 Clicking a file opens it as a tab in the focused tile (or activates the existing tab if already open on that Worker). File tab paths sync across your devices over the encrypted Worker channel; see [Workspaces](/docs/using/workspaces/#live-sync-across-devices).
@@ -104,7 +104,7 @@ Images keep their zoom setting and pan when the same file changes. **Fit** recal
 | **Text & code** | Line-numbered, syntax-highlighted view up to **1 MiB** (larger files show the first 1 MiB with a truncation notice). Syntax highlighting is skipped for files exceeding **1,000 lines or 20,000 characters** (such as minified bundles), while keeping plain text readable. |
 | **Markdown** (`.md`, `.markdown`, `.mdx`) | Top-right toggle between **Rendered**, **Side-by-side** (with synchronized scrolling), and **Source**. |
 | **Images** (`.png`, `.jpg`, `.jpeg`, `.gif`, `.bmp`, `.webp`, `.svg`, `.ico`, `.avif`) | Zoomable viewer (25%–500%, fit to view, actual size, continuous Ctrl+wheel zoom, checkerboard behind transparency) up to **5.25 MiB** (`5,505,024` bytes). SVGs also offer **Rendered / Side-by-side / Source**. |
-| **Binary or oversize** | Fallback card with **Download** / **Save** actions and an optional **Show anyway** 16-byte offset/hex/ASCII inspector (hidden for empty files). |
+| **Binary or oversize** | Fallback card with **Download** / **Save** actions and an optional **Show Anyway** 16-byte offset/hex/ASCII inspector (hidden for empty files). |
 
 {{< screenshot src="file-viewer-markdown" alt="LeapMux file viewer displaying README.md in side-by-side mode with rendered Markdown beside syntax-highlighted source and the Rendered, Side-by-side, and Source toggle" caption="Markdown and SVG files offer a top-right toggle between Rendered, Side-by-side, and Source views." >}}
 
@@ -115,12 +115,12 @@ Highlight any lines in a text or source view to reveal a floating toolbar with *
 ### HTML previews
 
 {{< tip-of-the-day >}}
-Open any `.html` file in the file viewer to see its static Preview (or click Run preview) across Working, Head, or Staged copies.
+Open any `.html` file in the file viewer to see its static Preview (or click Run Preview) across Working, Head, or Staged copies.
 {{< /tip-of-the-day >}}
 
-Open a `.html` or `.htm` file to open its static **Preview** (at most **10 MiB**), or switch to **Source**. Select **Run preview** to start a supported script.
+Open a `.html` or `.htm` file to open its static **Preview** (at most **10 MiB**), or switch to **Source**. Select **Run Preview** to start a supported script.
 
-When the viewer detects a change, it stops the script and removes its edits. The replacement opens in static **Preview** unless you chose **Source**. Select **Run preview** again to run the new script. **Preview** and **Source** keep separate scroll positions. Files above the preview limit open in **Source** with a truncation warning.
+When the viewer detects a change, it stops the script and removes its edits. The replacement opens in static **Preview** unless you chose **Source**. Select **Run Preview** again to run the new script. **Preview** and **Source** keep separate scroll positions. Files above the preview limit open in **Source** with a truncation warning.
 
 **Head** and **Staged** show the selected Git version. You can download its exact bytes when the HTML file is at most **10 MiB**. **Working** reads or downloads the current file.
 

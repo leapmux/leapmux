@@ -223,10 +223,10 @@ export function createSidebarSshConnections(opts: SidebarSshOptions) {
           )
         : (
             <ConfirmDialog
-              title="Reset SSH Worker registration?"
+              title="Reset SSH worker registration?"
               danger
               busy={prompt.busy()}
-              confirmLabel="Reset registration"
+              confirmLabel="Reset Registration"
               data-testid="reset-ssh-registration-dialog"
               confirmTestId="confirm-ssh-registration-reset"
               cancelTestId="cancel-ssh-registration-reset"
@@ -256,8 +256,6 @@ export function createSidebarSshConnections(opts: SidebarSshOptions) {
   return {
     connect: (entry: ManagedSshHost) => void sshControllerFor(entry).connect(entry),
     reconnect: (entry: ManagedSshHost) => sshControllerFor(entry).reconnect(entry),
-    updateAndRestart: (entry: ManagedSshHost, updateOpts?: { refreshBinary?: boolean }) =>
-      sshControllerFor(entry).updateAndRestart(entry, updateOpts),
     verifyKey(entry: ManagedSshHost) {
       if (isScopeLive(opts.workerTrustScope()) && canConnect(entry))
         sshControllerFor(entry).openKeyDialog(entry)

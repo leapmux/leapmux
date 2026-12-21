@@ -3,6 +3,7 @@ package terminal
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"github.com/leapmux/leapmux/util/procutil"
 )
@@ -73,12 +74,10 @@ func (s *processScan) descendantsOf(shellPID int, limit int) ([]ProcessInfo, int
 
 // reportsAsWork answers "did the USER start this, or did the shell".
 //
-// A shell puts every job it runs -- foreground or background -- in a process
-// group of its own, and keeps its own bookkeeping in the group it already has.
-// So a descendant whose process group is the shell's own IS the shell, with one
-// rare exception: Darwin can fail the two concurrent setpgid calls of a new job
-// with EPERM, and such a job stays in the shell's group and goes unreported. The
-// rest of that group is the shell's own work: a
+// With job control enabled, a shell normally puts each job in a separate
+// process group. The close guard uses this heuristic to omit shell helpers.
+// It can miss jobs when job control is disabled or Darwin rejects setpgid
+// with EPERM. Typical helpers include a
 // `precmd` hook, a completion helper, a prompt theme shelling out for git state.
 // `mise activate zsh` installs exactly such a hook, and it forks before EVERY
 // prompt, so without this the close guard warned about an idle terminal -- a
@@ -173,4 +172,19 @@ func descendantPIDs(table *procutil.ProcessTable, root int32, limit int, report 
 		kept = append(kept, int32(pid))
 	}
 	return kept, total
+}
+
+func lifecycleDescendants(ctx context.Context, table *procutil.ProcessTable, shell int, starts map[int]int64) ([]procutil.ProcessIdentity, error) {
+	// Without job control a user command can share the shell's process
+	// group. Include every descendant in the Worker shutdown evidence.
+	pids, _ := table.DescendantPIDs(shell, 0, 0, nil)
+	slices.Sort(pids)
+	out := make([]procutil.ProcessIdentity, 0, len(pids))
+	for _, pid := range pids {
+		if starts[pid] <= 0 {
+			return nil, errors.New("a terminal process has no start time")
+		}
+		out = append(out, procutil.ProcessIdentity{PID: pid, StartTime: starts[pid]})
+	}
+	return out, ctx.Err()
 }

@@ -372,3 +372,28 @@ func waitForRuntimeRelease(ctx context.Context, paths Paths, clock quartz.Clock)
 		}
 	}
 }
+
+// RequestWorkerLifecycle contacts the inspected endpoint once. Losing a reply
+// leaves the outcome unknown and never triggers discovery of another attempt.
+func RequestWorkerLifecycle(ctx context.Context, record RuntimeRecord, req WorkerLifecycleRequest) (WorkerLifecycleResponse, error) {
+	var reply WorkerLifecycleResponse
+	if record.Mode != RoleWorker || req.AttemptID != record.AttemptID || req.InstanceID != record.InstanceID {
+		return reply, ErrReviewRefused
+	}
+	client, err := openControlClientForRecord(record)
+	if err != nil {
+		return reply, err
+	}
+	defer client.http.CloseIdleConnections()
+	code, _, err := client.doStatus(ctx, http.MethodPost, workerLifecyclePath, req, &reply)
+	if err != nil {
+		return reply, err
+	}
+	if code != http.StatusOK {
+		return reply, ErrReviewRefused
+	}
+	if reply.Executable == "" || req.Probe && reply.Accepted || !req.Probe && (!reply.Accepted || reply.AttemptID != record.AttemptID || reply.OperationID == "") {
+		return reply, errors.New("invalid Worker lifecycle response")
+	}
+	return reply, nil
+}

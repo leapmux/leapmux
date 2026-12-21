@@ -59,16 +59,16 @@ The tab strip includes local drafts. Use the arrow keys, **Home** or **End** to 
 ### Drafts and pending launches
 
 {{< tip-of-the-day >}}
-Lost a launch reply? Open Pending launches in the launcher and choose Retry same launch without repeating input.
+Lost a launch reply? Open Pending launches in the launcher and choose Retry Same Launch without repeating input.
 {{< /tip-of-the-day >}}
 
 Drafts belong to this browser profile and persist across reloads in browser storage. They keep your text and choices when you switch tabs, workspaces, or modes. A draft tab displays a dynamic title (the first line of its prompt, its URL host, or its chosen folder) along with an edited indicator dot once modified. Attached binary files stay in memory and are not persisted across reloads, so LeapMux warns before leaving the page while attachments are unsent. Closing a dirty draft (with **×**, middle-click, or `⌘W` / `Ctrl+W`) discards it immediately and shows a 5-second **Undo** toast; you can also reopen it at any time from the tab bar menu or with `⇧⌘T` / `⇧⌘N` (`Ctrl+Shift+T` / `Ctrl+Shift+N`). Opening a tab can discard edits in its other modes, so review the confirmation first.
 
 A split or grid keeps drafts with the original content. When closing a tile or floating window, move edited drafts to a surviving tile, discard them or cancel. If another device closes the tile, review the new destination before launching.
 
-A lost reply can leave a tab already running. Find **Pending launches** in the launcher and choose **Retry same launch** to check the original request without repeating its initial input. Closing a pending draft leaves this option available in the current window. If the tab appears with a startup error, use the recovery controls on that tab.
+A lost reply can leave a tab already running. Find **Pending launches** in the launcher and choose **Retry Same Launch** to check the original request without repeating its initial input. Closing a pending draft leaves this option available in the current window. If the tab appears with a startup error, use the recovery controls on that tab.
 
-Use **Open in tab** on a saved artifact in Chat to inspect that revision in the current tile. An HTML card offers **Source** and **Open interactive preview** for the same tab. Use **Message** (tooltip: **Back to message**) in the artifact tab to return to its exact source when that message is still available.
+Use **Open in Tab** on a saved artifact in Chat to inspect that revision in the current tile. An HTML card offers **Source** and **Open Interactive Preview** for the same tab. Use **Message** (tooltip: **Back to Message**) in the artifact tab to return to its exact source when that message is still available.
 
 ### Switching, status, and renaming
 
@@ -99,9 +99,9 @@ Unarchive a workspace to close or rearrange its tabs.
 Closing a tab can prompt for confirmation in two situations (only one dialog ever opens per close):
 
 - **Worktree or dirty branch (`Close last tab`):** Closing the last tab tied to a linked worktree, or the last non-worktree tab on a branch with uncommitted or unpushed work, opens the **Close last tab** dialog so you can push, delete the worktree, or close while leaving files on disk. See [Worktrees & Branches](/docs/using/worktrees-and-branches/#dirty-worktree-protection-when-closing-tabs).
-- **Busy agent or terminal (`Close tab`):** Closing a running agent turn or a terminal with an active foreground process — when not already covered by the **Close last tab** dialog — opens the **Close tab** confirmation dialog. Click **`Close anyway`** twice to confirm and stop the running process; pressing `Enter` alone does not bypass the two-click guard.
+- **Busy agent or terminal (`Close tab`):** Closing a running agent turn or a terminal with an active foreground process — when not already covered by the **Close last tab** dialog — opens the **Close tab** confirmation dialog. Click **`Close Anyway`** twice to confirm and stop the running process; pressing `Enter` alone does not bypass the two-click guard.
 
-{{< screenshot src="busy-tab-close-dialog" alt="LeapMux Close tab confirmation dialog warning that the Retry jitter agent is still working and offering Cancel and Close anyway buttons" caption="Closing a tab with a running agent turn or foreground terminal command prompts for confirmation before stopping it." >}}
+{{< screenshot src="busy-tab-close-dialog" alt="LeapMux Close tab confirmation dialog warning that the Retry jitter agent is still working and offering Cancel and Close Anyway buttons" caption="Closing a tab with a running agent turn or foreground terminal command prompts for confirmation before stopping it." >}}
 
 If a single tab has no descendants and its Worker is offline, LeapMux closes the tab without a Worker activity check. The Worker stops the process when it reconnects. A parent close still shows the subtree confirmation and reports any unavailable checkout reviews.
 
@@ -166,13 +166,13 @@ Click **Make grid** to pick dimensions up to **20 × 20** using either the inter
 ### Resizing and closing panes
 
 {{< tip-of-the-day >}}
-Drag any pane divider to resize tiles, and choose Move tabs when closing a tile or grid to rescue all its tabs.
+Drag any pane divider to resize tiles, and choose Move Tabs when closing a tile or grid to rescue all its tabs.
 {{< /tip-of-the-day >}}
 
 Drag any divider between panes to resize them; panes cannot shrink below **5%** of their container.
 
 - Closing an empty tile or grid removes it immediately.
-- Closing a tile or grid that contains tabs opens the **Close tabs** dialog, which lists every tab that will close. **Move tabs** keeps them all: a tile's tabs move to the neighboring tile, and a grid's tabs move to a new tile that replaces the grid. **Close N tabs** closes them, and each tab goes through its normal close checks.
+- Closing a tile or grid that contains tabs opens the **Close tabs** dialog, which lists every tab that will close. **Move Tabs** keeps them all: a tile's tabs move to the neighboring tile, and a grid's tabs move to a new tile that replaces the grid. **Close N Tabs** closes them, and each tab goes through its normal close checks.
 - A workspace always keeps at least one tile; the last remaining tile in the main layout cannot be closed.
 
 ## Floating windows
@@ -190,7 +190,7 @@ Press `⇧⌘O` / `Ctrl+Shift+O` or click the pop-out button to lift the active 
 - **Resize:** Drag any edge or corner handle (minimum 5% of canvas width and height).
 - **Opacity:** Scroll the mouse wheel over the title bar to adjust transparency between 20% and 100% so you can read panes underneath.
 - **Nested layouts:** Floating windows support splits and grids inside them with no nesting limit.
-- **Close:** Clicking **×** on a non-empty floating window opens the **Close tabs** dialog. **Move tabs** moves every tab to the first tile of the main layout, and **Close N tabs** closes them.
+- **Close:** Clicking **×** on a non-empty floating window opens the **Close tabs** dialog. **Move Tabs** moves every tab to the first tile of the main layout, and **Close N Tabs** closes them.
 
 ## Empty tiles, sidebars, and mobile layout
 
@@ -198,9 +198,9 @@ Press `⇧⌘O` / `Ctrl+Shift+O` or click the pop-out button to lift the active 
 Toggle left and right sidebars with [[cmd:app.toggleLeftSidebar]] and [[cmd:app.toggleRightSidebar]], or drag their borders.
 {{< /tip-of-the-day >}}
 
-A focused empty tile in a writable workspace shows the launcher. Editing adds a local draft to the tab strip or phone tab sheet. In a multi-tile layout, cramped tiles show a compact launcher card and automatically expand into the center **Full view** overlay (`⇧⌘F` / `Ctrl+Shift+F`), which closes with **Exit full view**, `Esc`, or whenever you navigate away. You can also drag a real tab into an empty tile.
+A focused empty tile in a writable workspace shows the launcher. Editing adds a local draft to the tab strip or phone tab sheet. In a multi-tile layout, cramped tiles show a compact launcher card and automatically expand into the center **Full view** overlay (`⇧⌘F` / `Ctrl+Shift+F`), which closes with **Exit Full View**, `Esc`, or whenever you navigate away. You can also drag a real tab into an empty tile.
 
-When no workspace is open, the canvas shows the **New tab** welcome launcher with quick links at the bottom (theme switcher, **Appearance**, **Dev tools**, **Homepage**, **GitHub**, and **About**). Launching a tab from the welcome screen creates a workspace automatically, or press `⌥⌘N` / `Ctrl+Alt+N` to create a named workspace first.
+When no workspace is open, the canvas shows the **New tab** welcome launcher with quick links at the bottom (theme switcher, **Appearance**, **Dev Tools**, **Homepage**, **GitHub**, and **About**). Launching a tab from the welcome screen creates a workspace automatically, or press `⌥⌘N` / `Ctrl+Alt+N` to create a named workspace first.
 
 On **desktop**, LeapMux renders three columns: the left Workspaces sidebar (`⇧⌘[` / `Ctrl+Shift+[`), the center tiling canvas, and the right Files sidebar (`⇧⌘]` / `Ctrl+Shift+]`). Drag either sidebar border to resize it. When you shrink the browser window, LeapMux auto-collapses open sidebars if they would occupy more than half the viewport and restores auto-collapsed sidebars when space returns.
 
@@ -210,7 +210,7 @@ On **mobile** and narrow viewports, LeapMux switches to a single-column shell di
 
 ## Related chapters
 
-- [Interactive Artifacts](/docs/using/interactive-artifacts/) explains how **Open in tab** places a saved revision in the current tile.
+- [Interactive Artifacts](/docs/using/interactive-artifacts/) explains how **Open in Tab** places a saved revision in the current tile.
 - [Keyboard Shortcuts](/docs/using/keyboard-shortcuts/) — complete shortcut table and customization.
 - [Workspaces](/docs/using/workspaces/) — archiving, sidebar sections, and live sync across devices.
 - [Worktrees & Branches](/docs/using/worktrees-and-branches/) — the **Close last tab** dialog and branch management.

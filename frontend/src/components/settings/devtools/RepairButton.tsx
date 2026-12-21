@@ -69,7 +69,7 @@ export function RepairButton(props: RepairButtonProps) {
       label={count() > 0
         ? `${label()} (${count()})`
         : 'Fix'}
-      confirmLabel="Confirm fix (saves backups)"
+      confirmLabel="Confirm Fix (Saves Backups)"
       onTrigger={button => props.onResolve(props.notes, button)}
     />
   )

@@ -41,7 +41,7 @@ function leadSentence(request: UntrustedLinkConfirmRequest): string {
 export const UntrustedLinkDialog: Component<UntrustedLinkDialogProps> = props => (
   <ConfirmDialog
     title="Open this link?"
-    confirmLabel="Open link"
+    confirmLabel="Open Link"
     // Two-click arming for the two reasons that carry real risk: a label that
     // states an address it does not open, and an address that puts what the
     // reader sends on a network in the clear. A prose label such as `Click

@@ -350,7 +350,7 @@ describe('BrowserStartPage', () => {
     })
     const onOpenOfflineArtifact = vi.fn()
     renderStartPage({
-      disabledReason: 'An agent controls this browser. Take control to open a page.',
+      disabledReason: 'An agent controls this browser. Take Control to open a page.',
       listHtmlArtifacts: vi.fn(async () => [summary]),
       onOpenOfflineArtifact,
     })

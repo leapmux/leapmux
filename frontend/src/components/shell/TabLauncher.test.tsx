@@ -183,6 +183,35 @@ function setup(mode: LaunchMode, registry = true, initialTabs: Tab[] = [], paren
 }
 
 describe('launcher lifetime', () => {
+  it('takes focus from the closing workspace menu before the prompt is ready', () => withTestLayoutBridge(async () => {
+    using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
+    using _providers = vi.spyOn(workerAgent, 'listAvailableProviders').mockResolvedValue(availableProvidersResponse([AgentProvider.CODEX]))
+    const { getByText } = render(() => (
+      <>
+        <button type="button">Workspace</button>
+        <div popover="auto">
+          <button type="button">New Agent</button>
+        </div>
+      </>
+    ))
+    const item = getByText('New Agent')
+    item.parentElement!.showPopover()
+    const { drafts, tileId } = setup('agent')
+    await waitForPromptEditor()
+    item.focus()
+    drafts.openDraft({
+      mode: 'agent',
+      workspaceId: 'ws-test',
+      tileId,
+      workerId: 'host',
+      workingDir: '/checkout',
+    })
+    await Promise.resolve()
+    if (document.activeElement === item)
+      getByText('Workspace').focus()
+    expect(await waitForPromptEditor()).toHaveFocus()
+  }))
+
   it('focuses the terminal initial command input when configuration opens', () => withTestLayoutBridge(async () => {
     using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
     using _shells = vi.spyOn(workerTerminal, 'listAvailableShells').mockResolvedValue({
@@ -239,7 +268,7 @@ describe('launcher lifetime', () => {
     setWorkers([
       create(WorkerSchema, { id: 'host', online: true }),
     ])
-    const launch = await screen.findByRole('button', { name: 'Open terminal' })
+    const launch = await screen.findByRole('button', { name: 'Open Terminal' })
     await waitFor(() => expect(launch).toBeEnabled())
     fireEvent.submit(launch.closest('form')!)
     await waitFor(() => expect(open).toHaveBeenCalledExactlyOnceWith('host', expect.objectContaining({
@@ -312,7 +341,7 @@ describe('launcher lifetime', () => {
     expect(screen.getByRole('status')).toHaveTextContent('The selected parent is unavailable.')
     fireEvent.click(screen.getByRole('button', { name: 'Choose parent tab' }))
     fireEvent.click(screen.getByRole('menuitemradio', { name: /Replacement/ }))
-    const open = screen.getByRole('button', { name: 'Open file' })
+    const open = screen.getByRole('button', { name: 'Open File' })
     await waitFor(() => expect(open).toBeEnabled())
     fireEvent.click(open)
     expect(openChildFile).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ workerId: 'network', workingDir: '/replacement', parentTabId: replacement.id }))
@@ -556,7 +585,7 @@ describe('launcher lifetime', () => {
     const send = vi.fn(async () => true)
     drafts.originFor(draft).onPrepared('pending', TabType.AGENT, 'host', send)
     drafts.fail(draft.id, 'retry', false)
-    const retry = await screen.findByRole('button', { name: 'Retry same launch' })
+    const retry = await screen.findByRole('button', { name: 'Retry Same Launch' })
     expect(retry).toBeDisabled()
     fireEvent.click(retry)
     expect(send).not.toHaveBeenCalled()
@@ -623,7 +652,7 @@ describe('launcher lifetime', () => {
     const firstShell = addPending('terminal', TabType.TERMINAL, '/checkout/first')
     const secondShell = addPending('terminal', TabType.TERMINAL, '/checkout/second', '  git status -sb  ')
     await settle()
-    const name = 'Retry same launch'
+    const name = 'Retry Same Launch'
     expect(screen.getAllByRole('button', { name })).toHaveLength(3)
     const agentButton = screen.getByRole('button', { name, description: /Agent.*Worker: host.*\/checkout/ })
     const firstButton = screen.getByRole('button', { name, description: /Terminal.*Shell starts in: \/checkout\/first/ })
@@ -734,7 +763,7 @@ describe('launcher lifetime', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Appearance' }))
     expect(openPrefs).toHaveBeenCalledWith('appearance')
-    fireEvent.click(screen.getByRole('button', { name: 'Dev tools' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Dev Tools' }))
     expect(openPrefs).toHaveBeenCalledWith('devtools')
     fireEvent.click(screen.getByRole('button', { name: 'About' }))
     expect(setAbout).toHaveBeenCalledWith(true)
@@ -813,7 +842,7 @@ describe('launcher lifetime', () => {
       await waitFor(() => expect(screen.getByTestId('launcher-full-view')).toHaveAttribute('data-launcher-overlay-open', 'true'))
       expect(screen.getByTestId('tab-launcher')).toHaveAttribute('data-full', 'true')
       expect(screen.queryByTestId('launcher-compact')).toBeNull()
-      expect(screen.getByTestId('launcher-full-view-close')).toHaveTextContent('Exit full view')
+      expect(screen.getByTestId('launcher-full-view-close')).toHaveTextContent('Exit Full View')
 
       fireEvent.click(screen.getByTestId('launcher-full-view-close'))
       await waitFor(() => expect(screen.getByTestId('launcher-compact')).toBeInTheDocument())

@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -152,6 +153,7 @@ type SupervisorConfig struct {
 
 // ConnectOptions controls one Connect or Reconnect call.
 type ConnectOptions struct {
+	Automatic bool
 	// HostInvalidated closes when a mutation invalidates the saved row.
 	HostInvalidated            <-chan struct{}
 	TrustHostKey               bool
@@ -208,6 +210,8 @@ type connectAttempt struct {
 }
 
 type managedHost struct {
+	lifecycle         *lifecycleReservation
+	stagedRefresh     *stagedRefresh
 	runtimeID         string
 	spec              HostSpec
 	status            *leapmuxv1.SshHostStatus
@@ -226,6 +230,7 @@ type managedHost struct {
 	lastProgressStage   leapmuxv1.SshHostStage
 
 	explicitDisconnect bool
+	restartUnconfirmed bool
 	workerDeleted      bool
 	generation         uint64
 }
@@ -240,6 +245,7 @@ func clearPendingSupersederLocked(h *managedHost) {
 // Supervisor manages SSH host probing, binary provisioning, Worker
 // registration, stdio bridge proxies, and automatic reconnection.
 type Supervisor struct {
+	refreshSequences          map[refreshScope]*refreshSequence
 	runner                    *Runner
 	binaryProvider            *BinaryProvider
 	localBinaryPath           string
@@ -493,6 +499,21 @@ func (s *Supervisor) Connect(ctx context.Context, spec HostSpec, opts ConnectOpt
 			}
 		}
 		h := s.getOrCreateHostWithoutMutatingLocked(spec)
+		if h.lifecycle != nil {
+			abortAfterSupersedeLocked(ErrHostChanged)
+			return ConnectResult{}, ErrHostChanged
+		}
+		if stage := h.stagedRefresh; stage != nil {
+			stage.cancel()
+			s.mu.Unlock()
+			select {
+			case <-stage.done:
+			case <-ctx.Done():
+			case <-s.drainCh:
+			}
+			s.mu.Lock()
+			continue
+		}
 
 		// If another caller reserved the superseder slot for this host, wait
 		// until it installs its replacement attempt or aborts so a superseded
@@ -710,6 +731,7 @@ func (s *Supervisor) Connect(ctx context.Context, spec HostSpec, opts ConnectOpt
 		updateHostSpecLocked(h, spec)
 
 		h.explicitDisconnect = false
+		h.restartUnconfirmed = false
 		h.workerDeleted = false
 		h.generation++
 		gen := h.generation
@@ -974,10 +996,21 @@ func (s *Supervisor) Remove(_ context.Context, sshHostID string) error {
 // last known HostSpec.
 func (s *Supervisor) stopHost(sshHostID string, mode stopHostMode) (HostSpec, bool) {
 	s.mu.Lock()
-	h, ok := s.hosts[sshHostID]
-	if !ok {
+	h := s.hosts[sshHostID]
+	if h == nil || h.lifecycle != nil {
 		s.mu.Unlock()
 		return HostSpec{}, false
+	}
+	return s.stopHostLocked(h, mode), true
+}
+
+// stopHostLocked detaches this generation under s.mu, then releases the
+// mutex before waiting for the detached resources.
+func (s *Supervisor) stopHostLocked(h *managedHost, mode stopHostMode) HostSpec {
+	sshHostID := h.spec.ID
+	stage := h.stagedRefresh
+	if stage != nil {
+		stage.cancel()
 	}
 	h.explicitDisconnect = true
 	h.generation++
@@ -1028,6 +1061,9 @@ func (s *Supervisor) stopHost(sshHostID string, mode stopHostMode) (HostSpec, bo
 		notifySt = snapshotStatusLocked(h)
 	}
 	s.mu.Unlock()
+	if stage != nil {
+		<-stage.done
+	}
 
 	if attempt != nil {
 		attempt.cancel()
@@ -1051,7 +1087,7 @@ func (s *Supervisor) stopHost(sshHostID string, mode stopHostMode) (HostSpec, bo
 	if mode != stopHostRemove {
 		s.notifyStatus(spec.OwnerUserID, spec.ID, notifyWorkerID, notifySt, lastMs)
 	}
-	return spec, true
+	return spec
 }
 
 // BeginDrain prevents new Connect/Reconnect calls and wakes any pending
@@ -1060,6 +1096,11 @@ func (s *Supervisor) stopHost(sshHostID string, mode stopHostMode) (HostSpec, bo
 func (s *Supervisor) BeginDrain() {
 	s.mu.Lock()
 	s.draining = true
+	for _, h := range s.hosts {
+		if h.stagedRefresh != nil {
+			h.stagedRefresh.cancel()
+		}
+	}
 	s.mu.Unlock()
 	s.drainOnce.Do(func() { close(s.drainCh) })
 }
@@ -1284,4 +1325,24 @@ func cloneStatus(st *leapmuxv1.SshHostStatus) *leapmuxv1.SshHostStatus {
 		return &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_DISCONNECTED}
 	}
 	return proto.Clone(st).(*leapmuxv1.SshHostStatus)
+}
+
+// ActiveBridge identifies one live transport. Direct Workers do not depend
+// on a bridge and have no liveBridge in the supervisor.
+type ActiveBridge struct {
+	HostID, RuntimeID string
+	Generation        uint64
+}
+
+func (s *Supervisor) ActiveBridges(owner, hub string) []ActiveBridge {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var bridges []ActiveBridge
+	for id, h := range s.hosts {
+		if h.live != nil && h.live.sess != nil && h.live.sess.Err() == nil && h.spec.OwnerUserID == owner && h.spec.HubScope == hub {
+			bridges = append(bridges, ActiveBridge{id, h.runtimeID, h.generation})
+		}
+	}
+	slices.SortFunc(bridges, func(a, b ActiveBridge) int { return cmp.Compare(a.HostID, b.HostID) })
+	return bridges
 }

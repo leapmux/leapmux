@@ -517,7 +517,7 @@ describe('ElevationPromptHost', () => {
     const opened = browserAuthDriver.openExternalUrl.mock.calls.length
     const answered = promptForElevation()
     expect(await screen.findByRole('dialog', { name: 'Verify your identity' })).toBeInTheDocument()
-    fireEvent.click(within(promptDialog()).getByRole('button', { name: 'Verify in your browser' }))
+    fireEvent.click(within(promptDialog()).getByRole('button', { name: 'Verify in Your Browser' }))
     await vi.waitFor(() => expect(browserAuthDriver.openExternalUrl).toHaveBeenCalledTimes(opened + 1))
     // An object, not the promise itself: awaiting the helper must not await
     // the prompt, which settles only when the ceremony answers.

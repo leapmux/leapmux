@@ -1,6 +1,7 @@
 import type { SeparateServerInfo } from './process-control-fixtures'
 import { mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { Writable } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createProcessStub } from '~/test-support/childProcess'
 import { callHub, listOnlineWorkerIDsViaAPI, listWorkersViaAPI, loginViaAPI, waitForNewOnlineWorkerViaAPI } from './helpers/api'
@@ -246,12 +247,14 @@ afterEach(() => {
 })
 
 describe('initial process fixture port ownership', () => {
+  let registerInput: string
   let children: ReturnType<typeof createProcessStub>[]
   beforeEach(() => {
     const scratch = resolve(import.meta.dirname, '../../..', '.tmp')
     mkdirSync(scratch, { recursive: true })
     startup.root = mkdtempSync(join(scratch, 'process-fixture-startup-'))
     children = []
+    registerInput = ''
     vi.mocked(findFreePort).mockResolvedValue(12345)
     vi.mocked(waitForHubStart).mockResolvedValue({
       hubUrl: 'http://localhost:24680',
@@ -269,6 +272,12 @@ describe('initial process fixture port ownership', () => {
           registerStub.emitter.emit('exit', 0, null)
         })
         return Object.assign(registerStub.proc, {
+          stdin: new Writable({
+            write(chunk, _, callback) {
+              registerInput += String(chunk)
+              callback()
+            },
+          }),
           unref: vi.fn(),
         })
       }
@@ -308,16 +317,17 @@ describe('initial process fixture port ownership', () => {
       workerId: 'assigned-worker',
       workerProc: children[1]?.proc,
     }))
+    expect(registerInput).toBe('private-registration')
+    expect(vi.mocked(spawnTestProcess).mock.calls[1]?.[1]).not.toContain('private-registration')
     expect(spawnTestProcess).toHaveBeenNthCalledWith(2, 'private-leapmux', expect.arrayContaining([
       'daemon',
       'worker',
       'register',
       '--hub',
       'http://localhost:24680',
-      '--registration-key',
-      'private-registration',
+      '--registration-key-stdin',
     ]), expect.objectContaining({
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: ['pipe', 'pipe', 'pipe'],
     }))
     expect(spawnTestProcess).toHaveBeenNthCalledWith(3, 'private-leapmux', expect.arrayContaining([
       'daemon',

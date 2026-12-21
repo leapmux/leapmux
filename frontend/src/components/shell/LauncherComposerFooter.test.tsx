@@ -139,7 +139,7 @@ describe('LauncherComposerFooter', () => {
     expect(footer).toHaveAttribute('data-overflow-tier', '0')
     expect(screen.getByTestId('launcher-effort-trigger')).toBeInTheDocument()
     expect(screen.getByTestId('launcher-mode-trigger')).toBeInTheDocument()
-    expect(screen.getByTestId('launch-agent')).toHaveTextContent('Open without sending')
+    expect(screen.getByTestId('launch-agent')).toHaveTextContent('Open Without Sending')
     expect(screen.getByTestId('launcher-keep-draft')).toHaveTextContent('Keep draft')
     const keepDraftCheckbox = screen.getByRole('checkbox', { name: 'Keep draft' })
     expect(keepDraftCheckbox).not.toBeChecked()

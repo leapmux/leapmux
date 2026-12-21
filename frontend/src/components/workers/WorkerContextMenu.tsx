@@ -4,11 +4,13 @@ import type { ManagedSshHost } from '~/api/sshHosts'
 import type { ContextMenuTargetProps } from '~/components/common/DropdownMenu'
 import type { MenuInfoRow } from '~/components/common/MenuInfoRows'
 import type { GatewayUnavailableReason, WorkerRetryAction } from '~/components/shell/createWorkerReconnect'
+import type { WorkerLifecycleRow } from '~/components/shell/workerLifecycle'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
 import { createMemo, Show, useContext } from 'solid-js'
 import { getCapabilities, isTunnelAvailable } from '~/api/platformBridge'
 import { RelativeTimeAgo } from '~/components/chat/RelativeTime'
 import { ContextSelectionComposer } from '~/components/common/ContextSelectionActions'
+import { DisabledReasonMenuItem } from '~/components/common/DisabledReasonMenuItem'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { MentionInChatMenuItem } from '~/components/common/MentionInChatMenuItem'
 import { MenuInfoButton } from '~/components/common/MenuInfoRows'
@@ -34,6 +36,7 @@ export interface WorkerContextMenuWorker {
   hasTunnels: boolean
   onAddTunnel: () => void
   onDeleteAllTunnels: () => void
+  workerLifecycle?: WorkerLifecycleRow | undefined
   onRestartHermesGateway?: (() => void) | undefined
   onDevtools?: () => void
   onDeregister: () => void
@@ -55,7 +58,7 @@ export interface WorkerContextMenuProps extends ContextMenuTargetProps {
   sshAction?: WorkerRetryAction | undefined
   gatewayUnavailableReason?: GatewayUnavailableReason | undefined
   /** Omit SSH lifecycle actions when the current user cannot manage SSH hosts. */
-  sshActions?: Pick<SshHostActions, 'onVerifyKey' | 'onConnect' | 'onDisconnect' | 'onEdit' | 'onRemove' | 'onUpdateWorker' | 'onForgetPassword'> | undefined
+  sshActions?: Pick<SshHostActions, 'onVerifyKey' | 'onConnect' | 'onDisconnect' | 'onEdit' | 'onRemove' | 'onForgetPassword'> | undefined
 }
 
 export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
@@ -172,7 +175,23 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
 
   const canManagePassword = () => Boolean(getCapabilities().sshInteractiveAuth && props.isLocalGateway)
   const canInteractiveSignIn = () => canManagePassword() && !props.sshHost?.host.config?.nonInteractiveOnly
-  const sshBlocked = () => Boolean(props.gatewayUnavailableReason || props.sshAction?.busy)
+  const sshGatewayDisabledReason = (): string | undefined => {
+    switch (props.gatewayUnavailableReason) {
+      case 'offline':
+        return 'The SSH gateway is offline.'
+      case 'refused':
+        return 'The Hub relay connection is unavailable.'
+      case 'unavailable':
+        return 'The SSH gateway is unavailable.'
+      default:
+        return undefined
+    }
+  }
+  const sshConnectDisabledReason = (): string | undefined =>
+    sshGatewayDisabledReason() ?? (props.sshAction?.busy
+      ? 'SSH connection is in progress.'
+      : undefined)
+  const sshBlocked = () => Boolean(sshConnectDisabledReason())
   const sshConnectLabel = () => {
     const host = props.sshHost?.host
     if (!host)
@@ -209,12 +228,15 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
     Boolean(clientAction() || props.worker?.onRestartHermesGateway || props.worker?.onDevtools || props.onRename || showsMention() || hasInfo())
   const hasTunnelItems = () =>
     Boolean(isTunnelAvailable() && (props.worker?.online || props.worker?.hasTunnels) && props.worker)
-  const hasBeforeTunnels = () => canManageSsh() || hasPrimaryItems()
-  const hasBeforeDeregister = () => hasPrimaryItems() || hasTunnelItems()
+  const lifecycle = () => props.worker?.workerLifecycle
+  const hasBeforeTransport = () => Boolean(lifecycle()) || hasPrimaryItems()
+  const hasBeforeTunnels = () => canManageSsh() || hasBeforeTransport()
+  const hasBeforeDeregister = () => hasBeforeTransport() || hasTunnelItems()
 
   return (
     <DropdownMenu
       trigger={rowContextMenuTrigger()}
+      onToggle={open => lifecycle()?.observe(open)}
       {...(props.contextMenuFor !== undefined
         ? { contextMenuFor: props.contextMenuFor }
         : {})}
@@ -297,46 +319,57 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
           </>
         )}
       </Show>
+      <Show when={lifecycle()}>
+        {row => (
+          <>
+            <Show when={hasPrimaryItems()}><hr /></Show>
+            <DisabledReasonMenuItem
+              reason={row().availability().restart || undefined}
+              data-testid="worker-menu-restart"
+              onClick={() => row().open('restart')}
+            >
+              Restart Worker…
+            </DisabledReasonMenuItem>
+            <DisabledReasonMenuItem
+              reason={row().availability().stop || undefined}
+              class={dangerMenuItem}
+              data-testid="worker-menu-stop"
+              onClick={() => row().open('stop')}
+            >
+              Stop Worker…
+            </DisabledReasonMenuItem>
+            <Show when={row().availability().verifyKey}>
+              {verify => (
+                <button type="button" role="menuitem" onClick={() => verify()()}>
+                  Verify Worker Key…
+                </button>
+              )}
+            </Show>
+          </>
+        )}
+      </Show>
       <Show when={canManageSsh() && props.sshHost}>
         {host => (
           <>
-            <Show when={hasPrimaryItems()}>
+            <Show when={hasBeforeTransport()}>
               <hr />
             </Show>
-            <Show when={props.gatewayUnavailableReason === 'offline'}>
-              <span>Gateway offline</span>
-            </Show>
-            <button
-              type="button"
-              role="menuitem"
+            <DisabledReasonMenuItem
+              reason={sshConnectDisabledReason()}
               data-testid="worker-menu-connect-ssh"
-              disabled={sshBlocked()}
               onClick={() => connect(host())}
             >
               <Show when={props.sshAction?.busy}><Spinner size="xs" /></Show>
               {sshConnectLabel()}
-            </button>
-            <Show when={props.sshActions?.onUpdateWorker}>
-              <button
-                type="button"
-                role="menuitem"
-                data-testid="worker-menu-update-ssh"
-                disabled={sshBlocked()}
-                onClick={() => props.sshActions?.onUpdateWorker?.(host())}
-              >
-                Refresh &amp; Restart Worker…
-              </button>
-            </Show>
+            </DisabledReasonMenuItem>
             <Show when={isSshActive()}>
-              <button
-                type="button"
-                role="menuitem"
+              <DisabledReasonMenuItem
+                reason={sshGatewayDisabledReason()}
                 data-testid="worker-menu-disconnect-ssh"
-                disabled={!!props.gatewayUnavailableReason}
                 onClick={() => props.sshActions?.onDisconnect(host())}
               >
                 Disconnect SSH
-              </button>
+              </DisabledReasonMenuItem>
             </Show>
             <button
               role="menuitem"

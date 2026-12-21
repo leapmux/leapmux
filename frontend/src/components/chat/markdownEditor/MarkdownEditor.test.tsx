@@ -303,6 +303,7 @@ describe('MarkdownEditor autofocus', () => {
 
   afterEach(() => {
     clearDraft(FOCUS_KEY)
+    releaseGatedDraft()
   })
 
   /** Render the composer with the keyboard already elsewhere. */
@@ -338,6 +339,45 @@ describe('MarkdownEditor autofocus', () => {
 
     expect(document.activeElement).toBe(document.querySelector('.ProseMirror'))
     elsewhere.remove()
+  })
+
+  it.each([true, false])('checks whether another control took focus while the initial draft loaded (%s)', async (restored) => {
+    gateDraftRead(FOCUS_KEY)
+    const { elsewhere, ready } = renderWithFocusElsewhere()
+    const { getByRole } = render(() => <button type="button">Worker menu</button>)
+    const trigger = getByRole('button', { name: 'Worker menu' })
+    await settleUntil(gatedReadStarted)
+    elsewhere.remove()
+    if (restored)
+      trigger.focus()
+    releaseGatedDraft()
+    await waitFor(() => expect(ready()).toBe(true))
+
+    const editor = document.querySelector('.ProseMirror')
+    expect(restored ? trigger : editor).toHaveFocus()
+    expect(editor).toHaveAttribute('contenteditable', 'true')
+  })
+
+  it('keeps focus on Cancel when a draftless goal editor finishes building', async () => {
+    let ready = false
+    const { getByRole, container } = render(() => (
+      <PreferencesProvider>
+        <MarkdownEditor
+          surface="goal"
+          onSend={() => {}}
+          imperative={{
+            onReady: () => { ready = true },
+          }}
+        />
+        <button type="button">Cancel</button>
+      </PreferencesProvider>
+    ))
+    const cancel = getByRole('button', { name: 'Cancel' })
+    expect(ready).toBe(false)
+    cancel.focus()
+    await waitFor(() => expect(ready).toBe(true))
+    expect(cancel).toHaveFocus()
+    expect(container.querySelector('.ProseMirror')).toHaveAttribute('contenteditable', 'true')
   })
 
   it('leaves the keyboard alone while the shell suppresses the autofocus', async () => {

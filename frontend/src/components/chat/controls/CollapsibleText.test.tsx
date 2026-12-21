@@ -30,7 +30,7 @@ describe('CollapsibleText', () => {
     expect(getPreText()).toBe('line 1\nline 2')
 
     const toggle = screen.getByRole('button')
-    expect(toggle).toHaveTextContent('Show 3 more lines\u2026')
+    expect(toggle).toHaveTextContent('Show 3 More Lines\u2026')
   })
 
   it('expands to full text when toggle is clicked', () => {
@@ -40,7 +40,7 @@ describe('CollapsibleText', () => {
     fireEvent.click(screen.getByRole('button'))
 
     expect(getPreText()).toBe(text)
-    expect(screen.getByRole('button')).toHaveTextContent('Show less')
+    expect(screen.getByRole('button')).toHaveTextContent('Show Less')
   })
 
   /**
@@ -73,7 +73,7 @@ describe('CollapsibleText', () => {
     fireEvent.click(toggle) // collapse
 
     expect(getPreText()).toBe('line 1\nline 2')
-    expect(toggle).toHaveTextContent('Show 3 more lines\u2026')
+    expect(toggle).toHaveTextContent('Show 3 More Lines\u2026')
   })
 
   it('renders as pre tag by default', () => {
@@ -98,6 +98,6 @@ describe('CollapsibleText', () => {
 
   it('handles singular line label', () => {
     render(() => <CollapsibleText text={'line 1\nline 2\nline 3'} maxLines={2} />)
-    expect(screen.getByRole('button')).toHaveTextContent('Show 1 more line\u2026')
+    expect(screen.getByRole('button')).toHaveTextContent('Show 1 More Line\u2026')
   })
 })

@@ -70,7 +70,7 @@ describe('ArtifactInline', () => {
     ))
 
     expect(screen.getByRole('heading', { name: 'Queue timings v2' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Open in tab' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Open in Tab' })).not.toBeInTheDocument()
     expect(request).not.toHaveBeenCalled()
   })
 
@@ -146,7 +146,7 @@ describe('ArtifactInline', () => {
         }}
       />
     ))
-    fireEvent.click(screen.getByRole('button', { name: 'Open in tab' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Open in Tab' }))
     expect(open).toHaveBeenCalledWith(expect.objectContaining({
       ref: expect.objectContaining({ artifactId: 'artifact-1', revisionId: 'revision-1' }),
       source: expect.objectContaining({
@@ -177,7 +177,7 @@ describe('ArtifactInline', () => {
     ))
 
     fireEvent.click(screen.getByRole('button', { name: 'Source' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Open interactive preview' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Open Interactive Preview' }))
     const address = expect.objectContaining({
       ref: expect.objectContaining({ artifactId: publication.artifactId, revisionId: publication.revisionId }),
     })
@@ -216,7 +216,7 @@ describe('ArtifactInline', () => {
 
     expect(screen.getByRole('heading', { name: 'Migration plan v2' })).toBeInTheDocument()
     expect(screen.getByText('Step-by-step rollout checklist')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Open in tab' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Open in Tab' }))
     expect(open).toHaveBeenCalledWith(expect.objectContaining({
       ref: expect.objectContaining({ artifactId: publication.artifactId, revisionId: publication.revisionId }),
     }))

@@ -162,8 +162,8 @@ export function ArtifactTable(props: {
           onClick={() => setExpanded(value => !value)}
         >
           {expanded()
-            ? 'Show fewer rows'
-            : `Show all ${rows().length} rows`}
+            ? 'Show Fewer Rows'
+            : `Show All ${rows().length} Rows`}
         </button>
       </Show>
     </>

@@ -217,7 +217,7 @@ describe('RegisterWorkerDialog', () => {
     const writeText = navigator.clipboard.writeText as ReturnType<typeof vi.fn>
 
     await screen.findByTestId('registration-command')
-    fireEvent.click(screen.getByTestId('copy-registration-command'))
+    fireEvent.click(screen.getByRole('button', { name: 'Copy the Registration Command' }))
 
     await waitFor(() => {
       expect(writeText).toHaveBeenCalledWith(
@@ -230,7 +230,7 @@ describe('RegisterWorkerDialog', () => {
     renderDialog()
     await screen.findByTestId('start-command')
     expect(screen.getByText('2. After registration succeeds, start the worker.')).toBeInTheDocument()
-    fireEvent.click(screen.getByTestId('copy-start-command'))
+    fireEvent.click(screen.getByRole('button', { name: 'Copy the Start Command' }))
     await waitFor(() => expect(navigator.clipboard.writeText).toHaveBeenCalledWith('leapmux daemon worker start'))
     expect(navigator.clipboard.writeText).toHaveBeenCalledOnce()
   })
@@ -414,7 +414,7 @@ describe('RegisterWorkerDialog', () => {
     render(() => <RegisterWorkerDialog onClose={vi.fn()} onConnectSsh={onConnectSsh} />)
 
     const btn = await screen.findByTestId('register-worker-connect-ssh')
-    expect(btn).toHaveTextContent('Connect over SSH instead...')
+    expect(btn).toHaveTextContent('Connect over SSH Instead…')
     fireEvent.click(btn)
     expect(onConnectSsh).toHaveBeenCalledOnce()
   })

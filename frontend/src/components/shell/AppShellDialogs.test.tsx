@@ -316,7 +316,7 @@ describe('AppShellDialogs branch dialogs', () => {
       ],
     })
 
-    await waitFor(() => expect(screen.getByRole('heading', { name: 'Delete Worktree' })).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Delete worktree' })).toBeInTheDocument())
   })
 
   it('delete branch: a reopen with a different repo uses the NEW identity', async () => {
@@ -735,7 +735,7 @@ describe('AppShellDialogs bulk confirms', () => {
     const second = vi.fn()
     dialogs.confirmEmptyArchive.open({ count: 2, resolve: second })
     // ConfirmButton arms on the first click and fires on the second.
-    fireEvent.click(await screen.findByRole('button', { name: 'Delete all' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete All' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Confirm?' }))
     expect(second).toHaveBeenCalledWith(true)
   })
@@ -767,7 +767,7 @@ describe('AppShellDialogs close tree and child dialogs', () => {
     })
 
     expect(await screen.findByRole('dialog', { name: 'Remove stale tab' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Remove tab from layout' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Tab from Layout' }))
     await waitFor(() => expect(confirmRecovery).toHaveBeenCalledOnce())
 
     setCloseTree({

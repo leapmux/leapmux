@@ -159,7 +159,7 @@ claudeTest.describe('plan mode - bypass permissions', () => {
     await enterControlFeedback(page, 'needs changes')
 
     // With editor content: Send feedback is visible and Approve is hidden.
-    await expect(planReviewButton(page, 'reject')).toHaveText('Send feedback')
+    await expect(planReviewButton(page, 'reject')).toHaveText('Send Feedback')
     await expect(planReviewButton(page, 'approve')).toHaveCount(0)
     await expect(control('plan-clear-context-checkbox')).toHaveCount(0)
     await expect(control('control-permissions-pill-group')).toHaveCount(0)
@@ -311,6 +311,6 @@ claudeTest.describe('send feedback button labels', () => {
     // Type feedback into the editor. The button must switch to "Send feedback".
     await focusComposer(page)
     await page.keyboard.type('Please reconsider this approach')
-    await expect(rejectBtn).toHaveText('Send feedback')
+    await expect(rejectBtn).toHaveText('Send Feedback')
   })
 })

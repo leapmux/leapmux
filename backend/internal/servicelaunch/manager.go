@@ -54,12 +54,6 @@ type Manager interface {
 	Diagnose(ctx context.Context, spec LaunchSpec) ([]string, error)
 }
 
-// StartAuthorizer completes interactive native authorization before the caller
-// starts its runtime wait budget. Read-only inspection never uses it.
-type StartAuthorizer interface {
-	AuthorizeStart(context.Context, LaunchSpec) error
-}
-
 // ConfigurationChange is the preview a controller shows before it
 // touches anything: what will be configured, and what authorization it
 // needs.
@@ -103,7 +97,7 @@ func DescribeElevation(startup lifecycle.StartupKind, platform string) Elevation
 	case lifecycle.StartupBoot:
 		return Elevation{
 			Required:  true,
-			Reason:    "Computer startup requires a system-level definition. sudo authorizes that configuration; the application still runs as the selected user account.",
+			Reason:    "Installing or removing the boot definition and starting the boot service each require sudo authorization. The application runs as the selected account.",
 			Mechanism: elevationMechanismOf(platform),
 		}
 	default:

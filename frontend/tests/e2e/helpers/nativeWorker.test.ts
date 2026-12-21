@@ -66,6 +66,7 @@ function routeSpawnToProc(current: () => ChildProcess) {
   return (_command: string, args: readonly string[]) => {
     if (args[0] === 'daemon' && args[1] === 'worker' && args[2] === 'register') {
       const registerProc = Object.assign(new ChildProcess(), {
+        stdin: new PassThrough(),
         stdout: new PassThrough(),
         stderr: new PassThrough(),
         pid: 31233,
@@ -112,6 +113,7 @@ afterEach(() => rmSync(directory, { recursive: true, force: true }))
 describe('withNativeWorker', () => {
   it('keeps registration EOF separate from the runtime timing streams', async () => {
     const registration = Object.assign(new ChildProcess(), {
+      stdin: new PassThrough(),
       stdout: new PassThrough(),
       stderr: new PassThrough(),
       pid: 31233,
@@ -197,8 +199,7 @@ describe('withNativeWorker', () => {
       'register',
       '--hub',
       server.hubUrl,
-      '--registration-key',
-      'private-registration-key',
+      '--registration-key-stdin',
       '--data-dir',
       directory,
     ], expect.objectContaining({
@@ -652,6 +653,7 @@ describe('spawnRegisteredWorker', () => {
 
   it('cancels pending registration and joins its child before rejecting', async () => {
     const registerProc = Object.assign(new ChildProcess(), {
+      stdin: new PassThrough(),
       stdout: new PassThrough(),
       stderr: new PassThrough(),
       pid: 31235,
@@ -675,6 +677,7 @@ describe('spawnRegisteredWorker', () => {
 
   it('preserves registration and cleanup failures together', async () => {
     const registerProc = Object.assign(new ChildProcess(), {
+      stdin: new PassThrough(),
       stdout: new PassThrough(),
       stderr: new PassThrough(),
       pid: 31235,
@@ -698,6 +701,7 @@ describe('spawnRegisteredWorker', () => {
 
   it('accepts a successful registration that exited before the watcher attached', async () => {
     const registerProc = Object.assign(new ChildProcess(), {
+      stdin: new PassThrough(),
       stdout: new PassThrough(),
       stderr: new PassThrough(),
       pid: 31235,
@@ -718,6 +722,7 @@ describe('spawnRegisteredWorker', () => {
 
   it('reports a registration spawn error and cleans only that process', async () => {
     const registerProc = Object.assign(new ChildProcess(), {
+      stdin: new PassThrough(),
       stdout: new PassThrough(),
       stderr: new PassThrough(),
       pid: 31235,
@@ -764,6 +769,7 @@ describe('spawnRegisteredWorker', () => {
     { code: null, signal: 'SIGTERM' },
   ])('cleans failed registration with code $code and signal $signal', async ({ code, signal }) => {
     const registerProc = Object.assign(new ChildProcess(), {
+      stdin: new PassThrough(),
       stdout: new PassThrough(),
       stderr: new PassThrough(),
       pid: 31235,
@@ -803,8 +809,7 @@ describe('spawnRegisteredWorker', () => {
       'register',
       '--hub',
       server.hubUrl,
-      '--registration-key',
-      'private-registration-key',
+      '--registration-key-stdin',
       '--data-dir',
       directory,
     ], expect.objectContaining({
@@ -821,6 +826,10 @@ describe('spawnRegisteredWorker', () => {
     ], expect.objectContaining({
       env: expect.objectContaining({ LEAPMUX_WORKER_NAME: 'registered-worker' }),
     }))
+    const register = calls.spawn.mock.results[0]!.value as ChildProcess
+    expect(register.stdin?.writableEnded).toBe(true)
+    expect((register.stdin as PassThrough).read().toString()).toBe('private-registration-key')
+    expect(calls.spawn.mock.calls[0]?.[2].stdio[0]).toBe('pipe')
     expect(onSpawn).toHaveBeenCalledExactlyOnceWith(proc)
     expect(onSpawn.mock.invocationCallOrder[0]).toBeLessThan(calls.online.mock.invocationCallOrder[0]!)
     expect(calls.list.mock.invocationCallOrder[0]).toBeLessThan(calls.spawn.mock.invocationCallOrder[0]!)

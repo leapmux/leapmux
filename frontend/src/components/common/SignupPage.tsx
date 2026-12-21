@@ -80,13 +80,13 @@ export const SignupPage: Component = () => {
             </Show>
             <Show when={!verificationSent()}>
               <SignupForm
-                submitLabel="Sign up"
+                submitLabel="Sign Up"
                 submittingLabel="Signing up..."
                 header={(
                   <Show when={oauthProviders().length > 0}>
                     <OAuthProviderList
                       providers={oauthProviders()}
-                      verb="Sign up with"
+                      verb="Sign Up with"
                       dividerText="or create an account with email"
                     />
                   </Show>

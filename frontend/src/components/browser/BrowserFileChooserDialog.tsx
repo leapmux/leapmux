@@ -429,8 +429,8 @@ export const BrowserFileChooserDialog: Component<BrowserFileChooserDialogProps> 
               onClick={() => input.click()}
             >
               {props.chooser.multiple
-                ? 'Choose files…'
-                : 'Choose a file…'}
+                ? 'Choose Files…'
+                : 'Choose a File…'}
             </button>
           )}
         >
@@ -441,8 +441,8 @@ export const BrowserFileChooserDialog: Component<BrowserFileChooserDialogProps> 
             onClick={() => void sendSelectedArtifacts()}
           >
             {selectedArtifacts().length > 1
-              ? `Upload ${selectedArtifacts().length} artifacts`
-              : 'Upload artifact'}
+              ? `Upload ${selectedArtifacts().length} Artifacts`
+              : 'Upload Artifact'}
           </button>
         </Show>
       </footer>

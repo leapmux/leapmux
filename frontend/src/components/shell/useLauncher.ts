@@ -519,7 +519,7 @@ export function useLauncher(opts: LauncherOptions) {
           body: message,
           sourceTabTitle: undefined,
           destination: {
-            label: 'Open draft',
+            label: 'Open Draft',
             run: () => {
               opts.selectWorkspace(targetDraft.workspaceId)
               focusLauncherTile(targetDraft.tileId, targetDraft.workspaceId)

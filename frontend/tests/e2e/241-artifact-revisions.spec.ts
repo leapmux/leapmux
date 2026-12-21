@@ -81,7 +81,7 @@ test('coalesces concurrent opens and exports the exact CSV and TSV revisions', a
   const tabIds: string[] = []
   for (const sample of samples) {
     const inline = reply.locator(`[data-artifact-title="${sample.title}"]`)
-    const trigger = inline.getByRole('button', { name: 'Turn into artifact' })
+    const trigger = inline.getByRole('button', { name: 'Turn into Artifact' })
     await expect(inline.getByRole('cell', { name: sample.cell, exact: true })).toBeVisible()
     // Dispatch both user actions before the first registration can return.
     await readAttached(trigger, 'the Turn into artifact button', (buttons) => {
@@ -111,7 +111,7 @@ test('coalesces concurrent opens and exports the exact CSV and TSV revisions', a
     await expect(source).toBeVisible()
     expect(await source.textContent()).toBe(sample.bytes)
     await agentTabs(page).first().click()
-    await inline.getByRole('button', { name: 'Open in tab' }).click()
+    await inline.getByRole('button', { name: 'Open in Tab' }).click()
     await expect(viewer).toHaveAttribute('data-artifact-revision', revisionId)
     await expect(tabById(page, tabId)).toHaveAttribute('aria-selected', 'true')
     await expect.poll(readArtifactTabs).toEqual([...tabIds].sort())
@@ -127,12 +127,12 @@ test('filters library choices in Add as version… after turning a table into an
     answer: ['Timing samples by task', ...tables].join('\n\n'),
   })
   const reply = assistantBubbles(page).filter({ hasText: 'Timing samples by task' })
-  await expect(reply.getByRole('button', { name: 'Add as version…' })).toHaveCount(3)
+  await expect(reply.getByRole('button', { name: 'Add as Version…' })).toHaveCount(3)
 
   const first = reply.locator('[data-artifact-title="CSV table"]').filter({
     has: page.getByRole('cell', { name: '1', exact: true }),
   })
-  await first.getByRole('button', { name: 'Turn into artifact' }).click()
+  await first.getByRole('button', { name: 'Turn into Artifact' }).click()
   const firstViewer = artifactViewer(page, 'CSV table')
   await expect(firstViewer.getByRole('cell', { name: '1', exact: true })).toBeVisible()
   const firstRevisionId = await readViewerId(firstViewer)
@@ -141,13 +141,13 @@ test('filters library choices in Add as version… after turning a table into an
   const last = reply.locator('[data-artifact-title="CSV table"]').filter({
     has: page.getByRole('cell', { name: '3', exact: true }),
   })
-  await last.getByRole('button', { name: 'Add as version…' }).click()
+  await last.getByRole('button', { name: 'Add as Version…' }).click()
   const picker = page.getByRole('dialog', { name: 'Save as revision' })
   await picker.getByRole('button', { name: 'Choose a base revision' }).click()
   await picker.getByRole('combobox', { name: 'Filter artifact revisions' }).fill('CSV table v1')
   await csvBaseRevisionOption(picker, firstRevisionId).click()
-  await picker.getByRole('button', { name: 'Save revision', exact: true }).click()
-  await last.getByRole('button', { name: 'Open saved revision 2' }).click()
+  await picker.getByRole('button', { name: 'Save Revision', exact: true }).click()
+  await last.getByRole('button', { name: 'Open Saved Revision 2' }).click()
   await expect(artifactViewer(page, 'CSV table').getByRole('cell', {
     name: '3',
     exact: true,
@@ -161,7 +161,7 @@ test('preserves viewer position in a pinned CSV table and its source across reco
   ].join('\n')
   const original = csv('0006')
   await sendScriptedMarkdownTurn(page, modelScript, { prompt: 'Show the first build sample.', answer: `First build sample\n\n${csvBlock(original)}` })
-  await assistantBubbles(page).filter({ hasText: 'First build sample' }).getByRole('button', { name: 'Turn into artifact' }).click()
+  await assistantBubbles(page).filter({ hasText: 'First build sample' }).getByRole('button', { name: 'Turn into Artifact' }).click()
   const viewer = artifactViewer(page, 'CSV table')
   await expect(viewer.getByRole('cell', { name: '0006-0', exact: true })).toBeVisible()
   const oldRevisionId = await readViewerId(viewer)
@@ -218,12 +218,12 @@ test('preserves viewer position in a pinned CSV table and its source across reco
       const label = `Build sample ${n}`
       await sendScriptedMarkdownTurn(page, modelScript, { prompt: `Show build sample ${n}.`, answer: `${label}\n\n${csvBlock(csv(marker))}` })
       const candidate = assistantBubbles(page).filter({ hasText: label })
-      await candidate.getByRole('button', { name: 'Add as version…' }).click()
+      await candidate.getByRole('button', { name: 'Add as Version…' }).click()
       const picker = page.getByRole('dialog', { name: 'Save as revision' })
       await picker.getByRole('button', { name: 'Choose a base revision' }).click()
       await csvBaseRevisionOption(picker, baseId, n - 1).click()
-      await picker.getByRole('button', { name: 'Save revision', exact: true }).click()
-      await expect(candidate.getByRole('button', { name: `Open saved revision ${n}` })).toBeVisible()
+      await picker.getByRole('button', { name: 'Save Revision', exact: true }).click()
+      await expect(candidate.getByRole('button', { name: `Open Saved Revision ${n}` })).toBeVisible()
     }
 
     async function verifyPinned() {
@@ -235,7 +235,7 @@ test('preserves viewer position in a pinned CSV table and its source across reco
       await exactDownload(pinned, original, /-v1\.csv$/u)
     }
 
-    const openRevision = (n: number) => pinned.getByRole('button', { name: `View revision ${n}` })
+    const openRevision = (n: number) => pinned.getByRole('button', { name: `View Revision ${n}` })
     async function switchAndReturn(n: number, marker: string) {
       const openNew = openRevision(n)
       await expect(openNew).toBeVisible()
@@ -289,7 +289,7 @@ test('refreshes revision history after a second browser reconnects without chang
   const original = 'Task,Wait\nPackage,0006'
   const newer = 'Task,Wait\nPackage,0042'
   await sendScriptedMarkdownTurn(page, modelScript, { prompt: 'Show the first build sample.', answer: `First build sample\n\n${csvBlock(original)}` })
-  await assistantBubbles(page).filter({ hasText: 'First build sample' }).getByRole('button', { name: 'Turn into artifact' }).click()
+  await assistantBubbles(page).filter({ hasText: 'First build sample' }).getByRole('button', { name: 'Turn into Artifact' }).click()
   const viewer = artifactViewer(page, 'CSV table')
   await expect(viewer.getByRole('cell', { name: '0006' })).toBeVisible()
   const oldRevisionId = await readViewerId(viewer)
@@ -333,18 +333,18 @@ test('refreshes revision history after a second browser reconnects without chang
     await agentTabs(page).first().click()
     await sendScriptedMarkdownTurn(page, modelScript, { prompt: 'Show the revised build sample.', answer: `Updated build sample\n\n${csvBlock(newer)}` })
     const candidate = assistantBubbles(page).filter({ hasText: 'Updated build sample' })
-    await candidate.getByRole('button', { name: 'Add as version…' }).click()
+    await candidate.getByRole('button', { name: 'Add as Version…' }).click()
     const picker = page.getByRole('dialog', { name: 'Save as revision' })
     await picker.getByRole('button', { name: 'Choose a base revision' }).click()
     await csvBaseRevisionOption(picker, oldRevisionId).click()
-    await picker.getByRole('button', { name: 'Save revision', exact: true }).click()
-    await expect(candidate.getByRole('button', { name: 'Open saved revision 2' })).toBeVisible()
+    await picker.getByRole('button', { name: 'Save Revision', exact: true }).click()
+    await expect(candidate.getByRole('button', { name: 'Open Saved Revision 2' })).toBeVisible()
 
-    await expect(pinned.getByRole('button', { name: 'View revision 2' })).toHaveCount(0)
+    await expect(pinned.getByRole('button', { name: 'View Revision 2' })).toHaveCount(0)
     await expect(tabById(second, oldTabId)).toHaveAttribute('aria-selected', 'true')
     cannotConnect = false
     await expect.poll(() => connectionCount).toBeGreaterThan(initialConnectionCount)
-    const openNew = pinned.getByRole('button', { name: 'View revision 2' })
+    const openNew = pinned.getByRole('button', { name: 'View Revision 2' })
     await expect(openNew).toBeVisible()
     await expect(pinned).toHaveAttribute('data-artifact-revision', oldRevisionId)
     await expect(pinned.getByRole('cell', { name: '0006' })).toBeVisible()
@@ -370,7 +370,7 @@ test('refreshes revision history after a second browser reconnects without chang
     throw new TypeError('The copied artifact link has no fields.')
   await agentTabs(page).first().click()
   const foreign = assistantBubbles(page).filter({ hasText: 'Updated build sample' }).locator('[data-artifact-title="CSV table"]')
-  await foreign.getByRole('button', { name: 'Open in tab' }).click()
+  await foreign.getByRole('button', { name: 'Open in Tab' }).click()
   await expect(viewer.getByRole('cell', { name: '0042' })).toBeVisible()
   const other = await captureClipboardText(page, () => viewer.getByRole('button', { name: 'Copy revision link' }).click())
   const otherFields: unknown = JSON.parse(Buffer.from(new URL(other).hash.slice('#artifact='.length), 'base64url').toString('utf8'))
@@ -410,7 +410,7 @@ test('keeps the same artifact bytes through resume, tab move, and worktree delet
   await openWorkspace(page, workspaceId)
   await waitForAgentStarted(page)
   await sendScriptedMarkdownTurn(page, modelScript, { prompt: 'Show the worktree sample.', answer: `Worktree sample\n\n${csvBlock(source)}` })
-  await assistantBubbles(page).filter({ hasText: 'Worktree sample' }).getByRole('button', { name: 'Turn into artifact' }).click()
+  await assistantBubbles(page).filter({ hasText: 'Worktree sample' }).getByRole('button', { name: 'Turn into Artifact' }).click()
   const viewer = artifactViewer(page, 'CSV table')
   await expect(viewer.getByRole('cell', { name: '0006' })).toBeVisible()
   const revisionId = await readViewerId(viewer)
@@ -423,7 +423,7 @@ test('keeps the same artifact bytes through resume, tab move, and worktree delet
     throw new Error('The worktree turn did not produce a resumable provider session.')
   await tabById(page, sourceAgentId).getByTestId('tab-close').click()
   const keep = page.getByRole('dialog', { name: 'Close Last Tab' })
-  await keep.getByRole('button', { name: 'Close anyway' }).click()
+  await keep.getByRole('button', { name: 'Close Anyway' }).click()
   await keep.getByRole('button', { name: 'Confirm?' }).click()
   await waitForWorkerAgentsClosed({ leapmuxServer }, [sourceAgentId])
   const resumedAgentId = await openAgentViaAPI(leapmuxServer, workspaceId, worktreeDir, {
@@ -435,7 +435,7 @@ test('keeps the same artifact bytes through resume, tab move, and worktree delet
   const resumedCard = assistantBubbles(page).filter({ hasText: 'Worktree sample' }).locator('[data-artifact-title="CSV table"]')
   await expect(resumedCard).toHaveAttribute('data-artifact-revision', revisionId)
   await expect(resumedCard.getByRole('cell', { name: '0006' })).toBeVisible()
-  await resumedCard.getByRole('button', { name: 'Open in tab' }).click()
+  await resumedCard.getByRole('button', { name: 'Open in Tab' }).click()
   await expect(tabById(page, tabId)).toHaveAttribute('aria-selected', 'true')
 
   const cli = await mintCLITokenForAdmin(leapmuxServer)

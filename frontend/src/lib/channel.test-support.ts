@@ -297,6 +297,7 @@ function tryDecodeWireMessage(buf: ArrayBuffer | undefined): ReturnType<typeof d
  */
 export interface ChannelInternals {
   workerId: string
+  retirement: AbortController
   pendingRequests: Map<number, unknown>
   streamListeners: Map<number, unknown>
   state: 'opening' | 'verified' | 'closed'
@@ -502,7 +503,7 @@ export class ChannelManagerTestHarness {
   transport!: ChannelTransport
   mgr!: ChannelManager
 
-  setup(): void {
+  setup(options?: Pick<ChannelManagerOpts, 'rpcTimeoutFn'>): void {
     // No pin clear here: `useTestStorage` gives each test a fresh database, so
     // there are no leftover pins to clear. The pins a test's OWN earlier opens
     // wrote stay -- they belong to this test's state, and a matching pin
@@ -517,6 +518,7 @@ export class ChannelManagerTestHarness {
         idleRekeyIntervalMs: 0,
       },
       installWakeListener: false,
+      ...options,
     })
   }
 

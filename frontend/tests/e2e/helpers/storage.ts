@@ -1,6 +1,6 @@
 import type { Page } from '@playwright/test'
 import { expect } from '@playwright/test'
-import { KEY_KEY_PINS, KEY_KEY_PINS_REMOVAL_REVISION, parseStoredKey } from '../../../src/lib/browserStorage'
+import { accountStorageKey, KEY_KEY_PINS, KEY_KEY_PINS_REMOVAL_REVISION, parseStoredKey, storageAccountFor } from '../../../src/lib/browserStorage'
 import { IDB_NATIVE_SCHEMA_VERSION, IDB_TRUST_DATABASE_NAME } from '../../../src/lib/idb'
 
 /**
@@ -345,4 +345,15 @@ export async function webStorageKeys(page: Page, area: 'local' | 'session'): Pro
     }
     return keys.sort()
   }, area)
+}
+
+// A restricted operation may verify an existing pin only. Wait for ordinary
+// Worker discovery to finish its handshake on this device.
+export async function waitForWorkerPin(page: Page, hub: { hubUrl: string, adminUserId: string }, workerId: string) {
+  const account = storageAccountFor(new URL(hub.hubUrl).origin, hub.adminUserId)
+  const key = accountStorageKey(account, KEY_KEY_PINS)
+  await expect.poll(async () => {
+    const pins = (await readEntry(page, key))?.v
+    return !!pins && Object.hasOwn(pins, workerId)
+  }, 'ordinary Worker discovery verified the selected key').toBe(true)
 }

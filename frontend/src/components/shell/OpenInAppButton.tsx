@@ -58,7 +58,7 @@ export const OpenInAppButton: Component<OpenInAppButtonProps> = (props) => {
     const app = external.preferred()
     const label = app
       ? `Open in ${app.displayName}`
-      : 'Open in external application'
+      : 'Open in External Application'
     return shortcutHint(label, 'app.openInExternalApp')
   }
 
@@ -70,7 +70,7 @@ export const OpenInAppButton: Component<OpenInAppButtonProps> = (props) => {
   // Position the popover relative to the whole split-button container, not
   // the chevron alone. Anchoring to the chevron (which is small and lives
   // near the right edge of the title bar) makes the menu's auto-flip clamp
-  // it leftward into a column that overlaps the "Open in …" face. Anchoring
+  // it leftward into a column that overlaps the "Open In …" face. Anchoring
   // to the container keeps the menu's left edge aligned with the button.
   let containerRef: HTMLDivElement | undefined
 
@@ -93,7 +93,7 @@ export const OpenInAppButton: Component<OpenInAppButtonProps> = (props) => {
               fallback={(
                 <>
                   <ExternalAppIcon size={14} />
-                  <span>Open in …</span>
+                  <span>Open In …</span>
                 </>
               )}
             >

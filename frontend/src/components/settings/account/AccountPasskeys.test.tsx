@@ -170,7 +170,7 @@ describe('AccountPasskeys', () => {
   it('adds a passkey with no secret in the dialog', async () => {
     render(() => <AccountPasskeys />)
     expect(await screen.findByText('Laptop')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Add passkey' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add Passkey' }))
     expect(await screen.findByLabelText('Name')).toBeInTheDocument()
     // The step-up is the session's elevation, not a secret re-typed here.
     expect(screen.queryByLabelText('Current password')).not.toBeInTheDocument()
@@ -199,7 +199,7 @@ describe('AccountPasskeys', () => {
     mockFinishPasskeyRegistration.mockResolvedValueOnce({})
     render(() => <AccountPasskeys />)
     expect(await screen.findByText('Laptop')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Add passkey' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add Passkey' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
 
     await vi.waitFor(() => expect(mockSignalAcceptedPasskeys).toHaveBeenCalledOnce())
@@ -214,7 +214,7 @@ describe('AccountPasskeys', () => {
     mockRegisterForChallenge.mockResolvedValueOnce({ sessionId: 'sess-1' })
     render(() => <AccountPasskeys />)
     expect(await screen.findByText('Laptop')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Add passkey' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add Passkey' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
 
     await vi.waitFor(() => expect(mockSignalAcceptedPasskeys).toHaveBeenCalledOnce())
@@ -246,7 +246,7 @@ describe('AccountPasskeys', () => {
     expect(await screen.findByText('Laptop')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
     expect(await screen.findByText(/only sign-in method/i)).toBeInTheDocument()
-    expect(await screen.findByRole('button', { name: 'Remove passkey' })).toBeDisabled()
+    expect(await screen.findByRole('button', { name: 'Remove Passkey' })).toBeDisabled()
 
     fireEvent.input(lastLabelled('New Password'), {
       target: { value: 'newpass123' },
@@ -254,10 +254,10 @@ describe('AccountPasskeys', () => {
     fireEvent.input(lastLabelled('Confirm Password'), {
       target: { value: 'newpass123' },
     })
-    expect(screen.getByRole('button', { name: 'Remove passkey' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Remove Passkey' })).toBeEnabled()
 
     // The dialog's danger primary is a ConfirmButton: arm, then confirm.
-    fireEvent.click(screen.getByRole('button', { name: 'Remove passkey' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Passkey' }))
     fireEvent.click(screen.getByRole('button', { name: 'Confirm?' }))
     await vi.waitFor(() => {
       expect(mockDeletePasskey).toHaveBeenCalledWith({ id: 'pk-1', newPassword: 'newpass123' })
@@ -267,8 +267,8 @@ describe('AccountPasskeys', () => {
   it('deactivates passkey sign-in and signals every removed credential', async () => {
     render(() => <AccountPasskeys />)
     expect(await screen.findByText('Laptop')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Disable passkey sign-in' }))
-    const confirmButtons = await screen.findAllByRole('button', { name: 'Disable passkey sign-in' })
+    fireEvent.click(screen.getByRole('button', { name: 'Disable Passkey Sign-In' }))
+    const confirmButtons = await screen.findAllByRole('button', { name: 'Disable Passkey Sign-In' })
     fireEvent.click(confirmButtons[confirmButtons.length - 1]!)
     await vi.waitFor(() => {
       expect(mockDeactivatePasskeyAuth).toHaveBeenCalledWith({ newPassword: '' })
@@ -281,8 +281,8 @@ describe('AccountPasskeys', () => {
 
     render(() => <AccountPasskeys />)
     expect(await screen.findByText('Laptop')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Disable passkey sign-in' }))
-    const disabled = await screen.findAllByRole('button', { name: 'Disable passkey sign-in' })
+    fireEvent.click(screen.getByRole('button', { name: 'Disable Passkey Sign-In' }))
+    const disabled = await screen.findAllByRole('button', { name: 'Disable Passkey Sign-In' })
     expect(disabled[disabled.length - 1]!).toBeDisabled()
 
     fireEvent.input(lastLabelled('New Password'), {
@@ -291,7 +291,7 @@ describe('AccountPasskeys', () => {
     fireEvent.input(lastLabelled('Confirm Password'), {
       target: { value: 'newpass123' },
     })
-    const enabled = screen.getAllByRole('button', { name: 'Disable passkey sign-in' })
+    const enabled = screen.getAllByRole('button', { name: 'Disable Passkey Sign-In' })
     fireEvent.click(enabled[enabled.length - 1]!)
     await vi.waitFor(() => {
       expect(mockDeactivatePasskeyAuth).toHaveBeenCalledWith({ newPassword: 'newpass123' })
@@ -330,7 +330,7 @@ describe('AccountPasskeys', () => {
 
     render(() => <AccountPasskeys />)
     expect(await screen.findByText('Laptop')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Add passkey' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add Passkey' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
     expect(await screen.findByText('Phone')).toBeInTheDocument()
     expect(screen.getByText('Laptop')).toBeInTheDocument()
@@ -354,7 +354,7 @@ describe('AccountPasskeys', () => {
     render(() => <AccountPasskeys />)
     expect(await screen.findByText('Laptop')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Remove passkey' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove Passkey' }))
     fireEvent.click(screen.getByRole('button', { name: 'Confirm?' }))
     await vi.waitFor(() => {
       expect(screen.queryByText('Laptop')).not.toBeInTheDocument()
@@ -366,7 +366,7 @@ describe('AccountPasskeys', () => {
     render(() => <AccountPasskeys />)
     expect(await screen.findByText('Laptop')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Add passkey' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add Passkey' }))
     const addDialog = await screen.findByRole('dialog', { name: 'Add passkey' })
     expect(within(addDialog).getByLabelText('Name')).toBeInTheDocument()
     expect(within(addDialog).queryByTestId('elevate-passkey')).not.toBeInTheDocument()
@@ -391,7 +391,7 @@ describe('AccountPasskeys', () => {
     expect(mockOpenUserAdoption).not.toHaveBeenCalled()
 
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Remove passkey' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove Passkey' }))
     fireEvent.click(screen.getByRole('button', { name: 'Confirm?' }))
 
     await vi.waitFor(() => expect(mockAdopt).toHaveBeenCalledExactlyOnceWith(stored))
@@ -407,8 +407,8 @@ describe('AccountPasskeys', () => {
     render(() => <AccountPasskeys />)
     expect(await screen.findByText('Laptop')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Disable passkey sign-in' }))
-    const confirmButtons = await screen.findAllByRole('button', { name: 'Disable passkey sign-in' })
+    fireEvent.click(screen.getByRole('button', { name: 'Disable Passkey Sign-In' }))
+    const confirmButtons = await screen.findAllByRole('button', { name: 'Disable Passkey Sign-In' })
     fireEvent.click(confirmButtons.at(-1)!)
 
     await vi.waitFor(() => expect(mockAdopt).toHaveBeenCalledExactlyOnceWith(stored))
@@ -430,7 +430,7 @@ describe('AccountPasskeys', () => {
     render(() => <AccountPasskeys />)
     expect(await screen.findByText('Laptop')).toBeInTheDocument()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Add passkey' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add Passkey' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
 
     await vi.waitFor(() => expect(mockAdopt).toHaveBeenCalledExactlyOnceWith(stored))
@@ -444,7 +444,7 @@ describe('AccountPasskeys', () => {
     expect(await screen.findByText('Laptop')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Remove passkey' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove Passkey' }))
     fireEvent.click(screen.getByRole('button', { name: 'Confirm?' }))
 
     expect(await screen.findByText('Failed to remove passkey')).toBeInTheDocument()
@@ -463,7 +463,7 @@ describe('AccountPasskeys', () => {
     expect(await screen.findByText('Laptop')).toBeInTheDocument()
     expect(mockAdopt).not.toHaveBeenCalled()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Add passkey' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add Passkey' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
 
     expect(await screen.findByText('Passkey added.')).toBeInTheDocument()
@@ -508,7 +508,7 @@ describe('AccountPasskeys on a page that cannot run a ceremony', () => {
     render(() => <AccountPasskeys />)
 
     expect(await screen.findByText('No passkeys registered yet.')).toBeInTheDocument()
-    const add = screen.getByRole('button', { name: 'Add passkey' })
+    const add = screen.getByRole('button', { name: 'Add Passkey' })
     expect(add).toBeDisabled()
     expect(reasonOf(add)).toMatch(/does not run passkey ceremonies at this address/i)
     expect(screen.getByRole('alert').textContent).toMatch(/configured URL/i)
@@ -533,8 +533,8 @@ describe('AccountPasskeys on a page that cannot run a ceremony', () => {
     render(() => <AccountPasskeys />)
 
     expect(await screen.findByText('Laptop')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Add passkey' })).toBeDisabled()
-    fireEvent.click(screen.getByRole('button', { name: 'Open in browser' }))
+    expect(screen.getByRole('button', { name: 'Add Passkey' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Open in Browser' }))
     expect(mockOpenHubPage).toHaveBeenCalledWith('/?prefs=account')
   })
 
@@ -555,7 +555,7 @@ describe('AccountPasskeys on a page that cannot run a ceremony', () => {
     expect(await screen.findByText('No passkeys registered yet.')).toBeInTheDocument()
     // The lookup itself is the assertion: the name is the LABEL. With the
     // reason on `title` it became the name, and this found nothing.
-    const add = screen.getByRole('button', { name: 'Add passkey' })
+    const add = screen.getByRole('button', { name: 'Add Passkey' })
     expect(add).not.toHaveAttribute('title')
     expect(add).not.toHaveAttribute('aria-label')
     expect(reasonOf(add)).toMatch(/does not run passkey ceremonies at this address/i)
@@ -567,7 +567,7 @@ describe('AccountPasskeys on a page that cannot run a ceremony', () => {
     // The listing disables the button too, so wait for it before reading the
     // origin's own answer -- otherwise this passes on the loading state.
     expect(await screen.findByText('No passkeys registered yet.')).toBeInTheDocument()
-    const add = screen.getByRole('button', { name: 'Add passkey' })
+    const add = screen.getByRole('button', { name: 'Add Passkey' })
     expect(add).toBeEnabled()
     expect(add.getAttribute('title')).toBeNull()
     expect(screen.queryByRole('alert')).toBeNull()
@@ -589,7 +589,7 @@ describe('AccountPasskeys on a page that cannot run a ceremony', () => {
     render(() => <AccountPasskeys />)
 
     expect(await screen.findByText('No passkeys registered yet.')).toBeInTheDocument()
-    const add = screen.getByRole('button', { name: 'Add passkey' })
+    const add = screen.getByRole('button', { name: 'Add Passkey' })
     expect(add).toBeDisabled()
     expect(reasonOf(add)).toMatch(/secure page/i)
     const alert = screen.getByRole('alert')
@@ -602,7 +602,7 @@ describe('AccountPasskeys on a page that cannot run a ceremony', () => {
     render(() => <AccountPasskeys />)
 
     expect(await screen.findByText('No passkeys registered yet.')).toBeInTheDocument()
-    const add = screen.getByRole('button', { name: 'Add passkey' })
+    const add = screen.getByRole('button', { name: 'Add Passkey' })
     expect(add).toBeDisabled()
     expect(screen.getByRole('alert').textContent).toMatch(/browser does not support passkeys/i)
   })
@@ -626,7 +626,7 @@ describe('AccountPasskeys on a page that cannot run a ceremony', () => {
 
     expect(await screen.findByText('Laptop')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Remove' })).toBeEnabled()
-    expect(screen.getByRole('button', { name: 'Disable passkey sign-in' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Disable Passkey Sign-In' })).toBeEnabled()
   })
 })
 
@@ -692,7 +692,7 @@ describe('AccountPasskeys opens its dialogs on the click', () => {
 
     render(() => <AccountPasskeys />)
     expect(await screen.findByText('Laptop')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Add passkey' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add Passkey' }))
 
     expect(await screen.findByRole('dialog', { name: 'Add passkey' })).toBeInTheDocument()
     expect(prompt).not.toHaveBeenCalled()
@@ -715,7 +715,7 @@ describe('AccountPasskeys opens its dialogs on the click', () => {
     await vi.waitFor(() =>
       expect(screen.queryByRole('dialog', { name: 'Remove passkey' })).not.toBeInTheDocument())
 
-    fireEvent.click(screen.getByRole('button', { name: 'Disable passkey sign-in' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Disable Passkey Sign-In' }))
     expect(await screen.findByRole('dialog', { name: 'Disable passkey sign-in' })).toBeInTheDocument()
 
     expect(prompt).not.toHaveBeenCalled()
@@ -732,7 +732,7 @@ describe('AccountPasskeys opens its dialogs on the click', () => {
 
     render(() => <AccountPasskeys />)
     expect(await screen.findByText('Laptop')).toBeInTheDocument()
-    const add = screen.getByRole('button', { name: 'Add passkey' })
+    const add = screen.getByRole('button', { name: 'Add Passkey' })
     expect(add).not.toBeDisabled()
 
     void promptForElevation()

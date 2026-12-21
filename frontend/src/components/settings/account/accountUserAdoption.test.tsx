@@ -148,7 +148,7 @@ async function submitPassword(submitButton: () => HTMLElement) {
 
 /** The panel and its dialog hold one button each with this name, and the dialog comes last. */
 function lastDisableButton(): HTMLElement {
-  return screen.getAllByRole('button', { name: 'Disable passkey sign-in' }).at(-1)!
+  return screen.getAllByRole('button', { name: 'Disable Passkey Sign-In' }).at(-1)!
 }
 
 describe('account mutations when GetCurrentUser fails after the write', () => {
@@ -238,7 +238,7 @@ describe('account mutations when GetCurrentUser fails after the write', () => {
     })
     const auth = await mountSignedIn(AccountPasskeys, alice)
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Add passkey' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Add Passkey' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
 
     expect(await screen.findByText('Passkey added.')).toBeInTheDocument()
@@ -252,7 +252,7 @@ describe('account mutations when GetCurrentUser fails after the write', () => {
     const auth = await mountSignedIn(AccountPasskeys, alice)
 
     fireEvent.click(await screen.findByRole('button', { name: 'Remove' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Remove passkey' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove Passkey' }))
     fireEvent.click(screen.getByRole('button', { name: 'Confirm?' }))
 
     expect(await screen.findByText('Passkey removed.')).toBeInTheDocument()
@@ -265,7 +265,7 @@ describe('account mutations when GetCurrentUser fails after the write', () => {
     })
     const auth = await mountSignedIn(AccountPasskeys, { ...alice, passwordSet: false })
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Disable passkey sign-in' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Disable Passkey Sign-In' }))
     await submitPassword(lastDisableButton)
 
     expect(await screen.findByText('Passkey sign-in disabled.')).toBeInTheDocument()

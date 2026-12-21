@@ -317,8 +317,8 @@ export const ControlRequestActions: Component<BannerActionsProps> = (props) => {
                     })}
                   >
                     {request().responseState === ControlResponseState.DELIVERED
-                      ? 'Save response'
-                      : 'Check status'}
+                      ? 'Save Response'
+                      : 'Check Status'}
                   </button>
                 )}
                 />

@@ -58,6 +58,7 @@ type SendFunc func(msg *leapmuxv1.ConnectRequest) error
 // worker-side RPC handler. Its methods ARE the handlers; RegisterAll wires
 // them into the inner-RPC dispatcher.
 type Service struct {
+	workerLifecycle    workerLifecycleState
 	gatewayRestart     gatewayRestartState
 	nativeForkMu       sync.Mutex
 	nativeForkReaders  map[nativeSessionKey]int
@@ -765,7 +766,8 @@ func (svc *Service) agentAPITimeout() time.Duration {
 // grown past what positional arguments can keep readable. Service embeds
 // it, so every field below is readable as svc.<Field>.
 type Config struct {
-	EphemeralSetup     bool
+	LifecycleInventory func(context.Context, userid.UserID, string) (*LifecycleInventory, error)
+	WorkerControl      lifecycle.WorkerControl
 	SetupAccount       func(context.Context) (devtools.Account, error)
 	SetupCommandSource string
 
@@ -810,8 +812,6 @@ type Config struct {
 	EncryptionMode string
 	// SshEnabled enables Worker-hosted SshHostService supervision.
 	SshEnabled bool
-	// SshManaged reports that this Worker was launched by `_ssh-bridge` as a remote SSH Worker.
-	SshManaged bool
 	// SshAuthBroker, when non-nil, supplies Desktop interactive SSH sign-in
 	// grants, local askpass IPC, conditional HostAgentProxy, and session/OS
 	// keyring credentials. Nil on headless/remote Workers (strict BatchMode=yes).
@@ -1491,6 +1491,7 @@ func (svc *Service) Shutdown() {
 	// join completion rather than inferring completion from the latch.
 	svc.shuttingDown.Store(true)
 	svc.lifecycleMu.Unlock()
+	svc.workerLifecycle.invalidate()
 	svc.gatewayRestart.shutdown()
 	defer close(done)
 	svc.shutdown()
@@ -2009,6 +2010,9 @@ func (svc *Service) SetRegisteredBy(userID userid.UserID) {
 	}
 	svc.ownerChangeMu.Lock()
 	defer svc.ownerChangeMu.Unlock()
+	if !svc.RegisteredBy().MatchesUser(userID) {
+		svc.workerLifecycle.invalidate()
+	}
 	svc.owner.Store(&workerOwner{id: userID})
 }
 
@@ -2082,6 +2086,9 @@ func (svc *Service) ApplyWorkerIdentity(identity *leapmuxv1.WorkerIdentity) Iden
 			slog.Warn("hub reported a different worker owner",
 				"previous", prev.id, "current", uid)
 		}
+	}
+	if outcome == IdentityNewOwner {
+		svc.workerLifecycle.invalidate()
 	}
 	svc.owner.Store(next)
 	svc.ownerChangeMu.Unlock()

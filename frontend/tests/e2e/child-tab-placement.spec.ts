@@ -55,7 +55,7 @@ async function pickParent(page: Page, file: Locator, title: string) {
 }
 
 async function submitFileForm(file: Locator) {
-  await file.getByRole('button', { name: 'Open file', exact: true }).click()
+  await file.getByRole('button', { name: 'Open File', exact: true }).click()
   await expect(file).toBeHidden()
 }
 

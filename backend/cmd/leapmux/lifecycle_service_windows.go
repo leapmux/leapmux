@@ -24,7 +24,7 @@ func runNativeServiceEntry(args []string) (bool, error) {
 		// The service runs `leapmux daemon <mode> run` through the command tree, so
 		// it parses its saved arguments as a person's command line would.
 		runners := defaultCLIRunners()
-		runners.modes.foreground = runInvocation{Context: ctx, OnReady: ready, ServiceName: name}
+		runners.modes.foreground = runInvocation{Context: ctx, OnReady: ready, ServiceName: name, WorkerArgs: command}
 		return cli.Run(ctx, newRootCommand(runners), command, os.Stdin, os.Stdout, os.Stderr)
 	})
 }

@@ -32,7 +32,7 @@ export const LoginPage: Component = () => {
    * does `SignedOutOnly`. A signal seeded from it therefore held `''` on every
    * bookmarked or reloaded `/login`, while the reactive `readOnly` below flipped
    * true when the snapshot landed: an empty field nobody could type in, and a
-   * Sign in button `canSubmit` never enabled. Reading it here instead re-runs
+   * Sign In button `canSubmit` never enabled. Reading it here instead re-runs
    * when the answer arrives.
    */
   const username = () => (isSoloMode()
@@ -164,7 +164,7 @@ export const LoginPage: Component = () => {
         <Show when={oauthProviders().length > 0}>
           <OAuthProviderList
             providers={oauthProviders()}
-            verb="Sign in with"
+            verb="Sign In with"
             dividerText="or"
             buildUrl={oauthLoginUrl}
           />
@@ -220,8 +220,8 @@ export const LoginPage: Component = () => {
               {submitting()
                 ? 'Signing in...'
                 : effectiveMethod() === 'passkey'
-                  ? 'Sign in with passkey'
-                  : 'Sign in'}
+                  ? 'Sign In with Passkey'
+                  : 'Sign In'}
             </button>
           </div>
           {/* Shown for BOTH sign-in methods: recovery verifies the account's

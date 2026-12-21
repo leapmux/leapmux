@@ -14,7 +14,7 @@ import * as styles from './KeyPinsControl.css'
 
 /**
  * The trusted-worker-keys editor: every TOFU pin with its worker id, first
- * pinned time, a remove button per row, and a "Remove all" danger action.
+ * pinned time, a remove button per row, and a "Remove All" danger action.
  * Reads re-render from a local revision signal, which a committed pin change
  * in any tab and a move of the account namespace both bump — the view shows
  * durable state, not a snapshot it trusts forever.
@@ -149,7 +149,7 @@ export const KeyPinsControl: Component = () => {
                 'Could not discard the corrupt trusted Worker keys. The stored data was preserved.',
               )}
             >
-              Discard corrupt pin map
+              Discard Corrupt Pin Map
             </ConfirmButton>
           </Show>
         </div>
@@ -199,7 +199,7 @@ export const KeyPinsControl: Component = () => {
             onClick={() => void removePins(clearAllKeyPins, 'Could not remove the trusted worker keys. Try again.')}
             data-testid="key-pins-remove-all"
           >
-            Remove all
+            Remove All
           </ConfirmButton>
         </div>
       </Show>

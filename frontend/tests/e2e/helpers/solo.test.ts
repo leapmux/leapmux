@@ -59,7 +59,7 @@ describe('completeSoloPasswordSetup', () => {
 })
 
 describe('signInToSoloViaUI', () => {
-  const signIn = 'page >> role=button[name=Sign in]'
+  const signIn = 'page >> role=button[name=Sign In]'
 
   it('drops the session, reloads, checks the fixed username, and signs in with the password', async () => {
     const log: string[] = []

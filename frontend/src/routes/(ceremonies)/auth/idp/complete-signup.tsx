@@ -208,7 +208,7 @@ const OAuthCompleteSignupPage: Component = () => {
               <Show when={submitting()}><Spinner /></Show>
               {submitting()
                 ? 'Creating account...'
-                : 'Create account'}
+                : 'Create Account'}
             </button>
           </form>
           <div class={styles.authFooter}>

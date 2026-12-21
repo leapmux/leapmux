@@ -914,7 +914,7 @@ func (h *OutputHandler) externalActivityInputs(agentID, rootAgentID string, rows
 	}
 	if childID == "" {
 		// Retained hidden work must prevent an early root settle. Its activity
-		// and task count remain separate even when the display cap hides it.
+		// and task count remain separate even when the row is absent.
 		hidden := h.hiddenBackgroundTaskActivity(rootAgentID)
 		activity.activeTasks += hidden.activeTasks
 		activity.working = activity.working || hidden.working
@@ -928,8 +928,7 @@ func (h *OutputHandler) externalActivityInputs(agentID, rootAgentID string, rows
 	}
 }
 
-// hiddenActiveTasks reports how many still-running rows the display cap dropped
-// from this root's list.
+// hiddenActiveTasks counts running tasks outside this root's display list.
 func (h *OutputHandler) hiddenActiveTasks(rootAgentID string) int32 {
 	return h.hiddenBackgroundTaskActivity(rootAgentID).activeTasks
 }
@@ -967,26 +966,13 @@ func (h *OutputHandler) isProcessRunning(rootAgentID string) bool {
 
 // backgroundTaskRows returns the root's registry display list.
 //
-// The DISPLAY list rather than a table count, so the root pays no DB round trip
-// on the registry chokepoint and its answer matches the Background tasks list
-// the client renders. The COUNT saturates at bgtask.MaxTasks per kind, which is
-// what a display count should do -- it is the number the sidebar shows.
+// Once seeded, the display list avoids a database read on each update.
+// Each kind retains every active row, even past bgtask.MaxTasks. The cap
+// removes the oldest finished rows first. A linked row can remain in
+// storage after it leaves the display.
 //
-// The list alone is NOT exact for the root, and the caller corrects it. The cap
-// gives up an ACTIVE row when a full pool of 64 holds no finished one
-// (makeRoomLocked falls through to evictOldestInBucketLocked), and a row that
-// arrives already final evicts a running one the same way. A LINKED row survives
-// that in the table (retention.keep), so the subagent keeps running with no row
-// here. externalActivityInputs adds those back from the registry's own count of
-// what it hid -- see hiddenActiveTasks -- because without it a root that fanned
-// out that wide settles while a subagent still runs.
-//
-// Working unlinked rows also survive eviction. Their hidden keys contribute to
-// the root's count until completion, including shell tasks and child rows whose
-// transcript linkage is not available yet.
-//
-// A CHILD's question is different, and the cap changes it sooner: see the miss
-// path in AgentActivitySnapshot.
+// externalActivityInputs includes any retained working keys outside the
+// display and reads missing canonical child activity from storage.
 func (h *OutputHandler) backgroundTaskRows(rootAgentID string) []bgtask.Item {
 	return h.backgroundTaskRowsCtx(context.Background(), rootAgentID)
 }
@@ -1000,16 +986,7 @@ func (h *OutputHandler) backgroundTaskRowsCtx(ctx context.Context, rootAgentID s
 }
 
 func (h *OutputHandler) backgroundTaskRowsIn(ctx context.Context, rootAgentID string, cache *bgTaskCache) []bgtask.Item {
-	if cache == nil {
-		return nil
-	}
-	loadCtx := h.bgTaskCtx()
-	if ctx != nil && ctx.Done() != nil {
-		linked, cancel := ctxutil.WithLinkedCancel(loadCtx, ctx)
-		defer cancel()
-		loadCtx = linked
-	}
-	rows, err := h.loadBackgroundTasks(loadCtx, rootAgentID, cache)
+	rows, err := h.loadActivityRows(ctx, rootAgentID, cache)
 	if err != nil {
 		// This display read remains best effort when seeding fails. Raw turn
 		// state is independent. Process recovery requires explicit approval
@@ -1018,6 +995,19 @@ func (h *OutputHandler) backgroundTaskRowsIn(ctx context.Context, rootAgentID st
 		return nil
 	}
 	return rows
+}
+
+func (h *OutputHandler) loadActivityRows(ctx context.Context, rootAgentID string, cache *bgTaskCache) ([]bgtask.Item, error) {
+	if cache == nil {
+		return nil, nil
+	}
+	loadCtx := h.bgTaskCtx()
+	if ctx != nil && ctx.Done() != nil {
+		linked, cancel := ctxutil.WithLinkedCancel(loadCtx, ctx)
+		defer cancel()
+		loadCtx = linked
+	}
+	return h.loadBackgroundTasks(loadCtx, rootAgentID, cache)
 }
 
 // hasRegistryRowFor reports whether the display list holds a row for this child
@@ -1472,17 +1462,10 @@ func (h *OutputHandler) refreshOwnedActivityTree(owner activityTreeOwner, mode s
 
 // treeChildIDs lists every child that needs recomputing under this root.
 //
-// The display list alone does not answer this. Its cap gives up the oldest
-// ACTIVE row when the pool is full, which is exactly why
-// AgentActivitySnapshot answers a missing child from the TABLE instead -- so
-// the cap can hide a child that was already published BUSY. Recomputing only
-// the listed rows leaves that child with a spinner and an Interrupt button
-// that nothing ever clears, on a run that already ended.
-//
-// The activity map holds every child this worker published for, and the cap
-// cannot truncate it. Union the two: the list supplies a child whose row
-// arrived before any entry did, and the map supplies the child the cap
-// dropped.
+// The display supplies active children whose activity entries do not
+// exist yet. The activity map also supplies previously published children
+// after their rows finish or leave the display. Recompute both sets so the
+// client clears the spinner and Interrupt button when a run ends.
 func (h *OutputHandler) treeChildIDs(rootAgentID string, rows []bgtask.Item) []string {
 	seen := make(map[string]struct{}, len(rows))
 	childIDs := make([]string, 0, len(rows))

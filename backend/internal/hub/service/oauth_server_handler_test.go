@@ -3038,6 +3038,7 @@ func TestAPIAuth_DesktopAuthorize_ShowsTheSignInPage(t *testing.T) {
 	require.Equal(t, http.StatusOK, resp.StatusCode)
 	page := bodyOf(t, resp)
 	assert.Contains(t, page, "Sign in to LeapMux Desktop?")
+	assert.Contains(t, page, `value="allow" class="btn">Sign In</button>`)
 	assert.Contains(t, page, "It will act as you")
 	assert.NotContains(t, page, "It would be able to:", "the sign-in page lists no permissions")
 	assert.NotContains(t, page, "It asks for no permissions",

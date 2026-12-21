@@ -83,7 +83,7 @@ export const StoredSecretsDialog: Component<StoredSecretsDialogProps> = (props) 
   // handles the keys of each element inside it, such as an Enter.
   return (
     <>
-      <Dialog title="Stored Secrets" onClose={() => props.onClose()} data-testid="stored-secrets-dialog">
+      <Dialog title="Stored secrets" onClose={() => props.onClose()} data-testid="stored-secrets-dialog">
         <section>
           <p>
             {providerLabel}

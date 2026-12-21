@@ -61,7 +61,7 @@ test.describe('Network access', () => {
     // defaults to every interface, which is what makes the hub reachable from
     // another machine -- and therefore what demands the password.
     const port = await findFreePort()
-    await row.getByRole('button', { name: '+ Add address' }).click()
+    await row.getByRole('button', { name: '+ Add Address' }).click()
     await row.getByLabel('Port').fill(String(port))
 
     await expect(row.getByRole('button', { name: 'Apply' })).toBeEnabled()
@@ -112,7 +112,7 @@ test.describe('Network access', () => {
     const row = dialog.locator('[data-setting-id="extra_listen_addresses"]')
 
     const port = await findFreePort()
-    await row.getByRole('button', { name: '+ Add address' }).click()
+    await row.getByRole('button', { name: '+ Add Address' }).click()
     await row.getByLabel('Port').fill(String(port))
     await row.getByRole('button', { name: 'Apply' }).click()
     await expect(row.getByText('Network access updated.')).toBeVisible()
@@ -192,7 +192,7 @@ test.describe('Network access', () => {
       await expect(row.getByText(solo.tcp[0]!, { exact: true })).toBeVisible()
       await expect(row.getByText(secondaryTcp, { exact: true })).toBeVisible()
 
-      await row.getByRole('button', { name: '+ Add address' }).click()
+      await row.getByRole('button', { name: '+ Add Address' }).click()
       await row.getByLabel('Port').fill(secondaryPort)
       await expect(row.getByText(`${secondaryTcp} merges into ${wildcardTcp}.`)).toBeVisible()
 

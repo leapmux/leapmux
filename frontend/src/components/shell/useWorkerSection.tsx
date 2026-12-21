@@ -8,6 +8,7 @@ import type { WorkerRenameTarget } from '~/components/workers/WorkerSectionConte
 import type { WorkerTrustScope } from '~/context/AuthContext'
 import type { OpenRegisterWorkerOptions, WorkerRegistry } from '~/context/WorkerRegistryContext'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
+import type { GetWorkerSystemInfoResponse } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import type { DialogState } from '~/hooks/createDialogState'
 import type { BuildNotice } from '~/lib/buildComparison'
 import type { SshGatewayWorker } from '~/lib/sshGateways'
@@ -28,7 +29,7 @@ import { SshHostDialog } from '~/components/workers/SshHostDialog'
 import { formatSshTargetSummary, sshHostDisplayName } from '~/components/workers/sshHostFormat'
 import * as workerStyles from '~/components/workers/workerSection.css'
 import { WorkerSettingsDialog } from '~/components/workers/WorkerSettingsDialog'
-import { UpdateSshWorkerDialog, WorkerVersionMismatchDialog } from '~/components/workers/WorkerVersionDialogs'
+import { WorkerVersionMismatchDialog } from '~/components/workers/WorkerVersionDialogs'
 import { TAURI_EVENT_TUNNELS_CHANGED } from '~/generated/contracts/desktop'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { workerBuildNotice } from '~/lib/buildComparison'
@@ -36,7 +37,7 @@ import { formatErrorMessage } from '~/lib/errors'
 import { createIdentityCache } from '~/lib/identityCache'
 import { listAllWorkers } from '~/lib/listAllWorkers'
 import { createLogger } from '~/lib/logger'
-import { buildSshHostByWorkerId, deriveCurrentSshGatewayWorkers, isCurrentLocalWorker } from '~/lib/sshGateways'
+import { deriveCurrentSshGatewayWorkers, isCurrentLocalWorker, sshRefreshTargets } from '~/lib/sshGateways'
 import { getBackendBuildInfo } from '~/lib/systemInfo'
 import { cleanName } from '~/lib/validate'
 import { syncRemoteWorkerName } from '~/lib/workerRename'
@@ -70,6 +71,8 @@ type SshDialogMode = { kind: 'create' } | { kind: 'edit', host: ManagedSshHost }
  * has no other use for.
  */
 export interface UseWorkerSectionOpts {
+  onWorkerLifecycle: (workerId: string) => void
+  inspectLaunch?: (id: string, signal: AbortSignal) => Promise<GetWorkerSystemInfoResponse>
   wakeWorkerStreams: (workerId: string) => void
   workerTrustScope: () => WorkerTrustScope
   /**
@@ -142,7 +145,6 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
   const [removeStopRemoteWorker, setRemoveStopRemoteWorker] = createSignal(false)
   const [removeBusy, setRemoveBusy] = createSignal(false)
   const [removeError, setRemoveError] = createSignal<string | null>(null)
-  const [updateSshTarget, setUpdateSshTarget] = createSignal<ManagedSshHost | null>(null)
   const [versionMismatchWorkerId, setVersionMismatchWorkerId] = createSignal<string | null>(null)
   const tunnelStore = createTunnelStore(opts.workerTrustScope)
 
@@ -429,7 +431,6 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
       setRemoveSshTarget(null)
       setRemoveError(null)
       setRemoveBusy(false)
-      setUpdateSshTarget(null)
       setVersionMismatchWorkerId(null)
     }
     lastTrustScope = scope
@@ -476,27 +477,24 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
     setRemoveSshTarget(entry)
   }
 
-  // Use the same connected host as the Worker row when several gateways
-  // or saved hosts link to the same Worker.
-  const refreshHosts = createMemo(() => buildSshHostByWorkerId(sshHostsStore.hosts().filter(canConnect)))
-  const updatableSshHostFor = (workerId: string) => refreshHosts().get(workerId)
-
-  // The store preserves the host object across equal snapshots. A replacement
-  // can change the target the user reviewed, so require a fresh confirmation.
-  createEffect(() => {
-    const entry = updateSshTarget()
-    if (entry && (!canConnect(entry) || sshHostsStore.hostById(entry.gatewayWorkerId, entry.host.id) !== entry.host))
-      setUpdateSshTarget(null)
-  })
+  const refreshHosts = createMemo(() => sshRefreshTargets(sshHostsStore.hosts(), workers(), opts.workerTrustScope().userId))
+  function updatableSshHostFor(workerId: string) {
+    const entry = refreshHosts().get(workerId)
+    return entry && canConnect(entry)
+      ? entry
+      : undefined
+  }
 
   function buildNoticeFor(workerId: string, linked = updatableSshHostFor(workerId)): BuildNotice | undefined {
     return workerBuildNotice(workerInfoStore.workerInfo(workerId), getBackendBuildInfo(), linked?.host.status?.refreshBuild)
   }
 
   function openUpdateSshHost(entry: ManagedSshHost): void {
-    if (!canConnect(entry))
-      return
-    setUpdateSshTarget(entry)
+    const id = entry.host.workerId
+    const current = updatableSshHostFor(id)
+    if (current?.host === entry.host && current.gatewayWorkerId === entry.gatewayWorkerId && isScopeLive(opts.workerTrustScope())) {
+      opts.onWorkerLifecycle(id)
+    }
   }
 
   function openVersionMismatchDetails(workerId: string): void {
@@ -777,7 +775,7 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
             title="Remove SSH host"
             danger
             busy={removeBusy()}
-            confirmLabel="Remove host"
+            confirmLabel="Remove Host"
             data-testid="remove-ssh-host-dialog"
             confirmTestId="confirm-remove-ssh-host"
             onConfirm={() => void confirmRemoveSshHost(entry)}
@@ -818,19 +816,6 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
         )}
       </Show>
 
-      <Show when={updateSshTarget()} keyed>
-        {entry => (
-          <UpdateSshWorkerDialog
-            entry={entry}
-            onConfirm={({ refreshBinary }) => {
-              setUpdateSshTarget(null)
-              void sshConnections.updateAndRestart(entry, { refreshBinary })
-            }}
-            onCancel={() => setUpdateSshTarget(null)}
-          />
-        )}
-      </Show>
-
       <Show when={versionMismatchWorkerId()} keyed>
         {(workerId) => {
           const activeHost = () => updatableSshHostFor(workerId)
@@ -852,6 +837,7 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
           }
           return (
             <WorkerVersionMismatchDialog
+              inspectLaunch={opts.inspectLaunch}
               workerId={workerId}
               sshHost={sshHost()}
               gatewayName={gatewayName()}

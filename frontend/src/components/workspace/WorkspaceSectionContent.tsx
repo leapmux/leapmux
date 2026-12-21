@@ -440,7 +440,7 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
                             })
                           }}
                         >
-                          Retry pin change
+                          Retry Pin Change
                         </button>
                       )}
                     </For>

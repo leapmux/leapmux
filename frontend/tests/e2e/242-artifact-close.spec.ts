@@ -57,7 +57,7 @@ function viewer(page: Page) {
 async function openSample(page: Page, script: Parameters<typeof sendScriptedMarkdownTurn>[1]) {
   const agentId = await selectedAgentTabId(page)
   await sendScriptedMarkdownTurn(page, script, { prompt: 'Show the close fixture.', answer: `Saved close fixture\n\n\`\`\`csv\n${SOURCE}\n\`\`\`` })
-  await assistantBubbles(page).filter({ hasText: 'Saved close fixture' }).getByRole('button', { name: 'Turn into artifact' }).click()
+  await assistantBubbles(page).filter({ hasText: 'Saved close fixture' }).getByRole('button', { name: 'Turn into Artifact' }).click()
   await expect(viewer(page).getByRole('cell', { name: '042' })).toBeVisible()
   const tab = selectedTabRow(page, VIEWER_TITLE)
   const [viewerTabId, revisionId] = await Promise.all([
@@ -156,7 +156,7 @@ for (const shape of ['tile', 'grid', 'floating window'] as const) {
     await withCleanup(async () => {
       await close.click()
       const confirm = page.getByRole('dialog', { name: 'Close tabs' })
-      await confirm.getByRole('button', { name: 'Close 2 tabs' }).click()
+      await confirm.getByRole('button', { name: 'Close 2 Tabs' }).click()
       await expectToastRecorded(page, 'The test refused this viewer close.')
       await expect(confirm).toHaveCount(0)
       // Multi-tab close flushes through opsSubmitter.enqueueAndWait, which retries

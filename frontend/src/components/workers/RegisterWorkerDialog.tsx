@@ -287,7 +287,7 @@ export const RegisterWorkerDialog: Component<RegisterWorkerDialogProps> = (props
                 <div class={styles.step}>
                   <div class={styles.stepHeader}>
                     <p class={styles.stepTitle}>1. Register the worker.</p>
-                    <Tooltip text="Copy the registration command" ariaLabel>
+                    <Tooltip text="Copy the Registration Command" ariaLabel>
                       <button
                         type="button"
                         class={`outline ${styles.copyButton}${copiedRegister()
@@ -316,7 +316,7 @@ export const RegisterWorkerDialog: Component<RegisterWorkerDialogProps> = (props
                 <div class={styles.step}>
                   <div class={styles.stepHeader}>
                     <p class={styles.stepTitle}>2. After registration succeeds, start the worker.</p>
-                    <Tooltip text="Copy the start command" ariaLabel>
+                    <Tooltip text="Copy the Start Command" ariaLabel>
                       <button
                         type="button"
                         class={`outline ${styles.copyButton}${copiedStart()
@@ -375,7 +375,7 @@ export const RegisterWorkerDialog: Component<RegisterWorkerDialogProps> = (props
               onClick={() => onConnectSsh()()}
             >
               <Icon icon={Terminal} size="xs" />
-              <span>Connect over SSH instead...</span>
+              <span>Connect over SSH Instead…</span>
             </button>
           )}
         </Show>
@@ -412,7 +412,7 @@ export const RegisterWorkerDialog: Component<RegisterWorkerDialogProps> = (props
                     ? 'Sent'
                     : emailing()
                       ? 'Sending…'
-                      : 'Send email'}
+                      : 'Send Email'}
                 </span>
               </button>
             </Tooltip>

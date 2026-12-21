@@ -659,7 +659,7 @@ describe('CarouselBlock', () => {
       fireEvent.input(searchInput, {
         target: { value: 'unique_mermaid_token' },
       })
-      fireEvent.click(screen.getByRole('button', { name: 'Go to slide' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Go to Slide' }))
       expect(screen.queryByTestId('carousel-expand-dialog')).toBeNull()
       expect(container.textContent).toContain('3 / 3')
 

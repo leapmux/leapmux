@@ -68,9 +68,9 @@ Open **Preferences → Developer tools** (or choose **Developer tools…** from 
 
 {{< screenshot src="preferences-agent-skills" alt="Developer tools in Preferences" caption="Turn on Coding agents for one machine or for all eligible machines." >}}
 
-1. Turn on **Coding agents** to install the full catalog. **Turn on Coding agents for all** enables it on each eligible machine where it is off.
-2. Open a machine to see the number of current copies. Each skill in each configured folder counts once. Choose **View diff** to compare an available copy with the bundled version.
-3. Choose **Reset to bundled** for an edited copy or **Replace with bundled** for an unmanaged copy. **Replace all skills** selects all eligible replacements on that machine. Confirm to save backups and install the bundled copies.
+1. Turn on **Coding agents** to install the full catalog. **Turn On Coding Agents for All** enables it on each eligible machine where it is off.
+2. Open a machine to see the number of current copies. Each skill in each configured folder counts once. Choose **View Diff** to compare an available copy with the bundled version.
+3. Choose **Reset to Bundled** for an edited copy or **Replace with Bundled** for an unmanaged copy. **Replace All Skills** selects all eligible replacements on that machine. Confirm to save backups and install the bundled copies.
 4. Turn off **Coding agents** to remove unmodified tracked files. LeapMux preserves local edits and extra files.
 
 {{< /tab >}}

@@ -2300,7 +2300,7 @@ describe('submitLoginForm', () => {
     expect(log).toEqual([
       'fill page >> label=Username with alice',
       'fill page >> label=Password with secret',
-      'click page >> role=button[name=Sign in]',
+      'click page >> role=button[name=Sign In]',
     ])
     expect(solveCaptchaViaUI).toHaveBeenCalledWith(root)
   })

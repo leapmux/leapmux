@@ -28,7 +28,7 @@ test.describe('Authentication', () => {
     // on its first poll against the still-unchanged /login URL, whatever the
     // hub answered.
     await expect(page.getByText(INVALID_CREDENTIALS_RE)).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Sign In' })).toBeVisible()
     // Verify the login URL after the error appears.
     // A negative home-URL check could pass before the hub answers, even if it accepts the wrong password.
     await expect(page).toHaveURL(/\/login(?:\?.*)?$/)
@@ -41,7 +41,7 @@ test.describe('Authentication', () => {
     await logoutViaUI(page)
 
     // Should return to login page
-    await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Sign In' })).toBeVisible()
     await expect(page.getByText('LeapMux')).toBeVisible()
   })
 
@@ -60,7 +60,7 @@ test.describe('Authentication', () => {
     ]) {
       await page.goto(path)
       await expect(page).toHaveURL(APP_HOME_URL_RE)
-      await expect(page.getByRole('button', { name: 'Sign in' })).toBeHidden()
+      await expect(page.getByRole('button', { name: 'Sign In' })).toBeHidden()
     }
   })
 
@@ -92,7 +92,7 @@ test.describe('Authentication', () => {
     await page.goto(REDIRECT_PROBE_PATH)
 
     // Should redirect to login with redirect query param
-    await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Sign In' })).toBeVisible()
     expect(page.url()).toContain(`redirect=${encodeURIComponent(REDIRECT_PROBE_PATH)}`)
 
     // Login

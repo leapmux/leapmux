@@ -53,6 +53,7 @@ func (r recoverResetPasswordResult) RenderText(w io.Writer) error {
 // is created online through `leapmux admin user create`.
 func newBootstrapCreateAdminCommand() *cobra.Command {
 	var pw, displayName string
+	var stdin bool
 	return recoverStoreLeaf(recoverSpec{
 		Leaf: cli.Leaf{
 			Use:     "create-admin <username>",
@@ -64,6 +65,7 @@ func newBootstrapCreateAdminCommand() *cobra.Command {
 			},
 			Flags: func(fs *pflag.FlagSet) {
 				fs.StringVar(&pw, "password", "", "password; a terminal prompt asks for it when this flag is absent")
+				fs.BoolVar(&stdin, "password-stdin", false, "read one password from a pipe or file on standard input")
 				fs.StringVar(&displayName, "display-name", "", "display name; the username when this flag is absent")
 			},
 		},
@@ -82,7 +84,15 @@ func newBootstrapCreateAdminCommand() *cobra.Command {
 			return nil, fmt.Errorf("look up existing admins: %w", err)
 		}
 
-		pwValue, err := control.RequirePassword(ctx, pw, "Password: ", os.Stdin, inv.Printer.Err)
+		provided := pw
+		if stdin {
+			input, err := readProtectedLine(inv, "password", "password")
+			if err != nil {
+				return nil, err
+			}
+			provided = input
+		}
+		pwValue, err := control.RequirePassword(ctx, provided, "Password: ", os.Stdin, inv.Printer.Err)
 		if err != nil {
 			return nil, err
 		}

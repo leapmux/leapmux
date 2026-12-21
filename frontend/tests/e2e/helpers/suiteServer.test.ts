@@ -149,6 +149,10 @@ function writeRecordingFakeBinary(root: string): { binary: string, recorded: str
   const binary = join(root, 'record-dev')
   const recorded = join(root, 'recorded.json')
   writeFileSync(binary, `#!/bin/sh
+if [ "$1" = "recover" ]; then
+  cat >/dev/null
+  exit 0
+fi
 if [ "$1" = "daemon" ] && [ "$2" = "dev" ]; then
   node -e '
     const crypto = require("crypto"), fs = require("fs"), path = require("path");

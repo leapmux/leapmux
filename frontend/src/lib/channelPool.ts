@@ -25,15 +25,16 @@ export interface ChannelOpenScope {
   assertCurrent: () => void
 }
 
-export type ChannelOpenMode = 'ordinary' | 'review' | 'first-contact-review'
+export type ChannelOpenMode = 'pinned' | 'ordinary' | 'review' | 'first-contact-review'
 
 interface OpenFlight {
   promise: Promise<string>
   shareSameMode: boolean
 }
 
-function createWorkerOpenFlights(): Record<'ordinary' | 'review' | 'firstContactReview', Map<string, OpenFlight>> {
+function createWorkerOpenFlights(): Record<'pinned' | 'ordinary' | 'review' | 'firstContactReview', Map<string, OpenFlight>> {
   return {
+    pinned: new Map(),
     ordinary: new Map(),
     review: new Map(),
     firstContactReview: new Map(),

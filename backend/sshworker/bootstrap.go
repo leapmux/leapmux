@@ -139,14 +139,17 @@ func effectiveRemoteDataDir(cfg *leapmuxv1.SshHostConfig) string {
 	return DefaultRemoteDataDir
 }
 
-// remoteDataDirExpr returns a POSIX shell expression expanding a leading "~/"
-// against remote "$HOME" while safely shell-quoting the remainder.
-func remoteDataDirExpr(dir string) string {
-	sh := shellquote.ForOS("linux")
-	if strings.HasPrefix(dir, "~/") {
-		return `"$HOME"/` + sh.Arg(dir[2:])
+// Match RemoteDataDirPath even when the login shell starts outside HOME.
+func remoteDataDirParts(dir string) (prefix, rest string) {
+	if strings.HasPrefix(dir, "/") {
+		return "", dir
 	}
-	return sh.Arg(dir)
+	return `"$HOME"/`, strings.TrimPrefix(dir, "~/")
+}
+
+func remoteDataDirExpr(dir string) string {
+	prefix, rest := remoteDataDirParts(dir)
+	return prefix + shellquote.ForOS("linux").Arg(rest)
 }
 
 // posixAwkBytesExpr emits a POSIX sh command substitution that reconstructs s
@@ -170,12 +173,7 @@ func posixAwkBytesExpr(s string) string {
 // backslashes, and ZERO newlines so non-POSIX login shells (fish, tcsh, csh,
 // nu) pass the command cleanly to /bin/sh.
 func remoteDataDirUploadExpr(dir string) string {
-	prefix := ""
-	rest := dir
-	if strings.HasPrefix(rest, "~/") {
-		prefix = `"$HOME"/`
-		rest = rest[2:]
-	}
+	prefix, rest := remoteDataDirParts(dir)
 	if isPlainPosixToken(rest) {
 		return prefix + rest
 	}
@@ -433,8 +431,10 @@ func ensureRemoteBinaryOnSession(
 			return "", fmt.Errorf("hash override worker binary: %w", err)
 		}
 		overrideSubdir := "override-" + sum[:12]
-		if existing, ok := sess.CheckOverrideHash(ctx, overrideSubdir, sum); ok {
-			return existing, nil
+		if sess.refreshID == "" {
+			if existing, ok := sess.CheckOverrideHash(ctx, overrideSubdir, sum); ok {
+				return existing, nil
+			}
 		}
 		return sess.UploadBinary(ctx, probe, overridePath, sum, overrideSubdir, onProgress)
 	}
@@ -525,6 +525,9 @@ func ensureRemoteBinaryOnSession(
 				dlErr,
 				expectedVer,
 			)
+		}
+		if ctx.Err() != nil || sess.refreshID != "" && !errors.Is(dlErr, errRefreshDownloadRefused) {
+			return "", dlErr
 		}
 		// Under AUTO, fall through to Step 5 (local download + SSH upload) for
 		// air-gapped remote hosts.

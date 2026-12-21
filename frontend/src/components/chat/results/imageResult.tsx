@@ -384,7 +384,7 @@ export function ImageResultView(props: {
           : display().error || 'The image could not be decoded'}
       </div>
       <Show when={filePath() && failed()}>
-        <div><button type="button" class="small outline" onClick={() => loadFile(true)}>Retry image</button></div>
+        <div><button type="button" class="small outline" onClick={() => loadFile(true)}>Retry Image</button></div>
       </Show>
     </>
   )

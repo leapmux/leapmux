@@ -62,7 +62,7 @@ export interface BrowserControlBannerProps {
   busy: boolean
   onTakeControl: () => void
   onHandBack: () => void
-  /** The Take control button, so a press on the page while an agent controls can focus it. */
+  /** The Take Control button, so a press on the page while an agent controls can focus it. */
   takeControlRef?: (el: HTMLButtonElement) => void
   /** The agent that asked, by name, and its message. */
   handoff?: BrowserHandoffRequest | undefined
@@ -72,7 +72,7 @@ export interface BrowserControlBannerProps {
   children?: JSX.Element
 }
 
-/** The banner's one button: Take control or Hand back. */
+/** The banner's one button: Take Control or Hand Back. */
 const ControlButton: Component<{
   label: string
   icon: LucideIcon
@@ -117,15 +117,15 @@ function userLine(windowShown: boolean): string {
 /**
  * Who controls a Browser tab, and the one button that changes it.
  *
- * - Agents control the browser. The button offers **Take control**.
+ * - Agents control the browser. The button offers **Take Control**.
  *   Viewers watch, and the page area forwards no input. While the window of
  *   the page is shown on the Worker's display, the line also says that input
  *   there is ignored.
  * - The user controls: "You control this browser. Agents wait.", with
- *   **Hand back**. The Worker refuses agent page input until then. While
+ *   **Hand Back**. The Worker refuses agent page input until then. While
  *   the window is shown, the line says that the user acts in the pane or the
  *   window. While the element picker runs, the banner says how to pick
- *   instead; the picker took control for the user, and Hand back stops it
+ *   instead; the picker took control for the user, and Hand Back stops it
  *   too. When an agent handed control over to ask for help, such as a
  *   sign-in, its request shows above that line until the user hands back.
  *
@@ -170,8 +170,8 @@ export const BrowserControlBanner: Component<BrowserControlBannerProps> = (props
           </span>
           <ControlButton
             label={isAgent()
-              ? 'Take control'
-              : 'Hand back'}
+              ? 'Take Control'
+              : 'Hand Back'}
             icon={isAgent()
               ? Hand
               : Undo2}

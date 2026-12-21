@@ -446,7 +446,7 @@ export function ArtifactRevisionPicker(props: {
                   >
                     {loadingMore()
                       ? 'Loading…'
-                      : 'Load more'}
+                      : 'Load More'}
                   </button>
                 </Show>
               </>
@@ -487,7 +487,7 @@ export function ArtifactRevisionPicker(props: {
                     >
                       {loadingMore()
                         ? 'Loading…'
-                        : 'Load more'}
+                        : 'Load More'}
                     </button>
                   )
                 : undefined}
@@ -498,7 +498,7 @@ export function ArtifactRevisionPicker(props: {
         <Show when={error()}><p role="alert">{error()}</p></Show>
         <div class={artifactToolbar}>
           <button type="button" class={artifactActionOutline} disabled={saving()} onClick={() => props.close()}>Cancel</button>
-          <button type="button" class={artifactActionPrimary} disabled={selection() === undefined || baseAddress() === undefined || saving()} onClick={() => void save()}>Save revision</button>
+          <button type="button" class={artifactActionPrimary} disabled={selection() === undefined || baseAddress() === undefined || saving()} onClick={() => void save()}>Save Revision</button>
         </div>
       </div>
     </Dialog>

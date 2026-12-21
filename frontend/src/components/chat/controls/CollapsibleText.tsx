@@ -34,7 +34,7 @@ export function CollapsibleText(props: CollapsibleTextProps): JSX.Element {
           expanded={expanded()}
           onToggle={() => setExpanded(prev => !prev)}
           controls={bodyId}
-          moreLabel={`Show ${pluralize(hiddenCount(), 'more line')}\u2026`}
+          moreLabel={`Show ${pluralize(hiddenCount(), 'More Line')}\u2026`}
         />
       </Show>
     </>

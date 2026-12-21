@@ -162,3 +162,15 @@ func observeProcessExit(ctx context.Context, watch *processExitWatch, observer P
 	}
 	return errors.Join(result, watch.close())
 }
+
+// WatchProcessExit pins a live process before a caller requests its shutdown.
+func WatchProcessExit(ctx context.Context, identity ProcessIdentity) (wait func(context.Context) error, closeWatch func() error, err error) {
+	watch, err := openProcessExitWatch(ctx, identity)
+	if err != nil {
+		return nil, nil, err
+	}
+	if watch.completed {
+		return nil, nil, errors.Join(os.ErrProcessDone, watch.close())
+	}
+	return watch.wait, watch.close, nil
+}

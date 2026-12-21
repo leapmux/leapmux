@@ -39,7 +39,7 @@ You can do this with no Worker online. Type a draft while you connect a Worker. 
 
 If the Hub does not confirm creation, retry the same request. Check the workspace list before abandoning an uncertain request. The first attempt might already have succeeded.
 
-If the Hub confirms creation but the layout has not arrived, choose **Retry load**. LeapMux asks for the same workspace again. You can launch a tab when its layout appears.
+If the Hub confirms creation but the layout has not arrived, choose **Retry Load**. LeapMux asks for the same workspace again. You can launch a tab when its layout appears.
 
 ### Pin a checkout or folder
 
@@ -63,7 +63,7 @@ Hover over an unavailable pin to see the saved path and the reason. **Retry** ch
 
 Pins follow the saved folder path. For a Git checkout, the Worker also checks the paths of the worktree and shared Git directories. If you recreate the folder or clone a different repository at the same paths, the pin opens the new contents. Choose **Retry** to check a restored path.
 
-Use **Retry pin change** when the Hub has not confirmed an edit. A second device can add another pin independently. Unpinning removes the pins you saw when you chose the action.
+Use **Retry Pin Change** when the Hub has not confirmed an edit. A second device can add another pin independently. Unpinning removes the pins you saw when you chose the action.
 
 ## Organizing workspaces in the sidebar
 

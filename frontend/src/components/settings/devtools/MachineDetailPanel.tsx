@@ -186,7 +186,7 @@ export function MachineDetailPanel(props: MachineDetailPanelProps) {
       <RepairButton
         machine={props.machine}
         label={cap === 'agents'
-          ? 'Replace all skills'
+          ? 'Replace All Skills'
           : 'Fix'}
         notes={notes()}
         disabled={notes().some(n => props.isNoteResolving(n.id))}
@@ -224,8 +224,8 @@ export function MachineDetailPanel(props: MachineDetailPanelProps) {
                     <Show when={key()}>
                       <button type="button" class="outline" aria-expanded={Boolean(diff()?.open)} aria-controls={`diff-${id}`} onClick={() => void toggleDiff(note())}>
                         {diff()?.open && !diff()?.error
-                          ? 'Hide diff'
-                          : 'View diff'}
+                          ? 'Hide Diff'
+                          : 'View Diff'}
                       </button>
                     </Show>
                     <RepairTrigger
@@ -237,16 +237,16 @@ export function MachineDetailPanel(props: MachineDetailPanelProps) {
                       class="outline"
                       label={isReplacement(note())
                         ? (edited()
-                            ? 'Reset to bundled'
-                            : 'Replace with bundled')
+                            ? 'Reset to Bundled'
+                            : 'Replace with Bundled')
                         : (line()
                             ? (busy()
                                 ? 'Adding…'
-                                : 'Add it back')
+                                : 'Add It Back')
                             : 'Fix')}
                       confirmLabel={edited()
-                        ? 'Confirm reset (saves backup)'
-                        : 'Confirm replace (saves backup)'}
+                        ? 'Confirm Reset (Saves Backup)'
+                        : 'Confirm Replace (Saves Backup)'}
                       onTrigger={button => props.onResolveNotes([
                         note(),
                       ], button)}
@@ -264,7 +264,7 @@ export function MachineDetailPanel(props: MachineDetailPanelProps) {
                               <div class={styles.mutedState}>
                                 {result.state === 'unmanaged'
                                   ? 'File contents match the bundled skill, but LeapMux does not currently track this copy. Replace it to enable automatic updates.'
-                                  : 'File contents match the bundled skill, but the tracked skill metadata differs. Reset to bundled to sync tracking.'}
+                                  : 'File contents match the bundled skill, but the tracked skill metadata differs. Reset to Bundled to sync tracking.'}
                               </div>
                             )}
                           >
@@ -388,8 +388,8 @@ export function MachineDetailPanel(props: MachineDetailPanelProps) {
                             onClick={() => toggleLine(key)}
                           >
                             {expandedLines()[key]
-                              ? 'Hide startup line'
-                              : 'Show startup line'}
+                              ? 'Hide Startup Line'
+                              : 'Show Startup Line'}
                           </button>
                         </Show>
                       </div>
@@ -414,7 +414,7 @@ export function MachineDetailPanel(props: MachineDetailPanelProps) {
             <Show when={st().backupDirectory}>
               <details>
                 <summary>Backup folder</summary>
-                <CommandSnippet command={st().backupDirectory} copyLabel="Copy folder path" />
+                <CommandSnippet command={st().backupDirectory} copyLabel="Copy Folder Path" />
               </details>
             </Show>
           </>

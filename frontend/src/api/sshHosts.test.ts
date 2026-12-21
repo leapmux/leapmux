@@ -2693,7 +2693,7 @@ describe('sshHosts gateway-Worker API', () => {
     expect(sshHostsStore.hostById('gw-1', 'h-monotonic')?.status?.generation).toBe(6n)
   })
 
-  it('preserves forceReconnect, restartWorker, and refreshBinary on automatic REGISTRATION_REQUIRED retry', async () => {
+  it('never restarts or refreshes during automatic registration retry', async () => {
     const existing = makeHost('h-upd-reg', {
       workerId: 'wrk-known',
       target: 'upd.example',
@@ -2725,11 +2725,9 @@ describe('sshHosts gateway-Worker API', () => {
       id: 'h-upd-reg',
       isLocalGateway: false,
       forceReconnect: true,
-      restartWorker: true,
-      refreshBinary: true,
     })
 
-    // Gateway emits REGISTRATION_REQUIRED on the update attempt, triggering internal retry.
+    // Gateway emits REGISTRATION_REQUIRED on the reconnect attempt, triggering internal retry.
     const regReqHost = makeHost('h-upd-reg', {
       workerId: 'wrk-known',
       target: 'upd.example',
@@ -2740,13 +2738,12 @@ describe('sshHosts gateway-Worker API', () => {
     sshHostsStore.setGatewayHosts('gw-1', [regReqHost])
 
     await vi.waitFor(() => expect(mocks.workerConnect).toHaveBeenCalledTimes(2))
+    expect(mocks.workerConnect.mock.calls.at(-1)?.[1]).not.toHaveProperty('restartWorker')
+    expect(mocks.workerConnect.mock.calls.at(-1)?.[1]).not.toHaveProperty('refreshBinary')
     expect(mocks.workerConnect).toHaveBeenLastCalledWith(
       'gw-1',
       expect.objectContaining({
         id: 'h-upd-reg',
-        forceReconnect: true,
-        restartWorker: true,
-        refreshBinary: true,
         options: expect.objectContaining({
           registrationKey: 'reg-key-1',
         }),

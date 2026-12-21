@@ -24,6 +24,7 @@ import { E2E_HUB_HOST } from './hubTransport'
 import { createMockAgentEnvironment, MOCK_MODEL_IDS } from './mockAgentEnvironment'
 import { registerAmbientScenario } from './mockModelScenario'
 import { createMockModelServer } from './mockModelServer'
+import { withPrivateInput } from './privateInput'
 import { stopProcess } from './process'
 import { trackProcess } from './processRegistry'
 import { QODER_BOOTSTRAP_HOSTS } from './qoderSurface'
@@ -254,12 +255,11 @@ export async function startSuiteServer(options: SuiteServerOptions): Promise<Sta
 
 /** Create the first administrator before the hub opens its database. */
 async function bootstrapFirstAdmin(binaryPath: string, dataDir: string): Promise<void> {
-  await execFileAsync(binaryPath, [
+  const command = execFileAsync(binaryPath, [
     'recover',
     'create-admin',
     TEST_ADMIN_USERNAME,
-    '--password',
-    TEST_ADMIN_PASSWORD,
+    '--password-stdin',
     '--display-name',
     TEST_ADMIN_DISPLAY_NAME,
     '--data-dir',
@@ -267,6 +267,7 @@ async function bootstrapFirstAdmin(binaryPath: string, dataDir: string): Promise
   ], {
     env: { ...process.env, LEAPMUX_LOG_LEVEL: 'error' },
   })
+  await withPrivateInput(command.child, TEST_ADMIN_PASSWORD, command)
 }
 
 function readLog(path: string): string {

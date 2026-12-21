@@ -8,7 +8,7 @@ export interface CollapsibleToggleProps {
   'onToggle': () => void
   /** What the control says while the block is collapsed. */
   'moreLabel': string
-  /** What it says while the block is open. Defaults to "Show less". */
+  /** What it says while the block is open. Defaults to "Show Less". */
   'lessLabel'?: string
   /**
    * The `id` of the block this control opens.
@@ -22,7 +22,7 @@ export interface CollapsibleToggleProps {
 }
 
 /**
- * The "Show more" / "Show less" control that opens a clipped block.
+ * The "Show More" / "Show Less" control that opens a clipped block.
  *
  * One component rather than one shared class, because the paint is the smallest
  * part of what the three call sites share. They also share the label pairing,
@@ -32,7 +32,7 @@ export interface CollapsibleToggleProps {
  * site, and each site is where it went wrong.
  *
  * `aria-expanded` is the whole point of the extraction. Without it a screen
- * reader announces "Show more, button" with no state, and activating it
+ * reader announces "Show More, button" with no state, and activating it
  * announces nothing at all -- the label is the only signal, and a virtual-cursor
  * user who moved on never receives it.
  */
@@ -46,7 +46,7 @@ export const CollapsibleToggle: Component<CollapsibleToggleProps> = props => (
     onClick={() => props.onToggle()}
   >
     {props.expanded
-      ? (props.lessLabel ?? 'Show less')
+      ? (props.lessLabel ?? 'Show Less')
       : props.moreLabel}
   </button>
 )

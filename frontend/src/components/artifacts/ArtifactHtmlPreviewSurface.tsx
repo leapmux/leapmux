@@ -261,11 +261,11 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
     switch (phase()) {
       case 'starting':
       case 'running':
-        return 'Stop preview'
+        return 'Stop Preview'
       case 'stopped':
-        return 'Reset preview'
+        return 'Reset Preview'
       default:
-        return 'Run preview'
+        return 'Run Preview'
     }
   }
   const changePreview = () => {
@@ -314,8 +314,8 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
                   onClick={() => setDiagnosticState(state => ({ ...state, expanded: !state.expanded }))}
                 >
                   {diagnosticState().expanded
-                    ? `Hide ${extraDiagnosticCount()} more`
-                    : `(+${extraDiagnosticCount()} more)`}
+                    ? `Hide ${extraDiagnosticCount()} More`
+                    : `(+${extraDiagnosticCount()} More)`}
                 </button>
               </Show>
               <Show when={props.onOpenInOfflineBrowserTab}>
@@ -326,7 +326,7 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
                     data-testid="artifact-html-open-offline-browser"
                     onClick={() => open()()}
                   >
-                    Open in offline Browser tab
+                    Open in Offline Browser Tab
                   </button>
                 )}
               </Show>

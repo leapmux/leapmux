@@ -97,7 +97,7 @@ describe('PermissionRequestContent', () => {
     })
 
     const toggle = screen.getByRole('button')
-    expect(toggle).toHaveTextContent('more line')
+    expect(toggle).toHaveTextContent('More Line')
   })
 
   it('expands long JSON when toggle is clicked', () => {
@@ -110,7 +110,7 @@ describe('PermissionRequestContent', () => {
 
     // Expansion shows every key.
     expect(screen.getByText(KEY_19_RE)).toBeInTheDocument()
-    expect(screen.getByRole('button')).toHaveTextContent('Show less')
+    expect(screen.getByRole('button')).toHaveTextContent('Show Less')
   })
 
   it('states the working directory the call runs in', () => {

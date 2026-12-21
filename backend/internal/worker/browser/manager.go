@@ -1007,3 +1007,13 @@ func sessionStatusOf(err error) leapmuxv1.BrowserSessionStatus {
 	}
 	return leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_SUSPENDED
 }
+
+// LifecycleSessions refuses a partial snapshot while registration is in flight.
+func (m *Manager) LifecycleSessions() ([]*Session, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.creating) != 0 || m.shutdown {
+		return nil, errors.New("the browser session list is changing")
+	}
+	return m.sessionsLocked(), nil
+}

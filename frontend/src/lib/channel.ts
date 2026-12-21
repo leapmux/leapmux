@@ -55,7 +55,7 @@ import { ChannelSessionClient } from './channelSessionClient'
 import { formatErrorMessage } from './errors'
 import { fatalCloseError } from './fatalCloseMessage'
 import { createKeyedQueue } from './keyedQueue'
-import { KeyPinStore } from './keyPinStore'
+import { KeyPinStore, readWorkerKeyPin, requireMatchingPin } from './keyPinStore'
 import { createLogger } from './logger'
 import { procedureOf } from './rpcProcedure'
 import { waitWithAbort } from './waitWithAbort'
@@ -536,6 +536,7 @@ export class ChannelManager {
     mode: ChannelOpenMode,
     reviewExpectedPublicKeyHex?: string,
     channelScope: ChannelOpenScope = scope,
+    requiredPin?: WorkerKeyPinSnapshot,
   ): Promise<string> {
     // Fail before the Hub round-trip, not just before the dial. The open path
     // is openChannel RPC -> WS dial -> closeChannel rollback, so a latch that
@@ -547,7 +548,7 @@ export class ChannelManager {
     if (fatal) {
       throw fatalCloseError(fatal)
     }
-    return this.open.openUncached(workerId, scope, mode, reviewExpectedPublicKeyHex, channelScope)
+    return this.open.openUncached(workerId, scope, mode, reviewExpectedPublicKeyHex, channelScope, requiredPin)
   }
 
   /** Round-trip WorkerSystemService.Ping to prove that both sides can decrypt. */
@@ -708,7 +709,29 @@ export class ChannelManager {
   }
 
   /** Get an open channel for a worker, or open a new one. */
-  async getOrOpenChannel(workerId: string, scope = this.captureOpenScope(), existingOnly = false): Promise<string> {
+  async getOrOpenChannel(workerId: string, scope = this.captureOpenScope(), existingOnly = false, requiredPin?: WorkerKeyPinSnapshot, requiredChannel?: AbortSignal): Promise<string> {
+    if (requiredPin || requiredChannel) {
+      const existing = () => this.pool.getExistingChannel(workerId, scope, async (channel) => {
+        if (requiredChannel && channel.retirement.signal !== requiredChannel)
+          throw channelNotOpenError()
+        if (requiredPin)
+          requireMatchingPin(requiredPin, channel.committedPin)
+        await this.sessionClient.ensureReady(channel.channelId)
+      })
+      if (existingOnly || requiredChannel)
+        return existing()
+      // Check the pool inside the serialized open. A preceding flight can
+      // finish verifying a channel while this request waits its turn.
+      return this.pool.dedupeOpen(workerId, scope, async () => {
+        try {
+          return await existing()
+        }
+        catch {
+          scope.assertCurrent()
+          return this.openChannelUncached(workerId, scope, 'pinned', undefined, scope, requiredPin)
+        }
+      }, 'pinned', false)
+    }
     for (;;) {
       try {
         const channelId = existingOnly
@@ -790,7 +813,7 @@ export class ChannelManager {
     workerId: string,
     method: DescMethodUnary<I, O>,
     req: MessageInitShape<I>,
-    opts?: { timeoutMs?: number, signal?: AbortSignal, waitWhileConnected?: boolean, assertBeforeSend?: (retirement: AbortSignal) => void, existingOnly?: boolean },
+    opts?: { timeoutMs?: number, signal?: AbortSignal, waitWhileConnected?: boolean, assertBeforeSend?: (retirement: AbortSignal) => void, existingOnly?: boolean, requiredPin?: WorkerKeyPinSnapshot, requiredChannel?: AbortSignal },
     scope = this.captureOpenScope(),
   ): Promise<MessageShape<O>> {
     const procedure = procedureOf(method)
@@ -803,7 +826,7 @@ export class ChannelManager {
     const signal = opts?.signal === undefined
       ? accountSignal
       : AbortSignal.any([opts.signal, accountSignal])
-    const opening = this.getOrOpenChannel(workerId, scope, opts?.existingOnly)
+    const opening = this.getOrOpenChannel(workerId, scope, opts?.existingOnly, opts?.requiredPin, opts?.requiredChannel)
     // A call that waits while connected has no deadline, so an account change
     // must end its wait for the channel too.
     const channelId = opts?.signal || opts?.waitWhileConnected
@@ -830,6 +853,15 @@ export class ChannelManager {
       const selected = this.pool.get(channelId)
       if (!selected || selected.retirement.signal.aborted)
         throw channelNotOpenError()
+      if (opts?.requiredPin) {
+        const current = await readWorkerKeyPin(workerId, { accountId: scope.accountId, signal })
+        signal.throwIfAborted()
+        scope.assertCurrent()
+        requireMatchingPin(opts.requiredPin, current)
+        requireMatchingPin(opts.requiredPin, this.verifiedChannel(channelId, scope).committedPin)
+        if (selected.retirement.signal.aborted || selected !== this.pool.get(channelId))
+          throw channelNotOpenError()
+      }
       opts?.assertBeforeSend?.(selected.retirement.signal)
       responsePayload = await this.call(channelId, procedure, payload, replyWait, signal)
     }

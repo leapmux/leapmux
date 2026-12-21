@@ -131,7 +131,7 @@ export const GoalCard: Component<GoalCardProps> = (props) => {
                 data-testid="goal-action-set"
                 onClick={() => props.goal.onAction?.('set')}
               >
-                Set a goal
+                Set a Goal
               </button>
             </Show>
           </div>

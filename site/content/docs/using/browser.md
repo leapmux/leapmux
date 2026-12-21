@@ -25,7 +25,7 @@ Check these settings even if you have only one online Worker.
 - **Reach the network of:** The Worker that the page's connections leave from (see [Use another Worker's network](#use-another-workers-network)). It follows **Run the browser on** until you choose another Worker.
 - **URL:** The page to open. An empty field opens a blank page.
 
-Click **Open** to start the browser under your control. Editing a URL sends no navigation request. Changing the host can clear the previous Worker's folder. An agent with browser access can inspect the tab by ID. Click **Hand back** when agents should drive it.
+Click **Open** to start the browser under your control. Editing a URL sends no navigation request. Changing the host can clear the previous Worker's folder. An agent with browser access can inspect the tab by ID. Click **Hand Back** when agents should drive it.
 
 The blank page lists dev servers on the [network Worker](#use-another-workers-network), which defaults to the Worker running the browser. Click a server to open it. The list shows listening ports above 1023 and identifies the agent or terminal serving each port when it can. To list servers from an agent or terminal on another Worker, run `leapmux browser devservers --worker <network-worker>`.
 
@@ -144,24 +144,24 @@ For every exit code, see [CLI Guide — Output, exit codes, and safety guards](/
 ## Taking control and handing back
 
 {{< tip-of-the-day >}}
-Clicking a browser page never interrupts an agent; click Take control to act, then Hand back when ready.
+Clicking a browser page never interrupts an agent; click Take Control to act, then Hand Back when ready.
 {{< /tip-of-the-day >}}
 
 A banner under the toolbar shows who controls the tab:
 
 | Banner | Who acts | Button |
 | --- | --- | --- |
-| **Agents control this browser** | Agents. You watch, and the page takes no input from you. | **Take control** |
-| **You control this browser. Agents wait.** | You. Agent input and navigation pause until you hand control back. | **Hand back** |
+| **Agents control this browser** | Agents. You watch, and the page takes no input from you. | **Take Control** |
+| **You control this browser. Agents wait.** | You. Agent input and navigation pause until you hand control back. | **Hand Back** |
 
-{{< screenshot src="browser-tab-agent-control" alt="LeapMux browser tab with the settings page of a billing web app, under a disabled toolbar and a banner that reads “Agents control this browser” beside a Take control button" caption="While an agent controls the tab, you watch the page until you click **Take control**." >}}
+{{< screenshot src="browser-tab-agent-control" alt="LeapMux browser tab with the settings page of a billing web app, under a disabled toolbar and a banner that reads “Agents control this browser” beside a Take Control button" caption="While an agent controls the tab, you watch the page until you click **Take Control**." >}}
 
-{{< screenshot src="browser-tab-user-control" alt="The same LeapMux browser tab after Take control, with an enabled toolbar and a banner that reads “You control this browser. Agents wait.” beside a Hand back button" caption="While you control the tab, you can use the page until you click **Hand back**." >}}
+{{< screenshot src="browser-tab-user-control" alt="The same LeapMux browser tab after Take Control, with an enabled toolbar and a banner that reads “You control this browser. Agents wait.” beside a Hand Back button" caption="While you control the tab, you can use the page until you click **Hand Back**." >}}
 
 - **Who starts in control:** A browser tab that an agent opens starts under the control of the agent. A browser tab that you open starts under yours.
-- **Take control:** The button takes control at once. It cancels the agent's action in flight, and that action fails. A click on the page only moves the focus to **Take control**: no click on the page takes control, so a click to focus the tab never interrupts the agent.
+- **Take Control:** The button takes control at once. It cancels the agent's action in flight, and that action fails. A click on the page only moves the focus to **Take Control**: no click on the page takes control, so a click to focus the tab never interrupts the agent.
 - **While you control the tab**, agent commands that drive the page, such as clicking, typing, or navigating, fail with exit code 5 (`browser_refused`). An agent can wait with `leapmux browser wait --agent-control`. An agent with access can still inspect the tab, take screenshots, and start or stop its own recordings.
-- Click **Hand back** to let agents with browser write access drive the page. Choose an agent in **To** to set its default tab.
+- Click **Hand Back** to let agents with browser write access drive the page. Choose an agent in **To** to set its default tab.
 - **Archived workspace:** Both buttons are disabled. Unarchive the workspace to use the browser.
 
 ## Ask about an element
@@ -175,14 +175,14 @@ Point at an element on the page and send it to an agent with a question or chang
 {{< screenshot src="browser-pick-popover" alt="LeapMux browser tab with the Element popover over a picked Save button, showing its role and name, its source file and line, a crop of the button, a note field, the To menu, and the Send button" caption="A pick states the element, its source location, and a crop, and goes to the agent that you choose." >}}
 
 1. Click **Select element** (`⌖`) in the toolbar, or press `⌘⇧E` / `Ctrl+Shift+E` while the tab has focus. The banner reads **Click an element to select it. Esc cancels.** While an agent controls the tab, **Select element** takes control for you, and gives it back after you pick or cancel.
-2. Move the pointer over the page: the browser highlights the element under it. Click to pick that element, or press `Esc` to cancel. On a touch screen, tap an element, then tap **Use this element**.
+2. Move the pointer over the page: the browser highlights the element under it. Click to pick that element, or press `Esc` to cancel. On a touch screen, tap an element, then tap **Use This Element**.
 3. The **Element** popover opens at the element. It shows:
    - The element's role and name, such as `button "Save"`, and its ref, such as `@e7`.
    - The source location, such as `src/SaveBar.tsx:8 · <SaveBar>`, when the page's framework states one (see below). A `≈` before the file means that the location may be stale.
    - A crop of the element, when available.
 4. Write a note and choose the agent in **To**, or choose **Save crop as artifact** to keep the element crop in Artifacts without sending a message. While the agent is idle, click **Send** to deliver the pick and open the agent's tab. While the agent works, click **Queue** to send the pick after the running turn, or **Steer** to add it to the running turn. **Steer** is disabled for an agent that cannot take a message into its running turn.
 
-In Chat, your sent pick renders as a compact card showing the element's role, name, `@ref`, sanitized page path, clickable local source link, **Browser** focus button, **Save crop** button, and collapsible details (locator, box, styles, errors, and HTML), while the agent still receives the full fenced `leapmux-browser-pick` block.
+In Chat, your sent pick renders as a compact card showing the element's role, name, `@ref`, sanitized page path, clickable local source link, **Browser** focus button, **Save Crop** button, and collapsible details (locator, box, styles, errors, and HTML), while the agent still receives the full fenced `leapmux-browser-pick` block.
 
 **To** lists the workspace’s agents across Workers, grouped by branch. The suggestions at the top explain why the menu shows each agent.
 
@@ -192,7 +192,7 @@ In Chat, your sent pick renders as a compact card showing the element's role, na
 
 **New agent on this branch** opens a tab alongside the browser and selects the new agent as the recipient.
 
-Sending a pick associates the recipient with the Browser tab for default targeting. If you opened the tab yourself or clicked **Take control**, return to the Browser tab and click **Hand back** when you want the agent to act. The pick includes the tab and page IDs so the agent can find the element even when another page is active.
+Sending a pick associates the recipient with the Browser tab for default targeting. If you opened the tab yourself or clicked **Take Control**, return to the Browser tab and click **Hand Back** when you want the agent to act. The pick includes the tab and page IDs so the agent can find the element even when another page is active.
 
 The agent receives your note, a fenced `leapmux-browser-pick` block, and the crop as an image when the agent accepts images. A pick that you steer into ZCode or Hermes brings its crop as a file path instead, because these agents take only text in a running turn (see [Coding Agents — Queue controls](/docs/using/coding-agents/#queue-controls)). The block holds the page URL, the element, its ref, a locator, the source location, the element's box and styles, the recent console errors, and its HTML. An agent also reads unread picks with `leapmux browser picks`.
 
@@ -214,10 +214,10 @@ Production builds usually omit framework source information. Explicit `data-sour
 ## Sign in during a handoff
 
 {{< tip-of-the-day >}}
-An agent can pause for login with `leapmux browser handoff "<message>" --wait` until you click Hand back.
+An agent can pause for login with `leapmux browser handoff "<message>" --wait` until you click Hand Back.
 {{< /tip-of-the-day >}}
 
-An agent can ask you to sign in with `leapmux browser handoff "<message>"`. The tab switches to your control and shows the agent's request. Sign in, then click **Hand back**. With `--wait`, the agent's command waits until you hand back or its `--timeout` expires.
+An agent can ask you to sign in with `leapmux browser handoff "<message>"`. The tab switches to your control and shows the agent's request. Sign in, then click **Hand Back**. With `--wait`, the agent's command waits until you hand back or its `--timeout` expires.
 
 Page inspection works under either controller. Snapshots mask password values, and the network inspector redacts credential headers.
 
@@ -230,10 +230,10 @@ Inspect agent browser actions in Activity, record sessions, or save downloads di
 The toolbar keeps a record of what agents did in the tab:
 
 - **Activity** (`⟲`) opens a drawer that lists each action of an agent: the time, the agent, the command, the element or the site, and the result, a refusal included. Use **Save diagnostic report** in the drawer header to publish a diagnostic Markdown report artifact. The list follows new actions. An agent reads the same log with `leapmux browser log`. Your own actions are not in it.
-- **Record** (`●`) records the frames of the tab until you click it again or close the tab. Closing the tab stops capture and removes its recordings. The drawer lists the recordings: **Play** opens a player over the page, with a scrubber, **Save frame** to promote the current frame as an Image artifact, and **Close player** returns to the live page. An agent records with `leapmux browser record start` and `leapmux browser record stop`. The recordings of a Worker share one quota: when a recording does not fit, the Worker removes a finished recording that an agent started, or else stops the recording.
+- **Record** (`●`) records the frames of the tab until you click it again or close the tab. Closing the tab stops capture and removes its recordings. The drawer lists the recordings: **Play** opens a player over the page, with a scrubber, **Save frame** to promote the current frame as an Image artifact, and **Close Player** returns to the live page. An agent records with `leapmux browser record start` and `leapmux browser record stop`. The recordings of a Worker share one quota: when a recording does not fit, the Worker removes a finished recording that an agent started, or else stops the recording.
 - **Downloads** (`⤓`) shows when a page of the tab downloaded a file. Choose a file to save it on your machine, or use **Save as artifact** beside a completed download (up to 10 MiB) to keep it in Artifacts beyond the tab's lifetime. An agent lists the downloads with `leapmux browser downloads`, and copies or promotes one with `--save <id> [--publish]`. The Worker keeps the downloads until the tab closes, also across a restart of the Worker, which forgets only the address that each download came from.
 
-When a page asks for files, such as through an `<input type="file">`, the tab opens a dialog that shows the page and the types that it accepts. Switch between **From this device** (**Choose files…**) and **From Artifacts** to attach Worker-local artifacts directly without downloading and re-uploading over the network: at most 8 files, and at most 15 MiB in total. **Cancel** gives the page no file. An agent gives a page a file with `leapmux browser upload` instead.
+When a page asks for files, such as through an `<input type="file">`, the tab opens a dialog that shows the page and the types that it accepts. Switch between **From this device** (**Choose Files…**) and **From Artifacts** to attach Worker-local artifacts directly without downloading and re-uploading over the network: at most 8 files, and at most 15 MiB in total. **Cancel** gives the page no file. An agent gives a page a file with `leapmux browser upload` instead.
 
 ### Offline file and artifact previews
 
@@ -275,7 +275,7 @@ On macOS, a Worker on your computer can show the tab's active page in a window o
 - **Only you:** Only you can show or hide the window. The Worker refuses the command of an agent or a terminal tab with exit code 3.
 - **What it shows:** The window shows the active page. When another page becomes the active page, such as a page that an agent opens, the window shows that page instead.
 - **Where it opens:** The first window opens at 1280 × 800 in the middle of the main display. A window that you hid opens again where it was.
-- **Input:** While an agent controls the tab, the window shows the agent's work and ignores your clicks and keys. Click **Take control** in the tab first, and the window then takes your input as the tab does. **Hand back** makes the window ignore your input again, and the window stays open.
+- **Input:** While an agent controls the tab, the window shows the agent's work and ignores your clicks and keys. Click **Take Control** in the tab first, and the window then takes your input as the tab does. **Hand Back** makes the window ignore your input again, and the window stays open.
 - **A narrow exception:** For each click and key of the agent, the page takes input for a few milliseconds. A click or a key that you give the window at that exact moment can still reach the page.
 - **Hidden windows:** A hidden window is minimized, and its page keeps running at full speed. On macOS, the browser keeps its own icon in the Dock while its windows are hidden.
 - **Closing the window:** Closing the window closes its page. When that page was the tab's last page, the tab opens a new page at the same address, with its window hidden, and a line over the page says that the window was closed.
@@ -321,7 +321,7 @@ stateDiagram-v2
 - **Start:** The Worker starts its browser at the first use: a client that shows a browser tab, or a `leapmux browser` command. While the browser starts, the tab shows **Starting the browser…**.
 - **Idle stop:** A browser tab is in use while a client shows it or a command runs in it. When no browser tab of a Worker is in use for 15 minutes, the Worker stops its browser. Each browser tab of that Worker then becomes suspended. Change the time with `--browser-idle-timeout`.
 - **Next use:** The next use starts the browser again. Each browser tab reopens its active page at its last URL. The tab loses its other pages, its sign-ins, its cookies, and the state of its page, and it tells you so once.
-- **Crash:** When the browser exits unexpectedly, each browser tab becomes suspended in the same way. The Worker starts the browser again only at the next use, so a browser that keeps crashing does not restart in a loop. A tab on screen then shows **Start again**.
+- **Crash:** When the browser exits unexpectedly, each browser tab becomes suspended in the same way. The Worker starts the browser again only at the next use, so a browser that keeps crashing does not restart in a loop. A tab on screen then shows **Start Again**.
 - **The last page ends:** When the last page of a browser tab crashes or closes, the tab opens a new page at the page's last address, and a line over the page says why. When that new page also ends before it loads, the tab stays without a page, so a page that keeps crashing does not reopen in a loop. Open a page from **Pages** → **New page**, or with `leapmux browser page new`.
 - **Worker restart:** Browser tabs survive a restart of the Worker. Each one reopens at its last URL at its next use.
 - **Archive:** Archiving a workspace suspends its browser tabs.
@@ -404,7 +404,7 @@ A `leapmux browser` command waits for the download up to its own deadline. When 
 
 - The reason, in the Worker's words, with the remedy for its platform
 - The command that installs what is missing, with **Copy**, when one command applies
-- **Check again**, which reads the Worker's state again after you fix the cause
+- **Check Again**, which reads the Worker's state again after you fix the cause
 
 An agent's command fails with exit code 7 and the same reason.
 

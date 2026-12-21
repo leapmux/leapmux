@@ -283,7 +283,7 @@ export const LastTabCloseDialog: Component<LastTabCloseDialogProps> = (props) =>
         </Show>
         <Show when={props.state.keep}>
           <div class={keepStyles.keepCard}>
-            <p class={keepStyles.keepNote}>Close anyway keeps the files on disk.</p>
+            <p class={keepStyles.keepNote}>Close Anyway keeps the files on disk.</p>
             <Show
               when={!props.state.alreadyPinned}
               fallback={(
@@ -326,7 +326,7 @@ export const LastTabCloseDialog: Component<LastTabCloseDialogProps> = (props) =>
           />
         </Show>
         <Show when={isWorktree()}>
-          {/* Disabled when git refuses the removal. "Close anyway" stays
+          {/* Disabled when git refuses the removal. "Close Anyway" stays
               available, so the user still closes the tab -- only the
               removal is refused.
 
@@ -344,7 +344,7 @@ export const LastTabCloseDialog: Component<LastTabCloseDialogProps> = (props) =>
             data-variant="danger"
             disabled={pushPending() || pinBusy() || Boolean(removalBlockedReason()) || (requiresForce() && !forceConfirm.confirmed())}
             {...(requiresForce()
-              ? { confirmLabel: 'Confirm force delete?' }
+              ? { confirmLabel: 'Confirm Force Delete?' }
               : {})}
             {...(removalBlockedReason() !== ''
               ? {
@@ -357,7 +357,7 @@ export const LastTabCloseDialog: Component<LastTabCloseDialogProps> = (props) =>
             onClick={handleScheduleDelete}
           >
             {requiresForce()
-              ? 'Force delete worktree'
+              ? 'Force Delete Worktree'
               : 'Delete Worktree'}
           </ConfirmButton>
         </Show>
@@ -365,7 +365,7 @@ export const LastTabCloseDialog: Component<LastTabCloseDialogProps> = (props) =>
           when={pinFailed()}
           fallback={(
             <ConfirmButton class="outline" onClick={handleCloseAnyway} disabled={keepDisabled()}>
-              {props.state.retryBatchId ? 'Retry pin change' : 'Close anyway'}
+              {props.state.retryBatchId ? 'Retry Pin Change' : 'Close Anyway'}
             </ConfirmButton>
           )}
         >
@@ -373,7 +373,7 @@ export const LastTabCloseDialog: Component<LastTabCloseDialogProps> = (props) =>
             Retry
           </ConfirmButton>
           <ConfirmButton class="outline" onClick={() => void props.state.keep?.(false)} disabled={keepDisabled()}>
-            Close without pinning
+            Close Without Pinning
           </ConfirmButton>
         </Show>
       </footer>

@@ -28,7 +28,7 @@ const defaultDeregisterTimeout = 30 * time.Second
 
 // workerRegisterOptions holds the flags of `leapmux daemon worker register`.
 //
-// The Hub URL and the registration key are flags only, never configuration
+// The Hub URL and key source require explicit flags. Neither uses configuration
 // keys or environment variables. A URL from a file or the environment could
 // register with a Hub that the operator never typed and use up the key there,
 // and a key in worker.yaml would stay on disk next to every later command.
@@ -51,6 +51,7 @@ type workerCredentialOptions struct {
 // newWorkerRegisterCommand builds `leapmux daemon worker register`.
 func newWorkerRegisterCommand(deps modeDependencies) *cobra.Command {
 	var flags *workerRegisterFlags
+	var stdin bool
 	return cli.NewLeaf(cli.Leaf{
 		Use:   "register",
 		Short: workerRegisterSummary,
@@ -66,9 +67,21 @@ again: it finishes that registration instead of using a second key.`,
 			{Comment: "Register with an explicit display name.", Command: `leapmux daemon worker register --hub https://hub.example.com --registration-key KEY --name "GPU Box"`},
 			{Comment: "Register an instance in a data directory of its own.", Command: "leapmux daemon worker register --hub unix:/run/leapmux/hub.sock --registration-key KEY --data-dir /srv/leapmux-worker"},
 		},
-		Flags: func(fs *pflag.FlagSet) { flags = registerWorkerRegisterFlags(fs) },
+		Flags: func(fs *pflag.FlagSet) {
+			flags = registerWorkerRegisterFlags(fs)
+			fs.BoolVar(&stdin, "registration-key-stdin", false, "read one registration key from a pipe or file on standard input")
+		},
 		Run: func(inv *cli.Invocation) (any, error) {
-			cfg, options, err := flags.load(inv.Command.Flags())
+			// A flag value stays reachable through the command after this call.
+			input := *flags
+			if stdin {
+				key, err := readProtectedLine(inv, "registration-key", "registration key")
+				if err != nil {
+					return nil, err
+				}
+				input.registrationKey = key
+			}
+			cfg, options, err := input.load(inv.Command.Flags())
 			if err != nil {
 				return nil, err
 			}
@@ -135,19 +148,19 @@ func registerWorkerRegisterFlags(fs *pflag.FlagSet) *workerRegisterFlags {
 	fs.StringVar(&f.hubURL, "hub", "", "URL of the Hub to register with: http[s]://..., unix:<socket-path>, or npipe:<pipe-name>")
 	cli.MarkRequired(fs, "hub")
 	fs.StringVar(&f.registrationKey, "registration-key", "", "registration key from the Register worker dialog of the Hub")
-	cli.MarkRequired(fs, "registration-key")
 	fs.StringVar(&f.name, "name", "", "worker display name (default: hostname)")
 	f.credential = registerWorkerCredentialFlags(fs, hub.DefaultRegistrationDeadline)
 	return f
 }
 
-// load reads fs, which a parse filled after registerWorkerRegisterFlags. A
-// command line that leaves out --hub or --registration-key fails before
-// this, so load refuses only an empty value.
+// load validates the Hub and the key from the selected input source.
 func (f *workerRegisterFlags) load(fs *pflag.FlagSet) (*config.Config, workerRegisterOptions, error) {
 	options := workerRegisterOptions{hubURL: f.hubURL, registrationKey: f.registrationKey}
 	if options.hubURL == "" {
 		return nil, options, cli.Usagef("--hub is empty").WithHint("give the URL of the Hub that this Worker registers with")
+	}
+	if options.registrationKey == "" && !fs.Changed("registration-key") {
+		return nil, options, cli.Usagef("missing required flag --registration-key or --registration-key-stdin")
 	}
 	if options.registrationKey == "" {
 		return nil, options, cli.Usagef("--registration-key is empty").WithHint("generate a key in the Register worker dialog of the Hub")

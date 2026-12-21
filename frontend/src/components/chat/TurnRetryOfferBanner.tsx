@@ -40,7 +40,7 @@ export interface TurnRetryOfferBannerProps {
  * An offer makes the same node visible, without another copy of the sentence.
  * `AgentInputQueuePauseBanner` uses the same live-region pattern.
  *
- * "Keep waiting" dismisses this turn's offer from either the banner or its dialog.
+ * "Keep Waiting" dismisses this turn's offer from either the banner or its dialog.
  * A later turn shows its own offer.
  * A replacement or withdrawal closes the dialog and enables the next offer's button.
  *
@@ -148,7 +148,7 @@ export const TurnRetryOfferBanner: Component<TurnRetryOfferBannerProps> = (props
               }}
               data-testid="turn-retry-offer-keep-waiting"
             >
-              Keep waiting
+              Keep Waiting
             </button>
             <Show when={props.offer?.learnMoreUrl}>
               {url => (
@@ -172,8 +172,8 @@ export const TurnRetryOfferBanner: Component<TurnRetryOfferBannerProps> = (props
           // through `onCancel`. Each one declines the retry for this turn.
           <ConfirmDialog
             title="Stop this attempt and retry?"
-            confirmLabel="Stop and retry"
-            cancelLabel="Keep waiting"
+            confirmLabel="Stop and Retry"
+            cancelLabel="Keep Waiting"
             data-testid="turn-retry-confirm-dialog"
             // Read the offer before the close unmounts this Show: its accessor
             // is stale once the dialog is gone.

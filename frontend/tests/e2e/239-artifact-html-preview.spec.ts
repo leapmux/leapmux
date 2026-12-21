@@ -212,7 +212,7 @@ async function runQueue(page: Page, reader: Locator) {
   await expect(preview.getByRole('slider', { name: 'Queue volume' })).toHaveValue('5')
   await expect(preview.getByRole('spinbutton', { name: 'Queue size' })).toHaveValue('12')
   await expect(preview.getByRole('textbox', { name: 'Queue name' })).toHaveValue('')
-  await reader.getByRole('button', { name: 'Run preview' }).click()
+  await reader.getByRole('button', { name: 'Run Preview' }).click()
   await expect(preview.getByText('Isolated script is ready')).toBeVisible()
   await expect(preview.getByText('Initial values [112, 5, 12, ]')).toBeVisible()
   await expect(preview.locator('circle')).toHaveCSS('animation-play-state', 'running')
@@ -294,7 +294,7 @@ test('preserves the browser interpretation of supported CSS in an interactive pr
     return issues
   }, { supported: previewCssLiterals, excluded: excludedCssLiterals })
   expect(differences).toEqual([])
-  await file.getByRole('button', { name: 'Run preview' }).click()
+  await file.getByRole('button', { name: 'Run Preview' }).click()
   await expect(preview.getByText('Interactive styles')).toBeVisible()
 })
 
@@ -335,7 +335,7 @@ test('runs a watch size toggle after dropping an unsupported presentation hint',
   await expect(preview.locator('path')).toHaveAttribute('d', path)
   await expect(preview.locator('path')).toHaveCSS('shape-rendering', /^crispEdges$/iu)
   await expect(toggle).toHaveCSS('font-size', '24px')
-  await file.getByRole('button', { name: 'Run preview' }).click()
+  await file.getByRole('button', { name: 'Run Preview' }).click()
   await expect(file.getByText('Preview running.')).toBeVisible()
   await toggle.click()
   await expect(toggle).toHaveAttribute('aria-pressed', 'true')
@@ -370,7 +370,7 @@ test('updates only the selected sidebar row in an interactive preview', async ({
   await assistantBubbles(page).getByRole('button', { name: 'sidebar mockup' }).click()
   const file = visibleOnly(page.getByTestId('file-viewer-content'))
   const preview = file.getByRole('region', { name: 'HTML preview' })
-  await file.getByRole('button', { name: 'Run preview' }).click()
+  await file.getByRole('button', { name: 'Run Preview' }).click()
   await expect(file.getByText('Preview running.')).toBeVisible()
   const toggle = preview.getByRole('button', { name: 'Toggle row 31' })
   const label = preview.getByText('Workspace 31', { exact: true })
@@ -422,9 +422,9 @@ test('runs a local HTML preview only on request and retires a timer after a refu
   expect(await tabLists.count()).toBe(initialTiles)
 
   const replacementWorker = page.waitForEvent('worker', worker => packedWorkerURL(worker.url()))
-  await file.getByRole('button', { name: 'Reset preview' }).click()
+  await file.getByRole('button', { name: 'Reset Preview' }).click()
   const replaced = await replacementWorker
-  await file.getByRole('button', { name: 'Run preview' }).click()
+  await file.getByRole('button', { name: 'Run Preview' }).click()
   await expect(preview.getByText('Isolated script is ready')).toBeVisible()
   const closedAfterReplacement = replaced.waitForEvent('close')
   const replacementPath = join(directory, 'queue-next.html')
@@ -442,7 +442,7 @@ test('runs a local HTML preview only on request and retires a timer after a refu
   await expect(file.getByRole('radio', { name: 'Preview', exact: true })).toHaveAttribute('aria-checked', 'true')
   await expect(preview.getByRole('heading', { name: 'Static summary' })).toBeVisible()
   await expect(file.getByRole('status').filter({ hasText: 'Line 2' })).toBeVisible()
-  await expect(file.getByRole('button', { name: 'Run preview' })).toHaveCount(0)
+  await expect(file.getByRole('button', { name: 'Run Preview' })).toHaveCount(0)
   expect(outsideRequests).toEqual([])
   expect(await readFile(await downloadFile(page), 'utf8')).toBe(unsupportedSource)
 })
@@ -468,7 +468,7 @@ test('runs the published artifact through the same preview and disposes it when 
 
   const card = visibleOnly(page.getByRole('region', { name: artifactTitle, exact: true }))
   const hiddenWorkerReady = page.waitForEvent('worker', worker => packedWorkerURL(worker.url()))
-  await card.getByRole('button', { name: 'Open interactive preview' }).click()
+  await card.getByRole('button', { name: 'Open Interactive Preview' }).click()
   const hiddenWorker = await hiddenWorkerReady
   const reader = card.filter({
     has: page.getByRole('heading', { name: artifactTitle, exact: true }),
@@ -503,7 +503,7 @@ test('runs the published artifact through the same preview and disposes it when 
   await agentTabs(page).first().click()
   await closedOnHide
   await expect(preview).toHaveCount(0)
-  await card.getByRole('button', { name: 'Open interactive preview' }).click()
+  await card.getByRole('button', { name: 'Open Interactive Preview' }).click()
   await expect(preview.getByText('Static result')).toBeVisible()
   const download = page.waitForEvent('download')
   await reader.getByRole('button', { name: 'Download HTML source' }).click()
@@ -512,7 +512,7 @@ test('runs the published artifact through the same preview and disposes it when 
   await reader.getByRole('radio', { name: 'Source', exact: true }).click()
   await expect(reader.locator('pre')).toHaveText(interactiveSource)
   await reader.getByRole('radio', { name: 'Preview', exact: true }).click()
-  await reader.getByRole('button', { name: 'Run preview' }).click()
+  await reader.getByRole('button', { name: 'Run Preview' }).click()
   await expect(preview.getByText('Isolated script is ready')).toBeVisible()
   const selectedTab = selectedTabRow(page, artifactTitle)
   const tabId = await selectedTab.getAttribute('data-tab-id')
@@ -675,7 +675,7 @@ test('enforces packaged preview limits while processing report controls', async 
 
   await open('Report operations')
   for (const [label, , accepted, , refusal] of runtimeCases) {
-    await file.getByRole('button', { name: 'Run preview' }).click()
+    await file.getByRole('button', { name: 'Run Preview' }).click()
     await expect(file.getByText('Preview running.')).toBeVisible()
     await preview.getByRole('button', { name: `Review ${label}`, exact: true }).click()
     const result = label === 'Updates' || label === 'Jobs'
@@ -685,7 +685,7 @@ test('enforces packaged preview limits while processing report controls', async 
     await preview.getByRole('button', { name: `Review extra ${label}`, exact: true }).click()
     await expect(file.getByRole('status').filter({ hasText: refusal })).toBeVisible()
     await expect(preview.getByText('Static report', { exact: true })).toBeVisible()
-    await file.getByRole('button', { name: 'Reset preview' }).click()
+    await file.getByRole('button', { name: 'Reset Preview' }).click()
   }
 
   await open('Full page')
@@ -837,7 +837,7 @@ test('interrupts the shipped Worker when a timer calculation exceeds the time li
   const file = visibleOnly(page.getByTestId('file-viewer-content'))
   const worker = await waitingWorker
   const preview = file.getByRole('region', { name: 'HTML preview' })
-  await file.getByRole('button', { name: 'Run preview' }).click()
+  await file.getByRole('button', { name: 'Run Preview' }).click()
   await expect(file.getByText('Preview running.')).toBeVisible()
   await preview.getByRole('button', { name: 'Calculate a sample', exact: true }).click()
   await expect(preview.getByText(/^Sample complete: \d+$/u)).toBeVisible()
@@ -886,7 +886,7 @@ test('paces consecutive timer batches from the shipped preview Worker', async ({
   })
   await assistantBubbles(page).filter({ hasText: 'progress report' }).getByRole('button', { name: 'progress report' }).click()
   const file = visibleOnly(page.getByTestId('file-viewer-content'))
-  await file.getByRole('button', { name: 'Run preview' }).click()
+  await file.getByRole('button', { name: 'Run Preview' }).click()
   await expect(file.getByText('Preview running.')).toBeVisible()
   const preview = file.getByRole('region', { name: 'HTML preview' })
   const batches = await preview.evaluate(async (region, total) => {
@@ -987,7 +987,7 @@ for (const view of ['working', 'staged'] as const) {
     await replace('one')
     await htmlFileOpener(page, cli, authenticatedWorkspace, leapmuxServer.workerId)(name, view)
     const file = visibleOnly(page.getByTestId('file-viewer-content'))
-    const run = file.getByRole('button', { name: 'Run preview' })
+    const run = file.getByRole('button', { name: 'Run Preview' })
     await run.click()
     await expect(file.getByText('Running one')).toBeVisible()
     const closed = page.workers().find(w => packedWorkerURL(w.url()))!.waitForEvent('close')
@@ -1090,7 +1090,7 @@ test('preserves viewer position while a retired report waits for replacement ima
       await tabById(page, id).click()
       channel = fromJson(OpenChannelResponseSchema, await (await opening).json()).channelId
       const file = visibleOnly(page.getByTestId('file-viewer-content'))
-      const run = file.getByRole('button', { name: 'Run preview' })
+      const run = file.getByRole('button', { name: 'Run Preview' })
       const ready = async () => {
         const images = file.getByRole('region', { name: 'HTML preview' }).locator('img')
         await expect.poll(() => images.evaluateAll(nodes => nodes.map(el => (el as HTMLImageElement).naturalHeight))).toEqual([1500, 1500])

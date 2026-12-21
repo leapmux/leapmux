@@ -39,11 +39,20 @@ func TestRegisteredOfflineWorkerBecomesLocallyReady(t *testing.T) {
 
 	ready := make(chan struct{}, 1)
 	var states atomic.Int32
+	var verifier atomic.Pointer[lifecycle.WorkerLifecycleVerifier]
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	done := make(chan error, 1)
 	go func() {
 		done <- worker.Run(ctx, worker.RunConfig{
+			WorkerControl: lifecycle.WorkerControl{LaunchKind: leapmuxv1.WorkerLaunchKind_WORKER_LAUNCH_KIND_DESKTOP, AttemptID: "local"},
+			OnLifecycleVerifier: func(fn lifecycle.WorkerLifecycleVerifier) {
+				if fn == nil {
+					verifier.Store(nil)
+				} else {
+					verifier.Store(&fn)
+				}
+			},
 			HubURL:         hubURL,
 			Directory:      lease,
 			AuthToken:      "token",
@@ -68,6 +77,8 @@ func TestRegisteredOfflineWorkerBecomesLocallyReady(t *testing.T) {
 		cancel()
 		t.Fatal("the worker never became locally ready against an unavailable hub")
 	}
+	saved := verifier.Load()
+	require.NotNil(t, saved)
 	// The worker reports its disconnected hub while it stays ready.
 	require.Eventually(t, func() bool { return states.Load() > 0 },
 		30*time.Second, 50*time.Millisecond, "the disconnected hub is reported")
@@ -76,6 +87,9 @@ func TestRegisteredOfflineWorkerBecomesLocallyReady(t *testing.T) {
 	select {
 	case err := <-done:
 		require.NoError(t, err)
+		require.Nil(t, verifier.Load())
+		_, err = (*saved)(t.Context(), "expired", "", leapmuxv1.WorkerLifecycleAction_WORKER_LIFECYCLE_ACTION_STOP, func() error { t.Fatal("accepted after shutdown"); return nil })
+		require.ErrorIs(t, err, lifecycle.ErrInstanceStopping)
 	case <-time.After(30 * time.Second):
 		t.Fatal("the worker did not stop after the cancellation")
 	}

@@ -70,7 +70,7 @@ export function ArtifactCatalogLoadMoreFooter(props: {
             ? 'Loading…'
             : props.catalog.loadMoreError()
               ? 'Retry'
-              : 'Load more'}
+              : 'Load More'}
         </button>
       </div>
     </Show>

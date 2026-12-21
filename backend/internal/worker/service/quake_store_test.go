@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -21,7 +22,7 @@ func TestQuakeTerminalStore_LifecycleAndConcurrency(t *testing.T) {
 		t2 := t1.Add(time.Second)
 
 		registered, created := store.RegisterOrAdopt(QuakeTerminal{
-			ID:         "quake-1",
+			OwnerID: userid.MustNew("first"), ID: "quake-1",
 			WorkingDir: "/repo/a",
 			Shell:      "/bin/sh",
 			Title:      "Initial",
@@ -32,6 +33,10 @@ func TestQuakeTerminalStore_LifecycleAndConcurrency(t *testing.T) {
 		require.True(t, created)
 		assert.Equal(t, "quake-1", registered.ID)
 		assert.True(t, store.Has("quake-1"))
+		winner, inserted := store.RegisterOrAdopt(QuakeTerminal{OwnerID: userid.MustNew("other"), ID: "duplicate", WorkingDir: registered.WorkingDir})
+		require.False(t, inserted)
+		require.Equal(t, registered.OwnerID, winner.OwnerID)
+		require.Equal(t, registered.generation, winner.generation)
 
 		// Mutating returned copies must not alter store state.
 		registered.Title = "Caller Mutated"

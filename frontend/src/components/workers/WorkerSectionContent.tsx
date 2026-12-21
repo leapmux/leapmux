@@ -4,6 +4,7 @@ import type { SshHostActions } from './sshHostActions'
 import type { TunnelConfig, TunnelInfo, TunnelKeyMismatch } from '~/api/platformBridge'
 import type { ManagedSshHost } from '~/api/sshHosts'
 import type { WorkerReconnect, WorkerRetryAction } from '~/components/shell/createWorkerReconnect'
+import type { WorkerLifecycleMenu } from '~/components/shell/workerLifecycle'
 import type { WorkerTrustScope } from '~/context/AuthContext'
 import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
@@ -44,6 +45,7 @@ import {
   isCurrentLocalWorker,
   managedSshHostKey,
   resolveGatewayName,
+  sshRefreshTargets,
 } from '~/lib/sshGateways'
 import { getBackendBuildInfo } from '~/lib/systemInfo'
 import { cleanName } from '~/lib/validate'
@@ -77,6 +79,7 @@ export interface WorkerSectionContentProps {
   workerName?: ((id: string) => string) | undefined
   onAddTunnel: (target: AddTunnelTarget) => void
   isWorkerStreamOnline?: ((id: string) => boolean) | undefined
+  workerLifecycle?: WorkerLifecycleMenu | undefined
   onRestartHermesGateway?: ((workerId: string) => void) | undefined
   onDeregister: (worker: Worker) => void
   onRename?: ((target: WorkerRenameTarget) => Promise<void>) | undefined
@@ -350,6 +353,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
   const reconnect = untrack(() => props.workerReconnect)
   let list!: HTMLDivElement
   const device = createMemo(reconnect.localAction)
+  const refreshHosts = createMemo(() => sshRefreshTargets(props.sshHosts ?? [], props.workers, auth.workerTrustScope().userId))
   // A presence update replaces the Worker message. Keep its row and menu
   // mounted so keyboard focus survives the later Hub acknowledgment.
   const workersById = createMemo(() => new Map(props.workers.map(worker => [worker.id, worker])))
@@ -491,6 +495,20 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
 
   function rowMenuTrigger(attribute: 'data-worker-id' | 'data-ssh-host-key', key: string) {
     return list.querySelector<HTMLButtonElement>(`[${attribute}="${CSS.escape(key)}"] button[aria-expanded]`)
+  }
+
+  // A responsive layout change can replace the entire sidebar during review.
+  function firstVisibleControl(selector: string) {
+    return Array.from(document.querySelectorAll<HTMLElement>(selector)).find((control) => {
+      const rect = control.getClientRects()[0]
+      return rect && rect.right > 0 && rect.left < window.innerWidth
+        && rect.bottom > 0 && rect.top < window.innerHeight && getComputedStyle(control).visibility === 'visible'
+    })
+  }
+
+  function workerReviewFocus(id: string) {
+    return firstVisibleControl(`[data-worker-id="${CSS.escape(id)}"] button[aria-expanded]`)
+      ?? firstVisibleControl('[data-testid="section-header-workers-summary"]')
   }
 
   function registerWorkerButton() {
@@ -693,7 +711,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                     props.sshHostActions?.onVerifyKey(getEntry())
                   }}
                 >
-                  Verify key
+                  Verify Key
                 </button>
               </Show>
               <Show when={available() && info().showSignIn}>
@@ -706,7 +724,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                     props.sshHostActions?.onConnect(getEntry())
                   }}
                 >
-                  Sign in
+                  Sign In
                 </button>
               </Show>
             </div>
@@ -759,7 +777,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                         onClick={() => onRegister()()}
                       >
                         <Icon icon={Plus} size="xs" />
-                        <span>Register worker</span>
+                        <span>Register Worker</span>
                       </button>
                     )}
                   </Show>
@@ -873,7 +891,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
               if (!worker().online)
                 return
               const info = props.workerInfo(workerId)
-              const ssh = linkedSsh()
+              const ssh = refreshHosts().get(workerId)
               const target = ssh && props.sshHostActions?.onUpdateWorker && reconnect.gatewayAvailable(ssh.gatewayWorkerId)
                 ? ssh.host.status?.refreshBuild
                 : undefined
@@ -973,6 +991,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                             }
                           },
                           onDeleteAllTunnels: () => deletion.open({ kind: 'all', workerId }),
+                          workerLifecycle: props.workerLifecycle?.row(workerId, () => workerReviewFocus(workerId)),
                           onRestartHermesGateway: gatewayAction(),
                           onDevtools: () => openDevtools(canonicalRouteForWorker(props.workers, workerId)),
                           onDeregister: () => props.onDeregister(worker()),
@@ -1049,7 +1068,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                                   data-testid="tunnel-verify-key"
                                 >
                                   <Show when={review()?.id === t.id}><Spinner /></Show>
-                                  Verify Worker key
+                                  Verify Worker Key
                                 </button>
                                 <button
                                   type="button"
@@ -1191,7 +1210,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
             busy={deletion.busy()}
             confirmLabel={target.kind === 'one'
               ? 'Delete'
-              : 'Delete all'}
+              : 'Delete All'}
             confirmTestId={target.kind === 'one'
               ? 'confirm-delete-tunnel'
               : 'confirm-delete-all-tunnels'}

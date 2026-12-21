@@ -47,7 +47,7 @@ test.describe('Password setup gate', () => {
     // may call -- so the reply's cookie is what carries it into the app.
     // Without it the operator would set a password and then sign in with it.
     await expect(gate).toBeHidden()
-    await expect(page.getByRole('button', { name: 'Sign in' })).toBeHidden()
+    await expect(page.getByRole('button', { name: 'Sign In' })).toBeHidden()
 
     // And the rule is armed for everybody ELSE. The helper drops the session
     // that this browser was handed before it reloads.
@@ -62,7 +62,7 @@ test.describe('Password setup gate', () => {
     await withCleanup(async () => {
       await page.goto(`${loopbackOnly.hubUrl}/`)
       await expect(page.getByTestId('password-setup-gate')).toBeVisible()
-      await expect(page.getByRole('button', { name: 'Sign in' })).toBeHidden()
+      await expect(page.getByRole('button', { name: 'Sign In' })).toBeHidden()
     }, () => stopSoloServer(loopbackOnly))
   })
 })

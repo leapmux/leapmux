@@ -29,6 +29,7 @@ import (
 	workerdb "github.com/leapmux/leapmux/internal/worker/db"
 	workerdbqueries "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/hub"
+	"github.com/leapmux/leapmux/internal/worker/service"
 	"github.com/leapmux/leapmux/internal/worker/wakelock"
 	"github.com/leapmux/leapmux/internal/workerkeys"
 	"github.com/leapmux/leapmux/lifecycle"
@@ -44,7 +45,9 @@ const busyWorkInspectDrainTimeout = 5 * time.Second
 
 // RunConfig holds configuration for running the worker as a library.
 type RunConfig struct {
-	HubURL string // Hub server URL: http[s]://host:port, unix:<socket-path>, or npipe:<name>
+	WorkerControl       lifecycle.WorkerControl
+	OnLifecycleVerifier func(lifecycle.WorkerLifecycleVerifier)
+	HubURL              string // Hub server URL: http[s]://host:port, unix:<socket-path>, or npipe:<name>
 	// HubEndpoint, when non-nil, replaces HubURL. A caller that registered this
 	// worker passes the endpoint it registered through, so it and its spawned
 	// agents share transport configuration and the h2c verdict. Unary calls
@@ -174,10 +177,11 @@ type ConnectionState struct {
 }
 
 type runCleanup struct {
-	setupAccount   func(context.Context) (devtools.Account, error)
-	inspectGate    *drain.Gate
-	closeDatabase  func(*sql.DB) error
-	closeDirectory func(*lifecycle.DirectoryLease) error
+	configureService func(*service.Service)
+	setupAccount     func(context.Context) (devtools.Account, error)
+	inspectGate      *drain.Gate
+	closeDatabase    func(*sql.DB) error
+	closeDirectory   func(*lifecycle.DirectoryLease) error
 }
 
 // Run starts the worker and blocks until ctx is cancelled, the Hub stops this
@@ -345,6 +349,7 @@ func run(ctx context.Context, cfg RunConfig, cleanup runCleanup) (result error) 
 		setupAccount = cleanup.setupAccount
 	}
 	wiring = bootstrap.Wire(bootstrap.Params{
+		WorkerControl:        cfg.WorkerControl,
 		Ctx:                  wireCtx,
 		Client:               client,
 		DB:                   sqlDB,
@@ -376,6 +381,10 @@ func run(ctx context.Context, cfg RunConfig, cleanup runCleanup) (result error) 
 		ShutdownDeadline:        shutdownDeadline,
 	})
 
+	if cleanup.configureService != nil {
+		cleanup.configureService(wiring.Service)
+	}
+
 	// Track external busy-work inspections so shutdown closes and drains them
 	// before wiring.Shutdown and before the deferred database close run.
 	inspectCtx, cancelInspect := context.WithCancel(context.WithoutCancel(ctx))
@@ -394,6 +403,20 @@ func run(ctx context.Context, cfg RunConfig, cleanup runCleanup) (result error) 
 		})
 	}
 	defer stopInspect()
+
+	if cfg.OnLifecycleVerifier != nil && (cfg.WorkerControl.LaunchKind == leapmuxv1.WorkerLaunchKind_WORKER_LAUNCH_KIND_DESKTOP || cfg.WorkerControl.LaunchKind == leapmuxv1.WorkerLaunchKind_WORKER_LAUNCH_KIND_SSH) {
+		cfg.OnLifecycleVerifier(func(reqCtx context.Context, reviewID, stageID string, action leapmuxv1.WorkerLifecycleAction, admit func() error) (string, error) {
+			release, ok := inspectGate.Begin(nil)
+			if !ok {
+				return "", lifecycle.ErrInstanceStopping
+			}
+			defer release()
+			linked, cancel := ctxutil.WithLinkedCancel(inspectCtx, reqCtx)
+			defer cancel()
+			return wiring.Service.AdmitWorkerLifecycle(linked, reviewID, stageID, action, admit)
+		})
+		defer cfg.OnLifecycleVerifier(nil)
+	}
 
 	if cfg.OnBusyWorkInspector != nil {
 		cfg.OnBusyWorkInspector(func(reqCtx context.Context) busywork.Snapshot {

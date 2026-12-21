@@ -587,7 +587,7 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
               class={`outline ${css.compactActionButton}`}
               onClick={draftAttachments.removeUnsupported}
             >
-              Remove unsupported
+              Remove Unsupported
             </button>
           </div>
         </Show>

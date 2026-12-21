@@ -22,6 +22,8 @@ You supply the Hub URL once during registration:
 leapmux daemon worker register --hub https://hub.example.com --registration-key <key>
 ```
 
+In scripts, pass `--registration-key-stdin` in place of `--registration-key <key>`. Supply one key through a private pipe or file and close the input. This keeps the key out of process arguments. The command refuses interactive terminal input for this flag.
+
 Supported `--hub` URL forms:
 
 | Form | Example | When to use |
@@ -60,7 +62,7 @@ sequenceDiagram
 2. Select **POSIX** (macOS/Linux) or **PowerShell** (Windows) and copy the registration and start commands.
 3. Keep the **Register worker** dialog open until registration completes. Keys live for 5 minutes and auto-extend while the dialog stays open; closing the dialog revokes the key.
 
-When email (SMTP) is enabled on a Distributed Hub, the dialog also shows **Send email** to deliver the commands to a remote machine (disabled until your email address is verified; the key still expires if you close the dialog before registering).
+When email (SMTP) is enabled on a Distributed Hub, the dialog also shows **Send Email** to deliver the commands to a remote machine (disabled until your email address is verified; the key still expires if you close the dialog before registering).
 
 ### Run the registration command on the Worker host
 
@@ -140,16 +142,37 @@ The dot in **Workers** shows whether the Hub sees the Worker online. A green dot
 
 | Action | What happens |
 | --- | --- |
-| **Refresh status** | Fetch the Worker list and retry this client’s waiting subscriptions for the Worker. An external daemon must connect outbound. Start it on its machine if it stopped. |
-| **Retry connection** | Retry this client’s waiting subscriptions to an online Worker and refresh the list. Other connections stay open. |
+| **Refresh Status** | Fetch the Worker list and retry this client’s waiting subscriptions for the Worker. An external daemon must connect outbound. Start it on its machine if it stopped. |
+| **Retry Connection** | Retry this client’s waiting subscriptions to an online Worker and refresh the list. Other connections stay open. |
 | **Reconnect** for a local Worker | In Distributed mode, skip the current retry delay for the running local Worker on this device. A connection attempt already in progress continues. |
-| **Retry local Worker** | After a local startup failure, check the saved preference and try to start the Worker only if it is still enabled. This leaves the preference unchanged. |
+| **Retry Local Worker** | After a local startup failure, check the saved preference and try to start the Worker only if it is still enabled. This leaves the preference unchanged. |
 
 When the Hub reports an offline Worker online again, this client retries any waiting subscriptions for it. For a saved SSH host, see [Disconnect, reconnect, and remove](/docs/using/ssh-hosts/#disconnect-reconnect-and-remove).
 
 {{< callout type="info" >}}
 **Revocation vs. transient errors:** If the Hub reports that the Worker was deregistered or deleted, a standalone Worker clears its local credentials and exits. If the Hub refuses the Worker's pinned public keys, the Worker stops and keeps its state. For other refusals (such as proxy `401`/`403` errors), the Worker keeps retrying.
 {{< /callout >}}
+
+## Stop or restart one Worker
+
+Open the registered Worker’s menu in **Workers**. As its owner, choose **Restart Worker…** or **Stop Worker…**. Review the affected tabs across all workspaces. Cancel if any work must continue. You cannot exclude a tab. A changed sample requires a fresh review. Work that starts during shutdown can also stop.
+
+Agents, shells and browser sessions can end. Registration, saved credentials, key pins, tabs and saved history remain. Restarting a gateway interrupts its SSH bridges. Work on the remote hosts can continue. Restarting the remote Worker itself ends that work. **Restart Hermes Gateway…** controls a separate service.
+
+A standalone restart loads the installed executable under the same unprivileged supervisor. A disconnected channel alone cannot establish that the process exited. LeapMux confirms a restart only after the matching replacement reconnects. If the result is unconfirmed, check status and logs on the host before another request.
+
+While the supervisor still owns the instance between attempts, `leapmux daemon worker status` reports `starting` and exits with code zero. If the previous attempt failed, the diagnostics identify that failure and include its log excerpt when available. Check status again to see whether a replacement started or the supervisor exited.
+
+| Worker | Availability and recovery |
+| --- | --- |
+| Login or boot service | Stop leaves automatic startup configured. Run `leapmux daemon worker start` on the host with the same selectors, or wait for the next eligible login or boot. |
+| Foreground | Stop ends the command. Run the original command again. An external manager may restart it automatically. |
+| Official container | Use the container manager to stop or change images. |
+| Durable SSH | Verify the live Worker and gateway. Use [Connect SSH](/docs/using/ssh-hosts/#disconnect-reconnect-and-remove) to resume after Stop. |
+| Desktop Distributed | Stop on the owning device only. Re-enable it in **Preferences → Desktop**. Restart Desktop to replace its process. |
+| Solo, Desktop Solo or Dev | Manage the combined instance separately. The Hub shares its process with the Worker. |
+
+If the Worker is offline, privileged, temporary or cannot be verified, use the host controls or restore a verified connection first. A saved SSH host alone cannot authorize a Worker operation.
 
 ## Restarting a Hermes gateway
 
@@ -172,7 +195,7 @@ If the connection drops after approval, restart may still happen. LeapMux report
 
 Deregistering tells the Hub to forget the Worker and terminate every active workspace tab and terminal running on it.
 
-{{< screenshot src="worker-context-menu" alt="LeapMux Workers sidebar context menu for gpu-devbox showing version information, Restart Hermes Gateway and Deregister" caption="Open a Worker's context menu in the left sidebar to inspect its version, review a Hermes gateway restart, or deregister it (LeapMux Desktop also exposes tunnel controls here)." >}}
+{{< screenshot src="worker-context-menu" alt="LeapMux Workers sidebar context menu for gpu-devbox showing Restart Worker, Stop Worker and Deregister" caption="Stop or restart a Worker without deregistering it. Deregister removes the registration." >}}
 
 - **From the web app:** open the Worker's context menu and select **Deregister...** (for SSH-hosted Workers, this action is replaced by **Remove SSH host...**, which deregisters the linked Worker by default unless you clear **Deregister linked LeapMux Worker**).
 - **As an administrator over RPC:**
@@ -198,7 +221,7 @@ The `worker initialized` record on the Worker console prints the full key as `pu
 
 {{< screenshot src="worker-key-mismatch" alt="Worker public key changed dialog showing the expected and announced full public keys and SHA-256 digests" caption="Compare the announced key and digest with the Worker console before accepting." >}}
 
-If the browser presents a changed key, choose **Reject** until you can check the Worker host. Compare the announced key and SHA-256 digest with the console record. Reload the browser page, or restart LeapMux Desktop, and reopen the Worker to show the comparison again. Choose **Accept** and confirm only when both values match. The pin changes after the Worker proves the key. A stopped desktop tunnel can retry directly with **Verify Worker key**.
+If the browser presents a changed key, choose **Reject** until you can check the Worker host. Compare the announced key and SHA-256 digest with the console record. Reload the browser page, or restart LeapMux Desktop, and reopen the Worker to show the comparison again. Choose **Accept** and confirm only when both values match. The pin changes after the Worker proves the key. A stopped desktop tunnel can retry directly with **Verify Worker Key**.
 
 The CLI and sibling Workers refuse an unexpected key. Compare the `presented` SHA-256 digest in the refusal with `key_sha256` for the same `worker_id` on the target Worker's console. Remove the old pin only after the digests match. The client pins the new key after a successful signed handshake and encrypted Ping.
 

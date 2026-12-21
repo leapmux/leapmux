@@ -44,6 +44,7 @@ import { E2E_BROWSER_HOST } from '../tests/e2e/helpers/hubTransport'
 import { extendMockModelScenario } from '../tests/e2e/helpers/mockModelScenario'
 import { AMBIENT_SCENARIO_ID } from '../tests/e2e/helpers/mockModelScript'
 import { authorizeURL, LOOPBACK_REDIRECT_URI, registerAppViaAPI } from '../tests/e2e/helpers/oauthApps'
+import { withPrivateInput } from '../tests/e2e/helpers/privateInput'
 import { stopProcess } from '../tests/e2e/helpers/process'
 import { trackProcess } from '../tests/e2e/helpers/processRegistry'
 import { askUserQuestionToolCall, bashToolCall, editToolCall, readToolCall, updateTodosToolCall } from '../tests/e2e/helpers/providerToolCalls'
@@ -127,17 +128,17 @@ async function startSecondWorker(
     LEAPMUX_WORKER_SSH_ENABLED: 'false',
   })
 
-  await execFileAsync(BINARY_PATH, [
+  const registration = execFileAsync(BINARY_PATH, [
     'daemon',
     'worker',
     'register',
     '--hub',
     hubUrl,
-    '--registration-key',
-    regKey,
+    '--registration-key-stdin',
     '--data-dir',
     dataDir,
   ], { env })
+  await withPrivateInput(registration.child, regKey, registration)
 
   const proc = spawn(BINARY_PATH, [
     'daemon',
@@ -632,8 +633,10 @@ async function captureDialogsAndMenus(
   const gpuRow = page.locator('[data-testid="worker-row"]:visible').filter({ hasText: 'gpu-devbox' }).first()
   await clickHoveredAction(gpuRow, gpuRow.locator('[aria-expanded]').first())
   await page.getByRole('menuitem', { name: 'Deregister…', exact: true }).first().waitFor({ state: 'visible', timeout: 10_000 })
-  await page.waitForTimeout(150)
   const workerMenu = page.locator('menu[popover]:visible').first()
+  await workerMenu.getByTestId('worker-menu-restart').waitFor()
+  await workerMenu.getByTestId('worker-menu-stop').waitFor()
+  await workerMenu.getByText('Check availability…').first().waitFor({ state: 'hidden' })
   const gpuRowBox = await requireBox(gpuRow, 'gpu-devbox worker row')
   const workerMenuBox = await requireBox(workerMenu, 'worker context menu')
   const workerUnion = unionRects(gpuRowBox, workerMenuBox)
@@ -749,7 +752,7 @@ async function captureDialogsAndMenus(
   }
   try {
     await tile0.locator('[data-testid="new-tab-button"]:visible').click()
-    const fullViewBtn = launcher.getByRole('button', { name: 'Full view' })
+    const fullViewBtn = launcher.getByRole('button', { name: 'Full View' })
     if (await fullViewBtn.isVisible().catch(() => false)) {
       await fullViewBtn.click()
       await page.locator('[data-testid="launcher-full-view"][data-launcher-overlay-open="true"]').waitFor({ state: 'visible', timeout: 5_000 })
@@ -763,7 +766,7 @@ async function captureDialogsAndMenus(
     const primaryPath = launcher.getByPlaceholder('Enter path...')
     await primaryPath.fill(primaryDirectory)
     await primaryPath.press('Enter')
-    await launcher.getByRole('button', { name: 'Use folder', exact: true }).click()
+    await launcher.getByRole('button', { name: 'Use Folder', exact: true }).click()
     const content = launcher.locator(':scope > div').first()
     const launcherClip = async (popover?: { locator: Locator, name: string }) => {
       await launcher.evaluate(element => element.scrollTo(0, 0))
@@ -803,8 +806,8 @@ async function captureDialogsAndMenus(
     const path = launcher.getByPlaceholder('Enter path...')
     await path.fill(extraDirectory)
     await path.press('Enter')
-    await launcher.getByRole('button', { name: 'Use folder', exact: true }).click()
-    await launcher.getByRole('button', { name: 'Make primary' }).waitFor({ state: 'visible' })
+    await launcher.getByRole('button', { name: 'Use Folder', exact: true }).click()
+    await launcher.getByRole('button', { name: 'Make Primary' }).waitFor({ state: 'visible' })
     await snap(page, 'agent-directories', theme, launcherClip, recorded)
 
     // 10. Terminal and Browser retain their own settings.
@@ -818,7 +821,7 @@ async function captureDialogsAndMenus(
     await launcher.getByRole('radio', { name: 'Browser', exact: true }).click()
     await launcher.getByLabel('URL', { exact: true }).fill('http://localhost:5173/checkout')
     await snap(page, 'launcher-browser', theme, launcherClip, recorded)
-    const exitFullViewBtn = page.getByRole('button', { name: 'Exit full view' })
+    const exitFullViewBtn = page.getByRole('button', { name: 'Exit Full View' })
     if (await exitFullViewBtn.isVisible().catch(() => false)) {
       await exitFullViewBtn.click()
       await page.locator('[data-testid="launcher-full-view"]').waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
@@ -1274,7 +1277,7 @@ async function captureLoginView(
   try {
     const loginPage = await anonContext.newPage()
     await loginPage.goto('/login', { waitUntil: 'domcontentloaded' })
-    await loginPage.getByRole('button', { name: /Sign in/i }).first().waitFor({ state: 'visible', timeout: 20_000 })
+    await loginPage.getByRole('button', { name: /Sign In/i }).first().waitFor({ state: 'visible', timeout: 20_000 })
     await waitForTheme(loginPage, 'light')
     const headingBox = await requireBox(loginPage.locator('h1').first(), 'login heading')
     const formBox = await requireBox(loginPage.locator('form').first(), 'login form')
@@ -1456,7 +1459,7 @@ async function captureSecurityAndLauncherViews(
     try {
       const launcherPage = await launcherContext.newPage()
       await launcherPage.goto('/login', { waitUntil: 'domcontentloaded' })
-      await launcherPage.getByRole('button', { name: /Sign in/i }).first().waitFor({ state: 'visible', timeout: 20_000 })
+      await launcherPage.getByRole('button', { name: /Sign In/i }).first().waitFor({ state: 'visible', timeout: 20_000 })
       await launcherPage.evaluate(() => {
         const win = window as unknown as { __leapmux_disconnectDesktop?: () => void }
         win.__leapmux_disconnectDesktop?.()
@@ -1587,7 +1590,7 @@ async function captureSshHostViews(
 
     const stagingRow = p.locator('[data-testid="ssh-host-row"][data-ssh-host-id]:visible').filter({ hasText: 'staging-box' }).first()
     await stagingRow.waitFor({ state: 'visible', timeout: 15_000 })
-    const verifyKeyBtn = p.getByRole('button', { name: 'Verify key' }).first()
+    const verifyKeyBtn = p.getByRole('button', { name: 'Verify Key' }).first()
     await verifyKeyBtn.waitFor({ state: 'visible', timeout: 15_000 })
 
     // 3. Workers sidebar showing Local, outbound gpu-devbox, connected ml-train (SSH), and staging-box (Verify key).

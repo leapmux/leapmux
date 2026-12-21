@@ -23,7 +23,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
-	"os"
 	"sync/atomic"
 	"time"
 
@@ -44,6 +43,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/terminal"
 	"github.com/leapmux/leapmux/internal/worker/wakelock"
 	"github.com/leapmux/leapmux/internal/workerkeys"
+	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/sshworker"
 	"github.com/leapmux/leapmux/tunnel"
 	"github.com/leapmux/leapmux/util/drain"
@@ -55,6 +55,7 @@ import (
 // SeedRegisteredBy is the one field that depends on who started the worker: only
 // the in-process launchers can read it from their own DB.
 type Params struct {
+	WorkerControl lifecycle.WorkerControl
 	// Ctx limits every background loop Wire starts.
 	Ctx    context.Context
 	Client *hub.Client
@@ -284,6 +285,24 @@ func Wire(p Params) *Wiring {
 
 	p.Client.SetHubAuthority(p.HubAuthorityID)
 	svc := service.New(service.Config{
+		LifecycleInventory: func(ctx context.Context, owner userid.UserID, workerID string) (*service.LifecycleInventory, error) {
+			var evidence service.LifecycleInventory
+			_, err := loadTabInventory(ctx, p.DB, owner, workerID, &evidence)
+			if err != nil {
+				return nil, err
+			}
+			if len(evidence.AgentRoots) > 0 {
+				owned, err := p.Client.ListOwnedTabsForWorker(ctx)
+				if err != nil {
+					return nil, err
+				}
+				if err := evidence.VerifyHosting(owner, owned); err != nil {
+					return nil, err
+				}
+			}
+			return &evidence, nil
+		},
+		WorkerControl: p.WorkerControl,
 		CheckNotificationWorkspace: func(ctx context.Context, workspaceID string) error {
 			return p.Client.CheckNotificationWorkspace(ctx, p.AuthToken, workspaceID)
 		},
@@ -311,21 +330,20 @@ func Wire(p Params) *Wiring {
 		RetireNativeAgentTabs: func(ctx context.Context, root *leapmuxv1.TabIdent) error {
 			return p.Client.RetireNativeAgentTabs(ctx, p.AuthToken, root)
 		},
-		Channels:            channelMgr,
-		Send:                p.Client.Send,
-		DB:                  p.DB,
-		Agents:              agents,
-		Terminals:           p.Client.TerminalManager(),
-		Clock:               p.Client.Clock(),
-		HomeDir:             p.HomeDir,
-		DataDir:             p.DataDir,
-		WorkerID:            p.WorkerID,
-		Name:                p.Name,
-		ControlCLI:          p.ControlCLI,
-		SetupAccount:        p.SetupAccount,
-		SetupCommandSource:  devtools.StableWorkerCLI(p.ControlCLI, p.DataDir),
-		EphemeralSetup:      os.Getenv(sshworker.EphemeralSetupEnv) == "1",
-		SshManaged:          os.Getenv(sshworker.SshManagedEnv) == "1",
+		Channels:           channelMgr,
+		Send:               p.Client.Send,
+		DB:                 p.DB,
+		Agents:             agents,
+		Terminals:          p.Client.TerminalManager(),
+		Clock:              p.Client.Clock(),
+		HomeDir:            p.HomeDir,
+		DataDir:            p.DataDir,
+		WorkerID:           p.WorkerID,
+		Name:               p.Name,
+		ControlCLI:         p.ControlCLI,
+		SetupAccount:       p.SetupAccount,
+		SetupCommandSource: devtools.StableWorkerCLI(p.ControlCLI, p.DataDir),
+
 		HubEndpoint:         p.Client.Endpoint(),
 		EncryptionMode:      encryptionModeString(p.EncryptionMode),
 		SeedRegisteredBy:    p.SeedRegisteredBy,
@@ -587,16 +605,8 @@ func startBackgroundLoops(p Params, svc *service.Service, reconcileNow *triggerR
 		if err := svc.PrepareTabInventory(ctx); err != nil {
 			return nil, err
 		}
-		tx, err := p.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		inventory, err := loadTabInventory(ctx, p.DB, svc.RegisteredBy(), svc.WorkerID, nil)
 		if err != nil {
-			return nil, err
-		}
-		defer func() { _ = tx.Rollback() }()
-		inventory, err := BuildTabSync(ctx, queries.WithTx(tx), svc.RegisteredBy(), svc.WorkerID)
-		if err != nil {
-			return nil, err
-		}
-		if err := tx.Commit(); err != nil {
 			return nil, err
 		}
 		svc.TriggerTabCreationRecovery()
@@ -744,12 +754,43 @@ func nudgeOnNewOwner(svc *service.Service, nudge func()) func(*leapmuxv1.WorkerI
 	}
 }
 
+// Publication and lifecycle review read the same inventory. Only publication
+// prepares recovery. Review also checks ownership in this transaction.
+func loadTabInventory(ctx context.Context, database *sql.DB, owner userid.UserID, workerID string, review *service.LifecycleInventory) (*leapmuxv1.WorkerTabInventory, error) {
+	tx, err := database.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := db.New(tx)
+	inventory, err := BuildTabSync(ctx, q, owner, workerID)
+	if err != nil {
+		return nil, err
+	}
+	if review != nil {
+		if err := review.Load(ctx, q, owner, workerID, inventory.Tabs, inventory.agents); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return inventory.WorkerTabInventory, nil
+}
+
+// TabSnapshot keeps the unfiltered agent rows beside the publication
+// inventory. Lifecycle review checks ownership in the same transaction.
+type TabSnapshot struct {
+	*leapmuxv1.WorkerTabInventory
+	agents []db.ListHostedAgentIDsForTabSyncRow
+}
+
 // BuildTabSync enumerates every hosted tab from the caller's database snapshot.
 // Every read and conversion must succeed before the client sends any segment.
 // The Hub can delete unchanged admission-time candidates omitted from a completed
 // report, so a missing tab type or a partial read could delete a user's tabs.
 // The client sends nothing after failure and retries on a later connection.
-func BuildTabSync(ctx context.Context, queries *db.Queries, owner userid.UserID, workerID string) (*leapmuxv1.WorkerTabInventory, error) {
+func BuildTabSync(ctx context.Context, queries *db.Queries, owner userid.UserID, workerID string) (*TabSnapshot, error) {
 	// The report carries no user axis on the wire, so the hub attributes ALL of it
 	// to the connecting worker's registrant. Refusing an unminted owner is what
 	// keeps that attribution honest: without one we cannot tell whose file tabs
@@ -787,6 +828,7 @@ func BuildTabSync(ctx context.Context, queries *db.Queries, owner userid.UserID,
 		return nil, fmt.Errorf("list payload-backed tab ids: %w", err)
 	}
 
+	var agents []db.ListHostedAgentIDsForTabSyncRow
 	var tabs []*leapmuxv1.TabIdent
 	// One default-less switch over every TabType, so `exhaustive` (enabled in
 	// .golangci.yml) fails the BUILD when a type is added. That matters more here
@@ -808,7 +850,6 @@ func BuildTabSync(ctx context.Context, queries *db.Queries, owner userid.UserID,
 		var err error
 		switch tabType {
 		case leapmuxv1.TabType_TAB_TYPE_AGENT:
-			var agents []db.ListHostedAgentIDsForTabSyncRow
 			agents, err = queries.ListHostedAgentIDsForTabSync(ctx)
 			for _, row := range agents {
 				if _, fenced := excluded[tabType][row.RootID]; !fenced {
@@ -849,7 +890,7 @@ func BuildTabSync(ctx context.Context, queries *db.Queries, owner userid.UserID,
 		}
 	}
 
-	return &leapmuxv1.WorkerTabInventory{Tabs: tabs}, nil
+	return &TabSnapshot{WorkerTabInventory: &leapmuxv1.WorkerTabInventory{Tabs: tabs}, agents: agents}, nil
 }
 
 // payloadTabIDsByType returns owner's tab ids grouped by payload-backed kind,

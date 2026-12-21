@@ -249,7 +249,7 @@ describe('accountAppRegistrations', () => {
       render(() => <AppRegistrations />)
       await screen.findByText('My integration')
 
-      fireEvent.click(screen.getByRole('button', { name: 'Register an app' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Register an App' }))
       fireEvent.input(screen.getByLabelText(/Name/), {
         target: { value: 'CI bot' },
       })
@@ -272,7 +272,7 @@ describe('accountAppRegistrations', () => {
     it('refuses to submit without a name and at least one permission', async () => {
       render(() => <AppRegistrations />)
       await screen.findByText('My integration')
-      fireEvent.click(screen.getByRole('button', { name: 'Register an app' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Register an App' }))
 
       const submit = screen.getByRole('button', { name: 'Register' })
       expect(submit).toBeDisabled()
@@ -294,7 +294,7 @@ describe('accountAppRegistrations', () => {
       render(() => <AppRegistrations />)
       await screen.findByText('My integration')
 
-      fireEvent.click(screen.getByRole('button', { name: 'Register an app' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Register an App' }))
       fireEvent.input(screen.getByLabelText(/Name/), {
         target: { value: 'CI bot' },
       })
@@ -302,7 +302,7 @@ describe('accountAppRegistrations', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Register' }))
 
       expect(await screen.findByTestId('new-client-secret')).toHaveTextContent('the-secret-value')
-      expect(screen.getByRole('button', { name: 'Copy app secret' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Copy App Secret' })).toBeInTheDocument()
       expect([
         ...screen.getByTestId('new-client-secret').querySelectorAll('[data-key-material-group]'),
       ].map(group => group.getAttribute('data-key-material-group'))).toEqual([
@@ -324,7 +324,7 @@ describe('accountAppRegistrations', () => {
       render(() => <AppRegistrations />)
       await screen.findByText('My integration')
 
-      fireEvent.click(screen.getByRole('button', { name: 'Register an app' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Register an App' }))
       fireEvent.input(screen.getByLabelText(/Name/), {
         target: { value: 'CI bot' },
       })
@@ -340,7 +340,7 @@ describe('accountAppRegistrations', () => {
       render(() => <AppRegistrations />)
       await screen.findByText('My integration')
 
-      fireEvent.click(screen.getByRole('button', { name: 'Register an app' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Register an App' }))
       fireEvent.input(screen.getByLabelText(/Name/), {
         target: { value: 'CI bot' },
       })
@@ -358,7 +358,7 @@ describe('accountAppRegistrations', () => {
   it('offers the app type as a radiogroup', async () => {
     render(() => <AppRegistrations />)
     await screen.findByText('My integration')
-    fireEvent.click(screen.getByRole('button', { name: 'Register an app' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Register an App' }))
 
     expect(screen.getByRole('radiogroup', { name: 'App type' })).toBeInTheDocument()
     expect(screen.getAllByRole('radio')).toHaveLength(2)
@@ -373,7 +373,7 @@ describe('accountAppRegistrations', () => {
     it('checks and locks the read a ticked write implies', async () => {
       render(() => <AppRegistrations />)
       await screen.findByText('My integration')
-      fireEvent.click(screen.getByRole('button', { name: 'Register an app' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Register an App' }))
 
       fireEvent.click(screen.getByLabelText('workspace:write'))
       expect(screen.getByLabelText('workspace:read')).toBeChecked()
@@ -394,7 +394,7 @@ describe('accountAppRegistrations', () => {
     it('frees the implied read when the write is unticked', async () => {
       render(() => <AppRegistrations />)
       await screen.findByText('My integration')
-      fireEvent.click(screen.getByRole('button', { name: 'Register an app' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Register an App' }))
 
       fireEvent.click(screen.getByLabelText('workspace:write'))
       fireEvent.click(screen.getByLabelText('workspace:write'))
@@ -406,7 +406,7 @@ describe('accountAppRegistrations', () => {
     it('locks execution while terminal control requires it and keeps an independent selection', async () => {
       render(() => <AppRegistrations />)
       await screen.findByText('My integration')
-      fireEvent.click(screen.getByRole('button', { name: 'Register an app' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Register an App' }))
       const control = screen.getByLabelText('terminal:write')
       const execute = screen.getByLabelText('worker:exec')
       const read = screen.getByLabelText('terminal:read')
@@ -436,7 +436,7 @@ describe('accountAppRegistrations', () => {
     it('groups the scopes by family with each token labelable', async () => {
       render(() => <AppRegistrations />)
       await screen.findByText('My integration')
-      fireEvent.click(screen.getByRole('button', { name: 'Register an app' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Register an App' }))
 
       const fieldset = document.querySelector('fieldset')!
       expect(within(fieldset).getByText('Account')).toBeInTheDocument()
@@ -528,7 +528,7 @@ describe('accountAppRegistrations', () => {
       render(() => <AppRegistrations />)
       await screen.findByText('My integration')
 
-      fireEvent.click(screen.getByRole('button', { name: 'Allow step-up' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Allow Step-Up' }))
       const dialog = await screen.findByRole('dialog', { name: 'Allow the step-up stage?' })
       fireEvent.click(within(dialog).getByRole('button', { name: 'Allow' }))
 
@@ -546,7 +546,7 @@ describe('accountAppRegistrations', () => {
       await screen.findByText('My integration')
       expect(screen.getByText('step-up allowed')).toBeInTheDocument()
 
-      fireEvent.click(screen.getByRole('button', { name: 'Refuse step-up' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Refuse Step-Up' }))
 
       await waitFor(() => expect(mockSetElevation).toHaveBeenCalledWith({ clientId: 'app-1', allowed: false }))
       expect(await screen.findByText(/live elevation window closes/)).toBeInTheDocument()
@@ -563,7 +563,7 @@ describe('accountAppRegistrations', () => {
       render(() => <AppRegistrations />)
       await screen.findByText('LeapMux control CLI')
 
-      expect(screen.getByRole('button', { name: 'Allow step-up' })).toBeEnabled()
+      expect(screen.getByRole('button', { name: 'Allow Step-Up' })).toBeEnabled()
     })
   })
 
@@ -602,7 +602,7 @@ describe('accountAppRegistrations', () => {
       render(() => <AppRegistrations />)
       await screen.findByText('verified by ada')
 
-      fireEvent.click(screen.getByRole('button', { name: 'Withdraw vouch' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Withdraw Vouch' }))
 
       await waitFor(() => expect(mockVerify).toHaveBeenCalledWith({ clientId: 'app-1', verified: false }))
     })
@@ -617,7 +617,7 @@ describe('accountAppRegistrations', () => {
       render(() => <AppRegistrations variant="hub-wide" />)
       await screen.findByTestId('hub-wide-app-registrations')
 
-      fireEvent.click(screen.getByRole('button', { name: 'Register a hub-wide app' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Register a Hub-Wide App' }))
       fireEvent.input(screen.getByLabelText(/Name/), {
         target: { value: 'Deploy bot' },
       })
@@ -740,7 +740,7 @@ describe('refresh generation guard', () => {
     // carries, with no re-page -- so the new registration shows while the
     // older refresh is still parked, and must SURVIVE that refresh landing.
     mockRegister.mockResolvedValue({ app: newerApp, clientSecret: '' })
-    fireEvent.click(screen.getByRole('button', { name: 'Register an app' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Register an App' }))
     fireEvent.input(screen.getByLabelText(/Name/), {
       target: { value: 'CI bot' },
     })

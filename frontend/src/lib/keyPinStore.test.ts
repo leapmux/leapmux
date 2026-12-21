@@ -26,6 +26,25 @@ describe('keyPinStore', () => {
     await clearAllKeyPins()
   })
 
+  it('requires the exact stored pin without offering a prompt or accepting first contact', async () => {
+    const confirmKeyPin = vi.fn()
+    const store = new KeyPinStore({ confirmKeyPin })
+    const missing = await readWorkerKeyPin('w1')
+    await expect(store.resolve('w1', bundle(1), { requiredPin: missing })).rejects.toThrow('The Worker key changed or was removed. Verify it separately.')
+    const requiredPin = await (await store.resolve('w1', bundle(1))).commit()
+    await expect(store.resolve('w1', bundle(2), { requiredPin })).rejects.toThrow('The announced Worker key differs from the verified key.')
+    const altered = {
+      ...requiredPin,
+      pin: { ...requiredPin.pin!, firstSeen: 0 },
+    }
+    await expect(store.resolve('w1', bundle(1), { requiredPin: altered })).rejects.toThrow('The Worker key changed or was removed. Verify it separately.')
+    const matching = await store.resolve('w1', bundle(1), { requiredPin })
+    await clearKeyPin('w1')
+    await expect(matching.commit()).rejects.toThrow('The Worker has no stored key to review.')
+    expect(confirmKeyPin).not.toHaveBeenCalled()
+    expect((await readWorkerKeyPin('w1')).pin).toBeNull()
+  })
+
   it('automatically accepts first contact and leaves the pin absent until commit', async () => {
     const confirmKeyPin = vi.fn(async () => 'reject' as const)
     const store = new KeyPinStore({ confirmKeyPin })

@@ -73,14 +73,14 @@ describe('AgentInputQueuePauseBanner', () => {
 
   it('disables recovery without a process and never offers Resume', () => {
     render(() => <AgentInputQueuePauseBanner paused reason={AgentInputQueuePauseReason.PROCESS_RECOVERY} />)
-    expect(screen.getByRole('button', { name: 'Recover login' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Recover Login' })).toBeDisabled()
     expect(screen.getAllByRole('status')).toHaveLength(1)
   })
 
   it('keeps the separate pause reason while login is required', () => {
     render(() => <AgentInputQueuePauseBanner paused reason={AgentInputQueuePauseReason.INTERRUPTED} recoveryRequired providerLabel="Codex" busy onRecover={vi.fn()} />)
     expect(screen.getByRole('status')).toHaveTextContent('Queue paused because you interrupted the agent. Codex needs login recovery.')
-    expect(screen.getByRole('button', { name: 'Recover login' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Recover Login' })).toBeDisabled()
   })
 
   it('requests login recovery without resuming the queue', async () => {
@@ -89,7 +89,7 @@ describe('AgentInputQueuePauseBanner', () => {
     render(() => (
       <AgentInputQueuePauseBanner paused reason={AgentInputQueuePauseReason.PROCESS_RECOVERY} onResume={onResume} onRecover={onRecover} />
     ))
-    await fireEvent.click(screen.getByRole('button', { name: 'Recover login' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Recover Login' }))
     expect(onRecover).toHaveBeenCalledOnce()
     expect(onResume).not.toHaveBeenCalled()
     expect(screen.queryByRole('button', { name: 'Resume' })).not.toBeInTheDocument()

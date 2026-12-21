@@ -195,7 +195,7 @@ const CheckoutReviewCard: Component<CheckoutReviewCardProps> = (props) => {
           <Show
             when={props.pushOpen}
             fallback={(
-              <button type="button" class="outline" disabled={props.pending} onClick={() => props.onOpenPush()}>Push reviewed commits…</button>
+              <button type="button" class="outline" disabled={props.pending} onClick={() => props.onOpenPush()}>Push Reviewed Commits…</button>
             )}
           >
             <p class={styles.path}>
@@ -213,7 +213,7 @@ const CheckoutReviewCard: Component<CheckoutReviewCardProps> = (props) => {
               {' '}
               {selection.destinationRef}
             </p>
-            <button type="button" class="outline" disabled={props.pending} onClick={() => props.onPush(selection)}>Push commit</button>
+            <button type="button" class="outline" disabled={props.pending} onClick={() => props.onPush(selection)}>Push Commit</button>
           </Show>
         )}
       </Show>
@@ -242,23 +242,23 @@ export const CloseTabTreeDialog: Component<CloseTabTreeDialogProps> = (props) =>
     const forceCount = rows.filter(row => worktreeRemovalForceReasons(row.review.worktreeRemovalVerdict).length > 0).length
     const safeCount = rows.length - forceCount
     const tabPart = `Close ${tabCount} ${tabCount === 1
-      ? 'tab'
-      : 'tabs'}`
+      ? 'Tab'
+      : 'Tabs'}`
     if (safeCount === 0 && forceCount === 0)
       return tabPart
     if (forceCount === 0) {
-      return `${tabPart} and delete ${safeCount} ${safeCount === 1
-        ? 'worktree'
-        : 'worktrees'}`
+      return `${tabPart} and Delete ${safeCount} ${safeCount === 1
+        ? 'Worktree'
+        : 'Worktrees'}`
     }
     if (safeCount === 0) {
-      return `${tabPart} and force delete ${forceCount} ${forceCount === 1
-        ? 'worktree'
-        : 'worktrees'}`
+      return `${tabPart} and Force Delete ${forceCount} ${forceCount === 1
+        ? 'Worktree'
+        : 'Worktrees'}`
     }
-    return `${tabPart}, delete ${safeCount} and force delete ${forceCount} ${forceCount === 1
-      ? 'worktree'
-      : 'worktrees'}`
+    return `${tabPart}, Delete ${safeCount} and Force Delete ${forceCount} ${forceCount === 1
+      ? 'Worktree'
+      : 'Worktrees'}`
   })
 
   const submit = async () => {
@@ -368,7 +368,7 @@ export const CloseTabTreeDialog: Component<CloseTabTreeDialogProps> = (props) =>
       <footer class={actionsFooter}>
         <button type="button" class="outline" disabled={pending()} onClick={() => props.onCancel()}>Cancel</button>
         <Show when={props.onMove}>
-          {move => <button type="button" class="outline" disabled={pending()} onClick={() => move()()}>Move tabs</button>}
+          {move => <button type="button" class="outline" disabled={pending()} onClick={() => move()()}>Move Tabs</button>}
         </Show>
         <Show
           when={selectedRows().length > 0}
@@ -376,7 +376,7 @@ export const CloseTabTreeDialog: Component<CloseTabTreeDialogProps> = (props) =>
             <button type="button" disabled={pending()} onClick={() => void submit()}>{actionText()}</button>
           )}
         >
-          <ConfirmButton disabled={pending()} confirmLabel={`Confirm ${actionText().toLocaleLowerCase()}`} onClick={() => void submit()}>
+          <ConfirmButton disabled={pending()} confirmLabel={`Confirm ${actionText()}`} onClick={() => void submit()}>
             {actionText()}
           </ConfirmButton>
         </Show>

@@ -1751,7 +1751,19 @@ func TestRPCSessionLocalWorkerRoundTrip(t *testing.T) {
 	assert.Equal(t, instanceID, events[0].GetLocalWorkerStatusChanged().GetStatus().GetInstanceId())
 	assert.EqualValues(t, 1, handle.wakeCount.Load())
 
-	// 6. ResetLocalWorker stops local Worker and advances epoch
+	// Guarded disable must verify the same connected instance over the RPC.
+	report(worker.ConnectionState{Connected: true})
+	session.dispatch(t.Context(), &desktoppb.Request{Id: 109, Method: &desktoppb.Request_SetLocalWorkerEnabled{
+		SetLocalWorkerEnabled: &desktoppb.SetLocalWorkerEnabledRequest{ExpectedUserId: "usr-rpc-1", ResetEpoch: epoch, StopReview: &desktoppb.LocalWorkerStopReview{WorkerId: "wrk-rpc-1", InstanceId: instanceID, ReviewId: "review"}},
+	}}, nil)
+	resp, events = readResponse(109)
+	require.Empty(t, resp.GetError())
+	require.NotEmpty(t, events)
+	require.EqualValues(t, 1, handle.validated.Load())
+	require.EqualValues(t, 1, handle.stopCalled.Load())
+	require.False(t, resp.GetSetLocalWorkerEnabled().GetStatus().GetEnabled())
+
+	// ResetLocalWorker advances the epoch.
 	_ = proxy
 	session.dispatch(context.Background(), &desktoppb.Request{
 		Id: 106,

@@ -112,6 +112,9 @@ test('keeps the launch local while the folder picker is open', async ({ page, au
 test('creates, navigates and discards with the keyboard and leaves the original tab untouched', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
   const { workspaceId, agentId } = authenticatedWorkspace
   await waitForActiveTabContext(page)
+  // The pending group disappears when the Worker reports the directory.
+  // Moving focus into that temporary row loses it before ArrowLeft.
+  await expect(workspaceChildren(page, workspaceId).getByTestId('tab-tree-directory-group')).toBeVisible()
   const row = workspaceRow(page, workspaceId)
   const label = row.getByTestId('workspace-title').locator('..')
   await label.focus()
@@ -121,8 +124,11 @@ test('creates, navigates and discards with the keyboard and leaves the original 
   await page.keyboard.press('Space')
   await expect(row).toHaveAttribute('data-expanded', 'true')
   await page.keyboard.press('ArrowRight')
-  await expect(label).not.toBeFocused()
+  const disclosure = workspaceChildren(page, workspaceId).getByTestId('tab-tree-directory-group').locator('[data-disclosure]').first()
+  await expect(disclosure).toBeFocused()
   await page.keyboard.press('ArrowLeft')
+  if (await disclosure.getAttribute('aria-expanded') === 'false' && await disclosure.evaluate(el => el === document.activeElement))
+    await page.keyboard.press('ArrowLeft')
   await expect(label).toBeFocused()
   await page.keyboard.press('Shift+F10')
   await expect(page.getByTestId('workspace-context-menu').filter({ visible: true })).toBeVisible()
@@ -188,7 +194,7 @@ test('focuses Terminal configuration from both keyboard entry points and selects
     const root = launcher.getByRole('tree', { name: 'Directory tree' }).getByTestId('tree-root-node')
     await root.press('Enter')
     await expect(root).toHaveAttribute('aria-selected', 'true')
-    await launcher.getByRole('button', { name: 'Use folder' }).press('Enter')
+    await launcher.getByRole('button', { name: 'Use Folder' }).press('Enter')
     await expect(open).toBeEnabled()
     const terminal = page.locator('[data-testid="tab"][data-tab-type="terminal"]')
     replies.hold()
@@ -226,7 +232,7 @@ test('focuses Terminal configuration from both keyboard entry points and selects
     await commandInput.pressSequentially(`"${marker}"`)
     await expect(launcher.locator('[data-testid="terminal-command-highlight"] span[data-syntax-token]').first()).toBeVisible()
     await expect(launcher.getByTestId('terminal-command-cursor')).toHaveAttribute('data-cursor-state', 'blinking')
-    await expect(open).toHaveText('Run in terminal')
+    await expect(open).toHaveText('Run in Terminal')
     await commandInput.press('Enter')
     await expect(terminal).toHaveCount(2)
     await waitForTerminalReady(page)
@@ -270,7 +276,7 @@ test('corrects the File parent with the keyboard after it moves to another works
     await expect(unavailable).toBeVisible()
     await launcher.getByRole('radio', { name: 'File' }).press('Space')
     await expect(unavailable).toBeVisible()
-    const open = launcher.getByRole('button', { name: 'Open file', exact: true })
+    const open = launcher.getByRole('button', { name: 'Open File', exact: true })
     await expect(open).toBeDisabled()
     await launcher.getByRole('button', { name: 'Choose parent tab' }).press('Enter')
     const search = page.getByRole('combobox', { name: 'Filter tabs' })
@@ -398,7 +404,7 @@ test('sends an Agent launch by keyboard and retries its lost Worker reply inside
       await expect(pending).toBeVisible()
       await expect(pending.getByRole('heading').locator('.badge[data-variant="secondary"]')).toHaveText('1')
       await expect(pending).toContainText(workspaceTitle)
-      const retry = pending.getByRole('button', { name: 'Retry same launch' })
+      const retry = pending.getByRole('button', { name: 'Retry Same Launch' })
       const insets = {
         top: 20,
         right: 8,
@@ -437,7 +443,7 @@ test('shows a compact launcher card in cramped grid tiles and opens center-area 
   await page.getByTestId('close-grid').click()
   const closeTabs = page.getByRole('dialog', { name: 'Close tabs' })
   await expect(closeTabs).toBeVisible()
-  await closeTabs.getByRole('button', { name: 'Move tabs' }).click()
+  await closeTabs.getByRole('button', { name: 'Move Tabs' }).click()
   await expect(tiles(page)).toHaveCount(1)
 
   // 3x2 grid tiles show compact cards and support Full view expand/close/auto-dismiss.
@@ -476,7 +482,7 @@ test('shows a compact launcher card in cramped grid tiles and opens center-area 
   expect(overlayBox!.x).toBeGreaterThanOrEqual(sidebarBox!.x + sidebarBox!.width - 2)
 
   // Top-right "Exit full view" collapses Full view back to the compact card in the tile.
-  await expect(overlay.getByTestId('launcher-full-view-close')).toContainText('Exit full view')
+  await expect(overlay.getByTestId('launcher-full-view-close')).toContainText('Exit Full View')
   await overlay.getByTestId('launcher-full-view-close').click()
   await expect(crampedTile.getByTestId('launcher-compact')).toBeVisible()
   await expect(overlay).toHaveCount(0)

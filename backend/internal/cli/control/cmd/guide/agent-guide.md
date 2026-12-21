@@ -440,7 +440,7 @@ leapmux browser screenshot --tab "$browser_tab"
   and line when the page supplies them. Pass both IDs from the block so the
   ref resolves on its own page:
   `leapmux browser click e12 --tab <tab> --page <page>`. If the user still
-  controls the page, wait for them to click **Hand back** before you act.
+  controls the page, wait for them to click **Hand Back** before you act.
   To read unread picks and save
   the images to files, run `leapmux browser picks --tab "$browser_tab" --save-crops`.
 - `leapmux browser cdp` prints a WebSocket URL for the pages in your Browser

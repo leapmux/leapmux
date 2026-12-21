@@ -3322,6 +3322,11 @@ func TestPrivateDiagnosticsStayOffTheDebugLog(t *testing.T) {
 		leapmuxv1connect.WorkerPrivateServicePrepareCheckoutPinProcedure,
 		leapmuxv1connect.WorkerPrivateServiceResolveCheckoutPinsProcedure,
 		leapmuxv1connect.WorkerPrivateServiceListScratchFoldersProcedure,
+		leapmuxv1connect.WorkerSystemServiceReviewWorkerLifecycleProcedure,
+		leapmuxv1connect.WorkerSystemServiceApplyWorkerLifecycleProcedure,
+		leapmuxv1connect.WorkerSystemServiceStageSshWorkerRefreshProcedure,
+		leapmuxv1connect.WorkerSystemServiceDiscardSshWorkerRefreshProcedure,
+		leapmuxv1connect.WorkerSystemServiceApplySshWorkerLifecycleProcedure,
 		leapmuxv1connect.WorkerDevelopmentServiceDownloadFilesProcedure,
 	}
 	for _, method := range methods {

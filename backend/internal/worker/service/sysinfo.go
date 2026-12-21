@@ -17,12 +17,16 @@ import (
 )
 
 func registerSysInfoHandlers(d ownerOnlyRegistrar, svc *Service) {
-	d.Register(leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure, func(_ context.Context, _ channel.Caller, _ *leapmuxv1.InnerRpcRequest, sender channel.ResponseWriter) {
+	d.Register(leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure, func(_ context.Context, caller channel.Caller, _ *leapmuxv1.InnerRpcRequest, sender channel.ResponseWriter) {
 		_, sshErr := exec.LookPath("ssh")
 		sendProtoResponse(sender, &leapmuxv1.GetWorkerSystemInfoResponse{
-			Name: svc.DisplayName(),
-			Os:   runtime.GOOS,
-			Arch: runtime.GOARCH,
+			Name:                       svc.DisplayName(),
+			ReviewableLifecycleActions: svc.reviewableLifecycleActions(caller),
+			LaunchKind:                 svc.WorkerControl.LaunchKind,
+			AttemptId:                  svc.WorkerControl.AttemptID,
+			RestartOperationId:         svc.WorkerControl.RestartOperationID,
+			Os:                         runtime.GOOS,
+			Arch:                       runtime.GOARCH,
 			// The configured home, which every path handler sanitizes against,
 			// not a second read of the process environment that could disagree
 			// with it. Empty when the entry point configured none.
@@ -31,12 +35,17 @@ func registerSysInfoHandlers(d ownerOnlyRegistrar, svc *Service) {
 			Build:           version.BuildInfoProto(),
 			SshHostsEnabled: svc.SshEnabled,
 			SshAvailable:    sshErr == nil,
-			SshManaged:      svc.SshManaged,
+			SshManaged:      svc.WorkerControl.SshManaged,
 		})
 	})
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerSystemServiceGetBrowserAvailabilityProcedure, dispatchPlain, svc.handleGetBrowserAvailability)
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerSystemServiceRenameWorkerProcedure, dispatchTracked, svc.handleRenameWorker)
 	registerOwnerGuarded(d.withMetadataOnlyPayloadLogs(), leapmuxv1connect.WorkerSystemServiceReviewHermesGatewayRestartProcedure, dispatchTracked, svc.handleReviewHermesGatewayRestart)
+	registerOwnerGuarded(d, leapmuxv1connect.WorkerSystemServiceReviewWorkerLifecycleProcedure, dispatchTracked, svc.handleReviewWorkerLifecycle)
+	registerOwnerGuarded(d, leapmuxv1connect.WorkerSystemServiceApplyWorkerLifecycleProcedure, dispatchTracked, svc.handleApplyWorkerLifecycle)
+	registerOwnerGuarded(d, leapmuxv1connect.WorkerSystemServiceStageSshWorkerRefreshProcedure, dispatchTracked, svc.handleStageSshWorkerRefresh)
+	registerOwnerGuarded(d, leapmuxv1connect.WorkerSystemServiceDiscardSshWorkerRefreshProcedure, dispatchTracked, svc.handleDiscardSshWorkerRefresh)
+	registerOwnerGuarded(d, leapmuxv1connect.WorkerSystemServiceApplySshWorkerLifecycleProcedure, dispatchTracked, svc.handleApplySshWorkerLifecycle)
 	registerOwnerGuarded(d.withMetadataOnlyPayloadLogs(), leapmuxv1connect.WorkerSystemServiceRestartHermesGatewayProcedure, dispatchTracked, svc.handleRestartHermesGateway)
 	registerSkillsHandlers(d, svc)
 	registerDevtools(d, svc)

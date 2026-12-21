@@ -122,7 +122,7 @@ Desktop tunnels share the account's browser pin rather than keeping a separate t
 1. **First contact:** without a pin, **Create** opens a browser channel and pins the Worker after it proves its key.
 2. **Shared trust:** new tunnels reuse the browser pin; running tunnels keep their initial key expectation.
 3. **Mismatch on reconnect:** if the Hub announces a different key, the tunnel stops before dialing and offers a key review. The review shows the expected and announced full keys and SHA-256 digests.
-4. **Exact-key confirmation:** **Verify Worker key** opens a browser channel to review the changed key for that exact Worker and session, returning to a prefilled form that still requires an explicit **Create** click.
+4. **Exact-key confirmation:** **Verify Worker Key** opens a browser channel to review the changed key for that exact Worker and session, returning to a prefilled form that still requires an explicit **Create** click.
 
 ### Differential conformance
 

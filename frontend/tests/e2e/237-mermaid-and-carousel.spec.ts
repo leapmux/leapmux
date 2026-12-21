@@ -328,7 +328,7 @@ test.describe('mermaid diagrams, carousel blocks, and pan-zoom image viewing', (
     await expect(dialog).toContainText('1 of 3 slides')
 
     // Clicking "Go to slide" closes the dialog and jumps inline carousel to 3 / 3 with rendered Mermaid SVG.
-    await dialog.getByRole('button', { name: 'Go to slide' }).click()
+    await dialog.getByRole('button', { name: 'Go to Slide' }).click()
     await expect(dialog).toBeHidden()
     await expect(carousel).toContainText('3 / 3')
     await expect(slide2).not.toHaveAttribute('inert')

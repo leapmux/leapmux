@@ -21,8 +21,13 @@ const configRoot = '/home/leapmux/.config/leapmux'
 const dataRoot = '/home/leapmux/.local/share/leapmux'
 const stateRoot = '/home/leapmux/.local/state/leapmux'
 
-function docker(args, timeout = deadlineMs) {
-  const result = spawnSync('docker', args, { encoding: 'utf8', timeout, maxBuffer: 8 * 1024 * 1024 })
+function docker(args, timeout = deadlineMs, input) {
+  const result = spawnSync('docker', args, {
+    encoding: 'utf8',
+    timeout,
+    input,
+    maxBuffer: 8 * 1024 * 1024,
+  })
   if (result.error || result.status !== 0)
     throw new Error(`docker ${args[0]} failed: ${result.error?.message ?? result.stderr}`)
   return (args[0] === 'logs'
@@ -254,15 +259,14 @@ try {
   // Bootstrap only while the Hub is stopped, through the supported recovery CLI. A command after the image name
   // runs through the account switch, and the CLI finds the Hub's default data directory.
   const password = `Container-${randomUUID()}`
-  const bootstrap = create(['--volumes-from', hub], [
+  const bootstrap = create(['-i', '--volumes-from', hub], [
     'leapmux',
     'recover',
     'create-admin',
     'container-admin',
-    '--password',
-    password,
+    '--password-stdin',
   ])
-  docker(['start', bootstrap])
+  docker(['start', '-ai', bootstrap], deadlineMs, password)
   exited(bootstrap, 0)
   docker(['start', hub])
   await ready(hub, false)
@@ -270,7 +274,7 @@ try {
   const login = await request(hubUrl, 'AuthService/Login', { username: 'container-admin', password })
   const cookie = login.headers.getSetCookie().map(value => value.split(';')[0]).join('; ')
   assert(cookie, 'Login did not return a session cookie')
-  await login.arrayBuffer()
+  const { sessionReport } = await login.json()
   const keyResponse = await request(hubUrl, 'WorkerManagementService/CreateRegistrationKey', {}, cookie)
   const { registrationKey } = await keyResponse.json()
   assert.equal(typeof registrationKey, 'string')
@@ -289,19 +293,18 @@ try {
     '--volume',
     `${stateVolume}:${stateRoot}`,
   ]
-  const registration = create(workerOptions, [
+  const registration = create(['-i', ...workerOptions], [
     'leapmux',
     'daemon',
     'worker',
     'register',
     '--hub',
     'http://127.0.0.1:4327',
-    '--registration-key',
-    registrationKey,
+    '--registration-key-stdin',
     '--timeout',
     '30s',
   ])
-  docker(['start', registration])
+  docker(['start', '-ai', registration], deadlineMs, registrationKey)
   exited(registration, 0)
   const credentials = create([
     '--volume',
@@ -349,6 +352,72 @@ try {
     return id
   }
   const destination = setupDestination(worker)
+  if (process.env.LEAPMUX_TEST_WORKER_LIFECYCLE === '1') {
+    const evidence = () => {
+      const identity = docker([
+        'inspect',
+        '--format',
+        '{{.Id}} {{.State.Pid}} {{.RestartCount}}',
+        worker,
+      ])
+      const processes = docker([
+        'top',
+        worker,
+        '-eo',
+        'pid,ppid,uid,args',
+      ]).split('\n').slice(1).map(line => line.trim().split(/\s+/))
+      const children = processes.filter(fields => fields.includes('--worker-child'))
+      assert.equal(children.length, 1)
+      const [pid, parent, uid] = children[0]
+      const supervisor = processes.find(fields => fields[0] === parent)
+      assert(supervisor && supervisor.includes('worker') && supervisor.includes('run'))
+      assert(Number(uid) > 0 && uid === supervisor[2])
+      const { data } = JSON.parse(docker([
+        'exec',
+        '--user',
+        'leapmux',
+        '-e',
+        'HOME=/home/leapmux',
+        worker,
+        'leapmux',
+        'daemon',
+        'worker',
+        'status',
+        '--json',
+      ]))
+      assert.equal(data.registration.worker_id, workerId)
+      assert(data.process.pid && data.attempt.id)
+      return {
+        identity,
+        parent,
+        uid,
+        pid,
+        child: data.process.pid,
+        attempt: data.attempt.id,
+      }
+    }
+    const before = evidence()
+    const browser = spawnSync('bun', [
+      join(root, 'frontend/scripts/test-container-worker.ts'),
+    ], {
+      input: JSON.stringify({
+        hubUrl,
+        workerId,
+        adminUserId: sessionReport?.user?.id,
+        username: 'container-admin',
+        password,
+      }),
+      timeout: 300000,
+      stdio: ['pipe', 'inherit', 'inherit'],
+    })
+    assert.ifError(browser.error)
+    assert.equal(browser.status, 0)
+    const after = evidence()
+    for (const key of ['identity', 'parent', 'uid'])
+      assert.equal(after[key], before[key])
+    for (const key of ['pid', 'child', 'attempt'])
+      assert.notEqual(after[key], before[key])
+  }
   stopped(worker)
   const recreated = create(persistedWorkerOptions)
   docker(['start', recreated])
@@ -379,15 +448,19 @@ try {
   docker(['start', switched])
   await ready(switched)
   stopped(switched)
-  const switchedBootstrap = create(['--volumes-from', switched, ...switchOptions], [
+  const switchedBootstrap = create([
+    '-i',
+    '--volumes-from',
+    switched,
+    ...switchOptions,
+  ], [
     'leapmux',
     'recover',
     'create-admin',
     'switched-admin',
-    '--password',
-    password,
+    '--password-stdin',
   ])
-  docker(['start', switchedBootstrap])
+  docker(['start', '-ai', switchedBootstrap], deadlineMs, password)
   exited(switchedBootstrap, 0)
   // A restart finds the account with these IDs already, and must start the same way.
   for (const attempt of ['start after the bootstrap', 'restart']) {

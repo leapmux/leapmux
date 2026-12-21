@@ -415,11 +415,10 @@ test.describe('control CLI daemons and recover commands', () => {
       'register',
       '--hub',
       leapmuxServer.hubUrl,
-      '--registration-key',
-      regKey.key,
+      '--registration-key-stdin',
       '--data-dir',
       workerDir,
-    ])
+    ], { input: regKey.key })
     const workerState = JSON.parse(readFileSync(join(workerDir, 'credentials.json'), 'utf8')) as {
       worker_id: string
     }

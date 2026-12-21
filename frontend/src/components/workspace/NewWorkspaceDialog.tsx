@@ -95,19 +95,19 @@ export const NewWorkspaceDialog: Component<NewWorkspaceDialogProps> = (props) =>
             when={!abandon()}
             fallback={(
               <>
-                <button type="button" class="outline" onClick={() => setAbandon(false)}>Keep editing</button>
-                <button type="button" class="outline" data-variant="danger" onClick={() => props.onClose()}>Abandon retry</button>
+                <button type="button" class="outline" onClick={() => setAbandon(false)}>Keep Editing</button>
+                <button type="button" class="outline" data-variant="danger" onClick={() => props.onClose()}>Abandon Retry</button>
               </>
             )}
           >
             <button type="button" class="outline" disabled={props.submitting} onClick={close}>Cancel</button>
             <Show when={props.uncertain}>
-              <button type="button" class="outline" onClick={() => props.onRefresh()}>Refresh list</button>
+              <button type="button" class="outline" onClick={() => props.onRefresh()}>Refresh List</button>
             </Show>
             <button type="submit" disabled={props.submitting || Boolean(title.error())}>
               {props.submitting
                 ? 'Creating...'
-                : props.uncertain ? 'Retry same creation' : 'Create'}
+                : props.uncertain ? 'Retry Same Creation' : 'Create'}
             </button>
           </Show>
         </footer>

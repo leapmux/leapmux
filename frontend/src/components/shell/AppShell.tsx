@@ -20,6 +20,7 @@ import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { UserSyncBootstrap, UserSyncDelta } from '~/generated/proto/leapmux/v1/user_sync_pb'
 import type { LinkConfirmState } from '~/hooks/createLinkConfirm'
 import type { ChangeBranchMode } from '~/hooks/useGitModeState'
+import type { WorkerTrustScope } from '~/lib/workerTrustScope'
 import type { FatalCloseInfo } from '~/lib/wsCloseCodes'
 import type { GoalAction, GoalSurface } from '~/stores/chatGoal'
 import type { SavedViewportScroll } from '~/stores/chatTypes'
@@ -47,6 +48,7 @@ import { DevtoolsInvitation } from '~/components/desktop/DevtoolsInvitation'
 import { isWorkspaceMutatable } from '~/components/shell/sectionUtils'
 import { focusedTerminalId, setTerminalScreenSink, writeToFocusedTerminal } from '~/components/terminal/TerminalView'
 import { createTabTunnelActions } from '~/components/workers/tabTunnelActions'
+import { WorkerLifecycleDialog } from '~/components/workers/WorkerLifecycleDialog'
 import { buildAttentionQueue } from '~/components/workspace/attentionQueue'
 import { isWorkspaceExpanded, setWorkspacesExpanded } from '~/components/workspace/expandedWorkspaces'
 import { sectionFilterQuery, setSectionFilterQuery } from '~/components/workspace/workspaceListState'
@@ -60,9 +62,11 @@ import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
 import { useWorkspace } from '~/context/WorkspaceContext'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { SectionType, Sidebar } from '~/generated/proto/leapmux/v1/section_pb'
+import { WorkerLifecycleAction } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { createDialogState } from '~/hooks/createDialogState'
 import { createLinkConfirm } from '~/hooks/createLinkConfirm'
 import { createLoadingSignal } from '~/hooks/createLoadingSignal'
+import { createLocalWorkerController } from '~/hooks/createLocalWorkerController'
 import { handleTerminalBell, handleTerminalNotification } from '~/hooks/terminalEvents'
 import { AvailableProvidersContext } from '~/hooks/useAvailableProviders'
 import { useChatAutoFocus } from '~/hooks/useChatAutoFocus'
@@ -82,6 +86,7 @@ import { formatErrorMessage } from '~/lib/errors'
 import { fatalCloseMessage } from '~/lib/fatalCloseMessage'
 import { hubOrigin } from '~/lib/hubSite'
 import { createImperativeRef } from '~/lib/imperativeRef'
+import { readWorkerKeyPin } from '~/lib/keyPinStore'
 import { canNotifyOnTabCompletion, getLayoutBridge, tabParentEligibility } from '~/lib/layout'
 import { createLogger } from '~/lib/logger'
 import { touchMruProvider } from '~/lib/mruAgentProviders'
@@ -185,6 +190,7 @@ import { useWorkerPrivateStreams } from './useWorkerPrivateStreams'
 import { useWorkerSection } from './useWorkerSection'
 import { isDefinitiveWorkspaceCreationError, useWorkspaceCreation } from './useWorkspaceCreation'
 import { useWorkspaceLoader } from './useWorkspaceLoader'
+import { createWorkerLifecycle } from './workerLifecycle'
 import { WorkspaceCenterFallback } from './WorkspaceCenterFallback'
 import { createWorkspaceSwitcher, pruneWorkspaceMru, readWorkspaceMru } from './workspaceSwitcher'
 
@@ -216,6 +222,8 @@ export const AppShell: Component = () => {
   // its user events. Neither one reads anything that the runtime creates.
   const keyPinConfirmDialog = createDialogState<KeyPinConfirmState>()
   const workerSection = useWorkerSection({
+    inspectLaunch,
+    onWorkerLifecycle: reviewWorkerUpdate,
     wakeWorkerStreams,
     workerTrustScope: auth.workerTrustScope,
     keyPinConfirmDialog,
@@ -1669,7 +1677,7 @@ export const AppShell: Component = () => {
       body: path,
       sourceTabTitle: undefined,
       destination: {
-        label: 'View folders',
+        label: 'View Folders',
         run: () => {
           if (current() && isWorkspaceMutatableById(workspaceId)) {
             launcher.open('agent', {
@@ -1734,7 +1742,7 @@ export const AppShell: Component = () => {
           body: formatErrorMessage(error, 'The pin request failed.'),
           sourceTabTitle: undefined,
           destination: {
-            label: 'Retry pin',
+            label: 'Retry Pin',
             run: () => void retry(),
           },
         }, error)
@@ -2706,6 +2714,57 @@ export const AppShell: Component = () => {
     return true
   }
   const startupBannerVisibleRef = createImperativeRef<(id: string) => boolean>()
+  const workerLifecycle = createWorkerLifecycle({
+    account: auth.workerTrustScope,
+    workers: workerSection.workers,
+    online: isWorkerAvailableForLaunch,
+    verifyWorkerKey: reviewSidebarWorkerKey,
+    sshHosts: workerSection.sshHosts,
+    sshActions: workerSection.sshHostActions,
+    local: createLocalWorkerController({ scope: auth.workerTrustScope }),
+    localId: distributedLocalWorkerId,
+    tabs: () => tabView.all(),
+    browserSession: id => browserStore.connection(id) === 'open'
+      ? browserStore.state(id)
+      : undefined,
+    layoutState,
+    renderedTabs: () => projection()?.renderedTabs ?? [],
+    tabLabel: tabDisplayLabel,
+    workspaces: () => workspaceStore.state.workspaces,
+    workerName: workerInfoStore.getName,
+    wake: wakeWorkerStreams,
+  })
+  onCleanup(auth.onAccountEnd(workerLifecycle.reset))
+  onCleanup(workerLifecycle.reset)
+
+  async function reviewSidebarWorkerKey(id: string, scope: WorkerTrustScope = auth.workerTrustScope()): Promise<void> {
+    const { signal, storageAccount } = scope
+    if (signal.aborted || !storageAccount)
+      return
+    try {
+      const { pin } = await readWorkerKeyPin(id, { accountId: storageAccount, signal })
+      signal.throwIfAborted()
+      if (pin)
+        await channelManager.openChannelForKeyReview(id, signal)
+      else
+        await channelManager.openChannelForFirstContactReview(id, signal)
+      if (auth.workerTrustScope() === scope && !signal.aborted)
+        privateStreams.reconnectNow(id)
+    }
+    catch (error) {
+      if (!signal.aborted)
+        log.debug('Worker key review did not complete', { workerId: id, error })
+    }
+  }
+
+  // The section creates these callbacks before the workspace projection exists.
+  function inspectLaunch(id: string, signal: AbortSignal) {
+    return workerLifecycle.inspectLaunch(id, signal)
+  }
+  function reviewWorkerUpdate(id: string) {
+    workerLifecycle.open(id, WorkerLifecycleAction.REFRESH_AND_RESTART)
+  }
+
   const restart = createAgentRestart({
     account: auth.workerTrustScope,
     view: tabView,
@@ -3200,6 +3259,7 @@ export const AppShell: Component = () => {
     workerNameFn: workerInfoStore.getName,
     isWorkerStreamOnline: workerOnline.isOnline,
     onAddTunnel: workerSection.openAddTunnel,
+    workerLifecycle,
     onRestartHermesGateway: workerId => restart.requestGatewayRestart(workerId),
     onDeregisterWorker: workerSection.openWorkerSettings,
     onRenameWorker: workerSection.renameWorker,
@@ -3227,15 +3287,7 @@ export const AppShell: Component = () => {
       onRetryStream: (workerId: string) => {
         privateStreams.reconnectNow(workerId)
       },
-      onVerifyWorkerKey: (workerId: string) => {
-        void channelManager.openChannelForKeyReview(workerId)
-          .then(() => {
-            privateStreams.reconnectNow(workerId)
-          })
-          .catch(() => {
-            // Rejection or review failure leaves the worker in key_pin_rejected state.
-          })
-      },
+      onVerifyWorkerKey: (workerId: string) => void reviewSidebarWorkerKey(workerId),
     },
     onRegisterWorker: workerSection.openRegisterWorker,
     workerReconnect,
@@ -3585,6 +3637,7 @@ export const AppShell: Component = () => {
                   />
 
                   <workerSection.Dialogs />
+                  <WorkerLifecycleDialog controller={workerLifecycle} />
 
                   <Show when={bootSplashMounted()}>
                     <div

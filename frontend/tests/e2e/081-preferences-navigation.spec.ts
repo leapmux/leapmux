@@ -147,7 +147,7 @@ test.describe('Preferences navigation', () => {
       // new deadline when it opens and displays the End now button.
       await elevateSessionViaAPI(hubUrl, session, TEST_ADMIN_PASSWORD)
       const dialog = await openAccountSettings(page)
-      await expect(dialog.getByRole('button', { name: 'End now' })).toBeVisible()
+      await expect(dialog.getByRole('button', { name: 'End Now' })).toBeVisible()
 
       await expectOriginalConnection()
 
@@ -192,7 +192,7 @@ test.describe('Preferences navigation', () => {
 
       await elevateSessionViaAPI(hubUrl, session, TEST_ADMIN_PASSWORD)
       const dialog = await openAccountSettings(page)
-      await expect(dialog.getByRole('button', { name: 'End now' })).toBeVisible()
+      await expect(dialog.getByRole('button', { name: 'End Now' })).toBeVisible()
       await expect(workspaceRow(page, workspaceId)).toBeVisible()
       await dialog.getByLabel('Close').click()
       await expect(dialog).toBeHidden()

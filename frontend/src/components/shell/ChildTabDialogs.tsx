@@ -53,7 +53,7 @@ export const SetTabParentDialog: Component<{
             }
           }}
         >
-          Set parent
+          Set Parent
         </button>
       </footer>
     </Dialog>
@@ -141,7 +141,7 @@ const ChildOpenDialogShell: Component<{
       <button type="button" class="outline" disabled={props.pending} onClick={() => props.onCancel()}>Cancel</button>
       <button type="button" disabled={!props.canSubmit} onClick={() => props.onSubmit()}>
         {props.unresolved
-          ? 'Check original request'
+          ? 'Check Original Request'
           : props.submitLabel}
       </button>
     </footer>
@@ -200,7 +200,7 @@ export const OpenChildFileDialog: Component<{
   return (
     <ChildOpenDialogShell
       title="Open file"
-      submitLabel="Open file"
+      submitLabel="Open File"
       pending={dialog.pending()}
       unresolved={props.unresolved()}
       canSubmit={dialog.canSubmit()}
@@ -243,7 +243,7 @@ export const OpenChildArtifactDialog: Component<{
   return (
     <ChildOpenDialogShell
       title="Open artifact as child tab"
-      submitLabel="Open artifact"
+      submitLabel="Open Artifact"
       pending={dialog.pending()}
       unresolved={isUnresolved()}
       canSubmit={dialog.canSubmit()}

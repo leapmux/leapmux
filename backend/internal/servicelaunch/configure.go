@@ -68,28 +68,28 @@ func (c *Controller) Preview(ctx context.Context, desired lifecycle.ServiceSpec)
 		changes = append(changes, "Windows stores the account password securely for noninteractive startup. LeapMux requests protected input and does not save the password.", elevation.Reason)
 	}
 
-	current, err := c.ReadSpec()
-	if err == nil {
-		// Repair and drift: state what differs from the saved
-		// specification and the native definition.
-		currentLaunch, validationErr := LaunchSpecFromService(current)
-		if validationErr != nil {
-			changes = append(changes, fmt.Sprintf("Repair: the saved specification is invalid: %v", validationErr))
-		} else {
-			native, inspectErr := c.Manager.Inspect(ctx, currentLaunch)
-			if inspectErr != nil {
-				return ConfigurationChange{}, inspectErr
-			}
-			if native.Installed && !native.DefinitionMatches {
-				changes = append(changes, "Repair: the installed definition differs from the saved specification and will be rewritten")
+	previous, err := c.previousLaunch(launch)
+	if err != nil {
+		return ConfigurationChange{}, err
+	}
+	if previous != nil {
+		native, err := c.Manager.Inspect(ctx, *previous)
+		if err != nil {
+			return ConfigurationChange{}, err
+		}
+		if !native.DefinitionMatches {
+			changes = append(changes, "Repair the missing or changed native definition")
+		}
+		if previous.Startup != desired.Startup {
+			changes = append(changes, "Remove the previous "+c.mechanism(previous.Startup)+" before installing the "+mechanism)
+			if previous.Startup == lifecycle.StartupBoot || c.Platform == "windows" {
+				elevation.Required = true
+				elevation.Reason = "Administrator authorization may be needed to remove the previous " + c.mechanism(previous.Startup) + ". " + elevation.Reason
 			}
 		}
-		if current.Startup != desired.Startup || current.Executable != desired.Executable ||
-			current.ConfigFile != desired.ConfigFile || current.AccountID != desired.AccountID {
-			changes = append(changes, "Changing the startup mode, account, executable, or runtime configuration requires a stopped instance")
+		if !lifecycle.ServiceSpec(*previous).Equal(desired) {
+			changes = append(changes, "Stop the instance before changing its startup configuration")
 		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return ConfigurationChange{}, fmt.Errorf("read the saved specification: %w", err)
 	}
 	return ConfigurationChange{
 		Spec:              desired,
@@ -135,6 +135,30 @@ func (c *Controller) definitionName(spec lifecycle.ServiceSpec) string {
 	return name
 }
 
+// previousLaunch uses the selected runtime fields for repair only after
+// verifying that the saved definition belongs to this exact instance.
+func (c *Controller) previousLaunch(desired LaunchSpec) (*LaunchSpec, error) {
+	current, err := c.ReadSpec()
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("servicelaunch: read the previous specification: %w", err)
+	}
+	if current.InstanceID != desired.InstanceID || current.Mode != desired.Mode || current.AccountID != desired.AccountID || current.AccountName != desired.AccountName || current.DataDirectory != desired.DataDirectory {
+		return nil, errors.New("servicelaunch: cannot replace a different saved native identity")
+	}
+	if _, err := lifecycle.ParseStartupKind(string(current.Startup)); err != nil {
+		return nil, fmt.Errorf("servicelaunch: repair the previous startup mode before replacing its mechanism: %w", err)
+	}
+	previous, err := LaunchSpecFromService(current)
+	if err != nil {
+		previous = desired
+		previous.Startup = current.Startup
+	}
+	return &previous, nil
+}
+
 // Apply performs a consented change: durably save the specification,
 // then install the native definition from it. A failure between the two
 // leaves a saved specification the next Apply repairs -- the
@@ -150,37 +174,41 @@ func (c *Controller) Apply(ctx context.Context, desired lifecycle.ServiceSpec) e
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	current, readErr := c.ReadSpec()
-	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
-		return fmt.Errorf("servicelaunch: read the previous specification: %w", readErr)
+	previous, err := c.previousLaunch(launch)
+	if err != nil {
+		return err
 	}
-	if readErr == nil && !current.Equal(desired) {
-		previous, err := LaunchSpecFromService(current)
-		if err != nil {
-			// Runtime fields may need repair. The valid desired launch can
-			// inspect the same native identity under the previous startup mode.
-			if current.InstanceID != desired.InstanceID || current.Mode != desired.Mode || current.AccountID != desired.AccountID || current.DataDirectory != desired.DataDirectory {
-				return fmt.Errorf("servicelaunch: cannot replace a different saved native identity: %w", err)
-			}
-			previous = launch
-			previous.Startup = current.Startup
-			if _, err := lifecycle.ParseStartupKind(string(previous.Startup)); err != nil {
-				return fmt.Errorf("servicelaunch: the previous startup mode must be repaired before its mechanism can be replaced: %w", err)
-			}
-		}
-		native, err := c.Manager.Inspect(ctx, previous)
+	// Reject a different operation before removing the old definition or saving the new one.
+	if prepared, ok := c.Manager.(*preparedManager); ok && !prepared.permitsChange(previous, launch) {
+		return errUnprepared
+	}
+	switching := previous != nil && previous.Startup != launch.Startup
+	if switching {
+		native, err := c.Manager.Inspect(ctx, *previous)
 		if err != nil {
 			return err
 		}
 		if native.Running {
-			return fmt.Errorf("servicelaunch: stop the instance before changing its startup configuration")
+			return errors.New("servicelaunch: stop the instance before changing its startup configuration")
 		}
-		// Keep the old specification until its mechanism is removed. If
-		// publication then fails, the old specification can repair it.
-		if current.Startup != desired.Startup {
-			if err := c.Manager.Remove(ctx, previous); err != nil {
-				return fmt.Errorf("servicelaunch: remove the previous startup mechanism: %w", err)
+	}
+	native, err := c.Manager.Inspect(ctx, launch)
+	if err != nil {
+		return err
+	}
+	if native.Running {
+		if previous != nil && lifecycle.ServiceSpec(*previous).Equal(desired) && native.Installed && native.DefinitionMatches {
+			if c.Platform == "windows" {
+				return errors.New("stop the instance and run enable again to refresh its Windows credentials")
 			}
+			return nil
+		}
+		return errors.New("servicelaunch: stop the instance before changing its startup configuration")
+	}
+	if switching {
+		// Preserve the saved selection until removal succeeds.
+		if err := c.Manager.Remove(ctx, *previous); err != nil {
+			return fmt.Errorf("servicelaunch: remove the previous startup mechanism: %w", err)
 		}
 	}
 	if err := c.SaveSpec(desired); err != nil {

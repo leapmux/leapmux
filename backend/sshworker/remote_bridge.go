@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -81,6 +82,7 @@ const (
 type BridgeErrorCode string
 
 const (
+	BridgeErrorWorkerPaused         BridgeErrorCode = "worker_paused"
 	BridgeErrorRegistrationRequired BridgeErrorCode = "registration_required"
 	BridgeErrorRegistrationFailed   BridgeErrorCode = "registration_failed"
 	BridgeErrorWorkerStartFailed    BridgeErrorCode = "worker_start_failed"
@@ -92,6 +94,9 @@ const (
 // BootstrapEnvelope is the single JSON line delivered on `_ssh-bridge` stdin
 // carrying private registration secrets and lifecycle directives.
 type BootstrapEnvelope struct {
+	AutomaticWorkerID      string `json:"automatic_worker_id,omitempty"`
+	PromotionIdentity      string `json:"promotion_identity,omitempty"`
+	automatic, refresh     bool
 	HubKey                 string              `json:"hub_key"`
 	WorkerName             string              `json:"worker_name"`
 	RegistrationKey        string              `json:"registration_key,omitempty"`
@@ -180,6 +185,9 @@ type BridgeSingleShotReply struct {
 }
 
 func classifyBridgeError(err error, fallback BridgeErrorCode) BridgeErrorCode {
+	if errors.Is(err, ErrWorkerPaused) {
+		return BridgeErrorWorkerPaused
+	}
 	if errors.Is(err, ErrRegistrationRequired) {
 		return BridgeErrorRegistrationRequired
 	}
@@ -341,7 +349,8 @@ func RunRemoteBridge(ctx context.Context, stdin io.Reader, stdout io.Writer, opt
 	}
 
 	br := bufio.NewReaderSize(stdin, 64*1024)
-	line, err := br.ReadBytes('\n')
+	line, err := br.ReadSlice('\n')
+	terminated := err == nil
 	if err != nil && !errors.Is(err, io.EOF) {
 		return fmt.Errorf("read bootstrap envelope: %w", err)
 	}
@@ -353,8 +362,17 @@ func RunRemoteBridge(ctx context.Context, stdin io.Reader, stdout io.Writer, opt
 	if err := json.Unmarshal(line, &env); err != nil {
 		return fmt.Errorf("parse bootstrap envelope: %w", err)
 	}
+	if env.TransportMode == BridgeTransportLifecycle {
+		if !terminated {
+			return ErrHostChanged
+		}
+		return runReviewedLifecycle(ctx, line, stdout)
+	}
 	if env.TransportMode == "" {
 		env.TransportMode = BridgeTransportBridge
+	}
+	if err := env.decodeTransport(); err != nil {
+		return err
 	}
 	mode, err := workerconfig.ParseEncryptionMode(env.EncryptionMode)
 	if err != nil {
@@ -439,10 +457,10 @@ func RunRemoteBridge(ctx context.Context, stdin io.Reader, stdout io.Writer, opt
 		}
 	}
 
-	switch env.TransportMode {
-	case BridgeTransportBridge:
+	if env.TransportMode == BridgeTransportBridge {
 		return runBridgeMode(ctx, br, stdinCloser, stdinNonPollableFile, stdout, env, canonicalDir, paths, opts, &registration)
-	case BridgeTransportDirect:
+	}
+	if env.TransportMode == BridgeTransportDirect {
 		return runDirectMode(ctx, br, stdout, env, canonicalDir, paths, opts, &registration)
 	}
 	return fmt.Errorf("unsupported transport_mode %q", env.TransportMode)
@@ -629,11 +647,28 @@ func runBridgeMode(
 		return err
 	}
 
-	bridgeLn, cleanupSocket, err := bindAndSwapBridgeSocket(ctx, socketDir, socketPath)
+	release := registration.releaseReset
+	if release == nil {
+		release, err = acquireOperationLockWithRetry(ctx, dataDir)
+		if err != nil {
+			return err
+		}
+	}
+	var bridgeLn net.Listener
+	var cleanupSocket func()
+	selectionErr := checkPromotionSelection(env, dataDir)
+	if selectionErr == nil {
+		bridgeLn, cleanupSocket, err = bindAndSwapBridgeSocket(ctx, socketDir, socketPath)
+	}
+	if registration.releaseReset == nil {
+		release()
+	}
 	if err != nil {
 		return err
 	}
-	defer cleanupSocket()
+	if cleanupSocket != nil {
+		defer cleanupSocket()
+	}
 
 	// Emit startup sentinel line before entering binary mux framing on stdout.
 	meta := BridgeStartupMeta{
@@ -704,6 +739,16 @@ func runBridgeMode(
 		}
 	}()
 
+	if selectionErr != nil {
+		payload, err := json.Marshal(BridgeControlEvent{Event: BridgeEventError, ErrorCode: classifyBridgeError(selectionErr, BridgeErrorInvalidRequest), Message: selectionErr.Error()})
+		if err != nil {
+			return err
+		}
+		if err := sess.SendControl(payload); err != nil {
+			return err
+		}
+		return selectionErr
+	}
 	// Forward every accepted Unix connection on bridgeSocket over mux streams.
 	var acceptWG sync.WaitGroup
 	acceptWG.Add(1)
@@ -1085,6 +1130,9 @@ func (r *remoteRegistration) ensure(
 	// Explicit stale-registration reset: validate registration_key BEFORE
 	// stopping any running Worker or clearing credentials.json so a malformed request
 	// cannot disrupt a healthy remote Worker.
+	if env.automatic && env.ResetStaleRegistration {
+		return nil, false, false, ErrWorkerPaused
+	}
 	if env.ResetStaleRegistration {
 		if strings.TrimSpace(env.RegistrationKey) == "" {
 			return nil, false, false, errors.New("reset_stale_registration requires a non-empty registration_key")
@@ -1098,6 +1146,9 @@ func (r *remoteRegistration) ensure(
 			}
 		}
 		defer release()
+		if err := checkPromotionSelection(env, dataDir); err != nil {
+			return nil, false, false, err
+		}
 		if env.ExpectedResetWorkerID != "" {
 			if err := checkResetWorker(wcfg, env.ExpectedResetWorkerID); err != nil {
 				return nil, false, false, err
@@ -1120,11 +1171,21 @@ func (r *remoteRegistration) ensure(
 				return nil, false, false, err
 			}
 		}
+		if marker, err := readPause(dataDir); err != nil {
+			return nil, false, false, err
+		} else if marker != nil {
+			if env.ExpectedResetWorkerID == "" || marker.WorkerID != env.ExpectedResetWorkerID {
+				return nil, false, false, ErrWorkerPaused
+			}
+			if err := clearPause(dataDir, marker.WorkerID, marker.AttemptID); err != nil {
+				return nil, false, false, err
+			}
+		}
 		if err := workerconfig.ClearRegistration(wcfg); err != nil {
 			return nil, false, false, fmt.Errorf("clear stale registration: %w", err)
 		}
 	} else {
-		releaseLocks, reused, err := acquireStateLocks(ctx, wcfg, dataDir, paths, targetHubURL, opts.StopTimeout)
+		releaseLocks, reused, err := acquireStateLocks(ctx, wcfg, dataDir, paths, targetHubURL, opts.StopTimeout, env)
 		if err != nil {
 			return nil, false, false, err
 		}
@@ -1188,6 +1249,7 @@ func acquireStateLocks(
 	paths lifecycle.Paths,
 	targetHubURL string,
 	stopTimeout time.Duration,
+	env BootstrapEnvelope,
 ) (release func(), reused *workerconfig.State, err error) {
 	owner := lifecycle.NewDirectoryOwner(lifecycle.RoleWorker, dataDir)
 	bo := backoffutil.NewBackoff(25*time.Millisecond, 500*time.Millisecond, 0)
@@ -1202,7 +1264,7 @@ func acquireStateLocks(
 		if loadErr != nil {
 			return nil, nil, fmt.Errorf("load credentials.json: %w", loadErr)
 		}
-		if existing != nil && existing.Registered() && huburl.Same(existing.HubURL, targetHubURL) {
+		if !env.automatic && env.PromotionIdentity == "" && existing != nil && existing.Registered() && huburl.Same(existing.HubURL, targetHubURL) {
 			return nil, existing, nil
 		}
 
@@ -1217,6 +1279,10 @@ func acquireStateLocks(
 			return nil, nil, opErr
 		}
 
+		if err := checkPromotionSelection(env, dataDir); err != nil {
+			opRelease()
+			return nil, nil, err
+		}
 		// A peer may have registered between the first read and the lock.
 		// Recheck before stopping a Worker that now has usable credentials.
 		peer, loadErr := wcfg.LoadState()
@@ -1224,11 +1290,27 @@ func acquireStateLocks(
 			opRelease()
 			return nil, nil, fmt.Errorf("load credentials.json: %w", loadErr)
 		}
+		if env.automatic {
+			// A fresh target may finish pending registration or request a key.
+			// Never replace a previously linked Worker on an unattended attempt.
+			if env.AutomaticWorkerID != "" && (peer == nil || peer.WorkerID != env.AutomaticWorkerID) {
+				opRelease()
+				return nil, nil, ErrHostChanged
+			}
+			if peer != nil {
+				if _, err := peer.UsableKeypair(); err != nil {
+					opRelease()
+					return nil, nil, err
+				}
+			}
+		}
 		if peer != nil && peer.Registered() && huburl.Same(peer.HubURL, targetHubURL) {
 			opRelease()
 			return nil, peer, nil
 		}
-		stopRunningWorkerIfHeld(ctx, dataDir, paths, stopTimeout)
+		if !env.automatic || peer != nil {
+			stopRunningWorkerIfHeld(ctx, dataDir, paths, stopTimeout)
+		}
 		lease, leaseErr := lifecycle.AcquireDirectory(owner, lifecycle.RoleWorker, dataDir)
 		if leaseErr != nil {
 			opRelease()
@@ -1289,6 +1371,26 @@ func wakeOrSpawnDetachedWorker(
 		return fmt.Errorf("acquire worker start lock: %w", err)
 	}
 	defer releaseOp()
+	if err := checkPromotionSelection(env, dataDir); err != nil {
+		return err
+	}
+	candidate, err := reviewedPromotion(env, dataDir)
+	if err != nil {
+		return err
+	}
+	if candidate != nil {
+		defer func() { _ = candidate.Close() }()
+	}
+	marker, err := readPause(dataDir)
+	if err != nil {
+		return err
+	}
+	if marker != nil {
+		state, err := (&workerconfig.Config{DataDir: dataDir}).UsableRegistration()
+		if err != nil || state.WorkerID != marker.WorkerID {
+			return ErrWorkerPaused
+		}
+	}
 
 	cleanedName := validate.CleanName(env.WorkerName)
 	if env.RestartWorker {
@@ -1316,34 +1418,62 @@ func wakeOrSpawnDetachedWorker(
 			}
 		}
 		if reconnected {
+			if marker != nil {
+				return clearPause(dataDir, marker.WorkerID, marker.AttemptID)
+			}
 			return nil
 		}
 	}
 
+	if err := checkPromotionSelection(env, dataDir); err != nil {
+		return err
+	}
+	if candidate != nil {
+		info, err := candidate.Stat()
+		if err != nil || !sameSelectedFile(info, candidate.Name()) {
+			return ErrHostChanged
+		}
+		opts.Executable = candidate.Name()
+	}
+	if _, err = spawnDetachedWorker(ctx, env, dataDir, opts, nil); err != nil {
+		return err
+	}
+	if candidate != nil {
+		if err := promoteUpdatedWorker(candidate, promotionPath(dataDir, env.HubKey)); err != nil {
+			return err
+		}
+	}
+	if marker != nil {
+		return clearPause(dataDir, marker.WorkerID, marker.AttemptID)
+	}
+	return nil
+}
+
+func spawnDetachedWorker(ctx context.Context, env BootstrapEnvelope, dataDir string, opts RemoteBridgeOptions, replacement *replacementLaunch) (string, error) {
 	stateDir, err := accountpaths.StateDirForDataDir(dataDir)
 	if err != nil {
-		return fmt.Errorf("resolve remote worker state directory: %w", err)
+		return "", fmt.Errorf("resolve remote worker state directory: %w", err)
 	}
 	if err := atomicfile.MkdirAllPrivate(stateDir); err != nil {
-		return fmt.Errorf("create remote worker state directory: %w", err)
+		return "", fmt.Errorf("create remote worker state directory: %w", err)
 	}
 
 	// Ensure isolated worker.yaml exists so the spawned Worker never reads an
 	// unrelated ~/.config/leapmux/worker/worker.yaml.
 	workerConfigPath := filepath.Join(stateDir, "worker.yaml")
-	if _, statErr := os.Stat(workerConfigPath); errors.Is(statErr, os.ErrNotExist) {
+	if _, statErr := os.Stat(workerConfigPath); replacement == nil && errors.Is(statErr, os.ErrNotExist) {
 		if writeErr := atomicfile.WriteFile(workerConfigPath, []byte("{}\n"), 0o600); writeErr != nil {
-			return fmt.Errorf("write isolated worker.yaml: %w", writeErr)
+			return "", fmt.Errorf("write isolated worker.yaml: %w", writeErr)
 		}
 	}
 
 	// Sync the gateway-managed display name into worker.db before spawning so
 	// offline renames and SshHostDialog/CLI updates override any stale persisted
 	// name from an earlier online RenameWorker call.
-	if cleanedName != "" {
+	if cleanedName := validate.CleanName(env.WorkerName); replacement == nil && cleanedName != "" {
 		dbPath := (&workerconfig.Config{DataDir: dataDir}).DBPath()
 		if err := workerdb.SaveDisplayName(ctx, dbPath, cleanedName); err != nil {
-			return fmt.Errorf("persist ssh worker display name: %w", err)
+			return "", fmt.Errorf("persist ssh worker display name: %w", err)
 		}
 	}
 
@@ -1356,7 +1486,7 @@ func wakeOrSpawnDetachedWorker(
 			var exeErr error
 			exe, exeErr = os.Executable()
 			if exeErr != nil {
-				return fmt.Errorf("resolve current executable: %w", exeErr)
+				return "", fmt.Errorf("resolve current executable: %w", exeErr)
 			}
 		}
 		args := defaultRemoteWorkerArgs(dataDir, env.EncryptionMode, workerConfigPath, env.WorkerName)
@@ -1370,10 +1500,13 @@ func wakeOrSpawnDetachedWorker(
 		ephemeralSetup = "1"
 	}
 	cmd.Env = append(cmd.Environ(), EphemeralSetupEnv+"="+ephemeralSetup, SshManagedEnv+"=1")
+	if replacement != nil {
+		cmd.Env = append(cmd.Env, RestartOperationEnv+"="+replacement.operation)
+	}
 	logPath := filepath.Join(stateDir, "worker.log")
 	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 	if err != nil {
-		return fmt.Errorf("open worker.log: %w", err)
+		return "", fmt.Errorf("open worker.log: %w", err)
 	}
 	cmd.Stdin = nil
 	cmd.Stdout = logFile
@@ -1382,14 +1515,30 @@ func wakeOrSpawnDetachedWorker(
 
 	if err := cmd.Start(); err != nil {
 		_ = logFile.Close()
-		return fmt.Errorf("spawn detached worker: %w", err)
+		return "", fmt.Errorf("spawn detached worker: %w", err)
 	}
 	_ = logFile.Close()
 
 	// Wait for the spawned PID to report ProcessRunning on its authenticated
 	// endpoint. The startup context survives stdin EOF while the child publishes
 	// its token, record and status endpoint.
-	return waitForSpawnedWorkerReady(cmd, dataDir, opts.StartupObserveTimeout, env.Ephemeral)
+	if replacement == nil {
+		return "", waitForSpawnedWorkerReady(cmd, dataDir, opts.StartupObserveTimeout, env.Ephemeral)
+	}
+	var id string
+	err = observeSpawnedWorker(cmd, opts.StartupObserveTimeout, false, func(ctx context.Context, pid int) (bool, error) {
+		status, err := lifecycle.Observe(ctx, dataDir)
+		if err != nil || !matchesWorker(status, replacement.state, pid) || *status.Attempt.ID == replacement.previous {
+			return false, err
+		}
+		current, err := (&workerconfig.Config{DataDir: dataDir}).UsableRegistration()
+		if err != nil || !reflect.DeepEqual(current, replacement.state) {
+			return false, ErrHostChanged
+		}
+		id = *status.Attempt.ID
+		return true, nil
+	})
+	return id, err
 }
 
 func defaultRemoteWorkerArgs(dataDir, encryptionMode, workerConfigPath, workerName string) []string {
@@ -1407,6 +1556,12 @@ func defaultRemoteWorkerArgs(dataDir, encryptionMode, workerConfigPath, workerNa
 }
 
 func waitForSpawnedWorkerReady(cmd *exec.Cmd, dataDir string, timeout time.Duration, killOnTimeout bool) error {
+	return observeSpawnedWorker(cmd, timeout, killOnTimeout, func(ctx context.Context, pid int) (bool, error) {
+		return lifecycle.ProcessReportsRunning(ctx, dataDir, pid)
+	})
+}
+
+func observeSpawnedWorker(cmd *exec.Cmd, timeout time.Duration, killOnTimeout bool, ready func(context.Context, int) (bool, error)) error {
 	startupCtx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
@@ -1433,7 +1588,7 @@ func waitForSpawnedWorkerReady(cmd *exec.Cmd, dataDir string, timeout time.Durat
 	}
 
 	for {
-		running, obsErr := lifecycle.ProcessReportsRunning(startupCtx, dataDir, pid)
+		running, obsErr := ready(startupCtx, pid)
 		if running {
 			return nil
 		}
@@ -1486,6 +1641,13 @@ func monitorWorkerLiveness(ctx context.Context, dataDir string, paths lifecycle.
 				continue
 			}
 			if !held {
+				busy, err := lifecycle.ProbeLockAt(paths.OperationLock)
+				if err != nil || busy {
+					continue
+				}
+				if running, err := lifecycle.ProbeRuntimeLock(paths); err != nil || running {
+					continue
+				}
 				reason := BridgeExitReasonExited
 				if _, statErr := os.Stat(wcfg.StatePath()); errors.Is(statErr, os.ErrNotExist) {
 					reason = BridgeExitReasonWorkerDeleted

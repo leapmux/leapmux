@@ -2,8 +2,11 @@ syntax = "proto3";
 package leapmux.v1;
 
 import "leapmux/v1/access.proto";
+import "leapmux/v1/agent.proto";
 import "leapmux/v1/build_info.proto";
+import "leapmux/v1/common.proto";
 import "leapmux/v1/setup.proto";
+import "leapmux/v1/ssh_types.proto";
 
 // WorkerSystemService answers questions about the Worker itself. Served by the
 // Worker inside an E2EE channel.
@@ -47,6 +50,123 @@ service WorkerSystemService {
   rpc RestartHermesGateway(RestartHermesGatewayRequest) returns (RestartHermesGatewayResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
   }
+  rpc ReviewWorkerLifecycle(ReviewWorkerLifecycleRequest) returns (ReviewWorkerLifecycleResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
+  }
+  rpc ApplyWorkerLifecycle(ApplyWorkerLifecycleRequest) returns (ApplyWorkerLifecycleResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
+  }
+  rpc StageSshWorkerRefresh(StageSshWorkerRefreshRequest) returns (StageSshWorkerRefreshResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
+  }
+  rpc DiscardSshWorkerRefresh(DiscardSshWorkerRefreshRequest) returns (DiscardSshWorkerRefreshResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
+  }
+  rpc ApplySshWorkerLifecycle(ApplySshWorkerLifecycleRequest) returns (ApplySshWorkerLifecycleResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
+  }
+}
+
+enum WorkerLaunchKind {
+  WORKER_LAUNCH_KIND_UNSPECIFIED = 0;
+  WORKER_LAUNCH_KIND_LOGIN = 1;
+  WORKER_LAUNCH_KIND_BOOT = 2;
+  WORKER_LAUNCH_KIND_FOREGROUND = 3;
+  WORKER_LAUNCH_KIND_CONTAINER = 4;
+  WORKER_LAUNCH_KIND_SSH = 5;
+  WORKER_LAUNCH_KIND_DESKTOP = 6;
+  WORKER_LAUNCH_KIND_COMBINED = 7;
+  WORKER_LAUNCH_KIND_EPHEMERAL = 8;
+  WORKER_LAUNCH_KIND_PRIVILEGED = 9;
+}
+
+enum WorkerLifecycleAction {
+  WORKER_LIFECYCLE_ACTION_UNSPECIFIED = 0;
+  WORKER_LIFECYCLE_ACTION_RESTART = 1;
+  WORKER_LIFECYCLE_ACTION_STOP = 2;
+  WORKER_LIFECYCLE_ACTION_REFRESH_AND_RESTART = 3;
+}
+
+enum WorkerLifecycleOutcome {
+  WORKER_LIFECYCLE_OUTCOME_UNSPECIFIED = 0;
+  WORKER_LIFECYCLE_OUTCOME_ACCEPTED = 1;
+  WORKER_LIFECYCLE_OUTCOME_STALE = 2;
+  WORKER_LIFECYCLE_OUTCOME_BUSY = 3;
+  WORKER_LIFECYCLE_OUTCOME_UNAVAILABLE = 4;
+  WORKER_LIFECYCLE_OUTCOME_UNCONFIRMED = 5;
+  WORKER_LIFECYCLE_OUTCOME_STOPPED = 6;
+  WORKER_LIFECYCLE_OUTCOME_START_FAILED = 7;
+}
+
+message WorkerLifecycleTab {
+  TabIdent tab = 1;
+  AgentActivityState activity = 2;
+  uint32 active_tasks = 3;
+  uint32 terminal_processes = 4;
+  bool live = 5;
+}
+
+message ReviewWorkerLifecycleRequest {
+  WorkerLifecycleAction action = 1;
+  string attempt_id = 2;
+  string stage_id = 3;
+}
+
+message ReviewWorkerLifecycleResponse {
+  string review_id = 1;
+  string attempt_id = 2;
+  string operation_id = 3;
+  repeated WorkerLifecycleTab tabs = 4;
+  uint32 bridge_count = 5;
+  uint32 valid_for_seconds = 6;
+}
+
+message ApplyWorkerLifecycleRequest {
+  string review_id = 1;
+}
+
+message ApplyWorkerLifecycleResponse {
+  WorkerLifecycleOutcome outcome = 1;
+}
+
+message SshWorkerLifecycleTarget {
+  string host_id = 1;
+  SshHostConfig config = 2;
+  uint64 generation = 3;
+  string runtime_id = 4;
+  string worker_id = 5;
+  string attempt_id = 6;
+}
+
+message StageSshWorkerRefreshRequest {
+  SshWorkerLifecycleTarget target = 1;
+  string stage_id = 2;
+}
+
+message StageSshWorkerRefreshResponse {
+  BuildInfo build = 1;
+  SshErrorCode ssh_error = 2;
+}
+
+message DiscardSshWorkerRefreshRequest {
+  string stage_id = 1;
+  string host_id = 2;
+}
+
+message DiscardSshWorkerRefreshResponse {}
+
+message ApplySshWorkerLifecycleRequest {
+  SshWorkerLifecycleTarget target = 1;
+  string review_id = 2;
+  WorkerLifecycleAction action = 3;
+  BuildInfo refresh_build = 4;
+  string stage_id = 5;
+}
+
+message ApplySshWorkerLifecycleResponse {
+  WorkerLifecycleOutcome outcome = 1;
+  string replacement_attempt_id = 2;
+  SshErrorCode ssh_error = 3;
 }
 
 enum GatewayReviewRefusal {
@@ -126,6 +246,12 @@ message GetWorkerSystemInfoResponse {
   bool ssh_available = 7;
   // Whether this Worker was launched by `_ssh-bridge` as a remote SSH Worker.
   bool ssh_managed = 8;
+  WorkerLaunchKind launch_kind = 9;
+  string attempt_id = 10;
+  string restart_operation_id = 11;
+  // The caller can request these reviews on this launch. Each operation
+  // still requires a fresh review and confirmation on the same channel.
+  repeated WorkerLifecycleAction reviewable_lifecycle_actions = 12;
 }
 
 message RenameWorkerRequest {

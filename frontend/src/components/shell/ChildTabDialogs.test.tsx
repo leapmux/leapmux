@@ -49,7 +49,7 @@ describe('OpenChildFileDialog', () => {
         />
       </WorkerRegistryProvider>
     ))
-    const submit = screen.getByRole('button', { name: 'Open file' })
+    const submit = screen.getByRole('button', { name: 'Open File' })
     expect(screen.getByRole('radio', { name: 'Top-level' })).toHaveAttribute('aria-checked', 'true')
     expect(submit).toBeDisabled()
     fireEvent.click(submit)
@@ -102,7 +102,7 @@ describe('OpenChildFileDialog', () => {
     fireEvent.input(screen.getByRole('textbox', { name: 'File' }), {
       target: { value: 'README.md' },
     })
-    const submit = screen.getByRole('button', { name: 'Open file' })
+    const submit = screen.getByRole('button', { name: 'Open File' })
     expect(submit).toBeDisabled()
 
     setWorkingDir('/repo/subdirectory')
@@ -123,7 +123,7 @@ describe('OpenChildFileDialog', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('Worker list unavailable')
 
     open.mockRejectedValueOnce(new Error('File unavailable'))
-    const submit = screen.getByRole('button', { name: 'Open file' })
+    const submit = screen.getByRole('button', { name: 'Open File' })
     fireEvent.click(submit)
     expect(screen.queryByRole('alert')).toBeNull()
     expect(await screen.findByRole('alert')).toHaveTextContent('File unavailable')
@@ -151,7 +151,7 @@ describe('OpenChildArtifactDialog', () => {
 
     expect(screen.getByText('Release Checklist')).toBeVisible()
     expect(screen.getByRole('button', { name: 'Cancel' })).toHaveClass('outline')
-    const submit = screen.getByRole('button', { name: 'Open artifact' })
+    const submit = screen.getByRole('button', { name: 'Open Artifact' })
     expect(submit).toBeEnabled()
     expect(submit).not.toHaveClass('outline')
 

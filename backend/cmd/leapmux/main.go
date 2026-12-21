@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
 	"os"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/logging"
 	"github.com/leapmux/leapmux/internal/servicelaunch"
+	"github.com/leapmux/leapmux/sshworker"
 	"github.com/leapmux/leapmux/util/procutil"
 	"github.com/leapmux/leapmux/util/version"
 	"github.com/leapmux/leapmux/worker"
@@ -33,6 +35,19 @@ func defaultCLIRunners() cliRunners {
 }
 
 func main() {
+	launch := takeWorkerLaunch()
+	if len(os.Args) > 1 && os.Args[1] == "--worker-preflight" {
+		if err := runWorkerPreflight(os.Args[2:], os.Stdout); err != nil {
+			os.Exit(reportEntryFailure(os.Stderr, err))
+		}
+		os.Exit(0)
+	}
+	if len(os.Args) > 1 && os.Args[1] == workerChildFlag {
+		if err := runWorkerChildEntry(os.Args[1:]); err != nil {
+			os.Exit(reportEntryFailure(os.Stderr, err))
+		}
+		os.Exit(0)
+	}
 	if code, handled := runConsoleHelper(os.Args[1:], os.Stdin, [2]io.Writer{os.Stdout, os.Stderr}); handled {
 		os.Exit(code)
 	}
@@ -60,7 +75,10 @@ func main() {
 	var cachedRoot *cobra.Command
 	getRoot := func() *cobra.Command {
 		if cachedRoot == nil {
-			cachedRoot = newRootCommand(defaultCLIRunners())
+			runners := defaultCLIRunners()
+			runners.modes.foreground.WorkerLaunch = launch
+			runners.modes.foreground.WorkerArgs = os.Args[1:]
+			cachedRoot = newRootCommand(runners)
 		}
 		return cachedRoot
 	}
@@ -84,4 +102,20 @@ func reportEntryFailure(stderr io.Writer, err error) int {
 	failure := cli.FromError(err)
 	(&cli.Printer{Out: io.Discard, Err: stderr}).Failure(failure)
 	return failure.ExitCode()
+}
+
+func runWorkerPreflight(args []string, w io.Writer) error {
+	if len(args) > 0 {
+		if len(args) < 3 || args[0] != "daemon" || args[1] != "worker" || args[2] != "run" {
+			return errors.New("expected a Worker run command")
+		}
+		cfg, _, err := loadLifecycleCommand("worker", "run", args[3:])
+		if err != nil {
+			return err
+		}
+		if err := cfg.preflightWorker(); err != nil {
+			return err
+		}
+	}
+	return sshworker.WriteWorkerPreflight(w)
 }

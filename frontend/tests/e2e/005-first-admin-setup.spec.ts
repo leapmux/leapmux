@@ -18,7 +18,7 @@ async function submitSetupForm(page: Page, username: string, displayName: string
   await page.getByLabel('New Password').fill('strongpass1')
   await page.getByLabel('Confirm Password').fill('strongpass1')
   await solveCaptchaViaUI(page)
-  await page.getByRole('button', { name: 'Create account' }).click()
+  await page.getByRole('button', { name: 'Create Account' }).click()
 }
 
 /**
@@ -129,7 +129,7 @@ test.describe('First-admin setup', () => {
     // form asks the first administrator for a credential it will not use.
     await expect(page.getByLabel('New Password')).toHaveCount(0)
     await solveCaptchaViaUI(page)
-    await page.getByRole('button', { name: 'Sign up with passkey' }).click()
+    await page.getByRole('button', { name: 'Sign Up with Passkey' }).click()
     await expect(page).toHaveURL(/\/$/)
 
     const cookie = await readSessionCookie(page, 'the passkey setup')

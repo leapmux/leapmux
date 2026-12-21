@@ -89,11 +89,11 @@ Open **Developer tools** in Preferences or choose **Developer tools…** from a 
 
 Turn on **Terminal** for CLI commands and shell completions. Turn on **Coding agents** for bundled Agent Skills. A dot beside **Developer tools** indicates a known issue with an enabled capability. The menu checks existing connections only. Open the panel or select **Refresh** to check the fleet.
 
-Select an issue count to open the relevant section. **Fix** repairs one capability. **Fix all** includes all available repairs across machines. Confirm replacements once. Open **Changes** for the affected files and backup paths.
+Select an issue count to open the relevant section. **Fix** repairs one capability. **Fix All** includes all available repairs across machines. Confirm replacements once. Open **Changes** for the affected files and backup paths.
 
 Turning Terminal off removes the current installation’s startup lines and scripts. If a Nushell or Elvish import remains or LeapMux cannot check it, LeapMux keeps an inactive file so the shell can start. Review imports from older installations yourself. If an editor restores an obsolete import, remove that line or enable Terminal again for the current installation.
 
-If a change fails, LeapMux tries to restore the affected files. If restoration fails, follow the instructions beside the machine. Use **Copy backup path** and **Copy path** to locate the original and the destination.
+If a change fails, LeapMux tries to restore the affected files. If restoration fails, follow the instructions beside the machine. Use **Copy Backup Path** and **Copy Path** to locate the original and the destination.
 
 [Set up developer tools](/docs/using/cli-guide/#set-up-developer-tools) · [Command reference](/docs/reference/commands/devtools/)
 
@@ -114,18 +114,20 @@ Adjust terminal font size and background opacity across tiled tabs, floating win
 
 ## Desktop
 
+On the owning Desktop device, **Stop Worker…** turns off **Run local Worker on this device** for this Hub account after one review. It locks SSH credentials and disconnects bridges. Re-enable it in **Preferences → Desktop** to reuse the registration. Restart Desktop to replace the process that hosts this Worker. The Preferences switch, mode switch and quit prompts remain separate.
+
 {{< tip-of-the-day >}}
 Using LeapMux Desktop with a remote Hub? Enable Run local Worker on this device in Preferences → Desktop to run local agents too.
 {{< /tip-of-the-day >}}
 
 Shown in **LeapMux Desktop** only (hidden in web browsers). Five rows are dual-tier, one device-local row configures interactive SSH authentication, and Distributed mode adds one device-local row for running a local Worker on your workstation:
 
-- **Run local Worker on this device** *(Distributed mode only, device-local, default **Off**)* — runs an embedded local Worker inside LeapMux Desktop for your signed-in account (stored in a per-Hub, per-user isolated data directory) with SSH gateway support always enabled. Use it to run local coding agents, terminals, and [SSH host](/docs/using/ssh-hosts/) connections from your workstation against a remote Hub. You can also turn it on inline from **Connect SSH host** (when no SSH-capable Worker is online), **Register worker** (via **Use this computer instead? → Run local Worker** whenever it is disabled), or the **Agent** or **Terminal** launcher (when no Worker is online). Turning it off, signing out, switching modes, or quitting stops the local Worker (with two-click confirmation if agents or terminals are active) and disconnects its bridged SSH hosts. On macOS, Desktop prompts for Full Disk Access if needed to browse protected folders.
-- **Interactive SSH authentication** *(device-local, stored in `desktop.json`, default **On**)* — allows LeapMux Desktop's local Worker to prompt for SSH key passphrases, server passwords, PAM `keyboard-interactive` challenges, and FIDO2 security-key touches or PINs on **OpenSSH 8.5 or newer**. Turn it off globally to force `BatchMode=yes` on every SSH host (or restrict individual hosts under **Connect SSH host → Advanced options**). Includes:
+- **Run local Worker on this device** *(Distributed mode only, device-local, default **Off**)* — runs an embedded local Worker inside LeapMux Desktop for your signed-in account (stored in a per-Hub, per-user isolated data directory) with SSH gateway support always enabled. Use it to run local coding agents, terminals, and [SSH host](/docs/using/ssh-hosts/) connections from your workstation against a remote Hub. You can also turn it on inline from **Connect SSH host** (when no SSH-capable Worker is online), **Register worker** (via **Use this computer instead? → Run Local Worker** whenever it is disabled), or the **Agent** or **Terminal** launcher (when no Worker is online). Turning it off, signing out, switching modes, or quitting stops the local Worker (with two-click confirmation if agents or terminals are active) and disconnects its bridged SSH hosts. On macOS, Desktop prompts for Full Disk Access if needed to browse protected folders.
+- **Interactive SSH authentication** *(device-local, stored in `desktop.json`, default **On**)* — allows LeapMux Desktop's local Worker to prompt for SSH key passphrases, server passwords, PAM `keyboard-interactive` challenges, and FIDO2 security-key touches or PINs on **OpenSSH 8.5 or newer**. Turn it off globally to force `BatchMode=yes` on every SSH host (or restrict individual hosts under **Connect SSH host → Advanced Options**). Includes:
   - **Idle timeout** (`15 min`, `1 hour`, `4 hours` default, or `Until quit`) — expires an unlocked key after inactivity; the idle timer pauses while any active SSH bridge or parked Test session uses that key.
   - **Maximum key lifetime** (`4 hours`, `8 hours`, `12 hours` default, or `Until quit`) — wall-clock limit for unlocked session credentials, enforced across OS sleep.
   - **Lock on sleep or screen lock** (default **Off**) — wipes unlocked in-memory keys and session passwords when the computer sleeps or locks.
-  - **Lock now** and live unlocked counts — immediately clears the in-memory session vault without deleting entries saved in your OS keyring.
+  - **Lock Now** and live unlocked counts — immediately clears the in-memory session vault without deleting entries saved in your OS keyring.
   - **Diagnostics** and **Refresh** — shows the detected OpenSSH version (with a warning below OpenSSH 8.5), upstream SSH agent status, and OS keyring availability.
 - **Tray icon** (Linux/Windows) / **Menu bar icon** (macOS) — default **Off**. Keeps LeapMux accessible when no window is open. On Linux, requires `libayatana-appindicator3`; if unavailable, closing and minimizing keep standard window behavior.
 - **When you close the window** — **Hide to the tray / menu bar** (default) or **Quit LeapMux** (shown when the tray icon is enabled).
@@ -147,7 +149,7 @@ Settings for external editors, downloads, and the directory picker:
 
 | Setting | Scope | Control | Default | What it does |
 | --- | --- | --- | --- | --- |
-| **Preferred application** (desktop only) | This device | Validated text input (also set from **Open in …**) | Blank (first detected editor) | Accepts a supported editor or file-manager ID (for example, `vscode`) used by `⇧⌘E` / `Ctrl+Shift+E`; leave blank to fall back to the first detected editor. |
+| **Preferred application** (desktop only) | This device | Validated text input (also set from **Open In …**) | Blank (first detected editor) | Accepts a supported editor or file-manager ID (for example, `vscode`) used by `⇧⌘E` / `Ctrl+Shift+E`; leave blank to fall back to the first detected editor. |
 | **Reveal after download** (desktop only) | This device | Toggle (also in save dialog) | On | Highlights saved files in Finder, Explorer, or your Linux file manager. |
 | **Hidden files in directory picker** | Dual-tier | Toggle (also in directory picker) | On | Lists dotfiles inside the **Working Directory** picker. |
 

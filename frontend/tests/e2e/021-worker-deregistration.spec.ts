@@ -237,7 +237,7 @@ test.describe('Worker Status Indicator', () => {
       await waitForWorkerOffline(separateHubWorker)
       await expect.poll(() => counts.evaluate(events => events.redial)).toBeGreaterThan(0)
       await expect(row.locator('[data-status="disconnected"]')).toBeVisible()
-      const retry = section.getByRole('button', { name: /^Refresh status for / })
+      const retry = section.getByRole('button', { name: /^Refresh Status for / })
       await retry.focus()
       const redialsBeforeRetry = await counts.evaluate(events => events.redial)
       const listing = page.waitForResponse(response => response.url().endsWith('/ListWorkers'))
@@ -272,7 +272,7 @@ test.describe('Worker Status Indicator', () => {
       await expect(row.locator('[data-status="connected"]')).toBeVisible()
       await stopWorker(separateHubWorker)
       try {
-        const retry = section.getByRole('button', { name: /^Refresh status for / })
+        const retry = section.getByRole('button', { name: /^Refresh Status for / })
         await expect(retry).toBeInViewport()
         expect(await section.getByTestId('worker-list').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
         for (const colorScheme of ['light', 'dark'] as const) {
@@ -287,7 +287,7 @@ test.describe('Worker Status Indicator', () => {
         const box = (await row.boundingBox())!
         const hold = await touchDown(page, box.x + position.x, box.y + position.y)
         try {
-          await expect(row.getByRole('menuitem', { name: 'Refresh status' })).toBeVisible()
+          await expect(row.getByRole('menuitem', { name: 'Refresh Status' })).toBeVisible()
         }
         finally {
           await hold.end()

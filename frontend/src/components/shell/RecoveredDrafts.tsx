@@ -14,7 +14,7 @@ export function RecoveredDrafts(props: { drafts: DraftTabStore }) {
             <div class={styles.recoveredDraftRow}>
               <textarea readOnly rows={3} value={row.text} aria-label="Recovered draft" />
               <div class={actionsFooter}>
-                <button type="button" onClick={() => void copyTextToClipboard(row.text)}>Copy text</button>
+                <button type="button" onClick={() => void copyTextToClipboard(row.text)}>Copy Text</button>
                 <button type="button" class="outline" onClick={() => props.drafts.discardText(row.id)}>Discard</button>
               </div>
             </div>

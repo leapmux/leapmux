@@ -192,7 +192,7 @@ export const ElevateForm: Component<{
       <Show when={passkeyAvailable()}>
         <div class={actionsFooter}>
           <button type="button" onClick={submitPasskey} disabled={busy()} data-testid="elevate-passkey">
-            Verify with passkey
+            Verify with Passkey
           </button>
         </div>
       </Show>

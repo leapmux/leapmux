@@ -244,7 +244,7 @@ const LocationItems: Component<{
     try {
       const result = await pins.preparePin(workspace, props.workerId, props.path)
       if (accountCurrent() && result.kind === 'unknown')
-        showWarnToast('The Hub did not confirm the pin. Use Retry pin change in the workspace.')
+        showWarnToast('The Hub did not confirm the pin. Use Retry Pin Change in the workspace.')
     }
     catch (error) {
       if (accountCurrent())

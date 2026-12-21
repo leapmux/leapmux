@@ -140,6 +140,13 @@ function makeOpen(opts?: {
 useTestStorage()
 
 describe('channelOpen', () => {
+  it('refuses a pinned open without a matching durable key before handshake', async () => {
+    const { open, scope, session } = openHarness()
+    await expect(open.openUncached('unseen', scope, 'pinned')).rejects.toThrow('A pinned connection requires a previously verified Worker key.')
+    await expect(open.openUncached('unseen', scope, 'pinned', undefined, scope, { pin: null, removalRevision: 0 })).rejects.toThrow('The Worker key changed or was removed. Verify it separately.')
+    expect(session.beginHandshake).not.toHaveBeenCalled()
+  })
+
   it('adopts a negotiated budget within the allowed range in resolveMessageLimits', () => {
     const open = makeOpen()
     const negotiated = MAX_CHUNK_SIZE + 100

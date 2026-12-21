@@ -31,31 +31,31 @@ Click **+** or press `⌘N` / `Ctrl+N`. The focused tile of an empty workspace �
 
 {{< screenshot src="new-agent-dialog" alt="Agent launcher with a prompt-first Markdown composer, provider/model and option chips, and Worker/folder context bar" caption="Write a first message, tune model and permission options before launch, or open an agent with an empty prompt." >}}
 
-Use the composer footer to pick a **provider and model** across installed providers, set **reasoning effort**, **mode**, and **permission presets** before launch, or check **Keep draft** (also triggered per launch by `⌥⌘Enter` / `Ctrl+Alt+Enter`) to launch multiple agents in the background while keeping the draft open. **Send** (or `⌘Enter` / `Ctrl+Enter`) starts the agent with your prompt and attachments; leave both empty to choose **Open without sending**. For an instant launch with a specific provider in the active tab's directory, click its provider button in the tab bar.
+Use the composer footer to pick a **provider and model** across installed providers, set **reasoning effort**, **mode**, and **permission presets** before launch, or check **Keep draft** (also triggered per launch by `⌥⌘Enter` / `Ctrl+Alt+Enter`) to launch multiple agents in the background while keeping the draft open. **Send** (or `⌘Enter` / `Ctrl+Enter`) starts the agent with your prompt and attachments; leave both empty to choose **Open Without Sending**. For an instant launch with a specific provider in the active tab's directory, click its provider button in the tab bar.
 
 {{< screenshot src="launcher-model-picker" alt="Searchable cross-provider model picker popover open from the Agent launcher composer footer" caption="Switch providers and models before launch from one searchable picker in the composer footer." >}}
 
-Above the composer, use the context chip bar to pick an online **Worker**, a **folder** (from Pinned and Recent suggestions, the directory browser, **Use Scratch folder**, or **`+`** to add another folder), and [Git options](/docs/using/worktrees-and-branches/). Review the suggested path, especially after switching Workers. Expand **Options** to set a custom title, choose a parent tab, adjust provider startup options (such as workspace trust), or resume an existing session.
+Above the composer, use the context chip bar to pick an online **Worker**, a **folder** (from Pinned and Recent suggestions, the directory browser, **Use Scratch Folder**, or **`+`** to add another folder), and [Git options](/docs/using/worktrees-and-branches/). Review the suggested path, especially after switching Workers. Expand **Options** to set a custom title, choose a parent tab, adjust provider startup options (such as workspace trust), or resume an existing session.
 
 ### Working folders
 
 {{< tip-of-the-day >}}
-Use Add folder in the agent launcher to add extra directories, and Make primary to swap the main working directory.
+Use Add folder in the agent launcher to add extra directories, and Make Primary to swap the main working directory.
 {{< /tip-of-the-day >}}
 
-Choose **`+`** (**Add folder**) next to the folder chip to request access to another directory. One folder is always **Primary**. It determines the working directory, Git actions, session list and sidebar row. **Make primary** exchanges two roles. Make another folder primary before removing the current primary.
+Choose **`+`** (**Add folder**) next to the folder chip to request access to another directory. One folder is always **Primary**. It determines the working directory, Git actions, session list and sidebar row. **Make Primary** exchanges two roles. Make another folder primary before removing the current primary.
 
-{{< screenshot src="agent-directories" alt="Primary and additional folders with Make primary and Remove controls" caption="Check the full path of every folder before giving it to an agent." >}}
+{{< screenshot src="agent-directories" alt="Primary and additional folders with Make Primary and Remove controls" caption="Check the full path of every folder before giving it to an agent." >}}
 
-Support can differ for a new session, a resumed session and a fork. Some providers check support at startup. If a provider cannot accept the folders, choose another provider or **Use primary only**. Permissions still apply. A provider can ask before reading an additional folder or refuse a write.
+Support can differ for a new session, a resumed session and a fork. Some providers check support at startup. If a provider cannot accept the folders, choose another provider or **Use Primary Only**. Permissions still apply. A provider can ask before reading an additional folder or refuse a write.
 
 ### Scratch folders
 
 {{< tip-of-the-day >}}
-Pick Scratch in the launcher for a new folder on a Worker, and reopen its files later via Previous Scratch folders.
+Pick Scratch in the launcher for a new folder on a Worker, and reopen its files later via Previous Scratch Folders.
 {{< /tip-of-the-day >}}
 
-Open the folder picker and choose **Use Scratch folder** to start in a new folder on this Worker. Switching to Scratch clears the selected folders after confirmation. You cannot combine it with Git setup, resume or a history fork. Files stay on the Worker after you close the agent or delete its workspace. Use **View folders** in the close notice or **Previous Scratch folders** in the folder picker to reopen a folder. Use **Files** to save a copy elsewhere.
+Open the folder picker and choose **Use Scratch Folder** to start in a new folder on this Worker. Switching to Scratch clears the selected folders after confirmation. You cannot combine it with Git setup, resume or a history fork. Files stay on the Worker after you close the agent or delete its workspace. Use **View Folders** in the close notice or **Previous Scratch Folders** in the folder picker to reopen a folder. Use **Files** to save a copy elsewhere.
 
 ### Resuming sessions
 
@@ -69,8 +69,8 @@ After changing a CLI, login or MCP configuration, choose **Restart Agent…** to
 
 1. Review **This Tab**, the default. The dialog keeps the tab you chose even if another workspace is active.
 2. To restart more agents of the same provider, choose **This Worker** or **All Workers**. Counts include eligible roots across writable workspaces. You can select healthy roots, including after a CLI or MCP change. If some checks fail, manual restart can proceed with the verified subset. Review the exclusions.
-3. Expand **View affected tabs** to exclude individual tabs. If another tab becomes unavailable, uncheck it to continue with the remaining tabs. Choose **Retry checks** to include it again. Check the selected count and active work. Restart can interrupt turns, prompts, background work and subagents, including work that starts before shutdown.
-4. Choose **Restart Tab**, the button showing the selected count, or **Stop Work and Restart**. If the provider requests instructions, use **Review instructions**. For a group, use **View Results**.
+3. Expand **View affected tabs** to exclude individual tabs. If another tab becomes unavailable, uncheck it to continue with the remaining tabs. Choose **Retry Checks** to include it again. Check the selected count and active work. Restart can interrupt turns, prompts, background work and subagents, including work that starts before shutdown.
+4. Choose **Restart Tab**, the button showing the selected count, or **Stop Work and Restart**. If the provider requests instructions, use **Review Instructions**. For a group, use **View Results**.
 
 The tab keeps its placement, directories, settings, draft, transcript and queue. LeapMux asks the provider to resume the saved conversation. Some providers verify it only on your next message. A tab whose state changed can be skipped. **Review Again** starts a fresh check. A confirmed failure on one tab leaves the others eligible to proceed. If a reply is lost, check that tab first. Later tabs are **Not attempted** and reconnecting does not restart them.
 
@@ -141,7 +141,7 @@ flowchart LR
 
 Immediate items always deliver ahead of scheduled items, and scheduled items deliver in timestamp order. Click the calendar button beside **Send** to hold a message until a chosen local date and time; once that time arrives, the row promotes to the immediate group automatically. Providers such as Claude Code and Codex also schedule visible **Auto-retry (usage limit)** and **Auto-retry (server error)** rows in the same queue, which you can pause or cancel like your own messages.
 
-{{< screenshot src="schedule-send-popover" alt="LeapMux schedule send popover showing a local date and time picker with Clear schedule, Cancel, and Schedule buttons" caption="Click the calendar button beside Send to schedule a queued message for a specific local date and time." >}}
+{{< screenshot src="schedule-send-popover" alt="LeapMux schedule send popover showing a local date and time picker with Clear Schedule, Cancel, and Schedule buttons" caption="Click the calendar button beside Send to schedule a queued message for a specific local date and time." >}}
 
 {{< video-clip src="input-queue-steering" alt="Animated walkthrough of pausing and resuming the agent input queue, opening Schedule send, queueing a follow-up prompt while a turn runs, moving it up the queue, and editing it" caption="Pause and resume the input queue, inspect Schedule send, and queue, reorder, and edit follow-up prompts without interrupting an active turn." >}}
 
@@ -160,9 +160,9 @@ Click Pause Queue to hold pending prompts, drag rows to reorder them, or click E
 | **Steer** | Injects the item into a running turn on providers that support mid-turn steering. The item moves ahead of the items that wait for the turn to end, and those items still follow when the turn ends. |
 | **Preempt** | Interrupts the active turn and dispatches the item next, ahead of the other waiting items, on providers that support preemption instead of steering. |
 | **Pause Queue** / **Resume Queue** | Holds or resumes delivery. While paused, the Send button reads **Queue**. |
-| **Recover login** | Opens the review from the warning above the queue, even when the queue is empty. |
+| **Recover Login** | Opens the review from the warning above the queue, even when the queue is empty. |
 
-When Codex needs a new login, sign in on the indicated Worker. Choose **Recover login** in the warning. The same review starts on **This Tab** and includes only captured login issues. Healthy tabs and issues that appear later stay out. An incomplete check blocks the affected wider scope. Use a narrower verified scope or **Retry checks**.
+When Codex needs a new login, sign in on the indicated Worker. Choose **Recover Login** in the warning. The same review starts on **This Tab** and includes only captured login issues. Healthy tabs and issues that appear later stay out. An incomplete check blocks the affected wider scope. Use a narrower verified scope or **Retry Checks**.
 
 Approval uses each Worker's current login and can interrupt work. Check the results, then choose **Done**. Unsent input can continue unless a separate pause holds it. Failed and uncertain inputs still require a deliberate retry. The warning clears only when the Worker reports that the issue has cleared. If sign-in is still required, sign in and reopen the warning for a fresh approval. If no replacement survived, the queue remains paused and **Resume** is available.
 

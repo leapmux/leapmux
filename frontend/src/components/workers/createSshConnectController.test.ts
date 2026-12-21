@@ -1349,33 +1349,14 @@ describe('createSshConnectController', () => {
     }
   })
 
-  it('forwards forceReconnect, restartWorker, and refreshBinary on updateAndRestart', async () => {
+  it('reconnects without sending a lifecycle operation', async () => {
     const host = makeHost({ id: 'h-upd', workerId: 'wrk-1', state: SshHostState.CONNECTED })
-    mockConnectSshHost.mockImplementation(async () => commitHost('gw-1', makeHost({
-      id: 'h-upd',
-      workerId: 'wrk-1',
-      state: SshHostState.CONNECTING,
-    })))
+    mockConnectSshHost.mockResolvedValueOnce(host)
     await createRoot(async (dispose) => {
       try {
-        const controller = createSshConnectController()
-        await controller.updateAndRestart(managed(host))
-        expect(mockConnectSshHost).toHaveBeenLastCalledWith(expect.objectContaining({
-          gatewayWorkerId: 'gw-1',
-          id: 'h-upd',
-          forceReconnect: true,
-          restartWorker: true,
-          refreshBinary: true,
-        }))
-
-        await controller.updateAndRestart(managed(host), { refreshBinary: false })
-        expect(mockConnectSshHost).toHaveBeenLastCalledWith(expect.objectContaining({
-          gatewayWorkerId: 'gw-1',
-          id: 'h-upd',
-          forceReconnect: true,
-          restartWorker: true,
-        }))
-        expect(mockConnectSshHost.mock.calls[1]?.[0]).not.toHaveProperty('refreshBinary', true)
+        await createSshConnectController().reconnect(managed(host))
+        expect(mockConnectSshHost.mock.calls[0]?.[0]).toMatchObject({ id: 'h-upd', forceReconnect: true })
+        expect(mockConnectSshHost.mock.calls[0]?.[0]).not.toHaveProperty('restartWorker')
       }
       finally {
         dispose()
@@ -1383,7 +1364,7 @@ describe('createSshConnectController', () => {
     })
   })
 
-  it('preserves forceReconnect, restartWorker, and refreshBinary across HOST_KEY_UNKNOWN trustHostKey retry', async () => {
+  it('verifies the host key without forwarding restart or refresh', async () => {
     const host = makeHost({ id: 'h-tofu-upd', workerId: 'wrk-1', state: SshHostState.CONNECTED })
     const hostKeyErr = makeHost({
       id: 'h-tofu-upd',
@@ -1404,17 +1385,16 @@ describe('createSshConnectController', () => {
     await createRoot(async (dispose) => {
       try {
         const controller = createSshConnectController()
-        await controller.updateAndRestart(managed(host), { refreshBinary: true })
+        await controller.reconnect(managed(host))
         await controller.trustHostKey(managed(hostKeyErr), 'SHA256:newkey')
         expect(mockConnectSshHost).toHaveBeenLastCalledWith(expect.objectContaining({
           gatewayWorkerId: 'gw-1',
           id: 'h-tofu-upd',
           trustHostKey: true,
           expectedHostKeyFingerprint: 'SHA256:newkey',
-          forceReconnect: true,
-          restartWorker: true,
-          refreshBinary: true,
         }))
+        expect(mockConnectSshHost.mock.calls.at(-1)?.[0]).not.toHaveProperty('restartWorker')
+        expect(mockConnectSshHost.mock.calls.at(-1)?.[0]).not.toHaveProperty('refreshBinary')
       }
       finally {
         dispose()

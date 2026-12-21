@@ -40,3 +40,7 @@ func (m *UnsupportedManager) Diagnose(context.Context, LaunchSpec) ([]string, er
 func (m *UnsupportedManager) refuse() error {
 	return fmt.Errorf("%w: %s", ErrUnsupportedPlatform, m.Platform)
 }
+
+func (m *UnsupportedManager) PrepareStart(context.Context, StartPreparation) (PreparedStart, error) {
+	return nil, m.refuse()
+}

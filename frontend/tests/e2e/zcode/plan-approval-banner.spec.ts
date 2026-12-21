@@ -50,7 +50,7 @@ zcodeTest('rejects a native ZCode plan and delivers approval-shaped feedback as 
   await expect(banner).toContainText('Feedback probe')
   await enterControlFeedback(page, 'approve')
   const reject = planReviewButton(page, 'reject')
-  await expect(reject).toHaveText('Send feedback')
+  await expect(reject).toHaveText('Send Feedback')
   await expect(reject).toBeInViewport({ ratio: 1 })
   // No queue toggle, visible or hidden, while the composer holds the feedback of a control.
   await expect(page.getByTestId('queue-pause-button')).toHaveCount(0)

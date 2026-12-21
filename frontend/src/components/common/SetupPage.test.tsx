@@ -180,7 +180,7 @@ describe('the first-run setup page (SetupPage)', () => {
     await screen.findByText('Welcome to LeapMux')
     fillCommonFields('admin')
     fireEvent.click(screen.getByRole('radio', { name: 'Passkey' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Sign up with passkey' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Sign Up with Passkey' }))
 
     await vi.waitFor(() => {
       expect(mockFinishPasskeySignUp).toHaveBeenCalledWith({
@@ -215,7 +215,7 @@ describe('the first-run setup page (SetupPage)', () => {
     fireEvent.input(screen.getByLabelText('Confirm Password'), {
       target: { value: 'strongpass1' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create Account' }))
 
     await vi.waitFor(() => {
       expect(mockSetAuth).toHaveBeenCalledWith({
@@ -257,7 +257,7 @@ describe('the first-run setup page routing (SetupPage)', () => {
     fireEvent.input(screen.getByLabelText('Confirm Password'), {
       target: { value: 'strongpass1' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create Account' }))
   }
 
   it('goes home once the new account is adopted', async () => {

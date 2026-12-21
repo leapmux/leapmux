@@ -21,6 +21,7 @@ import * as listStyles from '~/components/workspace/workspaceList.css'
 import { TabTunnelProvider } from '~/context/TabTunnelContext'
 import { TunnelProvider } from '~/context/TunnelContext'
 import {
+  SshBinarySource,
   SshErrorCode,
   SshHostConfigSchema,
   SshHostKeyInfoSchema,
@@ -182,6 +183,7 @@ function TestSection(props: TestSectionProps) {
 
 function renderSection(opts?: {
   streamOnline?: (id: string) => boolean
+  workerLifecycle?: import('~/components/shell/workerLifecycle').WorkerLifecycleMenu
   onRestartHermesGateway?: (workerId: string) => void
   workers?: Worker[]
   tunnels?: TunnelInfo[]
@@ -232,6 +234,7 @@ function renderSection(opts?: {
         <TestSection
           workers={workers}
           isWorkerStreamOnline={opts?.streamOnline}
+          workerLifecycle={opts?.workerLifecycle}
           onRestartHermesGateway={opts?.onRestartHermesGateway}
           workerInfo={() => defaultWorkerInfo}
           onAddTunnel={onAddTunnel}
@@ -1194,7 +1197,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
     expect(screen.getByRole('status')).toBe(pendingStatus)
     expect(pendingStatus).toHaveTextContent('Reconnecting SSH for Build host')
     setHostState(SshHostState.RECONNECTING)
-    expect(screen.getByRole('button', { name: 'Retry now for Build host' })).toHaveAttribute('aria-disabled', 'true')
+    expect(screen.getByRole('button', { name: 'Retry Now for Build host' })).toHaveAttribute('aria-disabled', 'true')
     expect(screen.getByRole('status')).toBe(pendingStatus)
     expect(pendingStatus).toHaveTextContent('Reconnecting SSH for Build host')
 
@@ -1215,16 +1218,19 @@ describe('WorkerSectionContent ssh hosts unification', () => {
 
     setGatewayOnline(false)
     expect(menu).toBeVisible()
-    expect(within(menu).getByText('Gateway offline')).toBeVisible()
+    expect(within(menu).queryByText('Gateway offline')).not.toBeInTheDocument()
     expect(connect).toBeDisabled()
     expect(disconnect).toBeDisabled()
+    expect(connect).toHaveAccessibleDescription('The SSH gateway is offline.')
+    expect(disconnect).toHaveAccessibleDescription('The SSH gateway is offline.')
 
     setRefused(true)
     setGatewayOnline(true)
     expect(menu).toBeVisible()
-    expect(within(menu).queryByText('Gateway offline')).not.toBeInTheDocument()
     expect(connect).toBeDisabled()
     expect(disconnect).toBeDisabled()
+    expect(connect).toHaveAccessibleDescription('The Hub relay connection is unavailable.')
+    expect(disconnect).toHaveAccessibleDescription('The Hub relay connection is unavailable.')
     connect.click()
     disconnect.click()
     row.click()
@@ -1262,7 +1268,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
         </TabTunnelProvider>
       </TunnelProvider>
     ))
-    const retry = screen.getByRole('button', { name: 'Retry connection for build' })
+    const retry = screen.getByRole('button', { name: 'Retry Connection for build' })
     const menuTrigger = within(screen.getByTestId('worker-row')).getByRole('button')
     giveMenuTriggerLayout(menuTrigger)
     retry.focus()
@@ -1338,7 +1344,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
     ))
     const outside = screen.getByRole('button', { name: 'Outside the Workers section' })
     const before = focused === 'retry'
-      ? screen.getByRole('button', { name: 'Retry now for new' })
+      ? screen.getByRole('button', { name: 'Retry Now for new' })
       : within(screen.getByTestId('ssh-host-row')).getByRole('button')
     if (focused === 'popover' || focused === 'menu item') {
       before.click()
@@ -1377,7 +1383,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
     if (focused === 'retry' || focused === 'menu' || focused === 'menu item') {
       const linked = screen.getAllByTestId('worker-row')[1]!
       if (focused === 'retry')
-        screen.getByRole('button', { name: 'Retry now for new' }).focus()
+        screen.getByRole('button', { name: 'Retry Now for new' }).focus()
       if (focused === 'menu item') {
         linkedMenu!.click()
         within(linked).getByRole('menuitem', { name: 'Reconnect SSH' }).focus()
@@ -1486,16 +1492,16 @@ describe('WorkerSectionContent ssh hosts unification', () => {
       </TunnelProvider>
     ))
     expect(screen.getByText('Gateway Bastion is offline')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Refresh status for offline' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Refresh Status for offline' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Reconnect for gw1' })).toBeInTheDocument()
-    screen.getByRole('button', { name: 'Retry connection for live' }).click()
+    screen.getByRole('button', { name: 'Retry Connection for live' }).click()
     expect(refresh).toHaveBeenCalledOnce()
     setWaiting(false)
     await settle()
     expect(screen.queryByText('Connection interrupted')).toBeNull()
     screen.getByTestId('ssh-host-row').click()
     expect(onConnect).not.toHaveBeenCalled()
-    const retry = screen.getByRole('button', { name: 'Retry now for gw2' })
+    const retry = screen.getByRole('button', { name: 'Retry Now for gw2' })
     retry.focus()
     retry.click()
     retry.click()
@@ -1506,7 +1512,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
     await settle()
     expect(retry).toHaveAttribute('aria-disabled', 'false')
     setRefused(true)
-    expect(screen.queryByText('Retry now')).toBeNull()
+    expect(screen.queryByText('Retry Now')).toBeNull()
     for (const button of screen.getAllByTestId('worker-menu-connect-ssh'))
       expect(button).toBeDisabled()
     setRefused(false)
@@ -1988,7 +1994,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
         ...untrack(status)!,
         state: 'error',
       })
-      expect(screen.getByRole('button', { name: 'Retry local Worker for this device' })).toBeEnabled()
+      expect(screen.getByRole('button', { name: 'Retry Local Worker for this device' })).toBeEnabled()
       expect(screen.queryByText('No workers')).toBeNull()
       expect(screen.getByTestId('worker-empty-register')).toBeEnabled()
       setStatus({
@@ -2294,6 +2300,28 @@ describe('WorkerSectionContent ssh hosts unification', () => {
         sshInteractiveAuth: false,
       }))
     }
+  })
+
+  it('keeps device recovery guidance visible beside the disabled restart', () => {
+    const open = vi.fn()
+    renderSection({
+      workers: [
+        makeWorker('local'),
+      ],
+      workerLifecycle: {
+        row: () => ({
+          open,
+          observe: vi.fn(),
+          availability: () => ({ restart: 'Restart Desktop to replace this Worker.', stop: '' }),
+        }),
+      },
+    })
+    const restart = screen.getByRole('menuitem', { name: 'Restart Worker…', hidden: true })
+    expect(restart).toBeDisabled()
+    expect(restart).toHaveAccessibleDescription('Restart Desktop to replace this Worker.')
+    expect(screen.queryByRole('status', { hidden: true })).toBeNull()
+    screen.getByText('Stop Worker…').click()
+    expect(open).toHaveBeenCalledExactlyOnceWith('stop')
   })
 
   it('uses only the direct registered route owned by this user while online', () => {
@@ -2605,8 +2633,8 @@ describe('WorkerSectionContent ssh hosts unification', () => {
       try {
         const onUpdateWorker = vi.fn()
         const onOpenVersionMismatch = vi.fn()
-        const gateway = create(WorkerSchema, { id: 'gw-1', online: true })
-        const sshWorker = create(WorkerSchema, { id: 'w-ssh', online: true })
+        const gateway = create(WorkerSchema, { id: 'gw-1', online: true, registeredBy: 'user-1' })
+        const sshWorker = create(WorkerSchema, { id: 'w-ssh', online: true, registeredBy: 'user-1' })
         const standaloneWorker = create(WorkerSchema, { id: 'w-standalone', online: true })
         const errorSshWorker = create(WorkerSchema, { id: 'w-err', online: true })
 
@@ -2696,6 +2724,8 @@ describe('WorkerSectionContent ssh hosts unification', () => {
             ...sshEntry.host,
             status: create(SshHostStatusSchema, {
               state: SshHostState.CONNECTED,
+              runtimeId: 'runtime',
+              generation: 1n,
               refreshBuild: { version: '0.0.1-dev', commitHash: '1111111', commitTime: '2026-12-19T00:00:00Z' },
             }),
           }),
@@ -2710,6 +2740,16 @@ describe('WorkerSectionContent ssh hosts unification', () => {
         expect(detailsBtn).toHaveTextContent('Details')
         fireEvent.click(detailsBtn)
         expect(onOpenVersionMismatch).toHaveBeenCalledExactlyOnceWith('w-standalone')
+
+        setEntry({
+          ...sshEntry,
+          host: create(SshHostSchema, {
+            ...sshEntry.host,
+            config: create(SshHostConfigSchema, { target: 'devbox', binarySource: SshBinarySource.EXISTING }),
+            status: untrack(entry).host.status!,
+          }),
+        })
+        expect(screen.queryByTestId('worker-update-ssh')).toBeNull()
 
         // Higher-priority SSH error (HOST_KEY_CHANGED) must stay visible and not be replaced by mismatch text.
         expect(screen.getByText('Host key changed')).toBeInTheDocument()

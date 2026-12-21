@@ -27,6 +27,9 @@ type stubbedSystemd struct {
 func newStubbedSystemd() *stubbedSystemd {
 	s := &stubbedSystemd{files: map[string][]byte{}}
 	s.systemdManager = &systemdManager{
+		sessions: sessionMonitorFunc(func(context.Context, AccountRef) ([]Session, error) {
+			return []Session{{ID: "desktop", Kind: SessionInteractive}}, nil
+		}),
 		runSystemctl: func(_ context.Context, args []string, user, escalated bool) ([]byte, error) {
 			s.mu.Lock()
 			defer s.mu.Unlock()
@@ -234,4 +237,84 @@ func firstCommandContaining(flat, fragment string) *string {
 		}
 	}
 	return nil
+}
+
+func TestPreparedSystemdStart(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{"boot", "login", "repair", "to login", "to boot"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			m := newStubbedSystemd()
+			spec := LaunchSpec(testSpec())
+			spec.DataDirectory = t.TempDir()
+			if scenario != "login" && scenario != "to login" {
+				spec.Startup = lifecycle.StartupBoot
+			}
+			spec = localUnixLaunchPaths(t, spec)
+			old := spec
+			if scenario == "to login" {
+				old.Startup = lifecycle.StartupBoot
+			}
+			if scenario == "to boot" {
+				old.Startup = lifecycle.StartupLogin
+			}
+			configure := scenario == "repair" || old.Startup != spec.Startup
+			var checks, runs [][]string
+			prompts := 0
+			m.sudo = func(_ context.Context, args []string) ([]byte, error) {
+				if args[0] == "-v" {
+					prompts++
+					return nil, nil
+				}
+				require.Equal(t, "-n", args[0])
+				if args[1] == "-l" {
+					require.Equal(t, "--", args[2])
+					checks = append(checks, args[3:])
+				} else {
+					require.Equal(t, "--", args[1])
+					runs = append(runs, args[2:])
+				}
+				return nil, nil
+			}
+
+			prepared, err := m.PrepareStart(t.Context(), StartPreparation{Previous: &old, Desired: spec, Configure: configure, Running: true})
+			require.NoError(t, err)
+			defer func() { require.NoError(t, prepared.Close()) }()
+			assert.Empty(t, runs)
+			if old.Startup != spec.Startup {
+				require.NoError(t, prepared.Remove(t.Context(), old))
+			}
+			if configure {
+				require.NoError(t, prepared.Install(t.Context(), spec))
+			}
+			require.NoError(t, prepared.Start(t.Context(), spec))
+			assert.Equal(t, checks, runs)
+			if scenario == "login" {
+				assert.Zero(t, prompts)
+				assert.Empty(t, runs)
+			} else {
+				assert.Equal(t, 1, prompts)
+				assert.NotEmpty(t, runs)
+			}
+		})
+	}
+}
+
+func TestPreparedSystemdExistingLogin(t *testing.T) {
+	t.Parallel()
+	m := newStubbedSystemd()
+	spec := localUnixLaunchPaths(t, LaunchSpec(testSpec()))
+	m.runSystemctl = func(context.Context, []string, bool, bool) ([]byte, error) {
+		return []byte("LoadState=loaded\nActiveState=inactive\n"), nil
+	}
+	plan := StartPreparation{Previous: &spec, Desired: spec}
+	prepared, err := m.PrepareStart(t.Context(), plan)
+	require.NoError(t, err)
+	require.NoError(t, prepared.Close())
+	m.sessions = sessionMonitorFunc(func(context.Context, AccountRef) ([]Session, error) { return nil, nil })
+	_, err = m.PrepareStart(t.Context(), plan)
+	require.ErrorContains(t, err, "active desktop session")
+	plan.Configure = true
+	_, err = m.PrepareStart(t.Context(), plan)
+	require.ErrorContains(t, err, "graphical-session.target")
 }

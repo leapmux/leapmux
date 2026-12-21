@@ -55,8 +55,9 @@ type reopenState struct {
 
 // Session is one BROWSER tab: one Chromium browser context with its pages.
 type Session struct {
-	m     *Manager
-	tabID string
+	identity *SessionIdentity
+	m        *Manager
+	tabID    string
 
 	// actionMu serializes every action and every picker change of the
 	// session. Each action checks the controller under it, so an agent action
@@ -68,6 +69,7 @@ type Session struct {
 	status             leapmuxv1.BrowserSessionStatus
 	statusMessage      string
 	restartID          string
+	suspensions        int // Detached browser contexts whose release is still running.
 	closed             bool
 	key                SessionKey
 	url                string
@@ -140,6 +142,7 @@ func newSession(m *Manager, key SessionKey) *Session {
 		url = AboutBlank
 	}
 	return &Session{
+		identity:        new(SessionIdentity),
 		m:               m,
 		tabID:           key.TabID,
 		openInvalidated: make(chan struct{}),
@@ -169,6 +172,43 @@ func (s *Session) UserID() userid.UserID {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.key.UserID
+}
+
+// LifecycleSnapshot holds the browser context evidence used to review Worker shutdown.
+type LifecycleSnapshot struct {
+	Identity   *SessionIdentity
+	Generation string
+	Live       bool
+}
+
+// SessionIdentity distinguishes registrations of the same tab, even
+// before a browser opens. Distinct markers must have distinct addresses.
+type SessionIdentity struct{ _ byte }
+
+// LifecycleSnapshot reads the current browser generation without opening the session.
+func (s *Session) LifecycleSnapshot() (LifecycleSnapshot, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed || s.opening != nil || s.suspensions != 0 {
+		return LifecycleSnapshot{}, errors.New("the browser session is changing")
+	}
+
+	live := s.proc != nil && s.contextID != "" && !ended(s.proc.exited)
+	switch s.status {
+	case leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_READY:
+		if live {
+			return LifecycleSnapshot{Identity: s.identity, Generation: s.restartID, Live: true}, nil
+		}
+	case leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_STARTING,
+		leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_SUSPENDED,
+		leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_UNAVAILABLE:
+		// Registration can set STARTING before any operation asks for a browser context.
+		if s.proc == nil && s.contextID == "" {
+			return LifecycleSnapshot{Identity: s.identity, Generation: s.restartID}, nil
+		}
+	case leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_UNSPECIFIED:
+	}
+	return LifecycleSnapshot{}, errors.New("cannot verify the browser session state")
 }
 
 // URL is the URL that the session reopens at: the last committed main-frame
@@ -1072,6 +1112,7 @@ func (s *Session) detachForSuspension(proc *browserProcess, message string) func
 	// The raw CDP clients' pages are gone; the endpoint stays, and a client
 	// that connects again finds the reopened pages.
 	disconnectCDP := s.disconnectCDPClientsLocked(cdpReasonBrowserStopped)
+	s.suspensions++
 	s.mu.Unlock()
 	return func() {
 		if s.m.recorder != nil {
@@ -1082,6 +1123,9 @@ func (s *Session) detachForSuspension(proc *browserProcess, message string) func
 		}
 		disconnectCDP()
 		held.release()
+		s.mu.Lock()
+		s.suspensions--
+		s.mu.Unlock()
 	}
 }
 

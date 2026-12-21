@@ -102,7 +102,7 @@ Step across chat prompts with [[cmd:chat.previousPrompt]] / [[cmd:chat.nextPromp
 
 With an empty composer, `⌘Enter` / `Ctrl+Enter` takes the first offered **Steer** or **Preempt** action, including an eligible question answer. It can also resume an ordinary pause. If no action is offered and the Worker reports a login issue, the shortcut opens **Recover login** directly. An advance that reports a new issue can also open the review while the same writable tab remains focused.
 
-A login pause without a current process proposal waits for a refresh. Opening the review alone never resumes, steers or preempts held input. Check the selected scope and explicitly choose **Recover login** to proceed.
+A login pause without a current process proposal waits for a refresh. Opening the review alone never resumes, steers or preempts held input. Check the selected scope and explicitly choose **Recover Login** to proceed.
 
 When the composer has text, an attachment, or a pending prompt, `⌘Enter` / `Ctrl+Enter` submits the composer instead.
 
@@ -163,7 +163,7 @@ These bindings apply only in **LeapMux Desktop**:
 | Actual Size | `⌘0` or `⌘Num0` | `Ctrl+0` or `Ctrl+Num0` | Resets desktop zoom to 100%. |
 | Quit Application | `⌘Q` | `Ctrl+Q` | Works on every desktop screen. |
 
-In **LeapMux Desktop** solo mode, `⇧⌘E` / `Ctrl+Shift+E` (or the **Open in …** title-bar button) opens the active tab's directory in your preferred editor or file manager when the tab belongs to the bundled Worker. Use the chevron beside the button to switch detected editors or click **Refresh app list**. Workspace, repository, and branch menus in the left sidebar expose the same **Reveal in file manager** and **Open in …** actions.
+In **LeapMux Desktop** solo mode, `⇧⌘E` / `Ctrl+Shift+E` (or the **Open In …** title-bar button) opens the active tab's directory in your preferred editor or file manager when the tab belongs to the bundled Worker. Use the chevron beside the button to switch detected editors or click **Refresh app list**. Workspace, repository, and branch menus in the left sidebar expose the same **Reveal in file manager** and **Open in …** actions.
 
 ## Chat editor keys
 

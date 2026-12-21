@@ -9,6 +9,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	hubconfig "github.com/leapmux/leapmux/internal/hub/config"
+	"github.com/leapmux/leapmux/internal/logging"
 	"github.com/leapmux/leapmux/internal/worker/browser"
 	workerconfig "github.com/leapmux/leapmux/internal/worker/config"
 	"github.com/leapmux/leapmux/lifecycle"
@@ -95,6 +96,9 @@ func soloRole(devMode bool) lifecycle.Role {
 }
 
 func prepared(cfg Config, hubCfg *hubconfig.Config) (*PreparedConfig, error) {
+	if _, err := logging.ParseLevel(hubCfg.LogLevel); err != nil {
+		return nil, fmt.Errorf("invalid log level: %w", err)
+	}
 	hubCfg.DevMode = cfg.DevMode
 	mode, err := workerconfig.ParseEncryptionMode(hubCfg.ExtraString("encryption_mode", ""))
 	if err != nil {

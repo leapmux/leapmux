@@ -2167,6 +2167,13 @@ export class KeyPinMissingReviewError extends Error {
   }
 }
 
+export class KeyPinConflictError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'KeyPinConflictError'
+  }
+}
+
 /**
  * One pin-state mutation for `updateKeyPinState`.
  *
@@ -2439,7 +2446,7 @@ function applyKeyPinMap(pins: WorkerKeyPinMap, change: KeyPinStateChange): PinMa
     if (current === null)
       throw new KeyPinMissingReviewError()
     if (!sameKeyPinRecord(current, change.expectPin)) {
-      throw new Error('The stored key pin changed since the decision was taken; the update is refused.')
+      throw new KeyPinConflictError('The stored key pin changed since the decision was taken; the update is refused.')
     }
     return { kind: 'unchanged' }
   }
@@ -2459,7 +2466,7 @@ function applyKeyPinMap(pins: WorkerKeyPinMap, change: KeyPinStateChange): PinMa
     if (current === null)
       throw new KeyPinMissingReviewError()
     if (!sameKeyPinRecord(current, change.expectPin))
-      throw new Error('The stored key pin changed since the decision was taken; the update is refused.')
+      throw new KeyPinConflictError('The stored key pin changed since the decision was taken; the update is refused.')
   }
   return {
     kind: 'write',
@@ -2475,7 +2482,7 @@ function nextRemovalRevision(revision: number, change: KeyPinStateChange): numbe
     return revision + 1
   }
   if (revision !== change.expectRevision)
-    throw new Error('The key pin removal revision changed since the decision. Verify the worker key again.')
+    throw new KeyPinConflictError('The key pin removal revision changed since the decision. Verify the worker key again.')
   return revision
 }
 

@@ -22,11 +22,11 @@ func readAccountPassword(ctx context.Context, account string) ([]byte, error) {
 	if !cli.PromptsAllowed(os.Stdin) {
 		return nil, fmt.Errorf("configure startup interactively to enter the password for %s (%s)", account, cli.NoPromptReason())
 	}
-	if _, err := fmt.Fprintf(os.Stdout, "Password for %s (LeapMux does not store it): ", account); err != nil {
+	if _, err := fmt.Fprintf(os.Stderr, "Password for %s (LeapMux does not store it): ", account); err != nil {
 		return nil, err
 	}
 	password, err := term.ReadPassword(int(os.Stdin.Fd()))
-	_, outputErr := fmt.Fprintln(os.Stdout)
+	_, outputErr := fmt.Fprintln(os.Stderr)
 	if err != nil || outputErr != nil || ctx.Err() != nil {
 		clear(password)
 		return nil, errors.Join(err, outputErr, ctx.Err())

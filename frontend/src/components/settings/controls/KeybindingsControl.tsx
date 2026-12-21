@@ -247,7 +247,7 @@ export const KeybindingsControl: Component = () => {
                       )}
                     >
                       <button type="button" class="small outline" data-testid={`keybinding-capture-${row.command}`}>
-                        Press keys…
+                        Press Keys…
                       </button>
                     </Show>
                   </td>

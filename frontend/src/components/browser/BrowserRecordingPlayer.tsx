@@ -274,7 +274,7 @@ export const BrowserRecordingPlayer: Component<BrowserRecordingPlayerProps> = (p
           onClick={() => props.onClose()}
         >
           <Icon icon={X} size="sm" />
-          Close player
+          Close Player
         </button>
       </div>
       <Show when={error()}>

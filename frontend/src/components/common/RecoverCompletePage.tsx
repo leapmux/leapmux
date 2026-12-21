@@ -118,8 +118,8 @@ export const RecoverCompletePage: Component = () => {
                 {submitting()
                   ? 'Recovering…'
                   : effectiveMethod() === 'passkey'
-                    ? 'Recover with passkey'
-                    : 'Set new password'}
+                    ? 'Recover with Passkey'
+                    : 'Set New Password'}
               </button>
             </div>
           </form>

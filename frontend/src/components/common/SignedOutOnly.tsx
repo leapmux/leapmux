@@ -184,7 +184,7 @@ export const SignedOutOnly: ParentComponent<{
               <button type="button" onClick={signOut} disabled={signingOut()} data-testid="signed-out-only-sign-out">
                 {signingOut()
                   ? 'Signing out...'
-                  : 'Sign out and continue'}
+                  : 'Sign Out and Continue'}
               </button>
             </div>
           </div>

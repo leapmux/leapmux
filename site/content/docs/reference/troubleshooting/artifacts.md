@@ -43,7 +43,7 @@ Sign in to the account that owns the Worker and confirm the source message or sa
 ### Message button is unavailable
 
 **Symptom**
-The **Message** button (tooltip: **Back to message**) in an artifact tab is disabled or unavailable.
+The **Message** button (tooltip: **Back to Message**) in an artifact tab is disabled or unavailable.
 
 **Cause**
 The revision is still retained in the Artifacts Library or saved viewer after its original chat message was removed or compacted.
@@ -51,16 +51,16 @@ The revision is still retained in the Artifacts Library or saved viewer after it
 **Fix**
 Read or download the revision from the open viewer or Artifacts Library while it remains available.
 
-### HTML stays static or Run preview fails
+### HTML stays static or Run Preview fails
 
 **Symptom**
-An HTML artifact opens as a static document or fails when you click **Run preview**.
+An HTML artifact opens as a static document or fails when you click **Run Preview**.
 
 **Cause**
 The markup uses unsupported features, the file exceeds the preview size limit, or its script uses operations disallowed inside the isolated QuickJS Web Worker sandbox.
 
 **Fix**
-Read the diagnostic message near **Preview**. Use **Source** or **Download HTML source** to inspect the raw markup, or click **Open in offline Browser tab** when full Chromium rendering (such as `<canvas>` or WebGL) is required.
+Read the diagnostic message near **Preview**. Use **Source** or **Download HTML source** to inspect the raw markup, or click **Open in Offline Browser Tab** when full Chromium rendering (such as `<canvas>` or WebGL) is required.
 
 ### Saved Git download reports that the version changed
 

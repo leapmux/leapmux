@@ -846,7 +846,7 @@ describe('AgentEditorPanel', () => {
     await waitForControlActionsReady()
     const feedback = await waitFor(() => {
       const button = screen.getByTestId('plan-reject-btn')
-      expect(button).toHaveTextContent('Send feedback')
+      expect(button).toHaveTextContent('Send Feedback')
       return button
     })
     expect(() => fireEvent.click(feedback)).not.toThrow()
@@ -1848,7 +1848,7 @@ describe('agent editor panel', () => {
     expect(screen.queryByTestId('queue-pause-button')).toBeNull()
     const banner = screen.getByTestId('queue-pause-banner')
     expect(banner).not.toHaveTextContent(/paused/i)
-    await fireEvent.click(within(banner).getByRole('button', { name: 'Recover login' }))
+    await fireEvent.click(within(banner).getByRole('button', { name: 'Recover Login' }))
     expect(onRecoverInputProcess).toHaveBeenCalledExactlyOnceWith(recovery)
     expect(onSetQueuePaused).not.toHaveBeenCalled()
     expect(onControlAnswer).not.toHaveBeenCalled()
@@ -2089,7 +2089,7 @@ describe('agent editor panel', () => {
     // And the press itself says what it will do. The visible word stays inside
     // the accessible name, so a by-name lookup and voice control still match.
     const send = screen.getByTestId('send-button')
-    expect(send).toHaveAttribute('aria-label', 'Add to queue')
+    expect(send).toHaveAttribute('aria-label', 'Add to Queue')
     expect(send).toHaveTextContent('Queue')
   })
 

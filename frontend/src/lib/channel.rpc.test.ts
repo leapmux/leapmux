@@ -1,4 +1,4 @@
-import type { MessageShape } from '@bufbuild/protobuf'
+import type { DescMessage, MessageShape } from '@bufbuild/protobuf'
 import type { ChannelManager } from './channel'
 import type { Session } from './noise'
 import type { ChannelMessage } from '~/generated/proto/leapmux/v1/channel_pb'
@@ -37,6 +37,7 @@ import {
 } from './channel.test-support'
 import { ChannelError } from './channelError'
 import { frameAssociatedData } from './channelFraming'
+import { readWorkerKeyPin } from './keyPinStore'
 
 function sealWorker(session: Session, channelId: string, correlationId: bigint, flags: number, plaintext: Uint8Array): Uint8Array {
   return session.send.encrypt(frameAssociatedData(channelId, correlationId, flags), plaintext)
@@ -301,6 +302,77 @@ describe('ChannelManager callWorker', () => {
   const h = new ChannelManagerTestHarness()
   beforeEach(() => h.setup())
   afterEach(() => h.teardown())
+
+  it('waits 90 seconds for a single pinned Stage response while a control call times out', async () => {
+    const channelId = await h.openTestChannel('w1')
+    const pin = await readWorkerKeyPin('w1')
+    const guard = vi.fn()
+    const method = WorkerSystemService.method.stageSshWorkerRefresh
+    const sent = h.mockWs.sent.length
+    await expect(h.mgr.callWorker('w1', method, {}, {
+      existingOnly: true,
+      requiredPin: { ...pin, removalRevision: pin.removalRevision + 1 },
+    })).rejects.toThrow('The Worker key changed or was removed. Verify it separately.')
+    expect(h.mockWs.sent).toHaveLength(sent)
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout'],
+    })
+    try {
+      const response = h.mgr.callWorker('w1', method, {}, {
+        requiredPin: pin,
+        existingOnly: true,
+        waitWhileConnected: true,
+        assertBeforeSend: guard,
+      })
+      await vi.waitFor(() => expect(guard).toHaveBeenCalledOnce())
+      await h.settle()
+      const frame = decodeWireMessage(h.mockWs.sent.at(-1)!)
+      const timed = expect(h.mgr.callWorker('w1', WorkerSystemService.method.ping, {}, { timeoutMs: 1000 })).rejects.toThrow(/timed out/i)
+      await h.settle()
+      await vi.advanceTimersByTimeAsync(90000)
+      await timed
+      await h.sendResponseFromWorker(channelId, Number(frame.correlationId), toBinary(method.output, create(method.output, {
+        build: { version: 'verified' },
+      })))
+      expect((await response).build?.version).toBe('verified')
+      expect(guard).toHaveBeenCalledOnce()
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each([
+    WorkerSystemService.method.reviewWorkerLifecycle,
+    WorkerSystemService.method.applyWorkerLifecycle,
+    WorkerSystemService.method.stageSshWorkerRefresh,
+    WorkerSystemService.method.discardSshWorkerRefresh,
+    WorkerSystemService.method.applySshWorkerLifecycle,
+  ] as const)('sends %s once after a pinned open and retires the pending reply on abort', async (method) => {
+    const channelId = await h.openTestChannel('w1')
+    const pin = await readWorkerKeyPin('w1')
+    const operation = new AbortController()
+    let lifetime: AbortSignal | undefined
+    const sent = h.mockWs.sent.length
+    const response = h.mgr.callWorker<DescMessage, DescMessage>('w1', method, {}, {
+      signal: operation.signal,
+      requiredPin: pin,
+      existingOnly: true,
+      waitWhileConnected: true,
+      assertBeforeSend: signal => lifetime = signal,
+    })
+    const rejected = expect(response).rejects.toThrow(/abort|cancel/i)
+    await vi.waitFor(() => expect(h.mockWs.sent).toHaveLength(sent + 1))
+    const request = decodeWireMessage(h.mockWs.sent[sent]!)
+    operation.abort()
+    await rejected
+    await h.sendResponseFromWorker(channelId, Number(request.correlationId), toBinary<DescMessage>(method.output, create<DescMessage>(method.output)))
+    await h.settle()
+    expect(h.mockWs.sent).toHaveLength(sent + 1)
+    expect(lifetime?.aborted).toBe(false)
+    await h.mgr.closeChannel(channelId)
+    expect(lifetime?.aborted).toBe(true)
+  })
 
   it('keeps encrypted RPC requests, replies, and failures private in debug logs', async () => {
     await h.openTestChannel('w1')

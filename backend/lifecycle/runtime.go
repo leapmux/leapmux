@@ -36,10 +36,13 @@ var ErrInstanceStopping = errors.New("the instance is stopping")
 //   - The lease transfers to the mode runtime when dispatch begins.
 //   - A failure before that transfer releases the lease here.
 type Runtime struct {
-	record  RuntimeRecord
-	paths   Paths
-	lease   *DirectoryLease
-	leaseMu sync.Mutex
+	workerLifecycleMu sync.RWMutex
+	workerLifecycle   func(context.Context, WorkerLifecycleRequest) (WorkerLifecycleResponse, error)
+	workerControl     WorkerControl
+	record            RuntimeRecord
+	paths             Paths
+	lease             *DirectoryLease
+	leaseMu           sync.Mutex
 
 	runtimeLock *os.File
 	control     *controlServer
@@ -546,4 +549,16 @@ func OperationLock(dataDirectory string) (release func(), err error) {
 // treat that as "no extra evidence" rather than an error.
 func processIdentity() (identity processIdent, ok bool) {
 	return currentProcessIdentity()
+}
+
+// SetWorkerControl installs the launch owner's control before dispatch.
+func (r *Runtime) SetWorkerControl(control WorkerControl) { r.workerControl = control }
+
+func (r *Runtime) WorkerControl() WorkerControl { return r.workerControl }
+
+// SetWorkerLifecycle installs the local verifier only on a durable SSH Worker.
+func (r *Runtime) SetWorkerLifecycle(fn func(context.Context, WorkerLifecycleRequest) (WorkerLifecycleResponse, error)) {
+	r.workerLifecycleMu.Lock()
+	r.workerLifecycle = fn
+	r.workerLifecycleMu.Unlock()
 }

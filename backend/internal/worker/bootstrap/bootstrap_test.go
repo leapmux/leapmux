@@ -54,6 +54,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/inputqueue"
 	"github.com/leapmux/leapmux/internal/worker/service"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
+	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/sshworker"
 	"github.com/leapmux/leapmux/util/accountpaths"
 	"github.com/leapmux/leapmux/util/atomicfile"
@@ -1603,6 +1604,7 @@ func TestWire_ForwardsEncryptionModeToSshSupervisor(t *testing.T) {
 		"    printf 'LMX_OS=Linux\\nLMX_ARCH=x86_64\\nLMX_HOST=modebox\\nLMX_HOME=/tmp\\nLMX_DATA_DIR=/tmp/.leapmux\\nLMX_WRITABLE=1\\nLMX_NOEXEC=0\\nLMX_CACHED=/tmp/fake-leapmux\\n__LEAPMUX_PROBE_END__\\n'\n" +
 		"    while IFS= read -r line; do\n" +
 		"      case \"$line\" in\n" +
+		"        'REVIEWED_BINARY '*) echo REVIEWED_MISS ;;\n" +
 		"        'EXEC_BRIDGE '*)\n" +
 		"          IFS= read -r envline\n" +
 		"          printf '%s\\n' \"$envline\" > '" + envelopeFile + "'\n" +
@@ -1973,4 +1975,196 @@ func TestStartBackgroundLoops_ResumesHostedQueueWhileUnrelatedTabTeardownWaits(t
 	pending, err := queries.GetTabCreation(ctx, db.GetTabCreationParams{UserID: owner, WorkerID: worker, TabID: retiredID})
 	require.NoError(t, err)
 	assert.True(t, pending.TeardownPending)
+}
+
+func TestLifecycleInventoryTransaction(t *testing.T) {
+	t.Parallel()
+	q, database := setupTestDBWithHandle(t)
+	owner := userid.MustNew("owner")
+	const worker = "worker"
+	const kind = leapmuxv1.TabType_TAB_TYPE_TERMINAL
+	ctx := t.Context()
+	for _, id := range []string{"own", "foreign"} {
+		require.NoError(t, q.UpsertTerminal(ctx, db.UpsertTerminalParams{ID: id, Cols: 80, Rows: 24, Screen: []byte{}}))
+		user := owner.String()
+		if id == "foreign" {
+			user = "other"
+		}
+		require.NoError(t, q.InsertTabCreation(ctx, db.InsertTabCreationParams{UserID: user, WorkerID: worker, TabID: id, TabType: int64(kind), RequestHash: make([]byte, 32), RequestPayload: []byte{}, PublicationPayload: []byte{}, RuntimePayload: []byte{}, PublicationResult: []byte{}, State: int64(leapmuxv1.TabCreationState_TAB_CREATION_STATE_COMMITTED)}))
+	}
+	review := func() (*service.LifecycleInventory, error) {
+		var evidence service.LifecycleInventory
+		all, err := loadTabInventory(ctx, database, owner, worker, &evidence)
+		if err == nil {
+			require.NotContains(t, evidence.Tabs, &leapmuxv1.TabIdent{TabType: kind, TabId: "foreign"})
+			require.Contains(t, all.Tabs, &leapmuxv1.TabIdent{TabType: kind, TabId: "foreign"})
+		}
+		return &evidence, err
+	}
+	all, err := loadTabInventory(ctx, database, owner, worker, nil)
+	require.NoError(t, err)
+	require.Len(t, all.Tabs, 2)
+	onlyMine, err := review()
+	require.NoError(t, err)
+	require.Len(t, onlyMine.Tabs, 1)
+	require.Equal(t, "own", onlyMine.Tabs[0].TabId)
+	_, err = database.ExecContext(ctx, "UPDATE terminals SET closed_at = CURRENT_TIMESTAMP WHERE id = 'own'")
+	require.NoError(t, err)
+	_, err = database.ExecContext(ctx, "UPDATE tab_creations SET teardown_pending = TRUE WHERE tab_id = 'own'")
+	require.NoError(t, err)
+	_, err = review()
+	require.Error(t, err)
+	_, err = q.FinishTabTeardown(ctx, db.FinishTabTeardownParams{UserID: owner.String(), WorkerID: worker, TabID: "own", TabType: int64(kind)})
+	require.NoError(t, err)
+	empty, err := review()
+	require.NoError(t, err)
+	require.Empty(t, empty.Tabs)
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	_, err = loadTabInventory(canceled, database, owner, worker, new(service.LifecycleInventory))
+	require.ErrorIs(t, err, context.Canceled)
+}
+
+type lifecycleReviewWriter struct{ captureResponseWriter }
+
+func (w *lifecycleReviewWriter) SendErrorWithDetails(code int32, message string, _ leapmuxv1.RpcErrorDomain, _ leapmuxv1.RpcErrorReason) error {
+	return w.SendError(code, message)
+}
+
+func TestWire_SshLaunchOrigin(t *testing.T) {
+	t.Parallel()
+	w, _ := wireForTestWith(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, func(p *Params) {
+		p.SeedRegisteredBy = "owner"
+		p.WorkerControl = lifecycle.WorkerControl{LaunchKind: leapmuxv1.WorkerLaunchKind_WORKER_LAUNCH_KIND_SSH, SshManaged: true}
+	})
+	out := &lifecycleReviewWriter{}
+	c := channel.LocalAgentCaller(userid.MustNew("owner"))
+	w.dispatcher.DispatchWith(t.Context(), c, &leapmuxv1.InnerRpcRequest{Method: leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure}, out)
+	require.Zero(t, out.errCode, out.errMsg)
+	require.Len(t, out.responses, 1)
+	var info leapmuxv1.GetWorkerSystemInfoResponse
+	require.NoError(t, proto.Unmarshal(out.responses[0].GetPayload(), &info))
+	require.True(t, info.SshManaged)
+	require.Equal(t, leapmuxv1.WorkerLaunchKind_WORKER_LAUNCH_KIND_SSH, info.LaunchKind)
+}
+
+func TestWire_LifecycleReviewDuringOwnerReconciliation(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell fixture")
+	}
+	ctx := testutil.WallClockContext(t)
+	const attempt = "reviewable-instance"
+	const former = "former-owner"
+	const current = "current-owner"
+	const terminalKind = leapmuxv1.TabType_TAB_TYPE_TERMINAL
+	const fileKind = leapmuxv1.TabType_TAB_TYPE_FILE
+	const stop = leapmuxv1.WorkerLifecycleAction_WORKER_LIFECYCLE_ACTION_STOP
+
+	w, client := wireForTestWith(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, func(p *Params) {
+		p.SeedRegisteredBy = former
+		p.WorkerControl = lifecycle.WorkerControl{LaunchKind: leapmuxv1.WorkerLaunchKind_WORKER_LAUNCH_KIND_DESKTOP, AttemptID: attempt}
+	})
+	svc := w.Service
+	var recovery, publication atomic.Int32
+	svc.CancelTabPublication = func(context.Context, *leapmuxv1.TabPublication, leapmuxv1.TabPublicationCancellationMode) (leapmuxv1.TabPublicationCancellationOutcome, error) {
+		recovery.Add(1)
+		return 0, errors.New("fixture holds cancellation")
+	}
+	svc.ResolveTabPublication = func(context.Context, *leapmuxv1.TabPublication) (*leapmuxv1.ResolveTabPublicationResponse, error) {
+		recovery.Add(1)
+		return nil, errors.New("fixture holds resolution")
+	}
+	svc.PublishTab = func(context.Context, *leapmuxv1.TabPublication) (*leapmuxv1.PublishTabResponse, error) {
+		publication.Add(1)
+		return nil, errors.New("fixture holds publication")
+	}
+	addTerminal := func(owner, id string) {
+		t.Helper()
+		require.NoError(t, svc.Queries.UpsertTerminal(ctx, db.UpsertTerminalParams{ID: id, Cols: 80, Rows: 24, Screen: []byte{}}))
+		require.NoError(t, svc.Queries.InsertTabCreation(ctx, db.InsertTabCreationParams{
+			UserID: owner, WorkerID: svc.WorkerID, TabID: id, TabType: int64(terminalKind), RequestHash: make([]byte, 32),
+			RequestPayload: []byte{}, PublicationPayload: []byte{}, RuntimePayload: []byte{}, PublicationResult: []byte{},
+			State: int64(leapmuxv1.TabCreationState_TAB_CREATION_STATE_COMMITTED),
+		}))
+	}
+	startShell := func(id string) {
+		t.Helper()
+		dir := t.TempDir()
+		require.NoError(t, svc.Terminals.StartTerminal(ctx, terminal.Options{
+			ID: id, Shell: "/bin/sh", WorkingDir: dir, ShellStartDir: dir, Cols: 80, Rows: 24,
+		}, func(terminal.Output) {}, nil))
+	}
+	addTerminal(former, "old-terminal")
+	addTerminal(current, "current-terminal")
+	review := func(owner string) *lifecycleReviewWriter {
+		t.Helper()
+		c := channel.LocalAgentCaller(userid.MustNew(owner))
+		c.ChannelLifetime = channel.NewChannelLifetime(ctx)
+		data, err := proto.Marshal(&leapmuxv1.ReviewWorkerLifecycleRequest{Action: stop, AttemptId: attempt})
+		require.NoError(t, err)
+		out := &lifecycleReviewWriter{}
+		w.dispatcher.DispatchWith(ctx, c, &leapmuxv1.InnerRpcRequest{
+			Method: leapmuxv1connect.WorkerSystemServiceReviewWorkerLifecycleProcedure, Payload: data,
+		}, out)
+		return out
+	}
+	decode := func(out *lifecycleReviewWriter) *leapmuxv1.ReviewWorkerLifecycleResponse {
+		t.Helper()
+		require.Zero(t, out.errCode, out.errMsg)
+		require.Len(t, out.responses, 1)
+		resp := &leapmuxv1.ReviewWorkerLifecycleResponse{}
+		require.NoError(t, proto.Unmarshal(out.responses[0].GetPayload(), resp))
+		return resp
+	}
+	old := decode(review(former))
+	require.Equal(t, "old-terminal", old.Tabs[0].GetTab().GetTabId())
+	pass := svc.BeginTabReconciliation()
+	defer pass.Done()
+	svc.SetRegisteredBy(userid.MustNew(current))
+	_, err := svc.AdmitWorkerLifecycle(ctx, old.ReviewId, "", stop, func() error {
+		t.Error("a former owner's review reached admission")
+		return nil
+	})
+	require.Error(t, err)
+	require.EqualValues(t, connect.CodePermissionDenied, review(former).errCode)
+	both, err := client.TabSyncProvider(ctx)
+	require.NoError(t, err)
+	require.Len(t, both.Tabs, 2)
+	startShell("old-terminal")
+	require.EqualValues(t, connect.CodeFailedPrecondition, review(current).errCode)
+	svc.Terminals.RemoveTerminal("old-terminal")
+	startShell("unknown-terminal")
+	require.EqualValues(t, connect.CodeFailedPrecondition, review(current).errCode)
+	svc.Terminals.RemoveTerminal("unknown-terminal")
+	startShell("current-terminal")
+	quake, created := svc.QuakeTerminals.RegisterOrAdopt(service.QuakeTerminal{ID: "quake", OwnerID: userid.MustNew(current), WorkingDir: t.TempDir()})
+	require.True(t, created)
+	startShell(quake.ID)
+	resp := decode(review(current))
+	require.Len(t, resp.Tabs, 2)
+	require.Equal(t, "current-terminal", resp.Tabs[0].GetTab().GetTabId())
+	require.Equal(t, "quake", resp.Tabs[1].GetTab().GetTabId())
+	for _, tab := range resp.Tabs {
+		require.True(t, tab.Live)
+	}
+
+	const pending = "pending-file"
+	pub := &leapmuxv1.TabPublication{TabType: fileKind, Creation: &leapmuxv1.TabCreation{TabId: pending}}
+	data, err := proto.Marshal(pub)
+	require.NoError(t, err)
+	require.NoError(t, svc.Queries.InsertTabCreation(ctx, db.InsertTabCreationParams{
+		UserID: current, WorkerID: svc.WorkerID, TabID: pending, TabType: int64(fileKind), RequestHash: make([]byte, 32),
+		RequestPayload: []byte{}, PublicationPayload: data, RuntimePayload: []byte{}, PublicationResult: []byte{},
+		State: int64(leapmuxv1.TabCreationState_TAB_CREATION_STATE_CANCEL_REQUESTED),
+	}))
+	_, err = svc.DB.ExecContext(ctx, "UPDATE tab_creations SET cancel_mode = ?, cancel_action = ? WHERE tab_id = ?",
+		int64(leapmuxv1.TabPublicationCancellationMode_TAB_PUBLICATION_CANCELLATION_MODE_LOST_RESOURCE),
+		int64(leapmuxv1.WorktreeAction_WORKTREE_ACTION_KEEP), pending)
+	require.NoError(t, err)
+	require.EqualValues(t, connect.CodeFailedPrecondition, review(current).errCode)
+	require.Zero(t, recovery.Load())
+	require.Zero(t, publication.Load())
+	_, _ = client.TabSyncProvider(ctx)
+	testutil.AssertEventually(t, func() bool { return recovery.Load() > 0 }, "only publication should enter cancellation recovery")
+	require.Zero(t, publication.Load())
 }

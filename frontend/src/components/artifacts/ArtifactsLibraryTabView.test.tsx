@@ -420,7 +420,7 @@ describe('ArtifactsLibraryTabView', () => {
     fireEvent.click(row('c'), { shiftKey: true })
     expect(screen.getByLabelText('Select a')).not.toBeChecked()
     expect(screen.getByLabelText('Select c')).toBeChecked()
-    fireEvent.click(screen.getByRole('button', { name: 'Restore selected' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Restore Selected' }))
     await settle()
     expect(unhide).toHaveBeenCalledExactlyOnceWith('A', { artifactId: 'c' }, undefined)
     expect(hide).not.toHaveBeenCalled()
@@ -491,7 +491,7 @@ describe('ArtifactsLibraryTabView', () => {
     fireEvent.click(await screen.findByLabelText('Select A'))
     fireEvent.click(screen.getByLabelText('Select B'))
     list.mockClear()
-    const button = screen.getByText(hidden ? 'Restore selected' : 'Hide selected')
+    const button = screen.getByText(hidden ? 'Restore Selected' : 'Hide Selected')
     const dispatch = hidden ? unhide : hide
     fireEvent.click(button)
     await settle()
@@ -706,7 +706,7 @@ describe('ArtifactsLibraryTabView', () => {
     expect(screen.getByText('Hidden')).toHaveAttribute('data-variant', 'secondary')
 
     // Pagination via Load more retains page 1.
-    fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Load More' }))
     await screen.findByRole('button', { name: 'Gamma Spec' })
     expect(screen.getByRole('button', { name: 'Alpha Plan' })).toBeVisible()
     expect(listSpy).toHaveBeenCalledTimes(2)
@@ -782,7 +782,7 @@ describe('ArtifactsLibraryTabView', () => {
     fireEvent.click(rows[2]!, { shiftKey: true })
     expect(screen.getByText('3 selected')).toBeVisible()
     // Batch Restore selected for hidden Beta Diagram (a2) clears selection when done.
-    fireEvent.click(screen.getByRole('button', { name: 'Restore selected' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Restore Selected' }))
     await waitFor(() => expect(unhideSpy).toHaveBeenCalledWith('worker-1', { artifactId: 'a2' }, undefined))
     await waitFor(() => expect(screen.queryByText('3 selected')).toBeNull())
 
@@ -791,7 +791,7 @@ describe('ArtifactsLibraryTabView', () => {
     fireEvent.click(rows[0]!)
     fireEvent.click(rows[2]!, { shiftKey: true })
     expect(screen.getByText('3 selected')).toBeVisible()
-    fireEvent.click(screen.getByRole('button', { name: 'Hide selected' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Hide Selected' }))
     await waitFor(() => expect(hideSpy).toHaveBeenCalledTimes(2))
     await waitFor(() => expect(notifSpy).toHaveBeenCalledOnce())
 

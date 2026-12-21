@@ -46,7 +46,7 @@ test.describe('Account recovery', () => {
       // message that arrives, never an already-buffered one (the signup
       // verification email is still in the buffer).
       const recoveryEmail = smtp.waitForMessage()
-      await page.getByRole('button', { name: 'Send recovery link' }).click()
+      await page.getByRole('button', { name: 'Send Recovery Link' }).click()
       await expect(page.getByText(/If an account with that email or username exists/i)).toBeVisible()
 
       const emailBody = await recoveryEmail
@@ -57,8 +57,8 @@ test.describe('Account recovery', () => {
       await page.getByLabel('New Password').fill(newPassword)
       await page.getByLabel('Confirm Password').fill(newPassword)
       await solveCaptchaViaUI(page)
-      await page.getByRole('button', { name: 'Set new password' }).click()
-      await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()
+      await page.getByRole('button', { name: 'Set New Password' }).click()
+      await expect(page.getByRole('button', { name: 'Sign In' })).toBeVisible()
 
       const newCookie = await loginViaAPI(leapmuxServer.hubUrl, username, newPassword)
       expect(await listPasskeysViaAPI(leapmuxServer.hubUrl, newCookie)).toHaveLength(0)
@@ -110,15 +110,15 @@ test.describe('Account recovery', () => {
       await page.getByLabel('Email or username').fill(username)
       await solveCaptchaViaUI(page)
       const recoveryEmail = smtp.waitForMessage()
-      await page.getByRole('button', { name: 'Send recovery link' }).click()
+      await page.getByRole('button', { name: 'Send Recovery Link' }).click()
       const token = extractAccountRecoveryToken(await recoveryEmail)
 
       await page.goto(`/recover-account/complete?token=${encodeURIComponent(token)}`)
       await page.getByRole('radio', { name: 'Passkey' }).click()
       await expect(page.getByLabel('New Password')).not.toBeVisible()
       await solveCaptchaViaUI(page)
-      await page.getByRole('button', { name: 'Recover with passkey' }).click()
-      await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()
+      await page.getByRole('button', { name: 'Recover with Passkey' }).click()
+      await expect(page.getByRole('button', { name: 'Sign In' })).toBeVisible()
 
       // The account is passkey-only now: the password the flow cleared no
       // longer authenticates, and one passkey -- the recovery's -- remains.

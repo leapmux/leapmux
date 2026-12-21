@@ -147,7 +147,7 @@ describe('KeyPinsControl', () => {
     })
     render(() => <KeyPinsControl />)
     const discard = await screen.findByTestId('key-pins-discard-corrupt')
-    expect(discard).toHaveTextContent('Discard corrupt pin map')
+    expect(discard).toHaveTextContent('Discard Corrupt Pin Map')
     fireEvent.click(discard)
     expect(discard).toHaveTextContent('Confirm?')
     fireEvent.click(discard)

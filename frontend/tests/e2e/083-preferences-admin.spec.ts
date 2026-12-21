@@ -87,7 +87,7 @@ test.describe('Preferences administration groups', () => {
     const passkeyRow = dialog.locator('[data-setting-id="account.passkeys"]')
     // The listing controls the button too, so settle on the enabled state
     // before changing anything.
-    const addPasskey = passkeyRow.getByRole('button', { name: 'Add passkey' })
+    const addPasskey = passkeyRow.getByRole('button', { name: 'Add Passkey' })
     await expect(addPasskey).toBeEnabled()
 
     await dialog.getByTestId('preferences-nav-admin-general').click()

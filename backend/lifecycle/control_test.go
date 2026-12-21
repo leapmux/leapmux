@@ -318,3 +318,27 @@ func TestControlReconnectEndpoint(t *testing.T) {
 		require.ErrorIs(t, err, ErrOperationInUse)
 	})
 }
+
+func TestWorkerLifecycleControlRefusal(t *testing.T) {
+	t.Parallel()
+	server := &controlServer{liveID: RuntimeRecord{Mode: RoleWorker, InstanceID: "instance", AttemptID: "attempt"}, token: "token"}
+	const body = `{"instance_id":"instance","attempt_id":"attempt","worker_id":"worker","review_id":"review","action":"restart","stage_id":"","probe":true}`
+	for _, tc := range []struct {
+		method, token, input string
+		code                 int
+	}{
+		{"POST", "wrong", body, 401}, {"GET", "token", body, 405}, {"POST", "token", body, 501},
+		{"POST", "token", strings.Replace(body, "attempt\"", "changed\"", 1), 409},
+		{"POST", "token", body + "{}", 400}, {"POST", "token", strings.Repeat("x", 4097), 400},
+		{"POST", "token", strings.Replace(body, "restart", "stop", 1), 400},
+		{"POST", "token", strings.Replace(body, `"probe":true`, `"probe":false,"probe":true`, 1), 400},
+		{"POST", "token", strings.Replace(body, `"probe":true`, `"unexpected":true`, 1), 400},
+	} {
+		req := httptest.NewRequest(tc.method, workerLifecyclePath, strings.NewReader(tc.input))
+		req.Header.Set("Authorization", "Bearer "+tc.token)
+		w := httptest.NewRecorder()
+		server.handleWorkerLifecycle(w, req)
+		require.Equal(t, tc.code, w.Code)
+		require.NotContains(t, w.Body.String(), "executable")
+	}
+}

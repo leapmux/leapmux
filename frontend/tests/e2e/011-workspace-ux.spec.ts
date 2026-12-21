@@ -125,7 +125,7 @@ test.describe('workspace navigation', () => {
       await expect(pathInput).toBeVisible()
       await pathInput.fill(leapmuxServer.dataDir)
       await pathInput.press('Enter')
-      const useFolder = launcher.getByRole('button', { name: 'Use folder', exact: true })
+      const useFolder = launcher.getByRole('button', { name: 'Use Folder', exact: true })
       await expect(useFolder).toBeEnabled()
       await useFolder.click()
       await expect(launcher.getByTestId('launch-terminal')).toBeEnabled()

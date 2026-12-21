@@ -40,7 +40,7 @@ test('retries the confirmed workspace request while its first layout is delayed'
   try {
     await retryUntilPass(async () => expect(await created()).toHaveLength(1))
     await expect(visibleLauncher(page)).toHaveCount(0)
-    const retry = page.getByRole('button', { name: 'Retry load' })
+    const retry = page.getByRole('button', { name: 'Retry Load' })
     await expect(retry).toBeVisible()
     await retry.click()
     await expect.poll(() => requests.length).toBe(2)

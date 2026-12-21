@@ -5,6 +5,7 @@ import { create } from '@bufbuild/protobuf'
 import { render, screen } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SshHostConfigSchema, SshHostSchema } from '~/generated/proto/leapmux/v1/ssh_types_pb'
+import { GetWorkerSystemInfoResponseSchema, WorkerLaunchKind, WorkerLifecycleAction } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import * as systemInfo from '~/lib/systemInfo'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { WorkerVersionMismatchDialog } from './WorkerVersionDialogs'
@@ -38,6 +39,13 @@ function makeManagedHost(target: string, displayName = ''): ManagedSshHost {
   }
 }
 
+function inspectSshLaunch(...reviewableLifecycleActions: WorkerLifecycleAction[]) {
+  return () => Promise.resolve(create(GetWorkerSystemInfoResponseSchema, {
+    launchKind: WorkerLaunchKind.SSH,
+    reviewableLifecycleActions,
+  }))
+}
+
 const HUB_BUILD = {
   version: '0.0.1-dev',
   commitHash: '2222222',
@@ -53,6 +61,14 @@ afterEach(() => {
 })
 
 describe('WorkerVersionMismatchDialog', () => {
+  it.each([WorkerLaunchKind.DESKTOP, WorkerLaunchKind.CONTAINER, WorkerLaunchKind.COMBINED])('omits daemon commands for embedded launch kind %s', async (kind) => {
+    workerInfoSpy.mockReturnValue(makeInfo())
+    backendBuildSpy.mockReturnValue(HUB_BUILD)
+    render(() => <WorkerVersionMismatchDialog workerId="embedded" inspectLaunch={() => Promise.resolve(create(GetWorkerSystemInfoResponseSchema, { launchKind: kind }))} onClose={vi.fn()} />)
+    await screen.findByText(/Desktop|container manager|combined instance/)
+    expect(screen.queryByTestId('version-mismatch-restart-cmd')).toBeNull()
+  })
+
   it('shows standalone daemon restart instructions for non-SSH Workers', () => {
     workerInfoSpy.mockReturnValue(makeInfo({ name: 'build-node', sshManaged: false }))
     backendBuildSpy.mockReturnValue(HUB_BUILD)
@@ -65,7 +81,7 @@ describe('WorkerVersionMismatchDialog', () => {
     expect(screen.getByTestId('version-mismatch-restart-cmd')).toHaveTextContent('leapmux daemon worker restart')
   })
 
-  it('identifies a Worker ahead of the Hub and offers a manual refresh through the available gateway', () => {
+  it('identifies a Worker ahead of the Hub and offers a manual refresh through the available gateway', async () => {
     workerInfoSpy.mockReturnValue(makeInfo({ version: '0.2.0-dev' }))
     backendBuildSpy.mockReturnValue(HUB_BUILD)
     const onRefresh = vi.fn()
@@ -74,16 +90,35 @@ describe('WorkerVersionMismatchDialog', () => {
         workerId="w-ssh"
         sshHost={makeManagedHost('devbox')}
         gatewayName="Local"
+        inspectLaunch={inspectSshLaunch(WorkerLifecycleAction.REFRESH_AND_RESTART)}
         onRefresh={onRefresh}
         onClose={vi.fn()}
       />
     ))
     const dialog = screen.getByTestId('worker-version-mismatch-dialog')
-    expect(dialog).toHaveTextContent('Newer than Hub')
+    expect(await screen.findByRole('button', { name: 'Refresh & Restart…' })).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Newer than hub' })).toBeVisible()
     expect(dialog).not.toHaveTextContent('Bring the gateway online')
     expect(screen.queryByTestId('version-mismatch-restart-cmd')).not.toBeInTheDocument()
     screen.getByTestId('review-ssh-refresh').click()
     expect(onRefresh).toHaveBeenCalledOnce()
+  })
+
+  it('keeps CLI recovery when the Worker does not advertise refresh', async () => {
+    workerInfoSpy.mockReturnValue(makeInfo({ sshManaged: true }))
+    backendBuildSpy.mockReturnValue(HUB_BUILD)
+    render(() => (
+      <WorkerVersionMismatchDialog
+        workerId="w-ssh"
+        sshHost={makeManagedHost('devbox')}
+        inspectLaunch={inspectSshLaunch(WorkerLifecycleAction.RESTART)}
+        onRefresh={vi.fn()}
+        onClose={vi.fn()}
+      />
+    ))
+    await screen.findByText(/has not advertised a refresh action/)
+    expect(screen.queryByTestId('review-ssh-refresh')).toBeNull()
+    expect(screen.getByTestId('version-mismatch-restart-cmd')).toHaveTextContent('leapmux ssh update devbox')
   })
 
   it('explains gateway remediation and leapmux ssh update for a linked SSH Worker whose gateway is unavailable', () => {

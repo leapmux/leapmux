@@ -54,7 +54,7 @@ The **Passkey** option is missing or disabled, or the browser WebAuthn ceremony 
 | Symptom | Cause | Fix |
 |---|---|---|
 | **Passkey** is disabled citing an insecure page | Plain HTTP away from `localhost` disables WebAuthn in browsers | Serve the Hub over HTTPS or access it on `localhost`. |
-| **Passkey** option is absent and **Add passkey** cites the address | Current browser origin does not match `public_url` (`localhost` and `127.0.0.1`, or different ports, are distinct origins) | Set `public_url` to the exact origin users visit (`leapmux admin settings set public_url https://hub.example.com`). |
+| **Passkey** option is absent and **Add Passkey** cites the address | Current browser origin does not match `public_url` (`localhost` and `127.0.0.1`, or different ports, are distinct origins) | Set `public_url` to the exact origin users visit (`leapmux admin settings set public_url https://hub.example.com`). |
 | **Passkey** is disabled citing browser support | Browser lacks WebAuthn support | Use a browser with passkey support. |
 | `"origin header is required"` | Reverse proxy stripped the `Origin` header | Preserve `Origin` for `/leapmux.v1.*` RPC requests. |
 | Passkey-only account cannot elevate | Page cannot run a passkey ceremony (HTTP or mismatched `public_url`) | Fix HTTPS or `public_url`. Elevation does not fall back to a linked OAuth sign-in provider. |
@@ -70,7 +70,7 @@ After sign-up, most actions fail and the Hub redirects to **"Verify your email"*
 When SMTP is configured on the Hub, non-admin accounts must verify their email before using the Hub. Verification codes (`XXX-XXX`) expire after 30 minutes with a 5-attempt budget.
 
 **Fix**
-Enter the code or click the link from the verification email, or click **Resend code** (60-second cooldown). If SMTP is not configured, email verification is disabled.
+Enter the code or click the link from the verification email, or click **Resend Code** (60-second cooldown). If SMTP is not configured, email verification is disabled.
 
 ### OAuth sign-in fails or provider is hidden
 

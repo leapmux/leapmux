@@ -310,7 +310,7 @@ export const SettingRow: Component<SettingRowProps> = (props) => {
             <ConfirmButton
               /*
                 A danger action is the FILLED danger ConfirmButton, the same
-                chrome "Remove all" on the trusted-worker-keys panel wears: it
+                chrome "Remove All" on the trusted-worker-keys panel wears: it
                 ends a whole feature in one request with no dialog of its own,
                 so the button itself is the confirmation and carries the weight.
                 A small outline here rendered a second danger idiom beside that
@@ -450,7 +450,7 @@ export const SettingRow: Component<SettingRowProps> = (props) => {
                   data-testid={`setting-reset-${d().id}`}
                   onClick={runReset}
                 >
-                  {`Reset all of ${key()}`}
+                  {`Reset All of ${key()}`}
                 </ConfirmButton>
               )}
             </Show>

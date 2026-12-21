@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { isObject } from '../../../src/lib/jsonPick'
 import { deregisterWorkerViaAPI, listOnlineWorkerIDsViaAPI, mintRegistrationKeyViaAPI, waitForNewOnlineWorkerViaAPI } from './api'
 import { cleanupOnFailure, finishCleanup, withCleanup } from './cleanup'
+import { withPrivateInput } from './privateInput'
 import { stopProcess } from './process'
 import { spawnTestProcess } from './processRegistry'
 import { isAlive } from './processTree'
@@ -134,12 +135,11 @@ export async function spawnRegisteredWorker(hub: WorkerHub, options: RegisteredW
       'register',
       '--hub',
       hub.hubUrl,
-      '--registration-key',
-      registrationKey,
+      '--registration-key-stdin',
       '--data-dir',
       options.dataDir,
     ], {
-      stdio: ['ignore', 'pipe', 'pipe'],
+      stdio: ['pipe', 'pipe', 'pipe'],
       env: hubSpawnEnv(env),
     })
     const registrationExit = watchProcessExit(registerProc, `The registration of Worker ${options.name}`)
@@ -147,7 +147,7 @@ export async function spawnRegisteredWorker(hub: WorkerHub, options: RegisteredW
       await cleanupOnFailure(async () => {
         options.output.capture(registerProc, `${options.name} registration`)
         onRegistrationSpawn?.(registerProc)
-        const outcome = await Promise.race([registrationExit.completion, cancellation.failure])
+        const outcome = await withPrivateInput(registerProc, registrationKey, Promise.race([registrationExit.completion, cancellation.failure]))
         if (outcome.code !== 0 || outcome.signal !== null)
           throw new Error(`The registration of Worker ${options.name} exited: code ${outcome.code}, signal ${outcome.signal}.`)
       }, () => stopProcess(registerProc))

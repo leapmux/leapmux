@@ -2,6 +2,7 @@ import type { WorkerReconnect } from './createWorkerReconnect'
 import type { LocalLinkActivationSource } from './localLinkActivation'
 import type { ManagedSshHost } from '~/api/sshHosts'
 import type { ArtifactCatalogWorkerTarget, OpenArtifactTabInfo } from '~/components/artifacts/artifactCatalog'
+import type { WorkerLifecycleMenu } from '~/components/shell/workerLifecycle'
 import type { DirectoryRevealRequest } from '~/components/tree/directoryReveal'
 import type { AddTunnelTarget } from '~/components/workers/AddTunnelDialog'
 import type { SshHostActions } from '~/components/workers/sshHostActions'
@@ -112,8 +113,9 @@ export interface SidebarSharedOptionalProps {
   onRevealArtifactOrigin?: ((workerId: string, agentId: string, messageSeq: bigint, messageId: string, signal?: AbortSignal) => void | Promise<boolean>) | undefined
   /** Cached display-name lookup for Workers before full `WorkerInfo` hydrates. */
   workerNameFn?: ((id: string) => string) | undefined
-  /** Rename a Worker or SSH host inline from the Workers sidebar section. */
+  workerLifecycle?: WorkerLifecycleMenu | undefined
   onRestartHermesGateway?: ((workerId: string) => void) | undefined
+  /** Rename a Worker or SSH host inline from the Workers sidebar section. */
   onRenameWorker?: ((target: WorkerRenameTarget) => Promise<void>) | undefined
   /** Open build details for a Worker and show the available recovery options. */
   onOpenVersionMismatch?: ((workerId: string) => void) | undefined

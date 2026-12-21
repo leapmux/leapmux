@@ -34,6 +34,7 @@ const (
 // StartManaged. It exposes only public types so external modules such as
 // desktop/go can embed a standalone Worker without importing internal packages.
 type ManagedConfig struct {
+	InstanceID string
 	// DataDir holds the Worker's credentials.json, worker.db, and directory
 	// ownership lock (pending-registration.json lives in its paired state dir).
 	DataDir string
@@ -68,6 +69,7 @@ type ManagedConfig struct {
 
 // ManagedInstance represents a running managed Worker started by StartManaged.
 type ManagedInstance struct {
+	verifier         atomic.Pointer[lifecycle.WorkerLifecycleVerifier]
 	workerID         string
 	cancelRun        context.CancelFunc
 	shutdownDeadline *drain.Deadline
@@ -246,6 +248,14 @@ func startManaged(ctx context.Context, cfg ManagedConfig, deps managedDeps) (*Ma
 	browserSettings := browser.DefaultSettings()
 	browserSettings.Window = workerconfig.BrowserWindowAuto.Enabled(true)
 	runCfg := RunConfig{
+		WorkerControl: lifecycle.WorkerControl{LaunchKind: leapmuxv1.WorkerLaunchKind_WORKER_LAUNCH_KIND_DESKTOP, AttemptID: cfg.InstanceID},
+		OnLifecycleVerifier: func(fn lifecycle.WorkerLifecycleVerifier) {
+			if fn == nil {
+				inst.verifier.Store(nil)
+			} else {
+				inst.verifier.Store(&fn)
+			}
+		},
 		HubEndpoint:      cfg.HubEndpoint,
 		Directory:        lease,
 		AuthToken:        state.AuthToken,
@@ -376,4 +386,13 @@ func revokeRegistrationKeyBestEffort(
 	if err := revoke(ctx, key); err != nil {
 		slog.Warn("failed to revoke registration key", "error", err)
 	}
+}
+
+func (m *ManagedInstance) AdmitReviewedStop(ctx context.Context, reviewID string, admit func() error) error {
+	fn := m.verifier.Load()
+	if fn == nil {
+		return lifecycle.ErrInstanceStopping
+	}
+	_, err := (*fn)(ctx, reviewID, "", leapmuxv1.WorkerLifecycleAction_WORKER_LIFECYCLE_ACTION_STOP, admit)
+	return err
 }

@@ -653,21 +653,16 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
     forceDecorationUpdate()
   })
 
-  const applyEditorState = (editor: Editor) => {
+  const applyEditorState = (editor: Editor, allowAutoFocus: boolean) => {
     try {
       const disabled = disabledRef
-      // The composer takes the keyboard when it finishes building, and this
-      // diff moved that moment behind an awaited draft read -- so it can now
-      // land while something else already owns the keyboard. `suppressAutoFocus`
-      // is how the shell says so; the editor is still made editable either way,
-      // because only the FOCUS is in question.
-      const suppressed = props.suppressAutoFocus?.() === true
+      const autoFocus = allowAutoFocus && !disabled && !props.suppressAutoFocus?.()
       editor.action((ctx: Ctx) => {
         const view = ctx.get(editorViewCtx)
         view.setProps({
           editable: () => !disabled,
         })
-        if (!disabled && !suppressed) {
+        if (autoFocus) {
           view.focus()
         }
       })
@@ -718,6 +713,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
     layout.observe()
 
     const initialDraftKey = getDraftKey()
+    const focusBeforeLoad = document.activeElement
     // Awaited here, ahead of `buildEditor`, so the editor is still constructed
     // with its content in hand. The draft read is asynchronous now, and this
     // `onMount` already awaits `buildEditor`, so it costs no extra round trip.
@@ -837,9 +833,10 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
       })
     }
     catch { /* editor may not be ready; the first transaction re-computes */ }
-    // Apply editable state and auto-focus — the createEffect on `disabled`
-    // may have fired before the editor was created, so set it explicitly.
-    applyEditorState(editor)
+    // Loading a draft and building the editor both yield. Preserve focus
+    // if another control received it during either step.
+    const active = document.activeElement
+    applyEditorState(editor, active === focusBeforeLoad || active === document.body || active === editorRef)
     // Track content height via ResizeObserver for adaptive height behavior.
     // We use requestAnimationFrame to coalesce observations and avoid a
     // feedback loop: the observed height feeds into the wrapper's inline
@@ -1263,6 +1260,9 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
           class={styles.editorWrapper}
           hidden={props.hideInput}
           ref={editorRef}
+          tabindex={props.surface === 'launcher'
+            ? -1
+            : undefined}
           data-testid={ids().editor}
           aria-busy={draftLoading()}
           // Only the message composer claims it. `useShortcuts` reads it for the

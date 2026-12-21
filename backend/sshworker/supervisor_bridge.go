@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"net/url"
-	"os"
 	"runtime"
 	"strings"
 	"sync"
@@ -182,17 +181,33 @@ func remoteBinaryLookupSnippet(dataDirExpr string, dirs ...string) string {
 		candidates = append(candidates, tok)
 	}
 	return fmt.Sprintf(
-		`DATA_DIR=%s; BIN=""; for d in %s; do if [ -x "$DATA_DIR/bin/$d/leapmux" ]; then BIN="$DATA_DIR/bin/$d/leapmux"; break; fi; done; if [ -z "$BIN" ]; then if command -v leapmux >/dev/null 2>&1; then BIN=$(command -v leapmux); elif [ -x "$HOME/.local/bin/leapmux" ]; then BIN="$HOME/.local/bin/leapmux"; else for b in "$DATA_DIR/bin/"*/leapmux; do if [ -x "$b" ]; then BIN="$b"; fi; done; fi; fi`,
+		`DATA_DIR=%s; BIN=""; for d in %s; do if [ -x "$DATA_DIR/bin/$d/leapmux" ]; then BIN="$DATA_DIR/bin/$d/leapmux"; break; fi; done; if [ -z "$BIN" ]; then if command -v leapmux >/dev/null 2>&1; then BIN=$(command -v leapmux); elif [ -x "$HOME/.local/bin/leapmux" ]; then BIN="$HOME/.local/bin/leapmux"; else for b in "$DATA_DIR/bin/"*/leapmux; do case "$b" in "$DATA_DIR/bin/reviewed-"*/leapmux) continue;; esac; if [ -x "$b" ]; then BIN="$b"; fi; done; fi; fi`,
 		dataDirExpr, strings.Join(candidates, " "),
 	)
 }
 
-// remoteStopBridgeCommand resolves an existing remote leapmux binary and runs
-// `exec "$BIN" _ssh-bridge` in a single POSIX `/bin/sh -c '...'` invocation
-// without running the full remote environment/agent probe.
-func remoteStopBridgeCommand(dataDir, overrideDir, cacheVer, fallbackVer string) string {
-	lookup := remoteBinaryLookupSnippet(remoteDataDirUploadExpr(dataDir), overrideDir, cacheVer, fallbackVer)
-	return "/bin/sh -c '" + lookup + `; if [ -z "$BIN" ]; then echo LMX_NO_BINARY; exit 0; fi; exec "$BIN" _ssh-bridge'`
+// installedBridgeCommand executes the selected remote binary without
+// provisioning. Reviewed operations first request its capability report.
+func (s *Supervisor) installedBridgeCommand(spec HostSpec, reviewed bool) string {
+	cacheVer, fallbackVer := s.cacheVersions()
+	preferred := ""
+	if spec.EphemeralRunID == "" {
+		preferred = "reviewed-" + HubKey(spec.OwnerUserID, spec.ID)
+	}
+	overrideDir := ""
+	opts := BootstrapOptions{OverrideBinaryPath: spec.OverrideBinaryPath}
+	if path := opts.overridePath(); path != "" && spec.Config.GetBinarySource() != leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_EXISTING {
+		if sum, err := sha256File(path); err == nil {
+			overrideDir = "override-" + sum[:12]
+		}
+	}
+	dataDir := remoteDataDirUploadExpr(effectiveRemoteDataDir(spec.Config))
+	lookup := remoteBinaryLookupSnippet(dataDir, preferred, overrideDir, cacheVer, fallbackVer)
+	preflight := ""
+	if reviewed {
+		preflight = `; "$BIN" --worker-preflight </dev/null 2>/dev/null || exit 1; printf "REVIEWED_INSPECTED\n"`
+	}
+	return "/bin/sh -c '" + lookup + `; if [ -z "$BIN" ]; then echo LMX_NO_BINARY; exit 0; fi` + preflight + `; exec "$BIN" _ssh-bridge'`
 }
 
 // StopRemoteWorker connects over SSH and asks `leapmux _ssh-bridge` to
@@ -201,18 +216,6 @@ func (s *Supervisor) StopRemoteWorker(ctx context.Context, spec HostSpec) error 
 	if err := ValidateConfig(spec.Config); err != nil {
 		return err
 	}
-	cacheVer, fallbackVer := s.cacheVersions()
-	overrideDir := ""
-	overridePath := strings.TrimSpace(spec.OverrideBinaryPath)
-	if overridePath == "" {
-		overridePath = strings.TrimSpace(os.Getenv(EnvSSHWorkerBinary))
-	}
-	if overridePath != "" {
-		if sum, hashErr := sha256File(overridePath); hashErr == nil && len(sum) >= 12 {
-			overrideDir = "override-" + sum[:12]
-		}
-	}
-
 	env := BootstrapEnvelope{
 		HubKey:         HubKey(spec.OwnerUserID, spec.ID),
 		RemoteDataDir:  spec.Config.GetRemoteDataDir(),
@@ -227,7 +230,7 @@ func (s *Supervisor) StopRemoteWorker(ctx context.Context, spec HostSpec) error 
 	}
 	execCfg, cleanupExec := s.prepareSilentAgentExec(ctx, spec.Config)
 	defer cleanupExec()
-	stopCmd := remoteStopBridgeCommand(effectiveRemoteDataDir(spec.Config), overrideDir, cacheVer, fallbackVer)
+	stopCmd := s.installedBridgeCommand(spec, false)
 	stdout, stderr, execErr := s.runner.ExecWithConfig(ctx, spec.Config, stopCmd, bytes.NewReader(append(envBytes, '\n')), execCfg)
 	if bytes.Contains(stdout, []byte("LMX_NO_BINARY")) {
 		// No remote binary exists, so no remote Worker is installed to stop.
@@ -574,13 +577,23 @@ func (s *Supervisor) runConnectAttempt(
 		BinaryProvider:     s.binaryProvider,
 		ForceRefresh:       opts.RefreshBinary,
 	}
+	var promoted, identity string
+	if spec.EphemeralRunID == "" {
+		promoted, identity, err = session.ReviewedBinary(HubKey(spec.OwnerUserID, spec.ID))
+		if err != nil {
+			return "", nil, nil, err
+		}
+	}
+	usePromotion := promoted != "" && !opts.RefreshBinary
 	refreshBuild := bootOpts.refreshBuild(cfg.GetBinarySource(), probe)
 	s.updateHostStage(spec, gen, leapmuxv1.SshHostStage_SSH_HOST_STAGE_CHECKING_BINARY, "Checking remote LeapMux binary", -1, func(st *leapmuxv1.SshHostStatus) {
 		st.RefreshBuild = refreshBuild
 		st.RemoteOs = probe.OS
 		st.RemoteArch = probe.Arch
 		st.RemoteHostname = probe.Hostname
-		if probe.ExistingBinaryVersion != "" {
+		if usePromotion {
+			st.RemoteWorkerVersion = ""
+		} else if probe.ExistingBinaryVersion != "" {
 			st.RemoteWorkerVersion = probe.ExistingBinaryVersion
 		} else if probe.CachedBinaryPath != "" {
 			st.RemoteWorkerVersion = cmp.Or(s.version, version.Value)
@@ -590,11 +603,17 @@ func (s *Supervisor) runConnectAttempt(
 	onProgress := func(stage leapmuxv1.SshHostStage, detail string, percent int32) {
 		s.updateHostStage(spec, gen, stage, detail, percent, nil)
 	}
-	remoteBin, err := ensureRemoteBinaryOnSession(ctx, session, cfg, probe, bootOpts, onProgress)
+	var remoteBin string
+	var observedPromotion *leapmuxv1.BuildInfo
+	if usePromotion {
+		remoteBin = promoted
+		observedPromotion, err = session.InspectReviewedBinary(promoted)
+	} else {
+		remoteBin, err = ensureRemoteBinaryOnSession(ctx, session, cfg, probe, bootOpts, onProgress)
+	}
 	if err != nil {
 		return "", nil, nil, err
 	}
-
 	// 4. Resolve transport mode.
 	transportMode, err := resolveTransportMode(cfg.GetTransportMode(), spec.DirectHubURL)
 	if err != nil {
@@ -615,7 +634,9 @@ func (s *Supervisor) runConnectAttempt(
 	var updateRemoteVer func(st *leapmuxv1.SshHostStatus)
 	if remoteBin != probe.ExistingBinaryPath {
 		resolvedVer := ""
-		if strings.TrimSpace(spec.OverrideBinaryPath) == "" {
+		if observedPromotion != nil {
+			resolvedVer = observedPromotion.Version
+		} else if promoted == "" && bootOpts.overridePath() == "" {
 			resolvedVer = cmp.Or(s.version, version.Value)
 		}
 		updateRemoteVer = func(st *leapmuxv1.SshHostStatus) {
@@ -630,6 +651,9 @@ func (s *Supervisor) runConnectAttempt(
 			return "", nil, nil, fmt.Errorf("check existing worker %q: %w", spec.WorkerID, checkErr)
 		}
 		if !exists {
+			if opts.Automatic {
+				return "", nil, nil, ErrWorkerPaused
+			}
 			resetStale = true
 		}
 	}
@@ -666,6 +690,19 @@ func (s *Supervisor) runConnectAttempt(
 		AwaitRegistrationRetry: true,
 	}
 
+	if spec.EphemeralRunID == "" {
+		switch {
+		case opts.Automatic:
+			env.TransportMode = "automatic_" + transportMode
+			env.AutomaticWorkerID = spec.WorkerID
+		case opts.RestartWorker:
+			env.PromotionIdentity = identity
+			env.TransportMode = "restart_" + transportMode
+			if opts.RefreshBinary {
+				env.TransportMode = "refresh_" + transportMode
+			}
+		}
+	}
 	takeExecProcess := func() (*BridgeProcess, io.Reader, []string, error) {
 		if sessionOwned && session != nil {
 			usedKeys := session.UsedKeyIDs()
@@ -875,6 +912,9 @@ func (s *Supervisor) runDirectOnProcess(
 			return "", nil, readErr
 		}
 		if !reply.OK {
+			if reply.ErrorCode == BridgeErrorWorkerPaused {
+				return "", nil, ErrWorkerPaused
+			}
 			if reply.ErrorCode == BridgeErrorRegistrationRequired {
 				if s.callbacks == nil {
 					// Detach attempt cancel hook STRICTLY BEFORE handing proc
@@ -953,6 +993,9 @@ func (s *Supervisor) runDirectOnProcess(
 				return "", nil, finalErr
 			}
 			if !finalReply.OK {
+				if finalReply.ErrorCode == BridgeErrorWorkerPaused {
+					return "", nil, ErrWorkerPaused
+				}
 				return "", nil, &SshError{
 					Code:    bridgeErrorCode(finalReply.ErrorCode),
 					Message: cmp.Or(finalReply.Message, "remote direct worker start failed"),
@@ -1394,7 +1437,7 @@ func bridgeErrorCode(code BridgeErrorCode) leapmuxv1.SshErrorCode {
 		return leapmuxv1.SshErrorCode_SSH_ERROR_CODE_REGISTRATION_FAILED
 	case BridgeErrorTimeout:
 		return leapmuxv1.SshErrorCode_SSH_ERROR_CODE_TIMEOUT
-	case BridgeErrorWorkerStartFailed,
+	case BridgeErrorWorkerPaused, BridgeErrorWorkerStartFailed,
 		BridgeErrorStopFailed,
 		BridgeErrorInvalidRequest:
 		return leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNSPECIFIED
@@ -1403,6 +1446,9 @@ func bridgeErrorCode(code BridgeErrorCode) leapmuxv1.SshErrorCode {
 }
 
 func controlEventError(ev BridgeControlEvent) *SshError {
+	if ev.ErrorCode == BridgeErrorWorkerPaused {
+		return &SshError{Message: ErrWorkerPaused.Error(), Cause: ErrWorkerPaused}
+	}
 	return &SshError{
 		Code:    bridgeErrorCode(ev.ErrorCode),
 		Message: cmp.Or(ev.Message, "remote bridge reported an error"),

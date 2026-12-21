@@ -78,7 +78,7 @@ export const BrowserSignIn: Component<{
           </p>
           <button type="button" class={styles.primaryButton} onClick={() => void ceremony.start()}>
             <Icon icon={ExternalLink} size="sm" />
-            <span>Sign in with your browser</span>
+            <span>Sign In with Your Browser</span>
           </button>
         </Show>
         <Show when={ceremony.state().phase !== 'idle'}>

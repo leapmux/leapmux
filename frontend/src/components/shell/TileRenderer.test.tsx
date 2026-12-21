@@ -1573,8 +1573,8 @@ describe('TileRenderer close-tile flow', () => {
     expect(closeTabTree).not.toHaveBeenCalled()
     fireEvent.click(await screen.findByRole('button', {
       name: outcome === 'discard'
-        ? 'Discard edited drafts'
-        : 'Move drafts to surviving tile',
+        ? 'Discard Edited Drafts'
+        : 'Move Drafts to Surviving Tile',
     }))
     expect(closeTabTree).toHaveBeenCalledOnce()
     expect(drafts.get(edited.id)).toMatchObject({
@@ -1719,7 +1719,7 @@ describe('createTileRenderer recovery dialog', () => {
     expect(screen.getByTestId('input-recovery-dialog')).toBe(dialog)
     setComposerShown(true)
     await fireEvent.click(within(dialog).getByRole('radio', { name: /All Workers/ }))
-    const confirm = within(dialog).getByRole('button', { name: 'Recover login' })
+    const confirm = within(dialog).getByRole('button', { name: 'Recover Login' })
     await waitFor(() => expect(confirm).toBeEnabled())
     await fireEvent.click(confirm)
     expect(recoverAgentInputProcess).toHaveBeenCalledTimes(2)
@@ -1752,7 +1752,7 @@ describe('createTileRenderer recovery dialog', () => {
     await fireEvent.click(screen.getByTestId('queue-pause-banner-resume'))
     expect(screen.getByTestId('input-recovery-dialog')).toBe(dialog)
     expect(listAgentInputRecoveries).toHaveBeenCalledTimes(2)
-    expect(within(dialog).getByRole('button', { name: 'Recover login' })).toBeDisabled()
+    expect(within(dialog).getByRole('button', { name: 'Recover Login' })).toBeDisabled()
 
     finish.resolve()
     await waitFor(() => expect(within(dialog).getByTestId('input-recovery-result-summary')).toHaveTextContent('Recovered 1 of 2 Codex tabs.'))
@@ -4047,7 +4047,7 @@ describe('StartupPromptDialog', () => {
 
       expect(toastSpies.info).toHaveBeenCalledWith(
         'Saved element crop to Artifacts',
-        expect.objectContaining({ label: 'Open artifact' }),
+        expect.objectContaining({ label: 'Open Artifact' }),
       )
       const toastAction = toastSpies.info.mock.calls.at(-1)?.[1] as { run: () => void } | undefined
       toastAction?.run()

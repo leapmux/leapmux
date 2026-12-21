@@ -100,9 +100,9 @@ describe('LastTabCloseDialog', () => {
     renderDialog(state)
     expect(screen.getByRole('alert')).toHaveTextContent('The Worker refused the pin.')
     expect(screen.getByRole('button', { name: 'Retry' })).toBeEnabled()
-    expect(screen.getByRole('button', { name: 'Close without pinning' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Close Without Pinning' })).toBeEnabled()
     fireEvent.click(screen.getByRole('button', {
-      name: retry ? 'Retry' : 'Close without pinning',
+      name: retry ? 'Retry' : 'Close Without Pinning',
     }))
     fireEvent.click(screen.getByRole('button', { name: 'Confirm?' }))
     expect(keep).toHaveBeenCalledExactlyOnceWith(retry)
@@ -113,7 +113,7 @@ describe('LastTabCloseDialog', () => {
     const keep = vi.fn(async () => {})
     const state = makeState({ keep, pinError: 'The Worker refused the pin.', pinPending: true })
     renderDialog(state)
-    for (const name of ['Retry', 'Close without pinning']) {
+    for (const name of ['Retry', 'Close Without Pinning']) {
       const action = screen.getByRole('button', { name })
       expect(action).toBeDisabled()
       fireEvent.click(action)
@@ -127,8 +127,8 @@ describe('LastTabCloseDialog', () => {
     const keep = vi.fn(async () => {})
     const state = makeState({ keep, retryBatchId: 'lost-receipt', pinError: 'The Hub has not confirmed the pin change.' })
     renderDialog(state)
-    expect(screen.queryByRole('button', { name: 'Close without pinning' })).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Retry pin change' }))
+    expect(screen.queryByRole('button', { name: 'Close Without Pinning' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry Pin Change' }))
     fireEvent.click(screen.getByRole('button', { name: 'Confirm?' }))
     expect(keep).toHaveBeenCalledExactlyOnceWith(true)
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
@@ -149,7 +149,7 @@ describe('LastTabCloseDialog', () => {
     expect(screen.getByRole('checkbox', { name: 'Pin checkout in this workspace' })).not.toBeChecked()
     expect(screen.getByRole('button', { name: 'Push' })).toBeDisabled()
     expect(screen.getByRole('button', { name: /Delete Worktree/ })).toBeDisabled()
-    expect(screen.getByRole('button', { name: /Close anyway/ })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /Close Anyway/ })).toBeDisabled()
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(state.resolve).toHaveBeenCalledExactlyOnceWith({ kind: 'cancel' })
   })
@@ -315,7 +315,7 @@ describe('LastTabCloseDialog', () => {
   it('close anyway → arms then resolves close-anyway', async () => {
     const resolve = vi.fn<(c: LastTabCloseChoice) => void>()
     const { onDismiss } = renderDialog(makeState({ resolve }))
-    fireEvent.click(screen.getByRole('button', { name: 'Close anyway' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Close Anyway' }))
     fireEvent.click(screen.getByRole('button', { name: 'Confirm?' }))
     expect(resolve).toHaveBeenCalledExactlyOnceWith({ kind: 'close-anyway' })
     expect(onDismiss).toHaveBeenCalled()
@@ -383,7 +383,7 @@ describe('LastTabCloseDialog', () => {
     expect(carrying[0]!.id).toBe(del.getAttribute('aria-describedby'))
     expect(reasonOf(del)).toContain('held for review')
     // The tab is still closable — only the removal is refused.
-    expect((screen.getByRole('button', { name: 'Close anyway' }) as HTMLButtonElement).disabled).toBe(false)
+    expect((screen.getByRole('button', { name: 'Close Anyway' }) as HTMLButtonElement).disabled).toBe(false)
     expect((screen.getByRole('button', { name: 'Cancel' }) as HTMLButtonElement).disabled).toBe(false)
   })
 
@@ -584,7 +584,7 @@ describe('LastTabCloseDialog', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /^Push$/ }))
     const removal = screen.getByRole('button', { name: 'Delete Worktree' })
-    const close = screen.getByRole('button', { name: 'Close anyway' })
+    const close = screen.getByRole('button', { name: 'Close Anyway' })
     expect(removal).toBeDisabled()
     expect(close).toBeDisabled()
     push.resolve(create(PushBranchResponseSchema))
@@ -726,16 +726,16 @@ describe('LastTabCloseDialog', () => {
 
     expect(screen.getByText('The worktree has uncommitted or untracked changes.')).toBeInTheDocument()
     expect(screen.getByText('Initialized submodule "vendor/lib" (its contents were not inspected)')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Close anyway' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Close Anyway' })).toBeEnabled()
 
-    const forceBtn = screen.getByRole('button', { name: 'Force delete worktree' }) as HTMLButtonElement
+    const forceBtn = screen.getByRole('button', { name: 'Force Delete Worktree' }) as HTMLButtonElement
     expect(forceBtn).toBeDisabled()
 
     fireEvent.click(screen.getByRole('checkbox'))
     expect(forceBtn).toBeEnabled()
 
     fireEvent.click(forceBtn)
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm force delete?' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Force Delete?' }))
 
     expect(resolve).toHaveBeenCalledExactlyOnceWith({
       kind: 'schedule-delete',
@@ -772,11 +772,11 @@ describe('LastTabCloseDialog', () => {
     const checkbox = screen.getByRole('checkbox') as HTMLInputElement
     fireEvent.click(checkbox)
     expect(checkbox.checked).toBe(true)
-    expect(screen.getByRole('button', { name: 'Force delete worktree' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Force Delete Worktree' })).toBeEnabled()
 
     setState(makeState({ ...worktree, headCommit: 'c2' }))
     expect((screen.getByRole('checkbox') as HTMLInputElement).checked).toBe(false)
-    expect(screen.getByRole('button', { name: 'Force delete worktree' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Force Delete Worktree' })).toBeDisabled()
   })
 
   it('suppresses the clean summary when force reasons mark contents uninspected', () => {

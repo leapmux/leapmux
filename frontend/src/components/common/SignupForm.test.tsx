@@ -57,7 +57,7 @@ function displayNameInput() {
 function renderForm(overrides: Partial<Parameters<typeof SignupForm>[0]> = {}) {
   return render(() => (
     <SignupForm
-      submitLabel="Create account"
+      submitLabel="Create Account"
       submittingLabel="Creating account..."
       onSuccess={() => {}}
       {...overrides}
@@ -144,7 +144,7 @@ describe('signup form passkey path', () => {
       target: { value: 'alice' },
     })
     fireEvent.click(screen.getByRole('radio', { name: 'Passkey' }))
-    expect(screen.getByRole('button', { name: 'Sign up with passkey' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Sign Up with Passkey' })).toBeDisabled()
     expect(mockBeginPasskeySignUp).not.toHaveBeenCalled()
   })
 
@@ -212,11 +212,11 @@ describe('signup form passkey path', () => {
     fireEvent.input(screen.getByLabelText('Confirm Password'), {
       target: { value: 'newpass123' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create Account' }))
     await vi.waitFor(() => {
       expect(mockSignUp).toHaveBeenCalledOnce()
     })
-    expect(await screen.findByRole('button', { name: 'Create account' })).toBeEnabled()
+    expect(await screen.findByRole('button', { name: 'Create Account' })).toBeEnabled()
     expect(mockLoadSystemInfo).toHaveBeenCalledWith(true)
   })
 })
@@ -247,7 +247,7 @@ describe('signup username validation', () => {
     const onSuccess = vi.fn()
     renderForm({ onSuccess })
     fillCredentials(username)
-    fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create Account' }))
     expect(await screen.findByText(/reserved username/i)).toBeVisible()
     expect(mockSignUp).not.toHaveBeenCalled()
     expect(onSuccess).not.toHaveBeenCalled()
@@ -257,7 +257,7 @@ describe('signup username validation', () => {
     const onSuccess = vi.fn()
     renderForm({ allowAdminUsername: true, onSuccess })
     fillCredentials('admin')
-    fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create Account' }))
     await vi.waitFor(() => expect(onSuccess).toHaveBeenCalledOnce())
     expect(mockSignUp).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ username: 'admin', password: 'newpass123' }))
     expect(screen.queryByText(/reserved username/i)).not.toBeInTheDocument()
@@ -295,7 +295,7 @@ describe('signup form success', () => {
     renderForm({ onSuccess })
     fillPasswordForm()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create Account' }))
 
     await vi.waitFor(() => expect(onSuccess).toHaveBeenCalledOnce())
     expect(onSuccess.mock.calls[0]?.[0]).toEqual({ report })
@@ -312,14 +312,14 @@ describe('signup form success', () => {
     mockSignUp.mockResolvedValue({})
     renderForm()
     fillPasswordForm()
-    const form = screen.getByRole('button', { name: 'Create account' }).closest('form')!
+    const form = screen.getByRole('button', { name: 'Create Account' }).closest('form')!
 
     form.requestSubmit()
     await settle()
     expect(mockSignUp).not.toHaveBeenCalled()
 
     setSystemInfoMock({ loaded: true })
-    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Create account' })).toBeEnabled())
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Create Account' })).toBeEnabled())
     form.requestSubmit()
     await vi.waitFor(() => expect(mockSignUp).toHaveBeenCalledOnce())
   })
@@ -331,7 +331,7 @@ describe('signup form success', () => {
     mockSignUp.mockReturnValue(new Promise<never>(() => {}))
     renderForm()
     fillPasswordForm()
-    const form = screen.getByRole('button', { name: 'Create account' }).closest('form')!
+    const form = screen.getByRole('button', { name: 'Create Account' }).closest('form')!
 
     form.requestSubmit()
     expect(await screen.findByRole('button', { name: 'Creating account...' })).toBeDisabled()
@@ -349,7 +349,7 @@ describe('signup form success', () => {
     renderForm({ onSuccess })
     fillPasswordForm()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create Account' }))
 
     await vi.waitFor(() => expect(onSuccess).toHaveBeenCalledExactlyOnceWith({ report: undefined }))
     expect(screen.queryByText(/Sign up failed/)).not.toBeInTheDocument()
@@ -371,7 +371,7 @@ describe('signup form success', () => {
     })
     fireEvent.click(screen.getByRole('radio', { name: 'Passkey' }))
 
-    fireEvent.click(screen.getByRole('button', { name: 'Sign up with passkey' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Sign Up with Passkey' }))
 
     await vi.waitFor(() => expect(onSuccess).toHaveBeenCalledOnce())
     expect(mockBeginPasskeySignUp).toHaveBeenCalledWith(expect.objectContaining({ username: 'alice' }))
@@ -395,11 +395,11 @@ describe('signup form success', () => {
     })
     fireEvent.click(screen.getByRole('radio', { name: 'Passkey' }))
 
-    fireEvent.click(screen.getByRole('button', { name: 'Sign up with passkey' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Sign Up with Passkey' }))
 
     expect(await screen.findByText(/authenticator broke/)).toBeInTheDocument()
     expect(mockFinishPasskeySignUp).not.toHaveBeenCalled()
     expect(onSuccess).not.toHaveBeenCalled()
-    expect(screen.getByRole('button', { name: 'Sign up with passkey' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Sign Up with Passkey' })).toBeEnabled()
   })
 })

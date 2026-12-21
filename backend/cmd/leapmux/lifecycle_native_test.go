@@ -29,6 +29,9 @@ import (
 )
 
 type nativeStartRecorder struct {
+	mu         sync.Mutex
+	events     []string
+	installErr error
 	t          *testing.T
 	accessURL  string
 	installed  bool
@@ -52,11 +55,180 @@ func (r *callbackReader) Read(p []byte) (int, error) {
 	return r.read.Read(p)
 }
 
-func (m *nativeStartRecorder) AuthorizeStart(ctx context.Context, spec servicelaunch.LaunchSpec) error {
+func (m *nativeStartRecorder) PrepareStart(ctx context.Context, plan servicelaunch.StartPreparation) (servicelaunch.PreparedStart, error) {
+	m.record("authorize")
 	if m.authorize != nil {
-		return m.authorize(ctx, spec)
+		if err := m.authorize(ctx, plan.Desired); err != nil {
+			return nil, err
+		}
 	}
-	return nil
+	return m, nil
+}
+
+func (*nativeStartRecorder) Close() error { return nil }
+
+func (m *nativeStartRecorder) record(event string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.events = append(m.events, event)
+}
+
+func (m *nativeStartRecorder) trace() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]string(nil), m.events...)
+}
+
+func (m *nativeStartRecorder) serve(spec lifecycle.ServiceSpec, execution lifecycle.ExecutionKind) *lifecycle.Runtime {
+	m.t.Helper()
+	instance, err := lifecycle.StartRuntime(lifecycle.RuntimeConfig{Mode: spec.Mode, DataDir: spec.DataDirectory, Execution: execution})
+	require.NoError(m.t, err)
+	if spec.Mode == lifecycle.RoleWorker {
+		instance.SetRegistration(lifecycle.RegistrationStatus{State: lifecycle.RegistrationRegistered, WorkerID: new("worker-1"), HubURL: new("http://127.0.0.1:1")})
+	}
+	instance.SetReadiness(lifecycle.ReadinessReady)
+	done := make(chan error, 1)
+	cleanup := make(chan struct{})
+	go func() {
+		select {
+		case <-instance.StopSignal():
+			m.record("stop")
+		case <-cleanup:
+		}
+		err := instance.Finish(nil)
+		m.record("join")
+		done <- err
+	}()
+	m.t.Cleanup(func() {
+		close(cleanup)
+		require.NoError(m.t, <-done)
+	})
+	return instance
+}
+
+func TestNativeRestartAuthorizationOrder(t *testing.T) {
+	cli.ClearNonInteractiveEnv(t)
+	for _, role := range []lifecycle.Role{lifecycle.RoleHub, lifecycle.RoleWorker, lifecycle.RoleSolo, lifecycle.RoleDev} {
+		for _, refusal := range []error{errors.New("authorization denied"), context.Canceled} {
+			t.Run(role.String()+"/"+refusal.Error(), func(t *testing.T) {
+				spec := managedModeTestSpec(t, role)
+				saveManagedTestSpec(t, spec)
+				m := &nativeStartRecorder{t: t, installed: true}
+				live := m.serve(spec, lifecycle.ExecutionService)
+				m.authorize = func(context.Context, servicelaunch.LaunchSpec) error { return refusal }
+				runners := testCLIRunners(t)
+				runners.modes.controller = nativeRecorderController(m)
+				var out, diagnostics bytes.Buffer
+				code := runCLI(t.Context(), []string{"daemon", role.String(), "restart", "--data-dir", spec.DataDirectory, "--yes"}, nil, &out, &diagnostics, runners)
+				require.NotZero(t, code)
+				assert.Equal(t, []string{"authorize"}, m.trace(), diagnostics.String())
+				assert.NotContains(t, diagnostics.String(), "Stopped.")
+				assert.False(t, live.StopRequested())
+				status, err := lifecycle.Observe(t.Context(), spec.DataDirectory)
+				require.NoError(t, err)
+				assert.Equal(t, lifecycle.ProcessRunning, status.Process.State)
+				assert.Equal(t, new(live.Record().AttemptID), status.Attempt.ID)
+			})
+		}
+	}
+	for _, scenario := range []string{"changed YAML", "invalid log level", "foreground", "stopped", "install credentials", "decline", "missing selection", "busy", "invalid environment", "changed spec", "changed environment", "changed registration", "changed saved credentials", "unusable saved registration", "cancel"} {
+		t.Run(scenario, func(t *testing.T) {
+			role := lifecycle.RoleHub
+			if scenario == "changed YAML" || scenario == "invalid log level" || scenario == "changed registration" || scenario == "changed saved credentials" || scenario == "unusable saved registration" {
+				role = lifecycle.RoleWorker
+			}
+			spec := managedModeTestSpec(t, role)
+			if scenario == "invalid log level" {
+				require.NoError(t, os.WriteFile(spec.ConfigFile, []byte("log_level: verbose\n"), 0600))
+			}
+			env := filepath.Join(t.TempDir(), "environment.yaml")
+			if scenario == "invalid environment" || scenario == "changed environment" {
+				spec.EnvironmentFile = &env
+				if scenario == "changed environment" {
+					require.NoError(t, os.WriteFile(env, []byte("KEY: before\n"), 0600))
+				}
+			}
+			saved := scenario != "foreground" && scenario != "missing selection"
+			if saved {
+				saveManagedTestSpec(t, spec)
+			}
+			m := &nativeStartRecorder{t: t, installed: saved && scenario != "install credentials" && scenario != "decline"}
+			var live *lifecycle.Runtime
+			if scenario != "stopped" {
+				live = m.serve(spec, lifecycle.ExecutionForeground)
+			}
+			if scenario == "busy" {
+				release, err := lifecycle.OperationLock(spec.DataDirectory)
+				require.NoError(t, err)
+				defer release()
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			denied := errors.New("credentials refused")
+			m.authorize = func(context.Context, servicelaunch.LaunchSpec) error {
+				switch scenario {
+				case "cancel":
+					cancel()
+				case "changed spec":
+					changed := spec
+					changed.Startup = lifecycle.StartupLogin
+					require.NoError(t, lifecycle.WriteServiceSpec(lifecycle.PathsOf(spec.DataDirectory).ServiceSpec, changed))
+				case "changed environment":
+					require.NoError(t, os.WriteFile(env, []byte("KEY: after\n"), 0600))
+				case "changed YAML":
+					require.NoError(t, os.WriteFile(spec.ConfigFile, []byte("ssh_enabled: false\nlog_level: debug\n"), 0600))
+				case "changed registration":
+					live.SetRegistration(lifecycle.RegistrationStatus{State: lifecycle.RegistrationUnregistered})
+				case "changed saved credentials", "unusable saved registration":
+					cfg := &workerconfig.Config{DataDir: spec.DataDirectory}
+					state, err := cfg.UsableRegistration()
+					require.NoError(t, err)
+					state.AuthToken = "replacement"
+					if scenario == "unusable saved registration" {
+						state.AuthToken = ""
+					}
+					require.NoError(t, cfg.SaveState(state))
+				default:
+					return denied
+				}
+				return nil
+			}
+			if scenario == "install credentials" {
+				m.installErr = denied
+			}
+			args := []string{"daemon", role.String(), "restart", "--data-dir", spec.DataDirectory}
+			if scenario == "foreground" {
+				args = append(args, "--startup=boot")
+			}
+			if scenario != "decline" {
+				args = append(args, "--yes")
+			}
+			runners := testCLIRunners(t)
+			runners.modes.controller = nativeRecorderController(m)
+			runners.modes.isInteractive = func() bool { return scenario == "decline" }
+			var out, diagnostics bytes.Buffer
+			code := runCLI(ctx, args, strings.NewReader("n\n"), &out, &diagnostics, runners)
+			if scenario == "decline" {
+				require.Zero(t, code)
+				require.Contains(t, diagnostics.String(), "unchanged")
+			} else {
+				require.NotZero(t, code)
+			}
+			switch scenario {
+			case "invalid log level":
+				assert.Empty(t, m.trace())
+				assert.Contains(t, diagnostics.String(), "invalid log level")
+			case "decline", "busy", "missing selection", "invalid environment":
+				assert.Empty(t, m.trace())
+			default:
+				assert.Equal(t, []string{"authorize"}, m.trace(), diagnostics.String())
+			}
+			if live != nil {
+				assert.False(t, live.StopRequested())
+			}
+			assert.NotContains(t, diagnostics.String(), "Stopped.")
+		})
+	}
 }
 
 func TestNativeStartAuthorizesBeforeRuntimeBudget(t *testing.T) {
@@ -86,7 +258,15 @@ type readinessExecutionManager struct {
 	runtime   *lifecycle.Runtime
 }
 
+func (m *readinessExecutionManager) PrepareStart(ctx context.Context, plan servicelaunch.StartPreparation) (servicelaunch.PreparedStart, error) {
+	if _, err := m.nativeStartRecorder.PrepareStart(ctx, plan); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
 func (m *readinessExecutionManager) Start(_ context.Context, spec servicelaunch.LaunchSpec) error {
+	m.record("start")
 	m.starts = append(m.starts, spec)
 	runtime, err := lifecycle.StartRuntime(lifecycle.RuntimeConfig{
 		Mode: spec.Mode, DataDir: spec.DataDirectory, Execution: m.execution,
@@ -275,18 +455,21 @@ func TestRestartWaitsForNativeExitAfterApplicationJoin(t *testing.T) {
 	spec := managedTestSpec(t)
 	saveManagedTestSpec(t, spec)
 	manager := &nativeStartRecorder{t: t, installed: true}
-	inspections := 0
+	live := manager.serve(spec, lifecycle.ExecutionService)
+	inspectionsAfterStop := 0
 	manager.inspect = func(context.Context, servicelaunch.LaunchSpec) (servicelaunch.NativeStatus, error) {
-		inspections++
-		// The first inspection checks drift. The second still sees native
-		// teardown after the application's runtime lock became free.
-		return servicelaunch.NativeStatus{Installed: true, DefinitionMatches: true, Running: inspections == 2}, nil
+		if live.StopRequested() {
+			inspectionsAfterStop++
+		}
+		return servicelaunch.NativeStatus{Installed: true, DefinitionMatches: true, Running: inspectionsAfterStop < 2}, nil
 	}
 	manager.authorize = func(context.Context, servicelaunch.LaunchSpec) error {
-		require.GreaterOrEqual(t, inspections, 3, "native exit must precede another start")
+		assert.False(t, live.StopRequested())
 		return nil
 	}
-	require.NoError(t, runLifecycleWithController("hub", "restart", nativeRecorderController(manager), []string{"--data-dir", spec.DataDirectory, "--yes"}...))
+	require.NoError(t, runLifecycleWithController("hub", "restart", nativeRecorderController(manager), "--data-dir", spec.DataDirectory, "--yes"))
+	assert.GreaterOrEqual(t, inspectionsAfterStop, 2)
+	assert.Equal(t, []string{"authorize", "stop", "join", "start", "ready"}, manager.trace())
 }
 
 func TestStatusReconcilesNativeDefinitionWithoutMutation(t *testing.T) {
@@ -340,6 +523,10 @@ func TestStatusJSONPreservesRuntimeObservationFailure(t *testing.T) {
 	assert.Empty(t, manager.starts)
 }
 func (m *nativeStartRecorder) Install(_ context.Context, spec servicelaunch.LaunchSpec) error {
+	m.record("install")
+	if m.installErr != nil {
+		return m.installErr
+	}
 	m.installs = append(m.installs, spec)
 	if m.onInstall != nil {
 		m.onInstall(spec)
@@ -348,6 +535,7 @@ func (m *nativeStartRecorder) Install(_ context.Context, spec servicelaunch.Laun
 	return nil
 }
 func (m *nativeStartRecorder) Start(_ context.Context, spec servicelaunch.LaunchSpec) error {
+	m.record("start")
 	m.starts = append(m.starts, spec)
 	runtime, err := lifecycle.StartRuntime(lifecycle.RuntimeConfig{Mode: spec.Mode, DataDir: spec.DataDirectory, Execution: lifecycle.ExecutionService})
 	if err != nil {
@@ -356,10 +544,14 @@ func (m *nativeStartRecorder) Start(_ context.Context, spec servicelaunch.Launch
 	m.t.Cleanup(func() { require.NoError(m.t, runtime.Finish(nil)) })
 	runtime.SetAccessURL(m.accessURL)
 	runtime.SetReadiness(lifecycle.ReadinessReady)
+	m.record("ready")
 	return nil
 }
-func (*nativeStartRecorder) Stop(context.Context, servicelaunch.LaunchSpec) error   { return nil }
-func (*nativeStartRecorder) Remove(context.Context, servicelaunch.LaunchSpec) error { return nil }
+func (*nativeStartRecorder) Stop(context.Context, servicelaunch.LaunchSpec) error { return nil }
+func (m *nativeStartRecorder) Remove(context.Context, servicelaunch.LaunchSpec) error {
+	m.record("remove")
+	return nil
+}
 func (*nativeStartRecorder) Diagnose(context.Context, servicelaunch.LaunchSpec) ([]string, error) {
 	return nil, nil
 }
@@ -371,6 +563,10 @@ func nativeRecorderController(manager servicelaunch.Manager) nativeControllerFac
 			return nil, err
 		}
 		controller.Manager = manager
+		if recorder, ok := manager.(*nativeStartRecorder); ok {
+			save := controller.SaveSpec
+			controller.SaveSpec = func(spec lifecycle.ServiceSpec) error { recorder.record("save"); return save(spec) }
+		}
 		return controller, nil
 	}
 }
@@ -1124,7 +1320,7 @@ func TestLifecycleActionResultRenderText(t *testing.T) {
 		{
 			name:   "restarted without url",
 			result: lifecycleActionResult{Mode: "worker", Verb: "restart", Status: "restarted"},
-			want:   "Worker started.\n",
+			want:   "Worker restarted.\n",
 		},
 		{
 			name:   "stopped",
@@ -1330,6 +1526,11 @@ func TestLifecycleVerbsReturnTypedJSONAndKeepStdoutClean(t *testing.T) {
 		assert.Equal(t, "hub", restartEnv.Data.Mode)
 		assert.Equal(t, "restart", restartEnv.Data.Verb)
 		assert.Equal(t, "restarted", restartEnv.Data.Status)
+		if runtime.GOOS == "darwin" || runtime.GOOS == "linux" {
+			assert.Contains(t, restartErr.String(), "Starting the boot service requires sudo authorization.")
+		}
+		assert.NotContains(t, restartOut.String(), "Password")
+		assert.NotContains(t, restartOut.String(), "Stopped.")
 		assert.Equal(t, lifecycle.StartupBoot, restartEnv.Data.Startup)
 		assert.Equal(t, "http://127.0.0.1:4328", restartEnv.Data.URL)
 		require.NotNil(t, restartEnv.Data.Stopped)
@@ -1368,7 +1569,7 @@ func TestLifecycleVerbsReturnTypedJSONAndKeepStdoutClean(t *testing.T) {
 		require.Equal(t, cli.ExitOK, code, stderr.String())
 		assert.Contains(t, stderr.String(), "Not running.")
 		assert.NotContains(t, stdout.String(), "Not running.")
-		assert.Contains(t, stdout.String(), "Hub started.\nOpen http://127.0.0.1:4329 in your browser.\n")
+		assert.Contains(t, stdout.String(), "Hub restarted.\nOpen http://127.0.0.1:4329 in your browser.\n")
 	})
 }
 
@@ -1445,6 +1646,18 @@ func TestNativeModePreflightUsesTheCandidateEnvironment(t *testing.T) {
 				require.ErrorContains(t, validate(), "saved environment: conflicting")
 			}
 			assert.Equal(t, "classic", os.Getenv(inheritedMode))
+		})
+	}
+}
+
+func TestNativePreflightRejectsInvalidLogLevel(t *testing.T) {
+	t.Parallel()
+	for _, role := range []lifecycle.Role{lifecycle.RoleHub, lifecycle.RoleWorker, lifecycle.RoleSolo, lifecycle.RoleDev} {
+		t.Run(role.String(), func(t *testing.T) {
+			t.Parallel()
+			spec := managedModeTestSpec(t, role)
+			require.NoError(t, os.WriteFile(spec.ConfigFile, []byte("log_level: verbose\n"), 0o600))
+			require.ErrorContains(t, validateNativeConfiguration(servicelaunch.LaunchSpec(spec)), "invalid log level")
 		})
 	}
 }
@@ -1607,4 +1820,383 @@ func runManagedLifecycleForTest(t *testing.T, role lifecycle.Role, path string) 
 	default:
 		return false, err
 	}
+}
+
+type preparationRecorder struct {
+	*nativeStartRecorder
+	prepare  func(servicelaunch.StartPreparation) error
+	startErr error
+	start    func(context.Context, servicelaunch.LaunchSpec) error
+}
+
+func (m *preparationRecorder) PrepareStart(_ context.Context, p servicelaunch.StartPreparation) (servicelaunch.PreparedStart, error) {
+	m.record("prepare")
+	if err := m.prepare(p); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
+
+func (m *preparationRecorder) Close() error { m.record("close"); return nil }
+func (m *preparationRecorder) Start(ctx context.Context, spec servicelaunch.LaunchSpec) error {
+	if m.start != nil {
+		m.record("start")
+		return m.start(ctx, spec)
+	}
+	if m.startErr != nil {
+		m.record("start")
+		return m.startErr
+	}
+	return m.nativeStartRecorder.Start(ctx, spec)
+}
+
+func TestPreparedRestartFailures(t *testing.T) {
+	cli.ClearNonInteractiveEnv(t)
+	for _, scenario := range []string{"drift", "missing", "changed executable", "environment", "remove boot", "remove login", "refuse install", "apply failed", "start failed", "success", "native startup", "changed attempt", "canceled"} {
+		t.Run(scenario, func(t *testing.T) {
+			spec := managedTestSpec(t)
+			installedExecutable := spec.Executable
+			args := []string{"daemon", "hub", "restart", "--data-dir", spec.DataDirectory}
+			if scenario == "apply failed" || scenario == "start failed" {
+				args = append(args, "--json")
+			}
+			m := &preparationRecorder{nativeStartRecorder: &nativeStartRecorder{t: t, installed: true}}
+			switch scenario {
+			case "drift":
+				m.inspection = &servicelaunch.NativeStatus{Installed: true}
+			case "missing":
+				m.installed = false
+			case "changed executable":
+				spec.Executable = filepath.Join(t.TempDir(), "other")
+				m.inspect = func(_ context.Context, launch servicelaunch.LaunchSpec) (servicelaunch.NativeStatus, error) {
+					return servicelaunch.NativeStatus{Installed: true, DefinitionMatches: launch.Executable == installedExecutable}, nil
+				}
+			case "environment":
+				file := filepath.Join(t.TempDir(), "service.yaml")
+				require.NoError(t, os.WriteFile(file, []byte("KEY: value\n"), 0o600))
+				args = append(args, "--environment-file", file)
+			case "remove login":
+				spec.Startup = lifecycle.StartupLogin
+				args = append(args, "--startup=boot")
+			case "native startup":
+				m.inspection = &servicelaunch.NativeStatus{Installed: true, Running: true, DefinitionMatches: true}
+			case "changed attempt", "canceled":
+				args = append(args, "--yes")
+			default:
+				args = append(args, "--startup=login")
+			}
+			saveManagedTestSpec(t, spec)
+			var live *lifecycle.Runtime
+			if scenario != "native startup" {
+				live = m.serve(spec, lifecycle.ExecutionService)
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			m.prepare = func(plan servicelaunch.StartPreparation) error {
+				require.True(t, plan.Running)
+				require.NotNil(t, plan.Previous)
+				require.Equal(t, spec.Startup, plan.Previous.Startup)
+				require.False(t, live.StopRequested())
+				switch scenario {
+				case "success":
+					return nil
+				case "changed executable":
+					assert.True(t, plan.Configure)
+					assert.Equal(t, spec.Executable, plan.Desired.Executable)
+					assert.NotEqual(t, installedExecutable, plan.Desired.Executable)
+					return assert.AnError
+				case "apply failed":
+					m.installErr = assert.AnError
+					return nil
+				case "start failed":
+					m.startErr = assert.AnError
+					return nil
+				case "changed attempt":
+					require.NoError(t, live.Finish(nil))
+					live = m.serve(spec, lifecycle.ExecutionService)
+					return nil
+				case "canceled":
+					cancel()
+					return nil
+				default:
+					require.True(t, plan.Configure)
+					return assert.AnError
+				}
+			}
+			runners := testCLIRunners(t)
+			runners.modes.isInteractive = func() bool { return true }
+			runners.modes.controller = func(mode, root string) (*servicelaunch.Controller, error) {
+				c, err := nativeRecorderController(m.nativeStartRecorder)(mode, root)
+				if err == nil {
+					c.Manager = m
+				}
+				return c, err
+			}
+			var stdout, stderr bytes.Buffer
+			reader := &callbackReader{read: strings.NewReader("y\n"), before: func() {
+				assert.Contains(t, stderr.String(), "LeapMux will configure")
+				m.record("preview")
+				m.record("consent")
+			}}
+			code := runCLI(ctx, args, reader, &stdout, &stderr, runners)
+			if scenario == "success" {
+				require.Zero(t, code, stderr.String())
+			} else {
+				require.NotZero(t, code, stderr.String())
+			}
+			switch scenario {
+			case "native startup":
+				assert.Empty(t, m.trace())
+			case "changed attempt", "canceled":
+				assert.False(t, live.StopRequested())
+				assert.NotContains(t, m.trace(), "start")
+				assert.Contains(t, m.trace(), "close")
+			case "success", "apply failed", "start failed":
+				wanted := []string{"preview", "consent", "prepare", "stop", "join", "remove", "save", "install"}
+				if scenario != "apply failed" {
+					wanted = append(wanted, "start")
+				}
+				if scenario == "success" {
+					wanted = append(wanted, "ready")
+				} else {
+					stage := "the instance stopped but startup preparation did not finish"
+					if scenario == "start failed" {
+						stage = "the instance stopped and native startup failed"
+					}
+					assertRestartFailureJSON(t, &stdout, &stderr, spec, cli.CodeInternal, stage, assert.AnError.Error())
+				}
+				assert.Equal(t, append(wanted, "close"), m.trace(), stderr.String())
+			default:
+				assert.False(t, live.StopRequested())
+				assert.Equal(t, []string{"preview", "consent", "prepare"}, m.trace(), stderr.String())
+			}
+		})
+	}
+}
+
+func assertRestartFailureJSON(t *testing.T, stdout, stderr *bytes.Buffer, spec lifecycle.ServiceSpec, code cli.Code, stage, cause string) {
+	t.Helper()
+	var envelope struct {
+		Error struct {
+			Code    cli.Code `json:"code"`
+			Message string   `json:"message"`
+		} `json:"error"`
+	}
+	require.NoError(t, json.Unmarshal(stdout.Bytes(), &envelope), stdout.String())
+	assert.Equal(t, code, envelope.Error.Code)
+	assert.Contains(t, envelope.Error.Message, stage)
+	assert.Contains(t, envelope.Error.Message, cause)
+	assert.Contains(t, stderr.String(), stage)
+	var commands strings.Builder
+	printNextCommandsTo(&commands, serviceSelection(spec), "status", "start")
+	tips := commands.String()
+	require.Contains(t, tips, "--config")
+	require.Contains(t, tips, spec.ConfigFile)
+	require.Contains(t, tips, "--data-dir")
+	require.Contains(t, tips, spec.DataDirectory)
+	assert.Contains(t, envelope.Error.Message, tips)
+}
+
+func TestPreparedRestartWaitFailures(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{"shutdown exhausts wait", "shutdown cancellation", "stale readiness", "readiness cancellation"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
+			defer cancel()
+			spec := managedTestSpec(t)
+			saveManagedTestSpec(t, spec)
+			m := &preparationRecorder{nativeStartRecorder: &nativeStartRecorder{t: t, installed: true}}
+			live := m.serve(spec, lifecycle.ExecutionService)
+			m.prepare = func(_ servicelaunch.StartPreparation) error {
+				require.False(t, live.StopRequested())
+				return nil
+			}
+			var started bool
+			m.inspect = func(ctx context.Context, _ servicelaunch.LaunchSpec) (servicelaunch.NativeStatus, error) {
+				state := servicelaunch.NativeStatus{Installed: true, DefinitionMatches: true}
+				if !live.StopRequested() {
+					return state, nil
+				}
+				switch {
+				case !started && scenario == "shutdown exhausts wait":
+					<-ctx.Done()
+				case !started && scenario == "shutdown cancellation", started && scenario == "readiness cancellation":
+					cancel()
+					return state, ctx.Err()
+				}
+				return state, nil
+			}
+			m.start = func(_ context.Context, _ servicelaunch.LaunchSpec) error {
+				started = true
+				return nil
+			}
+			runners := testCLIRunners(t)
+			runners.modes.controller = nativeRecorderController(m)
+			var stdout, stderr bytes.Buffer
+			code := runCLI(ctx, []string{"daemon", "hub", "restart", "--data-dir", spec.DataDirectory, "--yes", "--timeout", "1s", "--json"}, nil, &stdout, &stderr, runners)
+			var stage, cause string
+			want := []string{"prepare", "stop", "join"}
+			errorCode := cli.CodeUnavailable
+			switch scenario {
+			case "shutdown exhausts wait":
+				stage, cause = "the instance stopped but startup preparation did not finish", context.DeadlineExceeded.Error()
+			case "shutdown cancellation":
+				stage, cause = "shutdown could not be confirmed", context.Canceled.Error()
+				errorCode = cli.CodeInternal
+			case "stale readiness":
+				stage, cause = "startup readiness timed out", context.DeadlineExceeded.Error()
+				want = append(want, "start")
+			case "readiness cancellation":
+				stage, cause = "the instance stopped and native startup failed", context.Canceled.Error()
+				errorCode = cli.CodeInternal
+				want = append(want, "start")
+			}
+			require.Equal(t, cli.ExitCode(errorCode), code, stderr.String())
+			assertRestartFailureJSON(t, &stdout, &stderr, spec, errorCode, stage, cause)
+			assert.Equal(t, append(want, "close"), m.trace())
+		})
+	}
+}
+
+func TestUnchangedBootRestartAuthorizationNotice(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("only Unix boot services use sudo")
+	}
+	spec := managedTestSpec(t)
+	saveManagedTestSpec(t, spec)
+	m := &nativeStartRecorder{t: t, installed: true}
+	live := m.serve(spec, lifecycle.ExecutionService)
+	runners := testCLIRunners(t)
+	runners.modes.controller = nativeRecorderController(m)
+	var stdout, stderr bytes.Buffer
+	const fixturePassword = "do-not-emit-fixture-password"
+	m.authorize = func(context.Context, servicelaunch.LaunchSpec) error {
+		require.False(t, live.StopRequested())
+		require.Contains(t, stderr.String(), "Starting the boot service requires sudo authorization.\n")
+		require.Empty(t, stdout.String())
+		m.record("prompt")
+		_, err := fmt.Fprintln(&stderr, "Password:")
+		return err
+	}
+	code := runCLI(t.Context(), []string{"daemon", "hub", "restart", "--data-dir", spec.DataDirectory, "--yes", "--json"}, strings.NewReader(fixturePassword+"\n"), &stdout, &stderr, runners)
+	require.Zero(t, code, stderr.String())
+	result := statusFromJSON[lifecycleActionResult](t, stdout.String())
+	require.NotNil(t, result.Stopped)
+	assert.True(t, *result.Stopped)
+	assert.Equal(t, lifecycle.StartupBoot, result.Startup)
+	assert.Equal(t, "restarted", result.Status)
+	assert.NotContains(t, stdout.String()+stderr.String(), fixturePassword)
+	assert.Equal(t, []string{"authorize", "prompt", "stop", "join", "start", "ready"}, m.trace())
+}
+
+type supervisorGapContext struct {
+	context.Context
+	waiting chan struct{}
+	once    sync.Once
+}
+
+func (c *supervisorGapContext) Done() <-chan struct{} {
+	c.once.Do(func() { close(c.waiting) })
+	return c.Context.Done()
+}
+
+func TestWorkerSupervisorGap(t *testing.T) {
+	t.Parallel()
+	spec := managedModeTestSpec(t, lifecycle.RoleWorker)
+	configuration, _, err := loadLifecycleCommand("worker", "status", []string{"--data-dir", spec.DataDirectory})
+	require.NoError(t, err)
+	manager := nativeRecorderController(&nativeStartRecorder{t: t})
+	old, err := lifecycle.StartRuntime(lifecycle.RuntimeConfig{Mode: spec.Mode, DataDir: spec.DataDirectory, Execution: lifecycle.ExecutionForeground})
+	require.NoError(t, err)
+	old.SetReadiness(lifecycle.ReadinessReady)
+	require.NoError(t, old.Finish(nil))
+	release, err := lifecycle.AcquireWorkerSupervisor(spec.DataDirectory)
+	require.NoError(t, err)
+	released := false
+	defer func() {
+		if !released {
+			require.NoError(t, release())
+		}
+	}()
+	status, err := observeLifecycleModeWithController(t.Context(), configuration, manager)
+	require.NoError(t, err)
+	assert.Equal(t, lifecycle.ProcessStarting, status.Process.State)
+	assert.Nil(t, status.Process.PID)
+	assert.Nil(t, status.Attempt.ID)
+	assert.NotContains(t, fmt.Sprint(status.Diagnostics), "Previous Worker attempt failed")
+	assert.Equal(t, new(lifecycle.ReadinessStarting), status.Readiness)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, err = stopLifecycleEvidence(ctx, configuration, manager, nil)
+	require.ErrorIs(t, err, context.Canceled)
+
+	gap := &supervisorGapContext{Context: testutil.WallClockContext(t), waiting: make(chan struct{})}
+	type stopResult struct {
+		active bool
+		err    error
+	}
+	stopped := make(chan stopResult, 1)
+	go func() {
+		active, err := stopLifecycleEvidence(gap, configuration, manager, nil)
+		stopped <- stopResult{active, err}
+	}()
+	select {
+	case result := <-stopped:
+		t.Fatalf("stop returned in the replacement gap: %+v", result)
+	case <-gap.waiting:
+	case <-gap.Context.Done():
+		t.Fatal("stop did not enter the replacement gap")
+	}
+	child, err := lifecycle.StartRuntime(lifecycle.RuntimeConfig{Mode: spec.Mode, DataDir: spec.DataDirectory, Execution: lifecycle.ExecutionForeground})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, child.Finish(nil)) })
+	select {
+	case <-child.StopSignal():
+	case <-gap.Context.Done():
+		t.Fatal("stop did not reach the new Worker")
+	}
+	require.NoError(t, child.Finish(nil))
+	select {
+	case result := <-stopped:
+		t.Fatalf("stop returned before the supervisor released its lock: %+v", result)
+	default:
+	}
+	require.NoError(t, release())
+	released = true
+	select {
+	case result := <-stopped:
+		require.NoError(t, result.err)
+		require.True(t, result.active)
+	case <-gap.Context.Done():
+		t.Fatal("stop did not return after supervisor release")
+	}
+}
+
+func TestWorkerSupervisorReportsPreviousFailure(t *testing.T) {
+	t.Parallel()
+	spec := managedModeTestSpec(t, lifecycle.RoleWorker)
+	release, err := lifecycle.AcquireWorkerSupervisor(spec.DataDirectory)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, release()) }()
+	old, err := lifecycle.StartRuntime(lifecycle.RuntimeConfig{Mode: spec.Mode, DataDir: spec.DataDirectory, Execution: lifecycle.ExecutionForeground})
+	require.NoError(t, err)
+	logPath := *old.Status().Attempt.LogPath
+	require.NoError(t, old.Finish(errors.New("failed to open the Worker database")))
+	require.NoError(t, atomicfile.MkdirAllPrivate(filepath.Dir(logPath)))
+	require.NoError(t, os.WriteFile(logPath, []byte("database busy\n"), 0600))
+	runners := testCLIRunners(t)
+	runners.modes.controller = nativeRecorderController(&nativeStartRecorder{t: t})
+	var out, diagnostics bytes.Buffer
+	code := runCLI(t.Context(), []string{"daemon", "worker", "status", "--data-dir", spec.DataDirectory, "--json"}, nil, &out, &diagnostics, runners)
+	require.Zero(t, code, diagnostics.String())
+	status := statusFromJSON[lifecycle.Status](t, out.String())
+	require.Equal(t, lifecycle.ProcessStarting, status.Process.State)
+	require.Nil(t, status.Process.PID)
+	require.Nil(t, status.Attempt.ID)
+	require.Contains(t, fmt.Sprint(status.Diagnostics), "Previous Worker attempt failed")
+	require.Contains(t, fmt.Sprint(status.Diagnostics), "failed to open the Worker database")
+	require.Contains(t, fmt.Sprint(status.Diagnostics), "database busy")
+	require.Contains(t, out.String(), "Previous Worker attempt log")
 }

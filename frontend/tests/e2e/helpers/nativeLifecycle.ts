@@ -63,10 +63,14 @@ export interface NativeResumeResult extends NativeResumeTexts {
  * The interrupt scenario finds the tool row by the started
  * file path that this command shows.
  */
+function safeJsStringLiteral(value: string): string {
+  return JSON.stringify(value).replace(/[<>&\u2028\u2029]/g, ch => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`)
+}
+
 export function heldToolScript(paths: { startedFile: string, releaseFile: string }): string {
-  const startedFile = JSON.stringify(paths.startedFile)
-  const receiptFile = JSON.stringify(`${paths.startedFile}.tmp`)
-  const releaseFile = JSON.stringify(paths.releaseFile)
+  const startedFile = safeJsStringLiteral(paths.startedFile)
+  const receiptFile = safeJsStringLiteral(`${paths.startedFile}.tmp`)
+  const releaseFile = safeJsStringLiteral(paths.releaseFile)
   return [
     `const fs = require('node:fs');`,
     `fs.writeFileSync(${receiptFile}, String(process.pid));`,
@@ -318,7 +322,7 @@ export async function closeBusyAgentTab(context: ManagedNativeScenarioContext, a
       })
     : page.getByTestId('busy-tab-close-dialog')
   await expect(dialog).toBeVisible()
-  await dialog.getByRole('button', { name: 'Close anyway', exact: true }).click()
+  await dialog.getByRole('button', { name: 'Close Anyway', exact: true }).click()
   await dialog.getByRole('button', { name: 'Confirm?', exact: true }).click()
   // What the user sees: the tab leaves the tab bar. Unscoped, so a hidden copy of the tab fails the check too.
   await expect(tabById(page, agentId), 'the closed agent leaves the tab bar').toHaveCount(0)

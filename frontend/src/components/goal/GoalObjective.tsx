@@ -14,7 +14,7 @@ export interface GoalObjectiveProps {
 /**
  * A sub-pixel difference is not overflow. A box whose content rounds to one
  * pixel taller than its clamp hides nothing a reader can see, and offering a
- * `Show more` for it is noise.
+ * `Show More` for it is noise.
  */
 const OVERFLOW_TOLERANCE_PX = 1
 
@@ -58,7 +58,7 @@ export const GoalObjective: Component<GoalObjectiveProps> = (props) => {
    *
    * Measured ONLY while collapsed, and the answer persists while expanded. An
    * expanded box is as tall as its content and overflows by definition nothing,
-   * so a live measurement there would answer "no" and take away the `Show less`
+   * so a live measurement there would answer "no" and take away the `Show Less`
    * control that is the only way back to the clamped state.
    */
   const measure = () => {
@@ -146,7 +146,7 @@ export const GoalObjective: Component<GoalObjectiveProps> = (props) => {
             expanded={expanded()}
             onToggle={() => setExpanded(prev => !prev)}
             controls={bodyId}
-            moreLabel="Show more"
+            moreLabel="Show More"
             data-testid="goal-objective-toggle"
           />
         </div>

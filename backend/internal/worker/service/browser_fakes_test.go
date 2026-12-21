@@ -189,6 +189,7 @@ func (f *fakeBrowserManager) registrations() []browser.SessionKey {
 // and applies the controller rule of Session.Act, so a test of the handlers
 // sees the refusals that the real session gives.
 type fakeBrowserSession struct {
+	identity           *browser.SessionIdentity
 	key                browser.SessionKey
 	onEnsureOpen       func()
 	afterTabPageSample func(browser.TabPageMetadata)
@@ -231,8 +232,9 @@ func newFakeBrowserSession(key browser.SessionKey) *fakeBrowserSession {
 		controller = leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT
 	}
 	return &fakeBrowserSession{
-		key: key,
-		url: key.URL,
+		identity: new(browser.SessionIdentity),
+		key:      key,
+		url:      key.URL,
 		state: &leapmuxv1.BrowserState{
 			TabId:        key.TabID,
 			Status:       leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_READY,
@@ -281,6 +283,19 @@ func (s *fakeBrowserSession) navigate(url string, onChange func(string)) {
 	if onChange != nil {
 		onChange(s.key.TabID)
 	}
+}
+
+func (s *fakeBrowserSession) LifecycleSnapshot() (browser.LifecycleSnapshot, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state.Status == leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_STARTING {
+		return browser.LifecycleSnapshot{}, errors.New("the browser session is changing")
+	}
+	return browser.LifecycleSnapshot{
+		Identity:   s.identity,
+		Generation: s.state.RestartId,
+		Live:       s.state.Status == leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_READY,
+	}, nil
 }
 
 func (s *fakeBrowserSession) State() *leapmuxv1.BrowserState {
@@ -787,4 +802,14 @@ func (v *fakeBrowserViewer) snapshot() (browser.ViewSize, []uint64, bool) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	return v.view, append([]uint64(nil), v.acks...), v.closed
+}
+
+func (f *fakeBrowserManager) LifecycleSessions() ([]browserSession, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	sessions := make([]browserSession, 0, len(f.sessions))
+	for _, s := range f.sessions {
+		sessions = append(sessions, s)
+	}
+	return sessions, f.sessionErr
 }

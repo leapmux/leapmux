@@ -189,14 +189,14 @@ export function DevtoolsInvitation(props: { ready: boolean }) {
                 class={styles.actionButton}
                 onClick={() => void runSetUp()}
               >
-                Set up
+                Set Up
               </button>
               <button
                 type="button"
                 class={styles.secondaryButton}
                 onClick={dismiss}
               >
-                Not now
+                Not Now
               </button>
             </Match>
             <Match when={state().kind === 'applying'}>
@@ -221,8 +221,8 @@ export function DevtoolsInvitation(props: { ready: boolean }) {
                     {failure => (
                       <div class={styles.errorCopy}>
                         {failure.instruction}
-                        <Show when={failure.sourcePath}><CommandSnippet command={failure.sourcePath} copyLabel="Copy backup path" /></Show>
-                        <CommandSnippet command={failure.destinationPath} copyLabel="Copy path" />
+                        <Show when={failure.sourcePath}><CommandSnippet command={failure.sourcePath} copyLabel="Copy Backup Path" /></Show>
+                        <CommandSnippet command={failure.destinationPath} copyLabel="Copy Path" />
                       </div>
                     )}
                   </For>

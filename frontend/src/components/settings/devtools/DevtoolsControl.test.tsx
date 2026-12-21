@@ -210,7 +210,7 @@ describe('DevtoolsControl', () => {
     expect(screen.getAllByText('Unavailable').length).toBeGreaterThanOrEqual(2)
 
     // "Turn on for all" appears for both columns because >=2 toggleable machines exist and at least one is OFF.
-    const turnOnButtons = screen.getAllByRole('button', { name: /Turn on .* for all/ })
+    const turnOnButtons = screen.getAllByRole('button', { name: /Turn On .* for All/ })
     expect(turnOnButtons).toHaveLength(2)
 
     // Click Turn on for all in the Terminal column -> updates desktop + remote, never tempSsh or offline.
@@ -491,7 +491,7 @@ describe('DevtoolsControl', () => {
     render(() => <DevtoolsControl />)
 
     fireEvent.click(await screen.findByRole('button', { name: 'Machine A' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'View diff' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'View Diff' }))
     await screen.findByText('+machine-a-diff')
 
     // Switch to Machine B: Machine A's diff must not leak onto Machine B.
@@ -556,10 +556,10 @@ describe('DevtoolsControl', () => {
     fireEvent.click(machineButton)
     for (const id of ['missing-name', 'missing-target']) {
       const malformed = screen.getByTestId(`setup-note-${id}`)
-      expect(within(malformed).queryByRole('button', { name: 'View diff' })).not.toBeInTheDocument()
+      expect(within(malformed).queryByRole('button', { name: 'View Diff' })).not.toBeInTheDocument()
     }
     expect(mocks.diffCall).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: 'View diff' }))
+    fireEvent.click(screen.getByRole('button', { name: 'View Diff' }))
     expect(mocks.diffCall).toHaveBeenCalledWith(undefined, {
       skillNames: ['leapmux'],
       targets: ['agents'],
@@ -572,7 +572,7 @@ describe('DevtoolsControl', () => {
     expect(aborted).toHaveBeenCalledOnce()
 
     fireEvent.click(machineButton)
-    fireEvent.click(screen.getByRole('button', { name: 'View diff' }))
+    fireEvent.click(screen.getByRole('button', { name: 'View Diff' }))
     expect(mocks.diffCall).toHaveBeenCalledTimes(2)
     fireEvent.click(screen.getByRole('button', { name: 'Close' }))
     fireEvent.click(machineButton)
@@ -590,7 +590,7 @@ describe('DevtoolsControl', () => {
       ],
     })
     await settle()
-    expect(screen.getByRole('button', { name: 'View diff' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'View Diff' })).toBeInTheDocument()
     expect(screen.queryByText('+stale reply')).not.toBeInTheDocument()
   })
 
@@ -644,14 +644,14 @@ describe('DevtoolsControl', () => {
     await screen.findByRole('region', { name: 'Details for gpu-box' })
 
     // Trigger resolveNote failure.
-    fireEvent.click(screen.getByRole('button', { name: 'Add it back' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add It Back' }))
     await screen.findByText('gpu-box: resolve failed. Refresh to check again.')
     expect(screen.queryByRole('switch', { name: 'gpu-box Coding agents' })).not.toBeInTheDocument()
     expect(screen.getByRole('switch', { name: 'This computer Coding agents' })).toBeEnabled()
 
     mocks.inspectMachine.mockResolvedValue(remote)
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Turn on Coding agents for all' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Turn On Coding Agents for All' }))
     await screen.findByText('gpu-box: remote busy. Refresh to check again.')
   })
 
@@ -788,7 +788,7 @@ describe('DevtoolsControl', () => {
 
     render(() => <DevtoolsControl />)
     fireEvent.click(await screen.findByRole('button', { name: 'This computer' }))
-    const buttons = await screen.findAllByRole('button', { name: 'Add it back' })
+    const buttons = await screen.findAllByRole('button', { name: 'Add It Back' })
     expect(buttons).toHaveLength(2)
 
     fireEvent.click(buttons[0]!)
@@ -849,7 +849,7 @@ describe('DevtoolsControl', () => {
     // Start an Agents toggle on desktop (its server response will also report Terminal already ON).
     fireEvent.click(await screen.findByRole('switch', { name: 'This computer Coding agents' }))
     // While desktop's queue is busy, click Turn on for all in the Terminal column.
-    fireEvent.click(screen.getAllByRole('button', { name: /Turn on .* for all/ })[0]!)
+    fireEvent.click(screen.getAllByRole('button', { name: /Turn On .* for All/ })[0]!)
 
     agentsToggle.resolve(create(SetDevtoolsResponseSchema, {
       status: setupHost('dest-local', {
@@ -1015,9 +1015,9 @@ describe('DevtoolsControl', () => {
       ],
     }))
     render(() => <DevtoolsControl />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Fix all' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Fix All' }))
     expect(mocks.setCall).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm fix (saves backups)' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Fix (Saves Backups)' }))
     const changes = await screen.findByRole('button', { name: 'Changes (1)' })
     expect(mocks.setCall).toHaveBeenCalledOnce()
     expect(mocks.setCall.mock.calls[0]?.[1]).toEqual({
@@ -1145,9 +1145,9 @@ describe('DevtoolsControl', () => {
     })
     render(() => <DevtoolsControl />)
     fireEvent.click(await screen.findByRole('button', { name: 'Fix (1)' }))
-    expect(screen.getByRole('button', { name: /Confirm fix/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Confirm Fix/ })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
-    await waitFor(() => expect(screen.queryByRole('button', { name: /Confirm fix/ })).toBeNull())
+    await waitFor(() => expect(screen.queryByRole('button', { name: /Confirm Fix/ })).toBeNull())
     fireEvent.click(screen.getByRole('button', { name: 'Fix (1)' }))
     expect(mocks.setCall).not.toHaveBeenCalled()
   })
@@ -1169,13 +1169,13 @@ describe('DevtoolsControl', () => {
       ],
     }))
     render(() => <DevtoolsControl />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Turn on Terminal for all' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Turn On Terminal for All' }))
     await screen.findByText('/backup/one')
     await screen.findByText('/backup/two')
     expect(screen.getByText('/original/one')).toBeInTheDocument()
     expect(screen.getByText('/original/two')).toBeInTheDocument()
     expect(screen.queryByRole('switch', { name: 'one Terminal' })).toBeNull()
-    expect(screen.getAllByRole('button', { name: 'Copy backup path' })).toHaveLength(2)
+    expect(screen.getAllByRole('button', { name: 'Copy Backup Path' })).toHaveLength(2)
     setTrustScope(null)
     expect(screen.queryByText('/backup/one')).toBeNull()
   })
@@ -1267,7 +1267,7 @@ describe('DevtoolsControl', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(await screen.findByRole('region', { name: 'Details for Studio' })).toBeInTheDocument()
     expect(screen.queryByTestId('devtools-row-daemon')).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Turn on Terminal for all' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Turn On Terminal for All' })).not.toBeInTheDocument()
   })
 
   it('keeps a known alias hidden until a fresh check verifies a separate destination', async () => {
@@ -1564,7 +1564,7 @@ describe('DevtoolsControl', () => {
       ],
     }))
     render(() => <DevtoolsControl />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Turn on Terminal for all' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Turn On Terminal for All' }))
     await screen.findByText('/backup/one')
     await screen.findByText('/backup/two')
     const refresh = screen.getByRole('button', { name: 'Refresh' })
@@ -1604,7 +1604,7 @@ describe('DevtoolsControl', () => {
     expect(screen.getByText('Setup failed').closest('[role="alert"]')).toBeNull()
     const restore = screen.getByRole('alert')
     expect(within(restore).getByText('Copy the file')).toBeInTheDocument()
-    expect(within(restore).getByRole('button', { name: 'Copy backup path' })).toBeInTheDocument()
+    expect(within(restore).getByRole('button', { name: 'Copy Backup Path' })).toBeInTheDocument()
     expect(within(restore).getByRole('button', { name: 'Copy Path' })).toBeInTheDocument()
   })
 
@@ -1632,7 +1632,7 @@ describe('DevtoolsControl', () => {
     render(() => <DevtoolsControl />)
     const fix = await screen.findByRole('button', {
       name: scenario === 'fleet result'
-        ? 'Fix all'
+        ? 'Fix All'
         : 'Fix',
     })
     const other = screen.getByRole('button', { name: 'Sibling' })
@@ -1691,7 +1691,7 @@ describe('DevtoolsControl', () => {
     })
     mocks.setCall.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise)
     render(() => <DevtoolsControl />)
-    const fix = await screen.findByRole('button', { name: 'Fix all' })
+    const fix = await screen.findByRole('button', { name: 'Fix All' })
     fix.focus()
     fireEvent.click(fix)
     await waitFor(() => expect(mocks.setCall).toHaveBeenCalledTimes(2))
@@ -1705,7 +1705,7 @@ describe('DevtoolsControl', () => {
     first.resolve(create(SetDevtoolsResponseSchema, {
       status: setupHost('one'),
     }))
-    await waitFor(() => expect(screen.queryByRole('button', { name: 'Fix all' })).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Fix All' })).not.toBeInTheDocument())
     expect(oneButton).toHaveFocus()
   })
 

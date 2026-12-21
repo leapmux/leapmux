@@ -56,7 +56,7 @@ leapmux artifact publish --kind binary --input - --file-name results.zip \
 
 ## HTML preview profile (UI mockups and interactive visuals)
 
-Publish a self-contained UTF-8 HTML file (up to **10 MiB**) with `leapmux artifact publish <file.html> --json` for UI mockups, wireframes, custom animations, and bespoke interactive visuals. Preview renders HTML, CSS, and animations immediately (pausing CSS motion under `prefers-reduced-motion: reduce`), and the reader selects **Run preview** to start inline classic scripts inside an isolated QuickJS WASM Web Worker on **both browser and Tauri Desktop**. When a document needs `<canvas>`, WebGL, or browser APIs outside the QuickJS profile, the reader can click **Open in offline Browser tab** to render it in a hermetic offline Chromium tab with zero network egress.
+Publish a self-contained UTF-8 HTML file (up to **10 MiB**) with `leapmux artifact publish <file.html> --json` for UI mockups, wireframes, custom animations, and bespoke interactive visuals. Preview renders HTML, CSS, and animations immediately (pausing CSS motion under `prefers-reduced-motion: reduce`), and the reader selects **Run Preview** to start inline classic scripts inside an isolated QuickJS WASM Web Worker on **both browser and Tauri Desktop**. When a document needs `<canvas>`, WebGL, or browser APIs outside the QuickJS profile, the reader can click **Open in Offline Browser Tab** to render it in a hermetic offline Chromium tab with zero network egress.
 
 ### Supported markup, CSS, and script API
 
@@ -85,7 +85,7 @@ Each embedded `<img>` `src` data URI accepts up to 2,097,152 characters (~1.5 Mi
 
 Each SVG `d` or `points` attribute accepts up to 65,536 characters. Together these attributes can contain up to 524,288 characters in the document. A single script operation can write at most 524,288 geometry characters, counting every replacement.
 
-Save this example as `$LEAPMUX_DIR/tmp/queue.html`. The range input updates the queue target after the reader selects **Run preview**.
+Save this example as `$LEAPMUX_DIR/tmp/queue.html`. The range input updates the queue target after the reader selects **Run Preview**.
 
 ```html
 <!doctype html>

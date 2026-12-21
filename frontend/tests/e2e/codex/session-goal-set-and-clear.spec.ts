@@ -62,11 +62,11 @@ codexTest.describe('session goal for Codex', () => {
       await expectGoalObjective(page, 'Keep going until every check passes')
 
       const toggle = page.locator('[data-testid="goal-objective-toggle"]:visible')
-      await expect(toggle).toHaveText('Show more')
+      await expect(toggle).toHaveText('Show More')
       const clampedHeight = (await objective.boundingBox())?.height ?? 0
       expect(clampedHeight).toBeGreaterThan(0)
       await toggle.click()
-      await expect(toggle).toHaveText('Show less')
+      await expect(toggle).toHaveText('Show Less')
       expect((await objective.boundingBox())?.height ?? 0).toBeGreaterThan(clampedHeight)
 
       // 7. Pause, then resume. Codex carries both on thread/goal/set, and the

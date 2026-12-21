@@ -437,7 +437,7 @@ export function ArtifactPdfSurface(props: ArtifactPdfSurfaceProps): JSX.Element 
           <button
             type="button"
             class={artifactActionOutline}
-            aria-label="Previous page"
+            aria-label="Previous Page"
             disabled={pageNumber() <= 1}
             onClick={goPrev}
           >
@@ -450,7 +450,7 @@ export function ArtifactPdfSurface(props: ArtifactPdfSurfaceProps): JSX.Element 
           <button
             type="button"
             class={artifactActionOutline}
-            aria-label="Next page"
+            aria-label="Next Page"
             disabled={pageNumber() >= numPages()}
             onClick={goNext}
           >
@@ -477,7 +477,7 @@ export function ArtifactPdfSurface(props: ArtifactPdfSurfaceProps): JSX.Element 
           <button
             type="button"
             class={artifactActionOutline}
-            aria-label="Fit to width"
+            aria-label="Fit to Width"
             aria-pressed={fitMode()}
             onClick={fitToWidth}
           >

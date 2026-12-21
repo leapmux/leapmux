@@ -203,7 +203,7 @@ var consentPageTmpl = mustParsePage("consent", `{{define "pageClass"}} wide{{end
   {{end}}<div class="actions">
     <button type="submit" name="decision" value="deny" class="btn btn-outline">Deny</button>
     {{if .StepUp}}<button type="submit" name="decision" value="allow" class="btn">Verify</button>
-    {{else if .SignIn}}<button type="submit" name="decision" value="allow" class="btn">Sign in</button>
+    {{else if .SignIn}}<button type="submit" name="decision" value="allow" class="btn">Sign In</button>
     {{else}}<button type="submit" name="decision" value="allow" class="btn">Allow</button>
     {{end}}
   </div>

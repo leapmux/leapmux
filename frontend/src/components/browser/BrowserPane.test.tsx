@@ -2794,7 +2794,7 @@ describe('BrowserPane', () => {
           capture: expect.objectContaining({ case: 'screenshot' }),
         }),
       }))
-      expect(toasts.showInfoToast).toHaveBeenCalledWith('Saved to Artifacts', expect.objectContaining({ label: 'Open artifact' }))
+      expect(toasts.showInfoToast).toHaveBeenCalledWith('Saved to Artifacts', expect.objectContaining({ label: 'Open Artifact' }))
       const toastAction = toasts.showInfoToast.mock.calls.at(-1)?.[1]
       toastAction?.run()
       expect(onOpenArtifact).toHaveBeenCalledWith('w-1', expect.anything(), 'Settings')

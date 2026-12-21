@@ -2065,8 +2065,14 @@ const localWorkerSession = createScopedSidecarSession<LocalWorkerStatus, number>
   onResetStatusChange: publishLocalWorkerResetFailure,
 })
 
+export interface ReviewedLocalWorkerStop {
+  resetEpoch: number
+  stopReview: { workerId: string, instanceId: string, reviewId: string }
+}
+
 type LocalWorkerMutation
-  = | { command: 'set_local_worker_enabled', enabled: boolean }
+  = | { command: 'set_local_worker_enabled', enabled: boolean, target?: never }
+    | { command: 'set_local_worker_enabled', target: ReviewedLocalWorkerStop, enabled?: never }
     | { command: 'reconcile_local_worker' }
     | { command: 'wake_local_worker_reconnect', workerId: string, instanceId: string }
 
@@ -2076,8 +2082,32 @@ async function mutateLocalWorker(
 ): Promise<LocalWorkerStatus> {
   installLocalWorkerStatusListener()
   const versionBefore = localWorkerStatusVersion
+  const target = mutation.command === 'set_local_worker_enabled'
+    ? mutation.target
+    : undefined
+  const changed = 'The local Worker instance changed. Check its status and try again.'
+  function requireDisabled(value: LocalWorkerStatus | null) {
+    if (!value || value.resetEpoch !== target?.resetEpoch || value.enabled || value.state !== 'disabled' || value.workerId || value.instanceId)
+      throw new Error(changed)
+  }
   const status = await localWorkerSession.withScopedListing(scope, async (invoke, listing, expectedUserId) => {
     const { command, ...args } = mutation
+    if (target) {
+      const { workerId, instanceId, reviewId } = target.stopReview
+      const capabilities = getCapabilities()
+      if (!capabilities.localWorker || capabilities.mode !== 'tauri-desktop-distributed'
+        || runtimeStateCache?.shellMode !== 'distributed' || !runtimeStateCache.connected
+        || !reviewId.trim() || !workerId.trim() || !instanceId.trim()
+        || !Number.isSafeInteger(target.resetEpoch) || target.resetEpoch <= 0) {
+        throw new Error(changed)
+      }
+      function matches(candidate: LocalWorkerStatus | null) {
+        return candidate?.enabled && candidate.state === 'connected' && candidate.resetEpoch === target?.resetEpoch
+          && candidate.workerId === workerId && candidate.instanceId === instanceId
+      }
+      if (!matches(listing) || ((localWorkerStatusVersion !== versionBefore || localWorkerStatus()) && !matches(localWorkerStatus())))
+        throw new Error(changed)
+    }
     function checkIdentity(candidate: LocalWorkerStatus | null): void {
       if (mutation.command !== 'wake_local_worker_reconnect')
         return
@@ -2103,14 +2133,27 @@ async function mutateLocalWorker(
     const raw = await invokeSidecar<unknown>(invoke, command, {
       expectedUserId,
       resetEpoch: listing.resetEpoch,
-      ...args,
+      ...(target
+        ? { enabled: false, stopReview: target.stopReview }
+        : args),
     })
     const parsed = parseLocalWorkerStatus(raw)
     if (!parsed)
       throw new Error('Could not read the desktop local Worker session. Try again.')
     checkIdentity(parsed)
+    if (target)
+      requireDisabled(parsed)
     return parsed
-  }, { retryFailedReset: mutation.command !== 'wake_local_worker_reconnect' })
+  }, { retryFailedReset: !target && mutation.command !== 'wake_local_worker_reconnect' })
+  if (target && localWorkerStatusVersion !== versionBefore) {
+    // The final Disabled event can arrive after the joined command reply.
+    // Leave the event stream in charge of displayed state.
+    const latest = localWorkerStatus()
+    if (latest?.state !== 'stopping' || latest.resetEpoch !== target.resetEpoch
+      || latest.workerId !== target.stopReview.workerId || latest.instanceId !== target.stopReview.instanceId) {
+      requireDisabled(latest)
+    }
+  }
   if (localWorkerStatusVersion === versionBefore)
     applyLocalWorkerStatus(status)
   return status
@@ -2443,6 +2486,9 @@ export const platformBridge = {
     if (status.resetEpoch > 0 && localWorkerStatusVersion === versionBefore)
       applyLocalWorkerStatus(status)
     return status
+  },
+  stopReviewedLocalWorker(scope: WorkerTrustScope, target: ReviewedLocalWorkerStop): Promise<LocalWorkerStatus> {
+    return mutateLocalWorker(scope, { command: 'set_local_worker_enabled', target })
   },
   setLocalWorkerEnabled(scope: WorkerTrustScope, enabled: boolean): Promise<LocalWorkerStatus> {
     return mutateLocalWorker(scope, { command: 'set_local_worker_enabled', enabled })

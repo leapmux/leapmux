@@ -690,7 +690,7 @@ export async function verifyEmailViaAPI(hubUrl: string, cookie: string, verifica
 /**
  * Mint a registration key through an authenticated user session.
  * The production UI calls WorkerManagementService.CreateRegistrationKey through an administrator or another authorized user.
- * The Worker receives that key through --registration-key.
+ * The Worker receives that key through --registration-key-stdin.
  */
 export async function mintRegistrationKeyViaAPI(
   hubUrl: string,

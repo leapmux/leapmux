@@ -89,7 +89,7 @@ test('toggles Terminal and Coding agents on a real Worker and preserves edited s
     await unlink(command)
     await refresh.click()
     await expect(row.getByRole('button', { name: 'Fix', exact: true })).toBeVisible()
-    await panel.getByRole('button', { name: 'Fix all' }).click()
+    await panel.getByRole('button', { name: 'Fix All' }).click()
     await expect.poll(() => existsSync(command)).toBe(true)
     expect((await lstat(sibling, { bigint: true })).ino).toBe(original.ino)
     expect(await readFile(profile, 'utf8')).toBe(startup)
@@ -148,7 +148,7 @@ test('toggles Terminal and Coding agents on a real Worker and preserves edited s
     const detail = reloadedPanel.getByTestId('devtools-detail')
     await expect(detail).toBeVisible()
     await expect(detail).toContainText('leapmux-review')
-    await expect(detail.getByRole('button', { name: 'Reset to bundled' })).toHaveCount(0)
+    await expect(detail.getByRole('button', { name: 'Reset to Bundled' })).toHaveCount(0)
   }
   finally {
     await worker.dispose()
@@ -252,13 +252,13 @@ test('manages two Workers in the fleet table, resolves a skill diff inline, and 
       await expect(secondRow).toBeVisible()
 
       // Use "Turn on for all" in Terminal and Coding agents columns.
-      const turnOnButtons = panel.locator('tfoot').getByRole('button', { name: /Turn on .* for all/ })
+      const turnOnButtons = panel.locator('tfoot').getByRole('button', { name: /Turn On .* for All/ })
       await expect(turnOnButtons).toHaveCount(2)
       await turnOnButtons.first().click()
       await expect(firstRow.getByRole('switch', { name: /Terminal$/ })).toBeChecked()
       await expect(secondRow.getByRole('switch', { name: /Terminal$/ })).toBeChecked()
 
-      await panel.locator('tfoot').getByRole('button', { name: /Turn on .* for all/ }).click()
+      await panel.locator('tfoot').getByRole('button', { name: /Turn On .* for All/ }).click()
       await expect(firstRow.getByRole('switch', { name: /Coding agents$/ })).toBeChecked()
       await expect(secondRow.getByRole('switch', { name: /Coding agents$/ })).toBeChecked()
 
@@ -266,10 +266,10 @@ test('manages two Workers in the fleet table, resolves a skill diff inline, and 
       await firstRow.locator('button[aria-expanded]').click()
       const detail = panel.getByTestId('devtools-detail')
       await expect(detail).toBeVisible()
-      const showLine = detail.getByRole('button', { name: 'Show startup line' }).first()
+      const showLine = detail.getByRole('button', { name: 'Show Startup Line' }).first()
       await expect(showLine).toBeVisible()
       await showLine.click()
-      await expect(detail.getByRole('button', { name: 'Hide startup line' }).first()).toBeVisible()
+      await expect(detail.getByRole('button', { name: 'Hide Startup Line' }).first()).toBeVisible()
       await expect(detail).toContainText(/init\.(zsh|bash|nu|ps1)|use leapmux/)
 
       // Edit a skill on Worker 2 so it has a resolvable SKILL_EDITED note.
@@ -300,21 +300,21 @@ test('manages two Workers in the fleet table, resolves a skill diff inline, and 
       await expect(deepDetail).toContainText('Build')
 
       // View diff inline.
-      await deepDetail.getByRole('button', { name: 'View diff' }).click()
+      await deepDetail.getByRole('button', { name: 'View Diff' }).click()
       const diffRegion = deepDetail.getByRole('region', { name: 'File diff for SKILL.md' })
       await expect(diffRegion).toBeVisible()
       await expect(diffRegion).toContainText('Local edit on Build')
 
       // Reset to bundled via ConfirmButton (two clicks).
-      await deepDetail.getByRole('button', { name: 'Reset to bundled' }).click()
-      await deepDetail.getByRole('button', { name: 'Confirm reset (saves backup)' }).click()
+      await deepDetail.getByRole('button', { name: 'Reset to Bundled' }).click()
+      await deepDetail.getByRole('button', { name: 'Confirm Reset (Saves Backup)' }).click()
 
-      await expect(deepDetail.getByRole('button', { name: 'Reset to bundled' })).toHaveCount(0)
+      await expect(deepDetail.getByRole('button', { name: 'Reset to Bundled' })).toHaveCount(0)
       expect(await readFile(secondReviewSkill, 'utf8')).toBe(originalContent)
 
       const changes = deepPanel.getByRole('button', { name: /^Changes \(/ })
       await changes.click()
-      const saved = await deepPanel.getByRole('button', { name: 'Copy backup path' }).locator('..').locator('code').textContent()
+      const saved = await deepPanel.getByRole('button', { name: 'Copy Backup Path' }).locator('..').locator('code').textContent()
       expect(await readFile(fixturePath(join(saved!, 'SKILL.md')), 'utf8')).toBe('# Local edit on Build\n')
 
       const copies = [first, second].flatMap(worker => ['leapmux', 'leapmux-review'].map(name => fixturePath(join(worker.home, '.agents', 'skills', name, 'SKILL.md'))))
@@ -326,10 +326,10 @@ test('manages two Workers in the fleet table, resolves a skill diff inline, and 
       await refresh.click()
       await expect(secondRow.getByRole('button', { name: 'Fix (2)' })).toBeVisible()
       expect(await secondRow.getByRole('button', { name: /^Build/ }).first().evaluate(el => Array.from(el.querySelectorAll('span')).every(span => span.scrollWidth <= span.clientWidth))).toBe(true)
-      const section = deepDetail.getByRole('button', { name: 'Replace all skills (2)' })
+      const section = deepDetail.getByRole('button', { name: 'Replace All Skills (2)' })
       await section.focus()
       await page.keyboard.press('Enter')
-      const confirm = deepDetail.getByRole('button', { name: 'Confirm fix (saves backups)' })
+      const confirm = deepDetail.getByRole('button', { name: 'Confirm Fix (Saves Backups)' })
       const sectionCopies = copies.slice(2)
       const sectionEdits = edits.slice(2)
       const readSectionCopies = () => Promise.all(sectionCopies.map(path => readFile(path, 'utf8')))
@@ -348,7 +348,7 @@ test('manages two Workers in the fleet table, resolves a skill diff inline, and 
       await expect(secondChanges).toHaveText('Changes (2)')
       await expect(secondChanges).toHaveAttribute('aria-expanded', 'false')
       await secondChanges.click()
-      const sectionBackups = secondResult.getByRole('button', { name: 'Copy backup path', exact: true })
+      const sectionBackups = secondResult.getByRole('button', { name: 'Copy Backup Path', exact: true })
       await expect(sectionBackups).toHaveCount(2)
       const sectionBackupPaths = sectionBackups.locator('..').locator('code')
       const sectionBackupContents = await Promise.all((await sectionBackupPaths.allTextContents()).map((path) => {
@@ -372,8 +372,8 @@ test('manages two Workers in the fleet table, resolves a skill diff inline, and 
       const longPath = sectionBackupPaths.first()
       expect((await longPath.textContent())?.length).toBeGreaterThan(100)
 
-      const fixAll = deepPanel.getByRole('button', { name: 'Fix all' })
-      const confirmAll = deepPanel.getByRole('button', { name: 'Confirm fix (saves backups)' })
+      const fixAll = deepPanel.getByRole('button', { name: 'Fix All' })
+      const confirmAll = deepPanel.getByRole('button', { name: 'Confirm Fix (Saves Backups)' })
       const pendingEdits = edits.slice(0, 3)
       for (const width of [1280, 390, 320]) {
         await page.setViewportSize({ width, height: 850 })
@@ -409,14 +409,14 @@ test('manages two Workers in the fleet table, resolves a skill diff inline, and 
       expect(await Promise.all(copies.map(path => readFile(path, 'utf8')))).toEqual(originals)
       await expect(firstChanges).toHaveAttribute('aria-expanded', 'false')
       await expect(secondChanges).toHaveAttribute('aria-expanded', 'false')
-      await expect(deepPanel.getByRole('button', { name: 'Copy backup path' })).toHaveCount(0)
+      await expect(deepPanel.getByRole('button', { name: 'Copy Backup Path' })).toHaveCount(0)
       await firstChanges.click()
       await secondChanges.click()
 
       await expect(firstResult.getByText('Install lmx', { exact: true })).toBeVisible()
       await expect(firstResult.getByText(missingCommand, { exact: true })).toBeVisible()
-      const studioBackups = firstResult.getByRole('button', { name: 'Copy backup path', exact: true })
-      const buildBackups = secondResult.getByRole('button', { name: 'Copy backup path', exact: true })
+      const studioBackups = firstResult.getByRole('button', { name: 'Copy Backup Path', exact: true })
+      const buildBackups = secondResult.getByRole('button', { name: 'Copy Backup Path', exact: true })
       await expect(studioBackups).toHaveCount(2)
       await expect(buildBackups).toHaveCount(1)
       const contents = []
@@ -620,7 +620,7 @@ test('applies setup in one click from the Desktop invitation banner and deduplic
   await expect(invitation).toContainText('Use lmx and bundled skills outside LeapMux')
 
   // 1-click apply transitions banner inline to a short result with Details.
-  await invitation.getByRole('button', { name: 'Set up' }).click()
+  await invitation.getByRole('button', { name: 'Set Up' }).click()
   await expect(invitation).toContainText('Developer tools set up.')
   await expect(invitation.getByRole('button', { name: 'Details' })).toBeVisible()
   await expect(invitation.getByRole('button', { name: 'Undo' })).toHaveCount(0)

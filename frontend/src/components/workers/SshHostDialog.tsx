@@ -612,7 +612,7 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
     testController.cancelPendingTest()
     const isLocalGateway = isLocalGatewayFor(gwId)
     // Edit mode updates `props.existingHost`; re-attempting after an earlier
-    // Save & connect created the host (for example after dismissing a host-key
+    // Save & Connect created the host (for example after dismissing a host-key
     // prompt and editing config) updates `activeHostId()`.
     const existingId = isEdit()
       ? props.existingHost?.host.id
@@ -867,7 +867,7 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
                     }}
                   >
                     <Icon icon={Settings} size="xs" />
-                    <span>Desktop settings</span>
+                    <span>Desktop Settings</span>
                   </button>
                 </Show>
                 <button type="button" class="outline" onClick={handleClose}>
@@ -998,7 +998,7 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
                     }}
                     aria-hidden="true"
                   />
-                  <span>Advanced options</span>
+                  <span>Advanced Options</span>
                 </button>
 
                 <Show when={advancedOpen()}>
@@ -1221,7 +1221,7 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
                 <Show when={saving() || isConnecting()}>
                   <Spinner />
                 </Show>
-                Save &amp; connect
+                Save &amp; Connect
               </button>
             </footer>
           </form>
@@ -1237,8 +1237,8 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
             knownHostsEntry={prompt().knownHostsEntry ?? ''}
             gatewayName={gatewayWorkers().find(gw => gw.id === prompt().gatewayWorkerId)?.name ?? ''}
             actionLabel={prompt().action === 'test'
-              ? 'Trust & test'
-              : 'Trust & connect'}
+              ? 'Trust & Test'
+              : 'Trust & Connect'}
             keyType={prompt().keyType}
             fingerprint={prompt().fingerprint}
             busy={keyPromptBusy()}

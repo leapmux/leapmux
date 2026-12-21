@@ -286,3 +286,157 @@ func TestWindowsServiceExitCodesMatchSDK(t *testing.T) {
 	assert.Equal(t, uint32(windows.ERROR_SERVICE_NEVER_STARTED), windowsServiceNeverStarted)
 	assert.Equal(t, uint32(windows.ERROR_SERVICE_SPECIFIC_ERROR), windowsServiceSpecificError)
 }
+
+func TestWindowsPreparedRestart(t *testing.T) {
+	t.Parallel()
+	for _, kind := range []lifecycle.StartupKind{lifecycle.StartupLogin, lifecycle.StartupBoot} {
+		for _, scenario := range []string{"unchanged", "direct", "denied", "right", "wrong password", "expired", "disabled", "cancel", "late refusal", "second helper refused", "lost helper", "commit denied"} {
+			t.Run(string(kind)+"/"+scenario, func(t *testing.T) {
+				t.Parallel()
+				spec := windowsSpec(t, kind)
+				old := spec
+				if kind == lifecycle.StartupBoot {
+					old.Startup = lifecycle.StartupLogin
+				} else {
+					old.Startup = lifecycle.StartupBoot
+				}
+				secret := []byte("private-password")
+				reads, grants, mutations, helpers, checks := 0, 0, 0, 0, 0
+				read := func(context.Context, string) ([]byte, error) { reads++; return secret, nil }
+				adapter := &windowsAdapter{task: newWindowsTaskManager(read), service: newWindowsServiceManager()}
+				adapter.service.credential = read
+				inspect := func(context.Context, LaunchSpec) (NativeStatus, error) {
+					return NativeStatus{Installed: true, DefinitionMatches: true}, nil
+				}
+				adapter.task.inspectTask, adapter.service.inspectService = inspect, inspect
+				grant := func(_ context.Context, req nativeOperationRequest) error {
+					grants++
+					assert.Empty(t, req.Password)
+					if kind == lifecycle.StartupBoot {
+						assert.Equal(t, nativeGrantServiceRight, req.Operation)
+					} else {
+						assert.Equal(t, nativeGrantBatchRight, req.Operation)
+					}
+					if scenario == "denied" {
+						return errOfCode(5)
+					}
+					return nil
+				}
+				adapter.task.elevate, adapter.service.elevate = grant, grant
+				mutate := func(context.Context) error { mutations++; return nil }
+				adapter.task.removeTask = func(ctx context.Context, _ LaunchSpec) error { return mutate(ctx) }
+				adapter.task.upsertTask = func(ctx context.Context, _ LaunchSpec, _ []byte) error { return mutate(ctx) }
+				var first *preparedNativeOperation
+				var held []byte
+				var committed []nativeOperation
+				deps := windowsPreparation{
+					serviceAccess: func(LaunchSpec) error { return nil },
+					taskAccess:    func(context.Context, LaunchSpec) bool { return scenario == "direct" },
+					logon: func(_ LaunchSpec, password []byte, typ uint32) error {
+						checks++
+						held = password
+						assert.Equal(t, "private-password", string(password))
+						assert.Equal(t, kind == lifecycle.StartupBoot, typ == 5)
+						switch scenario {
+						case "wrong password":
+							return errOfCode(1326)
+						case "expired":
+							return errOfCode(1330)
+						case "disabled":
+							return errOfCode(1331)
+						case "right", "denied":
+							if checks == 1 {
+								return errOfCode(1385)
+							}
+						case "late refusal":
+							if checks > 1 {
+								return errOfCode(1385)
+							}
+						}
+						return nil
+					},
+					prepare: func(_ context.Context, _ string, request nativeOperationRequest) (*preparedNativeOperation, error) {
+						helpers++
+						if scenario == "cancel" || scenario == "second helper refused" && helpers == 2 {
+							return nil, context.Canceled
+						}
+						if request.Operation.install() {
+							assert.Contains(t, []nativeOperation{nativePreparedInstallService, nativePreparedInstallTask}, request.Operation)
+						}
+						prepared := &preparedNativeOperation{local: func(ctx context.Context) error {
+							if request.Operation.install() && scenario == "commit denied" {
+								return errOfCode(1385)
+							}
+							committed = append(committed, request.Operation)
+							return mutate(ctx)
+						}}
+						if first == nil {
+							first = prepared
+						}
+						return prepared, nil
+					},
+				}
+				p, err := adapter.prepareWindowsStart(t.Context(), StartPreparation{Previous: &old, Desired: spec, Configure: scenario != "unchanged", Running: true}, deps)
+				assert.Zero(t, mutations)
+				if scenario == "unchanged" {
+					require.NoError(t, err)
+					require.NoError(t, p.Close())
+					assert.Zero(t, reads)
+					assert.Zero(t, grants)
+					assert.Zero(t, helpers)
+					return
+				}
+				assert.Equal(t, 1, reads)
+				assert.Equal(t, make([]byte, len(secret)), secret)
+				if scenario == "denied" || scenario == "right" {
+					assert.Equal(t, 1, grants)
+				} else {
+					assert.Zero(t, grants)
+				}
+				switch scenario {
+				case "right", "direct", "late refusal", "lost helper", "commit denied":
+					require.NoError(t, err)
+					start := p.(*preparedWindowsStart)
+					if scenario == "lost helper" {
+						require.NoError(t, first.Close())
+					}
+					if scenario == "late refusal" || scenario == "lost helper" {
+						require.Error(t, start.Recheck(t.Context()))
+						assert.Zero(t, grants)
+					} else {
+						require.NoError(t, start.Recheck(t.Context()))
+						require.NoError(t, start.Remove(t.Context(), old))
+						installErr := start.Install(t.Context(), spec)
+						remove, install := nativeRemoveService, nativePreparedInstallTask
+						if kind == lifecycle.StartupBoot {
+							remove, install = nativeRemoveTask, nativePreparedInstallService
+						}
+						if scenario == "commit denied" {
+							require.Error(t, installErr)
+							assert.Zero(t, grants)
+							assert.Equal(t, []nativeOperation{remove}, committed)
+							assert.Equal(t, 1, mutations)
+						} else {
+							require.NoError(t, installErr)
+							assert.Equal(t, 2, mutations)
+							if scenario == "right" {
+								assert.Equal(t, []nativeOperation{remove, install}, committed)
+							}
+						}
+					}
+					require.NoError(t, p.Close())
+					assert.Equal(t, make([]byte, len(start.password)), start.password)
+				default:
+					require.Error(t, err)
+					if scenario == "second helper refused" {
+						require.NotNil(t, first)
+						assert.True(t, first.finished)
+					}
+					assert.Equal(t, make([]byte, len(held)), held)
+					assert.NotContains(t, err.Error(), "private-password")
+					assert.Zero(t, mutations)
+				}
+			})
+		}
+	}
+}

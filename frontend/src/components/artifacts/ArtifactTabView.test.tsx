@@ -359,11 +359,11 @@ describe('ArtifactTabView', () => {
 
     expect(await screen.findByRole('heading', { name: 'Build archive' })).toBeVisible()
     if (origin) {
-      fireEvent.click(screen.getByRole('button', { name: 'Back to message' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Back to Message' }))
       expect(backToMessage).toHaveBeenCalledExactlyOnceWith('worker', 'fork', 3n, 'copy', expect.any(AbortSignal))
     }
     else {
-      expect(screen.queryByRole('button', { name: 'Back to message' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Back to Message' })).toBeNull()
       expect(backToMessage).not.toHaveBeenCalled()
     }
   })
@@ -703,7 +703,7 @@ describe('ArtifactTabView', () => {
     expect(section).toContainElement(header)
     expect(section).toContainElement(content)
     expect(header).toContainElement(heading)
-    expect(header).toContainElement(screen.getByRole('button', { name: 'Back to message' }))
+    expect(header).toContainElement(screen.getByRole('button', { name: 'Back to Message' }))
     expect(header).toContainElement(screen.getByRole('radio', { name: 'Preview' }))
     expect(header).not.toContainElement(bodyText)
     expect(content).toContainElement(bodyText)
@@ -864,11 +864,11 @@ describe('ArtifactTabView', () => {
     content.scrollLeft = 37
     fireEvent.scroll(content)
     expect(list).toHaveBeenCalledOnce()
-    expect(screen.queryByRole('button', { name: 'View revision 3' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'View Revision 3' })).toBeNull()
 
     versions = [3, 2, 1]
     invalidateArtifactHistory('worker', 'pinned-notes')
-    await screen.findByRole('button', { name: 'View revision 3' })
+    await screen.findByRole('button', { name: 'View Revision 3' })
     expect(screen.getByRole('button', { name: 'Version 2' })).toBeVisible()
     expect(screen.getByText('Body of revision 2')).toBe(body)
 
@@ -877,7 +877,7 @@ describe('ArtifactTabView', () => {
     await settle()
     await flushAnimationFrame()
     expect(list).toHaveBeenCalledTimes(3)
-    expect(screen.getByRole('button', { name: 'View revision 3' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'View Revision 3' })).toBeVisible()
     expect(screen.getByRole('button', { name: 'Version 2' })).toBeVisible()
     expect(screen.getByText('Body of revision 2')).toBe(body)
     expect(content.scrollTop).toBe(242)
@@ -893,7 +893,7 @@ describe('ArtifactTabView', () => {
     expect(save.mock.calls[0]![1]).toBe('notes-v2.md')
     expect(new TextDecoder().decode(save.mock.calls[0]![0])).toBe('Body of revision 2')
 
-    fireEvent.click(screen.getByRole('button', { name: 'View revision 3' }))
+    fireEvent.click(screen.getByRole('button', { name: 'View Revision 3' }))
     expect(onRevision).toHaveBeenCalledExactlyOnceWith(address(3))
     expect(await screen.findByText('Body of revision 3')).not.toBe(body)
     expect(screen.getByRole('button', { name: 'Version 3' })).toBeVisible()
@@ -1178,12 +1178,12 @@ describe('ArtifactTabView', () => {
     ))
 
     await screen.findByRole('heading', { name: 'Spec v1' })
-    expect(screen.getByRole('button', { name: 'Back to message' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Back to Message' })).toBeVisible()
 
     setAddr(rev2)
     await screen.findByText('The saved revision is unavailable.')
     expect(screen.queryByRole('heading', { name: 'Spec v1' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Back to message' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Back to Message' })).not.toBeInTheDocument()
   })
 
   it('resolves selectionDestination for non-chat artifacts without an origin agent unless archived', async () => {
@@ -1707,7 +1707,7 @@ describe('ArtifactTabView', () => {
     outer.scrollLeft = 63
     first.scrollTop = 180
     first.scrollLeft = 51
-    fireEvent.click(await screen.findByRole('button', { name: 'View revision 2' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'View Revision 2' }))
     expect(preview()).toBe(first)
     expect(outer).toHaveAttribute('aria-busy', 'true')
     first.scrollTop = 142
@@ -1729,7 +1729,7 @@ describe('ArtifactTabView', () => {
     frames.runFrames()
     expect(outer).toMatchObject({ scrollTop: 0, scrollLeft: 0 })
     expect(next).toMatchObject({ scrollTop: 0, scrollLeft: 0 })
-    fireEvent.click(screen.getByRole('button', { name: 'Reset preview' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Reset Preview' }))
     await waitFor(() => expect(next.shadowRoot?.querySelector('img')).toBeTruthy())
     expect(next.shadowRoot?.querySelector('p')).toHaveTextContent('Smaller preview')
     expect(next).not.toBe(first)

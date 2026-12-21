@@ -78,13 +78,13 @@ Desktop lists this computer once, even when it also runs a Worker. A browser lis
 
 ### In Preferences and Desktop
 
-Desktop offers **Set up** and **Not now** once on a fresh account. **Set up** turns on the available capabilities that are still off. Choose **Details** to inspect the result. Use Preferences to change an existing installation.
+Desktop offers **Set Up** and **Not Now** once on a fresh account. **Set Up** turns on the available capabilities that are still off. Choose **Details** to inspect the result. Use Preferences to change an existing installation.
 
 {{< screenshot src="preferences-devtools" alt="Developer tools showing Terminal and Coding agents for Linux and Windows Workers" caption="Use the switches for setup and Fix for an enabled capability that needs attention." >}}
 
-1. Turn on either switch for a single machine. With two or more eligible machines, **Turn on Terminal for all** and **Turn on Coding agents for all** enable only the machines where that switch is off.
-2. Select a machine to see each command and its path. Choose **Show startup line** to inspect the shell configuration. If you removed the line, LeapMux leaves it out until you select **Add it back**, include it in a repair or use `--force`.
-3. Choose **Fix** to repair one capability or **Fix all** to repair all available items. A number on **Fix** counts replacements. Confirm once to back up and replace those files.
+1. Turn on either switch for a single machine. With two or more eligible machines, **Turn On Terminal for All** and **Turn On Coding Agents for All** enable only the machines where that switch is off.
+2. Select a machine to see each command and its path. Choose **Show Startup Line** to inspect the shell configuration. If you removed the line, LeapMux leaves it out until you select **Add It Back**, include it in a repair or use `--force`.
+3. Choose **Fix** to repair one capability or **Fix All** to repair all available items. A number on **Fix** counts replacements. Confirm once to back up and replace those files.
 4. Open **Changes** to copy the affected paths and backup paths. Turn a switch off to remove the managed files for that capability. LeapMux keeps edited skills and customized startup lines.
 
 On Windows, LeapMux checks the recorded file identity and contents before removing an executable. If a running command must move aside, LeapMux checks it again during a later successful setup or startup. To replace an external copy, move it aside yourself and turn Terminal on again.

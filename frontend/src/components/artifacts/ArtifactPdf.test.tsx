@@ -210,8 +210,8 @@ describe('ArtifactPdf', () => {
     expect(Array.from(callerBytes)).toEqual(Array.from(snapshot))
 
     // Bounds clamping and page navigation.
-    const prevBtn = screen.getByRole('button', { name: 'Previous page' })
-    const nextBtn = screen.getByRole('button', { name: 'Next page' })
+    const prevBtn = screen.getByRole('button', { name: 'Previous Page' })
+    const nextBtn = screen.getByRole('button', { name: 'Next Page' })
     expect(prevBtn).toBeDisabled()
     expect(nextBtn).toBeEnabled()
 
@@ -226,7 +226,7 @@ describe('ArtifactPdf', () => {
     // Zoom controls (including Fit to width computing stageWidth / pageBaseWidth = 600 / 400 = 150%).
     fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
     expect(screen.getByRole('button', { name: 'Reset zoom' })).toHaveTextContent('125%')
-    const fitBtn = screen.getByRole('button', { name: 'Fit to width' })
+    const fitBtn = screen.getByRole('button', { name: 'Fit to Width' })
     expect(fitBtn).toHaveAttribute('aria-pressed', 'false')
     fireEvent.click(fitBtn)
     expect(fitBtn).toHaveAttribute('aria-pressed', 'true')
@@ -276,7 +276,7 @@ describe('ArtifactPdf', () => {
     expect(pdfMockState.deferredRenders[0]?.pageNum).toBe(1)
 
     // Trigger page 1 -> page 2 -> page 3 before page 1 settles.
-    const nextBtn = screen.getByRole('button', { name: 'Next page' })
+    const nextBtn = screen.getByRole('button', { name: 'Next Page' })
     fireEvent.click(nextBtn)
     fireEvent.click(nextBtn)
     expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('Page 3 / 3')
@@ -323,7 +323,7 @@ describe('ArtifactPdf', () => {
     const view = render(() => <ArtifactPdf bytes={bytes()} title="Manual" visible={visible()} />)
 
     await waitFor(() => expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('Page 1 / 3'))
-    fireEvent.click(screen.getByRole('button', { name: 'Next page' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Next Page' }))
     fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
     await waitFor(() => expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('Page 2 / 3'))
     expect(screen.getByRole('button', { name: 'Reset zoom' })).toHaveTextContent('125%')
@@ -417,7 +417,7 @@ describe('ArtifactPdf', () => {
     expect(stageWrapper.hasAttribute('inert')).toBe(false)
 
     // Advance page, zoom, and scroll rev-1, then unmount (simulating a revision switch to rev-2).
-    fireEvent.click(screen.getByRole('button', { name: 'Next page' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Next Page' }))
     fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
     const canvas1 = screen.getByLabelText('Spec v1 page 2')
     await waitFor(() => expect(canvas1.style.width).toBe('500px'))
@@ -456,7 +456,7 @@ describe('ArtifactPdf', () => {
     const [bytes, replace] = createSignal(new Uint8Array([1]))
     render(() => <ArtifactPdf bytes={bytes()} title="Report" visible view={family} />)
     await waitFor(() => expect(pdfMockState.deferredRenders).toHaveLength(1))
-    const next = screen.getByRole('button', { name: 'Next page' })
+    const next = screen.getByRole('button', { name: 'Next Page' })
     pdfMockState.numPages = pages
     replace(new Uint8Array([2]))
     expect(pdfMockState.loadingTasksCreated).toHaveLength(2)
@@ -477,7 +477,7 @@ describe('ArtifactPdf', () => {
     const view = render(() => <ArtifactPdf bytes={bytes()} title="Spec" visible={visible()} view={familyView} />)
 
     await waitFor(() => expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('Page 1 / 3'))
-    fireEvent.click(screen.getByRole('button', { name: 'Next page' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Next Page' }))
     fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
     await waitFor(() => expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('Page 2 / 3'))
 

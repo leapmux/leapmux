@@ -10,7 +10,7 @@ import { callHub, deleteWorkspaceViaAPI, listWorkspacesViaAPI, openAgentViaAPI }
 import { withCleanup } from './helpers/cleanup'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { retryUntilPass } from './helpers/retryUntilPass'
-import { activeWorkspaceId, activeWorkspaceRow, archiveWorkspaceViaUI, branchGroupRow, clickRowMenuItem, expandWorkspaceRow, fillWorkspaceTitle, openRowMenu, sidebarSectionHeader, submitNewWorkspaceDialog, visibleLauncher, waitForWorker, waitForWorkspaceReady, workspaceRow, workspaceRowTitle } from './helpers/ui'
+import { activeWorkspaceId, activeWorkspaceRow, archiveWorkspaceViaUI, branchGroupRow, clickRowMenuItem, expandWorkspaceRow, fillWorkspaceTitle, openRowMenu, sidebarSectionHeader, submitNewWorkspaceDialog, visibleLauncher, waitForWorker, waitForWorkspaceReady, workspaceChildren, workspaceRow, workspaceRowTitle } from './helpers/ui'
 import { createUserEventsHold } from './helpers/userEventsHold'
 import { createWorkspaceWithAgentsViaAPI } from './helpers/workspace'
 import { createGitRepo } from './helpers/worktree'
@@ -113,7 +113,7 @@ test.describe('sidebar section menu', () => {
     const matching = async () => (await listWorkspacesViaAPI(hubUrl, cookie)).filter(row => row.title === title)
     await withCleanup(async () => {
       renameSync(repo, `${repo}-temporarily-missing`)
-      const retry = page.getByRole('button', { name: 'Retry pin', exact: true })
+      const retry = page.getByRole('button', { name: 'Retry Pin', exact: true })
       try {
         await submitNewWorkspaceDialog(page, title)
         await expect(retry).toBeVisible()
@@ -124,7 +124,7 @@ test.describe('sidebar section menu', () => {
       const workspaceId = await activeWorkspaceId(page)
       await expect(page.getByTestId('tab')).toHaveCount(0)
       await retry.click()
-      await expect(branchGroupRow(page).getByLabel('Pinned')).toBeVisible()
+      await expect(branchGroupRow(workspaceChildren(page, workspaceId)).getByLabel('Pinned')).toBeVisible()
       expect((await matching()).map(row => row.id)).toEqual([workspaceId])
       await expect(page.getByTestId('tab')).toHaveCount(0)
     }, async () => {
@@ -284,7 +284,7 @@ test.describe('sidebar section menu', () => {
     }, { times: 1 })
     await clickSectionMenuItem(page, 'workspaces_archived', 'Empty Archive…')
     const dialog = page.getByRole('dialog', { name: 'Empty archive' })
-    await dialog.getByRole('button', { name: 'Delete all', exact: true }).click()
+    await dialog.getByRole('button', { name: 'Delete All', exact: true }).click()
     const response = page.waitForResponse(resp => resp.url().endsWith('.WorkspaceService/DeleteWorkspace'))
     await dialog.getByRole('button', { name: 'Confirm?', exact: true }).click()
     await restored.promise
@@ -437,14 +437,14 @@ test('retries and reveals a workspace created from a collapsed filtered section'
       form.requestSubmit()
       form.requestSubmit()
     })
-    const retry = dialog.getByRole('button', { name: 'Retry same creation' })
+    const retry = dialog.getByRole('button', { name: 'Retry Same Creation' })
     await expect(retry).toBeVisible()
     expect(requests).toHaveLength(1)
     staleList = listBeforeCreation
     await Promise.all([
       page.waitForResponse(response => response.url().endsWith('/leapmux.v1.WorkspaceService/ListWorkspaces')),
       page.waitForResponse(response => response.url().endsWith('/leapmux.v1.SectionService/ListSections')),
-      dialog.getByRole('button', { name: 'Refresh list' }).click(),
+      dialog.getByRole('button', { name: 'Refresh List' }).click(),
     ])
     await expect(retry).toBeVisible()
     holdSections = true
@@ -452,7 +452,7 @@ test('retries and reveals a workspace created from a collapsed filtered section'
     await expect(dialog).toBeHidden()
     expect(requests).toHaveLength(2)
     expect(requests[1]).toEqual(requests[0])
-    await expect(page.getByRole('button', { name: 'Retry load' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Retry Load' })).toBeVisible()
 
     const rows = (await listWorkspacesViaAPI(hubUrl, cookie)).filter(row => row.title === title)
     expect(rows).toHaveLength(1)
