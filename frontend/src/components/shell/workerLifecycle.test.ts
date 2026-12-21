@@ -17,7 +17,7 @@ import { SshErrorCode, SshHostSchema, SshHostState } from '~/generated/proto/lea
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { GetWorkerSystemInfoResponseSchema, WorkerLaunchKind as Kind, WorkerLifecycleOutcome as Outcome, ReviewWorkerLifecycleResponseSchema, WorkerSystemService } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
-import { ChannelManagerTestHarness, decodeWireMessage } from '~/lib/channel.test-support'
+import { channelInternals, ChannelManagerTestHarness, decodeWireMessage } from '~/lib/channel.test-support'
 import { ChannelError } from '~/lib/channelError'
 import { deferred } from '~/test-support/async'
 import { useTestStorage } from '~/test-support/persistentStorage'
@@ -86,7 +86,7 @@ function fixture(kind = Kind.FOREGROUND, gateway = new AbortController()) {
   const wake = vi.fn()
   const verifyWorkerKey = vi.fn()
   const sshActions = {
-    onConnect: vi.fn(),
+    onReconnect: vi.fn(),
     onVerifyKey: vi.fn(),
   }
   const local = {
@@ -96,6 +96,9 @@ function fixture(kind = Kind.FOREGROUND, gateway = new AbortController()) {
     pending: () => false,
   }
   const [online, setOnline] = createSignal(true)
+  const workspaces = [
+    { id: 'ws', title: 'Research' },
+  ]
   const tabs: BrowserTab[] = []
   const placements: Record<string, LayoutTab> = {}
   const browsers = new Map<string, BrowserState>()
@@ -124,7 +127,7 @@ function fixture(kind = Kind.FOREGROUND, gateway = new AbortController()) {
       ? t.url ?? t.id
       : t.id,
     workerName: id => id,
-    workspaceName: id => id,
+    workspaces: () => workspaces,
     wake,
   })
   rpc.getWorkerSystemInfo.mockImplementation(async (id, _, opts) => {
@@ -184,6 +187,7 @@ function fixture(kind = Kind.FOREGROUND, gateway = new AbortController()) {
     setOnline,
     tabs,
     placements,
+    workspaces,
     browsers,
   }
 }
@@ -437,12 +441,13 @@ describe('createWorkerLifecycle', () => {
 
   it.each([
     'rename',
+    'workspace rename',
     'projection',
     'browser private state',
     'tab vanishes',
     'live browser is absent',
   ] as const)('rejects changed impact evidence when %s', async (change) => {
-    const { controller, target, tabs, placements, browsers } = fixture()
+    const { controller, target, tabs, placements, browsers, workspaces } = fixture()
     const place = {
       workerId: 'target',
       workspaceId: 'ws',
@@ -484,6 +489,10 @@ describe('createWorkerLifecycle', () => {
     await vi.advanceTimersByTimeAsync(0)
     if (change !== 'live browser is absent') {
       expect(controller.result()?.phase).toBe('review')
+      if (change === 'workspace rename') {
+        expect(controller.result()?.selection.review?.tabs[0]?.workspace).toBe('Research')
+        workspaces[0]!.title = 'Production'
+      }
       if (change === 'rename')
         tab.url = 'https://example.com'
       if (change === 'projection')
@@ -613,11 +622,14 @@ describe('createWorkerLifecycle', () => {
     render(() => createComponent(WorkerLifecycleDialog, { controller }))
     controller.open('target', 'restart')
     await vi.waitFor(() => expect(controller.result()?.phase).toBe('review'))
-    fireEvent.click(screen.getByTestId('worker-lifecycle-refresh'))
+    const checkbox = screen.getByTestId('worker-lifecycle-refresh')
+    checkbox.focus()
+    fireEvent.click(checkbox)
     await vi.waitFor(() => expect(controller.result(), controller.result()?.message).toMatchObject({
       phase: 'review',
       selection: { refresh: true },
     }))
+    expect(screen.getByTestId('worker-lifecycle-cancel')).toHaveFocus()
     const stageId = rpc.stageSshWorkerRefresh.mock.calls[0]?.[1].stageId
     expect(stageId).toBeTruthy()
     expect(rpc.reviewWorkerLifecycle.mock.calls[1]?.[1].stageId).toBe(stageId)
@@ -674,8 +686,11 @@ describe('createWorkerLifecycle', () => {
     render(() => createComponent(WorkerLifecycleDialog, { controller }))
     controller.open('target', 'restart')
     await vi.advanceTimersByTimeAsync(0)
-    screen.getByRole('button', { name: /^Restart Worker$/ }).click()
+    const confirm = screen.getByRole('button', { name: /^Restart Worker$/ })
+    confirm.focus()
+    confirm.click()
     await vi.advanceTimersByTimeAsync(0)
+    expect(screen.getByRole('button', { name: 'Dismiss' })).toHaveFocus()
     expect(rpc.applySshWorkerLifecycle).toHaveBeenCalledOnce()
     screen.getByRole('button', { name: 'Dismiss' }).click()
     expect(screen.queryByTestId('worker-lifecycle-dialog')).toBeNull()
@@ -700,7 +715,7 @@ describe('createWorkerLifecycle', () => {
       const { readWorkerKeyPin } = await vi.importActual<typeof import('~/lib/keyPinStore')>('~/lib/keyPinStore')
       const pin = await readWorkerKeyPin('gateway')
       rpc.pin.mockResolvedValue(pin)
-      const { controller, gateway } = fixture(Kind.SSH)
+      const { controller, gateway } = fixture(Kind.SSH, channelInternals(h.mgr, channelId).retirement)
       rpc.stageSshWorkerRefresh.mockImplementation(async (_, __, opts) => {
         opts.assertBeforeSend(gateway.signal)
         return {
@@ -713,8 +728,8 @@ describe('createWorkerLifecycle', () => {
       rpc.discardSshWorkerRefresh.mockImplementation(async (id, request, options) => {
         await h.mgr.callWorker(id, method, request, {
           ...options,
-          assertBeforeSend() {
-            options.assertBeforeSend(gateway.signal)
+          assertBeforeSend(lifetime) {
+            options.assertBeforeSend(lifetime)
             sent.resolve()
           },
         })
@@ -753,15 +768,13 @@ describe('createWorkerLifecycle', () => {
       const pin = await readWorkerKeyPin('gateway')
       rpc.pin.mockResolvedValue(pin)
       const method = WorkerSystemService.method.stageSshWorkerRefresh
-      const gate = new AbortController()
-      const { controller } = fixture(Kind.SSH, gate)
+      const { controller } = fixture(Kind.SSH, channelInternals(h.mgr, channelId).retirement)
       const dispatched = deferred<void>()
       rpc.stageSshWorkerRefresh.mockImplementation((id, request, options) => {
         return h.mgr.callWorker(id, method, request, {
           ...options,
           assertBeforeSend(lifetime) {
-            lifetime.addEventListener('abort', () => gate.abort(), { once: true })
-            options.assertBeforeSend(gate.signal)
+            options.assertBeforeSend(lifetime)
             dispatched.resolve()
           },
         })
@@ -939,7 +952,7 @@ describe('createWorkerLifecycle', () => {
     }).click()
     await vi.advanceTimersByTimeAsync(0)
     expect(screen.queryByTestId('worker-lifecycle-dialog')).toBeNull()
-    expect(sshActions.onConnect).toHaveBeenCalledTimes(phase === 'auth'
+    expect(sshActions.onReconnect).toHaveBeenCalledTimes(phase === 'auth'
       ? 1
       : 0)
     expect(sshActions.onVerifyKey).toHaveBeenCalledTimes(phase === 'key'

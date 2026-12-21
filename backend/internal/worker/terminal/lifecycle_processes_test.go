@@ -2,10 +2,14 @@ package terminal
 
 import (
 	"context"
+	"fmt"
+	"os/exec"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/util/procutil"
 )
 
@@ -54,4 +58,31 @@ func TestLifecycleProcesses(t *testing.T) {
 		return scan(ctx)
 	})
 	require.ErrorIs(t, err, ErrTerminalShellChanged)
+}
+
+func TestLifecycleProcessesWithoutJobControl(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX process groups")
+	}
+	ctx := testutil.WallClockContext(t)
+	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", `set +m; exec 3<&0; cat <&3 & echo "$!"; wait`)
+	input, err := cmd.StdinPipe()
+	require.NoError(t, err)
+	output, err := cmd.StdoutPipe()
+	require.NoError(t, err)
+	require.NoError(t, cmd.Start())
+	defer func() {
+		require.NoError(t, input.Close())
+		require.NoError(t, cmd.Wait())
+	}()
+	var child int
+	_, err = fmt.Fscanln(output, &child)
+	require.NoError(t, err)
+	m := NewManager()
+	m.current["test"] = &terminalRegistration{shellID: "one", terminal: &Terminal{shellPID: cmd.Process.Pid}}
+	got, err := m.LifecycleProcesses(ctx)
+	require.NoError(t, err)
+	require.Len(t, got["test"].Processes, 1)
+	require.Equal(t, child, got["test"].Processes[0].PID)
 }

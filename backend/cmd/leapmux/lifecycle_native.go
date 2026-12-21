@@ -300,6 +300,7 @@ type nativeStartEvidence struct {
 	attempt           string
 	registration      lifecycle.RegistrationStatus
 	savedRegistration *workerconfig.State
+	settings          runtimeSettings
 	environment       servicelaunch.EnvironmentSources
 	native            servicelaunch.NativeStatus
 	oldNative         servicelaunch.NativeStatus
@@ -321,7 +322,7 @@ func captureNativeStart(ctx context.Context, configuration *lifecycleConfigurati
 	if err != nil {
 		return e, err
 	}
-	if err := validateNativeConfiguration(launch); err != nil {
+	if e.settings, err = nativeRuntimeSettings(launch, e.environment); err != nil {
 		return e, err
 	}
 	paths := lifecycle.PathsOf(configuration.dataDirectory)
@@ -468,7 +469,7 @@ func executeNativeStart(ctx context.Context, printer *cli.Printer, in io.Reader,
 			return lifecycleActionResult{}, err
 		}
 	}
-	prepared, closePrepared, err := controller.PrepareStart(ctx, servicelaunch.StartPreparation{Desired: launch, Configure: needsConfiguration, Running: directory == nil, Timeout: options.timeout})
+	prepared, closePrepared, err := controller.PrepareStart(ctx, servicelaunch.StartPreparation{Desired: launch, Configure: needsConfiguration, Running: directory == nil})
 	if err != nil {
 		return lifecycleActionResult{}, err
 	}
@@ -545,8 +546,12 @@ func executeNativeStart(ctx context.Context, printer *cli.Printer, in io.Reader,
 	if !reflect.DeepEqual(environment, evidence.environment) {
 		return lifecycleActionResult{}, errors.New("the environment changed before start")
 	}
-	if err := validateNativeConfiguration(launch); err != nil {
+	settings, err := nativeRuntimeSettings(launch, environment)
+	if err != nil {
 		return lifecycleActionResult{}, err
+	}
+	if !reflect.DeepEqual(settings, evidence.settings) {
+		return lifecycleActionResult{}, errors.New("the runtime configuration changed before start")
 	}
 	if err := ctx.Err(); err != nil {
 		return lifecycleActionResult{}, err

@@ -21,6 +21,7 @@ import * as listStyles from '~/components/workspace/workspaceList.css'
 import { TabTunnelProvider } from '~/context/TabTunnelContext'
 import { TunnelProvider } from '~/context/TunnelContext'
 import {
+  SshBinarySource,
   SshErrorCode,
   SshHostConfigSchema,
   SshHostKeyInfoSchema,
@@ -2627,8 +2628,8 @@ describe('WorkerSectionContent ssh hosts unification', () => {
       try {
         const onUpdateWorker = vi.fn()
         const onOpenVersionMismatch = vi.fn()
-        const gateway = create(WorkerSchema, { id: 'gw-1', online: true })
-        const sshWorker = create(WorkerSchema, { id: 'w-ssh', online: true })
+        const gateway = create(WorkerSchema, { id: 'gw-1', online: true, registeredBy: 'user-1' })
+        const sshWorker = create(WorkerSchema, { id: 'w-ssh', online: true, registeredBy: 'user-1' })
         const standaloneWorker = create(WorkerSchema, { id: 'w-standalone', online: true })
         const errorSshWorker = create(WorkerSchema, { id: 'w-err', online: true })
 
@@ -2718,6 +2719,8 @@ describe('WorkerSectionContent ssh hosts unification', () => {
             ...sshEntry.host,
             status: create(SshHostStatusSchema, {
               state: SshHostState.CONNECTED,
+              runtimeId: 'runtime',
+              generation: 1n,
               refreshBuild: { version: '0.0.1-dev', commitHash: '1111111', commitTime: '2026-12-19T00:00:00Z' },
             }),
           }),
@@ -2732,6 +2735,16 @@ describe('WorkerSectionContent ssh hosts unification', () => {
         expect(detailsBtn).toHaveTextContent('Details')
         fireEvent.click(detailsBtn)
         expect(onOpenVersionMismatch).toHaveBeenCalledExactlyOnceWith('w-standalone')
+
+        setEntry({
+          ...sshEntry,
+          host: create(SshHostSchema, {
+            ...sshEntry.host,
+            config: create(SshHostConfigSchema, { target: 'devbox', binarySource: SshBinarySource.EXISTING }),
+            status: untrack(entry).host.status!,
+          }),
+        })
+        expect(screen.queryByTestId('worker-update-ssh')).toBeNull()
 
         // Higher-priority SSH error (HOST_KEY_CHANGED) must stay visible and not be replaced by mismatch text.
         expect(screen.getByText('Host key changed')).toBeInTheDocument()

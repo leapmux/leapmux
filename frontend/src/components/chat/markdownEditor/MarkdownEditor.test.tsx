@@ -358,6 +358,28 @@ describe('MarkdownEditor autofocus', () => {
     expect(editor).toHaveAttribute('contenteditable', 'true')
   })
 
+  it('keeps focus on Cancel when a draftless goal editor finishes building', async () => {
+    let ready = false
+    const { getByRole, container } = render(() => (
+      <PreferencesProvider>
+        <MarkdownEditor
+          surface="goal"
+          onSend={() => {}}
+          imperative={{
+            onReady: () => { ready = true },
+          }}
+        />
+        <button type="button">Cancel</button>
+      </PreferencesProvider>
+    ))
+    const cancel = getByRole('button', { name: 'Cancel' })
+    expect(ready).toBe(false)
+    cancel.focus()
+    await waitFor(() => expect(ready).toBe(true))
+    expect(cancel).toHaveFocus()
+    expect(container.querySelector('.ProseMirror')).toHaveAttribute('contenteditable', 'true')
+  })
+
   it('leaves the keyboard alone while the shell suppresses the autofocus', async () => {
     const { elsewhere, ready } = renderWithFocusElsewhere(() => true)
     await waitFor(() => expect(ready()).toBe(true))

@@ -94,6 +94,7 @@ const (
 // BootstrapEnvelope is the single JSON line delivered on `_ssh-bridge` stdin
 // carrying private registration secrets and lifecycle directives.
 type BootstrapEnvelope struct {
+	AutomaticWorkerID      string `json:"automatic_worker_id,omitempty"`
 	PromotionIdentity      string `json:"promotion_identity,omitempty"`
 	automatic, refresh     bool
 	HubKey                 string              `json:"hub_key"`
@@ -1290,16 +1291,26 @@ func acquireStateLocks(
 			return nil, nil, fmt.Errorf("load credentials.json: %w", loadErr)
 		}
 		if env.automatic {
-			if _, err := peer.UsableKeypair(); err != nil {
+			// A fresh target may finish pending registration or request a key.
+			// Never replace a previously linked Worker on an unattended attempt.
+			if env.AutomaticWorkerID != "" && (peer == nil || peer.WorkerID != env.AutomaticWorkerID) {
 				opRelease()
-				return nil, nil, ErrWorkerPaused
+				return nil, nil, ErrHostChanged
+			}
+			if peer != nil {
+				if _, err := peer.UsableKeypair(); err != nil {
+					opRelease()
+					return nil, nil, err
+				}
 			}
 		}
 		if peer != nil && peer.Registered() && huburl.Same(peer.HubURL, targetHubURL) {
 			opRelease()
 			return nil, peer, nil
 		}
-		stopRunningWorkerIfHeld(ctx, dataDir, paths, stopTimeout)
+		if !env.automatic || peer != nil {
+			stopRunningWorkerIfHeld(ctx, dataDir, paths, stopTimeout)
+		}
 		lease, leaseErr := lifecycle.AcquireDirectory(owner, lifecycle.RoleWorker, dataDir)
 		if leaseErr != nil {
 			opRelease()

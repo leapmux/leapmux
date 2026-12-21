@@ -31,6 +31,12 @@ type recordingManager struct {
 	calls []string
 }
 
+func (m *recordingManager) PrepareStart(context.Context, StartPreparation) (PreparedStart, error) {
+	return m, nil
+}
+
+func (*recordingManager) Close() error { return nil }
+
 func (m *recordingManager) Inspect(context.Context, LaunchSpec) (NativeStatus, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -524,6 +530,35 @@ func TestApplyProtectsNativeIdentity(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestWindowsCredentialRefreshRequiresStoppedInstance(t *testing.T) {
+	t.Parallel()
+	for _, startup := range []lifecycle.StartupKind{lifecycle.StartupLogin, lifecycle.StartupBoot} {
+		t.Run(string(startup), func(t *testing.T) {
+			t.Parallel()
+			manager := &recordingManager{inspectResult: NativeStatus{Installed: true, Running: true, DefinitionMatches: true}}
+			c, _ := newTestController(t, manager)
+			c.Platform = "windows"
+			spec := testSpec()
+			spec.Startup = startup
+			require.NoError(t, c.SaveSpec(spec))
+			require.ErrorContains(t, c.Apply(t.Context(), spec), "stop the instance")
+			require.NotContains(t, manager.recorded(), "install")
+			manager.inspectResult.Running = false
+			require.NoError(t, c.Apply(t.Context(), spec))
+			require.Contains(t, manager.recorded(), "install")
+		})
+	}
+}
+
+func TestStartRequiresPreparation(t *testing.T) {
+	t.Parallel()
+	manager := &recordingManager{}
+	c, _ := newTestController(t, struct{ Manager }{manager})
+	_, _, err := c.PrepareStart(t.Context(), StartPreparation{Desired: LaunchSpec(testSpec())})
+	require.ErrorIs(t, err, errUnprepared)
+	require.Empty(t, manager.recorded())
 }
 
 func TestPreparedStartScope(t *testing.T) {

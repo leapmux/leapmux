@@ -625,7 +625,7 @@ func TestReviewedSessionCancellation(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX session fixture")
 	}
-	for _, scenario := range []string{"download", "expiry", "extraction", "inspection", "after upload", "partial upload", "upload deadline with head", "upload deadline with dd"} {
+	for _, scenario := range []string{"download", "interrupted launch", "expiry", "extraction", "inspection", "after upload", "partial upload", "upload deadline with head", "upload deadline with dd"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
@@ -671,7 +671,15 @@ exec %q "$@"
 			if scenario == "expiry" {
 				script = strings.Replace(script, "set_deadline 600", "set_deadline 1", 1)
 			}
-			if scenario == "extraction" || uploadDeadline {
+			if scenario == "interrupted launch" {
+				testutil.WriteExecutable(t, downloader, "#!/bin/sh\nexec cat < \"$HOME/blocked\"\n")
+				// Deliver TERM after the shell starts the transfer, before it
+				// records the PID for its exit trap.
+				script = strings.ReplaceAll(script, "_transfer=$!", `printf 'LAUNCHED %s\n' "$!" >&4
+  kill -TERM "$$"
+  _transfer=$!`)
+			}
+			if scenario == "extraction" || scenario == "interrupted launch" || uploadDeadline {
 				script = strings.Replace(script, "set -u", "set -u\nexec 4>&1", 1)
 			}
 			if uploadDeadline {
@@ -699,7 +707,7 @@ exec %q "$@"
 			require.Equal(t, "absent", identity)
 			require.NoError(t, session.BeginRefresh("00000000000000011111222233334444"))
 			switch scenario {
-			case "download", "expiry", "extraction":
+			case "download", "interrupted launch", "expiry", "extraction":
 				hash := strings.Repeat("a", 64)
 				if scenario == "extraction" {
 					archive := filepath.Join(root, "expected-archive")
@@ -711,7 +719,21 @@ exec %q "$@"
 				require.NoError(t, err)
 				started, err := session.readReply()
 				require.NoError(t, err)
-				require.Equal(t, "STARTED", started)
+				if scenario == "interrupted launch" {
+					pid, ok := strings.CutPrefix(started, "LAUNCHED ")
+					require.True(t, ok)
+					require.Regexp(t, "^[1-9][0-9]*$", pid)
+					require.NoError(t, output.(*os.File).SetReadDeadline(time.Now().Add(10*time.Second)))
+					for !session.removalSeen {
+						if _, err := session.readReply(); err != nil {
+							break
+						}
+					}
+					require.True(t, session.removalConfirmed)
+					require.NoError(t, exec.CommandContext(ctx, "/bin/sh", "-c", `! kill -0 "$1" 2>/dev/null`, "sh", pid).Run(), "a removal receipt must follow transfer exit")
+				} else {
+					require.Equal(t, "STARTED", started)
+				}
 				if scenario == "expiry" {
 					_, err = session.readReply()
 					require.Error(t, err)

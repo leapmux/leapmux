@@ -38,10 +38,12 @@ func TestLifecycleSnapshotAcrossSuspendAndReopen(t *testing.T) {
 	unopened, err := registered.LifecycleSnapshot()
 	require.NoError(t, err)
 	require.False(t, unopened.Live)
+	require.NotNil(t, unopened.Identity)
 
 	saved, err := s.LifecycleSnapshot()
 	require.NoError(t, err)
 	require.False(t, saved.Live)
+	require.NotSame(t, unopened.Identity, saved.Identity)
 
 	started, unblock := blockContexts(f)
 	opened := make(chan error, 1)
@@ -69,6 +71,7 @@ func TestLifecycleSnapshotAcrossSuspendAndReopen(t *testing.T) {
 	reopened, err := s.LifecycleSnapshot()
 	require.NoError(t, err)
 	require.True(t, reopened.Live)
+	require.Same(t, saved.Identity, reopened.Identity)
 	require.NotEqual(t, first.Generation, reopened.Generation)
 	current, ok := f.m.Registered(s.TabID())
 	require.True(t, ok)

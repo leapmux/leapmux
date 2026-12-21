@@ -57,17 +57,6 @@ func runHubForeground(ctx context.Context, runtime *lifecycle.Runtime, cfg *hubc
 	return err
 }
 
-func validateWorkerLaunch(cfg *workerconfig.Config) error {
-	if err := cfg.ValidateRuntime(); err != nil {
-		return fmt.Errorf("validate runtime configuration: %w", err)
-	}
-	if _, err := logging.ParseLevel(cfg.LogLevel); err != nil {
-		return fmt.Errorf("invalid log level: %w", err)
-	}
-	_, err := cfg.UsableRegistration()
-	return err
-}
-
 // runWorkerForeground runs the worker under the started runtime. The
 // saved registration is the only credential source; registration lives
 // in `leapmux daemon worker register`.

@@ -247,6 +247,7 @@ export const UNAVAILABLE_RETRY_BASE_MS = 200
 /** What every worker RPC takes besides the request. */
 interface WorkerCallOptions {
   requiredPin?: WorkerKeyPinSnapshot
+  requiredChannel?: AbortSignal
   /** Recheck the target after the asynchronous handshake, before sending. */
   assertBeforeSend?: (retirement: AbortSignal) => void
   existingOnly?: boolean

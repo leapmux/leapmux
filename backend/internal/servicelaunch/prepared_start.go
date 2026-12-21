@@ -5,7 +5,6 @@ import (
 	"errors"
 	"maps"
 	"slices"
-	"time"
 
 	"github.com/leapmux/leapmux/lifecycle"
 )
@@ -16,7 +15,6 @@ type StartPreparation struct {
 	Desired   LaunchSpec
 	Configure bool
 	Running   bool
-	Timeout   time.Duration
 }
 
 type StartPreparer interface {
@@ -59,26 +57,20 @@ func (c *Controller) PrepareStart(ctx context.Context, p StartPreparation) (*Con
 	if err := ctx.Err(); err != nil {
 		return nil, nil, err
 	}
-	manager := c.Manager
-	closePrepared := func() error { return nil }
-	if adapter, ok := manager.(StartPreparer); ok {
-		prepared, err := adapter.PrepareStart(ctx, p)
-		if err != nil {
-			return nil, nil, err
-		}
-		manager = prepared
-		closePrepared = prepared.Close
-	} else if authorizer, ok := manager.(StartAuthorizer); ok {
-		if err := authorizer.AuthorizeStart(ctx, p.Desired); err != nil {
-			return nil, nil, err
-		}
+	adapter, ok := c.Manager.(StartPreparer)
+	if !ok {
+		return nil, nil, errUnprepared
+	}
+	manager, err := adapter.PrepareStart(ctx, p)
+	if err != nil {
+		return nil, nil, err
 	}
 	result := *c
 	scoped := &preparedManager{Manager: manager, plan: p, next: p.firstStep()}
 	result.Manager = scoped
 	return &result, func() error {
 		scoped.next = preparationEnded
-		return closePrepared()
+		return manager.Close()
 	}, nil
 }
 
@@ -155,7 +147,7 @@ func (m *preparedManager) Start(ctx context.Context, s LaunchSpec) error {
 
 func (*preparedManager) Stop(context.Context, LaunchSpec) error { return errUnprepared }
 
-// RecheckStart checks grants after the caller revalidates the instance.
+// RecheckStart verifies that the prepared operations remain authorized.
 func (c *Controller) RecheckStart(ctx context.Context) error {
 	m, ok := c.Manager.(*preparedManager)
 	if !ok || m.next != m.plan.firstStep() {

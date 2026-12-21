@@ -45,6 +45,7 @@ import {
   isCurrentLocalWorker,
   managedSshHostKey,
   resolveGatewayName,
+  sshRefreshTargets,
 } from '~/lib/sshGateways'
 import { getBackendBuildInfo } from '~/lib/systemInfo'
 import { cleanName } from '~/lib/validate'
@@ -352,6 +353,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
   const reconnect = untrack(() => props.workerReconnect)
   let list!: HTMLDivElement
   const device = createMemo(reconnect.localAction)
+  const refreshHosts = createMemo(() => sshRefreshTargets(props.sshHosts ?? [], props.workers, auth.workerTrustScope().userId))
   // A presence update replaces the Worker message. Keep its row and menu
   // mounted so keyboard focus survives the later Hub acknowledgment.
   const workersById = createMemo(() => new Map(props.workers.map(worker => [worker.id, worker])))
@@ -889,7 +891,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
               if (!worker().online)
                 return
               const info = props.workerInfo(workerId)
-              const ssh = linkedSsh()
+              const ssh = refreshHosts().get(workerId)
               const target = ssh && props.sshHostActions?.onUpdateWorker && reconnect.gatewayAvailable(ssh.gatewayWorkerId)
                 ? ssh.host.status?.refreshBuild
                 : undefined

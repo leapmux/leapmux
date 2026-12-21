@@ -12,6 +12,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	internalconfig "github.com/leapmux/leapmux/internal/config"
 	hubconfig "github.com/leapmux/leapmux/internal/hub/config"
+	"github.com/leapmux/leapmux/internal/logging"
 	"github.com/leapmux/leapmux/internal/servicelaunch"
 	workerconfig "github.com/leapmux/leapmux/internal/worker/config"
 	"github.com/leapmux/leapmux/lifecycle"
@@ -19,14 +20,13 @@ import (
 )
 
 type lifecycleConfiguration struct {
-	preflightWorker   func() error
+	settings          runtimeSettings
 	executeForeground foregroundExecution
 	role              lifecycle.Role
 	dataDirectory     string
 	configurationFile string
 	runtimeArguments  []string
 	explicitFlags     map[string]bool
-	validateRuntime   func() error
 	checkStartup      func(*lifecycle.DirectoryLease) error
 	readRegistration  func() (lifecycle.RegistrationStatus, error)
 }
@@ -267,28 +267,62 @@ func selectsOnly(verb string) bool {
 	}
 }
 
-// validateNativeConfiguration validates the complete configuration selected by
-// the service candidate without inheriting settings from the invoking shell.
-func validateNativeConfiguration(launch servicelaunch.LaunchSpec) error {
-	switch launch.Mode {
-	case lifecycle.RoleWorker, lifecycle.RoleSolo, lifecycle.RoleDev:
+// Compare the effective settings across authorization without comparing the
+// callbacks that start each mode or reading the environment file twice.
+type runtimeSettings struct {
+	hub      *hubconfig.Config
+	worker   *workerconfig.Config
+	combined *solo.PreparedConfig
+}
+
+func (c *lifecycleConfiguration) validateRuntime() error {
+	var level string
+	switch {
+	case c.settings.worker != nil:
+		if err := c.settings.worker.ValidateRuntime(); err != nil {
+			return err
+		}
+		level = c.settings.worker.LogLevel
+	case c.settings.hub != nil:
+		level = c.settings.hub.LogLevel
 	default:
+		// Solo and Dev validate the Hub settings during preparation.
 		return nil
 	}
+	if _, err := logging.ParseLevel(level); err != nil {
+		return fmt.Errorf("invalid log level: %w", err)
+	}
+	return nil
+}
+
+func (c *lifecycleConfiguration) preflightWorker() error {
+	if err := c.validateRuntime(); err != nil {
+		return err
+	}
+	_, err := c.settings.worker.UsableRegistration()
+	return err
+}
+
+func validateNativeConfiguration(launch servicelaunch.LaunchSpec) error {
 	sources, err := launch.LoadEnvironmentSources()
 	if err != nil {
 		return err
 	}
+	_, err = nativeRuntimeSettings(launch, sources)
+	return err
+}
+
+func nativeRuntimeSettings(launch servicelaunch.LaunchSpec, sources servicelaunch.EnvironmentSources) (runtimeSettings, error) {
 	input, err := managedConfigurationLayers(launch.Mode, sources, nil)
 	if err != nil {
-		return err
+		return runtimeSettings{}, err
 	}
 	args := managedConfigArguments(lifecycle.ServiceSpec(launch))
 	configuration, _, err := loadLifecycleCommandWithEnvironment(launch.Mode.String(), "run", args, input)
 	if err != nil {
-		return err
+		return runtimeSettings{}, err
 	}
-	return configuration.validateRuntime()
+	return configuration.settings, configuration.validateRuntime()
 }
 
 // loadConfiguration loads the mode's configuration from fs.
@@ -296,7 +330,6 @@ func (f *lifecycleFlags) loadConfiguration(fs *pflag.FlagSet) (*lifecycleConfigu
 	role := f.role
 	var err error
 	configuration := &lifecycleConfiguration{role: role, checkStartup: func(*lifecycle.DirectoryLease) error { return nil }}
-	configuration.validateRuntime = func() error { return nil }
 	configuration.readRegistration = func() (lifecycle.RegistrationStatus, error) {
 		return lifecycle.RegistrationStatus{State: lifecycle.RegistrationNotApplicable}, nil
 	}
@@ -310,6 +343,7 @@ func (f *lifecycleFlags) loadConfiguration(fs *pflag.FlagSet) (*lifecycleConfigu
 		if loadErr != nil {
 			return nil, loadErr
 		}
+		configuration.settings.hub = cfg
 		configuration.dataDirectory = cfg.DataDir
 		configuration.executeForeground = func(ctx context.Context, runtime *lifecycle.Runtime) error {
 			return runHubForeground(ctx, runtime, cfg)
@@ -336,8 +370,7 @@ func (f *lifecycleFlags) loadConfiguration(fs *pflag.FlagSet) (*lifecycleConfigu
 			configuration.executeForeground = func(ctx context.Context, runtime *lifecycle.Runtime) error {
 				return runWorkerForeground(ctx, runtime, cfg)
 			}
-			configuration.validateRuntime = cfg.ValidateRuntime
-			configuration.preflightWorker = func() error { return validateWorkerLaunch(cfg) }
+			configuration.settings.worker = cfg
 		}
 		configuration.checkStartup = func(directory *lifecycle.DirectoryLease) error {
 			if directory == nil || directory.Closed() || directory.Mode() != lifecycle.RoleWorker || directory.Path() != configuration.dataDirectory {
@@ -383,6 +416,7 @@ func (f *lifecycleFlags) loadConfiguration(fs *pflag.FlagSet) (*lifecycleConfigu
 		if prepareErr != nil {
 			return nil, prepareErr
 		}
+		configuration.settings.combined = prepared
 		configuration.dataDirectory = prepared.DataDirectory()
 		configuration.executeForeground = func(ctx context.Context, runtime *lifecycle.Runtime) error {
 			return runSoloForeground(ctx, runtime, prepared)

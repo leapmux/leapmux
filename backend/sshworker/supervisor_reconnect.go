@@ -179,7 +179,7 @@ func (s *Supervisor) watchBridgeAndReconnect(
 
 		// Check whether auto-reconnect should run.
 		s.mu.Lock()
-		stopReconnect := h.generation != gen || h.explicitDisconnect || h.workerDeleted || s.draining || s.shutdown || spec.EphemeralRunID != ""
+		stopReconnect := h.generation != gen || h.explicitDisconnect || h.restartUnconfirmed || h.workerDeleted || s.draining || s.shutdown || spec.EphemeralRunID != ""
 		if stopReconnect {
 			if h.generation == gen && !h.explicitDisconnect && !s.draining && !s.shutdown {
 				st := cloneStatus(h.status)

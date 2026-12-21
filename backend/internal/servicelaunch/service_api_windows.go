@@ -228,7 +228,7 @@ func upsertWindowsService(ctx context.Context, spec LaunchSpec, password []byte)
 				return err
 			}
 			if !matches {
-				return fmt.Errorf("stop the service before changing its configuration")
+				return errStopServiceBeforeChange
 			}
 		}
 	}
@@ -342,7 +342,7 @@ func removeWindowsService(ctx context.Context, spec LaunchSpec) error {
 			return err
 		}
 		if state.State != svc.Stopped {
-			return fmt.Errorf("stop the service before removing its startup definition")
+			return errStopServiceBeforeRemove
 		}
 		return service.Delete()
 	})

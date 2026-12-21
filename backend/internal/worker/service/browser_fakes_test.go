@@ -189,6 +189,7 @@ func (f *fakeBrowserManager) registrations() []browser.SessionKey {
 // and applies the controller rule of Session.Act, so a test of the handlers
 // sees the refusals that the real session gives.
 type fakeBrowserSession struct {
+	identity           *browser.SessionIdentity
 	key                browser.SessionKey
 	onEnsureOpen       func()
 	afterTabPageSample func(browser.TabPageMetadata)
@@ -231,8 +232,9 @@ func newFakeBrowserSession(key browser.SessionKey) *fakeBrowserSession {
 		controller = leapmuxv1.BrowserController_BROWSER_CONTROLLER_AGENT
 	}
 	return &fakeBrowserSession{
-		key: key,
-		url: key.URL,
+		identity: new(browser.SessionIdentity),
+		key:      key,
+		url:      key.URL,
 		state: &leapmuxv1.BrowserState{
 			TabId:        key.TabID,
 			Status:       leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_READY,
@@ -290,6 +292,7 @@ func (s *fakeBrowserSession) LifecycleSnapshot() (browser.LifecycleSnapshot, err
 		return browser.LifecycleSnapshot{}, errors.New("the browser session is changing")
 	}
 	return browser.LifecycleSnapshot{
+		Identity:   s.identity,
 		Generation: s.state.RestartId,
 		Live:       s.state.Status == leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_READY,
 	}, nil

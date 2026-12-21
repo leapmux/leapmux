@@ -46,7 +46,7 @@ interface Dependencies {
   online: (id: string) => boolean
   verifyWorkerKey: (id: string, scope: WorkerTrustScope) => void
   sshHosts: () => readonly ManagedSshHost[]
-  sshActions: Pick<SshHostActions, 'onConnect' | 'onVerifyKey'>
+  sshActions: Pick<SshHostActions, 'onReconnect' | 'onVerifyKey'>
   local: Pick<LocalWorkerController, 'stopReviewed' | 'status' | 'error' | 'pending'>
   localId: () => string | undefined
   tabs: () => readonly Tab[]
@@ -54,7 +54,7 @@ interface Dependencies {
   layoutState: () => Pick<LayoutState, 'tabs'> | null | undefined
   renderedTabs: () => readonly RenderedTab[]
   tabLabel: (tab: Tab) => string
-  workspaceName: (id: string) => string
+  workspaces: () => readonly { id: string, title: string }[]
   workerName: (id: string) => string
   wake: (id: string) => void
 }
@@ -189,6 +189,7 @@ function onChannel(route: Route, signal: AbortSignal, check: () => void = () => 
   return {
     signal,
     requiredPin: route.pin,
+    requiredChannel: route.channel,
     existingOnly: true,
     retryUnavailable: false,
     assertBeforeSend(lifetime: AbortSignal) {
@@ -210,6 +211,7 @@ function sameHost(ssh: SshRoute, entry: ManagedSshHost | undefined) {
 }
 
 function impact(deps: Dependencies, id: string, receipt: ReviewWorkerLifecycleResponse): AffectedTab[] {
+  const titles = new Map(deps.workspaces().map(ws => [ws.id, ws.title]))
   const local = new Map(deps.tabs().filter(tab => tab.workerId === id).map(tab => [tab.id, tab]))
   const rendered = new Map(deps.renderedTabs().map(row => [row.tabId, row]))
   const layout = deps.layoutState()?.tabs
@@ -249,7 +251,7 @@ function impact(deps: Dependencies, id: string, receipt: ReviewWorkerLifecycleRe
       type,
       workspaceId,
       workspace: workspaceId
-        ? deps.workspaceName(workspaceId)
+        ? titles.get(workspaceId) ?? workspaceId
         : 'Other activity on this Worker',
       label: tab
         ? deps.tabLabel(tab) || tabId
@@ -315,15 +317,14 @@ function impact(deps: Dependencies, id: string, receipt: ReviewWorkerLifecycleRe
 export function createWorkerLifecycle(deps: Dependencies) {
   const [result, setResult] = createSignal<WorkerLifecycleView>()
   const [hint, setHint] = createSignal<{ id: string, scope: WorkerTrustScope, target?: WorkerLifecycleTarget, reason?: string, keyWorkerId?: string }>()
-  const [busy, setBusy] = createSignal(new Set<string>())
-  const operations = new Map<string, Selection>()
+  const [operations, setOperations] = createSignal<ReadonlyMap<string, Selection>>(new Map())
   let observation: AbortController | undefined
   let notifications = new AbortController()
   const owned = (id: string, scope: WorkerTrustScope) => !scope.signal.aborted && !!scope.userId && deps.account() === scope
     && deps.workers().some(w => w.id === id && w.registeredBy === scope.userId)
   const linked = (id: string) => deps.sshHosts().filter(entry => entry.host.workerId === id)
   const current = (s: Selection) => owned(s.id, s.scope) && !s.controller.signal.aborted
-    && (result()?.selection === s || operations.get(s.id) === s)
+    && (result()?.selection === s || operations().get(s.id) === s)
   function publish(s: Selection, phase: Phase, message = '') {
     if (!current(s))
       return
@@ -437,7 +438,7 @@ export function createWorkerLifecycle(deps: Dependencies) {
 
   function availability(id: string): Availability {
     const h = hint()
-    if (busy().has(id))
+    if (operations().has(id))
       return blocked('A Worker operation is in progress.')
     if (!deps.online(id))
       return blocked(offline)
@@ -568,7 +569,7 @@ export function createWorkerLifecycle(deps: Dependencies) {
       publish(s, 'worker-key', noKey)
     }
     else if (error === SshErrorCode.AUTH_FAILED || error === SshErrorCode.AUTH_REQUIRED) {
-      publish(s, 'auth', 'Sign in to the SSH host separately. Then open a new review.')
+      publish(s, 'auth', 'Sign in separately to reconnect the SSH host. This can interrupt the current bridge. Then open a new review.')
     }
     else if (error === SshErrorCode.HOST_KEY_CHANGED || error === SshErrorCode.HOST_KEY_UNKNOWN) {
       publish(s, 'key', 'Verify the SSH host key separately. Then open a new review.')
@@ -677,10 +678,10 @@ export function createWorkerLifecycle(deps: Dependencies) {
 
   function open(id: string, verb: Verb, refresh = false, focus: Selection['focus'] = () => undefined) {
     const scope = deps.account()
-    if (!owned(id, scope) || busy().has(id))
+    if (!owned(id, scope) || operations().has(id))
       return
     const previous = result()?.selection
-    const cleanup = previous && !operations.has(previous.id)
+    const cleanup = previous && !operations().has(previous.id)
       ? abandon(previous)
       : undefined
     const s: Selection = {
@@ -851,6 +852,20 @@ export function createWorkerLifecycle(deps: Dependencies) {
     }
   }
 
+  function completeRestart(s: Selection, route: Route, review: WorkerLifecycleReview, fresh: Route | undefined) {
+    if (!fresh || !current(s) || !route.channel.aborted || fresh.channel === route.channel || fresh.channel.aborted
+      || !fresh.info.attemptId || fresh.info.attemptId === route.info.attemptId
+      || fresh.info.restartOperationId !== review.receipt.operationId
+      || (s.replacement && s.replacement !== fresh.info.attemptId)) {
+      return false
+    }
+    if (s.stage)
+      s.stage.handedOff = true
+    deps.wake(s.id)
+    publish(s, 'result', 'Worker restarted. The replacement reconnected with the same registration.')
+    return true
+  }
+
   async function observeReplacement(s: Selection, route: WorkerLifecycleTarget, review: WorkerLifecycleReview, signal: AbortSignal) {
     publish(s, 'waiting', 'Waiting for the replacement Worker to connect…')
     let notification = new AbortController()
@@ -860,15 +875,8 @@ export function createWorkerLifecycle(deps: Dependencies) {
         notification = new AbortController()
         if (route.channel.aborted && owned(s.id, s.scope)) {
           const fresh = await inspect(s.id, s.scope, signal, route.pin).catch(() => undefined)
-          if (fresh && fresh.channel !== route.channel && !fresh.channel.aborted && fresh.info.attemptId
-            && fresh.info.attemptId !== route.info.attemptId && fresh.info.restartOperationId === review.receipt.operationId
-            && (!s.replacement || s.replacement === fresh.info.attemptId) && current(s)) {
-            if (s.stage)
-              s.stage.handedOff = true
-            deps.wake(s.id)
-            publish(s, 'result', 'Worker restarted. The replacement reconnected with the same registration.')
+          if (completeRestart(s, route, review, fresh))
             return
-          }
         }
         await sleep(1000, AbortSignal.any([signal, notification.signal])).catch(() => signal.throwIfAborted())
       }
@@ -882,11 +890,10 @@ export function createWorkerLifecycle(deps: Dependencies) {
   async function confirm() {
     const state = result()
     const s = state?.selection
-    if (state?.phase !== 'review' || !s?.target || !s.review || s.sent || operations.has(s.id))
+    if (state?.phase !== 'review' || !s?.target || !s.review || s.sent || operations().has(s.id))
       return
     const { target, review } = s
-    operations.set(s.id, s)
-    setBusy(new Set(operations.keys()))
+    setOperations(previous => new Map(previous).set(s.id, s))
     publish(s, 'submitting', 'Checking the reviewed Worker before shutdown…')
     const deadline = new AbortController()
     const timeout = setTimeout(() => deadline.abort(), 4 * 60000)
@@ -915,9 +922,13 @@ export function createWorkerLifecycle(deps: Dependencies) {
     finally {
       clearTimeout(timeout)
       void discard(s)
-      if (operations.get(s.id) === s)
-        operations.delete(s.id)
-      setBusy(new Set(operations.keys()))
+      setOperations((previous) => {
+        if (previous.get(s.id) !== s)
+          return previous
+        const next = new Map(previous)
+        next.delete(s.id)
+        return next
+      })
     }
   }
 
@@ -926,7 +937,7 @@ export function createWorkerLifecycle(deps: Dependencies) {
     setResult(undefined)
     if (!s)
       return
-    if (!s.sent || !operations.has(s.id))
+    if (!s.sent || !operations().has(s.id))
       void abandon(s)
     queueMicrotask(() => s.focus()?.focus())
   }
@@ -944,7 +955,7 @@ export function createWorkerLifecycle(deps: Dependencies) {
       return
     if (state?.phase === 'auth') {
       dismiss()
-      deps.sshActions.onConnect(ssh.entry)
+      await deps.sshActions.onReconnect(ssh.entry)
     }
     else if (state?.phase === 'key') {
       try {
@@ -974,14 +985,9 @@ export function createWorkerLifecycle(deps: Dependencies) {
     const fresh = await inspect(s.id, s.scope, s.scope.signal, s.target.pin).catch(() => undefined)
     if (!current(s))
       return
-    if (fresh && s.verb === 'restart' && s.target.channel.aborted && fresh.info.attemptId !== s.target.info.attemptId
-      && fresh.info.attemptId && fresh.info.restartOperationId === s.review?.receipt.operationId && (!s.replacement || fresh.info.attemptId === s.replacement)) {
-      deps.wake(s.id)
-      publish(s, 'result', 'Worker restarted. The replacement reconnected.')
-    }
-    else {
-      publish(s, 'unconfirmed', fresh ? 'The Worker is online. The requested result could not be verified.' : 'The Worker did not answer. Check its status on the host.')
-    }
+    if (s.verb === 'restart' && s.review && completeRestart(s, s.target, s.review, fresh))
+      return
+    publish(s, 'unconfirmed', fresh ? 'The Worker is online. The requested result could not be verified.' : 'The Worker did not answer. Check its status on the host.')
   }
 
   function reset() {
@@ -990,13 +996,12 @@ export function createWorkerLifecycle(deps: Dependencies) {
     const s = result()?.selection
     if (s)
       void abandon(s)
-    for (const op of operations.values())
+    for (const op of operations().values())
       void abandon(op)
-    operations.clear()
+    setOperations(new Map())
     notifications.abort()
     notifications = new AbortController()
     setResult(undefined)
-    setBusy(new Set<string>())
   }
 
   function row(id: string, focus: Selection['focus']): WorkerLifecycleRow | undefined {

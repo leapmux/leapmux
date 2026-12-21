@@ -297,6 +297,7 @@ function tryDecodeWireMessage(buf: ArrayBuffer | undefined): ReturnType<typeof d
  */
 export interface ChannelInternals {
   workerId: string
+  retirement: AbortController
   pendingRequests: Map<number, unknown>
   streamListeners: Map<number, unknown>
   state: 'opening' | 'verified' | 'closed'

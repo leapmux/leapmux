@@ -37,7 +37,7 @@ import { formatErrorMessage } from '~/lib/errors'
 import { createIdentityCache } from '~/lib/identityCache'
 import { listAllWorkers } from '~/lib/listAllWorkers'
 import { createLogger } from '~/lib/logger'
-import { buildSshHostByWorkerId, deriveCurrentSshGatewayWorkers, isCurrentLocalWorker } from '~/lib/sshGateways'
+import { deriveCurrentSshGatewayWorkers, isCurrentLocalWorker, sshRefreshTargets } from '~/lib/sshGateways'
 import { getBackendBuildInfo } from '~/lib/systemInfo'
 import { cleanName } from '~/lib/validate'
 import { syncRemoteWorkerName } from '~/lib/workerRename'
@@ -477,22 +477,22 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
     setRemoveSshTarget(entry)
   }
 
-  // Use the same connected host as the Worker row when several gateways
-  // or saved hosts link to the same Worker.
-  const refreshHosts = createMemo(() => buildSshHostByWorkerId(sshHostsStore.hosts().filter(canConnect)))
-  const updatableSshHostFor = (workerId: string) => refreshHosts().get(workerId)
+  const refreshHosts = createMemo(() => sshRefreshTargets(sshHostsStore.hosts(), workers(), opts.workerTrustScope().userId))
+  function updatableSshHostFor(workerId: string) {
+    const entry = refreshHosts().get(workerId)
+    return entry && canConnect(entry)
+      ? entry
+      : undefined
+  }
 
   function buildNoticeFor(workerId: string, linked = updatableSshHostFor(workerId)): BuildNotice | undefined {
     return workerBuildNotice(workerInfoStore.workerInfo(workerId), getBackendBuildInfo(), linked?.host.status?.refreshBuild)
   }
 
   function openUpdateSshHost(entry: ManagedSshHost): void {
-    if (!canConnect(entry))
-      return
     const id = entry.host.workerId
-    const scope = opts.workerTrustScope()
-    if (id && scope.userId && isScopeLive(scope) && sshHostsStore.hostById(entry.gatewayWorkerId, entry.host.id) === entry.host
-      && workers().some(worker => worker.id === id && worker.registeredBy === scope.userId)) {
+    const current = updatableSshHostFor(id)
+    if (current?.host === entry.host && current.gatewayWorkerId === entry.gatewayWorkerId && isScopeLive(opts.workerTrustScope())) {
       opts.onWorkerLifecycle(id)
     }
   }

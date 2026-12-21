@@ -154,15 +154,10 @@ type workerImpact struct {
 	tabs      []*v1.WorkerLifecycleTab
 	shells    map[string]terminal.LifecycleShell
 	quakes    map[string]uint64
-	browsers  map[string]browserEvidenceSnapshot
+	browsers  map[string]browser.LifecycleSnapshot
 	bridges   []sshworker.ActiveBridge
 	agents    map[string]agentEvidence
 	creations map[string][]byte
-}
-
-type browserEvidenceSnapshot struct {
-	session browserSession
-	state   browser.LifecycleSnapshot
 }
 
 type agentEvidence struct {
@@ -192,7 +187,7 @@ func (svc *Service) inspectWorkerImpact(ctx context.Context) (*workerImpact, err
 	if err != nil || inv == nil {
 		return nil, errIncompleteImpact
 	}
-	i := &workerImpact{browsers: map[string]browserEvidenceSnapshot{}, quakes: map[string]uint64{}, agents: map[string]agentEvidence{}, creations: inv.creations}
+	i := &workerImpact{browsers: map[string]browser.LifecycleSnapshot{}, quakes: map[string]uint64{}, agents: map[string]agentEvidence{}, creations: inv.creations}
 	tabs := make(map[lifecycleTabKey]*v1.WorkerLifecycleTab, len(inv.Tabs))
 	for _, tab := range inv.Tabs {
 		key := lifecycleTabKey{tab.GetTabType(), tab.GetTabId()}
@@ -247,7 +242,7 @@ func (svc *Service) inspectWorkerImpact(ctx context.Context) (*workerImpact, err
 			if err != nil {
 				return nil, err
 			}
-			i.browsers[id] = browserEvidenceSnapshot{session: session, state: state}
+			i.browsers[id] = state
 			key := lifecycleTabKey{v1.TabType_TAB_TYPE_BROWSER, id}
 			tabs[key] = &v1.WorkerLifecycleTab{Tab: &v1.TabIdent{TabType: key.kind, TabId: id}, Live: state.Live}
 		}
@@ -293,34 +288,48 @@ type lifecycleAgentRegistry struct {
 	tasks       map[string]lifecycleTaskEvidence
 }
 
-// readLifecycleAgentRegistry reads one root's active registry in a single query
-// and keeps its in-memory output generations stable until the sample is copied.
-func (h *OutputHandler) readLifecycleAgentRegistry(ctx context.Context, root string, roots map[string]string) (lifecycleAgentRegistry, error) {
-	if err := ctx.Err(); err != nil {
-		return lifecycleAgentRegistry{}, err
-	}
-	meta := h.bgTaskEphemeral(root)
-	if !meta.opMu.TryLock() {
-		return lifecycleAgentRegistry{}, errIncompleteImpact
-	}
-	defer meta.opMu.Unlock()
+type runningAgent struct {
+	target agent.StopTarget
+	tasks  lifecycleAgentRegistry
+}
 
+// Keep each batch's output generations stable from the database read
+// through the last row copy. Never wait for a busy registry under a lock.
+func (h *OutputHandler) readLifecycleAgentRegistries(ctx context.Context, batch []string, roots map[string]string, running map[string]*runningAgent) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	metadata := make(map[string]*bgTaskEphemeral, len(batch))
+	for _, id := range batch {
+		meta := h.bgTaskEphemeral(id)
+		if !meta.opMu.TryLock() {
+			return errIncompleteImpact
+		}
+		defer meta.opMu.Unlock()
+		metadata[id] = meta
+	}
 	rows, err := h.queries.ListLifecycleAgentActivity(ctx, db.ListLifecycleAgentActivityParams{
-		OwnerAgentID: root, MinFinalStatus: v1.BackgroundTaskStatus(bgtask.MinFinalStatus),
+		Roots: batch, MinFinalStatus: v1.BackgroundTaskStatus(bgtask.MinFinalStatus),
 	})
 	if err != nil {
-		return lifecycleAgentRegistry{}, err
+		return err
 	}
-	snapshot := lifecycleAgentRegistry{childStatus: make(map[string]bgtask.Status), tasks: make(map[string]lifecycleTaskEvidence, len(rows))}
 	for _, row := range rows {
+		root := row.OwnerAgentID
+		meta := metadata[root]
+		snapshot := &running[root].tasks
+		if snapshot.tasks == nil {
+			snapshot.tasks = make(map[string]lifecycleTaskEvidence)
+			snapshot.childStatus = make(map[string]bgtask.Status)
+		}
 		item := bgtask.Item{RowKey: row.RowKey, Role: bgtask.Role(row.Role), Status: bgtask.Status(row.Status), ChildAgentID: row.ChildAgentID, ParentAgentID: row.ParentAgentID}
 		if _, duplicate := snapshot.tasks[item.RowKey]; duplicate || row.Seq <= 0 || bgtask.ValidateRowKey(item.RowKey) != nil {
-			return lifecycleAgentRegistry{}, errIncompleteImpact
+			return errIncompleteImpact
 		}
 		canonicalChild := item.Role.IsCanonicalChildActivity()
 		if canonicalChild {
 			if _, duplicate := snapshot.childStatus[item.ChildAgentID]; duplicate || item.ChildAgentID == root || roots[item.ChildAgentID] != root {
-				return lifecycleAgentRegistry{}, errIncompleteImpact
+				return errIncompleteImpact
 			}
 			snapshot.childStatus[item.ChildAgentID] = item.Status
 		}
@@ -331,7 +340,7 @@ func (h *OutputHandler) readLifecycleAgentRegistry(ctx context.Context, root str
 		if item.Status.IsWorking() {
 			if item.Role.CountsAsTask() {
 				if snapshot.activeTasks == math.MaxUint32 {
-					return lifecycleAgentRegistry{}, errIncompleteImpact
+					return errIncompleteImpact
 				}
 				snapshot.activeTasks++
 			}
@@ -340,17 +349,14 @@ func (h *OutputHandler) readLifecycleAgentRegistry(ctx context.Context, root str
 			snapshot.rootWorking = snapshot.rootWorking || !canonicalChild
 		}
 	}
-	return snapshot, ctx.Err()
+	return ctx.Err()
 }
 
 func (i *workerImpact) inspectAgents(ctx context.Context, svc *Service, inv *LifecycleInventory, tabs map[lifecycleTabKey]*v1.WorkerLifecycleTab) error {
 	const agentTab = v1.TabType_TAB_TYPE_AGENT
-	type runningAgent struct {
-		target agent.StopTarget
-		tasks  lifecycleAgentRegistry
-	}
-	running := make(map[string]runningAgent)
-	for _, id := range svc.Agents.ListAgentIDs() {
+	ids := svc.Agents.ListAgentIDs()
+	running := make(map[string]*runningAgent, len(ids))
+	for _, id := range ids {
 		if inv.AgentRoots[id] != id || inv.archived[id] || tabs[lifecycleTabKey{agentTab, id}] == nil {
 			return errIncompleteImpact
 		}
@@ -358,11 +364,12 @@ func (i *workerImpact) inspectAgents(ctx context.Context, svc *Service, inv *Lif
 		if err != nil {
 			return err
 		}
-		snapshot, err := svc.Output.readLifecycleAgentRegistry(ctx, id, inv.AgentRoots)
-		if err != nil {
+		running[id] = &runningAgent{target: target}
+	}
+	for batch := range slices.Chunk(ids, privateSnapshotBatchSize) {
+		if err := svc.Output.readLifecycleAgentRegistries(ctx, batch, inv.AgentRoots, running); err != nil {
 			return err
 		}
-		running[id] = runningAgent{target: target, tasks: snapshot}
 	}
 	for key, tab := range tabs {
 		if key.kind != agentTab {

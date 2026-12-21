@@ -27,6 +27,9 @@ type stubbedSystemd struct {
 func newStubbedSystemd() *stubbedSystemd {
 	s := &stubbedSystemd{files: map[string][]byte{}}
 	s.systemdManager = &systemdManager{
+		sessions: sessionMonitorFunc(func(context.Context, AccountRef) ([]Session, error) {
+			return []Session{{ID: "desktop", Kind: SessionInteractive}}, nil
+		}),
 		runSystemctl: func(_ context.Context, args []string, user, escalated bool) ([]byte, error) {
 			s.mu.Lock()
 			defer s.mu.Unlock()
@@ -295,4 +298,23 @@ func TestPreparedSystemdStart(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPreparedSystemdExistingLogin(t *testing.T) {
+	t.Parallel()
+	m := newStubbedSystemd()
+	spec := localUnixLaunchPaths(t, LaunchSpec(testSpec()))
+	m.runSystemctl = func(context.Context, []string, bool, bool) ([]byte, error) {
+		return []byte("LoadState=loaded\nActiveState=inactive\n"), nil
+	}
+	plan := StartPreparation{Previous: &spec, Desired: spec}
+	prepared, err := m.PrepareStart(t.Context(), plan)
+	require.NoError(t, err)
+	require.NoError(t, prepared.Close())
+	m.sessions = sessionMonitorFunc(func(context.Context, AccountRef) ([]Session, error) { return nil, nil })
+	_, err = m.PrepareStart(t.Context(), plan)
+	require.ErrorContains(t, err, "active desktop session")
+	plan.Configure = true
+	_, err = m.PrepareStart(t.Context(), plan)
+	require.ErrorContains(t, err, "graphical-session.target")
 }

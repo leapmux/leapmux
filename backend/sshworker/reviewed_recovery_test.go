@@ -27,6 +27,7 @@ func reviewedShellRunner(t *testing.T) (string, *Runner) {
 	ssh := filepath.Join(home, "ssh")
 	testutil.WriteExecutable(t, ssh, `#!/bin/sh
 export HOME=`+shellquote.POSIX.Arg(home)+`
+cd "$HOME" || exit 1
 export PATH="$HOME/path:$PATH"
 for command do :; done
 exec /bin/sh -c "$command"
@@ -36,11 +37,29 @@ exec /bin/sh -c "$command"
 
 func TestReviewedLifecycleUnsupportedHelperKeepsBridge(t *testing.T) {
 	t.Parallel()
+	checkReviewedBridge(t, false)
+}
+
+func TestReviewedLifecycleLostRestartReplyKeepsBridge(t *testing.T) {
+	t.Parallel()
+	checkReviewedBridge(t, true)
+}
+
+func checkReviewedBridge(t *testing.T, loseReply bool) {
+	t.Helper()
 	home, runner := reviewedShellRunner(t)
 	dir := filepath.Join(home, "data")
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "bin", "gateway"), 0o700))
 	called := filepath.Join(home, "ran")
-	testutil.WriteExecutable(t, filepath.Join(dir, "bin", "gateway", "leapmux"), `#!/bin/sh
+	preflight := ""
+	if loseReply {
+		preflight = `if [ "$1" = --worker-preflight ]; then
+  echo '{"lifecycle":true,"build":{"version":"gateway","commitHash":"","commitTime":"","buildTime":"","branch":""}}'
+  exit 0
+fi
+`
+	}
+	testutil.WriteExecutable(t, filepath.Join(dir, "bin", "gateway", "leapmux"), "#!/bin/sh\n"+preflight+`
 if [ "$1" = _ssh-bridge ]; then
   echo invoked > "$HOME/ran"
   IFS= read -r request
@@ -66,13 +85,42 @@ exit 1
 	})
 	caller := ReviewChannel{Owner: spec.OwnerUserID, Hub: spec.HubScope, Lifetime: t, Live: func() bool { return true }}
 	target := &v1.SshWorkerLifecycleTarget{HostId: spec.ID, WorkerId: spec.WorkerID, Config: spec.Config, Generation: h.generation, RuntimeId: h.runtimeID, AttemptId: strings.Repeat("1", 32)}
+	action := v1.WorkerLifecycleAction_WORKER_LIFECYCLE_ACTION_STOP
+	if loseReply {
+		action = v1.WorkerLifecycleAction_WORKER_LIFECYCLE_ACTION_RESTART
+	}
 	reply := s.ApplyReviewedLifecycle(t.Context(), spec, caller, &v1.ApplySshWorkerLifecycleRequest{
-		Target: target, Action: v1.WorkerLifecycleAction_WORKER_LIFECYCLE_ACTION_STOP, ReviewId: strings.Repeat("2", 32),
+		Target: target, Action: action, ReviewId: strings.Repeat("2", 32),
 	})
-	require.Equal(t, v1.WorkerLifecycleOutcome_WORKER_LIFECYCLE_OUTCOME_UNAVAILABLE, reply.Outcome)
-	require.NoFileExists(t, called)
+	if loseReply {
+		require.Equal(t, v1.WorkerLifecycleOutcome_WORKER_LIFECYCLE_OUTCOME_UNCONFIRMED, reply.Outcome)
+		require.FileExists(t, called)
+	} else {
+		require.Equal(t, v1.WorkerLifecycleOutcome_WORKER_LIFECYCLE_OUTCOME_UNAVAILABLE, reply.Outcome)
+		require.NoFileExists(t, called)
+	}
 	require.NoError(t, sess.Err())
 	require.Equal(t, v1.SshHostState_SSH_HOST_STATE_CONNECTED, s.Status(spec.ID).State)
+}
+
+func TestReviewedRecoveryRelativeDirectory(t *testing.T) {
+	t.Parallel()
+	home, runner := reviewedShellRunner(t)
+	const key = "0123456789abcdef"
+	dir := filepath.Join(home, "work dir", "ssh")
+	promotion := filepath.Join(dir, "bin", "reviewed-"+key)
+	require.NoError(t, os.MkdirAll(promotion, 0700))
+	testutil.WriteExecutable(t, filepath.Join(promotion, "leapmux"), "#!/bin/sh\necho selected\n")
+	spec := HostSpec{Config: &v1.SshHostConfig{Target: "fixture", RemoteDataDir: "work dir/ssh"}}
+	session, err := OpenSingleSession(t.Context(), runner, spec.Config, nil)
+	require.NoError(t, err)
+	defer func() { _ = session.Close() }()
+	probe, err := session.Probe(t.Context(), "v1", "v1")
+	require.NoError(t, err)
+	require.Equal(t, dir, probe.ResolvedDataDir)
+	path, _, err := session.ReviewedBinary(key)
+	require.NoError(t, err)
+	require.Equal(t, filepath.Join(promotion, "leapmux"), path)
 }
 
 func TestReviewedRecoveryUsesObservedPromotion(t *testing.T) {
@@ -119,6 +167,16 @@ esac
 
 func TestReviewedLifecyclePreDispatchRefusalJoinsStageCleanup(t *testing.T) {
 	t.Parallel()
+	checkReviewedRefusal(t, false)
+}
+
+func TestReviewedLifecycleRemoteRefusalJoinsStageCleanup(t *testing.T) {
+	t.Parallel()
+	checkReviewedRefusal(t, true)
+}
+
+func checkReviewedRefusal(t *testing.T, dispatched bool) {
+	t.Helper()
 	home, runner := reviewedShellRunner(t)
 	dir := filepath.Join(home, "data")
 	candidate := filepath.Join(home, "candidate")
@@ -126,7 +184,10 @@ func TestReviewedLifecyclePreDispatchRefusalJoinsStageCleanup(t *testing.T) {
 case "$1" in
 --worker-preflight) printf '%s\n' '{"lifecycle":true,"build":{"version":"candidate","commitHash":"","commitTime":"","buildTime":"","branch":""}}';;
 _ssh-bridge)
-  if IFS= read -r request; then echo mutation >> "$HOME/mutations"; fi
+  if IFS= read -r request; then
+    echo mutation >> "$HOME/mutations"
+    echo '{"outcome":"stale","replacement_attempt_id":""}'
+  fi
   ;;
 esac
 `)
@@ -172,14 +233,19 @@ esac
 	invalidated := caller
 	invalidated.Live = func() bool {
 		checks++
-		return checks <= 2
+		return dispatched || checks <= 2
 	}
 	reply := s.ApplyReviewedLifecycle(t.Context(), spec, invalidated, &v1.ApplySshWorkerLifecycleRequest{
 		Target: target, StageId: stage, RefreshBuild: build, Action: v1.WorkerLifecycleAction_WORKER_LIFECYCLE_ACTION_REFRESH_AND_RESTART, ReviewId: strings.Repeat("2", 32),
 	})
 	require.Equal(t, 3, checks)
-	require.Equal(t, v1.WorkerLifecycleOutcome_WORKER_LIFECYCLE_OUTCOME_UNAVAILABLE, reply.Outcome)
-	require.NoFileExists(t, filepath.Join(home, "mutations"))
+	if dispatched {
+		require.Equal(t, v1.WorkerLifecycleOutcome_WORKER_LIFECYCLE_OUTCOME_STALE, reply.Outcome)
+		require.FileExists(t, filepath.Join(home, "mutations"))
+	} else {
+		require.Equal(t, v1.WorkerLifecycleOutcome_WORKER_LIFECYCLE_OUTCOME_UNAVAILABLE, reply.Outcome)
+		require.NoFileExists(t, filepath.Join(home, "mutations"))
+	}
 	require.NoDirExists(t, staged[0])
 	require.NoError(t, s.DiscardSshWorkerRefresh(t.Context(), caller, spec.ID, stage))
 	require.Equal(t, v1.SshHostState_SSH_HOST_STATE_CONNECTED, s.Status(spec.ID).State)

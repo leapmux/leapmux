@@ -14,13 +14,6 @@ import (
 	"github.com/leapmux/leapmux/lifecycle"
 )
 
-func authorizeNativeStart(ctx context.Context, spec LaunchSpec) error {
-	return authorizeNativeStartWith(ctx, spec, func(ctx context.Context) error {
-		_, err := runSudo(ctx, []string{"-v"})
-		return err
-	})
-}
-
 type sudoRunner func(context.Context, []string) ([]byte, error)
 
 func runSudo(ctx context.Context, args []string) ([]byte, error) {

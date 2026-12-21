@@ -55,8 +55,9 @@ type reopenState struct {
 
 // Session is one BROWSER tab: one Chromium browser context with its pages.
 type Session struct {
-	m     *Manager
-	tabID string
+	identity *SessionIdentity
+	m        *Manager
+	tabID    string
 
 	// actionMu serializes every action and every picker change of the
 	// session. Each action checks the controller under it, so an agent action
@@ -141,6 +142,7 @@ func newSession(m *Manager, key SessionKey) *Session {
 		url = AboutBlank
 	}
 	return &Session{
+		identity:        new(SessionIdentity),
 		m:               m,
 		tabID:           key.TabID,
 		openInvalidated: make(chan struct{}),
@@ -174,9 +176,14 @@ func (s *Session) UserID() userid.UserID {
 
 // LifecycleSnapshot holds the browser context evidence used to review Worker shutdown.
 type LifecycleSnapshot struct {
+	Identity   *SessionIdentity
 	Generation string
 	Live       bool
 }
+
+// SessionIdentity distinguishes registrations of the same tab, even
+// before a browser opens. Distinct markers must have distinct addresses.
+type SessionIdentity struct{ _ byte }
 
 // LifecycleSnapshot reads the current browser generation without opening the session.
 func (s *Session) LifecycleSnapshot() (LifecycleSnapshot, error) {
@@ -190,14 +197,14 @@ func (s *Session) LifecycleSnapshot() (LifecycleSnapshot, error) {
 	switch s.status {
 	case leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_READY:
 		if live {
-			return LifecycleSnapshot{Generation: s.restartID, Live: true}, nil
+			return LifecycleSnapshot{Identity: s.identity, Generation: s.restartID, Live: true}, nil
 		}
 	case leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_STARTING,
 		leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_SUSPENDED,
 		leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_UNAVAILABLE:
 		// Registration can set STARTING before any operation asks for a browser context.
 		if s.proc == nil && s.contextID == "" {
-			return LifecycleSnapshot{Generation: s.restartID}, nil
+			return LifecycleSnapshot{Identity: s.identity, Generation: s.restartID}, nil
 		}
 	case leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_UNSPECIFIED:
 	}

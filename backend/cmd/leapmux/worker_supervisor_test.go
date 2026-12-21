@@ -604,7 +604,18 @@ func TestWorkerSupervisorReapsChildAfterShutdownTimeout(t *testing.T) {
 		}
 	})
 	require.NoError(t, s.start(ctx, process))
-	err = process.join(true, 0)
+	// A full pipe can delay the stop write. Keep the writer occupied until
+	// the shutdown deadline has forced the child to exit.
+	process.mu.Lock()
+	result := make(chan error, 1)
+	go func() { result <- process.join(true, 0) }()
+	select {
+	case <-process.done:
+	case <-time.After(5 * time.Second):
+		t.Error("the shutdown deadline did not interrupt the blocked stop")
+	}
+	process.mu.Unlock()
+	err = <-result
 	joined = true
 	require.ErrorContains(t, err, "Worker shutdown timed out")
 	require.NotNil(t, process.cmd.ProcessState, "the parent must reap the child")

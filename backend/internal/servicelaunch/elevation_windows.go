@@ -500,7 +500,7 @@ func serveNativeHelper(ctx context.Context, connection net.Conn, parent uint32, 
 	if operationErr != nil {
 		reply.Code = credentialErrorCode(operationErr)
 		if reply.Code == 0 {
-			reply.Error = fmt.Sprintf("Windows could not complete %s", request.Operation)
+			reply.Error = nativeFailureMessage(string(request.Operation), operationErr)
 		} else {
 			reply.Error = fmt.Sprintf("Windows could not complete %s (code %d): %v", request.Operation, reply.Code, syscall.Errno(reply.Code))
 		}

@@ -230,6 +230,7 @@ type managedHost struct {
 	lastProgressStage   leapmuxv1.SshHostStage
 
 	explicitDisconnect bool
+	restartUnconfirmed bool
 	workerDeleted      bool
 	generation         uint64
 }
@@ -730,6 +731,7 @@ func (s *Supervisor) Connect(ctx context.Context, spec HostSpec, opts ConnectOpt
 		updateHostSpecLocked(h, spec)
 
 		h.explicitDisconnect = false
+		h.restartUnconfirmed = false
 		h.workerDeleted = false
 		h.generation++
 		gen := h.generation
@@ -994,15 +996,18 @@ func (s *Supervisor) Remove(_ context.Context, sshHostID string) error {
 // last known HostSpec.
 func (s *Supervisor) stopHost(sshHostID string, mode stopHostMode) (HostSpec, bool) {
 	s.mu.Lock()
-	h, ok := s.hosts[sshHostID]
-	if !ok {
+	h := s.hosts[sshHostID]
+	if h == nil || h.lifecycle != nil {
 		s.mu.Unlock()
 		return HostSpec{}, false
 	}
-	if h.lifecycle != nil {
-		s.mu.Unlock()
-		return HostSpec{}, false
-	}
+	return s.stopHostLocked(h, mode), true
+}
+
+// stopHostLocked detaches this generation under s.mu, then releases the
+// mutex before waiting for the detached resources.
+func (s *Supervisor) stopHostLocked(h *managedHost, mode stopHostMode) HostSpec {
+	sshHostID := h.spec.ID
 	stage := h.stagedRefresh
 	if stage != nil {
 		stage.cancel()
@@ -1082,7 +1087,7 @@ func (s *Supervisor) stopHost(sshHostID string, mode stopHostMode) (HostSpec, bo
 	if mode != stopHostRemove {
 		s.notifyStatus(spec.OwnerUserID, spec.ID, notifyWorkerID, notifySt, lastMs)
 	}
-	return spec, true
+	return spec
 }
 
 // BeginDrain prevents new Connect/Reconnect calls and wakes any pending

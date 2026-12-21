@@ -331,3 +331,47 @@ func TestWorkerLifecycleImpactAttributesChildActivityOnce(t *testing.T) {
 	require.Equal(t, v1.AgentActivityState_AGENT_ACTIVITY_STATE_WAITING_FOR_USER, rootTab.Activity)
 	require.EqualValues(t, 1, rootTab.ActiveTasks)
 }
+
+type countingLifecycleActivityStore struct {
+	db.DBTX
+	reads int
+}
+
+func (s *countingLifecycleActivityStore) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	if strings.Contains(query, "ListLifecycleAgentActivity") {
+		s.reads++
+	}
+	return s.DBTX.QueryContext(ctx, query, args...)
+}
+
+func TestWorkerLifecycleImpactBatchesRoots(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	ctx := t.Context()
+	inv := &LifecycleInventory{AgentRoots: map[string]string{}}
+	svc.LifecycleInventory = func(context.Context, userid.UserID, string) (*LifecycleInventory, error) { return inv, nil }
+	for _, id := range []string{"one", "two", "idle"} {
+		dir := t.TempDir()
+		const provider = v1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE
+		require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{ID: id, WorkingDir: dir, AgentProvider: provider}))
+		sink := newTestRootOutputSink(t, svc.Output, id, provider)
+		_, err := svc.Agents.StartAgentWith(ctx, agent.Options{AgentID: id, WorkingDir: dir}, sink, claudetest.StartSilent)
+		require.NoError(t, err)
+		if id != "idle" {
+			require.NoError(t, sink.UpsertBackgroundTask(bgtask.Upsert{RowKey: "same-key", Kind: bgtask.KindShell, Status: bgtask.StatusRunning}))
+		}
+		inv.AgentRoots[id] = id
+		inv.Tabs = append(inv.Tabs, &v1.TabIdent{TabType: v1.TabType_TAB_TYPE_AGENT, TabId: id})
+	}
+	svc.Output.WaitActivityRefreshes()
+	store := &countingLifecycleActivityStore{DBTX: svc.DB}
+	original := svc.Output.queries
+	svc.Output.queries = db.New(store)
+	defer func() { svc.Output.queries = original }()
+	impact, err := svc.inspectWorkerImpact(ctx)
+	require.NoError(t, err)
+	require.Len(t, impact.agents["one"].tasks, 1)
+	require.Len(t, impact.agents["two"].tasks, 1)
+	require.Empty(t, impact.agents["idle"].tasks)
+	require.Equal(t, 1, store.reads)
+}

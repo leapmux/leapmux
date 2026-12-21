@@ -231,10 +231,6 @@ func (m *launchdManager) Inspect(ctx context.Context, spec LaunchSpec) (NativeSt
 	return status, nil
 }
 
-func (*launchdManager) AuthorizeStart(ctx context.Context, spec LaunchSpec) error {
-	return authorizeNativeStart(ctx, spec)
-}
-
 func (m *launchdManager) Install(ctx context.Context, spec LaunchSpec) error {
 	if err := ValidateLaunchSpec(spec); err != nil {
 		return err

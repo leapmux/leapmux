@@ -2729,7 +2729,7 @@ export const AppShell: Component = () => {
     layoutState,
     renderedTabs: () => projection()?.renderedTabs ?? [],
     tabLabel: tabDisplayLabel,
-    workspaceName: id => workspaceStore.state.workspaces.find(ws => ws.id === id)?.title ?? id,
+    workspaces: () => workspaceStore.state.workspaces,
     workerName: workerInfoStore.getName,
     wake: wakeWorkerStreams,
   })

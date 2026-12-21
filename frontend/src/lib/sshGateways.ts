@@ -3,7 +3,7 @@ import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
 import { getCapabilities, localWorkerId } from '~/api/platformBridge'
-import { SshHostState } from '~/generated/proto/leapmux/v1/ssh_types_pb'
+import { SshBinarySource, SshHostState } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { isLocalWorker } from '~/lib/workerLocality'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 
@@ -158,6 +158,32 @@ export function buildSshHostByWorkerId(hosts: readonly ManagedSshHost[]): Map<st
       byWorker.set(workerId, entry)
   }
   return byWorker
+}
+
+// A refresh changes a running Worker. A preferred link for display does
+// not confer authority when several hosts point to the same Worker.
+export function sshRefreshTargets(hosts: readonly ManagedSshHost[], workers: readonly Worker[], owner: string | null) {
+  const targets = new Map<string, ManagedSshHost>()
+  if (!owner)
+    return targets
+  const owned = new Set(workers.filter(w => w.online && w.registeredBy === owner).map(w => w.id))
+  const seen = new Set<string>()
+  for (const entry of hosts) {
+    const { workerId, config, status } = entry.host
+    if (!workerId || !owned.has(workerId))
+      continue
+    if (seen.has(workerId)) {
+      targets.delete(workerId)
+      continue
+    }
+    seen.add(workerId)
+    if (workerId !== entry.gatewayWorkerId && owned.has(entry.gatewayWorkerId)
+      && config && config.binarySource !== SshBinarySource.EXISTING
+      && status?.state === SshHostState.CONNECTED && status.generation > 0n && status.runtimeId) {
+      targets.set(workerId, entry)
+    }
+  }
+  return targets
 }
 
 export type WorkerSetupPurpose = 'ssh' | 'workspace'

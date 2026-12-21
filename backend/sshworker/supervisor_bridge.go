@@ -694,6 +694,7 @@ func (s *Supervisor) runConnectAttempt(
 		switch {
 		case opts.Automatic:
 			env.TransportMode = "automatic_" + transportMode
+			env.AutomaticWorkerID = spec.WorkerID
 		case opts.RestartWorker:
 			env.PromotionIdentity = identity
 			env.TransportMode = "restart_" + transportMode

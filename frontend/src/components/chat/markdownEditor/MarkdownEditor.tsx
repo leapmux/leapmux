@@ -833,10 +833,10 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
       })
     }
     catch { /* editor may not be ready; the first transaction re-computes */ }
-    // A resize can rebuild the composer while a dialog closes. Keep focus
-    // on the control that received it while the draft loaded.
+    // Loading a draft and building the editor both yield. Preserve focus
+    // if another control received it during either step.
     const active = document.activeElement
-    applyEditorState(editor, !initialDraftKey || active === focusBeforeLoad || active === document.body)
+    applyEditorState(editor, active === focusBeforeLoad || active === document.body)
     // Track content height via ResizeObserver for adaptive height behavior.
     // We use requestAnimationFrame to coalesce observations and avoid a
     // feedback loop: the observed height feeds into the wrapper's inline

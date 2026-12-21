@@ -1,6 +1,7 @@
 package sshworker
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -179,6 +180,7 @@ func (r ReviewedLifecycleRequest) apply(ctx context.Context, dir string) Reviewe
 	reply.Outcome = "unavailable"
 	var exe string
 	var selected os.FileInfo
+	var settings *reviewedSettings
 	if r.Action != "stop" {
 		if r.Build != nil {
 			exe, err = os.Executable()
@@ -198,8 +200,8 @@ func (r ReviewedLifecycleRequest) apply(ctx context.Context, dir string) Reviewe
 		if err != nil || !selected.Mode().IsRegular() || !filepath.IsAbs(exe) {
 			return reply
 		}
-		build, err := r.preflight(ctx, exe, dir)
-		if err != nil || r.Build != nil && *r.Build != *reviewedBuildOf(build) || !sameSelectedFile(selected, exe) {
+		settings, err = r.preflight(ctx, exe, dir)
+		if err != nil || r.Build != nil && *r.Build != *reviewedBuildOf(settings.build) || !sameSelectedFile(selected, exe) {
 			return reply
 		}
 	}
@@ -209,7 +211,7 @@ func (r ReviewedLifecycleRequest) apply(ctx context.Context, dir string) Reviewe
 	}
 	defer func() { _ = closeWatch() }()
 	latest, err := cfg.UsableRegistration()
-	if err != nil || !reflect.DeepEqual(latest, state) || ctx.Err() != nil {
+	if err != nil || !reflect.DeepEqual(latest, state) || settings != nil && !settings.current() || ctx.Err() != nil {
 		return reply
 	}
 	join, cancel := context.WithTimeout(ctx, lifecycle.ShutdownTimeout)
@@ -233,7 +235,7 @@ func (r ReviewedLifecycleRequest) apply(ctx context.Context, dir string) Reviewe
 	}
 	reply.Outcome = "start_failed"
 	latest, err = cfg.UsableRegistration()
-	if err != nil || !reflect.DeepEqual(latest, state) || !sameSelectedFile(selected, exe) || r.Build == nil && exe != accepted.Executable {
+	if err != nil || !reflect.DeepEqual(latest, state) || !settings.current() || !sameSelectedFile(selected, exe) || r.Build == nil && exe != accepted.Executable {
 		return reply
 	}
 	if r.Build != nil {
@@ -286,13 +288,27 @@ func sameSelectedFile(selected os.FileInfo, path string) bool {
 	return err == nil && os.SameFile(selected, now)
 }
 
-func (r ReviewedLifecycleRequest) preflight(ctx context.Context, exe, dir string) (*v1.BuildInfo, error) {
+type reviewedSettings struct {
+	path     string
+	contents []byte
+	build    *v1.BuildInfo
+}
+
+// The operation lock excludes other lifecycle commands, but an editor can
+// replace worker.yaml while the candidate runs or the old Worker exits.
+func (s *reviewedSettings) current() bool {
+	contents, err := useronly.ReadFile(s.path)
+	return err == nil && bytes.Equal(s.contents, contents)
+}
+
+func (r ReviewedLifecycleRequest) preflight(ctx context.Context, exe, dir string) (*reviewedSettings, error) {
 	stateDir, err := accountpaths.StateDirForDataDir(dir)
 	if err != nil {
 		return nil, err
 	}
 	config := filepath.Join(stateDir, "worker.yaml")
-	if err := useronly.VerifyFile(config); err != nil {
+	contents, err := useronly.ReadFile(config)
+	if err != nil {
 		return nil, err
 	}
 	check, cancel := context.WithTimeout(ctx, time.Minute)
@@ -309,7 +325,11 @@ func (r ReviewedLifecycleRequest) preflight(ctx context.Context, exe, dir string
 	if !strings.HasSuffix(line, "\n") || strings.Count(line, "\n") != 1 {
 		return nil, ErrHostChanged
 	}
-	return ParseWorkerPreflight([]byte(line))
+	build, err := ParseWorkerPreflight([]byte(line))
+	if err != nil {
+		return nil, err
+	}
+	return &reviewedSettings{path: config, contents: contents, build: build}, nil
 }
 
 type replacementLaunch struct {

@@ -55,13 +55,17 @@ func (r *callbackReader) Read(p []byte) (int, error) {
 	return r.read.Read(p)
 }
 
-func (m *nativeStartRecorder) AuthorizeStart(ctx context.Context, spec servicelaunch.LaunchSpec) error {
+func (m *nativeStartRecorder) PrepareStart(ctx context.Context, plan servicelaunch.StartPreparation) (servicelaunch.PreparedStart, error) {
 	m.record("authorize")
 	if m.authorize != nil {
-		return m.authorize(ctx, spec)
+		if err := m.authorize(ctx, plan.Desired); err != nil {
+			return nil, err
+		}
 	}
-	return nil
+	return m, nil
 }
+
+func (*nativeStartRecorder) Close() error { return nil }
 
 func (m *nativeStartRecorder) record(event string) {
 	m.mu.Lock()
@@ -127,13 +131,16 @@ func TestNativeRestartAuthorizationOrder(t *testing.T) {
 			})
 		}
 	}
-	for _, scenario := range []string{"foreground", "stopped", "install credentials", "decline", "missing selection", "busy", "invalid environment", "changed spec", "changed environment", "changed registration", "changed saved credentials", "unusable saved registration", "cancel"} {
+	for _, scenario := range []string{"changed YAML", "invalid log level", "foreground", "stopped", "install credentials", "decline", "missing selection", "busy", "invalid environment", "changed spec", "changed environment", "changed registration", "changed saved credentials", "unusable saved registration", "cancel"} {
 		t.Run(scenario, func(t *testing.T) {
 			role := lifecycle.RoleHub
-			if scenario == "changed registration" || scenario == "changed saved credentials" || scenario == "unusable saved registration" {
+			if scenario == "changed YAML" || scenario == "invalid log level" || scenario == "changed registration" || scenario == "changed saved credentials" || scenario == "unusable saved registration" {
 				role = lifecycle.RoleWorker
 			}
 			spec := managedModeTestSpec(t, role)
+			if scenario == "invalid log level" {
+				require.NoError(t, os.WriteFile(spec.ConfigFile, []byte("log_level: verbose\n"), 0600))
+			}
 			env := filepath.Join(t.TempDir(), "environment.yaml")
 			if scenario == "invalid environment" || scenario == "changed environment" {
 				spec.EnvironmentFile = &env
@@ -168,6 +175,8 @@ func TestNativeRestartAuthorizationOrder(t *testing.T) {
 					require.NoError(t, lifecycle.WriteServiceSpec(lifecycle.PathsOf(spec.DataDirectory).ServiceSpec, changed))
 				case "changed environment":
 					require.NoError(t, os.WriteFile(env, []byte("KEY: after\n"), 0600))
+				case "changed YAML":
+					require.NoError(t, os.WriteFile(spec.ConfigFile, []byte("ssh_enabled: false\nlog_level: debug\n"), 0600))
 				case "changed registration":
 					live.SetRegistration(lifecycle.RegistrationStatus{State: lifecycle.RegistrationUnregistered})
 				case "changed saved credentials", "unusable saved registration":
@@ -206,6 +215,9 @@ func TestNativeRestartAuthorizationOrder(t *testing.T) {
 				require.NotZero(t, code)
 			}
 			switch scenario {
+			case "invalid log level":
+				assert.Empty(t, m.trace())
+				assert.Contains(t, diagnostics.String(), "invalid log level")
 			case "decline", "busy", "missing selection", "invalid environment":
 				assert.Empty(t, m.trace())
 			default:
@@ -244,6 +256,13 @@ type readinessExecutionManager struct {
 	execution lifecycle.ExecutionKind
 	readiness string
 	runtime   *lifecycle.Runtime
+}
+
+func (m *readinessExecutionManager) PrepareStart(ctx context.Context, plan servicelaunch.StartPreparation) (servicelaunch.PreparedStart, error) {
+	if _, err := m.nativeStartRecorder.PrepareStart(ctx, plan); err != nil {
+		return nil, err
+	}
+	return m, nil
 }
 
 func (m *readinessExecutionManager) Start(_ context.Context, spec servicelaunch.LaunchSpec) error {
@@ -1627,6 +1646,18 @@ func TestNativeModePreflightUsesTheCandidateEnvironment(t *testing.T) {
 				require.ErrorContains(t, validate(), "saved environment: conflicting")
 			}
 			assert.Equal(t, "classic", os.Getenv(inheritedMode))
+		})
+	}
+}
+
+func TestNativePreflightRejectsInvalidLogLevel(t *testing.T) {
+	t.Parallel()
+	for _, role := range []lifecycle.Role{lifecycle.RoleHub, lifecycle.RoleWorker, lifecycle.RoleSolo, lifecycle.RoleDev} {
+		t.Run(role.String(), func(t *testing.T) {
+			t.Parallel()
+			spec := managedModeTestSpec(t, role)
+			require.NoError(t, os.WriteFile(spec.ConfigFile, []byte("log_level: verbose\n"), 0o600))
+			require.ErrorContains(t, validateNativeConfiguration(servicelaunch.LaunchSpec(spec)), "invalid log level")
 		})
 	}
 }

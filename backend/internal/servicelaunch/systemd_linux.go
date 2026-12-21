@@ -21,6 +21,7 @@ import (
 // integrated with the graphical-session lifecycle for login startup, or
 // a system service with User= and Group= for boot startup.
 type systemdManager struct {
+	sessions     SessionMonitor
 	sudo         sudoRunner
 	runSystemctl func(ctx context.Context, args []string, user bool, escalated bool) ([]byte, error)
 	readFile     func(path string) ([]byte, error)
@@ -31,6 +32,7 @@ type systemdManager struct {
 
 func newSystemdManager() *systemdManager {
 	return &systemdManager{
+		sessions:     newLinuxSessionMonitor(),
 		sudo:         runSudo,
 		runSystemctl: runSystemctlCommand,
 		readFile:     os.ReadFile,
@@ -193,10 +195,6 @@ func (m *systemdManager) Inspect(ctx context.Context, spec LaunchSpec) (NativeSt
 	return status, nil
 }
 
-func (*systemdManager) AuthorizeStart(ctx context.Context, spec LaunchSpec) error {
-	return authorizeNativeStart(ctx, spec)
-}
-
 func (m *systemdManager) Install(ctx context.Context, spec LaunchSpec) error {
 	if err := ValidateLaunchSpec(spec); err != nil {
 		return err
@@ -295,7 +293,17 @@ func commandsForSystemd(spec LaunchSpec) systemdCommands {
 }
 
 func (m *systemdManager) PrepareStart(ctx context.Context, p StartPreparation) (PreparedStart, error) {
-	if err := m.checkPrerequisites(ctx, p.Desired); err != nil {
+	if !p.Configure && p.Desired.Startup == lifecycle.StartupLogin {
+		// A manual start of an installed unit needs a graphical login.
+		// Only installation depends on the desktop activating the target.
+		sessions, err := m.sessions.Sessions(ctx, AccountRef{ID: p.Desired.AccountID, Name: p.Desired.AccountName})
+		if err != nil {
+			return nil, err
+		}
+		if stop, _ := LastSessionRule(sessions, nil); stop {
+			return nil, fmt.Errorf("login startup requires an active desktop session")
+		}
+	} else if err := m.checkPrerequisites(ctx, p.Desired); err != nil {
 		return nil, err
 	}
 	var commands [][]string

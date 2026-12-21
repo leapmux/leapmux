@@ -198,6 +198,9 @@ func (c *Controller) Apply(ctx context.Context, desired lifecycle.ServiceSpec) e
 	}
 	if native.Running {
 		if previous != nil && lifecycle.ServiceSpec(*previous).Equal(desired) && native.Installed && native.DefinitionMatches {
+			if c.Platform == "windows" {
+				return errors.New("stop the instance and run enable again to refresh its Windows credentials")
+			}
 			return nil
 		}
 		return errors.New("servicelaunch: stop the instance before changing its startup configuration")

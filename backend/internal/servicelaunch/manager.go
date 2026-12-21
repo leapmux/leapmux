@@ -54,12 +54,6 @@ type Manager interface {
 	Diagnose(ctx context.Context, spec LaunchSpec) ([]string, error)
 }
 
-// StartAuthorizer completes interactive native authorization before the caller
-// starts its runtime wait budget. Read-only inspection never uses it.
-type StartAuthorizer interface {
-	AuthorizeStart(context.Context, LaunchSpec) error
-}
-
 // ConfigurationChange is the preview a controller shows before it
 // touches anything: what will be configured, and what authorization it
 // needs.

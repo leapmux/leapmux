@@ -171,17 +171,14 @@ func (s *Supervisor) finishStage(h *managedHost, stage *stagedRefresh) {
 	if stage.session != nil {
 		stage.cleanupErr = stage.session.finishRefresh()
 	}
-	s.retireStage(h, stage, true)
-}
 
-func (s *Supervisor) retireStage(h *managedHost, stage *stagedRefresh, retainCleanup bool) {
 	defer s.wg.Done()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if h.stagedRefresh == stage {
 		h.stagedRefresh = nil
 	}
-	if seq := s.refreshSequences[stage.scope]; retainCleanup && seq != nil {
+	if seq := s.refreshSequences[stage.scope]; seq != nil {
 		result := &refreshResult{err: stage.cleanupErr}
 		seq.results[stage.id] = result
 		key, id := stage.scope, stage.id
@@ -341,12 +338,22 @@ func (s *Supervisor) ApplyReviewedLifecycle(ctx context.Context, spec HostSpec, 
 	defer func() {
 		s.mu.Lock()
 		reservation.noReconnect = dispatched && (reply.Outcome == v1.WorkerLifecycleOutcome_WORKER_LIFECYCLE_OUTCOME_UNCONFIRMED || reply.Outcome == v1.WorkerLifecycleOutcome_WORKER_LIFECYCLE_OUTCOME_STOPPED || reply.Outcome == v1.WorkerLifecycleOutcome_WORKER_LIFECYCLE_OUTCOME_START_FAILED)
+		if reply.Outcome == v1.WorkerLifecycleOutcome_WORKER_LIFECYCLE_OUTCOME_ACCEPTED {
+			h.restartUnconfirmed = false
+		}
 		h.lifecycle = nil
 		close(reservation.done)
-		s.mu.Unlock()
-		if reservation.noReconnect {
-			_ = s.Disconnect(context.Background(), spec.ID, false)
+		if reservation.noReconnect && !s.shutdown {
+			// A lost reply can follow a successful restart. Keep the live
+			// route for observation, but do not start another Worker on loss.
+			if action != "stop" && reply.Outcome == v1.WorkerLifecycleOutcome_WORKER_LIFECYCLE_OUTCOME_UNCONFIRMED && h.live != nil && h.live.sess.Err() == nil {
+				h.restartUnconfirmed = true
+			} else {
+				s.stopHostLocked(h, stopHostDisconnect)
+				return
+			}
 		}
+		s.mu.Unlock()
 	}()
 	request := ReviewedLifecycleRequest{TransportMode: BridgeTransportLifecycle, HubKey: HubKey(spec.OwnerUserID, spec.ID), RemoteDataDir: spec.Config.RemoteDataDir, WorkerID: spec.WorkerID, AttemptID: req.Target.AttemptId, ReviewID: req.ReviewId, Action: action, StageID: req.StageId, WorkerName: workerDisplayName(spec.Config), EncryptionMode: s.encryptionMode, Build: reviewedBuildOf(req.RefreshBuild)}
 	sendCtx, cancel := context.WithTimeout(s.baseCtx, 4*time.Minute)
@@ -356,14 +363,9 @@ func (s *Supervisor) ApplyReviewedLifecycle(ctx context.Context, spec HostSpec, 
 	var err error
 	if stage != nil {
 		defer func() {
-			if dispatched {
-				_ = proc.GracefulClose(10 * time.Second)
-				s.retireStage(h, stage, false)
-			} else {
-				s.finishStage(h, stage)
-				if stage.cleanupErr != nil {
-					reply.Outcome = v1.WorkerLifecycleOutcome_WORKER_LIFECYCLE_OUTCOME_UNCONFIRMED
-				}
+			s.finishStage(h, stage)
+			if !dispatched && stage.cleanupErr != nil {
+				reply.Outcome = v1.WorkerLifecycleOutcome_WORKER_LIFECYCLE_OUTCOME_UNCONFIRMED
 			}
 		}()
 		if !c.valid() || ctx.Err() != nil {
@@ -395,7 +397,11 @@ func (s *Supervisor) ApplyReviewedLifecycle(ctx context.Context, spec HostSpec, 
 		return reply
 	}
 	var result ReviewedLifecycleReply
-	result, dispatched, err = sendReviewedLifecycle(proc, reader, request)
+	readReply := func() (string, error) { return readSessionLineLimit(reader, 64<<10, true) }
+	if stage != nil {
+		readReply = func() (string, error) { return stage.session.readReplyLimit(64 << 10) }
+	}
+	result, dispatched, err = sendReviewedLifecycle(proc, readReply, request)
 	if err != nil {
 		if dispatched {
 			reply.Outcome = v1.WorkerLifecycleOutcome_WORKER_LIFECYCLE_OUTCOME_UNCONFIRMED
@@ -431,7 +437,7 @@ func readReviewedCapability(proc *BridgeProcess, reader *bufio.Reader) error {
 	return err
 }
 
-func sendReviewedLifecycle(proc *BridgeProcess, reader *bufio.Reader, request ReviewedLifecycleRequest) (ReviewedLifecycleReply, bool, error) {
+func sendReviewedLifecycle(proc *BridgeProcess, readReply func() (string, error), request ReviewedLifecycleRequest) (ReviewedLifecycleReply, bool, error) {
 	var reply ReviewedLifecycleReply
 	data, err := json.Marshal(request)
 	if err != nil || len(data) >= 64<<10 {
@@ -445,7 +451,7 @@ func sendReviewedLifecycle(proc *BridgeProcess, reader *bufio.Reader, request Re
 	if written != len(data) {
 		return reply, false, ClassifyStderr(proc.Stderr(), errors.Join(io.ErrShortWrite, writeErr))
 	}
-	line, err := readSessionLineLimit(reader, 64<<10, true)
+	line, err := readReply()
 	if err != nil || writeErr != nil {
 		return reply, true, errors.New("lost SSH Worker reply")
 	}

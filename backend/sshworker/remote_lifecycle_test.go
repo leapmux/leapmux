@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -14,6 +15,7 @@ import (
 
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/lifecycle"
+	"github.com/leapmux/leapmux/util/accountpaths"
 	"github.com/leapmux/leapmux/util/atomicfile"
 )
 
@@ -73,4 +75,40 @@ func TestRemoteLifecycleStagingAlias(t *testing.T) {
 	testutil.WriteExecutable(t, exe, "#!/bin/sh\nexit 1\n")
 	require.True(t, stagedExecutable(exe, canonical))
 	require.False(t, stagedExecutable(exe, filepath.Join(t.TempDir(), "hubs", "other")))
+}
+
+func TestReviewedPreflightRejectsChangedConfig(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("SSH hosts use POSIX launch commands")
+	}
+	dir := t.TempDir()
+	state, err := accountpaths.StateDirForDataDir(dir)
+	require.NoError(t, err)
+	require.NoError(t, atomicfile.MkdirAllPrivate(state))
+	config := filepath.Join(state, "worker.yaml")
+	require.NoError(t, atomicfile.WriteFile(config, []byte("{}\n"), 0600))
+	exe := filepath.Join(dir, "candidate")
+	testutil.WriteExecutable(t, exe, `#!/bin/sh
+while [ "$1" != "--config" ]; do shift || exit 1; done
+printf 'log_level: verbose\n' > "$2"
+printf '%s\n' '{"lifecycle":true,"build":{"version":"candidate","commitHash":"","commitTime":"","buildTime":"","branch":""}}'
+`)
+	settings, err := (ReviewedLifecycleRequest{}).preflight(t.Context(), exe, dir)
+	require.NoError(t, err)
+	require.False(t, settings.current())
+}
+
+func TestAutomaticFirstRegistration(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	paths, err := lifecycle.PathsFor(dir)
+	require.NoError(t, err)
+	r := remoteRegistration{}
+	env := BootstrapEnvelope{automatic: true}
+	_, _, _, err = r.ensure(t.Context(), env, paths.DataDir, paths, "https://hub.example.test", RemoteBridgeOptions{})
+	require.ErrorIs(t, err, ErrRegistrationRequired)
+	env.AutomaticWorkerID = "previously-linked"
+	_, _, _, err = r.ensure(t.Context(), env, paths.DataDir, paths, "https://hub.example.test", RemoteBridgeOptions{})
+	require.ErrorIs(t, err, ErrHostChanged)
 }

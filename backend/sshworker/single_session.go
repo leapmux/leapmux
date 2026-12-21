@@ -264,6 +264,17 @@ wait_transfer() {
   _transfer=""
   return "$_transfer_status"
 }
+begin_transfer() {
+  # A signal can arrive between starting a child and recording its PID.
+  # Defer exit until finish_session can stop and join that child.
+  _interrupted=0
+  trap '_interrupted=1' HUP INT TERM
+}
+track_transfer() {
+  _transfer=$!
+  trap 'exit 1' HUP INT TERM
+  [ "$_interrupted" = 0 ] || exit 1
+}
 read_upload_chunk() {
   _chunk_output="$1"
   shift
@@ -271,25 +282,22 @@ read_upload_chunk() {
     "$@" >> "$_chunk_output" 2>/dev/null
     return
   fi
-  # Defer exit until the cleanup trap can stop and join the chunk reader.
-  _chunk_interrupted=0
-  trap '_chunk_interrupted=1' HUP INT TERM
+  begin_transfer
   "$@" <&3 >> "$_chunk_output" 2>/dev/null &
-  _transfer=$!
-  trap 'exit 1' HUP INT TERM
-  [ "$_chunk_interrupted" = 0 ] || exit 1
+  track_transfer
   wait_transfer
 }
 private_download() {
   _archive="$_refresh/release.tar.gz"
   _bin="$DATA_DIR/bin/$_dl_sub"
   mkdir -p "$_bin" "$_refresh/unpack" || return 1
+  begin_transfer
   if [ "$_dl_tool" = curl ]; then
     curl -fsSL --proto '=https' --proto-redir '=https' -o "$_archive" "$_dl_url" </dev/null &
   else
     wget -q -O "$_archive" "$_dl_url" </dev/null &
   fi
-  _transfer=$!
+  track_transfer
   watch_input
   if ! wait_transfer; then
     rm -f "$_archive" || exit 1
@@ -299,8 +307,9 @@ private_download() {
   fi
   _got=$(sha256_file "$_archive") || return 1
   [ "$_got" = "$_dl_sha" ] || return 1
+  begin_transfer
   tar -xzf "$_archive" -C "$_refresh/unpack" </dev/null &
-  _transfer=$!
+  track_transfer
   wait_transfer || return 1
   _extracted=$(find "$_refresh/unpack" -type f -name leapmux | head -n 1)
   [ -n "$_extracted" ] && chmod 700 "$_extracted" && mv "$_extracted" "$_bin/leapmux" || return 1
@@ -313,8 +322,9 @@ private_upload_finish() {
   _candidate="$_bin/leapmux"
   watch_input
   if [ "$_up_gz" = 1 ]; then
+    begin_transfer
     gzip -dc < "$_up_raw" > "$_candidate" &
-    _transfer=$!
+    track_transfer
     wait_transfer || return 1
   else
     mv -- "$_up_raw" "$_candidate" || return 1
@@ -377,8 +387,9 @@ while IFS= read -r _lmx_line; do
     INSPECT_REFRESH)
       [ -n "$_stage" ] && [ -n "$_candidate" ] && [ -z "$_candidate_id" ] && [ "$_lmx_rest" = "$_candidate" ] || exit 1
       _candidate_id=$(file_identity "$_candidate") || exit 1
+      begin_transfer
       "$_candidate" --worker-preflight </dev/null >"$_refresh/build" &
-      _transfer=$!
+      track_transfer
       watch_input
       wait_transfer || exit 1
       join_input_watcher
@@ -576,7 +587,7 @@ while IFS= read -r _lmx_line; do
         [ "$(file_identity "$_candidate")" = "$_candidate_id" ] || exit 1
         stop_child "$_deadline"
         _deadline=""
-        _stage=""
+        # A dispatched request can still be refused. Report cleanup separately.
         exec 3<&-
         printf '%s\n' "$_request" | "$_candidate" _ssh-bridge
         exit $?

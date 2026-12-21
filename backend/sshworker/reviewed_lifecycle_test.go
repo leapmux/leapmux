@@ -163,7 +163,7 @@ func TestReviewedLifecycleReply(t *testing.T) {
 			require.NoError(t, err)
 			writer := new(lifecycleRequestWriter)
 			reader := bufio.NewReader(strings.NewReader(string(body) + "\n"))
-			reply, dispatched, err := sendReviewedLifecycle(&BridgeProcess{Stdin: writer}, reader, ReviewedLifecycleRequest{Action: tc.action, AttemptID: old})
+			reply, dispatched, err := sendReviewedLifecycle(&BridgeProcess{Stdin: writer}, func() (string, error) { return readSessionLineLimit(reader, 64<<10, true) }, ReviewedLifecycleRequest{Action: tc.action, AttemptID: old})
 			require.True(t, dispatched)
 			require.Equal(t, 1, writer.writes)
 			if !tc.valid {
@@ -183,7 +183,7 @@ func TestReviewedLifecycleDispatchRequiresCompleteLine(t *testing.T) {
 		writer := &lifecycleRequestWriter{omitLF: omitLF}
 		// The same missing reply means uncertainty only after the request line is complete.
 		reader := bufio.NewReader(strings.NewReader(""))
-		_, dispatched, err := sendReviewedLifecycle(&BridgeProcess{Stdin: writer}, reader, ReviewedLifecycleRequest{Action: "restart"})
+		_, dispatched, err := sendReviewedLifecycle(&BridgeProcess{Stdin: writer}, func() (string, error) { return readSessionLineLimit(reader, 64<<10, true) }, ReviewedLifecycleRequest{Action: "restart"})
 		require.Error(t, err)
 		require.Equal(t, !omitLF, dispatched)
 		require.Equal(t, 1, writer.writes)

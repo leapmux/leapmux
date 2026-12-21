@@ -1,6 +1,6 @@
 import type { Component } from 'solid-js'
 import type { AffectedTab, WorkerLifecycleController, WorkerLifecycleTarget } from '~/components/shell/workerLifecycle'
-import { createMemo, For, Show } from 'solid-js'
+import { createMemo, For, onCleanup, Show } from 'solid-js'
 import * as dialog from '~/components/chat/AgentRestartDialog.css'
 import { Dialog } from '~/components/common/Dialog'
 import { AgentActivityState } from '~/generated/proto/leapmux/v1/agent_pb'
@@ -8,6 +8,7 @@ import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { SshBinarySource } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { WorkerLaunchKind as Kind } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { compareWorkerBuild, formatBuildLabel, orderBuilds } from '~/lib/buildComparison'
+import { pluralize } from '~/lib/plural'
 import { getBackendBuildInfo } from '~/lib/systemInfo'
 import { formatSshTargetSummary } from './sshHostFormat'
 import * as styles from './WorkerLifecycleDialog.css'
@@ -40,12 +41,6 @@ function recovery(target: WorkerLifecycleTarget) {
   }
 }
 
-function count(value: number, label: string, plural = `${label}s`) {
-  return `${value} ${value === 1
-    ? label
-    : plural}`
-}
-
 function activity(row: AffectedTab) {
   if (row.type === TabType.AGENT) {
     if (row.activity === AgentActivityState.WAITING_FOR_USER)
@@ -56,7 +51,7 @@ function activity(row: AffectedTab) {
   }
   if (row.type === TabType.TERMINAL) {
     return `Terminal · ${row.live
-      ? count(row.processes, 'process', 'processes')
+      ? pluralize(row.processes, 'process', 'processes')
       : 'Saved'}`
   }
   if (row.type === TabType.BROWSER)
@@ -67,6 +62,17 @@ function activity(row: AffectedTab) {
 
 export const WorkerLifecycleDialog: Component<{ controller: WorkerLifecycleController }> = (props) => {
   let cancel!: HTMLButtonElement
+  // The dialog stays mounted while the review replaces its controls.
+  function restoreOnRemoval(control: HTMLElement) {
+    onCleanup(() => {
+      if (document.activeElement !== control)
+        return
+      queueMicrotask(() => {
+        if (!control.isConnected && cancel.isConnected && document.activeElement === document.body)
+          cancel.focus()
+      })
+    })
+  }
   const view = () => props.controller.result()
   const phase = () => view()?.phase
   const selected = () => view()?.selection
@@ -86,14 +92,14 @@ export const WorkerLifecycleDialog: Component<{ controller: WorkerLifecycleContr
     const processes = tabs.reduce((total, t) => total + t.processes, 0)
     const tasks = tabs.reduce((total, t) => total + t.tasks, 0)
     return {
-      title: `${count(tabs.length, 'tab')} across ${count(workspaces.size, 'workspace')}`,
+      title: `${pluralize(tabs.length, 'tab')} across ${pluralize(workspaces.size, 'workspace')}`,
       detail: [
         `${working} working`,
         `${waiting} waiting for input`,
-        count(processes, 'shell process', 'shell processes'),
+        pluralize(processes, 'shell process', 'shell processes'),
         ...(tasks
           ? [
-              count(tasks, 'background task'),
+              pluralize(tasks, 'background task'),
             ]
           : []),
       ].join(' · '),
@@ -160,6 +166,7 @@ export const WorkerLifecycleDialog: Component<{ controller: WorkerLifecycleContr
             <Show when={target()?.ssh?.target.config?.binarySource !== SshBinarySource.EXISTING}>
               <label class={styles.check}>
                 <input
+                  ref={restoreOnRemoval}
                   type="checkbox"
                   data-testid="worker-lifecycle-refresh"
                   checked={selected()?.refresh}
@@ -214,7 +221,7 @@ export const WorkerLifecycleDialog: Component<{ controller: WorkerLifecycleContr
                 </Show>
                 <Show when={r().receipt.bridgeCount}>
                   <div>
-                    {count(r().receipt.bridgeCount, 'SSH bridge')}
+                    {pluralize(r().receipt.bridgeCount, 'SSH bridge')}
                     {' '}
                     will disconnect. Detached remote work keeps running.
                   </div>
@@ -244,13 +251,13 @@ export const WorkerLifecycleDialog: Component<{ controller: WorkerLifecycleContr
         </section>
         <footer class={dialog.restartFooter}>
           <Show when={phase() === 'stale'}>
-            <button type="button" class="outline" onClick={() => props.controller.checkAgain()}>Check Again</button>
+            <button ref={restoreOnRemoval} type="button" class="outline" onClick={() => props.controller.checkAgain()}>Check Again</button>
           </Show>
           <Show when={phase() === 'unconfirmed'}>
-            <button type="button" class="outline" onClick={() => void props.controller.checkStatus()}>Check Status</button>
+            <button ref={restoreOnRemoval} type="button" class="outline" onClick={() => void props.controller.checkStatus()}>Check Status</button>
           </Show>
           <Show when={recoveryAction()}>
-            <button type="button" class="outline" onClick={() => void props.controller.separate()}>
+            <button ref={restoreOnRemoval} type="button" class="outline" onClick={() => void props.controller.separate()}>
               {phase() === 'auth'
                 ? 'Sign In'
                 : phase() === 'worker-key'
@@ -269,6 +276,7 @@ export const WorkerLifecycleDialog: Component<{ controller: WorkerLifecycleContr
             <button
               type="button"
               data-variant="danger"
+              ref={restoreOnRemoval}
               data-testid="worker-lifecycle-confirm"
               onClick={(event) => {
                 if (!event.currentTarget.closest('dialog[data-closing]'))

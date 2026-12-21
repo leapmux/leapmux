@@ -10,7 +10,7 @@ import { createComponent, createMemo, createRoot, createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { SshConnectKeyDialog } from '~/components/workers/SshHostKeyDialog'
-import { SshErrorCode, SshHostConfigSchema, SshHostKeyInfoSchema, SshHostSchema, SshHostState, SshHostStatusSchema } from '~/generated/proto/leapmux/v1/ssh_types_pb'
+import { SshBinarySource, SshErrorCode, SshHostConfigSchema, SshHostKeyInfoSchema, SshHostSchema, SshHostState, SshHostStatusSchema } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { createDialogState } from '~/hooks/createDialogState'
 import { storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
@@ -2274,7 +2274,7 @@ describe('useWorkerSection', () => {
       mockConnectSshHost.mockReset()
       mockListWorkers.mockReset().mockResolvedValue({
         workers: [
-          worker('gw-1', true),
+          create(WorkerSchema, { id: 'gw-1', online: true, registeredBy: 'u1' }),
           create(WorkerSchema, { id: 'w-ssh', online: true, registeredBy: 'u1' }),
         ],
       })
@@ -2312,6 +2312,8 @@ describe('useWorkerSection', () => {
         config: create(SshHostConfigSchema, { target: 'devbox', displayName: 'devbox' }),
         status: create(SshHostStatusSchema, {
           state: SshHostState.CONNECTED,
+          runtimeId: 'session',
+          generation: 1n,
           refreshBuild: { version: '0.0.1-dev', commitHash: 'fad9377', commitTime: '2026-12-19T00:00:00Z' },
         }),
       })
@@ -2353,6 +2355,8 @@ describe('useWorkerSection', () => {
             ...sshHost,
             status: create(SshHostStatusSchema, {
               state: SshHostState.CONNECTED,
+              runtimeId: 'session',
+              generation: 1n,
               refreshBuild: { version: '0.0.1-dev', commitHash: 'fffffff', commitTime: '2026-12-17T00:00:00Z' },
             }),
           })
@@ -2361,13 +2365,34 @@ describe('useWorkerSection', () => {
           s.sshHostActions.onUpdateWorker?.({ gatewayWorkerId: 'gw-1', host: sshHost })
           expect(onWorkerLifecycle).toHaveBeenCalledTimes(2)
 
-          // A second saved host for the same Worker loses to the connected host.
+          // Ambiguous, disconnected and host-managed routes cannot stage an update.
           const inactive = create(SshHostSchema, {
             ...sshHost,
             id: 'inactive',
             status: create(SshHostStatusSchema, { state: SshHostState.DISCONNECTED, refreshBuild: sshHost.status?.refreshBuild }),
           })
-          sshHostsStore.setGatewayHosts('gw-1', [inactive, olderTarget])
+          const existing = create(SshHostSchema, {
+            ...sshHost,
+            config: { ...sshHost.config!, binarySource: SshBinarySource.EXISTING },
+          })
+          for (const hosts of [
+            [inactive, olderTarget],
+            [inactive],
+            [existing],
+          ]) {
+            sshHostsStore.setGatewayHosts('gw-1', hosts)
+            s.openWorkerRemediation('w-ssh')
+            await flush()
+            const dialog = container.querySelector('[data-testid="worker-version-mismatch-dialog"]')
+            expect(dialog).not.toBeNull()
+            expect(dialog?.querySelector('[data-testid="review-ssh-refresh"]')).toBeNull()
+            expect(dialog?.textContent).toContain(hosts[0] === existing
+              ? 'on the SSH host'
+              : 'leapmux ssh update devbox')
+            dialog?.querySelector<HTMLButtonElement>('[data-testid="close-version-mismatch-dialog"]')?.click()
+            await flush()
+          }
+          sshHostsStore.setGatewayHosts('gw-1', [olderTarget])
           expect(s.buildNoticeFor('w-ssh')).toBe('version_mismatch')
           s.openWorkerRemediation('w-ssh')
           await flush()

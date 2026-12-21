@@ -1395,6 +1395,29 @@ describe('ChannelManager openChannelForKeyReview', () => {
     }
   }
 
+  it('reuses a matching ordinary channel that finishes before a queued pinned open', async () => {
+    const h = setup()
+    const worker = 'worker'
+    await seedKeyPin(worker, {
+      publicKeyHex: testKeyPinHex('02'),
+      firstSeen: 1,
+    })
+    vi.mocked(h.transport.getWorkerHandshakeParams).mockResolvedValue(h.params(2))
+    const pin = await readWorkerKeyPin(worker)
+    try {
+      const ordinary = h.cm.getOrOpenChannel(worker)
+      await waitForPendingChannel(h.cm, 'ch-1')
+      vi.mocked(h.transport.openChannel).mockRejectedValueOnce(new Error('redundant open'))
+      const pinned = h.cm.getOrOpenChannel(worker, undefined, false, pin)
+      await simulatePingAcceptOnWs(await h.socket.promise, 'ch-1')
+      await expect(Promise.all([ordinary, pinned])).resolves.toEqual(['ch-1', 'ch-1'])
+      expect(h.transport.openChannel).toHaveBeenCalledOnce()
+    }
+    finally {
+      h.cm.closeAll()
+    }
+  })
+
   it('opens a cold pinned channel and serializes an ordinary open without sharing its pin decision', async () => {
     const h = setup()
     const workerId = 'worker'
@@ -1418,6 +1441,10 @@ describe('ChannelManager openChannelForKeyReview', () => {
       await waitForPendingChannel(h.cm, 'ch-2')
       await simulatePingAcceptOnWs(socket, 'ch-2')
       await expect(ordinary).resolves.toBe('ch-2')
+      const second = channelInternals(h.cm, 'ch-2').retirement.signal
+      await expect(h.cm.getOrOpenChannel(workerId, undefined, true, pin, second)).resolves.toBe('ch-2')
+      await h.cm.closeChannel('ch-2')
+      await expect(h.cm.getOrOpenChannel(workerId, undefined, true, pin, second)).rejects.toThrow()
       expect(h.confirmKeyPin).not.toHaveBeenCalled()
       expect(await readWorkerKeyPin(workerId)).toEqual(pin)
     }

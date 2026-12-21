@@ -2,6 +2,7 @@ package servicelaunch
 
 import (
 	"bufio"
+	"errors"
 	"strings"
 	"testing"
 
@@ -30,4 +31,15 @@ func TestNativeHelperMessage(t *testing.T) {
 		err := readNativeMessage(bufio.NewReader(strings.NewReader(tt.line)), &decision)
 		require.Equal(t, tt.valid, err == nil, tt.line)
 	}
+}
+
+func TestNativeFailureMessage(t *testing.T) {
+	t.Parallel()
+	private := errors.New("private credential or account details")
+	for _, cause := range []error{errStopTaskBeforeRemove, errStopServiceBeforeRemove, errStopTaskBeforeChange, errStopServiceBeforeChange} {
+		message := nativeFailureMessage("operation", errors.Join(cause, private))
+		require.Contains(t, message, cause.Error())
+		require.NotContains(t, message, private.Error())
+	}
+	require.Equal(t, "Windows could not complete install-service", nativeFailureMessage("install-service", private))
 }

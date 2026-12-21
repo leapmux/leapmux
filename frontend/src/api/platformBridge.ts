@@ -2071,7 +2071,8 @@ export interface ReviewedLocalWorkerStop {
 }
 
 type LocalWorkerMutation
-  = | { command: 'set_local_worker_enabled', enabled: boolean, target?: ReviewedLocalWorkerStop }
+  = | { command: 'set_local_worker_enabled', enabled: boolean, target?: never }
+    | { command: 'set_local_worker_enabled', target: ReviewedLocalWorkerStop, enabled?: never }
     | { command: 'reconcile_local_worker' }
     | { command: 'wake_local_worker_reconnect', workerId: string, instanceId: string }
 
@@ -2487,7 +2488,7 @@ export const platformBridge = {
     return status
   },
   stopReviewedLocalWorker(scope: WorkerTrustScope, target: ReviewedLocalWorkerStop): Promise<LocalWorkerStatus> {
-    return mutateLocalWorker(scope, { command: 'set_local_worker_enabled', enabled: false, target })
+    return mutateLocalWorker(scope, { command: 'set_local_worker_enabled', target })
   },
   setLocalWorkerEnabled(scope: WorkerTrustScope, enabled: boolean): Promise<LocalWorkerStatus> {
     return mutateLocalWorker(scope, { command: 'set_local_worker_enabled', enabled })

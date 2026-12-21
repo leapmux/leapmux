@@ -274,8 +274,9 @@ test('reviews every workspace and replaces only the selected process after a fre
             '20s',
           ])
           await expect(tabById(page, added.id)).toBeVisible()
-          await confirm.click()
+          await confirm.press('Enter')
           await expect(dialog.getByRole('button', { name: 'Check Again' })).toBeVisible()
+          await expect(dialog.getByTestId('worker-lifecycle-cancel')).toBeFocused()
           expect(selected.status()).toEqual(original)
           await dialog.getByRole('button', { name: 'Check Again' }).click()
           await expect(dialog).toContainText('6 tabs across 2 workspaces')

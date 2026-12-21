@@ -37,7 +37,7 @@ const workerChildFlag = "--worker-child"
 const workerFrameLimit = 1 << 20
 const workerPreparationTimeout = time.Minute
 
-var workerIDPattern = regexp.MustCompile("^[0-9a-f]{32}$")
+var lifecycleIDPattern = regexp.MustCompile("^[0-9a-f]{32}$")
 var errWorkerProtocol = errors.New("invalid Worker supervisor message")
 
 type workerLaunch struct {
@@ -49,7 +49,7 @@ func takeWorkerLaunch() workerLaunch {
 	launch := workerLaunch{SSH: os.Getenv(sshworker.SshManagedEnv) == "1"}
 	if launch.SSH {
 		launch.Ephemeral = os.Getenv(sshworker.EphemeralSetupEnv) == "1"
-		if id := os.Getenv(sshworker.RestartOperationEnv); !launch.Ephemeral && workerIDPattern.MatchString(id) {
+		if id := os.Getenv(sshworker.RestartOperationEnv); !launch.Ephemeral && lifecycleIDPattern.MatchString(id) {
 			launch.RestartOperationID = id
 		}
 	} else {
@@ -125,7 +125,7 @@ func readWorkerEvent(r *bufio.Reader) (workerEvent, error) {
 	if err != nil || token != json.Delim('}') || d.Decode(new(any)) != io.EOF {
 		return e, errWorkerProtocol
 	}
-	validID := workerIDPattern.MatchString(e.OperationID)
+	validID := lifecycleIDPattern.MatchString(e.OperationID)
 	valid := false
 	switch e.Event {
 	case "launch":
@@ -133,7 +133,7 @@ func readWorkerEvent(r *bufio.Reader) (workerEvent, error) {
 	case "prepare":
 		valid = len(seen) == 3 && validID && (e.Action == "stop" || e.Action == "restart")
 	case "ready":
-		valid = len(seen) == 3 && e.WorkerID != "" && workerIDPattern.MatchString(e.AttemptID)
+		valid = len(seen) == 3 && e.WorkerID != "" && lifecycleIDPattern.MatchString(e.AttemptID)
 	case "commit", "abort", "committed", "finished":
 		valid = len(seen) == 2 && validID
 	case "refused":
@@ -512,13 +512,23 @@ func (p *workerProcess) expect(ctx context.Context, event string) (workerEvent, 
 func (p *workerProcess) join(stop bool, timeout time.Duration) error {
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
+	var stopDone chan struct{}
 	if stop {
-		_ = p.send(workerEvent{Event: "stop"})
+		// A stalled child may leave the control pipe full. Keep draining
+		// events and enforce the same deadline while the write waits.
+		done := make(chan struct{})
+		stopDone = done
+		go func() {
+			defer close(done)
+			_ = p.send(workerEvent{Event: "stop"})
+		}()
 	}
 	var err error
 	exited, events := p.done, p.events
-	for exited != nil || events != nil {
+	for exited != nil || events != nil || stopDone != nil {
 		select {
+		case <-stopDone:
+			stopDone = nil
 		case <-exited:
 			exited = nil
 		case _, open := <-events:
@@ -657,38 +667,61 @@ func (s *workerSupervisor) start(ctx context.Context, p *workerProcess) error {
 	return nil
 }
 
+// The operation lock covers candidate cleanup or replacement readiness.
+type supervisorReservation struct {
+	id        string
+	restart   bool
+	candidate *workerProcess
+	unlock    func()
+}
+
+func (s *workerSupervisor) reserve(ctx context.Context, req workerEvent) (supervisorReservation, error) {
+	r := supervisorReservation{id: req.OperationID, restart: req.Action == "restart"}
+	unlock, err := lifecycle.OperationLock(s.launch.DataDir)
+	if err != nil {
+		return r, err
+	}
+	r.unlock = unlock
+	if r.restart {
+		r.candidate, err = s.park(ctx, r.id)
+	} else {
+		err = s.checkRegistration()
+	}
+	return r, err
+}
+
+func (r *supervisorReservation) takeCandidate() *workerProcess {
+	p := r.candidate
+	r.candidate = nil
+	return p
+}
+
+func (r *supervisorReservation) release() {
+	if r.unlock != nil {
+		r.unlock()
+		r.unlock = nil
+	}
+}
+
+func (r *supervisorReservation) withdraw() {
+	defer r.release()
+	if p := r.takeCandidate(); p != nil {
+		if err := p.join(true, workerPreparationTimeout); err != nil {
+			log.Printf("Cannot discard the Worker replacement: %v", err)
+		}
+	}
+}
+
 func (s *workerSupervisor) run(ctx context.Context) (result error) {
 	active, err := s.park(ctx, "")
-	var parked *workerProcess
-	var unlock func()
+	var reservation supervisorReservation
 	var shutdownDeadline time.Time
-	release := func() {
-		if unlock != nil {
-			unlock()
-			unlock = nil
-		}
-	}
-	discard := func() error {
-		if parked == nil {
-			return nil
-		}
-		err := parked.join(true, workerPreparationTimeout)
-		parked = nil
-		return err
-	}
-	withdraw := func() {
-		cleanupErr := discard()
-		release()
-		if cleanupErr != nil {
-			log.Printf("Cannot discard the Worker replacement: %v", cleanupErr)
-		}
-	}
 	defer func() {
 		if shutdownDeadline.IsZero() {
 			shutdownDeadline = time.Now().Add(lifecycle.ShutdownTimeout)
 		}
-		result = errors.Join(result, stopWorkerProcesses(active, parked, shutdownDeadline))
-		release()
+		result = errors.Join(result, stopWorkerProcesses(active, reservation.takeCandidate(), shutdownDeadline))
+		reservation.release()
 	}()
 	if err != nil {
 		shutdownDeadline = time.Now().Add(workerPreparationTimeout)
@@ -698,7 +731,7 @@ func (s *workerSupervisor) run(ctx context.Context) (result error) {
 		if err := s.start(ctx, active); err != nil {
 			return err
 		}
-		release()
+		reservation.release()
 		for {
 			req, err := active.next(ctx)
 			if errors.Is(err, io.EOF) {
@@ -712,22 +745,15 @@ func (s *workerSupervisor) run(ctx context.Context) (result error) {
 			if req.Event != "prepare" || privilegedWorker() || s.launch.Container && req.Action == "stop" {
 				return errWorkerProtocol
 			}
-			unlock, err = lifecycle.OperationLock(s.launch.DataDir)
-			if err == nil {
-				if req.Action == "restart" {
-					parked, err = s.park(ctx, req.OperationID)
-				} else {
-					err = s.checkRegistration()
-				}
-			}
+			reservation, err = s.reserve(ctx, req)
 			if ctx.Err() != nil {
 				return errors.Join(err, ctx.Err())
 			}
-			if err == nil && parked != nil && !parked.parkedAlive() {
+			if err == nil && reservation.candidate != nil && !reservation.candidate.parkedAlive() {
 				err = errParkedWorkerLost
 			}
 			if err != nil {
-				withdraw()
+				reservation.withdraw()
 				if err := active.send(workerEvent{Event: "refused"}); err != nil {
 					return err
 				}
@@ -736,19 +762,19 @@ func (s *workerSupervisor) run(ctx context.Context) (result error) {
 			if err := active.send(workerEvent{Event: "reserved"}); err != nil {
 				return err
 			}
-			decision, err := active.nextWhileParked(ctx, parked)
+			decision, err := active.nextWhileParked(ctx, reservation.candidate)
 			if errors.Is(err, errParkedWorkerLost) {
-				withdraw()
+				reservation.withdraw()
 				decision, err = active.next(ctx)
 			}
 			if err != nil {
 				return err
 			}
-			if decision.OperationID != req.OperationID {
+			if decision.OperationID != reservation.id {
 				return errWorkerProtocol
 			}
 			if decision.Event == "abort" {
-				withdraw()
+				reservation.withdraw()
 				continue
 			}
 			if decision.Event != "commit" {
@@ -760,14 +786,14 @@ func (s *workerSupervisor) run(ctx context.Context) (result error) {
 			}
 			// The active decision and a candidate failure may both be ready.
 			// Check the candidate again before authorizing active shutdown.
-			if registrationErr != nil || req.Action == "restart" && (parked == nil || !parked.parkedAlive()) {
-				withdraw()
-				if err := active.send(workerEvent{Event: "refused", OperationID: req.OperationID}); err != nil {
+			if registrationErr != nil || reservation.restart && (reservation.candidate == nil || !reservation.candidate.parkedAlive()) {
+				reservation.withdraw()
+				if err := active.send(workerEvent{Event: "refused", OperationID: reservation.id}); err != nil {
 					return err
 				}
 				continue
 			}
-			if err := active.send(workerEvent{Event: "committed", OperationID: req.OperationID}); err != nil {
+			if err := active.send(workerEvent{Event: "committed", OperationID: reservation.id}); err != nil {
 				return err
 			}
 			drain, cancel := context.WithTimeout(ctx, lifecycle.ShutdownTimeout)
@@ -777,7 +803,7 @@ func (s *workerSupervisor) run(ctx context.Context) (result error) {
 			if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
 				return err
 			}
-			if err != nil || finished.OperationID != req.OperationID {
+			if err != nil || finished.OperationID != reservation.id {
 				return errors.Join(err, errWorkerProtocol)
 			}
 			// The active child has finished its application shutdown. Cancellation
@@ -793,13 +819,12 @@ func (s *workerSupervisor) run(ctx context.Context) (result error) {
 			select {
 			case err = <-joined:
 			case <-ctx.Done():
-				err = errors.Join(stopWorkerProcesses(nil, parked, shutdownDeadline), <-joined)
-				parked = nil
+				err = errors.Join(stopWorkerProcesses(nil, reservation.takeCandidate(), shutdownDeadline), <-joined)
 			}
-			if err != nil || ctx.Err() != nil || parked == nil {
+			if err != nil || ctx.Err() != nil || reservation.candidate == nil {
 				return errors.Join(err, ctx.Err())
 			}
-			active, parked = parked, nil
+			active = reservation.takeCandidate()
 			shutdownDeadline = time.Time{}
 			break
 		}

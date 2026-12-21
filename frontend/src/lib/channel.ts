@@ -526,9 +526,8 @@ export class ChannelManager {
     reviewExpectedPublicKeyHex?: string,
     coordinationScope: ChannelOpenScope = scope,
     shareSameMode = true,
-    requiredPin?: WorkerKeyPinSnapshot,
   ): Promise<string> {
-    return this.pool.dedupeOpen(workerId, coordinationScope, () => this.openChannelUncached(workerId, scope, mode, reviewExpectedPublicKeyHex, coordinationScope, requiredPin), mode, shareSameMode)
+    return this.pool.dedupeOpen(workerId, coordinationScope, () => this.openChannelUncached(workerId, scope, mode, reviewExpectedPublicKeyHex, coordinationScope), mode, shareSameMode)
   }
 
   private async openChannelUncached(
@@ -710,20 +709,28 @@ export class ChannelManager {
   }
 
   /** Get an open channel for a worker, or open a new one. */
-  async getOrOpenChannel(workerId: string, scope = this.captureOpenScope(), existingOnly = false, requiredPin?: WorkerKeyPinSnapshot): Promise<string> {
-    if (requiredPin) {
-      try {
-        return await this.pool.getExistingChannel(workerId, scope, async (channel) => {
+  async getOrOpenChannel(workerId: string, scope = this.captureOpenScope(), existingOnly = false, requiredPin?: WorkerKeyPinSnapshot, requiredChannel?: AbortSignal): Promise<string> {
+    if (requiredPin || requiredChannel) {
+      const existing = () => this.pool.getExistingChannel(workerId, scope, async (channel) => {
+        if (requiredChannel && channel.retirement.signal !== requiredChannel)
+          throw channelNotOpenError()
+        if (requiredPin)
           requireMatchingPin(requiredPin, channel.committedPin)
-          await this.sessionClient.ensureReady(channel.channelId)
-        })
-      }
-      catch (error) {
-        scope.assertCurrent()
-        if (existingOnly)
-          throw error
-        return this.openScopedChannel(workerId, scope, 'pinned', undefined, scope, false, requiredPin)
-      }
+        await this.sessionClient.ensureReady(channel.channelId)
+      })
+      if (existingOnly || requiredChannel)
+        return existing()
+      // Check the pool inside the serialized open. A preceding flight can
+      // finish verifying a channel while this request waits its turn.
+      return this.pool.dedupeOpen(workerId, scope, async () => {
+        try {
+          return await existing()
+        }
+        catch {
+          scope.assertCurrent()
+          return this.openChannelUncached(workerId, scope, 'pinned', undefined, scope, requiredPin)
+        }
+      }, 'pinned', false)
     }
     for (;;) {
       try {
@@ -806,7 +813,7 @@ export class ChannelManager {
     workerId: string,
     method: DescMethodUnary<I, O>,
     req: MessageInitShape<I>,
-    opts?: { timeoutMs?: number, signal?: AbortSignal, waitWhileConnected?: boolean, assertBeforeSend?: (retirement: AbortSignal) => void, existingOnly?: boolean, requiredPin?: WorkerKeyPinSnapshot },
+    opts?: { timeoutMs?: number, signal?: AbortSignal, waitWhileConnected?: boolean, assertBeforeSend?: (retirement: AbortSignal) => void, existingOnly?: boolean, requiredPin?: WorkerKeyPinSnapshot, requiredChannel?: AbortSignal },
     scope = this.captureOpenScope(),
   ): Promise<MessageShape<O>> {
     const procedure = procedureOf(method)
@@ -819,7 +826,7 @@ export class ChannelManager {
     const signal = opts?.signal === undefined
       ? accountSignal
       : AbortSignal.any([opts.signal, accountSignal])
-    const opening = this.getOrOpenChannel(workerId, scope, opts?.existingOnly, opts?.requiredPin)
+    const opening = this.getOrOpenChannel(workerId, scope, opts?.existingOnly, opts?.requiredPin, opts?.requiredChannel)
     // A call that waits while connected has no deadline, so an account change
     // must end its wait for the channel too.
     const channelId = opts?.signal || opts?.waitWhileConnected

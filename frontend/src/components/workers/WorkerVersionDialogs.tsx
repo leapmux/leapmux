@@ -4,6 +4,7 @@ import type { BuildComparisonResult } from '~/lib/buildComparison'
 import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { Dialog } from '~/components/common/Dialog'
+import { SshBinarySource } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { WorkerLaunchKind as Kind } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { compareWorkerBuild, formatBuildLabel, orderBuilds } from '~/lib/buildComparison'
 import { getBackendBuildInfo } from '~/lib/systemInfo'
@@ -83,6 +84,8 @@ export const WorkerVersionMismatchDialog: Component<WorkerVersionMismatchDialogP
     })
   })
   const guidance = () => {
+    if (props.sshHost?.host.config?.binarySource === SshBinarySource.EXISTING)
+      return 'Update LeapMux on the SSH host, then restart the Worker from its menu.'
     if (isSshWorker() || !props.inspectLaunchKind)
       return ''
     switch (kind()) {
