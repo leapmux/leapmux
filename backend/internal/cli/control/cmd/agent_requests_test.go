@@ -141,10 +141,6 @@ func TestControlRequestRowOf_ProjectsEachKind(t *testing.T) {
 		assert.False(t, row.Questions[2].TypedAnswer)
 		assert.False(t, row.Questions[2].TypedWithOptions)
 		assert.Equal(t, int32Ptr(2), row.Questions[2].MaximumSelections)
-
-		notes.GetQuestion().PreservesSelectionNotes = true
-		row = controlRequestRowOf("ag-1", pendingRequest("c1", notes))
-		assert.True(t, row.Questions[0].TypedWithOptions, "a prompt that keeps notes takes both on one choice")
 		assert.Empty(t, row.Message, "a prompt that states no message has none")
 
 		encoded, err := json.Marshal(row)

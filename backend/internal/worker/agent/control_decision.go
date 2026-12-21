@@ -31,8 +31,7 @@ func QuestionOptionValue(option *leapmuxv1.QuestionOption) string {
 //     once, and a question that is not multiple-choice takes one at most.
 //   - Typed text only where the question permits it.
 //   - A question that is not multiple-choice takes an option or typed text,
-//     not both, unless the prompt keeps a note beside a selection: its one
-//     answer cannot be two things.
+//     not both: its one answer cannot be two things.
 //   - Every question has an answer: options within the question's counts,
 //     else typed text, else nothing where the question permits an empty
 //     answer. Text cannot complete a selection outside the counts.
@@ -59,7 +58,7 @@ func QuestionDecisionOf(input ControlAnswerInput) (*leapmuxv1.QuestionDecision, 
 		return nil, nil, InvalidControlDecision("the prompt asks %d questions, and the decision answers %d", len(questions), len(decision.GetAnswers()))
 	}
 	for i, question := range questions {
-		if err := checkQuestionAnswer(i+1, question, QuestionAnswerAt(decision, i), prompt.GetPreservesSelectionNotes()); err != nil {
+		if err := checkQuestionAnswer(i+1, question, QuestionAnswerAt(decision, i)); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -68,7 +67,7 @@ func QuestionDecisionOf(input ControlAnswerInput) (*leapmuxv1.QuestionDecision, 
 
 // checkQuestionAnswer checks the answer to question n. See
 // QuestionDecisionOf.
-func checkQuestionAnswer(n int, question *leapmuxv1.ControlQuestion, answer *leapmuxv1.QuestionAnswer, keepsNotes bool) error {
+func checkQuestionAnswer(n int, question *leapmuxv1.ControlQuestion, answer *leapmuxv1.QuestionAnswer) error {
 	selected := answer.GetSelected()
 	if len(selected) > 1 && !question.GetMultiSelect() {
 		return InvalidControlDecision("question %d takes one option", n)
@@ -85,7 +84,7 @@ func checkQuestionAnswer(n int, question *leapmuxv1.ControlQuestion, answer *lea
 	if typed && question.AllowCustomText != nil && !question.GetAllowCustomText() {
 		return InvalidControlDecision("question %d takes its options only", n)
 	}
-	if typed && len(selected) > 0 && !question.GetMultiSelect() && !keepsNotes {
+	if typed && len(selected) > 0 && !question.GetMultiSelect() {
 		return InvalidControlDecision("question %d takes one answer: an option or typed text, not both", n)
 	}
 	switch {

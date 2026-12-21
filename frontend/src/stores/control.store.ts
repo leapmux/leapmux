@@ -93,6 +93,34 @@ export function pendingQuestionCount(requests: readonly ControlRequest[]): numbe
   return requests.filter(request => request.nonBlocking).length
 }
 
+/**
+ * The pending non-blocking question requests shown together as one group when
+ * the reader opened the agent's questions and no blocking request is ahead.
+ *
+ * Returns an empty list when questions are closed, when a blocking request is
+ * ahead, or when the head request cannot be grouped (for example a payload
+ * fault or a delivered response awaiting recording, which stays shown alone).
+ */
+export function shownQuestionGroup(requests: readonly ControlRequest[], questionsOpen: boolean): ControlRequest[] {
+  if (!questionsOpen)
+    return []
+  const head = requests[0]
+  if (!head || !head.nonBlocking || head.payloadFault || head.prompt.kind !== 'question' || head.prompt.questions.length === 0)
+    return []
+  if (head.responseState === ControlResponseState.DELIVERED || head.responseState === ControlResponseState.UNCERTAIN)
+    return []
+  const sessionId = head.agentSessionId ?? ''
+  return requests.filter(
+    request => request.nonBlocking
+      && !request.payloadFault
+      && request.prompt.kind === 'question'
+      && request.prompt.questions.length > 0
+      && (request.agentSessionId ?? '') === sessionId
+      && request.responseState !== ControlResponseState.DELIVERED
+      && request.responseState !== ControlResponseState.UNCERTAIN,
+  )
+}
+
 interface ControlStoreState {
   pendingByAgent: Record<string, ControlRequest[]>
   questionsOpenByAgent: Record<string, boolean>

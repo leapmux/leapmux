@@ -37,7 +37,6 @@ describe('AskUserQuestionContent', () => {
         request={questionRequest('context-question', questions)}
         answerState={createControlAnswerState()}
         questions={questions}
-        preservesSelectionNotes={false}
       />
     ))
     await waitFor(() => expect(screen.getByTestId('control-question-context')).toHaveTextContent('Policy applies everywhere.'))
@@ -67,7 +66,6 @@ describe('AskUserQuestionContent', () => {
         request={questionRequest('markdown-context', questions)}
         answerState={createControlAnswerState()}
         questions={questions}
-        preservesSelectionNotes={false}
       />
     ))
     await settleWorkerReplies()
@@ -115,7 +113,6 @@ describe('AskUserQuestionContent', () => {
         request={questionRequest('styled-context', questions)}
         answerState={createControlAnswerState()}
         questions={questions}
-        preservesSelectionNotes={false}
       />
     ))
     const shown = screen.getByTestId('control-question-context')
@@ -156,7 +153,6 @@ describe('AskUserQuestionContent', () => {
         request={questionRequest('message-question', questions)}
         answerState={state}
         questions={questions}
-        preservesSelectionNotes={false}
         message="Set up the **service**."
       />
     ))
@@ -227,7 +223,7 @@ describe('trySubmitAskUserQuestion', () => {
     expect(editorContentRef.set).toHaveBeenCalledWith('')
   })
 
-  it('can preserve selected options when editor text is provider-specific notes', () => {
+  it('clears a single-select option when submitting custom text', () => {
     const state = createControlAnswerState({
       selections: {
         0: ['Build'],
@@ -245,15 +241,42 @@ describe('trySubmitAskUserQuestion', () => {
           ],
         },
       ],
-      'note for selected option',
+      'custom answer',
       onSubmit,
-      undefined,
-      true,
     )
 
     expect(submitted).toBe(true)
     expect(onSubmit).toHaveBeenCalledOnce()
-    expect(state.customTexts()[0]).toBe('note for selected option')
+    expect(state.customTexts()[0]).toBe('custom answer')
+    expect(state.selections()[0]).toEqual([])
+  })
+
+  it('preserves selected options beside custom text on multi-select questions', () => {
+    const state = createControlAnswerState({
+      selections: {
+        0: ['Build'],
+      },
+    })
+    const onSubmit = vi.fn()
+    const submitted = trySubmitAskUserQuestion(
+      state,
+      [
+        {
+          header: 'Task',
+          question: 'Pick tasks',
+          multiSelect: true,
+          options: [
+            { label: 'Build' },
+          ],
+        },
+      ],
+      'extra task',
+      onSubmit,
+    )
+
+    expect(submitted).toBe(true)
+    expect(onSubmit).toHaveBeenCalledOnce()
+    expect(state.customTexts()[0]).toBe('extra task')
     expect(state.selections()[0]).toEqual(['Build'])
   })
 })
@@ -282,7 +305,6 @@ describe('questions that accept selected options only', () => {
       <AskUserQuestionActions
         request={questionRequest('select-only', questions)}
         questions={questions}
-        preservesSelectionNotes={false}
         answerState={state}
         hasEditorContent={true}
         onTriggerSend={() => {}}
@@ -573,7 +595,6 @@ describe('AskUserQuestionActions', () => {
             ],
           },
         ]}
-        preservesSelectionNotes={false}
         onDecide={vi.fn()}
         hasEditorContent={false}
         onTriggerSend={vi.fn()}
@@ -697,7 +718,7 @@ describe('trySubmitAskUserQuestion selection limits', () => {
     const submit = vi.fn()
     expect(trySubmitAskUserQuestion(state, [
       question(minimum, maximum),
-    ], '', submit, undefined, true)).toBe(allowed)
+    ], '', submit)).toBe(allowed)
     expect(submit).toHaveBeenCalledTimes(allowed ? 1 : 0)
     expect(state.selections()[0]).toEqual(selected)
   })
@@ -750,7 +771,7 @@ describe('trySubmitAskUserQuestion selection limits', () => {
     const submit = vi.fn()
     expect(trySubmitAskUserQuestion(state, [
       question(2, 3),
-    ], 'Native note', submit, undefined, true)).toBe(false)
+    ], 'Native note', submit)).toBe(false)
     expect(submit).not.toHaveBeenCalled()
     expect(state.selections()[0]).toEqual(['One'])
     expect(state.customTexts()[0]).toBe('Native note')
@@ -768,7 +789,7 @@ describe('trySubmitAskUserQuestion selection limits', () => {
         ...question(2, 3),
         allowEmpty: true,
       },
-    ], '', submit, undefined, true)).toBe(false)
+    ], '', submit)).toBe(false)
     expect(submit).not.toHaveBeenCalled()
     expect(state.selections()[0]).toEqual(['One'])
   })
@@ -789,7 +810,7 @@ describe('trySubmitAskUserQuestion selection limits', () => {
     expect(trySubmitAskUserQuestion(state, [
       question(1, 1),
       question(2, 3),
-    ], '', submit, editor, true)).toBe(false)
+    ], '', submit, editor)).toBe(false)
     expect(state.currentPage()).toBe(1)
     expect(editor.set).toHaveBeenCalledWith('')
     expect(state.selections()).toEqual({
@@ -822,8 +843,8 @@ describe('AskUserQuestionContent selection limits', () => {
     const submit = vi.fn().mockResolvedValue(undefined)
     render(() => (
       <>
-        <AskUserQuestionContent request={request} answerState={state} questions={questions} preservesSelectionNotes={false} />
-        <AskUserQuestionActions request={request} answerState={state} questions={questions} preservesSelectionNotes={false} agentProvider={AgentProvider.MUSE_CODE} onDecide={vi.fn()} hasEditorContent={hasEditorContent} onTriggerSend={vi.fn()} onSubmitAnswers={submit} onReject={vi.fn()} />
+        <AskUserQuestionContent request={request} answerState={state} questions={questions} />
+        <AskUserQuestionActions request={request} answerState={state} questions={questions} agentProvider={AgentProvider.MUSE_CODE} onDecide={vi.fn()} hasEditorContent={hasEditorContent} onTriggerSend={vi.fn()} onSubmitAnswers={submit} onReject={vi.fn()} />
       </>
     ))
     return { state, submit }

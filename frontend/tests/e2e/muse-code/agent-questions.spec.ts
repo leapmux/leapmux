@@ -46,7 +46,10 @@ museTest('returns the selected native answer and retains it after reload', async
 
 for (const multiSelect of [false, true]) {
   const mode = multiSelect ? 'multiple' : 'single'
-  for (const kind of ['selected', 'typed', 'noted'] as const) {
+  const kinds = multiSelect
+    ? (['selected', 'typed', 'noted'] as const)
+    : (['selected', 'typed'] as const)
+  for (const kind of kinds) {
     museTest(`returns the ${kind} native ${mode} answer and keeps its saved response after reload`, async ({ native }) => {
       const { result, request } = await exerciseQuestionAnswer(native, {
         questions: [

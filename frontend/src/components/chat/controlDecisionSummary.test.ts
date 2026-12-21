@@ -256,8 +256,7 @@ describe('controlDecisionSummary', () => {
       ]))).toEqual(label('Which color do you prefer?: Blue\nWhich sizes?: Large, Small'))
     })
 
-    // A multiple choice holds its typed text as one more answer, and a prompt that
-    // keeps a note beside a selection holds the note after it.
+    // A multiple choice holds its typed text as one more answer.
     it('reads typed text after the chosen options', () => {
       expect(summary(prompt(sizes), questions([
         {
@@ -266,17 +265,6 @@ describe('controlDecisionSummary', () => {
         },
       ])))
         .toEqual(label('Which sizes?: Small, Medium'))
-      expect(summary({
-        kind: 'question',
-        questions: [color],
-        preservesSelectionNotes: true,
-      }, questions([
-        {
-          selected: ['r'],
-          customText: 'Keep it dark.',
-        },
-      ])))
-        .toEqual(label('Which color do you prefer?: Red, Keep it dark.'))
       expect(summary(prompt(color), questions([
         { customText: 'Green' },
       ])))

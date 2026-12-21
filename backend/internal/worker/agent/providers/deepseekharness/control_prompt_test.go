@@ -146,7 +146,7 @@ func TestReadControlRequest_DeepseekHarnessRefusesAControlThatItCannotRead(t *te
 	// The question recognizer claims a user-questions request first, so one
 	// whose every record is unreadable is a question with nothing to answer.
 	agenttest.RequireProto(t, &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Question{Question: &leapmuxv1.QuestionPrompt{
-		Questions: []*leapmuxv1.ControlQuestion{}, PreservesSelectionNotes: true,
+		Questions: []*leapmuxv1.ControlQuestion{},
 	}}}, deepseekHarnessPrompt(t, deepseekHarnessUserQuestions([]any{nil})))
 	assert.Nil(t, deepseekHarnessPrompt(t, deepseekHarnessUserQuestions(nil)).GetPlan(), "a request with no readable question is no plan")
 }
@@ -163,7 +163,6 @@ func TestReadControlRequest_DeepseekHarnessPreservesNativeQuestionIdsAndOptionLa
 			Id: "native-question", Question: "Choose a result.", Header: "Result", MultiSelect: true,
 			Options: []*leapmuxv1.QuestionOption{first, deepseekHarnessOption("Second")},
 		}},
-		PreservesSelectionNotes: true,
 	}}}, deepseekHarnessPrompt(t, deepseekHarnessUserQuestions([]any{map[string]any{
 		"id": "native-question", "question": "Choose a result.", "header": "Result", "multiSelect": true,
 		"options": []any{map[string]any{"label": "First", "description": "Use the first result."}, map[string]any{"label": "Second"}},
@@ -174,8 +173,7 @@ func TestReadControlRequest_DeepseekHarnessPreservesNativeQuestionIdsAndOptionLa
 // object reads its own `questions`.
 func TestReadControlRequest_DeepseekHarnessKeepsAFreeTextQuestionAndDropsMalformedRecords(t *testing.T) {
 	agenttest.RequireProto(t, &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Question{Question: &leapmuxv1.QuestionPrompt{
-		Questions:               []*leapmuxv1.ControlQuestion{{Id: "empty-options", Question: "Enter text.", Options: []*leapmuxv1.QuestionOption{}}},
-		PreservesSelectionNotes: true,
+		Questions: []*leapmuxv1.ControlQuestion{{Id: "empty-options", Question: "Enter text.", Options: []*leapmuxv1.QuestionOption{}}},
 	}}}, deepseekHarnessPrompt(t, map[string]any{"event": contracts.DeepseekHarnessControlEventUserQuestions, "questions": []any{
 		nil,
 		"invalid",
@@ -281,13 +279,13 @@ func deepseekHarnessTwoQuestions() map[string]any {
 
 func TestAnswerControlRequest_DeepseekHarnessSendsNativeSelectionsAndCustomText(t *testing.T) {
 	got, err := deepseekHarnessAnswer(t, deepseekHarnessTwoQuestions(), agenttest.QuestionDecision(
-		&leapmuxv1.QuestionAnswer{Selected: []string{"First"}, CustomText: "  Native note.  "},
-		&leapmuxv1.QuestionAnswer{Selected: []string{"First", "Second"}},
+		&leapmuxv1.QuestionAnswer{Selected: []string{"First"}},
+		&leapmuxv1.QuestionAnswer{Selected: []string{"First", "Second"}, CustomText: "  Native note.  "},
 	))
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"type":"control_response","response":{"subtype":"success","request_id":"native-event","response":{"behavior":"allow","answers":[
-		{"id":"single","selected":["First"],"custom":"Native note."},
-		{"id":"multi","selected":["First","Second"]}
+		{"id":"single","selected":["First"]},
+		{"id":"multi","selected":["First","Second"],"custom":"Native note."}
 	]}}}`, string(got.Content))
 
 	got, err = deepseekHarnessAnswer(t, deepseekHarnessTwoQuestions(), agenttest.QuestionDecision(
@@ -404,7 +402,7 @@ func TestAnswerControlRequest_DeepseekHarnessAnswersReachTheRuntimeAsItsOutcome(
 	assert.Equal(t, map[string]any{"kind": "result", "value": map[string]any{"answers": []any{map[string]any{"id": "plan-review", "selected": []any{"Approve"}}}}},
 		outcomeOf(t, contracts.DeepseekHarnessControlEventUserQuestions, threeWays, agenttest.PlanDecision(&leapmuxv1.PlanDecision{Approve: true, ChoiceId: "Approve"})))
 
-	questions := map[string]any{"questions": []any{map[string]any{"id": "q", "question": "Pick.", "options": []any{map[string]any{"label": "A"}}}}}
+	questions := map[string]any{"questions": []any{map[string]any{"id": "q", "question": "Pick.", "multiSelect": true, "options": []any{map[string]any{"label": "A"}}}}}
 	assert.Equal(t, map[string]any{"kind": "result", "value": map[string]any{"answers": []any{map[string]any{"id": "q", "selected": []any{"A"}, "custom": "why"}}}},
 		outcomeOf(t, contracts.DeepseekHarnessControlEventUserQuestions, questions, agenttest.QuestionDecision(&leapmuxv1.QuestionAnswer{Selected: []string{"A"}, CustomText: " why "})))
 	assert.Equal(t, map[string]any{"kind": "next"},

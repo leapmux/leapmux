@@ -5,7 +5,7 @@ import { createRoot } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 import { ControlPromptSchema, PermissionPromptSchema } from '~/generated/proto/leapmux/v1/agent_control_pb'
 import { AgentControlRequestSchema, AgentProvider, ControlResponseState } from '~/generated/proto/leapmux/v1/agent_pb'
-import { createControlStore, pendingQuestionCount, requestInstanceId, shownControlRequest } from '~/stores/control.store'
+import { createControlStore, pendingQuestionCount, requestInstanceId, shownControlRequest, shownQuestionGroup } from '~/stores/control.store'
 import { testControlRequest } from '~/test-support/controlRequests'
 
 // claimToken defaults to a per-requestId token (so a re-add of the SAME id models a reconnect replay of
@@ -942,5 +942,46 @@ describe('createControlStore retireDeliveredRequest', () => {
       expect(store.questionsOpen('agent-1')).toBe(false)
       dispose()
     })
+  })
+})
+
+describe('shownQuestionGroup', () => {
+  const questionRequest = (requestId: string, overrides: Partial<ControlRequest> = {}): ControlRequest => testControlRequest({
+    requestId,
+    agentId: 'a1',
+    agentSessionId: 'session-1',
+    claimToken: `tok-${requestId}`,
+    nonBlocking: true,
+    prompt: {
+      kind: 'question',
+      questions: [
+        {
+          question: `Question ${requestId}`,
+          options: [
+            { label: 'Yes' },
+          ],
+        },
+      ],
+    },
+    ...overrides,
+  })
+
+  it('returns all answerable non-blocking questions of the head session when open', () => {
+    const q1 = questionRequest('q1')
+    const q2 = questionRequest('q2')
+    const otherSession = questionRequest('q3', { agentSessionId: 'session-2' })
+    const delivered = questionRequest('q4', { responseState: ControlResponseState.DELIVERED })
+
+    expect(shownQuestionGroup([q1, q2, otherSession, delivered], false)).toEqual([])
+    expect(shownQuestionGroup([q1, q2, otherSession, delivered], true)).toEqual([q1, q2])
+  })
+
+  it('returns empty when a blocking request is ahead or the head cannot be grouped', () => {
+    const blocking = testControlRequest({ requestId: 'b1', agentId: 'a1' })
+    const q1 = questionRequest('q1')
+    const faulted = questionRequest('q-fault', { payloadFault: 'malformed' })
+
+    expect(shownQuestionGroup([blocking, q1], true)).toEqual([])
+    expect(shownQuestionGroup([faulted, q1], true)).toEqual([])
   })
 })

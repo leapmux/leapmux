@@ -2488,6 +2488,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
           triggerSendRef={(fn) => { triggerSendRef.set(fn) }}
           focusRef={(fn) => { focusEditorRef.set(fn) }}
           onControlAnswer={withReaderInput(agentOps.handleControlAnswer)}
+          onControlAnswerGroup={withReaderInput(agentOps.handleControlAnswerGroup)}
           onQuestionsOpenChange={open => controlStore.setQuestionsOpen(agentId(), open)}
           onSettingChange={change => agentOps.handleAgentSettingChange(agentId(), change)}
           onInterrupt={() => agentOps.handleInterrupt(agentId())}

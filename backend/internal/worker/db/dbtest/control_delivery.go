@@ -44,11 +44,11 @@ func StoreControlResponse(ctx context.Context, database *sql.DB, answer db.Contr
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO control_response_payloads
 	(delivery_id, request_payload, response_content, resolved_content, plan_approval_settings,
-	execution_session_id, source_seq, reserved_seq, span_lines, follow_up, follow_up_kind, non_blocking, agent_session_id, input_id, decision)
-	VALUES (?, COALESCE(?, X''), COALESCE(?, X''), COALESCE(?, X''), COALESCE(?, X''), ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, X''))`,
+	execution_session_id, source_seq, reserved_seq, span_lines, follow_up, follow_up_kind, follow_up_order, non_blocking, agent_session_id, input_id, decision)
+	VALUES (?, COALESCE(?, X''), COALESCE(?, X''), COALESCE(?, X''), COALESCE(?, X''), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, X''))`,
 		answer.DeliveryID, answer.RequestPayload, answer.ResponseContent, answer.ResolvedContent,
 		answer.PlanApprovalSettings, answer.ExecutionSessionID, answer.SourceSeq, answer.ReservedSeq, spanLines,
-		answer.FollowUp, answer.FollowUpKind, answer.NonBlocking,
+		answer.FollowUp, answer.FollowUpKind, answer.FollowUpOrder, answer.NonBlocking,
 		answer.AgentSessionID, answer.InputID, answer.Decision)
 	if err != nil {
 		return err

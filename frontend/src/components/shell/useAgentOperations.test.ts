@@ -14,6 +14,7 @@ import { clearScheduleDraft, getScheduleDraft, setScheduleDraft } from '~/compon
 import { approvePlanDecision, permissionDecision } from '~/components/chat/controls/controlDecision'
 import { KEEP_WORKTREE } from '~/components/shell/closeTabOnWorker'
 import { useAgentOperations } from '~/components/shell/useAgentOperations'
+import { ControlDecisionSchema } from '~/generated/proto/leapmux/v1/agent_control_pb'
 import { AgentActivityState, AgentInfoSchema, AgentProvider, AnswerControlResponseSchema, ControlResponseState, RecordControlResponseResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { GitRepoStatusSchema, TabType, WorktreeAction } from '~/generated/proto/leapmux/v1/common_pb'
 import { TabTeardownState } from '~/generated/proto/leapmux/v1/worker_tab_pb'
@@ -72,6 +73,7 @@ vi.mock('~/api/workerRpc', async (importOriginal) => {
       interruptAgent: (...args: unknown[]) => mockInterruptAgent(...args),
       recordControlResponse: vi.fn(),
       answerControl: vi.fn(),
+      answerControlGroup: vi.fn(),
       updateAgentSettings: (...args: unknown[]) => mockUpdateAgentSettings(...args),
       updateAgentGoal: (...args: unknown[]) => mockUpdateAgentGoal(...args),
       approveAutoReviewDenial: (...args: unknown[]) => mockApproveAutoReviewDenial(...args),
@@ -1895,6 +1897,75 @@ describe('useAgentOperations', () => {
           await expect(ops.handleControlAnswer(pending, answer)).rejects.toBe(failure)
           expect(mockShowWarnToast).toHaveBeenCalledTimes(toastCount)
           expect(controlStore.getRequests('a1')[0]?.responseState).toBe(ControlResponseState.UNSPECIFIED)
+        }
+        finally {
+          dispose()
+        }
+      })
+    })
+  })
+
+  describe('handleControlAnswerGroup', () => {
+    const decision = create(ControlDecisionSchema, {
+      kind: {
+        case: 'question',
+        value: {
+          answers: [
+            {
+              selected: ['Red'],
+              customText: '',
+            },
+          ],
+        },
+      },
+    })
+    const pendingQuestion = (requestId: string, claimToken: string): ControlRequest => testControlRequest({
+      requestId,
+      agentId: 'a1',
+      claimToken,
+      nonBlocking: true,
+      prompt: {
+        kind: 'question',
+        questions: [
+          {
+            question: `Q ${requestId}`,
+            options: [
+              { label: 'Red' },
+            ],
+          },
+        ],
+      },
+    })
+
+    it('sends one AnswerControlGroup RPC and removes every answered request on completion', async () => {
+      await createRoot(async (dispose) => {
+        try {
+          const { ops, controlStore } = setup()
+          const q1 = pendingQuestion('q1', 'tok-1')
+          const q2 = pendingQuestion('q2', 'tok-2')
+          controlStore.addRequest('a1', q1)
+          controlStore.addRequest('a1', q2)
+          vi.mocked(workerAgent.answerControlGroup).mockResolvedValueOnce({
+            state: ControlResponseState.COMPLETED,
+            error: '',
+          } as never)
+
+          await expect(ops.handleControlAnswerGroup([
+            { request: q1, decision },
+            { request: q2, decision },
+          ])).resolves.toBe(true)
+
+          expect(workerAgent.answerControlGroup).toHaveBeenCalledWith(
+            expect.any(String),
+            expect.objectContaining({
+              agentId: 'a1',
+              items: [
+                { requestId: 'q1', claimToken: 'tok-1', decision },
+                { requestId: 'q2', claimToken: 'tok-2', decision },
+              ],
+            }),
+          )
+          expect(controlStore.getRequests('a1')).toEqual([])
         }
         finally {
           dispose()

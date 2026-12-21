@@ -1,7 +1,7 @@
 import type { NewTabTarget } from './AppShellDialogs'
 import type { TabContext } from './tabContext'
 import type { TabCreationCoordinator } from './useTabCreation'
-import type { ControlAnswerHandler } from '~/components/chat/controls/types'
+import type { ControlAnswerGroupHandler, ControlAnswerHandler } from '~/components/chat/controls/types'
 import type { ProviderSettingChange } from '~/components/chat/providerSettings'
 import type { WorktreeCloseChoice } from '~/components/shell/closeTabOnWorker'
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
@@ -260,6 +260,43 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
       throw new ControlResponseDeliveryError(response.state, response.error)
     if (response.state === ControlResponseState.COMPLETED || response.state === ControlResponseState.CANCELED) {
       props.controlStore.removeRequest(agentId, requestId, request.claimToken)
+      return true
+    }
+    return false
+  }
+
+  const handleControlAnswerGroup: ControlAnswerGroupHandler = async (entries) => {
+    if (entries.length === 0)
+      return false
+    if (entries.length === 1) {
+      const only = entries[0]!
+      return handleControlAnswer(only.request, { kind: 'decision', decision: only.decision })
+    }
+    props.forceScrollToBottom?.()
+    const agentId = entries[0]!.request.agentId
+    const workerId = getAgentWorkerId(agentId)
+    let response
+    try {
+      response = await workerAgent.answerControlGroup(workerId, {
+        agentId,
+        items: entries.map(entry => ({
+          requestId: entry.request.requestId,
+          claimToken: entry.request.claimToken ?? '',
+          decision: entry.decision,
+        })),
+        clientId: getTabInstanceId(),
+      })
+    }
+    catch (error) {
+      for (const entry of entries)
+        props.controlStore.setResponseState(entry.request, ControlResponseState.UNSPECIFIED)
+      throw error
+    }
+    if (response.error)
+      throw new ControlResponseDeliveryError(response.state, response.error)
+    if (response.state === ControlResponseState.COMPLETED || response.state === ControlResponseState.CANCELED) {
+      for (const entry of entries)
+        props.controlStore.removeRequest(entry.request.agentId, entry.request.requestId, entry.request.claimToken)
       return true
     }
     return false
@@ -628,6 +665,7 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
     openAgentInWorkspace,
     handleOpenAgent,
     handleControlAnswer,
+    handleControlAnswerGroup,
     handleInterrupt,
     updateGoal,
     handleGoalAction,

@@ -1533,7 +1533,8 @@ func (g dispatchGate) admits(allowPaused, requireActive bool) dispatchRefusal {
 	}
 	// A recorded approval permits the context replacement that the old turn waits for.
 	// Ordinary input and unconfirmed approvals still wait for that turn to end.
-	if !g.ApprovalsComplete || g.ApprovalSources > 1 {
+	// Grouped question answers link multiple completed control_response_answers rows to one input.
+	if !g.ApprovalsComplete || (g.ApprovalSources > 1 && g.Head.Kind != leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_QUESTION_ANSWER) {
 		return dispatchRefusedNotReady
 	}
 	// A head that REPLACES the turn needs exactly one recorded approval, whether or not

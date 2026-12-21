@@ -73,20 +73,23 @@ func (svc *Service) resolveControlInput(item inputqueue.DispatchItem, currentAge
 		// Nothing reached the provider, and a later read can succeed.
 		return controlInput{}, notReadyStoreFault(fmt.Errorf("read the control responses for this input: %w", err))
 	}
-	if len(sources) > 1 {
+	if len(sources) > 1 && item.Kind != leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_QUESTION_ANSWER {
 		return controlInput{}, errors.New("the input matches more than one control response")
 	}
-	if len(sources) == 1 {
-		source := &sources[0]
-		if source.State != storedStateCompleted {
-			// The queue can read the input before the approval reaches COMPLETED.
-			// Retain it for a later attempt instead of permanently rejecting it.
-			return controlInput{}, notReadyInput(errors.New("the input's approval is not recorded yet"))
+	if len(sources) > 0 {
+		for i := range sources {
+			source := &sources[i]
+			if source.State != storedStateCompleted {
+				// The queue can read the input before the approval reaches COMPLETED.
+				// Retain it for a later attempt instead of permanently rejecting it.
+				return controlInput{}, notReadyInput(errors.New("the input's approval is not recorded yet"))
+			}
+			check := controlInput{source: source}
+			if err := check.validateSession(currentAgent); err != nil {
+				return controlInput{}, err
+			}
 		}
-		resolved.source = source
-		if err := resolved.validateSession(currentAgent); err != nil {
-			return controlInput{}, err
-		}
+		resolved.source = &sources[0]
 	}
 	if item.PrepareContext && item.Kind == leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_PLAN_EXECUTION && resolved.source == nil {
 		return controlInput{}, errors.New("the context replacement has no recorded approval")
@@ -98,23 +101,34 @@ func (svc *Service) resolveControlInput(item inputqueue.DispatchItem, currentAge
 		if resolved.source == nil {
 			return controlInput{}, errAnswerHasNoQuestion
 		}
-		payload, err := svc.Queries.GetControlResponseRequestPayloadForInput(bgCtx(), db.GetControlResponseRequestPayloadForInputParams{
+		rows, err := svc.Queries.GetControlResponseQuestionAnswersForInput(bgCtx(), db.GetControlResponseQuestionAnswersForInputParams{
 			AgentID: item.AgentID, InputID: item.ID,
 		})
-		if storeFault(err) {
-			return controlInput{}, notReadyStoreFault(fmt.Errorf("read the control request for this answer: %w", err))
-		}
 		if err != nil {
-			// The source read above found the row, so a delete removed it
+			return controlInput{}, notReadyStoreFault(fmt.Errorf("read the control requests for this answer: %w", err))
+		}
+		if len(rows) == 0 {
+			// The source read above found the row(s), so a delete removed them
 			// between the two reads.
 			return controlInput{}, errAnswerHasNoQuestion
 		}
-		reply, err := svc.Agents.Registry().Plugin(currentAgent.AgentProvider).QuestionReply(payload, item.Text)
+		items := make([]agent.QuestionReplyItem, len(rows))
+		for i, row := range rows {
+			answerText := row.FollowUp
+			if answerText == "" && len(rows) == 1 {
+				answerText = item.Text
+			}
+			items[i] = agent.QuestionReplyItem{
+				RequestPayload: row.RequestPayload,
+				Answer:         answerText,
+			}
+		}
+		reply, err := svc.Agents.Registry().Plugin(currentAgent.AgentProvider).QuestionReply(items)
 		if err != nil {
 			return controlInput{}, err
 		}
-		resolved.text = reply
-		resolved.supplementalContent, err = agent.EncodeMessageSupplement(agent.MessageContent{Supplemental: payload})
+		resolved.text = reply.Text
+		resolved.supplementalContent, err = agent.EncodeMessageSupplement(agent.MessageContent{Supplemental: reply.Supplemental})
 		if err != nil {
 			return controlInput{}, fmt.Errorf("encode the question source: %w", err)
 		}

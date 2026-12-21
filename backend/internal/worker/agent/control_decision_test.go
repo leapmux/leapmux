@@ -73,13 +73,7 @@ func TestQuestionDecisionOf(t *testing.T) {
 		assert.ErrorIs(t, err, ErrInvalidControlDecision, name)
 	}
 
-	// A prompt that keeps a note beside a selection takes both on one choice.
-	notes := questionInput(questions, answers(&leapmuxv1.QuestionAnswer{Selected: []string{"A"}, CustomText: "note"}, pick("X"), pick("Z")))
-	notes.Prompt.GetQuestion().PreservesSelectionNotes = true
-	_, _, err := QuestionDecisionOf(notes)
-	assert.NoError(t, err, "a note beside the option of one choice")
-
-	_, _, err = QuestionDecisionOf(questionInput(nil, answers()))
+	_, _, err := QuestionDecisionOf(questionInput(nil, answers()))
 	assert.ErrorContains(t, err, "asks no question", "only a cancel answers a prompt of no question")
 	_, _, err = QuestionDecisionOf(questionInput(nil, &leapmuxv1.QuestionDecision{Cancelled: true}))
 	assert.NoError(t, err)

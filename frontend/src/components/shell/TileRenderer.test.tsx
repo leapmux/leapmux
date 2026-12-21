@@ -366,6 +366,7 @@ interface RenderRendererOptions {
   onNewTerminalAdvanced?: () => void
   onNewBrowser?: () => void
   handleControlAnswer?: (...args: unknown[]) => unknown
+  handleControlAnswerGroup?: (...args: unknown[]) => unknown
   handleRetryTurn?: (...args: unknown[]) => unknown
   handleInterrupt?: (...args: unknown[]) => unknown
   chatStore?: ReturnType<typeof createChatStore>
@@ -492,6 +493,7 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
           handleDeleteMessage: () => {},
           handleControlResponse: () => {},
           handleControlAnswer: options.handleControlAnswer ?? (() => {}),
+          handleControlAnswerGroup: options.handleControlAnswerGroup ?? (() => {}),
           handleAgentSettingChange: () => {},
           handleInterrupt: options.handleInterrupt ?? (() => {}),
           handleRetryTurn: options.handleRetryTurn ?? (() => {}),

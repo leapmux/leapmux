@@ -99,6 +99,20 @@ type ChildCapabilities struct {
 	AcceptsInterrupt bool
 }
 
+// QuestionReplyItem pairs one stored non-blocking question payload with the
+// user's answer to it.
+type QuestionReplyItem struct {
+	RequestPayload json.RawMessage
+	Answer         string
+}
+
+// QuestionReplyResult is the single native input and transcript supplement
+// built for one or more answered non-blocking questions.
+type QuestionReplyResult struct {
+	Text         string
+	Supplemental json.RawMessage
+}
+
 // Provider bundles the per-provider wire-format hooks the service
 // layer invokes without holding a running-agent reference. Plugins are
 // stateless and shared across goroutines — a single instance per provider.
@@ -161,9 +175,10 @@ type Provider interface {
 	// persisted alongside it (plus plan-mode metadata), but the service owns
 	// persistence, control-request deletion, option changes, and process I/O.
 	ResolveControlResponse(ctx ControlResponseContext) ControlResponseResolution
-	// QuestionReply turns the answer to a question that the provider published
-	// without waiting into the input that the provider reads. It is pure: no I/O.
-	QuestionReply(requestPayload json.RawMessage, answer string) (string, error)
+	// QuestionReply turns the answers to one or more questions that the provider
+	// published without waiting into the single input that the provider reads
+	// and the supplement that the transcript displays. It is pure: no I/O.
+	QuestionReply(items []QuestionReplyItem) (QuestionReplyResult, error)
 	// ControlResponseRequestID extracts the stored-control-request lookup id from a raw
 	// control response, so the service can find the pending control_request row to
 	// answer. Both wire shapes it reads -- the neutral approve/reject envelope
@@ -406,8 +421,8 @@ var ErrQuestionReplyUnsupported = errors.New("the provider publishes no question
 
 // QuestionReply defaults to ErrQuestionReplyUnsupported: a provider that
 // publishes no LeapMux-owned question receives no answer to one.
-func (ProviderDefaults) QuestionReply(json.RawMessage, string) (string, error) {
-	return "", ErrQuestionReplyUnsupported
+func (ProviderDefaults) QuestionReply([]QuestionReplyItem) (QuestionReplyResult, error) {
+	return QuestionReplyResult{}, ErrQuestionReplyUnsupported
 }
 
 func (ProviderDefaults) ResolveProviderData(content MessageContent) []byte {

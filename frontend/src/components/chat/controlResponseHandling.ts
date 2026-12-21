@@ -1,6 +1,6 @@
 import type { Accessor } from 'solid-js'
 import type { FileAttachment } from './attachments'
-import type { ControlAnswer, ControlAnswerHandler, ControlAnswerSeed, ControlAnswerState, ControlDecisionSender, EditorContentRef } from './controls/types'
+import type { ControlAnswer, ControlAnswerGroupEntry, ControlAnswerGroupHandler, ControlAnswerHandler, ControlAnswerSeed, ControlAnswerState, ControlDecisionSender, EditorContentRef } from './controls/types'
 import type { ControlPrompt } from './model/controlPrompt'
 import type { ControlQuestion } from './model/question'
 import type { ProviderSettingChangeHandler } from './providerSettings'
@@ -15,9 +15,9 @@ import { localStorageDrop, localStorageLoad, localStorageStore, PREFIX_CONTROL_S
 import { clearDraft } from '~/lib/editor/draftPersistence'
 import { isObject } from '~/lib/jsonPick'
 import { activityInterruptsWork } from '~/stores/agentActivity.store'
-import { controlRequestProvider, pendingQuestionCount, requestInstanceId, shownControlRequest } from '~/stores/control.store'
+import { controlRequestProvider, pendingQuestionCount, requestInstanceId, shownControlRequest, shownQuestionGroup } from '~/stores/control.store'
 import { trySubmitAskUserQuestion } from './controls/AskUserQuestionControl'
-import { composerDecision, questionDecision, typedWithOptions } from './controls/controlDecision'
+import { cancelQuestionDecision, composerDecision, questionDecision, questionDecisionFromSlice, typedWithOptions } from './controls/controlDecision'
 import { ReportedControlResponseError } from './controls/controlResponseError'
 import { canAnswerControlRequest, canSendControlResponse } from './controls/controlResponseState'
 import { decidePlanModeToggle } from './planModeToggle'
@@ -37,6 +37,8 @@ export interface ControlResponseHandlingProps {
   onQuestionsOpenChange?: ((open: boolean) => void) | undefined
   /** Delivers ONE answer for a request instance. See `ControlAnswerHandler`. */
   onControlAnswer?: ControlAnswerHandler | undefined
+  /** Delivers answers for a group of pending non-blocking questions as one response. */
+  onControlAnswerGroup?: ControlAnswerGroupHandler | undefined
   onSettingChange?: ProviderSettingChangeHandler | undefined
   onSendMessage: (content: string, attachments?: FileAttachment[]) => void | Promise<void>
   settingsLoading?: boolean | undefined
@@ -53,11 +55,21 @@ export interface ControlResponseHandlingProps {
   canInterrupt?: boolean | undefined
 }
 
+export interface QuestionGroupPage {
+  request: ControlRequest
+  question: ControlQuestion
+  questionIndex: number
+}
+
 export interface ControlResponseHandlingResult {
   activeControlRequest: Accessor<ControlRequest | null>
+  /** Pending non-blocking question requests shown together as one group. */
+  activeQuestionGroup: Accessor<ControlRequest[]>
+  /** The active page's backing request when showing a non-blocking question group. */
+  activeQuestionPage: Accessor<QuestionGroupPage | undefined>
   /** How many non-blocking questions wait behind the composer. */
   pendingQuestionCount: Accessor<number>
-  /** Show the oldest waiting question in place of the normal composer. */
+  /** Show the waiting question(s) in place of the normal composer. */
   openQuestions: () => void
   /** Restore the normal composer and let the questions wait again. */
   closeQuestions: () => void
@@ -80,6 +92,10 @@ export interface ControlResponseHandlingResult {
   handleSend: (content: string, chord?: SendChord) => boolean | void | Promise<boolean | void>
   /** Builds the sender of decisions for ONE request instance. See `decideFor` below. */
   decideFor: (request: ControlRequest) => ControlDecisionSender
+  /** Submits the active question or grouped non-blocking questions as one response. */
+  submitQuestionGroup: () => Promise<void>
+  /** Cancels a blocking question, or skips only the current page in a non-blocking group. */
+  rejectQuestion: (message: string) => Promise<void>
   recordResponse: (request: ControlRequest) => Promise<void>
   togglePlanMode: () => void
 }
@@ -187,18 +203,54 @@ export function useControlResponseHandling(
   // it is blocking, or when it is non-blocking and the reader opened the
   // questions.
   const activeControlRequest = createMemo(() => shownControlRequest(props.controlRequests ?? [], props.questionsOpen ?? false))
+  const activeQuestionGroup = createMemo(
+    () => shownQuestionGroup(props.controlRequests ?? [], props.questionsOpen ?? false),
+    undefined,
+    {
+      equals: (prev, next) => prev.length === next.length && prev.every((item, idx) => item === next[idx]),
+    },
+  )
   const questionCount = createMemo(() => pendingQuestionCount(props.controlRequests ?? []))
   const openQuestions = () => props.onQuestionsOpenChange?.(true)
   const closeQuestions = () => props.onQuestionsOpenChange?.(false)
-  // The provider of the active request, and the prompt that the Worker read from it.
-  // Derived ONCE here, for the composer and for both halves of the banner.
-  const activeProvider = createMemo(() => controlRequestProvider(activeControlRequest(), props.agent?.agentProvider))
-  const activeSurface = createMemo(() => activeControlRequest()?.prompt)
-
   /** The question prompt of ONE request instance, or undefined for another kind. */
   const questionFor = (request: ControlRequest) => request.prompt.kind === 'question'
     ? request.prompt
     : undefined
+  const activeQuestionPages = createMemo<QuestionGroupPage[]>(() => {
+    const group = activeQuestionGroup()
+    if (group.length === 0)
+      return []
+    const pages: QuestionGroupPage[] = []
+    for (const request of group) {
+      const prompt = questionFor(request)
+      if (!prompt)
+        continue
+      prompt.questions.forEach((question, questionIndex) => {
+        pages.push({ request, question, questionIndex })
+      })
+    }
+    return pages
+  })
+  const activeQuestionPage = createMemo<QuestionGroupPage | undefined>(() => {
+    const pages = activeQuestionPages()
+    if (pages.length === 0)
+      return undefined
+    return pages[answerState.currentPage()] ?? pages[0]
+  })
+  // The provider of the active request, and the prompt that the Worker read from it.
+  // Derived ONCE here, for the composer and for both halves of the banner.
+  const activeProvider = createMemo(() => controlRequestProvider(activeControlRequest(), props.agent?.agentProvider))
+  const activeSurface = createMemo<ControlPrompt | undefined>(() => {
+    const group = activeQuestionGroup()
+    if (group.length > 1) {
+      return {
+        kind: 'question',
+        questions: activeQuestionPages().map(page => page.question),
+      }
+    }
+    return activeControlRequest()?.prompt
+  })
 
   const isAskUserQuestion = createMemo(() => activeSurface()?.kind === 'question')
   const editorPurpose = createMemo(() => {
@@ -214,18 +266,19 @@ export function useControlResponseHandling(
       return 'none'
     // The Worker states the purpose. A question page that takes its options only
     // offers no editor, whatever the purpose of the prompt.
-    if (questionFor(request)?.questions[answerState.currentPage()]?.allowCustomText === false)
+    const surface = activeSurface()
+    if (surface?.kind === 'question' && surface.questions[answerState.currentPage()]?.allowCustomText === false)
       return 'none'
     return request.editorRole
   })
   const editorTextReplacesOptions = createMemo(() => {
     if (editorPurpose() === 'none')
       return false
-    const request = activeControlRequest()
-    const question = request
-      ? questionFor(request)
+    const surface = activeSurface()
+    const question = surface?.kind === 'question'
+      ? surface
       : undefined
-    return !question || !typedWithOptions(question.questions[answerState.currentPage()], question.preservesSelectionNotes ?? false)
+    return !question || !typedWithOptions(question.questions[answerState.currentPage()])
   })
   const editorPlaceholder = createMemo(() => {
     switch (editorPurpose()) {
@@ -262,17 +315,45 @@ export function useControlResponseHandling(
   const answerKey = (request: ControlRequest): AsyncLocalKey =>
     `${PREFIX_CONTROL_STATE}${request.agentId}:${requestInstanceId(request)}`
 
-  // The request whose answer `answerState` holds right now. The restore effect
-  // below assigns it; the persist effect reads it. See both for why.
+  // The request whose answer `answerState` holds right now (when not in a
+  // non-blocking question group). The restore effect below assigns it; the
+  // persist effect reads it.
   let answerOwner: ControlRequest | null = null
+
+  // The non-blocking question requests currently grouped into `answerState`,
+  // along with each flat page's `<instanceId>:<questionIndex>` identity so
+  // appending or skipping a question remaps surviving pages without losing drafts.
+  let groupOwner: ControlRequest[] = []
+  let groupPageKeys: string[] = []
 
   // The request a restore is currently READING for, or null when none is. The
   // persist effect skips ONE write while it is set; see both effects for why.
   let restoringFor: ControlRequest | null = null
 
+  // Instance IDs of grouped requests whose persisted answers are currently
+  // being read asynchronously, so the persist effect does not overwrite them
+  // with blanks while sibling pages change.
+  const restoringGroupIds = new Set<string>()
+  // Instance IDs of grouped requests whose drafts were just cleaned up after
+  // answering/skipping, so the deferred persist effect does not re-create their
+  // storage keys before the remap effect drops them from `groupOwner`.
+  const cleanedGroupIds = new Set<string>()
+
   // Bumped per restore, so a read that resolves after a newer one started
   // neither applies its answers nor clears the newer run's `restoringFor`.
   let restoreToken = 0
+
+  const pageKeysForGroup = (group: readonly ControlRequest[]): string[] => {
+    const keys: string[] = []
+    for (const req of group) {
+      const count = questionFor(req)?.questions.length ?? 0
+      const inst = requestInstanceId(req)
+      for (let q = 0; q < count; q++) {
+        keys.push(`${inst}:${q}`)
+      }
+    }
+    return keys
+  }
 
   /** The answer state as one record, which is also what gets persisted. */
   const currentAnswer = (): ControlAnswerSeed => ({
@@ -304,56 +385,218 @@ export function useControlResponseHandling(
     })
   }
 
-  // Reset the user's in-progress answer when the active request INSTANCE changes.
-  //
-  // The dependency is the request, not its ID. The agent reuses a request_id,
-  // and the store admits a second instance of that ID with a different payload
-  // (see `addRequest` in `control.store.ts`). An ID dependency does not notify
-  // for that swap, so the new instance inherits the answers of the instance
-  // that the user already answered, and one Submit sends them.
-  //
-  // `activeControlRequest` is a memo, so it still absorbs the repeated store
-  // writes that an ID memo absorbed before. `controlStore.clearAgent` during a
-  // WebSocket reconnect installs a fresh empty list, and the memo reports the
-  // same `null` for it. Without that gate the effect resets `hasContent` and
-  // disables the send button after a page refresh.
-  //
-  // NOTE: Do NOT call setHasContent(false) here.  The MarkdownEditor's
-  // controlRequestId swap effect is the authoritative source for editor
-  // content state — it loads the correct draft and calls onContentChange.
-  // Resetting hasContent here races with the MarkdownEditor and causes the
-  // "Send feedback" button to disappear after a tab switch (A → B → A).
-  //
-  // The effect also records WHOSE answer `answerState` now holds, for the persist
-  // effect below.
+  const applyGroupQuestionDefaults = (group: readonly ControlRequest[]) => {
+    let offset = 0
+    answerState.setSelections((previous) => {
+      let next = previous
+      for (const req of group) {
+        const questions = questionFor(req)?.questions ?? []
+        questions.forEach((question, qIdx) => {
+          const flatIdx = offset + qIdx
+          if (question.initialSelections === undefined || Object.hasOwn(previous, flatIdx))
+            return
+          if (next === previous)
+            next = { ...previous }
+          next[flatIdx] = [...question.initialSelections]
+        })
+        offset += questions.length
+      }
+      return next
+    })
+  }
+
+  // Restore or remap the user's in-progress answer when the active request
+  // instance or non-blocking question group changes.
   createEffect(on(
-    activeControlRequest,
-    (request, prev) => {
+    () => [
+      activeControlRequest(),
+      activeQuestionGroup(),
+    ] as const,
+    ([request, group], prev) => {
+      const prevGroup = prev?.[1] ?? []
+      if (group.length > 0) {
+        const nextPageKeys = pageKeysForGroup(group)
+        if (prevGroup.length > 0 && groupOwner.length > 0) {
+          // Staying inside the non-blocking question group (for example a new
+          // question arrived or one question was skipped): preserve every
+          // surviving page's in-memory selections and custom text.
+          const prevActiveKey = groupPageKeys[answerState.currentPage()]
+          const prevSelections = answerState.selections()
+          const prevCustomTexts = answerState.customTexts()
+          const selectionByKey = new Map<string, string[]>()
+          const customTextByKey = new Map<string, string>()
+          groupPageKeys.forEach((key, idx) => {
+            if (Object.hasOwn(prevSelections, idx))
+              selectionByKey.set(key, prevSelections[idx]!)
+            if (Object.hasOwn(prevCustomTexts, idx))
+              customTextByKey.set(key, prevCustomTexts[idx]!)
+          })
+          const nextSelections: Record<number, string[]> = {}
+          const nextCustomTexts: Record<number, string> = {}
+          nextPageKeys.forEach((key, idx) => {
+            if (selectionByKey.has(key))
+              nextSelections[idx] = selectionByKey.get(key)!
+            if (customTextByKey.has(key))
+              nextCustomTexts[idx] = customTextByKey.get(key)!
+          })
+          const nextActiveIdx = prevActiveKey !== undefined
+            ? nextPageKeys.indexOf(prevActiveKey)
+            : -1
+          const nextPage = nextActiveIdx >= 0
+            ? nextActiveIdx
+            : Math.max(0, Math.min(answerState.currentPage(), nextPageKeys.length - 1))
+
+          const prevIds = new Set(groupOwner.map(requestInstanceId))
+          const nextIds = new Set(group.map(requestInstanceId))
+          for (const id of cleanedGroupIds) {
+            if (!nextIds.has(id))
+              cleanedGroupIds.delete(id)
+          }
+          const addedRequests = group.filter(req => !prevIds.has(requestInstanceId(req)))
+          answerOwner = null
+          restoringFor = null
+          groupOwner = group
+          groupPageKeys = nextPageKeys
+          answerState.setResponseError('')
+          answerState.setSelections(nextSelections)
+          answerState.setCustomTexts(nextCustomTexts)
+          answerState.setCurrentPage(nextPage)
+          answerState.setReady(true)
+
+          if (addedRequests.length > 0 && props.agentId) {
+            const token = ++restoreToken
+            for (const req of addedRequests)
+              restoringGroupIds.add(requestInstanceId(req))
+            void Promise.all(
+              addedRequests.map(req => localStorageLoad<unknown>(answerKey(req)).catch(() => undefined)),
+            ).then((storedList) => {
+              for (const req of addedRequests)
+                restoringGroupIds.delete(requestInstanceId(req))
+              if (token !== restoreToken)
+                return
+              const curSelections = answerState.selections()
+              const curCustomTexts = answerState.customTexts()
+              let mergedSelections = curSelections
+              let mergedCustomTexts = curCustomTexts
+              addedRequests.forEach((req, idx) => {
+                const stored = storedList[idx]
+                if (!stored)
+                  return
+                const reqQuestions = questionFor(req)?.questions
+                const saved = normalizedSavedAnswer(stored, reqQuestions)
+                const inst = requestInstanceId(req)
+                const count = reqQuestions?.length ?? 0
+                for (let q = 0; q < count; q++) {
+                  const flatIdx = groupPageKeys.indexOf(`${inst}:${q}`)
+                  if (flatIdx < 0)
+                    continue
+                  const hasMemSel = (curSelections[flatIdx]?.length ?? 0) > 0
+                  const hasMemText = (curCustomTexts[flatIdx]?.length ?? 0) > 0
+                  if (!hasMemSel && !hasMemText) {
+                    const savedSel = saved.selections?.[q]
+                    if (savedSel) {
+                      if (mergedSelections === curSelections)
+                        mergedSelections = { ...curSelections }
+                      mergedSelections[flatIdx] = savedSel
+                    }
+                    const savedText = saved.customTexts?.[q]
+                    if (savedText) {
+                      if (mergedCustomTexts === curCustomTexts)
+                        mergedCustomTexts = { ...curCustomTexts }
+                      mergedCustomTexts[flatIdx] = savedText
+                    }
+                  }
+                }
+              })
+              if (mergedSelections !== curSelections)
+                answerState.setSelections(mergedSelections)
+              if (mergedCustomTexts !== curCustomTexts)
+                answerState.setCustomTexts(mergedCustomTexts)
+              applyGroupQuestionDefaults(groupOwner)
+            })
+          }
+          else {
+            applyGroupQuestionDefaults(group)
+          }
+          return
+        }
+
+        // Entering a non-blocking question group from null or from a blocking request.
+        answerOwner = null
+        restoringFor = null
+        groupOwner = group
+        groupPageKeys = nextPageKeys
+        answerState.setResponsePending(false)
+        answerState.setResponseError('')
+        answerState.setReady(!props.agentId)
+        const token = ++restoreToken
+        restoringGroupIds.clear()
+        cleanedGroupIds.clear()
+        for (const req of group)
+          restoringGroupIds.add(requestInstanceId(req))
+        if (prev !== undefined) {
+          answerState.setSelections({})
+          answerState.setCustomTexts({})
+          answerState.setCurrentPage(0)
+          answerState.setSwitches({})
+          answerState.setChoices({})
+          answerState.setSecrets({})
+        }
+        if (!props.agentId) {
+          restoringGroupIds.clear()
+          return
+        }
+        void Promise.all(
+          group.map(req => localStorageLoad<unknown>(answerKey(req)).catch(() => undefined)),
+        ).then((storedList) => {
+          if (token !== restoreToken)
+            return
+          restoringGroupIds.clear()
+          if (isBlankAnswer(currentAnswer())) {
+            const restoredSelections: Record<number, string[]> = {}
+            const restoredCustomTexts: Record<number, string> = {}
+            let restoredPage = 0
+            let offset = 0
+            group.forEach((req, reqIdx) => {
+              const reqQuestions = questionFor(req)?.questions
+              const count = reqQuestions?.length ?? 0
+              const stored = storedList[reqIdx]
+              if (stored) {
+                const saved = normalizedSavedAnswer(stored, reqQuestions)
+                for (let q = 0; q < count; q++) {
+                  const savedSel = saved.selections?.[q]
+                  if (savedSel)
+                    restoredSelections[offset + q] = savedSel
+                  const savedText = saved.customTexts?.[q]
+                  if (savedText)
+                    restoredCustomTexts[offset + q] = savedText
+                }
+                if (group.length === 1 && saved.currentPage !== undefined)
+                  restoredPage = saved.currentPage
+              }
+              offset += count
+            })
+            answerState.setSelections(restoredSelections)
+            answerState.setCustomTexts(restoredCustomTexts)
+            answerState.setCurrentPage(restoredPage)
+          }
+          applyGroupQuestionDefaults(group)
+          answerState.setReady(true)
+        })
+        return
+      }
+
+      // Single-request path (blocking control requests, or non-groupable head).
+      groupOwner = []
+      groupPageKeys = []
+      restoringGroupIds.clear()
+      cleanedGroupIds.clear()
       answerOwner = request
       answerState.setResponsePending(false)
       answerState.setResponseError('')
       answerState.setReady(!request || !props.agentId)
-      // RESET FIRST, then fill in from storage if there is anything to fill in.
-      // The read is asynchronous (saved answers are an unbounded family on the
-      // unmirrored storage tier), and leaving the previous request's answers on
-      // screen for the length of that read is what would let a user submit them
-      // against the new prompt.
-      //
-      // `restoringFor` suppresses the persist effect below for the length of
-      // that read, and it is not tidiness. Without it the reset itself is a
-      // change, so the persist effect writes an EMPTY answer set under this
-      // request's key -- and if that write commits before the read lands, the
-      // read returns the empty set and the user's saved answers are gone. The
-      // window is small and the loss is total, which is the worst shape a race
-      // can have.
       const token = ++restoreToken
       restoringFor = request
-      // The FIRST assignment wipes nothing. A production mount holds a fresh,
-      // blank answer state, so there is nothing to wipe; a harness (or a reload
-      // race) that already holds THIS request's answers keeps them, and the
-      // load below defers to any non-blank in-memory answer anyway. Only a
-      // CHANGE of request wipes: the outgoing request's answers must never
-      // answer the incoming one.
       if (prev !== undefined) {
         answerState.setSelections({})
         answerState.setCustomTexts({})
@@ -367,17 +610,9 @@ export function useControlResponseHandling(
         return
       }
       void localStorageLoad<unknown>(answerKey(request)).then((stored) => {
-        // A newer request started restoring while this read was in flight.
-        // Applying now would seed the incoming prompt with the outgoing one's
-        // answers -- the same confusion the owner variable below exists to
-        // prevent, reached from the read side. The newer run owns
-        // `restoringFor`, so this one must not clear it.
         if (token !== restoreToken)
           return
         restoringFor = null
-        // The user can answer while the read is in flight. Their in-memory
-        // value is newer, so the saved copy loses. Otherwise, install every
-        // saved field before the actions become available.
         if (stored && isBlankAnswer(currentAnswer())) {
           const saved = normalizedSavedAnswer(stored, questionFor(request)?.questions)
           answerState.setSelections(saved.selections ?? {})
@@ -386,8 +621,6 @@ export function useControlResponseHandling(
           answerState.setSwitches(saved.switches ?? {})
           answerState.setChoices(saved.choices ?? {})
         }
-        // A ready answer must already contain the native defaults. A later
-        // effect would expose an empty selection to the control's render first.
         applyQuestionDefaults(request)
         answerState.setReady(true)
       }).catch(() => {
@@ -402,41 +635,60 @@ export function useControlResponseHandling(
 
   // Provider metadata can add defaults after the stored answer was restored.
   createEffect(() => {
+    const group = activeQuestionGroup()
+    if (group.length > 0) {
+      if (!answerState.ready() || restoringGroupIds.size > 0)
+        return
+      applyGroupQuestionDefaults(group)
+      return
+    }
     const request = activeControlRequest()
     if (!request || !answerState.ready() || restoringFor === request)
       return
     applyQuestionDefaults(request)
   })
 
-  // Persist the answers under the key of the request they BELONG to.
-  //
-  // The owner is a plain variable, not the active request. A swap makes this
-  // effect and the restore effect above both stale, and Solid gives no order
-  // between them that this code may rely on. Reading the active request here
-  // would let this effect run first and write the outgoing request's answers
-  // under the incoming request's key. The restore effect then reads that key
-  // back, and the new prompt opens already answered -- one Submit click sends
-  // an answer the user never gave for it.
-  //
-  // Whichever order the two effects take, the owner and the answers move
-  // together: the restore effect writes both, so this effect re-runs after it
-  // and stores the new owner's own answers.
+  // Persist the answers under the key of the request(s) they BELONG to.
   createEffect(() => {
     const value = currentAnswer()
-    const owner = answerOwner
-    // EVERY control request, not only a question. A permission prompt and a plan
-    // approval carry switches, and those are exactly what a rebuild discards.
-    if (!owner || !props.agentId)
+    if (!props.agentId)
       return
-    // Skip exactly ONE write: the BLANK answer the restore installs on its way
-    // in, while its own read is still in flight. Storing that would destroy the
-    // saved copy the read is about to return -- and if the write commits first,
-    // the read returns the blank one and the user's answers are gone for good.
-    //
-    // Narrowed to the blank value rather than to "a restore is running",
-    // because the user can answer during that window and what they do must
-    // still be saved. The restore checks the same predicate before applying, so
-    // whichever of the two lands second defers to the newer state.
+    if (groupOwner.length > 0) {
+      let offset = 0
+      for (const req of groupOwner) {
+        const count = questionFor(req)?.questions.length ?? 0
+        const reqSelections: Record<number, string[]> = {}
+        const reqCustomTexts: Record<number, string> = {}
+        for (let q = 0; q < count; q++) {
+          const sel = value.selections?.[offset + q]
+          if (sel !== undefined)
+            reqSelections[q] = sel
+          const txt = value.customTexts?.[offset + q]
+          if (txt !== undefined)
+            reqCustomTexts[q] = txt
+        }
+        const seed: ControlAnswerSeed = {
+          selections: reqSelections,
+          customTexts: reqCustomTexts,
+          currentPage: groupOwner.length === 1
+            ? (value.currentPage ?? 0)
+            : 0,
+          switches: {},
+          choices: {},
+        }
+        offset += count
+        const inst = requestInstanceId(req)
+        if (cleanedGroupIds.has(inst))
+          continue
+        if (restoringGroupIds.has(inst) && isBlankAnswer(seed))
+          continue
+        localStorageStore(answerKey(req), seed)
+      }
+      return
+    }
+    const owner = answerOwner
+    if (!owner)
+      return
     if (restoringFor === owner && isBlankAnswer(value))
       return
     localStorageStore(answerKey(owner), value)
@@ -449,30 +701,27 @@ export function useControlResponseHandling(
       return
     const instanceId = requestInstanceId(request)
     clearDraft(`${request.agentId}-ctrl-${instanceId}`)
-    // The editor scopes a question's draft per page, and it writes one key per
-    // question. The same classifier that decides those pages counts them here,
-    // so a question set of any size loses every key it wrote. A request that is
-    // not a question wrote none, and the loop then does no work.
     const pages = questionFor(request)?.questions.length ?? 0
     for (let page = 0; page < pages; page++) {
       clearDraft(`${request.agentId}-ctrl-${instanceId}-q-${page}`)
     }
     localStorageDrop(answerKey(request))
-    // Release the ownership too. The persist effect is deferred, so it runs
-    // AFTER this cleanup: `trySubmitAskUserQuestion` writes `answerState` on its
-    // way in, and the effect would then re-write the key that the line above
-    // just deleted. The answered instance's answers would outlive it. The
-    // restore effect assigns the next owner when the head changes.
     if (answerOwner === request)
       answerOwner = null
+    if (groupOwner.includes(request))
+      cleanedGroupIds.add(instanceId)
   }
 
   // Capture the request instance before delivery. Never read a different request from the store to send an answer.
   // Keep its drafts until the server accepts the answer, so a failed delivery permits retry and reload.
   const pendingResponses = new Set<string>()
   const responseIsCurrent = (request: ControlRequest): boolean => {
+    if (props.agentId !== request.agentId)
+      return false
     const active = activeControlRequest()
-    return props.agentId === request.agentId && active?.agentId === request.agentId && requestInstanceId(active) === requestInstanceId(request)
+    if (active?.agentId === request.agentId && requestInstanceId(active) === requestInstanceId(request))
+      return true
+    return activeQuestionGroup().some(item => item.agentId === request.agentId && requestInstanceId(item) === requestInstanceId(request))
   }
   /**
    * Delivers ONE answer and reports whether the worker COMPLETED it.
@@ -487,7 +736,8 @@ export function useControlResponseHandling(
     if (pendingResponses.has(key))
       throw new ReportedControlResponseError(new Error('This request already has a pending response.'))
     pendingResponses.add(key)
-    if (responseIsCurrent(request)) {
+    const markedPending = responseIsCurrent(request)
+    if (markedPending) {
       answerState.setResponsePending(true)
       answerState.setResponseError('')
     }
@@ -515,9 +765,102 @@ export function useControlResponseHandling(
     }
     finally {
       pendingResponses.delete(key)
-      if (responseIsCurrent(request))
+      if ((markedPending || responseIsCurrent(request)) && props.agentId === request.agentId && pendingResponses.size === 0)
         answerState.setResponsePending(false)
     }
+  }
+
+  const submitGroupResponse = async (entries: readonly ControlAnswerGroupEntry[]): Promise<boolean> => {
+    if (entries.length === 0)
+      return false
+    if (entries.length === 1) {
+      const only = entries[0]!
+      return submitResponse(only.request, { kind: 'decision', decision: only.decision })
+    }
+    const keys = entries.map(entry => JSON.stringify([entry.request.agentId, entry.request.requestId, entry.request.claimToken ?? '']))
+    if (keys.some(key => pendingResponses.has(key)))
+      throw new ReportedControlResponseError(new Error('One or more questions already have a pending response.'))
+    for (const key of keys)
+      pendingResponses.add(key)
+    const firstRequest = entries[0]!.request
+    const markedPending = responseIsCurrent(firstRequest)
+    if (markedPending) {
+      answerState.setResponsePending(true)
+      answerState.setResponseError('')
+    }
+    try {
+      if (!props.onControlAnswerGroup)
+        throw new Error('The grouped response handler is unavailable.')
+      if (entries.some(entry => !canSendControlResponse(entry.request)))
+        throw new Error('Check the saved response state before sending an answer.')
+      const completed = await props.onControlAnswerGroup(entries)
+      if (completed === false)
+        return false
+      for (const entry of entries)
+        cleanupControlRequestDrafts(entry.request)
+      if (props.agentId === firstRequest.agentId)
+        resetEditorHeightFn()
+      return true
+    }
+    catch (cause) {
+      const error = new ReportedControlResponseError(cause)
+      if (responseIsCurrent(firstRequest))
+        answerState.setResponseError(error.message)
+      else
+        showWarnToast('Could not complete the response', cause)
+      throw error
+    }
+    finally {
+      for (const key of keys)
+        pendingResponses.delete(key)
+      if ((markedPending || responseIsCurrent(firstRequest)) && props.agentId === firstRequest.agentId && pendingResponses.size === 0)
+        answerState.setResponsePending(false)
+    }
+  }
+
+  const buildQuestionGroupEntries = (group: readonly ControlRequest[]): ControlAnswerGroupEntry[] => {
+    const entries: ControlAnswerGroupEntry[] = []
+    let offset = 0
+    for (const req of group) {
+      const prompt = questionFor(req)
+      if (!prompt)
+        continue
+      entries.push({
+        request: req,
+        decision: questionDecisionFromSlice(answerState, prompt.questions, offset),
+      })
+      offset += prompt.questions.length
+    }
+    return entries
+  }
+
+  const submitQuestionGroup = async (): Promise<void> => {
+    const group = activeQuestionGroup()
+    if (group.length > 1) {
+      await submitGroupResponse(buildQuestionGroupEntries(group))
+      return
+    }
+    const req = activeControlRequest()
+    const question = req
+      ? questionFor(req)
+      : undefined
+    if (!req || !question)
+      return
+    await submitResponse(req, {
+      kind: 'decision',
+      decision: questionDecision(answerState, question),
+    })
+  }
+
+  const rejectQuestion = async (message: string): Promise<void> => {
+    const page = activeQuestionPage()
+    const target = page?.request ?? activeControlRequest()
+    if (!target)
+      return
+    await submitResponse(target, {
+      kind: 'decision',
+      decision: cancelQuestionDecision(message),
+    })
   }
 
   /**
@@ -542,6 +885,23 @@ export function useControlResponseHandling(
       return
     if (!answerState.ready())
       return false
+    const group = activeQuestionGroup()
+    if (group.length > 1) {
+      const questions = activeQuestionPages().map(page => page.question)
+      let sending: Promise<boolean> = Promise.resolve(false)
+      const submitted = trySubmitAskUserQuestion(
+        answerState,
+        questions,
+        content,
+        () => {
+          sending = submitGroupResponse(buildQuestionGroupEntries(group))
+        },
+        editorContentRefAccessor(),
+      )
+      if (!submitted)
+        return false
+      return sending
+    }
     // Classify the CAPTURED request, not whatever the store holds by now. A question
     // answers through its own form, which saves the editor text into the current
     // page first; any other prompt maps the text to a decision by its kind.
@@ -561,7 +921,6 @@ export function useControlResponseHandling(
           })
         },
         editorContentRefAccessor(),
-        question.preservesSelectionNotes ?? false,
       )
       if (!submitted)
         return false
@@ -622,6 +981,8 @@ export function useControlResponseHandling(
 
   return {
     activeControlRequest,
+    activeQuestionGroup,
+    activeQuestionPage,
     pendingQuestionCount: questionCount,
     openQuestions,
     closeQuestions,
@@ -634,6 +995,8 @@ export function useControlResponseHandling(
     editorPurpose,
     editorTextReplacesOptions,
     decideFor,
+    submitQuestionGroup,
+    rejectQuestion,
     recordResponse,
     showInterrupt,
     togglePlanMode,

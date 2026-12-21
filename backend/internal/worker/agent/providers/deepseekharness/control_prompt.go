@@ -46,8 +46,7 @@ func (deepseekHarnessProvider) ReadControlRequest(input agent.ControlRequestInpu
 	switch parsed.Kind {
 	case nativeControlKindQuestions:
 		return &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Question{Question: &leapmuxv1.QuestionPrompt{
-			Questions:               deepseekHarnessQuestions(parsed.Questions),
-			PreservesSelectionNotes: true,
+			Questions: deepseekHarnessQuestions(parsed.Questions),
 		}}}
 	case nativeControlKindPlanReview:
 		return &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Plan{Plan: deepseekHarnessPlanPrompt(parsed.Questions[0])}}

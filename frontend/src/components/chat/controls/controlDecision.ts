@@ -78,42 +78,41 @@ export function planChoiceDecision(choice: PlanChoice, approval: PlanApproval): 
  *
  *   - A multiple-choice question's answer holds both: choosing A and typing X answers
  *     A and X.
- *   - A prompt that keeps a note beside a selection (`preservesSelectionNotes`) holds
- *     both on any question: the text is a note on the chosen option.
- *
- * Otherwise one replaces the other: choosing an option clears the typed text, and
- * typing clears the chosen option.
+ *   - A single-choice question is mutually exclusive: choosing an option clears the
+ *     typed text, and typing clears the chosen option.
  */
-export function typedWithOptions(question: ControlQuestion | undefined, preservesSelectionNotes: boolean): boolean {
-  return question?.multiSelect === true || preservesSelectionNotes
+export function typedWithOptions(question: ControlQuestion | undefined): boolean {
+  return question?.multiSelect === true
 }
 
-/** The questions of a question prompt, and whether it keeps a note beside a selection. */
-export type QuestionSet = Pick<Extract<ControlPrompt, { kind: 'question' }>, 'questions' | 'preservesSelectionNotes'>
+/** The questions of a question prompt. */
+export type QuestionSet = Pick<Extract<ControlPrompt, { kind: 'question' }>, 'questions'>
 
 /**
- * Answer the questions from the reader's answer state: the selected option values of
- * each question, and the text typed for it.
+ * Answer a slice of questions starting at `startIndex` in `state`.
  *
- * Where the typed text cannot stand beside a selection ({@link typedWithOptions}), a
- * selection drops the text, as choosing the option on screen does. A restored answer
- * can hold both, and the Worker refuses an answer that is two things.
+ * On single-select questions (`!typedWithOptions`), a selection drops any custom
+ * text so one answer cannot carry both.
  */
-export function questionDecision(state: ControlAnswerState, prompt: QuestionSet): ControlDecision {
+export function questionDecisionFromSlice(
+  state: ControlAnswerState,
+  questions: readonly ControlQuestion[],
+  startIndex = 0,
+): ControlDecision {
   const selections = state.selections()
   const customTexts = state.customTexts()
-  const keepsNotes = prompt.preservesSelectionNotes ?? false
   return create(ControlDecisionSchema, {
     kind: {
       case: 'question',
       value: {
-        answers: prompt.questions.map((question, index) => {
+        answers: questions.map((question, offset) => {
+          const index = startIndex + offset
           const selected = [
             ...(selections[index] ?? []),
           ]
           return {
             selected,
-            customText: selected.length > 0 && !typedWithOptions(question, keepsNotes)
+            customText: selected.length > 0 && !typedWithOptions(question)
               ? ''
               : customTexts[index] ?? '',
           }
@@ -121,6 +120,14 @@ export function questionDecision(state: ControlAnswerState, prompt: QuestionSet)
       },
     },
   })
+}
+
+/**
+ * Answer the questions from the reader's answer state: the selected option values of
+ * each question, and the text typed for it.
+ */
+export function questionDecision(state: ControlAnswerState, prompt: QuestionSet): ControlDecision {
+  return questionDecisionFromSlice(state, prompt.questions, 0)
 }
 
 /** Refuse to answer the questions, with the reason. */

@@ -4,44 +4,65 @@ import { codexTest } from '../codex-fixtures'
 import { mintCLITokenForAdmin, runCLI } from '../helpers/cli'
 import { CODEX_ASYNC_QUESTION_MODEL } from '../helpers/mockAgentEnvironment'
 import { expectTurnEndedAfter } from '../helpers/modelScriptFixture'
-import { chooseQuestionOption, chooseQuestionOptionWithNote, exerciseQuestionAnswer, exerciseQuestionPages, exerciseTypedQuestionAnswer } from '../helpers/nativeQuestion'
+import { chooseQuestionOption, exerciseQuestionAnswer, exerciseQuestionPages, exerciseTypedQuestionAnswer, pickQuestionOption } from '../helpers/nativeQuestion'
 import { exerciseQuestionIsolation } from '../helpers/nativeQuestionIsolation'
 import { currentNativeAgent, nativeModelLastUserText } from '../helpers/nativeScenario'
 import { codexAsyncQuestionToolCall } from '../helpers/providerToolCalls'
-import { chooseSettingsOption, composerEditor, controlButton, expectNoControlBanner, fillComposer, openPendingQuestions, pendingQuestionsBanner, queuePauseButton, resumePausedQueue, sendMessage, userBubbles, visibleOnly, waitForAgentIdle, waitForControlBanner, waitForSettingsIdle } from '../helpers/ui'
+import { chooseSettingsOption, composerEditor, controlButton, expectNoControlBanner, fillComposer, openPendingQuestions, pendingQuestionsBanner, queuePauseButton, resumePausedQueue, sendMessage, userBubbles, visibleOnly, waitForAgentIdle, waitForSettingsIdle } from '../helpers/ui'
 
 codexTest.describe('agent questions for Codex', () => {
-  for (const note of [undefined, 'Use a darker red.']) {
-    codexTest(note === undefined
-      ? 'returns the selected answer to the native question tool'
-      : 'returns the selected answer and its typed note after reload', async ({ native }) => {
-      await chooseSettingsOption(native.page, 'collaboration_mode-plan')
-      await waitForSettingsIdle(native.page)
-      const { result, request } = await exerciseQuestionAnswer(native, {
-        questions: [
-          {
-            header: 'Color',
-            question: 'Which color should I use?',
-            options: [
-              { label: 'Blue (Recommended)', description: 'Use blue.' },
-              { label: 'Red', description: 'Use red.' },
-            ],
-          },
-        ],
-        callId: 'codex-color-question',
-        prompt: 'Ask me which color to use.',
-        answer: 'The answer was recorded.',
-        reply: note === undefined
-          ? chooseQuestionOption('Red', native)
-          : chooseQuestionOptionWithNote(native, 'Red', note),
-      })
-      expect(request.protocol).toBe('openai-responses')
-      expect(result).toContain('Red')
-      expect(result).not.toContain('Blue (Recommended)')
-      if (note !== undefined)
-        expect(result).toContain(note)
+  codexTest('returns the selected answer to the native question tool', async ({ native }) => {
+    await chooseSettingsOption(native.page, 'collaboration_mode-plan')
+    await waitForSettingsIdle(native.page)
+    const { result, request } = await exerciseQuestionAnswer(native, {
+      questions: [
+        {
+          header: 'Color',
+          question: 'Which color should I use?',
+          options: [
+            { label: 'Blue (Recommended)', description: 'Use blue.' },
+            { label: 'Red', description: 'Use red.' },
+          ],
+        },
+      ],
+      callId: 'codex-color-question',
+      prompt: 'Ask me which color to use.',
+      answer: 'The answer was recorded.',
+      reply: chooseQuestionOption('Red', native),
     })
-  }
+    expect(request.protocol).toBe('openai-responses')
+    expect(result).toContain('Red')
+    expect(result).not.toContain('Blue (Recommended)')
+  })
+
+  codexTest('replaces a previously selected single-select option when typing a custom response', async ({ native }) => {
+    await chooseSettingsOption(native.page, 'collaboration_mode-plan')
+    await waitForSettingsIdle(native.page)
+    const { result } = await exerciseQuestionAnswer(native, {
+      questions: [
+        {
+          header: 'Color',
+          question: 'Which color should I use?',
+          options: [
+            { label: 'Blue (Recommended)', description: 'Use blue.' },
+            { label: 'Red', description: 'Use red.' },
+          ],
+        },
+      ],
+      callId: 'codex-color-custom-override',
+      prompt: 'Ask me which color to use.',
+      answer: 'The custom answer was recorded.',
+      reply: async (banner) => {
+        await pickQuestionOption(banner, 'Red')
+        await expect(banner.getByTestId('question-option-Red').locator('input')).toBeChecked()
+        await fillComposer(native.page, 'Forest green')
+        await expect(banner.getByTestId('question-option-Red').locator('input')).not.toBeChecked()
+        await controlButton(native.page, 'submit').click()
+      },
+    })
+    expect(result).toContain('Forest green')
+    expect(result).not.toContain('Red')
+  })
 })
 
 codexTest('preserves answers across native question pages and reloads', async ({ native }) => {
@@ -302,7 +323,116 @@ codexTest.describe('async agent questions for Codex', () => {
   })
 })
 
-codexTest('keeps two active-turn answers paused until the queue resumes', async ({ native }) => {
+codexTest('groups multiple pending async questions and submits them as one response', async ({ native }) => {
+  await chooseSettingsOption(native.page, `model-${CODEX_ASYNC_QUESTION_MODEL}`)
+  await waitForSettingsIdle(native.page)
+  const start = await native.modelScript.queue(
+    {
+      toolCalls: [
+        codexAsyncQuestionToolCall('grouped-call-1', [
+          {
+            title: 'Which color?',
+            options: ['Red', 'Blue'],
+          },
+        ]),
+        codexAsyncQuestionToolCall('grouped-call-2', [
+          {
+            title: 'Which shape?',
+            options: ['Round', 'Square'],
+          },
+        ]),
+      ],
+    },
+    { text: 'I asked two questions.' },
+    { text: 'Both recorded.' },
+  )
+  await sendMessage(native.page, native.modelScript.prompt('Ask about color and shape.'))
+  await native.modelScript.waitForSteps(start + 2)
+  await waitForAgentIdle(native.page)
+
+  await expect(pendingQuestionsBanner(native.page)).toContainText('The agent asked 2 questions.')
+  const opened = await openPendingQuestions(native.page)
+  await expect(opened).toContainText('Question 1 of 2')
+  await expect(opened).toContainText('Which color?')
+  await pickQuestionOption(opened, 'Red')
+  await expect(opened).toContainText('Question 2 of 2')
+  await expect(opened).toContainText('Which shape?')
+  await pickQuestionOption(opened, 'Round')
+  await controlButton(native.page, 'submit').click()
+  await expectNoControlBanner(native.page)
+
+  await native.modelScript.waitForSteps(start + 3)
+  await waitForAgentIdle(native.page)
+  const request = await native.modelScript.requestAt(start + 2)
+  const userText = nativeModelLastUserText(request)
+  expect(userText).toContain(`<${ASYNC_QUESTION_REPLY_TAG}>`)
+  expect(userText).toContain('"answer":"Red"')
+  expect(userText).toContain('"question":"Which color?"')
+  expect(userText).toContain('"answer":"Round"')
+  expect(userText).toContain('"question":"Which shape?"')
+  const answerBubble = userBubbles(native.page).filter({ hasText: 'Which color?' }).first()
+  await expect(answerBubble).toContainText('Red')
+  await expect(answerBubble).toContainText('Which shape?')
+  await expect(answerBubble).toContainText('Round')
+  await native.page.reload()
+  const reloadedBubble = userBubbles(native.page).filter({ hasText: 'Which color?' }).first()
+  await expect(reloadedBubble).toContainText('Red')
+  await expect(reloadedBubble).toContainText('Which shape?')
+  await expect(reloadedBubble).toContainText('Round')
+})
+
+codexTest('skips only the active question in a pending async group and submits the rest together', async ({ native }) => {
+  await chooseSettingsOption(native.page, `model-${CODEX_ASYNC_QUESTION_MODEL}`)
+  await waitForSettingsIdle(native.page)
+  const start = await native.modelScript.queue(
+    {
+      toolCalls: [
+        codexAsyncQuestionToolCall('skip-group-call', [
+          {
+            title: 'Which color?',
+            options: ['Red', 'Blue'],
+          },
+          {
+            title: 'Which shade?',
+            options: ['Light', 'Dark'],
+          },
+          {
+            title: 'Which shape?',
+            options: ['Round', 'Square'],
+          },
+        ]),
+      ],
+    },
+    { text: 'I asked three questions.' },
+    { text: 'Two recorded.' },
+  )
+  await sendMessage(native.page, native.modelScript.prompt('Ask three questions.'))
+  await native.modelScript.waitForSteps(start + 2)
+  await waitForAgentIdle(native.page)
+
+  await expect(pendingQuestionsBanner(native.page)).toContainText('The agent asked 3 questions.')
+  const opened = await openPendingQuestions(native.page)
+  await expect(opened).toContainText('Question 1 of 3')
+  await pickQuestionOption(opened, 'Red')
+  await expect(opened).toContainText('Question 2 of 3')
+  await expect(opened).toContainText('Which shade?')
+  await controlButton(native.page, 'skip').click()
+  await expect(opened).toContainText('Question 2 of 2')
+  await expect(opened).toContainText('Which shape?')
+  await pickQuestionOption(opened, 'Round')
+  await controlButton(native.page, 'submit').click()
+  await expectNoControlBanner(native.page)
+
+  await native.modelScript.waitForSteps(start + 3)
+  await waitForAgentIdle(native.page)
+  const request = await native.modelScript.requestAt(start + 2)
+  const userText = nativeModelLastUserText(request)
+  expect(userText).toContain('"answer":"Red"')
+  expect(userText).toContain('"answer":"Round"')
+  expect(userText).not.toContain('Which shade?')
+})
+
+codexTest('keeps two active-turn answers paused as one grouped response until the queue resumes', async ({ native }) => {
   await chooseSettingsOption(native.page, `model-${CODEX_ASYNC_QUESTION_MODEL}`)
   await waitForSettingsIdle(native.page)
   const start = await native.modelScript.queue(
@@ -327,12 +457,16 @@ codexTest('keeps two active-turn answers paused until the queue resumes', async 
   await native.modelScript.waitForGate('paused-question-turn')
   await queuePauseButton(native.page).click()
   await expect(queuePauseButton(native.page)).toHaveText('Resume Queue')
-  await chooseQuestionOption('Red')(await openPendingQuestions(native.page))
-  await chooseQuestionOption('Round')(await waitForControlBanner(native.page))
+  const opened = await openPendingQuestions(native.page)
+  await expect(opened).toContainText('Question 1 of 2')
+  await pickQuestionOption(opened, 'Red')
+  await expect(opened).toContainText('Question 2 of 2')
+  await pickQuestionOption(opened, 'Round')
+  await controlButton(native.page, 'submit').click()
   const queued = visibleOnly(native.page.getByTestId(/^queued-input-/))
-  await expect(queued).toHaveCount(2)
-  await expect(queued.filter({ hasText: 'Red' })).toBeVisible()
-  await expect(queued.filter({ hasText: 'Round' })).toBeVisible()
+  await expect(queued).toHaveCount(1)
+  await expect(queued.first()).toContainText('Red')
+  await expect(queued.first()).toContainText('Round')
   await resumePausedQueue(native.page)
   await expect(queued).toHaveCount(0)
   await native.modelScript.releaseGate('paused-question-turn')

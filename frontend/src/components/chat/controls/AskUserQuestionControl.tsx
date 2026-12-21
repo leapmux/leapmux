@@ -20,8 +20,8 @@ import { questionOptionValue } from './types'
 // Selection helpers
 // ---------------------------------------------------------------------------
 
-function toggleSelection(state: ControlAnswerState, qIdx: number, value: string, multiSelect: boolean, totalQuestions: number, preserveCustomText = false) {
-  if (!preserveCustomText) {
+function toggleSelection(state: ControlAnswerState, qIdx: number, value: string, multiSelect: boolean, totalQuestions: number) {
+  if (!multiSelect) {
     state.setCustomTexts((prev) => {
       if (!(qIdx in prev))
         return prev
@@ -158,7 +158,6 @@ export function trySubmitAskUserQuestion(
   currentContent: string,
   onSubmit: () => void,
   editorContentRef?: EditorContentRef,
-  preservesSelectionNotes = false,
 ): boolean {
   // A payload that parsed to no question has nothing to answer; sending would
   // reply "answered" to a question nobody asked.
@@ -170,7 +169,7 @@ export function trySubmitAskUserQuestion(
   if (questions[page]?.allowCustomText === false && currentContent.trim())
     return false
   state.setCustomTexts(prev => ({ ...prev, [page]: currentContent }))
-  if (currentContent && !typedWithOptions(questions[page], preservesSelectionNotes)) {
+  if (currentContent.trim() && !typedWithOptions(questions[page])) {
     state.setSelections(prev => ({ ...prev, [page]: [] }))
   }
 
@@ -214,7 +213,6 @@ export const AskUserQuestionContent: Component<{
   answerState: ControlAnswerState
   optionsDisabled?: boolean
   questions: readonly ControlQuestion[]
-  preservesSelectionNotes: boolean
   /** Text that the request states for all of its questions together. */
   message?: string | undefined
 }> = (props) => {
@@ -294,7 +292,7 @@ export const AskUserQuestionContent: Component<{
                               type="radio"
                               name={radioName}
                               checked={(props.answerState.selections()[qIdx()] ?? [])[0] === questionOptionValue(opt)}
-                              onChange={() => toggleSelection(props.answerState, qIdx(), questionOptionValue(opt), false, questions().length, typedWithOptions(q(), props.preservesSelectionNotes))}
+                              onChange={() => toggleSelection(props.answerState, qIdx(), questionOptionValue(opt), false, questions().length)}
                               {...(props.optionsDisabled === undefined
                                 ? {}
                                 : { disabled: props.optionsDisabled })}
@@ -314,7 +312,7 @@ export const AskUserQuestionContent: Component<{
                         option={opt}
                         type="checkbox"
                         checked={isSelected(props.answerState, qIdx(), questionOptionValue(opt))}
-                        onChange={() => toggleSelection(props.answerState, qIdx(), questionOptionValue(opt), true, questions().length, typedWithOptions(q(), props.preservesSelectionNotes))}
+                        onChange={() => toggleSelection(props.answerState, qIdx(), questionOptionValue(opt), true, questions().length)}
                         disabled={props.optionsDisabled === true || (maxed() && !isSelected(props.answerState, qIdx(), questionOptionValue(opt)))}
                       />
                     )}
@@ -334,7 +332,6 @@ export const AskUserQuestionContent: Component<{
 
 export const AskUserQuestionActions: Component<ActionsProps & {
   questions: readonly ControlQuestion[]
-  preservesSelectionNotes: boolean
   onSubmitAnswers: () => Promise<void>
   onReject: (message: string) => Promise<void>
 }> = (props) => {
@@ -384,7 +381,7 @@ export const AskUserQuestionActions: Component<ActionsProps & {
     if (questions()[page]?.allowCustomText === false)
       return
     props.answerState.setCustomTexts(prev => ({ ...prev, [page]: text }))
-    if (text && !typedWithOptions(questions()[page], props.preservesSelectionNotes)) {
+    if (text.trim() && !typedWithOptions(questions()[page])) {
       // The typed text replaces the chosen option, where one answer cannot hold both.
       props.answerState.setSelections(prev => ({ ...prev, [page]: [] }))
     }

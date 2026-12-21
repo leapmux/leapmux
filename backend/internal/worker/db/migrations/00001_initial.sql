@@ -596,6 +596,8 @@ CREATE TABLE control_response_payloads (
     follow_up TEXT NOT NULL DEFAULT '',
     follow_up_kind INTEGER NOT NULL DEFAULT 0
         CHECK (typeof(follow_up_kind) = 'integer') CHECK (follow_up_kind IN (0, 6, 7)),
+    -- Position of this answer when multiple non-blocking question responses share one input_id.
+    follow_up_order INTEGER NOT NULL DEFAULT 0 CHECK (follow_up_order >= 0),
     -- The non_blocking value of the request that this answer is for, kept so a
     -- response replayed after its request row is gone keeps its presentation.
     non_blocking INTEGER NOT NULL DEFAULT 0 CHECK (non_blocking IN (0, 1)),
@@ -630,7 +632,7 @@ SELECT d.id AS delivery_id, d.agent_id, d.operation_id AS request_id,
     d.instance_id AS claim_token, d.state, p.request_payload, p.response_content,
     p.resolved_content, p.plan_approval_settings, p.execution_session_id,
     p.source_seq, p.reserved_seq, p.span_lines, p.follow_up, p.follow_up_kind,
-    p.agent_session_id, a.agent_provider, p.input_id, p.non_blocking, p.decision
+    p.follow_up_order, p.agent_session_id, a.agent_provider, p.input_id, p.non_blocking, p.decision
 FROM control_deliveries d
 JOIN control_response_payloads p ON p.delivery_id = d.id
 JOIN agents a ON a.id = d.agent_id;

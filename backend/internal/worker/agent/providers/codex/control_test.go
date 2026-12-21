@@ -689,12 +689,62 @@ func TestCodexQuestionReplyWritesTheReplyEnvelope(t *testing.T) {
 	t.Parallel()
 
 	payload := asyncQuestionRequestPayload(t, `["request_user_input_async","call_abc",0]`, "Which color?")
-	reply, err := codexProvider{}.QuestionReply(payload, "Red")
+	reply, err := codexProvider{}.QuestionReply([]agent.QuestionReplyItem{{RequestPayload: payload, Answer: "Red"}})
 	require.NoError(t, err)
 	want := "<send_user_message_question_reply>\n" +
 		`[{"answer":"Red","question":"Which color?","questionItemId":"[\"request_user_input_async\",\"call_abc\",0]"}]` +
 		"\n</send_user_message_question_reply>"
-	assert.Equal(t, want, reply)
+	assert.Equal(t, want, reply.Text)
+	assert.JSONEq(t, string(payload), string(reply.Supplemental))
+}
+
+// TestCodexQuestionReplyCombinesMultipleQuestionsIntoOneEnvelope builds one
+// reply array and one multi-answer supplement for a grouped submission.
+func TestCodexQuestionReplyCombinesMultipleQuestionsIntoOneEnvelope(t *testing.T) {
+	t.Parallel()
+
+	first := asyncQuestionRequestPayload(t, `["request_user_input_async","call_1",0]`, "Which color?")
+	second := asyncQuestionRequestPayload(t, `["request_user_input_async","call_2",0]`, "Which shape?")
+	reply, err := codexProvider{}.QuestionReply([]agent.QuestionReplyItem{
+		{RequestPayload: first, Answer: "Red"},
+		{RequestPayload: second, Answer: "Round"},
+	})
+	require.NoError(t, err)
+	want := "<send_user_message_question_reply>\n" +
+		`[{"answer":"Red","question":"Which color?","questionItemId":"[\"request_user_input_async\",\"call_1\",0]"},{"answer":"Round","question":"Which shape?","questionItemId":"[\"request_user_input_async\",\"call_2\",0]"}]` +
+		"\n</send_user_message_question_reply>"
+	assert.Equal(t, want, reply.Text)
+	assert.JSONEq(t,
+		`{"request":{"tool_name":"CodexAsyncQuestion","input":{"answers":[{"title":"Which color?","answer":"Red"},{"title":"Which shape?","answer":"Round"}]}}}`,
+		string(reply.Supplemental))
+}
+
+func TestCodexQuestionReplyRejectsEmptyItems(t *testing.T) {
+	t.Parallel()
+
+	_, err := codexProvider{}.QuestionReply(nil)
+	require.EqualError(t, err, "no async question to reply to")
+}
+
+func TestCodexQuestionReplyCombinesNormalAndOversizedIdentities(t *testing.T) {
+	t.Parallel()
+
+	normal := asyncQuestionRequestPayload(t, `["request_user_input_async","call_1",0]`, "Which color?")
+	oversizedID := strings.Repeat("x", codexQuestionReplyMaxBytes+1)
+	oversized := asyncQuestionRequestPayload(t, oversizedID, "Which shape?\nLine 2")
+
+	reply, err := codexProvider{}.QuestionReply([]agent.QuestionReplyItem{
+		{RequestPayload: normal, Answer: "Red"},
+		{RequestPayload: oversized, Answer: "Round"},
+	})
+	require.NoError(t, err)
+	want := "<send_user_message_question_reply>\n" +
+		`[{"answer":"Red","question":"Which color?","questionItemId":"[\"request_user_input_async\",\"call_1\",0]"}]` +
+		"\n</send_user_message_question_reply>\n\n> Which shape? Line 2\n\nRound"
+	assert.Equal(t, want, reply.Text)
+	assert.JSONEq(t,
+		`{"request":{"tool_name":"CodexAsyncQuestion","input":{"answers":[{"title":"Which color?","answer":"Red"},{"title":"Which shape?\nLine 2","answer":"Round"}]}}}`,
+		string(reply.Supplemental))
 }
 
 // TestCodexQuestionReplyKeepsTheAnswerUnescaped covers the answer text that Go's
@@ -703,12 +753,12 @@ func TestCodexQuestionReplyKeepsTheAnswerUnescaped(t *testing.T) {
 	t.Parallel()
 
 	payload := asyncQuestionRequestPayload(t, `["request_user_input_async","call_abc",0]`, "Which color?")
-	reply, err := codexProvider{}.QuestionReply(payload, "<b>&</b>")
+	reply, err := codexProvider{}.QuestionReply([]agent.QuestionReplyItem{{RequestPayload: payload, Answer: "<b>&</b>"}})
 	require.NoError(t, err)
-	assert.Contains(t, reply, `"answer":"<b>&</b>"`)
-	assert.NotContains(t, reply, `\u003c`)
-	assert.NotContains(t, reply, `\u003e`)
-	assert.NotContains(t, reply, `\u0026`)
+	assert.Contains(t, reply.Text, `"answer":"<b>&</b>"`)
+	assert.NotContains(t, reply.Text, `\u003c`)
+	assert.NotContains(t, reply.Text, `\u003e`)
+	assert.NotContains(t, reply.Text, `\u0026`)
 }
 
 // TestCodexQuestionReplyCutsTheQuestionAtAUTF8RuneBoundary covers a title past
@@ -721,9 +771,9 @@ func TestCodexQuestionReplyCutsTheQuestionAtAUTF8RuneBoundary(t *testing.T) {
 	title := strings.Repeat("a", 506) + "\r\n" + "bb" + "\u20ac" + strings.Repeat("b", 87)
 	require.Len(t, title, 600)
 	payload := asyncQuestionRequestPayload(t, `["request_user_input_async","call_abc",0]`, title)
-	reply, err := codexProvider{}.QuestionReply(payload, "Red")
+	reply, err := codexProvider{}.QuestionReply([]agent.QuestionReplyItem{{RequestPayload: payload, Answer: "Red"}})
 	require.NoError(t, err)
-	_, question, _ := codexQuestionReplyEntry(t, reply)
+	_, question, _ := codexQuestionReplyEntry(t, reply.Text)
 	assert.Equal(t, strings.Repeat("a", 506)+"  bb", question,
 		"the line breaks become spaces and the cut lands before the straddling rune")
 	assert.True(t, utf8.ValidString(question))
@@ -755,14 +805,14 @@ func TestCodexQuestionReplyUsesThePlainFormForALongIdentity(t *testing.T) {
 				require.Len(t, identity, codexQuestionReplyMaxBytes)
 			}
 			payload := asyncQuestionRequestPayload(t, identity, "Which color?")
-			reply, err := codexProvider{}.QuestionReply(payload, "Red")
+			reply, err := codexProvider{}.QuestionReply([]agent.QuestionReplyItem{{RequestPayload: payload, Answer: "Red"}})
 			require.NoError(t, err)
 			if test.plain {
-				assert.Equal(t, "> Which color?\n\nRed", reply)
-				assert.NotContains(t, reply, codexQuestionReplyTag)
+				assert.Equal(t, "> Which color?\n\nRed", reply.Text)
+				assert.NotContains(t, reply.Text, codexQuestionReplyTag)
 				return
 			}
-			_, _, questionItemID := codexQuestionReplyEntry(t, reply)
+			_, _, questionItemID := codexQuestionReplyEntry(t, reply.Text)
 			assert.Equal(t, identity, questionItemID)
 		})
 	}
@@ -773,9 +823,9 @@ func TestCodexQuestionReplyPreservesTheSourceTitle(t *testing.T) {
 	t.Parallel()
 
 	payload := asyncQuestionRequestPayload(t, `["request_user_input_async","call_abc",0]`, "Which color?\nAnd which shade?")
-	reply, err := codexProvider{}.QuestionReply(payload, "Red")
+	reply, err := codexProvider{}.QuestionReply([]agent.QuestionReplyItem{{RequestPayload: payload, Answer: "Red"}})
 	require.NoError(t, err)
-	_, question, _ := codexQuestionReplyEntry(t, reply)
+	_, question, _ := codexQuestionReplyEntry(t, reply.Text)
 	assert.Equal(t, "Which color? And which shade?", question)
 	assert.JSONEq(t, string(asyncQuestionRequestPayload(t, `["request_user_input_async","call_abc",0]`, "Which color?\nAnd which shade?")), string(payload))
 }
@@ -784,6 +834,10 @@ func TestCodexQuestionReplyPreservesTheSourceTitle(t *testing.T) {
 // whose question the reply cannot identify or quote.
 func TestCodexQuestionReplyRefusesAnUnusablePayload(t *testing.T) {
 	t.Parallel()
+
+	_, err := codexProvider{}.QuestionReply(nil)
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "no async question")
 
 	for _, test := range []struct {
 		name    string
@@ -796,7 +850,7 @@ func TestCodexQuestionReplyRefusesAnUnusablePayload(t *testing.T) {
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
-			_, err := codexProvider{}.QuestionReply(json.RawMessage(test.payload), "Red")
+			_, err := codexProvider{}.QuestionReply([]agent.QuestionReplyItem{{RequestPayload: json.RawMessage(test.payload), Answer: "Red"}})
 			require.Error(t, err)
 			assert.ErrorContains(t, err, test.want)
 		})

@@ -50,7 +50,9 @@
   "asyncQuestionInput": {
     "QuestionItemID": "question_item_id",
     "Title": "title",
-    "Options": "options"
+    "Options": "options",
+    "Answers": "answers",
+    "Answer": "answer"
   },
   "itemTypes": {
     "AgentMessage": "agentMessage",
@@ -236,6 +238,20 @@
           "key": "Options",
           "type": "[]string",
           "omitempty": true
+        }
+      ]
+    },
+    "CodexAsyncQuestionAnswer": {
+      "doc": "CodexAsyncQuestionAnswer pairs one async question title with its submitted answer inside a grouped question-answer supplement.",
+      "table": "asyncQuestionInput",
+      "fields": [
+        {
+          "key": "Title",
+          "type": "string"
+        },
+        {
+          "key": "Answer",
+          "type": "string"
         }
       ]
     }

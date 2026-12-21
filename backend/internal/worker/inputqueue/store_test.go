@@ -4659,3 +4659,64 @@ func TestStoreWakeupPendingHoldsQueueAcrossIdleAndClearsAtomically(t *testing.T)
 	assert.False(t, abandoned.ActiveBackgroundWork)
 	assert.False(t, store.ephemeralForTest("agent-1").wakeupPending)
 }
+
+func TestStorePrepareDispatch_MultipleControlResponseSources(t *testing.T) {
+	t.Parallel()
+	completed := leapmuxv1.ControlDeliveryState_CONTROL_DELIVERY_STATE_COMPLETED
+	pending := leapmuxv1.ControlDeliveryState_CONTROL_DELIVERY_STATE_PENDING
+
+	for _, tc := range []struct {
+		name      string
+		kind      leapmuxv1.AgentInputKind
+		states    []leapmuxv1.ControlDeliveryState
+		wantAdmit bool
+	}{
+		{
+			name:      "grouped question answer with all sources completed",
+			kind:      leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_QUESTION_ANSWER,
+			states:    []leapmuxv1.ControlDeliveryState{completed, completed},
+			wantAdmit: true,
+		},
+		{
+			name:      "grouped question answer with one source still pending",
+			kind:      leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_QUESTION_ANSWER,
+			states:    []leapmuxv1.ControlDeliveryState{completed, pending},
+			wantAdmit: false,
+		},
+		{
+			name:      "non-question input with multiple sources is still refused",
+			kind:      leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_PLAN_EXECUTION,
+			states:    []leapmuxv1.ControlDeliveryState{completed, completed},
+			wantAdmit: false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			database, store := newStoreFixture(t)
+			_, err := store.Enqueue(ctx, NewItem{
+				ID: "grouped-input", AgentID: "agent-1", Kind: tc.kind, Text: "Red · Round",
+			})
+			require.NoError(t, err)
+			for i, state := range tc.states {
+				require.NoError(t, dbtest.StoreControlResponse(ctx, database, gendb.ControlResponseAnswer{
+					AgentID:       "agent-1",
+					RequestID:     fmt.Sprintf("req-%d", i),
+					ClaimToken:    fmt.Sprintf("claim-%d", i),
+					State:         state,
+					InputID:       "grouped-input",
+					FollowUpOrder: int64(i),
+				}))
+			}
+
+			snap, err := store.Snapshot(ctx, "agent-1")
+			require.NoError(t, err)
+			require.Len(t, snap.Items, 1)
+			assert.Equal(t, tc.wantAdmit, snap.Items[0].DispatchesNow)
+
+			prepared, _, err := store.PrepareDispatch(ctx, "agent-1", false)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantAdmit, prepared != nil)
+		})
+	}
+}

@@ -173,7 +173,6 @@ describe('controlPromptFromWire', () => {
     const read = controlPromptFromWire(prompt({
       case: 'question',
       value: {
-        preservesSelectionNotes: true,
         message: 'Set up the service.',
         questions: [
           {
@@ -196,7 +195,6 @@ describe('controlPromptFromWire', () => {
     }))
     expect(read).toEqual({
       kind: 'question',
-      preservesSelectionNotes: true,
       message: 'Set up the service.',
       questions: [
         {

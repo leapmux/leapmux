@@ -2,7 +2,7 @@ import type { Component } from 'solid-js'
 import type { AgentComposerActionStateStore } from './agentComposerActionState'
 import type { SteerRequest } from './agentInputQueuePolicy'
 import type { FileAttachment, PendingAttachmentFile } from './attachments'
-import type { ControlAnswerHandler, EditorContentRef } from './controls/types'
+import type { ControlAnswerGroupHandler, ControlAnswerHandler, EditorContentRef } from './controls/types'
 import type { EditorFocusRequest } from './markdownEditor/MarkdownEditor'
 import type { PermissionPresetController, ProviderSettingChangeHandler } from './providerSettings'
 import type { BeginQueueEdit } from './queueEditSession'
@@ -141,6 +141,8 @@ export interface AgentEditorPanelProps {
   onQuestionsOpenChange?: (open: boolean) => void
   /** Delivers ONE answer for a request instance: a decision, or a recording. */
   onControlAnswer?: ControlAnswerHandler
+  /** Delivers answers for a group of pending non-blocking questions as one response. */
+  onControlAnswerGroup?: ControlAnswerGroupHandler
   /** Single dispatcher for all settings panel changes (model/effort/permissionMode/optionGroup). */
   onSettingChange?: ProviderSettingChangeHandler
   restartAction?: AgentRestartAction | undefined
@@ -568,6 +570,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
       get questionsOpen() { return props.questionsOpen },
       get onQuestionsOpenChange() { return props.onQuestionsOpenChange },
       get onControlAnswer() { return props.onControlAnswer },
+      get onControlAnswerGroup() { return props.onControlAnswerGroup },
       get onSettingChange() { return props.onSettingChange },
       get onSendMessage() { return props.onSendMessage },
       get settingsLoading() { return props.settingsLoading },
@@ -776,6 +779,9 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
   const activeDraftKey = createMemo(() => {
     if (!props.agentId)
       return undefined
+    const page = ctrl.activeQuestionPage()
+    if (page)
+      return `${props.agentId}-ctrl-${requestInstanceId(page.request)}-q-${page.questionIndex}`
     const request = ctrl.activeControlRequest()
     if (!request)
       return queueEdit.attachmentDraftKey()
@@ -1000,7 +1006,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
             : {})}
           draftKey={(() => {
             const key = activeDraftKey()
-            const controlRequestId = ctrl.activeControlRequest()?.requestId
+            const controlRequestId = ctrl.activeQuestionPage()?.request.requestId ?? ctrl.activeControlRequest()?.requestId
             return {
               agentId: props.agentId,
               ...(key !== undefined
@@ -1110,6 +1116,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
               {request => (
                 <ControlRequestContent
                   request={request}
+                  copyRequest={ctrl.activeQuestionPage()?.request ?? request}
                   answerState={answerState}
                   optionsDisabled={ctrl.editorTextReplacesOptions() && hasContent()}
                   controlSurface={ctrl.activeControlSurface()}
@@ -1200,6 +1207,8 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
                         request={request}
                         answerState={answerState}
                         onDecide={ctrl.decideFor(request)}
+                        onSubmitQuestionGroup={ctrl.submitQuestionGroup}
+                        onRejectQuestion={ctrl.rejectQuestion}
                         onRecordResponse={() => ctrl.recordResponse(request)}
                         hasEditorContent={ctrl.editorPurpose() !== 'none' && hasContent()}
                         onTriggerSend={() => { void triggerSend?.() }}

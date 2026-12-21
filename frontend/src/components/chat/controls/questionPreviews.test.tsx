@@ -27,7 +27,6 @@ describe('question option previews', () => {
       <AskUserQuestionContent
         request={request}
         answerState={answerState}
-        preservesSelectionNotes={false}
         questions={[
           {
             question: 'Choose',

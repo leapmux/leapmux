@@ -133,6 +133,9 @@ var agentHandlerCases = []agentHandlerCase{
 	{leapmuxv1connect.WorkerAgentServiceAnswerControlProcedure, func(id string) proto.Message {
 		return &leapmuxv1.AnswerControlRequest{AgentId: id, RequestId: "request", ClaimToken: "claim"}
 	}},
+	{leapmuxv1connect.WorkerAgentServiceAnswerControlGroupProcedure, func(id string) proto.Message {
+		return &leapmuxv1.AnswerControlGroupRequest{AgentId: id, Items: []*leapmuxv1.AnswerControlGroupItem{{RequestId: "request", ClaimToken: "claim"}}}
+	}},
 	{leapmuxv1connect.WorkerAgentServiceUpdateAgentGoalProcedure, func(id string) proto.Message {
 		return &leapmuxv1.UpdateAgentGoalRequest{
 			AgentId:   id,

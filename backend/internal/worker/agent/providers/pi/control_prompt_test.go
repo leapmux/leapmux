@@ -78,7 +78,6 @@ func TestReadControlRequest_AnInputAndASelectAreQuestions(t *testing.T) {
 		got := readPiPrompt(t, map[string]any{"type": "extension_ui_request", "method": method, "title": "Approve?"}, nil)
 		require.NotNil(t, got.GetQuestion(), method)
 		assert.Equal(t, leapmuxv1.ControlEditorPurpose_CONTROL_EDITOR_PURPOSE_ANSWER, got.GetEditorPurpose(), method)
-		assert.False(t, got.GetQuestion().GetPreservesSelectionNotes(), "a Pi answer is an option or a typed text, not both")
 	}
 	for _, method := range []string{"confirm", "editor"} {
 		got := readPiPrompt(t, map[string]any{"type": "extension_ui_request", "method": method, "title": "Approve?"}, nil)

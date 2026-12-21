@@ -253,7 +253,6 @@ func museQuestionPrompt(t *testing.T, payload []byte) *leapmuxv1.ControlQuestion
 	t.Helper()
 	question := agenttest.ControlPromptOf(museProvider{}, payload).GetQuestion()
 	require.NotNil(t, question)
-	assert.True(t, question.GetPreservesSelectionNotes(), "a Muse answer keeps a note beside a selection")
 	require.Len(t, question.GetQuestions(), 1)
 	return question.GetQuestions()[0]
 }
@@ -323,8 +322,7 @@ func TestReadControlRequest_MuseRefusesTheCompleteFormForOneInvalidQuestion(t *t
 
 func TestReadControlRequest_MuseKeepsAnEmptyHeaderAndTheExactNonblankQuestionID(t *testing.T) {
 	agenttest.RequireProto(t, &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Question{Question: &leapmuxv1.QuestionPrompt{
-		Questions:               []*leapmuxv1.ControlQuestion{{Id: " native 界 ", Question: "Choose the native answer", Options: []*leapmuxv1.QuestionOption{}}},
-		PreservesSelectionNotes: true,
+		Questions: []*leapmuxv1.ControlQuestion{{Id: " native 界 ", Question: "Choose the native answer", Options: []*leapmuxv1.QuestionOption{}}},
 	}}}, agenttest.ControlPromptOf(museProvider{}, museUserInput(t, []any{museTestQuestion(map[string]any{"id": " native 界 ", "header": "", "options": []any{}})})))
 }
 
@@ -335,7 +333,6 @@ func TestReadControlRequest_MuseKeepsTheNativeQuestionIDAndOptionPreview(t *test
 			Id: "native-question", Header: "Native question", Question: "Choose the native answer",
 			Options: []*leapmuxv1.QuestionOption{{Value: &one, Label: "One", Description: "First", Preview: "Native preview"}},
 		}},
-		PreservesSelectionNotes: true,
 	}}}, agenttest.ControlPromptOf(museProvider{}, museUserInput(t, []any{museTestQuestion(nil)})))
 	assert.Empty(t, museQuestionPrompt(t, museUserInput(t, []any{museTestQuestion(map[string]any{"options": []any{}})})).GetOptions(),
 		"a free-text question keeps an empty option list")
@@ -376,13 +373,13 @@ func TestAnswerControlRequest_MuseKeepsExactSelectionsAndIndependentTypedNotes(t
 		map[string]any{"id": "text", "question": "Text", "header": "", "options": []any{}, "selection": map[string]any{"mode": "single"}},
 	})
 	got, err := agenttest.AnswerControl(museProvider{}, payload, "worker-request", agenttest.QuestionDecision(
-		&leapmuxv1.QuestionAnswer{Selected: []string{"One"}, CustomText: "  Single note  "},
+		&leapmuxv1.QuestionAnswer{Selected: []string{"One"}},
 		&leapmuxv1.QuestionAnswer{Selected: []string{"First", "Second"}, CustomText: "Multiple\nnote"},
 		&leapmuxv1.QuestionAnswer{CustomText: "  Free text\n"},
 	))
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"jsonrpc":"2.0","id":"worker-request","result":{"answers":[
-		{"questionId":"single","selectedLabel":"One","note":"  Single note  "},
+		{"questionId":"single","selectedLabel":"One"},
 		{"questionId":"multiple","selectedLabels":["First","Second"],"note":"Multiple\nnote"},
 		{"questionId":"text","freeText":"  Free text\n"}
 	]}}`, string(got.Content))
@@ -515,7 +512,7 @@ func TestReadControlRequest_MuseStatesOnlyQuestionsThatTheResolverAccepts(t *tes
 
 func TestAnswerControlRequest_MuseEnforcesRuneLimitAndJavaScriptWhitespace(t *testing.T) {
 	t.Parallel()
-	payload := museUserInput(t, []any{museTestQuestion(map[string]any{"options": threeOptions()})})
+	payload := museUserInput(t, []any{museTestQuestion(map[string]any{"options": threeOptions(), "selection": map[string]any{"mode": "multiple"}})})
 	var request struct {
 		Params controlParams `json:"params"`
 	}
@@ -559,7 +556,7 @@ func TestAnswerControlRequest_MuseEnforcesRuneLimitAndJavaScriptWhitespace(t *te
 		for _, blank := range []string{" \t\n", "\uFEFF", strings.Repeat(" ", 600)} {
 			answer, err := agenttest.AnswerControl(museProvider{}, payload, key, agenttest.QuestionDecision(&leapmuxv1.QuestionAnswer{Selected: []string{"One"}, CustomText: blank}))
 			require.NoError(t, err)
-			assert.JSONEq(t, `{"jsonrpc":"2.0","id":`+string(agenttest.MustJSON(t, key))+`,"result":{"answers":[{"questionId":"native-question","selectedLabel":"One"}]}}`, string(answer.Content))
+			assert.JSONEq(t, `{"jsonrpc":"2.0","id":`+string(agenttest.MustJSON(t, key))+`,"result":{"answers":[{"questionId":"native-question","selectedLabels":["One"]}]}}`, string(answer.Content))
 			resolution := agenttest.ResolveAnswer(museProvider{}, payload, key, answer)
 			assert.NoError(t, resolution.Refusal())
 		}
@@ -576,7 +573,7 @@ func TestAnswerControlRequest_MuseEnforcesRuneLimitAndJavaScriptWhitespace(t *te
 		// U+0085 beside selection attaches note.
 		answer, err = agenttest.AnswerControl(museProvider{}, payload, key, agenttest.QuestionDecision(&leapmuxv1.QuestionAnswer{Selected: []string{"One"}, CustomText: "\u0085"}))
 		require.NoError(t, err)
-		assert.JSONEq(t, `{"jsonrpc":"2.0","id":`+string(agenttest.MustJSON(t, key))+`,"result":{"answers":[{"questionId":"native-question","selectedLabel":"One","note":"\u0085"}]}}`, string(answer.Content))
+		assert.JSONEq(t, `{"jsonrpc":"2.0","id":`+string(agenttest.MustJSON(t, key))+`,"result":{"answers":[{"questionId":"native-question","selectedLabels":["One"],"note":"\u0085"}]}}`, string(answer.Content))
 		resolution = agenttest.ResolveAnswer(museProvider{}, payload, key, answer)
 		assert.NoError(t, resolution.Refusal())
 

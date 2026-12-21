@@ -3,14 +3,18 @@ package service
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"log/slog"
 	"strconv"
+	"strings"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/controlprompt"
+	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
+	"github.com/leapmux/leapmux/internal/worker/inputqueue"
 )
 
 var errInvalidControlArgument = errors.New("invalid control argument")
@@ -230,4 +234,308 @@ func (svc *Service) answerControl(dbAgent db.Agent, r *leapmuxv1.AnswerControlRe
 		return nil, err
 	}
 	return &leapmuxv1.AnswerControlResponse{State: state, Error: errText}, nil
+}
+
+var errControlGroupConflict = errors.New("one or more questions are no longer pending")
+
+type preparedGroupAnswer struct {
+	requestID      string
+	claimToken     string
+	meta           controlResponseRequestMetadata
+	plan           controlResponsePlan
+	submitted      []byte
+	storedDecision []byte
+}
+
+// answerControlGroup answers one or more pending non-blocking question
+// requests of dbAgent atomically so their answers reach the agent as a single
+// queued QUESTION_ANSWER response.
+func (svc *Service) answerControlGroup(dbAgent db.Agent, r *leapmuxv1.AnswerControlGroupRequest) (*leapmuxv1.AnswerControlGroupResponse, error) {
+	items := r.GetItems()
+	if len(items) == 0 {
+		return nil, invalidControlArgument("supply at least one control request to answer")
+	}
+	if err := validatePrivateClientID(r.GetClientId()); err != nil {
+		return nil, invalidControlArgument(err.Error())
+	}
+	if len(items) == 1 {
+		item := items[0]
+		resp, err := svc.answerControl(dbAgent, &leapmuxv1.AnswerControlRequest{
+			AgentId:    r.GetAgentId(),
+			RequestId:  item.GetRequestId(),
+			ClaimToken: item.GetClaimToken(),
+			Decision:   item.GetDecision(),
+			ClientId:   r.GetClientId(),
+		})
+		if err != nil {
+			return nil, err
+		}
+		return &leapmuxv1.AnswerControlGroupResponse{State: resp.GetState(), Error: resp.GetError()}, nil
+	}
+
+	seenRequestIDs := make(map[string]struct{}, len(items))
+	for _, item := range items {
+		reqID := item.GetRequestId()
+		if reqID == "" {
+			return nil, invalidControlArgument("the control request ID is missing")
+		}
+		if item.GetClaimToken() == "" {
+			return nil, invalidControlArgument("the control request claim token is missing")
+		}
+		if item.GetDecision() == nil {
+			return nil, invalidControlArgument("each grouped control item requires a decision")
+		}
+		if _, dup := seenRequestIDs[reqID]; dup {
+			return nil, invalidControlArgument("duplicate control request ID in group")
+		}
+		seenRequestIDs[reqID] = struct{}{}
+	}
+
+	finish, err := svc.admitAgentMutation(bgCtx(), dbAgent)
+	if errors.Is(err, errAgentPublicationClosed) {
+		return &leapmuxv1.AnswerControlGroupResponse{
+			State: leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_CANCELED,
+			Error: errRetiredControlFollowUp.Error(),
+		}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer finish()
+
+	// Check for an idempotent retry where every item already completed under one shared input.
+	allCompleted := true
+	sharedExistingInput := ""
+	for _, item := range items {
+		existing, answerErr := svc.Queries.GetControlResponseAnswer(bgCtx(), db.GetControlResponseAnswerParams{
+			AgentID: dbAgent.ID, RequestID: item.GetRequestId(), ClaimToken: item.GetClaimToken(),
+		})
+		if errors.Is(answerErr, sql.ErrNoRows) {
+			allCompleted = false
+			break
+		}
+		if answerErr != nil {
+			return nil, answerErr
+		}
+		if existing.State != storedStateCompleted || existing.InputID == "" {
+			allCompleted = false
+			break
+		}
+		if sharedExistingInput == "" {
+			sharedExistingInput = existing.InputID
+		} else if sharedExistingInput != existing.InputID {
+			allCompleted = false
+			break
+		}
+	}
+	if allCompleted {
+		return &leapmuxv1.AnswerControlGroupResponse{
+			State: leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_COMPLETED,
+		}, nil
+	}
+
+	plugin := svc.Agents.Registry().Plugin(dbAgent.AgentProvider)
+	prepared := make([]preparedGroupAnswer, 0, len(items))
+	replyItems := make([]agent.QuestionReplyItem, 0, len(items))
+	answerTexts := make([]string, 0, len(items))
+	groupSessionID := ""
+
+	for _, item := range items {
+		row, found, err := svc.Output.LookupControlRequest(bgCtx(), dbAgent.ID, item.GetRequestId())
+		if err != nil {
+			return &leapmuxv1.AnswerControlGroupResponse{
+				State: leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_UNSPECIFIED,
+				Error: err.Error(),
+			}, nil
+		}
+		if !found || row.ClaimToken != item.GetClaimToken() {
+			return &leapmuxv1.AnswerControlGroupResponse{
+				State: leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_CANCELED,
+				Error: errControlGroupConflict.Error(),
+			}, nil
+		}
+		if !row.NonBlocking {
+			return nil, invalidControlArgument("grouped answers require non-blocking question requests")
+		}
+		if row.AgentSessionID == "" {
+			return nil, invalidControlArgument("the question request has no session")
+		}
+		if groupSessionID == "" {
+			groupSessionID = row.AgentSessionID
+		} else if row.AgentSessionID != groupSessionID {
+			return nil, invalidControlArgument("grouped questions must belong to the same session")
+		}
+		if _, unreadable := agent.UnreadableControlPrompt(row.Payload); unreadable {
+			return nil, unanswerableControlRequest()
+		}
+		meta := storedControlRequestMetadata(row)
+		if refusal := storedControlRequestRefusal(plugin, dbAgent.ID, meta); refusal != nil {
+			return &leapmuxv1.AnswerControlGroupResponse{
+				State: leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_UNSPECIFIED,
+				Error: refusal.Error(),
+			}, nil
+		}
+		reqInput := controlRequestInput(svc.Queries, plugin, dbAgent.ID, row.controlRequest())
+		prompt := agent.ReadControlPrompt(plugin, reqInput)
+		if prompt.GetUnreadable() != leapmuxv1.ControlPayloadFault_CONTROL_PAYLOAD_FAULT_UNSPECIFIED {
+			return nil, unanswerableControlRequest()
+		}
+		if controlprompt.AsksSecret(prompt) {
+			return nil, invalidControlArgument("grouped answers do not accept secret prompts")
+		}
+		input := agent.ControlAnswerInput{
+			Request:   reqInput,
+			RequestID: row.RequestID,
+			Prompt:    prompt,
+			Decision:  item.GetDecision(),
+		}
+		answer, err := plugin.AnswerControlRequest(input)
+		if err != nil {
+			return nil, err
+		}
+		if answer.FollowUp != "" || answer.PlanApproval != nil {
+			return nil, invalidControlArgument("grouped answers require question-answer follow-ups only")
+		}
+		plan := resolveControlResponsePlan(plugin, meta, answer.Content, nil)
+		if plan.resolution.Withhold {
+			return nil, plan.resolution.Refusal()
+		}
+		if !plan.resolution.LeapMuxOwned || plan.resolution.FollowUp.Kind != leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_QUESTION_ANSWER || !plan.resolution.FollowUp.Valid() {
+			return nil, invalidControlArgument("grouped answers require LeapMux-owned non-blocking question answers")
+		}
+		if err := inputqueue.ValidateContent(plan.resolution.FollowUp.Kind, plan.resolution.FollowUp.Text, nil); err != nil {
+			return nil, invalidControlArgument(fmt.Sprintf("validate the response input: %v", err))
+		}
+		decision := deliveredControlDecision(plugin, meta, input, answer)
+		storedDecision, err := encodeControlDecision(decision)
+		if err != nil {
+			return nil, err
+		}
+		prepared = append(prepared, preparedGroupAnswer{
+			requestID:      row.RequestID,
+			claimToken:     row.ClaimToken,
+			meta:           meta,
+			plan:           plan,
+			submitted:      answer.Content,
+			storedDecision: storedDecision,
+		})
+		replyItems = append(replyItems, agent.QuestionReplyItem{
+			RequestPayload: meta.Payload,
+			Answer:         plan.resolution.FollowUp.Text,
+		})
+		answerTexts = append(answerTexts, plan.resolution.FollowUp.Text)
+	}
+
+	combinedText := strings.Join(answerTexts, " · ")
+	if err := inputqueue.ValidateContent(leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_QUESTION_ANSWER, combinedText, nil); err != nil {
+		return nil, invalidControlArgument(fmt.Sprintf("validate the grouped response input: %v", err))
+	}
+	if _, err := plugin.QuestionReply(replyItems); err != nil {
+		return nil, invalidControlArgument(err.Error())
+	}
+
+	sharedInputID := id.Generate()
+	st, _, release := svc.Output.lockControlMutation(dbAgent.ID, "")
+	publication := controlPublication{}
+	defer func() {
+		if release != nil {
+			svc.Output.finishControlPublication(st, dbAgent.ID, "", publication, release)
+		}
+	}()
+
+	_, err = svc.InputQueue.EnqueueWithMutation(bgCtx(), inputqueue.NewItem{
+		ID: sharedInputID, AgentID: dbAgent.ID,
+		Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_QUESTION_ANSWER,
+		Text: combinedText,
+	}, func(tx *sql.Tx) error {
+		queries := svc.Queries.WithTx(tx)
+		live, err := queries.CanWatchAgentHistory(bgCtx(), dbAgent.ID)
+		if err != nil {
+			return err
+		}
+		if !live {
+			return errRetiredControlFollowUp
+		}
+		currentAgent, err := queries.GetAgentByID(bgCtx(), dbAgent.ID)
+		if err != nil {
+			return err
+		}
+		if currentAgent.AgentSessionID != groupSessionID {
+			return fmt.Errorf("%w: the original provider session is no longer active", agent.ErrInputSessionChanged)
+		}
+		for i, entry := range prepared {
+			deliveryID := id.Generate()
+			claimed, err := queries.ClaimControlDelivery(bgCtx(), db.ClaimControlDeliveryParams{
+				ID:          deliveryID,
+				AgentID:     dbAgent.ID,
+				Kind:        leapmuxv1.ControlDeliveryKind_CONTROL_DELIVERY_KIND_CONTROL_RESPONSE,
+				OperationID: entry.requestID,
+				InstanceID:  entry.claimToken,
+				State:       storedStateCompleted,
+			})
+			if err != nil {
+				return err
+			}
+			if claimed == 0 {
+				return errControlGroupConflict
+			}
+			stored, err := queries.StoreControlResponseAnswer(bgCtx(), db.StoreControlResponseAnswerParams{
+				DeliveryID:      deliveryID,
+				AgentID:         dbAgent.ID,
+				RequestID:       entry.requestID,
+				ClaimToken:      entry.claimToken,
+				RequestPayload:  entry.meta.Payload,
+				ResponseContent: entry.submitted,
+				ResolvedContent: entry.plan.resolution.Content,
+				SourceSeq:       entry.meta.SourceSeq,
+				ReservedSeq:     0,
+				SpanLines:       "[]",
+				FollowUp:        entry.plan.resolution.FollowUp.Text,
+				FollowUpKind:    entry.plan.resolution.FollowUp.Kind,
+				FollowUpOrder:   int64(i),
+				NonBlocking:     true,
+				AgentSessionID:  entry.meta.AgentSessionID,
+				InputID:         sharedInputID,
+				Decision:        entry.storedDecision,
+			})
+			if err != nil {
+				return err
+			}
+			if stored == 0 {
+				return errControlGroupConflict
+			}
+			if _, err := queries.DeleteObservedControlRequest(bgCtx(), db.DeleteObservedControlRequestParams{
+				AgentID:        dbAgent.ID,
+				RequestID:      entry.requestID,
+				ClaimToken:     entry.claimToken,
+				RequestPayload: entry.meta.Payload,
+				AgentSessionID: entry.meta.AgentSessionID,
+			}); errors.Is(err, sql.ErrNoRows) {
+				return errControlGroupConflict
+			} else if err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if errors.Is(err, errControlGroupConflict) || errors.Is(err, errRetiredControlFollowUp) || errors.Is(err, agent.ErrInputSessionChanged) {
+		return &leapmuxv1.AnswerControlGroupResponse{
+			State: leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_CANCELED,
+			Error: err.Error(),
+		}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	for _, entry := range prepared {
+		publication.enqueueCancellation(svc.Output, dbAgent.ID, entry.requestID, entry.claimToken)
+	}
+	unlock := release
+	release = nil
+	svc.Output.finishControlPublication(st, dbAgent.ID, "", publication, unlock)
+	svc.InputQueue.NotifyDependencyReady(dbAgent.ID)
+	return &leapmuxv1.AnswerControlGroupResponse{
+		State: leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_COMPLETED,
+	}, nil
 }

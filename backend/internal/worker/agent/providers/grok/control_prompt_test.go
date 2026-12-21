@@ -191,7 +191,6 @@ func TestReadControlRequest_GrokQuestionDialog(t *testing.T) {
 	prompt := agenttest.ControlPromptOf(grokProvider{}, []byte(grokQuestionPayload))
 	question := prompt.GetQuestion()
 	require.NotNil(t, question)
-	assert.True(t, question.GetPreservesSelectionNotes(), "Grok's reply carries a note beside a chosen option")
 	require.Len(t, question.GetQuestions(), 2)
 	assert.False(t, question.GetQuestions()[0].GetMultiSelect(), "a null multiSelect is a single choice")
 	assert.True(t, question.GetQuestions()[1].GetMultiSelect())
@@ -220,9 +219,9 @@ func TestAnswerControlRequest_GrokQuestionStatesGrokReply(t *testing.T) {
 			want:    `{"outcome":"accepted","answers":{"Which database?":["Redis"],"Which extras?":["Caching","Metrics"]}}`,
 		},
 		{
-			name:    "sends the notes beside a chosen option, and the preview of a single choice",
-			answers: []*leapmuxv1.QuestionAnswer{agenttest.QuestionAnswer(" Use version 16 ", "Postgres (Recommended)"), extras},
-			want:    `{"outcome":"accepted","answers":{"Which database?":["Postgres (Recommended)"],"Which extras?":["Metrics"]},"annotations":{"Which database?":{"preview":"CREATE TABLE t ()","notes":"Use version 16"}}}`,
+			name:    "sends the preview of a single choice and notes beside a multi-select option",
+			answers: []*leapmuxv1.QuestionAnswer{agenttest.QuestionAnswer("", "Postgres (Recommended)"), agenttest.QuestionAnswer(" Use version 16 ", "Metrics")},
+			want:    `{"outcome":"accepted","answers":{"Which database?":["Postgres (Recommended)"],"Which extras?":["Metrics"]},"annotations":{"Which database?":{"preview":"CREATE TABLE t ()"},"Which extras?":{"notes":"Use version 16"}}}`,
 		},
 		{
 			name:    "answers a typed answer alone with the free-text label",

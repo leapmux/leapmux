@@ -75,7 +75,7 @@ export const ControlRequestContent: Component<BannerContentProps> = (props) => {
   const optionsDisabledFor = (request: ControlRequest) =>
     props.optionsDisabled || props.answerState.responsePending() || !canAnswerControlRequest(request)
   const { copied, copy } = useCopyButton(() => {
-    const req = props.request
+    const req = props.copyRequest ?? props.request
     if (!req)
       return undefined
     if (!req.payloadTruncated || !props.workerId || !req.agentId)
@@ -178,7 +178,6 @@ export const ControlRequestContent: Component<BannerContentProps> = (props) => {
                     optionsDisabled={optionsDisabledFor(request())}
                     request={request()}
                     questions={question().questions}
-                    preservesSelectionNotes={question().preservesSelectionNotes ?? false}
                     message={question().message}
                   />
                 )}
@@ -340,9 +339,12 @@ export const ControlRequestActions: Component<BannerActionsProps> = (props) => {
                       {...props}
                       request={request()}
                       questions={question().questions}
-                      preservesSelectionNotes={question().preservesSelectionNotes ?? false}
-                      onSubmitAnswers={() => props.onDecide(questionDecision(props.answerState, question()))}
-                      onReject={message => props.onDecide(cancelQuestionDecision(message))}
+                      onSubmitAnswers={() => props.onSubmitQuestionGroup
+                        ? props.onSubmitQuestionGroup()
+                        : props.onDecide(questionDecision(props.answerState, question()))}
+                      onReject={message => props.onRejectQuestion
+                        ? props.onRejectQuestion(message)
+                        : props.onDecide(cancelQuestionDecision(message))}
                     />
                   )}
                 </Match>

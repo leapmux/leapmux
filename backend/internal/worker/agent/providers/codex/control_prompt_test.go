@@ -293,7 +293,6 @@ func TestCodexReadControlRequest_RecognizesEachQuestion(t *testing.T) {
 	} {
 		question := agenttest.ControlPromptOf(codexProvider{}, payload).GetQuestion()
 		require.NotNil(t, question, name)
-		assert.True(t, question.GetPreservesSelectionNotes(), "%s: Codex reads a selection and a note together", name)
 	}
 	for name, payload := range map[string][]byte{
 		"an approval method":       codexRequestPayload(t, contracts.CodexMethodCommandExecutionRequestApproval, map[string]any{}),
@@ -315,7 +314,6 @@ func TestCodexReadControlRequest_ReadsAnAsyncQuestionWithItsOptions(t *testing.T
 			Question: "Which color should I use?",
 			Options:  []*leapmuxv1.QuestionOption{{Label: "Blue"}, {Label: "Red"}},
 		}},
-		PreservesSelectionNotes: true,
 	}}}, agenttest.ControlPromptOf(codexProvider{}, codexColorQuestion(t)))
 }
 
@@ -365,7 +363,6 @@ func TestCodexReadControlRequest_ReadsEachUserInputQuestion(t *testing.T) {
 			Id: "q1", Question: "Which one?", Header: "Pick",
 			Options: []*leapmuxv1.QuestionOption{{Label: "A", Description: "first"}},
 		}},
-		PreservesSelectionNotes: true,
 	}}}, agenttest.ControlPromptOf(codexProvider{}, codexUserInputPayload(t, map[string]any{
 		"id": "q1", "question": "Which one?", "header": "Pick", "isOther": true,
 		"options": []any{map[string]any{"label": "A", "description": "first"}},
@@ -1011,8 +1008,8 @@ func TestCodexAnswerControlRequest_AnswersEachUserInputQuestion(t *testing.T) {
 			want:     `{"q1":{"answers":["A","C"]}}`,
 		},
 		{
-			name:     "a selection with a note after it",
-			question: map[string]any{"id": "q1", "question": "Pick one", "options": []any{option("A"), option("B")}},
+			name:     "a multi-select selection with a note after it",
+			question: map[string]any{"id": "q1", "question": "Pick multiple", "multiSelect": true, "options": []any{option("A"), option("B")}},
 			answer:   &leapmuxv1.QuestionAnswer{Selected: []string{"B"}, CustomText: "note for B"},
 			want:     `{"q1":{"answers":["B","user_note: note for B"]}}`,
 		},
@@ -1023,8 +1020,8 @@ func TestCodexAnswerControlRequest_AnswersEachUserInputQuestion(t *testing.T) {
 			want:     `{"q1":{"answers":["None of the above","user_note: my custom answer"]}}`,
 		},
 		{
-			name:     "a note beside a selection on a question with Codex's free-form option",
-			question: map[string]any{"id": "q1", "question": "Pick one", "isOther": true, "options": []any{option("A")}},
+			name:     "a note beside a selection on a multi-select question",
+			question: map[string]any{"id": "q1", "question": "Pick many", "multiSelect": true, "isOther": true, "options": []any{option("A")}},
 			answer:   &leapmuxv1.QuestionAnswer{Selected: []string{"A"}, CustomText: "why"},
 			want:     `{"q1":{"answers":["A","user_note: why"]}}`,
 		},
@@ -1144,10 +1141,11 @@ func TestCodexAnswerControlRequest_RefusesAQuestionAnswerThatItCannotSend(t *tes
 
 	payload := codexUserInputPayload(t, map[string]any{"id": "q1", "question": "Pick one", "options": []any{map[string]any{"label": "A"}, map[string]any{"label": "B"}}})
 	for name, decision := range map[string]*leapmuxv1.ControlDecision{
-		"an option the question lacks": agenttest.QuestionDecision(&leapmuxv1.QuestionAnswer{Selected: []string{"C"}}),
-		"two options for one question": agenttest.QuestionDecision(&leapmuxv1.QuestionAnswer{Selected: []string{"A", "B"}}),
-		"more answers than questions":  agenttest.QuestionDecision(&leapmuxv1.QuestionAnswer{}, &leapmuxv1.QuestionAnswer{}),
-		"a permission decision":        agenttest.PermissionDecision("accept", ""),
+		"an option the question lacks":             agenttest.QuestionDecision(&leapmuxv1.QuestionAnswer{Selected: []string{"C"}}),
+		"two options for one question":             agenttest.QuestionDecision(&leapmuxv1.QuestionAnswer{Selected: []string{"A", "B"}}),
+		"both an option and custom text on single": agenttest.QuestionDecision(&leapmuxv1.QuestionAnswer{Selected: []string{"A"}, CustomText: "custom"}),
+		"more answers than questions":              agenttest.QuestionDecision(&leapmuxv1.QuestionAnswer{}, &leapmuxv1.QuestionAnswer{}),
+		"a permission decision":                    agenttest.PermissionDecision("accept", ""),
 	} {
 		_, err := agenttest.AnswerControl(codexProvider{}, payload, "7", decision)
 		assert.ErrorIs(t, err, agent.ErrInvalidControlDecision, name)
@@ -1169,8 +1167,7 @@ func TestCodexAnswerControlRequest_AnswersAnAsyncQuestion(t *testing.T) {
 		want   string
 	}{
 		{name: "a selection", answer: &leapmuxv1.QuestionAnswer{Selected: []string{"Red"}}, want: "Red"},
-		{name: "a trimmed note", answer: &leapmuxv1.QuestionAnswer{CustomText: "  A light shade  "}, want: "A light shade"},
-		{name: "a selection and a note", answer: &leapmuxv1.QuestionAnswer{Selected: []string{"Red"}, CustomText: "A light shade"}, want: "Red\n\nA light shade"},
+		{name: "a trimmed custom answer", answer: &leapmuxv1.QuestionAnswer{CustomText: "  A light shade  "}, want: "A light shade"},
 		{name: "the automatic text", answer: &leapmuxv1.QuestionAnswer{CustomText: "Go with the recommended option."}, want: "Go with the recommended option."},
 	} {
 		answer := requireCodexAnswer(t, codexColorQuestion(t), requestID, agenttest.QuestionDecision(test.answer))
@@ -1209,6 +1206,7 @@ func TestCodexAnswerControlRequest_RefusesAnEmptyAsyncAnswer(t *testing.T) {
 	}{
 		"no answer":                   {payload: codexColorQuestion(t), decision: agenttest.QuestionDecision()},
 		"a note of whitespace":        {payload: codexColorQuestion(t), decision: agenttest.QuestionDecision(&leapmuxv1.QuestionAnswer{CustomText: " \n "})},
+		"both selection and custom":   {payload: codexColorQuestion(t), decision: agenttest.QuestionDecision(&leapmuxv1.QuestionAnswer{Selected: []string{"Red"}, CustomText: "A light shade"})},
 		"two selections":              {payload: codexColorQuestion(t), decision: agenttest.QuestionDecision(&leapmuxv1.QuestionAnswer{Selected: []string{"Blue", "Red"}})},
 		"an answer to no question":    {payload: codexAsyncPayload(t, map[string]any{}), decision: agenttest.QuestionDecision(&leapmuxv1.QuestionAnswer{CustomText: "Red"})},
 		"an option the question lack": {payload: codexColorQuestion(t), decision: agenttest.QuestionDecision(&leapmuxv1.QuestionAnswer{Selected: []string{"Green"}})},
@@ -1238,20 +1236,21 @@ func TestCodexAsyncQuestionRoundTrip(t *testing.T) {
 	assert.Equal(t, "Which color?", question.GetQuestions()[0].GetQuestion())
 
 	answer := requireCodexAnswer(t, record.Payload, record.RequestID, agenttest.QuestionDecision(&leapmuxv1.QuestionAnswer{
-		Selected: []string{"Red"}, CustomText: "A light shade",
+		Selected: []string{"Red"},
 	}))
 	res := agenttest.ResolveAnswer(codexProvider{}, record.Payload, record.RequestID, answer)
 	require.NoError(t, res.Refusal())
 	assert.True(t, res.LeapMuxOwned)
 	assert.Equal(t, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_QUESTION_ANSWER, res.FollowUp.Kind)
-	assert.Equal(t, "Red\n\nA light shade", res.FollowUp.Text)
+	assert.Equal(t, "Red", res.FollowUp.Text)
 
-	reply, err := codexProvider{}.QuestionReply(record.Payload, res.FollowUp.Text)
+	reply, err := codexProvider{}.QuestionReply([]agent.QuestionReplyItem{{RequestPayload: record.Payload, Answer: res.FollowUp.Text}})
 	require.NoError(t, err)
-	replyAnswer, replyQuestion, questionItemID := codexQuestionReplyEntry(t, reply)
-	assert.Equal(t, "Red\n\nA light shade", replyAnswer)
+	replyAnswer, replyQuestion, questionItemID := codexQuestionReplyEntry(t, reply.Text)
+	assert.Equal(t, "Red", replyAnswer)
 	assert.Equal(t, "Which color?", replyQuestion)
 	assert.Equal(t, `["request_user_input_async","call_abc",0]`, questionItemID)
+	assert.JSONEq(t, string(record.Payload), string(reply.Supplemental))
 }
 
 // --- Answering an MCP elicitation ---

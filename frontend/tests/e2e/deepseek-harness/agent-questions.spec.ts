@@ -8,12 +8,15 @@ import { deepseekHarnessToolResultText } from './nativeToolResultText'
 for (const note of [undefined, 'Keep the second route.']) {
   deepseekHarnessTest(note === undefined
     ? 'returns the exact chosen native answer and keeps the saved answer after reload'
-    : 'returns the selected native answer with its restored note', async ({ native }) => {
+    : 'returns the selected multi-select native answer with its restored custom text', async ({ native }) => {
     const { result } = await exerciseQuestionAnswer(native, {
       questions: [
         {
           question: 'Choose a route',
           header: 'Route',
+          ...(note === undefined
+            ? {}
+            : { multiSelect: true }),
           options: [
             { label: 'First', description: 'Use the first route.' },
             { label: 'Second', description: 'Use the second route.' },

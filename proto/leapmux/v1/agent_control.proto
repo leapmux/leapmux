@@ -154,13 +154,10 @@ enum PlanChoiceEffect {
 // QuestionPrompt asks one or more questions.
 message QuestionPrompt {
   repeated ControlQuestion questions = 1;
-  // An option selection and a typed note coexist in one answer, instead of
-  // replacing each other.
-  bool preserves_selection_notes = 2;
   // Markdown that the request states for all of its questions together, such
   // as the instruction of an Oh My Pi `ask` call. Empty when the runtime
   // states none.
-  string message = 3;
+  string message = 2;
 }
 
 message ControlQuestion {

@@ -37,9 +37,7 @@ func grokFolderTrustOptions() []*leapmuxv1.PermissionOption {
 // ReadControlRequest reads Grok's own dialogs, and every other request through
 // the base reader:
 //
-//   - `_x.ai/ask_user_question` is a question. Grok's reply carries the chosen
-//     options and the reader's notes for one question, so the prompt keeps
-//     both.
+//   - `_x.ai/ask_user_question` is a question.
 //   - `_x.ai/mcp/elicit` is an MCP form, with the server under `serverName`.
 //   - `_x.ai/exit_plan_mode` is a plan approval, with the plan that Grok sent.
 //   - `_x.ai/folder_trust/request` is a permission with LeapMux's two answers.
@@ -51,8 +49,7 @@ func (grokProvider) ReadControlRequest(input agent.ControlRequestInput) *leapmux
 	switch method {
 	case contracts.GrokMethodAskUserQuestion:
 		return &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Question{Question: &leapmuxv1.QuestionPrompt{
-			Questions:               providerkit.QuestionsFromWire(params["questions"]),
-			PreservesSelectionNotes: true,
+			Questions: providerkit.QuestionsFromWire(params["questions"]),
 		}}}
 	case contracts.GrokMethodMcpElicit:
 		return &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Elicitation{Elicitation: grokElicitation(params)}}

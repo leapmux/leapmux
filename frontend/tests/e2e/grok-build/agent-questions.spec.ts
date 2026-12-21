@@ -6,15 +6,15 @@ import { messageBubbles } from '../helpers/ui'
 
 grokTest.describe('control requests for Grok Build', () => {
   // Grok uses each question's text as its answer key, and its result names each question and option by its id.
-  // The builder repeats the text of each one as its id. The reply carries the reader's words beside the selected
-  // option, and Grok states them as the question's free-form answer. A note does not replace that option.
-  grokTest('answers a question with a choice and a note', async ({ native }) => {
+  // A multi-select question carries both chosen options and typed text together.
+  grokTest('answers a multi-select question with a choice and typed text', async ({ native }) => {
     const { page } = native
     const { result } = await exerciseQuestionAnswer(native, {
       questions: [
         {
           question: 'Which database?',
           header: 'Database',
+          multiSelect: true,
           options: [
             { label: 'Postgres', description: 'Relational' },
             { label: 'Redis', description: 'In-memory' },

@@ -40,8 +40,7 @@ func isMuseUserInputMethod(method string) bool {
 
 // ReadControlRequest reads the two requests that Muse asks the user:
 //
-//   - A user-input request whose questions are all valid is a question. A
-//     typed note and a selection coexist in one Muse answer.
+//   - A user-input request whose questions are all valid is a question.
 //   - An approval request whose choices are all valid and of a known decision
 //     and scope is a permission, with Muse's choices as its options.
 //
@@ -58,8 +57,7 @@ func (museProvider) ReadControlRequest(input agent.ControlRequestInput) *leapmux
 	if isMuseUserInputMethod(method) {
 		if questions := museQuestionPrompts(params); len(questions) > 0 {
 			return &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Question{Question: &leapmuxv1.QuestionPrompt{
-				Questions:               questions,
-				PreservesSelectionNotes: true,
+				Questions: questions,
 			}}}
 		}
 	}

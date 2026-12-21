@@ -57,9 +57,6 @@ export function controlPromptFromWire(prompt: WireControlPrompt | undefined): Co
       return {
         kind: 'question',
         questions: kind.value.questions.map(questionFromWire),
-        ...(kind.value.preservesSelectionNotes
-          ? { preservesSelectionNotes: true }
-          : {}),
         ...(kind.value.message
           ? { message: kind.value.message }
           : {}),

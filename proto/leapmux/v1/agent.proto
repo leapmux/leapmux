@@ -32,6 +32,9 @@ service WorkerAgentService {
   rpc AnswerControl(AnswerControlRequest) returns (AnswerControlResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_AGENT_WRITE };
   }
+  rpc AnswerControlGroup(AnswerControlGroupRequest) returns (AnswerControlGroupResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AGENT_WRITE };
+  }
   rpc InterruptAgent(InterruptAgentRequest) returns (InterruptAgentResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_AGENT_WRITE };
   }
@@ -1667,6 +1670,29 @@ message NativeControlAnswer {
 }
 
 message AnswerControlResponse {
+  ControlResponseState state = 1;
+  string error = 2;
+}
+
+// AnswerControlGroupItem pairs one pending non-blocking question request
+// instance with the decision that answers it.
+message AnswerControlGroupItem {
+  string request_id = 1;
+  string claim_token = 2;
+  ControlDecision decision = 3;
+}
+
+// AnswerControlGroupRequest answers one or more pending non-blocking question
+// requests of one agent together so their answers reach the agent as a single
+// response.
+message AnswerControlGroupRequest {
+  string agent_id = 1;
+  repeated AnswerControlGroupItem items = 2;
+  // Caller tabInstanceId for in-memory origin_client_id tagging while delivery is PENDING.
+  string client_id = 3;
+}
+
+message AnswerControlGroupResponse {
   ControlResponseState state = 1;
   string error = 2;
 }

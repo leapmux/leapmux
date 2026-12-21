@@ -1033,27 +1033,48 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 
 	// An answer must finish even if the requesting client disconnects, as a
 	// recording does.
+	canAnswerAgent := func(caller channel.Caller, dbAgent db.Agent, sender channel.ResponseWriter) bool {
+		if caller.SourceTabID == "" {
+			return true
+		}
+		if caller.SourceTabID == dbAgent.ID {
+			sendPermissionDenied(sender, "an agent cannot answer its own requests")
+			return false
+		}
+		if dbAgent.ParentAgentID.Valid && dbAgent.ParentAgentID.String != "" {
+			rootID, err := svc.Queries.GetRootAgentID(bgCtx(), dbAgent.ID)
+			if err != nil {
+				slog.Error("failed to resolve root agent for control answer", "agent_id", dbAgent.ID, "error", err)
+				sendInternalError(sender, "failed to verify control answer caller")
+				return false
+			}
+			if rootID == caller.SourceTabID {
+				sendPermissionDenied(sender, "an agent cannot answer its own requests")
+				return false
+			}
+		}
+		return true
+	}
+
 	registerAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceAnswerControlProcedure,
 		func(_ context.Context, caller channel.Caller, r *leapmuxv1.AnswerControlRequest, dbAgent db.Agent, sender channel.ResponseWriter) {
-			if caller.SourceTabID != "" {
-				if caller.SourceTabID == dbAgent.ID {
-					sendPermissionDenied(sender, "an agent cannot answer its own requests")
-					return
-				}
-				if dbAgent.ParentAgentID.Valid && dbAgent.ParentAgentID.String != "" {
-					rootID, err := svc.Queries.GetRootAgentID(bgCtx(), dbAgent.ID)
-					if err != nil {
-						slog.Error("failed to resolve root agent for control answer", "agent_id", dbAgent.ID, "error", err)
-						sendInternalError(sender, "failed to verify control answer caller")
-						return
-					}
-					if rootID == caller.SourceTabID {
-						sendPermissionDenied(sender, "an agent cannot answer its own requests")
-						return
-					}
-				}
+			if !canAnswerAgent(caller, dbAgent, sender) {
+				return
 			}
 			response, err := svc.answerControl(dbAgent, r)
+			if err != nil {
+				sendControlError(sender, err)
+				return
+			}
+			sendProtoResponse(sender, response)
+		})
+
+	registerAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceAnswerControlGroupProcedure,
+		func(_ context.Context, caller channel.Caller, r *leapmuxv1.AnswerControlGroupRequest, dbAgent db.Agent, sender channel.ResponseWriter) {
+			if !canAnswerAgent(caller, dbAgent, sender) {
+				return
+			}
+			response, err := svc.answerControlGroup(dbAgent, r)
 			if err != nil {
 				sendControlError(sender, err)
 				return

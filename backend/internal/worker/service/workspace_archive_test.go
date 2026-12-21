@@ -733,6 +733,7 @@ func TestWorkspaceArchive_RefusesEveryWriteRPCOnAnArchivedTab(t *testing.T) {
 		{leapmuxv1connect.WorkerAgentServiceSendAgentRawMessageProcedure, &leapmuxv1.SendAgentRawMessageRequest{AgentId: agentID, Content: "{}"}},
 		{leapmuxv1connect.WorkerAgentServiceRecordControlResponseProcedure, &leapmuxv1.RecordControlResponseRequest{AgentId: agentID, RequestId: "req-1", ClaimToken: "claim-1"}},
 		{leapmuxv1connect.WorkerAgentServiceAnswerControlProcedure, &leapmuxv1.AnswerControlRequest{AgentId: agentID, RequestId: "req-1", ClaimToken: "claim-1"}},
+		{leapmuxv1connect.WorkerAgentServiceAnswerControlGroupProcedure, &leapmuxv1.AnswerControlGroupRequest{AgentId: agentID, Items: []*leapmuxv1.AnswerControlGroupItem{{RequestId: "req-1", ClaimToken: "claim-1"}}}},
 		{leapmuxv1connect.WorkerAgentServiceUpdateAgentGoalProcedure, &leapmuxv1.UpdateAgentGoalRequest{AgentId: agentID, Action: leapmuxv1.AgentGoalAction_AGENT_GOAL_ACTION_SET, Objective: "after"}},
 		{leapmuxv1connect.WorkerAgentServiceApproveAutoReviewDenialProcedure, &leapmuxv1.ApproveAutoReviewDenialRequest{AgentId: agentID, MessageId: "message-1", ReviewId: "review-1"}},
 		{leapmuxv1connect.WorkerAgentServiceRetryAgentTurnProcedure, &leapmuxv1.RetryAgentTurnRequest{AgentId: agentID, TurnId: "turn-1", Model: "gpt-6-luna"}},

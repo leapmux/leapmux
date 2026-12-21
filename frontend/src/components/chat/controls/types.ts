@@ -27,6 +27,18 @@ export type ControlAnswer
  */
 export type ControlAnswerHandler = (request: ControlRequest, answer: ControlAnswer) => Promise<boolean | void>
 
+/** One request instance and its question decision inside a grouped submission. */
+export interface ControlAnswerGroupEntry {
+  request: ControlRequest
+  decision: ControlDecision
+}
+
+/**
+ * Delivers answers for a group of pending non-blocking question requests as a
+ * single response, resolving true when the Worker completed all of them.
+ */
+export type ControlAnswerGroupHandler = (entries: readonly ControlAnswerGroupEntry[]) => Promise<boolean | void>
+
 /** Sends ONE decision for the request that the caller holds. */
 export type ControlDecisionSender = (decision: ControlDecision) => Promise<void>
 
@@ -275,6 +287,11 @@ interface BannerProps {
 export interface BannerContentProps extends Omit<ContentProps, 'request'>, BannerProps {
   request: ControlRequest | null
   /**
+   * Request whose raw payload Copy Raw JSON exports when multiple non-blocking
+   * questions share one banner. Defaults to {@link request}.
+   */
+  copyRequest?: ControlRequest | null
+  /**
    * Worker hosting the agent. Used to lazily fetch full raw payload bytes via
    * `ListControlRequests` when `request.payloadTruncated` is true and the user
    * clicks Copy Raw JSON.
@@ -297,5 +314,9 @@ export interface BannerContentProps extends Omit<ContentProps, 'request'>, Banne
 
 export interface BannerActionsProps extends Omit<ActionsProps, 'request'>, BannerProps {
   onRecordResponse?: () => Promise<void>
+  /** Submits a grouped non-blocking question set as one response. */
+  onSubmitQuestionGroup?: () => Promise<void>
+  /** Cancels or skips the active question (current page for a non-blocking group). */
+  onRejectQuestion?: (message: string) => Promise<void>
   request: ControlRequest | null
 }

@@ -25,37 +25,52 @@ const questionReplyTestInput = "the provider's reply input"
 // reaches the transcript and which one reaches the agent.
 type questionReplyTestPlugin struct {
 	agent.Provider
-	mu      sync.Mutex
-	payload json.RawMessage
-	answer  string
+	mu    sync.Mutex
+	items []agent.QuestionReplyItem
 }
 
-func (p *questionReplyTestPlugin) QuestionReply(requestPayload json.RawMessage, answer string) (string, error) {
+func (p *questionReplyTestPlugin) QuestionReply(items []agent.QuestionReplyItem) (agent.QuestionReplyResult, error) {
 	p.mu.Lock()
-	p.payload = append(json.RawMessage(nil), requestPayload...)
-	p.answer = answer
+	copied := make([]agent.QuestionReplyItem, len(items))
+	for i, item := range items {
+		copied[i] = agent.QuestionReplyItem{
+			RequestPayload: append(json.RawMessage(nil), item.RequestPayload...),
+			Answer:         item.Answer,
+		}
+	}
+	p.items = copied
 	p.mu.Unlock()
-	return questionReplyTestInput, nil
+	var supplemental json.RawMessage
+	if len(items) > 0 {
+		supplemental = append(json.RawMessage(nil), items[0].RequestPayload...)
+	}
+	return agent.QuestionReplyResult{
+		Text:         questionReplyTestInput,
+		Supplemental: supplemental,
+	}, nil
 }
 
 func (p *questionReplyTestPlugin) received() (json.RawMessage, string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return append(json.RawMessage(nil), p.payload...), p.answer
+	if len(p.items) == 0 {
+		return nil, ""
+	}
+	return append(json.RawMessage(nil), p.items[0].RequestPayload...), p.items[0].Answer
 }
 
 // questionPayloadReadFault replaces the result of the question payload read
 // and passes every other query to the real store.
 type questionPayloadReadFault struct {
 	db.DBTX
-	read func(context.Context) *sql.Row
+	read func(context.Context) (*sql.Rows, error)
 }
 
-func (store questionPayloadReadFault) QueryRowContext(ctx context.Context, query string, arguments ...any) *sql.Row {
-	if strings.Contains(query, "-- name: GetControlResponseRequestPayloadForInput :one") {
+func (store questionPayloadReadFault) QueryContext(ctx context.Context, query string, arguments ...any) (*sql.Rows, error) {
+	if strings.Contains(query, "-- name: GetControlResponseQuestionAnswersForInput :many") {
 		return store.read(ctx)
 	}
-	return store.DBTX.QueryRowContext(ctx, query, arguments...)
+	return store.DBTX.QueryContext(ctx, query, arguments...)
 }
 
 // storeAnsweredQuestion records a completed answer to one async question of a
@@ -138,8 +153,8 @@ func TestResolveControlInputClassifiesTheQuestionPayloadRead(t *testing.T) {
 		t.Parallel()
 		svc, _, _ := setupTestService(t)
 		item, row, _ := storeAnsweredQuestion(t, svc)
-		svc.Queries = db.New(questionPayloadReadFault{DBTX: svc.DB, read: func(ctx context.Context) *sql.Row {
-			return svc.DB.QueryRowContext(ctx, "SELECT 1 WHERE 0")
+		svc.Queries = db.New(questionPayloadReadFault{DBTX: svc.DB, read: func(ctx context.Context) (*sql.Rows, error) {
+			return svc.DB.QueryContext(ctx, "SELECT X'', '' WHERE 0")
 		}})
 
 		_, err := svc.resolveControlInput(item, row)
@@ -153,8 +168,8 @@ func TestResolveControlInputClassifiesTheQuestionPayloadRead(t *testing.T) {
 		t.Parallel()
 		svc, _, _ := setupTestService(t)
 		item, row, _ := storeAnsweredQuestion(t, svc)
-		svc.Queries = db.New(questionPayloadReadFault{DBTX: svc.DB, read: func(ctx context.Context) *sql.Row {
-			return svc.DB.QueryRowContext(ctx, "SELECT missing_question_payload_column")
+		svc.Queries = db.New(questionPayloadReadFault{DBTX: svc.DB, read: func(ctx context.Context) (*sql.Rows, error) {
+			return svc.DB.QueryContext(ctx, "SELECT missing_question_payload_column")
 		}})
 
 		_, err := svc.resolveControlInput(item, row)
@@ -163,7 +178,7 @@ func TestResolveControlInputClassifiesTheQuestionPayloadRead(t *testing.T) {
 		require.ErrorAs(t, err, &delivery, "the next read can succeed, so the answer keeps its place")
 		assert.Equal(t, inputqueue.DispatchNotReady, delivery.Outcome)
 		assert.Equal(t, leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_STORE_FAULT, delivery.PauseReason)
-		assert.ErrorContains(t, err, "read the control request for this answer",
+		assert.ErrorContains(t, err, "read the control requests for this answer",
 			"the error states which read failed")
 	})
 }
@@ -174,11 +189,11 @@ type questionSessionSwitch struct {
 	switchSession func() error
 }
 
-func (p questionSessionSwitch) QuestionReply(payload json.RawMessage, answer string) (string, error) {
+func (p questionSessionSwitch) QuestionReply(items []agent.QuestionReplyItem) (agent.QuestionReplyResult, error) {
 	if err := p.switchSession(); err != nil {
-		return "", err
+		return agent.QuestionReplyResult{}, err
 	}
-	return p.Provider.QuestionReply(payload, answer)
+	return p.Provider.QuestionReply(items)
 }
 
 func TestQuestionAnswerSteeringRejectsAReplacementSession(t *testing.T) {

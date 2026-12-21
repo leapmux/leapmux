@@ -160,19 +160,6 @@ describe('questionDecision', () => {
     })
   })
 
-  it('keeps the typed text beside the selection of a single choice where the prompt preserves notes', () => {
-    const state = createControlAnswerState({
-      selections: {
-        1: ['S'],
-      },
-      customTexts: { 1: 'slim fit' },
-    })
-    expect(valueOf(questionDecision(state, { questions, preservesSelectionNotes: true }), 'question').answers[1]).toMatchObject({
-      selected: ['S'],
-      customText: 'slim fit',
-    })
-  })
-
   it('sends the typed text of a single choice with no selection', () => {
     const state = createControlAnswerState({
       customTexts: { 1: 'XL' },
@@ -209,18 +196,17 @@ describe('questionDecision', () => {
 
 describe('typedWithOptions', () => {
   it('keeps the typed text beside the chosen options of a multiple choice', () => {
-    expect(typedWithOptions({ question: 'Which?', multiSelect: true, options: [] }, false)).toBe(true)
+    expect(typedWithOptions({ question: 'Which?', multiSelect: true, options: [] })).toBe(true)
   })
 
-  it('keeps both on a single choice only where the prompt preserves notes', () => {
+  it('keeps single-choice options and typed text mutually exclusive', () => {
     const single = { question: 'Which?', options: [] }
-    expect(typedWithOptions(single, false)).toBe(false)
-    expect(typedWithOptions({ ...single, multiSelect: false }, true)).toBe(true)
+    expect(typedWithOptions(single)).toBe(false)
+    expect(typedWithOptions({ ...single, multiSelect: false })).toBe(false)
   })
 
-  it('keeps nothing for an absent question unless the prompt preserves notes', () => {
-    expect(typedWithOptions(undefined, false)).toBe(false)
-    expect(typedWithOptions(undefined, true)).toBe(true)
+  it('returns false for an absent question', () => {
+    expect(typedWithOptions(undefined)).toBe(false)
   })
 })
 

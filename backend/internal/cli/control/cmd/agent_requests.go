@@ -354,7 +354,7 @@ func questionViewsOf(p *leapmuxv1.QuestionPrompt) []questionView {
 			Options:           make([]questionOptionView, 0, len(q.GetOptions())),
 			MultiSelect:       q.GetMultiSelect(),
 			TypedAnswer:       typed,
-			TypedWithOptions:  typed && (q.GetMultiSelect() || p.GetPreservesSelectionNotes()),
+			TypedWithOptions:  typed && q.GetMultiSelect(),
 			AllowEmpty:        q.GetAllowEmpty(),
 			MinimumSelections: q.MinimumSelections,
 			MaximumSelections: q.MaximumSelections,

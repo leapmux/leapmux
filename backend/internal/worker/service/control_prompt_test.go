@@ -6,8 +6,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"slices"
+	"strconv"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -22,6 +24,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	workerdb "github.com/leapmux/leapmux/internal/worker/db"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
+	"github.com/leapmux/leapmux/internal/worker/inputqueue"
 )
 
 const claudeEditRequest = `{"type":"control_request","request_id":"req-1","request":{"subtype":"can_use_tool","tool_name":"Edit","input":{"file_path":"/w/a.go"}}}`
@@ -423,4 +426,509 @@ type emptyPromptProvider struct{ agent.ProviderDefaults }
 
 func (emptyPromptProvider) ReadControlRequest(agent.ControlRequestInput) *leapmuxv1.ControlPrompt {
 	return &leapmuxv1.ControlPrompt{}
+}
+
+func answerControlGroup(t *testing.T, d *testServiceDispatcher, request *leapmuxv1.AnswerControlGroupRequest) (*leapmuxv1.AnswerControlGroupResponse, []testError) {
+	t.Helper()
+	w := newTestWriter()
+	dispatch(d, leapmuxv1connect.WorkerAgentServiceAnswerControlGroupProcedure, request, w)
+	if len(w.errors) > 0 {
+		return nil, w.errors
+	}
+	require.Len(t, w.responses, 1)
+	var response leapmuxv1.AnswerControlGroupResponse
+	require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &response))
+	return &response, nil
+}
+
+func codexAsyncQuestionControlPayload(requestID, itemID string, index int, title string, options ...string) []byte {
+	input := contracts.CodexAsyncQuestionInput{
+		QuestionItemID: `["request_user_input_async","` + itemID + `",` + strconv.Itoa(index) + `]`,
+		Title:          title,
+		Options:        options,
+	}
+	encoded, err := json.Marshal(map[string]any{
+		"type":       "control_request",
+		"request_id": requestID,
+		"request": map[string]any{
+			"tool_name": contracts.CodexControlToolAsyncQuestion,
+			"input":     input,
+		},
+	})
+	if err != nil {
+		panic(err)
+	}
+	return encoded
+}
+
+func TestAnswerControlGroup_QueuesOneCombinedReplyForMultipleAsyncQuestions(t *testing.T) {
+	t.Parallel()
+	svc, d, _ := setupTestService(t)
+	ctx := t.Context()
+	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
+		ID: "agent-1", WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+	}))
+	require.NoError(t, svc.Queries.UpdateAgentSessionID(ctx, db.UpdateAgentSessionIDParams{ID: "agent-1", AgentSessionID: "session-1"}))
+	_, err := svc.InputQueue.SetPaused(ctx, "agent-1", true)
+	require.NoError(t, err)
+
+	q1Payload := codexAsyncQuestionControlPayload("codex-async-question-call_1-0", "call_1", 0, "Which color?", "Blue", "Red")
+	q2Payload := codexAsyncQuestionControlPayload("codex-async-question-call_2-0", "call_2", 0, "Which shape?", "Round", "Square")
+	createTestControlRequest(t, ctx, svc.Output, testControlRequestParams{
+		AgentID: "agent-1", AgentSessionID: "session-1", RequestID: "codex-async-question-call_1-0", ClaimToken: "claim-1",
+		Payload: q1Payload, NonBlocking: true,
+	})
+	createTestControlRequest(t, ctx, svc.Output, testControlRequestParams{
+		AgentID: "agent-1", AgentSessionID: "session-1", RequestID: "codex-async-question-call_2-0", ClaimToken: "claim-2",
+		Payload: q2Payload, NonBlocking: true,
+	})
+	req := &leapmuxv1.AnswerControlGroupRequest{
+		AgentId:  "agent-1",
+		ClientId: "tab-1",
+		Items: []*leapmuxv1.AnswerControlGroupItem{
+			{
+				RequestId:  "codex-async-question-call_1-0",
+				ClaimToken: "claim-1",
+				Decision: &leapmuxv1.ControlDecision{Kind: &leapmuxv1.ControlDecision_Question{Question: &leapmuxv1.QuestionDecision{
+					Answers: []*leapmuxv1.QuestionAnswer{{Selected: []string{"Red"}}},
+				}}},
+			},
+			{
+				RequestId:  "codex-async-question-call_2-0",
+				ClaimToken: "claim-2",
+				Decision: &leapmuxv1.ControlDecision{Kind: &leapmuxv1.ControlDecision_Question{Question: &leapmuxv1.QuestionDecision{
+					Answers: []*leapmuxv1.QuestionAnswer{{CustomText: "Triangle"}},
+				}}},
+			},
+		},
+	}
+
+	response, errs := answerControlGroup(t, d, req)
+	require.Empty(t, errs)
+	assert.Equal(t, leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_COMPLETED, response.GetState())
+	assert.Empty(t, response.GetError())
+
+	// Both control requests are gone and only ONE input is queued.
+	pending, err := svc.Output.ListControlRequests(ctx, "agent-1")
+	require.NoError(t, err)
+	assert.Empty(t, pending)
+
+	queue, err := svc.InputQueue.Snapshot(ctx, "agent-1")
+	require.NoError(t, err)
+	require.Len(t, queue.Items, 1)
+	assert.Equal(t, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_QUESTION_ANSWER, queue.Items[0].Kind)
+	assert.Equal(t, "Red · Triangle", queue.Items[0].TextPreview)
+
+	// Resolving the single queued input yields one combined Codex reply envelope and multi-answer supplement.
+	dbAgent, err := svc.Queries.GetAgentByID(ctx, "agent-1")
+	require.NoError(t, err)
+	resolved, err := svc.resolveControlInput(inputqueue.DispatchItem{StoredItem: inputqueue.StoredItem{
+		ItemMetadata: inputqueue.ItemMetadata{
+			OrderingMetadata: inputqueue.OrderingMetadata{
+				ID:      queue.Items[0].ID,
+				AgentID: "agent-1",
+				Kind:    leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_QUESTION_ANSWER,
+			},
+		},
+		Text: "Red · Triangle",
+	}}, dbAgent)
+	require.NoError(t, err)
+	assert.Equal(t,
+		"<send_user_message_question_reply>\n"+
+			`[{"answer":"Red","question":"Which color?","questionItemId":"[\"request_user_input_async\",\"call_1\",0]"},{"answer":"Triangle","question":"Which shape?","questionItemId":"[\"request_user_input_async\",\"call_2\",0]"}]`+
+			"\n</send_user_message_question_reply>",
+		resolved.text)
+	supplement, err := agent.DecodeMessageSupplement(nil, resolved.supplementalContent)
+	require.NoError(t, err)
+	assert.JSONEq(t,
+		`{"request":{"tool_name":"CodexAsyncQuestion","input":{"answers":[{"title":"Which color?","answer":"Red"},{"title":"Which shape?","answer":"Triangle"}]}}}`,
+		string(supplement.Supplemental))
+
+	// An identical retry is idempotent and does not enqueue a second input.
+	retryResp, retryErrs := answerControlGroup(t, d, req)
+	require.Empty(t, retryErrs)
+	assert.Equal(t, leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_COMPLETED, retryResp.GetState())
+	queue, err = svc.InputQueue.Snapshot(ctx, "agent-1")
+	require.NoError(t, err)
+	require.Len(t, queue.Items, 1)
+}
+
+func TestAnswerControlGroup_RejectsConflictWithoutPartialMutation(t *testing.T) {
+	t.Parallel()
+	svc, d, _ := setupTestService(t)
+	ctx := t.Context()
+	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
+		ID: "agent-1", WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+	}))
+	require.NoError(t, svc.Queries.UpdateAgentSessionID(ctx, db.UpdateAgentSessionIDParams{ID: "agent-1", AgentSessionID: "session-1"}))
+
+	q1Payload := codexAsyncQuestionControlPayload("codex-async-question-call_1-0", "call_1", 0, "Which color?", "Blue", "Red")
+	createTestControlRequest(t, ctx, svc.Output, testControlRequestParams{
+		AgentID: "agent-1", AgentSessionID: "session-1", RequestID: "codex-async-question-call_1-0", ClaimToken: "claim-1",
+		Payload: q1Payload, NonBlocking: true,
+	})
+	response, errs := answerControlGroup(t, d, &leapmuxv1.AnswerControlGroupRequest{
+		AgentId: "agent-1",
+		Items: []*leapmuxv1.AnswerControlGroupItem{
+			{
+				RequestId:  "codex-async-question-call_1-0",
+				ClaimToken: "claim-1",
+				Decision: &leapmuxv1.ControlDecision{Kind: &leapmuxv1.ControlDecision_Question{Question: &leapmuxv1.QuestionDecision{
+					Answers: []*leapmuxv1.QuestionAnswer{{Selected: []string{"Red"}}},
+				}}},
+			},
+			{
+				RequestId:  "codex-async-question-call_2-0",
+				ClaimToken: "missing-claim",
+				Decision: &leapmuxv1.ControlDecision{Kind: &leapmuxv1.ControlDecision_Question{Question: &leapmuxv1.QuestionDecision{
+					Answers: []*leapmuxv1.QuestionAnswer{{CustomText: "Round"}},
+				}}},
+			},
+		},
+	})
+	require.Empty(t, errs)
+	assert.Equal(t, leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_CANCELED, response.GetState())
+	assert.Contains(t, response.GetError(), "no longer pending")
+
+	// The first question must remain pending and nothing may be queued.
+	pending, err := svc.Output.ListControlRequests(ctx, "agent-1")
+	require.NoError(t, err)
+	require.Len(t, pending, 1)
+	assert.Equal(t, "codex-async-question-call_1-0", pending[0].RequestID)
+	queue, err := svc.InputQueue.Snapshot(ctx, "agent-1")
+	require.NoError(t, err)
+	assert.Empty(t, queue.Items)
+}
+
+func TestAnswerControlGroup_ValidatesArguments(t *testing.T) {
+	t.Parallel()
+	svc, d, _ := setupTestService(t)
+	ctx := t.Context()
+	createClaimTestAgent(t, svc, "agent-1")
+	require.NoError(t, svc.Queries.UpdateAgentSessionID(ctx, db.UpdateAgentSessionIDParams{ID: "agent-1", AgentSessionID: "session-1"}))
+
+	_, errs := answerControlGroup(t, d, &leapmuxv1.AnswerControlGroupRequest{AgentId: "agent-1"})
+	require.Len(t, errs, 1)
+	assert.Equal(t, codeInvalidArgument, errs[0].code)
+
+	decision := &leapmuxv1.ControlDecision{Kind: &leapmuxv1.ControlDecision_Question{Question: &leapmuxv1.QuestionDecision{
+		Answers: []*leapmuxv1.QuestionAnswer{{CustomText: "Red"}},
+	}}}
+	_, errs = answerControlGroup(t, d, &leapmuxv1.AnswerControlGroupRequest{
+		AgentId: "agent-1",
+		Items: []*leapmuxv1.AnswerControlGroupItem{
+			{RequestId: "q1", ClaimToken: "c1", Decision: decision},
+			{RequestId: "q1", ClaimToken: "c1", Decision: decision},
+		},
+	})
+	require.Len(t, errs, 1)
+	assert.Equal(t, codeInvalidArgument, errs[0].code)
+	assert.Contains(t, errs[0].message, "duplicate")
+
+	for _, tc := range []struct {
+		name  string
+		items []*leapmuxv1.AnswerControlGroupItem
+		want  string
+	}{
+		{
+			name: "missing request ID",
+			items: []*leapmuxv1.AnswerControlGroupItem{
+				{RequestId: "", ClaimToken: "c1", Decision: decision},
+				{RequestId: "q2", ClaimToken: "c2", Decision: decision},
+			},
+			want: "request ID is missing",
+		},
+		{
+			name: "missing claim token",
+			items: []*leapmuxv1.AnswerControlGroupItem{
+				{RequestId: "q1", ClaimToken: "", Decision: decision},
+				{RequestId: "q2", ClaimToken: "c2", Decision: decision},
+			},
+			want: "claim token is missing",
+		},
+		{
+			name: "missing decision",
+			items: []*leapmuxv1.AnswerControlGroupItem{
+				{RequestId: "q1", ClaimToken: "c1", Decision: nil},
+				{RequestId: "q2", ClaimToken: "c2", Decision: decision},
+			},
+			want: "requires a decision",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, itemErrs := answerControlGroup(t, d, &leapmuxv1.AnswerControlGroupRequest{
+				AgentId: "agent-1",
+				Items:   tc.items,
+			})
+			require.Len(t, itemErrs, 1)
+			assert.Equal(t, codeInvalidArgument, itemErrs[0].code)
+			assert.Contains(t, itemErrs[0].message, tc.want)
+		})
+	}
+}
+
+func TestAnswerControlGroup_SingleItemDelegatesToAnswerControl(t *testing.T) {
+	t.Parallel()
+	svc, d, _ := setupTestService(t)
+	ctx := t.Context()
+	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
+		ID: "agent-1", WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+	}))
+	require.NoError(t, svc.Queries.UpdateAgentSessionID(ctx, db.UpdateAgentSessionIDParams{ID: "agent-1", AgentSessionID: "session-1"}))
+	_, err := svc.InputQueue.SetPaused(ctx, "agent-1", true)
+	require.NoError(t, err)
+
+	q1Payload := codexAsyncQuestionControlPayload("codex-async-question-call_1-0", "call_1", 0, "Which color?", "Blue", "Red")
+	createTestControlRequest(t, ctx, svc.Output, testControlRequestParams{
+		AgentID: "agent-1", AgentSessionID: "session-1", RequestID: "codex-async-question-call_1-0", ClaimToken: "claim-1",
+		Payload: q1Payload, NonBlocking: true,
+	})
+
+	response, errs := answerControlGroup(t, d, &leapmuxv1.AnswerControlGroupRequest{
+		AgentId: "agent-1",
+		Items: []*leapmuxv1.AnswerControlGroupItem{
+			{
+				RequestId:  "codex-async-question-call_1-0",
+				ClaimToken: "claim-1",
+				Decision: &leapmuxv1.ControlDecision{Kind: &leapmuxv1.ControlDecision_Question{Question: &leapmuxv1.QuestionDecision{
+					Answers: []*leapmuxv1.QuestionAnswer{{Selected: []string{"Red"}}},
+				}}},
+			},
+		},
+	})
+	require.Empty(t, errs)
+	assert.Equal(t, leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_COMPLETED, response.GetState())
+
+	queue, err := svc.InputQueue.Snapshot(ctx, "agent-1")
+	require.NoError(t, err)
+	require.Len(t, queue.Items, 1)
+	assert.Equal(t, "Red", queue.Items[0].TextPreview)
+}
+
+func TestAnswerControlGroup_RejectsBlockingAndSessionMismatches(t *testing.T) {
+	t.Parallel()
+	decision := &leapmuxv1.ControlDecision{Kind: &leapmuxv1.ControlDecision_Question{Question: &leapmuxv1.QuestionDecision{
+		Answers: []*leapmuxv1.QuestionAnswer{{Selected: []string{"Red"}}},
+	}}}
+
+	t.Run("blocking request", func(t *testing.T) {
+		t.Parallel()
+		svc, d, _ := setupTestService(t)
+		ctx := t.Context()
+		require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
+			ID: "agent-1", WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+		}))
+		require.NoError(t, svc.Queries.UpdateAgentSessionID(ctx, db.UpdateAgentSessionIDParams{ID: "agent-1", AgentSessionID: "session-1"}))
+		q1 := codexAsyncQuestionControlPayload("q1", "call_1", 0, "Which color?", "Red", "Blue")
+		q2 := codexAsyncQuestionControlPayload("q2", "call_2", 0, "Which shape?", "Round", "Square")
+		createTestControlRequest(t, ctx, svc.Output, testControlRequestParams{
+			AgentID: "agent-1", AgentSessionID: "session-1", RequestID: "q1", ClaimToken: "c1", Payload: q1, NonBlocking: false,
+		})
+		createTestControlRequest(t, ctx, svc.Output, testControlRequestParams{
+			AgentID: "agent-1", AgentSessionID: "session-1", RequestID: "q2", ClaimToken: "c2", Payload: q2, NonBlocking: true,
+		})
+
+		_, errs := answerControlGroup(t, d, &leapmuxv1.AnswerControlGroupRequest{
+			AgentId: "agent-1",
+			Items: []*leapmuxv1.AnswerControlGroupItem{
+				{RequestId: "q1", ClaimToken: "c1", Decision: decision},
+				{RequestId: "q2", ClaimToken: "c2", Decision: decision},
+			},
+		})
+		require.Len(t, errs, 1)
+		assert.Equal(t, codeInvalidArgument, errs[0].code)
+		assert.Contains(t, errs[0].message, "non-blocking")
+	})
+
+	t.Run("mixed sessions in group", func(t *testing.T) {
+		t.Parallel()
+		svc, d, _ := setupTestService(t)
+		ctx := t.Context()
+		require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
+			ID: "agent-1", WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+		}))
+		require.NoError(t, svc.Queries.UpdateAgentSessionID(ctx, db.UpdateAgentSessionIDParams{ID: "agent-1", AgentSessionID: "session-1"}))
+		q1 := codexAsyncQuestionControlPayload("q1", "call_1", 0, "Which color?", "Red", "Blue")
+		q2 := codexAsyncQuestionControlPayload("q2", "call_2", 0, "Which shape?", "Round", "Square")
+		createTestControlRequest(t, ctx, svc.Output, testControlRequestParams{
+			AgentID: "agent-1", AgentSessionID: "session-1", RequestID: "q1", ClaimToken: "c1", Payload: q1, NonBlocking: true,
+		})
+		createTestControlRequest(t, ctx, svc.Output, testControlRequestParams{
+			AgentID: "agent-1", AgentSessionID: "session-2", RequestID: "q2", ClaimToken: "c2", Payload: q2, NonBlocking: true,
+		})
+
+		_, errs := answerControlGroup(t, d, &leapmuxv1.AnswerControlGroupRequest{
+			AgentId: "agent-1",
+			Items: []*leapmuxv1.AnswerControlGroupItem{
+				{RequestId: "q1", ClaimToken: "c1", Decision: decision},
+				{RequestId: "q2", ClaimToken: "c2", Decision: decision},
+			},
+		})
+		require.Len(t, errs, 1)
+		assert.Equal(t, codeInvalidArgument, errs[0].code)
+		assert.Contains(t, errs[0].message, "same session")
+	})
+
+	decision2 := &leapmuxv1.ControlDecision{Kind: &leapmuxv1.ControlDecision_Question{Question: &leapmuxv1.QuestionDecision{
+		Answers: []*leapmuxv1.QuestionAnswer{{Selected: []string{"Round"}}},
+	}}}
+
+	t.Run("session changed before commit", func(t *testing.T) {
+		t.Parallel()
+		svc, d, _ := setupTestService(t)
+		ctx := t.Context()
+		require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
+			ID: "agent-1", WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+		}))
+		require.NoError(t, svc.Queries.UpdateAgentSessionID(ctx, db.UpdateAgentSessionIDParams{ID: "agent-1", AgentSessionID: "session-2"}))
+		q1 := codexAsyncQuestionControlPayload("q1", "call_1", 0, "Which color?", "Red", "Blue")
+		q2 := codexAsyncQuestionControlPayload("q2", "call_2", 0, "Which shape?", "Round", "Square")
+		createTestControlRequest(t, ctx, svc.Output, testControlRequestParams{
+			AgentID: "agent-1", AgentSessionID: "session-1", RequestID: "q1", ClaimToken: "c1", Payload: q1, NonBlocking: true,
+		})
+		createTestControlRequest(t, ctx, svc.Output, testControlRequestParams{
+			AgentID: "agent-1", AgentSessionID: "session-1", RequestID: "q2", ClaimToken: "c2", Payload: q2, NonBlocking: true,
+		})
+
+		resp, errs := answerControlGroup(t, d, &leapmuxv1.AnswerControlGroupRequest{
+			AgentId: "agent-1",
+			Items: []*leapmuxv1.AnswerControlGroupItem{
+				{RequestId: "q1", ClaimToken: "c1", Decision: decision},
+				{RequestId: "q2", ClaimToken: "c2", Decision: decision2},
+			},
+		})
+		require.Empty(t, errs)
+		assert.Equal(t, leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_CANCELED, resp.GetState())
+		assert.Contains(t, resp.GetError(), "no longer active")
+
+		queue, err := svc.InputQueue.Snapshot(ctx, "agent-1")
+		require.NoError(t, err)
+		assert.Empty(t, queue.Items)
+	})
+}
+
+func TestAnswerControlGroup_DispatchesWhenNoTurnIsActive(t *testing.T) {
+	t.Parallel()
+	svc, d, _ := setupTestService(t)
+	ctx := t.Context()
+	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
+		ID: "agent-1", WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+	}))
+	require.NoError(t, svc.Queries.UpdateAgentSessionID(ctx, db.UpdateAgentSessionIDParams{ID: "agent-1", AgentSessionID: "session-1"}))
+	stub := &recordingQuestionAgent{}
+	svc.Agents.PutAgentForTest("agent-1", stub)
+
+	q1Payload := codexAsyncQuestionControlPayload("codex-async-question-call_1-0", "call_1", 0, "Which color?", "Blue", "Red")
+	q2Payload := codexAsyncQuestionControlPayload("codex-async-question-call_2-0", "call_2", 0, "Which shape?", "Round", "Square")
+	createTestControlRequest(t, ctx, svc.Output, testControlRequestParams{
+		AgentID: "agent-1", AgentSessionID: "session-1", RequestID: "codex-async-question-call_1-0", ClaimToken: "claim-1",
+		Payload: q1Payload, NonBlocking: true,
+	})
+	createTestControlRequest(t, ctx, svc.Output, testControlRequestParams{
+		AgentID: "agent-1", AgentSessionID: "session-1", RequestID: "codex-async-question-call_2-0", ClaimToken: "claim-2",
+		Payload: q2Payload, NonBlocking: true,
+	})
+
+	response, errs := answerControlGroup(t, d, &leapmuxv1.AnswerControlGroupRequest{
+		AgentId: "agent-1",
+		Items: []*leapmuxv1.AnswerControlGroupItem{
+			{
+				RequestId:  "codex-async-question-call_1-0",
+				ClaimToken: "claim-1",
+				Decision: &leapmuxv1.ControlDecision{Kind: &leapmuxv1.ControlDecision_Question{Question: &leapmuxv1.QuestionDecision{
+					Answers: []*leapmuxv1.QuestionAnswer{{Selected: []string{"Red"}}},
+				}}},
+			},
+			{
+				RequestId:  "codex-async-question-call_2-0",
+				ClaimToken: "claim-2",
+				Decision: &leapmuxv1.ControlDecision{Kind: &leapmuxv1.ControlDecision_Question{Question: &leapmuxv1.QuestionDecision{
+					Answers: []*leapmuxv1.QuestionAnswer{{Selected: []string{"Round"}}},
+				}}},
+			},
+		},
+	})
+	require.Empty(t, errs)
+	assert.Equal(t, leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_COMPLETED, response.GetState())
+
+	require.Eventually(t, func() bool {
+		_, sent := stub.deliveries()
+		if len(sent) != 1 {
+			return false
+		}
+		queue, err := svc.InputQueue.Snapshot(ctx, "agent-1")
+		return err == nil && len(queue.Items) == 0
+	}, inputQueueWait, 10*time.Millisecond, "the grouped answer dispatches as one turn")
+
+	steered, sent := stub.deliveries()
+	assert.Empty(t, steered)
+	assert.Equal(t, []string{
+		"<send_user_message_question_reply>\n" +
+			`[{"answer":"Red","question":"Which color?","questionItemId":"[\"request_user_input_async\",\"call_1\",0]"},{"answer":"Round","question":"Which shape?","questionItemId":"[\"request_user_input_async\",\"call_2\",0]"}]` +
+			"\n</send_user_message_question_reply>",
+	}, sent)
+}
+
+func TestAnswerControlGroup_SteersIntoActiveTurn(t *testing.T) {
+	t.Parallel()
+	svc, d, _ := setupTestService(t)
+	ctx := t.Context()
+	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
+		ID: "agent-1", WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+	}))
+	require.NoError(t, svc.Queries.UpdateAgentSessionID(ctx, db.UpdateAgentSessionIDParams{ID: "agent-1", AgentSessionID: "session-1"}))
+	stub := &recordingQuestionAgent{}
+	svc.Agents.PutAgentForTest("agent-1", stub)
+	_, err := svc.InputQueue.TurnStarted(ctx, "agent-1", true)
+	require.NoError(t, err)
+
+	q1Payload := codexAsyncQuestionControlPayload("codex-async-question-call_1-0", "call_1", 0, "Which color?", "Blue", "Red")
+	q2Payload := codexAsyncQuestionControlPayload("codex-async-question-call_2-0", "call_2", 0, "Which shape?", "Round", "Square")
+	createTestControlRequest(t, ctx, svc.Output, testControlRequestParams{
+		AgentID: "agent-1", AgentSessionID: "session-1", RequestID: "codex-async-question-call_1-0", ClaimToken: "claim-1",
+		Payload: q1Payload, NonBlocking: true,
+	})
+	createTestControlRequest(t, ctx, svc.Output, testControlRequestParams{
+		AgentID: "agent-1", AgentSessionID: "session-1", RequestID: "codex-async-question-call_2-0", ClaimToken: "claim-2",
+		Payload: q2Payload, NonBlocking: true,
+	})
+
+	response, errs := answerControlGroup(t, d, &leapmuxv1.AnswerControlGroupRequest{
+		AgentId: "agent-1",
+		Items: []*leapmuxv1.AnswerControlGroupItem{
+			{
+				RequestId:  "codex-async-question-call_1-0",
+				ClaimToken: "claim-1",
+				Decision: &leapmuxv1.ControlDecision{Kind: &leapmuxv1.ControlDecision_Question{Question: &leapmuxv1.QuestionDecision{
+					Answers: []*leapmuxv1.QuestionAnswer{{Selected: []string{"Red"}}},
+				}}},
+			},
+			{
+				RequestId:  "codex-async-question-call_2-0",
+				ClaimToken: "claim-2",
+				Decision: &leapmuxv1.ControlDecision{Kind: &leapmuxv1.ControlDecision_Question{Question: &leapmuxv1.QuestionDecision{
+					Answers: []*leapmuxv1.QuestionAnswer{{Selected: []string{"Round"}}},
+				}}},
+			},
+		},
+	})
+	require.Empty(t, errs)
+	assert.Equal(t, leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_COMPLETED, response.GetState())
+
+	require.Eventually(t, func() bool {
+		steered, _ := stub.deliveries()
+		if len(steered) != 1 {
+			return false
+		}
+		queue, err := svc.InputQueue.Snapshot(ctx, "agent-1")
+		return err == nil && len(queue.Items) == 0
+	}, inputQueueWait, 10*time.Millisecond, "the grouped answer steers into the active turn")
+
+	steered, sent := stub.deliveries()
+	assert.Empty(t, sent)
+	assert.Equal(t, []string{
+		"<send_user_message_question_reply>\n" +
+			`[{"answer":"Red","question":"Which color?","questionItemId":"[\"request_user_input_async\",\"call_1\",0]"},{"answer":"Round","question":"Which shape?","questionItemId":"[\"request_user_input_async\",\"call_2\",0]"}]` +
+			"\n</send_user_message_question_reply>",
+	}, steered)
 }

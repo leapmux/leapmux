@@ -166,12 +166,10 @@ func (codexProvider) ReadControlRequest(input agent.ControlRequestInput) *leapmu
 	}
 }
 
-// codexQuestionPrompt states questions. Codex reads an option selection and
-// a typed note together in one answer, so neither replaces the other.
+// codexQuestionPrompt states questions.
 func codexQuestionPrompt(questions []*leapmuxv1.ControlQuestion) *leapmuxv1.ControlPrompt {
 	return &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Question{Question: &leapmuxv1.QuestionPrompt{
-		Questions:               questions,
-		PreservesSelectionNotes: true,
+		Questions: questions,
 	}}}
 }
 
@@ -620,10 +618,8 @@ func codexUserInputAnswer(input agent.ControlAnswerInput, params map[string]json
 }
 
 // codexAsyncQuestionAnswer answers one async question in the neutral
-// envelope, which resolveCodexAsyncQuestionResponse reads. The answer is the
-// selected option, the typed note, or both, with a blank line between them,
-// because Codex keeps no pending question state and the whole answer travels
-// in one message. An answer with neither is no answer.
+// envelope, which resolveCodexAsyncQuestionResponse reads. The answer is either
+// the selected option or the typed text; an answer with neither is refused.
 //
 // A cancelled decision skips the question with a bare deny. Nothing reads a
 // reason for a skip, so the decision's feedback goes nowhere.
@@ -636,19 +632,9 @@ func codexAsyncQuestionAnswer(input agent.ControlAnswerInput) (agent.ControlAnsw
 		return agent.ControlAnswer{Content: agent.DenyResponse(input.RequestID, "")}, nil
 	}
 	answer := agent.QuestionAnswerAt(decision, 0)
-	selection := ""
+	text := agent.TrimJavaScriptSpace(answer.GetCustomText())
 	if selected := answer.GetSelected(); len(selected) > 0 {
-		selection = selected[0]
-	}
-	note := agent.TrimJavaScriptSpace(answer.GetCustomText())
-	var text string
-	switch {
-	case selection != "" && note != "":
-		text = selection + "\n\n" + note
-	case selection != "":
-		text = selection
-	default:
-		text = note
+		text = selected[0]
 	}
 	if text == "" {
 		return agent.ControlAnswer{}, agent.InvalidControlDecision("the async question takes a selected option or a typed answer")

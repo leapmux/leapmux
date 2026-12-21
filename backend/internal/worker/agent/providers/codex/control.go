@@ -167,42 +167,86 @@ func resolveCodexAsyncQuestionResponse(res agent.ControlResponseResolution, cont
 	return res
 }
 
-// QuestionReply builds the native input for the user's answer
-// to one async question. The input is Codex's own reply envelope when the
-// question identity fits it, else a plain quote-and-answer message that the
-// model reads as the user's next words.
-func (codexProvider) QuestionReply(requestPayload json.RawMessage, answer string) (string, error) {
-	var body struct {
-		Request struct {
-			Input contracts.CodexAsyncQuestionInput `json:"input"`
-		} `json:"request"`
-	}
-	if err := json.Unmarshal(requestPayload, &body); err != nil {
-		return "", fmt.Errorf("read the async question request: %w", err)
-	}
-	input := body.Request.Input
-	if strings.TrimSpace(input.QuestionItemID) == "" {
-		return "", errors.New("the async question has no identity")
-	}
-	if strings.TrimSpace(input.Title) == "" {
-		return "", errors.New("the async question has no title")
-	}
-	question := codexQuestionLine(input.Title)
-	if len(input.QuestionItemID) > codexQuestionReplyMaxBytes {
-		return "> " + question + "\n\n" + answer, nil
+// QuestionReply builds the single native input and transcript supplement for
+// the user's answers to one or more async questions. Entries whose question
+// identity fits Codex's reply envelope travel together inside one reply tag;
+// any entry whose identity exceeds the byte limit falls back to a plain
+// quote-and-answer block.
+func (codexProvider) QuestionReply(items []agent.QuestionReplyItem) (agent.QuestionReplyResult, error) {
+	if len(items) == 0 {
+		return agent.QuestionReplyResult{}, errors.New("no async question to reply to")
 	}
 	// The entry keys come in this order to match Codex's answered-question
 	// fragment; a struct keeps the order stable.
-	entry := struct {
+	type replyEntry struct {
 		Answer         string `json:"answer"`
 		Question       string `json:"question"`
 		QuestionItemID string `json:"questionItemId"`
-	}{Answer: answer, Question: question, QuestionItemID: input.QuestionItemID}
-	encoded, err := providerkit.JSONStringify([]any{entry})
-	if err != nil {
-		return "", fmt.Errorf("encode the question reply: %w", err)
 	}
-	return "<" + codexQuestionReplyTag + ">\n" + string(encoded) + "\n</" + codexQuestionReplyTag + ">", nil
+	var entries []replyEntry
+	var plainBlocks []string
+	supplementAnswers := make([]contracts.CodexAsyncQuestionAnswer, 0, len(items))
+	for _, item := range items {
+		var body struct {
+			Request struct {
+				Input contracts.CodexAsyncQuestionInput `json:"input"`
+			} `json:"request"`
+		}
+		if err := json.Unmarshal(item.RequestPayload, &body); err != nil {
+			return agent.QuestionReplyResult{}, fmt.Errorf("read the async question request: %w", err)
+		}
+		input := body.Request.Input
+		if strings.TrimSpace(input.QuestionItemID) == "" {
+			return agent.QuestionReplyResult{}, errors.New("the async question has no identity")
+		}
+		if strings.TrimSpace(input.Title) == "" {
+			return agent.QuestionReplyResult{}, errors.New("the async question has no title")
+		}
+		question := codexQuestionLine(input.Title)
+		if len(input.QuestionItemID) > codexQuestionReplyMaxBytes {
+			plainBlocks = append(plainBlocks, "> "+question+"\n\n"+item.Answer)
+		} else {
+			entries = append(entries, replyEntry{
+				Answer:         item.Answer,
+				Question:       question,
+				QuestionItemID: input.QuestionItemID,
+			})
+		}
+		supplementAnswers = append(supplementAnswers, contracts.CodexAsyncQuestionAnswer{
+			Title:  input.Title,
+			Answer: item.Answer,
+		})
+	}
+
+	var parts []string
+	if len(entries) > 0 {
+		encoded, err := providerkit.JSONStringify(entries)
+		if err != nil {
+			return agent.QuestionReplyResult{}, fmt.Errorf("encode the question reply: %w", err)
+		}
+		parts = append(parts, "<"+codexQuestionReplyTag+">\n"+string(encoded)+"\n</"+codexQuestionReplyTag+">")
+	}
+	parts = append(parts, plainBlocks...)
+
+	supplement := items[0].RequestPayload
+	if len(items) > 1 {
+		encodedSupplement, err := json.Marshal(map[string]any{
+			"request": map[string]any{
+				"tool_name": contracts.CodexControlToolAsyncQuestion,
+				"input": map[string]any{
+					contracts.CodexAsyncQuestionInputAnswers: supplementAnswers,
+				},
+			},
+		})
+		if err != nil {
+			return agent.QuestionReplyResult{}, fmt.Errorf("encode the question supplement: %w", err)
+		}
+		supplement = encodedSupplement
+	}
+	return agent.QuestionReplyResult{
+		Text:         strings.Join(parts, "\n\n"),
+		Supplemental: supplement,
+	}, nil
 }
 
 // codexQuestionLine narrows the title to the one-line form a reply carries:

@@ -65,6 +65,64 @@ describe('codexQuestionAnswerRow', () => {
     expect(codexQuestionAnswerRow({ content: 'Red' }, source)).toEqual({ kind: 'user', text: 'Red', attachments: [] })
   })
 
+  it('formats grouped async question answers in order', () => {
+    const source = {
+      request: {
+        tool_name: CODEX_CONTROL_TOOL.AsyncQuestion,
+        input: {
+          answers: [
+            { title: 'Which color?', answer: 'Red' },
+            { title: 'Which shape?\nPick one.', answer: 'Round' },
+          ],
+        },
+      },
+    }
+    expect(codexQuestionAnswerRow({ content: 'Red\n\nRound' }, source)).toEqual({
+      kind: 'user',
+      text: '> Which color?\n\nRed\n\n> Which shape?\n> Pick one.\n\nRound',
+      attachments: [],
+    })
+  })
+
+  it('skips malformed grouped answer entries and falls back when none remain', () => {
+    const partial = {
+      request: {
+        tool_name: CODEX_CONTROL_TOOL.AsyncQuestion,
+        input: {
+          answers: [
+            null,
+            { title: '   ', answer: 'Ignored' },
+            { title: 'Missing answer', answer: 42 },
+            { title: 'Valid question?', answer: 'Yes' },
+          ],
+        },
+      },
+    }
+    expect(codexQuestionAnswerRow({ content: 'Fallback' }, partial)).toEqual({
+      kind: 'user',
+      text: '> Valid question?\n\nYes',
+      attachments: [],
+    })
+
+    const allInvalid = {
+      request: {
+        tool_name: CODEX_CONTROL_TOOL.AsyncQuestion,
+        input: {
+          answers: [
+            null,
+            { title: '', answer: 'No title' },
+            { title: 'Bad answer', answer: null },
+          ],
+        },
+      },
+    }
+    expect(codexQuestionAnswerRow({ content: 'Fallback' }, allInvalid)).toEqual({
+      kind: 'user',
+      text: 'Fallback',
+      attachments: [],
+    })
+  })
+
   it('preserves absent and empty user rows', () => {
     expect(codexQuestionAnswerRow(null, question('Which?'))).toBeNull()
     expect(codexQuestionAnswerRow({ content: '' }, question('Which?'))).toEqual({ kind: 'hidden' })

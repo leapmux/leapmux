@@ -267,11 +267,6 @@ export type ControlPrompt
   = | {
     kind: 'question'
     questions: ControlQuestion[]
-    /**
-     * An option selection and a typed note coexist in one answer, instead of
-     * replacing each other.
-     */
-    preservesSelectionNotes?: boolean
     /** Text that the request states for all of its questions together, such as the instruction of the agent's tool. */
     message?: string
   }

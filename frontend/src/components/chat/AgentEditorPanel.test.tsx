@@ -1,7 +1,7 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { ParentComponent } from 'solid-js'
 import type { AgentEditorPanelProps } from './AgentEditorPanel'
-import type { ControlAnswer, ControlAnswerHandler } from './controls/types'
+import type { ControlAnswer, ControlAnswerGroupHandler, ControlAnswerHandler } from './controls/types'
 import type { PlanDecision } from '~/generated/proto/leapmux/v1/agent_control_pb'
 import type { AgentInfo } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ControlRequest } from '~/stores/control.store'
@@ -170,6 +170,7 @@ interface RenderPanelOptions {
   permissionPresets?: AgentInfo['permissionPresets']
   controlStore?: ReturnType<typeof createControlStore>
   onControlAnswer?: AgentEditorPanelProps['onControlAnswer']
+  onControlAnswerGroup?: AgentEditorPanelProps['onControlAnswerGroup']
   onSettingChange?: AgentEditorPanelProps['onSettingChange']
   restartAction?: AgentEditorPanelProps['restartAction']
   disabledReason?: string | undefined
@@ -240,6 +241,9 @@ function renderPanel(options: RenderPanelOptions = {}, wrapper?: ParentComponent
           : {})}
         {...(options.onControlAnswer !== undefined
           ? { onControlAnswer: options.onControlAnswer }
+          : {})}
+        {...(options.onControlAnswerGroup !== undefined
+          ? { onControlAnswerGroup: options.onControlAnswerGroup }
           : {})}
         {...(options.onSettingChange !== undefined
           ? { onSettingChange: options.onSettingChange }
@@ -356,16 +360,18 @@ describe('agent editor panel question selection notes', () => {
 
   it.each([
     {
-      label: 'a prompt that preserves notes',
-      provider: AgentProvider.GROK_BUILD,
-      preserves: true,
+      label: 'Codex',
+      provider: AgentProvider.CODEX,
     },
     {
-      label: 'a prompt with mutually exclusive answers',
-      provider: AgentProvider.CLAUDE_CODE,
-      preserves: false,
+      label: 'Grok Build',
+      provider: AgentProvider.GROK_BUILD,
     },
-  ])('honors the selection policy of $label after the editor debounce', async ({ provider, preserves }) => {
+    {
+      label: 'Claude Code',
+      provider: AgentProvider.CLAUDE_CODE,
+    },
+  ])('clears a single-select option and sends only custom text for $label', async ({ provider }) => {
     const controlStore = createControlStore()
     addControlRequest(controlStore, {
       requestId: 'ask-note',
@@ -373,13 +379,13 @@ describe('agent editor panel question selection notes', () => {
       prompt: {
         kind: 'question',
         questions: [question],
-        preservesSelectionNotes: preserves,
       },
     })
+    const onControlAnswer = vi.fn<ControlAnswerHandler>(async () => true)
     renderPanel({
       agentProvider: provider,
       controlStore,
-      onControlAnswer: async () => true,
+      onControlAnswer,
     })
     await vi.waitFor(() => expect(screen.getByTestId('question-option-Postgres')).toBeVisible())
     fireEvent.click(screen.getByTestId('question-option-Postgres'))
@@ -393,17 +399,24 @@ describe('agent editor panel question selection notes', () => {
     // Advance the editor listener and draft timers before checking the selected option.
     await vi.advanceTimersByTimeAsync(1_000)
     expect(editor.get()).toBe('Use version 16')
-    if (preserves) {
-      expect(option).toBeChecked()
-      expect(option).not.toBeDisabled()
-      fireEvent.click(screen.getByTestId('question-option-SQLite'))
-      expect(screen.getByTestId('question-option-SQLite').querySelector('input')).toBeChecked()
-      expect(editor.get()).toBe('Use version 16')
-    }
-    else {
-      expect(option).not.toBeChecked()
-      expect(option).toBeDisabled()
-    }
+    expect(option).not.toBeChecked()
+    expect(option).toBeDisabled()
+    fireEvent.click(screen.getByTestId('control-submit-btn'))
+    await vi.waitFor(() => expect(onControlAnswer).toHaveBeenCalledOnce())
+    const [, answer] = onControlAnswer.mock.calls[0] ?? []
+    expect(answer).toMatchObject({
+      kind: 'decision',
+      decision: {
+        kind: {
+          case: 'question',
+          value: {
+            answers: [
+              { selected: [], customText: 'Use version 16' },
+            ],
+          },
+        },
+      },
+    })
   })
 
   // The user's own requirement: on a multiple choice, the typed text joins the chosen
@@ -1417,6 +1430,271 @@ describe('agent editor panel pending questions', () => {
 
     await waitFor(() => expect(screen.getByTestId('pending-questions-banner')).toBeInTheDocument())
     expect(screen.queryByTestId('control-banner')).not.toBeInTheDocument()
+  })
+
+  it('groups multiple non-blocking questions into one paginated form and submits them together', async () => {
+    vi.useRealTimers()
+    const controlStore = createControlStore()
+    addControlRequest(controlStore, {
+      requestId: 'q1',
+      claimToken: 'tok-q1',
+      prompt: {
+        kind: 'question',
+        questions: [
+          {
+            question: 'Which color?',
+            options: [
+              { label: 'Red' },
+              { label: 'Blue' },
+            ],
+          },
+        ],
+      },
+      nonBlocking: true,
+    })
+    addControlRequest(controlStore, {
+      requestId: 'q2',
+      claimToken: 'tok-q2',
+      prompt: {
+        kind: 'question',
+        questions: [
+          {
+            question: 'Which shape?',
+            options: [
+              { label: 'Round' },
+              { label: 'Square' },
+            ],
+          },
+        ],
+      },
+      nonBlocking: true,
+    })
+    const onControlAnswerGroup = vi.fn<ControlAnswerGroupHandler>(async () => true)
+    renderPanel({
+      agentProvider: AgentProvider.CODEX,
+      controlStore,
+      onControlAnswer: async () => true,
+      onControlAnswerGroup,
+    })
+
+    expect(screen.getByTestId('pending-questions-banner')).toHaveTextContent('The agent asked 2 questions.')
+    fireEvent.click(screen.getByTestId('pending-questions-answer'))
+    await waitFor(() => expect(screen.getByText('Question 1 of 2')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByTestId('control-actions')).not.toBeDisabled())
+    expect(screen.getByText('Which color?')).toBeInTheDocument()
+    expect(screen.getByTestId('control-submit-btn')).toBeDisabled()
+
+    fireEvent.click(screen.getByTestId('question-option-Red'))
+    await waitFor(() => expect(screen.getByText('Question 2 of 2')).toBeInTheDocument())
+    expect(screen.getByText('Which shape?')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId('question-option-Round'))
+    await waitFor(() => expect(screen.getByTestId('control-submit-btn')).toBeEnabled())
+    fireEvent.click(screen.getByTestId('control-submit-btn'))
+
+    await waitFor(() => expect(onControlAnswerGroup).toHaveBeenCalledOnce())
+    const [entries] = onControlAnswerGroup.mock.calls[0] ?? []
+    expect(entries).toHaveLength(2)
+    expect(entries?.[0]?.request.requestId).toBe('q1')
+    expect(entries?.[0]?.decision).toMatchObject({
+      kind: {
+        case: 'question',
+        value: {
+          answers: [
+            {
+              selected: ['Red'],
+              customText: '',
+            },
+          ],
+        },
+      },
+    })
+    expect(entries?.[1]?.request.requestId).toBe('q2')
+    expect(entries?.[1]?.decision).toMatchObject({
+      kind: {
+        case: 'question',
+        value: {
+          answers: [
+            {
+              selected: ['Round'],
+              customText: '',
+            },
+          ],
+        },
+      },
+    })
+  })
+
+  it('skips only the active page in a non-blocking question group and preserves sibling answers', async () => {
+    vi.useRealTimers()
+    const controlStore = createControlStore()
+    addControlRequest(controlStore, {
+      requestId: 'q1',
+      claimToken: 'tok-q1',
+      prompt: {
+        kind: 'question',
+        questions: [
+          {
+            question: 'Which color?',
+            options: [
+              { label: 'Red' },
+              { label: 'Blue' },
+            ],
+          },
+        ],
+      },
+      nonBlocking: true,
+    })
+    addControlRequest(controlStore, {
+      requestId: 'q2',
+      claimToken: 'tok-q2',
+      prompt: {
+        kind: 'question',
+        questions: [
+          {
+            question: 'Which shade?',
+            options: [
+              { label: 'Light' },
+              { label: 'Dark' },
+            ],
+          },
+        ],
+      },
+      nonBlocking: true,
+    })
+    addControlRequest(controlStore, {
+      requestId: 'q3',
+      claimToken: 'tok-q3',
+      prompt: {
+        kind: 'question',
+        questions: [
+          {
+            question: 'Which shape?',
+            options: [
+              { label: 'Round' },
+              { label: 'Square' },
+            ],
+          },
+        ],
+      },
+      nonBlocking: true,
+    })
+    const onControlAnswer = vi.fn<ControlAnswerHandler>(async (request) => {
+      controlStore.removeRequest(request.agentId, request.requestId, request.claimToken)
+      return true
+    })
+    const onControlAnswerGroup = vi.fn<ControlAnswerGroupHandler>(async () => true)
+    renderPanel({
+      agentProvider: AgentProvider.CODEX,
+      controlStore,
+      onControlAnswer,
+      onControlAnswerGroup,
+    })
+
+    fireEvent.click(screen.getByTestId('pending-questions-answer'))
+    await waitFor(() => expect(screen.getByText('Question 1 of 3')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByTestId('control-actions')).not.toBeDisabled())
+    fireEvent.click(screen.getByTestId('question-option-Red'))
+    await waitFor(() => expect(screen.getByText('Question 2 of 3')).toBeInTheDocument())
+    expect(screen.getByText('Which shade?')).toBeInTheDocument()
+
+    // Skip Q2: only Q2 is dismissed, Q1 keeps its answer, and Q3 becomes page 2 of 2.
+    fireEvent.click(screen.getByTestId('control-skip-btn'))
+    await waitFor(() => expect(onControlAnswer).toHaveBeenCalledOnce())
+    expect(onControlAnswer.mock.calls[0]?.[0].requestId).toBe('q2')
+    await waitFor(() => expect(screen.getByText('Question 2 of 2')).toBeInTheDocument())
+    expect(screen.getByText('Which shape?')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByTestId('question-option-Round'))
+    await waitFor(() => expect(screen.getByTestId('control-submit-btn')).toBeEnabled())
+    fireEvent.click(screen.getByTestId('control-submit-btn'))
+
+    await waitFor(() => expect(onControlAnswerGroup).toHaveBeenCalledOnce())
+    const [entries] = onControlAnswerGroup.mock.calls[0] ?? []
+    expect(entries?.map((e: { request: { requestId: string } }) => e.request.requestId)).toEqual(['q1', 'q3'])
+    expect(entries?.[0]?.decision).toMatchObject({
+      kind: {
+        case: 'question',
+        value: {
+          answers: [
+            {
+              selected: ['Red'],
+              customText: '',
+            },
+          ],
+        },
+      },
+    })
+    expect(entries?.[1]?.decision).toMatchObject({
+      kind: {
+        case: 'question',
+        value: {
+          answers: [
+            {
+              selected: ['Round'],
+              customText: '',
+            },
+          ],
+        },
+      },
+    })
+  })
+
+  it('appends a newly arriving non-blocking question without clearing existing answers', async () => {
+    vi.useRealTimers()
+    const controlStore = createControlStore()
+    addControlRequest(controlStore, {
+      requestId: 'q1',
+      claimToken: 'tok-q1',
+      prompt: {
+        kind: 'question',
+        questions: [
+          {
+            question: 'Which color?',
+            options: [
+              { label: 'Red' },
+              { label: 'Blue' },
+            ],
+          },
+        ],
+      },
+      nonBlocking: true,
+    })
+    const onControlAnswerGroup = vi.fn<ControlAnswerGroupHandler>(async () => true)
+    renderPanel({
+      agentProvider: AgentProvider.CODEX,
+      controlStore,
+      onControlAnswer: async () => true,
+      onControlAnswerGroup,
+    })
+
+    fireEvent.click(screen.getByTestId('pending-questions-answer'))
+    await waitFor(() => expect(screen.getByText('Which color?')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByTestId('control-actions')).not.toBeDisabled())
+    fireEvent.click(screen.getByTestId('question-option-Red'))
+    expect(screen.getByTestId('question-option-Red').querySelector('input')).toBeChecked()
+
+    // A second async question arrives while Q1 is open and answered.
+    addControlRequest(controlStore, {
+      requestId: 'q2',
+      claimToken: 'tok-q2',
+      prompt: {
+        kind: 'question',
+        questions: [
+          {
+            question: 'Which shape?',
+            options: [
+              { label: 'Round' },
+              { label: 'Square' },
+            ],
+          },
+        ],
+      },
+      nonBlocking: true,
+    })
+    await waitFor(() => expect(screen.getByText('Question 1 of 2')).toBeInTheDocument())
+    expect(screen.getByTestId('question-option-Red').querySelector('input')).toBeChecked()
+    expect(screen.getByTestId('control-submit-btn')).toBeDisabled()
   })
 
   it('shows no Answer later button for a blocking request', async () => {
