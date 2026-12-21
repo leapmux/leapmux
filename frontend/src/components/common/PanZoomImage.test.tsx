@@ -1,31 +1,66 @@
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { flushAnimationFrames, parseTransform } from '~/test-support/panZoom'
+import { stubBoundingRect } from '~/test-support/pointer'
+import { installControllableResizeObserver, triggerResizeObserverForSync } from '~/test-support/resizeObserverStub'
 import { PanZoomImage } from './PanZoomImage'
 import * as panZoomStyles from './PanZoomViewport.css'
 
+const originalResizeObserver = globalThis.ResizeObserver
+
 afterEach(() => {
+  globalThis.ResizeObserver = originalResizeObserver
   vi.restoreAllMocks()
 })
 
 describe('PanZoomImage', () => {
-  it('keeps decoded pixels until a current load and revokes each URL once', () => {
+  it('keeps decoded pixels until a current load and revokes each URL once', async () => {
+    installControllableResizeObserver()
     let next = 0
     vi.spyOn(URL, 'createObjectURL').mockImplementation(() => `blob:image-${++next}`)
     const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
     const [bytes, replace] = createSignal(new Uint8Array([1]))
-    const view = render(() => <PanZoomImage name="test" mimeType="image/png" content={bytes()} panState={{}} />)
+    const panState = {}
+    const view = render(() => <PanZoomImage name="test" mimeType="image/png" content={bytes()} panState={panState} />)
     const image = () => view.container.querySelectorAll('img')
+    const viewport = view.container.firstElementChild as HTMLElement
+    const surface = viewport.querySelector<HTMLElement>('[data-panzoom-surface]')!
+    stubBoundingRect(viewport, 432, 460)
+    triggerResizeObserverForSync(viewport)
+    const load = (img: HTMLImageElement, size: number) => {
+      Object.defineProperties(img, {
+        naturalWidth: { value: size },
+        naturalHeight: { value: size },
+      })
+      fireEvent.load(img)
+    }
     const first = image()[0]!
-    fireEvent.load(first)
+    load(first, 800)
+    await flushAnimationFrames()
+    expect(parseTransform(surface).scale).toBeCloseTo(0.5)
+    fireEvent.wheel(viewport, { deltaX: 15, deltaY: -25 })
+    await flushAnimationFrames()
+    const original = parseTransform(surface)
+    expect(original.x).toBeCloseTo(-30)
+    expect(original.y).toBeCloseTo(50)
     replace(new Uint8Array([2]))
     expect(first.src).toBe('blob:image-1')
     const obsolete = image()[1]!
     replace(new Uint8Array([3]))
+    load(obsolete, 40)
     fireEvent.error(obsolete)
-    expect(first.isConnected).toBe(true)
-    fireEvent.load(image()[1]!)
-    expect(image()[0]?.src).toBe('blob:image-3')
+    await flushAnimationFrames()
+    expect(image()[0]).toBe(first)
+    expect(image()[0]).toHaveAttribute('src', 'blob:image-1')
+    expect(parseTransform(surface)).toEqual(original)
+    const current = image()[1]!
+    load(current, 1600)
+    await flushAnimationFrames()
+    expect(image()[0]).toBe(current)
+    expect(current).toHaveAttribute('src', 'blob:image-3')
+    expect(current).toHaveStyle({ width: '1600px', height: '1600px' })
+    expect(parseTransform(surface)).toEqual({ ...original, scale: original.scale / 2 })
     fireEvent.error(first)
     expect(image()).toHaveLength(1)
     replace(new Uint8Array([4]))

@@ -1,4 +1,4 @@
-import type { GetArtifactResponse } from '~/generated/proto/leapmux/v1/artifact_pb'
+import type { ArtifactAddress, GetArtifactResponse } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { create, toBinary } from '@bufbuild/protobuf'
 import { Code } from '@connectrpc/connect'
 import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
@@ -16,14 +16,19 @@ import {
   GetArtifactResponseSchema,
   ListArtifactRevisionsResponseSchema,
 } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { parseArtifactHtml, toPreviewTreePayload } from '~/lib/artifactHtmlParser'
+import * as artifactHtmlWorker from '~/lib/artifactHtmlWorkerClient'
 import { setStorageAccountForTests } from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
 import * as clipboard from '~/lib/clipboard'
 import * as fileDownload from '~/lib/fileDownload'
 import * as systemInfo from '~/lib/systemInfo'
-import { deferred } from '~/test-support/async'
+import { deferred, settle } from '~/test-support/async'
 import { hoverForTooltip, stubClipped, stubFitting, unhoverTooltip } from '~/test-support/clipStub'
 import { holdWorkerReplies, settleWorkerReplies } from '~/test-support/fakeWorker'
+import { animatedPng } from '~/test-support/imageBytes'
+import { createManualFrames } from '~/test-support/manualFrames'
+import { flushAnimationFrame } from '~/test-support/resizeObserverStub'
 import { clearArtifactBodyCache } from './artifactData'
 import { invalidateArtifactHistory } from './artifactHistory'
 import { parseArtifactLinkHash } from './artifactLinks'
@@ -54,6 +59,13 @@ function selectArtifactText(element: HTMLElement) {
   fireEvent.mouseUp(element)
 }
 
+function manualAnimationFrames() {
+  const frames = createManualFrames()
+  vi.stubGlobal('requestAnimationFrame', frames.requestFrame)
+  vi.stubGlobal('cancelAnimationFrame', frames.cancelFrame)
+  return frames
+}
+
 function singleFramePng() {
   const pngBytes = new Uint8Array(45)
   pngBytes.set([
@@ -79,6 +91,7 @@ function singleFramePng() {
 
 afterEach(() => {
   cleanup()
+  vi.unstubAllGlobals()
   clearArtifactBodyCache()
   vi.restoreAllMocks()
 })
@@ -575,12 +588,34 @@ describe('ArtifactTabView', () => {
       />
     ))
     await screen.findByRole('img', { name: 'Chart' })
+    const frames = manualAnimationFrames()
+    const content = screen.getByTestId('artifact-tab-content')
+    content.scrollTop = 120
+    content.scrollLeft = 31
     fireEvent.click(screen.getByRole('radio', { name: 'Data' }))
+    frames.runFrames()
     expect(screen.queryByRole('img', { name: 'Chart' })).toBeNull()
     expect(screen.getByRole('table', { name: 'Chart points' })).toBeVisible()
     const series = screen.getAllByRole('rowheader', { name: 'Runner' })
     expect(series.map(element => element.getAttribute('data-artifact-element-id'))).toEqual(['first', 'second'])
     expect(screen.getByRole('cell', { name: '0' })).toBeVisible()
+    expect(content.scrollTop).toBe(0)
+    expect(content.scrollLeft).toBe(0)
+    expect(peekArtifactFamilyViewState('worker', 'plot')?.scroll.preview?.outer).toEqual({ top: 120, left: 31 })
+    content.scrollTop = 202
+    content.scrollLeft = 43
+    fireEvent.click(screen.getByRole('radio', { name: 'Preview' }))
+    content.scrollTop = 0
+    content.scrollLeft = 0
+    frames.runFrames()
+    expect(content.scrollTop).toBe(120)
+    expect(content.scrollLeft).toBe(31)
+    fireEvent.click(screen.getByRole('radio', { name: 'Data' }))
+    content.scrollTop = 0
+    content.scrollLeft = 0
+    frames.runFrames()
+    expect(content.scrollTop).toBe(202)
+    expect(content.scrollLeft).toBe(43)
     expect(request).toHaveBeenCalledOnce()
   })
 
@@ -776,6 +811,94 @@ describe('ArtifactTabView', () => {
     }))
   })
 
+  it('keeps the pinned revision mounted and downloadable when history changes and the Worker becomes ready', async () => {
+    const address = (n: number) => create(ArtifactAddressSchema, {
+      ref: { artifactId: 'pinned-notes', revisionId: `v${n}` },
+      source: {
+        reference: { case: 'tabId', value: 'pinned-viewer' },
+      },
+    })
+    const revision = (n: number) => create(ArtifactRevisionSchema, {
+      ref: address(n).ref,
+      title: 'Pinned notes',
+      fileName: 'notes.md',
+      kind: ArtifactKind.MARKDOWN,
+      mediaType: 'text/markdown',
+      ordinal: BigInt(n),
+    })
+    const get = vi.spyOn(workerArtifact, 'getArtifact').mockImplementation(async (_, request) => {
+      const n = request.address?.ref?.revisionId === 'v2'
+        ? 2
+        : 3
+      const chunk = new TextEncoder().encode(`Body of revision ${n}`)
+      return create(GetArtifactResponseSchema, {
+        view: {
+          revision: {
+            ...revision(n),
+            sourceSize: BigInt(chunk.length),
+          },
+          source: address(n).source,
+        },
+        chunk,
+        totalSize: BigInt(chunk.length),
+        representation: ArtifactRepresentation.SOURCE,
+      })
+    })
+    let versions = [2, 1]
+    const list = vi.spyOn(workerArtifact, 'listArtifactRevisions').mockImplementation(async () => create(ListArtifactRevisionsResponseSchema, {
+      revisions: versions.map(n => ({
+        revision: revision(n),
+        source: address(n).source,
+      })),
+    }))
+    vi.spyOn(platformBridge, 'desktopHub').mockReturnValue({ kind: 'remote', url: 'https://hub.example.test/' })
+    const copy = vi.spyOn(clipboard, 'copyTextToClipboard').mockResolvedValue(true)
+    const save = vi.spyOn(fileDownload, 'saveBytesFile').mockResolvedValue(null)
+    const [selected, setSelected] = createSignal(address(2))
+    const onRevision = vi.fn((next: ArtifactAddress) => setSelected(next))
+    render(() => <ArtifactTabView workerId="worker" workspaceId="workspace" address={selected()} visible onRevision={onRevision} />)
+    const body = await screen.findByText('Body of revision 2')
+    await flushAnimationFrame()
+    const content = screen.getByTestId('artifact-tab-content')
+    content.scrollTop = 242
+    content.scrollLeft = 37
+    fireEvent.scroll(content)
+    expect(list).toHaveBeenCalledOnce()
+    expect(screen.queryByRole('button', { name: 'View revision 3' })).toBeNull()
+
+    versions = [3, 2, 1]
+    invalidateArtifactHistory('worker', 'pinned-notes')
+    await screen.findByRole('button', { name: 'View revision 3' })
+    expect(screen.getByRole('button', { name: 'Version 2' })).toBeVisible()
+    expect(screen.getByText('Body of revision 2')).toBe(body)
+
+    // The private-event stream dispatches a Worker-wide invalidation when it becomes ready.
+    invalidateArtifactHistory('worker')
+    await settle()
+    await flushAnimationFrame()
+    expect(list).toHaveBeenCalledTimes(3)
+    expect(screen.getByRole('button', { name: 'View revision 3' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Version 2' })).toBeVisible()
+    expect(screen.getByText('Body of revision 2')).toBe(body)
+    expect(content.scrollTop).toBe(242)
+    expect(content.scrollLeft).toBe(37)
+    expect(get.mock.calls.map(([, request]) => request.address?.ref?.revisionId)).toEqual(['v2'])
+    expect(onRevision).not.toHaveBeenCalled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy revision link' }))
+    await waitFor(() => expect(copy).toHaveBeenCalledOnce())
+    expect(parseArtifactLinkHash(new URL(copy.mock.calls[0]![0]).hash)?.revisionId).toBe('v2')
+    fireEvent.click(screen.getByRole('button', { name: 'Download original' }))
+    await waitFor(() => expect(save).toHaveBeenCalledOnce())
+    expect(save.mock.calls[0]![1]).toBe('notes-v2.md')
+    expect(new TextDecoder().decode(save.mock.calls[0]![0])).toBe('Body of revision 2')
+
+    fireEvent.click(screen.getByRole('button', { name: 'View revision 3' }))
+    expect(onRevision).toHaveBeenCalledExactlyOnceWith(address(3))
+    expect(await screen.findByText('Body of revision 3')).not.toBe(body)
+    expect(screen.getByRole('button', { name: 'Version 3' })).toBeVisible()
+  })
+
   it('keeps a removed CSV revision for export while offering accessible history', async () => {
     const address = create(ArtifactAddressSchema, {
       ref: { artifactId: 'reports', revisionId: 'v3' },
@@ -791,26 +914,31 @@ describe('ArtifactTabView', () => {
       mediaType: 'text/csv',
       sourceSize: 10n,
     })
-    const table = toBinary(ArtifactTableDataSchema, create(ArtifactTableDataSchema, {
+    const table = (name: string) => toBinary(ArtifactTableDataSchema, create(ArtifactTableDataSchema, {
       title: 'Report',
       columns: ['Name'],
       rows: [
         {
           id: 'row',
-          cells: ['Build'],
+          cells: [name],
         },
       ],
     }))
     const missing = new ChannelError('rpc', 'missing', { code: Code.NotFound })
-    const get = vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValueOnce(create(GetArtifactResponseSchema, {
+    const reply = (n: number, bytes: Uint8Array) => create(GetArtifactResponseSchema, {
       view: {
-        revision: revision(3),
+        revision: revision(n),
         source: address.source,
       },
       representation: ArtifactRepresentation.DELIMITED_TABLE,
-      chunk: table,
-      totalSize: BigInt(table.length),
-    })).mockRejectedValue(missing)
+      chunk: bytes,
+      totalSize: BigInt(bytes.length),
+    })
+    const second = deferred<GetArtifactResponse>()
+    const get = vi.spyOn(workerArtifact, 'getArtifact')
+      .mockResolvedValueOnce(reply(3, table('Build')))
+      .mockRejectedValueOnce(missing)
+      .mockReturnValueOnce(second.promise)
     let removed = false
     const list = vi.spyOn(workerArtifact, 'listArtifactRevisions').mockImplementation(async (_, request) => {
       if (removed && request.address?.ref?.revisionId)
@@ -825,9 +953,17 @@ describe('ArtifactTabView', () => {
       })
     })
     const save = vi.spyOn(fileDownload, 'saveBytesFile').mockResolvedValue(null)
-    const onRevision = vi.fn()
-    render(() => <ArtifactTabView workerId="worker" workspaceId="workspace" address={address} visible onRevision={onRevision} />)
+    const [selected, setSelected] = createSignal(address)
+    const onRevision = vi.fn((next: ArtifactAddress) => setSelected(next))
+    render(() => <ArtifactTabView workerId="worker" workspaceId="workspace" address={selected()} visible onRevision={onRevision} />)
     const cell = await screen.findByRole('cell', { name: 'Build' })
+    const content = screen.getByTestId('artifact-tab-content')
+    const tablePane = cell.closest('table')!.parentElement!
+    await flushAnimationFrame()
+    content.scrollTop = 215
+    content.scrollLeft = 34
+    tablePane.scrollTop = 88
+    tablePane.scrollLeft = 56
     await waitFor(() => expect(list).toHaveBeenCalledOnce())
     removed = true
     invalidateArtifactHistory('worker', 'reports')
@@ -841,10 +977,29 @@ describe('ArtifactTabView', () => {
     expect(get.mock.calls.at(-1)?.[1].address?.ref?.revisionId).toBe('v3')
     expect(save).toHaveBeenCalledOnce()
     expect(cell.isConnected).toBe(true)
+    expect(content.scrollTop).toBe(215)
+    expect(content.scrollLeft).toBe(34)
+    expect(tablePane.scrollTop).toBe(88)
+    expect(tablePane.scrollLeft).toBe(56)
     expect(onRevision).not.toHaveBeenCalled()
     fireEvent.click(screen.getByTestId('artifact-version-trigger'))
     fireEvent.click(await screen.findByRole('menuitemradio', { name: /^Version 2/ }))
-    expect(onRevision.mock.calls[0]?.[0].ref.revisionId).toBe('v2')
+    expect(onRevision.mock.calls[0]?.[0].ref?.revisionId).toBe('v2')
+    expect(cell.isConnected).toBe(true)
+    tablePane.scrollTop = 107
+    tablePane.scrollLeft = 64
+    const frames = manualAnimationFrames()
+    second.resolve(reply(2, table('Review')))
+    const nextTablePane = (await screen.findByRole('cell', { name: 'Review' })).closest('table')!.parentElement!
+    content.scrollTop = 0
+    content.scrollLeft = 0
+    nextTablePane.scrollTop = 0
+    nextTablePane.scrollLeft = 0
+    frames.runFrames()
+    expect(content.scrollTop).toBe(215)
+    expect(content.scrollLeft).toBe(34)
+    expect(nextTablePane.scrollTop).toBe(107)
+    expect(nextTablePane.scrollLeft).toBe(64)
   })
 
   it('exports portable HTML from Source and Preview views and shows a warning toast on failure', async () => {
@@ -1369,6 +1524,178 @@ describe('ArtifactTabView', () => {
     expect(screen.getByRole('radio', { name: 'Preview' })).toHaveAttribute('aria-checked', 'true')
   })
 
+  it('compares a loaded revision removed from history with its only accessible base', async () => {
+    const bytes = singleFramePng()
+    const source = {
+      reference: { case: 'library' as const, value: true },
+    }
+    const revision = (revisionId: string, ordinal: bigint, title: string) => create(ArtifactRevisionSchema, {
+      ref: { artifactId: 'removed-image', revisionId },
+      ordinal,
+      title,
+      kind: ArtifactKind.IMAGE,
+      mediaType: 'image/png',
+      sourceSize: BigInt(bytes.length),
+    })
+    const first = revision('first', 1n, 'Accessible base')
+    const second = revision('removed', 2n, 'Loaded revision')
+    const address = create(ArtifactAddressSchema, { ref: second.ref, source })
+    const history = vi.spyOn(workerArtifact, 'listArtifactRevisions').mockResolvedValue(create(ListArtifactRevisionsResponseSchema, {
+      revisions: [
+        { revision: second, source },
+        { revision: first, source },
+      ],
+    }))
+    const get = vi.spyOn(workerArtifact, 'getArtifact').mockImplementation(async (_, req) => create(GetArtifactResponseSchema, {
+      view: {
+        revision: req.address?.ref?.revisionId === 'first'
+          ? first
+          : second,
+        source,
+      },
+      chunk: bytes,
+      totalSize: BigInt(bytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+    const onRevision = vi.fn()
+    render(() => <ArtifactTabView workerId="removed-image-worker" workspaceId="workspace" address={address} visible onRevision={onRevision} />)
+
+    await screen.findByRole('img', { name: 'Loaded revision' })
+    await screen.findByRole('radio', { name: 'Compare' })
+    history.mockResolvedValue(create(ListArtifactRevisionsResponseSchema, {
+      revisions: [
+        { revision: first, source },
+      ],
+    }))
+    invalidateArtifactHistory('removed-image-worker', 'removed-image')
+    await waitFor(() => expect(history).toHaveBeenCalledTimes(2))
+    fireEvent.click(screen.getByTestId('artifact-version-trigger'))
+    expect(await screen.findByText('Accessible base')).toBeVisible()
+    expect(screen.queryByRole('menuitemradio', { name: /^Version 2/ })).toBeNull()
+    fireEvent.click(screen.getByTestId('artifact-version-trigger'))
+    fireEvent.click(screen.getByRole('radio', { name: 'Compare' }))
+    expect(await screen.findByRole('img', { name: 'v1 Accessible base' })).toBeVisible()
+    expect(screen.getByRole('img', { name: 'v2 Loaded revision' })).toBeVisible()
+    expect(get.mock.calls.map(([, req]) => req.address?.ref?.revisionId)).toEqual(['removed', 'first'])
+    expect(onRevision).not.toHaveBeenCalled()
+  })
+
+  it('restores both HTML scroll panes after Retry and delayed image sizing, clamped to the smaller revision', async () => {
+    vi.spyOn(artifactHtmlWorker, 'createArtifactHtmlWorkerClient').mockImplementation((_, _generation, markup, _reducedMotion, callbacks) => {
+      let disposed = false
+      queueMicrotask(() => {
+        if (!disposed) {
+          callbacks.onTree(toPreviewTreePayload(parseArtifactHtml(markup)))
+          callbacks.onReady()
+        }
+      })
+      return {
+        start: vi.fn(),
+        input: vi.fn(),
+        motion: vi.fn(),
+        dispose: () => { disposed = true },
+      }
+    })
+    vi.spyOn(HTMLImageElement.prototype, 'complete', 'get').mockReturnValue(false)
+    const address = (n: number) => create(ArtifactAddressSchema, {
+      ref: { artifactId: 'html-scroll', revisionId: `v${n}` },
+      source: {
+        reference: { case: 'library', value: true },
+      },
+    })
+    const revision = (n: number) => create(ArtifactRevisionSchema, {
+      ref: address(n).ref,
+      title: 'HTML report',
+      kind: ArtifactKind.HTML,
+      ordinal: BigInt(n),
+      mediaType: 'text/html',
+    })
+    const reply = (n: number, markup: string) => {
+      const chunk = new TextEncoder().encode(markup)
+      return create(GetArtifactResponseSchema, {
+        view: {
+          revision: {
+            ...revision(n),
+            sourceSize: BigInt(chunk.length),
+          },
+          source: address(n).source,
+        },
+        chunk,
+        totalSize: BigInt(chunk.length),
+        representation: ArtifactRepresentation.SOURCE,
+      })
+    }
+    const replacement = deferred<GetArtifactResponse>()
+    const get = vi.spyOn(workerArtifact, 'getArtifact')
+      .mockResolvedValueOnce(reply(1, '<p>Original preview</p>'))
+      .mockReturnValueOnce(replacement.promise)
+      .mockResolvedValueOnce(reply(2, `<p>Smaller preview</p><img src="data:image/png;base64,${btoa(String.fromCharCode(...animatedPng(2)))}">`))
+    vi.spyOn(workerArtifact, 'listArtifactRevisions').mockResolvedValue(create(ListArtifactRevisionsResponseSchema, {
+      revisions: [2, 1].map(n => ({
+        revision: revision(n),
+        source: address(n).source,
+      })),
+    }))
+    const [selected, setSelected] = createSignal(address(1))
+    render(() => <ArtifactTabView workerId="worker" workspaceId="workspace" address={selected()} visible onRevision={setSelected} />)
+    const outer = screen.getByTestId('artifact-tab-content')
+    const preview = () => screen.getByRole('region', { name: 'HTML preview' })
+    const first = await screen.findByRole('region', { name: 'HTML preview' })
+    await waitFor(() => expect(first.shadowRoot?.querySelector('p')).toHaveTextContent('Original preview'))
+    await flushAnimationFrame()
+    outer.scrollTop = 270
+    outer.scrollLeft = 63
+    first.scrollTop = 180
+    first.scrollLeft = 51
+    fireEvent.click(await screen.findByRole('button', { name: 'View revision 2' }))
+    expect(preview()).toBe(first)
+    expect(outer).toHaveAttribute('aria-busy', 'true')
+    first.scrollTop = 142
+    first.scrollLeft = 32
+
+    replacement.reject(new ChannelError('rpc', 'unavailable', { code: Code.Unavailable }))
+    await screen.findByText('The saved revision is unavailable.')
+    expect(first.isConnected).toBe(false)
+    expect(peekArtifactFamilyViewState('worker', 'html-scroll')?.scroll.preview).toEqual({
+      outer: { top: 270, left: 63 },
+      preview: { top: 142, left: 32 },
+    })
+    const frames = manualAnimationFrames()
+    outer.scrollTop = 0
+    outer.scrollLeft = 0
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    const next = await screen.findByRole('region', { name: 'HTML preview' })
+    await waitFor(() => expect(next.shadowRoot?.querySelector('img')).toBeTruthy())
+    expect(next.shadowRoot?.querySelector('p')).toHaveTextContent('Smaller preview')
+    expect(next).not.toBe(first)
+
+    // Model the scroll range after the image makes the new layout measurable.
+    const limits = (element: HTMLElement, top: number, left: number) => {
+      let scrollTop = 0
+      let scrollLeft = 0
+      Object.defineProperties(element, {
+        scrollTop: {
+          get: () => scrollTop,
+          set: (value: number) => { scrollTop = Math.min(top, value) },
+        },
+        scrollLeft: {
+          get: () => scrollLeft,
+          set: (value: number) => { scrollLeft = Math.min(left, value) },
+        },
+      })
+    }
+    limits(outer, 120, 21)
+    limits(next, 45, 12)
+    frames.runFrames()
+    expect(outer).toMatchObject({ scrollTop: 0, scrollLeft: 0 })
+    expect(next).toMatchObject({ scrollTop: 0, scrollLeft: 0 })
+    fireEvent.load(next.shadowRoot!.querySelector('img')!)
+    frames.runFrames()
+    expect(outer).toMatchObject({ scrollTop: 120, scrollLeft: 21 })
+    expect(next).toMatchObject({ scrollTop: 45, scrollLeft: 12 })
+    expect(get.mock.calls.map(([, request]) => request.address?.ref?.revisionId)).toEqual(['v1', 'v2', 'v2'])
+  })
+
   it('offers Open in offline Browser tab for HTML/SVG artifacts when unarchived and hides it when archived', async () => {
     const htmlBytes = new TextEncoder().encode('<!doctype html><p>hi</p>')
     const htmlAddr = create(ArtifactAddressSchema, {
@@ -1720,16 +2047,17 @@ describe('ArtifactTabView', () => {
       ],
     }))
     const [visible, setVisible] = createSignal(true)
+    const [workerId, setWorkerId] = createSignal(opts.workerId)
     render(() => (
       <ArtifactTabView
-        workerId={opts.workerId}
+        workerId={workerId()}
         workspaceId="workspace"
         address={address}
         visible={visible()}
         onRevision={vi.fn()}
       />
     ))
-    return { getArtifact, setVisible }
+    return { getArtifact, setVisible, setWorkerId }
   }
 
   it('drops the previous account body and history before reusing the same address', async () => {
@@ -1907,6 +2235,7 @@ describe('ArtifactTabView', () => {
       ],
     }))
 
+    const insert = vi.fn<(text: string) => boolean>(() => true)
     const [address, setAddress] = createSignal(rev1Addr)
     render(() => (
       <ArtifactTabView
@@ -1915,6 +2244,11 @@ describe('ArtifactTabView', () => {
         address={address()}
         visible
         onRevision={vi.fn()}
+        selectionDestination={() => ({
+          title: 'Agent',
+          formatSourcePath: path => path,
+          insert,
+        })}
       />
     ))
 
@@ -1931,8 +2265,10 @@ describe('ArtifactTabView', () => {
     // - Previous content stays mounted and scrollTop stays at 310
     // - Header updates to Version 2 metadata from revision history without dropping controls
     // - Byte-scoped actions disable while loading
+    const frames = manualAnimationFrames()
     setAddress(rev2Addr)
     selectArtifactText(screen.getByText('Original section content.'))
+    frames.runFrames()
     expect(screen.queryByRole('button', { name: /Quote/i })).toBeNull()
     expect(screen.queryByText('Loading revision…')).toBeNull()
     expect(content).toHaveTextContent('Original section content.')
@@ -1957,6 +2293,7 @@ describe('ArtifactTabView', () => {
       expect(screen.queryByTestId('markdown-pending')).toBeNull()
       expect(content).toHaveTextContent('Original section content.')
       selectArtifactText(screen.getByText('Original section content.'))
+      frames.runFrames()
       expect(screen.queryByRole('button', { name: /Quote/i })).toBeNull()
       expect(content.scrollTop).toBe(310)
       expect(screen.getByRole('button', { name: 'Download original' })).toBeEnabled()
@@ -1970,10 +2307,15 @@ describe('ArtifactTabView', () => {
     }
 
     await waitFor(() => expect(content).toHaveTextContent('Rewritten section content.'))
+    frames.runFrames()
     expect(content.scrollTop).toBe(310)
 
     selectArtifactText(screen.getByText('Rewritten section content.'))
-    expect(await screen.findByRole('button', { name: /Quote/i })).toBeVisible()
+    frames.runFrames()
+    fireEvent.click(screen.getByRole('button', { name: /Quote/i }))
+    vi.unstubAllGlobals()
+    expect(insert).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('At Architecture v2 v2:'))
+    expect(insert.mock.calls[0]?.[0]).toContain('Rewritten section content.')
 
     // Scroll to 480 in rev-2, then switch back to rev-1:
     // - Served synchronously from cache (zero new RPCs)
@@ -2159,7 +2501,7 @@ describe('ArtifactTabView', () => {
   })
 
   it('keeps scroll offsets independent across Preview and Source views and captures programmatic scroll before hiding', async () => {
-    const { setVisible } = renderMarkdownScrollTab({
+    const { getArtifact, setVisible, setWorkerId } = renderMarkdownScrollTab({
       workerId: 'scroll-views-worker',
       artifactId: 'scroll-views',
       tabId: 'scroll-views-viewer',
@@ -2182,6 +2524,7 @@ describe('ArtifactTabView', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'Source' }))
     await waitFor(() => expect(content.querySelector('pre')).toHaveTextContent('# Heading'))
     expect(content.scrollTop).toBe(0)
+    await flushAnimationFrame()
     content.querySelector('pre')!.scrollTop = 67
     content.querySelector('pre')!.scrollLeft = 19
     content.scrollTop = 95
@@ -2194,6 +2537,33 @@ describe('ArtifactTabView', () => {
     await waitFor(() => expect(content.scrollTop).toBe(95))
     expect(content.querySelector('pre')!.scrollTop).toBe(67)
     expect(content.querySelector('pre')!.scrollLeft).toBe(19)
+
+    setWorkerId('same-family-other-worker')
+    await waitFor(() => expect(getArtifact).toHaveBeenLastCalledWith('same-family-other-worker', expect.anything(), expect.anything()))
+    await waitFor(() => expect(content.querySelector('pre')).toHaveTextContent('# Heading'))
+    await flushAnimationFrame()
+    expect(content.scrollTop).toBe(0)
+    expect(content.querySelector('pre')!.scrollTop).toBe(0)
+    expect(content.querySelector('pre')!.scrollLeft).toBe(0)
+    setWorkerId('scroll-views-worker')
+    await waitFor(() => expect(content.scrollTop).toBe(95))
+    expect(content.querySelector('pre')!.scrollTop).toBe(67)
+    expect(content.querySelector('pre')!.scrollLeft).toBe(19)
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Preview' }))
+    await waitFor(() => expect(content.scrollTop).toBe(210))
+    const frames = manualAnimationFrames()
+    fireEvent.click(screen.getByRole('radio', { name: 'Source' }))
+    const source = content.querySelector('pre')!
+    expect(source).toHaveTextContent('# Heading')
+    fireEvent.wheel(source, { deltaY: 10 })
+    source.scrollTop = 12
+    source.scrollLeft = 3
+    content.scrollTop = 0
+    frames.runFrames()
+    expect(content.scrollTop).toBe(0)
+    expect(source.scrollTop).toBe(12)
+    expect(source.scrollLeft).toBe(3)
   })
 
   it('aborts in-flight download and closes revision picker when switching revisions in place', async () => {

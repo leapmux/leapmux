@@ -1,7 +1,7 @@
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { ArtifactKind, ArtifactRepresentation, ArtifactRevisionSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { animatedPng, pngBytes } from '~/test-support/imageBytes'
 import { flushAnimationFrames, parseTransform } from '~/test-support/panZoom'
@@ -19,53 +19,88 @@ afterEach(() => {
 })
 
 describe('ArtifactRaster', () => {
-  it('restores preview pan and zoom after hiding without changing Compare', async ({ onTestFinished }) => {
+  it.each([
+    { format: 'IMAGE', kind: ArtifactKind.IMAGE, mediaType: 'image/png' },
+    { format: 'SVG', kind: ArtifactKind.SVG, mediaType: 'image/svg+xml' },
+  ])('preserves $format preview pan and zoom across revisions and visibility', async ({ kind, mediaType }) => {
     const original = globalThis.ResizeObserver
     installControllableResizeObserver()
     onTestFinished(() => {
       globalThis.ResizeObserver = original
     })
-    const family = artifactFamilyViewState('worker', 'pan')
-    const bytes = animatedPng(2)
-    stubRasterPoster()
-    const body = {
-      bytes,
+    const familyId = `preview-${kind}`
+    const family = artifactFamilyViewState('worker', familyId)
+    const image = kind === ArtifactKind.IMAGE
+    if (image)
+      stubRasterPoster()
+    const makeBody = (revisionId: string) => ({
+      bytes: image
+        ? animatedPng(revisionId === 'first'
+            ? 2
+            : 3)
+        : new TextEncoder().encode(`<svg xmlns="http://www.w3.org/2000/svg" width="600" height="500"><title>${revisionId}</title></svg>`),
       origin: undefined,
       representation: ArtifactRepresentation.PREVIEW,
       revision: create(ArtifactRevisionSchema, {
-        ref: { artifactId: 'pan', revisionId: 'first' },
-        title: 'Pan',
-        kind: ArtifactKind.IMAGE,
-        mediaType: 'image/png',
+        ref: { artifactId: familyId, revisionId },
+        title: revisionId,
+        kind,
+        mediaType,
       }),
-    }
+    })
+    const [body, setBody] = createSignal(makeBody('first'))
     const [visible, show] = createSignal(true)
-    const view = render(() => <ArtifactDocument workerId="worker" document={readArtifactDocument(body)} body={body} visible={visible()} />)
-    const measure = async () => {
-      const image = await screen.findByRole('img', { name: 'Pan' })
-      const surface = image.closest<HTMLElement>('[data-panzoom-surface]')!
+    const view = render(() => <ArtifactDocument workerId="worker" document={readArtifactDocument(body())} body={body()} visible={visible()} />)
+    const measure = async (title: string) => {
+      const imageEl = await screen.findByRole('img', { name: title })
+      const surface = imageEl.closest<HTMLElement>('[data-panzoom-surface]')!
       const viewport = surface.closest<HTMLElement>('[tabindex="0"]')!
       stubBoundingRect(viewport, 640, 480)
       await triggerResizeObserverFor(viewport)
       await flushAnimationFrames()
-      return { viewport, surface }
+      return { viewport, surface, imageEl }
     }
 
     family.comparePan.point = { x: 13, y: 9 }
-    const first = await measure()
+    const first = await measure('first')
+    if (!image)
+      fireEvent.load(first.imageEl)
     fireEvent.click(screen.getByRole('button', { name: 'Actual size (100%)' }))
     fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
     fireEvent.wheel(first.viewport, { deltaX: 40, deltaY: 20 })
     await flushAnimationFrames()
     const before = parseTransform(first.surface)
     expect(before).toEqual({ scale: 1.25, x: -32, y: -16 })
+    if (image) {
+      fireEvent.click(screen.getByRole('button', { name: 'Play' }))
+      expect(screen.getByRole('button', { name: 'Pause' })).toBeEnabled()
+    }
+
+    setBody(makeBody('second'))
+    if (!image) {
+      const pending = [
+        ...view.container.querySelectorAll('img'),
+      ].find(element => element.hidden)!
+      fireEvent.load(pending)
+    }
+    const next = await measure('second')
+    expect(parseTransform(next.surface)).toEqual(before)
+    expect(next.imageEl).not.toBe(first.imageEl)
+    if (image)
+      expect(screen.getByRole('button', { name: 'Play' })).toBeEnabled()
+
+    stubBoundingRect(next.viewport, 0, 0)
+    await triggerResizeObserverFor(next.viewport)
+    await flushAnimationFrames()
+    expect(parseTransform(next.surface)).toEqual(before)
     show(false)
-    expect(view.container.querySelector('[data-panzoom-surface]')).toBeNull()
+    if (image) {
+      expect(view.container.querySelector('[data-panzoom-surface]')).toBeNull()
+      expect(family.previewPan.point).toEqual({ x: before.x, y: before.y })
+    }
     expect(family.state.rasterZoom).toBe(1.25)
-    expect(family.previewPan.point).toEqual({ x: before.x, y: before.y })
     show(true)
-    const restored = await measure()
-    expect(restored.surface).not.toBe(first.surface)
+    const restored = await measure('second')
     expect(parseTransform(restored.surface)).toEqual(before)
     expect(family.comparePan.point).toEqual({ x: 13, y: 9 })
   })

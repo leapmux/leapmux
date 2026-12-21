@@ -145,7 +145,7 @@ When a file has both staged and unstaged changes, an extra sub-toggle lets you c
 
 Binary diffs display a one-line status summary (for example, `Binary file logo.png was added in the working copy.`), and files missing at a revision show `File does not exist at this ref`.
 
-The viewer checks both sides of the selected comparison, even when the Git status badge stays the same. If you revert a change, the comparison stays open and reports equal text. A later edit updates that comparison. **Unified** and **Split** remember a separate position for each comparison. The viewer centers the first change only when there is no saved position. A truncated diff compares only the displayed prefixes.
+For text diffs, the viewer checks both sides of the selected comparison, even when the Git status badge stays the same. When the displayed text matches on both sides, the comparison stays open and reports equal text. A later edit updates that comparison. **Unified** and **Split** remember a separate position for each comparison. The viewer centers the first change only when there is no saved position. A truncated diff compares only the displayed prefixes.
 
 {{< callout type="info" >}}
 Your default diff style (**Unified** or **Side by side**) is controlled in **Preferences → Appearance → Diff view** (see [Settings & Preferences](/docs/using/settings/#appearance)).

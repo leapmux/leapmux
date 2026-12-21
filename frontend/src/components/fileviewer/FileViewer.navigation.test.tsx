@@ -1,6 +1,6 @@
 import type { FileNavigationTarget } from '~/lib/linkFragments'
 import type { FileDisplayMode, FileViewMode as TabFileViewMode } from '~/stores/tab.types'
-import { cleanup, render, waitFor } from '@solidjs/testing-library'
+import { cleanup, fireEvent, render, waitFor } from '@solidjs/testing-library'
 import { createSignal, untrack } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { EXPANDED_TEXT_DISPLAY_LINE_LIMIT } from '~/components/chat/safeTextDisplay'
@@ -16,11 +16,12 @@ import {
 import { resetPierreWorkerPoolForTests } from '~/lib/pierreWorkerPool'
 import { _resetMarkdownCache } from '~/lib/renderMarkdown'
 import { createTabMetadataStore } from '~/stores/tabMetadata.store'
+import { deferred } from '~/test-support/async'
 import { holdWorkerReplies, settleWorkerReplies } from '~/test-support/fakeWorker'
 import { resetHeldComputedDiffs } from '~/test-support/heldComputedDiffs'
 import { pngBytes } from '~/test-support/imageBytes'
 import { platformBridgeFileSaveStubs } from '~/test-support/saveActionsMocks'
-import { queryAllComposed, queryComposed } from '~/test-support/shadowDomQueries'
+import { composedTextContent, queryAllComposed, queryComposed } from '~/test-support/shadowDomQueries'
 import { previewResp, statResp } from '~/test-support/workerRpcMocks'
 
 const statFileImpl = vi.fn()
@@ -351,7 +352,10 @@ describe('FileViewer navigation — bounds & truncation', () => {
     // Byte-truncated file shows truncation toast.
     showWarnToastMock.mockClear()
     const truncBytes = new TextEncoder().encode(twentyLines)
-    readFileImpl.mockResolvedValueOnce(previewResp(truncBytes, FILE_READ_LIMIT_BYTES + 1024))
+    const selectedPrefix = new Uint8Array(FILE_READ_LIMIT_BYTES).fill(0x61)
+    selectedPrefix.set(truncBytes)
+    selectedPrefix[truncBytes.length] = 0x0A
+    readFileImpl.mockResolvedValueOnce(previewResp(truncBytes, FILE_READ_LIMIT_BYTES + 1024, selectedPrefix))
     const truncView = render(() => (
       <FileViewer
         workerId="w1"
@@ -391,7 +395,7 @@ describe('FileViewer navigation — bounds & truncation', () => {
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:test-png')
     vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
     const png = new Uint8Array(pngBytes(8, 8))
-    readFileImpl.mockResolvedValueOnce(previewResp(png, png.length))
+    readFileImpl.mockResolvedValueOnce(previewResp(png))
     const [pngTarget, setPngTarget] = createSignal<FileNavigationTarget | undefined>({ fragment: 'L5', nonce: 5 })
     const pngView = render(() => (
       <FileViewer
@@ -508,6 +512,133 @@ describe('FileViewer navigation — lifecycle & scroll isolation', () => {
     expect(outer.scrollTop).toBe(45)
   })
 
+  it('captures live text offsets without scroll events and clamps after shrink', async () => {
+    vi.useFakeTimers()
+    try {
+      const longText = 'long line with horizontal overflow\n'.repeat(100)
+      const shortText = 'shorter line\n'.repeat(20)
+      const shortened = deferred<ReturnType<typeof textResp>>()
+      const regrown = deferred<ReturnType<typeof textResp>>()
+      const probe = (text: string) => {
+        const full = textResp(text)
+        return {
+          ...full,
+          content: full.content.subarray(0, 1),
+        }
+      }
+      readFileImpl.mockResolvedValueOnce(textResp(longText))
+        .mockResolvedValueOnce(probe(shortText))
+        .mockReturnValueOnce(shortened.promise)
+        .mockResolvedValueOnce(probe(longText))
+        .mockReturnValueOnce(regrown.promise)
+
+      const view = render(() => <FileViewer workerId="one" filePath="/shrink.txt" />)
+      await vi.advanceTimersByTimeAsync(0)
+      await settleWorkerReplies()
+      await vi.advanceTimersByTimeAsync(50)
+      const outer = view.getByTestId('file-viewer-content')
+      const source = outer.firstElementChild as HTMLElement
+      let top = 0
+      let left = 0
+      let maxTop = 300
+      let maxLeft = 180
+      Object.defineProperties(source, {
+        scrollTop: {
+          get: () => top,
+          set: (next: number) => { top = Math.max(0, Math.min(next, maxTop)) },
+        },
+        scrollLeft: {
+          get: () => left,
+          set: (next: number) => { left = Math.max(0, Math.min(next, maxLeft)) },
+        },
+      })
+      source.scrollTop = 240
+      source.scrollLeft = 125
+
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(source.scrollTop).toBe(240)
+      expect(source.scrollLeft).toBe(125)
+      shortened.resolve(textResp(shortText))
+      await settleWorkerReplies()
+      // Model new layout geometry before the restore frame runs.
+      maxTop = 100
+      maxLeft = 45
+      top = 0
+      left = 0
+      await vi.advanceTimersByTimeAsync(50)
+      expect(composedTextContent(view.container)).toContain('shorter line')
+      expect(outer.firstElementChild).toBe(source)
+      expect(source.scrollTop).toBe(100)
+      expect(source.scrollLeft).toBe(45)
+
+      source.scrollTop = 0
+      source.scrollLeft = 0
+      await vi.advanceTimersByTimeAsync(2000)
+      regrown.resolve(textResp(longText))
+      await settleWorkerReplies()
+      maxTop = 300
+      maxLeft = 180
+      top = 30
+      left = 15
+      await vi.advanceTimersByTimeAsync(50)
+      expect(composedTextContent(view.container)).toContain('long line with horizontal overflow')
+      expect(source.scrollTop).toBe(0)
+      expect(source.scrollLeft).toBe(0)
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('isolates text positions by Worker and path and restores each on return', async () => {
+    const [worker, setWorker] = createSignal('one')
+    const [path, setPath] = createSignal('/same.txt')
+    readFileImpl.mockImplementation(async (id: string, request: { path: string, limit: bigint }) => {
+      const full = textResp(`${id} ${request.path}\n`.repeat(80))
+      return request.limit === 1n
+        ? {
+            ...full,
+            content: full.content.subarray(0, 1),
+          }
+        : full
+    })
+    const view = render(() => <FileViewer workerId={worker()} filePath={path()} />)
+    const pane = () => view.getByTestId('file-viewer-content').firstElementChild as HTMLElement
+    async function expectShown(text: string, top: number, left: number) {
+      await settleWorkerReplies()
+      await waitFor(() => {
+        expect(composedTextContent(view.container)).toContain(text)
+        expect(pane().scrollTop).toBe(top)
+        expect(pane().scrollLeft).toBe(left)
+      })
+      await new Promise(resolve => requestAnimationFrame(resolve))
+      expect(pane().scrollTop).toBe(top)
+      expect(pane().scrollLeft).toBe(left)
+    }
+    function scroll(top: number, left: number) {
+      pane().scrollTop = top
+      pane().scrollLeft = left
+      fireEvent.scroll(pane())
+    }
+
+    await expectShown('one /same.txt', 0, 0)
+    scroll(145, 30)
+    setWorker('two')
+    await expectShown('two /same.txt', 0, 0)
+    scroll(70, 20)
+    setPath('/other.txt')
+    await expectShown('two /other.txt', 0, 0)
+    scroll(50, 10)
+    setPath('/same.txt')
+    await expectShown('two /same.txt', 70, 20)
+    setWorker('one')
+    await expectShown('one /same.txt', 145, 30)
+    setWorker('two')
+    await expectShown('two /same.txt', 70, 20)
+    setPath('/other.txt')
+    await expectShown('two /other.txt', 50, 10)
+  })
+
   it('does not re-fetch bytes on navigationTarget update, suppresses saved scroll restore, and does not replay consumed nonces across diff remount', async () => {
     const fileContent = Array.from({ length: 30 }, (_, i) => `const row_${i + 1} = ${i + 1}`).join('\n')
     readFileImpl.mockImplementation(async (_, request) => {
@@ -552,10 +683,12 @@ describe('FileViewer navigation — lifecycle & scroll isolation', () => {
       expect(queryComposed(view.container, '[data-line][data-selected-line]')?.getAttribute('data-line-num')).toBe('10')
     })
     expect(readFileImpl.mock.calls.filter(([, request]) => request.limit !== 1n)).toHaveLength(1)
-    // Saved scroll entry was cleared and did NOT overwrite the jump with 999.
+    // The jump supersedes the restore without consuming the saved entry.
     const contentEl = view.container.querySelector<HTMLDivElement>('[data-testid="file-viewer-content"]')!
     expect(contentEl.scrollTop).not.toBe(999)
-    expect(sessionStorageGet<number>(scrollKey)).toBeUndefined()
+    expect(sessionStorageGet(scrollKey)).toEqual({
+      outer: { top: 999, left: 0 },
+    })
 
     // Switch to unified-diff and back to working: nonce 1 is already consumed and must NOT replay.
     setFileViewMode('unified-diff')
@@ -616,10 +749,9 @@ describe('FileViewer navigation — lifecycle & scroll isolation', () => {
       ))
       await settleWorkerReplies()
 
-      // Wait until the file loaded and queued the savedScrollFrame rAF (and removed the storage key).
-      await waitFor(() => {
-        expect(sessionStorageGet<number>(scrollKey)).toBeUndefined()
-        expect(pendingRafs.size).toBeGreaterThan(0)
+      await waitFor(() => expect(pendingRafs.size).toBeGreaterThan(0))
+      expect(sessionStorageGet(scrollKey)).toEqual({
+        outer: { top: 777, left: 0 },
       })
       const queuedSavedFrameId = Array.from(pendingRafs.keys())[0]!
 

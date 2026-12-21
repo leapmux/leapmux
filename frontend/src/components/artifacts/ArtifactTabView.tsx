@@ -37,7 +37,7 @@ import { buildPortableArtifactHtml } from './artifactHtmlExport'
 import { previewRegion } from './artifactHtmlPreview.css'
 import { copyArtifactRevisionLink } from './artifactLinks'
 import { resolveArtifactQuoteContext } from './artifactQuoteContext'
-import { ArtifactRasterCompare } from './ArtifactRasterCompare'
+import { artifactCompareCandidates, ArtifactRasterCompare } from './ArtifactRasterCompare'
 import { ArtifactRevisionPicker } from './ArtifactRevisionPicker'
 import {
   artifactActionOutline,
@@ -187,8 +187,13 @@ function ArtifactReader(props: ArtifactTabViewProps) {
     && value !== ArtifactKind.BINARY
     && value !== ArtifactKind.IMAGE
     && value !== ArtifactKind.PDF
-  const supportsCompare = () => (kind() === ArtifactKind.IMAGE || kind() === ArtifactKind.SVG)
-    && revisions.versions().length >= 2
+  const supportsCompare = createMemo(() => {
+    const currentKind = kind()
+    if (currentKind !== ArtifactKind.IMAGE && currentKind !== ArtifactKind.SVG)
+      return false
+    const currentId = displayedBody()?.revision.ref?.revisionId ?? props.address.ref?.revisionId
+    return artifactCompareCandidates(revisions.versions(), currentId).length > 0
+  })
   const document = createMemo(() => {
     const loaded = displayedBody()
     if (loaded === undefined)
@@ -378,7 +383,7 @@ function ArtifactReader(props: ArtifactTabViewProps) {
     equals: (a, b) => a?.family === b?.family && a?.mode === b?.mode,
   })
 
-  createViewerPosition({
+  const position = createViewerPosition({
     root: () => bodyRef,
     key: scrollTarget,
     identity: displayedBody,
@@ -752,6 +757,7 @@ function ArtifactReader(props: ArtifactTabViewProps) {
                       visible={scrollVisible()}
                       dataOnly={view() === 'data'}
                       readiness={contentReadiness}
+                      onFragmentNavigation={position.cancelRestore}
                       onOpenInOfflineBrowserTab={canOpenInOfflineBrowser()
                         ? openInOfflineBrowserTab
                         : undefined}

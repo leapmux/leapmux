@@ -26,6 +26,7 @@ export interface ArtifactHtmlProjectionOptions {
   confirmExternal?: UntrustedLinkConfirm | undefined
   localLinks?: MarkdownLocalLinkContextValue | undefined
   reducedMotion?: boolean | undefined
+  onFragmentNavigation?: (() => void) | undefined
 }
 
 const denyExternalLink: UntrustedLinkConfirm = async () => false
@@ -311,7 +312,11 @@ export function mountArtifactHtmlProjection(
     }
     const fragment = anchor.getAttribute(ARTIFACT_FRAGMENT_ATTRIBUTE)
     if (fragment !== null) {
-      elementsByAuthoredId.get(fragment)?.scrollIntoView?.({ block: 'nearest' })
+      const target = elementsByAuthoredId.get(fragment)
+      if (target) {
+        options.onFragmentNavigation?.()
+        target.scrollIntoView?.({ block: 'nearest' })
+      }
       return true
     }
     return false

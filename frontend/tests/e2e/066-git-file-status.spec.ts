@@ -771,9 +771,34 @@ test.describe('git diff layout switch', () => {
       '--diff-base',
       'head-vs-working',
     ]) as { id: string }
-    await tabById(page, id).click()
+    const tab = tabById(page, id)
+    await tab.click()
+    const folder = treeRow(page, 'nested', { exact: true })
+    await expect(folder).toBeVisible()
+    if (await folder.getAttribute('aria-expanded') === 'false')
+      await folder.click()
+    const row = treeRow(page, 'test.txt', { exact: true })
+    const badge = row.getByTestId('git-diff-stats')
+    await expect(row.getByTestId('git-status-unstaged')).toBeVisible()
+    await expect(badge).toBeVisible()
+    const originalBadge = (await badge.textContent())!
     const shown = (side: string) => visibleText(page, `${side} line 0190`)
     const content = viewerContent(page)
+    const diff = content.locator('pre[data-diff]')
+    const toolbar = visibleOnly(page.getByTestId('diff-mode-toolbar'))
+    const activeButtons = () => toolbar.getByRole('button').evaluateAll(buttons =>
+      buttons.filter(button => button.classList.length > 1).map(button => button.textContent?.trim()))
+    async function checkComparison(layout: 'Unified' | 'Split', base: 'Working' | 'Staged', left: string, right: string) {
+      await expect(diff).toHaveAttribute('data-diff-type', layout === 'Unified'
+        ? 'single'
+        : 'split')
+      await expect.poll(activeButtons).toEqual([layout, `vs ${base}`])
+      await expect(tab).toHaveAttribute('aria-selected', 'true')
+      await expect(row.getByTestId('git-status-unstaged')).toBeVisible()
+      await expect(badge).toHaveText(originalBadge)
+      await expect(diff.locator('[data-line-type="change-deletion"]').getByText(`${left} line 0190`, { exact: true })).toBeVisible()
+      await expect(diff.locator('[data-line-type="change-addition"]').getByText(`${right} line 0190`, { exact: true })).toBeVisible()
+    }
     async function check(top: number) {
       await settleFrames(page)
       const actual = await content.evaluate(el => el.scrollTop)
@@ -785,21 +810,28 @@ test.describe('git diff layout switch', () => {
     }
     await expect(shown('original')).toBeVisible()
     await expect(shown('disk')).toBeVisible()
+    await checkComparison('Unified', 'Working', 'original', 'disk')
     await scrollViewer(page, 4000)
     const samples = await domSamplesDuring(page, sampleViewer, async () => {
       writeFileSync(path, numberedLines('next'))
       await expect(shown('next')).toBeVisible()
     })
     expectSwitchKeptSingleLayout(samples)
+    await checkComparison('Unified', 'Working', 'original', 'next')
+    await expect(shown('disk')).toHaveCount(0)
     await check(4000)
     await page.getByTestId('diff-mode-split').click()
     await expect(page.locator('[data-file-diff]')).toBeVisible()
+    await checkComparison('Split', 'Working', 'original', 'next')
     await settleFrames(page)
     await scrollViewer(page, 2000)
     writeFileSync(path, numberedLines('final'))
     await expect(shown('final')).toBeVisible()
+    await checkComparison('Split', 'Working', 'original', 'final')
+    await expect(shown('next')).toHaveCount(0)
     await check(2000)
     await page.getByTestId('diff-mode-unified').click()
+    await checkComparison('Unified', 'Working', 'original', 'final')
     await check(4000)
     const mode = (view: string, base?: string) => runCLI(cli, [
       'file',
@@ -813,22 +845,44 @@ test.describe('git diff layout switch', () => {
     ])
     await mode('unified_diff', 'head-vs-staged')
     await expect(shown('index')).toBeVisible()
+    await checkComparison('Unified', 'Staged', 'original', 'index')
     await settleFrames(page)
     await scrollViewer(page, 0)
     stage('second')
     await expect(shown('second')).toBeVisible()
     await expect(shown('disk')).toHaveCount(0)
+    await expect(shown('index')).toHaveCount(0)
+    await checkComparison('Unified', 'Staged', 'original', 'second')
     await check(0)
     await mode('split_diff', 'head-vs-staged')
+    await checkComparison('Split', 'Staged', 'original', 'second')
     await settleFrames(page)
     await scrollViewer(page, 1200)
     stage('third')
     await expect(shown('third')).toBeVisible()
+    await checkComparison('Split', 'Staged', 'original', 'third')
+    await expect(shown('second')).toHaveCount(0)
     await check(1200)
     await mode('head')
+    const modeButtons = toolbar.getByRole('button')
+    await expect(modeButtons).toHaveText([
+      'HEAD',
+      'Working',
+      'Unified',
+      'Split',
+      'vs Working',
+      'vs Staged',
+    ])
+    await expect.poll(activeButtons).toEqual(['HEAD', 'vs Staged'])
+    await expect(shown('original')).toBeVisible()
     await expect(shown('third')).toHaveCount(0)
     git(dir, ['commit', '-m', 'advance HEAD'])
     await expect(shown('third')).toBeVisible()
+    // The ref refreshes independently of the Files sidebar's status.
+    await refreshFilesGitStatus(page)
+    await expect(row.getByTestId('git-status-unstaged')).toBeVisible()
+    await expect(modeButtons).toHaveText(['HEAD', 'Working', 'Unified', 'Split'])
+    await expect.poll(activeButtons).toEqual(['HEAD'])
     await mode('staged')
     stage('fourth')
     await expect(shown('fourth')).toBeVisible()
@@ -836,7 +890,10 @@ test.describe('git diff layout switch', () => {
     await expect(shown('disk')).toBeVisible()
     writeFileSync(path, numberedLines('third'))
     await expect(content.getByTestId('equal-versions-notice')).toBeVisible()
+    await expect.poll(activeButtons).toContain('Unified')
     rmSync(join(dir, 'nested'), { recursive: true })
+    await expect(diff.locator('[data-line-type="change-deletion"]').getByText('third line 0190', { exact: true })).toBeVisible()
+    await expect(diff.locator('[data-line-type="change-addition"]')).toHaveCount(0)
     await expect(shown('third')).toBeVisible()
     await expect(shown('disk')).toHaveCount(0)
     await mode('staged')

@@ -22,6 +22,8 @@ export interface FilePreviewState {
 export interface HtmlPreviewProps {
   onStaticMount?: ((element: HTMLElement | undefined) => void) | undefined
   filePreview?: FilePreviewState | undefined
+  waitForImageLayout?: boolean | undefined
+  onFragmentNavigation?: (() => void) | undefined
   bytes: Uint8Array
   visible: boolean
   readiness?: RenderReadiness | undefined
@@ -105,6 +107,8 @@ export function ArtifactHtmlPreview(props: HtmlPreviewProps) {
             bytes={props.bytes}
             filePreview={props.filePreview}
             onStaticMount={props.onStaticMount}
+            readiness={props.waitForImageLayout ? props.readiness : undefined}
+            onFragmentNavigation={props.onFragmentNavigation}
             visible={isVisible()}
             onAnchorHandle={reportAnchorHandle}
             onOpenInOfflineBrowserTab={props.onOpenInOfflineBrowserTab}

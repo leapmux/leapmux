@@ -3,7 +3,7 @@ import { readFile, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { codexTest } from '../codex-fixtures'
-import { settleFrames } from '../helpers/frames'
+import { settleFrames, settleTransitions } from '../helpers/frames'
 import { invokeNativeMcpTool } from '../helpers/mcpExecution'
 import { writeMcpImageServer } from '../helpers/mcpImageServer'
 import { newNativeWorkingDir, openNativeAgent } from '../helpers/nativeAgentOpen'
@@ -78,6 +78,10 @@ codexTest.describe('Codex images in tool results', () => {
           await expect(img).toBeVisible()
           await page.getByRole('button', { name: 'Actual size (100%)' }).click()
           await page.getByRole('button', { name: 'Zoom in' }).click()
+          const zoomLabel = visibleOnly(page.getByTestId('panzoom-label'))
+          await expect(zoomLabel).toHaveText('125%')
+          await settleFrames(page)
+          await settleTransitions(surface)
           const stage = visibleOnly(page.locator('[data-panzoom-stage]'))
           const box = (await stage.boundingBox())!
           const x = box.x + box.width / 2
@@ -93,6 +97,8 @@ codexTest.describe('Codex images in tool results', () => {
           })
           const before = await matrix()
           expect(before.every(Number.isFinite)).toBe(true)
+          expect(before[0]).toBeCloseTo(1.25, 3)
+          expect(before[1]).toBeCloseTo(1.25, 3)
           expect(Math.hypot(before[2]!, before[3]!)).toBeGreaterThan(0)
           const node = await img.elementHandle()
           const url = await img.getAttribute('src')
@@ -101,6 +107,7 @@ codexTest.describe('Codex images in tool results', () => {
           await tabById(page, id!).click()
           await expect(selected).toHaveAttribute('data-tab-id', id!)
           await expect(img).toHaveAttribute('src', url!)
+          await expect(zoomLabel).toHaveText('125%')
           expect(await img.evaluate((el, previous) => el === previous, node)).toBe(true)
           await settleFrames(page)
           const after = await matrix()

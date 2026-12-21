@@ -5,7 +5,9 @@ import { mkdirSync, renameSync, rmSync, utimesSync, writeFileSync } from 'node:f
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { WS_CHANNEL_ROUTE } from '~/generated/contracts/wire'
+import { formatBytes } from '~/lib/formatBytes'
 import { test } from './fixtures'
+import { heldReplyCountIn, installReplyHoldIn, releaseHeldRepliesIn } from './helpers/chatScrollStability'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { settleFrames } from './helpers/frames'
 import { createTestDirectory } from './helpers/runDirectory'
@@ -54,35 +56,49 @@ async function withViewer(page: Page, server: ServerInfo, use: (viewer: {
   })
 }
 
-async function offsets(file: Locator, top?: number) {
+async function panePositions(file: Locator, next?: { top: number, left: number }) {
   return file.evaluate((root, desired) => {
     const panes = [
       ...root.querySelectorAll('div'),
     ].filter(el =>
       el.clientHeight > 0 && el.scrollHeight > el.clientHeight && getComputedStyle(el).overflowY === 'auto')
-    if (desired !== undefined && panes[0])
-      panes[0].scrollTop = desired
-    return panes.map(el => [el.scrollTop, el.scrollLeft])
-  }, top)
+    if (desired && panes[0]) {
+      panes[0].scrollTop = desired.top
+      panes[0].scrollLeft = desired.left
+    }
+    return panes.map(el => ({
+      top: el.scrollTop,
+      left: el.scrollLeft,
+      maxTop: el.scrollHeight - el.clientHeight,
+      maxLeft: el.scrollWidth - el.clientWidth,
+    }))
+  }, next)
 }
 
-async function measure(file: Locator, top = 1800, count = 1) {
-  await expect.poll(async () => (await offsets(file)).length).toBe(count)
+async function measure(file: Locator, top = 1800, count = 1, left = 0) {
+  await expect.poll(async () => (await panePositions(file)).length).toBe(count)
   await settleFrames(file.page())
-  await offsets(file, top)
+  const [initial] = await panePositions(file)
+  expect(initial!.maxTop).toBeGreaterThan(top)
+  if (left > 0)
+    expect(initial!.maxLeft).toBeGreaterThan(left)
+  await panePositions(file, { top, left })
   await settleFrames(file.page())
-  const before = await offsets(file)
-  expect(before[0]?.[0]).toBe(top)
-  expect(before.every(([y]) => Number(y) > 0)).toBe(true)
+  const before = await panePositions(file)
+  expect(before[0]).toMatchObject({ top, left })
+  expect(before.every(pane => pane.top > 0)).toBe(true)
   return async () => {
     await settleFrames(file.page())
-    const after = await offsets(file)
+    const after = await panePositions(file)
     await test.info().attach('Pane positions', {
       body: JSON.stringify({ before, after }),
       contentType: 'application/json',
     })
     expect(after).toHaveLength(count)
-    after.flat().forEach((value, index) => expect(Math.abs(value - before.flat()[index]!)).toBeLessThanOrEqual(1))
+    after.forEach((pane, index) => {
+      expect(Math.abs(pane.top - before[index]!.top)).toBeLessThanOrEqual(1)
+      expect(Math.abs(pane.left - before[index]!.left)).toBeLessThanOrEqual(1)
+    })
   }
 }
 
@@ -96,6 +112,8 @@ for (const name of ['code.ts', 'plain.txt', 'large.log']) {
         ? ' '.repeat(11 * 1024 * 1024)
         : '')
       const tab = await open(name, contents('alpha'))
+      const size = (bytes: string) => file.locator('..').getByText(formatBytes(Buffer.byteLength(bytes)), { exact: true })
+      await expect(size(contents('alpha'))).toBeVisible()
       const marker = (s: string) => file.getByText(`// ${s} row 90`, { exact: true }).first()
       await expect(marker('alpha')).toBeVisible()
       await settleFrames(page)
@@ -107,6 +125,9 @@ for (const name of ['code.ts', 'plain.txt', 'large.log']) {
       const check = await measure(file, top)
       await expect(marker('alpha')).toBeInViewport()
       const initial = await marker('alpha').boundingBox()
+      const viewport = await file.boundingBox()
+      expect(initial!.y).toBeGreaterThan(viewport!.y)
+      expect(initial!.y + initial!.height).toBeLessThan(viewport!.y + viewport!.height)
       for (const value of ['bravo', 'delta']) {
         const destination = value === 'delta'
           ? `${path}.next`
@@ -116,14 +137,17 @@ for (const name of ['code.ts', 'plain.txt', 'large.log']) {
         if (destination !== path)
           renameSync(destination, path)
         await expect(marker(value)).toBeVisible()
+        await expect(size(contents(value))).toBeVisible()
         await check()
         const updated = await marker(value).boundingBox()
         expect(Math.abs(updated!.y - initial!.y)).toBeLessThanOrEqual(1)
+        expect(Math.abs(updated!.x - initial!.x)).toBeLessThanOrEqual(1)
       }
       rmSync(path)
       await expect(file).toContainText(/file not found/iu)
       writeFileSync(path, lines('again'))
       await expect(marker('again')).toBeVisible()
+      await expect(size(lines('again'))).toBeVisible()
       await check()
       await open('second.txt', 'Another tab')
       await expect(file.getByText('Another tab')).toBeVisible()
@@ -133,7 +157,8 @@ for (const name of ['code.ts', 'plain.txt', 'large.log']) {
       await check()
       writeFileSync(path, 'short file')
       await expect(file.getByText('short file')).toBeVisible()
-      await expect.poll(() => offsets(file)).toEqual([])
+      await expect(size('short file')).toBeVisible()
+      await expect.poll(() => panePositions(file)).toEqual([])
     })
   })
 }
@@ -141,23 +166,37 @@ for (const name of ['code.ts', 'plain.txt', 'large.log']) {
 test('preserves viewer position across a channel reconnect', async ({ page, leapmuxServer }) => {
   let relay: WebSocketRoute | undefined
   let offline = false
+  let rejectedConnections = 0
+  let connections = 0
   await page.routeWebSocket(url => url.pathname === WS_CHANNEL_ROUTE, async (route) => {
     if (offline) {
+      rejectedConnections++
       await route.close({ code: 1012 })
       return
     }
     relay = route
     route.connectToServer()
+    connections++
   })
   await withViewer(page, leapmuxServer, async ({ file, dir, open }) => {
-    await open('resume.txt', lines('before'))
-    await expect(file.getByText('// before row 90', { exact: true })).toBeVisible()
+    const tab = await open('resume.txt', lines('before'))
+    const before = file.getByText('// before row 90', { exact: true })
+    const after = file.getByText('// after row 90', { exact: true })
+    await expect(before).toBeVisible()
     const check = await measure(file)
+    const initialConnections = connections
     offline = true
     await relay!.close({ code: 1012 })
     writeFileSync(join(dir, 'resume.txt'), lines('after'))
+    await expect.poll(() => rejectedConnections).toBeGreaterThan(0)
+    await expect(tab).toHaveAttribute('aria-selected', 'true')
+    await expect(before).toBeVisible()
+    await expect(after).toHaveCount(0)
+    await check()
     offline = false
-    await expect(file.getByText('// after row 90', { exact: true })).toBeVisible()
+    await expect.poll(() => connections).toBeGreaterThan(initialConnections)
+    await expect(after).toBeVisible()
+    await expect(tab).toHaveAttribute('aria-selected', 'true')
     await check()
   })
 })
@@ -177,31 +216,66 @@ test('preserves viewer position when empty files and oversized images become rea
 })
 
 test('preserves viewer position in Markdown and follows a new fragment', async ({ page, leapmuxServer }) => {
-  await withViewer(page, leapmuxServer, async ({ file, dir, open }) => {
-    const doc = (version: number) => `# Notes\n\n[Jump](#target)\n\n${Array.from({ length: 240 }, (_, i) =>
-      `Paragraph ${i} version ${version}\n\n`).join('')}## Target\n\n\`\`\`ts\nlet total = 3\n\`\`\`\n`
-    await open('guide.md', doc(0))
-    let version = 0
-    for (const mode of ['Rendered', 'Source', 'Side-by-side']) {
-      await visibleOnly(page.getByRole('button', { name: `${mode} view` })).click()
-      const count = mode === 'Side-by-side'
-        ? 2
-        : 1
-      const marker = () => file.getByText(`Paragraph 50 version ${version}`, { exact: true })
-      await expect(marker()).toHaveCount(count)
-      const check = await measure(file, 1200, count)
+  const holdKey = '__fileMarkdownReply'
+  const hold = await page.addInitScript(installReplyHoldIn, { key: holdKey, marker: 'Paragraph 50 version 4' })
+  try {
+    await withViewer(page, leapmuxServer, async ({ file, dir, open }) => {
+      const doc = (version: number) => `# Notes\n\n[Jump](#target)\n\n${Array.from({ length: 240 }, (_, i) =>
+        `Paragraph ${i} version ${version}\n\n`).join('')}## Target\n\n\`\`\`ts\nlet total = 3\n\`\`\`\n`
+      await open('guide.md', doc(0))
+      let version = 0
+      for (const mode of ['Rendered', 'Source', 'Side-by-side']) {
+        await visibleOnly(page.getByRole('button', { name: `${mode} view` })).click()
+        const count = mode === 'Side-by-side'
+          ? 2
+          : 1
+        const marker = () => file.getByText(`Paragraph 50 version ${version}`, { exact: true })
+        await expect(marker()).toHaveCount(count)
+        const check = await measure(file, 1200, count)
+        writeFileSync(join(dir, 'guide.md'), doc(++version))
+        await expect(marker()).toHaveCount(count)
+        await check()
+      }
+      await file.getByText('Jump', { exact: true }).first().click()
+      await expect(file.getByRole('heading', { name: 'Target' })).toBeInViewport()
+      await settleFrames(page)
+      await panePositions(file, { top: 400, left: 0 })
+      await settleFrames(page)
+      const previous = await panePositions(file)
+      await open('jump.md', '# Contents\n\n[Jump to target](./guide.md#target)')
+      const link = file.getByRole('button', { name: 'Jump to target' })
+      await expect(link).toBeVisible()
       writeFileSync(join(dir, 'guide.md'), doc(++version))
-      await expect(marker()).toHaveCount(count)
-      await check()
-    }
-    await offsets(file, 400)
-    await settleFrames(page)
-    await file.getByText('Jump', { exact: true }).first().click()
-    await expect(file.getByRole('heading', { name: 'Target' })).toBeInViewport()
-    await settleFrames(page)
-    await offsets(file, 600)
-    await expect.poll(async () => (await offsets(file))[1]?.[0]).toBeGreaterThan(0)
-  })
+      await link.click()
+      await expect.poll(() => page.evaluate(heldReplyCountIn, holdKey)).toBeGreaterThan(0)
+      const fresh = file.getByText(`Paragraph 50 version ${version}`, { exact: true })
+      await expect(fresh).toHaveCount(1)
+      await page.evaluate(releaseHeldRepliesIn, holdKey)
+      await expect(fresh).toHaveCount(2)
+      await expect(file.getByRole('heading', { name: 'Target' })).toBeInViewport()
+      await settleFrames(page)
+      const afterJump = await panePositions(file)
+      expect(afterJump).toHaveLength(2)
+      afterJump.forEach((pane, index) => expect(pane.top).toBeGreaterThan(previous[index]!.top))
+
+      const bounds = (await file.boundingBox())!
+      await page.mouse.move(bounds.x + bounds.width / 4, bounds.y + bounds.height / 2)
+      await page.mouse.wheel(0, -600)
+      await expect.poll(async () => {
+        const [rendered, source] = await panePositions(file)
+        if (!rendered || !source)
+          return false
+        const expectedSourceTop = rendered.top / rendered.maxTop * source.maxTop
+        return rendered.top < afterJump[0]!.top
+          && Math.abs(source.top - afterJump[1]!.top) > 1
+          && Math.abs(source.top - expectedSourceTop) <= 1
+      }).toBe(true)
+    })
+  }
+  finally {
+    await page.evaluate(releaseHeldRepliesIn, holdKey)
+    await hold.dispose()
+  }
 })
 
 test('preserves viewer position in hex and recovers a stat-only card', async ({ page, leapmuxServer }) => {
@@ -210,12 +284,13 @@ test('preserves viewer position in hex and recovers a stat-only card', async ({ 
     mkdirSync(parent)
     const path = join(parent, 'data.zip')
     await open('files/data.zip', Buffer.alloc(8192, 65))
+    await page.setViewportSize({ width: 390, height: 844 })
     const card = file.getByTestId('unsupported-meta')
     await expect(card).toContainText('8.0 KiB')
     writeFileSync(path, Buffer.alloc(16384, 66))
     await expect(card).toContainText('16.0 KiB')
     await file.getByTestId('unsupported-show-anyway-button').click()
-    const check = await measure(file)
+    const check = await measure(file, 1800, 1, 24)
     const row = file.locator('[data-hex-row]').first()
     await expect(row).toContainText('BBBBBBBB')
     const offset = await row.locator('span').first().textContent()

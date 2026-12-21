@@ -236,6 +236,7 @@ export function HtmlFileView(props: {
             bytes={props.bytes}
             filePreview={props.filePreview}
             onStaticMount={props.onStaticMount}
+            onFragmentNavigation={props.position?.cancelRestore}
             visible={props.visible}
             readiness={props.readiness}
             onAnchorHandle={setAnchorHandle}

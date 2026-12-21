@@ -37,6 +37,14 @@ describe('artifactFamilyViewState', () => {
     expect(same?.pdf.pageNumber).toBe(3)
     expect(same?.state.rasterZoom).toBe(1.5)
     expect(peekArtifactFamilyViewState('worker-1', 'art-2')).toBeUndefined()
+    const otherWorker = artifactFamilyViewState('worker-2', 'art-1')
+    expect(otherWorker.scroll.preview).toBeUndefined()
+    expect(otherWorker.state.compareZoom).toBe('fit')
+    expect(otherWorker.state.rasterZoom).toBe('fit')
+    otherWorker.scroll.preview = {
+      outer: { top: 0, left: 0 },
+    }
+    expect(first.scroll.preview?.table).toEqual({ top: 125, left: 6 })
 
     setStorageAccountForTests('acct-family-b')
     expect(peekArtifactFamilyViewState('worker-1', 'art-1')).toBeUndefined()

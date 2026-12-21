@@ -5,7 +5,7 @@ import { formatErrorMessage } from '~/lib/errors'
 import { isHtmlExt, isImageExt, isLikelyBinaryExt } from '~/lib/fileType'
 import { MAX_FILE_IMAGE_BYTES } from '~/lib/imageBlocks'
 import { extname } from '~/lib/paths'
-import { authoritative, checkWorkingSnapshot, loadGitMode, readWorkingSnapshot, statWorkingFile } from './fileViewerSource'
+import { authoritative, checkWorkingSnapshot, hasShortWorkingPrefix, loadGitMode, readWorkingSnapshot, statWorkingFile } from './fileViewerSource'
 
 const WORKING_HTML_CHECK_INTERVAL_MS = 1000
 const VIEWER_CHECK_INTERVAL_MS = 2000
@@ -54,10 +54,11 @@ export function useFileViewerSource(options: {
     const { signal } = controller
     const ext = extname(target.filePath)
     const disk = target.mode === 'working'
-    const delay = isHtmlExt(ext)
+    const diff = target.mode.startsWith('diff:')
+    const delay = disk && isHtmlExt(ext)
       ? WORKING_HTML_CHECK_INTERVAL_MS
       : VIEWER_CHECK_INTERVAL_MS
-    const statusOnly = target.mode.startsWith('diff:') && isLikelyBinaryExt(ext)
+    const statusOnly = diff && isLikelyBinaryExt(ext)
     let timer: ReturnType<typeof setTimeout> | undefined
     let deferred = false
     let resume = true
@@ -86,10 +87,14 @@ export function useFileViewerSource(options: {
           setLoadingAnyway(lazy)
           let next: WorkingSnapshot | undefined
           if (old && !lazy) {
-            next = await checkWorkingSnapshot(target, old, signal, resume)
+            next = await checkWorkingSnapshot(target, old, signal)
             if (!next) {
               changed = true
               old.filePreview?.retire()
+            }
+            else if (resume && hasShortWorkingPrefix(next)) {
+              // The probe verified the retained bytes. Try to extend the preview.
+              next = undefined
             }
           }
           else if (!old && error() && !isLikelyBinaryExt(ext)) {
@@ -97,6 +102,7 @@ export function useFileViewerSource(options: {
           }
           next ??= await readWorkingSnapshot(target, signal, inspect)
           signal.throwIfAborted()
+          resume = false
           if (old && old.bytes !== next.bytes)
             options.beforeReplacement()
           const card = next.mode === 'binary' || (next.mode === 'image' && next.totalSize > BigInt(MAX_FILE_IMAGE_BYTES))
@@ -114,6 +120,7 @@ export function useFileViewerSource(options: {
           }, working())
           const missing = next.content.kind === 'ref' && !next.content.version
           if (!signal.aborted && (missing || !waitForTransfer())) {
+            resume = false
             if (previous?.content.kind === 'ref' && next !== previous)
               options.beforeReplacement()
             setGit(next)
@@ -130,9 +137,6 @@ export function useFileViewerSource(options: {
               setWorking(undefined)
               setError(formatErrorMessage(err, 'Failed to load file'))
             })
-          }
-          else if (loadingAnyway()) {
-            setHex(false)
           }
         }
         else if (!git() || changed || authoritative(err)) {
@@ -151,7 +155,6 @@ export function useFileViewerSource(options: {
         }
       }
       finally {
-        resume = false
         if (!signal.aborted) {
           setLoadingAnyway(false)
           if (!deferred && !statusOnly)

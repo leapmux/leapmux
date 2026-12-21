@@ -97,10 +97,6 @@ function makePublishResponse(id: string, revId: string, ordinal: bigint, title: 
   })
 }
 
-function makeReadFileResponse(bytes: Uint8Array, totalSize?: number) {
-  return previewResp(bytes, totalSize)
-}
-
 describe('FileViewer artifact promotion', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -112,14 +108,16 @@ describe('FileViewer artifact promotion', () => {
     vi.mocked(workerArtifact.publishArtifact).mockResolvedValue(
       makePublishResponse('art-new', 'rev-1', 1n, 'notes.md'),
     )
-    vi.mocked(workerFile.readFile).mockResolvedValue(makeReadFileResponse(new TextEncoder().encode('# Hello\n')))
+    vi.mocked(workerFile.readFile).mockResolvedValue(previewResp(new TextEncoder().encode('# Hello\n')))
   })
 
   it('delegates working-copy saves via sourcePath without sending truncated content bytes', async () => {
     // Working file is larger than FILE_READ_LIMIT_BYTES (1 MiB), so FileViewer only loads the first chunk.
-    const truncatedChunk = new TextEncoder().encode('# Partial preview')
+    const truncatedChunk = new TextEncoder().encode('# Partial preview\n')
+    const selectedPrefix = new Uint8Array(FILE_READ_LIMIT_BYTES).fill(0x61)
+    selectedPrefix.set(truncatedChunk)
     vi.mocked(workerFile.readFile).mockResolvedValue(
-      makeReadFileResponse(truncatedChunk, FILE_READ_LIMIT_BYTES + 120_000),
+      previewResp(truncatedChunk, FILE_READ_LIMIT_BYTES + 120_000, selectedPrefix),
     )
     const onOpenArtifact = vi.fn()
 
@@ -352,8 +350,11 @@ describe('FileViewer artifact promotion', () => {
     expect(topBar).toContainElement(diffTrigger)
     diffRender.unmount()
 
+    const chunk = new TextEncoder().encode('# huge\n')
+    const selectedPrefix = new Uint8Array(FILE_READ_LIMIT_BYTES).fill(0x61)
+    selectedPrefix.set(chunk)
     vi.mocked(workerFile.readFile).mockResolvedValue(
-      makeReadFileResponse(new TextEncoder().encode('# huge'), MAX_ARTIFACT_SOURCE_BYTES + 1),
+      previewResp(chunk, MAX_ARTIFACT_SOURCE_BYTES + 1, selectedPrefix),
     )
     const hugeRender = render(() => (
       <FileViewer

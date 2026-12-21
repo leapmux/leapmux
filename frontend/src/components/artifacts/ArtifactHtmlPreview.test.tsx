@@ -1,6 +1,6 @@
 import type { FilePreviewState, HtmlPreviewAnchorHandle } from './ArtifactHtmlPreview'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
-import { createSignal } from 'solid-js'
+import { batch, createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MarkdownLocalLinkProvider } from '~/components/chat/markdownLocalLinks'
 import { createRenderReadinessScope } from '~/components/chat/renderReadiness'
@@ -152,6 +152,34 @@ describe('ArtifactHtmlPreview', () => {
       expect(previewRoot().querySelector('p')).toBeNull()
   })
 
+  it('recovers a scriptable file in static Preview and waits for an explicit Run', async () => {
+    vi.stubGlobal('Worker', PreviewWorker)
+    const html = (label: string) => new TextEncoder().encode(`<p>${label}</p><script>console.log('preview')</script>`)
+    const [bytes, setBytes] = createSignal(html('Old'))
+    const [retired, retire] = createSignal(false)
+    const [filePreview, setFilePreview] = createSignal<FilePreviewState>({
+      get retired() { return retired() },
+    })
+    render(() => <ArtifactHtmlPreview bytes={bytes()} filePreview={filePreview()} visible />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Run preview' }))
+    await screen.findByText('Preview running.')
+    retire(true)
+    expect(PreviewWorker.instances[0]!.terminate).toHaveBeenCalledOnce()
+
+    batch(() => {
+      setBytes(html('Recovered'))
+      setFilePreview({ retired: false })
+    })
+    const run = await screen.findByRole('button', { name: 'Run preview' })
+    const recovery = PreviewWorker.instances[1]!
+    expect(previewRoot().querySelector('p')).toHaveTextContent('Recovered')
+    expect(recovery.requests.map(request => request.type)).toEqual(['init'])
+    expect(screen.queryByText('Preview running.')).toBeNull()
+    fireEvent.click(run)
+    await screen.findByText('Preview running.')
+    expect(recovery.requests.map(request => request.type)).toEqual(['init', 'prepare', 'start'])
+  })
+
   it('waits for static geometry across pending, failed and retired images', async () => {
     vi.stubGlobal('Worker', PreviewWorker)
     vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:local')
@@ -168,16 +196,86 @@ describe('ArtifactHtmlPreview', () => {
     const images = previewRoot().querySelectorAll('img')
     fireEvent.load(images[0]!)
     expect(mounted).not.toHaveBeenCalled()
-    fireEvent.error(images[1]!)
-    expect(mounted).toHaveBeenCalledWith(previewRoot().host)
     retire(true)
     expect(mounted).toHaveBeenLastCalledWith(undefined)
+    mounted.mockClear()
+    fireEvent.load(images[0]!)
+    fireEvent.error(images[1]!)
+    expect(mounted).not.toHaveBeenCalled()
     const retiredImages = previewRoot().querySelectorAll('img')
     fireEvent.load(retiredImages[1]!)
+    expect(mounted).not.toHaveBeenCalled()
+    fireEvent.error(retiredImages[0]!)
+    expect(mounted).toHaveBeenCalledExactlyOnceWith(previewRoot().host)
     view.unmount()
     mounted.mockClear()
     fireEvent.load(retiredImages[0]!)
+    fireEvent.error(retiredImages[1]!)
     expect(mounted).not.toHaveBeenCalled()
+    complete.mockRestore()
+  })
+
+  it.each(['file', 'saved'] as const)('accepts cached embedded images in a %s preview', async (kind) => {
+    vi.stubGlobal('Worker', PreviewWorker)
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:local')
+    const complete = vi.spyOn(HTMLImageElement.prototype, 'complete', 'get').mockReturnValue(true)
+    const mounted = vi.fn()
+    const scope = createRenderReadinessScope({ drawsOwnSkeleton: true })
+    const src = btoa(String.fromCharCode(...animatedPng(2)))
+    const bytes = new TextEncoder().encode(`<img src="data:image/png;base64,${src}">`)
+    render(() => (
+      <ArtifactHtmlPreview
+        bytes={bytes}
+        visible
+        readiness={scope}
+        waitForImageLayout={kind === 'saved'}
+        onStaticMount={kind === 'file'
+          ? mounted
+          : undefined}
+      />
+    ))
+    await waitFor(() => expect(previewRoot().querySelector('img')).not.toBeNull())
+    expect(scope.measurable()).toBe(true)
+    if (kind === 'file')
+      expect(mounted).toHaveBeenCalledExactlyOnceWith(previewRoot().host)
+    expect(complete).toHaveBeenCalled()
+    complete.mockRestore()
+  })
+
+  it('notifies the viewer before scrolling to a projected fragment on Enter', async () => {
+    vi.stubGlobal('Worker', PreviewWorker)
+    const onFragmentNavigation = vi.fn()
+    const bytes = new TextEncoder().encode('<a href="#missing">Missing</a><a href="#target">Target</a><h2 id="target">Destination</h2>')
+    render(() => <ArtifactHtmlPreview bytes={bytes} visible onFragmentNavigation={onFragmentNavigation} />)
+    await waitFor(() => expect(previewRoot().querySelectorAll('a')).toHaveLength(2))
+    const [missing, link] = previewRoot().querySelectorAll('a')
+    const target = previewRoot().querySelector('h2')!
+    const scrollToFragment = vi.spyOn(target, 'scrollIntoView').mockImplementation(() => {
+      expect(onFragmentNavigation).toHaveBeenCalledOnce()
+    })
+
+    fireEvent.keyDown(missing!, { key: 'Enter' })
+    expect(onFragmentNavigation).not.toHaveBeenCalled()
+    fireEvent.keyDown(link!, { key: 'Enter' })
+    expect(scrollToFragment).toHaveBeenCalledOnce()
+  })
+
+  it('keeps saved HTML unmeasurable until images settle while anchor navigation is ready', async () => {
+    vi.stubGlobal('Worker', PreviewWorker)
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:local')
+    const complete = vi.spyOn(HTMLImageElement.prototype, 'complete', 'get').mockReturnValue(false)
+    const onAnchorHandle = vi.fn<(handle: HtmlPreviewAnchorHandle) => void>()
+    const scope = createRenderReadinessScope({ drawsOwnSkeleton: true })
+    const src = btoa(String.fromCharCode(...animatedPng(2)))
+    const bytes = new TextEncoder().encode(`<h2 id="section">Section</h2><img src="data:image/png;base64,${src}">`)
+    render(() => (
+      <ArtifactHtmlPreview bytes={bytes} visible readiness={scope} onAnchorHandle={onAnchorHandle} waitForImageLayout />
+    ))
+    await waitFor(() => expect(onAnchorHandle.mock.lastCall?.[0].status).toBe('ready'))
+    const image = previewRoot().querySelector('img')!
+    expect(scope.measurable()).toBe(false)
+    fireEvent.error(image)
+    expect(scope.measurable()).toBe(true)
     complete.mockRestore()
   })
 

@@ -148,9 +148,12 @@ function readScrollEntry(key: string): ViewerPosition | undefined {
   function valid(pair: ScrollOffset) {
     return pair && Number.isFinite(pair.top) && pair.top >= 0 && Number.isFinite(pair.left) && pair.left >= 0
   }
-  return value && valid(value.outer) && Object.values(value).every(valid)
-    ? value
-    : undefined
+  if (value === undefined)
+    return undefined
+  if (value && valid(value.outer) && Object.values(value).every(valid))
+    return value
+  sessionStorageRemove(key)
+  return undefined
 }
 
 interface FileViewerProps {
@@ -243,7 +246,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
   // truth — emit through `onDisplayModeChange` and read back from
   // `props.displayMode` on the next tick. Memoized like `fileViewModeValue`
   // above so unrelated tab metadata patches never re-notify child viewers.
-  const displayMode = createMemo<FileDisplayMode>(() => (props.displayMode as FileDisplayMode | undefined) ?? 'render')
+  const requestedDisplayMode = createMemo<FileDisplayMode>(() => (props.displayMode as FileDisplayMode | undefined) ?? 'render')
 
   // Keep the HTML presentation across Working reloads and Git ref
   // switches. Each snapshot owns its own script and static tree.
@@ -667,6 +670,13 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
   const [staticRegion, setStaticRegion] = createSignal<HTMLElement>()
   const imageViewport = createMemo(on([workerIdValue, filePathValue], createImageViewport))
   const positions = new Map<string, ViewerPosition>()
+  // Capture before the SVG or Markdown layout disposes its Source pane.
+  // Pierre removes its lines before the pane's own cleanup can read the offset.
+  const displayMode = createMemo(on(requestedDisplayMode, (mode, previous) => {
+    if (previous && showViewToggle() && !shouldShowUnsupported() && !showAnyway())
+      beforeReplacement()
+    return mode
+  }))
   const presentation = createMemo(() => {
     if (isDiffMode()) {
       return shownDiff()?.diff.hunks.length
@@ -731,12 +741,12 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     resolvePanes: root => ({
       preview: root.querySelector<HTMLElement>(`.${previewRegion}`),
     }),
-    readPosition(key) {
-      const saved = positions.get(key) ?? readScrollEntry(key)
-      if (saved)
-        positions.set(key, saved)
-      sessionStorageRemove(key)
-      return saved
+    readPosition: key => positions.get(key) ?? readScrollEntry(key),
+    onRestored(key, value) {
+      positions.set(key, value)
+      // A second viewer can save a newer position while this restore waits.
+      if (props.owner.active && JSON.stringify(sessionStorageGet(key)) === JSON.stringify(value))
+        sessionStorageRemove(key)
     },
     writePosition(key, value) {
       positions.set(key, value)

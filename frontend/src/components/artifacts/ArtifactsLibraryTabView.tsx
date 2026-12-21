@@ -354,6 +354,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
       <div class={styles.libraryRowActions}>
         <IconButton
           icon={ExternalLink}
+          data-artifact-row-action="open"
           size="sm"
           title={openTitle()}
           onClick={() => openCatalogEntry(entry, props.onOpenArtifact)}
@@ -361,6 +362,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
         <Show when={!props.workspaceArchived && props.onOpenArtifactAsChild}>
           <IconButton
             icon={CornerDownRight}
+            data-artifact-row-action="open-child"
             size="sm"
             title="Open as child tab…"
             onClick={() => openCatalogEntryAsChild(entry, info().title, props.onOpenArtifactAsChild)}
@@ -369,6 +371,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
         <Show when={info().origin?.agentId && props.onRevealOrigin}>
           <IconButton
             icon={CornerUpLeft}
+            data-artifact-row-action="reveal-origin"
             size="sm"
             title="Back to message"
             onClick={() => revealCatalogEntryOrigin(entry, info().origin, props.onRevealOrigin)}
@@ -377,6 +380,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
         <Show when={linkOrigin()}>
           <IconButton
             icon={LinkHorizontal}
+            data-artifact-row-action="copy-link"
             size="sm"
             title="Copy revision link"
             onClick={() => void copyCatalogEntryLink(entry, props.workspaceId, linkOrigin())}
@@ -384,6 +388,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
         </Show>
         <IconButton
           icon={Download}
+          data-artifact-row-action="download"
           size="sm"
           title={`Download ${info().title}`}
           onClick={() => void downloadCatalogArtifact(entry.workerId, entry.summary)}
@@ -394,6 +399,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
             fallback={(
               <IconButton
                 icon={Eye}
+                data-artifact-row-action="restore"
                 size="sm"
                 title={`Restore ${info().title}`}
                 onClick={() => void unhideOne(entry)}
@@ -402,6 +408,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
           >
             <IconButton
               icon={EyeOff}
+              data-artifact-row-action="hide"
               size="sm"
               title={`Hide ${info().title}`}
               onClick={() => void hideOne(entry)}
@@ -514,6 +521,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
                           <button
                             type="button"
                             class={styles.libraryTitleButton}
+                            data-artifact-row-action="open-title"
                             onClick={() => openCatalogEntry(entry, props.onOpenArtifact)}
                           >
                             <span>{info().title}</span>
@@ -602,6 +610,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
                           <input
                             type="checkbox"
                             aria-label={`Select ${info().title}`}
+                            data-artifact-row-action="select"
                             checked={isSelected()}
                             onChange={e => toggleCheckbox(info().key, e.currentTarget.checked)}
                           />
@@ -610,6 +619,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
                           <button
                             type="button"
                             class={styles.libraryTitleButton}
+                            data-artifact-row-action="open-title"
                             onClick={() => openCatalogEntry(entry, props.onOpenArtifact)}
                           >
                             <span>{info().title}</span>

@@ -11,7 +11,11 @@ import { ReadGitFileResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { setStorageAccountForTests } from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
 import { deferred } from '~/test-support/async'
+import { settleWorkerReplies } from '~/test-support/fakeWorker'
+import { composedTextContent } from '~/test-support/shadowDomQueries'
+import { previewResp } from '~/test-support/workerRpcMocks'
 import { FileViewer } from './FileViewer'
+import '~/test-support/preloadPierreSurface'
 
 vi.mock('~/api/workerRpc', () => ({
   workerFile: {
@@ -41,6 +45,7 @@ vi.mock('./MarkdownFileView', () => ({
 
 const read = vi.mocked(workerFile.readFile)
 const stat = vi.mocked(workerFile.statFile)
+const git = vi.mocked(workerGit.readGitFile)
 const tick = (ms = 2000) => vi.advanceTimersByTimeAsync(ms)
 const encode = (s: string) => new TextEncoder().encode(s)
 function reply(value: string, time = '2026-01-01T00:00:00Z', probe = false) {
@@ -67,6 +72,7 @@ describe('FileViewer refresh', () => {
     vi.clearAllMocks()
     read.mockReset()
     stat.mockReset()
+    git.mockReset()
   })
 
   it.each(['notes.txt', 'notes.md', 'README'])('refreshes equal metadata and keeps stable nodes for %s', async (filePath) => {
@@ -97,6 +103,39 @@ describe('FileViewer refresh', () => {
       previewPrefixBytes: BigInt(FILE_READ_LIMIT_BYTES),
       includePreviewDigest: true,
     })
+  })
+
+  it('keeps a truncated log visible while the replacement waits and retains its truncation warning', async () => {
+    const initial = new Uint8Array(FILE_READ_LIMIT_BYTES).fill(65)
+    const updated = new Uint8Array(FILE_READ_LIMIT_BYTES).fill(66)
+    const total = FILE_READ_LIMIT_BYTES + 4096
+    const replacement = deferred<ReturnType<typeof previewResp>>()
+    read.mockResolvedValueOnce(previewResp(initial, total, initial))
+      .mockResolvedValueOnce(previewResp(updated.subarray(0, 1), total, updated))
+      .mockReturnValueOnce(replacement.promise)
+
+    const { container } = render(() => <FileViewer workerId="one" filePath="/large.log" />)
+    await tick(0)
+    const body = container.querySelector('pre')
+    expect(body?.textContent?.length).toBe(FILE_READ_LIMIT_BYTES)
+    expect(body?.textContent?.slice(0, 3)).toBe('AAA')
+    expect(screen.getByText(/Truncated at/)).toBeVisible()
+    expect(screen.queryByTestId('file-viewer-loading')).toBeNull()
+
+    await tick(6000)
+    expect(read).toHaveBeenCalledTimes(3)
+    expect(container.querySelector('pre')).toBe(body)
+    expect(body?.textContent?.slice(0, 3)).toBe('AAA')
+    expect(screen.getByText(/Truncated at/)).toBeVisible()
+    expect(screen.queryByTestId('file-viewer-loading')).toBeNull()
+
+    replacement.resolve(previewResp(updated, total, updated))
+    await tick(0)
+    expect(container.querySelector('pre')).toBe(body)
+    expect(body?.textContent?.slice(0, 3)).toBe('BBB')
+    expect(body?.textContent?.length).toBe(FILE_READ_LIMIT_BYTES)
+    expect(screen.getByText(/Truncated at/)).toBeVisible()
+    expect(screen.queryByTestId('file-viewer-loading')).toBeNull()
   })
 
   it('drops the previous account and cancels an obsolete read even at the same Worker and path', async () => {
@@ -148,6 +187,112 @@ describe('FileViewer refresh', () => {
     }
   })
 
+  it('retains a verified short prefix when a fuller read fails and retries without another reconnect', async () => {
+    const [online, setOnline] = createSignal(true)
+    const full = reply('complete')
+    const probe = reply('complete', undefined, true)
+    read.mockResolvedValueOnce({
+      ...full,
+      content: encode('com'),
+    })
+      .mockResolvedValueOnce(probe)
+      .mockRejectedValueOnce(new ChannelError('transport', 'fuller read failed'))
+      .mockResolvedValueOnce(probe)
+      .mockResolvedValueOnce(full)
+      .mockResolvedValue(probe)
+
+    render(() => <FileViewer workerId="one" filePath="/notes" workerOnline={online()} />)
+    await tick(0)
+    const original = screen.getByText('com')
+
+    setOnline(false)
+    setOnline(true)
+    await tick(0)
+    expect(read).toHaveBeenCalledTimes(3)
+    expect(screen.getByText('com')).toBe(original)
+    expect(screen.queryByText(/fuller read failed/)).toBeNull()
+    expect(screen.queryByTestId('file-viewer-loading')).toBeNull()
+
+    await tick()
+    expect(screen.getByText('complete')).toBeVisible()
+    expect(read.mock.calls.map(([, { limit }]) => limit)).toEqual([
+      BigInt(FILE_READ_LIMIT_BYTES),
+      1n,
+      BigInt(FILE_READ_LIMIT_BYTES),
+      1n,
+      BigInt(FILE_READ_LIMIT_BYTES),
+    ])
+    await tick()
+    expect(read.mock.calls.at(-1)?.[1].limit).toBe(1n)
+    expect(read).toHaveBeenCalledTimes(6)
+  })
+
+  it('uses two seconds between HTML comparison checks for both bases', async () => {
+    const content = encode('<p>same</p>')
+    git.mockImplementation(async (_, { limit }) => create(ReadGitFileResponseSchema, {
+      exists: true,
+      blobOid: 'a'.repeat(40),
+      totalSize: BigInt(content.length),
+      content: content.slice(0, Number(limit)),
+    }))
+    read.mockImplementation(async (_, { limit }) => reply('<p>same</p>', undefined, limit === 1n))
+
+    for (const base of ['head-vs-working', 'head-vs-staged'] as const) {
+      git.mockClear()
+      read.mockClear()
+      const refCount = base === 'head-vs-staged'
+        ? 2
+        : 1
+      const workingCount = base === 'head-vs-working'
+        ? 1
+        : 0
+      const view = render(() => (
+        <FileViewer workerId="one" filePath="/report.html" fileViewMode="unified-diff" fileDiffBase={base} />
+      ))
+      await tick(0)
+      expect(git).toHaveBeenCalledTimes(refCount)
+      expect(read).toHaveBeenCalledTimes(workingCount)
+      await tick(1999)
+      expect(git).toHaveBeenCalledTimes(refCount)
+      expect(read).toHaveBeenCalledTimes(workingCount)
+      await tick(1)
+      expect(git).toHaveBeenCalledTimes(refCount * 2)
+      expect(read).toHaveBeenCalledTimes(workingCount * 2)
+      expect(git.mock.calls.at(-1)?.[1].limit).toBe(1n)
+      view.unmount()
+    }
+  })
+
+  it('clears a diff after confirmed Working loss even when its HEAD check fails', async () => {
+    const head = encode('committed line\n')
+    git.mockImplementation(async (_, { limit }) => create(ReadGitFileResponseSchema, {
+      exists: true,
+      blobOid: 'a'.repeat(40),
+      totalSize: BigInt(head.length),
+      content: head.slice(0, Number(limit)),
+    }))
+    read.mockImplementation(async (_, { limit }) => reply('working line\n', undefined, limit === 1n))
+
+    const { container } = render(() => (
+      <FileViewer workerId="one" filePath="/notes.txt" fileViewMode="unified-diff" fileDiffBase="head-vs-working" />
+    ))
+    await tick(0)
+    await settleWorkerReplies()
+    expect(composedTextContent(container)).toContain('working line')
+
+    git.mockRejectedValueOnce(new ChannelError('transport', 'HEAD check failed'))
+    read.mockRejectedValue(new ChannelError('rpc', 'Working copy is missing', { code: Code.NotFound }))
+    await tick()
+    expect(screen.getByText(/HEAD check failed/)).toBeVisible()
+    expect(composedTextContent(container)).not.toContain('working line')
+
+    await tick()
+    await settleWorkerReplies()
+    expect(composedTextContent(container)).toContain('committed line')
+    expect(composedTextContent(container)).not.toContain('working line')
+    expect(screen.queryByText(/HEAD check failed/)).toBeNull()
+  })
+
   it('updates the file menu on metadata changes and preserves a true zero', async () => {
     const stamp = new Date(Date.now() - 3600000).toISOString()
     read.mockResolvedValueOnce(reply('')).mockResolvedValue(reply('', stamp))
@@ -161,7 +306,6 @@ describe('FileViewer refresh', () => {
   })
 
   it('rejects an inconsistent probed Git object and recovers missing and newly created refs', async () => {
-    const git = vi.mocked(workerGit.readGitFile)
     const missing = create(ReadGitFileResponseSchema)
     const version = (value: string) => create(ReadGitFileResponseSchema, {
       exists: true,
@@ -325,11 +469,20 @@ describe('FileViewer refresh', () => {
     await tick(50)
     const root = screen.getByTestId('file-viewer-content')
     const pane = root.firstElementChild as HTMLElement
+    // The DOM test runner has no layout. Model the browser's clamping on write.
+    let scrollTop = 0
+    Object.defineProperty(pane, 'scrollTop', {
+      get: () => scrollTop,
+      set: (top: number) => {
+        const max = Math.max(0, Math.ceil(value.length / 16) * 20 - 400)
+        scrollTop = Math.max(0, Math.min(top, max))
+      },
+    })
     pane.scrollTop = 2000
     fireEvent.scroll(pane)
     const row = () => root.querySelector('[data-hex-row]')?.textContent
     const offset = row()?.slice(0, 8)
-    expect(offset).not.toBe('00000000')
+    expect(Number.parseInt(offset ?? '', 16)).toBeGreaterThan(0)
     value = 'B'.repeat(8192)
     await tick(2100)
     expect(pane.scrollTop).toBe(2000)
@@ -338,6 +491,9 @@ describe('FileViewer refresh', () => {
     value = 'x'
     await tick(2100)
     expect(root.querySelectorAll('[data-hex-row]')).toHaveLength(1)
+    expect(pane.scrollTop).toBe(0)
+    expect(row()?.slice(0, 8)).toBe('00000000')
+    expect(row()).toContain('│x ')
     value = 'C'.repeat(8192)
     await tick(2100)
     pane.scrollTop = 1600

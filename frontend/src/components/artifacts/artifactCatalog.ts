@@ -414,9 +414,22 @@ export function createWorkspaceArtifactsPresence(options: {
     requestController = controller
     const token = ++generation
 
-    void Promise.allSettled(
-      targets.map(target =>
-        fetchArtifactCatalogPage(target.workerId, {
+    function applyPresence(target: ArtifactCatalogWorkerTarget, present: boolean) {
+      if (controller.signal.aborted || generation !== token)
+        return
+      setPresentWorkerScopes((previous) => {
+        const next = new Map(previous)
+        if (present)
+          next.set(target.workerId, target)
+        else
+          next.delete(target.workerId)
+        return next
+      })
+    }
+
+    void Promise.all(targets.map(async (target) => {
+      try {
+        const result = await fetchArtifactCatalogPage(target.workerId, {
           scope: ArtifactListScope.SCOPED,
           agentIds: target.agentIds && target.agentIds.length > 0
             ? target.agentIds
@@ -429,24 +442,16 @@ export function createWorkspaceArtifactsPresence(options: {
             : undefined,
           includeHidden: false,
           limit: 1,
-        }, { signal: controller.signal }),
-      ),
-    ).then((results) => {
-      if (controller.signal.aborted || generation !== token)
-        return
+        }, { signal: controller.signal })
+        applyPresence(target, result.items.length > 0)
+      }
+      catch (error) {
+        if (permissionDenied(error))
+          applyPresence(target, false)
+      }
+    })).then(() => {
       if (requestController === controller)
         requestController = undefined
-      setPresentWorkerScopes((previous) => {
-        const next = new Map(previous)
-        results.forEach((result, index) => {
-          const target = targets[index]!
-          if (result.status === 'fulfilled' && result.value.items.length)
-            next.set(target.workerId, target)
-          else if (result.status === 'fulfilled' || permissionDenied(result.reason))
-            next.delete(target.workerId)
-        })
-        return next
-      })
     })
   })
 
@@ -633,6 +638,13 @@ function emptyPage(query: ArtifactCatalogQuery, prior?: WorkerCatalogPage): Work
   }
 }
 
+function deniedPage(query: ArtifactCatalogQuery): WorkerCatalogPage {
+  return {
+    ...emptyPage(query),
+    failure: 'refresh',
+  }
+}
+
 function permissionDenied(error: unknown) {
   return error instanceof ChannelError && error.source === 'rpc' && error.code === Code.PermissionDenied
 }
@@ -708,7 +720,7 @@ export function createArtifactCatalogController(opts: ArtifactCatalogControllerO
   const [settledTick, setSettledTick] = createSignal(0)
   const isVisible = () => opts.visible?.() ?? true
   const workers = createMemo(opts.workers, [], { equals: sameWorkerTargets })
-  const labels = createMemo(() => new Map(workers().map(w => [w.workerId, w.workerName])))
+  const [labels, setLabels] = createSignal(new Map<string, string | undefined>())
   const workerFilter = createMemo(() => workers().some(w => w.workerId === rawWorkerFilter())
     ? rawWorkerFilter()
     : '')
@@ -778,21 +790,34 @@ export function createArtifactCatalogController(opts: ArtifactCatalogControllerO
     }
   }
 
+  type RefreshWaiter = (succeeded: boolean) => void
+  interface WorkerRead {
+    controller: AbortController
+    request: number
+    waiters: Set<RefreshWaiter>
+  }
+  interface CatalogLoad {
+    append: boolean
+    reads: Map<string, WorkerRead>
+  }
+
   const dirty = new Set<string>()
+  const queuedRefreshWaiters = new Map<string, Set<RefreshWaiter>>()
   const decisions = new Map<string, number>()
   let sequence = 0
-  let current: AbortController | undefined
+  let current: CatalogLoad | undefined
   let lastWorkspace = untrack(opts.workspaceId)
   let lastFilter = ''
   let online = new Set<string>()
   let wasVisible = false
   const nextRequest = () => ++sequence
 
-  function commit(next: Map<string, WorkerCatalogPage>, reset = false) {
+  function commit(next: Map<string, WorkerCatalogPage>, reset = false, nextLabels = labels()) {
     const after = !reset
       ? opts.beforeEntriesChange?.()
       : undefined
     batch(() => {
+      setLabels(nextLabels)
       setPages(next)
       if (reset)
         opts.onResetPage?.()
@@ -807,21 +832,41 @@ export function createArtifactCatalogController(opts: ArtifactCatalogControllerO
     const page = pages().get(id)
     batch(() => {
       setDenied(previous => new Set(previous).add(id))
-      if (page) {
-        commit(new Map(pages()).set(id, {
-          ...emptyPage(page.query),
-          failure: 'refresh',
-        }))
-      }
+      if (page)
+        commit(new Map(pages()).set(id, deniedPage(page.query)))
     })
   }
 
-  function abort() {
-    current?.abort()
+  function cancelWorker(id: string) {
+    const read = current?.reads.get(id)
+    if (read) {
+      current?.reads.delete(id)
+      read.controller.abort()
+      for (const waiter of read.waiters)
+        waiter(false)
+    }
+    const queued = queuedRefreshWaiters.get(id)
+    if (queued) {
+      queuedRefreshWaiters.delete(id)
+      for (const waiter of queued)
+        waiter(false)
+    }
+    dirty.delete(id)
+  }
+
+  function clearLoad() {
     current = undefined
-    dirty.clear()
     setLoading(false)
     setLoadingMore(false)
+  }
+
+  function abort() {
+    for (const id of current?.reads.keys() ?? [])
+      cancelWorker(id)
+    for (const id of queuedRefreshWaiters.keys())
+      cancelWorker(id)
+    dirty.clear()
+    clearLoad()
   }
 
   function clearAccess() {
@@ -846,12 +891,25 @@ export function createArtifactCatalogController(opts: ArtifactCatalogControllerO
     const sources = activeTargets().filter(({ workerId }) => append
       ? pages().get(workerId)?.nextCursor
       : dirty.has(workerId))
-    dirty.clear()
     if (!sources.length)
       return
-    const controller = new AbortController()
-    current = controller
-    const { signal } = controller
+    const reads = new Map<string, WorkerRead>()
+    for (const { workerId } of sources) {
+      const waiters = append
+        ? undefined
+        : queuedRefreshWaiters.get(workerId)
+      if (!append) {
+        dirty.delete(workerId)
+        queuedRefreshWaiters.delete(workerId)
+      }
+      reads.set(workerId, {
+        controller: new AbortController(),
+        request: nextRequest(),
+        waiters: waiters ?? new Set(),
+      })
+    }
+    const load = { append, reads }
+    current = load
     if (append)
       setLoadingMore(true)
     else
@@ -859,8 +917,7 @@ export function createArtifactCatalogController(opts: ArtifactCatalogControllerO
 
     // Decide access as each Worker answers. Wait for all Workers before
     // merging the new order so that the viewport moves only once.
-    const results = await Promise.all(sources.map(async ({ workerId }) => {
-      const request = nextRequest()
+    const results = await Promise.all([...reads].map(async ([workerId, { controller: { signal }, request }]) => {
       const prior = pages().get(workerId)
       if (!prior)
         return
@@ -874,7 +931,12 @@ export function createArtifactCatalogController(opts: ArtifactCatalogControllerO
           allowed.delete(workerId)
           setDenied(allowed)
         }
-        return { workerId, request, page }
+        return {
+          workerId,
+          request,
+          page,
+          succeeded: true,
+        }
       }
       catch (error) {
         if (signal.aborted)
@@ -888,24 +950,49 @@ export function createArtifactCatalogController(opts: ArtifactCatalogControllerO
           workerId,
           request,
           page: { ...prior, failure },
+          succeeded: false,
         }
       }
     }))
-    if (signal.aborted || current !== controller)
+    if (current !== load)
       return
     const next = new Map(pages())
+    const succeeded = new Set<string>()
     for (const result of results) {
-      if (result && !denied().has(result.workerId) && result.request >= (decisions.get(result.workerId) ?? 0))
+      if (result && reads.has(result.workerId) && !denied().has(result.workerId)
+        && result.request >= (decisions.get(result.workerId) ?? 0)) {
         next.set(result.workerId, result.page)
+        if (result.succeeded)
+          succeeded.add(result.workerId)
+      }
     }
-    current = undefined
     batch(() => {
       commit(next)
-      setLoading(false)
-      setLoadingMore(false)
+      clearLoad()
       setSettledTick(n => n + 1)
       if (dirty.size)
         void loadPage(false)
+    })
+    for (const [id, read] of reads) {
+      for (const waiter of read.waiters)
+        waiter(succeeded.has(id))
+    }
+  }
+
+  function refreshWorker(id: string): Promise<boolean> {
+    if (!isVisible() || !activeTargets().some(target => target.workerId === id))
+      return Promise.resolve(false)
+    return new Promise((resolve) => {
+      const read = current?.reads.get(id)
+      if (read && !current?.append && read.request >= (decisions.get(id) ?? 0)) {
+        read.waiters.add(resolve)
+        return
+      }
+      const waiters = queuedRefreshWaiters.get(id) ?? new Set<RefreshWaiter>()
+      waiters.add(resolve)
+      queuedRefreshWaiters.set(id, waiters)
+      dirty.add(id)
+      void loadPage(false)
     })
   }
 
@@ -959,6 +1046,12 @@ export function createArtifactCatalogController(opts: ArtifactCatalogControllerO
           next.set(id, emptyPage(query, old))
           continue
         }
+        if (!same || !wasVisible || !online.has(id))
+          refresh.add(id)
+        if (denied().has(id)) {
+          next.set(id, deniedPage(query))
+          continue
+        }
         // Adding a tab can widen a scoped query. Its existing rows remain
         // eligible while the Worker fills the wider prefix.
         const expands = old && !same && (['artifactIds', 'agentIds', 'workingDirs'] as const).every((field) => {
@@ -970,21 +1063,22 @@ export function createArtifactCatalogController(opts: ArtifactCatalogControllerO
           : expands
             ? { ...old, query, nextCursor: '' }
             : emptyPage(query, old))
-        if (!same || !wasVisible || !online.has(id))
-          refresh.add(id)
       }
       const eligible = new Set(activeTargets().map(w => w.workerId))
-      const changed = reset || refresh.size > 0 || [...online].some(id => !eligible.has(id))
-      online = eligible
-      wasVisible = visible
-      if (changed || !visible) {
-        if (current && !reset) {
-          for (const id of eligible)
-            refresh.add(id)
-        }
+      if (reset || !visible) {
         abort()
       }
-      commit(next, reset)
+      else {
+        for (const id of online) {
+          if (!eligible.has(id) || refresh.has(id))
+            cancelWorker(id)
+        }
+        if (current?.reads.size === 0)
+          clearLoad()
+      }
+      online = eligible
+      wasVisible = visible
+      commit(next, reset, new Map(targets.map(target => [target.workerId, target.workerName])))
       if (visible) {
         for (const id of refresh)
           dirty.add(id)
@@ -1055,6 +1149,7 @@ export function createArtifactCatalogController(opts: ArtifactCatalogControllerO
     loadMoreError,
     partialError,
     settledTick,
+    refreshWorker,
     resetFilters,
     loadMore: () => loadPage(true),
     triggerRefresh,

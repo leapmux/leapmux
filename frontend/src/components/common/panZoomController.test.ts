@@ -78,6 +78,14 @@ describe('createPanZoomController', () => {
     const second = createPanZoomController(options)
     await flushAnimationFrames()
     expect(parseTransform(surfaceEl)).toEqual(original)
+    second.setContentSize({ w: 3200, h: 2400 })
+    await flushAnimationFrames()
+    expect(parseTransform(surfaceEl)).toEqual({
+      ...original,
+      scale: initialZoom === 'fit'
+        ? 0.125
+        : original.scale,
+    })
     second.setContentSize({ w: 32, h: 32 })
     await flushAnimationFrames()
     const shrunk = parseTransform(surfaceEl)
@@ -86,6 +94,98 @@ describe('createPanZoomController', () => {
     await flushAnimationFrames()
     expect(parseTransform(surfaceEl).x).toBe(0)
     second.destroy()
+  })
+
+  it.each([
+    { mode: 'actual', scaleAfterShrink: 1 },
+    { mode: 0.5, scaleAfterShrink: 0.5 },
+  ] as const)('applies $mode zoom after the image shrinks and grows again', async ({ mode, scaleAfterShrink }) => {
+    const { viewportEl, stageEl, surfaceEl } = mountStage()
+    stubBoundingRect(viewportEl, 432, 460)
+    const large = { w: 10000, h: 10000 }
+    const controller = createPanZoomController({
+      viewportEl,
+      stageEl,
+      surfaceEl,
+      initialZoom: mode,
+      excludeClass: PANZOOM_EXCLUDE_CLASS,
+      defaultViewportPadding: DEFAULT_PADDING,
+      contentSize: large,
+    })
+    await flushAnimationFrames()
+    expect(parseTransform(surfaceEl).scale).toBe(0.5)
+
+    controller.setContentSize({ w: 800, h: 800 })
+    await flushAnimationFrames()
+    expect(parseTransform(surfaceEl).scale).toBe(scaleAfterShrink)
+    expect(controller.getZoom()).toBe(mode)
+
+    controller.setContentSize(large)
+    await flushAnimationFrames()
+    expect(parseTransform(surfaceEl).scale).toBe(0.5)
+    expect(controller.getZoom()).toBe(mode)
+    controller.destroy()
+  })
+
+  it.each(['controlled', 'uncontrolled'] as const)('restores %s zoom below the provisional minimum when geometry arrives', async (ownership) => {
+    const { viewportEl, stageEl, surfaceEl } = mountStage()
+    stubBoundingRect(viewportEl, 432, 460)
+    const zoom = 0.15
+    const point = { x: 30, y: 50 }
+    const controller = createPanZoomController({
+      viewportEl,
+      stageEl,
+      surfaceEl,
+      initialZoom: zoom,
+      ...(ownership === 'controlled' && {
+        getControlledZoom: () => zoom,
+      }),
+      panState: { point },
+      excludeClass: PANZOOM_EXCLUDE_CLASS,
+      defaultViewportPadding: DEFAULT_PADDING,
+      contentSize: null,
+    })
+    await flushAnimationFrames()
+    expect(parseTransform(surfaceEl).scale).toBe(0.25)
+    controller.setContentSize({ w: 4000, h: 4000 })
+    await flushAnimationFrames()
+    expect(controller.getZoom()).toBe(zoom)
+    expect(parseTransform(surfaceEl)).toEqual({ scale: zoom, ...point })
+    controller.destroy()
+  })
+
+  it.each(['toolbar', 'keyboard'] as const)('clears saved pan on %s Fit before geometry arrives', async (input) => {
+    const { viewportEl, stageEl, surfaceEl } = mountStage()
+    stubBoundingRect(viewportEl, 432, 460)
+    const panState = {
+      point: { x: 30, y: 50 },
+    }
+    const options = {
+      viewportEl,
+      stageEl,
+      surfaceEl,
+      panState,
+      excludeClass: PANZOOM_EXCLUDE_CLASS,
+      defaultViewportPadding: DEFAULT_PADDING,
+      contentSize: null,
+    }
+    const controller = createPanZoomController(options)
+    if (input === 'toolbar')
+      controller.setZoom('fit', { forceRefit: true })
+    else
+      viewportEl.dispatchEvent(new KeyboardEvent('keydown', { key: '0' }))
+    controller.setContentSize({ w: 1600, h: 1200 })
+    await flushAnimationFrames()
+    expect(parseTransform(surfaceEl)).toEqual({ scale: 0.25, x: 0, y: 0 })
+    controller.destroy()
+
+    const remount = createPanZoomController({
+      ...options,
+      contentSize: { w: 1600, h: 1200 },
+    })
+    await flushAnimationFrames()
+    expect(parseTransform(surfaceEl)).toEqual({ scale: 0.25, x: 0, y: 0 })
+    remount.destroy()
   })
 
   it('snaps without animation on initial mount, handles zero/null/non-zero content sizes, ResizeObserver, and no-op setZoom repeats', async () => {
@@ -1357,6 +1457,9 @@ describe('createPanZoomController', () => {
       const maxAt3x = parseTransform(surfaceEl).scale
       expect(maxAt3x).toBeLessThan(1)
       expect(controller.getZoom()).toBeCloseTo(maxAt3x, 4)
+      expect(changes).toEqual([
+        controller.getZoom(),
+      ])
 
       // Attempting to set an out-of-range numeric zoom must store the clamped value, not 5.
       controller.setZoom(5)

@@ -160,7 +160,6 @@ test('preserves viewer position in a pinned CSV table and its source across reco
     ...Array.from({ length: 90 }, (_, i) => `Package ${i},${value}-${i}`),
   ].join('\n')
   const original = csv('0006')
-  const newer = csv('0042')
   await sendScriptedMarkdownTurn(page, modelScript, { prompt: 'Show the first build sample.', answer: `First build sample\n\n${csvBlock(original)}` })
   await assistantBubbles(page).filter({ hasText: 'First build sample' }).getByRole('button', { name: 'Turn into artifact' }).click()
   const viewer = artifactViewer(page, 'CSV table')
@@ -172,8 +171,10 @@ test('preserves viewer position in a pinned CSV table and its source across reco
     let cannotConnect = false
     let relay: WebSocketRoute | undefined
     let connectionCount = 0
+    let rejectedConnections = 0
     await second.routeWebSocket(url => url.pathname === WS_CHANNEL_ROUTE, async (route) => {
       if (cannotConnect) {
+        rejectedConnections++
         await route.close({ code: 1012, reason: 'Revision fixture paused the Worker connection' })
         return
       }
@@ -212,50 +213,75 @@ test('preserves viewer position in a pinned CSV table and its source across reco
       })
       expect(Math.abs(top - actual)).toBeLessThanOrEqual(1)
     }
+    async function publish(n: number, marker: string, baseId: string) {
+      await agentTabs(page).first().click()
+      const label = `Build sample ${n}`
+      await sendScriptedMarkdownTurn(page, modelScript, { prompt: `Show build sample ${n}.`, answer: `${label}\n\n${csvBlock(csv(marker))}` })
+      const candidate = assistantBubbles(page).filter({ hasText: label })
+      await candidate.getByRole('button', { name: 'Add as version…' }).click()
+      const picker = page.getByRole('dialog', { name: 'Save as revision' })
+      await picker.getByRole('button', { name: 'Choose a base revision' }).click()
+      await csvBaseRevisionOption(picker, baseId, n - 1).click()
+      await picker.getByRole('button', { name: 'Save revision', exact: true }).click()
+      await expect(candidate.getByRole('button', { name: `Open saved revision ${n}` })).toBeVisible()
+    }
+
+    async function verifyPinned() {
+      await expect(pinned).toHaveAttribute('data-artifact-revision', oldRevisionId)
+      await expect(history).toHaveText('Version 1')
+      await expect(pinned.getByRole('cell', { name: '0006-0', exact: true })).toBeVisible()
+      await scroll(table, 540)
+      expect(await readSelectedTabId(second, 'CSV table')).toBe(oldTabId)
+      await exactDownload(pinned, original, /-v1\.csv$/u)
+    }
+
+    const openRevision = (n: number) => pinned.getByRole('button', { name: `View revision ${n}` })
+    async function switchAndReturn(n: number, marker: string) {
+      const openNew = openRevision(n)
+      await expect(openNew).toBeVisible()
+      await verifyPinned()
+      await expect(pinned.getByRole('cell', { name: `${marker}-0`, exact: true })).toHaveCount(0)
+      await pinned.getByRole('radio', { name: 'Source' }).click()
+      await expect(source).toContainText('0006-0')
+      await scroll(source, 280)
+      await openNew.click()
+      await expect(source).toContainText(`${marker}-0`)
+      await scroll(source, 280)
+      await pinned.getByRole('radio', { name: 'Preview' }).click()
+      await expect(pinned.getByRole('cell', { name: `${marker}-0`, exact: true })).toBeVisible()
+      await scroll(table, 540)
+      const revisionId = await readViewerId(pinned)
+      expect(revisionId).not.toBe(oldRevisionId)
+      expect(await readSelectedTabId(second, 'CSV table')).toBe(oldTabId)
+      await expect(history).toHaveText(`Version ${n}`)
+      await exactDownload(pinned, csv(marker), new RegExp(`-v${n}\\.csv$`, 'u'))
+      await history.click()
+      await pinned.getByRole('menuitemradio', { name: /^Version 1\b/u }).click()
+      await verifyPinned()
+      return revisionId
+    }
+
     await scroll(table, 540, true)
-    cannotConnect = true
-    const initialConnectionCount = connectionCount
-    await relay.close({ code: 1012, reason: 'Revision fixture paused the Worker connection' })
-
-    await agentTabs(page).first().click()
-    await sendScriptedMarkdownTurn(page, modelScript, { prompt: 'Show the revised build sample.', answer: `Updated build sample\n\n${csvBlock(newer)}` })
-    const candidate = assistantBubbles(page).filter({ hasText: 'Updated build sample' })
-    await candidate.getByRole('button', { name: 'Add as version…' }).click()
-    const picker = page.getByRole('dialog', { name: 'Save as revision' })
-    await picker.getByRole('button', { name: 'Choose a base revision' }).click()
-    await csvBaseRevisionOption(picker, oldRevisionId).click()
-    await picker.getByRole('button', { name: 'Save revision', exact: true }).click()
-    await expect(candidate.getByRole('button', { name: 'Open saved revision 2' })).toBeVisible()
-
-    await expect(pinned.getByRole('button', { name: 'View revision 2' })).toHaveCount(0)
-    await expect(tabById(second, oldTabId)).toHaveAttribute('aria-selected', 'true')
-    cannotConnect = false
-    await expect.poll(() => connectionCount).toBeGreaterThan(initialConnectionCount)
-    const openNew = pinned.getByRole('button', { name: 'View revision 2' })
-    await expect(openNew).toBeVisible()
-    await expect(pinned).toHaveAttribute('data-artifact-revision', oldRevisionId)
-    await expect(pinned.getByRole('cell', { name: '0006-0', exact: true })).toBeVisible()
-    await scroll(table, 540)
-    await exactDownload(pinned, original, /-v1\.csv$/u)
     await pinned.getByRole('radio', { name: 'Source' }).click()
     await scroll(source, 280, true)
-    await openNew.click()
-    await expect(source).toContainText('0042-0')
-    await scroll(source, 280)
     await pinned.getByRole('radio', { name: 'Preview' }).click()
     await scroll(table, 540)
-    await expect(pinned.getByRole('cell', { name: '0042-0', exact: true })).toBeVisible()
-    const newRevisionId = await readViewerId(pinned)
-    expect(newRevisionId).not.toBe(oldRevisionId)
-    expect(await readSelectedTabId(second, 'CSV table')).toBe(oldTabId)
-    const versionTrigger = pinned.getByTestId('artifact-version-trigger')
-    await expect(versionTrigger).toHaveText('Version 2')
-    await versionTrigger.click()
-    await pinned.getByRole('menuitemradio', { name: /^Version 1\b/u }).click()
-    await expect(pinned).toHaveAttribute('data-artifact-revision', oldRevisionId)
+    const initialConnectionCount = connectionCount
+    await publish(2, '0042', oldRevisionId)
+    const secondRevisionId = await switchAndReturn(2, '0042')
+    expect(connectionCount).toBe(initialConnectionCount)
+
+    cannotConnect = true
+    await relay.close({ code: 1012, reason: 'Revision fixture paused the Worker connection' })
+    await expect.poll(() => rejectedConnections).toBeGreaterThan(0)
+    await publish(3, '0084', secondRevisionId)
+    await expect(openRevision(3)).toHaveCount(0)
+    await expect(olderTab).toHaveAttribute('aria-selected', 'true')
+    await expect(pinned.getByRole('cell', { name: '0006-0', exact: true })).toBeVisible()
     await scroll(table, 540)
-    expect(await readSelectedTabId(second, 'CSV table')).toBe(oldTabId)
-    await exactDownload(pinned, original, /-v1\.csv$/u)
+    cannotConnect = false
+    await expect.poll(() => connectionCount).toBeGreaterThan(initialConnectionCount)
+    await switchAndReturn(3, '0084')
   })
 })
 

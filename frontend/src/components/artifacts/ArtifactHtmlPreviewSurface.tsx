@@ -3,6 +3,7 @@ import type { PreviewDiagnostic } from '~/lib/artifactHtmlProtocol'
 import type { readPreviewTree } from '~/lib/artifactHtmlValidation'
 import { batch, createEffect, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import { useMarkdownLocalLinks } from '~/components/chat/markdownLocalLinks'
+import { useRenderReadiness } from '~/components/chat/renderReadiness'
 import { useUntrustedLinkConfirm } from '~/components/common/untrustedLinkConfirm'
 import { MAX_ARTIFACT_MARKUP_BYTES } from '~/generated/contracts/artifacts'
 import { hasBlockingDiagnostic } from '~/lib/artifactHtmlProtocol'
@@ -39,6 +40,8 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
   const [logs, setLogs] = createSignal<string[]>([])
   const [phase, setPhase] = createSignal<'initializing' | 'static' | 'starting' | 'running' | 'stopped'>('initializing')
   const [imageUnavailable, setImageUnavailable] = createSignal(false)
+  const [imageLayoutPending, setImageLayoutPending] = createSignal(false)
+  useRenderReadiness(() => ({ readiness: props.readiness }), imageLayoutPending)
   const [restart, setRestart] = createSignal(0)
   const localLinks = useMarkdownLocalLinks()
   const confirmLink = useUntrustedLinkConfirm()
@@ -62,10 +65,10 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
     untrack(() => props.onAnchorHandle)?.(handle)
   }
 
-  let clearMount: (() => void) | undefined
+  let clearImageLayout: (() => void) | undefined
   const disposeProjection = () => {
-    clearMount?.()
-    clearMount = undefined
+    clearImageLayout?.()
+    clearImageLayout = undefined
     projection?.dispose()
     projection = undefined
   }
@@ -124,35 +127,38 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
           confirmExternal: confirmLink,
           localLinks: untrack(() => localLinks),
           reducedMotion: isReducedMotion(),
+          onFragmentNavigation: () => props.onFragmentNavigation?.(),
         },
       )
       setImageUnavailable(projection.imageUnavailable)
       const notify = untrack(() => props.onStaticMount)
-      if (!notify)
+      if (!notify && !untrack(() => props.readiness))
         return
       const images = new Set(shadow.querySelectorAll<HTMLImageElement>('img[src]'))
       const listeners = new AbortController()
       const settled = (event: Event) => {
-        images.delete(event.currentTarget as HTMLImageElement)
-        if (!images.size) {
-          listeners.abort()
-          notify(element)
-        }
-      }
-      clearMount = () => {
+        if (!images.delete(event.currentTarget as HTMLImageElement) || images.size)
+          return
         listeners.abort()
-        notify(undefined)
+        setImageLayoutPending(false)
+        notify?.(element)
+      }
+      clearImageLayout = () => {
+        listeners.abort()
+        setImageLayoutPending(false)
+        notify?.(undefined)
       }
       for (const image of images) {
-        if (image.complete) {
-          images.delete(image)
-          continue
-        }
         image.addEventListener('load', settled, { signal: listeners.signal })
         image.addEventListener('error', settled, { signal: listeners.signal })
+        if (image.complete)
+          images.delete(image)
       }
-      if (!images.size)
-        notify(element)
+      setImageLayoutPending(images.size > 0)
+      if (!images.size) {
+        listeners.abort()
+        notify?.(element)
+      }
     }
     if (filePreview?.retired) {
       if (filePreview.staticTree)

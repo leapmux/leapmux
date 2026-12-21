@@ -59,27 +59,66 @@ function queryPlainReadGrid(container: HTMLElement) {
 }
 
 describe('ReadResultView', () => {
-  it('reports viewer readiness for held paints and releases it on disposal', async () => {
+  it('reports readiness for the current viewer paint and releases it for empty input or disposal', async () => {
     await ensureHighlightsWasm()
     await ensurePierreSurfaceLoaded()
     const paints = holdPierrePostRender()
     const [lines, change] = createSignal([
-      { num: 1, text: 'initial' },
+      { num: 1, text: 'const initial = 1' },
     ])
+    const [paused, setPaused] = createSignal(false)
     const scope = createRenderReadinessScope({ drawsOwnSkeleton: true })
-    const view = render(() => <ReadResultView lines={lines()} filePath="sample.ts" viewerReadiness={scope} />)
-    await waitFor(() => expect(paints.pending()).toBeGreaterThan(0))
-    // The plain grid is measurable until the first Pierre paint.
+    const view = render(() => (
+      <ReadResultView lines={lines()} filePath="readiness.ts" viewerReadiness={scope} context={{ syntaxHighlightingPaused: paused }} />
+    ))
+    await settleWorkerReplies()
+    expect(paints.pending()).toBeGreaterThan(0)
     expect(view.container.querySelector('[data-plain-read-grid]')).not.toBeNull()
     expect(scope.measurable()).toBe(true)
+    paints.releasePending()
+    expect(view.container.querySelector('[data-plain-read-grid]')).toBeNull()
+
     change([
-      { num: 1, text: 'updated' },
+      { num: 1, text: 'const older = 2' },
     ])
-    paints.release()
     await settleWorkerReplies()
-    await waitFor(() => expect(scope.measurable()).toBe(true))
+    expect(paints.pending()).toBeGreaterThan(0)
+    setPaused(true)
     change([
-      { num: 1, text: 'replacement' },
+      { num: 1, text: 'const current = 3' },
+    ])
+    expect(scope.replacing()).toBe(true)
+    paints.releaseNext()
+    expect(scope.replacing()).toBe(true)
+    expect(composedTextContent(view.container)).toContain('const older = 2')
+    paints.releasePending()
+    expect(scope.measurable()).toBe(false)
+
+    setPaused(false)
+    await settleWorkerReplies()
+    expect(paints.pending()).toBeGreaterThan(0)
+    expect(scope.measurable()).toBe(false)
+    paints.releasePending()
+    expect(scope.measurable()).toBe(true)
+    expect(composedTextContent(view.container)).toContain('const current = 3')
+
+    change([
+      { num: 1, text: 'const pending = 4' },
+    ])
+    expect(scope.replacing()).toBe(true)
+    change([])
+    expect(scope.measurable()).toBe(true)
+    expect(queryAllComposed(view.container, '[data-line]')).toHaveLength(0)
+    paints.releasePending()
+    expect(scope.measurable()).toBe(true)
+
+    change([
+      { num: 1, text: 'const repopulated = 5' },
+    ])
+    await settleWorkerReplies()
+    paints.releasePending()
+    change([
+      { num: 1, text: 'const disposal = 6' },
     ])
     expect(scope.replacing()).toBe(true)
     view.unmount()

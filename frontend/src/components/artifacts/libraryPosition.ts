@@ -8,11 +8,10 @@ interface LibraryAnchor {
   offset: number
   top: number
   left: number
-  focus?: { key: string, index: number } | undefined
+  focus?: { key: string, action: string } | undefined
 }
 
 const rowSelector = '[data-artifact-row], [data-artifact-mobile-row]'
-const controlSelector = 'button, input'
 function keyOf(row: HTMLElement) {
   return artifactEntryKey(row.dataset.artifactWorker!, row.dataset.artifactRow ?? row.dataset.artifactMobileRow!)
 }
@@ -38,13 +37,12 @@ export function createLibraryPosition(options: {
     const top = body.getBoundingClientRect().top
     const rows = body.querySelectorAll<HTMLElement>(rowSelector)
     const active = document.activeElement
-    const focused = active?.closest<HTMLElement>(rowSelector)
-    const focus = focused && body.contains(focused)
+    const action = active?.getAttribute('data-artifact-row-action')
+    const focusedRow = action && active?.closest<HTMLElement>(rowSelector)
+    const focus = action && focusedRow && body.contains(focusedRow)
       ? {
-          key: keyOf(focused),
-          index: [
-            ...focused.querySelectorAll(controlSelector),
-          ].findIndex(el => el === active),
+          key: keyOf(focusedRow),
+          action,
         }
       : undefined
     anchor = {
@@ -95,8 +93,10 @@ export function createLibraryPosition(options: {
         ? body.scrollTop + row.getBoundingClientRect().top - body.getBoundingClientRect().top - saved.offset
         : saved.top
       body.scrollLeft = saved.left
-      if (saved.focus && document.activeElement === document.body)
-        rows.get(saved.focus.key)?.querySelectorAll<HTMLElement>(controlSelector)[saved.focus.index]?.focus({ preventScroll: true })
+      if (saved.focus && document.activeElement === document.body) {
+        const { key, action } = saved.focus
+        rows.get(key)?.querySelector<HTMLElement>(`[data-artifact-row-action="${CSS.escape(action)}"]`)?.focus({ preventScroll: true })
+      }
     })
     cancel = () => cancelAnimationFrame(frame)
   }

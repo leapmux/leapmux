@@ -30,7 +30,15 @@ export function readResp(content: Uint8Array, totalSize?: number) {
   }
 }
 
-export function previewResp(content: Uint8Array, totalSize = content.length, snapshot = content, modTime = '2026-01-01T00:00:00Z') {
+/**
+ * A verified read hashes the full selected snapshot, even for a short reply.
+ * Pass the total size and snapshot together when returning only part of a file.
+ */
+export function previewResp(
+  content: Uint8Array,
+  ...[totalSize = content.length, snapshot = content, modTime = '2026-01-01T00:00:00Z']:
+    [] | [totalSize: number, snapshot: Uint8Array, modTime?: string]
+) {
   return create(ReadFileResponseSchema, {
     ...readResp(content, totalSize),
     previewSha256: sha256(snapshot),

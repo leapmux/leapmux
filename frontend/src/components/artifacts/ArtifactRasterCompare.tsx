@@ -55,12 +55,12 @@ function formatRevisionOption(view: ArtifactRevisionView | undefined): string {
 
 interface VisualAssetHandle {
   asset: () => VisualAsset | undefined
-  isSvg: () => boolean
   loading: () => boolean
+  awaitingDimensions: () => boolean
   failed: () => boolean
   invalidAnimation: () => boolean
   onSvgLoad: (el: HTMLImageElement) => void
-  onError: () => void
+  onError: (el: HTMLImageElement) => void
 }
 
 function prepareVisualAsset(body: ArtifactBody | undefined) {
@@ -84,11 +84,7 @@ function useVisualAsset(
   prepared: () => ReturnType<typeof prepareVisualAsset>,
   playing: () => boolean,
 ): VisualAssetHandle {
-  const [svgDims, setSvgDims] = createSignal<{ width: number, height: number }>()
-  createEffect(() => {
-    prepared()
-    setSvgDims(undefined)
-  })
+  const [loadedSvg, setLoadedSvg] = createSignal<VisualAsset>()
 
   const { url, setUrl, loading, failed: mediaFailed, setFailed } = useManagedImageUrl(() => {
     const current = prepared()
@@ -105,27 +101,40 @@ function useVisualAsset(
   }
   const isSvg = () => prepared()?.isSvg ?? false
 
-  const onSvgLoad = (el: HTMLImageElement) => {
-    if (!isSvg())
-      return
+  const imageUrl = (el: HTMLImageElement) => {
     const currentUrl = url()
-    if (!currentUrl || (el.getAttribute('src') !== currentUrl && el.src !== currentUrl))
-      return
-    if (el.naturalWidth > 0 && el.naturalHeight > 0)
-      setSvgDims({ width: el.naturalWidth, height: el.naturalHeight })
+    return currentUrl && (el.getAttribute('src') === currentUrl || el.src === currentUrl)
+      ? currentUrl
+      : undefined
   }
 
-  const onError = () => {
+  const onError = (el: HTMLImageElement) => {
+    if (!imageUrl(el))
+      return
     setUrl(undefined)
     setFailed(true)
+  }
+
+  const onSvgLoad = (el: HTMLImageElement) => {
+    const currentUrl = imageUrl(el)
+    if (!isSvg() || !currentUrl)
+      return
+    if (el.naturalWidth <= 0 || el.naturalHeight <= 0) {
+      onError(el)
+      return
+    }
+    setLoadedSvg({ url: currentUrl, width: el.naturalWidth, height: el.naturalHeight })
   }
 
   const asset = createMemo<VisualAsset | undefined>(() => {
     const currentUrl = url()
     if (!currentUrl)
       return undefined
+    const svg = loadedSvg()
     const currentDims = isSvg()
-      ? svgDims()
+      ? (svg?.url === currentUrl
+          ? svg
+          : undefined)
       : prepared()?.raster?.dimensions
     return {
       url: currentUrl,
@@ -136,8 +145,8 @@ function useVisualAsset(
 
   return {
     asset,
-    isSvg,
     loading,
+    awaitingDimensions: () => isSvg() && !asset()?.width,
     failed,
     invalidAnimation,
     onSvgLoad,
@@ -157,11 +166,8 @@ function CompareImage(props: {
       src={props.visual.asset()!.url}
       alt={props.alt}
       style={props.style}
-      onLoad={(e) => {
-        if (props.visual.isSvg())
-          props.visual.onSvgLoad(e.currentTarget)
-      }}
-      onError={() => props.visual.onError()}
+      onLoad={e => props.visual.onSvgLoad(e.currentTarget)}
+      onError={e => props.visual.onError(e.currentTarget)}
     />
   )
 }
@@ -171,6 +177,13 @@ const COMPARE_MODE_OPTIONS = [
   { key: 'overlay', label: 'Overlay' },
   { key: 'split', label: 'Split' },
 ] as const
+
+export function artifactCompareCandidates(versions: readonly ArtifactRevisionView[], currentRevisionId: string | undefined) {
+  return versions.filter((item) => {
+    const id = item.revision?.ref?.revisionId
+    return id && id !== currentRevisionId
+  })
+}
 
 export function ArtifactRasterCompare(props: {
   workerId: string
@@ -183,9 +196,7 @@ export function ArtifactRasterCompare(props: {
   const currentRefId = () => props.body.revision.ref?.revisionId ?? ''
   const currentOrdinal = () => props.body.revision.ordinal
 
-  const candidateBases = createMemo(() =>
-    props.versions.filter(item => item.revision?.ref?.revisionId && item.revision.ref.revisionId !== currentRefId()),
-  )
+  const candidateBases = createMemo(() => artifactCompareCandidates(props.versions, currentRefId()))
 
   const defaultBaseId = createMemo(() => {
     const candidates = candidateBases()
@@ -252,8 +263,14 @@ export function ArtifactRasterCompare(props: {
   const baseVisual = useVisualAsset(base, playback.playing)
   const currentVisual = useVisualAsset(current, playback.playing)
 
-  useRenderReadiness(() => ({ readiness: props.readiness }), () =>
-    visible() && !!baseAddress() && !baseError() && (!baseBody() || baseVisual.loading() || currentVisual.loading()))
+  useRenderReadiness(() => ({ readiness: props.readiness }), () => {
+    if (!visible() || !baseAddress() || baseError() || currentVisual.failed())
+      return false
+    if (!baseBody())
+      return true
+    return !baseVisual.failed() && (baseVisual.loading() || currentVisual.loading()
+      || baseVisual.awaitingDimensions() || currentVisual.awaitingDimensions())
+  })
 
   const invalidAnimation = () => baseVisual.invalidAnimation() || currentVisual.invalidAnimation()
   const nonPlaybackFailure = () =>

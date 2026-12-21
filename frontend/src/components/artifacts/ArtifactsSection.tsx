@@ -64,7 +64,7 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
   const [pendingLocate, setPendingLocate] = createSignal<{
     workerId: string
     artifactId: string
-    afterTick: number
+    ready: boolean
     targetedAttempted?: boolean
   }>()
   const [pinnedEntry, setPinnedEntry] = createSignal<ArtifactCatalogEntry>()
@@ -154,17 +154,26 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
   const locateArtifact = (workerId: string, artifactId: string) => {
     if (!workerId || !artifactId || !visible() || !online(workerId))
       return
-    batch(() => {
+    const present = batch(() => {
       cancelLocate()
-      const present = displayedEntries().some(e =>
+      const found = displayedEntries().some(e =>
         e.workerId === workerId && e.summary.latest?.revision?.ref?.artifactId === artifactId)
-      const afterTick = present
-        ? -1
-        : catalog.settledTick()
-      if (!present && !catalog.resetFilters({ scope: 'worker', keepWorkerId: workerId }) && !catalog.loading())
-        catalog.triggerRefresh()
+      if (!found)
+        catalog.resetFilters({ scope: 'worker', keepWorkerId: workerId })
       locateFilters = filters()
-      setPendingLocate({ workerId, artifactId, afterTick })
+      setPendingLocate({ workerId, artifactId, ready: false })
+      return found
+    })
+    if (present)
+      return
+    const generation = locateGeneration
+    void catalog.refreshWorker(workerId).then((ready) => {
+      if (generation !== locateGeneration || !pendingLocate())
+        return
+      if (ready)
+        setPendingLocate({ workerId, artifactId, ready })
+      else
+        cancelLocate()
     })
   }
 
@@ -193,7 +202,7 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
       })
       return
     }
-    if (target.targetedAttempted || catalog.loading() || catalog.loadingMore() || catalog.settledTick() <= target.afterTick)
+    if (target.targetedAttempted || !target.ready)
       return
     if (!valid()) {
       cancelLocate()
@@ -290,9 +299,11 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
         <ArtifactCatalogStatus
           catalog={catalog}
           hasEntries={displayedEntries().length > 0}
-          emptyMessage={catalog.hasActiveFilters()
-            ? 'No matching artifacts.'
-            : 'No artifacts yet.'}
+          emptyMessage={!props.workers.some(worker => !worker.offline)
+            ? 'No online Worker'
+            : catalog.hasActiveFilters()
+              ? 'No matching artifacts.'
+              : 'No artifacts yet.'}
         />
 
         <For each={displayedEntries()}>

@@ -190,20 +190,36 @@ export async function readWorkingSnapshot(source: ViewerSource, signal: AbortSig
     }
     coverage = 'whole'
   }
+  const digest = digestOf(response.previewSha256)
+  if (binary && response.totalSize === 0n) {
+    return {
+      mode: 'binary',
+      bytes: null,
+      modTime: response.modTime,
+      totalSize: 0n,
+      coverage: 'metadata',
+    }
+  }
   return {
     mode: detected,
     bytes: response.content,
     modTime: response.modTime,
     totalSize: response.totalSize,
     coverage,
-    digest: digestOf(response.previewSha256),
+    digest,
     filePreview: detected === 'html' && !diff
       ? previewState()
       : undefined,
   }
 }
 
-export async function checkWorkingSnapshot(source: ViewerSource, old: WorkingSnapshot, signal: AbortSignal, resume: boolean): Promise<WorkingSnapshot | undefined> {
+export function hasShortWorkingPrefix(snapshot: WorkingSnapshot): boolean {
+  const bytes = snapshot.bytes
+  return snapshot.coverage === 'prefix' && bytes !== null
+    && bytes.length < FILE_READ_LIMIT_BYTES && BigInt(bytes.length) < snapshot.totalSize
+}
+
+export async function checkWorkingSnapshot(source: ViewerSource, old: WorkingSnapshot, signal: AbortSignal): Promise<WorkingSnapshot | undefined> {
   if (old.coverage === 'metadata') {
     const info = await statWorkingFile(source, signal)
     if (old.mode === 'image' && info.totalSize <= BigInt(MAX_FILE_IMAGE_BYTES))
@@ -215,8 +231,7 @@ export async function checkWorkingSnapshot(source: ViewerSource, old: WorkingSna
   }
   const prefix = old.coverage === 'prefix'
   const reply = await readSnapshot(source, signal, prefix, true)
-  if (reply.totalSize !== old.totalSize || digestOf(reply.previewSha256) !== old.digest
-    || old.filePreview?.retired || (prefix && resume && old.bytes && old.bytes.length < Math.min(Number(old.totalSize), FILE_READ_LIMIT_BYTES))) {
+  if (reply.totalSize !== old.totalSize || digestOf(reply.previewSha256) !== old.digest || old.filePreview?.retired) {
     return undefined
   }
   return reply.modTime === old.modTime
@@ -313,19 +328,23 @@ export async function loadGitMode(source: ViewerSource, previous: GitModeLoad | 
   }
 
   async function workingSide() {
+    const old = previous ? previous.working : retained
     try {
-      const old = previous ? previous.working : retained
       if (old?.coverage === 'prefix') {
-        const same = await checkWorkingSnapshot(source, old, signal, resume)
-        if (same)
+        const same = await checkWorkingSnapshot(source, old, signal)
+        if (!same)
+          changed()
+        else if (!resume || !hasShortWorkingPrefix(same))
           return same
-        changed()
       }
       return await readWorkingSnapshot(source, signal, false)
     }
     catch (error) {
-      if (error instanceof ChannelError && error.source === 'rpc' && error.code === Code.NotFound)
+      if (error instanceof ChannelError && error.source === 'rpc' && error.code === Code.NotFound) {
+        if (old)
+          changed()
         return null
+      }
       throw error
     }
   }

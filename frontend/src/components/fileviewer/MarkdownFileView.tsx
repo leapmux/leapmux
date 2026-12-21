@@ -2,7 +2,7 @@ import type { JSX } from 'solid-js'
 import type { NumberedFileLine } from '../chat/model/readFileResult'
 import type { TextSelectionOrigin } from './TextFileView'
 import type { MarkdownRenderContext } from '~/components/chat/renderContext'
-import type { RenderReadiness } from '~/components/chat/renderReadiness'
+import type { RenderReadinessScope } from '~/components/chat/renderReadiness'
 import type { SelectionDestination } from '~/components/common/selectionDestination'
 import type { ViewerPositionController } from '~/components/common/viewerPosition'
 import type { FileNavigationTarget, LineRange } from '~/lib/linkFragments'
@@ -41,7 +41,7 @@ interface ActiveNavigationTarget {
 
 export function MarkdownFileView(props: {
   position?: ViewerPositionController | undefined
-  viewerReadiness?: RenderReadiness | undefined
+  viewerReadiness?: RenderReadinessScope | undefined
   content: Uint8Array
   filePath: string
   totalSize: number
@@ -148,8 +148,14 @@ export function MarkdownFileView(props: {
     rightRef = undefined
   })
 
+  // Layout can still dispatch scroll events in the frame that settles both panes.
+  createEffect(on(() => props.viewerReadiness?.measurable(), (measurable) => {
+    if (measurable && modeValue() === 'split')
+      pauseScrollSync()
+  }, { defer: true }))
+
   const syncScroll = (source: HTMLDivElement | undefined, target: HTMLDivElement | undefined): void => {
-    if (props.position?.restoring() || ignoreScroll || !source || !target)
+    if (ignoreScroll || props.position?.restoring() || props.viewerReadiness?.measurable() === false || !source || !target)
       return
     pauseScrollSync()
     const max = source.scrollHeight - source.clientHeight

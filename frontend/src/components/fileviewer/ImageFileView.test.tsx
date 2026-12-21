@@ -1,11 +1,14 @@
 import type { FileNavigationTarget } from '~/lib/linkFragments'
 import type { FileDisplayMode } from '~/stores/tab.types'
-import { render, waitFor } from '@solidjs/testing-library'
+import { fireEvent, render, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { resetPierreWorkerPoolForTests } from '~/lib/pierreWorkerPool'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { pngBytes } from '~/test-support/imageBytes'
+import { flushAnimationFrames, parseTransform } from '~/test-support/panZoom'
+import { stubBoundingRect } from '~/test-support/pointer'
+import { installControllableResizeObserver, triggerResizeObserverForSync } from '~/test-support/resizeObserverStub'
 import { queryComposed } from '~/test-support/shadowDomQueries'
 
 const showWarnToastMock = vi.fn()
@@ -14,6 +17,7 @@ vi.mock('~/components/common/Toast', () => ({
 }))
 
 const { ImageFileView } = await import('./ImageFileView')
+const originalResizeObserver = globalThis.ResizeObserver
 
 describe('ImageFileView', () => {
   let createObjectUrlSpy: ReturnType<typeof vi.spyOn>
@@ -26,19 +30,41 @@ describe('ImageFileView', () => {
   })
 
   afterEach(() => {
+    globalThis.ResizeObserver = originalResizeObserver
     vi.restoreAllMocks()
     showWarnToastMock.mockReset()
     resetPierreWorkerPoolForTests()
   })
 
-  it('retains zoom through SVG Source and split changes', () => {
+  it('restores the painted zoom and pan across SVG layouts', async () => {
+    installControllableResizeObserver()
     const [mode, change] = createSignal<FileDisplayMode>('render')
-    const [zoom, setZoom] = createSignal<'actual' | 'fit' | number>(1.25)
-    const content = new TextEncoder().encode('<svg width="100" height="100"/>')
-    const view = render(() => <ImageFileView imageViewport={{ zoom, setZoom, panState: {} }} mode={mode()} filePath="/x.svg" content={content} />)
-    change('source')
+    const [zoom, setZoom] = createSignal<'actual' | 'fit' | number>(0.15)
+    const imageViewport = { zoom, setZoom, panState: {} }
+    const content = new TextEncoder().encode('<svg width="4000" height="4000"/>')
+    const view = render(() => <ImageFileView imageViewport={imageViewport} mode={mode()} filePath="/x.svg" content={content} />)
+    const decode = async () => {
+      const stage = view.container.querySelector<HTMLElement>('[data-panzoom-stage]')!
+      const viewport = stage.parentElement!
+      const surface = stage.querySelector<HTMLElement>('[data-panzoom-surface]')!
+      stubBoundingRect(viewport, 432, 460)
+      triggerResizeObserverForSync(viewport)
+      fireEvent.load(surface.querySelector('img')!)
+      await flushAnimationFrames()
+      return { surface, viewport }
+    }
+    const rendered = await decode()
+    fireEvent.wheel(rendered.viewport, { deltaX: 12, deltaY: -18 })
+    await flushAnimationFrames()
+    const transform = parseTransform(rendered.surface)
+    expect(transform).toEqual({ scale: 0.15, x: -80, y: 120 })
+
     change('split')
-    expect(view.getByTestId('panzoom-label')).toHaveTextContent('125%')
+    expect(parseTransform((await decode()).surface)).toEqual(transform)
+    change('source')
+    expect(view.container.querySelector('[data-panzoom-surface]')).toBeNull()
+    change('render')
+    expect(parseTransform((await decode()).surface)).toEqual(transform)
   })
 
   it('uses sniffed magic-byte MIME type for extensionless and misnamed raster images', () => {

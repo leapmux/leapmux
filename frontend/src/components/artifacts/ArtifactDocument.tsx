@@ -105,6 +105,7 @@ export function ArtifactDocument(props: {
   dataOnly?: boolean
   inline?: boolean | undefined
   readiness?: RenderReadiness | undefined
+  onFragmentNavigation?: (() => void) | undefined
   onOpenInOfflineBrowserTab?: (() => void) | undefined
 }): JSX.Element {
   const revisionId = () => props.body.revision.ref?.revisionId ?? ''
@@ -191,6 +192,8 @@ export function ArtifactDocument(props: {
             bytes={props.body.bytes}
             visible={props.visible}
             readiness={props.readiness}
+            waitForImageLayout={!props.inline}
+            onFragmentNavigation={props.onFragmentNavigation}
             onOpenInOfflineBrowserTab={props.onOpenInOfflineBrowserTab}
           />
         </Match>

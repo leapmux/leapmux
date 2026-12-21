@@ -123,6 +123,35 @@ describe('ArtifactsLibraryTabView', () => {
     expect(body.scrollTop).toBe(20)
   })
 
+  it('restores the same row action after the layout and available actions change', async () => {
+    const [mobile, narrow] = createSignal(false)
+    // eslint-disable-next-line solid/reactivity -- the component tracks the accessor returned by the mock
+    vi.spyOn(mobileLayout, 'useIsMobileLayout').mockReturnValue(mobile)
+    vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValue(create(ListArtifactsResponseSchema, {
+      artifacts: [
+        item('family'),
+      ],
+    }))
+    const view = render(() => (
+      <ArtifactsLibraryTabView visible workers={[workers[0]!]} workspaceId="ws" onOpenArtifact={vi.fn()} />
+    ))
+    const download = await screen.findByRole('button', { name: 'Download family' })
+    const body = view.container.querySelector('table')!.parentElement!
+    Object.defineProperty(body, 'clientHeight', { value: 120 })
+    const frame = deferred<FrameRequestCallback>()
+    vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((fn) => {
+      frame.resolve(fn)
+      return 1
+    })
+    download.focus()
+    expect(download).toHaveFocus()
+    narrow(true)
+    expect(screen.queryByRole('checkbox', { name: 'Select family' })).toBeNull()
+    const restore = await frame.promise
+    restore(0)
+    expect(screen.getByRole('button', { name: 'Download family' })).toHaveFocus()
+  })
+
   it('keeps the current selection when a refresh finishes after a checkbox change', async () => {
     const result = create(ListArtifactsResponseSchema, {
       artifacts: [
@@ -144,6 +173,91 @@ describe('ArtifactsLibraryTabView', () => {
     expect(screen.getByLabelText('Select second')).toBeChecked()
     expect(first).not.toBeChecked()
     expect(screen.getByText('1 selected')).toBeVisible()
+  })
+
+  it.each(['tab', 'document'])('pauses hidden %s reads and preserves the selection on return', async (surface) => {
+    const [visible, show] = createSignal(true)
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    const setVisible = (value: boolean) => {
+      if (surface === 'tab') {
+        show(value)
+      }
+      else {
+        visibility.mockReturnValue(value ? 'visible' : 'hidden')
+        document.dispatchEvent(new Event('visibilitychange'))
+      }
+    }
+    const page = (...ids: string[]) => create(ListArtifactsResponseSchema, {
+      artifacts: ids.map(id => item(id)),
+    })
+    const held = deferred<ReturnType<typeof page>>()
+    const list = vi.spyOn(workerArtifact, 'listArtifacts')
+      .mockResolvedValueOnce(page('family'))
+      .mockReturnValueOnce(held.promise)
+      .mockResolvedValueOnce(page('new', 'family'))
+    render(() => (
+      <ArtifactsLibraryTabView visible={visible()} workers={[workers[0]!]} workspaceId="ws" onOpenArtifact={vi.fn()} />
+    ))
+    const checkbox = await screen.findByLabelText('Select family')
+    fireEvent.click(checkbox)
+    invalidateArtifactHistory('A')
+    await settle()
+    expect(list).toHaveBeenCalledTimes(2)
+
+    setVisible(false)
+    try {
+      expect(list.mock.calls[1]?.[2]?.signal?.aborted).toBe(true)
+      held.resolve(page('obsolete'))
+      invalidateArtifactHistory('A')
+      await settle()
+      expect(list).toHaveBeenCalledTimes(2)
+      expect(checkbox).toBeChecked()
+      expect(screen.queryByLabelText('Select obsolete')).toBeNull()
+    }
+    finally {
+      setVisible(true)
+    }
+    await screen.findByLabelText('Select new')
+    expect(list).toHaveBeenCalledTimes(3)
+    expect(screen.getByLabelText('Select family')).toBe(checkbox)
+    expect(checkbox).toBeChecked()
+    expect(screen.getByText('1 selected')).toBeVisible()
+  })
+
+  it('clears a removed range endpoint and uses current summaries to choose the mutation', async () => {
+    let artifacts = [
+      item('d'),
+      item('c'),
+      item('b'),
+      item('a'),
+    ]
+    vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async () => create(ListArtifactsResponseSchema, { artifacts }))
+    const unhide = vi.spyOn(workerArtifact, 'unhideArtifact').mockResolvedValue(create(UnhideArtifactResponseSchema))
+    const hide = vi.spyOn(workerArtifact, 'hideArtifact').mockResolvedValue(create(HideArtifactResponseSchema))
+    const view = render(() => (
+      <ArtifactsLibraryTabView visible workers={[workers[0]!]} workspaceId="ws" onOpenArtifact={vi.fn()} />
+    ))
+    const row = (id: string) => view.container.querySelector(`[data-artifact-row="${id}"]`)!
+    fireEvent.click(await screen.findByLabelText('Select a'))
+    fireEvent.click(screen.getByLabelText('Select d'))
+    expect(screen.getByText('2 selected')).toBeVisible()
+    artifacts = [
+      item('c', true),
+      item('b'),
+      item('a'),
+    ]
+    invalidateArtifactHistory('A')
+    await settle()
+    expect(screen.queryByLabelText('Select d')).toBeNull()
+    expect(screen.getByLabelText('Select a')).toBeChecked()
+    fireEvent.click(row('c'), { shiftKey: true })
+    expect(screen.getByLabelText('Select a')).not.toBeChecked()
+    expect(screen.getByLabelText('Select c')).toBeChecked()
+    fireEvent.click(screen.getByRole('button', { name: 'Restore selected' }))
+    await settle()
+    expect(unhide).toHaveBeenCalledExactlyOnceWith('A', { artifactId: 'c' }, undefined)
+    expect(hide).not.toHaveBeenCalled()
+    expect(screen.queryByText('1 selected')).toBeNull()
   })
 
   it('keeps a selected offline Worker filter available for clearing', async () => {
@@ -178,10 +292,10 @@ describe('ArtifactsLibraryTabView', () => {
 
   it.each([true, false])('waits for all Workers before ending a partial batch with hidden=%s', async (hidden) => {
     const warn = vi.spyOn(toast, 'showWarnToast').mockReturnValue(() => {})
-    vi.spyOn(toast, 'showNotificationToast').mockImplementation(() => {})
+    const notification = vi.spyOn(toast, 'showNotificationToast').mockImplementation(() => {})
     vi.spyOn(toast, 'showInfoToast').mockReturnValue(() => {})
     let finished = false
-    vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async id => create(ListArtifactsResponseSchema, {
+    const list = vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async id => create(ListArtifactsResponseSchema, {
       artifacts: finished && id === 'B'
         ? []
         : [
@@ -195,27 +309,53 @@ describe('ArtifactsLibraryTabView', () => {
       await hold.promise
       finished = true
     }
-    vi.spyOn(workerArtifact, 'hideArtifact').mockImplementation(async (id) => {
+    const hide = vi.spyOn(workerArtifact, 'hideArtifact').mockImplementation(async (id) => {
       await mutate(id)
       return create(HideArtifactResponseSchema)
     })
-    vi.spyOn(workerArtifact, 'unhideArtifact').mockImplementation(async (id) => {
-      await mutate(id)
+    const unhide = vi.spyOn(workerArtifact, 'unhideArtifact').mockImplementation(async (id) => {
+      if (hidden)
+        await mutate(id)
+      else
+        finished = false
       return create(UnhideArtifactResponseSchema)
     })
     render(() => <ArtifactsLibraryTabView visible workers={workers} workspaceId="ws" onOpenArtifact={vi.fn()} />)
     fireEvent.click(await screen.findByLabelText('Select A'))
     fireEvent.click(screen.getByLabelText('Select B'))
+    list.mockClear()
     const button = screen.getByText(hidden ? 'Restore selected' : 'Hide selected')
+    const dispatch = hidden ? unhide : hide
     fireEvent.click(button)
     await settle()
     expect(button).toBeDisabled()
     expect(warn).not.toHaveBeenCalled()
+    expect(dispatch.mock.calls.map(([id, req]) => [id, req.artifactId]).sort()).toEqual([
+      ['A', 'A'],
+      ['B', 'B'],
+    ])
+    fireEvent.click(button)
+    expect(dispatch).toHaveBeenCalledTimes(2)
     hold.resolve()
     await settle()
     expect(warn).toHaveBeenCalledOnce()
     expect(screen.getByLabelText('Select A')).toBeChecked()
     expect(screen.queryByLabelText('Select B')).toBeNull()
+    expect(list.mock.calls.map(([id]) => id)).toEqual(['B'])
+    if (hidden) {
+      expect(notification).not.toHaveBeenCalled()
+    }
+    else {
+      expect(notification).toHaveBeenCalledOnce()
+      const undo = notification.mock.calls[0]?.[0].destination
+      expect(undo?.label).toBe('Undo')
+      undo!.run()
+      await screen.findByLabelText('Select B')
+      expect(unhide).toHaveBeenCalledExactlyOnceWith('B', { artifactId: 'B' }, undefined)
+      expect(list.mock.calls.map(([id]) => id)).toEqual(['B', 'B'])
+      expect(screen.getByLabelText('Select A')).toBeChecked()
+      expect(screen.getByLabelText('Select B')).not.toBeChecked()
+    }
   })
 
   for (const mobile of [true, false]) {
