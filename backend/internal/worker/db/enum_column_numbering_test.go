@@ -123,6 +123,7 @@ func integerEnumColumns() []integerEnumColumn {
 		{"usage_scan_cursors.agent_provider", "UPDATE usage_scan_cursors SET agent_provider = ?", "SELECT typeof(agent_provider), agent_provider FROM usage_scan_cursors", 1, slices.Max(providers), providers, false},
 		{"usage_provider_scan_prefs.agent_provider", "UPDATE usage_provider_scan_prefs SET agent_provider = ?", "SELECT typeof(agent_provider), agent_provider FROM usage_provider_scan_prefs", 1, slices.Max(providers), providers, false},
 		{"usage_provider_scan_prefs.consent", "UPDATE usage_provider_scan_prefs SET consent = ?", "SELECT typeof(consent), consent FROM usage_provider_scan_prefs", 1, 3, nil, false},
+		{"usage_quota_refresh_state.agent_provider", "UPDATE usage_quota_refresh_state SET agent_provider = ?", "SELECT typeof(agent_provider), agent_provider FROM usage_quota_refresh_state", 1, slices.Max(providers), providers, false},
 	}
 }
 
@@ -160,6 +161,7 @@ func integerEnumStore(t *testing.T) *sql.DB {
 		"INSERT INTO usage_quota_snapshots (agent_provider, account_id, bucket_key, primitive_kind, status, source_provenance, observed_at) VALUES (1, '', 'five_hour', 1, 1, 1, '2026-01-01T00:00:00.000Z')",
 		"INSERT INTO usage_scan_cursors (agent_provider, source_path) VALUES (1, '/tmp/enum.jsonl')",
 		"INSERT INTO usage_provider_scan_prefs (agent_provider, consent) VALUES (1, 1)",
+		"INSERT INTO usage_quota_refresh_state (agent_provider) VALUES (1)",
 	} {
 		_, err := store.ExecContext(t.Context(), statement)
 		require.NoError(t, err)
@@ -734,6 +736,7 @@ func TestAgentProviderColumnChecksMatchProto(t *testing.T) {
 		"usage_quota_snapshots":     "agent_provider",
 		"usage_scan_cursors":        "agent_provider",
 		"usage_provider_scan_prefs": "agent_provider",
+		"usage_quota_refresh_state": "agent_provider",
 	} {
 		_, after, found := strings.Cut(sql, "CREATE TABLE "+table+" (")
 		require.True(t, found, table)

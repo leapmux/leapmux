@@ -3,6 +3,10 @@ package usage
 import (
 	"context"
 	"fmt"
+	"log/slog"
+	"math"
+	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -19,9 +23,10 @@ import (
 const singleflightPollTimeout = 30 * time.Second
 
 type providerFetchState struct {
-	lastFetchedAt time.Time
-	retryAfter    time.Time
-	lastError     string
+	lastFetchedAt       time.Time
+	retryAfter          time.Time
+	consecutiveFailures int
+	lastError           string
 }
 
 // QuotaCollector captures passive quota observations from live session streams
@@ -63,7 +68,7 @@ func NewQuotaCollector(cfg QuotaCollectorConfig) *QuotaCollector {
 		clock = quartz.NewReal()
 	}
 	baseCtx, cancel := context.WithCancel(context.Background())
-	return &QuotaCollector{
+	c := &QuotaCollector{
 		store:               cfg.Store,
 		registry:            cfg.Registry,
 		liveLookup:          cfg.LiveLookup,
@@ -76,6 +81,21 @@ func NewQuotaCollector(cfg QuotaCollectorConfig) *QuotaCollector {
 		cancel:              cancel,
 		states:              make(map[leapmuxv1.AgentProvider]*providerFetchState),
 	}
+	if c.store != nil {
+		if persisted, err := c.store.ListQuotaRefreshStates(context.Background()); err != nil {
+			slog.Warn("failed to load persisted usage quota refresh states", "error", err)
+		} else {
+			for _, st := range persisted {
+				c.states[st.Provider] = &providerFetchState{
+					lastFetchedAt:       st.LastFetchedAt,
+					retryAfter:          st.RetryAfter,
+					consecutiveFailures: st.ConsecutiveFailures,
+					lastError:           st.LastError,
+				}
+			}
+		}
+	}
+	return c
 }
 
 // Stop cancels any in-flight detached singleflight quota polls.
@@ -116,7 +136,9 @@ func (c *QuotaCollector) RecordPassive(
 		}
 		st.lastFetchedAt = now
 		st.lastError = ""
+		persisted := *st
 		c.mu.Unlock()
+		c.persistState(ctx, provider, persisted)
 	}
 	if c.onQuotaChanged != nil {
 		c.onQuotaChanged(ctx)
@@ -273,21 +295,36 @@ func (c *QuotaCollector) refreshOne(
 			st = &providerFetchState{}
 			c.states[provider] = st
 		}
-		retryAfterCandidate := res.RetryAfter
-		if retryAfterCandidate.IsZero() && isRateLimitQuotaError(err) {
-			retryAfterCandidate = nowAfter.Add(QuotaRateLimitBackoff)
-		}
-		if !retryAfterCandidate.IsZero() && retryAfterCandidate.After(nowAfter) {
-			st.retryAfter = retryAfterCandidate.UTC()
-		}
 		if err == nil {
 			st.lastFetchedAt = nowAfter
 			st.lastError = ""
+			st.consecutiveFailures = 0
+			if explicit, ok := clampRetryAfter(res.RetryAfter, nowAfter); ok {
+				st.retryAfter = explicit
+			} else {
+				st.retryAfter = time.Time{}
+			}
 		} else {
 			st.lastError = err.Error()
+			explicit, hasExplicit := clampRetryAfter(res.RetryAfter, nowAfter)
+			if !hasExplicit {
+				if parsed, ok := parseRetryAfterFromError(err, nowAfter); ok {
+					explicit, hasExplicit = clampRetryAfter(parsed, nowAfter)
+				}
+			}
+			switch {
+			case hasExplicit:
+				st.consecutiveFailures++
+				st.retryAfter = explicit
+			case isRateLimitQuotaError(err):
+				st.consecutiveFailures++
+				st.retryAfter = nowAfter.Add(exponentialQuotaBackoff(st.consecutiveFailures))
+			}
 		}
 		retryAfter := st.retryAfter
+		persisted := *st
 		c.mu.Unlock()
+		c.persistState(pollCtx, provider, persisted)
 
 		status := &leapmuxv1.UsageQuotaRefreshStatus{
 			AgentProvider: provider,
@@ -364,6 +401,134 @@ func (c *QuotaCollector) checkCacheLocked(
 		}
 	}
 	return nil, false
+}
+
+func (c *QuotaCollector) persistState(ctx context.Context, provider leapmuxv1.AgentProvider, st providerFetchState) {
+	if c.store == nil {
+		return
+	}
+	if err := c.store.UpsertQuotaRefreshState(ctx, QuotaRefreshState{
+		Provider:            provider,
+		LastFetchedAt:       st.lastFetchedAt,
+		RetryAfter:          st.retryAfter,
+		ConsecutiveFailures: st.consecutiveFailures,
+		LastError:           st.lastError,
+	}); err != nil {
+		slog.Warn("failed to persist usage quota refresh state", "provider", provider, "error", err)
+	}
+}
+
+func clampRetryAfter(candidate, now time.Time) (time.Time, bool) {
+	if candidate.IsZero() {
+		return time.Time{}, false
+	}
+	candidate = candidate.UTC()
+	if !candidate.After(now) {
+		return time.Time{}, false
+	}
+	maxTime := now.Add(QuotaRetryAfterMax)
+	if candidate.After(maxTime) {
+		return maxTime, true
+	}
+	return candidate, true
+}
+
+func exponentialQuotaBackoff(consecutiveFailures int) time.Duration {
+	if consecutiveFailures <= 1 {
+		return QuotaBackoffInitial
+	}
+	delay := QuotaBackoffInitial
+	for i := 1; i < consecutiveFailures; i++ {
+		if delay >= QuotaBackoffMax/2 {
+			return QuotaBackoffMax
+		}
+		delay *= 2
+	}
+	if delay > QuotaBackoffMax {
+		return QuotaBackoffMax
+	}
+	return delay
+}
+
+var (
+	quotaRetryCueRe      = regexp.MustCompile(`(?i)\bretry[-_ ]?after\b`)
+	quotaRetryRFC3339Re  = regexp.MustCompile(`(?i)(?:retry[-_ ]?after|resets?[-_ ]?(?:at|on)?|try again (?:at|after))[:=\s]+(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2}))`)
+	quotaRetryHTTPDateRe = regexp.MustCompile(`(?i)retry[-_ ]?after[:=\s]+([A-Z][a-z]{2},\s+\d{2}\s+[A-Z][a-z]{2}\s+\d{4}\s+\d{2}:\d{2}:\d{2}\s+GMT)`)
+	quotaRetryGoDurRe    = regexp.MustCompile(`(?i)(?:retry[-_ ]?after|try again in|wait|backoff|resets? in)[:=\s]+((?:\d+(?:\.\d+)?(?:h|m|s|ms))+)`)
+	quotaRetryHumanDurRe = regexp.MustCompile(`(?i)(?:retry[-_ ]?after|try again in|wait|backoff|resets? in)[:=\s]+(\d+(?:\.\d+)?)\s*(hours?|hrs?|minutes?|mins?|seconds?|secs?)\b`)
+	quotaRetryBareSecsRe = regexp.MustCompile(`(?i)\bretry[-_ ]?after[:=\s]+(\d+)(?:\s*(?:$|[,.;)\]}]))`)
+)
+
+// parseRetryAfterFromError extracts an explicit retry timestamp or delay from a
+// rate-limit RPC/CLI error message. Only errors that mention retry-after or
+// match isRateLimitQuotaError are inspected so unrelated errors cannot trigger
+// a rate-limit cooldown.
+func parseRetryAfterFromError(err error, now time.Time) (time.Time, bool) {
+	if err == nil {
+		return time.Time{}, false
+	}
+	msg := err.Error()
+	if !isRateLimitQuotaError(err) && !quotaRetryCueRe.MatchString(msg) {
+		return time.Time{}, false
+	}
+	if m := quotaRetryRFC3339Re.FindStringSubmatch(msg); len(m) == 2 {
+		if ts, parseErr := time.Parse(time.RFC3339Nano, m[1]); parseErr == nil && ts.After(now) {
+			return ts.UTC(), true
+		}
+	}
+	if m := quotaRetryHTTPDateRe.FindStringSubmatch(msg); len(m) == 2 {
+		if ts, parseErr := http.ParseTime(m[1]); parseErr == nil && ts.After(now) {
+			return ts.UTC(), true
+		}
+	}
+	if m := quotaRetryHumanDurRe.FindStringSubmatch(msg); len(m) == 3 {
+		if val, parseErr := strconv.ParseFloat(m[1], 64); parseErr == nil && val > 0 && !math.IsInf(val, 0) && !math.IsNaN(val) {
+			unit := strings.ToLower(m[2])
+			var base time.Duration
+			switch {
+			case strings.HasPrefix(unit, "h"):
+				base = time.Hour
+			case strings.HasPrefix(unit, "m"):
+				base = time.Minute
+			case strings.HasPrefix(unit, "s"):
+				base = time.Second
+			}
+			if base > 0 {
+				if d := scaledQuotaDuration(val, base); d > 0 {
+					return now.Add(d), true
+				}
+			}
+		}
+	}
+	if m := quotaRetryGoDurRe.FindStringSubmatch(msg); len(m) == 2 {
+		if d, parseErr := time.ParseDuration(strings.ToLower(m[1])); parseErr == nil && d > 0 {
+			if d < time.Second {
+				d = time.Second
+			}
+			return now.Add(d), true
+		}
+	}
+	if m := quotaRetryBareSecsRe.FindStringSubmatch(msg); len(m) == 2 {
+		if secs, parseErr := strconv.ParseInt(m[1], 10, 64); parseErr == nil && secs > 0 {
+			if secs > int64(QuotaRetryAfterMax/time.Second) {
+				secs = int64(QuotaRetryAfterMax / time.Second)
+			}
+			return now.Add(time.Duration(secs) * time.Second), true
+		}
+	}
+	return time.Time{}, false
+}
+
+func scaledQuotaDuration(val float64, unit time.Duration) time.Duration {
+	maxFloat := float64(QuotaRetryAfterMax) / float64(unit)
+	if val >= maxFloat {
+		return QuotaRetryAfterMax
+	}
+	d := time.Duration(math.Ceil(val * float64(unit)))
+	if d < time.Second {
+		return time.Second
+	}
+	return d
 }
 
 func isRateLimitQuotaError(err error) bool {

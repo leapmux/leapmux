@@ -532,6 +532,57 @@ func (s *Store) ListQuotas(
 	return snapshots, accounts, nil
 }
 
+// ListQuotaRefreshStates returns persisted per-provider quota refresh cache and
+// rate-limit backoff timestamps.
+func (s *Store) ListQuotaRefreshStates(ctx context.Context) ([]QuotaRefreshState, error) {
+	rows, err := s.queries.ListUsageQuotaRefreshStates(ctx)
+	if err != nil {
+		return nil, err
+	}
+	states := make([]QuotaRefreshState, 0, len(rows))
+	for _, row := range rows {
+		st := QuotaRefreshState{
+			Provider:            row.AgentProvider,
+			ConsecutiveFailures: max(0, int(row.ConsecutiveFailures)),
+			LastError:           row.LastError,
+		}
+		if row.LastFetchedAt.Valid {
+			st.LastFetchedAt = row.LastFetchedAt.Time.UTC()
+		}
+		if row.RetryAfter.Valid {
+			st.RetryAfter = row.RetryAfter.Time.UTC()
+		}
+		states = append(states, st)
+	}
+	return states, nil
+}
+
+// UpsertQuotaRefreshState persists per-provider quota refresh cache and
+// rate-limit backoff timestamps so active cooldowns survive Worker restarts.
+func (s *Store) UpsertQuotaRefreshState(ctx context.Context, state QuotaRefreshState) error {
+	if !IsValidAgentProvider(state.Provider) {
+		return fmt.Errorf("%w: invalid agent provider %d", ErrInvalidFilter, state.Provider)
+	}
+	var lastFetchedPtr *time.Time
+	if !state.LastFetchedAt.IsZero() {
+		t := state.LastFetchedAt.UTC()
+		lastFetchedPtr = &t
+	}
+	var retryAfterPtr *time.Time
+	if !state.RetryAfter.IsZero() {
+		t := state.RetryAfter.UTC()
+		retryAfterPtr = &t
+	}
+	return s.queries.UpsertUsageQuotaRefreshState(ctx, db.UpsertUsageQuotaRefreshStateParams{
+		AgentProvider:       state.Provider,
+		LastFetchedAt:       sqltime.NewSQLiteNullTime(lastFetchedPtr),
+		RetryAfter:          sqltime.NewSQLiteNullTime(retryAfterPtr),
+		ConsecutiveFailures: max(0, int64(state.ConsecutiveFailures)),
+		LastError:           state.LastError,
+		UpdatedAt:           sqltime.NewSQLiteTime(s.clock.Now().UTC()),
+	})
+}
+
 // QueryOverview aggregates UTC-hour rollups over the requested filter window,
 // resolving catalog and override pricing dynamically at query time.
 func (s *Store) QueryOverview(

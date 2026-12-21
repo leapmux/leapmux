@@ -522,3 +522,23 @@ SET alias_target = excluded.alias_target,
 
 -- name: DeleteUsagePriceOverride :execrows
 DELETE FROM usage_price_overrides WHERE model_pattern = sqlc.arg(model_pattern);
+
+-- name: ListUsageQuotaRefreshStates :many
+SELECT * FROM usage_quota_refresh_state
+ORDER BY agent_provider ASC;
+
+-- name: UpsertUsageQuotaRefreshState :exec
+INSERT INTO usage_quota_refresh_state (
+    agent_provider, last_fetched_at, retry_after,
+    consecutive_failures, last_error, updated_at
+)
+VALUES (
+    sqlc.arg(agent_provider), sqlc.arg(last_fetched_at), sqlc.arg(retry_after),
+    sqlc.arg(consecutive_failures), sqlc.arg(last_error), sqlc.arg(updated_at)
+)
+ON CONFLICT (agent_provider) DO UPDATE
+SET last_fetched_at = excluded.last_fetched_at,
+    retry_after = excluded.retry_after,
+    consecutive_failures = excluded.consecutive_failures,
+    last_error = excluded.last_error,
+    updated_at = excluded.updated_at;

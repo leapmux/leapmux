@@ -1474,7 +1474,21 @@ CREATE TABLE usage_price_overrides (
     updated_at                     DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
 );
 
+-- Per-provider quota refresh cache and rate-limit backoff state persisted across Worker restarts.
+CREATE TABLE usage_quota_refresh_state (
+    agent_provider       INTEGER PRIMARY KEY NOT NULL
+        CHECK (typeof(agent_provider) = 'integer')
+        CHECK (agent_provider IN (1, 2, 4, 6, 8, 10, 13, 14, 15, 16, 24, 27, 28, 30, 31)),
+    last_fetched_at      DATETIME,
+    retry_after          DATETIME,
+    consecutive_failures INTEGER NOT NULL DEFAULT 0
+        CHECK (typeof(consecutive_failures) = 'integer' AND consecutive_failures >= 0),
+    last_error           TEXT NOT NULL DEFAULT '',
+    updated_at           DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+);
+
 -- +goose Down
+DROP TABLE IF EXISTS usage_quota_refresh_state;
 DROP TABLE IF EXISTS usage_price_overrides;
 DROP TABLE IF EXISTS usage_provider_scan_prefs;
 DROP TABLE IF EXISTS usage_scan_cursors;

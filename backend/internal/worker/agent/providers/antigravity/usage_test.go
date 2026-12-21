@@ -396,7 +396,7 @@ func TestAntigravityRefreshUsageQuotaCachesAccountAndStartsPostTurnCooldown(t *t
 	assert.Equal(t, int32(1), userStatusCalls.Load(), "GetUserStatus must not repeat once cached")
 	assert.Equal(t, int32(2), quotaCalls.Load())
 
-	// An immediate post-turn endTurn within 60s skips RetrieveUserQuotaSummary.
+	// An immediate post-turn endTurn within the 5m cooldown skips RetrieveUserQuotaSummary.
 	a.beginTurn(a.root)
 	require.NoError(t, a.endTurn(a.root, agent.MessageCompletionComplete))
 	a.accountRefreshWork.CloseAndWait()

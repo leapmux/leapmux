@@ -19,13 +19,28 @@ const (
 	// QuotaForceCooldown is the minimum per-Worker interval enforced between
 	// active quota refreshes even when force is true.
 	QuotaForceCooldown = 60 * time.Second
-	// QuotaRateLimitBackoff is the default cooldown applied when a provider
-	// reports a rate-limit error without an explicit RetryAfter timestamp.
-	QuotaRateLimitBackoff = 15 * time.Minute
+	// QuotaRetryAfterMax caps any explicit provider Retry-After delay so a
+	// malformed or multi-day header cannot disable refreshes indefinitely.
+	QuotaRetryAfterMax = time.Hour
+	// QuotaBackoffInitial is the starting delay for exponential backoff when a
+	// provider reports a rate-limit error without an explicit Retry-After delay.
+	QuotaBackoffInitial = 5 * time.Minute
+	// QuotaBackoffMax caps exponential rate-limit backoff (5m -> 10m -> 20m -> 40m -> 60m).
+	QuotaBackoffMax = time.Hour
 	// LiveBurnWindow is the rolling window used by LiveTracker to compute
 	// tokens_per_min and decay idle burning tabs.
 	LiveBurnWindow = 5 * time.Minute
 )
+
+// QuotaRefreshState persists per-provider quota cache and rate-limit backoff
+// timestamps across Worker restarts.
+type QuotaRefreshState struct {
+	Provider            leapmuxv1.AgentProvider
+	LastFetchedAt       time.Time
+	RetryAfter          time.Time
+	ConsecutiveFailures int
+	LastError           string
+}
 
 // RecordEventInput wraps a provider-neutral UsageRecord with Worker attribution.
 type RecordEventInput struct {

@@ -577,9 +577,22 @@ func TestQuotaCollectorForceCooldownAndInferredRateLimitBackoff(t *testing.T) {
 	}
 
 	var agyCalls atomic.Int32
+	var agySucceed atomic.Bool
 	agyPlugin := &stubUsageProvider{
 		pollFn: func(context.Context, agent.StoredSessionQuery) (agent.UsageQuotaPollResult, error) {
 			agyCalls.Add(1)
+			if agySucceed.Load() {
+				u := 0.20
+				return agent.UsageQuotaPollResult{
+					Snapshots: []agent.UsageQuotaObservation{{
+						BucketKey:        "gemini-5h",
+						Utilization:      &u,
+						Status:           leapmuxv1.UsageQuotaStatus_USAGE_QUOTA_STATUS_ALLOWED,
+						SourceProvenance: leapmuxv1.UsageQuotaProvenance_USAGE_QUOTA_PROVENANCE_ACTIVE_RPC,
+						ObservedAt:       clock.Now().UTC(),
+					}},
+				}, nil
+			}
 			// Return a rate-limit error without setting RetryAfter explicitly.
 			return agent.UsageQuotaPollResult{}, errors.New("rpc error: code = RESOURCE_EXHAUSTED desc = quota exceeded")
 		},
@@ -597,7 +610,7 @@ func TestQuotaCollectorForceCooldownAndInferredRateLimitBackoff(t *testing.T) {
 		Clock:    clock,
 	})
 
-	// Initial fetch succeeds for Claude and triggers inferred 15m backoff for Antigravity.
+	// Initial fetch succeeds for Claude and triggers initial 5m exponential backoff for Antigravity.
 	resp1, err := collector.Refresh(t.Context(), []leapmuxv1.AgentProvider{
 		leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
 		leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI,
@@ -613,7 +626,7 @@ func TestQuotaCollectorForceCooldownAndInferredRateLimitBackoff(t *testing.T) {
 		}
 	}
 	require.NotNil(t, agyStatus)
-	assert.Equal(t, now.Add(QuotaRateLimitBackoff).Format(time.RFC3339), agyStatus.RetryAfter)
+	assert.Equal(t, now.Add(5*time.Minute).Format(time.RFC3339), agyStatus.RetryAfter)
 
 	// Within QuotaForceCooldown (60s), even force=true serves Claude from cache and skips polling.
 	clock.Advance(30 * time.Second)
@@ -623,7 +636,7 @@ func TestQuotaCollectorForceCooldownAndInferredRateLimitBackoff(t *testing.T) {
 	}, true)
 	require.NoError(t, err)
 	assert.Equal(t, int32(1), claudeCalls.Load(), "force=true must honor QuotaForceCooldown")
-	assert.Equal(t, int32(1), agyCalls.Load(), "force=true must honor inferred QuotaRateLimitBackoff")
+	assert.Equal(t, int32(1), agyCalls.Load(), "force=true must honor exponential backoff")
 	for _, ps := range respCooldown.ProviderStatuses {
 		assert.True(t, ps.ServedFromCache)
 		assert.NotEmpty(t, ps.RetryAfter)
@@ -645,13 +658,237 @@ func TestQuotaCollectorForceCooldownAndInferredRateLimitBackoff(t *testing.T) {
 	}, true)
 	require.NoError(t, err)
 	assert.Equal(t, int32(2), claudeCalls.Load(), "force=true polls once QuotaForceCooldown elapses")
-	assert.Equal(t, int32(1), agyCalls.Load(), "Antigravity remains backed off during 15m window")
+	assert.Equal(t, int32(1), agyCalls.Load(), "Antigravity remains backed off during 5m window")
 
-	// Past the 15m inferred backoff: Antigravity is eligible to poll again.
-	clock.Advance(QuotaRateLimitBackoff)
-	_, err = collector.Refresh(t.Context(), []leapmuxv1.AgentProvider{
+	// Consecutive rate-limit failures double: 5m -> 10m -> 20m -> 40m -> 60m -> 60m.
+	clock.Advance(4 * time.Minute)
+	expectedDelays := []time.Duration{
+		10 * time.Minute,
+		20 * time.Minute,
+		40 * time.Minute,
+		60 * time.Minute,
+		60 * time.Minute,
+	}
+	for i, wantDelay := range expectedDelays {
+		before := clock.Now().UTC()
+		resp, refreshErr := collector.Refresh(t.Context(), []leapmuxv1.AgentProvider{
+			leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI,
+		}, false)
+		require.NoError(t, refreshErr)
+		require.Len(t, resp.ProviderStatuses, 1)
+		assert.Equal(t, int32(i+2), agyCalls.Load())
+		assert.Equal(t, before.Add(wantDelay).Format(time.RFC3339), resp.ProviderStatuses[0].RetryAfter, "failure #%d", i+2)
+		clock.Advance(wantDelay)
+	}
+
+	// A successful refresh resets consecutive failures so the next failure starts at 5m again.
+	agySucceed.Store(true)
+	respOK, err := collector.Refresh(t.Context(), []leapmuxv1.AgentProvider{
 		leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI,
 	}, false)
 	require.NoError(t, err)
-	assert.Equal(t, int32(2), agyCalls.Load())
+	assert.Empty(t, respOK.ProviderStatuses[0].RetryAfter)
+
+	clock.Advance(QuotaCacheTTL)
+	agySucceed.Store(false)
+	beforeReset := clock.Now().UTC()
+	respReset, err := collector.Refresh(t.Context(), []leapmuxv1.AgentProvider{
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI,
+	}, false)
+	require.NoError(t, err)
+	assert.Equal(t, beforeReset.Add(5*time.Minute).Format(time.RFC3339), respReset.ProviderStatuses[0].RetryAfter)
+}
+
+func TestQuotaCollectorParsesExplicitErrorRetryAfterAndClampsToOneHour(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 21, 15, 0, 0, 0, time.UTC)
+
+	cases := []struct {
+		name     string
+		errText  string
+		wantOK   bool
+		wantTime time.Time
+	}{
+		{
+			name:     "rfc3339 timestamp",
+			errText:  "429 rate limited: retry after 2026-12-21T15:12:00Z",
+			wantOK:   true,
+			wantTime: now.Add(12 * time.Minute),
+		},
+		{
+			name:     "http date header",
+			errText:  "HTTP 429 Too Many Requests (Retry-After: Mon, 21 Dec 2026 15:25:00 GMT)",
+			wantOK:   true,
+			wantTime: now.Add(25 * time.Minute),
+		},
+		{
+			name:     "go composite duration",
+			errText:  "rate_limit_exceeded: retry after 2m30s",
+			wantOK:   true,
+			wantTime: now.Add(2*time.Minute + 30*time.Second),
+		},
+		{
+			name:     "human minutes",
+			errText:  "quota exceeded, please try again in 18 minutes",
+			wantOK:   true,
+			wantTime: now.Add(18 * time.Minute),
+		},
+		{
+			name:     "bare delta seconds",
+			errText:  "HTTP 429: Retry-After: 180",
+			wantOK:   true,
+			wantTime: now.Add(180 * time.Second),
+		},
+		{
+			name:     "over one hour clamps to 1h",
+			errText:  "HTTP 429: retry after 2h30m",
+			wantOK:   true,
+			wantTime: now.Add(QuotaRetryAfterMax),
+		},
+		{
+			name:    "unrelated non-rate-limit error ignored",
+			errText: "socket dial failed after wait 30s",
+			wantOK:  false,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			parsed, ok := parseRetryAfterFromError(errors.New(tc.errText), now)
+			if !tc.wantOK {
+				assert.False(t, ok)
+				return
+			}
+			require.True(t, ok)
+			clamped, clampedOK := clampRetryAfter(parsed, now)
+			require.True(t, clampedOK)
+			assert.Equal(t, tc.wantTime, clamped)
+		})
+	}
+
+	// Explicit res.RetryAfter beyond 1h is also clamped to QuotaRetryAfterMax.
+	clock := testutil.NewQuartzMock(t)
+	clock.Set(now)
+	st, _ := openTestUsageStore(t, clock)
+
+	claudePlugin := &stubUsageProvider{
+		pollFn: func(context.Context, agent.StoredSessionQuery) (agent.UsageQuotaPollResult, error) {
+			return agent.UsageQuotaPollResult{
+				RetryAfter: now.Add(3 * time.Hour),
+			}, errors.New("HTTP 429")
+		},
+	}
+	codexPlugin := &stubUsageProvider{
+		pollFn: func(context.Context, agent.StoredSessionQuery) (agent.UsageQuotaPollResult, error) {
+			return agent.UsageQuotaPollResult{}, errors.New("429 Too Many Requests; please try again in 7 minutes")
+		},
+	}
+	reg, err := agent.NewRegistry(
+		testStubRegistration(leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, claudePlugin),
+		testStubRegistration(leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, codexPlugin),
+	)
+	require.NoError(t, err)
+
+	collector := NewQuotaCollector(QuotaCollectorConfig{
+		Store:    st,
+		Registry: reg,
+		Clock:    clock,
+	})
+	resp, err := collector.Refresh(t.Context(), []leapmuxv1.AgentProvider{
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+	}, false)
+	require.NoError(t, err)
+	byProvider := make(map[leapmuxv1.AgentProvider]*leapmuxv1.UsageQuotaRefreshStatus, len(resp.ProviderStatuses))
+	for _, ps := range resp.ProviderStatuses {
+		byProvider[ps.AgentProvider] = ps
+	}
+	assert.Equal(t, now.Add(QuotaRetryAfterMax).Format(time.RFC3339), byProvider[leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE].RetryAfter)
+	assert.Equal(t, now.Add(7*time.Minute).Format(time.RFC3339), byProvider[leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX].RetryAfter)
+}
+
+func TestQuotaCollectorPersistsCooldownAndCacheAcrossRestart(t *testing.T) {
+	t.Parallel()
+
+	clock := testutil.NewQuartzMock(t)
+	now := time.Date(2026, 12, 21, 16, 0, 0, 0, time.UTC)
+	clock.Set(now)
+	st, _ := openTestUsageStore(t, clock)
+
+	var claudeCalls atomic.Int32
+	var codexCalls atomic.Int32
+	claudePlugin := &stubUsageProvider{
+		pollFn: func(context.Context, agent.StoredSessionQuery) (agent.UsageQuotaPollResult, error) {
+			claudeCalls.Add(1)
+			return agent.UsageQuotaPollResult{}, errors.New("HTTP 429 rate limit exceeded")
+		},
+	}
+	codexPlugin := &stubUsageProvider{
+		pollFn: func(context.Context, agent.StoredSessionQuery) (agent.UsageQuotaPollResult, error) {
+			codexCalls.Add(1)
+			u := 0.5
+			return agent.UsageQuotaPollResult{
+				Snapshots: []agent.UsageQuotaObservation{{
+					BucketKey:        "five_hour",
+					Utilization:      &u,
+					Status:           leapmuxv1.UsageQuotaStatus_USAGE_QUOTA_STATUS_ALLOWED,
+					SourceProvenance: leapmuxv1.UsageQuotaProvenance_USAGE_QUOTA_PROVENANCE_ACTIVE_RPC,
+					ObservedAt:       clock.Now().UTC(),
+				}},
+			}, nil
+		},
+	}
+	reg, err := agent.NewRegistry(
+		testStubRegistration(leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, claudePlugin),
+		testStubRegistration(leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, codexPlugin),
+	)
+	require.NoError(t, err)
+
+	// Collector 1 populates both a 5m rate-limit backoff (Claude) and a fresh fetch (Codex).
+	collector1 := NewQuotaCollector(QuotaCollectorConfig{
+		Store:    st,
+		Registry: reg,
+		Clock:    clock,
+	})
+	_, err = collector1.Refresh(t.Context(), []leapmuxv1.AgentProvider{
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+	}, false)
+	require.NoError(t, err)
+	assert.Equal(t, int32(1), claudeCalls.Load())
+	assert.Equal(t, int32(1), codexCalls.Load())
+
+	// Simulate Worker restart: Collector 2 reads persisted state from the same Store.
+	clock.Advance(30 * time.Second)
+	collector2 := NewQuotaCollector(QuotaCollectorConfig{
+		Store:    st,
+		Registry: reg,
+		Clock:    clock,
+	})
+
+	// Both Claude (5m backoff) and Codex (60s force cooldown) are still served from cache even with force=true.
+	respAfterRestart, err := collector2.Refresh(t.Context(), []leapmuxv1.AgentProvider{
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+	}, true)
+	require.NoError(t, err)
+	assert.Equal(t, int32(1), claudeCalls.Load(), "persisted retryAfter must survive restart")
+	assert.Equal(t, int32(1), codexCalls.Load(), "persisted lastFetchedAt must survive restart")
+	for _, ps := range respAfterRestart.ProviderStatuses {
+		assert.True(t, ps.ServedFromCache)
+		assert.NotEmpty(t, ps.RetryAfter)
+	}
+
+	// After Claude's first 5m backoff expires, a second failure on Collector 2 doubles to 10m
+	// (proving consecutive_failures also survived restart).
+	clock.Advance(5 * time.Minute)
+	beforeSecondFail := clock.Now().UTC()
+	respSecondFail, err := collector2.Refresh(t.Context(), []leapmuxv1.AgentProvider{
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+	}, false)
+	require.NoError(t, err)
+	assert.Equal(t, int32(2), claudeCalls.Load())
+	assert.Equal(t, beforeSecondFail.Add(10*time.Minute).Format(time.RFC3339), respSecondFail.ProviderStatuses[0].RetryAfter)
 }

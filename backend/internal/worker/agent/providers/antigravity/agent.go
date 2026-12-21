@@ -28,7 +28,7 @@ const (
 	antigravityStopTimerTag            = "antigravity-stop"
 	antigravityStreamRetryFirst        = 100 * time.Millisecond
 	antigravityStreamRetryMax          = 5 * time.Second
-	antigravityQuotaRefreshCooldown    = 60 * time.Second
+	antigravityQuotaRefreshCooldown    = 5 * time.Minute
 )
 
 // Agent owns one agy process and the language server inside it. Each cascade
