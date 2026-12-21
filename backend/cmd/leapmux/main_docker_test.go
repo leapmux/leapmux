@@ -8,10 +8,12 @@
 package main
 
 import (
+	"bufio"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"syscall"
 	"testing"
 
 	"github.com/leapmux/leapmux/internal/util/testutil"
@@ -363,4 +365,36 @@ func TestDockerStartupScriptWorkerMarker(t *testing.T) {
 			assert.Contains(t, output, "daemon "+mode+" run "+strconv.Itoa(os.Getuid())+" "+marker)
 		})
 	}
+}
+
+func TestDockerStartupScriptForwardsWorkerShutdown(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	stub := filepath.Join(dir, "leapmux")
+	testutil.WriteExecutable(t, stub, `#!/bin/sh
+trap 'printf "stopped\n"; exit 0' TERM
+printf 'ready %s %s\n' "$$" "$LEAPMUX_CONTAINER_WORKER"
+while read -r line; do :; done
+`)
+	cmd := exec.CommandContext(testutil.WallClockContext(t), "/bin/sh", dockerScriptPath(t, "leapmux-start"))
+	cmd.Env = append(os.Environ(), "LEAPMUX_BIN="+stub, "LEAPMUX_MODE=worker", "HOME="+dir, "XDG_DATA_HOME=", "XDG_STATE_HOME=", "LEAPMUX_CONTAINER_WORKER=")
+	stdin, err := cmd.StdinPipe()
+	require.NoError(t, err)
+	defer func() { _ = stdin.Close() }()
+	out, err := cmd.StdoutPipe()
+	require.NoError(t, err)
+	require.NoError(t, cmd.Start())
+	defer func() {
+		if cmd.ProcessState == nil {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+	}()
+	scan := bufio.NewScanner(out)
+	require.True(t, scan.Scan(), scan.Err())
+	require.Equal(t, "ready "+strconv.Itoa(cmd.Process.Pid)+" 1", scan.Text())
+	require.NoError(t, cmd.Process.Signal(syscall.SIGTERM))
+	require.True(t, scan.Scan(), scan.Err())
+	assert.Equal(t, "stopped", scan.Text())
+	require.NoError(t, cmd.Wait())
 }

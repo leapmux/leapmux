@@ -127,10 +127,10 @@ func TestNativeRestartAuthorizationOrder(t *testing.T) {
 			})
 		}
 	}
-	for _, scenario := range []string{"foreground", "stopped", "install credentials", "decline", "missing selection", "busy", "invalid environment", "changed spec", "changed environment", "changed registration", "cancel"} {
+	for _, scenario := range []string{"foreground", "stopped", "install credentials", "decline", "missing selection", "busy", "invalid environment", "changed spec", "changed environment", "changed registration", "changed saved credentials", "unusable saved registration", "cancel"} {
 		t.Run(scenario, func(t *testing.T) {
 			role := lifecycle.RoleHub
-			if scenario == "changed registration" {
+			if scenario == "changed registration" || scenario == "changed saved credentials" || scenario == "unusable saved registration" {
 				role = lifecycle.RoleWorker
 			}
 			spec := managedModeTestSpec(t, role)
@@ -170,6 +170,15 @@ func TestNativeRestartAuthorizationOrder(t *testing.T) {
 					require.NoError(t, os.WriteFile(env, []byte("KEY: after\n"), 0600))
 				case "changed registration":
 					live.SetRegistration(lifecycle.RegistrationStatus{State: lifecycle.RegistrationUnregistered})
+				case "changed saved credentials", "unusable saved registration":
+					cfg := &workerconfig.Config{DataDir: spec.DataDirectory}
+					state, err := cfg.UsableRegistration()
+					require.NoError(t, err)
+					state.AuthToken = "replacement"
+					if scenario == "unusable saved registration" {
+						state.AuthToken = ""
+					}
+					require.NoError(t, cfg.SaveState(state))
 				default:
 					return denied
 				}
@@ -1786,6 +1795,7 @@ type preparationRecorder struct {
 	*nativeStartRecorder
 	prepare  func(servicelaunch.StartPreparation) error
 	startErr error
+	start    func(context.Context, servicelaunch.LaunchSpec) error
 }
 
 func (m *preparationRecorder) PrepareStart(_ context.Context, p servicelaunch.StartPreparation) (servicelaunch.PreparedStart, error) {
@@ -1798,6 +1808,10 @@ func (m *preparationRecorder) PrepareStart(_ context.Context, p servicelaunch.St
 
 func (m *preparationRecorder) Close() error { m.record("close"); return nil }
 func (m *preparationRecorder) Start(ctx context.Context, spec servicelaunch.LaunchSpec) error {
+	if m.start != nil {
+		m.record("start")
+		return m.start(ctx, spec)
+	}
 	if m.startErr != nil {
 		m.record("start")
 		return m.startErr
@@ -1810,7 +1824,11 @@ func TestPreparedRestartFailures(t *testing.T) {
 	for _, scenario := range []string{"drift", "missing", "changed executable", "environment", "remove boot", "remove login", "refuse install", "apply failed", "start failed", "success", "native startup", "changed attempt", "canceled"} {
 		t.Run(scenario, func(t *testing.T) {
 			spec := managedTestSpec(t)
+			installedExecutable := spec.Executable
 			args := []string{"daemon", "hub", "restart", "--data-dir", spec.DataDirectory}
+			if scenario == "apply failed" || scenario == "start failed" {
+				args = append(args, "--json")
+			}
 			m := &preparationRecorder{nativeStartRecorder: &nativeStartRecorder{t: t, installed: true}}
 			switch scenario {
 			case "drift":
@@ -1819,7 +1837,9 @@ func TestPreparedRestartFailures(t *testing.T) {
 				m.installed = false
 			case "changed executable":
 				spec.Executable = filepath.Join(t.TempDir(), "other")
-				m.installed = false
+				m.inspect = func(_ context.Context, launch servicelaunch.LaunchSpec) (servicelaunch.NativeStatus, error) {
+					return servicelaunch.NativeStatus{Installed: true, DefinitionMatches: launch.Executable == installedExecutable}, nil
+				}
 			case "environment":
 				file := filepath.Join(t.TempDir(), "service.yaml")
 				require.NoError(t, os.WriteFile(file, []byte("KEY: value\n"), 0o600))
@@ -1849,6 +1869,11 @@ func TestPreparedRestartFailures(t *testing.T) {
 				switch scenario {
 				case "success":
 					return nil
+				case "changed executable":
+					assert.True(t, plan.Configure)
+					assert.Equal(t, spec.Executable, plan.Desired.Executable)
+					assert.NotEqual(t, installedExecutable, plan.Desired.Executable)
+					return assert.AnError
 				case "apply failed":
 					m.installErr = assert.AnError
 					return nil
@@ -1903,9 +1928,11 @@ func TestPreparedRestartFailures(t *testing.T) {
 				if scenario == "success" {
 					wanted = append(wanted, "ready")
 				} else {
-					assert.Contains(t, stderr.String(), "status")
-					assert.Contains(t, stderr.String(), spec.DataDirectory)
-					assert.Contains(t, stderr.String(), spec.ConfigFile)
+					stage := "the instance stopped but startup preparation did not finish"
+					if scenario == "start failed" {
+						stage = "the instance stopped and native startup failed"
+					}
+					assertRestartFailureJSON(t, &stdout, &stderr, spec, cli.CodeInternal, stage, assert.AnError.Error())
 				}
 				assert.Equal(t, append(wanted, "close"), m.trace(), stderr.String())
 			default:
@@ -1914,6 +1941,134 @@ func TestPreparedRestartFailures(t *testing.T) {
 			}
 		})
 	}
+}
+
+func assertRestartFailureJSON(t *testing.T, stdout, stderr *bytes.Buffer, spec lifecycle.ServiceSpec, code cli.Code, stage, cause string) {
+	t.Helper()
+	var envelope struct {
+		Error struct {
+			Code    cli.Code `json:"code"`
+			Message string   `json:"message"`
+		} `json:"error"`
+	}
+	require.NoError(t, json.Unmarshal(stdout.Bytes(), &envelope), stdout.String())
+	assert.Equal(t, code, envelope.Error.Code)
+	assert.Contains(t, envelope.Error.Message, stage)
+	assert.Contains(t, envelope.Error.Message, cause)
+	assert.Contains(t, stderr.String(), stage)
+	var commands strings.Builder
+	printNextCommandsTo(&commands, serviceSelection(spec), "status", "start")
+	tips := commands.String()
+	require.Contains(t, tips, "--config")
+	require.Contains(t, tips, spec.ConfigFile)
+	require.Contains(t, tips, "--data-dir")
+	require.Contains(t, tips, spec.DataDirectory)
+	assert.Contains(t, envelope.Error.Message, tips)
+}
+
+func TestPreparedRestartWaitFailures(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{"shutdown exhausts wait", "shutdown cancellation", "stale readiness", "readiness cancellation"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(testutil.WallClockContext(t))
+			defer cancel()
+			spec := managedTestSpec(t)
+			saveManagedTestSpec(t, spec)
+			m := &preparationRecorder{nativeStartRecorder: &nativeStartRecorder{t: t, installed: true}}
+			live := m.serve(spec, lifecycle.ExecutionService)
+			m.prepare = func(_ servicelaunch.StartPreparation) error {
+				require.False(t, live.StopRequested())
+				return nil
+			}
+			var started bool
+			m.inspect = func(ctx context.Context, _ servicelaunch.LaunchSpec) (servicelaunch.NativeStatus, error) {
+				state := servicelaunch.NativeStatus{Installed: true, DefinitionMatches: true}
+				if !live.StopRequested() {
+					return state, nil
+				}
+				switch {
+				case !started && scenario == "shutdown exhausts wait":
+					<-ctx.Done()
+				case !started && scenario == "shutdown cancellation", started && scenario == "readiness cancellation":
+					cancel()
+					return state, ctx.Err()
+				}
+				return state, nil
+			}
+			m.start = func(_ context.Context, _ servicelaunch.LaunchSpec) error {
+				started = true
+				return nil
+			}
+			runners := testCLIRunners(t)
+			runners.modes.controller = nativeRecorderController(m)
+			var stdout, stderr bytes.Buffer
+			code := runCLI(ctx, []string{"daemon", "hub", "restart", "--data-dir", spec.DataDirectory, "--yes", "--timeout", "1s", "--json"}, nil, &stdout, &stderr, runners)
+			var stage, cause string
+			want := []string{"prepare", "stop", "join"}
+			errorCode := cli.CodeUnavailable
+			switch scenario {
+			case "shutdown exhausts wait":
+				stage, cause = "the instance stopped but startup preparation did not finish", context.DeadlineExceeded.Error()
+			case "shutdown cancellation":
+				stage, cause = "shutdown could not be confirmed", context.Canceled.Error()
+				errorCode = cli.CodeInternal
+			case "stale readiness":
+				stage, cause = "startup readiness timed out", context.DeadlineExceeded.Error()
+				want = append(want, "start")
+			case "readiness cancellation":
+				stage, cause = "the instance stopped and native startup failed", context.Canceled.Error()
+				errorCode = cli.CodeInternal
+				want = append(want, "start")
+			}
+			require.Equal(t, cli.ExitCode(errorCode), code, stderr.String())
+			assertRestartFailureJSON(t, &stdout, &stderr, spec, errorCode, stage, cause)
+			assert.Equal(t, append(want, "close"), m.trace())
+		})
+	}
+}
+
+func TestUnchangedBootRestartAuthorizationNotice(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("only Unix boot services use sudo")
+	}
+	spec := managedTestSpec(t)
+	saveManagedTestSpec(t, spec)
+	m := &nativeStartRecorder{t: t, installed: true}
+	live := m.serve(spec, lifecycle.ExecutionService)
+	runners := testCLIRunners(t)
+	runners.modes.controller = nativeRecorderController(m)
+	var stdout, stderr bytes.Buffer
+	const fixturePassword = "do-not-emit-fixture-password"
+	m.authorize = func(context.Context, servicelaunch.LaunchSpec) error {
+		require.False(t, live.StopRequested())
+		require.Contains(t, stderr.String(), "Starting the boot service requires sudo authorization.\n")
+		require.Empty(t, stdout.String())
+		m.record("prompt")
+		_, err := fmt.Fprintln(&stderr, "Password:")
+		return err
+	}
+	code := runCLI(t.Context(), []string{"daemon", "hub", "restart", "--data-dir", spec.DataDirectory, "--yes", "--json"}, strings.NewReader(fixturePassword+"\n"), &stdout, &stderr, runners)
+	require.Zero(t, code, stderr.String())
+	result := statusFromJSON[lifecycleActionResult](t, stdout.String())
+	require.NotNil(t, result.Stopped)
+	assert.True(t, *result.Stopped)
+	assert.Equal(t, lifecycle.StartupBoot, result.Startup)
+	assert.Equal(t, "restarted", result.Status)
+	assert.NotContains(t, stdout.String()+stderr.String(), fixturePassword)
+	assert.Equal(t, []string{"authorize", "prompt", "stop", "join", "start", "ready"}, m.trace())
+}
+
+type supervisorGapContext struct {
+	context.Context
+	waiting chan struct{}
+	once    sync.Once
+}
+
+func (c *supervisorGapContext) Done() <-chan struct{} {
+	c.once.Do(func() { close(c.waiting) })
+	return c.Context.Done()
 }
 
 func TestWorkerSupervisorGap(t *testing.T) {
@@ -1928,7 +2083,12 @@ func TestWorkerSupervisorGap(t *testing.T) {
 	require.NoError(t, old.Finish(nil))
 	release, err := lifecycle.AcquireWorkerSupervisor(spec.DataDirectory)
 	require.NoError(t, err)
-	defer func() { require.NoError(t, release()) }()
+	released := false
+	defer func() {
+		if !released {
+			require.NoError(t, release())
+		}
+	}()
 	status, err := observeLifecycleModeWithController(t.Context(), configuration, manager)
 	require.NoError(t, err)
 	assert.Equal(t, lifecycle.ProcessStarting, status.Process.State)
@@ -1939,4 +2099,45 @@ func TestWorkerSupervisorGap(t *testing.T) {
 	cancel()
 	_, err = stopLifecycleEvidence(ctx, configuration, manager, nil)
 	require.ErrorIs(t, err, context.Canceled)
+
+	gap := &supervisorGapContext{Context: testutil.WallClockContext(t), waiting: make(chan struct{})}
+	type stopResult struct {
+		active bool
+		err    error
+	}
+	stopped := make(chan stopResult, 1)
+	go func() {
+		active, err := stopLifecycleEvidence(gap, configuration, manager, nil)
+		stopped <- stopResult{active, err}
+	}()
+	select {
+	case result := <-stopped:
+		t.Fatalf("stop returned in the replacement gap: %+v", result)
+	case <-gap.waiting:
+	case <-gap.Context.Done():
+		t.Fatal("stop did not enter the replacement gap")
+	}
+	child, err := lifecycle.StartRuntime(lifecycle.RuntimeConfig{Mode: spec.Mode, DataDir: spec.DataDirectory, Execution: lifecycle.ExecutionForeground})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, child.Finish(nil)) })
+	select {
+	case <-child.StopSignal():
+	case <-gap.Context.Done():
+		t.Fatal("stop did not reach the new Worker")
+	}
+	require.NoError(t, child.Finish(nil))
+	select {
+	case result := <-stopped:
+		t.Fatalf("stop returned before the supervisor released its lock: %+v", result)
+	default:
+	}
+	require.NoError(t, release())
+	released = true
+	select {
+	case result := <-stopped:
+		require.NoError(t, result.err)
+		require.True(t, result.active)
+	case <-gap.Context.Done():
+		t.Fatal("stop did not return after supervisor release")
+	}
 }

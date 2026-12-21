@@ -29,6 +29,7 @@ import (
 	workerdb "github.com/leapmux/leapmux/internal/worker/db"
 	workerdbqueries "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/hub"
+	"github.com/leapmux/leapmux/internal/worker/service"
 	"github.com/leapmux/leapmux/internal/worker/wakelock"
 	"github.com/leapmux/leapmux/internal/workerkeys"
 	"github.com/leapmux/leapmux/lifecycle"
@@ -177,10 +178,11 @@ type ConnectionState struct {
 }
 
 type runCleanup struct {
-	setupAccount   func(context.Context) (devtools.Account, error)
-	inspectGate    *drain.Gate
-	closeDatabase  func(*sql.DB) error
-	closeDirectory func(*lifecycle.DirectoryLease) error
+	configureService func(*service.Service)
+	setupAccount     func(context.Context) (devtools.Account, error)
+	inspectGate      *drain.Gate
+	closeDatabase    func(*sql.DB) error
+	closeDirectory   func(*lifecycle.DirectoryLease) error
 }
 
 // Run starts the worker and blocks until ctx is cancelled, the Hub stops this
@@ -379,6 +381,10 @@ func run(ctx context.Context, cfg RunConfig, cleanup runCleanup) (result error) 
 		WakeLock:                wakeLockTracker,
 		ShutdownDeadline:        shutdownDeadline,
 	})
+
+	if cleanup.configureService != nil {
+		cleanup.configureService(wiring.Service)
+	}
 
 	// Track external busy-work inspections so shutdown closes and drains them
 	// before wiring.Shutdown and before the deferred database close run.

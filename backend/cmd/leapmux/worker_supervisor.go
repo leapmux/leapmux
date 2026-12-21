@@ -134,9 +134,11 @@ func readWorkerEvent(r *bufio.Reader) (workerEvent, error) {
 		valid = len(seen) == 3 && validID && (e.Action == "stop" || e.Action == "restart")
 	case "ready":
 		valid = len(seen) == 3 && e.WorkerID != "" && workerIDPattern.MatchString(e.AttemptID)
-	case "commit", "abort", "finished":
+	case "commit", "abort", "committed", "finished":
 		valid = len(seen) == 2 && validID
-	case "run", "stop", "prepared", "reserved", "refused":
+	case "refused":
+		valid = len(seen) == 1 || len(seen) == 2 && validID
+	case "run", "stop", "prepared", "reserved":
 		valid = len(seen) == 1
 	}
 	if !valid {
@@ -273,7 +275,10 @@ func (c *workerChildSession) receive(e workerEvent) bool {
 	case c.phase == "prepared" && e.Event == "run":
 		c.phase = "running"
 		close(c.run)
-	case c.phase == "preparing" && (e.Event == "reserved" || e.Event == "refused"):
+	case c.phase == "preparing" && e.OperationID == "" && (e.Event == "reserved" || e.Event == "refused"):
+		c.phase = e.Event
+		c.replies <- e.Event
+	case c.phase == "committing" && e.OperationID == c.operation && (e.Event == "committed" || e.Event == "refused"):
 		c.phase = e.Event
 		c.replies <- e.Event
 	default:
@@ -341,6 +346,7 @@ func (c *workerChildSession) prepare(ctx context.Context, action v1.WorkerLifecy
 		return nil, lifecycle.ErrOperationInUse
 	}
 	c.phase = "preparing"
+	c.operation = id
 	c.muState.Unlock()
 	if err := c.send(workerEvent{Event: "prepare", Action: verb, OperationID: id}); err != nil {
 		return nil, err
@@ -348,42 +354,72 @@ func (c *workerChildSession) prepare(ctx context.Context, action v1.WorkerLifecy
 	select {
 	case reply := <-c.replies:
 		if reply == "refused" {
-			c.muState.Lock()
-			c.phase = "ready"
-			c.muState.Unlock()
+			c.releaseRefusal()
 			return nil, lifecycle.ErrOperationInUse
 		}
+	case <-c.lifetime.Done():
+		return nil, c.lifetime.Err()
 	case <-ctx.Done():
 		go func() {
 			select {
 			case reply := <-c.replies:
 				if reply == "reserved" {
-					_ = c.decide("abort", id)
+					if err := c.sendDecision("abort", id); err != nil && c.lifetime.Err() == nil {
+						log.Printf("Cannot abort the Worker reservation: %v", err)
+					}
 				} else {
-					c.muState.Lock()
-					c.phase = "ready"
-					c.muState.Unlock()
+					c.releaseRefusal()
 				}
 			case <-c.lifetime.Done():
 			}
 		}()
 		return nil, ctx.Err()
 	}
-	return &lifecycle.WorkerReservation{Commit: func() error { return c.decide("commit", id) }, Abort: func() error { return c.decide("abort", id) }}, nil
+	return &lifecycle.WorkerReservation{
+		Commit: func() error { return c.commit(id) },
+		Abort:  func() error { return c.sendDecision("abort", id) },
+	}, nil
 }
 
-func (c *workerChildSession) decide(event, id string) error {
+func (c *workerChildSession) releaseRefusal() {
 	c.muState.Lock()
 	defer c.muState.Unlock()
-	if c.phase != "reserved" {
+	c.phase, c.operation = "ready", ""
+}
+
+func (c *workerChildSession) sendDecision(event, id string) error {
+	c.muState.Lock()
+	defer c.muState.Unlock()
+	if c.phase != "reserved" || c.operation != id {
 		return errWorkerProtocol
 	}
-	c.phase = "ready"
-	if event == "commit" {
-		c.phase = "committed"
-		c.operation = id
+	if err := c.send(workerEvent{Event: event, OperationID: id}); err != nil {
+		return err
 	}
-	return c.send(workerEvent{Event: event, OperationID: id})
+	if event == "commit" {
+		c.phase = "committing"
+	} else {
+		c.phase, c.operation = "ready", ""
+	}
+	return nil
+}
+
+func (c *workerChildSession) commit(id string) error {
+	if err := c.sendDecision("commit", id); err != nil {
+		return err
+	}
+	// After sending a decision, only the supervisor can determine its outcome.
+	// A caller disconnect cannot withdraw the operation.
+	select {
+	case reply := <-c.replies:
+		if reply == "refused" {
+			c.releaseRefusal()
+			return lifecycle.ErrWorkerCommitRefused
+		}
+		return nil
+	case <-c.lifetime.Done():
+		return c.lifetime.Err()
+	}
 }
 
 func (c *workerChildSession) finish() error {
@@ -419,10 +455,25 @@ func (p *workerProcess) read(input *os.File) {
 	}
 }
 
+var errParkedWorkerLost = errors.New("the parked Worker exited or lost its control connection before commit")
+
 func (p *workerProcess) next(ctx context.Context) (workerEvent, error) {
+	return p.nextWhileParked(ctx, nil)
+}
+
+func (p *workerProcess) nextWhileParked(ctx context.Context, parked *workerProcess) (workerEvent, error) {
+	var parkedEvents <-chan workerEvent
+	var parkedDone <-chan struct{}
+	if parked != nil {
+		parkedEvents, parkedDone = parked.events, parked.done
+	}
 	select {
 	case <-ctx.Done():
 		return workerEvent{}, ctx.Err()
+	case <-parkedEvents:
+		return workerEvent{}, errParkedWorkerLost
+	case <-parkedDone:
+		return workerEvent{}, errParkedWorkerLost
 	case e, ok := <-p.events:
 		if !ok {
 			if p.readErr != nil {
@@ -431,6 +482,17 @@ func (p *workerProcess) next(ctx context.Context) (workerEvent, error) {
 			return workerEvent{}, io.EOF
 		}
 		return e, ctx.Err()
+	}
+}
+
+func (p *workerProcess) parkedAlive() bool {
+	select {
+	case <-p.done:
+		return false
+	case <-p.events:
+		return false
+	default:
+		return true
 	}
 }
 
@@ -472,6 +534,22 @@ func (p *workerProcess) join(stop bool, timeout time.Duration) error {
 	return errors.Join(err, p.waitErr, p.readErr)
 }
 
+// stopWorkerProcesses cancels and joins both owned children under one deadline.
+func stopWorkerProcesses(active, parked *workerProcess, deadline time.Time) error {
+	if parked == nil {
+		if active == nil {
+			return nil
+		}
+		return active.join(true, time.Until(deadline))
+	}
+	if active == nil {
+		return parked.join(true, time.Until(deadline))
+	}
+	parkedResult := make(chan error, 1)
+	go func() { parkedResult <- parked.join(true, time.Until(deadline)) }()
+	return errors.Join(active.join(true, time.Until(deadline)), <-parkedResult)
+}
+
 type workerSupervisor struct {
 	executable   string
 	launch       workerEvent
@@ -479,6 +557,7 @@ type workerSupervisor struct {
 	registration *workerconfig.State
 	command      func(string) *exec.Cmd
 	onReady      func()
+	onJoin       func()
 }
 
 func (s *workerSupervisor) checkRegistration() error {
@@ -534,10 +613,8 @@ func (s *workerSupervisor) park(ctx context.Context, operation string) (*workerP
 	if err == nil {
 		_, err = p.expect(ctx, "prepared")
 	}
-	if err = errors.Join(err, closeErr); err != nil {
-		return nil, errors.Join(err, p.join(true, workerPreparationTimeout))
-	}
-	return p, nil
+	// The caller must join any started process, even when preflight fails.
+	return p, errors.Join(err, closeErr)
 }
 
 func (s *workerSupervisor) start(ctx context.Context, p *workerProcess) error {
@@ -565,7 +642,9 @@ func (s *workerSupervisor) start(ctx context.Context, p *workerProcess) error {
 	if err != nil {
 		return err
 	}
-	if status.Process.PID == nil || *status.Process.PID != p.cmd.Process.Pid || status.Attempt.ID == nil || *status.Attempt.ID != ready.AttemptID ||
+	instance := lifecycle.NewInstanceID(lifecycle.CurrentAccountID(), lifecycle.RoleWorker, s.launch.DataDir).String()
+	if status.InstanceID == nil || *status.InstanceID != instance ||
+		status.Process.PID == nil || *status.Process.PID != p.cmd.Process.Pid || status.Attempt.ID == nil || *status.Attempt.ID != ready.AttemptID ||
 		status.Execution == nil || *status.Execution != s.execution || status.Registration.WorkerID == nil || *status.Registration.WorkerID != ready.WorkerID ||
 		ready.WorkerID != s.registration.WorkerID || status.Registration.State != lifecycle.RegistrationRegistered ||
 		status.Readiness == nil || *status.Readiness != lifecycle.ReadinessReady || status.Process.State != lifecycle.ProcessRunning {
@@ -580,11 +659,9 @@ func (s *workerSupervisor) start(ctx context.Context, p *workerProcess) error {
 
 func (s *workerSupervisor) run(ctx context.Context) (result error) {
 	active, err := s.park(ctx, "")
-	if err != nil {
-		return err
-	}
 	var parked *workerProcess
 	var unlock func()
+	var shutdownDeadline time.Time
 	release := func() {
 		if unlock != nil {
 			unlock()
@@ -599,13 +676,24 @@ func (s *workerSupervisor) run(ctx context.Context) (result error) {
 		parked = nil
 		return err
 	}
-	defer func() {
-		if active != nil {
-			result = errors.Join(result, active.join(true, lifecycle.ShutdownTimeout))
+	withdraw := func() {
+		cleanupErr := discard()
+		release()
+		if cleanupErr != nil {
+			log.Printf("Cannot discard the Worker replacement: %v", cleanupErr)
 		}
-		result = errors.Join(result, discard())
+	}
+	defer func() {
+		if shutdownDeadline.IsZero() {
+			shutdownDeadline = time.Now().Add(lifecycle.ShutdownTimeout)
+		}
+		result = errors.Join(result, stopWorkerProcesses(active, parked, shutdownDeadline))
 		release()
 	}()
+	if err != nil {
+		shutdownDeadline = time.Now().Add(workerPreparationTimeout)
+		return err
+	}
 	for {
 		if err := s.start(ctx, active); err != nil {
 			return err
@@ -632,8 +720,14 @@ func (s *workerSupervisor) run(ctx context.Context) (result error) {
 					err = s.checkRegistration()
 				}
 			}
+			if ctx.Err() != nil {
+				return errors.Join(err, ctx.Err())
+			}
+			if err == nil && parked != nil && !parked.parkedAlive() {
+				err = errParkedWorkerLost
+			}
 			if err != nil {
-				release()
+				withdraw()
 				if err := active.send(workerEvent{Event: "refused"}); err != nil {
 					return err
 				}
@@ -642,7 +736,11 @@ func (s *workerSupervisor) run(ctx context.Context) (result error) {
 			if err := active.send(workerEvent{Event: "reserved"}); err != nil {
 				return err
 			}
-			decision, err := active.next(ctx)
+			decision, err := active.nextWhileParked(ctx, parked)
+			if errors.Is(err, errParkedWorkerLost) {
+				withdraw()
+				decision, err = active.next(ctx)
+			}
 			if err != nil {
 				return err
 			}
@@ -650,30 +748,59 @@ func (s *workerSupervisor) run(ctx context.Context) (result error) {
 				return errWorkerProtocol
 			}
 			if decision.Event == "abort" {
-				if err := discard(); err != nil {
-					return err
-				}
-				release()
+				withdraw()
 				continue
 			}
 			if decision.Event != "commit" {
 				return errWorkerProtocol
 			}
-			drain, cancel := context.WithTimeout(ctx, lifecycle.ShutdownTimeout)
-			finished, err := active.expect(drain, "finished")
-			deadline, _ := drain.Deadline()
-			cancel()
-			if err != nil || finished.OperationID != req.OperationID {
-				err = errors.Join(err, errWorkerProtocol, active.join(true, time.Until(deadline)))
-				active = nil
+			registrationErr := s.checkRegistration()
+			if err := ctx.Err(); err != nil {
 				return err
 			}
-			err = active.join(false, time.Until(deadline))
+			// The active decision and a candidate failure may both be ready.
+			// Check the candidate again before authorizing active shutdown.
+			if registrationErr != nil || req.Action == "restart" && (parked == nil || !parked.parkedAlive()) {
+				withdraw()
+				if err := active.send(workerEvent{Event: "refused", OperationID: req.OperationID}); err != nil {
+					return err
+				}
+				continue
+			}
+			if err := active.send(workerEvent{Event: "committed", OperationID: req.OperationID}); err != nil {
+				return err
+			}
+			drain, cancel := context.WithTimeout(ctx, lifecycle.ShutdownTimeout)
+			finished, err := active.expect(drain, "finished")
+			shutdownDeadline, _ = drain.Deadline()
+			cancel()
+			if ctx.Err() != nil && errors.Is(err, ctx.Err()) {
+				return err
+			}
+			if err != nil || finished.OperationID != req.OperationID {
+				return errors.Join(err, errWorkerProtocol)
+			}
+			// The active child has finished its application shutdown. Cancellation
+			// still needs to stop the parked child if the old process has not exited.
+			joined := make(chan error, 1)
+			go func(process *workerProcess, deadline time.Time) {
+				joined <- process.join(false, time.Until(deadline))
+			}(active, shutdownDeadline)
 			active = nil
+			if s.onJoin != nil {
+				s.onJoin()
+			}
+			select {
+			case err = <-joined:
+			case <-ctx.Done():
+				err = errors.Join(stopWorkerProcesses(nil, parked, shutdownDeadline), <-joined)
+				parked = nil
+			}
 			if err != nil || ctx.Err() != nil || parked == nil {
 				return errors.Join(err, ctx.Err())
 			}
 			active, parked = parked, nil
+			shutdownDeadline = time.Time{}
 			break
 		}
 	}

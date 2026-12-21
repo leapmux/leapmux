@@ -15,6 +15,7 @@ import type { KeyPinStore, ResolvedKeyPin, WorkerKeyPinSnapshot } from './keyPin
 import type { WorkerKeyBundle } from './workerKeyBundle'
 import type { EncryptionMode } from '~/generated/proto/leapmux/v1/channel_pb'
 import { MAX_CHUNK_SIZE, MAX_CONFIGURABLE_MESSAGE_SIZE } from '~/generated/contracts/wire'
+import { KeyPinConflictError } from './browserStorage'
 import { ChannelError } from './channelError'
 import { FIRST_REQUEST_ID } from './channelSessionProtocol'
 import { formatErrorMessage } from './errors'
@@ -326,6 +327,8 @@ export class ChannelOpen<T extends OpeningChannel = OpeningChannel> {
     ) {
       throw err
     }
+    const keyPinRejected = err instanceof KeyPinRejectedError
+      || (mode === 'pinned' && (err instanceof KeyPinMissingReviewError || err instanceof KeyPinConflictError))
     throw err instanceof ChannelError
       ? err
       : new ChannelError(
@@ -333,9 +336,7 @@ export class ChannelOpen<T extends OpeningChannel = OpeningChannel> {
           err instanceof Error
             ? err.message
             : formatErrorMessage(err),
-          err instanceof KeyPinRejectedError
-            ? { keyPinRejected: true }
-            : undefined,
+          { keyPinRejected },
         )
   }
 }

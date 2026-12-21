@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"runtime"
 	"strconv"
 	"time"
 
+	"github.com/coder/quartz"
 	"google.golang.org/protobuf/proto"
 
 	v1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -55,7 +57,7 @@ type stagedRefresh struct {
 	build      *v1.BuildInfo
 	done       chan struct{}
 	cancel     context.CancelFunc
-	handoff    bool
+	claimed    bool
 	cleanupErr error
 }
 
@@ -147,7 +149,7 @@ func (s *Supervisor) DiscardSshWorkerRefresh(ctx context.Context, c ReviewChanne
 		return nil
 	}
 	stage := h.stagedRefresh
-	if stage == nil || stage.scope != key || stage.id != id || stage.handoff {
+	if stage == nil || stage.scope != key || stage.id != id || stage.claimed {
 		s.mu.Unlock()
 		return errCleanupUnconfirmed
 	}
@@ -165,17 +167,21 @@ func (s *Supervisor) DiscardSshWorkerRefresh(ctx context.Context, c ReviewChanne
 }
 
 func (s *Supervisor) finishStage(h *managedHost, stage *stagedRefresh) {
-	defer s.wg.Done()
 	stage.cancel()
 	if stage.session != nil {
 		stage.cleanupErr = stage.session.finishRefresh()
 	}
+	s.retireStage(h, stage, true)
+}
+
+func (s *Supervisor) retireStage(h *managedHost, stage *stagedRefresh, retainCleanup bool) {
+	defer s.wg.Done()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if h.stagedRefresh == stage {
 		h.stagedRefresh = nil
 	}
-	if seq := s.refreshSequences[stage.scope]; seq != nil {
+	if seq := s.refreshSequences[stage.scope]; retainCleanup && seq != nil {
 		result := &refreshResult{err: stage.cleanupErr}
 		seq.results[stage.id] = result
 		key, id := stage.scope, stage.id
@@ -237,19 +243,19 @@ func (s *Supervisor) StageSshWorkerRefresh(ctx context.Context, spec HostSpec, c
 	expiry := s.clock.AfterFunc(2*time.Minute, cancel, "ssh refresh review")
 	stage.ready = true
 	s.mu.Unlock()
-	go func() {
-		<-lifetime.Done()
-		expiry.Stop("ssh refresh review")
-		s.mu.Lock()
-		handed := stage.handoff
-		s.mu.Unlock()
-		if handed {
-			s.wg.Done()
-			return
-		}
-		s.finishStage(h, stage)
-	}()
+	go s.waitForStageCleanup(h, stage, expiry)
 	return build, nil
+}
+
+func (s *Supervisor) waitForStageCleanup(h *managedHost, stage *stagedRefresh, expiry *quartz.Timer) {
+	<-stage.ctx.Done()
+	expiry.Stop("ssh refresh review")
+	s.mu.Lock()
+	claimed := stage.claimed
+	s.mu.Unlock()
+	if !claimed {
+		s.finishStage(h, stage)
+	}
 }
 
 func (s *Supervisor) reviewedExec(ctx context.Context, cfg *v1.SshHostConfig) (*AttemptExecConfig, func()) {
@@ -320,8 +326,7 @@ func (s *Supervisor) ApplyReviewedLifecycle(ctx context.Context, spec HostSpec, 
 			s.mu.Unlock()
 			return reply
 		}
-		stage.handoff = true
-		h.stagedRefresh = nil
+		stage.claimed = true
 		stage.cancel()
 	} else if stage != nil {
 		s.mu.Unlock()
@@ -332,9 +337,10 @@ func (s *Supervisor) ApplyReviewedLifecycle(ctx context.Context, spec HostSpec, 
 	s.wg.Add(1)
 	s.mu.Unlock()
 	defer s.wg.Done()
+	var dispatched bool
 	defer func() {
 		s.mu.Lock()
-		reservation.noReconnect = reply.Outcome == v1.WorkerLifecycleOutcome_WORKER_LIFECYCLE_OUTCOME_UNCONFIRMED || reply.Outcome == v1.WorkerLifecycleOutcome_WORKER_LIFECYCLE_OUTCOME_STOPPED || reply.Outcome == v1.WorkerLifecycleOutcome_WORKER_LIFECYCLE_OUTCOME_START_FAILED
+		reservation.noReconnect = dispatched && (reply.Outcome == v1.WorkerLifecycleOutcome_WORKER_LIFECYCLE_OUTCOME_UNCONFIRMED || reply.Outcome == v1.WorkerLifecycleOutcome_WORKER_LIFECYCLE_OUTCOME_STOPPED || reply.Outcome == v1.WorkerLifecycleOutcome_WORKER_LIFECYCLE_OUTCOME_START_FAILED)
 		h.lifecycle = nil
 		close(reservation.done)
 		s.mu.Unlock()
@@ -349,40 +355,52 @@ func (s *Supervisor) ApplyReviewedLifecycle(ctx context.Context, spec HostSpec, 
 	var reader *bufio.Reader
 	var err error
 	if stage != nil {
+		defer func() {
+			if dispatched {
+				_ = proc.GracefulClose(10 * time.Second)
+				s.retireStage(h, stage, false)
+			} else {
+				s.finishStage(h, stage)
+				if stage.cleanupErr != nil {
+					reply.Outcome = v1.WorkerLifecycleOutcome_WORKER_LIFECYCLE_OUTCOME_UNCONFIRMED
+				}
+			}
+		}()
 		if !c.valid() || ctx.Err() != nil {
-			_ = stage.session.finishRefresh()
 			return reply
 		}
+		stop := attachDetachableCancel(sendCtx, stage.session.cancelRefresh)
+		defer stop()
 		proc, reader, err = stage.session.ExecBridge(stage.path)
 	} else {
 		cfg, cleanup := s.reviewedExec(sendCtx, spec.Config)
 		defer cleanup()
-		cmd := s.installedBridgeCommand(spec)
-		proc, err = s.runner.StartBridgeWithConfig(sendCtx, spec.Config, cmd, cfg)
+		proc, err = s.runner.StartBridgeWithConfig(sendCtx, spec.Config, s.installedBridgeCommand(spec, true), cfg)
 		if err == nil {
+			defer func() { _ = proc.Close(); _ = proc.Wait() }()
+			stop := context.AfterFunc(sendCtx, func() { _ = proc.Close() })
+			defer stop()
 			reader = bufio.NewReaderSize(proc.Stdout, 64<<10)
+			err = readReviewedCapability(proc, reader)
 		}
 	}
 	if err != nil {
-		reply.SshError = ErrorCodeOf(err)
+		reply.SshError = reviewedRefusalCode(err)
 		return reply
 	}
-	defer func() { _ = proc.Close(); _ = proc.Wait() }()
-	stop := context.AfterFunc(sendCtx, func() { _ = proc.Close() })
-	defer stop()
 	s.mu.Lock()
-	valid := ctx.Err() == nil && s.matchesReviewedLocked(h, spec, c, req.Target)
+	valid := ctx.Err() == nil && sendCtx.Err() == nil && s.matchesReviewedLocked(h, spec, c, req.Target)
 	s.mu.Unlock()
 	if !valid {
 		return reply
 	}
-	result, err := sendReviewedLifecycle(proc, reader, request)
+	var result ReviewedLifecycleReply
+	result, dispatched, err = sendReviewedLifecycle(proc, reader, request)
 	if err != nil {
-		code := ErrorCodeOf(err)
-		if code != 0 {
-			reply.SshError = code
-		} else if !errors.Is(err, errMissingHelper) {
+		if dispatched {
 			reply.Outcome = v1.WorkerLifecycleOutcome_WORKER_LIFECYCLE_OUTCOME_UNCONFIRMED
+		} else {
+			reply.SshError = reviewedRefusalCode(err)
 		}
 		return reply
 	}
@@ -391,34 +409,54 @@ func (s *Supervisor) ApplyReviewedLifecycle(ctx context.Context, spec HostSpec, 
 	return reply
 }
 
-var errMissingHelper = errors.New("the remote helper is unavailable")
+func reviewedRefusalCode(err error) v1.SshErrorCode {
+	switch code := ErrorCodeOf(err); code {
+	case v1.SshErrorCode_SSH_ERROR_CODE_AUTH_REQUIRED, v1.SshErrorCode_SSH_ERROR_CODE_AUTH_FAILED,
+		v1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN, v1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED:
+		return code
+	default:
+		return v1.SshErrorCode_SSH_ERROR_CODE_UNSPECIFIED
+	}
+}
 
-func sendReviewedLifecycle(proc *BridgeProcess, reader *bufio.Reader, request ReviewedLifecycleRequest) (ReviewedLifecycleReply, error) {
+func readReviewedCapability(proc *BridgeProcess, reader *bufio.Reader) error {
+	_, err := readReviewedBuild(func() (string, error) {
+		return readSessionLineLimit(reader, 64<<10, true)
+	})
+	if errors.Is(err, io.EOF) {
+		// OpenSSH can close stdout before its final diagnostic reaches stderr.
+		_ = proc.GracefulClose(DefaultPersistentCloseTimeout)
+		return ClassifyStderr(proc.Stderr(), err)
+	}
+	return err
+}
+
+func sendReviewedLifecycle(proc *BridgeProcess, reader *bufio.Reader, request ReviewedLifecycleRequest) (ReviewedLifecycleReply, bool, error) {
 	var reply ReviewedLifecycleReply
 	data, err := json.Marshal(request)
 	if err != nil || len(data) >= 64<<10 {
-		return reply, errMissingHelper
+		return reply, false, errors.New("invalid SSH Worker request")
 	}
-	_, writeErr := proc.Stdin.Write(append(data, '\n'))
+	data = append(data, '\n')
+	written, writeErr := proc.Stdin.Write(data)
 	_ = proc.Stdin.Close()
-	line, err := readSessionLineLimit(reader, 64<<10, true)
-	if line == "LMX_NO_BINARY" {
-		return reply, errMissingHelper
+	// A helper cannot act on an incomplete line. The staged shell still
+	// owns cleanup and can report removal after it sees EOF.
+	if written != len(data) {
+		return reply, false, ClassifyStderr(proc.Stderr(), errors.Join(io.ErrShortWrite, writeErr))
 	}
+	line, err := readSessionLineLimit(reader, 64<<10, true)
 	if err != nil || writeErr != nil {
-		classified := ClassifyStderr(proc.Stderr(), errors.Join(err, writeErr))
-		if code := classified.Code; code == v1.SshErrorCode_SSH_ERROR_CODE_AUTH_REQUIRED || code == v1.SshErrorCode_SSH_ERROR_CODE_AUTH_FAILED ||
-			code == v1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN || code == v1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED {
-			return reply, classified
-		}
-		return reply, errors.New("lost SSH Worker reply")
+		return reply, true, errors.New("lost SSH Worker reply")
 	}
 	if err := strictjson.Decode([]byte(line), &reply); err != nil || reply.outcome() == 0 {
-		return reply, errors.New("invalid SSH Worker reply")
+		return reply, true, errors.New("invalid SSH Worker reply")
 	}
-	replaced := reply.Outcome == "accepted" && request.Action != "stop"
-	if replaced && !isValidHexKey(reply.ReplacementAttemptID, 32) || !replaced && reply.ReplacementAttemptID != "" || reply.Outcome == "stopped" && request.Action != "stop" {
-		return reply, errors.New("incorrect SSH Worker outcome")
+	stopping := request.Action == "stop"
+	replaced := reply.Outcome == "accepted"
+	if replaced && (stopping || !isValidHexKey(reply.ReplacementAttemptID, 32) || reply.ReplacementAttemptID == request.AttemptID) ||
+		!replaced && reply.ReplacementAttemptID != "" || reply.Outcome == "stopped" && !stopping || reply.Outcome == "start_failed" && stopping {
+		return reply, true, errors.New("incorrect SSH Worker outcome")
 	}
-	return reply, nil
+	return reply, true, nil
 }

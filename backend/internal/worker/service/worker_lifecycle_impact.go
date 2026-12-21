@@ -14,7 +14,9 @@ import (
 
 	v1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/userid"
+	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
+	"github.com/leapmux/leapmux/internal/worker/browser"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
 	"github.com/leapmux/leapmux/sshworker"
@@ -152,17 +154,22 @@ type workerImpact struct {
 	tabs      []*v1.WorkerLifecycleTab
 	shells    map[string]terminal.LifecycleShell
 	quakes    map[string]uint64
-	browsers  map[string]browserSession
+	browsers  map[string]browserEvidenceSnapshot
 	bridges   []sshworker.ActiveBridge
 	agents    map[string]agentEvidence
 	creations map[string][]byte
 }
 
+type browserEvidenceSnapshot struct {
+	session browserSession
+	state   browser.LifecycleSnapshot
+}
+
 type agentEvidence struct {
 	instance string
 	sequence uint64
-	prompts  []string
-	tasks    []string
+	prompts  map[string]string
+	tasks    map[string]lifecycleTaskEvidence
 }
 
 func (i *workerImpact) equal(other *workerImpact) bool {
@@ -185,7 +192,7 @@ func (svc *Service) inspectWorkerImpact(ctx context.Context) (*workerImpact, err
 	if err != nil || inv == nil {
 		return nil, errIncompleteImpact
 	}
-	i := &workerImpact{browsers: map[string]browserSession{}, quakes: map[string]uint64{}, agents: map[string]agentEvidence{}, creations: inv.creations}
+	i := &workerImpact{browsers: map[string]browserEvidenceSnapshot{}, quakes: map[string]uint64{}, agents: map[string]agentEvidence{}, creations: inv.creations}
 	tabs := make(map[lifecycleTabKey]*v1.WorkerLifecycleTab, len(inv.Tabs))
 	for _, tab := range inv.Tabs {
 		key := lifecycleTabKey{tab.GetTabType(), tab.GetTabId()}
@@ -233,12 +240,16 @@ func (svc *Service) inspectWorkerImpact(ctx context.Context) (*workerImpact, err
 				return nil, errIncompleteImpact
 			}
 			id := session.TabID()
-			if id == "" || i.browsers[id] != nil {
+			if _, duplicate := i.browsers[id]; id == "" || duplicate {
 				return nil, errIncompleteImpact
 			}
-			i.browsers[id] = session
+			state, err := session.LifecycleSnapshot()
+			if err != nil {
+				return nil, err
+			}
+			i.browsers[id] = browserEvidenceSnapshot{session: session, state: state}
 			key := lifecycleTabKey{v1.TabType_TAB_TYPE_BROWSER, id}
-			tabs[key] = &v1.WorkerLifecycleTab{Tab: &v1.TabIdent{TabType: key.kind, TabId: id}, Live: true}
+			tabs[key] = &v1.WorkerLifecycleTab{Tab: &v1.TabIdent{TabType: key.kind, TabId: id}, Live: state.Live}
 		}
 	}
 	if svc.sshSupervisor != nil {
@@ -268,61 +279,136 @@ func (svc *Service) inspectWorkerImpact(ctx context.Context) (*workerImpact, err
 	return i, nil
 }
 
+type lifecycleTaskEvidence struct {
+	sequence, generation, reviveCount int64
+	role                              bgtask.Role
+	status                            bgtask.Status
+	parent, child                     string
+}
+
+type lifecycleAgentRegistry struct {
+	activeTasks uint32
+	rootWorking bool
+	childStatus map[string]bgtask.Status
+	tasks       map[string]lifecycleTaskEvidence
+}
+
+// readLifecycleAgentRegistry reads one root's active registry in a single query
+// and keeps its in-memory output generations stable until the sample is copied.
+func (h *OutputHandler) readLifecycleAgentRegistry(ctx context.Context, root string, roots map[string]string) (lifecycleAgentRegistry, error) {
+	if err := ctx.Err(); err != nil {
+		return lifecycleAgentRegistry{}, err
+	}
+	meta := h.bgTaskEphemeral(root)
+	if !meta.opMu.TryLock() {
+		return lifecycleAgentRegistry{}, errIncompleteImpact
+	}
+	defer meta.opMu.Unlock()
+
+	rows, err := h.queries.ListLifecycleAgentActivity(ctx, db.ListLifecycleAgentActivityParams{
+		OwnerAgentID: root, MinFinalStatus: v1.BackgroundTaskStatus(bgtask.MinFinalStatus),
+	})
+	if err != nil {
+		return lifecycleAgentRegistry{}, err
+	}
+	snapshot := lifecycleAgentRegistry{childStatus: make(map[string]bgtask.Status), tasks: make(map[string]lifecycleTaskEvidence, len(rows))}
+	for _, row := range rows {
+		item := bgtask.Item{RowKey: row.RowKey, Role: bgtask.Role(row.Role), Status: bgtask.Status(row.Status), ChildAgentID: row.ChildAgentID, ParentAgentID: row.ParentAgentID}
+		if _, duplicate := snapshot.tasks[item.RowKey]; duplicate || row.Seq <= 0 || bgtask.ValidateRowKey(item.RowKey) != nil {
+			return lifecycleAgentRegistry{}, errIncompleteImpact
+		}
+		canonicalChild := item.Role.IsCanonicalChildActivity()
+		if canonicalChild {
+			if _, duplicate := snapshot.childStatus[item.ChildAgentID]; duplicate || item.ChildAgentID == root || roots[item.ChildAgentID] != root {
+				return lifecycleAgentRegistry{}, errIncompleteImpact
+			}
+			snapshot.childStatus[item.ChildAgentID] = item.Status
+		}
+		snapshot.tasks[item.RowKey] = lifecycleTaskEvidence{
+			sequence: row.Seq, generation: meta.rowGeneration(item.RowKey), reviveCount: row.ReviveCount,
+			role: item.Role, status: item.Status, parent: item.ParentAgentID, child: item.ChildAgentID,
+		}
+		if item.Status.IsWorking() {
+			if item.Role.CountsAsTask() {
+				if snapshot.activeTasks == math.MaxUint32 {
+					return lifecycleAgentRegistry{}, errIncompleteImpact
+				}
+				snapshot.activeTasks++
+			}
+			// The child row reports canonical child activity. The root still
+			// carries the task total for the whole registry.
+			snapshot.rootWorking = snapshot.rootWorking || !canonicalChild
+		}
+	}
+	return snapshot, ctx.Err()
+}
+
 func (i *workerImpact) inspectAgents(ctx context.Context, svc *Service, inv *LifecycleInventory, tabs map[lifecycleTabKey]*v1.WorkerLifecycleTab) error {
-	rows := map[string][]bgtask.Item{}
-	instances := map[string]string{}
+	const agentTab = v1.TabType_TAB_TYPE_AGENT
+	type runningAgent struct {
+		target agent.StopTarget
+		tasks  lifecycleAgentRegistry
+	}
+	running := make(map[string]runningAgent)
 	for _, id := range svc.Agents.ListAgentIDs() {
-		if inv.AgentRoots[id] != id || inv.archived[id] {
+		if inv.AgentRoots[id] != id || inv.archived[id] || tabs[lifecycleTabKey{agentTab, id}] == nil {
 			return errIncompleteImpact
 		}
 		target, err := svc.Agents.CaptureStopTarget(id)
 		if err != nil {
 			return err
 		}
-		items, err := svc.Output.loadActivityRows(ctx, id, svc.Output.bgTaskCache(id))
-		if err != nil || !target.IsCurrent() {
-			return errIncompleteImpact
+		snapshot, err := svc.Output.readLifecycleAgentRegistry(ctx, id, inv.AgentRoots)
+		if err != nil {
+			return err
 		}
-		rows[id] = items
-		instances[id] = target.InstanceID()
+		running[id] = runningAgent{target: target, tasks: snapshot}
 	}
 	for key, tab := range tabs {
-		if key.kind != v1.TabType_TAB_TYPE_AGENT {
+		if key.kind != agentTab {
 			continue
 		}
 		root := inv.AgentRoots[key.id]
-		if root == "" || tabs[lifecycleTabKey{key.kind, root}] == nil {
+		if root == "" || tabs[lifecycleTabKey{agentTab, root}] == nil {
 			return errIncompleteImpact
 		}
-		items, alive := rows[root]
+		current, alive := running[root]
 		tab.Activity = v1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE
 		if !alive {
 			continue
 		}
-		target, err := svc.Agents.CaptureStopTarget(root)
-		if err != nil {
-			return err
-		}
-		activity := svc.Output.activitySnapshotFrom(key.id, root, items)
-		if activity.ActiveTasks < 0 || !target.IsCurrent() || instances[root] != target.InstanceID() {
-			return errIncompleteImpact
+		inputs := activityInputs{processAlive: true}
+		if key.id == root {
+			tab.ActiveTasks = current.tasks.activeTasks
+			inputs.registryWorking = current.tasks.rootWorking
+		} else {
+			inputs.childID = key.id
+			inputs.registryWorking = current.tasks.childStatus[key.id].IsWorking()
 		}
 		st := svc.Output.activityFor(key.id, root)
 		st.mu.Lock()
-		e := agentEvidence{instance: target.InstanceID(), sequence: st.turnSeq, prompts: slices.Sorted(maps.Keys(st.pendingControl))}
+		if key.id == root {
+			inputs.hasOpenSpans = svc.Output.hasOpenRootSpans(root)
+		}
+		e := agentEvidence{instance: current.target.InstanceID(), sequence: st.turnSeq, prompts: make(map[string]string, len(st.pendingControl))}
+		for id, prompt := range st.pendingControl {
+			e.prompts[id] = prompt.claimToken
+		}
+		tab.Activity = activityStateLocked(st, inputs)
+		if len(e.prompts) != 0 {
+			tab.Activity = v1.AgentActivityState_AGENT_ACTIVITY_STATE_WAITING_FOR_USER
+		}
 		st.mu.Unlock()
 		if key.id == root {
-			for _, row := range items {
-				if row.Status.IsWorking() {
-					e.tasks = append(e.tasks, row.RowKey)
-				}
-			}
-			slices.Sort(e.tasks)
-			tab.ActiveTasks = uint32(activity.ActiveTasks)
+			e.tasks = current.tasks.tasks
 		}
 		i.agents[key.id] = e
-		tab.Live = key.id == root || activity.InterruptsWork()
-		tab.Activity = activity.State
+		tab.Live = key.id == root || tab.Activity != v1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE
+	}
+	for _, current := range running {
+		if !current.target.IsCurrent() {
+			return errIncompleteImpact
+		}
 	}
 	return ctx.Err()
 }

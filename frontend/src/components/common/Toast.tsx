@@ -11,9 +11,9 @@ const log = createLogger('toast')
 type ToastType = 'danger' | 'success'
 
 /** Show a warning toast and log the error at warn level. */
-export function showWarnToast(message: string, err?: unknown) {
+export function showWarnToast(message: string, err?: unknown, options?: { signal?: AbortSignal }) {
   log.warn(message, err)
-  return renderToast(formatErrorMessage(err, message), 'danger')
+  return renderToast(formatErrorMessage(err, message), 'danger', undefined, undefined, undefined, options?.signal)
 }
 
 /**
@@ -91,13 +91,14 @@ export const ACTION_TOAST_MS = 10_000
 
 export interface ShowInfoToastOptions {
   durationMs?: number | undefined
+  signal?: AbortSignal | undefined
   onDismiss?: (() => void) | undefined
 }
 
 /** Show an informational (success) toast, with a button when `action` is given. Returns a dismiss handle. */
 export function showInfoToast(message: string, action?: ToastAction, options?: ShowInfoToastOptions): () => void {
   const durationMs = options?.durationMs ?? (action ? ACTION_TOAST_MS : 3000)
-  return renderToast(message, 'success', durationMs, action, options?.onDismiss)
+  return renderToast(message, 'success', durationMs, action, options?.onDismiss, options?.signal)
 }
 
 /** What a notification toast shows. */
@@ -310,8 +311,11 @@ function renderToast(
   durationMs = 3000,
   action?: ToastAction,
   onDismiss?: () => void,
+  signal?: AbortSignal,
 ): () => void {
   const noop = () => {}
+  if (signal?.aborted)
+    return noop
   const message = typeof content === 'string'
     ? content
     : content.title
@@ -398,11 +402,27 @@ function renderToast(
     onDismiss?.()
   })
 
-  return () => {
+  const dismiss = () => {
     if (liveSticky.get(message) === mounted)
       liveSticky.delete(message)
     dismissToast(mounted)
   }
+  if (signal) {
+    signal.addEventListener('abort', dismiss, { once: true })
+    const observer = new MutationObserver(() => {
+      if (!mounted.isConnected || mounted.hasAttribute('data-exiting')) {
+        signal.removeEventListener('abort', dismiss)
+        observer.disconnect()
+      }
+    })
+    observer.observe(mounted, {
+      attributes: true,
+      attributeFilter: ['data-exiting'],
+    })
+    if (mounted.parentElement)
+      observer.observe(mounted.parentElement, { childList: true })
+  }
+  return dismiss
 }
 
 /**

@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -83,9 +85,16 @@ func TestUnixAuthorizationChecksRuntimeBeforeRequestingCredentials(t *testing.T)
 	}), context.Canceled)
 }
 
+func localUnixLaunchPaths(t *testing.T, spec LaunchSpec) LaunchSpec {
+	t.Helper()
+	spec.Executable = "/bin/sh"
+	spec.WorkingDirectory = t.TempDir()
+	return spec
+}
+
 func TestPreparedUnixAuthorization(t *testing.T) {
 	t.Parallel()
-	spec := LaunchSpec(testSpec())
+	spec := localUnixLaunchPaths(t, LaunchSpec(testSpec()))
 	spec.Startup = lifecycle.StartupBoot
 	commands := [][]string{{"/bin/tool", "first"}, {"/bin/tool", "second"}}
 	for _, fail := range []int{1, 2, 3, 4, 5, 6, 7, 0} {
@@ -127,6 +136,53 @@ func TestPreparedUnixAuthorization(t *testing.T) {
 				require.ErrorIs(t, err, errUnprepared)
 			}
 			assert.Equal(t, expected, calls)
+		})
+	}
+}
+
+func TestPreparedUnixStartValidatesLaunchPaths(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{"missing executable", "non-executable file", "missing working directory", "working directory is a file", "executable removed during authorization", "working directory removed during authorization"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			spec := localUnixLaunchPaths(t, LaunchSpec(testSpec()))
+			spec.Startup = lifecycle.StartupBoot
+			work := spec.WorkingDirectory
+			switch scenario {
+			case "missing executable":
+				spec.Executable = filepath.Join(work, "missing")
+			case "non-executable file":
+				spec.Executable = filepath.Join(work, "file")
+				require.NoError(t, os.WriteFile(spec.Executable, nil, 0o600))
+			case "missing working directory":
+				spec.WorkingDirectory = filepath.Join(work, "missing")
+			case "working directory is a file":
+				spec.WorkingDirectory = spec.Executable
+			case "executable removed during authorization":
+				spec.Executable = filepath.Join(work, "leapmux")
+				require.NoError(t, os.Symlink("/bin/sh", spec.Executable))
+			}
+			var calls [][]string
+			sudo := func(_ context.Context, args []string) ([]byte, error) {
+				calls = append(calls, args)
+				if len(calls) == 1 {
+					switch scenario {
+					case "executable removed during authorization":
+						require.NoError(t, os.Remove(spec.Executable))
+					case "working directory removed during authorization":
+						require.NoError(t, os.Remove(work))
+					}
+				}
+				return nil, nil
+			}
+			_, err := prepareUnixStart(t.Context(), StartPreparation{Desired: spec}, &recordingManager{}, [][]string{{"/bin/tool"}}, sudo)
+			require.ErrorContains(t, err, "launch")
+			switch scenario {
+			case "executable removed during authorization", "working directory removed during authorization":
+				assert.Equal(t, [][]string{{"-v"}, {"-n", "-l", "--", "/bin/tool"}}, calls)
+			default:
+				assert.Empty(t, calls)
+			}
 		})
 	}
 }

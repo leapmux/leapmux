@@ -496,12 +496,17 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
   }
 
   // A responsive layout change can replace the entire sidebar during review.
-  function visibleWorkerTrigger(id: string) {
-    const selector = `[data-worker-id="${CSS.escape(id)}"] button[aria-expanded]`
-    return Array.from(document.querySelectorAll<HTMLButtonElement>(selector)).find((button) => {
-      const rect = button.getClientRects()[0]
+  function firstVisibleControl(selector: string) {
+    return Array.from(document.querySelectorAll<HTMLElement>(selector)).find((control) => {
+      const rect = control.getClientRects()[0]
       return rect && rect.right > 0 && rect.left < window.innerWidth
+        && rect.bottom > 0 && rect.top < window.innerHeight && getComputedStyle(control).visibility === 'visible'
     })
+  }
+
+  function workerReviewFocus(id: string) {
+    return firstVisibleControl(`[data-worker-id="${CSS.escape(id)}"] button[aria-expanded]`)
+      ?? firstVisibleControl('[data-testid="section-header-workers-summary"]')
   }
 
   function registerWorkerButton() {
@@ -984,7 +989,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                             }
                           },
                           onDeleteAllTunnels: () => deletion.open({ kind: 'all', workerId }),
-                          workerLifecycle: props.workerLifecycle?.row(workerId, () => visibleWorkerTrigger(workerId) ?? registerWorkerButton()),
+                          workerLifecycle: props.workerLifecycle?.row(workerId, () => workerReviewFocus(workerId)),
                           onRestartHermesGateway: gatewayAction(),
                           onDevtools: () => openDevtools(canonicalRouteForWorker(props.workers, workerId)),
                           onDeregister: () => props.onDeregister(worker()),

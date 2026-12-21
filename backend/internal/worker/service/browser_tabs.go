@@ -107,6 +107,7 @@ type browserEvidence interface {
 // *browser.Session satisfies it through sessionAdapter, which only turns its
 // viewer into a browserViewer.
 type browserSession interface {
+	LifecycleSnapshot() (browser.LifecycleSnapshot, error)
 	browserLifecycle
 	browserInspector
 	browserSessionActor

@@ -1,12 +1,24 @@
+import type { LocalWorkerStatus } from '~/api/platformBridge'
+import type { BrowserState } from '~/generated/proto/leapmux/v1/browser_pb'
+import type { LayoutTab } from '~/lib/layout/state'
 import type { WorkerTrustScope } from '~/lib/workerTrustScope'
+import type { BrowserTab } from '~/stores/tab.types'
 import { create, toBinary } from '@bufbuild/protobuf'
+import { Code } from '@connectrpc/connect'
+import { fireEvent, render, screen } from '@solidjs/testing-library'
+import { createComponent, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as desktop from '~/api/platformBridge'
+import { WorkerLifecycleDialog } from '~/components/workers/WorkerLifecycleDialog'
+import { BrowserSessionStatus, BrowserStateSchema } from '~/generated/proto/leapmux/v1/browser_pb'
+import { BuildInfoSchema } from '~/generated/proto/leapmux/v1/build_info_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { SshErrorCode, SshHostSchema, SshHostState } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { GetWorkerSystemInfoResponseSchema, WorkerLaunchKind as Kind, WorkerLifecycleOutcome as Outcome, ReviewWorkerLifecycleResponseSchema, WorkerSystemService } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
 import { ChannelManagerTestHarness, decodeWireMessage } from '~/lib/channel.test-support'
+import { ChannelError } from '~/lib/channelError'
 import { deferred } from '~/test-support/async'
 import { useTestStorage } from '~/test-support/persistentStorage'
 import { createWorkerLifecycle, lifecycleAvailability } from './workerLifecycle'
@@ -14,17 +26,19 @@ import { createWorkerLifecycle, lifecycleAvailability } from './workerLifecycle'
 const rpc = vi.hoisted(() => ({
   getWorkerSystemInfo: vi.fn(),
   listSshHosts: vi.fn(),
+  trustSshHostKey: vi.fn(),
   reviewWorkerLifecycle: vi.fn(),
   applyWorkerLifecycle: vi.fn(),
   stageSshWorkerRefresh: vi.fn(),
   discardSshWorkerRefresh: vi.fn(),
   applySshWorkerLifecycle: vi.fn(),
   warn: vi.fn(),
+  info: vi.fn(),
   pin: vi.fn(),
 }))
 vi.mock('~/api/workerRpc', () => ({ workerSystem: rpc, workerSshHost: rpc }))
 vi.mock('~/components/common/Toast', () => ({
-  showInfoToast: vi.fn(),
+  showInfoToast: rpc.info,
   showWarnToast: rpc.warn,
 }))
 vi.mock('~/lib/keyPinStore', async original => ({
@@ -41,7 +55,10 @@ beforeEach(() => {
   })
   vi.useFakeTimers()
 })
-afterEach(() => vi.useRealTimers())
+afterEach(() => {
+  vi.useRealTimers()
+  vi.restoreAllMocks()
+})
 
 function fixture(kind = Kind.FOREGROUND, gateway = new AbortController()) {
   const account = new AbortController()
@@ -58,35 +75,54 @@ function fixture(kind = Kind.FOREGROUND, gateway = new AbortController()) {
     config: { target: 'host' },
     status: { runtimeId: 'r', generation: 1n, state: SshHostState.CONNECTED },
   })
+  const sshHosts = kind === Kind.SSH
+    ? [
+        { gatewayWorkerId: 'gateway', host },
+      ]
+    : []
   const target = new AbortController()
   const replacement = new AbortController()
   const operationId = '1'.repeat(32)
   const wake = vi.fn()
+  const verifyWorkerKey = vi.fn()
+  const sshActions = {
+    onConnect: vi.fn(),
+    onVerifyKey: vi.fn(),
+  }
+  const local = {
+    stopReviewed: vi.fn(),
+    error: () => null,
+    status: vi.fn<() => LocalWorkerStatus | null>(() => null),
+    pending: () => false,
+  }
+  const [online, setOnline] = createSignal(true)
+  const tabs: BrowserTab[] = []
+  const placements: Record<string, LayoutTab> = {}
+  const browsers = new Map<string, BrowserState>()
   const replacementInfo = { attemptId: 'new', restartOperationId: operationId }
   const controller = createWorkerLifecycle({
     account: () => scope,
-    workers: () => workers,
-    online: () => true,
-    sshHosts: () => kind === Kind.SSH
-      ? [
-          { gatewayWorkerId: 'gateway', host },
-        ]
-      : [],
-    sshActions: {
-      onConnect: vi.fn(),
-      onVerifyKey: vi.fn(),
-    },
-    local: {
-      stopReviewed: vi.fn(),
-      error: () => null,
-      status: () => null,
-      pending: () => false,
-    },
-    localId: () => '',
-    tabs: () => [],
+    workers: () => workers.map(worker => worker.id === 'target'
+      ? {
+          ...worker,
+          online: online(),
+        }
+      : worker),
+    online: id => id === 'target'
+      ? online()
+      : true,
+    verifyWorkerKey,
+    sshHosts: () => sshHosts,
+    sshActions,
+    local,
+    localId: () => local.status()?.workerId,
+    tabs: () => tabs,
+    browserSession: id => browsers.get(id),
     renderedTabs: () => [],
-    layoutState: () => null,
-    tabLabel: t => t.id,
+    layoutState: () => ({ tabs: placements }),
+    tabLabel: t => t.type === TabType.BROWSER
+      ? t.url ?? t.id
+      : t.id,
     workerName: id => id,
     workspaceName: id => id,
     wake,
@@ -140,7 +176,15 @@ function fixture(kind = Kind.FOREGROUND, gateway = new AbortController()) {
     wake,
     workers,
     host,
+    sshHosts,
     replacementInfo,
+    verifyWorkerKey,
+    sshActions,
+    local,
+    setOnline,
+    tabs,
+    placements,
+    browsers,
   }
 }
 
@@ -198,7 +242,9 @@ describe('createWorkerLifecycle', () => {
     await controller.confirm()
     expect(rpc.applySshWorkerLifecycle).not.toHaveBeenCalled()
     expect(rpc.applyWorkerLifecycle).not.toHaveBeenCalled()
-    expect(controller.result()?.phase).toBe('stale')
+    expect(controller.result()?.phase).toBe(change === 'pin'
+      ? 'worker-key'
+      : 'stale')
     controller.reset()
   })
 
@@ -334,6 +380,367 @@ describe('createWorkerLifecycle', () => {
       expect(rpc.warn).toHaveBeenCalledOnce()
     if (scenario !== 'success')
       expect(rpc.applySshWorkerLifecycle).not.toHaveBeenCalled()
+  })
+
+  it.each(['stale', 'unavailable', 'auth', 'rpc'] as const)('discards a staged candidate after %s refusal at submission', async (refusal) => {
+    const { controller, gateway } = fixture(Kind.SSH)
+    rpc.stageSshWorkerRefresh.mockImplementation(async (_, __, opts) => {
+      opts.assertBeforeSend(gateway.signal)
+      return {
+        build: create(BuildInfoSchema, { version: '1.0.0' }),
+      }
+    })
+    rpc.applySshWorkerLifecycle.mockImplementation(async (_, __, opts) => {
+      opts.assertBeforeSend(gateway.signal)
+      if (refusal === 'rpc')
+        throw new ChannelError('rpc', 'The host changed during review.', { code: Code.FailedPrecondition })
+      if (refusal === 'auth')
+        return { sshError: SshErrorCode.AUTH_REQUIRED, outcome: Outcome.UNAVAILABLE }
+      return {
+        outcome: refusal === 'stale'
+          ? Outcome.STALE
+          : Outcome.UNAVAILABLE,
+      }
+    })
+    controller.open('target', 'restart', true)
+    await vi.advanceTimersByTimeAsync(0)
+    const pending = controller.confirm()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(rpc.discardSshWorkerRefresh).toHaveBeenCalledExactlyOnceWith('gateway', {
+      hostId: 'h',
+      stageId: rpc.stageSshWorkerRefresh.mock.calls[0]?.[1].stageId,
+    }, expect.objectContaining({ existingOnly: true, retryUnavailable: false }))
+    await pending
+    controller.dismiss()
+    expect(rpc.applySshWorkerLifecycle).toHaveBeenCalledOnce()
+    expect(rpc.discardSshWorkerRefresh).toHaveBeenCalledOnce()
+  })
+
+  it.each(['missing', 'changed'] as const)('offers an independent Worker key review for a %s pin', async (status) => {
+    const { controller, verifyWorkerKey, account } = fixture()
+    if (status === 'missing')
+      rpc.pin.mockResolvedValue({ pin: null, removalRevision: 0 })
+    else
+      rpc.getWorkerSystemInfo.mockRejectedValue(new ChannelError('client', 'Pin refused.', { keyPinRejected: true }))
+    const row = controller.row('target', () => null)!
+    row.observe(true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(row.availability().restart).toMatch(/Verify the Worker key/)
+    expect(row.availability().verifyKey).toBeTypeOf('function')
+    expect(verifyWorkerKey).not.toHaveBeenCalled()
+    row.availability().verifyKey?.()
+    expect(verifyWorkerKey).toHaveBeenCalledWith('target', expect.objectContaining({ signal: account.signal }))
+    expect(rpc.reviewWorkerLifecycle).not.toHaveBeenCalled()
+    expect(rpc.applyWorkerLifecycle).not.toHaveBeenCalled()
+    controller.reset()
+  })
+
+  it.each([
+    'rename',
+    'projection',
+    'browser private state',
+    'tab vanishes',
+    'live browser is absent',
+  ] as const)('rejects changed impact evidence when %s', async (change) => {
+    const { controller, target, tabs, placements, browsers } = fixture()
+    const place = {
+      workerId: 'target',
+      workspaceId: 'ws',
+      tileId: 'tile',
+      position: 'a',
+      parentTabId: '',
+      nativeRootAgentId: '',
+      parentRev: 1n,
+    }
+    const tab = {
+      ...place,
+      type: TabType.BROWSER,
+      id: 'browser',
+      url: 'about:blank',
+    } satisfies BrowserTab
+    if (change !== 'projection')
+      tabs.push(tab)
+    placements.browser = { ...place, tabType: TabType.BROWSER, tabId: tab.id }
+    if (change === 'live browser is absent')
+      browsers.set(tab.id, create(BrowserStateSchema, { status: BrowserSessionStatus.READY }))
+    rpc.reviewWorkerLifecycle.mockImplementation(async (_, __, opts) => {
+      opts.assertBeforeSend(target.signal)
+      return create(ReviewWorkerLifecycleResponseSchema, {
+        attemptId: 'old',
+        reviewId: '2'.repeat(32),
+        operationId: '3'.repeat(32),
+        validForSeconds: 60,
+        tabs: change === 'live browser is absent'
+          ? []
+          : [
+              {
+                tab: { tabId: tab.id, tabType: TabType.BROWSER },
+                live: true,
+              },
+            ],
+      })
+    })
+    controller.open('target', 'stop')
+    await vi.advanceTimersByTimeAsync(0)
+    if (change !== 'live browser is absent') {
+      expect(controller.result()?.phase).toBe('review')
+      if (change === 'rename')
+        tab.url = 'https://example.com'
+      if (change === 'projection')
+        placements.browser = { ...placements.browser!, tileId: 'other-tile' }
+      if (change === 'browser private state')
+        Object.assign(tab, { boundAgentId: 'agent' })
+      if (change === 'tab vanishes')
+        tabs.pop()
+      await controller.confirm()
+    }
+    expect(controller.result()?.phase).toBe('stale')
+    expect(rpc.applyWorkerLifecycle).not.toHaveBeenCalled()
+    controller.reset()
+  })
+
+  it('observes hub presence after Stop acceptance', async () => {
+    const { controller, target, setOnline } = fixture()
+    rpc.applyWorkerLifecycle.mockImplementation(async (_, __, opts) => {
+      opts.assertBeforeSend(target.signal)
+      return { outcome: Outcome.ACCEPTED }
+    })
+    controller.open('target', 'stop')
+    await vi.advanceTimersByTimeAsync(0)
+    const pending = controller.confirm()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(controller.result()?.message).toContain('Stop accepted')
+    expect(controller.result()?.message).not.toContain('went offline')
+    setOnline(false)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(controller.result()?.message).toContain('The Worker went offline')
+    await pending
+    controller.reset()
+  })
+
+  it('dismisses an account result and cleanup warning on reset', async () => {
+    const { controller, gateway } = fixture(Kind.SSH)
+    const dismissInfo = vi.fn()
+    const dismissWarning = vi.fn()
+    rpc.info.mockImplementation((_, __, options) => options.signal.addEventListener('abort', dismissInfo))
+    rpc.warn.mockImplementation((_, __, options) => options.signal.addEventListener('abort', dismissWarning))
+    rpc.stageSshWorkerRefresh.mockImplementation(async (_, __, opts) => {
+      opts.assertBeforeSend(gateway.signal)
+      return {
+        build: create(BuildInfoSchema, { version: '1.0.0' }),
+      }
+    })
+    const response = deferred<{ outcome: Outcome }>()
+    rpc.applySshWorkerLifecycle.mockImplementation(async (_, __, opts) => {
+      opts.assertBeforeSend(gateway.signal)
+      return response.promise
+    })
+    rpc.discardSshWorkerRefresh.mockRejectedValue(new Error('cleanup failed'))
+    controller.open('target', 'restart', true)
+    await vi.advanceTimersByTimeAsync(0)
+    const pending = controller.confirm()
+    await vi.advanceTimersByTimeAsync(0)
+    controller.dismiss()
+    response.resolve({ outcome: Outcome.UNAVAILABLE })
+    await pending
+    expect(rpc.info).toHaveBeenCalledOnce()
+    expect(rpc.warn).toHaveBeenCalledOnce()
+    controller.reset()
+    expect(dismissInfo).toHaveBeenCalledOnce()
+    expect(dismissWarning).toHaveBeenCalledOnce()
+  })
+
+  it('does not install the first selection after a second row starts a review', async () => {
+    const { controller, gateway } = fixture()
+    const late = deferred<ReturnType<typeof create<typeof ReviewWorkerLifecycleResponseSchema>>>()
+    const review = rpc.reviewWorkerLifecycle.getMockImplementation()!
+    rpc.reviewWorkerLifecycle.mockImplementationOnce((...args) => {
+      void review(...args)
+      return late.promise
+    })
+    rpc.reviewWorkerLifecycle.mockImplementationOnce(async (_, __, opts) => {
+      opts.assertBeforeSend(gateway.signal)
+      return create(ReviewWorkerLifecycleResponseSchema, {
+        attemptId: 'old',
+        reviewId: '5'.repeat(32),
+        operationId: '6'.repeat(32),
+        validForSeconds: 60,
+      })
+    })
+    controller.open('target', 'stop')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(rpc.reviewWorkerLifecycle.mock.calls[0]?.[0]).toBe('target')
+    controller.open('gateway', 'stop')
+    await vi.advanceTimersByTimeAsync(0)
+    late.resolve(create(ReviewWorkerLifecycleResponseSchema))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(controller.result()?.selection.id).toBe('gateway')
+    expect(controller.result()?.phase).toBe('review')
+    expect(rpc.applyWorkerLifecycle).not.toHaveBeenCalled()
+    controller.reset()
+  })
+
+  it('discards a cancelled Stage once and ignores the late reply through the rendered dialog', async () => {
+    const { controller, gateway } = fixture(Kind.SSH)
+    const late = deferred<{ build: { version: string } }>()
+    rpc.stageSshWorkerRefresh.mockImplementation(async (_, __, opts) => {
+      opts.assertBeforeSend(gateway.signal)
+      return late.promise
+    })
+    render(() => createComponent(WorkerLifecycleDialog, { controller }))
+    controller.open('target', 'restart', true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(controller.result()?.phase).toBe('staging')
+    screen.getByRole('button', { name: 'Cancel' }).click()
+    late.resolve({
+      build: { version: '1.3.0' },
+    })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(screen.queryByTestId('worker-lifecycle-dialog')).toBeNull()
+    expect(rpc.discardSshWorkerRefresh).toHaveBeenCalledOnce()
+    expect(rpc.reviewWorkerLifecycle).not.toHaveBeenCalled()
+    expect(rpc.applySshWorkerLifecycle).not.toHaveBeenCalled()
+  })
+
+  it('starts a new installed-binary review after turning off refresh', async () => {
+    const { controller, gateway } = fixture(Kind.SSH)
+    rpc.stageSshWorkerRefresh.mockImplementation(async (_, __, opts) => {
+      opts.assertBeforeSend(gateway.signal)
+      return {
+        build: create(BuildInfoSchema, { version: '1.0.0' }),
+      }
+    })
+    render(() => createComponent(WorkerLifecycleDialog, { controller }))
+    controller.open('target', 'restart')
+    await vi.waitFor(() => expect(controller.result()?.phase).toBe('review'))
+    fireEvent.click(screen.getByTestId('worker-lifecycle-refresh'))
+    await vi.waitFor(() => expect(controller.result(), controller.result()?.message).toMatchObject({
+      phase: 'review',
+      selection: { refresh: true },
+    }))
+    const stageId = rpc.stageSshWorkerRefresh.mock.calls[0]?.[1].stageId
+    expect(stageId).toBeTruthy()
+    expect(rpc.reviewWorkerLifecycle.mock.calls[1]?.[1].stageId).toBe(stageId)
+    fireEvent.click(screen.getByTestId('worker-lifecycle-refresh'))
+    await vi.waitFor(() => expect(controller.result(), controller.result()?.message).toMatchObject({
+      phase: 'review',
+      selection: { refresh: false },
+    }))
+    expect(rpc.discardSshWorkerRefresh).toHaveBeenCalledOnce()
+    expect(rpc.reviewWorkerLifecycle.mock.calls[2]?.[1].stageId).toBe('')
+    expect(rpc.applySshWorkerLifecycle).not.toHaveBeenCalled()
+    controller.reset()
+  })
+
+  it.each(['the native instance changes', 'an SSH host links to the Worker'] as const)('refuses Desktop Stop when %s during review', async (change) => {
+    const { controller, host, local, sshHosts } = fixture(Kind.DESKTOP)
+    const status: LocalWorkerStatus = {
+      workerId: 'target',
+      enabled: true,
+      state: 'connected',
+      instanceId: 'old',
+      resetEpoch: 2,
+      errorMessage: '',
+    }
+    vi.spyOn(desktop, 'getCapabilities').mockReturnValue({
+      ...desktop.getCapabilities(),
+      mode: 'tauri-desktop-distributed',
+      localWorker: true,
+    })
+    vi.spyOn(desktop.platformBridge, 'getLocalWorkerStatus').mockResolvedValue(status)
+    local.status.mockReturnValue(status)
+    controller.open('target', 'stop')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(controller.result()?.phase).toBe('review')
+    if (change === 'the native instance changes')
+      local.status.mockReturnValue({ ...status, instanceId: 'another-instance' })
+    else
+      sshHosts.push({ gatewayWorkerId: 'gateway', host })
+    await controller.confirm()
+    expect(local.stopReviewed).not.toHaveBeenCalled()
+    expect(controller.result()?.phase).toBe('stale')
+    controller.reset()
+  })
+
+  it('dismisses a pending sent action and presents the definite replacement failure without replay', async () => {
+    const { controller, gateway } = fixture(Kind.SSH)
+    const response = deferred<{ outcome: Outcome }>()
+    let viewResult: (() => void) | undefined
+    rpc.info.mockImplementation((_, action) => viewResult = action.run)
+    rpc.applySshWorkerLifecycle.mockImplementation(async (_, __, opts) => {
+      opts.assertBeforeSend(gateway.signal)
+      return response.promise
+    })
+    render(() => createComponent(WorkerLifecycleDialog, { controller }))
+    controller.open('target', 'restart')
+    await vi.advanceTimersByTimeAsync(0)
+    screen.getByRole('button', { name: /^Restart Worker$/ }).click()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(rpc.applySshWorkerLifecycle).toHaveBeenCalledOnce()
+    screen.getByRole('button', { name: 'Dismiss' }).click()
+    expect(screen.queryByTestId('worker-lifecycle-dialog')).toBeNull()
+    response.resolve({ outcome: Outcome.START_FAILED })
+    await vi.advanceTimersByTimeAsync(0)
+    expect(viewResult).toBeTypeOf('function')
+    viewResult!()
+    expect(screen.getByRole('heading', { name: 'Restart Result' })).toBeInTheDocument()
+    expect(screen.getByText(/replacement could not start/)).toBeInTheDocument()
+    expect(rpc.applySshWorkerLifecycle).toHaveBeenCalledOnce()
+    controller.reset()
+  })
+
+  it('waits for the encrypted Discard past the normal one-second reply timeout', async () => {
+    vi.useRealTimers()
+    const h = new ChannelManagerTestHarness()
+    h.setup({
+      rpcTimeoutFn: () => 1000,
+    })
+    try {
+      const channelId = await h.openTestChannel('gateway')
+      const { readWorkerKeyPin } = await vi.importActual<typeof import('~/lib/keyPinStore')>('~/lib/keyPinStore')
+      const pin = await readWorkerKeyPin('gateway')
+      rpc.pin.mockResolvedValue(pin)
+      const { controller, gateway } = fixture(Kind.SSH)
+      rpc.stageSshWorkerRefresh.mockImplementation(async (_, __, opts) => {
+        opts.assertBeforeSend(gateway.signal)
+        return {
+          build: create(BuildInfoSchema, { version: '1.0.0' }),
+        }
+      })
+      const method = WorkerSystemService.method.discardSshWorkerRefresh
+      const sent = deferred<void>()
+      const reply = deferred<void>()
+      rpc.discardSshWorkerRefresh.mockImplementation(async (id, request, options) => {
+        await h.mgr.callWorker(id, method, request, {
+          ...options,
+          assertBeforeSend() {
+            options.assertBeforeSend(gateway.signal)
+            sent.resolve()
+          },
+        })
+        reply.resolve()
+      })
+      vi.useFakeTimers({
+        toFake: ['setTimeout', 'clearTimeout', 'Date'],
+      })
+      controller.open('target', 'restart', true)
+      await vi.advanceTimersByTimeAsync(0)
+      const stageId = rpc.stageSshWorkerRefresh.mock.calls[0]?.[1].stageId
+      expect(controller.result()?.phase).toBe('review')
+      controller.dismiss()
+      await sent.promise
+      await h.settle()
+      const frame = decodeWireMessage(h.mockWs.sent.at(-1)!)
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(rpc.warn).not.toHaveBeenCalled()
+      expect(rpc.discardSshWorkerRefresh).toHaveBeenCalledExactlyOnceWith('gateway', { stageId, hostId: 'h' }, expect.anything())
+      await h.sendResponseFromWorker(channelId, Number(frame.correlationId), toBinary(method.output, create(method.output)))
+      await reply.promise
+      expect(rpc.applySshWorkerLifecycle).not.toHaveBeenCalled()
+    }
+    finally {
+      h.teardown()
+    }
   })
 
   it('starts a fresh review only after the encrypted gateway finishes the long transfer', async () => {
@@ -503,17 +910,50 @@ describe('createWorkerLifecycle', () => {
     [SshErrorCode.HOST_KEY_UNKNOWN, 'key'],
     [SshErrorCode.HOST_KEY_CHANGED, 'key'],
   ] as const)('separates SSH recovery for error %s', async (sshError, phase) => {
-    const { controller, gateway } = fixture(Kind.SSH)
+    const { controller, gateway, sshActions } = fixture(Kind.SSH)
     rpc.applySshWorkerLifecycle.mockImplementation(async (_, __, opts) => {
       opts.assertBeforeSend(gateway.signal)
       return { sshError, outcome: Outcome.UNAVAILABLE }
     })
+    rpc.trustSshHostKey.mockImplementation(async (_, request, opts) => {
+      expect(request.trust).toBe(false)
+      opts.assertBeforeSend(gateway.signal)
+      return {
+        result: {
+          hostKey: { fingerprint: 'SHA256:new' },
+          errorCode: sshError,
+        },
+      }
+    })
+    render(() => createComponent(WorkerLifecycleDialog, { controller }))
     controller.open('target', 'restart')
     await vi.advanceTimersByTimeAsync(0)
     await controller.confirm()
     expect(controller.result()?.phase).toBe(phase)
     await controller.confirm()
     controller.checkAgain()
+    screen.getByRole('button', {
+      name: phase === 'auth'
+        ? 'Sign In'
+        : 'Verify Key',
+    }).click()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(screen.queryByTestId('worker-lifecycle-dialog')).toBeNull()
+    expect(sshActions.onConnect).toHaveBeenCalledTimes(phase === 'auth'
+      ? 1
+      : 0)
+    expect(sshActions.onVerifyKey).toHaveBeenCalledTimes(phase === 'key'
+      ? 1
+      : 0)
+    if (phase === 'key') {
+      expect(sshActions.onVerifyKey).toHaveBeenCalledWith(expect.objectContaining({
+        host: expect.objectContaining({
+          status: expect.objectContaining({
+            hostKey: { fingerprint: 'SHA256:new' },
+          }),
+        }),
+      }))
+    }
     expect(rpc.applySshWorkerLifecycle).toHaveBeenCalledOnce()
     expect(rpc.reviewWorkerLifecycle).toHaveBeenCalledOnce()
     controller.reset()

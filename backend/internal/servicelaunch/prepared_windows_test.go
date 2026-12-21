@@ -6,14 +6,18 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"os"
 	"strings"
+	"sync/atomic"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/lifecycle"
 )
 
@@ -95,4 +99,155 @@ func TestPreparedNativeOperation(t *testing.T) {
 	require.Error(t, op.Commit(t.Context()))
 	require.NoError(t, op.Close())
 	assert.Equal(t, 1, mutations)
+}
+
+func TestNativeHelperPreparedExchange(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{"decline", "EOF", "wrong PID", "wrong start time", "wrong account", "wrong executable", "batched extra", "separate extra", "two commits", "task logon refusal", "service logon refusal"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			ctx := testutil.WallClockContext(t)
+			boot := windowsSpec(t, lifecycle.StartupBoot)
+			login := windowsSpec(t, lifecycle.StartupLogin)
+			const parentPID, parentStart = 99, 500
+			checks := nativeHelperChecks{
+				peer: func(net.Conn) (uint32, error) {
+					if scenario == "wrong PID" {
+						return parentPID + 1, nil
+					}
+					return parentPID, nil
+				},
+				account: func(peer uint32, started uint64) (string, error) {
+					if peer != parentPID || started != parentStart || scenario == "wrong start time" {
+						return "", errors.New("the invoking process creation time differs")
+					}
+					if scenario == "wrong account" {
+						return "different", nil
+					}
+					return login.AccountID, nil
+				},
+				executable: func(path string) bool {
+					return scenario != "wrong executable" && path == login.Executable
+				},
+			}
+			var grants, installs, terminations atomic.Int32
+			entered := make(chan struct{})
+			logonRefused := syscall.Errno(1385)
+			install := func(_ context.Context, _ LaunchSpec, _ []byte) error {
+				installs.Add(1)
+				return nil
+			}
+			actions := nativeOperationActions{
+				logon: func(_ LaunchSpec, _ []byte, kind uint32) error {
+					assert.Equal(t, uint32(5), kind)
+					if scenario == "service logon refusal" {
+						return logonRefused
+					}
+					return nil
+				},
+				grant:          func(LaunchSpec, string) error { grants.Add(1); return nil },
+				installService: install,
+				installTask: func(ctx context.Context, spec LaunchSpec, password []byte) error {
+					if scenario == "task logon refusal" {
+						return logonRefused
+					}
+					return install(ctx, spec, password)
+				},
+			}
+			execute := func(ctx context.Context, request nativeOperationRequest) error {
+				if scenario == "separate extra" {
+					close(entered)
+					<-ctx.Done()
+					return ctx.Err()
+				}
+				return actions.execute(ctx, request)
+			}
+			open := func() (net.Conn, <-chan error) {
+				t.Helper()
+				client, helper := net.Pipe()
+				deadline, _ := ctx.Deadline()
+				require.NoError(t, client.SetDeadline(deadline))
+				t.Cleanup(func() { _ = client.Close() })
+				done := make(chan error, 1)
+				go func() {
+					defer func() { _ = helper.Close() }()
+					done <- serveNativeHelper(ctx, helper, parentPID, parentStart, checks, execute, func() { terminations.Add(1) })
+				}()
+				return client, done
+			}
+			task := nativeOperationRequest{Operation: nativePreparedInstallTask, Spec: login, Password: []byte("fixture-secret")}
+			service := nativeOperationRequest{Operation: nativePreparedInstallService, Spec: boot, Password: task.Password}
+			exchange := func(conn net.Conn, request nativeOperationRequest) nativeOperationReply {
+				t.Helper()
+				require.NoError(t, json.NewEncoder(conn).Encode(request))
+				var reply nativeOperationReply
+				require.NoError(t, readNativeMessage(bufio.NewReader(conn), &reply))
+				return reply
+			}
+			commit := func(conn net.Conn) nativeOperationReply {
+				t.Helper()
+				require.NoError(t, json.NewEncoder(conn).Encode(nativeDecision{Commit: true}))
+				var reply nativeOperationReply
+				require.NoError(t, readNativeMessage(bufio.NewReader(conn), &reply))
+				return reply
+			}
+			client, done := open()
+			switch scenario {
+			case "wrong PID", "wrong start time":
+				require.Error(t, <-done)
+			case "wrong account", "wrong executable":
+				require.NoError(t, json.NewEncoder(client).Encode(task))
+				require.Error(t, <-done)
+			case "decline":
+				require.Equal(t, nativeOperationReply{}, exchange(client, task))
+				require.NoError(t, json.NewEncoder(client).Encode(nativeDecision{}))
+				require.NoError(t, <-done)
+			case "EOF":
+				require.Equal(t, nativeOperationReply{}, exchange(client, task))
+				require.NoError(t, client.Close())
+				require.Error(t, <-done)
+			case "batched extra":
+				require.Equal(t, nativeOperationReply{}, exchange(client, task))
+				_, err := client.Write([]byte("{\"commit\":true}\n{\"commit\":true}\n"))
+				require.NoError(t, err)
+				require.ErrorContains(t, <-done, "invalid native helper decision")
+			case "separate extra":
+				require.Equal(t, nativeOperationReply{}, exchange(client, task))
+				require.NoError(t, json.NewEncoder(client).Encode(nativeDecision{Commit: true}))
+				select {
+				case <-ctx.Done():
+					t.Fatal("the helper did not begin the committed operation")
+				case <-entered:
+				}
+				require.NoError(t, json.NewEncoder(client).Encode(nativeDecision{Commit: true}))
+				require.Error(t, <-done)
+				assert.EqualValues(t, 1, terminations.Load())
+			case "two commits":
+				require.Equal(t, nativeOperationReply{}, exchange(client, task))
+				second, secondDone := open()
+				require.Equal(t, nativeOperationReply{}, exchange(second, service))
+				require.Zero(t, installs.Load())
+				require.Equal(t, nativeOperationReply{}, commit(client))
+				require.NoError(t, <-done)
+				require.EqualValues(t, 1, installs.Load())
+				require.Equal(t, nativeOperationReply{}, commit(second))
+				require.NoError(t, <-secondDone)
+				require.EqualValues(t, 2, installs.Load())
+			case "task logon refusal", "service logon refusal":
+				request := task
+				if scenario == "service logon refusal" {
+					request = service
+				}
+				require.Equal(t, nativeOperationReply{}, exchange(client, request))
+				reply := commit(client)
+				require.EqualValues(t, logonRefused, reply.Code)
+				require.NotContains(t, reply.Error, string(request.Password))
+				require.NoError(t, <-done)
+			}
+			if scenario != "two commits" {
+				require.Zero(t, installs.Load())
+			}
+			require.Zero(t, grants.Load())
+		})
+	}
 }

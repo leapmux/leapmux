@@ -478,6 +478,7 @@ func TestPreparedLaunchdStart(t *testing.T) {
 			if scenario != "login" && scenario != "to login" {
 				spec.Startup = lifecycle.StartupBoot
 			}
+			spec = localUnixLaunchPaths(t, spec)
 			old := spec
 			if scenario == "to login" {
 				old.Startup = lifecycle.StartupBoot

@@ -2,6 +2,7 @@ package lifecycle
 
 import (
 	"context"
+	"errors"
 
 	v1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 )
@@ -15,6 +16,10 @@ type WorkerControl struct {
 	Prepare                       func(context.Context, v1.WorkerLifecycleAction, string) (*WorkerReservation, error)
 	RequestStop                   func()
 }
+
+// ErrWorkerCommitRefused means the supervisor declined shutdown for this
+// reservation. A failed exchange has an uncertain outcome.
+var ErrWorkerCommitRefused = errors.New("the Worker supervisor refused to commit shutdown")
 
 type WorkerReservation struct {
 	Commit func() error

@@ -20,6 +20,7 @@ import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { UserSyncBootstrap, UserSyncDelta } from '~/generated/proto/leapmux/v1/user_sync_pb'
 import type { LinkConfirmState } from '~/hooks/createLinkConfirm'
 import type { ChangeBranchMode } from '~/hooks/useGitModeState'
+import type { WorkerTrustScope } from '~/lib/workerTrustScope'
 import type { FatalCloseInfo } from '~/lib/wsCloseCodes'
 import type { GoalAction, GoalSurface } from '~/stores/chatGoal'
 import type { SavedViewportScroll } from '~/stores/chatTypes'
@@ -84,6 +85,7 @@ import { formatErrorMessage } from '~/lib/errors'
 import { fatalCloseMessage } from '~/lib/fatalCloseMessage'
 import { hubOrigin } from '~/lib/hubSite'
 import { createImperativeRef } from '~/lib/imperativeRef'
+import { readWorkerKeyPin } from '~/lib/keyPinStore'
 import { canNotifyOnTabCompletion, getLayoutBridge, tabParentEligibility } from '~/lib/layout'
 import { createLogger } from '~/lib/logger'
 import { touchMruProvider } from '~/lib/mruAgentProviders'
@@ -2715,11 +2717,15 @@ export const AppShell: Component = () => {
     account: auth.workerTrustScope,
     workers: workerSection.workers,
     online: isWorkerAvailableForLaunch,
+    verifyWorkerKey: reviewSidebarWorkerKey,
     sshHosts: workerSection.sshHosts,
     sshActions: workerSection.sshHostActions,
     local: createLocalWorkerController({ scope: auth.workerTrustScope }),
     localId: distributedLocalWorkerId,
     tabs: () => tabView.all(),
+    browserSession: id => browserStore.connection(id) === 'open'
+      ? browserStore.state(id)
+      : undefined,
     layoutState,
     renderedTabs: () => projection()?.renderedTabs ?? [],
     tabLabel: tabDisplayLabel,
@@ -2729,6 +2735,26 @@ export const AppShell: Component = () => {
   })
   onCleanup(auth.onAccountEnd(workerLifecycle.reset))
   onCleanup(workerLifecycle.reset)
+
+  async function reviewSidebarWorkerKey(id: string, scope: WorkerTrustScope = auth.workerTrustScope()): Promise<void> {
+    const { signal, storageAccount } = scope
+    if (signal.aborted || !storageAccount)
+      return
+    try {
+      const { pin } = await readWorkerKeyPin(id, { accountId: storageAccount, signal })
+      signal.throwIfAborted()
+      if (pin)
+        await channelManager.openChannelForKeyReview(id, signal)
+      else
+        await channelManager.openChannelForFirstContactReview(id, signal)
+      if (auth.workerTrustScope() === scope && !signal.aborted)
+        privateStreams.reconnectNow(id)
+    }
+    catch (error) {
+      if (!signal.aborted)
+        log.debug('Worker key review did not complete', { workerId: id, error })
+    }
+  }
 
   // The section creates these callbacks before the workspace projection exists.
   function inspectLaunchKind(id: string, signal: AbortSignal) {
@@ -3260,15 +3286,7 @@ export const AppShell: Component = () => {
       onRetryStream: (workerId: string) => {
         privateStreams.reconnectNow(workerId)
       },
-      onVerifyWorkerKey: (workerId: string) => {
-        void channelManager.openChannelForKeyReview(workerId)
-          .then(() => {
-            privateStreams.reconnectNow(workerId)
-          })
-          .catch(() => {
-            // Rejection or review failure leaves the worker in key_pin_rejected state.
-          })
-      },
+      onVerifyWorkerKey: (workerId: string) => void reviewSidebarWorkerKey(workerId),
     },
     onRegisterWorker: workerSection.openRegisterWorker,
     workerReconnect,

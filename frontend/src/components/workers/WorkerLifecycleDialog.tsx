@@ -108,20 +108,39 @@ export const WorkerLifecycleDialog: Component<{ controller: WorkerLifecycleContr
         ? 'Stop Work and Restart'
         : 'Restart Worker'
     }
-    if (order() === 'newer')
-      return 'Downgrade & Restart'
-    return order() === 'older'
-      ? 'Update & Restart'
-      : 'Refresh & Restart'
+    const action = order() === 'newer'
+      ? 'Downgrade'
+      : order() === 'older'
+        ? 'Update'
+        : 'Refresh'
+    return stats().active
+      ? `Stop Work, ${action} and Restart`
+      : `${action} & Restart`
   }
+  const title = () => {
+    switch (phase()) {
+      case 'waiting': return 'Restart Worker'
+      case 'unconfirmed': return stop()
+        ? 'Stop Unconfirmed'
+        : 'Restart Unconfirmed'
+      case 'auth': return 'SSH Authentication Required'
+      case 'key': return 'SSH Host Key Verification Required'
+      case 'worker-key': return 'Worker Key Verification Required'
+      case 'result': return stop()
+        ? 'Stop Result'
+        : 'Restart Result'
+      default: return stop()
+        ? 'Stop Worker…'
+        : 'Restart Worker…'
+    }
+  }
+  const recoveryAction = () => phase() === 'auth' || phase() === 'key' || phase() === 'worker-key'
   return (
     <Show when={view()}>
       <Dialog
         class={dialog.restartDialog}
         data-testid="worker-lifecycle-dialog"
-        title={stop()
-          ? 'Stop Worker…'
-          : 'Restart Worker…'}
+        title={title()}
         initialFocus={() => cancel}
         onClose={props.controller.dismiss}
       >
@@ -230,17 +249,19 @@ export const WorkerLifecycleDialog: Component<{ controller: WorkerLifecycleContr
           <Show when={phase() === 'unconfirmed'}>
             <button type="button" class="outline" onClick={() => void props.controller.checkStatus()}>Check Status</button>
           </Show>
-          <Show when={phase() === 'auth' || phase() === 'key'}>
+          <Show when={recoveryAction()}>
             <button type="button" class="outline" onClick={() => void props.controller.separate()}>
               {phase() === 'auth'
                 ? 'Sign In'
-                : 'Verify Key'}
+                : phase() === 'worker-key'
+                  ? 'Verify Worker Key'
+                  : 'Verify Key'}
             </button>
           </Show>
           <button type="button" class="outline" ref={cancel} data-testid="worker-lifecycle-cancel" onClick={() => props.controller.dismiss()}>
             {pending()
               ? 'Dismiss'
-              : phase() === 'result' || phase() === 'auth' || phase() === 'key' || phase() === 'unconfirmed'
+              : phase() === 'result' || recoveryAction() || phase() === 'unconfirmed'
                 ? 'Done'
                 : 'Cancel'}
           </button>

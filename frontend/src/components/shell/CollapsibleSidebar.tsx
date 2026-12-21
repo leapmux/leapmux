@@ -389,6 +389,7 @@ export const CollapsibleSidebar: Component<CollapsibleSidebarProps> = (props) =>
                 >
                   <div
                     role="button"
+                    tabIndex={-1}
                     class={`${styles.collapsibleTrigger} ${isStatic() || !canCollapse()
                       ? styles.collapsibleTriggerStatic
                       : ''}`}

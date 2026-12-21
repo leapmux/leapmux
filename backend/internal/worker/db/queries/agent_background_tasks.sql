@@ -312,3 +312,10 @@ SELECT row_key, role FROM agent_background_tasks
 WHERE owner_agent_id = sqlc.arg(owner_agent_id)
   AND status IN (sqlc.arg(pending_status), sqlc.arg(running_status))
 ORDER BY seq;
+
+-- ListLifecycleAgentActivity samples the active root registry and its child
+-- activity together, including rows outside the display cache.
+-- name: ListLifecycleAgentActivity :many
+SELECT row_key, seq, role, child_agent_id, parent_agent_id, status, revive_count
+FROM agent_background_tasks
+WHERE owner_agent_id = sqlc.arg(owner_agent_id) AND status < sqlc.arg(min_final_status);

@@ -26,6 +26,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/sshworker/sshtest"
+	"github.com/leapmux/leapmux/util/procutil"
 )
 
 type syncBuffer struct {
@@ -624,15 +625,36 @@ func TestReviewedSessionCancellation(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX session fixture")
 	}
-	for _, scenario := range []string{"download", "expiry", "after upload", "partial upload"} {
+	for _, scenario := range []string{"download", "expiry", "extraction", "inspection", "after upload", "partial upload", "upload deadline with head", "upload deadline with dd"} {
 		t.Run(scenario, func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
 			ctx := testutil.WallClockContext(t)
 			downloader := filepath.Join(root, "curl")
 			testutil.WriteExecutable(t, downloader, "#!/bin/sh\necho STARTED\nexec cat < \"$HOME/blocked\"\n")
-			if scenario == "download" || scenario == "expiry" {
-				require.NoError(t, exec.CommandContext(ctx, "mkfifo", filepath.Join(root, "blocked")).Run())
+			require.NoError(t, exec.CommandContext(ctx, "mkfifo", filepath.Join(root, "blocked")).Run())
+			if scenario == "extraction" {
+				testutil.WriteExecutable(t, filepath.Join(root, "tar"), "#!/bin/sh\necho STARTED >&4\nexec cat < \"$HOME/blocked\"\n")
+				testutil.WriteExecutable(t, downloader, "#!/bin/sh\nwhile [ \"$1\" != -o ]; do shift; done\nprintf archive > \"$2\"\n")
+			}
+			uploadDeadline := strings.HasPrefix(scenario, "upload deadline")
+			deadline := filepath.Join(root, "deadline")
+			if uploadDeadline {
+				require.NoError(t, exec.CommandContext(ctx, "mkfifo", deadline).Run())
+				reader := "head"
+				readsChunk := `[ "$1" = -c ] && [ "$2" = 20 ]`
+				if scenario == "upload deadline with dd" {
+					reader = "dd"
+					// The first dd reads the seven bytes already in the pipe.
+					readsChunk = `[ "$1" = bs=13 ]`
+				}
+				readerPath, err := exec.LookPath(reader)
+				require.NoError(t, err)
+				readerScript := fmt.Sprintf(`#!/bin/sh
+if %s; then printf 'READING %%s\n' "$$" >&4; fi
+exec %q "$@"
+`, readsChunk, readerPath)
+				testutil.WriteExecutable(t, filepath.Join(root, reader), readerScript)
 			}
 			cmd := exec.CommandContext(ctx, "/bin/sh", "-s")
 			cmd.Env = append(os.Environ(), "HOME="+root, "PATH="+root+":"+os.Getenv("PATH"))
@@ -640,13 +662,23 @@ func TestReviewedSessionCancellation(t *testing.T) {
 			require.NoError(t, err)
 			output, err := cmd.StdoutPipe()
 			require.NoError(t, err)
-			require.NoError(t, cmd.Start())
-			proc := &BridgeProcess{Cmd: cmd, Stdin: input, Stdout: output}
+			owner := procutil.PrepareProcess(cmd)
+			require.NoError(t, owner.Start())
+			proc := &BridgeProcess{Cmd: cmd, Stdin: input, Stdout: output, owner: owner}
 			t.Cleanup(func() { _ = proc.Close(); _ = proc.Wait() })
 			session := &SingleSession{proc: proc, br: bufio.NewReader(output), probed: true}
 			script := buildSingleSessionCompoundScript(DefaultRemoteDataDir, "v1", "v1")
 			if scenario == "expiry" {
 				script = strings.Replace(script, "set_deadline 600", "set_deadline 1", 1)
+			}
+			if scenario == "extraction" || uploadDeadline {
+				script = strings.Replace(script, "set -u", "set -u\nexec 4>&1", 1)
+			}
+			if uploadDeadline {
+				script = strings.Replace(script, `sleep "$1" &`, `cat "$HOME/deadline" &`, 1)
+			}
+			if scenario == "upload deadline with dd" {
+				script = strings.Replace(script, "printf '__LEAPMUX_PROBE_END__", "HAS_HEAD_C=0\nprintf '__LEAPMUX_PROBE_END__", 1)
 			}
 			_, err = io.WriteString(input, script)
 			require.NoError(t, err)
@@ -667,8 +699,15 @@ func TestReviewedSessionCancellation(t *testing.T) {
 			require.Equal(t, "absent", identity)
 			require.NoError(t, session.BeginRefresh("00000000000000011111222233334444"))
 			switch scenario {
-			case "download", "expiry":
-				_, err = fmt.Fprintf(input, "DOWNLOAD v1 curl %s https://fixture.invalid/archive\n", strings.Repeat("a", 64))
+			case "download", "expiry", "extraction":
+				hash := strings.Repeat("a", 64)
+				if scenario == "extraction" {
+					archive := filepath.Join(root, "expected-archive")
+					require.NoError(t, os.WriteFile(archive, []byte("archive"), 0o600))
+					hash, err = sha256File(archive)
+					require.NoError(t, err)
+				}
+				_, err = fmt.Fprintf(input, "DOWNLOAD v1 curl %s https://fixture.invalid/archive\n", hash)
 				require.NoError(t, err)
 				started, err := session.readReply()
 				require.NoError(t, err)
@@ -677,25 +716,50 @@ func TestReviewedSessionCancellation(t *testing.T) {
 					_, err = session.readReply()
 					require.Error(t, err)
 				}
-			case "partial upload":
+			case "partial upload", "upload deadline with head", "upload deadline with dd":
 				_, err = fmt.Fprintf(input, "UPLOAD_BEGIN v1 0 %s\n", strings.Repeat("a", 64))
 				require.NoError(t, err)
 				_, err = session.readReply()
 				require.NoError(t, err)
 				_, err = io.WriteString(input, "CHUNK 20\npartial")
 				require.NoError(t, err)
-			case "after upload":
+				if uploadDeadline {
+					started, err := session.readReply()
+					require.NoError(t, err)
+					pid, ok := strings.CutPrefix(started, "READING ")
+					require.True(t, ok, "expected a stalled chunk reader, got %q", started)
+					require.Regexp(t, `^[1-9][0-9]*$`, pid)
+					require.NoError(t, exec.CommandContext(ctx, "/bin/sh", "-c", `printf x > "$1"`, "sh", deadline).Run())
+					require.NoError(t, output.(*os.File).SetReadDeadline(time.Now().Add(10*time.Second)))
+					_, err = session.readReply()
+					require.True(t, session.removalConfirmed, "expected matching cleanup proof with input still open, got %v", err)
+					require.NoError(t, exec.CommandContext(ctx, "/bin/sh", "-c", `! kill -0 "$1" 2>/dev/null`, "sh", pid).Run(), "the cleanup proof must follow chunk reader exit")
+				}
+			case "after upload", "inspection":
 				path := filepath.Join(root, "fixture")
-				testutil.WriteExecutable(t, path, `#!/bin/sh
+				helper := `#!/bin/sh
 printf '%s\n' '{"lifecycle":true,"build":{"version":"older","commitHash":"","commitTime":"","buildTime":"","branch":""}}'
-`)
+`
+				if scenario == "inspection" {
+					helper = "#!/bin/sh\nprintf x > \"$HOME/inspecting\"\nexec cat < \"$HOME/blocked\"\n"
+				}
+				testutil.WriteExecutable(t, path, helper)
 				hash, err := sha256File(path)
 				require.NoError(t, err)
 				staged, err := session.UploadBinary(ctx, &RemoteProbe{HasSha256: true}, path, hash, "v1", nil)
 				require.NoError(t, err)
-				build, err := session.InspectRefresh(staged)
-				require.NoError(t, err)
-				require.Equal(t, "older", build.Version)
+				if scenario == "inspection" {
+					_, err := fmt.Fprintf(input, "INSPECT_REFRESH %s\n", staged)
+					require.NoError(t, err)
+					require.Eventually(t, func() bool {
+						_, err := os.Stat(filepath.Join(root, "inspecting"))
+						return err == nil
+					}, 5*time.Second, 10*time.Millisecond)
+				} else {
+					build, err := session.InspectRefresh(staged)
+					require.NoError(t, err)
+					require.Equal(t, "older", build.Version)
+				}
 			}
 			require.NoError(t, session.finishRefresh())
 			remaining, err := filepath.Glob(filepath.Join(dir, ".refresh-*"))

@@ -2,14 +2,12 @@ import type { Page, WebSocketRoute } from '@playwright/test'
 import type { ServerOutput } from './serverOutput'
 import { fromBinary } from '@bufbuild/protobuf'
 import { WS_CHANNEL_ROUTE } from '../../../src/generated/contracts/wire'
-import { ChannelMessageFlags, ChannelMessageSchema } from '../../../src/generated/proto/leapmux/v1/channel_pb'
+import { ChannelMessageSchema } from '../../../src/generated/proto/leapmux/v1/channel_pb'
 import { unframeBytes } from '../../../src/lib/channelFraming'
 
 // Leave Hub events connected so the real tab can arrive before its Worker receipt.
 export async function holdWorkerReplies(page: Page) {
   let holding = false
-  let allowChannelClose = false
-  const closed = new Set<string>()
   const ids = new Map<string, WebSocketRoute>()
   const held: Array<{ client: WebSocketRoute, send: () => void }> = []
   const clients = new Set<WebSocketRoute>()
@@ -43,11 +41,6 @@ export async function holdWorkerReplies(page: Page) {
         const frame = unframeBytes(message)
         if (frame.ok) {
           const envelope = fromBinary(ChannelMessageSchema, frame.payload)
-          if (allowChannelClose && (envelope.flags & ChannelMessageFlags.CLOSE)) {
-            closed.add(envelope.channelId)
-            client.send(message)
-            return
-          }
           if (envelope.ciphertext.length)
             ids.set(key(envelope.channelId, envelope.correlationId), client)
         }
@@ -61,18 +54,15 @@ export async function holdWorkerReplies(page: Page) {
   })
   function reset() {
     holding = false
-    allowChannelClose = false
-    closed.clear()
     ids.clear()
     held.length = 0
     clients.clear()
   }
   return {
     hold() { holding = true },
-    async holdOnSubmit(method: string, naturalClose = false) {
+    async holdOnSubmit(method: string) {
       const binding = `holdFinalReply${crypto.randomUUID().replaceAll('-', '')}`
       await page.exposeFunction(binding, () => {
-        allowChannelClose = naturalClose
         holding = true
       })
       await page.evaluate(({ binding, method }) => {
@@ -86,7 +76,6 @@ export async function holdWorkerReplies(page: Page) {
         window.addEventListener('leapmux:rpc-send', intercept)
       }, { binding, method })
     },
-    sawChannelClose: (channel: string) => closed.has(channel),
     hasHeldReply: (channel: string, correlation: bigint | number) => ids.has(key(channel, correlation)),
     count: () => held.length,
     release() {

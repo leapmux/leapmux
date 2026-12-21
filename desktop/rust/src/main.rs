@@ -5002,10 +5002,13 @@ mod tests {
             reset_epoch: 2,
         };
 
+        let reviewed_instance = "82b4c19a-11ac-42fb-b484-de26a1a45a56";
+        let review_id = "11112222333344445555666677778888";
         runtime.block_on(async {
             for case in [
                 "get_local_worker_status",
                 "set_local_worker_enabled",
+                "set_local_worker_enabled_guarded",
                 "reconcile_local_worker",
                 "wake_local_worker_reconnect",
             ] {
@@ -5018,6 +5021,20 @@ mod tests {
                         "set_local_worker_enabled" => {
                             session
                                 .set_local_worker_enabled("usr-1".to_string(), 1, true, None)
+                                .await
+                        }
+                        "set_local_worker_enabled_guarded" => {
+                            session
+                                .set_local_worker_enabled(
+                                    "usr-1".into(),
+                                    1,
+                                    false,
+                                    Some(LocalWorkerStopReviewInput {
+                                        worker_id: "wrk-live".into(),
+                                        instance_id: reviewed_instance.into(),
+                                        review_id: review_id.into(),
+                                    }),
+                                )
                                 .await
                         }
                         "reconcile_local_worker" => {
@@ -5054,11 +5071,13 @@ mod tests {
                             status: Some(stale_connected.clone()),
                         },
                     ),
-                    "set_local_worker_enabled" => proto::response::Result::SetLocalWorkerEnabled(
-                        proto::SetLocalWorkerEnabledResponse {
-                            status: Some(stale_connected.clone()),
-                        },
-                    ),
+                    "set_local_worker_enabled" | "set_local_worker_enabled_guarded" => {
+                        proto::response::Result::SetLocalWorkerEnabled(
+                            proto::SetLocalWorkerEnabledResponse {
+                                status: Some(stale_connected.clone()),
+                            },
+                        )
+                    }
                     "wake_local_worker_reconnect" => {
                         proto::response::Result::WakeLocalWorkerReconnect(
                             proto::WakeLocalWorkerReconnectResponse {
@@ -5082,12 +5101,29 @@ mod tests {
                         result: Some(result),
                     },
                 );
-                if case == "set_local_worker_enabled" {
+                if matches!(
+                    case,
+                    "set_local_worker_enabled" | "set_local_worker_enabled_guarded"
+                ) {
                     let Some(proto::request::Method::SetLocalWorkerEnabled(set)) = &request.method
                     else {
                         panic!("expected a local Worker request");
                     };
-                    assert!(set.stop_review.is_none());
+                    assert_eq!(set.expected_user_id, "usr-1");
+                    assert_eq!(set.reset_epoch, 1);
+                    if case == "set_local_worker_enabled_guarded" {
+                        assert!(!set.enabled);
+                        let guard = set
+                            .stop_review
+                            .as_ref()
+                            .expect("guarded Stop must send a review");
+                        assert_eq!(guard.worker_id, "wrk-live");
+                        assert_eq!(guard.instance_id, reviewed_instance);
+                        assert_eq!(guard.review_id, review_id);
+                    } else {
+                        assert!(set.enabled);
+                        assert!(set.stop_review.is_none());
+                    }
                 }
                 if case == "wake_local_worker_reconnect" {
                     let Some(proto::request::Method::WakeLocalWorkerReconnect(wake)) =

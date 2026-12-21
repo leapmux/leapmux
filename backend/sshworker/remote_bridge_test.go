@@ -81,6 +81,31 @@ func TestHelperRemoteBridgeWorker(t *testing.T) {
 	}
 	defer func() { _ = rt.Finish(nil) }()
 
+	if os.Getenv("LEAPMUX_TEST_BRIDGE_HELPER_REVIEWED_STOP") == "1" {
+		state, err := (&workerconfig.Config{DataDir: dataDir}).UsableRegistration()
+		require.NoError(t, err)
+		rt.SetRegistration(lifecycle.RegistrationStatus{State: lifecycle.RegistrationRegistered, WorkerID: &state.WorkerID, HubURL: &state.HubURL})
+		rt.SetWorkerLifecycle(func(_ context.Context, request lifecycle.WorkerLifecycleRequest) (lifecycle.WorkerLifecycleResponse, error) {
+			if request.Action != "stop" {
+				return lifecycle.WorkerLifecycleResponse{}, lifecycle.ErrReviewRefused
+			}
+			exe, err := os.Executable()
+			return lifecycle.WorkerLifecycleResponse{Accepted: true, AttemptID: request.AttemptID, OperationID: strings.Repeat("7", 32), Executable: exe}, err
+		})
+		rt.SetReadiness(lifecycle.ReadinessReady)
+		<-rt.StopSignal()
+		require.NoError(t, rt.Finish(nil))
+		released := os.NewFile(4, "runtime released")
+		_, err = released.Write([]byte{1})
+		require.NoError(t, err)
+		require.NoError(t, released.Close())
+		exit := os.NewFile(3, "allow process exit")
+		_, err = io.Copy(io.Discard, exit)
+		require.NoError(t, err)
+		require.NoError(t, exit.Close())
+		os.Exit(0)
+	}
+
 	// Optional marker file written whenever ReconnectSignal fires.
 	reconnectLog := os.Getenv("LEAPMUX_TEST_BRIDGE_HELPER_RECONNECT_FILE")
 	go func() {
@@ -1860,4 +1885,219 @@ func TestRemoteLifecycleRefusesInterveningWorker(t *testing.T) {
 	after, err := lifecycle.ReadRuntimeRecord(paths.RuntimeRecord)
 	require.NoError(t, err)
 	assert.Equal(t, current.AttemptID, after.AttemptID, "a stale review must preserve the intervening Worker")
+}
+
+func TestReviewedRemoteStopWaitsForProcessExitAfterRuntimeRelease(t *testing.T) {
+	lifecycletest.IsolateRuntimeDir(t)
+	ctx := testutil.WallClockContext(t)
+	paths, err := lifecycle.PathsFor(filepath.Join(testutil.ShortTempDir(t, "review-wait-"), "worker"))
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(paths.DataDir, 0o700))
+	cfg := &workerconfig.Config{DataDir: paths.DataDir}
+	state := &workerconfig.State{}
+	_, _, err = state.EnsureCompositeKeypair()
+	require.NoError(t, err)
+	state.WorkerID, state.AuthToken, state.HubURL = "worker", "fixture-token", "https://hub.example.test"
+	require.NoError(t, cfg.SaveState(state))
+	exitRead, exitWrite, err := os.Pipe()
+	require.NoError(t, err)
+	defer func() { _ = exitWrite.Close() }()
+	defer func() { _ = exitRead.Close() }()
+	releasedRead, releasedWrite, err := os.Pipe()
+	require.NoError(t, err)
+	defer func() { _ = releasedRead.Close() }()
+	defer func() { _ = releasedWrite.Close() }()
+	cmd := helperWorkerCommand(t, "LEAPMUX_TEST_BRIDGE_HELPER_REVIEWED_STOP=1")(paths.DataDir, "", "", "")
+	cmd.ExtraFiles = []*os.File{exitRead, releasedWrite}
+	require.NoError(t, cmd.Start())
+	defer func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+	}()
+	require.NoError(t, exitRead.Close())
+	require.NoError(t, releasedWrite.Close())
+	require.Eventually(t, func() bool {
+		status, err := lifecycle.Observe(ctx, paths.DataDir)
+		return err == nil && matchesWorker(status, state, cmd.Process.Pid)
+	}, 5*time.Second, 10*time.Millisecond)
+	record, err := lifecycle.ReadRuntimeRecord(paths.RuntimeRecord)
+	require.NoError(t, err)
+	outcome := make(chan ReviewedLifecycleReply, 1)
+	go func() {
+		outcome <- (ReviewedLifecycleRequest{WorkerID: state.WorkerID, AttemptID: record.AttemptID, ReviewID: strings.Repeat("1", 32), Action: "stop"}).apply(ctx, paths.DataDir)
+	}()
+	require.NoError(t, releasedRead.SetReadDeadline(time.Now().Add(5*time.Second)))
+	var marker [1]byte
+	_, err = io.ReadFull(releasedRead, marker[:])
+	require.NoError(t, err)
+	require.Equal(t, byte(1), marker[0])
+	require.NoError(t, lifecycle.WaitForRuntimeRelease(ctx, paths))
+	select {
+	case result := <-outcome:
+		t.Fatalf("reported %s while the original process still held its exit pipe", result.Outcome)
+	case <-time.After(300 * time.Millisecond):
+	}
+	require.NoError(t, exitWrite.Close())
+	// Reap promptly so platforms that observe the exited PID through kqueue
+	// or pidfd both see the same completed process.
+	require.NoError(t, cmd.Wait())
+	select {
+	case result := <-outcome:
+		require.Equal(t, "stopped", result.Outcome)
+	case <-ctx.Done():
+		t.Fatal("the stop did not return after the observed exit")
+	}
+}
+
+func TestReviewedPromotionSelectionRefusesChangedRouteAndRestart(t *testing.T) {
+	lifecycletest.IsolateRuntimeDir(t)
+	ctx := testutil.WallClockContext(t)
+	for _, mode := range []BridgeTransportMode{BridgeTransportDirect, BridgeTransportBridge} {
+		t.Run(string(mode), func(t *testing.T) {
+			for _, reason := range []string{"appears", "replaced"} {
+				t.Run(reason, func(t *testing.T) {
+					env := BootstrapEnvelope{HubKey: "aabb001122334455", RemoteDataDir: testutil.ShortTempDir(t, "promotion-race-"), DirectHubURL: "https://hub.example.test", TransportMode: mode}
+					dir, err := RemoteDataDirPath(env)
+					require.NoError(t, err)
+					require.NoError(t, os.MkdirAll(dir, 0o700))
+					paths, err := lifecycle.PathsFor(dir)
+					require.NoError(t, err)
+					launch := helperWorkerCommand(t)
+					opts := RemoteBridgeOptions{WorkerCommand: launch, StartupObserveTimeout: 5 * time.Second, StopTimeout: 3 * time.Second}
+					require.NoError(t, wakeOrSpawnDetachedWorker(ctx, env, paths.DataDir, paths, opts))
+					t.Cleanup(func() { _, _ = lifecycle.Stop(context.Background(), lifecycle.RoleWorker, paths.DataDir) })
+					record, err := lifecycle.ReadRuntimeRecord(paths.RuntimeRecord)
+					require.NoError(t, err)
+					cfg := &workerconfig.Config{DataDir: paths.DataDir}
+					state := &workerconfig.State{WorkerID: "original", AuthToken: "fixture", HubURL: env.DirectHubURL}
+					require.NoError(t, cfg.SaveState(state))
+					socketDir, socket, err := BridgeSocketPath(env.HubKey)
+					require.NoError(t, err)
+					_, cleanup, err := bindAndSwapBridgeSocket(ctx, socketDir, socket)
+					require.NoError(t, err)
+					defer cleanup()
+					initialSocket, err := os.Stat(socket)
+					require.NoError(t, err)
+					path := promotionPath(paths.DataDir, env.HubKey)
+					require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+					env.PromotionIdentity = "absent"
+					if reason == "replaced" {
+						require.NoError(t, atomicfile.WriteFile(path, []byte("original promotion"), 0o700))
+						before, err := os.Stat(path)
+						require.NoError(t, err)
+						env.PromotionIdentity, err = promotionIdentity(before)
+						require.NoError(t, err)
+					}
+					require.NoError(t, atomicfile.WriteFile(path, []byte("different promotion"), 0o700))
+					env.TransportMode = "refresh_" + mode
+					env.RestartWorker = true
+					var launches, registrations int
+					opts.WorkerCommand = func(dir, name, encryption, config string) *exec.Cmd {
+						launches++
+						return launch(dir, name, encryption, config)
+					}
+					opts.RegisterFunc = func(context.Context, *hubtransport.Endpoint, workerhub.RegistrationOptions) (*workerhub.RegistrationResult, error) {
+						registrations++
+						return nil, errors.New("must preserve the old registration")
+					}
+					for _, reset := range []bool{false, true} {
+						env.ResetStaleRegistration = reset
+						env.RegistrationKey = "fixture-registration"
+						env.ExpectedResetWorkerID = ""
+						if reset {
+							env.ExpectedResetWorkerID = state.WorkerID
+						} else {
+							env.DirectHubURL = "https://other-hub.example.test"
+						}
+						raw, err := json.Marshal(env)
+						require.NoError(t, err)
+						func() {
+							input, keepOpen := io.Pipe()
+							defer func() { _ = input.Close(); _ = keepOpen.Close() }()
+							stdin := struct {
+								io.Reader
+								io.Closer
+							}{io.MultiReader(bytes.NewReader(append(raw, '\n')), input), input}
+							err = RunRemoteBridge(ctx, stdin, io.Discard, opts)
+						}()
+						require.ErrorIs(t, err, ErrHostChanged)
+					}
+					require.NoError(t, env.decodeTransport())
+					require.ErrorIs(t, wakeOrSpawnDetachedWorker(ctx, env, paths.DataDir, paths, opts), ErrHostChanged)
+					status, err := lifecycle.Observe(ctx, paths.DataDir)
+					require.NoError(t, err)
+					require.Equal(t, record.AttemptID, *status.Attempt.ID)
+					require.Equal(t, record.PID, *status.Process.PID)
+					latest, err := cfg.LoadState()
+					require.NoError(t, err)
+					require.Equal(t, state, latest)
+					keptSocket, err := os.Stat(socket)
+					require.NoError(t, err)
+					require.True(t, os.SameFile(initialSocket, keptSocket))
+					require.Zero(t, launches)
+					require.Zero(t, registrations)
+				})
+			}
+		})
+	}
+}
+
+func TestReviewedPromotionPublicationFailurePreservesRunningReplacement(t *testing.T) {
+	lifecycletest.IsolateRuntimeDir(t)
+	ctx := testutil.WallClockContext(t)
+	env := BootstrapEnvelope{HubKey: "0102030405060708", RemoteDataDir: testutil.ShortTempDir(t, "promotion-write-"), TransportMode: BridgeTransportDirect}
+	dir, err := RemoteDataDirPath(env)
+	require.NoError(t, err)
+	require.NoError(t, os.MkdirAll(dir, 0o700))
+	paths, err := lifecycle.PathsFor(dir)
+	require.NoError(t, err)
+	promoted := promotionPath(paths.DataDir, env.HubKey)
+	parent := filepath.Dir(promoted)
+	require.NoError(t, os.MkdirAll(parent, 0o700))
+	const original = "original executable"
+	require.NoError(t, atomicfile.WriteFile(promoted, []byte(original), 0o700))
+	a, err := os.Stat(promoted)
+	require.NoError(t, err)
+	identity, err := promotionIdentity(a)
+	require.NoError(t, err)
+	require.NoError(t, os.Chmod(parent, 0o500))
+	t.Cleanup(func() { require.NoError(t, os.Chmod(parent, 0o700)) })
+	probe, err := os.CreateTemp(parent, ".publication-probe-")
+	if err == nil {
+		require.NoError(t, probe.Close())
+		require.NoError(t, os.Remove(probe.Name()))
+		t.Skip("the test account can write to a read-only directory")
+	}
+	require.ErrorIs(t, err, os.ErrPermission)
+
+	launch := helperWorkerCommand(t)
+	opts := RemoteBridgeOptions{WorkerCommand: launch, StartupObserveTimeout: 5 * time.Second, StopTimeout: 5 * time.Second}
+	require.NoError(t, wakeOrSpawnDetachedWorker(ctx, env, paths.DataDir, paths, opts))
+	t.Cleanup(func() { _, _ = lifecycle.Stop(context.Background(), lifecycle.RoleWorker, paths.DataDir) })
+	old, err := lifecycle.ReadRuntimeRecord(paths.RuntimeRecord)
+	require.NoError(t, err)
+
+	var launches int
+	opts.WorkerCommand = func(dir, name, encryption, config string) *exec.Cmd {
+		launches++
+		return launch(dir, name, encryption, config)
+	}
+	env.TransportMode = "refresh_direct"
+	env.RestartWorker = true
+	env.PromotionIdentity = identity
+	require.NoError(t, env.decodeTransport())
+	err = wakeOrSpawnDetachedWorker(ctx, env, paths.DataDir, paths, opts)
+	require.ErrorContains(t, err, "the Worker started on the new build but reconnect still selects the old build")
+	require.Equal(t, 1, launches)
+	current, err := lifecycle.Observe(ctx, paths.DataDir)
+	require.NoError(t, err)
+	require.Equal(t, lifecycle.ProcessRunning, current.Process.State)
+	require.NotEqual(t, old.PID, *current.Process.PID)
+	require.NotEqual(t, old.AttemptID, *current.Attempt.ID)
+	stillA, err := os.Stat(promoted)
+	require.NoError(t, err)
+	require.True(t, os.SameFile(a, stillA))
+	data, err := os.ReadFile(promoted)
+	require.NoError(t, err)
+	require.Equal(t, original, string(data))
 }

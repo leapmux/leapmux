@@ -183,14 +183,16 @@ If you lose the connection before you see the result, check the **Workers** list
 
 ### What each action does
 
+Direct mode has no SSH bridge.
+
 | Action | UI | CLI | SSH bridge | Remote agents & shells | Hub Worker record |
 | --- | --- | --- | --- | --- | --- |
 | **Disconnect** | Context menu → **Disconnect SSH** | `leapmux ssh disconnect <host>` *(requires `--stop-worker` in zero-gateway CLI mode)* | Closed *(no bridge in Direct mode)* | Keep running | Kept (appears offline unless Direct) |
 | **Disconnect & stop daemon** | — | `leapmux ssh disconnect <host> --stop-worker` | Closed | Terminated | Kept (offline) |
 | **Reconnect** | **Retry now**, **Reconnect**, or menu → **Reconnect SSH** | `leapmux ssh reconnect <host>` | Replaced if present | Reattach to work still running | Reused when valid |
 | **Stop Worker** | Menu → **Stop Worker…** | — | Closed | Terminated | Kept with automatic startup suspended |
-| **Restart Worker** | Menu → **Restart Worker…** | `leapmux ssh update <host> --restart-only` | Replaced | Terminated | Kept |
-| **Update & restart** | Inline **Update** or select Refresh in **Restart Worker…** | `leapmux ssh update <host>` *(add `--restart-only` to skip binary refresh, or `--worker-binary <path>` in zero-gateway mode)* | Replaced | Terminated during restart | Reused (same Worker ID) |
+| **Restart Worker** | Menu → **Restart Worker…** | `leapmux ssh update <host> --restart-only` | UI keeps it when possible. CLI reconnect replaces it. | Terminated | Kept |
+| **Update & restart** | Inline **Update** or select Refresh in **Restart Worker…** | `leapmux ssh update <host>` *(add `--restart-only` to skip binary refresh, or `--worker-binary <path>` in zero-gateway mode)* | UI keeps it when possible. CLI reconnect replaces it. | Terminated during restart | Reused (same Worker ID) |
 | **Remove (default)** | Context menu → **Remove SSH host...** (default checkboxes) | `leapmux ssh remove <host>` | Closed | Terminated if online; orphaned if disconnected | Deregistered |
 | **Remove & force-stop** | Check **Stop remote Worker daemon (ends remote agents/shells)** | `leapmux ssh remove <host> --stop-worker` | Closed | Terminated over SSH | Deregistered |
 | **Remove record only** | Clear **Deregister linked LeapMux Worker** | `leapmux ssh remove <host> --keep-worker` | Closed | Keep running | Kept |

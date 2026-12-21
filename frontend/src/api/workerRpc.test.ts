@@ -283,6 +283,29 @@ describe('callWorker retries an Unavailable reply', () => {
     expect(assertBeforeSend).toHaveBeenCalledExactlyOnceWith(lifetime)
   })
 
+  it.each([
+    'reviewWorkerLifecycle',
+    'applyWorkerLifecycle',
+    'stageSshWorkerRefresh',
+    'discardSshWorkerRefresh',
+    'applySshWorkerLifecycle',
+  ] as const)('does not retry %s after the caller aborts', async (method) => {
+    const { workerSystem } = await import('./workerRpc')
+    const abort = new AbortController()
+    const sent = deferred<void>()
+    callWorkerMock.mockImplementation(async (_, __, ___, opts) => {
+      sent.resolve()
+      await new Promise<void>(resolve => opts.signal.addEventListener('abort', resolve, { once: true }))
+      throw unavailable()
+    })
+    const pending = workerSystem[method]('w-1', {}, { signal: abort.signal })
+    await sent.promise
+    abort.abort()
+    await expect(pending).rejects.toThrow()
+    expect(callWorkerMock).toHaveBeenCalledOnce()
+    expect(callWorkerMock.mock.calls[0]?.[1]).toBe(WorkerSystemService.method[method])
+  })
+
   it('passes the synchronous send guard to the channel manager', async () => {
     const { workerSshHost } = await import('./workerRpc')
     const assertBeforeSend = vi.fn()

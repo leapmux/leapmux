@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"slices"
 
+	"golang.org/x/sys/unix"
+
 	"github.com/leapmux/leapmux/lifecycle"
 )
 
@@ -33,6 +35,7 @@ func runSudo(ctx context.Context, args []string) ([]byte, error) {
 
 type unixStart struct {
 	Manager
+	launch   LaunchSpec
 	commands [][]string
 	sudo     sudoRunner
 }
@@ -45,7 +48,10 @@ func (u *unixStart) Recheck(ctx context.Context) error {
 			return fmt.Errorf("sudo could not confirm permission for %s: %w", args[0], err)
 		}
 	}
-	return ctx.Err()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return checkUnixLaunchPaths(u.launch)
 }
 
 func (u *unixStart) execute(ctx context.Context, args []string) ([]byte, error) {
@@ -73,11 +79,14 @@ func (u *unixStart) remove(ctx context.Context, spec LaunchSpec, path string) er
 }
 
 func prepareUnixStart(ctx context.Context, p StartPreparation, manager Manager, commands [][]string, sudo sudoRunner) (*unixStart, error) {
-	u := &unixStart{Manager: manager, commands: commands, sudo: sudo}
+	u := &unixStart{Manager: manager, launch: p.Desired, commands: commands, sudo: sudo}
 	if err := ValidateLaunchSpec(p.Desired); err != nil {
 		return nil, err
 	}
 	if _, err := p.Desired.LoadEnvironment(); err != nil {
+		return nil, err
+	}
+	if err := checkUnixLaunchPaths(p.Desired); err != nil {
 		return nil, err
 	}
 	if len(commands) > 0 {
@@ -101,6 +110,31 @@ func prepareUnixStart(ctx context.Context, p StartPreparation, manager Manager, 
 		return nil, err
 	}
 	return u, nil
+}
+
+// Check the desired launch only. A stale definition remains inspectable and removable.
+func checkUnixLaunchPaths(spec LaunchSpec) error {
+	executable, err := os.Stat(spec.Executable)
+	if err != nil {
+		return fmt.Errorf("check launch executable: %w", err)
+	}
+	if !executable.Mode().IsRegular() {
+		return fmt.Errorf("launch executable %q is not a regular file", spec.Executable)
+	}
+	if _, err := exec.LookPath(spec.Executable); err != nil {
+		return fmt.Errorf("check launch executable: %w", err)
+	}
+	workDir, err := os.Stat(spec.WorkingDirectory)
+	if err != nil {
+		return fmt.Errorf("check launch working directory: %w", err)
+	}
+	if !workDir.IsDir() {
+		return fmt.Errorf("launch working directory %q is not a directory", spec.WorkingDirectory)
+	}
+	if err := unix.Access(spec.WorkingDirectory, unix.X_OK); err != nil {
+		return fmt.Errorf("cannot enter launch working directory %q: %w", spec.WorkingDirectory, err)
+	}
+	return nil
 }
 
 // authorizeNativeStartWith validates runtime inputs before requesting credentials.

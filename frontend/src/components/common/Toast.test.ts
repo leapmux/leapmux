@@ -54,6 +54,22 @@ describe('showWarnToast', () => {
   })
 })
 
+it('dismisses scoped toasts on abort and releases a completed toast listener', async () => {
+  const scope = new AbortController()
+  const remove = vi.spyOn(scope.signal, 'removeEventListener')
+  const run = vi.fn()
+  showInfoToast('Review complete', { label: 'View Results', run }, { signal: scope.signal })
+  showWarnToast('The candidate may remain', undefined, { signal: scope.signal })
+  shown[1]!.el.setAttribute('data-exiting', '')
+  await vi.waitFor(() => expect(remove).toHaveBeenCalledOnce())
+  scope.abort()
+  expect(shown[0]!.el).toHaveAttribute('data-exiting')
+  shown[0]!.el.querySelector<HTMLButtonElement>('[data-toast-action]')!.click()
+  expect(run).not.toHaveBeenCalled()
+  showWarnToast('Obsolete result', undefined, { signal: scope.signal })
+  expect(shown).toHaveLength(2)
+})
+
 describe('showInfoToast', () => {
   it('shows the message with no button, and dismisses itself', () => {
     showInfoToast('Saved')

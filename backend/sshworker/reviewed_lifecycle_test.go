@@ -1,7 +1,11 @@
 package sshworker
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
+	"io"
+	"strings"
 	"testing"
 	"time"
 
@@ -9,6 +13,7 @@ import (
 
 	v1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/leapmux/leapmux/sshworker/mux"
 )
 
 func TestReviewedLifecycle(t *testing.T) {
@@ -88,4 +93,99 @@ func TestReviewedLifecycleCleanupRetention(t *testing.T) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	require.Empty(t, seq.results)
+}
+
+func TestReviewedLifecycleClosedBridgeImpact(t *testing.T) {
+	t.Parallel()
+	s, err := NewSupervisor(SupervisorConfig{})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, s.Shutdown(context.Background())) })
+	spec := HostSpec{OwnerUserID: "owner", HubScope: "scope", ID: "host"}
+	input, output := io.Pipe()
+	t.Cleanup(func() { _ = output.Close() })
+	sess := mux.New(input, io.Discard, mux.Config{Closer: input})
+	t.Cleanup(func() { _ = sess.Close() })
+	s.mu.Lock()
+	h := s.getOrCreateHostWithoutMutatingLocked(spec)
+	h.generation = 1
+	h.live = &liveBridge{sess: sess}
+	s.mu.Unlock()
+	t.Cleanup(func() {
+		s.mu.Lock()
+		h.live = nil
+		s.mu.Unlock()
+	})
+	require.Equal(t, []ActiveBridge{{spec.ID, h.runtimeID, 1}}, s.ActiveBridges(spec.OwnerUserID, spec.HubScope))
+	require.NoError(t, sess.Close())
+	require.Empty(t, s.ActiveBridges(spec.OwnerUserID, spec.HubScope))
+}
+
+type lifecycleRequestWriter struct {
+	writes int
+	omitLF bool
+}
+
+func (w *lifecycleRequestWriter) Write(p []byte) (int, error) {
+	w.writes++
+	if w.omitLF {
+		return len(p) - 1, io.ErrClosedPipe
+	}
+	return len(p), nil
+}
+
+func (*lifecycleRequestWriter) Close() error { return nil }
+
+func TestReviewedLifecycleReply(t *testing.T) {
+	t.Parallel()
+	const old = "00112233445566778899aabbccddeeff"
+	const fresh = "11112233445566778899aabbccddeeff"
+	for _, tc := range []struct {
+		action, outcome, replacement string
+		valid                        bool
+	}{
+		{"stop", "stopped", "", true},
+		{"restart", "accepted", fresh, true},
+		{"refresh_and_restart", "start_failed", "", true},
+		{"stop", "accepted", "", false},
+		{"stop", "accepted", fresh, false},
+		{"stop", "start_failed", "", false},
+		{"stop", "stopped", fresh, false},
+		{"restart", "stopped", "", false},
+		{"restart", "accepted", old, false},
+		{"restart", "accepted", "", false},
+		{"restart", "accepted", "bad", false},
+		{"refresh_and_restart", "stale", fresh, false},
+		{"restart", "ACCEPTED", fresh, false},
+	} {
+		t.Run(tc.action+"/"+tc.outcome+"/"+tc.replacement, func(t *testing.T) {
+			t.Parallel()
+			body, err := json.Marshal(ReviewedLifecycleReply{Outcome: tc.outcome, ReplacementAttemptID: tc.replacement})
+			require.NoError(t, err)
+			writer := new(lifecycleRequestWriter)
+			reader := bufio.NewReader(strings.NewReader(string(body) + "\n"))
+			reply, dispatched, err := sendReviewedLifecycle(&BridgeProcess{Stdin: writer}, reader, ReviewedLifecycleRequest{Action: tc.action, AttemptID: old})
+			require.True(t, dispatched)
+			require.Equal(t, 1, writer.writes)
+			if !tc.valid {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.outcome, reply.Outcome)
+			require.Equal(t, tc.replacement, reply.ReplacementAttemptID)
+		})
+	}
+}
+
+func TestReviewedLifecycleDispatchRequiresCompleteLine(t *testing.T) {
+	t.Parallel()
+	for _, omitLF := range []bool{false, true} {
+		writer := &lifecycleRequestWriter{omitLF: omitLF}
+		// The same missing reply means uncertainty only after the request line is complete.
+		reader := bufio.NewReader(strings.NewReader(""))
+		_, dispatched, err := sendReviewedLifecycle(&BridgeProcess{Stdin: writer}, reader, ReviewedLifecycleRequest{Action: "restart"})
+		require.Error(t, err)
+		require.Equal(t, !omitLF, dispatched)
+		require.Equal(t, 1, writer.writes)
+	}
 }

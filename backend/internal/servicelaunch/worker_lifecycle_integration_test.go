@@ -2,11 +2,14 @@ package servicelaunch
 
 import (
 	"context"
+	"encoding/json"
+	"os"
 	"os/exec"
 	"os/user"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -145,13 +148,16 @@ func TestNativeWorkerLifecycle(t *testing.T) {
 				call(ch, rpc.WorkerSystemServiceGetWorkerSystemInfoProcedure, &v1.GetWorkerSystemInfoRequest{}, result)
 				return result
 			}
-			apply := func(action v1.WorkerLifecycleAction, attempt string) string {
+			apply := func(action v1.WorkerLifecycleAction, attempt string, beforeApply func(string)) string {
 				t.Helper()
 				ch := open(workerID)
 				defer ch.Close()
 				require.Equal(t, attempt, info(ch).AttemptId)
 				var receipt v1.ReviewWorkerLifecycleResponse
 				call(ch, rpc.WorkerSystemServiceReviewWorkerLifecycleProcedure, &v1.ReviewWorkerLifecycleRequest{Action: action, AttemptId: attempt}, &receipt)
+				if beforeApply != nil {
+					beforeApply(receipt.OperationId)
+				}
 				var result v1.ApplyWorkerLifecycleResponse
 				call(ch, rpc.WorkerSystemServiceApplyWorkerLifecycleProcedure, &v1.ApplyWorkerLifecycleRequest{ReviewId: receipt.ReviewId}, &result)
 				require.Equal(t, v1.WorkerLifecycleOutcome_WORKER_LIFECYCLE_OUTCOME_ACCEPTED, result.Outcome)
@@ -160,7 +166,7 @@ func TestNativeWorkerLifecycle(t *testing.T) {
 			first := ready("")
 			assertForeignNativeControlDenied(t, first.ControlURL)
 			parent := inspect().PID
-			op := apply(v1.WorkerLifecycleAction_WORKER_LIFECYCLE_ACTION_RESTART, first.AttemptID)
+			op := apply(v1.WorkerLifecycleAction_WORKER_LIFECYCLE_ACTION_RESTART, first.AttemptID, nil)
 			require.NotEmpty(t, op)
 			next := ready(first.AttemptID)
 			require.NotEqual(t, first.PID, next.PID)
@@ -171,8 +177,22 @@ func TestNativeWorkerLifecycle(t *testing.T) {
 			require.Equal(t, next.AttemptID, observed.AttemptId)
 			require.Equal(t, op, observed.RestartOperationId)
 			t.Logf("%s %s %s supervisor %d replaced %d with %d and reconnected", runtime.GOOS, startup, binary, parent, first.PID, next.PID)
-			apply(v1.WorkerLifecycleAction_WORKER_LIFECYCLE_ACTION_STOP, next.AttemptID)
+			apply(v1.WorkerLifecycleAction_WORKER_LIFECYCLE_ACTION_STOP, next.AttemptID, nil)
 			stopped()
+			statusCommand := exec.CommandContext(ctx, binary, append(args("status"), "--json")...)
+			statusCommand.Dir, statusCommand.Env = root, environment
+			output, err := statusCommand.Output()
+			var statusExit *exec.ExitError
+			require.ErrorAs(t, err, &statusExit)
+			require.Equal(t, cli.ExitStopped, statusExit.ExitCode())
+			var envelope struct {
+				Data lifecycle.Status `json:"data"`
+			}
+			require.NoError(t, json.Unmarshal(output, &envelope))
+			require.Equal(t, lifecycle.ProcessStopped, envelope.Data.Process.State)
+			require.NotNil(t, envelope.Data.Mode)
+			require.Equal(t, lifecycle.RoleWorker.String(), *envelope.Data.Mode)
+			require.True(t, envelope.Data.Configured)
 			live := open(hub.WorkerID)
 			require.NotNil(t, info(live).Build)
 			live.Close()
@@ -181,15 +201,62 @@ func TestNativeWorkerLifecycle(t *testing.T) {
 			run("status")
 			run("restart", "--yes")
 			current = ready(current.AttemptID)
+			require.True(t, inspect().Running)
+
+			// Windows requires a stopped service or task before changing its
+			// definition. Install and start the altered definition through the
+			// fixture's manager while leaving the saved service spec in place.
+			require.NoError(t, manager.Stop(ctx, spec))
+			stopped()
+			drifted := spec
+			drifted.WorkingDirectory = root
+			require.NotEqual(t, spec.WorkingDirectory, drifted.WorkingDirectory)
+			require.NoError(t, manager.Install(ctx, drifted))
+			require.NoError(t, manager.Start(ctx, drifted))
+			current = ready(current.AttemptID)
+			drift, err := manager.Inspect(ctx, spec)
+			require.NoError(t, err)
+			require.True(t, drift.Installed)
+			require.True(t, drift.Running)
+			require.False(t, drift.DefinitionMatches)
+			beforeRepair, err := lifecycle.ReadServiceSpecOf(lifecycle.PathsOf(root))
+			require.NoError(t, err)
+			require.Equal(t, saved, beforeRepair)
+			run("restart", "--yes")
+			current = ready(current.AttemptID)
+			require.True(t, inspect().Running)
+			afterRepair, err := lifecycle.ReadServiceSpecOf(lifecycle.PathsOf(root))
+			require.NoError(t, err)
+			require.Equal(t, beforeRepair, afterRepair)
+
 			run("restart", "--yes", "--log-level", "debug")
 			current = ready(current.AttemptID)
 			saved, err = lifecycle.ReadServiceSpecOf(lifecycle.PathsOf(root))
 			require.NoError(t, err)
 			spec, err = LaunchSpecFromService(saved)
 			require.NoError(t, err)
-			apply(v1.WorkerLifecycleAction_WORKER_LIFECYCLE_ACTION_RESTART, current.AttemptID)
+			ownerPID := inspect().PID
+			gate := filepath.Join(root, "native-lifecycle-readiness")
+			apply(v1.WorkerLifecycleAction_WORKER_LIFECYCLE_ACTION_RESTART, current.AttemptID, func(operation string) {
+				require.NoError(t, os.WriteFile(gate, []byte(operation), 0o600))
+			})
+			require.Eventually(t, func() bool {
+				entered, readErr := os.ReadFile(gate + ".entered")
+				status, observeErr := lifecycle.Observe(ctx, root)
+				if readErr != nil || observeErr != nil || status.Attempt.ID == nil || *status.Attempt.ID == current.AttemptID ||
+					status.Process.PID == nil || status.Process.State != lifecycle.ProcessRunning ||
+					status.Readiness == nil || *status.Readiness != lifecycle.ReadinessStarting {
+					return false
+				}
+				return string(entered) == strconv.Itoa(*status.Process.PID)
+			}, time.Minute, 100*time.Millisecond, "the replacement must be waiting before local readiness")
+			require.Equal(t, ownerPID, inspect().PID)
 			require.NoError(t, manager.Stop(ctx, spec))
 			stopped()
+			paths := lifecycle.PathsOf(root)
+			held, err := lifecycle.ProbeLockAt(paths.WorkerSupervisorLock())
+			require.NoError(t, err)
+			require.False(t, held)
 		})
 	}
 }

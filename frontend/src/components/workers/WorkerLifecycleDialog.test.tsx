@@ -1,13 +1,15 @@
 import type { WorkerLifecycleController, WorkerLifecycleView } from '~/components/shell/workerLifecycle'
 import { create } from '@bufbuild/protobuf'
-import { render, screen } from '@solidjs/testing-library'
+import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { describe, expect, it, vi } from 'vitest'
 import { AgentActivityState } from '~/generated/proto/leapmux/v1/agent_pb'
+import { BuildInfoSchema } from '~/generated/proto/leapmux/v1/build_info_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { GetWorkerSystemInfoResponseSchema, WorkerLaunchKind as Kind, ReviewWorkerLifecycleResponseSchema } from '~/generated/proto/leapmux/v1/worker_system_pb'
+import { SshHostSchema } from '~/generated/proto/leapmux/v1/ssh_types_pb'
+import { GetWorkerSystemInfoResponseSchema, WorkerLaunchKind as Kind, ReviewWorkerLifecycleResponseSchema, SshWorkerLifecycleTargetSchema } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { WorkerLifecycleDialog } from './WorkerLifecycleDialog'
 
-function mount(kind: Kind, verb: 'stop' | 'restart', phase: WorkerLifecycleView['phase'] = 'review') {
+function mount(kind: Kind, verb: 'stop' | 'restart', phase: WorkerLifecycleView['phase'] = 'review', candidate?: string) {
   const controller = new AbortController()
   const scope = {
     userId: 'owner',
@@ -22,15 +24,52 @@ function mount(kind: Kind, verb: 'stop' | 'restart', phase: WorkerLifecycleView[
       name: 'A'.repeat(100),
       scope,
       verb,
-      refresh: false,
+      refresh: candidate !== undefined,
+      ...(candidate
+        ? {
+            stage: {
+              id: 'stage',
+              sent: true,
+              handedOff: false,
+              build: create(BuildInfoSchema, { version: candidate }),
+            },
+          }
+        : {}),
       focus: () => null,
       sent: false,
       target: {
         id: 'target',
-        info: create(GetWorkerSystemInfoResponseSchema, { launchKind: kind, os: 'linux' }),
+        info: create(GetWorkerSystemInfoResponseSchema, {
+          launchKind: kind,
+          os: 'linux',
+          build: { version: '2.0.0' },
+        }),
         scope,
         pin: { pin: null, removalRevision: 0 },
         channel: controller.signal,
+        ...(kind === Kind.SSH
+          ? {
+              ssh: {
+                gateway: {
+                  id: 'gateway',
+                  info: create(GetWorkerSystemInfoResponseSchema),
+                  pin: { pin: null, removalRevision: 0 },
+                  channel: controller.signal,
+                },
+                entry: {
+                  gatewayWorkerId: 'gateway',
+                  host: create(SshHostSchema, {
+                    id: 'host',
+                    config: { target: 'example' },
+                  }),
+                },
+                target: create(SshWorkerLifecycleTargetSchema, {
+                  hostId: 'host',
+                  config: { target: 'example' },
+                }),
+              },
+            }
+          : {}),
         ...(kind === Kind.DESKTOP
           ? {
               desktop: {
@@ -96,6 +135,38 @@ describe('WorkerLifecycleDialog', () => {
     await vi.waitFor(() => expect(cancel).toHaveFocus())
     cancel.click()
     expect(actions.dismiss).toHaveBeenCalledOnce()
+    expect(actions.confirm).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['3.0.0', 'Stop Work, Update and Restart'],
+    ['1.0.0', 'Stop Work, Downgrade and Restart'],
+    ['dev', 'Stop Work, Refresh and Restart'],
+  ])('keeps stop-work language for staged build %s', (candidate, label) => {
+    mount(Kind.SSH, 'restart', 'review', candidate)
+    expect(screen.getByRole('button', { name: label })).toBeInTheDocument()
+  })
+
+  it.each([
+    ['waiting', 'Restart Worker'],
+    ['unconfirmed', 'Restart Unconfirmed'],
+    ['auth', 'SSH Authentication Required'],
+    ['key', 'SSH Host Key Verification Required'],
+  ] as const)('uses a result heading during %s', (phase, title) => {
+    mount(Kind.SSH, 'restart', phase)
+    expect(screen.getByRole('heading', { name: title })).toBeInTheDocument()
+    expect(screen.queryByTestId('worker-lifecycle-confirm')).toBeNull()
+  })
+
+  it('keeps the long Worker name inside the scrollable, wrapping body and handles Escape', async () => {
+    const actions = mount(Kind.FOREGROUND, 'restart')
+    const modal = screen.getByRole('dialog')
+    const name = screen.getByText('A'.repeat(100))
+    expect(modal).toContainElement(name)
+    const cancel = new Event('cancel', { cancelable: true })
+    await vi.waitFor(() => expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus())
+    fireEvent(modal, cancel)
+    await vi.waitFor(() => expect(actions.dismiss).toHaveBeenCalledOnce())
     expect(actions.confirm).not.toHaveBeenCalled()
   })
 

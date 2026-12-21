@@ -1,4 +1,4 @@
-import type { MessageShape } from '@bufbuild/protobuf'
+import type { DescMessage, MessageShape } from '@bufbuild/protobuf'
 import type { ChannelManager } from './channel'
 import type { Session } from './noise'
 import type { ChannelMessage } from '~/generated/proto/leapmux/v1/channel_pb'
@@ -340,6 +340,38 @@ describe('ChannelManager callWorker', () => {
     finally {
       vi.useRealTimers()
     }
+  })
+
+  it.each([
+    WorkerSystemService.method.reviewWorkerLifecycle,
+    WorkerSystemService.method.applyWorkerLifecycle,
+    WorkerSystemService.method.stageSshWorkerRefresh,
+    WorkerSystemService.method.discardSshWorkerRefresh,
+    WorkerSystemService.method.applySshWorkerLifecycle,
+  ] as const)('sends %s once after a pinned open and retires the pending reply on abort', async (method) => {
+    const channelId = await h.openTestChannel('w1')
+    const pin = await readWorkerKeyPin('w1')
+    const operation = new AbortController()
+    let lifetime: AbortSignal | undefined
+    const sent = h.mockWs.sent.length
+    const response = h.mgr.callWorker<DescMessage, DescMessage>('w1', method, {}, {
+      signal: operation.signal,
+      requiredPin: pin,
+      existingOnly: true,
+      waitWhileConnected: true,
+      assertBeforeSend: signal => lifetime = signal,
+    })
+    const rejected = expect(response).rejects.toThrow()
+    await vi.waitFor(() => expect(h.mockWs.sent).toHaveLength(sent + 1))
+    const request = decodeWireMessage(h.mockWs.sent[sent]!)
+    operation.abort()
+    await rejected
+    await h.sendResponseFromWorker(channelId, Number(request.correlationId), toBinary<DescMessage>(method.output, create<DescMessage>(method.output)))
+    await h.settle()
+    expect(h.mockWs.sent).toHaveLength(sent + 1)
+    expect(lifetime?.aborted).toBe(false)
+    await h.mgr.closeChannel(channelId)
+    expect(lifetime?.aborted).toBe(true)
   })
 
   it('keeps encrypted RPC requests, replies, and failures private in debug logs', async () => {

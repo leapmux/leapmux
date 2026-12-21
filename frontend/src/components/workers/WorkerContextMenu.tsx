@@ -318,6 +318,13 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
             <Show when={row().availability().stop !== row().availability().restart && row().availability().stop}>
               {reason => <span role="status">{reason()}</span>}
             </Show>
+            <Show when={row().availability().verifyKey}>
+              {verify => (
+                <button type="button" role="menuitem" onClick={() => verify()()}>
+                  Verify Worker Key…
+                </button>
+              )}
+            </Show>
           </>
         )}
       </Show>

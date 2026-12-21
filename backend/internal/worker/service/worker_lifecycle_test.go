@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -40,9 +41,6 @@ func TestWorkerLifecycleAdmission(t *testing.T) {
 					}
 					return &lifecycle.WorkerReservation{Commit: func() error {
 						commits.Add(1)
-						if scenario == "lost reply" {
-							cancel()
-						}
 						return nil
 					}, Abort: func() error { aborts.Add(1); return nil }}, nil
 				},
@@ -142,6 +140,19 @@ func TestWorkerLifecycleAdmission(t *testing.T) {
 				_, err = svc.AdmitWorkerLifecycle(ctx, r.ReviewId, request.StageId, request.Action, admit)
 				require.Error(t, err)
 				assert.Equal(t, int32(1), commits.Load())
+			case "lost reply":
+				payload, err := proto.Marshal(confirm)
+				require.NoError(t, err)
+				w := &failedLifecycleResponse{testResponseWriter: newTestWriter()}
+				dispatchTestRequest(d, ctx, caller, &v1.InnerRpcRequest{Method: apply, Payload: payload}, w)
+				require.NotNil(t, w.failed)
+				var accepted v1.ApplyWorkerLifecycleResponse
+				require.NoError(t, proto.Unmarshal(w.failed.GetPayload(), &accepted))
+				require.Equal(t, lifecycleAccepted, accepted.Outcome)
+				require.EqualValues(t, 1, commits.Load())
+				require.EqualValues(t, 1, shutdowns.Load())
+				require.Equal(t, lifecycleBusy, submit(caller))
+				require.EqualValues(t, 1, shutdowns.Load())
 			case "simultaneous":
 				var wg sync.WaitGroup
 				var accepted atomic.Int32
@@ -288,4 +299,14 @@ func TestWorkerLifecycleAdmissionMatrix(t *testing.T) {
 			}
 		}
 	}
+}
+
+type failedLifecycleResponse struct {
+	*testResponseWriter
+	failed *v1.InnerRpcResponse
+}
+
+func (w *failedLifecycleResponse) SendResponse(r *v1.InnerRpcResponse) error {
+	w.failed = r
+	return errors.New("response transport closed")
 }

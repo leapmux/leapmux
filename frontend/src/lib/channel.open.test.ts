@@ -46,8 +46,9 @@ import {
   simulatePingErrorOnWs,
   waitForPendingChannel,
 } from './channel.test-support'
+import { isKeyPinRejectedError } from './channelError'
 import { frameAssociatedData } from './channelFraming'
-import { KeyPinMissingReviewError, KeyPinPresentFirstContactError, KeyPinRejectedError, KeyPinStore } from './keyPinStore'
+import { KeyPinMissingReviewError, KeyPinPresentFirstContactError, KeyPinRejectedError, KeyPinStore, readWorkerKeyPin } from './keyPinStore'
 import { maxReassembledMessageSize } from './reassembler'
 import { procedureOf } from './rpcProcedure'
 
@@ -1393,6 +1394,89 @@ describe('ChannelManager openChannelForKeyReview', () => {
       params,
     }
   }
+
+  it('opens a cold pinned channel and serializes an ordinary open without sharing its pin decision', async () => {
+    const h = setup()
+    const workerId = 'worker'
+    await seedKeyPin(workerId, {
+      publicKeyHex: testKeyPinHex('02'),
+      firstSeen: 1,
+    })
+    vi.mocked(h.transport.getWorkerHandshakeParams).mockResolvedValue(h.params(2))
+    const pin = await readWorkerKeyPin(workerId)
+    try {
+      const pinned = h.cm.getOrOpenChannel(workerId, undefined, false, pin)
+      await waitForPendingChannel(h.cm, 'ch-1')
+      const ordinary = h.cm.getOrOpenChannel(workerId)
+      await settle()
+      expect(h.transport.openChannel).toHaveBeenCalledOnce()
+      const socket = await h.socket.promise
+      await simulatePingAcceptOnWs(socket, 'ch-1')
+      await expect(pinned).resolves.toBe('ch-1')
+      expect(await readWorkerKeyPin(workerId)).toEqual(pin)
+      await expect(h.cm.getOrOpenChannel(workerId, undefined, true, pin)).resolves.toBe('ch-1')
+      await waitForPendingChannel(h.cm, 'ch-2')
+      await simulatePingAcceptOnWs(socket, 'ch-2')
+      await expect(ordinary).resolves.toBe('ch-2')
+      expect(h.confirmKeyPin).not.toHaveBeenCalled()
+      expect(await readWorkerKeyPin(workerId)).toEqual(pin)
+    }
+    finally {
+      h.cm.closeAll()
+    }
+  })
+
+  it.each([
+    'replacement',
+    'removal',
+    'restoration',
+    'storage failure',
+  ] as const)('retires a cold pinned channel after %s during proof', async (change) => {
+    const h = setup()
+    const workerId = 'worker'
+    await seedKeyPin(workerId, {
+      publicKeyHex: testKeyPinHex('02'),
+      firstSeen: 1,
+    })
+    vi.mocked(h.transport.getWorkerHandshakeParams).mockResolvedValue(h.params(2))
+    const pin = await readWorkerKeyPin(workerId)
+    try {
+      const pinned = h.cm.getOrOpenChannel(workerId, undefined, false, pin)
+      const refused = expect(pinned).rejects.toSatisfy(
+        (error: unknown) => error instanceof ChannelError && isKeyPinRejectedError(error) === (change !== 'storage failure'),
+      )
+      await waitForPendingChannel(h.cm, 'ch-1')
+      if (change === 'replacement') {
+        await seedKeyPin(workerId, {
+          publicKeyHex: testKeyPinHex('03'),
+          firstSeen: 2,
+        })
+      }
+      else if (change === 'removal' || change === 'restoration') {
+        await browserStorage.updateKeyPinState({ kind: 'remove', workerId })
+        if (change === 'restoration')
+          await seedKeyPin(workerId, pin.pin!)
+      }
+      const edited = await readWorkerKeyPin(workerId)
+      const storage = change === 'storage failure'
+        ? vi.spyOn(browserStorage, 'updateKeyPinState').mockRejectedValueOnce(new Error('pin storage unavailable'))
+        : undefined
+      try {
+        await simulatePingAcceptOnWs(await h.socket.promise, 'ch-1')
+        await refused
+        expect(h.cm.isOpen('ch-1')).toBe(false)
+        expect(h.transport.closeChannel).toHaveBeenCalledExactlyOnceWith('ch-1')
+        expect(h.confirmKeyPin).not.toHaveBeenCalled()
+        expect(await readWorkerKeyPin(workerId)).toEqual(edited)
+      }
+      finally {
+        storage?.mockRestore()
+      }
+    }
+    finally {
+      h.cm.closeAll()
+    }
+  })
 
   it('serializes review behind an ordinary open and approves only the freshly proven key', async () => {
     const h = setup()

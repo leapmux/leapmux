@@ -283,6 +283,18 @@ func (s *fakeBrowserSession) navigate(url string, onChange func(string)) {
 	}
 }
 
+func (s *fakeBrowserSession) LifecycleSnapshot() (browser.LifecycleSnapshot, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state.Status == leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_STARTING {
+		return browser.LifecycleSnapshot{}, errors.New("the browser session is changing")
+	}
+	return browser.LifecycleSnapshot{
+		Generation: s.state.RestartId,
+		Live:       s.state.Status == leapmuxv1.BrowserSessionStatus_BROWSER_SESSION_STATUS_READY,
+	}, nil
+}
+
 func (s *fakeBrowserSession) State() *leapmuxv1.BrowserState {
 	s.mu.Lock()
 	defer s.mu.Unlock()

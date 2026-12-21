@@ -526,6 +526,11 @@ func runLifecycleForeground(line lifecycleCommandLine, deps modeDependencies) (r
 				cancel()
 			}
 		})
+		if invocation.Child != nil {
+			if err := waitForNativeLifecycleFixture(ctx, dataDir, invocation.Child.launch.OperationID); err != nil {
+				return err
+			}
+		}
 		return configuration.executeForeground(ctx, runtime)
 	}
 	err = executeForegroundAttempt(ctx, cancel, runtime, execute)

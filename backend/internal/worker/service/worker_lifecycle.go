@@ -186,7 +186,7 @@ func (svc *Service) handleApplyWorkerLifecycle(ctx context.Context, c channel.Ca
 	if outcome == lifecycleAccepted {
 		defer svc.WorkerControl.RequestStop()
 	}
-	sendProtoResponse(w, &v1.ApplyWorkerLifecycleResponse{Outcome: outcome})
+	sendWorkerLifecycleOutcome(w, outcome)
 }
 
 // AdmitWorkerLifecycle is reachable only through the launch owner's local
@@ -249,6 +249,12 @@ func (svc *Service) applyWorkerReview(ctx context.Context, direct *channel.Calle
 		commit := reservation.Commit
 		reservation = nil
 		if err := commit(); err != nil {
+			if errors.Is(err, lifecycle.ErrWorkerCommitRefused) {
+				s.mu.Lock()
+				s.admitted = false
+				s.mu.Unlock()
+				return "", lifecycleUnavailable
+			}
 			return "", lifecycleUnconfirmed
 		}
 	}

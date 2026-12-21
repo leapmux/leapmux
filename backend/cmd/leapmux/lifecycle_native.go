@@ -15,6 +15,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	internalconfig "github.com/leapmux/leapmux/internal/config"
 	"github.com/leapmux/leapmux/internal/servicelaunch"
+	workerconfig "github.com/leapmux/leapmux/internal/worker/config"
 	"github.com/leapmux/leapmux/lifecycle"
 )
 
@@ -295,12 +296,13 @@ func acquireNativeStartup(ctx context.Context, configuration *lifecycleConfigura
 // The operation lock excludes another CLI. The runtime and the service
 // manager can still change while the account owner answers a prompt.
 type nativeStartEvidence struct {
-	record       lifecycle.RuntimeRecord
-	attempt      string
-	registration lifecycle.RegistrationStatus
-	environment  servicelaunch.EnvironmentSources
-	native       servicelaunch.NativeStatus
-	oldNative    servicelaunch.NativeStatus
+	record            lifecycle.RuntimeRecord
+	attempt           string
+	registration      lifecycle.RegistrationStatus
+	savedRegistration *workerconfig.State
+	environment       servicelaunch.EnvironmentSources
+	native            servicelaunch.NativeStatus
+	oldNative         servicelaunch.NativeStatus
 }
 
 func captureNativeStart(ctx context.Context, configuration *lifecycleConfiguration, controller *servicelaunch.Controller, launch servicelaunch.LaunchSpec, saved *lifecycle.ServiceSpec, running bool) (nativeStartEvidence, error) {
@@ -346,14 +348,18 @@ func captureNativeStart(ctx context.Context, configuration *lifecycleConfigurati
 		}
 		e.attempt = e.record.AttemptID
 		e.registration = status.Registration
-	} else if launch.Mode == lifecycle.RoleWorker {
-		e.registration, err = configuration.readRegistration()
+	}
+	if launch.Mode == lifecycle.RoleWorker {
+		cfg := workerconfig.Config{DataDir: launch.DataDirectory}
+		e.savedRegistration, err = cfg.UsableRegistration()
 		if err != nil {
 			return e, err
 		}
-	}
-	if launch.Mode == lifecycle.RoleWorker && e.registration.State != lifecycle.RegistrationRegistered {
-		return e, errors.New("worker registration changed before startup")
+		if held && (e.registration.State != lifecycle.RegistrationRegistered ||
+			e.registration.WorkerID == nil || *e.registration.WorkerID != e.savedRegistration.WorkerID ||
+			e.registration.HubURL == nil || *e.registration.HubURL != e.savedRegistration.HubURL) {
+			return e, errors.New("the live and saved Worker registrations differ")
+		}
 	}
 	e.native, err = controller.Manager.Inspect(ctx, launch)
 	if err != nil {
@@ -467,10 +473,10 @@ func executeNativeStart(ctx context.Context, printer *cli.Printer, in io.Reader,
 		return lifecycleActionResult{}, err
 	}
 	defer func() { result = errors.Join(result, closePrepared()) }()
-	if err := verify(); err != nil {
+	if err := prepared.RecheckStart(ctx); err != nil {
 		return lifecycleActionResult{}, err
 	}
-	if err := prepared.RecheckStart(ctx); err != nil {
+	if err := verify(); err != nil {
 		return lifecycleActionResult{}, err
 	}
 	var failureStage string

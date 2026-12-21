@@ -10,7 +10,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"os"
 	"runtime"
@@ -320,40 +319,58 @@ func validateNativeOperation(request nativeOperationRequest, account string) err
 	return nil
 }
 
+type nativeOperationActions struct {
+	grant          func(LaunchSpec, string) error
+	logon          func(LaunchSpec, []byte, uint32) error
+	installService func(context.Context, LaunchSpec, []byte) error
+	removeService  func(context.Context, LaunchSpec) error
+	installTask    func(context.Context, LaunchSpec, []byte) error
+	removeTask     func(context.Context, LaunchSpec) error
+}
+
 func executeNativeOperation(ctx context.Context, request nativeOperationRequest) error {
+	actions := nativeOperationActions{
+		grant: grantWindowsLogonRight, logon: validateWindowsLogon,
+		installService: upsertWindowsService, removeService: removeWindowsService,
+		installTask: upsertWindowsTask, removeTask: removeWindowsTask,
+	}
+	return actions.execute(ctx, request)
+}
+
+func (a nativeOperationActions) execute(ctx context.Context, request nativeOperationRequest) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	switch request.Operation {
 	case nativeGrantServiceRight:
-		return grantWindowsLogonRight(request.Spec, "SeServiceLogonRight")
+		return a.grant(request.Spec, "SeServiceLogonRight")
 	case nativePreparedInstallService:
-		if err := validateWindowsLogon(request.Spec, request.Password, 5); err != nil {
+		if err := a.logon(request.Spec, request.Password, 5); err != nil {
 			return err
 		}
-		return upsertWindowsService(ctx, request.Spec, request.Password)
+		return a.installService(ctx, request.Spec, request.Password)
 	case nativePreparedInstallTask:
 		// upsertWindowsTask validates batch logon before registering the task.
-		return upsertWindowsTask(ctx, request.Spec, request.Password)
+		return a.installTask(ctx, request.Spec, request.Password)
 	case nativeInstallService:
-		if err := grantWindowsLogonRight(request.Spec, "SeServiceLogonRight"); err != nil {
+		if err := a.grant(request.Spec, "SeServiceLogonRight"); err != nil {
 			return err
 		}
-		if err := validateWindowsLogon(request.Spec, request.Password, 5); err != nil {
+		if err := a.logon(request.Spec, request.Password, 5); err != nil {
 			return err
 		}
-		return upsertWindowsService(ctx, request.Spec, request.Password)
+		return a.installService(ctx, request.Spec, request.Password)
 	case nativeRemoveService:
-		return removeWindowsService(ctx, request.Spec)
+		return a.removeService(ctx, request.Spec)
 	case nativeGrantBatchRight:
-		return grantWindowsLogonRight(request.Spec, "SeBatchLogonRight")
+		return a.grant(request.Spec, "SeBatchLogonRight")
 	case nativeInstallTask:
-		if err := grantWindowsLogonRight(request.Spec, "SeBatchLogonRight"); err != nil {
+		if err := a.grant(request.Spec, "SeBatchLogonRight"); err != nil {
 			return err
 		}
-		return upsertWindowsTask(ctx, request.Spec, request.Password)
+		return a.installTask(ctx, request.Spec, request.Password)
 	case nativeRemoveTask:
-		return removeWindowsTask(ctx, request.Spec)
+		return a.removeTask(ctx, request.Spec)
 	default:
 		return fmt.Errorf("the native operation is not supported")
 	}
@@ -387,54 +404,75 @@ func RunNativeHelper(args []string) (bool, error) {
 		return true, err
 	}
 	defer func() { _ = connection.Close() }()
-	peer, err := pipePeerProcess(connection, false)
-	if err != nil || peer != uint32(parent) {
-		return true, fmt.Errorf("the native pipe server does not match the invoking process")
+	checks := nativeHelperChecks{
+		peer:    func(c net.Conn) (uint32, error) { return pipePeerProcess(c, false) },
+		account: nativeParentAccount, executable: sameWindowsExecutable,
 	}
-	account, err := nativeParentAccount(peer, parentStart)
+	return true, serveNativeHelper(ctx, connection, uint32(parent), parentStart, checks, executeNativeOperation, func() { os.Exit(1) })
+}
+
+type nativeHelperChecks struct {
+	peer       func(net.Conn) (uint32, error)
+	account    func(uint32, uint64) (string, error)
+	executable func(string) bool
+}
+
+func serveNativeHelper(ctx context.Context, connection net.Conn, parent uint32, parentStart uint64, checks nativeHelperChecks, execute func(context.Context, nativeOperationRequest) error, terminate func()) error {
+	peer, err := checks.peer(connection)
+	if err != nil || peer != parent {
+		return fmt.Errorf("the native pipe server does not match the invoking process")
+	}
+	account, err := checks.account(peer, parentStart)
 	if err != nil {
-		return true, err
+		return err
 	}
 	deadline, _ := ctx.Deadline()
 	if err := connection.SetDeadline(deadline); err != nil {
-		return true, err
+		return err
 	}
 	reader := bufio.NewReaderSize(connection, 16<<20)
 	var request nativeOperationRequest
 	defer func() { clear(request.Password) }()
 	if err := readNativeMessage(reader, &request); err != nil {
-		return true, err
+		return err
 	}
 	if request.Spec.RuntimeArguments != nil || request.Spec.RuntimeEnvironment != nil || request.Spec.EnvironmentFile != nil {
-		return true, errors.New("a native helper cannot accept runtime overrides")
+		return errors.New("a native helper cannot accept runtime overrides")
 	}
 	if err := validateNativeOperation(request, account); err != nil {
-		return true, err
+		return err
 	}
-	if request.Operation.install() && !sameWindowsExecutable(request.Spec.Executable) {
-		return true, errors.New("the native installation request must run this LeapMux executable")
+	if request.Operation.install() && !checks.executable(request.Spec.Executable) {
+		return errors.New("the native installation request must run this LeapMux executable")
 	}
 	if err := json.NewEncoder(connection).Encode(nativeOperationReply{}); err != nil {
-		return true, err
+		return err
 	}
 	// Other prompts and the shutdown wait can exceed the I/O deadline.
 	// Only the parent holds the other endpoint. Its exit also ends this read.
 	if err := connection.SetDeadline(time.Time{}); err != nil {
-		return true, err
+		return err
 	}
-	cancel()
 	var decision nativeDecision
 	if err := readNativeMessage(reader, &decision); err != nil {
-		return true, errors.New("invalid native helper decision")
+		return errors.New("invalid native helper decision")
 	}
 	if !decision.Commit {
-		return true, nil
+		return nil
 	}
-	if _, err := nativeParentAccount(peer, parentStart); err != nil {
-		return true, err
+	confirmedAccount, err := checks.account(peer, parentStart)
+	if err != nil {
+		return err
+	}
+	if confirmedAccount != account {
+		return errors.New("the native helper parent account changed")
 	}
 	execution, finish := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer finish()
+	deadline, _ = execution.Deadline()
+	if err := connection.SetWriteDeadline(deadline); err != nil {
+		return err
+	}
 	// A configuration helper must not outlive its parent while a native call
 	// blocks. Closing the private pipe ends this helper process; it never ends
 	// an application service. A partially completed install remains repairable.
@@ -442,18 +480,21 @@ func RunNativeHelper(args []string) (bool, error) {
 	watcherDone := make(chan struct{})
 	go func() {
 		defer close(watcherDone)
-		_, _ = io.Copy(io.Discard, connection)
-		if !complete.Load() {
-			os.Exit(1)
+		if _, err := reader.ReadByte(); err == nil || !complete.Load() {
+			// Any input after commit violates the protocol. A read failure
+			// during execution also means the parent can no longer receive a reply.
+			finish()
+			_ = connection.Close()
+			terminate()
 		}
 	}()
 	stopDeadline := context.AfterFunc(execution, func() {
-		if !complete.Load() {
-			os.Exit(1)
+		if errors.Is(execution.Err(), context.DeadlineExceeded) && !complete.Load() {
+			terminate()
 		}
 	})
 	defer stopDeadline()
-	operationErr := executeNativeOperation(execution, request)
+	operationErr := execute(execution, request)
 	complete.Store(true)
 	reply := nativeOperationReply{}
 	if operationErr != nil {
@@ -471,7 +512,7 @@ func RunNativeHelper(args []string) (bool, error) {
 	writeErr := json.NewEncoder(connection).Encode(reply)
 	closeErr := connection.Close()
 	<-watcherDone
-	return true, errors.Join(writeErr, closeErr)
+	return errors.Join(writeErr, closeErr)
 }
 
 func nativeParentAccount(processID uint32, expectedStart uint64) (string, error) {

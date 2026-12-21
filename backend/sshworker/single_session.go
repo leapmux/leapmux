@@ -249,6 +249,37 @@ file_identity() {
     *) return 1 ;;
   esac
 }
+watch_input() {
+  # The gateway waits for our reply. EOF or any input before then cancels.
+  ( IFS= read -r _unexpected || :; kill -TERM "$$" ) <&3 &
+  _watch=$!
+}
+join_input_watcher() {
+  stop_child "$_watch"
+  _watch=""
+}
+wait_transfer() {
+  _transfer_status=0
+  wait "$_transfer" || _transfer_status=$?
+  _transfer=""
+  return "$_transfer_status"
+}
+read_upload_chunk() {
+  _chunk_output="$1"
+  shift
+  if [ -z "$_stage" ]; then
+    "$@" >> "$_chunk_output" 2>/dev/null
+    return
+  fi
+  # Defer exit until the cleanup trap can stop and join the chunk reader.
+  _chunk_interrupted=0
+  trap '_chunk_interrupted=1' HUP INT TERM
+  "$@" <&3 >> "$_chunk_output" 2>/dev/null &
+  _transfer=$!
+  trap 'exit 1' HUP INT TERM
+  [ "$_chunk_interrupted" = 0 ] || exit 1
+  wait_transfer
+}
 private_download() {
   _archive="$_refresh/release.tar.gz"
   _bin="$DATA_DIR/bin/$_dl_sub"
@@ -259,16 +290,10 @@ private_download() {
     wget -q -O "$_archive" "$_dl_url" </dev/null &
   fi
   _transfer=$!
-  # The gateway waits for our reply. EOF or any input before then cancels.
-  ( IFS= read -r _unexpected || :; kill -TERM "$$" ) <&3 &
-  _watch=$!
-  _rc=0
-  wait "$_transfer" || _rc=$?
-  _transfer=""
-  stop_child "$_watch"
-  _watch=""
-  if [ "$_rc" != 0 ]; then
+  watch_input
+  if ! wait_transfer; then
     rm -f "$_archive" || exit 1
+    join_input_watcher
     printf '__LEAPMUX_ERR__ remote download refused\n'
     return 0
   fi
@@ -276,12 +301,30 @@ private_download() {
   [ "$_got" = "$_dl_sha" ] || return 1
   tar -xzf "$_archive" -C "$_refresh/unpack" </dev/null &
   _transfer=$!
-  wait "$_transfer" || return 1
-  _transfer=""
+  wait_transfer || return 1
   _extracted=$(find "$_refresh/unpack" -type f -name leapmux | head -n 1)
   [ -n "$_extracted" ] && chmod 700 "$_extracted" && mv "$_extracted" "$_bin/leapmux" || return 1
   _candidate="$_bin/leapmux"
+  join_input_watcher
   printf '__LEAPMUX_DOWNLOAD_OK__ %s\n' "$_candidate"
+}
+private_upload_finish() {
+  _bin="$DATA_DIR/bin/$_up_sub"
+  _candidate="$_bin/leapmux"
+  watch_input
+  if [ "$_up_gz" = 1 ]; then
+    gzip -dc < "$_up_raw" > "$_candidate" &
+    _transfer=$!
+    wait_transfer || return 1
+  else
+    mv -- "$_up_raw" "$_candidate" || return 1
+  fi
+  _got=$(sha256_file "$_candidate") || return 1
+  [ "$_got" = "$_up_sha" ] || return 1
+  chmod 700 "$_candidate" && rm -rf -- "$_up_work" || return 1
+  _up_work=""
+  join_input_watcher
+  printf '__LEAPMUX_UPLOAD_OK__ %s\n' "$_candidate"
 }
 trap finish_session EXIT
 while IFS= read -r _lmx_line; do
@@ -303,8 +346,11 @@ while IFS= read -r _lmx_line; do
       _file="$_dir/leapmux"
       [ ! -L "$_dir" ] && [ ! -L "$_file" ] && [ -x "$DATA_DIR/bin" ] || exit 1
       if [ ! -e "$_dir" ] || { [ -d "$_dir" ] && [ -x "$_dir" ] && [ ! -e "$_file" ]; }; then
+        _reviewed_path=""
         printf 'REVIEWED_MISS\n'
       elif _ident=$(file_identity "$_file"); then
+        _reviewed_path="$_file"
+        _reviewed_identity="$_ident"
         printf 'REVIEWED_BINARY %s %s\n' "$_ident" "$_file"
       else
         printf '__LEAPMUX_ERR__ invalid promoted executable\n'
@@ -322,16 +368,24 @@ while IFS= read -r _lmx_line; do
       set_deadline 600
       printf 'REFRESH_READY\n'
       ;;
+    INSPECT_REVIEWED)
+      [ -z "$_stage" ] && [ -n "${_reviewed_path:-}" ] && [ "$_lmx_rest" = "$_reviewed_path" ] && [ "$(file_identity "$_reviewed_path")" = "$_reviewed_identity" ] || exit 1
+      "$_reviewed_path" --worker-preflight </dev/null || exit 1
+      [ "$(file_identity "$_reviewed_path")" = "$_reviewed_identity" ] || exit 1
+      printf 'REVIEWED_INSPECTED\n'
+      ;;
     INSPECT_REFRESH)
       [ -n "$_stage" ] && [ -n "$_candidate" ] && [ -z "$_candidate_id" ] && [ "$_lmx_rest" = "$_candidate" ] || exit 1
       _candidate_id=$(file_identity "$_candidate") || exit 1
       "$_candidate" --worker-preflight </dev/null >"$_refresh/build" &
       _transfer=$!
-      wait "$_transfer" || exit 1
-      _transfer=""
+      watch_input
+      wait_transfer || exit 1
+      join_input_watcher
       [ "$(wc -c < "$_refresh/build")" -le 65536 ] || exit 1
       set_deadline 120
       cat "$_refresh/build" || exit 1
+      printf 'REVIEWED_INSPECTED\n'
       ;;
     CHECK_OVERRIDE)
       [ -z "$_stage" ] || exit 1
@@ -387,7 +441,7 @@ while IFS= read -r _lmx_line; do
       _up_ok=1
       _up_expect=$((_up_expect + _rem))
       if [ "$HAS_HEAD_C" = "1" ]; then
-        if ! head -c "$_rem" >> "$_up_raw" 2>/dev/null; then
+        if ! read_upload_chunk "$_up_raw" head -c "$_rem"; then
           _up_ok=0
         else
           _have=$(wc -c < "$_up_raw" | tr -d ' \t')
@@ -397,7 +451,7 @@ while IFS= read -r _lmx_line; do
         fi
       else
         while [ "$_rem" -gt 0 ]; do
-          if ! dd bs="$_rem" count=1 of="$_up_part" 2>/dev/null; then
+          if ! read_upload_chunk /dev/null dd bs="$_rem" count=1 of="$_up_part"; then
             _up_ok=0
             break
           fi
@@ -422,6 +476,11 @@ while IFS= read -r _lmx_line; do
       printf '__LEAPMUX_CHUNK_OK__\n'
       ;;
     UPLOAD_END)
+      if [ -n "$_stage" ]; then
+        [ -n "$_up_work" ] || exit 1
+        private_upload_finish || exit 1
+        continue
+      fi
       _errf="$DATA_DIR/.err-$$"
       if _out=$( (
         set -eu
@@ -435,7 +494,7 @@ while IFS= read -r _lmx_line; do
         else
           mv -f "$_up_raw" "$TMP"
         fi
-        GOT=$(sha256_file "$TMP") || { [ -z "$_stage" ] || exit 1; GOT="$_up_sha"; }
+        GOT=$(sha256_file "$TMP") || GOT="$_up_sha"
         if [ "$GOT" != "$_up_sha" ]; then
           echo "uploaded binary sha256 mismatch: got $GOT" >&2
           exit 1
@@ -449,7 +508,6 @@ while IFS= read -r _lmx_line; do
       ) 2>"$_errf" ); then
         rm -f "$_errf" 2>/dev/null || true
         _up_work=""
-        if [ -n "$_stage" ]; then _candidate="$_out"; chmod 700 "$_candidate" || exit 1; fi
         printf '__LEAPMUX_UPLOAD_OK__ %s\n' "$_out"
       else
         _msg=$(tr '\r\n' '  ' < "$_errf" 2>/dev/null || true)
@@ -513,12 +571,18 @@ while IFS= read -r _lmx_line; do
     EXEC_BRIDGE)
       if [ -n "$_stage" ]; then
         [ -n "$_candidate_id" ] && [ "$_candidate" = "$_lmx_rest" ] && [ "$(file_identity "$_candidate")" = "$_candidate_id" ] || exit 1
+        # Keep the stage cleanup proof until a complete request arrives.
+        IFS= read -r _request || exit 1
+        [ "$(file_identity "$_candidate")" = "$_candidate_id" ] || exit 1
         stop_child "$_deadline"
         _deadline=""
         _stage=""
         exec 3<&-
-        "$_candidate" _ssh-bridge
+        printf '%s\n' "$_request" | "$_candidate" _ssh-bridge
         exit $?
+      fi
+      if [ "${_reviewed_path:-}" = "$_lmx_rest" ]; then
+        [ "$(file_identity "$_reviewed_path")" = "$_reviewed_identity" ] || exit 1
       fi
       exec "$_lmx_rest" _ssh-bridge
       ;;
@@ -861,8 +925,10 @@ func (s *SingleSession) ExecBridge(binPath string) (*BridgeProcess, *bufio.Reade
 	s.mu.Unlock()
 
 	if _, err := fmt.Fprintf(s.proc.Stdin, "EXEC_BRIDGE %s\n", binPath); err != nil {
-		_ = s.proc.Close()
-		_ = s.proc.Wait()
+		if s.refreshID == "" {
+			_ = s.proc.Close()
+			_ = s.proc.Wait()
+		}
 		return nil, nil, ClassifyStderr(s.proc.Stderr(), fmt.Errorf("send EXEC_BRIDGE: %w", err))
 	}
 	return s.proc, s.br, nil
@@ -989,6 +1055,20 @@ func (s *SingleSession) ReviewedBinary(key string) (path, identity string, err e
 	return path, identity, nil
 }
 
+// InspectReviewedBinary observes the build of the selected promotion in the
+// same session. The remote shell checks that selection before and after the read.
+func (s *SingleSession) InspectReviewedBinary(path string) (*leapmuxv1.BuildInfo, error) {
+	if path == "" || strings.ContainsAny(path, "\r\n\x00") {
+		return nil, ErrHostChanged
+	}
+	if _, err := fmt.Fprintf(s.proc.Stdin, "INSPECT_REVIEWED %s\n", path); err != nil {
+		return nil, err
+	}
+	return readReviewedBuild(func() (string, error) {
+		return readSessionLineLimit(s.br, 64<<10, true)
+	})
+}
+
 func (s *SingleSession) BeginRefresh(id string) error {
 	if _, err := stageSequence(id); err != nil || s.refreshID != "" || !s.probed {
 		return ErrHostChanged
@@ -1011,17 +1091,38 @@ func (s *SingleSession) InspectRefresh(path string) (*leapmuxv1.BuildInfo, error
 	if _, err := fmt.Fprintf(s.proc.Stdin, "INSPECT_REFRESH %s\n", path); err != nil {
 		return nil, err
 	}
-	line, err := s.readReply()
+	return readReviewedBuild(func() (string, error) {
+		return s.readReplyLimit(64 << 10)
+	})
+}
+
+func readReviewedBuild(readLine func() (string, error)) (*leapmuxv1.BuildInfo, error) {
+	line, err := readLine()
 	if err != nil {
 		return nil, err
 	}
-	return ParseWorkerPreflight([]byte(line))
+	build, err := ParseWorkerPreflight([]byte(line))
+	if err != nil {
+		return nil, err
+	}
+	ack, err := readLine()
+	if err != nil {
+		return nil, err
+	}
+	if ack != "REVIEWED_INSPECTED" {
+		return nil, ErrHostChanged
+	}
+	return build, nil
 }
 
 // The transfer and cleanup share one reader. A remote timeout may replace
 // any intermediate response with the final cleanup result.
 func (s *SingleSession) readReply() (string, error) {
-	line, err := readSessionLineLimit(s.br, maxSessionLineBytes, s.refreshID != "")
+	return s.readReplyLimit(maxSessionLineBytes)
+}
+
+func (s *SingleSession) readReplyLimit(limit int) (string, error) {
+	line, err := readSessionLineLimit(s.br, limit, s.refreshID != "")
 	if err == nil && s.refreshID != "" && (strings.HasPrefix(line, "REFRESH_REMOVED ") || strings.HasPrefix(line, "REFRESH_UNCONFIRMED ")) {
 		s.removalSeen = true
 		s.removalConfirmed = line == "REFRESH_REMOVED "+s.refreshID

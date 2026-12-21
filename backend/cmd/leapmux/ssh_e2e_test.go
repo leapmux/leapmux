@@ -18,6 +18,7 @@ import (
 
 	"github.com/leapmux/leapmux/channelwire"
 	rpc "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/locallisten"
 	"github.com/leapmux/leapmux/sshworker"
 	"github.com/leapmux/leapmux/tunnel"
@@ -31,9 +32,12 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
+	"github.com/leapmux/leapmux/internal/util/shellquote"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/solo"
 	"github.com/leapmux/leapmux/sshworker/sshtest"
+	"github.com/leapmux/leapmux/util/atomicfile"
+	"github.com/leapmux/leapmux/util/version"
 )
 
 const stubClaudeAgentScript = `#!/bin/sh
@@ -153,6 +157,16 @@ func TestSshE2E_ZeroInstallBootstrapAllFeaturesAndStandaloneEphemeral(t *testing
 	fakeBinDir := filepath.Join(root, "fakebin")
 	require.NoError(t, os.MkdirAll(fakeBinDir, 0o755))
 	testutil.WriteExecutable(t, filepath.Join(fakeBinDir, "claude"), stubClaudeAgentScript)
+	uploadLog := filepath.Join(root, "binary-uploads")
+	move, err := exec.LookPath("mv")
+	require.NoError(t, err)
+	testutil.WriteExecutable(t, filepath.Join(fakeBinDir, "mv"), `#!/bin/sh
+for target do :; done
+case "$target" in
+  */bin/override-*/leapmux) printf '%s\n' "$target" >> `+shellquote.POSIX.Arg(uploadLog)+`;;
+esac
+exec `+shellquote.POSIX.Arg(move)+` "$@"
+`)
 
 	// Seed a remote file and a remote git repository inside remoteHome.
 	remoteSampleFile := filepath.Join(remoteHome, "hello.txt")
@@ -531,6 +545,10 @@ func TestSshE2E_ZeroInstallBootstrapAllFeaturesAndStandaloneEphemeral(t *testing
 		}
 	}
 
+	promotion := buildSshPromotionFixture(t, root, remoteHome, uploadLog)
+	dial, err := locallisten.Dialer(listenURL)
+	require.NoError(t, err)
+
 	// Exercise Connect through the CLI's local manager against this isolated
 	// Hub. The private dialer keeps the fixture off the workstation network.
 	t.Run("local CLI supervisor", func(t *testing.T) {
@@ -538,19 +556,41 @@ func TestSshE2E_ZeroInstallBootstrapAllFeaturesAndStandaloneEphemeral(t *testing
 		require.NoError(t, err)
 		mgr.DialPipe, err = locallisten.Dialer(listenURL)
 		require.NoError(t, err)
-		options := control.LocalConnectOptions{Config: &leapmuxv1.SshHostConfig{Target: alias, TransportMode: leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_BRIDGE}, WaitOnline: true, OverrideBinaryPath: os.Args[0]}
+		localBase := filepath.Join(remoteHome, "local-cli")
+		options := control.LocalConnectOptions{Config: &leapmuxv1.SshHostConfig{
+			Target: alias, RemoteDataDir: localBase, TransportMode: leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_BRIDGE,
+		}, WaitOnline: true, OverrideBinaryPath: os.Args[0]}
 		first, closeFirst, err := mgr.StartBridge(t.Context(), options, true)
 		require.NoError(t, err)
 		require.NoError(t, closeFirst())
 		t.Cleanup(func() { assert.NoError(t, mgr.StopRemoteWorker(context.Background(), first)) })
-		for _, refresh := range []bool{true, false} {
-			options.RestartWorker = true
-			options.RefreshBinary = refresh
-			updated, finish, err := mgr.StartBridge(t.Context(), options, true)
-			require.NoError(t, err)
-			require.Equal(t, first.WorkerId, updated.WorkerId)
-			require.NoError(t, finish())
-		}
+		dir, err := sshworker.RemoteDataDirPath(sshworker.BootstrapEnvelope{
+			HubKey: sshworker.HubKey(hc.UserID, first.Id), RemoteDataDir: localBase,
+		})
+		require.NoError(t, err)
+		bin := promotionPathForTest(dir)
+		require.NoError(t, os.MkdirAll(filepath.Dir(bin), 0o700))
+		require.NoError(t, atomicfile.WriteStream(bin, 0o700, func(w io.Writer) error {
+			original, err := os.Open(os.Args[0])
+			if err != nil {
+				return err
+			}
+			defer func() { _ = original.Close() }()
+			_, err = io.Copy(w, original)
+			return err
+		}))
+		promotion.exercise(t, dir, first.WorkerId, func(binary string, restart, refresh bool) (func(), error) {
+			opts := options
+			opts.OverrideBinaryPath, opts.RestartWorker, opts.RefreshBinary = binary, restart, refresh
+			host, finish, err := mgr.StartBridge(t.Context(), opts, true)
+			if err != nil {
+				return nil, err
+			}
+			require.Equal(t, first.WorkerId, host.WorkerId)
+			return func() { require.NoError(t, finish()) }, nil
+		}, func() {}, func() func() {
+			return startSshAutomaticPromotionRecovery(t, dial, sshConfigPath, knownHostsPath, first, hc.UserID, promotion.latestVersion)
+		}, func() string { return sshFixtureWorkerBuild(t, hc, first.WorkerId) })
 	})
 
 	t.Run("reviewed SSH restart and pause", func(t *testing.T) {
@@ -567,6 +607,7 @@ func TestSshE2E_ZeroInstallBootstrapAllFeaturesAndStandaloneEphemeral(t *testing
 			require.NoError(t, channelwire.ErrorOf(resp.GetError()))
 			require.NoError(t, proto.Unmarshal(resp.GetPayload(), out))
 		}
+		var registeredHost *leapmuxv1.SshHost
 		for _, action := range []leapmuxv1.WorkerLifecycleAction{
 			leapmuxv1.WorkerLifecycleAction_WORKER_LIFECYCLE_ACTION_REFRESH_AND_RESTART,
 			leapmuxv1.WorkerLifecycleAction_WORKER_LIFECYCLE_ACTION_RESTART,
@@ -578,6 +619,7 @@ func TestSshE2E_ZeroInstallBootstrapAllFeaturesAndStandaloneEphemeral(t *testing
 			call(gateway, rpc.SshHostServiceListSshHostsProcedure, &leapmuxv1.ListSshHostsRequest{}, &listing)
 			require.Len(t, listing.Hosts, 1)
 			host := listing.Hosts[0]
+			registeredHost = host
 			require.Equal(t, workerID, host.WorkerId)
 			remote, err := hc.OpenE2EEChannel(ctx, ctx, workerID)
 			require.NoError(t, err)
@@ -617,7 +659,14 @@ func TestSshE2E_ZeroInstallBootstrapAllFeaturesAndStandaloneEphemeral(t *testing
 				env := sshworker.BootstrapEnvelope{TransportMode: "automatic_bridge", HubKey: filepath.Base(dir), RemoteDataDir: filepath.Dir(hubsDir)}
 				data, err := json.Marshal(env)
 				require.NoError(t, err)
-				err = sshworker.RunRemoteBridge(ctx, bytes.NewReader(append(data, '\n')), io.Discard, sshworker.RemoteBridgeOptions{})
+				// EOF ends the mux session and can prevent delivery of the pause refusal.
+				input, keepOpen := io.Pipe()
+				defer func() { _ = input.Close(); _ = keepOpen.Close() }()
+				stdin := struct {
+					io.Reader
+					io.Closer
+				}{io.MultiReader(bytes.NewReader(append(data, '\n')), input), input}
+				err = sshworker.RunRemoteBridge(ctx, stdin, io.Discard, sshworker.RemoteBridgeOptions{})
 				require.ErrorIs(t, err, sshworker.ErrWorkerPaused)
 				require.FileExists(t, marker)
 				require.Equal(t, workerID, runCLIJSON(t, []string{"ssh", "connect", alias}, baseEnv...)["worker_id"])
@@ -637,12 +686,213 @@ func TestSshE2E_ZeroInstallBootstrapAllFeaturesAndStandaloneEphemeral(t *testing
 			require.Equal(t, result.ReplacementAttemptId, current.AttemptId)
 			require.Equal(t, review.OperationId, current.RestartOperationId)
 		}
-		for _, args := range [][]string{{"ssh", "update", alias, "--restart-only"}, {"ssh", "update", alias}} {
-			require.Equal(t, workerID, runCLIJSON(t, args, baseEnv...)["worker_id"])
-		}
+		promotion.exercise(t, filepath.Dir(persistentStatePath), workerID, func(binary string, restart, refresh bool) (func(), error) {
+			t.Setenv(sshworker.EnvSSHWorkerBinary, binary)
+			args := []string{"ssh", "connect", alias}
+			if restart {
+				args[1] = "update"
+				if !refresh {
+					args = append(args, "--restart-only")
+				}
+			}
+			code, stdout, stderr := runMain(t, append(args, "--json"), baseEnv...)
+			if code != 0 {
+				return nil, fmt.Errorf("command %v failed (exit %d)\n%s\n%s", args, code, stdout, stderr)
+			}
+			return func() {}, nil
+		}, func() {
+			runCLIJSON(t, []string{"ssh", "disconnect", alias}, baseEnv...)
+		}, func() func() {
+			return startSshAutomaticPromotionRecovery(t, dial, sshConfigPath, knownHostsPath, registeredHost, hc.UserID, promotion.latestVersion)
+		}, func() string { return sshFixtureWorkerBuild(t, hc, workerID) })
+		runCLIJSON(t, []string{"ssh", "connect", alias}, baseEnv...)
 	})
 
 	// Cleanly stop the persistent remote SSH Worker before test teardown.
 	_ = runCLIJSON(t, []string{"ssh", "remove", alias, "--stop-worker"}, baseEnv...)
 	removedRemoteWorker = true
+}
+
+type sshPromotionFixture struct {
+	latest        string
+	latestVersion string
+	legacy        string
+	uploadLog     string
+	legacyRefusal string
+}
+
+func buildSshPromotionFixture(t *testing.T, root, remoteHome, uploadLog string) sshPromotionFixture {
+	t.Helper()
+	f := sshPromotionFixture{
+		latest: filepath.Join(root, "updated"), latestVersion: "42.1.23", legacy: filepath.Join(root, "unsupported"),
+		uploadLog: uploadLog, legacyRefusal: filepath.Join(remoteHome, "legacy-refusal"),
+	}
+	original, err := os.Executable()
+	require.NoError(t, err)
+	build := func(args ...string) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, "go", append([]string{"build"}, args...)...).CombinedOutput()
+		require.NoError(t, err, "%s", out)
+	}
+	build("-o", f.latest, "-ldflags", "-X github.com/leapmux/leapmux/util/version.Value="+f.latestVersion, ".")
+	legacyCode := fmt.Sprintf(`package main
+import ("bufio"; "bytes"; "encoding/json"; "fmt"; "io"; "os"; "os/exec"; "strings")
+func main() {
+	if len(os.Args) != 2 || os.Args[1] != "_ssh-bridge" { os.Exit(1) }
+	input := bufio.NewReader(os.Stdin)
+	line, err := input.ReadBytes(10)
+	if err != nil { os.Exit(1) }
+	var request struct { Mode string %s }
+	if json.Unmarshal(line, &request) != nil { os.Exit(1) }
+	if strings.Contains(request.Mode, "_") {
+		if os.WriteFile(os.Getenv("HOME")+"/legacy-refusal", []byte(request.Mode), 0600) != nil { os.Exit(2) }
+		fmt.Fprintln(os.Stderr, "unsupported transport_mode")
+		os.Exit(1)
+	}
+	cmd := exec.Command(%q, "_ssh-bridge")
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = io.MultiReader(bytes.NewReader(line), input), os.Stdout, os.Stderr
+	if cmd.Run() != nil { os.Exit(1) }
+}
+`, "`json:\"transport_mode\"`", original)
+	source := filepath.Join(root, "legacy.go")
+	require.NoError(t, os.WriteFile(source, []byte(legacyCode), 0o600))
+	build("-o", f.legacy, source)
+	return f
+}
+
+func promotionPathForTest(dir string) string {
+	return filepath.Join(filepath.Dir(filepath.Dir(dir)), "bin", "reviewed-"+filepath.Base(dir), "leapmux")
+}
+
+func (f sshPromotionFixture) exercise(t *testing.T, dir, workerID string, connectWorker func(string, bool, bool) (func(), error), disconnect func(), recoverAutomatically func() func(), runningBuild func() string) {
+	t.Helper()
+	bin := promotionPathForTest(dir)
+	promotion := func() os.FileInfo {
+		t.Helper()
+		info, err := os.Stat(bin)
+		require.NoError(t, err)
+		return info
+	}
+	pid := func() int {
+		t.Helper()
+		status, err := lifecycle.Observe(t.Context(), dir)
+		require.NoError(t, err)
+		require.Equal(t, lifecycle.ProcessRunning, status.Process.State)
+		require.NotNil(t, status.Registration.WorkerID)
+		require.Equal(t, workerID, *status.Registration.WorkerID)
+		require.NotNil(t, status.Process.PID)
+		return *status.Process.PID
+	}
+	uploads := func() int {
+		t.Helper()
+		data, err := os.ReadFile(f.uploadLog)
+		require.NoError(t, err)
+		filter := filepath.Join(filepath.Dir(filepath.Dir(dir)), "bin") + string(os.PathSeparator)
+		var count int
+		for target := range strings.SplitSeq(string(data), "\n") {
+			if strings.HasPrefix(target, filter) {
+				count++
+			}
+		}
+		return count
+	}
+	stopWorker := func() {
+		t.Helper()
+		disconnect()
+		_, err := lifecycle.Stop(t.Context(), lifecycle.RoleWorker, dir)
+		require.NoError(t, err)
+	}
+	connect := func(binary string, restart, refresh bool) func() {
+		t.Helper()
+		closeBridge, err := connectWorker(binary, restart, refresh)
+		require.NoError(t, err)
+		return closeBridge
+	}
+
+	credentials := filepath.Join(dir, "credentials.json")
+	originalRegistration, err := os.ReadFile(credentials)
+	require.NoError(t, err)
+	assertRegistration := func() {
+		t.Helper()
+		current, err := os.ReadFile(credentials)
+		require.NoError(t, err)
+		require.True(t, bytes.Equal(originalRegistration, current), "the existing registration must remain intact")
+	}
+	a := promotion()
+	initialUploads := uploads()
+	originalPID := pid()
+	closeBridge := connect(f.latest, true, false)
+	require.Equal(t, version.Value, runningBuild())
+	require.NotEqual(t, originalPID, pid())
+	require.True(t, os.SameFile(a, promotion()))
+	require.Equal(t, initialUploads, uploads())
+	beforeRefusal := pid()
+	closeBridge()
+	_, err = connectWorker(f.legacy, true, true)
+	require.Error(t, err)
+	refusal, err := os.ReadFile(f.legacyRefusal)
+	require.NoError(t, err)
+	require.Equal(t, "refresh_bridge", string(refusal))
+	require.NoError(t, os.Remove(f.legacyRefusal))
+	require.Equal(t, beforeRefusal, pid())
+	require.True(t, os.SameFile(a, promotion()))
+	assertRegistration()
+
+	beforeUpdate := uploads()
+	closeBridge = connect(f.latest, true, true)
+	require.NotEqual(t, beforeRefusal, pid())
+	require.Equal(t, f.latestVersion, runningBuild())
+	b := promotion()
+	require.False(t, os.SameFile(a, b))
+	require.Equal(t, beforeUpdate+1, uploads())
+	closeBridge()
+
+	stopWorker()
+	closeBridge = connect(f.legacy, false, false)
+	require.Equal(t, f.latestVersion, runningBuild())
+	require.True(t, os.SameFile(b, promotion()))
+	require.Equal(t, beforeUpdate+1, uploads())
+	closeBridge()
+
+	stopWorker()
+	closeBridge = recoverAutomatically()
+	require.Equal(t, f.latestVersion, runningBuild())
+	require.True(t, os.SameFile(b, promotion()))
+	require.Equal(t, beforeUpdate+1, uploads())
+	assertRegistration()
+	closeBridge()
+}
+
+func startSshAutomaticPromotionRecovery(t *testing.T, dial func(context.Context) (net.Conn, error), configPath, knownHostsPath string, host *leapmuxv1.SshHost, ownerID, version string) func() {
+	t.Helper()
+	sup, err := sshworker.NewSupervisor(sshworker.SupervisorConfig{
+		Runner: &sshworker.Runner{SSHConfigPath: configPath, KnownHostsPath: knownHostsPath}, DialPipe: dial,
+	})
+	require.NoError(t, err)
+	stop := sync.OnceFunc(func() { require.NoError(t, sup.Shutdown(context.Background())) })
+	t.Cleanup(stop)
+	result, err := sup.Connect(t.Context(), sshworker.HostSpec{ID: host.Id, OwnerUserID: ownerID, Config: host.Config, WorkerID: host.WorkerId}, sshworker.ConnectOptions{Automatic: true})
+	require.NoError(t, err)
+	require.Equal(t, host.WorkerId, result.WorkerID)
+	require.Equal(t, version, result.Status.GetRemoteWorkerVersion())
+	return stop
+}
+
+func sshFixtureWorkerBuild(t *testing.T, hc *control.HubClient, workerID string) string {
+	t.Helper()
+	var ch *tunnel.Channel
+	require.Eventually(t, func() bool {
+		var err error
+		ch, err = hc.OpenE2EEChannel(t.Context(), t.Context(), workerID)
+		return err == nil
+	}, 30*time.Second, 100*time.Millisecond)
+	defer ch.Close()
+	response, err := ch.CallRPC(t.Context(), rpc.WorkerSystemServiceGetWorkerSystemInfoProcedure, nil)
+	require.NoError(t, err)
+	require.NoError(t, channelwire.ErrorOf(response.GetError()))
+	var info leapmuxv1.GetWorkerSystemInfoResponse
+	require.NoError(t, proto.Unmarshal(response.GetPayload(), &info))
+	return info.GetBuild().GetVersion()
 }

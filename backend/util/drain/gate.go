@@ -79,3 +79,9 @@ func (g *Gate) Close(cancel func()) {
 func (g *Gate) Drain(timeout time.Duration, warnMsg string) bool {
 	return g.wc.Wait(timeout, warnMsg)
 }
+
+// DrainPending reports whether a drain has sampled unfinished admitted work.
+// Tests use it to observe the wait before releasing work that the drain joins.
+func (g *Gate) DrainPending() bool {
+	return g.wc.Pending()
+}

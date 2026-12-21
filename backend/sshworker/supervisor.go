@@ -1334,7 +1334,7 @@ func (s *Supervisor) ActiveBridges(owner, hub string) []ActiveBridge {
 	defer s.mu.Unlock()
 	var bridges []ActiveBridge
 	for id, h := range s.hosts {
-		if h.live != nil && h.spec.OwnerUserID == owner && h.spec.HubScope == hub {
+		if h.live != nil && h.live.sess != nil && h.live.sess.Err() == nil && h.spec.OwnerUserID == owner && h.spec.HubScope == hub {
 			bridges = append(bridges, ActiveBridge{id, h.runtimeID, h.generation})
 		}
 	}

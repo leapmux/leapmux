@@ -310,6 +310,7 @@ test.describe('SSH hosts (UI and CLI)', () => {
       try {
         const gatewayId = registered.workerId
         await waitForWorkerSshEnabled(server.hubUrl, server.adminToken, gatewayId)
+        await page.clock.install()
         const section = await openWorkersSidebar(page, server.adminToken)
         const name = 'Reviewed remote'
         const row = await connectSshHostViaDialog(page, section, server.alias, name, {
@@ -341,6 +342,20 @@ test.describe('SSH hosts (UI and CLI)', () => {
         await dialog.getByTestId('worker-lifecycle-cancel').click()
         await expect.poll(stages).toHaveLength(0)
         await verifyOriginalShell(page, shell, 'CANCELLED')
+
+        const expiryMark = options.output.mark()
+        await open()
+        await refresh.check()
+        await expect(confirm).toBeEnabled()
+        await expect.poll(stages).toHaveLength(1)
+        await page.clock.fastForward(60001)
+        await expect(dialog).toContainText('The 60-second review expired')
+        await expect(confirm).toHaveCount(0)
+        await expect.poll(stages).toHaveLength(0)
+        expect(requests(options.output, expiryMark, 'ApplySshWorkerLifecycle')).toHaveLength(0)
+        expect((await info()).attemptId).toBe(first.attemptId)
+        await dialog.getByTestId('worker-lifecycle-cancel').click()
+
         await open()
         await confirm.click()
         await expect.poll(async () => {
@@ -425,25 +440,74 @@ test.describe('SSH hosts (UI and CLI)', () => {
         await confirm.click()
         await expect(dialog).toContainText('Worker stopped.')
         await dialog.getByRole('button', { name: 'Done' }).click()
+        const stoppedInventory = await channel.callWorker(gatewayId, SshHostService.method.listSshHosts, {})
+        const stoppedStatus = stoppedInventory.hosts.find(host => host.id === hostId)?.status
+        expect(stoppedStatus?.runtimeId).toBeTruthy()
+        const runtimeRecords = readdirSync(server.remoteHome, { recursive: true, encoding: 'utf8' })
+          .filter(path => path.endsWith('/lifecycle/runtime.yaml'))
+        expect(runtimeRecords).toHaveLength(1)
+        const runtimeRecordPath = join(server.remoteHome, runtimeRecords[0]!)
+        const stoppedRuntime = readFileSync(runtimeRecordPath, 'utf8')
+        expect(stoppedRuntime).toContain(older.attemptId)
         await stopProcess(gateway)
         gateway = await spawnWorkerProcess({ ...options, hubUrl: server.hubUrl })
         await waitForWorkerSshEnabled(server.hubUrl, server.adminToken, gatewayId)
+        await expect.poll(async () => {
+          const inventory = await channel.callWorker(gatewayId, SshHostService.method.listSshHosts, {}).catch(() => undefined)
+          const host = inventory?.hosts.find(host => host.id === hostId)
+          const status = host?.status
+          return {
+            autoConnect: host?.config?.autoConnect,
+            fresh: !!status?.runtimeId && status.runtimeId !== stoppedStatus?.runtimeId && status.generation > 0n,
+            state: status?.state,
+            reason: status?.errorMessage,
+            reconnectAttempt: status?.reconnectAttempt,
+            nextRetryAtMs: status?.nextRetryAtMs,
+          }
+        }).toEqual({
+          autoConnect: true,
+          fresh: true,
+          state: SshHostState.DISCONNECTED,
+          reason: expect.stringContaining('automatic starts are paused'),
+          reconnectAttempt: 0,
+          nextRetryAtMs: 0n,
+        })
+        await expect.poll(async () => {
+          const workers = await listWorkersViaAPI(server.hubUrl, server.adminToken)
+          return workers.find(worker => worker.id === workerId)?.online
+        }).toBe(false)
         await page.reload()
         await expandSidebarSection(section)
         const paused = await openSshRowMenu(section, name)
         await expect(paused.locator('[data-status="disconnected"]')).toBeVisible()
+        expect(readFileSync(runtimeRecordPath, 'utf8')).toBe(stoppedRuntime)
         await paused.getByTestId('worker-menu-connect-ssh').click()
         // The build mismatch replaces the green dot for the older release.
-        await expect.poll(async () => (await info().catch(() => undefined))?.build?.version).toBe('0.0.0')
+        await expect.poll(async () => {
+          const recovered = await info().catch(() => undefined)
+          return { fresh: !!recovered?.attemptId && recovered.attemptId !== older.attemptId, version: recovered?.build?.version }
+        }).toEqual({ fresh: true, version: '0.0.0' })
         await expect(row).toHaveAttribute('data-worker-id', workerId)
         await expect(row.getByRole('img', { name: 'Build mismatch' })).toBeVisible()
         copyFileSync(getGlobalState().binaryPath, binary)
         await open()
         await server.rotateHostKey()
+        const recoveryMark = options.output.mark()
+        const beforeRecovery = await info()
         // The key refusal removes the checkbox before check() can verify its state.
         await refresh.click()
-        await expect(dialog.getByRole('button', { name: 'Verify Key' })).toBeVisible()
+        const verify = dialog.getByRole('button', { name: 'Verify Key' })
+        await expect(verify).toBeVisible()
         await expect(confirm).toHaveCount(0)
+        await verify.click()
+        const keyDialog = page.getByTestId('ssh-host-key-dialog')
+        await expect(keyDialog.getByTestId('ssh-host-key-changed-warning')).toBeVisible()
+        await expect(dialog).toHaveCount(0)
+        await keyDialog.getByTestId('ssh-host-key-close').click()
+        await expect(keyDialog).toHaveCount(0)
+        await expect(dialog).toHaveCount(0)
+        expect(requests(options.output, recoveryMark, 'ApplySshWorkerLifecycle')).toHaveLength(0)
+        expect((await info()).attemptId).toBe(beforeRecovery.attemptId)
       }
       finally {
         replies.release()

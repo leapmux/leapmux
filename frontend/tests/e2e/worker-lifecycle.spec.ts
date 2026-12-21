@@ -3,14 +3,19 @@ import type { ServerInfo } from './fixtures'
 import { execFileSync } from 'node:child_process'
 import { rmSync } from 'node:fs'
 import { join } from 'node:path'
+import { fromBinary } from '@bufbuild/protobuf'
 import { chromium, expect } from '@playwright/test'
+import { WS_CHANNEL_ROUTE } from '../../src/generated/contracts/wire'
 import { AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
+import { ChannelMessageFlags, ChannelMessageSchema } from '../../src/generated/proto/leapmux/v1/channel_pb'
 import { WorkerLaunchKind, WorkerSystemService } from '../../src/generated/proto/leapmux/v1/worker_system_pb'
+import { unframeBytes } from '../../src/lib/channelFraming'
 import { motion } from '../../src/styles/tokens'
 import { test } from './fixtures'
 import { deregisterWorkerViaAPI, getTestChannel, listOnlineWorkerIDsViaAPI, openAgentViaAPI, signUpViaAPI } from './helpers/api'
 import { browserEval } from './helpers/browserTabs'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
+import { setupFixtureRequired } from './helpers/fixtureRequirements'
 import { holdWorkerReplies, requests } from './helpers/holdWorkerReplies'
 import { askQuestions } from './helpers/nativeQuestion'
 import { spawnRegisteredWorker, spawnWorkerProcess } from './helpers/nativeWorker'
@@ -49,6 +54,7 @@ async function privateWorker(hub: ServerInfo, name: string, markers: Record<stri
   const registered = await spawnRegisteredWorker(hub, options)
   const { workerId } = registered
   let proc = registered.proc
+  let registeredWithHub = true
   const status = () => {
     const { data } = JSON.parse(execFileSync(getGlobalState().binaryPath, [
       'daemon',
@@ -89,9 +95,14 @@ async function privateWorker(hub: ServerInfo, name: string, markers: Record<stri
       proc = await spawnWorkerProcess({ ...options, hubUrl: hub.hubUrl })
       await expect.poll(() => listOnlineWorkerIDsViaAPI(hub.hubUrl, hub.adminToken)).toContain(workerId)
     },
+    async deregister() {
+      await deregisterWorkerViaAPI(hub.hubUrl, hub.adminToken, workerId)
+      registeredWithHub = false
+    },
     async dispose() {
       await stopProcess(proc)
-      await deregisterWorkerViaAPI(hub.hubUrl, hub.adminToken, workerId)
+      if (registeredWithHub)
+        await deregisterWorkerViaAPI(hub.hubUrl, hub.adminToken, workerId)
       rmSync(dataDir, { recursive: true, force: true })
     },
   }
@@ -223,7 +234,7 @@ test('reviews every workspace and replaces only the selected process after a fre
           await expect(dialog.getByTestId('worker-lifecycle-cancel')).toBeFocused()
           await expect(dialog).toContainText('5 tabs across 2 workspaces')
           await testInfo.attach('worker-summary', { body: await dialog.screenshot({ animations: 'disabled' }), contentType: 'image/png' })
-          await expect(dialog).toContainText('1 working · 1 waiting for input')
+          await expect(dialog).toContainText(/1 working · 1 waiting for input · [1-9]\d* shell process/)
           await dialog.locator('summary').click()
           await expect(dialog.getByTestId('worker-lifecycle-tab')).toHaveCount(5)
           for (const label of [
@@ -329,7 +340,24 @@ test.describe('empty Worker', () => {
   })
 })
 
-for (const scenario of ['accepted', 'refused', 'early close'] as const) {
+test('restores keyboard focus to the Workers header after the reviewed row disappears', async ({ page, leapmuxServer: hub }) => {
+  const worker = await privateWorker(hub, 'Removed during review')
+  try {
+    await openAppAs(page, hub.adminToken)
+    await waitForWorkerPin(page, hub, worker.workerId)
+    const { dialog, trigger } = await review(page, worker.workerId)
+    await worker.deregister()
+    await expect(trigger).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(dialog).toHaveCount(0)
+    await expect(sidebarSectionHeader(page, 'workers').getByTestId('section-header-workers-summary')).toBeFocused()
+  }
+  finally {
+    await worker.dispose()
+  }
+})
+
+for (const scenario of ['accepted', 'refused'] as const) {
   test(`loses one Worker reply after ${scenario} without replay`, async ({ browser, leapmuxServer: hub }) => {
     const page = await browser.newPage({ baseURL: hub.hubUrl })
     await page.clock.install()
@@ -358,23 +386,16 @@ for (const scenario of ['accepted', 'refused', 'early close'] as const) {
           ])
         }
         await installRpcListeners(page)
-        await replies.holdOnSubmit('ApplyWorkerLifecycle', scenario === 'early close')
+        await replies.holdOnSubmit('ApplyWorkerLifecycle')
         const mark = output.mark()
         await confirm.click()
         const applies = () => requests(output, mark, 'ApplyWorkerLifecycle')
         await expect.poll(applies).toHaveLength(1)
         const { channel, correlation } = applies()[0]!
-        if (scenario !== 'early close') {
-          await expect.poll(() => replies.hasHeldReply(channel, correlation)).toBe(true)
-          expect(replies.hasHeldReply(`${channel}-other`, correlation)).toBe(false)
-          expect(replies.hasHeldReply(channel, correlation + 1n)).toBe(false)
-          await replies.disconnect({ channel, correlation })
-        }
-        else {
-          await expect.poll(() => isAlive(before.pid)).toBe(false)
-          await expect.poll(() => replies.sawChannelClose(channel)).toBe(true)
-          replies.release()
-        }
+        await expect.poll(() => replies.hasHeldReply(channel, correlation)).toBe(true)
+        expect(replies.hasHeldReply(`${channel}-other`, correlation)).toBe(false)
+        expect(replies.hasHeldReply(channel, correlation + 1n)).toBe(false)
+        await replies.disconnect({ channel, correlation })
         expect(replies.hasHeldReply(channel, correlation)).toBe(false)
         await expect.poll(() => requests(output, mark, 'GetWorkerSystemInfo').some(r => r.channel !== channel)).toBe(true)
         if (scenario === 'refused') {
@@ -402,6 +423,55 @@ for (const scenario of ['accepted', 'refused', 'early close'] as const) {
     }
   })
 }
+
+test('verifies a natural Worker exit before acceptance arrives', setupFixtureRequired, async ({ browser, leapmuxServer: hub }) => {
+  const page = await browser.newPage({ baseURL: hub.hubUrl })
+  const retired = new Set<string>()
+  page.on('websocket', (socket) => {
+    if (new URL(socket.url()).pathname !== WS_CHANNEL_ROUTE)
+      return
+    socket.on('framereceived', ({ payload }) => {
+      if (typeof payload === 'string')
+        return
+      const frame = unframeBytes(payload)
+      if (!frame.ok)
+        return
+      const envelope = fromBinary(ChannelMessageSchema, frame.payload)
+      if (envelope.flags & ChannelMessageFlags.CLOSE)
+        retired.add(envelope.channelId)
+    })
+  })
+  const worker = await privateWorker(hub, 'Worker exit before acceptance', {
+    LEAPMUX_E2E_SUPPRESS_WORKER_LIFECYCLE_ACCEPTANCE: '1',
+  })
+  try {
+    const before = worker.status()
+    await openAppAs(page, hub.adminToken)
+    await waitForWorkerPin(page, hub, worker.workerId)
+    const { dialog, confirm } = await review(page, worker.workerId)
+    await installRpcListeners(page)
+    const mark = worker.output.mark()
+    await confirm.click()
+    const applies = () => requests(worker.output, mark, 'ApplyWorkerLifecycle')
+    await expect.poll(applies).toHaveLength(1)
+    const { channel } = applies()[0]!
+    await expect.poll(() => isAlive(before.pid)).toBe(false)
+    await expect.poll(() => retired.has(channel)).toBe(true)
+    await expect.poll(() => requests(worker.output, mark, 'GetWorkerSystemInfo').some(r => r.channel !== channel)).toBe(true)
+    await expect(dialog).toContainText('Worker restarted')
+    expect(worker.status().attempt).not.toBe(before.attempt)
+    expect((await worker.info()).restartOperationId).toBeTruthy()
+    const delivered = await page.evaluate(() => (window as Window & {
+      __rpcMarks?: Array<{ type: string, method: string, ok: boolean }>
+    }).__rpcMarks?.some(r => r.type === 'rpc-recv' && r.method.endsWith('/ApplyWorkerLifecycle') && r.ok))
+    expect(delivered).toBe(false)
+    expect(applies()).toHaveLength(1)
+  }
+  finally {
+    await page.close()
+    await worker.dispose()
+  }
+})
 
 for (const kind of [WorkerLaunchKind.SSH, WorkerLaunchKind.EPHEMERAL, WorkerLaunchKind.CONTAINER]) {
   test(`keeps nested Workers independent of ${WorkerLaunchKind[kind]}`, async ({ leapmuxServer: hub }) => {

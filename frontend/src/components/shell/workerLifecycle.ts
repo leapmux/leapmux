@@ -2,6 +2,7 @@ import type { Accessor } from 'solid-js'
 import type { LocalWorkerStatus } from '~/api/platformBridge'
 import type { ManagedSshHost } from '~/api/sshHosts'
 import type { SshHostActions } from '~/components/workers/sshHostActions'
+import type { BrowserState } from '~/generated/proto/leapmux/v1/browser_pb'
 import type { BuildInfo } from '~/generated/proto/leapmux/v1/build_info_pb'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { GetWorkerSystemInfoResponse, ReviewWorkerLifecycleResponse, SshWorkerLifecycleTarget } from '~/generated/proto/leapmux/v1/worker_system_pb'
@@ -12,21 +13,25 @@ import type { LayoutState } from '~/lib/layout/state'
 import type { WorkerTrustScope } from '~/lib/workerTrustScope'
 import type { Tab } from '~/stores/tab.types'
 import { clone, create, equals } from '@bufbuild/protobuf'
-import { createSignal } from 'solid-js'
+import { Code } from '@connectrpc/connect'
+import { createComputed, createRoot, createSignal } from 'solid-js'
 import { getCapabilities, platformBridge } from '~/api/platformBridge'
 import { workerSshHost, workerSystem } from '~/api/workerRpc'
 import { showInfoToast, showWarnToast } from '~/components/common/Toast'
 import { AgentActivityState, AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
+import { BrowserSessionStatus } from '~/generated/proto/leapmux/v1/browser_pb'
 import { BuildInfoSchema } from '~/generated/proto/leapmux/v1/build_info_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { SshBinarySource, SshErrorCode, SshHostConfigSchema, SshHostSchema, SshHostState } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { WorkerLifecycleAction as Action, WorkerLaunchKind as Kind, WorkerLifecycleOutcome as Outcome, SshWorkerLifecycleTargetSchema } from '~/generated/proto/leapmux/v1/worker_system_pb'
+import { ChannelError, isKeyPinRejectedError } from '~/lib/channelError'
 import { readWorkerKeyPin, requireMatchingPin } from '~/lib/keyPinStore'
 import { sleep } from '~/lib/sleep'
+import { waitWithAbort } from '~/lib/waitWithAbort'
 
 type Verb = 'restart' | 'stop'
-interface Availability { restart: string, stop: string }
+interface Availability { restart: string, stop: string, verifyKey?: () => void }
 export interface WorkerLifecycleRow {
   observe: (visible: boolean) => void
   availability: Accessor<Availability>
@@ -39,11 +44,13 @@ interface Dependencies {
   account: () => WorkerTrustScope
   workers: () => readonly Worker[]
   online: (id: string) => boolean
+  verifyWorkerKey: (id: string, scope: WorkerTrustScope) => void
   sshHosts: () => readonly ManagedSshHost[]
   sshActions: Pick<SshHostActions, 'onConnect' | 'onVerifyKey'>
   local: Pick<LocalWorkerController, 'stopReviewed' | 'status' | 'error' | 'pending'>
   localId: () => string | undefined
   tabs: () => readonly Tab[]
+  browserSession: (tabId: string) => BrowserState | undefined
   layoutState: () => Pick<LayoutState, 'tabs'> | null | undefined
   renderedTabs: () => readonly RenderedTab[]
   tabLabel: (tab: Tab) => string
@@ -93,11 +100,12 @@ export interface WorkerLifecycleReview {
 interface Stage {
   id: string
   sent: boolean
-  consumed: boolean
+  handedOff: boolean
+  cleanup?: Promise<void>
   build?: BuildInfo
 }
 
-type Phase = 'checking' | 'staging' | 'review' | 'stale' | 'submitting' | 'waiting' | 'unconfirmed' | 'result' | 'auth' | 'key'
+type Phase = 'checking' | 'staging' | 'review' | 'stale' | 'submitting' | 'waiting' | 'unconfirmed' | 'result' | 'auth' | 'key' | 'worker-key'
 
 interface Selection {
   id: string
@@ -113,6 +121,7 @@ interface Selection {
   timer?: ReturnType<typeof setTimeout>
   sent: boolean
   replacement?: string
+  keyWorkerId?: string
 }
 
 export interface WorkerLifecycleView {
@@ -129,6 +138,18 @@ const noKey = 'Verify the Worker key separately before reviewing this action.'
 const unavailable = 'Worker controls are unavailable. Check the Worker on its host.'
 const idPattern = /^[0-9a-f]{32}$/
 const blocked = (reason: string): Availability => ({ restart: reason, stop: reason })
+const sshPreDispatchCodes: ReadonlySet<number> = new Set([
+  Code.PermissionDenied,
+  Code.InvalidArgument,
+  Code.NotFound,
+  Code.FailedPrecondition,
+])
+
+class WorkerKeyReviewRequired extends Error {
+  constructor(readonly workerId: string) {
+    super(noKey)
+  }
+}
 
 function stageId(channel: AbortSignal) {
   const sequence = (stageSequences.get(channel) ?? 0n) + 1n
@@ -210,10 +231,18 @@ function impact(deps: Dependencies, id: string, receipt: ReviewWorkerLifecycleRe
     const tab = local.get(tabId)
     const projected = rendered.get(tabId)
     const record = layout?.[tabId]
-    if (tab && (tab.type !== type || [projected, record].some(r => r && (r.workerId !== id || r.tabType !== type
-      || r.workspaceId !== tab.workspaceId || r.tileId !== tab.tileId || (r.parentTabId ?? '') !== (tab.parentTabId ?? ''))))) {
+    if ((tab && tab.type !== type) || [projected, record].some(r => r && (
+      r.workerId !== id || r.tabType !== type
+      || (tab && (r.workspaceId !== tab.workspaceId || r.tileId !== tab.tileId || (r.parentTabId ?? '') !== (tab.parentTabId ?? '')))
+    ))) {
       throw new Error(changed)
     }
+    const browser = type === TabType.BROWSER
+      ? deps.browserSession(tabId)
+      : undefined
+    const browserTab = tab?.type === TabType.BROWSER
+      ? tab
+      : undefined
     const workspaceId = tab?.workspaceId ?? ''
     return {
       key,
@@ -226,6 +255,15 @@ function impact(deps: Dependencies, id: string, receipt: ReviewWorkerLifecycleRe
         ? deps.tabLabel(tab) || tabId
         : tabId,
       placement: JSON.stringify([
+        tab?.workspaceId,
+        [projected, record].map(r => r && [
+          r.workspaceId,
+          r.tileId,
+          r.parentTabId,
+          r.parentRev.toString(),
+          r.nativeRootAgentId,
+          r.position,
+        ]),
         tab?.tileId,
         tab?.parentTabId,
         tab?.position,
@@ -235,6 +273,14 @@ function impact(deps: Dependencies, id: string, receipt: ReviewWorkerLifecycleRe
           : tab?.type === TabType.TERMINAL
             ? tab.status
             : null,
+        browserTab && [
+          browserTab.url,
+          browserTab.ownerTabId,
+          browserTab.boundAgentId,
+          browserTab.networkWorkerId,
+          browserTab.offline,
+        ],
+        browser && [browser.status, browser.restartId],
       ]),
       live: row.live,
       activity: row.activity,
@@ -242,21 +288,37 @@ function impact(deps: Dependencies, id: string, receipt: ReviewWorkerLifecycleRe
       processes: row.terminalProcesses,
     }
   })
+  const placedBrowsers = new Set<string>()
+  for (const row of [
+    ...rendered.values(),
+    ...Object.values(layout ?? {}),
+  ]) {
+    if (row.workerId === id && row.tabType === TabType.BROWSER)
+      placedBrowsers.add(row.tabId)
+  }
   for (const tab of local.values()) {
+    if (tab.type === TabType.BROWSER)
+      placedBrowsers.add(tab.id)
     if (!seen.has(`${tab.type}:${tab.id}`) && ((tab.type === TabType.AGENT && tab.agentStatus === AgentStatus.ACTIVE)
       || (tab.type === TabType.TERMINAL && tab.status === TerminalStatus.READY))) {
       throw new Error(changed)
     }
+  }
+  for (const tabId of placedBrowsers) {
+    const status = deps.browserSession(tabId)?.status
+    if (!seen.has(`${TabType.BROWSER}:${tabId}`) && (status === BrowserSessionStatus.READY || status === BrowserSessionStatus.STARTING))
+      throw new Error(changed)
   }
   return rows.sort((a, b) => a.workspace.localeCompare(b.workspace) || a.workspaceId.localeCompare(b.workspaceId) || a.key.localeCompare(b.key))
 }
 
 export function createWorkerLifecycle(deps: Dependencies) {
   const [result, setResult] = createSignal<WorkerLifecycleView>()
-  const [hint, setHint] = createSignal<{ id: string, scope: WorkerTrustScope, target?: WorkerLifecycleTarget, reason?: string }>()
+  const [hint, setHint] = createSignal<{ id: string, scope: WorkerTrustScope, target?: WorkerLifecycleTarget, reason?: string, keyWorkerId?: string }>()
   const [busy, setBusy] = createSignal(new Set<string>())
   const operations = new Map<string, Selection>()
   let observation: AbortController | undefined
+  let notifications = new AbortController()
   const owned = (id: string, scope: WorkerTrustScope) => !scope.signal.aborted && !!scope.userId && deps.account() === scope
     && deps.workers().some(w => w.id === id && w.registeredBy === scope.userId)
   const linked = (id: string) => deps.sshHosts().filter(entry => entry.host.workerId === id)
@@ -275,7 +337,18 @@ export function createWorkerLifecycle(deps: Dependencies) {
           if (!result() && owned(s.id, s.scope))
             setResult({ selection: s, phase, message })
         },
-      })
+      }, { signal: notifications.signal })
+    }
+  }
+
+  async function checkWorkerKey<T>(id: string, check: () => Promise<T>) {
+    try {
+      return await check()
+    }
+    catch (error) {
+      if (isKeyPinRejectedError(error))
+        throw new WorkerKeyReviewRequired(id)
+      throw error
     }
   }
 
@@ -284,9 +357,9 @@ export function createWorkerLifecycle(deps: Dependencies) {
       throw new Error(changed)
     const pin = expected ?? await readWorkerKeyPin(id, { accountId: scope.storageAccount, signal })
     if (!pin.pin)
-      throw new Error(noKey)
+      throw new WorkerKeyReviewRequired(id)
     let channel: AbortSignal | undefined
-    const info = await workerSystem.getWorkerSystemInfo(id, {}, {
+    const info = await checkWorkerKey(id, () => workerSystem.getWorkerSystemInfo(id, {}, {
       signal,
       requiredPin: pin,
       retryUnavailable: false,
@@ -295,14 +368,14 @@ export function createWorkerLifecycle(deps: Dependencies) {
           throw new Error(changed)
         channel = lifetime
       },
-    })
+    }))
     if (!channel || channel.aborted || signal.aborted || !owned(id, scope))
       throw new Error(changed)
     return { id, pin, channel, info }
   }
 
   async function checkHost(ssh: SshRoute, signal: AbortSignal) {
-    const { hosts } = await workerSshHost.listSshHosts(ssh.gateway.id, {}, onChannel(ssh.gateway, signal))
+    const { hosts } = await checkWorkerKey(ssh.gateway.id, () => workerSshHost.listSshHosts(ssh.gateway.id, {}, onChannel(ssh.gateway, signal)))
     const links = hosts.filter(host => host.workerId === ssh.target.workerId)
     const host = links[0]
     if (!host || links.length !== 1 || !sameHost(ssh, { gatewayWorkerId: ssh.gateway.id, host }))
@@ -317,14 +390,14 @@ export function createWorkerLifecycle(deps: Dependencies) {
     const target: WorkerLifecycleTarget = { ...route, scope }
     const hosts = linked(id)
     if (info.launchKind === Kind.DESKTOP) {
+      if (hosts.length)
+        throw new Error(changed)
       const caps = getCapabilities()
       if (caps.localWorker && caps.mode === 'tauri-desktop-distributed') {
         const status = await platformBridge.getLocalWorkerStatus(scope)
         if (status.workerId === id && status.enabled && status.state === 'connected' && status.instanceId === info.attemptId && status.resetEpoch > 0)
           target.desktop = status
       }
-      if (hosts.length)
-        throw new Error(changed)
       return target
     }
     if (id === deps.localId())
@@ -370,8 +443,17 @@ export function createWorkerLifecycle(deps: Dependencies) {
       return blocked(offline)
     if (h?.id !== id || !owned(id, h.scope))
       return blocked('Check availability…')
-    if (!h.target)
-      return blocked(h.reason || 'Check availability…')
+    if (!h.target) {
+      const reason = blocked(h.reason || 'Check availability…')
+      const keyWorkerId = h.keyWorkerId
+      if (keyWorkerId && owned(keyWorkerId, h.scope)) {
+        reason.verifyKey = () => {
+          if (owned(id, h.scope) && owned(keyWorkerId, h.scope))
+            deps.verifyWorkerKey(keyWorkerId, h.scope)
+        }
+      }
+      return reason
+    }
     if (h.target.channel.aborted || h.target.ssh?.gateway.channel.aborted)
       return blocked(changed)
     return lifecycleAvailability(h.target.info.launchKind, !!h.target.desktop)
@@ -398,6 +480,9 @@ export function createWorkerLifecycle(deps: Dependencies) {
           id,
           scope,
           reason: reasonFor(error),
+          ...(error instanceof WorkerKeyReviewRequired
+            ? { keyWorkerId: error.workerId }
+            : {}),
         })
       }
     })
@@ -426,13 +511,15 @@ export function createWorkerLifecycle(deps: Dependencies) {
       return entries.length === 1 && sameHost(target.ssh, entries[0]) && owned(gateway.id, s.scope)
         && deps.online(gateway.id) && !gateway.channel.aborted
     }
+    if (entries.length !== 0)
+      return false
     const desktop = target.desktop
     if (desktop) {
       const status = deps.local.status()
       return status?.instanceId === desktop.instanceId && status?.resetEpoch === desktop.resetEpoch
         && status.workerId === s.id && status.enabled && status.state === 'connected'
     }
-    return entries.length === 0 && deps.localId() !== s.id
+    return deps.localId() !== s.id
   }
 
   function assertTarget(s: Selection) {
@@ -440,12 +527,17 @@ export function createWorkerLifecycle(deps: Dependencies) {
       throw new Error(changed)
   }
 
-  async function discard(s: Selection) {
+  function discard(s: Selection) {
     const ssh = s.target?.ssh
     const stage = s.stage
-    if (!stage?.sent || stage.consumed || !ssh)
+    if (!stage?.sent || stage.handedOff || !ssh)
       return
-    stage.consumed = true
+    stage.cleanup ??= discardStage(s, ssh, stage.id)
+    return stage.cleanup
+  }
+
+  async function discardStage(s: Selection, ssh: SshRoute, id: string) {
+    const notificationSignal = notifications.signal
     const cleanup = new AbortController()
     const timeout = setTimeout(() => cleanup.abort(), 20000)
     try {
@@ -453,7 +545,7 @@ export function createWorkerLifecycle(deps: Dependencies) {
         throw new Error(changed)
       await workerSystem.discardSshWorkerRefresh(ssh.gateway.id, {
         hostId: ssh.target.hostId,
-        stageId: stage.id,
+        stageId: id,
       }, {
         ...onChannel(ssh.gateway, AbortSignal.any([s.scope.signal, cleanup.signal])),
         waitWhileConnected: true,
@@ -461,7 +553,7 @@ export function createWorkerLifecycle(deps: Dependencies) {
     }
     catch {
       if (deps.account() === s.scope && !s.scope.signal.aborted)
-        showWarnToast(`Cleanup unconfirmed. Temporary files may remain on the SSH host ${s.name}.`)
+        showWarnToast(`Cleanup unconfirmed. Temporary files may remain on the SSH host ${s.name}.`, undefined, { signal: notificationSignal })
     }
     finally {
       clearTimeout(timeout)
@@ -471,12 +563,19 @@ export function createWorkerLifecycle(deps: Dependencies) {
   function reject(s: Selection, error: unknown) {
     clearTimeout(s.timer)
     void discard(s)
-    if (error === SshErrorCode.AUTH_FAILED || error === SshErrorCode.AUTH_REQUIRED)
+    if (error instanceof WorkerKeyReviewRequired) {
+      s.keyWorkerId = error.workerId
+      publish(s, 'worker-key', noKey)
+    }
+    else if (error === SshErrorCode.AUTH_FAILED || error === SshErrorCode.AUTH_REQUIRED) {
       publish(s, 'auth', 'Sign in to the SSH host separately. Then open a new review.')
-    else if (error === SshErrorCode.HOST_KEY_CHANGED || error === SshErrorCode.HOST_KEY_UNKNOWN)
+    }
+    else if (error === SshErrorCode.HOST_KEY_CHANGED || error === SshErrorCode.HOST_KEY_UNKNOWN) {
       publish(s, 'key', 'Verify the SSH host key separately. Then open a new review.')
-    else
+    }
+    else {
       publish(s, 'stale', reasonFor(error))
+    }
   }
 
   async function prepareRefresh(s: Selection, ssh: SshRoute) {
@@ -484,7 +583,7 @@ export function createWorkerLifecycle(deps: Dependencies) {
       throw new Error(unavailable)
     const stage: Stage = {
       id: stageId(ssh.gateway.channel),
-      consumed: false,
+      handedOff: false,
       sent: false,
     }
     s.stage = stage
@@ -493,7 +592,7 @@ export function createWorkerLifecycle(deps: Dependencies) {
     const deadline = setTimeout(() => transfer.abort(), 11 * 60000)
     try {
       const signal = AbortSignal.any([transfer.signal, s.controller.signal, s.scope.signal])
-      const reply = await workerSystem.stageSshWorkerRefresh(ssh.gateway.id, {
+      const reply = await checkWorkerKey(ssh.gateway.id, () => workerSystem.stageSshWorkerRefresh(ssh.gateway.id, {
         target: ssh.target,
         stageId: stage.id,
       }, {
@@ -504,7 +603,7 @@ export function createWorkerLifecycle(deps: Dependencies) {
           stage.sent = true
         }),
         waitWhileConnected: true,
-      })
+      }))
       signal.throwIfAborted()
       assertTarget(s)
       if (reply.sshError)
@@ -539,11 +638,11 @@ export function createWorkerLifecycle(deps: Dependencies) {
     }
     publish(s, 'checking', 'Checking affected tabs…')
     const expires = Date.now() + 60000
-    const receipt = await workerSystem.reviewWorkerLifecycle(s.id, {
+    const receipt = await checkWorkerKey(s.id, () => workerSystem.reviewWorkerLifecycle(s.id, {
       attemptId: target.info.attemptId,
       action: selectedAction(s),
       stageId: s.stage?.id ?? '',
-    }, onChannel(target, signal, () => assertTarget(s)))
+    }, onChannel(target, signal, () => assertTarget(s))))
     assertTarget(s)
     if (!idPattern.test(receipt.reviewId) || !idPattern.test(receipt.operationId) || receipt.operationId === receipt.reviewId
       || !target.info.attemptId || receipt.attemptId !== target.info.attemptId || receipt.validForSeconds !== 60
@@ -614,7 +713,7 @@ export function createWorkerLifecycle(deps: Dependencies) {
 
   function assertReview(s: Selection, review: WorkerLifecycleReview) {
     assertTarget(s)
-    if (s.sent || Date.now() >= review.expires || s.stage?.consumed || JSON.stringify(impact(deps, s.id, review.receipt)) !== JSON.stringify(review.tabs))
+    if (s.sent || Date.now() >= review.expires || s.stage?.cleanup || s.stage?.handedOff || JSON.stringify(impact(deps, s.id, review.receipt)) !== JSON.stringify(review.tabs))
       throw new Error(changed)
   }
 
@@ -624,12 +723,10 @@ export function createWorkerLifecycle(deps: Dependencies) {
       signal.throwIfAborted()
       assertReview(s, review)
       s.sent = true
-      if (s.stage)
-        s.stage.consumed = true
       clearTimeout(s.timer)
     }
     assertReview(s, review)
-    const info = await workerSystem.getWorkerSystemInfo(s.id, {}, onChannel(route, signal))
+    const info = await checkWorkerKey(s.id, () => workerSystem.getWorkerSystemInfo(s.id, {}, onChannel(route, signal)))
     if (info.attemptId !== route.info.attemptId || info.launchKind !== route.info.launchKind || info.sshManaged !== route.info.sshManaged
       || !info.build || !route.info.build || !equals(BuildInfoSchema, info.build, route.info.build)) {
       throw new Error(changed)
@@ -653,8 +750,10 @@ export function createWorkerLifecycle(deps: Dependencies) {
     if (route.ssh) {
       const { gateway, target } = route.ssh
       await checkHost(route.ssh, signal)
-      requireMatchingPin(route.pin, await readWorkerKeyPin(s.id, { accountId: s.scope.storageAccount, signal }))
-      const response = await workerSystem.applySshWorkerLifecycle(gateway.id, {
+      await checkWorkerKey(s.id, async () => {
+        requireMatchingPin(route.pin, await readWorkerKeyPin(s.id, { accountId: s.scope.storageAccount, signal }))
+      })
+      const response = await checkWorkerKey(gateway.id, () => workerSystem.applySshWorkerLifecycle(gateway.id, {
         target,
         reviewId,
         action: selectedAction(s),
@@ -664,7 +763,7 @@ export function createWorkerLifecycle(deps: Dependencies) {
       }, {
         ...onChannel(gateway, signal, beforeSend),
         waitWhileConnected: true,
-      })
+      }))
       if (response.sshError) {
         reject(s, response.sshError)
         return
@@ -674,15 +773,16 @@ export function createWorkerLifecycle(deps: Dependencies) {
       outcome = response.outcome
     }
     else {
-      const response = await workerSystem.applyWorkerLifecycle(s.id, { reviewId }, {
+      const response = await checkWorkerKey(s.id, () => workerSystem.applyWorkerLifecycle(s.id, { reviewId }, {
         ...onChannel(route, signal, beforeSend),
         waitWhileConnected: true,
-      })
+      }))
       outcome = response.outcome
     }
     if (!current(s) || !s.sent)
       return
     if (outcome === Outcome.STALE || outcome === Outcome.BUSY || outcome === Outcome.UNAVAILABLE) {
+      void discard(s)
       publish(s, outcome === Outcome.STALE
         ? 'stale'
         : 'result', outcome === Outcome.STALE
@@ -690,6 +790,8 @@ export function createWorkerLifecycle(deps: Dependencies) {
         : 'The Worker refused the operation. No work stopped.')
       return
     }
+    if (s.stage && (outcome === Outcome.ACCEPTED || outcome === Outcome.START_FAILED))
+      s.stage.handedOff = true
     if (outcome === Outcome.START_FAILED) {
       publish(s, 'result', 'The Worker stopped. The replacement could not start. Check the remote logs before choosing Connect SSH.')
       return
@@ -699,9 +801,7 @@ export function createWorkerLifecycle(deps: Dependencies) {
         publish(s, 'result', 'Worker stopped. Choose Connect SSH to resume automatic starts.')
       }
       else if (!route.ssh && outcome === Outcome.ACCEPTED) {
-        publish(s, 'result', `Stop accepted. ${deps.online(s.id)
-          ? ''
-          : 'The Worker went offline. '}Check its status on the host to confirm shutdown.`)
+        await observeStop(s, route, signal)
       }
       else {
         publish(s, 'unconfirmed', 'Stop unconfirmed. Check the Worker on its host.')
@@ -713,20 +813,68 @@ export function createWorkerLifecycle(deps: Dependencies) {
     await observeReplacement(s, route, review, signal)
   }
 
+  function watchPresence(s: Selection, route: Route, onChange: (hubOnline?: boolean, canConnect?: boolean) => void) {
+    const dispose = createRoot((dispose) => {
+      createComputed(() => {
+        const hubOnline = deps.workers().find(worker => worker.id === s.id)?.online
+        onChange(hubOnline, deps.online(s.id))
+      })
+      return dispose
+    })
+    const retire = () => onChange(deps.workers().find(worker => worker.id === s.id)?.online)
+    route.channel.addEventListener('abort', retire, { once: true })
+    return () => {
+      dispose()
+      route.channel.removeEventListener('abort', retire)
+    }
+  }
+
+  async function observeStop(s: Selection, route: Route, signal: AbortSignal) {
+    const accepted = 'Stop accepted. Check its status on the host to confirm shutdown.'
+    publish(s, 'result', accepted)
+    let stopWatch: (() => void) | undefined
+    const presenceChange = new Promise<void>((resolve) => {
+      stopWatch = watchPresence(s, route, (hubOnline) => {
+        if (hubOnline === false)
+          resolve()
+      })
+    })
+    try {
+      await waitWithAbort(presenceChange, signal)
+      publish(s, 'result', `${accepted} The Worker went offline.`)
+    }
+    catch {
+      // The host status remains the source of shutdown confirmation.
+    }
+    finally {
+      stopWatch?.()
+    }
+  }
+
   async function observeReplacement(s: Selection, route: WorkerLifecycleTarget, review: WorkerLifecycleReview, signal: AbortSignal) {
     publish(s, 'waiting', 'Waiting for the replacement Worker to connect…')
-    while (current(s) && !signal.aborted) {
-      if (route.channel.aborted && owned(s.id, s.scope)) {
-        const fresh = await inspect(s.id, s.scope, signal, route.pin).catch(() => undefined)
-        if (fresh && fresh.channel !== route.channel && !fresh.channel.aborted && fresh.info.attemptId
-          && fresh.info.attemptId !== route.info.attemptId && fresh.info.restartOperationId === review.receipt.operationId
-          && (!s.replacement || s.replacement === fresh.info.attemptId) && current(s)) {
-          deps.wake(s.id)
-          publish(s, 'result', 'Worker restarted. The replacement reconnected with the same registration.')
-          return
+    let notification = new AbortController()
+    const stopWatch = watchPresence(s, route, () => notification.abort())
+    try {
+      while (current(s) && !signal.aborted) {
+        notification = new AbortController()
+        if (route.channel.aborted && owned(s.id, s.scope)) {
+          const fresh = await inspect(s.id, s.scope, signal, route.pin).catch(() => undefined)
+          if (fresh && fresh.channel !== route.channel && !fresh.channel.aborted && fresh.info.attemptId
+            && fresh.info.attemptId !== route.info.attemptId && fresh.info.restartOperationId === review.receipt.operationId
+            && (!s.replacement || s.replacement === fresh.info.attemptId) && current(s)) {
+            if (s.stage)
+              s.stage.handedOff = true
+            deps.wake(s.id)
+            publish(s, 'result', 'Worker restarted. The replacement reconnected with the same registration.')
+            return
+          }
         }
+        await sleep(1000, AbortSignal.any([signal, notification.signal])).catch(() => signal.throwIfAborted())
       }
-      await sleep(1000, signal)
+    }
+    finally {
+      stopWatch()
     }
     throw new Error(changed)
   }
@@ -750,6 +898,9 @@ export function createWorkerLifecycle(deps: Dependencies) {
       if (!s.sent) {
         reject(s, error)
       }
+      else if (error instanceof ChannelError && error.source === 'rpc' && sshPreDispatchCodes.has(error.code) && target.ssh) {
+        reject(s, error)
+      }
       else if (current(s)) {
         if (s.verb === 'restart' && !signal.aborted) {
           try {
@@ -763,6 +914,7 @@ export function createWorkerLifecycle(deps: Dependencies) {
     }
     finally {
       clearTimeout(timeout)
+      void discard(s)
       if (operations.get(s.id) === s)
         operations.delete(s.id)
       setBusy(new Set(operations.keys()))
@@ -782,6 +934,11 @@ export function createWorkerLifecycle(deps: Dependencies) {
   async function separate() {
     const state = result()
     const s = state?.selection
+    if (state?.phase === 'worker-key' && s?.keyWorkerId && current(s) && owned(s.keyWorkerId, s.scope)) {
+      dismiss()
+      deps.verifyWorkerKey(s.keyWorkerId, s.scope)
+      return
+    }
     const ssh = s?.target?.ssh
     if (!s || !ssh || !validTarget(s))
       return
@@ -836,6 +993,8 @@ export function createWorkerLifecycle(deps: Dependencies) {
     for (const op of operations.values())
       void abandon(op)
     operations.clear()
+    notifications.abort()
+    notifications = new AbortController()
     setResult(undefined)
     setBusy(new Set<string>())
   }
