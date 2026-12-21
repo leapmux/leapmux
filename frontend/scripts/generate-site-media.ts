@@ -59,6 +59,7 @@ import { chatScrollContainer, visibleLauncher, visibleOnly } from '../tests/e2e/
 import { waitForAgentStartupViaAPI } from '../tests/e2e/helpers/workerTabs'
 import { deleteRepositoryGitEnv } from './gitRepositoryEnv'
 import { captureInteractiveArtifacts, interactiveArtifactsRule } from './site-media/interactive-artifacts'
+import { captureUsageViews } from './site-media/usage'
 import { browserSaveButtonPoint, chooseBrowserPickOwner, switchBrowserController, waitForBrowserPaneFrame, waitForFittedBrowserPage, waitForSaveButtonPick, withBrowserTabScene } from './siteBrowserScene'
 import { captureAgentFleetClip, captureBrowserTabClip, captureInputQueueClip, captureParallelWorktreesClip, captureRemoteWorkersClip, captureTilingFloatingClip, captureTranscriptNavigationClip } from './siteClips'
 import { BACKOFF_NEW_SNIPPET, BACKOFF_OLD_SNIPPET, createFixtureRepos } from './siteFixtures'
@@ -2381,6 +2382,18 @@ async function main(runDir: string): Promise<void> {
               '- Keeps `attempt <= 0` deterministic at `150ms` and enforces the `30s` ceiling.',
               '- All retry package tests pass with `go test -race ./internal/retry/...`.',
             ].join('\n'),
+            usage: {
+              inputTokens: 46_000,
+              cacheReadTokens: 34_000,
+              outputTokens: 380,
+              contextWindow: 200_000,
+            },
+            rateLimits: {
+              type: 'five_hour',
+              status: 'allowed_warning',
+              utilization: 0.78,
+              resetsAt: Math.floor(Date.now() / 1000) + 2 * 3600,
+            },
           },
         },
         {
@@ -2471,6 +2484,12 @@ async function main(runDir: string): Promise<void> {
             cacheReadTokens: 36000,
             contextWindow: 200000,
           },
+          rateLimits: {
+            type: 'seven_day',
+            status: 'allowed',
+            utilization: 0.44,
+            resetsAt: Math.floor(Date.now() / 1000) + 4 * 86400,
+          },
         },
         {
           text: [
@@ -2493,6 +2512,12 @@ async function main(runDir: string): Promise<void> {
             outputTokens: 140,
             cacheReadTokens: 39000,
             contextWindow: 200000,
+          },
+          rateLimits: {
+            type: 'five_hour',
+            status: 'allowed_warning',
+            utilization: 0.78,
+            resetsAt: Math.floor(Date.now() / 1000) + 2 * 3600,
           },
         },
       ],
@@ -2717,6 +2742,18 @@ async function main(runDir: string): Promise<void> {
           return false
         return (await tile0.locator('[data-mermaid-card] [data-mermaid-block] svg:visible').count()) > 0
       }, 45_000)
+
+      // Wait for passive quota observations from the completed turns to appear in the Usage sidebar section.
+      await waitFor('usage sidebar strip populated', async () => {
+        const strip = page.locator('[data-testid="usage-sidebar-strip-trigger"]:visible').first()
+        const text = await strip.textContent().catch(() => '')
+        return Boolean(text && text.includes('%'))
+      }, 15_000)
+
+      if (plan.groups.has('usage')) {
+        console.log('Capturing Usage View screenshots (light & dark) ...')
+        await captureUsageViews(page, recordedClips)
+      }
 
       console.log('Building 3-pane tiling layout (Agent | File Diff / Terminal) ...')
       const split1Saved = waitForLayoutSaved(page)

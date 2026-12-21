@@ -191,6 +191,11 @@ export function mobileDiffRules(repos: FixtureRepos): MockModelRule[] {
   ]
 }
 
+/** Return a deterministic future Unix-second reset timestamp relative to now. */
+function futureResetAt(offsetSecs: number): number {
+  return Math.floor(Date.now() / 1000) + offsetSecs
+}
+
 /** The mock model rules of WORKSPACE_TAB_TURNS. A follow-up rule precedes the rule of its prompt, which its request matches also. */
 export function workspaceTabRules(): MockModelRule[] {
   const { codex, antigravity } = WORKSPACE_TAB_TURNS
@@ -201,7 +206,21 @@ export function workspaceTabRules(): MockModelRule[] {
         userHistory: escapeRegExp(codex.prompt),
         body: codex.callId,
       },
-      respond: { text: codex.answer },
+      respond: {
+        text: codex.answer,
+        usage: {
+          inputTokens: 92_400,
+          cacheReadTokens: 71_000,
+          outputTokens: 1_420,
+          contextWindow: 200_000,
+        },
+        rateLimits: {
+          type: 'five_hour',
+          status: 'allowed',
+          utilization: 0.62,
+          resetsAt: futureResetAt(3 * 3600),
+        },
+      },
     },
     {
       name: 'tab-codex-plan',
@@ -213,6 +232,18 @@ export function workspaceTabRules(): MockModelRule[] {
         toolCalls: [
           updateTodosToolCall(AgentProvider.CODEX, codex.callId, [...codex.plan]),
         ],
+        usage: {
+          inputTokens: 84_000,
+          cacheReadTokens: 62_000,
+          outputTokens: 1_850,
+          contextWindow: 200_000,
+        },
+        rateLimits: {
+          type: 'seven_day',
+          status: 'allowed',
+          utilization: 0.36,
+          resetsAt: futureResetAt(5 * 86400),
+        },
       },
     },
     {
@@ -221,7 +252,15 @@ export function workspaceTabRules(): MockModelRule[] {
         userHistory: escapeRegExp(antigravity.prompt),
         body: antigravity.callId,
       },
-      respond: { text: antigravity.answer },
+      respond: {
+        text: antigravity.answer,
+        usage: {
+          inputTokens: 71_500,
+          cacheReadTokens: 54_000,
+          outputTokens: 1_150,
+          contextWindow: 1_000_000,
+        },
+      },
     },
     {
       name: 'tab-antigravity-grep',
@@ -233,6 +272,12 @@ export function workspaceTabRules(): MockModelRule[] {
         toolCalls: [
           bashToolCall(AgentProvider.ANTIGRAVITY_CLI, antigravity.callId, antigravity.command),
         ],
+        usage: {
+          inputTokens: 64_000,
+          cacheReadTokens: 48_000,
+          outputTokens: 920,
+          contextWindow: 1_000_000,
+        },
       },
     },
   ]
@@ -376,7 +421,21 @@ export function browserTabRules(): MockModelRule[] {
     {
       name: 'browser-tab-open-result',
       when: toolResult([tail], BROWSER_TAB_TURN.callId),
-      respond: { text: BROWSER_TAB_TURN.answer },
+      respond: {
+        text: BROWSER_TAB_TURN.answer,
+        usage: {
+          inputTokens: 38_000,
+          cacheReadTokens: 27_000,
+          outputTokens: 260,
+          contextWindow: 200_000,
+        },
+        rateLimits: {
+          type: 'five_hour',
+          status: 'allowed_warning',
+          utilization: 0.78,
+          resetsAt: futureResetAt(2 * 3600),
+        },
+      },
     },
     {
       name: 'browser-tab-open',
@@ -406,7 +465,48 @@ export function fleetRules(repos: FixtureRepos): MockModelRule[] {
     when: {
       user: escapeRegExp(agent.earlier.prompt),
     },
-    respond: { text: agent.earlier.answer },
+    respond: {
+      text: agent.earlier.answer,
+      usage: agent.key === 'claude'
+        ? {
+            inputTokens: 48_000,
+            cacheReadTokens: 35_000,
+            outputTokens: 420,
+            contextWindow: 200_000,
+          }
+        : agent.key === 'codex'
+          ? {
+              inputTokens: 82_000,
+              cacheReadTokens: 61_000,
+              outputTokens: 1_180,
+              contextWindow: 200_000,
+            }
+          : {
+              inputTokens: 58_000,
+              cacheReadTokens: 42_000,
+              outputTokens: 760,
+              contextWindow: 1_000_000,
+            },
+      ...(agent.key === 'claude'
+        ? {
+            rateLimits: {
+              type: 'five_hour',
+              status: 'allowed_warning',
+              utilization: 0.78,
+              resetsAt: futureResetAt(2 * 3600),
+            },
+          }
+        : agent.key === 'codex'
+          ? {
+              rateLimits: {
+                type: 'five_hour',
+                status: 'allowed',
+                utilization: 0.62,
+                resetsAt: futureResetAt(3 * 3600),
+              },
+            }
+          : {}),
+    },
   }))
   return [
     ...earlier,
@@ -724,7 +824,25 @@ export function transcriptNavRules(repos: FixtureRepos): MockModelRule[] {
       case 'compact':
         break
       case 'normal':
-        pushTurnRule(`transcript-nav-turn-${num}`, step.prompt, { text: step.answer })
+        pushTurnRule(`transcript-nav-turn-${num}`, step.prompt, {
+          text: step.answer,
+          ...(num === 1
+            ? {
+                usage: {
+                  inputTokens: 44_000,
+                  cacheReadTokens: 32_000,
+                  outputTokens: 310,
+                  contextWindow: 200_000,
+                },
+                rateLimits: {
+                  type: 'five_hour',
+                  status: 'allowed_warning',
+                  utilization: 0.78,
+                  resetsAt: futureResetAt(2 * 3600),
+                },
+              }
+            : {}),
+        })
         break
       case 'failed-tool':
         // Match both the tool_use_id and the Read error text strictly on the final user
