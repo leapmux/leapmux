@@ -1216,4 +1216,116 @@ describe('parseArtifactHtml', () => {
       expect(parsedBad.diagnostics[0]?.reason, badSrc.slice(0, 32)).toContain('Unsupported src attribute')
     }
   })
+
+  it('allows CSS custom properties and color-mix on SVG fill/stroke attributes while blocking url() and nested var()', () => {
+    const markup = `
+      <style>:root { --primary: #0f766e; --border: #d6d3cd; }</style>
+      <svg viewBox="0 0 100 40">
+        <line x1="0" y1="20" x2="100" y2="20" stroke="var(--border)" />
+        <rect id="bar" x="4" y="4" width="20" height="12" fill="var(--primary)" stroke="var(--border, #999)" />
+        <text x="4" y="34" fill="color-mix(in srgb, var(--primary) 60%, #000)">Label</text>
+      </svg>
+    `
+    const parsed = parseArtifactHtml(markup)
+    expect(parsed.diagnostics).toEqual([])
+    expect(readPreviewTree(toPreviewTreePayload(parsed))).toBeDefined()
+
+    const rectId = parsed.nodes.find(node => node.tag === 'rect')!.id
+    const targets = projectionUpdateTargets(parsed.nodes)
+    expect(readProjectionPatches([
+      { nodeId: rectId, attribute: 'fill', value: 'var(--accent, #0f766e)' },
+      { nodeId: rectId, attribute: 'stroke', value: 'var(--border)' },
+    ], targets)).toHaveLength(2)
+    expect(readProjectionPatches([
+      { nodeId: rectId, attribute: 'fill', value: 'url(#evil)' },
+    ], targets)).toBeUndefined()
+
+    for (const badSvg of [
+      '<svg><rect fill="url(#evil)"></rect></svg>',
+      '<svg><line stroke="url(https://evil.test/s.svg)"></line></svg>',
+      '<svg><rect fill="var(--a, var(--b))"></rect></svg>',
+      '<svg><rect fill="var(--1bad)"></rect></svg>',
+      '<svg><rect fill="fixed"></rect></svg>',
+      '<div fill="var(--primary)">No</div>',
+      '<div stroke="var(--border)">No</div>',
+    ]) {
+      expect(parseArtifactHtml(badSvg).diagnostics.length, badSvg).toBeGreaterThan(0)
+    }
+  })
+
+  it('allows ARIA radiogroup, radio, and aria-checked attributes, selectors, and patches', () => {
+    const markup = `
+      <style>[role="radio"][aria-checked="true"] { font-weight: 600; }</style>
+      <div role="radiogroup" aria-label="Range">
+        <button id="r1" type="button" role="radio" aria-checked="true">7d</button>
+        <button id="r2" type="button" role="radio" aria-checked="false">30d</button>
+        <button id="r3" type="button" role="radio" aria-checked="mixed">Custom</button>
+      </div>
+    `
+    const parsed = parseArtifactHtml(markup)
+    expect(parsed.diagnostics).toEqual([])
+    expect(parsed.style[0]?.selector).toBe('[role="radio"][aria-checked="true"]')
+    expect(readPreviewTree(toPreviewTreePayload(parsed))).toBeDefined()
+
+    const r2Id = parsed.nodes.find(node => node.attributes.some(attr => attr.name === 'id' && attr.value === 'r2'))!.id
+    const targets = projectionUpdateTargets(parsed.nodes)
+    expect(readProjectionPatches([
+      { nodeId: r2Id, attribute: 'aria-checked', value: 'true' },
+      { nodeId: r2Id, attribute: 'aria-checked', value: 'mixed' },
+      { nodeId: r2Id, attribute: 'aria-checked', value: null },
+    ], targets)).toHaveLength(3)
+    expect(readProjectionPatches([
+      { nodeId: r2Id, attribute: 'aria-checked', value: 'yes' },
+    ], targets)).toBeUndefined()
+
+    expect(parseArtifactHtml('<div role="application">No</div>').diagnostics.length).toBeGreaterThan(0)
+    expect(parseArtifactHtml('<button role="radio" aria-checked="yes">No</button>').diagnostics.length).toBeGreaterThan(0)
+  })
+
+  it('counts merged parse5 text nodes accurately and drops inter-element formatting whitespace while preserving inline and preformatted spaces', () => {
+    // Many entity/newline chunks inside `<style>`, `<p>`, and foster-parented `<table>`
+    // text trigger >8,000 parse5 `insertText` / `insertTextBefore` callbacks while
+    // creating only a handful of DOM nodes.
+    const manyChunks = `<style>p { color: teal; }\n${'/* x */\n'.repeat(1500)}</style><p>${'a&amp;'.repeat(4500)}</p><table>${'b&amp;'.repeat(100)}<tr><td>ok</td></tr></table>`
+    const chunked = parseArtifactHtml(manyChunks)
+    expect(chunked.diagnostics).toEqual([])
+    expect(chunked.nodes.some(node => node.tag === '#text' && node.text?.startsWith('b&b&'))).toBe(true)
+
+    // Pretty-printed SVG/table/block indentation does not exhaust the 2,000-node budget.
+    const prettyRows = Array.from({ length: 400 }, (_, i) => `      <tr>\n        <td>${i}</td>\n      </tr>`).join('\n')
+    const prettyDoc = parseArtifactHtml(`<div>\n  <table>\n    <tbody>\n${prettyRows}\n    </tbody>\n  </table>\n</div>`)
+    expect(prettyDoc.diagnostics).toEqual([])
+    // 1 div + 1 table + 1 tbody + 400 * (tr + td + #text) = 1203 (well under 2000).
+    expect(prettyDoc.nodes.length).toBe(1203)
+
+    // Inline spaces between sibling inline elements and whitespace inside `<pre>`, `<code>`, `<textarea>`, `<text>`, and `<tspan>` stay intact,
+    // while formatting whitespace directly under `<svg>` and `<g>` is dropped.
+    const preserved = parseArtifactHtml(`
+      <p><strong>Hello</strong> <span>world</span></p>
+      <div>
+        <button>One</button>
+        <button>Two</button>
+      </div>
+      <pre>\n  line 1\n  line 2\n</pre>
+      <code>  code  </code>
+      <textarea>  note\n  two</textarea>
+      <svg>
+        <g>
+          <text>  spaced  <tspan>  inner  </tspan></text>
+        </g>
+      </svg>
+    `)
+    expect(preserved.diagnostics).toEqual([])
+    const texts = preserved.nodes.filter(node => node.tag === '#text').map(node => node.text)
+    expect(texts).toContain(' ')
+    expect(texts.some(t => t !== undefined && t.includes('\n') && t.trim() === '')).toBe(true)
+    expect(texts).toContain('  line 1\n  line 2\n')
+    expect(texts).toContain('  code  ')
+    expect(texts).toContain('  note\n  two')
+    expect(texts).toContain('  spaced  ')
+    expect(texts).toContain('  inner  ')
+    const svgId = preserved.nodes.find(node => node.tag === 'svg')!.id
+    const gId = preserved.nodes.find(node => node.tag === 'g')!.id
+    expect(preserved.nodes.filter(node => node.tag === '#text' && (node.parentId === svgId || node.parentId === gId))).toEqual([])
+  })
 })

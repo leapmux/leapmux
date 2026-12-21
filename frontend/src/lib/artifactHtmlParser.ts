@@ -60,6 +60,101 @@ const booleanNames = booleanAttributes
 const classicScriptTypes = new Set(['', 'text/javascript', 'application/javascript'])
 const ignoredHeadTags = new Set(['meta', 'title'])
 const styleSpace = /\s+/gu
+const whitespaceOnly = /^\s+$/u
+const hasNewline = /[\r\n]/u
+const preserveWhitespaceTags = new Set([
+  'pre',
+  'textarea',
+  'code',
+  'text',
+  'tspan',
+])
+const nonTextContainerTags = new Set([
+  'svg',
+  'g',
+  'table',
+  'thead',
+  'tbody',
+  'tfoot',
+  'tr',
+  'colgroup',
+  'ul',
+  'ol',
+  'dl',
+  'select',
+  'optgroup',
+])
+const blockFormattingTags = new Set([
+  'html',
+  'body',
+  'article',
+  'section',
+  'header',
+  'footer',
+  'main',
+  'nav',
+  'aside',
+  'div',
+  'p',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'pre',
+  'hr',
+  'blockquote',
+  'ol',
+  'ul',
+  'li',
+  'dl',
+  'dt',
+  'dd',
+  'details',
+  'summary',
+  'fieldset',
+  'legend',
+  'figure',
+  'figcaption',
+  'table',
+  'caption',
+  'colgroup',
+  'col',
+  'thead',
+  'tbody',
+  'tfoot',
+  'tr',
+  'th',
+  'td',
+  'svg',
+  'g',
+])
+
+function isFormattingWhitespaceNode(
+  siblings: readonly ParseNode[],
+  index: number,
+  parentTag: string,
+  preserveWhitespace: boolean,
+): boolean {
+  const node = siblings[index]!
+  if (preserveWhitespace || !('value' in node) || node.nodeName !== '#text' || !whitespaceOnly.test(node.value))
+    return false
+  if (nonTextContainerTags.has(parentTag))
+    return true
+  if (!hasNewline.test(node.value) || !blockFormattingTags.has(parentTag))
+    return false
+  const isFormattingBoundary = (sibling: ParseNode | undefined): boolean => {
+    if (sibling === undefined)
+      return true
+    if (sibling.nodeName === '#comment')
+      return true
+    if ('tagName' in sibling)
+      return blockFormattingTags.has(sibling.tagName) || sibling.tagName === 'style' || sibling.tagName === 'script'
+    return false
+  }
+  return isFormattingBoundary(siblings[index - 1]) || isFormattingBoundary(siblings[index + 1])
+}
 
 function formatCssSelector(selected: Selector): string {
   let out = ''
@@ -336,13 +431,22 @@ function parseHtmlTree(markup: string) {
       defaultTreeAdapter.insertBefore(parent, node, reference)
     },
     insertText(parent, text) {
-      addEntry()
-      checkDepth(parent)
+      const last = parent.childNodes.at(-1)
+      if (!last || !defaultTreeAdapter.isTextNode(last)) {
+        addEntry()
+        checkDepth(parent)
+      }
       defaultTreeAdapter.insertText(parent, text)
     },
     insertTextBefore(parent, text, reference) {
-      addEntry()
-      checkDepth(parent)
+      const idx = parent.childNodes.indexOf(reference)
+      const prev = idx > 0
+        ? parent.childNodes[idx - 1]
+        : undefined
+      if (!prev || !defaultTreeAdapter.isTextNode(prev)) {
+        addEntry()
+        checkDepth(parent)
+      }
       defaultTreeAdapter.insertTextBefore(parent, text, reference)
     },
   }
@@ -748,7 +852,25 @@ export function parseArtifactHtml(markup: string): ParsedArtifactHtml {
     return false
   }
 
-  function visit(node: ParseNode, parentId: string | null, depth: number, inSvg: boolean, inHead: boolean) {
+  function visitChildren(
+    siblings: readonly ParseNode[],
+    parentId: string | null,
+    parentTag: string,
+    depth: number,
+    inSvg: boolean,
+    inHead: boolean,
+    preserveWhitespace: boolean,
+  ) {
+    for (let i = 0; i < siblings.length; i++) {
+      if (limitReported)
+        return
+      if (isFormattingWhitespaceNode(siblings, i, parentTag, preserveWhitespace))
+        continue
+      visit(siblings[i]!, parentId, depth, inSvg, inHead, preserveWhitespace)
+    }
+  }
+
+  function visit(node: ParseNode, parentId: string | null, depth: number, inSvg: boolean, inHead: boolean, preserveWhitespace: boolean) {
     if (limitReported)
       return
     const line = node.sourceCodeLocation?.startLine
@@ -795,8 +917,7 @@ export function parseArtifactHtml(markup: string): ParsedArtifactHtml {
           diagnostic(attributeLine, `Unsupported ${name.slice(0, 64)} attribute on <${tag}>.`)
         }
       }
-      for (const child of node.childNodes)
-        visit(child, parentId, depth, inSvg, inHead || tag === 'head')
+      visitChildren(node.childNodes, parentId, tag, depth, inSvg, inHead || tag === 'head', preserveWhitespace)
       return
     }
     if (inHead && ignoredHeadTags.has(tag)) {
@@ -888,13 +1009,11 @@ export function parseArtifactHtml(markup: string): ParsedArtifactHtml {
       projected.attributes.push({ name, value })
     }
     result.nodes.push(projected)
-    for (const child of node.childNodes)
-      visit(child, projected.id, depth + 1, isSvgProjectionTag(tag), inHead)
+    visitChildren(node.childNodes, projected.id, tag, depth + 1, isSvgProjectionTag(tag), inHead, preserveWhitespace || preserveWhitespaceTags.has(tag))
   }
   const { document, diagnostic: treeDiagnostic } = parseHtmlTree(markup)
   if (treeDiagnostic)
     diagnostic(treeDiagnostic.line, treeDiagnostic.reason)
-  for (const node of document.childNodes)
-    visit(node, null, 0, false, false)
+  visitChildren(document.childNodes, null, 'body', 0, false, false, false)
   return result
 }

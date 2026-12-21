@@ -1,7 +1,7 @@
 import { isObject } from '~/lib/jsonPick'
 import { allowProjectionDeclaration } from './artifactHtmlCss'
 import { SELECTOR_LIMITS, selectorSafeAttributes, simpleAttrSelector, simpleTagToken } from './artifactHtmlSelectors'
-import { dataAttributeName, identityToken, lengthValue, paint, transformValue } from './artifactHtmlSyntax'
+import { dataAttributeName, identityToken, lengthValue, transformValue } from './artifactHtmlSyntax'
 import { isLocalLinkHref } from './localLinks'
 
 export const HTML_PREVIEW_LIMITS = {
@@ -185,6 +185,8 @@ const dimensionAttributes = new Set([
   'stroke-dashoffset',
 ])
 const svgStyleAttributes = new Set([
+  'fill',
+  'stroke',
   'shape-rendering',
   'vector-effect',
   'fill-opacity',
@@ -220,8 +222,11 @@ const enumAttributes: Readonly<Record<string, readonly string[]>> = {
     'alert',
     'progressbar',
     'toolbar',
+    'radiogroup',
+    'radio',
   ],
   'aria-hidden': ['true', 'false'],
+  'aria-checked': ['true', 'false', 'mixed'],
   'aria-pressed': ['true', 'false', 'mixed'],
   'aria-expanded': ['true', 'false'],
   'aria-selected': ['true', 'false'],
@@ -263,6 +268,7 @@ const enumAttributes: Readonly<Record<string, readonly string[]>> = {
 
 const patchableAriaAttributes = new Set([
   'aria-hidden',
+  'aria-checked',
   'aria-pressed',
   'aria-expanded',
   'aria-selected',
@@ -535,8 +541,6 @@ export function allowProjectionAttribute(tag: AllowedTag, name: string, value: s
     return tag === 'svg' && dimensionList.test(value)
   if (name === 'preserveAspectRatio')
     return tag === 'svg' && /^(?:none|x(?:Min|Mid|Max)Y(?:Min|Mid|Max)(?: (?:meet|slice))?)$/u.test(value)
-  if (name === 'fill' || name === 'stroke')
-    return isSvgProjectionTag(tag) && paint.test(value)
   if (svgStyleAttributes.has(name))
     return isSvgProjectionTag(tag) && allowProjectionDeclaration(name, value)
   if (name === 'transform')

@@ -11,6 +11,7 @@ export const selectorSafeAttributes: ReadonlySet<string> = new Set([
   'role',
   'scope',
   'aria-hidden',
+  'aria-checked',
   'aria-pressed',
   'aria-expanded',
   'aria-selected',
