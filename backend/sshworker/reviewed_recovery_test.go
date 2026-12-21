@@ -101,6 +101,15 @@ exit 1
 	}
 	require.NoError(t, sess.Err())
 	require.Equal(t, v1.SshHostState_SSH_HOST_STATE_CONNECTED, s.Status(spec.ID).State)
+	if loseReply {
+		// A later transport failure must not repeat the uncertain launch.
+		require.NoError(t, sess.Close())
+		s.watchBridgeAndReconnect(testutil.WallClockContext(t), h, spec, h.generation, h.live, nil)
+		status := s.Status(spec.ID)
+		require.Equal(t, v1.SshHostState_SSH_HOST_STATE_DISCONNECTED, status.State)
+		require.Zero(t, status.ReconnectAttempt)
+		require.Zero(t, status.NextRetryAtMs)
+	}
 }
 
 func TestReviewedRecoveryRelativeDirectory(t *testing.T) {

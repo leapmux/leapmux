@@ -836,7 +836,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
     // Loading a draft and building the editor both yield. Preserve focus
     // if another control received it during either step.
     const active = document.activeElement
-    applyEditorState(editor, active === focusBeforeLoad || active === document.body)
+    applyEditorState(editor, active === focusBeforeLoad || active === document.body || active === editorRef)
     // Track content height via ResizeObserver for adaptive height behavior.
     // We use requestAnimationFrame to coalesce observations and avoid a
     // feedback loop: the observed height feeds into the wrapper's inline
@@ -1260,6 +1260,9 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
           class={styles.editorWrapper}
           hidden={props.hideInput}
           ref={editorRef}
+          tabindex={props.surface === 'launcher'
+            ? -1
+            : undefined}
           data-testid={ids().editor}
           aria-busy={draftLoading()}
           // Only the message composer claims it. `useShortcuts` reads it for the

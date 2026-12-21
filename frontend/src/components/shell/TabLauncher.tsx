@@ -299,7 +299,9 @@ export const TabLauncher: Component<{
       return
     }
     const selector = {
-      agent: '[data-testid="launcher-editor"] .ProseMirror',
+      // Claim focus before the closing menu returns it to its trigger.
+      // The prompt takes over from its wrapper when the editor is ready.
+      agent: '[data-testid="launcher-editor"]',
       browser: 'input[aria-label="URL"]',
       file: '[data-testid="file-launch-action"]:enabled',
     }[draft.mode]

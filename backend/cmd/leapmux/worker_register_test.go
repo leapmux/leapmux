@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -705,4 +708,38 @@ func TestNativeFixtureAdminPassword(t *testing.T) {
 	require.False(t, cmd.Flags().Lookup("password").Value.String() == password, "stdin persisted in flag state")
 	require.False(t, strings.Contains(out.String(), password))
 	require.Equal(t, cli.ExitOK, code, out.String())
+}
+
+func TestProtectedInputBoundaries(t *testing.T) {
+	t.Parallel()
+	const flag = "registration-key"
+	key := strings.Repeat("x", 4096)
+	for _, tc := range []struct {
+		name  string
+		input io.Reader
+		want  string
+	}{
+		{"exact limit", strings.NewReader(key), key},
+		{"exact limit with CRLF", strings.NewReader(key + "\r\n"), key},
+		{"preserve spaces", strings.NewReader(" value \n"), " value "},
+		{"blank", strings.NewReader(" \t\n"), ""},
+		{"embedded NUL", strings.NewReader("private\x00value"), ""},
+		{"too long with CRLF", strings.NewReader(key + "x\r\n"), ""},
+		{"partial read", io.MultiReader(strings.NewReader("private"), iotest.ErrReader(errors.New("private read failure"))), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			cmd, _, err := newRootCommand(defaultCLIRunners()).Find([]string{"daemon", "worker", "register"})
+			require.NoError(t, err)
+			got, err := readProtectedLine(&cli.Invocation{Command: cmd, Stdin: tc.input}, flag, "registration key")
+			if tc.want == "" {
+				require.Error(t, err)
+				require.NotContains(t, err.Error(), "private")
+			} else {
+				require.NoError(t, err)
+			}
+			require.Equal(t, tc.want, got)
+			require.False(t, cmd.Flags().Changed(flag))
+		})
+	}
 }

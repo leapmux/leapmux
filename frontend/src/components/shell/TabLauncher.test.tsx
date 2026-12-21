@@ -183,6 +183,35 @@ function setup(mode: LaunchMode, registry = true, initialTabs: Tab[] = [], paren
 }
 
 describe('launcher lifetime', () => {
+  it('takes focus from the closing workspace menu before the prompt is ready', () => withTestLayoutBridge(async () => {
+    using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
+    using _providers = vi.spyOn(workerAgent, 'listAvailableProviders').mockResolvedValue(availableProvidersResponse([AgentProvider.CODEX]))
+    const { getByText } = render(() => (
+      <>
+        <button type="button">Workspace</button>
+        <div popover="auto">
+          <button type="button">New Agent</button>
+        </div>
+      </>
+    ))
+    const item = getByText('New Agent')
+    item.parentElement!.showPopover()
+    const { drafts, tileId } = setup('agent')
+    await waitForPromptEditor()
+    item.focus()
+    drafts.openDraft({
+      mode: 'agent',
+      workspaceId: 'ws-test',
+      tileId,
+      workerId: 'host',
+      workingDir: '/checkout',
+    })
+    await Promise.resolve()
+    if (document.activeElement === item)
+      getByText('Workspace').focus()
+    expect(await waitForPromptEditor()).toHaveFocus()
+  }))
+
   it('focuses the terminal initial command input when configuration opens', () => withTestLayoutBridge(async () => {
     using _git = vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue({} as never)
     using _shells = vi.spyOn(workerTerminal, 'listAvailableShells').mockResolvedValue({
