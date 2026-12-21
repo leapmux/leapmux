@@ -115,11 +115,50 @@ test.describe('chat outline and episode header', () => {
 
     await nextBtn.click()
     await expect(userBubbles(page).filter({ hasText: 'Charlie' }).first()).toBeInViewport()
+    await expect(nextBtn).toBeEnabled()
+    await expect(nextBtn).toHaveAttribute('aria-label', /Jump to bottom/)
+
+    // Pressing Down once more after the last prompt jumps to the bottom and disables Next.
+    await nextBtn.click()
+    await expect.poll(() => chatDistanceFromBottom(page)).toBeLessThanOrEqual(4)
     await expect(nextBtn).toBeDisabled()
 
     await prevBtn.click()
     await expect(header).toContainText('Bravo')
     await expect(nextBtn).toBeEnabled()
+  })
+
+  test('jumps to the bottom when pressing the down step button after the last user message', async ({ page, authenticatedWorkspace, modelScript }) => {
+    void authenticatedWorkspace
+    await page.setViewportSize({ width: 720, height: 380 })
+    await waitForAgentStarted(page)
+
+    const longAnswer = Array.from({ length: 48 }, (_, idx) => `Sentence ${idx + 1} with detailed audit notes.`).join(' ')
+    await sendScriptedTurn(page, modelScript, { prompt: `Alpha. ${'filler '.repeat(24)}`, answer: 'ok' })
+    await sendScriptedTurn(page, modelScript, { prompt: 'Charlie final prompt', answer: longAnswer })
+
+    // Jump to the last prompt ("Charlie final prompt"): its long reply leaves the viewport above the bottom.
+    await jumpToOutlineEpisode(page, 'Charlie')
+    await visibleOnly(page.locator(OUTLINE_CLOSE)).click()
+    await expect(visibleOnly(page.locator(OUTLINE))).toHaveCount(0)
+
+    const prevBtn = visibleOnly(page.locator(EPISODE_HEADER_PREVIOUS_PROMPT))
+    const nextBtn = visibleOnly(page.locator(EPISODE_HEADER_NEXT_PROMPT))
+    await expect.poll(() => chatDistanceFromBottom(page)).toBeGreaterThan(40)
+    await expect(nextBtn).toBeEnabled()
+    await expect(nextBtn).toHaveAttribute('aria-label', /Jump to bottom/)
+
+    // Pressing Down once more jumps to the bottom and disables the button.
+    await nextBtn.click()
+    await expect.poll(() => chatDistanceFromBottom(page)).toBeLessThanOrEqual(4)
+    await expect(nextBtn).toBeDisabled()
+    await expect(nextBtn).toHaveAttribute('aria-label', /Next prompt/)
+
+    // Pressing Up from the bottom of the long reply returns to the last prompt.
+    await prevBtn.click()
+    await expect(userBubbles(page).filter({ hasText: 'Charlie final prompt' }).first()).toBeInViewport()
+    await expect(nextBtn).toBeEnabled()
+    await expect(nextBtn).toHaveAttribute('aria-label', /Jump to bottom/)
   })
 
   test('toggles the outline and focuses the search field with the keyboard', async ({ page, authenticatedWorkspace, modelScript }) => {

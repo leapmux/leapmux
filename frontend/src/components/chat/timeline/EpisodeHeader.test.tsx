@@ -314,6 +314,25 @@ describe('EpisodeHeader', () => {
       expect(onStepPrompt).toHaveBeenCalledTimes(2)
       expect(onStepPrompt).toHaveBeenLastCalledWith(1)
       backDisabled.unmount()
+
+      const jumpToBottomView = renderEpisodeHeader({
+        navigation: sampleNavigation({
+          canGoBack: () => false,
+          canStepPreviousPrompt: () => true,
+          canStepNextPrompt: () => true,
+          nextPromptJumpsToBottom: () => true,
+          onBack,
+          onStepPrompt,
+        }),
+      })
+      const bottomNextBtn = jumpToBottomView.getByTestId('chat-episode-header-next-prompt') as HTMLButtonElement
+      expect(bottomNextBtn.disabled).toBe(false)
+      expect(bottomNextBtn.getAttribute('aria-label')).toBe(shortcutHint('Jump to bottom', 'chat.nextPrompt'))
+      expectShortcutTooltip(bottomNextBtn, 'Jump to bottom', 'chat.nextPrompt')
+      fireEvent.click(bottomNextBtn)
+      expect(onStepPrompt).toHaveBeenCalledTimes(3)
+      expect(onStepPrompt).toHaveBeenLastCalledWith(1)
+      jumpToBottomView.unmount()
     }
     finally {
       cleanup()

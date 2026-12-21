@@ -1464,6 +1464,20 @@ export const ChatView: Component<ChatViewProps> = (props) => {
       timeline.closeOutline()
   }
 
+  const canStepNextToBottom = () =>
+    !timeline.navigator.canStep('prompt', 1)
+    && timeline.navigator.currentSeq() !== undefined
+    && (!scroll.atBottom() || timeline.railHasMoreNewer())
+
+  const stepPromptOrBottom = (dir: -1 | 1) => {
+    noteNavigationInput()
+    if (dir === 1 && canStepNextToBottom()) {
+      timeline.navigator.jumpToBottom()
+      return
+    }
+    timeline.navigator.step('prompt', dir)
+  }
+
   const episodeHeaderNavigation: EpisodeHeaderNavigation = {
     canGoBack: () => timeline.navigator.canGoBack(),
     onBack: () => {
@@ -1471,11 +1485,9 @@ export const ChatView: Component<ChatViewProps> = (props) => {
       timeline.navigator.back()
     },
     canStepPreviousPrompt: () => timeline.navigator.canStep('prompt', -1),
-    canStepNextPrompt: () => timeline.navigator.canStep('prompt', 1),
-    onStepPrompt: (dir) => {
-      noteNavigationInput()
-      timeline.navigator.step('prompt', dir)
-    },
+    canStepNextPrompt: () => timeline.navigator.canStep('prompt', 1) || canStepNextToBottom(),
+    nextPromptJumpsToBottom: canStepNextToBottom,
+    onStepPrompt: stepPromptOrBottom,
   }
 
   onMount(() => {
@@ -1493,6 +1505,10 @@ export const ChatView: Component<ChatViewProps> = (props) => {
         scroll.pageScroll(direction)
       },
       step: (target, direction) => {
+        if (target === 'prompt') {
+          stepPromptOrBottom(direction)
+          return
+        }
         noteNavigationInput()
         timeline.navigator.step(target, direction)
       },

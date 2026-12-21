@@ -34,6 +34,8 @@ export interface ChatNavigatorDeps {
 export interface ChatNavigator {
   /** Land on `seq`. Records the origin when none is recorded. */
   jumpTo: (seq: bigint, options?: JumpOptions) => Promise<boolean>
+  /** Jump to the live bottom of the transcript. Records the origin when none is recorded. */
+  jumpToBottom: () => void
   /** Record the navigation to a message placed by the exact loaded-row seek. */
   jumpToLoadedMessage: (seq: bigint, place: () => Promise<SeekOutcome>) => Promise<SeekOutcome>
   /** Put the view back at `origin`. Records nothing. */
@@ -240,6 +242,20 @@ export function createChatNavigator(deps: ChatNavigatorDeps): ChatNavigator {
     return outcome === 'moved'
   }
 
+  function jumpToBottom(): void {
+    const beforeState = deps.scrollState()
+    if (
+      origin() === undefined
+      && isRecordableOrigin(beforeState)
+      && !(beforeState.atBottom && !beforeState.hasMoreNewer)
+    ) {
+      setOrigin(beforeState)
+    }
+    jumpEpoch++
+    setLastLanding(undefined)
+    deps.scrollToBottom()
+  }
+
   function restoreOrigin(saved: SavedViewportScroll): void {
     jumpEpoch++
     setLastLanding(undefined)
@@ -323,6 +339,7 @@ export function createChatNavigator(deps: ChatNavigatorDeps): ChatNavigator {
 
   return {
     jumpTo,
+    jumpToBottom,
     jumpToLoadedMessage: recordJump,
     restoreOrigin,
     back,

@@ -78,6 +78,7 @@ const mockState = vi.hoisted(() => ({
    * Set what the stub scroll hook reports: follow mode, whether it counts the pane as
    * hidden, and the two staged edges.
    */
+  setAtBottom: undefined as undefined | ((atBottom: boolean) => void),
   setIsFollowing: undefined as undefined | ((following: boolean) => void),
   setPaneHidden: undefined as undefined | ((hidden: boolean) => void),
   setAtStagedTopEdge: undefined as undefined | ((atEdge: boolean) => void),
@@ -341,10 +342,12 @@ vi.mock('./chatViewportGeometry', async () => {
 vi.mock('./useChatScroll', async () => {
   const actual = await vi.importActual<typeof import('./useChatScroll')>('./useChatScroll')
   const { createSignal, untrack } = await import('solid-js')
+  const [atBottom, setAtBottom] = createSignal(true)
   const [isFollowing, setIsFollowing] = createSignal(true)
   const [paneHidden, setPaneHidden] = createSignal(false)
   const [atStagedTopEdge, setAtStagedTopEdge] = createSignal(false)
   const [atStagedBottomEdge, setAtStagedBottomEdge] = createSignal(false)
+  mockState.setAtBottom = setAtBottom
   mockState.setIsFollowing = setIsFollowing
   mockState.setPaneHidden = setPaneHidden
   mockState.setAtStagedTopEdge = setAtStagedTopEdge
@@ -374,7 +377,7 @@ vi.mock('./useChatScroll', async () => {
           onPointerUp: vi.fn(),
           onPointerCancel: vi.fn(),
         },
-        atBottom: () => true,
+        atBottom,
         followRequestedTracked: isFollowing,
         readHistoryIntent: () => undefined,
         // As the real hook does: `isFollowing` gives its caller no dependency on follow
@@ -4538,6 +4541,7 @@ describe('chat view virtualized with stubbed deps', () => {
     markdownPendingState.setPendingIds?.(new Set())
     virtualizerState.attachedReadiness = new Map()
     // The signals of the scroll stub are module-scoped also.
+    mockState.setAtBottom?.(true)
     mockState.setIsFollowing?.(true)
     mockState.setPaneHidden?.(false)
     mockState.setAtStagedTopEdge?.(false)
@@ -6625,6 +6629,110 @@ describe('chat view virtualized with stubbed deps', () => {
       closingAfterBack.dispatchEvent(backCloseEnd)
       expect(queryByTestId('chat-outline')).toBeNull()
       expect(backBtn.disabled).toBe(true)
+    })
+
+    it('jumps to the bottom when pressing the down step button or shortcut after the last user message', async () => {
+      let api!: ChatScrollApi
+      mockState.setAtBottom!(false)
+      let currentScrollState: { atBottom: boolean, hasMoreNewer: boolean, anchor?: { id: string, seq: bigint, offsetWithinRow: number } } = {
+        atBottom: false,
+        hasMoreNewer: false,
+        anchor: { id: 'm1', seq: 1n, offsetWithinRow: 0 },
+      }
+
+      const { container, getByTestId } = render(() => (
+        <ChatView
+          messages={[
+            message('m1', 1),
+            message('m2', 2),
+            message('m3', 5),
+            message('m4', 6),
+          ]}
+          timeline={buildTimeline({
+            minSeq: 1n,
+            maxSeq: 6n,
+            landmarks: [
+              lm(1, LandmarkKind.USER_MESSAGE),
+              lm(2, LandmarkKind.TURN_END),
+              lm(5, LandmarkKind.USER_MESSAGE),
+              lm(6, LandmarkKind.TURN_END),
+            ],
+          })}
+          onScrollApiReady={(a) => { api = a }}
+        />
+      ))
+      admitRows()
+      const list = container.querySelector('[data-chat-scroll-container]') as HTMLDivElement
+      Object.defineProperty(list, 'scrollHeight', { configurable: true, value: 1000 })
+      Object.defineProperty(list, 'clientHeight', { configurable: true, value: 200 })
+      const setListScrollTop = (top: number) => {
+        Object.defineProperty(list, 'scrollTop', { configurable: true, value: top })
+        list.dispatchEvent(new Event('scroll'))
+      }
+      const flushScrollMetrics = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
+      const scrollStub = mockState.scrollStub as {
+        getScrollState: () => unknown
+        scrollToBottom: ReturnType<typeof vi.fn>
+        jumpToSeq: ReturnType<typeof vi.fn>
+      }
+      scrollStub.getScrollState = () => currentScrollState
+      scrollStub.scrollToBottom = vi.fn(() => {
+        currentScrollState = { atBottom: true, hasMoreNewer: false }
+        setListScrollTop(300)
+        mockState.setAtBottom!(true)
+      })
+      scrollStub.jumpToSeq = vi.fn(async (seq: bigint) => {
+        currentScrollState = {
+          atBottom: false,
+          hasMoreNewer: false,
+          anchor: {
+            id: seq === 5n
+              ? 'm3'
+              : 'm1',
+            seq,
+            offsetWithinRow: 0,
+          },
+        }
+        setListScrollTop(seq === 5n
+          ? 200
+          : 0)
+        mockState.setAtBottom!(false)
+        return 'moved' as const
+      })
+      await Promise.resolve()
+
+      const nextBtn = getByTestId('chat-episode-header-next-prompt') as HTMLButtonElement
+      const backBtn = getByTestId('chat-episode-header-back') as HTMLButtonElement
+
+      // Step to the last prompt (5n) while still scrolled above the bottom.
+      fireEvent.click(nextBtn)
+      await Promise.resolve()
+      await flushScrollMetrics()
+      expect(scrollStub.jumpToSeq).toHaveBeenLastCalledWith(5n, undefined)
+      expect(nextBtn.disabled).toBe(false)
+      expect(nextBtn.getAttribute('aria-label')).toContain('Jump to bottom')
+
+      // Pressing the down step button again jumps to the bottom and disables once at bottom.
+      fireEvent.click(nextBtn)
+      await flushScrollMetrics()
+      expect(scrollStub.scrollToBottom).toHaveBeenCalledTimes(1)
+      expect(nextBtn.disabled).toBe(true)
+      expect(nextBtn.getAttribute('aria-label')).toContain('Next prompt')
+      expect(backBtn.disabled).toBe(false)
+
+      // Stepping via the chat.nextPrompt keyboard API after the last prompt also jumps to bottom.
+      currentScrollState = {
+        atBottom: false,
+        hasMoreNewer: false,
+        anchor: { id: 'm3', seq: 5n, offsetWithinRow: 0 },
+      }
+      setListScrollTop(200)
+      mockState.setAtBottom!(false)
+      await flushScrollMetrics()
+      api.step('prompt', 1)
+      await flushScrollMetrics()
+      expect(scrollStub.scrollToBottom).toHaveBeenCalledTimes(2)
+      expect(nextBtn.disabled).toBe(true)
     })
 
     it('keeps the episode header Back button mounted while canGoBack is true even if the rail hides', async () => {
