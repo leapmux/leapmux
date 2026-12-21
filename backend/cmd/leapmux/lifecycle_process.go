@@ -134,10 +134,9 @@ func runWorkerForeground(ctx context.Context, runtime *lifecycle.Runtime, cfg *w
 	err = worker.Run(ctx, worker.RunConfig{
 		OnLifecycleVerifier: setVerifier,
 		WorkerControl:       control,
-		SshManaged:          control.SshManaged,
-		EphemeralSetup:      control.EphemeralSetup,
-		HubURL:              state.HubURL,
-		Directory:           lease,
+
+		HubURL:    state.HubURL,
+		Directory: lease,
 		OnReady: func() {
 			runtime.SetReadiness(lifecycle.ReadinessReady)
 		},

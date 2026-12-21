@@ -1,11 +1,12 @@
 import type { Component } from 'solid-js'
 import type { ManagedSshHost } from '~/api/sshHosts'
+import type { GetWorkerSystemInfoResponse } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import type { BuildComparisonResult } from '~/lib/buildComparison'
 import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { Dialog } from '~/components/common/Dialog'
 import { SshBinarySource } from '~/generated/proto/leapmux/v1/ssh_types_pb'
-import { WorkerLaunchKind as Kind } from '~/generated/proto/leapmux/v1/worker_system_pb'
+import { WorkerLifecycleAction as Action, WorkerLaunchKind as Kind } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { compareWorkerBuild, formatBuildLabel, orderBuilds } from '~/lib/buildComparison'
 import { getBackendBuildInfo } from '~/lib/systemInfo'
 import { workerInfoStore } from '~/stores/workerInfo.store'
@@ -50,7 +51,7 @@ export const BuildComparisonGrid: Component<{ comparison: BuildComparisonResult,
 )
 
 export interface WorkerVersionMismatchDialogProps {
-  inspectLaunchKind?: ((id: string, signal: AbortSignal) => Promise<Kind>) | undefined
+  inspectLaunch?: ((id: string, signal: AbortSignal) => Promise<GetWorkerSystemInfoResponse>) | undefined
   workerId: string
   /** Linked SSH host when known from a gateway (even while that gateway is unavailable). */
   sshHost?: ManagedSshHost | undefined
@@ -73,22 +74,25 @@ export const WorkerVersionMismatchDialog: Component<WorkerVersionMismatchDialogP
   const isSshWorker = createMemo(() =>
     Boolean(props.sshHost || props.gatewayName || info()?.sshManaged),
   )
-  const [kind, setKind] = createSignal<Kind>()
+  const [launch, setLaunch] = createSignal<GetWorkerSystemInfoResponse>()
+  const refreshAction = () => launch()?.reviewableLifecycleActions.includes(Action.REFRESH_AND_RESTART)
+    ? props.onRefresh
+    : undefined
   createEffect(() => {
     const controller = new AbortController()
     onCleanup(() => controller.abort())
-    setKind(undefined)
-    void props.inspectLaunchKind?.(props.workerId, controller.signal).catch(() => Kind.UNSPECIFIED).then((next) => {
+    setLaunch(undefined)
+    void props.inspectLaunch?.(props.workerId, controller.signal).catch(() => undefined).then((next) => {
       if (!controller.signal.aborted)
-        setKind(next)
+        setLaunch(next)
     })
   })
   const guidance = () => {
     if (props.sshHost?.host.config?.binarySource === SshBinarySource.EXISTING)
-      return 'Update LeapMux on the SSH host, then restart the Worker from its menu.'
-    if (isSshWorker() || !props.inspectLaunchKind)
+      return 'Update LeapMux on the SSH host, then run the SSH update command to replace any previously promoted build.'
+    if (isSshWorker() || !props.inspectLaunch)
       return ''
-    switch (kind()) {
+    switch (launch()?.launchKind) {
       case Kind.DESKTOP: return 'This Worker runs inside Desktop. Update and restart Desktop.'
       case Kind.CONTAINER: return 'Use the container manager to install the new image and recreate the Worker container.'
       case Kind.COMBINED: return 'Update and restart the combined instance on its host.'
@@ -117,13 +121,17 @@ export const WorkerVersionMismatchDialog: Component<WorkerVersionMismatchDialogP
         </p>
         <BuildComparisonGrid
           comparison={comparison()}
-          target={props.onRefresh
+          target={refreshAction()
             ? formatBuildLabel(props.sshHost?.host.status?.refreshBuild)
             : undefined}
         />
-        <Show when={!props.onRefresh}>
-          <Show when={!guidance()} fallback={<p>{guidance()}</p>}>
-            <Show when={isSshWorker()} fallback={<p>Install the matching LeapMux build on that host, then restart the Worker daemon.</p>}>
+        <Show when={!refreshAction()}>
+          <Show when={guidance()}>{text => <p>{text()}</p>}</Show>
+          <Show when={!guidance() || isSshWorker()}>
+            <Show when={!isSshWorker()}>
+              <p>Install the matching LeapMux build on that host, then restart the Worker daemon.</p>
+            </Show>
+            <Show when={isSshWorker() && !guidance()}>
               <p>
                 This Worker is managed over SSH
                 <Show when={props.gatewayName}>
@@ -134,7 +142,10 @@ export const WorkerVersionMismatchDialog: Component<WorkerVersionMismatchDialogP
                     </>
                   )}
                 </Show>
-                . Bring the gateway online to review the refresh options, or use the CLI.
+                .
+                {props.onRefresh
+                  ? ' This Worker has not advertised a refresh action. Use the CLI to update it.'
+                  : ' Bring the gateway online to review the refresh options, or use the CLI.'}
               </p>
             </Show>
             <CopyableCliLine
@@ -158,7 +169,7 @@ export const WorkerVersionMismatchDialog: Component<WorkerVersionMismatchDialogP
         >
           Close
         </button>
-        <Show when={props.onRefresh}>
+        <Show when={refreshAction()}>
           {refresh => (
             <button type="button" data-testid="review-ssh-refresh" onClick={() => refresh()()}>
               Refresh &amp; restart…

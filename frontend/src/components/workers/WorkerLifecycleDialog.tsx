@@ -6,7 +6,7 @@ import { Dialog } from '~/components/common/Dialog'
 import { AgentActivityState } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { SshBinarySource } from '~/generated/proto/leapmux/v1/ssh_types_pb'
-import { WorkerLaunchKind as Kind } from '~/generated/proto/leapmux/v1/worker_system_pb'
+import { WorkerLifecycleAction as Action, WorkerLaunchKind as Kind } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { compareWorkerBuild, formatBuildLabel, orderBuilds } from '~/lib/buildComparison'
 import { pluralize } from '~/lib/plural'
 import { getBackendBuildInfo } from '~/lib/systemInfo'
@@ -77,10 +77,14 @@ export const WorkerLifecycleDialog: Component<{ controller: WorkerLifecycleContr
   const phase = () => view()?.phase
   const selected = () => view()?.selection
   const target = () => selected()?.target
-  const stop = () => selected()?.verb === 'stop'
-  const review = () => phase() === 'review'
-    ? selected()?.review
-    : undefined
+  const stop = () => selected()?.action === Action.STOP
+  const refresh = () => selected()?.action === Action.REFRESH_AND_RESTART
+  const review = () => {
+    const state = view()
+    return state?.phase === 'review'
+      ? state.selection.review
+      : undefined
+  }
   const pending = () => phase() === 'submitting' || phase() === 'waiting'
   const candidate = () => selected()?.stage?.build
   const order = () => orderBuilds(target()?.info.build, candidate())
@@ -109,7 +113,7 @@ export const WorkerLifecycleDialog: Component<{ controller: WorkerLifecycleContr
   const confirmLabel = () => {
     if (stop())
       return 'Stop Worker'
-    if (!selected()?.refresh) {
+    if (!refresh()) {
       return stats().active
         ? 'Stop Work and Restart'
         : 'Restart Worker'
@@ -159,17 +163,17 @@ export const WorkerLifecycleDialog: Component<{ controller: WorkerLifecycleContr
           <Show when={!stop() && target()?.ssh && (review() || phase() === 'staging' || phase() === 'checking' || phase() === 'stale')}>
             <BuildComparisonGrid
               comparison={compareWorkerBuild(target()?.info.build, getBackendBuildInfo())}
-              target={selected()?.refresh
+              target={refresh()
                 ? formatBuildLabel(candidate())
                 : 'Installed binary'}
             />
-            <Show when={target()?.ssh?.target.config?.binarySource !== SshBinarySource.EXISTING}>
+            <Show when={target()?.info.reviewableLifecycleActions.includes(Action.REFRESH_AND_RESTART) && target()?.ssh?.target.config?.binarySource !== SshBinarySource.EXISTING}>
               <label class={styles.check}>
                 <input
                   ref={restoreOnRemoval}
                   type="checkbox"
                   data-testid="worker-lifecycle-refresh"
-                  checked={selected()?.refresh}
+                  checked={refresh()}
                   onChange={event => props.controller.checkAgain(event.currentTarget.checked)}
                 />
                 <span>Refresh remote LeapMux binary before restarting</span>

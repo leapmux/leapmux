@@ -72,11 +72,13 @@ interface SshRoute {
   target: SshWorkerLifecycleTarget
 }
 
-export interface WorkerLifecycleTarget extends Route {
-  scope: WorkerTrustScope
-  ssh?: SshRoute
-  desktop?: LocalWorkerStatus
-}
+export type WorkerLifecycleTarget = Route & { scope: WorkerTrustScope } & (
+  | { ssh: SshRoute, desktop?: never }
+  | { desktop: LocalWorkerStatus, ssh?: never }
+  | { desktop?: never, ssh?: never }
+)
+
+type LifecycleAction = Action.STOP | Action.RESTART | Action.REFRESH_AND_RESTART
 
 export interface AffectedTab {
   key: string
@@ -111,8 +113,7 @@ interface Selection {
   id: string
   name: string
   scope: WorkerTrustScope
-  verb: Verb
-  refresh: boolean
+  action: LifecycleAction
   controller: AbortController
   focus: () => HTMLElement | null | undefined
   target?: WorkerLifecycleTarget
@@ -124,11 +125,14 @@ interface Selection {
   keyWorkerId?: string
 }
 
-export interface WorkerLifecycleView {
-  selection: Selection
-  phase: Phase
-  message: string
+interface ReviewedSelection extends Selection {
+  target: WorkerLifecycleTarget
+  review: WorkerLifecycleReview
 }
+
+export type WorkerLifecycleView
+  = | { phase: 'review', selection: ReviewedSelection, message: string }
+    | { phase: Exclude<Phase, 'review'>, selection: Selection, message: string }
 
 const stageSequences = new WeakMap<AbortSignal, bigint>()
 const changed = 'The Worker or its activity changed. Check again before confirming.'
@@ -160,19 +164,30 @@ function stageId(channel: AbortSignal) {
   return sequence.toString(16).padStart(16, '0') + suffix
 }
 
-export function lifecycleAvailability(kind: Kind, local: boolean): Availability {
-  switch (kind) {
+export function lifecycleAvailability(info: Pick<GetWorkerSystemInfoResponse, 'launchKind' | 'reviewableLifecycleActions'>, local: boolean): Availability {
+  const supported = (action: LifecycleAction) => info.reviewableLifecycleActions.includes(action)
+    ? ''
+    : unavailable
+  switch (info.launchKind) {
     case Kind.LOGIN:
     case Kind.BOOT:
     case Kind.FOREGROUND:
     case Kind.SSH:
-      return { restart: '', stop: '' }
+      return {
+        restart: supported(Action.RESTART),
+        stop: supported(Action.STOP),
+      }
     case Kind.CONTAINER:
-      return { restart: '', stop: 'Use the container manager to stop it.' }
+      return {
+        restart: supported(Action.RESTART),
+        stop: 'Use the container manager to stop it.',
+      }
     case Kind.DESKTOP:
       return {
         restart: 'Restart Desktop to replace this Worker.',
-        stop: local ? '' : 'Stop this Worker on its own device.',
+        stop: local
+          ? supported(Action.STOP)
+          : 'Stop this Worker on its own device.',
       }
     case Kind.COMBINED:
       return blocked('This Worker shares a process with its Hub. Use the combined instance controls.')
@@ -317,7 +332,7 @@ function impact(deps: Dependencies, id: string, receipt: ReviewWorkerLifecycleRe
 export function createWorkerLifecycle(deps: Dependencies) {
   const [result, setResult] = createSignal<WorkerLifecycleView>()
   const [hint, setHint] = createSignal<{ id: string, scope: WorkerTrustScope, target?: WorkerLifecycleTarget, reason?: string, keyWorkerId?: string }>()
-  const [operations, setOperations] = createSignal<ReadonlyMap<string, Selection>>(new Map())
+  const [operations, setOperations] = createSignal<ReadonlyMap<string, ReviewedSelection>>(new Map())
   let observation: AbortController | undefined
   let notifications = new AbortController()
   const owned = (id: string, scope: WorkerTrustScope) => !scope.signal.aborted && !!scope.userId && deps.account() === scope
@@ -325,7 +340,7 @@ export function createWorkerLifecycle(deps: Dependencies) {
   const linked = (id: string) => deps.sshHosts().filter(entry => entry.host.workerId === id)
   const current = (s: Selection) => owned(s.id, s.scope) && !s.controller.signal.aborted
     && (result()?.selection === s || operations().get(s.id) === s)
-  function publish(s: Selection, phase: Phase, message = '') {
+  function publish(s: Selection, phase: Exclude<Phase, 'review'>, message = '') {
     if (!current(s))
       return
     if (result()?.selection === s) {
@@ -388,7 +403,7 @@ export function createWorkerLifecycle(deps: Dependencies) {
       throw new Error(offline)
     const route = await inspect(id, scope, signal)
     const { info } = route
-    const target: WorkerLifecycleTarget = { ...route, scope }
+    const target = { ...route, scope }
     const hosts = linked(id)
     if (info.launchKind === Kind.DESKTOP) {
       if (hosts.length)
@@ -397,7 +412,7 @@ export function createWorkerLifecycle(deps: Dependencies) {
       if (caps.localWorker && caps.mode === 'tauri-desktop-distributed') {
         const status = await platformBridge.getLocalWorkerStatus(scope)
         if (status.workerId === id && status.enabled && status.state === 'connected' && status.instanceId === info.attemptId && status.resetEpoch > 0)
-          target.desktop = status
+          return { ...target, desktop: status }
       }
       return target
     }
@@ -427,8 +442,9 @@ export function createWorkerLifecycle(deps: Dependencies) {
         runtimeId: status.runtimeId,
         generation: status.generation,
       })
-      target.ssh = { gateway, entry, target: host }
-      await checkHost(target.ssh, signal)
+      const ssh = { gateway, entry, target: host }
+      await checkHost(ssh, signal)
+      return { ...target, ssh }
     }
     else if (hosts.length || (info.sshManaged && info.launchKind !== Kind.EPHEMERAL && info.launchKind !== Kind.PRIVILEGED)) {
       throw new Error(changed)
@@ -457,7 +473,7 @@ export function createWorkerLifecycle(deps: Dependencies) {
     }
     if (h.target.channel.aborted || h.target.ssh?.gateway.channel.aborted)
       return blocked(changed)
-    return lifecycleAvailability(h.target.info.launchKind, !!h.target.desktop)
+    return lifecycleAvailability(h.target.info, !!h.target.desktop)
   }
 
   function observe(id: string, visible: boolean) {
@@ -625,14 +641,16 @@ export function createWorkerLifecycle(deps: Dependencies) {
     if (!current(s))
       return
     s.target = target
-    const reason = lifecycleAvailability(target.info.launchKind, !!target.desktop)[s.verb]
-    if (reason) {
-      publish(s, 'result', reason)
+    const reason = lifecycleAvailability(target.info, !!target.desktop)[s.action === Action.STOP
+      ? 'stop'
+      : 'restart']
+    if (reason || !target.info.reviewableLifecycleActions.includes(s.action)) {
+      publish(s, 'result', reason || unavailable)
       return
     }
     assertTarget(s)
-    if (s.refresh) {
-      if (!target.ssh || s.verb !== 'restart')
+    if (s.action === Action.REFRESH_AND_RESTART) {
+      if (!target.ssh)
         throw new Error(changed)
       await prepareRefresh(s, target.ssh)
       assertTarget(s)
@@ -641,7 +659,7 @@ export function createWorkerLifecycle(deps: Dependencies) {
     const expires = Date.now() + 60000
     const receipt = await checkWorkerKey(s.id, () => workerSystem.reviewWorkerLifecycle(s.id, {
       attemptId: target.info.attemptId,
-      action: selectedAction(s),
+      action: s.action,
       stageId: s.stage?.id ?? '',
     }, onChannel(target, signal, () => assertTarget(s))))
     assertTarget(s)
@@ -650,7 +668,7 @@ export function createWorkerLifecycle(deps: Dependencies) {
       || !Number.isSafeInteger(receipt.bridgeCount) || receipt.bridgeCount < 0 || receipt.bridgeCount > 0xFFFFFFFF || Date.now() >= expires) {
       throw new Error(changed)
     }
-    s.review = {
+    const review = {
       receipt,
       tabs: impact(deps, s.id, receipt),
       expires,
@@ -667,7 +685,13 @@ export function createWorkerLifecycle(deps: Dependencies) {
     }
     target.channel.addEventListener('abort', retired, { once: true, signal })
     target.ssh?.gateway.channel.addEventListener('abort', retired, { once: true, signal })
-    publish(s, 'review')
+    if (current(s)) {
+      setResult({
+        selection: Object.assign(s, { target, review }),
+        phase: 'review',
+        message: '',
+      })
+    }
   }
 
   function abandon(s: Selection) {
@@ -676,7 +700,7 @@ export function createWorkerLifecycle(deps: Dependencies) {
     return discard(s)
   }
 
-  function open(id: string, verb: Verb, refresh = false, focus: Selection['focus'] = () => undefined) {
+  function open(id: string, action: LifecycleAction, focus: Selection['focus'] = () => undefined) {
     const scope = deps.account()
     if (!owned(id, scope) || operations().has(id))
       return
@@ -688,8 +712,7 @@ export function createWorkerLifecycle(deps: Dependencies) {
       id,
       scope,
       name: deps.workerName(id) || id,
-      verb,
-      refresh,
+      action,
       focus,
       sent: false,
       controller: new AbortController(),
@@ -702,14 +725,12 @@ export function createWorkerLifecycle(deps: Dependencies) {
 
   function checkAgain(refresh?: boolean) {
     const s = result()?.selection
-    if (s && (!s.sent || result()?.phase === 'stale'))
-      open(s.id, s.verb, refresh ?? s.refresh, s.focus)
-  }
-
-  function selectedAction(s: Selection) {
-    return s.verb === 'stop'
-      ? Action.STOP
-      : s.refresh ? Action.REFRESH_AND_RESTART : Action.RESTART
+    if (!s || (s.sent && result()?.phase !== 'stale'))
+      return
+    const action = refresh === undefined || s.action === Action.STOP
+      ? s.action
+      : refresh ? Action.REFRESH_AND_RESTART : Action.RESTART
+    open(s.id, action, s.focus)
   }
 
   function assertReview(s: Selection, review: WorkerLifecycleReview) {
@@ -728,7 +749,7 @@ export function createWorkerLifecycle(deps: Dependencies) {
     }
     assertReview(s, review)
     const info = await checkWorkerKey(s.id, () => workerSystem.getWorkerSystemInfo(s.id, {}, onChannel(route, signal)))
-    if (info.attemptId !== route.info.attemptId || info.launchKind !== route.info.launchKind || info.sshManaged !== route.info.sshManaged
+    if (!info.reviewableLifecycleActions.includes(s.action) || info.attemptId !== route.info.attemptId || info.launchKind !== route.info.launchKind || info.sshManaged !== route.info.sshManaged
       || !info.build || !route.info.build || !equals(BuildInfoSchema, info.build, route.info.build)) {
       throw new Error(changed)
     }
@@ -757,7 +778,7 @@ export function createWorkerLifecycle(deps: Dependencies) {
       const response = await checkWorkerKey(gateway.id, () => workerSystem.applySshWorkerLifecycle(gateway.id, {
         target,
         reviewId,
-        action: selectedAction(s),
+        action: s.action,
         ...(s.stage?.build
           ? { refreshBuild: s.stage.build, stageId: s.stage.id }
           : {}),
@@ -797,7 +818,7 @@ export function createWorkerLifecycle(deps: Dependencies) {
       publish(s, 'result', 'The Worker stopped. The replacement could not start. Check the remote logs before choosing Connect SSH.')
       return
     }
-    if (s.verb === 'stop') {
+    if (s.action === Action.STOP) {
       if (route.ssh && outcome === Outcome.STOPPED) {
         publish(s, 'result', 'Worker stopped. Choose Connect SSH to resume automatic starts.')
       }
@@ -889,8 +910,10 @@ export function createWorkerLifecycle(deps: Dependencies) {
 
   async function confirm() {
     const state = result()
-    const s = state?.selection
-    if (state?.phase !== 'review' || !s?.target || !s.review || s.sent || operations().has(s.id))
+    if (state?.phase !== 'review')
+      return
+    const s = state.selection
+    if (s.sent || operations().has(s.id))
       return
     const { target, review } = s
     setOperations(previous => new Map(previous).set(s.id, s))
@@ -909,7 +932,7 @@ export function createWorkerLifecycle(deps: Dependencies) {
         reject(s, error)
       }
       else if (current(s)) {
-        if (s.verb === 'restart' && !signal.aborted) {
+        if (s.action !== Action.STOP && !signal.aborted) {
           try {
             await observeReplacement(s, target, review, signal)
             return
@@ -985,7 +1008,7 @@ export function createWorkerLifecycle(deps: Dependencies) {
     const fresh = await inspect(s.id, s.scope, s.scope.signal, s.target.pin).catch(() => undefined)
     if (!current(s))
       return
-    if (s.verb === 'restart' && s.review && completeRestart(s, s.target, s.review, fresh))
+    if (s.action !== Action.STOP && s.review && completeRestart(s, s.target, s.review, fresh))
       return
     publish(s, 'unconfirmed', fresh ? 'The Worker is online. The requested result could not be verified.' : 'The Worker did not answer. Check its status on the host.')
   }
@@ -1012,13 +1035,16 @@ export function createWorkerLifecycle(deps: Dependencies) {
       observe: visible => observe(id, visible),
       availability: () => availability(id),
       open(verb) {
-        if (owned(id, scope) && !availability(id)[verb])
-          open(id, verb, false, focus)
+        if (owned(id, scope) && !availability(id)[verb]) {
+          open(id, verb === 'stop'
+            ? Action.STOP
+            : Action.RESTART, focus)
+        }
       },
     }
   }
 
-  const inspectLaunchKind = async (id: string, signal: AbortSignal) => (await inspect(id, deps.account(), signal)).info.launchKind
+  const inspectLaunch = async (id: string, signal: AbortSignal) => (await inspect(id, deps.account(), signal)).info
   return {
     row,
     availability,
@@ -1030,7 +1056,7 @@ export function createWorkerLifecycle(deps: Dependencies) {
     reset,
     checkStatus,
     separate,
-    inspectLaunchKind,
+    inspectLaunch,
   }
 }
 

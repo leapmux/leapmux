@@ -31,7 +31,7 @@ type LifecycleInventory struct {
 	creations  map[string][]byte
 }
 
-func (i *LifecycleInventory) Load(ctx context.Context, q *db.Queries, owner userid.UserID, worker string, inventory *v1.WorkerTabInventory) error {
+func (i *LifecycleInventory) Load(ctx context.Context, q *db.Queries, owner userid.UserID, worker string, tabs []*v1.TabIdent, agents []db.ListHostedAgentIDsForTabSyncRow) error {
 	user, ok := userid.OwnerFilter(owner)
 	if !ok || worker == "" {
 		return errIncompleteImpact
@@ -61,10 +61,6 @@ func (i *LifecycleInventory) Load(ctx context.Context, q *db.Queries, owner user
 		}
 		owned[row.TabID] = row.UserID == user && row.WorkerID == worker
 	}
-	agents, err := q.ListHostedAgentIDsForTabSync(ctx)
-	if err != nil {
-		return err
-	}
 	i.AgentRoots = make(map[string]string, len(agents))
 	var roots []string
 	for _, row := range agents {
@@ -90,8 +86,8 @@ func (i *LifecycleInventory) Load(ctx context.Context, q *db.Queries, owner user
 			i.creations[row.TabID] = row.PublicationPayload
 		}
 	}
-	kept := inventory.Tabs[:0]
-	for _, tab := range inventory.Tabs {
+	kept := make([]*v1.TabIdent, 0, len(tabs))
+	for _, tab := range tabs {
 		switch tab.GetTabType() {
 		case v1.TabType_TAB_TYPE_UNSPECIFIED:
 			return errIncompleteImpact
@@ -117,7 +113,7 @@ func (i *LifecycleInventory) Load(ctx context.Context, q *db.Queries, owner user
 		}
 		kept = append(kept, tab)
 	}
-	inventory.Tabs = kept
+	i.Tabs = kept
 	return nil
 }
 

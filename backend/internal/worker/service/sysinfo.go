@@ -17,13 +17,16 @@ import (
 )
 
 func registerSysInfoHandlers(d ownerOnlyRegistrar, svc *Service) {
-	d.Register(leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure, func(_ context.Context, _ channel.Caller, _ *leapmuxv1.InnerRpcRequest, sender channel.ResponseWriter) {
+	d.Register(leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure, func(_ context.Context, caller channel.Caller, _ *leapmuxv1.InnerRpcRequest, sender channel.ResponseWriter) {
 		_, sshErr := exec.LookPath("ssh")
 		sendProtoResponse(sender, &leapmuxv1.GetWorkerSystemInfoResponse{
-			Name:       svc.DisplayName(),
-			LaunchKind: svc.WorkerControl.LaunchKind, AttemptId: svc.WorkerControl.AttemptID, RestartOperationId: svc.WorkerControl.RestartOperationID,
-			Os:   runtime.GOOS,
-			Arch: runtime.GOARCH,
+			Name:                       svc.DisplayName(),
+			ReviewableLifecycleActions: svc.reviewableLifecycleActions(caller),
+			LaunchKind:                 svc.WorkerControl.LaunchKind,
+			AttemptId:                  svc.WorkerControl.AttemptID,
+			RestartOperationId:         svc.WorkerControl.RestartOperationID,
+			Os:                         runtime.GOOS,
+			Arch:                       runtime.GOARCH,
 			// The configured home, which every path handler sanitizes against,
 			// not a second read of the process environment that could disagree
 			// with it. Empty when the entry point configured none.
@@ -32,7 +35,7 @@ func registerSysInfoHandlers(d ownerOnlyRegistrar, svc *Service) {
 			Build:           version.BuildInfoProto(),
 			SshHostsEnabled: svc.SshEnabled,
 			SshAvailable:    sshErr == nil,
-			SshManaged:      svc.SshManaged,
+			SshManaged:      svc.WorkerControl.SshManaged,
 		})
 	})
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerSystemServiceGetBrowserAvailabilityProcedure, dispatchPlain, svc.handleGetBrowserAvailability)

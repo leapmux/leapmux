@@ -2,7 +2,6 @@ package main
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,7 +18,6 @@ import (
 	"strconv"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/coder/quartz"
 
@@ -27,6 +25,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/logging"
 	"github.com/leapmux/leapmux/internal/servicelaunch"
+	"github.com/leapmux/leapmux/internal/strictjson"
 	workerconfig "github.com/leapmux/leapmux/internal/worker/config"
 	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/sshworker"
@@ -62,87 +61,128 @@ func takeWorkerLaunch() workerLaunch {
 }
 
 type workerEvent struct {
-	Event       string   `json:"event"`
-	Argv        []string `json:"argv,omitempty"`
-	DataDir     string   `json:"data_dir,omitempty"`
-	WorkerID    string   `json:"worker_id,omitempty"`
-	OperationID string   `json:"operation_id,omitempty"`
-	Container   bool     `json:"container,omitempty"`
-	AttemptID   string   `json:"attempt_id,omitempty"`
-	Action      string   `json:"action,omitempty"`
+	Event                          string
+	Argv                           []string
+	DataDir, WorkerID, OperationID string
+	Container                      bool
+	AttemptID, Action              string
+}
+
+// Each pipe frame requires exactly the fields in its record, including
+// the initial launch's empty IDs and false container flag.
+type workerLaunchFrame struct {
+	Event       string    `json:"event"`
+	Argv        []*string `json:"argv"`
+	DataDir     string    `json:"data_dir"`
+	WorkerID    string    `json:"worker_id"`
+	OperationID string    `json:"operation_id"`
+	Container   bool      `json:"container"`
+}
+
+type workerPrepareFrame struct {
+	Event       string `json:"event"`
+	Action      string `json:"action"`
+	OperationID string `json:"operation_id"`
+}
+
+type workerReadyFrame struct {
+	Event     string `json:"event"`
+	AttemptID string `json:"attempt_id"`
+	WorkerID  string `json:"worker_id"`
+}
+
+type workerDecisionFrame struct {
+	Event       string `json:"event"`
+	OperationID string `json:"operation_id"`
+}
+
+type workerSignalFrame struct {
+	Event string `json:"event"`
 }
 
 func (e workerEvent) encode() ([]byte, error) {
-	if e.Event == "launch" {
-		return json.Marshal(map[string]any{"event": e.Event, "argv": e.Argv, "data_dir": e.DataDir, "worker_id": e.WorkerID, "operation_id": e.OperationID, "container": e.Container})
+	switch e.Event {
+	case "launch":
+		args := make([]*string, len(e.Argv))
+		for i := range e.Argv {
+			args[i] = &e.Argv[i]
+		}
+		return json.Marshal(workerLaunchFrame{e.Event, args, e.DataDir, e.WorkerID, e.OperationID, e.Container})
+	case "prepare":
+		return json.Marshal(workerPrepareFrame{e.Event, e.Action, e.OperationID})
+	case "ready":
+		return json.Marshal(workerReadyFrame{e.Event, e.AttemptID, e.WorkerID})
+	case "refused":
+		if e.OperationID == "" {
+			return json.Marshal(workerSignalFrame{e.Event})
+		}
+		fallthrough
+	case "commit", "abort", "committed", "finished":
+		return json.Marshal(workerDecisionFrame{e.Event, e.OperationID})
+	case "run", "stop", "prepared", "reserved":
+		return json.Marshal(workerSignalFrame{e.Event})
+	default:
+		return nil, errWorkerProtocol
 	}
-	return json.Marshal(e)
 }
 
 func readWorkerEvent(r *bufio.Reader) (workerEvent, error) {
-	var e workerEvent
 	line, err := r.ReadSlice('\n')
-	if err != nil {
-		if err == io.EOF && len(line) == 0 {
-			return e, io.EOF
-		}
-		return e, errWorkerProtocol
+	if err == io.EOF && len(line) == 0 {
+		return workerEvent{}, io.EOF
 	}
-	if len(line) > workerFrameLimit || !utf8.Valid(line) {
-		return e, errWorkerProtocol
+	// The first decode selects a schema only. The strict decode rejects
+	// misspelled, missing, duplicate and unexpected fields.
+	var signal workerSignalFrame
+	if err != nil || len(line) > workerFrameLimit || json.Unmarshal(line, &signal) != nil {
+		return workerEvent{}, errWorkerProtocol
 	}
-	d := json.NewDecoder(bytes.NewReader(line))
-	token, err := d.Token()
-	if err != nil || token != json.Delim('{') {
-		return e, errWorkerProtocol
-	}
-	values := map[string]any{"event": &e.Event, "argv": &e.Argv, "data_dir": &e.DataDir, "worker_id": &e.WorkerID, "operation_id": &e.OperationID, "container": &e.Container, "attempt_id": &e.AttemptID, "action": &e.Action}
-	seen := make(map[string]bool)
-	for d.More() {
-		key, err := d.Token()
-		k, ok := key.(string)
-		if err != nil || !ok || seen[k] || values[k] == nil {
-			return e, errWorkerProtocol
-		}
-		seen[k] = true
-		var raw json.RawMessage
-		if d.Decode(&raw) != nil || bytes.Equal(raw, []byte("null")) || json.Unmarshal(raw, values[k]) != nil {
-			return e, errWorkerProtocol
-		}
-		if k == "argv" {
-			var args []*string
-			if json.Unmarshal(raw, &args) != nil {
-				return e, errWorkerProtocol
-			}
-			for _, arg := range args {
-				if arg == nil {
-					return e, errWorkerProtocol
-				}
-			}
-		}
-	}
-	token, err = d.Token()
-	if err != nil || token != json.Delim('}') || d.Decode(new(any)) != io.EOF {
-		return e, errWorkerProtocol
-	}
-	validID := lifecycleIDPattern.MatchString(e.OperationID)
-	valid := false
+	e := workerEvent{Event: signal.Event}
 	switch e.Event {
 	case "launch":
-		valid = len(seen) == 6 && seen["worker_id"] && seen["operation_id"] && seen["container"] && len(e.Argv) > 0 && filepath.IsAbs(e.DataDir) && (e.OperationID == "" || validID && e.WorkerID != "")
+		var launch workerLaunchFrame
+		if strictjson.Decode(line, &launch) != nil || len(launch.Argv) == 0 || !filepath.IsAbs(launch.DataDir) ||
+			launch.OperationID != "" && (!lifecycleIDPattern.MatchString(launch.OperationID) || launch.WorkerID == "") {
+			return workerEvent{}, errWorkerProtocol
+		}
+		for _, arg := range launch.Argv {
+			if arg == nil {
+				return workerEvent{}, errWorkerProtocol
+			}
+			e.Argv = append(e.Argv, *arg)
+		}
+		e.DataDir, e.WorkerID, e.OperationID, e.Container = launch.DataDir, launch.WorkerID, launch.OperationID, launch.Container
 	case "prepare":
-		valid = len(seen) == 3 && validID && (e.Action == "stop" || e.Action == "restart")
+		var prepare workerPrepareFrame
+		if strictjson.Decode(line, &prepare) != nil || !lifecycleIDPattern.MatchString(prepare.OperationID) || (prepare.Action != "stop" && prepare.Action != "restart") {
+			return workerEvent{}, errWorkerProtocol
+		}
+		e.Action, e.OperationID = prepare.Action, prepare.OperationID
 	case "ready":
-		valid = len(seen) == 3 && e.WorkerID != "" && lifecycleIDPattern.MatchString(e.AttemptID)
-	case "commit", "abort", "committed", "finished":
-		valid = len(seen) == 2 && validID
+		var ready workerReadyFrame
+		if strictjson.Decode(line, &ready) != nil || ready.WorkerID == "" || !lifecycleIDPattern.MatchString(ready.AttemptID) {
+			return workerEvent{}, errWorkerProtocol
+		}
+		e.WorkerID, e.AttemptID = ready.WorkerID, ready.AttemptID
 	case "refused":
-		valid = len(seen) == 1 || len(seen) == 2 && validID
+		// Preparation refusal has no operation ID. A commit refusal must
+		// identify the reservation that the active child still holds.
+		if strictjson.Decode(line, &signal) == nil {
+			return e, nil
+		}
+		fallthrough
+	case "commit", "abort", "committed", "finished":
+		var decision workerDecisionFrame
+		if strictjson.Decode(line, &decision) != nil || !lifecycleIDPattern.MatchString(decision.OperationID) {
+			return workerEvent{}, errWorkerProtocol
+		}
+		e.OperationID = decision.OperationID
 	case "run", "stop", "prepared", "reserved":
-		valid = len(seen) == 1
-	}
-	if !valid {
-		return e, errWorkerProtocol
+		if strictjson.Decode(line, &signal) != nil {
+			return workerEvent{}, errWorkerProtocol
+		}
+	default:
+		return workerEvent{}, errWorkerProtocol
 	}
 	return e, nil
 }

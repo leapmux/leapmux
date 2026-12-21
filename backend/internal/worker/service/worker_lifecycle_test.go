@@ -69,7 +69,7 @@ func TestWorkerLifecycleAdmission(t *testing.T) {
 				svc.WorkerControl.LaunchKind = v1.WorkerLaunchKind_WORKER_LAUNCH_KIND_DESKTOP
 			case "ssh", "refresh":
 				svc.WorkerControl.LaunchKind = v1.WorkerLaunchKind_WORKER_LAUNCH_KIND_SSH
-				svc.SshManaged = true
+				svc.WorkerControl.SshManaged = true
 				if scenario == "refresh" {
 					request.Action = refreshWorker
 					request.StageId = "0000000000000001aabbccddaabbccdd"
@@ -200,9 +200,7 @@ func TestWorkerLifecycleAdmissionPendingTeardown(t *testing.T) {
 	svc.WorkerControl = lifecycle.WorkerControl{LaunchKind: v1.WorkerLaunchKind_WORKER_LAUNCH_KIND_DESKTOP, AttemptID: fixtureInstance}
 	svc.LifecycleInventory = func(ctx context.Context, user userid.UserID, worker string) (*LifecycleInventory, error) {
 		var sample LifecycleInventory
-		inventory := &v1.WorkerTabInventory{}
-		err := sample.Load(ctx, svc.Queries, user, worker, inventory)
-		sample.Tabs = inventory.Tabs
+		err := sample.Load(ctx, svc.Queries, user, worker, nil, nil)
 		return &sample, err
 	}
 	request := &v1.ReviewWorkerLifecycleRequest{Action: stopWorker, AttemptId: fixtureInstance}
@@ -256,7 +254,7 @@ func TestWorkerLifecycleAdmissionPendingTeardown(t *testing.T) {
 
 func TestWorkerLifecycleAdmissionMatrix(t *testing.T) {
 	t.Parallel()
-	svc, _, _ := setupTestService(t)
+	svc, d, _ := setupTestService(t)
 	c := channel.LocalAgentCaller(svc.RegisteredBy())
 	c.ChannelLifetime = channel.NewChannelLifetime(t.Context())
 	var inspected int
@@ -271,6 +269,12 @@ func TestWorkerLifecycleAdmissionMatrix(t *testing.T) {
 			return nil, nil
 		},
 	}
+	advertised := func(caller channel.Caller) []v1.WorkerLifecycleAction {
+		t.Helper()
+		w := newTestWriter()
+		dispatchTestRequest(d, t.Context(), caller, &v1.InnerRpcRequest{Method: rpc.WorkerSystemServiceGetWorkerSystemInfoProcedure}, w)
+		return decodeQueueResponse(t, w, &v1.GetWorkerSystemInfoResponse{}).ReviewableLifecycleActions
+	}
 	allowed := map[v1.WorkerLaunchKind][]v1.WorkerLifecycleAction{
 		v1.WorkerLaunchKind_WORKER_LAUNCH_KIND_LOGIN:      {restartWorker, stopWorker},
 		v1.WorkerLaunchKind_WORKER_LAUNCH_KIND_BOOT:       {restartWorker, stopWorker},
@@ -281,7 +285,8 @@ func TestWorkerLifecycleAdmissionMatrix(t *testing.T) {
 	}
 	for _, kind := range []v1.WorkerLaunchKind{0, 999, v1.WorkerLaunchKind_WORKER_LAUNCH_KIND_LOGIN, v1.WorkerLaunchKind_WORKER_LAUNCH_KIND_BOOT, v1.WorkerLaunchKind_WORKER_LAUNCH_KIND_FOREGROUND, v1.WorkerLaunchKind_WORKER_LAUNCH_KIND_CONTAINER, v1.WorkerLaunchKind_WORKER_LAUNCH_KIND_DESKTOP, v1.WorkerLaunchKind_WORKER_LAUNCH_KIND_COMBINED, v1.WorkerLaunchKind_WORKER_LAUNCH_KIND_PRIVILEGED, v1.WorkerLaunchKind_WORKER_LAUNCH_KIND_EPHEMERAL, v1.WorkerLaunchKind_WORKER_LAUNCH_KIND_SSH} {
 		svc.WorkerControl.LaunchKind = kind
-		svc.SshManaged = kind == v1.WorkerLaunchKind_WORKER_LAUNCH_KIND_SSH
+		svc.WorkerControl.SshManaged = kind == v1.WorkerLaunchKind_WORKER_LAUNCH_KIND_SSH
+		require.ElementsMatch(t, allowed[kind], advertised(c), kind.String())
 		for _, action := range []v1.WorkerLifecycleAction{0, 999, restartWorker, stopWorker, refreshWorker} {
 			request := &v1.ReviewWorkerLifecycleRequest{AttemptId: fixtureInstance, Action: action}
 			if action == refreshWorker {
@@ -299,6 +304,12 @@ func TestWorkerLifecycleAdmissionMatrix(t *testing.T) {
 			}
 		}
 	}
+	svc.WorkerControl.LaunchKind = v1.WorkerLaunchKind_WORKER_LAUNCH_KIND_FOREGROUND
+	reader := channel.NewCaller(svc.RegisteredBy(), authscope.MustNew(v1.Scope_SCOPE_WORKER_READ))
+	reader.ChannelLifetime = c.ChannelLifetime
+	require.Empty(t, advertised(reader))
+	svc.WorkerControl.Prepare = nil
+	require.Empty(t, advertised(c))
 }
 
 type failedLifecycleResponse struct {

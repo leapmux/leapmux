@@ -12,6 +12,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { SshConnectKeyDialog } from '~/components/workers/SshHostKeyDialog'
 import { SshBinarySource, SshErrorCode, SshHostConfigSchema, SshHostKeyInfoSchema, SshHostSchema, SshHostState, SshHostStatusSchema } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
+import { GetWorkerSystemInfoResponseSchema, WorkerLaunchKind, WorkerLifecycleAction } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { createDialogState } from '~/hooks/createDialogState'
 import { storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
 import { sshKeyLifecycle } from '~/lib/sshKeyLifecycle'
@@ -221,6 +222,12 @@ describe('useWorkerSection', () => {
     const scope = createMemo(() => trustScope(getUserId()))
     return useWorkerSection({
       onWorkerLifecycle,
+      inspectLaunch: async id => create(GetWorkerSystemInfoResponseSchema, {
+        launchKind: id === 'w-ssh'
+          ? WorkerLaunchKind.SSH
+          : WorkerLaunchKind.LOGIN,
+        reviewableLifecycleActions: [WorkerLifecycleAction.REFRESH_AND_RESTART],
+      }),
       wakeWorkerStreams,
       workerTrustScope: scope,
       keyPinConfirmDialog: createDialogState(),

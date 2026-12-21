@@ -8,7 +8,7 @@ import type { WorkerRenameTarget } from '~/components/workers/WorkerSectionConte
 import type { WorkerTrustScope } from '~/context/AuthContext'
 import type { OpenRegisterWorkerOptions, WorkerRegistry } from '~/context/WorkerRegistryContext'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
-import type { WorkerLaunchKind } from '~/generated/proto/leapmux/v1/worker_system_pb'
+import type { GetWorkerSystemInfoResponse } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import type { DialogState } from '~/hooks/createDialogState'
 import type { BuildNotice } from '~/lib/buildComparison'
 import type { SshGatewayWorker } from '~/lib/sshGateways'
@@ -72,7 +72,7 @@ type SshDialogMode = { kind: 'create' } | { kind: 'edit', host: ManagedSshHost }
  */
 export interface UseWorkerSectionOpts {
   onWorkerLifecycle: (workerId: string) => void
-  inspectLaunchKind?: (id: string, signal: AbortSignal) => Promise<WorkerLaunchKind>
+  inspectLaunch?: (id: string, signal: AbortSignal) => Promise<GetWorkerSystemInfoResponse>
   wakeWorkerStreams: (workerId: string) => void
   workerTrustScope: () => WorkerTrustScope
   /**
@@ -837,7 +837,7 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
           }
           return (
             <WorkerVersionMismatchDialog
-              inspectLaunchKind={opts.inspectLaunchKind}
+              inspectLaunch={opts.inspectLaunch}
               workerId={workerId}
               sshHost={sshHost()}
               gatewayName={gatewayName()}

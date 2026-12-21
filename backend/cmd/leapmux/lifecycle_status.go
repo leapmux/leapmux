@@ -46,6 +46,9 @@ func observeLifecycleModeWithController(ctx context.Context, configuration *life
 			return status, err
 		}
 		if supervised {
+			if status.Attempt.Error != nil {
+				appendFailureDiagnostics(&status, "Previous Worker attempt failed", "Previous Worker attempt log")
+			}
 			status.Process = lifecycle.ProcessStatus{State: lifecycle.ProcessStarting}
 			status.Readiness = new(lifecycle.ReadinessStarting)
 			status.Attempt = lifecycle.AttemptStatus{}
@@ -53,25 +56,29 @@ func observeLifecycleModeWithController(ctx context.Context, configuration *life
 		}
 	}
 	if status.Process.State == lifecycle.ProcessFailed {
-		if status.Attempt.Error != nil {
-			status.Diagnostics = append(status.Diagnostics, lifecycle.Diagnostic{
-				Kind: "error", Title: "Process failed", Body: *status.Attempt.Error,
-			})
-		}
-		if status.Attempt.LogPath != nil {
-			excerpt, excerptErr := lifecycle.ReadExcerpt(*status.Attempt.LogPath)
-			if excerptErr != nil {
-				status.Diagnostics = append(status.Diagnostics, lifecycle.Diagnostic{
-					Kind: "error", Title: "Read process log", Body: excerptErr.Error(), Source: status.Attempt.LogPath,
-				})
-			} else if excerpt != "" {
-				status.Diagnostics = append(status.Diagnostics, lifecycle.Diagnostic{
-					Kind: "log", Title: "Recent process logs", Body: excerpt, Source: status.Attempt.LogPath,
-				})
-			}
-		}
+		appendFailureDiagnostics(&status, "Process failed", "Recent process logs")
 	}
 	return status, observeErr
+}
+
+func appendFailureDiagnostics(status *lifecycle.Status, failureTitle, logTitle string) {
+	if status.Attempt.Error != nil {
+		status.Diagnostics = append(status.Diagnostics, lifecycle.Diagnostic{
+			Kind: "error", Title: failureTitle, Body: *status.Attempt.Error,
+		})
+	}
+	if status.Attempt.LogPath != nil {
+		excerpt, excerptErr := lifecycle.ReadExcerpt(*status.Attempt.LogPath)
+		if excerptErr != nil {
+			status.Diagnostics = append(status.Diagnostics, lifecycle.Diagnostic{
+				Kind: "error", Title: "Read process log", Body: excerptErr.Error(), Source: status.Attempt.LogPath,
+			})
+		} else if excerpt != "" {
+			status.Diagnostics = append(status.Diagnostics, lifecycle.Diagnostic{
+				Kind: "log", Title: logTitle, Body: excerpt, Source: status.Attempt.LogPath,
+			})
+		}
+	}
 }
 
 func reconcileNativeStatus(ctx context.Context, role lifecycle.Role, root string, status lifecycle.Status, newController nativeControllerFactory) (lifecycle.Status, error) {

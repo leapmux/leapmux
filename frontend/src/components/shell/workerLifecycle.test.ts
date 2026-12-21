@@ -15,7 +15,7 @@ import { BuildInfoSchema } from '~/generated/proto/leapmux/v1/build_info_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { SshErrorCode, SshHostSchema, SshHostState } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
-import { GetWorkerSystemInfoResponseSchema, WorkerLaunchKind as Kind, WorkerLifecycleOutcome as Outcome, ReviewWorkerLifecycleResponseSchema, WorkerSystemService } from '~/generated/proto/leapmux/v1/worker_system_pb'
+import { WorkerLifecycleAction as Action, GetWorkerSystemInfoResponseSchema, WorkerLaunchKind as Kind, WorkerLifecycleOutcome as Outcome, ReviewWorkerLifecycleResponseSchema, WorkerSystemService } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
 import { channelInternals, ChannelManagerTestHarness, decodeWireMessage } from '~/lib/channel.test-support'
 import { ChannelError } from '~/lib/channelError'
@@ -82,6 +82,7 @@ function fixture(kind = Kind.FOREGROUND, gateway = new AbortController()) {
     : []
   const target = new AbortController()
   const replacement = new AbortController()
+  const actions = [Action.STOP, Action.RESTART, Action.REFRESH_AND_RESTART]
   const operationId = '1'.repeat(32)
   const wake = vi.fn()
   const verifyWorkerKey = vi.fn()
@@ -142,6 +143,7 @@ function fixture(kind = Kind.FOREGROUND, gateway = new AbortController()) {
       restartOperationId: current === replacement
         ? replacementInfo.restartOperationId
         : '',
+      reviewableLifecycleActions: [...actions],
       launchKind: id === 'gateway'
         ? Kind.FOREGROUND
         : kind,
@@ -173,6 +175,7 @@ function fixture(kind = Kind.FOREGROUND, gateway = new AbortController()) {
   })
   return {
     controller,
+    actions,
     account,
     target,
     gateway,
@@ -193,7 +196,42 @@ function fixture(kind = Kind.FOREGROUND, gateway = new AbortController()) {
 }
 
 describe('createWorkerLifecycle', () => {
+  it('refuses an unadvertised restart before review and checks again at confirmation', async () => {
+    const { controller, actions } = fixture()
+    actions.splice(0, actions.length, Action.STOP)
+    const row = controller.row('target', () => null)!
+    row.observe(true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(row.availability().restart).toBeTruthy()
+    expect(row.availability().stop).toBe('')
+    controller.open('target', Action.RESTART)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(rpc.reviewWorkerLifecycle).not.toHaveBeenCalled()
+    controller.open('target', Action.STOP)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(controller.result()?.phase).toBe('review')
+    actions.length = 0
+    await controller.confirm()
+    expect(rpc.applyWorkerLifecycle).not.toHaveBeenCalled()
+    expect(controller.result()?.phase).toBe('stale')
+    controller.reset()
+  })
+
+  it('skips transfer and review when SSH advertises only installed restart', async () => {
+    const { controller, actions } = fixture(Kind.SSH)
+    actions.splice(0, actions.length, Action.RESTART)
+    controller.open('target', Action.REFRESH_AND_RESTART)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(rpc.stageSshWorkerRefresh).not.toHaveBeenCalled()
+    expect(rpc.reviewWorkerLifecycle).not.toHaveBeenCalled()
+    controller.reset()
+  })
+
   it('explains unsupported operations for each launch owner', () => {
+    const availability = (launchKind: Kind, local: boolean) => lifecycleAvailability({
+      launchKind,
+      reviewableLifecycleActions: [Action.STOP, Action.RESTART],
+    }, local)
     for (const kind of [
       Kind.UNSPECIFIED,
       Kind.EPHEMERAL,
@@ -201,18 +239,18 @@ describe('createWorkerLifecycle', () => {
       Kind.PRIVILEGED,
       Kind.DESKTOP,
     ]) {
-      expect(lifecycleAvailability(kind, false).stop).toBeTruthy()
-      expect(lifecycleAvailability(kind, false).restart).toBeTruthy()
+      expect(availability(kind, false).stop).toBeTruthy()
+      expect(availability(kind, false).restart).toBeTruthy()
     }
-    expect(lifecycleAvailability(Kind.CONTAINER, false).stop).toContain('container')
-    expect(lifecycleAvailability(Kind.DESKTOP, true).stop).toBe('')
+    expect(availability(Kind.CONTAINER, false).stop).toContain('container')
+    expect(availability(Kind.DESKTOP, true).stop).toBe('')
     for (const kind of [
       Kind.LOGIN,
       Kind.BOOT,
       Kind.FOREGROUND,
       Kind.SSH,
     ])
-      expect(lifecycleAvailability(kind, false)).toEqual({ restart: '', stop: '' })
+      expect(availability(kind, false)).toEqual({ restart: '', stop: '' })
   })
 
   it.each([
@@ -226,7 +264,7 @@ describe('createWorkerLifecycle', () => {
       opts.assertBeforeSend(gateway.signal)
       return { outcome: Outcome.STOPPED }
     })
-    controller.open('target', 'stop')
+    controller.open('target', Action.STOP)
     await vi.advanceTimersByTimeAsync(0)
     expect(controller.result()?.phase).toBe('review')
     switch (change) {
@@ -259,7 +297,7 @@ describe('createWorkerLifecycle', () => {
       target.abort()
       throw new Error('lost')
     })
-    controller.open('target', 'restart')
+    controller.open('target', Action.RESTART)
     await vi.advanceTimersByTimeAsync(0)
     expect(controller.result()?.phase).toBe('review')
     await Promise.all([
@@ -278,7 +316,7 @@ describe('createWorkerLifecycle', () => {
       opts.assertBeforeSend(target.signal)
       return { outcome: Outcome.ACCEPTED }
     })
-    controller.open('target', 'restart')
+    controller.open('target', Action.RESTART)
     await vi.advanceTimersByTimeAsync(0)
     const pending = controller.confirm()
     await vi.advanceTimersByTimeAsync(240000)
@@ -295,7 +333,7 @@ describe('createWorkerLifecycle', () => {
       opts.assertBeforeSend(target.signal)
       return { outcome: Outcome.STALE }
     })
-    controller.open('target', 'restart')
+    controller.open('target', Action.RESTART)
     await vi.advanceTimersByTimeAsync(0)
     await controller.confirm()
     expect(controller.result()?.phase).toBe('stale')
@@ -311,7 +349,7 @@ describe('createWorkerLifecycle', () => {
 
   it('discards an expired review and refuses a stale account', async () => {
     const { controller, account } = fixture()
-    controller.open('target', 'stop')
+    controller.open('target', Action.STOP)
     await vi.advanceTimersByTimeAsync(60001)
     expect(controller.result()?.phase).toBe('stale')
     await controller.confirm()
@@ -336,7 +374,7 @@ describe('createWorkerLifecycle', () => {
       opts.signal.addEventListener('abort', () => stage.reject(new Error('cancelled')), { once: true })
       return stage.promise
     })
-    controller.open('target', 'restart', true)
+    controller.open('target', Action.REFRESH_AND_RESTART)
     await vi.advanceTimersByTimeAsync(90000)
     expect(controller.result()?.phase).toBe('staging')
     expect(rpc.reviewWorkerLifecycle).not.toHaveBeenCalled()
@@ -406,7 +444,7 @@ describe('createWorkerLifecycle', () => {
           : Outcome.UNAVAILABLE,
       }
     })
-    controller.open('target', 'restart', true)
+    controller.open('target', Action.REFRESH_AND_RESTART)
     await vi.advanceTimersByTimeAsync(0)
     const pending = controller.confirm()
     await vi.advanceTimersByTimeAsync(0)
@@ -485,7 +523,7 @@ describe('createWorkerLifecycle', () => {
             ],
       })
     })
-    controller.open('target', 'stop')
+    controller.open('target', Action.STOP)
     await vi.advanceTimersByTimeAsync(0)
     if (change !== 'live browser is absent') {
       expect(controller.result()?.phase).toBe('review')
@@ -514,7 +552,7 @@ describe('createWorkerLifecycle', () => {
       opts.assertBeforeSend(target.signal)
       return { outcome: Outcome.ACCEPTED }
     })
-    controller.open('target', 'stop')
+    controller.open('target', Action.STOP)
     await vi.advanceTimersByTimeAsync(0)
     const pending = controller.confirm()
     await vi.advanceTimersByTimeAsync(0)
@@ -545,7 +583,7 @@ describe('createWorkerLifecycle', () => {
       return response.promise
     })
     rpc.discardSshWorkerRefresh.mockRejectedValue(new Error('cleanup failed'))
-    controller.open('target', 'restart', true)
+    controller.open('target', Action.REFRESH_AND_RESTART)
     await vi.advanceTimersByTimeAsync(0)
     const pending = controller.confirm()
     await vi.advanceTimersByTimeAsync(0)
@@ -576,10 +614,10 @@ describe('createWorkerLifecycle', () => {
         validForSeconds: 60,
       })
     })
-    controller.open('target', 'stop')
+    controller.open('target', Action.STOP)
     await vi.advanceTimersByTimeAsync(0)
     expect(rpc.reviewWorkerLifecycle.mock.calls[0]?.[0]).toBe('target')
-    controller.open('gateway', 'stop')
+    controller.open('gateway', Action.STOP)
     await vi.advanceTimersByTimeAsync(0)
     late.resolve(create(ReviewWorkerLifecycleResponseSchema))
     await vi.advanceTimersByTimeAsync(0)
@@ -597,7 +635,7 @@ describe('createWorkerLifecycle', () => {
       return late.promise
     })
     render(() => createComponent(WorkerLifecycleDialog, { controller }))
-    controller.open('target', 'restart', true)
+    controller.open('target', Action.REFRESH_AND_RESTART)
     await vi.advanceTimersByTimeAsync(0)
     expect(controller.result()?.phase).toBe('staging')
     screen.getByRole('button', { name: 'Cancel' }).click()
@@ -620,14 +658,14 @@ describe('createWorkerLifecycle', () => {
       }
     })
     render(() => createComponent(WorkerLifecycleDialog, { controller }))
-    controller.open('target', 'restart')
+    controller.open('target', Action.RESTART)
     await vi.waitFor(() => expect(controller.result()?.phase).toBe('review'))
     const checkbox = screen.getByTestId('worker-lifecycle-refresh')
     checkbox.focus()
     fireEvent.click(checkbox)
     await vi.waitFor(() => expect(controller.result(), controller.result()?.message).toMatchObject({
       phase: 'review',
-      selection: { refresh: true },
+      selection: { action: Action.REFRESH_AND_RESTART },
     }))
     expect(screen.getByTestId('worker-lifecycle-cancel')).toHaveFocus()
     const stageId = rpc.stageSshWorkerRefresh.mock.calls[0]?.[1].stageId
@@ -636,7 +674,7 @@ describe('createWorkerLifecycle', () => {
     fireEvent.click(screen.getByTestId('worker-lifecycle-refresh'))
     await vi.waitFor(() => expect(controller.result(), controller.result()?.message).toMatchObject({
       phase: 'review',
-      selection: { refresh: false },
+      selection: { action: Action.RESTART },
     }))
     expect(rpc.discardSshWorkerRefresh).toHaveBeenCalledOnce()
     expect(rpc.reviewWorkerLifecycle.mock.calls[2]?.[1].stageId).toBe('')
@@ -661,7 +699,7 @@ describe('createWorkerLifecycle', () => {
     })
     vi.spyOn(desktop.platformBridge, 'getLocalWorkerStatus').mockResolvedValue(status)
     local.status.mockReturnValue(status)
-    controller.open('target', 'stop')
+    controller.open('target', Action.STOP)
     await vi.advanceTimersByTimeAsync(0)
     expect(controller.result()?.phase).toBe('review')
     if (change === 'the native instance changes')
@@ -684,7 +722,7 @@ describe('createWorkerLifecycle', () => {
       return response.promise
     })
     render(() => createComponent(WorkerLifecycleDialog, { controller }))
-    controller.open('target', 'restart')
+    controller.open('target', Action.RESTART)
     await vi.advanceTimersByTimeAsync(0)
     const confirm = screen.getByRole('button', { name: /^Restart Worker$/ })
     confirm.focus()
@@ -738,7 +776,7 @@ describe('createWorkerLifecycle', () => {
       vi.useFakeTimers({
         toFake: ['setTimeout', 'clearTimeout', 'Date'],
       })
-      controller.open('target', 'restart', true)
+      controller.open('target', Action.REFRESH_AND_RESTART)
       await vi.advanceTimersByTimeAsync(0)
       const stageId = rpc.stageSshWorkerRefresh.mock.calls[0]?.[1].stageId
       expect(controller.result()?.phase).toBe('review')
@@ -782,7 +820,7 @@ describe('createWorkerLifecycle', () => {
       vi.useFakeTimers({
         toFake: ['clearTimeout', 'setTimeout', 'Date'],
       })
-      controller.open('target', 'restart', true)
+      controller.open('target', Action.REFRESH_AND_RESTART)
       await dispatched.promise
       await h.settle()
       const frame = decodeWireMessage(h.mockWs.sent.at(-1)!)
@@ -842,7 +880,7 @@ describe('createWorkerLifecycle', () => {
         tab.tab!.tabType = 999 as TabType
       return receipt
     })
-    controller.open('target', 'stop')
+    controller.open('target', Action.STOP)
     await vi.advanceTimersByTimeAsync(0)
     if (scenario === 'large') {
       const tabs = controller.result()?.selection.review?.tabs
@@ -867,7 +905,7 @@ describe('createWorkerLifecycle', () => {
       target.abort()
       return { outcome: Outcome.ACCEPTED }
     })
-    controller.open('target', 'restart')
+    controller.open('target', Action.RESTART)
     await vi.advanceTimersByTimeAsync(0)
     const pending = controller.confirm()
     await vi.advanceTimersByTimeAsync(240001)
@@ -902,7 +940,7 @@ describe('createWorkerLifecycle', () => {
           reject(new Error('lost'))
       })
     })
-    controller.open('target', 'restart', true)
+    controller.open('target', Action.REFRESH_AND_RESTART)
     await vi.advanceTimersByTimeAsync(0)
     controller.dismiss()
     await vi.advanceTimersByTimeAsync(19999)
@@ -939,7 +977,7 @@ describe('createWorkerLifecycle', () => {
       }
     })
     render(() => createComponent(WorkerLifecycleDialog, { controller }))
-    controller.open('target', 'restart')
+    controller.open('target', Action.RESTART)
     await vi.advanceTimersByTimeAsync(0)
     await controller.confirm()
     expect(controller.result()?.phase).toBe(phase)

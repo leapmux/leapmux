@@ -1992,8 +1992,14 @@ func TestLifecycleInventoryTransaction(t *testing.T) {
 		}
 		require.NoError(t, q.InsertTabCreation(ctx, db.InsertTabCreationParams{UserID: user, WorkerID: worker, TabID: id, TabType: int64(kind), RequestHash: make([]byte, 32), RequestPayload: []byte{}, PublicationPayload: []byte{}, RuntimePayload: []byte{}, PublicationResult: []byte{}, State: int64(leapmuxv1.TabCreationState_TAB_CREATION_STATE_COMMITTED)}))
 	}
-	review := func() (*leapmuxv1.WorkerTabInventory, error) {
-		return loadTabInventory(ctx, database, owner, worker, new(service.LifecycleInventory))
+	review := func() (*service.LifecycleInventory, error) {
+		var evidence service.LifecycleInventory
+		all, err := loadTabInventory(ctx, database, owner, worker, &evidence)
+		if err == nil {
+			require.NotContains(t, evidence.Tabs, &leapmuxv1.TabIdent{TabType: kind, TabId: "foreign"})
+			require.Contains(t, all.Tabs, &leapmuxv1.TabIdent{TabType: kind, TabId: "foreign"})
+		}
+		return &evidence, err
 	}
 	all, err := loadTabInventory(ctx, database, owner, worker, nil)
 	require.NoError(t, err)
@@ -2023,6 +2029,23 @@ type lifecycleReviewWriter struct{ captureResponseWriter }
 
 func (w *lifecycleReviewWriter) SendErrorWithDetails(code int32, message string, _ leapmuxv1.RpcErrorDomain, _ leapmuxv1.RpcErrorReason) error {
 	return w.SendError(code, message)
+}
+
+func TestWire_SshLaunchOrigin(t *testing.T) {
+	t.Parallel()
+	w, _ := wireForTestWith(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, func(p *Params) {
+		p.SeedRegisteredBy = "owner"
+		p.WorkerControl = lifecycle.WorkerControl{LaunchKind: leapmuxv1.WorkerLaunchKind_WORKER_LAUNCH_KIND_SSH, SshManaged: true}
+	})
+	out := &lifecycleReviewWriter{}
+	c := channel.LocalAgentCaller(userid.MustNew("owner"))
+	w.dispatcher.DispatchWith(t.Context(), c, &leapmuxv1.InnerRpcRequest{Method: leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure}, out)
+	require.Zero(t, out.errCode, out.errMsg)
+	require.Len(t, out.responses, 1)
+	var info leapmuxv1.GetWorkerSystemInfoResponse
+	require.NoError(t, proto.Unmarshal(out.responses[0].GetPayload(), &info))
+	require.True(t, info.SshManaged)
+	require.Equal(t, leapmuxv1.WorkerLaunchKind_WORKER_LAUNCH_KIND_SSH, info.LaunchKind)
 }
 
 func TestWire_LifecycleReviewDuringOwnerReconciliation(t *testing.T) {

@@ -6,7 +6,7 @@ import { AgentActivityState } from '~/generated/proto/leapmux/v1/agent_pb'
 import { BuildInfoSchema } from '~/generated/proto/leapmux/v1/build_info_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { SshHostSchema } from '~/generated/proto/leapmux/v1/ssh_types_pb'
-import { GetWorkerSystemInfoResponseSchema, WorkerLaunchKind as Kind, ReviewWorkerLifecycleResponseSchema, SshWorkerLifecycleTargetSchema } from '~/generated/proto/leapmux/v1/worker_system_pb'
+import { WorkerLifecycleAction as Action, GetWorkerSystemInfoResponseSchema, WorkerLaunchKind as Kind, ReviewWorkerLifecycleResponseSchema, SshWorkerLifecycleTargetSchema } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { WorkerLifecycleDialog } from './WorkerLifecycleDialog'
 
 function mount(kind: Kind, verb: 'stop' | 'restart', phase: WorkerLifecycleView['phase'] = 'review', candidate?: string) {
@@ -23,8 +23,9 @@ function mount(kind: Kind, verb: 'stop' | 'restart', phase: WorkerLifecycleView[
       id: 'target',
       name: 'A'.repeat(100),
       scope,
-      verb,
-      refresh: candidate !== undefined,
+      action: verb === 'stop'
+        ? Action.STOP
+        : candidate ? Action.REFRESH_AND_RESTART : Action.RESTART,
       ...(candidate
         ? {
             stage: {
@@ -41,6 +42,7 @@ function mount(kind: Kind, verb: 'stop' | 'restart', phase: WorkerLifecycleView[
         id: 'target',
         info: create(GetWorkerSystemInfoResponseSchema, {
           launchKind: kind,
+          reviewableLifecycleActions: [Action.STOP, Action.RESTART, Action.REFRESH_AND_RESTART],
           os: 'linux',
           build: { version: '2.0.0' },
         }),
@@ -69,19 +71,18 @@ function mount(kind: Kind, verb: 'stop' | 'restart', phase: WorkerLifecycleView[
                 }),
               },
             }
-          : {}),
-        ...(kind === Kind.DESKTOP
-          ? {
-              desktop: {
-                workerId: 'target',
-                enabled: true,
-                resetEpoch: 1,
-                instanceId: 'local',
-                state: 'connected' as const,
-                errorMessage: '',
-              },
-            }
-          : {}),
+          : kind === Kind.DESKTOP
+            ? {
+                desktop: {
+                  workerId: 'target',
+                  enabled: true,
+                  resetEpoch: 1,
+                  instanceId: 'local',
+                  state: 'connected' as const,
+                  errorMessage: '',
+                },
+              }
+            : {}),
       },
       review: {
         expires: 60000,
@@ -116,7 +117,7 @@ function mount(kind: Kind, verb: 'stop' | 'restart', phase: WorkerLifecycleView[
     dismiss: vi.fn(),
     checkStatus: vi.fn(),
     separate: vi.fn(),
-    inspectLaunchKind: vi.fn(),
+    inspectLaunch: vi.fn(),
   }
   render(() => <WorkerLifecycleDialog controller={actions} />)
   return actions

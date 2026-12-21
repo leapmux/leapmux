@@ -62,6 +62,7 @@ import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
 import { useWorkspace } from '~/context/WorkspaceContext'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { SectionType, Sidebar } from '~/generated/proto/leapmux/v1/section_pb'
+import { WorkerLifecycleAction } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { createDialogState } from '~/hooks/createDialogState'
 import { createLinkConfirm } from '~/hooks/createLinkConfirm'
 import { createLoadingSignal } from '~/hooks/createLoadingSignal'
@@ -221,7 +222,7 @@ export const AppShell: Component = () => {
   // its user events. Neither one reads anything that the runtime creates.
   const keyPinConfirmDialog = createDialogState<KeyPinConfirmState>()
   const workerSection = useWorkerSection({
-    inspectLaunchKind,
+    inspectLaunch,
     onWorkerLifecycle: reviewWorkerUpdate,
     wakeWorkerStreams,
     workerTrustScope: auth.workerTrustScope,
@@ -2757,11 +2758,11 @@ export const AppShell: Component = () => {
   }
 
   // The section creates these callbacks before the workspace projection exists.
-  function inspectLaunchKind(id: string, signal: AbortSignal) {
-    return workerLifecycle.inspectLaunchKind(id, signal)
+  function inspectLaunch(id: string, signal: AbortSignal) {
+    return workerLifecycle.inspectLaunch(id, signal)
   }
   function reviewWorkerUpdate(id: string) {
-    workerLifecycle.open(id, 'restart', true)
+    workerLifecycle.open(id, WorkerLifecycleAction.REFRESH_AND_RESTART)
   }
 
   const restart = createAgentRestart({

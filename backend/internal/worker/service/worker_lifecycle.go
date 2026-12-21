@@ -77,7 +77,20 @@ func (s *workerLifecycleState) store(svc *Service, r *workerReview) {
 }
 
 func (svc *Service) lifecycleOwner(c channel.Caller) bool {
-	return c.IsLiveDirectAccount() && c.InitiatingWorkerID == "" && c.Allows(v1.Scope_SCOPE_WORKER_ADMIN) && callerIsWorkerOwner(svc, c.UserID) && svc.WorkerID != "" && !svc.EphemeralSetup && !svc.shuttingDown.Load()
+	return c.IsLiveDirectAccount() && c.InitiatingWorkerID == "" && c.Allows(v1.Scope_SCOPE_WORKER_ADMIN) && callerIsWorkerOwner(svc, c.UserID) && svc.WorkerID != "" && !svc.WorkerControl.EphemeralSetup && !svc.shuttingDown.Load()
+}
+
+func (svc *Service) reviewableLifecycleActions(c channel.Caller) []v1.WorkerLifecycleAction {
+	if !svc.lifecycleOwner(c) {
+		return nil
+	}
+	var actions []v1.WorkerLifecycleAction
+	for _, action := range []v1.WorkerLifecycleAction{restartWorker, stopWorker, refreshWorker} {
+		if svc.canReviewWorker(action) {
+			actions = append(actions, action)
+		}
+	}
+	return actions
 }
 
 func (svc *Service) canReviewWorker(action v1.WorkerLifecycleAction) bool {
@@ -89,7 +102,7 @@ func (svc *Service) canReviewWorker(action v1.WorkerLifecycleAction) bool {
 	case v1.WorkerLaunchKind_WORKER_LAUNCH_KIND_DESKTOP:
 		return action == stopWorker
 	case v1.WorkerLaunchKind_WORKER_LAUNCH_KIND_SSH:
-		return svc.SshManaged && (action == stopWorker || action == restartWorker || action == refreshWorker)
+		return control.SshManaged && (action == stopWorker || action == restartWorker || action == refreshWorker)
 	case v1.WorkerLaunchKind_WORKER_LAUNCH_KIND_CONTAINER:
 		if action != restartWorker {
 			return false
@@ -101,7 +114,7 @@ func (svc *Service) canReviewWorker(action v1.WorkerLifecycleAction) bool {
 	default:
 		return false
 	}
-	return !svc.SshManaged && control.Prepare != nil && control.RequestStop != nil
+	return !control.SshManaged && control.Prepare != nil && control.RequestStop != nil
 }
 
 // beginLocked serializes inspection and admission. A disconnect cancels

@@ -45,10 +45,9 @@ const busyWorkInspectDrainTimeout = 5 * time.Second
 
 // RunConfig holds configuration for running the worker as a library.
 type RunConfig struct {
-	WorkerControl              lifecycle.WorkerControl
-	SshManaged, EphemeralSetup bool
-	OnLifecycleVerifier        func(lifecycle.WorkerLifecycleVerifier)
-	HubURL                     string // Hub server URL: http[s]://host:port, unix:<socket-path>, or npipe:<name>
+	WorkerControl       lifecycle.WorkerControl
+	OnLifecycleVerifier func(lifecycle.WorkerLifecycleVerifier)
+	HubURL              string // Hub server URL: http[s]://host:port, unix:<socket-path>, or npipe:<name>
 	// HubEndpoint, when non-nil, replaces HubURL. A caller that registered this
 	// worker passes the endpoint it registered through, so it and its spawned
 	// agents share transport configuration and the h2c verdict. Unary calls
@@ -350,7 +349,7 @@ func run(ctx context.Context, cfg RunConfig, cleanup runCleanup) (result error) 
 		setupAccount = cleanup.setupAccount
 	}
 	wiring = bootstrap.Wire(bootstrap.Params{
-		WorkerControl: cfg.WorkerControl, SshManaged: cfg.SshManaged, EphemeralSetup: cfg.EphemeralSetup,
+		WorkerControl:        cfg.WorkerControl,
 		Ctx:                  wireCtx,
 		Client:               client,
 		DB:                   sqlDB,

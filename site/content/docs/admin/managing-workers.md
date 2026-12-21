@@ -161,6 +161,8 @@ Agents, shells and browser sessions can end. Registration, saved credentials, ke
 
 A standalone restart loads the installed executable under the same unprivileged supervisor. A disconnected channel alone cannot establish that the process exited. LeapMux confirms a restart only after the matching replacement reconnects. If the result is unconfirmed, check status and logs on the host before another request.
 
+While the supervisor still owns the instance between attempts, `leapmux daemon worker status` reports `starting` and exits with code zero. If the previous attempt failed, the diagnostics identify that failure and include its log excerpt when available. Check status again to see whether a replacement started or the supervisor exited.
+
 | Worker | Availability and recovery |
 | --- | --- |
 | Login or boot service | Stop leaves automatic startup configured. Run `leapmux daemon worker start` on the host with the same selectors, or wait for the next eligible login or boot. |

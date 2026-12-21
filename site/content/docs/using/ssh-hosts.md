@@ -18,7 +18,7 @@ The Hub never runs `ssh` and never stores SSH host records or SSH credentials. O
 | **Supported remote platforms** | `linux/amd64`, `linux/arm64`, and Apple Silicon macOS (`darwin/arm64`). Intel macOS (`darwin/amd64`) and Windows remote hosts are unsupported over SSH — register Windows machines manually (or build from source on Intel macOS, which has no prebuilt binary) using [Managing Workers](/docs/admin/managing-workers/). |
 | **Reachable SSH service** | Your gateway Worker (or local `leapmux` CLI) must reach the remote host over OpenSSH (`ssh` on `PATH`), directly or via `ProxyJump`. For a devbox behind NAT with no reachable SSH port, use [Connect a Remote Devbox Behind NAT](/docs/recipes/remote-devbox/). |
 | **Authentication** | In **LeapMux Desktop** (Solo mode, or Distributed mode with the local Worker) on **OpenSSH 8.5 or newer**, **Interactive SSH authentication** is enabled by default. LeapMux prompts for encrypted key passphrases, server passwords, PAM `keyboard-interactive` challenges (including one-time codes), and FIDO2 security-key touches or PINs, and also detects your system or password-manager SSH agent (such as 1Password, Secretive, or Bitwarden). Turn off interactive prompts globally in **Preferences → Desktop** or per host under **Advanced options** (**Require non-interactive SSH only (`BatchMode=yes`)**). Standalone gateway Workers, CLI runs, and hosts with OpenSSH older than 8.5 always run OpenSSH with `BatchMode=yes` and require key-based authentication. |
-| **Remote directory permissions** | The remote data directory (`~/.local/share/leapmux/ssh-worker` by default) must be writable and mounted without `noexec`, unless you set **Binary source** to `Existing` and provide `leapmux` on `PATH` or `~/.local/bin/leapmux`. |
+| **Remote directory permissions** | The remote data directory (`~/.local/share/leapmux/ssh-worker` by default) must be writable. A `noexec` mount works only with **Existing** and no [promoted executable](#zero-install-worker-binary-provisioning) for this host. Install `leapmux` on the remote `PATH` or at `~/.local/bin/leapmux` in that case. |
 | **Coding-agent CLIs** | Install and sign in to your coding-agent CLIs (for example `claude`, `codex`, or `agy`) on the remote machine, because agents execute there. |
 
 ## Connect an SSH host in the UI
@@ -233,15 +233,17 @@ Expand **Advanced options** in **Connect SSH host** to customize the OpenSSH con
 
 ### Zero-install Worker binary provisioning
 
-After a reviewed refresh, Connect uses the promoted executable while its identity remains valid. **Existing** (`EXISTING`) uses the executable on the host and does not support a staged refresh. Update it on the host. If the installed binary cannot support reviewed shutdown, use the host or CLI controls. The CLI retains its own update and restart-only behavior.
+After a reviewed refresh, LeapMux installs the selected executable in a directory specific to this saved host. This is the **promoted executable**. Connect, automatic reconnect, and `leapmux ssh update --restart-only` reuse it even if you change **Binary source** to **Existing** or supply a different override. If the promoted executable is invalid or inaccessible, recovery stops. Check the remote directory permissions and mount options.
 
-During `connect`, LeapMux probes the remote host over OpenSSH (`uname -s`, `uname -m`, writable data directory, `exec` capability, and download tools) and obtains a matching `leapmux` binary into `<remote-dir>/bin/<version>/leapmux` in this order:
+To replace a promotion, run `leapmux ssh update <host>` without `--restart-only`. With **Existing**, first update the executable on the remote host. **Existing** does not support a staged refresh from the sidebar. If the installed binary cannot support reviewed shutdown, use the host or CLI controls.
+
+When the host has no promotion, Connect probes the remote platform, directory permissions and download tools over OpenSSH. The table gives the selection order for initial provisioning. Uploads and downloads install the binary at `<remote-dir>/bin/<version>/leapmux`.
 
 | Step | Source | `auto` | `upload` | `download` | `existing` | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | **Override binary** (`LEAPMUX_SSH_WORKER_BINARY` / `--worker-binary`) | Yes | Yes | Yes | No | Checks ELF/Mach-O header against remote platform, then uploads over SSH. |
 | 2 | **Cached remote binary** (`<remote-dir>/bin/`) | Yes | Yes | Yes | No | Reuses a matching version already cached on the remote host. |
-| 3 | **Existing binary on remote `PATH` or `~/.local/bin/leapmux`** | Yes | No | No | Yes | Only mode supported when `<remote-dir>` is mounted `noexec`. |
+| 3 | **Existing binary on remote `PATH` or `~/.local/bin/leapmux`** | Yes | No | No | Yes | On a `noexec` mount, select **Existing** before the first connection. |
 | 4 | **Same-platform local upload** | Yes | Yes | No | No | Uploads the gateway's own `leapmux` binary over SSH (`gzip` compressed when available); works on air-gapped hosts of the same OS/arch. |
 | 5 | **Remote HTTPS release download** | Yes | No | Yes | No | Remote host downloads from the HTTPS release index (`curl`/`wget` + `tar`) and verifies SHA-256 (HTTP URLs are refused). |
 | 6 | **Gateway HTTPS download + SSH upload** | Yes | Yes | No | No | Gateway downloads and verifies the platform release locally into its cache, then uploads over SSH (supports cross-platform remote hosts without remote internet access). |

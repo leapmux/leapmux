@@ -48,6 +48,38 @@ func TestWorkerChildProtocol(t *testing.T) {
 	assert.False(t, c.receive(workerEvent{Event: "reserved"}))
 }
 
+func TestWorkerControlFrames(t *testing.T) {
+	t.Parallel()
+	id := strings.Repeat("a", 32)
+	dir := filepath.ToSlash(t.TempDir())
+	launch := fmt.Sprintf(`{"event":"launch","argv":["daemon"],"data_dir":%q,"worker_id":"","operation_id":"","container":false}`, dir)
+	for _, tc := range []struct {
+		event workerEvent
+		wire  string
+	}{
+		{workerEvent{Event: "launch", Argv: []string{"daemon"}, DataDir: dir}, launch},
+		{workerEvent{Event: "refused"}, `{"event":"refused"}`},
+		{workerEvent{Event: "refused", OperationID: id}, `{"event":"refused","operation_id":"` + id + `"}`},
+		{workerEvent{Event: "committed", OperationID: id}, `{"event":"committed","operation_id":"` + id + `"}`},
+	} {
+		data, err := tc.event.encode()
+		require.NoError(t, err)
+		require.JSONEq(t, tc.wire, string(data))
+		got, err := readWorkerEvent(bufio.NewReader(strings.NewReader(tc.wire + "\n")))
+		require.NoError(t, err)
+		require.Equal(t, tc.event, got)
+	}
+	for _, raw := range []string{
+		strings.Replace(launch, `["daemon"]`, "[null]", 1),
+		strings.Replace(launch, "false", "null", 1),
+		`{"event":"refused","operation_id":null}`,
+		`{"event":"refused","operation_id":""}`,
+	} {
+		_, err := readWorkerEvent(bufio.NewReader(strings.NewReader(raw + "\n")))
+		require.ErrorIs(t, err, errWorkerProtocol)
+	}
+}
+
 func TestWorkerLaunchMarkers(t *testing.T) {
 	id, err := lifecycle.NewAttemptID()
 	require.NoError(t, err)

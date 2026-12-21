@@ -2125,6 +2125,7 @@ func TestWorkerSupervisorGap(t *testing.T) {
 	assert.Equal(t, lifecycle.ProcessStarting, status.Process.State)
 	assert.Nil(t, status.Process.PID)
 	assert.Nil(t, status.Attempt.ID)
+	assert.NotContains(t, fmt.Sprint(status.Diagnostics), "Previous Worker attempt failed")
 	assert.Equal(t, new(lifecycle.ReadinessStarting), status.Readiness)
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
@@ -2171,4 +2172,31 @@ func TestWorkerSupervisorGap(t *testing.T) {
 	case <-gap.Context.Done():
 		t.Fatal("stop did not return after supervisor release")
 	}
+}
+
+func TestWorkerSupervisorReportsPreviousFailure(t *testing.T) {
+	t.Parallel()
+	spec := managedModeTestSpec(t, lifecycle.RoleWorker)
+	release, err := lifecycle.AcquireWorkerSupervisor(spec.DataDirectory)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, release()) }()
+	old, err := lifecycle.StartRuntime(lifecycle.RuntimeConfig{Mode: spec.Mode, DataDir: spec.DataDirectory, Execution: lifecycle.ExecutionForeground})
+	require.NoError(t, err)
+	logPath := *old.Status().Attempt.LogPath
+	require.NoError(t, old.Finish(errors.New("failed to open the Worker database")))
+	require.NoError(t, atomicfile.MkdirAllPrivate(filepath.Dir(logPath)))
+	require.NoError(t, os.WriteFile(logPath, []byte("database busy\n"), 0600))
+	runners := testCLIRunners(t)
+	runners.modes.controller = nativeRecorderController(&nativeStartRecorder{t: t})
+	var out, diagnostics bytes.Buffer
+	code := runCLI(t.Context(), []string{"daemon", "worker", "status", "--data-dir", spec.DataDirectory, "--json"}, nil, &out, &diagnostics, runners)
+	require.Zero(t, code, diagnostics.String())
+	status := statusFromJSON[lifecycle.Status](t, out.String())
+	require.Equal(t, lifecycle.ProcessStarting, status.Process.State)
+	require.Nil(t, status.Process.PID)
+	require.Nil(t, status.Attempt.ID)
+	require.Contains(t, fmt.Sprint(status.Diagnostics), "Previous Worker attempt failed")
+	require.Contains(t, fmt.Sprint(status.Diagnostics), "failed to open the Worker database")
+	require.Contains(t, fmt.Sprint(status.Diagnostics), "database busy")
+	require.Contains(t, out.String(), "Previous Worker attempt log")
 }

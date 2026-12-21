@@ -128,7 +128,7 @@ func TestSetupProceduresRequireTheOwnerAndExplicitPermission(t *testing.T) {
 	assert.True(t, proto.Equal(supplied, &result))
 
 	// Ephemeral Worker returns InvalidArgument on SetDevtools.
-	svc.EphemeralSetup = true
+	svc.WorkerControl.EphemeralSetup = true
 	on := true
 	eph := setupDispatch(t, d, "user-1", full, rpc.WorkerSystemServiceSetDevtoolsProcedure, &pb.SetDevtoolsRequest{Agents: &on})
 	require.Len(t, eph.errors, 1)

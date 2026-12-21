@@ -249,6 +249,9 @@ message GetWorkerSystemInfoResponse {
   WorkerLaunchKind launch_kind = 9;
   string attempt_id = 10;
   string restart_operation_id = 11;
+  // The caller can request these reviews on this launch. Each operation
+  // still requires a fresh review and confirmation on the same channel.
+  repeated WorkerLifecycleAction reviewable_lifecycle_actions = 12;
 }
 
 message RenameWorkerRequest {

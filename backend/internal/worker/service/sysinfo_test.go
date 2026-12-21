@@ -127,7 +127,7 @@ func TestGetWorkerSystemInfoReportsSshManaged(t *testing.T) {
 	t.Parallel()
 	for _, managed := range []bool{false, true} {
 		svc, d, w := setupTestService(t)
-		svc.SshManaged = managed
+		svc.WorkerControl.SshManaged = managed
 
 		dispatch(d, leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure, &leapmuxv1.GetWorkerSystemInfoRequest{}, w)
 		require.Empty(t, w.errors)

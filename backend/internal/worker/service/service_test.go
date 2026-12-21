@@ -449,11 +449,10 @@ func TestNew_CarriesEveryConfigField(t *testing.T) {
 
 	setupAccount := devtoolstest.WithDefaultDataRoot(devtools.Account{ID: "local-account", Home: t.TempDir(), InstallationID: "installation"})
 	cfg := Config{
-		WorkerControl: lifecycle.WorkerControl{LaunchKind: leapmuxv1.WorkerLaunchKind_WORKER_LAUNCH_KIND_EPHEMERAL, AttemptID: "attempt"},
+		WorkerControl: lifecycle.WorkerControl{LaunchKind: leapmuxv1.WorkerLaunchKind_WORKER_LAUNCH_KIND_EPHEMERAL, AttemptID: "attempt", EphemeralSetup: true, SshManaged: true},
 		LifecycleInventory: func(context.Context, userid.UserID, string) (*LifecycleInventory, error) {
 			return &LifecycleInventory{}, nil
 		},
-		EphemeralSetup:        true,
 		SetupAccount:          func(context.Context) (devtools.Account, error) { return setupAccount, nil },
 		SetupCommandSource:    "/opt/leapmux/bin/leapmux",
 		Channels:              channel.NewManager("worker-test", nil, 0, nil, nil, 0, 0),
@@ -469,7 +468,6 @@ func TestNew_CarriesEveryConfigField(t *testing.T) {
 		HubEndpoint:           hubEndpoint,
 		EncryptionMode:        "classic",
 		SshEnabled:            true,
-		SshManaged:            true,
 		SshAuthBroker:         newRecordingServiceAuthBroker(),
 		BrowserEnabled:        true,
 		HubBridgeDial:         func(context.Context) (net.Conn, error) { return nil, nil },
@@ -520,7 +518,7 @@ func TestNew_CarriesEveryConfigField(t *testing.T) {
 	assert.Equal(t, "worker-1", svc.WorkerID)
 	assert.Equal(t, "display-name", svc.Name)
 	assert.Equal(t, "/usr/local/bin/leapmux", svc.ControlCLI)
-	assert.True(t, svc.EphemeralSetup)
+	assert.True(t, svc.WorkerControl.EphemeralSetup)
 	assert.Equal(t, cfg.WorkerControl.LaunchKind, svc.WorkerControl.LaunchKind)
 	assert.Equal(t, cfg.WorkerControl.AttemptID, svc.WorkerControl.AttemptID)
 	assert.NotNil(t, svc.LifecycleInventory)
@@ -533,7 +531,7 @@ func TestNew_CarriesEveryConfigField(t *testing.T) {
 	assert.Same(t, hubEndpoint, svc.HubEndpoint)
 	assert.Equal(t, "classic", svc.EncryptionMode)
 	assert.True(t, svc.SshEnabled)
-	assert.True(t, svc.SshManaged)
+	assert.True(t, svc.WorkerControl.SshManaged)
 	assert.Same(t, cfg.SshAuthBroker, svc.SshAuthBroker)
 	assert.True(t, svc.BrowserEnabled)
 	assert.NotNil(t, svc.HubBridgeDial)

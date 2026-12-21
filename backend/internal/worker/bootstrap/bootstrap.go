@@ -55,8 +55,7 @@ import (
 // SeedRegisteredBy is the one field that depends on who started the worker: only
 // the in-process launchers can read it from their own DB.
 type Params struct {
-	WorkerControl              lifecycle.WorkerControl
-	SshManaged, EphemeralSetup bool
+	WorkerControl lifecycle.WorkerControl
 	// Ctx limits every background loop Wire starts.
 	Ctx    context.Context
 	Client *hub.Client
@@ -288,11 +287,10 @@ func Wire(p Params) *Wiring {
 	svc := service.New(service.Config{
 		LifecycleInventory: func(ctx context.Context, owner userid.UserID, workerID string) (*service.LifecycleInventory, error) {
 			var evidence service.LifecycleInventory
-			inventory, err := loadTabInventory(ctx, p.DB, owner, workerID, &evidence)
+			_, err := loadTabInventory(ctx, p.DB, owner, workerID, &evidence)
 			if err != nil {
 				return nil, err
 			}
-			evidence.Tabs = inventory.Tabs
 			if len(evidence.AgentRoots) > 0 {
 				owned, err := p.Client.ListOwnedTabsForWorker(ctx)
 				if err != nil {
@@ -332,21 +330,20 @@ func Wire(p Params) *Wiring {
 		RetireNativeAgentTabs: func(ctx context.Context, root *leapmuxv1.TabIdent) error {
 			return p.Client.RetireNativeAgentTabs(ctx, p.AuthToken, root)
 		},
-		Channels:            channelMgr,
-		Send:                p.Client.Send,
-		DB:                  p.DB,
-		Agents:              agents,
-		Terminals:           p.Client.TerminalManager(),
-		Clock:               p.Client.Clock(),
-		HomeDir:             p.HomeDir,
-		DataDir:             p.DataDir,
-		WorkerID:            p.WorkerID,
-		Name:                p.Name,
-		ControlCLI:          p.ControlCLI,
-		SetupAccount:        p.SetupAccount,
-		SetupCommandSource:  devtools.StableWorkerCLI(p.ControlCLI, p.DataDir),
-		EphemeralSetup:      p.EphemeralSetup,
-		SshManaged:          p.SshManaged,
+		Channels:           channelMgr,
+		Send:               p.Client.Send,
+		DB:                 p.DB,
+		Agents:             agents,
+		Terminals:          p.Client.TerminalManager(),
+		Clock:              p.Client.Clock(),
+		HomeDir:            p.HomeDir,
+		DataDir:            p.DataDir,
+		WorkerID:           p.WorkerID,
+		Name:               p.Name,
+		ControlCLI:         p.ControlCLI,
+		SetupAccount:       p.SetupAccount,
+		SetupCommandSource: devtools.StableWorkerCLI(p.ControlCLI, p.DataDir),
+
 		HubEndpoint:         p.Client.Endpoint(),
 		EncryptionMode:      encryptionModeString(p.EncryptionMode),
 		SeedRegisteredBy:    p.SeedRegisteredBy,
@@ -771,14 +768,21 @@ func loadTabInventory(ctx context.Context, database *sql.DB, owner userid.UserID
 		return nil, err
 	}
 	if review != nil {
-		if err := review.Load(ctx, q, owner, workerID, inventory); err != nil {
+		if err := review.Load(ctx, q, owner, workerID, inventory.Tabs, inventory.agents); err != nil {
 			return nil, err
 		}
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
-	return inventory, nil
+	return inventory.WorkerTabInventory, nil
+}
+
+// TabSnapshot keeps the unfiltered agent rows beside the publication
+// inventory. Lifecycle review checks ownership in the same transaction.
+type TabSnapshot struct {
+	*leapmuxv1.WorkerTabInventory
+	agents []db.ListHostedAgentIDsForTabSyncRow
 }
 
 // BuildTabSync enumerates every hosted tab from the caller's database snapshot.
@@ -786,7 +790,7 @@ func loadTabInventory(ctx context.Context, database *sql.DB, owner userid.UserID
 // The Hub can delete unchanged admission-time candidates omitted from a completed
 // report, so a missing tab type or a partial read could delete a user's tabs.
 // The client sends nothing after failure and retries on a later connection.
-func BuildTabSync(ctx context.Context, queries *db.Queries, owner userid.UserID, workerID string) (*leapmuxv1.WorkerTabInventory, error) {
+func BuildTabSync(ctx context.Context, queries *db.Queries, owner userid.UserID, workerID string) (*TabSnapshot, error) {
 	// The report carries no user axis on the wire, so the hub attributes ALL of it
 	// to the connecting worker's registrant. Refusing an unminted owner is what
 	// keeps that attribution honest: without one we cannot tell whose file tabs
@@ -824,6 +828,7 @@ func BuildTabSync(ctx context.Context, queries *db.Queries, owner userid.UserID,
 		return nil, fmt.Errorf("list payload-backed tab ids: %w", err)
 	}
 
+	var agents []db.ListHostedAgentIDsForTabSyncRow
 	var tabs []*leapmuxv1.TabIdent
 	// One default-less switch over every TabType, so `exhaustive` (enabled in
 	// .golangci.yml) fails the BUILD when a type is added. That matters more here
@@ -845,7 +850,6 @@ func BuildTabSync(ctx context.Context, queries *db.Queries, owner userid.UserID,
 		var err error
 		switch tabType {
 		case leapmuxv1.TabType_TAB_TYPE_AGENT:
-			var agents []db.ListHostedAgentIDsForTabSyncRow
 			agents, err = queries.ListHostedAgentIDsForTabSync(ctx)
 			for _, row := range agents {
 				if _, fenced := excluded[tabType][row.RootID]; !fenced {
@@ -886,7 +890,7 @@ func BuildTabSync(ctx context.Context, queries *db.Queries, owner userid.UserID,
 		}
 	}
 
-	return &leapmuxv1.WorkerTabInventory{Tabs: tabs}, nil
+	return &TabSnapshot{WorkerTabInventory: &leapmuxv1.WorkerTabInventory{Tabs: tabs}, agents: agents}, nil
 }
 
 // payloadTabIDsByType returns owner's tab ids grouped by payload-backed kind,
