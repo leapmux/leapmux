@@ -6,6 +6,8 @@ import {
   LOCAL_IMAGE_ATTRIBUTE,
   LOCAL_IMAGE_CLASS,
   LOCAL_IMAGE_FALLBACK_CLASS,
+  LOCAL_IMAGE_HEIGHT_ATTRIBUTE,
+  LOCAL_IMAGE_WIDTH_ATTRIBUTE,
 } from './localLinks'
 
 /**
@@ -76,6 +78,21 @@ const INLINE_IMAGE_SRC_RE = /^(?:data|blob):/i
  * other scheme (`javascript:`, remote `file:`, protocol-relative) is unwrapped to plain text by
  * that same single-sourced link rule instead of a second URL policy living here.
  */
+function parsePositiveImageDim(raw: unknown): number | undefined {
+  if (typeof raw === 'number') {
+    return Number.isSafeInteger(raw) && raw >= 1 && raw <= 4096
+      ? raw
+      : undefined
+  }
+  if (typeof raw === 'string' && /^\d+$/.test(raw.trim())) {
+    const num = Number.parseInt(raw.trim(), 10)
+    return Number.isSafeInteger(num) && num >= 1 && num <= 4096
+      ? num
+      : undefined
+  }
+  return undefined
+}
+
 export function rehypeBlockRemoteImages() {
   return (tree: Root) => {
     visit(tree, 'element', (node) => {
@@ -91,12 +108,14 @@ export function rehypeBlockRemoteImages() {
       const alt = typeof rawAlt === 'string'
         ? rawAlt
         : ''
+      const width = parsePositiveImageDim(node.properties?.width)
+      const height = parsePositiveImageDim(node.properties?.height)
       // Rewrite in place (tagName + properties + children) rather than splicing into the
       // parent: `<img>` is phrasing content inside a `<p>`, the `<span>` placeholder keeps
       // that valid, and an in-place swap needs no parent/index and can't be skipped for a
       // root-level image node.
       if (src && isLocalLinkHref(src)) {
-        toLocalImagePlaceholder(node, src, alt)
+        toLocalImagePlaceholder(node, src, alt, width, height)
         return
       }
       toPlaceholder(node, src, alt)
@@ -108,13 +127,29 @@ export function rehypeBlockRemoteImages() {
  * Turn `node` into a context-independent local image placeholder span with no `<img>` or `src=`:
  * `<span class="local-markdown-image" data-local-image="..." data-local-image-alt="..."><span class="local-markdown-image-fallback"><label></span></span>`.
  */
-function toLocalImagePlaceholder(node: Element, src: string, alt: string): void {
+function toLocalImagePlaceholder(
+  node: Element,
+  src: string,
+  alt: string,
+  width?: number,
+  height?: number,
+): void {
   const label = alt.trim() || src
   node.tagName = 'span'
   node.properties = {
     className: [LOCAL_IMAGE_CLASS],
     [LOCAL_IMAGE_ATTRIBUTE]: src,
     [LOCAL_IMAGE_ALT_ATTRIBUTE]: alt,
+    ...(width !== undefined
+      ? {
+          [LOCAL_IMAGE_WIDTH_ATTRIBUTE]: String(width),
+        }
+      : {}),
+    ...(height !== undefined
+      ? {
+          [LOCAL_IMAGE_HEIGHT_ATTRIBUTE]: String(height),
+        }
+      : {}),
   }
   node.children = [
     {

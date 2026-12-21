@@ -227,6 +227,52 @@ details > :not(summary) {
 details > :not(summary):last-child {
   margin-bottom: 0.75rem;
 }
+[align="left"] { text-align: left; }
+[align="center"] { text-align: center; }
+[align="right"] { text-align: right; }
+hr {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 1rem 0;
+}
+kbd {
+  display: inline-block;
+  padding: 0 0.3em;
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+  line-height: 1.4;
+  color: var(--foreground);
+  background: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: ${DESIGN_TOKENS.radii.small};
+}
+mark {
+  background: color-mix(in srgb, var(--warning) 30%, transparent);
+  padding: 0.05em 0.25em;
+  border-radius: ${DESIGN_TOKENS.radii.small};
+}
+sub, sup {
+  font-size: 0.75em;
+  line-height: 0;
+  position: relative;
+  vertical-align: baseline;
+}
+sup { top: -0.5em; }
+sub { bottom: -0.25em; }
+dl { margin: 0.75rem 0; }
+dt { font-weight: 600; margin-top: 0.5rem; }
+dt:first-child { margin-top: 0; }
+dd { margin-inline-start: 1.25rem; margin-top: 0.25rem; }
+figure { margin: 0.75rem 0; }
+figcaption, table caption {
+  font-size: 0.85rem;
+  color: var(--muted-foreground);
+}
+table caption {
+  caption-side: top;
+  padding-bottom: 0.4rem;
+  text-align: left;
+}
 .export-diagram, .export-figure {
   margin: 0;
   padding: 0.75rem;

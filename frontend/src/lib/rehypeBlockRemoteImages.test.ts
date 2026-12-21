@@ -8,8 +8,11 @@ import {
   LOCAL_IMAGE_ATTRIBUTE,
   LOCAL_IMAGE_CLASS,
   LOCAL_IMAGE_FALLBACK_CLASS,
+  LOCAL_IMAGE_HEIGHT_ATTRIBUTE,
+  LOCAL_IMAGE_WIDTH_ATTRIBUTE,
 } from '~/lib/localLinks'
 import { BLOCKED_IMAGE_CHIP_TEXT, BLOCKED_IMAGE_CLASS, rehypeBlockRemoteImages } from '~/lib/rehypeBlockRemoteImages'
+import { remarkSafeHtml } from '~/lib/remarkSafeHtml'
 
 // The plugin in isolation (no link hardening): asserts the src allowlist itself. The
 // wired-into-both-processors behavior is covered in markdownProcessor.test.ts.
@@ -122,5 +125,24 @@ describe('rehypeBlockRemoteImages', () => {
     const html = render('[link](https://example.com)\n\ntext')
     expect(html).toContain('<a href="https://example.com">link</a>')
     expect(html).not.toContain(BLOCKED_IMAGE_CHIP_TEXT)
+  })
+
+  it('preserves validated width and height on local image placeholders from raw HTML <img>', () => {
+    const htmlProcessor = unified()
+      .use(remarkParse)
+      .use(remarkSafeHtml)
+      .use(remarkRehype)
+      .use(rehypeBlockRemoteImages)
+      .use(rehypeStringify)
+    const html = String(htmlProcessor.processSync('<img src="./shot.png" alt="Shot" width="320" height="180">'))
+    expect(html).not.toContain('<img')
+    expect(html).toContain(`${LOCAL_IMAGE_ATTRIBUTE}="./shot.png"`)
+    expect(html).toContain(`${LOCAL_IMAGE_WIDTH_ATTRIBUTE}="320"`)
+    expect(html).toContain(`${LOCAL_IMAGE_HEIGHT_ATTRIBUTE}="180"`)
+
+    const dropped = String(htmlProcessor.processSync('<img src="./shot.png" alt="Huge" width="4097" height="0">'))
+    expect(dropped).toContain(`${LOCAL_IMAGE_ATTRIBUTE}="./shot.png"`)
+    expect(dropped).not.toContain(LOCAL_IMAGE_WIDTH_ATTRIBUTE)
+    expect(dropped).not.toContain(LOCAL_IMAGE_HEIGHT_ATTRIBUTE)
   })
 })

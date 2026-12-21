@@ -64,6 +64,7 @@ const WORKER_ONLY_GROUPS: readonly WorkerOnlyGroup[] = [
       'src/lib/markdownProcessor.ts',
       'src/lib/remarkCarousel.ts',
       'src/lib/remarkDetails.ts',
+      'src/lib/remarkSafeHtml.ts',
     ],
     packages: ['remark-rehype'],
   },

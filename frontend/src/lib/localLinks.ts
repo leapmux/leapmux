@@ -25,6 +25,10 @@ export const LOCAL_LINKS_ACTIVE_ATTRIBUTE = 'data-local-links-active'
 export const LOCAL_IMAGE_ATTRIBUTE = 'data-local-image'
 /** Attribute carrying the image alt text on a worker-emitted local image span. */
 export const LOCAL_IMAGE_ALT_ATTRIBUTE = 'data-local-image-alt'
+/** Optional explicit CSS pixel width requested by an HTML `<img>` tag (`1..4096`). */
+export const LOCAL_IMAGE_WIDTH_ATTRIBUTE = 'data-local-image-width'
+/** Optional explicit CSS pixel height requested by an HTML `<img>` tag (`1..4096`). */
+export const LOCAL_IMAGE_HEIGHT_ATTRIBUTE = 'data-local-image-height'
 /** Attribute marking a standalone hydrated local image that acts as a clickable File Viewer link. */
 export const LOCAL_IMAGE_CLICKABLE_ATTRIBUTE = 'data-local-image-clickable'
 /** Marker class on local image wrapper spans emitted by the Markdown worker. */

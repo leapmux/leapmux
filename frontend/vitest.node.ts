@@ -369,6 +369,7 @@ export const NODE_SHARED_TEST_FILES = [
   'src/lib/rehypeBlockRemoteImages.test.ts',
   'src/lib/relativizePath.test.ts',
   'src/lib/remarkCarousel.test.ts',
+  'src/lib/remarkSafeHtml.test.ts',
   'src/lib/retry.test.ts',
   'src/lib/rovingFocus.test.ts',
   'src/lib/rpcProcedure.test.ts',

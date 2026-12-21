@@ -29,6 +29,8 @@ import {
   LOCAL_IMAGE_CLICKABLE_ATTRIBUTE,
   LOCAL_IMAGE_ERROR_CLASS,
   LOCAL_IMAGE_FALLBACK_CLASS,
+  LOCAL_IMAGE_HEIGHT_ATTRIBUTE,
+  LOCAL_IMAGE_WIDTH_ATTRIBUTE,
   LOCAL_LINK_ATTRIBUTE,
   tooltipPathForLocalLink,
 } from '~/lib/localLinks'
@@ -260,17 +262,41 @@ function renderLocalImageFallback(span: HTMLElement, errorReason?: string): void
   }
 }
 
+function readExplicitImageDim(span: HTMLElement, attr: string): number | undefined {
+  const raw = span.getAttribute(attr)
+  if (!raw || !/^\d+$/.test(raw))
+    return undefined
+  const num = Number.parseInt(raw, 10)
+  return Number.isSafeInteger(num) && num >= 1 && num <= 4096
+    ? num
+    : undefined
+}
+
 function syncImageAttrs(
   img: HTMLImageElement,
   alt: string,
   width: number | undefined,
   height: number | undefined,
+  explicitWidth: number | undefined,
+  explicitHeight: number | undefined,
 ): void {
   img.alt = alt
-  if (width !== undefined)
-    img.setAttribute('width', String(width))
-  if (height !== undefined)
-    img.setAttribute('height', String(height))
+  const attrWidth = explicitWidth ?? width
+  const attrHeight = explicitHeight ?? height
+  if (attrWidth !== undefined)
+    img.setAttribute('width', String(attrWidth))
+  else
+    img.removeAttribute('width')
+  if (attrHeight !== undefined)
+    img.setAttribute('height', String(attrHeight))
+  else
+    img.removeAttribute('height')
+  img.style.width = explicitWidth !== undefined
+    ? `${explicitWidth}px`
+    : ''
+  img.style.height = explicitHeight !== undefined
+    ? `${explicitHeight}px`
+    : ''
 }
 
 function renderLocalImageElement(
@@ -280,28 +306,46 @@ function renderLocalImageElement(
   width: number | undefined,
   height: number | undefined,
 ): void {
+  const explicitWidth = readExplicitImageDim(span, LOCAL_IMAGE_WIDTH_ATTRIBUTE)
+  const explicitHeight = readExplicitImageDim(span, LOCAL_IMAGE_HEIGHT_ATTRIBUTE)
   const existingImg = span.childElementCount === 1 && span.firstElementChild instanceof HTMLImageElement
     ? span.firstElementChild
     : undefined
   if (existingImg && existingImg.getAttribute('src') === url) {
-    syncImageAttrs(existingImg, alt, width, height)
+    syncImageAttrs(existingImg, alt, width, height, explicitWidth, explicitHeight)
     return
   }
   const img = document.createElement('img')
   img.src = url
   img.draggable = false
-  syncImageAttrs(img, alt, width, height)
+  syncImageAttrs(img, alt, width, height, explicitWidth, explicitHeight)
   span.replaceChildren(img)
 }
 
 function renderPremeasureImageBox(span: HTMLElement, width: number, height: number): void {
+  const explicitWidth = readExplicitImageDim(span, LOCAL_IMAGE_WIDTH_ATTRIBUTE)
+  const explicitHeight = readExplicitImageDim(span, LOCAL_IMAGE_HEIGHT_ATTRIBUTE)
+  let boxWidth = width
+  let boxHeight = height
+  if (explicitWidth !== undefined && explicitHeight !== undefined) {
+    boxWidth = explicitWidth
+    boxHeight = explicitHeight
+  }
+  else if (explicitWidth !== undefined) {
+    boxWidth = explicitWidth
+    boxHeight = Math.max(1, Math.round((explicitWidth * height) / width))
+  }
+  else if (explicitHeight !== undefined) {
+    boxHeight = explicitHeight
+    boxWidth = Math.max(1, Math.round((explicitHeight * width) / height))
+  }
   const box = document.createElement('span')
   box.setAttribute('data-local-image-premeasure-box', '')
   box.style.display = 'block'
-  box.style.width = `${width}px`
+  box.style.width = `${boxWidth}px`
   box.style.maxWidth = '100%'
   box.style.maxHeight = '480px'
-  box.style.aspectRatio = `${width} / ${height}`
+  box.style.aspectRatio = `${boxWidth} / ${boxHeight}`
   span.replaceChildren(box)
 }
 

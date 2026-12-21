@@ -236,7 +236,7 @@ globalStyle(`[${MARKDOWN_ANCHOR_TARGET_ATTRIBUTE}], [${MARKDOWN_LINE_SELECTED_AT
 // padding so the 3px left accent bar sits flush with the container edge without
 // shifting text horizontally or disturbing vertical margins.
 globalStyle(
-  `${markdownTopLevelHost} > :is(h1, h2, h3, h4, h5, h6, p, pre, hr, div, details)${markdownHighlightTarget}`,
+  `${markdownTopLevelHost} > :is(h1, h2, h3, h4, h5, h6, p, pre, hr, div, details, dl, figure)${markdownHighlightTarget}`,
   {
     marginInlineStart: `calc(${markdownHighlightBleedStart} * -1)`,
     paddingInlineStart: markdownHighlightBleedStart,
@@ -394,4 +394,95 @@ globalStyle(`${markdownDetails} > :not(summary):first-of-type, ${markdownDetails
 
 globalStyle(`${markdownDetails} > :not(summary):last-child`, {
   marginBottom: 'var(--space-3)',
+})
+
+// Allowlisted HTML presentation rules (Warm Precision): alignment attributes,
+// keycaps, sub/sup typography, definition lists, figures, table captions, and
+// aspect-ratio preservation for single-dimension HTML `<img>` elements.
+globalStyle(`${markdownContent} [align="left"]`, {
+  textAlign: 'left',
+})
+
+globalStyle(`${markdownContent} [align="center"]`, {
+  textAlign: 'center',
+})
+
+globalStyle(`${markdownContent} [align="right"]`, {
+  textAlign: 'right',
+})
+
+globalStyle(`${markdownContent} kbd`, {
+  display: 'inline-block',
+  padding: '0 var(--space-1)',
+  fontFamily: 'var(--font-mono)',
+  fontSize: '0.85em',
+  lineHeight: 1.4,
+  color: 'var(--foreground)',
+  backgroundColor: 'var(--muted)',
+  border: '1px solid var(--border)',
+  borderRadius: 'var(--radius-small)',
+  verticalAlign: 'baseline',
+})
+
+globalStyle(`${markdownContent} sub, ${markdownContent} sup`, {
+  fontSize: '0.75em',
+  lineHeight: 0,
+  position: 'relative',
+  verticalAlign: 'baseline',
+})
+
+globalStyle(`${markdownContent} sup`, {
+  top: '-0.5em',
+})
+
+globalStyle(`${markdownContent} sub`, {
+  bottom: '-0.25em',
+})
+
+globalStyle(`${markdownContent} ins`, {
+  textDecoration: 'underline',
+})
+
+globalStyle(`${markdownContent} dl`, {
+  marginBlock: 'var(--space-2)',
+})
+
+globalStyle(`${markdownContent} dt`, {
+  fontWeight: 'var(--font-semibold)',
+  marginTop: 'var(--space-2)',
+})
+
+globalStyle(`${markdownContent} dt:first-child`, {
+  marginTop: 0,
+})
+
+globalStyle(`${markdownContent} dd`, {
+  marginInlineStart: 'var(--space-4)',
+  marginTop: 'var(--space-1)',
+})
+
+globalStyle(`${markdownContent} figure`, {
+  marginBlock: 'var(--space-3)',
+})
+
+globalStyle(`${markdownContent} figcaption`, {
+  marginTop: 'var(--space-1)',
+  fontSize: 'var(--text-7)',
+  color: 'var(--muted-foreground)',
+})
+
+globalStyle(`${markdownContent} table caption`, {
+  captionSide: 'top',
+  paddingBottom: 'var(--space-2)',
+  fontSize: 'var(--text-7)',
+  color: 'var(--muted-foreground)',
+  textAlign: 'start',
+})
+
+globalStyle(`${markdownContent} img[width]:not([height])`, {
+  height: 'auto',
+})
+
+globalStyle(`${markdownContent} img[height]:not([width])`, {
+  width: 'auto',
 })

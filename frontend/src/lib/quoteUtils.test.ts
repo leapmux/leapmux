@@ -269,6 +269,15 @@ describe('nodeToMarkdown', () => {
       .toBe('Outer\n\nInner\n\nLeaf\n\n')
   })
 
+  it('converts definition lists, figures, and tables cleanly', () => {
+    expect(nodeToMarkdown(html('<dl><dt>Term</dt><dd>Desc</dd><dt>Second</dt><dd>Detail</dd></dl>')))
+      .toBe('**Term**\nDesc\n\n**Second**\nDetail\n\n')
+    expect(nodeToMarkdown(html('<figure><figcaption>Caption</figcaption></figure>')))
+      .toBe('Caption\n\n')
+    expect(nodeToMarkdown(html('<table><caption>Summary</caption><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table>')))
+      .toBe('Summary\n\n| A | B |\n| 1 | 2 |\n\n')
+  })
+
   it('skips style, svg, gutter, separator, and no-newline nodes inside Pierre fragments', () => {
     expect(nodeToMarkdown(html(
       '<style data-theme-css>.tok { color: red; }</style>'

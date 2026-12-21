@@ -13,7 +13,7 @@ import {
   MARKDOWN_LINE_END_ATTRIBUTE,
   MARKDOWN_LINE_START_ATTRIBUTE,
 } from '~/lib/linkFragments'
-import { LOCAL_IMAGE_ATTRIBUTE, LOCAL_IMAGE_CLASS, LOCAL_LINK_ATTRIBUTE } from '~/lib/localLinks'
+import { LOCAL_IMAGE_ATTRIBUTE, LOCAL_IMAGE_CLASS, LOCAL_IMAGE_WIDTH_ATTRIBUTE, LOCAL_LINK_ATTRIBUTE } from '~/lib/localLinks'
 import { createMarkdownProcessor, plainMarkdownProcessor, renderPlainOrSource, renderWithPlainFallback } from '~/lib/markdownProcessor'
 import {
   collectRenderedMarkdownHtml,
@@ -551,17 +551,13 @@ describe('remote-image blocking in both processors', () => {
     }
   })
 
-  // The img-only enumeration in rehypeBlockRemoteImages is airtight ONLY because
-  // the pipeline never turns raw HTML into elements (remarkRehype runs without
-  // allowDangerousHtml and rehype-raw is not in the pipeline): <video>, <source>,
-  // <iframe>, srcset and SVG <image> would all fetch without ever hitting the img
-  // branch. This pins that load-bearing invariant -- if raw-HTML rendering is ever
-  // enabled, this fails and forces the block to grow into a property-keyed
-  // allowlist across every URL-bearing element instead of silently reopening the
-  // exfiltration vector.
-  it('never renders raw HTML into elements (the invariant the img-only block rests on)', async () => {
-    const vectors = [
-      '<img src="https://evil.example/raw.png">',
+  // Disallowed raw HTML elements must never become DOM elements (only explicitly
+  // allowlisted tags are constructed as MDAST nodes, and raw `<img>` routes
+  // through `rehypeBlockRemoteImages` just like Markdown images). This pins the
+  // exfiltration boundary so `<video>`, `<source>`, `<iframe>`, `<svg>`, etc.
+  // stay escaped literal text and raw remote `<img>` never emits an `<img` tag.
+  it('never renders disallowed raw HTML into elements and routes raw remote <img> through the blocker', async () => {
+    const disallowedVectors = [
       '<video src="https://evil.example/v.mp4" autoplay></video>',
       '<picture><source srcset="https://evil.example/s.png"></picture>',
       '<audio src="https://evil.example/a.mp3"></audio>',
@@ -570,13 +566,22 @@ describe('remote-image blocking in both processors', () => {
       '<embed src="https://evil.example/e">',
       '<object data="https://evil.example/o"></object>',
       '<input type="image" src="https://evil.example/i.png">',
+      '<script>alert(1)</script>',
+      '<style>body{background:url(https://evil.example/s.png)}</style>',
     ]
     for (const [name, render] of await processors()) {
-      for (const vector of vectors) {
+      for (const vector of disallowedVectors) {
         const html = render(vector)
-        expect(html, `${name}: ${vector}`).not.toMatch(/<(?:img|video|source|audio|iframe|svg|image|embed|object|input|picture)\b/i)
+        expect(html, `${name}: ${vector}`).not.toMatch(/<(?:img|video|source|audio|iframe|svg|image|embed|object|input|picture|script|style)\b/i)
         expect(html, `${name}: ${vector}`).toContain('&#x3C;')
       }
+
+      const rawRemoteImg = render('<img src="https://evil.example/raw.png" alt="Raw" onerror="alert(1)">')
+      expect(rawRemoteImg, name).not.toContain('<img')
+      expect(rawRemoteImg, name).not.toContain('src=')
+      expect(rawRemoteImg, name).not.toContain('onerror')
+      expect(rawRemoteImg, name).toContain(BLOCKED_IMAGE_CHIP_TEXT)
+      expect(rawRemoteImg, name).toContain('>Raw<')
     }
   })
 
@@ -892,7 +897,7 @@ describe('rich blocks (mermaid and carousel)', () => {
         expect(slide0.html, name).toContain('rel="noopener noreferrer nofollow"')
         expect(slide0.html, name).not.toContain('title=')
         expect(slide0.html, name).not.toContain('javascript:')
-        expect(slide0.html, name).toContain('&#x3C;img')
+        expect(slide0.html, name).not.toContain('src=')
       }
 
       // Inner carousel stays plain code HTML rather than recursing to depth 2.
@@ -932,8 +937,10 @@ describe('rich blocks (mermaid and carousel)', () => {
       expect(htmlSeg.html, name).toContain(`<div ${RICH_SLOT_ATTRIBUTE}="0"></div>`)
       expect(htmlSeg.html, name).toContain(`<div ${RICH_SLOT_ATTRIBUTE}="1"></div>`)
       expect(htmlSeg.html, name).not.toContain('<pre')
-      // Raw HTML forged slot is escaped as text, never an element.
-      expect(htmlSeg.html, name).toContain(`&#x3C;div ${RICH_SLOT_ATTRIBUTE}="0">forged`)
+      // Forged slot attribute on raw `<div>` is dropped; only the inner prose survives.
+      expect(htmlSeg.html, name).not.toContain(`<div>forged</div>`)
+      expect(htmlSeg.html, name).toContain('<div><p>forged</p></div>')
+      expect(htmlSeg.html, name).not.toContain(`${RICH_SLOT_ATTRIBUTE}="0">forged`)
 
       expect(htmlSeg.nestedSlots?.['0']?.kind).toBe('mermaid')
       expect(htmlSeg.nestedSlots?.['1']?.kind).toBe('carousel')
@@ -1397,9 +1404,9 @@ describe('<details> and <summary> rendering', () => {
       expect(html, name).toContain(`<details open ${MARKDOWN_DETAILS_ATTRIBUTE}="0">`)
       expect(html, name).not.toMatch(/onclick|style=|id="evil"|class="x"|title="spoof"/i)
       expect(html, name).not.toMatch(/<(?:img|script|video)\b/i)
-      expect(html, name).toContain('&#x3C;img src="https://evil.example/a.png">Safe</summary>')
-      expect(html, name).toContain('&#x3C;script>alert(3)&#x3C;/script>')
       expect(html, name).toContain(BLOCKED_IMAGE_CHIP_TEXT)
+      expect(html, name).toContain('Safe</summary>')
+      expect(html, name).toContain('&#x3C;script>alert(3)&#x3C;/script>')
     }
   })
 
@@ -1573,6 +1580,29 @@ describe('<details> and <summary> rendering', () => {
         expect(htmlSeg.html).toContain(`<details ${MARKDOWN_DETAILS_ATTRIBUTE}="0">`)
         expect(Object.values(htmlSeg.nestedSlots ?? {}).some(slot => slot.kind === 'table')).toBe(true)
       }
+    }
+  })
+})
+
+describe('allowlisted safe HTML rendering in both processors', () => {
+  it('renders <br>, <hr>, formatting tags, safe blocks, and hardened raw <a>/<img> consistently', async () => {
+    const md = [
+      '<div align="center">',
+      '  <a href="https://example.com"><img src="./badge.svg" width="120" alt="Badge"></a>',
+      '</div>',
+      '',
+      '<hr>',
+      '',
+      'Press <kbd>Cmd</kbd>+<kbd>K</kbd><br>for H<sub>2</sub>O <!-- keep comment -->.',
+    ].join('\n')
+    for (const [name, render] of await processors()) {
+      const html = render(md)
+      expect(html, name).toContain('<div align="center">')
+      expect(html, name).toContain(`href="https://example.com" target="_blank" rel="noopener noreferrer nofollow" ${UNTRUSTED_LINK_ATTRIBUTE}=""`)
+      expect(html, name).toContain(`${LOCAL_IMAGE_ATTRIBUTE}="./badge.svg"`)
+      expect(html, name).toContain(`${LOCAL_IMAGE_WIDTH_ATTRIBUTE}="120"`)
+      expect(html, name).toContain('<hr>')
+      expect(html, name).toContain('<kbd>Cmd</kbd>+<kbd>K</kbd><br>for H<sub>2</sub>O &#x3C;!-- keep comment -->.')
     }
   })
 })

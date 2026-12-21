@@ -100,6 +100,9 @@ describe('buildPortableArtifactHtml', () => {
     expect(html).toContain('$1 $&amp; $$ price')
     expect(html).toContain('--pele-bg:')
     expect(html).toContain('--chart-series-1:')
+    expect(html).toContain('[align="center"] { text-align: center; }')
+    expect(html).toContain('kbd {')
+    expect(html).toContain('sub, sup {')
     // Only the closing </style> of our stylesheet itself may exist.
     expect(html.match(/<\/style>/giu)).toHaveLength(1)
   })

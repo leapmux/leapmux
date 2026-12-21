@@ -40,6 +40,7 @@ import { markdownSourceFallbackHtml } from './markdownSourceFallback'
 import { BLOCKED_IMAGE_LABEL_CLASS, rehypeBlockRemoteImages } from './rehypeBlockRemoteImages'
 import { isCodeFenceClosed, splitCarouselSlides } from './remarkCarousel'
 import { remarkDetails } from './remarkDetails'
+import { remarkSafeHtml } from './remarkSafeHtml'
 import { mergeLineTokens, toCachedTokens } from './tokenLines'
 import { UNTRUSTED_LINK_ATTRIBUTE } from './untrustedLinkAttribute'
 
@@ -78,6 +79,8 @@ const SOURCE_LINE_BLOCK_TAGS = new Set([
   'li',
   'blockquote',
   'details',
+  'dl',
+  'figure',
   'pre',
   'table',
   'tr',
@@ -963,6 +966,7 @@ function buildMarkdownProcessor(themes?: { light: Theme, dark: Theme }) {
   let processor!: ReturnType<typeof withHardeningTail>
   const base = createMarkdownParser()
     .use(remarkDetails)
+    .use(remarkSafeHtml)
     .use(remarkRichBlocks, {
       getProcessor: () => processor,
     })

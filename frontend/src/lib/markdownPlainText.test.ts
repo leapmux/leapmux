@@ -81,4 +81,27 @@ describe('markdownToPlainText', () => {
     expect(markdownToPlainText('<details>\n<summary>Outer</summary>\n<details><summary>Inner</summary>Leaf</details>'))
       .toBe('<details> <summary>Outer</summary> Inner Leaf')
   })
+
+  it('strips matched safe HTML tags, breaks, and images while keeping comments and unmatched tags literal', () => {
+    expect(markdownToPlainText('Line 1<br>Line 2\n\n<hr>\n\nPress <kbd>Cmd</kbd>+<kbd>K</kbd>'))
+      .toBe('Line 1 Line 2 Press Cmd+K')
+    expect(markdownToPlainText('Inline <hr> stays literal'))
+      .toBe('Inline <hr> stays literal')
+    expect(markdownToPlainText('<div align="center"><b>Hello</b> <a href="https://example.com">docs</a></div>'))
+      .toBe('Hello docs')
+    expect(markdownToPlainText('<img src="./logo.png" alt="Logo"> and <img>'))
+      .toBe('Logo and <img>')
+    expect(markdownToPlainText('<table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table>'))
+      .toBe('A B 1 2')
+    expect(markdownToPlainText('Visible <!-- comment --> <b>unclosed'))
+      .toBe('Visible <!-- comment --> <b>unclosed')
+    // Unclosed parent container keeps nested parent-restricted tags literal.
+    expect(markdownToPlainText('<table><tr><td>Open</td></tr>'))
+      .toBe('<table><tr><td>Open</td></tr>')
+    // Bare `<a>` without href stays literal, `<wbr>` adds no space, hard break adds a space.
+    expect(markdownToPlainText('Use <a>tags</a> and super<wbr>long'))
+      .toBe('Use <a>tags</a> and superlong')
+    expect(markdownToPlainText('first\\\nsecond'))
+      .toBe('first second')
+  })
 })

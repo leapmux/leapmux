@@ -678,6 +678,60 @@ describe('MarkdownText local links and images', () => {
     expect(onActivate).toHaveBeenLastCalledWith('./doc.md')
   })
 
+  it('applies explicit width and height attributes from raw HTML local <img> tags when hydrating and premeasuring', async () => {
+    const ctx = makeLocalLinkContext()
+    const { container } = render(() => (
+      <MarkdownLocalLinkProvider value={ctx}>
+        <MarkdownText text='<img src="./solo.png" alt="Sized" width="240" height="120"> <img src="./ext.png" alt="WidthOnly" width="120"> <img src="./loc.png" alt="HeightOnly" height="60">' />
+      </MarkdownLocalLinkProvider>
+    ))
+    await settleWorkerReplies()
+
+    await waitFor(() => {
+      expect(container.querySelectorAll('img')).toHaveLength(3)
+    })
+
+    const imgs = container.querySelectorAll('img')
+    const both = imgs[0]!
+    expect(both.getAttribute('alt')).toBe('Sized')
+    expect(both.getAttribute('width')).toBe('240')
+    expect(both.getAttribute('height')).toBe('120')
+    expect(both.style.width).toBe('240px')
+    expect(both.style.height).toBe('120px')
+
+    const widthOnly = imgs[1]!
+    expect(widthOnly.getAttribute('width')).toBe('120')
+    expect(widthOnly.style.width).toBe('120px')
+    expect(widthOnly.style.height).toBe('')
+
+    const heightOnly = imgs[2]!
+    expect(heightOnly.getAttribute('height')).toBe('60')
+    expect(heightOnly.style.width).toBe('')
+    expect(heightOnly.style.height).toBe('60px')
+
+    // Premeasure mode scales single-dimension explicit sizes proportionally against probed 24x12 dimensions.
+    readFileSpy.mockResolvedValue(makeReadFileResponse(makePngBytes(24, 12)))
+    const preMd = '<img src="./p-width.png" width="100"> <img src="./p-height.png" height="30"> <img src="./p-both.png" width="80" height="50">'
+    requestMarkdownDocument(preMd)
+    await settleWorkerReplies()
+
+    const preView = render(() => (
+      <MarkdownLocalLinkProvider value={ctx}>
+        <MarkdownText text={preMd} context={{ premeasureMode: true }} />
+      </MarkdownLocalLinkProvider>
+    ))
+    await waitFor(() => {
+      expect(preView.container.querySelectorAll('[data-local-image-premeasure-box]')).toHaveLength(3)
+    })
+    const boxes = preView.container.querySelectorAll<HTMLElement>('[data-local-image-premeasure-box]')
+    expect(boxes[0]!.style.width).toBe('100px')
+    expect(boxes[0]!.style.aspectRatio).toBe('100 / 50')
+    expect(boxes[1]!.style.width).toBe('60px')
+    expect(boxes[1]!.style.aspectRatio).toBe('60 / 30')
+    expect(boxes[2]!.style.width).toBe('80px')
+    expect(boxes[2]!.style.aspectRatio).toBe('80 / 50')
+  })
+
   it('hydrates an already-cached local image synchronously without reporting readiness pending', async () => {
     const ctx = makeLocalLinkContext()
     const pre = await acquireLocalMarkdownImage({

@@ -421,9 +421,27 @@ export function nodeToMarkdown(node: Node): string {
     case 's':
       return `~~${childMd()}~~`
     case 'details':
+    case 'dl':
+    case 'figure':
       return `${childMd().replace(TRAILING_NEWLINES_RE, '')}\n\n`
     case 'summary':
+    case 'figcaption':
+    case 'caption':
       return `${childMd().trim()}\n\n`
+    case 'dt':
+      return `**${childMd().trim()}**\n`
+    case 'dd':
+      return `${childMd().trim()}\n\n`
+    case 'table':
+      return `${childMd().replace(TRAILING_NEWLINES_RE, '')}\n\n`
+    case 'tr': {
+      const cells = [...(node as Element).children]
+        .filter(child => child.tagName.toLowerCase() === 'th' || child.tagName.toLowerCase() === 'td')
+        .map(cell => nodeToMarkdown(cell).trim())
+      return cells.length > 0
+        ? `| ${cells.join(' | ')} |\n`
+        : `${childMd()}\n`
+    }
     case 'div':
       return `${childMd()}\n`
     default:
