@@ -514,6 +514,12 @@ func (a *Agent) RefreshUsageQuota(ctx context.Context) (agent.UsageQuotaPollResu
 
 	summary, err := a.rpc.quotaSummary(ctx)
 	if err != nil {
+		var statusErr *providerkit.HTTPStatusError
+		if errors.As(err, &statusErr) {
+			if retryAt, ok := googleRPCRetryAfter(statusErr.Body, a.clock.Now().UTC()); ok {
+				result.RetryAfter = retryAt
+			}
+		}
 		return result, err
 	}
 	now := a.clock.Now().UTC()

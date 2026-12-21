@@ -892,3 +892,81 @@ func TestQuotaCollectorPersistsCooldownAndCacheAcrossRestart(t *testing.T) {
 	assert.Equal(t, int32(2), claudeCalls.Load())
 	assert.Equal(t, beforeSecondFail.Add(10*time.Minute).Format(time.RFC3339), respSecondFail.ProviderStatuses[0].RetryAfter)
 }
+
+type stubHTTPStatusRetryError struct {
+	code       int
+	retryAfter string
+	msg        string
+}
+
+func (e *stubHTTPStatusRetryError) Error() string          { return e.msg }
+func (e *stubHTTPStatusRetryError) HTTPStatusCode() int    { return e.code }
+func (e *stubHTTPStatusRetryError) HTTPRetryAfter() string { return e.retryAfter }
+
+func TestQuotaCollectorStructuredHTTPRetryAfterPrecedence(t *testing.T) {
+	t.Parallel()
+
+	clock := testutil.NewQuartzMock(t)
+	now := time.Date(2026, 12, 21, 17, 0, 0, 0, time.UTC)
+	clock.Set(now)
+	st, _ := openTestUsageStore(t, clock)
+
+	// 1. Structured HTTP Retry-After header takes priority over res.RetryAfter and error-text regex.
+	claudePlugin := &stubUsageProvider{
+		pollFn: func(context.Context, agent.StoredSessionQuery) (agent.UsageQuotaPollResult, error) {
+			return agent.UsageQuotaPollResult{
+				RetryAfter: now.Add(20 * time.Minute),
+			}, &stubHTTPStatusRetryError{
+				code:       429,
+				retryAfter: "240",
+				msg:        "HTTP 429: retry after 999s",
+			}
+		},
+	}
+	// 2. Structured HTTP 429 without Retry-After header and without "429"/"rate limit" text still triggers 5m exponential backoff.
+	codexPlugin := &stubUsageProvider{
+		pollFn: func(context.Context, agent.StoredSessionQuery) (agent.UsageQuotaPollResult, error) {
+			return agent.UsageQuotaPollResult{}, &stubHTTPStatusRetryError{
+				code: 429,
+				msg:  "upstream busy",
+			}
+		},
+	}
+	// 3. Structured HTTP-date Retry-After header beyond 1h clamps to QuotaRetryAfterMax.
+	agyPlugin := &stubUsageProvider{
+		pollFn: func(context.Context, agent.StoredSessionQuery) (agent.UsageQuotaPollResult, error) {
+			return agent.UsageQuotaPollResult{}, &stubHTTPStatusRetryError{
+				code:       429,
+				retryAfter: "Mon, 21 Dec 2026 19:30:00 GMT",
+				msg:        "upstream throttled",
+			}
+		},
+	}
+
+	reg, err := agent.NewRegistry(
+		testStubRegistration(leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, claudePlugin),
+		testStubRegistration(leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, codexPlugin),
+		testStubRegistration(leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI, agyPlugin),
+	)
+	require.NoError(t, err)
+
+	collector := NewQuotaCollector(QuotaCollectorConfig{
+		Store:    st,
+		Registry: reg,
+		Clock:    clock,
+	})
+	resp, err := collector.Refresh(t.Context(), []leapmuxv1.AgentProvider{
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI,
+	}, false)
+	require.NoError(t, err)
+
+	byProvider := make(map[leapmuxv1.AgentProvider]*leapmuxv1.UsageQuotaRefreshStatus, len(resp.ProviderStatuses))
+	for _, ps := range resp.ProviderStatuses {
+		byProvider[ps.AgentProvider] = ps
+	}
+	assert.Equal(t, now.Add(240*time.Second).Format(time.RFC3339), byProvider[leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE].RetryAfter)
+	assert.Equal(t, now.Add(QuotaBackoffInitial).Format(time.RFC3339), byProvider[leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX].RetryAfter)
+	assert.Equal(t, now.Add(QuotaRetryAfterMax).Format(time.RFC3339), byProvider[leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI].RetryAfter)
+}

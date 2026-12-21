@@ -2,6 +2,7 @@ package usage
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"math"
@@ -306,7 +307,19 @@ func (c *QuotaCollector) refreshOne(
 			}
 		} else {
 			st.lastError = err.Error()
-			explicit, hasExplicit := clampRetryAfter(res.RetryAfter, nowAfter)
+			// Precedence for explicit retry delays:
+			// 1. Structured HTTP Retry-After header from HTTPStatusError
+			// 2. Provider-reported res.RetryAfter (structured HTTP header or Google RPC RetryInfo/ErrorInfo)
+			// 3. Regex fallback on rate-limit error text
+			// 4. Exponential doubling backoff (5m -> 10m -> 20m -> 40m -> 60m cap)
+			var explicit time.Time
+			var hasExplicit bool
+			if parsed, ok := parseHTTPStatusRetryAfter(err, nowAfter); ok {
+				explicit, hasExplicit = clampRetryAfter(parsed, nowAfter)
+			}
+			if !hasExplicit {
+				explicit, hasExplicit = clampRetryAfter(res.RetryAfter, nowAfter)
+			}
 			if !hasExplicit {
 				if parsed, ok := parseRetryAfterFromError(err, nowAfter); ok {
 					explicit, hasExplicit = clampRetryAfter(parsed, nowAfter)
@@ -531,9 +544,44 @@ func scaledQuotaDuration(val float64, unit time.Duration) time.Duration {
 	return d
 }
 
+type httpStatusCodeError interface {
+	HTTPStatusCode() int
+}
+
+type httpRetryAfterError interface {
+	HTTPRetryAfter() string
+}
+
+// parseHTTPStatusRetryAfter extracts a structured RFC 9110 Retry-After value
+// (delta-seconds or HTTP-date) carried by an HTTPStatusError.
+func parseHTTPStatusRetryAfter(err error, now time.Time) (time.Time, bool) {
+	var retryErr httpRetryAfterError
+	if !errors.As(err, &retryErr) {
+		return time.Time{}, false
+	}
+	raw := strings.TrimSpace(retryErr.HTTPRetryAfter())
+	if raw == "" {
+		return time.Time{}, false
+	}
+	if secs, parseErr := strconv.ParseInt(raw, 10, 64); parseErr == nil && secs > 0 {
+		if secs > int64(QuotaRetryAfterMax/time.Second) {
+			secs = int64(QuotaRetryAfterMax / time.Second)
+		}
+		return now.Add(time.Duration(secs) * time.Second), true
+	}
+	if ts, parseErr := http.ParseTime(raw); parseErr == nil && ts.After(now) {
+		return ts.UTC(), true
+	}
+	return time.Time{}, false
+}
+
 func isRateLimitQuotaError(err error) bool {
 	if err == nil {
 		return false
+	}
+	var statusErr httpStatusCodeError
+	if errors.As(err, &statusErr) && statusErr.HTTPStatusCode() == http.StatusTooManyRequests {
+		return true
 	}
 	msg := strings.ToLower(err.Error())
 	for _, needle := range []string{

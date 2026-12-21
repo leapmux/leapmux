@@ -403,6 +403,85 @@ func TestAntigravityRefreshUsageQuotaCachesAccountAndStartsPostTurnCooldown(t *t
 	assert.Equal(t, int32(2), quotaCalls.Load())
 }
 
+func TestAntigravityRefreshUsageQuotaExtractsGoogleRPCRetryAfter(t *testing.T) {
+	t.Parallel()
+
+	now := time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC)
+
+	cases := []struct {
+		name           string
+		status         int
+		retryAfterHdr  string
+		body           string
+		wantRetryAfter time.Time
+		wantHeader     string
+	}{
+		{
+			name:   "google rpc RetryInfo retryDelay",
+			status: http.StatusTooManyRequests,
+			body: `{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","details":[` +
+				`{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"180s"}` +
+				`]}}`,
+			wantRetryAfter: now.Add(180 * time.Second),
+		},
+		{
+			name:   "google rpc ErrorInfo quotaResetTimeStamp",
+			status: http.StatusTooManyRequests,
+			body: `{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","details":[` +
+				`{"@type":"type.googleapis.com/google.rpc.ErrorInfo","reason":"QUOTA_EXHAUSTED","metadata":{"quotaResetTimeStamp":"2026-12-21T09:15:00Z"}}` +
+				`]}}`,
+			wantRetryAfter: now.Add(15 * time.Minute),
+		},
+		{
+			name:          "connect rpc RetryInfo debug and HTTP Retry-After header",
+			status:        http.StatusTooManyRequests,
+			retryAfterHdr: "120",
+			body: `{"code":"resource_exhausted","message":"quota exceeded","details":[` +
+				`{"type":"google.rpc.RetryInfo","debug":{"retryDelay":"240s"}}` +
+				`]}`,
+			wantRetryAfter: now.Add(240 * time.Second),
+			wantHeader:     "120",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			mockClock := quartz.NewMock(t)
+			mockClock.Set(now)
+			sink := &agenttest.Sink{Plugin: Registration().Plugin}
+			a := newAgentState(agent.NewProviderServices(sink), antigravityRPC{}, t.TempDir(), mockClock)
+			t.Cleanup(a.streamCancel)
+			a.Mu.Lock()
+			a.installRoot("cascade", false)
+			a.usageAccount = &agent.UsageAccountInfo{IdentityKey: "agy:email:cached"}
+			a.accountIdentityKey = "agy:email:cached"
+			a.Mu.Unlock()
+
+			a.rpc = testAntigravityRPC(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == languageServerService+"RetrieveUserQuotaSummary" {
+					if tc.retryAfterHdr != "" {
+						w.Header().Set("Retry-After", tc.retryAfterHdr)
+					}
+					w.WriteHeader(tc.status)
+					_, _ = w.Write([]byte(tc.body))
+					return
+				}
+				_, _ = w.Write([]byte(`{}`))
+			})
+
+			res, err := a.RefreshUsageQuota(t.Context())
+			require.Error(t, err)
+			assert.Equal(t, tc.wantRetryAfter, res.RetryAfter)
+
+			var statusErr *providerkit.HTTPStatusError
+			require.ErrorAs(t, err, &statusErr)
+			assert.Equal(t, tc.status, statusErr.HTTPStatusCode())
+			assert.Equal(t, tc.wantHeader, statusErr.HTTPRetryAfter())
+		})
+	}
+}
+
 func TestAntigravityUserStatusFallsBackToAuthStatus(t *testing.T) {
 	t.Parallel()
 
