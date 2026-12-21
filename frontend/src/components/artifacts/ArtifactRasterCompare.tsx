@@ -204,20 +204,24 @@ export function ArtifactRasterCompare(props: {
     return (previous ?? candidates[0])?.revision?.ref?.revisionId ?? ''
   })
 
-  const [selection, setSelection] = createSignal<{ family: ReturnType<typeof family>, id: string }>()
-  const setSelectedBaseId = (id: string) => setSelection({
+  const [selection, setSelection] = createSignal({
     family: family(),
-    id,
+    id: family().compareBaseId,
   })
+  const setSelectedBaseId = (id: string) => {
+    const owner = family()
+    owner.compareBaseId = id
+    setSelection({ family: owner, id })
+  }
   const effectiveBaseId = createMemo(() => {
     const selected = selection()
-    if (selected?.family === family() && candidateBases().some(item => item.revision?.ref?.revisionId === selected.id))
+    if (selected.family === family() && candidateBases().some(item => item.revision?.ref?.revisionId === selected.id))
       return selected.id
     return defaultBaseId()
   })
   createEffect(() => {
     const id = effectiveBaseId()
-    if (id && (selection()?.id !== id || selection()?.family !== family()))
+    if (id && (selection().id !== id || selection().family !== family()))
       setSelectedBaseId(id)
   })
 
@@ -263,13 +267,14 @@ export function ArtifactRasterCompare(props: {
   const baseVisual = useVisualAsset(base, playback.playing)
   const currentVisual = useVisualAsset(current, playback.playing)
 
+  const awaitingDimensions = () => baseVisual.awaitingDimensions() || currentVisual.awaitingDimensions()
   useRenderReadiness(() => ({ readiness: props.readiness }), () => {
     if (!visible() || !baseAddress() || baseError() || currentVisual.failed())
       return false
     if (!baseBody())
       return true
     return !baseVisual.failed() && (baseVisual.loading() || currentVisual.loading()
-      || baseVisual.awaitingDimensions() || currentVisual.awaitingDimensions())
+      || awaitingDimensions())
   })
 
   const invalidAnimation = () => baseVisual.invalidAnimation() || currentVisual.invalidAnimation()
@@ -280,8 +285,10 @@ export function ArtifactRasterCompare(props: {
   const stageSize = createMemo<Size2D | null>(() => {
     const base = baseVisual.asset()
     const current = currentVisual.asset()
-    const w = Math.max(base?.width ?? 0, current?.width ?? 0)
-    const h = Math.max(base?.height ?? 0, current?.height ?? 0)
+    if (!base || !current || awaitingDimensions())
+      return null
+    const w = Math.max(base.width, current.width)
+    const h = Math.max(base.height, current.height)
     if (w <= 0 || h <= 0)
       return null
     if (mode() === 'split')

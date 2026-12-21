@@ -2018,6 +2018,79 @@ func TestReadFileAndStatFileReplacedParent(t *testing.T) {
 	assert.Equal(t, codeInvalidArgument, rejected.errors[0].code)
 }
 
+type previewFileInfo struct {
+	fs.FileInfo
+	size int64
+}
+
+func (info previewFileInfo) Size() int64 { return info.size }
+
+type virtualPreviewFile struct {
+	*os.File
+	info fs.FileInfo
+}
+
+func (f virtualPreviewFile) Stat() (fs.FileInfo, error) { return f.info, nil }
+
+func TestPreviewReportedSize(t *testing.T) {
+	t.Parallel()
+	for _, size := range []int64{0, 4096} {
+		t.Run(fmt.Sprint(size), func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "virtual")
+			data := []byte("0123456789")
+			require.NoError(t, os.WriteFile(path, data, 0o600))
+			f, err := os.Open(path)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, f.Close()) })
+			info, err := f.Stat()
+			require.NoError(t, err)
+			reported := previewFileInfo{FileInfo: info, size: size}
+			w := newTestWriter()
+			sendFilePreviewSnapshot(w, virtualPreviewFile{File: f, info: reported}, reported, path, 1, 3, contracts.FileReadLimitBytes)
+			require.Empty(t, w.errors)
+			require.Len(t, w.responses, 1)
+			var response leapmuxv1.ReadFileResponse
+			require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &response))
+			digest := sha256.Sum256(data)
+			assert.Equal(t, digest[:], response.GetPreviewSha256())
+			assert.EqualValues(t, len(data), response.GetTotalSize())
+			assert.Equal(t, data[1:4], response.GetContent())
+		})
+	}
+}
+
+func TestVerifiedReadWindow(t *testing.T) {
+	t.Parallel()
+	svc, d, _ := setupTestService(t)
+	path := filepath.Join(svc.HomeDir, "report")
+	size := int64(contracts.FileReadLimitBytes + 1)
+	require.NoError(t, os.WriteFile(path, repeatedByte(int(size), 'x'), 0o600))
+	for _, test := range []struct {
+		offset, limit int64
+		metadata      bool
+	}{
+		{1, 1, true},
+		{0, 0, true},
+		{0, -1, true},
+		{size - 1, 1, false},
+		{math.MaxInt64, 1, false},
+	} {
+		response := readVerifiedPage(t, d, &leapmuxv1.ReadFileRequest{
+			Path: path, Limit: test.limit, Offset: test.offset, MetaOnlyIfTruncated: true, IncludePreviewDigest: true,
+		})
+		if test.metadata {
+			assert.Len(t, response.GetContent(), 0)
+			assert.Empty(t, response.GetPreviewSha256())
+		} else {
+			assert.Len(t, response.GetPreviewSha256(), sha256.Size)
+			if test.offset < size {
+				assert.Equal(t, []byte("x"), response.GetContent())
+			}
+		}
+	}
+}
+
 func TestReadFilePreviewStability(t *testing.T) {
 	t.Parallel()
 	const size = contracts.MaxArtifactMarkupBytes + 1

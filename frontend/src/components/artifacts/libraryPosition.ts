@@ -19,6 +19,7 @@ function keyOf(row: HTMLElement) {
 export function createLibraryPosition(options: {
   body: Accessor<HTMLElement | undefined>
   order: Accessor<string[]>
+  awaitingRows: Accessor<boolean>
   visible: Accessor<boolean>
   mobile: Accessor<boolean>
 }) {
@@ -72,7 +73,7 @@ export function createLibraryPosition(options: {
     cancel?.()
     const frame = requestAnimationFrame(() => {
       cancel = undefined
-      if (!options.visible() || saved !== anchor)
+      if (!options.visible() || saved !== anchor || options.awaitingRows())
         return
       anchor = undefined
       const rows = new Map([

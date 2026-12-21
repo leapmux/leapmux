@@ -66,11 +66,14 @@ func (svc *Service) payloadBudget(sender channel.ResponseWriter) int64 {
 // the rest with offset. The stdout scanners of the agents hold themselves to
 // the same producer ceiling.
 func (svc *Service) readLimit(requested int64, sender channel.ResponseWriter) int64 {
-	limit := requested
+	return min(requestedReadLimit(requested), svc.payloadBudget(sender))
+}
+
+func requestedReadLimit(limit int64) int64 {
 	if limit <= 0 {
-		limit = contracts.FileReadLimitBytes
+		return contracts.FileReadLimitBytes
 	}
-	return min(limit, svc.payloadBudget(sender))
+	return limit
 }
 
 // registerFileHandlers registers handlers for file operations on the local filesystem.
@@ -188,11 +191,11 @@ func registerFileHandlers(d ownerOnlyRegistrar, svc *Service) {
 		limit := svc.readLimit(r.GetLimit(), sender)
 		// Return metadata alone for an oversize file. Verified previews can
 		// continue on a smaller channel, so use the caller's original limit.
-		truncated := offset < totalSize-limit
+		window := limit
 		if r.GetIncludePreviewDigest() {
-			truncated = offset == 0 && r.GetLimit() > 0 && totalSize > r.GetLimit()
+			window = requestedReadLimit(r.GetLimit())
 		}
-		if r.GetMetaOnlyIfTruncated() && truncated {
+		if r.GetMetaOnlyIfTruncated() && offset < totalSize-window {
 			sendProtoResponse(sender, &leapmuxv1.ReadFileResponse{
 				Path:      filePath,
 				TotalSize: totalSize,
@@ -257,34 +260,55 @@ func registerFileHandlers(d ownerOnlyRegistrar, svc *Service) {
 	registerFileSearchHandlers(d, svc)
 }
 
-func sendFilePreviewSnapshot(sender channel.ResponseWriter, file *os.File, info fs.FileInfo, path string, offset, limit, prefix int64) {
+func sendFilePreviewSnapshot(sender channel.ResponseWriter, file fs.File, info fs.FileInfo, path string, offset, limit, prefix int64) {
 	response := &leapmuxv1.ReadFileResponse{Path: path, TotalSize: info.Size(), ModTime: formatModTime(info.ModTime())}
 	length := info.Size()
 	if prefix > 0 {
-		length = min(length, prefix)
+		// Linux procfs and sysfs files can report zero or a page size for
+		// readable text. Read up to the prefix limit even for a small file.
+		length = prefix
 	} else if length > contracts.MaxArtifactMarkupBytes {
 		sendProtoResponse(sender, response)
 		return
 	}
-	data := make([]byte, length)
-	n, err := io.ReadFull(file, data)
-	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
-		sendReadFileError(sender, "failed to read file", err)
-		return
+	// Hash the selected bytes once. A one-byte probe needs only the range
+	// it returns and a small buffer, even for a complete HTML snapshot.
+	start := min(max(offset, 0), length)
+	end := start + min(limit, length-start)
+	digest := sha256.New()
+	data := make([]byte, 0, min(end-start, max(0, info.Size()-start)))
+	buf := make([]byte, min(length, 32*1024))
+	var read int64
+	for read < length {
+		n, err := io.ReadFull(file, buf[:min(int64(len(buf)), length-read)])
+		if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+			sendReadFileError(sender, "failed to read file", err)
+			return
+		}
+		_, _ = digest.Write(buf[:n])
+		next := read + int64(n)
+		if from, to := max(start, read), min(end, next); from < to {
+			data = append(data, buf[from-read:to-read]...)
+		}
+		read = next
+		if err != nil {
+			break
+		}
 	}
 	current, err := file.Stat()
 	if err != nil {
 		sendReadFileError(sender, "failed to stat file", err)
 		return
 	}
-	if n != len(data) || current.Size() != info.Size() || !current.ModTime().Equal(info.ModTime()) {
+	if (prefix == 0 && read != length) || current.Size() != info.Size() || !current.ModTime().Equal(info.ModTime()) {
 		_ = sender.SendError(int32(codes.Aborted), "the file changed while it was read")
 		return
 	}
-	digest := sha256.Sum256(data)
-	start := min(max(offset, 0), int64(len(data)))
-	response.Content = data[start : start+min(limit, int64(len(data))-start)]
-	response.PreviewSha256 = digest[:]
+	if read < length || read > info.Size() {
+		response.TotalSize = read
+	}
+	response.Content = data
+	response.PreviewSha256 = digest.Sum(nil)
 	sendProtoResponse(sender, response)
 }
 

@@ -125,6 +125,36 @@ describe('ReadResultView', () => {
     expect(scope.measurable()).toBe(true)
   })
 
+  it('shows current plain lines when a replacement paint fails and recovers on the next paint', async () => {
+    await ensureHighlightsWasm()
+    await ensurePierreSurfaceLoaded()
+    const paints = holdPierrePostRender()
+    const [lines, change] = createSignal([
+      { num: 1, text: 'old' },
+    ])
+    const scope = createRenderReadinessScope()
+    const { container } = render(() => <ReadResultView lines={lines()} viewerReadiness={scope} />)
+    await settleWorkerReplies()
+    paints.releasePending()
+    expect(container.querySelector('[data-plain-read-grid]')).toBeNull()
+    change([
+      { num: 1, text: 'replacement' },
+    ])
+    await settleWorkerReplies()
+    expect(scope.replacing()).toBe(true)
+    paints.emitError()
+    expect(scope.measurable()).toBe(true)
+    expect(queryPlainReadGrid(container).grid).toHaveTextContent('replacement')
+    change([
+      { num: 1, text: 'latest' },
+    ])
+    await settleWorkerReplies()
+    paints.release()
+    expect(scope.measurable()).toBe(true)
+    expect(container.querySelector('[data-plain-read-grid]')).toBeNull()
+    expect(composedTextContent(container)).toContain('latest')
+  })
+
   it('renders zero rows for an empty lines array and one row for a single empty line', async () => {
     const empty = render(() => <ReadResultView lines={[]} filePath="empty.ts" />)
     await settleWorkerReplies()

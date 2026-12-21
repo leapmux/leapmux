@@ -231,7 +231,10 @@ export async function checkWorkingSnapshot(source: ViewerSource, old: WorkingSna
   }
   const prefix = old.coverage === 'prefix'
   const reply = await readSnapshot(source, signal, prefix, true)
-  if (reply.totalSize !== old.totalSize || digestOf(reply.previewSha256) !== old.digest || old.filePreview?.retired) {
+  // Whole previews above the markup limit return metadata without a digest.
+  if (!prefix && reply.totalSize > BigInt(MAX_ARTIFACT_MARKUP_BYTES) && !reply.content.length && !reply.previewSha256.length)
+    return undefined
+  if (digestOf(reply.previewSha256) !== old.digest || reply.totalSize !== old.totalSize || old.filePreview?.retired) {
     return undefined
   }
   return reply.modTime === old.modTime
@@ -293,7 +296,10 @@ export async function readGitVersion(source: ViewerSource, ref: GitFileRef, sign
   }
 }
 
-export async function loadGitMode(source: ViewerSource, previous: GitModeLoad | undefined, signal: AbortSignal, resume: boolean, changed: () => void, retained: WorkingSnapshot | undefined): Promise<GitModeLoad> {
+export async function loadGitMode(source: ViewerSource, previous: GitModeLoad | undefined, parentSignal: AbortSignal, resume: boolean, changed: () => void, retained: WorkingSnapshot | undefined): Promise<GitModeLoad> {
+  const pairController = new AbortController()
+  const signal = AbortSignal.any([parentSignal, pairController.signal])
+
   async function version(ref: GitFileRef, old: GitVersionRead | null | undefined) {
     if (old === undefined)
       return readGitVersion(source, ref, signal)
@@ -301,6 +307,11 @@ export async function loadGitMode(source: ViewerSource, previous: GitModeLoad | 
     if (old === null
       ? !stamp.exists
       : stamp.exists && stamp.blobOid === old.selection.oid && stamp.totalSize === old.selection.totalSize && !old.filePreview?.retired) {
+      if (resume && old?.truncated && old.bytes.length < FILE_READ_LIMIT_BYTES) {
+        const extended = await readGitVersion(source, ref, signal, stamp)
+        if (extended && extended.bytes.length > old.bytes.length)
+          return extended
+      }
       return old
     }
     old?.filePreview?.retire()
@@ -349,11 +360,25 @@ export async function loadGitMode(source: ViewerSource, previous: GitModeLoad | 
     }
   }
   const staged = source.mode === 'diff:head-vs-staged'
-  const [left, right] = await Promise.allSettled([
-    version(GitFileRef.HEAD, previous?.head),
+  // A transient failure still allows a binary verdict from the other side.
+  // A refusal invalidates the pair immediately, even if the other read stalls.
+  async function readSide<T>(read: Promise<T>): Promise<PromiseSettledResult<T>> {
+    try {
+      return { status: 'fulfilled', value: await read }
+    }
+    catch (reason) {
+      if (authoritative(reason)) {
+        pairController.abort(reason)
+        throw reason
+      }
+      return { status: 'rejected', reason }
+    }
+  }
+  const [left, right] = await Promise.all([
+    readSide(version(GitFileRef.HEAD, previous?.head)),
     staged
-      ? version(GitFileRef.STAGED, previous?.staged)
-      : workingSide(),
+      ? readSide(version(GitFileRef.STAGED, previous?.staged))
+      : readSide(workingSide()),
   ])
   signal.throwIfAborted()
   const head = left.status === 'fulfilled'
@@ -362,10 +387,6 @@ export async function loadGitMode(source: ViewerSource, previous: GitModeLoad | 
   const other = right.status === 'fulfilled'
     ? right.value
     : undefined
-  const failed = [left, right].filter(result => result.status === 'rejected')
-  const refusal = failed.find(result => authoritative(result.reason))
-  if (refusal)
-    throw refusal.reason
   const pair = {
     ...(head !== undefined
       ? { head }
@@ -386,12 +407,19 @@ export async function loadGitMode(source: ViewerSource, previous: GitModeLoad | 
       content: { kind: 'binary' },
     }
   }
-  if (failed.length)
-    throw failed[0]!.reason
+  if (left.status === 'rejected')
+    throw left.reason
+  if (right.status === 'rejected')
+    throw right.reason
   if (previous && head === previous.head && (staged
     ? other === previous.staged
     : other?.bytes === previous.working?.bytes && other !== undefined && previous.working !== undefined)) {
-    return previous
+    return other === previous.working || staged
+      ? previous
+      : {
+          ...previous,
+          ...pair,
+        }
   }
   const next = !other
     ? ABSENT_VERSION

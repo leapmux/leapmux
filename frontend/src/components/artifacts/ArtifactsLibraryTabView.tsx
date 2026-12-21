@@ -159,6 +159,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
   const position = createLibraryPosition({
     body: () => body,
     order: () => sortedEntries().map(entryKey),
+    awaitingRows: catalog.awaitingRows,
     mobile: isMobile,
     visible,
   })

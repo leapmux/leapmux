@@ -451,6 +451,25 @@ describe('ArtifactPdf', () => {
     clamped.unmount()
   })
 
+  it.each([2, 4])('honors page input while a replacement with %i pages loads', async (pages) => {
+    const family = artifactFamilyViewState('pdf-worker', `loading-${pages}`)
+    const [bytes, replace] = createSignal(new Uint8Array([1]))
+    render(() => <ArtifactPdf bytes={bytes()} title="Report" visible view={family} />)
+    await waitFor(() => expect(pdfMockState.deferredRenders).toHaveLength(1))
+    const next = screen.getByRole('button', { name: 'Next page' })
+    pdfMockState.numPages = pages
+    replace(new Uint8Array([2]))
+    expect(pdfMockState.loadingTasksCreated).toHaveLength(2)
+    expect(pdfMockState.docsCreated).toHaveLength(1)
+    fireEvent.click(next)
+    fireEvent.click(next)
+    expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('Page 3 / 3')
+    const target = Math.min(pages, 3)
+    await waitFor(() => expect(pdfMockState.deferredRenders).toHaveLength(2))
+    expect(pdfMockState.docsCreated[1]!.getPage).toHaveBeenCalledWith(target)
+    expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent(`Page ${target} / ${pages}`)
+  })
+
   it('keeps the toolbar and canvas mounted and preserves viewport state across in-place revision byte switches', async () => {
     const familyView = artifactFamilyViewState('pdf-worker', 'pdf-family-1')
     const [bytes, setBytes] = createSignal(new TextEncoder().encode('%PDF-1.7\nrev-1\n%%EOF\n'))

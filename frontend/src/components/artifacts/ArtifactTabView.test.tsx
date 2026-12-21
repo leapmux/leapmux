@@ -1309,6 +1309,60 @@ describe('ArtifactTabView', () => {
     expect(screen.queryByTestId('artifact-open-provenance-browser')).toBeNull()
   })
 
+  it('keeps the selected comparison base across Preview and restores menu focus on publication', async () => {
+    const bytes = singleFramePng()
+    const address = (id: string) => create(ArtifactAddressSchema, {
+      ref: { artifactId: 'compare-family', revisionId: id },
+      source: {
+        reference: { case: 'library', value: true },
+      },
+    })
+    const version = (id: string) => ({
+      revision: create(ArtifactRevisionSchema, {
+        ref: address(id).ref,
+        title: 'Image',
+        kind: ArtifactKind.IMAGE,
+        mediaType: 'image/png',
+        ordinal: BigInt(id),
+        sourceSize: BigInt(bytes.length),
+      }),
+      source: address(id).source,
+    })
+    let ids = ['3', '2', '1']
+    vi.spyOn(workerArtifact, 'listArtifactRevisions').mockImplementation(async () =>
+      create(ListArtifactRevisionsResponseSchema, {
+        revisions: ids.map(version),
+      }))
+    vi.spyOn(workerArtifact, 'getArtifact').mockImplementation(async (_, request) => create(GetArtifactResponseSchema, {
+      view: version(request.address!.ref!.revisionId!),
+      chunk: bytes,
+      totalSize: BigInt(bytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+    const [current, open] = createSignal(address('3'))
+    render(() => <ArtifactTabView workerId="worker" workspaceId="workspace" address={current()} visible onRevision={open} />)
+    fireEvent.click(await screen.findByRole('radio', { name: 'Compare' }))
+    fireEvent.click(await screen.findByTestId('artifact-compare-base-select'))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'v1 · Image' }))
+    await screen.findByRole('img', { name: 'v1 Image' })
+    fireEvent.click(screen.getByRole('radio', { name: 'Preview' }))
+    fireEvent.click(screen.getByTestId('artifact-version-trigger'))
+    const previous = await screen.findByRole('menuitemradio', { name: /Version 2/u })
+    previous.focus()
+    expect(previous).toHaveFocus()
+    ids = ['4', ...ids]
+    invalidateArtifactHistory('worker', 'compare-family')
+    const next = await screen.findByRole('menuitemradio', { name: /Version 4/u })
+    expect.soft(previous).toHaveFocus()
+    fireEvent.click(next)
+    await screen.findByRole('button', { name: 'Version 4' })
+    await settle()
+    fireEvent.click(screen.getByRole('radio', { name: 'Compare' }))
+    expect(screen.getByTestId('artifact-compare-base-select')).toHaveTextContent('v1 · Image')
+    expect(await screen.findByRole('img', { name: 'v4 Image' })).toBeVisible()
+    expect(screen.getByRole('img', { name: 'v1 Image' })).toBeVisible()
+  })
+
   it('shows Preview and Compare for multi-revision IMAGE, preserves Source for SVG, and falls back to Preview on 1-revision', async () => {
     const pngBytes = singleFramePng()
     const rev2Addr = create(ArtifactAddressSchema, {

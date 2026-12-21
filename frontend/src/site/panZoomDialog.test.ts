@@ -3,6 +3,7 @@ import type { PanZoomDialogCopyControl, PanZoomDialogOpenInput, SharedDialogHand
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PANZOOM_EXCLUDE_CLASS } from '~/components/common/panZoomController'
 import { spyOnBlobDownloads } from '~/test-support/blobDownload'
+import { flushAnimationFrames, parseTransform } from '~/test-support/panZoom'
 import { stubBoundingRect } from '~/test-support/pointer'
 import { installControllableResizeObserver, triggerResizeObserverFor } from '~/test-support/resizeObserverStub'
 import { MERMAID_CARD_ICONS } from './mermaidIcons'
@@ -283,6 +284,27 @@ describe('createPanZoomDialog', () => {
     expect(showModalSpy).not.toHaveBeenCalled()
     expect(els.dialogEl.open).toBe(false)
     expect(els.surfaceEl.innerHTML).toBe('')
+  })
+
+  it('recomputes Actual on a different display without a resize event', async () => {
+    const { handles, els } = mountDialog()
+    try {
+      vi.stubGlobal('devicePixelRatio', 3)
+      handles.open(makeOpenInput({
+        naturalSize: { w: 2880, h: 1800 },
+      }))
+      els.actualBtn.click()
+      await flushAnimationFrames()
+      expect(parseTransform(els.surfaceEl).scale).toBeLessThan(1)
+      vi.stubGlobal('devicePixelRatio', 1)
+      els.actualBtn.click()
+      await flushAnimationFrames()
+      expect(els.labelEl.textContent).toBe('100%')
+      expect(parseTransform(els.surfaceEl).scale).toBe(1)
+    }
+    finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('sizes rendered SVG from naturalSize, falls back to unit zoom when naturalSize is null, and tolerates empty svgMarkup', () => {

@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerFile, workerGit } from '~/api/workerRpc'
 import { FILE_READ_LIMIT_BYTES } from '~/generated/contracts/file-read'
 import { ReadFileResponseSchema, StatFileResponseSchema } from '~/generated/proto/leapmux/v1/file_pb'
-import { ReadGitFileResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
+import { GitFileRef, ReadGitFileResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { setStorageAccountForTests } from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
 import { deferred } from '~/test-support/async'
@@ -261,6 +261,109 @@ describe('FileViewer refresh', () => {
       expect(git.mock.calls.at(-1)?.[1].limit).toBe(1n)
       view.unmount()
     }
+  })
+
+  it.each(['head-vs-working', 'head-vs-staged'] as const)('removes a refused %s comparison before HEAD settles', async (base) => {
+    const version = (text: string) => create(ReadGitFileResponseSchema, {
+      exists: true,
+      blobOid: text[0]!.repeat(40),
+      totalSize: BigInt(text.length),
+      content: encode(text),
+    })
+    const held = deferred<ReturnType<typeof version>>()
+    const refusal = new ChannelError('rpc', 'Access revoked', { code: Code.PermissionDenied })
+    git.mockImplementation(async (_, { ref }) => version(ref === GitFileRef.HEAD
+      ? 'before'
+      : 'after'))
+    read.mockResolvedValue(reply('after'))
+    const { container } = render(() => (
+      <FileViewer workerId="one" filePath="/notes.txt" fileViewMode="unified-diff" fileDiffBase={base} />
+    ))
+    await tick(0)
+    await settleWorkerReplies()
+    expect(composedTextContent(container)).toContain('after')
+    git.mockReturnValueOnce(held.promise).mockRejectedValueOnce(refusal)
+    read.mockRejectedValueOnce(refusal)
+    await tick()
+    expect(composedTextContent(container)).toContain('Access revoked')
+    expect(composedTextContent(container)).not.toContain('after')
+    expect(git.mock.calls.findLast(([, request]) => request.ref === GitFileRef.HEAD)?.[2]?.signal?.aborted).toBe(true)
+    held.resolve(version('before'))
+    await tick(0)
+    expect(composedTextContent(container)).toContain('Access revoked')
+  })
+
+  it.each(['head', 'staged', 'unified-diff'] as const)('extends short %s reads on reconnect without a new object ID', async (mode) => {
+    const [online, connect] = createSignal(true)
+    let capacity = 5
+    git.mockImplementation(async (_, { ref, limit }) => {
+      const head = ref === GitFileRef.HEAD
+      const text = head ? 'same\nbefore\n' : 'same\nafter\n'
+      return create(ReadGitFileResponseSchema, {
+        exists: true,
+        blobOid: (head ? 'a' : 'b').repeat(40),
+        totalSize: BigInt(text.length),
+        content: encode(text).slice(0, Math.min(capacity, Number(limit))),
+      })
+    })
+    const { container } = render(() => (
+      <FileViewer workerId="one" filePath="/notes.txt" fileViewMode={mode} fileDiffBase="head-vs-staged" workerOnline={online()} />
+    ))
+    await tick(0)
+    await settleWorkerReplies()
+    expect(screen.getByText(/Truncated at/)).toBeVisible()
+    connect(false)
+    capacity = 100
+    connect(true)
+    await tick(0)
+    await settleWorkerReplies()
+    expect(composedTextContent(container)).toContain(mode === 'head'
+      ? 'before'
+      : 'after')
+    expect(screen.queryByText(/Truncated at/)).toBeNull()
+    git.mockClear()
+    await tick()
+    expect(git.mock.calls.map(([, request]) => request.limit)).toEqual(mode === 'unified-diff'
+      ? [1n, 1n]
+      : [1n])
+  })
+
+  it('updates the Working metadata in the comparison menu without changing the diff', async () => {
+    git.mockResolvedValue(create(ReadGitFileResponseSchema))
+    let stamp = ''
+    read.mockImplementation(async (_, { limit }) => reply('abc', stamp, limit === 1n))
+    render(() => <FileViewer workerId="one" filePath="/notes.txt" fileViewMode="unified-diff" />)
+    await tick(0)
+    fireEvent.click(screen.getByTestId('file-actions-trigger'))
+    const menu = screen.getByTestId('file-actions-info-button')
+    expect(menu).toHaveTextContent('3 B')
+    expect(menu).not.toHaveTextContent('Modified:')
+    stamp = new Date(Date.now() - 3600000).toISOString()
+    await tick()
+    expect(menu).toHaveTextContent('Modified:')
+  })
+
+  it.each([
+    'working',
+    'head',
+    'staged',
+    'unified-diff',
+  ] as const)('reports an offline Worker until the first %s read can start', async (mode) => {
+    const [online, connect] = createSignal(false)
+    git.mockResolvedValue(create(ReadGitFileResponseSchema))
+    read.mockResolvedValue(reply('online'))
+    render(() => <FileViewer workerId="one" filePath="/offline.txt" fileViewMode={mode} workerOnline={online()} />)
+    await tick()
+    expect(screen.getByRole('status')).toHaveTextContent('Worker is offline')
+    expect(read).not.toHaveBeenCalled()
+    expect(git).not.toHaveBeenCalled()
+    connect(true)
+    await tick(0)
+    expect(screen.queryByText(/Worker is offline/)).toBeNull()
+    if (mode === 'working')
+      expect(screen.getByText('online')).toBeVisible()
+    else
+      expect(git).toHaveBeenCalledOnce()
   })
 
   it('clears a diff after confirmed Working loss even when its HEAD check fails', async () => {

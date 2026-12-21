@@ -77,6 +77,7 @@ export function createArtifactFamilyViewState() {
     setState,
     previewPan,
     comparePan,
+    compareBaseId: '',
     scroll,
     pdf,
   }

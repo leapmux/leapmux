@@ -697,126 +697,134 @@ test('enforces packaged preview limits while processing report controls', async 
   expect(pageErrors).toEqual([])
 })
 
-test('refuses a moved Git ref after the first downloaded page at the negotiated minimum', async ({ page, leapmuxServer, agentWorkingDir }) => {
-  if (agentWorkingDir === undefined)
-    throw new Error('The transfer test requires a private repository.')
-  const path = join(agentWorkingDir, 'large.html')
-  const original = largerSource.replace('Large committed copy', 'Large staged copy')
-  await writeFile(path, original)
-  git(agentWorkingDir, ['add', '--', 'large.html'])
-  // The Working read stays small while the selected index blob needs several pages.
-  await writeFile(path, '<h1>Working draft</h1>')
+for (const timing of ['before', 'after']) {
+  test(`refuses a moved Git ref ${timing} the first downloaded page at the negotiated minimum`, async ({ page, leapmuxServer, agentWorkingDir }) => {
+    if (agentWorkingDir === undefined)
+      throw new Error('The transfer test requires a private repository.')
+    const path = join(agentWorkingDir, 'large.html')
+    const original = largerSource.replace('Large committed copy', 'Large staged copy')
+    await writeFile(path, original)
+    git(agentWorkingDir, ['add', '--', 'large.html'])
+    // The Working read stays small while the selected index blob needs several pages.
+    await writeFile(path, '<h1>Working draft</h1>')
 
-  let watchFirstPage = false
-  let selectedChannelId: string | undefined
-  let observedPage: { channelId: string, correlationId: bigint, bytes: number } | undefined
-  let releaseContinuation: (() => void) | undefined
-  await page.routeWebSocket(url => url.pathname === WS_CHANNEL_ROUTE, (browser) => {
-    const worker = browser.connectToServer()
-    worker.onMessage((message) => {
-      const outer = watchFirstPage
-        ? channelMessage(message)
-        : undefined
-      if (outer && outer.channelId === selectedChannelId && outer.correlationId !== 0n && outer.ciphertext.length > MAX_CHUNK_SIZE / 2) {
-        observedPage = { channelId: outer.channelId, correlationId: outer.correlationId, bytes: outer.ciphertext.length }
-        watchFirstPage = false
-      }
-      browser.send(message)
+    let watchFirstPage = false
+    let selectedChannelId: string | undefined
+    let observedPage: { channelId: string, correlationId: bigint, bytes: number } | undefined
+    let holdFirstRequest = false
+    const held: Array<() => void> = []
+    await page.routeWebSocket(url => url.pathname === WS_CHANNEL_ROUTE, (browser) => {
+      const worker = browser.connectToServer()
+      worker.onMessage((message) => {
+        const outer = watchFirstPage
+          ? channelMessage(message)
+          : undefined
+        if (outer && outer.channelId === selectedChannelId && outer.correlationId !== 0n && outer.ciphertext.length > MAX_CHUNK_SIZE / 2) {
+          observedPage = { channelId: outer.channelId, correlationId: outer.correlationId, bytes: outer.ciphertext.length }
+          watchFirstPage = false
+        }
+        browser.send(message)
+      })
+      browser.onMessage((message) => {
+        const firstPage = observedPage
+        const outer = channelMessage(message)
+        // Keep the channel in order while the index changes. A continuation
+        // after a large reply proves the browser accepted the first page.
+        if (outer && outer.channelId === selectedChannelId && (holdFirstRequest || held.length
+          || (firstPage && outer.correlationId > firstPage.correlationId))) {
+          held.push(() => worker.send(message))
+          return
+        }
+        worker.send(message)
+      })
     })
-    browser.onMessage((message) => {
-      const firstPage = observedPage
-      const outer = firstPage && !releaseContinuation
-        ? channelMessage(message)
-        : undefined
-      if (firstPage && outer && outer.channelId === firstPage.channelId && outer.correlationId > firstPage.correlationId) {
-        // A continuation from the browser proves it accepted the first page.
-        releaseContinuation = () => worker.send(message)
-        return
-      }
-      worker.send(message)
-    })
-  })
-  await withNativeWorker(leapmuxServer, {
-    dataDirPrefix: 'html-low-budget',
-    workerName: 'HTML paging Worker',
-    env: {
-      LEAPMUX_WORKER_MAX_MESSAGE_SIZE: String(MAX_CHUNK_SIZE),
-    },
-  }, async ({ workerId, server }) => {
-    await withTestWorkspace(server, 'HTML transfer', async ({ workspaceId }) => {
-      const cli = await mintCLITokenForAdmin(leapmuxServer)
-      const { id } = await runCLI(cli, [
-        'file',
-        'open',
-        path,
-        '--worker',
-        workerId,
-        '--workspace',
-        workspaceId,
-        '--dir',
-        agentWorkingDir,
-        '--view-mode',
-        'staged',
-      ]) as { id: string }
-      const channelOpening = page.waitForResponse(response =>
-        response.ok() && new URL(response.url()).pathname === procedureOf(ChannelService.method.openChannel)
-        && response.request().postDataJSON()?.workerId === workerId)
-      await loginViaToken(page, server.adminToken)
-      await openWorkspace(page, workspaceId)
-      const tab = tabById(page, id)
-      await tab.click()
-      const openResponse = fromJson(OpenChannelResponseSchema, await (await channelOpening).json())
-      expect(openResponse.maxMessageSize).toBe(BigInt(MAX_CHUNK_SIZE))
-      selectedChannelId = openResponse.channelId
-      const file = visibleOnly(page.getByTestId('file-viewer-content'))
-      await expect(file.getByRole('radio', { name: 'Preview', exact: true })).toBeEnabled()
-      const originalDownload = await downloadFile(page)
-      expect(await readFile(originalDownload, 'utf8')).toBe(original)
-
-      const unexpectedDownloads: string[] = []
-      const recordDownload = (download: Download) => unexpectedDownloads.push(download.suggestedFilename())
-      page.on('download', recordDownload)
-      try {
-        await visibleOnly(page.getByTestId('file-actions-trigger')).click()
-        watchFirstPage = true
-        await visibleOnly(page.getByTestId('file-actions-download-button')).click()
-        await expect.poll(() => releaseContinuation !== undefined).toBe(true)
-        expect(observedPage!.bytes).toBeLessThanOrEqual(MAX_CHUNK_SIZE + 16)
-        const changed = largerSource.replace('Large committed copy', 'Updated staged copy')
-        await writeFile(path, changed)
-        git(agentWorkingDir, ['add', '--', 'large.html'])
-        await writeFile(path, '<h1>Working draft</h1>')
-        releaseContinuation!()
-        await expectToastRecorded(page, /selected git file changed/iu)
-        expect(unexpectedDownloads).toEqual([])
-        expect(await readFile(originalDownload, 'utf8')).toBe(original)
-        await expect(file.getByRole('heading', { name: 'Updated staged copy', exact: true })).toBeVisible()
-        await runCLI(cli, [
+    await withNativeWorker(leapmuxServer, {
+      dataDirPrefix: 'html-low-budget',
+      workerName: 'HTML paging Worker',
+      env: {
+        LEAPMUX_WORKER_MAX_MESSAGE_SIZE: String(MAX_CHUNK_SIZE),
+      },
+    }, async ({ workerId, server }) => {
+      await withTestWorkspace(server, 'HTML transfer', async ({ workspaceId }) => {
+        const cli = await mintCLITokenForAdmin(leapmuxServer)
+        const { id } = await runCLI(cli, [
           'file',
-          'set',
-          id,
-          '--view-mode',
-          'working',
-        ])
-        await expect(file).toContainText('Working draft')
-        await runCLI(cli, [
-          'file',
-          'set',
-          id,
+          'open',
+          path,
+          '--worker',
+          workerId,
+          '--workspace',
+          workspaceId,
+          '--dir',
+          agentWorkingDir,
           '--view-mode',
           'staged',
-        ])
-        await expect(file).not.toContainText('Working draft')
-        await expect(file.getByRole('radio', { name: 'Preview', exact: true })).toHaveAttribute('aria-checked', 'true')
-        await expect(file.getByRole('region', { name: 'HTML preview' }).getByRole('heading', { name: 'Updated staged copy', exact: true })).toBeVisible()
-        expect(await readFile(await downloadFile(page), 'utf8')).toBe(changed)
-      }
-      finally {
-        page.off('download', recordDownload)
-      }
+        ]) as { id: string }
+        const channelOpening = page.waitForResponse(response =>
+          response.ok() && new URL(response.url()).pathname === procedureOf(ChannelService.method.openChannel)
+          && response.request().postDataJSON()?.workerId === workerId)
+        await loginViaToken(page, server.adminToken)
+        await openWorkspace(page, workspaceId)
+        const tab = tabById(page, id)
+        await tab.click()
+        const openResponse = fromJson(OpenChannelResponseSchema, await (await channelOpening).json())
+        expect(openResponse.maxMessageSize).toBe(BigInt(MAX_CHUNK_SIZE))
+        selectedChannelId = openResponse.channelId
+        const file = visibleOnly(page.getByTestId('file-viewer-content'))
+        await expect(file.getByRole('radio', { name: 'Preview', exact: true })).toBeEnabled()
+        const originalDownload = await downloadFile(page)
+        expect(await readFile(originalDownload, 'utf8')).toBe(original)
+
+        const unexpectedDownloads: string[] = []
+        const recordDownload = (download: Download) => unexpectedDownloads.push(download.suggestedFilename())
+        page.on('download', recordDownload)
+        try {
+          await visibleOnly(page.getByTestId('file-actions-trigger')).click()
+          holdFirstRequest = timing === 'before'
+          watchFirstPage = timing === 'after'
+          await visibleOnly(page.getByTestId('file-actions-download-button')).click()
+          await expect.poll(() => held.length).toBeGreaterThan(0)
+          if (timing === 'after')
+            expect(observedPage!.bytes).toBeLessThanOrEqual(MAX_CHUNK_SIZE + 16)
+          const changed = largerSource.replace('Large committed copy', 'Updated staged copy')
+          await writeFile(path, changed)
+          git(agentWorkingDir, ['add', '--', 'large.html'])
+          await writeFile(path, '<h1>Working draft</h1>')
+          holdFirstRequest = false
+          observedPage = undefined
+          for (const send of held.splice(0))
+            send()
+          await expectToastRecorded(page, /selected git file changed/iu)
+          expect(unexpectedDownloads).toEqual([])
+          expect(await readFile(originalDownload, 'utf8')).toBe(original)
+          await expect(file.getByRole('heading', { name: 'Updated staged copy', exact: true })).toBeVisible()
+          await runCLI(cli, [
+            'file',
+            'set',
+            id,
+            '--view-mode',
+            'working',
+          ])
+          await expect(file).toContainText('Working draft')
+          await runCLI(cli, [
+            'file',
+            'set',
+            id,
+            '--view-mode',
+            'staged',
+          ])
+          await expect(file).not.toContainText('Working draft')
+          await expect(file.getByRole('radio', { name: 'Preview', exact: true })).toHaveAttribute('aria-checked', 'true')
+          await expect(file.getByRole('region', { name: 'HTML preview' }).getByRole('heading', { name: 'Updated staged copy', exact: true })).toBeVisible()
+          expect(await readFile(await downloadFile(page), 'utf8')).toBe(changed)
+        }
+        finally {
+          page.off('download', recordDownload)
+        }
+      })
     })
   })
-})
+}
 
 test('interrupts the shipped Worker when a timer calculation exceeds the time limit', async ({ page, authenticatedWorkspace, modelScript }) => {
   void authenticatedWorkspace

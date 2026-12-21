@@ -60,8 +60,8 @@ export function PanZoomViewport(props: PanZoomViewportProps): JSX.Element {
 
   const handleToolbarZoomChange = (mode: ZoomMode) => {
     dismissActiveTooltip()
-    if (mode === 'fit' && activeZoom() === 'fit')
-      controller?.setZoom('fit', { forceRefit: true })
+    if (mode === activeZoom())
+      controller?.setZoom(mode, { forceRefit: mode === 'fit' })
     handleControllerZoomChange(mode)
   }
 

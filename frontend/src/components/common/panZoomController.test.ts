@@ -154,6 +154,41 @@ describe('createPanZoomController', () => {
     controller.destroy()
   })
 
+  it.each(['wheel', 'keyboard', 'drag'] as const)('keeps a newer %s pan while waiting for image geometry', async (input) => {
+    const { viewportEl, stageEl, surfaceEl } = mountStage()
+    stubBoundingRect(viewportEl, 432, 460)
+    const controller = createPanZoomController({
+      viewportEl,
+      stageEl,
+      surfaceEl,
+      initialZoom: 'actual',
+      panState: {
+        point: { x: 30, y: 50 },
+      },
+      excludeClass: PANZOOM_EXCLUDE_CLASS,
+      defaultViewportPadding: DEFAULT_PADDING,
+      contentSize: null,
+    })
+    await flushAnimationFrames()
+    if (input === 'wheel') {
+      viewportEl.dispatchEvent(new WheelEvent('wheel', { deltaX: 48 }))
+    }
+    else if (input === 'keyboard') {
+      viewportEl.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }))
+    }
+    else {
+      viewportEl.dispatchEvent(pointerEvent('pointerdown', { x: 60, y: 40, buttons: 1 }))
+      document.dispatchEvent(pointerEvent('pointermove', { x: 12, y: 40, buttons: 1 }))
+      document.dispatchEvent(pointerEvent('pointerup', { x: 12, y: 40 }))
+    }
+    await flushAnimationFrames()
+    expect(parseTransform(surfaceEl).x).toBe(-48)
+    controller.setContentSize({ w: 1600, h: 1200 })
+    await flushAnimationFrames()
+    expect(parseTransform(surfaceEl)).toEqual({ scale: 1, x: -48, y: 0 })
+    controller.destroy()
+  })
+
   it.each(['toolbar', 'keyboard'] as const)('clears saved pan on %s Fit before geometry arrives', async (input) => {
     const { viewportEl, stageEl, surfaceEl } = mountStage()
     stubBoundingRect(viewportEl, 432, 460)

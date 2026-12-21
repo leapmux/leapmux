@@ -54,6 +54,9 @@ const PAGE_EVENTS_WITH_TEST_LISTENERS = [
   'websocket',
 ] as const
 const ISOLATED_CONTEXT_SPECS = new Set([
+  // Playwright's unrouteAll clears HTTP routes but leaves WebSocket routes installed.
+  'viewer-refresh.spec.ts',
+  '239-artifact-html-preview.spec.ts',
   'claude-code/background-tasks-sidebar.spec.ts',
   'turn-end-sound.spec.ts',
   '005-first-admin-setup.spec.ts',

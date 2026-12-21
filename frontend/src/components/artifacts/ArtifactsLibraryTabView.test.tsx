@@ -123,6 +123,53 @@ describe('ArtifactsLibraryTabView', () => {
     expect(body.scrollTop).toBe(20)
   })
 
+  it('keeps the clipped row while the only Worker is offline and reconnecting', async () => {
+    const [offline, disconnect] = createSignal(false)
+    const rows = (ids: string[]) => create(ListArtifactsResponseSchema, {
+      artifacts: ids.map(id => item(id)),
+    })
+    const pending = deferred<ReturnType<typeof rows>>()
+    vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValueOnce(rows(['c', 'b', 'a'])).mockReturnValueOnce(pending.promise)
+    const view = render(() => (
+      <ArtifactsLibraryTabView
+        visible
+        workers={[
+          {
+            workerId: 'A',
+            offline: offline(),
+          },
+        ]}
+        workspaceId="ws"
+        onOpenArtifact={vi.fn()}
+      />
+    ))
+    await settle()
+    const body = view.container.querySelector('table')!.parentElement!
+    Object.defineProperty(body, 'clientHeight', { value: 50 })
+    const frames: FrameRequestCallback[] = []
+    vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation(fn => frames.push(fn))
+    function paint() {
+      const list = body.querySelectorAll<HTMLElement>('[data-artifact-row]')
+      if (!list.length)
+        body.scrollTop = 0
+      list.forEach((row, index) => {
+        row.getBoundingClientRect = () => new DOMRect(0, index * 40 - body.scrollTop, 100, 40)
+      })
+      for (const frame of frames.splice(0))
+        frame(0)
+    }
+    paint()
+    body.scrollTop = 48
+    disconnect(true)
+    paint()
+    disconnect(false)
+    paint()
+    pending.resolve(rows(['d', 'c', 'b', 'a']))
+    await settle()
+    paint()
+    expect(body.scrollTop).toBe(88)
+  })
+
   it('restores the same row action after the layout and available actions change', async () => {
     const [mobile, narrow] = createSignal(false)
     // eslint-disable-next-line solid/reactivity -- the component tracks the accessor returned by the mock

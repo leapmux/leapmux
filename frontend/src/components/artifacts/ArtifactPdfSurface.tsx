@@ -259,8 +259,8 @@ export function ArtifactPdfSurface(props: ArtifactPdfSurfaceProps): JSX.Element 
       }
       loadedDoc = doc
       setNumPages(doc.numPages)
-      const targetPage = persisted?.pageNumber ?? 1
-      setPageNumber(Math.min(Math.max(1, targetPage), Math.max(1, doc.numPages)))
+      // The retained toolbar can change the page while this document loads.
+      setPageNumber(current => Math.min(Math.max(1, current), Math.max(1, doc.numPages)))
       setPdfDoc(doc)
       setLoading(false)
     }).catch((err: unknown) => {

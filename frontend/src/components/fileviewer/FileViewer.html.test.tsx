@@ -153,6 +153,20 @@ describe('FileViewer HTML', () => {
     expect(screen.getByRole('status')).toBe(preview)
   })
 
+  it.each([0, 31, 33])('keeps a running preview when a changed size has a %i-byte digest', async (length) => {
+    vi.useFakeTimers()
+    const bad = workingPreview('longer', 'changed', true)
+    bad.previewSha256 = new Uint8Array(length)
+    vi.mocked(workerFile.readFile).mockResolvedValueOnce(workingPreview('old', 'initial')).mockResolvedValueOnce(bad)
+    render(() => <FileViewer workerId="one" filePath="/report.htm" />)
+    await vi.advanceTimersByTimeAsync(50)
+    const original = screen.getByRole('status')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(workerFile.readFile).toHaveBeenCalledTimes(2)
+    expect(screen.getByRole('status')).toBe(original)
+    expect(original).toHaveAttribute('data-retired', 'false')
+  })
+
   it('keeps retired offsets until a new projection settles', async () => {
     vi.useFakeTimers()
     const held = deferred<ReturnType<typeof workingPreview>>()

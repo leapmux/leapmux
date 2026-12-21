@@ -18,6 +18,7 @@ import { stubBoundingRect } from '~/test-support/pointer'
 import { stubRasterPoster } from '~/test-support/rasterPoster'
 import { installControllableResizeObserver, triggerResizeObserverFor } from '~/test-support/resizeObserverStub'
 import { ArtifactRasterCompare } from './ArtifactRasterCompare'
+import { artifactFamilyViewState } from './artifactViewState'
 
 function pngWithSize(width: number, height: number): Uint8Array<ArrayBuffer> {
   const bytes = new Uint8Array(45)
@@ -192,6 +193,53 @@ describe('ArtifactRasterCompare', () => {
     expect(images.length).toBe(2)
   })
 
+  it('restores comparison pan only after the larger SVG has loaded', async ({ onTestFinished }) => {
+    const observer = globalThis.ResizeObserver
+    installControllableResizeObserver()
+    onTestFinished(() => {
+      globalThis.ResizeObserver = observer
+    })
+    const bytes = new TextEncoder().encode('<svg/>')
+    const first = makeView('small', 1n, ArtifactKind.SVG, 'image/svg+xml', bytes.length, 'sizes')
+    const second = makeView('large', 2n, ArtifactKind.SVG, 'image/svg+xml', bytes.length, 'sizes')
+    const family = artifactFamilyViewState('svg-worker', 'sizes')
+    family.setState('compareZoom', 'actual')
+    family.comparePan.point = { x: 500, y: 0 }
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: first,
+      chunk: bytes,
+      totalSize: BigInt(bytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+    const body = {
+      revision: second.revision!,
+      origin: undefined,
+      bytes,
+      representation: ArtifactRepresentation.SOURCE,
+    }
+    render(() => <ArtifactRasterCompare workerId="svg-worker" body={body} versions={[second, first]} visible />)
+    const small = await screen.findByRole('img', { name: 'v1 Settings' })
+    const surface = small.closest<HTMLElement>('[data-panzoom-surface]')!
+    const viewport = surface.closest<HTMLElement>('[tabindex="0"]')!
+    stubBoundingRect(viewport, 640, 480)
+    await triggerResizeObserverFor(viewport)
+    for (const [image, width] of [
+      [small, 120],
+      [
+        screen.getByRole('img', { name: 'v2 Settings' }),
+        1024,
+      ],
+    ] as const) {
+      Object.defineProperties(image, {
+        naturalWidth: { value: width },
+        naturalHeight: { value: 600 },
+      })
+      fireEvent.load(image)
+      await flushAnimationFrames()
+    }
+    expect(parseTransform(surface)).toEqual({ scale: 1, x: 500, y: 0 })
+  })
+
   it.each(['load', 'error', 'hide'] as const)('waits for both SVG dimensions and releases readiness on %s', async (settle) => {
     const bytes = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="120" height="60"/>')
     const first = makeView('svg-first', 1n, ArtifactKind.SVG, 'image/svg+xml', bytes.length, 'compare-readiness')
@@ -333,9 +381,19 @@ describe('ArtifactRasterCompare', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Actual size (100%)' }))
     fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
     fireEvent.wheel(initial.viewport, { deltaX: 40, deltaY: 20 })
-    fireEvent.keyDown(screen.getByTestId('artifact-compare-divider'), { key: 'ArrowRight' })
+    await flushAnimationFrames()
+    const beforeDivider = parseTransform(initial.surface)
+    const divider = screen.getByTestId('artifact-compare-divider')
+    divider.focus()
+    fireEvent.keyDown(divider, { key: 'ArrowRight' })
+    await flushAnimationFrames()
+    expect(divider).toHaveAttribute('aria-valuenow', '55')
+    expect(parseTransform(initial.surface)).toEqual(beforeDivider)
+    initial.viewport.focus()
+    fireEvent.keyDown(initial.viewport, { key: 'ArrowRight' })
     await flushAnimationFrames()
     const transform = parseTransform(initial.surface)
+    expect(transform.x).toBeLessThan(beforeDivider.x)
     expect(transform.scale).toBe(1.25)
     expect(transform.x).not.toBe(0)
     expect(transform.y).not.toBe(0)

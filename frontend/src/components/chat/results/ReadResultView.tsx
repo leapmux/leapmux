@@ -187,6 +187,7 @@ function PierreReadBody(props: {
   onUserSelectLines: (range: LineRange | null) => void
   onHostRef: (el: HTMLElement | undefined) => void
   onPainted: (renderedCacheKey: string | undefined, highlighted: boolean) => void
+  onFailed: () => void
   onInitialRenderSettled: () => void
 }): JSX.Element {
   const host = createPierrePrePaintHost(() => props.prePaint)
@@ -246,6 +247,10 @@ function PierreReadBody(props: {
     paused: () => props.paused(),
     selecting: () => props.selecting(),
     onPostRender: (fileContainer, inst) => {
+      if (inst.hasError()) {
+        props.onFailed()
+        return
+      }
       const renderedKey = inst.renderedTarget()?.cacheKey ?? props.file.cacheKey
       const meta = renderedKey === props.file.cacheKey
         ? { lines: props.lines, lineNumWidth: props.lineNumWidth, outputPreview: props.outputPreview }
@@ -257,7 +262,7 @@ function PierreReadBody(props: {
       }
       syncSelectedLines(inst, untrack(props.selectedLines))
       props.onPainted(
-        !inst.hasError() && inst.hasPre() && meta !== undefined
+        inst.hasPre() && meta !== undefined
           ? renderedKey
           : undefined,
         fileContainer.getAttribute('data-pierre-highlighted') === 'true',
@@ -653,6 +658,7 @@ export function ReadResultView(props: {
                 pierreHostEl = el
               }}
               onPainted={pierre.markPainted}
+              onFailed={pierre.markFailed}
               onInitialRenderSettled={pierre.markInitialRenderSettled}
             />
           )}

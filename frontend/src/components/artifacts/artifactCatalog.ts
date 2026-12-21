@@ -407,7 +407,7 @@ export function createWorkspaceArtifactsPresence(options: {
     setPresentWorkerScopes(prior => workspaceChanged
       ? new Map()
       : new Map([...prior].filter(([id, scope]) =>
-          members.some(w => w.workerId === id && includesScope(w, scope)))))
+          members.some(w => w.workerId === id && (!w.offline || includesScope(w, scope))))))
 
     abortInFlight()
     const controller = new AbortController()
@@ -446,7 +446,10 @@ export function createWorkspaceArtifactsPresence(options: {
         applyPresence(target, result.items.length > 0)
       }
       catch (error) {
-        if (permissionDenied(error))
+        // Keep the section mounted while an online probe revalidates a
+        // narrower scope. An inconclusive result cannot validate old rows.
+        const previous = presentWorkerScopes().get(target.workerId)
+        if (permissionDenied(error) || (previous && !includesScope(target, previous)))
           applyPresence(target, false)
       }
     })).then(() => {
@@ -623,9 +626,18 @@ function newer(left: CatalogBoundary, right: CatalogBoundary) {
 
 interface WorkerCatalogPage extends ArtifactCatalogPage {
   query: ArtifactCatalogQuery
-  depth: number
-  oldest?: CatalogBoundary | undefined
+  resume?: { depth: number, oldest: CatalogBoundary } | undefined
   failure?: 'append' | 'refresh' | undefined
+}
+
+function pageExtent(page: WorkerCatalogPage) {
+  const last = page.items.at(-1)
+  return last
+    ? {
+        depth: page.items.length,
+        oldest: boundary(last),
+      }
+    : page.resume
 }
 
 function emptyPage(query: ArtifactCatalogQuery, prior?: WorkerCatalogPage): WorkerCatalogPage {
@@ -633,8 +645,7 @@ function emptyPage(query: ArtifactCatalogQuery, prior?: WorkerCatalogPage): Work
     query,
     items: [],
     nextCursor: '',
-    depth: prior?.depth ?? 0,
-    oldest: prior?.oldest,
+    resume: prior && pageExtent(prior),
   }
 }
 
@@ -650,6 +661,7 @@ function permissionDenied(error: unknown) {
 }
 
 async function refreshWorkerPages(workerId: string, prior: WorkerCatalogPage, append: boolean, signal: AbortSignal): Promise<WorkerCatalogPage> {
+  const extent = pageExtent(prior)
   let cursor = append ? prior.nextCursor : ''
   const items = append
     ? [...prior.items]
@@ -673,15 +685,21 @@ async function refreshWorkerPages(workerId: string, prior: WorkerCatalogPage, ap
     cursor = page.nextCursor
     if (cursor && (cursors.has(cursor) || before === items.length))
       throw new Error('The artifact catalog page did not advance.')
-    if (append || !cursor || !prior.oldest)
+    if (append || !cursor || !extent)
       break
-    if (items.length < prior.depth) {
-      limit = Math.min(50, prior.depth - items.length)
+    if (items.length < extent.depth) {
+      limit = Math.min(50, extent.depth - items.length)
       continue
     }
     const last = boundary(items.at(-1)!)
-    if (!newer(last, prior.oldest))
+    if (!newer(last, extent.oldest))
       break
+    // A reconnect keeps the boundary but drops the old rows. Without
+    // their order there is no estimate of how many arrivals remain.
+    if (!prior.items.length) {
+      limit = 50
+      continue
+    }
     while (priorIndex < prior.items.length && !newer(last, boundary(prior.items[priorIndex]!)))
       priorIndex++
     limit = Math.max(1, Math.min(50, prior.items.length - priorIndex))
@@ -690,16 +708,13 @@ async function refreshWorkerPages(workerId: string, prior: WorkerCatalogPage, ap
     items,
     query: prior.query,
     nextCursor: cursor,
-    depth: items.length,
-    oldest: items.length
-      ? boundary(items.at(-1)!)
-      : undefined,
   }
 }
 
 export interface ArtifactCatalogControllerOptions {
   workspaceId: Accessor<string>
   beforeEntriesChange?: () => () => void
+  onWorkerRefresh?: (workerId: string) => void
   workers: Accessor<readonly ArtifactCatalogWorkerTarget[]>
   visible?: Accessor<boolean> | undefined
   loadErrorMessage: string
@@ -717,7 +732,7 @@ export function createArtifactCatalogController(opts: ArtifactCatalogControllerO
   const [denied, setDenied] = createSignal(new Set<string>())
   const [loading, setLoading] = createSignal(false)
   const [loadingMore, setLoadingMore] = createSignal(false)
-  const [settledTick, setSettledTick] = createSignal(0)
+  const [session, resetSession] = createSignal(0)
   const isVisible = () => opts.visible?.() ?? true
   const workers = createMemo(opts.workers, [], { equals: sameWorkerTargets })
   const [labels, setLabels] = createSignal(new Map<string, string | undefined>())
@@ -790,7 +805,7 @@ export function createArtifactCatalogController(opts: ArtifactCatalogControllerO
     }
   }
 
-  type RefreshWaiter = (succeeded: boolean) => void
+  type RefreshWaiter = (canLocate: boolean) => void
   interface WorkerRead {
     controller: AbortController
     request: number
@@ -878,11 +893,7 @@ export function createArtifactCatalogController(opts: ArtifactCatalogControllerO
   onCleanup(onStorageAccountChange(() => {
     abort()
     clearAccess()
-    commit(new Map(workers().map(worker => [
-      worker.workerId,
-      emptyPage(queryForTarget(worker)),
-    ])), true)
-    lastFilter = ''
+    resetSession(value => value + 1)
   }))
 
   async function loadPage(append: boolean) {
@@ -935,7 +946,6 @@ export function createArtifactCatalogController(opts: ArtifactCatalogControllerO
           workerId,
           request,
           page,
-          succeeded: true,
         }
       }
       catch (error) {
@@ -950,32 +960,49 @@ export function createArtifactCatalogController(opts: ArtifactCatalogControllerO
           workerId,
           request,
           page: { ...prior, failure },
-          succeeded: false,
         }
       }
     }))
     if (current !== load)
       return
     const next = new Map(pages())
-    const succeeded = new Set<string>()
+    const settled = new Set<string>()
     for (const result of results) {
       if (result && reads.has(result.workerId) && !denied().has(result.workerId)
         && result.request >= (decisions.get(result.workerId) ?? 0)) {
         next.set(result.workerId, result.page)
-        if (result.succeeded)
-          succeeded.add(result.workerId)
+        settled.add(result.workerId)
       }
     }
     batch(() => {
       commit(next)
       clearLoad()
-      setSettledTick(n => n + 1)
       if (dirty.size)
         void loadPage(false)
     })
     for (const [id, read] of reads) {
+      if (!append && settled.has(id) && !next.get(id)?.failure)
+        opts.onWorkerRefresh?.(id)
       for (const waiter of read.waiters)
-        waiter(succeeded.has(id))
+        waiter(settled.has(id))
+    }
+  }
+
+  async function findExactArtifact(workerId: string, artifactId: string, signal: AbortSignal) {
+    const request = nextRequest()
+    try {
+      const page = await fetchArtifactCatalogPage(workerId, {
+        scope: ArtifactListScope.SCOPED,
+        artifactIds: [artifactId],
+        includeHidden: true,
+        limit: 1,
+      }, { signal })
+      return page.items.find(item => item.latest?.revision?.ref?.artifactId === artifactId)
+    }
+    catch (error) {
+      if (!signal.aborted && permissionDenied(error))
+        denyWorker(workerId, request)
+      throw error
     }
   }
 
@@ -1008,6 +1035,7 @@ export function createArtifactCatalogController(opts: ArtifactCatalogControllerO
     const workspace = opts.workspaceId()
     const selected = workerFilter()
     const filter = JSON.stringify([
+      session(),
       selected,
       scope(),
       debouncedSearch(),
@@ -1134,8 +1162,10 @@ export function createArtifactCatalogController(opts: ArtifactCatalogControllerO
     setScope,
     workerFilter,
     selectedWorkerOffline,
-    nextRequest,
-    denyWorker,
+    awaitingRows: () => !entries().length && [
+      ...pages().values(),
+    ].some(page => page.resume),
+    findExactArtifact,
     canLocateWorker,
     setWorkerFilter,
     showHidden,
@@ -1148,7 +1178,6 @@ export function createArtifactCatalogController(opts: ArtifactCatalogControllerO
     error,
     loadMoreError,
     partialError,
-    settledTick,
     refreshWorker,
     resetFilters,
     loadMore: () => loadPage(true),

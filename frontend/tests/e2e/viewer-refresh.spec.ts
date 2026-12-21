@@ -258,8 +258,8 @@ test('preserves viewer position in Markdown and follows a new fragment', async (
       expect(afterJump).toHaveLength(2)
       afterJump.forEach((pane, index) => expect(pane.top).toBeGreaterThan(previous[index]!.top))
 
-      const bounds = (await file.boundingBox())!
-      await page.mouse.move(bounds.x + bounds.width / 4, bounds.y + bounds.height / 2)
+      const fileRect = (await file.boundingBox())!
+      await page.mouse.move(fileRect.x + fileRect.width / 4, fileRect.y + fileRect.height / 2)
       await page.mouse.wheel(0, -600)
       await expect.poll(async () => {
         const [rendered, source] = await panePositions(file)

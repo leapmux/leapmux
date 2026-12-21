@@ -1,8 +1,10 @@
 import type { Accessor } from 'solid-js'
 import type { ArtifactAddress, ArtifactRevisionView } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { equals } from '@bufbuild/protobuf'
 import { Code } from '@connectrpc/connect'
 import { batch, createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
 import { workerArtifact } from '~/api/workerRpc'
+import { ArtifactRevisionViewSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { ChannelError } from '~/lib/channelError'
 import { onArtifactHistoryChange } from './artifactHistory'
 
@@ -56,15 +58,19 @@ export function useArtifactRevisions(opts: UseArtifactRevisionsOptions): Artifac
     setFailed(false)
     const previous = versions()
     const oldest = previous.at(-1)?.revision?.ordinal
-    const collected = new Map((append
-      ? previous
-      : []).map(item => [item.revision?.ref?.revisionId, item]))
+    const prior = new Map(previous.map(item => [item.revision?.ref?.revisionId, item]))
+    const collected = append
+      ? prior
+      : new Map<string, ArtifactRevisionView>()
     let cursor = before
     try {
       for (;;) {
-        const limit = !append && oldest && cursor > oldest
-          ? Math.min(25, Number(cursor - oldest))
-          : 25
+        // Refresh the loaded range in larger pages without expanding a short history.
+        const limit = append || !oldest
+          ? 25
+          : cursor > oldest
+            ? Math.min(100, Number(cursor - oldest))
+            : Math.min(100, Math.max(25, previous.length))
         const result = await workerArtifact.listArtifactRevisions(worker, {
           address,
           beforeOrdinal: cursor,
@@ -74,8 +80,13 @@ export function useArtifactRevisions(opts: UseArtifactRevisionsOptions): Artifac
           return
         for (const item of result.revisions) {
           const id = item.revision?.ref?.revisionId
-          if (id)
-            collected.set(id, item)
+          if (!id)
+            continue
+          const old = prior.get(id)
+          // Solid keeps the focused menu item mounted when its view is unchanged.
+          collected.set(id, old && equals(ArtifactRevisionViewSchema, old, item)
+            ? old
+            : item)
         }
         const next = result.revisions.length ? result.nextBeforeOrdinal : 0n
         if (cursor > 0n && next >= cursor)

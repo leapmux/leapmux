@@ -47,6 +47,34 @@ describe('useArtifactRevisions', () => {
     active: () => true,
   })
 
+  it('refreshes deep history in larger pages without reading past the previous oldest revision', () => inRoot(async () => {
+    let latest = 150
+    listArtifactRevisions.mockImplementation(async (_, { beforeOrdinal, limit }) => {
+      const start = beforeOrdinal
+        ? Number(beforeOrdinal) - 1
+        : latest
+      const revisions = Array.from({
+        length: Math.min(start, limit),
+      }, (_, i) =>
+        makeRevision('family', String(start - i), BigInt(start - i), 'item'))
+      return { revisions, nextBeforeOrdinal: revisions.at(-1)?.revision?.ordinal ?? 0n }
+    })
+    const state = history()
+    await settle()
+    for (let i = 0; i < 3; i++) {
+      state.loadMore()
+      await settle()
+    }
+    expect(state.versions()).toHaveLength(100)
+    listArtifactRevisions.mockClear()
+    latest++
+    state.retry()
+    await settle()
+    expect(state.versions()).toHaveLength(101)
+    expect(state.earlier()).toBe(51n)
+    expect(listArtifactRevisions.mock.calls.map(([, request]) => request.limit)).toEqual([100, 1])
+  }))
+
   it('retains the oldest loaded ordinal through short pages and a failed refresh', () => inRoot(async () => {
     let latest = 40
     let reject = false

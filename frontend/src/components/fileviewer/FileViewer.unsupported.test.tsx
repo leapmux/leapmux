@@ -432,6 +432,32 @@ describe('FileViewer dispatch with unsupported view', () => {
     expect(downloadImpl).toHaveBeenCalledWith('w-42', '/repo/archive.zip', 'posix', expect.any(Function))
   })
 
+  it('allows an immediate retry after a failed hex request without overlapping the automatic retry', async () => {
+    vi.useFakeTimers()
+    try {
+      const failure = new ChannelError('transport', 'hex read unavailable')
+      const retry = deferred<ReturnType<typeof previewResp>>()
+      statFileImpl.mockResolvedValue(statResp(16))
+      readFileImpl.mockRejectedValueOnce(failure).mockReturnValueOnce(retry.promise)
+      render(() => <FileViewer workerId="one" filePath="/retry.zip" />)
+      await vi.advanceTimersByTimeAsync(0)
+      const button = screen.getByTestId('unsupported-show-anyway-button')
+      fireEvent.click(button)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(showWarnToastMock).toHaveBeenCalledWith('Failed to load preview', failure)
+      fireEvent.click(button)
+      expect(readFileImpl).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(2100)
+      expect(readFileImpl).toHaveBeenCalledTimes(2)
+      retry.resolve(previewResp(new Uint8Array(16)))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(screen.getByTestId('hex-view')).toBeVisible()
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('retries a transient first hex read without losing the Show anyway choice', async () => {
     vi.useFakeTimers()
     try {

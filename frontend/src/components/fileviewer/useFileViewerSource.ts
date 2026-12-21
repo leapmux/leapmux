@@ -1,6 +1,7 @@
 import type { Accessor } from 'solid-js'
 import type { GitModeLoad, ViewerSource, WorkingSnapshot } from './fileViewerSource'
 import { batch, createComputed, createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js'
+import { showWarnToast } from '~/components/common/Toast'
 import { formatErrorMessage } from '~/lib/errors'
 import { isHtmlExt, isImageExt, isLikelyBinaryExt } from '~/lib/fileType'
 import { MAX_FILE_IMAGE_BYTES } from '~/lib/imageBlocks'
@@ -19,7 +20,10 @@ export function useFileViewerSource(options: {
   const [working, setWorking] = createSignal<WorkingSnapshot>()
   const [git, setGit] = createSignal<GitModeLoad>()
   const [error, setError] = createSignal<string | null>(null)
-  const [hex, setHex] = createSignal(false)
+  // A new click can retry a failed request before the next scheduled check.
+  const [hex, setHex] = createSignal(false, {
+    equals: (previous, next) => !previous && !next,
+  })
   const [loadingAnyway, setLoadingAnyway] = createSignal(false)
   const source = options.source
   const gitModeContent = createMemo(() => git()?.content)
@@ -62,6 +66,7 @@ export function useFileViewerSource(options: {
     let timer: ReturnType<typeof setTimeout> | undefined
     let deferred = false
     let resume = true
+    let warnOnFailure = inspect && working()?.bytes === null
 
     // A download owns its selected Git object until the transfer settles.
     function waitForTransfer() {
@@ -103,6 +108,7 @@ export function useFileViewerSource(options: {
           next ??= await readWorkingSnapshot(target, signal, inspect)
           signal.throwIfAborted()
           resume = false
+          warnOnFailure = false
           if (old && old.bytes !== next.bytes)
             options.beforeReplacement()
           const card = next.mode === 'binary' || (next.mode === 'image' && next.totalSize > BigInt(MAX_FILE_IMAGE_BYTES))
@@ -137,6 +143,10 @@ export function useFileViewerSource(options: {
               setWorking(undefined)
               setError(formatErrorMessage(err, 'Failed to load file'))
             })
+          }
+          else if (warnOnFailure) {
+            warnOnFailure = false
+            showWarnToast('Failed to load preview', err)
           }
         }
         else if (!git() || changed || authoritative(err)) {
@@ -179,6 +189,7 @@ export function useFileViewerSource(options: {
 
   return {
     working,
+    comparedWorking: () => git()?.working,
     content,
     viewMode,
     totalSize,
@@ -186,7 +197,6 @@ export function useFileViewerSource(options: {
     gitModeContent,
     showAnyway,
     loadingAnyway,
-    modTime: () => working()?.modTime ?? '',
     loading: () => !working() && !error(),
     handleShowAnyway: () => setHex(true),
     showDownloadView: () => {

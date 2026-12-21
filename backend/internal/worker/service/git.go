@@ -941,7 +941,7 @@ func resolveGitFileDirectory(path string) (directory, lookupPath string, err err
 					return "", "", err
 				}
 				if !target.IsDir() {
-					return "", "", syscall.ENOTDIR
+					break
 				}
 			}
 			suffix, err := filepath.Rel(parent, path)
@@ -949,8 +949,6 @@ func resolveGitFileDirectory(path string) (directory, lookupPath string, err err
 				return "", "", err
 			}
 			return directory, filepath.Join(directory, suffix), nil
-		case !info.Mode().IsRegular():
-			return "", "", syscall.ENOTDIR
 		}
 		next := filepath.Dir(parent)
 		if next == parent {

@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -88,7 +89,8 @@ func testPreviewSpecialFile(t *testing.T, create func(*testing.T, string) func()
 			t.Parallel()
 			_, d, w := setupTestService(t)
 			path := filepath.Join(testutil.ShortTempDir(t, "preview"), "file")
-			remove := create(t, path)
+			remove := sync.OnceFunc(create(t, path))
+			t.Cleanup(remove)
 			run := func(w *testResponseWriter) {
 				if kind == "stat" {
 					dispatch(d, leapmuxv1connect.WorkerFileServiceStatFileProcedure, &leapmuxv1.StatFileRequest{Path: path, RequireRegularFile: true}, w)
@@ -105,11 +107,20 @@ func testPreviewSpecialFile(t *testing.T, create func(*testing.T, string) func()
 			select {
 			case <-done:
 			case <-testutil.DeadlineContext(t).Done():
-				f, err := os.OpenFile(path, os.O_RDWR|syscall.O_NONBLOCK, 0)
+				info, err := os.Lstat(path)
 				require.NoError(t, err)
-				require.NoError(t, f.Close())
-				<-done
-				t.Fatal("preview waited for a FIFO writer")
+				if info.Mode()&os.ModeNamedPipe != 0 {
+					// A late open still needs a writer until dispatch finishes.
+					f, err := os.OpenFile(path, os.O_RDWR|syscall.O_NONBLOCK, 0)
+					require.NoError(t, err)
+					defer func() { assert.NoError(t, f.Close()) }()
+					select {
+					case <-done:
+					case <-testutil.DeadlineContext(t).Done():
+						t.Fatal("preview did not finish after opening the FIFO writer")
+					}
+				}
+				t.Fatal("preview did not reject the special file in time")
 			}
 			remove()
 			require.Empty(t, w.responses)

@@ -5,7 +5,6 @@ import type {
   OpenArtifactTabInfo,
 } from './artifactCatalog'
 import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
-import { Code } from '@connectrpc/connect'
 import { batch, createEffect, createMemo, createSelector, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import { ClippedText } from '~/components/common/ClippedText'
 import { createContextMenuAnchor, DropdownMenu } from '~/components/common/DropdownMenu'
@@ -13,9 +12,8 @@ import { moreHorizontalTrigger } from '~/components/common/moreHorizontalTrigger
 import { PillGroup } from '~/components/common/PillGroup'
 import { showWarnToast } from '~/components/common/Toast'
 import { menuTrigger, sidebarActionsTop } from '~/components/tree/sidebarActions.css'
-import { ArtifactKind, ArtifactListScope } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { ArtifactKind } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { onStorageAccountChange } from '~/lib/browserStorage'
-import { ChannelError } from '~/lib/channelError'
 import { useDocumentVisibility } from '~/lib/documentVisibility'
 import { createOwnedTimers } from '~/lib/ownedTimers'
 import { observeScrollbarWidth } from '~/lib/scrollbarWidth'
@@ -29,7 +27,6 @@ import {
   copyCatalogEntryLink,
   createArtifactCatalogController,
   downloadCatalogArtifact,
-  fetchArtifactCatalogPage,
   formatArtifactAge,
   hideCatalogArtifacts,
   openCatalogEntry,
@@ -79,6 +76,7 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
     workers: () => props.workers,
     visible,
     loadErrorMessage: 'Could not load artifacts.',
+    onWorkerRefresh: refreshPin,
   })
 
   let locateGeneration = 0
@@ -209,33 +207,46 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
       return
     }
     setPendingLocate({ ...target, targetedAttempted: true })
+    void readPin(workerId, artifactId)
+  })
+
+  function refreshPin(workerId: string) {
+    const pin = pinnedEntry()
+    const id = pin?.summary.latest?.revision?.ref?.artifactId
+    if (!pin || pin.workerId !== workerId || !id)
+      return
+    const listed = catalog.entries().find(entry => entry.workerId === workerId && entry.summary.latest?.revision?.ref?.artifactId === id)
+    if (listed) {
+      locateFetchController?.abort()
+      setPinnedEntry(listed)
+    }
+    else {
+      void readPin(workerId, id)
+    }
+  }
+
+  async function readPin(workerId: string, artifactId: string) {
+    locateFetchController?.abort()
     const controller = new AbortController()
     locateFetchController = controller
-    const request = catalog.nextRequest()
-    void fetchArtifactCatalogPage(workerId, {
-      scope: ArtifactListScope.SCOPED,
-      artifactIds: [artifactId],
-      includeHidden: true,
-      limit: 1,
-    }, { signal: controller.signal }).then(
-      (page) => {
-        if (controller.signal.aborted || !valid())
-          return
-        const summary = page.items.find(item => item.latest?.revision?.ref?.artifactId === artifactId)
-        if (summary)
-          setPinnedEntry({ workerId, workerName: props.workers.find(w => w.workerId === workerId)?.workerName, summary })
-        else
-          cancelLocate()
-      },
-      (error) => {
-        if (controller.signal.aborted || !valid())
-          return
-        if (error instanceof ChannelError && error.source === 'rpc' && error.code === Code.PermissionDenied)
-          catalog.denyWorker(workerId, request)
+    try {
+      const summary = await catalog.findExactArtifact(workerId, artifactId, controller.signal)
+      if (controller.signal.aborted || !catalog.canLocateWorker(workerId))
+        return
+      if (summary)
+        setPinnedEntry({ workerId, workerName: props.workers.find(w => w.workerId === workerId)?.workerName, summary })
+      else
         cancelLocate()
-      },
-    )
-  })
+    }
+    catch {
+      if (!controller.signal.aborted && pendingLocate())
+        cancelLocate()
+    }
+    finally {
+      if (locateFetchController === controller)
+        locateFetchController = undefined
+    }
+  }
 
   createEffect(() => {
     props.ref?.({

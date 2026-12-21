@@ -103,7 +103,9 @@ message ReadFileRequest {
   // When true and the file size exceeds the read window
   // (offset + effective limit), the server returns an empty content
   // payload with the file's total_size populated, skipping the actual
-  // bytes. Lets the file viewer detect oversize files (e.g. images we
+  // bytes. Verified previews use the requested or default limit before
+  // the channel cap because they can span multiple replies.
+  // Lets the file viewer detect oversize files (e.g. images we
   // refuse to preview) in a single round trip — combining what would
   // otherwise be a StatFile + ReadFile pair.
   bool meta_only_if_truncated = 4;

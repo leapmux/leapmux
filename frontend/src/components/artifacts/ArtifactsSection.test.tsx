@@ -760,6 +760,69 @@ describe('ArtifactsSection', () => {
     expect(list).not.toHaveBeenCalled()
   })
 
+  it('locates an exact row after an inconclusive list failure on an allowed Worker', async () => {
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(() => {})
+    const list = vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValueOnce(resultFor('first')).mockRejectedValueOnce(new ChannelError('rpc', 'timeout', { code: Code.DeadlineExceeded })).mockResolvedValueOnce(resultFor('deep'))
+    let handle: import('./ArtifactsSection').ArtifactsSectionHandle | undefined
+    render(() => (
+      <ArtifactsSection
+        workers={[
+          { workerId: 'A' },
+        ]}
+        workspaceId="ws"
+        ref={h => handle = h}
+      />
+    ))
+    await settle()
+    handle!.locateArtifact('A', 'deep')
+    await settle()
+    expect(list.mock.calls.at(-1)?.[1].artifactIds).toEqual(['deep'])
+    expect(screen.getByText('deep')).toBeVisible()
+    expect(scroll).toHaveBeenCalledOnce()
+  })
+
+  it('refreshes a pinned family after it leaves the regular list without scrolling again', async () => {
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(() => {})
+    const open = vi.fn()
+    let listed = false
+    let revision = '1'
+    vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async (_, request) => {
+      if (!listed && !request.artifactIds?.includes('deep'))
+        return resultFor('top')
+      const response = resultFor('deep')
+      response.artifacts[0]!.latest!.revision!.ref!.revisionId = revision
+      response.artifacts[0]!.latest!.revision!.title = `Revision ${revision}`
+      return response
+    })
+    let handle: import('./ArtifactsSection').ArtifactsSectionHandle | undefined
+    render(() => (
+      <ArtifactsSection
+        workers={[
+          { workerId: 'A' },
+        ]}
+        workspaceId="ws"
+        ref={h => handle = h}
+        onOpenArtifact={open}
+      />
+    ))
+    await settle()
+    handle!.locateArtifact('A', 'deep')
+    await settle()
+    expect(screen.getByText('Revision 1')).toBeVisible()
+    listed = true
+    revision = '2'
+    invalidateArtifactHistory('A', 'deep')
+    await settle()
+    expect(screen.getByText('Revision 2')).toBeVisible()
+    listed = false
+    revision = '3'
+    invalidateArtifactHistory('A', 'deep')
+    await settle()
+    fireEvent.click(screen.getByText('Revision 3'))
+    expect(open.mock.calls[0]?.[1].ref.revisionId).toBe('3')
+    expect(scroll).toHaveBeenCalledOnce()
+  })
+
   it('waits for the target refresh when only a sibling refresh was running at Locate', async () => {
     const sibling = deferred<ReturnType<typeof resultFor>>()
     const revalidate = deferred<ReturnType<typeof resultFor>>()

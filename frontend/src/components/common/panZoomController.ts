@@ -446,6 +446,18 @@ export function createPanZoomController(options: PanZoomControllerOptions): PanZ
 
   let restorePending = !!options.panState?.point
 
+  function commitGesture(instance: PanzoomObject) {
+    clampPan(instance)
+    if (options.panState && currentFitScale === null) {
+      // Pending geometry must restore the reader's latest gesture, even
+      // when Fit recalculates its scale and resets the live translation.
+      const point = instance.getPan()
+      options.panState.point = point
+      restorePending = true
+      instance.setOptions({ startX: point.x, startY: point.y })
+    }
+  }
+
   function savePan() {
     if (options.panState && pz && currentFitScale !== null && !restorePending)
       options.panState.point = pz.getPan()
@@ -557,8 +569,14 @@ export function createPanZoomController(options: PanZoomControllerOptions): PanZ
     }
     syncedNumericScale = undefined
 
-    if (!forceRefit && !gainedGeometry && sameZoomMode(appliedZoomMode, normalizedMode))
+    if (!forceRefit && !gainedGeometry && sameZoomMode(appliedZoomMode, normalizedMode)) {
+      // A display change can alter the allowed scale without resizing the viewport.
+      if (normalizedMode === 'actual') {
+        reconcileLiveScale()
+        syncTouchAction()
+      }
       return
+    }
 
     const isInitial = !hasAppliedInitialZoom
     const animate = !isInitial && !gainedGeometry && !prefersReducedMotion()
@@ -636,6 +654,8 @@ export function createPanZoomController(options: PanZoomControllerOptions): PanZ
       return
     }
     if (isControlled()) {
+      if (next === 'actual' && getZoom() === 'actual')
+        applyZoom(next)
       options.onZoomChange?.(next)
       return
     }
@@ -729,7 +749,7 @@ export function createPanZoomController(options: PanZoomControllerOptions): PanZ
       isExcludedTarget,
       allowTextSelection: () => allowTextSelection,
       shouldDeferSingleTouch: () => inline && !isZoomedPastFit(),
-      clampPan,
+      clampPan: commitGesture,
       onInteract: options.onInteract,
     })
 
@@ -775,7 +795,7 @@ export function createPanZoomController(options: PanZoomControllerOptions): PanZ
         else {
           pz.zoom(toScale, { animate: false, force: true })
         }
-        clampPan(pz)
+        commitGesture(pz)
         notifyNumericScale(toScale)
         syncTouchAction()
         return
@@ -788,11 +808,11 @@ export function createPanZoomController(options: PanZoomControllerOptions): PanZ
         relative: true,
         animate: false,
       })
-      clampPan(pz)
+      commitGesture(pz)
     }
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!pz)
+      if (!pz || event.defaultPrevented || isExcludedTarget(event.target))
         return
       if (event.ctrlKey || event.metaKey || event.altKey)
         return
@@ -840,7 +860,7 @@ export function createPanZoomController(options: PanZoomControllerOptions): PanZ
               ? -step
               : 0
           pz.pan(dx, dy, { relative: true, animate: !prefersReducedMotion() })
-          clampPan(pz)
+          commitGesture(pz)
           break
         }
         default:

@@ -46,6 +46,7 @@ export interface PierreSurfaceLifecycle {
   paintedKey: Accessor<string | undefined>
   showPlain: Accessor<boolean>
   markPainted: (renderedCacheKey: string | undefined, highlighted: boolean) => void
+  markFailed: () => void
   markInitialRenderSettled: () => void
 }
 
@@ -99,6 +100,14 @@ export function usePierreSurfaceLifecycle(options: PierreSurfaceLifecycleOptions
   const [revealed, setRevealed] = createSignal(false)
   const [needsPrePaintFallback, setNeedsPrePaintFallback] = createSignal(!untrack(active))
 
+  const showFallback = () => {
+    batch(() => {
+      setPaintedKey(undefined)
+      setRevealed(false)
+      setNeedsPrePaintFallback(true)
+    })
+  }
+
   createEffect(() => {
     if (!options.hasContent()) {
       batch(() => {
@@ -108,13 +117,8 @@ export function usePierreSurfaceLifecycle(options: PierreSurfaceLifecycleOptions
       })
       return
     }
-    if (!active()) {
-      batch(() => {
-        setPaintedKey(undefined)
-        setRevealed(false)
-        setNeedsPrePaintFallback(true)
-      })
-    }
+    if (!active())
+      showFallback()
   })
 
   // Unmask an already-painted Pierre host as soon as pause/selection holds lift.
@@ -152,6 +156,7 @@ export function usePierreSurfaceLifecycle(options: PierreSurfaceLifecycleOptions
     paintedKey,
     showPlain,
     markPainted,
+    markFailed: showFallback,
     markInitialRenderSettled,
   }
 }

@@ -292,12 +292,12 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
   }))
   const {
     working,
+    comparedWorking,
     content,
     totalSize,
     viewMode,
     error,
     loading,
-    modTime,
     gitModeContent,
     showAnyway,
     handleShowAnyway,
@@ -312,7 +312,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
 
   // Derived: an image file (by extension or magic-byte sniffing) too large to
   // preview inline. For extension-identified images no bytes are fetched up
-  // front; "Show anyway" triggers the first ReadFile call (or reuses the probe
+  // front. "Show anyway" requests the first bytes (or reuses the probe
   // chunk already fetched for a sniffed extensionless image).
 
   const oversizeImage = createMemo(() => viewMode() === 'image' && totalSize() > MAX_FILE_IMAGE_BYTES)
@@ -370,6 +370,24 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
         })
       }
     },
+  })
+
+  const fileMetadata = createMemo(() => {
+    const file = isWorkingMode()
+      ? working()
+      : comparedWorking()
+    if (file) {
+      return {
+        size: Number(file.totalSize),
+        modTime: file.modTime,
+      }
+    }
+    const ref = refVersion()?.version
+    return ref
+      ? {
+          size: Number(ref.selection.totalSize),
+        }
+      : {}
   })
 
   function transferActive() {
@@ -489,7 +507,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     && (viewMode() === 'markdown' || (viewMode() === 'image' && isSvgExt(ext())))
 
   // The version that a ref mode shows, null when the file does not exist at the ref, or undefined in another state.
-  const refVersion = (): { version: GitVersionRead | null } | undefined => {
+  function refVersion(): { version: GitVersionRead | null } | undefined {
     const loaded = gitModeContent()
     return loaded?.kind === 'ref'
       ? loaded
@@ -912,16 +930,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
                 {...(props.homeDir !== undefined
                   ? { homeDir: props.homeDir }
                   : {})}
-                {...(isWorkingMode()
-                  ? {
-                      size: totalSize(),
-                      modTime: modTime(),
-                    }
-                  : refVersion()?.version
-                    ? {
-                        size: Number(refVersion()!.version!.selection.totalSize),
-                      }
-                    : {})}
+                {...fileMetadata()}
                 selectionCheckout={props.selectionCheckout}
                 allowMention={props.allowMention}
                 triggerClass={styles.viewToggleButton}
@@ -944,7 +953,11 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
           ? loading()
           : gitModePending()}
         >
-          <div class={styles.loadingState} data-testid="file-viewer-loading">Loading...</div>
+          <div class={styles.loadingState} data-testid="file-viewer-loading" role="status">
+            {props.workerOnline === false
+              ? 'The Worker is offline.'
+              : 'Loading...'}
+          </div>
         </Show>
         <Show when={isWorkingMode() && error()}>
           <div class={styles.errorState}>{error()}</div>
@@ -992,8 +1005,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
               {binaryDiffMessage()}
             </div>
           </Show>
-          {/* A binary file draws its git status, which needs no read, so the failure of its read states nothing. */}
-          <Show when={binaryDiffMessage() === null && gitReadFailure()}>
+          <Show when={gitReadFailure()}>
             {message => <div class={styles.errorState}>{message()}</div>}
           </Show>
           <Show when={shownDiff()}>

@@ -229,6 +229,45 @@ describe('artifactCatalog', () => {
     expect(ctrl.workerFilter()).toBe('')
   }))
 
+  it('rebuilds an offline prefix in full pages after a burst of arrivals', () => inRoot(async () => {
+    const [offline, disconnect] = createSignal(false)
+    let count = 51
+    const list = vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async (_, request) => {
+      const first = Number(request.cursor || 0)
+      const end = Math.min(first + request.limit!, count)
+      return page(Array.from({ length: end - first }, (_, i) => String(count - first - i).padStart(3, '0')), end < count
+        ? String(end)
+        : '')
+    })
+    const ctrl = createArtifactCatalogController({
+      workspaceId: () => 'ws',
+      workers: () => [
+        {
+          workerId: 'A',
+          offline: offline(),
+        },
+      ],
+      loadErrorMessage: 'failed',
+    })
+    await settle()
+    expect(ctrl.entries()).toHaveLength(50)
+    disconnect(true)
+    count += 500
+    list.mockClear()
+    list.mockRejectedValueOnce(new Error('offline'))
+    disconnect(false)
+    await settle()
+    expect(ctrl.error()).toBe('failed')
+    list.mockClear()
+    ctrl.triggerRefresh()
+    await settle()
+    expect(ctrl.entries()).toHaveLength(550)
+    expect(list).toHaveBeenCalledTimes(11)
+    await ctrl.loadMore()
+    expect(list.mock.calls.at(-1)?.[1].cursor).toBe('550')
+    expect(ctrl.entries()).toHaveLength(551)
+  }))
+
   it('discards depth and continuation for an effective query changed while the Worker is offline', () => inRoot(async () => {
     const [offline, disconnect] = createSignal(false)
     const list = vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async (_, req) => {
@@ -300,7 +339,6 @@ describe('artifactCatalog', () => {
     expect(ctrl.entries()).toEqual([])
     expect(ctrl.hasMore()).toBe(false)
     expect(ctrl.loadingMore()).toBe(false)
-    ctrl.triggerRefresh()
     await settle()
     expect(ctrl.entries().map(entry => entry.summary.latest?.revision?.title)).toEqual(['new'])
     expect(list.mock.calls[2]?.[1].cursor).toBe('')
@@ -423,6 +461,32 @@ describe('artifactCatalog', () => {
     expect(ctrl.hasMore()).toBe(true)
   }))
 
+  it('keeps the online sidebar mounted while revalidating a narrower scope', () => inRoot(async () => {
+    const [workingDirs, change] = createSignal(['/a', '/b'])
+    const narrowed = deferred<ReturnType<typeof page>>()
+    vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValueOnce(page(['report'])).mockReturnValueOnce(narrowed.promise).mockResolvedValueOnce(page([]))
+    const present = createWorkspaceArtifactsPresence({
+      workspaceId: () => 'ws',
+      openArtifacts: () => new Map(),
+      workers: () => [
+        {
+          workerId: 'A',
+          workingDirs: workingDirs(),
+        },
+      ],
+    })
+    await settle()
+    expect(present()).toBe(true)
+    change(['/a'])
+    expect(present()).toBe(true)
+    narrowed.resolve(page(['report']))
+    await settle()
+    expect(present()).toBe(true)
+    change(['/c'])
+    await settle()
+    expect(present()).toBe(false)
+  }))
+
   it('retains scoped presence across an outage and unverified expansion only while the positive scope survives', () => inRoot(async () => {
     const [dirs, change] = createSignal(['/repo'])
     const [offline, disconnect] = createSignal(false)
@@ -535,7 +599,6 @@ describe('artifactCatalog', () => {
       loadErrorMessage: 'failed',
     })
     await settle()
-    const beforeAppend = ctrl.settledTick()
     const loading = ctrl.loadMore()
     const appendSignal = (worker: string) => list.mock.calls.find(([id, req]) => id === worker && req.cursor)?.[2]?.signal
     expect(appendSignal('A')?.aborted).toBe(false)
@@ -549,9 +612,9 @@ describe('artifactCatalog', () => {
     appendA.resolve(page(['a']))
     await loading
     await settle()
-    expect(ctrl.settledTick()).toBe(beforeAppend + (operation === 'added'
-      ? 2
-      : 1))
+    expect(list.mock.calls.filter(([id]) => id === 'B').map(([, req]) => req.cursor)).toEqual(operation === 'added'
+      ? ['']
+      : ['', 'older-B'])
     expect(ctrl.entries().map(entry => entry.summary.latest?.revision?.title)).toEqual(operation === 'added'
       ? ['z', 'b', 'a']
       : ['z', 'a'])

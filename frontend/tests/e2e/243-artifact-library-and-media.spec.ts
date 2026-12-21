@@ -1093,16 +1093,27 @@ for (const mobile of [false, true]) {
           await loginViaToken(publisher, server.adminToken)
           await openWorkspace(publisher, workspaceId)
           await tabById(publisher, agentId).click()
-          const publish = async (action: string) => {
-            const step = await modelScript.queue({
-              toolCalls: [
-                bashToolCall(AgentProvider.CLAUDE_CODE, `catalog-${action}`, `node catalog.mjs ${action}`),
-              ],
-            }, { text: `Finished ${action}` })
-            await sendMessage(publisher, modelScript.prompt(`Publish the catalog ${action}`))
-            await approveNativeToolsUntil(publisher, async () => (await modelScript.status()).nextStep >= step + 2)
-            await modelScript.waitForSteps(step + 2)
-            await waitForAgentIdle(publisher)
+          // Keep one publishing turn open. Each tool result reaches the model
+          // before the reader requests the next change to the catalog.
+          const actions = [
+            'initial',
+            'update',
+            'while-hidden',
+            'latest',
+          ] as const
+          const firstStep = await modelScript.queue(...actions.map(action => ({
+            gate: action,
+            toolCalls: [
+              bashToolCall(AgentProvider.CLAUDE_CODE, `catalog-${action}`, `node catalog.mjs ${action}`),
+            ],
+          })), { text: 'Catalog published.' })
+          await sendMessage(publisher, modelScript.prompt('Publish the catalog in four steps.'), 'insert')
+          const publish = async (action: typeof actions[number]) => {
+            await modelScript.waitForGate(action)
+            await modelScript.releaseGate(action)
+            const next = firstStep + actions.indexOf(action) + 2
+            await approveNativeToolsUntil(publisher, async () => (await modelScript.status()).nextStep >= next)
+            await modelScript.waitForSteps(next)
           }
           await publish('initial')
           await visibleOnly(page.getByTestId('sidebar-artifacts-expand')).first().click()
@@ -1240,6 +1251,7 @@ for (const mobile of [false, true]) {
           await check(next)
           await body.evaluate(el => el.scrollTop = 0)
           await publish('latest')
+          await waitForAgentIdle(publisher)
           await expect(rows.first()).toContainText(`${prefix}-000-newest`)
           await expect(byTitle('000-newest')).toBeInViewport()
           expect(await body.evaluate(el => el.scrollTop)).toBe(0)
