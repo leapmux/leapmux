@@ -10,6 +10,7 @@ import { createMemo, Show, useContext } from 'solid-js'
 import { getCapabilities, isTunnelAvailable } from '~/api/platformBridge'
 import { RelativeTimeAgo } from '~/components/chat/RelativeTime'
 import { ContextSelectionComposer } from '~/components/common/ContextSelectionActions'
+import { DisabledReasonMenuItem } from '~/components/common/DisabledReasonMenuItem'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { MentionInChatMenuItem } from '~/components/common/MentionInChatMenuItem'
 import { MenuInfoButton } from '~/components/common/MenuInfoRows'
@@ -20,7 +21,7 @@ import { compareWorkerBuild } from '~/lib/buildComparison'
 import { prettifyJson } from '~/lib/jsonFormat'
 import { escapeMarkdownProse } from '~/lib/quoteUtils'
 import { getBackendBuildInfo } from '~/lib/systemInfo'
-import { dangerMenuItem, menuItemStatus } from '~/styles/shared.css'
+import { dangerMenuItem } from '~/styles/shared.css'
 import { formatSshTargetSummary, isSshAuthRequired, isSshHostKeyError, sshHostDisplayName } from './sshHostFormat'
 
 export interface WorkerContextMenuWorker {
@@ -174,7 +175,23 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
 
   const canManagePassword = () => Boolean(getCapabilities().sshInteractiveAuth && props.isLocalGateway)
   const canInteractiveSignIn = () => canManagePassword() && !props.sshHost?.host.config?.nonInteractiveOnly
-  const sshBlocked = () => Boolean(props.gatewayUnavailableReason || props.sshAction?.busy)
+  const sshGatewayDisabledReason = (): string | undefined => {
+    switch (props.gatewayUnavailableReason) {
+      case 'offline':
+        return 'The SSH gateway is offline.'
+      case 'refused':
+        return 'The Hub relay connection is unavailable.'
+      case 'unavailable':
+        return 'The SSH gateway is unavailable.'
+      default:
+        return undefined
+    }
+  }
+  const sshConnectDisabledReason = (): string | undefined =>
+    sshGatewayDisabledReason() ?? (props.sshAction?.busy
+      ? 'SSH connection is in progress.'
+      : undefined)
+  const sshBlocked = () => Boolean(sshConnectDisabledReason())
   const sshConnectLabel = () => {
     const host = props.sshHost?.host
     if (!host)
@@ -306,18 +323,21 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
         {row => (
           <>
             <Show when={hasPrimaryItems()}><hr /></Show>
-            <button type="button" role="menuitem" data-testid="worker-menu-restart" disabled={!!row().availability().restart} onClick={() => row().open('restart')}>
+            <DisabledReasonMenuItem
+              reason={row().availability().restart || undefined}
+              data-testid="worker-menu-restart"
+              onClick={() => row().open('restart')}
+            >
               Restart Worker…
-            </button>
-            <Show when={row().availability().restart}>
-              {reason => <span role="status" class={menuItemStatus}>{reason()}</span>}
-            </Show>
-            <button type="button" role="menuitem" class={dangerMenuItem} data-testid="worker-menu-stop" disabled={!!row().availability().stop} onClick={() => row().open('stop')}>
+            </DisabledReasonMenuItem>
+            <DisabledReasonMenuItem
+              reason={row().availability().stop || undefined}
+              class={dangerMenuItem}
+              data-testid="worker-menu-stop"
+              onClick={() => row().open('stop')}
+            >
               Stop Worker…
-            </button>
-            <Show when={row().availability().stop !== row().availability().restart && row().availability().stop}>
-              {reason => <span role="status" class={menuItemStatus}>{reason()}</span>}
-            </Show>
+            </DisabledReasonMenuItem>
             <Show when={row().availability().verifyKey}>
               {verify => (
                 <button type="button" role="menuitem" onClick={() => verify()()}>
@@ -334,29 +354,22 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
             <Show when={hasBeforeTransport()}>
               <hr />
             </Show>
-            <Show when={props.gatewayUnavailableReason === 'offline'}>
-              <span>Gateway offline</span>
-            </Show>
-            <button
-              type="button"
-              role="menuitem"
+            <DisabledReasonMenuItem
+              reason={sshConnectDisabledReason()}
               data-testid="worker-menu-connect-ssh"
-              disabled={sshBlocked()}
               onClick={() => connect(host())}
             >
               <Show when={props.sshAction?.busy}><Spinner size="xs" /></Show>
               {sshConnectLabel()}
-            </button>
+            </DisabledReasonMenuItem>
             <Show when={isSshActive()}>
-              <button
-                type="button"
-                role="menuitem"
+              <DisabledReasonMenuItem
+                reason={sshGatewayDisabledReason()}
                 data-testid="worker-menu-disconnect-ssh"
-                disabled={!!props.gatewayUnavailableReason}
                 onClick={() => props.sshActions?.onDisconnect(host())}
               >
                 Disconnect SSH
-              </button>
+              </DisabledReasonMenuItem>
             </Show>
             <button
               role="menuitem"

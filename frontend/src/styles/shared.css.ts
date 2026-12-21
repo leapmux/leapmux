@@ -1,7 +1,7 @@
 import { globalStyle, style } from '@vanilla-extract/css'
 import { DESIGN_TOKENS } from '~/generated/contracts/design-tokens'
 import { declareAppLayers } from '~/styles/layers'
-import { breakpoints, composerContainer, iconButtonHover, menuRow } from '~/styles/tokens'
+import { breakpoints, composerContainer, iconButtonHover } from '~/styles/tokens'
 
 const layers = declareAppLayers()
 
@@ -253,15 +253,6 @@ export const overlineProperties = {
 export const menuSectionHeader = style({
   ...overlineProperties,
   padding: '3px 9px 2px',
-})
-
-export const menuItemStatus = style({
-  ...menuRow,
-  flexShrink: 0,
-  maxWidth: '36ch',
-  whiteSpace: 'normal',
-  overflowWrap: 'anywhere',
-  color: 'var(--muted-foreground)',
 })
 
 export const menuItemContent = style({

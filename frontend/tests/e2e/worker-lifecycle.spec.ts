@@ -126,36 +126,24 @@ async function menu(page: Page, workerId: string) {
     await trigger.press('Enter')
   }
   await expect(trigger).toHaveAttribute('aria-expanded', 'true')
-  await expect(row.getByText('Check availability…')).toBeHidden()
+  await expect(row.getByText('Check availability…')).toHaveCount(0)
   return { row, trigger }
 }
 
-for (const hasTouch of [false, true]) {
-  test.describe(hasTouch ? 'touch menu' : 'keyboard menu', () => {
-    test.use({ hasTouch })
-    test('aligns the disabled reason with the Worker action and keeps it readable', async ({ page, leapmuxServer: hub }) => {
-      await openAppAs(page, hub.adminToken)
-      await waitForWorkerPin(page, hub, hub.workerId)
-      if (hasTouch) {
-        await page.setViewportSize({ width: 360, height: 640 })
-        await page.getByRole('button', { name: 'Toggle workspaces' }).tap()
-      }
-      const { row } = await menu(page, hub.workerId)
-      const action = row.getByTestId('worker-menu-restart')
-      const reason = row.getByRole('status').filter({ hasText: 'shares a process' })
-      await expect(action).toBeDisabled()
-      await expect(reason).toBeInViewport({ ratio: 1 })
-      const label = await action.evaluate((el) => {
-        const style = getComputedStyle(el)
-        return { inset: style.paddingInlineStart, size: style.fontSize, color: style.color }
-      })
-      await expect(reason).toHaveCSS('padding-inline-start', label.inset)
-      await expect(reason).toHaveCSS('font-size', label.size)
-      await expect(reason).not.toHaveCSS('color', label.color)
-      expect(await reason.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true)
-    })
-  })
-}
+test('explains disabled Worker lifecycle actions through item tooltips instead of inline status rows', async ({ page, leapmuxServer: hub }) => {
+  await openAppAs(page, hub.adminToken)
+  await waitForWorkerPin(page, hub, hub.workerId)
+  const { row } = await menu(page, hub.workerId)
+  const restart = row.getByTestId('worker-menu-restart')
+  const stop = row.getByTestId('worker-menu-stop')
+  await expect(restart).toBeDisabled()
+  await expect(stop).toBeDisabled()
+  await expect(row.getByRole('status')).toHaveCount(0)
+  await expect(restart).toHaveAccessibleDescription(/shares a process/)
+  await expect(stop).toHaveAccessibleDescription(/shares a process/)
+  await restart.hover({ force: true })
+  await expect(page.getByRole('tooltip')).toContainText('shares a process')
+})
 
 async function review(page: Page, workerId: string, action = 'restart') {
   const { row, trigger } = await menu(page, workerId)
@@ -192,9 +180,10 @@ test('reviews every workspace and replaces only the selected process after a fre
       await waitForWorkerPin(page, hub, workerId)
       await waitForWorkerPin(page, hub, hub.workerId)
       const dev = await menu(page, hub.workerId)
-      await expect(dev.row).toContainText('shares a process')
       await expect(dev.row.getByTestId('worker-menu-stop')).toBeDisabled()
+      await expect(dev.row.getByTestId('worker-menu-stop')).toHaveAccessibleDescription(/shares a process/)
       await expect(dev.row.getByTestId('worker-menu-restart')).toBeDisabled()
+      await expect(dev.row.getByTestId('worker-menu-restart')).toHaveAccessibleDescription(/shares a process/)
       await page.keyboard.press('Escape')
       await withTestWorkspace(server, 'Research', async ({ workspaceId: first }) => {
         await withTestWorkspace(server, 'Production', async ({ workspaceId: second }) => {

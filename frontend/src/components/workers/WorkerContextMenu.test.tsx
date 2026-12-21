@@ -15,7 +15,6 @@ import {
   SshHostStatusSchema,
 } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import * as systemInfo from '~/lib/systemInfo'
-import { menuItemStatus } from '~/styles/shared.css'
 import { WorkerContextMenu } from './WorkerContextMenu'
 
 const showInfoToast = vi.hoisted(() => vi.fn())
@@ -483,7 +482,11 @@ describe('WorkerContextMenu', () => {
       expect(onVerifyKey).not.toHaveBeenCalled()
     })
 
-    it.each(['offline', 'refused', 'unavailable'] as const)('disables only connection actions when the gateway is %s', (reason) => {
+    it.each([
+      ['offline', 'The SSH gateway is offline.'],
+      ['refused', 'The Hub relay connection is unavailable.'],
+      ['unavailable', 'The SSH gateway is unavailable.'],
+    ] as const)('disables only connection actions when the gateway is %s', (reason, description) => {
       const entry = makeSshHost(SshHostState.CONNECTED, 'second')
       const onDisconnect = vi.fn()
       const run = vi.fn()
@@ -508,13 +511,51 @@ describe('WorkerContextMenu', () => {
       ))
       screen.getByRole('button').click()
       for (const item of ['Reconnect SSH', 'Disconnect SSH']) {
-        expect(screen.getByText(item)).toBeDisabled()
-        screen.getByText(item).click()
+        const button = screen.getByRole('menuitem', { name: item })
+        expect(button).toBeDisabled()
+        expect(button).toHaveAccessibleDescription(description)
+        button.click()
       }
       expect(run).not.toHaveBeenCalled()
       expect(onDisconnect).not.toHaveBeenCalled()
-      expect(Boolean(screen.queryByText('Gateway offline'))).toBe(reason === 'offline')
+      expect(screen.queryByText('Gateway offline')).toBeNull()
       expect(screen.getByText('Edit SSH Host…')).toBeEnabled()
+    })
+
+    it('explains why the SSH connect item is disabled while a connection is in progress and prefers gateway unavailability', () => {
+      const entry = makeSshHost(SshHostState.RECONNECTING, 'second')
+      const [reason, setReason] = createSignal<GatewayUnavailableReason>()
+      render(() => (
+        <WorkerContextMenu
+          sshHost={entry}
+          gatewayUnavailableReason={reason()}
+          sshActions={{
+            onConnect: vi.fn(),
+            onVerifyKey: vi.fn(),
+            onDisconnect: vi.fn(),
+            onEdit: vi.fn(),
+            onRemove: vi.fn(),
+          }}
+          sshAction={{
+            kind: 'ssh',
+            menuLabel: 'Reconnect SSH',
+            busy: true,
+            run: vi.fn(),
+          }}
+        />
+      ))
+      screen.getByRole('button').click()
+      const connect = screen.getByRole('menuitem', { name: 'Reconnect SSH' })
+      const disconnect = screen.getByRole('menuitem', { name: 'Disconnect SSH' })
+      expect(connect).toBeDisabled()
+      expect(connect).toHaveAccessibleDescription('SSH connection is in progress.')
+      expect(disconnect).toBeEnabled()
+
+      setReason('offline')
+      expect(connect).toBeDisabled()
+      expect(connect).toHaveAccessibleDescription('The SSH gateway is offline.')
+      expect(disconnect).toBeDisabled()
+      expect(disconnect).toHaveAccessibleDescription('The SSH gateway is offline.')
     })
 
     it('keeps management available when an open SSH menu loses the relay', () => {
@@ -550,12 +591,17 @@ describe('WorkerContextMenu', () => {
       expect(disconnect).toBeEnabled()
 
       setReason('offline')
-      expect(within(menu).getByText('Gateway offline')).toBeVisible()
-      setReason('refused')
-      expect(menu).toBeVisible()
       expect(within(menu).queryByText('Gateway offline')).not.toBeInTheDocument()
       expect(connect).toBeDisabled()
       expect(disconnect).toBeDisabled()
+      expect(connect).toHaveAccessibleDescription('The SSH gateway is offline.')
+      expect(disconnect).toHaveAccessibleDescription('The SSH gateway is offline.')
+      setReason('refused')
+      expect(menu).toBeVisible()
+      expect(connect).toBeDisabled()
+      expect(disconnect).toBeDisabled()
+      expect(connect).toHaveAccessibleDescription('The Hub relay connection is unavailable.')
+      expect(disconnect).toHaveAccessibleDescription('The Hub relay connection is unavailable.')
       connect.click()
       disconnect.click()
       expect(run).not.toHaveBeenCalled()
@@ -895,7 +941,7 @@ describe('WorkerContextMenu', () => {
       }
     })
 
-    it('renders menuItemStatus once when restart and stop share a disabled reason, and twice when they differ', () => {
+    it('attaches disabled lifecycle reasons via DisabledReasonMenuItem without inline status rows', () => {
       const [availability, setAvailability] = createSignal({
         restart: 'This Worker shares a process with the Hub.',
         stop: 'This Worker shares a process with the Hub.',
@@ -919,23 +965,27 @@ describe('WorkerContextMenu', () => {
         />
       ))
       screen.getByRole('button').click()
-      expect(screen.getByTestId('worker-menu-restart')).toBeDisabled()
-      expect(screen.getByTestId('worker-menu-stop')).toBeDisabled()
-      const shared = screen.getAllByRole('status')
-      expect(shared).toHaveLength(1)
-      expect(shared[0]).toHaveTextContent('This Worker shares a process with the Hub.')
-      expect(shared[0]).toHaveClass(menuItemStatus)
+      const restart = screen.getByTestId('worker-menu-restart')
+      const stop = screen.getByTestId('worker-menu-stop')
+      expect(restart).toBeDisabled()
+      expect(stop).toBeDisabled()
+      expect(screen.queryByRole('status')).toBeNull()
+      expect(restart).toHaveAccessibleDescription('This Worker shares a process with the Hub.')
+      expect(stop).toHaveAccessibleDescription('This Worker shares a process with the Hub.')
 
       setAvailability({
-        restart: 'Restart is unavailable for this Worker.',
-        stop: 'Stop is unavailable for this Worker.',
+        restart: 'Restart Desktop to replace this Worker.',
+        stop: 'Stop this Worker on its own device.',
       })
-      const distinct = screen.getAllByRole('status')
-      expect(distinct).toHaveLength(2)
-      expect(distinct[0]).toHaveTextContent('Restart is unavailable for this Worker.')
-      expect(distinct[0]).toHaveClass(menuItemStatus)
-      expect(distinct[1]).toHaveTextContent('Stop is unavailable for this Worker.')
-      expect(distinct[1]).toHaveClass(menuItemStatus)
+      expect(screen.queryByRole('status')).toBeNull()
+      expect(restart).toHaveAccessibleDescription('Restart Desktop to replace this Worker.')
+      expect(stop).toHaveAccessibleDescription('Stop this Worker on its own device.')
+
+      setAvailability({ restart: '', stop: '' })
+      expect(restart).toBeEnabled()
+      expect(stop).toBeEnabled()
+      expect(restart).not.toHaveAttribute('aria-describedby')
+      expect(stop).not.toHaveAttribute('aria-describedby')
     })
   })
 })

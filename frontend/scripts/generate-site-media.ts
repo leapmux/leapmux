@@ -636,7 +636,7 @@ async function captureDialogsAndMenus(
   const workerMenu = page.locator('menu[popover]:visible').first()
   await workerMenu.getByTestId('worker-menu-restart').waitFor()
   await workerMenu.getByTestId('worker-menu-stop').waitFor()
-  await workerMenu.getByText('Check availability…').waitFor({ state: 'hidden' })
+  await workerMenu.getByText('Check availability…').first().waitFor({ state: 'hidden' })
   const gpuRowBox = await requireBox(gpuRow, 'gpu-devbox worker row')
   const workerMenuBox = await requireBox(workerMenu, 'worker context menu')
   const workerUnion = unionRects(gpuRowBox, workerMenuBox)
