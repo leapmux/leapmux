@@ -138,6 +138,9 @@ export async function readWorkerFile(options: {
         path,
         offset: BigInt(offset),
         limit: BigInt(range.end - offset),
+        ...(verifyPreview
+          ? { requireRegularFile: true }
+          : {}),
       }, { signal: pages.signal })
       signal?.throwIfAborted()
       if (page.totalSize !== response.totalSize || (page.modTime && response.modTime && page.modTime !== response.modTime))

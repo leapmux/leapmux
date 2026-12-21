@@ -1,6 +1,6 @@
-import type { HtmlPreviewAnchorHandle } from './ArtifactHtmlPreview'
+import type { FilePreviewState, HtmlPreviewAnchorHandle } from './ArtifactHtmlPreview'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
-import { createSignal } from 'solid-js'
+import { batch, createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MarkdownLocalLinkProvider } from '~/components/chat/markdownLocalLinks'
 import { createRenderReadinessScope } from '~/components/chat/renderReadiness'
@@ -103,6 +103,198 @@ describe('ArtifactHtmlPreview', () => {
     fireEvent.click(run)
     await screen.findByText('Preview running.')
     expect(screen.getByRole('button', { name: 'Stop preview' })).toBeInTheDocument()
+  })
+
+  it.each(['running', 'starting', 'initializing'])('retires a %s file without restarting its scripts', async (phase) => {
+    vi.stubGlobal('Worker', PreviewWorker)
+    PreviewWorker.holdInit = phase === 'initializing'
+    PreviewWorker.holdPreparation = phase === 'starting'
+    const [retired, retire] = createSignal(false)
+    const [visible, show] = createSignal(true)
+    const state: FilePreviewState = {
+      get retired() { return retired() },
+    }
+    const bytes = new TextEncoder().encode('<p>Original</p><input type="text"><script>console.log(1)</script>')
+    render(() => <ArtifactHtmlPreview bytes={bytes} filePreview={state} visible={visible()} />)
+    await waitFor(() => expect(PreviewWorker.instances[0]?.finishInit).toBeDefined())
+    const worker = PreviewWorker.instances[0]!
+    if (phase !== 'initializing') {
+      fireEvent.click(await screen.findByRole('button', { name: 'Run preview' }))
+      if (phase === 'running') {
+        await screen.findByText('Preview running.')
+        fireEvent.input(previewRoot().querySelector('input')!, {
+          target: { value: 'x' },
+        })
+        await waitFor(() => expect(worker.inputRequests).toHaveLength(1))
+        worker.port!.postMessage({
+          ...worker.inputRequests[0],
+          type: 'patch',
+          ops: [
+            { nodeId: 'n0', text: 'Patched' },
+          ],
+        })
+        worker.port!.postMessage({ ...worker.inputRequests[0], type: 'done' })
+        await waitFor(() => expect(previewRoot().textContent).toContain('Patched'))
+      }
+    }
+    retire(true)
+    expect(worker.terminate).toHaveBeenCalledOnce()
+    worker.finishInit?.()
+    worker.finishPreparation?.()
+    show(false)
+    show(true)
+    expect(PreviewWorker.instances).toHaveLength(1)
+    expect(screen.queryByRole('button', { name: /preview/iu })).toBeNull()
+    expect(previewRoot().textContent).not.toContain('Patched')
+    if (phase !== 'initializing')
+      expect(previewRoot().textContent).toContain('Original')
+    else
+      expect(previewRoot().querySelector('p')).toBeNull()
+  })
+
+  it('recovers a scriptable file in static Preview and waits for an explicit Run', async () => {
+    vi.stubGlobal('Worker', PreviewWorker)
+    const html = (label: string) => new TextEncoder().encode(`<p>${label}</p><script>console.log('preview')</script>`)
+    const [bytes, setBytes] = createSignal(html('Old'))
+    const [retired, retire] = createSignal(false)
+    const [filePreview, setFilePreview] = createSignal<FilePreviewState>({
+      get retired() { return retired() },
+    })
+    render(() => <ArtifactHtmlPreview bytes={bytes()} filePreview={filePreview()} visible />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Run preview' }))
+    await screen.findByText('Preview running.')
+    retire(true)
+    expect(PreviewWorker.instances[0]!.terminate).toHaveBeenCalledOnce()
+
+    batch(() => {
+      setBytes(html('Recovered'))
+      setFilePreview({ retired: false })
+    })
+    const run = await screen.findByRole('button', { name: 'Run preview' })
+    const recovery = PreviewWorker.instances[1]!
+    expect(previewRoot().querySelector('p')).toHaveTextContent('Recovered')
+    expect(recovery.requests.map(request => request.type)).toEqual(['init'])
+    expect(screen.queryByText('Preview running.')).toBeNull()
+    fireEvent.click(run)
+    await screen.findByText('Preview running.')
+    expect(recovery.requests.map(request => request.type)).toEqual(['init', 'prepare', 'start'])
+  })
+
+  it('waits for static geometry across pending, failed and retired images', async () => {
+    vi.stubGlobal('Worker', PreviewWorker)
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:local')
+    const complete = vi.spyOn(HTMLImageElement.prototype, 'complete', 'get').mockReturnValue(false)
+    const mounted = vi.fn()
+    const [retired, retire] = createSignal(false)
+    const filePreview = {
+      get retired() { return retired() },
+    }
+    const src = btoa(String.fromCharCode(...animatedPng(2)))
+    const bytes = new TextEncoder().encode(`<img src="data:image/png;base64,${src}">`.repeat(2))
+    const view = render(() => <ArtifactHtmlPreview bytes={bytes} visible filePreview={filePreview} onStaticMount={mounted} />)
+    await waitFor(() => expect(previewRoot().querySelectorAll('img')).toHaveLength(2))
+    const images = previewRoot().querySelectorAll('img')
+    fireEvent.load(images[0]!)
+    expect(mounted).not.toHaveBeenCalled()
+    retire(true)
+    expect(mounted).toHaveBeenLastCalledWith(undefined)
+    mounted.mockClear()
+    fireEvent.load(images[0]!)
+    fireEvent.error(images[1]!)
+    expect(mounted).not.toHaveBeenCalled()
+    const retiredImages = previewRoot().querySelectorAll('img')
+    fireEvent.load(retiredImages[1]!)
+    expect(mounted).not.toHaveBeenCalled()
+    fireEvent.error(retiredImages[0]!)
+    expect(mounted).toHaveBeenCalledExactlyOnceWith(previewRoot().host)
+    view.unmount()
+    mounted.mockClear()
+    fireEvent.load(retiredImages[0]!)
+    fireEvent.error(retiredImages[1]!)
+    expect(mounted).not.toHaveBeenCalled()
+    complete.mockRestore()
+  })
+
+  it.each(['file', 'saved'] as const)('accepts cached embedded images in a %s preview', async (kind) => {
+    vi.stubGlobal('Worker', PreviewWorker)
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:local')
+    const complete = vi.spyOn(HTMLImageElement.prototype, 'complete', 'get').mockReturnValue(true)
+    const mounted = vi.fn()
+    const scope = createRenderReadinessScope({ drawsOwnSkeleton: true })
+    const src = btoa(String.fromCharCode(...animatedPng(2)))
+    const bytes = new TextEncoder().encode(`<img src="data:image/png;base64,${src}">`)
+    render(() => (
+      <ArtifactHtmlPreview
+        bytes={bytes}
+        visible
+        readiness={scope}
+        filePreview={kind === 'file'
+          ? { retired: false }
+          : undefined}
+        onStaticMount={mounted}
+      />
+    ))
+    await waitFor(() => expect(previewRoot().querySelector('img')).not.toBeNull())
+    expect(scope.measurable()).toBe(true)
+    expect(mounted).toHaveBeenCalledExactlyOnceWith(previewRoot().host)
+    expect(complete).toHaveBeenCalled()
+    complete.mockRestore()
+  })
+
+  it('notifies the viewer before scrolling to a projected fragment on Enter', async () => {
+    vi.stubGlobal('Worker', PreviewWorker)
+    const onFragmentNavigation = vi.fn()
+    const bytes = new TextEncoder().encode('<a href="#missing">Missing</a><a href="#target">Target</a><h2 id="target">Destination</h2>')
+    render(() => <ArtifactHtmlPreview bytes={bytes} visible onFragmentNavigation={onFragmentNavigation} />)
+    await waitFor(() => expect(previewRoot().querySelectorAll('a')).toHaveLength(2))
+    const [missing, link] = previewRoot().querySelectorAll('a')
+    const target = previewRoot().querySelector('h2')!
+    const scrollToFragment = vi.spyOn(target, 'scrollIntoView').mockImplementation(() => {
+      expect(onFragmentNavigation).toHaveBeenCalledOnce()
+    })
+
+    fireEvent.keyDown(missing!, { key: 'Enter' })
+    expect(onFragmentNavigation).not.toHaveBeenCalled()
+    fireEvent.keyDown(link!, { key: 'Enter' })
+    expect(scrollToFragment).toHaveBeenCalledOnce()
+  })
+
+  it('keeps saved HTML unmeasurable until images settle while anchor navigation is ready', async () => {
+    vi.stubGlobal('Worker', PreviewWorker)
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:local')
+    const complete = vi.spyOn(HTMLImageElement.prototype, 'complete', 'get').mockReturnValue(false)
+    const onAnchorHandle = vi.fn<(handle: HtmlPreviewAnchorHandle) => void>()
+    const mounted = vi.fn()
+    const scope = createRenderReadinessScope({ drawsOwnSkeleton: true })
+    const src = btoa(String.fromCharCode(...animatedPng(2)))
+    const bytes = new TextEncoder().encode(`<h2 id="section">Section</h2><img src="data:image/png;base64,${src}">`)
+    render(() => (
+      <ArtifactHtmlPreview bytes={bytes} visible readiness={scope} onAnchorHandle={onAnchorHandle} onStaticMount={mounted} />
+    ))
+    await waitFor(() => expect(onAnchorHandle.mock.lastCall?.[0].status).toBe('ready'))
+    const image = previewRoot().querySelector('img')!
+    expect(mounted).not.toHaveBeenCalled()
+    fireEvent.error(image)
+    expect(mounted).toHaveBeenCalledExactlyOnceWith(previewRoot().host)
+    expect(scope.measurable()).toBe(true)
+    complete.mockRestore()
+  })
+
+  it('reports static geometry on a fresh and a retired projection', async () => {
+    vi.stubGlobal('Worker', PreviewWorker)
+    const mounted = vi.fn()
+    const [retired, retire] = createSignal(false)
+    const filePreview = {
+      get retired() { return retired() },
+    }
+    const bytes = new TextEncoder().encode('<p>Report</p>')
+    const view = render(() => <ArtifactHtmlPreview bytes={bytes} visible filePreview={filePreview} onStaticMount={mounted} />)
+    await waitFor(() => expect(previewRoot().textContent).toContain('Report'))
+    expect(mounted).toHaveBeenCalledWith(previewRoot().host)
+    retire(true)
+    expect(mounted.mock.calls.filter(([el]) => el)).toHaveLength(2)
+    view.unmount()
+    expect(mounted).toHaveBeenLastCalledWith(undefined)
   })
 
   it('keeps projected controls inert while startup reads their initial state', async () => {

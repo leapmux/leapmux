@@ -1,7 +1,11 @@
 import type { Accessor } from 'solid-js'
 import type { ArtifactAddress, ArtifactRevisionView } from '~/generated/proto/leapmux/v1/artifact_pb'
-import { createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
+import { equals } from '@bufbuild/protobuf'
+import { Code } from '@connectrpc/connect'
+import { batch, createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
 import { workerArtifact } from '~/api/workerRpc'
+import { ArtifactRevisionViewSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { ChannelError } from '~/lib/channelError'
 import { onArtifactHistoryChange } from './artifactHistory'
 
 export interface UseArtifactRevisionsOptions {
@@ -35,59 +39,103 @@ export function useArtifactRevisions(opts: UseArtifactRevisionsOptions): Artifac
   let current: AbortController | undefined
   let refreshPending = false
 
-  function load(before: bigint, append: boolean) {
+  async function load(before: bigint, append: boolean) {
     if (current || !opts.active())
       return
+    const worker = opts.workerId()
+    const selected = opts.address()
+    const artifactId = selected.ref?.artifactId
+    if (!artifactId)
+      return
+    // Family history stays accessible when the selected revision disappears.
+    const address = {
+      source: selected.source,
+      ref: { artifactId },
+    }
     const controller = new AbortController()
     current = controller
     setLoading(true)
     setFailed(false)
-    void workerArtifact.listArtifactRevisions(
-      opts.workerId(),
-      {
-        address: opts.address(),
-        beforeOrdinal: before,
-      },
-      { signal: controller.signal },
-    ).then(
-      (result) => {
+    const previous = versions()
+    const oldest = previous.at(-1)?.revision?.ordinal
+    const prior = new Map(previous.map(item => [item.revision?.ref?.revisionId, item]))
+    const collected = append
+      ? prior
+      : new Map<string, ArtifactRevisionView>()
+    let cursor = before
+    try {
+      for (;;) {
+        // Refresh the loaded range in larger pages without expanding a short history.
+        const limit = append || !oldest
+          ? 25
+          : cursor > oldest
+            ? Math.min(100, Number(cursor - oldest))
+            : Math.min(100, Math.max(25, previous.length))
+        const result = await workerArtifact.listArtifactRevisions(worker, {
+          address,
+          beforeOrdinal: cursor,
+          limit,
+        }, { signal: controller.signal })
         if (controller.signal.aborted)
           return
-        setVersions(prev => (append
-          ? [
-              ...prev,
-              ...result.revisions,
-            ]
-          : result.revisions))
-        setEarlier(result.nextBeforeOrdinal)
-      },
-      () => {
-        if (!controller.signal.aborted)
-          setFailed(true)
-      },
-    ).finally(() => {
-      if (current !== controller)
-        return
-      current = undefined
-      setLoading(false)
-      if (refreshPending) {
-        refreshPending = false
-        load(0n, false)
+        for (const item of result.revisions) {
+          const id = item.revision?.ref?.revisionId
+          if (!id)
+            continue
+          const old = prior.get(id)
+          // Solid keeps the focused menu item mounted when its view is unchanged.
+          collected.set(id, old && equals(ArtifactRevisionViewSchema, old, item)
+            ? old
+            : item)
+        }
+        const next = result.revisions.length ? result.nextBeforeOrdinal : 0n
+        if (cursor > 0n && next >= cursor)
+          throw new Error('The revision cursor did not advance.')
+        cursor = next
+        if (append || !oldest || cursor <= oldest)
+          break
       }
-    })
+      batch(() => {
+        setVersions([
+          ...collected.values(),
+        ])
+        setEarlier(cursor)
+      })
+    }
+    catch (error) {
+      if (controller.signal.aborted)
+        return
+      batch(() => {
+        if (error instanceof ChannelError && error.source === 'rpc' && (error.code === Code.PermissionDenied || error.code === Code.NotFound)) {
+          setVersions([])
+          setEarlier(0n)
+        }
+        setFailed(true)
+      })
+    }
+    finally {
+      if (current === controller) {
+        current = undefined
+        setLoading(false)
+        if (refreshPending) {
+          refreshPending = false
+          void load(0n, false)
+        }
+      }
+    }
   }
 
   function refresh() {
     if (current)
       refreshPending = true
     else
-      load(0n, false)
+      void load(0n, false)
   }
 
   function loadMore() {
     const cursor = earlier()
     if (cursor > 0n)
-      load(cursor, true)
+      void load(cursor, true)
   }
 
   const sourceKey = createMemo(() => {

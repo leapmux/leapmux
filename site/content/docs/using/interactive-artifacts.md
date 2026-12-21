@@ -28,9 +28,11 @@ Draw a Mermaid flowchart that shows a CI job moving from the queue to a runner, 
 Click Turn into artifact on an inline diagram or table to version it, compare revisions, or export offline HTML.
 {{< /tip-of-the-day >}}
 
-A single visual can appear inline in Chat. Select **Turn into artifact** to save it on demand and inspect it in an artifact tab inside the same tile (once saved, the action switches to **Open in tab**). For Mermaid diagrams, **Turn into artifact** sits directly inside the diagram card's header toolbar. The version pill lists available versions. Open a newer revision to compare it with the one you already have open. Use **Message** (or the back-to-message icon on narrow screens) to return to the source when it is available.
+A single visual can appear inline in Chat. Select **Turn into artifact** to save it on demand and inspect it in an artifact tab inside the same tile (once saved, the action switches to **Open in tab**). For Mermaid diagrams, **Turn into artifact** sits directly inside the diagram card's header toolbar. The **Version** menu lists available revisions. A newer revision updates the menu and adds **View revision N** to the header. The current revision stays open until you choose another. Use **Message** (or the back-to-message icon on narrow screens) to return to the source when it is available.
 
 {{< screenshot src="interactive-artifacts" alt="A saved Mermaid diagram in a LeapMux artifact tab with version, source, and download controls" >}}
+
+When switching revisions of the same artifact, each view keeps its own reading position within the new scroll range. Image **Preview** and **Compare** keep independent zoom and pan settings. **Compare** keeps the same base revision while it remains available and differs from the displayed revision. PDFs keep the zoom and page number. A shorter PDF opens at its last page if the previous page no longer exists.
 
 On a narrow screen, the top bar stays on a single row and **More** holds the save, link, and download actions.
 
@@ -69,6 +71,10 @@ Open any repository file and click Save as artifact to promote it into a version
 {{< /tip-of-the-day >}}
 
 Open the built-in **Artifacts** section in the Right Sidebar to search, filter by kind, switch between the current workspace and all artifacts on the Worker, or click **Expand to tab** to open the full **Artifacts Library** tab with sortable columns, multi-select batch hide, and Undo restore.
+
+Automatic updates, **Refresh**, and returning to the library preserve the loaded pages, sort order, filters, and selections that still match. The first visible row or mobile card stays in place when possible. If it disappears, the library looks for the next remaining item, then the previous one. At the top, new entries appear in the current sort order.
+
+Changing a filter starts a new query. If the selected Worker goes offline, the library keeps the filter and removes that Worker’s unavailable rows. Reconnecting reloads the results through the previous depth. Choose **All workers** to clear the filter. The filter also clears if the Worker leaves the workspace.
 
 To promote a file directly from the file viewer (up to **10 MiB**), use **Save as artifact** in the top-right action bar. If the file path was previously saved as an artifact, LeapMux offers **Save as v(N+1)** alongside **Save as new artifact** and **Add as version…**. Browser tabs also offer explicit save actions for screenshots, element crops, recording frames, downloads, diagnostic reports, and responsive viewport matrices; those items appear in the library with a `Browser · <host>` source label.
 

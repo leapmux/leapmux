@@ -1,7 +1,9 @@
 import type { ArtifactAddress, ArtifactRevisionView } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { Code } from '@connectrpc/connect'
 import { createRoot, createSignal } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { deferred, flush } from '~/test-support/async'
+import { ChannelError } from '~/lib/channelError'
+import { deferred, flush, inRoot, settle } from '~/test-support/async'
 import { invalidateArtifactHistory } from './artifactHistory'
 import { artifactLinkAddress } from './artifactLinks'
 import { useArtifactRevisions } from './useArtifactRevisions'
@@ -34,9 +36,232 @@ function makeRevision(artifactId: string, revisionId: string, ordinal: bigint, t
   } as ArtifactRevisionView
 }
 
-beforeEach(() => listArtifactRevisions.mockReset())
+beforeEach(() => {
+  listArtifactRevisions.mockReset()
+})
 
 describe('useArtifactRevisions', () => {
+  const history = () => useArtifactRevisions({
+    workerId: () => 'worker',
+    address: () => address,
+    active: () => true,
+  })
+
+  it('refreshes deep history in larger pages without reading past the previous oldest revision', () => inRoot(async () => {
+    let latest = 150
+    listArtifactRevisions.mockImplementation(async (_, { beforeOrdinal, limit }) => {
+      const start = beforeOrdinal
+        ? Number(beforeOrdinal) - 1
+        : latest
+      const revisions = Array.from({
+        length: Math.min(start, limit),
+      }, (_, i) =>
+        makeRevision('family', String(start - i), BigInt(start - i), 'item'))
+      return { revisions, nextBeforeOrdinal: revisions.at(-1)?.revision?.ordinal ?? 0n }
+    })
+    const state = history()
+    await settle()
+    for (let i = 0; i < 3; i++) {
+      state.loadMore()
+      await settle()
+    }
+    expect(state.versions()).toHaveLength(100)
+    listArtifactRevisions.mockClear()
+    latest++
+    state.retry()
+    await settle()
+    expect(state.versions()).toHaveLength(101)
+    expect(state.earlier()).toBe(51n)
+    expect(listArtifactRevisions.mock.calls.map(([, request]) => request.limit)).toEqual([100, 1])
+  }))
+
+  it('retains the oldest loaded ordinal through short pages and a failed refresh', () => inRoot(async () => {
+    let latest = 40
+    let reject = false
+    listArtifactRevisions.mockImplementation(async (_, { beforeOrdinal, limit }) => {
+      if (reject && beforeOrdinal)
+        throw new Error('offline')
+      const start = beforeOrdinal
+        ? Number(beforeOrdinal) - 1
+        : latest
+      const count = Math.min(10, limit || 25, start)
+      const revisions = Array.from({ length: count }, (_, i) => makeRevision('family', String(start - i), BigInt(start - i), 'item'))
+      return {
+        revisions,
+        nextBeforeOrdinal: start === count
+          ? 0n
+          : BigInt(start - count + 1),
+      }
+    })
+    const state = history()
+    await settle()
+    for (let page = 0; page < 2; page++) {
+      state.loadMore()
+      await settle()
+    }
+    expect(state.versions()).toHaveLength(30)
+    for (const extra of [2, 28]) {
+      latest += extra
+      invalidateArtifactHistory('worker', 'family')
+      await settle()
+      expect(state.versions().map(v => v.revision?.ordinal)).toEqual(Array.from({ length: latest - 10 }, (_, i) => BigInt(latest - i)))
+      expect(state.earlier()).toBe(11n)
+    }
+    reject = true
+    latest++
+    state.retry()
+    await settle()
+    expect(state.failed()).toBe(true)
+    expect(state.versions()[0]?.revision?.ordinal).toBe(70n)
+    expect(state.earlier()).toBe(11n)
+    reject = false
+    state.retry()
+    await settle()
+    expect(state.versions()).toHaveLength(61)
+  }))
+
+  for (const code of [Code.PermissionDenied, Code.NotFound]) {
+    it.each(['refresh', 'append', 'later'])(`clears denied history on %s with code ${code}`, action => inRoot(async () => {
+      const revision = makeRevision('family', 'revision', 3n, 'Third')
+      const page = {
+        revisions: [revision],
+        nextBeforeOrdinal: 3n,
+      }
+      listArtifactRevisions.mockResolvedValue(page)
+      const state = history()
+      await settle()
+      if (action === 'later') {
+        listArtifactRevisions.mockResolvedValueOnce({
+          revisions: [
+            makeRevision('family', 'four', 4n, 'Fourth'),
+          ],
+          nextBeforeOrdinal: 4n,
+        })
+      }
+      listArtifactRevisions.mockRejectedValueOnce(new ChannelError('rpc', 'access lost', { code }))
+      if (action === 'append')
+        state.loadMore()
+      else
+        state.retry()
+      await settle()
+      expect(state.versions()).toEqual([])
+      expect(state.earlier()).toBe(0n)
+      expect(state.failed()).toBe(true)
+      state.retry()
+      await settle()
+      expect(state.versions()).toEqual([revision])
+    }))
+  }
+
+  it('requests history through the family even after the selected revision disappears', () => inRoot(async () => {
+    let removed = false
+    let failOlderPage = false
+    const third = makeRevision('family', 'revision', 3n, 'Third')
+    const second = makeRevision('family', 'second', 2n, 'Second')
+    const first = makeRevision('family', 'first', 1n, 'First')
+    listArtifactRevisions.mockImplementation(async (_, request) => {
+      if (removed && request.address.ref.revisionId)
+        throw new ChannelError('rpc', 'missing', { code: Code.NotFound })
+      if (request.beforeOrdinal === 2n) {
+        if (failOlderPage)
+          throw new Error('offline')
+        return {
+          revisions: [first],
+          nextBeforeOrdinal: 0n,
+        }
+      }
+      expect(request.beforeOrdinal).toBe(0n)
+      return removed
+        ? {
+            revisions: [second],
+            nextBeforeOrdinal: 2n,
+          }
+        : {
+            revisions: [third],
+            nextBeforeOrdinal: 3n,
+          }
+    })
+    const state = history()
+    await settle()
+    expect(state.versions()).toEqual([third])
+
+    removed = true
+    invalidateArtifactHistory('worker', 'family')
+    await settle()
+    expect(state.versions()).toEqual([second])
+    expect(state.earlier()).toBe(2n)
+    state.loadMore()
+    await settle()
+    expect(state.versions()).toEqual([second, first])
+    expect(state.earlier()).toBe(0n)
+
+    failOlderPage = true
+    invalidateArtifactHistory('worker', 'family')
+    await settle()
+    expect(state.failed()).toBe(true)
+    expect(state.versions()).toEqual([second, first])
+    expect(state.earlier()).toBe(0n)
+    failOlderPage = false
+    state.retry()
+    await settle()
+    expect(state.failed()).toBe(false)
+    expect(state.versions()).toEqual([second, first])
+    expect(state.earlier()).toBe(0n)
+
+    expect(address.ref?.revisionId).toBe('revision')
+    expect(listArtifactRevisions.mock.calls.map(([worker, request]) => ({
+      worker,
+      cursor: request.beforeOrdinal,
+      ref: request.address.ref,
+      source: request.address.source,
+    }))).toEqual([0n, 0n, 2n, 0n, 2n, 0n, 2n].map(cursor => ({
+      worker: 'worker',
+      cursor,
+      ref: { artifactId: 'family' },
+      source: address.source,
+    })))
+  }))
+
+  it('queues one refresh during append and rejects a nonadvancing cursor without a partial commit', () => inRoot(async () => {
+    const version = (n: number) => makeRevision('family', String(n), BigInt(n), 'draft')
+    const first = {
+      revisions: [
+        version(3),
+      ],
+      nextBeforeOrdinal: 3n,
+    }
+    const held = deferred<typeof first>()
+    listArtifactRevisions.mockResolvedValueOnce(first).mockReturnValueOnce(held.promise).mockResolvedValueOnce({
+      revisions: [
+        version(4),
+      ],
+      nextBeforeOrdinal: 4n,
+    }).mockResolvedValueOnce({
+      revisions: [
+        version(3),
+      ],
+      nextBeforeOrdinal: 4n,
+    })
+    const state = history()
+    await settle()
+    state.loadMore()
+    invalidateArtifactHistory('worker')
+    await settle()
+    invalidateArtifactHistory('worker')
+    await settle()
+    held.resolve({
+      revisions: [
+        version(2),
+      ],
+      nextBeforeOrdinal: 2n,
+    })
+    await settle()
+    expect(state.failed()).toBe(true)
+    expect(state.versions().map(item => item.revision?.ordinal)).toEqual([3n, 2n])
+    expect(state.earlier()).toBe(2n)
+    expect(listArtifactRevisions).toHaveBeenCalledTimes(4)
+  }))
+
   it('coalesces a readiness signal and same-family changes during a request', async () => {
     const first = deferred<typeof empty>()
     listArtifactRevisions.mockResolvedValue(empty).mockReturnValueOnce(first.promise)
@@ -69,36 +294,64 @@ describe('useArtifactRevisions', () => {
     dispose()
   })
 
-  it('aborts in-flight requests and drops queued refreshes when hidden', async () => {
-    const first = deferred<typeof empty>()
-    listArtifactRevisions.mockResolvedValue(empty).mockReturnValueOnce(first.promise)
+  it('aborts an append and drops its queued refresh when hidden', () => inRoot(async () => {
+    const newer = makeRevision('family', 'newer', 4n, 'Fourth')
+    const selected = makeRevision('family', 'revision', 3n, 'Third')
+    const older = makeRevision('family', 'older', 2n, 'Second')
+    const initial = {
+      revisions: [selected],
+      nextBeforeOrdinal: 3n,
+    }
+    const append = deferred<typeof initial>()
+    const resumed = deferred<typeof initial>()
+    listArtifactRevisions
+      .mockResolvedValueOnce(initial)
+      .mockReturnValueOnce(append.promise)
+      .mockReturnValueOnce(resumed.promise)
     const [active, setActive] = createSignal(true)
-    let state!: ReturnType<typeof useArtifactRevisions>
-    let dispose!: () => void
-    createRoot((d) => {
-      dispose = d
-      state = useArtifactRevisions({
-        workerId: () => 'worker',
-        address: () => address,
-        active,
-      })
+    const state = useArtifactRevisions({
+      workerId: () => 'worker',
+      address: () => address,
+      active,
     })
-    const signal = listArtifactRevisions.mock.calls[0]![2].signal as AbortSignal
-    expect(state.loading()).toBe(true)
+    await settle()
+    expect(state.versions()).toEqual([selected])
+    state.loadMore()
+    const signal = listArtifactRevisions.mock.calls[1]![2].signal as AbortSignal
 
     invalidateArtifactHistory('worker', 'family')
+    await settle()
+    expect(state.loading()).toBe(true)
+    expect(signal.aborted).toBe(false)
+    expect(listArtifactRevisions).toHaveBeenCalledTimes(2)
     setActive(false)
-    first.resolve(empty)
-    await flush()
     expect(signal.aborted).toBe(true)
     expect(state.loading()).toBe(false)
-    expect(listArtifactRevisions).toHaveBeenCalledTimes(1)
+    expect(state.versions()).toEqual([selected])
+    expect(state.earlier()).toBe(3n)
 
     setActive(true)
-    await flush()
-    expect(listArtifactRevisions).toHaveBeenCalledTimes(2)
-    dispose()
-  })
+    await settle()
+    expect(state.loading()).toBe(true)
+    append.resolve({
+      revisions: [older],
+      nextBeforeOrdinal: 2n,
+    })
+    await settle()
+    expect(state.loading()).toBe(true)
+    expect(state.versions()).toEqual([selected])
+    expect(state.earlier()).toBe(3n)
+
+    resumed.resolve({
+      revisions: [newer, selected],
+      nextBeforeOrdinal: 3n,
+    })
+    await settle()
+    expect(state.loading()).toBe(false)
+    expect(state.versions()).toEqual([newer, selected])
+    expect(state.earlier()).toBe(3n)
+    expect(listArtifactRevisions.mock.calls.map(([, request]) => request.beforeOrdinal)).toEqual([0n, 3n, 0n])
+  }))
 
   it('preserves cached versions across visibility toggles and resets when the artifact changes', async () => {
     const rev2 = makeRevision('family', 'rev-2', 2n, 'V2')

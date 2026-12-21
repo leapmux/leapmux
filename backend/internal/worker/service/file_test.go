@@ -16,6 +16,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/leapmux/leapmux/generated/contracts"
@@ -1890,5 +1891,234 @@ func TestWorkerFileService_LiteralPathSemantics(t *testing.T) {
 		dispatch(d, leapmuxv1connect.WorkerFileServiceStatFileProcedure, &leapmuxv1.StatFileRequest{Path: bad}, bw)
 		require.Len(t, bw.errors, 1)
 		assert.Equal(t, codePermissionDenied, bw.errors[0].code)
+	}
+}
+
+func readVerifiedPage(t *testing.T, d testRPCDispatcher, request *leapmuxv1.ReadFileRequest) *leapmuxv1.ReadFileResponse {
+	t.Helper()
+	w := newTestWriter()
+	dispatch(d, leapmuxv1connect.WorkerFileServiceReadFileProcedure, request, w)
+	require.Empty(t, w.errors)
+	require.Len(t, w.responses, 1)
+	var response leapmuxv1.ReadFileResponse
+	require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &response))
+	info, err := os.Stat(request.GetPath())
+	require.NoError(t, err)
+	assert.Equal(t, info.Size(), response.GetTotalSize())
+	assert.Equal(t, formatModTime(info.ModTime()), response.GetModTime())
+	return &response
+}
+
+func TestReadFilePreviewPrefix(t *testing.T) {
+	t.Parallel()
+	for _, size := range []int{0, 2, 4, 5, contracts.MaxArtifactMarkupBytes + 1} {
+		t.Run(fmt.Sprint(size), func(t *testing.T) {
+			t.Parallel()
+			svc, d, _ := setupTestService(t)
+			svc.MaxMessageSize = 2
+			path := filepath.Join(svc.HomeDir, "log")
+			data := repeatedByte(size, 'a')
+			stamp := time.Unix(1700000000, 0)
+			check := func() {
+				t.Helper()
+				require.NoError(t, os.WriteFile(path, data, 0o600))
+				require.NoError(t, os.Chtimes(path, stamp, stamp))
+				prefix := data[:min(len(data), 4)]
+				digest := sha256.Sum256(prefix)
+				for _, offset := range []int{0, 1, 5} {
+					limit := int64(4)
+					if offset == 0 {
+						limit = 1
+					}
+					response := readVerifiedPage(t, d, &leapmuxv1.ReadFileRequest{Path: path, Offset: int64(offset), Limit: limit, IncludePreviewDigest: true, PreviewPrefixBytes: 4})
+					assert.Equal(t, digest[:], response.GetPreviewSha256())
+					start := min(offset, len(prefix))
+					assert.Equal(t, string(prefix[start:min(start+min(int(limit), 2), len(prefix))]), string(response.GetContent()))
+				}
+			}
+			check()
+			if size > 4 {
+				data[3] = 'x'
+				check()
+				data[4] = 'y'
+				check()
+			}
+		})
+	}
+	for _, prefix := range []int64{-1, contracts.FileReadLimitBytes + 1, math.MaxInt64, 1} {
+		t.Run(fmt.Sprintf("invalid %d", prefix), func(t *testing.T) {
+			t.Parallel()
+			svc, d, w := setupTestService(t)
+			path := filepath.Join(svc.HomeDir, "preview")
+			require.NoError(t, os.WriteFile(path, nil, 0o600))
+			dispatch(d, leapmuxv1connect.WorkerFileServiceReadFileProcedure, &leapmuxv1.ReadFileRequest{Path: path, IncludePreviewDigest: prefix != 1, PreviewPrefixBytes: prefix}, w)
+			require.Empty(t, w.responses)
+			require.Len(t, w.errors, 1)
+			assert.Equal(t, codeInvalidArgument, w.errors[0].code)
+		})
+	}
+}
+
+func TestReadFileVerifiedSizeLimit(t *testing.T) {
+	t.Parallel()
+	for _, limit := range []int64{3, 4} {
+		t.Run(fmt.Sprint(limit), func(t *testing.T) {
+			t.Parallel()
+			svc, d, _ := setupTestService(t)
+			svc.MaxMessageSize = 2
+			path := filepath.Join(svc.HomeDir, "picture")
+			data := []byte("abcd")
+			require.NoError(t, os.WriteFile(path, data, 0o600))
+			response := readVerifiedPage(t, d, &leapmuxv1.ReadFileRequest{Path: path, Limit: limit, MetaOnlyIfTruncated: true, IncludePreviewDigest: true})
+			if limit < 4 {
+				assert.Empty(t, response.GetContent())
+				assert.Empty(t, response.GetPreviewSha256())
+				return
+			}
+			digest := sha256.Sum256(data)
+			assert.Equal(t, digest[:], response.GetPreviewSha256())
+			assert.Equal(t, data[:2], response.GetContent())
+		})
+	}
+}
+
+func TestReadFileAndStatFileReplacedParent(t *testing.T) {
+	t.Parallel()
+	svc, d, _ := setupTestService(t)
+	parent := filepath.Join(svc.HomeDir, "parent")
+	path := filepath.Join(parent, "child")
+	require.NoError(t, os.WriteFile(parent, nil, 0o600))
+	stat := func(path string, regular bool) *testResponseWriter {
+		w := newTestWriter()
+		dispatch(d, leapmuxv1connect.WorkerFileServiceStatFileProcedure, &leapmuxv1.StatFileRequest{Path: path, RequireRegularFile: regular}, w)
+		return w
+	}
+	read := &leapmuxv1.ReadFileRequest{Path: path, IncludePreviewDigest: true}
+	w := newTestWriter()
+	dispatch(d, leapmuxv1connect.WorkerFileServiceReadFileProcedure, read, w)
+	for _, result := range []*testResponseWriter{w, stat(path, true)} {
+		require.Len(t, result.errors, 1)
+		assert.Equal(t, codeNotFound, result.errors[0].code)
+	}
+	require.NoError(t, os.Remove(parent))
+	require.NoError(t, os.Mkdir(parent, 0o700))
+	require.NoError(t, os.WriteFile(path, nil, 0o600))
+	require.Len(t, stat(path, true).responses, 1)
+	assert.Len(t, readVerifiedPage(t, d, read).GetPreviewSha256(), sha256.Size)
+	if runtime.GOOS != "windows" {
+		alias := filepath.Join(parent, "alias")
+		require.NoError(t, os.Symlink(path, alias))
+		read.Path = alias
+		require.Len(t, stat(alias, true).responses, 1)
+		assert.Len(t, readVerifiedPage(t, d, read).GetPreviewSha256(), sha256.Size)
+	}
+	require.Len(t, stat(parent, false).responses, 1)
+	rejected := stat(parent, true)
+	require.Len(t, rejected.errors, 1)
+	assert.Equal(t, codeInvalidArgument, rejected.errors[0].code)
+}
+
+type previewFileInfo struct {
+	fs.FileInfo
+	size int64
+}
+
+func (info previewFileInfo) Size() int64 { return info.size }
+
+type virtualPreviewFile struct {
+	*os.File
+	info fs.FileInfo
+}
+
+func (f virtualPreviewFile) Stat() (fs.FileInfo, error) { return f.info, nil }
+
+func TestPreviewReportedSize(t *testing.T) {
+	t.Parallel()
+	for _, size := range []int64{0, 4096} {
+		t.Run(fmt.Sprint(size), func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "virtual")
+			data := []byte("0123456789")
+			require.NoError(t, os.WriteFile(path, data, 0o600))
+			f, err := os.Open(path)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, f.Close()) })
+			info, err := f.Stat()
+			require.NoError(t, err)
+			reported := previewFileInfo{FileInfo: info, size: size}
+			w := newTestWriter()
+			sendFilePreviewSnapshot(w, virtualPreviewFile{File: f, info: reported}, reported, path, 1, 3, contracts.FileReadLimitBytes)
+			require.Empty(t, w.errors)
+			require.Len(t, w.responses, 1)
+			var response leapmuxv1.ReadFileResponse
+			require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &response))
+			digest := sha256.Sum256(data)
+			assert.Equal(t, digest[:], response.GetPreviewSha256())
+			assert.EqualValues(t, len(data), response.GetTotalSize())
+			assert.Equal(t, data[1:4], response.GetContent())
+		})
+	}
+}
+
+func TestVerifiedReadWindow(t *testing.T) {
+	t.Parallel()
+	svc, d, _ := setupTestService(t)
+	path := filepath.Join(svc.HomeDir, "report")
+	size := int64(contracts.FileReadLimitBytes + 1)
+	require.NoError(t, os.WriteFile(path, repeatedByte(int(size), 'x'), 0o600))
+	for _, test := range []struct {
+		offset, limit int64
+		metadata      bool
+	}{
+		{1, 1, true},
+		{0, 0, true},
+		{0, -1, true},
+		{size - 1, 1, false},
+		{math.MaxInt64, 1, false},
+	} {
+		response := readVerifiedPage(t, d, &leapmuxv1.ReadFileRequest{
+			Path: path, Limit: test.limit, Offset: test.offset, MetaOnlyIfTruncated: true, IncludePreviewDigest: true,
+		})
+		if test.metadata {
+			assert.Len(t, response.GetContent(), 0)
+			assert.Empty(t, response.GetPreviewSha256())
+		} else {
+			assert.Len(t, response.GetPreviewSha256(), sha256.Size)
+			if test.offset < size {
+				assert.Equal(t, []byte("x"), response.GetContent())
+			}
+		}
+	}
+}
+
+func TestReadFilePreviewStability(t *testing.T) {
+	t.Parallel()
+	const size = contracts.MaxArtifactMarkupBytes + 1
+	for _, change := range []string{"truncate", "grow", "touch"} {
+		t.Run(change, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "report")
+			f, err := os.Create(path)
+			require.NoError(t, err)
+			t.Cleanup(func() { assert.NoError(t, f.Close()) })
+			require.NoError(t, f.Truncate(size))
+			info, err := f.Stat()
+			require.NoError(t, err)
+			stamp := info.ModTime()
+			switch change {
+			case "truncate":
+				require.NoError(t, f.Truncate(4095))
+			case "grow":
+				require.NoError(t, f.Truncate(size+1))
+			case "touch":
+				stamp = stamp.Add(time.Minute)
+			}
+			require.NoError(t, os.Chtimes(path, stamp, stamp))
+			w := newTestWriter()
+			sendFilePreviewSnapshot(w, f, info, path, 0, 1, 4096)
+			require.Empty(t, w.responses)
+			require.Len(t, w.errors, 1)
+			assert.EqualValues(t, codes.Aborted, w.errors[0].code)
+		})
 	}
 }

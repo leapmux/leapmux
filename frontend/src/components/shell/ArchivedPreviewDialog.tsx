@@ -49,6 +49,7 @@ export type ArchivedPreviewState
 export interface ArchivedPreviewDialogProps {
   preview: ArchivedPreviewState
   onClose: () => void
+  isViewerWorkerOnline?: ((id: string) => boolean) | undefined
   repoGitStore?: ReturnType<typeof createRepoGitStore> | undefined
   messageContext?: ((workerId: string, agentId: string) => MessageContextResolver | undefined) | undefined
   onRevealOrigin?: ((workerId: string, agentId: string, messageSeq: bigint, messageId: string, signal?: AbortSignal) => boolean | Promise<boolean>) | undefined
@@ -58,6 +59,7 @@ export interface ArchivedPreviewDialogProps {
 const ArchivedFilePreviewDialog: Component<{
   preview: Extract<ArchivedPreviewState, { kind: 'file' }>
   onClose: () => void
+  isViewerWorkerOnline?: ((id: string) => boolean) | undefined
   repoGitStore?: ReturnType<typeof createRepoGitStore> | undefined
   onActivateLocalLink?: ((rawHref: string, source: LocalLinkActivationSource) => void) | undefined
 }> = (props) => {
@@ -101,6 +103,7 @@ const ArchivedFilePreviewDialog: Component<{
         <div class={styles.previewPane}>
           <MarkdownLocalLinkProvider value={localLinkContext}>
             <FileViewer
+              workerOnline={props.isViewerWorkerOnline?.(props.preview.workerId)}
               workerId={props.preview.workerId}
               filePath={props.preview.filePath}
               visible
@@ -192,6 +195,7 @@ export const ArchivedPreviewDialog: Component<ArchivedPreviewDialogProps> = (pro
       >
         {item => (
           <ArchivedFilePreviewDialog
+            isViewerWorkerOnline={props.isViewerWorkerOnline}
             preview={item}
             onClose={props.onClose}
             repoGitStore={props.repoGitStore}

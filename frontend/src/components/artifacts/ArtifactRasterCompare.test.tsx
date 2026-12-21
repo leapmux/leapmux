@@ -4,6 +4,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-li
 import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { workerArtifact } from '~/api/workerRpc'
+import { createRenderReadinessScope } from '~/components/chat/renderReadiness'
 import {
   ArtifactKind,
   ArtifactRepresentation,
@@ -12,8 +13,12 @@ import {
   GetArtifactResponseSchema,
 } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { animatedPng } from '~/test-support/imageBytes'
+import { flushAnimationFrames, parseTransform } from '~/test-support/panZoom'
+import { stubBoundingRect } from '~/test-support/pointer'
 import { stubRasterPoster } from '~/test-support/rasterPoster'
+import { installControllableResizeObserver, triggerResizeObserverFor } from '~/test-support/resizeObserverStub'
 import { ArtifactRasterCompare } from './ArtifactRasterCompare'
+import { artifactFamilyViewState } from './artifactViewState'
 
 function pngWithSize(width: number, height: number): Uint8Array<ArrayBuffer> {
   const bytes = new Uint8Array(45)
@@ -61,6 +66,36 @@ afterEach(() => {
 })
 
 describe('ArtifactRasterCompare', () => {
+  it('keeps the default base when a newer revision arrives', async () => {
+    const bytes = pngWithSize(400, 600)
+    const make = (n: number) => makeView(String(n), BigInt(n), ArtifactKind.IMAGE, 'image/png', bytes.length, 'default-base')
+    const [one, two, three] = [
+      make(1),
+      make(2),
+      make(3),
+    ] as const
+    const [versions, setVersions] = createSignal([two, one])
+    const get = vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: two,
+      chunk: bytes,
+      totalSize: BigInt(bytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+    const body = {
+      revision: one.revision!,
+      origin: undefined,
+      bytes,
+      representation: ArtifactRepresentation.SOURCE,
+    }
+    render(() => <ArtifactRasterCompare workerId="default" body={body} versions={versions()} visible />)
+    await screen.findByTestId('artifact-compare-swipe')
+    const base = screen.getByTestId('artifact-compare-base-select')
+    expect(base).toHaveTextContent('v2')
+    setVersions([three, two, one])
+    expect(base).toHaveTextContent('v2')
+    expect(get).toHaveBeenCalledOnce()
+  })
+
   it('compares two IMAGE revisions across Swipe, Overlay, and Split modes and revokes blob URLs on unmount', async () => {
     const v1Bytes = pngWithSize(1280, 800)
     const v2Bytes = pngWithSize(1280, 840)
@@ -158,6 +193,102 @@ describe('ArtifactRasterCompare', () => {
     expect(images.length).toBe(2)
   })
 
+  it('restores comparison pan only after the larger SVG has loaded', async ({ onTestFinished }) => {
+    const observer = globalThis.ResizeObserver
+    installControllableResizeObserver()
+    onTestFinished(() => {
+      globalThis.ResizeObserver = observer
+    })
+    const bytes = new TextEncoder().encode('<svg/>')
+    const first = makeView('small', 1n, ArtifactKind.SVG, 'image/svg+xml', bytes.length, 'sizes')
+    const second = makeView('large', 2n, ArtifactKind.SVG, 'image/svg+xml', bytes.length, 'sizes')
+    const family = artifactFamilyViewState('svg-worker', 'sizes')
+    family.setState('compareZoom', 'actual')
+    family.comparePan.point = { x: 500, y: 0 }
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: first,
+      chunk: bytes,
+      totalSize: BigInt(bytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+    const body = {
+      revision: second.revision!,
+      origin: undefined,
+      bytes,
+      representation: ArtifactRepresentation.SOURCE,
+    }
+    render(() => <ArtifactRasterCompare workerId="svg-worker" body={body} versions={[second, first]} visible />)
+    const small = await screen.findByRole('img', { name: 'v1 Settings' })
+    const surface = small.closest<HTMLElement>('[data-panzoom-surface]')!
+    const viewport = surface.closest<HTMLElement>('[tabindex="0"]')!
+    stubBoundingRect(viewport, 640, 480)
+    await triggerResizeObserverFor(viewport)
+    for (const [image, width] of [
+      [small, 120],
+      [
+        screen.getByRole('img', { name: 'v2 Settings' }),
+        1024,
+      ],
+    ] as const) {
+      Object.defineProperties(image, {
+        naturalWidth: { value: width },
+        naturalHeight: { value: 600 },
+      })
+      fireEvent.load(image)
+      await flushAnimationFrames()
+    }
+    expect(parseTransform(surface)).toEqual({ scale: 1, x: 500, y: 0 })
+  })
+
+  it.each(['load', 'error', 'hide'] as const)('waits for both SVG dimensions and releases readiness on %s', async (settle) => {
+    const bytes = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg" width="120" height="60"/>')
+    const first = makeView('svg-first', 1n, ArtifactKind.SVG, 'image/svg+xml', bytes.length, 'compare-readiness')
+    const second = makeView('svg-second', 2n, ArtifactKind.SVG, 'image/svg+xml', bytes.length, 'compare-readiness')
+    const current: ArtifactBody = {
+      revision: second.revision!,
+      origin: undefined,
+      bytes,
+      representation: ArtifactRepresentation.SOURCE,
+    }
+    vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: first,
+      chunk: bytes,
+      totalSize: BigInt(bytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+
+    const [visible, setVisible] = createSignal(true)
+    let measurable!: () => boolean
+    render(() => {
+      const scope = createRenderReadinessScope({ drawsOwnSkeleton: true })
+      measurable = scope.measurable
+      return <ArtifactRasterCompare workerId="svg-readiness" body={current} versions={[second, first]} visible={visible()} readiness={scope} />
+    })
+    const baseImage = await screen.findByRole<HTMLImageElement>('img', { name: 'v1 Settings' })
+    const currentImage = screen.getByRole<HTMLImageElement>('img', { name: 'v2 Settings' })
+    expect(measurable()).toBe(false)
+    for (const image of [baseImage, currentImage]) {
+      Object.defineProperties(image, {
+        naturalWidth: { value: 120 },
+        naturalHeight: { value: 60 },
+      })
+    }
+    fireEvent.load(baseImage)
+    expect(measurable()).toBe(false)
+    if (settle === 'load') {
+      fireEvent.load(currentImage)
+      expect(screen.getByTestId('artifact-compare-delta')).toHaveTextContent('(120×60)')
+    }
+    else if (settle === 'error') {
+      fireEvent.error(currentImage)
+      expect(screen.getByRole('status')).toHaveTextContent('This revision cannot be displayed for comparison.')
+    }
+    else {
+      setVisible(false)
+    }
+    expect(measurable()).toBe(true)
+  })
+
   it('shows a status message without rendering a compare viewport when loading the base revision fails', async () => {
     const v1View = makeView('rev-err-1', 1n, ArtifactKind.IMAGE, 'image/png', 24, 'shot-err')
     const v2Bytes = pngWithSize(1280, 840)
@@ -189,69 +320,115 @@ describe('ArtifactRasterCompare', () => {
     expect(screen.queryByTestId('artifact-compare-split')).toBeNull()
   })
 
-  it('switches the base revision via the DropdownMenu without rendering a native select', async () => {
-    const v1Bytes = pngWithSize(800, 600)
-    const v2Bytes = pngWithSize(1024, 768)
-    const v3Bytes = pngWithSize(1280, 840)
-    const v1View = makeView('rev-menu-1', 1n, ArtifactKind.IMAGE, 'image/png', v1Bytes.length, 'shot-menu', 'Initial')
-    const v2View = makeView('rev-menu-2', 2n, ArtifactKind.IMAGE, 'image/png', v2Bytes.length, 'shot-menu', 'Middle')
-    const v3View = makeView('rev-menu-3', 3n, ArtifactKind.IMAGE, 'image/png', v3Bytes.length, 'shot-menu', 'Latest')
-
-    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:menu-compare')
-    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
-    const getArtifact = vi.spyOn(workerArtifact, 'getArtifact').mockImplementation(async (_workerId, req) => {
-      const revId = req.address?.ref?.revisionId
-      if (revId === 'rev-menu-1') {
-        return create(GetArtifactResponseSchema, {
-          view: v1View,
-          chunk: v1Bytes,
-          totalSize: BigInt(v1Bytes.length),
-          representation: ArtifactRepresentation.SOURCE,
-        })
-      }
-      return create(GetArtifactResponseSchema, {
-        view: v2View,
-        chunk: v2Bytes,
-        totalSize: BigInt(v2Bytes.length),
-        representation: ArtifactRepresentation.SOURCE,
-      })
+  it('keeps a paged base and its compare controls through history changes, hiding, and revision switches', async ({ onTestFinished }) => {
+    const originalObserver = globalThis.ResizeObserver
+    installControllableResizeObserver()
+    onTestFinished(() => {
+      globalThis.ResizeObserver = originalObserver
     })
-
-    const currentBody: ArtifactBody = {
-      revision: v3View.revision!,
-      origin: undefined,
-      bytes: v3Bytes,
+    const bytes = pngWithSize(1024, 768)
+    const make = (n: number) => makeView(String(n), BigInt(n), ArtifactKind.IMAGE, 'image/png', bytes.length, 'paged-base', `Revision ${n}`)
+    const views = [
+      make(1),
+      make(2),
+      make(3),
+      make(4),
+    ] as const
+    const [first, second, third, fourth] = views
+    const [versions, setVersions] = createSignal([third, second])
+    const [revision, setRevision] = createSignal(third.revision!)
+    const [visible, setVisible] = createSignal(true)
+    const getArtifact = vi.spyOn(workerArtifact, 'getArtifact').mockImplementation(async (_, req) => create(GetArtifactResponseSchema, {
+      view: views.find(item => item.revision?.ref?.revisionId === req.address?.ref?.revisionId)!,
+      chunk: bytes,
+      totalSize: BigInt(bytes.length),
       representation: ArtifactRepresentation.SOURCE,
-    }
+    }))
 
     const { container } = render(() => (
       <ArtifactRasterCompare
-        workerId="w-1"
-        body={currentBody}
-        versions={[v3View, v2View, v1View]}
-        visible
+        workerId="paged-base-worker"
+        body={{
+          revision: revision(),
+          origin: undefined,
+          bytes,
+          representation: ArtifactRepresentation.SOURCE,
+        }}
+        versions={versions()}
+        visible={visible()}
       />
     ))
 
-    await screen.findByTestId('artifact-compare-swipe')
-    expect(container.querySelector('select')).toBeNull()
-    expect(screen.getByTestId('artifact-compare-delta')).toHaveTextContent('(1024×768 → 1280×840)')
-
+    await screen.findByRole('img', { name: 'v2 Revision 2' })
     const trigger = screen.getByTestId('artifact-compare-base-select')
     expect(trigger.tagName).toBe('BUTTON')
-    expect(trigger).toHaveAttribute('aria-label', 'Base revision')
-    expect(trigger).toHaveTextContent('v2 · Middle')
-
+    expect(container.querySelector('select')).toBeNull()
+    expect(trigger).toHaveTextContent('v2 · Revision 2')
+    setVersions([third, second, first])
     fireEvent.click(trigger)
-    const v2Item = screen.getByRole('menuitemradio', { name: 'v2 · Middle' })
-    const v1Item = screen.getByRole('menuitemradio', { name: 'v1 · Initial' })
-    expect(v2Item).toHaveAttribute('aria-checked', 'true')
-    expect(v1Item).toHaveAttribute('aria-checked', 'false')
+    expect(screen.getByRole('menuitemradio', { name: 'v2 · Revision 2' })).toHaveAttribute('aria-checked', 'true')
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'v1 · Revision 1' }))
+    const measure = async (alt: string) => {
+      const image = await screen.findByRole('img', { name: alt })
+      const surface = image.closest<HTMLElement>('[data-panzoom-surface]')!
+      const viewport = surface.closest<HTMLElement>('[tabindex="0"]')!
+      stubBoundingRect(viewport, 640, 480)
+      await triggerResizeObserverFor(viewport)
+      await flushAnimationFrames()
+      return { image, surface, viewport }
+    }
+    const initial = await measure('v1 Revision 1')
+    fireEvent.click(screen.getByRole('button', { name: 'Actual size (100%)' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
+    fireEvent.wheel(initial.viewport, { deltaX: 40, deltaY: 20 })
+    await flushAnimationFrames()
+    const beforeDivider = parseTransform(initial.surface)
+    const divider = screen.getByTestId('artifact-compare-divider')
+    divider.focus()
+    fireEvent.keyDown(divider, { key: 'ArrowRight' })
+    await flushAnimationFrames()
+    expect(divider).toHaveAttribute('aria-valuenow', '55')
+    expect(parseTransform(initial.surface)).toEqual(beforeDivider)
+    initial.viewport.focus()
+    fireEvent.keyDown(initial.viewport, { key: 'ArrowRight' })
+    await flushAnimationFrames()
+    const transform = parseTransform(initial.surface)
+    expect(transform.x).toBeLessThan(beforeDivider.x)
+    expect(transform.scale).toBe(1.25)
+    expect(transform.x).not.toBe(0)
+    expect(transform.y).not.toBe(0)
+    const initialUrl = initial.image.getAttribute('src')
 
-    fireEvent.click(v1Item)
-    await waitFor(() => expect(screen.getByTestId('artifact-compare-delta')).toHaveTextContent('(800×600 → 1280×840)'))
-    expect(trigger).toHaveTextContent('v1 · Initial')
+    setVersions([fourth, third, second, first])
+    expect(trigger).toHaveTextContent('v1 · Revision 1')
+    expect(screen.getByRole('img', { name: 'v1 Revision 1' })).toBe(initial.image)
+    expect(initial.image).toHaveAttribute('src', initialUrl)
     expect(getArtifact).toHaveBeenCalledTimes(2)
+
+    fireEvent.click(screen.getByRole('radio', { name: 'Overlay' }))
+    fireEvent.input(screen.getByRole('slider', { name: 'Overlay opacity' }), {
+      target: { value: '70' },
+    })
+    setVisible(false)
+    expect(screen.queryByRole('img')).toBeNull()
+    setVisible(true)
+    const restored = await measure('v1 Revision 1')
+    expect(restored.image).not.toBe(initial.image)
+    expect(parseTransform(restored.surface)).toEqual(transform)
+    expect(screen.getByRole('radio', { name: 'Overlay' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByRole('slider', { name: 'Overlay opacity' })).toHaveValue('70')
+
+    setRevision(fourth.revision!)
+    expect(await screen.findByRole('img', { name: 'v4 Revision 4' })).toBeVisible()
+    expect(trigger).toHaveTextContent('v1 · Revision 1')
+    expect(parseTransform(restored.surface)).toEqual(transform)
+    fireEvent.click(screen.getByRole('radio', { name: 'Swipe' }))
+    expect(screen.getByTestId('artifact-compare-divider')).toHaveAttribute('aria-valuenow', '55')
+
+    setRevision(first.revision!)
+    expect(await screen.findByRole('img', { name: 'v4 Revision 4' })).toBeVisible()
+    expect(trigger).toHaveTextContent('v4 · Revision 4')
+    expect(getArtifact.mock.calls.map(([, req]) => req.address?.ref?.revisionId)).toEqual(['2', '1', '4'])
   })
 
   it('shows a status message when a raster revision is corrupt or over the dimension limit', async () => {
@@ -330,6 +507,7 @@ describe('ArtifactRasterCompare', () => {
       representation: ArtifactRepresentation.SOURCE,
     }
     const [visible, setVisible] = createSignal(true)
+    const [versions, setVersions] = createSignal(views)
     const createUrl = vi.spyOn(URL, 'createObjectURL')
     const revoke = vi.spyOn(URL, 'revokeObjectURL')
     stubRasterPoster()
@@ -339,7 +517,7 @@ describe('ArtifactRasterCompare', () => {
       totalSize: BigInt(bytes.length),
       representation: ArtifactRepresentation.SOURCE,
     }))
-    render(() => <ArtifactRasterCompare workerId="w" body={body} versions={views} visible={visible()} />)
+    render(() => <ArtifactRasterCompare workerId="w" body={body} versions={versions()} visible={visible()} />)
     const play = () => screen.getByRole('button', { name: 'Play' })
     const rawUrls = () => createUrl.mock.calls.flatMap(([blob], i) => blob instanceof Blob && blob.size === bytes.length
       ? [createUrl.mock.results[i]!.value]
@@ -347,6 +525,14 @@ describe('ArtifactRasterCompare', () => {
     await screen.findByTestId('artifact-compare-swipe')
     expect(rawUrls()).toHaveLength(0)
     fireEvent.click(play())
+    expect(rawUrls()).toHaveLength(2)
+    const playingImages = screen.getAllByRole('img')
+    const playingUrls = playingImages.map(image => image.getAttribute('src'))
+    const latest = makeView('latest', 4n, ArtifactKind.IMAGE, 'image/png', bytes.length, 'animation', 'Latest')
+    setVersions([latest, ...views])
+    expect(screen.getByRole('button', { name: 'Pause' })).toBeEnabled()
+    expect(screen.getAllByRole('img')).toEqual(playingImages)
+    expect(playingImages.map(image => image.getAttribute('src'))).toEqual(playingUrls)
     expect(rawUrls()).toHaveLength(2)
     fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
     await screen.findByTestId('artifact-compare-swipe')

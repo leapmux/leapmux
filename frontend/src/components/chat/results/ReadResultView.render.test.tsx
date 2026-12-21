@@ -18,6 +18,7 @@ import { _resetSyntaxThemeForTests, setSyntaxTheme } from '~/lib/syntaxThemeStor
 import { holdWorkerReplies, recordWorkerRequests, settleWorkerReplies } from '~/test-support/fakeWorker'
 import { holdPierrePostRender } from '~/test-support/pierrePostRender'
 import { composedTextContent, queryAllComposed, queryComposed } from '~/test-support/shadowDomQueries'
+import { createRenderReadinessScope } from '../renderReadiness'
 import {
   EXPANDED_TEXT_DISPLAY_CHAR_LIMIT,
   EXPANDED_TEXT_DISPLAY_LINE_LIMIT,
@@ -58,6 +59,102 @@ function queryPlainReadGrid(container: HTMLElement) {
 }
 
 describe('ReadResultView', () => {
+  it('reports readiness for the current viewer paint and releases it for empty input or disposal', async () => {
+    await ensureHighlightsWasm()
+    await ensurePierreSurfaceLoaded()
+    const paints = holdPierrePostRender()
+    const [lines, change] = createSignal([
+      { num: 1, text: 'const initial = 1' },
+    ])
+    const [paused, setPaused] = createSignal(false)
+    const scope = createRenderReadinessScope({ drawsOwnSkeleton: true })
+    const view = render(() => (
+      <ReadResultView lines={lines()} filePath="readiness.ts" viewerReadiness={scope} context={{ syntaxHighlightingPaused: paused }} />
+    ))
+    await settleWorkerReplies()
+    expect(paints.pending()).toBeGreaterThan(0)
+    expect(view.container.querySelector('[data-plain-read-grid]')).not.toBeNull()
+    expect(scope.measurable()).toBe(true)
+    paints.releasePending()
+    expect(view.container.querySelector('[data-plain-read-grid]')).toBeNull()
+
+    change([
+      { num: 1, text: 'const older = 2' },
+    ])
+    await settleWorkerReplies()
+    expect(paints.pending()).toBeGreaterThan(0)
+    setPaused(true)
+    change([
+      { num: 1, text: 'const current = 3' },
+    ])
+    expect(scope.replacing()).toBe(true)
+    paints.releaseNext()
+    expect(scope.replacing()).toBe(true)
+    expect(composedTextContent(view.container)).toContain('const older = 2')
+    paints.releasePending()
+    expect(scope.measurable()).toBe(false)
+
+    setPaused(false)
+    await settleWorkerReplies()
+    expect(paints.pending()).toBeGreaterThan(0)
+    expect(scope.measurable()).toBe(false)
+    paints.releasePending()
+    expect(scope.measurable()).toBe(true)
+    expect(composedTextContent(view.container)).toContain('const current = 3')
+
+    change([
+      { num: 1, text: 'const pending = 4' },
+    ])
+    expect(scope.replacing()).toBe(true)
+    change([])
+    expect(scope.measurable()).toBe(true)
+    expect(queryAllComposed(view.container, '[data-line]')).toHaveLength(0)
+    paints.releasePending()
+    expect(scope.measurable()).toBe(true)
+
+    change([
+      { num: 1, text: 'const repopulated = 5' },
+    ])
+    await settleWorkerReplies()
+    paints.releasePending()
+    change([
+      { num: 1, text: 'const disposal = 6' },
+    ])
+    expect(scope.replacing()).toBe(true)
+    view.unmount()
+    expect(scope.measurable()).toBe(true)
+  })
+
+  it('shows current plain lines when a replacement paint fails and recovers on the next paint', async () => {
+    await ensureHighlightsWasm()
+    await ensurePierreSurfaceLoaded()
+    const paints = holdPierrePostRender()
+    const [lines, change] = createSignal([
+      { num: 1, text: 'old' },
+    ])
+    const scope = createRenderReadinessScope()
+    const { container } = render(() => <ReadResultView lines={lines()} viewerReadiness={scope} />)
+    await settleWorkerReplies()
+    paints.releasePending()
+    expect(container.querySelector('[data-plain-read-grid]')).toBeNull()
+    change([
+      { num: 1, text: 'replacement' },
+    ])
+    await settleWorkerReplies()
+    expect(scope.replacing()).toBe(true)
+    paints.emitError()
+    expect(scope.measurable()).toBe(true)
+    expect(queryPlainReadGrid(container).grid).toHaveTextContent('replacement')
+    change([
+      { num: 1, text: 'latest' },
+    ])
+    await settleWorkerReplies()
+    paints.release()
+    expect(scope.measurable()).toBe(true)
+    expect(container.querySelector('[data-plain-read-grid]')).toBeNull()
+    expect(composedTextContent(container)).toContain('latest')
+  })
+
   it('renders zero rows for an empty lines array and one row for a single empty line', async () => {
     const empty = render(() => <ReadResultView lines={[]} filePath="empty.ts" />)
     await settleWorkerReplies()

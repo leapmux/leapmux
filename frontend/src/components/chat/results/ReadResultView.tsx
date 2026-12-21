@@ -2,6 +2,7 @@ import type { SelectedLineRange, SupportedLanguages } from '@pierre/diffs'
 import type { JSX } from 'solid-js'
 import type { NumberedFileLine } from '../model/readFileResult'
 import type { MarkdownRenderContext } from '../renderContext'
+import type { RenderReadiness } from '../renderReadiness'
 import type { TextDisplayLimits } from '../safeTextDisplay'
 import type { LineRange } from '~/lib/linkFragments'
 import type { PierreFileContents } from '~/lib/pierreSurface'
@@ -29,6 +30,7 @@ import {
   plainCodeRow,
 } from '../pierrePlainStyles.css'
 import { shouldPauseSyntaxHighlighting } from '../renderContext'
+import { useRenderReadiness, useReplacingReadiness } from '../renderReadiness'
 import { LIMITED_TEXT_DISPLAY_NOTICE, limitTextLinesForDisplay } from '../safeTextDisplay'
 import { toolResultPrompt } from '../toolStyles.css'
 import { createPierrePrePaintHost, usePierreSurfaceLifecycle } from '../usePierreSurfaceLifecycle'
@@ -185,6 +187,7 @@ function PierreReadBody(props: {
   onUserSelectLines: (range: LineRange | null) => void
   onHostRef: (el: HTMLElement | undefined) => void
   onPainted: (renderedCacheKey: string | undefined, highlighted: boolean) => void
+  onFailed: () => void
   onInitialRenderSettled: () => void
 }): JSX.Element {
   const host = createPierrePrePaintHost(() => props.prePaint)
@@ -244,6 +247,10 @@ function PierreReadBody(props: {
     paused: () => props.paused(),
     selecting: () => props.selecting(),
     onPostRender: (fileContainer, inst) => {
+      if (inst.hasError()) {
+        props.onFailed()
+        return
+      }
       const renderedKey = inst.renderedTarget()?.cacheKey ?? props.file.cacheKey
       const meta = renderedKey === props.file.cacheKey
         ? { lines: props.lines, lineNumWidth: props.lineNumWidth, outputPreview: props.outputPreview }
@@ -255,7 +262,7 @@ function PierreReadBody(props: {
       }
       syncSelectedLines(inst, untrack(props.selectedLines))
       props.onPainted(
-        !inst.hasError() && inst.hasPre() && meta !== undefined
+        inst.hasPre() && meta !== undefined
           ? renderedKey
           : undefined,
         fileContainer.getAttribute('data-pierre-highlighted') === 'true',
@@ -468,6 +475,7 @@ function PlainReadBody(props: {
  * initial pause/selection holds, and unavailable WASM.
  */
 export function ReadResultView(props: {
+  viewerReadiness?: RenderReadiness | undefined
   lines: NumberedFileLine[]
   filePath?: string
   context?: MarkdownRenderContext
@@ -603,6 +611,9 @@ export function ReadResultView(props: {
     }
   })
 
+  useRenderReadiness(() => ({ readiness: props.viewerReadiness }), () => lines().length > 0 && !pierre.showPlain() && !pierre.revealed())
+  useReplacingReadiness(() => ({ readiness: props.viewerReadiness }), () => pierre.active() && pierre.revealed() && pierre.paintedKey() !== fileContents()?.cacheKey)
+
   useReadResultScrollToLine({
     scrollToLine: () => props.scrollToLine,
     hasLines: () => lines().length > 0,
@@ -647,6 +658,7 @@ export function ReadResultView(props: {
                 pierreHostEl = el
               }}
               onPainted={pierre.markPainted}
+              onFailed={pierre.markFailed}
               onInitialRenderSettled={pierre.markInitialRenderSettled}
             />
           )}

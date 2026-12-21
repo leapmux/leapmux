@@ -103,13 +103,20 @@ message ReadFileRequest {
   // When true and the file size exceeds the read window
   // (offset + effective limit), the server returns an empty content
   // payload with the file's total_size populated, skipping the actual
-  // bytes. Lets the file viewer detect oversize files (e.g. images we
+  // bytes. Verified previews use the requested or default limit before
+  // the channel cap because they can span multiple replies.
+  // Lets the file viewer detect oversize files (e.g. images we
   // refuse to preview) in a single round trip — combining what would
   // otherwise be a StatFile + ReadFile pair.
   bool meta_only_if_truncated = 4;
-  // Read the range and digest from the same complete preview snapshot. Files
-  // above the artifact markup limit return size and modification time only.
+  // Read the range and digest from one preview snapshot.
   bool include_preview_digest = 5;
+  // Zero selects the complete preview up to the artifact markup limit.
+  // A positive value selects at most this many leading bytes of any file.
+  // Requires include_preview_digest and cannot exceed the file read limit.
+  int64 preview_prefix_bytes = 6;
+  // Also require a regular file for a range read without a digest.
+  bool require_regular_file = 7;
 }
 
 message ReadFileResponse {
@@ -121,12 +128,14 @@ message ReadFileResponse {
   // need a second round trip to show it; the handler holds the FileInfo
   // already, so it costs no extra syscall.
   string mod_time = 4;
-  // SHA-256 of the complete preview snapshot when requested and available.
+  // SHA-256 of the selected complete or prefix snapshot when available.
   bytes preview_sha256 = 5;
 }
 
 message StatFileRequest {
   string path = 1;
+  // Reject directories and special files when checking viewer metadata.
+  bool require_regular_file = 2;
 }
 
 message StatFileResponse {

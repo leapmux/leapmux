@@ -4,8 +4,11 @@ import { mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { test as base } from './fixtures'
+import { settleFrames, settleTransitions } from './helpers/frames'
+import { encodePng } from './helpers/png'
 import { createTestDirectory } from './helpers/runDirectory'
 import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
+import { solidPngBytes } from './helpers/toolImages'
 import {
   agentTabs,
   assistantBubbles,
@@ -388,4 +391,172 @@ test.describe('mermaid diagrams, carousel blocks, and pan-zoom image viewing', (
 
     await monitors.expectClean()
   })
+  for (const ext of ['svg', 'png']) {
+    test(`preserves viewer position while replacing a decoded ${ext}`, async ({ page, authenticatedWorkspace, modelScript }) => {
+      const path = join(authenticatedWorkspace.workingDir!, 'docs', `swap.${ext}`)
+      const write = (color: string, size = 1600) => {
+        if (ext === 'svg') {
+          writeFileSync(path, `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}">\n${
+            (`<rect width="100" height="100" fill="${color}"/>\n`).repeat(200)}</svg>`)
+        }
+        else {
+          const alternate = encodePng({
+            width: size,
+            height: size,
+            colorType: 0,
+            scanlines: Buffer.alloc((size + 1) * size),
+          })
+          writeFileSync(path, color === 'red'
+            ? solidPngBytes(size, size)
+            : alternate)
+        }
+      }
+      write('red')
+      await sendScriptedMarkdownTurn(page, modelScript, {
+        prompt: 'Link the file.',
+        answer: `Inspect [picture](./docs/swap.${ext}).`,
+      })
+      await assistantBubbles(page).getByRole('button', { name: 'picture' }).click()
+      const viewer = page.locator('[data-testid="file-viewer-content"]:visible')
+      const surface = viewer.locator('[data-panzoom-surface]')
+      const img = surface.locator('img:visible')
+      const transform = () => surface.evaluate((el) => {
+        const m = new DOMMatrixReadOnly(getComputedStyle(el).transform)
+        return {
+          scaleX: m.a,
+          scaleY: m.d,
+          x: m.e,
+          y: m.f,
+        }
+      })
+      const decoded = () => img.evaluate(el => el instanceof HTMLImageElement && el.complete && el.naturalWidth
+        ? el.src
+        : '')
+      await expect.poll(decoded).toMatch(/^blob:/u)
+      await viewer.getByRole('button', { name: 'Actual size (100%)' }).click()
+      await viewer.getByRole('button', { name: 'Zoom in' }).click()
+      await settleFrames(page)
+      await settleTransitions(surface)
+      const stage = viewer.locator('[data-panzoom-stage]')
+      const box = (await stage.boundingBox())!
+      const x = box.x + box.width / 2
+      const y = box.y + box.height / 2
+      await page.mouse.move(x, y)
+      await page.mouse.down()
+      await page.mouse.move(x + 85, y - 50, { steps: 8 })
+      await page.mouse.up()
+      await settleFrames(page)
+      const before = await transform()
+      expect(before.scaleX).toBeCloseTo(1.25, 3)
+      expect(before.scaleY).toBeCloseTo(1.25, 3)
+      expect(before.x).toBeGreaterThan(1)
+      expect(before.y).toBeLessThan(-1)
+      const expectTransform = async () => {
+        const current = await transform()
+        for (const axis of Object.keys(before) as (keyof typeof before)[])
+          expect(current[axis]).toBeCloseTo(before[axis], 3)
+      }
+      const src = await decoded()
+      write('blue')
+      await expect.poll(async () => {
+        const next = await decoded()
+        return next !== '' && next !== src
+      }).toBe(true)
+      await settleFrames(page)
+      const after = await transform()
+      await expectTransform()
+      if (ext === 'svg') {
+        await expect(surface.locator('svg')).toHaveCount(0)
+        const zoomed = async () => {
+          await expect.poll(decoded).toMatch(/^blob:/u)
+          await settleFrames(page)
+          await expectTransform()
+        }
+        const sourcePosition = (top?: number) => viewer.locator('[data-code-view]').evaluate((code, top) => {
+          for (let pane = code.parentElement; pane; pane = pane.parentElement) {
+            if (pane.dataset.testid === 'file-viewer-content')
+              break
+            if (pane.clientHeight <= 0 || pane.scrollHeight <= pane.clientHeight || getComputedStyle(pane).overflowY !== 'auto')
+              continue
+            if (top !== undefined)
+              pane.scrollTop = top
+            return pane.scrollTop
+          }
+          return null
+        }, top)
+        const offsets = [
+          { mode: 'Side-by-side', top: 570, color: 'lime' },
+          { mode: 'Source', top: 930, color: 'cyan' },
+        ]
+        for (const { mode, top, color } of offsets) {
+          await page.getByRole('button', { name: `${mode} view` }).click()
+          if (mode === 'Side-by-side')
+            await zoomed()
+          const line = viewer.locator('[data-line-num="100"]').first()
+          await expect(line).toBeVisible()
+          await settleFrames(page)
+          expect(await sourcePosition(top)).toBe(top)
+          write(color)
+          await expect(line).toContainText(color)
+          await settleFrames(page)
+          await expect.poll(() => sourcePosition()).toBe(top)
+        }
+        for (const { mode, top } of offsets) {
+          await page.getByRole('button', { name: `${mode} view` }).click()
+          await expect(viewer.locator('[data-line-num="100"]').first()).toBeVisible()
+          await settleFrames(page)
+          await expect.poll(() => sourcePosition()).toBe(top)
+        }
+        await page.getByRole('button', { name: 'Rendered view' }).click()
+        await zoomed()
+      }
+
+      const stageContentSize = await stage.evaluate((el) => {
+        const { paddingLeft, paddingRight, paddingTop, paddingBottom } = getComputedStyle(el)
+        return {
+          width: el.clientWidth - Number.parseFloat(paddingLeft) - Number.parseFloat(paddingRight),
+          height: el.clientHeight - Number.parseFloat(paddingTop) - Number.parseFloat(paddingBottom),
+        }
+      })
+      const stageCenterLimit = { x: stageContentSize.width / 2, y: stageContentSize.height / 2 }
+      await stage.dispatchEvent('wheel', { bubbles: true, deltaX: -10000, deltaY: 10000 })
+      await settleFrames(page)
+      const far = await transform()
+      expect(far.x).toBeGreaterThan(stageCenterLimit.x + 1)
+      expect(far.y).toBeLessThan(-stageCenterLimit.y - 1)
+      const replacementSize = 32
+      write('gray', replacementSize)
+      await expect.poll(() => img.evaluate(el => el instanceof HTMLImageElement && el.complete && el.naturalWidth))
+        .toBe(replacementSize)
+      await settleFrames(page)
+      const shrunk = await transform()
+      expect(shrunk.scaleX).toBeCloseTo(before.scaleX, 3)
+      expect(shrunk.scaleY).toBeCloseTo(before.scaleY, 3)
+      // At 125% the remaining half of the 32 px image fits at each edge.
+      expect(Math.abs(shrunk.x - stageCenterLimit.x)).toBeLessThanOrEqual(1)
+      expect(Math.abs(shrunk.y + stageCenterLimit.y)).toBeLessThanOrEqual(1)
+      await expect(img).toBeInViewport()
+      await viewer.getByRole('button', { name: 'Fit to view' }).click()
+      await settleFrames(page)
+      await settleTransitions(surface)
+      const fitted = await transform()
+      const expectedFit = Math.min(stageContentSize.width, stageContentSize.height) / replacementSize
+      expect(Math.abs(fitted.scaleX - expectedFit) * replacementSize).toBeLessThanOrEqual(1)
+      expect(Math.abs(fitted.scaleY - expectedFit) * replacementSize).toBeLessThanOrEqual(1)
+      expect(fitted.x).toBeCloseTo(0, 3)
+      expect(fitted.y).toBeCloseTo(0, 3)
+      await test.info().attach('Image transforms', {
+        body: JSON.stringify({
+          before,
+          after,
+          far,
+          shrunk,
+          fitted,
+          expectedFit,
+          stageCenterLimit,
+        }),
+        contentType: 'application/json',
+      })
+    })
+  }
 })

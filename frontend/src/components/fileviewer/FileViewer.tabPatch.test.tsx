@@ -1,8 +1,9 @@
 import { render } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { workerFile } from '~/api/workerRpc'
 import { platformBridgeFileSaveStubs } from '~/test-support/saveActionsMocks'
-import { readResp } from '~/test-support/workerRpcMocks'
+import { previewResp } from '~/test-support/workerRpcMocks'
 import { FileViewer } from './FileViewer'
 
 // ---------------------------------------------------------------------------
@@ -33,7 +34,9 @@ vi.mock('~/api/workerRpc', () => ({
   },
   workerFile: {
     statFile: vi.fn(),
-    readFile: vi.fn(async () => readResp(PNG_BYTES)),
+    readFile: vi.fn(async (_, request) => previewResp(request.limit === 1n
+      ? PNG_BYTES.slice(0, 1)
+      : PNG_BYTES, PNG_BYTES.length, PNG_BYTES)),
   },
   workerGit: {
     readGitFile: vi.fn(),
@@ -70,6 +73,7 @@ describe('FileViewer under a patch of its tab', () => {
   let originalRevoke: typeof URL.revokeObjectURL
 
   beforeEach(() => {
+    vi.mocked(workerFile.readFile).mockClear()
     createObjectUrl.mockClear()
     revokeObjectUrl.mockClear()
     originalCreate = URL.createObjectURL
@@ -79,11 +83,13 @@ describe('FileViewer under a patch of its tab', () => {
   })
 
   afterEach(() => {
+    vi.useRealTimers()
     URL.createObjectURL = originalCreate
     URL.revokeObjectURL = originalRevoke
   })
 
   it('keeps the image that it shows, and loads it once, when a patch of the tab holds the same file', async () => {
+    vi.useFakeTimers()
     const tabOf = () => ({
       workerId: 'w1',
       filePath: '/repo/logo.png',
@@ -97,11 +103,22 @@ describe('FileViewer under a patch of its tab', () => {
         fileViewMode={tab().fileViewMode}
       />
     ))
-    await vi.waitFor(() => expect(createObjectUrl).toHaveBeenCalledTimes(1))
-    expect(createObjectUrl.mock.calls[0]![0].type).toBe('image/png')
+    await vi.advanceTimersByTimeAsync(0)
+    expect(createObjectUrl).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ type: 'image/png' }))
+    const read = vi.mocked(workerFile.readFile)
+    expect(read).toHaveBeenCalledOnce()
+    expect(read.mock.calls[0]?.[1].limit).toBeGreaterThan(1n)
 
+    await vi.advanceTimersByTimeAsync(500)
     setTab(tabOf())
+    await vi.advanceTimersByTimeAsync(0)
+    expect(read).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(1499)
+    expect(read).toHaveBeenCalledOnce()
+    await vi.advanceTimersByTimeAsync(1)
 
+    expect(read).toHaveBeenCalledTimes(2)
+    expect(read.mock.calls[1]?.[1]).toMatchObject({ limit: 1n, includePreviewDigest: true })
     expect(createObjectUrl).toHaveBeenCalledTimes(1)
     expect(revokeObjectUrl).not.toHaveBeenCalled()
   })

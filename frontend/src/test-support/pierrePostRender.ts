@@ -21,6 +21,10 @@ export interface PierrePostRenderHold {
    * callback without dequeueing the real paint. Throws if none is held.
    */
   emitError: () => void
+  /** Deliver the oldest held callback and keep holding subsequent paints. */
+  releaseNext: () => void
+  /** Deliver all queued callbacks and keep holding subsequent paints. */
+  releasePending: () => void
   /**
    * End the hold and deliver every held callback in capture order.
    * Subsequent `onPostRender` callbacks pass straight through.
@@ -75,6 +79,10 @@ export function holdPierrePostRender(): PierrePostRenderHold {
     }),
   })
 
+  const releasePending = () => {
+    while (held.length > 0)
+      held.shift()!.deliver()
+  }
   return {
     pending: () => held.length,
     emitError: () => {
@@ -83,10 +91,16 @@ export function holdPierrePostRender(): PierrePostRenderHold {
         throw new Error('no held Pierre post-render callback to emit an error for')
       first.emitError()
     },
+    releaseNext: () => {
+      const first = held.shift()
+      if (first === undefined)
+        throw new Error('no held Pierre post-render callback to deliver')
+      first.deliver()
+    },
+    releasePending,
     release: () => {
       holding = false
-      while (held.length > 0)
-        held.shift()!.deliver()
+      releasePending()
     },
   }
 }

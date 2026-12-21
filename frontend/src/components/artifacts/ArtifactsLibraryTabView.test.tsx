@@ -1,19 +1,29 @@
+import type { ArtifactTab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
+import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { workerArtifact } from '~/api/workerRpc'
 import * as toast from '~/components/common/Toast'
 import {
+  ArtifactAddressSchema,
   ArtifactKind,
   ArtifactSummarySchema,
   HideArtifactResponseSchema,
   ListArtifactsResponseSchema,
   UnhideArtifactResponseSchema,
 } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import * as mobileLayout from '~/hooks/useIsMobileLayout'
 import * as clipboard from '~/lib/clipboard'
 import * as systemInfo from '~/lib/systemInfo'
+import { tabKey } from '~/stores/tab.helpers'
+import { deferred, settle } from '~/test-support/async'
 import { hoverForTooltip, stubClipped, stubFitting, unhoverTooltip } from '~/test-support/clipStub'
+import { createManualFrames } from '~/test-support/manualFrames'
+import { artifactEntryKey, createOpenArtifactTabsIndex } from './artifactCatalog'
+import { invalidateArtifactHistory } from './artifactHistory'
+import { libraryRowActive, libraryRowSelected } from './artifactsLibrary.css'
 import { ArtifactsLibraryTabView } from './ArtifactsLibraryTabView'
 
 function summary(opts: {
@@ -62,6 +72,459 @@ afterEach(() => {
 })
 
 describe('ArtifactsLibraryTabView', () => {
+  const workers = [
+    { workerId: 'A' },
+    { workerId: 'B' },
+  ]
+  const item = (id: string, hidden = false) => summary({
+    id,
+    title: id,
+    kind: ArtifactKind.MARKDOWN,
+    hidden,
+  })
+
+  it.each([true, false])('retains a clipped row across unequal heights with mobile=%s', async (mobile) => {
+    vi.spyOn(mobileLayout, 'useIsMobileLayout').mockReturnValue(() => mobile)
+    const ids = ['d', 'c', 'b', 'a']
+    const list = vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async () => create(ListArtifactsResponseSchema, {
+      artifacts: ids.map(id => item(id)),
+    }))
+    const view = render(() => <ArtifactsLibraryTabView visible workers={[workers[0]!]} workspaceId="ws" onOpenArtifact={vi.fn()} />)
+    await settle()
+    const selector = mobile ? '[data-artifact-mobile-row]' : '[data-artifact-row]'
+    const body = view.container.querySelector(mobile ? '[data-testid="artifacts-library-mobile-list"]' : 'table')!.parentElement!
+    Object.defineProperty(body, 'clientHeight', { value: 120 })
+    body.scrollTop = 39
+    body.scrollLeft = 14
+    const frames: FrameRequestCallback[] = []
+    vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation(fn => frames.push(fn))
+    function layout() {
+      let top = 0
+      for (const row of body.querySelectorAll<HTMLElement>(selector)) {
+        const start = top
+        const height = row.textContent?.startsWith('d')
+          ? 32
+          : 48
+        row.getBoundingClientRect = () => new DOMRect(0, start - body.scrollTop, 100, height)
+        top += height
+      }
+    }
+    layout()
+    ids.unshift('e')
+    invalidateArtifactHistory('A')
+    await settle()
+    layout()
+    for (const frame of frames.splice(0))
+      frame(0)
+    expect(list).toHaveBeenCalledTimes(2)
+    expect(body.scrollTop).toBe(87)
+    expect(body.scrollLeft).toBe(14)
+    ids.unshift('f')
+    invalidateArtifactHistory('A')
+    await settle()
+    layout()
+    fireEvent.wheel(body)
+    body.scrollTop = 20
+    for (const frame of frames.splice(0))
+      frame(1)
+    expect(body.scrollTop).toBe(20)
+  })
+
+  it('keeps the clipped row while the only Worker is offline and reconnecting', async () => {
+    const [offline, disconnect] = createSignal(false)
+    const rows = (ids: string[]) => create(ListArtifactsResponseSchema, {
+      artifacts: ids.map(id => item(id)),
+    })
+    const pending = deferred<ReturnType<typeof rows>>()
+    vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValueOnce(rows(['c', 'b', 'a'])).mockReturnValueOnce(pending.promise)
+    const view = render(() => (
+      <ArtifactsLibraryTabView
+        visible
+        workers={[
+          {
+            workerId: 'A',
+            offline: offline(),
+          },
+        ]}
+        workspaceId="ws"
+        onOpenArtifact={vi.fn()}
+      />
+    ))
+    await settle()
+    const body = view.container.querySelector('table')!.parentElement!
+    Object.defineProperty(body, 'clientHeight', { value: 50 })
+    const frames: FrameRequestCallback[] = []
+    vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation(fn => frames.push(fn))
+    function paint() {
+      const list = body.querySelectorAll<HTMLElement>('[data-artifact-row]')
+      if (!list.length)
+        body.scrollTop = 0
+      list.forEach((row, index) => {
+        row.getBoundingClientRect = () => new DOMRect(0, index * 40 - body.scrollTop, 100, 40)
+      })
+      for (const frame of frames.splice(0))
+        frame(0)
+    }
+    paint()
+    body.scrollTop = 48
+    disconnect(true)
+    paint()
+    disconnect(false)
+    paint()
+    pending.resolve(rows(['d', 'c', 'b', 'a']))
+    await settle()
+    paint()
+    expect(body.scrollTop).toBe(88)
+  })
+
+  it('identifies only retained selections on mobile and removes their indicators on Clear', async () => {
+    const [mobile, narrow] = createSignal(false)
+    // eslint-disable-next-line solid/reactivity -- the component tracks the accessor returned by the mock
+    vi.spyOn(mobileLayout, 'useIsMobileLayout').mockReturnValue(mobile)
+    const selected = item('shared')
+    const second = item('second')
+    const other = item('shared')
+    other.latest!.revision!.title = 'Other Worker'
+    const activeTab: ArtifactTab = {
+      id: 'open',
+      type: TabType.ARTIFACT,
+      workspaceId: 'ws',
+      workerId: 'A',
+      artifactAddress: create(ArtifactAddressSchema, { ref: selected.latest!.revision!.ref }),
+    }
+    vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async worker => create(ListArtifactsResponseSchema, {
+      artifacts: worker === 'A'
+        ? [selected, second]
+        : [other],
+    }))
+    const view = render(() => {
+      const openArtifacts = createOpenArtifactTabsIndex(() => [activeTab], () => tabKey(activeTab))
+      return <ArtifactsLibraryTabView visible workers={workers} workspaceId="ws" openArtifacts={openArtifacts()} onOpenArtifact={vi.fn()} />
+    })
+    fireEvent.click(await screen.findByLabelText('Select shared'))
+    fireEvent.click(screen.getByLabelText('Select second'))
+    narrow(true)
+
+    const cards = screen.getByTestId('artifacts-library-mobile-list')
+    const title = (name: string) => within(cards).getByRole('button', { name })
+    const selectedCard = title('shared').closest<HTMLElement>('[data-artifact-mobile-row]')!
+    expect(screen.getByText('2 selected')).toBeVisible()
+    expect(within(cards).queryByRole('checkbox')).toBeNull()
+    expect(within(cards).getAllByText('Selected')).toHaveLength(2)
+    expect(selectedCard).toHaveClass(libraryRowSelected)
+    expect(selectedCard).not.toHaveClass(libraryRowActive)
+    expect(within(selectedCard).getByText('Open')).toBeVisible()
+    expect(title('shared')).toHaveAccessibleDescription('Selected')
+    expect(title('second')).toHaveAccessibleDescription('Selected')
+    expect(title('shared').getAttribute('aria-describedby')).not.toBe(title('second').getAttribute('aria-describedby'))
+    expect(title('Other Worker')).not.toHaveAccessibleDescription('Selected')
+    expect(title('Other Worker').closest('[data-artifact-mobile-row]')).not.toHaveClass(libraryRowSelected)
+
+    const action = within(selectedCard).getByRole('button', { name: 'Download shared' })
+    action.focus()
+    invalidateArtifactHistory('A')
+    await settle()
+    expect(action).toHaveFocus()
+    expect(within(cards).getAllByText('Selected')).toHaveLength(2)
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
+    expect(view.container.querySelectorAll('[data-artifact-mobile-row]')).toHaveLength(3)
+    expect(within(cards).queryByText('Selected')).toBeNull()
+    expect(selectedCard).not.toHaveClass(libraryRowSelected)
+    expect(selectedCard).toHaveClass(libraryRowActive)
+    expect(title('shared')).not.toHaveAttribute('aria-describedby')
+    expect(screen.queryByText('2 selected')).toBeNull()
+  })
+
+  it('restores the same row action after the layout and available actions change', async () => {
+    const [mobile, narrow] = createSignal(false)
+    // eslint-disable-next-line solid/reactivity -- the component tracks the accessor returned by the mock
+    vi.spyOn(mobileLayout, 'useIsMobileLayout').mockReturnValue(mobile)
+    vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValue(create(ListArtifactsResponseSchema, {
+      artifacts: [
+        item('family'),
+      ],
+    }))
+    const view = render(() => (
+      <ArtifactsLibraryTabView visible workers={[workers[0]!]} workspaceId="ws" onOpenArtifact={vi.fn()} />
+    ))
+    const download = await screen.findByRole('button', { name: 'Download family' })
+    const body = view.container.querySelector('table')!.parentElement!
+    Object.defineProperty(body, 'clientHeight', { value: 120 })
+    const frame = deferred<FrameRequestCallback>()
+    vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation((fn) => {
+      frame.resolve(fn)
+      return 1
+    })
+    download.focus()
+    expect(download).toHaveFocus()
+    narrow(true)
+    expect(screen.queryByRole('checkbox', { name: 'Select family' })).toBeNull()
+    const restore = await frame.promise
+    restore(0)
+    expect(screen.getByRole('button', { name: 'Download family' })).toHaveFocus()
+  })
+
+  it.each([
+    'restore',
+    'other focus',
+    'blur',
+    'hidden',
+    'missing',
+  ])('handles a remounted library with %s while its rows load', async (action) => {
+    const frames = createManualFrames()
+    vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation(frames.requestFrame)
+    vi.spyOn(globalThis, 'cancelAnimationFrame').mockImplementation(frames.cancelFrame)
+    const reply = deferred<ReturnType<typeof create<typeof ListArtifactsResponseSchema>>>()
+    vi.spyOn(workerArtifact, 'listArtifacts').mockReturnValue(reply.promise)
+    const [visible, show] = createSignal(true)
+    const view = render(() => (
+      <ArtifactsLibraryTabView
+        workers={[workers[0]!]}
+        workspaceId="ws"
+        visible={visible()}
+        takeFocus={() => ({
+          key: artifactEntryKey('A', 'family'),
+          action: 'download',
+        })}
+        onOpenArtifact={vi.fn()}
+      />
+    ))
+    const body = view.container.querySelector('[data-testid="artifacts-library-tab"]')!.lastElementChild!
+    Object.defineProperty(body, 'clientHeight', { value: 120 })
+    const search = screen.getByRole('searchbox')
+    if (action === 'other focus')
+      search.focus()
+    if (action === 'blur') {
+      search.focus()
+      search.blur()
+    }
+    if (action === 'hidden') {
+      show(false)
+      show(true)
+    }
+    reply.resolve(create(ListArtifactsResponseSchema, {
+      artifacts: [
+        item(action === 'missing'
+          ? 'different'
+          : 'family'),
+      ],
+    }))
+    await settle()
+    frames.runFrames()
+    if (action === 'restore')
+      expect(screen.getByRole('button', { name: 'Download family' })).toHaveFocus()
+    else if (action === 'other focus')
+      expect(search).toHaveFocus()
+    else
+      expect(document.body).toHaveFocus()
+  })
+
+  it('keeps the current selection when a refresh finishes after a checkbox change', async () => {
+    const result = create(ListArtifactsResponseSchema, {
+      artifacts: [
+        item('first'),
+        item('second'),
+      ],
+    })
+    const list = vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValue(result)
+    const held = deferred<typeof result>()
+    render(() => <ArtifactsLibraryTabView visible workers={[workers[0]!]} workspaceId="ws" onOpenArtifact={vi.fn()} />)
+    const first = await screen.findByLabelText('Select first')
+    fireEvent.click(first)
+    list.mockReturnValueOnce(held.promise)
+    invalidateArtifactHistory('A')
+    fireEvent.click(screen.getByLabelText('Select second'))
+    fireEvent.click(first)
+    held.resolve(result)
+    await settle()
+    expect(screen.getByLabelText('Select second')).toBeChecked()
+    expect(first).not.toBeChecked()
+    expect(screen.getByText('1 selected')).toBeVisible()
+  })
+
+  it.each(['tab', 'document'])('pauses hidden %s reads and preserves the selection on return', async (surface) => {
+    const [visible, show] = createSignal(true)
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    const setVisible = (value: boolean) => {
+      if (surface === 'tab') {
+        show(value)
+      }
+      else {
+        visibility.mockReturnValue(value ? 'visible' : 'hidden')
+        document.dispatchEvent(new Event('visibilitychange'))
+      }
+    }
+    const page = (...ids: string[]) => create(ListArtifactsResponseSchema, {
+      artifacts: ids.map(id => item(id)),
+    })
+    const held = deferred<ReturnType<typeof page>>()
+    const list = vi.spyOn(workerArtifact, 'listArtifacts')
+      .mockResolvedValueOnce(page('family'))
+      .mockReturnValueOnce(held.promise)
+      .mockResolvedValueOnce(page('new', 'family'))
+    render(() => (
+      <ArtifactsLibraryTabView visible={visible()} workers={[workers[0]!]} workspaceId="ws" onOpenArtifact={vi.fn()} />
+    ))
+    const checkbox = await screen.findByLabelText('Select family')
+    fireEvent.click(checkbox)
+    invalidateArtifactHistory('A')
+    await settle()
+    expect(list).toHaveBeenCalledTimes(2)
+
+    setVisible(false)
+    try {
+      expect(list.mock.calls[1]?.[2]?.signal?.aborted).toBe(true)
+      held.resolve(page('obsolete'))
+      invalidateArtifactHistory('A')
+      await settle()
+      expect(list).toHaveBeenCalledTimes(2)
+      expect(checkbox).toBeChecked()
+      expect(screen.queryByLabelText('Select obsolete')).toBeNull()
+    }
+    finally {
+      setVisible(true)
+    }
+    await screen.findByLabelText('Select new')
+    expect(list).toHaveBeenCalledTimes(3)
+    expect(screen.getByLabelText('Select family')).toBe(checkbox)
+    expect(checkbox).toBeChecked()
+    expect(screen.getByText('1 selected')).toBeVisible()
+  })
+
+  it('clears a removed range endpoint and uses current summaries to choose the mutation', async () => {
+    let artifacts = [
+      item('d'),
+      item('c'),
+      item('b'),
+      item('a'),
+    ]
+    vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async () => create(ListArtifactsResponseSchema, { artifacts }))
+    const unhide = vi.spyOn(workerArtifact, 'unhideArtifact').mockResolvedValue(create(UnhideArtifactResponseSchema))
+    const hide = vi.spyOn(workerArtifact, 'hideArtifact').mockResolvedValue(create(HideArtifactResponseSchema))
+    const view = render(() => (
+      <ArtifactsLibraryTabView visible workers={[workers[0]!]} workspaceId="ws" onOpenArtifact={vi.fn()} />
+    ))
+    const row = (id: string) => view.container.querySelector(`[data-artifact-row="${id}"]`)!
+    fireEvent.click(await screen.findByLabelText('Select a'))
+    fireEvent.click(screen.getByLabelText('Select d'))
+    expect(screen.getByText('2 selected')).toBeVisible()
+    artifacts = [
+      item('c', true),
+      item('b'),
+      item('a'),
+    ]
+    invalidateArtifactHistory('A')
+    await settle()
+    expect(screen.queryByLabelText('Select d')).toBeNull()
+    expect(screen.getByLabelText('Select a')).toBeChecked()
+    fireEvent.click(row('c'), { shiftKey: true })
+    expect(screen.getByLabelText('Select a')).not.toBeChecked()
+    expect(screen.getByLabelText('Select c')).toBeChecked()
+    fireEvent.click(screen.getByRole('button', { name: 'Restore selected' }))
+    await settle()
+    expect(unhide).toHaveBeenCalledExactlyOnceWith('A', { artifactId: 'c' }, undefined)
+    expect(hide).not.toHaveBeenCalled()
+    expect(screen.queryByText('1 selected')).toBeNull()
+  })
+
+  it('keeps a selected offline Worker filter available for clearing', async () => {
+    const [offline, disconnect] = createSignal(false)
+    vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async id => create(ListArtifactsResponseSchema, {
+      artifacts: [
+        item(id),
+      ],
+    }))
+    render(() => (
+      <ArtifactsLibraryTabView
+        visible
+        workers={offline()
+          ? [
+              { workerId: 'A', offline: true },
+            ]
+          : workers}
+        workspaceId="ws"
+        onOpenArtifact={vi.fn()}
+      />
+    ))
+    fireEvent.click(screen.getByRole('button', { name: 'Filter by worker' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'A' }))
+    await screen.findByLabelText('Select A')
+    disconnect(true)
+    await screen.findByText('The selected Worker is offline.')
+    expect(screen.queryByLabelText('Select A')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Filter by worker' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'All workers' }))
+    await screen.findByText('No online Worker is connected to this workspace.')
+  })
+
+  it.each([true, false])('waits for all Workers before ending a partial batch with hidden=%s', async (hidden) => {
+    const warn = vi.spyOn(toast, 'showWarnToast').mockReturnValue(() => {})
+    const notification = vi.spyOn(toast, 'showNotificationToast').mockImplementation(() => {})
+    vi.spyOn(toast, 'showInfoToast').mockReturnValue(() => {})
+    let finished = false
+    const list = vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async id => create(ListArtifactsResponseSchema, {
+      artifacts: finished && id === 'B'
+        ? []
+        : [
+            item(id, hidden),
+          ],
+    }))
+    const hold = deferred<void>()
+    const mutate = async (id: string) => {
+      if (id === 'A')
+        throw new Error('denied')
+      await hold.promise
+      finished = true
+    }
+    const hide = vi.spyOn(workerArtifact, 'hideArtifact').mockImplementation(async (id) => {
+      await mutate(id)
+      return create(HideArtifactResponseSchema)
+    })
+    const unhide = vi.spyOn(workerArtifact, 'unhideArtifact').mockImplementation(async (id) => {
+      if (hidden)
+        await mutate(id)
+      else
+        finished = false
+      return create(UnhideArtifactResponseSchema)
+    })
+    render(() => <ArtifactsLibraryTabView visible workers={workers} workspaceId="ws" onOpenArtifact={vi.fn()} />)
+    fireEvent.click(await screen.findByLabelText('Select A'))
+    fireEvent.click(screen.getByLabelText('Select B'))
+    list.mockClear()
+    const button = screen.getByText(hidden ? 'Restore selected' : 'Hide selected')
+    const dispatch = hidden ? unhide : hide
+    fireEvent.click(button)
+    await settle()
+    expect(button).toBeDisabled()
+    expect(warn).not.toHaveBeenCalled()
+    expect(dispatch.mock.calls.map(([id, req]) => [id, req.artifactId]).sort()).toEqual([
+      ['A', 'A'],
+      ['B', 'B'],
+    ])
+    fireEvent.click(button)
+    expect(dispatch).toHaveBeenCalledTimes(2)
+    hold.resolve()
+    await settle()
+    expect(warn).toHaveBeenCalledOnce()
+    expect(screen.getByLabelText('Select A')).toBeChecked()
+    expect(screen.queryByLabelText('Select B')).toBeNull()
+    expect(list.mock.calls.map(([id]) => id)).toEqual(['B'])
+    if (hidden) {
+      expect(notification).not.toHaveBeenCalled()
+    }
+    else {
+      expect(notification).toHaveBeenCalledOnce()
+      const undo = notification.mock.calls[0]?.[0].destination
+      expect(undo?.label).toBe('Undo')
+      undo!.run()
+      await screen.findByLabelText('Select B')
+      expect(unhide).toHaveBeenCalledExactlyOnceWith('B', { artifactId: 'B' }, undefined)
+      expect(list.mock.calls.map(([id]) => id)).toEqual(['B', 'B'])
+      expect(screen.getByLabelText('Select A')).toBeChecked()
+      expect(screen.getByLabelText('Select B')).not.toBeChecked()
+    }
+  })
+
   for (const mobile of [true, false]) {
     it.each([true, false])(`refreshes Library metadata in the ${mobile ? 'card' : 'table'} with multiple Workers %s`, async (multiple) => {
       expect(vi.isFakeTimers()).toBe(false)

@@ -93,6 +93,12 @@ Use **Open as child…** in a file's context menu to choose its parent tab. Open
 
 Clicking a file opens it as a tab in the focused tile (or activates the existing tab if already open on that Worker). File tab paths sync across your devices over the encrypted Worker channel; see [Workspaces](/docs/using/workspaces/#live-sync-across-devices).
 
+A visible file tab checks for edits and replacements while its Worker is online. Checks resume when you return to the tab or the Worker reconnects. If a file disappears or becomes unreadable, leave the tab open. The viewer tries again and shows the file once it can read it.
+
+Each pane keeps its horizontal and vertical scroll offsets. If the new content is shorter or narrower, the viewer stops at the new edge. An edit above the viewport can change which line you see. A new line or fragment link takes priority over the saved position.
+
+Images keep their zoom setting and pan when the same file changes. **Fit** recalculates the scale for the new dimensions. Select **Fit** to center the image again. An image embedded in a chat message stays on that message’s copy. An image opened from an absolute file path follows the file on disk.
+
 | Content type | How it displays |
 | --- | --- |
 | **Text & code** | Line-numbered, syntax-highlighted view up to **1 MiB** (larger files show the first 1 MiB with a truncation notice). Syntax highlighting is skipped for files exceeding **1,000 lines or 20,000 characters** (such as minified bundles), while keeping plain text readable. |
@@ -112,7 +118,11 @@ Highlight any lines in a text or source view to reveal a floating toolbar with *
 Open any `.html` file in the file viewer to see its static Preview (or click Run preview) across Working, Head, or Staged copies.
 {{< /tip-of-the-day >}}
 
-Open a `.html` or `.htm` file to open its static **Preview** (at most **10 MiB**), or switch to **Source**. Select **Run preview** to start a supported script. Changing the file or Git version stops any running preview and reloads the current view. **Head** and **Staged** show the selected Git version. You can download its exact bytes when the HTML file is at most **10 MiB**. **Working** reads or downloads the current file.
+Open a `.html` or `.htm` file to open its static **Preview** (at most **10 MiB**), or switch to **Source**. Select **Run preview** to start a supported script.
+
+When the viewer detects a change, it stops the script and removes its edits. The replacement opens in static **Preview** unless you chose **Source**. Select **Run preview** again to run the new script. **Preview** and **Source** keep separate scroll positions. Files above the preview limit open in **Source** with a truncation warning.
+
+**Head** and **Staged** show the selected Git version. You can download its exact bytes when the HTML file is at most **10 MiB**. **Working** reads or downloads the current file.
 
 For full Chromium rendering, select the globe (**Open in offline Browser tab**) beside **Preview** and **Source**. Preview warnings and errors also offer this action. LeapMux opens a snapshot of the selected version without saving an artifact. The tab runs scripts automatically and blocks network access. Later file edits do not change the snapshot.
 
@@ -126,14 +136,16 @@ When a file has both staged and unstaged edits, toggle vs Working and vs Staged 
 
 {{< screenshot src="file-browser-split-diff" alt="LeapMux file viewer in Split diff mode displaying the HEAD, Working, Unified, Split, vs Working, and vs Staged toolbar beside the Files sidebar" caption="Switch between HEAD, Working, Unified, and Split diffs, or toggle vs Working and vs Staged when a file has both staged and unstaged edits." >}}
 
-When a file has git changes, the viewer toolbar offers four views: **HEAD**, **Working**, **Unified**, and **Side by side** (shown as **Split** in the toolbar, auto-scrolling to the first change).
+When a file has git changes, the viewer toolbar offers four views: **HEAD**, **Working**, **Unified**, and **Side by side** (shown as **Split** in the toolbar).
 
 When a file has both staged and unstaged changes, an extra sub-toggle lets you choose:
 
 - **vs Working** — compares `HEAD` against the on-disk working copy.
 - **vs Staged** — compares `HEAD` against the staged index copy.
 
-Binary diffs display a one-line status summary (for example, `Binary file logo.png was added in the working copy.`), and files missing at a revision show `File does not exist at this ref`. If changes are reverted while viewing a diff, the tab switches back to **Working** automatically.
+Binary diffs display a one-line status summary (for example, `Binary file logo.png was added in the working copy.`), and files missing at a revision show `File does not exist at this ref`.
+
+For text diffs, the viewer checks both sides of the selected comparison, even when the Git status badge stays the same. When the displayed text matches on both sides, the comparison stays open and reports equal text. A later edit updates that comparison. **Unified** and **Split** remember a separate position for each comparison. The viewer centers the first change only when there is no saved position. A truncated diff compares only the displayed prefixes.
 
 {{< callout type="info" >}}
 Your default diff style (**Unified** or **Side by side**) is controlled in **Preferences → Appearance → Diff view** (see [Settings & Preferences](/docs/using/settings/#appearance)).

@@ -5,12 +5,69 @@ import { expect } from '@playwright/test'
 import { animatedGif, stillGif } from '../../../src/test-support/gifFixture'
 import { claudeTest } from '../claude-fixtures'
 import { markedParagraphs, readRowBox, recordPremeasureCommits, recordRowHeightChanges, sendLongTurn, waitForScrollRest } from '../helpers/chatScrollStability'
+import { settleFrames, settleTransitions } from '../helpers/frames'
 import { runNativeToolTurn } from '../helpers/nativeToolExecution'
 import { readToolCall } from '../helpers/providerToolCalls'
-import { expectPngInRequest, expectToolRowImage, runToolImageTurn } from '../helpers/toolImages'
-import { chatScrollContainer, readAttached, visibleOnly } from '../helpers/ui'
+import { expectPngInRequest, expectToolRowImage, runToolImageTurn, solidPngBytes, toolResultImageForName } from '../helpers/toolImages'
+import { chatScrollContainer, readAttached, selectedTabRow, visibleOnly } from '../helpers/ui'
 
 claudeTest.describe('Claude Code images in tool results', () => {
+  claudeTest('preserves viewer position when an absolute Read image changes on disk', async ({ native, authenticatedClaudeWorkspace }) => {
+    const { page } = native
+    const image = await runToolImageTurn(native, {
+      workingDir: authenticatedClaudeWorkspace.workingDir,
+      marker: 'absolute-refresh',
+      toolCall: input => readToolCall(native.provider, 'absolute-read', input.path),
+    })
+    await expectToolRowImage(page, image.fileName)
+    const toolImage = await toolResultImageForName(page, image.fileName)
+    await toolImage.locator('xpath=..').and(page.getByRole('button', { name: 'Open image', exact: true })).click()
+    await expect(selectedTabRow(page)).toHaveAttribute('data-tab-type', 'file')
+    const file = visibleOnly(page.getByTestId('file-viewer-content'))
+    const surface = file.locator('[data-panzoom-surface]')
+    const img = surface.locator('img:visible')
+    const decoded = () => img.evaluate(el => el instanceof HTMLImageElement && el.complete && el.naturalWidth === 64
+      ? el.src
+      : '')
+    const transform = () => surface.evaluate((el) => {
+      const matrix = new DOMMatrixReadOnly(getComputedStyle(el).transform)
+      return {
+        scaleX: matrix.a,
+        scaleY: matrix.d,
+        x: matrix.e,
+        y: matrix.f,
+      }
+    })
+    await expect.poll(decoded).toMatch(/^blob:/u)
+    const url = await decoded()
+    await file.getByRole('button', { name: 'Actual size (100%)' }).click()
+    await file.getByRole('button', { name: 'Zoom in' }).click()
+    await settleFrames(page)
+    await settleTransitions(surface)
+    const stage = file.locator('[data-panzoom-stage]')
+    await stage.dispatchEvent('wheel', { bubbles: true, deltaX: -42, deltaY: 31 })
+    await settleFrames(page)
+    const before = await transform()
+    expect(before.scaleX).toBeCloseTo(1.25, 3)
+    expect(before.scaleY).toBeCloseTo(1.25, 3)
+    expect(before.x).toBeGreaterThan(1)
+    expect(before.y).toBeLessThan(-1)
+
+    writeFileSync(image.path, solidPngBytes(64, 64))
+    await expect.poll(async () => {
+      const current = await decoded()
+      return current.startsWith('blob:') && current !== url
+    }).toBe(true)
+    await settleFrames(page)
+    const after = await transform()
+    for (const axis of Object.keys(before) as (keyof typeof before)[])
+      expect(after[axis]).toBeCloseTo(before[axis], 3)
+    await claudeTest.info().attach('Image transforms', {
+      body: JSON.stringify({ before, after }),
+      contentType: 'application/json',
+    })
+  })
+
   // The mock scripts the Read call. The picture in the tool row is produced by
   // the CLI reading the PNG and by LeapMux rendering that result, so the `img`
   // is not something the prompt or the scripted reply can fake.

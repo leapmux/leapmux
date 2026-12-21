@@ -1,5 +1,6 @@
 import type { Component } from 'solid-js'
 import type { RenderReadiness } from '~/components/chat/renderReadiness'
+import type { readPreviewTree } from '~/lib/artifactHtmlValidation'
 import { createEffect, createSignal, onCleanup, Show } from 'solid-js'
 import { Dynamic } from 'solid-js/web'
 import { useRenderReadiness } from '~/components/chat/renderReadiness'
@@ -13,7 +14,15 @@ export type HtmlPreviewAnchorHandle
       scrollToId: (fragment: string, clearancePx?: number) => boolean
     }
 
+export interface FilePreviewState {
+  readonly retired: boolean
+  staticTree?: NonNullable<ReturnType<typeof readPreviewTree>>
+}
+
 export interface HtmlPreviewProps {
+  onStaticMount?: ((element: HTMLElement | undefined) => void) | undefined
+  filePreview?: FilePreviewState | undefined
+  onFragmentNavigation?: (() => void) | undefined
   bytes: Uint8Array
   visible: boolean
   readiness?: RenderReadiness | undefined
@@ -46,7 +55,7 @@ export function ArtifactHtmlPreview(props: HtmlPreviewProps) {
   const [pending, setPending] = createSignal(true)
   const pageVisible = useDocumentVisibility()
   const isVisible = () => props.visible && pageVisible()
-  useRenderReadiness(() => ({ readiness: props.readiness }), () => isVisible() && pending())
+  useRenderReadiness(() => ({ readiness: props.readiness }), () => isVisible() && !props.filePreview?.retired && pending())
 
   const reportAnchorHandle = (handle: HtmlPreviewAnchorHandle) => {
     setPending(handle.status === 'loading')
@@ -95,6 +104,9 @@ export function ArtifactHtmlPreview(props: HtmlPreviewProps) {
           <Dynamic
             component={component()}
             bytes={props.bytes}
+            filePreview={props.filePreview}
+            onStaticMount={props.onStaticMount}
+            onFragmentNavigation={props.onFragmentNavigation}
             visible={isVisible()}
             onAnchorHandle={reportAnchorHandle}
             onOpenInOfflineBrowserTab={props.onOpenInOfflineBrowserTab}

@@ -4,7 +4,9 @@ import type {
   ArtifactCatalogWorkerTarget,
   OpenArtifactTabInfo,
 } from './artifactCatalog'
+import type { LibraryFocus } from './libraryPosition'
 import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
+import Check from 'lucide-solid/icons/check'
 import CornerDownRight from 'lucide-solid/icons/corner-down-right'
 import CornerUpLeft from 'lucide-solid/icons/corner-up-left'
 import Download from 'lucide-solid/icons/download'
@@ -12,15 +14,17 @@ import ExternalLink from 'lucide-solid/icons/external-link'
 import Eye from 'lucide-solid/icons/eye'
 import EyeOff from 'lucide-solid/icons/eye-off'
 import LinkHorizontal from 'lucide-solid/icons/link-horizontal'
-import { createMemo, createSelector, createSignal, For, Show } from 'solid-js'
+import { createMemo, createSelector, createSignal, createUniqueId, For, Show } from 'solid-js'
 import { RelativeTime } from '~/components/chat/RelativeTime'
 import { ClippedText } from '~/components/common/ClippedText'
+import { Icon } from '~/components/common/Icon'
 import { IconButton } from '~/components/common/IconButton'
 import { PillGroup } from '~/components/common/PillGroup'
 import { RefreshButton } from '~/components/common/RefreshButton'
 import { showWarnToast } from '~/components/common/Toast'
 import { ArtifactKind } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { useIsMobileLayout } from '~/hooks/useIsMobileLayout'
+import { useDocumentVisibility } from '~/lib/documentVisibility'
 import { formatBytes } from '~/lib/formatBytes'
 import { browserLinkOrigin } from '~/lib/systemInfo'
 import { extractUrlHost } from '~/lib/url'
@@ -44,6 +48,7 @@ import { ArtifactCatalogLoadMoreFooter, ArtifactCatalogStatus } from './Artifact
 import { ArtifactKindFilterMenu, ArtifactWorkerFilterMenu } from './ArtifactKindFilterMenu'
 import { artifactActionOutline, artifactTableSortButton } from './artifacts.css'
 import * as styles from './artifactsLibrary.css'
+import { createLibraryPosition } from './libraryPosition'
 
 type SortColumn = 'title' | 'kind' | 'version' | 'source' | 'worker' | 'updated' | 'size'
 
@@ -54,6 +59,7 @@ export interface ArtifactsLibraryTabViewProps {
   workspaceId: string
   workspaceArchived?: boolean | undefined
   visible: boolean
+  takeFocus?: () => LibraryFocus | undefined
   openArtifacts?: ReadonlyMap<string, OpenArtifactTabInfo> | undefined
   onOpenArtifact: (workerId: string, address: ArtifactAddress, title?: string) => void
   onOpenArtifactAsChild?: ((workerId: string, address: ArtifactAddress, title?: string) => void) | undefined
@@ -93,11 +99,16 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
     setLastClickedKey(undefined)
   }
 
+  const pageVisible = useDocumentVisibility()
+  const visible = createMemo(() => pageVisible() && props.visible)
   const catalog = createArtifactCatalogController({
+    workspaceId: () => props.workspaceId,
+    beforeEntriesChange,
+
     workers: () => props.workers,
-    visible: () => props.visible,
+    visible,
     loadErrorMessage: 'Could not load artifacts from this Worker.',
-    onResetPage: clearSelection,
+    onResetPage: resetPage,
   })
 
   const linkOrigin = () => browserLinkOrigin()
@@ -148,7 +159,35 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
     })
   })
 
+  let body: HTMLDivElement | undefined
+  const position = createLibraryPosition({
+    body: () => body,
+    takeFocus: () => props.takeFocus?.(),
+    order: () => sortedEntries().map(entryKey),
+    awaitingRows: catalog.awaitingRows,
+    mobile: isMobile,
+    visible,
+  })
+
+  function resetPage() {
+    position.reset()
+    clearSelection()
+  }
+
+  function beforeEntriesChange() {
+    position.capture()
+    return () => {
+      const keys = new Set(catalog.entries().map(entryKey))
+      setSelectedKeys(previous => new Set([...previous].filter(key => keys.has(key))))
+      setLastClickedKey(key => key && keys.has(key)
+        ? key
+        : undefined)
+      position.restore()
+    }
+  }
+
   function toggleSort(column: SortColumn) {
+    position.reset()
     if (sortColumn() === column) {
       setSortDirection(d => d === 'ascending'
         ? 'descending'
@@ -247,9 +286,10 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
     if (byWorker.size === 0)
       return
     await runMutation(async () => {
-      await Promise.all([
-        ...byWorker.entries(),
-      ].map(([wId, items]) => apply(wId, items)))
+      const results = await Promise.allSettled([...byWorker].map(([id, items]) => apply(id, items)))
+      const failure = results.find(result => result.status === 'rejected')
+      if (failure)
+        throw failure.reason
       clearSelection()
     }, failureMessage)
   }
@@ -307,7 +347,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
     { key: 'size', label: 'Size' },
   ])
 
-  const renderRowActions = (entry: ArtifactCatalogEntry) => {
+  const renderRowActions = (entry: ArtifactCatalogEntry, status?: JSX.Element) => {
     const info = () => catalogEntryInfo(entry, props.openArtifacts)
     const openTitle = () => {
       const label = info().title
@@ -320,6 +360,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
       <div class={styles.libraryRowActions}>
         <IconButton
           icon={ExternalLink}
+          data-artifact-row-action="open"
           size="sm"
           title={openTitle()}
           onClick={() => openCatalogEntry(entry, props.onOpenArtifact)}
@@ -327,6 +368,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
         <Show when={!props.workspaceArchived && props.onOpenArtifactAsChild}>
           <IconButton
             icon={CornerDownRight}
+            data-artifact-row-action="open-child"
             size="sm"
             title="Open as child tab…"
             onClick={() => openCatalogEntryAsChild(entry, info().title, props.onOpenArtifactAsChild)}
@@ -335,6 +377,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
         <Show when={info().origin?.agentId && props.onRevealOrigin}>
           <IconButton
             icon={CornerUpLeft}
+            data-artifact-row-action="reveal-origin"
             size="sm"
             title="Back to message"
             onClick={() => revealCatalogEntryOrigin(entry, info().origin, props.onRevealOrigin)}
@@ -343,6 +386,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
         <Show when={linkOrigin()}>
           <IconButton
             icon={LinkHorizontal}
+            data-artifact-row-action="copy-link"
             size="sm"
             title="Copy revision link"
             onClick={() => void copyCatalogEntryLink(entry, props.workspaceId, linkOrigin())}
@@ -350,6 +394,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
         </Show>
         <IconButton
           icon={Download}
+          data-artifact-row-action="download"
           size="sm"
           title={`Download ${info().title}`}
           onClick={() => void downloadCatalogArtifact(entry.workerId, entry.summary)}
@@ -360,6 +405,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
             fallback={(
               <IconButton
                 icon={Eye}
+                data-artifact-row-action="restore"
                 size="sm"
                 title={`Restore ${info().title}`}
                 onClick={() => void unhideOne(entry)}
@@ -368,12 +414,14 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
           >
             <IconButton
               icon={EyeOff}
+              data-artifact-row-action="hide"
               size="sm"
               title={`Hide ${info().title}`}
               onClick={() => void hideOne(entry)}
             />
           </Show>
         </Show>
+        {status}
       </div>
     )
   }
@@ -401,7 +449,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
             onSelect={catalog.setScope}
             small
           />
-          <Show when={multiWorker()}>
+          <Show when={multiWorker() || catalog.workerFilter()}>
             <ArtifactWorkerFilterMenu
               workers={props.workers}
               value={catalog.workerFilter()}
@@ -447,10 +495,10 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
         </div>
       </Show>
 
-      <div class={styles.libraryBody}>
+      <div ref={body} class={styles.libraryBody}>
         <ArtifactCatalogStatus
           catalog={catalog}
-          emptyMessage={props.workers.length === 0
+          emptyMessage={!props.workers.some(worker => !worker.offline)
             ? 'No online Worker is connected to this workspace.'
             : catalog.hasActiveFilters()
               ? 'No artifacts match the current filter.'
@@ -465,14 +513,23 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
                 <For each={sortedEntries()}>
                   {(entry) => {
                     const info = () => catalogEntryInfo(entry, props.openArtifacts)
+                    const isSelected = () => isSelectedKey(info().key)
+                    const selectionId = createUniqueId()
+                    const selectionStatus = (
+                      <Show when={isSelected()}>
+                        <span id={selectionId} class={styles.librarySelection}>
+                          <Icon icon={Check} size="xs" aria-hidden="true" />
+                          Selected
+                        </span>
+                      </Show>
+                    )
                     return (
                       <div
-                        class={[
-                          styles.libraryMobileCard,
-                          info().isActive
-                            ? styles.libraryRowActive
-                            : '',
-                        ].filter(Boolean).join(' ')}
+                        class={styles.libraryMobileCard}
+                        classList={{
+                          [styles.libraryRowSelected]: isSelected(),
+                          [styles.libraryRowActive]: !isSelected() && info().isActive,
+                        }}
                         data-artifact-mobile-row={info().artifactId}
                         data-artifact-worker={entry.workerId}
                       >
@@ -480,6 +537,10 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
                           <button
                             type="button"
                             class={styles.libraryTitleButton}
+                            data-artifact-row-action="open-title"
+                            aria-describedby={isSelected()
+                              ? selectionId
+                              : undefined}
                             onClick={() => openCatalogEntry(entry, props.onOpenArtifact)}
                           >
                             <span>{info().title}</span>
@@ -503,7 +564,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
                             <span class={`badge compact ${styles.libraryStatus}`} data-variant="secondary">Hidden</span>
                           </Show>
                         </div>
-                        {renderRowActions(entry)}
+                        {renderRowActions(entry, selectionStatus)}
                       </div>
                     )
                   }}
@@ -568,6 +629,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
                           <input
                             type="checkbox"
                             aria-label={`Select ${info().title}`}
+                            data-artifact-row-action="select"
                             checked={isSelected()}
                             onChange={e => toggleCheckbox(info().key, e.currentTarget.checked)}
                           />
@@ -576,6 +638,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
                           <button
                             type="button"
                             class={styles.libraryTitleButton}
+                            data-artifact-row-action="open-title"
                             onClick={() => openCatalogEntry(entry, props.onOpenArtifact)}
                           >
                             <span>{info().title}</span>

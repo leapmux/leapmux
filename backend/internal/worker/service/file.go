@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -65,11 +66,14 @@ func (svc *Service) payloadBudget(sender channel.ResponseWriter) int64 {
 // the rest with offset. The stdout scanners of the agents hold themselves to
 // the same producer ceiling.
 func (svc *Service) readLimit(requested int64, sender channel.ResponseWriter) int64 {
-	limit := requested
+	return min(requestedReadLimit(requested), svc.payloadBudget(sender))
+}
+
+func requestedReadLimit(limit int64) int64 {
 	if limit <= 0 {
-		limit = contracts.FileReadLimitBytes
+		return contracts.FileReadLimitBytes
 	}
-	return min(limit, svc.payloadBudget(sender))
+	return limit
 }
 
 // registerFileHandlers registers handlers for file operations on the local filesystem.
@@ -141,8 +145,26 @@ func registerFileHandlers(d ownerOnlyRegistrar, svc *Service) {
 			return
 		}
 
-		f, err := os.Open(filePath)
+		prefix := r.GetPreviewPrefixBytes()
+		if prefix < 0 || prefix > contracts.FileReadLimitBytes || (prefix > 0 && !r.GetIncludePreviewDigest()) {
+			sendInvalidArgument(sender, "invalid file preview prefix length")
+			return
+		}
+		regular := r.GetIncludePreviewDigest() || r.GetRequireRegularFile()
+		var f *os.File
+		if regular {
+			f, err = os.OpenFile(filePath, previewReadFlags, 0)
+		} else {
+			f, err = os.Open(filePath)
+		}
 		if err != nil {
+			// Some platforms reject sockets before we can inspect the descriptor.
+			if regular && !errors.Is(err, fs.ErrPermission) && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+				if info, statErr := os.Stat(filePath); statErr == nil && !info.Mode().IsRegular() {
+					sendInvalidArgument(sender, "file preview requires a regular file")
+					return
+				}
+			}
 			sendReadFileError(sender, "failed to open file", err)
 			return
 		}
@@ -159,27 +181,30 @@ func registerFileHandlers(d ownerOnlyRegistrar, svc *Service) {
 			return
 		}
 
+		if regular && !info.Mode().IsRegular() {
+			sendInvalidArgument(sender, "file preview requires a regular file")
+			return
+		}
 		totalSize := info.Size()
 
 		offset := r.GetOffset()
 		limit := svc.readLimit(r.GetLimit(), sender)
+		// Return metadata alone for an oversize file. Verified previews can
+		// continue on a smaller channel, so use the caller's original limit.
+		window := limit
 		if r.GetIncludePreviewDigest() {
-			sendFilePreviewSnapshot(sender, f, info, filePath, offset, limit)
-			return
+			window = requestedReadLimit(r.GetLimit())
 		}
-
-		// meta_only_if_truncated: when the file would be truncated by the
-		// read window, return total_size with an empty content payload so
-		// callers can detect oversize files (e.g. images we won't preview)
-		// without paying for the bytes. Lets the file viewer collapse a
-		// StatFile + ReadFile pair into one round trip.
-		if r.GetMetaOnlyIfTruncated() && totalSize > offset+limit {
+		if r.GetMetaOnlyIfTruncated() && offset < totalSize-window {
 			sendProtoResponse(sender, &leapmuxv1.ReadFileResponse{
 				Path:      filePath,
-				Content:   nil,
 				TotalSize: totalSize,
 				ModTime:   formatModTime(info.ModTime()),
 			})
+			return
+		}
+		if r.GetIncludePreviewDigest() {
+			sendFilePreviewSnapshot(sender, f, info, filePath, offset, limit, prefix)
 			return
 		}
 
@@ -214,10 +239,18 @@ func registerFileHandlers(d ownerOnlyRegistrar, svc *Service) {
 
 		info, err := os.Stat(filePath)
 		if err != nil {
+			if errors.Is(err, syscall.ENOTDIR) {
+				sendNotFoundError(sender, "file not found")
+				return
+			}
 			sendFileError(sender, "failed to stat file", filePath, err)
 			return
 		}
 
+		if r.GetRequireRegularFile() && !info.Mode().IsRegular() {
+			sendInvalidArgument(sender, "file preview requires a regular file")
+			return
+		}
 		sendProtoResponse(sender, &leapmuxv1.StatFileResponse{
 			Info:          fileInfoToProto(info, filePath),
 			CanonicalPath: pathutil.Canonicalize(filePath),
@@ -227,41 +260,62 @@ func registerFileHandlers(d ownerOnlyRegistrar, svc *Service) {
 	registerFileSearchHandlers(d, svc)
 }
 
-func sendFilePreviewSnapshot(sender channel.ResponseWriter, file *os.File, info fs.FileInfo, path string, offset, limit int64) {
-	if !info.Mode().IsRegular() {
-		sendInvalidArgument(sender, "file preview requires a regular file")
-		return
-	}
+func sendFilePreviewSnapshot(sender channel.ResponseWriter, file fs.File, info fs.FileInfo, path string, offset, limit, prefix int64) {
 	response := &leapmuxv1.ReadFileResponse{Path: path, TotalSize: info.Size(), ModTime: formatModTime(info.ModTime())}
-	if info.Size() > contracts.MaxArtifactMarkupBytes {
+	length := info.Size()
+	if prefix > 0 {
+		// Linux procfs and sysfs files can report zero or a page size for
+		// readable text. Read up to the prefix limit even for a small file.
+		length = prefix
+	} else if length > contracts.MaxArtifactMarkupBytes {
 		sendProtoResponse(sender, response)
 		return
 	}
-	data, err := io.ReadAll(io.LimitReader(file, contracts.MaxArtifactMarkupBytes+1))
-	if err != nil {
-		sendReadFileError(sender, "failed to read file", err)
-		return
+	// Hash the selected bytes once. A one-byte probe needs only the range
+	// it returns and a small buffer, even for a complete HTML snapshot.
+	start := min(max(offset, 0), length)
+	end := start + min(limit, length-start)
+	digest := sha256.New()
+	data := make([]byte, 0, min(end-start, max(0, info.Size()-start)))
+	buf := make([]byte, min(length, 32*1024))
+	var read int64
+	for read < length {
+		n, err := io.ReadFull(file, buf[:min(int64(len(buf)), length-read)])
+		if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+			sendReadFileError(sender, "failed to read file", err)
+			return
+		}
+		_, _ = digest.Write(buf[:n])
+		next := read + int64(n)
+		if from, to := max(start, read), min(end, next); from < to {
+			data = append(data, buf[from-read:to-read]...)
+		}
+		read = next
+		if err != nil {
+			break
+		}
 	}
 	current, err := file.Stat()
 	if err != nil {
 		sendReadFileError(sender, "failed to stat file", err)
 		return
 	}
-	if int64(len(data)) != info.Size() || current.Size() != info.Size() || !current.ModTime().Equal(info.ModTime()) {
+	if (prefix == 0 && read != length) || current.Size() != info.Size() || !current.ModTime().Equal(info.ModTime()) {
 		_ = sender.SendError(int32(codes.Aborted), "the file changed while it was read")
 		return
 	}
-	digest := sha256.Sum256(data)
-	start := min(max(offset, 0), int64(len(data)))
-	response.Content = data[start : start+min(limit, int64(len(data))-start)]
-	response.PreviewSha256 = digest[:]
+	if read < length || read > info.Size() {
+		response.TotalSize = read
+	}
+	response.Content = data
+	response.PreviewSha256 = digest.Sum(nil)
 	sendProtoResponse(sender, response)
 }
 
 // sendReadFileError maps a filesystem error and logs only its operation and status.
 func sendReadFileError(sender channel.ResponseWriter, operation string, err error) {
 	switch {
-	case errors.Is(err, fs.ErrNotExist):
+	case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ENOTDIR):
 		sendNotFoundError(sender, "file not found")
 	case errors.Is(err, fs.ErrPermission):
 		sendPermissionDenied(sender, "permission denied")

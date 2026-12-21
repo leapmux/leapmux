@@ -440,7 +440,7 @@ describe('ArtifactPdf', () => {
     const canvasBack = screen.getByLabelText('Spec v1 page 2')
     await waitFor(() => expect(canvasBack.style.width).toBe('500px'))
     const stageBack = canvasBack.parentElement!
-    expect(stageBack.scrollTop).toBe(220)
+    await waitFor(() => expect(stageBack.scrollTop).toBe(220))
     expect(stageBack.scrollLeft).toBe(35)
     back.unmount()
 
@@ -451,34 +451,72 @@ describe('ArtifactPdf', () => {
     clamped.unmount()
   })
 
+  it.each([2, 4])('honors page input while a replacement with %i pages loads', async (pages) => {
+    const family = artifactFamilyViewState('pdf-worker', `loading-${pages}`)
+    const [bytes, replace] = createSignal(new Uint8Array([1]))
+    render(() => <ArtifactPdf bytes={bytes()} title="Report" visible view={family} />)
+    await waitFor(() => expect(pdfMockState.deferredRenders).toHaveLength(1))
+    const next = screen.getByRole('button', { name: 'Next page' })
+    pdfMockState.numPages = pages
+    replace(new Uint8Array([2]))
+    expect(pdfMockState.loadingTasksCreated).toHaveLength(2)
+    expect(pdfMockState.docsCreated).toHaveLength(1)
+    fireEvent.click(next)
+    fireEvent.click(next)
+    expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('Page 3 / 3')
+    const target = Math.min(pages, 3)
+    await waitFor(() => expect(pdfMockState.deferredRenders).toHaveLength(2))
+    expect(pdfMockState.docsCreated[1]!.getPage).toHaveBeenCalledWith(target)
+    expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent(`Page ${target} / ${pages}`)
+  })
+
   it('keeps the toolbar and canvas mounted and preserves viewport state across in-place revision byte switches', async () => {
     const familyView = artifactFamilyViewState('pdf-worker', 'pdf-family-1')
     const [bytes, setBytes] = createSignal(new TextEncoder().encode('%PDF-1.7\nrev-1\n%%EOF\n'))
-    const view = render(() => <ArtifactPdf bytes={bytes()} title="Spec" visible view={familyView} />)
+    const [visible, setVisible] = createSignal(true)
+    const view = render(() => <ArtifactPdf bytes={bytes()} title="Spec" visible={visible()} view={familyView} />)
 
     await waitFor(() => expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('Page 1 / 3'))
     fireEvent.click(screen.getByRole('button', { name: 'Next page' }))
     fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
     await waitFor(() => expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('Page 2 / 3'))
 
-    const canvas = screen.getByLabelText('Spec page 2')
+    const canvas = screen.getByLabelText<HTMLCanvasElement>('Spec page 2')
     await waitFor(() => expect(canvas.style.width).toBe('500px'))
     const stage = canvas.parentElement!
+    await waitFor(() => expect(pdfMockState.inFlightOnCanvas.get(canvas)).toBe(0))
     stage.scrollTop = 190
     stage.scrollLeft = 40
     fireEvent.scroll(stage)
 
+    expect(familyView.pdf.scroll).toEqual({ top: 190, left: 40 })
+    stage.scrollTop = 241
+    stage.scrollLeft = 53
     // Switch bytes in place while holding renders: toolbar and canvas must stay mounted with no loading flash.
     pdfMockState.holdRenders = true
+    const previousRenders = pdfMockState.deferredRenders.length
+    pdfMockState.pageWidth = 480
     setBytes(new TextEncoder().encode('%PDF-1.7\nrev-2\n%%EOF\n'))
+    expect(familyView.pdf.scroll).toEqual({ top: 241, left: 53 })
     expect(screen.queryByText('Loading PDF preview…')).toBeNull()
     expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('Page 2 / 3')
     expect(screen.getByRole('button', { name: 'Reset zoom' })).toHaveTextContent('125%')
+    setVisible(false)
 
-    await waitFor(() => expect(pdfMockState.deferredRenders.at(-1)?.pageNum).toBe(2))
-    pdfMockState.deferredRenders.at(-1)!.resolve()
-    expect(stage.scrollTop).toBe(190)
-    expect(stage.scrollLeft).toBe(40)
+    await waitFor(() => expect(pdfMockState.docsCreated).toHaveLength(2))
+    stage.scrollTop = 0
+    stage.scrollLeft = 0
+    fireEvent.scroll(stage)
+    expect(pdfMockState.deferredRenders).toHaveLength(previousRenders)
+    setVisible(true)
+    await waitFor(() => expect(pdfMockState.deferredRenders).toHaveLength(previousRenders + 1))
+    const replacement = pdfMockState.deferredRenders[previousRenders]!
+    expect(replacement).toMatchObject({ pageNum: 2, scale: 1.25, canvas })
+    expect(canvas.style.width).toBe('600px')
+    replacement.resolve()
+    await waitFor(() => expect(pdfMockState.inFlightOnCanvas.get(canvas)).toBe(0))
+    expect(stage.scrollTop).toBe(241)
+    expect(stage.scrollLeft).toBe(53)
 
     // Switching to a shorter PDF revision clamps pageNumber to the new page count.
     pdfMockState.holdRenders = false
@@ -494,5 +532,118 @@ describe('ArtifactPdf', () => {
     expect(screen.queryByRole('toolbar', { name: 'PDF controls' })).toBeNull()
 
     view.unmount()
+  })
+
+  it.each(['layout', 'press', 'vertical scroll'])('keeps the saved stage position when an unpainted smaller revision is superseded after a %s', async (action) => {
+    const family = artifactFamilyViewState('pdf-worker', `superseded-small-pdf-${action}`)
+    const [bytes, setBytes] = createSignal(new Uint8Array([1]))
+    render(() => <ArtifactPdf bytes={bytes()} title="PDF" visible view={family} />)
+    const canvas = await screen.findByLabelText<HTMLCanvasElement>('PDF page 1')
+    await waitFor(() => expect(pdfMockState.inFlightOnCanvas.get(canvas)).toBe(0))
+    const stage = canvas.parentElement!
+    const scrollAxis = (initial: number, canvasSize: () => string) => {
+      let offset = initial
+      const clamp = (value: number) => Math.min(value, Math.max(0, Number.parseFloat(canvasSize()) - 250))
+      return {
+        get() {
+          offset = clamp(offset)
+          return offset
+        },
+        set(value: number) {
+          offset = clamp(value)
+        },
+      }
+    }
+    Object.defineProperties(stage, {
+      scrollTop: scrollAxis(190, () => canvas.style.height),
+      scrollLeft: scrollAxis(40, () => canvas.style.width),
+    })
+    fireEvent.scroll(stage)
+
+    pdfMockState.holdRenders = true
+    pdfMockState.pageWidth = 100
+    const scrollable = action === 'vertical scroll'
+    pdfMockState.pageHeight = scrollable ? 350 : 100
+    setBytes(new Uint8Array([2]))
+    await waitFor(() => expect(pdfMockState.deferredRenders).toHaveLength(2))
+    const smaller = pdfMockState.deferredRenders[1]!
+    expect(stage.scrollTop).toBe(scrollable ? 100 : 0)
+    expect(stage.scrollLeft).toBe(0)
+    if (action === 'press')
+      fireEvent.pointerDown(stage)
+    if (scrollable) {
+      fireEvent.wheel(stage, { deltaY: -30 })
+      stage.scrollTop = 70
+    }
+    fireEvent.scroll(stage)
+
+    pdfMockState.pageWidth = 500
+    pdfMockState.pageHeight = 800
+    setBytes(new Uint8Array([3]))
+    expect(smaller.cancelled).toBe(true)
+    smaller.settleCancelled()
+    await waitFor(() => expect(pdfMockState.deferredRenders).toHaveLength(3))
+    const latest = pdfMockState.deferredRenders[2]!
+    latest.resolve()
+    await waitFor(() => expect(pdfMockState.inFlightOnCanvas.get(canvas)).toBe(0))
+    const expectedTop = scrollable ? 70 : 190
+    expect(stage.scrollTop).toBe(expectedTop)
+    expect(stage.scrollLeft).toBe(40)
+    expect(family.pdf.scroll).toEqual({ top: expectedTop, left: 40 })
+  })
+
+  it.each([
+    {
+      afterSizing: false,
+      scrollEvent: true,
+      top: 10,
+      left: 55,
+    },
+    {
+      afterSizing: false,
+      scrollEvent: false,
+      top: 0,
+      left: 0,
+    },
+    {
+      afterSizing: true,
+      scrollEvent: false,
+      top: 0,
+      left: 0,
+    },
+  ])('keeps a reader scroll to $top/$left during replacement (after sizing $afterSizing, event $scrollEvent)', async ({ afterSizing, scrollEvent, top, left }) => {
+    const family = artifactFamilyViewState('pdf-worker', `pdf-scroll-while-pending-${afterSizing}-${scrollEvent}`)
+    const [bytes, setBytes] = createSignal(new Uint8Array([1]))
+    render(() => <ArtifactPdf bytes={bytes()} title="Pending PDF" visible view={family} />)
+    const canvas = await screen.findByLabelText<HTMLCanvasElement>('Pending PDF page 1')
+    await waitFor(() => expect(pdfMockState.inFlightOnCanvas.get(canvas)).toBe(0))
+    const stage = canvas.parentElement!
+    stage.scrollTop = 190
+    stage.scrollLeft = 42
+    fireEvent.scroll(stage)
+    expect(family.pdf.scroll).toEqual({ top: 190, left: 42 })
+
+    const renderCount = pdfMockState.deferredRenders.length
+    pdfMockState.holdRenders = true
+    pdfMockState.pageWidth = 500
+    setBytes(new Uint8Array([2]))
+    expect(canvas.style.width).toBe('400px')
+    const waitForCanvasSize = () => waitFor(() => expect(canvas.style.width).toBe('500px'))
+    if (afterSizing)
+      await waitForCanvasSize()
+    fireEvent.wheel(stage, { deltaY: -180, deltaX: 13 })
+    stage.scrollTop = top
+    stage.scrollLeft = left
+    if (scrollEvent)
+      fireEvent.scroll(stage)
+
+    await waitForCanvasSize()
+    const replacement = pdfMockState.deferredRenders[renderCount]!
+    expect(replacement.canvas).toBe(canvas)
+    replacement.resolve()
+    await waitFor(() => expect(pdfMockState.inFlightOnCanvas.get(canvas)).toBe(0))
+    expect(stage.scrollTop).toBe(top)
+    expect(stage.scrollLeft).toBe(left)
+    expect(family.pdf.scroll).toEqual({ top, left })
   })
 })

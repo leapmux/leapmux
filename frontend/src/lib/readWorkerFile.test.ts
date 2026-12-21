@@ -98,8 +98,39 @@ describe('readWorkerFile', () => {
     expect(Array.from((await open()).content)).toEqual(Array.from(original))
     expect(read.mock.calls[0]?.[1]).toMatchObject({ includePreviewDigest: true })
 
+    expect(read.mock.calls[1]?.[1]).toEqual({
+      path: '/file.bin',
+      offset: 3n,
+      limit: size - 3n,
+      requireRegularFile: true,
+    })
+
     read.mockResolvedValueOnce(first).mockResolvedValueOnce(response(replacement.slice(3), size))
     await expect(open()).rejects.toThrow('file changed while it was read')
+  })
+
+  it('cancels sibling pages when the Worker refuses a verified continuation', async () => {
+    const bytes = fileBytes(PAGE * 2)
+    read.mockResolvedValueOnce({
+      ...response(bytes.slice(0, 1), BigInt(bytes.length)),
+      previewSha256: sha256(bytes),
+    })
+      .mockRejectedValueOnce(new Error('Expected a regular file'))
+      .mockImplementationOnce((_worker, _request, options) => new Promise((_resolve, reject) => {
+        options?.signal?.addEventListener('abort', () => reject(options.signal?.reason), { once: true })
+      }))
+    await expect(readWorkerFile({
+      workerId: 'worker',
+      path: '/file.bin',
+      maxBytes: bytes.length,
+      verifyPreview: true,
+    })).rejects.toThrow('Expected a regular file')
+    expect(read).toHaveBeenCalledTimes(3)
+    for (const [, request, options] of read.mock.calls.slice(1)) {
+      expect(options?.signal?.aborted).toBe(true)
+      expect(request.requireRegularFile).toBe(true)
+      expect(request.includePreviewDigest).toBeUndefined()
+    }
   })
 
   it('reads the remaining pages in a bounded window and assembles them in order', async () => {

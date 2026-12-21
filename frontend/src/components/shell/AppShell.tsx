@@ -3557,6 +3557,7 @@ export const AppShell: Component = () => {
                   <tileRenderer.StartupPromptDialog />
 
                   <AppShellDialogs
+                    isViewerWorkerOnline={id => workerOnline.isOnline(id) && isWorkerKnownOnline(workerSection.workers(), id)}
                     creation={creation}
                     dialogs={dialogs}
                     // The dialog states a refusal in its own slot, in the provider's words, so this

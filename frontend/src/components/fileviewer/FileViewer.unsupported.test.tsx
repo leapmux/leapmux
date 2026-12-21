@@ -8,16 +8,19 @@ import { FILE_READ_LIMIT_BYTES } from '~/generated/contracts/file-read'
 import { GitFileStatusCode } from '~/generated/proto/leapmux/v1/common_pb'
 import { GitFileRef } from '~/generated/proto/leapmux/v1/git_pb'
 import { PREFIX_FILE_SCROLL, sessionStorageGet, sessionStorageSet } from '~/lib/browserStorage'
+import { ChannelError } from '~/lib/channelError'
 import { formatBytes } from '~/lib/formatBytes'
 import { MAX_FILE_IMAGE_BYTES } from '~/lib/imageBlocks'
 import { resetPierreWorkerPoolForTests } from '~/lib/pierreWorkerPool'
+import { deferred, settle } from '~/test-support/async'
 import { holdComputedDiffs, requestedDiffInputs, resetHeldComputedDiffs } from '~/test-support/heldComputedDiffs'
 import { platformBridgeFileSaveStubs } from '~/test-support/saveActionsMocks'
 import { composedTextContent, queryAddedDiffLines, queryAllComposed, queryRemovedDiffLines } from '~/test-support/shadowDomQueries'
-import { readResp, statResp } from '~/test-support/workerRpcMocks'
+import { previewResp, readResp, statResp } from '~/test-support/workerRpcMocks'
 
 const statFileImpl = vi.fn()
 const readFileImpl = vi.fn()
+const getGitFileMetadata = vi.fn()
 const readGitFileImpl = vi.fn(async (..._args: unknown[]) => ({
   exists: false,
   content: new Uint8Array(),
@@ -35,6 +38,7 @@ vi.mock('~/api/workerRpc', () => ({
     readFile: (...args: unknown[]) => readFileImpl(...args),
   },
   workerGit: {
+    getGitFileMetadata: (...args: unknown[]) => getGitFileMetadata(...args),
     // `.then` hands out a promise that the spy never saw. A vi.fn spy attaches
     // handlers to the promise it returns, which marks a rejection as handled and
     // would hide one that the viewer leaves unhandled.
@@ -51,8 +55,8 @@ vi.mock('~/lib/fileDownload', () => ({
 // Light-weight mocks for the heavy child views so we can assert which
 // branch fired without dragging in syntax highlighting / virtualization.
 vi.mock('~/components/fileviewer/TextFileView', () => ({
-  TextFileView: (props: { filePath: string, content: Uint8Array }) => (
-    <div data-testid="text-view" data-text={new TextDecoder().decode(props.content)}>{props.filePath}</div>
+  TextFileView: (props: Parameters<typeof import('./TextFileView').TextFileView>[0]) => (
+    <div ref={element => props.position?.registerPane('source', { element })} data-testid="text-view" data-text={new TextDecoder().decode(props.content)}>{props.filePath}</div>
   ),
 }))
 vi.mock('~/components/fileviewer/MarkdownFileView', () => ({
@@ -60,7 +64,8 @@ vi.mock('~/components/fileviewer/MarkdownFileView', () => ({
     <div data-testid="markdown-view">{props.filePath}</div>
   ),
 }))
-vi.mock('~/components/fileviewer/ImageFileView', () => ({
+vi.mock('~/components/fileviewer/ImageFileView', async importOriginal => ({
+  ...await importOriginal<typeof import('./ImageFileView')>(),
   ImageFileView: (props: { filePath: string, content: Uint8Array }) => (
     <div data-testid="image-view" data-first-byte={props.content[0]}>{props.filePath}</div>
   ),
@@ -138,7 +143,8 @@ function cutGitRead(text: string): GitRead {
 /** A read of the working copy `text` that the worker cut at the limit. */
 function cutWorkingRead(text: string) {
   const bytes = new TextEncoder().encode(text)
-  return readResp(bytes.subarray(0, MAX), bytes.length)
+  const prefix = bytes.subarray(0, MAX)
+  return previewResp(prefix, bytes.length, prefix)
 }
 
 /** The lines of a tracked file of 1,085,000 bytes: 31,000 lines of 35 bytes each, with the newline. */
@@ -165,9 +171,59 @@ describe('FileViewer dispatch with unsupported view', () => {
     showWarnToastMock.mockReset()
   })
 
+  it('refreshes binary metadata without reading bytes and follows hex changes', async () => {
+    vi.useFakeTimers()
+    try {
+      statFileImpl.mockResolvedValueOnce(statResp(8)).mockResolvedValue(statResp(16))
+      readFileImpl.mockResolvedValue(previewResp(new Uint8Array(16)))
+      render(() => <FileViewer workerId="one" filePath="/repo/sample.zip" />)
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(screen.getByTestId('unsupported-meta')).toHaveTextContent('16 B')
+      expect(readFileImpl).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByTestId('unsupported-show-anyway-button'))
+      await vi.advanceTimersByTimeAsync(0)
+      const next = new Uint8Array(16).fill(66)
+      readFileImpl.mockResolvedValueOnce(previewResp(next.slice(0, 1), 16, next)).mockResolvedValue(previewResp(next))
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(readFileImpl).toHaveBeenCalledTimes(3)
+      expect(screen.getByTestId('file-show-download-view-button')).toBeVisible()
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('returns an empty known binary from hex to metadata checks and offers hex again after growth', async () => {
+    vi.useFakeTimers()
+    try {
+      statFileImpl.mockResolvedValueOnce(statResp(8)).mockResolvedValueOnce(statResp(0)).mockResolvedValue(statResp(12))
+      readFileImpl.mockResolvedValueOnce(previewResp(new Uint8Array(8))).mockResolvedValue(previewResp(new Uint8Array()))
+      render(() => <FileViewer workerId="one" filePath="/shrinking.zip" />)
+      await vi.advanceTimersByTimeAsync(0)
+      fireEvent.click(screen.getByTestId('unsupported-show-anyway-button'))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(screen.getByTestId('hex-view')).toBeVisible()
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(screen.getByTestId('unsupported-meta')).toHaveTextContent('0 B')
+      expect(screen.queryByTestId('unsupported-show-anyway-button')).toBeNull()
+      const readsAfterShrink = readFileImpl.mock.calls.length
+      await vi.advanceTimersByTimeAsync(4000)
+      expect(readFileImpl).toHaveBeenCalledTimes(readsAfterShrink)
+      expect(statFileImpl).toHaveBeenLastCalledWith('one', {
+        path: '/shrinking.zip',
+        requireRegularFile: true,
+      }, expect.anything())
+      expect(screen.getByTestId('unsupported-meta')).toHaveTextContent('12 B')
+      expect(screen.getByTestId('unsupported-show-anyway-button')).toBeVisible()
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('opens an image larger than the text preview limit', async () => {
     const bytes = new Uint8Array(MAX + 1024)
-    readFileImpl.mockResolvedValue(readResp(bytes))
+    readFileImpl.mockResolvedValue(previewResp(bytes))
     render(() => <FileViewer workerId="w1" filePath="/repo/screenshot.png" />)
     await waitFor(() => expect(screen.getByTestId('image-view')).toBeInTheDocument())
     expect(readFileImpl.mock.calls[0]?.[1].limit).toBeGreaterThanOrEqual(BigInt(bytes.length))
@@ -176,16 +232,16 @@ describe('FileViewer dispatch with unsupported view', () => {
 
   it('does not replace the current image with an earlier file read', async () => {
     const [path, setPath] = createSignal('/first.png')
-    let finish!: (value: ReturnType<typeof readResp>) => void
+    let finish!: (value: ReturnType<typeof previewResp>) => void
     readFileImpl.mockImplementationOnce(() => new Promise((resolve) => {
       finish = resolve
     }))
-      .mockResolvedValue(readResp(new Uint8Array([2])))
+      .mockResolvedValue(previewResp(new Uint8Array([2])))
     render(() => <FileViewer workerId="w1" filePath={path()} />)
     await waitFor(() => expect(readFileImpl).toHaveBeenCalledOnce())
     setPath('/second.png')
     await waitFor(() => expect(screen.getByTestId('image-view')).toHaveAttribute('data-first-byte', '2'))
-    finish(readResp(new Uint8Array([1])))
+    finish(previewResp(new Uint8Array([1])))
     await Promise.resolve()
     await Promise.resolve()
     expect(screen.getByTestId('image-view')).toHaveAttribute('data-first-byte', '2')
@@ -194,7 +250,7 @@ describe('FileViewer dispatch with unsupported view', () => {
   it('renders TextFileView for a small text file', async () => {
     const bytes = new TextEncoder().encode('hello')
     statFileImpl.mockResolvedValue(statResp(bytes.length))
-    readFileImpl.mockResolvedValue(readResp(bytes))
+    readFileImpl.mockResolvedValue(previewResp(bytes))
 
     render(() => <FileViewer workerId="w1" filePath="/repo/notes.txt" />)
     await waitFor(() => expect(screen.getByTestId('text-view')).toBeInTheDocument())
@@ -205,7 +261,8 @@ describe('FileViewer dispatch with unsupported view', () => {
     const partial = new TextEncoder().encode('a'.repeat(1024))
     const fullSize = MAX_FILE_IMAGE_BYTES + 1
     statFileImpl.mockResolvedValue(statResp(fullSize))
-    readFileImpl.mockResolvedValue(readResp(partial, fullSize))
+    const prefix = new Uint8Array(MAX).fill(0x61)
+    readFileImpl.mockResolvedValue(previewResp(partial, fullSize, prefix))
 
     render(() => <FileViewer workerId="w1" filePath="/repo/big.log" />)
     await waitFor(() => expect(screen.getByTestId('text-view')).toBeInTheDocument())
@@ -253,7 +310,7 @@ describe('FileViewer dispatch with unsupported view', () => {
     // Counterpart to the oversize case: a small image arrives as
     // content + totalSize in one round trip, no statFile needed.
     const bytes = new Uint8Array([0x89, 0x50, 0x4E, 0x47])
-    readFileImpl.mockResolvedValue(readResp(bytes))
+    readFileImpl.mockResolvedValue(previewResp(bytes))
 
     render(() => <FileViewer workerId="w1" filePath="/repo/tiny.png" />)
     await waitFor(() => expect(screen.getByTestId('image-view')).toBeInTheDocument())
@@ -264,7 +321,7 @@ describe('FileViewer dispatch with unsupported view', () => {
   it('renders the unsupported view for an unknown-extension binary (readFile called once for probe)', async () => {
     const bytes = new Uint8Array([0, 1, 2, 3, 0, 0, 0])
     statFileImpl.mockResolvedValue(statResp(bytes.length))
-    readFileImpl.mockResolvedValue(readResp(bytes))
+    readFileImpl.mockResolvedValue(previewResp(bytes))
 
     render(() => <FileViewer workerId="w1" filePath="/repo/blob.foo" />)
     await waitFor(() =>
@@ -275,8 +332,9 @@ describe('FileViewer dispatch with unsupported view', () => {
 
   it('clicking Show anyway on a .zip lazy-fetches and renders HexView', async () => {
     statFileImpl.mockResolvedValue(statResp(2048))
-    const bytes = new Uint8Array([0, 1, 2, 3])
-    readFileImpl.mockResolvedValue(readResp(bytes, 2048))
+    const bytes = new Uint8Array(2048)
+    bytes.set([0, 1, 2, 3])
+    readFileImpl.mockResolvedValue(previewResp(bytes.subarray(0, 4), bytes.length, bytes))
 
     render(() => <FileViewer workerId="w1" filePath="/repo/archive.zip" />)
     await waitFor(() =>
@@ -287,12 +345,11 @@ describe('FileViewer dispatch with unsupported view', () => {
     fireEvent.click(screen.getByTestId('unsupported-show-anyway-button'))
     await waitFor(() => expect(screen.getByTestId('hex-view')).toBeInTheDocument())
     expect(readFileImpl).toHaveBeenCalledTimes(1)
-    // The worker id and the request. The third argument holds the call
-    // options, which this read leaves unset.
-    expect(readFileImpl.mock.calls[0]?.[0]).toBe('w1')
-    expect(readFileImpl.mock.calls[0]?.[1]).toMatchObject({
+    expect(readFileImpl).toHaveBeenCalledWith('w1', expect.objectContaining({
       path: '/repo/archive.zip',
       limit: BigInt(MAX),
+    }), {
+      signal: expect.any(AbortSignal),
     })
   })
 
@@ -302,7 +359,7 @@ describe('FileViewer dispatch with unsupported view', () => {
     // (the unsupported card lifts metaOnlyIfTruncated to actually fetch).
     const partial = new Uint8Array(1024)
     readFileImpl.mockResolvedValueOnce(readResp(new Uint8Array(0), MAX_FILE_IMAGE_BYTES + 1))
-    readFileImpl.mockResolvedValueOnce(readResp(partial, MAX_FILE_IMAGE_BYTES + 1))
+    readFileImpl.mockResolvedValueOnce(previewResp(partial, MAX_FILE_IMAGE_BYTES + 1, new Uint8Array(MAX)))
 
     render(() => <FileViewer workerId="w1" filePath="/repo/huge.png" />)
     await waitFor(() =>
@@ -318,7 +375,7 @@ describe('FileViewer dispatch with unsupported view', () => {
   it('clicking Show anyway on a probed-binary file renders HexView without re-fetching', async () => {
     const bytes = new Uint8Array([0, 1, 2, 3, 0, 0, 0])
     statFileImpl.mockResolvedValue(statResp(bytes.length))
-    readFileImpl.mockResolvedValue(readResp(bytes))
+    readFileImpl.mockResolvedValue(previewResp(bytes))
 
     render(() => <FileViewer workerId="w1" filePath="/repo/blob.foo" />)
     await waitFor(() =>
@@ -334,7 +391,7 @@ describe('FileViewer dispatch with unsupported view', () => {
 
   it('shows "Show download view" in the status bar when in Show-anyway mode', async () => {
     statFileImpl.mockResolvedValue(statResp(2048))
-    readFileImpl.mockResolvedValue(readResp(new Uint8Array(4), 2048))
+    readFileImpl.mockResolvedValue(previewResp(new Uint8Array(2048)))
 
     render(() => <FileViewer workerId="w1" filePath="/repo/archive.zip" />)
     await waitFor(() =>
@@ -347,7 +404,7 @@ describe('FileViewer dispatch with unsupported view', () => {
 
   it('clicking "Show download view" returns to the unsupported view without re-fetching', async () => {
     statFileImpl.mockResolvedValue(statResp(2048))
-    readFileImpl.mockResolvedValue(readResp(new Uint8Array(4), 2048))
+    readFileImpl.mockResolvedValue(previewResp(new Uint8Array(2048)))
 
     render(() => <FileViewer workerId="w1" filePath="/repo/archive.zip" />)
     await waitFor(() =>
@@ -377,49 +434,100 @@ describe('FileViewer dispatch with unsupported view', () => {
     expect(downloadImpl).toHaveBeenCalledWith('w-42', '/repo/archive.zip', 'posix', expect.any(Function))
   })
 
-  it('discards lazy-fetched bytes if filePath changes during the in-flight readFile', async () => {
-    // First file: a .zip (no upfront fetch). User clicks "Show anyway".
-    // While that readFile is in flight, the parent swaps filePath to a
-    // text file. The readFile then resolves — the zip's bytes must NOT
-    // be written into the new file's signal, and HexView must NOT show.
-    statFileImpl.mockImplementation(async (_workerId, req) => {
-      if (req.path === '/repo/archive.zip')
-        return statResp(2048)
-      // /repo/notes.txt — a small text file
-      return statResp(11)
-    })
+  it('allows an immediate retry after a failed hex request without overlapping the automatic retry', async () => {
+    vi.useFakeTimers()
+    try {
+      const failure = new ChannelError('transport', 'hex read unavailable')
+      const retry = deferred<ReturnType<typeof previewResp>>()
+      statFileImpl.mockResolvedValue(statResp(16))
+      readFileImpl.mockRejectedValueOnce(failure).mockReturnValueOnce(retry.promise)
+      render(() => <FileViewer workerId="one" filePath="/retry.zip" />)
+      await vi.advanceTimersByTimeAsync(0)
+      const button = screen.getByTestId('unsupported-show-anyway-button')
+      fireEvent.click(button)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(showWarnToastMock).toHaveBeenCalledWith('Failed to load preview', failure)
+      fireEvent.click(button)
+      expect(readFileImpl).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(2100)
+      expect(readFileImpl).toHaveBeenCalledTimes(2)
+      retry.resolve(previewResp(new Uint8Array(16)))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(screen.getByTestId('hex-view')).toBeVisible()
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
 
-    let resolveZipRead!: (resp: ReturnType<typeof readResp>) => void
-    const pendingZipRead = new Promise<ReturnType<typeof readResp>>((res) => {
-      resolveZipRead = res
-    })
+  it('retries a transient first hex read without losing the Show anyway choice', async () => {
+    vi.useFakeTimers()
+    try {
+      const bytes = new Uint8Array(16)
+      const retry = deferred<ReturnType<typeof previewResp>>()
+      statFileImpl.mockResolvedValue(statResp(bytes.length))
+      readFileImpl.mockRejectedValueOnce(new ChannelError('transport', 'hex read unavailable'))
+        .mockReturnValueOnce(retry.promise)
+      render(() => <FileViewer workerId="w1" filePath="/repo/archive.zip" />)
+      await vi.advanceTimersByTimeAsync(0)
+      const showAnyway = screen.getByTestId('unsupported-show-anyway-button')
+      fireEvent.click(showAnyway)
+
+      await vi.advanceTimersByTimeAsync(0)
+      expect(screen.getByTestId('unsupported-file-view')).toBeVisible()
+      expect(showAnyway).toBeEnabled()
+      expect(readFileImpl).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(1999)
+      expect(readFileImpl).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(readFileImpl).toHaveBeenCalledTimes(2)
+      expect(showAnyway).toBeDisabled()
+
+      retry.resolve(previewResp(bytes))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(screen.getByTestId('hex-view')).toHaveTextContent('hex 16')
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('discards an obsolete lazy read after returning to the same path and starting a new read', async () => {
+    statFileImpl.mockResolvedValue(statResp(2048))
+    const obsolete = deferred<ReturnType<typeof previewResp>>()
+    const current = deferred<ReturnType<typeof previewResp>>()
     const textBytes = new TextEncoder().encode('hello world')
-    readFileImpl.mockImplementation(async (_workerId, req) => {
-      if (req.path === '/repo/archive.zip')
-        return await pendingZipRead
-      // /repo/notes.txt
-      return readResp(textBytes)
-    })
+    readFileImpl.mockReturnValueOnce(obsolete.promise)
+      .mockResolvedValueOnce(previewResp(textBytes))
+      .mockReturnValueOnce(current.promise)
 
     const [path, setPath] = createSignal('/repo/archive.zip')
     render(() => <FileViewer workerId="w1" filePath={path()} />)
 
-    await waitFor(() =>
-      expect(screen.getByTestId('unsupported-show-anyway-button')).toBeInTheDocument(),
-    )
-    fireEvent.click(screen.getByTestId('unsupported-show-anyway-button'))
+    fireEvent.click(await screen.findByTestId('unsupported-show-anyway-button'))
+    expect(readFileImpl.mock.calls[0]?.[1].path).toBe('/repo/archive.zip')
 
-    // Swap props mid-fetch.
     setPath('/repo/notes.txt')
-    await waitFor(() => expect(screen.getByTestId('text-view')).toBeInTheDocument())
+    expect(await screen.findByTestId('text-view')).toHaveAttribute('data-text', 'hello world')
+    expect(readFileImpl.mock.calls[0]?.[2].signal.aborted).toBe(true)
+    expect(screen.queryByTestId('hex-view')).toBeNull()
 
-    // Now resolve the zip's readFile. The bail check must prevent the
-    // bytes from clobbering the text-file state.
-    resolveZipRead(readResp(new Uint8Array([0, 1, 2, 3]), 2048))
-    await new Promise(r => setTimeout(r, 0))
+    setPath('/repo/archive.zip')
+    const showAnyway = await screen.findByTestId('unsupported-show-anyway-button')
+    expect(showAnyway).toBeEnabled()
+    fireEvent.click(showAnyway)
+    expect(readFileImpl.mock.calls[2]?.[1].path).toBe('/repo/archive.zip')
+    expect(readFileImpl.mock.calls[2]?.[2].signal.aborted).toBe(false)
+    expect(showAnyway).toBeDisabled()
 
-    expect(screen.getByTestId('text-view')).toBeInTheDocument()
-    expect(screen.queryByTestId('hex-view')).not.toBeInTheDocument()
+    obsolete.resolve(previewResp(new Uint8Array(8)))
+    await settle()
+    expect(showAnyway).toBeDisabled()
+    expect(screen.getByTestId('unsupported-meta')).toHaveTextContent(formatBytes(2048))
+    expect(screen.queryByTestId('hex-view')).toBeNull()
+
+    current.resolve(previewResp(new Uint8Array(32)))
+    expect(await screen.findByTestId('hex-view')).toHaveTextContent('hex 32')
   })
 
   it('does not issue any worker RPC when workerId or filePath is empty (tab rehydration race)', async () => {
@@ -442,7 +550,7 @@ describe('FileViewer dispatch with unsupported view', () => {
     // readFile + metaOnlyIfTruncated and text/source/markdown skip it
     // entirely).
     const bytes = new TextEncoder().encode('hello')
-    readFileImpl.mockResolvedValue(readResp(bytes))
+    readFileImpl.mockResolvedValue(previewResp(bytes))
     setPath('/repo/notes.txt')
 
     await waitFor(() => expect(screen.getByTestId('text-view')).toBeInTheDocument())
@@ -496,7 +604,7 @@ describe('FileViewer load cancellation', () => {
   it('aborts the read of a superseded text load', async () => {
     const first = pendingRpc()
     readFileImpl.mockImplementationOnce(() => first.promise)
-      .mockResolvedValue(readResp(new TextEncoder().encode('second')))
+      .mockResolvedValue(previewResp(new TextEncoder().encode('second')))
     const [path, setPath] = createSignal('/repo/first.txt')
     render(() => <FileViewer workerId="w1" filePath={path()} />)
     await waitFor(() => expect(readFileImpl).toHaveBeenCalledOnce())
@@ -542,7 +650,7 @@ describe('FileViewer load cancellation', () => {
   it('ignores the abort of a superseded load', async () => {
     const first = pendingRpc()
     readFileImpl.mockImplementationOnce(() => first.promise)
-      .mockResolvedValue(readResp(new TextEncoder().encode('second')))
+      .mockResolvedValue(previewResp(new TextEncoder().encode('second')))
     const [path, setPath] = createSignal('/repo/first.txt')
     render(() => <FileViewer workerId="w1" filePath={path()} />)
     await waitFor(() => expect(readFileImpl).toHaveBeenCalledOnce())
@@ -565,7 +673,7 @@ describe('FileViewer ref and diff reads', () => {
     statFileImpl.mockReset()
     readFileImpl.mockReset()
     readGitFileImpl.mockReset()
-    readFileImpl.mockResolvedValue(readResp(new TextEncoder().encode('working')))
+    readFileImpl.mockResolvedValue(previewResp(new TextEncoder().encode('working')))
   })
 
   /** A git read that the test answers by hand. */
@@ -675,7 +783,8 @@ describe('FileViewer ref and diff reads', () => {
         />
       ))
       await waitFor(() => expect(readGitFileImpl).toHaveBeenCalled())
-      await waitFor(() => expect(readFileImpl).toHaveBeenCalled())
+      if (startMode !== 'split-diff')
+        expect(readFileImpl).not.toHaveBeenCalled()
       expect(screen.getByText('Loading...'), 'the git read holds the indicator').toBeInTheDocument()
 
       setMode('working')
@@ -691,11 +800,16 @@ describe('FileViewer ref and diff reads', () => {
     // The restore effect returns while a read is pending, so a stuck flag
     // stops every later restore for this viewer.
     it('restores the saved scroll position of working mode', async () => {
-      const key = `${PREFIX_FILE_SCROLL}w1:/repo/notes.txt:working`
-      sessionStorageSet(key, 120)
+      const key = `${PREFIX_FILE_SCROLL}["w1","/repo/notes.txt","working","","text"]`
+      sessionStorageSet(key, {
+        outer: { top: 0, left: 0 },
+        source: { top: 120, left: 9 },
+      })
 
       await switchToWorkingBeforeTheReadAnswers()
 
+      await waitFor(() => expect(screen.getByTestId('text-view').scrollTop).toBe(120))
+      expect(screen.getByTestId('text-view').scrollLeft).toBe(9)
       expect(sessionStorageGet<number>(key), 'the restore consumes the saved position').toBeUndefined()
     })
   })
@@ -773,7 +887,7 @@ describe('FileViewer truncated git versions', () => {
     statFileImpl.mockReset()
     readFileImpl.mockReset()
     readGitFileImpl.mockReset()
-    readFileImpl.mockResolvedValue(readResp(new TextEncoder().encode('working')))
+    readFileImpl.mockResolvedValue(previewResp(new TextEncoder().encode('working')))
   })
 
   it('reads a git version up to the limit of the working copy', async () => {
@@ -796,9 +910,13 @@ describe('FileViewer truncated git versions', () => {
   })
 
   it('does not warn for a whole HEAD version, even when the working copy is truncated', async () => {
-    readFileImpl.mockResolvedValue(readResp(new TextEncoder().encode('working'), MAX + 1))
+    const prefix = new TextEncoder().encode('w'.repeat(MAX))
+    readFileImpl.mockResolvedValue(previewResp(prefix, MAX + 1, prefix))
     readGitFileImpl.mockResolvedValue(gitRead('head text', 9))
-    render(() => <FileViewer workerId="w1" filePath="/repo/notes.txt" fileViewMode="head" />)
+    const [mode, setMode] = createSignal<'head' | 'working'>('working')
+    render(() => <FileViewer workerId="w1" filePath="/repo/notes.txt" fileViewMode={mode()} />)
+    await screen.findByText(TRUNCATED)
+    setMode('head')
     await waitFor(() => expect(screen.getByTestId('text-view')).toHaveAttribute('data-text', 'head text'))
 
     expect(screen.queryByText(TRUNCATED)).not.toBeInTheDocument()
@@ -824,7 +942,10 @@ describe('FileViewer truncated git versions', () => {
       MAX + 1,
     ],
   ] as const)('warns that a diff is truncated when %s is cut', async (_side, base, [headSize, stagedSize], workingSize) => {
-    readFileImpl.mockResolvedValue(readResp(new TextEncoder().encode('working'), workingSize))
+    const working = new TextEncoder().encode('working')
+    const prefix = new Uint8Array(Math.min(workingSize, MAX)).fill(0x61)
+    prefix.set(working)
+    readFileImpl.mockResolvedValue(previewResp(working, workingSize, prefix))
     readGitFileImpl.mockImplementation(async (...args: unknown[]) => {
       const request = args[1] as { ref: number }
       return request.ref === GitFileRef.HEAD
@@ -869,7 +990,8 @@ describe('FileViewer truncated git versions', () => {
   // the download view acts on working mode, so it shows only there.
   it('offers the return to the download view in working mode only', async () => {
     statFileImpl.mockResolvedValue(statResp(MAX + 1))
-    readFileImpl.mockResolvedValue(readResp(new Uint8Array(MAX), MAX + 1))
+    const prefix = new Uint8Array(MAX)
+    readFileImpl.mockResolvedValue(previewResp(prefix, MAX + 1, prefix))
     readGitFileImpl.mockResolvedValue({
       exists: true,
       content: new Uint8Array(MAX),
@@ -903,7 +1025,7 @@ describe('FileViewer diff mode', () => {
   })
 
   it('draws its loading state while the diff worker computes, then the diff', async () => {
-    readFileImpl.mockResolvedValue(readResp(new TextEncoder().encode('working')))
+    readFileImpl.mockResolvedValue(previewResp(new TextEncoder().encode('working')))
     readGitFileImpl.mockImplementation(async (...args: unknown[]) => {
       const request = args[1] as { ref: number }
       return request.ref === GitFileRef.HEAD
@@ -937,10 +1059,67 @@ describe('FileViewer diff mode', () => {
     expect(screen.queryByText('Loading...')).not.toBeInTheDocument()
   })
 
+  it('holds the ready diff during recomputation and skips unchanged or binary pairs', async () => {
+    vi.useFakeTimers()
+    try {
+      let value = 'old'
+      let oid = 'a'
+      readGitFileImpl.mockImplementation(async (...args: unknown[]) => {
+        const request = args[1] as { ref: number, limit: bigint }
+        const head = request.ref === GitFileRef.HEAD
+        const reply = gitRead(head
+          ? 'header\nbase\n'
+          : `header\n${value}\n`)
+        return {
+          ...reply,
+          content: reply.content.slice(0, Number(request.limit)),
+          blobOid: (head ? 'f' : oid).repeat(40),
+        }
+      })
+      getGitFileMetadata.mockImplementation(async () => ({
+        head: {
+          exists: true,
+          blobOid: 'f'.repeat(40),
+          totalSize: BigInt('header\nbase\n'.length),
+        },
+        staged: {
+          exists: true,
+          blobOid: oid.repeat(40),
+          totalSize: BigInt(`header\n${value}\n`.length),
+        },
+      }))
+      const view = render(() => <FileViewer workerId="one" filePath="/test" fileViewMode="unified-diff" fileDiffBase="head-vs-staged" />)
+      await vi.advanceTimersByTimeAsync(0)
+      await vi.waitFor(() => expect(composedTextContent(view.container)).toContain('old'))
+      const count = requestedDiffInputs().length
+      await vi.advanceTimersByTimeAsync(10000)
+      expect(requestedDiffInputs()).toHaveLength(count)
+      holdComputedDiffs(true)
+      oid = 'b'
+      value = 'new'
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(composedTextContent(view.container)).toContain('old')
+      expect(screen.queryByTestId('file-viewer-loading')).toBeNull()
+      holdComputedDiffs(false)
+      await vi.advanceTimersByTimeAsync(0)
+      await vi.waitFor(() => expect(composedTextContent(view.container)).toContain('new'))
+      const requests = requestedDiffInputs().length
+      oid = 'c'
+      value = '\0'
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(screen.getByTestId('binary-diff-indicator')).toBeVisible()
+      expect(requestedDiffInputs()).toHaveLength(requests)
+    }
+    finally {
+      holdComputedDiffs(false)
+      vi.useRealTimers()
+    }
+  })
+
   it('asks the diff worker for nothing when a binary file draws its notice', async () => {
     const bytes = new Uint8Array([0, 1, 2, 3, 0, 0, 0])
     statFileImpl.mockResolvedValue(statResp(bytes.length))
-    readFileImpl.mockResolvedValue(readResp(bytes))
+    readFileImpl.mockResolvedValue(previewResp(bytes))
     readGitFileImpl.mockResolvedValue({
       exists: true,
       content: new Uint8Array([0, 9, 9, 0]),
@@ -967,7 +1146,7 @@ describe('FileViewer diff mode', () => {
   it('states the git status of a binary file that the content marks, and not the failure of its git read', async () => {
     const bytes = new Uint8Array([0, 1, 2, 3, 0, 0, 0])
     statFileImpl.mockResolvedValue(statResp(bytes.length))
-    readFileImpl.mockResolvedValue(readResp(bytes))
+    readFileImpl.mockResolvedValue(previewResp(bytes))
     readGitFileImpl.mockRejectedValue(new Error('git is not installed'))
     render(() => (
       <FileViewer
@@ -989,7 +1168,7 @@ describe('FileViewer diff mode', () => {
   // The index can delete a file that HEAD holds, and the staged side then has no
   // version. The diff compares HEAD with an empty file.
   it('removes every HEAD line in a diff against a staged copy that the index deleted', async () => {
-    readFileImpl.mockResolvedValue(readResp(new TextEncoder().encode('working')))
+    readFileImpl.mockResolvedValue(previewResp(new TextEncoder().encode('working')))
     readGitFileImpl.mockImplementation(async (...args: unknown[]) => {
       const request = args[1] as { ref: number }
       return request.ref === GitFileRef.HEAD
@@ -1025,7 +1204,7 @@ describe('FileViewer diff mode', () => {
   // line limit of a chat row, which mounts two copies, does not apply.
   it('draws every line of a diff longer than the line limit of a chat row', async () => {
     const lines = Array.from({ length: DIFF_DRAWN_LINE_LIMIT + 500 }, (_, i) => `added row ${i}`)
-    readFileImpl.mockResolvedValue(readResp(new TextEncoder().encode('working')))
+    readFileImpl.mockResolvedValue(previewResp(new TextEncoder().encode('working')))
     readGitFileImpl.mockImplementation(async (...args: unknown[]) => {
       const request = args[1] as { ref: number }
       return request.ref === GitFileRef.HEAD
@@ -1061,7 +1240,7 @@ describe('FileViewer diff mode', () => {
     const version = (word: string) => Array.from({ length: lineCount + 1 }, (_, i) => i % 6 === 0
       ? `line ${i} says ${word}\n`
       : `line ${i} stays\n`).join('')
-    readFileImpl.mockResolvedValue(readResp(new TextEncoder().encode('working')))
+    readFileImpl.mockResolvedValue(previewResp(new TextEncoder().encode('working')))
     readGitFileImpl.mockImplementation(async (...args: unknown[]) => {
       const request = args[1] as { ref: number }
       return request.ref === GitFileRef.HEAD
@@ -1101,7 +1280,7 @@ describe('FileViewer diff mode', () => {
       'tail',
       '',
     ].join('\n')
-    readFileImpl.mockResolvedValue(readResp(new TextEncoder().encode('working')))
+    readFileImpl.mockResolvedValue(previewResp(new TextEncoder().encode('working')))
     readGitFileImpl.mockImplementation(async (...args: unknown[]) => {
       const request = args[1] as { ref: number }
       return request.ref === GitFileRef.HEAD
@@ -1135,7 +1314,7 @@ describe('FileViewer diff mode', () => {
   describe('a switch between git modes', () => {
     /** Answer each git read with a text that states its file and its ref, and the working copy with one text. */
     function readsByRef() {
-      readFileImpl.mockResolvedValue(readResp(new TextEncoder().encode('working copy text\n')))
+      readFileImpl.mockResolvedValue(previewResp(new TextEncoder().encode('working copy text\n')))
       readGitFileImpl.mockImplementation(async (...args: unknown[]) => {
         const request = args[1] as { ref: number, path: string }
         const name = request.path.endsWith('b.txt')
@@ -1230,7 +1409,7 @@ describe('FileViewer equal versions', () => {
   })
 
   it('states that two whole versions have the same text', async () => {
-    readFileImpl.mockResolvedValue(readResp(new TextEncoder().encode('same\n')))
+    readFileImpl.mockResolvedValue(previewResp(new TextEncoder().encode('same\n')))
     readGitFileImpl.mockResolvedValue(gitRead('same\n'))
     render(() => (
       <FileViewer
@@ -1281,7 +1460,7 @@ describe('FileViewer diff of versions past the read limit', () => {
   const STOP_NOTICE = `The diff stops where the viewer stops reading one of the versions. It reads only the first ${CUT_SIZE} of each version.`
 
   /** Render the HEAD-vs-working diff of the two reads, and list the lines it draws as removed and as added. */
-  async function drawnWorkingDiff(path: string, headRead: GitRead, workingRead: ReturnType<typeof readResp>) {
+  async function drawnWorkingDiff(path: string, headRead: GitRead, workingRead: ReturnType<typeof previewResp>) {
     readGitFileImpl.mockResolvedValue(headRead)
     readFileImpl.mockResolvedValue(workingRead)
     const { container } = render(() => (
@@ -1347,7 +1526,7 @@ describe('FileViewer diff of versions past the read limit', () => {
     // The working copy is whole: it ends 59 lines before the HEAD read does.
     const workingLineCount = 29_900
     const working = longFile(0, workingLineCount)
-    const { removed, added } = await drawnWorkingDiff('/repo/long.txt', cutGitRead(longFile()), readResp(new TextEncoder().encode(working)))
+    const { removed, added } = await drawnWorkingDiff('/repo/long.txt', cutGitRead(longFile()), previewResp(new TextEncoder().encode(working)))
 
     expect(removed).toEqual(longFileLines(workingLineCount, LONG_FILE_COMPLETE_LINES))
     expect(added).toEqual([])
@@ -1355,9 +1534,9 @@ describe('FileViewer diff of versions past the read limit', () => {
   })
 
   it('compares an image\'s working copy only as far as its HEAD version is read', async () => {
-    // An SVG working copy loads up to the image limit, far past the git read limit.
+    // The SVG comparison uses the text limit even though the image viewer reads more.
     const working = longFile().replace('line 000005 of a long tracked file', 'line 000005 was changed')
-    const { removed, added } = await drawnWorkingDiff('/repo/icon.svg', cutGitRead(longFile()), readResp(new TextEncoder().encode(working)))
+    const { removed, added } = await drawnWorkingDiff('/repo/icon.svg', cutGitRead(longFile()), cutWorkingRead(working))
 
     expect(removed).toEqual(['line 000005 of a long tracked file'])
     expect(added).toEqual(['line 000005 was changed'])
@@ -1378,7 +1557,7 @@ describe('FileViewer diff of versions past the read limit', () => {
     const { removed, added } = await drawnWorkingDiff(
       '/repo/notes.txt',
       gitRead('a\nb\nc\n'),
-      readResp(new TextEncoder().encode('a\nb\nc\nd\n')),
+      previewResp(new TextEncoder().encode('a\nb\nc\nd\n')),
     )
 
     expect(removed).toEqual([])
@@ -1408,7 +1587,7 @@ describe('FileViewer sniffed raster images', () => {
   })
 
   it('renders an extensionless PNG under the initial chunk limit directly in ImageFileView', async () => {
-    readFileImpl.mockResolvedValueOnce(readResp(pngHeader))
+    readFileImpl.mockResolvedValueOnce(previewResp(pngHeader))
 
     render(() => <FileViewer workerId="w-1" filePath="/repo/diagram" />)
 
@@ -1418,6 +1597,38 @@ describe('FileViewer sniffed raster images', () => {
     expect(readFileImpl).toHaveBeenCalledTimes(1)
   })
 
+  it('rejects mixed image pages and reclassifies a sniffed oversize image after shrink', async () => {
+    vi.useFakeTimers()
+    try {
+      const prefix = new Uint8Array(MAX)
+      prefix.set(pngHeader)
+      const full = new Uint8Array(MAX + 1)
+      full.set(prefix)
+      const large = MAX_FILE_IMAGE_BYTES + 1
+      readFileImpl.mockResolvedValueOnce(previewResp(prefix, full.length, prefix))
+        .mockResolvedValueOnce(previewResp(prefix, full.length, full))
+        .mockResolvedValueOnce(readResp(new Uint8Array([2]), full.length))
+        .mockResolvedValueOnce(previewResp(prefix, large, prefix))
+      statFileImpl.mockResolvedValue(statResp(large))
+      render(() => <FileViewer workerId="one" filePath="/image" />)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(screen.getByText(/file changed while it was read/)).toBeVisible()
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(screen.getByTestId('unsupported-file-view')).toBeVisible()
+      readFileImpl.mockResolvedValueOnce(previewResp(pngHeader.slice(0, 1), pngHeader.length, pngHeader))
+        .mockResolvedValueOnce(previewResp(pngHeader))
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(screen.getByTestId('image-view')).toBeVisible()
+      readFileImpl.mockResolvedValueOnce(previewResp(prefix.slice(0, 1), large, prefix))
+        .mockResolvedValueOnce(previewResp(prefix, large, prefix))
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(screen.getByTestId('unsupported-file-view')).toBeVisible()
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('fetches the complete image when an extensionless PNG exceeds the text read limit but fits within MAX_FILE_IMAGE_BYTES', async () => {
     const firstChunk = new Uint8Array(MAX)
     firstChunk.set(pngHeader)
@@ -1425,8 +1636,11 @@ describe('FileViewer sniffed raster images', () => {
     const secondChunk = new Uint8Array(1024).fill(0x42)
 
     readFileImpl
-      .mockResolvedValueOnce(readResp(firstChunk, fullSize))
-      .mockResolvedValueOnce(readResp(firstChunk, fullSize))
+      .mockResolvedValueOnce(previewResp(firstChunk, fullSize, firstChunk))
+      .mockResolvedValueOnce(previewResp(firstChunk, fullSize, new Uint8Array([
+        ...firstChunk,
+        ...secondChunk,
+      ])))
       .mockResolvedValueOnce(readResp(secondChunk, fullSize))
 
     render(() => <FileViewer workerId="w-1" filePath="/repo/large-diagram" />)
@@ -1441,7 +1655,7 @@ describe('FileViewer sniffed raster images', () => {
     firstChunk.set(pngHeader)
     const hugeSize = MAX_FILE_IMAGE_BYTES + 1024
 
-    readFileImpl.mockResolvedValueOnce(readResp(firstChunk, hugeSize))
+    readFileImpl.mockResolvedValueOnce(previewResp(firstChunk, hugeSize, firstChunk))
 
     render(() => <FileViewer workerId="w-1" filePath="/repo/huge-diagram" />)
 

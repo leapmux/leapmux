@@ -1,6 +1,7 @@
 import type { ArtifactTab, Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
-import { batch, createRoot, createSignal } from 'solid-js'
+import { Code } from '@connectrpc/connect'
+import { batch, createRenderEffect, createRoot, createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { workerArtifact } from '~/api/workerRpc'
 import * as toast from '~/components/common/Toast'
@@ -15,7 +16,9 @@ import {
 } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { setStorageAccountForTests } from '~/lib/browserStorage'
+import { ChannelError } from '~/lib/channelError'
 import { tabKey } from '~/stores/tab.helpers'
+import { deferred, inRoot, settle } from '~/test-support/async'
 import {
   artifactEntryKey,
   compareIsoTimestamps,
@@ -53,6 +56,640 @@ afterEach(() => {
 })
 
 describe('artifactCatalog', () => {
+  const members = [
+    { workerId: 'A' },
+    { workerId: 'B' },
+  ]
+  const page = (ids: string[], nextCursor = '') => create(ListArtifactsResponseSchema, {
+    artifacts: ids.map(id => makeSummary(id, id)),
+    nextCursor,
+  })
+  it('reconciles only the invalidated prefix through the old boundary with fresh cursors', () => inRoot(async () => {
+    const [h, g, f, e, d, c, b, a] = ['h', 'g', 'f', 'e', 'd', 'c', 'b', 'a']
+      .map((id, index) => makeSummary(id, id, `2026-01-01T00:00:0${8 - index}Z`))
+    let rows = [h!, g!, f!, e!, d!, c!, b!, a!]
+    let cursorGeneration = 'old'
+    const list = vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async (worker, req) => {
+      if (worker === 'B')
+        return page(['h'])
+      if (req.cursor && !req.cursor.startsWith(`${cursorGeneration}:`))
+        throw new Error('Cursor belongs to an earlier revision of the catalog.')
+      const start = Number(req.cursor?.split(':')[1] ?? '0')
+      const end = start + Math.min(req.limit!, 2)
+      return create(ListArtifactsResponseSchema, {
+        artifacts: rows.slice(start, end),
+        nextCursor: end < rows.length
+          ? `${cursorGeneration}:${end}`
+          : '',
+      })
+    })
+    const ctrl = createArtifactCatalogController({
+      workspaceId: () => 'ws',
+      workers: () => members,
+      loadErrorMessage: 'failed',
+    })
+    const titles = () => ctrl.entries().map(item => item.summary.latest?.revision?.title)
+    await settle()
+    await ctrl.loadMore()
+    expect(titles()).toEqual(['h', 'g', 'f', 'e', 'h'])
+    const oldB = ctrl.entries().find(item => item.workerId === 'B')
+    const oldA = ctrl.entries().find(item => item.workerId === 'A' && item.summary.latest?.revision?.title === 'g')
+    const moved = makeSummary('b', 'b revision 2', '2026-01-01T00:00:11Z')
+    moved.latest!.revision!.ref!.revisionId = 'b-r2'
+    list.mockClear()
+    cursorGeneration = 'fresh'
+    rows = [
+      makeSummary('z', 'z', '2026-01-01T00:00:12Z'),
+      makeSummary('y', 'y', '2026-01-01T00:00:12Z'),
+      moved,
+      h!,
+      g!,
+      f!,
+      d!,
+      c!,
+      a!,
+    ]
+    invalidateArtifactHistory('A')
+    await settle()
+    expect(titles()).toEqual([
+      'z',
+      'y',
+      'b revision 2',
+      'h',
+      'g',
+      'f',
+      'd',
+      'h',
+    ])
+    expect(ctrl.entries()).toContain(oldB)
+    expect(ctrl.entries()).toContain(oldA)
+    expect(list.mock.calls.every(([id]) => id === 'A')).toBe(true)
+    expect(list.mock.calls.at(-1)?.[1].limit).toBe(1)
+    await ctrl.loadMore()
+    expect(list.mock.calls.at(-1)?.[1].cursor).toBe('fresh:7')
+    expect(titles()).toEqual([
+      'z',
+      'y',
+      'b revision 2',
+      'h',
+      'g',
+      'f',
+      'd',
+      'c',
+      'a',
+      'h',
+    ])
+    expect(ctrl.hasMore()).toBe(false)
+    list.mockResolvedValueOnce(page(['z'], '1')).mockResolvedValueOnce(page(['y'], '1'))
+    invalidateArtifactHistory('A')
+    await settle()
+    expect(ctrl.partialError()).toContain('A')
+    expect(ctrl.entries()).toHaveLength(10)
+    expect(ctrl.hasMore()).toBe(false)
+  }))
+
+  it('rejects a new cursor with no new families and keeps the last usable continuation', () => inRoot(async () => {
+    const list = vi.spyOn(workerArtifact, 'listArtifacts')
+      .mockResolvedValueOnce(page(['d'], 'initial'))
+      .mockResolvedValueOnce(page(['c'], 'older'))
+      .mockResolvedValueOnce(page(['e'], 'fresh'))
+      .mockResolvedValueOnce(page(['e'], 'another'))
+      .mockResolvedValueOnce(page(['b']))
+    const ctrl = createArtifactCatalogController({
+      workspaceId: () => 'ws',
+      workers: () => [members[0]!],
+      loadErrorMessage: 'failed',
+    })
+    const titles = () => ctrl.entries().map(entry => entry.summary.latest?.revision?.title)
+    await settle()
+    await ctrl.loadMore()
+    expect(titles()).toEqual(['d', 'c'])
+
+    ctrl.triggerRefresh()
+    await settle()
+    expect(list).toHaveBeenCalledTimes(4)
+    expect(ctrl.partialError()).toContain('A')
+    expect(titles()).toEqual(['d', 'c'])
+    await ctrl.loadMore()
+    expect(list.mock.calls.at(-1)?.[1].cursor).toBe('older')
+    expect(titles()).toEqual(['d', 'c', 'b'])
+    expect(ctrl.hasMore()).toBe(false)
+  }))
+
+  it('keeps a selected offline member until removal and recovers its depth without a stale cursor', () => inRoot(async () => {
+    const [offline, setOffline] = createSignal(false)
+    const [removed, remove] = createSignal(false)
+    const workers = () => removed()
+      ? [members[1]!]
+      : [
+          {
+            workerId: 'A',
+            offline: offline(),
+          },
+          members[1]!,
+        ]
+    let cursor = 'initial'
+    const list = vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async (id, req) => {
+      if (id === 'B')
+        return page(['B'])
+      if (!req.cursor)
+        return page(['d'], cursor)
+      if (req.cursor !== cursor)
+        throw new Error('The cursor belongs to an earlier query.')
+      return page(['c'])
+    })
+    const ctrl = createArtifactCatalogController({
+      workers,
+      workspaceId: () => 'ws',
+      loadErrorMessage: 'failed',
+    })
+    await settle()
+    ctrl.setWorkerFilter('A')
+    await settle()
+    await ctrl.loadMore()
+    list.mockClear()
+    setOffline(true)
+    await settle()
+    expect(ctrl.entries()).toEqual([])
+    expect(ctrl.workerFilter()).toBe('A')
+    expect(list).not.toHaveBeenCalled()
+    cursor = 'reconnected'
+    setOffline(false)
+    await settle()
+    expect(ctrl.entries()).toHaveLength(2)
+    expect(list.mock.calls.map(([id, q]) => [id, q.cursor])).toEqual([
+      ['A', ''],
+      ['A', 'reconnected'],
+    ])
+    remove(true)
+    await settle()
+    expect(ctrl.workerFilter()).toBe('')
+    remove(false)
+    await settle()
+    expect(ctrl.workerFilter()).toBe('')
+  }))
+
+  it('rebuilds an offline prefix in full pages after a burst of arrivals', () => inRoot(async () => {
+    const [offline, disconnect] = createSignal(false)
+    let count = 51
+    const list = vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async (_, request) => {
+      const first = Number(request.cursor || 0)
+      const end = Math.min(first + request.limit!, count)
+      return page(Array.from({ length: end - first }, (_, i) => String(count - first - i).padStart(3, '0')), end < count
+        ? String(end)
+        : '')
+    })
+    const ctrl = createArtifactCatalogController({
+      workspaceId: () => 'ws',
+      workers: () => [
+        {
+          workerId: 'A',
+          offline: offline(),
+        },
+      ],
+      loadErrorMessage: 'failed',
+    })
+    await settle()
+    expect(ctrl.entries()).toHaveLength(50)
+    disconnect(true)
+    count += 500
+    list.mockClear()
+    list.mockRejectedValueOnce(new Error('offline'))
+    disconnect(false)
+    await settle()
+    expect(ctrl.error()).toBe('failed')
+    list.mockClear()
+    ctrl.triggerRefresh()
+    await settle()
+    expect(ctrl.entries()).toHaveLength(550)
+    expect(list).toHaveBeenCalledTimes(11)
+    await ctrl.loadMore()
+    expect(list.mock.calls.at(-1)?.[1].cursor).toBe('550')
+    expect(ctrl.entries()).toHaveLength(551)
+  }))
+
+  it('discards depth and continuation for an effective query changed while the Worker is offline', () => inRoot(async () => {
+    const [offline, disconnect] = createSignal(false)
+    const list = vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async (_, req) => {
+      if (req.scope === ArtifactListScope.ALL)
+        return page(['new-query'], 'new-continuation')
+      return req.cursor
+        ? page(['older'])
+        : page(['latest'], 'old-continuation')
+    })
+    const ctrl = createArtifactCatalogController({
+      workspaceId: () => 'ws',
+      workers: () => [
+        {
+          workerId: 'A',
+          offline: offline(),
+        },
+      ],
+      loadErrorMessage: 'failed',
+    })
+    await settle()
+    ctrl.setWorkerFilter('A')
+    await settle()
+    await ctrl.loadMore()
+    expect(ctrl.entries()).toHaveLength(2)
+    list.mockClear()
+    disconnect(true)
+    batch(() => {
+      ctrl.setScope('worker')
+      ctrl.setKindFilter(ArtifactKind.MARKDOWN)
+      ctrl.setShowHidden(true)
+    })
+    expect(ctrl.workerFilter()).toBe('A')
+    expect(ctrl.entries()).toEqual([])
+    expect(list).not.toHaveBeenCalled()
+    disconnect(false)
+    await settle()
+    expect(ctrl.entries().map(entry => entry.summary.latest?.revision?.title)).toEqual(['new-query'])
+    expect(ctrl.hasMore()).toBe(true)
+    expect(list).toHaveBeenCalledExactlyOnceWith('A', expect.objectContaining({
+      cursor: '',
+      scope: ArtifactListScope.ALL,
+      kinds: [ArtifactKind.MARKDOWN],
+      includeHidden: true,
+    }), expect.anything())
+  }))
+
+  it('drops populated pages and aborts an append on account change', () => inRoot(async () => {
+    setStorageAccountForTests('populated-catalog-a')
+    const otherAccount = deferred<ReturnType<typeof page>>()
+    const list = vi.spyOn(workerArtifact, 'listArtifacts')
+      .mockResolvedValueOnce(page(['old'], 'old-cursor'))
+      .mockReturnValueOnce(otherAccount.promise)
+      .mockResolvedValueOnce(page(['new']))
+    const reset = vi.fn()
+    const ctrl = createArtifactCatalogController({
+      workspaceId: () => 'ws',
+      workers: () => [members[0]!],
+      loadErrorMessage: 'failed',
+      onResetPage: reset,
+    })
+    await settle()
+    expect(ctrl.entries()).toHaveLength(1)
+    expect(ctrl.hasMore()).toBe(true)
+    reset.mockClear()
+    const append = ctrl.loadMore()
+    setStorageAccountForTests('populated-catalog-b')
+    expect(reset).toHaveBeenCalledOnce()
+    expect(list.mock.calls[1]?.[2]?.signal?.aborted).toBe(true)
+    expect(ctrl.entries()).toEqual([])
+    expect(ctrl.hasMore()).toBe(false)
+    expect(ctrl.loadingMore()).toBe(false)
+    await settle()
+    expect(ctrl.entries().map(entry => entry.summary.latest?.revision?.title)).toEqual(['new'])
+    expect(list.mock.calls[2]?.[1].cursor).toBe('')
+    otherAccount.resolve(page(['stale'], 'ignore'))
+    await append
+    expect(ctrl.entries().map(entry => entry.summary.latest?.revision?.title)).toEqual(['new'])
+    expect(ctrl.hasMore()).toBe(false)
+  }))
+
+  it('rejects a malformed continuation without installing any of the refreshed prefix', () => inRoot(async () => {
+    vi.spyOn(workerArtifact, 'listArtifacts')
+      .mockResolvedValueOnce(page(['c'], 'append'))
+      .mockResolvedValueOnce(page(['b'], 'older'))
+      .mockResolvedValueOnce(page(['d'], 'next'))
+      .mockResolvedValueOnce(create(ListArtifactsResponseSchema, {
+        artifacts: [
+          {
+            latest: {
+              revision: { title: 'Missing ref' },
+            },
+          },
+        ],
+        nextCursor: 'malformed',
+      }))
+      .mockResolvedValueOnce(page(['a']))
+    const ctrl = createArtifactCatalogController({
+      workspaceId: () => 'ws',
+      workers: () => [members[0]!],
+      loadErrorMessage: 'failed',
+    })
+    await settle()
+    await ctrl.loadMore()
+    const before = ctrl.entries()
+    ctrl.triggerRefresh()
+    await settle()
+    expect(ctrl.entries()).toEqual(before)
+    expect(ctrl.partialError()).toContain('A')
+    await ctrl.loadMore()
+    expect(ctrl.entries().map(entry => entry.summary.latest?.revision?.title)).toEqual(['c', 'b', 'a'])
+  }))
+
+  it('retains successful pages on transport loss but clears denied access before siblings settle', () => inRoot(async () => {
+    const held = deferred<ReturnType<typeof page>>()
+    const list = vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async id => page([id], 'more'))
+    const ctrl = createArtifactCatalogController({
+      workspaceId: () => 'ws',
+      workers: () => members,
+      loadErrorMessage: 'failed',
+    })
+    await settle()
+    list.mockRejectedValueOnce(new Error('offline'))
+    invalidateArtifactHistory('A')
+    await settle()
+    expect(ctrl.entries()).toHaveLength(2)
+    expect(ctrl.partialError()).toContain('A')
+    list.mockImplementation(async (id) => {
+      if (id === 'A')
+        throw new ChannelError('rpc', 'denied', { code: Code.PermissionDenied })
+      return held.promise
+    })
+    ctrl.triggerRefresh()
+    await settle()
+    expect(ctrl.entries().map(entry => entry.workerId)).toEqual(['B'])
+    expect(ctrl.loading()).toBe(true)
+    held.resolve(page(['B']))
+    await settle()
+    expect(ctrl.hasMore()).toBe(false)
+  }))
+
+  it('reports a failed revalidation after a filter reset without restoring denied access', () => inRoot(async () => {
+    let revalidateB = async (): Promise<ReturnType<typeof page>> => {
+      throw new ChannelError('rpc', 'denied', { code: Code.PermissionDenied })
+    }
+    const list = vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async id => id === 'B'
+      ? revalidateB()
+      : page(['A']))
+    const ctrl = createArtifactCatalogController({
+      workspaceId: () => 'ws',
+      workers: () => members,
+      loadErrorMessage: 'failed',
+    })
+    await settle()
+    expect(ctrl.partialError()).toContain('B')
+    expect(ctrl.canLocateWorker('B')).toBe(false)
+
+    ctrl.setWorkerFilter('A')
+    await settle()
+    expect(ctrl.partialError()).toBe('')
+    const retry = deferred<ReturnType<typeof page>>()
+    revalidateB = () => retry.promise
+    ctrl.setWorkerFilter('B')
+    await settle()
+    expect(ctrl.loading()).toBe(true)
+    expect(ctrl.canLocateWorker('B')).toBe(false)
+    retry.reject(new Error('network'))
+    await settle()
+
+    expect(ctrl.error()).toBe('failed')
+    expect(ctrl.canLocateWorker('B')).toBe(false)
+    expect(ctrl.entries()).toEqual([])
+    expect(ctrl.hasMore()).toBe(false)
+    expect(ctrl.loading()).toBe(false)
+
+    const recovered = deferred<ReturnType<typeof page>>()
+    revalidateB = () => recovered.promise
+    list.mockClear()
+    ctrl.triggerRefresh()
+    await settle()
+    expect(list.mock.calls.map(([id, request]) => [id, request.cursor])).toEqual([
+      ['B', ''],
+    ])
+    expect(ctrl.error()).toBe('failed')
+    expect(ctrl.canLocateWorker('B')).toBe(false)
+
+    recovered.resolve(page(['B'], 'fresh'))
+    await settle()
+    expect(ctrl.error()).toBe('')
+    expect(ctrl.canLocateWorker('B')).toBe(true)
+    expect(ctrl.entries().map(entry => entry.workerId)).toEqual(['B'])
+    expect(ctrl.hasMore()).toBe(true)
+  }))
+
+  it('keeps the online sidebar mounted while revalidating a narrower scope', () => inRoot(async () => {
+    const [workingDirs, change] = createSignal(['/a', '/b'])
+    const narrowed = deferred<ReturnType<typeof page>>()
+    vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValueOnce(page(['report'])).mockReturnValueOnce(narrowed.promise).mockResolvedValueOnce(page([]))
+    const present = createWorkspaceArtifactsPresence({
+      workspaceId: () => 'ws',
+      openArtifacts: () => new Map(),
+      workers: () => [
+        {
+          workerId: 'A',
+          workingDirs: workingDirs(),
+        },
+      ],
+    })
+    await settle()
+    expect(present()).toBe(true)
+    change(['/a'])
+    expect(present()).toBe(true)
+    narrowed.resolve(page(['report']))
+    await settle()
+    expect(present()).toBe(true)
+    change(['/c'])
+    await settle()
+    expect(present()).toBe(false)
+  }))
+
+  it('retains scoped presence across an outage and unverified expansion only while the positive scope survives', () => inRoot(async () => {
+    const [dirs, change] = createSignal(['/repo'])
+    const [offline, disconnect] = createSignal(false)
+    const [other, keep] = createSignal(true)
+    const list = vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async id => page(id === 'A'
+      ? ['item']
+      : []))
+    const present = createWorkspaceArtifactsPresence({
+      workspaceId: () => 'ws',
+      openArtifacts: () => new Map(),
+      workers: () => [
+        {
+          workerId: 'A',
+          workingDirs: dirs(),
+          offline: offline(),
+        },
+        ...(other()
+          ? [
+              {
+                workerId: 'B',
+                workingDirs: ['/B'],
+              },
+            ]
+          : []),
+      ],
+    })
+    await settle()
+    expect(present()).toBe(true)
+    list.mockClear()
+    disconnect(true)
+    await settle()
+    expect(present()).toBe(true)
+    keep(false)
+    change(['/repo', '/other'])
+    expect(present()).toBe(true)
+    change(['/repo'])
+    expect(present()).toBe(true)
+    expect(list.mock.calls.some(([id]) => id === 'A')).toBe(false)
+    change(['/other'])
+    expect(present()).toBe(false)
+  }))
+
+  it.each(['presence', 'denial'])('applies %s before a sibling disconnects', outcome => inRoot(async () => {
+    const [offline, disconnect] = createSignal(false)
+    const held = deferred<ReturnType<typeof page>>()
+    let refresh = false
+    vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async (id) => {
+      if (id === 'B') {
+        return offline() || !refresh
+          ? page([])
+          : held.promise
+      }
+      if (!refresh) {
+        return page(outcome === 'presence'
+          ? []
+          : ['family'])
+      }
+      if (outcome === 'denial')
+        throw new ChannelError('rpc', 'denied', { code: Code.PermissionDenied })
+      return page(['family'])
+    })
+    const present = createWorkspaceArtifactsPresence({
+      workspaceId: () => 'ws',
+      openArtifacts: () => new Map(),
+      workers: () => [
+        {
+          workerId: 'A',
+          workingDirs: ['/a'],
+          offline: offline(),
+        },
+        {
+          workerId: 'B',
+          workingDirs: ['/b'],
+          offline: offline(),
+        },
+      ],
+    })
+    await settle()
+    expect(present()).toBe(outcome === 'denial')
+    refresh = true
+    invalidateArtifactHistory('A')
+    await settle()
+    expect(present()).toBe(outcome === 'presence')
+    disconnect(true)
+    held.resolve(page(['stale']))
+    await settle()
+    expect(present()).toBe(outcome === 'presence')
+  }))
+
+  it.each(['added', 'removed'])('keeps an append for an unaffected Worker when a member is %s', operation => inRoot(async () => {
+    const [withB, includeB] = createSignal(operation === 'removed')
+    const appendA = deferred<ReturnType<typeof page>>()
+    const list = vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async (id, req, options) => {
+      if (id === 'A') {
+        return req.cursor
+          ? appendA.promise
+          : page(['z'], 'older-A')
+      }
+      if (req.cursor) {
+        await new Promise<void>(resolve => options?.signal?.addEventListener('abort', () => resolve(), { once: true }))
+        return page(['stale'])
+      }
+      return page(['b'], 'older-B')
+    })
+    const ctrl = createArtifactCatalogController({
+      workspaceId: () => 'ws',
+      workers: () => withB()
+        ? members
+        : [members[0]!],
+      loadErrorMessage: 'failed',
+    })
+    await settle()
+    const loading = ctrl.loadMore()
+    const appendSignal = (worker: string) => list.mock.calls.find(([id, req]) => id === worker && req.cursor)?.[2]?.signal
+    expect(appendSignal('A')?.aborted).toBe(false)
+    if (operation === 'removed')
+      expect(appendSignal('B')?.aborted).toBe(false)
+    includeB(operation === 'added')
+    expect(appendSignal('A')?.aborted).toBe(false)
+    expect(ctrl.loadingMore()).toBe(true)
+    if (operation === 'removed')
+      expect(appendSignal('B')?.aborted).toBe(true)
+    appendA.resolve(page(['a']))
+    await loading
+    await settle()
+    expect(list.mock.calls.filter(([id]) => id === 'B').map(([, req]) => req.cursor)).toEqual(operation === 'added'
+      ? ['']
+      : ['', 'older-B'])
+    expect(ctrl.entries().map(entry => entry.summary.latest?.revision?.title)).toEqual(operation === 'added'
+      ? ['z', 'b', 'a']
+      : ['z', 'a'])
+    expect(list.mock.calls.filter(([id]) => id === 'A').map(([, req]) => req.cursor)).toEqual(['', 'older-A'])
+  }))
+
+  it('captures the rendered labels before committing a label-only change', () => inRoot(async () => {
+    const [name, rename] = createSignal('Alpha')
+    let rendered: (string | undefined)[] = []
+    const captured: (string | undefined)[][] = []
+    const list = vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async id => page([id]))
+    const ctrl = createArtifactCatalogController({
+      workspaceId: () => 'ws',
+      workers: () => [
+        {
+          workerId: 'A',
+          workerName: name(),
+        },
+        { workerId: 'B', workerName: 'Beta' },
+      ],
+      loadErrorMessage: 'failed',
+      beforeEntriesChange() {
+        captured.push(rendered)
+        return () => {}
+      },
+    })
+    createRenderEffect(() => {
+      rendered = ctrl.entries().map(entry => entry.workerName).toSorted()
+    })
+    await settle()
+    expect(rendered).toEqual(['Alpha', 'Beta'])
+    captured.length = 0
+    rename('Zulu')
+    expect(captured).toEqual([
+      ['Alpha', 'Beta'],
+    ])
+    expect(rendered).toEqual(['Beta', 'Zulu'])
+    expect(list).toHaveBeenCalledTimes(2)
+  }))
+
+  it('coalesces invalidations during append and retains the depth on return', () => inRoot(async () => {
+    const [visible, show] = createSignal(true)
+    const second = deferred<ReturnType<typeof page>>()
+    const list = vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValueOnce(page(['z'], 'older')).mockReturnValueOnce(second.promise).mockResolvedValue(page(['z', 'y']))
+    const ctrl = createArtifactCatalogController({
+      workspaceId: () => 'ws',
+      workers: () => [members[0]!],
+      visible,
+      loadErrorMessage: 'failed',
+    })
+    await settle()
+    const loading = ctrl.loadMore()
+    invalidateArtifactHistory('A')
+    await settle()
+    invalidateArtifactHistory('A')
+    await settle()
+    expect(list).toHaveBeenCalledTimes(2)
+    second.resolve(page(['y']))
+    await loading
+    await settle()
+    expect(list).toHaveBeenCalledTimes(3)
+    expect(ctrl.entries()).toHaveLength(2)
+    const late = deferred<ReturnType<typeof page>>()
+    list.mockReturnValueOnce(late.promise)
+    ctrl.triggerRefresh()
+    show(false)
+    late.resolve(page(['stale']))
+    await settle()
+    expect(ctrl.entries()).toHaveLength(2)
+    expect(ctrl.loading()).toBe(false)
+    show(true)
+    await settle()
+    expect(list).toHaveBeenCalledTimes(5)
+  }))
+
   it('fetches cursor pages and clears controller state on storage account change', async () => {
     setStorageAccountForTests('account-a')
     const page1Summary = makeSummary('a1', 'Account A Spec')
@@ -88,6 +725,7 @@ describe('artifactCatalog', () => {
     createRoot((d) => {
       dispose = d
       ctrl = createArtifactCatalogController({
+        workspaceId: () => 'ws',
         workers: () => [
           {
             workerId: 'worker-1',
@@ -205,6 +843,7 @@ describe('artifactCatalog', () => {
     createRoot((d) => {
       dispose = d
       ctrl = createArtifactCatalogController({
+        workspaceId: () => 'ws',
         workers: () => [
           {
             workerId: 'w-a',
@@ -317,6 +956,14 @@ describe('artifactCatalog', () => {
           workingDirs: [],
           openArtifactIds: ['a2'],
         },
+        {
+          workerId: 'w-off',
+          workerName: 'Remote',
+          offline: true,
+          agentIds: ['ag-off'],
+          workingDirs: ['/off'],
+          openArtifactIds: [],
+        },
       ])
 
       const index = createOpenArtifactTabsIndex(() => tabs, () => tabKey(tabs[2]!))
@@ -369,6 +1016,7 @@ describe('artifactCatalog', () => {
     createRoot((d) => {
       dispose = d
       ctrl = createArtifactCatalogController({
+        workspaceId: () => 'ws',
         workers,
         loadErrorMessage: 'load failed',
       })

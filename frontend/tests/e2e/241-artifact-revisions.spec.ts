@@ -7,6 +7,7 @@ import { test } from './fixtures'
 import { createWorkspaceViaAPI, openAgentViaAPI } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { captureClipboardText } from './helpers/clipboardCapture'
+import { settleFrames } from './helpers/frames'
 import { withExtraClients } from './helpers/multiClient'
 import { nativeAgentById, selectedAgentTabId } from './helpers/nativeScenario'
 import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
@@ -151,6 +152,137 @@ test('filters library choices in Add as version… after turning a table into an
     name: '3',
     exact: true,
   })).toBeVisible()
+})
+
+test('preserves viewer position in a pinned CSV table and its source across reconnect', async ({ page, browser, authenticatedWorkspace, leapmuxServer, modelScript }) => {
+  const csv = (value: string) => [
+    'Task,Wait',
+    ...Array.from({ length: 90 }, (_, i) => `Package ${i},${value}-${i}`),
+  ].join('\n')
+  const original = csv('0006')
+  await sendScriptedMarkdownTurn(page, modelScript, { prompt: 'Show the first build sample.', answer: `First build sample\n\n${csvBlock(original)}` })
+  await assistantBubbles(page).filter({ hasText: 'First build sample' }).getByRole('button', { name: 'Turn into artifact' }).click()
+  const viewer = artifactViewer(page, 'CSV table')
+  await expect(viewer.getByRole('cell', { name: '0006-0', exact: true })).toBeVisible()
+  const oldRevisionId = await readViewerId(viewer)
+  const oldTabId = await readSelectedTabId(page, 'CSV table')
+
+  await withExtraClients(browser, leapmuxServer, 1, async ([second]) => {
+    let cannotConnect = false
+    let relay: WebSocketRoute | undefined
+    let connectionCount = 0
+    let rejectedConnections = 0
+    await second.routeWebSocket(url => url.pathname === WS_CHANNEL_ROUTE, async (route) => {
+      if (cannotConnect) {
+        rejectedConnections++
+        await route.close({ code: 1012, reason: 'Revision fixture paused the Worker connection' })
+        return
+      }
+      route.connectToServer()
+      relay = route
+      connectionCount++
+    })
+    await loginViaToken(second, leapmuxServer.adminToken)
+    await openWorkspace(second, authenticatedWorkspace.workspaceId)
+    const olderTab = tabById(second, oldTabId)
+    await olderTab.click()
+    const pinned = artifactViewer(second, 'CSV table')
+    await expect(pinned).toHaveAttribute('data-artifact-revision', oldRevisionId)
+    await expect(pinned.getByRole('cell', { name: '0006-0', exact: true })).toBeVisible()
+    await expect(tabById(second, oldTabId)).toHaveAttribute('aria-selected', 'true')
+    const history = pinned.getByTestId('artifact-version-trigger')
+    await expect(history).toHaveText('Version 1')
+    await history.click()
+    const currentRevisionOption = pinned.getByRole('menuitemradio', { name: /^Version 1\b/u })
+    await expect(currentRevisionOption).toBeDisabled()
+    await expect(currentRevisionOption).not.toContainText('CSV table')
+    await history.click()
+    if (!relay)
+      throw new Error('The second browser never connected to the Worker.')
+    const table = pinned.getByRole('table').locator('..')
+    const source = pinned.locator('pre')
+    async function scroll(pane: Locator, top: number, set = false) {
+      await expect.poll(() => pane.evaluate(el => el.scrollHeight - el.clientHeight)).toBeGreaterThan(top)
+      if (set)
+        await pane.evaluate((el, value) => el.scrollTop = value, top)
+      await settleFrames(second)
+      const actual = await pane.evaluate(el => el.scrollTop)
+      await test.info().attach('CSV offset', {
+        body: JSON.stringify({ top, actual }),
+        contentType: 'application/json',
+      })
+      expect(Math.abs(top - actual)).toBeLessThanOrEqual(1)
+    }
+    async function publish(n: number, marker: string, baseId: string) {
+      await agentTabs(page).first().click()
+      const label = `Build sample ${n}`
+      await sendScriptedMarkdownTurn(page, modelScript, { prompt: `Show build sample ${n}.`, answer: `${label}\n\n${csvBlock(csv(marker))}` })
+      const candidate = assistantBubbles(page).filter({ hasText: label })
+      await candidate.getByRole('button', { name: 'Add as version…' }).click()
+      const picker = page.getByRole('dialog', { name: 'Save as revision' })
+      await picker.getByRole('button', { name: 'Choose a base revision' }).click()
+      await csvBaseRevisionOption(picker, baseId, n - 1).click()
+      await picker.getByRole('button', { name: 'Save revision', exact: true }).click()
+      await expect(candidate.getByRole('button', { name: `Open saved revision ${n}` })).toBeVisible()
+    }
+
+    async function verifyPinned() {
+      await expect(pinned).toHaveAttribute('data-artifact-revision', oldRevisionId)
+      await expect(history).toHaveText('Version 1')
+      await expect(pinned.getByRole('cell', { name: '0006-0', exact: true })).toBeVisible()
+      await scroll(table, 540)
+      expect(await readSelectedTabId(second, 'CSV table')).toBe(oldTabId)
+      await exactDownload(pinned, original, /-v1\.csv$/u)
+    }
+
+    const openRevision = (n: number) => pinned.getByRole('button', { name: `View revision ${n}` })
+    async function switchAndReturn(n: number, marker: string) {
+      const openNew = openRevision(n)
+      await expect(openNew).toBeVisible()
+      await verifyPinned()
+      await expect(pinned.getByRole('cell', { name: `${marker}-0`, exact: true })).toHaveCount(0)
+      await pinned.getByRole('radio', { name: 'Source' }).click()
+      await expect(source).toContainText('0006-0')
+      await scroll(source, 280)
+      await openNew.click()
+      await expect(source).toContainText(`${marker}-0`)
+      await scroll(source, 280)
+      await pinned.getByRole('radio', { name: 'Preview' }).click()
+      await expect(pinned.getByRole('cell', { name: `${marker}-0`, exact: true })).toBeVisible()
+      await scroll(table, 540)
+      const revisionId = await readViewerId(pinned)
+      expect(revisionId).not.toBe(oldRevisionId)
+      expect(await readSelectedTabId(second, 'CSV table')).toBe(oldTabId)
+      await expect(history).toHaveText(`Version ${n}`)
+      await exactDownload(pinned, csv(marker), new RegExp(`-v${n}\\.csv$`, 'u'))
+      await history.click()
+      await pinned.getByRole('menuitemradio', { name: /^Version 1\b/u }).click()
+      await verifyPinned()
+      return revisionId
+    }
+
+    await scroll(table, 540, true)
+    await pinned.getByRole('radio', { name: 'Source' }).click()
+    await scroll(source, 280, true)
+    await pinned.getByRole('radio', { name: 'Preview' }).click()
+    await scroll(table, 540)
+    const initialConnectionCount = connectionCount
+    await publish(2, '0042', oldRevisionId)
+    const secondRevisionId = await switchAndReturn(2, '0042')
+    expect(connectionCount).toBe(initialConnectionCount)
+
+    cannotConnect = true
+    await relay.close({ code: 1012, reason: 'Revision fixture paused the Worker connection' })
+    await expect.poll(() => rejectedConnections).toBeGreaterThan(0)
+    await publish(3, '0084', secondRevisionId)
+    await expect(openRevision(3)).toHaveCount(0)
+    await expect(olderTab).toHaveAttribute('aria-selected', 'true')
+    await expect(pinned.getByRole('cell', { name: '0006-0', exact: true })).toBeVisible()
+    await scroll(table, 540)
+    cannotConnect = false
+    await expect.poll(() => connectionCount).toBeGreaterThan(initialConnectionCount)
+    await switchAndReturn(3, '0084')
+  })
 })
 
 test('refreshes revision history after a second browser reconnects without changing its pinned version', async ({ page, browser, authenticatedWorkspace, leapmuxServer, modelScript }) => {

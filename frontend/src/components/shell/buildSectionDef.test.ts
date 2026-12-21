@@ -5,15 +5,23 @@ import type { FilesSectionProps } from '~/components/tree/FilesSection'
 import type { AttentionItem } from '~/components/workspace/attentionQueue'
 import type { Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
+import { Code } from '@connectrpc/connect'
 import { fireEvent, render } from '@solidjs/testing-library'
-import { createSignal } from 'solid-js'
+import { createComponent, createSignal } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { workerArtifact } from '~/api/workerRpc'
+import { createWorkspaceArtifactsPresence } from '~/components/artifacts/artifactCatalog'
+import { invalidateArtifactHistory } from '~/components/artifacts/artifactHistory'
 import { useMarkdownLocalLinks } from '~/components/chat/markdownLocalLinks'
 import { active } from '~/components/common/IconButton.css'
+import { ListArtifactsResponseSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { SectionSchema, SectionType } from '~/generated/proto/leapmux/v1/section_pb'
 import { WorkspaceSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
+import { ChannelError } from '~/lib/channelError'
+import { settle } from '~/test-support/async'
 import { buildSectionDef, SECTION_DEFAULT_SIZES } from './buildSectionDef'
+import { CollapsibleSidebar } from './CollapsibleSidebar'
 
 const sound = vi.hoisted(() => ({
   turnEndSound: vi.fn(() => 'ding-dong'),
@@ -522,6 +530,114 @@ describe('artifacts section', () => {
     expect(captured.artifactsProps?.onOpenArtifact).toBe(onOpenArtifact)
     expect(captured.artifactsProps?.onOpenArtifactAsChild).toBe(onOpenArtifactAsChild)
     expect(captured.artifactsProps?.onRevealOrigin).toBe(onRevealArtifactOrigin)
+  })
+
+  it('retains the mounted section when only the offline Worker has scoped artifacts', async () => {
+    let deny = false
+    const list = vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async (id) => {
+      if (id === 'A' && deny)
+        throw new ChannelError('rpc', 'denied', { code: Code.PermissionDenied })
+      return create(ListArtifactsResponseSchema, {
+        artifacts: id === 'A'
+          ? [
+              {
+                latest: {
+                  revision: {
+                    ref: { artifactId: 'saved' },
+                  },
+                },
+              },
+            ]
+          : [],
+      })
+    })
+    const [offline, disconnect] = createSignal(false)
+    const [withOther, include] = createSignal(true)
+    const workers = () => [
+      {
+        workerId: 'A',
+        offline: offline(),
+        workingDirs: ['/repo'],
+      },
+      ...(withOther()
+        ? [
+            {
+              workerId: 'B',
+              workingDirs: ['/other'],
+            },
+          ]
+        : []),
+    ]
+    const section = sectionOf(SectionType.ARTIFACTS, 'Artifacts')
+    const view = render(() => {
+      const present = createWorkspaceArtifactsPresence({
+        workspaceId: () => 'ws',
+        workers,
+        openArtifacts: () => new Map(),
+      })
+      const ctx = context({
+        get artifactWorkers() { return workers() },
+        get showArtifacts() { return present() },
+      })
+      return createComponent(CollapsibleSidebar, {
+        side: 'right',
+        get sections() {
+          return [
+            buildSectionDef(section, ctx),
+          ]
+        },
+        isCollapsed: false,
+        onExpand() {},
+      })
+    })
+    try {
+      expect(view.queryByTestId('mock-artifacts-section')).toBeNull()
+      const mounted = await view.findByTestId('mock-artifacts-section')
+      disconnect(true)
+      await settle()
+      include(false)
+      await settle()
+      expect(view.getByTestId('mock-artifacts-section')).toBe(mounted)
+      expect(captured.artifactsProps?.workers).toEqual(workers())
+      expect(list.mock.calls.filter(([id]) => id === 'A')).toHaveLength(1)
+      disconnect(false)
+      await settle()
+      expect(view.getByTestId('mock-artifacts-section')).toBe(mounted)
+      deny = true
+      invalidateArtifactHistory('A')
+      await settle()
+      expect(view.queryByTestId('mock-artifacts-section')).toBeNull()
+    }
+    finally {
+      list.mockRestore()
+    }
+  })
+
+  it('chooses only available artifact Workers for Expand and Refresh', () => {
+    const open = vi.fn()
+    const offline = { workerId: 'A', offline: true }
+    const build = (alternative: boolean) => buildSectionDef(sectionOf(SectionType.ARTIFACTS, 'Artifacts'), context({
+      workerId: 'A',
+      artifactWorkers: [
+        offline,
+        ...(alternative
+          ? [
+              {
+                workerId: 'B',
+                workingDirs: ['/b'],
+              },
+            ]
+          : []),
+      ],
+      onOpenArtifactsLibrary: open,
+    }))
+    const first = render(() => build(false).headerActions?.())
+    expect(first.getByTestId('sidebar-artifacts-expand')).toBeDisabled()
+    expect(first.getByTestId('sidebar-artifacts-refresh')).toBeDisabled()
+    first.unmount()
+    const next = render(() => build(true).headerActions?.())
+    next.getByTestId('sidebar-artifacts-expand').click()
+    expect(open).toHaveBeenCalledWith('B', '/b')
   })
 
   it('does not fall back to an offline ctx.workerId when artifactWorkers is explicitly empty', () => {

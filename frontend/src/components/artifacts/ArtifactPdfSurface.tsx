@@ -6,7 +6,7 @@ import ChevronRight from 'lucide-solid/icons/chevron-right'
 import ZoomIn from 'lucide-solid/icons/zoom-in'
 import ZoomOut from 'lucide-solid/icons/zoom-out'
 import { getDocument, PDFWorker } from 'pdfjs-dist'
-import { createEffect, createSignal, onCleanup, Show, untrack } from 'solid-js'
+import { createComputed, createEffect, createSignal, on, onCleanup, Show, untrack } from 'solid-js'
 import { Icon } from '~/components/common/Icon'
 import { createPdfWorker } from '~/lib/pdfWorkerClient'
 import { createRafResizeObserver } from '~/lib/resizeObserver'
@@ -22,6 +22,17 @@ import {
 const MIN_PDF_SCALE = 0.5
 const MAX_PDF_SCALE = 3
 const PDF_SCALE_STEP = 0.25
+const PDF_SCROLL_KEYS = new Set([
+  'ArrowDown',
+  'ArrowUp',
+  'ArrowLeft',
+  'ArrowRight',
+  'PageDown',
+  'PageUp',
+  'Home',
+  'End',
+  ' ',
+])
 // Keep each PDF page canvas backing store within WebKit's safe single-canvas
 // limit (iOS Safari rejects or drops canvases over 16,777,216 pixels or 8192 px
 // per axis) while preserving CSS layout size at high zoom.
@@ -116,6 +127,7 @@ export function ArtifactPdfSurface(props: ArtifactPdfSurfaceProps): JSX.Element 
   let pendingStageScroll: ArtifactScrollPosition | undefined = savedStageScroll
     ? { ...savedStageScroll }
     : undefined
+  let beforeStageInput: ArtifactScrollPosition | undefined
   let lastRendered: {
     doc: PDFDocumentProxy
     canvas: HTMLCanvasElement
@@ -123,6 +135,48 @@ export function ArtifactPdfSurface(props: ArtifactPdfSurfaceProps): JSX.Element 
     scale: number
     dpr: number
   } | undefined
+
+  const captureStage = (stage: HTMLElement, view: ArtifactPdfViewState | undefined) => {
+    if (!canvasEl()?.style.width)
+      return
+    const current = { top: stage.scrollTop, left: stage.scrollLeft }
+    if (pendingStageScroll) {
+      // The unpainted canvas can already have clamped either axis. Only
+      // replace the offsets that moved after the reader's input.
+      if (!beforeStageInput)
+        return
+      pendingStageScroll = {
+        top: current.top === beforeStageInput.top
+          ? pendingStageScroll.top
+          : current.top,
+        left: current.left === beforeStageInput.left
+          ? pendingStageScroll.left
+          : current.left,
+      }
+      beforeStageInput = current
+    }
+    savedStageScroll = pendingStageScroll ?? current
+    if (view)
+      view.scroll = savedStageScroll
+  }
+
+  const noteStageScrollInput = () => {
+    const stage = stageEl()
+    if (props.visible && pendingStageScroll && stage)
+      beforeStageInput ??= { top: stage.scrollTop, left: stage.scrollLeft }
+  }
+
+  createComputed(on([
+    () => props.bytes,
+    () => props.visible,
+    () => props.view?.pdf,
+  ], ([, visible], previous) => {
+    const stage = stageEl()
+    if (stage && previous?.[1])
+      captureStage(stage, previous[2])
+    if (!visible)
+      beforeStageInput = undefined
+  }))
 
   createEffect(() => {
     const view = props.view
@@ -137,7 +191,7 @@ export function ArtifactPdfSurface(props: ArtifactPdfSurfaceProps): JSX.Element 
     if (props.visible) {
       setActivated(true)
       const stage = stageEl()
-      if (stage && savedStageScroll) {
+      if (stage && savedStageScroll && !pendingStageScroll) {
         stage.scrollTop = savedStageScroll.top
         stage.scrollLeft = savedStageScroll.left
       }
@@ -150,11 +204,8 @@ export function ArtifactPdfSurface(props: ArtifactPdfSurfaceProps): JSX.Element 
     const persisted = props.view?.pdf
     const hadPainted = untrack(numPages) > 0
     savedStageScroll = persisted?.scroll
-      ? { ...persisted.scroll }
-      : undefined
     pendingStageScroll = savedStageScroll
-      ? { ...savedStageScroll }
-      : undefined
+    beforeStageInput = undefined
     lastRendered = undefined
     const stage = untrack(stageEl)
     if (stage && !savedStageScroll) {
@@ -208,8 +259,8 @@ export function ArtifactPdfSurface(props: ArtifactPdfSurfaceProps): JSX.Element 
       }
       loadedDoc = doc
       setNumPages(doc.numPages)
-      const targetPage = persisted?.pageNumber ?? 1
-      setPageNumber(Math.min(Math.max(1, targetPage), Math.max(1, doc.numPages)))
+      // The retained toolbar can change the page while this document loads.
+      setPageNumber(current => Math.min(Math.max(1, current), Math.max(1, doc.numPages)))
       setPdfDoc(doc)
       setLoading(false)
     }).catch((err: unknown) => {
@@ -294,19 +345,16 @@ export function ArtifactPdfSurface(props: ArtifactPdfSurfaceProps): JSX.Element 
 
       const viewport = page.getViewport({ scale: currentScale })
       const renderDpr = computePdfRenderDpr(viewport.width, viewport.height, globalThis.devicePixelRatio || 1)
+      const stage = untrack(stageEl)
+      // A scroll event may still be queued when the new canvas commits.
+      if (stage && beforeStageInput)
+        captureStage(stage, props.view?.pdf)
       lastRendered = undefined
       canvas.width = Math.max(1, Math.floor(viewport.width * renderDpr))
       canvas.height = Math.max(1, Math.floor(viewport.height * renderDpr))
       canvas.style.width = `${viewport.width}px`
       canvas.style.height = `${viewport.height}px`
-      if (pendingStageScroll) {
-        const stage = untrack(stageEl)
-        if (stage) {
-          stage.scrollTop = pendingStageScroll.top
-          stage.scrollLeft = pendingStageScroll.left
-          pendingStageScroll = undefined
-        }
-      }
+      beforeStageInput = undefined
 
       const task = page.render({
         canvas,
@@ -321,6 +369,17 @@ export function ArtifactPdfSurface(props: ArtifactPdfSurfaceProps): JSX.Element 
       try {
         await task.promise
         if (gen === renderGeneration) {
+          if (stage && pendingStageScroll) {
+            // A superseded canvas may shrink the stage before painting. Only
+            // the completed render can commit the clamped scroll position.
+            if (beforeStageInput)
+              captureStage(stage, props.view?.pdf)
+            stage.scrollTop = pendingStageScroll.top
+            stage.scrollLeft = pendingStageScroll.left
+            pendingStageScroll = undefined
+            beforeStageInput = undefined
+            captureStage(stage, props.view?.pdf)
+          }
           lastRendered = {
             doc,
             canvas,
@@ -445,16 +504,16 @@ export function ArtifactPdfSurface(props: ArtifactPdfSurfaceProps): JSX.Element 
         <div
           class={artifactPdfStage}
           ref={setStageEl}
+          onWheel={noteStageScrollInput}
+          onPointerDown={noteStageScrollInput}
+          onTouchStart={noteStageScrollInput}
+          onKeyDown={(event) => {
+            if (PDF_SCROLL_KEYS.has(event.key))
+              noteStageScrollInput()
+          }}
           onScroll={(event) => {
-            if (!props.visible || pendingStageScroll)
-              return
-            const next = {
-              top: event.currentTarget.scrollTop,
-              left: event.currentTarget.scrollLeft,
-            }
-            savedStageScroll = next
-            if (props.view)
-              props.view.pdf.scroll = { ...next }
+            if (props.visible)
+              captureStage(event.currentTarget, props.view?.pdf)
           }}
         >
           <canvas

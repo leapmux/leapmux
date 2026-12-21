@@ -1,3 +1,4 @@
+import { create } from '@bufbuild/protobuf'
 import { render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -5,11 +6,13 @@ import { workerFile } from '~/api/workerRpc'
 import { queryDiffChangeElements } from '~/components/chat/diff'
 import { requestComputedDiff } from '~/components/chat/diff/diffWorkerClient'
 import { FileViewer } from '~/components/fileviewer/FileViewer'
+import { GitFileStatusCode, GitFileStatusEntrySchema } from '~/generated/proto/leapmux/v1/common_pb'
 import { GitFileRef } from '~/generated/proto/leapmux/v1/git_pb'
 import { resetPierreWorkerPoolForTests } from '~/lib/pierreWorkerPool'
 import { holdWorkerReplies, recordWorkerRequests, settleWorkerReplies } from '~/test-support/fakeWorker'
+import { holdPierrePostRender } from '~/test-support/pierrePostRender'
 import { queryComposed } from '~/test-support/shadowDomQueries'
-import { readResp } from '~/test-support/workerRpcMocks'
+import { previewResp } from '~/test-support/workerRpcMocks'
 import { content as scrollContainerClass } from './FileViewer.css'
 import '~/test-support/preloadPierreSurface'
 
@@ -22,6 +25,7 @@ import '~/test-support/preloadPierreSurface'
 // diff of another consumer arrives.
 // ---------------------------------------------------------------------------
 
+const metadata = vi.fn()
 const readGitFileImpl = vi.fn()
 
 vi.mock('~/api/workerRpc', () => ({
@@ -31,9 +35,10 @@ vi.mock('~/api/workerRpc', () => ({
   },
   workerFile: {
     statFile: vi.fn(),
-    readFile: vi.fn(async () => readResp(new TextEncoder().encode('working'))),
+    readFile: vi.fn(async () => previewResp(new TextEncoder().encode('working'))),
   },
   workerGit: {
+    getGitFileMetadata: (...args: unknown[]) => metadata(...args),
     readGitFile: (...args: unknown[]) => readGitFileImpl(...args),
   },
 }))
@@ -66,6 +71,7 @@ vi.mock('~/api/platformBridge', async () => {
 afterEach(() => {
   resetPierreWorkerPoolForTests()
   readGitFileImpl.mockReset()
+  metadata.mockReset()
   vi.mocked(workerFile.readFile).mockClear()
 })
 
@@ -79,6 +85,222 @@ function diffTypeOf(scroller: HTMLElement): string | null {
 }
 
 describe('FileViewer diff mode', () => {
+  it('refreshes both Git stamps even when the status stays unchanged', async () => {
+    vi.useFakeTimers()
+    try {
+      let head = {
+        text: 'head A',
+        oid: 'a'.repeat(40),
+      }
+      let staged = {
+        text: 'staged B',
+        oid: 'b'.repeat(40),
+      }
+      readGitFileImpl.mockImplementation(async (_worker, request) => {
+        const version = request.ref === GitFileRef.HEAD
+          ? head
+          : staged
+        const content = new TextEncoder().encode(version.text)
+        return {
+          exists: true,
+          content: content.slice(0, Number(request.limit)),
+          totalSize: BigInt(content.length),
+          blobOid: version.oid,
+        }
+      })
+      metadata.mockImplementation(async () => ({
+        head: {
+          exists: true,
+          blobOid: head.oid,
+          totalSize: BigInt(head.text.length),
+        },
+        staged: {
+          exists: true,
+          blobOid: staged.oid,
+          totalSize: BigInt(staged.text.length),
+        },
+      }))
+      const status = create(GitFileStatusEntrySchema, { path: 'a', stagedStatus: GitFileStatusCode.MODIFIED })
+      render(() => <FileViewer workerId="one" filePath="/a" fileViewMode="unified-diff" fileDiffBase="head-vs-staged" gitFileStatus={status} />)
+      await vi.advanceTimersByTimeAsync(0)
+      readGitFileImpl.mockClear()
+      head = {
+        text: 'head C',
+        oid: 'c'.repeat(40),
+      }
+      staged = {
+        text: 'staged D',
+        oid: 'd'.repeat(40),
+      }
+      await vi.advanceTimersByTimeAsync(2000)
+      const requests = readGitFileImpl.mock.calls.map(([, request]) => request)
+      expect(metadata).toHaveBeenCalledExactlyOnceWith('one', { path: '/a' }, expect.anything())
+      expect(requests.filter(request => request.limit === 1n)).toEqual([])
+      const replacements = requests.filter(request => request.limit !== 1n)
+      expect(replacements).toHaveLength(2)
+      expect(replacements).toEqual(expect.arrayContaining([
+        expect.objectContaining({ ref: GitFileRef.HEAD, expectedBlobOid: head.oid }),
+        expect.objectContaining({ ref: GitFileRef.STAGED, expectedBlobOid: staged.oid }),
+      ]))
+      expect(workerFile.readFile).not.toHaveBeenCalled()
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it.each([
+    { mode: 'unified-diff', top: 480 },
+    { mode: 'split-diff', top: 120 },
+  ] as const)('restores $mode after recomputation, paint and an equal pair', async ({ mode, top }) => {
+    vi.useFakeTimers()
+    try {
+      const computed = holdWorkerReplies('components/chat/diff/diffWorker.ts')
+      const paints = holdPierrePostRender()
+      const head = rows(80)
+      const patch = (edits: readonly (readonly [number, string])[]) => edits.reduce(
+        (text, [line, value]) => text.replace(`row ${line}\n`, `${value}\n`),
+        head,
+      )
+      const initial = patch([
+        [30, `first ${mode}`],
+      ])
+      const expanded = patch([
+        [18, `upper ${mode}`],
+        [62, `lower ${mode}`],
+      ])
+      const sameCount = patch([
+        [19, `upper next ${mode}`],
+        [67, `lower next ${mode}`],
+      ])
+      const recovered = patch([
+        [44, `recovered ${mode}`],
+      ])
+      const oid = new Map([
+        head,
+        initial,
+        expanded,
+        sameCount,
+        recovered,
+      ].map((text, index) => [
+        text,
+        String(index).repeat(40),
+      ]))
+      let staged = initial
+      readGitFileImpl.mockImplementation(async (_, request) => {
+        const value = request.ref === GitFileRef.HEAD
+          ? head
+          : staged
+        const contents = new TextEncoder().encode(value)
+        return {
+          exists: true,
+          content: contents.slice(0, Number(request.limit)),
+          totalSize: BigInt(contents.length),
+          blobOid: oid.get(value)!,
+        }
+      })
+      metadata.mockImplementation(async () => ({
+        head: {
+          exists: true,
+          blobOid: oid.get(head),
+          totalSize: BigInt(head.length),
+        },
+        staged: {
+          exists: true,
+          blobOid: oid.get(staged),
+          totalSize: BigInt(staged.length),
+        },
+      }))
+      const [base, setBase] = createSignal<'head-vs-staged' | 'head-vs-working'>('head-vs-staged')
+      render(() => (
+        <FileViewer workerId="one" filePath="/live-diff.txt" fileViewMode={mode} fileDiffBase={base()} />
+      ))
+      const scroller = screen.getByTestId('file-viewer-content')
+      const changes = () => queryDiffChangeElements(scroller).map(element => element.textContent)
+      await vi.advanceTimersByTimeAsync(0)
+      await computed.releaseNext()
+      expect(paints.pending()).toBeGreaterThan(0)
+      paints.releasePending()
+      await vi.advanceTimersByTimeAsync(50)
+      expect(changes()).toContain(`first ${mode}`)
+      expect(changes()).toHaveLength(2)
+      scroller.scrollTop = top
+
+      staged = expanded
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(changes()).toContain(`first ${mode}`)
+      expect(scroller.scrollTop).toBe(top)
+      await computed.releaseNext()
+      expect(paints.pending()).toBeGreaterThan(0)
+      scroller.scrollTop = 12
+      await vi.advanceTimersByTimeAsync(50)
+      expect(scroller.scrollTop).toBe(12)
+      paints.releasePending()
+      await vi.advanceTimersByTimeAsync(50)
+      expect(changes()).toHaveLength(4)
+      expect(changes()).toContain(`lower ${mode}`)
+      expect(scroller.scrollTop).toBe(top)
+
+      staged = sameCount
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(changes()).toContain(`lower ${mode}`)
+      await computed.releaseNext()
+      expect(paints.pending()).toBeGreaterThan(0)
+      paints.releasePending()
+      await vi.advanceTimersByTimeAsync(50)
+      expect(changes()).toHaveLength(4)
+      expect(changes()).toContain(`lower next ${mode}`)
+      expect(scroller.scrollTop).toBe(top)
+
+      staged = head
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(screen.getByTestId('equal-versions-notice')).toBeVisible()
+      expect(changes()).toEqual([])
+      scroller.scrollTop = 0
+      staged = recovered
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(screen.getByTestId('equal-versions-notice')).toBeVisible()
+      await computed.releaseNext()
+      expect(paints.pending()).toBeGreaterThan(0)
+      await vi.advanceTimersByTimeAsync(50)
+      expect(scroller.scrollTop).toBe(0)
+      paints.releasePending()
+      await vi.advanceTimersByTimeAsync(50)
+      expect(changes()).toHaveLength(2)
+      expect(changes()).toContain(`recovered ${mode}`)
+      expect(scroller.scrollTop).toBe(top)
+
+      const working = `working ${mode}`
+      const workingReply = previewResp(new TextEncoder().encode(working))
+      vi.mocked(workerFile.readFile).mockResolvedValueOnce(workingReply).mockResolvedValueOnce(workingReply)
+      setBase('head-vs-working')
+      await vi.advanceTimersByTimeAsync(0)
+      await computed.releaseNext()
+      paints.releasePending()
+      await vi.advanceTimersByTimeAsync(50)
+      expect(changes()).toContain(working)
+      scroller.scrollTop = 0
+
+      setBase('head-vs-staged')
+      await vi.advanceTimersByTimeAsync(0)
+      paints.releasePending()
+      await vi.advanceTimersByTimeAsync(50)
+      expect(changes()).toContain(`recovered ${mode}`)
+      expect(scroller.scrollTop).toBe(top)
+
+      setBase('head-vs-working')
+      await vi.advanceTimersByTimeAsync(0)
+      scroller.scrollTop = 19
+      paints.releasePending()
+      await vi.advanceTimersByTimeAsync(50)
+      expect(changes()).toContain(working)
+      expect(scroller.scrollTop).toBe(0)
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('keeps the selected staged diff while the file has no status entry', async () => {
     const onFileViewModeChange = vi.fn()
     const bytes = new TextEncoder().encode('unchanged content')

@@ -2551,8 +2551,8 @@ export async function boxOf(locator: Locator): Promise<{ x: number, y: number, w
 }
 
 /** Select the exact base when several tables share a title, version and message number. */
-export function csvBaseRevisionOption(picker: Locator, revisionId: string): Locator {
-  const name = new RegExp(`^CSV table v1 · message \\d+(?: · revision ${escapeRegExp(revisionId)})?$`, 'u')
+export function csvBaseRevisionOption(picker: Locator, revisionId: string, ordinal = 1): Locator {
+  const name = new RegExp(`^CSV table v${ordinal} · message \\d+(?: · revision ${escapeRegExp(revisionId)})?$`, 'u')
   return picker.getByRole('menuitemradio', { name }).and(picker.getByTestId(`loading-menu-option-${revisionId}`))
 }
 

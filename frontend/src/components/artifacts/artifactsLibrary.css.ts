@@ -119,15 +119,6 @@ export const libraryRow = style({
   },
 })
 
-export const libraryRowSelected = style({
-  backgroundColor: 'var(--accent)',
-  selectors: {
-    '&:hover': {
-      backgroundColor: 'var(--accent)',
-    },
-  },
-})
-
 export const libraryMobileList = style({
   display: 'flex',
   flexDirection: 'column',
@@ -142,6 +133,25 @@ export const libraryMobileCard = style({
   borderRadius: 'var(--radius-large)',
   border: '1px solid var(--border)',
   backgroundColor: 'var(--card)',
+})
+
+export const libraryRowSelected = style({
+  backgroundColor: 'var(--accent)',
+  selectors: {
+    '&:hover': {
+      backgroundColor: 'var(--accent)',
+    },
+  },
+})
+
+export const librarySelection = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 'var(--space-1)',
+  marginInlineStart: 'auto',
+  fontSize: 'var(--text-8)',
+  fontWeight: 600,
+  color: 'var(--foreground)',
 })
 
 export const libraryMobileCardHeader = style({

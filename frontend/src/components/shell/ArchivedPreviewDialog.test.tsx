@@ -11,6 +11,7 @@ import {
   GetArtifactResponseSchema,
   ListArtifactRevisionsResponseSchema,
 } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
 import { ArchivedPreviewDialog } from './ArchivedPreviewDialog'
 
 const capturedFileViewerProps: Array<Parameters<typeof FileViewer>[0]> = []
@@ -44,8 +45,10 @@ afterEach(() => {
 
 describe('ArchivedPreviewDialog', () => {
   it('renders read-only FileViewer with live-disk notice and staged diff mode', () => {
+    const online = createWorkerOnlineStore()
     render(() => (
       <ArchivedPreviewDialog
+        isViewerWorkerOnline={online.isOnline}
         preview={{
           kind: 'file',
           workerId: 'w-1',
@@ -61,6 +64,13 @@ describe('ArchivedPreviewDialog', () => {
     expect(screen.getByTestId('archived-file-preview-dialog')).toBeVisible()
     expect(screen.getByTestId('archived-file-preview-notice')).toHaveTextContent('Live file on disk (read-only) — archived workspace')
     expect(screen.getByTestId('mock-file-viewer')).toHaveTextContent('/repo/src/main.ts')
+    const viewer = capturedFileViewerProps[0]!
+    expect(viewer.workerOnline).toBe(true)
+    online.setOnline('other', false)
+    expect(viewer.workerOnline).toBe(true)
+    online.setOnline('w-1', false)
+    expect(viewer.workerOnline).toBe(false)
+    expect(capturedFileViewerProps).toHaveLength(1)
     expect(capturedFileViewerProps[0]).toMatchObject({
       workerId: 'w-1',
       workspaceId: 'ws-arch',

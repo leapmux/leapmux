@@ -1,6 +1,6 @@
 import type { AgentChatMessage } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ChatWindowChange } from '~/stores/chat.store'
-import { render, waitFor } from '@solidjs/testing-library'
+import { fireEvent, render, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
@@ -8,6 +8,7 @@ import { decodeImageBytes, MAX_INLINE_IMAGE_BASE64_LEN } from '~/lib/imageBlocks
 import { deferred, settle } from '~/test-support/async'
 import { testMessageContext } from '~/test-support/messageContext'
 import { makeMessage, rawContent } from '~/test-support/messageFactory'
+import { flushAnimationFrames, parseTransform } from '~/test-support/panZoom'
 import { ChatImageViewer } from './ChatImageViewer'
 import './providers/claude/plugin'
 import '~/components/chat/providers'
@@ -228,9 +229,11 @@ describe('ChatImageViewer', () => {
     const message = claudeImageMessage([
       { type: 'image', data: PNG_BASE64, mimeType: 'image/png' },
     ])
+    const [windowMessages, append] = createSignal([message])
+    const fetchMessage = vi.fn(async () => undefined)
     const messages = testMessageContext({
-      messageBySeq: () => message,
-      fetchMessage: vi.fn(async () => undefined),
+      messageBySeq: () => windowMessages()[0],
+      fetchMessage,
     })
     const reference = {
       workerId: 'w-1',
@@ -256,11 +259,32 @@ describe('ChatImageViewer', () => {
     })
     const createObjectURL = vi.spyOn(URL, 'createObjectURL')
 
+    const surface = container.querySelector<HTMLElement>('[data-panzoom-surface]')!
+    Object.defineProperties(drawn, {
+      naturalWidth: { value: 64 },
+      naturalHeight: { value: 64 },
+    })
+    fireEvent.load(drawn)
+    fireEvent.click(container.querySelector('[aria-label="Actual size (100%)"]')!)
+    fireEvent.click(container.querySelector('[aria-label="Zoom in"]')!)
+    await flushAnimationFrames()
+    const transform = parseTransform(surface)
+    expect(transform.scale).toBeCloseTo(1.25)
+    const url = drawn.src
+    expect(url).toMatch(/^blob:/u)
+    append([
+      message,
+      claudeImageMessage([]),
+    ])
     setTab({ ...reference })
-    await Promise.resolve()
-    await Promise.resolve()
+    await settle()
+    await flushAnimationFrames()
 
+    expect(container.querySelector('[data-panzoom-surface]')).toBe(surface)
+    expect(parseTransform(surface)).toEqual(transform)
+    expect(fetchMessage).not.toHaveBeenCalled()
     expect(container.querySelector('img')).toBe(drawn)
+    expect(drawn.src).toBe(url)
     expect(createObjectURL).not.toHaveBeenCalled()
     createObjectURL.mockRestore()
   })

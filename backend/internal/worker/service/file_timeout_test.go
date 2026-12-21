@@ -3,14 +3,20 @@
 package service
 
 import (
+	"net"
 	"os"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
 // TestReadDirNWithTimeout_OpenHang verifies the timeout fires and the call
@@ -56,5 +62,74 @@ func TestReadDirNWithTimeout_OpenHang(t *testing.T) {
 		assert.Contains(t, got.err.Error(), "timed out")
 	case <-time.After(30 * time.Second):
 		t.Fatal("readDirNWithTimeout blocked past its timeout instead of returning")
+	}
+}
+
+func TestReadFilePreviewFIFO(t *testing.T) {
+	t.Parallel()
+	testPreviewSpecialFile(t, func(t *testing.T, path string) func() {
+		require.NoError(t, syscall.Mkfifo(path, 0o600))
+		return func() { require.NoError(t, os.Remove(path)) }
+	})
+}
+
+func TestReadFilePreviewSocket(t *testing.T) {
+	t.Parallel()
+	testPreviewSpecialFile(t, func(t *testing.T, path string) func() {
+		socket, err := net.Listen("unix", path)
+		require.NoError(t, err)
+		return func() { require.NoError(t, socket.Close()) }
+	})
+}
+
+func testPreviewSpecialFile(t *testing.T, create func(*testing.T, string) func()) {
+	t.Helper()
+	for _, kind := range []string{"whole", "prefix", "range", "stat"} {
+		t.Run(kind, func(t *testing.T) {
+			t.Parallel()
+			_, d, w := setupTestService(t)
+			path := filepath.Join(testutil.ShortTempDir(t, "preview"), "file")
+			remove := sync.OnceFunc(create(t, path))
+			t.Cleanup(remove)
+			run := func(w *testResponseWriter) {
+				if kind == "stat" {
+					dispatch(d, leapmuxv1connect.WorkerFileServiceStatFileProcedure, &leapmuxv1.StatFileRequest{Path: path, RequireRegularFile: true}, w)
+					return
+				}
+				request := &leapmuxv1.ReadFileRequest{Path: path, IncludePreviewDigest: kind != "range", RequireRegularFile: kind == "range", Limit: 1}
+				if kind == "prefix" {
+					request.PreviewPrefixBytes = 1
+				}
+				dispatch(d, leapmuxv1connect.WorkerFileServiceReadFileProcedure, request, w)
+			}
+			done := make(chan struct{})
+			go func() { defer close(done); run(w) }()
+			select {
+			case <-done:
+			case <-testutil.DeadlineContext(t).Done():
+				info, err := os.Lstat(path)
+				require.NoError(t, err)
+				if info.Mode()&os.ModeNamedPipe != 0 {
+					// A late open still needs a writer until dispatch finishes.
+					f, err := os.OpenFile(path, os.O_RDWR|syscall.O_NONBLOCK, 0)
+					require.NoError(t, err)
+					defer func() { assert.NoError(t, f.Close()) }()
+					select {
+					case <-done:
+					case <-testutil.DeadlineContext(t).Done():
+						t.Fatal("preview did not finish after opening the FIFO writer")
+					}
+				}
+				t.Fatal("preview did not reject the special file in time")
+			}
+			remove()
+			require.Empty(t, w.responses)
+			require.Len(t, w.errors, 1)
+			assert.Equal(t, codeInvalidArgument, w.errors[0].code)
+			require.NoError(t, os.WriteFile(path, []byte("a"), 0o600))
+			recovered := newTestWriter()
+			run(recovered)
+			require.Len(t, recovered.responses, 1)
+		})
 	}
 }

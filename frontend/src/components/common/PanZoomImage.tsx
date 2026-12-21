@@ -1,10 +1,12 @@
 import type { JSX } from 'solid-js'
+import type { PanState } from './panZoomController'
 import type { Size2D, ZoomMode } from './panZoomMath'
-import { createMemo, createRenderEffect, createSignal, onCleanup, Show } from 'solid-js'
+import { batch, createMemo, createRenderEffect, createSignal, For, on, onCleanup, Show } from 'solid-js'
 import { PanZoomViewport } from './PanZoomViewport'
 import * as panZoomStyles from './PanZoomViewport.css'
 
 export interface PanZoomImageProps {
+  panState?: PanState | undefined
   content: Uint8Array
   /**
    * MIME type of `content`, for the blob this pane renders.
@@ -100,35 +102,56 @@ export function PanZoomImage(props: PanZoomImageProps): JSX.Element {
   const [naturalSize, setNaturalSize] = createSignal<Size2D | null>(null)
   const [failed, setFailed] = createSignal(false)
 
-  const blobUrl = createMemo<string>((prev) => {
-    if (prev !== undefined)
-      URL.revokeObjectURL(prev)
-    const blob = new Blob([props.content as BlobPart], { type: props.mimeType })
-    return URL.createObjectURL(blob)
-  })
+  const [shown, setShown] = createSignal<string>()
+  const [pending, setPending] = createSignal<string>()
+  const blobUrl = createMemo(() => URL.createObjectURL(new Blob([props.content as BlobPart], { type: props.mimeType })))
 
-  createRenderEffect(() => {
-    blobUrl()
-    setNaturalSize(null)
-    setFailed(false)
-  })
-
-  onCleanup(() => {
-    URL.revokeObjectURL(blobUrl())
-  })
-
-  const handleLoad: JSX.EventHandler<HTMLImageElement, Event> = (e) => {
-    const img = e.currentTarget
-    if (img.naturalWidth > 0 && img.naturalHeight > 0)
-      setNaturalSize({ w: img.naturalWidth, h: img.naturalHeight })
-    else if (props.mimeType === 'image/svg+xml')
-      setNaturalSize(parseSvgIntrinsicSize(props.content))
-    else
-      setNaturalSize(null)
+  function release(url: string | undefined) {
+    if (url)
+      URL.revokeObjectURL(url)
   }
 
-  const handleError = () => {
-    setFailed(true)
+  createRenderEffect(on(blobUrl, (url) => {
+    release(pending())
+    if (!props.panState) {
+      release(shown())
+      setShown(undefined)
+      setNaturalSize(null)
+    }
+    setPending(url)
+    setFailed(false)
+  }))
+  onCleanup(() => {
+    release(shown())
+    release(pending())
+  })
+
+  const handleLoad = (url: string, img: HTMLImageElement) => {
+    if (pending() !== url)
+      return
+    const size = img.naturalWidth > 0 && img.naturalHeight > 0
+      ? { w: img.naturalWidth, h: img.naturalHeight }
+      : props.mimeType === 'image/svg+xml'
+        ? parseSvgIntrinsicSize(props.content)
+        : null
+    release(shown())
+    batch(() => {
+      setNaturalSize(size)
+      setShown(url)
+      setPending(undefined)
+    })
+  }
+
+  const handleError = (url: string) => {
+    if (pending() !== url)
+      return
+    release(shown())
+    release(url)
+    batch(() => {
+      setPending(undefined)
+      setShown(undefined)
+      setFailed(true)
+    })
     props.onError?.()
   }
 
@@ -138,6 +161,7 @@ export function PanZoomImage(props: PanZoomImageProps): JSX.Element {
       fallback={<p role="status">Image preview is unavailable.</p>}
     >
       <PanZoomViewport
+        panState={props.panState}
         contentSize={naturalSize()}
         zoom={props.zoom}
         onZoomChange={props.onZoomChange}
@@ -145,24 +169,33 @@ export function PanZoomImage(props: PanZoomImageProps): JSX.Element {
         checkerboard
         class={props.class}
       >
-        <img
-          src={blobUrl()}
-          alt={props.name || 'Image'}
-          class={panZoomStyles.imageFrame}
-          draggable={false}
-          style={naturalSize()
-            ? {
-                width: `${naturalSize()!.w}px`,
-                height: `${naturalSize()!.h}px`,
-              }
-            : {
-                'max-width': '100%',
-                'max-height': '100%',
-                'object-fit': 'contain',
-              }}
-          onLoad={handleLoad}
-          onError={handleError}
-        />
+        <For each={[
+          shown(),
+          pending(),
+        ].filter(url => url !== undefined)}
+        >
+          {url => (
+            <img
+              src={url}
+              hidden={!!shown() && url !== shown()}
+              alt={props.name || 'Image'}
+              class={panZoomStyles.imageFrame}
+              draggable={false}
+              style={naturalSize()
+                ? {
+                    width: `${naturalSize()!.w}px`,
+                    height: `${naturalSize()!.h}px`,
+                  }
+                : {
+                    'max-width': '100%',
+                    'max-height': '100%',
+                    'object-fit': 'contain',
+                  }}
+              onLoad={event => handleLoad(url, event.currentTarget)}
+              onError={() => handleError(url)}
+            />
+          )}
+        </For>
       </PanZoomViewport>
     </Show>
   )

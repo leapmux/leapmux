@@ -29,6 +29,7 @@ func MetadataOnlyLogging(procedure string) bool {
 	return strings.HasPrefix(procedure, "/"+leapmuxv1connect.WorkerDevelopmentServiceName+"/") ||
 		strings.HasPrefix(procedure, "/"+leapmuxv1connect.WorkerArtifactServiceName+"/") ||
 		procedure == leapmuxv1connect.WorkerFileServiceReadFileProcedure ||
+		procedure == leapmuxv1connect.WorkerGitServiceGetGitFileMetadataProcedure ||
 		procedure == leapmuxv1connect.WorkerGitServiceReadGitFileProcedure ||
 		procedure == leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure ||
 		procedure == leapmuxv1connect.WorkerPrivateServicePrepareCheckoutPinProcedure ||

@@ -1,6 +1,7 @@
 import type { JSX } from 'solid-js'
 import type { InspectedArtifactRaster } from './artifactRasterSource'
 import type { RenderReadiness } from '~/components/chat/renderReadiness'
+import type { PanState } from '~/components/common/panZoomController'
 import type { Size2D, ZoomMode } from '~/components/common/panZoomMath'
 import ExternalLink from 'lucide-solid/icons/external-link'
 import { createMemo, Show } from 'solid-js'
@@ -19,6 +20,7 @@ export function InvalidAnimation() {
 }
 
 export interface ArtifactRasterView {
+  panState?: PanState | undefined
   state: { rasterZoom: ZoomMode }
   setState: (key: 'rasterZoom', value: ZoomMode) => void
   playback: ReturnType<typeof createArtifactViewState>['playback']
@@ -102,6 +104,7 @@ export function ArtifactRaster(props: {
         {imageUrl => (
           <PanZoomViewport
             contentSize={contentSize()}
+            panState={props.view?.panState}
             zoom={zoom()}
             onZoomChange={setZoom}
             inline={props.inline}

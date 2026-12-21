@@ -1,9 +1,12 @@
+import type { ViewerPosition } from '~/components/common/viewerPosition'
 import type { FileNavigationTarget } from '~/lib/linkFragments'
 import type { FileDisplayMode } from '~/stores/tab.types'
 import { fireEvent, render, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { markdownContent } from '~/components/chat/markdownEditor/markdownContent.css'
+import { createRenderReadinessScope } from '~/components/chat/renderReadiness'
+import { createViewerPosition } from '~/components/common/viewerPosition'
 import { MarkdownFileView } from '~/components/fileviewer/MarkdownFileView'
 import { splitNumberedLines, TextFileView } from '~/components/fileviewer/TextFileView'
 import {
@@ -11,7 +14,8 @@ import {
   MARKDOWN_LINE_SELECTED_ATTRIBUTE,
 } from '~/lib/linkFragments'
 import { resetPierreWorkerPoolForTests } from '~/lib/pierreWorkerPool'
-import { recordWorkerRequests, settleWorkerReplies } from '~/test-support/fakeWorker'
+import { holdWorkerReplies, recordWorkerRequests, settleWorkerReplies } from '~/test-support/fakeWorker'
+import { createManualFrames } from '~/test-support/manualFrames'
 import { holdPierrePostRender } from '~/test-support/pierrePostRender'
 import { composedTextContent, queryAllComposed, queryComposed } from '~/test-support/shadowDomQueries'
 import { splitPane, splitPaneMarkdown, splitPaneSource } from './FileViewer.css'
@@ -54,6 +58,126 @@ function renderFile(text: string, mode: 'render' | 'split') {
 // The stand-in Worker of the jsdom tests renders the Markdown, so each test waits
 // for its reply before it reads the body.
 describe('MarkdownFileView', () => {
+  it('keeps the prior Markdown until the replacement is ready', async () => {
+    const [content, change] = createSignal(new TextEncoder().encode('# Old title'))
+    const view = render(() => <MarkdownFileView content={content()} filePath="report.md" totalSize={content().length} mode="split" />)
+    await settleWorkerReplies()
+    const heading = view.getByRole('heading')
+    const hold = holdWorkerReplies('lib/markdownWorker.ts')
+    change(new TextEncoder().encode('# New title'))
+    expect(heading.isConnected).toBe(true)
+    await hold.releaseNext()
+    await waitFor(() => expect(view.getByRole('heading')).toHaveTextContent('New title'))
+  })
+
+  it.each(['restore', 'wheel', 'link'] as const)('handles %s while the two split renderers settle independently', async (action) => {
+    const encode = new TextEncoder()
+    const [content, change] = createSignal(encode.encode(`# Original ${action}\n\n[Jump](#target)\n\n## Target\n\nOld body`))
+    const readiness = createRenderReadinessScope({ drawsOwnSkeleton: true })
+    const paints = holdPierrePostRender()
+    let root: HTMLDivElement | undefined
+    const view = render(() => {
+      let saved: ViewerPosition | undefined
+      const position = createViewerPosition({
+        root: () => root,
+        key: () => 'split',
+        identity: content,
+        visible: () => true,
+        measurable: readiness.measurable,
+        readPosition: () => saved,
+        writePosition: (_, value) => { saved = value },
+      })
+      return (
+        <div ref={root}>
+          <MarkdownFileView
+            content={content()}
+            filePath="independent.md"
+            totalSize={content().length}
+            mode="split"
+            position={position}
+            viewerReadiness={readiness}
+          />
+        </div>
+      )
+    })
+    await settleWorkerReplies()
+    paints.releasePending()
+    await new Promise(resolve => requestAnimationFrame(resolve))
+    const rendered = view.container.querySelector(`.${splitPaneMarkdown}`)!.closest<HTMLDivElement>(`.${splitPane}`)!
+    const source = view.container.querySelector<HTMLDivElement>(`.${splitPaneSource}`)!
+    for (const pane of [rendered, source]) {
+      pane.style.overflowY = 'auto'
+      Object.defineProperties(pane, {
+        scrollHeight: {
+          value: pane === rendered
+            ? 1200
+            : 600,
+        },
+        clientHeight: { value: 200 },
+      })
+      pane.getBoundingClientRect = () => new DOMRect(0, 0, 400, 200)
+    }
+    const frames = createManualFrames()
+    vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation(frames.requestFrame)
+    vi.spyOn(globalThis, 'cancelAnimationFrame').mockImplementation(frames.cancelFrame)
+    rendered.scrollTop = 420
+    source.scrollTop = 70
+    const markdown = holdWorkerReplies('lib/markdownWorker.ts')
+    change(encode.encode(`# Replacement ${action}\n\n[Jump](#target)\n\n## Target\n\nNew body`))
+    await settleWorkerReplies()
+    expect(paints.pending()).toBeGreaterThan(0)
+    expect(view.getByRole('heading', { name: `Original ${action}` })).toBeVisible()
+    expect(readiness.measurable()).toBe(false)
+    rendered.scrollTop = 8
+    source.scrollTop = 13
+
+    if (action === 'wheel') {
+      fireEvent.wheel(source, { deltaY: 80 })
+      source.scrollTop = 93
+    }
+    else if (action === 'link') {
+      view.getByRole('heading', { name: 'Target' }).getBoundingClientRect = () => new DOMRect(0, 250, 400, 30)
+      fireEvent.click(view.getByRole('button', { name: 'Jump' }))
+      expect(rendered.scrollTop).toBeGreaterThan(8)
+    }
+
+    const newerRenderedTop = rendered.scrollTop
+    await markdown.releaseNext()
+    expect(view.getByRole('heading', { name: `Replacement ${action}` })).toBeVisible()
+    expect(readiness.measurable()).toBe(false)
+    frames.runFrames()
+    expect(rendered.scrollTop).toBe(newerRenderedTop)
+    expect(source.scrollTop).not.toBe(70)
+
+    if (action === 'wheel') {
+      // Layout can deliver scroll after the user cancels restoration.
+      fireEvent.scroll(source)
+      expect(rendered.scrollTop).toBe(newerRenderedTop)
+      fireEvent.scroll(rendered)
+      expect(source.scrollTop).toBe(93)
+    }
+
+    paints.release()
+    expect(readiness.measurable()).toBe(true)
+    if (action === 'wheel') {
+      // The browser can deliver the final layout scroll before the next frame.
+      fireEvent.scroll(source)
+      expect(rendered.scrollTop).toBe(newerRenderedTop)
+    }
+    frames.runFrames()
+    expect(rendered.scrollTop).toBe(action === 'restore'
+      ? 420
+      : newerRenderedTop)
+    if (action === 'restore')
+      expect(source.scrollTop).toBe(70)
+    else if (action === 'wheel')
+      expect(source.scrollTop).toBe(93)
+    frames.runFrames()
+    rendered.scrollTop = 500
+    fireEvent.scroll(rendered)
+    expect(source.scrollTop).toBe(200)
+  })
+
   it('renders the file as Markdown in render mode', async () => {
     const { container } = renderFile('# Read me\n\n- one\n- two\n', 'render')
     await settleWorkerReplies()

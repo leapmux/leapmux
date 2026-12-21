@@ -1,8 +1,10 @@
 import type { JSX } from 'solid-js'
 import type { ArtifactBody } from './artifactData'
+import type { RenderReadiness } from '~/components/chat/renderReadiness'
 import type { Size2D } from '~/components/common/panZoomMath'
 import type { ArtifactRevisionView } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { createEffect, createMemo, createSignal, Match, Show, Switch } from 'solid-js'
+import { useRenderReadiness } from '~/components/chat/renderReadiness'
 import { PANZOOM_EXCLUDE_CLASS } from '~/components/common/panZoomController'
 import { PanZoomViewport } from '~/components/common/PanZoomViewport'
 import { PillGroup } from '~/components/common/PillGroup'
@@ -31,7 +33,7 @@ import {
   artifactCompareSplitPane,
   artifactPanZoomTab,
 } from './artifacts.css'
-import { artifactViewState } from './artifactViewState'
+import { artifactFamilyViewState, artifactViewState } from './artifactViewState'
 import { createRasterPlayback, RasterPlaybackButton } from './RasterPlayback'
 import { useArtifactBody } from './useArtifactBody'
 
@@ -53,12 +55,12 @@ function formatRevisionOption(view: ArtifactRevisionView | undefined): string {
 
 interface VisualAssetHandle {
   asset: () => VisualAsset | undefined
-  isSvg: () => boolean
   loading: () => boolean
+  awaitingDimensions: () => boolean
   failed: () => boolean
   invalidAnimation: () => boolean
   onSvgLoad: (el: HTMLImageElement) => void
-  onError: () => void
+  onError: (el: HTMLImageElement) => void
 }
 
 function prepareVisualAsset(body: ArtifactBody | undefined) {
@@ -82,11 +84,7 @@ function useVisualAsset(
   prepared: () => ReturnType<typeof prepareVisualAsset>,
   playing: () => boolean,
 ): VisualAssetHandle {
-  const [svgDims, setSvgDims] = createSignal<{ width: number, height: number }>()
-  createEffect(() => {
-    prepared()
-    setSvgDims(undefined)
-  })
+  const [loadedSvg, setLoadedSvg] = createSignal<VisualAsset>()
 
   const { url, setUrl, loading, failed: mediaFailed, setFailed } = useManagedImageUrl(() => {
     const current = prepared()
@@ -103,27 +101,40 @@ function useVisualAsset(
   }
   const isSvg = () => prepared()?.isSvg ?? false
 
-  const onSvgLoad = (el: HTMLImageElement) => {
-    if (!isSvg())
-      return
+  const imageUrl = (el: HTMLImageElement) => {
     const currentUrl = url()
-    if (!currentUrl || (el.getAttribute('src') !== currentUrl && el.src !== currentUrl))
-      return
-    if (el.naturalWidth > 0 && el.naturalHeight > 0)
-      setSvgDims({ width: el.naturalWidth, height: el.naturalHeight })
+    return currentUrl && (el.getAttribute('src') === currentUrl || el.src === currentUrl)
+      ? currentUrl
+      : undefined
   }
 
-  const onError = () => {
+  const onError = (el: HTMLImageElement) => {
+    if (!imageUrl(el))
+      return
     setUrl(undefined)
     setFailed(true)
+  }
+
+  const onSvgLoad = (el: HTMLImageElement) => {
+    const currentUrl = imageUrl(el)
+    if (!isSvg() || !currentUrl)
+      return
+    if (el.naturalWidth <= 0 || el.naturalHeight <= 0) {
+      onError(el)
+      return
+    }
+    setLoadedSvg({ url: currentUrl, width: el.naturalWidth, height: el.naturalHeight })
   }
 
   const asset = createMemo<VisualAsset | undefined>(() => {
     const currentUrl = url()
     if (!currentUrl)
       return undefined
+    const svg = loadedSvg()
     const currentDims = isSvg()
-      ? svgDims()
+      ? (svg?.url === currentUrl
+          ? svg
+          : undefined)
       : prepared()?.raster?.dimensions
     return {
       url: currentUrl,
@@ -134,8 +145,8 @@ function useVisualAsset(
 
   return {
     asset,
-    isSvg,
     loading,
+    awaitingDimensions: () => isSvg() && !asset()?.width,
     failed,
     invalidAnimation,
     onSvgLoad,
@@ -155,11 +166,8 @@ function CompareImage(props: {
       src={props.visual.asset()!.url}
       alt={props.alt}
       style={props.style}
-      onLoad={(e) => {
-        if (props.visual.isSvg())
-          props.visual.onSvgLoad(e.currentTarget)
-      }}
-      onError={() => props.visual.onError()}
+      onLoad={e => props.visual.onSvgLoad(e.currentTarget)}
+      onError={e => props.visual.onError(e.currentTarget)}
     />
   )
 }
@@ -170,18 +178,25 @@ const COMPARE_MODE_OPTIONS = [
   { key: 'split', label: 'Split' },
 ] as const
 
+export function artifactCompareCandidates(versions: readonly ArtifactRevisionView[], currentRevisionId: string | undefined) {
+  return versions.filter((item) => {
+    const id = item.revision?.ref?.revisionId
+    return id && id !== currentRevisionId
+  })
+}
+
 export function ArtifactRasterCompare(props: {
   workerId: string
   body: ArtifactBody
   versions: readonly ArtifactRevisionView[]
   visible: boolean
+  readiness?: RenderReadiness | undefined
 }): JSX.Element {
+  const family = createMemo(() => artifactFamilyViewState(props.workerId, props.body.revision.ref?.artifactId ?? ''))
   const currentRefId = () => props.body.revision.ref?.revisionId ?? ''
   const currentOrdinal = () => props.body.revision.ordinal
 
-  const candidateBases = createMemo(() =>
-    props.versions.filter(item => item.revision?.ref?.revisionId && item.revision.ref.revisionId !== currentRefId()),
-  )
+  const candidateBases = createMemo(() => artifactCompareCandidates(props.versions, currentRefId()))
 
   const defaultBaseId = createMemo(() => {
     const candidates = candidateBases()
@@ -189,12 +204,25 @@ export function ArtifactRasterCompare(props: {
     return (previous ?? candidates[0])?.revision?.ref?.revisionId ?? ''
   })
 
-  const [selectedBaseId, setSelectedBaseId] = createSignal<string>()
+  const [selection, setSelection] = createSignal({
+    family: family(),
+    id: family().compareBaseId,
+  })
+  const setSelectedBaseId = (id: string) => {
+    const owner = family()
+    owner.compareBaseId = id
+    setSelection({ family: owner, id })
+  }
   const effectiveBaseId = createMemo(() => {
-    const chosen = selectedBaseId()
-    if (chosen && candidateBases().some(item => item.revision?.ref?.revisionId === chosen))
-      return chosen
+    const selected = selection()
+    if (selected.family === family() && candidateBases().some(item => item.revision?.ref?.revisionId === selected.id))
+      return selected.id
     return defaultBaseId()
+  })
+  createEffect(() => {
+    const id = effectiveBaseId()
+    if (id && (selection().id !== id || selection().family !== family()))
+      setSelectedBaseId(id)
   })
 
   const baseView = createMemo(() =>
@@ -239,6 +267,16 @@ export function ArtifactRasterCompare(props: {
   const baseVisual = useVisualAsset(base, playback.playing)
   const currentVisual = useVisualAsset(current, playback.playing)
 
+  const awaitingDimensions = () => baseVisual.awaitingDimensions() || currentVisual.awaitingDimensions()
+  useRenderReadiness(() => ({ readiness: props.readiness }), () => {
+    if (!visible() || !baseAddress() || baseError() || currentVisual.failed())
+      return false
+    if (!baseBody())
+      return true
+    return !baseVisual.failed() && (baseVisual.loading() || currentVisual.loading()
+      || awaitingDimensions())
+  })
+
   const invalidAnimation = () => baseVisual.invalidAnimation() || currentVisual.invalidAnimation()
   const nonPlaybackFailure = () =>
     (baseVisual.failed() && !baseVisual.invalidAnimation())
@@ -247,8 +285,10 @@ export function ArtifactRasterCompare(props: {
   const stageSize = createMemo<Size2D | null>(() => {
     const base = baseVisual.asset()
     const current = currentVisual.asset()
-    const w = Math.max(base?.width ?? 0, current?.width ?? 0)
-    const h = Math.max(base?.height ?? 0, current?.height ?? 0)
+    if (!base || !current || awaitingDimensions())
+      return null
+    const w = Math.max(base.width, current.width)
+    const h = Math.max(base.height, current.height)
     if (w <= 0 || h <= 0)
       return null
     if (mode() === 'split')
@@ -353,6 +393,9 @@ export function ArtifactRasterCompare(props: {
           <>
             <PanZoomViewport
               contentSize={stageSize()}
+              panState={family().comparePan}
+              zoom={family().state.compareZoom}
+              onZoomChange={zoom => family().setState('compareZoom', zoom)}
               layerCount={mode() === 'split'
                 ? 1
                 : 2}

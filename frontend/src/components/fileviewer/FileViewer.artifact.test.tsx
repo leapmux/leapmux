@@ -1,5 +1,6 @@
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { createSignal } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerArtifact, workerFile, workerGit } from '~/api/workerRpc'
 import { MAX_ARTIFACT_SOURCE_BYTES } from '~/generated/contracts/artifacts'
@@ -10,11 +11,11 @@ import {
   ArtifactSummarySchema,
   ListArtifactsResponseSchema,
 } from '~/generated/proto/leapmux/v1/artifact_pb'
-import { FileInfoSchema, ReadFileResponseSchema, StatFileResponseSchema } from '~/generated/proto/leapmux/v1/file_pb'
+import { FileInfoSchema, StatFileResponseSchema } from '~/generated/proto/leapmux/v1/file_pb'
 import { GitFileRef, ReadGitFileResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import * as readGitBlobModule from '~/lib/readGitBlob'
 import { platformBridgeFileSaveStubs } from '~/test-support/saveActionsMocks'
-import { readResp } from '~/test-support/workerRpcMocks'
+import { previewResp } from '~/test-support/workerRpcMocks'
 import { FileViewer } from './FileViewer'
 
 const showWarnToastMock = vi.fn()
@@ -96,14 +97,6 @@ function makePublishResponse(id: string, revId: string, ordinal: bigint, title: 
   })
 }
 
-function makeReadFileResponse(bytes: Uint8Array, totalSize?: number) {
-  const base = readResp(bytes, totalSize)
-  return create(ReadFileResponseSchema, {
-    content: base.content,
-    totalSize: base.totalSize,
-  })
-}
-
 describe('FileViewer artifact promotion', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -115,14 +108,16 @@ describe('FileViewer artifact promotion', () => {
     vi.mocked(workerArtifact.publishArtifact).mockResolvedValue(
       makePublishResponse('art-new', 'rev-1', 1n, 'notes.md'),
     )
-    vi.mocked(workerFile.readFile).mockResolvedValue(makeReadFileResponse(new TextEncoder().encode('# Hello\n')))
+    vi.mocked(workerFile.readFile).mockResolvedValue(previewResp(new TextEncoder().encode('# Hello\n')))
   })
 
   it('delegates working-copy saves via sourcePath without sending truncated content bytes', async () => {
-    // Working file is larger than FILE_READ_LIMIT_BYTES (256 KiB), so FileViewer only loads the first chunk.
-    const truncatedChunk = new TextEncoder().encode('# Partial preview')
+    // Working file is larger than FILE_READ_LIMIT_BYTES (1 MiB), so FileViewer only loads the first chunk.
+    const truncatedChunk = new TextEncoder().encode('# Partial preview\n')
+    const selectedPrefix = new Uint8Array(FILE_READ_LIMIT_BYTES).fill(0x61)
+    selectedPrefix.set(truncatedChunk)
     vi.mocked(workerFile.readFile).mockResolvedValue(
-      makeReadFileResponse(truncatedChunk, FILE_READ_LIMIT_BYTES + 120_000),
+      previewResp(truncatedChunk, FILE_READ_LIMIT_BYTES + 120_000, selectedPrefix),
     )
     const onOpenArtifact = vi.fn()
 
@@ -151,6 +146,23 @@ describe('FileViewer artifact promotion', () => {
     expect(req.source).toBeUndefined()
     expect(req.requestId).toBeTruthy()
     expect(onOpenArtifact).toHaveBeenCalledOnce()
+  })
+
+  it('clears a match immediately on a Worker change with the same path', async () => {
+    const [worker, move] = createSignal('one')
+    vi.mocked(workerArtifact.listArtifacts).mockResolvedValueOnce(create(ListArtifactsResponseSchema, {
+      artifacts: [
+        makeSummary('art-1', 'Architecture Plan', 2n, '/repo/docs/notes.md'),
+      ],
+    })).mockImplementationOnce(() => new Promise(() => {}))
+    render(() => <FileViewer workerId={worker()} filePath="/repo/docs/notes.md" workspaceId="ws1" />)
+    fireEvent.click(await screen.findByTestId('file-save-artifact-trigger'))
+    const name = /Save as v3/
+    expect(await screen.findByRole('menuitem', { name })).toBeVisible()
+    move('two')
+    await waitFor(() => expect(workerArtifact.listArtifacts).toHaveBeenCalledTimes(2))
+    fireEvent.click(await screen.findByTestId('file-save-artifact-trigger'))
+    expect(screen.queryByRole('menuitem', { name })).toBeNull()
   })
 
   it('offers Save as v(N+1) when an existing family matches sourcePath', async () => {
@@ -338,8 +350,11 @@ describe('FileViewer artifact promotion', () => {
     expect(topBar).toContainElement(diffTrigger)
     diffRender.unmount()
 
+    const chunk = new TextEncoder().encode('# huge\n')
+    const selectedPrefix = new Uint8Array(FILE_READ_LIMIT_BYTES).fill(0x61)
+    selectedPrefix.set(chunk)
     vi.mocked(workerFile.readFile).mockResolvedValue(
-      makeReadFileResponse(new TextEncoder().encode('# huge'), MAX_ARTIFACT_SOURCE_BYTES + 1),
+      previewResp(chunk, MAX_ARTIFACT_SOURCE_BYTES + 1, selectedPrefix),
     )
     const hugeRender = render(() => (
       <FileViewer

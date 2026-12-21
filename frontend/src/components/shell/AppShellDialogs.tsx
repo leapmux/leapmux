@@ -189,6 +189,7 @@ export interface SetGoalState {
 }
 
 interface AppShellDialogsProps {
+  isViewerWorkerOnline?: (id: string) => boolean
   creation: TabCreationCoordinator
   dialogs: AppShellDialogStates
   /** Commit an edited session goal. A refusal reaches the dialog's own slot as a throw. */
@@ -587,6 +588,7 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
           const dialog = props.dialogs.archivedPreview!
           return (
             <ArchivedPreviewDialog
+              isViewerWorkerOnline={props.isViewerWorkerOnline}
               preview={preview}
               onClose={() => {
                 if (dialog.value() === preview)

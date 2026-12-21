@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -115,6 +116,63 @@ func TestReadGitFile_DirectoryAliasesPreserveFinalSymlinkBlobs(t *testing.T) {
 			}
 		}
 	}
+	require.NoError(t, os.RemoveAll(nested))
+	for _, alias := range []string{internal, filepath.Join(external, "nested", "deep")} {
+		path := filepath.Join(alias, "link")
+		_, d, w := setupTestService(t)
+		dispatch(d, leapmuxv1connect.WorkerGitServiceReadGitFileProcedure, &leapmuxv1.ReadGitFileRequest{Path: path, Ref: leapmuxv1.GitFileRef_GIT_FILE_REF_HEAD}, w)
+		if alias == internal {
+			require.Empty(t, w.responses)
+			require.Len(t, w.errors, 1)
+			continue
+		}
+		require.Empty(t, w.errors)
+		require.Len(t, w.responses, 1)
+		var resp leapmuxv1.ReadGitFileResponse
+		require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &resp))
+		assert.Equal(t, path, resp.GetPath())
+		assert.Equal(t, "tracked.txt", string(resp.GetContent()))
+	}
+
+}
+
+func TestReadGitFileObstructedDirectory(t *testing.T) {
+	t.Parallel()
+	dir := canonicalRepoDir(t)
+	parent := filepath.Join(dir, "nested")
+	path := filepath.Join(parent, "file")
+	require.NoError(t, os.Mkdir(parent, 0o700))
+	require.NoError(t, os.WriteFile(path, []byte("head"), 0o600))
+	run(t, dir, "git", "add", ".")
+	run(t, dir, "git", "commit", "-m", "nested")
+	require.NoError(t, os.WriteFile(path, []byte("index"), 0o600))
+	run(t, dir, "git", "add", ".")
+	require.NoError(t, os.RemoveAll(parent))
+	check := func(t *testing.T) {
+		t.Helper()
+		for ref, want := range map[leapmuxv1.GitFileRef]string{
+			leapmuxv1.GitFileRef_GIT_FILE_REF_HEAD:   "head",
+			leapmuxv1.GitFileRef_GIT_FILE_REF_STAGED: "index",
+		} {
+			_, d, w := setupTestService(t)
+			dispatch(d, leapmuxv1connect.WorkerGitServiceReadGitFileProcedure, &leapmuxv1.ReadGitFileRequest{Path: path, Ref: ref}, w)
+			require.Empty(t, w.errors)
+			require.Len(t, w.responses, 1)
+			var reply leapmuxv1.ReadGitFileResponse
+			require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &reply))
+			assert.Equal(t, want, string(reply.GetContent()))
+		}
+	}
+	target := filepath.Join(dir, "target")
+	require.NoError(t, os.WriteFile(target, nil, 0o600))
+	require.NoError(t, os.Symlink(target, parent))
+	t.Run("symlink to file", check)
+	require.NoError(t, os.Remove(target))
+	require.NoError(t, syscall.Mkfifo(target, 0o600))
+	t.Run("symlink to FIFO", check)
+	require.NoError(t, os.Remove(parent))
+	require.NoError(t, os.Rename(target, parent))
+	t.Run("FIFO", check)
 }
 
 func TestReadGitFile_PreservesLiteralBackslashOnUnix(t *testing.T) {
