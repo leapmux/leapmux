@@ -166,7 +166,7 @@ test('plays long GIFs on request in chat, in a tab and when comparing two revisi
 
   const viewer = artifactViewer(page, 'Long animation')
   await checkPlayback(viewer, 1)
-  await viewer.getByRole('button', { name: 'Open in tab' }).click()
+  await viewer.getByRole('button', { name: 'Open in Tab' }).click()
   await expect(viewer.getByRole('heading', { name: 'Long animation', exact: true })).toBeVisible()
   await checkPlayback(viewer, 1)
   await visibleOnly(page.getByRole('radio', { name: 'Compare' })).click()
@@ -219,7 +219,7 @@ test('publishes SVG, PDF, and raster artifacts via low-ceremony CLI and renders 
   await settleFrames(page)
   await expect.poll(() => inlineRasterSurface.evaluate(el => (el as HTMLElement).style.transform)).toBe(rasterTransformBeforeWheel)
 
-  await rasterInline.getByRole('button', { name: 'Open in tab' }).click()
+  await rasterInline.getByRole('button', { name: 'Open in Tab' }).click()
   const rasterTab = artifactViewer(page, 'Raster Plot')
   await expect(rasterTab.getByRole('heading', { name: 'Raster Plot', exact: true })).toBeVisible()
   await expect(rasterTab.getByRole('button', { name: 'Fit' })).toBeVisible()
@@ -247,7 +247,7 @@ test('publishes SVG, PDF, and raster artifacts via low-ceremony CLI and renders 
   await expect(svgLabel).toHaveText('125%')
   await svgInline.getByRole('button', { name: 'Fit' }).click()
   await expect(svgLabel).toHaveText(svgInitialFit)
-  await svgInline.getByRole('button', { name: 'Open in tab' }).click()
+  await svgInline.getByRole('button', { name: 'Open in Tab' }).click()
   const svgTab = artifactViewer(page, 'System Diagram')
   await expect(svgTab.getByRole('heading', { name: 'System Diagram', exact: true })).toBeVisible()
   await expect(svgTab.locator('img[src^="blob:"]')).toBeVisible()
@@ -262,12 +262,12 @@ test('publishes SVG, PDF, and raster artifacts via low-ceremony CLI and renders 
   await agentTabs(page).first().click()
   const pdfCard = artifactViewer(page, 'Field Manual')
   await pdfCard.scrollIntoViewIfNeeded()
-  await pdfCard.getByRole('button', { name: 'Open in tab' }).click()
+  await pdfCard.getByRole('button', { name: 'Open in Tab' }).click()
   const pdfTab = artifactViewer(page, 'Field Manual')
   await expect(pdfTab.getByRole('heading', { name: 'Field Manual', exact: true })).toBeVisible()
   await expect(pdfTab.locator('canvas')).toBeVisible()
   await expect(pdfTab.getByText('1 / 2')).toBeVisible()
-  await pdfTab.getByRole('button', { name: 'Next page' }).click()
+  await pdfTab.getByRole('button', { name: 'Next Page' }).click()
   await expect(pdfTab.getByText('2 / 2')).toBeVisible()
 })
 
@@ -791,7 +791,7 @@ test('promotes files from FileViewer as v1, v2, and Add as version…, and expor
   const picker = page.getByRole('dialog', { name: 'Save as revision' })
   await picker.getByRole('button', { name: 'Choose a base revision' }).click()
   await picker.getByRole('menuitemradio', { name: /notes\.md v2/u }).click()
-  await picker.getByRole('button', { name: 'Save revision', exact: true }).click()
+  await picker.getByRole('button', { name: 'Save Revision', exact: true }).click()
 
   // Adding a revision from second.md onto "notes.md" preserves the family title.
   const viewerV3 = artifactViewer(page, 'notes.md')

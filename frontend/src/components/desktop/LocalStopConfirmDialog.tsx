@@ -55,7 +55,7 @@ export const LocalStopConfirmDialog: Component<LocalStopConfirmDialogProps> = (p
       case 'switch-mode':
         return 'Switch mode'
       case 'stop-worker':
-        return 'Stop local Worker'
+        return 'Stop local worker'
       case 'logout':
         return 'Sign out'
     }
@@ -63,13 +63,13 @@ export const LocalStopConfirmDialog: Component<LocalStopConfirmDialogProps> = (p
   const confirmLabel = () => {
     switch (props.intent) {
       case 'quit':
-        return 'Quit anyway'
+        return 'Quit Anyway'
       case 'switch-mode':
-        return 'Switch mode anyway'
+        return 'Switch Mode Anyway'
       case 'stop-worker':
-        return 'Stop local Worker anyway'
+        return 'Stop Local Worker Anyway'
       case 'logout':
-        return 'Sign out anyway'
+        return 'Sign Out Anyway'
     }
   }
   const lead = () => {

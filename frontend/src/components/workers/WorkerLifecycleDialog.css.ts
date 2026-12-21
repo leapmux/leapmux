@@ -1,6 +1,15 @@
 import { style } from '@vanilla-extract/css'
 import { overlineProperties } from '~/styles/shared.css'
 
+export const workerId = style({
+  fontFamily: 'var(--font-mono)',
+  fontSize: 'var(--text-8)',
+  lineHeight: 1.25,
+  color: 'var(--muted-foreground)',
+  wordBreak: 'break-all',
+  textWrap: 'balance',
+})
+
 export const impact = style({
   display: 'grid',
   gridTemplateColumns: 'minmax(0, 1fr)',

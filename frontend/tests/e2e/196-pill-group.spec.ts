@@ -14,7 +14,7 @@ async function openThemeModes(page: Page, token: string): Promise<Locator> {
 async function openAppTypes(page: Page, token: string): Promise<Locator> {
   const dialog = await openPreferencesAs(page, token, 'apps')
   const registrations = dialog.locator('[data-setting-id="apps.registrations"]')
-  await registrations.getByRole('button', { name: 'Register an app' }).click()
+  await registrations.getByRole('button', { name: 'Register an App' }).click()
   return registrations.getByRole('radiogroup', { name: 'App type' })
 }
 
@@ -296,7 +296,7 @@ test.describe('pill group segmented control', () => {
 
     const dialog = await openSettingsAt(page, 'apps')
     const registrations = dialog.locator('[data-setting-id="apps.registrations"]')
-    await registrations.getByRole('button', { name: 'Register an app' }).click()
+    await registrations.getByRole('button', { name: 'Register an App' }).click()
     await registrations.getByRole('radio', { name: /^Confidential/ }).click()
     await registrations.getByLabel('Name').fill('Key material browser check')
     await registrations.getByLabel('Redirect addresses, one per line').fill('https://example.com/callback')
@@ -308,7 +308,7 @@ test.describe('pill group segmented control', () => {
     const secretValue = await secret.textContent()
     expect(secretValue).toBeTruthy()
     await expectKeyMaterialPresentation(secret, secretValue!)
-    await expect(registrations.getByRole('button', { name: 'Copy app secret' })).toBeVisible()
+    await expect(registrations.getByRole('button', { name: 'Copy App Secret' })).toBeVisible()
 
     await page.emulateMedia({ forcedColors: 'active' })
     await expectKeyMaterialPresentation(secret, secretValue!, { authoredColors: false })

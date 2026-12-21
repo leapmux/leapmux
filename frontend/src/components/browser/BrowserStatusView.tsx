@@ -72,9 +72,9 @@ const InstallCommand: Component<{ command: string }> = (props) => {
  * - STARTING: a spinner, while Chromium starts or the tab's context opens.
  * - UNAVAILABLE: why this Worker cannot run a browser, in the Worker's words,
  *   the command that installs what is missing (with **Copy**) when one applies,
- *   and **Check again**.
+ *   and **Check Again**.
  * - SUSPENDED: the browser stopped, or the network Worker of the tab's route
- *   is offline; **Start again** opens the stream, which is a use that starts
+ *   is offline; **Start Again** opens the stream, which is a use that starts
  *   it.
  * - READY with a status message, such as a route that cannot open again: one
  *   line over the page, which stays usable.
@@ -135,7 +135,7 @@ export const BrowserStatusView: Component<BrowserStatusViewProps> = (props) => {
               </Show>
               <div class={styles.statusActions}>
                 <button type="button" class="outline" data-testid="browser-check-again" onClick={() => props.onCheckAgain()}>
-                  Check again
+                  Check Again
                 </button>
               </div>
             </div>
@@ -153,7 +153,7 @@ export const BrowserStatusView: Component<BrowserStatusViewProps> = (props) => {
               {message() || 'Restart the browser to reopen its last page. Sign-ins were lost.'}
             </p>
             <button type="button" class="outline" data-testid="browser-start-again" onClick={() => props.onStartAgain()}>
-              Start again
+              Start Again
             </button>
           </div>
         </Match>

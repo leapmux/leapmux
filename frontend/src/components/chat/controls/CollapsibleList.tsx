@@ -6,9 +6,9 @@ interface CollapsibleListProps<T> {
   items: T[]
   maxVisible: number
   renderItem: (item: T) => JSX.Element
-  /** Label for the "show more" toggle. Receives the count of hidden items. Default: "Show N more..." */
+  /** Label for the "show more" toggle. Receives the count of hidden items. Default: "Show N More…" */
   moreLabel?: (hiddenCount: number) => string
-  /** Label for the "show less" toggle. Default: "Show less" */
+  /** Label for the "show less" toggle. Default: "Show Less" */
   lessLabel?: string
 }
 
@@ -34,7 +34,7 @@ export function CollapsibleList<T>(props: CollapsibleListProps<T>): JSX.Element 
         <CollapsibleToggle
           expanded={expanded()}
           onToggle={() => setExpanded(prev => !prev)}
-          moreLabel={props.moreLabel?.(hiddenCount()) ?? `Show ${hiddenCount()} more\u2026`}
+          moreLabel={props.moreLabel?.(hiddenCount()) ?? `Show ${hiddenCount()} More\u2026`}
           {...(props.lessLabel === undefined
             ? {}
             : { lessLabel: props.lessLabel })}

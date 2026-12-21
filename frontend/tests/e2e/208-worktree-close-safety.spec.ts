@@ -206,7 +206,7 @@ test.describe('worktree close safety', () => {
     await clickClose(page, agentIds[0]!)
     const keep = closeDialog(page)
     await keep.getByRole('checkbox', { name: 'Pin checkout in this workspace' }).check()
-    await keep.getByRole('button', { name: 'Close anyway' }).click()
+    await keep.getByRole('button', { name: 'Close Anyway' }).click()
     await keep.getByRole('button', { name: 'Confirm?' }).click()
     await expect(keep).toBeHidden()
     await waitForWorkerAgentsClosed({ leapmuxServer }, [...agentIds, mainAgentId])
@@ -238,7 +238,7 @@ test.describe('worktree close safety', () => {
       expect(inspected.workingDir).toBe(path)
       await clickClose(page, tabId)
       if (selectFolder) {
-        await keep.getByRole('button', { name: 'Close anyway' }).click()
+        await keep.getByRole('button', { name: 'Close Anyway' }).click()
         await keep.getByRole('button', { name: 'Confirm?' }).click()
       }
       await expect(tabById(page, tabId)).toHaveCount(0)
@@ -246,7 +246,7 @@ test.describe('worktree close safety', () => {
     }
 
     await clickBranchMenuItem(page, linkedRow, 'Delete Worktree…')
-    const deleteDialog = page.getByRole('dialog', { name: 'Delete Worktree' })
+    const deleteDialog = page.getByRole('dialog', { name: 'Delete worktree', exact: true })
     await expect(deleteDialog.getByText('Open a tab in this checkout to push changes.')).toBeVisible()
     await expect(deleteDialog.getByRole('button', { name: 'Push', exact: true })).toHaveCount(0)
     await deleteDialog.getByRole('button', { name: 'Delete Worktree', exact: true }).click()

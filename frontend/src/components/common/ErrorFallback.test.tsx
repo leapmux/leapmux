@@ -56,7 +56,7 @@ describe('ErrorFallback', () => {
     await waitFor(() => expect(resolveStack).toHaveBeenCalled())
     expect(screen.getByRole('alert').textContent).toContain('boom')
     expect(screen.getByRole('alert').textContent).toContain('at frame.ts:1:1')
-    expect(screen.getByText('Try again')).toBeTruthy()
+    expect(screen.getByText('Try Again')).toBeTruthy()
   })
 
   // The route-scoped boundary in `app.tsx` sits inside a `<Suspense>` with no
@@ -145,7 +145,7 @@ describe('ErrorFallback', () => {
     const reset = vi.fn()
     render(() => <ErrorFallback error={errorWith('boom', '')} reset={reset} />)
 
-    fireEvent.click(screen.getByText('Try again'))
+    fireEvent.click(screen.getByText('Try Again'))
     expect(reset).toHaveBeenCalledTimes(1)
   })
 
@@ -168,7 +168,7 @@ describe('ErrorFallback', () => {
       expect(screen.getByRole('alert').textContent).toContain('transient')
 
       setBroken(false)
-      fireEvent.click(screen.getByText('Try again'))
+      fireEvent.click(screen.getByText('Try Again'))
 
       expect(screen.getByText('recovered')).toBeTruthy()
       expect(screen.queryByRole('alert')).toBeNull()
@@ -192,7 +192,7 @@ describe('ErrorFallback', () => {
       ))
       expect(renders).toHaveBeenCalledTimes(1)
 
-      fireEvent.click(screen.getByText('Try again'))
+      fireEvent.click(screen.getByText('Try Again'))
 
       expect(renders).toHaveBeenCalledTimes(2)
       expect(screen.getByRole('alert').textContent).toContain('permanent')
@@ -226,7 +226,7 @@ describe('ErrorFallback', () => {
       expect(providerMounts).toHaveBeenCalledTimes(1)
 
       setBroken(false)
-      fireEvent.click(screen.getByText('Try again'))
+      fireEvent.click(screen.getByText('Try Again'))
 
       expect(screen.getByText('route')).toBeTruthy()
       expect(providerMounts).toHaveBeenCalledTimes(1)

@@ -2694,8 +2694,8 @@ export function createTileRenderer(opts: TileRendererOpts) {
               </p>
               <div class={actionsFooter}>
                 <button type="button" class="outline" onClick={() => setDraftClose(undefined)}>Cancel</button>
-                <button type="button" class="outline" data-variant="danger" onClick={() => review.choose(true)}>Discard edited drafts</button>
-                <button type="button" onClick={() => review.choose(false)}>Move drafts to surviving tile</button>
+                <button type="button" class="outline" data-variant="danger" onClick={() => review.choose(true)}>Discard Edited Drafts</button>
+                <button type="button" onClick={() => review.choose(false)}>Move Drafts to Surviving Tile</button>
               </div>
             </Dialog>
           )}

@@ -127,7 +127,7 @@ describe('LocalStopConfirmHost', () => {
     expect(within(dialog).getByRole('heading', { name: 'Quit LeapMux' })).toBeInTheDocument()
 
     const confirmBtn = screen.getByTestId('local-stop-confirm-confirm')
-    expect(confirmBtn).toHaveAccessibleName('Quit anyway')
+    expect(confirmBtn).toHaveAccessibleName('Quit Anyway')
 
     fireEvent.click(confirmBtn)
     expect(confirmBtn).toHaveAccessibleName('Confirm?')
@@ -246,7 +246,7 @@ describe('LocalStopConfirmHost', () => {
     // (1) stop-worker prompt superseded by quit event resolves false.
     const stopPromise = requestStopLocalWorkerConfirm()
     const stopDialog = await screen.findByTestId('local-stop-confirm-dialog')
-    expect(within(stopDialog).getByRole('heading', { name: 'Stop local Worker' })).toBeInTheDocument()
+    expect(within(stopDialog).getByRole('heading', { name: 'Stop local worker' })).toBeInTheDocument()
 
     emitQuitEvent({ promptId: 81, busyWork: BUSY_WORK })
     await expect(stopPromise).resolves.toBe(false)
@@ -291,7 +291,7 @@ describe('LocalStopConfirmHost', () => {
     const firstSwitch = confirmDesktopSwitchMode()
     await flush()
     const armedBtn = screen.getByTestId('local-stop-confirm-confirm')
-    expect(armedBtn).toHaveAccessibleName('Switch mode anyway')
+    expect(armedBtn).toHaveAccessibleName('Switch Mode Anyway')
     fireEvent.click(armedBtn)
     expect(armedBtn).toHaveAccessibleName('Confirm?')
     expect(underlying).toHaveAttribute('inert')
@@ -307,7 +307,7 @@ describe('LocalStopConfirmHost', () => {
 
     // Fresh unarmed button: first click only arms, does not resolve.
     const firstQuitBtn = screen.getByTestId('local-stop-confirm-confirm')
-    expect(firstQuitBtn).toHaveAccessibleName('Quit anyway')
+    expect(firstQuitBtn).toHaveAccessibleName('Quit Anyway')
     fireEvent.click(firstQuitBtn)
     expect(firstQuitBtn).toHaveAccessibleName('Confirm?')
     expect(resolveQuitConfirmation).not.toHaveBeenCalled()

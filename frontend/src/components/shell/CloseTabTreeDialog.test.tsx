@@ -91,7 +91,7 @@ describe('CloseTabTreeDialog', () => {
     render(() => <CloseTabTreeDialog review={review} onCancel={vi.fn()} onCloseTabs={vi.fn()} onPush={vi.fn()} />)
 
     expect(screen.getByText('This checkout has multiple Push destinations.')).toBeVisible()
-    expect(screen.queryByRole('button', { name: 'Push reviewed commits…' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Push Reviewed Commits…' })).not.toBeInTheDocument()
   })
 
   it('offers no reviewed push when the selection has no token', () => {
@@ -119,9 +119,9 @@ describe('CloseTabTreeDialog', () => {
         onPush={vi.fn()}
       />
     ))
-    expect(screen.queryByRole('button', { name: 'Push reviewed commits…' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Push Reviewed Commits…' })).not.toBeInTheDocument()
     expect(screen.getByText('Review the commit and Push destination again before pushing.')).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Close 0 tabs' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Close 0 Tabs' })).toBeEnabled()
   })
 
   it('states that deleting a reviewed worktree also deletes its branch', () => {
@@ -305,11 +305,11 @@ describe('CloseTabTreeDialog', () => {
     expect(within(dialog).getByText('Keep files')).toBeVisible()
     fireEvent.click(within(changed()).getByRole('radio', { name: 'Delete Worktree' }))
     fireEvent.click(within(keep()).getByRole('radio', { name: 'Delete Worktree' }))
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Push reviewed commits…' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Push Reviewed Commits…' }))
     expect(within(dialog).getByText(/abcdef1234/)).toBeVisible()
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Push commit' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Push Commit' }))
     expect(push).toHaveBeenCalledExactlyOnceWith(branch, branch.review.reviewedPush)
-    expect(within(dialog).getByRole('button', { name: /Close 1 tab/ })).toBeDisabled()
+    expect(within(dialog).getByRole('button', { name: /Close 1 Tab/ })).toBeDisabled()
     expect(close).not.toHaveBeenCalled()
     setReview(previous => ({
       ...previous,
@@ -323,7 +323,7 @@ describe('CloseTabTreeDialog', () => {
     await waitFor(() => expect(within(dialog).getByText('The remote update could not be confirmed.')).toBeVisible())
     expect(within(changed()).getByRole('radio', { name: 'Keep worktree' })).toHaveAttribute('aria-checked', 'true')
     expect(within(keep()).getByRole('radio', { name: 'Delete Worktree' })).toHaveAttribute('aria-checked', 'true')
-    expect(within(dialog).getByRole('button', { name: 'Close 1 tab and delete 1 worktree' })).toBeEnabled()
+    expect(within(dialog).getByRole('button', { name: 'Close 1 Tab and Delete 1 Worktree' })).toBeEnabled()
   })
 
   it('shows a non-destructive reassurance note when closing a tree containing artifact tabs', () => {
@@ -411,10 +411,10 @@ describe('CloseTabTreeDialog', () => {
     expect(lockedGroup.getByRole('img', { name: 'Worktree' })).toBeInTheDocument()
 
     fireEvent.click(forceRadio)
-    const submitBtn = screen.getByRole('button', { name: 'Close 1 tab and force delete 1 worktree' })
+    const submitBtn = screen.getByRole('button', { name: 'Close 1 Tab and Force Delete 1 Worktree' })
     fireEvent.click(submitBtn)
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Confirm close 1 tab and force delete 1 worktree' })).toBeInTheDocument())
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm close 1 tab and force delete 1 worktree' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Confirm Close 1 Tab and Force Delete 1 Worktree' })).toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Close 1 Tab and Force Delete 1 Worktree' }))
 
     await waitFor(() => expect(onCloseTabs).toHaveBeenCalledOnce())
     const selectedKeys = onCloseTabs.mock.calls[0]![0]
@@ -482,7 +482,7 @@ describe('RemoveStaleTabDialog', () => {
     expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveClass('outline')
     expect(within(dialog).getByText('Stale Agent')).toBeVisible()
     expect(within(dialog).getByText(/Worker is unavailable/)).toBeVisible()
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Remove tab from layout' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Remove Tab from Layout' }))
     await waitFor(() => expect(within(dialog).getByText('The tab changed.')).toBeVisible())
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
     expect(onCancel).toHaveBeenCalledOnce()
@@ -509,7 +509,7 @@ describe('RemoveStaleTabDialog', () => {
     ))
     const dialog = screen.getByRole('dialog', { name: 'Remove stale tab' })
     expect(within(dialog).getByText('Live Title')).toBeVisible()
-    const removeButton = within(dialog).getByRole('button', { name: 'Remove tab from layout' })
+    const removeButton = within(dialog).getByRole('button', { name: 'Remove Tab from Layout' })
     fireEvent.click(removeButton)
     expect(removeButton).toBeDisabled()
     expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled()

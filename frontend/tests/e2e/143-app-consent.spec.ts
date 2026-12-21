@@ -283,7 +283,7 @@ test.describe('consent page variants', () => {
     })
     await page.goto(consentURL)
 
-    await expectConsentPage(page, consentURL, 'Sign in to LeapMux Desktop?', 'Sign in')
+    await expectConsentPage(page, consentURL, 'Sign in to LeapMux Desktop?', 'Sign In')
     await expect(page.locator('.scopes')).toHaveCount(0)
     await expect(page.locator('.identity svg.app-icon')).toBeVisible()
     await expect(page.locator('.identity .monogram')).toHaveCount(0)

@@ -1197,7 +1197,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
     expect(screen.getByRole('status')).toBe(pendingStatus)
     expect(pendingStatus).toHaveTextContent('Reconnecting SSH for Build host')
     setHostState(SshHostState.RECONNECTING)
-    expect(screen.getByRole('button', { name: 'Retry now for Build host' })).toHaveAttribute('aria-disabled', 'true')
+    expect(screen.getByRole('button', { name: 'Retry Now for Build host' })).toHaveAttribute('aria-disabled', 'true')
     expect(screen.getByRole('status')).toBe(pendingStatus)
     expect(pendingStatus).toHaveTextContent('Reconnecting SSH for Build host')
 
@@ -1265,7 +1265,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
         </TabTunnelProvider>
       </TunnelProvider>
     ))
-    const retry = screen.getByRole('button', { name: 'Retry connection for build' })
+    const retry = screen.getByRole('button', { name: 'Retry Connection for build' })
     const menuTrigger = within(screen.getByTestId('worker-row')).getByRole('button')
     giveMenuTriggerLayout(menuTrigger)
     retry.focus()
@@ -1341,7 +1341,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
     ))
     const outside = screen.getByRole('button', { name: 'Outside the Workers section' })
     const before = focused === 'retry'
-      ? screen.getByRole('button', { name: 'Retry now for new' })
+      ? screen.getByRole('button', { name: 'Retry Now for new' })
       : within(screen.getByTestId('ssh-host-row')).getByRole('button')
     if (focused === 'popover' || focused === 'menu item') {
       before.click()
@@ -1380,7 +1380,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
     if (focused === 'retry' || focused === 'menu' || focused === 'menu item') {
       const linked = screen.getAllByTestId('worker-row')[1]!
       if (focused === 'retry')
-        screen.getByRole('button', { name: 'Retry now for new' }).focus()
+        screen.getByRole('button', { name: 'Retry Now for new' }).focus()
       if (focused === 'menu item') {
         linkedMenu!.click()
         within(linked).getByRole('menuitem', { name: 'Reconnect SSH' }).focus()
@@ -1489,16 +1489,16 @@ describe('WorkerSectionContent ssh hosts unification', () => {
       </TunnelProvider>
     ))
     expect(screen.getByText('Gateway Bastion is offline')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Refresh status for offline' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Refresh Status for offline' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Reconnect for gw1' })).toBeInTheDocument()
-    screen.getByRole('button', { name: 'Retry connection for live' }).click()
+    screen.getByRole('button', { name: 'Retry Connection for live' }).click()
     expect(refresh).toHaveBeenCalledOnce()
     setWaiting(false)
     await settle()
     expect(screen.queryByText('Connection interrupted')).toBeNull()
     screen.getByTestId('ssh-host-row').click()
     expect(onConnect).not.toHaveBeenCalled()
-    const retry = screen.getByRole('button', { name: 'Retry now for gw2' })
+    const retry = screen.getByRole('button', { name: 'Retry Now for gw2' })
     retry.focus()
     retry.click()
     retry.click()
@@ -1509,7 +1509,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
     await settle()
     expect(retry).toHaveAttribute('aria-disabled', 'false')
     setRefused(true)
-    expect(screen.queryByText('Retry now')).toBeNull()
+    expect(screen.queryByText('Retry Now')).toBeNull()
     for (const button of screen.getAllByTestId('worker-menu-connect-ssh'))
       expect(button).toBeDisabled()
     setRefused(false)
@@ -1991,7 +1991,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
         ...untrack(status)!,
         state: 'error',
       })
-      expect(screen.getByRole('button', { name: 'Retry local Worker for this device' })).toBeEnabled()
+      expect(screen.getByRole('button', { name: 'Retry Local Worker for this device' })).toBeEnabled()
       expect(screen.queryByText('No workers')).toBeNull()
       expect(screen.getByTestId('worker-empty-register')).toBeEnabled()
       setStatus({

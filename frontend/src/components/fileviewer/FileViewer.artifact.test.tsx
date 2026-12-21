@@ -133,7 +133,7 @@ describe('FileViewer artifact promotion', () => {
 
     const trigger = await screen.findByTestId('file-save-artifact-trigger')
     expect(trigger).toBeEnabled()
-    expect(trigger).toHaveAttribute('aria-label', 'Save as artifact')
+    expect(trigger).toHaveAttribute('aria-label', 'Save as Artifact')
     fireEvent.click(trigger)
     fireEvent.click(screen.getByRole('menuitem', { name: 'Save as new artifact' }))
 
@@ -242,7 +242,7 @@ describe('FileViewer artifact promotion', () => {
     const option = await screen.findByRole('menuitemradio', { name: /Spec Draft v1 \(same file\)/u })
     fireEvent.click(option)
 
-    const saveBtn = await screen.findByRole('button', { name: 'Save revision' })
+    const saveBtn = await screen.findByRole('button', { name: 'Save Revision' })
     await waitFor(() => expect(saveBtn).toBeEnabled())
     fireEvent.click(saveBtn)
 
@@ -344,7 +344,7 @@ describe('FileViewer artifact promotion', () => {
     ))
     const diffTrigger = await diffRender.findByTestId('file-save-artifact-trigger')
     expect(diffTrigger).toBeDisabled()
-    expect(diffTrigger).toHaveAttribute('aria-label', 'Save as artifact')
+    expect(diffTrigger).toHaveAttribute('aria-label', 'Save as Artifact')
     const topBar = diffRender.getByTestId('file-viewer-top-bar')
     expect(topBar).toContainElement(diffRender.getByTestId('diff-mode-toolbar'))
     expect(topBar).toContainElement(diffTrigger)
@@ -480,7 +480,7 @@ describe('FileViewer artifact promotion', () => {
     fireEvent.click(screen.getByRole('menuitem', { name: 'Add as version…' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Choose a base revision' }))
     fireEvent.click(await screen.findByRole('menuitemradio', { name: /Architecture Spec v2/u }))
-    const saveRevBtn = screen.getByRole('button', { name: 'Save revision' })
+    const saveRevBtn = screen.getByRole('button', { name: 'Save Revision' })
     await waitFor(() => expect(saveRevBtn).toBeEnabled())
     fireEvent.click(saveRevBtn)
 

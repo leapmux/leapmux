@@ -488,7 +488,7 @@ claudeTest.describe('session picker in the Agent launcher', () => {
       const close = page.getByRole('dialog').filter({
         has: page.getByRole('heading', { name: 'Close last tab', exact: true }),
       })
-      await close.getByRole('button', { name: 'Close anyway', exact: true }).click()
+      await close.getByRole('button', { name: 'Close Anyway', exact: true }).click()
       await close.getByRole('button', { name: 'Confirm?', exact: true }).click()
     }
     await expect(subject).toHaveCount(0)

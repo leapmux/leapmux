@@ -121,7 +121,7 @@ describe('AgentLaunchFields worker providers', () => {
     renderDialog(undefined, launch)
     await waitFor(() => expect(screen.getByTestId('launcher-model-picker-trigger')).toHaveTextContent('Claude Code'))
     fireEvent.click(screen.getByTestId('choose-primary'))
-    fireEvent.click(screen.getByRole('button', { name: 'Use folder' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Use Folder' }))
     expect(launch.form.workingDir).toBe('/tmp')
     expect(launch.form.checkoutPinId).toBe('verified')
     fireEvent.click(screen.getByTestId('choose-primary'))
@@ -130,7 +130,7 @@ describe('AgentLaunchFields worker providers', () => {
       target: { value: '/other' },
     })
     fireEvent.keyDown(input, { key: 'Enter' })
-    fireEvent.click(screen.getByRole('button', { name: 'Use folder' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Use Folder' }))
     expect(launch.form.workingDir).toBe('/other')
     expect(launch.form.checkoutPinId).toBe('')
   })
@@ -251,7 +251,7 @@ describe('AgentLaunchFields directory support', () => {
     expect(submit).toBeDisabled()
 
     discovery.reject(new Error('Discovery failed'))
-    fireEvent.click(await screen.findByRole('button', { name: 'Retry checking folder support' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry Checking Folder Support' }))
     retry.resolve(create(ListAvailableProvidersResponseSchema, {
       providers: [
         { provider: AgentProvider.CLAUDE_CODE, supportsAdditionalDirs: true, checksAdditionalDirsAtStart: true },
@@ -266,7 +266,7 @@ describe('AgentLaunchFields directory support', () => {
     expect(screen.getByTestId('launcher-folder-popover')).toHaveTextContent('/primary')
     expect(screen.getByTestId('additional-directory')).toHaveTextContent('/additional')
     expect(submit).toBeDisabled()
-    fireEvent.click(screen.getByRole('button', { name: 'Use primary only' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Use Primary Only' }))
     expect(screen.queryByTestId('additional-directory')).not.toBeInTheDocument()
     expect(submit).toBeEnabled()
   })
@@ -286,7 +286,7 @@ describe('AgentLaunchFields directory support', () => {
     await waitFor(() => expect(screen.getByTestId('launcher-model-picker-trigger')).toHaveTextContent('Muse'))
     expect(screen.getByRole('radio', { name: 'Use native trust' })).toHaveAttribute('aria-checked', 'true')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Use Scratch folder' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Use Scratch Folder' }))
     vi.mocked(workerAgent.openAgent).mockRejectedValueOnce(new Error('The provider refused workspace trust.'))
     fireEvent.click(await findCreateButton())
     expect(await screen.findByRole('alert')).toHaveTextContent('The provider refused workspace trust.')
@@ -520,7 +520,7 @@ describe('AgentLaunchFields startup options', () => {
     expect(await screen.findByTestId('launcher-incompatible-attachments')).toBeInTheDocument()
     expect(screen.getByTestId('launch-agent')).toBeDisabled()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Remove unsupported' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Unsupported' }))
     expect(screen.queryByTestId('launcher-incompatible-attachments')).toBeNull()
     expect(screen.getAllByTestId('attachment-pill')).toHaveLength(1)
     expect(screen.getByTestId('launch-agent')).toBeEnabled()

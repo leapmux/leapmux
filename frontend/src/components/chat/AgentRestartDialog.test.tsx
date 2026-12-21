@@ -71,13 +71,15 @@ function mount(kind: 'process' | 'login' | 'gateway', fixture = restartFixture(k
 
 const intents = [
   ['process', 'Restart Tab', 3],
-  ['login', 'Recover login', 3],
+  ['login', 'Recover Login', 3],
   ['gateway', 'Restart Gateway', 2],
 ] as const
 
 describe('AgentRestartDialog', () => {
   it.each(intents)('opens %s with a collapsed disclosure, default scope and focus on Cancel', async (kind, primary, radios) => {
     const { review } = mount(kind)
+    const titles = { process: 'Restart agent', login: 'Recover login', gateway: 'Restart Hermes gateway' }
+    expect(screen.getByRole('heading', { name: titles[kind] })).toBeVisible()
     await waitFor(() => expect(button(primary)).toBeEnabled())
     expect(button('Cancel')).toHaveFocus()
     expect(screen.getAllByRole('radio')).toHaveLength(radios)
@@ -122,6 +124,14 @@ describe('AgentRestartDialog', () => {
     expect(rpc.restartAgent).not.toHaveBeenCalled()
     expect(rpc.recoverAgentInputProcess).not.toHaveBeenCalled()
     expect(rpc.restartHermesGateway).not.toHaveBeenCalled()
+  })
+
+  it('keeps the provider spelling in the restart results heading', async () => {
+    const { review } = mount('process')
+    await waitFor(() => expect(review.canSubmit()).toBe(true))
+    await review.submit()
+    render(() => <AgentRestartDialog review={review} />)
+    expect(screen.getByRole('heading', { name: 'Codex restart results' })).toBeVisible()
   })
 
   it('updates activity, exclusions and totals without changing the captured origin', async () => {
@@ -187,9 +197,9 @@ describe('AgentRestartDialog', () => {
       }
     })
     const { review, queues } = mount('login')
-    await waitFor(() => expect(button('Recover login')).toBeEnabled())
-    await click('Recover login')
-    expect(button('Recover login')).toBeDisabled()
+    await waitFor(() => expect(button('Recover Login')).toBeEnabled())
+    await click('Recover Login')
+    expect(button('Recover Login')).toBeDisabled()
     expect(button('Cancel')).toBeDisabled()
     review.cancel()
     expect(queues.get('0')?.processRecovery).toBeDefined()
@@ -218,7 +228,7 @@ describe('AgentRestartDialog', () => {
       }))
     }
 
-    await click('Recover login')
+    await click('Recover Login')
     expect(rpc.recoverAgentInputProcess).toHaveBeenCalledExactlyOnceWith('b', {
       agentId: '3',
       recovery: recoveryFor('3'),
@@ -241,7 +251,7 @@ describe('AgentRestartDialog', () => {
     await waitFor(() => expect(review.check('all').targets).toHaveLength(3))
     await choose(/All Workers/)
     expect(screen.getByTestId('input-recovery-summary')).toHaveTextContent('3 Codex tabs on 2 Workers')
-    await click('Recover login')
+    await click('Recover Login')
     const list = await screen.findByTestId('input-recovery-results')
     expect(within(list).getAllByRole('listitem')).toHaveLength(3)
     expect(list).toHaveTextContent('Sign in on Worker a.')
@@ -253,14 +263,14 @@ describe('AgentRestartDialog', () => {
     rpc.listAgentInputRecoveries.mockRejectedValueOnce(new Error('offline'))
     const { review, restart } = mount('login')
     await waitFor(() => expect(review.check('all').checking).toBe(false))
-    expect(button('Recover login')).toBeEnabled()
+    expect(button('Recover Login')).toBeEnabled()
     await choose(/This Worker/)
-    expect(button('Recover login')).toBeDisabled()
+    expect(button('Recover Login')).toBeDisabled()
     await choose(/All Workers/)
-    expect(button('Recover login')).toBeDisabled()
-    await click('Retry checks')
+    expect(button('Recover Login')).toBeDisabled()
+    await click('Retry Checks')
     expect(restart.review()?.scope()).toBe('tab')
-    await waitFor(() => expect(button('Recover login')).toBeEnabled())
+    await waitFor(() => expect(button('Recover Login')).toBeEnabled())
     expect(rpc.recoverAgentInputProcess).not.toHaveBeenCalled()
   })
 

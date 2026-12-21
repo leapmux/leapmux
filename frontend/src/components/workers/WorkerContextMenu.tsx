@@ -20,7 +20,7 @@ import { compareWorkerBuild } from '~/lib/buildComparison'
 import { prettifyJson } from '~/lib/jsonFormat'
 import { escapeMarkdownProse } from '~/lib/quoteUtils'
 import { getBackendBuildInfo } from '~/lib/systemInfo'
-import { dangerMenuItem } from '~/styles/shared.css'
+import { dangerMenuItem, menuItemStatus } from '~/styles/shared.css'
 import { formatSshTargetSummary, isSshAuthRequired, isSshHostKeyError, sshHostDisplayName } from './sshHostFormat'
 
 export interface WorkerContextMenuWorker {
@@ -310,13 +310,13 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
               Restart Worker…
             </button>
             <Show when={row().availability().restart}>
-              {reason => <span role="status">{reason()}</span>}
+              {reason => <span role="status" class={menuItemStatus}>{reason()}</span>}
             </Show>
             <button type="button" role="menuitem" class={dangerMenuItem} data-testid="worker-menu-stop" disabled={!!row().availability().stop} onClick={() => row().open('stop')}>
               Stop Worker…
             </button>
             <Show when={row().availability().stop !== row().availability().restart && row().availability().stop}>
-              {reason => <span role="status">{reason()}</span>}
+              {reason => <span role="status" class={menuItemStatus}>{reason()}</span>}
             </Show>
             <Show when={row().availability().verifyKey}>
               {verify => (

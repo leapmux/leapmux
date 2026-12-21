@@ -292,7 +292,7 @@ export async function exerciseAgentDirectories(
     const review = page.getByRole('dialog', { name: 'Close last tab' })
     await expect.poll(async () => !await row.count() || await review.isVisible()).toBe(true)
     if (await review.isVisible()) {
-      await review.getByRole('button', { name: 'Close anyway' }).click()
+      await review.getByRole('button', { name: 'Close Anyway' }).click()
       await review.getByRole('button', { name: 'Confirm?' }).click()
     }
     await expect(row).toHaveCount(0)

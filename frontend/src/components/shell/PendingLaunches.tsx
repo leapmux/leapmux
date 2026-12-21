@@ -71,7 +71,7 @@ export function PendingLaunches(props: { launcher: Launcher }) {
                   disabled={draft.phase !== 'pending' || !!blocked()}
                   onClick={() => void props.launcher.drafts.recoverAttempt(draft.id)}
                 >
-                  Retry same launch
+                  Retry Same Launch
                 </button>
               </div>
             )

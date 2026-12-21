@@ -161,7 +161,7 @@ describe('SignInRecoveryGate', () => {
     }))
     renderGate('/login')
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Sign out' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign Out' }))
 
     expect(mockLogout).toHaveBeenCalledOnce()
     expect(screen.getByRole('button', { name: 'Signing out...' })).toBeDisabled()
@@ -181,7 +181,7 @@ describe('SignInRecoveryGate', () => {
     renderGate('/login')
 
     expect(await screen.findByTestId('signin-recovery-pending')).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Sign out' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Sign Out' })).not.toBeInTheDocument()
   })
 
   it('shows a pending screen while the read runs, and Retry re-reads after a failure', async () => {

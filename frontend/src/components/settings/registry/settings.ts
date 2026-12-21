@@ -36,7 +36,7 @@ const log = createLogger('settingsRegistry')
 // The application id vocabulary is a generated CLOSED set, so an id outside it
 // can never name a detected application. The free-text row below refuses one
 // rather than storing it: a stored typo leaves the split button reading
-// "Open in …" and the keyboard shortcut opening some other application, with
+// "Open In …" and the keyboard shortcut opening some other application, with
 // nothing on screen saying the value matches nothing.
 //
 // From the CONTRACT, not from `~/lib/externalApps`, which would pull
@@ -764,7 +764,7 @@ export const browserSettings: BrowserSettingDecl[] = [
     id: 'files.preferredExternalApp',
     category: 'files',
     label: 'Preferred application',
-    help: 'Editor or file manager the "Open in …" button launches (desktop only).',
+    help: 'Editor or file manager the "Open In …" button launches (desktop only).',
     scope: 'browser',
     control: { kind: 'text', placeholder: 'e.g. vscode' },
     sentinel: 'nullable',
@@ -858,7 +858,7 @@ export const browserSettings: BrowserSettingDecl[] = [
     label: 'Reset all browser overrides',
     help: 'Return every this-device preference to its default (account defaults and trusted keys are kept).',
     scope: 'browser',
-    control: { kind: 'action', label: 'Reset overrides', danger: true },
+    control: { kind: 'action', label: 'Reset Overrides', danger: true },
     sentinel: 'nullable',
     bind: prefs => ({
       value: () => null,

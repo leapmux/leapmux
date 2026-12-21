@@ -153,7 +153,7 @@ export function createWorkerReconnect(opts: WorkerReconnectOptions): WorkerRecon
     if (state === SshHostState.DISCONNECTED)
       return { ...menu, inlineLabel: 'Reconnect', statusText: 'SSH disconnected' }
     if (state === SshHostState.RECONNECTING || (state === SshHostState.ERROR && retryableErrors.has(host.status!.errorCode)))
-      return { ...menu, inlineLabel: 'Retry now' }
+      return { ...menu, inlineLabel: 'Retry Now' }
     return menu
   }
 
@@ -169,8 +169,8 @@ export function createWorkerReconnect(opts: WorkerReconnectOptions): WorkerRecon
         workerId: '',
         key: 'device:error',
         epoch: st.resetEpoch,
-        inlineLabel: 'Retry local Worker',
-        menuLabel: 'Retry local Worker',
+        inlineLabel: 'Retry Local Worker',
+        menuLabel: 'Retry Local Worker',
         statusText: 'Local Worker failed',
       }
     }
@@ -213,8 +213,8 @@ export function createWorkerReconnect(opts: WorkerReconnectOptions): WorkerRecon
         workerId,
         key,
         statusText,
-        menuLabel: 'Refresh status',
-        inlineLabel: 'Refresh status',
+        menuLabel: 'Refresh Status',
+        inlineLabel: 'Refresh Status',
       }
     }
     if (!refused() && (
@@ -227,8 +227,8 @@ export function createWorkerReconnect(opts: WorkerReconnectOptions): WorkerRecon
         workerId,
         key,
         statusText: 'Connection interrupted',
-        menuLabel: 'Retry connection',
-        inlineLabel: 'Retry connection',
+        menuLabel: 'Retry Connection',
+        inlineLabel: 'Retry Connection',
       }
     }
     return undefined

@@ -43,7 +43,7 @@ export const WorkerSetupFallback: Component<WorkerSetupFallbackProps> = (props) 
         <button type="button" class={`outline ${styles.setupSettingsButton}`} data-testid="worker-setup-desktop-settings" onClick={settings}>
           <Icon icon={Settings} size="xs" />
           {' '}
-          Desktop settings
+          Desktop Settings
         </button>
       </Show>
     </>

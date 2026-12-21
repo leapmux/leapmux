@@ -202,12 +202,12 @@ describe('ArchivedPreviewDialog', () => {
     expect(onClose).not.toHaveBeenCalled()
 
     // Failed origin reveal keeps the preview dialog open so the unavailable notice stays visible.
-    fireEvent.click(screen.getByRole('button', { name: 'Back to message' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Message' }))
     await waitFor(() => expect(onRevealOrigin).toHaveBeenCalledWith('w-1', 'ag-1', 5n, 'msg-1', expect.any(AbortSignal)))
     expect(onClose).not.toHaveBeenCalled()
 
     // Successful origin reveal closes the preview dialog.
-    fireEvent.click(screen.getByRole('button', { name: 'Back to message' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Message' }))
     await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
   })
 })

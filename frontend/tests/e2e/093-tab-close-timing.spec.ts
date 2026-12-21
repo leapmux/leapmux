@@ -296,7 +296,7 @@ test.describe('Tab close timing', () => {
 
       await expect(page.getByRole('heading', { name: 'Close Last Tab' })).toBeVisible()
       const tDialogClickMs = await page.evaluate(() => performance.now())
-      await page.getByRole('button', { name: 'Close anyway' }).click()
+      await page.getByRole('button', { name: 'Close Anyway' }).click()
       await page.getByRole('button', { name: 'Confirm?' }).click()
 
       await expectAgentTabCount(page, 0)

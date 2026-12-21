@@ -200,7 +200,7 @@ describe('ArtifactsSection', () => {
     expect(screen.getByRole('menuitem', { name: 'Download' })).toBeVisible()
 
     // Cursor Load more appends the next page without dropping page 1.
-    fireEvent.click(screen.getByRole('button', { name: 'Load more' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Load More' }))
     await screen.findByRole('button', { name: /^Second Diagram/u })
     expect(screen.getByRole('button', { name: /^First Diagram/u })).toBeVisible()
     expect(listSpy).toHaveBeenCalledWith('worker-1', expect.objectContaining({ cursor: 'cursor-2' }), expect.any(Object))

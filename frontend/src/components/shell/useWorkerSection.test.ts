@@ -1043,6 +1043,7 @@ describe('useWorkerSection', () => {
         await flush()
         expect(automaticReset).not.toHaveBeenCalled()
         const dialog = () => el.querySelector('[data-testid="reset-ssh-registration-dialog"]')
+        expect(dialog()?.querySelector('h2')?.textContent).toBe('Reset SSH worker registration?')
         for (const text of [
           'GPU lab',
           'alice@gpu',
@@ -1055,7 +1056,7 @@ describe('useWorkerSection', () => {
         // The alert lays out its children in columns. Keep the warning in one column.
         expect(dialog()?.querySelector('[role="alert"] > :first-child')?.textContent).toContain('may stay stopped')
         const button = el.querySelector<HTMLButtonElement>('[data-testid="confirm-ssh-registration-reset"]')!
-        expect(button.textContent).toContain('Reset registration')
+        expect(button.textContent).toContain('Reset Registration')
         expect(document.activeElement).toBe(dialog()?.querySelector('[tabindex="-1"]'))
         button.click()
         expect(button.textContent).toContain('Confirm?')
@@ -1303,7 +1304,7 @@ describe('useWorkerSection', () => {
       el.querySelector<HTMLButtonElement>('[data-testid="cancel-ssh-registration-reset"]')!.click()
       expect(dialog()?.textContent).toContain('(one)')
       expect(document.activeElement).toBe(dialog()?.querySelector('[tabindex="-1"]'))
-      expect(confirm().textContent).toContain('Reset registration')
+      expect(confirm().textContent).toContain('Reset Registration')
       confirm().click()
       expect(confirm().textContent).toContain('Confirm?')
       expect(mockGetWorker).toHaveBeenCalledTimes(2)

@@ -126,7 +126,7 @@ export const SignInRecoveryGate: ParentComponent = (props) => {
               <button type="button" disabled={signingOut()} onClick={signOut} data-testid="signin-recovery-sign-out">
                 {signingOut()
                   ? 'Signing out...'
-                  : 'Sign out'}
+                  : 'Sign Out'}
               </button>
             </div>
           )}

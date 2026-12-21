@@ -1471,7 +1471,7 @@ describe('SshHostDialog', () => {
     fireEvent.click(screen.getByTestId('ssh-host-test-button'))
 
     expect(await screen.findByTestId('ssh-host-key-dialog')).toBeInTheDocument()
-    expect(screen.getByTestId('ssh-host-key-trust')).toHaveTextContent('Trust & test')
+    expect(screen.getByTestId('ssh-host-key-trust')).toHaveTextContent('Trust & Test')
   })
 
   it('advances the progress bar monotonically across stages and holds 100% Connected briefly before closing', async () => {

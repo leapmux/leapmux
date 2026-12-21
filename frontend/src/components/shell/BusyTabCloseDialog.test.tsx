@@ -150,7 +150,7 @@ describe('BusyTabCloseDialog', () => {
 
       // `danger` renders the primary as a ConfirmButton, so the destructive
       // answer arms first and Enter cannot bypass it.
-      fireEvent.click(screen.getByRole('button', { name: 'Close anyway' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Close Anyway' }))
       expect(resolve).not.toHaveBeenCalled()
 
       fireEvent.click(screen.getByRole('button', { name: 'Confirm?' }))

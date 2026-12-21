@@ -847,7 +847,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
               <Show
                 when={!artifactDisabledReason()}
                 fallback={(
-                  <Tooltip text={artifactDisabledReason()!} ariaLabel="Save as artifact">
+                  <Tooltip text={artifactDisabledReason()!} ariaLabel="Save as Artifact">
                     <button
                       type="button"
                       class={styles.artifactMenuTrigger}
@@ -855,14 +855,14 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
                       disabled
                     >
                       <Icon icon={BookmarkPlus} size="sm" />
-                      <span class={styles.artifactMenuTriggerLabel}>Save as artifact</span>
+                      <span class={styles.artifactMenuTriggerLabel}>Save as Artifact</span>
                     </button>
                   </Tooltip>
                 )}
               >
                 <DropdownMenu
                   trigger={triggerProps => (
-                    <Tooltip text="Save as artifact" ariaLabel>
+                    <Tooltip text="Save as Artifact" ariaLabel>
                       <button
                         ref={triggerProps.ref}
                         type="button"
@@ -874,7 +874,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
                         onClick={triggerProps.onClick}
                       >
                         <Icon icon={BookmarkPlus} size="sm" />
-                        <span class={styles.artifactMenuTriggerLabel}>Save as artifact</span>
+                        <span class={styles.artifactMenuTriggerLabel}>Save as Artifact</span>
                       </button>
                     </Tooltip>
                   )}
@@ -1151,10 +1151,10 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
               type="button"
               class={styles.statusActionButton}
               data-testid="file-show-download-view-button"
-              aria-label={`Return to the file download view for ${basename(props.filePath, flavor())}`}
+              aria-label={`Return to the File Download View for ${basename(props.filePath, flavor())}`}
               onClick={showDownloadView}
             >
-              Show download view
+              Show Download View
             </button>
           </Show>
           <Show when={shownVersionTruncated()}>

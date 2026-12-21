@@ -454,8 +454,8 @@ export const TabLauncher: Component<{
                       <Icon icon={Maximize2} size="xs" />
                       <span>
                         {isDraftDirty(draft)
-                          ? 'Resume draft'
-                          : 'New tab'}
+                          ? 'Resume Draft'
+                          : 'New Tab'}
                       </span>
                     </button>
                     {renderCompactCloseButton()}
@@ -489,7 +489,7 @@ export const TabLauncher: Component<{
                     onClick={openFullView}
                   >
                     <Icon icon={Maximize2} size="xs" />
-                    <span>Open in full view</span>
+                    <span>Open in Full View</span>
                   </button>
                 </Show>
               </Show>
@@ -529,7 +529,7 @@ export const TabLauncher: Component<{
                   <Show when={showFullViewAction()}>
                     <button type="button" class={css.headerAction} onClick={openFullView}>
                       <Icon icon={Maximize2} size="xs" />
-                      Full view
+                      Full View
                     </button>
                   </Show>
                 </div>
@@ -537,7 +537,7 @@ export const TabLauncher: Component<{
               <Show when={draft.review}>
                 <div class={css.statusBanner} role="status">
                   <span>{draft.review}</span>
-                  <button type="button" class={`outline ${css.compactActionButton}`} onClick={() => drafts.update(draft.id, { review: '' })}>Use this tile</button>
+                  <button type="button" class={`outline ${css.compactActionButton}`} onClick={() => drafts.update(draft.id, { review: '' })}>Use This Tile</button>
                 </div>
               </Show>
               <Show when={draft.phase !== 'editing'}>
@@ -546,7 +546,7 @@ export const TabLauncher: Component<{
               <Show when={draftFormError(draft)}>{message => <p class={css.alertBanner} role="alert">{message()}</p>}</Show>
               <Show when={launcher.workspaceBlock(draft) && draft.phase === 'editing'}>
                 <div>
-                  <button type="button" class="outline" onClick={launcher.retry}>Refresh workspace</button>
+                  <button type="button" class="outline" onClick={launcher.retry}>Refresh Workspace</button>
                 </div>
               </Show>
               <fieldset disabled={draft.phase !== 'editing'} class={css.form}>
@@ -648,7 +648,7 @@ export const TabLauncher: Component<{
                           disabled={!!blocked()}
                           onClick={() => launcher.openFile(draft)}
                         >
-                          Open file
+                          Open File
                         </button>
                       </div>
                     </div>
@@ -742,7 +742,7 @@ export const TabLauncher: Component<{
                           Appearance
                         </button>
                         <button type="button" class={css.footerLink} onClick={() => openPreferences('devtools')}>
-                          Dev tools
+                          Dev Tools
                         </button>
                         <a class={css.footerLink} href="https://leapmux.dev/" target="_blank" rel="noopener noreferrer">
                           Homepage

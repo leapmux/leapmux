@@ -172,7 +172,7 @@ describe('createWorkerReconnect', () => {
     expect(s.refresh).not.toHaveBeenCalled()
     for (const nextRetryAtMs of [0n, -1n, 500n, 2n ** 62n]) {
       two.host.status!.nextRetryAtMs = nextRetryAtMs
-      expect(c.sshAction(two)?.inlineLabel).toBe('Retry now')
+      expect(c.sshAction(two)?.inlineLabel).toBe('Retry Now')
     }
     await c.sshAction(two)!.run()
     expect(s.force).toHaveBeenLastCalledWith(two)
@@ -287,7 +287,7 @@ describe('createWorkerReconnect', () => {
       SshErrorCode.REGISTRATION_REQUIRED,
       SshErrorCode.REGISTRATION_FAILED,
     ])
-      expect(action(SshHostState.ERROR, code)?.inlineLabel).toBe('Retry now')
+      expect(action(SshHostState.ERROR, code)?.inlineLabel).toBe('Retry Now')
     for (const code of [
       SshErrorCode.AUTH_FAILED,
       SshErrorCode.BINARY_UNAVAILABLE,
@@ -308,6 +308,8 @@ describe('createWorkerReconnect', () => {
     expect(c.workerAction('gw')).toBeUndefined()
     s.offlineGatewayFor.mockReturnValue('lost')
     const action = c.workerAction('w')!
+    expect(action.inlineLabel).toBe('Refresh Status')
+    expect(action.menuLabel).toBe('Refresh Status')
     expect(action.statusText).toBe('Gateway lost is offline')
     const read = deferred<string | null>()
     s.refresh.mockReturnValueOnce(read.promise)
@@ -344,6 +346,8 @@ describe('createWorkerReconnect', () => {
     s[stream].isWaiting.mockReturnValue(true)
     const client = c.inlineAction('w')!
     expect(client.kind).toBe('streams')
+    expect(client.inlineLabel).toBe('Retry Connection')
+    expect(client.menuLabel).toBe('Retry Connection')
     await client.run()
     expect(s.force).not.toHaveBeenCalled()
     expect(s.wake).toHaveBeenCalledExactlyOnceWith('w')
@@ -406,7 +410,10 @@ describe('createWorkerReconnect', () => {
     })
     const reply = deferred<LocalWorkerStatus>()
     native.reconcileLocalWorker.mockReturnValueOnce(reply.promise)
-    const reconciling = c.localAction()!.run()
+    const reconcile = c.localAction()!
+    expect(reconcile.inlineLabel).toBe('Retry Local Worker')
+    expect(reconcile.menuLabel).toBe('Retry Local Worker')
+    const reconciling = reconcile.run()
     expect(native.reconcileLocalWorker).toHaveBeenCalledExactlyOnceWith(s.scope())
 
     const accepted = change === 'disabled'

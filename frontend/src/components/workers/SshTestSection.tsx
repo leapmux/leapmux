@@ -57,7 +57,7 @@ export const SshTestSection: Component<SshTestSectionProps> = (props) => {
           <Show when={props.controller.testing()}>
             <Spinner />
           </Show>
-          Test connection
+          Test Connection
         </button>
       </div>
 
@@ -122,7 +122,7 @@ export const SshTestSection: Component<SshTestSectionProps> = (props) => {
               <span>
                 {agentSnippetCopied()
                   ? 'Copied'
-                  : 'Copy snippet'}
+                  : 'Copy Snippet'}
               </span>
             </button>
             <button

@@ -28,7 +28,7 @@ import {
 } from '~/lib/mruAgentProviders'
 import * as styles from './LauncherModelPicker.css'
 
-/** Max models shown per expanded provider before offering "Show all (N)". */
+/** Max models shown per expanded provider before offering "Show All (N)". */
 export const PROVIDER_MODEL_PREVIEW_LIMIT = 6
 
 /**
@@ -273,8 +273,8 @@ const ProviderModelSection: Component<{
           }}
         >
           {showingAll()
-            ? 'Show fewer'
-            : `Show all (${props.section().models.length})`}
+            ? 'Show Fewer'
+            : `Show All (${props.section().models.length})`}
         </button>
       </Show>
     </div>

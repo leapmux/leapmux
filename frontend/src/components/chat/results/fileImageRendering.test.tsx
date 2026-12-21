@@ -328,7 +328,7 @@ describe('a file image whose size is known before the image', () => {
 
     expect(reservation(box(container))).toEqual(reservationFor(SIZE))
     expect(box(container)!.textContent).toContain('The image file is empty')
-    expect(box(container)!.contains(getByRole('button', { name: 'Retry image' }))).toBe(true)
+    expect(box(container)!.contains(getByRole('button', { name: 'Retry Image' }))).toBe(true)
   })
 
   it('lets the box grow to its error and its retry when the read of the image fails', async () => {
@@ -378,7 +378,7 @@ describe('a file image whose size is known before the image', () => {
     await waitFor(() => expect(container.textContent).toContain('The image file is empty'))
 
     expect(box(container)?.hasAttribute('role')).toBe(false)
-    expect(getByRole('button', { name: 'Retry image' })).not.toBeNull()
+    expect(getByRole('button', { name: 'Retry Image' })).not.toBeNull()
   })
 
   it('keeps the size that a view found in the cache as a size that a caller asked for', async () => {
@@ -530,7 +530,7 @@ describe('the copies of one file image', () => {
       deferLoad: () => true,
       premeasurePass: () => true,
     }, { filePath: '/gone.png' })
-    await waitFor(() => expect(copy.container.textContent).toContain('Retry image'))
+    await waitFor(() => expect(copy.container.textContent).toContain('Retry Image'))
 
     const row = mountImage({
       files: {
@@ -601,7 +601,7 @@ describe('the copies of one file image', () => {
     // The same file gives the same refusal, so the second copy cost no read.
     expect(read).toHaveBeenCalledOnce()
 
-    fireEvent.click(within(row.container).getByRole('button', { name: 'Retry image' }))
+    fireEvent.click(within(row.container).getByRole('button', { name: 'Retry Image' }))
     await waitFor(() => expect(read).toHaveBeenCalledTimes(2))
   })
 
@@ -971,7 +971,7 @@ describe('the readiness that a file image reports', () => {
     reads[0]!.reject(new Error('The worker did not answer'))
     await waitFor(() => expect(scope.measurable()).toBe(true))
 
-    fireEvent.click(within(container).getByRole('button', { name: 'Retry image' }))
+    fireEvent.click(within(container).getByRole('button', { name: 'Retry Image' }))
 
     // A row that reports a wait is hidden. The reader pressed a button of this row, so the
     // row stays in view, with its status.

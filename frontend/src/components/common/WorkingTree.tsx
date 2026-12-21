@@ -69,12 +69,9 @@ export function workingTreeBranchRowLabel(isWorktree: boolean): string {
 }
 
 /**
- * The delete action's label, named after what it removes.
- *
- * The menu item, the dialog title and the red submit button all read this, so
- * the three cannot drift apart. Deleting a worktree removes a whole directory
- * and deleting a branch does not, which is why the noun is part of the label
- * rather than a detail inside the dialog.
+ * The menu item and submit button use title case. The dialog heading uses
+ * sentence case. Both distinguish deleting a worktree, which removes a whole
+ * directory, from deleting a branch, which keeps the directory.
  */
 export function workingTreeDeleteLabel(isWorktree: boolean): string {
   return isWorktree ? 'Delete Worktree' : 'Delete Branch'

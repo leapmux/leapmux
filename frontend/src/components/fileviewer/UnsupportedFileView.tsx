@@ -9,7 +9,7 @@ import * as styles from './FileViewer.css'
 
 // Save-button content: idle label, or spinner-plus-percent when this
 // button's op is in flight. Three call sites in this file (Download,
-// Save as, Save to Downloads) only differ in the
+// Save As, Save to Downloads) only differ in the
 // `active`/`label`/`busyLabel` triple.
 function SaveButtonContent(props: {
   active: boolean
@@ -30,7 +30,7 @@ function SaveButtonContent(props: {
 export type UnsupportedReason = 'binary' | 'oversize-image'
 
 /**
- * Desktop-mode save controls: render two save buttons (Save as / Save
+ * Desktop-mode save controls: render two save buttons (Save As / Save
  * to Downloads) and a "reveal in file manager" checkbox below.
  *
  * The in-flight save (or null) is read from the parent `op` prop —
@@ -53,7 +53,7 @@ export interface UnsupportedFileViewProps {
   reason: UnsupportedReason
   loadingAnyway: boolean
   /**
-   * When false, the secondary "Show anyway" button is omitted. Used to
+   * When false, the secondary "Show Anyway" button is omitted. Used to
    * hide the action for empty files (nothing to preview).
    */
   canShowAnyway: boolean
@@ -70,7 +70,7 @@ export interface UnsupportedFileViewProps {
   op: ActiveOp | null
   onDownload: () => void
   // Desktop variant: when present, replaces the single "Download" with
-  // "Save as..." / "Save to Downloads" and shows the reveal checkbox.
+  // "Save As…" / "Save to Downloads" and shows the reveal checkbox.
   desktop?: DesktopSaveControls
 }
 
@@ -86,7 +86,7 @@ function titleFor(reason: UnsupportedReason): string {
  * Layout mirrors the agent/terminal startup-failure pane:
  *   - <h2> title via StartupBody
  *   - filename · size meta line
- *   - action row (Download or Save buttons + Show anyway)
+ *   - action row (Download or Save buttons + Show Anyway)
  *   - reveal checkbox below the action row (desktop only)
  */
 export const UnsupportedFileView: Component<UnsupportedFileViewProps> = (props) => {
@@ -136,13 +136,13 @@ export const UnsupportedFileView: Component<UnsupportedFileViewProps> = (props) 
               <button
                 type="button"
                 data-testid="unsupported-save-as-button"
-                aria-label={`Save ${name()} as...`}
+                aria-label={`Save ${name()} As…`}
                 disabled={busy()}
                 onClick={() => desktop().onSaveAs()}
               >
                 <SaveButtonContent
                   active={props.op?.kind === 'save-as'}
-                  label="Save as..."
+                  label="Save As…"
                   busyLabel="Saving..."
                   progress={progress()}
                 />
@@ -170,11 +170,11 @@ export const UnsupportedFileView: Component<UnsupportedFileViewProps> = (props) 
             type="button"
             class="outline"
             data-testid="unsupported-show-anyway-button"
-            aria-label={`Show ${name()} anyway`}
+            aria-label={`Show ${name()} Anyway`}
             disabled={props.loadingAnyway}
             onClick={() => props.onShowAnyway()}
           >
-            <Show when={props.loadingAnyway} fallback={<>Show anyway</>}>
+            <Show when={props.loadingAnyway} fallback={<>Show Anyway</>}>
               <StartupSpinner label="Loading..." />
             </Show>
           </button>

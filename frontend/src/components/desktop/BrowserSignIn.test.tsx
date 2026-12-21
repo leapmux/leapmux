@@ -116,7 +116,7 @@ function renderSignIn(initialPath = '/login') {
 }
 
 async function startCeremony() {
-  fireEvent.click(await screen.findByRole('button', { name: 'Sign in with your browser' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Sign In with Your Browser' }))
   await vi.waitFor(() => expect(browserAuthDriver.openExternalUrl).toHaveBeenCalled())
 }
 
@@ -172,7 +172,7 @@ describe('BrowserSignIn', () => {
     browserAuthDriver.emit({ ceremonyId: 'c-1', ok: false, failure: 'the code expired' })
 
     expect(await screen.findByText('the code expired')).toBeInTheDocument()
-    expect(await screen.findByRole('button', { name: 'Sign in with your browser' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Sign In with Your Browser' })).toBeInTheDocument()
     expect(mockAdopt).not.toHaveBeenCalled()
     expect(await screen.findByTestId('user-probe')).toHaveTextContent('signed-out')
   })
@@ -188,7 +188,7 @@ describe('BrowserSignIn', () => {
 
     browserAuthDriver.emit({ ceremonyId: 'c-1', ok: false, failure: '' })
 
-    expect(await screen.findByRole('button', { name: 'Sign in with your browser' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Sign In with Your Browser' })).toBeInTheDocument()
     // The Hub line and the idle description only: no failure reason renders
     // beside them.
     expect(screen.getAllByRole('paragraph')).toHaveLength(2)
@@ -233,7 +233,7 @@ describe('BrowserSignIn', () => {
     const start = deferred<{ ceremonyId: string, authorizeUrl: string }>()
     browserAuthDriver.startBrowserAuth.mockReturnValue(start.promise)
     const { unmount } = renderSignIn()
-    fireEvent.click(await screen.findByRole('button', { name: 'Sign in with your browser' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign In with Your Browser' }))
     await settle()
 
     unmount()
@@ -263,9 +263,9 @@ describe('BrowserSignIn', () => {
     mockAdopt.mockReturnValue(read.promise)
     renderSignIn()
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Sign in with your browser' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign In with Your Browser' }))
 
-    const actions = ['Open again', 'Copy link', 'Cancel'].map(name => screen.getByRole('button', { name }))
+    const actions = ['Open Again', 'Copy Link', 'Cancel'].map(name => screen.getByRole('button', { name }))
     for (const action of actions)
       expect(action).toBeDisabled()
 
@@ -288,7 +288,7 @@ describe('BrowserSignIn', () => {
     browserAuthDriver.startBrowserAuth.mockReturnValue(start.promise)
     renderSignIn()
 
-    const button = await screen.findByRole('button', { name: 'Sign in with your browser' })
+    const button = await screen.findByRole('button', { name: 'Sign In with Your Browser' })
     fireEvent.click(button)
     fireEvent.click(button)
     await settle()
@@ -296,7 +296,7 @@ describe('BrowserSignIn', () => {
     // One view holds one ceremony: the first-state button is gone after the
     // first click (the view swaps it for the waiting actions), and no second
     // ceremony starts.
-    expect(screen.queryByRole('button', { name: 'Sign in with your browser' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Sign In with Your Browser' })).toBeNull()
     expect(browserAuthDriver.startBrowserAuth).toHaveBeenCalledTimes(1)
   })
 
@@ -309,7 +309,7 @@ describe('BrowserSignIn', () => {
 
     browserAuthDriver.emit({ ceremonyId: 'c-1', ok: true, failure: '' })
 
-    const retryButton = await screen.findByRole('button', { name: 'Sign in with your browser' })
+    const retryButton = await screen.findByRole('button', { name: 'Sign In with Your Browser' })
     expect(retryButton).toBeEnabled()
     expect(navigations).toEqual([])
     expect(mockAdopt).toHaveBeenCalledOnce()
@@ -349,7 +349,7 @@ describe('BrowserSignIn', () => {
     renderSignIn()
     await startCeremony()
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Open again' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Open Again' }))
 
     await vi.waitFor(() => expect(browserAuthDriver.openExternalUrl).toHaveBeenCalledTimes(2))
     expect(browserAuthDriver.openExternalUrl).toHaveBeenNthCalledWith(2, 'https://hub.example/authorize')
@@ -373,7 +373,7 @@ describe('BrowserSignIn', () => {
     renderSignIn()
     await startCeremony()
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Copy link' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Copy Link' }))
 
     await vi.waitFor(() => expect(copyTextToClipboard).toHaveBeenCalledExactlyOnceWith('https://hub.example/authorize'))
     expect(directWrite).not.toHaveBeenCalled()
@@ -386,7 +386,7 @@ describe('BrowserSignIn', () => {
     const banner = await screen.findByTestId('desktop-reset-recovery')
     expect(banner).toHaveTextContent('Desktop session cleanup did not finish.')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Retry desktop cleanup' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Retry Desktop Cleanup' }))
     await vi.waitFor(() => expect(mockRetryDesktopReset).toHaveBeenCalledOnce())
   })
 

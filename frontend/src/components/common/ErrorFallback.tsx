@@ -25,7 +25,7 @@ export interface ErrorFallbackProps {
  * The presentation for a caught render error, shared by every `ErrorBoundary`
  * so a failure looks and behaves the same wherever it is contained.
  *
- * "Try again" is worth offering even though a deterministic fault lands
+ * "Try Again" is worth offering even though a deterministic fault lands
  * straight back here: the errors that reach a boundary are not all
  * deterministic. A dev-mode HMR update that re-renders a consumer against a
  * half-patched module graph is the motivating case -- the next render, against
@@ -59,7 +59,7 @@ export const ErrorFallback: Component<ErrorFallbackProps> = (props) => {
           {displayText()}
         </pre>
         <button type="button" class="outline" onClick={() => props.reset()}>
-          Try again
+          Try Again
         </button>
       </div>
     </div>

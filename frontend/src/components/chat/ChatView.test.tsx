@@ -2317,7 +2317,7 @@ describe('ChatView', () => {
       </PreferencesProvider>
     ))
     const button = screen.getByTestId('agent-startup-prompt-open')
-    expect(button).toHaveTextContent('Review instructions')
+    expect(button).toHaveTextContent('Review Instructions')
     fireEvent.click(button)
     expect(onOpenStartupPrompt).toHaveBeenCalledOnce()
   })

@@ -54,7 +54,7 @@ const FIT_DEBOUNCE_MS = 300
 const ARCHIVED_REASON = 'This workspace is archived. Unarchive it to use this browser.'
 
 /** Why the start page opens nothing while an agent controls the tab. */
-const AGENT_CONTROLS_REASON = 'An agent controls this browser. Take control to open a page.'
+const AGENT_CONTROLS_REASON = 'An agent controls this browser. Take Control to open a page.'
 
 /** The page that a Browser tab opens with, where the pane shows the start page. */
 const BLANK_PAGE_URL = 'about:blank'
@@ -138,7 +138,7 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
     return current?.pages.find(page => page.pageId === current.activePageId)
   }
 
-  // Bumped to open the stream again: Check again, Start again, Reload session.
+  // Bumped to open the stream again: Check Again, Start Again, Reload session.
   const [streamGeneration, setStreamGeneration] = createSignal(0)
   const reopenStream = () => setStreamGeneration(n => n + 1)
   const [controlBusy, setControlBusy] = createSignal(false)

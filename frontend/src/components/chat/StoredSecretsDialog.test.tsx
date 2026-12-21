@@ -63,6 +63,7 @@ async function removeAndConfirm(name: string, scope: string) {
 describe('StoredSecretsDialog', () => {
   it('lists each stored secret by name and scope, without a value', async () => {
     renderDialog()
+    expect(screen.getByRole('heading', { name: 'Stored secrets' })).toBeVisible()
     await screen.findByTestId('stored-secrets-list')
     expect(rows()).toEqual([
       { name: 'API_KEY', scope: 'PROJECT', text: 'API_KEYProjectRemove…' },

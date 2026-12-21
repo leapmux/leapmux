@@ -9,10 +9,10 @@ Use an artifact when a result should remain available after the agent finishes. 
 
 | Artifact kind | How to create | Viewer controls | Size limit |
 | --- | --- | --- | --- |
-| **Markdown, Mermaid, carousel, table** | Inline in Chat (**Turn into artifact**), file viewer (**Save as artifact**), or `leapmux artifact publish` | Version selector, **Source**, **Copy as Markdown**, **Quote**, **Export as HTML**, **Download original** | 10 MiB (file viewer) |
+| **Markdown, Mermaid, carousel, table** | Inline in Chat (**Turn into Artifact**), file viewer (**Save as Artifact**), or `leapmux artifact publish` | Version selector, **Source**, **Copy as Markdown**, **Quote**, **Export as HTML**, **Download original** | 10 MiB (file viewer) |
 | **CSV / TSV table** | Inline fenced block, file viewer, or CLI | Preserves raw values (such as `0042`), **Quote** by row, **Export as HTML**, **Download original** | 10 MiB |
 | **Raster image / SVG** | Chat, file viewer, Browser tab capture, or CLI | Pan/zoom, **Compare** (**Swipe**, **Overlay**, **Split**), **Export as HTML**, **Download original** | 10 MiB |
-| **HTML preview** | File viewer or `leapmux artifact publish` | Static Shadow DOM preview, **Run preview** / **Stop preview**, **Open in offline Browser tab**, **Source**, **Download HTML source** | 10 MiB |
+| **HTML preview** | File viewer or `leapmux artifact publish` | Static Shadow DOM preview, **Run Preview** / **Stop Preview**, **Open in Offline Browser Tab**, **Source**, **Download HTML source** | 10 MiB |
 | **PDF** | File viewer or CLI | Page-by-page viewer with Prev/Next and zoom, **Download original** | 10 MiB |
 | **Opaque binary file** | File viewer, Browser download, or CLI | File card with name, media type, size, and **Download original** | 10 MiB |
 
@@ -25,10 +25,10 @@ Draw a Mermaid flowchart that shows a CI job moving from the queue to a runner, 
 ## Inspect and share a revision
 
 {{< tip-of-the-day >}}
-Click Turn into artifact on an inline diagram or table to version it, compare revisions, or export offline HTML.
+Click Turn into Artifact on an inline diagram or table to version it, compare revisions, or export offline HTML.
 {{< /tip-of-the-day >}}
 
-A single visual can appear inline in Chat. Select **Turn into artifact** to save it on demand and inspect it in an artifact tab inside the same tile (once saved, the action switches to **Open in tab**). For Mermaid diagrams, **Turn into artifact** sits directly inside the diagram card's header toolbar. The **Version** menu lists available revisions. A newer revision updates the menu and adds **View revision N** to the header. The current revision stays open until you choose another. Use **Message** (or the back-to-message icon on narrow screens) to return to the source when it is available.
+A single visual can appear inline in Chat. Select **Turn into Artifact** to save it on demand and inspect it in an artifact tab inside the same tile (once saved, the action switches to **Open in Tab**). For Mermaid diagrams, **Turn into Artifact** sits directly inside the diagram card's header toolbar. The **Version** menu lists available revisions. A newer revision updates the menu and adds **View revision N** to the header. The current revision stays open until you choose another. Use **Message** (or the back-to-message icon on narrow screens) to return to the source when it is available.
 
 {{< screenshot src="interactive-artifacts" alt="A saved Mermaid diagram in a LeapMux artifact tab with version, source, and download controls" >}}
 
@@ -62,12 +62,12 @@ At CI queue v2, row 12:
 > A free runner claims the queued job.
 ```
 
-Edit or remove the quote in the Chat draft. Send it as an ordinary message when you are ready. You can ask for changes and inspect each replacement in the reply. Choose **Add as version…** on any eligible visual (or on an open file in the file viewer), select its base revision from the Worker's Artifacts Library, and confirm. Its original version stays available, and the new revision has its own link.
+Edit or remove the quote in the Chat draft. Send it as an ordinary message when you are ready. You can ask for changes and inspect each replacement in the reply. Choose **Add as Version…** on any eligible visual (or on an open file in the file viewer), select its base revision from the Worker's Artifacts Library, and confirm. Its original version stays available, and the new revision has its own link.
 
 ## Browse the Artifacts Library and promote files
 
 {{< tip-of-the-day >}}
-Open any repository file and click Save as artifact to promote it into a versioned Artifact you can compare, quote, or export.
+Open any repository file and click Save as Artifact to promote it into a versioned Artifact you can compare, quote, or export.
 {{< /tip-of-the-day >}}
 
 Open the built-in **Artifacts** section in the Right Sidebar to search, filter by kind, switch between the current workspace and all artifacts on the Worker, or click **Expand to tab** to open the full **Artifacts Library** tab with sortable columns, multi-select batch hide, and Undo restore.
@@ -76,7 +76,7 @@ Automatic updates, **Refresh**, and returning to the library preserve the loaded
 
 Changing a filter starts a new query. If the selected Worker goes offline, the library keeps the filter and removes that Worker’s unavailable rows. Reconnecting reloads the results through the previous depth. Choose **All workers** to clear the filter. The filter also clears if the Worker leaves the workspace.
 
-To promote a file directly from the file viewer (up to **10 MiB**), use **Save as artifact** in the top-right action bar. If the file path was previously saved as an artifact, LeapMux offers **Save as v(N+1)** alongside **Save as new artifact** and **Add as version…**. Browser tabs also offer explicit save actions for screenshots, element crops, recording frames, downloads, diagnostic reports, and responsive viewport matrices; those items appear in the library with a `Browser · <host>` source label.
+To promote a file directly from the file viewer (up to **10 MiB**), use **Save as Artifact** in the top-right action bar. If the file path was previously saved as an artifact, LeapMux offers **Save as v(N+1)** alongside **Save as new artifact** and **Add as version…**. Browser tabs also offer explicit save actions for screenshots, element crops, recording frames, downloads, diagnostic reports, and responsive viewport matrices; those items appear in the library with a `Browser · <host>` source label.
 
 ## Publish from an agent or workspace terminal shell
 
@@ -115,12 +115,12 @@ CSV and TSV use a header and the same number of fields in each record. Files use
 ## Open HTML
 
 {{< tip-of-the-day >}}
-Use Open in offline Browser tab on an HTML artifact when `<canvas>` or WebGL needs full offline Chromium.
+Use Open in Offline Browser Tab on an HTML artifact when `<canvas>` or WebGL needs full offline Chromium.
 {{< /tip-of-the-day >}}
 
 Published HTML opens in an artifact tab. Repository `.html` and `.htm` files also offer **Preview** in the [File Browser](/docs/using/file-browser/). The artifact opens a saved revision. The file viewer reads the Working, Head, or Staged copy you select.
 
-Use **Open interactive preview** on an HTML artifact card to see the static document. Use **Run preview** to run the artifact's scripts and **Stop preview** to return to the static view. The preview isolates scripts from the browser and operating system.
+Use **Open Interactive Preview** on an HTML artifact card to see the static document. Use **Run Preview** to run the artifact's scripts and **Stop Preview** to return to the static view. The preview isolates scripts from the browser and operating system.
 
 **Preview may look different** means LeapMux skipped a styling hint. You can still run supported scripts and animations. If the document also contains an error that prevents execution, the preview shows that error first. For example, an external stylesheet prevents execution even if the preview also skipped a blur effect.
 
@@ -132,7 +132,7 @@ The isolated HTML preview supports:
 
 The `leapmux-artifacts` skill and its [Writing artifacts](/skills/leapmux-artifacts/references/artifact-authoring.md) guide list the supported operations, limits, and a runnable slider example.
 
-For full Chromium rendering, select **Open in offline Browser tab** in the artifact header, beside **Preview** and **Source** in the file viewer, or in a preview warning or error. The [offline Browser tab](/docs/using/browser/#offline-file-and-artifact-previews) supports `<canvas>`, WebGL, and **Select element** (`⌖`) for visual feedback. It blocks network access. Use **Source** or **Download HTML source** to inspect or save the raw text of an HTML artifact.
+For full Chromium rendering, select **Open in Offline Browser Tab** in the artifact header, beside **Preview** and **Source** in the file viewer, or in a preview warning or error. The [offline Browser tab](/docs/using/browser/#offline-file-and-artifact-previews) supports `<canvas>`, WebGL, and **Select element** (`⌖`) for visual feedback. It blocks network access. Use **Source** or **Download HTML source** to inspect or save the raw text of an HTML artifact.
 
 Active preview runs the isolated QuickJS WebAssembly Web Worker identically in both web browsers and LeapMux Desktop.
 

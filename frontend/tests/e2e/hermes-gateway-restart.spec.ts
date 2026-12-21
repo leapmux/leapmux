@@ -49,6 +49,7 @@ test('requires an explicit owner decision for the reviewed service', setupFixtur
     service.review = 'REVIEWED_SYSTEMD_SHARED'
     await page.clock.install()
     const dialog = await gatewayShortcut(page, worker!)
+    await expect(dialog.getByRole('heading', { name: 'Restart Hermes gateway', exact: true })).toBeVisible()
     await expect(dialog).toContainText('Shared cleanup on Harbor')
     await expect(dialog.getByText('All profiles are affected. Chats, bots and jobs may stop, even outside LeapMux.')).toBeVisible()
     const primary = dialog.getByRole('button', { name: 'Restart Gateway' })
@@ -138,7 +139,7 @@ test('requires an explicit owner decision for the reviewed service', setupFixtur
         await expect.poll(() => auth.contentGenerations()).toHaveLength(2)
         await waitForAgentIdle(page)
         await sendMessage(page, modelScript.prompt('Queue while signed out.'))
-        await visibleOnly(page.getByTestId('queue-pause-banner')).getByRole('button', { name: 'Recover login' }).click()
+        await visibleOnly(page.getByTestId('queue-pause-banner')).getByRole('button', { name: 'Recover Login' }).click()
         const login = page.getByTestId('input-recovery-dialog')
         await login.getByRole('radio', { name: /All Workers/ }).click()
         await expect(login).toContainText('1 Codex tab')

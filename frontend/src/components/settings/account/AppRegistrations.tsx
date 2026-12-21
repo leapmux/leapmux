@@ -286,7 +286,7 @@ const RegisterAppForm: Component<{
         </p>
         <KeyMaterial
           label="App secret"
-          copyLabel="Copy app secret"
+          copyLabel="Copy App Secret"
           value={secret()}
           testId="new-client-secret"
           scrollable
@@ -853,7 +853,7 @@ export const AppRegistrations: Component<AppRegistrationsProps> = (props) => {
                         onClick={() => setElevating(app)}
                         disabled={busy() || app.revokedAt !== undefined}
                       >
-                        Allow step-up
+                        Allow Step-Up
                       </button>
                     )}
                   >
@@ -862,7 +862,7 @@ export const AppRegistrations: Component<AppRegistrationsProps> = (props) => {
                       onClick={() => void setElevation(app, false)}
                       disabled={busy() || app.revokedAt !== undefined}
                     >
-                      Refuse step-up
+                      Refuse Step-Up
                     </button>
                   </Show>
                   {/*
@@ -878,7 +878,7 @@ export const AppRegistrations: Component<AppRegistrationsProps> = (props) => {
                     >
                       {!app.verified
                         ? 'Vouch'
-                        : 'Withdraw vouch'}
+                        : 'Withdraw Vouch'}
                     </button>
                   </Show>
                   {/*
@@ -941,8 +941,8 @@ export const AppRegistrations: Component<AppRegistrationsProps> = (props) => {
             <div class={actionsFooter}>
               <button type="button" onClick={() => setCreating(true)} disabled={busy()}>
                 {hubWide()
-                  ? 'Register a hub-wide app'
-                  : 'Register an app'}
+                  ? 'Register a Hub-Wide App'
+                  : 'Register an App'}
               </button>
             </div>
           )}

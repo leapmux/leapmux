@@ -227,14 +227,14 @@ export function decisionLabel(
 ): string {
   if (polarity === 'allow') {
     return layout.positive?.kind === KIND_ALLOW_ALWAYS
-      ? permissionOptionLabel(layout.positive)
+      ? permissionOptionLabel(layout.positive, 'button')
       : 'Allow'
   }
   const sent = resolvePermissionOption(layout, 'reject', selectedAllowScopeId)
   if (sent?.endsTurn)
     return 'Cancel'
   return sent === layout.negative && sent?.kind === KIND_REJECT_ALWAYS
-    ? permissionOptionLabel(sent)
+    ? permissionOptionLabel(sent, 'button')
     : 'Deny'
 }
 

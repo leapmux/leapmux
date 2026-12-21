@@ -54,8 +54,8 @@ The LeapMux window has four areas: the **titlebar** at the top, the **left sideb
 1. On first launch with no workspace, you can start right from the welcome **New tab** launcher (which creates a workspace automatically), or open the **`⋯` actions menu** on **Workspaces** in the left sidebar and choose **New workspace...** to name one up front.
 2. If creating a named workspace, keep the suggested title or type your own, then click **Create**. Your workspace opens with an empty tile showing the launcher.
 3. In **Agent**, choose an installed provider and model in the composer footer, and select the Worker in the context bar above. If no Worker is available, use the setup controls in the tile.
-4. Choose your repository and click **Use folder**. Under **Git options**, choose **Create new worktree** and enter a branch such as `feat/refactor-parser`.
-5. Click **Open without sending** (or enter a first prompt and click **Send**). LeapMux creates the worktree and opens your first agent there.
+4. Choose your repository and click **Use Folder**. Under **Git options**, choose **Create new worktree** and enter a branch such as `feat/refactor-parser`.
+5. Click **Open Without Sending** (or enter a first prompt and click **Send**). LeapMux creates the worktree and opens your first agent there.
 
 {{< screenshot src="workspace-section-menu" alt="LeapMux Workspaces section header actions menu showing New workspace, New workspace in recent repositories, Filter Workspaces and Sort By" caption="Click the ⋯ menu on Workspaces to create a new workspace or jump straight into a recent repository." >}}
 
@@ -63,9 +63,9 @@ The LeapMux window has four areas: the **titlebar** at the top, the **left sideb
 
 ### Open a second agent and a shell terminal side by side
 
-1. Click **+** on the tab bar. Choose the same repository in **Agent**. Choose **Create new worktree**, enter a second branch such as `feat/add-tests`, and click **Open without sending**.
+1. Click **+** on the tab bar. Choose the same repository in **Agent**. Choose **Create new worktree**, enter a second branch such as `feat/add-tests`, and click **Open Without Sending**.
 2. Drag the second tab to the right edge of the center pane (or use the tile split menu) so both agents sit side by side.
-3. Click **+** and choose **Terminal**. Select either worktree and click **Open terminal**. Split the terminal below the agents to run tests or check `git status`.
+3. Click **+** and choose **Terminal**. Select either worktree and click **Open Terminal**. Split the terminal below the agents to run tests or check `git status`.
 
 {{< screenshot src="tab-bar-more-menu" alt="Menu beside the New tab button with provider and shell choices" caption="Use the arrow beside + for quick actions and more options." >}}
 

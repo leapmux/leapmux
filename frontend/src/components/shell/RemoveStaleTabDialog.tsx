@@ -54,7 +54,7 @@ export const RemoveStaleTabDialog: Component<RemoveStaleTabDialogProps> = (props
       </div>
       <footer class={actionsFooter}>
         <button type="button" class="outline" disabled={pending()} onClick={() => props.onCancel()}>Cancel</button>
-        <button type="button" disabled={pending()} onClick={() => void submit()}>Remove tab from layout</button>
+        <button type="button" disabled={pending()} onClick={() => void submit()}>Remove Tab from Layout</button>
       </footer>
     </Dialog>
   )

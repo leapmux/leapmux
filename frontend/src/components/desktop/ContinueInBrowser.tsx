@@ -72,10 +72,10 @@ export const ContinueInBrowser: Component<{
         </p>
         <div class={ceremonyPage.actions}>
           <button type="button" onClick={() => void handleOpen()}>
-            Open in browser
+            Open in Browser
           </button>
           <button type="button" class="outline" onClick={() => void handleCheckAgain()} disabled={checking()}>
-            Check again
+            Check Again
           </button>
         </div>
         <Show when={error()}>
@@ -84,7 +84,7 @@ export const ContinueInBrowser: Component<{
         <div class={ceremonyPage.footer}>
           <button type="button" class={styles.backLink} onClick={() => navigate('/login')}>
             <Icon icon={ArrowLeft} size="xs" />
-            <span>Back to sign-in</span>
+            <span>Back to Sign-In</span>
           </button>
         </div>
       </div>

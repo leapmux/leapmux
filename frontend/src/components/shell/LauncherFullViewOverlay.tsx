@@ -23,7 +23,7 @@ export interface LauncherFullViewOverlayProps {
  * inside `DesktopLayout`'s center column and `MobileLayout`'s content band.
  *
  * Uses the shared slide-down/up lifecycle, first-slide arming, `inert` handling,
- * and top-right Exit full view control while keeping the titlebar, sidebars,
+ * and top-right Exit Full View control while keeping the titlebar, sidebars,
  * and mobile top tab bar visible and interactive.
  */
 export const LauncherFullViewOverlay: Component<LauncherFullViewOverlayProps> = (props) => {
@@ -65,7 +65,7 @@ export const LauncherFullViewOverlay: Component<LauncherFullViewOverlayProps> = 
               onClick={() => props.launcher.collapse(shown().id)}
             >
               <Icon icon={Minimize2} size="xs" />
-              <span>Exit full view</span>
+              <span>Exit Full View</span>
             </button>
             <div class={styles.overlayBody}>
               <Show when={shown()} keyed>

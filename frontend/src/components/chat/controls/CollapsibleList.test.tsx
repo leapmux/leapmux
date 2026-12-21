@@ -49,7 +49,7 @@ describe('CollapsibleList', () => {
     expect(screen.queryByTestId('item-e')).not.toBeInTheDocument()
 
     const toggle = screen.getByRole('button')
-    expect(toggle).toHaveTextContent('Show 3 more\u2026')
+    expect(toggle).toHaveTextContent('Show 3 More\u2026')
   })
 
   it('expands all items when toggle is clicked', () => {
@@ -69,7 +69,7 @@ describe('CollapsibleList', () => {
     expect(screen.getByTestId('item-d')).toBeInTheDocument()
     expect(screen.getByTestId('item-e')).toBeInTheDocument()
 
-    expect(screen.getByRole('button')).toHaveTextContent('Show less')
+    expect(screen.getByRole('button')).toHaveTextContent('Show Less')
   })
 
   it('collapses back when toggle is clicked twice', () => {
@@ -86,7 +86,7 @@ describe('CollapsibleList', () => {
     fireEvent.click(toggle) // collapse
 
     expect(screen.queryByTestId('item-c')).not.toBeInTheDocument()
-    expect(toggle).toHaveTextContent('Show 3 more\u2026')
+    expect(toggle).toHaveTextContent('Show 3 More\u2026')
   })
 
   it('uses custom moreLabel and lessLabel', () => {
@@ -116,6 +116,6 @@ describe('CollapsibleList', () => {
       />
     ))
 
-    expect(screen.getByRole('button')).toHaveTextContent('Show 1 more\u2026')
+    expect(screen.getByRole('button')).toHaveTextContent('Show 1 More\u2026')
   })
 })

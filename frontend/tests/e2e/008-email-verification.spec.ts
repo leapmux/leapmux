@@ -40,7 +40,7 @@ test.describe('Email verification', () => {
       // the signup response, so the button starts disabled with a countdown
       // instead of round-tripping into a server refusal.
       await expect(page.getByTestId('verify-email-resend')).toBeDisabled()
-      await expect(page.getByTestId('verify-email-resend')).toContainText(/Resend code \(\d+:\d{2}\)/)
+      await expect(page.getByTestId('verify-email-resend')).toContainText(/Resend Code \(\d+:\d{2}\)/)
 
       // The cooldown seed lives in memory (set by the signup response), so a
       // reload drops it; the backdated row then lets the server accept the
@@ -51,7 +51,7 @@ test.describe('Email verification', () => {
       await page.getByTestId('verify-email-resend').click()
       await expect(page.getByTestId('verify-email-resend-status')).toContainText(/sent a fresh code/i)
       await expect(page.getByTestId('verify-email-resend')).toBeDisabled()
-      await expect(page.getByTestId('verify-email-resend')).toContainText(/Resend code \(\d+:\d{2}\)/)
+      await expect(page.getByTestId('verify-email-resend')).toContainText(/Resend Code \(\d+:\d{2}\)/)
     })
   })
 
@@ -64,7 +64,7 @@ test.describe('Email verification', () => {
       const cookie = await readSessionCookie(page, 'sign-up')
       await logoutViaAPI(leapmuxServer.hubUrl, cookie)
       await page.goto('/login')
-      await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Sign In' })).toBeVisible()
 
       await submitLoginForm(page, username, 'password123')
       await expect(page).toHaveURL(/\/verify-email/)
@@ -131,7 +131,7 @@ test.describe('the account panel on an unverified address', () => {
       const prefs = await openPreferencesAs(page, cookie, 'account')
 
       await expect(prefs.getByRole('link', { name: 'Enter the code' })).toBeVisible()
-      await expect(prefs.getByRole('button', { name: 'Resend code' })).toBeVisible()
+      await expect(prefs.getByRole('button', { name: 'Resend Code' })).toBeVisible()
       // The app's error boundary, which the crash rendered in place of
       // everything else.
       await expect(page.getByRole('heading', { name: 'Uncaught Error' })).toHaveCount(0)

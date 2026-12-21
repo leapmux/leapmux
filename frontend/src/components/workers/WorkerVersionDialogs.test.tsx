@@ -96,8 +96,8 @@ describe('WorkerVersionMismatchDialog', () => {
       />
     ))
     const dialog = screen.getByTestId('worker-version-mismatch-dialog')
-    await screen.findByTestId('review-ssh-refresh')
-    expect(dialog).toHaveTextContent('Newer than Hub')
+    expect(await screen.findByRole('button', { name: 'Refresh & Restart…' })).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Newer than hub' })).toBeVisible()
     expect(dialog).not.toHaveTextContent('Bring the gateway online')
     expect(screen.queryByTestId('version-mismatch-restart-cmd')).not.toBeInTheDocument()
     screen.getByTestId('review-ssh-refresh').click()

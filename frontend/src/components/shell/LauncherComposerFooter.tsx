@@ -157,7 +157,7 @@ export const LauncherComposerFooter: Component<LauncherComposerFooterProps> = (p
   // Hide-when-default permissions: show the mode chip inline at Tier 0 if the
   // provider has Plan/Mode switching or its mode differs from the default.
   // At Tier 1 (< 520px), move Mode into [...] first so Effort + [...] stay
-  // unclipped beside "Open without sending".
+  // unclipped beside "Open Without Sending".
   const showModeChipInline = createMemo(() => {
     if (!hasMode() || tier() >= 1)
       return false
@@ -219,7 +219,7 @@ export const LauncherComposerFooter: Component<LauncherComposerFooterProps> = (p
       return 'Send'
     return tier() >= 3
       ? 'Open'
-      : 'Open without sending'
+      : 'Open Without Sending'
   }
 
   const handleOptionChipChange = (change: { sets: Record<string, string> }) => {

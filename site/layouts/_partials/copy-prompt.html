@@ -10,7 +10,7 @@
   Params (dict):
     label:  the title of the card
     text:   the text to copy
-    button: the label of the button (default "Copy prompt")
+    button: the label of the button (default "Copy Prompt")
     for:    the ID of an element that tells this card from the other cards of
             the page, such as the heading above it (default: the label)
 */ -}}
@@ -18,7 +18,7 @@
 <div class="copy-prompt not-prose">
   <div class="copy-prompt-header">
     <span class="copy-prompt-label" id="{{ $id }}-label">{{ .label }}</span>
-    <button type="button" class="copy-prompt-btn" id="{{ $id }}-button" aria-labelledby="{{ $id }}-button {{ .for | default (printf "%s-label" $id) }}" data-copied-label="Copied">{{ .button | default "Copy prompt" }}</button>
+    <button type="button" class="copy-prompt-btn" id="{{ $id }}-button" aria-labelledby="{{ $id }}-button {{ .for | default (printf "%s-label" $id) }}" data-copied-label="Copied">{{ .button | default "Copy Prompt" }}</button>
   </div>
   <pre class="copy-prompt-body"><code>{{ .text }}</code></pre>
 </div>

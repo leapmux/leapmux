@@ -686,8 +686,8 @@ export const LaunchDirectories: Component<{
             onClick={opts.toggleShowAll}
           >
             {opts.showAll()
-              ? 'Show fewer'
-              : `Show all (${opts.items().length})`}
+              ? 'Show Fewer'
+              : `Show All (${opts.items().length})`}
           </button>
         </Show>
       </div>
@@ -751,7 +751,7 @@ export const LaunchDirectories: Component<{
             {opts.cancelLabel}
           </button>
         </Show>
-        <button type="button" disabled={!path().trim()} onClick={() => choose(normalizedPath())}>Use folder</button>
+        <button type="button" disabled={!path().trim()} onClick={() => choose(normalizedPath())}>Use Folder</button>
       </>
     )
     if (opts.layout === 'inline') {
@@ -798,7 +798,7 @@ export const LaunchDirectories: Component<{
             <Show when={canShowScratchButton()} fallback={<span />}>
               <button type="button" class={css.subtleGhostAction} onClick={scratch}>
                 <Icon icon={Box} size="xs" />
-                Use Scratch folder
+                Use Scratch Folder
               </button>
             </Show>
             <button
@@ -808,7 +808,7 @@ export const LaunchDirectories: Component<{
               onClick={() => reloadScratchInventory(closeFirst)}
             >
               <Icon icon={Clock} size="xs" />
-              Previous Scratch folders
+              Previous Scratch Folders
             </button>
           </div>
         )}
@@ -817,7 +817,7 @@ export const LaunchDirectories: Component<{
           <Show when={canShowScratchButton()}>
             <button type="button" class={css.quickRailScratchAction} onClick={scratch}>
               <Icon icon={Box} size="xs" class={css.suggestionIcon} />
-              Use Scratch folder
+              Use Scratch Folder
             </button>
           </Show>
           <button
@@ -827,7 +827,7 @@ export const LaunchDirectories: Component<{
             onClick={() => reloadScratchInventory(closeFirst)}
           >
             <Icon icon={Clock} size="xs" class={css.suggestionIcon} />
-            Previous Scratch folders
+            Previous Scratch Folders
           </button>
         </div>
       </Show>
@@ -1061,7 +1061,7 @@ export const LaunchDirectories: Component<{
                   data-full-path={dir}
                 />
                 <span class={contextCss.dirPillActions}>
-                  <button type="button" class={contextCss.dirPillAction} onClick={() => change('promote', index())}>Make primary</button>
+                  <button type="button" class={contextCss.dirPillAction} onClick={() => change('promote', index())}>Make Primary</button>
                   <button type="button" class={contextCss.dirPillRemove} aria-label={`Remove ${dir}`} onClick={() => change('remove', index())}>Remove</button>
                 </span>
               </span>
@@ -1087,7 +1087,7 @@ export const LaunchDirectories: Component<{
                   onClick={() => reloadScratchInventory(false)}
                 >
                   <Icon icon={Clock} size="xs" />
-                  Previous Scratch folders
+                  Previous Scratch Folders
                 </button>
               </div>
             </div>
@@ -1100,7 +1100,7 @@ export const LaunchDirectories: Component<{
                 <>
                   {renderDirectoryPicker({
                     showCancel: () => picker() === 'extra',
-                    cancelLabel: 'Cancel selection',
+                    cancelLabel: 'Cancel Selection',
                     markInlineCancel: true,
                     layout: 'inline',
                   })}
@@ -1122,7 +1122,7 @@ export const LaunchDirectories: Component<{
                 <div class={css.browsePane}>
                   {renderDirectoryPicker({
                     showCancel: () => picker() === 'extra',
-                    cancelLabel: 'Cancel selection',
+                    cancelLabel: 'Cancel Selection',
                     markInlineCancel: true,
                     layout: 'inline-split',
                   })}
@@ -1135,7 +1135,7 @@ export const LaunchDirectories: Component<{
             <Show when={props.additionalDirectoryCapability === 'unsupported'}>
               <div class={css.alertBanner} role="alert">
                 <span>Change provider or use only the primary folder.</span>
-                <button type="button" class={`outline ${css.compactActionButton}`} onClick={() => agentBinding()?.edit({ additionalDirs: [] })}>Use primary only</button>
+                <button type="button" class={`outline ${css.compactActionButton}`} onClick={() => agentBinding()?.edit({ additionalDirs: [] })}>Use Primary Only</button>
               </div>
             </Show>
             <Show when={props.additionalDirectoryCapability === 'startup'}>
@@ -1150,7 +1150,7 @@ export const LaunchDirectories: Component<{
             <Show when={props.additionalDirectoryCapability === 'unknown'}>
               <div class={css.statusBanner} role="status">
                 <span>Additional folder support is unknown.</span>
-                <button type="button" class={`outline ${css.compactActionButton}`} onClick={() => props.retryProviderDiscovery?.()}>Retry checking folder support</button>
+                <button type="button" class={`outline ${css.compactActionButton}`} onClick={() => props.retryProviderDiscovery?.()}>Retry Checking Folder Support</button>
               </div>
             </Show>
           </Show>
@@ -1166,13 +1166,13 @@ export const LaunchDirectories: Component<{
                         <Icon icon={Folder} size="xs" class={css.suggestionIcon} />
                         <span>{folder.path}</span>
                       </button>
-                      <button type="button" class={`outline ${css.compactActionButton}`} aria-label={`Copy path for ${folder.path}`} onClick={() => void copyTextToClipboard(folder.path)}>Copy Path</button>
+                      <button type="button" class={`outline ${css.compactActionButton}`} aria-label={`Copy Path for ${folder.path}`} onClick={() => void copyTextToClipboard(folder.path)}>Copy Path</button>
                     </div>
                   )}
                 </For>
                 <Show when={afterId()}>
                   <div>
-                    <button type="button" class={`outline ${css.compactActionButton}`} disabled={busy()} onClick={() => void list()}>More folders</button>
+                    <button type="button" class={`outline ${css.compactActionButton}`} disabled={busy()} onClick={() => void list()}>More Folders</button>
                   </div>
                 </Show>
               </div>

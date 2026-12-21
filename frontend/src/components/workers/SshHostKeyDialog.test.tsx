@@ -107,12 +107,12 @@ describe('SshHostKeyDialog', () => {
         hostEndpoint="10.0.0.42:22"
         keyType="ssh-ed25519"
         fingerprint="SHA256:test-fp"
-        actionLabel="Trust & test"
+        actionLabel="Trust & Test"
         onTrust={vi.fn()}
         onClose={vi.fn()}
       />
     ))
-    expect(screen.getByTestId('ssh-host-key-trust')).toHaveTextContent('Trust & test')
+    expect(screen.getByTestId('ssh-host-key-trust')).toHaveTextContent('Trust & Test')
     first.unmount()
 
     render(() => (

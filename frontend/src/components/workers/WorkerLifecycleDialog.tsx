@@ -129,19 +129,18 @@ export const WorkerLifecycleDialog: Component<{ controller: WorkerLifecycleContr
   }
   const title = () => {
     switch (phase()) {
-      case 'waiting': return 'Restart Worker'
       case 'unconfirmed': return stop()
-        ? 'Stop Unconfirmed'
-        : 'Restart Unconfirmed'
-      case 'auth': return 'SSH Authentication Required'
-      case 'key': return 'SSH Host Key Verification Required'
-      case 'worker-key': return 'Worker Key Verification Required'
+        ? 'Stop unconfirmed'
+        : 'Restart unconfirmed'
+      case 'auth': return 'SSH authentication required'
+      case 'key': return 'SSH host key verification required'
+      case 'worker-key': return 'Worker key verification required'
       case 'result': return stop()
-        ? 'Stop Result'
-        : 'Restart Result'
+        ? 'Stop result'
+        : 'Restart result'
       default: return stop()
-        ? 'Stop Worker…'
-        : 'Restart Worker…'
+        ? 'Stop worker'
+        : 'Restart worker'
     }
   }
   const recoveryAction = () => phase() === 'auth' || phase() === 'key' || phase() === 'worker-key'
@@ -157,8 +156,8 @@ export const WorkerLifecycleDialog: Component<{ controller: WorkerLifecycleContr
         <section class={dialog.restartBody}>
           <div>
             <strong>{selected()?.name}</strong>
-            <span class={dialog.muted}>{` · ${selected()?.id}`}</span>
             <Show when={target()}>{t => <div>{route(t())}</div>}</Show>
+            <div class={styles.workerId}>{selected()?.id}</div>
           </div>
           <Show when={!stop() && target()?.ssh && (review() || phase() === 'staging' || phase() === 'checking' || phase() === 'stale')}>
             <BuildComparisonGrid

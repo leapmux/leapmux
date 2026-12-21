@@ -490,7 +490,7 @@ test.describe('file and artifact view-mode convergence', () => {
       })
       await assistantBubbles(pageA)
         .filter({ hasText: 'Synced CSV fixture' })
-        .getByRole('button', { name: 'Turn into artifact' })
+        .getByRole('button', { name: 'Turn into Artifact' })
         .click()
       await expect(artifactViewer(pageA).getByRole('cell', { name: '42' })).toBeVisible()
 

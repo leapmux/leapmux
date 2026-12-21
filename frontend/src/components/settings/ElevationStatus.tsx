@@ -47,7 +47,7 @@ export const ElevationStatus: Component = () => {
   // on the response to the action that slid it -- but no write at all marks
   // the moment a window ENDS. Without a tick, `new Date()` inside
   // isElevationCurrent is read once and never again, and the row keeps
-  // saying "verified until 14:30" with a live "End now" button hours later
+  // saying "verified until 14:30" with a live "End Now" button hours later
   // -- on the one screen the docs point somebody at when they step away
   // from a shared machine.
   elevationTick.subscribe()
@@ -86,7 +86,7 @@ export const ElevationStatus: Component = () => {
    * `elevationDeadlineInterceptor`. The elevation belongs to the session row,
    * which every tab of the browser shares, so a passkey renamed at 11:55 in
    * ANOTHER tab leaves this one holding 12:00 while the hub holds 13:55. At
-   * 12:00 this row would unmount, and with it the "End now" button -- the only
+   * 12:00 this row would unmount, and with it the "End Now" button -- the only
    * client of DropElevation, and the control the docs point at for "I am
    * stepping away from a shared machine" -- while every sensitive action still
    * landed with no prompt.
@@ -181,7 +181,7 @@ export const ElevationStatus: Component = () => {
             <button type="button" class="small outline" onClick={end} disabled={busy()} data-testid="elevation-drop">
               {busy()
                 ? 'Ending...'
-                : 'End now'}
+                : 'End Now'}
             </button>
           </div>
           {/*

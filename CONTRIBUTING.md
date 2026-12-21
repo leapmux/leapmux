@@ -597,13 +597,32 @@ Design rules:
   - Use derived OKLab tokens (`--primary-hover`, `--warning-text`, `--success-text`, `--danger-text`) for hover fills and semantic text; raw `--warning` / `--success` / `--danger` fail light-mode text contrast. Never use a surface token (`--background`, `--card`, `--muted`, `--accent`, `--secondary`, `--faint`) as a text `color`.
   - Style alerts (`[role="alert"]`, `.lm-callout`, `.hextra-alert`) with a `1px` neutral border, a `3px` semantic inline-start bar, a subtle semantic surface, and WCAG AA semantic text/icon tokens.
   - Intentional exceptions: brand mark artwork (`BootSplashIcon`, favicon, app icon) keeps `#0D9488`, and website `.lm-phone-frame` mockups keep device chassis colors.
-- **Typography, font smoothing, copy, and icons:** Keep Oat's `-webkit-font-smoothing: antialiased` on the app's `body`. The Hugo site and `NOTICE.html` use the design token for font smoothing (`auto`). Use `--text-chrome` (`13px`) with `--tracking-chrome` (`-0.006em`) for menus (`23px` compact rows, `1.25` line-height; `36px` / `--text-6` on coarse pointers), pickers, and sidebar/tree rows, and keep trailing menu shortcuts at `--text-chrome` (inverting with the row on hover). Use `overlineProperties` (`~/styles/shared.css`) for non-uppercase semibold section labels (`--text-section-header` = `11px`, `0em` tracking, `--muted-foreground`). Use Apple HIG Title Case for menu items, section headers, and action buttons with uniform Unicode ellipsis `…` (`U+2026`, never `...`), keeping prose descriptions and checkbox explanations in sentence case. Keep settings row headings (`SettingRow`) at `--text-6` (`16px`), and use `lucide-solid` icons instead of raw emoji in UI controls.
+- **Typography, font smoothing, copy, and icons:** Keep Oat's `-webkit-font-smoothing: antialiased` on the app's `body`. The Hugo site and `NOTICE.html` use the design token for font smoothing (`auto`). Use `--text-chrome` (`13px`) with `--tracking-chrome` (`-0.006em`) for menus (`23px` compact rows, `1.25` line-height; `36px` / `--text-6` on coarse pointers), pickers, and sidebar/tree rows, and keep trailing menu shortcuts at `--text-chrome` (inverting with the row on hover). Use `overlineProperties` (`~/styles/shared.css`) for non-uppercase semibold section labels (`--text-section-header` = `11px`, `0em` tracking, `--muted-foreground`). See [Capitalization and ellipses](#capitalization-and-ellipses) for UI text examples. Keep settings row headings (`SettingRow`) at `--text-6` (`16px`), and use `lucide-solid` icons instead of raw emoji in UI controls.
 - **Website (`site/`) conventions:** Use `--lm-theme-*`, `--lm-radius-*`, `--lm-shadow-*`, and `--lm-duration-*` in page stylesheets, `mermaid-card.css`, and `panzoom-dialog.css` instead of hardcoded hexes or cool Tailwind slate grays. Keep Hextra's `.dark` gray ramp mapped to warm stone tokens (`50–950`, including `500`), keep `site/layouts/_shortcodes/callout.html` free of Tailwind `hx:bg-*-100` classes, and match or exceed Hextra's unlayered selector specificity when overriding `.hextra-code-block`, `.hextra-alert[data-alert]`, or `.hextra-scrollbar` in `site/assets/css/custom.css`. After visible UI changes, regenerate affected docs media serially with `task generate-site-media` (or `task generate-site-media -- <targets>`), then run `task site`.
 - **Guards:**
   - `frontend/src/test-support/noUndefinedCssVars.test.ts` (undefined `var(--*)` reads and surface-as-text `color`)
   - `frontend/src/styles/themes/themes.test.ts` (OKLab derived contrast across all 31 variants, Default card-surface AA, scrollbar alpha parity)
   - `backend/internal/hub/service/oauth_page_css_internal_test.go` (OAuth token resolution)
   - `scripts/verify-site.mjs` (`verify-site-theme.mjs`: site palette, design tokens, `.dark` gray ramp, zero Tailwind callout classes)
+
+#### Capitalization and ellipses
+
+Choose the capitalization of English UI text by its role. The **Restart Worker…** menu item opens the **Restart worker** dialog. Its confirmation button reads **Restart Worker**.
+
+| UI element | Style | Examples |
+|---|---|---|
+| Menu item | Title case | **Restart Worker…**, **Delete Branch…**, **Disconnect SSH** |
+| Dialog title | Sentence case, no trailing ellipsis | **Restart worker**, **Delete branch**, **Reset SSH worker registration?** |
+| Section header | Title case | **View Affected Tabs**, **To Start Again** |
+| Action button | Title case | **Restart Worker**, **Delete Branch**, **Stop Work and Restart**, **Sign In** |
+| Prose description | Sentence case | The installed binary stays in place until shutdown. |
+| Checkbox explanation | Sentence case | Refresh remote LeapMux binary before restarting |
+
+Follow the Apple Human Interface Guidelines for [buttons](https://developer.apple.com/design/human-interface-guidelines/buttons) and [menus](https://developer.apple.com/design/human-interface-guidelines/menus). In title case, capitalize the first and last words and all principal words. Lowercase internal articles, coordinating conjunctions, and short prepositions, as in **Open in Browser**. Capitalize particles in verb phrases, as in **Sign In with Passkey**.
+
+Use the Unicode ellipsis `…` (`U+2026`, never `...`) when a command requires more input before it can run. Omit it from the button that performs the action. Keep the question mark when the dialog title is a question.
+
+Preserve the spelling of proper names and acronyms, as in **Restart Hermes gateway** and **Claude Code restart results**. Leave titles supplied by users, files, providers, and web pages unchanged.
 
 ### Styling with vanilla-extract (`.css.ts`)
 

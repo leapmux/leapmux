@@ -47,7 +47,7 @@ test.describe('Grid layout', () => {
     await page.locator('[data-testid="close-grid"]').click()
     const closeTabs = page.getByRole('dialog', { name: 'Close tabs' })
     await expect(closeTabs).toBeVisible()
-    await closeTabs.getByRole('button', { name: 'Move tabs' }).click()
+    await closeTabs.getByRole('button', { name: 'Move Tabs' }).click()
 
     // Grid is gone, exactly one tile, agent tabs preserved.
     await expect(page.locator('[data-testid="tile-grid"]')).toHaveCount(0)

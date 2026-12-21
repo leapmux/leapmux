@@ -182,7 +182,7 @@ export const ComposerScheduleControl: Component<ComposerScheduleControlProps> = 
         </div>
         <div class={styles.scheduleActions}>
           <button type="button" class="small outline" data-testid="schedule-send-clear" onClick={clear} disabled={!scheduled()}>
-            Clear schedule
+            Clear Schedule
           </button>
           <button type="button" class="small outline" data-testid="schedule-send-cancel" onClick={close}>
             Cancel

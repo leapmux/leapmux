@@ -80,7 +80,7 @@ test.describe('unified flat places and needs attention section', () => {
       answer: 'Here is the summary\n\n```csv\nMetric,Value\nChecks,42\n```',
     })
     const summaryBubble = assistantBubbles(page).filter({ hasText: 'Here is the summary' })
-    await summaryBubble.getByRole('button', { name: 'Turn into artifact' }).click()
+    await summaryBubble.getByRole('button', { name: 'Turn into Artifact' }).click()
     const artifactTab = selectedTabRow(page, 'CSV table')
     await expect(artifactTab).toBeVisible()
     const artifactTabId = (await artifactTab.getAttribute('data-tab-id'))!
@@ -389,7 +389,7 @@ test.describe('unified flat places and needs attention section', () => {
       answer: 'Table ready\n\n```csv\nA,B\n1,2\n```',
     })
     const bubble = assistantBubbles(page).filter({ hasText: 'Table ready' })
-    await bubble.getByRole('button', { name: 'Turn into artifact' }).click()
+    await bubble.getByRole('button', { name: 'Turn into Artifact' }).click()
     await expect(selectedTabRow(page, 'CSV table')).toBeVisible()
 
     // Select the repo terminal so the Files tree roots at repoDir and overflows vertically.

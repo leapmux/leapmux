@@ -25,7 +25,7 @@ codexTest.describe('codex agent lifecycle', () => {
         has: page.getByRole('heading', { name: 'Close last tab', exact: true }),
       })
       await expect(dialog).toBeVisible()
-      await dialog.getByRole('button', { name: 'Close anyway', exact: true }).click()
+      await dialog.getByRole('button', { name: 'Close Anyway', exact: true }).click()
       await dialog.getByRole('button', { name: 'Confirm?', exact: true }).click()
     }
     await expectAgentTabCount(page, tabsBefore - 1)

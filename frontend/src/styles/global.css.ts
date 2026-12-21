@@ -31,7 +31,7 @@ import { declareAppLayers } from '~/styles/layers'
 import { sidebarVarsForVariant } from '~/styles/sidebarPalette'
 import { ALL_VARIANTS, DARK_VARIANTS, LIGHT_VARIANTS, resolveVariant } from '~/styles/themes'
 import { defaultTheme } from '~/styles/themes/default'
-import { bodyHeight, bodySafeAreaTop, breakpoints, scrollbarThumb, scrollbarThumbHover, scrollbarWidthPx } from '~/styles/tokens'
+import { bodyHeight, bodySafeAreaTop, breakpoints, menuRow, scrollbarThumb, scrollbarThumbHover, scrollbarWidthPx } from '~/styles/tokens'
 import { darkVariantSelector, lightVariantSelector } from '~/styles/variantSelectors'
 
 globalFontFace('Hack NF', {
@@ -635,29 +635,17 @@ const { oatOverride } = declareAppLayers()
 globalStyle('[role^="menuitem"]', {
   '@layer': {
     [oatOverride]: {
-      'display': 'flex',
-      'width': '100%',
-      'minHeight': '23px',
-      'justifyContent': 'start',
-      'padding': '3px 9px',
-      'alignItems': 'center',
-      'gap': 'var(--space-2)',
-      'fontSize': 'var(--text-chrome)',
-      'fontWeight': 'var(--font-normal)',
-      'lineHeight': 1.25,
-      'letterSpacing': 'var(--tracking-chrome)',
-      'textAlign': 'start',
-      'color': 'var(--foreground)',
-      'background': 'none',
-      'border': 'none',
-      'borderRadius': 'var(--radius-pill)',
-      '@media': {
-        '(pointer: coarse)': {
-          minHeight: '36px',
-          padding: 'var(--space-2) var(--space-3)',
-          fontSize: 'var(--text-6)',
-        },
-      },
+      ...menuRow,
+      display: 'flex',
+      width: '100%',
+      justifyContent: 'start',
+      alignItems: 'center',
+      gap: 'var(--space-2)',
+      textAlign: 'start',
+      color: 'var(--foreground)',
+      background: 'none',
+      border: 'none',
+      borderRadius: 'var(--radius-pill)',
     },
   },
 })

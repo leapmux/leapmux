@@ -2,6 +2,7 @@ import type { Component, JSX } from 'solid-js'
 import { createDroppable } from '@thisbeyond/solid-dnd'
 import { createEffect, onCleanup, Show } from 'solid-js'
 import { createSlidePanel } from '~/hooks/createSlidePanel'
+import { pluralize } from '~/lib/plural'
 import { TABBAR_ZONE_PREFIX } from './sectionDragUtils'
 import * as styles from './TabBar.css'
 
@@ -129,12 +130,7 @@ export const TabSheet: Component<TabSheetProps> = (props) => {
         >
           <div class={styles.sheetHeader}>
             <span class={styles.sheetTitle} data-testid="tab-sheet-title">
-              {props.tabCount()}
-              {' '}
-              Tab
-              {props.tabCount() === 1
-                ? ''
-                : 's'}
+              {pluralize(props.tabCount(), 'tab')}
             </span>
           </div>
           <Show when={slide.present()}>

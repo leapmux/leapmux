@@ -536,7 +536,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
           return {
             label: tab
               ? `Open ${tabDisplayLabel(tab)}`
-              : 'Open tab',
+              : 'Open Tab',
             run: () => {
               if (!isCurrent())
                 return
@@ -548,7 +548,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts) {
         }
         if (target?.case === 'workspaceId') {
           return {
-            label: 'Open workspace',
+            label: 'Open Workspace',
             run: () => {
               if (!isCurrent())
                 return

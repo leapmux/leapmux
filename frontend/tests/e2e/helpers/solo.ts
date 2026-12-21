@@ -69,7 +69,7 @@ export async function completeSoloPasswordSetup(page: Page): Promise<void> {
 export async function signInToSoloViaUI(page: Page): Promise<void> {
   await page.context().clearCookies()
   await page.reload()
-  const signIn = page.getByRole('button', { name: 'Sign in' })
+  const signIn = page.getByRole('button', { name: 'Sign In' })
   await expect(signIn, 'a browser with no session meets the sign-in form').toBeVisible()
   const username = page.getByLabel('Username')
   await expect(username).toHaveValue('solo')

@@ -102,7 +102,7 @@ describe('UnsupportedFileView', () => {
   it('attaches ARIA labels with the filename', () => {
     renderView({ filePath: 'C:\\users\\trustin\\photo.png', flavor: 'win32', reason: 'oversize-image' })
     expect(screen.getByLabelText('Download photo.png')).toBeInTheDocument()
-    expect(screen.getByLabelText('Show photo.png anyway')).toBeInTheDocument()
+    expect(screen.getByLabelText('Show photo.png Anyway')).toBeInTheDocument()
   })
 
   it('marks the wrapper as a region labelled by the title heading', () => {
@@ -152,7 +152,7 @@ describe('UnsupportedFileView', () => {
     it('renders Save as / Save to Downloads instead of Download', () => {
       renderDesktopView()
       expect(screen.queryByTestId('unsupported-download-button')).not.toBeInTheDocument()
-      expect(screen.getByTestId('unsupported-save-as-button')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Save archive.zip As…' })).toHaveTextContent('Save As…')
       expect(screen.getByTestId('unsupported-save-to-downloads-button')).toBeInTheDocument()
     })
 
@@ -187,7 +187,7 @@ describe('UnsupportedFileView', () => {
       expect(toDownloads.textContent).toMatch(/Save to Downloads/i)
     })
 
-    it('shows percent progress alongside the spinner during a Save as...', () => {
+    it('shows percent progress alongside the spinner during a Save As…', () => {
       renderDesktopView({
         op: { kind: 'save-as', progress: 25 },
       })

@@ -113,7 +113,7 @@ describe('copy-prompt.js', () => {
     const fx = await createCopyPromptFixture({
       bodyHtml: `
         <div class="copy-prompt" id="custom-card">
-          <button type="button" class="copy-prompt-btn" data-copied-label="Prompt copied!">Copy prompt</button>
+          <button type="button" class="copy-prompt-btn" data-copied-label="Prompt copied!">Copy Prompt</button>
           <div class="copy-prompt-body"><pre><code>leapmux --custom</code></pre></div>
         </div>
         <div class="copy-prompt" id="default-card">
@@ -141,7 +141,7 @@ describe('copy-prompt.js', () => {
       expect(Array.from(fx.timers.values())[0].delay).toBe(1800)
 
       fx.runTimers()
-      expect(customBtn.textContent).toBe('Copy prompt')
+      expect(customBtn.textContent).toBe('Copy Prompt')
       expect(customBtn.classList.contains('is-copied')).toBe(false)
       expect(fx.timers.size).toBe(0)
 

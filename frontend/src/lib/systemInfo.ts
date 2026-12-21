@@ -221,7 +221,7 @@ export function isSetupRequired(): boolean {
 }
 
 // isEmailEnabled returns whether the hub has SMTP configured. Components
-// show optional email affordances (e.g. the "Send email" button on the
+// show optional email affordances (e.g. the "Send Email" button on the
 // worker registration dialog) only when this flag is true — the
 // corresponding RPC returns FailedPrecondition without SMTP, so showing a
 // button that can't possibly work would mislead users.

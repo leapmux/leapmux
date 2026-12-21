@@ -101,8 +101,8 @@ function renderDialog(blockedReason?: () => string | undefined, launch = testLau
 }
 
 async function findCreateButton(): Promise<HTMLButtonElement> {
-  await screen.findByRole('button', { name: 'Open terminal' })
-  return screen.getByRole('button', { name: 'Open terminal' }) as HTMLButtonElement
+  await screen.findByRole('button', { name: 'Open Terminal' })
+  return screen.getByRole('button', { name: 'Open Terminal' }) as HTMLButtonElement
 }
 
 describe('TerminalLaunchFields tab-placement guard', () => {
@@ -126,7 +126,7 @@ describe('TerminalLaunchFields tab-placement guard', () => {
     fireEvent.submit(form!)
 
     expect(openTerminalMock, 'the blocked guard holds before the worker RPC').not.toHaveBeenCalled()
-    expect(screen.getByRole('button', { name: 'Open terminal' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Open Terminal' })).toBeDisabled()
   })
 
   it('keeps submit enabled once the placement precondition passes', async () => {
@@ -337,12 +337,12 @@ describe('TerminalLaunchFields zero-worker setup', () => {
     expect(dialog.classList.contains(setupPanel)).toBe(true)
     expect(screen.getByTestId('worker-setup-panel')).toBeInTheDocument()
     expect(screen.getByTestId('new-tab-blocked-reason')).toHaveTextContent('Create a workspace first.')
-    expect(screen.queryByRole('button', { name: 'Open terminal' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Open Terminal' })).not.toBeInTheDocument()
 
     setWorkers([
       create(WorkerSchema, { id: 'w-1', online: true }),
     ])
-    expect(await screen.findByRole('button', { name: 'Open terminal' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Open Terminal' })).toBeInTheDocument()
     expect(dialog.classList.contains(setupPanel)).toBe(false)
   })
 })
@@ -375,14 +375,14 @@ describe('TerminalLaunchFields quick focus and Enter submit', () => {
       target: { value: '   ' },
     })
     expect(isDraftDirty(launch.draft)).toBe(false)
-    expect(screen.getByTestId('launch-terminal')).toHaveTextContent('Open terminal')
+    expect(screen.getByTestId('launch-terminal')).toHaveTextContent('Open Terminal')
 
     fireEvent.input(commandInput, {
       target: { value: '  git status  ' },
     })
     expect(isDraftDirty(launch.draft)).toBe(true)
     expect(draftTabLabel(launch.draft)).toBe('git status')
-    expect(screen.getByTestId('launch-terminal')).toHaveTextContent('Run in terminal')
+    expect(screen.getByTestId('launch-terminal')).toHaveTextContent('Run in Terminal')
 
     // Shift+Enter does not submit.
     fireEvent.keyDown(commandInput, { key: 'Enter', shiftKey: true })

@@ -74,7 +74,7 @@ export const RecoverPage: Component = () => {
                 <Show when={submitting()}><Spinner /></Show>
                 {submitting()
                   ? 'Sending…'
-                  : 'Send recovery link'}
+                  : 'Send Recovery Link'}
               </button>
             </div>
           </form>

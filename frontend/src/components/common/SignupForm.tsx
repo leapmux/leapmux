@@ -232,7 +232,7 @@ export const SignupForm: Component<SignupFormProps> = (props) => {
             {submitting()
               ? props.submittingLabel
               : effectiveMethod() === 'passkey'
-                ? 'Sign up with passkey'
+                ? 'Sign Up with Passkey'
                 : props.submitLabel}
           </button>
         </div>

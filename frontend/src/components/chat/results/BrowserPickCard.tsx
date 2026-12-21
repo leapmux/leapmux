@@ -110,7 +110,7 @@ export function BrowserPickCard(props: BrowserPickCardProps): JSX.Element {
                 <span>
                   {savingCrop()
                     ? 'Saving…'
-                    : 'Save crop'}
+                    : 'Save Crop'}
                 </span>
               </button>
             </Tooltip>

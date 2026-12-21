@@ -35,7 +35,7 @@ export const PlanApprovalContent: Component<{ request: ControlRequest, permissio
             <CollapsibleList
               items={groups()}
               maxVisible={3}
-              moreLabel={n => `Show ${pluralize(n, 'more group')}\u2026`}
+              moreLabel={n => `Show ${pluralize(n, 'More Group')}\u2026`}
               renderItem={group => <li>{`${group.tool}: ${group.prompts.join(', ')}`}</li>}
             />
           </ul>

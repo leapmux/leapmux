@@ -38,7 +38,7 @@ async function openConfirmDialog(): Promise<HTMLElement> {
 /** Confirm the retry in the open confirm dialog. */
 async function confirmRetry(): Promise<void> {
   const dialog = await openConfirmDialog()
-  await fireEvent.click(within(dialog).getByRole('button', { name: 'Stop and retry' }))
+  await fireEvent.click(within(dialog).getByRole('button', { name: 'Stop and Retry' }))
 }
 
 // The settings-label cache is shared across tests. Clear it so one case cannot
@@ -181,8 +181,8 @@ describe('TurnRetryOfferBanner', () => {
     expect(within(dialog).getByText(
       'This stops the current attempt and removes it from the native conversation history. LeapMux keeps the stopped attempt in this transcript. File changes and other actions that the agent already took stay. LeapMux sends your message again on GPT-6 Luna, a faster model that can be less capable on complex tasks.',
     )).toBeInTheDocument()
-    expect(within(dialog).getByRole('button', { name: 'Keep waiting' })).toBeInTheDocument()
-    expect(within(dialog).getByRole('button', { name: 'Stop and retry' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Keep Waiting' })).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Stop and Retry' })).toBeInTheDocument()
   })
 
   it('sends the offered turn and model on confirm', async () => {
@@ -209,7 +209,7 @@ describe('TurnRetryOfferBanner', () => {
     const dialog = await openConfirmDialog()
     setOffer({ ...OFFER, model: 'gpt-7-quicker' })
     expect(within(dialog).getByText(/LeapMux sends your message again on gpt-7-quicker,/)).toBeInTheDocument()
-    await fireEvent.click(within(dialog).getByRole('button', { name: 'Stop and retry' }))
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Stop and Retry' }))
 
     expect(onRetry).toHaveBeenCalledWith('turn-1', 'gpt-7-quicker')
   })
@@ -239,7 +239,7 @@ describe('TurnRetryOfferBanner', () => {
       <TurnRetryOfferBanner offer={offer()} provider={AgentProvider.CODEX} optionGroups={MODEL_GROUPS} onRetry={onRetry} />
     ))
     const dialog = await openConfirmDialog()
-    await fireEvent.click(within(dialog).getByRole('button', { name: 'Keep waiting' }))
+    await fireEvent.click(within(dialog).getByRole('button', { name: 'Keep Waiting' }))
 
     expect(onRetry).not.toHaveBeenCalled()
     expect(screen.queryByTestId('turn-retry-confirm-dialog')).not.toBeInTheDocument()

@@ -37,7 +37,7 @@ export const BrowserStepUp: Component<{
       <p>LeapMux verifies you through your browser.</p>
       <Show when={ceremony.state().phase === 'idle'}>
         <button type="button" onClick={() => void ceremony.start()}>
-          Verify in your browser
+          Verify in Your Browser
         </button>
       </Show>
       <Show when={ceremony.state().phase !== 'idle'}>

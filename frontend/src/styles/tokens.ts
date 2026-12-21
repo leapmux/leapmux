@@ -122,6 +122,23 @@ export const breakpoints = {
   md: 768,
 }
 
+// Keep menu actions and their explanations aligned for both pointer sizes.
+export const menuRow = {
+  'minHeight': '23px',
+  'padding': '3px 9px',
+  'fontSize': 'var(--text-chrome)',
+  'fontWeight': 'var(--font-normal)',
+  'lineHeight': 1.25,
+  'letterSpacing': 'var(--tracking-chrome)',
+  '@media': {
+    '(pointer: coarse)': {
+      minHeight: '36px',
+      padding: 'var(--space-2) var(--space-3)',
+      fontSize: 'var(--text-6)',
+    },
+  },
+} as const
+
 // The compact action button: a queue row's icon actions, the queue row's Steer
 // button, and the pause banner's Resume button beside them.
 //

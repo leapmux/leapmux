@@ -92,7 +92,7 @@ describe('ArtifactImageResultView', () => {
       />
     ))
     expect(screen.getByText('[image: image/jpeg — too large to render inline]')).toBeVisible()
-    expect(screen.queryByRole('button', { name: 'Open in tab' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Open in Tab' })).toBeNull()
   })
 
   it('suppresses the legacy image action after the exact saved occurrence is available', () => {
@@ -136,7 +136,7 @@ describe('ArtifactImageResultView', () => {
       },
     }))
     expect(screen.queryByRole('button', { name: 'Open image' })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Open in tab' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Open in Tab' })).toBeVisible()
   })
 
   it('reserves the playback stage only for an animated revision', async () => {
@@ -187,7 +187,7 @@ describe('ArtifactImageResultView', () => {
     await waitFor(() => expect(url).toHaveBeenCalledWith(poster))
     expect(decode).toHaveBeenCalledWith(source)
     expect(inspectFrames).not.toHaveBeenCalled()
-    expect(screen.getByRole('button', { name: 'Open image' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Open Image' })).toBeVisible()
     expect(screen.getByRole('button', { name: 'Play' })).toBeEnabled()
     expect(screen.getByRole('img')).not.toHaveAttribute('src', expect.stringContaining('data:image/gif'))
     fireEvent.click(screen.getByRole('button', { name: 'Play' }))

@@ -76,7 +76,7 @@ describe('ExitPlanModeActions', () => {
     ))
 
     expect(screen.getByTestId('plan-reject-btn')).toBeInTheDocument()
-    expect(screen.getByTestId('plan-reject-btn')).toHaveTextContent('Send feedback')
+    expect(screen.getByTestId('plan-reject-btn')).toHaveTextContent('Send Feedback')
     expect(screen.queryByTestId('plan-approve-btn')).not.toBeInTheDocument()
     expect(screen.queryByTestId('plan-clear-context-checkbox')).not.toBeInTheDocument()
     expect(screen.queryByTestId('control-permissions-pill-group')).not.toBeInTheDocument()

@@ -361,7 +361,7 @@ test.describe('Worktree Lifecycle', () => {
     await expect(closeDialog.getByTestId('working-tree-name')).toHaveText('cancel-branch')
 
     // Dirty worktrees require force confirmation before arming deletion.
-    const forceDeleteBtn = closeDialog.getByRole('button', { name: 'Force delete worktree' })
+    const forceDeleteBtn = closeDialog.getByRole('button', { name: 'Force Delete Worktree' })
     await expect(forceDeleteBtn).toBeDisabled()
     await closeDialog.getByRole('checkbox', { name: /^Force delete worktree/ }).check()
     await expect(forceDeleteBtn).toBeEnabled()
@@ -369,7 +369,7 @@ test.describe('Worktree Lifecycle', () => {
     // Click "Force delete worktree" once — should arm the button (show "Confirm force delete?"),
     // not remove.
     await forceDeleteBtn.click()
-    await expect(closeDialog.getByRole('button', { name: 'Confirm force delete?' })).toBeVisible()
+    await expect(closeDialog.getByRole('button', { name: 'Confirm Force Delete?' })).toBeVisible()
 
     // Dialog should still be open, tab should still be present
     await expect(closeDialog).toBeVisible()
@@ -384,7 +384,7 @@ test.describe('Worktree Lifecycle', () => {
       throw new Error('Cancel has no visible rectangle.')
     await page.mouse.move(cancelRect.x + cancelRect.width / 2, cancelRect.y + cancelRect.height / 2)
     await page.mouse.down()
-    await expect(closeDialog.getByRole('button', { name: 'Force delete worktree' })).toBeVisible()
+    await expect(closeDialog.getByRole('button', { name: 'Force Delete Worktree' })).toBeVisible()
     await page.mouse.up()
 
     // Dialog should close
@@ -441,17 +441,17 @@ test.describe('Worktree Lifecycle', () => {
       .toHaveText('Delete worktree removes this directory and its branch. Commits that no other branch or remote holds are lost.')
 
     // Dirty worktrees require the force-delete acknowledgment checkbox before arming.
-    const forceDeleteBtn = page.getByRole('button', { name: 'Force delete worktree' })
+    const forceDeleteBtn = page.getByRole('button', { name: 'Force Delete Worktree' })
     await expect(forceDeleteBtn).toBeDisabled()
     await page.getByRole('dialog').getByRole('checkbox', { name: /^Force delete worktree/ }).check()
     await expect(forceDeleteBtn).toBeEnabled()
 
     // Click the dangerous action once — should arm the button (show "Confirm force delete?")
     await forceDeleteBtn.click()
-    await expect(page.getByRole('button', { name: 'Confirm force delete?' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Confirm Force Delete?' })).toBeVisible()
 
     // Click "Confirm force delete?" to actually remove
-    await page.getByRole('button', { name: 'Confirm force delete?' }).click()
+    await page.getByRole('button', { name: 'Confirm Force Delete?' }).click()
 
     // Dialog closes and tab is removed
     await expect(page.getByRole('heading', { name: 'Close Last Tab' })).not.toBeVisible()
@@ -578,7 +578,7 @@ test.describe('Worktree Lifecycle', () => {
     await expect(page.getByRole('dialog').getByTestId('working-tree-name')).toHaveText('keep-branch')
 
     // Click "Close anyway"
-    await page.getByRole('dialog').getByRole('button', { name: 'Close anyway', exact: true }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Close Anyway', exact: true }).click()
     await expect(page.getByRole('button', { name: 'Confirm?' })).toBeVisible()
     await page.getByRole('button', { name: 'Confirm?' }).click()
 
@@ -614,7 +614,7 @@ test.describe('Worktree Lifecycle', () => {
     await openWorkspace(page, workspaceId)
 
     await clickBranchMenuItem(page, branchGroupRow(page), 'Delete Worktree…')
-    const dialog = page.getByRole('dialog', { name: 'Delete Worktree' })
+    const dialog = page.getByRole('dialog', { name: 'Delete worktree', exact: true })
     await expect(dialog).toBeVisible()
     await expect(dialog.getByRole('checkbox')).toHaveCount(0)
 
@@ -656,17 +656,17 @@ test.describe('Worktree Lifecycle', () => {
     await openWorkspace(page, workspaceId)
 
     await clickBranchMenuItem(page, branchGroupRow(page), 'Delete Worktree…')
-    const dialog = page.getByRole('dialog', { name: 'Delete Worktree' })
+    const dialog = page.getByRole('dialog', { name: 'Delete worktree', exact: true })
     await expect(dialog).toBeVisible()
     await expect(dialog.getByText(/vendor\/lib/)).toBeVisible()
 
-    const forceDeleteBtn = dialog.getByRole('button', { name: 'Force delete worktree' })
+    const forceDeleteBtn = dialog.getByRole('button', { name: 'Force Delete Worktree' })
     await expect(forceDeleteBtn).toBeDisabled()
     await dialog.getByRole('checkbox', { name: /^Force delete worktree/ }).check()
     await expect(forceDeleteBtn).toBeEnabled()
 
     await forceDeleteBtn.click()
-    await dialog.getByRole('button', { name: 'Confirm force delete?' }).click()
+    await dialog.getByRole('button', { name: 'Confirm Force Delete?' }).click()
 
     await expect(dialog).not.toBeVisible()
     await waitForPathDeleted(worktreeDir)
@@ -708,13 +708,13 @@ test.describe('Worktree Lifecycle', () => {
     await expect(dialog).toBeVisible()
     await expect(dialog.getByText(/vendor\/lib/)).toBeVisible()
 
-    const forceDeleteBtn = dialog.getByRole('button', { name: 'Force delete worktree' })
+    const forceDeleteBtn = dialog.getByRole('button', { name: 'Force Delete Worktree' })
     await expect(forceDeleteBtn).toBeDisabled()
     await dialog.getByRole('checkbox', { name: /^Force delete worktree/ }).check()
     await expect(forceDeleteBtn).toBeEnabled()
 
     await forceDeleteBtn.click()
-    await dialog.getByRole('button', { name: 'Confirm force delete?' }).click()
+    await dialog.getByRole('button', { name: 'Confirm Force Delete?' }).click()
 
     await expect(dialog).not.toBeVisible()
     await expect(agentTab).not.toBeVisible()

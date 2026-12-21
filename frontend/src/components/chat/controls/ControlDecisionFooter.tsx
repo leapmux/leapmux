@@ -49,7 +49,7 @@ export const ControlDecisionFooter: Component<{
   onSendFeedback: () => void
   /**
    * Omit the refusal only when the provider offers no refusal decision.
-   * Editor content replaces this action with Send feedback, which needs no provider decision.
+   * Editor content replaces this action with Send Feedback, which needs no provider decision.
    */
   negativeAction?: ControlDecisionAction
   /** The approval. Omit it when the provider offered no way to approve. */
@@ -157,7 +157,7 @@ export const ControlDecisionFooter: Component<{
                 : props.negativeAction?.onSelect())}
               data-testid={props.negativeAction?.testId ?? 'control-deny-btn'}
             >
-              {props.hasEditorContent ? 'Send feedback' : props.negativeAction?.label}
+              {props.hasEditorContent ? 'Send Feedback' : props.negativeAction?.label}
             </button>
           </Show>
           <Show when={!props.hasEditorContent}>

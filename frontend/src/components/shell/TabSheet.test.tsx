@@ -32,7 +32,7 @@ describe('TabSheet', () => {
     trigger.focus()
     fireEvent.click(trigger)
     const draft = screen.getByText('New tab')
-    expect(screen.getByTestId('tab-sheet-title')).toHaveTextContent('3 Tabs')
+    expect(screen.getByTestId('tab-sheet-title')).toHaveTextContent('3 tabs')
     await waitFor(() => expect(draft).toHaveFocus())
     fireEvent.keyDown(draft, { key: 'Tab', shiftKey: true })
     expect(screen.getByText('Close')).toHaveFocus()
@@ -58,6 +58,7 @@ describe('TabSheet', () => {
     set(true)
     expect(panel.hasAttribute('inert')).toBe(false)
     expect(panel).not.toHaveAttribute('aria-hidden')
+    expect(screen.getByTestId('tab-sheet-title')).toHaveTextContent('1 tab')
     expect(screen.getByTestId('tab-sheet-list')).toBeInTheDocument()
 
     set(false)
@@ -85,5 +86,18 @@ describe('TabSheet', () => {
 
     set(false)
     expect(screen.queryByTestId('tab-sheet-list')).toBeNull()
+  })
+
+  it.each([
+    [0, '0 tabs'],
+    [1, '1 tab'],
+    [2, '2 tabs'],
+  ])('pluralizes %i in the sheet title as %s', (count, expected) => {
+    render(() => (
+      <TabSheet tileId="tile" open={() => true} onClose={() => {}} tabCount={() => count}>
+        <button type="button" role="tab" aria-selected="true">Alpha</button>
+      </TabSheet>
+    ))
+    expect(screen.getByTestId('tab-sheet-title')).toHaveTextContent(expected)
   })
 })

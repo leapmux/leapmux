@@ -97,7 +97,7 @@ async function submitAs(username: string) {
   fireEvent.input(await screen.findByLabelText('Username'), {
     target: { value: username },
   })
-  fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Create Account' }))
 }
 
 describe('signup completion page (OAuthCompleteSignupPage)', () => {
@@ -167,7 +167,7 @@ describe('signup completion page (OAuthCompleteSignupPage)', () => {
       target: { value: 'testuser' },
     })
 
-    const submitButton = screen.getByRole('button', { name: 'Create account' })
+    const submitButton = screen.getByRole('button', { name: 'Create Account' })
     fireEvent.click(submitButton)
 
     await vi.waitFor(() => {
@@ -217,10 +217,10 @@ describe('signup completion page (OAuthCompleteSignupPage)', () => {
       fireEvent.input(await screen.findByLabelText('Username'), {
         target: { value: 'testuser' },
       })
-      fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Create Account' }))
 
       expect(await screen.findByTestId('signin-recovery')).toHaveTextContent('account read failed')
-      expect(screen.queryByRole('button', { name: 'Create account' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Create Account' })).not.toBeInTheDocument()
       expect(mockCompleteOAuthSignup).toHaveBeenCalledOnce()
       expect(mockSetAuth).toHaveBeenCalledWith({
         emailVerification: { verificationRequired },
@@ -437,7 +437,7 @@ describe('signup completion page (OAuthCompleteSignupPage)', () => {
     fireEvent.input(emailInput, {
       target: { value: '  typed@example.com  ' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Create account' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Create Account' }))
 
     await vi.waitFor(() => {
       expect(mockCompleteOAuthSignup).toHaveBeenCalledWith(
@@ -466,7 +466,7 @@ describe('signup completion page (OAuthCompleteSignupPage)', () => {
       target: { value: 'taken-user' },
     })
 
-    const submitButton = screen.getByRole('button', { name: 'Create account' })
+    const submitButton = screen.getByRole('button', { name: 'Create Account' })
     fireEvent.click(submitButton)
 
     await vi.waitFor(() => {
@@ -474,7 +474,7 @@ describe('signup completion page (OAuthCompleteSignupPage)', () => {
     })
     // A failed completion is the one failure that re-enables Submit, and it
     // adopts nothing.
-    expect(screen.getByRole('button', { name: 'Create account' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Create Account' })).toBeEnabled()
     expect(mockSetAuth).not.toHaveBeenCalled()
   })
 
@@ -494,11 +494,11 @@ describe('signup completion page (OAuthCompleteSignupPage)', () => {
       target: { value: 'testuser' },
     })
 
-    screen.getByRole('button', { name: 'Create account' }).closest('form')!.requestSubmit()
+    screen.getByRole('button', { name: 'Create Account' }).closest('form')!.requestSubmit()
     await settle()
 
     expect(mockCompleteOAuthSignup).not.toHaveBeenCalled()
-    expect(screen.getByRole('button', { name: 'Create account' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Create Account' })).toBeDisabled()
   })
 
   // The hub accepted the single-use token, and the adoption is still out. A
@@ -519,7 +519,7 @@ describe('signup completion page (OAuthCompleteSignupPage)', () => {
     fireEvent.input(await screen.findByLabelText('Username'), {
       target: { value: 'testuser' },
     })
-    const form = screen.getByRole('button', { name: 'Create account' }).closest('form')!
+    const form = screen.getByRole('button', { name: 'Create Account' }).closest('form')!
 
     form.requestSubmit()
     await vi.waitFor(() => expect(mockSetAuth).toHaveBeenCalledOnce())

@@ -223,10 +223,10 @@ export function createSidebarSshConnections(opts: SidebarSshOptions) {
           )
         : (
             <ConfirmDialog
-              title="Reset SSH Worker registration?"
+              title="Reset SSH worker registration?"
               danger
               busy={prompt.busy()}
-              confirmLabel="Reset registration"
+              confirmLabel="Reset Registration"
               data-testid="reset-ssh-registration-dialog"
               confirmTestId="confirm-ssh-registration-reset"
               cancelTestId="cancel-ssh-registration-reset"

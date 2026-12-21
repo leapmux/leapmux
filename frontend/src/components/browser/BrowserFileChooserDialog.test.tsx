@@ -127,7 +127,7 @@ describe('BrowserFileChooserDialog', () => {
     renderDialog()
     expect(screen.getByTestId('browser-file-chooser')).toHaveTextContent('Upload to http://localhost:5173')
     expect(screen.getByTestId('browser-file-chooser-request')).toHaveTextContent('The page asks for files (image/*, .pdf).')
-    expect(screen.getByTestId('browser-file-chooser-choose')).toHaveTextContent('Choose files…')
+    expect(screen.getByTestId('browser-file-chooser-choose')).toHaveTextContent('Choose Files…')
     const input = screen.getByTestId('browser-file-chooser-input') as HTMLInputElement
     expect(input.multiple).toBe(true)
     expect(input.accept).toBe('image/*,.pdf')
@@ -137,7 +137,7 @@ describe('BrowserFileChooserDialog', () => {
     renderDialog({ multiple: false, accept: '' }, '')
     expect(screen.getByTestId('browser-file-chooser')).toHaveTextContent('Upload to the page')
     expect(screen.getByTestId('browser-file-chooser-request')).toHaveTextContent('The page asks for a file.')
-    expect(screen.getByTestId('browser-file-chooser-choose')).toHaveTextContent('Choose a file…')
+    expect(screen.getByTestId('browser-file-chooser-choose')).toHaveTextContent('Choose a File…')
   })
 
   it('opens the file picker with Choose files', () => {

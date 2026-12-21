@@ -866,7 +866,7 @@ describe('exerciseNativePermissionReason', () => {
       'reload',
     ])
     expect(flow.feedback).toMatch(/^Leave the target as it is\. REASON[0-9a-f]{32}$/)
-    expect(declinedRow.assertions).toEqual(['exact:Send feedback', 'count:0', 'visible'])
+    expect(declinedRow.assertions).toEqual(['exact:Send Feedback', 'count:0', 'visible'])
     expect(viewProof).toHaveBeenCalledTimes(2)
     expect(viewProof).toHaveBeenLastCalledWith(flow.feedback)
   })
@@ -913,7 +913,7 @@ describe('exerciseNativePermissionReason', () => {
     ])
     // The refusal answer, the user row of the reason, and the answer to the reason.
     expect(declinedRow.assertions).toEqual([
-      'exact:Send feedback',
+      'exact:Send Feedback',
       'count:0',
       'visible',
       'visible',
@@ -956,7 +956,7 @@ describe('exerciseNativePermissionReason', () => {
       'reload',
     ])
     expect(declinedRow.assertions).toEqual([
-      'exact:Send feedback',
+      'exact:Send Feedback',
       'count:0',
       'visible',
       'visible',

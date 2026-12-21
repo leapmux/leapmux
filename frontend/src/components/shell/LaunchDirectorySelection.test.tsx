@@ -120,7 +120,7 @@ it.each(['before', 'after'] as const)('keeps the exact current selection when an
   expect(row).toBeTruthy()
   fireEvent.click(row!)
   await waitFor(() => expect(screen.getByPlaceholderText('Enter path...')).toHaveValue('/.exact '))
-  const confirm = () => fireEvent.click(screen.getByRole('button', { name: 'Use folder' }))
+  const confirm = () => fireEvent.click(screen.getByRole('button', { name: 'Use Folder' }))
   if (order === 'after') {
     confirm()
     expect(binding.form.workingDir).toBe('/.exact ')

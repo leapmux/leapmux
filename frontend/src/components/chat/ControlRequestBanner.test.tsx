@@ -421,10 +421,10 @@ describe('a pending request whose answer the Worker refuses', () => {
 })
 
 it.each([
-  { state: ControlResponseState.DELIVERED, action: 'Save response', notice: 'The response action is complete. Save its transcript entry without repeating the action.' },
-  { state: ControlResponseState.UNCERTAIN, action: 'Check status', notice: 'LeapMux cannot confirm response delivery. It will not send another response.' },
-  { state: ControlResponseState.PENDING, action: 'Check status', notice: 'LeapMux has a saved response but no delivery receipt yet.' },
-  { state: ControlResponseState.UNSPECIFIED, action: 'Check status', notice: 'Check the response state before sending an answer.' },
+  { state: ControlResponseState.DELIVERED, action: 'Save Response', notice: 'The response action is complete. Save its transcript entry without repeating the action.' },
+  { state: ControlResponseState.UNCERTAIN, action: 'Check Status', notice: 'LeapMux cannot confirm response delivery. It will not send another response.' },
+  { state: ControlResponseState.PENDING, action: 'Check Status', notice: 'LeapMux has a saved response but no delivery receipt yet.' },
+  { state: ControlResponseState.UNSPECIFIED, action: 'Check Status', notice: 'Check the response state before sending an answer.' },
 ])('uses a recording-only action for response state $state', async ({ state, action, notice }) => {
   const request: ControlRequest = {
     ...questionRequest(),
@@ -1077,7 +1077,7 @@ describe('0 ms submitting, foreign PENDING, and lazy truncated-payload copy', ()
 
     expect(screen.getByTestId('control-peer-waiting')).toHaveTextContent('Waiting for peer...')
     const checkStatus = screen.getByTestId('control-recover-response')
-    expect(checkStatus).toHaveTextContent('Check status')
+    expect(checkStatus).toHaveTextContent('Check Status')
     expect(checkStatus).toBeEnabled()
     expect(screen.queryByTestId('control-allow-btn')).toBeNull()
 
@@ -1120,7 +1120,7 @@ describe('0 ms submitting, foreign PENDING, and lazy truncated-payload copy', ()
     expect(screen.getByRole('status')).toHaveTextContent('LeapMux has a saved response but no delivery receipt yet.')
     expect(screen.queryByTestId('control-peer-answering-notice')).toBeNull()
     expect(screen.queryByTestId('control-peer-waiting')).toBeNull()
-    expect(screen.getByTestId('control-recover-response')).toHaveTextContent('Check status')
+    expect(screen.getByTestId('control-recover-response')).toHaveTextContent('Check Status')
   })
 
   it('fetches full raw payload bytes lazily via ListControlRequests on copy-JSON when payloadTruncated is true', async () => {

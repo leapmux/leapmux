@@ -428,7 +428,7 @@ describe('AppShellDialogs reviewed worktree deletion', () => {
       expectNothingDestroyed(mounted.commit, mounted.handleAgentClose)
       // The refusal replaced the dialog, and the replacement inspected the checkout again.
       expect(vi.mocked(workerGit.inspectBranchDeletion)).toHaveBeenCalledTimes(2)
-      expect(screen.getByRole('dialog', { name: 'Delete Worktree' })).toBeInTheDocument()
+      expect(screen.getByRole('dialog', { name: 'Delete worktree' })).toBeInTheDocument()
       await waitFor(() => expect(screen.getByRole('button', { name: 'Delete Worktree' })).toBeEnabled())
       // A new selection alone destroys nothing. The user confirms the refreshed review first.
       expect(selectionProofs()).toEqual([
@@ -523,7 +523,7 @@ describe('AppShellDialogs reviewed worktree deletion', () => {
       expect(mockInspectTabsClose).not.toHaveBeenCalled()
       expect(selectionProofs()).toEqual([])
       expectNothingDestroyed(mounted.commit, mounted.handleAgentClose)
-      expect(screen.getByRole('dialog', { name: 'Delete Worktree' })).toBeInTheDocument()
+      expect(screen.getByRole('dialog', { name: 'Delete worktree' })).toBeInTheDocument()
     }
     finally {
       mounted.unmount()
@@ -544,11 +544,11 @@ describe('AppShellDialogs reviewed worktree deletion', () => {
       mounted.open()
       const checkbox = await screen.findByRole('checkbox')
       fireEvent.click(checkbox)
-      const deleteButton = screen.getByRole('button', { name: 'Force delete worktree' })
+      const deleteButton = screen.getByRole('button', { name: 'Force Delete Worktree' })
       await waitFor(() => expect(deleteButton).toBeEnabled())
       fireEvent.click(deleteButton)
-      await waitFor(() => expect(screen.getByRole('button', { name: 'Confirm force delete?' })).toBeInTheDocument())
-      fireEvent.click(screen.getByRole('button', { name: 'Confirm force delete?' }))
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Confirm Force Delete?' })).toBeInTheDocument())
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm Force Delete?' }))
 
       await waitFor(() => expect(mounted.dialogs.deleteBranch.value()).toBeNull())
       expect(selectionProofs()).toEqual([

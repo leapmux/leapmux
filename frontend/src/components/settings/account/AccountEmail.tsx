@@ -152,7 +152,7 @@ export const AccountEmail: Component = () => {
             Verify this address in your browser.
             {' '}
             <button type="button" onClick={() => void openHubPage('/verify-email')}>
-              Open in browser
+              Open in Browser
             </button>
           </div>
         </Show>

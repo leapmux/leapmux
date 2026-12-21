@@ -172,7 +172,7 @@ async function retryBufferedTurn(native: ManagedNativeScenarioContext, hooks: {
     await hooks.beforeRetry?.()
     await expect(visibleOnly(page.getByTestId('turn-retry-offer-banner'))).toHaveCount(1)
     await visibleOnly(page.getByTestId('turn-retry-offer-retry')).click()
-    await page.getByTestId('turn-retry-confirm-dialog').getByRole('button', { name: 'Stop and retry' }).click()
+    await page.getByTestId('turn-retry-confirm-dialog').getByRole('button', { name: 'Stop and Retry' }).click()
     await modelScript.waitForGate(fastGate)
     const retried = await modelScript.requestAt(start + 1)
     expect(retried.body).toMatchObject({
@@ -237,7 +237,7 @@ for (const model of [FASTER_MODEL, 'a-model-with-a-long-unbroken-identifier-that
       await visibleOnly(page.getByTestId('turn-retry-offer-retry')).click()
       const dialog = page.getByTestId('turn-retry-confirm-dialog')
       await expect(dialog).toBeVisible()
-      await dialog.getByRole('button', { name: 'Keep waiting' }).click()
+      await dialog.getByRole('button', { name: 'Keep Waiting' }).click()
       await expect(banner).toHaveCount(0)
     }
     finally {

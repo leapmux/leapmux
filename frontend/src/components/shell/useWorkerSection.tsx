@@ -775,7 +775,7 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
             title="Remove SSH host"
             danger
             busy={removeBusy()}
-            confirmLabel="Remove host"
+            confirmLabel="Remove Host"
             data-testid="remove-ssh-host-dialog"
             confirmTestId="confirm-remove-ssh-host"
             onConfirm={() => void confirmRemoveSshHost(entry)}

@@ -481,12 +481,12 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
           <span>{`${selectedEntries().length} selected`}</span>
           <Show when={!props.workspaceArchived && selectedEntries().some(e => !e.summary.hidden)}>
             <button type="button" class={artifactActionOutline} disabled={mutating()} onClick={() => void hideSelected()}>
-              Hide selected
+              Hide Selected
             </button>
           </Show>
           <Show when={!props.workspaceArchived && selectedEntries().some(e => e.summary.hidden)}>
             <button type="button" class={artifactActionOutline} disabled={mutating()} onClick={() => void restoreSelected()}>
-              Restore selected
+              Restore Selected
             </button>
           </Show>
           <button type="button" class={artifactActionOutline} onClick={clearSelection}>

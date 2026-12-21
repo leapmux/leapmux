@@ -47,11 +47,11 @@ describe('recover page', () => {
 
   it('keeps Send recovery link disabled until an identifier is entered', async () => {
     renderRecoverPage()
-    expect(await screen.findByRole('button', { name: 'Send recovery link' })).toBeDisabled()
+    expect(await screen.findByRole('button', { name: 'Send Recovery Link' })).toBeDisabled()
     fireEvent.input(screen.getByLabelText('Email or username'), {
       target: { value: 'alice' },
     })
-    expect(screen.getByRole('button', { name: 'Send recovery link' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Send Recovery Link' })).toBeEnabled()
   })
 
   it('shows the generic success copy and does not re-enable submit after a successful request', async () => {
@@ -59,14 +59,14 @@ describe('recover page', () => {
     fireEvent.input(await screen.findByLabelText('Email or username'), {
       target: { value: 'alice' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Send recovery link' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Send Recovery Link' }))
     await vi.waitFor(() => {
       expect(mockRequestAccountRecovery).toHaveBeenCalledWith(expect.objectContaining({
         identifier: 'alice',
       }))
     })
     expect(await screen.findByText(/If an account with that email or username exists/)).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Send recovery link' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Send Recovery Link' })).not.toBeInTheDocument()
   })
 
   it('passes the account_recovery action to the captcha field', async () => {
@@ -83,11 +83,11 @@ describe('recover page', () => {
     fireEvent.input(await screen.findByLabelText('Email or username'), {
       target: { value: 'alice' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Send recovery link' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Send Recovery Link' }))
     await vi.waitFor(() => {
       expect(mockRequestAccountRecovery).toHaveBeenCalledOnce()
     })
-    expect(await screen.findByRole('button', { name: 'Send recovery link' })).toBeEnabled()
+    expect(await screen.findByRole('button', { name: 'Send Recovery Link' })).toBeEnabled()
     expect(mockLoadSystemInfo).toHaveBeenCalledWith(true)
   })
 })

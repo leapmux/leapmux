@@ -167,7 +167,7 @@ A short-lived, single-use secret (5-minute lifetime) minted in the Hub's **Regis
 
 ### Scratch folder
 
-A fresh empty directory created on a Worker from the launcher's **Use Scratch folder** option for quick experiments outside a Git repository. Files stay on the Worker after closing the tab or deleting the workspace. See [Coding Agents — Scratch folders](/docs/using/coding-agents/#scratch-folders).
+A fresh empty directory created on a Worker from the launcher's **Use Scratch Folder** option for quick experiments outside a Git repository. Files stay on the Worker after closing the tab or deleting the workspace. See [Coding Agents — Scratch folders](/docs/using/coding-agents/#scratch-folders).
 
 ### Session (agent session)
 

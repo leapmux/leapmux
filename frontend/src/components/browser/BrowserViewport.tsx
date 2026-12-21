@@ -45,7 +45,7 @@ export interface BrowserViewportProps {
   /**
    * The element picker runs. A mouse picks with its click, as Chromium's
    * inspect mode takes it. A finger cannot hover, so a tap only moves the
-   * pointer, which shows the element under it, and **Use this element** at
+   * pointer, which shows the element under it, and **Use This Element** at
    * the tap sends the click that picks it.
    */
   picking: boolean
@@ -67,7 +67,7 @@ export interface BrowserViewportProps {
   page: Pick<BrowserPage, 'pageId' | 'url'> | undefined
   textInputAt: (pageId: string, point: Point) => Promise<boolean>
   onInput: (event: BrowserInputEvent) => void
-  /** A press while an agent controls: the pane points the user at Take control. */
+  /** A press while an agent controls: the pane points the user at Take Control. */
   onPressWhileLocked: () => void
   /** The copy chord while the user controls; see `attachTextInput`. */
   onCopy: () => void
@@ -640,7 +640,7 @@ export const BrowserViewport: Component<BrowserViewportProps> = (props) => {
             onClick={runTapAction}
           >
             {action().kind === 'pick'
-              ? 'Use this element'
+              ? 'Use This Element'
               : 'Show Keyboard'}
           </button>
         )}

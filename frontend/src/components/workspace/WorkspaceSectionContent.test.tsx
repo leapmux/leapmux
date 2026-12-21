@@ -139,7 +139,7 @@ describe('WorkspaceSectionContent', () => {
     })
     const onSelect = vi.fn()
     renderContent({ pins, onSelect })
-    screen.getByRole('button', { name: 'Retry pin change' }).click()
+    screen.getByRole('button', { name: 'Retry Pin Change' }).click()
     expect(retryPinEdit).toHaveBeenCalledExactlyOnceWith('retained')
     expect(onSelect).not.toHaveBeenCalled()
   }))
@@ -161,7 +161,7 @@ describe('WorkspaceSectionContent', () => {
       ],
     })
     renderContent({ pins, replaceOnAccountChange: true })
-    const retry = screen.getByRole('button', { name: 'Retry pin change' })
+    const retry = screen.getByRole('button', { name: 'Retry Pin Change' })
     retry.click()
     await settle()
     expect(showWarnToast).toHaveBeenCalledExactlyOnceWith('The Hub did not confirm this pin change.')

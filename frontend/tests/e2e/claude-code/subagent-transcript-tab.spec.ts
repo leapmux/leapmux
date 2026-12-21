@@ -163,13 +163,13 @@ claudeTest.describe('subagent background tasks for Claude', () => {
 
     await tabById(page, parentTabId).getByTestId('tab-close').click()
     const closeDialog = page.getByRole('dialog').filter({
-      has: page.getByRole('button', { name: 'Close anyway', exact: true }),
+      has: page.getByRole('button', { name: 'Close Anyway', exact: true }),
     })
     await expect.poll(async () =>
       await closeDialog.count() > 0 || await tabById(page, parentTabId).count() === 0,
     ).toBe(true)
     if (await closeDialog.count() > 0) {
-      await closeDialog.getByRole('button', { name: 'Close anyway' }).click()
+      await closeDialog.getByRole('button', { name: 'Close Anyway' }).click()
       await closeDialog.getByRole('button', { name: 'Confirm?' }).click()
     }
 

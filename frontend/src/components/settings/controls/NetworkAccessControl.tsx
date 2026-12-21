@@ -343,7 +343,7 @@ export const NetworkAccessControl: CustomEditorComponent = (props) => {
           </For>
         </Show>
         <div>
-          <button type="button" class="outline small" onClick={addRow} disabled={!canAddRow()}>+ Add address</button>
+          <button type="button" class="outline small" onClick={addRow} disabled={!canAddRow()}>+ Add Address</button>
           <Show when={!canAddRow()}>
             <span class={styles.servingNote}>
               {` At most ${MAX_EXTRA_LISTEN_ADDRESSES} addresses. Use “All interfaces” to serve every one of them from a single entry.`}

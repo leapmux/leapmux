@@ -685,7 +685,7 @@ function ArtifactReader(props: ArtifactTabViewProps) {
                 compact={compact()}
                 icon={CornerUpLeft}
                 label="Message"
-                tooltip="Back to message"
+                tooltip="Back to Message"
                 onClick={() => void backToMessage()}
               />
             </Show>
@@ -719,7 +719,7 @@ function ArtifactReader(props: ArtifactTabViewProps) {
           <Show when={promotionUnavailable()}>{reason => <p>{reason()}</p>}</Show>
           <Show when={notice()}><p role="status">{notice()}</p></Show>
           <Show when={promoted()}>
-            {address => <button type="button" class={artifactActionOutline} onClick={() => props.onRevision(address())}>Open saved revision</button>}
+            {address => <button type="button" class={artifactActionOutline} onClick={() => props.onRevision(address())}>Open Saved Revision</button>}
           </Show>
           <Show when={props.visible && canSaveRevision() && choosingRevision()
             ? loadedRevision()

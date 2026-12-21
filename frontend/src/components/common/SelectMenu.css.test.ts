@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { touchScrollContain } from '~/styles/popover.css'
 import { clippedText, fullWidthFieldTrigger } from '~/styles/shared.css'
+import { menuRow } from '~/styles/tokens'
 import { extractBalancedBlock, extractStyleCallBlock } from '~/test-support/styleSource'
 import { menuHeaderTitle, menuList } from './DropdownMenu.css'
 import { fieldTrigger } from './SelectMenu.css'
@@ -58,8 +59,9 @@ describe('SelectMenu styles', () => {
     expect(start).toBeGreaterThan(-1)
     const menuItemBlock = extractBalancedBlock(globalCssSource, globalCssSource.indexOf('(', start), '(', ')')
     expect(menuItemBlock).toBeDefined()
-    expect(menuItemBlock).toMatch(/'fontSize':\s*'var\(--text-chrome\)'/)
-    expect(menuItemBlock).toMatch(/'borderRadius':\s*'var\(--radius-pill\)'/)
-    expect(menuItemBlock).toMatch(/'\(pointer: coarse\)'[\s\S]*?fontSize:\s*'var\(--text-6\)'/)
+    expect(menuItemBlock).toMatch(/\.\.\.menuRow\b/)
+    expect(menuItemBlock).toMatch(/['"]?borderRadius['"]?:\s*'var\(--radius-pill\)'/)
+    expect(menuRow.fontSize).toBe('var(--text-chrome)')
+    expect(menuRow['@media']['(pointer: coarse)'].fontSize).toBe('var(--text-6)')
   })
 })

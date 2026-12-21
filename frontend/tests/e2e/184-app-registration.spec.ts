@@ -31,7 +31,7 @@ test.describe('app registration visibility', () => {
     await page.goto('/')
     await openPreferencesDialog(page, 'apps')
     const list = page.getByTestId('app-registrations')
-    await list.getByRole('button', { name: 'Register an app' }).click()
+    await list.getByRole('button', { name: 'Register an App' }).click()
     const form = list.getByTestId('register-app-form')
     await form.getByPlaceholder('My integration').fill('Development checks')
     await form.getByPlaceholder('https://example.com/callback').fill('https://example.com/callback')

@@ -26,7 +26,7 @@ Click **Open System Settings** on the card, enable **LeapMux Desktop** under **P
 Running `leapmux` in a terminal prints `command not found` after installing LeapMux Desktop.
 
 **Cause**
-On macOS, LeapMux Desktop installs `leapmux` and `lmx` into `~/.local/bin` only after you turn on **Terminal** in **Preferences → Developer tools** (or accept the first-run **Set up** prompt) and open a new shell so `~/.local/bin` is on your `PATH`. (On Linux, the `.deb` package installs `/usr/bin/leapmux` automatically, and on Windows, the `.msi` installer installs `cli\leapmux.exe` and adds it to your user `PATH`; only the Linux `.AppImage` bundles no CLI binary.)
+On macOS, LeapMux Desktop installs `leapmux` and `lmx` into `~/.local/bin` only after you turn on **Terminal** in **Preferences → Developer tools** (or accept the first-run **Set Up** prompt) and open a new shell so `~/.local/bin` is on your `PATH`. (On Linux, the `.deb` package installs `/usr/bin/leapmux` automatically, and on Windows, the `.msi` installer installs `cli\leapmux.exe` and adds it to your user `PATH`; only the Linux `.AppImage` bundles no CLI binary.)
 
 **Fix**
 Open **Preferences → Developer tools** in LeapMux Desktop on macOS, turn on **Terminal**, and open a new shell (see [Set up developer tools](/docs/using/cli-guide/#set-up-developer-tools)), or install the standalone `leapmux` binary from the [Download page](/download/).

@@ -332,7 +332,7 @@ export async function exerciseNativePermissionReason(context: NativeScenarioCont
   const banner = await waitForControlBanner(context.page)
   await options.beforeDecision?.(banner)
   await enterControlFeedback(context.page, reason)
-  await expect(controlButton(context.page, 'deny')).toHaveText('Send feedback')
+  await expect(controlButton(context.page, 'deny')).toHaveText('Send Feedback')
   await answerControl(context.page, 'deny')
   await expect(banner).toHaveCount(0)
   await context.modelScript.waitForSteps(start + steps.length)

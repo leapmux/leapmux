@@ -106,7 +106,7 @@ export async function openStoredSessionRow(dialog: Locator, sessionId: string, l
 export async function createFromSessionRow(dialog: Locator, row: Locator, sessionId: string): Promise<void> {
   await row.click()
   await expect(sessionMenuTrigger(dialog)).toHaveAttribute('data-value', sessionId)
-  await dialog.getByRole('button', { name: 'Open without sending' }).click()
+  await dialog.getByRole('button', { name: 'Open Without Sending' }).click()
   await expect(dialog).toBeHidden()
 }
 

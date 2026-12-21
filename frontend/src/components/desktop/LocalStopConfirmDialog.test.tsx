@@ -48,7 +48,7 @@ describe('LocalStopConfirmDialog', () => {
     expect(screen.getByText('2 processes still run in this terminal. Quitting stops them.')).toBeInTheDocument()
     expect(screen.getByText('node (pid 51234)')).toBeInTheDocument()
     expect(screen.getByText('esbuild (pid 51240)')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Quit anyway' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Quit Anyway' })).toBeInTheDocument()
   })
 
   it('renders switch-mode intent wording and falls back to Agent and Terminal for empty titles', () => {
@@ -86,7 +86,7 @@ describe('LocalStopConfirmDialog', () => {
     expect(screen.getByText('Terminal')).toBeInTheDocument()
     expect(screen.getByText('This agent is still working. Switching mode stops it.')).toBeInTheDocument()
     expect(screen.getByText('1 process still runs in this terminal. Switching mode stops it.')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Switch mode anyway' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Switch Mode Anyway' })).toBeInTheDocument()
   })
 
   it('renders stop-worker and logout intent titles, leads, and confirm labels', () => {
@@ -110,10 +110,10 @@ describe('LocalStopConfirmDialog', () => {
         onCancel={vi.fn()}
       />
     ))
-    expect(screen.getByText('Stop local Worker')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Stop local worker' })).toBeInTheDocument()
     expect(screen.getByText('Stopping the local Worker stops work in 1 tab:')).toBeInTheDocument()
     expect(screen.getByText('This agent is still working. Stopping the local Worker stops it.')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Stop local Worker anyway' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Stop Local Worker Anyway' })).toBeInTheDocument()
     cleanup()
 
     render(() => (
@@ -127,7 +127,7 @@ describe('LocalStopConfirmDialog', () => {
     expect(screen.getByText('Sign out')).toBeInTheDocument()
     expect(screen.getByText('Signing out stops work in 1 tab:')).toBeInTheDocument()
     expect(screen.getByText('This agent is still working. Signing out stops it.')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Sign out anyway' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Sign Out Anyway' })).toBeInTheDocument()
   })
 
   it('requires two clicks to confirm and calls onCancel on cancel', () => {
@@ -142,7 +142,7 @@ describe('LocalStopConfirmDialog', () => {
       />
     ))
 
-    fireEvent.click(screen.getByRole('button', { name: 'Quit anyway' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Quit Anyway' }))
     expect(onConfirm).not.toHaveBeenCalled()
     expect(screen.getByRole('button', { name: 'Confirm?' })).toBeInTheDocument()
 

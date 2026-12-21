@@ -711,7 +711,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                     props.sshHostActions?.onVerifyKey(getEntry())
                   }}
                 >
-                  Verify key
+                  Verify Key
                 </button>
               </Show>
               <Show when={available() && info().showSignIn}>
@@ -724,7 +724,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                     props.sshHostActions?.onConnect(getEntry())
                   }}
                 >
-                  Sign in
+                  Sign In
                 </button>
               </Show>
             </div>
@@ -777,7 +777,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                         onClick={() => onRegister()()}
                       >
                         <Icon icon={Plus} size="xs" />
-                        <span>Register worker</span>
+                        <span>Register Worker</span>
                       </button>
                     )}
                   </Show>
@@ -1068,7 +1068,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                                   data-testid="tunnel-verify-key"
                                 >
                                   <Show when={review()?.id === t.id}><Spinner /></Show>
-                                  Verify Worker key
+                                  Verify Worker Key
                                 </button>
                                 <button
                                   type="button"
@@ -1210,7 +1210,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
             busy={deletion.busy()}
             confirmLabel={target.kind === 'one'
               ? 'Delete'
-              : 'Delete all'}
+              : 'Delete All'}
             confirmTestId={target.kind === 'one'
               ? 'confirm-delete-tunnel'
               : 'confirm-delete-all-tunnels'}

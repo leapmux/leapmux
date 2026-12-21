@@ -93,7 +93,7 @@ function dialogControl(label: string): Locator {
     pickerProbe: 'control',
     click: async () => {
       dialogState.events.push(`click:${label}`)
-      if (label === 'Open without sending')
+      if (label === 'Open Without Sending')
         dialogState.open = false
     },
   })
@@ -955,7 +955,7 @@ describe('createFromSessionRow', () => {
     ]
     const dialog = newAgentDialog()
     await createFromSessionRow(dialog, await openSoleSessionRow(dialog), 'stored')
-    expect(dialogState.events.slice(-2)).toEqual(['click:loading-menu-option-stored', 'click:Open without sending'])
+    expect(dialogState.events.slice(-2)).toEqual(['click:loading-menu-option-stored', 'click:Open Without Sending'])
     expect(dialogState.open).toBe(false)
   })
 
@@ -968,7 +968,7 @@ describe('createFromSessionRow', () => {
     dialogState.clickChooses = 'other'
     const dialog = newAgentDialog()
     await expect(createFromSessionRow(dialog, await openSoleSessionRow(dialog), 'stored')).rejects.toThrow('expected \'other\' to be \'stored\'')
-    expect(dialogState.events).not.toContain('click:Open without sending')
+    expect(dialogState.events).not.toContain('click:Open Without Sending')
   })
 })
 
@@ -996,7 +996,7 @@ describe('reopenFromSessionPicker', () => {
       'enabled:session-select-menu-trigger',
       'menu:session-select-menu',
       'click:loading-menu-option-stored',
-      'click:Open without sending',
+      'click:Open Without Sending',
     ])
     expect(dialogState.value).toBe('stored')
     expect(dialogState.open).toBe(false)
@@ -1016,6 +1016,6 @@ describe('reopenFromSessionPicker', () => {
       sessionId: 'stored',
       list: 'sole-session',
     })).rejects.toThrow('expected 4 to be 3')
-    expect(dialogState.events).not.toContain('click:Open without sending')
+    expect(dialogState.events).not.toContain('click:Open Without Sending')
   })
 })

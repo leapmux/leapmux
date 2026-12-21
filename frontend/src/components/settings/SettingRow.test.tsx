@@ -133,7 +133,7 @@ describe('SettingRow control kinds', () => {
     render(() => (
       <SettingRow
         descriptor={descriptor({
-          control: { kind: 'action', label: 'Reset overrides', danger: true },
+          control: { kind: 'action', label: 'Reset Overrides', danger: true },
         })}
         binding={binding({ set })}
       />

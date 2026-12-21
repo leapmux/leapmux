@@ -50,7 +50,7 @@ describe('ArtifactVersionMenu', () => {
         onRetry={vi.fn()}
       />
     ))
-    fireEvent.click(screen.getByRole('button', { name: 'View revision 2' }))
+    fireEvent.click(screen.getByRole('button', { name: 'View Revision 2' }))
     expect(onOpen).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       ref: expect.objectContaining({ artifactId: 'family', revisionId: 'newer' }),
       source: address.source,

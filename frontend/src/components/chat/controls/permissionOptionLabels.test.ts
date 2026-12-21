@@ -10,6 +10,8 @@ function option(optionId: string, kind: string, name = optionId): PermissionOpti
 describe('permissionOptionLabel', () => {
   it('shows the agent-provided name when it is a real label', () => {
     expect(permissionOptionLabel(option('once', 'allow_once', 'Allow once'))).toBe('Allow once')
+    expect(permissionOptionLabel(option('once', 'allow_once', 'Allow once'), 'button')).toBe('Allow once')
+    expect(permissionOptionLabel(option('allow_once', 'allow_once'), 'button')).toBe('Allow Once')
   })
 
   it('falls back to a friendly label when the agent sets each option\'s name to its kind', () => {
@@ -17,10 +19,15 @@ describe('permissionOptionLabel', () => {
     expect(permissionOptionLabel(option('allow_always', 'allow_always'))).toBe('Allow always')
     expect(permissionOptionLabel(option('reject_once', 'reject_once'))).toBe('Reject')
     expect(permissionOptionLabel(option('reject_always', 'reject_always'))).toBe('Reject always')
+    expect(permissionOptionLabel(option('allow_once', 'allow_once'), 'button')).toBe('Allow Once')
+    expect(permissionOptionLabel(option('allow_always', 'allow_always'), 'button')).toBe('Allow Always')
+    expect(permissionOptionLabel(option('reject_once', 'reject_once'), 'button')).toBe('Reject')
+    expect(permissionOptionLabel(option('reject_always', 'reject_always'), 'button')).toBe('Reject Always')
   })
 
   it('falls back to the id when an option has neither name nor known kind', () => {
     expect(permissionOptionLabel({ optionId: 'opt1', kind: 'answer' })).toBe('opt1')
+    expect(permissionOptionLabel({ optionId: 'opt1', kind: 'answer' }, 'button')).toBe('opt1')
   })
 
   // `kind` comes straight off the wire. A bare index answered `Object.prototype`
@@ -36,7 +43,9 @@ describe('permissionOptionLabel', () => {
     'falls back for a kind spelled %s, which names an Object.prototype member',
     (kind) => {
       expect(permissionOptionLabel({ optionId: 'opt1', kind })).toBe('opt1')
+      expect(permissionOptionLabel({ optionId: 'opt1', kind }, 'button')).toBe('opt1')
       expect(permissionOptionLabel({ optionId: 'opt1', kind, name: 'Run it' })).toBe('Run it')
+      expect(permissionOptionLabel({ optionId: 'opt1', kind, name: 'Run it' }, 'button')).toBe('Run it')
     },
   )
 })

@@ -890,7 +890,7 @@ export async function captureRemoteWorkersClip(
         await recorder.clickLocator(connectSshBtn, 320)
 
         // Beat 3: Open Connect SSH host, pause briefly, zoom in, pick ml-train from ~/.ssh/config,
-        // let the viewer see the populated target, and click Save & connect.
+        // let the viewer see the populated target, and click Save & Connect.
         const sshDialog = p.locator('[data-testid="ssh-host-dialog"]').first()
         await sshDialog.waitFor({ state: 'visible', timeout: 10_000 })
         const mlAlias = sshDialog.locator('[data-testid="ssh-config-host-ml-train"]').first()
@@ -1015,7 +1015,7 @@ export async function captureRemoteWorkersClip(
         }, 10_000, 200)
         await recorder.wait(700)
 
-        await recorder.clickLocator(launcher.getByRole('button', { name: 'Use folder', exact: true }), 300)
+        await recorder.clickLocator(launcher.getByRole('button', { name: 'Use Folder', exact: true }), 300)
         await recorder.clickLocator(launcher.getByTestId('launcher-options'), 280)
         await titleInput.fill('train-shell')
         await recorder.clickLocator(launcher.getByTestId('launch-terminal'), 320)
@@ -1086,7 +1086,7 @@ export async function captureRemoteWorkersClip(
             await tabClose.evaluate((el: HTMLElement) => el.click())
             const confirmDialog = p.locator('dialog[open]').first()
             if (await confirmDialog.waitFor({ state: 'visible', timeout: 3_000 }).then(() => true, () => false)) {
-              const confirmBtn = confirmDialog.locator('[data-testid="busy-tab-close-confirm"], button:has-text("Close anyway"), button[data-variant="danger"]').last()
+              const confirmBtn = confirmDialog.locator('[data-testid="busy-tab-close-confirm"], button:has-text("Close Anyway"), button[data-variant="danger"]').last()
               await confirmBtn.click()
               await p.waitForTimeout(100)
               if (await confirmDialog.isVisible().catch(() => false))

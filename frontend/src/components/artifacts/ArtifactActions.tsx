@@ -134,7 +134,7 @@ export function ArtifactActions(props: {
             fallback={(
               <span class={artifactActionGhost} aria-hidden="true">
                 <Icon icon={BookmarkPlus} size="xs" />
-                <span>Add as version…</span>
+                <span>Add as Version…</span>
               </span>
             )}
           >
@@ -146,7 +146,7 @@ export function ArtifactActions(props: {
               onClick={() => setChoosing(true)}
             >
               <Icon icon={BookmarkPlus} size="xs" />
-              <span>Add as version…</span>
+              <span>Add as Version…</span>
             </button>
           </Show>
         </Show>
@@ -165,7 +165,7 @@ export function ArtifactActions(props: {
                   aria-hidden="true"
                 >
                   <Icon icon={ExternalLink} size="xs" />
-                  <span>Open in tab</span>
+                  <span>Open in Tab</span>
                 </span>
               )}
             >
@@ -177,7 +177,7 @@ export function ArtifactActions(props: {
                 onClick={() => props.address && props.open?.(props.address)}
               >
                 <Icon icon={ExternalLink} size="xs" />
-                <span>Open in tab</span>
+                <span>Open in Tab</span>
               </button>
             </Show>
           )}
@@ -204,7 +204,7 @@ export function ArtifactActions(props: {
             <button
               type="button"
               class={artifactActionPrimary}
-              aria-label="Open interactive preview"
+              aria-label="Open Interactive Preview"
               onClick={() => props.address && props.open?.(props.address, 'preview')}
             >
               <Icon icon={ExternalLink} size="xs" />
@@ -243,7 +243,7 @@ export function ArtifactActions(props: {
           fallback={(
             <span class={artifactActionGhost} aria-hidden="true">
               <Icon icon={ExternalLink} size="xs" />
-              <span>Turn into artifact</span>
+              <span>Turn into Artifact</span>
             </span>
           )}
         >
@@ -257,7 +257,7 @@ export function ArtifactActions(props: {
             <span>
               {props.saving
                 ? 'Saving…'
-                : 'Turn into artifact'}
+                : 'Turn into Artifact'}
             </span>
           </button>
         </Show>
@@ -293,7 +293,7 @@ export function ArtifactActions(props: {
         {address => (
           <button type="button" class={artifactActionOutline} onClick={() => props.open?.(address())}>
             <Icon icon={ExternalLink} size="xs" />
-            <span>{`Open saved revision ${promoted()?.revision?.ordinal}`}</span>
+            <span>{`Open Saved Revision ${promoted()?.revision?.ordinal}`}</span>
           </button>
         )}
       </Show>

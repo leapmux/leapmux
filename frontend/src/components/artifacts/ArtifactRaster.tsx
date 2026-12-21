@@ -78,7 +78,7 @@ export function ArtifactRaster(props: {
           <Show when={props.openImage}>
             <button type="button" class={panZoomStyles.toolbarTextButton} onClick={() => props.openImage?.()}>
               <Icon icon={ExternalLink} size="xs" aria-hidden="true" />
-              <span>Open image</span>
+              <span>Open Image</span>
             </button>
           </Show>
           <Show when={animated()}>

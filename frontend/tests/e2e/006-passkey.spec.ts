@@ -195,7 +195,7 @@ test.describe('Passkey authentication', () => {
     // prompt host owns the stacking now, so the pre-emption is gone and the
     // ordering guarantee moved into the layer that can hold it for every
     // surface.
-    await prefs.getByRole('button', { name: 'Add passkey' }).click()
+    await prefs.getByRole('button', { name: 'Add Passkey' }).click()
     const addDialog = page.getByRole('dialog', { name: 'Add passkey' })
     await expect(addDialog).toBeVisible()
     // The add dialog carries NO secret: the step-up belongs to the session.

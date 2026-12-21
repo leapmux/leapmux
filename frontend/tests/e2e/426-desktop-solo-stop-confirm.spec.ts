@@ -386,7 +386,7 @@ test.describe('desktop Solo stop confirmation', () => {
     await expect(dialog).toBeVisible()
 
     const confirmBtn = dialog.getByTestId('local-stop-confirm-confirm')
-    await expect(confirmBtn).toHaveAccessibleName('Quit anyway')
+    await expect(confirmBtn).toHaveAccessibleName('Quit Anyway')
 
     await confirmBtn.click()
     await expect(confirmBtn).toHaveAccessibleName('Confirm?')
@@ -428,7 +428,7 @@ test.describe('desktop Solo stop confirmation', () => {
     await expect(dialog).toBeVisible()
 
     const confirmBtn = dialog.getByTestId('local-stop-confirm-confirm')
-    await expect(confirmBtn).toHaveAccessibleName('Switch mode anyway')
+    await expect(confirmBtn).toHaveAccessibleName('Switch Mode Anyway')
     await confirmBtn.click()
     await expect(confirmBtn).toHaveAccessibleName('Confirm?')
     expect((await readHarnessState(page)).switchModeCalls).toBe(0)
@@ -876,7 +876,7 @@ test.describe('desktop Distributed local worker', () => {
         await page.getByTestId(`ssh-gateway-option-${workerId}`).click()
       }
       await ssh.getByTestId(`ssh-config-host-${fixture.alias}`).click()
-      await ssh.getByText('Advanced options').click()
+      await ssh.getByText('Advanced Options').click()
       await ssh.getByRole('radio', { name: 'SSH bridge' }).click()
       await ssh.getByTestId('ssh-host-save-connect').click()
       await page.getByTestId('ssh-host-key-trust').click()
@@ -1011,7 +1011,7 @@ test.describe('desktop Distributed local worker', () => {
       instanceId: '',
     }
     await emitDistributedLocalWorkerStatus(page, failed)
-    const reconcile = section.getByRole('button', { name: /Retry local Worker/ })
+    const reconcile = section.getByRole('button', { name: /Retry Local Worker/ })
     await expect(reconcile).toHaveCount(1)
     await reconcile.click()
     await expect.poll(async () => (await readDistributedHarnessState(page)).reconcileCalls).toBe(before.reconcileCalls + 1)
@@ -1069,7 +1069,7 @@ test.describe('desktop Distributed local worker', () => {
     await toggle.click()
     const confirmDialog = page.getByTestId('local-stop-confirm-dialog')
     await expect(confirmDialog).toBeVisible()
-    await expect(confirmDialog.getByRole('heading', { name: 'Stop local Worker' })).toBeVisible()
+    await expect(confirmDialog.getByRole('heading', { name: 'Stop local worker' })).toBeVisible()
     await expect(confirmDialog).toContainText('Stopping the local Worker stops work in 2 tabs:')
     await confirmDialog.getByTestId('local-stop-confirm-cancel').click()
     await expect(confirmDialog).not.toBeVisible()
@@ -1080,7 +1080,7 @@ test.describe('desktop Distributed local worker', () => {
     await toggle.click()
     await expect(confirmDialog).toBeVisible()
     const confirmBtn = confirmDialog.getByTestId('local-stop-confirm-confirm')
-    await expect(confirmBtn).toHaveAccessibleName('Stop local Worker anyway')
+    await expect(confirmBtn).toHaveAccessibleName('Stop Local Worker Anyway')
     await confirmBtn.click()
     await expect(confirmBtn).toHaveAccessibleName('Confirm?')
     await confirmBtn.click()
@@ -1193,7 +1193,7 @@ test.describe('desktop Distributed local worker', () => {
     await page.getByRole('menuitem', { name: 'Log Out' }).click()
     await expect(confirmDialog).toBeVisible()
     const confirmBtn = confirmDialog.getByTestId('local-stop-confirm-confirm')
-    await expect(confirmBtn).toHaveAccessibleName('Sign out anyway')
+    await expect(confirmBtn).toHaveAccessibleName('Sign Out Anyway')
     await confirmBtn.click()
     await expect(confirmBtn).toHaveAccessibleName('Confirm?')
     await confirmBtn.click()
@@ -1205,7 +1205,7 @@ test.describe('desktop Distributed local worker', () => {
     await expect(recovery).toContainText('Retry desktop cleanup to finish stopping the local Worker.')
     expect((await readDistributedHarnessState(page)).resetLocalWorkerCalls).toBe(1)
 
-    await recovery.getByRole('button', { name: 'Retry desktop cleanup' }).click()
+    await recovery.getByRole('button', { name: 'Retry Desktop Cleanup' }).click()
     await expect(recovery).toHaveCount(0)
     expect((await readDistributedHarnessState(page)).resetLocalWorkerCalls).toBe(2)
   })

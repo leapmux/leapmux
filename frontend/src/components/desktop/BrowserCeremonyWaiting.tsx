@@ -21,7 +21,7 @@ export const BrowserCeremonyWaiting: Component<{
             void openExternalUrl(props.flow.url)
         }}
       >
-        Open again
+        Open Again
       </button>
       <button
         type="button"
@@ -32,7 +32,7 @@ export const BrowserCeremonyWaiting: Component<{
             void copyTextToClipboard(props.flow.url)
         }}
       >
-        Copy link
+        Copy Link
       </button>
       <Show when={props.onCancel}>
         <button

@@ -541,8 +541,8 @@ describe('decisionLabel', () => {
       option('allow_always', 'allow_always'),
       option('reject_always', 'reject_always'),
     ])
-    expect(decisionLabel(gooseLayout, 'allow')).toBe('Allow always')
-    expect(decisionLabel(gooseLayout, 'reject')).toBe('Reject always')
+    expect(decisionLabel(gooseLayout, 'allow')).toBe('Allow Always')
+    expect(decisionLabel(gooseLayout, 'reject')).toBe('Reject Always')
   })
 
   // The pills state the duration of a once answer only. An agent that offers no

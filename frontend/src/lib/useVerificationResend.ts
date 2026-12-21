@@ -93,9 +93,9 @@ export function useVerificationResend(options?: UseVerificationResendOptions) {
     if (secs > 0) {
       const mm = Math.floor(secs / 60)
       const ss = secs % 60
-      return `Resend code (${mm}:${String(ss).padStart(2, '0')})`
+      return `Resend Code (${mm}:${String(ss).padStart(2, '0')})`
     }
-    return 'Resend code'
+    return 'Resend Code'
   })
 
   // The resend path is captcha-protected like the verify path: it drives an

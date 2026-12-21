@@ -62,7 +62,7 @@ sequenceDiagram
 2. Select **POSIX** (macOS/Linux) or **PowerShell** (Windows) and copy the registration and start commands.
 3. Keep the **Register worker** dialog open until registration completes. Keys live for 5 minutes and auto-extend while the dialog stays open; closing the dialog revokes the key.
 
-When email (SMTP) is enabled on a Distributed Hub, the dialog also shows **Send email** to deliver the commands to a remote machine (disabled until your email address is verified; the key still expires if you close the dialog before registering).
+When email (SMTP) is enabled on a Distributed Hub, the dialog also shows **Send Email** to deliver the commands to a remote machine (disabled until your email address is verified; the key still expires if you close the dialog before registering).
 
 ### Run the registration command on the Worker host
 
@@ -142,10 +142,10 @@ The dot in **Workers** shows whether the Hub sees the Worker online. A green dot
 
 | Action | What happens |
 | --- | --- |
-| **Refresh status** | Fetch the Worker list and retry this client’s waiting subscriptions for the Worker. An external daemon must connect outbound. Start it on its machine if it stopped. |
-| **Retry connection** | Retry this client’s waiting subscriptions to an online Worker and refresh the list. Other connections stay open. |
+| **Refresh Status** | Fetch the Worker list and retry this client’s waiting subscriptions for the Worker. An external daemon must connect outbound. Start it on its machine if it stopped. |
+| **Retry Connection** | Retry this client’s waiting subscriptions to an online Worker and refresh the list. Other connections stay open. |
 | **Reconnect** for a local Worker | In Distributed mode, skip the current retry delay for the running local Worker on this device. A connection attempt already in progress continues. |
-| **Retry local Worker** | After a local startup failure, check the saved preference and try to start the Worker only if it is still enabled. This leaves the preference unchanged. |
+| **Retry Local Worker** | After a local startup failure, check the saved preference and try to start the Worker only if it is still enabled. This leaves the preference unchanged. |
 
 When the Hub reports an offline Worker online again, this client retries any waiting subscriptions for it. For a saved SSH host, see [Disconnect, reconnect, and remove](/docs/using/ssh-hosts/#disconnect-reconnect-and-remove).
 
@@ -221,7 +221,7 @@ The `worker initialized` record on the Worker console prints the full key as `pu
 
 {{< screenshot src="worker-key-mismatch" alt="Worker public key changed dialog showing the expected and announced full public keys and SHA-256 digests" caption="Compare the announced key and digest with the Worker console before accepting." >}}
 
-If the browser presents a changed key, choose **Reject** until you can check the Worker host. Compare the announced key and SHA-256 digest with the console record. Reload the browser page, or restart LeapMux Desktop, and reopen the Worker to show the comparison again. Choose **Accept** and confirm only when both values match. The pin changes after the Worker proves the key. A stopped desktop tunnel can retry directly with **Verify Worker key**.
+If the browser presents a changed key, choose **Reject** until you can check the Worker host. Compare the announced key and SHA-256 digest with the console record. Reload the browser page, or restart LeapMux Desktop, and reopen the Worker to show the comparison again. Choose **Accept** and confirm only when both values match. The pin changes after the Worker proves the key. A stopped desktop tunnel can retry directly with **Verify Worker Key**.
 
 The CLI and sibling Workers refuse an unexpected key. Compare the `presented` SHA-256 digest in the refusal with `key_sha256` for the same `worker_id` on the target Worker's console. Remove the old pin only after the digests match. The client pins the new key after a successful signed handshake and encrypted Ping.
 

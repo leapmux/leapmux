@@ -130,17 +130,17 @@ describe('MachineDetailPanel', () => {
     expect(screen.getByText(`source '/Users/dev/.local/share/leapmux/shell/init.nu'`)).toBeInTheDocument()
 
     // Toggle [ Show startup line ] to reveal include line.
-    fireEvent.click(screen.getByRole('button', { name: 'Show startup line' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Show Startup Line' }))
     expect(screen.getByText(/init\.zsh/)).toBeInTheDocument()
 
     // Click [ Add it back ] on LINE_REMOVED note.
-    fireEvent.click(screen.getByRole('button', { name: 'Add it back' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add It Back' }))
     expect(onResolveNote).toHaveBeenCalledWith([
       expect.objectContaining({ id: 'shell:zsh:1' }),
     ], expect.any(HTMLButtonElement))
 
     // Click [ View diff ] on SKILL_EDITED note -> loads and renders SetupDiffView inline with file header.
-    fireEvent.click(screen.getByRole('button', { name: 'View diff' }))
+    fireEvent.click(screen.getByRole('button', { name: 'View Diff' }))
     const diffRegion = await screen.findByRole('region', { name: 'File diff for SKILL.md' })
     expect(diffRegion).toHaveTextContent('SKILL.md')
     expect(screen.getByText('This comparison was truncated.')).toBeInTheDocument()
@@ -149,17 +149,17 @@ describe('MachineDetailPanel', () => {
     expect(onLoadDiff).toHaveBeenCalledOnce()
 
     // ConfirmButton requires two clicks for Reset to bundled.
-    const restoreBtn = screen.getByRole('button', { name: 'Reset to bundled' })
+    const restoreBtn = screen.getByRole('button', { name: 'Reset to Bundled' })
     fireEvent.click(restoreBtn)
     expect(onResolveNote).toHaveBeenCalledTimes(1)
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm reset (saves backup)' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Reset (Saves Backup)' }))
     expect(onResolveNote).toHaveBeenCalledWith([
       expect.objectContaining({ id: 'skill:agents:leapmux' }),
     ], expect.any(HTMLButtonElement))
 
     // ConfirmButton for CLI conflict.
-    fireEvent.click(screen.getByRole('button', { name: 'Replace with bundled' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm replace (saves backup)' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Replace with Bundled' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Replace (Saves Backup)' }))
     expect(onResolveNote).toHaveBeenCalledWith([
       expect.objectContaining({ id: 'cli:leapmux' }),
     ], expect.any(HTMLButtonElement))
@@ -209,8 +209,8 @@ describe('MachineDetailPanel', () => {
       />
     ))
 
-    expect(screen.queryByRole('button', { name: 'Reset to bundled' })).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'View diff' }))
+    expect(screen.queryByRole('button', { name: 'Reset to Bundled' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'View Diff' }))
     await waitFor(() => expect(screen.getByText('diff RPC timed out')).toBeInTheDocument())
   })
 
@@ -321,12 +321,12 @@ describe('MachineDetailPanel', () => {
 
     expect(screen.getByText('No persistent CLI binary in this session.')).toBeInTheDocument()
     for (const id of ['missing-target', 'missing-name']) {
-      expect(within(screen.getByTestId(`setup-note-${id}`)).queryByRole('button', { name: 'View diff' })).not.toBeInTheDocument()
+      expect(within(screen.getByTestId(`setup-note-${id}`)).queryByRole('button', { name: 'View Diff' })).not.toBeInTheDocument()
     }
     expect(onLoadDiff).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: 'View diff' }))
+    fireEvent.click(screen.getByRole('button', { name: 'View Diff' }))
     await screen.findByText(/Refresh to check again/)
-    fireEvent.click(screen.getByRole('button', { name: 'View diff' }))
+    fireEvent.click(screen.getByRole('button', { name: 'View Diff' }))
     expect(onLoadDiff).toHaveBeenCalledTimes(2)
     expect(aborted).not.toHaveBeenCalled()
     unmount()
@@ -411,7 +411,7 @@ describe('MachineDetailPanel', () => {
       />
     ))
 
-    fireEvent.click(screen.getByRole('button', { name: 'View diff' }))
+    fireEvent.click(screen.getByRole('button', { name: 'View Diff' }))
     const signal = onLoadDiff.mock.calls[0]?.[1]
     expect(signal?.aborted).toBe(false)
     setStatus(hostWithNote({
@@ -434,7 +434,7 @@ describe('MachineDetailPanel', () => {
     expect(signal?.aborted).toBe(true)
 
     setStatus(hostWithNote(note))
-    expect(screen.getByRole('button', { name: 'View diff' })).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByRole('button', { name: 'View Diff' })).toHaveAttribute('aria-expanded', 'false')
     expect(screen.queryByRole('region', { name: 'File diff for SKILL.md' })).not.toBeInTheDocument()
   })
 
@@ -535,13 +535,13 @@ describe('MachineDetailPanel', () => {
     const resolve = vi.fn()
     render(() => <MachineDetailPanel machine={machine} isNoteResolving={() => false} onRefresh={vi.fn()} onResolveNotes={resolve} onLoadDiff={onLoadDiff} onClose={vi.fn()} />)
     expect(screen.getByText('~\\skills\\leapmux\\SKILL.md')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'View diff' }))
+    fireEvent.click(screen.getByRole('button', { name: 'View Diff' }))
     await screen.findByText(/Refresh to check again/)
-    fireEvent.click(screen.getByRole('button', { name: 'View diff' }))
+    fireEvent.click(screen.getByRole('button', { name: 'View Diff' }))
     await screen.findByText(/File contents match/)
-    fireEvent.click(screen.getByRole('button', { name: 'Replace all skills (1)' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Replace All Skills (1)' }))
     expect(resolve).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: /Confirm fix/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Confirm Fix/ }))
     expect(resolve).toHaveBeenCalledOnce()
   })
 
@@ -581,7 +581,7 @@ describe('MachineDetailPanel', () => {
       }),
     ])
     render(() => <MachineDetailPanel machine={machine} isNoteResolving={() => false} onRefresh={vi.fn()} onResolveNotes={vi.fn()} onLoadDiff={onLoadDiff} onClose={vi.fn()} />)
-    fireEvent.click(screen.getByRole('button', { name: 'View diff' }))
+    fireEvent.click(screen.getByRole('button', { name: 'View Diff' }))
     await screen.findByText(/File contents match the bundled skill/)
     expect(screen.queryByText(/Refresh to check again/)).not.toBeInTheDocument()
   })
@@ -610,7 +610,7 @@ describe('MachineDetailPanel', () => {
       }),
     }
     render(() => <MachineDetailPanel machine={machine} isNoteResolving={() => false} onRefresh={vi.fn()} onResolveNotes={vi.fn()} onLoadDiff={vi.fn()} onClose={vi.fn()} />)
-    const button = screen.getByRole('button', { name: 'Show startup line' })
+    const button = screen.getByRole('button', { name: 'Show Startup Line' })
     const controlsId = button.getAttribute('aria-controls')
     expect(controlsId).toBeTruthy()
     expect(controlsId).not.toMatch(/\s/)

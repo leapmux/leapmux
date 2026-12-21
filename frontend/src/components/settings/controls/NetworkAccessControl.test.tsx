@@ -162,9 +162,9 @@ describe('NetworkAccessControl', () => {
 
   it('adds and removes rows', async () => {
     render(() => <NetworkAccessControl binding={fakeBinding(undefined)} />)
-    await screen.findByText('+ Add address')
+    await screen.findByText('+ Add Address')
 
-    fireEvent.click(screen.getByText('+ Add address'))
+    fireEvent.click(screen.getByText('+ Add Address'))
     expect(screen.getAllByTestId('network-address-row')).toHaveLength(1)
     // Seeded with the port -listen already uses: publishing the hub on the
     // port it already answers on is the common case.
@@ -185,9 +185,9 @@ describe('NetworkAccessControl', () => {
       ],
     }))
     render(() => <NetworkAccessControl binding={fakeBinding(undefined)} />)
-    await screen.findByText('+ Add address')
+    await screen.findByText('+ Add Address')
 
-    fireEvent.click(screen.getByText('+ Add address'))
+    fireEvent.click(screen.getByText('+ Add Address'))
     expect(screen.getByLabelText('Port')).toHaveValue('9000')
   })
 
@@ -199,9 +199,9 @@ describe('NetworkAccessControl', () => {
       localIpcAddresses: ['npipe:leapmux-hub'],
     }))
     render(() => <NetworkAccessControl binding={fakeBinding(undefined)} />)
-    await screen.findByText('+ Add address')
+    await screen.findByText('+ Add Address')
 
-    fireEvent.click(screen.getByText('+ Add address'))
+    fireEvent.click(screen.getByText('+ Add Address'))
     expect(screen.getByLabelText('Port')).toHaveValue('4327')
   })
 
@@ -665,7 +665,7 @@ describe('NetworkAccessControl', () => {
     const at = Array.from({ length: MAX_EXTRA_LISTEN_ADDRESSES }, (_, i) => `127.0.0.1:${9000 + i}`)
     render(() => <NetworkAccessControl binding={fakeBinding({ addresses: at })} />)
 
-    const add = await screen.findByRole('button', { name: '+ Add address' })
+    const add = await screen.findByRole('button', { name: '+ Add Address' })
     expect(add).toBeDisabled()
     expect(screen.getByText(new RegExp(`At most ${MAX_EXTRA_LISTEN_ADDRESSES} addresses`))).toBeInTheDocument()
   })
@@ -775,9 +775,9 @@ describe('NetworkAccessControl', () => {
       })}
       />
     ))
-    await screen.findByText('+ Add address')
+    await screen.findByText('+ Add Address')
 
-    fireEvent.click(screen.getByText('+ Add address'))
+    fireEvent.click(screen.getByText('+ Add Address'))
     expect(screen.getAllByTestId('network-address-row')).toHaveLength(2)
 
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))

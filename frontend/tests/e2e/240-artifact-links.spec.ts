@@ -19,7 +19,7 @@ for (const temporarilyUnavailable of [false, true]) {
     const answer = 'Build queue results\n\n```csv\nTask,Wait\nPackage,0006\n```'
     await sendScriptedMarkdownTurn(page, modelScript, { prompt: 'Show the build queue results', answer })
     const reply = assistantBubbles(page).filter({ hasText: 'Build queue results' })
-    await reply.getByRole('button', { name: 'Turn into artifact' }).click()
+    await reply.getByRole('button', { name: 'Turn into Artifact' }).click()
     const viewer = visibleOnly(page.getByRole('region', { name: 'CSV table' }))
     await expect(viewer.getByRole('cell', { name: '0006' })).toBeVisible()
     const link = new URL(await captureClipboardText(page, () => viewer.getByRole('button', { name: 'Copy revision link' }).click()))
@@ -54,12 +54,12 @@ for (const temporarilyUnavailable of [false, true]) {
       answer: 'Updated queue results\n\n```csv\nTask,Wait\nPackage,0199\n```',
     })
     const replacement = assistantBubbles(page).filter({ hasText: 'Updated queue results' })
-    await replacement.getByRole('button', { name: 'Add as version…' }).click()
+    await replacement.getByRole('button', { name: 'Add as Version…' }).click()
     const picker = page.getByRole('dialog', { name: 'Save as revision' })
     await picker.getByRole('button', { name: 'Choose a base revision' }).click()
     await csvBaseRevisionOption(picker, revisionId).click()
-    await picker.getByRole('button', { name: 'Save revision', exact: true }).click()
-    await replacement.getByRole('button', { name: 'Open saved revision 2' }).click()
+    await picker.getByRole('button', { name: 'Save Revision', exact: true }).click()
+    await replacement.getByRole('button', { name: 'Open Saved Revision 2' }).click()
     await expect(viewer.getByRole('cell', { name: '0199' })).toBeVisible()
     await expect(viewer).not.toHaveAttribute('data-artifact-revision', revisionId)
 
@@ -118,7 +118,7 @@ for (const temporarilyUnavailable of [false, true]) {
         )
       })
       await signedOut.goto(link.href)
-      await expect(signedOut.getByRole('button', { name: 'Sign in' })).toBeVisible()
+      await expect(signedOut.getByRole('button', { name: 'Sign In' })).toBeVisible()
       const login = new URL(signedOut.url())
       expect(login.pathname).toBe('/login')
       expect(login.hash).toBe('')
@@ -155,7 +155,7 @@ test('waits for refreshed workspace authority before opening a link queued durin
     prompt: 'Show the source sample.',
     answer: 'Source sample\n\n```csv\nTask,Wait\nSetup,0110\n```',
   })
-  await assistantBubbles(page).filter({ hasText: 'Source sample' }).getByRole('button', { name: 'Turn into artifact' }).click()
+  await assistantBubbles(page).filter({ hasText: 'Source sample' }).getByRole('button', { name: 'Turn into Artifact' }).click()
   const viewer = visibleOnly(page.getByRole('region', { name: 'CSV table' }))
   await expect(viewer.getByRole('cell', { name: '0110' })).toBeVisible()
   const selected = selectedTabRow(page, 'CSV table')
@@ -230,7 +230,7 @@ test('reveals the exact pinned viewer from another workspace after archive witho
     prompt: 'Show the archive sample.',
     answer: 'Archive sample\n\n```csv\nTask,Wait\nFormat,0030\n```',
   })
-  await assistantBubbles(page).filter({ hasText: 'Archive sample' }).getByRole('button', { name: 'Turn into artifact' }).click()
+  await assistantBubbles(page).filter({ hasText: 'Archive sample' }).getByRole('button', { name: 'Turn into Artifact' }).click()
   const viewer = visibleOnly(page.getByRole('region', { name: 'CSV table' }))
   await expect(viewer.getByRole('cell', { name: '0030' })).toBeVisible()
   const selected = selectedTabRow(page, 'CSV table')
@@ -260,7 +260,7 @@ test('confirms the exact viewer close when another client already closed it', as
     prompt: 'Show the dock queue.',
     answer: 'Dock queue\n\n```csv\nDock,Wait\nNorth,0012\n```',
   })
-  await assistantBubbles(page).filter({ hasText: 'Dock queue' }).getByRole('button', { name: 'Turn into artifact' }).click()
+  await assistantBubbles(page).filter({ hasText: 'Dock queue' }).getByRole('button', { name: 'Turn into Artifact' }).click()
   const viewer = selectedTabRow(page, 'CSV table')
   const viewerId = await viewer.getAttribute('data-tab-id')
   if (!viewerId)

@@ -119,7 +119,7 @@ Switching branches with uncommitted changes can fail or overwrite files; commit 
 Use Commit and Push in the Close last tab or Delete dialog to save a quick `WIP` checkpoint commit to `origin`.
 {{< /tip-of-the-day >}}
 
-To push, use a live tab you own whose working directory is the checkout or one of its subdirectories. On a pin-only row, choose **New tab here**, select **Terminal**, keep **Use current state** and click **Open terminal**. Reopen the checkout's menu. Only the tab's working directory qualifies for Push.
+To push, use a live tab you own whose working directory is the checkout or one of its subdirectories. On a pin-only row, choose **New tab here**, select **Terminal**, keep **Use current state** and click **Open Terminal**. Reopen the checkout's menu. Only the tab's working directory qualifies for Push.
 Both the **Delete** dialog and the **Close last tab** dialog display a shared **branch status block**:
 
 - **Worktree branch** or **Branch** with its checkout icon and branch name.
@@ -139,7 +139,7 @@ Pushes time out after 60 seconds. Use **Commit and Push** as a quick checkpoint 
 
 ## Deleting a branch or worktree
 
-{{< screenshot src="delete-branch-dialog" alt="LeapMux Delete worktree dialog showing branch name, checkout directory, uncommitted diff counts, affected tabs, and Cancel, Commit and Push, and Delete worktree buttons" caption="The Delete worktree dialog summarizes uncommitted changes, unpushed commits, and affected tabs before removal." >}}
+{{< screenshot src="delete-branch-dialog" alt="LeapMux Delete worktree dialog showing branch name, checkout directory, uncommitted diff counts, affected tabs, and Cancel, Commit and Push, Close Tabs, Keep Worktree, and Force Delete Worktree buttons" caption="The Delete worktree dialog summarizes uncommitted changes, unpushed commits, and affected tabs before removal." >}}
 
 Open a branch group's **`⋯`** menu and choose **Delete worktree...** or **Delete branch...**.
 
@@ -161,18 +161,18 @@ For a branch in the main checkout, pick a destination under **Switch this workin
 
 Whenever you close the **last tab** pointing at a linked worktree — or the last non-worktree tab on a branch with uncommitted changes, unpushed commits, or no remote branch — LeapMux opens the **Close last tab** dialog.
 
-{{< screenshot src="close-last-tab-dialog" alt="LeapMux Close last tab dialog showing dirty worktree branch status, diff stats, and Cancel, Commit and Push, Delete worktree, and Close anyway buttons" caption="Closing the last tab tied to a worktree or dirty branch opens the Close last tab dialog so you can push, remove the worktree, or keep files on disk." >}}
+{{< screenshot src="close-last-tab-dialog" alt="LeapMux Close last tab dialog showing dirty worktree branch status, diff stats, and Cancel, Commit and Push, Force Delete Worktree, and Close Anyway buttons" caption="Closing the last tab tied to a worktree or dirty branch opens the Close last tab dialog so you can push, remove the worktree, or keep files on disk." >}}
 
 | Button | Shown when | Effect |
 | --- | --- | --- |
 | **Cancel** | Always | Keeps the tab open. |
 | **Commit and Push** / **Push** | Pushable work exists | Commits (if dirty) and pushes the branch before you decide whether to close or delete. |
 | **Delete worktree** | Target is a linked worktree | Closes the tab and schedules the worktree and branch for removal (requires confirmation; disabled with a reason if git refuses removal). LeapMux keeps the worktree and its branch when the checkout gained a commit after the dialog read it. |
-| **Close anyway** | Always | Closes the tab and leaves the worktree and any local git changes on disk (requires confirmation). |
+| **Close Anyway** | Always | Closes the tab and leaves the worktree and any local git changes on disk (requires confirmation). |
 
 ### Edge cases and failure recovery
 
-- **Pinning while closing:** **Close anyway** keeps the files on disk; select **Pin checkout in this workspace** to keep the sidebar row too. If the pin request is uncertain, choose **Retry pin change** or cancel the close (canceling cannot undo a pin that the Hub already accepted). Deleting a pinned checkout marks its row **Missing** until you unpin it.
+- **Pinning while closing:** **Close Anyway** keeps the files on disk; select **Pin checkout in this workspace** to keep the sidebar row too. If the pin request is uncertain, choose **Retry Pin Change** or cancel the close (canceling cannot undo a pin that the Hub already accepted). Deleting a pinned checkout marks its row **Missing** until you unpin it.
 - **Additional folders blocking removal:** An agent that uses the checkout as an additional folder blocks worktree removal, even with force. Close that agent or reopen it without the extra folder first.
 - **Parent-tab subtree closes:** Closing a parent tab checks its full subtree across Workers, groups tabs by checkout, and shows one choice per affected last checkout (**Keep worktree** is selected by default; **Delete worktree** also deletes the checkout's branch). LeapMux reports the confirmed tab-close count and each Git operation result separately.
 - **Worker disconnect during removal:** A removal can fail after the tabs close. If the Worker loses contact after starting a Git action, LeapMux reports its outcome as unknown — inspect the checkout or remote branch before retrying.

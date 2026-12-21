@@ -194,7 +194,7 @@ export function ArtifactVersionMenu(props: ArtifactVersionMenuProps) {
         : undefined}
       >
         {view => (
-          <button type="button" class={artifactVersionUpdateButton} onClick={() => open(view())}>{`View revision ${view().revision?.ordinal}`}</button>
+          <button type="button" class={artifactVersionUpdateButton} onClick={() => open(view())}>{`View Revision ${view().revision?.ordinal}`}</button>
         )}
       </Show>
     </div>

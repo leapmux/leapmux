@@ -77,7 +77,7 @@ function ResultView(props: { result: VerifiedResult }) {
         {failure => (
           <Alert variant="error">
             {failure.instruction}
-            <Show when={failure.sourcePath}><CommandSnippet command={failure.sourcePath} copyLabel="Copy backup path" /></Show>
+            <Show when={failure.sourcePath}><CommandSnippet command={failure.sourcePath} copyLabel="Copy Backup Path" /></Show>
             <CommandSnippet command={failure.destinationPath} copyLabel="Copy Path" />
           </Alert>
         )}
@@ -96,7 +96,7 @@ function ResultView(props: { result: VerifiedResult }) {
                 <div class={styles.detailSection}>
                   <strong>{change.summary}</strong>
                   <For each={change.paths}>{path => <CommandSnippet command={path} copyLabel="Copy Path" />}</For>
-                  <Show when={change.backupPath}><CommandSnippet command={change.backupPath} copyLabel="Copy backup path" /></Show>
+                  <Show when={change.backupPath}><CommandSnippet command={change.backupPath} copyLabel="Copy Backup Path" /></Show>
                 </div>
               )}
             </For>
@@ -774,19 +774,19 @@ function DevtoolsSession(props: { scopeSignal: AbortSignal }) {
                       resetKey={fleet().length && JSON.stringify(fleet().map(item => selectionKey(item.machine, item.notes)))}
                       confirm={fleet().some(item => item.replacements.length)}
                       disabled={fleetBusy()}
-                      label="Fix all"
-                      confirmLabel="Confirm fix (saves backups)"
+                      label="Fix All"
+                      confirmLabel="Confirm Fix (Saves Backups)"
                       onTrigger={fixAll}
                     />
                   </td>
                   <td role="cell" class={styles.tableCell}>
                     <Show when={showTurnOnAllTerminal()}>
-                      <button type="button" class="outline" onClick={() => void turnOnForAll('terminal')}>Turn on Terminal for all</button>
+                      <button type="button" class="outline" onClick={() => void turnOnForAll('terminal')}>Turn On Terminal for All</button>
                     </Show>
                   </td>
                   <td role="cell" class={styles.tableCell}>
                     <Show when={showTurnOnAllAgents()}>
-                      <button type="button" class="outline" onClick={() => void turnOnForAll('agents')}>Turn on Coding agents for all</button>
+                      <button type="button" class="outline" onClick={() => void turnOnForAll('agents')}>Turn On Coding Agents for All</button>
                     </Show>
                   </td>
                 </tr>

@@ -15,6 +15,7 @@ import {
   SshHostStatusSchema,
 } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import * as systemInfo from '~/lib/systemInfo'
+import { menuItemStatus } from '~/styles/shared.css'
 import { WorkerContextMenu } from './WorkerContextMenu'
 
 const showInfoToast = vi.hoisted(() => vi.fn())
@@ -892,6 +893,49 @@ describe('WorkerContextMenu', () => {
       finally {
         hubSpy.mockRestore()
       }
+    })
+
+    it('renders menuItemStatus once when restart and stop share a disabled reason, and twice when they differ', () => {
+      const [availability, setAvailability] = createSignal({
+        restart: 'This Worker shares a process with the Hub.',
+        stop: 'This Worker shares a process with the Hub.',
+      })
+      render(() => (
+        <WorkerContextMenu
+          worker={{
+            workerLifecycle: {
+              open: vi.fn(),
+              observe: vi.fn(),
+              availability,
+            },
+            info: null,
+            autoRegistered: false,
+            online: true,
+            hasTunnels: false,
+            onAddTunnel: vi.fn(),
+            onDeleteAllTunnels: vi.fn(),
+            onDeregister: vi.fn(),
+          }}
+        />
+      ))
+      screen.getByRole('button').click()
+      expect(screen.getByTestId('worker-menu-restart')).toBeDisabled()
+      expect(screen.getByTestId('worker-menu-stop')).toBeDisabled()
+      const shared = screen.getAllByRole('status')
+      expect(shared).toHaveLength(1)
+      expect(shared[0]).toHaveTextContent('This Worker shares a process with the Hub.')
+      expect(shared[0]).toHaveClass(menuItemStatus)
+
+      setAvailability({
+        restart: 'Restart is unavailable for this Worker.',
+        stop: 'Stop is unavailable for this Worker.',
+      })
+      const distinct = screen.getAllByRole('status')
+      expect(distinct).toHaveLength(2)
+      expect(distinct[0]).toHaveTextContent('Restart is unavailable for this Worker.')
+      expect(distinct[0]).toHaveClass(menuItemStatus)
+      expect(distinct[1]).toHaveTextContent('Stop is unavailable for this Worker.')
+      expect(distinct[1]).toHaveClass(menuItemStatus)
     })
   })
 })

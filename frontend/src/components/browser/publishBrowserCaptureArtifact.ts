@@ -24,7 +24,7 @@ export interface PublishBrowserCaptureArtifactOptions {
 /**
  * Publish a Browser capture (screenshot, pick crop, download, recording frame,
  * viewport matrix, or diagnostic report) to Worker Artifacts, invalidate its
- * history cache, and announce the result with an optional "Open artifact" action.
+ * history cache, and announce the result with an optional "Open Artifact" action.
  */
 export async function publishBrowserCaptureArtifact(
   opts: PublishBrowserCaptureArtifactOptions,
@@ -57,7 +57,7 @@ export async function publishBrowserCaptureArtifact(
       opts.toastMessage ?? 'Saved to Artifacts',
       address && openArtifact
         ? {
-            label: 'Open artifact',
+            label: 'Open Artifact',
             run: () => openArtifact(address, rev?.title || undefined),
           }
         : undefined,

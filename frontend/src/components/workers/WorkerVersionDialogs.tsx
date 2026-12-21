@@ -109,7 +109,7 @@ export const WorkerVersionMismatchDialog: Component<WorkerVersionMismatchDialogP
   return (
     <Dialog
       title={orderBuilds(info(), getBackendBuildInfo()) === 'newer'
-        ? 'Newer than Hub'
+        ? 'Newer than hub'
         : 'Build mismatch'}
       data-testid="worker-version-mismatch-dialog"
       onClose={props.onClose}
@@ -172,7 +172,7 @@ export const WorkerVersionMismatchDialog: Component<WorkerVersionMismatchDialogP
         <Show when={refreshAction()}>
           {refresh => (
             <button type="button" data-testid="review-ssh-refresh" onClick={() => refresh()()}>
-              Refresh &amp; restart…
+              Refresh &amp; Restart…
             </button>
           )}
         </Show>

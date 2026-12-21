@@ -736,7 +736,7 @@ describe('createWorkerLifecycle', () => {
     await vi.advanceTimersByTimeAsync(0)
     expect(viewResult).toBeTypeOf('function')
     viewResult!()
-    expect(screen.getByRole('heading', { name: 'Restart Result' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Restart result' })).toBeInTheDocument()
     expect(screen.getByText(/replacement could not start/)).toBeInTheDocument()
     expect(rpc.applySshWorkerLifecycle).toHaveBeenCalledOnce()
     controller.reset()

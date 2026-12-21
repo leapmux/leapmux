@@ -149,7 +149,7 @@ describe('LaunchDirectories', () => {
       fireEvent.input(screen.getByLabelText('Folder path'), {
         target: { value: path },
       })
-      fireEvent.click(screen.getByRole('button', { name: 'Use folder' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Use Folder' }))
     }
     useFolder('/a')
     fireEvent.click(screen.getByRole('button', { name: 'Add folder' }))
@@ -162,7 +162,7 @@ describe('LaunchDirectories', () => {
     expect(screen.getByTestId('additional-directory')).toHaveAttribute('data-full-path', '/b')
 
     fireEvent.click(screen.getByTestId('choose-primary'))
-    fireEvent.click(within(screen.getByTestId('launcher-folder-popover')).getByRole('button', { name: 'Use Scratch folder', hidden: true }))
+    fireEvent.click(within(screen.getByTestId('launcher-folder-popover')).getByRole('button', { name: 'Use Scratch Folder', hidden: true }))
     expect(launch.form).toMatchObject({ scratch: true, workingDir: '', additionalDirs: [] })
     expect(screen.queryByTestId('primary-directory')).not.toBeInTheDocument()
     expect(screen.queryByTestId('additional-directory')).not.toBeInTheDocument()
@@ -290,9 +290,9 @@ describe('LaunchDirectories', () => {
     // Pinned column is capped at QUICK_FOLDER_PREVIEW_LIMIT with a Show all toggle.
     const pinnedCol = within(screen.getByTestId('launcher-pinned-folders'))
     expect(pinnedCol.getAllByRole('button', { name: /pinned-/ })).toHaveLength(QUICK_FOLDER_PREVIEW_LIMIT)
-    fireEvent.click(pinnedCol.getByRole('button', { name: `Show all (${pins.length})` }))
+    fireEvent.click(pinnedCol.getByRole('button', { name: `Show All (${pins.length})` }))
     expect(pinnedCol.getAllByRole('button', { name: /pinned-/ })).toHaveLength(pins.length)
-    fireEvent.click(pinnedCol.getByRole('button', { name: 'Show fewer' }))
+    fireEvent.click(pinnedCol.getByRole('button', { name: 'Show Fewer' }))
     expect(pinnedCol.getAllByRole('button', { name: /pinned-/ })).toHaveLength(QUICK_FOLDER_PREVIEW_LIMIT)
 
     // 1-click selects a pinned folder as primary, moves quick folders into the folder popover, and highlights it active.
@@ -406,7 +406,7 @@ describe('LaunchDirectories', () => {
     fireEvent.input(screen.getByLabelText('Folder path'), {
       target: { value: '  /repo/trimmed  ' },
     })
-    fireEvent.click(screen.getByRole('button', { name: 'Use folder' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Use Folder' }))
     expect(launch.form.workingDir).toBe('/repo/trimmed')
   })
 
@@ -548,7 +548,7 @@ describe('LaunchDirectories', () => {
       />
     ))
     fireEvent.click(screen.getByTestId('choose-primary'))
-    fireEvent.click(screen.getByRole('button', { name: 'Use folder' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Use Folder' }))
     expect(launch.form.workingDir).toBe('/work/repo')
     expect(launch.form.checkoutPinId).toBe('')
   })
@@ -595,7 +595,7 @@ describe('LaunchDirectories', () => {
       </WorkerRegistryProvider>
     ))
     fireEvent.click(screen.getByTestId('choose-primary'))
-    fireEvent.click(within(screen.getByTestId('launcher-folder-popover')).getByRole('button', { name: 'Use Scratch folder', hidden: true }))
+    fireEvent.click(within(screen.getByTestId('launcher-folder-popover')).getByRole('button', { name: 'Use Scratch Folder', hidden: true }))
     expect(launch.form.scratch).toBe(true)
     expect(infoToast).toHaveBeenCalledOnce()
     const undo = infoToast.mock.calls[0]![1]!.run
@@ -685,7 +685,7 @@ describe('LaunchDirectories', () => {
     ))
 
     fireEvent.click(screen.getByTestId('choose-primary'))
-    fireEvent.click(within(screen.getByTestId('launcher-folder-popover')).getByRole('button', { name: 'Previous Scratch folders', hidden: true }))
+    fireEvent.click(within(screen.getByTestId('launcher-folder-popover')).getByRole('button', { name: 'Previous Scratch Folders', hidden: true }))
     await waitFor(() => expect(listScratch).toHaveBeenCalledTimes(1))
 
     // Initial load failed (error set, inventory still undefined); refreshScratchRef must retry it.
@@ -782,7 +782,7 @@ describe('LaunchDirectories', () => {
       />
     ))
     fireEvent.click(screen.getByTestId('choose-primary'))
-    fireEvent.click(within(screen.getByTestId('launcher-folder-popover')).getByRole('button', { name: 'Use Scratch folder', hidden: true }))
+    fireEvent.click(within(screen.getByTestId('launcher-folder-popover')).getByRole('button', { name: 'Use Scratch Folder', hidden: true }))
     expect(infoToast).not.toHaveBeenCalled()
     expect(launch.form).toMatchObject({ scratch: true, workingDir: '' })
   })
@@ -834,7 +834,7 @@ describe('LaunchDirectories', () => {
 
     // Clicking "Use Scratch folder" switches immediately without a modal or toast (no extra dirs/custom git).
     fireEvent.click(screen.getByTestId('choose-primary'))
-    fireEvent.click(within(screen.getByTestId('launcher-folder-popover')).getByRole('button', { name: 'Use Scratch folder', hidden: true }))
+    fireEvent.click(within(screen.getByTestId('launcher-folder-popover')).getByRole('button', { name: 'Use Scratch Folder', hidden: true }))
     expect(launch.form).toMatchObject({ scratch: true, workingDir: '' })
     expect(infoToast).not.toHaveBeenCalled()
   })
@@ -931,7 +931,7 @@ describe('LaunchDirectories', () => {
       </WorkerRegistryProvider>
     ))
     fireEvent.click(screen.getByTestId('choose-primary'))
-    fireEvent.click(within(screen.getByTestId('launcher-folder-popover')).getByRole('button', { name: 'Use Scratch folder', hidden: true }))
+    fireEvent.click(within(screen.getByTestId('launcher-folder-popover')).getByRole('button', { name: 'Use Scratch Folder', hidden: true }))
     expect(agentBinding.form.scratch).toBe(true)
     expect(infoToast).toHaveBeenCalledWith('Switched to Scratch folder', expect.objectContaining({ label: 'Undo' }))
 
@@ -949,7 +949,7 @@ describe('LaunchDirectories', () => {
 
     // Switching Workers dismisses any active Scratch Undo toast and guards against stale Undo execution.
     fireEvent.click(screen.getByTestId('choose-primary'))
-    fireEvent.click(within(screen.getByTestId('launcher-folder-popover')).getByRole('button', { name: 'Use Scratch folder', hidden: true }))
+    fireEvent.click(within(screen.getByTestId('launcher-folder-popover')).getByRole('button', { name: 'Use Scratch Folder', hidden: true }))
     const staleUndo = infoToast.mock.calls[1]![1]!.run
     agentLocation.setWorkerId('w-b', () => true)
     expect(dismissToast).toHaveBeenCalled()
@@ -1156,7 +1156,7 @@ describe('LaunchDirectories', () => {
       fireEvent.input(reopenedInput, {
         target: { value: '/work/browsed' },
       })
-      fireEvent.click(within(reopenedDialog).getByRole('button', { name: 'Use folder' }))
+      fireEvent.click(within(reopenedDialog).getByRole('button', { name: 'Use Folder' }))
 
       expect(launch.form.workingDir).toBe('/work/browsed')
       expect(screen.queryByTestId('launcher-folder-dialog')).toBeNull()
@@ -1192,7 +1192,7 @@ describe('LaunchDirectories', () => {
       const browseOnlyDialog = screen.getByTestId('launcher-folder-dialog')
       expect(within(browseOnlyDialog).queryByRole('radiogroup', { name: 'Folder picker view' })).toBeNull()
       expect(within(browseOnlyDialog).getByLabelText('Folder path')).toHaveAttribute('data-fill', 'true')
-      expect(within(browseOnlyDialog).getByRole('button', { name: 'Use Scratch folder' })).toBeInTheDocument()
+      expect(within(browseOnlyDialog).getByRole('button', { name: 'Use Scratch Folder' })).toBeInTheDocument()
 
       // Removing the primary folder from inside the mobile dialog closes it and opens the inline picker.
       fireEvent.click(within(browseOnlyDialog).getByRole('button', { name: 'Remove' }))

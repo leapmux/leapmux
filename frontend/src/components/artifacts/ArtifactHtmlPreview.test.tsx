@@ -98,11 +98,11 @@ describe('ArtifactHtmlPreview', () => {
     isTauriAppMock.mockReturnValue(true)
     vi.stubGlobal('Worker', PreviewWorker)
     render(() => <ArtifactHtmlPreviewSurface bytes={new TextEncoder().encode('<p id="out">Idle</p><script>console.log("Desktop ready")</script>')} visible />)
-    const run = await screen.findByRole('button', { name: 'Run preview' })
+    const run = await screen.findByRole('button', { name: 'Run Preview' })
     expect(screen.queryByText(/static preview/iu)).toBeNull()
     fireEvent.click(run)
     await screen.findByText('Preview running.')
-    expect(screen.getByRole('button', { name: 'Stop preview' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Stop Preview' })).toBeInTheDocument()
   })
 
   it.each(['running', 'starting', 'initializing'])('retires a %s file without restarting its scripts', async (phase) => {
@@ -301,7 +301,7 @@ describe('ArtifactHtmlPreview', () => {
     PreviewWorker.holdPreparation = true
     vi.stubGlobal('Worker', PreviewWorker)
     render(() => <ArtifactHtmlPreviewSurface bytes={new TextEncoder().encode('<input value="Initial"><script>console.log("Report ready")</script>')} visible />)
-    const run = await screen.findByRole('button', { name: 'Run preview' })
+    const run = await screen.findByRole('button', { name: 'Run Preview' })
     const input = previewRoot().querySelector('input')!
     expect(input.closest('[inert]')).toBeNull()
 
@@ -328,7 +328,7 @@ describe('ArtifactHtmlPreview', () => {
     render(() => <ArtifactHtmlPreviewSurface bytes={new TextEncoder().encode('<p style="transition-property: opacity; transition-duration: 1s">Ready</p>')} visible />)
 
     await waitFor(() => expect(previewRoot().textContent).toContain('Ready'))
-    expect(screen.queryByRole('button', { name: 'Run preview' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Run Preview' })).toBeNull()
     expect(previewRoot().textContent).not.toContain('transition: none !important')
     expect(PreviewWorker.instances[0]?.requests.map(request => request.type)).toEqual(['init'])
 
@@ -349,7 +349,7 @@ describe('ArtifactHtmlPreview', () => {
     const [bytes, setBytes] = createSignal(encoder.encode('<p id="result" style="color: teal">Static first</p><input type="text"><script>console.log("First source")</script>'))
     const [visible, setVisible] = createSignal(true)
     const view = render(() => <ArtifactHtmlPreviewSurface bytes={bytes()} visible={visible()} />)
-    let run = await screen.findByRole('button', { name: 'Run preview' })
+    let run = await screen.findByRole('button', { name: 'Run Preview' })
     const input = previewRoot().querySelector('input')!
     input.focus()
     expect(previewRoot().activeElement).toBe(input)
@@ -360,7 +360,7 @@ describe('ArtifactHtmlPreview', () => {
     expect(PreviewWorker.instances[0]?.requests.map(request => request.type)).toEqual(['init'])
 
     fireEvent.click(run)
-    await screen.findByRole('button', { name: 'Stop preview' })
+    await screen.findByRole('button', { name: 'Stop Preview' })
     await screen.findByText('Preview running.')
     fireEvent.input(input, {
       target: { value: 'Filter again' },
@@ -380,7 +380,7 @@ describe('ArtifactHtmlPreview', () => {
     expect(previewRoot().querySelector('p')).toHaveTextContent('Static first')
 
     setBytes(encoder.encode('<p id="result">Static second</p><input type="text"><script>console.log("Second source")</script>'))
-    run = await screen.findByRole('button', { name: 'Run preview' })
+    run = await screen.findByRole('button', { name: 'Run Preview' })
     expect(previewRoot().querySelector('p')).toHaveTextContent('Static second')
     fireEvent.click(run)
     await screen.findByText('Preview running.')
@@ -413,7 +413,7 @@ describe('ArtifactHtmlPreview', () => {
     expect(second?.terminate).toHaveBeenCalledOnce()
     expect(previewRoot().childNodes).toHaveLength(0)
     setVisible(true)
-    await screen.findByRole('button', { name: 'Run preview' })
+    await screen.findByRole('button', { name: 'Run Preview' })
     const [, , third] = PreviewWorker.instances
     expect(previewRoot().querySelector('p')).toHaveTextContent('Static second')
     view.unmount()
@@ -423,7 +423,7 @@ describe('ArtifactHtmlPreview', () => {
   it('keeps the static descendants when a text update targets their container', async () => {
     vi.stubGlobal('Worker', PreviewWorker)
     render(() => <ArtifactHtmlPreviewSurface bytes={new TextEncoder().encode('<section id="report">Static <strong id="value">result</strong></section><input><script>console.log("Report")</script>')} visible />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Run preview' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Run Preview' }))
     await screen.findByText('Preview running.')
     fireEvent.input(previewRoot().querySelector('input')!, {
       target: { value: 'Sample' },
@@ -456,7 +456,7 @@ describe('ArtifactHtmlPreview', () => {
       <script>console.log("Report controls")</script>
     `
     render(() => <ArtifactHtmlPreviewSurface bytes={new TextEncoder().encode(markup)} visible />)
-    const run = await screen.findByRole('button', { name: 'Run preview' })
+    const run = await screen.findByRole('button', { name: 'Run Preview' })
     const values = [
       '114',
       '15',
@@ -734,7 +734,7 @@ describe('ArtifactHtmlPreview', () => {
       <script>console.log("Form controls")</script>
     `
     render(() => <ArtifactHtmlPreviewSurface bytes={new TextEncoder().encode(markup)} visible />)
-    const run = await screen.findByRole('button', { name: 'Run preview' })
+    const run = await screen.findByRole('button', { name: 'Run Preview' })
     const select = previewRoot().querySelector<HTMLSelectElement>('#env')!
     const textarea = previewRoot().querySelector<HTMLTextAreaElement>('#notes')!
     expect(select.value).toBe('prod')
@@ -889,7 +889,7 @@ describe('ArtifactHtmlPreview', () => {
     expect(stylesheet).toContain(':host > div.dark .card{color:rgb(240, 240, 240)}')
     expect(stylesheet).toContain(':host > div[data-layout="compact"] > .card{padding:4px}')
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Run preview' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Run Preview' }))
     await screen.findByText('Preview running.')
     fireEvent.click(previewRoot().querySelector('button')!)
 
@@ -1014,7 +1014,7 @@ describe('ArtifactHtmlPreview', () => {
     const banner = await screen.findByTestId('artifact-html-diagnostic')
     expect(banner).toHaveTextContent('Line 4: Unsupported value for "position": "fixed".')
     const toggle = screen.getByTestId('artifact-html-diagnostic-toggle')
-    expect(toggle).toHaveTextContent('(+2 more)')
+    expect(toggle).toHaveTextContent('(+2 More)')
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
     expect(toggle).not.toHaveAttribute('aria-controls')
     expect(screen.queryByTestId('artifact-html-diagnostic-list')).toBeNull()
@@ -1022,7 +1022,7 @@ describe('ArtifactHtmlPreview', () => {
     fireEvent.click(toggle)
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
     expect(toggle).toHaveAttribute('aria-controls')
-    expect(toggle).toHaveTextContent('Hide 2 more')
+    expect(toggle).toHaveTextContent('Hide 2 More')
     const list = screen.getByTestId('artifact-html-diagnostic-list')
     expect(list.closest('[role="status"]')).toBeNull()
     expect(list).toHaveTextContent('Line 3: Unsupported style property "backdrop-filter".')
@@ -1046,7 +1046,7 @@ describe('ArtifactHtmlPreview', () => {
     ).join('\n')
     setBytes(encoder.encode(`<style>\n${overflowLines}\n</style><p>Overflow</p>`))
     const overflowToggle = await screen.findByTestId('artifact-html-diagnostic-toggle')
-    expect(overflowToggle).toHaveTextContent(`(+${HTML_PREVIEW_LIMITS.maxDiagnostics + 2} more)`)
+    expect(overflowToggle).toHaveTextContent(`(+${HTML_PREVIEW_LIMITS.maxDiagnostics + 2} More)`)
     fireEvent.click(overflowToggle)
     expect(screen.getByTestId('artifact-html-diagnostic-list')).toHaveTextContent('… and 3 more.')
   })
@@ -1061,7 +1061,7 @@ describe('ArtifactHtmlPreview', () => {
     const markup = '<style>@media (prefers-reduced-motion: no-preference) { .box { transition: opacity 200ms ease; } }</style><div class="box">Box</div>'
     render(() => <ArtifactHtmlPreviewSurface bytes={new TextEncoder().encode(markup)} visible />)
     await waitFor(() => expect(previewRoot().querySelector('.box')).not.toBeNull())
-    expect(screen.queryByRole('button', { name: 'Run preview' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Run Preview' })).toBeNull()
     expect(previewRoot().textContent).toContain('transition: none !important')
   })
 
@@ -1098,11 +1098,11 @@ describe('ArtifactHtmlPreview', () => {
     render(() => <ArtifactHtmlPreviewSurface bytes={bytes()} visible />)
     expect(await screen.findByTestId('artifact-html-diagnostic')).toHaveTextContent('Preview may look different')
     expect(previewRoot().textContent).not.toContain('transition: none !important')
-    fireEvent.click(screen.getByRole('button', { name: 'Run preview' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Run Preview' }))
     await screen.findByText('Preview running.')
     setBytes(encoder.encode(`${markup}<script src="remote.js"></script>`))
     await waitFor(() => expect(screen.getByTestId('artifact-html-diagnostic')).toHaveTextContent('Only inline'))
-    expect(screen.queryByRole('button', { name: 'Run preview' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Run Preview' })).toBeNull()
   })
 
   it('projects static and animated PNG, GIF, and WebP data URIs as blob URLs and rejects malformed containers', async () => {

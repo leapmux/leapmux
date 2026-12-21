@@ -148,7 +148,7 @@ describe('AgentInputQueue', () => {
       ],
     })
     const row = within(screen.getByTestId('queued-input-held'))
-    expect(row.queryByRole('button', { name: 'Recover login' })).toBeNull()
+    expect(row.queryByRole('button', { name: 'Recover Login' })).toBeNull()
     expect(handlers.onRetry).not.toHaveBeenCalled()
     expect(handlers.onSteer).not.toHaveBeenCalled()
   })
@@ -162,7 +162,7 @@ describe('AgentInputQueue', () => {
     })
     const row = within(screen.getByTestId('queued-input-uncertain'))
     expect(row.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
-    expect(row.queryByRole('button', { name: 'Recover login' })).toBeNull()
+    expect(row.queryByRole('button', { name: 'Recover Login' })).toBeNull()
     expect(handlers.onRetry).not.toHaveBeenCalled()
   })
   it('labels an awaiting-echo row and disables its actions', () => {
@@ -1316,8 +1316,8 @@ describe('AgentInputQueue with the queue store', () => {
       item('sent'),
       item('later', { scheduledAt: FUTURE, reorderSegment: 2 }),
     ], { processRecovery: recovery })
-    expect(within(screen.getByTestId('queued-input-sent')).queryByRole('button', { name: 'Recover login' })).toBeNull()
-    expect(within(screen.getByTestId('queued-input-later')).queryByRole('button', { name: 'Recover login' })).toBeNull()
+    expect(within(screen.getByTestId('queued-input-sent')).queryByRole('button', { name: 'Recover Login' })).toBeNull()
+    expect(within(screen.getByTestId('queued-input-later')).queryByRole('button', { name: 'Recover Login' })).toBeNull()
     queue.apply([
       item('sent', { error: 'Held for login' }),
     ], { pauseReason: AgentInputQueuePauseReason.PROCESS_RECOVERY })

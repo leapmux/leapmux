@@ -300,7 +300,7 @@ export const SshAuthSettingRow: Component = () => {
               >
                 <span class={styles.buttonContent}>
                   <Icon icon={Lock} size="xs" aria-hidden="true" />
-                  <span>Lock now</span>
+                  <span>Lock Now</span>
                 </span>
               </button>
             </div>

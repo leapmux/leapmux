@@ -26,6 +26,6 @@ test.describe('authentication storage independence', () => {
 
     await logoutViaUI(page)
     await page.goto('/')
-    await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Sign In' })).toBeVisible()
   })
 })

@@ -132,7 +132,7 @@ async function connectSshHostViaDialog(
   await expect(dialog.getByTestId('ssh-host-target-input')).toHaveValue(alias)
   await dialog.getByTestId('ssh-host-display-name-input').fill(displayName)
   if (options.transport) {
-    await dialog.getByText('Advanced options').click()
+    await dialog.getByText('Advanced Options').click()
     await dialog.getByRole('radio', { name: options.transport }).click()
     await dialog.getByTestId('ssh-host-auto-connect').check()
   }
@@ -602,12 +602,12 @@ test.describe('SSH hosts (UI and CLI)', () => {
     const row = await openSshRowMenu(section, name)
     await row.getByRole('menuitem', { name: 'Reconnect SSH', exact: true }).click()
 
-    const retryByRole = page.getByRole('button', { name: `Retry now for ${name}`, exact: true })
+    const retryByRole = page.getByRole('button', { name: `Retry Now for ${name}`, exact: true })
     const subtitle = section.getByTestId('ssh-host-subtitle').filter({ has: retryByRole })
     const retry = subtitle.locator('button:visible').and(retryByRole)
     const stage = subtitle.getByTestId('ssh-host-stage')
     await expect(stage).toContainText(missingProxy)
-    await expect(retry).toHaveText('Retry now')
+    await expect(retry).toHaveText('Retry Now')
     await retry.scrollIntoViewIfNeeded()
     await expect(retry).toBeInViewport({ ratio: 1 })
     const list = section.getByTestId('worker-list')
@@ -668,14 +668,14 @@ test.describe('SSH hosts (UI and CLI)', () => {
         json: { code: 'not_found', message: 'Missing test registration' },
       })
     })
-    const dialog = page.getByRole('dialog', { name: 'Reset SSH Worker registration?' })
+    const dialog = page.getByRole('dialog', { name: 'Reset SSH worker registration?', exact: true })
     const review = async () => {
       await force()
       await expect(dialog).toBeVisible()
       await expect(dialog).toContainText(name)
       await expect(dialog).toContainText('ends its running agents and shells')
       await expect(dialog).toContainText('may stay stopped')
-      const reset = dialog.getByRole('button', { name: 'Reset registration', exact: true })
+      const reset = dialog.getByRole('button', { name: 'Reset Registration', exact: true })
       await reset.focus()
       await page.keyboard.down('Enter')
       await page.keyboard.down('Enter')
@@ -1432,7 +1432,7 @@ zeroGatewayTest.describe('SSH hosts (zero gateways)', () => {
     await expect(dialog.getByTestId('ssh-cli-auth-command')).toContainText('leapmux auth login --hub')
     await expect(dialog.getByTestId('ssh-cli-bridge-command')).toContainText('leapmux ssh bridge <host>')
 
-    // Clicking "Register a worker..." swaps cleanly to Register worker (single modal).
+    // Clicking "Register a Worker…" swaps cleanly to Register worker (single modal).
     await dialog.getByTestId('worker-setup-register-worker').click()
     await expect(dialog).toHaveCount(0)
     const registerDialog = page.locator('dialog[aria-label="Register worker"]')

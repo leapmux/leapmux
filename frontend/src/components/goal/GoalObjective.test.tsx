@@ -61,7 +61,7 @@ describe('GoalObjective', () => {
     const box = getByTestId('goal-objective')
     statesLayout(box, 200, 84)
     triggerResizeObserversSync()
-    expect(getByTestId('goal-objective-toggle').textContent).toBe('Show more')
+    expect(getByTestId('goal-objective-toggle').textContent).toBe('Show More')
     expect(box.classList.contains(styles.bodyFaded)).toBe(true)
   })
 
@@ -107,7 +107,7 @@ describe('GoalObjective', () => {
     expect(box.classList.contains(styles.bodyClamped)).toBe(false)
     expect(box.classList.contains(styles.bodyFaded)).toBe(false)
     const toggle = getByTestId('goal-objective-toggle')
-    expect(toggle.textContent).toBe('Show less')
+    expect(toggle.textContent).toBe('Show Less')
 
     fireEvent.click(toggle)
     expect(box.classList.contains(styles.bodyClamped)).toBe(true)

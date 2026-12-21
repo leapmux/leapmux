@@ -189,7 +189,7 @@ async function expectRecoveryInput(context: ManagedNativeScenarioContext) {
 async function openRecoveryDialog(context: NativeScenarioContext, workerName = 'Native startup test'): Promise<Locator> {
   const warning = context.page.getByTestId('queue-pause-banner').filter({ visible: true })
   await expect(warning).toHaveCount(1)
-  const button = warning.getByRole('button', { name: 'Recover login', exact: true })
+  const button = warning.getByRole('button', { name: 'Recover Login', exact: true })
   await button.click()
   const dialog = context.page.getByTestId('input-recovery-dialog')
   await expect(dialog).toBeVisible()
@@ -199,13 +199,13 @@ async function openRecoveryDialog(context: NativeScenarioContext, workerName = '
   await expect(dialog).toContainText('Failed or uncertain inputs won’t be retried.')
   await expect(dialog.getByRole('radio', { name: /This Tab/ })).toBeChecked()
   await expect(dialog.getByTestId('input-recovery-summary')).toContainText(`1 Codex tab on ${workerName}`)
-  await expect(dialog.getByRole('button', { name: 'Recover login', exact: true })).toBeEnabled()
+  await expect(dialog.getByRole('button', { name: 'Recover Login', exact: true })).toBeEnabled()
   return dialog
 }
 
 /** Approve the captured processes and wait for their individual results. */
 async function approveRecovery(dialog: Locator, recovered = 1, total = 1): Promise<void> {
-  await dialog.getByRole('button', { name: 'Recover login', exact: true }).click()
+  await dialog.getByRole('button', { name: 'Recover Login', exact: true }).click()
   await expect(dialog.getByTestId('input-recovery-result-summary')).toHaveText(`Recovered ${recovered} of ${total} Codex ${total === 1
     ? 'tab'
     : 'tabs'}.`)
@@ -365,7 +365,7 @@ codexTest('retains the input while signed out and delivers it after the login', 
     const retained = await expectRecoveryInput(context)
     expect(isAlive(stalePid), 'the old runtime remains alive until approval').toBe(true)
     const signedOutDialog = await openRecoveryDialog(context)
-    await signedOutDialog.getByRole('button', { name: 'Recover login', exact: true }).click()
+    await signedOutDialog.getByRole('button', { name: 'Recover Login', exact: true }).click()
     await expect(signedOutDialog.getByTestId('input-recovery-result-summary')).toHaveText('Recovered 0 of 1 Codex tab.')
     await expect(signedOutDialog.getByTestId('input-recovery-results')).toContainText('Sign in on Native startup test')
     await signedOutDialog.getByRole('button', { name: 'Done', exact: true }).click()
@@ -704,7 +704,7 @@ codexTest('recovers only the approved batch across workers and requires approval
         expect(geometry.height).toBeLessThan(geometry.viewportHeight)
         expect(geometry.scrollHeight).toBeGreaterThan(geometry.height)
         expect(geometry.scrollTop).toBeGreaterThan(0)
-        expect(geometry.buttons.map(button => button.text)).toEqual(['Cancel', 'Recover login'])
+        expect(geometry.buttons.map(button => button.text)).toEqual(['Cancel', 'Recover Login'])
         for (const button of geometry.buttons) {
           expect(button.top, `${button.text} stays above the viewport bottom`).toBeGreaterThanOrEqual(0)
           expect(button.bottom, `${button.text} remains visible in the short viewport`).toBeLessThanOrEqual(geometry.viewportHeight)
@@ -832,7 +832,7 @@ codexTest('preserves the queued prompt when a restart still needs login', async 
     expect((await expectRecoveryInput(context)).id).toBe(held.id)
     const signedOut = singleCodexPid(worker.dataDir, wrapper.directory)
     expect(signedOut).not.toBe(old)
-    await expect(page.getByRole('button', { name: 'Recover login' })).toHaveCount(1)
+    await expect(page.getByRole('button', { name: 'Recover Login' })).toHaveCount(1)
     auth.login(CODEX_AUTH_SAME_ACCOUNT)
     const alreadyDelivered = (await modelScript.status()).requests.length
     const index = await modelScript.queue(nativeTextStep(context, 'The held prompt completed.'))
@@ -958,12 +958,12 @@ codexTest('recovers login on this Worker from the queue warning', async ({ authe
 
       remote.auth.logout()
       const signedOut = await openRecoveryDialog(remote.context, 'Laptop')
-      await signedOut.getByRole('button', { name: 'Recover login', exact: true }).click()
+      await signedOut.getByRole('button', { name: 'Recover Login', exact: true }).click()
       await expect(signedOut.getByTestId('input-recovery-result-summary')).toHaveText('Recovered 0 of 1 Codex tab.')
-      await expect(signedOut.getByTestId('input-recovery-results')).toContainText('Sign in on Laptop, then choose Recover login again.')
+      await expect(signedOut.getByTestId('input-recovery-results')).toContainText('Sign in on Laptop, then choose Recover Login again.')
       await signedOut.getByRole('button', { name: 'Done' }).click()
       await expect(signedOut).toBeHidden()
-      await expect(warning.getByRole('button', { name: 'Recover login', exact: true })).toBeVisible()
+      await expect(warning.getByRole('button', { name: 'Recover Login', exact: true })).toBeVisible()
       expect((await expectRecoveryInput(remote.context)).id).toBe(retained.id)
       expect(await recoveryRequests()).toBe(3)
       expect(isAlive(remotePid)).toBe(false)
@@ -1009,7 +1009,7 @@ codexTest.describe('login recovery on a phone', () => {
       const before = codexProcessIds(local.worker.dataDir, local.wrapper.directory)
       await page.setViewportSize({ width: 320, height: 440 })
       const warning = page.getByTestId('queue-pause-banner').filter({ visible: true })
-      await warning.getByRole('button', { name: 'Recover login' }).tap()
+      await warning.getByRole('button', { name: 'Recover Login' }).tap()
       const dialog = page.getByTestId('input-recovery-dialog')
       await dialog.getByRole('radio', { name: /This Worker/ }).tap()
       await dialog.getByText('View affected tabs').tap()
@@ -1044,7 +1044,7 @@ codexTest.describe('login recovery on a phone', () => {
       await boxes.last().tap()
       await expect(dialog.getByTestId('input-recovery-summary')).toContainText('1 excluded')
       await expectRestartThemes(dialog)
-      await expect(dialog.getByRole('button', { name: 'Recover login' })).toBeInViewport()
+      await expect(dialog.getByRole('button', { name: 'Recover Login' })).toBeInViewport()
       await dialog.getByRole('button', { name: 'Cancel' }).tap()
       expect(codexProcessIds(local.worker.dataDir, local.wrapper.directory)).toEqual(before)
     })

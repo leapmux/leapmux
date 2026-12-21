@@ -232,7 +232,7 @@ describe('CeremonyLayout', () => {
 
     // BrowserSignIn, not the ContinueInBrowser fallback HubPage would take
     // without the slot.
-    expect(await screen.findByRole('button', { name: 'Sign in with your browser' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Sign In with Your Browser' })).toBeInTheDocument()
     expect(screen.queryByText('Continue in your browser')).toBeNull()
   })
 
@@ -286,7 +286,7 @@ describe('CeremonyLayout', () => {
     await vi.waitFor(() => expect(router.auth().loading()).toBe(false))
     const read = deferred<GetCurrentUserResponse>()
     getCurrentUser.mockReturnValueOnce(read.promise)
-    fireEvent.click(await screen.findByRole('button', { name: 'Sign in with your browser' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign In with Your Browser' }))
     result.resolve({ ok: true, failure: '' })
     await vi.waitFor(() => expect(getCurrentUser).toHaveBeenCalledTimes(2))
     return { ...router, read }

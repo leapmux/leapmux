@@ -185,7 +185,7 @@ export const SetGoalDialog: Component<SetGoalDialogProps> = (props) => {
           disabled={!ready() || submitting()}
           onClick={() => void triggerSend?.()}
         >
-          Set goal
+          Set Goal
         </button>
       </footer>
     </Dialog>

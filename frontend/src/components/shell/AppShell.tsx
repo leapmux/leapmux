@@ -1677,7 +1677,7 @@ export const AppShell: Component = () => {
       body: path,
       sourceTabTitle: undefined,
       destination: {
-        label: 'View folders',
+        label: 'View Folders',
         run: () => {
           if (current() && isWorkspaceMutatableById(workspaceId)) {
             launcher.open('agent', {
@@ -1742,7 +1742,7 @@ export const AppShell: Component = () => {
           body: formatErrorMessage(error, 'The pin request failed.'),
           sourceTabTitle: undefined,
           destination: {
-            label: 'Retry pin',
+            label: 'Retry Pin',
             run: () => void retry(),
           },
         }, error)

@@ -358,8 +358,8 @@ export const AddTunnelDialog: Component<AddTunnelDialogProps> = (props) => {
             >
               <Show when={verifying()}><Spinner /></Show>
               {trust().kind === 'needsFirstContact'
-                ? 'Trust Worker on first contact'
-                : 'Verify Worker key'}
+                ? 'Trust Worker on First Contact'
+                : 'Verify Worker Key'}
             </button>
           </Show>
         </footer>

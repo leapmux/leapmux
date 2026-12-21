@@ -1329,14 +1329,14 @@ describe('tabBar mobile variant', () => {
   it('the sheet header counts tabs, with a singular form for one', () => {
     const two = renderMobileTabBar(twoTabs(), `${TabType.AGENT}:a1`)
     fireEvent.click(screen.getByTestId('tab-chip'))
-    expect(screen.getByTestId('tab-sheet-title')).toHaveTextContent('2 Tabs')
+    expect(screen.getByTestId('tab-sheet-title')).toHaveTextContent('2 tabs')
     two.view.unmount()
 
     renderMobileTabBar([
       makeTab(TabType.AGENT, 'a1', 'Agent Olivia'),
     ], `${TabType.AGENT}:a1`)
     fireEvent.click(screen.getByTestId('tab-chip'))
-    expect(screen.getByTestId('tab-sheet-title')).toHaveTextContent('1 Tab')
+    expect(screen.getByTestId('tab-sheet-title')).toHaveTextContent('1 tab')
   })
 
   it('renders the chip instead of the strip, with the active tab and the count', () => {
@@ -2044,7 +2044,7 @@ it('keeps focus inside the open mobile sheet after deleting its selected local d
   ))
   fireEvent.click(screen.getByTestId('tab-chip'))
   const sheet = within(screen.getByTestId('tab-sheet'))
-  expect(sheet.getByTestId('tab-sheet-title')).toHaveTextContent('3 Tabs')
+  expect(sheet.getByTestId('tab-sheet-title')).toHaveTextContent('3 tabs')
   const row = sheet.getByRole('tab', { name: 'New tab' })
   await waitFor(() => expect(row).toHaveFocus())
   fireEvent.keyDown(row, { key: 'Delete' })
@@ -2088,7 +2088,7 @@ it('offers frozen recovery in the mobile sheet with a hidden pending Browser lau
   ))
   fireEvent.click(screen.getByTestId('tab-chip'))
   const sheet = within(screen.getByTestId('tab-sheet'))
-  expect(sheet.getByTestId('tab-sheet-title')).toHaveTextContent('0 Tabs')
+  expect(sheet.getByTestId('tab-sheet-title')).toHaveTextContent('0 tabs')
   const pending = sheet.getByRole('heading', { name: 'Pending launches 1' })
   expect(pending).toBeVisible()
   expect(pending.querySelector('.badge[data-variant="secondary"]')).toHaveTextContent('1')
@@ -2096,7 +2096,7 @@ it('offers frozen recovery in the mobile sheet with a hidden pending Browser lau
   expect(sheet.getByText(/Host Worker: host/)).toBeVisible()
   expect(sheet.getByText(/Network Worker: route/)).toBeVisible()
   expect(sheet.queryByText('Scratch')).toBeNull()
-  fireEvent.click(sheet.getByRole('button', { name: 'Retry same launch' }))
+  fireEvent.click(sheet.getByRole('button', { name: 'Retry Same Launch' }))
   expect(retry).toHaveBeenCalledOnce()
 })
 

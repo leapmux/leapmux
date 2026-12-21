@@ -207,11 +207,11 @@ describe('ArtifactDelimitedTable', () => {
 
     render(() => <ArtifactDelimitedTable table={table} workerId="worker" revisionId="long-csv" inline />)
     expect(screen.getAllByRole('row')).toHaveLength(13) // 1 header + 12 body rows
-    const expandButton = screen.getByRole('button', { name: 'Show all 16 rows' })
+    const expandButton = screen.getByRole('button', { name: 'Show All 16 Rows' })
     fireEvent.click(expandButton)
     expect(screen.getAllByRole('row')).toHaveLength(17) // 1 header + 16 body rows
 
-    fireEvent.click(screen.getByRole('button', { name: 'Show fewer rows' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Show Fewer Rows' }))
     expect(screen.getAllByRole('row')).toHaveLength(13)
   })
 })

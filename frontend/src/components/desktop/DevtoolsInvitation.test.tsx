@@ -78,7 +78,7 @@ describe('DevtoolsInvitation', () => {
       }),
     })
     render(() => <DevtoolsInvitation ready={true} />)
-    const setUpBtn = await screen.findByRole('button', { name: 'Set up' })
+    const setUpBtn = await screen.findByRole('button', { name: 'Set Up' })
     fireEvent.click(setUpBtn)
 
     await screen.findByText(/Developer tools set up/)
@@ -119,7 +119,7 @@ describe('DevtoolsInvitation', () => {
       }),
     }))
     render(() => <DevtoolsInvitation ready={true} />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Set up' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Set Up' }))
     await screen.findByText('Set up with 1 issue.')
   })
 
@@ -133,7 +133,7 @@ describe('DevtoolsInvitation', () => {
       ],
     }))
     render(() => <DevtoolsInvitation ready={true} />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Set up' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Set Up' }))
     await screen.findByText('/saved')
     expect(screen.getByText('/original')).toBeInTheDocument()
     expect(screen.getByText('Check permissions')).toBeInTheDocument()
@@ -157,7 +157,7 @@ describe('DevtoolsInvitation', () => {
       applyError: 'Could not set up coding agents.',
     }))
     render(() => <DevtoolsInvitation ready={true} />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Set up' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Set Up' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not set up coding agents.')
     expect(mocks.setDevtools).toHaveBeenCalledExactlyOnceWith(
       { terminal: true, agents: true, expectedDestinationId: 'local' },
@@ -199,7 +199,7 @@ describe('DevtoolsInvitation', () => {
       terminalConfigured: true,
     }))
     render(() => <DevtoolsInvitation ready={true} />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Set up' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Set Up' }))
     await screen.findByText(/Open a new terminal/)
     expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()
   })
@@ -215,7 +215,7 @@ describe('DevtoolsInvitation', () => {
       mocks.claimSetupSuggestion.mockResolvedValueOnce({ claimed: false })
       render(() => <DevtoolsInvitation ready={true} />)
       await waitFor(() => expect(mocks.claimSetupSuggestion).toHaveBeenCalledTimes(2))
-      expect(screen.queryByRole('button', { name: 'Set up' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Set Up' })).toBeNull()
     }
     finally {
       warn.mockRestore()
@@ -224,12 +224,12 @@ describe('DevtoolsInvitation', () => {
 
   it('dismisses on Not now and hides on trust-scope abort', async () => {
     const { unmount } = render(() => <DevtoolsInvitation ready={true} />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Not now' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Not Now' }))
     expect(screen.queryByRole('complementary', { name: 'Developer tools invitation' })).not.toBeInTheDocument()
     unmount()
 
     render(() => <DevtoolsInvitation ready={true} />)
-    await screen.findByRole('button', { name: 'Set up' })
+    await screen.findByRole('button', { name: 'Set Up' })
     scopeController.abort()
     await waitFor(() => expect(screen.queryByRole('complementary', { name: 'Developer tools invitation' })).not.toBeInTheDocument())
   })
@@ -245,7 +245,7 @@ describe('DevtoolsInvitation', () => {
     })
 
     render(() => <DevtoolsInvitation ready={true} />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Set up' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Set Up' }))
 
     await waitFor(() => expect(capturedSignal).toBeDefined())
     expect(capturedSignal?.aborted).toBe(false)
@@ -270,7 +270,7 @@ describe('DevtoolsInvitation', () => {
     })
 
     render(() => <DevtoolsInvitation ready={true} />)
-    const setUpBtn = await screen.findByRole('button', { name: 'Set up' })
+    const setUpBtn = await screen.findByRole('button', { name: 'Set Up' })
     expect(mocks.claimSetupSuggestion).toHaveBeenCalledWith(expect.objectContaining({
       signal: expect.any(AbortSignal),
     }))
@@ -303,7 +303,7 @@ describe('DevtoolsInvitation', () => {
     }))
 
     render(() => <DevtoolsInvitation ready={true} />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Set up' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Set Up' }))
     await screen.findByText('Developer tools set up.')
     expect(screen.getByText('Check Fish configuration')).toBeInTheDocument()
   })

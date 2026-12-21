@@ -87,11 +87,11 @@ describe('NewWorkspaceDialog', () => {
   it('freezes an unknown result and warns before abandoning it', () => {
     const props = renderDialog({ uncertain: true, error: 'No reply' })
     expect(screen.getByLabelText('Title')).toBeDisabled()
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh list' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh List' }))
     expect(props.onRefresh).toHaveBeenCalledOnce()
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(props.onClose).not.toHaveBeenCalled()
-    fireEvent.click(screen.getByRole('button', { name: 'Abandon retry' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Abandon Retry' }))
     expect(props.onClose).toHaveBeenCalledOnce()
   })
 

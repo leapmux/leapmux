@@ -166,7 +166,7 @@ test.describe('control CLI notify', () => {
         '--worker',
         leapmuxServer.workerId,
       ])).toMatchObject({ workspace_id: workspaceId, worker_id: leapmuxServer.workerId })
-      await notificationToast(page, 'Review workspace').getByRole('button', { name: 'Open workspace' }).click()
+      await notificationToast(page, 'Review workspace').getByRole('button', { name: 'Open Workspace' }).click()
       await expect(workspaceRow(page, workspaceId)).toHaveAttribute('data-active', 'true')
     })
   })

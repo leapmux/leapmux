@@ -121,7 +121,7 @@ codexTest.describe('Codex images in tool results', () => {
         const occurrence = visibleOnly(page.locator('[data-artifact-title="Generated image"]'))
         await expect(occurrence).toHaveCount(1)
         // The image becomes an artifact when the user asks for it, and its tab then opens.
-        await occurrence.getByRole('button', { name: 'Turn into artifact' }).click()
+        await occurrence.getByRole('button', { name: 'Turn into Artifact' }).click()
         const reader = visibleOnly(page.getByRole('region', { name: 'Generated image' }))
         await expect(reader.getByRole('img')).toBeVisible()
         await expect(reader).toHaveAttribute('data-artifact-revision', /\S/)

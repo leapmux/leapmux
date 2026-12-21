@@ -154,7 +154,7 @@ export function createAgentInputRecoveryOperations(deps: {
       if (!applyRecoverySnapshot(deps.store, agentId, snapshot))
         return check
       if (snapshot.processRecovery)
-        return `Sign in on ${workerName}, then choose Recover login again.`
+        return `Sign in on ${workerName}, then choose Recover Login again.`
     }
     catch {
       // A failed read cannot change a known failure into a success.
@@ -206,7 +206,7 @@ export function createAgentInputRecoveryOperations(deps: {
             target,
             status: 'failed',
             message: snapshot.processRecovery
-              ? `Sign in on ${workerName}, then choose Recover login again.`
+              ? `Sign in on ${workerName}, then choose Recover Login again.`
               : `Check the startup error and the queue on ${workerName}.`,
           }
         }

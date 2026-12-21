@@ -51,7 +51,7 @@ export const WorkspaceCenterFallback: Component<WorkspaceCenterFallbackProps> = 
                 <>
                   <Show when={!props.bootstrapTimedOut}><span role="status">Workspace created. Waiting for its layout.</span></Show>
                   <Show when={retry().error()}>{message => <span role="alert">{message()}</span>}</Show>
-                  <button class="outline" disabled={retry().busy()} onClick={() => void retry().run()}>Retry load</button>
+                  <button class="outline" disabled={retry().busy()} onClick={() => void retry().run()}>Retry Load</button>
                 </>
               )}
             </Show>

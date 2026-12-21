@@ -42,7 +42,7 @@ describe('DesktopResetRecovery', () => {
     expect(banner).toHaveAttribute('data-variant', 'warning')
     expect(banner).toHaveTextContent('Retry the tunnel action to finish the desktop tunnel reset. Retry desktop cleanup to finish stopping the local Worker.')
 
-    const button = screen.getByRole('button', { name: 'Retry desktop cleanup' })
+    const button = screen.getByRole('button', { name: 'Retry Desktop Cleanup' })
     fireEvent.click(button)
     expect(button).toBeDisabled()
     expect(button).toHaveTextContent('Retrying...')
@@ -57,11 +57,11 @@ describe('DesktopResetRecovery', () => {
     mockAuth.retry.mockRejectedValueOnce(new Error('sidecar unavailable'))
 
     render(() => <DesktopResetRecovery />)
-    const button = screen.getByRole('button', { name: 'Retry desktop cleanup' })
+    const button = screen.getByRole('button', { name: 'Retry Desktop Cleanup' })
     fireEvent.click(button)
 
     await vi.waitFor(() => expect(button).not.toBeDisabled())
-    expect(button).toHaveTextContent('Retry desktop cleanup')
+    expect(button).toHaveTextContent('Retry Desktop Cleanup')
     expect(screen.getByTestId('desktop-reset-recovery')).toBeInTheDocument()
   })
 })

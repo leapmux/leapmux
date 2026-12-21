@@ -293,8 +293,8 @@ export const TerminalLaunchFields: Component<TerminalLaunchFieldsProps> = (props
               data-testid="launch-terminal"
             >
               {hasInitialCommand()
-                ? 'Run in terminal'
-                : 'Open terminal'}
+                ? 'Run in Terminal'
+                : 'Open Terminal'}
             </button>
           </>
         )}

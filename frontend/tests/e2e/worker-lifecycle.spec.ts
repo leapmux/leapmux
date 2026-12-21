@@ -89,8 +89,9 @@ async function privateWorker(hub: ServerInfo, name: string, markers: Record<stri
       await stopProcess(proc)
       await expect.poll(() => listOnlineWorkerIDsViaAPI(hub.hubUrl, hub.adminToken)).not.toContain(workerId)
     },
-    async relaunch() {
+    async relaunch(previousChildPid: number) {
       await expect.poll(() => proc.exitCode).toBe(0)
+      expect(isAlive(previousChildPid)).toBe(false)
       expect(isAlive(proc.pid!)).toBe(false)
       proc = await spawnWorkerProcess({ ...options, hubUrl: hub.hubUrl })
       await expect.poll(() => listOnlineWorkerIDsViaAPI(hub.hubUrl, hub.adminToken)).toContain(workerId)
@@ -129,6 +130,33 @@ async function menu(page: Page, workerId: string) {
   return { row, trigger }
 }
 
+for (const hasTouch of [false, true]) {
+  test.describe(hasTouch ? 'touch menu' : 'keyboard menu', () => {
+    test.use({ hasTouch })
+    test('aligns the disabled reason with the Worker action and keeps it readable', async ({ page, leapmuxServer: hub }) => {
+      await openAppAs(page, hub.adminToken)
+      await waitForWorkerPin(page, hub, hub.workerId)
+      if (hasTouch) {
+        await page.setViewportSize({ width: 360, height: 640 })
+        await page.getByRole('button', { name: 'Toggle workspaces' }).tap()
+      }
+      const { row } = await menu(page, hub.workerId)
+      const action = row.getByTestId('worker-menu-restart')
+      const reason = row.getByRole('status').filter({ hasText: 'shares a process' })
+      await expect(action).toBeDisabled()
+      await expect(reason).toBeInViewport({ ratio: 1 })
+      const label = await action.evaluate((el) => {
+        const style = getComputedStyle(el)
+        return { inset: style.paddingInlineStart, size: style.fontSize, color: style.color }
+      })
+      await expect(reason).toHaveCSS('padding-inline-start', label.inset)
+      await expect(reason).toHaveCSS('font-size', label.size)
+      await expect(reason).not.toHaveCSS('color', label.color)
+      expect(await reason.evaluate(el => el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight)).toBe(true)
+    })
+  })
+}
+
 async function review(page: Page, workerId: string, action = 'restart') {
   const { row, trigger } = await menu(page, workerId)
   const item = row.getByTestId(`worker-menu-${action}`)
@@ -140,6 +168,10 @@ async function review(page: Page, workerId: string, action = 'restart') {
   const dialog = page.getByTestId('worker-lifecycle-dialog')
   const confirm = dialog.getByTestId('worker-lifecycle-confirm')
   await expect(confirm).toBeEnabled()
+  const title = action === 'stop'
+    ? 'Stop worker'
+    : 'Restart worker'
+  await expect(dialog.getByRole('heading', { name: title, exact: true })).toBeVisible()
   return { dialog, confirm, trigger }
 }
 
@@ -249,6 +281,11 @@ test('reviews every workspace and replaces only the selected process after a fre
           const size = page.viewportSize()!
           await page.setViewportSize({ width: 360, height: 640 })
           await expectRestartFits(dialog)
+          const id = dialog.getByText(workerId, { exact: true })
+          await expect(id).toBeVisible()
+          const route = dialog.getByText('Foreground', { exact: true })
+          const routeBox = await route.boundingBox()
+          expect((await id.boundingBox())!.y).toBeGreaterThanOrEqual(routeBox!.y + routeBox!.height)
           await testInfo.attach('worker-narrow', { body: await dialog.screenshot(), contentType: 'image/png' })
           await page.setViewportSize(size)
           await expect(trigger).toBeVisible()
@@ -283,6 +320,7 @@ test('reviews every workspace and replaces only the selected process after a fre
           const from = selected.output.mark()
           await confirm.click()
           await expect(dialog).toContainText('Worker restarted.')
+          await expect(dialog.getByRole('heading', { name: 'Restart result', exact: true })).toBeVisible()
           await modelScript.releaseGateIfHeld(gate)
           expect(requests(selected.output, from, 'ApplyWorkerLifecycle')).toHaveLength(1)
           const fresh = selected.status()
@@ -332,9 +370,9 @@ test.describe('empty Worker', () => {
       await test.info().attach('worker-stop', { body: await dialog.screenshot({ animations: 'disabled' }), contentType: 'image/png' })
       await confirm.tap()
       await expect(dialog).toContainText(/Stop accepted|unconfirmed/)
+      await expect(dialog.getByRole('heading', { name: /^Stop (?:result|unconfirmed)$/ })).toBeVisible()
       await expect.poll(() => listOnlineWorkerIDsViaAPI(hub.hubUrl, hub.adminToken)).not.toContain(workerId)
-      expect(isAlive(old.pid)).toBe(false)
-      await worker.relaunch()
+      await worker.relaunch(old.pid)
       expect(worker.status().attempt).not.toBe(old.attempt)
     }
     finally {
@@ -405,6 +443,7 @@ for (const scenario of ['accepted', 'refused'] as const) {
           expect(worker.status()).toEqual(before)
           await page.clock.fastForward(240001)
           await expect(dialog).toContainText('unconfirmed')
+          await expect(dialog.getByRole('heading', { name: 'Restart unconfirmed', exact: true })).toBeVisible()
           await expect(dialog).not.toContainText('Worker restarted')
         }
         else {

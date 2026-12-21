@@ -335,13 +335,13 @@ describe('AccountEmail verification', () => {
     expect(await screen.findByText(/verify this address in your browser/i)).toBeInTheDocument()
     expect(container.querySelector('input[name="website"]')).not.toBeInTheDocument()
     expect(screen.queryByTestId('verify-email-resend')).not.toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Open in browser' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Open in Browser' }))
     expect(mockOpenHubPage).toHaveBeenCalledWith('/verify-email')
   })
 
   it('offers a resend for an unverified address', async () => {
     const { container } = renderRouted()
-    const resend = await screen.findByRole('button', { name: 'Resend code' })
+    const resend = await screen.findByRole('button', { name: 'Resend Code' })
     expect(container.querySelector('input[name="website"]')).toBeInTheDocument()
 
     fireEvent.click(resend)
@@ -358,7 +358,7 @@ describe('AccountEmail verification', () => {
     mockUser.mockReturnValue(verified)
     renderRouted()
     await screen.findByLabelText('New Email')
-    expect(screen.queryByRole('button', { name: 'Resend code' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Resend Code' })).not.toBeInTheDocument()
   })
 
   // No SMTP means no code can arrive, so a control that promises one is a dead
@@ -367,7 +367,7 @@ describe('AccountEmail verification', () => {
     setSystemInfoMock({ emailEnabled: false })
     renderRouted()
     await screen.findByLabelText('New Email')
-    expect(screen.queryByRole('button', { name: 'Resend code' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Resend Code' })).not.toBeInTheDocument()
   })
 
   it('specifies the pending address while one is outstanding', async () => {

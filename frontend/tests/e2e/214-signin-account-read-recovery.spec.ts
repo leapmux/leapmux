@@ -123,12 +123,12 @@ test.describe('sign-in account read recovery', () => {
 
     const panel = page.getByTestId('signin-recovery')
     await expect(panel).toBeVisible()
-    await panel.getByRole('button', { name: 'Sign out' }).click()
+    await panel.getByRole('button', { name: 'Sign Out' }).click()
 
     // The sign-up page comes back at its own address, signed out.
     await expect(panel).toBeHidden()
     await expect(page).toHaveURL(/\/signup(?:\?.*)?$/)
-    await expect(page.getByRole('button', { name: 'Sign up' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Sign Up' })).toBeVisible()
     expect(injection.reads.filter(read => read.injected)).toHaveLength(1)
     expect(injection.signUps()).toBe(1)
 

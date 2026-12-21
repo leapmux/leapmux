@@ -146,8 +146,6 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
   // authoritative once it lands; until then the row's seed answers, so the
   // title and the submit button never name the wrong kind on the first paint.
   const isWorktree = () => info()?.isWorktree ?? props.isWorktree
-  // The title and the submit button, named after what the delete removes.
-  const deleteLabel = () => workingTreeDeleteLabel(isWorktree())
 
   // The home dir and the path flavor behind the status block's tilde path. The
   // store is process-wide and usually already warm (the sidebar and the tile
@@ -460,7 +458,9 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
 
   return (
     <WorkerDialogShell
-      title={deleteLabel()}
+      title={isWorktree()
+        ? 'Delete worktree'
+        : 'Delete branch'}
       // Keep the modal open through deletion or Push and its refresh.
       submitting={operationPending()}
       error={error()}
@@ -488,7 +488,7 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
             />
           </Show>
           {/* The escape hatch for a refused or force-required removal, and the
-              counterpart of the last-tab dialog's "Close anyway": the tabs are
+              counterpart of the last-tab dialog's "Close Anyway": the tabs are
               still closable even if the user keeps the worktree on disk. */}
           <Show when={(removalBlockedReason() || requiresForce()) && props.tabs.length > 0}>
             <ConfirmButton
@@ -496,7 +496,7 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
               disabled={!canCloseWorktreeTabs()}
               onClick={handleCloseTabsKeepingWorktree}
             >
-              Close tabs, keep worktree
+              Close Tabs, Keep Worktree
             </ConfirmButton>
           </Show>
           {/* The spinner-in-submit pattern of DialogFormFooter, which this
@@ -516,7 +516,7 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
             data-variant="danger"
             disabled={!canSubmit()}
             {...(requiresForce()
-              ? { confirmLabel: 'Confirm force delete?' }
+              ? { confirmLabel: 'Confirm Force Delete?' }
               : {})}
             {...(removalBlockedReason()
               ? {
@@ -531,8 +531,8 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
             <Show
               when={submitting.loading()}
               fallback={requiresForce()
-                ? 'Force delete worktree'
-                : deleteLabel()}
+                ? 'Force Delete Worktree'
+                : workingTreeDeleteLabel(isWorktree())}
             >
               <Spinner />
               Deleting...
@@ -690,7 +690,7 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
           <div>
             <div class={errorText} role="alert">{message()}</div>
             <button type="button" class="outline" disabled={operationPending()} onClick={checkTabActivity}>
-              Retry activity check
+              Retry Activity Check
             </button>
           </div>
         )}

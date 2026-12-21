@@ -359,11 +359,11 @@ describe('ArtifactTabView', () => {
 
     expect(await screen.findByRole('heading', { name: 'Build archive' })).toBeVisible()
     if (origin) {
-      fireEvent.click(screen.getByRole('button', { name: 'Back to message' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Back to Message' }))
       expect(backToMessage).toHaveBeenCalledExactlyOnceWith('worker', 'fork', 3n, 'copy', expect.any(AbortSignal))
     }
     else {
-      expect(screen.queryByRole('button', { name: 'Back to message' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Back to Message' })).toBeNull()
       expect(backToMessage).not.toHaveBeenCalled()
     }
   })
@@ -703,7 +703,7 @@ describe('ArtifactTabView', () => {
     expect(section).toContainElement(header)
     expect(section).toContainElement(content)
     expect(header).toContainElement(heading)
-    expect(header).toContainElement(screen.getByRole('button', { name: 'Back to message' }))
+    expect(header).toContainElement(screen.getByRole('button', { name: 'Back to Message' }))
     expect(header).toContainElement(screen.getByRole('radio', { name: 'Preview' }))
     expect(header).not.toContainElement(bodyText)
     expect(content).toContainElement(bodyText)
@@ -1178,12 +1178,12 @@ describe('ArtifactTabView', () => {
     ))
 
     await screen.findByRole('heading', { name: 'Spec v1' })
-    expect(screen.getByRole('button', { name: 'Back to message' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Back to Message' })).toBeVisible()
 
     setAddr(rev2)
     await screen.findByText('The saved revision is unavailable.')
     expect(screen.queryByRole('heading', { name: 'Spec v1' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Back to message' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Back to Message' })).not.toBeInTheDocument()
   })
 
   it('resolves selectionDestination for non-chat artifacts without an origin agent unless archived', async () => {

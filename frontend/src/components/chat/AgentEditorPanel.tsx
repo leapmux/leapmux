@@ -1279,7 +1279,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
                         reaches a user who never looked at the banner.
 
                         The visible word stays INSIDE the accessible name
-                        ("Queue" within "Add to queue"), because a name that
+                        ("Queue" within "Add to Queue"), because a name that
                         drops the visible label breaks both a voice-control user
                         and every by-name lookup.
                       */}
@@ -1308,7 +1308,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
                       </Show>
                       <Tooltip
                         text={queuePaused()
-                          ? 'Add to queue'
+                          ? 'Add to Queue'
                           : 'Send'}
                         ariaLabel
                       >

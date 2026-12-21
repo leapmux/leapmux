@@ -346,7 +346,7 @@ export const WorkerSetupPanel: Component<WorkerSetupPanelProps> = (props) => {
                               syncConnectedLocalWorker(id)
                           }}
                         >
-                          Check again
+                          Check Again
                         </button>
                       </div>
                     </>
@@ -385,7 +385,7 @@ export const WorkerSetupPanel: Component<WorkerSetupPanelProps> = (props) => {
                     <Show when={localWorker.pending()}>
                       <Spinner size="xs" />
                     </Show>
-                    Retry local Worker
+                    Retry Local Worker
                   </button>
                 </div>
               </Match>
@@ -431,8 +431,8 @@ export const WorkerSetupPanel: Component<WorkerSetupPanelProps> = (props) => {
                       <Spinner size="xs" />
                     </Show>
                     {localWorker.enabled()
-                      ? 'Start local Worker'
-                      : 'Run local Worker on this device'}
+                      ? 'Start Local Worker'
+                      : 'Run Local Worker on This Device'}
                   </button>
                 </div>
               </Match>
@@ -452,7 +452,7 @@ export const WorkerSetupPanel: Component<WorkerSetupPanelProps> = (props) => {
                 data-testid="worker-setup-use-competing-gateway"
                 onClick={() => props.onUseCompetingGateway!(props.competingGateway!)}
               >
-                {`Use ${props.competingGateway!.name} instead`}
+                {`Use ${props.competingGateway!.name} Instead`}
               </button>
             </div>
           </Show>
@@ -471,7 +471,7 @@ export const WorkerSetupPanel: Component<WorkerSetupPanelProps> = (props) => {
                 onClick={() => props.onRegisterWorker!()}
               >
                 <Icon icon={Server} size="xs" />
-                <span>Register another machine...</span>
+                <span>Register Another Machine…</span>
               </button>
             </div>
           </Show>
@@ -502,8 +502,8 @@ export const WorkerSetupPanel: Component<WorkerSetupPanelProps> = (props) => {
                       onClick={() => props.onRegisterWorker!()}
                     >
                       {regState().variant === 'all-offline'
-                        ? 'Register another worker...'
-                        : 'Register a worker...'}
+                        ? 'Register Another Worker…'
+                        : 'Register a Worker…'}
                     </button>
                   </div>
                 </Show>
@@ -524,7 +524,7 @@ export const WorkerSetupPanel: Component<WorkerSetupPanelProps> = (props) => {
                         : ChevronRight}
                       size="xs"
                     />
-                    <span>Or bridge a single host from the CLI</span>
+                    <span>Or Bridge a Single Host from the CLI</span>
                   </button>
                   <Show when={cliOpen()}>
                     <div class={styles.disclosureBody} data-testid="ssh-cli-instructions">
@@ -535,7 +535,7 @@ export const WorkerSetupPanel: Component<WorkerSetupPanelProps> = (props) => {
                         {cmd => (
                           <CopyableCliLine
                             command={cmd()}
-                            tooltip="Copy the CLI sign-in command"
+                            tooltip="Copy the CLI Sign-In Command"
                             testId="ssh-cli-auth-command"
                             copyTestId="copy-ssh-cli-auth"
                           />
@@ -543,7 +543,7 @@ export const WorkerSetupPanel: Component<WorkerSetupPanelProps> = (props) => {
                       </Show>
                       <CopyableCliLine
                         command="leapmux ssh bridge <host>"
-                        tooltip="Copy the SSH bridge command"
+                        tooltip="Copy the SSH Bridge Command"
                         testId="ssh-cli-bridge-command"
                         copyTestId="copy-ssh-cli-bridge"
                       />
@@ -653,8 +653,8 @@ export const LocalWorkerOffer: Component<LocalWorkerOfferProps> = (props) => {
                     <Spinner size="xs" />
                   </Show>
                   {localWorker.status()?.state === 'error'
-                    ? 'Retry local Worker'
-                    : 'Run local Worker'}
+                    ? 'Retry Local Worker'
+                    : 'Run Local Worker'}
                 </button>
               </Match>
             </Switch>

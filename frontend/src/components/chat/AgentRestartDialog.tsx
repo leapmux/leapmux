@@ -116,10 +116,10 @@ export const AgentRestartDialog: Component<{ review: RestartReview }> = (props) 
   const title = () => login
     ? 'Recover login'
     : gateway
-      ? 'Restart Hermes Gateway'
+      ? 'Restart Hermes gateway'
       : done()
-        ? `${providerName} Restart Results`
-        : 'Restart Agent'
+        ? `${providerName} restart results`
+        : 'Restart agent'
   const choice = (key: RestartScope, label: string) => ({
     key,
     label: `${label}\n${check(key).checking
@@ -185,7 +185,7 @@ export const AgentRestartDialog: Component<{ review: RestartReview }> = (props) 
   }
   const primary = () => {
     if (login)
-      return 'Recover login'
+      return 'Recover Login'
     if (busy().length)
       return 'Stop Work and Restart'
     const label = gateway ? 'Gateway' : 'Tab'
@@ -376,7 +376,7 @@ export const AgentRestartDialog: Component<{ review: RestartReview }> = (props) 
       <footer class={styles.restartFooter}>
         <Show when={!done()} fallback={<button type="button" ref={finish} onClick={review.cancel}>Done</button>}>
           <Show when={reviewing() && canRefresh()}>
-            <button type="button" class="outline" onClick={review.recheck}>{gateway ? 'Check Again' : 'Retry checks'}</button>
+            <button type="button" class="outline" onClick={review.recheck}>{gateway ? 'Check Again' : 'Retry Checks'}</button>
           </Show>
           <button type="button" class="outline" ref={cancel} disabled={pending() && login} onClick={review.cancel}>
             {pending() && gateway

@@ -318,7 +318,7 @@ export async function closeBusyAgentTab(context: ManagedNativeScenarioContext, a
       })
     : page.getByTestId('busy-tab-close-dialog')
   await expect(dialog).toBeVisible()
-  await dialog.getByRole('button', { name: 'Close anyway', exact: true }).click()
+  await dialog.getByRole('button', { name: 'Close Anyway', exact: true }).click()
   await dialog.getByRole('button', { name: 'Confirm?', exact: true }).click()
   // What the user sees: the tab leaves the tab bar. Unscoped, so a hidden copy of the tab fails the check too.
   await expect(tabById(page, agentId), 'the closed agent leaves the tab bar').toHaveCount(0)

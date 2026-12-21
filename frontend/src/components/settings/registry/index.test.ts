@@ -73,7 +73,7 @@ function bindingsOf(
  * The preferred-application row, whose id vocabulary is a generated CLOSED set.
  *
  * A typo used to be stored: `preferred()` then answered undefined, the split
- * button silently read "Open in …", the keyboard shortcut silently opened some
+ * button silently read "Open In …", the keyboard shortcut silently opened some
  * other application, and no surface said the stored value matched nothing.
  */
 describe('files.preferredExternalApp binding', () => {
@@ -658,7 +658,7 @@ describe('buildBrowserReset', () => {
 
   it('marks Reset overrides as a danger action (ConfirmButton chrome)', () => {
     expect(controlOf('advanced.resetBrowserOverrides'))
-      .toEqual({ kind: 'action', label: 'Reset overrides', danger: true })
+      .toEqual({ kind: 'action', label: 'Reset Overrides', danger: true })
   })
 
   // `desktopShellStatus` maps each refusable payload field onto a row id, and

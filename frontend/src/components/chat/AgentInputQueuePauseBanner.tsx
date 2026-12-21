@@ -96,7 +96,7 @@ export const AgentInputQueuePauseBanner: Component<AgentInputQueuePauseBannerPro
           data-testid="queue-pause-banner-resume"
         >
           {recovery()
-            ? 'Recover login'
+            ? 'Recover Login'
             : 'Resume'}
         </button>
       </Show>

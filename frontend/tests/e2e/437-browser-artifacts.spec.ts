@@ -95,7 +95,7 @@ test.describe('browser tabs and artifacts integration', () => {
     await pane.getByTestId('browser-more-menu-trigger').click()
     await page.getByTestId('browser-save-screenshot-artifact').click()
 
-    const openToastAction = page.getByRole('button', { name: 'Open artifact' }).last()
+    const openToastAction = page.getByRole('button', { name: 'Open Artifact' }).last()
     await expect(openToastAction).toBeVisible()
     await openToastAction.click()
 
@@ -118,7 +118,7 @@ test.describe('browser tabs and artifacts integration', () => {
     ])
     await pane.getByTestId('browser-more-menu-trigger').click()
     await page.getByTestId('browser-save-screenshot-next-version').click()
-    const openV2Action = page.getByRole('button', { name: 'Open artifact' }).last()
+    const openV2Action = page.getByRole('button', { name: 'Open Artifact' }).last()
     await expect(openV2Action).toBeVisible()
     await openV2Action.click()
 
@@ -152,7 +152,7 @@ test.describe('browser tabs and artifacts integration', () => {
     await pane.getByTestId('browser-more-menu-trigger').click()
     await page.getByTestId('browser-save-diagnostic-report-artifact').click()
     await expect.poll(() => artifactCount(cli)).toBeGreaterThan(countBeforeReport)
-    const openReportAction = page.getByRole('button', { name: 'Open artifact' }).last()
+    const openReportAction = page.getByRole('button', { name: 'Open Artifact' }).last()
     await expect(openReportAction).toBeVisible()
     await openReportAction.click()
 
@@ -431,7 +431,7 @@ test.describe('browser tabs and artifacts integration', () => {
       await agentTabs(page).first().click()
       const htmlCard = visibleOnly(page.getByRole('region', { name: 'Offline Canvas E2E', exact: true }))
       await htmlCard.scrollIntoViewIfNeeded()
-      await htmlCard.getByRole('button', { name: 'Open interactive preview' }).click()
+      await htmlCard.getByRole('button', { name: 'Open Interactive Preview' }).click()
 
       const htmlDiagnostic = visibleOnly(page.getByTestId('artifact-html-diagnostic'))
       await expect(htmlDiagnostic).toBeVisible()

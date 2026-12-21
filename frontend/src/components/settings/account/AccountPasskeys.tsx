@@ -396,7 +396,7 @@ export const AccountPasskeys: Component = () => {
               <Show when={passkeyBlocker() === 'needs-browser'}>
                 {' '}
                 <button type="button" onClick={() => void openHubPage('/?prefs=account')}>
-                  Open in browser
+                  Open in Browser
                 </button>
               </Show>
             </Alert>
@@ -460,7 +460,7 @@ export const AccountPasskeys: Component = () => {
           The reason goes through <Tooltip>, which works on a disabled control
           and leaves the button its own name. A `title` this long BECOMES the
           accessible name, so a screen reader announced three sentences of
-          remedy where "Add passkey" belongs. The alert above carries the same
+          remedy where "Add Passkey" belongs. The alert above carries the same
           reason for anybody who never hovers.
         */}
         <div class={actionsFooter}>
@@ -473,12 +473,12 @@ export const AccountPasskeys: Component = () => {
               onClick={openAdd}
               disabled={working() || loading() || blockedReason() !== undefined}
             >
-              Add passkey
+              Add Passkey
             </button>
           </Tooltip>
           <Show when={passkeyCount() > 0}>
             <button type="button" class="outline" data-variant="danger" onClick={openDeactivate} disabled={working() || loading()}>
-              Disable passkey sign-in
+              Disable Passkey Sign-In
             </button>
           </Show>
         </div>
@@ -534,7 +534,7 @@ export const AccountPasskeys: Component = () => {
               >
                 {busy()
                   ? 'Removing…'
-                  : 'Remove passkey'}
+                  : 'Remove Passkey'}
               </ConfirmButton>
             </div>
           </div>
@@ -559,7 +559,7 @@ export const AccountPasskeys: Component = () => {
               <button type="button" onClick={() => void handleDeactivate()} disabled={deactivateConfirmDisabled()}>
                 {busy()
                   ? 'Disabling…'
-                  : 'Disable passkey sign-in'}
+                  : 'Disable Passkey Sign-In'}
               </button>
             </div>
           </div>

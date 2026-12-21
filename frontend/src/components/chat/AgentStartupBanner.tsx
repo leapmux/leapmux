@@ -37,7 +37,7 @@ export const AgentStartupBanner: Component<AgentStartupBannerProps> = (props) =>
                     data-testid="agent-startup-prompt-open"
                     onClick={() => onOpen()()}
                   >
-                    Review instructions
+                    Review Instructions
                   </button>
                 </div>
               </div>

@@ -541,7 +541,7 @@ test.describe('mobile drawers (phone)', () => {
       prompt: 'Show a table.',
       answer: 'Mobile summary\n\n```csv\nMetric,Value\nChecks,42\n```',
     })
-    await assistantBubbles(page).filter({ hasText: 'Mobile summary' }).getByRole('button', { name: 'Turn into artifact' }).click()
+    await assistantBubbles(page).filter({ hasText: 'Mobile summary' }).getByRole('button', { name: 'Turn into Artifact' }).click()
     const toggle = page.getByRole('button', { name: 'Toggle workspaces' })
     await toggle.click()
     const drawer = page.getByTestId('mobile-drawer-left')

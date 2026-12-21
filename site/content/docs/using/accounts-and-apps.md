@@ -29,9 +29,9 @@ In **solo mode**, profile name, email, and OAuth provider actions are disabled; 
 Changing your account password automatically signs out all your other browsers and revokes active API tokens.
 {{< /tip-of-the-day >}}
 
-{{< screenshot src="login-page" alt="LeapMux sign-in screen showing Username input, Password and Passkey method selector, Password field, and Sign in button" caption="Sign in with a password, a passkey, or an administrator-configured OAuth/OIDC provider." >}}
+{{< screenshot src="login-page" alt="LeapMux sign-in screen showing Username input, Password and Passkey method selector, Password field, and Sign In button" caption="Sign in with a password, a passkey, or an administrator-configured OAuth/OIDC provider." >}}
 
-- **Sign in (`/login`):** Enter your username and choose **Password** or **Passkey**, or click a configured identity provider button (GitHub, Google, Apple, or OIDC). In **LeapMux Desktop** Distributed mode, clicking **Sign in with your browser** completes sign-in in your system browser.
+- **Sign in (`/login`):** Enter your username and choose **Password** or **Passkey**, or click a configured identity provider button (GitHub, Google, Apple, or OIDC). In **LeapMux Desktop** Distributed mode, clicking **Sign In with Your Browser** completes sign-in in your system browser.
 - **Sign up (`/signup`):** Available when your Hub administrator enables open sign-up (off by default). Choose **Password** or **Passkey** sign-up, or sign up with an external OAuth/OIDC provider (which takes you to **Complete Sign Up** to pick a username). Unknown usernames and wrong passwords return the same generic error to prevent username probing.
 - **Username rules:** 1–32 characters using lowercase `a–z`, `0–9`, and single internal hyphens (`solo` is always reserved; `admin` is reserved outside initial setup).
 - **Password rules:** 8–128 printable ASCII characters (spaces allowed, including leading and trailing spaces, so passphrases work verbatim; no mandatory symbol or case rules). A live strength meter provides guidance without blocking valid passwords.
@@ -52,9 +52,9 @@ Register backup passkeys on multiple devices, and keep a verified email so Can�
 
 ### Passkeys
 
-Passkeys are WebAuthn credentials stored on your device or password manager. Register multiple passkeys (for example, a laptop and a phone) under **Preferences → Account → Passkeys**. Passkeys appear only on secure origins (HTTPS or `localhost`) matching the Hub's published URL; in Desktop Distributed mode, click **Open in browser** to enroll a passkey.
+Passkeys are WebAuthn credentials stored on your device or password manager. Register multiple passkeys (for example, a laptop and a phone) under **Preferences → Account → Passkeys**. Passkeys appear only on secure origins (HTTPS or `localhost`) matching the Hub's published URL; in Desktop Distributed mode, click **Open in Browser** to enroll a passkey.
 
-Removing your **last** passkey on a passwordless account (or clicking **Disable passkey sign-in**) prompts you to set a password in the same step so you cannot lock yourself out.
+Removing your **last** passkey on a passwordless account (or clicking **Disable Passkey Sign-In**) prompts you to set a password in the same step so you cannot lock yourself out.
 
 ### Recovering your account
 
@@ -75,7 +75,7 @@ Open **Preferences → Account** (`⌘,` / `Ctrl+,`):
 - **Linked accounts** — view and unlink OAuth/OIDC providers. LeapMux refuses to unlink your only sign-in method until you set a password.
 
 {{< callout type="info" >}}
-Sensitive account changes (email, password, passkeys, unlinking providers, and editing app registrations) require a **verified session**. After you confirm your identity, verification stays active for {{< duration elevation-window >}} (or for {{< duration fresh-authentication-window >}} right after a password/passkey login), and you can click **End now** in the top banner at any time. See [Security & Authentication](/docs/admin/security-and-auth/).
+Sensitive account changes (email, password, passkeys, unlinking providers, and editing app registrations) require a **verified session**. After you confirm your identity, verification stays active for {{< duration elevation-window >}} (or for {{< duration fresh-authentication-window >}} right after a password/passkey login), and you can click **End Now** in the top banner at any time. See [Security & Authentication](/docs/admin/security-and-auth/).
 {{< /callout >}}
 
 ## Connected Apps
@@ -113,7 +113,7 @@ Neither **Revoke** nor **Disconnect** asks for session re-verification, so you c
 
 ### Registering your own app
 
-Under **Preferences → Apps → App registrations**, click **Register an app** to create a private OAuth client for your own scripts or tools (administrators can also register Hub-wide apps under **Administration → Hub-wide Apps**):
+Under **Preferences → Apps → App registrations**, click **Register an App** to create a private OAuth client for your own scripts or tools (administrators can also register Hub-wide apps under **Administration → Hub-wide Apps**):
 
 - Choose **Public** (for CLIs/desktop tools that cannot store a secret) or **Confidential** (for servers; receives a one-time client secret).
 - List exact allowed redirect URLs and choose a **permission ceiling** (the maximum scopes the app may request).

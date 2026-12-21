@@ -85,7 +85,7 @@ export const PermissionDecisionActions: Component<ActionsProps & {
       onSendFeedback={props.onTriggerSend}
       independentActions={() => props.independentOptions
         ? props.options().map(option => ({
-            label: permissionOptionLabel(option),
+            label: permissionOptionLabel(option, 'button'),
             testId: `control-decision-${option.optionId}`,
             destructive: isRejectPermissionKind(option.kind),
             onSelect: () => handleOption(option),
