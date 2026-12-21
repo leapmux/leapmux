@@ -42,6 +42,26 @@ describe('PanZoomViewport', () => {
     expect(parseTransform(view.container.querySelector<HTMLElement>('[data-panzoom-surface]')!)).toMatchObject({ x: 28, y: 45 })
   })
 
+  it.each(['keyboard', 'toolbar'])('applies a new display limit on repeated %s Actual commands', async (input) => {
+    vi.stubGlobal('devicePixelRatio', 1)
+    const view = render(() => (
+      <PanZoomViewport zoom="actual" contentSize={{ w: 2880, h: 1800 }}>
+        <div />
+      </PanZoomViewport>
+    ))
+    const surface = view.container.querySelector<HTMLElement>('[data-panzoom-surface]')!
+    await flushAnimationFrames()
+    expect(parseTransform(surface).scale).toBe(1)
+    vi.stubGlobal('devicePixelRatio', 3)
+    if (input === 'keyboard')
+      fireEvent.keyDown(view.container.firstElementChild!, { key: '1' })
+    else
+      fireEvent.click(view.getByRole('button', { name: 'Actual size (100%)' }))
+    await flushAnimationFrames()
+    expect(parseTransform(surface).scale).toBeCloseTo(0.732, 3)
+    expect(view.getByTestId('panzoom-label')).toHaveTextContent('73%')
+  })
+
   it('handles toolbar zoom controls, renders extraActions with divider, and emits zero bare title attributes', async () => {
     const [zoom, setZoom] = createSignal<ZoomMode>('fit')
     const onExtra = vi.fn()

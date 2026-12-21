@@ -8,6 +8,7 @@ import { createSignal, onCleanup, onMount } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { workerFile, workerGit } from '~/api/workerRpc'
 import { previewRegion } from '~/components/artifacts/artifactHtmlPreview.css'
+import { MAX_ARTIFACT_MARKUP_BYTES } from '~/generated/contracts/artifacts'
 import { FILE_READ_LIMIT_BYTES } from '~/generated/contracts/file-read'
 import { FileInfoSchema, ReadFileResponseSchema, StatFileResponseSchema } from '~/generated/proto/leapmux/v1/file_pb'
 import { GitFileRef, ReadGitFileResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
@@ -539,6 +540,27 @@ describe('FileViewer HTML', () => {
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(newMarkup))
     expect(screen.getByRole('radio', { name: 'Preview' })).toHaveAttribute('aria-checked', 'true')
     expect(workerFile.readFile).toHaveBeenCalledTimes(3)
+  })
+
+  it('retires a preview when a metadata-only probe reports an oversized whole file', async () => {
+    vi.useFakeTimers()
+    const size = MAX_ARTIFACT_MARKUP_BYTES + 1
+    const metadata = create(ReadFileResponseSchema, {
+      totalSize: BigInt(size),
+    })
+    const prefix = new Uint8Array(FILE_READ_LIMIT_BYTES).fill(0x20)
+    prefix.set(new TextEncoder().encode('oversized source'))
+    vi.mocked(workerFile.readFile)
+      .mockResolvedValueOnce(workingPreview('old', 'initial'))
+      .mockResolvedValueOnce(metadata)
+      .mockResolvedValueOnce(metadata)
+      .mockResolvedValueOnce(previewResp(prefix, size, prefix))
+    render(() => <FileViewer workerId="one" filePath="/report.htm" />)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(retirePreview).toHaveBeenCalledOnce()
+    expect(screen.getByRole('radio', { name: 'Preview' })).toHaveAttribute('aria-disabled', 'true')
+    expect(composedTextContent(sourcePane())).toContain('oversized source')
+    expect(vi.mocked(workerFile.readFile).mock.calls.at(-1)?.[1].previewPrefixBytes).toBe(BigInt(FILE_READ_LIMIT_BYTES))
   })
 
   it('refreshes oversize HTML prefixes and verifies the whole file when it shrinks', async () => {
