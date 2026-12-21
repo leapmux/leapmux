@@ -31,6 +31,16 @@ describe('ImageFileView', () => {
     resetPierreWorkerPoolForTests()
   })
 
+  it('retains zoom through SVG Source and split changes', () => {
+    const [mode, change] = createSignal<FileDisplayMode>('render')
+    const [zoom, setZoom] = createSignal<'actual' | 'fit' | number>(1.25)
+    const content = new TextEncoder().encode('<svg width="100" height="100"/>')
+    const view = render(() => <ImageFileView imageViewport={{ zoom, setZoom, panState: {} }} mode={mode()} filePath="/x.svg" content={content} />)
+    change('source')
+    change('split')
+    expect(view.getByTestId('panzoom-label')).toHaveTextContent('125%')
+  })
+
   it('uses sniffed magic-byte MIME type for extensionless and misnamed raster images', () => {
     const png = new Uint8Array(pngBytes(16, 16))
     const first = render(() => (

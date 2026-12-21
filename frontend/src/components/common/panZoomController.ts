@@ -1,5 +1,5 @@
 import type { PanzoomEventDetail, PanzoomObject } from '@panzoom/panzoom'
-import type { Size2D, ViewportPadding, ZoomMode, ZoomRange } from './panZoomMath'
+import type { Point2D, Size2D, ViewportPadding, ZoomMode, ZoomRange } from './panZoomMath'
 import Panzoom from '@panzoom/panzoom'
 import { prefersReducedMotion } from '../../lib/prefersReducedMotion'
 import { createRafResizeObserver } from '../../lib/resizeObserver'
@@ -307,7 +307,12 @@ function attachPointerDragSession(opts: PointerDragSessionOptions): () => void {
   }
 }
 
+export interface PanState {
+  point?: Point2D
+}
+
 export interface PanZoomControllerOptions {
+  panState?: PanState | undefined
   viewportEl: HTMLElement
   stageEl: HTMLElement
   surfaceEl: HTMLElement
@@ -439,6 +444,23 @@ export function createPanZoomController(options: PanZoomControllerOptions): PanZ
     }
   }
 
+  let restorePending = !!options.panState?.point
+
+  function savePan() {
+    if (options.panState && pz && currentFitScale !== null && !restorePending)
+      options.panState.point = pz.getPan()
+  }
+
+  function restorePan() {
+    if (!pz || !restorePending || currentFitScale === null || !options.panState?.point)
+      return
+    restorePending = false
+    const { x, y } = clampPanCoords(options.panState.point, pz.getScale(), contentSize, viewportSize, stagePadding)
+    // Panzoom's constructor reads the start coordinates again in a timer.
+    pz.setOptions({ startX: x, startY: y })
+    pz.pan(x, y, { animate: false, force: true, relative: false })
+  }
+
   const applyFit = (instance: PanzoomObject, animate: boolean) => {
     const targetScale = currentFitScale ?? 1
     instance.setOptions({ startScale: targetScale, startX: 0, startY: 0 })
@@ -522,6 +544,7 @@ export function createPanZoomController(options: PanZoomControllerOptions): PanZ
       else {
         clampLiveScaleToRange()
       }
+      restorePan()
     }
     syncTouchAction()
   }
@@ -559,6 +582,8 @@ export function createPanZoomController(options: PanZoomControllerOptions): PanZ
     hasAppliedInitialZoom = true
 
     if (normalizedMode === 'fit') {
+      if (!isInitial)
+        restorePending = false
       const animateFit = !isInitial && (forceRefit || appliedZoomMode !== 'fit')
       appliedZoomMode = normalizedMode
       if (!isControlled())
@@ -593,6 +618,7 @@ export function createPanZoomController(options: PanZoomControllerOptions): PanZ
     if (next === 'fit' && getZoom() === 'fit') {
       // Pan is uncontrolled and `'fit' -> 'fit'` is a parent signal no-op, so
       // recenter immediately before notifying the parent.
+      restorePending = false
       applyFit(pz, true)
       appliedZoomMode = 'fit'
       hasAppliedInitialZoom = true
@@ -686,6 +712,7 @@ export function createPanZoomController(options: PanZoomControllerOptions): PanZ
     })
     syncUserSelectStyles()
     applyZoom(getZoom())
+    restorePan()
     syncTouchAction()
 
     const detachDragSession = attachPointerDragSession({
@@ -858,6 +885,8 @@ export function createPanZoomController(options: PanZoomControllerOptions): PanZ
     setContentSize: (size) => {
       if (destroyed || sameSize(contentSize, size))
         return
+      savePan()
+      restorePending = !!options.panState?.point
       contentSize = size
       updateMetrics(viewportSize, stagePadding, { applyFitOnChange: true })
     },
@@ -891,6 +920,7 @@ export function createPanZoomController(options: PanZoomControllerOptions): PanZ
     destroy: () => {
       if (destroyed)
         return
+      savePan()
       destroyed = true
       if (surfaceToken !== undefined && activeSurfaceTokens.get(surfaceEl) === surfaceToken)
         activeSurfaceTokens.delete(surfaceEl)

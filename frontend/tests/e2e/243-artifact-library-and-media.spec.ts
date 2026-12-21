@@ -7,14 +7,17 @@ import { expect } from '@playwright/test'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { animatedGif, repeatedGif } from '~/test-support/gifFixture'
 import { test as base } from './fixtures'
+import { openAgentViaAPI } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
-import { settleFrames } from './helpers/frames'
+import { settleFrames, settleTransitions } from './helpers/frames'
+import { withExtraClients } from './helpers/multiClient'
 import { approveNativeToolsUntil } from './helpers/nativeToolExecution'
 import { withNativeWorker } from './helpers/nativeWorker'
 import { bashToolCall } from './helpers/providerToolCalls'
 import { createTestDirectory } from './helpers/runDirectory'
 import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
-import { agentTabs, assistantBubbles, expectClipsToOneLine, loginViaToken, openWorkspace, sendMessage, tabById, visibleOnly, waitForAgentIdle } from './helpers/ui'
+import { agentTabs, assistantBubbles, expectClipsToOneLine, loginViaToken, openWorkspace, selectedTabRow, sendMessage, tabById, visibleOnly, waitForAgentIdle } from './helpers/ui'
+import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
 import { withTestWorkspace } from './helpers/workspace'
 import { initGitRepo } from './helpers/worktree'
 
@@ -30,7 +33,7 @@ const PNG_FIXTURE = Buffer.from(
   'base64',
 )
 
-function buildTwoPagePdf(): Buffer {
+function buildPdf(pageCount = 2, height = 120): Buffer {
   const s1 = 'BT /F1 18 Tf 20 60 Td (Page One) Tj ET\n'
   const s2 = 'BT /F1 18 Tf 20 60 Td (Page Two) Tj ET\n'
   const objects = [
@@ -46,7 +49,9 @@ function buildTwoPagePdf(): Buffer {
   const offsets: number[] = []
   for (const obj of objects) {
     offsets.push(Buffer.byteLength(body, 'ascii'))
-    body += obj
+    body += obj.replace('200 120', `200 ${height}`).replace('4 0 R] /Count 2', pageCount === 1
+      ? '] /Count 1'
+      : '4 0 R] /Count 2')
   }
   const xrefOffset = Buffer.byteLength(body, 'ascii')
   let xref = `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`
@@ -81,7 +86,7 @@ const test = base.extend<{ agentWorkingDir: string }>({
     const directory = createTestDirectory('artifact-library-media-')
     initGitRepo(directory)
     await writeFile(join(directory, 'diagram.svg'), SVG_FIXTURE)
-    await writeFile(join(directory, 'manual.pdf'), buildTwoPagePdf())
+    await writeFile(join(directory, 'manual.pdf'), buildPdf())
     await writeFile(join(directory, 'chart.png'), PNG_FIXTURE)
     await writeFile(join(directory, 'notes.md'), '# Release Notes\n\nInitial draft from FileViewer.\n')
     await writeFile(join(directory, 'second.md'), '# Release Notes\n\nAppended from a second file.\n')
@@ -768,3 +773,331 @@ test('promotes files from FileViewer as v1, v2, and Add as version…, and expor
   expect(exportedHtml).toContain('script-src \'none\'')
   expect(exportedHtml).toContain('Appended from a second file.')
 })
+
+for (const kind of ['png', 'pdf', 'md', 'html']) {
+  test(`preserves viewer position when choosing a new ${kind} revision`, async ({ page, browser, authenticatedWorkspace, leapmuxServer, agentWorkingDir, modelScript }) => {
+    const title = `Sample ${kind}`
+    const filename = `fixture.${kind}`
+    const publish = async (n: number) => {
+      const text = Array.from({ length: 150 }, (_, i) => `Section ${i} version ${n}`)
+      const bytes = kind === 'pdf'
+        ? buildPdf(n === 3
+            ? 1
+            : 2, 1700)
+        : kind === 'png'
+          ? PNG_FIXTURE
+          : kind === 'md'
+            ? text.join('\n\n')
+            : `<pre>${'W'.repeat(300)}</pre>\n${text.map(line => `<p>${line}</p>`).join('\n')}`
+      await writeFile(join(agentWorkingDir, filename), bytes)
+      await writeFile(join(agentWorkingDir, 'publish.mjs'), `
+        import { execFileSync } from 'node:child_process'
+        import { readFileSync, writeFileSync } from 'node:fs'
+        const publish = (...args) => JSON.parse(execFileSync(process.env.LEAPMUX_CONTROL_CLI, ['artifact', ...args, '--json'])).data
+        const path = '${filename}'
+        const title = '${title}'
+        if (${n} === 1) {
+          const first = publish('publish', path, '--title', title)
+          writeFileSync('first.json', JSON.stringify(first))
+        } else {
+          const first = JSON.parse(readFileSync('first.json', 'utf8'))
+          publish('revise', first.artifactId, path, '--source-message', first.messageId, '--title', title)
+        }
+      `)
+      const step = await modelScript.queue({
+        toolCalls: [
+          bashToolCall(AgentProvider.CLAUDE_CODE, `revision-${n}`, 'node publish.mjs'),
+        ],
+      }, { text: `Published revision ${n}.` })
+      await sendMessage(page, modelScript.prompt(`Publish revision ${n}.`))
+      await approveNativeToolsUntil(page, async () => (await modelScript.status()).nextStep >= step + 2)
+      await modelScript.waitForSteps(step + 2)
+      await waitForAgentIdle(page)
+    }
+    await publish(1)
+    await artifactViewer(page, title).getByRole('button', {
+      name: kind === 'html'
+        ? 'Open interactive preview'
+        : 'Open in tab',
+    }).click()
+    const tab = selectedTabRow(page, title)
+    await expect(tab).toBeVisible()
+    const id = await tab.getAttribute('data-tab-id')
+    await agentTabs(page).first().click()
+    await withExtraClients(browser, leapmuxServer, 1, async ([reader]) => {
+      await loginViaToken(reader, leapmuxServer.adminToken)
+      await openWorkspace(reader, authenticatedWorkspace.workspaceId)
+      await tabById(reader, id!).click()
+      const viewer = artifactViewer(reader, title)
+      const version = viewer.getByTestId('artifact-version-trigger')
+      await expect(version).toHaveText('Version 1')
+      const openRevision = (n: number) => viewer.getByRole('button', { name: `View revision ${n}` })
+      if (kind === 'png') {
+        await publish(2)
+        await viewer.getByRole('radio', { name: 'Compare' }).click()
+        const compare = viewer.getByTestId('artifact-raster-compare')
+        const base = compare.getByTestId('artifact-compare-base-select')
+        await expect(base).toContainText('v2')
+        await compare.getByRole('button', { name: 'Actual size (100%)' }).click()
+        await compare.getByRole('button', { name: 'Zoom in' }).click()
+        const surface = compare.locator('[data-panzoom-surface]')
+        const matrix = () => surface.evaluate((el) => {
+          const m = new DOMMatrixReadOnly(getComputedStyle(el).transform)
+          return [m.a, m.d, m.e, m.f]
+        })
+        const stage = compare.locator('[data-panzoom-stage]')
+        await stage.locator('..').press('ArrowRight')
+        await stage.locator('..').press('ArrowUp')
+        await expect.poll(async () => Math.abs((await matrix())[2]!)).toBeGreaterThan(0)
+        await settleFrames(reader)
+        await settleTransitions(surface)
+        const before = await matrix()
+        expect(before[0]).toBe(1.25)
+        expect(before.every(Number.isFinite)).toBe(true)
+        await publish(3)
+        await expect(openRevision(3)).toBeVisible()
+        await expect(version).toHaveText('Version 1')
+        await expect(base).toContainText('v2')
+        expect(await matrix()).toEqual(before)
+        await openRevision(3).click()
+        await expect(version).toHaveText('Version 3')
+        await expect(base).toContainText('v2')
+        await expect(compare.getByTestId('panzoom-label')).toHaveText('125%')
+        await expect.poll(matrix).toEqual(before)
+        await test.info().attach('Comparison transform', {
+          body: JSON.stringify(before),
+          contentType: 'application/json',
+        })
+        return
+      }
+      const body = viewer.getByTestId('artifact-tab-content')
+      const ready = async (n: number) => {
+        if (kind === 'pdf') {
+          await expect(viewer.getByTestId('pdf-page-indicator')).toContainText(n === 3
+            ? '1 / 1'
+            : '2 / 2')
+          await expect(viewer.getByRole('button', { name: 'Reset zoom' })).toContainText('125%')
+        }
+        else {
+          await expect(body.getByText(`Section 40 version ${n}`, { exact: true })).toBeVisible()
+        }
+        await settleFrames(reader)
+      }
+      if (kind === 'pdf') {
+        await viewer.getByRole('button', { name: 'Next page' }).click()
+        await viewer.getByRole('button', { name: 'Reset zoom' }).click()
+        await viewer.getByRole('button', { name: 'Zoom in' }).click()
+      }
+      await ready(1)
+      const scroll = async (set: boolean) => {
+        const top = await body.evaluate((el, change) => {
+          const stage = el.querySelector('canvas')?.parentElement
+          const pane = stage && stage.scrollHeight > stage.clientHeight
+            ? stage
+            : el
+          if (change)
+            pane.scrollTop = 540
+          return pane.scrollTop
+        }, set)
+        await test.info().attach('Reader offset', {
+          body: String(top),
+          contentType: 'text/plain',
+        })
+        expect(Math.abs(top - 540)).toBeLessThanOrEqual(1)
+      }
+      await scroll(true)
+      const region = body.getByRole('region', { name: 'HTML preview' })
+      if (kind === 'html') {
+        await region.evaluate(el => el.scrollLeft = 94)
+        expect(await region.evaluate(el => el.scrollLeft)).toBe(94)
+      }
+      await publish(2)
+      await expect(openRevision(2)).toBeVisible()
+      await scroll(false)
+      await openRevision(2).click()
+      await expect(version).toHaveText('Version 2')
+      await ready(2)
+      await scroll(false)
+      if (kind === 'html')
+        expect(await region.evaluate(el => el.scrollLeft)).toBe(94)
+      if (kind === 'md') {
+        await viewer.getByRole('radio', { name: 'Source' }).click()
+        const source = body.locator('pre')
+        await expect(source).toContainText('Section 40 version 2')
+        await source.evaluate(el => el.scrollTop = 280)
+        expect(await source.evaluate(el => el.scrollTop)).toBe(280)
+        await version.click()
+        await viewer.getByRole('menuitemradio', { name: /^Version 1\b/u }).click()
+        await expect(source).toContainText('Section 40 version 1')
+        await settleFrames(reader)
+        expect(await source.evaluate(el => el.scrollTop)).toBe(280)
+        await viewer.getByRole('radio', { name: 'Preview' }).click()
+        await ready(1)
+        await scroll(false)
+      }
+      if (kind === 'pdf') {
+        await publish(3)
+        await openRevision(3).click()
+        await ready(3)
+        await scroll(false)
+      }
+    })
+  })
+}
+
+for (const mobile of [false, true]) {
+  test(`preserves viewer position in the ${mobile ? 'mobile' : 'desktop'} library`, async ({ page, browser, leapmuxServer, agentWorkingDir, modelScript }) => {
+    const prefix = `catalog-${crypto.randomUUID().slice(0, 8)}`
+    const local = leapmuxServer.workerId
+    await withNativeWorker(leapmuxServer, { dataDirPrefix: 'reader-worker', workerName: 'Library East with a long name for the mobile card' }, async ({ workerId, server }) => {
+      await withTestWorkspace(server, 'Reader', async ({ workspaceId }) => {
+        const cli = await mintCLITokenForAdmin(leapmuxServer)
+        const agentId = await openAgentViaAPI(leapmuxServer, workspaceId, agentWorkingDir)
+        await waitForAgentStartupViaAPI(server.hubUrl, server.adminToken, local, workspaceId)
+        await loginViaToken(page, server.adminToken)
+        await openWorkspace(page, workspaceId)
+        for (const suffix of ['East', 'West']) {
+          const name = `${prefix}-${suffix}.md`
+          const path = join(agentWorkingDir, name)
+          await writeFile(path, '# Published through FileViewer')
+          const { id } = await runCLI(cli, [
+            'file',
+            'open',
+            path,
+            '--worker',
+            workerId,
+            '--workspace',
+            workspaceId,
+            '--dir',
+            agentWorkingDir,
+          ]) as { id: string }
+          await tabById(page, id).click()
+          await visibleOnly(page.getByTestId('file-save-artifact-trigger')).click()
+          await page.getByRole('menuitem', { name: 'Save as new artifact' }).click()
+          await expect(artifactViewer(page, name)).toBeVisible()
+        }
+        await writeFile(join(agentWorkingDir, 'catalog.mjs'), `
+          import { execFileSync } from 'node:child_process'
+          import { readFileSync, writeFileSync } from 'node:fs'
+          const publish = (...args) => JSON.parse(execFileSync(process.env.LEAPMUX_CONTROL_CLI, ['artifact', ...args, '--json'])).data
+          const prefix = '${prefix}'
+          const create = label => publish('publish', 'notes.md', '--title', prefix + '-' + label)
+          if (process.argv[2] === 'initial') {
+            for (let n = 0; n < 160; n++) {
+              const item = create(String(n).padStart(3, '0'))
+              if (n === 120) writeFileSync('revision.json', JSON.stringify(item))
+            }
+          } else if (process.argv[2] === 'update') {
+            create('arrival')
+            const base = JSON.parse(readFileSync('revision.json', 'utf8'))
+            publish('revise', base.artifactId, 'second.md', '--source-message', base.messageId, '--title', prefix + '-changed')
+          } else {
+            create('newest')
+          }
+        `)
+        await withExtraClients(browser, leapmuxServer, 1, async ([publisher]) => {
+          await loginViaToken(publisher, server.adminToken)
+          await openWorkspace(publisher, workspaceId)
+          await tabById(publisher, agentId).click()
+          const publish = async (action: string) => {
+            const step = await modelScript.queue({
+              toolCalls: [
+                bashToolCall(AgentProvider.CLAUDE_CODE, `catalog-${action}`, `node catalog.mjs ${action}`),
+              ],
+            }, { text: `Finished ${action}` })
+            await sendMessage(publisher, modelScript.prompt(`Publish the catalog ${action}`))
+            await approveNativeToolsUntil(publisher, async () => (await modelScript.status()).nextStep >= step + 2)
+            await modelScript.waitForSteps(step + 2)
+            await waitForAgentIdle(publisher)
+          }
+          await publish('initial')
+          await visibleOnly(page.getByTestId('sidebar-artifacts-expand')).first().click()
+          const library = visibleOnly(page.getByTestId('artifacts-library-tab'))
+          await expect(library).toBeVisible()
+          const tab = await selectedTabRow(page).getAttribute('data-tab-id')
+          if (mobile)
+            await page.setViewportSize({ width: 390, height: 844 })
+          const search = library.getByRole('searchbox')
+          await search.fill(`${prefix}-159`)
+          await expect(library.locator('[data-artifact-worker]')).toHaveCount(1)
+          await search.fill(prefix)
+          const attr = mobile ? 'data-artifact-mobile-row' : 'data-artifact-row'
+          const rows = library.locator(`[${attr}]`)
+          const localRows = rows.and(page.locator(`[data-artifact-worker="${local}"]`))
+          const body = (mobile
+            ? library.getByTestId('artifacts-library-mobile-list')
+            : library.getByRole('table')).locator('..')
+          const more = library.getByRole('button', { name: 'Load more' })
+          await expect(localRows).toHaveCount(50)
+          await more.click()
+          await expect(localRows).toHaveCount(100)
+          await expect(rows).toHaveCount(102)
+          if (mobile)
+            expect(await rows.evaluateAll(list => new Set(list.map(row => row.getBoundingClientRect().height)).size)).toBeGreaterThan(1)
+          const byId = (id: string) => library.locator(`[${attr}="${id}"]`)
+          if (!mobile) {
+            await library.getByRole('columnheader', { name: /Title/ }).getByRole('button').click()
+            await rows.filter({ hasText: `${prefix}-060` }).getByRole('checkbox').check()
+            await rows.filter({ hasText: `${prefix}-East` }).getByRole('checkbox').check()
+            await expect(library.getByText('2 selected')).toBeVisible()
+          }
+          const key = (await localRows.nth(65).getAttribute(attr))!
+          const next = (await localRows.nth(66).getAttribute(attr))!
+          const anchor = byId(key)
+          const distance = async (row: Locator) => (await row.boundingBox())!.y - (await body.boundingBox())!.y
+          const delta = await distance(anchor)
+          await body.evaluate((el, offset) => el.scrollTop += offset + 6, delta)
+          await settleFrames(page)
+          const initial = await distance(anchor)
+          expect(Math.abs(initial + 6)).toBeLessThanOrEqual(1)
+          const check = async (id: string) => {
+            await settleFrames(page)
+            const actual = await distance(byId(id))
+            await test.info().attach('Library anchor', {
+              body: JSON.stringify({ id, initial, actual }),
+              contentType: 'application/json',
+            })
+            expect(Math.abs(actual - initial)).toBeLessThanOrEqual(1)
+            await expect(search).toHaveValue(prefix)
+            if (!mobile)
+              await expect(library.getByText('2 selected')).toBeVisible()
+          }
+          if (!mobile)
+            await anchor.getByRole('checkbox').focus()
+          await publish('update')
+          await expect(library.getByText(`${prefix}-changed`, { exact: true })).toBeVisible()
+          await expect(localRows).toHaveCount(101)
+          await check(key)
+          if (!mobile)
+            await expect(anchor.getByRole('checkbox')).toBeFocused()
+          const refresh = library.getByRole('button', { name: 'Refresh artifacts' })
+          await refresh.click()
+          await expect(refresh).toBeEnabled()
+          await check(key)
+          if (!mobile) {
+            await tabById(page, agentId).click()
+            await tabById(page, tab!).click()
+            await check(key)
+          }
+          await runCLI(cli, [
+            'artifact',
+            'hide',
+            key,
+            '--worker',
+            local,
+          ])
+          await expect(anchor).toHaveCount(0)
+          await check(next)
+          await body.evaluate(el => el.scrollTop = 0)
+          await publish('latest')
+          await expect(library.getByText(`${prefix}-newest`, { exact: true })).toBeVisible()
+          expect(await body.evaluate(el => el.scrollTop)).toBe(0)
+          await expect(localRows).toHaveCount(102)
+          await more.click()
+          await expect(localRows).toHaveCount(152)
+          expect(await localRows.evaluateAll((list, key) => new Set(list.map(el => el.getAttribute(key))).size, attr)).toBe(152)
+        })
+      })
+    })
+  })
+}

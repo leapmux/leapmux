@@ -1,6 +1,5 @@
 import type { LucideIcon } from 'lucide-solid'
 import type { ArtifactBody } from './artifactData'
-import type { ArtifactScrollPosition } from './artifactViewState'
 import type { PillOptions } from '~/components/common/pillOptions'
 import type { SelectionDestination } from '~/components/common/selectionDestination'
 import type { ArtifactAddress, ArtifactBrowserProvenance } from '~/generated/proto/leapmux/v1/artifact_pb'
@@ -14,7 +13,7 @@ import FileCode from 'lucide-solid/icons/file-code'
 import Globe from 'lucide-solid/icons/globe'
 import LinkHorizontal from 'lucide-solid/icons/link-horizontal'
 import PanelTopClose from 'lucide-solid/icons/panel-top-close'
-import { createComputed, createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, Match, onCleanup, Show, Switch } from 'solid-js'
 import { createRenderReadinessScope } from '~/components/chat/renderReadiness'
 import { ClippedText } from '~/components/common/ClippedText'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
@@ -24,6 +23,7 @@ import { PillGroup } from '~/components/common/PillGroup'
 import { SelectionQuotePopover } from '~/components/common/SelectionQuotePopover'
 import { showWarnToast } from '~/components/common/Toast'
 import { Tooltip } from '~/components/common/Tooltip'
+import { createViewerPosition, createViewerSession } from '~/components/common/viewerPosition'
 import { ArtifactKind, ArtifactRepresentation } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { useIsMobileLayout } from '~/hooks/useIsMobileLayout'
 import { copyTextToClipboard } from '~/lib/clipboard'
@@ -34,6 +34,7 @@ import { artifactViewAddress, readArtifactBody } from './artifactData'
 import { ArtifactDocument, artifactDocumentHasData, artifactSourceText, readArtifactDocument } from './ArtifactDocument'
 import { artifactDownloadName, artifactHtmlExportName, canExportArtifactHtml } from './artifactExport'
 import { buildPortableArtifactHtml } from './artifactHtmlExport'
+import { previewRegion } from './artifactHtmlPreview.css'
 import { copyArtifactRevisionLink } from './artifactLinks'
 import { resolveArtifactQuoteContext } from './artifactQuoteContext'
 import { ArtifactRasterCompare } from './ArtifactRasterCompare'
@@ -49,10 +50,11 @@ import {
   artifactReaderBody,
   artifactReaderHeader,
   artifactReaderPane,
+  artifactScroll,
   artifactSource,
 } from './artifacts.css'
 import { ArtifactVersionMenu } from './ArtifactVersionMenu'
-import { artifactFamilyViewState, artifactViewState, peekArtifactFamilyViewState } from './artifactViewState'
+import { artifactFamilyViewState, artifactViewState } from './artifactViewState'
 import { useArtifactBody } from './useArtifactBody'
 import { useArtifactRevisions } from './useArtifactRevisions'
 
@@ -62,7 +64,7 @@ export interface ArtifactRevisionMeta {
   ordinal: bigint
 }
 
-export function ArtifactTabView(props: {
+interface ArtifactTabViewProps {
   workerId: string
   workspaceId: string
   workspaceArchived?: boolean | undefined
@@ -77,7 +79,14 @@ export function ArtifactTabView(props: {
   backToMessage?: ((workerId: string, agentId: string, messageSeq: bigint, messageId: string, signal: AbortSignal) => Promise<boolean>) | undefined
   onOpenProvenanceInBrowser?: ((provenance: ArtifactBrowserProvenance) => void) | undefined
   onOpenInOfflineBrowserTab?: ((info?: { address: ArtifactAddress, title: string }) => void) | undefined
-}) {
+}
+
+export function ArtifactTabView(props: ArtifactTabViewProps) {
+  const session = createViewerSession()
+  return <Show when={session()} keyed>{_owner => <ArtifactReader {...props} />}</Show>
+}
+
+function ArtifactReader(props: ArtifactTabViewProps) {
   const [localView, setLocalView] = createSignal<ArtifactViewMode>('preview')
   const requestedView = () => props.viewMode ?? localView()
   const setView = (mode: ArtifactViewMode) => {
@@ -114,10 +123,12 @@ export function ArtifactTabView(props: {
       : undefined
   }
   const hydratedFamily = createMemo(() => Boolean(familyKnown()))
+  const pageVisible = useDocumentVisibility()
+  const scrollVisible = createMemo(() => props.visible && pageVisible())
   const revisions = useArtifactRevisions({
     workerId: () => props.workerId,
     address: () => props.address,
-    active: () => props.visible && hydratedFamily(),
+    active: () => scrollVisible() && hydratedFamily(),
   })
   const listedCurrent = createMemo(() => {
     const revisionId = props.address.ref?.revisionId
@@ -147,7 +158,7 @@ export function ArtifactTabView(props: {
     },
     {
       cache: true,
-      active: () => props.visible,
+      active: scrollVisible,
       keepLoaded: true,
       keepPreviousOnSameArtifact: true,
     },
@@ -352,143 +363,38 @@ export function ArtifactTabView(props: {
     setNotice(copied ? 'Revision link copied.' : 'Could not copy the revision link.')
   }
 
-  const pageVisible = useDocumentVisibility()
-  const scrollVisible = () => props.visible && pageVisible()
   const contentReadiness = createRenderReadinessScope({ drawsOwnSkeleton: true })
 
   let bodyRef: HTMLDivElement | undefined
-  let restoringScroll = false
-  let restoredActiveTarget = false
-  let expectedRestore: ArtifactScrollPosition | undefined
-  interface ActiveScrollTarget {
-    workerId: string
-    familyId: string
-    mode: ArtifactViewMode
-    scrollStore?: Partial<Record<ArtifactViewMode, ArtifactScrollPosition>> | undefined
-  }
-  let activeScrollTarget: ActiveScrollTarget | undefined
-  const [committedScrollTarget, setCommittedScrollTarget] = createSignal<ActiveScrollTarget>()
-
-  const saveScroll = (target: ActiveScrollTarget) => {
-    if (!bodyRef || !target.workerId || !target.familyId)
-      return
-    const top = bodyRef.scrollTop
-    const left = bodyRef.scrollLeft
-    let scrollStore = target.scrollStore ?? peekArtifactFamilyViewState(target.workerId, target.familyId)?.scroll
-    if (!scrollStore) {
-      if (top === 0 && left === 0)
-        return
-      scrollStore = artifactFamilyViewState(target.workerId, target.familyId).scroll
-    }
-    target.scrollStore = scrollStore
-    const existing = scrollStore[target.mode]
-    if (existing) {
-      existing.top = top
-      existing.left = left
-    }
-    else {
-      scrollStore[target.mode] = { top, left }
-    }
-  }
-
-  const restoreScroll = (target: ActiveScrollTarget) => {
-    if (!bodyRef || !target.workerId || !target.familyId)
-      return
-    const scrollStore = target.scrollStore ?? peekArtifactFamilyViewState(target.workerId, target.familyId)?.scroll
-    if (scrollStore)
-      target.scrollStore = scrollStore
-    const saved = scrollStore?.[target.mode]
-    restoringScroll = true
-    try {
-      bodyRef.scrollTop = saved?.top ?? 0
-      bodyRef.scrollLeft = saved?.left ?? 0
-      expectedRestore = {
-        top: bodyRef.scrollTop,
-        left: bodyRef.scrollLeft,
-      }
-      restoredActiveTarget = true
-    }
-    finally {
-      restoringScroll = false
-    }
-  }
-
-  const recordScroll = () => {
-    if (restoringScroll || !untrack(contentReadiness.measurable) || !scrollVisible())
-      return
-    const target = activeScrollTarget
-    if (!target || !bodyRef)
-      return
-    if (expectedRestore) {
-      const matchesRestore = bodyRef.scrollTop === expectedRestore.top
-        && bodyRef.scrollLeft === expectedRestore.left
-      expectedRestore = undefined
-      if (matchesRestore)
-        return
-    }
-    saveScroll(target)
-  }
-
   const scrollTarget = createMemo(() => {
-    const visible = scrollVisible()
-    const loaded = displayedBody()
-    const workerId = props.workerId
-    const familyId = props.address.ref?.artifactId || props.address.ref?.revisionId || ''
-    const mode = view()
-    if (!visible || !loaded || !familyId)
-      return undefined
-    const loadedFamilyId = loaded.revision.ref?.artifactId || loaded.revision.ref?.revisionId || ''
-    if (loadedFamilyId !== familyId)
+    const familyId = displayedBody()?.revision.ref?.artifactId
+    if (!familyId || !props.workerId || familyId !== props.address.ref?.artifactId)
       return undefined
     return {
-      workerId,
-      familyId,
-      mode,
+      family: artifactFamilyViewState(props.workerId, familyId),
+      mode: view(),
     }
+  }, undefined, {
+    equals: (a, b) => a?.family === b?.family && a?.mode === b?.mode,
   })
 
-  // Capture the live viewport scroll before render effects swap DOM content
-  // (on hide, mode/artifact switch, or same-family revision switch), and publish
-  // the committed target via a signal so scroll restoration always runs after
-  // the matching DOM mounts — including on synchronous cache hits.
-  createComputed(() => {
-    const next = scrollTarget()
-    void props.address.ref?.revisionId
-    const previous = activeScrollTarget
-    const changed = Boolean(
-      previous && (
-        !next
-        || previous.workerId !== next.workerId
-        || previous.familyId !== next.familyId
-        || previous.mode !== next.mode
-      ),
-    )
-    if (previous && restoredActiveTarget && untrack(contentReadiness.measurable))
-      saveScroll(previous)
-    if (!next) {
-      activeScrollTarget = undefined
-      restoredActiveTarget = false
-      expectedRestore = undefined
-      setCommittedScrollTarget(undefined)
-      return
-    }
-    if (!previous || changed) {
-      const target: ActiveScrollTarget = {
-        workerId: next.workerId,
-        familyId: next.familyId,
-        mode: next.mode,
-      }
-      activeScrollTarget = target
-      restoredActiveTarget = false
-      expectedRestore = undefined
-      setCommittedScrollTarget(target)
-    }
-  })
-
-  createEffect(() => {
-    const target = committedScrollTarget()
-    if (target && contentReadiness.measurable())
-      restoreScroll(target)
+  createViewerPosition({
+    root: () => bodyRef,
+    key: scrollTarget,
+    identity: displayedBody,
+    visible: scrollVisible,
+    measurable: contentReadiness.measurable,
+    readPosition: target => target.family.scroll[target.mode] ?? {
+      outer: { top: 0, left: 0 },
+    },
+    writePosition(target, position) {
+      target.family.scroll[target.mode] = position
+    },
+    resolvePanes: root => ({
+      source: root.querySelector<HTMLElement>(`pre.${artifactSource}`),
+      preview: root.querySelector<HTMLElement>(`.${previewRegion}`),
+      table: root.querySelector<HTMLElement>(`.${artifactScroll} > table`)?.parentElement ?? null,
+    }),
   })
 
   createEffect(() => {
@@ -693,7 +599,7 @@ export function ArtifactTabView(props: {
     <SelectionQuotePopover
       class={artifactReader}
       destination={quoteDestination()}
-      active={props.visible}
+      active={scrollVisible() && !!body() && contentReadiness.measurable()}
       resolveQuoteContext={resolveArtifactQuoteContext}
     >
       <section
@@ -798,7 +704,6 @@ export function ArtifactTabView(props: {
           aria-busy={loading()
             ? 'true'
             : undefined}
-          onScroll={recordScroll}
         >
           <Show when={promotionUnavailable()}>{reason => <p>{reason()}</p>}</Show>
           <Show when={notice()}><p role="status">{notice()}</p></Show>
@@ -844,7 +749,7 @@ export function ArtifactTabView(props: {
                       body={loaded()}
                       document={document()}
                       workerId={props.workerId}
-                      visible={props.visible}
+                      visible={scrollVisible()}
                       dataOnly={view() === 'data'}
                       readiness={contentReadiness}
                       onOpenInOfflineBrowserTab={canOpenInOfflineBrowser()
@@ -861,7 +766,8 @@ export function ArtifactTabView(props: {
                       workerId={props.workerId}
                       body={loaded()}
                       versions={revisions.versions()}
-                      visible={props.visible}
+                      readiness={contentReadiness}
+                      visible={scrollVisible()}
                     />
                   </Match>
                 </Switch>

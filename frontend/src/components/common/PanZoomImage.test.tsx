@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from '@solidjs/testing-library'
+import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { PanZoomImage } from './PanZoomImage'
 import * as panZoomStyles from './PanZoomViewport.css'
@@ -8,6 +9,35 @@ afterEach(() => {
 })
 
 describe('PanZoomImage', () => {
+  it('keeps decoded pixels until a current load and revokes each URL once', () => {
+    let next = 0
+    vi.spyOn(URL, 'createObjectURL').mockImplementation(() => `blob:image-${++next}`)
+    const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const [bytes, replace] = createSignal(new Uint8Array([1]))
+    const view = render(() => <PanZoomImage name="test" mimeType="image/png" content={bytes()} panState={{}} />)
+    const image = () => view.container.querySelectorAll('img')
+    const first = image()[0]!
+    fireEvent.load(first)
+    replace(new Uint8Array([2]))
+    expect(first.src).toBe('blob:image-1')
+    const obsolete = image()[1]!
+    replace(new Uint8Array([3]))
+    fireEvent.error(obsolete)
+    expect(first.isConnected).toBe(true)
+    fireEvent.load(image()[1]!)
+    expect(image()[0]?.src).toBe('blob:image-3')
+    fireEvent.error(first)
+    expect(image()).toHaveLength(1)
+    replace(new Uint8Array([4]))
+    fireEvent.error(image()[1]!)
+    expect(screen.getByRole('status')).toBeVisible()
+    replace(new Uint8Array([5]))
+    fireEvent.load(image()[0]!)
+    expect(screen.queryByRole('status')).toBeNull()
+    view.unmount()
+    expect(revoke.mock.calls.map(([url]) => url).sort()).toEqual(Array.from({ length: 5 }, (_, i) => `blob:image-${i + 1}`))
+  })
+
   it('renders SVG bytes inside an img blob URL without inline svg elements and parses viewBox fallback', () => {
     const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:svg-preview')
     const revokeUrl = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})

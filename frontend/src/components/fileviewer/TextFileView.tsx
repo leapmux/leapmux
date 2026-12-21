@@ -1,8 +1,10 @@
 import type { JSX } from 'solid-js'
 import type { NumberedFileLine } from '../chat/model/readFileResult'
 import type { MarkdownRenderContext } from '~/components/chat/renderContext'
+import type { RenderReadiness } from '~/components/chat/renderReadiness'
 import type { SelectionDestination } from '~/components/common/selectionDestination'
 import type { SelectedLineExcerpt } from '~/components/common/SelectionQuotePopover'
+import type { ViewerPositionController } from '~/components/common/viewerPosition'
 import type { FileNavigationTarget, LineRange } from '~/lib/linkFragments'
 import { createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js'
 import { ReadResultView } from '~/components/chat/results/ReadResultView'
@@ -81,6 +83,8 @@ export function resolveDisplayedLineRange(
 }
 
 export function TextFileView(props: {
+  position?: ViewerPositionController | undefined
+  viewerReadiness?: RenderReadiness | undefined
   content: Uint8Array
   /** Optional pre-split lines from a parent controller (e.g. `MarkdownFileView`) to avoid decoding/splitting twice. */
   lines?: NumberedFileLine[] | undefined
@@ -247,7 +251,10 @@ export function TextFileView(props: {
   return (
     <div
       class={props.containerClass ?? styles.textViewContainer}
-      ref={props.containerRef}
+      ref={(element) => {
+        props.containerRef?.(element)
+        props.position?.registerPane('source', { element, beforeRestore: props.onProgrammaticScroll })
+      }}
       onScroll={event => props.onScroll?.(event)}
     >
       <SelectionQuotePopover
@@ -258,6 +265,7 @@ export function TextFileView(props: {
         onSelectionActiveChange={setTextSelectionActive}
       >
         <ReadResultView
+          viewerReadiness={props.viewerReadiness}
           lines={lines()}
           filePath={props.filePath}
           context={readContext}

@@ -5,7 +5,8 @@ import type {
   OpenArtifactTabInfo,
 } from './artifactCatalog'
 import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
-import { createEffect, createMemo, createSelector, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
+import { Code } from '@connectrpc/connect'
+import { batch, createEffect, createMemo, createSelector, createSignal, For, onCleanup, onMount, Show } from 'solid-js'
 import { ClippedText } from '~/components/common/ClippedText'
 import { createContextMenuAnchor, DropdownMenu } from '~/components/common/DropdownMenu'
 import { moreHorizontalTrigger } from '~/components/common/moreHorizontalTrigger'
@@ -13,6 +14,9 @@ import { PillGroup } from '~/components/common/PillGroup'
 import { showWarnToast } from '~/components/common/Toast'
 import { menuTrigger, sidebarActionsTop } from '~/components/tree/sidebarActions.css'
 import { ArtifactKind, ArtifactListScope } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { onStorageAccountChange } from '~/lib/browserStorage'
+import { ChannelError } from '~/lib/channelError'
+import { useDocumentVisibility } from '~/lib/documentVisibility'
 import { createOwnedTimers } from '~/lib/ownedTimers'
 import { observeScrollbarWidth } from '~/lib/scrollbarWidth'
 import { browserLinkOrigin } from '~/lib/systemInfo'
@@ -68,26 +72,55 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
   const isLocated = createSelector(locatedKey)
   const locateTimers = createOwnedTimers()
 
+  const pageVisible = useDocumentVisibility()
+  const visible = createMemo(() => props.visible !== false && pageVisible())
   const catalog = createArtifactCatalogController({
+    workspaceId: () => props.workspaceId,
     workers: () => props.workers,
-    visible: () => props.visible !== false,
+    visible,
     loadErrorMessage: 'Could not load artifacts.',
   })
 
-  // Clear any out-of-page pinned locate row when filters, scope, or workspace change.
-  createEffect(() => {
-    void props.workspaceId
-    void catalog.search()
-    void catalog.kindFilter()
-    void catalog.scope()
-    void catalog.workerFilter()
+  let locateGeneration = 0
+  let locateFetchController: AbortController | undefined
+  let locatedWorker = ''
+  const eligible = (id: string) => !catalog.workerFilter() || catalog.workerFilter() === id
+  const online = (id: string) => props.workers.some(worker => worker.workerId === id && !worker.offline)
+
+  function cancelLocate() {
+    locateGeneration++
+    locateFetchController?.abort()
+    locateFetchController = undefined
+    locateTimers.clear()
+    locatedWorker = ''
+    setPendingLocate(undefined)
     setPinnedEntry(undefined)
+    setLocatedKey('')
+  }
+
+  const filters = createMemo(() => JSON.stringify([
+    props.workspaceId,
+    catalog.search(),
+    catalog.kindFilter(),
+    catalog.scope(),
+    catalog.workerFilter(),
+  ]))
+  let locateFilters = ''
+  createEffect(() => {
+    const pending = pendingLocate()
+    const worker = pending?.workerId ?? pinnedEntry()?.workerId ?? locatedWorker
+    if (!visible() || (worker && (filters() !== locateFilters || !online(worker) || !eligible(worker)
+      || ((!pending || pending.targetedAttempted) && !catalog.canLocateWorker(worker))))) {
+      cancelLocate()
+    }
   })
+  onCleanup(onStorageAccountChange(cancelLocate))
+  onCleanup(cancelLocate)
 
   const displayedEntries = createMemo(() => {
     const list = catalog.entries()
     const pinned = pinnedEntry()
-    if (!pinned)
+    if (!pinned || !catalog.canLocateWorker(pinned.workerId) || !eligible(pinned.workerId))
       return list
     const pinnedId = pinned.summary.latest?.revision?.ref?.artifactId ?? ''
     if (!pinnedId || list.some(e => e.workerId === pinned.workerId && e.summary.latest?.revision?.ref?.artifactId === pinnedId))
@@ -95,14 +128,9 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
     return [pinned, ...list]
   })
 
-  let locateFetchController: AbortController | undefined
   onMount(() => {
     if (listEl)
       onCleanup(observeScrollbarWidth(listEl))
-  })
-  onCleanup(() => {
-    locateFetchController?.abort()
-    locateFetchController = undefined
   })
 
   const linkOrigin = () => browserLinkOrigin()
@@ -124,80 +152,80 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
   }
 
   const locateArtifact = (workerId: string, artifactId: string) => {
-    if (!workerId || !artifactId)
+    if (!workerId || !artifactId || !visible() || !online(workerId))
       return
-    locateFetchController?.abort()
-    locateFetchController = undefined
-    const present = displayedEntries().some(e =>
-      e.workerId === workerId && e.summary.latest?.revision?.ref?.artifactId === artifactId)
-    if (present) {
-      setPendingLocate({ workerId, artifactId, afterTick: -1 })
-      return
-    }
-    const tickBefore = catalog.settledTick()
-    setPendingLocate({ workerId, artifactId, afterTick: tickBefore })
-    const changed = catalog.resetFilters({ scope: 'worker', keepWorkerId: workerId })
-    if (!changed)
-      catalog.triggerRefresh()
+    batch(() => {
+      cancelLocate()
+      const present = displayedEntries().some(e =>
+        e.workerId === workerId && e.summary.latest?.revision?.ref?.artifactId === artifactId)
+      const afterTick = present
+        ? -1
+        : catalog.settledTick()
+      if (!present && !catalog.resetFilters({ scope: 'worker', keepWorkerId: workerId }) && !catalog.loading())
+        catalog.triggerRefresh()
+      locateFilters = filters()
+      setPendingLocate({ workerId, artifactId, afterTick })
+    })
   }
 
   createEffect(() => {
     const target = pendingLocate()
-    if (!target)
+    if (!target || !visible())
       return
+    const { workerId, artifactId } = target
+    const generation = locateGeneration
+    const valid = () => generation === locateGeneration && visible() && eligible(workerId)
+      && locateFilters === filters() && catalog.canLocateWorker(workerId)
     const found = displayedEntries().some(e =>
-      e.workerId === target.workerId && e.summary.latest?.revision?.ref?.artifactId === target.artifactId)
-    if (found) {
-      const key = artifactEntryKey(target.workerId, target.artifactId)
+      e.workerId === workerId && e.summary.latest?.revision?.ref?.artifactId === artifactId)
+    if (found && valid()) {
+      locateFetchController?.abort()
+      locateFetchController = undefined
+      locatedWorker = workerId
       setPendingLocate(undefined)
-      highlightKey(key)
+      highlightKey(artifactEntryKey(workerId, artifactId))
       queueMicrotask(() => {
-        const row = listEl?.querySelector<HTMLElement>(
-          `[data-artifact-sidebar-row="${CSS.escape(target.artifactId)}"][data-artifact-worker="${CSS.escape(target.workerId)}"]`,
-        )
-        row?.scrollIntoView?.({ block: 'nearest' })
+        if (valid()) {
+          listEl?.querySelector<HTMLElement>(
+            `[data-artifact-sidebar-row="${CSS.escape(artifactId)}"][data-artifact-worker="${CSS.escape(workerId)}"]`,
+          )?.scrollIntoView?.({ block: 'nearest' })
+        }
       })
       return
     }
-    if (target.afterTick >= 0 && catalog.settledTick() > target.afterTick && !catalog.loading()) {
-      if (target.targetedAttempted) {
-        setPendingLocate(undefined)
-        return
-      }
-      // Artifact was not in page 1 (e.g. older than the newest 50 or hidden);
-      // fetch that exact family in one RPC and pin it for highlight/scroll.
-      setPendingLocate({ ...target, targetedAttempted: true })
-      locateFetchController?.abort()
-      const controller = new AbortController()
-      locateFetchController = controller
-      const workerName = props.workers.find(w => w.workerId === target.workerId)?.workerName
-      void fetchArtifactCatalogPage(target.workerId, {
-        scope: ArtifactListScope.SCOPED,
-        artifactIds: [target.artifactId],
-        includeHidden: true,
-        limit: 1,
-      }, { signal: controller.signal }).then(
-        (page) => {
-          if (controller.signal.aborted)
-            return
-          const summary = page.items[0]
-          if (summary) {
-            setPinnedEntry({
-              workerId: target.workerId,
-              workerName,
-              summary,
-            })
-          }
-          else {
-            setPendingLocate(undefined)
-          }
-        },
-        () => {
-          if (!controller.signal.aborted)
-            setPendingLocate(undefined)
-        },
-      )
+    if (target.targetedAttempted || catalog.loading() || catalog.loadingMore() || catalog.settledTick() <= target.afterTick)
+      return
+    if (!valid()) {
+      cancelLocate()
+      return
     }
+    setPendingLocate({ ...target, targetedAttempted: true })
+    const controller = new AbortController()
+    locateFetchController = controller
+    const request = catalog.nextRequest()
+    void fetchArtifactCatalogPage(workerId, {
+      scope: ArtifactListScope.SCOPED,
+      artifactIds: [artifactId],
+      includeHidden: true,
+      limit: 1,
+    }, { signal: controller.signal }).then(
+      (page) => {
+        if (controller.signal.aborted || !valid())
+          return
+        const summary = page.items.find(item => item.latest?.revision?.ref?.artifactId === artifactId)
+        if (summary)
+          setPinnedEntry({ workerId, workerName: props.workers.find(w => w.workerId === workerId)?.workerName, summary })
+        else
+          cancelLocate()
+      },
+      (error) => {
+        if (controller.signal.aborted || !valid())
+          return
+        if (error instanceof ChannelError && error.source === 'rpc' && error.code === Code.PermissionDenied)
+          catalog.denyWorker(workerId, request)
+        cancelLocate()
+      },
+    )
   })
 
   createEffect(() => {
@@ -247,7 +275,7 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
             small
           />
         </div>
-        <Show when={multiWorker()}>
+        <Show when={multiWorker() || catalog.workerFilter()}>
           <div class={styles.sectionFilterRow}>
             <ArtifactWorkerFilterMenu
               workers={props.workers}

@@ -4,8 +4,11 @@ import { mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { test as base } from './fixtures'
+import { settleFrames, settleTransitions } from './helpers/frames'
+import { encodePng } from './helpers/png'
 import { createTestDirectory } from './helpers/runDirectory'
 import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
+import { solidPngBytes } from './helpers/toolImages'
 import {
   agentTabs,
   assistantBubbles,
@@ -388,4 +391,98 @@ test.describe('mermaid diagrams, carousel blocks, and pan-zoom image viewing', (
 
     await monitors.expectClean()
   })
+  for (const ext of ['svg', 'png']) {
+    test(`preserves viewer position while replacing a decoded ${ext}`, async ({ page, authenticatedWorkspace, modelScript }) => {
+      const path = join(authenticatedWorkspace.workingDir!, 'docs', `swap.${ext}`)
+      const write = (color: string, size = 1600) => {
+        if (ext === 'svg') {
+          writeFileSync(path, `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}">\n${
+            (`<rect width="100" height="100" fill="${color}"/>\n`).repeat(200)}</svg>`)
+        }
+        else {
+          const alternate = encodePng({
+            width: size,
+            height: size,
+            colorType: 0,
+            scanlines: Buffer.alloc((size + 1) * size),
+          })
+          writeFileSync(path, color === 'red'
+            ? solidPngBytes(size, size)
+            : alternate)
+        }
+      }
+      write('red')
+      await sendScriptedMarkdownTurn(page, modelScript, {
+        prompt: 'Link the file.',
+        answer: `Inspect [picture](./docs/swap.${ext}).`,
+      })
+      await assistantBubbles(page).getByRole('button', { name: 'picture' }).click()
+      const viewer = page.locator('[data-testid="file-viewer-content"]:visible')
+      const surface = viewer.locator('[data-panzoom-surface]')
+      const img = surface.locator('img:visible')
+      const transform = () => surface.evaluate((el) => {
+        const m = new DOMMatrixReadOnly(getComputedStyle(el).transform)
+        return [m.a, m.d, m.e, m.f]
+      })
+      const decoded = () => img.evaluate(el => el instanceof HTMLImageElement && el.complete && el.naturalWidth
+        ? el.src
+        : '')
+      await expect.poll(decoded).toMatch(/^blob:/u)
+      await viewer.getByRole('button', { name: 'Actual size (100%)' }).click()
+      await viewer.getByRole('button', { name: 'Zoom in' }).click()
+      await expect(viewer.getByTestId('panzoom-label')).toHaveText('125%')
+      const stage = viewer.locator('[data-panzoom-stage]')
+      const box = (await stage.boundingBox())!
+      const x = box.x + box.width / 2
+      const y = box.y + box.height / 2
+      await page.mouse.move(x, y)
+      await page.mouse.down()
+      await page.mouse.move(x + 85, y - 50, { steps: 8 })
+      await page.mouse.up()
+      await settleFrames(page)
+      const before = await transform()
+      expect(before.every(Number.isFinite)).toBe(true)
+      expect(Math.hypot(before[2]!, before[3]!)).toBeGreaterThan(1)
+      const src = await decoded()
+      write('blue')
+      await expect.poll(async () => {
+        const next = await decoded()
+        return next !== '' && next !== src
+      }).toBe(true)
+      await settleFrames(page)
+      const after = await transform()
+      await test.info().attach('Image transforms', {
+        body: JSON.stringify({ before, after }),
+        contentType: 'application/json',
+      })
+      after.forEach((n, i) => expect(n).toBeCloseTo(before[i]!, 3))
+      if (ext === 'svg') {
+        await expect(surface.locator('svg')).toHaveCount(0)
+        for (const mode of ['Side-by-side', 'Source']) {
+          await page.getByRole('button', { name: `${mode} view` }).click()
+          const line = viewer.locator('[data-line-num="100"]').first()
+          await line.evaluate(el => el.scrollIntoView({ block: 'center' }))
+          await settleFrames(page)
+          const original = (await line.boundingBox())!.y
+          const color = mode === 'Source'
+            ? 'cyan'
+            : 'lime'
+          write(color)
+          await expect(viewer.getByText(color, { exact: false }).first()).toBeVisible()
+          await settleFrames(page)
+          expect(Math.abs((await line.boundingBox())!.y - original)).toBeLessThanOrEqual(1)
+        }
+        await page.getByRole('button', { name: 'Rendered view' }).click()
+        await expect(viewer.getByTestId('panzoom-label')).toHaveText('125%')
+      }
+      write('gray', 32)
+      await expect.poll(() => img.evaluate(el => (el as HTMLImageElement).naturalWidth)).toBe(32)
+      await expect(img).toBeInViewport()
+      await viewer.getByRole('button', { name: 'Fit to view' }).click()
+      await settleFrames(page)
+      await settleTransitions(surface)
+      const centered = (await img.boundingBox())!
+      expect(Math.abs(centered.x + centered.width / 2 - x)).toBeLessThanOrEqual(1)
+    })
+  }
 })

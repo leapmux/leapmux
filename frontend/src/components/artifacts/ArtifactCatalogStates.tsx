@@ -41,7 +41,11 @@ export function ArtifactCatalogStatus(props: {
       </Show>
 
       <Show when={!props.catalog.error() && !props.catalog.loading() && isEmpty()}>
-        <p class={styles.libraryEmptyState}>{props.emptyMessage}</p>
+        <p class={styles.libraryEmptyState}>
+          {props.catalog.selectedWorkerOffline()
+            ? 'The selected Worker is offline.'
+            : props.emptyMessage}
+        </p>
       </Show>
     </>
   )
@@ -59,7 +63,7 @@ export function ArtifactCatalogLoadMoreFooter(props: {
         <button
           type="button"
           class={artifactActionOutline}
-          disabled={props.catalog.loadingMore()}
+          disabled={props.catalog.loading() || props.catalog.loadingMore()}
           onClick={() => void props.catalog.loadMore()}
         >
           {props.catalog.loadingMore()

@@ -130,6 +130,7 @@ export function ArtifactDocument(props: {
       return revision
     return {
       state: family.state,
+      panState: family.previewPan,
       setState: (_key: 'rasterZoom', value: ZoomMode) => setRasterZoom(value),
       playback: revision.playback,
     }
@@ -205,6 +206,7 @@ export function ArtifactDocument(props: {
         </Match>
         <Match when={props.document?.kind === 'svg'}>
           <PanZoomImage
+            panState={familyView()?.previewPan}
             content={props.body.bytes}
             mimeType="image/svg+xml"
             name={props.body.revision.title}

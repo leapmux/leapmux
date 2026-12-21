@@ -1,20 +1,22 @@
 import type { Page } from '@playwright/test'
 import type { RpcMark } from './helpers/timingFixture'
 import { execFileSync } from 'node:child_process'
-import { rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { frontendRoot } from '~/test-support/sourceTree'
 import { WorkerGitService } from '../../src/generated/proto/leapmux/v1/git_pb'
 import { procedureOf } from '../../src/lib/rpcProcedure'
 import { test } from './fixtures'
+import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { domSamplesDuring } from './helpers/domSamples'
+import { settleFrames } from './helpers/frames'
 import { createTestDirectory } from './helpers/runDirectory'
 import { installRpcListeners } from './helpers/timingFixture'
 import { clearRecordedToasts, dangerToasts } from './helpers/toast'
-import { composerEditor, openFileInDiffMode, treeRow, visibleOnly, visibleText } from './helpers/ui'
+import { composerEditor, openFileInDiffMode, tabById, treeRow, visibleOnly, visibleText } from './helpers/ui'
 import { showWorkspaceWithAgents } from './helpers/workspace'
-import { commitFile, initGitRepo } from './helpers/worktree'
+import { commitFile, git, initGitRepo } from './helpers/worktree'
 
 /**
  * Creates a temporary git repo with controlled file states for testing.
@@ -740,5 +742,112 @@ test.describe('git diff layout switch', () => {
     finally {
       rmSync(dir, { recursive: true, force: true })
     }
+  })
+  test('preserves viewer position across Git edits, restaging and a missing parent', async ({ page, leapmuxServer }) => {
+    const dir = createTestDirectory('viewer-git-')
+    initGitRepo(dir)
+    const path = join(dir, 'nested', 'test.txt')
+    commitFile(dir, 'nested/test.txt', numberedLines('original'), 'initial')
+    function stage(side: string) {
+      writeFileSync(path, numberedLines(side))
+      git(dir, ['add', '--', 'nested/test.txt'])
+      writeFileSync(path, numberedLines('disk'))
+    }
+    stage('index')
+    const { workspaceId } = await showWorkspaceWithAgents(page, leapmuxServer, 'Live diff', { workingDir: dir })
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    const { id } = await runCLI(cli, [
+      'file',
+      'open',
+      path,
+      '--worker',
+      leapmuxServer.workerId,
+      '--workspace',
+      workspaceId,
+      '--dir',
+      dir,
+      '--view-mode',
+      'unified_diff',
+      '--diff-base',
+      'head-vs-working',
+    ]) as { id: string }
+    await tabById(page, id).click()
+    const shown = (side: string) => visibleText(page, `${side} line 0190`)
+    const content = viewerContent(page)
+    async function check(top: number) {
+      await settleFrames(page)
+      const actual = await content.evaluate(el => el.scrollTop)
+      await test.info().attach('Diff offsets', {
+        body: JSON.stringify({ top, actual }),
+        contentType: 'application/json',
+      })
+      expect(Math.abs(top - actual)).toBeLessThanOrEqual(1)
+    }
+    await expect(shown('original')).toBeVisible()
+    await expect(shown('disk')).toBeVisible()
+    await scrollViewer(page, 4000)
+    const samples = await domSamplesDuring(page, sampleViewer, async () => {
+      writeFileSync(path, numberedLines('next'))
+      await expect(shown('next')).toBeVisible()
+    })
+    expectSwitchKeptSingleLayout(samples)
+    await check(4000)
+    await page.getByTestId('diff-mode-split').click()
+    await expect(page.locator('[data-file-diff]')).toBeVisible()
+    await settleFrames(page)
+    await scrollViewer(page, 2000)
+    writeFileSync(path, numberedLines('final'))
+    await expect(shown('final')).toBeVisible()
+    await check(2000)
+    await page.getByTestId('diff-mode-unified').click()
+    await check(4000)
+    const mode = (view: string, base?: string) => runCLI(cli, [
+      'file',
+      'set',
+      id,
+      '--view-mode',
+      view,
+      ...(base
+        ? ['--diff-base', base]
+        : []),
+    ])
+    await mode('unified_diff', 'head-vs-staged')
+    await expect(shown('index')).toBeVisible()
+    await settleFrames(page)
+    await scrollViewer(page, 0)
+    stage('second')
+    await expect(shown('second')).toBeVisible()
+    await expect(shown('disk')).toHaveCount(0)
+    await check(0)
+    await mode('split_diff', 'head-vs-staged')
+    await settleFrames(page)
+    await scrollViewer(page, 1200)
+    stage('third')
+    await expect(shown('third')).toBeVisible()
+    await check(1200)
+    await mode('head')
+    await expect(shown('third')).toHaveCount(0)
+    git(dir, ['commit', '-m', 'advance HEAD'])
+    await expect(shown('third')).toBeVisible()
+    await mode('staged')
+    stage('fourth')
+    await expect(shown('fourth')).toBeVisible()
+    await mode('unified_diff', 'head-vs-working')
+    await expect(shown('disk')).toBeVisible()
+    writeFileSync(path, numberedLines('third'))
+    await expect(content.getByTestId('equal-versions-notice')).toBeVisible()
+    rmSync(join(dir, 'nested'), { recursive: true })
+    await expect(shown('third')).toBeVisible()
+    await expect(shown('disk')).toHaveCount(0)
+    await mode('staged')
+    await expect(shown('fourth')).toBeVisible()
+    await mode('head')
+    await expect(shown('third')).toBeVisible()
+    await mode('unified_diff', 'head-vs-working')
+    await expect(content.locator('[data-file-diff]')).toBeVisible()
+    mkdirSync(join(dir, 'nested'))
+    writeFileSync(path, numberedLines('recreated'))
+    await expect(shown('recreated')).toBeVisible()
+    await check(4000)
   })
 })

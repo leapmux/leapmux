@@ -7,10 +7,32 @@ import { claudeTest } from '../claude-fixtures'
 import { markedParagraphs, readRowBox, recordPremeasureCommits, recordRowHeightChanges, sendLongTurn, waitForScrollRest } from '../helpers/chatScrollStability'
 import { runNativeToolTurn } from '../helpers/nativeToolExecution'
 import { readToolCall } from '../helpers/providerToolCalls'
-import { expectPngInRequest, expectToolRowImage, runToolImageTurn } from '../helpers/toolImages'
-import { chatScrollContainer, readAttached, visibleOnly } from '../helpers/ui'
+import { expectPngInRequest, expectToolRowImage, runToolImageTurn, solidPngBytes, toolResultImageForName } from '../helpers/toolImages'
+import { chatScrollContainer, readAttached, selectedTabRow, visibleOnly } from '../helpers/ui'
 
 claudeTest.describe('Claude Code images in tool results', () => {
+  claudeTest('preserves viewer position when an absolute Read image changes on disk', async ({ native, authenticatedClaudeWorkspace }) => {
+    const { page } = native
+    const image = await runToolImageTurn(native, {
+      workingDir: authenticatedClaudeWorkspace.workingDir,
+      marker: 'absolute-refresh',
+      toolCall: input => readToolCall(native.provider, 'absolute-read', input.path),
+    })
+    await expectToolRowImage(page, image.fileName)
+    await (await toolResultImageForName(page, image.fileName)).first().click()
+    await expect(selectedTabRow(page)).toHaveAttribute('data-tab-type', 'file')
+    const file = visibleOnly(page.getByTestId('file-viewer-content'))
+    const img = file.locator('[data-panzoom-surface] img')
+    await expect(img).toBeVisible()
+    const url = await img.getAttribute('src')
+    await file.getByRole('button', { name: 'Actual size (100%)' }).click()
+    await file.getByRole('button', { name: 'Zoom in' }).click()
+    writeFileSync(image.path, solidPngBytes(64, 64))
+    await expect(img).not.toHaveAttribute('src', url!)
+    await expect.poll(() => img.evaluate(el => (el as HTMLImageElement).naturalWidth)).toBe(64)
+    await expect(file.getByTestId('panzoom-label')).toHaveText('125%')
+  })
+
   // The mock scripts the Read call. The picture in the tool row is produced by
   // the CLI reading the PNG and by LeapMux rendering that result, so the `img`
   // is not something the prompt or the scripted reply can fake.

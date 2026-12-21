@@ -2,6 +2,7 @@ import type { SelectedLineRange, SupportedLanguages } from '@pierre/diffs'
 import type { JSX } from 'solid-js'
 import type { NumberedFileLine } from '../model/readFileResult'
 import type { MarkdownRenderContext } from '../renderContext'
+import type { RenderReadiness } from '../renderReadiness'
 import type { TextDisplayLimits } from '../safeTextDisplay'
 import type { LineRange } from '~/lib/linkFragments'
 import type { PierreFileContents } from '~/lib/pierreSurface'
@@ -29,6 +30,7 @@ import {
   plainCodeRow,
 } from '../pierrePlainStyles.css'
 import { shouldPauseSyntaxHighlighting } from '../renderContext'
+import { useRenderReadiness, useReplacingReadiness } from '../renderReadiness'
 import { LIMITED_TEXT_DISPLAY_NOTICE, limitTextLinesForDisplay } from '../safeTextDisplay'
 import { toolResultPrompt } from '../toolStyles.css'
 import { createPierrePrePaintHost, usePierreSurfaceLifecycle } from '../usePierreSurfaceLifecycle'
@@ -468,6 +470,7 @@ function PlainReadBody(props: {
  * initial pause/selection holds, and unavailable WASM.
  */
 export function ReadResultView(props: {
+  viewerReadiness?: RenderReadiness | undefined
   lines: NumberedFileLine[]
   filePath?: string
   context?: MarkdownRenderContext
@@ -602,6 +605,9 @@ export function ReadResultView(props: {
       cacheKey: `file:${lang}:${contents.length}:${dualFnv1a32(contents)}`,
     }
   })
+
+  useRenderReadiness(() => ({ readiness: props.viewerReadiness }), () => lines().length > 0 && !pierre.showPlain() && !pierre.revealed())
+  useReplacingReadiness(() => ({ readiness: props.viewerReadiness }), () => pierre.active() && pierre.revealed() && pierre.paintedKey() !== fileContents()?.cacheKey)
 
   useReadResultScrollToLine({
     scrollToLine: () => props.scrollToLine,

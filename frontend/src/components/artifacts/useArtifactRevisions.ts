@@ -1,7 +1,9 @@
 import type { Accessor } from 'solid-js'
 import type { ArtifactAddress, ArtifactRevisionView } from '~/generated/proto/leapmux/v1/artifact_pb'
-import { createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
+import { Code } from '@connectrpc/connect'
+import { batch, createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
 import { workerArtifact } from '~/api/workerRpc'
+import { ChannelError } from '~/lib/channelError'
 import { onArtifactHistoryChange } from './artifactHistory'
 
 export interface UseArtifactRevisionsOptions {
@@ -35,59 +37,94 @@ export function useArtifactRevisions(opts: UseArtifactRevisionsOptions): Artifac
   let current: AbortController | undefined
   let refreshPending = false
 
-  function load(before: bigint, append: boolean) {
+  async function load(before: bigint, append: boolean) {
     if (current || !opts.active())
       return
+    const worker = opts.workerId()
+    const selected = opts.address()
+    const artifactId = selected.ref?.artifactId
+    if (!artifactId)
+      return
+    // Family history stays accessible when the selected revision disappears.
+    const address = {
+      source: selected.source,
+      ref: { artifactId },
+    }
     const controller = new AbortController()
     current = controller
     setLoading(true)
     setFailed(false)
-    void workerArtifact.listArtifactRevisions(
-      opts.workerId(),
-      {
-        address: opts.address(),
-        beforeOrdinal: before,
-      },
-      { signal: controller.signal },
-    ).then(
-      (result) => {
+    const previous = versions()
+    const oldest = previous.at(-1)?.revision?.ordinal
+    const collected = new Map((append
+      ? previous
+      : []).map(item => [item.revision?.ref?.revisionId, item]))
+    let cursor = before
+    try {
+      for (;;) {
+        const limit = !append && oldest && cursor > oldest
+          ? Math.min(25, Number(cursor - oldest))
+          : 25
+        const result = await workerArtifact.listArtifactRevisions(worker, {
+          address,
+          beforeOrdinal: cursor,
+          limit,
+        }, { signal: controller.signal })
         if (controller.signal.aborted)
           return
-        setVersions(prev => (append
-          ? [
-              ...prev,
-              ...result.revisions,
-            ]
-          : result.revisions))
-        setEarlier(result.nextBeforeOrdinal)
-      },
-      () => {
-        if (!controller.signal.aborted)
-          setFailed(true)
-      },
-    ).finally(() => {
-      if (current !== controller)
-        return
-      current = undefined
-      setLoading(false)
-      if (refreshPending) {
-        refreshPending = false
-        load(0n, false)
+        for (const item of result.revisions) {
+          const id = item.revision?.ref?.revisionId
+          if (id)
+            collected.set(id, item)
+        }
+        const next = result.revisions.length ? result.nextBeforeOrdinal : 0n
+        if (cursor > 0n && next >= cursor)
+          throw new Error('The revision cursor did not advance.')
+        cursor = next
+        if (append || !oldest || cursor <= oldest)
+          break
       }
-    })
+      batch(() => {
+        setVersions([
+          ...collected.values(),
+        ])
+        setEarlier(cursor)
+      })
+    }
+    catch (error) {
+      if (controller.signal.aborted)
+        return
+      batch(() => {
+        if (error instanceof ChannelError && error.source === 'rpc' && (error.code === Code.PermissionDenied || error.code === Code.NotFound)) {
+          setVersions([])
+          setEarlier(0n)
+        }
+        setFailed(true)
+      })
+    }
+    finally {
+      if (current === controller) {
+        current = undefined
+        setLoading(false)
+        if (refreshPending) {
+          refreshPending = false
+          void load(0n, false)
+        }
+      }
+    }
   }
 
   function refresh() {
     if (current)
       refreshPending = true
     else
-      load(0n, false)
+      void load(0n, false)
   }
 
   function loadMore() {
     const cursor = earlier()
     if (cursor > 0n)
-      load(cursor, true)
+      void load(cursor, true)
   }
 
   const sourceKey = createMemo(() => {

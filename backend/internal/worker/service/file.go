@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -141,8 +142,26 @@ func registerFileHandlers(d ownerOnlyRegistrar, svc *Service) {
 			return
 		}
 
-		f, err := os.Open(filePath)
+		prefix := r.GetPreviewPrefixBytes()
+		if prefix < 0 || prefix > contracts.FileReadLimitBytes || (prefix > 0 && !r.GetIncludePreviewDigest()) {
+			sendInvalidArgument(sender, "invalid file preview prefix length")
+			return
+		}
+		regular := r.GetIncludePreviewDigest() || r.GetRequireRegularFile()
+		var f *os.File
+		if regular {
+			f, err = os.OpenFile(filePath, previewReadFlags, 0)
+		} else {
+			f, err = os.Open(filePath)
+		}
 		if err != nil {
+			// Some platforms reject sockets before we can inspect the descriptor.
+			if regular && !errors.Is(err, fs.ErrPermission) && !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+				if info, statErr := os.Stat(filePath); statErr == nil && !info.Mode().IsRegular() {
+					sendInvalidArgument(sender, "file preview requires a regular file")
+					return
+				}
+			}
 			sendReadFileError(sender, "failed to open file", err)
 			return
 		}
@@ -159,27 +178,30 @@ func registerFileHandlers(d ownerOnlyRegistrar, svc *Service) {
 			return
 		}
 
+		if regular && !info.Mode().IsRegular() {
+			sendInvalidArgument(sender, "file preview requires a regular file")
+			return
+		}
 		totalSize := info.Size()
 
 		offset := r.GetOffset()
 		limit := svc.readLimit(r.GetLimit(), sender)
+		// Return metadata alone for an oversize file. Verified previews can
+		// continue on a smaller channel, so use the caller's original limit.
+		truncated := offset < totalSize-limit
 		if r.GetIncludePreviewDigest() {
-			sendFilePreviewSnapshot(sender, f, info, filePath, offset, limit)
-			return
+			truncated = offset == 0 && r.GetLimit() > 0 && totalSize > r.GetLimit()
 		}
-
-		// meta_only_if_truncated: when the file would be truncated by the
-		// read window, return total_size with an empty content payload so
-		// callers can detect oversize files (e.g. images we won't preview)
-		// without paying for the bytes. Lets the file viewer collapse a
-		// StatFile + ReadFile pair into one round trip.
-		if r.GetMetaOnlyIfTruncated() && totalSize > offset+limit {
+		if r.GetMetaOnlyIfTruncated() && truncated {
 			sendProtoResponse(sender, &leapmuxv1.ReadFileResponse{
 				Path:      filePath,
-				Content:   nil,
 				TotalSize: totalSize,
 				ModTime:   formatModTime(info.ModTime()),
 			})
+			return
+		}
+		if r.GetIncludePreviewDigest() {
+			sendFilePreviewSnapshot(sender, f, info, filePath, offset, limit, prefix)
 			return
 		}
 
@@ -214,10 +236,18 @@ func registerFileHandlers(d ownerOnlyRegistrar, svc *Service) {
 
 		info, err := os.Stat(filePath)
 		if err != nil {
+			if errors.Is(err, syscall.ENOTDIR) {
+				sendNotFoundError(sender, "file not found")
+				return
+			}
 			sendFileError(sender, "failed to stat file", filePath, err)
 			return
 		}
 
+		if r.GetRequireRegularFile() && !info.Mode().IsRegular() {
+			sendInvalidArgument(sender, "file preview requires a regular file")
+			return
+		}
 		sendProtoResponse(sender, &leapmuxv1.StatFileResponse{
 			Info:          fileInfoToProto(info, filePath),
 			CanonicalPath: pathutil.Canonicalize(filePath),
@@ -227,18 +257,18 @@ func registerFileHandlers(d ownerOnlyRegistrar, svc *Service) {
 	registerFileSearchHandlers(d, svc)
 }
 
-func sendFilePreviewSnapshot(sender channel.ResponseWriter, file *os.File, info fs.FileInfo, path string, offset, limit int64) {
-	if !info.Mode().IsRegular() {
-		sendInvalidArgument(sender, "file preview requires a regular file")
-		return
-	}
+func sendFilePreviewSnapshot(sender channel.ResponseWriter, file *os.File, info fs.FileInfo, path string, offset, limit, prefix int64) {
 	response := &leapmuxv1.ReadFileResponse{Path: path, TotalSize: info.Size(), ModTime: formatModTime(info.ModTime())}
-	if info.Size() > contracts.MaxArtifactMarkupBytes {
+	length := info.Size()
+	if prefix > 0 {
+		length = min(length, prefix)
+	} else if length > contracts.MaxArtifactMarkupBytes {
 		sendProtoResponse(sender, response)
 		return
 	}
-	data, err := io.ReadAll(io.LimitReader(file, contracts.MaxArtifactMarkupBytes+1))
-	if err != nil {
+	data := make([]byte, length)
+	n, err := io.ReadFull(file, data)
+	if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
 		sendReadFileError(sender, "failed to read file", err)
 		return
 	}
@@ -247,7 +277,7 @@ func sendFilePreviewSnapshot(sender channel.ResponseWriter, file *os.File, info 
 		sendReadFileError(sender, "failed to stat file", err)
 		return
 	}
-	if int64(len(data)) != info.Size() || current.Size() != info.Size() || !current.ModTime().Equal(info.ModTime()) {
+	if n != len(data) || current.Size() != info.Size() || !current.ModTime().Equal(info.ModTime()) {
 		_ = sender.SendError(int32(codes.Aborted), "the file changed while it was read")
 		return
 	}
@@ -261,7 +291,7 @@ func sendFilePreviewSnapshot(sender channel.ResponseWriter, file *os.File, info 
 // sendReadFileError maps a filesystem error and logs only its operation and status.
 func sendReadFileError(sender channel.ResponseWriter, operation string, err error) {
 	switch {
-	case errors.Is(err, fs.ErrNotExist):
+	case errors.Is(err, fs.ErrNotExist), errors.Is(err, syscall.ENOTDIR):
 		sendNotFoundError(sender, "file not found")
 	case errors.Is(err, fs.ErrPermission):
 		sendPermissionDenied(sender, "permission denied")

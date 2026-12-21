@@ -1,5 +1,7 @@
 import type { ArtifactSort } from './ArtifactTable'
+import type { PanState } from '~/components/common/panZoomController'
 import type { ZoomMode } from '~/components/common/panZoomMath'
+import type { ViewerPosition } from '~/components/common/viewerPosition'
 import type { ArtifactViewMode } from '~/stores/tab.types'
 import { createSignal } from 'solid-js'
 import { createStore } from 'solid-js/store'
@@ -58,17 +60,23 @@ export function createArtifactViewState() {
 
 interface FamilyViewState {
   rasterZoom: ZoomMode
+  compareZoom: ZoomMode
 }
 
 export function createArtifactFamilyViewState() {
   const [state, setState] = createStore<FamilyViewState>({
     rasterZoom: 'fit',
+    compareZoom: 'fit',
   })
-  const scroll: Partial<Record<ArtifactViewMode, ArtifactScrollPosition>> = {}
+  const scroll: Partial<Record<ArtifactViewMode, ViewerPosition>> = {}
   const pdf: ArtifactPdfViewState = {}
+  const previewPan: PanState = {}
+  const comparePan: PanState = {}
   return {
     state,
     setState,
+    previewPan,
+    comparePan,
     scroll,
     pdf,
   }

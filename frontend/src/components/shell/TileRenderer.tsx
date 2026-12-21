@@ -1912,6 +1912,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                 <div role="tabpanel" id={`panel-${fileTabId}`} class={styles.tilePane} classList={{ [styles.tilePaneHidden]: fileTab()?.id !== fileTabId }}>
                   <MarkdownLocalLinkProvider value={fileLocalLinkContext}>
                     <FileViewer
+                      workerOnline={workerOnline.isOnline(ft()?.workerId ?? '') && (opts.branch?.isWorkerKnownOnline?.(ft()?.workerId ?? '') ?? true)}
                       workerId={ft()?.workerId ?? ''}
                       filePath={filePath()}
                       visible={fileTab()?.id === fileTabId}

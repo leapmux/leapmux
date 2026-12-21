@@ -1,7 +1,9 @@
 import type { ArtifactAddress, ArtifactRevisionView } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { Code } from '@connectrpc/connect'
 import { createRoot, createSignal } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { deferred, flush } from '~/test-support/async'
+import { ChannelError } from '~/lib/channelError'
+import { deferred, flush, inRoot, settle } from '~/test-support/async'
 import { invalidateArtifactHistory } from './artifactHistory'
 import { artifactLinkAddress } from './artifactLinks'
 import { useArtifactRevisions } from './useArtifactRevisions'
@@ -34,9 +36,162 @@ function makeRevision(artifactId: string, revisionId: string, ordinal: bigint, t
   } as ArtifactRevisionView
 }
 
-beforeEach(() => listArtifactRevisions.mockReset())
+beforeEach(() => {
+  listArtifactRevisions.mockReset()
+})
 
 describe('useArtifactRevisions', () => {
+  const history = () => useArtifactRevisions({
+    workerId: () => 'worker',
+    address: () => address,
+    active: () => true,
+  })
+
+  it('retains the oldest loaded ordinal through short pages and a failed refresh', () => inRoot(async () => {
+    let latest = 40
+    let reject = false
+    listArtifactRevisions.mockImplementation(async (_, { beforeOrdinal, limit }) => {
+      if (reject && beforeOrdinal)
+        throw new Error('offline')
+      const start = beforeOrdinal
+        ? Number(beforeOrdinal) - 1
+        : latest
+      const count = Math.min(10, limit || 25, start)
+      const revisions = Array.from({ length: count }, (_, i) => makeRevision('family', String(start - i), BigInt(start - i), 'item'))
+      return {
+        revisions,
+        nextBeforeOrdinal: start === count
+          ? 0n
+          : BigInt(start - count + 1),
+      }
+    })
+    const state = history()
+    await settle()
+    for (let page = 0; page < 2; page++) {
+      state.loadMore()
+      await settle()
+    }
+    expect(state.versions()).toHaveLength(30)
+    for (const extra of [2, 28]) {
+      latest += extra
+      invalidateArtifactHistory('worker', 'family')
+      await settle()
+      expect(state.versions().map(v => v.revision?.ordinal)).toEqual(Array.from({ length: latest - 10 }, (_, i) => BigInt(latest - i)))
+      expect(state.earlier()).toBe(11n)
+    }
+    reject = true
+    latest++
+    state.retry()
+    await settle()
+    expect(state.failed()).toBe(true)
+    expect(state.versions()[0]?.revision?.ordinal).toBe(70n)
+    expect(state.earlier()).toBe(11n)
+    reject = false
+    state.retry()
+    await settle()
+    expect(state.versions()).toHaveLength(61)
+  }))
+
+  for (const code of [Code.PermissionDenied, Code.NotFound]) {
+    it.each(['refresh', 'append', 'later'])(`clears denied history on %s with code ${code}`, action => inRoot(async () => {
+      const revision = makeRevision('family', 'revision', 3n, 'Third')
+      const page = {
+        revisions: [revision],
+        nextBeforeOrdinal: 3n,
+      }
+      listArtifactRevisions.mockResolvedValue(page)
+      const state = history()
+      await settle()
+      if (action === 'later') {
+        listArtifactRevisions.mockResolvedValueOnce({
+          revisions: [
+            makeRevision('family', 'four', 4n, 'Fourth'),
+          ],
+          nextBeforeOrdinal: 4n,
+        })
+      }
+      listArtifactRevisions.mockRejectedValueOnce(new ChannelError('rpc', 'access lost', { code }))
+      if (action === 'append')
+        state.loadMore()
+      else
+        state.retry()
+      await settle()
+      expect(state.versions()).toEqual([])
+      expect(state.earlier()).toBe(0n)
+      expect(state.failed()).toBe(true)
+      state.retry()
+      await settle()
+      expect(state.versions()).toEqual([revision])
+    }))
+  }
+
+  it('requests history through the family even after the selected revision disappears', () => inRoot(async () => {
+    let removed = false
+    const third = makeRevision('family', 'revision', 3n, 'Third')
+    const second = makeRevision('family', 'second', 2n, 'Second')
+    listArtifactRevisions.mockImplementation(async (_, request) => {
+      if (removed && request.address.ref.revisionId)
+        throw new ChannelError('rpc', 'missing', { code: Code.NotFound })
+      return {
+        revisions: removed
+          ? [second]
+          : [third, second],
+        nextBeforeOrdinal: 0n,
+      }
+    })
+    const state = history()
+    await settle()
+    removed = true
+    state.retry()
+    await settle()
+    expect(state.versions()).toEqual([second])
+    expect(address.ref?.revisionId).toBe('revision')
+    for (const [, request] of listArtifactRevisions.mock.calls) {
+      expect(request.address.ref.revisionId).toBeFalsy()
+      expect(request.address.source).toEqual(address.source)
+    }
+  }))
+
+  it('queues one refresh during append and rejects a nonadvancing cursor without a partial commit', () => inRoot(async () => {
+    const version = (n: number) => makeRevision('family', String(n), BigInt(n), 'draft')
+    const first = {
+      revisions: [
+        version(3),
+      ],
+      nextBeforeOrdinal: 3n,
+    }
+    const held = deferred<typeof first>()
+    listArtifactRevisions.mockResolvedValueOnce(first).mockReturnValueOnce(held.promise).mockResolvedValueOnce({
+      revisions: [
+        version(4),
+      ],
+      nextBeforeOrdinal: 4n,
+    }).mockResolvedValueOnce({
+      revisions: [
+        version(3),
+      ],
+      nextBeforeOrdinal: 4n,
+    })
+    const state = history()
+    await settle()
+    state.loadMore()
+    invalidateArtifactHistory('worker')
+    await settle()
+    invalidateArtifactHistory('worker')
+    await settle()
+    held.resolve({
+      revisions: [
+        version(2),
+      ],
+      nextBeforeOrdinal: 2n,
+    })
+    await settle()
+    expect(state.failed()).toBe(true)
+    expect(state.versions().map(item => item.revision?.ordinal)).toEqual([3n, 2n])
+    expect(state.earlier()).toBe(2n)
+    expect(listArtifactRevisions).toHaveBeenCalledTimes(4)
+  }))
+
   it('coalesces a readiness signal and same-family changes during a request', async () => {
     const first = deferred<typeof empty>()
     listArtifactRevisions.mockResolvedValue(empty).mockReturnValueOnce(first.promise)

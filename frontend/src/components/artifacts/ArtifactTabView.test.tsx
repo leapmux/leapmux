@@ -1,5 +1,6 @@
 import type { GetArtifactResponse } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { create, toBinary } from '@bufbuild/protobuf'
+import { Code } from '@connectrpc/connect'
 import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -15,6 +16,8 @@ import {
   GetArtifactResponseSchema,
   ListArtifactRevisionsResponseSchema,
 } from '~/generated/proto/leapmux/v1/artifact_pb'
+import { setStorageAccountForTests } from '~/lib/browserStorage'
+import { ChannelError } from '~/lib/channelError'
 import * as clipboard from '~/lib/clipboard'
 import * as fileDownload from '~/lib/fileDownload'
 import * as systemInfo from '~/lib/systemInfo'
@@ -22,9 +25,34 @@ import { deferred } from '~/test-support/async'
 import { hoverForTooltip, stubClipped, stubFitting, unhoverTooltip } from '~/test-support/clipStub'
 import { holdWorkerReplies, settleWorkerReplies } from '~/test-support/fakeWorker'
 import { clearArtifactBodyCache } from './artifactData'
+import { invalidateArtifactHistory } from './artifactHistory'
 import { parseArtifactLinkHash } from './artifactLinks'
 import { ArtifactTabView } from './ArtifactTabView'
 import { peekArtifactFamilyViewState } from './artifactViewState'
+
+function selectArtifactText(element: HTMLElement) {
+  const textNode = element.firstChild!
+  const range = document.createRange()
+  range.setStart(textNode, 0)
+  range.setEnd(textNode, textNode.textContent?.length ?? 0)
+  range.getClientRects = () => [
+    new DOMRect(20, 40, 120, 18),
+  ] as unknown as DOMRectList
+  range.getBoundingClientRect = () => new DOMRect(20, 40, 120, 18)
+  vi.spyOn(window, 'getSelection').mockReturnValue({
+    isCollapsed: false,
+    rangeCount: 1,
+    anchorNode: textNode,
+    anchorOffset: 0,
+    focusNode: textNode,
+    focusOffset: textNode.textContent?.length ?? 0,
+    toString: () => element.textContent ?? '',
+    getRangeAt: () => range,
+    removeAllRanges: vi.fn(),
+  } as unknown as Selection)
+  fireEvent(document, new Event('selectionchange'))
+  fireEvent.mouseUp(element)
+}
 
 function singleFramePng() {
   const pngBytes = new Uint8Array(45)
@@ -748,6 +776,77 @@ describe('ArtifactTabView', () => {
     }))
   })
 
+  it('keeps a removed CSV revision for export while offering accessible history', async () => {
+    const address = create(ArtifactAddressSchema, {
+      ref: { artifactId: 'reports', revisionId: 'v3' },
+      source: {
+        reference: { case: 'tabId', value: 'reader' },
+      },
+    })
+    const revision = (n: number) => create(ArtifactRevisionSchema, {
+      ref: { artifactId: 'reports', revisionId: `v${n}` },
+      title: 'Report',
+      kind: ArtifactKind.CSV,
+      ordinal: BigInt(n),
+      mediaType: 'text/csv',
+      sourceSize: 10n,
+    })
+    const table = toBinary(ArtifactTableDataSchema, create(ArtifactTableDataSchema, {
+      title: 'Report',
+      columns: ['Name'],
+      rows: [
+        {
+          id: 'row',
+          cells: ['Build'],
+        },
+      ],
+    }))
+    const missing = new ChannelError('rpc', 'missing', { code: Code.NotFound })
+    const get = vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValueOnce(create(GetArtifactResponseSchema, {
+      view: {
+        revision: revision(3),
+        source: address.source,
+      },
+      representation: ArtifactRepresentation.DELIMITED_TABLE,
+      chunk: table,
+      totalSize: BigInt(table.length),
+    })).mockRejectedValue(missing)
+    let removed = false
+    const list = vi.spyOn(workerArtifact, 'listArtifactRevisions').mockImplementation(async (_, request) => {
+      if (removed && request.address?.ref?.revisionId)
+        throw missing
+      return create(ListArtifactRevisionsResponseSchema, {
+        revisions: (removed
+          ? [2, 1]
+          : [3, 2, 1]).map(n => ({
+          revision: revision(n),
+          source: address.source,
+        })),
+      })
+    })
+    const save = vi.spyOn(fileDownload, 'saveBytesFile').mockResolvedValue(null)
+    const onRevision = vi.fn()
+    render(() => <ArtifactTabView workerId="worker" workspaceId="workspace" address={address} visible onRevision={onRevision} />)
+    const cell = await screen.findByRole('cell', { name: 'Build' })
+    await waitFor(() => expect(list).toHaveBeenCalledOnce())
+    removed = true
+    invalidateArtifactHistory('worker', 'reports')
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(2))
+    fireEvent.click(screen.getByRole('button', { name: 'Export as HTML' }))
+    await waitFor(() => expect(save).toHaveBeenCalledOnce())
+    expect(save.mock.calls[0]![1]).toBe('Report-v3.html')
+    expect(new TextDecoder().decode(save.mock.calls[0]![0])).toContain('<td>Build</td>')
+    fireEvent.click(screen.getByRole('button', { name: 'Download original' }))
+    await screen.findByText('The artifact download failed. Try again.')
+    expect(get.mock.calls.at(-1)?.[1].address?.ref?.revisionId).toBe('v3')
+    expect(save).toHaveBeenCalledOnce()
+    expect(cell.isConnected).toBe(true)
+    expect(onRevision).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByTestId('artifact-version-trigger'))
+    fireEvent.click(await screen.findByRole('menuitemradio', { name: /^Version 2/ }))
+    expect(onRevision.mock.calls[0]?.[0].ref.revisionId).toBe('v2')
+  })
+
   it('exports portable HTML from Source and Preview views and shows a warning toast on failure', async () => {
     const address = create(ArtifactAddressSchema, {
       ref: { artifactId: 'queue-csv', revisionId: 'export-rev' },
@@ -976,27 +1075,7 @@ describe('ArtifactTabView', () => {
 
     await screen.findByRole('heading', { name: 'Browser Notes' })
     const contentHeading = await screen.findByText('Notes from browser')
-    const textNode = contentHeading.firstChild!
-    const range = document.createRange()
-    range.setStart(textNode, 0)
-    range.setEnd(textNode, textNode.textContent?.length ?? 0)
-    range.getClientRects = () => [
-      new DOMRect(20, 40, 120, 18),
-    ] as unknown as DOMRectList
-    range.getBoundingClientRect = () => new DOMRect(20, 40, 120, 18)
-    vi.spyOn(window, 'getSelection').mockReturnValue({
-      isCollapsed: false,
-      rangeCount: 1,
-      anchorNode: textNode,
-      anchorOffset: 0,
-      focusNode: textNode,
-      focusOffset: textNode.textContent?.length ?? 0,
-      toString: () => 'Notes from browser',
-      getRangeAt: () => range,
-      removeAllRanges: vi.fn(),
-    } as unknown as Selection)
-    fireEvent(document, new Event('selectionchange'))
-    fireEvent.mouseUp(contentHeading)
+    selectArtifactText(contentHeading)
 
     const quoteBtn = await screen.findByRole('button', { name: /Quote/i })
     expect(selectionDestination).toHaveBeenCalledWith(undefined)
@@ -1653,6 +1732,23 @@ describe('ArtifactTabView', () => {
     return { getArtifact, setVisible }
   }
 
+  it('drops the previous account body and history before reusing the same address', async () => {
+    setStorageAccountForTests('reader-one')
+    const { getArtifact } = renderMarkdownScrollTab({
+      workerId: 'same',
+      artifactId: 'private',
+      tabId: 'tab',
+      title: 'Private',
+      markdown: 'Account one',
+    })
+    await screen.findByText('Account one')
+    getArtifact.mockRejectedValue(new Error('No access'))
+    setStorageAccountForTests('reader-two')
+    expect(screen.queryByText('Account one')).toBeNull()
+    await screen.findByText('The saved revision is unavailable.')
+    expect(getArtifact).toHaveBeenCalledTimes(2)
+  })
+
   it('preserves scroll position and keeps loaded content mounted across tab visibility toggles', async () => {
     const { getArtifact, setVisible } = renderMarkdownScrollTab({
       workerId: 'scroll-worker',
@@ -1836,6 +1932,8 @@ describe('ArtifactTabView', () => {
     // - Header updates to Version 2 metadata from revision history without dropping controls
     // - Byte-scoped actions disable while loading
     setAddress(rev2Addr)
+    selectArtifactText(screen.getByText('Original section content.'))
+    expect(screen.queryByRole('button', { name: /Quote/i })).toBeNull()
     expect(screen.queryByText('Loading revision…')).toBeNull()
     expect(content).toHaveTextContent('Original section content.')
     expect(content).toHaveAttribute('aria-busy', 'true')
@@ -1858,6 +1956,8 @@ describe('ArtifactTabView', () => {
       await waitFor(() => expect(content).not.toHaveAttribute('aria-busy'))
       expect(screen.queryByTestId('markdown-pending')).toBeNull()
       expect(content).toHaveTextContent('Original section content.')
+      selectArtifactText(screen.getByText('Original section content.'))
+      expect(screen.queryByRole('button', { name: /Quote/i })).toBeNull()
       expect(content.scrollTop).toBe(310)
       expect(screen.getByRole('button', { name: 'Download original' })).toBeEnabled()
       expect(screen.getByRole('button', { name: 'Save as revision' })).toBeEnabled()
@@ -1871,6 +1971,9 @@ describe('ArtifactTabView', () => {
 
     await waitFor(() => expect(content).toHaveTextContent('Rewritten section content.'))
     expect(content.scrollTop).toBe(310)
+
+    selectArtifactText(screen.getByText('Rewritten section content.'))
+    expect(await screen.findByRole('button', { name: /Quote/i })).toBeVisible()
 
     // Scroll to 480 in rev-2, then switch back to rev-1:
     // - Served synchronously from cache (zero new RPCs)
@@ -2079,6 +2182,8 @@ describe('ArtifactTabView', () => {
     fireEvent.click(screen.getByRole('radio', { name: 'Source' }))
     await waitFor(() => expect(content.querySelector('pre')).toHaveTextContent('# Heading'))
     expect(content.scrollTop).toBe(0)
+    content.querySelector('pre')!.scrollTop = 67
+    content.querySelector('pre')!.scrollLeft = 19
     content.scrollTop = 95
     fireEvent.scroll(content)
 
@@ -2087,6 +2192,8 @@ describe('ArtifactTabView', () => {
 
     fireEvent.click(screen.getByRole('radio', { name: 'Source' }))
     await waitFor(() => expect(content.scrollTop).toBe(95))
+    expect(content.querySelector('pre')!.scrollTop).toBe(67)
+    expect(content.querySelector('pre')!.scrollLeft).toBe(19)
   })
 
   it('aborts in-flight download and closes revision picker when switching revisions in place', async () => {

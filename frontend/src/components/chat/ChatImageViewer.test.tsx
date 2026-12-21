@@ -1,6 +1,6 @@
 import type { AgentChatMessage } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ChatWindowChange } from '~/stores/chat.store'
-import { render, waitFor } from '@solidjs/testing-library'
+import { fireEvent, render, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
@@ -228,9 +228,11 @@ describe('ChatImageViewer', () => {
     const message = claudeImageMessage([
       { type: 'image', data: PNG_BASE64, mimeType: 'image/png' },
     ])
+    const [windowMessages, append] = createSignal([message])
+    const fetchMessage = vi.fn(async () => undefined)
     const messages = testMessageContext({
-      messageBySeq: () => message,
-      fetchMessage: vi.fn(async () => undefined),
+      messageBySeq: () => windowMessages()[0],
+      fetchMessage,
     })
     const reference = {
       workerId: 'w-1',
@@ -256,10 +258,20 @@ describe('ChatImageViewer', () => {
     })
     const createObjectURL = vi.spyOn(URL, 'createObjectURL')
 
+    fireEvent.click(container.querySelector('[aria-label="Zoom in"]')!)
+    await settle()
+    const surface = container.querySelector<HTMLElement>('[data-panzoom-surface]')!
+    const transform = surface.style.transform
+    append([
+      message,
+      claudeImageMessage([]),
+    ])
     setTab({ ...reference })
     await Promise.resolve()
     await Promise.resolve()
 
+    expect(surface.style.transform).toBe(transform)
+    expect(fetchMessage).not.toHaveBeenCalled()
     expect(container.querySelector('img')).toBe(drawn)
     expect(createObjectURL).not.toHaveBeenCalled()
     createObjectURL.mockRestore()

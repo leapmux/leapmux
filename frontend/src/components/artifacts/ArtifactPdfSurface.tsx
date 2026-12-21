@@ -6,7 +6,7 @@ import ChevronRight from 'lucide-solid/icons/chevron-right'
 import ZoomIn from 'lucide-solid/icons/zoom-in'
 import ZoomOut from 'lucide-solid/icons/zoom-out'
 import { getDocument, PDFWorker } from 'pdfjs-dist'
-import { createEffect, createSignal, onCleanup, Show, untrack } from 'solid-js'
+import { createComputed, createEffect, createSignal, on, onCleanup, Show, untrack } from 'solid-js'
 import { Icon } from '~/components/common/Icon'
 import { createPdfWorker } from '~/lib/pdfWorkerClient'
 import { createRafResizeObserver } from '~/lib/resizeObserver'
@@ -123,6 +123,24 @@ export function ArtifactPdfSurface(props: ArtifactPdfSurfaceProps): JSX.Element 
     scale: number
     dpr: number
   } | undefined
+
+  const captureStage = (stage: HTMLElement, view: ArtifactPdfViewState | undefined) => {
+    if (pendingStageScroll || !pdfDoc() || !canvasEl()?.style.width)
+      return
+    savedStageScroll = { top: stage.scrollTop, left: stage.scrollLeft }
+    if (view)
+      view.scroll = savedStageScroll
+  }
+
+  createComputed(on([
+    () => props.bytes,
+    () => props.visible,
+    () => props.view?.pdf,
+  ], (_, previous) => {
+    const stage = stageEl()
+    if (stage && previous?.[1])
+      captureStage(stage, previous[2])
+  }))
 
   createEffect(() => {
     const view = props.view
@@ -446,15 +464,8 @@ export function ArtifactPdfSurface(props: ArtifactPdfSurfaceProps): JSX.Element 
           class={artifactPdfStage}
           ref={setStageEl}
           onScroll={(event) => {
-            if (!props.visible || pendingStageScroll)
-              return
-            const next = {
-              top: event.currentTarget.scrollTop,
-              left: event.currentTarget.scrollLeft,
-            }
-            savedStageScroll = next
-            if (props.view)
-              props.view.pdf.scroll = { ...next }
+            if (props.visible)
+              captureStage(event.currentTarget, props.view?.pdf)
           }}
         >
           <canvas

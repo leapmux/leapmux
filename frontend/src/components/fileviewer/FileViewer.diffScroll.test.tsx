@@ -9,7 +9,7 @@ import { GitFileRef } from '~/generated/proto/leapmux/v1/git_pb'
 import { resetPierreWorkerPoolForTests } from '~/lib/pierreWorkerPool'
 import { holdWorkerReplies, recordWorkerRequests, settleWorkerReplies } from '~/test-support/fakeWorker'
 import { queryComposed } from '~/test-support/shadowDomQueries'
-import { readResp } from '~/test-support/workerRpcMocks'
+import { previewResp } from '~/test-support/workerRpcMocks'
 import { content as scrollContainerClass } from './FileViewer.css'
 import '~/test-support/preloadPierreSurface'
 
@@ -31,7 +31,7 @@ vi.mock('~/api/workerRpc', () => ({
   },
   workerFile: {
     statFile: vi.fn(),
-    readFile: vi.fn(async () => readResp(new TextEncoder().encode('working'))),
+    readFile: vi.fn(async () => previewResp(new TextEncoder().encode('working'))),
   },
   workerGit: {
     readGitFile: (...args: unknown[]) => readGitFileImpl(...args),
@@ -79,6 +79,38 @@ function diffTypeOf(scroller: HTMLElement): string | null {
 }
 
 describe('FileViewer diff mode', () => {
+  it('refreshes both Git stamps even when the status stays unchanged', async () => {
+    vi.useFakeTimers()
+    try {
+      let revision = 'A'
+      readGitFileImpl.mockImplementation(async (_worker, request) => {
+        const value = request.ref === GitFileRef.HEAD
+          ? 'head'
+          : revision
+        const content = new TextEncoder().encode(value)
+        return {
+          exists: true,
+          content: content.slice(0, Number(request.limit)),
+          totalSize: BigInt(content.length),
+          blobOid: value.repeat(40).slice(0, 40),
+        }
+      })
+      render(() => <FileViewer workerId="one" filePath="/a" fileViewMode="unified-diff" fileDiffBase="head-vs-staged" />)
+      await vi.advanceTimersByTimeAsync(0)
+      revision = 'B'
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(readGitFileImpl.mock.calls.filter(([, request]) => request.limit === 1n)).toHaveLength(2)
+      expect(readGitFileImpl.mock.calls.at(-1)?.[1]).toMatchObject({
+        ref: GitFileRef.STAGED,
+        expectedBlobOid: 'B'.repeat(40),
+      })
+      expect(workerFile.readFile).not.toHaveBeenCalled()
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('keeps the selected staged diff while the file has no status entry', async () => {
     const onFileViewModeChange = vi.fn()
     const bytes = new TextEncoder().encode('unchanged content')

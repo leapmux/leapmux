@@ -11,7 +11,7 @@ import {
   MARKDOWN_LINE_SELECTED_ATTRIBUTE,
 } from '~/lib/linkFragments'
 import { resetPierreWorkerPoolForTests } from '~/lib/pierreWorkerPool'
-import { recordWorkerRequests, settleWorkerReplies } from '~/test-support/fakeWorker'
+import { holdWorkerReplies, recordWorkerRequests, settleWorkerReplies } from '~/test-support/fakeWorker'
 import { holdPierrePostRender } from '~/test-support/pierrePostRender'
 import { composedTextContent, queryAllComposed, queryComposed } from '~/test-support/shadowDomQueries'
 import { splitPane, splitPaneMarkdown, splitPaneSource } from './FileViewer.css'
@@ -54,6 +54,18 @@ function renderFile(text: string, mode: 'render' | 'split') {
 // The stand-in Worker of the jsdom tests renders the Markdown, so each test waits
 // for its reply before it reads the body.
 describe('MarkdownFileView', () => {
+  it('keeps the prior Markdown until the replacement is ready', async () => {
+    const [content, change] = createSignal(new TextEncoder().encode('# Old title'))
+    const view = render(() => <MarkdownFileView content={content()} filePath="report.md" totalSize={content().length} mode="split" />)
+    await settleWorkerReplies()
+    const heading = view.getByRole('heading')
+    const hold = holdWorkerReplies('lib/markdownWorker.ts')
+    change(new TextEncoder().encode('# New title'))
+    expect(heading.isConnected).toBe(true)
+    await hold.releaseNext()
+    await waitFor(() => expect(view.getByRole('heading')).toHaveTextContent('New title'))
+  })
+
   it('renders the file as Markdown in render mode', async () => {
     const { container } = renderFile('# Read me\n\n- one\n- two\n', 'render')
     await settleWorkerReplies()

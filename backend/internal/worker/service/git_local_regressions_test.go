@@ -16,6 +16,7 @@ import (
 	"github.com/leapmux/leapmux/util/pathutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -95,6 +96,61 @@ func TestReadGitFile_NestedBlobPaths(t *testing.T) {
 			}
 			assert.Equal(t, want, string(resp.GetContent()))
 			assert.Equal(t, path, resp.GetPath())
+		})
+	}
+}
+
+func TestReadGitFileMissingParent(t *testing.T) {
+	t.Parallel()
+	for ref, want := range map[leapmuxv1.GitFileRef]string{
+		leapmuxv1.GitFileRef_GIT_FILE_REF_HEAD:   "committed",
+		leapmuxv1.GitFileRef_GIT_FILE_REF_STAGED: "staged",
+	} {
+		t.Run(ref.String(), func(t *testing.T) {
+			t.Parallel()
+			dir := canonicalRepoDir(t)
+			parent := filepath.Join(dir, "nested")
+			path := filepath.Join(parent, "deep", "file")
+			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+			require.NoError(t, os.WriteFile(path, []byte("committed"), 0o600))
+			run(t, dir, "git", "add", ".")
+			run(t, dir, "git", "commit", "-m", "nested")
+			require.NoError(t, os.WriteFile(path, []byte("staged"), 0o600))
+			run(t, dir, "git", "add", ".")
+			_, d, _ := setupTestService(t)
+			check := func(t *testing.T) {
+				t.Helper()
+				read := func(path string, offset int64, oid string) *leapmuxv1.ReadGitFileResponse {
+					t.Helper()
+					w := newTestWriter()
+					dispatch(d, leapmuxv1connect.WorkerGitServiceReadGitFileProcedure, &leapmuxv1.ReadGitFileRequest{Path: path, Ref: ref, Offset: offset, Limit: 1, ExpectedBlobOid: oid}, w)
+					require.Empty(t, w.errors)
+					require.Len(t, w.responses, 1)
+					var resp leapmuxv1.ReadGitFileResponse
+					require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &resp))
+					assert.Equal(t, path, resp.GetPath())
+					return &resp
+				}
+				first := read(path, 0, "")
+				require.True(t, first.GetExists())
+				require.NotEmpty(t, first.GetBlobOid())
+				assert.EqualValues(t, len(want), first.GetTotalSize())
+				assert.Equal(t, want[:1], string(first.GetContent()))
+				assert.Equal(t, want[1:2], string(read(path, 1, first.GetBlobOid()).GetContent()))
+				assert.False(t, read(path+".absent", 0, "").GetExists())
+				w := newTestWriter()
+				dispatch(d, leapmuxv1connect.WorkerGitServiceReadGitFileProcedure, &leapmuxv1.ReadGitFileRequest{Path: path, Ref: ref, ExpectedBlobOid: strings.Repeat("0", len(first.GetBlobOid())), Offset: 1}, w)
+				require.Empty(t, w.responses)
+				require.Len(t, w.errors, 1)
+				assert.EqualValues(t, codes.Aborted, w.errors[0].code)
+			}
+			require.NoError(t, os.RemoveAll(parent))
+			t.Run("missing", check)
+			require.NoError(t, os.WriteFile(parent, nil, 0o600))
+			t.Run("obstructed", check)
+			require.NoError(t, os.Remove(parent))
+			require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o700))
+			t.Run("recreated", check)
 		})
 	}
 }

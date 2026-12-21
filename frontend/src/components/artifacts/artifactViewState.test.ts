@@ -15,13 +15,25 @@ describe('artifactFamilyViewState', () => {
     expect(peekArtifactFamilyViewState('worker-1', 'art-1')).toBeUndefined()
 
     const first = artifactFamilyViewState('worker-1', 'art-1')
-    first.scroll.preview = { top: 420, left: 10 }
+    first.scroll.preview = {
+      outer: { top: 420, left: 10 },
+      table: { top: 125, left: 6 },
+    }
+    first.setState('compareZoom', 1.25)
+    first.previewPan.point = { x: 16, y: 10 }
+    first.comparePan.point = { x: -32, y: 9 }
     first.pdf.pageNumber = 3
     first.setState('rasterZoom', 1.5)
 
     const same = peekArtifactFamilyViewState('worker-1', 'art-1')
     expect(same).toBe(first)
-    expect(same?.scroll.preview).toEqual({ top: 420, left: 10 })
+    expect(same?.scroll.preview).toEqual({
+      outer: { top: 420, left: 10 },
+      table: { top: 125, left: 6 },
+    })
+    expect(same?.state.compareZoom).toBe(1.25)
+    expect(same?.comparePan.point).toEqual({ x: -32, y: 9 })
+    expect(same?.previewPan.point).toEqual({ x: 16, y: 10 })
     expect(same?.pdf.pageNumber).toBe(3)
     expect(same?.state.rasterZoom).toBe(1.5)
     expect(peekArtifactFamilyViewState('worker-1', 'art-2')).toBeUndefined()

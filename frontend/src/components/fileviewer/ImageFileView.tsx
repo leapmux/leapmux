@@ -1,9 +1,12 @@
 import type { JSX } from 'solid-js'
+import type { RenderReadiness } from '~/components/chat/renderReadiness'
+import type { PanState } from '~/components/common/panZoomController'
 import type { ZoomMode } from '~/components/common/panZoomMath'
 import type { SelectionDestination } from '~/components/common/selectionDestination'
+import type { ViewerPositionController } from '~/components/common/viewerPosition'
 import type { FileNavigationTarget } from '~/lib/linkFragments'
 import type { FileDisplayMode } from '~/stores/tab.types'
-import { createEffect, createSignal, Match, Switch } from 'solid-js'
+import { createEffect, createSignal, Match, Switch, untrack } from 'solid-js'
 import { PanZoomImage } from '~/components/common/PanZoomImage'
 import { showWarnToast } from '~/components/common/Toast'
 import { isSvgExtension, sniffImageMime } from '~/lib/fileType'
@@ -12,7 +15,16 @@ import { basename } from '~/lib/paths'
 import * as styles from './FileViewer.css'
 import { TextFileView } from './TextFileView'
 
+export function createImageViewport() {
+  const [zoom, setZoom] = createSignal<ZoomMode>('fit')
+  const panState: PanState = {}
+  return { zoom, setZoom, panState }
+}
+
 export function ImageFileView(props: {
+  imageViewport?: ReturnType<typeof createImageViewport> | undefined
+  position?: ViewerPositionController | undefined
+  viewerReadiness?: RenderReadiness | undefined
   content: Uint8Array
   filePath: string
   totalSize?: number
@@ -30,7 +42,7 @@ export function ImageFileView(props: {
   selectionDestination?: SelectionDestination | undefined
 }): JSX.Element {
   const isSvg = () => isSvgExtension(props.filePath)
-  const [zoom, setZoom] = createSignal<ZoomMode>('fit')
+  const { zoom, setZoom, panState } = untrack(() => props.imageViewport) ?? createImageViewport()
   let lastHandledNonce = 0
 
   // In SVG render mode, switch to Source without consuming on line targets so
@@ -62,6 +74,7 @@ export function ImageFileView(props: {
       content={props.content}
       mimeType={sniffImageMime(props.filePath, props.content)}
       name={basename(props.filePath)}
+      panState={panState}
       zoom={zoom()}
       onZoomChange={setZoom}
     />
@@ -69,6 +82,8 @@ export function ImageFileView(props: {
 
   const renderSource = () => (
     <TextFileView
+      position={props.position}
+      viewerReadiness={props.viewerReadiness}
       content={props.content}
       filePath={props.filePath}
       totalSize={props.totalSize ?? props.content.length}

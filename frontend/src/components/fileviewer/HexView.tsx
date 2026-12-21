@@ -1,4 +1,5 @@
 import type { JSX } from 'solid-js'
+import type { ViewerPositionController } from '~/components/common/viewerPosition'
 import { createEffect, createMemo, createSignal, For, on, onCleanup, onMount } from 'solid-js'
 import { createRafResizeObserver } from '~/lib/resizeObserver'
 import * as styles from './FileViewer.css'
@@ -39,6 +40,7 @@ function formatRow(bytes: Uint8Array, offset: number): { offsetStr: string, hex:
 }
 
 export function HexView(props: {
+  position?: ViewerPositionController | undefined
   content: Uint8Array
   totalSize: number
   topOffset?: number
@@ -52,7 +54,7 @@ export function HexView(props: {
   const topOffset = () => props.topOffset ?? 0
 
   const startIdx = createMemo(() =>
-    Math.max(0, Math.floor(Math.max(0, scrollTop() - topOffset()) / rowHeight()) - OVERSCAN),
+    Math.min(totalRows() - 1, Math.max(0, Math.floor(Math.max(0, scrollTop() - topOffset()) / rowHeight()) - OVERSCAN)),
   )
 
   const endIdx = createMemo(() =>
@@ -73,27 +75,25 @@ export function HexView(props: {
     return result
   })
 
-  // Reset scroll when content changes
-  createEffect(on(() => props.content, () => {
-    if (scrollRef)
-      scrollRef.scrollTop = 0
-    setScrollTop(0)
-  }))
+  const syncWindow = () => setScrollTop(scrollRef.scrollTop)
+  createEffect(on(totalRows, syncWindow))
 
   onMount(() => {
+    props.position?.registerPane('hex', { element: scrollRef, afterRestore: syncWindow })
     const obs = createRafResizeObserver(([entry]) => {
-      if (entry)
+      if (entry && entry.contentRect.height > 0)
         setViewHeight(entry.contentRect.height)
     })
     obs?.observe(scrollRef)
     onCleanup(() => obs?.disconnect())
 
     // Measure actual row height from a rendered row
-    requestAnimationFrame(() => {
+    const frame = requestAnimationFrame(() => {
       const row = scrollRef.querySelector('[data-hex-row]') as HTMLElement
-      if (row)
+      if (row?.offsetHeight > 0)
         setRowHeight(row.offsetHeight)
     })
+    onCleanup(() => cancelAnimationFrame(frame))
   })
 
   const topPad = () => `${topOffset() + BASE_VPAD + startIdx() * rowHeight()}px`

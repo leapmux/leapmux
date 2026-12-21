@@ -115,6 +115,24 @@ func TestReadGitFile_DirectoryAliasesPreserveFinalSymlinkBlobs(t *testing.T) {
 			}
 		}
 	}
+	require.NoError(t, os.RemoveAll(nested))
+	for _, alias := range []string{internal, filepath.Join(external, "nested", "deep")} {
+		path := filepath.Join(alias, "link")
+		_, d, w := setupTestService(t)
+		dispatch(d, leapmuxv1connect.WorkerGitServiceReadGitFileProcedure, &leapmuxv1.ReadGitFileRequest{Path: path, Ref: leapmuxv1.GitFileRef_GIT_FILE_REF_HEAD}, w)
+		if alias == internal {
+			require.Empty(t, w.responses)
+			require.Len(t, w.errors, 1)
+			continue
+		}
+		require.Empty(t, w.errors)
+		require.Len(t, w.responses, 1)
+		var resp leapmuxv1.ReadGitFileResponse
+		require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &resp))
+		assert.Equal(t, path, resp.GetPath())
+		assert.Equal(t, "tracked.txt", string(resp.GetContent()))
+	}
+
 }
 
 func TestReadGitFile_PreservesLiteralBackslashOnUnix(t *testing.T) {

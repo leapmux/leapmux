@@ -2,7 +2,7 @@ import type { Download, Locator, Page } from '@playwright/test'
 import type { Buffer } from 'node:buffer'
 import type { CLIConfigDir } from './helpers/cli'
 import type { WorkspaceFixture } from './helpers/workspace'
-import { readFile, rename, stat, utimes, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rename, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import process from 'node:process'
 import { fromBinary, fromJson } from '@bufbuild/protobuf'
@@ -18,12 +18,14 @@ import { excludedCssLiterals, previewCssLiterals } from '~/test-support/artifact
 import { test as base } from './fixtures'
 import { browserEval, browserPane, browserPaneIds, waitForBrowserFrame, waitForNewBrowserPaneId } from './helpers/browserTabs'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
+import { settleFrames } from './helpers/frames'
 import { approveNativeToolsUntil } from './helpers/nativeToolExecution'
 import { withNativeWorker } from './helpers/nativeWorker'
 import { bashToolCall } from './helpers/providerToolCalls'
 import { createTestDirectory } from './helpers/runDirectory'
 import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
 import { expectToastRecorded } from './helpers/toast'
+import { solidPngBytes } from './helpers/toolImages'
 import { agentTabs, assistantBubbles, loginViaToken, openWorkspace, selectedTabRow, sendMessage, tabById, visibleOnly, waitForAgentIdle } from './helpers/ui'
 import { withTestWorkspace } from './helpers/workspace'
 import { commitFile, git, initGitRepo } from './helpers/worktree'
@@ -623,14 +625,9 @@ test('reads and downloads exact Working, HEAD, and Staged bytes from Git', async
   const movedStage = stagedSource.replace('Indexed copy', 'Updated copy')
   await writeFile(join(directory, 'versions.html'), movedStage)
   git(directory, ['add', '--', 'versions.html'])
-  const unexpectedDownloads: string[] = []
-  page.on('download', download => unexpectedDownloads.push(download.suggestedFilename()))
-  await visibleOnly(page.getByTestId('file-actions-trigger')).click()
-  await visibleOnly(page.getByTestId('file-actions-download-button')).click()
-  await expectToastRecorded(page, /selected git file changed/iu)
-  expect(unexpectedDownloads).toEqual([])
+  await expect(preview.getByRole('heading', { name: 'Updated copy' })).toBeVisible()
+  expect(await readFile(await downloadFile(page), 'utf8')).toBe(movedStage)
   expect(await readFile(stagedDownload, 'utf8')).toBe(stagedSource)
-  await expect(preview.getByRole('heading', { name: 'Indexed copy' })).toBeVisible()
 
   await runCLI(cli, [
     'file',
@@ -651,11 +648,12 @@ test('reads and downloads exact Working, HEAD, and Staged bytes from Git', async
   await open('oversize.html', 'head')
   await expect(file.getByRole('status')).toHaveText('HTML preview requires a complete file of 10.0 MiB or less.')
   await expect(mode('Preview')).toBeDisabled()
-  const downloadsBeforeRefusal = unexpectedDownloads.length
+  const unexpectedDownloads: string[] = []
+  page.on('download', download => unexpectedDownloads.push(download.suggestedFilename()))
   await visibleOnly(page.getByTestId('file-actions-trigger')).click()
   await visibleOnly(page.getByTestId('file-actions-download-button')).click()
   await expectToastRecorded(page, /selected git file exceeds the 10\.0 MiB size limit/iu)
-  expect(unexpectedDownloads).toHaveLength(downloadsBeforeRefusal)
+  expect(unexpectedDownloads).toEqual([])
 })
 
 test('enforces packaged preview limits while processing report controls', async ({ page, authenticatedWorkspace, modelScript }) => {
@@ -792,6 +790,7 @@ test('refuses a moved Git ref after the first downloaded page at the negotiated 
         await expectToastRecorded(page, /selected git file changed/iu)
         expect(unexpectedDownloads).toEqual([])
         expect(await readFile(originalDownload, 'utf8')).toBe(original)
+        await expect(file.getByRole('heading', { name: 'Updated staged copy', exact: true })).toBeVisible()
         await runCLI(cli, [
           'file',
           'set',
@@ -904,4 +903,219 @@ test('paces consecutive timer batches from the shipped preview Worker', async ({
   }, HTML_PREVIEW_LIMITS.timers)
   expect(batches.map(batch => batch.text)).toEqual(Array.from({ length: HTML_PREVIEW_LIMITS.timers }, (_, index) => `Sample ${index + 1}`))
   expect(batches.at(-1)!.at - batches[0]!.at).toBeGreaterThanOrEqual(1000)
+})
+
+async function selectReportMode(file: Locator, name: 'Source' | 'Preview') {
+  // PillGroup focuses the button before changing mode. Prevent that focus
+  // from scrolling the report to the toolbar before the viewer saves it.
+  await file.getByRole('radio', { name, exact: true }).evaluate((button) => {
+    if (!(button instanceof HTMLButtonElement))
+      throw new TypeError('The mode control must be a button.')
+    button.focus({ preventScroll: true })
+    button.click()
+  })
+}
+
+function tallReport(label: string, image = '') {
+  return `<h1 id="label">Static ${label}</h1>\n<pre>${'W'.repeat(300)}</pre>\n${
+    image || '<p>Long report</p>\n'.repeat(160)
+  }<script>document.getElementById("label").textContent = "Running ${label}"</script>`
+}
+
+async function reportPosition(file: Locator, set?: { top: number, left: number }) {
+  return file.evaluate((el, desired) => {
+    const region = el.querySelector('[role="region"]')!
+    if (desired) {
+      el.scrollTop = desired.top
+      region.scrollLeft = desired.left
+    }
+    return {
+      top: el.scrollTop,
+      left: region.scrollLeft,
+      maxTop: el.scrollHeight - el.clientHeight,
+      maxLeft: region.scrollWidth - region.clientWidth,
+    }
+  }, set)
+}
+
+async function expectReportPosition(file: Locator, expected: { top: number, left: number }) {
+  await settleFrames(file.page())
+  const actual = await reportPosition(file)
+  await test.info().attach('Report position', {
+    body: JSON.stringify({ expected, actual }),
+    contentType: 'application/json',
+  })
+  expect(actual.maxTop).toBeGreaterThanOrEqual(expected.top)
+  expect(actual.maxLeft).toBeGreaterThanOrEqual(expected.left)
+  expect(Math.abs(actual.top - expected.top)).toBeLessThanOrEqual(1)
+  expect(Math.abs(actual.left - expected.left)).toBeLessThanOrEqual(1)
+}
+
+for (const view of ['working', 'staged'] as const) {
+  test(`preserves viewer position in a running ${view} HTML file`, async ({ page, leapmuxServer, authenticatedWorkspace }) => {
+    const directory = reportDirectory(authenticatedWorkspace)
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    const name = view === 'working'
+      ? 'reports/example.htm'
+      : 'reports/example.html'
+    const path = join(directory, name)
+    const replace = async (label: string) => {
+      await writeFile(path, tallReport(label))
+      await utimes(path, 1700000000, 1700000000)
+      if (view === 'staged') {
+        // With identical sizes and mtimes Git can reuse the index stat
+        // entry for writes in the same second. Stage the exact blob.
+        const oid = git(directory, ['hash-object', '-w', '--', name]).trim()
+        git(directory, [
+          'update-index',
+          '--add',
+          '--cacheinfo',
+          `100644,${oid},${name}`,
+        ])
+        expect(git(directory, ['show', `:${name}`])).toBe(tallReport(label))
+      }
+    }
+    await mkdir(join(directory, 'reports'))
+    await replace('one')
+    await htmlFileOpener(page, cli, authenticatedWorkspace, leapmuxServer.workerId)(name, view)
+    const file = visibleOnly(page.getByTestId('file-viewer-content'))
+    const run = file.getByRole('button', { name: 'Run preview' })
+    await run.click()
+    await expect(file.getByText('Running one')).toBeVisible()
+    const closed = page.workers().find(w => packedWorkerURL(w.url()))!.waitForEvent('close')
+    const position = { top: 1350, left: 135 }
+    await reportPosition(file, position)
+    await expectReportPosition(file, position)
+    await replace('two')
+    await Promise.all([
+      closed,
+      expect(file.getByText('Static two')).toBeVisible(),
+    ])
+    await expect(run).toBeEnabled()
+    await expectReportPosition(file, position)
+    await selectReportMode(file, 'Source')
+    await expect(file.locator('[data-line-num="105"]').first()).toBeVisible()
+    await settleFrames(page)
+    await file.evaluate((el) => {
+      el.scrollTop = 780
+    })
+    await expect.poll(() => file.evaluate(el => el.scrollTop)).toBe(780)
+    await replace('six')
+    await expect(file.getByText('Static six', { exact: false }).first()).toBeVisible()
+    await expect(file.getByRole('radio', { name: 'Source' })).toHaveAttribute('aria-checked', 'true')
+    await settleFrames(page)
+    expect(await file.evaluate(el => el.scrollTop)).toBe(780)
+    await selectReportMode(file, 'Preview')
+    await expect(file.getByRole('region', { name: 'HTML preview' }).getByText('Static six')).toBeVisible()
+    await expect(run).toBeEnabled()
+    await expectReportPosition(file, position)
+    if (view === 'working') {
+      await run.click()
+      await expect(file.getByText('Running six')).toBeVisible()
+      const parent = join(directory, 'reports')
+      await rm(parent, { recursive: true })
+      await writeFile(parent, 'obstruction')
+      await expect(file).toContainText(/file not found/iu)
+      await expect.poll(() => page.workers().filter(w => packedWorkerURL(w.url())).length).toBe(0)
+      await rm(parent)
+      await mkdir(parent)
+      await replace('new')
+      await expect(file.getByText('Static new')).toBeVisible()
+    }
+    const panes = new Set(await browserPaneIds(page))
+    await file.getByRole('button', { name: 'Open in offline Browser tab' }).click()
+    const id = await waitForNewBrowserPaneId(page, panes, 'Latest report')
+    await waitForBrowserFrame(page, id, 0)
+    await expect.poll(() => browserEval(cli, id, 'document.querySelector("h1")?.textContent')).toBe(view === 'working'
+      ? 'Running new'
+      : 'Running six')
+  })
+}
+
+test('preserves viewer position while a retired report waits for replacement images', async ({ page, leapmuxServer, agentWorkingDir }) => {
+  const path = join(agentWorkingDir!, 'held.html')
+  const image = `<img src="data:image/png;base64,${solidPngBytes(160, 1500).toString('base64')}"><br>`
+  const report = (label: string) => `${tallReport(label, image.repeat(2))}<!--${' '.repeat(600 * 1024)}-->`
+  await writeFile(path, report('one'))
+  let hold = false
+  let channel = ''
+  const buffered: Array<() => void> = []
+  await page.routeWebSocket(url => url.pathname === WS_CHANNEL_ROUTE, (browser) => {
+    const worker = browser.connectToServer()
+    worker.onMessage((message) => {
+      const outer = hold
+        ? channelMessage(message)
+        : undefined
+      if (outer && outer.channelId === channel && (buffered.length || outer.ciphertext.length > MAX_CHUNK_SIZE / 2))
+        buffered.push(() => browser.send(message))
+      else
+        browser.send(message)
+    })
+  })
+  await withNativeWorker(leapmuxServer, {
+    dataDirPrefix: 'html-retired',
+    workerName: 'Report Worker',
+    env: {
+      LEAPMUX_WORKER_MAX_MESSAGE_SIZE: String(MAX_CHUNK_SIZE),
+    },
+  }, async ({ workerId, server }) => {
+    await withTestWorkspace(server, 'Held report', async ({ workspaceId }) => {
+      const cli = await mintCLITokenForAdmin(leapmuxServer)
+      const { id } = await runCLI(cli, [
+        'file',
+        'open',
+        path,
+        '--worker',
+        workerId,
+        '--workspace',
+        workspaceId,
+        '--dir',
+        agentWorkingDir!,
+        '--view-mode',
+        'working',
+      ]) as { id: string }
+      const opening = page.waitForResponse(response => response.ok()
+        && new URL(response.url()).pathname === procedureOf(ChannelService.method.openChannel)
+        && response.request().postDataJSON()?.workerId === workerId)
+      await loginViaToken(page, server.adminToken)
+      await openWorkspace(page, workspaceId)
+      await tabById(page, id).click()
+      channel = fromJson(OpenChannelResponseSchema, await (await opening).json()).channelId
+      const file = visibleOnly(page.getByTestId('file-viewer-content'))
+      const run = file.getByRole('button', { name: 'Run preview' })
+      const ready = async () => {
+        const images = file.getByRole('region', { name: 'HTML preview' }).locator('img')
+        await expect.poll(() => images.evaluateAll(nodes => nodes.map(el => (el as HTMLImageElement).naturalHeight))).toEqual([1500, 1500])
+        await settleFrames(page)
+      }
+      await run.click()
+      await expect(file.getByText('Running one')).toBeVisible()
+      await ready()
+      const position = { top: 1750, left: 100 }
+      await reportPosition(file, position)
+      await expectReportPosition(file, position)
+      const closed = page.workers().find(w => packedWorkerURL(w.url()))!.waitForEvent('close')
+      hold = true
+      try {
+        await writeFile(path, report('two'))
+        await expect.poll(() => buffered.length).toBeGreaterThan(0)
+        await closed
+        await selectReportMode(file, 'Source')
+        await selectReportMode(file, 'Preview')
+        await expect(file.getByText('Static one')).toBeVisible()
+        await expect(run).toHaveCount(0)
+        await ready()
+        expect(page.workers().filter(w => packedWorkerURL(w.url()))).toHaveLength(0)
+        await expectReportPosition(file, position)
+      }
+      finally {
+        hold = false
+        for (const release of buffered)
+          release()
+      }
+      await expect(file.getByText('Static two')).toBeVisible()
+      await ready()
+      await expectReportPosition(file, position)
+    })
+  })
 })

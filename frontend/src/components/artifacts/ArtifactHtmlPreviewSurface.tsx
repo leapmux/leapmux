@@ -62,7 +62,10 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
     untrack(() => props.onAnchorHandle)?.(handle)
   }
 
+  let clearMount: (() => void) | undefined
   const disposeProjection = () => {
+    clearMount?.()
+    clearMount = undefined
     projection?.dispose()
     projection = undefined
   }
@@ -94,6 +97,7 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
       emitAnchorHandle(FAILED_HTML_PREVIEW_ANCHOR_HANDLE)
       return
     }
+    const filePreview = props.filePreview
     let markup: string
     try {
       markup = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
@@ -123,10 +127,45 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
         },
       )
       setImageUnavailable(projection.imageUnavailable)
+      const notify = untrack(() => props.onStaticMount)
+      if (!notify)
+        return
+      const images = new Set(shadow.querySelectorAll<HTMLImageElement>('img[src]'))
+      const listeners = new AbortController()
+      const settled = (event: Event) => {
+        images.delete(event.currentTarget as HTMLImageElement)
+        if (!images.size) {
+          listeners.abort()
+          notify(element)
+        }
+      }
+      clearMount = () => {
+        listeners.abort()
+        notify(undefined)
+      }
+      for (const image of images) {
+        if (image.complete) {
+          images.delete(image)
+          continue
+        }
+        image.addEventListener('load', settled, { signal: listeners.signal })
+        image.addEventListener('error', settled, { signal: listeners.signal })
+      }
+      if (!images.size)
+        notify(element)
+    }
+    if (filePreview?.retired) {
+      if (filePreview.staticTree)
+        showTree(filePreview.staticTree)
+      else
+        disposeProjection()
+      return
     }
     try {
       client = createArtifactHtmlWorkerClient(identity, ++generation, markup, isReducedMotion(), {
         onTree(value) {
+          if (filePreview)
+            filePreview.staticTree = value
           batch(() => {
             showTree(value)
             setTree(value)
@@ -208,7 +247,7 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
   const firstDiagnostic = () => diagnosticState().items[0]
   const extraDiagnosticCount = () => Math.max(0, diagnosticState().items.length - 1 + diagnosticState().omitted)
 
-  const canRun = () => phase() === 'static' && tree()?.scripts === true && !hasBlockingDiagnostic(diagnosticState().items)
+  const canRun = () => !props.filePreview?.retired && phase() === 'static' && tree()?.scripts === true && !hasBlockingDiagnostic(diagnosticState().items)
   const run = () => {
     if (!canRun() || !client || !projection)
       return

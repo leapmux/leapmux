@@ -1,5 +1,5 @@
 import type { JSX } from 'solid-js'
-import type { PanZoomController } from './panZoomController'
+import type { PanState, PanZoomController } from './panZoomController'
 import type { Size2D, ViewportPadding, ZoomMode, ZoomRange } from './panZoomMath'
 import { createEffect, createSignal, onCleanup, onMount, untrack } from 'solid-js'
 import { joinClassNames } from '~/lib/classNames'
@@ -19,6 +19,7 @@ const DEFAULT_VIEWPORT_PADDING: ViewportPadding = {
 }
 
 export interface PanZoomViewportProps {
+  panState?: PanState | undefined
   contentSize: Size2D | null
   /** Number of full-stage stacked composited layers scaled together (e.g. 2 for swipe/overlay comparison). */
   layerCount?: number | undefined
@@ -76,6 +77,7 @@ export function PanZoomViewport(props: PanZoomViewportProps): JSX.Element {
       allowTextSelection: props.allowTextSelection,
       inline: props.inline,
       initialZoom: activeZoom(),
+      panState: props.panState,
       getControlledZoom: () => untrack(activeZoom),
       contentSize: props.contentSize,
       layerCount: props.layerCount,

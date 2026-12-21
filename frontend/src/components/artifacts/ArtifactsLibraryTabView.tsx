@@ -21,6 +21,7 @@ import { RefreshButton } from '~/components/common/RefreshButton'
 import { showWarnToast } from '~/components/common/Toast'
 import { ArtifactKind } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { useIsMobileLayout } from '~/hooks/useIsMobileLayout'
+import { useDocumentVisibility } from '~/lib/documentVisibility'
 import { formatBytes } from '~/lib/formatBytes'
 import { browserLinkOrigin } from '~/lib/systemInfo'
 import { extractUrlHost } from '~/lib/url'
@@ -44,6 +45,7 @@ import { ArtifactCatalogLoadMoreFooter, ArtifactCatalogStatus } from './Artifact
 import { ArtifactKindFilterMenu, ArtifactWorkerFilterMenu } from './ArtifactKindFilterMenu'
 import { artifactActionOutline, artifactTableSortButton } from './artifacts.css'
 import * as styles from './artifactsLibrary.css'
+import { createLibraryPosition } from './libraryPosition'
 
 type SortColumn = 'title' | 'kind' | 'version' | 'source' | 'worker' | 'updated' | 'size'
 
@@ -93,11 +95,16 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
     setLastClickedKey(undefined)
   }
 
+  const pageVisible = useDocumentVisibility()
+  const visible = createMemo(() => pageVisible() && props.visible)
   const catalog = createArtifactCatalogController({
+    workspaceId: () => props.workspaceId,
+    beforeEntriesChange,
+
     workers: () => props.workers,
-    visible: () => props.visible,
+    visible,
     loadErrorMessage: 'Could not load artifacts from this Worker.',
-    onResetPage: clearSelection,
+    onResetPage: resetPage,
   })
 
   const linkOrigin = () => browserLinkOrigin()
@@ -148,7 +155,33 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
     })
   })
 
+  let body: HTMLDivElement | undefined
+  const position = createLibraryPosition({
+    body: () => body,
+    order: () => sortedEntries().map(entryKey),
+    mobile: isMobile,
+    visible,
+  })
+
+  function resetPage() {
+    position.reset()
+    clearSelection()
+  }
+
+  function beforeEntriesChange() {
+    position.capture()
+    return () => {
+      const keys = new Set(catalog.entries().map(entryKey))
+      setSelectedKeys(previous => new Set([...previous].filter(key => keys.has(key))))
+      setLastClickedKey(key => key && keys.has(key)
+        ? key
+        : undefined)
+      position.restore()
+    }
+  }
+
   function toggleSort(column: SortColumn) {
+    position.reset()
     if (sortColumn() === column) {
       setSortDirection(d => d === 'ascending'
         ? 'descending'
@@ -247,9 +280,10 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
     if (byWorker.size === 0)
       return
     await runMutation(async () => {
-      await Promise.all([
-        ...byWorker.entries(),
-      ].map(([wId, items]) => apply(wId, items)))
+      const results = await Promise.allSettled([...byWorker].map(([id, items]) => apply(id, items)))
+      const failure = results.find(result => result.status === 'rejected')
+      if (failure)
+        throw failure.reason
       clearSelection()
     }, failureMessage)
   }
@@ -401,7 +435,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
             onSelect={catalog.setScope}
             small
           />
-          <Show when={multiWorker()}>
+          <Show when={multiWorker() || catalog.workerFilter()}>
             <ArtifactWorkerFilterMenu
               workers={props.workers}
               value={catalog.workerFilter()}
@@ -447,10 +481,10 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
         </div>
       </Show>
 
-      <div class={styles.libraryBody}>
+      <div ref={body} class={styles.libraryBody}>
         <ArtifactCatalogStatus
           catalog={catalog}
-          emptyMessage={props.workers.length === 0
+          emptyMessage={!props.workers.some(worker => !worker.offline)
             ? 'No online Worker is connected to this workspace.'
             : catalog.hasActiveFilters()
               ? 'No artifacts match the current filter.'

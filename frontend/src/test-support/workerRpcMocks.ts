@@ -1,6 +1,8 @@
 import type { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { create } from '@bufbuild/protobuf'
+import { sha256 } from '@noble/hashes/sha2.js'
 import { ListAvailableProvidersResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
+import { ReadFileResponseSchema } from '~/generated/proto/leapmux/v1/file_pb'
 
 export function availableProvidersResponse(providers: AgentProvider[]) {
   return create(ListAvailableProvidersResponseSchema, {
@@ -26,6 +28,14 @@ export function readResp(content: Uint8Array, totalSize?: number) {
     content,
     totalSize: BigInt(totalSize ?? content.length),
   }
+}
+
+export function previewResp(content: Uint8Array, totalSize = content.length, snapshot = content, modTime = '2026-01-01T00:00:00Z') {
+  return create(ReadFileResponseSchema, {
+    ...readResp(content, totalSize),
+    previewSha256: sha256(snapshot),
+    modTime,
+  })
 }
 
 /**

@@ -31,6 +31,17 @@ describe('PanZoomViewport', () => {
     vi.restoreAllMocks()
   })
 
+  it('restores pan after the viewport first becomes measurable', async () => {
+    installControllableResizeObserver()
+    const state = {
+      point: { x: 28, y: 45 },
+    }
+    const view = render(() => <PanZoomViewport panState={state} contentSize={{ w: 800, h: 600 }}><div /></PanZoomViewport>)
+    emitResize(view.container.firstElementChild as HTMLElement, 432, 460)
+    await flushAnimationFrames()
+    expect(parseTransform(view.container.querySelector<HTMLElement>('[data-panzoom-surface]')!)).toMatchObject({ x: 28, y: 45 })
+  })
+
   it('handles toolbar zoom controls, renders extraActions with divider, and emits zero bare title attributes', async () => {
     const [zoom, setZoom] = createSignal<ZoomMode>('fit')
     const onExtra = vi.fn()
@@ -582,19 +593,21 @@ describe('PanZoomImage', () => {
     expect(revokeObjectUrlSpy).toHaveBeenCalledWith('blob:panzoom-img-1')
     expect(createObjectUrlSpy).toHaveBeenCalledTimes(2)
 
-    Object.defineProperty(img, 'naturalWidth', {
+    const replacement = container.querySelector('img')!
+    expect(replacement).not.toBe(img)
+    Object.defineProperty(replacement, 'naturalWidth', {
       configurable: true,
       get: () => 0,
     })
-    Object.defineProperty(img, 'naturalHeight', {
+    Object.defineProperty(replacement, 'naturalHeight', {
       configurable: true,
       get: () => 0,
     })
-    fireEvent.load(img)
+    fireEvent.load(replacement)
     await flushAnimationFrames()
 
-    expect(img.style.maxWidth).toBe('100%')
-    expect(img.style.objectFit).toBe('contain')
+    expect(replacement.style.maxWidth).toBe('100%')
+    expect(replacement.style.objectFit).toBe('contain')
     expect(surface.classList.contains(styles.surfaceSized)).toBe(false)
     expect(parseTransform(surface)).toEqual({ scale: 1, x: 0, y: 0 })
 

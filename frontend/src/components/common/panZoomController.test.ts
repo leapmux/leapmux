@@ -51,6 +51,43 @@ describe('createPanZoomController', () => {
     vi.restoreAllMocks()
   })
 
+  it.each(['fit', 'actual', 1.25] as const)('retains pan for %s through missing geometry and clamps after shrink', async (initialZoom) => {
+    const { viewportEl, stageEl, surfaceEl } = mountStage()
+    stubBoundingRect(viewportEl, 432, 460)
+    const options = {
+      viewportEl,
+      stageEl,
+      surfaceEl,
+      initialZoom,
+      panState: {},
+      excludeClass: PANZOOM_EXCLUDE_CLASS,
+      defaultViewportPadding: DEFAULT_PADDING,
+      contentSize: { w: 1600, h: 1200 },
+    }
+    const controller = createPanZoomController(options)
+    await flushAnimationFrames()
+    viewportEl.dispatchEvent(new WheelEvent('wheel', { deltaX: 250, deltaY: 100 }))
+    await flushAnimationFrames()
+    const original = parseTransform(surfaceEl)
+    expect(original.x).not.toBe(0)
+    controller.setContentSize(null)
+    controller.setContentSize(options.contentSize)
+    await flushAnimationFrames()
+    expect(parseTransform(surfaceEl)).toEqual(original)
+    controller.destroy()
+    const second = createPanZoomController(options)
+    await flushAnimationFrames()
+    expect(parseTransform(surfaceEl)).toEqual(original)
+    second.setContentSize({ w: 32, h: 32 })
+    await flushAnimationFrames()
+    const shrunk = parseTransform(surfaceEl)
+    expect(Math.abs(shrunk.x * shrunk.scale)).toBeLessThan(200 + 16 * shrunk.scale)
+    second.setZoom('fit', { forceRefit: true })
+    await flushAnimationFrames()
+    expect(parseTransform(surfaceEl).x).toBe(0)
+    second.destroy()
+  })
+
   it('snaps without animation on initial mount, handles zero/null/non-zero content sizes, ResizeObserver, and no-op setZoom repeats', async () => {
     installControllableResizeObserver()
     const { viewportEl, stageEl, surfaceEl } = mountStage()

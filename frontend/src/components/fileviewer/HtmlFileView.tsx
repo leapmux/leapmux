@@ -1,11 +1,12 @@
 import type { DefaultTreeAdapterTypes } from 'parse5'
-import type { HtmlPreviewAnchorHandle } from '~/components/artifacts/ArtifactHtmlPreview'
+import type { FilePreviewState, HtmlPreviewAnchorHandle } from '~/components/artifacts/ArtifactHtmlPreview'
 import type { RenderReadiness } from '~/components/chat/renderReadiness'
 import type { SelectionDestination } from '~/components/common/selectionDestination'
+import type { ViewerPositionController } from '~/components/common/viewerPosition'
 import type { FileNavigationTarget } from '~/lib/linkFragments'
 import Globe from 'lucide-solid/icons/globe'
 import { parse as parseHtml } from 'parse5'
-import { createEffect, createMemo, createRenderEffect, createSignal, Show, untrack } from 'solid-js'
+import { batch, createEffect, createMemo, createRenderEffect, createSignal, Show, untrack } from 'solid-js'
 import { ArtifactHtmlPreview, LOADING_HTML_PREVIEW_ANCHOR_HANDLE } from '~/components/artifacts/ArtifactHtmlPreview'
 import { IconButton } from '~/components/common/IconButton'
 import { PillGroup } from '~/components/common/PillGroup'
@@ -54,8 +55,17 @@ function findHtmlSourceAnchorLine(bytes: Uint8Array, fragment: string): number |
   return null
 }
 
+export function effectiveHtmlMode(mode: 'preview' | 'source', length: number, total: number) {
+  return length === total && total <= MAX_ARTIFACT_MARKUP_BYTES
+    ? mode
+    : 'source'
+}
+
 export function HtmlFileView(props: {
+  position?: ViewerPositionController | undefined
+  onStaticMount?: ((region: HTMLElement | undefined) => void) | undefined
   bytes: Uint8Array
+  filePreview?: FilePreviewState | undefined
   totalSize: number
   filePath: string
   visible: boolean
@@ -78,8 +88,14 @@ export function HtmlFileView(props: {
   const [internalMode, setInternalMode] = createSignal<'source' | 'preview'>(initialMode)
   const mode = () => props.mode ?? internalMode()
   const selectMode = (next: 'source' | 'preview') => {
-    setInternalMode(next)
-    props.onModeChange?.(next)
+    // A controlled mode update can remove the projection before the
+    // parent observes its new key. Capture both panes while they exist.
+    if (next !== mode())
+      props.position?.beforeReplacement()
+    batch(() => {
+      props.onModeChange?.(next)
+      setInternalMode(next)
+    })
   }
   untrack(() => {
     if (initialMode === 'source' && props.mode === undefined)
@@ -94,9 +110,7 @@ export function HtmlFileView(props: {
       return undefined
     return () => open(props.bytes)
   })
-  const effectiveMode = (): 'source' | 'preview' => (eligible()
-    ? mode()
-    : 'source')
+  const effectiveMode = () => effectiveHtmlMode(mode(), props.bytes.length, props.totalSize)
   const previewActive = () => effectiveMode() === 'preview' && props.visible
   let lastHandledNonce = 0
   let cachedAnchorLookup: { bytes: Uint8Array, fragment: string, line: number | null } | undefined
@@ -121,7 +135,7 @@ export function HtmlFileView(props: {
   // readiness for fragments, jump to matching `#id`, fall back to Source on failed preview,
   // source-only anchors (`<a name>`), or line targets, else warn & consume.
   createEffect(() => {
-    if (!previewActive())
+    if (!previewActive() || props.filePreview?.retired)
       return
     const target = props.navigationTarget
     if (!target || target.nonce === lastHandledNonce)
@@ -154,7 +168,7 @@ export function HtmlFileView(props: {
 
   // Source-mode navigation: real `id` / `<a name>` attributes beat line-range fallback.
   const sourceNavigationTarget = createMemo<FileNavigationTarget | undefined>(() => {
-    if (effectiveMode() === 'preview')
+    if (effectiveMode() === 'preview' || props.filePreview?.retired)
       return undefined
     const target = props.navigationTarget
     if (!target || target.nonce === lastHandledNonce)
@@ -201,6 +215,8 @@ export function HtmlFileView(props: {
         when={effectiveMode() === 'preview'}
         fallback={(
           <TextFileView
+            position={props.position}
+            viewerReadiness={props.readiness}
             content={props.bytes}
             totalSize={props.totalSize}
             filePath={props.filePath}
@@ -218,6 +234,8 @@ export function HtmlFileView(props: {
         <div class={styles.htmlPreviewBody}>
           <ArtifactHtmlPreview
             bytes={props.bytes}
+            filePreview={props.filePreview}
+            onStaticMount={props.onStaticMount}
             visible={props.visible}
             readiness={props.readiness}
             onAnchorHandle={setAnchorHandle}

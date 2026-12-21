@@ -8,11 +8,15 @@ import { create } from '@bufbuild/protobuf'
 import { fireEvent, render } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { workerArtifact } from '~/api/workerRpc'
+import { createWorkspaceArtifactsPresence } from '~/components/artifacts/artifactCatalog'
 import { useMarkdownLocalLinks } from '~/components/chat/markdownLocalLinks'
 import { active } from '~/components/common/IconButton.css'
+import { ListArtifactsResponseSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { SectionSchema, SectionType } from '~/generated/proto/leapmux/v1/section_pb'
 import { WorkspaceSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
+import { settle } from '~/test-support/async'
 import { buildSectionDef, SECTION_DEFAULT_SIZES } from './buildSectionDef'
 
 const sound = vi.hoisted(() => ({
@@ -522,6 +526,96 @@ describe('artifacts section', () => {
     expect(captured.artifactsProps?.onOpenArtifact).toBe(onOpenArtifact)
     expect(captured.artifactsProps?.onOpenArtifactAsChild).toBe(onOpenArtifactAsChild)
     expect(captured.artifactsProps?.onRevealOrigin).toBe(onRevealArtifactOrigin)
+  })
+
+  it('retains the mounted section when only the offline Worker has scoped artifacts', async () => {
+    const list = vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async id => create(ListArtifactsResponseSchema, {
+      artifacts: id === 'A'
+        ? [
+            {
+              latest: {
+                revision: {
+                  ref: { artifactId: 'saved' },
+                },
+              },
+            },
+          ]
+        : [],
+    }))
+    const [offline, disconnect] = createSignal(false)
+    const [withOther, include] = createSignal(true)
+    const workers = () => [
+      {
+        workerId: 'A',
+        offline: offline(),
+        workingDirs: ['/repo'],
+      },
+      ...(withOther()
+        ? [
+            {
+              workerId: 'B',
+              workingDirs: ['/other'],
+            },
+          ]
+        : []),
+    ]
+    const section = sectionOf(SectionType.ARTIFACTS, 'Artifacts')
+    let isVisible!: () => boolean | undefined
+    const view = render(() => {
+      const present = createWorkspaceArtifactsPresence({
+        workspaceId: () => 'ws',
+        workers,
+        openArtifacts: () => new Map(),
+      })
+      const ctx = context({
+        get artifactWorkers() { return workers() },
+        get showArtifacts() { return present() },
+      })
+      isVisible = () => buildSectionDef(section, ctx).visible
+      return buildSectionDef(section, ctx).content()
+    })
+    try {
+      const mounted = view.getByTestId('mock-artifacts-section')
+      await settle()
+      disconnect(true)
+      await settle()
+      include(false)
+      await settle()
+      expect(isVisible()).toBe(true)
+      expect(view.getByTestId('mock-artifacts-section')).toBe(mounted)
+      expect(captured.artifactsProps?.workers).toEqual(workers())
+      expect(list.mock.calls.filter(([id]) => id === 'A')).toHaveLength(1)
+    }
+    finally {
+      list.mockRestore()
+    }
+  })
+
+  it('chooses only available artifact Workers for Expand and Refresh', () => {
+    const open = vi.fn()
+    const offline = { workerId: 'A', offline: true }
+    const build = (alternative: boolean) => buildSectionDef(sectionOf(SectionType.ARTIFACTS, 'Artifacts'), context({
+      workerId: 'A',
+      artifactWorkers: [
+        offline,
+        ...(alternative
+          ? [
+              {
+                workerId: 'B',
+                workingDirs: ['/b'],
+              },
+            ]
+          : []),
+      ],
+      onOpenArtifactsLibrary: open,
+    }))
+    const first = render(() => build(false).headerActions?.())
+    expect(first.getByTestId('sidebar-artifacts-expand')).toBeDisabled()
+    expect(first.getByTestId('sidebar-artifacts-refresh')).toBeDisabled()
+    first.unmount()
+    const next = render(() => build(true).headerActions?.())
+    next.getByTestId('sidebar-artifacts-expand').click()
+    expect(open).toHaveBeenCalledWith('B', '/b')
   })
 
   it('does not fall back to an offline ctx.workerId when artifactWorkers is explicitly empty', () => {

@@ -61,6 +61,36 @@ afterEach(() => {
 })
 
 describe('ArtifactRasterCompare', () => {
+  it('keeps the default base when a newer revision arrives', async () => {
+    const bytes = pngWithSize(400, 600)
+    const make = (n: number) => makeView(String(n), BigInt(n), ArtifactKind.IMAGE, 'image/png', bytes.length, 'default-base')
+    const [one, two, three] = [
+      make(1),
+      make(2),
+      make(3),
+    ] as const
+    const [versions, setVersions] = createSignal([two, one])
+    const get = vi.spyOn(workerArtifact, 'getArtifact').mockResolvedValue(create(GetArtifactResponseSchema, {
+      view: two,
+      chunk: bytes,
+      totalSize: BigInt(bytes.length),
+      representation: ArtifactRepresentation.SOURCE,
+    }))
+    const body = {
+      revision: one.revision!,
+      origin: undefined,
+      bytes,
+      representation: ArtifactRepresentation.SOURCE,
+    }
+    render(() => <ArtifactRasterCompare workerId="default" body={body} versions={versions()} visible />)
+    await screen.findByTestId('artifact-compare-swipe')
+    const base = screen.getByTestId('artifact-compare-base-select')
+    expect(base).toHaveTextContent('v2')
+    setVersions([three, two, one])
+    expect(base).toHaveTextContent('v2')
+    expect(get).toHaveBeenCalledOnce()
+  })
+
   it('compares two IMAGE revisions across Swipe, Overlay, and Split modes and revokes blob URLs on unmount', async () => {
     const v1Bytes = pngWithSize(1280, 800)
     const v2Bytes = pngWithSize(1280, 840)

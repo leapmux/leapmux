@@ -18,6 +18,7 @@ import { _resetSyntaxThemeForTests, setSyntaxTheme } from '~/lib/syntaxThemeStor
 import { holdWorkerReplies, recordWorkerRequests, settleWorkerReplies } from '~/test-support/fakeWorker'
 import { holdPierrePostRender } from '~/test-support/pierrePostRender'
 import { composedTextContent, queryAllComposed, queryComposed } from '~/test-support/shadowDomQueries'
+import { createRenderReadinessScope } from '../renderReadiness'
 import {
   EXPANDED_TEXT_DISPLAY_CHAR_LIMIT,
   EXPANDED_TEXT_DISPLAY_LINE_LIMIT,
@@ -58,6 +59,33 @@ function queryPlainReadGrid(container: HTMLElement) {
 }
 
 describe('ReadResultView', () => {
+  it('reports viewer readiness for held paints and releases it on disposal', async () => {
+    await ensureHighlightsWasm()
+    await ensurePierreSurfaceLoaded()
+    const paints = holdPierrePostRender()
+    const [lines, change] = createSignal([
+      { num: 1, text: 'initial' },
+    ])
+    const scope = createRenderReadinessScope({ drawsOwnSkeleton: true })
+    const view = render(() => <ReadResultView lines={lines()} filePath="sample.ts" viewerReadiness={scope} />)
+    await waitFor(() => expect(paints.pending()).toBeGreaterThan(0))
+    // The plain grid is measurable until the first Pierre paint.
+    expect(view.container.querySelector('[data-plain-read-grid]')).not.toBeNull()
+    expect(scope.measurable()).toBe(true)
+    change([
+      { num: 1, text: 'updated' },
+    ])
+    paints.release()
+    await settleWorkerReplies()
+    await waitFor(() => expect(scope.measurable()).toBe(true))
+    change([
+      { num: 1, text: 'replacement' },
+    ])
+    expect(scope.replacing()).toBe(true)
+    view.unmount()
+    expect(scope.measurable()).toBe(true)
+  })
+
   it('renders zero rows for an empty lines array and one row for a single empty line', async () => {
     const empty = render(() => <ReadResultView lines={[]} filePath="empty.ts" />)
     await settleWorkerReplies()

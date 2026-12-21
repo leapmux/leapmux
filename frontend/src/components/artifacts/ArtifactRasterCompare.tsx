@@ -1,8 +1,10 @@
 import type { JSX } from 'solid-js'
 import type { ArtifactBody } from './artifactData'
+import type { RenderReadiness } from '~/components/chat/renderReadiness'
 import type { Size2D } from '~/components/common/panZoomMath'
 import type { ArtifactRevisionView } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { createEffect, createMemo, createSignal, Match, Show, Switch } from 'solid-js'
+import { useRenderReadiness } from '~/components/chat/renderReadiness'
 import { PANZOOM_EXCLUDE_CLASS } from '~/components/common/panZoomController'
 import { PanZoomViewport } from '~/components/common/PanZoomViewport'
 import { PillGroup } from '~/components/common/PillGroup'
@@ -31,7 +33,7 @@ import {
   artifactCompareSplitPane,
   artifactPanZoomTab,
 } from './artifacts.css'
-import { artifactViewState } from './artifactViewState'
+import { artifactFamilyViewState, artifactViewState } from './artifactViewState'
 import { createRasterPlayback, RasterPlaybackButton } from './RasterPlayback'
 import { useArtifactBody } from './useArtifactBody'
 
@@ -175,7 +177,9 @@ export function ArtifactRasterCompare(props: {
   body: ArtifactBody
   versions: readonly ArtifactRevisionView[]
   visible: boolean
+  readiness?: RenderReadiness | undefined
 }): JSX.Element {
+  const family = createMemo(() => artifactFamilyViewState(props.workerId, props.body.revision.ref?.artifactId ?? ''))
   const currentRefId = () => props.body.revision.ref?.revisionId ?? ''
   const currentOrdinal = () => props.body.revision.ordinal
 
@@ -189,12 +193,21 @@ export function ArtifactRasterCompare(props: {
     return (previous ?? candidates[0])?.revision?.ref?.revisionId ?? ''
   })
 
-  const [selectedBaseId, setSelectedBaseId] = createSignal<string>()
+  const [selection, setSelection] = createSignal<{ family: ReturnType<typeof family>, id: string }>()
+  const setSelectedBaseId = (id: string) => setSelection({
+    family: family(),
+    id,
+  })
   const effectiveBaseId = createMemo(() => {
-    const chosen = selectedBaseId()
-    if (chosen && candidateBases().some(item => item.revision?.ref?.revisionId === chosen))
-      return chosen
+    const selected = selection()
+    if (selected?.family === family() && candidateBases().some(item => item.revision?.ref?.revisionId === selected.id))
+      return selected.id
     return defaultBaseId()
+  })
+  createEffect(() => {
+    const id = effectiveBaseId()
+    if (id && (selection()?.id !== id || selection()?.family !== family()))
+      setSelectedBaseId(id)
   })
 
   const baseView = createMemo(() =>
@@ -238,6 +251,9 @@ export function ArtifactRasterCompare(props: {
   })
   const baseVisual = useVisualAsset(base, playback.playing)
   const currentVisual = useVisualAsset(current, playback.playing)
+
+  useRenderReadiness(() => ({ readiness: props.readiness }), () =>
+    visible() && !!baseAddress() && !baseError() && (!baseBody() || baseVisual.loading() || currentVisual.loading()))
 
   const invalidAnimation = () => baseVisual.invalidAnimation() || currentVisual.invalidAnimation()
   const nonPlaybackFailure = () =>
@@ -353,6 +369,9 @@ export function ArtifactRasterCompare(props: {
           <>
             <PanZoomViewport
               contentSize={stageSize()}
+              panState={family().comparePan}
+              zoom={family().state.compareZoom}
+              onZoomChange={zoom => family().setState('compareZoom', zoom)}
               layerCount={mode() === 'split'
                 ? 1
                 : 2}

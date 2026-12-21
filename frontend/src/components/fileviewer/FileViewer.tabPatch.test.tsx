@@ -2,7 +2,7 @@ import { render } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { platformBridgeFileSaveStubs } from '~/test-support/saveActionsMocks'
-import { readResp } from '~/test-support/workerRpcMocks'
+import { previewResp } from '~/test-support/workerRpcMocks'
 import { FileViewer } from './FileViewer'
 
 // ---------------------------------------------------------------------------
@@ -33,7 +33,9 @@ vi.mock('~/api/workerRpc', () => ({
   },
   workerFile: {
     statFile: vi.fn(),
-    readFile: vi.fn(async () => readResp(PNG_BYTES)),
+    readFile: vi.fn(async (_, request) => previewResp(request.limit === 1n
+      ? PNG_BYTES.slice(0, 1)
+      : PNG_BYTES, PNG_BYTES.length, PNG_BYTES)),
   },
   workerGit: {
     readGitFile: vi.fn(),
@@ -79,11 +81,13 @@ describe('FileViewer under a patch of its tab', () => {
   })
 
   afterEach(() => {
+    vi.useRealTimers()
     URL.createObjectURL = originalCreate
     URL.revokeObjectURL = originalRevoke
   })
 
   it('keeps the image that it shows, and loads it once, when a patch of the tab holds the same file', async () => {
+    vi.useFakeTimers()
     const tabOf = () => ({
       workerId: 'w1',
       filePath: '/repo/logo.png',
@@ -101,6 +105,7 @@ describe('FileViewer under a patch of its tab', () => {
     expect(createObjectUrl.mock.calls[0]![0].type).toBe('image/png')
 
     setTab(tabOf())
+    await vi.advanceTimersByTimeAsync(2000)
 
     expect(createObjectUrl).toHaveBeenCalledTimes(1)
     expect(revokeObjectUrl).not.toHaveBeenCalled()

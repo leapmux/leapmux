@@ -1,5 +1,6 @@
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
+import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { workerArtifact } from '~/api/workerRpc'
 import * as toast from '~/components/common/Toast'
@@ -13,7 +14,9 @@ import {
 import * as mobileLayout from '~/hooks/useIsMobileLayout'
 import * as clipboard from '~/lib/clipboard'
 import * as systemInfo from '~/lib/systemInfo'
+import { deferred, settle } from '~/test-support/async'
 import { hoverForTooltip, stubClipped, stubFitting, unhoverTooltip } from '~/test-support/clipStub'
+import { invalidateArtifactHistory } from './artifactHistory'
 import { ArtifactsLibraryTabView } from './ArtifactsLibraryTabView'
 
 function summary(opts: {
@@ -62,6 +65,159 @@ afterEach(() => {
 })
 
 describe('ArtifactsLibraryTabView', () => {
+  const workers = [
+    { workerId: 'A' },
+    { workerId: 'B' },
+  ]
+  const item = (id: string, hidden = false) => summary({
+    id,
+    title: id,
+    kind: ArtifactKind.MARKDOWN,
+    hidden,
+  })
+
+  it.each([true, false])('retains a clipped row across unequal heights with mobile=%s', async (mobile) => {
+    vi.spyOn(mobileLayout, 'useIsMobileLayout').mockReturnValue(() => mobile)
+    const ids = ['d', 'c', 'b', 'a']
+    const list = vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async () => create(ListArtifactsResponseSchema, {
+      artifacts: ids.map(id => item(id)),
+    }))
+    const view = render(() => <ArtifactsLibraryTabView visible workers={[workers[0]!]} workspaceId="ws" onOpenArtifact={vi.fn()} />)
+    await settle()
+    const selector = mobile ? '[data-artifact-mobile-row]' : '[data-artifact-row]'
+    const body = view.container.querySelector(mobile ? '[data-testid="artifacts-library-mobile-list"]' : 'table')!.parentElement!
+    Object.defineProperty(body, 'clientHeight', { value: 120 })
+    body.scrollTop = 39
+    body.scrollLeft = 14
+    const frames: FrameRequestCallback[] = []
+    vi.spyOn(globalThis, 'requestAnimationFrame').mockImplementation(fn => frames.push(fn))
+    function layout() {
+      let top = 0
+      for (const row of body.querySelectorAll<HTMLElement>(selector)) {
+        const start = top
+        const height = row.textContent?.startsWith('d')
+          ? 32
+          : 48
+        row.getBoundingClientRect = () => new DOMRect(0, start - body.scrollTop, 100, height)
+        top += height
+      }
+    }
+    layout()
+    ids.unshift('e')
+    invalidateArtifactHistory('A')
+    await settle()
+    layout()
+    for (const frame of frames.splice(0))
+      frame(0)
+    expect(list).toHaveBeenCalledTimes(2)
+    expect(body.scrollTop).toBe(87)
+    expect(body.scrollLeft).toBe(14)
+    ids.unshift('f')
+    invalidateArtifactHistory('A')
+    await settle()
+    layout()
+    fireEvent.wheel(body)
+    body.scrollTop = 20
+    for (const frame of frames.splice(0))
+      frame(1)
+    expect(body.scrollTop).toBe(20)
+  })
+
+  it('keeps the current selection when a refresh finishes after a checkbox change', async () => {
+    const result = create(ListArtifactsResponseSchema, {
+      artifacts: [
+        item('first'),
+        item('second'),
+      ],
+    })
+    const list = vi.spyOn(workerArtifact, 'listArtifacts').mockResolvedValue(result)
+    const held = deferred<typeof result>()
+    render(() => <ArtifactsLibraryTabView visible workers={[workers[0]!]} workspaceId="ws" onOpenArtifact={vi.fn()} />)
+    const first = await screen.findByLabelText('Select first')
+    fireEvent.click(first)
+    list.mockReturnValueOnce(held.promise)
+    invalidateArtifactHistory('A')
+    fireEvent.click(screen.getByLabelText('Select second'))
+    fireEvent.click(first)
+    held.resolve(result)
+    await settle()
+    expect(screen.getByLabelText('Select second')).toBeChecked()
+    expect(first).not.toBeChecked()
+    expect(screen.getByText('1 selected')).toBeVisible()
+  })
+
+  it('keeps a selected offline Worker filter available for clearing', async () => {
+    const [offline, disconnect] = createSignal(false)
+    vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async id => create(ListArtifactsResponseSchema, {
+      artifacts: [
+        item(id),
+      ],
+    }))
+    render(() => (
+      <ArtifactsLibraryTabView
+        visible
+        workers={offline()
+          ? [
+              { workerId: 'A', offline: true },
+            ]
+          : workers}
+        workspaceId="ws"
+        onOpenArtifact={vi.fn()}
+      />
+    ))
+    fireEvent.click(screen.getByRole('button', { name: 'Filter by worker' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'A' }))
+    await screen.findByLabelText('Select A')
+    disconnect(true)
+    await screen.findByText('The selected Worker is offline.')
+    expect(screen.queryByLabelText('Select A')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Filter by worker' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'All workers' }))
+    await screen.findByText('No online Worker is connected to this workspace.')
+  })
+
+  it.each([true, false])('waits for all Workers before ending a partial batch with hidden=%s', async (hidden) => {
+    const warn = vi.spyOn(toast, 'showWarnToast').mockReturnValue(() => {})
+    vi.spyOn(toast, 'showNotificationToast').mockImplementation(() => {})
+    vi.spyOn(toast, 'showInfoToast').mockReturnValue(() => {})
+    let finished = false
+    vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async id => create(ListArtifactsResponseSchema, {
+      artifacts: finished && id === 'B'
+        ? []
+        : [
+            item(id, hidden),
+          ],
+    }))
+    const hold = deferred<void>()
+    const mutate = async (id: string) => {
+      if (id === 'A')
+        throw new Error('denied')
+      await hold.promise
+      finished = true
+    }
+    vi.spyOn(workerArtifact, 'hideArtifact').mockImplementation(async (id) => {
+      await mutate(id)
+      return create(HideArtifactResponseSchema)
+    })
+    vi.spyOn(workerArtifact, 'unhideArtifact').mockImplementation(async (id) => {
+      await mutate(id)
+      return create(UnhideArtifactResponseSchema)
+    })
+    render(() => <ArtifactsLibraryTabView visible workers={workers} workspaceId="ws" onOpenArtifact={vi.fn()} />)
+    fireEvent.click(await screen.findByLabelText('Select A'))
+    fireEvent.click(screen.getByLabelText('Select B'))
+    const button = screen.getByText(hidden ? 'Restore selected' : 'Hide selected')
+    fireEvent.click(button)
+    await settle()
+    expect(button).toBeDisabled()
+    expect(warn).not.toHaveBeenCalled()
+    hold.resolve()
+    await settle()
+    expect(warn).toHaveBeenCalledOnce()
+    expect(screen.getByLabelText('Select A')).toBeChecked()
+    expect(screen.queryByLabelText('Select B')).toBeNull()
+  })
+
   for (const mobile of [true, false]) {
     it.each([true, false])(`refreshes Library metadata in the ${mobile ? 'card' : 'table'} with multiple Workers %s`, async (multiple) => {
       expect(vi.isFakeTimers()).toBe(false)

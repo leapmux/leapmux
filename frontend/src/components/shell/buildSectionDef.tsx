@@ -410,7 +410,7 @@ export function buildSectionDef(
         : []
     }
     const primaryTarget = () => {
-      const list = resolvedWorkers()
+      const list = resolvedWorkers().filter(worker => !worker.offline)
       if (list.length === 0)
         return undefined
       return list.find(w => w.workerId === ctx.workerId) ?? list[0]
@@ -489,7 +489,7 @@ export function buildSectionDef(
             title="Refresh artifacts"
             data-testid="sidebar-artifacts-refresh"
             loading={ctx.artifactsSectionHandle?.()?.loading?.() ?? false}
-            disabled={resolvedWorkers().length === 0}
+            disabled={!primaryWorkerId()}
             onClick={(e) => {
               e.stopPropagation()
               e.preventDefault()

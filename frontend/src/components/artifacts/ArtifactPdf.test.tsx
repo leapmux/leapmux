@@ -468,17 +468,21 @@ describe('ArtifactPdf', () => {
     stage.scrollLeft = 40
     fireEvent.scroll(stage)
 
+    expect(familyView.pdf.scroll).toEqual({ top: 190, left: 40 })
+    stage.scrollTop = 241
+    stage.scrollLeft = 53
     // Switch bytes in place while holding renders: toolbar and canvas must stay mounted with no loading flash.
     pdfMockState.holdRenders = true
     setBytes(new TextEncoder().encode('%PDF-1.7\nrev-2\n%%EOF\n'))
+    expect(familyView.pdf.scroll).toEqual({ top: 241, left: 53 })
     expect(screen.queryByText('Loading PDF preview…')).toBeNull()
     expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('Page 2 / 3')
     expect(screen.getByRole('button', { name: 'Reset zoom' })).toHaveTextContent('125%')
 
     await waitFor(() => expect(pdfMockState.deferredRenders.at(-1)?.pageNum).toBe(2))
     pdfMockState.deferredRenders.at(-1)!.resolve()
-    expect(stage.scrollTop).toBe(190)
-    expect(stage.scrollLeft).toBe(40)
+    expect(stage.scrollTop).toBe(241)
+    expect(stage.scrollLeft).toBe(53)
 
     // Switching to a shorter PDF revision clamps pageNumber to the new page count.
     pdfMockState.holdRenders = false

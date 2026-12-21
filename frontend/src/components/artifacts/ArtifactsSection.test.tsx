@@ -1,6 +1,8 @@
 import type { ArtifactTab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
+import { Code } from '@connectrpc/connect'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { workerArtifact } from '~/api/workerRpc'
 import * as toast from '~/components/common/Toast'
@@ -15,8 +17,10 @@ import {
   UnhideArtifactResponseSchema,
 } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { ChannelError } from '~/lib/channelError'
 import * as clipboard from '~/lib/clipboard'
 import * as systemInfo from '~/lib/systemInfo'
+import { deferred, settle } from '~/test-support/async'
 import { hoverForTooltip, stubClipped, stubFitting, unhoverTooltip } from '~/test-support/clipStub'
 import { artifactEntryKey } from './artifactCatalog'
 import { ArtifactsSection } from './ArtifactsSection'
@@ -447,6 +451,292 @@ describe('ArtifactsSection', () => {
     const rowBtn = await screen.findByRole('button', { name: /^Target Spec/u })
     expect(rowBtn).toBeVisible()
     await waitFor(() => expect(onCountChange).toHaveBeenCalledWith(1))
+  })
+
+  it.each([
+    'offline',
+    'removed',
+    'hidden',
+    'workspace',
+  ])('rejects obsolete exact results after %s', async (change) => {
+    const [changed, update] = createSignal(false)
+    const result = create(ListArtifactsResponseSchema, {
+      artifacts: [
+        {
+          latest: {
+            revision: {
+              title: 'Sensitive',
+              ref: { artifactId: 'deep', revisionId: '1' },
+            },
+          },
+        },
+      ],
+    })
+    const pending = deferred<typeof result>()
+    const list = vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async (_, request) => request.artifactIds?.includes('deep')
+      ? pending.promise
+      : create(ListArtifactsResponseSchema))
+    let handle: import('./ArtifactsSection').ArtifactsSectionHandle | undefined
+    render(() => (
+      <ArtifactsSection
+        visible={!changed() || change !== 'hidden'}
+        workspaceId={changed() && change === 'workspace'
+          ? 'next'
+          : 'ws'}
+        workers={[
+          { workerId: 'B' },
+          ...(changed() && change === 'removed'
+            ? []
+            : [
+                { workerId: 'A', offline: changed() && change === 'offline' },
+              ]),
+        ]}
+        ref={value => handle = value}
+      />
+    ))
+    await settle()
+    handle!.locateArtifact('A', 'deep')
+    await settle()
+    const exact = list.mock.calls.find(([, req]) => req.artifactIds?.includes('deep'))
+    expect(exact).toBeDefined()
+    update(true)
+    pending.resolve(result)
+    await settle()
+    expect(exact?.[2]?.signal?.aborted).toBe(true)
+    expect(screen.queryByText('Sensitive')).toBeNull()
+  })
+
+  function resultFor(...ids: string[]) {
+    return create(ListArtifactsResponseSchema, {
+      artifacts: ids.map(id => ({
+        latest: {
+          revision: {
+            title: id,
+            ref: { artifactId: id, revisionId: '1' },
+          },
+        },
+      })),
+    })
+  }
+
+  it.each(['success', 'failure', 'pending'])('orders an exact refusal against a concurrent catalog %s', async (outcome) => {
+    const exact = deferred<ReturnType<typeof resultFor>>()
+    const a = deferred<ReturnType<typeof resultFor>>()
+    const b = deferred<ReturnType<typeof resultFor>>()
+    let refresh = false
+    const list = vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async (worker, request) => {
+      if (request.artifactIds?.includes('deep'))
+        return exact.promise
+      if (refresh) {
+        return worker === 'A'
+          ? a.promise
+          : b.promise
+      }
+      return resultFor(`${worker}-item`)
+    })
+    let handle: import('./ArtifactsSection').ArtifactsSectionHandle | undefined
+    render(() => (
+      <ArtifactsSection
+        workspaceId="ws"
+        workers={[
+          { workerId: 'A' },
+          { workerId: 'B' },
+        ]}
+        ref={h => handle = h}
+      />
+    ))
+    await settle()
+    handle!.locateArtifact('B', 'deep')
+    await settle()
+    expect(list.mock.calls.filter(([,request]) => request.artifactIds?.includes('deep'))).toHaveLength(1)
+    refresh = true
+    handle!.refresh()
+    await settle()
+    if (outcome === 'success')
+      b.resolve(resultFor('B-new'))
+    if (outcome === 'failure')
+      b.reject(new Error('network'))
+    await settle()
+    exact.reject(new ChannelError('rpc', 'denied', { code: Code.PermissionDenied }))
+    await settle()
+    expect(screen.queryByText('B-item') !== null).toBe(outcome === 'success')
+    expect(screen.getByText('A-item')).toBeVisible()
+    if (outcome === 'pending')
+      b.reject(new Error('offline'))
+    a.resolve(resultFor('A-item'))
+    await settle()
+    expect(screen.queryByText('B-item')).toBeNull()
+    expect(screen.queryByText('B-new') !== null).toBe(outcome === 'success')
+  })
+
+  it('revalidates a denied Worker before a cross-filter Locate and cancels the exact read when the list wins', async () => {
+    const allowed = deferred<ReturnType<typeof resultFor>>()
+    const exact = deferred<ReturnType<typeof resultFor>>()
+    let phase = 'deny'
+    const list = vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async (worker, request) => {
+      if (worker === 'A')
+        return resultFor('alpha')
+      if (request.artifactIds?.includes('deep'))
+        return exact.promise
+      if (phase === 'deny')
+        throw new ChannelError('rpc', 'denied', { code: Code.PermissionDenied })
+      if (phase === 'revalidate')
+        return allowed.promise
+      return phase === 'found'
+        ? resultFor('deep')
+        : resultFor()
+    })
+    let handle: import('./ArtifactsSection').ArtifactsSectionHandle | undefined
+    render(() => (
+      <ArtifactsSection
+        workspaceId="ws"
+        workers={[
+          { workerId: 'A' },
+          { workerId: 'B' },
+        ]}
+        ref={h => handle = h}
+      />
+    ))
+    await settle()
+    fireEvent.click(screen.getByRole('button', { name: 'Filter by worker' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'A' }))
+    phase = 'revalidate'
+    handle!.locateArtifact('B', 'deep')
+    await settle()
+    const queries = () => list.mock.calls.filter(([,request]) => request.artifactIds?.includes('deep'))
+    expect(queries()).toHaveLength(0)
+    allowed.resolve(resultFor('bravo'))
+    await settle()
+    expect(queries()).toHaveLength(1)
+    phase = 'found'
+    handle!.refresh()
+    await screen.findByText('deep')
+    expect(queries()[0]?.[2]?.signal?.aborted).toBe(true)
+    exact.resolve(resultFor('deep'))
+    phase = 'empty'
+    handle!.refresh()
+    await settle()
+    expect(screen.queryByText('deep')).toBeNull()
+  })
+
+  it('restores two sidebar pages when a selected Worker reconnects alone', async () => {
+    const [offline, disconnect] = createSignal(false)
+    const [other, include] = createSignal(true)
+    const list = vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async (id, request) => {
+      if (id === 'B')
+        return resultFor()
+      if (request.cursor)
+        return resultFor('earlier')
+      return {
+        ...resultFor('latest'),
+        nextCursor: 'next',
+      }
+    })
+    const workers = () => [
+      {
+        workerId: 'A',
+        offline: offline(),
+      },
+      ...(other()
+        ? [
+            { workerId: 'B' },
+          ]
+        : []),
+    ]
+    render(() => <ArtifactsSection workers={workers()} workspaceId="ws" />)
+    fireEvent.click(screen.getByRole('button', { name: 'Filter by worker' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'A' }))
+    fireEvent.click(await screen.findByText('Load more'))
+    await screen.findByText('earlier')
+    list.mockClear()
+    disconnect(true)
+    include(false)
+    await screen.findByText('The selected Worker is offline.')
+    expect(screen.getByRole('button', { name: 'Filter by worker' })).toBeVisible()
+    expect(list).not.toHaveBeenCalled()
+    disconnect(false)
+    await screen.findByText('earlier')
+    expect(list.mock.calls.map(([, request]) => request.cursor)).toEqual(['', 'next'])
+  })
+
+  it('removes a pinned row and its highlight immediately on denial or disconnect', async () => {
+    const [offline, disconnect] = createSignal(false)
+    let deny = false
+    const list = vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async (id, req) => {
+      if (id === 'A' && deny)
+        throw new ChannelError('rpc', 'forbidden', { code: Code.PermissionDenied })
+      return req.artifactIds?.includes('deep')
+        ? resultFor('deep')
+        : resultFor(`${id}-top`)
+    })
+    let handle: import('./ArtifactsSection').ArtifactsSectionHandle | undefined
+    const count = vi.fn()
+    render(() => (
+      <ArtifactsSection
+        workers={[
+          {
+            workerId: 'A',
+            offline: offline(),
+          },
+          { workerId: 'B' },
+        ]}
+        workspaceId="ws"
+        ref={h => handle = h}
+        onCountChange={count}
+      />
+    ))
+    await settle()
+    handle!.locateArtifact('A', 'deep')
+    await screen.findByText('deep')
+    await settle()
+    expect(count).toHaveBeenLastCalledWith(3)
+    disconnect(true)
+    await settle()
+    expect(screen.queryByText('deep')).toBeNull()
+    expect(count).toHaveBeenLastCalledWith(1)
+    disconnect(false)
+    await settle()
+    handle!.locateArtifact('A', 'deep')
+    await screen.findByText('deep')
+    deny = true
+    handle!.refresh()
+    await settle()
+    expect(screen.queryByText('deep')).toBeNull()
+    expect(count).toHaveBeenLastCalledWith(1)
+    list.mockClear()
+    handle!.locateArtifact('A', 'deep')
+    await settle()
+    expect(list.mock.calls.some(([, request]) => request.artifactIds?.includes('deep'))).toBe(false)
+  })
+
+  it('locates a missing row while search is still debouncing and scrolls exactly once', async () => {
+    const list = vi.spyOn(workerArtifact, 'listArtifacts').mockImplementation(async (_, request) =>
+      request.artifactIds?.includes('deep')
+        ? resultFor('deep')
+        : resultFor('first'))
+    const scroll = vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(() => {})
+    let handle: import('./ArtifactsSection').ArtifactsSectionHandle | undefined
+    render(() => (
+      <ArtifactsSection
+        workers={[
+          { workerId: 'A' },
+        ]}
+        workspaceId="ws"
+        ref={h => handle = h}
+      />
+    ))
+    await settle()
+    fireEvent.click(screen.getByRole('radio', { name: 'All' }))
+    await settle()
+    scroll.mockClear()
+    fireEvent.input(screen.getByRole('searchbox'), {
+      target: { value: 'partial' },
+    })
+    handle!.locateArtifact('A', 'deep')
+    await settle()
+    expect(list.mock.calls.filter(([, req]) => req.artifactIds?.includes('deep'))).toHaveLength(1)
+    expect(screen.getByText('deep')).toBeVisible()
+    expect(scroll).toHaveBeenCalledOnce()
   })
 
   it('fetches targeted artifactIds and pins row when locateArtifact misses page 1, and pauses fetches when visible is false', async () => {

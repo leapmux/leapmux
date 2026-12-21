@@ -18,6 +18,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -445,8 +446,7 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 		ctx, cancel := context.WithTimeout(ctx, gitReadTimeout)
 		defer cancel()
 
-		// Resolve repo root from the file's directory.
-		fileDir, err := filepath.EvalSymlinks(filepath.Dir(absPath))
+		fileDir, lookupPath, err := resolveGitFileDirectory(absPath)
 		if err != nil {
 			sendInternalError(sender, "failed to resolve file directory")
 			return
@@ -457,8 +457,6 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 			return
 		}
 
-		// Resolve directory aliases, retaining a final symlink as the Git blob.
-		lookupPath := filepath.Join(fileDir, filepath.Base(absPath))
 		relPath, err := filepath.Rel(repoRoot, lookupPath)
 		if err != nil {
 			sendInternalError(sender, "failed to compute relative path")
@@ -919,6 +917,47 @@ func registerGitHandlers(d ownerOnlyRegistrar, svc *Service) {
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerGitServiceGetBranchDeletionStatusProcedure, dispatchPlain, svc.handleGetBranchDeletionStatus)
 
 	registerGitOpsHandlers(d, svc)
+}
+
+// Git needs an existing working directory even when only the index or HEAD
+// still contains the file. Resolve directory aliases but keep the final
+// component literal so that Git reads a tracked symlink as a blob.
+func resolveGitFileDirectory(path string) (directory, lookupPath string, err error) {
+	for parent := filepath.Dir(path); ; {
+		info, err := os.Lstat(parent)
+		switch {
+		case err != nil:
+			if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR) {
+				return "", "", err
+			}
+		case info.IsDir() || info.Mode()&os.ModeSymlink != 0:
+			directory, err := filepath.EvalSymlinks(parent)
+			if err != nil {
+				return "", "", err
+			}
+			if !info.IsDir() {
+				target, err := os.Stat(directory)
+				if err != nil {
+					return "", "", err
+				}
+				if !target.IsDir() {
+					return "", "", syscall.ENOTDIR
+				}
+			}
+			suffix, err := filepath.Rel(parent, path)
+			if err != nil {
+				return "", "", err
+			}
+			return directory, filepath.Join(directory, suffix), nil
+		case !info.Mode().IsRegular():
+			return "", "", syscall.ENOTDIR
+		}
+		next := filepath.Dir(parent)
+		if next == parent {
+			return "", "", os.ErrNotExist
+		}
+		parent = next
+	}
 }
 
 type tabGitContext struct {

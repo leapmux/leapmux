@@ -4298,12 +4298,22 @@ describe('TileRenderer tab presentation sync', () => {
     s.metadata.patch('art-pres-tab', { artifactAddress: artAddress, hydrated: true })
     s.selection.setActiveById(TabType.FILE, 'file-pres')
 
-    renderRenderer(s, tileId)
+    const workerOnline = createWorkerOnlineStore()
+    renderRenderer(s, tileId, { workerOnline })
 
     const fileEl = await screen.findByTestId('file-viewer')
     expect(fileEl).toHaveAttribute('data-display-mode', 'source')
     expect(fileEl).toHaveAttribute('data-file-view-mode', 'working')
 
+    const mounted = fileViewerState.props!
+    expect(mounted.workerOnline).toBe(true)
+    workerOnline.setOnline('other', false)
+    expect(mounted.workerOnline).toBe(true)
+    workerOnline.setOnline('worker-1', false)
+    expect(mounted.workerOnline).toBe(false)
+    workerOnline.setOnline('worker-1', true)
+    expect(fileViewerState.props).toBe(mounted)
+    expect(mounted.workerOnline).toBe(true)
     fileViewerState.props!.onDisplayModeChange!('render')
     fileViewerState.props!.onFileViewModeChange!('unified-diff')
     fileViewerState.props!.onFileDiffBaseChange!('head-vs-staged')

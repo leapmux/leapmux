@@ -2,7 +2,9 @@ import type { JSX } from 'solid-js'
 import type { NumberedFileLine } from '../chat/model/readFileResult'
 import type { TextSelectionOrigin } from './TextFileView'
 import type { MarkdownRenderContext } from '~/components/chat/renderContext'
+import type { RenderReadiness } from '~/components/chat/renderReadiness'
 import type { SelectionDestination } from '~/components/common/selectionDestination'
+import type { ViewerPositionController } from '~/components/common/viewerPosition'
 import type { FileNavigationTarget, LineRange } from '~/lib/linkFragments'
 import type { FileDisplayMode } from '~/stores/tab.types'
 import { createEffect, createMemo, createRenderEffect, createSignal, on, onCleanup, Show } from 'solid-js'
@@ -38,6 +40,8 @@ interface ActiveNavigationTarget {
 }
 
 export function MarkdownFileView(props: {
+  position?: ViewerPositionController | undefined
+  viewerReadiness?: RenderReadiness | undefined
   content: Uint8Array
   filePath: string
   totalSize: number
@@ -145,7 +149,7 @@ export function MarkdownFileView(props: {
   })
 
   const syncScroll = (source: HTMLDivElement | undefined, target: HTMLDivElement | undefined): void => {
-    if (ignoreScroll || !source || !target)
+    if (props.position?.restoring() || ignoreScroll || !source || !target)
       return
     pauseScrollSync()
     const max = source.scrollHeight - source.clientHeight
@@ -167,6 +171,8 @@ export function MarkdownFileView(props: {
   }
 
   const renderedContext: MarkdownRenderContext = {
+    keepPreviousWhileRendering: true,
+    get readiness() { return props.viewerReadiness },
     textSelectionActive: renderedSelectionActive,
     sourceLines: true,
     anchorScrollClearancePx: floatingToolbarClearancePx,
@@ -182,6 +188,7 @@ export function MarkdownFileView(props: {
     },
     onContentApplied: () => setRenderedRevision(n => n + 1),
     onAnchorJump: (anchor) => {
+      props.position?.cancelRestore()
       if (modeValue() === 'split') {
         pauseScrollSync()
         const doc = renderedDoc()
@@ -201,6 +208,7 @@ export function MarkdownFileView(props: {
     onUnresolvedFragment: (fragment) => {
       if (!fragment)
         return
+      props.position?.cancelRestore()
       setLocalTarget({ fragment, nonce: nextLocalNonce++ })
     },
   }
@@ -434,6 +442,8 @@ export function MarkdownFileView(props: {
 
   const renderSourceView = (split: boolean): JSX.Element => (
     <TextFileView
+      position={props.position}
+      viewerReadiness={props.viewerReadiness}
       content={props.content}
       lines={lines()}
       filePath={props.filePath}
@@ -469,6 +479,7 @@ export function MarkdownFileView(props: {
           class={styles.markdownContainer}
           ref={(el) => {
             renderedContainerRef = el
+            props.position?.registerPane('rendered', { element: el, beforeRestore: pauseScrollSync })
           }}
         >
           <SelectionQuotePopover
@@ -487,6 +498,7 @@ export function MarkdownFileView(props: {
             class={styles.splitPane}
             ref={(el) => {
               renderedContainerRef = el
+              props.position?.registerPane('rendered', { element: el, beforeRestore: pauseScrollSync })
             }}
             onScroll={() => syncScroll(renderedContainerRef, rightRef)}
           >

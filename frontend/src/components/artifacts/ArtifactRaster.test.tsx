@@ -4,11 +4,14 @@ import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ArtifactKind, ArtifactRepresentation, ArtifactRevisionSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { animatedPng, pngBytes } from '~/test-support/imageBytes'
+import { flushAnimationFrames, parseTransform } from '~/test-support/panZoom'
+import { stubBoundingRect } from '~/test-support/pointer'
 import { stubRasterPoster } from '~/test-support/rasterPoster'
+import { installControllableResizeObserver, triggerResizeObserverFor } from '~/test-support/resizeObserverStub'
 import { ArtifactDocument, readArtifactDocument } from './ArtifactDocument'
 import { ArtifactRaster } from './ArtifactRaster'
 import { inspectArtifactRaster } from './artifactRasterSource'
-import { artifactViewState } from './artifactViewState'
+import { artifactFamilyViewState, artifactViewState } from './artifactViewState'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -16,6 +19,57 @@ afterEach(() => {
 })
 
 describe('ArtifactRaster', () => {
+  it('restores preview pan and zoom after hiding without changing Compare', async ({ onTestFinished }) => {
+    const original = globalThis.ResizeObserver
+    installControllableResizeObserver()
+    onTestFinished(() => {
+      globalThis.ResizeObserver = original
+    })
+    const family = artifactFamilyViewState('worker', 'pan')
+    const bytes = animatedPng(2)
+    stubRasterPoster()
+    const body = {
+      bytes,
+      origin: undefined,
+      representation: ArtifactRepresentation.PREVIEW,
+      revision: create(ArtifactRevisionSchema, {
+        ref: { artifactId: 'pan', revisionId: 'first' },
+        title: 'Pan',
+        kind: ArtifactKind.IMAGE,
+        mediaType: 'image/png',
+      }),
+    }
+    const [visible, show] = createSignal(true)
+    const view = render(() => <ArtifactDocument workerId="worker" document={readArtifactDocument(body)} body={body} visible={visible()} />)
+    const measure = async () => {
+      const image = await screen.findByRole('img', { name: 'Pan' })
+      const surface = image.closest<HTMLElement>('[data-panzoom-surface]')!
+      const viewport = surface.closest<HTMLElement>('[tabindex="0"]')!
+      stubBoundingRect(viewport, 640, 480)
+      await triggerResizeObserverFor(viewport)
+      await flushAnimationFrames()
+      return { viewport, surface }
+    }
+
+    family.comparePan.point = { x: 13, y: 9 }
+    const first = await measure()
+    fireEvent.click(screen.getByRole('button', { name: 'Actual size (100%)' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
+    fireEvent.wheel(first.viewport, { deltaX: 40, deltaY: 20 })
+    await flushAnimationFrames()
+    const before = parseTransform(first.surface)
+    expect(before).toEqual({ scale: 1.25, x: -32, y: -16 })
+    show(false)
+    expect(view.container.querySelector('[data-panzoom-surface]')).toBeNull()
+    expect(family.state.rasterZoom).toBe(1.25)
+    expect(family.previewPan.point).toEqual({ x: before.x, y: before.y })
+    show(true)
+    const restored = await measure()
+    expect(restored.surface).not.toBe(first.surface)
+    expect(parseTransform(restored.surface)).toEqual(before)
+    expect(family.comparePan.point).toEqual({ x: 13, y: 9 })
+  })
+
   it('refuses an over-limit header before creating a URL or decoding pixels', () => {
     const createUrl = vi.spyOn(URL, 'createObjectURL')
     const bitmap = vi.fn()
