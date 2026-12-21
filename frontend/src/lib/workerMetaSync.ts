@@ -2,6 +2,7 @@ import type { SetStoreFunction } from 'solid-js/store'
 import type { SyncCommandEnvelope, SyncDispatchOutcome, SyncEngine } from '~/lib/sync/syncEngine'
 import { batch, createComputed, createRoot } from 'solid-js'
 import { createStore, unwrap } from 'solid-js/store'
+import * as workerRpc from '~/api/workerRpc'
 import { onStorageAccountChange } from '~/lib/browserStorage'
 import { classifySyncRpcError } from '~/lib/sync/errorClassification'
 import { createSyncEngine } from '~/lib/sync/syncEngine'
@@ -176,14 +177,13 @@ async function defaultSendWorkerMeta(
   workerId: string,
   entries: readonly SyncCommandEnvelope<WorkerMetaCmd>[],
 ): Promise<readonly SyncDispatchOutcome<string>[]> {
-  const rpc = await import('~/api/workerRpc')
   const outcomes: SyncDispatchOutcome<string>[] = []
   for (const entry of entries) {
     const clientSeq = BigInt(entry.clientSeq)
     try {
       switch (entry.cmd.kind) {
         case 'renameWorker': {
-          const resp = await rpc.workerSystem.renameWorker(workerId, {
+          const resp = await workerRpc.workerSystem.renameWorker(workerId, {
             name: entry.cmd.name,
             clientId: entry.clientId,
             clientSeq,
@@ -192,7 +192,7 @@ async function defaultSendWorkerMeta(
           break
         }
         case 'renameAgent': {
-          const resp = await rpc.workerAgent.renameAgent(workerId, {
+          const resp = await workerRpc.workerAgent.renameAgent(workerId, {
             agentId: entry.cmd.agentId,
             title: entry.cmd.title,
             clientId: entry.clientId,
@@ -202,7 +202,7 @@ async function defaultSendWorkerMeta(
           break
         }
         case 'renameTerminal': {
-          const resp = await rpc.workerTerminal.renameTerminal(workerId, {
+          const resp = await workerRpc.workerTerminal.renameTerminal(workerId, {
             terminalId: entry.cmd.terminalId,
             title: entry.cmd.title,
             clientId: entry.clientId,
