@@ -1444,7 +1444,7 @@ describe('ChannelManager openChannelForKeyReview', () => {
       const second = channelInternals(h.cm, 'ch-2').retirement.signal
       await expect(h.cm.getOrOpenChannel(workerId, undefined, true, pin, second)).resolves.toBe('ch-2')
       await h.cm.closeChannel('ch-2')
-      await expect(h.cm.getOrOpenChannel(workerId, undefined, true, pin, second)).rejects.toThrow()
+      await expect(h.cm.getOrOpenChannel(workerId, undefined, true, pin, second)).rejects.toThrow('channel not open')
       expect(h.confirmKeyPin).not.toHaveBeenCalled()
       expect(await readWorkerKeyPin(workerId)).toEqual(pin)
     }

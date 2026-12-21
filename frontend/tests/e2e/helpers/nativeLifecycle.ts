@@ -63,10 +63,14 @@ export interface NativeResumeResult extends NativeResumeTexts {
  * The interrupt scenario finds the tool row by the started
  * file path that this command shows.
  */
+function safeJsStringLiteral(value: string): string {
+  return JSON.stringify(value).replace(/[<>&\u2028\u2029]/g, ch => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`)
+}
+
 export function heldToolScript(paths: { startedFile: string, releaseFile: string }): string {
-  const startedFile = JSON.stringify(paths.startedFile)
-  const receiptFile = JSON.stringify(`${paths.startedFile}.tmp`)
-  const releaseFile = JSON.stringify(paths.releaseFile)
+  const startedFile = safeJsStringLiteral(paths.startedFile)
+  const receiptFile = safeJsStringLiteral(`${paths.startedFile}.tmp`)
+  const releaseFile = safeJsStringLiteral(paths.releaseFile)
   return [
     `const fs = require('node:fs');`,
     `fs.writeFileSync(${receiptFile}, String(process.pid));`,

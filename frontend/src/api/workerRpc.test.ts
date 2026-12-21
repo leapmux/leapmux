@@ -301,7 +301,7 @@ describe('callWorker retries an Unavailable reply', () => {
     const pending = workerSystem[method]('w-1', {}, { signal: abort.signal })
     await sent.promise
     abort.abort()
-    await expect(pending).rejects.toThrow()
+    await expect(pending).rejects.toThrow('provider scan did not finish; retry')
     expect(callWorkerMock).toHaveBeenCalledOnce()
     expect(callWorkerMock.mock.calls[0]?.[1]).toBe(WorkerSystemService.method[method])
   })

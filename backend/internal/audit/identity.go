@@ -211,6 +211,16 @@ var identityComparisonSites = map[string]string{
 	// empty push rather than storing it -- is what stops the gate above from
 	// ever comparing against a blank owner.
 	"internal/worker/service.(*Service).ApplyWorkerIdentity": "TestApplyWorkerIdentityIgnoresEmptyOwner",
+	// Seed path: ignores a zero owner and invalidates pending lifecycle reviews
+	// when the seeded owner differs from the currently stored one.
+	"internal/worker/service.(*Service).SetRegisteredBy": "TestSetRegisteredByIgnoresZeroOwner",
+	// Reviewed Worker lifecycle admission requires the exact nonzero reviewing
+	// owner and refuses zero or foreign callers as stale.
+	"internal/worker/service.(*Service).applyWorkerReview": "TestApplyWorkerReviewRefusesZeroAndForeignCallers",
+	// Lifecycle impact inspection verifies that live Quake terminals and browser
+	// sessions belong to the Worker's nonzero owner, refusing incomplete impact
+	// for zero or foreign owners.
+	"internal/worker/service.(*Service).inspectWorkerImpact": "TestInspectWorkerImpactRefusesZeroAndForeignOwners",
 	// Not a grant: it decides whether to report the owner's username for the
 	// token's user, and a false positive would only print another account's
 	// name. The zero-refusing comparison keeps an undelivered owner from

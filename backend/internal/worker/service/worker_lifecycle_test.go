@@ -312,6 +312,54 @@ func TestWorkerLifecycleAdmissionMatrix(t *testing.T) {
 	require.Empty(t, advertised(c))
 }
 
+func TestApplyWorkerReviewRefusesZeroAndForeignCallers(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	owner := svc.RegisteredBy()
+	lifetime := channel.NewChannelLifetime(t.Context())
+	ownerCaller := channel.LocalAgentCaller(owner)
+	ownerCaller.ChannelLifetime = lifetime
+	svc.LifecycleInventory = func(context.Context, userid.UserID, string) (*LifecycleInventory, error) {
+		return &LifecycleInventory{}, nil
+	}
+	var commits int
+	svc.WorkerControl = lifecycle.WorkerControl{
+		LaunchKind:  v1.WorkerLaunchKind_WORKER_LAUNCH_KIND_FOREGROUND,
+		AttemptID:   fixtureInstance,
+		RequestStop: func() {},
+		Prepare: func(context.Context, v1.WorkerLifecycleAction, string) (*lifecycle.WorkerReservation, error) {
+			return &lifecycle.WorkerReservation{
+				Commit: func() error { commits++; return nil },
+				Abort:  func() error { return nil },
+			}, nil
+		},
+	}
+
+	w := newTestWriter()
+	svc.handleReviewWorkerLifecycle(t.Context(), ownerCaller, &v1.ReviewWorkerLifecycleRequest{
+		Action:    restartWorker,
+		AttemptId: fixtureInstance,
+	}, w)
+	require.Empty(t, w.errors)
+	review := decodeQueueResponse(t, w, &v1.ReviewWorkerLifecycleResponse{})
+
+	zeroCaller := channel.Caller{ChannelLifetime: lifetime}
+	_, outcome := svc.applyWorkerReview(t.Context(), &zeroCaller, review.ReviewId, "", 0, nil)
+	require.Equal(t, lifecycleStale, outcome)
+	require.Zero(t, commits)
+
+	foreignCaller := channel.LocalAgentCaller(userid.MustNew("foreign-user"))
+	foreignCaller.ChannelLifetime = lifetime
+	_, outcome = svc.applyWorkerReview(t.Context(), &foreignCaller, review.ReviewId, "", 0, nil)
+	require.Equal(t, lifecycleStale, outcome)
+	require.Zero(t, commits)
+
+	// Confirm the pending review is still consumable by the verified owner.
+	_, outcome = svc.applyWorkerReview(t.Context(), &ownerCaller, review.ReviewId, "", 0, nil)
+	require.Equal(t, v1.WorkerLifecycleOutcome_WORKER_LIFECYCLE_OUTCOME_ACCEPTED, outcome)
+	require.Equal(t, 1, commits)
+}
+
 type failedLifecycleResponse struct {
 	*testResponseWriter
 	failed *v1.InnerRpcResponse

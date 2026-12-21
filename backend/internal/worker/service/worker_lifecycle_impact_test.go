@@ -375,3 +375,55 @@ func TestWorkerLifecycleImpactBatchesRoots(t *testing.T) {
 	require.Empty(t, impact.agents["idle"].tasks)
 	require.Equal(t, 1, store.reads)
 }
+
+func TestInspectWorkerImpactRefusesZeroAndForeignOwners(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+
+	t.Run("browser session with zero or foreign owner", func(t *testing.T) {
+		t.Parallel()
+		svc, _, _ := setupTestService(t)
+		svc.LifecycleInventory = func(context.Context, userid.UserID, string) (*LifecycleInventory, error) {
+			return &LifecycleInventory{}, nil
+		}
+		manager := newFakeBrowserManager(svc)
+		svc.Browsers = manager
+
+		for _, uid := range []userid.UserID{{}, userid.MustNew("foreign-user")} {
+			manager.sessions["tab-1"] = newFakeBrowserSession(browser.SessionKey{TabID: "tab-1", UserID: uid})
+			_, err := svc.inspectWorkerImpact(ctx)
+			require.ErrorIs(t, err, errIncompleteImpact)
+		}
+
+		manager.sessions["tab-1"] = newFakeBrowserSession(browser.SessionKey{TabID: "tab-1", UserID: svc.RegisteredBy()})
+		impact, err := svc.inspectWorkerImpact(ctx)
+		require.NoError(t, err)
+		require.Len(t, impact.browsers, 1)
+	})
+
+	t.Run("quake terminal with zero or foreign owner", func(t *testing.T) {
+		t.Parallel()
+		svc, _, _ := setupTestService(t)
+		svc.LifecycleInventory = func(context.Context, userid.UserID, string) (*LifecycleInventory, error) {
+			return &LifecycleInventory{}, nil
+		}
+		termID := "quake-1"
+		dir := t.TempDir()
+		startLiveTestTerminal(t, svc, termID, "")
+
+		for _, uid := range []userid.UserID{{}, userid.MustNew("foreign-user")} {
+			svc.QuakeTerminals.Delete(termID)
+			_, created := svc.QuakeTerminals.RegisterOrAdopt(QuakeTerminal{ID: termID, WorkingDir: dir, OwnerID: uid})
+			require.True(t, created)
+			_, err := svc.inspectWorkerImpact(ctx)
+			require.ErrorIs(t, err, errIncompleteImpact)
+		}
+
+		svc.QuakeTerminals.Delete(termID)
+		_, created := svc.QuakeTerminals.RegisterOrAdopt(QuakeTerminal{ID: termID, WorkingDir: dir, OwnerID: svc.RegisteredBy()})
+		require.True(t, created)
+		impact, err := svc.inspectWorkerImpact(ctx)
+		require.NoError(t, err)
+		require.Contains(t, impact.quakes, termID)
+	})
+}

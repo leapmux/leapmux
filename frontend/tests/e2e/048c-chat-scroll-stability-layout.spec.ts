@@ -18,6 +18,7 @@ import {
   watchRow,
   wheelChatUp,
 } from './helpers/chatScrollStability'
+import { tabIdSelector } from './helpers/tabSelectors'
 import { observeSettledReceipts, waitForIdleSoundReceipt } from './helpers/turnEndSound'
 import { agentTabs, chatScrollContainer, focusComposer, openAgentViaUI, openTerminalViaUI, PLATFORM_MOD, sendMessage, waitForAgentIdle, waitForAgentStarted } from './helpers/ui'
 
@@ -228,13 +229,13 @@ test.describe('chat scroll stability when the layout changes', () => {
     await waitForThinkingIndicator(page)
     await waitForScrollRest(page)
 
-    const firstTab = page.locator(`[data-testid="tab"][data-tab-id="${authenticatedWorkspace.agentId}"]`)
+    const firstTab = page.locator(`[data-testid="tab"]${tabIdSelector(authenticatedWorkspace.agentId)}`)
     await openAgentViaUI(page)
     await openAgentViaUI(page)
     const terminalId = await openTerminalViaUI(page)
     const tabB = page.locator('[data-testid="tab"][data-tab-type="agent"]').nth(1)
     const tabC = page.locator('[data-testid="tab"][data-tab-type="agent"]').nth(2)
-    const termTab = page.locator(`[data-testid="tab"][data-tab-id="${terminalId}"]`)
+    const termTab = page.locator(`[data-testid="tab"]${tabIdSelector(terminalId)}`)
 
     // Cycle across several tabs (A -> B -> C -> Terminal -> B -> A) while Agent A stays working.
     await tabB.click()

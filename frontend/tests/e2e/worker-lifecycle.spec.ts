@@ -15,6 +15,7 @@ import { test } from './fixtures'
 import { deregisterWorkerViaAPI, getTestChannel, listOnlineWorkerIDsViaAPI, openAgentViaAPI, signUpViaAPI } from './helpers/api'
 import { browserEval } from './helpers/browserTabs'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
+import { cssAttributeValue } from './helpers/cssAttribute'
 import { setupFixtureRequired } from './helpers/fixtureRequirements'
 import { holdWorkerReplies, requests } from './helpers/holdWorkerReplies'
 import { askQuestions } from './helpers/nativeQuestion'
@@ -22,6 +23,7 @@ import { spawnRegisteredWorker, spawnWorkerProcess } from './helpers/nativeWorke
 import { stopProcess } from './helpers/process'
 import { isAlive } from './helpers/processTree'
 import { expectRestartFits, expectRestartThemes } from './helpers/restart'
+import { retryUntilPass } from './helpers/retryUntilPass'
 import { createTestDirectory } from './helpers/runDirectory'
 import { sayExactly, sendScriptedTurn } from './helpers/scriptedTurn'
 import { getGlobalState, hubSpawnEnv } from './helpers/server'
@@ -87,14 +89,18 @@ async function privateWorker(hub: ServerInfo, name: string, markers: Record<stri
     info: async () => (await getTestChannel(hub.hubUrl, hub.adminToken)).callWorker(workerId, WorkerSystemService.method.getWorkerSystemInfo, {}),
     async stop() {
       await stopProcess(proc)
-      await expect.poll(() => listOnlineWorkerIDsViaAPI(hub.hubUrl, hub.adminToken)).not.toContain(workerId)
+      await retryUntilPass(async () => {
+        expect(await listOnlineWorkerIDsViaAPI(hub.hubUrl, hub.adminToken)).not.toContain(workerId)
+      })
     },
     async relaunch(previousChildPid: number) {
       await expect.poll(() => proc.exitCode).toBe(0)
       expect(isAlive(previousChildPid)).toBe(false)
       expect(isAlive(proc.pid!)).toBe(false)
       proc = await spawnWorkerProcess({ ...options, hubUrl: hub.hubUrl })
-      await expect.poll(() => listOnlineWorkerIDsViaAPI(hub.hubUrl, hub.adminToken)).toContain(workerId)
+      await retryUntilPass(async () => {
+        expect(await listOnlineWorkerIDsViaAPI(hub.hubUrl, hub.adminToken)).toContain(workerId)
+      })
     },
     async deregister() {
       await deregisterWorkerViaAPI(hub.hubUrl, hub.adminToken, workerId)
@@ -112,7 +118,7 @@ async function privateWorker(hub: ServerInfo, name: string, markers: Record<stri
 async function menu(page: Page, workerId: string) {
   const section = sidebarSectionHeader(page, 'workers')
   await expandSidebarSection(section)
-  const row = section.locator(`[data-worker-id="${workerId}"]:visible`)
+  const row = section.locator(`[data-worker-id="${cssAttributeValue(workerId)}"]:visible`)
   await row.hover()
   const trigger = row.locator('button[aria-expanded]')
   if (await page.evaluate(() => navigator.maxTouchPoints > 0)) {
@@ -322,7 +328,9 @@ test('reviews every workspace and replaces only the selected process after a fre
           expect(restored.restartOperationId).toMatch(/^[0-9a-f]{32}$/)
           expect(other.status()).toEqual(untouched)
           await dialog.getByRole('button', { name: 'Done' }).click()
-          await expect.poll(() => listTerminalsViaAPI(hub.hubUrl, hub.adminToken, workerId, second)).toContainEqual(expect.objectContaining({ id: terminal.id, exited: true }))
+          await retryUntilPass(async () => {
+            expect(await listTerminalsViaAPI(hub.hubUrl, hub.adminToken, workerId, second)).toContainEqual(expect.objectContaining({ id: terminal.id, exited: true }))
+          })
           await openWorkspace(page, first)
           await tabById(page, waiting).click()
           await expect(page.getByText(history, { exact: true }).first()).toBeVisible()
@@ -350,7 +358,7 @@ test.describe('empty Worker', () => {
       const channel = await getTestChannel(hub.hubUrl, foreign)
       await expect(channel.callWorker(workerId, WorkerSystemService.method.applyWorkerLifecycle, {
         reviewId: '1'.repeat(32),
-      })).rejects.toThrow()
+      })).rejects.toThrow(/worker not found/i)
       await openAppAs(page, hub.adminToken)
       await waitForWorkerPin(page, hub, workerId)
       const { dialog, confirm } = await review(page, workerId, 'stop')
@@ -360,7 +368,9 @@ test.describe('empty Worker', () => {
       await confirm.tap()
       await expect(dialog).toContainText(/Stop accepted|unconfirmed/)
       await expect(dialog.getByRole('heading', { name: /^Stop (?:result|unconfirmed)$/ })).toBeVisible()
-      await expect.poll(() => listOnlineWorkerIDsViaAPI(hub.hubUrl, hub.adminToken)).not.toContain(workerId)
+      await retryUntilPass(async () => {
+        expect(await listOnlineWorkerIDsViaAPI(hub.hubUrl, hub.adminToken)).not.toContain(workerId)
+      })
       await worker.relaunch(old.pid)
       expect(worker.status().attempt).not.toBe(old.attempt)
     }
@@ -551,7 +561,9 @@ for (const kind of [WorkerLaunchKind.SSH, WorkerLaunchKind.EPHEMERAL, WorkerLaun
             `${clean} && exec ${start}`,
           ])
           try {
-            await expect.poll(() => listOnlineWorkerIDsViaAPI(hub.hubUrl, hub.adminToken)).toContain(inner.workerId)
+            await retryUntilPass(async () => {
+              expect(await listOnlineWorkerIDsViaAPI(hub.hubUrl, hub.adminToken)).toContain(inner.workerId)
+            })
             const nested = await inner.info()
             expect(nested.launchKind).toBe(WorkerLaunchKind.FOREGROUND)
             expect(nested.sshManaged).toBe(false)

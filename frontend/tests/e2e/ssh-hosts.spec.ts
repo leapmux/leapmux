@@ -359,21 +359,21 @@ test.describe('SSH hosts (UI and CLI)', () => {
 
         await open()
         await confirm.click()
-        await expect.poll(async () => {
+        await retryUntilPass(async () => {
           const current = await info().catch(() => undefined)
           const inventory = await channel.callWorker(gatewayId, SshHostService.method.listSshHosts, {})
           const status = inventory.hosts.find(h => h.workerId === workerId)?.status
-          return {
+          expect({
             connected: status?.state === SshHostState.CONNECTED,
             fresh: !!current?.attemptId && current.attemptId !== first.attemptId,
             correlated: !!current?.restartOperationId,
             error: status?.errorCode,
-          }
-        }).toEqual({
-          connected: true,
-          fresh: true,
-          correlated: true,
-          error: 0,
+          }).toEqual({
+            connected: true,
+            fresh: true,
+            correlated: true,
+            error: 0,
+          })
         })
         await expect(dialog).toContainText('Worker restarted.')
         const second = await info()
@@ -473,10 +473,10 @@ test.describe('SSH hosts (UI and CLI)', () => {
           reconnectAttempt: 0,
           nextRetryAtMs: 0n,
         })
-        await expect.poll(async () => {
+        await retryUntilPass(async () => {
           const workers = await listWorkersViaAPI(server.hubUrl, server.adminToken)
-          return workers.find(worker => worker.id === workerId)?.online
-        }).toBe(false)
+          expect(workers.find(worker => worker.id === workerId)?.online).toBe(false)
+        })
         await page.reload()
         await expandSidebarSection(section)
         const paused = await openSshRowMenu(section, name)

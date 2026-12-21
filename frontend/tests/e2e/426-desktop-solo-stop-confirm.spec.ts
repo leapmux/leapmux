@@ -23,6 +23,7 @@ import { installDesktopBridgeMock } from './helpers/desktopProxyMock'
 import { startDesktopSidecarFixture } from './helpers/desktopSidecarFixture'
 import { spawnRegisteredWorker } from './helpers/nativeWorker'
 import { stopProcess } from './helpers/process'
+import { retryUntilPass } from './helpers/retryUntilPass'
 import { createTestDirectory } from './helpers/runDirectory'
 import { createServerOutput } from './helpers/serverOutput'
 import { waitForWorkerPin } from './helpers/storage'
@@ -889,7 +890,7 @@ test.describe('desktop Distributed local worker', () => {
         await waitForWorkerPin(target, hub, workerId)
         const workers = sidebarSectionHeader(target, 'workers')
         await expandSidebarSection(workers)
-        const row = workers.locator(`[data-worker-id="${workerId}"]:visible`)
+        const row = workers.locator(`[data-worker-id="${cssAttributeValue(workerId)}"]:visible`)
         await row.hover()
         await row.locator('button[aria-expanded]').click()
         await expect(row).toContainText('Restart Desktop')
@@ -930,7 +931,9 @@ test.describe('desktop Distributed local worker', () => {
       await expect(dialog).toContainText('Worker stopped.')
       expect(fixture.reviewedStops()).toBe(1)
       await dialog.getByRole('button', { name: 'Done' }).click()
-      await expect.poll(() => listOnlineWorkerIDsViaAPI(hub.hubUrl, hub.adminToken)).not.toContain(remoteId)
+      await retryUntilPass(async () => {
+        expect(await listOnlineWorkerIDsViaAPI(hub.hubUrl, hub.adminToken)).not.toContain(remoteId)
+      })
       expect(await listOnlineWorkerIDsViaAPI(hub.hubUrl, hub.adminToken)).toContain(hub.workerId)
       await preferences()
       await expect(toggle).not.toBeChecked()

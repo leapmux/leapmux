@@ -312,7 +312,7 @@ describe('ChannelManager callWorker', () => {
     await expect(h.mgr.callWorker('w1', method, {}, {
       existingOnly: true,
       requiredPin: { ...pin, removalRevision: pin.removalRevision + 1 },
-    })).rejects.toThrow()
+    })).rejects.toThrow('The Worker key changed or was removed. Verify it separately.')
     expect(h.mockWs.sent).toHaveLength(sent)
     vi.useFakeTimers({
       toFake: ['setTimeout', 'clearTimeout'],
@@ -327,7 +327,7 @@ describe('ChannelManager callWorker', () => {
       await vi.waitFor(() => expect(guard).toHaveBeenCalledOnce())
       await h.settle()
       const frame = decodeWireMessage(h.mockWs.sent.at(-1)!)
-      const timed = expect(h.mgr.callWorker('w1', WorkerSystemService.method.ping, {}, { timeoutMs: 1000 })).rejects.toThrow()
+      const timed = expect(h.mgr.callWorker('w1', WorkerSystemService.method.ping, {}, { timeoutMs: 1000 })).rejects.toThrow(/timed out/i)
       await h.settle()
       await vi.advanceTimersByTimeAsync(90000)
       await timed
@@ -361,7 +361,7 @@ describe('ChannelManager callWorker', () => {
       waitWhileConnected: true,
       assertBeforeSend: signal => lifetime = signal,
     })
-    const rejected = expect(response).rejects.toThrow()
+    const rejected = expect(response).rejects.toThrow(/abort|cancel/i)
     await vi.waitFor(() => expect(h.mockWs.sent).toHaveLength(sent + 1))
     const request = decodeWireMessage(h.mockWs.sent[sent]!)
     operation.abort()

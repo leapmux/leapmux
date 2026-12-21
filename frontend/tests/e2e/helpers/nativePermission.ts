@@ -3,7 +3,6 @@ import type { MockModelRequestRecord, MockModelStep, MockModelToolCall } from '.
 import type { NativeMessageSnapshot } from './nativeMessages'
 import type { ManagedNativeScenarioContext, NativeScenarioContext } from './nativeScenario'
 import type { GatedOutput } from './outputGate'
-import { Buffer } from 'node:buffer'
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import process from 'node:process'
@@ -573,14 +572,25 @@ async function nativeWriteScenario(context: ManagedNativeScenarioContext, option
     writeFileSync(file, before)
   else
     expect(existsSync(file)).toBe(false)
-  const source = `require('node:fs').writeFileSync(${JSON.stringify(file)},${JSON.stringify(afterPrefix)}+(40+2)+${JSON.stringify(ending)});process.stdout.write(${JSON.stringify(outputPrefix)}+(40+2)+${JSON.stringify(ending)})`
-  const code = `eval(Buffer.from(${JSON.stringify(Buffer.from(source).toString('base64'))},'base64').toString())`
+  // Pass variable data through process.argv rather than interpolating into JS
+  // source or eval, while still computing 40+2 at runtime so only execution
+  // produces the expected marker bytes.
+  const code = `const [file, afterPrefix, outputPrefix, ending] = process.argv.slice(1); require('node:fs').writeFileSync(file, afterPrefix + (40 + 2) + ending); process.stdout.write(outputPrefix + (40 + 2) + ending)`
   // Copilot asks about each path outside the workspace before it asks about the command. Its command therefore finds
   // Node.js through PATH, so that the write raises one request, as it does for every other provider.
   const node = context.provider === AgentProvider.GITHUB_COPILOT
     ? 'node'
     : process.execPath
-  const command = `${quotePosixShellArgument(node)} -e ${quotePosixShellArgument(code)}`
+  const command = [
+    node,
+    '-e',
+    code,
+    '--',
+    file,
+    afterPrefix,
+    outputPrefix,
+    ending,
+  ].map(quotePosixShellArgument).join(' ')
   const callId = options?.callId ?? `native-permission-${marker}`
   return {
     toolCall: bashToolCall(context.provider, callId, command),

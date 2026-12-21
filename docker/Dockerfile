@@ -125,6 +125,12 @@ ARG TARGETARCH
 # - ca-certificates.
 # - curl.
 # - xz-utils.
+# s6-overlay runs `$arg0 "$@" &` when S6_CMD_RECEIVE_SIGNALS=1, and POSIX sh
+# redirects an asynchronous command's stdin to /dev/null unless explicitly
+# restored from a saved descriptor. Patch rc.init to keep fd 0 attached so
+# `docker run -i` commands such as `--password-stdin` and
+# `--registration-key-stdin` can read standard input while keeping signal
+# forwarding intact.
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
     case "${TARGETARCH}" in \
@@ -146,6 +152,10 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     tar -C / -Jxpf /tmp/s6-overlay-noarch.tar.xz && \
     tar -C / -Jxpf /tmp/s6-overlay-${S6_ARCH}.tar.xz && \
     rm /tmp/s6-overlay-*.tar.xz && \
+    rc_init="/package/admin/s6-overlay-${S6_OVERLAY_VERSION}/etc/s6-linux-init/skel/rc.init" && \
+    awk 'BEGIN { patched = 0 } /^    \$arg0 "\$@" &$/ { print "    exec 9<&0"; print "    $arg0 \"$@\" <&9 9<&- &"; print "    exec 9<&-"; patched = 1; next } { print } END { if (!patched) exit 1 }' "$rc_init" > "${rc_init}.tmp" && \
+    mv "${rc_init}.tmp" "$rc_init" && \
+    chmod 0755 "$rc_init" && \
     if [ -f /etc/alpine-release ]; then apk del .s6-fetch; fi
 
 # Install runtime dependencies:

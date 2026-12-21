@@ -136,4 +136,7 @@ var unscopedOwnerKeyedQueries = map[string]string{
 	"DeleteWorktreeTabsByWorktreeID": "the worktree row is gone, so every owner's link to it must go with it",
 	// The artifact expiry sweep walks every owner's families on purpose.
 	"DeleteExpiredArtifactFamilies": "the expiry sweep walks every owner's families; its artifact_tab_refs EXISTS can only keep a referenced revision alive, never select or delete another owner's row",
+	// Worker lifecycle impact inspection must see open terminal creations for
+	// every owner so a foreign-owned or incomplete terminal blocks shutdown.
+	"ListLifecycleTerminalOwners": "lifecycle impact inspection reads open terminal creation owners across all users on purpose so any foreign, blank-owner, or uncommitted terminal fails closed",
 }

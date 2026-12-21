@@ -93,18 +93,18 @@ describe('localWorkerMutation', () => {
       stopReview,
     }
     expect(localWorkerMutation(args)).toMatchObject({ ...args, resetEpoch: 3n })
-    expect(() => localWorkerMutation({ ...args, enabled: true })).toThrow()
+    expect(() => localWorkerMutation({ ...args, enabled: true })).toThrow('Invalid local Worker review')
     expect(() => localWorkerMutation({
       ...args,
       stopReview: { ...stopReview, instanceId: '' },
-    })).toThrow()
+    })).toThrow('Invalid local Worker review')
     for (const resetEpoch of [
       -1,
       0,
       1.5,
       Number.MAX_SAFE_INTEGER + 1,
     ])
-      expect(() => localWorkerMutation({ ...args, resetEpoch })).toThrow()
+      expect(() => localWorkerMutation({ ...args, resetEpoch })).toThrow('Invalid local Worker epoch')
     const status = create(LocalWorkerStatusSchema, {
       state: LocalWorkerState.CONNECTED,
       instanceId: 'i',
@@ -114,6 +114,6 @@ describe('localWorkerMutation', () => {
     })
     expect(localWorkerStatusFromProto(status)).toMatchObject({ state: 'connected', instanceId: 'i', resetEpoch: 3 })
     status.resetEpoch = 1n << 60n
-    expect(() => localWorkerStatusFromProto(status)).toThrow()
+    expect(() => localWorkerStatusFromProto(status)).toThrow('Invalid local Worker epoch')
   })
 })

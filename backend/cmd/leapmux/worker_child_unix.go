@@ -10,11 +10,16 @@ import (
 
 func privilegedWorker() bool { return os.Geteuid() == 0 || os.Getuid() != os.Geteuid() }
 
+const (
+	workerChildReadFD  = 3
+	workerChildWriteFD = 4
+)
+
 func openWorkerChildPipes(read, write uintptr) (*os.File, *os.File, error) {
-	if read != 3 || write != 4 {
+	if read != workerChildReadFD || write != workerChildWriteFD {
 		return nil, nil, errors.New("invalid Worker pipe descriptors")
 	}
-	syscall.CloseOnExec(int(read))
-	syscall.CloseOnExec(int(write))
-	return os.NewFile(read, "worker-input"), os.NewFile(write, "worker-output"), nil
+	syscall.CloseOnExec(workerChildReadFD)
+	syscall.CloseOnExec(workerChildWriteFD)
+	return os.NewFile(workerChildReadFD, "worker-input"), os.NewFile(workerChildWriteFD, "worker-output"), nil
 }

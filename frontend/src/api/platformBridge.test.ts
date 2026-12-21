@@ -2775,7 +2775,7 @@ describe('desktop local worker', () => {
         ...target,
         stopReview: { ...target.stopReview, instanceId: 'other' },
       })).rejects.toThrow(instanceChanged)
-      await expect(platformBridge.stopReviewedLocalWorker(makeScope('usr-1'), target)).rejects.toThrow()
+      await expect(platformBridge.stopReviewedLocalWorker(makeScope('usr-1'), target)).rejects.toThrow('The account changed. Open the local Worker action again.')
       expect(calls).toHaveLength(0)
       const pending = platformBridge.stopReviewedLocalWorker(scope, target)
       await vi.waitFor(() => expect(calls).toEqual([

@@ -71,7 +71,7 @@ func TestRemoteLifecycleStagingAlias(t *testing.T) {
 	canonical, err := lifecycle.CanonicalDir(dir)
 	require.NoError(t, err)
 	exe := filepath.Join(link, ".refresh-abcd", "bin", "override", "leapmux")
-	require.NoError(t, os.MkdirAll(filepath.Dir(exe), 0o700))
+	require.NoError(t, atomicfile.MkdirAllPrivate(filepath.Join(root, ".refresh-abcd", "bin", "override")))
 	testutil.WriteExecutable(t, exe, "#!/bin/sh\nexit 1\n")
 	require.True(t, stagedExecutable(exe, canonical))
 	require.False(t, stagedExecutable(exe, filepath.Join(t.TempDir(), "hubs", "other")))
