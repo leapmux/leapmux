@@ -75,7 +75,9 @@ An amber dot marks a Worker whose build differs from the Hub. The **Workers** si
 
 LeapMux compares semantic versions. For the same development version, it uses the Git commit time to estimate order. Different known branches, dirty changes, or missing or equal commit times can leave the order unknown.
 
-Restarting stops remote agents and shells. For a manual refresh, select **Refresh & Restart Worker…** in the context menu. The confirmation says **Downgrade & restart** if the target is older. The gateway cannot always identify the target before it downloads a release or uses a custom binary. Clear **Refresh remote LeapMux binary before restarting** to request a restart only.
+**Restart Worker…** ends remote agents and shells. By default, the gateway reuses the installed executable at its current path without downloading a binary. **Update** opens the same review with **Refresh remote LeapMux binary before restarting** selected.
+
+Selecting Refresh transfers a private temporary copy before the timed review. It can use bandwidth and disk space. Check the actual build. **Downgrade & Restart** installs an older build. Unknown order can also mean a downgrade. LeapMux refuses an unsupported candidate. Cancel removes the staged copy. If cleanup cannot be confirmed, check the remote directory before retrying.
 
 When multiple gateways exist, LeapMux disambiguates SSH hosts with `via <gateway>` in the sidebar and on offline **SAVED SSH HOSTS** in the **Worker** selector, and shows `Gateway: <name>` in the row's context menu.
 
@@ -86,6 +88,8 @@ Create a workspace first. In **Agent** or **Terminal**, choose the connected SSH
 {{% /steps %}}
 
 ## If no SSH gateway is online
+
+Restore the gateway before managing a remote Worker, even in Direct mode. Stopping the gateway closes bridges without stopping detached remote processes. Complete SSH sign-in and host-key verification separately. Review the Worker again afterward.
 
 {{< tip-of-the-day >}}
 Using the web app with no SSH-capable Worker online? Run `leapmux ssh bridge <host>` on your computer to relay an SSH Worker.
@@ -132,6 +136,8 @@ Do not confuse an **SSH bridge** with a **Worker TCP tunnel**:
 - A **Worker TCP tunnel** (`leapmux tunnel forward`, `leapmux tunnel connect`, or LeapMux Desktop **Add tunnel...**) forwards your own TCP services (such as PostgreSQL, Jupyter, or a dev server) inside an already connected Worker's encrypted channel. See [CLI Guide — Worker connections, key pins, and tunnels](/docs/using/cli-guide/#worker-connections-key-pins-and-tunnels).
 
 ## Disconnect, reconnect, and remove
+
+**Stop Worker…** stops the reviewed durable Worker and suspends automatic connection even after the gateway restarts. Choose **Connect SSH** to resume. If shutdown is unconfirmed, check the remote process first. Disconnecting a bridge alone leaves remote work running.
 
 {{< tip-of-the-day >}}
 Disconnect SSH keeps remote agents running; Remove SSH host stops them too unless you uncheck Deregister linked LeapMux Worker.
@@ -182,7 +188,9 @@ If you lose the connection before you see the result, check the **Workers** list
 | **Disconnect** | Context menu → **Disconnect SSH** | `leapmux ssh disconnect <host>` *(requires `--stop-worker` in zero-gateway CLI mode)* | Closed *(no bridge in Direct mode)* | Keep running | Kept (appears offline unless Direct) |
 | **Disconnect & stop daemon** | — | `leapmux ssh disconnect <host> --stop-worker` | Closed | Terminated | Kept (offline) |
 | **Reconnect** | **Retry now**, **Reconnect**, or menu → **Reconnect SSH** | `leapmux ssh reconnect <host>` | Replaced if present | Reattach to work still running | Reused when valid |
-| **Update & restart** | Inline **Update** or menu → **Refresh & Restart Worker…** | `leapmux ssh update <host>` *(add `--restart-only` to skip binary refresh, or `--worker-binary <path>` in zero-gateway mode)* | Replaced | Terminated during restart | Reused (same Worker ID) |
+| **Stop Worker** | Menu → **Stop Worker…** | — | Closed | Terminated | Kept with automatic startup suspended |
+| **Restart Worker** | Menu → **Restart Worker…** | `leapmux ssh update <host> --restart-only` | Replaced | Terminated | Kept |
+| **Update & restart** | Inline **Update** or select Refresh in **Restart Worker…** | `leapmux ssh update <host>` *(add `--restart-only` to skip binary refresh, or `--worker-binary <path>` in zero-gateway mode)* | Replaced | Terminated during restart | Reused (same Worker ID) |
 | **Remove (default)** | Context menu → **Remove SSH host...** (default checkboxes) | `leapmux ssh remove <host>` | Closed | Terminated if online; orphaned if disconnected | Deregistered |
 | **Remove & force-stop** | Check **Stop remote Worker daemon (ends remote agents/shells)** | `leapmux ssh remove <host> --stop-worker` | Closed | Terminated over SSH | Deregistered |
 | **Remove record only** | Clear **Deregister linked LeapMux Worker** | `leapmux ssh remove <host> --keep-worker` | Closed | Keep running | Kept |
@@ -222,6 +230,8 @@ Expand **Advanced options** in **Connect SSH host** to customize the OpenSSH con
 {{< /callout >}}
 
 ### Zero-install Worker binary provisioning
+
+After a reviewed refresh, Connect uses the promoted executable while its identity remains valid. **Existing** (`EXISTING`) uses the executable on the host and does not support a staged refresh. Update it on the host. If the installed binary cannot support reviewed shutdown, use the host or CLI controls. The CLI retains its own update and restart-only behavior.
 
 During `connect`, LeapMux probes the remote host over OpenSSH (`uname -s`, `uname -m`, writable data directory, `exec` capability, and download tools) and obtains a matching `leapmux` binary into `<remote-dir>/bin/<version>/leapmux` in this order:
 

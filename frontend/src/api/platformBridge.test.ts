@@ -2744,6 +2744,62 @@ describe('desktop local worker', () => {
     }
   })
 
+  it.each(['disabled', 'replaced', 'stopping'] as const)('sends one reviewed disable and detects a %s status event', async (event) => {
+    const scope = makeScope('usr-1')
+    const dispose = platformBridge.setWorkerTrustScope(() => scope)
+    const target = {
+      resetEpoch: 1,
+      stopReview: { workerId: 'wrk-live', instanceId: 'run-1', reviewId: 'review' },
+    }
+    const reply = deferred<LocalWorkerStatus>()
+    const calls: unknown[] = []
+    const connected = makeStatus({
+      ...live(),
+      state: 'connected',
+    })
+    mockIPC((cmd, args) => {
+      if (cmd === 'get_runtime_state')
+        return distributedRuntimeState
+      if (cmd === 'get_local_worker_status')
+        return connected
+      if (cmd === 'set_local_worker_enabled') {
+        calls.push(args)
+        return reply.promise
+      }
+      return undefined
+    }, { shouldMockEvents: true })
+    try {
+      await platformBridge.getLocalWorkerStatus(scope)
+      await expect(platformBridge.stopReviewedLocalWorker(scope, { ...target, resetEpoch: 2 })).rejects.toThrow(instanceChanged)
+      await expect(platformBridge.stopReviewedLocalWorker(scope, {
+        ...target,
+        stopReview: { ...target.stopReview, instanceId: 'other' },
+      })).rejects.toThrow(instanceChanged)
+      await expect(platformBridge.stopReviewedLocalWorker(makeScope('usr-1'), target)).rejects.toThrow()
+      expect(calls).toHaveLength(0)
+      const pending = platformBridge.stopReviewedLocalWorker(scope, target)
+      await vi.waitFor(() => expect(calls).toEqual([
+        { ...target, expectedUserId: 'usr-1', enabled: false },
+      ]))
+      const next = event === 'disabled'
+        ? makeStatus()
+        : event === 'stopping'
+          ? makeStatus({ ...connected, state: 'stopping' })
+          : { ...connected, instanceId: 'other' }
+      await emit(TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED, next)
+      reply.resolve(makeStatus())
+      if (event !== 'replaced')
+        await expect(pending).resolves.toEqual(makeStatus())
+      else
+        await expect(pending).rejects.toThrow(instanceChanged)
+      expect(localWorkerStatus()).toEqual(next)
+      expect(calls).toHaveLength(1)
+    }
+    finally {
+      dispose()
+    }
+  })
+
   it('wakes only the listed instance and preserves a newer event while awaiting the reply', async () => {
     const scope = makeScope('usr-1')
     const dispose = platformBridge.setWorkerTrustScope(() => scope)

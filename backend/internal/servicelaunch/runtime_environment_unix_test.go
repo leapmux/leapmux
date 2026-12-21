@@ -5,6 +5,7 @@ package servicelaunch
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -80,4 +81,52 @@ func TestUnixAuthorizationChecksRuntimeBeforeRequestingCredentials(t *testing.T)
 		t.Fatal("canceled authorization must not request credentials")
 		return nil
 	}), context.Canceled)
+}
+
+func TestPreparedUnixAuthorization(t *testing.T) {
+	t.Parallel()
+	spec := LaunchSpec(testSpec())
+	spec.Startup = lifecycle.StartupBoot
+	commands := [][]string{{"/bin/tool", "first"}, {"/bin/tool", "second"}}
+	for _, fail := range []int{1, 2, 3, 4, 5, 6, 7, 0} {
+		t.Run(fmt.Sprintf("failure-%d", fail), func(t *testing.T) {
+			t.Parallel()
+			var calls [][]string
+			sudo := func(_ context.Context, args []string) ([]byte, error) {
+				calls = append(calls, args)
+				if len(calls) == fail {
+					return nil, assert.AnError
+				}
+				return nil, nil
+			}
+			u, err := prepareUnixStart(t.Context(), StartPreparation{Desired: spec}, &recordingManager{}, commands, sudo)
+			if err == nil {
+				err = u.Recheck(t.Context())
+			}
+			for _, cmd := range commands {
+				if err != nil {
+					break
+				}
+				_, err = u.execute(t.Context(), cmd)
+			}
+			expected := [][]string{{"-v"}}
+			for range 2 {
+				for _, cmd := range commands {
+					expected = append(expected, append([]string{"-n", "-l", "--"}, cmd...))
+				}
+			}
+			for _, cmd := range commands {
+				expected = append(expected, append([]string{"-n", "--"}, cmd...))
+			}
+			if fail > 0 {
+				require.ErrorIs(t, err, assert.AnError)
+				expected = expected[:fail]
+			} else {
+				require.NoError(t, err)
+				_, err = u.execute(t.Context(), commands[0])
+				require.ErrorIs(t, err, errUnprepared)
+			}
+			assert.Equal(t, expected, calls)
+		})
+	}
 }

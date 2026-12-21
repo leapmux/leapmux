@@ -1837,3 +1837,27 @@ func TestWakeOrSpawnDetachedWorker_RestartWorker(t *testing.T) {
 	assert.Positive(t, *obsAfter.Process.PID)
 	assert.NotEqual(t, *obsBefore.Process.PID, *obsAfter.Process.PID, "RestartWorker must replace the running worker PID")
 }
+
+func TestRemoteLifecycleRefusesInterveningWorker(t *testing.T) {
+	lifecycletest.IsolateRuntimeDir(t)
+	dir := testutil.ShortTempDir(t, "reviewed-")
+	opts := RemoteBridgeOptions{WorkerCommand: helperWorkerCommand(t), StartupObserveTimeout: 10 * time.Second, StopTimeout: 10 * time.Second}
+	paths, err := lifecycle.PathsFor(dir)
+	require.NoError(t, err)
+	env := BootstrapEnvelope{HubKey: "abcdef0123456789", TransportMode: BridgeTransportDirect}
+	ctx := testutil.WallClockContext(t)
+	t.Cleanup(func() { _, _ = lifecycle.Stop(context.Background(), lifecycle.RoleWorker, dir) })
+	require.NoError(t, wakeOrSpawnDetachedWorker(ctx, env, paths.DataDir, paths, opts))
+	old, err := lifecycle.ReadRuntimeRecord(paths.RuntimeRecord)
+	require.NoError(t, err)
+	env.RestartWorker = true
+	require.NoError(t, wakeOrSpawnDetachedWorker(ctx, env, paths.DataDir, paths, opts))
+	current, err := lifecycle.ReadRuntimeRecord(paths.RuntimeRecord)
+	require.NoError(t, err)
+	require.NotEqual(t, old.AttemptID, current.AttemptID)
+	reply := ReviewedLifecycleRequest{Action: "restart", AttemptID: old.AttemptID, WorkerID: "worker", ReviewID: strings.Repeat("1", 32)}.apply(ctx, paths.DataDir)
+	assert.Equal(t, "stale", reply.Outcome)
+	after, err := lifecycle.ReadRuntimeRecord(paths.RuntimeRecord)
+	require.NoError(t, err)
+	assert.Equal(t, current.AttemptID, after.AttemptID, "a stale review must preserve the intervening Worker")
+}

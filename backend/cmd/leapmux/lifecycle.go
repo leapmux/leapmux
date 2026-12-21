@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -212,7 +213,7 @@ func (r lifecycleActionResult) RenderText(w io.Writer) error {
 	case "unchanged":
 		return nil
 	case "started", "restarted":
-		if _, err := fmt.Fprintf(w, "%s started.\n", capitalize(r.Mode)); err != nil {
+		if _, err := fmt.Fprintf(w, "%s %s.\n", capitalize(r.Mode), r.Status); err != nil {
 			return err
 		}
 		if r.URL != "" {
@@ -344,7 +345,7 @@ func lifecycleSummary(mode, verb string) string {
 	case "stop":
 		return "Stop the instance and wait until its shutdown completes"
 	case "restart":
-		return "Stop the instance, then start it as a background service"
+		return "Check login or boot service authorization before stopping, then start the service"
 	case "status":
 		return "Report the process state, readiness, registration, and diagnostics"
 	case "logs":
@@ -372,9 +373,12 @@ func modeSummary(mode string) string {
 }
 
 type runInvocation struct {
-	Context     context.Context
-	OnReady     func()
-	ServiceName string
+	WorkerArgs   []string
+	Child        *workerChildSession
+	WorkerLaunch workerLaunch
+	Context      context.Context
+	OnReady      func()
+	ServiceName  string
 }
 
 // runLifecycleForeground runs the mode in the foreground under the common
@@ -398,6 +402,15 @@ func runLifecycleForeground(line lifecycleCommandLine, deps modeDependencies) (r
 			return fmt.Errorf("the Windows service entry does not match its saved boot specification")
 		}
 	}
+	if managed != nil && invocation.Child == nil {
+		invocation.WorkerLaunch = workerLaunch{}
+	}
+	if mode == "worker" && len(invocation.WorkerArgs) > 0 && invocation.Child == nil && !invocation.WorkerLaunch.SSH {
+		if managed != nil {
+			return superviseWorker(invocation, managed.DataDirectory, managed)
+		}
+		return superviseWorker(invocation, configuration.dataDirectory, nil)
+	}
 	execution := lifecycle.ExecutionForeground
 	if managed != nil {
 		launch, err := servicelaunch.LaunchSpecFromService(*managed)
@@ -413,6 +426,8 @@ func runLifecycleForeground(line lifecycleCommandLine, deps modeDependencies) (r
 			return err
 		}
 		defer func() { result = errors.Join(result, restore()) }()
+		// A managed environment cannot supply launcher-only markers.
+		takeWorkerLaunch()
 		execution = lifecycle.ExecutionService
 		configuration, _, err = loadLifecycleCommandWithEnvironment(mode, "run", effective, input)
 		if err != nil {
@@ -444,6 +459,14 @@ func runLifecycleForeground(line lifecycleCommandLine, deps modeDependencies) (r
 	signal.Notify(signals, procutil.ShutdownSignals()...)
 	defer signal.Stop(signals)
 	dataDir := configuration.dataDirectory
+	if invocation.Child != nil {
+		if err := configuration.preflightWorker(); err != nil {
+			return err
+		}
+		if err := invocation.Child.park(ctx, dataDir); err != nil {
+			return foregroundResult(ctx, err)
+		}
+	}
 	var runtime *lifecycle.Runtime
 	if managed != nil {
 		runtime, err = lifecycle.StartServiceRuntime(*managed)
@@ -452,6 +475,17 @@ func runLifecycleForeground(line lifecycleCommandLine, deps modeDependencies) (r
 	}
 	if err != nil {
 		return err
+	}
+	if mode == "worker" {
+		if child := invocation.Child; child != nil {
+			invocation.OnReady = func() { child.ready(runtime) }
+			state, err := (&workerconfig.Config{DataDir: dataDir}).UsableRegistration()
+			if err != nil || !reflect.DeepEqual(state, child.registration) {
+				err = errors.Join(err, errors.New("the Worker registration changed during launch"))
+				return errors.Join(err, runtime.Finish(err))
+			}
+		}
+		runtime.SetWorkerControl(invocation.workerControl(runtime, managed))
 	}
 	execute := func(ctx context.Context, runtime *lifecycle.Runtime) error {
 		// The capture is active here, so the banner reaches both the
@@ -471,7 +505,7 @@ func runLifecycleForeground(line lifecycleCommandLine, deps modeDependencies) (r
 				}
 			})
 		}
-		if monitor != nil {
+		if monitor != nil && invocation.Child == nil {
 			watchers.Go(func() {
 				if err := servicelaunch.WatchLoginSessions(watchCtx, monitor, account, quartz.NewReal(), func(err error) {
 					if watchCtx.Err() == nil {
@@ -494,7 +528,11 @@ func runLifecycleForeground(line lifecycleCommandLine, deps modeDependencies) (r
 		})
 		return configuration.executeForeground(ctx, runtime)
 	}
-	return executeForegroundAttempt(ctx, cancel, runtime, execute)
+	err = executeForegroundAttempt(ctx, cancel, runtime, execute)
+	if err == nil && invocation.Child != nil && invocation.Context.Err() == nil {
+		return invocation.Child.finish()
+	}
+	return err
 }
 
 // foregroundResult treats requested cancellation as successful shutdown only
@@ -541,7 +579,7 @@ func stopLifecycleInstance(ctx context.Context, printer *cli.Printer, line lifec
 	defer release()
 	ctx, cancel := context.WithTimeout(ctx, options.timeout)
 	defer cancel()
-	stopped, err := stopLifecycleInstanceWithController(ctx, lifecycleErrOut(printer), configuration, deps.controller)
+	stopped, err := stopLifecycleInstanceWithController(ctx, lifecycleErrOut(printer), configuration, deps.controller, nil)
 	if err != nil {
 		return lifecycleActionResult{}, err
 	}
@@ -614,8 +652,8 @@ func lockExistingDataDirectory(dataDirectory string) (release func(), present bo
 	return release, true, nil
 }
 
-func stopLifecycleInstanceWithController(ctx context.Context, errOut io.Writer, configuration *lifecycleConfiguration, newController nativeControllerFactory) (bool, error) {
-	active, err := stopLifecycleEvidence(ctx, configuration, newController)
+func stopLifecycleInstanceWithController(ctx context.Context, errOut io.Writer, configuration *lifecycleConfiguration, newController nativeControllerFactory, expected *string) (bool, error) {
+	active, err := stopLifecycleEvidence(ctx, configuration, newController, expected)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) && errOut != nil {
 			_, _ = fmt.Fprintf(errOut, "Shutdown could not be confirmed. See `leapmux daemon %s status`.\n", configuration.role)
@@ -625,10 +663,51 @@ func stopLifecycleInstanceWithController(ctx context.Context, errOut io.Writer, 
 	return active, nil
 }
 
-func stopLifecycleEvidence(ctx context.Context, configuration *lifecycleConfiguration, newController nativeControllerFactory) (bool, error) {
-	active, err := lifecycle.Stop(ctx, configuration.role, configuration.dataDirectory)
+func stopLifecycleEvidence(ctx context.Context, configuration *lifecycleConfiguration, newController nativeControllerFactory, expected *string) (bool, error) {
+	var active bool
+	var err error
+	switch {
+	case expected == nil:
+		active, err = lifecycle.Stop(ctx, configuration.role, configuration.dataDirectory)
+	case *expected != "":
+		active, err = lifecycle.StopAttempt(ctx, configuration.role, configuration.dataDirectory, *expected)
+		if err == nil && !active {
+			return false, errors.New("the reviewed attempt ended before shutdown")
+		}
+	default:
+		active, err = lifecycle.ProbeRuntimeLock(lifecycle.PathsOf(configuration.dataDirectory))
+		if active {
+			return false, errors.New("an instance started during authorization")
+		}
+	}
 	if err != nil {
 		return active, err
+	}
+	if configuration.role == lifecycle.RoleWorker {
+		paths := lifecycle.PathsOf(configuration.dataDirectory)
+		for {
+			held, err := lifecycle.ProbeLockAt(paths.WorkerSupervisorLock())
+			if err != nil {
+				return active, err
+			}
+			if !held {
+				break
+			}
+			if expected != nil && *expected == "" {
+				return false, errors.New("a Worker supervisor is starting")
+			}
+			select {
+			case <-ctx.Done():
+				return true, ctx.Err()
+			case <-time.After(100 * time.Millisecond):
+			}
+			if !active && expected == nil {
+				active, err = lifecycle.Stop(ctx, configuration.role, configuration.dataDirectory)
+				if err != nil {
+					return active, err
+				}
+			}
+		}
 	}
 	controller, err := newController(configuration.role.String(), configuration.dataDirectory)
 	if err != nil {
@@ -647,19 +726,22 @@ func stopLifecycleEvidence(ctx context.Context, configuration *lifecycleConfigur
 	if err != nil {
 		return active, err
 	}
-	nativeActive, err := stopApplicationAndNative(ctx, configuration, controller.Manager, launch)
+	nativeActive, err := stopApplicationAndNative(ctx, configuration, controller.Manager, launch, expected)
 	return active || nativeActive, err
 }
 
-func stopApplicationAndNative(ctx context.Context, configuration *lifecycleConfiguration, manager servicelaunch.Manager, launch servicelaunch.LaunchSpec) (bool, error) {
+func stopApplicationAndNative(ctx context.Context, configuration *lifecycleConfiguration, manager servicelaunch.Manager, launch servicelaunch.LaunchSpec, expected *string) (bool, error) {
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	active := false
 	for {
-		found, err := lifecycle.Stop(ctx, configuration.role, configuration.dataDirectory)
-		active = active || found
-		if err != nil {
-			return active, err
+		// Only an ordinary stop may follow startup to a newly published attempt.
+		if expected == nil {
+			found, err := lifecycle.Stop(ctx, configuration.role, configuration.dataDirectory)
+			active = active || found
+			if err != nil {
+				return active, err
+			}
 		}
 		native, err := manager.Inspect(ctx, launch)
 		if err != nil {
@@ -667,6 +749,9 @@ func stopApplicationAndNative(ctx context.Context, configuration *lifecycleConfi
 		}
 		if !native.Running {
 			return active, nil
+		}
+		if expected != nil && *expected == "" {
+			return false, errors.New("native startup is in progress")
 		}
 		active = true
 		// Native startup may precede runtime publication. Keep requesting

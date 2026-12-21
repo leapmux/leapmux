@@ -433,8 +433,10 @@ func ensureRemoteBinaryOnSession(
 			return "", fmt.Errorf("hash override worker binary: %w", err)
 		}
 		overrideSubdir := "override-" + sum[:12]
-		if existing, ok := sess.CheckOverrideHash(ctx, overrideSubdir, sum); ok {
-			return existing, nil
+		if sess.refreshID == "" {
+			if existing, ok := sess.CheckOverrideHash(ctx, overrideSubdir, sum); ok {
+				return existing, nil
+			}
 		}
 		return sess.UploadBinary(ctx, probe, overridePath, sum, overrideSubdir, onProgress)
 	}
@@ -525,6 +527,9 @@ func ensureRemoteBinaryOnSession(
 				dlErr,
 				expectedVer,
 			)
+		}
+		if ctx.Err() != nil || sess.refreshID != "" && !errors.Is(dlErr, errRefreshDownloadRefused) {
+			return "", dlErr
 		}
 		// Under AUTO, fall through to Step 5 (local download + SSH upload) for
 		// air-gapped remote hosts.

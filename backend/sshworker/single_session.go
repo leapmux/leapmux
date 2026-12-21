@@ -40,10 +40,15 @@ var errSessionLineTooLong = errors.New("ssh session output line exceeded maximum
 // remote probing, optional binary provisioning, and final `exec _ssh-bridge`
 // handoff without opening additional SSH connections.
 type SingleSession struct {
-	runner *Runner
-	cfg    *leapmuxv1.SshHostConfig
-	proc   *BridgeProcess
-	br     *bufio.Reader
+	refreshID        string
+	removalSeen      bool
+	removalConfirmed bool
+	cancelOnce       sync.Once
+	cleanupTimer     *time.Timer
+	runner           *Runner
+	cfg              *leapmuxv1.SshHostConfig
+	proc             *BridgeProcess
+	br               *bufio.Reader
 
 	mu         sync.Mutex
 	probed     bool
@@ -201,7 +206,84 @@ _up_work=""
 _up_raw=""
 _up_part=""
 _up_expect=0
-trap 'if [ -n "$_up_work" ]; then rm -rf -- "$_up_work" 2>/dev/null || true; fi' EXIT
+_refresh=""
+_stage=""
+_candidate=""
+_candidate_id=""
+_watch=""
+_deadline=""
+_transfer=""
+stop_child() {
+  if [ -n "$1" ]; then
+    kill "$1" 2>/dev/null || :
+    wait "$1" 2>/dev/null || :
+  fi
+}
+finish_session() {
+  trap - EXIT INT TERM HUP
+  stop_child "$_watch"
+  stop_child "$_deadline"
+  stop_child "$_transfer"
+  if [ -n "$_up_work" ]; then rm -rf -- "$_up_work" 2>/dev/null || :; fi
+  if [ -n "$_refresh" ]; then
+    _disposition=REFRESH_UNCONFIRMED
+    if rm -rf -- "$_refresh" && [ ! -e "$_refresh" ]; then _disposition=REFRESH_REMOVED; fi
+    if [ -n "$_stage" ]; then printf '%s %s\n' "$_disposition" "$_stage"; fi
+  fi
+}
+set_deadline() {
+  stop_child "$_deadline"
+  (
+    sleep "$1" &
+    _timer=$!
+    trap 'stop_child "$_timer"; exit 0' TERM
+    wait "$_timer" && kill -TERM "$$"
+  ) </dev/null >/dev/null 2>&1 &
+  _deadline=$!
+}
+file_identity() {
+  [ -f "$1" ] && [ -x "$1" ] && [ ! -L "$1" ] || return 1
+  case "$OS" in
+    Darwin) stat -f '%d:%i' "$1" ;;
+    Linux) stat -c '%d:%i' -- "$1" ;;
+    *) return 1 ;;
+  esac
+}
+private_download() {
+  _archive="$_refresh/release.tar.gz"
+  _bin="$DATA_DIR/bin/$_dl_sub"
+  mkdir -p "$_bin" "$_refresh/unpack" || return 1
+  if [ "$_dl_tool" = curl ]; then
+    curl -fsSL --proto '=https' --proto-redir '=https' -o "$_archive" "$_dl_url" </dev/null &
+  else
+    wget -q -O "$_archive" "$_dl_url" </dev/null &
+  fi
+  _transfer=$!
+  # The gateway waits for our reply. EOF or any input before then cancels.
+  ( IFS= read -r _unexpected || :; kill -TERM "$$" ) <&3 &
+  _watch=$!
+  _rc=0
+  wait "$_transfer" || _rc=$?
+  _transfer=""
+  stop_child "$_watch"
+  _watch=""
+  if [ "$_rc" != 0 ]; then
+    rm -f "$_archive" || exit 1
+    printf '__LEAPMUX_ERR__ remote download refused\n'
+    return 0
+  fi
+  _got=$(sha256_file "$_archive") || return 1
+  [ "$_got" = "$_dl_sha" ] || return 1
+  tar -xzf "$_archive" -C "$_refresh/unpack" </dev/null &
+  _transfer=$!
+  wait "$_transfer" || return 1
+  _transfer=""
+  _extracted=$(find "$_refresh/unpack" -type f -name leapmux | head -n 1)
+  [ -n "$_extracted" ] && chmod 700 "$_extracted" && mv "$_extracted" "$_bin/leapmux" || return 1
+  _candidate="$_bin/leapmux"
+  printf '__LEAPMUX_DOWNLOAD_OK__ %s\n' "$_candidate"
+}
+trap finish_session EXIT
 while IFS= read -r _lmx_line; do
   case "$_lmx_line" in
     *" "*)
@@ -214,7 +296,45 @@ while IFS= read -r _lmx_line; do
       ;;
   esac
   case "$_lmx_cmd" in
+    REVIEWED_BINARY)
+      case "$_lmx_rest" in *[!0-9a-f]*) exit 1;; esac
+      [ "${#_lmx_rest}" = 16 ] && [ -z "$_stage" ] || exit 1
+      _dir="$DATA_DIR/bin/reviewed-$_lmx_rest"
+      _file="$_dir/leapmux"
+      [ ! -L "$_dir" ] && [ ! -L "$_file" ] && [ -x "$DATA_DIR/bin" ] || exit 1
+      if [ ! -e "$_dir" ] || { [ -d "$_dir" ] && [ -x "$_dir" ] && [ ! -e "$_file" ]; }; then
+        printf 'REVIEWED_MISS\n'
+      elif _ident=$(file_identity "$_file"); then
+        printf 'REVIEWED_BINARY %s %s\n' "$_ident" "$_file"
+      else
+        printf '__LEAPMUX_ERR__ invalid promoted executable\n'
+      fi
+      ;;
+    BEGIN_REFRESH)
+      case "$_lmx_rest" in *[!0-9a-f]*|0000000000000000*) exit 1;; esac
+      [ "${#_lmx_rest}" = 32 ] && [ -z "$_stage" ] && [ -z "$_up_work" ] || exit 1
+      _stage="$_lmx_rest"
+      umask 077
+      _refresh=$(mktemp -d "$DATA_DIR/.refresh-XXXXXXXX") || exit 1
+      trap 'exit 1' HUP INT TERM
+      DATA_DIR="$_refresh"
+      exec 3<&0
+      set_deadline 600
+      printf 'REFRESH_READY\n'
+      ;;
+    INSPECT_REFRESH)
+      [ -n "$_stage" ] && [ -n "$_candidate" ] && [ -z "$_candidate_id" ] && [ "$_lmx_rest" = "$_candidate" ] || exit 1
+      _candidate_id=$(file_identity "$_candidate") || exit 1
+      "$_candidate" --worker-preflight </dev/null >"$_refresh/build" &
+      _transfer=$!
+      wait "$_transfer" || exit 1
+      _transfer=""
+      [ "$(wc -c < "$_refresh/build")" -le 65536 ] || exit 1
+      set_deadline 120
+      cat "$_refresh/build" || exit 1
+      ;;
     CHECK_OVERRIDE)
+      [ -z "$_stage" ] || exit 1
       _sub="${_lmx_rest%% *}"
       _sha="${_lmx_rest#* }"
       if _out=$( (
@@ -236,6 +356,8 @@ while IFS= read -r _lmx_line; do
       fi
       _up_sub="${_lmx_rest%% *}"
       _rem1="${_lmx_rest#* }"
+      case "$_up_sub" in ""|.|..|*[!a-zA-Z0-9._-]*) exit 1;; esac
+      [ -z "$_candidate" ] || exit 1
       _up_gz="${_rem1%% *}"
       _up_sha="${_rem1#* }"
       _up_work="$DATA_DIR/.up-tmp-$$"
@@ -313,7 +435,7 @@ while IFS= read -r _lmx_line; do
         else
           mv -f "$_up_raw" "$TMP"
         fi
-        GOT=$(sha256_file "$TMP") || GOT="$_up_sha"
+        GOT=$(sha256_file "$TMP") || { [ -z "$_stage" ] || exit 1; GOT="$_up_sha"; }
         if [ "$GOT" != "$_up_sha" ]; then
           echo "uploaded binary sha256 mismatch: got $GOT" >&2
           exit 1
@@ -327,6 +449,7 @@ while IFS= read -r _lmx_line; do
       ) 2>"$_errf" ); then
         rm -f "$_errf" 2>/dev/null || true
         _up_work=""
+        if [ -n "$_stage" ]; then _candidate="$_out"; chmod 700 "$_candidate" || exit 1; fi
         printf '__LEAPMUX_UPLOAD_OK__ %s\n' "$_out"
       else
         _msg=$(tr '\r\n' '  ' < "$_errf" 2>/dev/null || true)
@@ -343,6 +466,12 @@ while IFS= read -r _lmx_line; do
       _r2="${_r1#* }"
       _dl_sha="${_r2%% *}"
       _dl_url="${_r2#* }"
+      case "$_dl_sub" in ""|.|..|*[!a-zA-Z0-9._-]*) exit 1;; esac
+      if [ -n "$_stage" ]; then
+        [ -z "$_candidate" ] || exit 1
+        private_download 2>"$_refresh/download.err" || exit 1
+        continue
+      fi
       _errf="$DATA_DIR/.err-$$"
       if _out=$( (
         set -eu
@@ -382,6 +511,15 @@ while IFS= read -r _lmx_line; do
       fi
       ;;
     EXEC_BRIDGE)
+      if [ -n "$_stage" ]; then
+        [ -n "$_candidate_id" ] && [ "$_candidate" = "$_lmx_rest" ] && [ "$(file_identity "$_candidate")" = "$_candidate_id" ] || exit 1
+        stop_child "$_deadline"
+        _deadline=""
+        _stage=""
+        exec 3<&-
+        "$_candidate" _ssh-bridge
+        exit $?
+      fi
       exec "$_lmx_rest" _ssh-bridge
       ;;
     PING)
@@ -446,7 +584,7 @@ func (s *SingleSession) Probe(ctx context.Context, cacheVer, fallbackCacheVer st
 	totalBytes := 0
 	foundEnd := false
 	for {
-		line, err := readSessionLine(s.br)
+		line, err := s.readReply()
 		if err != nil {
 			if errors.Is(err, io.EOF) {
 				break
@@ -497,7 +635,7 @@ func (s *SingleSession) Ping(ctx context.Context) error {
 	if _, err := io.WriteString(s.proc.Stdin, "PING\n"); err != nil {
 		return err
 	}
-	line, err := readSessionLine(s.br)
+	line, err := s.readReply()
 	if err != nil {
 		return err
 	}
@@ -520,7 +658,7 @@ func (s *SingleSession) CheckOverrideHash(ctx context.Context, subdir, expectedS
 	if _, err := fmt.Fprintf(s.proc.Stdin, "CHECK_OVERRIDE %s %s\n", safeSubdir, expectedSHA); err != nil {
 		return "", false
 	}
-	line, err := readSessionLine(s.br)
+	line, err := s.readReply()
 	if err != nil {
 		return "", false
 	}
@@ -561,7 +699,7 @@ func (s *SingleSession) UploadBinary(
 	if _, err := fmt.Fprintf(s.proc.Stdin, "UPLOAD_BEGIN %s %d %s\n", safeSubdir, gzFlag, expectedSHA); err != nil {
 		return "", s.classifyFailure(ctx, fmt.Errorf("send UPLOAD_BEGIN: %w", err))
 	}
-	readyLine, err := readSessionLine(s.br)
+	readyLine, err := s.readReply()
 	if err != nil {
 		return "", s.classifyFailure(ctx, fmt.Errorf("read UPLOAD_BEGIN reply: %w", err))
 	}
@@ -593,7 +731,7 @@ func (s *SingleSession) UploadBinary(
 			// Wait for per-chunk acknowledgement before sending the next directive
 			// so stdio-buffered `head -c` implementations (e.g. macOS BSD head)
 			// never over-read subsequent directive bytes from the pipe.
-			ackLine, err := readSessionLine(s.br)
+			ackLine, err := s.readReply()
 			if err != nil {
 				return "", s.classifyFailure(ctx, fmt.Errorf("read CHUNK reply: %w", err))
 			}
@@ -618,7 +756,7 @@ func (s *SingleSession) UploadBinary(
 	if _, err := io.WriteString(s.proc.Stdin, "UPLOAD_END\n"); err != nil {
 		return "", s.classifyFailure(ctx, fmt.Errorf("send UPLOAD_END: %w", err))
 	}
-	resLine, err := readSessionLine(s.br)
+	resLine, err := s.readReply()
 	if err != nil {
 		return "", s.classifyFailure(ctx, fmt.Errorf("read UPLOAD_END reply: %w", err))
 	}
@@ -686,11 +824,14 @@ func (s *SingleSession) downloadBinaryEntry(
 	if _, err := fmt.Fprintf(s.proc.Stdin, "DOWNLOAD %s %s %s %s\n", safeSubdir, tool, entry.SHA256, entry.URL); err != nil {
 		return "", s.classifyFailure(ctx, fmt.Errorf("send DOWNLOAD: %w", err))
 	}
-	resLine, err := readSessionLine(s.br)
+	resLine, err := s.readReply()
 	if err != nil {
 		return "", s.classifyFailure(ctx, fmt.Errorf("read DOWNLOAD reply: %w", err))
 	}
 	if msg, isErr := strings.CutPrefix(resLine, sessionErrPrefix); isErr {
+		if s.refreshID != "" && msg == "remote download refused" {
+			return "", errRefreshDownloadRefused
+		}
 		return "", errors.New(msg)
 	}
 	remotePath, ok := strings.CutPrefix(resLine, sessionDownloadOKPrefix)
@@ -765,6 +906,9 @@ func (s *SingleSession) Close() error {
 }
 
 func (s *SingleSession) classifyFailure(ctx context.Context, cause error) error {
+	if s.refreshID != "" {
+		return cause
+	}
 	_ = s.proc.Close()
 	waitErr := s.proc.Wait()
 	if ctx != nil && ctx.Err() != nil {
@@ -783,10 +927,10 @@ func (s *SingleSession) classifyFailure(ctx context.Context, cause error) error 
 }
 
 func readSessionLine(br *bufio.Reader) (string, error) {
-	return readSessionLineLimit(br, maxSessionLineBytes)
+	return readSessionLineLimit(br, maxSessionLineBytes, false)
 }
 
-func readSessionLineLimit(br *bufio.Reader, maxBytes int) (string, error) {
+func readSessionLineLimit(br *bufio.Reader, maxBytes int, requireLF bool) (string, error) {
 	var buf strings.Builder
 	for {
 		frag, err := br.ReadSlice('\n')
@@ -794,18 +938,22 @@ func readSessionLineLimit(br *bufio.Reader, maxBytes int) (string, error) {
 			return "", fmt.Errorf("%w (%d bytes)", errSessionLineTooLong, maxBytes)
 		}
 		if err == nil {
-			if buf.Len() == 0 {
-				return strings.TrimRight(string(frag), "\r\n"), nil
+			buf.Write(frag[:len(frag)-1])
+			line := buf.String()
+			if requireLF {
+				if strings.ContainsRune(line, '\r') {
+					return "", errInvalidSessionReply
+				}
+				return line, nil
 			}
-			buf.Write(frag)
-			return strings.TrimRight(buf.String(), "\r\n"), nil
+			return strings.TrimRight(line, "\r"), nil
 		}
 		if errors.Is(err, bufio.ErrBufferFull) {
 			buf.Write(frag)
 			continue
 		}
 		if errors.Is(err, io.EOF) {
-			if buf.Len() == 0 && len(frag) == 0 {
+			if requireLF || buf.Len() == 0 && len(frag) == 0 {
 				return "", io.EOF
 			}
 			buf.Write(frag)
@@ -813,4 +961,100 @@ func readSessionLineLimit(br *bufio.Reader, maxBytes int) (string, error) {
 		}
 		return "", err
 	}
+}
+
+var errInvalidSessionReply = errors.New("invalid SSH session reply")
+
+var errRefreshDownloadRefused = errors.New("the SSH host could not download the archive")
+
+func (s *SingleSession) ReviewedBinary(key string) (path, identity string, err error) {
+	if !isValidHexKey(key, 16) {
+		return "", "", ErrHostChanged
+	}
+	if _, err := fmt.Fprintf(s.proc.Stdin, "REVIEWED_BINARY %s\n", key); err != nil {
+		return "", "", err
+	}
+	line, err := s.readReply()
+	if err != nil {
+		return "", "", err
+	}
+	if line == "REVIEWED_MISS" {
+		return "", "absent", nil
+	}
+	rest, ok := strings.CutPrefix(line, "REVIEWED_BINARY ")
+	identity, path, found := strings.Cut(rest, " ")
+	if !ok || !found || !promotionID.MatchString(identity) || !strings.HasPrefix(path, "/") || !strings.HasSuffix(path, "/bin/reviewed-"+key+"/leapmux") || strings.ContainsAny(path, "\r\n\x00") {
+		return "", "", ErrHostChanged
+	}
+	return path, identity, nil
+}
+
+func (s *SingleSession) BeginRefresh(id string) error {
+	if _, err := stageSequence(id); err != nil || s.refreshID != "" || !s.probed {
+		return ErrHostChanged
+	}
+	s.refreshID = id
+	if _, err := fmt.Fprintf(s.proc.Stdin, "BEGIN_REFRESH %s\n", id); err != nil {
+		return err
+	}
+	line, err := s.readReply()
+	if err != nil || line != "REFRESH_READY" {
+		return ErrHostChanged
+	}
+	return nil
+}
+
+func (s *SingleSession) InspectRefresh(path string) (*leapmuxv1.BuildInfo, error) {
+	if s.refreshID == "" || path == "" || strings.ContainsAny(path, "\r\n\x00") {
+		return nil, ErrHostChanged
+	}
+	if _, err := fmt.Fprintf(s.proc.Stdin, "INSPECT_REFRESH %s\n", path); err != nil {
+		return nil, err
+	}
+	line, err := s.readReply()
+	if err != nil {
+		return nil, err
+	}
+	return ParseWorkerPreflight([]byte(line))
+}
+
+// The transfer and cleanup share one reader. A remote timeout may replace
+// any intermediate response with the final cleanup result.
+func (s *SingleSession) readReply() (string, error) {
+	line, err := readSessionLineLimit(s.br, maxSessionLineBytes, s.refreshID != "")
+	if err == nil && s.refreshID != "" && (strings.HasPrefix(line, "REFRESH_REMOVED ") || strings.HasPrefix(line, "REFRESH_UNCONFIRMED ")) {
+		s.removalSeen = true
+		s.removalConfirmed = line == "REFRESH_REMOVED "+s.refreshID
+		return "", errCleanupUnconfirmed
+	}
+	return line, err
+}
+
+func (s *SingleSession) cancelRefresh() {
+	s.cancelOnce.Do(func() {
+		s.cleanupTimer = time.AfterFunc(10*time.Second, func() { _ = s.proc.Close() })
+		_ = s.proc.Stdin.Close()
+	})
+}
+
+func (s *SingleSession) finishRefresh() error {
+	if s.refreshID == "" {
+		_ = s.Close()
+		return nil
+	}
+	s.cancelRefresh()
+	defer s.cleanupTimer.Stop()
+	for !s.removalSeen {
+		if _, err := s.readReply(); err != nil {
+			break
+		}
+	}
+	if !s.removalSeen {
+		_ = s.proc.Close()
+	}
+	_ = s.proc.Wait()
+	if !s.removalConfirmed {
+		return errCleanupUnconfirmed
+	}
+	return nil
 }

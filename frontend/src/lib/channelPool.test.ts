@@ -35,6 +35,23 @@ function ch(partial: Partial<PooledChannel> & Pick<PooledChannel, 'channelId' | 
 }
 
 describe('channelPool', () => {
+  it('serializes distinct pinned expectations with ordinary opens', async () => {
+    const pool = new ChannelPool()
+    const first = deferred<string>()
+    const order: string[] = []
+    const pending = pool.dedupeOpen('w', defaultScope, () => first.promise)
+    const open = (id: string) => pool.dedupeOpen('w', defaultScope, async () => {
+      order.push(id)
+      return id
+    }, 'pinned', false)
+    const a = open('a')
+    const b = open('b')
+    expect(order).toEqual([])
+    first.resolve('ordinary')
+    expect(await Promise.all([pending, a, b])).toEqual(['ordinary', 'a', 'b'])
+    expect(order).toEqual(['a', 'b'])
+  })
+
   it('treats undefined expected as no check and empty as mismatch in identityMismatch', () => {
     const pool = new ChannelPool()
     expect(pool.identityMismatch(undefined, 'u1')).toBe(false)

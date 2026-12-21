@@ -36,6 +36,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/inputqueue"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
 	"github.com/leapmux/leapmux/internal/worker/wakelock"
+	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/util/drain"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -448,6 +449,10 @@ func TestNew_CarriesEveryConfigField(t *testing.T) {
 
 	setupAccount := devtoolstest.WithDefaultDataRoot(devtools.Account{ID: "local-account", Home: t.TempDir(), InstallationID: "installation"})
 	cfg := Config{
+		WorkerControl: lifecycle.WorkerControl{LaunchKind: leapmuxv1.WorkerLaunchKind_WORKER_LAUNCH_KIND_EPHEMERAL, AttemptID: "attempt"},
+		LifecycleInventory: func(context.Context, userid.UserID, string) (*LifecycleInventory, error) {
+			return &LifecycleInventory{}, nil
+		},
 		EphemeralSetup:        true,
 		SetupAccount:          func(context.Context) (devtools.Account, error) { return setupAccount, nil },
 		SetupCommandSource:    "/opt/leapmux/bin/leapmux",
@@ -516,6 +521,10 @@ func TestNew_CarriesEveryConfigField(t *testing.T) {
 	assert.Equal(t, "display-name", svc.Name)
 	assert.Equal(t, "/usr/local/bin/leapmux", svc.ControlCLI)
 	assert.True(t, svc.EphemeralSetup)
+	assert.Equal(t, cfg.WorkerControl.LaunchKind, svc.WorkerControl.LaunchKind)
+	assert.Equal(t, cfg.WorkerControl.AttemptID, svc.WorkerControl.AttemptID)
+	assert.NotNil(t, svc.LifecycleInventory)
+	assert.False(t, svc.canReviewWorker(stopWorker))
 	require.NotNil(t, svc.SetupAccount)
 	actualAccount, err := svc.SetupAccount(t.Context())
 	require.NoError(t, err)

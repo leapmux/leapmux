@@ -182,6 +182,7 @@ function TestSection(props: TestSectionProps) {
 
 function renderSection(opts?: {
   streamOnline?: (id: string) => boolean
+  workerLifecycle?: import('~/components/shell/workerLifecycle').WorkerLifecycleMenu
   onRestartHermesGateway?: (workerId: string) => void
   workers?: Worker[]
   tunnels?: TunnelInfo[]
@@ -232,6 +233,7 @@ function renderSection(opts?: {
         <TestSection
           workers={workers}
           isWorkerStreamOnline={opts?.streamOnline}
+          workerLifecycle={opts?.workerLifecycle}
           onRestartHermesGateway={opts?.onRestartHermesGateway}
           workerInfo={() => defaultWorkerInfo}
           onAddTunnel={onAddTunnel}
@@ -2294,6 +2296,26 @@ describe('WorkerSectionContent ssh hosts unification', () => {
         sshInteractiveAuth: false,
       }))
     }
+  })
+
+  it('keeps device recovery guidance visible beside the disabled restart', () => {
+    const open = vi.fn()
+    renderSection({
+      workers: [
+        makeWorker('local'),
+      ],
+      workerLifecycle: {
+        row: () => ({
+          open,
+          observe: vi.fn(),
+          availability: () => ({ restart: 'Restart Desktop to replace this Worker.', stop: '' }),
+        }),
+      },
+    })
+    expect(screen.getByText('Restart Worker…')).toBeDisabled()
+    expect(screen.getByText('Restart Desktop to replace this Worker.')).toBeInTheDocument()
+    screen.getByText('Stop Worker…').click()
+    expect(open).toHaveBeenCalledExactlyOnceWith('stop')
   })
 
   it('uses only the direct registered route owned by this user while online', () => {

@@ -661,6 +661,11 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 			return &leapmuxv1.UpdateWorkerSkillsRequest{SyncNow: true}
 		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerSystemServiceReviewHermesGatewayRestartProcedure, leapmuxv1connect.WorkerSystemServiceReviewHermesGatewayRestartProcedure, func() proto.Message { return &leapmuxv1.ReviewHermesGatewayRestartRequest{} }},
+		ownerGuardedProbe{leapmuxv1connect.WorkerSystemServiceReviewWorkerLifecycleProcedure, leapmuxv1connect.WorkerSystemServiceReviewWorkerLifecycleProcedure, func() proto.Message { return &leapmuxv1.ReviewWorkerLifecycleRequest{} }},
+		ownerGuardedProbe{leapmuxv1connect.WorkerSystemServiceApplyWorkerLifecycleProcedure, leapmuxv1connect.WorkerSystemServiceApplyWorkerLifecycleProcedure, func() proto.Message { return &leapmuxv1.ApplyWorkerLifecycleRequest{} }},
+		ownerGuardedProbe{leapmuxv1connect.WorkerSystemServiceStageSshWorkerRefreshProcedure, leapmuxv1connect.WorkerSystemServiceStageSshWorkerRefreshProcedure, func() proto.Message { return &leapmuxv1.StageSshWorkerRefreshRequest{} }},
+		ownerGuardedProbe{leapmuxv1connect.WorkerSystemServiceDiscardSshWorkerRefreshProcedure, leapmuxv1connect.WorkerSystemServiceDiscardSshWorkerRefreshProcedure, func() proto.Message { return &leapmuxv1.DiscardSshWorkerRefreshRequest{} }},
+		ownerGuardedProbe{leapmuxv1connect.WorkerSystemServiceApplySshWorkerLifecycleProcedure, leapmuxv1connect.WorkerSystemServiceApplySshWorkerLifecycleProcedure, func() proto.Message { return &leapmuxv1.ApplySshWorkerLifecycleRequest{} }},
 		ownerGuardedProbe{leapmuxv1connect.WorkerSystemServiceRestartHermesGatewayProcedure, leapmuxv1connect.WorkerSystemServiceRestartHermesGatewayProcedure, func() proto.Message { return &leapmuxv1.RestartHermesGatewayRequest{} }},
 		ownerGuardedProbe{leapmuxv1connect.WorkerSystemServiceRenameWorkerProcedure, leapmuxv1connect.WorkerSystemServiceRenameWorkerProcedure, func() proto.Message {
 			return &leapmuxv1.RenameWorkerRequest{Name: "GPU Box"}

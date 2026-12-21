@@ -342,3 +342,22 @@ func TestProcessExitObservationRetainsNativeObserverAndResourceErrors(t *testing
 	var absentContext context.Context
 	require.ErrorContains(t, observeProcessExit(absentContext, nil, nil), "watch is absent")
 }
+
+func TestWatchProcessExit(t *testing.T) {
+	t.Parallel()
+	child := startWaitingProcess(t)
+	id, ok := IdentifyProcess(child.cmd.Process.Pid)
+	require.True(t, ok)
+	wait, closeWatch, err := WatchProcessExit(t.Context(), id)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, closeWatch()) }()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	require.ErrorIs(t, wait(ctx), context.Canceled)
+	ok, err = id.Kill()
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.NoError(t, wait(testutil.WallClockContext(t)))
+	_, _, err = WatchProcessExit(t.Context(), ProcessIdentity{})
+	require.Error(t, err)
+}

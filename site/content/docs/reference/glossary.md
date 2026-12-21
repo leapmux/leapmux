@@ -69,6 +69,8 @@ A credential a Worker mints for an agent or terminal running inside one of its t
 
 ### Desktop local Worker
 
+On the owning Desktop device, **Stop Worker…** turns off **Run local Worker on this device** for this Hub account after one review. It locks SSH credentials and disconnects bridges. Re-enable it in **Preferences → Desktop** to reuse the registration. Restart Desktop to replace the process that hosts this Worker. The Preferences switch, mode switch and quit prompts remain separate.
+
 An opt-in Worker embedded inside **LeapMux Desktop** in Distributed mode (**Preferences → Desktop → Run local Worker on this device**, or enabled inline from zero-Worker dialogs). It runs for your signed-in account in an isolated per-Hub, per-user directory, always enables SSH gateway support, and stops when you turn it off, sign out, or quit Desktop. See [Settings & Preferences](/docs/using/settings/#desktop) and [SSH Hosts](/docs/using/ssh-hosts/).
 
 ### Distributed mode

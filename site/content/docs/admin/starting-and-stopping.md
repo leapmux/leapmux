@@ -5,7 +5,7 @@ type: docs
 weight: 3
 ---
 
-Start LeapMux with `leapmux daemon <mode> start` (or `leapmux up` for `solo`), and stop it with `leapmux daemon <mode> stop` (or `leapmux down`). This is the recommended way to run every mode outside a container. `start` installs LeapMux as a background **service** of your operating system, so it keeps running after you close the terminal or log out and restarts after a reboot:
+Start LeapMux with `leapmux daemon <mode> start` (or `leapmux up` for `solo`), and stop it with `leapmux daemon <mode> stop` (or `leapmux down`). This is the recommended way to run every mode outside a container. `start` installs LeapMux as a background **service** of your operating system, so closing the terminal does not stop it. Login startup needs a session. Boot startup runs after reboot even without a login. The operating system manages each service.
 
 - launchd on macOS
 - systemd on Linux
@@ -99,7 +99,8 @@ Later `start` runs reuse your saved answers unless you change the configuration.
 | Starts | When you log in | When the computer boots |
 | Keeps running after logout | No | Yes |
 | Runs as | Your OS account | Your OS account (never `root` or `SYSTEM`) |
-| Administrator rights to install | Not needed on macOS and Linux | Required (`sudo`, or User Account Control on Windows) |
+| Install or remove | No elevation on Linux or macOS. Windows may require a password and permission to run batch jobs. | Linux and macOS require `sudo`. Windows can require User Account Control (UAC) and service logon rights. |
+| Start an unchanged service | Use the signed-in account. | Linux and macOS still require `sudo`. Windows normally uses existing service access. |
 | macOS | LaunchAgent | LaunchDaemon |
 | Linux | systemd user service | systemd system service |
 | Windows | Scheduled task | Windows service |
@@ -107,8 +108,8 @@ Later `start` runs reuse your saved answers unless you change the configuration.
 Choose **login startup** for a personal laptop or desktop. Choose **boot startup** for a server or any machine where LeapMux must run while nobody is logged in.
 
 - **Login startup** stops after your last login session ends (a locked screen or detached remote session does not stop it). On Linux, login startup follows the graphical desktop session; SSH sessions do not count, so headless Linux servers require boot startup.
-- **Boot startup** still runs LeapMux as your non-root OS account; administrator rights are needed only to install the service definition.
-- **Windows:** both startup types ask for your account password so Windows can start LeapMux unattended. LeapMux reads the password without echoing or saving it and hands it to Windows. After you change your Windows password, re-run `leapmux daemon <mode> enable` to update the service credentials.
+- **Boot startup** still runs LeapMux as your non-root OS account; installing, removing or starting a boot service on Unix requires authorization.
+- **Windows:** setup or repair of either startup type can ask for your account password so Windows can start LeapMux unattended. LeapMux reads the password without echoing or saving it and hands it to Windows. An unchanged service can still hold an old password. After a password change, stop the instance and run `leapmux daemon <mode> enable` to refresh the credentials. A logon right that you approve can remain even if setup fails.
 
 ### Service identifiers
 
@@ -140,6 +141,10 @@ Exit codes for `status`: `0` when running (including a running Worker waiting to
 Each start writes a log file under `<state-dir>/logs/` (default `~/.local/state/leapmux/<mode>/logs/`), retaining the last ten starts. When `start` fails or times out, it prints the tail of the log and its path.
 
 ## Stop, restart, and remove the service
+
+CLI `restart` starts a background service even if the current instance runs in the foreground. It checks the selected instance, configuration and required permissions before shutdown. Refusing consent or authorization leaves the running instance alone. Changing startup mode can require permission to remove the old mechanism as well as install the new one.
+
+The [Workers sidebar](/docs/admin/managing-workers/#stop-or-restart-one-worker) replaces only the selected Worker process. It keeps the service configuration and never requests OS privileges.
 
 Each managed service moves through these lifecycle states:
 
@@ -186,7 +191,7 @@ Update each type of setting at its source:
 - **Saved flag:** pass the updated flag to `restart` (for example `leapmux daemon hub restart --listen :4400`). Other saved flags stay intact; repeatable flags such as `--listen` replace the entire saved list.
 - **Startup mode:** run `restart --startup=boot` or `restart --startup=login`.
 
-When service settings change, `restart` previews the update and asks for confirmation.
+When service settings change, `restart` previews the update and asks for confirmation. Stop the instance before using `enable` to repair an active definition. If permission expires during shutdown or Windows rejects a saved password, startup can fail after the old process exits. LeapMux will not prompt again during that restart. Run `status` and `logs` with the same mode, `--config` and `--data-dir`. Check the installed definition and correct the cause before you run `start` with those selectors.
 
 ### Environment variables
 
@@ -222,7 +227,9 @@ Non-interactive scripts cannot answer prompts, so pass `--startup` and `--yes`:
 leapmux daemon worker start --startup=boot --yes
 ```
 
-Without a terminal, `start` and `enable` fail immediately and list any missing flags.
+Without a terminal, supply the missing setup choices explicitly. `--yes` approves the preview only. Arrange OS authorization separately. An unattended restart fails if the account cannot perform the required commands without another prompt.
+
+The restart timeout covers shutdown and startup together. It excludes interactive consent and authorization preparation.
 
 `--timeout` overrides the wait limit (defaults: `60s` for `start`, `3m` for `stop`, `4m` for `restart`, `3s` for `status`). When launchd or systemd stops a service directly at logout or shutdown, it sends `SIGKILL` after 3 minutes. A CLI timeout ends only the wait, not the service operation — run `status` before retrying.
 

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 
+	v1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/hub"
 	hubconfig "github.com/leapmux/leapmux/internal/hub/config"
 	"github.com/leapmux/leapmux/internal/logging"
@@ -14,6 +15,7 @@ import (
 	workerconfig "github.com/leapmux/leapmux/internal/worker/config"
 	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/solo"
+	"github.com/leapmux/leapmux/sshworker"
 	"github.com/leapmux/leapmux/worker"
 )
 
@@ -52,6 +54,17 @@ func runHubForeground(ctx context.Context, runtime *lifecycle.Runtime, cfg *hubc
 	err = server.Serve(ctx)
 	cancelReady()
 	<-readyDone
+	return err
+}
+
+func validateWorkerLaunch(cfg *workerconfig.Config) error {
+	if err := cfg.ValidateRuntime(); err != nil {
+		return fmt.Errorf("validate runtime configuration: %w", err)
+	}
+	if _, err := logging.ParseLevel(cfg.LogLevel); err != nil {
+		return fmt.Errorf("invalid log level: %w", err)
+	}
+	_, err := cfg.UsableRegistration()
 	return err
 }
 
@@ -114,9 +127,28 @@ func runWorkerForeground(ctx context.Context, runtime *lifecycle.Runtime, cfg *w
 	runtime.SetReadiness(lifecycle.ReadinessStarting)
 	runtime.SetConnection(lifecycle.ConnectionStatus{State: lifecycle.ConnectionConnecting})
 
+	control := runtime.WorkerControl()
+	var setVerifier func(lifecycle.WorkerLifecycleVerifier)
+	if control.LaunchKind == v1.WorkerLaunchKind_WORKER_LAUNCH_KIND_SSH {
+		exe, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		setVerifier = func(fn lifecycle.WorkerLifecycleVerifier) {
+			if fn == nil {
+				runtime.SetWorkerLifecycle(nil)
+				return
+			}
+			runtime.SetWorkerLifecycle(sshworker.ReviewedStopHandler(runtime, exe, fn))
+		}
+	}
 	err = worker.Run(ctx, worker.RunConfig{
-		HubURL:    state.HubURL,
-		Directory: lease,
+		OnLifecycleVerifier: setVerifier,
+		WorkerControl:       control,
+		SshManaged:          control.SshManaged,
+		EphemeralSetup:      control.EphemeralSetup,
+		HubURL:              state.HubURL,
+		Directory:           lease,
 		OnReady: func() {
 			runtime.SetReadiness(lifecycle.ReadinessReady)
 		},

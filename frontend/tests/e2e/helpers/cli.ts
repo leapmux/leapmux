@@ -19,6 +19,7 @@ import { promisify } from 'node:util'
 import { SCOPE_TOKENS } from '../../../src/generated/contracts/scopes'
 import { callHub, elevateSessionViaAPI, getCurrentUser, TEST_ADMIN_PASSWORD } from './api'
 import { fetchHub } from './hubTransport'
+import { withPrivateInput } from './privateInput'
 import { createTestDirectory } from './runDirectory'
 import { getGlobalState } from './server'
 
@@ -362,6 +363,7 @@ export async function runCLIText(cfg: CLIConfigDir, args: string[], options?: {
  * Run a local-only leapmux command (no `--hub` flag) with `--json`, returning its decoded `data` payload.
  */
 export async function runCLILocal(args: string[], options?: {
+  input?: string
   configDir?: string
   env?: Record<string, string>
   cwd?: string
@@ -375,11 +377,14 @@ export async function runCLILocal(args: string[], options?: {
   }
   const cliArgs = ['--json', ...args]
   try {
-    const { stdout } = await execFileAsync(binaryPath, cliArgs, {
+    const operation = execFileAsync(binaryPath, cliArgs, {
       env,
       cwd: options?.cwd,
       timeout: 30_000,
     })
+    const { stdout } = await (options?.input === undefined
+      ? operation
+      : withPrivateInput(operation.child, options.input, operation))
     return parseEnvelope(stdout, args)
   }
   catch (err) {

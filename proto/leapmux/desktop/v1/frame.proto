@@ -627,6 +627,12 @@ message SetLocalWorkerEnabledRequest {
   string expected_user_id = 1;
   uint64 reset_epoch = 2;
   bool enabled = 3;
+  LocalWorkerStopReview stop_review = 4;
+}
+message LocalWorkerStopReview {
+  string worker_id = 1;
+  string instance_id = 2;
+  string review_id = 3;
 }
 message SetLocalWorkerEnabledResponse {
   LocalWorkerStatus status = 1;

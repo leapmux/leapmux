@@ -3,6 +3,7 @@ package terminal
 import (
 	"context"
 	"errors"
+	"slices"
 
 	"github.com/leapmux/leapmux/util/procutil"
 )
@@ -173,4 +174,17 @@ func descendantPIDs(table *procutil.ProcessTable, root int32, limit int, report 
 		kept = append(kept, int32(pid))
 	}
 	return kept, total
+}
+
+func lifecycleDescendants(ctx context.Context, table *procutil.ProcessTable, shell int, starts map[int]int64) ([]procutil.ProcessIdentity, error) {
+	pids, _ := descendantPIDs(table, int32(shell), 0, reportsAsWork(shell, table.Name(ctx, shell)))
+	slices.Sort(pids)
+	out := make([]procutil.ProcessIdentity, 0, len(pids))
+	for _, pid := range pids {
+		if starts[int(pid)] <= 0 {
+			return nil, errors.New("a terminal process has no start time")
+		}
+		out = append(out, procutil.ProcessIdentity{PID: int(pid), StartTime: starts[int(pid)]})
+	}
+	return out, ctx.Err()
 }

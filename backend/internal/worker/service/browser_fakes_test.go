@@ -788,3 +788,13 @@ func (v *fakeBrowserViewer) snapshot() (browser.ViewSize, []uint64, bool) {
 	defer v.mu.Unlock()
 	return v.view, append([]uint64(nil), v.acks...), v.closed
 }
+
+func (f *fakeBrowserManager) LifecycleSessions() ([]browserSession, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	sessions := make([]browserSession, 0, len(f.sessions))
+	for _, s := range f.sessions {
+		sessions = append(sessions, s)
+	}
+	return sessions, f.sessionErr
+}

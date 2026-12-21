@@ -137,7 +137,17 @@ export interface KeyPinStoreOpts {
   confirmKeyPin: KeyPinConfirmFn
 }
 
+export function requireMatchingPin(expected: WorkerKeyPinSnapshot, actual: WorkerKeyPinSnapshot | undefined): void {
+  if (!expected.pin?.publicKeyHex || !actual?.pin
+    || actual.removalRevision !== expected.removalRevision
+    || expected.pin.firstSeen !== actual.pin.firstSeen
+    || expected.pin.publicKeyHex !== actual.pin.publicKeyHex) {
+    throw new KeyPinRejectedError('The Worker key changed or was removed. Verify it separately.')
+  }
+}
+
 interface KeyPinResolveOpts extends KeyPinStorageScope {
+  requiredPin?: WorkerKeyPinSnapshot
   identitySignal?: AbortSignal
   review?: boolean
   reviewExpectedPublicKeyHex?: string
@@ -195,7 +205,7 @@ export class KeyPinStore {
   async resolve(
     workerId: string,
     keyBundle: KeyPinKeyBundle,
-    { accountId = storageAccountId(), signal, identitySignal, review, reviewExpectedPublicKeyHex, firstContactReview, assertCurrent }: KeyPinResolveOpts = {},
+    { accountId = storageAccountId(), signal, identitySignal, review, reviewExpectedPublicKeyHex, firstContactReview, requiredPin, assertCurrent }: KeyPinResolveOpts = {},
   ): Promise<ResolvedKeyPin> {
     const registration = this.confirmation
     const storageScope = signal === undefined
@@ -206,6 +216,12 @@ export class KeyPinStore {
     const publicKeyHex = bytesToHex(compositeKeyBytes)
     const { pin, removalRevision } = await readWorkerKeyPin(workerId, storageScope)
     assertCurrent?.()
+
+    if (requiredPin) {
+      requireMatchingPin(requiredPin, { pin, removalRevision })
+      if (pin?.publicKeyHex !== publicKeyHex)
+        throw new KeyPinRejectedError('The announced Worker key differs from the verified key.')
+    }
 
     const result = {
       publicKeyHex,
@@ -243,6 +259,9 @@ export class KeyPinStore {
         }
       },
     }
+
+    if (requiredPin)
+      return result
 
     if (pin === null) {
       if (review && !firstContactReview)

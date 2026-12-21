@@ -15,15 +15,18 @@ import {
 } from '../../src/generated/contracts/desktop'
 import { EndDesktopSessionRequestSchema, EndDesktopSessionResponseSchema } from '../../src/generated/proto/leapmux/desktop/v1/frame_pb'
 import { test } from './fixtures'
-import { createWorkspaceViaAPI, deregisterWorkerViaAPI, freshAdminSessionViaAPI, getUserId, hubRequest, logoutViaAPI, openAgentViaAPI } from './helpers/api'
+import { createWorkspaceViaAPI, deregisterWorkerViaAPI, freshAdminSessionViaAPI, getUserId, hubRequest, listOnlineWorkerIDsViaAPI, logoutViaAPI, openAgentViaAPI } from './helpers/api'
 import { finishCleanup } from './helpers/cleanup'
+import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { cssAttributeValue } from './helpers/cssAttribute'
 import { installDesktopBridgeMock } from './helpers/desktopProxyMock'
+import { startDesktopSidecarFixture } from './helpers/desktopSidecarFixture'
 import { spawnRegisteredWorker } from './helpers/nativeWorker'
 import { stopProcess } from './helpers/process'
 import { createTestDirectory } from './helpers/runDirectory'
 import { createServerOutput } from './helpers/serverOutput'
-import { expandSidebarSection, loginViaToken, openWorkspace, PLATFORM_MOD, sidebarSectionHeader, waitForAgentStarted, workspaceRow, workspaceRowTitle } from './helpers/ui'
+import { waitForWorkerPin } from './helpers/storage'
+import { expandSidebarSection, loginViaToken, openAppAs, openWorkspace, PLATFORM_MOD, sidebarSectionHeader, waitForAgentStarted, workspaceRow, workspaceRowTitle } from './helpers/ui'
 import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
 import { createGitRepo } from './helpers/worktree'
 
@@ -819,6 +822,149 @@ async function emitDistributedQuitConfirm(page: Page, promptId: number, busyWork
 }
 
 test.describe('desktop Distributed local worker', () => {
+  test('stops the reviewed local instance once and preserves the remote shell through a bridge loss', async ({ page, browser, leapmuxServer: hub }) => {
+    const fixture = await startDesktopSidecarFixture({ distributedHubUrl: hub.hubUrl })
+    try {
+      await fixture.attachPage(page)
+      await page.goto(fixture.frontendUrl)
+      const preferences = async () => {
+        await page.getByTestId('app-menu-trigger').click()
+        await page.getByRole('menuitem', { name: 'Preferences…' }).click()
+        await page.getByTestId('preferences-nav-desktop').click()
+      }
+      const toggle = page.getByTestId('local-worker-toggle')
+      const id = page.getByTestId('local-worker-id')
+      await preferences()
+      await toggle.click()
+      await expect(id).toBeVisible()
+      const workerId = (await id.textContent())!.replace(/[()]/g, '')
+      expect(workerId).not.toBe(hub.workerId)
+      await page.keyboard.press('Escape')
+      const cli = await mintCLITokenForAdmin(hub)
+      const workspace = await createWorkspaceViaAPI(hub.hubUrl, hub.adminToken, 'Local work')
+      const terminal = async (worker: string, text: string) => {
+        const { id } = await runCLI(cli, [
+          'terminal',
+          'open',
+          '--workspace',
+          workspace,
+          '--worker',
+          worker,
+          '--command',
+          `export CHECK=42 && echo ${text}_$CHECK`,
+        ]) as { id: string }
+        await runCLI(cli, [
+          'terminal',
+          'wait',
+          id,
+          '--regex',
+          `^${text}_42$`,
+          '--timeout',
+          '20s',
+        ])
+        return id
+      }
+      await terminal(workerId, 'LOCAL')
+      const section = sidebarSectionHeader(page, 'workers')
+      await expandSidebarSection(section)
+      await page.locator('[data-testid="sidebar-connect-ssh"]:visible').first().click()
+      const ssh = page.getByTestId('ssh-host-dialog')
+      await expect(ssh).toBeVisible()
+      const picker = ssh.getByTestId('ssh-gateway-picker-trigger')
+      if (await picker.isVisible()) {
+        await picker.click()
+        await page.getByTestId(`ssh-gateway-option-${workerId}`).click()
+      }
+      await ssh.getByTestId(`ssh-config-host-${fixture.alias}`).click()
+      await ssh.getByText('Advanced options').click()
+      await ssh.getByRole('radio', { name: 'SSH bridge' }).click()
+      await ssh.getByTestId('ssh-host-save-connect').click()
+      await page.getByTestId('ssh-host-key-trust').click()
+      await expect(ssh).toBeHidden()
+      const remote = section.locator('[data-ssh-host-id][data-worker-id]:visible').filter({ hasText: fixture.alias })
+      await expect(remote.locator('[data-status="connected"]')).toBeVisible()
+      const remoteId = (await remote.getAttribute('data-worker-id'))!
+      const remoteShell = await terminal(remoteId, 'REMOTE')
+      const menu = async (target: Page) => {
+        await waitForWorkerPin(target, hub, workerId)
+        const workers = sidebarSectionHeader(target, 'workers')
+        await expandSidebarSection(workers)
+        const row = workers.locator(`[data-worker-id="${workerId}"]:visible`)
+        await row.hover()
+        await row.locator('button[aria-expanded]').click()
+        await expect(row).toContainText('Restart Desktop')
+        await expect(row.getByTestId('worker-menu-restart')).toBeDisabled()
+        return row.getByTestId('worker-menu-stop')
+      }
+      for (const desktop of [false, true]) {
+        const other = await browser.newPage({ baseURL: hub.hubUrl })
+        try {
+          if (desktop) {
+            await addDistributedDesktopMockInitScript(other, {
+              initialStatus: {
+                state: 'connected',
+                workerId,
+                enabled: true,
+                resetEpoch: 781,
+                instanceId: 'wrong-device',
+                errorMessage: '',
+              },
+            })
+          }
+          await openAppAs(other, hub.adminToken)
+          await expect(await menu(other)).toBeDisabled()
+          if (desktop)
+            expect((await readDistributedHarnessState(other)).setEnabledCalls).toEqual([])
+        }
+        finally {
+          await other.close()
+        }
+      }
+      const dialog = page.getByTestId('worker-lifecycle-dialog')
+      await (await menu(page)).click()
+      await expect(dialog).toContainText('1 SSH bridge')
+      await dialog.getByTestId('worker-lifecycle-cancel').click()
+      expect(fixture.reviewedStops()).toBe(0)
+      await (await menu(page)).click()
+      await dialog.getByTestId('worker-lifecycle-confirm').click()
+      await expect(dialog).toContainText('Worker stopped.')
+      expect(fixture.reviewedStops()).toBe(1)
+      await dialog.getByRole('button', { name: 'Done' }).click()
+      await expect.poll(() => listOnlineWorkerIDsViaAPI(hub.hubUrl, hub.adminToken)).not.toContain(remoteId)
+      expect(await listOnlineWorkerIDsViaAPI(hub.hubUrl, hub.adminToken)).toContain(hub.workerId)
+      await preferences()
+      await expect(toggle).not.toBeChecked()
+      await toggle.click()
+      await expect(id).toContainText(workerId)
+      await page.keyboard.press('Escape')
+      const saved = section.locator('[data-ssh-host-id]:visible').filter({ hasText: fixture.alias })
+      await expect(saved).toBeVisible()
+      await saved.hover()
+      await saved.locator('button[aria-expanded]').click()
+      await saved.getByTestId('worker-menu-connect-ssh').click()
+      await expect(remote.locator('[data-status="connected"]')).toBeVisible()
+      await runCLI(cli, [
+        'terminal',
+        'run',
+        remoteShell,
+        'echo SURVIVED_$CHECK',
+      ])
+      await runCLI(cli, [
+        'terminal',
+        'wait',
+        remoteShell,
+        '--regex',
+        '^SURVIVED_42$',
+        '--timeout',
+        '20s',
+      ])
+      expect(fixture.reviewedStops()).toBe(1)
+    }
+    finally {
+      await fixture.stop()
+    }
+  })
+
   test('wakes the displayed local Worker from both sidebar controls and reconciles a failed run', async ({ page, emptyWorkspace, leapmuxServer }, testInfo) => {
     const expectedUserId = await getUserId(leapmuxServer.hubUrl, leapmuxServer.adminToken)
     await loginViaToken(page, leapmuxServer.adminToken)

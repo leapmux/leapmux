@@ -61,7 +61,7 @@ Use boot startup, which runs even when nobody is logged in:
 leapmux daemon hub start --startup=boot
 ```
 
-Boot startup asks for `sudo` to install the service unit; LeapMux still runs as your account.
+Linux checks for a graphical session before stopping the old instance. Boot startup requires `sudo` to start even an installed unit, and to install or remove it. The service runs as your account.
 
 ### Script fails on noninteractive setup
 
@@ -78,6 +78,8 @@ Pass both flags explicitly:
 leapmux daemon worker start --startup=boot --yes
 ```
 
+`--yes` cannot supply an account password, grant a logon right or approve elevation. Prepare OS permissions separately. If authorization fails before shutdown, the old instance stays up. If a grant expires after shutdown begins, the noninteractive command can fail and leave the instance stopped. Check status before starting it again.
+
 ### Service fails after Windows password change
 
 **Symptom**
@@ -87,7 +89,7 @@ leapmux daemon worker start --startup=boot --yes
 Windows stores a copy of your account password to launch the scheduled task or service, and that stored password is now stale.
 
 **Fix**
-Run `leapmux daemon <mode> enable` and enter your new Windows password when prompted.
+Check `status` first. Stop a running instance before repair. Run `leapmux daemon <mode> enable` and enter your new Windows password when prompted. Approve the required batch or service logon right if appropriate. Start the same instance. An unchanged definition alone cannot establish that Windows still accepts its saved password.
 
 ### Service definition missing or modified
 
@@ -109,7 +111,7 @@ Run `leapmux daemon <mode> enable` to rewrite the native service entry from the 
 The instance did not finish closing databases and stopping agents within `--timeout` (3 minutes by default).
 
 **Fix**
-Run `leapmux daemon <mode> status` until it reports `stopped`, or pass a longer `--timeout` to `stop`.
+Run `leapmux daemon <mode> status` and `leapmux daemon <mode> logs` with the original `--config` and `--data-dir`. A timeout ends the wait. Shutdown can continue. Verify which instance is running before retrying. If shutdown finished and startup failed, correct the reported cause and run `start` with the same selectors.
 
 ### Command refuses while instance is running
 

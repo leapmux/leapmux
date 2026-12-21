@@ -37,6 +37,7 @@ import {
 } from './channel.test-support'
 import { ChannelError } from './channelError'
 import { frameAssociatedData } from './channelFraming'
+import { readWorkerKeyPin } from './keyPinStore'
 
 function sealWorker(session: Session, channelId: string, correlationId: bigint, flags: number, plaintext: Uint8Array): Uint8Array {
   return session.send.encrypt(frameAssociatedData(channelId, correlationId, flags), plaintext)
@@ -301,6 +302,45 @@ describe('ChannelManager callWorker', () => {
   const h = new ChannelManagerTestHarness()
   beforeEach(() => h.setup())
   afterEach(() => h.teardown())
+
+  it('waits 90 seconds for a single pinned Stage response while a control call times out', async () => {
+    const channelId = await h.openTestChannel('w1')
+    const pin = await readWorkerKeyPin('w1')
+    const guard = vi.fn()
+    const method = WorkerSystemService.method.stageSshWorkerRefresh
+    const sent = h.mockWs.sent.length
+    await expect(h.mgr.callWorker('w1', method, {}, {
+      existingOnly: true,
+      requiredPin: { ...pin, removalRevision: pin.removalRevision + 1 },
+    })).rejects.toThrow()
+    expect(h.mockWs.sent).toHaveLength(sent)
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout'],
+    })
+    try {
+      const response = h.mgr.callWorker('w1', method, {}, {
+        requiredPin: pin,
+        existingOnly: true,
+        waitWhileConnected: true,
+        assertBeforeSend: guard,
+      })
+      await vi.waitFor(() => expect(guard).toHaveBeenCalledOnce())
+      await h.settle()
+      const frame = decodeWireMessage(h.mockWs.sent.at(-1)!)
+      const timed = expect(h.mgr.callWorker('w1', WorkerSystemService.method.ping, {}, { timeoutMs: 1000 })).rejects.toThrow()
+      await h.settle()
+      await vi.advanceTimersByTimeAsync(90000)
+      await timed
+      await h.sendResponseFromWorker(channelId, Number(frame.correlationId), toBinary(method.output, create(method.output, {
+        build: { version: 'verified' },
+      })))
+      expect((await response).build?.version).toBe('verified')
+      expect(guard).toHaveBeenCalledOnce()
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
 
   it('keeps encrypted RPC requests, replies, and failures private in debug logs', async () => {
     await h.openTestChannel('w1')

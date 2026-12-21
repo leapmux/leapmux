@@ -40,6 +40,18 @@ func observeLifecycleModeWithController(ctx context.Context, configuration *life
 	}
 	status, nativeErr := reconcileNativeStatus(ctx, configuration.role, configuration.dataDirectory, status, newController)
 	observeErr = errors.Join(observeErr, nativeErr)
+	if configuration.role == lifecycle.RoleWorker && observeErr == nil && (status.Process.State == lifecycle.ProcessStopped || status.Process.State == lifecycle.ProcessFailed || status.Process.State == lifecycle.ProcessStarting) {
+		supervised, err := lifecycle.ProbeLockAt(lifecycle.PathsOf(configuration.dataDirectory).WorkerSupervisorLock())
+		if err != nil {
+			return status, err
+		}
+		if supervised {
+			status.Process = lifecycle.ProcessStatus{State: lifecycle.ProcessStarting}
+			status.Readiness = new(lifecycle.ReadinessStarting)
+			status.Attempt = lifecycle.AttemptStatus{}
+			status.URL = nil
+		}
+	}
 	if status.Process.State == lifecycle.ProcessFailed {
 		if status.Attempt.Error != nil {
 			status.Diagnostics = append(status.Diagnostics, lifecycle.Diagnostic{

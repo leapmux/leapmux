@@ -16,6 +16,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leapmux/leapmux/channelwire"
+	rpc "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/locallisten"
+	"github.com/leapmux/leapmux/sshworker"
+	"github.com/leapmux/leapmux/tunnel"
+	"google.golang.org/protobuf/proto"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -385,7 +392,7 @@ func TestSshE2E_ZeroInstallBootstrapAllFeaturesAndStandaloneEphemeral(t *testing
 	assert.Equal(t, termTabID, survivingTerm["id"])
 	assert.Equal(t, "persistent-ssh-term", survivingTerm["title"])
 
-	// Record persistent Hub state.json mtime/bytes before standalone ephemeral runs.
+	// Record persistent Hub credentials.json bytes before standalone ephemeral runs.
 	hubsDir := filepath.Join(remoteHome, ".local", "share", "leapmux", "ssh-worker", "hubs")
 	var persistentStatePath string
 	var persistentStateBefore []byte
@@ -396,7 +403,7 @@ func TestSshE2E_ZeroInstallBootstrapAllFeaturesAndStandaloneEphemeral(t *testing
 		}
 		return nil
 	}))
-	require.NotEmpty(t, persistentStatePath, "persistent SSH Worker must write state.json under hubs/")
+	require.NotEmpty(t, persistentStatePath, "persistent SSH Worker must write credentials.json under hubs/")
 	require.NotEmpty(t, persistentStateBefore)
 
 	// 9. Standalone Ephemeral --ssh with NO Hub configured or running!
@@ -508,11 +515,11 @@ func TestSshE2E_ZeroInstallBootstrapAllFeaturesAndStandaloneEphemeral(t *testing
 	assert.Contains(t, mismatch.Error.Hints, ephemeralHubEnded)
 	assert.NotContains(t, mismatchOut+mismatchErr, "leapmux agent")
 
-	// Persistent state.json must be completely untouched, standalone ssh-hosts.json
+	// Persistent credentials.json must be completely untouched, standalone ssh-hosts.json
 	// must stay isolated from LEAPMUX_CONTROL_CONFIG_DIR, and remote ephemeral/<run-id> cleaned up.
 	persistentStateAfter, err := os.ReadFile(persistentStatePath)
 	require.NoError(t, err)
-	assert.Equal(t, persistentStateBefore, persistentStateAfter, "ephemeral CLI run must not touch persistent state.json")
+	assert.Equal(t, persistentStateBefore, persistentStateAfter, "ephemeral CLI run must not touch persistent credentials.json")
 
 	_, statErr := os.Stat(filepath.Join(ephemCfgDir, "ssh-hosts.json"))
 	assert.True(t, os.IsNotExist(statErr), "ephemeral CLI run must not create ssh-hosts.json under LEAPMUX_CONTROL_CONFIG_DIR (got err=%v)", statErr)
@@ -523,6 +530,117 @@ func TestSshE2E_ZeroInstallBootstrapAllFeaturesAndStandaloneEphemeral(t *testing
 			assert.False(t, strings.HasPrefix(e.Name(), "ephem-"), "ephemeral run directory %q was not cleaned up", e.Name())
 		}
 	}
+
+	// Exercise Connect through the CLI's local manager against this isolated
+	// Hub. The private dialer keeps the fixture off the workstation network.
+	t.Run("local CLI supervisor", func(t *testing.T) {
+		mgr, err := control.NewLocalSshManager(hc, control.NewLocalSshHostStore(filepath.Join(t.TempDir(), "ssh-hosts.json")))
+		require.NoError(t, err)
+		mgr.DialPipe, err = locallisten.Dialer(listenURL)
+		require.NoError(t, err)
+		options := control.LocalConnectOptions{Config: &leapmuxv1.SshHostConfig{Target: alias, TransportMode: leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_BRIDGE}, WaitOnline: true, OverrideBinaryPath: os.Args[0]}
+		first, closeFirst, err := mgr.StartBridge(t.Context(), options, true)
+		require.NoError(t, err)
+		require.NoError(t, closeFirst())
+		t.Cleanup(func() { assert.NoError(t, mgr.StopRemoteWorker(context.Background(), first)) })
+		for _, refresh := range []bool{true, false} {
+			options.RestartWorker = true
+			options.RefreshBinary = refresh
+			updated, finish, err := mgr.StartBridge(t.Context(), options, true)
+			require.NoError(t, err)
+			require.Equal(t, first.WorkerId, updated.WorkerId)
+			require.NoError(t, finish())
+		}
+	})
+
+	t.Run("reviewed SSH restart and pause", func(t *testing.T) {
+		t.Setenv("LEAPMUX_CONTROL_CONFIG_DIR", cliConfigDir)
+		ctx := t.Context()
+		call := func(ch *tunnel.Channel, method string, in, out proto.Message) {
+			t.Helper()
+			payload, err := proto.Marshal(in)
+			require.NoError(t, err)
+			op, cancel := context.WithTimeout(ctx, 4*time.Minute)
+			defer cancel()
+			resp, err := ch.CallRPC(op, method, payload)
+			require.NoError(t, err)
+			require.NoError(t, channelwire.ErrorOf(resp.GetError()))
+			require.NoError(t, proto.Unmarshal(resp.GetPayload(), out))
+		}
+		for _, action := range []leapmuxv1.WorkerLifecycleAction{
+			leapmuxv1.WorkerLifecycleAction_WORKER_LIFECYCLE_ACTION_REFRESH_AND_RESTART,
+			leapmuxv1.WorkerLifecycleAction_WORKER_LIFECYCLE_ACTION_RESTART,
+			leapmuxv1.WorkerLifecycleAction_WORKER_LIFECYCLE_ACTION_STOP,
+		} {
+			gateway, err := hc.OpenE2EEChannel(ctx, ctx, localGatewayWorkerID)
+			require.NoError(t, err)
+			var listing leapmuxv1.ListSshHostsResponse
+			call(gateway, rpc.SshHostServiceListSshHostsProcedure, &leapmuxv1.ListSshHostsRequest{}, &listing)
+			require.Len(t, listing.Hosts, 1)
+			host := listing.Hosts[0]
+			require.Equal(t, workerID, host.WorkerId)
+			remote, err := hc.OpenE2EEChannel(ctx, ctx, workerID)
+			require.NoError(t, err)
+			var info leapmuxv1.GetWorkerSystemInfoResponse
+			call(remote, rpc.WorkerSystemServiceGetWorkerSystemInfoProcedure, &leapmuxv1.GetWorkerSystemInfoRequest{}, &info)
+			require.Equal(t, leapmuxv1.WorkerLaunchKind_WORKER_LAUNCH_KIND_SSH, info.LaunchKind)
+			target := &leapmuxv1.SshWorkerLifecycleTarget{HostId: host.Id, Config: host.Config, WorkerId: workerID, AttemptId: info.AttemptId, RuntimeId: host.Status.RuntimeId, Generation: host.Status.Generation}
+			apply := &leapmuxv1.ApplySshWorkerLifecycleRequest{Target: target, Action: action}
+			if action == leapmuxv1.WorkerLifecycleAction_WORKER_LIFECYCLE_ACTION_REFRESH_AND_RESTART {
+				for _, stage := range []string{"00000000000000010000111122223333", "00000000000000020000111122223333"} {
+					var staged leapmuxv1.StageSshWorkerRefreshResponse
+					call(gateway, rpc.WorkerSystemServiceStageSshWorkerRefreshProcedure, &leapmuxv1.StageSshWorkerRefreshRequest{Target: target, StageId: stage}, &staged)
+					require.NotNil(t, staged.Build)
+					if strings.HasPrefix(stage, "0000000000000001") {
+						call(gateway, rpc.WorkerSystemServiceDiscardSshWorkerRefreshProcedure, &leapmuxv1.DiscardSshWorkerRefreshRequest{HostId: host.Id, StageId: stage}, &leapmuxv1.DiscardSshWorkerRefreshResponse{})
+						remaining, err := filepath.Glob(filepath.Join(filepath.Dir(hubsDir), ".refresh-*"))
+						require.NoError(t, err)
+						require.Empty(t, remaining)
+					} else {
+						apply.StageId = stage
+						apply.RefreshBuild = staged.Build
+					}
+				}
+			}
+			var review leapmuxv1.ReviewWorkerLifecycleResponse
+			call(remote, rpc.WorkerSystemServiceReviewWorkerLifecycleProcedure, &leapmuxv1.ReviewWorkerLifecycleRequest{AttemptId: info.AttemptId, Action: action, StageId: apply.StageId}, &review)
+			apply.ReviewId = review.ReviewId
+			var result leapmuxv1.ApplySshWorkerLifecycleResponse
+			call(gateway, rpc.WorkerSystemServiceApplySshWorkerLifecycleProcedure, apply, &result)
+			remote.Close()
+			gateway.Close()
+			if action == leapmuxv1.WorkerLifecycleAction_WORKER_LIFECYCLE_ACTION_STOP {
+				require.Equal(t, leapmuxv1.WorkerLifecycleOutcome_WORKER_LIFECYCLE_OUTCOME_STOPPED, result.Outcome)
+				dir := filepath.Dir(persistentStatePath)
+				marker := filepath.Join(dir, "lifecycle", "ssh-paused.json")
+				require.FileExists(t, marker)
+				env := sshworker.BootstrapEnvelope{TransportMode: "automatic_bridge", HubKey: filepath.Base(dir), RemoteDataDir: filepath.Dir(hubsDir)}
+				data, err := json.Marshal(env)
+				require.NoError(t, err)
+				err = sshworker.RunRemoteBridge(ctx, bytes.NewReader(append(data, '\n')), io.Discard, sshworker.RemoteBridgeOptions{})
+				require.ErrorIs(t, err, sshworker.ErrWorkerPaused)
+				require.FileExists(t, marker)
+				require.Equal(t, workerID, runCLIJSON(t, []string{"ssh", "connect", alias}, baseEnv...)["worker_id"])
+				require.NoFileExists(t, marker)
+				continue
+			}
+			require.Equal(t, leapmuxv1.WorkerLifecycleOutcome_WORKER_LIFECYCLE_OUTCOME_ACCEPTED, result.Outcome)
+			require.NotEqual(t, info.AttemptId, result.ReplacementAttemptId)
+			var replacement *tunnel.Channel
+			require.Eventually(t, func() bool {
+				replacement, err = hc.OpenE2EEChannel(ctx, ctx, workerID)
+				return err == nil
+			}, 30*time.Second, 100*time.Millisecond)
+			var current leapmuxv1.GetWorkerSystemInfoResponse
+			call(replacement, rpc.WorkerSystemServiceGetWorkerSystemInfoProcedure, &leapmuxv1.GetWorkerSystemInfoRequest{}, &current)
+			replacement.Close()
+			require.Equal(t, result.ReplacementAttemptId, current.AttemptId)
+			require.Equal(t, review.OperationId, current.RestartOperationId)
+		}
+		for _, args := range [][]string{{"ssh", "update", alias, "--restart-only"}, {"ssh", "update", alias}} {
+			require.Equal(t, workerID, runCLIJSON(t, args, baseEnv...)["worker_id"])
+		}
+	})
 
 	// Cleanly stop the persistent remote SSH Worker before test teardown.
 	_ = runCLIJSON(t, []string{"ssh", "remove", alias, "--stop-worker"}, baseEnv...)

@@ -1171,15 +1171,23 @@ func (a *App) SetLocalWorkerEnabled(ctx context.Context, req *desktoppb.SetLocal
 	if err != nil {
 		return nil, err
 	}
-	status, err := mgr.SetLocalWorkerEnabled(
-		ctx,
-		connection.ctx,
-		a.ctx,
-		connection.proxy,
-		req.GetExpectedUserId(),
-		req.GetResetEpoch(),
-		req.GetEnabled(),
-	)
+	var status *desktoppb.LocalWorkerStatus
+	if guard := req.GetStopReview(); guard != nil {
+		if req.GetEnabled() {
+			return nil, errors.New("a stop review cannot enable a Worker")
+		}
+		status, err = mgr.DisableReviewedWorker(ctx, connection.ctx, a.ctx, connection.proxy, req.GetExpectedUserId(), req.GetResetEpoch(), guard)
+	} else {
+		status, err = mgr.SetLocalWorkerEnabled(
+			ctx,
+			connection.ctx,
+			a.ctx,
+			connection.proxy,
+			req.GetExpectedUserId(),
+			req.GetResetEpoch(),
+			req.GetEnabled(),
+		)
+	}
 	if err != nil {
 		return nil, err
 	}

@@ -9,15 +9,17 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/leapmux/leapmux/internal/strictjson"
 	"github.com/leapmux/leapmux/locallisten"
 	"github.com/leapmux/leapmux/util/atomicfile"
 )
 
-// The control protocol's two operations and their shapes. Every request
+// The control protocol's operations and their shapes. Every request
 // authenticates with the per-run bearer token in control.token; the
 // lifecycle operations never ride the Hub's network listeners.
 const (
@@ -122,6 +124,7 @@ func serveControl(record RuntimeRecord, token string, reporter Reporter) (*contr
 	mux := http.NewServeMux()
 	mux.HandleFunc(controlStatusPath, s.handleStatus)
 	mux.HandleFunc(controlStopPath, s.handleStop)
+	mux.HandleFunc(workerLifecyclePath, s.handleWorkerLifecycle)
 	mux.HandleFunc(controlReconnectPath, s.handleReconnect)
 	s.httpSrv = &http.Server{Handler: mux, ReadHeaderTimeout: controlReadHeaderTimeout}
 	go func() { _ = s.httpSrv.Serve(ln) }()
@@ -284,4 +287,71 @@ func writeControlJSON(w http.ResponseWriter, code int, body any) {
 // controlRefuse emits the error shape every refusal shares.
 func controlRefuse(w http.ResponseWriter, code int, message string) {
 	writeControlJSON(w, code, map[string]string{"error": message})
+}
+
+const workerLifecyclePath = "/v1/worker-lifecycle"
+
+type WorkerLifecycleRequest struct {
+	InstanceID string `json:"instance_id"`
+	AttemptID  string `json:"attempt_id"`
+	WorkerID   string `json:"worker_id"`
+	ReviewID   string `json:"review_id"`
+	Action     string `json:"action"`
+	StageID    string `json:"stage_id"`
+	Probe      bool   `json:"probe"`
+}
+
+type WorkerLifecycleResponse struct {
+	Accepted    bool   `json:"accepted,omitempty"`
+	AttemptID   string `json:"attempt_id,omitempty"`
+	OperationID string `json:"operation_id,omitempty"`
+	Executable  string `json:"executable"`
+}
+
+var ErrReviewRefused = errors.New("the Worker refused the lifecycle review")
+
+func (s *controlServer) handleWorkerLifecycle(w http.ResponseWriter, r *http.Request) {
+	attempt, body, ok := s.parseControlAttemptRequest(w, r, "Worker lifecycle")
+	if !ok {
+		return
+	}
+	var req WorkerLifecycleRequest
+	if err := strictjson.Decode(body, &req); err != nil || attempt == "" || req.WorkerID == "" || req.ReviewID == "" || req.Probe && req.Action != "restart" ||
+		(req.Action != "stop" && req.Action != "restart" && req.Action != "refresh_and_restart") || (req.Action == "refresh_and_restart") != (req.StageID != "") {
+		controlRefuse(w, http.StatusBadRequest, "invalid Worker lifecycle request")
+		return
+	}
+	runtime, ok := s.reporter.(*Runtime)
+	if !ok || s.liveID.Mode != RoleWorker {
+		controlRefuse(w, http.StatusNotImplemented, "this instance cannot accept SSH Worker operations")
+		return
+	}
+	runtime.workerLifecycleMu.RLock()
+	verify := runtime.workerLifecycle
+	runtime.workerLifecycleMu.RUnlock()
+	if verify == nil {
+		controlRefuse(w, http.StatusNotImplemented, "this Worker is not managed through SSH")
+		return
+	}
+	registration := runtime.Status().Registration
+	if runtime.StopRequested() || registration.WorkerID == nil || *registration.WorkerID != req.WorkerID || registration.State != RegistrationRegistered {
+		controlRefuse(w, http.StatusConflict, "the Worker registration changed")
+		return
+	}
+	reply, err := verify(r.Context(), req)
+	if err != nil {
+		controlRefuse(w, http.StatusConflict, "the Worker review changed or expired")
+		return
+	}
+	if reply.Accepted && !req.Probe {
+		defer runtime.RequestStop()
+	}
+	data, err := json.Marshal(reply)
+	if err != nil {
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+	_, _ = w.Write(data)
+	_ = http.NewResponseController(w).Flush()
 }

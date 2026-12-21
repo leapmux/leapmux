@@ -22,6 +22,8 @@ You supply the Hub URL once during registration:
 leapmux daemon worker register --hub https://hub.example.com --registration-key <key>
 ```
 
+In scripts, pass `--registration-key-stdin` in place of `--registration-key <key>`. Supply one key through a private pipe or file and close the input. This keeps the key out of process arguments. The command refuses interactive terminal input for this flag.
+
 Supported `--hub` URL forms:
 
 | Form | Example | When to use |
@@ -151,6 +153,25 @@ When the Hub reports an offline Worker online again, this client retries any wai
 **Revocation vs. transient errors:** If the Hub reports that the Worker was deregistered or deleted, a standalone Worker clears its local credentials and exits. If the Hub refuses the Worker's pinned public keys, the Worker stops and keeps its state. For other refusals (such as proxy `401`/`403` errors), the Worker keeps retrying.
 {{< /callout >}}
 
+## Stop or restart one Worker
+
+Open the registered Worker’s menu in **Workers**. As its owner, choose **Restart Worker…** or **Stop Worker…**. Review the affected tabs across all workspaces. Cancel if any work must continue. You cannot exclude a tab. A changed sample requires a fresh review. Work that starts during shutdown can also stop.
+
+Agents, shells and browser sessions can end. Registration, saved credentials, key pins, tabs and saved history remain. Restarting a gateway interrupts its SSH bridges. Work on the remote hosts can continue. Restarting the remote Worker itself ends that work. **Restart Hermes Gateway…** controls a separate service.
+
+A standalone restart loads the installed executable under the same unprivileged supervisor. A disconnected channel alone cannot establish that the process exited. LeapMux confirms a restart only after the matching replacement reconnects. If the result is unconfirmed, check status and logs on the host before another request.
+
+| Worker | Availability and recovery |
+| --- | --- |
+| Login or boot service | Stop leaves automatic startup configured. Run `leapmux daemon worker start` on the host with the same selectors, or wait for the next eligible login or boot. |
+| Foreground | Stop ends the command. Run the original command again. An external manager may restart it automatically. |
+| Official container | Use the container manager to stop or change images. |
+| Durable SSH | Verify the live Worker and gateway. Use [Connect SSH](/docs/using/ssh-hosts/#disconnect-reconnect-and-remove) to resume after Stop. |
+| Desktop Distributed | Stop on the owning device only. Re-enable it in **Preferences → Desktop**. Restart Desktop to replace its process. |
+| Solo, Desktop Solo or Dev | Manage the combined instance separately. The Hub shares its process with the Worker. |
+
+If the Worker is offline, privileged, temporary or cannot be verified, use the host controls or restore a verified connection first. A saved SSH host alone cannot authorize a Worker operation.
+
 ## Restarting a Hermes gateway
 
 **A gateway restart affects every served profile.** It can stop chats, bots and jobs outside LeapMux. Other clients may need to reconnect. On Linux, the service's shared cleanup can also stop commands and service processes left by other exited Hermes gateways under the same OS account. The warning identifies the selected Workers with that cleanup.
@@ -172,7 +193,7 @@ If the connection drops after approval, restart may still happen. LeapMux report
 
 Deregistering tells the Hub to forget the Worker and terminate every active workspace tab and terminal running on it.
 
-{{< screenshot src="worker-context-menu" alt="LeapMux Workers sidebar context menu for gpu-devbox showing version information, Restart Hermes Gateway and Deregister" caption="Open a Worker's context menu in the left sidebar to inspect its version, review a Hermes gateway restart, or deregister it (LeapMux Desktop also exposes tunnel controls here)." >}}
+{{< screenshot src="worker-context-menu" alt="LeapMux Workers sidebar context menu for gpu-devbox showing Restart Worker, Stop Worker and Deregister" caption="Stop or restart a Worker without deregistering it. Deregister removes the registration." >}}
 
 - **From the web app:** open the Worker's context menu and select **Deregister...** (for SSH-hosted Workers, this action is replaced by **Remove SSH host...**, which deregisters the linked Worker by default unless you clear **Deregister linked LeapMux Worker**).
 - **As an administrator over RPC:**

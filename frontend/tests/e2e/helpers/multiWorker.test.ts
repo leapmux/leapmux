@@ -69,6 +69,9 @@ beforeEach(() => {
     // on its own before the worker it registers for is spawned.
     if (args[0] === 'daemon' && args[1] === 'worker' && args[2] === 'register') {
       const registerStub = createProcessStub({ pid: 900 + children.length })
+      Object.assign(registerStub.emitter, {
+        stdin: new PassThrough(),
+      })
       queueMicrotask(() => {
         registerStub.emitter.exitCode = 0
         registerStub.emitter.emit('exit', 0, null)

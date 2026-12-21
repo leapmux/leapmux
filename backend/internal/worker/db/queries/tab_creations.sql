@@ -50,6 +50,17 @@ WHERE tab_creations.user_id = ? AND tab_creations.worker_id = ? AND tab_creation
 UPDATE tab_creations SET cancel_admitted = TRUE
 WHERE user_id = ? AND worker_id = ? AND tab_id = ? AND state = ?;
 
+-- name: ListLifecycleTerminalOwners :many
+SELECT c.tab_id, c.user_id, c.worker_id, c.state, c.teardown_pending
+FROM tab_creations c JOIN terminals t ON t.id = c.tab_id
+WHERE c.tab_type = sqlc.arg(tab_type) AND t.closed_at IS NULL;
+
+-- name: ListLifecycleAgentCreations :many
+SELECT tab_id, publication_payload, state, teardown_pending
+FROM tab_creations
+WHERE user_id = sqlc.arg(user_id) AND worker_id = sqlc.arg(worker_id)
+  AND tab_type = sqlc.arg(tab_type) AND tab_id IN (sqlc.slice('ids'));
+
 -- name: ListTabInventoryExclusions :many
 SELECT tab_type, tab_id FROM tab_creations
 WHERE user_id = sqlc.arg(user_id) AND worker_id = sqlc.arg(worker_id)

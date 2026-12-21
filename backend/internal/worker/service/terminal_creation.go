@@ -203,6 +203,7 @@ func (svc *Service) prepareTerminalCreation(ctx context.Context, caller channel.
 	if isQuake {
 		var ok bool
 		startupCtx, startupHandle, ok = svc.registerQuakeTerminal(sender, QuakeTerminal{
+			OwnerID:       caller.UserID,
 			ID:            terminalID,
 			WorkingDir:    plan.PlannedWorkingDir,
 			ShellStartDir: shellStartDir,

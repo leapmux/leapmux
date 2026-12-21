@@ -138,7 +138,7 @@ func TestConfigurationFailureIsRepairable(t *testing.T) {
 
 		err := c.Apply(context.Background(), testSpec())
 		require.ErrorIs(t, err, context.Canceled)
-		assert.Equal(t, []string{"install"}, mgr.recorded(),
+		assert.Equal(t, []string{"inspect", "install"}, mgr.recorded(),
 			"nothing beyond the denied install ran")
 	})
 
@@ -202,9 +202,8 @@ func TestConfigurationValidationPrecedesPublication(t *testing.T) {
 		invalid.Startup = "invalid"
 		require.NoError(t, controller.SaveSpec(invalid))
 		require.NotPanics(t, func() {
-			change, err := controller.Preview(t.Context(), testSpec())
-			require.NoError(t, err)
-			assert.Contains(t, strings.Join(change.Changes, "\n"), "Repair")
+			_, err := controller.Preview(t.Context(), testSpec())
+			require.ErrorContains(t, err, "repair the previous startup mode")
 		})
 		assert.Empty(t, manager.recorded())
 	})
@@ -270,7 +269,7 @@ func TestStartupModeChangeIsRecoverable(t *testing.T) {
 					assert.NotContains(t, manager.recorded(), "install")
 				} else {
 					assert.Equal(t, desired, *saved)
-					assert.Equal(t, []string{"inspect", "remove", "install"}, manager.recorded())
+					assert.Equal(t, []string{"inspect", "inspect", "remove", "install"}, manager.recorded())
 				}
 			})
 		}
@@ -471,5 +470,164 @@ func TestNativeRemovalIgnoresBrokenRuntimeSelectors(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestApplyProtectsNativeIdentity(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{"account", "role", "instance", "directory", "live drift", "live identical", "live without spec", "boot removal"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			manager := &recordingManager{}
+			controller, saved := newTestController(t, manager)
+			desired := testSpec()
+			old := desired
+			switch scenario {
+			case "account":
+				old.AccountID = "502"
+			case "role":
+				old.Mode = lifecycle.RoleHub
+			case "instance":
+				old.InstanceID = "another"
+			case "directory":
+				old.DataDirectory = filepath.Join(old.DataDirectory, "other")
+			case "boot removal":
+				old.Startup = lifecycle.StartupBoot
+			default:
+				manager.inspectResult = NativeStatus{Installed: true, Running: true, DefinitionMatches: scenario == "live identical"}
+			}
+			if scenario != "live without spec" {
+				require.NoError(t, controller.SaveSpec(old))
+			}
+			change, err := controller.Preview(t.Context(), desired)
+			if scenario == "boot removal" {
+				require.NoError(t, err)
+				assert.True(t, change.RequiresElevation)
+				assert.Contains(t, change.ElevationReason, "remove")
+				return
+			}
+			if !strings.HasPrefix(scenario, "live") {
+				assert.Error(t, err)
+			}
+			err = controller.Apply(t.Context(), desired)
+			if scenario == "live identical" {
+				require.NoError(t, err)
+			} else {
+				assert.Error(t, err)
+			}
+			assert.NotContains(t, manager.recorded(), "install")
+			assert.NotContains(t, manager.recorded(), "remove")
+			if scenario == "live without spec" {
+				assert.Empty(t, *saved)
+			} else {
+				assert.Equal(t, old, *saved)
+			}
+		})
+	}
+}
+
+func TestPreparedStartScope(t *testing.T) {
+	t.Parallel()
+	for _, scenario := range []string{"arguments", "environment", "environment file", "remove failure", "install failure", "success"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			ctx := t.Context()
+			mgr := &recordingManager{}
+			controller, _ := newTestController(t, mgr)
+			old := testSpec()
+			require.NoError(t, controller.SaveSpec(old))
+			desired := LaunchSpec(old)
+			desired.Startup = lifecycle.StartupBoot
+			desired.RuntimeArguments = []string{"--log-level", "info"}
+			desired.RuntimeEnvironment = map[string]string{"COLOR": "auto"}
+			file := filepath.Join(t.TempDir(), "environment.yaml")
+			require.NoError(t, os.WriteFile(file, []byte("EDITOR: vi\n"), 0o600))
+			desired.EnvironmentFile = &file
+			prepared, closeStart, err := controller.PrepareStart(ctx, StartPreparation{Desired: desired, Configure: true, Running: true})
+			require.NoError(t, err)
+			require.NoError(t, prepared.RecheckStart(ctx))
+			manager := prepared.Manager
+			require.ErrorIs(t, manager.Start(ctx, desired), errUnprepared)
+			require.ErrorIs(t, manager.Install(ctx, desired), errUnprepared)
+			require.ErrorIs(t, manager.Stop(ctx, LaunchSpec(old)), errUnprepared)
+			require.Empty(t, mgr.recorded())
+			if scenario == "remove failure" {
+				mgr.removeErr = assert.AnError
+			}
+			err = manager.Remove(ctx, LaunchSpec(old))
+			require.ErrorIs(t, manager.Remove(ctx, LaunchSpec(old)), errUnprepared)
+			switch scenario {
+			case "arguments":
+				desired.RuntimeArguments[1] = "debug"
+			case "environment":
+				desired.RuntimeEnvironment["COLOR"] = "never"
+			case "environment file":
+				file += ".different"
+			case "install failure":
+				mgr.installErr = assert.AnError
+			}
+			if scenario == "remove failure" {
+				require.ErrorIs(t, err, assert.AnError)
+			} else {
+				require.NoError(t, err)
+			}
+			err = manager.Install(ctx, desired)
+			switch scenario {
+			case "success":
+				require.NoError(t, err)
+				require.NoError(t, manager.Start(ctx, desired))
+				require.Equal(t, []string{"remove", "install", "start"}, mgr.recorded())
+			case "install failure":
+				require.ErrorIs(t, err, assert.AnError)
+				require.Equal(t, []string{"remove", "install"}, mgr.recorded())
+			default:
+				require.ErrorIs(t, err, errUnprepared)
+				require.Equal(t, []string{"remove"}, mgr.recorded())
+			}
+			require.ErrorIs(t, manager.Start(ctx, desired), errUnprepared)
+			require.NoError(t, closeStart())
+			require.ErrorIs(t, prepared.RecheckStart(ctx), errUnprepared)
+			require.ErrorIs(t, manager.Install(ctx, desired), errUnprepared)
+		})
+	}
+}
+
+func TestPreparedControllerRejectsChangedPlan(t *testing.T) {
+	t.Parallel()
+	for _, reason := range []string{"new selection", "old selection", "closed", "start only"} {
+		t.Run(reason, func(t *testing.T) {
+			t.Parallel()
+			mgr := &recordingManager{}
+			c, saved := newTestController(t, mgr)
+			old := testSpec()
+			require.NoError(t, c.SaveSpec(old))
+			desired := old
+			desired.Startup = lifecycle.StartupBoot
+			if reason == "start only" {
+				desired = old
+			}
+			prepared, closeStart, err := c.PrepareStart(t.Context(), StartPreparation{Desired: LaunchSpec(desired), Configure: reason != "start only"})
+			require.NoError(t, err)
+			if reason == "closed" {
+				require.NoError(t, closeStart())
+			} else {
+				t.Cleanup(func() { require.NoError(t, closeStart()) })
+			}
+			if reason == "new selection" {
+				desired.RuntimeArguments = []string{"--log-level", "debug"}
+			}
+			if reason == "old selection" {
+				old.Startup = desired.Startup
+				require.NoError(t, c.SaveSpec(old))
+			}
+			saves := 0
+			save := prepared.SaveSpec
+			prepared.SaveSpec = func(next lifecycle.ServiceSpec) error { saves++; return save(next) }
+			require.ErrorIs(t, prepared.Apply(t.Context(), desired), errUnprepared)
+			assert.Zero(t, saves)
+			assert.Equal(t, old, *saved)
+			assert.NotContains(t, mgr.recorded(), "remove")
+			assert.NotContains(t, mgr.recorded(), "install")
+		})
 	}
 }

@@ -312,6 +312,22 @@ func TestSingleSessionDownloadFailureFallsThroughToUpload(t *testing.T) {
 	require.NoError(t, proc.Wait())
 
 	assert.Equal(t, int32(1), srv.AuthAttempts(), "probe + failed DOWNLOAD + fallback UPLOAD + EXEC_BRIDGE must all run on 1 SSH auth")
+	private, err := OpenSingleSession(ctx, runner, cfg, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = private.Close() })
+	privateProbe, err := private.Probe(ctx, "2.0.0", "2.0.0")
+	require.NoError(t, err)
+	require.NoError(t, private.BeginRefresh("00000000000000010000000000000001"))
+	staged, err := ensureRemoteBinaryOnSession(ctx, private, cfg, privateProbe, BootstrapOptions{ExpectedVersion: "2.0.0", BinaryProvider: provider, ForceRefresh: true}, nil)
+	require.NoError(t, err)
+	require.Contains(t, staged, "/.refresh-")
+	got, err := os.ReadFile(staged)
+	require.NoError(t, err)
+	assert.Equal(t, hostBin, got)
+	require.NoError(t, private.finishRefresh())
+	assert.NoFileExists(t, staged)
+	assert.FileExists(t, remoteBin)
+	assert.EqualValues(t, 2, srv.AuthAttempts())
 }
 
 func TestSingleSessionSurvivesCallerContextCancelAfterDetach(t *testing.T) {
@@ -601,4 +617,111 @@ func TestSingleSessionAbortedUploadCleansUpRemoteTempDir(t *testing.T) {
 	matchesAfter, err := filepath.Glob(filepath.Join(dataDir, ".up-tmp-*"))
 	require.NoError(t, err)
 	assert.Empty(t, matchesAfter, "aborted upload must clean up remote .up-tmp-* temp dir on exit")
+}
+
+func TestReviewedSessionCancellation(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX session fixture")
+	}
+	for _, scenario := range []string{"download", "expiry", "after upload", "partial upload"} {
+		t.Run(scenario, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			ctx := testutil.WallClockContext(t)
+			downloader := filepath.Join(root, "curl")
+			testutil.WriteExecutable(t, downloader, "#!/bin/sh\necho STARTED\nexec cat < \"$HOME/blocked\"\n")
+			if scenario == "download" || scenario == "expiry" {
+				require.NoError(t, exec.CommandContext(ctx, "mkfifo", filepath.Join(root, "blocked")).Run())
+			}
+			cmd := exec.CommandContext(ctx, "/bin/sh", "-s")
+			cmd.Env = append(os.Environ(), "HOME="+root, "PATH="+root+":"+os.Getenv("PATH"))
+			input, err := cmd.StdinPipe()
+			require.NoError(t, err)
+			output, err := cmd.StdoutPipe()
+			require.NoError(t, err)
+			require.NoError(t, cmd.Start())
+			proc := &BridgeProcess{Cmd: cmd, Stdin: input, Stdout: output}
+			t.Cleanup(func() { _ = proc.Close(); _ = proc.Wait() })
+			session := &SingleSession{proc: proc, br: bufio.NewReader(output), probed: true}
+			script := buildSingleSessionCompoundScript(DefaultRemoteDataDir, "v1", "v1")
+			if scenario == "expiry" {
+				script = strings.Replace(script, "set_deadline 600", "set_deadline 1", 1)
+			}
+			_, err = io.WriteString(input, script)
+			require.NoError(t, err)
+			var dir string
+			for {
+				line, err := session.readReply()
+				require.NoError(t, err)
+				if strings.HasPrefix(line, "LMX_DATA_DIR=") {
+					dir = strings.TrimPrefix(line, "LMX_DATA_DIR=")
+				}
+				if line == sessionProbeEndSentinel {
+					break
+				}
+			}
+			require.NotEmpty(t, dir)
+			_, identity, err := session.ReviewedBinary("0123456789abcdef")
+			require.NoError(t, err)
+			require.Equal(t, "absent", identity)
+			require.NoError(t, session.BeginRefresh("00000000000000011111222233334444"))
+			switch scenario {
+			case "download", "expiry":
+				_, err = fmt.Fprintf(input, "DOWNLOAD v1 curl %s https://fixture.invalid/archive\n", strings.Repeat("a", 64))
+				require.NoError(t, err)
+				started, err := session.readReply()
+				require.NoError(t, err)
+				require.Equal(t, "STARTED", started)
+				if scenario == "expiry" {
+					_, err = session.readReply()
+					require.Error(t, err)
+				}
+			case "partial upload":
+				_, err = fmt.Fprintf(input, "UPLOAD_BEGIN v1 0 %s\n", strings.Repeat("a", 64))
+				require.NoError(t, err)
+				_, err = session.readReply()
+				require.NoError(t, err)
+				_, err = io.WriteString(input, "CHUNK 20\npartial")
+				require.NoError(t, err)
+			case "after upload":
+				path := filepath.Join(root, "fixture")
+				testutil.WriteExecutable(t, path, `#!/bin/sh
+printf '%s\n' '{"lifecycle":true,"build":{"version":"older","commitHash":"","commitTime":"","buildTime":"","branch":""}}'
+`)
+				hash, err := sha256File(path)
+				require.NoError(t, err)
+				staged, err := session.UploadBinary(ctx, &RemoteProbe{HasSha256: true}, path, hash, "v1", nil)
+				require.NoError(t, err)
+				build, err := session.InspectRefresh(staged)
+				require.NoError(t, err)
+				require.Equal(t, "older", build.Version)
+			}
+			require.NoError(t, session.finishRefresh())
+			remaining, err := filepath.Glob(filepath.Join(dir, ".refresh-*"))
+			require.NoError(t, err)
+			require.Empty(t, remaining)
+		})
+	}
+}
+
+func TestReviewedCleanupProof(t *testing.T) {
+	t.Parallel()
+	const id = "00000000000000011111222233334444"
+	for _, tt := range []struct {
+		line      string
+		confirmed bool
+	}{
+		{"REFRESH_REMOVED " + id, false},
+		{"REFRESH_REMOVED " + id + "\r\r\n", false},
+		{"REFRESH_REMOVED " + id + "\n", true},
+		{"REFRESH_REMOVED " + id + "0\n", false},
+		{"REFRESH_UNCONFIRMED " + id + "\n", false},
+		{"", false},
+	} {
+		s := &SingleSession{br: bufio.NewReaderSize(strings.NewReader(tt.line), 16), refreshID: id}
+		_, err := s.readReply()
+		assert.Error(t, err)
+		assert.Equal(t, tt.confirmed, s.removalConfirmed, "%q", tt.line)
+	}
 }

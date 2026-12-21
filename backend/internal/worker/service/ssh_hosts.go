@@ -374,7 +374,7 @@ func (svc *Service) runSshAutoConnect(ctx context.Context, owner userid.UserID, 
 }
 
 func (svc *Service) autoConnectSshHost(ctx context.Context, owner userid.UserID, hostID string) error {
-	opts := sshworker.ConnectOptions{Async: true, AllowSilentVaultReuse: true}
+	opts := sshworker.ConnectOptions{Automatic: true, Async: true, AllowSilentVaultReuse: true}
 	release := svc.sshHostAccess.begin(hostID, &opts)
 	if release == nil {
 		return nil
@@ -634,6 +634,28 @@ type sshHostReaders struct {
 	count       int
 }
 
+func (a *sshHostAccess) exclusiveLocked(id string) func() {
+	a.hosts[id] = nil
+	return func() {
+		a.mu.Lock()
+		delete(a.hosts, id)
+		a.mu.Unlock()
+	}
+}
+
+// A stale review cannot supersede or cancel a pending Connect.
+func (a *sshHostAccess) tryExclusive(id string) func() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if _, exists := a.hosts[id]; exists {
+		return nil
+	}
+	if a.hosts == nil {
+		a.hosts = make(map[string]*sshHostReaders)
+	}
+	return a.exclusiveLocked(id)
+}
+
 func (a *sshHostAccess) begin(id string, connect *sshworker.ConnectOptions) func() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -648,12 +670,7 @@ func (a *sshHostAccess) begin(id string, connect *sshworker.ConnectOptions) func
 		if readers != nil {
 			close(readers.invalidated)
 		}
-		a.hosts[id] = nil
-		return func() {
-			a.mu.Lock()
-			delete(a.hosts, id)
-			a.mu.Unlock()
-		}
+		return a.exclusiveLocked(id)
 	}
 	if readers == nil {
 		readers = &sshHostReaders{invalidated: make(chan struct{})}
@@ -826,6 +843,7 @@ func (svc *Service) handleUpdateSshHost(ctx context.Context, caller channel.Call
 			}
 		} else if connChanged && wasActive {
 			admitted, _ = svc.sshSupervisor.Connect(ctx, svc.sshHostSpec(ctx, &updated), sshworker.ConnectOptions{
+				Automatic:             true,
 				Async:                 true,
 				AllowSilentVaultReuse: true,
 			})

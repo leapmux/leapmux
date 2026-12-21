@@ -5,6 +5,7 @@ import { create } from '@bufbuild/protobuf'
 import { render, screen } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SshHostConfigSchema, SshHostSchema } from '~/generated/proto/leapmux/v1/ssh_types_pb'
+import { WorkerLaunchKind } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import * as systemInfo from '~/lib/systemInfo'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { WorkerVersionMismatchDialog } from './WorkerVersionDialogs'
@@ -53,6 +54,14 @@ afterEach(() => {
 })
 
 describe('WorkerVersionMismatchDialog', () => {
+  it.each([WorkerLaunchKind.DESKTOP, WorkerLaunchKind.CONTAINER, WorkerLaunchKind.COMBINED])('omits daemon commands for embedded launch kind %s', async (kind) => {
+    workerInfoSpy.mockReturnValue(makeInfo())
+    backendBuildSpy.mockReturnValue(HUB_BUILD)
+    render(() => <WorkerVersionMismatchDialog workerId="embedded" inspectLaunchKind={() => Promise.resolve(kind)} onClose={vi.fn()} />)
+    await screen.findByText(/Desktop|container manager|combined instance/)
+    expect(screen.queryByTestId('version-mismatch-restart-cmd')).toBeNull()
+  })
+
   it('shows standalone daemon restart instructions for non-SSH Workers', () => {
     workerInfoSpy.mockReturnValue(makeInfo({ name: 'build-node', sshManaged: false }))
     backendBuildSpy.mockReturnValue(HUB_BUILD)

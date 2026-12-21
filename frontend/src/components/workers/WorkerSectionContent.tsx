@@ -4,6 +4,7 @@ import type { SshHostActions } from './sshHostActions'
 import type { TunnelConfig, TunnelInfo, TunnelKeyMismatch } from '~/api/platformBridge'
 import type { ManagedSshHost } from '~/api/sshHosts'
 import type { WorkerReconnect, WorkerRetryAction } from '~/components/shell/createWorkerReconnect'
+import type { WorkerLifecycleMenu } from '~/components/shell/workerLifecycle'
 import type { WorkerTrustScope } from '~/context/AuthContext'
 import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
@@ -77,6 +78,7 @@ export interface WorkerSectionContentProps {
   workerName?: ((id: string) => string) | undefined
   onAddTunnel: (target: AddTunnelTarget) => void
   isWorkerStreamOnline?: ((id: string) => boolean) | undefined
+  workerLifecycle?: WorkerLifecycleMenu | undefined
   onRestartHermesGateway?: ((workerId: string) => void) | undefined
   onDeregister: (worker: Worker) => void
   onRename?: ((target: WorkerRenameTarget) => Promise<void>) | undefined
@@ -491,6 +493,15 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
 
   function rowMenuTrigger(attribute: 'data-worker-id' | 'data-ssh-host-key', key: string) {
     return list.querySelector<HTMLButtonElement>(`[${attribute}="${CSS.escape(key)}"] button[aria-expanded]`)
+  }
+
+  // A responsive layout change can replace the entire sidebar during review.
+  function visibleWorkerTrigger(id: string) {
+    const selector = `[data-worker-id="${CSS.escape(id)}"] button[aria-expanded]`
+    return Array.from(document.querySelectorAll<HTMLButtonElement>(selector)).find((button) => {
+      const rect = button.getClientRects()[0]
+      return rect && rect.right > 0 && rect.left < window.innerWidth
+    })
   }
 
   function registerWorkerButton() {
@@ -973,6 +984,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                             }
                           },
                           onDeleteAllTunnels: () => deletion.open({ kind: 'all', workerId }),
+                          workerLifecycle: props.workerLifecycle?.row(workerId, () => visibleWorkerTrigger(workerId) ?? registerWorkerButton()),
                           onRestartHermesGateway: gatewayAction(),
                           onDevtools: () => openDevtools(canonicalRouteForWorker(props.workers, workerId)),
                           onDeregister: () => props.onDeregister(worker()),

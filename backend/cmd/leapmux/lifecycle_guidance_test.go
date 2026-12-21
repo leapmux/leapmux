@@ -359,3 +359,18 @@ func currentSelection(t *testing.T, mode, configFile, dataDirectory string) inst
 	require.NoError(t, err)
 	return instanceSelection{mode: mode, executable: executable, configFile: configFile, dataDirectory: dataDirectory}
 }
+
+func TestNativeRestartGuidance(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"hub", "worker", "solo", "dev"} {
+		help := lifecycleSummary(mode, "restart")
+		assert.Contains(t, help, "before stopping")
+		assert.Contains(t, help, "login or boot")
+		var preview bytes.Buffer
+		require.NoError(t, printChangePreview(&preview, mode, servicelaunch.ConfigurationChange{
+			RequiresElevation: true, ElevationReason: "Remove the previous boot service.",
+		}))
+		assert.Contains(t, preview.String(), "Remove the previous boot service.")
+		assert.Contains(t, preview.String(), "--yes")
+	}
+}

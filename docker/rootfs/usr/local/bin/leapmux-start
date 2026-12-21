@@ -72,4 +72,7 @@ mkdir -p "$state_root" || cannot_write "$state_root"
 [ -w "$state_root" ] || cannot_write "$state_root"
 # The daemon reads its default configuration file, and creates its data
 # directory, by itself.
+if [ "$mode" = worker ]; then
+	export LEAPMUX_CONTAINER_WORKER=1
+fi
 exec "$bin" daemon "$mode" run

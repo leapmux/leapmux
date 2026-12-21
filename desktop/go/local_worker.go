@@ -47,6 +47,7 @@ type localWorkerPreference struct {
 // managedWorkerHandle is the lifecycle surface of a running managed Worker.
 // Production wraps *worker.ManagedInstance; tests inject deterministic fakes.
 type managedWorkerHandle interface {
+	AdmitReviewedStop(context.Context, string, func() error) error
 	WorkerID() string
 	WakeReconnect()
 	InspectBusyWork(ctx context.Context) busywork.Snapshot
@@ -62,16 +63,17 @@ type workerEpoch struct {
 }
 
 type managedEntry struct {
-	instanceID    string
-	proxy         *HubProxy
-	hubOrigin     string
-	userID        string
-	dataDir       string
-	inst          managedWorkerHandle
-	deregistered  atomic.Bool
-	stopRequested atomic.Bool
-	lastConnState *worker.ConnectionState // guarded by DesktopLocalWorkerManager.stateMu
-	watcherDone   chan struct{}
+	disablePending bool // guarded by stateMu
+	instanceID     string
+	proxy          *HubProxy
+	hubOrigin      string
+	userID         string
+	dataDir        string
+	inst           managedWorkerHandle
+	deregistered   atomic.Bool
+	stopRequested  atomic.Bool
+	lastConnState  *worker.ConnectionState // guarded by DesktopLocalWorkerManager.stateMu
+	watcherDone    chan struct{}
 }
 
 // DesktopLocalWorkerManager manages the opt-in in-process local Worker for
@@ -91,6 +93,7 @@ type managedEntry struct {
 //     worker.StartManaged, Stop, Wait, watcher joins, onStatus delivery, or
 //     Hub RPCs.
 type DesktopLocalWorkerManager struct {
+	saveDisabled      func(string, localWorkerPreference) error
 	controlCLI        string
 	workersDir        func() (string, error)
 	startManaged      func(ctx context.Context, cfg worker.ManagedConfig) (managedWorkerHandle, error)
@@ -131,6 +134,7 @@ type DesktopLocalWorkerManager struct {
 func NewDesktopLocalWorkerManager(controlCLI string, sshAuthBroker func() sshworker.InteractiveAuthBroker, lockSshCredentials func()) *DesktopLocalWorkerManager {
 	epCtx, epCancel := context.WithCancel(context.Background())
 	return &DesktopLocalWorkerManager{
+		saveDisabled:       writeLocalWorkerPreference,
 		controlCLI:         controlCLI,
 		sshAuthBroker:      sshAuthBroker,
 		lockSshCredentials: lockSshCredentials,
@@ -492,7 +496,7 @@ func (m *DesktopLocalWorkerManager) GetStatus(proxy *HubProxy, expectedUserID st
 		m.activeInstance.userID == expectedUserID {
 		return m.statusSnapshotLocked(), nil
 	}
-	if m.state == desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_STARTING &&
+	if (m.state == desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_STARTING || m.state == desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_STOPPING) &&
 		m.statusHubOrigin == hubOrigin &&
 		m.statusUserID == expectedUserID {
 		return m.statusSnapshotLocked(), nil
@@ -500,6 +504,9 @@ func (m *DesktopLocalWorkerManager) GetStatus(proxy *HubProxy, expectedUserID st
 	if m.state == desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_ERROR &&
 		m.statusHubOrigin == hubOrigin &&
 		m.statusUserID == expectedUserID {
+		if prefErr != nil {
+			pref.Enabled = m.enabled
+		}
 		return &desktoppb.LocalWorkerStatus{
 			Enabled:      pref.Enabled,
 			State:        desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_ERROR,
@@ -575,7 +582,7 @@ func (m *DesktopLocalWorkerManager) SetLocalWorkerEnabled(
 	if enabled {
 		return m.runStartOrReconcile(requestCtx, connCtx, appCtx, proxy, expectedUserID, reqEpoch, true)
 	}
-	return m.runDisable(requestCtx, connCtx, appCtx, proxy, expectedUserID, reqEpoch)
+	return m.runDisable(requestCtx, connCtx, appCtx, proxy, expectedUserID, reqEpoch, nil)
 }
 
 func (m *DesktopLocalWorkerManager) acquireEpochOp(
@@ -697,96 +704,146 @@ func (m *DesktopLocalWorkerManager) beginAccountOp(
 	}, nil
 }
 
+// DisableReviewedWorker requires the reviewed active instance. Preferences
+// can still disable startup when there is no running instance.
+func (m *DesktopLocalWorkerManager) DisableReviewedWorker(requestCtx, connCtx, appCtx context.Context, proxy *HubProxy, user string, epoch uint64, guard *desktoppb.LocalWorkerStopReview) (*desktoppb.LocalWorkerStatus, error) {
+	if strings.TrimSpace(guard.GetWorkerId()) == "" || strings.TrimSpace(guard.GetInstanceId()) == "" || strings.TrimSpace(guard.GetReviewId()) == "" {
+		return nil, errors.New("a complete local Worker review is required")
+	}
+	return m.runDisable(requestCtx, connCtx, appCtx, proxy, user, epoch, guard)
+}
+
+func (m *DesktopLocalWorkerManager) matchesReviewLocked(op *localWorkerOpScope, proxy *HubProxy, entry *managedEntry, guard *desktoppb.LocalWorkerStopReview) bool {
+	return op.ctx.Err() == nil && m.currentEpoch == op.epoch && m.distributedProxy == proxy && m.enabled && m.state == desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_CONNECTED &&
+		entry != nil && m.activeInstance == entry && entry.proxy == proxy && entry.userID == op.userID && entry.hubOrigin == op.hubOrigin && entry.inst != nil &&
+		entry.instanceID == guard.InstanceId && m.workerID == guard.WorkerId && !entry.stopRequested.Load() && !entry.deregistered.Load()
+}
+
+func (m *DesktopLocalWorkerManager) markDisableLocked(entry *managedEntry) {
+	entry.disablePending = true
+	entry.stopRequested.Store(true)
+	if m.state != desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_STOPPING {
+		m.state = desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_STOPPING
+		m.errorMessage = ""
+		m.enqueueStatusLocked(m.statusSnapshotLocked())
+	}
+}
+
 func (m *DesktopLocalWorkerManager) runDisable(
 	requestCtx, connCtx, appCtx context.Context,
 	proxy *HubProxy,
 	expectedUserID string,
 	reqEpoch uint64,
+	guard *desktoppb.LocalWorkerStopReview,
 ) (*desktoppb.LocalWorkerStatus, error) {
-	op, err := m.beginAccountOp(requestCtx, connCtx, appCtx, proxy, expectedUserID, reqEpoch, false)
+	op, err := m.beginAccountOp(requestCtx, connCtx, appCtx, proxy, expectedUserID, reqEpoch, guard != nil)
 	if err != nil {
 		return nil, err
 	}
 	defer op.release()
-
-	var (
-		toStop  *managedEntry
-		flushed bool
-	)
+	if guard != nil {
+		client, err := m.snapshotClientFor(proxy)
+		if err != nil {
+			return nil, err
+		}
+		if err := verifySessionUser(op.ctx, client, proxy.baseURL, op.userID); err != nil {
+			return nil, err
+		}
+	}
 	m.stateMu.Lock()
-	if m.currentEpoch != op.epoch {
+	if m.currentEpoch != op.epoch || op.ctx.Err() != nil {
 		m.stateMu.Unlock()
 		return nil, errors.New("local worker session was reset")
 	}
-	if m.activeInstance != nil &&
-		m.activeInstance.hubOrigin == op.hubOrigin &&
-		m.activeInstance.userID == op.userID {
-		toStop = m.activeInstance
-		toStop.stopRequested.Store(true)
-		if m.state != desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_STOPPING {
-			m.state = desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_STOPPING
-			m.errorMessage = ""
-			m.enqueueStatusLocked(m.statusSnapshotLocked())
-			flushed = true
+	entry := m.activeInstance
+	if guard != nil {
+		valid := m.matchesReviewLocked(op, proxy, entry, guard)
+		m.stateMu.Unlock()
+		if !valid {
+			return nil, errors.New("the reviewed Worker is no longer connected")
 		}
+		if err := entry.inst.AdmitReviewedStop(op.ctx, guard.ReviewId, func() error {
+			m.stateMu.Lock()
+			defer m.stateMu.Unlock()
+			if !m.matchesReviewLocked(op, proxy, entry, guard) {
+				return errors.New("the local Worker changed during review")
+			}
+			m.markDisableLocked(entry)
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+	} else {
+		if entry != nil && entry.hubOrigin == op.hubOrigin && entry.userID == op.userID {
+			m.markDisableLocked(entry)
+		} else {
+			entry = nil
+		}
+		m.stateMu.Unlock()
 	}
-	m.stateMu.Unlock()
 
-	if flushed {
+	var stopErr error
+	if entry != nil {
 		m.flushStatuses()
-	}
-	if toStop != nil && toStop.inst != nil {
-		_ = toStop.inst.Stop()
+		if entry.inst != nil {
+			stopErr = entry.inst.Stop()
+		}
 	}
 	m.joinActiveWatchersFor(op.hubOrigin, op.userID)
 
-	// Re-check epoch before persisting desktop-worker.json so a reset/account
-	// switch cannot be clobbered by a canceled stop.
+	// Reset can retire the epoch without opMu. Once this decision wins,
+	// retirement waits for the original account's write through op.release.
 	m.stateMu.Lock()
-	stillCurrent := m.currentEpoch == op.epoch
+	current := m.currentEpoch == op.epoch && (entry == nil || entry.disablePending && m.activeInstance == nil) && (guard == nil || m.distributedProxy == proxy)
 	m.stateMu.Unlock()
-	if !stillCurrent {
-		return nil, errors.New("local worker session was reset")
+	if !current {
+		return nil, errors.Join(stopErr, errors.New("local worker session was reset"))
 	}
-
-	if err := writeLocalWorkerPreference(op.dataDir, localWorkerPreference{
-		HubURL:  op.hubOrigin,
-		UserID:  op.userID,
-		Enabled: false,
-	}); err != nil {
-		return nil, err
+	saveErr := m.saveDisabled(op.dataDir, localWorkerPreference{HubURL: op.hubOrigin, UserID: op.userID, Enabled: false})
+	var persisted localWorkerPreference
+	if saveErr != nil {
+		var readErr error
+		persisted, _, readErr = readLocalWorkerPreference(op.dataDir, op.hubOrigin, op.userID)
+		if readErr != nil {
+			persisted.Enabled = entry != nil
+		}
+		saveErr = fmt.Errorf("could not save the local Worker setting. The Worker may start again: %w", errors.Join(saveErr, readErr))
 	}
-
-	var status *desktoppb.LocalWorkerStatus
+	resultErr := errors.Join(stopErr, saveErr)
 	m.stateMu.Lock()
-	if m.currentEpoch != op.epoch {
+	if m.currentEpoch != op.epoch || guard != nil && m.distributedProxy != proxy {
 		m.stateMu.Unlock()
-		return nil, errors.New("local worker session was reset")
+		return nil, errors.Join(resultErr, errors.New("local worker session was reset during the preference write"))
 	}
+	if entry != nil {
+		entry.disablePending = false
+	}
+	status := &desktoppb.LocalWorkerStatus{State: desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_DISABLED, ResetEpoch: op.epoch.id}
 	if m.activeInstance == nil {
-		prevState := m.state
-		m.enabled = false
-		m.state = desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_DISABLED
+		previous := m.state
+		m.enabled = persisted.Enabled
+		m.state = status.State
 		m.workerID = ""
 		m.errorMessage = ""
 		m.statusHubOrigin = op.hubOrigin
 		m.statusUserID = op.userID
-		status = m.statusSnapshotLocked()
-		if prevState != desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_DISABLED &&
-			prevState != desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_UNSPECIFIED {
-			m.enqueueStatusLocked(status)
+		if resultErr != nil {
+			m.state = desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_ERROR
+			m.errorMessage = resultErr.Error()
 		}
-	} else {
-		status = &desktoppb.LocalWorkerStatus{
-			Enabled:    false,
-			State:      desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_DISABLED,
-			ResetEpoch: m.currentEpoch.id,
+		status = m.statusSnapshotLocked()
+		if resultErr != nil || previous != desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_DISABLED && previous != desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_UNSPECIFIED {
+			m.enqueueStatusLocked(status)
 		}
 	}
 	m.stateMu.Unlock()
-
 	m.flushStatuses()
-	m.invokeSshAuthLock()
+	if entry == nil {
+		m.invokeSshAuthLock()
+	}
+	if resultErr != nil {
+		return nil, resultErr
+	}
 	return status, nil
 }
 
@@ -995,6 +1052,7 @@ func (m *DesktopLocalWorkerManager) buildManagedWorkerConfig(
 	rpcClient := connect.NewClient(connecthttp.NewTransport(snapshotClient, proxy.baseURL, connecthttp.WithReadMaxBytes(0)))
 	workerMgmtClient := leapmuxv1connect.NewWorkerManagementServiceClient(rpcClient)
 	return worker.ManagedConfig{
+		InstanceID:    entry.instanceID,
 		DataDir:       dataDir,
 		HubEndpoint:   proxy.endpoint, // Cookie-free endpoint.
 		ControlCLI:    m.controlCLI,
@@ -1076,17 +1134,19 @@ func (m *DesktopLocalWorkerManager) watchEntry(entry *managedEntry) {
 		wasActive = true
 		m.activeInstance = nil
 		m.workerID = ""
-		if waitErr != nil && !entry.stopRequested.Load() && !entry.deregistered.Load() {
-			m.state = desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_ERROR
-			m.errorMessage = waitErr.Error()
-			m.statusHubOrigin = entry.hubOrigin
-			m.statusUserID = entry.userID
-		} else {
-			m.enabled = false
-			m.state = desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_DISABLED
-			m.errorMessage = ""
+		if !entry.disablePending {
+			if waitErr != nil && !entry.stopRequested.Load() && !entry.deregistered.Load() {
+				m.state = desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_ERROR
+				m.errorMessage = waitErr.Error()
+				m.statusHubOrigin = entry.hubOrigin
+				m.statusUserID = entry.userID
+			} else {
+				m.enabled = false
+				m.state = desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_DISABLED
+				m.errorMessage = ""
+			}
+			m.enqueueStatusLocked(m.statusSnapshotLocked())
 		}
-		m.enqueueStatusLocked(m.statusSnapshotLocked())
 	}
 	m.stateMu.Unlock()
 
@@ -1190,7 +1250,7 @@ func verifySessionUser(ctx context.Context, client *http.Client, baseURL, expect
 	defer cancel()
 	resp, err := authClient.GetCurrentUser(callCtx, &leapmuxv1.GetCurrentUserRequest{})
 	if err != nil {
-		return fmt.Errorf("verify Hub session before starting local Worker: %w", err)
+		return fmt.Errorf("verify Hub session for the local Worker: %w", err)
 	}
 	actualUserID := strings.TrimSpace(resp.GetSessionReport().GetUser().GetId())
 	if actualUserID == "" || actualUserID != expectedUserID {

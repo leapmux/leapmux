@@ -20,7 +20,8 @@ func registerSysInfoHandlers(d ownerOnlyRegistrar, svc *Service) {
 	d.Register(leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure, func(_ context.Context, _ channel.Caller, _ *leapmuxv1.InnerRpcRequest, sender channel.ResponseWriter) {
 		_, sshErr := exec.LookPath("ssh")
 		sendProtoResponse(sender, &leapmuxv1.GetWorkerSystemInfoResponse{
-			Name: svc.DisplayName(),
+			Name:       svc.DisplayName(),
+			LaunchKind: svc.WorkerControl.LaunchKind, AttemptId: svc.WorkerControl.AttemptID, RestartOperationId: svc.WorkerControl.RestartOperationID,
 			Os:   runtime.GOOS,
 			Arch: runtime.GOARCH,
 			// The configured home, which every path handler sanitizes against,
@@ -37,6 +38,11 @@ func registerSysInfoHandlers(d ownerOnlyRegistrar, svc *Service) {
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerSystemServiceGetBrowserAvailabilityProcedure, dispatchPlain, svc.handleGetBrowserAvailability)
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerSystemServiceRenameWorkerProcedure, dispatchTracked, svc.handleRenameWorker)
 	registerOwnerGuarded(d.withMetadataOnlyPayloadLogs(), leapmuxv1connect.WorkerSystemServiceReviewHermesGatewayRestartProcedure, dispatchTracked, svc.handleReviewHermesGatewayRestart)
+	registerOwnerGuarded(d, leapmuxv1connect.WorkerSystemServiceReviewWorkerLifecycleProcedure, dispatchTracked, svc.handleReviewWorkerLifecycle)
+	registerOwnerGuarded(d, leapmuxv1connect.WorkerSystemServiceApplyWorkerLifecycleProcedure, dispatchTracked, svc.handleApplyWorkerLifecycle)
+	registerOwnerGuarded(d, leapmuxv1connect.WorkerSystemServiceStageSshWorkerRefreshProcedure, dispatchTracked, svc.handleStageSshWorkerRefresh)
+	registerOwnerGuarded(d, leapmuxv1connect.WorkerSystemServiceDiscardSshWorkerRefreshProcedure, dispatchTracked, svc.handleDiscardSshWorkerRefresh)
+	registerOwnerGuarded(d, leapmuxv1connect.WorkerSystemServiceApplySshWorkerLifecycleProcedure, dispatchTracked, svc.handleApplySshWorkerLifecycle)
 	registerOwnerGuarded(d.withMetadataOnlyPayloadLogs(), leapmuxv1connect.WorkerSystemServiceRestartHermesGatewayProcedure, dispatchTracked, svc.handleRestartHermesGateway)
 	registerSkillsHandlers(d, svc)
 	registerDevtools(d, svc)

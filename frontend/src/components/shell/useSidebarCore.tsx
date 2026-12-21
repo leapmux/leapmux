@@ -231,6 +231,7 @@ export function useSidebarCore(props: SidebarCommonProps, side: Sidebar) {
     isWorkerStreamOnline: props.isWorkerStreamOnline,
     onAddTunnel: props.onAddTunnel,
     onDeregisterWorker: props.onDeregisterWorker,
+    get workerLifecycle() { return props.workerLifecycle },
     get onRestartHermesGateway() { return props.onRestartHermesGateway },
     get onRenameWorker() { return props.onRenameWorker },
     get onOpenVersionMismatch() { return props.onOpenVersionMismatch },

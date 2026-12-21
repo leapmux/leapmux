@@ -21,6 +21,7 @@ import (
 // selected account's GUI domain for login startup, or a system
 // LaunchDaemon running as that account for boot startup.
 type launchdManager struct {
+	sudo sudoRunner
 	// runLaunchctl runs the launchctl command; a test substitutes it.
 	runLaunchctl func(ctx context.Context, args []string, escalated bool) ([]byte, error)
 	// readFile and writeFile stand between the manager and the
@@ -37,6 +38,7 @@ type launchdManager struct {
 // newLaunchdManager builds the production manager.
 func newLaunchdManager() *launchdManager {
 	return &launchdManager{
+		sudo:         runSudo,
 		runLaunchctl: runLaunchctlCommand,
 		readFile:     os.ReadFile,
 		writeFile:    publishNativeDefinition,
@@ -251,7 +253,7 @@ func (m *launchdManager) Install(ctx context.Context, spec LaunchSpec) error {
 		return fmt.Errorf("servicelaunch: write the definition: %w", err)
 	}
 	// Enabling clears a persistent disabled override without loading the job.
-	_, err = m.runLaunchctl(ctx, []string{"enable", launchdDomain(spec) + "/" + launchdLabel(spec)}, spec.Startup == lifecycle.StartupBoot)
+	_, err = m.runLaunchctl(ctx, m.commands(spec).enable, spec.Startup == lifecycle.StartupBoot)
 	return err
 }
 
@@ -285,14 +287,14 @@ func (m *launchdManager) Start(ctx context.Context, spec LaunchSpec) error {
 	if err := m.Stop(ctx, spec); err != nil {
 		return err
 	}
-	_, err = m.runLaunchctl(ctx, []string{"bootstrap", launchdDomain(spec), mustDefinitionPath(m, spec)}, spec.Startup == lifecycle.StartupBoot)
+	_, err = m.runLaunchctl(ctx, m.commands(spec).bootstrap, spec.Startup == lifecycle.StartupBoot)
 	return err
 }
 
 func (m *launchdManager) Stop(ctx context.Context, spec LaunchSpec) error {
 	// bootout ends the running job while the DEFINITION file stays for
 	// the next login or boot.
-	_, err := m.runLaunchctl(ctx, []string{"bootout", launchdDomain(spec) + "/" + launchdLabel(spec)}, spec.Startup == lifecycle.StartupBoot)
+	_, err := m.runLaunchctl(ctx, m.commands(spec).bootout, spec.Startup == lifecycle.StartupBoot)
 	if errors.Is(err, os.ErrNotExist) {
 		// No job is loaded, so no launchd instance remains to wait for. A
 		// wait for the runtime lock is impossible here: a foreground
@@ -357,4 +359,73 @@ func firstLines(text string, n int) []string {
 		lines = lines[:n]
 	}
 	return lines
+}
+
+var _ StartPreparer = (*launchdManager)(nil)
+
+type launchdCommands struct {
+	bootout, enable, bootstrap []string
+}
+
+func (m *launchdManager) commands(spec LaunchSpec) launchdCommands {
+	domain := launchdDomain(spec)
+	job := domain + "/" + launchdLabel(spec)
+	return launchdCommands{
+		bootout:   []string{"bootout", job},
+		enable:    []string{"enable", job},
+		bootstrap: []string{"bootstrap", domain, mustDefinitionPath(m, spec)},
+	}
+}
+
+func (m *launchdManager) PrepareStart(ctx context.Context, p StartPreparation) (PreparedStart, error) {
+	if p.Desired.Startup == lifecycle.StartupLogin {
+		if _, err := m.runLaunchctl(ctx, []string{"print", launchdDomain(p.Desired)}, false); err != nil {
+			return nil, fmt.Errorf("cannot verify the selected login session: %w", err)
+		}
+	}
+	var commands [][]string
+	ctl := func(args []string) []string { return append([]string{"/bin/launchctl"}, args...) }
+	if p.Configure && p.Previous != nil && p.Previous.Startup == lifecycle.StartupBoot && p.Desired.Startup != p.Previous.Startup {
+		old := *p.Previous
+		def, err := commandsForDefinition(old, mustDefinitionPath(m, old))
+		if err != nil {
+			return nil, err
+		}
+		commands = append(commands, ctl(m.commands(old).bootout), def.remove)
+	}
+	if p.Desired.Startup == lifecycle.StartupBoot {
+		c := m.commands(p.Desired)
+		if p.Configure {
+			def, err := commandsForDefinition(p.Desired, mustDefinitionPath(m, p.Desired))
+			if err != nil {
+				return nil, err
+			}
+			commands = append(commands, def.install, def.rename, ctl(c.enable))
+		}
+		commands = append(commands, ctl(c.bootout), ctl(c.bootstrap))
+	}
+	prepared := *m
+	u, err := prepareUnixStart(ctx, p, &prepared, commands, m.sudo)
+	if err != nil {
+		return nil, err
+	}
+	prepared.runLaunchctl = func(ctx context.Context, args []string, elevated bool) ([]byte, error) {
+		if !elevated {
+			return m.runLaunchctl(ctx, args, false)
+		}
+		return runLaunchctlCommandWith(ctx, args, true, func(ctx context.Context, _ string, args []string) ([]byte, error) { return u.execute(ctx, args) })
+	}
+	prepared.writeFile = func(ctx context.Context, spec LaunchSpec, path string, data []byte) error {
+		if spec.Startup == lifecycle.StartupLogin {
+			return m.writeFile(ctx, spec, path, data)
+		}
+		return u.publish(ctx, spec, path, data)
+	}
+	prepared.remove = func(ctx context.Context, spec LaunchSpec, path string) error {
+		if spec.Startup == lifecycle.StartupLogin {
+			return m.remove(ctx, spec, path)
+		}
+		return u.remove(ctx, spec, path)
+	}
+	return u, nil
 }

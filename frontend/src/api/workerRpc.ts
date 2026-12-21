@@ -12,7 +12,7 @@ import type { EncryptionMode } from '~/generated/proto/leapmux/v1/channel_pb'
 import type { WatchEventsRequestSchema, WatchEventsResponse } from '~/generated/proto/leapmux/v1/watch_pb'
 import type { WorkerKeyPinRecord } from '~/lib/browserStorage'
 import type { ChannelSocket, ChannelTransport, WorkerKeyBundle } from '~/lib/channel'
-import type { KeyPinConfirmFn } from '~/lib/keyPinStore'
+import type { KeyPinConfirmFn, WorkerKeyPinSnapshot } from '~/lib/keyPinStore'
 import { Code, createClient } from '@connectrpc/connect'
 import { isTauriApp } from '~/api/platformBridge'
 import { bufferStreamHandle } from '~/api/streamBuffer'
@@ -246,6 +246,7 @@ export const UNAVAILABLE_RETRY_BASE_MS = 200
 
 /** What every worker RPC takes besides the request. */
 interface WorkerCallOptions {
+  requiredPin?: WorkerKeyPinSnapshot
   /** Recheck the target after the asynchronous handshake, before sending. */
   assertBeforeSend?: (retirement: AbortSignal) => void
   existingOnly?: boolean

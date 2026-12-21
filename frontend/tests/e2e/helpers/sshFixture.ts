@@ -188,6 +188,26 @@ export async function waitForWorkerSshEnabled(hubUrl: string, adminToken: string
   }
 }
 
+// Compile the same capability with a controlled build identity. Keep the
+// binary in this test's private directory, separate from the suite Worker.
+export function buildRefreshCandidate(path: string, version: string) {
+  const pkg = 'github.com/leapmux/leapmux/util/version'
+  execFileSync('go', [
+    'build',
+    '-tags',
+    'no_embed_frontend',
+    '-buildvcs=false',
+    '-ldflags',
+    `-X ${pkg}.Value=${version} -X ${pkg}.CommitHash=candidate-dirty`,
+    '-o',
+    path,
+    './cmd/leapmux',
+  ], {
+    cwd: join(REPO_ROOT, 'backend'),
+    stdio: 'pipe',
+  })
+}
+
 function buildSshTestDaemonBinary(workDir: string): string {
   // Build into a private per-fixture path so parallel Playwright workers never
   // race on a shared file and Go's build cache always rebuilds after edits

@@ -13,6 +13,7 @@ import (
 	"github.com/leapmux/leapmux/internal/terminput"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/util/drain"
+	"github.com/leapmux/leapmux/util/procutil"
 	"github.com/leapmux/leapmux/util/validate"
 )
 
@@ -1086,4 +1087,69 @@ func (m *Manager) HangUpAll(grace time.Duration) []string {
 	}
 	slices.Sort(ids)
 	return ids
+}
+
+// LifecycleShell keeps process identities local to the two review samples.
+type LifecycleShell struct {
+	InstanceID string
+	Processes  []procutil.ProcessIdentity
+}
+
+func (m *Manager) LifecycleProcesses(ctx context.Context) (map[string]LifecycleShell, error) {
+	return m.lifecycleProcesses(ctx, procutil.SnapshotProcessTable)
+}
+
+func (m *Manager) lifecycleProcesses(ctx context.Context, scan func(context.Context) (*procutil.ProcessTable, error)) (map[string]LifecycleShell, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	m.mu.RLock()
+	live := make(map[string]*terminalRegistration)
+	for id, reg := range m.current {
+		if !reg.terminal.IsExited() {
+			live[id] = reg
+		}
+	}
+	m.mu.RUnlock()
+	result := make(map[string]LifecycleShell, len(live))
+	if len(live) == 0 {
+		return result, nil
+	}
+	table, err := scan(ctx)
+	if err != nil {
+		return nil, err
+	}
+	starts := map[int]int64{}
+	for _, r := range table.Records() {
+		starts[r.PID] = r.StartTime
+	}
+	for id, reg := range live {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		shell := reg.terminal.ShellPID()
+		if starts[shell] <= 0 || reg.shellID == "" {
+			return nil, ErrTerminalShellChanged
+		}
+		processes, err := lifecycleDescendants(ctx, table, shell, starts)
+		if err != nil {
+			return nil, err
+		}
+		result[id] = LifecycleShell{InstanceID: reg.shellID, Processes: processes}
+	}
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for id, reg := range m.current {
+		if reg.terminal.IsExited() {
+			continue
+		}
+		if reg != live[id] {
+			return nil, ErrTerminalShellChanged
+		}
+		delete(live, id)
+	}
+	if len(live) > 0 {
+		return nil, ErrTerminalShellChanged
+	}
+	return result, ctx.Err()
 }

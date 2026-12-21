@@ -58,6 +58,7 @@ type SendFunc func(msg *leapmuxv1.ConnectRequest) error
 // worker-side RPC handler. Its methods ARE the handlers; RegisterAll wires
 // them into the inner-RPC dispatcher.
 type Service struct {
+	workerLifecycle    workerLifecycleState
 	gatewayRestart     gatewayRestartState
 	nativeForkMu       sync.Mutex
 	nativeForkReaders  map[nativeSessionKey]int
@@ -765,6 +766,8 @@ func (svc *Service) agentAPITimeout() time.Duration {
 // grown past what positional arguments can keep readable. Service embeds
 // it, so every field below is readable as svc.<Field>.
 type Config struct {
+	LifecycleInventory func(context.Context, userid.UserID, string) (*LifecycleInventory, error)
+	WorkerControl      lifecycle.WorkerControl
 	EphemeralSetup     bool
 	SetupAccount       func(context.Context) (devtools.Account, error)
 	SetupCommandSource string
@@ -1491,6 +1494,7 @@ func (svc *Service) Shutdown() {
 	// join completion rather than inferring completion from the latch.
 	svc.shuttingDown.Store(true)
 	svc.lifecycleMu.Unlock()
+	svc.workerLifecycle.invalidate()
 	svc.gatewayRestart.shutdown()
 	defer close(done)
 	svc.shutdown()
@@ -2009,6 +2013,9 @@ func (svc *Service) SetRegisteredBy(userID userid.UserID) {
 	}
 	svc.ownerChangeMu.Lock()
 	defer svc.ownerChangeMu.Unlock()
+	if !svc.RegisteredBy().MatchesUser(userID) {
+		svc.workerLifecycle.invalidate()
+	}
 	svc.owner.Store(&workerOwner{id: userID})
 }
 
@@ -2082,6 +2089,9 @@ func (svc *Service) ApplyWorkerIdentity(identity *leapmuxv1.WorkerIdentity) Iden
 			slog.Warn("hub reported a different worker owner",
 				"previous", prev.id, "current", uid)
 		}
+	}
+	if outcome == IdentityNewOwner {
+		svc.workerLifecycle.invalidate()
 	}
 	svc.owner.Store(next)
 	svc.ownerChangeMu.Unlock()

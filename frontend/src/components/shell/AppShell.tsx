@@ -47,6 +47,7 @@ import { DevtoolsInvitation } from '~/components/desktop/DevtoolsInvitation'
 import { isWorkspaceMutatable } from '~/components/shell/sectionUtils'
 import { focusedTerminalId, setTerminalScreenSink, writeToFocusedTerminal } from '~/components/terminal/TerminalView'
 import { createTabTunnelActions } from '~/components/workers/tabTunnelActions'
+import { WorkerLifecycleDialog } from '~/components/workers/WorkerLifecycleDialog'
 import { buildAttentionQueue } from '~/components/workspace/attentionQueue'
 import { isWorkspaceExpanded, setWorkspacesExpanded } from '~/components/workspace/expandedWorkspaces'
 import { sectionFilterQuery, setSectionFilterQuery } from '~/components/workspace/workspaceListState'
@@ -63,6 +64,7 @@ import { SectionType, Sidebar } from '~/generated/proto/leapmux/v1/section_pb'
 import { createDialogState } from '~/hooks/createDialogState'
 import { createLinkConfirm } from '~/hooks/createLinkConfirm'
 import { createLoadingSignal } from '~/hooks/createLoadingSignal'
+import { createLocalWorkerController } from '~/hooks/createLocalWorkerController'
 import { handleTerminalBell, handleTerminalNotification } from '~/hooks/terminalEvents'
 import { AvailableProvidersContext } from '~/hooks/useAvailableProviders'
 import { useChatAutoFocus } from '~/hooks/useChatAutoFocus'
@@ -185,6 +187,7 @@ import { useWorkerPrivateStreams } from './useWorkerPrivateStreams'
 import { useWorkerSection } from './useWorkerSection'
 import { isDefinitiveWorkspaceCreationError, useWorkspaceCreation } from './useWorkspaceCreation'
 import { useWorkspaceLoader } from './useWorkspaceLoader'
+import { createWorkerLifecycle } from './workerLifecycle'
 import { WorkspaceCenterFallback } from './WorkspaceCenterFallback'
 import { createWorkspaceSwitcher, pruneWorkspaceMru, readWorkspaceMru } from './workspaceSwitcher'
 
@@ -216,6 +219,8 @@ export const AppShell: Component = () => {
   // its user events. Neither one reads anything that the runtime creates.
   const keyPinConfirmDialog = createDialogState<KeyPinConfirmState>()
   const workerSection = useWorkerSection({
+    inspectLaunchKind,
+    onWorkerLifecycle: reviewWorkerUpdate,
     wakeWorkerStreams,
     workerTrustScope: auth.workerTrustScope,
     keyPinConfirmDialog,
@@ -2706,6 +2711,33 @@ export const AppShell: Component = () => {
     return true
   }
   const startupBannerVisibleRef = createImperativeRef<(id: string) => boolean>()
+  const workerLifecycle = createWorkerLifecycle({
+    account: auth.workerTrustScope,
+    workers: workerSection.workers,
+    online: isWorkerAvailableForLaunch,
+    sshHosts: workerSection.sshHosts,
+    sshActions: workerSection.sshHostActions,
+    local: createLocalWorkerController({ scope: auth.workerTrustScope }),
+    localId: distributedLocalWorkerId,
+    tabs: () => tabView.all(),
+    layoutState,
+    renderedTabs: () => projection()?.renderedTabs ?? [],
+    tabLabel: tabDisplayLabel,
+    workspaceName: id => workspaceStore.state.workspaces.find(ws => ws.id === id)?.title ?? id,
+    workerName: workerInfoStore.getName,
+    wake: wakeWorkerStreams,
+  })
+  onCleanup(auth.onAccountEnd(workerLifecycle.reset))
+  onCleanup(workerLifecycle.reset)
+
+  // The section creates these callbacks before the workspace projection exists.
+  function inspectLaunchKind(id: string, signal: AbortSignal) {
+    return workerLifecycle.inspectLaunchKind(id, signal)
+  }
+  function reviewWorkerUpdate(id: string) {
+    workerLifecycle.open(id, 'restart', true)
+  }
+
   const restart = createAgentRestart({
     account: auth.workerTrustScope,
     view: tabView,
@@ -3200,6 +3232,7 @@ export const AppShell: Component = () => {
     workerNameFn: workerInfoStore.getName,
     isWorkerStreamOnline: workerOnline.isOnline,
     onAddTunnel: workerSection.openAddTunnel,
+    workerLifecycle,
     onRestartHermesGateway: workerId => restart.requestGatewayRestart(workerId),
     onDeregisterWorker: workerSection.openWorkerSettings,
     onRenameWorker: workerSection.renameWorker,
@@ -3585,6 +3618,7 @@ export const AppShell: Component = () => {
                   />
 
                   <workerSection.Dialogs />
+                  <WorkerLifecycleDialog controller={workerLifecycle} />
 
                   <Show when={bootSplashMounted()}>
                     <div

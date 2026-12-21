@@ -1290,6 +1290,7 @@ func bringUpLocalWorker(ctx context.Context, p workerBringUp) error {
 			}
 		}()
 		wErr := p.runWorker(ctx, worker.RunConfig{
+			WorkerControl:       lifecycle.WorkerControl{LaunchKind: leapmuxv1.WorkerLaunchKind_WORKER_LAUNCH_KIND_COMBINED},
 			Drained:             releaseDrained,
 			ShutdownDeadline:    p.shutdownDeadline,
 			HubURL:              p.listenURL,

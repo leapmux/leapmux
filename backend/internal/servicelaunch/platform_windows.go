@@ -46,3 +46,11 @@ func newPlatformManager() Manager {
 }
 
 func newPlatformSessionMonitor() SessionMonitor { return newWindowsSessionMonitor() }
+
+var _ StartPreparer = (*windowsAdapter)(nil)
+
+func (m *windowsAdapter) PrepareStart(ctx context.Context, plan StartPreparation) (PreparedStart, error) {
+	return m.prepareWindowsStart(ctx, plan, windowsPreparation{
+		logon: validateWindowsLogon, taskAccess: taskWriteAccess, serviceAccess: serviceStartAccess, prepare: prepareNativeOperation,
+	})
+}

@@ -63,16 +63,17 @@ test.describe('registration dialog CLI', () => {
         'register',
         '--hub',
         leapmuxServer.hubUrl,
-        '--registration-key',
-        minted,
+        '--registration-key-stdin',
         '--data-dir',
         directory,
       ], {
-        stdio: ['ignore', 'pipe', 'pipe'],
+        stdio: ['pipe', 'pipe', 'pipe'],
         env: hubSpawnEnv(leapmuxServer.agentEnv),
       })
       const completion = new Promise<{ code: number | null, signal: NodeJS.Signals | null }>((resolve, reject) => {
         registration!.once('error', reject)
+        registration!.stdin!.once('error', reject)
+        registration!.stdin!.end(minted)
         registration!.once('close', (code, signal) => resolve({ code, signal }))
       })
       output.capture(registration, 'revoked registration')

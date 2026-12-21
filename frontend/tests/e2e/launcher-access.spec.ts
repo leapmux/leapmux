@@ -112,6 +112,9 @@ test('keeps the launch local while the folder picker is open', async ({ page, au
 test('creates, navigates and discards with the keyboard and leaves the original tab untouched', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
   const { workspaceId, agentId } = authenticatedWorkspace
   await waitForActiveTabContext(page)
+  // The pending group disappears when the Worker reports the directory.
+  // Moving focus into that temporary row loses it before ArrowLeft.
+  await expect(workspaceChildren(page, workspaceId).getByTestId('tab-tree-directory-group')).toBeVisible()
   const row = workspaceRow(page, workspaceId)
   const label = row.getByTestId('workspace-title').locator('..')
   await label.focus()
@@ -121,8 +124,11 @@ test('creates, navigates and discards with the keyboard and leaves the original 
   await page.keyboard.press('Space')
   await expect(row).toHaveAttribute('data-expanded', 'true')
   await page.keyboard.press('ArrowRight')
-  await expect(label).not.toBeFocused()
+  const disclosure = workspaceChildren(page, workspaceId).getByTestId('tab-tree-directory-group').locator('[data-disclosure]').first()
+  await expect(disclosure).toBeFocused()
   await page.keyboard.press('ArrowLeft')
+  if (await disclosure.getAttribute('aria-expanded') === 'false' && await disclosure.evaluate(el => el === document.activeElement))
+    await page.keyboard.press('ArrowLeft')
   await expect(label).toBeFocused()
   await page.keyboard.press('Shift+F10')
   await expect(page.getByTestId('workspace-context-menu').filter({ visible: true })).toBeVisible()

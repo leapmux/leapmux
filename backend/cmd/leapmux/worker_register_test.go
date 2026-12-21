@@ -202,7 +202,8 @@ func TestWorkerRegisterRecoversAfterClientAndHubRestart(t *testing.T) {
 	dataDir := t.TempDir()
 	cfg := workerConfigOf(t, dataDir)
 	command := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestHelperProcessLifecycleCLI$", "--",
-		"daemon", "worker", "register", "--hub", env.url, "--registration-key", key, "--data-dir", dataDir)
+		"daemon", "worker", "register", "--hub", env.url, "--registration-key-stdin", "--data-dir", dataDir)
+	command.Stdin = strings.NewReader(key)
 	command.Env = lifecycleCLIEnvironment(home)
 	var output bytes.Buffer
 	command.Stdout, command.Stderr = &output, &output
@@ -248,8 +249,8 @@ func TestWorkerRegisterRecoversAfterClientAndHubRestart(t *testing.T) {
 	t.Cleanup(func() { _ = reopened.Close() })
 	restarted := serveRegisterEnv(t, reopened, address)
 	require.Equal(t, hubURL, restarted.url)
-	result := invokeLifecycleCLI(t, home, "worker", "register", "--hub", hubURL,
-		"--registration-key", key, "--data-dir", dataDir)
+	result := invokeLifecycleWithInput(t, home, strings.NewReader(key), "worker", "register", "--hub", hubURL,
+		"--registration-key-stdin", "--data-dir", dataDir)
 	require.Equal(t, 0, result.exitCode, result.stdout+result.stderr)
 	state, err := cfg.LoadState()
 	require.NoError(t, err)
@@ -474,7 +475,7 @@ func TestWorkerRegisterRequiresItsInputs(t *testing.T) {
 	}{
 		{"no key", []string{"--hub", hubURL}, "missing required flag --registration-key"},
 		{"no hub", []string{"--registration-key", key}, "missing required flag --hub"},
-		{"neither", nil, "missing required flags --hub, --registration-key"},
+		{"neither", nil, "missing required flag --hub"},
 		{"an empty key", []string{"--hub", hubURL, "--registration-key="}, "--registration-key is empty"},
 		{"an empty hub", []string{"--hub=", "--registration-key", key}, "--hub is empty"},
 	} {
@@ -656,4 +657,52 @@ func TestWorkerRegisterWithoutNameClearsStalePersistedName(t *testing.T) {
 
 	_, err = workerdbqueries.New(sqlDB).GetWorkerDisplayName(t.Context())
 	require.Error(t, err)
+}
+
+func TestWorkerRegisterStdin(t *testing.T) {
+	env := startRegisterEnv(t)
+	for _, tt := range []struct {
+		name, input, failure string
+	}{
+		{"empty", "", "one registration key"},
+		{"multiple", "private-value\nextra", "one registration key"},
+		{"oversize", strings.Repeat("x", 4097), "one registration key"},
+		{"conflict", env.key, "cannot combine"},
+		{"register", env.key + "\r\n", ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			args := []string{"daemon", "worker", "register", "--hub", env.url, "--data-dir", t.TempDir(), "--registration-key-stdin", "--json"}
+			if tt.name == "conflict" {
+				args = append(args, "--registration-key", "other")
+			}
+			var stdout, stderr bytes.Buffer
+			root := newRootCommand(defaultCLIRunners())
+			code := cli.Execute(t.Context(), root, args, strings.NewReader(tt.input), &stdout, &stderr)
+			cmd, _, err := root.Find(args[:3])
+			require.NoError(t, err)
+			require.False(t, cmd.Flags().Lookup("registration-key").Value.String() == env.key, "stdin persisted in flag state")
+			output := stdout.String() + stderr.String()
+			require.False(t, strings.Contains(output, env.key) || strings.Contains(output, "private-value"), "the command disclosed its input")
+			if tt.failure != "" {
+				require.Equal(t, cli.ExitUsage, code)
+				require.Contains(t, output, tt.failure)
+				return
+			}
+			require.Equal(t, cli.ExitOK, code, output)
+			require.Contains(t, stdout.String(), "registered")
+		})
+	}
+}
+
+func TestNativeFixtureAdminPassword(t *testing.T) {
+	const password = "Container-test-Password-42!"
+	var out bytes.Buffer
+	root := newRootCommand(defaultCLIRunners())
+	code := cli.Execute(t.Context(), root, []string{"recover", "create-admin", "container-admin", "--password-stdin", "--data-dir", t.TempDir(), "--json"},
+		strings.NewReader(password), &out, &out)
+	cmd, _, err := root.Find([]string{"recover", "create-admin"})
+	require.NoError(t, err)
+	require.False(t, cmd.Flags().Lookup("password").Value.String() == password, "stdin persisted in flag state")
+	require.False(t, strings.Contains(out.String(), password))
+	require.Equal(t, cli.ExitOK, code, out.String())
 }

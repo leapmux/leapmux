@@ -1,14 +1,14 @@
 import type { Component } from 'solid-js'
 import type { ManagedSshHost } from '~/api/sshHosts'
 import type { BuildComparisonResult } from '~/lib/buildComparison'
-import { createMemo, createSignal, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
-import { ConfirmDialog } from '~/components/common/ConfirmDialog'
 import { Dialog } from '~/components/common/Dialog'
+import { WorkerLaunchKind as Kind } from '~/generated/proto/leapmux/v1/worker_system_pb'
 import { compareWorkerBuild, formatBuildLabel, orderBuilds } from '~/lib/buildComparison'
 import { getBackendBuildInfo } from '~/lib/systemInfo'
 import { workerInfoStore } from '~/stores/workerInfo.store'
-import { formatSshTargetSummary, sshHostDisplayName } from './sshHostFormat'
+import { sshHostDisplayName } from './sshHostFormat'
 import * as workerStyles from './workerSection.css'
 import { CopyableCliLine } from './WorkerSetupPanel'
 
@@ -33,7 +33,7 @@ function sshUpdateCommand(sshHost: ManagedSshHost | undefined): string {
   return 'leapmux ssh update <host>'
 }
 
-const BuildComparisonGrid: Component<{ comparison: BuildComparisonResult, target?: string | undefined }> = props => (
+export const BuildComparisonGrid: Component<{ comparison: BuildComparisonResult, target?: string | undefined }> = props => (
   <Show when={props.comparison.workerLabel || props.comparison.hubLabel}>
     <div class={workerStyles.mismatchVersions}>
       <span class={workerStyles.mismatchVersionLabel}>Worker</span>
@@ -48,73 +48,8 @@ const BuildComparisonGrid: Component<{ comparison: BuildComparisonResult, target
   </Show>
 )
 
-export interface UpdateSshWorkerDialogProps {
-  entry: ManagedSshHost
-  onConfirm: (opts: { refreshBinary: boolean }) => void
-  onCancel: () => void
-}
-
-export const UpdateSshWorkerDialog: Component<UpdateSshWorkerDialogProps> = (props) => {
-  const [refreshBinary, setRefreshBinary] = createSignal(true)
-  const worker = () => props.entry.host.workerId
-    ? workerInfoStore.workerInfo(props.entry.host.workerId)
-    : null
-  const comparison = createMemo(() => compareWorkerBuild(worker(), getBackendBuildInfo()))
-  const target = () => props.entry.host.status?.refreshBuild
-  const action = createMemo(() => {
-    if (!refreshBinary())
-      return 'Restart'
-    switch (orderBuilds(worker(), target())) {
-      case 'older':
-        return 'Update & restart'
-      case 'newer':
-        return 'Downgrade & restart'
-      default:
-        return 'Refresh & restart'
-    }
-  })
-  const hostName = () => sshHostDisplayName(props.entry.host)
-
-  return (
-    <ConfirmDialog
-      title={`${action()} "${hostName()}"?`}
-      confirmLabel={action()}
-      data-testid="update-ssh-worker-dialog"
-      confirmTestId="confirm-update-ssh-worker"
-      cancelTestId="cancel-update-ssh-worker"
-      onConfirm={() => props.onConfirm({
-        refreshBinary: refreshBinary(),
-      })}
-      onCancel={props.onCancel}
-    >
-      <BuildComparisonGrid
-        comparison={comparison()}
-        target={refreshBinary()
-          ? formatBuildLabel(target())
-          : undefined}
-      />
-      <Show when={refreshBinary() && !target()}>
-        <p>The gateway cannot identify the target build in advance. Refreshing may install an older build.</p>
-      </Show>
-      <p>
-        {`Restarting "${hostName()}" (${formatSshTargetSummary(props.entry.host)}) stops running agents and shells on this remote host.`}
-      </p>
-      <div class={workerStyles.sshRemoveOptions}>
-        <label class={workerStyles.sshRemoveCheckbox}>
-          <input
-            type="checkbox"
-            data-testid="update-ssh-refresh-binary"
-            checked={refreshBinary()}
-            onChange={e => setRefreshBinary(e.currentTarget.checked)}
-          />
-          <span>Refresh remote LeapMux binary before restarting</span>
-        </label>
-      </div>
-    </ConfirmDialog>
-  )
-}
-
 export interface WorkerVersionMismatchDialogProps {
+  inspectLaunchKind?: ((id: string, signal: AbortSignal) => Promise<Kind>) | undefined
   workerId: string
   /** Linked SSH host when known from a gateway (even while that gateway is unavailable). */
   sshHost?: ManagedSshHost | undefined
@@ -137,6 +72,29 @@ export const WorkerVersionMismatchDialog: Component<WorkerVersionMismatchDialogP
   const isSshWorker = createMemo(() =>
     Boolean(props.sshHost || props.gatewayName || info()?.sshManaged),
   )
+  const [kind, setKind] = createSignal<Kind>()
+  createEffect(() => {
+    const controller = new AbortController()
+    onCleanup(() => controller.abort())
+    setKind(undefined)
+    void props.inspectLaunchKind?.(props.workerId, controller.signal).catch(() => Kind.UNSPECIFIED).then((next) => {
+      if (!controller.signal.aborted)
+        setKind(next)
+    })
+  })
+  const guidance = () => {
+    if (isSshWorker() || !props.inspectLaunchKind)
+      return ''
+    switch (kind()) {
+      case Kind.DESKTOP: return 'This Worker runs inside Desktop. Update and restart Desktop.'
+      case Kind.CONTAINER: return 'Use the container manager to install the new image and recreate the Worker container.'
+      case Kind.COMBINED: return 'Update and restart the combined instance on its host.'
+      case Kind.FOREGROUND: return 'Install the matching build and rerun the original Worker command.'
+      case Kind.LOGIN:
+      case Kind.BOOT: return ''
+      default: return 'Check how the Worker was started on its host before updating it.'
+    }
+  }
   const remediationCommand = createMemo(() => (isSshWorker()
     ? sshUpdateCommand(props.sshHost)
     : RESTART_WORKER_CMD))
@@ -161,29 +119,31 @@ export const WorkerVersionMismatchDialog: Component<WorkerVersionMismatchDialogP
             : undefined}
         />
         <Show when={!props.onRefresh}>
-          <Show when={isSshWorker()} fallback={<p>Install the matching LeapMux build on that host, then restart the Worker daemon.</p>}>
-            <p>
-              This Worker is managed over SSH
-              <Show when={props.gatewayName}>
-                {gateway => (
-                  <>
-                    {' via '}
-                    <strong>{gateway()}</strong>
-                  </>
-                )}
-              </Show>
-              . Bring the gateway online to review the refresh options, or use the CLI.
-            </p>
+          <Show when={!guidance()} fallback={<p>{guidance()}</p>}>
+            <Show when={isSshWorker()} fallback={<p>Install the matching LeapMux build on that host, then restart the Worker daemon.</p>}>
+              <p>
+                This Worker is managed over SSH
+                <Show when={props.gatewayName}>
+                  {gateway => (
+                    <>
+                      {' via '}
+                      <strong>{gateway()}</strong>
+                    </>
+                  )}
+                </Show>
+                . Bring the gateway online to review the refresh options, or use the CLI.
+              </p>
+            </Show>
+            <CopyableCliLine
+              class={workerStyles.mismatchCliRow}
+              command={remediationCommand()}
+              tooltip={isSshWorker()
+                ? 'Copy update command'
+                : 'Copy restart command'}
+              testId="version-mismatch-restart-cmd"
+              copyTestId="version-mismatch-copy-cmd"
+            />
           </Show>
-          <CopyableCliLine
-            class={workerStyles.mismatchCliRow}
-            command={remediationCommand()}
-            tooltip={isSshWorker()
-              ? 'Copy update command'
-              : 'Copy restart command'}
-            testId="version-mismatch-restart-cmd"
-            copyTestId="version-mismatch-copy-cmd"
-          />
         </Show>
       </section>
       <footer class={actionsFooter}>

@@ -19,6 +19,7 @@ import (
 )
 
 type lifecycleConfiguration struct {
+	preflightWorker   func() error
 	executeForeground foregroundExecution
 	role              lifecycle.Role
 	dataDirectory     string
@@ -336,6 +337,7 @@ func (f *lifecycleFlags) loadConfiguration(fs *pflag.FlagSet) (*lifecycleConfigu
 				return runWorkerForeground(ctx, runtime, cfg)
 			}
 			configuration.validateRuntime = cfg.ValidateRuntime
+			configuration.preflightWorker = func() error { return validateWorkerLaunch(cfg) }
 		}
 		configuration.checkStartup = func(directory *lifecycle.DirectoryLease) error {
 			if directory == nil || directory.Closed() || directory.Mode() != lifecycle.RoleWorker || directory.Path() != configuration.dataDirectory {

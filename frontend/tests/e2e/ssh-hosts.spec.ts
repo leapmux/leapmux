@@ -1,7 +1,7 @@
 import type { Locator, Page } from '@playwright/test'
 import type { ChildProcess } from 'node:child_process'
 import type { SshFixtureHandle } from './helpers/sshFixture'
-import { appendFileSync, existsSync, readFileSync, rmSync } from 'node:fs'
+import { appendFileSync, copyFileSync, existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import process from 'node:process'
 import { fromBinary } from '@bufbuild/protobuf'
@@ -11,7 +11,9 @@ import { TERMINAL_DISCONNECTED } from '~/stores/tab.types'
 import { AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
 import { SshHostService } from '../../src/generated/proto/leapmux/v1/ssh_pb'
 import { SshHostState } from '../../src/generated/proto/leapmux/v1/ssh_types_pb'
+import { TerminalStatus } from '../../src/generated/proto/leapmux/v1/terminal_pb'
 import { GetWorkerRequestSchema } from '../../src/generated/proto/leapmux/v1/worker_pb'
+import { WorkerSystemService } from '../../src/generated/proto/leapmux/v1/worker_system_pb'
 import { devServerTest } from './dev-server-fixtures'
 import {
   deregisterWorkerViaAPI,
@@ -30,15 +32,17 @@ import {
   startDesktopSidecarFixture,
   systemOpenSshSupportsInteractiveAuth,
 } from './helpers/desktopSidecarFixture'
-import { spawnRegisteredWorker } from './helpers/nativeWorker'
+import { holdWorkerReplies, requests } from './helpers/holdWorkerReplies'
+import { spawnRegisteredWorker, spawnWorkerProcess } from './helpers/nativeWorker'
 import { stopProcess } from './helpers/process'
 import { spawnTestProcess } from './helpers/processRegistry'
 import { retryUntilPass } from './helpers/retryUntilPass'
 import { createTestDirectory } from './helpers/runDirectory'
 import { getGlobalState, hubEndpointsFilePath, hubSpawnEnv, waitForHubStart } from './helpers/server'
 import { createServerOutput } from './helpers/serverOutput'
-import { startSshFixture, waitForWorkerSshEnabled } from './helpers/sshFixture'
+import { buildRefreshCandidate, startSshFixture, waitForWorkerSshEnabled } from './helpers/sshFixture'
 import { activeXterm, getTerminalText, typeInTerminal, waitForTerminalReady, waitForTerminalText } from './helpers/terminal'
+import { installRpcListeners } from './helpers/timingFixture'
 import {
   closeDraftTab,
   createEmptyWorkspaceViaUI,
@@ -111,18 +115,27 @@ async function connectSshHostViaDialog(
   workersSection: Locator,
   alias: string,
   displayName: string,
-  options: { expectHostKeyPrompt?: boolean, expectedFingerprint?: string } = {},
+  options: { expectHostKeyPrompt?: boolean, expectedFingerprint?: string, gatewayId?: string, transport?: string } = {},
 ): Promise<Locator> {
   await page.locator('[data-testid="sidebar-connect-ssh"]:visible').first().click()
   const dialog = page.getByTestId('ssh-host-dialog')
   await expect(dialog).toBeVisible()
 
+  if (options.gatewayId) {
+    await dialog.getByTestId('ssh-gateway-picker-trigger').click()
+    await page.getByTestId(`ssh-gateway-option-${options.gatewayId}`).click()
+  }
   // Pick the alias from ~/.ssh/config discovery.
   const configItem = dialog.getByTestId(`ssh-config-host-${alias}`)
   await expect(configItem).toBeVisible()
   await configItem.click()
   await expect(dialog.getByTestId('ssh-host-target-input')).toHaveValue(alias)
   await dialog.getByTestId('ssh-host-display-name-input').fill(displayName)
+  if (options.transport) {
+    await dialog.getByText('Advanced options').click()
+    await dialog.getByRole('radio', { name: options.transport }).click()
+    await dialog.getByTestId('ssh-host-auto-connect').check()
+  }
 
   await dialog.getByTestId('ssh-host-save-connect').click()
 
@@ -262,17 +275,184 @@ test.describe('SSH hosts (UI and CLI)', () => {
     const details = page.getByTestId('worker-version-mismatch-dialog')
     await expect(details).toContainText('999.0.0')
     await details.getByTestId('review-ssh-refresh').click()
-    const dialog = page.getByTestId('update-ssh-worker-dialog')
-    await expect(dialog).toContainText('Refreshing may install an older build.')
-    const confirm = dialog.getByTestId('confirm-update-ssh-worker')
-    await expect(confirm).toHaveText('Refresh & restart')
-    await testInfo.attach('unknown-refresh-target', { body: await dialog.screenshot({ animations: 'disabled' }), contentType: 'image/png' })
-    await dialog.getByTestId('update-ssh-refresh-binary').uncheck()
-    await expect(confirm).toHaveText('Restart')
-    await dialog.getByTestId('cancel-update-ssh-worker').click()
+    const dialog = page.getByTestId('worker-lifecycle-dialog')
+    const confirm = dialog.getByTestId('worker-lifecycle-confirm')
+    await expect(dialog.getByTestId('worker-lifecycle-refresh')).toBeChecked()
+    await expect(confirm).toHaveText('Refresh & Restart')
+    await testInfo.attach('staged-override', { body: await dialog.screenshot({ animations: 'disabled' }), contentType: 'image/png' })
+    await dialog.getByTestId('worker-lifecycle-refresh').uncheck()
+    await expect(confirm).toHaveText('Restart Worker')
+    await dialog.getByTestId('worker-lifecycle-cancel').click()
     await expect(dialog).toBeHidden()
     await expect(warning).toBeVisible()
   })
+
+  for (const transport of ['SSH bridge', 'Direct'] as const) {
+    test(`reviews restart and suspends automatic startup over ${transport}`, async ({ page, server }) => {
+      const replies = await holdWorkerReplies(page)
+      const dir = createTestDirectory('review-gateway-')
+      const binary = join(dir, 'candidate')
+      copyFileSync(getGlobalState().binaryPath, binary)
+      const options = {
+        dataDir: join(dir, 'worker'),
+        name: 'Review gateway',
+        extraArgs: ['--log-level', 'debug'],
+        output: createServerOutput(),
+        env: {
+          ...getGlobalState().agentEnv,
+          LEAPMUX_SSH_CONFIG: server.sshConfigPath,
+          LEAPMUX_SSH_KNOWN_HOSTS: server.knownHostsPath,
+          LEAPMUX_SSH_WORKER_BINARY: binary,
+        },
+      }
+      const registered = await spawnRegisteredWorker(server, options)
+      let gateway = registered.proc
+      try {
+        const gatewayId = registered.workerId
+        await waitForWorkerSshEnabled(server.hubUrl, server.adminToken, gatewayId)
+        const section = await openWorkersSidebar(page, server.adminToken)
+        const name = 'Reviewed remote'
+        const row = await connectSshHostViaDialog(page, section, server.alias, name, {
+          expectHostKeyPrompt: true,
+          gatewayId,
+          transport,
+        })
+        const workerId = (await row.getAttribute('data-worker-id'))!
+        const channel = await getTestChannel(server.hubUrl, server.adminToken)
+        const info = () => channel.callWorker(workerId, WorkerSystemService.method.getWorkerSystemInfo, {})
+        const first = await info()
+        await openTerminalOnSshWorker(page, name, 'Worker review', server.remoteRepoDir)
+        const shell = (await terminalTabs(page).getAttribute('data-tab-id'))!
+        await verifyOriginalShell(page, shell, 'ORIGINAL', true)
+        const dialog = page.getByTestId('worker-lifecycle-dialog')
+        const confirm = dialog.getByTestId('worker-lifecycle-confirm')
+        const refresh = dialog.getByTestId('worker-lifecycle-refresh')
+        const open = async (action = 'restart') => {
+          const current = await openSshRowMenu(section, name)
+          await current.getByTestId(`worker-menu-${action}`).click()
+          await expect(confirm).toBeEnabled()
+        }
+        const stages = () => readdirSync(server.remoteHome, { recursive: true, encoding: 'utf8' }).filter(path => /(?:^|\/)\.refresh-[^/]+$/.test(path))
+        await open()
+        await expect(refresh).not.toBeChecked()
+        await refresh.check()
+        await expect(confirm).toHaveText('Refresh & Restart')
+        expect(stages()).toHaveLength(1)
+        await dialog.getByTestId('worker-lifecycle-cancel').click()
+        await expect.poll(stages).toHaveLength(0)
+        await verifyOriginalShell(page, shell, 'CANCELLED')
+        await open()
+        await confirm.click()
+        await expect.poll(async () => {
+          const current = await info().catch(() => undefined)
+          const inventory = await channel.callWorker(gatewayId, SshHostService.method.listSshHosts, {})
+          const status = inventory.hosts.find(h => h.workerId === workerId)?.status
+          return {
+            connected: status?.state === SshHostState.CONNECTED,
+            fresh: !!current?.attemptId && current.attemptId !== first.attemptId,
+            correlated: !!current?.restartOperationId,
+            error: status?.errorCode,
+          }
+        }).toEqual({
+          connected: true,
+          fresh: true,
+          correlated: true,
+          error: 0,
+        })
+        await expect(dialog).toContainText('Worker restarted.')
+        const second = await info()
+        expect(second.attemptId).not.toBe(first.attemptId)
+        expect(second.restartOperationId).toBeTruthy()
+        await dialog.getByRole('button', { name: 'Done' }).click()
+        await expect(terminalTabs(page)).toHaveAttribute('data-terminal-status', String(TerminalStatus.EXITED))
+        const hostId = (await row.getAttribute('data-ssh-host-id'))!
+        await open()
+        const previous = await channel.callWorker(gatewayId, SshHostService.method.listSshHosts, {})
+        const generation = previous.hosts.find(host => host.id === hostId)!.status!.generation
+        const reconnected = await channel.callWorker(gatewayId, SshHostService.method.connectSshHost, {
+          id: hostId,
+          forceReconnect: true,
+          options: { waitBootstrapped: true },
+        })
+        expect(reconnected.host!.status!.generation).toBeGreaterThan(generation)
+        await expect.poll(async () => (await info().catch(() => undefined))?.attemptId).toBe(second.attemptId)
+        await expect(row.locator('[data-status="connected"]')).toBeVisible()
+        if (await confirm.isVisible())
+          await confirm.click()
+        await expect(dialog.getByRole('button', { name: 'Check Again' })).toBeVisible()
+        expect((await info()).attemptId).toBe(second.attemptId)
+        await dialog.getByTestId('worker-lifecycle-cancel').click()
+
+        copyFileSync('/usr/bin/false', binary)
+        await open()
+        await refresh.check()
+        await expect(dialog.getByRole('button', { name: 'Check Again' })).toBeVisible()
+        await expect(confirm).toHaveCount(0)
+        await dialog.getByTestId('worker-lifecycle-cancel').click()
+        await expect.poll(stages).toHaveLength(0)
+        expect((await info()).attemptId).toBe(second.attemptId)
+
+        rmSync(binary)
+        buildRefreshCandidate(binary, 'dev')
+        await open()
+        await refresh.check()
+        await expect(dialog).toContainText('build order is unknown')
+        await dialog.getByTestId('worker-lifecycle-cancel').click()
+        await expect.poll(stages).toHaveLength(0)
+        buildRefreshCandidate(binary, '0.0.0')
+        await open()
+        await refresh.check()
+        await expect(confirm).toHaveText('Downgrade & Restart')
+        // No second transfer can succeed after the source disappears.
+        rmSync(binary)
+        await installRpcListeners(page)
+        await replies.holdOnSubmit('ApplySshWorkerLifecycle')
+        const mark = options.output.mark()
+        await confirm.click()
+        const submissions = () => requests(options.output, mark, 'ApplySshWorkerLifecycle')
+        await expect.poll(submissions).toHaveLength(1)
+        const selected = submissions()[0]!
+        await expect.poll(() => replies.hasHeldReply(selected.channel, selected.correlation)).toBe(true)
+        await replies.disconnect(selected)
+        await expect(dialog).toContainText('Worker restarted.')
+        expect(submissions()).toHaveLength(1)
+        const older = await info()
+        expect(older.attemptId).not.toBe(second.attemptId)
+        expect(older.build?.version).toBe('0.0.0')
+        await dialog.getByRole('button', { name: 'Done' }).click()
+        await open('stop')
+        await expect(dialog).toContainText('Automatic starts pause')
+        await confirm.click()
+        await expect(dialog).toContainText('Worker stopped.')
+        await dialog.getByRole('button', { name: 'Done' }).click()
+        await stopProcess(gateway)
+        gateway = await spawnWorkerProcess({ ...options, hubUrl: server.hubUrl })
+        await waitForWorkerSshEnabled(server.hubUrl, server.adminToken, gatewayId)
+        await page.reload()
+        await expandSidebarSection(section)
+        const paused = await openSshRowMenu(section, name)
+        await expect(paused.locator('[data-status="disconnected"]')).toBeVisible()
+        await paused.getByTestId('worker-menu-connect-ssh').click()
+        // The build mismatch replaces the green dot for the older release.
+        await expect.poll(async () => (await info().catch(() => undefined))?.build?.version).toBe('0.0.0')
+        await expect(row).toHaveAttribute('data-worker-id', workerId)
+        await expect(row.getByRole('img', { name: 'Build mismatch' })).toBeVisible()
+        copyFileSync(getGlobalState().binaryPath, binary)
+        await open()
+        await server.rotateHostKey()
+        // The key refusal removes the checkbox before check() can verify its state.
+        await refresh.click()
+        await expect(dialog.getByRole('button', { name: 'Verify Key' })).toBeVisible()
+        await expect(confirm).toHaveCount(0)
+      }
+      finally {
+        replies.release()
+        await stopProcess(gateway)
+        await deregisterWorkerViaAPI(server.hubUrl, server.adminToken, registered.workerId)
+        rmSync(dir, { recursive: true, force: true })
+      }
+    })
+  }
 
   test('reconnects a live and disconnected SSH host without replacing the shell', async ({ page, server }, testInfo) => {
     const name = 'Build box with a long name on a remote network'

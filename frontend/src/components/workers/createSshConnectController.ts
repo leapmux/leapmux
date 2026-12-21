@@ -60,7 +60,6 @@ export interface SshConnectController {
   connect: (entry: ManagedSshHost) => Promise<void>
   resetRegistration: (entry: ManagedSshHost, validateResetTarget: () => boolean) => Promise<void>
   reconnect: (entry: ManagedSshHost) => Promise<void>
-  updateAndRestart: (entry: ManagedSshHost, opts?: { refreshBinary?: boolean }) => Promise<void>
   observe: (entry: ManagedSshHost) => void
   trustHostKey: (entry: ManagedSshHost, fingerprint: string) => Promise<void>
   openKeyDialog: (entry: ManagedSshHost) => void
@@ -133,7 +132,6 @@ export function createSshConnectController(opts: SshConnectControllerOptions = {
   const [keyDialogHost, setKeyDialogHost] = createSignal<ManagedSshHost | null>(null)
   const [keyDialogBusy, setKeyDialogBusy] = createSignal(false)
   const [keyDialogError, setKeyDialogError] = createSignal<string | null>(null)
-  let pendingKeyRetryOpts: { forceReconnect?: boolean, restartWorker?: boolean, refreshBinary?: boolean } | undefined
 
   const waitingHubOnline = createMemo(() => waitingHubWorkerId() !== null)
 
@@ -220,8 +218,6 @@ export function createSshConnectController(opts: SshConnectControllerOptions = {
       setObservation(null)
       const entry: ManagedSshHost = { gatewayWorkerId: obs.gatewayWorkerId, host: state.host }
       const recovery = opts.registrationRecovery
-      if (!(!state.errorMessage && isSshHostKeyError(state.host)))
-        pendingKeyRetryOpts = undefined
       if (state.registrationMissing && recovery?.mode === 'confirm') {
         untrack(() => recovery.onMissing(entry))
       }
@@ -259,7 +255,6 @@ export function createSshConnectController(opts: SshConnectControllerOptions = {
     }
 
     // state.kind === 'verified': wait up to 30s for the verified Worker to come online on Hub.
-    pendingKeyRetryOpts = undefined
     const verifiedWorkerId = state.workerId
     const runtimeId = restored?.runtimeId ?? identity?.runtimeId
     const generation = restored?.generation ?? identity?.generation
@@ -353,8 +348,6 @@ export function createSshConnectController(opts: SshConnectControllerOptions = {
     extra: {
       validateResetTarget?: () => boolean
       forceReconnect?: boolean
-      restartWorker?: boolean
-      refreshBinary?: boolean
       trustHostKey?: boolean
       expectedHostKeyFingerprint?: string
       onSuccess?: () => void
@@ -416,12 +409,6 @@ export function createSshConnectController(opts: SshConnectControllerOptions = {
               ...(extra.forceReconnect
                 ? { forceReconnect: true }
                 : {}),
-              ...(extra.restartWorker
-                ? { restartWorker: true }
-                : {}),
-              ...(extra.refreshBinary
-                ? { refreshBinary: true }
-                : {}),
               ...(extra.trustHostKey !== undefined
                 ? { trustHostKey: extra.trustHostKey }
                 : {}),
@@ -482,7 +469,6 @@ export function createSshConnectController(opts: SshConnectControllerOptions = {
     if (disposed)
       return
     const seq = ++attemptSeq
-    pendingKeyRetryOpts = undefined
     abortHubWait()
     setStartingHost(null)
     setObservation({
@@ -504,7 +490,6 @@ export function createSshConnectController(opts: SshConnectControllerOptions = {
   }
 
   function resetRegistration(entry: ManagedSshHost, validateResetTarget: () => boolean): Promise<void> {
-    pendingKeyRetryOpts = undefined
     return dispatchConnect(entry, {
       validateResetTarget,
       onError: err => reportConnectError(entry, resetFailure(formatErrorMessage(err))),
@@ -512,20 +497,8 @@ export function createSshConnectController(opts: SshConnectControllerOptions = {
   }
 
   function connect(entry: ManagedSshHost, forceReconnect = false): Promise<void> {
-    pendingKeyRetryOpts = undefined
     return dispatchConnect(entry, {
       forceReconnect,
-      onError: handleRequestError,
-    })
-  }
-
-  function updateAndRestart(entry: ManagedSshHost, updateOpts?: { refreshBinary?: boolean }): Promise<void> {
-    const refreshBinary = updateOpts?.refreshBinary ?? true
-    pendingKeyRetryOpts = { forceReconnect: true, restartWorker: true, refreshBinary }
-    return dispatchConnect(entry, {
-      forceReconnect: true,
-      restartWorker: true,
-      refreshBinary,
       onError: handleRequestError,
     })
   }
@@ -534,14 +507,11 @@ export function createSshConnectController(opts: SshConnectControllerOptions = {
     const dialogSeq = ++keyDialogSeq
     setKeyDialogBusy(true)
     setKeyDialogError(null)
-    const retryOpts = pendingKeyRetryOpts
     try {
       await dispatchConnect(entry, {
-        ...retryOpts,
         trustHostKey: true,
         expectedHostKeyFingerprint: fingerprint,
         onSuccess: () => {
-          pendingKeyRetryOpts = undefined
           setKeyDialogHost(null)
         },
         onError: (err) => {
@@ -564,7 +534,6 @@ export function createSshConnectController(opts: SshConnectControllerOptions = {
 
   function closeKeyDialog(): void {
     keyDialogSeq++
-    pendingKeyRetryOpts = undefined
     setKeyDialogHost(null)
     setKeyDialogBusy(false)
     setKeyDialogError(null)
@@ -606,7 +575,6 @@ export function createSshConnectController(opts: SshConnectControllerOptions = {
     connect,
     resetRegistration,
     reconnect: entry => connect(entry, true),
-    updateAndRestart,
     observe,
     trustHostKey,
     openKeyDialog,

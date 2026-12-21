@@ -256,8 +256,6 @@ export function createSidebarSshConnections(opts: SidebarSshOptions) {
   return {
     connect: (entry: ManagedSshHost) => void sshControllerFor(entry).connect(entry),
     reconnect: (entry: ManagedSshHost) => sshControllerFor(entry).reconnect(entry),
-    updateAndRestart: (entry: ManagedSshHost, updateOpts?: { refreshBinary?: boolean }) =>
-      sshControllerFor(entry).updateAndRestart(entry, updateOpts),
     verifyKey(entry: ManagedSshHost) {
       if (isScopeLive(opts.workerTrustScope()) && canConnect(entry))
         sshControllerFor(entry).openKeyDialog(entry)

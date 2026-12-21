@@ -44,6 +44,7 @@ import { E2E_BROWSER_HOST } from '../tests/e2e/helpers/hubTransport'
 import { extendMockModelScenario } from '../tests/e2e/helpers/mockModelScenario'
 import { AMBIENT_SCENARIO_ID } from '../tests/e2e/helpers/mockModelScript'
 import { authorizeURL, LOOPBACK_REDIRECT_URI, registerAppViaAPI } from '../tests/e2e/helpers/oauthApps'
+import { withPrivateInput } from '../tests/e2e/helpers/privateInput'
 import { stopProcess } from '../tests/e2e/helpers/process'
 import { trackProcess } from '../tests/e2e/helpers/processRegistry'
 import { askUserQuestionToolCall, bashToolCall, editToolCall, readToolCall, updateTodosToolCall } from '../tests/e2e/helpers/providerToolCalls'
@@ -127,17 +128,17 @@ async function startSecondWorker(
     LEAPMUX_WORKER_SSH_ENABLED: 'false',
   })
 
-  await execFileAsync(BINARY_PATH, [
+  const registration = execFileAsync(BINARY_PATH, [
     'daemon',
     'worker',
     'register',
     '--hub',
     hubUrl,
-    '--registration-key',
-    regKey,
+    '--registration-key-stdin',
     '--data-dir',
     dataDir,
   ], { env })
+  await withPrivateInput(registration.child, regKey, registration)
 
   const proc = spawn(BINARY_PATH, [
     'daemon',
@@ -632,8 +633,10 @@ async function captureDialogsAndMenus(
   const gpuRow = page.locator('[data-testid="worker-row"]:visible').filter({ hasText: 'gpu-devbox' }).first()
   await clickHoveredAction(gpuRow, gpuRow.locator('[aria-expanded]').first())
   await page.getByRole('menuitem', { name: 'Deregister…', exact: true }).first().waitFor({ state: 'visible', timeout: 10_000 })
-  await page.waitForTimeout(150)
   const workerMenu = page.locator('menu[popover]:visible').first()
+  await workerMenu.getByTestId('worker-menu-restart').waitFor()
+  await workerMenu.getByTestId('worker-menu-stop').waitFor()
+  await workerMenu.getByText('Check availability…').waitFor({ state: 'hidden' })
   const gpuRowBox = await requireBox(gpuRow, 'gpu-devbox worker row')
   const workerMenuBox = await requireBox(workerMenu, 'worker context menu')
   const workerUnion = unionRects(gpuRowBox, workerMenuBox)

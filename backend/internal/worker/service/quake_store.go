@@ -5,6 +5,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/leapmux/leapmux/internal/util/userid"
 )
 
 const maxClosedQuakeIDs = 4096
@@ -13,6 +15,7 @@ const maxClosedQuakeIDs = 4096
 // Quake terminals live strictly in memory for the current Worker process and
 // never persist to SQLite.
 type QuakeTerminal struct {
+	OwnerID       userid.UserID
 	ID            string
 	WorkingDir    string
 	ShellStartDir string

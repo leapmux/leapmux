@@ -24,6 +24,7 @@ import type {
   SshAuthDiagnostics as ProtoSshAuthDiagnostics,
   SshAuthPromptEvent as ProtoSshAuthPromptEvent,
   SshAuthSettings as ProtoSshAuthSettings,
+  LocalWorkerStatus as ProtoWorkerStatus,
 } from '../../../src/generated/proto/leapmux/desktop/v1/frame_pb'
 import type { SshTestDaemonHandle, SshTestDaemonOptions } from './sshFixture'
 import { Buffer } from 'node:buffer'
@@ -63,6 +64,7 @@ import {
   SSH_SIGN_IN_ACTION_ADOPT_TEST,
   SSH_SIGN_IN_ACTION_CONNECT,
   SSH_SIGN_IN_ACTION_TEST,
+  TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED,
   TAURI_EVENT_SSH_AUTH_PROMPT,
   TAURI_EVENT_SSH_AUTH_PROMPT_CLOSED,
   TAURI_EVENT_SSH_AUTH_STATE_CHANGED,
@@ -78,18 +80,24 @@ import {
   CancelSshSignInRequestSchema,
   CloseChannelRelayRequestSchema,
   CloseUserEventsRelayRequestSchema,
+  ConnectDistributedRequestSchema,
   ConnectSoloRequestSchema,
   ForgetSshHostCredentialsRequestSchema,
   FrameSchema,
+  GetLocalWorkerStatusRequestSchema,
   GetSshAuthSettingsRequestSchema,
+  LocalWorkerState,
   LockSshCredentialsRequestSchema,
   OpenChannelRelayRequestSchema,
   OpenUserEventsRelayRequestSchema,
   ProxyHttpRequestSchema,
   ProxyHttpResponseSchema,
+  ReconcileLocalWorkerRequestSchema,
   RequestSchema,
+  ResetLocalWorkerRequestSchema,
   RespondSshAuthPromptRequestSchema,
   SendChannelMessageRequestSchema,
+  SetLocalWorkerEnabledRequestSchema,
   ShutdownRequestSchema,
   SshAgentSource,
   SshAuthPromptCloseReason,
@@ -100,8 +108,11 @@ import {
   SshKeyMaxLifetime,
   SshSignInAction,
   UpdateSshAuthSettingsRequestSchema,
+  WakeLocalWorkerReconnectRequestSchema,
 } from '../../../src/generated/proto/leapmux/desktop/v1/frame_pb'
 import { isObject, pickObject } from '../../../src/lib/jsonPick'
+import { solveCaptchaViaAPI } from './altcha'
+import { TEST_ADMIN_PASSWORD, TEST_ADMIN_USERNAME } from './api'
 import { cleanupOnFailure, finishCleanup, finishCleanupInOrder } from './cleanup'
 import { encodeDesktopRelayRead, installDesktopBridgeMock } from './desktopProxyMock'
 import { xdgBaseDirectories } from './mockAgentEnvironment'
@@ -428,7 +439,44 @@ function clearRelayMap(relays: Map<bigint, RelayQueue>): void {
   relays.clear()
 }
 
+function nativeEpoch(epoch: number) {
+  if (!Number.isSafeInteger(epoch) || epoch < 1)
+    throw new Error('Invalid local Worker epoch')
+  return BigInt(epoch)
+}
+
+export function localWorkerStatusFromProto(status: ProtoWorkerStatus | undefined) {
+  if (!status || !LocalWorkerState[status.state] || status.state === LocalWorkerState.UNSPECIFIED)
+    throw new Error('Invalid local Worker status')
+  const resetEpoch = Number(status.resetEpoch)
+  nativeEpoch(resetEpoch)
+  return {
+    workerId: status.workerId,
+    instanceId: status.instanceId,
+    resetEpoch,
+    enabled: status.enabled,
+    state: LocalWorkerState[status.state]!.toLowerCase(),
+    errorMessage: status.errorMessage,
+  }
+}
+
+export function localWorkerMutation(args: {
+  expectedUserId: string
+  enabled: boolean
+  resetEpoch: number
+  stopReview?: { workerId: string, instanceId: string, reviewId: string }
+}) {
+  const guard = args.stopReview
+  if (guard && (args.enabled || !guard.workerId?.trim() || !guard.instanceId?.trim() || !guard.reviewId?.trim()))
+    throw new Error('Invalid local Worker review')
+  return create(SetLocalWorkerEnabledRequestSchema, {
+    ...args,
+    resetEpoch: nativeEpoch(args.resetEpoch),
+  })
+}
+
 export interface DesktopSidecarFixtureOptions {
+  distributedHubUrl?: string
   /** Options forwarded to `startSshTestDaemon` (minus workDir/binaryPath/trackDir). */
   ssh?: Omit<SshTestDaemonOptions, 'workDir' | 'binaryPath' | 'trackDir'>
   /** Optional explicit `SSH_AUTH_SOCK` injected into the sidecar environment (omitted by default). */
@@ -450,6 +498,7 @@ export interface DesktopSidecarFixtureHandle {
   frontendUrl: string
   /** Number of times the page invoked `open_ssh_config`. */
   openSshConfigCalls: () => number
+  reviewedStops: () => number
   /** Install the Tauri bridge and connect this Playwright page to the real `desktop/go` sidecar. */
   attachPage: (page: Page) => Promise<void>
   /** Wipe all in-memory unlocked SSH credentials in the running sidecar without touching OS keyring. */
@@ -461,7 +510,7 @@ export interface DesktopSidecarFixtureHandle {
 }
 
 /**
- * Starts a real `desktop/go` sidecar in Solo mode over stdio (speaking
+ * Starts a real `desktop/go` sidecar in Solo or Distributed mode over stdio (speaking
  * varint-length-delimited `desktop.v1.Frame` protobuf messages) paired with an
  * in-process `sshtestd` OpenSSH fixture, isolated `HOME`/`USERPROFILE`, and
  * stripped `SSH_AUTH_SOCK`.
@@ -482,6 +531,9 @@ export async function startDesktopSidecarFixture(
   let nextReqId = 1n
   let attachedPage: Page | undefined
   let openSshConfigCount = 0
+  let stopCount = 0
+  const distributed = options.distributedHubUrl
+  let localStatus: ReturnType<typeof localWorkerStatusFromProto> | undefined
   let eventDispatchChain: Promise<void> = Promise.resolve()
 
   const pending = new Map<bigint, {
@@ -566,6 +618,10 @@ export async function startDesktopSidecarFixture(
   function handleSidecarEvent(ev: DesktopEvent): void {
     const relayId = ev.relayId
     switch (ev.payload.case) {
+      case 'localWorkerStatusChanged':
+        localStatus = localWorkerStatusFromProto(ev.payload.value.status)
+        dispatchPageEvent(TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED, localStatus)
+        break
       case 'channelMessage':
         pushRelayData(channelRelays, relayId, ev.payload.value.data)
         break
@@ -621,7 +677,7 @@ export async function startDesktopSidecarFixture(
   async function invokeSidecarCommand(
     cmd: string,
     args: any,
-    options?: { headers?: Record<string, string> },
+    invokeOptions?: { headers?: Record<string, string> },
   ): Promise<unknown> {
     if (
       stopping
@@ -635,27 +691,27 @@ export async function startDesktopSidecarFixture(
     switch (cmd) {
       case 'get_runtime_state':
         return {
-          shellMode: 'solo',
+          shellMode: distributed ? 'distributed' : 'solo',
           connected: true,
-          hubUrl: globalState.hubUrl,
-          localWorkerRunning: false,
-          localWorkerId: '',
+          hubUrl: distributed ?? globalState.hubUrl,
+          localWorkerRunning: !!localStatus?.instanceId,
+          localWorkerId: localStatus?.workerId ?? '',
           capabilities: {
-            mode: 'tauri-desktop-solo',
+            mode: distributed ? 'tauri-desktop-distributed' : 'tauri-desktop-solo',
             tunnels: true,
-            localWorker: false,
+            localWorker: !!distributed,
             appControl: true,
             windowControl: true,
             systemPermissions: true,
-            localSolo: true,
+            localSolo: !distributed,
             sshInteractiveAuth: true,
           },
         }
       case 'get_startup_info':
         return {
           config: {
-            mode: 'solo',
-            hub_url: '',
+            mode: distributed ? 'distributed' : 'solo',
+            hub_url: distributed ?? '',
             window_width: 1280,
             window_height: 800,
             window_mode: 'normal',
@@ -669,11 +725,71 @@ export async function startDesktopSidecarFixture(
           },
           launch_visibility: 'normal',
         }
+      case 'get_local_worker_status':
+      case 'set_local_worker_enabled':
+      case 'reconcile_local_worker':
+      case 'reset_local_worker':
+      case 'wake_local_worker_reconnect': {
+        const expectedUserId = String(args.expectedUserId ?? '')
+        const resetEpoch = cmd === 'get_local_worker_status'
+          ? 0n
+          : nativeEpoch(args.resetEpoch)
+        let request: DesktopRequest['method']
+        switch (cmd) {
+          case 'get_local_worker_status':
+            request = {
+              case: 'getLocalWorkerStatus',
+              value: create(GetLocalWorkerStatusRequestSchema, { expectedUserId }),
+            }
+            break
+          case 'set_local_worker_enabled':
+            request = {
+              case: 'setLocalWorkerEnabled',
+              value: localWorkerMutation(args),
+            }
+            if (request.value.stopReview)
+              stopCount++
+            break
+          case 'reconcile_local_worker':
+            request = {
+              case: 'reconcileLocalWorker',
+              value: create(ReconcileLocalWorkerRequestSchema, { expectedUserId, resetEpoch }),
+            }
+            break
+          case 'reset_local_worker':
+            request = {
+              case: 'resetLocalWorker',
+              value: create(ResetLocalWorkerRequestSchema, { resetEpoch }),
+            }
+            break
+          case 'wake_local_worker_reconnect':
+            request = {
+              case: 'wakeLocalWorkerReconnect',
+              value: create(WakeLocalWorkerReconnectRequestSchema, {
+                expectedUserId,
+                resetEpoch,
+                workerId: args.workerId,
+                instanceId: args.instanceId,
+              }),
+            }
+            break
+        }
+        const resp = await sendRequest(request)
+        if (resp.error || resp.result.case !== request.case)
+          throw new Error(resp.error || 'Unexpected local Worker response')
+        if (resp.result.case === 'resetLocalWorker') {
+          const epoch = Number(resp.result.value.resetEpoch)
+          nativeEpoch(epoch)
+          localStatus = undefined
+          return { resetEpoch: epoch }
+        }
+        return localWorkerStatusFromProto(resp.result.value.status)
+      }
       case 'proxy_http': {
-        const method = options?.headers?.[TAURI_IPC_HEADER_METHOD] ?? 'POST'
-        const path = options?.headers?.[TAURI_IPC_HEADER_PATH] ?? '/'
-        const headersB64 = options?.headers?.[TAURI_IPC_HEADER_HEADERS] ?? ''
-        const requestId = options?.headers?.[TAURI_IPC_HEADER_REQUEST_ID] ?? crypto.randomUUID()
+        const method = invokeOptions?.headers?.[TAURI_IPC_HEADER_METHOD] ?? 'POST'
+        const path = invokeOptions?.headers?.[TAURI_IPC_HEADER_PATH] ?? '/'
+        const headersB64 = invokeOptions?.headers?.[TAURI_IPC_HEADER_HEADERS] ?? ''
+        const requestId = invokeOptions?.headers?.[TAURI_IPC_HEADER_REQUEST_ID] ?? crypto.randomUUID()
         const headers = headersB64
           ? JSON.parse(Buffer.from(headersB64, 'base64').toString('utf8')) as Record<string, string>
           : {}
@@ -722,7 +838,7 @@ export async function startDesktopSidecarFixture(
       case 'read_channel_relay':
         return readRelay(channelRelays, Number(args.relayId), String(args.afterCursor ?? '0'))
       case 'send_channel_message': {
-        const relayId = BigInt(options?.headers?.[TAURI_IPC_HEADER_RELAY_ID] ?? '0')
+        const relayId = BigInt(invokeOptions?.headers?.[TAURI_IPC_HEADER_RELAY_ID] ?? '0')
         const data = Array.isArray(args)
           ? Uint8Array.from(args)
           : new Uint8Array(0)
@@ -958,6 +1074,7 @@ export async function startDesktopSidecarFixture(
 
     const sidecarBin = buildDesktopSidecarBinary(workDir, globalState.binaryPath)
     const rawEnv = hubSpawnEnv({
+      ...globalState.agentEnv,
       HOME: workDir,
       // hubSpawnEnv supplies the shared suite's XDG paths. Each Solo sidecar
       // needs its own database and SSH inventory as well as its own HOME.
@@ -1035,12 +1152,32 @@ export async function startDesktopSidecarFixture(
       failAllPending(err)
     })
 
-    const soloResp = await sendRequest({
-      case: 'connectSolo',
-      value: create(ConnectSoloRequestSchema, {}),
-    })
-    if (soloResp.error)
-      throw new Error(`desktop sidecar ConnectSolo failed: ${soloResp.error}\nstderr:\n${stderrTail}`)
+    const connected = await sendRequest(distributed
+      ? {
+          case: 'connectDistributed',
+          value: create(ConnectDistributedRequestSchema, { hubUrl: distributed }),
+        }
+      : {
+          case: 'connectSolo',
+          value: create(ConnectSoloRequestSchema, {}),
+        })
+    if (connected.error)
+      throw new Error(`Desktop sidecar connection failed: ${connected.error}`)
+    if (distributed) {
+      // The Go proxy owns the cookie jar. No session secret crosses the page binding.
+      const captcha = await solveCaptchaViaAPI(distributed)
+      const signedIn = await sendRequest({
+        case: 'proxyHttp',
+        value: create(ProxyHttpRequestSchema, {
+          method: 'POST',
+          path: '/leapmux.v1.AuthService/Login',
+          headers: { 'Content-Type': 'application/json' },
+          body: new TextEncoder().encode(JSON.stringify({ username: TEST_ADMIN_USERNAME, password: TEST_ADMIN_PASSWORD, captcha })),
+        }),
+      }, crypto.randomUUID())
+      if (signedIn.error || signedIn.result.case !== 'proxyHttp' || signedIn.result.value.status !== 200 || !signedIn.result.value.sessionBinding)
+        throw new Error('The isolated Desktop proxy could not sign in.')
+    }
 
     const attachPage = async (page: Page): Promise<void> => {
       attachedPage = page
@@ -1079,6 +1216,7 @@ export async function startDesktopSidecarFixture(
       sshtestd,
       frontendUrl: globalState.hubUrl,
       openSshConfigCalls: () => openSshConfigCount,
+      reviewedStops: () => stopCount,
       attachPage,
       lockSshCredentials,
       getSshAuthSettings,

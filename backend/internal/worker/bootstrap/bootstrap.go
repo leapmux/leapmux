@@ -23,7 +23,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
-	"os"
 	"sync/atomic"
 	"time"
 
@@ -44,6 +43,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/terminal"
 	"github.com/leapmux/leapmux/internal/worker/wakelock"
 	"github.com/leapmux/leapmux/internal/workerkeys"
+	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/sshworker"
 	"github.com/leapmux/leapmux/tunnel"
 	"github.com/leapmux/leapmux/util/drain"
@@ -55,6 +55,8 @@ import (
 // SeedRegisteredBy is the one field that depends on who started the worker: only
 // the in-process launchers can read it from their own DB.
 type Params struct {
+	WorkerControl              lifecycle.WorkerControl
+	SshManaged, EphemeralSetup bool
 	// Ctx limits every background loop Wire starts.
 	Ctx    context.Context
 	Client *hub.Client
@@ -284,6 +286,25 @@ func Wire(p Params) *Wiring {
 
 	p.Client.SetHubAuthority(p.HubAuthorityID)
 	svc := service.New(service.Config{
+		LifecycleInventory: func(ctx context.Context, owner userid.UserID, workerID string) (*service.LifecycleInventory, error) {
+			var evidence service.LifecycleInventory
+			inventory, err := loadTabInventory(ctx, p.DB, owner, workerID, &evidence)
+			if err != nil {
+				return nil, err
+			}
+			evidence.Tabs = inventory.Tabs
+			if len(evidence.AgentRoots) > 0 {
+				owned, err := p.Client.ListOwnedTabsForWorker(ctx)
+				if err != nil {
+					return nil, err
+				}
+				if err := evidence.VerifyHosting(owner, owned); err != nil {
+					return nil, err
+				}
+			}
+			return &evidence, nil
+		},
+		WorkerControl: p.WorkerControl,
 		CheckNotificationWorkspace: func(ctx context.Context, workspaceID string) error {
 			return p.Client.CheckNotificationWorkspace(ctx, p.AuthToken, workspaceID)
 		},
@@ -324,8 +345,8 @@ func Wire(p Params) *Wiring {
 		ControlCLI:          p.ControlCLI,
 		SetupAccount:        p.SetupAccount,
 		SetupCommandSource:  devtools.StableWorkerCLI(p.ControlCLI, p.DataDir),
-		EphemeralSetup:      os.Getenv(sshworker.EphemeralSetupEnv) == "1",
-		SshManaged:          os.Getenv(sshworker.SshManagedEnv) == "1",
+		EphemeralSetup:      p.EphemeralSetup,
+		SshManaged:          p.SshManaged,
 		HubEndpoint:         p.Client.Endpoint(),
 		EncryptionMode:      encryptionModeString(p.EncryptionMode),
 		SeedRegisteredBy:    p.SeedRegisteredBy,
@@ -587,16 +608,8 @@ func startBackgroundLoops(p Params, svc *service.Service, reconcileNow *triggerR
 		if err := svc.PrepareTabInventory(ctx); err != nil {
 			return nil, err
 		}
-		tx, err := p.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		inventory, err := loadTabInventory(ctx, p.DB, svc.RegisteredBy(), svc.WorkerID, nil)
 		if err != nil {
-			return nil, err
-		}
-		defer func() { _ = tx.Rollback() }()
-		inventory, err := BuildTabSync(ctx, queries.WithTx(tx), svc.RegisteredBy(), svc.WorkerID)
-		if err != nil {
-			return nil, err
-		}
-		if err := tx.Commit(); err != nil {
 			return nil, err
 		}
 		svc.TriggerTabCreationRecovery()
@@ -742,6 +755,30 @@ func nudgeOnNewOwner(svc *service.Service, nudge func()) func(*leapmuxv1.WorkerI
 		}
 		return !svc.RegisteredBy().IsZero()
 	}
+}
+
+// Publication and lifecycle review read the same inventory. Only publication
+// prepares recovery. Review also checks ownership in this transaction.
+func loadTabInventory(ctx context.Context, database *sql.DB, owner userid.UserID, workerID string, review *service.LifecycleInventory) (*leapmuxv1.WorkerTabInventory, error) {
+	tx, err := database.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	q := db.New(tx)
+	inventory, err := BuildTabSync(ctx, q, owner, workerID)
+	if err != nil {
+		return nil, err
+	}
+	if review != nil {
+		if err := review.Load(ctx, q, owner, workerID, inventory); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return inventory, nil
 }
 
 // BuildTabSync enumerates every hosted tab from the caller's database snapshot.

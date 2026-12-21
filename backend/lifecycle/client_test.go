@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -362,4 +363,43 @@ func TestObserveAndStopWorkAcrossDifferentRuntimeDirs(t *testing.T) {
 	_, err = RequestStop(ctx, record)
 	require.NoError(t, err)
 	assert.True(t, r.StopRequested())
+}
+
+func TestWorkerLifecyclePinnedClient(t *testing.T) {
+	lifecycletest.IsolateRuntimeDir(t)
+	r := startTestRuntime(t, RoleWorker, t.TempDir())
+	record := r.Record()
+	r.SetRegistration(RegistrationStatus{State: RegistrationRegistered, WorkerID: new("worker")})
+	req := WorkerLifecycleRequest{InstanceID: record.InstanceID, AttemptID: record.AttemptID, WorkerID: "worker", ReviewID: "receipt", Action: "restart", Probe: true}
+	var calls atomic.Int32
+	r.SetWorkerLifecycle(func(ctx context.Context, request WorkerLifecycleRequest) (WorkerLifecycleResponse, error) {
+		if request.Probe {
+			return WorkerLifecycleResponse{Executable: "/bin/fixture"}, nil
+		}
+		calls.Add(1)
+		return WorkerLifecycleResponse{Accepted: true, Executable: "/bin/fixture", AttemptID: request.AttemptID, OperationID: "operation"}, nil
+	})
+	reply, err := RequestWorkerLifecycle(t.Context(), record, req)
+	require.NoError(t, err)
+	require.Equal(t, "/bin/fixture", reply.Executable)
+	require.False(t, r.StopRequested())
+	bad := req
+	bad.AttemptID = "changed"
+	_, err = RequestWorkerLifecycle(t.Context(), record, bad)
+	require.ErrorIs(t, err, ErrReviewRefused)
+	bad = req
+	bad.WorkerID = "changed"
+	_, err = RequestWorkerLifecycle(t.Context(), record, bad)
+	require.ErrorIs(t, err, ErrReviewRefused)
+	require.Zero(t, calls.Load())
+	req.Probe = false
+	reply, err = RequestWorkerLifecycle(t.Context(), record, req)
+	require.NoError(t, err)
+	require.Equal(t, "operation", reply.OperationID)
+	select {
+	case <-r.StopSignal():
+	case <-testutil.DeadlineContext(t).Done():
+		t.Fatal("missing stop")
+	}
+	require.EqualValues(t, 1, calls.Load())
 }

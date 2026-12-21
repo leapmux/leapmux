@@ -77,3 +77,19 @@ func TestNativeRemovalDoesNotRequireEnvironmentFile(t *testing.T) {
 	spec.EnvironmentFile = &missing
 	require.NoError(t, validateSystemDefinitionPath(spec, "/Library/LaunchDaemons/com.leapmux.worker."+spec.InstanceID+".plist"))
 }
+
+func TestDefinitionCommandsMatchPublication(t *testing.T) {
+	t.Parallel()
+	spec := LaunchSpec(testSpec())
+	spec.Startup = lifecycle.StartupBoot
+	spec.DataDirectory = t.TempDir()
+	path := "/Library/LaunchDaemons/com.leapmux.worker." + spec.InstanceID + ".plist"
+	commands, err := commandsForDefinition(spec, path)
+	require.NoError(t, err)
+	var calls [][]string
+	record := func(_ context.Context, args []string) error { calls = append(calls, args); return nil }
+	require.NoError(t, publishNativeDefinitionWith(t.Context(), spec, path, []byte("fixture"), record))
+	require.NoError(t, removeNativeDefinitionWith(t.Context(), spec, path, record))
+	assert.Equal(t, [][]string{commands.install, commands.rename, commands.remove}, calls)
+	assert.NoFileExists(t, commands.stage)
+}

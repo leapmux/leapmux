@@ -586,6 +586,7 @@ func TestSshHostService_HubBridgeDialTakesStrictPrecedenceOverHubEndpoint(t *tes
 		"    printf 'LMX_OS=Linux\\nLMX_ARCH=x86_64\\nLMX_HOST=bridgebox\\nLMX_HOME=/tmp\\nLMX_DATA_DIR=/tmp/.leapmux\\nLMX_WRITABLE=1\\nLMX_NOEXEC=0\\nLMX_CACHED=/tmp/fake-leapmux\\n__LEAPMUX_PROBE_END__\\n'\n" +
 		"    while IFS= read -r line; do\n" +
 		"      case \"$line\" in\n" +
+		"        'REVIEWED_BINARY '*) echo REVIEWED_MISS ;;\n" +
 		"        'EXEC_BRIDGE '*) LEAPMUX_SSH_SERVICE_BRIDGE_HELPER=1 exec " + shellquote.POSIX.Arg(exe) + " -test.run=^TestHelperSshBridgeDialPrecedence$ ;;\n" +
 		"        'PING') printf '__LEAPMUX_PONG__\\n' ;;\n" +
 		"        'QUIT') exit 0 ;;\n" +
@@ -1235,6 +1236,7 @@ func TestSshHostService_UpdateConnectionFieldsClearsStaleWorkerID(t *testing.T) 
 			"    printf 'LMX_OS=Linux\\nLMX_ARCH=x86_64\\nLMX_HOST=box\\nLMX_HOME=/tmp\\nLMX_DATA_DIR=/tmp/.leapmux\\nLMX_WRITABLE=1\\nLMX_NOEXEC=0\\nLMX_CACHED=/tmp/fake-leapmux\\n__LEAPMUX_PROBE_END__\\n'\n" +
 			"    while IFS= read -r line; do\n" +
 			"      case \"$line\" in\n" +
+			"        'REVIEWED_BINARY '*) echo REVIEWED_MISS ;;\n" +
 			"        'EXEC_BRIDGE '*)\n" +
 			"          case \"$*\" in\n" +
 			"            *server-b.internal*) LEAPMUX_SSH_UPDATE_BRIDGE_MODE=reg_required exec " + shellquote.POSIX.Arg(exe) + " -test.run=^TestHelperSshUpdateBridge$ ;;\n" +
@@ -1386,6 +1388,7 @@ func TestSshHostService_RejectsLocalIPCHubEndpointWithoutHubBridgeDial(t *testin
 		"    printf 'LMX_OS=Linux\\nLMX_ARCH=x86_64\\nLMX_HOST=localbox\\nLMX_HOME=/tmp\\nLMX_DATA_DIR=/tmp/.leapmux\\nLMX_WRITABLE=1\\nLMX_NOEXEC=0\\nLMX_CACHED=/tmp/fake-leapmux\\n__LEAPMUX_PROBE_END__\\n'\n" +
 		"    while IFS= read -r line; do\n" +
 		"      case \"$line\" in\n" +
+		"        'REVIEWED_BINARY '*) echo REVIEWED_MISS ;;\n" +
 		"        'EXEC_BRIDGE '*)\n" +
 		"          IFS= read -r _\n" +
 		"          printf '%s%s\\n' '" + sshworker.MuxSentinel + "' '" + metaJSON + "'\n" +
@@ -1966,6 +1969,7 @@ func setupForceHost(t *testing.T, capture *sshResetTestCapture, onStatus func(*l
 		"    printf 'LMX_OS=Linux\\nLMX_ARCH=x86_64\\nLMX_HOST=forcebox\\nLMX_HOME=/tmp\\nLMX_DATA_DIR=/tmp/.leapmux\\nLMX_WRITABLE=1\\nLMX_NOEXEC=0\\nLMX_CACHED=/tmp/fake-leapmux\\n__LEAPMUX_PROBE_END__\\n'\n" +
 		"    while IFS= read -r line; do\n" +
 		"      case \"$line\" in\n" +
+		"        'REVIEWED_BINARY '*) echo REVIEWED_MISS ;;\n" +
 		"        'EXEC_BRIDGE '*)\n" +
 		"          printf 'launch\\n' >> " + shellquote.POSIX.Arg(launchesFile) + "\n" +
 		"          " + bridgeEnv + " exec " + shellquote.POSIX.Arg(exe) + " -test.run=^TestHelperSshUpdateBridge$\n" +
@@ -2602,6 +2606,7 @@ func TestSshHostService_CreateConnectNowHonorsConnectOptions(t *testing.T) {
 		"    printf 'LMX_OS=Linux\\nLMX_ARCH=x86_64\\nLMX_HOST=createbox\\nLMX_HOME=/tmp\\nLMX_DATA_DIR=/tmp/.leapmux\\nLMX_WRITABLE=1\\nLMX_NOEXEC=0\\nLMX_CACHED=/tmp/fake-leapmux\\n__LEAPMUX_PROBE_END__\\n'\n" +
 		"    while IFS= read -r line; do\n" +
 		"      case \"$line\" in\n" +
+		"        'REVIEWED_BINARY '*) echo REVIEWED_MISS ;;\n" +
 		"        'EXEC_BRIDGE '*)\n" +
 		"          LEAPMUX_SSH_UPDATE_BRIDGE_MODE=connect LEAPMUX_SSH_CAPTURE_ENVELOPE=" + shellquote.POSIX.Arg(envelopeFile) + " exec " + shellquote.POSIX.Arg(exe) + " -test.run=^TestHelperSshUpdateBridge$\n" +
 		"          ;;\n" +
@@ -2830,6 +2835,7 @@ func writeFakeSingleSessionSSH(t *testing.T, launchesFile, quitFile string) stri
 		"    printf 'LMX_OS=Linux\\nLMX_ARCH=x86_64\\nLMX_HOST=testbox\\nLMX_HOME=/tmp\\nLMX_DATA_DIR=/tmp/.leapmux\\nLMX_WRITABLE=1\\nLMX_NOEXEC=0\\nLMX_CACHED=/tmp/fake-leapmux\\n__LEAPMUX_PROBE_END__\\n'\n" +
 		"    while IFS= read -r line; do\n" +
 		"      case \"$line\" in\n" +
+		"        'REVIEWED_BINARY '*) echo REVIEWED_MISS ;;\n" +
 		"        'EXEC_BRIDGE '*) LEAPMUX_SSH_UPDATE_BRIDGE_MODE=connect exec " + shellquote.POSIX.Arg(exe) + " -test.run=^TestHelperSshUpdateBridge$ ;;\n" +
 		"        'PING') printf '__LEAPMUX_PONG__\\n' ;;\n" +
 		"        'QUIT') " + logQuit + " exit 0 ;;\n" +
@@ -2998,6 +3004,7 @@ func TestHandleUpdateSshHostConnectNowAdoptTestAndSelectiveParkInvalidation(t *t
 		"    printf 'LMX_OS=Linux\\nLMX_ARCH=x86_64\\nLMX_HOST=box\\nLMX_HOME=/tmp\\nLMX_DATA_DIR=/tmp/.leapmux\\nLMX_WRITABLE=1\\nLMX_NOEXEC=0\\nLMX_CACHED=/tmp/fake-leapmux\\n__LEAPMUX_PROBE_END__\\n'\n"+
 		"    while IFS= read -r line; do\n"+
 		"      case \"$line\" in\n"+
+		"        'REVIEWED_BINARY '*) echo REVIEWED_MISS ;;\n"+
 		"        'EXEC_BRIDGE '*) LEAPMUX_SSH_UPDATE_BRIDGE_MODE=connect LEAPMUX_SSH_CAPTURE_ENVELOPE="+shellquote.POSIX.Arg(envelopeFile)+" exec "+shellquote.POSIX.Arg(exe)+" -test.run=^TestHelperSshUpdateBridge$ ;;\n"+
 		"        'PING') printf '__LEAPMUX_PONG__\\n' ;;\n"+
 		"        'QUIT') exit 0 ;;\n"+

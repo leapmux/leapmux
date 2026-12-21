@@ -1000,16 +1000,7 @@ func (h *OutputHandler) backgroundTaskRowsCtx(ctx context.Context, rootAgentID s
 }
 
 func (h *OutputHandler) backgroundTaskRowsIn(ctx context.Context, rootAgentID string, cache *bgTaskCache) []bgtask.Item {
-	if cache == nil {
-		return nil
-	}
-	loadCtx := h.bgTaskCtx()
-	if ctx != nil && ctx.Done() != nil {
-		linked, cancel := ctxutil.WithLinkedCancel(loadCtx, ctx)
-		defer cancel()
-		loadCtx = linked
-	}
-	rows, err := h.loadBackgroundTasks(loadCtx, rootAgentID, cache)
+	rows, err := h.loadActivityRows(ctx, rootAgentID, cache)
 	if err != nil {
 		// This display read remains best effort when seeding fails. Raw turn
 		// state is independent. Process recovery requires explicit approval
@@ -1018,6 +1009,19 @@ func (h *OutputHandler) backgroundTaskRowsIn(ctx context.Context, rootAgentID st
 		return nil
 	}
 	return rows
+}
+
+func (h *OutputHandler) loadActivityRows(ctx context.Context, rootAgentID string, cache *bgTaskCache) ([]bgtask.Item, error) {
+	if cache == nil {
+		return nil, nil
+	}
+	loadCtx := h.bgTaskCtx()
+	if ctx != nil && ctx.Done() != nil {
+		linked, cancel := ctxutil.WithLinkedCancel(loadCtx, ctx)
+		defer cancel()
+		loadCtx = linked
+	}
+	return h.loadBackgroundTasks(loadCtx, rootAgentID, cache)
 }
 
 // hasRegistryRowFor reports whether the display list holds a row for this child

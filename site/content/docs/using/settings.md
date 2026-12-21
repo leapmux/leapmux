@@ -114,6 +114,8 @@ Adjust terminal font size and background opacity across tiled tabs, floating win
 
 ## Desktop
 
+On the owning Desktop device, **Stop Worker…** turns off **Run local Worker on this device** for this Hub account after one review. It locks SSH credentials and disconnects bridges. Re-enable it in **Preferences → Desktop** to reuse the registration. Restart Desktop to replace the process that hosts this Worker. The Preferences switch, mode switch and quit prompts remain separate.
+
 {{< tip-of-the-day >}}
 Using LeapMux Desktop with a remote Hub? Enable Run local Worker on this device in Preferences → Desktop to run local agents too.
 {{< /tip-of-the-day >}}

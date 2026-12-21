@@ -1603,6 +1603,7 @@ func TestWire_ForwardsEncryptionModeToSshSupervisor(t *testing.T) {
 		"    printf 'LMX_OS=Linux\\nLMX_ARCH=x86_64\\nLMX_HOST=modebox\\nLMX_HOME=/tmp\\nLMX_DATA_DIR=/tmp/.leapmux\\nLMX_WRITABLE=1\\nLMX_NOEXEC=0\\nLMX_CACHED=/tmp/fake-leapmux\\n__LEAPMUX_PROBE_END__\\n'\n" +
 		"    while IFS= read -r line; do\n" +
 		"      case \"$line\" in\n" +
+		"        'REVIEWED_BINARY '*) echo REVIEWED_MISS ;;\n" +
 		"        'EXEC_BRIDGE '*)\n" +
 		"          IFS= read -r envline\n" +
 		"          printf '%s\\n' \"$envline\" > '" + envelopeFile + "'\n" +
@@ -1973,4 +1974,46 @@ func TestStartBackgroundLoops_ResumesHostedQueueWhileUnrelatedTabTeardownWaits(t
 	pending, err := queries.GetTabCreation(ctx, db.GetTabCreationParams{UserID: owner, WorkerID: worker, TabID: retiredID})
 	require.NoError(t, err)
 	assert.True(t, pending.TeardownPending)
+}
+
+func TestLifecycleInventoryTransaction(t *testing.T) {
+	t.Parallel()
+	q, database := setupTestDBWithHandle(t)
+	owner := userid.MustNew("owner")
+	const worker = "worker"
+	const kind = leapmuxv1.TabType_TAB_TYPE_TERMINAL
+	ctx := t.Context()
+	for _, id := range []string{"own", "foreign"} {
+		require.NoError(t, q.UpsertTerminal(ctx, db.UpsertTerminalParams{ID: id, Cols: 80, Rows: 24, Screen: []byte{}}))
+		user := owner.String()
+		if id == "foreign" {
+			user = "other"
+		}
+		require.NoError(t, q.InsertTabCreation(ctx, db.InsertTabCreationParams{UserID: user, WorkerID: worker, TabID: id, TabType: int64(kind), RequestHash: make([]byte, 32), RequestPayload: []byte{}, PublicationPayload: []byte{}, RuntimePayload: []byte{}, PublicationResult: []byte{}, State: int64(leapmuxv1.TabCreationState_TAB_CREATION_STATE_COMMITTED)}))
+	}
+	review := func() (*leapmuxv1.WorkerTabInventory, error) {
+		return loadTabInventory(ctx, database, owner, worker, new(service.LifecycleInventory))
+	}
+	all, err := loadTabInventory(ctx, database, owner, worker, nil)
+	require.NoError(t, err)
+	require.Len(t, all.Tabs, 2)
+	onlyMine, err := review()
+	require.NoError(t, err)
+	require.Len(t, onlyMine.Tabs, 1)
+	require.Equal(t, "own", onlyMine.Tabs[0].TabId)
+	_, err = database.ExecContext(ctx, "UPDATE terminals SET closed_at = CURRENT_TIMESTAMP WHERE id = 'own'")
+	require.NoError(t, err)
+	_, err = database.ExecContext(ctx, "UPDATE tab_creations SET teardown_pending = TRUE WHERE tab_id = 'own'")
+	require.NoError(t, err)
+	_, err = review()
+	require.Error(t, err)
+	_, err = q.FinishTabTeardown(ctx, db.FinishTabTeardownParams{UserID: owner.String(), WorkerID: worker, TabID: "own", TabType: int64(kind)})
+	require.NoError(t, err)
+	empty, err := review()
+	require.NoError(t, err)
+	require.Empty(t, empty.Tabs)
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	_, err = loadTabInventory(canceled, database, owner, worker, new(service.LifecycleInventory))
+	require.ErrorIs(t, err, context.Canceled)
 }

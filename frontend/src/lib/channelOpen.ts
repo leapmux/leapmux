@@ -90,7 +90,10 @@ export class ChannelOpen<T extends OpeningChannel = OpeningChannel> {
     mode: ChannelOpenMode,
     reviewExpectedPublicKeyHex?: string,
     channelScope: ChannelOpenScope = scope,
+    requiredPin?: WorkerKeyPinSnapshot,
   ): Promise<string> {
+    if ((mode === 'pinned') !== !!requiredPin)
+      throw new KeyPinRejectedError('A pinned connection requires a previously verified Worker key.')
     scope.assertCurrent()
     const retirement = new AbortController()
     const signal = AbortSignal.any([scope.signal, retirement.signal])
@@ -121,6 +124,9 @@ export class ChannelOpen<T extends OpeningChannel = OpeningChannel> {
         ...(scope.identity === undefined
           ? {}
           : { identitySignal: scope.identity.signal }),
+        ...(requiredPin
+          ? { requiredPin }
+          : {}),
         review: mode === 'review',
         ...(reviewExpectedPublicKeyHex === undefined
           ? {}

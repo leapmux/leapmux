@@ -1,0 +1,328 @@
+package service
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"errors"
+	"maps"
+	"math"
+	"reflect"
+	"slices"
+
+	"google.golang.org/protobuf/proto"
+
+	v1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/userid"
+	"github.com/leapmux/leapmux/internal/worker/bgtask"
+	db "github.com/leapmux/leapmux/internal/worker/generated/db"
+	"github.com/leapmux/leapmux/internal/worker/terminal"
+	"github.com/leapmux/leapmux/sshworker"
+)
+
+var errIncompleteImpact = errors.New("cannot verify all activity on this Worker")
+
+type LifecycleInventory struct {
+	archived   map[string]bool
+	Tabs       []*v1.TabIdent
+	AgentRoots map[string]string
+	creations  map[string][]byte
+}
+
+func (i *LifecycleInventory) Load(ctx context.Context, q *db.Queries, owner userid.UserID, worker string, inventory *v1.WorkerTabInventory) error {
+	user, ok := userid.OwnerFilter(owner)
+	if !ok || worker == "" {
+		return errIncompleteImpact
+	}
+	pending, err := q.ListPendingTabCreations(ctx, db.ListPendingTabCreationsParams{UserID: user, WorkerID: worker, PendingState: creationPending, CancelRequestedState: creationCancelRequested, PublishedState: creationPublished, CanceledState: creationCanceled, RejectedState: creationRejected})
+	if err != nil {
+		return err
+	}
+	if len(pending) != 0 {
+		return errIncompleteImpact
+	}
+	teardowns, err := q.ListPendingTabTeardowns(ctx, db.ListPendingTabTeardownsParams{UserID: user, WorkerID: worker})
+	if err != nil {
+		return err
+	}
+	if len(teardowns) != 0 {
+		return errIncompleteImpact
+	}
+	rows, err := q.ListLifecycleTerminalOwners(ctx, int64(v1.TabType_TAB_TYPE_TERMINAL))
+	if err != nil {
+		return err
+	}
+	owned := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		if _, duplicate := owned[row.TabID]; duplicate || row.TabID == "" || row.UserID == "" || row.WorkerID == "" || row.State != creationCommitted || row.TeardownPending {
+			return errIncompleteImpact
+		}
+		owned[row.TabID] = row.UserID == user && row.WorkerID == worker
+	}
+	agents, err := q.ListHostedAgentIDsForTabSync(ctx)
+	if err != nil {
+		return err
+	}
+	i.AgentRoots = make(map[string]string, len(agents))
+	var roots []string
+	for _, row := range agents {
+		if row.AgentID == "" || row.RootID == "" || i.AgentRoots[row.AgentID] != "" {
+			return errIncompleteImpact
+		}
+		i.AgentRoots[row.AgentID] = row.RootID
+		if row.RootID == row.AgentID {
+			roots = append(roots, row.RootID)
+		}
+	}
+	i.creations = make(map[string][]byte, len(roots))
+	for batch := range slices.Chunk(roots, privateSnapshotBatchSize) {
+		creations, err := q.ListLifecycleAgentCreations(ctx, db.ListLifecycleAgentCreationsParams{UserID: user, WorkerID: worker, TabType: int64(v1.TabType_TAB_TYPE_AGENT), Ids: batch})
+		if err != nil {
+			return err
+		}
+		for _, row := range creations {
+			var publication v1.TabPublication
+			if row.State != creationCommitted || row.TeardownPending || proto.Unmarshal(row.PublicationPayload, &publication) != nil || publication.GetCreation().GetTabId() != row.TabID || publication.TabType != v1.TabType_TAB_TYPE_AGENT {
+				return errIncompleteImpact
+			}
+			i.creations[row.TabID] = row.PublicationPayload
+		}
+	}
+	kept := inventory.Tabs[:0]
+	for _, tab := range inventory.Tabs {
+		switch tab.GetTabType() {
+		case v1.TabType_TAB_TYPE_UNSPECIFIED:
+			return errIncompleteImpact
+		case v1.TabType_TAB_TYPE_FILE, v1.TabType_TAB_TYPE_IMAGE, v1.TabType_TAB_TYPE_ARTIFACT, v1.TabType_TAB_TYPE_ARTIFACTS, v1.TabType_TAB_TYPE_BROWSER:
+			// BuildTabSync already filtered these payloads by owner.
+		case v1.TabType_TAB_TYPE_TERMINAL:
+			mine, known := owned[tab.TabId]
+			if !known {
+				return errIncompleteImpact
+			}
+			if !mine {
+				continue
+			}
+		case v1.TabType_TAB_TYPE_AGENT:
+			root := i.AgentRoots[tab.TabId]
+			if root == "" {
+				return errIncompleteImpact
+			}
+			if i.creations[root] == nil {
+				delete(i.AgentRoots, tab.TabId)
+				continue
+			}
+		}
+		kept = append(kept, tab)
+	}
+	inventory.Tabs = kept
+	return nil
+}
+
+// VerifyHosting uses one owner-scoped Hub listing for all local creations.
+// The caller has already released the database transaction.
+func (i *LifecycleInventory) VerifyHosting(owner userid.UserID, owned *v1.ListOwnedTabsForWorkerResponse) error {
+	if owned.GetOwnerUserId() != owner.String() {
+		return errIncompleteImpact
+	}
+	hosted := map[string]bool{}
+	for _, row := range owned.TabStates {
+		if row.GetTab().GetTabType() != v1.TabType_TAB_TYPE_AGENT {
+			continue
+		}
+		id := row.Tab.TabId
+		if _, dup := hosted[id]; dup || id == "" {
+			return errIncompleteImpact
+		}
+		hosted[id] = row.ArchiveState == v1.WorkspaceArchiveState_WORKSPACE_ARCHIVE_STATE_ACTIVE
+	}
+	i.archived = make(map[string]bool)
+	for _, root := range i.AgentRoots {
+		if _, ok := hosted[root]; !ok {
+			return errIncompleteImpact
+		}
+		if !hosted[root] {
+			i.archived[root] = true
+		}
+	}
+	return nil
+}
+
+type workerImpact struct {
+	tabs      []*v1.WorkerLifecycleTab
+	shells    map[string]terminal.LifecycleShell
+	quakes    map[string]uint64
+	browsers  map[string]browserSession
+	bridges   []sshworker.ActiveBridge
+	agents    map[string]agentEvidence
+	creations map[string][]byte
+}
+
+type agentEvidence struct {
+	instance string
+	sequence uint64
+	prompts  []string
+	tasks    []string
+}
+
+func (i *workerImpact) equal(other *workerImpact) bool {
+	return other != nil && slices.EqualFunc(i.tabs, other.tabs, func(a, b *v1.WorkerLifecycleTab) bool { return proto.Equal(a, b) }) &&
+		maps.Equal(i.browsers, other.browsers) && maps.Equal(i.quakes, other.quakes) && maps.EqualFunc(i.creations, other.creations, bytes.Equal) &&
+		slices.Equal(i.bridges, other.bridges) && reflect.DeepEqual(i.shells, other.shells) && reflect.DeepEqual(i.agents, other.agents)
+}
+
+type lifecycleTabKey struct {
+	kind v1.TabType
+	id   string
+}
+
+func (svc *Service) inspectWorkerImpact(ctx context.Context) (*workerImpact, error) {
+	if svc.LifecycleInventory == nil || svc.AgentStartup.hasPendingStartup() || svc.TerminalStartup.hasPendingStartup() {
+		return nil, errIncompleteImpact
+	}
+	owner := svc.RegisteredBy()
+	inv, err := svc.LifecycleInventory(ctx, owner, svc.WorkerID)
+	if err != nil || inv == nil {
+		return nil, errIncompleteImpact
+	}
+	i := &workerImpact{browsers: map[string]browserSession{}, quakes: map[string]uint64{}, agents: map[string]agentEvidence{}, creations: inv.creations}
+	tabs := make(map[lifecycleTabKey]*v1.WorkerLifecycleTab, len(inv.Tabs))
+	for _, tab := range inv.Tabs {
+		key := lifecycleTabKey{tab.GetTabType(), tab.GetTabId()}
+		if _, ok := v1.TabType_name[int32(key.kind)]; !ok || key.kind == 0 || key.id == "" || tabs[key] != nil {
+			return nil, errIncompleteImpact
+		}
+		tabs[key] = &v1.WorkerLifecycleTab{Tab: tab}
+	}
+	if err := i.inspectAgents(ctx, svc, inv, tabs); err != nil {
+		return nil, err
+	}
+	if svc.Terminals != nil {
+		scan, cancel := context.WithTimeout(ctx, terminalProcessScanTimeout)
+		i.shells, err = svc.Terminals.LifecycleProcesses(scan)
+		cancel()
+		if err != nil {
+			return nil, err
+		}
+		for id, shell := range i.shells {
+			key := lifecycleTabKey{v1.TabType_TAB_TYPE_TERMINAL, id}
+			tab := tabs[key]
+			q, quake := svc.QuakeTerminals.Get(id)
+			if quake {
+				if tab != nil || !owner.MatchesUser(q.OwnerID) || q.generation == 0 {
+					return nil, errIncompleteImpact
+				}
+				i.quakes[id] = q.generation
+				tab = &v1.WorkerLifecycleTab{Tab: &v1.TabIdent{TabId: id, TabType: key.kind}}
+				tabs[key] = tab
+			}
+			if tab == nil || id == "" || uint64(len(shell.Processes)) > math.MaxUint32 {
+				return nil, errIncompleteImpact
+			}
+			tab.Live = true
+			tab.TerminalProcesses = uint32(len(shell.Processes))
+		}
+	}
+	if svc.Browsers != nil {
+		sessions, err := svc.Browsers.LifecycleSessions()
+		if err != nil {
+			return nil, err
+		}
+		for _, session := range sessions {
+			if session == nil || !owner.MatchesUser(session.UserID()) {
+				return nil, errIncompleteImpact
+			}
+			id := session.TabID()
+			if id == "" || i.browsers[id] != nil {
+				return nil, errIncompleteImpact
+			}
+			i.browsers[id] = session
+			key := lifecycleTabKey{v1.TabType_TAB_TYPE_BROWSER, id}
+			tabs[key] = &v1.WorkerLifecycleTab{Tab: &v1.TabIdent{TabType: key.kind, TabId: id}, Live: true}
+		}
+	}
+	if svc.sshSupervisor != nil {
+		hosts, err := svc.listSshHosts(ctx, owner)
+		if err != nil {
+			return nil, err
+		}
+		byID := make(map[string]*v1.SshHost, len(hosts))
+		for _, host := range hosts {
+			byID[host.Id] = host
+		}
+		i.bridges = svc.sshSupervisor.ActiveBridges(owner.String(), svc.sshHubScopeURL())
+		for _, bridge := range i.bridges {
+			status := byID[bridge.HostID].GetStatus()
+			if bridge.RuntimeID == "" || bridge.Generation == 0 || status.GetRuntimeId() != bridge.RuntimeID || status.GetGeneration() != bridge.Generation {
+				return nil, errIncompleteImpact
+			}
+		}
+	}
+	if ctx.Err() != nil || uint64(len(i.bridges)) > math.MaxUint32 || svc.AgentStartup.hasPendingStartup() || svc.TerminalStartup.hasPendingStartup() {
+		return nil, errIncompleteImpact
+	}
+	i.tabs = slices.Collect(maps.Values(tabs))
+	slices.SortFunc(i.tabs, func(a, b *v1.WorkerLifecycleTab) int {
+		return cmp.Or(cmp.Compare(a.Tab.TabType, b.Tab.TabType), cmp.Compare(a.Tab.TabId, b.Tab.TabId))
+	})
+	return i, nil
+}
+
+func (i *workerImpact) inspectAgents(ctx context.Context, svc *Service, inv *LifecycleInventory, tabs map[lifecycleTabKey]*v1.WorkerLifecycleTab) error {
+	rows := map[string][]bgtask.Item{}
+	instances := map[string]string{}
+	for _, id := range svc.Agents.ListAgentIDs() {
+		if inv.AgentRoots[id] != id || inv.archived[id] {
+			return errIncompleteImpact
+		}
+		target, err := svc.Agents.CaptureStopTarget(id)
+		if err != nil {
+			return err
+		}
+		items, err := svc.Output.loadActivityRows(ctx, id, svc.Output.bgTaskCache(id))
+		if err != nil || !target.IsCurrent() {
+			return errIncompleteImpact
+		}
+		rows[id] = items
+		instances[id] = target.InstanceID()
+	}
+	for key, tab := range tabs {
+		if key.kind != v1.TabType_TAB_TYPE_AGENT {
+			continue
+		}
+		root := inv.AgentRoots[key.id]
+		if root == "" || tabs[lifecycleTabKey{key.kind, root}] == nil {
+			return errIncompleteImpact
+		}
+		items, alive := rows[root]
+		tab.Activity = v1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE
+		if !alive {
+			continue
+		}
+		target, err := svc.Agents.CaptureStopTarget(root)
+		if err != nil {
+			return err
+		}
+		activity := svc.Output.activitySnapshotFrom(key.id, root, items)
+		if activity.ActiveTasks < 0 || !target.IsCurrent() || instances[root] != target.InstanceID() {
+			return errIncompleteImpact
+		}
+		st := svc.Output.activityFor(key.id, root)
+		st.mu.Lock()
+		e := agentEvidence{instance: target.InstanceID(), sequence: st.turnSeq, prompts: slices.Sorted(maps.Keys(st.pendingControl))}
+		st.mu.Unlock()
+		if key.id == root {
+			for _, row := range items {
+				if row.Status.IsWorking() {
+					e.tasks = append(e.tasks, row.RowKey)
+				}
+			}
+			slices.Sort(e.tasks)
+			tab.ActiveTasks = uint32(activity.ActiveTasks)
+		}
+		i.agents[key.id] = e
+		tab.Live = key.id == root || activity.InterruptsWork()
+		tab.Activity = activity.State
+	}
+	return ctx.Err()
+}

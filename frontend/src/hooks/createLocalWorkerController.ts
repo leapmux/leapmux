@@ -1,5 +1,5 @@
 import type { Accessor } from 'solid-js'
-import type { LocalWorkerState, LocalWorkerStatus } from '~/api/platformBridge'
+import type { LocalWorkerState, LocalWorkerStatus, ReviewedLocalWorkerStop } from '~/api/platformBridge'
 import type { WorkerTrustScope } from '~/context/AuthContext'
 import { createEffect, createMemo, createSignal, getOwner, onCleanup } from 'solid-js'
 import { getCapabilities, platformBridge } from '~/api/platformBridge'
@@ -97,6 +97,7 @@ export interface LocalWorkerController {
   enable: () => Promise<boolean>
   /** Full enable/disable toggle used by Preferences (guards disable with busy-work confirmation). */
   setEnabled: (nextEnabled: boolean) => Promise<boolean>
+  stopReviewed: (target: ReviewedLocalWorkerStop) => Promise<boolean>
 }
 
 /**
@@ -152,8 +153,8 @@ export function createLocalWorkerController(options: LocalWorkerControllerOption
   const enabled = () => status()?.enabled === true
   const statusInfo = createMemo(() => formatLocalWorkerStatus(status()))
 
-  async function setEnabled(nextEnabled: boolean): Promise<boolean> {
-    if (!available() || pending())
+  async function mutate(nextEnabled: boolean, target?: ReviewedLocalWorkerStop): Promise<boolean> {
+    if (disposed || !available() || pending())
       return false
     const scope = options.scope()
     if (!scope?.userId || scope.signal.aborted)
@@ -161,13 +162,16 @@ export function createLocalWorkerController(options: LocalWorkerControllerOption
     setPending(true)
     setError(null)
     try {
-      if (!nextEnabled) {
+      if (!nextEnabled && !target) {
         const confirmed = await requestStopLocalWorkerConfirm()
         if (!confirmed || disposed || scope.signal.aborted)
           return false
       }
-      await platformBridge.setLocalWorkerEnabled(scope, nextEnabled)
-      return true
+      if (target)
+        await platformBridge.stopReviewedLocalWorker(scope, target)
+      else
+        await platformBridge.setLocalWorkerEnabled(scope, nextEnabled)
+      return !disposed && !scope.signal.aborted
     }
     catch (err) {
       if (!disposed && !scope.signal.aborted) {
@@ -193,7 +197,8 @@ export function createLocalWorkerController(options: LocalWorkerControllerOption
     pending,
     error,
     statusInfo,
-    enable: () => setEnabled(true),
-    setEnabled,
+    enable: () => mutate(true),
+    setEnabled: enabled => mutate(enabled),
+    stopReviewed: target => mutate(false, target),
   }
 }

@@ -825,7 +825,7 @@ describe('WorkerContextMenu', () => {
   })
 
   describe('version mismatch and SSH update action', () => {
-    it('shows Hub version mismatch in info rows and invokes onUpdateWorker from the SSH menu', () => {
+    it('shows the Hub version and a single pair of lifecycle actions for SSH', () => {
       const hubSpy = vi.spyOn(systemInfo, 'getBackendBuildInfo').mockReturnValue({
         version: '0.0.1-dev',
         commitHash: 'fad9377',
@@ -834,7 +834,7 @@ describe('WorkerContextMenu', () => {
         branch: 'main',
       })
       try {
-        const onUpdateWorker = vi.fn()
+        const open = vi.fn()
         const entry = {
           gatewayWorkerId: 'gw-1',
           host: create(SshHostSchema, {
@@ -847,6 +847,11 @@ describe('WorkerContextMenu', () => {
         render(() => (
           <WorkerContextMenu
             worker={{
+              workerLifecycle: {
+                open,
+                observe: vi.fn(),
+                availability: () => ({ restart: '', stop: '' }),
+              },
               info: {
                 name: 'devbox',
                 os: 'linux',
@@ -871,7 +876,6 @@ describe('WorkerContextMenu', () => {
               onDisconnect: vi.fn(),
               onEdit: vi.fn(),
               onRemove: vi.fn(),
-              onUpdateWorker,
             }}
           />
         ))
@@ -880,10 +884,10 @@ describe('WorkerContextMenu', () => {
         expect(screen.getByText('Hub version:')).toBeInTheDocument()
         expect(screen.getByText('0.0.1-dev (fad9377) (mismatch)')).toBeInTheDocument()
 
-        const updateItem = screen.getByTestId('worker-menu-update-ssh')
-        expect(updateItem).toHaveTextContent('Refresh & Restart Worker…')
-        updateItem.click()
-        expect(onUpdateWorker).toHaveBeenCalledExactlyOnceWith(entry)
+        expect(screen.queryByTestId('worker-menu-update-ssh')).toBeNull()
+        expect(screen.getAllByText('Stop Worker…')).toHaveLength(1)
+        screen.getByText('Restart Worker…').click()
+        expect(open).toHaveBeenCalledExactlyOnceWith('restart')
       }
       finally {
         hubSpy.mockRestore()

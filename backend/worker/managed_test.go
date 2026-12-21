@@ -98,6 +98,7 @@ func TestStartManaged_FirstRegistrationAndWarmRestart(t *testing.T) {
 	})
 
 	inst, err := startManaged(context.Background(), ManagedConfig{
+		InstanceID:  "first",
 		DataDir:     dataDir,
 		HubEndpoint: ep,
 		Name:        "my-laptop",
@@ -111,6 +112,8 @@ func TestStartManaged_FirstRegistrationAndWarmRestart(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int32(1), mintCalls.Load())
 	assert.Equal(t, "wrk-1", inst.WorkerID())
+	require.Equal(t, "first", capturedRunCfg.WorkerControl.AttemptID)
+	require.Equal(t, leapmuxv1.WorkerLaunchKind_WORKER_LAUNCH_KIND_DESKTOP, capturedRunCfg.WorkerControl.LaunchKind)
 	assert.Equal(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, capturedRunCfg.EncryptionMode)
 	assert.True(t, capturedRunCfg.UseLoginShell, "managed Worker must wrap agent launches in the user's login shell")
 	assert.True(t, capturedRunCfg.SshEnabled)
@@ -181,6 +184,7 @@ func TestStartManaged_FirstRegistrationAndWarmRestart(t *testing.T) {
 	require.NoError(t, wcfg.SavePendingRegistration(leftover))
 
 	inst2, err := startManaged(context.Background(), ManagedConfig{
+		InstanceID:  "second",
 		DataDir:     dataDir,
 		HubEndpoint: ep,
 		MintRegistrationKey: func(context.Context) (string, error) {
@@ -190,6 +194,7 @@ func TestStartManaged_FirstRegistrationAndWarmRestart(t *testing.T) {
 	}, deps)
 	require.NoError(t, err)
 	assert.Equal(t, "wrk-1", inst2.WorkerID())
+	require.Equal(t, "second", capturedRunCfg.WorkerControl.AttemptID)
 	require.NotNil(t, capturedRunCfg.ReconnectWake)
 	assert.NotEqual(t, wake, capturedRunCfg.ReconnectWake)
 	select {

@@ -35,6 +35,7 @@ type browserManager interface {
 	// Registered returns a tab's session when one is registered; it
 	// registers nothing.
 	Registered(tabID string) (browserSession, bool)
+	LifecycleSessions() ([]browserSession, error)
 	CloseSession(userID userid.UserID, tabID string)
 	SuspendSession(tabID string)
 	Hold(tabID string) (release func())
@@ -916,4 +917,16 @@ func (svc *Service) updateBrowserPayloadLocked(ctx context.Context, userID useri
 	}
 	svc.TabPayloads.publishRegistered(userID, tabID, payload)
 	return true, nil
+}
+
+func (a managerAdapter) LifecycleSessions() ([]browserSession, error) {
+	sessions, err := a.m.LifecycleSessions()
+	if err != nil {
+		return nil, err
+	}
+	out := make([]browserSession, len(sessions))
+	for i, s := range sessions {
+		out[i] = sessionAdapter{s}
+	}
+	return out, nil
 }

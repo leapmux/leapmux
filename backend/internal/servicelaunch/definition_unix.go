@@ -28,6 +28,24 @@ func runPrivilegedDefinitionCommand(ctx context.Context, args []string) error {
 	return nil
 }
 
+type definitionCommands struct {
+	stage                   string
+	install, rename, remove []string
+}
+
+func commandsForDefinition(spec LaunchSpec, path string) (definitionCommands, error) {
+	if err := validateSystemDefinitionPath(spec, path); err != nil {
+		return definitionCommands{}, err
+	}
+	stage := filepath.Join(lifecycle.PathsOf(spec.DataDirectory).RuntimeDir, "native-definition")
+	return definitionCommands{
+		stage:   stage,
+		install: []string{"/usr/bin/install", "-m", "0644", "-o", "0", "-g", "0", stage, path + ".new"},
+		rename:  []string{"/bin/mv", "-f", "--", path + ".new", path},
+		remove:  []string{"/bin/rm", "-f", "--", path},
+	}, nil
+}
+
 func publishNativeDefinition(ctx context.Context, spec LaunchSpec, path string, data []byte) error {
 	return publishNativeDefinitionWith(ctx, spec, path, data, runPrivilegedDefinitionCommand)
 }
@@ -42,7 +60,8 @@ func publishNativeDefinitionWith(ctx context.Context, spec LaunchSpec, path stri
 		}
 		return atomicfile.WriteFileDurable(path, data, 0o644)
 	}
-	if err := validateSystemDefinitionPath(spec, path); err != nil {
+	commands, err := commandsForDefinition(spec, path)
+	if err != nil {
 		return err
 	}
 	// Stage under the instance's private runtime directory. Administrator
@@ -51,31 +70,36 @@ func publishNativeDefinitionWith(ctx context.Context, spec LaunchSpec, path stri
 	if err := atomicfile.MkdirAllPrivate(runtimeDir); err != nil {
 		return err
 	}
-	stage := filepath.Join(runtimeDir, "native-definition")
+	stage := commands.stage
 	if err := atomicfile.WriteFileDurable(stage, data, 0o600); err != nil {
 		return err
 	}
 	defer func() { result = errors.Join(result, os.Remove(stage)) }()
-	if err := run(ctx, []string{"/usr/bin/install", "-m", "0644", "-o", "0", "-g", "0", stage, path + ".new"}); err != nil {
+	if err := run(ctx, commands.install); err != nil {
 		return err
 	}
 	// The complete root-owned file replaces the definition in one rename.
 	// An interrupted publication leaves only this instance's .new file,
 	// which the next repair replaces before trying the rename again.
-	return run(ctx, []string{"/bin/mv", "-f", "--", path + ".new", path})
+	return run(ctx, commands.rename)
 }
 
 func removeNativeDefinition(ctx context.Context, spec LaunchSpec, path string) error {
+	return removeNativeDefinitionWith(ctx, spec, path, runPrivilegedDefinitionCommand)
+}
+
+func removeNativeDefinitionWith(ctx context.Context, spec LaunchSpec, path string, run privilegedDefinitionCommand) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if spec.Startup == lifecycle.StartupLogin {
 		return os.Remove(path)
 	}
-	if err := validateSystemDefinitionPath(spec, path); err != nil {
+	commands, err := commandsForDefinition(spec, path)
+	if err != nil {
 		return err
 	}
-	return runPrivilegedDefinitionCommand(ctx, []string{"/bin/rm", "-f", "--", path})
+	return run(ctx, commands.remove)
 }
 
 func validateSystemDefinitionPath(spec LaunchSpec, path string) error {

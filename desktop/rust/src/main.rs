@@ -685,13 +685,18 @@ impl SidecarSession {
         expected_user_id: String,
         reset_epoch: u64,
         enabled: bool,
+        stop_review: Option<LocalWorkerStopReviewInput>,
     ) -> Result<LocalWorkerStatusResponse, String> {
+        let stop_review = stop_review
+            .map(|review| review.validate(enabled, reset_epoch))
+            .transpose()?;
         let resp = check_response(
             self.send_request_async(proto::request::Method::SetLocalWorkerEnabled(
                 proto::SetLocalWorkerEnabledRequest {
                     expected_user_id,
                     reset_epoch,
                     enabled,
+                    stop_review,
                 },
             ))
             .await?,
@@ -2199,16 +2204,43 @@ async fn get_local_worker_status(
         .await
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct LocalWorkerStopReviewInput {
+    worker_id: String,
+    instance_id: String,
+    review_id: String,
+}
+
+impl LocalWorkerStopReviewInput {
+    fn validate(self, enabled: bool, epoch: u64) -> Result<proto::LocalWorkerStopReview, String> {
+        if enabled
+            || !(1..=9_007_199_254_740_991).contains(&epoch)
+            || self.worker_id.trim().is_empty()
+            || self.instance_id.trim().is_empty()
+            || self.review_id.trim().is_empty()
+        {
+            return Err("A complete review is required to stop the local Worker.".into());
+        }
+        Ok(proto::LocalWorkerStopReview {
+            worker_id: self.worker_id,
+            instance_id: self.instance_id,
+            review_id: self.review_id,
+        })
+    }
+}
+
 #[tauri::command]
 async fn set_local_worker_enabled(
     shell: State<'_, Arc<DesktopShell>>,
     expected_user_id: String,
     reset_epoch: u64,
     enabled: bool,
+    stop_review: Option<LocalWorkerStopReviewInput>,
 ) -> Result<LocalWorkerStatusResponse, String> {
     shell
         .session
-        .set_local_worker_enabled(expected_user_id, reset_epoch, enabled)
+        .set_local_worker_enabled(expected_user_id, reset_epoch, enabled, stop_review)
         .await
 }
 
@@ -4923,6 +4955,24 @@ mod tests {
         req
     }
 
+    #[test]
+    fn local_worker_stop_review_requires_the_complete_identity() {
+        let review = || {
+            serde_json::from_value::<LocalWorkerStopReviewInput>(serde_json::json!({
+                "workerId": "worker", "instanceId": "instance", "reviewId": "review"
+            }))
+            .unwrap()
+        };
+        assert!(review().validate(true, 1).is_err());
+        assert!(review().validate(false, 0).is_err());
+        assert!(review().validate(false, u64::MAX).is_err());
+        assert!(serde_json::from_str::<LocalWorkerStopReviewInput>(r#"{"workerId":"w"}"#).is_err());
+        let guard = review().validate(false, 1).unwrap();
+        assert_eq!(guard.worker_id, "worker");
+        assert_eq!(guard.instance_id, "instance");
+        assert_eq!(guard.review_id, "review");
+    }
+
     // Reproduces the stale-response race between async local Worker commands
     // and wire-ordered LocalWorkerStatusChangedEvent frames. The sidecar reader
     // thread resolves the command's oneshot from Frame 1 and synchronously
@@ -4967,7 +5017,7 @@ mod tests {
                         }
                         "set_local_worker_enabled" => {
                             session
-                                .set_local_worker_enabled("usr-1".to_string(), 1, true)
+                                .set_local_worker_enabled("usr-1".to_string(), 1, true, None)
                                 .await
                         }
                         "reconcile_local_worker" => {
@@ -5032,6 +5082,13 @@ mod tests {
                         result: Some(result),
                     },
                 );
+                if case == "set_local_worker_enabled" {
+                    let Some(proto::request::Method::SetLocalWorkerEnabled(set)) = &request.method
+                    else {
+                        panic!("expected a local Worker request");
+                    };
+                    assert!(set.stop_review.is_none());
+                }
                 if case == "wake_local_worker_reconnect" {
                     let Some(proto::request::Method::WakeLocalWorkerReconnect(wake)) =
                         request.method
@@ -5163,7 +5220,7 @@ mod tests {
                             }
                             "set_local_worker_enabled" => {
                                 session
-                                    .set_local_worker_enabled("usr-1".to_string(), 1, false)
+                                    .set_local_worker_enabled("usr-1".to_string(), 1, false, None)
                                     .await
                             }
                             "reconcile_local_worker" => {

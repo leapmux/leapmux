@@ -345,3 +345,22 @@ func dockerScriptPath(t *testing.T, name string) string {
 	require.NotEmpty(t, dockerScriptsDir, "locate the image scripts")
 	return filepath.Join(dockerScriptsDir, name)
 }
+
+func TestDockerStartupScriptWorkerMarker(t *testing.T) {
+	t.Parallel()
+	for _, mode := range []string{"worker", "hub", "solo", "dev"} {
+		t.Run(mode, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			script := filepath.Join(dir, "inspect")
+			testutil.WriteExecutable(t, script, "#!/bin/sh\nprintf '%s %s %s' \"$*\" \"$(id -u)\" \"${LEAPMUX_CONTAINER_WORKER:-absent}\"\n")
+			output, err := runDockerScript(t, "leapmux-start", nil, "LEAPMUX_BIN="+script, "LEAPMUX_MODE="+mode, "HOME="+dir, "XDG_DATA_HOME=", "XDG_STATE_HOME=", "LEAPMUX_CONTAINER_WORKER=")
+			require.NoError(t, err, output)
+			marker := "absent"
+			if mode == "worker" {
+				marker = "1"
+			}
+			assert.Contains(t, output, "daemon "+mode+" run "+strconv.Itoa(os.Getuid())+" "+marker)
+		})
+	}
+}

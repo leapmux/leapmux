@@ -166,6 +166,8 @@ const flush = () => new Promise<void>(resolve => setTimeout(resolve, 0))
  * A decoded Worker, as the hub client hands one over. A plain object would
  * not exercise the cache's comparison, which reads the message schema.
  */
+const onWorkerLifecycle = vi.fn()
+
 function worker(id: string, online = true) {
   return create(WorkerSchema, { id, online })
 }
@@ -218,6 +220,7 @@ describe('useWorkerSection', () => {
   function mount(getUserId: () => string = () => 'u1') {
     const scope = createMemo(() => trustScope(getUserId()))
     return useWorkerSection({
+      onWorkerLifecycle,
       wakeWorkerStreams,
       workerTrustScope: scope,
       keyPinConfirmDialog: createDialogState(),
@@ -577,6 +580,7 @@ describe('useWorkerSection', () => {
       try {
         const [scope, setScope] = createSignal(trustScope('u1'))
         const section = useWorkerSection({
+          onWorkerLifecycle,
           wakeWorkerStreams,
           workerTrustScope: scope,
           keyPinConfirmDialog: createDialogState(),
@@ -680,6 +684,7 @@ describe('useWorkerSection', () => {
     const mountPrompt = () => createRoot((dispose) => {
       const scope = trustScope('u1')
       useWorkerSection({
+        onWorkerLifecycle,
         wakeWorkerStreams,
         workerTrustScope: () => scope,
         keyPinConfirmDialog: dialog,
@@ -2265,12 +2270,12 @@ describe('useWorkerSection', () => {
   })
 
   describe('update and version mismatch remediation dialogs', () => {
-    it('opens the SSH update dialog, defaults refreshBinary to true, and forwards unchecked refreshBinary false', async () => {
+    it('routes both SSH update entries to a fresh Worker review and drops stale host clicks', async () => {
       mockConnectSshHost.mockReset()
       mockListWorkers.mockReset().mockResolvedValue({
         workers: [
           worker('gw-1', true),
-          worker('w-ssh', true),
+          create(WorkerSchema, { id: 'w-ssh', online: true, registeredBy: 'u1' }),
         ],
       })
       mockWorkerInfo.mockImplementation((id: string) => {
@@ -2328,39 +2333,8 @@ describe('useWorkerSection', () => {
           // openWorkerRemediation routes an SSH Worker with an online gateway to the update dialog.
           s.openWorkerRemediation('w-ssh')
           await flush()
-          const dialog = document.body.querySelector('[data-testid="update-ssh-worker-dialog"]')
-          expect(dialog).not.toBeNull()
-          const checkbox = document.body.querySelector<HTMLInputElement>('[data-testid="update-ssh-refresh-binary"]')
-          expect(checkbox?.checked).toBe(true)
-
-          // Confirm with refreshBinary=true (default).
-          const confirmBtn = document.body.querySelector<HTMLButtonElement>('[data-testid="confirm-update-ssh-worker"]')
-          confirmBtn?.click()
-          await flush()
-          expect(mockConnectSshHost).toHaveBeenLastCalledWith(expect.objectContaining({
-            gatewayWorkerId: 'gw-1',
-            id: 'ssh-upd-1',
-            forceReconnect: true,
-            restartWorker: true,
-            refreshBinary: true,
-          }))
-
-          // Reopen, uncheck refreshBinary, and confirm restart-only.
-          s.openWorkerRemediation('w-ssh')
-          await flush()
-          const checkbox2 = document.body.querySelector<HTMLInputElement>('[data-testid="update-ssh-refresh-binary"]')!
-          checkbox2.checked = false
-          checkbox2.dispatchEvent(new Event('change', { bubbles: true }))
-          const confirmBtn2 = document.body.querySelector<HTMLButtonElement>('[data-testid="confirm-update-ssh-worker"]')
-          confirmBtn2?.click()
-          await flush()
-          expect(mockConnectSshHost).toHaveBeenLastCalledWith(expect.objectContaining({
-            gatewayWorkerId: 'gw-1',
-            id: 'ssh-upd-1',
-            forceReconnect: true,
-            restartWorker: true,
-          }))
-          expect(mockConnectSshHost.mock.calls.at(-1)?.[0]).not.toHaveProperty('refreshBinary', true)
+          expect(onWorkerLifecycle).toHaveBeenCalledExactlyOnceWith('w-ssh')
+          expect(mockConnectSshHost).not.toHaveBeenCalled()
 
           // Standalone Worker routes to the standalone version mismatch details dialog.
           s.openWorkerRemediation('w-standalone')
@@ -2374,7 +2348,7 @@ describe('useWorkerSection', () => {
 
           s.openWorkerRemediation('w-ssh')
           await flush()
-          expect(document.body.querySelector('[data-testid="confirm-update-ssh-worker"]')).toHaveTextContent('Update & restart')
+          expect(onWorkerLifecycle).toHaveBeenCalledTimes(2)
           const olderTarget = create(SshHostSchema, {
             ...sshHost,
             status: create(SshHostStatusSchema, {
@@ -2384,7 +2358,8 @@ describe('useWorkerSection', () => {
           })
           sshHostsStore.setGatewayHosts('gw-1', [olderTarget])
           await flush()
-          expect(document.body.querySelector('[data-testid="update-ssh-worker-dialog"]')).toBeNull()
+          s.sshHostActions.onUpdateWorker?.({ gatewayWorkerId: 'gw-1', host: sshHost })
+          expect(onWorkerLifecycle).toHaveBeenCalledTimes(2)
 
           // A second saved host for the same Worker loses to the connected host.
           const inactive = create(SshHostSchema, {
@@ -2400,10 +2375,8 @@ describe('useWorkerSection', () => {
           expect(review).not.toBeNull()
           review?.click()
           await flush()
-          expect(document.body.querySelector('[data-testid="confirm-update-ssh-worker"]')).toHaveTextContent('Downgrade & restart')
-          expect(document.body.querySelector('[data-testid="update-ssh-worker-dialog"]')).toHaveTextContent('fffffff')
-          document.body.querySelector<HTMLButtonElement>('[data-testid="cancel-update-ssh-worker"]')?.click()
-          await flush()
+          expect(onWorkerLifecycle).toHaveBeenCalledTimes(3)
+          expect(mockConnectSshHost).not.toHaveBeenCalled()
 
           // SSH Worker whose gateway goes offline routes to the SSH-specific version mismatch details dialog.
           s.applyWorkersDelta([

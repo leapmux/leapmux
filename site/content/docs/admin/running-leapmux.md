@@ -102,6 +102,8 @@ By default, the Hub uses an embedded SQLite database at `<data_dir>/hub.db` and 
 
 ## Running Workers
 
+A standalone Worker runs as a child of a supervisor. The supervisor retains the foreground command or service identity. A sidebar restart replaces the child under the same account and reloads the installed binary. Stop ends both processes and returns from the foreground command.
+
 Run a Worker on each machine where you want to host agents and terminals. A Worker dials out to the Hub and accepts no inbound connections, so it needs no open port or port forwarding.
 
 Register a Worker once, then start it:
@@ -237,7 +239,7 @@ docker run -d --name leapmux-worker --restart unless-stopped \
   ghcr.io/leapmux/leapmux:latest
 ```
 
-The container runs `leapmux daemon <mode> run` in the foreground, and Docker's `--restart unless-stopped` policy restarts it automatically. Do not use `start` or `enable` inside a container.
+A sidebar restart in an unprivileged Worker container keeps the same supervisor and image. Stop the container through Docker. The container runs `leapmux daemon <mode> run` in the foreground, and Docker's `--restart unless-stopped` policy restarts it automatically. Do not use `start` or `enable` inside a container.
 
 ### Choosing the container user
 
@@ -322,6 +324,8 @@ USER 1000:1000
 A derived image that wraps the command in its own script must not start the script with `#!/command/with-contenv`. The startup restores the container environment before it runs the command. A second restore after a switch sets `HOME` back to `/root`, where the account cannot create LeapMux's files.
 
 ## Upgrading
+
+A Worker restart cannot install a new container image. Recreate the Worker container with the updated image and the same data and state volumes.
 
 {{< callout type="warning" >}}
 Back up your Hub database and `encryption.key` together before upgrading. Database migrations run automatically on startup and cannot be rolled back without a backup. See [Encryption & Data](/docs/admin/encryption-and-data/#backup-and-restore).

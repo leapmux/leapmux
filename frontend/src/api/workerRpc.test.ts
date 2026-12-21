@@ -249,7 +249,15 @@ describe('callWorker retries an Unavailable reply', () => {
     expect(callWorkerMock).toHaveBeenCalledOnce()
   })
 
-  it.each(['reviewHermesGatewayRestart', 'restartHermesGateway'] as const)('forwards the channel lifetime and disables retry for %s', async (method) => {
+  it.each([
+    'reviewHermesGatewayRestart',
+    'restartHermesGateway',
+    'reviewWorkerLifecycle',
+    'applyWorkerLifecycle',
+    'stageSshWorkerRefresh',
+    'discardSshWorkerRefresh',
+    'applySshWorkerLifecycle',
+  ] as const)('forwards the channel lifetime and disables retry for %s', async (method) => {
     const { workerSystem } = await import('./workerRpc')
     const lifetime = new AbortController().signal
     const assertBeforeSend = vi.fn()
@@ -257,7 +265,20 @@ describe('callWorker retries an Unavailable reply', () => {
       opts.assertBeforeSend(lifetime)
       throw unavailable()
     })
-    await expect(workerSystem[method]('w-1', {}, { retryUnavailable: false, assertBeforeSend })).rejects.toMatchObject({ code: Code.Unavailable })
+    const options = {
+      retryUnavailable: false,
+      assertBeforeSend,
+      existingOnly: true,
+      waitWhileConnected: true,
+      signal: new AbortController().signal,
+      requiredPin: {
+        pin: { firstSeen: 1, publicKeyHex: 'ab' },
+        removalRevision: 4,
+      },
+    }
+    await expect(workerSystem[method]('w-1', {}, options)).rejects.toMatchObject({ code: Code.Unavailable })
+    expect(callWorkerMock.mock.calls[0]?.[1]).toBe(WorkerSystemService.method[method])
+    expect(callWorkerMock.mock.calls[0]?.[3]).toBe(options)
     expect(callWorkerMock).toHaveBeenCalledOnce()
     expect(assertBeforeSend).toHaveBeenCalledExactlyOnceWith(lifetime)
   })

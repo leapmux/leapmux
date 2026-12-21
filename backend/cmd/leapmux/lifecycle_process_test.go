@@ -273,12 +273,18 @@ type lifecycleCLIResult struct {
 
 func invokeLifecycleCLI(t *testing.T, home string, args ...string) lifecycleCLIResult {
 	t.Helper()
+	return invokeLifecycleWithInput(t, home, nil, args...)
+}
+
+func invokeLifecycleWithInput(t *testing.T, home string, input io.Reader, args ...string) lifecycleCLIResult {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	command := exec.CommandContext(ctx, os.Args[0], append([]string{
 		"-test.run=^TestHelperProcessLifecycleCLI$", "--", "daemon",
 	}, args...)...)
 	command.Env = lifecycleCLIEnvironment(home)
+	command.Stdin = input
 	var stderr bytes.Buffer
 	command.Stderr = &stderr
 	stdout, err := command.Output()
