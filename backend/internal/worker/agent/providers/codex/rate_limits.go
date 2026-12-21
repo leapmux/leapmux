@@ -220,7 +220,7 @@ func (a *Agent) mergeAndSummarizeCodexRateLimits(
 	observedAt time.Time,
 ) (map[string]any, []agent.UsageQuotaObservation, []codexSummarizedSnapshot) {
 	summaries := make([]codexSummarizedSnapshot, 0, len(snaps))
-	observations := make([]agent.UsageQuotaObservation, 0, len(snaps)*2)
+	observations := make([]agent.UsageQuotaObservation, 0, len(snaps))
 
 	a.Mu.Lock()
 	if a.rateLimitsByLimitID == nil {

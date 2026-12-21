@@ -97,7 +97,7 @@ func (p *preparedWindowsStart) Remove(ctx context.Context, spec LaunchSpec) erro
 func (p *preparedWindowsStart) Start(ctx context.Context, spec LaunchSpec) error {
 	err := p.windowsAdapter.Start(ctx, spec)
 	if err != nil && (credentialErrorCode(err) == 1069 || credentialErrorCode(err) == 1326) {
-		return fmt.Errorf("Windows rejected the stored account credential. Run enable to update the password: %w", err)
+		return fmt.Errorf("the stored account credential failed the Windows logon. Run enable to update the password: %w", err)
 	}
 	return err
 }

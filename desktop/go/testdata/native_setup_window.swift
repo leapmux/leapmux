@@ -233,12 +233,12 @@ if !AXIsProcessTrusted() {
         return button
     }
     press(connect, "Connect")
-    press(awaitControl("Sign in with your browser") { enabledButton("Sign in with your browser") }, "Sign in with your browser")
-    let copyLink = awaitControl("Copy link") { enabledButton("Copy link") }
+    press(awaitControl("Sign In with Your Browser") { enabledButton("Sign In with Your Browser") }, "Sign In with Your Browser")
+    let copyLink = awaitControl("Copy Link") { enabledButton("Copy Link") }
     _ = app.activate(options: [])
     let clipboard = NSPasteboard.general
     let previousChange = clipboard.changeCount
-    press(copyLink, "Copy link")
+    press(copyLink, "Copy Link")
     let copyDeadline = Date().addingTimeInterval(10)
     while clipboard.changeCount == previousChange && Date() < copyDeadline {
         RunLoop.current.run(until: Date().addingTimeInterval(0.1))
@@ -249,7 +249,7 @@ if !AXIsProcessTrusted() {
           authorization.host == target.host, authorization.port == target.port,
           authorization.user == nil, authorization.password == nil,
           authorization.path == "/oauth/authorize", authorization.fragment == nil else {
-        fail("Copy link did not yield the disposable Hub authorization request.")
+        fail("Copy Link did not yield the disposable Hub authorization request.")
     }
     if clipboard.changeCount == copiedChange {
         clipboard.clearContents()

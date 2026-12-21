@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/windows"
 
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/lifecycle"
@@ -250,4 +252,29 @@ func TestNativeHelperPreparedExchange(t *testing.T) {
 			require.Zero(t, grants.Load())
 		})
 	}
+}
+
+// An elevated process runs an installation in-process instead of starting the
+// helper, and it still registers the helper. The helper here is not the test
+// binary, as in the native lifecycle acceptance test.
+func TestElevatedInstallationRegistersTheHelper(t *testing.T) {
+	t.Parallel()
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		t.Skip("only an elevated process runs an installation in-process")
+	}
+	helper := filepath.Join(t.TempDir(), "leapmux.exe")
+	require.NoError(t, os.WriteFile(helper, nil, 0o755))
+	spec := windowsSpec(t, lifecycle.StartupLogin)
+	testBinary := spec.Executable
+	spec.Executable = helper
+	req := nativeOperationRequest{Operation: nativePreparedInstallTask, Spec: spec, Password: []byte("private")}
+
+	op, err := prepareNativeOperation(t.Context(), helper, req)
+	require.NoError(t, err)
+	require.NotNil(t, op.local, "an elevated process prepares the operation in-process")
+	require.NoError(t, op.Close())
+
+	req.Spec.Executable = testBinary
+	_, err = prepareNativeOperation(t.Context(), helper, req)
+	require.ErrorContains(t, err, "must run this LeapMux executable")
 }
