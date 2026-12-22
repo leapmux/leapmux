@@ -78,7 +78,7 @@ leapmux recover reset-password solo --data-dir ~/.local/share/leapmux/solo/hub
 [Rotate the encryption key](/docs/security/encryption-and-data/#rotate-the-encryption-key) and [End every credential at once](/docs/security/encryption-and-data/#end-every-credential-at-once) have the complete procedures for the key commands. [`leapmux recover`](/docs/reference/commands/recover/) lists every flag.
 
 {{< callout type="warning" >}}
-`leapmux recover db migrate --to <version>` with an older version goes back to that schema and can delete data. `--to 0` deletes every table. The command does not ask you to confirm. Make a [backup](/docs/self-hosting/upgrade-backup-remove/) first.
+`leapmux recover db migrate --to <version>` with an older version goes back to that schema and can delete data. `--to 0` deletes every table. The command refuses both until you add `--yes`. Make a [backup](/docs/self-hosting/upgrade-backup-remove/) first.
 {{< /callout >}}
 
 ## If something goes wrong

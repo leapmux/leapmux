@@ -179,7 +179,7 @@ leapmux recover db path
 
 Migrate the schema of the database to the latest version, or to the version that `--to` gives.
 
-Make a backup before you use `--to`. An older version can delete data, and version 0 deletes every table. The command does not ask you to confirm.
+An older version can delete data, and version 0 deletes every table. Make a backup first, and confirm such a migration with `--yes`. Without `--yes`, the command refuses it and changes nothing.
 
 _Mutates state · Does not support `-q` / `--quiet`._
 
@@ -190,6 +190,7 @@ leapmux recover db migrate [flags]
 | Flag | Description |
 |---|---|
 | `--to int` | the schema version to migrate to; an older version can delete data, and 0 deletes every table (default: the latest version) |
+| `--yes` | confirm a migration to an older version, which can delete data |
 
 _Common: `--data-dir`, `--config` (see [common arguments and flags](#common-arguments-and-flags))._
 
