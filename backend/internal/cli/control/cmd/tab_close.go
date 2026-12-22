@@ -39,7 +39,8 @@ needs a decision about the checkout. Without --worktree, the command refuses to
 close it.
   - keep: leave the files and the branch as they are. The close of a parent
     needs this value, and the close of several tabs takes no other one.
-  - push: commit all changes as "WIP", and push the branch.
+  - push: push the commits of the branch, and leave the files as they are.
+    It does not commit your changes. To push them too, commit them first.
   - discard: delete the worktree and its branch. The command refuses a branch
     with commits that no other local branch, no tag, and no remote-tracking ref
     holds. It also refuses a worktree with uncommitted changes, an initialized
@@ -131,8 +132,9 @@ func (r tabCloseBatchResult) RenderText(w io.Writer) error {
 //
 //   - keep    — close the tab, leave the worktree directory intact.
 //   - push    — push the reviewed HEAD commit first, then close. Worktree
-//     directory is kept. The help text of --worktree also promises a WIP
-//     commit of the uncommitted changes, which no code makes:
+//     directory is kept. Uncommitted changes stay uncommitted, although
+//     `leapmux git push` and the app commit them as "WIP" first. This issue
+//     decides whether the three must agree:
 //     https://github.com/leapmux/leapmux/issues/871
 //   - discard — close the tab AND delete the worktree directory with its
 //     branch. It needs --force when this loses uncommitted changes, or

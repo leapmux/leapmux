@@ -152,7 +152,7 @@ The watcher sends you one message for each request of the tabs that you open or 
 
 **A deletion refuses to lose commits.** `leapmux git branch delete`, `leapmux worktree remove`, and a close with `--worktree discard` refuse to delete a commit that no other local branch, tag, or remote-tracking ref holds. A squash merge or a cherry-pick makes a new commit, so it does not count. Before you pass `--force`, tell the user which commits are lost, and ask. Each command prints the commit ID of the deleted branch, and `git branch <name> <commit>` restores it.
 
-**No guard protects a push.** `leapmux git push` and a close with `--worktree push` first commit every change as "WIP". Run them only when the user asks for this.
+**No guard protects a push.** `leapmux git push` first commits every change as "WIP". A close with `--worktree push` pushes only existing commits. Run them only when the user asks.
 
 **Close with a decision about the checkout.** Pass `--worktree keep` to `agent close`, `terminal close`, and `tab close`. The close of the last tab on a worktree, or on a branch with uncommitted changes or unpushed commits, fails without `--worktree` (exit code `2`). The close of several tabs or of a parent accepts only `keep`.
 

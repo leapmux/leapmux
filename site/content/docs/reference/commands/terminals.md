@@ -549,7 +549,7 @@ Close one or more terminal tabs and stop their shells. A close of a parent also 
 The last tab of a worktree, or of a branch with work that exists nowhere else, needs a decision about the checkout. Without `--worktree`, the command refuses to close it.
 
 - keep: leave the files and the branch as they are. The close of a parent needs this value, and the close of several tabs takes no other one.
-- push: commit all changes as "WIP", and push the branch.
+- push: push the commits of the branch, and leave the files as they are. It does not commit your changes. To push them too, commit them first.
 - discard: delete the worktree and its branch. The command refuses a branch with commits that no other local branch, no tag, and no remote-tracking ref holds. It also refuses a worktree with uncommitted changes, an initialized submodule, a nested checkout, or a Git filter that the Worker could not inspect. `--force` deletes both also in these cases, and this work is lost. The result gives the commit ID that the branch had, and the command that restores the branch.
 
 `--layout-only` removes a tab whose Worker is deregistered, and detaches its direct children.
