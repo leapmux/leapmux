@@ -541,7 +541,17 @@ params: {tagline: Run agents., description: Run agents., card_font: fonts/font.t
 
   it('lists each changed text with its English text for the reviewer of a rewrite', () => {
     // No hook and no signature of the developer's own configuration.
-    const git = (...args) => expect(spawnSync('git', ['-c', 'core.hooksPath=/dev/null', '-c', 'commit.gpgsign=false', '-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args], { cwd: root }).status).toBe(0)
+    const git = (...args) => expect(spawnSync('git', [
+      '-c',
+      'core.hooksPath=/dev/null',
+      '-c',
+      'commit.gpgsign=false',
+      '-c',
+      'user.name=Test',
+      '-c',
+      'user.email=test@example.com',
+      ...args,
+    ], { cwd: root }).status).toBe(0)
     const catalog = text => `? "Docs"\n: "${text}"\n`
     git('init', '-q')
     write('site/translations/ko/docs/tabs.md', stampPage(page('## 열기 {#open}\n\n글.\n'), 'one'))

@@ -1031,7 +1031,9 @@ function changedTexts(site, language, commit) {
     }
     const changed = now.flatMap((text, index) => text === past[index]
       ? []
-      : [entry(english[index], past[index], text)])
+      : [
+          entry(english[index], past[index], text),
+        ])
     sections.push(`# ${path}`, ...changed)
     count += changed.length
   }
@@ -1146,8 +1148,14 @@ export function run(args, site) {
     }
     case 'changes': {
       const commit = rest[0] ?? 'HEAD'
-      if (spawnSync('git', ['rev-parse', '--verify', '--quiet', `${commit}^{commit}`], { cwd: site.root }).status !== 0)
+      if (spawnSync('git', [
+        'rev-parse',
+        '--verify',
+        '--quiet',
+        `${commit}^{commit}`,
+      ], { cwd: site.root }).status !== 0) {
         return result(`Git has no commit ${JSON.stringify(commit)}`, 2)
+      }
       return result(changedTexts(site, language, commit) ?? `No text of ${language} differs from ${commit}.`)
     }
     case 'stamp': {
