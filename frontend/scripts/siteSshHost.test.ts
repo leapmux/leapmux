@@ -7,6 +7,13 @@ import { linkWorkerBinary, parsePublishedPort, removeRecordedContainers, SSH_HOS
 describe('siteSshHost', () => {
   let dir: string
 
+  /**
+   * A worker binary under the test directory. A literal target such as `/builds/linux/leapmux` is impossible here:
+   * Node on Windows resolves a rooted path with no drive against the drive of the current directory, so the link
+   * then reads back as `D:\builds\linux\leapmux`.
+   */
+  const build = (os: string) => join(dir, 'builds', os, 'leapmux')
+
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'site-ssh-host-'))
   })
@@ -64,10 +71,10 @@ describe('siteSshHost', () => {
 
   it('replaces the link to the worker binary', () => {
     const link = join(dir, 'worker-binary')
-    linkWorkerBinary(link, '/builds/darwin/leapmux')
-    expect(readlinkSync(link)).toBe('/builds/darwin/leapmux')
-    linkWorkerBinary(link, '/builds/linux/leapmux')
-    expect(readlinkSync(link)).toBe('/builds/linux/leapmux')
+    linkWorkerBinary(link, build('darwin'))
+    expect(readlinkSync(link)).toBe(build('darwin'))
+    linkWorkerBinary(link, build('linux'))
+    expect(readlinkSync(link)).toBe(build('linux'))
   })
 
   it('gives the gateway the environment of one phase, and restores the one before it', () => {
@@ -78,17 +85,20 @@ describe('siteSshHost', () => {
     }
     writeFileSync(files.configPath, 'Host staging-box\n')
     writeFileSync(files.knownHostsPath, 'staging-box ssh-ed25519 AAAA\n')
-    linkWorkerBinary(files.workerBinaryLink, '/builds/darwin/leapmux')
+    linkWorkerBinary(files.workerBinaryLink, build('darwin'))
 
-    const restore = useSshEnvironment(files, { sshConfig: 'Host ml-train\n', workerBinary: '/builds/linux/leapmux' })
+    const restore = useSshEnvironment(files, {
+      sshConfig: 'Host ml-train\n',
+      workerBinary: build('linux'),
+    })
     expect(readFileSync(files.configPath, 'utf8')).toBe('Host ml-train\n')
     expect(readFileSync(files.knownHostsPath, 'utf8')).toBe('')
-    expect(readlinkSync(files.workerBinaryLink)).toBe('/builds/linux/leapmux')
+    expect(readlinkSync(files.workerBinaryLink)).toBe(build('linux'))
 
     restore()
     expect(readFileSync(files.configPath, 'utf8')).toBe('Host staging-box\n')
     expect(readFileSync(files.knownHostsPath, 'utf8')).toBe('staging-box ssh-ed25519 AAAA\n')
-    expect(readlinkSync(files.workerBinaryLink)).toBe('/builds/darwin/leapmux')
+    expect(readlinkSync(files.workerBinaryLink)).toBe(build('darwin'))
   })
 
   it('runs no Docker command for a run that recorded no container', async () => {

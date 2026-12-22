@@ -1,4 +1,5 @@
 import type { MockModelRule } from '../tests/e2e/helpers/mockModelScript'
+import { join, normalize } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { AgentProvider } from '../src/generated/proto/leapmux/v1/agent_pb'
 import { lastUserText, matchesRequest, resolveStepCaptures } from '../tests/e2e/helpers/mockModelScript'
@@ -260,7 +261,8 @@ describe('teamRules', () => {
       expect(committed[worker.key]).toContain(worker.before)
       expect(worker.after).not.toBe(worker.before)
       const call = JSON.stringify(rule(`team-${worker.key}`).respond.toolCalls)
-      expect(call).toContain(teamEditPath(repos, worker))
+      // The serialized call escapes each backslash of a Windows path, so the path is serialized too.
+      expect(call).toContain(JSON.stringify(teamEditPath(repos, worker)).slice(1, -1))
       expect(rule(`team-${worker.key}-report`).respond.text).toContain(worker.marker)
     }
   })
@@ -275,7 +277,7 @@ describe('teamRules', () => {
         expect(teamEditPath(repos, worker)).toBe(worker.file)
       }
       else {
-        expect(teamEditPath(repos, worker)).toBe(`${teamWorktreePath(repos, worker.branch)}/${worker.file}`)
+        expect(teamEditPath(repos, worker)).toBe(join(teamWorktreePath(repos, worker.branch), worker.file))
       }
     }
     expect(TEAM_WORKERS.some(worker => worker.provider === AgentProvider.CODEX)).toBe(true)
@@ -290,7 +292,8 @@ describe('teamRules', () => {
       expect(marker).not.toMatch(/[`*_[\]]/)
     expect(rule('team-lead-earlier').respond.text).toContain(TEAM_LEAD.earlier.marker)
     expect(rule('team-lead-summary').respond.text).toContain(TEAM_LEAD.marker)
-    expect(teamWorktreePath(repos, 'retry-jitter')).toBe('/fixture/repos/payments-api-worktrees/retry-jitter')
+    // A worktree path is a path of the host, so `normalize` gives the separators of the host, as the helper does.
+    expect(teamWorktreePath(repos, 'retry-jitter')).toBe(normalize('/fixture/repos/payments-api-worktrees/retry-jitter'))
   })
 
   it('scales every pause and every streamed piece to playback time', () => {
@@ -504,9 +507,10 @@ describe('reviewRules', () => {
   })
 
   it('edits the file in the worktree of the clip', () => {
-    expect(reviewWorktreePath(repos)).toBe('/fixture/repos/payments-api-worktrees/webhook-review')
-    expect(editArguments('review-earlier').file_path).toBe(`${reviewWorktreePath(repos)}/${REVIEW_CLIP.file}`)
-    expect(editArguments('review-fix').file_path).toBe(`${reviewWorktreePath(repos)}/${REVIEW_CLIP.file}`)
+    // A worktree path is a path of the host, so `normalize` gives the separators of the host, as the helper does.
+    expect(reviewWorktreePath(repos)).toBe(normalize('/fixture/repos/payments-api-worktrees/webhook-review'))
+    expect(editArguments('review-earlier').file_path).toBe(join(reviewWorktreePath(repos), REVIEW_CLIP.file))
+    expect(editArguments('review-fix').file_path).toBe(join(reviewWorktreePath(repos), REVIEW_CLIP.file))
   })
 
   it('states each marker and the note as plain prose, because a pane and the composer read Markdown', () => {
@@ -646,7 +650,7 @@ describe('phoneRules', () => {
   it('offers the chosen option, and edits the committed backoff in the worktree of the clip', () => {
     expect(PHONE_CLIP.question.options.map(option => option.label)).toContain(PHONE_CLIP.choice)
     const edit = rule('phone-edit').respond.toolCalls?.[0]?.arguments as { file_path: string, old_string: string }
-    expect(edit.file_path).toBe(`${phoneWorktreePath(repos)}/${PHONE_CLIP.file}`)
+    expect(edit.file_path).toBe(join(phoneWorktreePath(repos), PHONE_CLIP.file))
     expect(edit.old_string).toBe(BACKOFF_OLD_SNIPPET)
     expect(PHONE_CLIP.question.header.length).toBeLessThanOrEqual(12)
     expect(PHONE_CLIP.marker).not.toMatch(/[`*_=[\]]/)

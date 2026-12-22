@@ -1,12 +1,13 @@
 import type { Page } from '@playwright/test'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
+import { cssAttributeValue } from './helpers/cssAttribute'
 import { settleFrames } from './helpers/frames'
 import { openLocalDraft } from './helpers/localDraft'
 import { QUICK_BROWN_FOX, sayExactly, sendScriptedMarkdownTurn, sendScriptedTurn } from './helpers/scriptedTurn'
 import { selectedText } from './helpers/selection'
 import { tabIdSelector } from './helpers/tabSelectors'
-import { ASSISTANT_BUBBLE_SELECTOR, assistantBubbles, chatScrollContainer, chatScrollTop, firstAssistantMessageRow } from './helpers/ui'
+import { ASSISTANT_BUBBLE_SELECTOR, assistantBubbles, chatScrollContainer, chatScrollTop, firstAssistantMessageRow, readAttached } from './helpers/ui'
 
 /**
  * A text selection in the chat transcript must survive the mouse release, and
@@ -109,9 +110,10 @@ test.describe('chat text selection stability', () => {
     const lastLine = assistantBubbles(page).filter({ hasText: 'Reply 6 starts here.' }).getByText('Filler line 30 keeps the reply tall.')
     await expect(lastLine).toBeInViewport()
     await settleFrames(page)
-    const rowId = await lastLine.evaluate(el => el.closest('[data-chat-row-id]')?.getAttribute('data-chat-row-id') ?? '')
+    const rowId = await readAttached(lastLine, 'the row of the last line', matches =>
+      matches.find(element => element.isConnected)?.closest('[data-chat-row-id]')?.getAttribute('data-chat-row-id') ?? null)
     expect(rowId).not.toBe('')
-    const selectedRow = page.locator(`[data-chat-row-id="${rowId}"]`)
+    const selectedRow = page.locator(`[data-chat-row-id="${cssAttributeValue(rowId)}"]`)
     const box = (await lastLine.boundingBox())!
     await page.mouse.move(box.x + 2, box.y + box.height / 2)
     await page.mouse.down()
