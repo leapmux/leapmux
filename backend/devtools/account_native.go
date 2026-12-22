@@ -5,6 +5,7 @@ package devtools
 import (
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 
 	"github.com/google/uuid"
@@ -38,6 +39,9 @@ func nativeAccount(ctx context.Context) (Account, error) {
 		account.LoginShell = shelldiscovery.PlatformDefault()
 	}
 	account.InstallationID = digestParts("installation-v1", machineID.String())
+	// An absent HOME leaves processHome empty, and the account decides alone.
+	processHome, _ := os.UserHomeDir()
+	account.ProcessHome = foreignHome(processHome, account.Home)
 	return account, nil
 }
 
