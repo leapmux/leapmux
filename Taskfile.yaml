@@ -874,6 +874,7 @@ tasks:
       - frontend/bun.lock
       - frontend/vite.config.ts
       - frontend/viteAssetAccess.ts
+      - frontend/scripts/pierreShikiStub.ts
       - frontend/scripts/workerEntryBackImportGuard.ts
       - frontend/tsconfig.json
       - frontend/.env*

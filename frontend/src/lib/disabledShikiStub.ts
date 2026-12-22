@@ -5,7 +5,8 @@
  *
  * LeapMux pins `preferredHighlighter: 'highlights'` in `pierreWorkerPool.ts`
  * and registers every supported theme via `registerCustomTheme(..., 'zed')`.
- * Without Vite aliases to this module, `@pierre/diffs`'s dynamic imports bundle
+ * Without `scripts/pierreShikiStub.ts`, which resolves these imports of the
+ * `@pierre` packages to this module, `@pierre/diffs`'s dynamic imports bundle
  * ~11 MB of Shiki grammars into `pierreDiffsWorker` and emit hundreds of dead
  * chunks into Go's embedded frontend assets.
  */
