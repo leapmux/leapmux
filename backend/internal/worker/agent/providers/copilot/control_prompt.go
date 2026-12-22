@@ -61,16 +61,21 @@ func (copilotProvider) ReadControlRequest(input agent.ControlRequestInput) *leap
 	case contracts.CopilotEventElicitationRequested:
 		return &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Elicitation{Elicitation: copilotElicitationPrompt(fields)}}
 	case contracts.CopilotEventExitPlanModeRequested:
-		// Copilot sends the whole plan in its approval request, where other
-		// providers identify a plan that the transcript already holds.
-		text := providerkit.ObjectString(fields, "planContent")
-		if text == "" {
-			text = providerkit.ObjectString(fields, "summary")
-		}
-		return &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Plan{Plan: &leapmuxv1.PlanPrompt{Text: text}}}
+		return &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Plan{Plan: &leapmuxv1.PlanPrompt{Text: copilotPlanText(fields)}}}
 	default:
 		return &leapmuxv1.ControlPrompt{Kind: &leapmuxv1.ControlPrompt_Permission{Permission: copilotPermissionPrompt(eventType, fields)}}
 	}
+}
+
+// copilotPlanText reads the plan of an exit_plan_mode.requested. Copilot sends
+// the whole plan in its approval request, where other providers identify a plan
+// that the transcript already holds. A request that states no plan states a
+// summary of it.
+func copilotPlanText(fields map[string]json.RawMessage) string {
+	if text := providerkit.ObjectString(fields, "planContent"); text != "" {
+		return text
+	}
+	return providerkit.ObjectString(fields, "summary")
 }
 
 // copilotQuestion reads the one question of a user_input.requested. The

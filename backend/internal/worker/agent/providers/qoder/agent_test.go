@@ -3,6 +3,7 @@ package qoder
 import (
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -13,6 +14,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
 func customCatalogQoderAgent(t *testing.T, raw string) *Agent {
@@ -39,6 +41,95 @@ func TestPlanModeChangedReportsNativeWorkingState(t *testing.T) {
 	assert.Equal(t, contracts.QoderModePlan, mode(), "an invalid active value must not end Plan")
 	a.HandleOutput([]byte(`{"type":"system","subtype":"plan_mode_changed","plan_mode":{"active":false}}`))
 	assert.Equal(t, contracts.QoderModeAcceptEdits, mode())
+}
+
+// The stored mode follows what Qoder runs. An approved plan whose chosen mode Qoder refuses must
+// not leave the stored mode in Plan.
+func TestPlanModeChangedPublishesTheModeThatRuns(t *testing.T) {
+	t.Parallel()
+	sink := &agenttest.Sink{}
+	a := newOfflineAgent(t, sink)
+	a.permissionMode = contracts.QoderModeAuto
+	frame := func(active bool) []byte {
+		return fmt.Appendf(nil, `{"type":"system","subtype":"plan_mode_changed","plan_mode":{"active":%t}}`, active)
+	}
+	for _, active := range []bool{false, true, true, false} {
+		a.HandleOutput(frame(active))
+	}
+	assert.Equal(t, []string{contracts.QoderModePlan, contracts.QoderModeAuto}, sink.PermissionModes(), "a repeated state publishes nothing")
+
+	// A session that Plan opened has no other mode, so it runs the default one after the plan.
+	a.permissionMode = contracts.QoderModePlan
+	a.HandleOutput(frame(false))
+	assert.Equal(t, contracts.QoderModeDefault, sink.PermissionMode())
+}
+
+// qoderExitPlanRequest is a request to use tool that states planPath as the plan file.
+func qoderExitPlanRequest(t *testing.T, requestID, tool, agentID, planPath string) []byte {
+	t.Helper()
+	return agenttest.MustJSON(t, map[string]any{"type": "control_request", "request_id": requestID, "request": map[string]any{
+		"subtype": "can_use_tool", "tool_name": tool, "tool_use_id": "exit-plan", "agent_id": agentID, "input": map[string]any{},
+		"details": map[string]any{"type": tool, "planPath": planPath},
+	}})
+}
+
+// Qoder states the path of its plan file in the request to leave plan mode, and no plan. An
+// approval with Clear Context runs the plan of the request, so LeapMux reads the file before the
+// user can answer.
+func TestExitPlanModeRequestStatesThePlanFile(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "nimble-stream-bream.md")
+	const plan = "# Ship it\n\n1. Build.\n"
+	agenttest.WriteFixtureFile(t, path, plan)
+	for name, tc := range map[string]struct {
+		tool, agentID string
+		want          string
+	}{
+		"the plan of the agent":   {"ExitPlanMode", "", plan},
+		"the plan of a subagent":  {"ExitPlanMode", "child-native", ""},
+		"a request for something": {"Bash", "", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			sink := &agenttest.ControlSink{}
+			a := newOfflineAgent(t, &sink.Sink)
+			a.sink = agent.NewProviderServices(sink)
+			a.HandleOutput(qoderExitPlanRequest(t, "exit-1", tc.tool, tc.agentID, path))
+			require.Equal(t, 1, sink.PublishedControlCount(), "the user can answer in each case")
+			assert.Equal(t, tc.want, agenttest.RequestedPlanOf(qoderProvider{}, sink.LastPublishedControl()))
+			if tc.want == "" {
+				assert.Zero(t, sink.PlanUpdateCount())
+			} else {
+				assert.Equal(t, "Ship it", sink.LastPlanUpdate().Title)
+			}
+		})
+	}
+}
+
+// A plan file that LeapMux cannot read must not pass for the plan of an earlier request.
+func TestExitPlanModeRequestWithoutAReadablePlanStatesNone(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	good, blank, long := filepath.Join(dir, "good.md"), filepath.Join(dir, "blank.md"), filepath.Join(dir, "long.md")
+	agenttest.WriteFixtureFile(t, good, "# Older plan")
+	agenttest.WriteFixtureFile(t, blank, " \n")
+	agenttest.WriteFixtureFile(t, long, strings.Repeat("a", providerkit.PlanReadLimit+1))
+	for name, path := range map[string]string{
+		"a missing file": filepath.Join(dir, "gone.md"), "an unreadable file": dir, "a file that is too long": long,
+		"a blank file": blank, "no path": "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			sink := &agenttest.ControlSink{}
+			a := newOfflineAgent(t, &sink.Sink)
+			a.sink = agent.NewProviderServices(sink)
+			for index, step := range []struct{ path, want string }{{good, "# Older plan"}, {path, ""}, {good, "# Older plan"}} {
+				a.HandleOutput(qoderExitPlanRequest(t, fmt.Sprintf("exit-%d", index), "ExitPlanMode", "", step.path))
+				require.Equal(t, index+1, sink.PublishedControlCount())
+				assert.Equal(t, step.want, strings.TrimSpace(agenttest.RequestedPlanOf(qoderProvider{}, sink.LastPublishedControl())))
+			}
+		})
+	}
 }
 
 func TestAvailableModelsUpdateOffersTheModelGroup(t *testing.T) {

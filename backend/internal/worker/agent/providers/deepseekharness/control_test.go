@@ -50,6 +50,7 @@ func TestPlanReviewHandsTheWorkerAPlanThatItCanDecodeAndTitle(t *testing.T) {
 	assert.Equal(t, plan, string(stored))
 	assert.Equal(t, "Exact native plan", update.Title)
 	require.Equal(t, 1, sink.PublishedControlCount())
+	assert.Equal(t, plan, agenttest.RequestedPlanOf(Registration().Plugin, sink.LastPublishedControl()))
 	// The agent rewrites the request of a user-questions event, so the stored
 	// plan review must still give the key that the agent published it under.
 	agenttest.AssertPublishedControlKeys(t, Registration().Plugin, sink)
@@ -57,14 +58,17 @@ func TestPlanReviewHandsTheWorkerAPlanThatItCanDecodeAndTitle(t *testing.T) {
 
 func TestPlanReviewWithoutAPlanStoresNothingAndStillAsksTheReader(t *testing.T) {
 	t.Parallel()
-	sink := &agenttest.ControlSink{}
-	a := newOfflineAgentServing(t, agent.NewProviderServices(sink), nil)
-	request, raw := planReviewRequest(t, "")
+	for _, plan := range []string{"", " \n"} {
+		sink := &agenttest.ControlSink{}
+		a := newOfflineAgentServing(t, agent.NewProviderServices(sink), nil)
+		request, raw := planReviewRequest(t, plan)
 
-	require.NoError(t, a.publishNativeControl(contracts.DeepseekHarnessControlEventUserQuestions, "plan-event", "native-root", request, raw))
+		require.NoError(t, a.publishNativeControl(contracts.DeepseekHarnessControlEventUserQuestions, "plan-event", "native-root", request, raw))
 
-	assert.Zero(t, sink.PlanUpdateCount())
-	require.Equal(t, 1, sink.PublishedControlCount())
+		assert.Zero(t, sink.PlanUpdateCount())
+		require.Equal(t, 1, sink.PublishedControlCount())
+		assert.Equal(t, plan, agenttest.RequestedPlanOf(Registration().Plugin, sink.LastPublishedControl()), "a blank plan stays blank")
+	}
 }
 
 func TestMixedPlanReviewAndQuestionDoesNotStorePlanOrClaimExitPlanMode(t *testing.T) {

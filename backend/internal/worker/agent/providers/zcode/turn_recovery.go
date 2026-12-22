@@ -1019,10 +1019,12 @@ func (a *Agent) settleZCodeTurn(owner *zcodeTurnState, settle zcodeTurnSettlemen
 		a.cancelStoppedZCodeTurnLocked()
 	}
 	if foreground {
-		// The approved exit runs inside the turn that asked for it. A stored plan-exit
-		// mode that the turn end finds was never released, and no later event is its
-		// exit.
-		a.pendingExitMode = ""
+		// The approved exit runs inside the turn that asked for it. A stored plan
+		// exit that the turn end finds never ran, and no later event is its exit.
+		if exit := a.pendingExit; exit != nil {
+			a.pendingExit = nil
+			go exit.settled(errZCodePlanModeKept)
+		}
 	}
 	owner.settled = true
 	a.retireZCodeForegroundTurnLocked(owner)

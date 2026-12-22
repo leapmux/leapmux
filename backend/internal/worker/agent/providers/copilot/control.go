@@ -263,6 +263,10 @@ func (a *Agent) handleNativeControlEvent(raw []byte, event copilotEvent) (bool, 
 	if replaced != nil {
 		a.controlSink(replaced).CancelControlRequestInstance(identifier, replaced.instanceID)
 	}
+	if fresh && event.Type == contracts.CopilotEventExitPlanModeRequested {
+		// The request is the only place that states the plan.
+		providerkit.SavePlan(sink, copilotPlanText(providerkit.RawFields(event.Data)))
+	}
 	a.stateMu.Lock()
 	bypass := spec.kind == "permission" && a.options[agent.OptionIDPermissionMode] == contracts.CopilotPermissionModeAllowAll
 	a.stateMu.Unlock()

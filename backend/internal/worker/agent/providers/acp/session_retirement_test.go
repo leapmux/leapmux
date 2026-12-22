@@ -817,9 +817,10 @@ func TestACPControlRequestObserverReadsEachPublishedRequestFirst(t *testing.T) {
 	a, sink, _ := newRetiringTestAgent(t)
 	var observed []string
 	var publishedBefore []int
-	a.hooks.ControlRequestObserver = func(_ string, line *providerkit.ParsedLine) {
+	a.hooks.ControlRequestObserver = func(_ string, line *providerkit.ParsedLine) string {
 		observed = append(observed, line.Method)
 		publishedBefore = append(publishedBefore, len(sink.PublishedControls()))
+		return "plan of " + line.Method
 	}
 
 	a.HandleOutput(permissionRequest(t, 80, "session-1"))
@@ -829,6 +830,9 @@ func TestACPControlRequestObserverReadsEachPublishedRequestFirst(t *testing.T) {
 	assert.Equal(t, []string{acpMethodSessionRequestPermission, "elicitation/create", "provider/question"}, observed)
 	assert.Equal(t, []int{0, 1, 2}, publishedBefore, "the observer runs before each publication")
 	require.Len(t, sink.PublishedControls(), 3)
+	for index, request := range sink.PublishedControls() {
+		assert.Equal(t, "plan of "+observed[index], request.Plan, "the request states the plan of its observer")
+	}
 
 	_, err := a.ClearContext()
 	require.NoError(t, err)
@@ -849,9 +853,10 @@ func TestACPStoresTheTextBeforeAControlRequest(t *testing.T) {
 	a.ApplySubagentObservation(&SubagentObservation{RowKey: "call-spawn", ChildAgentKey: "call-spawn", Title: "helper", Status: bgtask.StatusRunning, Spawns: true})
 	a.AttachChildSession(ChildSessionTarget{RootSessionID: a.CurrentSessionID(), SessionID: "child-session", RowKey: "call-spawn"})
 	var mainAtObserve, childAtObserve [][]string
-	a.hooks.ControlRequestObserver = func(string, *providerkit.ParsedLine) {
+	a.hooks.ControlRequestObserver = func(string, *providerkit.ParsedLine) string {
 		mainAtObserve = append(mainAtObserve, assembledTexts(t, sink.Messages()))
 		childAtObserve = append(childAtObserve, assembledTexts(t, sink.Child("child-of-call-spawn").Messages()))
+		return ""
 	}
 	chunk := func(sessionID, updateType, text string) {
 		a.HandleSessionUpdateForTest(sessionUpdate(t, sessionID, string(chunkUpdate(updateType, text, ""))))

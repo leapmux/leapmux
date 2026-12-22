@@ -951,6 +951,7 @@ func TestApplyStartupPermissionMode(t *testing.T) {
 		wantMode      string
 		wantModes     []string
 		wantErrSubstr string // non-empty means the call must fail; checks err contains it
+		wantPlanExit  string // the mode that an approved plan returns to, when non-empty
 	}{
 		{
 			name:      "AutoAccepted",
@@ -1004,11 +1005,32 @@ func TestApplyStartupPermissionMode(t *testing.T) {
 		{
 			name:      "NonAutoProbeRejected",
 			agentID:   "handshake-probe-reject",
-			script:    "error:Cannot set permission mode to auto: auto mode disabled by settings|success",
+			script:    "error:Cannot set permission mode to auto: auto mode disabled by settings|success|success",
 			requested: contracts.ClaudeModePlan,
 			wantAuto:  false,
 			wantMode:  contracts.ClaudeModePlan,
-			wantModes: []string{contracts.ClaudeModeAuto, contracts.ClaudeModePlan},
+			wantModes: []string{contracts.ClaudeModeAuto, contracts.ClaudeModeDefault, contracts.ClaudeModePlan},
+		},
+		{
+			// Claude Code returns from a plan to the mode from before it. The probe's mode
+			// must not be that one, because nobody chose it.
+			name:         "PlanStartsFromDefault",
+			agentID:      "handshake-plan",
+			script:       "success|success|success",
+			requested:    contracts.ClaudeModePlan,
+			wantAuto:     true,
+			wantMode:     contracts.ClaudeModePlan,
+			wantModes:    []string{contracts.ClaudeModeAuto, contracts.ClaudeModeDefault, contracts.ClaudeModePlan},
+			wantPlanExit: contracts.ClaudeModeDefault,
+		},
+		{
+			name:          "PlanWithoutDefaultFails",
+			agentID:       "handshake-plan-default-fails",
+			script:        "success|error:transport is gone",
+			requested:     contracts.ClaudeModePlan,
+			wantAuto:      true,
+			wantModes:     []string{contracts.ClaudeModeAuto, contracts.ClaudeModeDefault},
+			wantErrSubstr: "transport is gone",
 		},
 		{
 			name:      "NonAutoProbeTransient",
@@ -1045,6 +1067,9 @@ func TestApplyStartupPermissionMode(t *testing.T) {
 
 			assert.Equal(t, tc.wantAuto, agent.autoModeAvailable)
 			assert.Equal(t, tc.wantModes, readHandshakeModes(t, logPath))
+			if tc.wantPlanExit != "" {
+				assert.Equal(t, tc.wantPlanExit, agent.PlanExitMode())
+			}
 		})
 	}
 }
@@ -1120,17 +1145,17 @@ func TestApplyStartupPermissionMode_TimedOutProbeLeavesNoDeferredAck(t *testing.
 
 	logPath := filepath.Join(t.TempDir(), "control.log")
 	// "skip" answers nothing, so the auto probe times out. The requested mode
-	// that follows it is acknowledged.
+	// and the default mode before it are acknowledged.
 	a, err := mockStartWithResponder(ctx,
 		agentapi.Options{AgentID: "handshake-probe-timeout", WorkingDir: t.TempDir()},
-		agenttest.Nop(), "skip|success", logPath)
+		agenttest.Nop(), "skip|success|success", logPath)
 	require.NoError(t, err, "mockStartWithResponder")
 	defer func() { a.Stop(); _ = a.Wait() }()
 
 	resp, err := a.applyStartupPermissionMode(ctx, contracts.ClaudeModePlan, 2*time.Second)
 	require.NoError(t, err)
 	assert.Equal(t, contracts.ClaudeModePlan, resp.Mode)
-	assert.Equal(t, []string{contracts.ClaudeModeAuto, contracts.ClaudeModePlan}, readHandshakeModes(t, logPath))
+	assert.Equal(t, []string{contracts.ClaudeModeAuto, contracts.ClaudeModeDefault, contracts.ClaudeModePlan}, readHandshakeModes(t, logPath))
 
 	a.Mu.Lock()
 	deferred, confirmed := a.permissionModeChange, a.confirmedPermissionMode

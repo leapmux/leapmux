@@ -88,9 +88,12 @@ In Plan mode, the agent writes a plan and asks for your approval with **Plan rea
 2. Select the permissions beside the buttons. They apply to the work after your approval:
    - **Smart** is already selected when the agent offers it. The session then continues with **Smart permissions**.
    - **Bypass** runs everything without a question.
-   - The minus sign (**Unchanged**) selects the mode that the agent uses after a plan. For Claude Code and Qoder CLI, this is **Accept Edits**, which changes files without a question. Codex and GitHub Copilot keep the permissions that they have now, also when these are **Bypass permissions**.
+   - The minus sign (**Unchanged**) selects the mode that the agent uses after a plan:
+     - Claude Code returns to the mode from before the plan, also when this is **Bypass permissions**. If it started in Plan mode, it returns to **Default**, which asks you.
+     - Codex and GitHub Copilot keep the permissions that they have now, also when these are **Bypass permissions**.
+     - Qoder CLI uses **Accept Edits**, which changes files without a question.
    - Grok Build, DeepSeek Harness, and Pi show no such choice. They continue with the permissions that they have now.
-3. To start the work with an empty context that holds only the plan, turn on **Clear Context**. The number beside it shows how full the context is now. Leave it off for GitHub Copilot: its new session does not get the plan, and it is still in Plan mode.
+3. To start the work with an empty context that holds only the plan, turn on **Clear Context**. The number beside it shows how full the context is now.
 4. Click **Approve**. To change the plan, type what is wrong into the composer, and click **Send Feedback**. **Reject** refuses the plan without a reason. In both cases, the agent stays in Plan mode.
 
 OpenCode, Command Code, and Hermes write a plan and do not ask for approval. In OpenCode and Command Code, change the mode yourself to start the work.
@@ -130,6 +133,7 @@ An agent cannot approve its own requests. For questions and for secrets, use [`l
 
 ## If something goes wrong
 
+- **LeapMux does not send your approval with Clear Context:** it could not read the plan of the agent, and a new context would not contain the plan. Turn off **Clear Context**, and approve the plan again.
 - **Smart permissions is missing:** your agent does not offer it, or your account or its administrator does not allow it.
 - **The agent does not continue, and you see no prompt:** another agent or a subagent can wait for you. The sidebar shows which tab needs you. See [Workspaces](/docs/workspace/workspaces/).
 - **macOS asks for access to a folder:** this question comes from macOS and not from the agent. [Install LeapMux](/docs/getting-started/installation/) explains how to answer it once.

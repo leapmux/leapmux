@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -398,18 +399,71 @@ func (a *Agent) completePermissionModeLocked(change *permissionModeChange, respo
 		mode = change.requested
 	}
 	if mode != "" {
-		a.confirmedPermissionMode = mode
+		a.confirmPermissionModeLocked(mode)
 		change.response.Mode = mode
-		delete(a.unresolvedSettings, agent.OptionIDPermissionMode)
-		if mode == contracts.ClaudeModeAuto {
-			a.autoModeAvailable = true
-		}
 	} else if late || errors.Is(err, agent.ErrDeliveryUncertain) {
 		if a.unresolvedSettings == nil {
 			a.unresolvedSettings = make(map[string]struct{})
 		}
 		a.unresolvedSettings[agent.OptionIDPermissionMode] = struct{}{}
 	}
+}
+
+// confirmPermissionModeLocked records the mode that Claude Code runs, from its reply to a mode
+// request or from its own report. The caller holds Mu.
+func (a *Agent) confirmPermissionModeLocked(mode string) {
+	if mode == contracts.ClaudeModePlan && a.confirmedPermissionMode != contracts.ClaudeModePlan {
+		a.prePlanMode = a.confirmedPermissionMode
+	}
+	a.confirmedPermissionMode = mode
+	delete(a.unresolvedSettings, agent.OptionIDPermissionMode)
+	if mode == contracts.ClaudeModeAuto {
+		a.autoModeAvailable = true
+	}
+}
+
+// observePermissionMode follows a change of the permission mode that LeapMux did not ask for.
+//
+// Claude Code reports each change of its mode on a `status` frame: a change by EnterPlanMode or
+// ExitPlanMode, by the answer to a plan, and by a set_permission_mode request. The report is
+// the only source for the first ones. Claude Code 2.1.355 returns from plan mode to the mode
+// that it had before the plan, and the answer to ExitPlanMode does not state that mode.
+//
+// The report of a request follows its reply, so the reply confirmed that mode already. While a
+// request waits, its reply settles the mode, and the caller of the request publishes it.
+//
+// The caller is the reader, before it holds the frame back for a resume that is not verified
+// yet: a held report would later replace the mode of a newer reply. A session that is not
+// verified yet publishes nothing. The settings of its startup state the mode.
+func (a *Agent) observePermissionMode(content []byte) {
+	if !bytes.Contains(content, []byte(`"permissionMode"`)) ||
+		providerkit.StringField(content, "subtype") != contracts.ClaudeSystemSubtypeStatus || !claudeIsLiveRootFrame(content) {
+		return
+	}
+	mode := providerkit.StringField(content, "permissionMode")
+	if mode == "" {
+		return
+	}
+	a.Mu.Lock()
+	changed := mode != a.confirmedPermissionMode
+	if changed {
+		a.confirmPermissionModeLocked(mode)
+	}
+	requested := a.permissionModeChange != nil
+	a.Mu.Unlock()
+	if !changed || requested || a.resumeOutput != nil && !a.resumeOutput.OutputAdmitted() {
+		return
+	}
+	a.routeClaudeOutput(func() { a.sink.UpdatePermissionMode(mode) })
+	a.queuePermissionApprovals()
+}
+
+// PlanExitMode is the mode from before the plan, to which Claude Code returns when the approval
+// of the plan states none (agent.PlanExitModeReporter).
+func (a *Agent) PlanExitMode() string {
+	a.Mu.Lock()
+	defer a.Mu.Unlock()
+	return a.prePlanMode
 }
 
 // A deferred mode request authorizes pending tools without restarting the active turn.

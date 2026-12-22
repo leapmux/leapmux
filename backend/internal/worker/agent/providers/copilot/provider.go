@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
 	"strings"
 
@@ -259,6 +260,14 @@ func (copilotProvider) PlanApprovalOptions(permissionMode string) map[string]str
 // opposite order leaves a gap: the runtime reports the end of the call and starts the
 // next model request at once, so that step could still run in Allow All.
 func (copilotProvider) PlanApprovalOptionsPrecedeExit() bool { return true }
+
+// PlanExecutionOptions also leaves the Plan session mode. Copilot keeps plan mode there,
+// and a fresh session opens in the session mode of the one before it.
+func (p copilotProvider) PlanExecutionOptions(permissionMode string) map[string]string {
+	options := map[string]string{copilotOptionSessionMode: contracts.CopilotModeInteractive}
+	maps.Copy(options, p.PlanApprovalOptions(permissionMode))
+	return options
+}
 
 // ChildCapabilities states what a child tab offers. Copilot's task cancel
 // stops any subagent (Agent.InterruptChild). Copilot's task message reaches

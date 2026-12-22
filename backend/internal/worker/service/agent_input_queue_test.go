@@ -1586,7 +1586,9 @@ func TestPlanExecutionProducerPreservesItsQueueSemantics(t *testing.T) {
 	_, err := svc.InputQueue.SetPaused(ctx, "agent-1", true)
 	require.NoError(t, err)
 
-	require.NoError(t, svc.enqueuePlanExecution("agent-1", "acceptEdits", "plan-execution"))
+	message, err := svc.freshContextPlanMessage("agent-1", "# Safe plan\n")
+	require.NoError(t, err)
+	require.NoError(t, svc.enqueuePlanExecution("agent-1", message, "acceptEdits", "plan-execution"))
 
 	snapshot, err := svc.InputQueue.Snapshot(ctx, "agent-1")
 	require.NoError(t, err)
@@ -2107,84 +2109,42 @@ func TestUpdateAgentGoalRefusesAnObjectiveThatClears(t *testing.T) {
 	assert.Empty(t, snapshot.Items, "a refused objective queues nothing")
 }
 
-// The plan service writes a canonical file that a context replacement can read.
-func TestPlanExecutionQueuesThePlanStoredThroughTheSink(t *testing.T) {
+// The message carries the exact plan. It points at the saved file only while that file holds the
+// same plan.
+func TestFreshContextPlanMessageCarriesThePlanAndItsFile(t *testing.T) {
 	t.Parallel()
-	for _, hasOldPath := range []bool{false, true} {
-		ctx := t.Context()
-		svc, _, _ := setupTestService(t)
-		require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
-			ID: "agent-1", WorkingDir: t.TempDir(),
-			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE,
-		}))
-		if hasOldPath {
-			require.NoError(t, svc.Queries.UpdateAgentPlan(ctx, db.UpdateAgentPlanParams{
-				ID: "agent-1", PlanFilePath: filepath.Join(t.TempDir(), "unreadable-plan.md"), PlanTitle: "Old plan",
+	const plan = "  # Approved plan\n\nKeep the exact content.\n"
+	for name, tc := range map[string]struct {
+		saved     string
+		wantsPath bool
+	}{
+		"the saved plan": {saved: plan, wantsPath: true}, "another saved plan": {saved: "# Next plan"}, "no saved plan": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			svc, _, _ := setupTestService(t)
+			require.NoError(t, svc.Queries.CreateAgent(t.Context(), db.CreateAgentParams{
+				ID: "agent-1", WorkingDir: t.TempDir(),
+				AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE,
 			}))
-		}
-		_, err := svc.InputQueue.SetPaused(ctx, "agent-1", true)
-		require.NoError(t, err)
-		plan := "  # Approved plan\n\nKeep the exact content.\n"
-		newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE).UpdatePlan([]byte(plan), leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE, "Approved plan")
-		require.NoError(t, svc.enqueuePlanExecution("agent-1", "build", "plan-execution"))
-		snapshot, err := svc.InputQueue.Snapshot(ctx, "agent-1")
-		require.NoError(t, err)
-		require.Len(t, snapshot.Items, 1)
-		item := snapshot.Items[0]
-		assert.Contains(t, item.TextPreview, "Execute the following plan:\n\n---\n\n"+plan)
-		assert.Contains(t, item.TextPreview, "The plan is stored at ")
-		assert.True(t, item.PrepareContext)
-		assert.Equal(t, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_PLAN_EXECUTION, item.Kind)
+			newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE).UpdatePlan([]byte(tc.saved), leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE, "Plan")
+			message, err := svc.freshContextPlanMessage("agent-1", plan)
+			require.NoError(t, err)
+			assert.True(t, strings.HasPrefix(message, "Execute the following plan:\n\n---\n\n"+plan), message)
+			assert.Equal(t, tc.wantsPath, strings.Contains(message, "The plan is stored at "+requireAgentRow(t, svc, "agent-1").PlanFilePath+"."), message)
+		})
 	}
 }
 
-func TestPlanExecutionWithoutASavedPlanQueuesTheNeutralTurn(t *testing.T) {
+// A fresh context holds nothing but the plan. Without the text of the plan, the agent would work
+// on a guess, so the message must not exist.
+func TestFreshContextPlanMessageRefusesABlankPlan(t *testing.T) {
 	t.Parallel()
-
-	ctx := context.Background()
 	svc, _, _ := setupTestService(t)
-	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
-		ID: "agent-1", WorkingDir: t.TempDir(),
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE,
-	}))
-	_, err := svc.InputQueue.SetPaused(ctx, "agent-1", true)
-	require.NoError(t, err)
-
-	require.NoError(t, svc.enqueuePlanExecution("agent-1", "acceptEdits", "plan-execution"))
-
-	snapshot, err := svc.InputQueue.Snapshot(ctx, "agent-1")
-	require.NoError(t, err)
-	require.Len(t, snapshot.Items, 1)
-	item := snapshot.Items[0]
-	assert.Equal(t, leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_PLAN_EXECUTION, item.Kind)
-	assert.Equal(t, "acceptEdits", item.TargetMode)
-	assert.True(t, item.PrepareContext, "the approved plan still runs in a fresh context")
-	assert.Equal(t, planExecutionPromptText, item.TextPreview)
-}
-
-// A path that EXISTS and cannot be read is the opposite case: the plan text is
-// there, the read is the fault, and a retry can still succeed. Queueing the
-// neutral turn there would drop a plan the user can still see on screen.
-func TestPlanExecutionFailsWhenTheSavedPlanCannotBeRead(t *testing.T) {
-	t.Parallel()
-
-	ctx := context.Background()
-	svc, _, _ := setupTestService(t)
-	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
-		ID: "agent-1", WorkingDir: t.TempDir(),
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
-	}))
-	require.NoError(t, svc.Queries.UpdateAgentPlan(ctx, db.UpdateAgentPlanParams{
-		ID: "agent-1", PlanFilePath: filepath.Join(t.TempDir(), "absent", "plan.md"), PlanTitle: "Plan",
-	}))
-	_, err := svc.InputQueue.SetPaused(ctx, "agent-1", true)
-	require.NoError(t, err)
-
-	require.ErrorContains(t, svc.enqueuePlanExecution("agent-1", "acceptEdits", "plan-execution"), "read the saved plan")
-
-	snapshot, err := svc.InputQueue.Snapshot(ctx, "agent-1")
-	require.NoError(t, err)
-	assert.Empty(t, snapshot.Items)
+	for _, plan := range []string{"", " \n\t"} {
+		_, err := svc.freshContextPlanMessage("agent-1", plan)
+		require.ErrorIs(t, err, errPlanNotSaved)
+	}
 }
 
 // An approval's answer row reaches COMPLETED only after processControlAnswer

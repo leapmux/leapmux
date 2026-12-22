@@ -475,6 +475,32 @@ describe('applyNotificationMetadata usage folding', () => {
     })
   })
 
+  it('drops the plan file when the agent has no current plan, and takes the next one', () => {
+    createRoot((dispose) => {
+      const s = stores()
+      const apply = (planTitle: string, planFilePath: string) => {
+        const msg = msgOf({ type: 'plan_updated', plan_title: planTitle, plan_file_path: planFilePath }, AgentProvider.QODER)
+        applyNotificationMetadata('u-plan-dropped', msg, parseMessageContent(msg), s, 'live')
+        return s.agentSessionStore.getInfo('u-plan-dropped').planFilePath
+      }
+      expect(apply('Older plan', '/repo/older-plan.md')).toBe('/repo/older-plan.md')
+      expect(apply('', '')).toBe('')
+      expect(apply('Next plan', '/repo/next-plan.md')).toBe('/repo/next-plan.md')
+      dispose()
+    })
+  })
+
+  it('keeps the plan file when an update states no path', () => {
+    createRoot((dispose) => {
+      const s = stores()
+      s.agentSessionStore.updateInfo('u-plan-kept', { planFilePath: '/repo/plan.md' })
+      const msg = msgOf({ type: 'plan_updated', plan_title: 'Plan' }, AgentProvider.QODER)
+      applyNotificationMetadata('u-plan-kept', msg, parseMessageContent(msg), s, 'live')
+      expect(s.agentSessionStore.getInfo('u-plan-kept').planFilePath).toBe('/repo/plan.md')
+      dispose()
+    })
+  })
+
   it('folds a Claude assistant message.usage + cost into session info', () => {
     createRoot((dispose) => {
       const s = stores()

@@ -194,6 +194,11 @@ describe('agent info card path rows', () => {
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith(planFilePath)
   })
 
+  it('shows no plan file when LeapMux holds no copy of the current plan', () => {
+    render(() => <InfoCardContent agent={withPaths({ workingDir: `${HOME}/projects/app` })} homeDir={HOME} agentSessionInfo={{ planFilePath: '' }} />)
+    expect(screen.queryByTestId('info-row-plan-file')).toBeNull()
+  })
+
   // Not a repeat of tildify's own cases (paths.test.ts covers the abbreviation
   // itself). This is the wiring: the card must hand the worker's home directory
   // to tildify rather than call it with nothing, and a worker that reported no

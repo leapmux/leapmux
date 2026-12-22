@@ -2830,7 +2830,7 @@
       "claude-code": {
         "support": "supported",
         "userNote": "",
-        "detailNote": "",
+        "detailNote": "Tested with Claude Code 2.1.355 on macOS on 2026-12-23. An approval without a mode returns Claude Code to the mode from before the plan. The answer to ExitPlanMode does not state that mode. Claude Code reports it in a `system/status` frame with `permissionMode`, and LeapMux stores and shows the reported mode. The approval request carries the plan file, which LeapMux saves for Clear Context.",
         "spec": "frontend/tests/e2e/claude-code/plan-approval-banner.spec.ts",
         "audit": "source-verified",
         "testStatus": "passed",
@@ -2875,7 +2875,7 @@
       "github-copilot": {
         "support": "supported",
         "userNote": "",
-        "detailNote": "",
+        "detailNote": "Tested with GitHub Copilot CLI 1.0.129 on macOS on 2026-12-23. The approval request carries the plan, which LeapMux saves for Clear Context. A cleared session opens in the Plan session mode of the ended one, so LeapMux sets the Agent mode before it sends the plan.",
         "spec": "frontend/tests/e2e/github-copilot/plan-approval-banner.spec.ts",
         "audit": "source-verified",
         "testStatus": "passed",
@@ -2884,7 +2884,7 @@
       "devin": {
         "support": "supported",
         "userNote": "",
-        "detailNote": "Tested with Devin CLI 3000.17.20 on macOS against the isolated mock service of the suite. The request to leave the plan mode states no plan. Devin states the path of the plan file in the tool call, and LeapMux shows the file, or the plan of the call when the model wrote no file. The approval continues in Code, Smart, or Bypass Permissions.",
+        "detailNote": "Tested with Devin CLI 3000.17.20 on macOS against the isolated mock service of the suite. The request to leave the plan mode states no plan. Devin states the path of the plan file in the tool call, and LeapMux shows the file, or the plan of the call when the model wrote no file. The approval continues in Code, Smart, or Bypass Permissions. LeapMux applies the mode of the approval after the agent left the plan mode. When the agent refuses that mode, the chat states the reason and the mode that runs. Go tests prove the refusal, because the mock cannot cause one.",
         "spec": "frontend/tests/e2e/devin/plan-approval-banner.spec.ts",
         "audit": "covered",
         "testStatus": "passed",
@@ -2938,7 +2938,7 @@
       "zcode": {
         "support": "supported",
         "userNote": "",
-        "detailNote": "Tested with ZCode 4.2.0 (4.2.0.11320) on macOS on 2026-12-17.",
+        "detailNote": "Tested with ZCode 4.2.0 (4.2.0.11320) on macOS on 2026-12-17. LeapMux applies the mode of the approval after the agent left the plan mode. When the agent refuses that mode, the chat states the reason and the mode that runs. Go tests prove the refusal, because the mock cannot cause one.",
         "spec": "frontend/tests/e2e/zcode/plan-approval-banner.spec.ts",
         "audit": "source-verified",
         "testStatus": "passed",
@@ -2947,7 +2947,7 @@
       "qoder-cli": {
         "support": "supported",
         "userNote": "",
-        "detailNote": "",
+        "detailNote": "Tested with Qoder CLI 1.2.1 on macOS on 2026-12-23. The approval request states only the path of the plan file (`details.planPath`). LeapMux reads that file and saves the plan for Clear Context.",
         "spec": "frontend/tests/e2e/qoder-cli/plan-approval-banner.spec.ts",
         "audit": "source-verified",
         "testStatus": "passed",

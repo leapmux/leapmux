@@ -215,13 +215,6 @@ func (r *resumeRecorder) PlanWriterFor(captured agent.CapturedTranscript) (agent
 	r.record("PlanWriterFor")
 	return nil, assert.AnError
 }
-func (r *resumeRecorder) StorePlanModeToolUse(toolUseID, targetMode string) {
-	r.record("StorePlanModeToolUse")
-}
-func (r *resumeRecorder) LoadAndDeletePlanModeToolUse(toolUseID string) (targetMode string, ok bool) {
-	r.record("LoadAndDeletePlanModeToolUse")
-	return "", false
-}
 func (r *resumeRecorder) UpdatePlan(content []byte, compression leapmuxv1.ContentCompression, title string) {
 	r.record("UpdatePlan")
 }

@@ -217,6 +217,8 @@ func (a *Agent) handleInboundControlRequest(raw []byte) {
 	}
 	control := agent.ControlRequest{RequestID: envelope.RequestID, Payload: raw}
 	a.scopeInputControl(&control, envelope)
+	control.Plan = a.requestedPlan(envelope.Request)
+	providerkit.SavePlan(a.sink, control.Plan)
 	if err := a.sink.PublishControlRequest(control); err != nil {
 		slog.Error("qoder: publish control request", "agent_id", a.AgentID(), "request_id", envelope.RequestID, "error", err)
 		response, marshalErr := json.Marshal(map[string]any{
@@ -231,6 +233,29 @@ func (a *Agent) handleInboundControlRequest(raw []byte) {
 			slog.Warn("qoder: send control failure", "agent_id", a.AgentID(), "error", err)
 		}
 	}
+}
+
+// requestedPlan reads the plan of a request of the root agent to leave plan mode. Qoder states
+// only the path of its plan file there. The result is blank for any other request, and for a file
+// that LeapMux cannot read.
+func (a *Agent) requestedPlan(request json.RawMessage) string {
+	var exit struct {
+		ToolName string `json:"tool_name"`
+		AgentID  string `json:"agent_id"`
+		Details  struct {
+			PlanPath string `json:"planPath"`
+		} `json:"details"`
+	}
+	if json.Unmarshal(request, &exit) != nil || exit.AgentID != "" ||
+		(qoderProvider{}).PlanModeControl(exit.ToolName) != agent.PlanModeControlExit {
+		return ""
+	}
+	plan, err := providerkit.ReadPlanFile(exit.Details.PlanPath)
+	if err != nil {
+		slog.Warn("qoder: plan file not readable", "agent_id", a.AgentID(), "error", err)
+		return ""
+	}
+	return plan
 }
 
 // handleSystem applies native state, consumes task events, and publishes other frames.
@@ -456,7 +481,9 @@ func (a *Agent) persistNotificationTo(target agent.ProviderServices, raw []byte)
 	}
 }
 
-// handlePlanModeChanged applies Qoder's working state without losing its policy.
+// handlePlanModeChanged applies Qoder's working state without losing its policy. The mode that
+// the agent then runs replaces the stored one. An approved plan sets the chosen mode after this
+// report, and a mode that Qoder refuses must not leave the stored settings in Plan.
 func (a *Agent) handlePlanModeChanged(raw []byte) {
 	var frame struct {
 		PlanMode struct {
@@ -467,11 +494,16 @@ func (a *Agent) handlePlanModeChanged(raw []byte) {
 		return
 	}
 	a.mu.Lock()
+	before := a.displayedModeLocked()
 	a.planMode = *frame.PlanMode.Active
 	if !a.planMode && a.permissionMode == contracts.QoderModePlan {
 		a.permissionMode = contracts.QoderModeDefault
 	}
+	mode := a.displayedModeLocked()
 	a.mu.Unlock()
+	if mode != before {
+		a.sink.UpdatePermissionMode(mode)
+	}
 }
 
 // handleAssistant retains the native frame and marks its turn active.

@@ -1,10 +1,11 @@
 package devin
 
 import (
-	"os"
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -12,6 +13,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
 // leavePlanMode feeds the call that leaves the Plan mode, and the request for the approval.
@@ -38,6 +40,7 @@ func TestDevinPlanApprovalShowsThePlanFile(t *testing.T) {
 
 	assert.Equal(t, []string{"# The plan\n\n1. Do a thing\n"}, p.plans())
 	assert.Equal(t, 1, p.sink.PublishedControlCount())
+	assert.Equal(t, "# The plan\n\n1. Do a thing\n", agenttest.RequestedPlanOf(devinProvider{}, p.sink.LastPublishedControl()))
 	p.agent.stateMu.Lock()
 	defer p.agent.stateMu.Unlock()
 	assert.Empty(t, p.agent.calls.plans)
@@ -57,21 +60,30 @@ func TestDevinSecondPlanApprovalReadsTheFileAgain(t *testing.T) {
 	assert.Equal(t, []string{"# One\n", "# Two\n"}, p.plans())
 }
 
-func TestDevinPlanApprovalWithoutAReadablePlanStillAsks(t *testing.T) {
+// A plan that LeapMux cannot read must not pass for the plan of an earlier request.
+func TestDevinPlanApprovalWithoutAReadablePlanStatesNone(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	empty := filepath.Join(dir, "empty.md")
+	good, empty, long := filepath.Join(dir, "good.md"), filepath.Join(dir, "empty.md"), filepath.Join(dir, "long.md")
+	agenttest.WriteFixtureFile(t, good, "# Older plan\n")
 	agenttest.WriteFixtureFile(t, empty, " \n")
+	agenttest.WriteFixtureFile(t, long, strings.Repeat("a", providerkit.PlanReadLimit+1))
 	for name, path := range map[string]string{
-		"missing": filepath.Join(dir, "none.md"), "empty": empty, "no path": "", "relative path": "plan.md", "a directory": dir,
+		"missing": filepath.Join(dir, "none.md"), "empty": empty, "too long": long, "no path": "", "relative path": "plan.md", "a directory": dir,
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			p := newDevinPeer(t, nil)
 			p.prompt("plan it")
+			p.leavePlanMode(good)
+			p.update(toolUpdate("call_2", "failed", nil))
+			assert.Equal(t, "# Older plan\n", agenttest.RequestedPlanOf(devinProvider{}, p.sink.LastPublishedControl()))
+
+			p.agent.WithdrawOutstandingControlRequest(p.sink.LastPublishedControl().RequestID)
 			p.leavePlanMode(path)
-			assert.Empty(t, p.plans())
-			assert.Equal(t, 1, p.sink.PublishedControlCount())
+			assert.Equal(t, []string{"# Older plan\n"}, p.plans(), "a plan that LeapMux cannot read draws no row")
+			assert.Equal(t, 2, p.sink.PublishedControlCount(), "the user can still answer")
+			assert.Empty(t, strings.TrimSpace(agenttest.RequestedPlanOf(devinProvider{}, p.sink.LastPublishedControl())))
 		})
 	}
 }
@@ -116,18 +128,6 @@ func TestDevinReadsNoPlanFromAnotherCall(t *testing.T) {
 	assert.Empty(t, p.agent.calls.plans)
 }
 
-func TestReadDevinPlanLimitsItsLength(t *testing.T) {
-	t.Parallel()
-	path := filepath.Join(t.TempDir(), "plan.md")
-	require.NoError(t, os.WriteFile(path, []byte(strings.Repeat("a", devinPlanReadLimit)), 0o600))
-	plan, err := readDevinPlan(path)
-	require.NoError(t, err)
-	assert.Len(t, plan, devinPlanReadLimit)
-	require.NoError(t, os.WriteFile(path, []byte(strings.Repeat("a", devinPlanReadLimit+1)), 0o600))
-	_, err = readDevinPlan(path)
-	assert.Error(t, err)
-}
-
 func TestDevinToolPermissionReadsNoPlan(t *testing.T) {
 	t.Parallel()
 	p := newDevinPeer(t, nil)
@@ -143,6 +143,24 @@ func (p *devinPeer) mode(modeID string) {
 	p.update(map[string]any{"sessionUpdate": "current_mode_update", "currentModeId": modeID})
 }
 
+// deferPlanExit hands Devin the mode of an approved plan, and returns the outcomes that the agent reports.
+func (p *devinPeer) deferPlanExit(mode string) <-chan error {
+	outcomes := make(chan error, 2)
+	p.agent.DeferPlanExitMode(mode, func(refusal error) { outcomes <- refusal })
+	return outcomes
+}
+
+func (p *devinPeer) awaitOutcome(outcomes <-chan error) error {
+	p.t.Helper()
+	select {
+	case refusal := <-outcomes:
+		return refusal
+	case <-time.After(devinTestWait):
+		p.t.Fatal("the agent did not report the outcome of the plan exit")
+		return nil
+	}
+}
+
 // Devin selects the mode of its own option after the answer, so a mode that LeapMux sent before it would not stay.
 func TestDevinPlanExitModeWaitsForTheEndOfThePlanMode(t *testing.T) {
 	t.Parallel()
@@ -150,15 +168,18 @@ func TestDevinPlanExitModeWaitsForTheEndOfThePlanMode(t *testing.T) {
 	p.prompt("plan it")
 	p.mode("plan")
 	p.leavePlanMode("")
-	p.agent.DeferPlanExitMode("smart")
+	outcomes := p.deferPlanExit("smart")
 	assert.Empty(t, p.sent(acp.MethodSessionSetMode), "the Plan mode did not end")
 
 	p.mode("accept-edits")
 	assert.Equal(t, map[string]any{"sessionId": devinTestSession, "modeId": "smart"}, p.await(acp.MethodSessionSetMode).Params)
+	require.NoError(t, p.awaitOutcome(outcomes))
+	assert.Equal(t, "smart", p.agent.SettingsSnapshot().SurfacedOptions[agent.OptionIDPermissionMode])
 
 	p.mode("smart")
 	p.mode("accept-edits")
 	assert.Len(t, p.sent(acp.MethodSessionSetMode), 1, "a later change of the user stays")
+	assert.Empty(t, outcomes, "one approval has one outcome")
 }
 
 func TestDevinPlanExitModeAppliesAtOnceAfterTheEndOfThePlanMode(t *testing.T) {
@@ -168,25 +189,67 @@ func TestDevinPlanExitModeAppliesAtOnceAfterTheEndOfThePlanMode(t *testing.T) {
 	p.mode("plan")
 	p.leavePlanMode("")
 	p.mode("accept-edits")
-	p.agent.DeferPlanExitMode("smart")
+	outcomes := p.deferPlanExit("smart")
 	assert.Equal(t, "smart", p.await(acp.MethodSessionSetMode).Params["modeId"])
+	require.NoError(t, p.awaitOutcome(outcomes))
 }
 
-func TestDevinPlanExitModeSendsNothingWithoutNeed(t *testing.T) {
+// A refused mode leaves the session in the mode that Devin selected. The agent reports the refusal, and its settings
+// state the mode that runs.
+func TestDevinReportsAPlanExitModeThatDevinRefuses(t *testing.T) {
 	t.Parallel()
-	for name, change := range map[string]func(p *devinPeer, prompt peerRequest){
-		"Devin selected the mode": func(p *devinPeer, _ peerRequest) { p.agent.DeferPlanExitMode("bypass"); p.mode("bypass") },
-		"the turn ended in the mode": func(p *devinPeer, _ peerRequest) {
-			p.agent.DeferPlanExitMode("smart")
-			p.stopped("cancelled", "")
-			p.mode("accept-edits")
-		},
-		"the approval states no mode": func(p *devinPeer, _ peerRequest) { p.agent.DeferPlanExitMode(""); p.mode("accept-edits") },
-		"the approval stays in Plan":  func(p *devinPeer, _ peerRequest) { p.agent.DeferPlanExitMode("plan"); p.mode("accept-edits") },
-		"a second request replaces it": func(p *devinPeer, _ peerRequest) {
-			p.agent.DeferPlanExitMode("smart")
+	p := newDevinPeer(t, func(request peerRequest) (agenttest.RPCReply, bool) {
+		if request.Method == acp.MethodSessionSetMode {
+			return agenttest.RPCReply{Error: json.RawMessage(`{"code":-32602,"message":"the mode is not available"}`)}, true
+		}
+		return agenttest.RPCReply{}, false
+	})
+	p.prompt("plan it")
+	p.mode("plan")
+	p.leavePlanMode("")
+	outcomes := p.deferPlanExit("smart")
+	p.mode("accept-edits")
+	require.ErrorContains(t, p.awaitOutcome(outcomes), "did not confirm")
+	assert.Equal(t, "accept-edits", p.agent.SettingsSnapshot().SurfacedOptions[agent.OptionIDPermissionMode])
+	assert.Equal(t, "accept-edits", p.sink.LastSettingsRefresh().PermissionMode)
+}
+
+// A turn that ends in the Plan mode implements no plan, so the chosen mode never applies.
+func TestDevinReportsAPlanExitWhoseTurnEndsInThePlanMode(t *testing.T) {
+	t.Parallel()
+	p := newDevinPeer(t, nil)
+	p.prompt("plan it")
+	p.mode("plan")
+	p.leavePlanMode("")
+	outcomes := p.deferPlanExit("smart")
+	p.stopped("cancelled", "")
+	require.ErrorIs(t, p.awaitOutcome(outcomes), errDevinPlanModeKept)
+	p.mode("accept-edits")
+	assert.Empty(t, p.sent(acp.MethodSessionSetMode))
+	assert.Empty(t, outcomes)
+}
+
+func TestDevinPlanExitModeSendsNothingWhenDevinSelectedTheMode(t *testing.T) {
+	t.Parallel()
+	p := newDevinPeer(t, nil)
+	p.prompt("plan it")
+	p.mode("plan")
+	p.leavePlanMode("")
+	outcomes := p.deferPlanExit("bypass")
+	p.mode("bypass")
+	require.NoError(t, p.awaitOutcome(outcomes))
+	assert.Empty(t, p.sent(acp.MethodSessionSetMode))
+}
+
+func TestDevinPlanExitModeSendsAndReportsNothingWithoutNeed(t *testing.T) {
+	t.Parallel()
+	for name, change := range map[string]func(p *devinPeer) <-chan error{
+		"the approval states no mode": func(p *devinPeer) <-chan error { return p.deferPlanExit("") },
+		"the approval stays in Plan":  func(p *devinPeer) <-chan error { return p.deferPlanExit("plan") },
+		"a second request replaces it": func(p *devinPeer) <-chan error {
+			outcomes := p.deferPlanExit("smart")
 			p.leavePlanMode("")
-			p.mode("accept-edits")
+			return outcomes
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -195,9 +258,11 @@ func TestDevinPlanExitModeSendsNothingWithoutNeed(t *testing.T) {
 			prompt := p.prompt("plan it")
 			p.mode("plan")
 			p.leavePlanMode("")
-			change(p, prompt)
+			outcomes := change(p)
+			p.mode("accept-edits")
 			p.finish(prompt, "end_turn")
 			assert.Empty(t, p.sent(acp.MethodSessionSetMode))
+			assert.Empty(t, outcomes)
 		})
 	}
 }

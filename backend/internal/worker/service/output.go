@@ -318,9 +318,6 @@ type OutputHandler struct {
 	shutdownCtx    context.Context
 	shutdownCancel context.CancelFunc
 
-	// Plan mode tool_use tracking (shared across agents).
-	planModeToolUse sync.Map // tool_use_id -> target mode string ("plan" or "default")
-
 	// Auto-retry wiring: providers ask for a scheduled retry through their
 	// service facet, and the input queue owns the item. Set via
 	// SetAutoRetryFuncs in service.New; nil in tests that build an
@@ -1890,6 +1887,11 @@ func (s *agentOutputSink) PublishControlRequest(request agent.ControlRequest) er
 	if !s.ownsControlPublisher() {
 		return nil
 	}
+	plan, asksForPlan := agent.RequestedPlan(controlRequestPrompt(s.h.queries, s.plugin, s.agentID, request), request)
+	request.Plan = plan
+	if asksForPlan {
+		s.h.dropOtherPlan(s.agentID, plan)
+	}
 	source := nativeSessionSource{sink: s, publisher: s.turnPublisherSink()}
 	source.session = s.currentMessageSessionFact()
 	source.publisherSession = source.publisher.currentMessageSessionFact()
@@ -1993,7 +1995,7 @@ func (s *agentOutputSink) publishControlFrom(source nativeSessionSource, request
 			claimToken = id.Generate()
 		}
 		reusable := request.InstanceID == "" && hasCurrent && previous.claimToken == current.ClaimToken &&
-			bytes.Equal(current.Payload, payload) && current.AgentSessionID == request.AgentSessionID
+			bytes.Equal(current.Payload, payload) && current.AgentSessionID == request.AgentSessionID && current.Plan == request.Plan
 		if reusable && known && previous.scope == scope {
 			claimToken = current.ClaimToken
 		}
@@ -2005,6 +2007,7 @@ func (s *agentOutputSink) publishControlFrom(source nativeSessionSource, request
 			RequestID:      requestID,
 			Payload:        payload,
 			ClaimToken:     claimToken,
+			Plan:           request.Plan,
 			SourceSeq:      request.SourceSeq,
 			SpanID:         request.SpanID,
 			CreatedAt:      nowMillis(),
@@ -2799,18 +2802,6 @@ func (s *agentOutputSink) PersistChildSubagentReport(write agent.ChildSubagentRe
 	reportWrite.ReportID = agent.ScopeSubagentReportID(reportWrite.ReportID, item.ReviveCount)
 	reportWrite.RowKey = ""
 	return childSink.PersistSubagentReport(reportWrite)
-}
-
-func (s *agentOutputSink) StorePlanModeToolUse(toolUseID, targetMode string) {
-	s.h.planModeToolUse.Store(toolUseID, targetMode)
-}
-
-func (s *agentOutputSink) LoadAndDeletePlanModeToolUse(toolUseID string) (string, bool) {
-	v, ok := s.h.planModeToolUse.LoadAndDelete(toolUseID)
-	if !ok {
-		return "", false
-	}
-	return v.(string), true
 }
 
 func (sink *agentOutputSink) UpdatePlan(content []byte, compression leapmuxv1.ContentCompression, title string) {

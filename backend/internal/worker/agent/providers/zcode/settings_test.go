@@ -8,6 +8,7 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/util/optionids"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/stretchr/testify/assert"
@@ -1824,6 +1825,31 @@ func zcodeAgentInPlanMode(t *testing.T, stdin *zcodeRecordedStdin) *Agent {
 	return a
 }
 
+// deferZCodePlanExit hands a the mode of an approved plan, and returns the outcomes that the
+// agent reports.
+func deferZCodePlanExit(a *Agent, mode string) <-chan error {
+	outcomes := make(chan error, 2)
+	a.DeferPlanExitMode(mode, func(refusal error) { outcomes <- refusal })
+	return outcomes
+}
+
+func awaitZCodePlanExit(t *testing.T, outcomes <-chan error) error {
+	t.Helper()
+	select {
+	case refusal := <-outcomes:
+		return refusal
+	case <-testutil.DeadlineContext(t).Done():
+		t.Fatal("the agent did not report the outcome of the plan exit")
+		return nil
+	}
+}
+
+func zcodePlanExitPending(a *Agent) bool {
+	a.Mu.Lock()
+	defer a.Mu.Unlock()
+	return a.pendingExit != nil
+}
+
 // DeferPlanExitMode stores the mode an approved plan exit chose. ZCode's
 // session/setMode turns the plan flag off, so the mode cannot go out before the
 // approved ExitPlanMode ran: the first SessionModeChanged of the exit tool that reports
@@ -1833,21 +1859,62 @@ func TestZCodeDeferPlanExitModeAppliesTheModeWhenTheExitTurnsTheFlagOff(t *testi
 
 	stdin := &zcodeRecordedStdin{}
 	a := zcodeAgentInPlanMode(t, stdin)
-	answerZCodeRequest(t, a, stdin, MethodSetMode, `{}`)
+	answerZCodeRequest(t, a, stdin, MethodSetMode, `{"settings":{"mode":{"current":"yolo"}}}`)
 
-	a.DeferPlanExitMode(contracts.ZCodeModeYolo)
+	outcomes := deferZCodePlanExit(a, contracts.ZCodeModeYolo)
+	assert.Empty(t, zcodeRequestsFor(t, stdin, MethodSetMode), "the exit did not run yet")
 	a.HandleOutput(zcodeModeChangedLine(t, 1, zcodeExitEvent(contracts.ZCodeModeBuild)))
 
 	request := waitZCodeRequest(t, stdin, MethodSetMode)
 	assert.Contains(t, string(request.Params), contracts.ZCodeModeYolo,
 		"the deferred mode goes to the session the exit just left")
+	require.NoError(t, awaitZCodePlanExit(t, outcomes))
+	assert.Equal(t, contracts.ZCodeModeYolo, zcodePermissionMode(t, a))
+}
+
+// A refused mode leaves the session in the mode of the exit. The agent reports the refusal,
+// and its settings and the stored settings state the mode that runs.
+func TestZCodeReportsAPlanExitModeThatZCodeRefuses(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		answer func(a *Agent, stdin *zcodeRecordedStdin)
+		want   string
+	}{
+		"an error reply": {func(a *Agent, stdin *zcodeRecordedStdin) {
+			refuseZCodeRequest(t, a, stdin, MethodSetMode, -32602, "the workspace does not allow yolo")
+		}, "the workspace does not allow yolo"},
+		"a reply that states another mode": {func(a *Agent, stdin *zcodeRecordedStdin) {
+			answerZCodeRequest(t, a, stdin, MethodSetMode, `{"settings":{"mode":{"current":"build"}}}`)
+		}, "states the mode build"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			stdin := &zcodeRecordedStdin{}
+			sink := &agenttest.ControlSink{}
+			a := newZCodeTestAgentWithStdin(t, agent.NewProviderServices(sink), stdin)
+			a.Mu.Lock()
+			a.planEnabled = true
+			a.planObserved = true
+			a.mode = contracts.ZCodeModeBuild
+			a.Mu.Unlock()
+			tc.answer(a, stdin)
+
+			outcomes := deferZCodePlanExit(a, contracts.ZCodeModeYolo)
+			a.HandleOutput(zcodeModeChangedLine(t, 1, zcodeExitEvent(contracts.ZCodeModeBuild)))
+
+			require.ErrorContains(t, awaitZCodePlanExit(t, outcomes), tc.want)
+			assert.Equal(t, contracts.ZCodeModeBuild, zcodePermissionMode(t, a))
+			assert.Equal(t, contracts.ZCodeModeBuild, sink.LastSettingsRefresh().PermissionMode)
+		})
+	}
 }
 
 // The stored mode belongs to the approved exit. The user can ask for a mode of their own
 // while the session still runs in plan mode, for example after the exit failed before it
 // turned the flag off: the chip sends session/setMode, and ZCode reports a flag-off event
-// of the source `command`. That later choice stands. The stored mode is dropped, and it
-// goes out in no request.
+// of the source `command`. That later choice stands. The stored exit is dropped: no request
+// goes out, and no outcome reports a mode that the user replaced.
 func TestZCodeDeferPlanExitModeIsNotReleasedByAFlagOffRequestOfTheUser(t *testing.T) {
 	t.Parallel()
 
@@ -1857,22 +1924,19 @@ func TestZCodeDeferPlanExitModeIsNotReleasedByAFlagOffRequestOfTheUser(t *testin
 			a := zcodeAgentInPlanMode(t, &zcodeRecordedStdin{})
 
 			// The approval chose Bypass. The approved exit never reports.
-			a.DeferPlanExitMode(contracts.ZCodeModeYolo)
+			outcomes := deferZCodePlanExit(a, contracts.ZCodeModeYolo)
 			// The user picks Build.
-			exitMode := a.handleZCodeModeChanged(contracts.ZCodeModeBuild, false, source)
+			ended := a.handleZCodeModeChanged(contracts.ZCodeModeBuild, false, source)
 
-			assert.Empty(t, exitMode, "the flag-off request of the user is not the approved exit")
-			a.Mu.Lock()
-			pending := a.pendingExitMode
-			a.Mu.Unlock()
-			assert.Empty(t, pending, "the later choice of the user drops the stored mode, so no later event can fire it")
+			assert.Nil(t, ended, "the flag-off request of the user is not the approved exit")
+			assert.False(t, zcodePlanExitPending(a), "the later choice of the user drops the stored exit, so no later event can fire it")
+			assert.Empty(t, outcomes)
 			assert.Equal(t, contracts.ZCodeModeBuild, zcodePermissionMode(t, a), "the session stays in the mode that the user chose")
 		})
 	}
 }
 
-// A mode event releases the stored mode only for the exit tool with the flag turned off,
-// and only when the exit left the session in another native mode than the stored one.
+// A mode event ends the stored exit only for the exit tool with the flag turned off.
 func TestZCodeDeferPlanExitModeIsReleasedOnlyByTheExitTool(t *testing.T) {
 	t.Parallel()
 
@@ -1884,7 +1948,7 @@ func TestZCodeDeferPlanExitModeIsReleasedOnlyByTheExitTool(t *testing.T) {
 		want        string
 	}{
 		{name: "the exit tool turns the flag off", mode: contracts.ZCodeModeBuild, source: "tool", want: contracts.ZCodeModeYolo},
-		{name: "the exit already landed in the stored mode", mode: contracts.ZCodeModeYolo, source: "tool"},
+		{name: "the exit already landed in the stored mode", mode: contracts.ZCodeModeYolo, source: "tool", want: contracts.ZCodeModeYolo},
 		{name: "a tool event that leaves the flag on", mode: contracts.ZCodeModeBuild, planEnabled: true, source: "tool"},
 		{name: "a flag-off command", mode: contracts.ZCodeModeBuild, source: "command"},
 		{name: "a flag-off event that states no source", mode: contracts.ZCodeModeBuild},
@@ -1892,14 +1956,16 @@ func TestZCodeDeferPlanExitModeIsReleasedOnlyByTheExitTool(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			a := zcodeAgentInPlanMode(t, &zcodeRecordedStdin{})
-			a.DeferPlanExitMode(contracts.ZCodeModeYolo)
+			deferZCodePlanExit(a, contracts.ZCodeModeYolo)
 
-			assert.Equal(t, tc.want, a.handleZCodeModeChanged(tc.mode, tc.planEnabled, tc.source))
+			ended := a.handleZCodeModeChanged(tc.mode, tc.planEnabled, tc.source)
 
-			a.Mu.Lock()
-			pending := a.pendingExitMode
-			a.Mu.Unlock()
-			assert.Empty(t, pending, "each mode event consumes the stored mode")
+			if tc.want == "" {
+				assert.Nil(t, ended)
+			} else if assert.NotNil(t, ended) {
+				assert.Equal(t, tc.want, ended.mode)
+			}
+			assert.False(t, zcodePlanExitPending(a), "each mode event consumes the stored exit")
 		})
 	}
 }
@@ -1910,33 +1976,33 @@ func TestZCodeDeferPlanExitModeIsReleasedOnlyByTheExitTool(t *testing.T) {
 func TestZCodeDeferPlanExitModeOfTheBannerDefaultReplacesTheNativeModeOfPlanMode(t *testing.T) {
 	t.Parallel()
 
-	a := zcodeAgentInPlanMode(t, &zcodeRecordedStdin{})
+	stdin := &zcodeRecordedStdin{}
+	a := zcodeAgentInPlanMode(t, stdin)
 	a.Mu.Lock()
 	a.mode = contracts.ZCodeModeEdit
 	a.Mu.Unlock()
+	answerZCodeRequest(t, a, stdin, MethodSetMode, `{"settings":{"mode":{"current":"build"}}}`)
 
-	a.DeferPlanExitMode((zcodeProvider{}).PlanModePermissionMode(agent.PlanModeControlExit))
-	exitMode := a.handleZCodeModeChanged(contracts.ZCodeModeEdit, false, zcodeModeSourceTool)
+	outcomes := deferZCodePlanExit(a, (zcodeProvider{}).PlanModePermissionMode(agent.PlanModeControlExit))
+	a.HandleOutput(zcodeModeChangedLine(t, 1, zcodeExitEvent(contracts.ZCodeModeEdit)))
 
-	assert.Equal(t, contracts.ZCodeModeBuild, exitMode)
+	require.NoError(t, awaitZCodePlanExit(t, outcomes))
+	assert.Equal(t, contracts.ZCodeModeBuild, zcodePermissionMode(t, a))
 }
 
-// The exit itself can land in the mode the approval chose, so the deferred value
-// states nothing new and no request goes out: the event already reports the
-// session in that mode.
+// The exit itself can land in the mode the approval chose. No request goes out, because the
+// event already reports the session in that mode. The outcome still reports the exit.
 func TestZCodeDeferPlanExitModeSendsNothingWhenTheExitLandsInTheChosenMode(t *testing.T) {
 	t.Parallel()
 
-	a := zcodeAgentInPlanMode(t, &zcodeRecordedStdin{})
+	stdin := &zcodeRecordedStdin{}
+	a := zcodeAgentInPlanMode(t, stdin)
 
-	a.DeferPlanExitMode(contracts.ZCodeModeBuild)
-	exitMode := a.handleZCodeModeChanged(contracts.ZCodeModeBuild, false, zcodeModeSourceTool)
+	outcomes := deferZCodePlanExit(a, contracts.ZCodeModeBuild)
+	a.HandleOutput(zcodeModeChangedLine(t, 1, zcodeExitEvent(contracts.ZCodeModeBuild)))
 
-	assert.Empty(t, exitMode)
-	a.Mu.Lock()
-	pending := a.pendingExitMode
-	a.Mu.Unlock()
-	assert.Empty(t, pending, "the event that already states the chosen mode consumes the deferral")
+	require.NoError(t, awaitZCodePlanExit(t, outcomes))
+	assert.Empty(t, zcodeRequestsFor(t, stdin, MethodSetMode))
 	assert.Equal(t, contracts.ZCodeModeBuild, zcodePermissionMode(t, a))
 }
 
@@ -1955,11 +2021,13 @@ func TestZCodeDeferPlanExitModeSendsAtOnceWhenTheExitAlreadyRan(t *testing.T) {
 	a.mode = contracts.ZCodeModeBuild
 	a.Mu.Unlock()
 
-	a.DeferPlanExitMode(contracts.ZCodeModeYolo)
+	outcomes := deferZCodePlanExit(a, contracts.ZCodeModeYolo)
 
 	request := waitZCodeRequest(t, stdin, MethodSetMode)
 	assert.Contains(t, string(request.Params), contracts.ZCodeModeYolo,
 		"an exit that already ran takes its mode at once")
+	require.NoError(t, awaitZCodePlanExit(t, outcomes))
+	assert.False(t, zcodePlanExitPending(a), "no later exit takes this mode")
 }
 
 // EnterPlanMode clears a deferral: a session that re-entered plan mode chose to
@@ -1969,50 +2037,41 @@ func TestZCodeDeferPlanExitModeIsClearedByEnteringPlanModeAgain(t *testing.T) {
 
 	a := zcodeAgentInPlanMode(t, &zcodeRecordedStdin{})
 
-	a.DeferPlanExitMode(contracts.ZCodeModeYolo)
-	assert.Empty(t, a.handleZCodeModeChanged(contracts.ZCodeModeBuild, true, zcodeModeSourceTool))
-	assert.Empty(t, a.handleZCodeModeChanged(contracts.ZCodeModeBuild, false, zcodeModeSourceTool),
+	outcomes := deferZCodePlanExit(a, contracts.ZCodeModeYolo)
+	assert.Nil(t, a.handleZCodeModeChanged(contracts.ZCodeModeBuild, true, zcodeModeSourceTool))
+	assert.Nil(t, a.handleZCodeModeChanged(contracts.ZCodeModeBuild, false, zcodeModeSourceTool),
 		"the later exit has no stored mode to release")
-
-	a.Mu.Lock()
-	pending := a.pendingExitMode
-	a.Mu.Unlock()
-	assert.Empty(t, pending, "the session that re-entered plan mode drops the stale exit mode")
+	assert.Empty(t, outcomes)
 }
 
 // The approved exit runs inside the turn that asked for it. A turn that ends with the
-// stored mode still unreleased had no exit that the mode belongs to, so the end of the
-// turn drops it. A background turn says nothing about the exit of the user's turn.
-func TestZCodeDeferPlanExitModeIsDroppedWhenTheUsersTurnEnds(t *testing.T) {
+// stored exit had no exit, so the end of the turn refuses the mode, and the user learns that
+// the agent still plans. A background turn says nothing about the exit of the user's turn.
+func TestZCodeReportsAPlanExitWhoseTurnEndsInPlanMode(t *testing.T) {
 	t.Parallel()
-
-	pendingAfter := func(t *testing.T, a *Agent) string {
-		t.Helper()
-		a.Mu.Lock()
-		defer a.Mu.Unlock()
-		return a.pendingExitMode
-	}
 
 	t.Run("a user turn", func(t *testing.T) {
 		t.Parallel()
 		a := zcodeAgentInPlanMode(t, &zcodeRecordedStdin{})
-		a.DeferPlanExitMode(contracts.ZCodeModeYolo)
+		outcomes := deferZCodePlanExit(a, contracts.ZCodeModeYolo)
 		zcodeStartTestTurn(t, a, `{"turnNumber":1,"input":"hi"}`)
 
 		a.HandleOutput(zcodeEventLine(t, 1, contracts.ZCodeEventTurnCompleted, `{}`))
 
-		assert.Empty(t, pendingAfter(t, a))
+		require.ErrorIs(t, awaitZCodePlanExit(t, outcomes), errZCodePlanModeKept)
+		assert.False(t, zcodePlanExitPending(a))
 	})
 
 	t.Run("a background turn", func(t *testing.T) {
 		t.Parallel()
 		a := zcodeAgentInPlanMode(t, &zcodeRecordedStdin{})
-		a.DeferPlanExitMode(contracts.ZCodeModeYolo)
+		outcomes := deferZCodePlanExit(a, contracts.ZCodeModeYolo)
 		zcodeStartTestTurn(t, a, `{"turnNumber":1,"inputSource":"background_task"}`)
 
 		a.HandleOutput(zcodeEventLine(t, 1, contracts.ZCodeEventTurnCompleted, `{}`))
 
-		assert.Equal(t, contracts.ZCodeModeYolo, pendingAfter(t, a))
+		assert.True(t, zcodePlanExitPending(a))
+		assert.Empty(t, outcomes)
 	})
 }
 

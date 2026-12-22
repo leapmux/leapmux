@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -145,6 +146,20 @@ func ReadControlPrompt(plugin Provider, input ControlRequestInput) *leapmuxv1.Co
 		prompt = GenericPermissionPrompt()
 	}
 	return WithEditorPurpose(withSecretFormFields(prompt))
+}
+
+// RequestedPlan returns the whole text of the plan that request asks to approve, and whether it
+// asks to approve a plan at all. prompt is the prompt that the provider read from the request. Its
+// text is the plan, and a provider whose payload states no plan states it beside the payload
+// (ControlRequest.Plan).
+//
+// A blank text means that nobody could get the plan. An approval with Clear Context runs exactly
+// this text, and the Worker refuses it for a blank one. An older saved plan never stands in.
+func RequestedPlan(prompt *leapmuxv1.ControlPrompt, request ControlRequest) (plan string, asks bool) {
+	if prompt.GetPlan() == nil {
+		return "", false
+	}
+	return cmp.Or(prompt.GetPlan().GetText(), request.Plan), true
 }
 
 // UnreadableControlPrompt returns the prompt of a request whose payload is

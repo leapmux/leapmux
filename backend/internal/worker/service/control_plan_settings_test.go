@@ -12,6 +12,7 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/copilot"
@@ -193,6 +194,10 @@ type copilotPlanRuntime struct {
 	modeAfterExit string
 	// calls lists the requests that reached Copilot, in order.
 	calls []string
+	// sessionMode is the session mode. A cleared context keeps it.
+	sessionMode string
+	// input is the first message of the cleared session.
+	input chan string
 }
 
 func (r *copilotPlanRuntime) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
@@ -202,15 +207,23 @@ func (r *copilotPlanRuntime) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
 func (r *copilotPlanRuntime) SettingsSnapshot() agent.SettingsApplyResult {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return agent.ConfirmedSettings(map[string]string{agent.OptionIDPermissionMode: r.permissionMode})
+	return agent.ConfirmedSettings(map[string]string{
+		agent.OptionIDPermissionMode: r.permissionMode, contracts.CopilotOptionSessionMode: r.sessionMode,
+	})
 }
 
 func (r *copilotPlanRuntime) UpdateSettings(options OptionMap) agent.SettingsApplyResult {
 	mode := options[agent.OptionIDPermissionMode]
 	r.mu.Lock()
-	r.calls = append(r.calls, "permission mode "+mode)
-	refused := mode == r.refusedMode
-	if !refused {
+	if sessionMode := options[contracts.CopilotOptionSessionMode]; sessionMode != "" {
+		r.calls = append(r.calls, "session mode "+sessionMode)
+		r.sessionMode = sessionMode
+	}
+	if mode != "" {
+		r.calls = append(r.calls, "permission mode "+mode)
+	}
+	refused := mode != "" && mode == r.refusedMode
+	if mode != "" && !refused {
 		r.permissionMode = mode
 	}
 	r.mu.Unlock()
@@ -237,6 +250,20 @@ func (r *copilotPlanRuntime) SendRawInput(agent.RawInput) error {
 	return err
 }
 
+// ClearContext opens a session with the settings of the one that it replaces.
+func (r *copilotPlanRuntime) ClearContext() (string, error) {
+	r.mu.Lock()
+	r.calls = append(r.calls, "new session")
+	r.mu.Unlock()
+	r.sink.UpdateSessionID("copilot-session-2")
+	return "copilot-session-2", nil
+}
+
+func (r *copilotPlanRuntime) SendInputForSession(_, text string, _ []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
+	r.input <- text
+	return agent.NativeInputReceipt{}, nil
+}
+
 func (r *copilotPlanRuntime) recordedCalls() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -258,7 +285,7 @@ func startCopilotPlan(t *testing.T, svc *Service, runtime *copilotPlanRuntime) s
 		}),
 	}))
 	require.NoError(t, svc.Queries.UpdateAgentSessionID(t.Context(), db.UpdateAgentSessionIDParams{ID: "agent-1", AgentSessionID: copilotPlanSession}))
-	runtime.RunningAgent = agenttest.NewRunningAgent("agent-1")
+	runtime.RunningAgent, runtime.sessionMode = agenttest.NewRunningAgent("agent-1"), contracts.CopilotModePlan
 	runtime.sink = newTestRootOutputSink(t, svc.Output, "agent-1", provider)
 	_, err := svc.Agents.StartAgentWith(t.Context(), agent.Options{
 		AgentID: "agent-1", AgentProvider: provider, WorkingDir: t.TempDir(),
@@ -279,7 +306,7 @@ func storeCopilotPlanRequest(t *testing.T, svc *Service, agentID, sessionID stri
 	key, ok := testRegistry.Plugin(leapmuxv1.AgentProvider_AGENT_PROVIDER_GITHUB_COPILOT).ControlRequestKey(payload, sessionID)
 	require.True(t, ok)
 	createTestControlRequest(t, t.Context(), svc.Output, testControlRequestParams{
-		AgentID: agentID, AgentSessionID: sessionID, RequestID: key, ClaimToken: "claim", Payload: payload,
+		AgentID: agentID, AgentSessionID: sessionID, RequestID: key, ClaimToken: "claim", Payload: payload, Plan: "# Ship it",
 	})
 	return key
 }
@@ -354,7 +381,8 @@ func TestCopilotPlanApprovalWaitsWhenCopilotRefusesThePermissionChoice(t *testin
 	requestID := startCopilotPlan(t, svc, runtime)
 
 	state, errText := deliverControlAnswerForTest(t, svc, "agent-1", requestID, approveCopilotPlan(requestID, contracts.CopilotPermissionModeAssisted))
-	require.Contains(t, errText, "did not confirm")
+	require.Equal(t, "GitHub Copilot did not confirm the change of Permissions to Assisted. The plan still waits for your approval. "+
+		"Select another choice beside Approve, and approve the plan again", errText)
 	require.Equal(t, leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_READY, state)
 	require.Equal(t, []string{"permission mode " + contracts.CopilotPermissionModeAssisted}, runtime.recordedCalls(), "the approval waits")
 	require.Equal(t, contracts.CopilotPermissionModeAllowAll, storedPermissionMode(t, svc, "agent-1"), "the settings state what runs")
@@ -466,25 +494,88 @@ func TestCopilotPlanRejectionChangesNoPermissionMode(t *testing.T) {
 	require.Equal(t, contracts.CopilotPermissionModeAllowAll, storedPermissionMode(t, svc, "agent-1"))
 }
 
-// Clear Context answers no request of the session that ends, so its permission mode
-// stays as it is. The queued plan carries the choice to the new session.
-func TestCopilotPlanApprovalWithClearContextKeepsThePermissionChoiceForTheNewSession(t *testing.T) {
+// Clear Context runs the plan in a new session, which opens in the Plan session mode of the
+// one before it. Before the plan starts, that session must leave the Plan mode and take the
+// permission choice. Its first message carries the whole plan, because it holds nothing else.
+func TestCopilotPlanApprovalWithClearContextRunsThePlanOutsidePlanMode(t *testing.T) {
 	t.Parallel()
-	svc, _, _ := setupTestService(t)
-	runtime := &copilotPlanRuntime{permissionMode: contracts.CopilotPermissionModeAllowAll}
-	requestID := startCopilotPlan(t, svc, runtime)
-	_, err := svc.InputQueue.SetPaused(t.Context(), "agent-1", true)
-	require.NoError(t, err)
+	const (
+		assisted = contracts.CopilotPermissionModeAssisted
+		allowAll = contracts.CopilotPermissionModeAllowAll
+	)
+	for _, tc := range []struct {
+		name, choice, wantMode string
+		calls                  []string
+	}{
+		{"a permission choice", assisted, assisted, []string{"new session", "session mode interactive", "permission mode " + assisted}},
+		{"Unchanged", "", allowAll, []string{"new session", "session mode interactive"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			svc, _, _ := setupTestService(t)
+			runtime := &copilotPlanRuntime{permissionMode: allowAll, input: make(chan string, 1)}
+			requestID := startCopilotPlan(t, svc, runtime)
+			runtime.sink.UpdatePlan([]byte("# Ship it"), leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE, "Ship it")
 
-	answer := approveCopilotPlan(requestID, contracts.CopilotPermissionModeAssisted)
-	answer.planApproval.ClearContext = true
-	_, errText := deliverControlAnswerForTest(t, svc, "agent-1", requestID, answer)
-	require.Empty(t, errText)
-	require.Empty(t, runtime.recordedCalls())
-	snapshot, err := svc.InputQueue.Snapshot(t.Context(), "agent-1")
-	require.NoError(t, err)
-	require.Len(t, snapshot.Items, 1)
-	require.Equal(t, contracts.CopilotPermissionModeAssisted, snapshot.Items[0].TargetMode)
+			answer := approveCopilotPlan(requestID, tc.choice)
+			answer.planApproval.ClearContext = true
+			_, errText := deliverControlAnswerForTest(t, svc, "agent-1", requestID, answer)
+			require.Empty(t, errText)
+
+			select {
+			case text := <-runtime.input:
+				require.Contains(t, text, "# Ship it")
+			case <-testutil.DeadlineContext(t).Done():
+				t.Fatal("the new session did not get the plan")
+			}
+			require.Equal(t, tc.calls, runtime.recordedCalls(), "the plan starts after the settings, and nobody answers the ended session")
+			require.Equal(t, tc.wantMode, storedPermissionMode(t, svc, "agent-1"))
+			row, err := svc.Queries.GetAgentByID(t.Context(), "agent-1")
+			require.NoError(t, err)
+			require.Equal(t, contracts.CopilotModeInteractive, parseOptions(row.Options)[contracts.CopilotOptionSessionMode])
+		})
+	}
+}
+
+// The process can end before the queued plan reaches it. The new process opens in the stored
+// settings, which still state the Plan session mode, so its launch must leave that mode too.
+func TestPlanExecutionRestartLaunchesOutsidePlanMode(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name     string
+		provider leapmuxv1.AgentProvider
+		stored   OptionMap
+		target   string
+		want     OptionMap
+	}{
+		{
+			name: "Copilot keeps the permission mode", provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_GITHUB_COPILOT,
+			stored: OptionMap{contracts.CopilotOptionSessionMode: contracts.CopilotModePlan, agent.OptionIDPermissionMode: contracts.CopilotPermissionModeManual},
+			want:   OptionMap{contracts.CopilotOptionSessionMode: contracts.CopilotModeInteractive, agent.OptionIDPermissionMode: contracts.CopilotPermissionModeManual},
+		},
+		{
+			name: "Claude Code takes the mode of the approval", provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+			stored: OptionMap{agent.OptionIDPermissionMode: contracts.ClaudeModePlan}, target: contracts.ClaudeModeAuto,
+			want: OptionMap{agent.OptionIDPermissionMode: contracts.ClaudeModeAuto},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			svc, _, _ := setupTestService(t)
+			require.NoError(t, svc.Queries.CreateAgent(t.Context(), db.CreateAgentParams{
+				ID: "agent-1", WorkingDir: t.TempDir(), AgentProvider: tc.provider, Options: marshalOptions(tc.stored),
+			}))
+			var launched OptionMap
+			svc.startAgentFn = func(_ context.Context, options agent.Options, _ agent.ProviderServices) (map[string]string, error) {
+				launched = options.Options
+				return options.Options, nil
+			}
+			require.NoError(t, svc.initiatePlanExecutionRestart("agent-1", tc.target))
+			for key, value := range tc.want {
+				require.Equal(t, value, launched[key], key)
+			}
+		})
+	}
 }
 
 // One Copilot process serves the main agent and its subagents, and they share one

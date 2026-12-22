@@ -4,10 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"strings"
 
 	"github.com/leapmux/leapmux/generated/contracts"
-	"github.com/leapmux/leapmux/internal/util/msgcodec"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -272,21 +270,13 @@ func (a *Agent) handleInteractionResolved(sessionID string, update json.RawMessa
 	}
 }
 
-// storePlan records the plan that a plan approval carries, without the front
-// matter of its plan file (grokPlanBody), so LeapMux gives the plan its title
-// and can show it again. Grok sends `null` for an empty plan. A
-// plan that holds only whitespace states no plan either: stored, it would
-// replace the plan of an earlier approval with a blank one.
+// storePlan saves the plan that a plan approval carries, without the front
+// matter of its plan file (grokPlanBody), so LeapMux gives the plan its title.
+// Grok sends `null` for an empty plan, which saves nothing.
 func (a *Agent) storePlan(request grokRequestParams) {
-	if request.PlanContent == nil {
-		return
+	if request.PlanContent != nil {
+		providerkit.SavePlan(a.Sink(), grokPlanBody(*request.PlanContent))
 	}
-	plan := grokPlanBody(*request.PlanContent)
-	if strings.TrimSpace(plan) == "" {
-		return
-	}
-	compressed, compression := msgcodec.Compress([]byte(plan))
-	a.Sink().UpdatePlan(compressed, compression, providerkit.ExtractPlanTitle(plan))
 }
 
 // handlePendingInteraction reads one `pending_interaction` notice. In auto

@@ -1030,72 +1030,106 @@ func TestHandleOutput_EmptyContentBlocks(t *testing.T) {
 	assert.Equal(t, "", msgs[0].SpanType)
 }
 
-func TestHandleOutput_PlanModeEnterExit(t *testing.T) {
-	t.Parallel()
-
-	sink := &outputTestSink{}
-	agent := newTestAgent(agent.NewProviderServices(sink))
-
-	// Assistant sends EnterPlanMode tool_use.
-	agent.HandleOutput([]byte(`{
-		"type": "assistant",
-		"message": {
-			"role": "assistant",
-			"content": [
-				{"type": "tool_use", "id": "pm-001", "name": "EnterPlanMode", "input": {}}
-			]
-		}
-	}`))
-
-	// User confirms with tool_result.
-	agent.HandleOutput([]byte(`{
-		"type": "user",
-		"message": {
-			"role": "user",
-			"content": [
-				{"type": "tool_result", "tool_use_id": "pm-001"}
-			]
-		},
-		"tool_use_result": {"message": "You have entered plan mode."}
-	}`))
-
-	modes := sink.PermissionModes()
-	require.Len(t, modes, 1)
-	assert.Equal(t, contracts.ClaudeModePlan, modes[0])
+// claudeModeStatus is the frame on which Claude Code reports the permission mode that it runs.
+func claudeModeStatus(mode string) []byte {
+	return fmt.Appendf(nil, `{"type":"system","subtype":"status","status":null,"permissionMode":%q,"session_id":"native-session"}`, mode)
 }
 
-func TestHandleOutput_PlanModeEnter_StringToolUseResult(t *testing.T) {
+// Claude Code returns from plan mode to the mode that it had before, whichever one that is. The
+// answer to ExitPlanMode does not state it, so the reports of Claude Code are the only source.
+func TestHandleOutput_FollowsThePermissionModeOfClaudeCode(t *testing.T) {
 	t.Parallel()
+	for _, before := range []string{
+		contracts.ClaudeModeDefault, contracts.ClaudeModeAcceptEdits, contracts.ClaudeModeAuto,
+		contracts.ClaudeModeDontAsk, contracts.ClaudeModeBypassPermissions,
+	} {
+		t.Run(before, func(t *testing.T) {
+			t.Parallel()
+			sink := &outputTestSink{}
+			a := newTestAgent(agent.NewProviderServices(sink))
+			a.confirmedPermissionMode = before
 
+			a.HandleOutput(claudeModeStatus(contracts.ClaudeModePlan))
+			assert.Equal(t, before, a.PlanExitMode())
+			assert.Equal(t, contracts.ClaudeModePlan, a.SettingsSnapshot().SurfacedOptions[agent.OptionIDPermissionMode])
+
+			a.HandleOutput(claudeModeStatus(before))
+			assert.Equal(t, []string{contracts.ClaudeModePlan, before}, sink.PermissionModes())
+			assert.Equal(t, before, a.SettingsSnapshot().SurfacedOptions[agent.OptionIDPermissionMode])
+			assert.Empty(t, sink.Messages(), "a mode report draws no row of its own")
+		})
+	}
+}
+
+// A second plan starts from the mode of the first approval, and a plan that Claude Code reports
+// twice keeps the mode from before it.
+func TestHandleOutput_KeepsTheModeFromBeforeTheLatestPlan(t *testing.T) {
+	t.Parallel()
+	a := newTestAgent(agent.NewProviderServices(&outputTestSink{}))
+	assert.Empty(t, a.PlanExitMode(), "a session that never planned knows no mode")
+	for _, mode := range []string{contracts.ClaudeModeDefault, contracts.ClaudeModePlan, contracts.ClaudeModeAuto, contracts.ClaudeModePlan, contracts.ClaudeModePlan} {
+		a.HandleOutput(claudeModeStatus(mode))
+	}
+	assert.Equal(t, contracts.ClaudeModeAuto, a.PlanExitMode())
+}
+
+func TestHandleOutput_PublishesNoPermissionModeWithoutAChangeOfTheRootSession(t *testing.T) {
+	t.Parallel()
+	for name, frame := range map[string]string{
+		"the mode that runs":     `{"type":"system","subtype":"status","status":null,"permissionMode":"default"}`,
+		"a status without mode":  `{"type":"system","subtype":"status","status":"compacting"}`,
+		"an empty mode":          `{"type":"system","subtype":"status","permissionMode":""}`,
+		"a mode of another type": `{"type":"system","subtype":"status","permissionMode":7}`,
+		"another system frame":   `{"type":"system","subtype":"informational","level":"info","permissionMode":"plan"}`,
+		"a frame of a subagent":  `{"type":"system","subtype":"status","permissionMode":"plan","parent_tool_use_id":"spawn"}`,
+		"a replayed frame":       `{"type":"system","subtype":"status","permissionMode":"plan","isReplay":true}`,
+		// The text of a tool result states no mode. Claude Code returns to the mode from before the plan.
+		"the result of an approved plan": `{"type":"user","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"exit"}]},"tool_use_result":{"message":"User has approved your plan."}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			sink := &outputTestSink{}
+			a := newTestAgent(agent.NewProviderServices(sink))
+			a.confirmedPermissionMode = contracts.ClaudeModeDefault
+			a.HandleOutput([]byte(frame))
+			assert.Empty(t, sink.PermissionModes())
+			assert.Equal(t, contracts.ClaudeModeDefault, a.confirmedPermissionMode)
+		})
+	}
+}
+
+// The reply to a mode request settles the mode, and the caller of the request publishes it. A
+// report that arrives before that reply still states what ran.
+func TestHandleOutput_LeavesAModeRequestInFlightToItsReply(t *testing.T) {
+	t.Parallel()
 	sink := &outputTestSink{}
-	agent := newTestAgent(agent.NewProviderServices(sink))
+	a := newTestAgent(agent.NewProviderServices(sink))
+	a.confirmedPermissionMode = contracts.ClaudeModeDefault
+	a.permissionModeChange = &permissionModeChange{requestID: "request", requested: contracts.ClaudeModeAcceptEdits, deferred: true}
 
-	// Assistant sends EnterPlanMode tool_use.
-	agent.HandleOutput([]byte(`{
-		"type": "assistant",
-		"message": {
-			"role": "assistant",
-			"content": [
-				{"type": "tool_use", "id": "pm-002", "name": "EnterPlanMode", "input": {}}
-			]
-		}
-	}`))
+	a.HandleOutput(claudeModeStatus(contracts.ClaudeModeAuto))
+	assert.Empty(t, sink.PermissionModes())
+	assert.Equal(t, contracts.ClaudeModeAuto, a.confirmedPermissionMode)
+	assert.Equal(t, contracts.ClaudeModeAcceptEdits, a.SettingsSnapshot().SurfacedOptions[agent.OptionIDPermissionMode])
 
-	// User confirms with tool_result, but tool_use_result is a plain string.
-	agent.HandleOutput([]byte(`{
-		"type": "user",
-		"message": {
-			"role": "user",
-			"content": [
-				{"type": "tool_result", "tool_use_id": "pm-002"}
-			]
-		},
-		"tool_use_result": "You have entered plan mode."
-	}`))
+	a.HandleOutput([]byte(`{"type":"control_response","response":{"subtype":"success","request_id":"request","response":{"mode":"acceptEdits"}}}`))
+	a.HandleOutput(claudeModeStatus(contracts.ClaudeModeAcceptEdits))
+	assert.Equal(t, []string{contracts.ClaudeModeAcceptEdits}, sink.PermissionModes(), "the reply publishes the mode once")
+}
 
-	modes := sink.PermissionModes()
-	require.Len(t, modes, 1)
-	assert.Equal(t, contracts.ClaudeModePlan, modes[0])
+// A resume that is not verified yet can publish nothing, and a publication would end the launch.
+// The mode is known at once all the same, because the startup settings state it.
+func TestHandleOutput_AModeReportBeforeAVerifiedResumePublishesNothing(t *testing.T) {
+	t.Parallel()
+	sink := &outputTestSink{}
+	proof := agent.NewResumeOutput("saved", "saved", func(agent.ResumeProof) error { return nil }, nil)
+	a := newTestAgent(agent.NewProviderServices(sink))
+	a.sessionID, a.resumeOutput, a.resumeFrames = "native-session", proof, providerkit.NewResumeFrames(proof)
+	a.HandleOutput(claudeModeStatus(contracts.ClaudeModePlan))
+	assert.Equal(t, contracts.ClaudeModePlan, a.confirmedPermissionMode)
+	assert.Empty(t, sink.PermissionModes())
+	_, _, err := proof.Decision()
+	assert.NoError(t, err, "the report must not refuse the resume")
 }
 
 func TestHandleOutput_MultipleToolUses(t *testing.T) {

@@ -490,7 +490,8 @@ export function applyNotificationMetadata(agentId: string, msg: AgentChatMessage
   if (parsed.wrapper !== null || innerType === NOTIFICATION_TYPE.PlanUpdated) {
     const planUpdate = extractPlanUpdated(parsed)
     if (planUpdate) {
-      if (planUpdate.planFilePath)
+      // An empty path drops the file of an older plan.
+      if (planUpdate.planFilePath !== undefined)
         agentSessionStore.updateInfo(agentId, { planFilePath: planUpdate.planFilePath }, { delivery })
       // A live plan can update the tab title. Replay must preserve a manual title.
       // The plan file path restores independently through the scalar receipt.

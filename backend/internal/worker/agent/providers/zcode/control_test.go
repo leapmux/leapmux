@@ -185,7 +185,7 @@ func TestZCodeControlRequestKeyIsTheKeyOfEachPublication(t *testing.T) {
 
 // ZCode states the permission reason as the prompt of a plan approval, so the
 // plan of the tool input wins over it. The approval shows the plan that the
-// Worker stores as the canonical plan, which a context-clear approval runs.
+// Worker stores as the canonical plan, and which a context-clear approval runs.
 func TestZCodePlanControlUsesNativeInputPlan(t *testing.T) {
 	t.Parallel()
 	sink := &agenttest.ControlSink{}
@@ -200,6 +200,7 @@ func TestZCodePlanControlUsesNativeInputPlan(t *testing.T) {
 	assert.Equal(t, "# Welcome plan", agenttest.ControlPromptOf(zcodeProvider{}, zcodeStoredPayload(t, sink)).GetPlan().GetText())
 	require.Equal(t, 1, sink.PlanUpdateCount())
 	assert.Equal(t, "# Welcome plan", string(sink.LastPlanUpdate().Content))
+	assert.Equal(t, "# Welcome plan", agenttest.RequestedPlanOf(zcodeProvider{}, sink.LastPublishedControl()))
 }
 
 // A plan approval whose tool input and context state no plan has none: the
@@ -218,6 +219,7 @@ func TestZCodePlanControlTakesNoPlanFromThePrompt(t *testing.T) {
 	require.Len(t, sink.PublishedControls(), 1, "the approval still reaches the user")
 	assert.Empty(t, agenttest.ControlPromptOf(zcodeProvider{}, zcodeStoredPayload(t, sink)).GetPlan().GetText())
 	assert.Zero(t, sink.PlanUpdateCount(), "no canonical plan")
+	assert.Empty(t, agenttest.RequestedPlanOf(zcodeProvider{}, sink.LastPublishedControl()))
 	assert.Empty(t, sink.Messages(), "the request row exists to carry a plan, so a request with none writes no row")
 }
 
@@ -635,13 +637,6 @@ func TestHandleUserInputRequest_PlanApprovalIsStoredAsAPlanControl(t *testing.T)
 	assert.Equal(t, contracts.ZCodeToolNameExitPlanMode, stored.Request.ToolName,
 		"the plan surface is selected by tool name, so it must be ZCode's plan tool")
 	assert.Equal(t, agent.PlanModeControlExit, zcodeProvider{}.PlanModeControl(stored.Request.ToolName))
-
-	// NO planModeToolUse entry. That map has exactly one reader,
-	// claude.Agent.detectPlanModeFromToolResult, which no ZCode path reaches -- and
-	// the shared code deletes an entry only on an ALLOW, so a denied or abandoned plan
-	// left one in a process-global map for the worker's life.
-	_, ok := sink.LoadAndDeletePlanModeToolUse("call-plan")
-	assert.False(t, ok, "nothing reads it for ZCode, and only an allow would ever remove it")
 }
 
 // The sentinel is the ONLY value the app-server's plan reader accepts as approval.
@@ -749,10 +744,6 @@ func TestHandleUserInputRequest_QuestionIsStoredForTheSharedControl(t *testing.T
 	require.Len(t, input.Questions[1].Options, 2)
 	assert.Equal(t, "cache", input.Questions[1].Options[0].Label, "a value with no label labels itself")
 	assert.Equal(t, "Metrics", input.Questions[1].Options[1].Value, "a label with no value values itself")
-
-	// A question is not a plan approval, so nothing is recorded for the plan machinery.
-	_, ok := sink.LoadAndDeletePlanModeToolUse("call-q")
-	assert.False(t, ok)
 }
 
 // The reply carries the keyed map AND the positional form together: the keyed map is

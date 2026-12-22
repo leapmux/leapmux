@@ -3122,6 +3122,7 @@ func TestHandleCodexOutput_TurnCompletedPlanModePersistsRealPlanAndPrompts(t *te
 	require.Equal(t, "# Design Doc: Rendering fixes\n\n- first\n", string(decoded))
 	require.Equal(t, "Rendering fixes", plan.Title)
 	require.Equal(t, 1, sink.PublishedControlCount())
+	require.Equal(t, string(decoded), agenttest.RequestedPlanOf(codexProvider{}, sink.LastPublishedControl()), "the request states its own plan")
 }
 
 // UpdatePlan replaces one stored plan across multiple plan turns.

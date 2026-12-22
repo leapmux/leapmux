@@ -42,6 +42,7 @@ type outstandingControlRequest struct {
 	nativeTurnID     string
 	nativeInputIDs   []string
 	spanID           string
+	plan             string // agent.ControlRequest.Plan
 	publishOnFailure bool
 }
 
@@ -63,6 +64,7 @@ type ControlRequestPublication struct {
 	Owner         ControlRequestOwner
 	Content       []byte
 	SpanID        string
+	Plan          string // agent.ControlRequest.Plan
 	CancelAnswer  any
 	ApproveAnswer any
 }
@@ -107,7 +109,7 @@ func (b *JSONRPCProcess) PublishControlRequest(sink agent.ControlServices, reque
 	}
 	record := b.registerControl(identity, &outstandingControlRequest{
 		sink: sink, payload: request.Content, sessionID: request.Owner.SessionID, nativeTurnID: request.Owner.TurnID,
-		nativeInputIDs: request.Owner.InputIDs, spanID: request.SpanID, cancelAnswer: request.CancelAnswer, approveAnswer: request.ApproveAnswer,
+		nativeInputIDs: request.Owner.InputIDs, spanID: request.SpanID, plan: request.Plan, cancelAnswer: request.CancelAnswer, approveAnswer: request.ApproveAnswer,
 	})
 	if record == nil {
 		slog.Warn("duplicate live control request ID", "agent_id", b.agentID, "request_id", identity.Key)
@@ -141,7 +143,7 @@ func (b *JSONRPCProcess) registerControl(identity agent.ControlRequestIdentity, 
 func (b *JSONRPCProcess) publishRegisteredControl(requestID string, record *outstandingControlRequest) bool {
 	err := record.sink.PublishControlRequest(agent.ControlRequest{
 		AgentSessionID: record.sessionID, NativeTurnID: record.nativeTurnID, NativeInputIDs: record.nativeInputIDs,
-		RequestID: requestID, InstanceID: record.instanceID, Payload: record.payload, SpanID: record.spanID,
+		RequestID: requestID, InstanceID: record.instanceID, Payload: record.payload, SpanID: record.spanID, Plan: record.plan,
 	})
 	b.outstandingMu.Lock()
 	// Only an unpublished request needs its original bytes for recovery.

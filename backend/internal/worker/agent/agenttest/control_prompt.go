@@ -194,3 +194,10 @@ func CanUseToolPayload(t *testing.T, requestID, toolName string, input any) []by
 		"request":    map[string]any{"subtype": "can_use_tool", "tool_name": toolName, "tool_use_id": "call-1", "input": input},
 	})
 }
+
+// RequestedPlanOf returns the plan that the Worker takes from the published request: the text of
+// its prompt, or else the plan that provider stated beside the payload (agent.RequestedPlan).
+func RequestedPlanOf(provider agent.Provider, request ControlRequestRecord) string {
+	plan, _ := agent.RequestedPlan(ControlPromptOf(provider, request.Payload), agent.ControlRequest{Plan: request.Plan})
+	return plan
+}

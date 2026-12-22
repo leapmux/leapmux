@@ -675,6 +675,21 @@ export async function answerPlanReview(page: Page, decision: PlanReviewDecision)
   await planReviewButton(page, decision).click()
 }
 
+/** The permission choices of a plan review. `Unchanged` draws a minus sign. */
+export type PlanPermissionChoice = 'Unchanged' | 'Smart' | 'Bypass'
+
+/** Select the permissions under which the agent works after the plan review. */
+export async function choosePlanPermissions(page: Page, choice: PlanPermissionChoice): Promise<void> {
+  const radio = controlActions(page).getByRole('radiogroup', { name: 'Permissions' }).getByRole('radio', { name: choice, exact: true })
+  await radio.click()
+  await expect(radio).toBeChecked()
+}
+
+/** Turn on Clear Context, so the approval of the plan review starts a new session that holds only the plan. */
+export async function choosePlanClearContext(page: Page): Promise<void> {
+  await visibleOnly(page.getByTestId('plan-clear-context-checkbox')).locator('input[type="checkbox"]').check()
+}
+
 /**
  * Type `reason` into the composer, which holds the feedback of an open control request.
  * Most requests then relabel the Deny button "Send feedback". The caller checks the label, because it differs by request.

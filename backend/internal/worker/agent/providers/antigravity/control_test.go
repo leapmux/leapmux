@@ -249,6 +249,7 @@ func TestAntigravityPlanReviewPublishesSavedPlan(t *testing.T) {
 	assert.Contains(t, string(content), "Step one")
 	require.Equal(t, 1, sink.PublishedControlCount())
 	assert.Contains(t, string(sink.LastPublishedControl().Payload), contracts.AntigravityControlToolPlanReview)
+	assert.Equal(t, string(content), agenttest.RequestedPlanOf(antigravityProvider{}, sink.LastPublishedControl()))
 	agenttest.AssertPublishedControlKeys(t, antigravityProvider{}, sink)
 }
 

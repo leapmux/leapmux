@@ -154,11 +154,11 @@ type Agent struct {
 	// mode setter compares the count across its RPC, so the rule for its request does
 	// not overwrite an event that reported a later state.
 	modeChanges uint64
-	// pendingExitMode is the permission mode an approved plan exit chose, waiting
-	// for the event that reports the exit turned the plan flag off. session/setMode
-	// turns the flag off itself, so sending the mode before the exit ran makes
-	// ExitPlanMode fail; see DeferPlanExitMode.
-	pendingExitMode string
+	// pendingExit is the approved plan exit that waits for the event that reports the
+	// exit turned the plan flag off, or nil. session/setMode turns the flag off itself,
+	// so sending its mode before the exit ran makes ExitPlanMode fail; see
+	// DeferPlanExitMode.
+	pendingExit *zcodePlanExit
 	// unresolvedSettings records successful setter calls whose response omitted
 	// the authoritative axis snapshot.
 	unresolvedSettings map[string]struct{}

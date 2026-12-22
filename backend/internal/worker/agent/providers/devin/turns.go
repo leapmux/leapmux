@@ -77,8 +77,7 @@ func (a *Agent) handleAgentStopped(line *providerkit.ParsedLine) {
 	turnID := a.turns.agentTurnID
 	a.turns.agentTurnID = ""
 	a.turns.answering = false
-	// A turn that ends in the Plan mode implements no plan.
-	a.planExit = planExitState{}
+	a.planExit.endTurn()
 	// No call of this turn follows its end.
 	a.children.early = nil
 	if turnID == "" && outcome == leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_FAILED {

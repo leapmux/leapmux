@@ -777,6 +777,13 @@ describe('the notification thread: plan_updated', () => {
     expect(await renderText(messages)).toBe('')
   })
 
+  it('without a title and a file states that LeapMux has no copy of the plan', async () => {
+    const messages = [
+      { type: 'plan_updated', plan_title: '', plan_file_path: '' },
+    ]
+    expect(await renderText(messages)).toBe('Plan updated, but LeapMux has no copy of it')
+  })
+
   it('with missing plan_title renders nothing', async () => {
     const messages = [
       { type: 'plan_updated', plan_file_path: '/p.md' },

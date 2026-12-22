@@ -360,6 +360,36 @@ func TestNativeCopilotPlanApprovalContinuesUnderTheChosenPermissionMode(t *testi
 	}
 }
 
+// An approval with Clear Context opens a new session, which takes over the Plan session
+// mode. The settings of the approved plan must end that mode before the plan runs.
+func TestNativeCopilotRunsAnApprovedPlanOutsideThePlanModeOfTheNewSession(t *testing.T) {
+	const (
+		assisted = contracts.CopilotPermissionModeAssisted
+		allowAll = contracts.CopilotPermissionModeAllowAll
+	)
+	for name, tc := range map[string]struct{ choice, want string }{
+		"a permission choice": {assisted, assisted},
+		"Unchanged":           {"", allowAll},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, _, _ := startCopilotWithPlan(t, allowAll)
+			planned := a.currentNativeSessionID()
+			executing, err := a.ClearContext()
+			require.NoError(t, err)
+			require.NotEqual(t, planned, executing)
+			require.Equal(t, contracts.CopilotModePlan, a.SettingsSnapshot().SurfacedOptions[copilotOptionSessionMode], "a clear keeps the settings of the session")
+
+			options := (copilotProvider{}).PlanExecutionOptions(tc.choice)
+			result := a.UpdateSettings(options)
+			for key := range options {
+				require.Equal(t, agent.OptionSettlementConfirmed, result.Settlements[key].State, key)
+			}
+			require.Equal(t, contracts.CopilotModeInteractive, result.SurfacedOptions[copilotOptionSessionMode])
+			require.Equal(t, tc.want, result.SurfacedOptions[agent.OptionIDPermissionMode])
+		})
+	}
+}
+
 // The Worker approves the plan only under a confirmed permission mode, so a mode that
 // Copilot refuses, or whose result LeapMux cannot read, must not settle as confirmed.
 // The plan stays open for another answer.

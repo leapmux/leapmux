@@ -186,6 +186,7 @@ zcodeTest('approves a native ZCode plan into a chosen mode applied after the nat
   await expect(savedControlAnswer(page)).toHaveText('Approve (Yolo)')
   // The native report confirms that the deferred preset replaced Build after the plan exit.
   await expectSettingsChip(page, 'Yolo')
+  await expect(messageContents(page).filter({ hasText: 'the agent did not switch to' })).toHaveCount(0)
   expect(readFileSync(join(directory, '.zcode', 'plans', `plan-${zcodePlanFileStem(agent.agentSessionId)}.md`), 'utf8')).toBe(plan)
 })
 

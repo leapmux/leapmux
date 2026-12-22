@@ -131,6 +131,19 @@ func TestCopilotPlanApprovalOptionsSetTheChosenPermissionMode(t *testing.T) {
 	}
 }
 
+// A fresh session opens in the session mode of the session that wrote the plan. The
+// settings of an approved plan end the Plan session mode in it, also when the approval
+// keeps the permission mode.
+func TestCopilotPlanExecutionOptionsLeaveThePlanSessionMode(t *testing.T) {
+	t.Parallel()
+	plugin := copilotPlugin(t)
+	assert.Equal(t, map[string]string{copilotOptionSessionMode: contracts.CopilotModeInteractive}, plugin.PlanExecutionOptions(""))
+	assert.Equal(t, map[string]string{
+		copilotOptionSessionMode:     contracts.CopilotModeInteractive,
+		agent.OptionIDPermissionMode: contracts.CopilotPermissionModeAssisted,
+	}, plugin.PlanExecutionOptions(contracts.CopilotPermissionModeAssisted))
+}
+
 func TestCopilotIsInterruptRecognizesTheNativeAbort(t *testing.T) {
 	t.Parallel()
 	plugin := copilotPlugin(t)

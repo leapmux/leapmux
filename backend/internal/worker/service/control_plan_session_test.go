@@ -30,7 +30,7 @@ func createPlanSessionTestAgent(t *testing.T, svc *Service, provider leapmuxv1.A
 	_, err := svc.InputQueue.SetPaused(t.Context(), "agent-1", true)
 	require.NoError(t, err)
 	createTestControlRequest(t, t.Context(), svc.Output, testControlRequestParams{
-		AgentID: "agent-1", AgentSessionID: "original", RequestID: "plan", ClaimToken: "claim",
+		AgentID: "agent-1", AgentSessionID: "original", RequestID: "plan", ClaimToken: "claim", Plan: "# Plan\n\nKeep this plan in its original session.\n",
 		Payload: []byte(`{"type":"control_request","request_id":"plan","request":{"tool_name":"` + tool + `"}}`),
 	})
 	row, err := svc.Queries.GetAgentByID(t.Context(), "agent-1")

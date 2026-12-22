@@ -8,7 +8,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/leapmux/leapmux/generated/contracts"
-	"github.com/leapmux/leapmux/internal/util/msgcodec"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
@@ -315,11 +314,7 @@ func (a *Agent) publishNativeControl(event, id, sessionID string, request, raw [
 			review := parsed.Questions[0]
 			header["tool_name"] = contracts.DeepseekHarnessToolExitPlanMode
 			header["tool_use_id"] = review.Intent.CallID
-			// The Worker requires the declared compression. A review without plan text stores no plan.
-			if plan := review.Detail; plan != "" {
-				compressed, compression := msgcodec.Compress([]byte(plan))
-				sink.UpdatePlan(compressed, compression, providerkit.ExtractPlanTitle(plan))
-			}
+			providerkit.SavePlan(sink, review.Detail)
 		}
 	}
 	payload["request"] = header

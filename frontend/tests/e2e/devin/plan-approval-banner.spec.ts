@@ -1,13 +1,15 @@
 import type { Page } from '@playwright/test'
 import type { MockModelStep } from '../helpers/mockModelScript'
 import type { ManagedNativeScenarioContext } from '../helpers/nativeScenario'
+import { readdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { DEVIN_MODE } from '../../../src/generated/contracts/devin-protocol'
 import { devinTest } from '../devin-fixtures'
 import { expectNativeOptionValue, nativeScenarioModelContextText, nativeTextStep, nativeToolOutcome } from '../helpers/nativeScenario'
 import { exitPlanModeFromFileToolCall, writeToolCall } from '../helpers/providerToolCalls'
 import { retryUntilPass } from '../helpers/retryUntilPass'
-import { answerPlanReview, assistantBubbles, chooseSettingsOption, controlActions, enterControlFeedback, expectNoControlBanner, expectSettingsChip, messageContents, sendMessage, userBubbles, waitForAgentIdle, waitForControlBanner, waitForNativeSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
+import { answerPlanReview, assistantBubbles, choosePlanClearContext, chooseSettingsOption, controlActions, controlBanner, enterControlFeedback, expectNoControlBanner, expectSettingsChip, messageContents, openAgentInfoCard, sendMessage, userBubbles, visibleOnly, waitForAgentIdle, waitForControlBanner, waitForNativeSettingsHydrated, waitForSettingsIdle } from '../helpers/ui'
 
 const PLAN = '# Devin plan\n\n1. Read the actual source.\n2. Apply only the approved change.\n'
 const PLAN_LINE = 'Apply only the approved change.'
@@ -77,6 +79,7 @@ for (const { preset, mode, chip } of [
     expect(result.text, 'the model reads the plan file that the user approved').toContain(PLAN_LINE)
     await retryUntilPass(() => expectNativeOptionValue(native, 'permissionMode', mode))
     await expectSettingsChip(page, chip)
+    await expect(messageContents(page).filter({ hasText: 'the agent did not switch to' })).toHaveCount(0)
 
     for (const reload of [false, true]) {
       if (reload) {
@@ -128,6 +131,53 @@ devinTest('shows the plan that the call states when the model wrote no plan file
   await expect(proposedPlan(page)).toContainText(PLAN_LINE)
   await answerPlanReview(page, 'approve')
   await modelScript.waitForSteps(start + 2)
+  await waitForAgentIdle(page)
+  await expectNoControlBanner(page)
+})
+
+// Clear Context gives the new session nothing but the plan of the approved request. When LeapMux cannot read that plan,
+// the plan of an earlier request must not stand in for it, and the request stays open for another answer.
+devinTest('refuses Clear Context for a plan that LeapMux cannot read and never runs the earlier plan', async ({ native, page, modelScript, leapmuxServer }) => {
+  const start = await openPlanReview(native, 'I wait for the revisions.')
+  const planFile = async () => (await openAgentInfoCard(page)).locator('[data-testid="info-row-plan-file"]')
+  await expect(await planFile()).toBeVisible()
+  await page.keyboard.press('Escape')
+  await answerPlanReview(page, 'reject')
+  await expectNoControlBanner(page)
+  await modelScript.waitForSteps(start + 3)
+  await waitForAgentIdle(page)
+
+  // Devin asks again, and the file of the plan is blank now. The tests of one worker share the home directory, so it can
+  // hold the plan files of earlier agents too. No test reads those again.
+  const directory = join(leapmuxServer.agentEnv.HOME!, '.devin', 'plans')
+  const files = readdirSync(directory).filter(name => name.endsWith('.md'))
+  expect(files, 'Devin wrote the plan file').not.toEqual([])
+  for (const file of files)
+    writeFileSync(join(directory, file), ' \n')
+  const again = await modelScript.queue(
+    {
+      toolCalls: [
+        exitPlanModeFromFileToolCall(native.provider, 'devin-exit-blank-plan'),
+      ],
+    },
+    nativeTextStep(native, 'The plan without a text continues.'),
+  )
+  await sendMessage(page, modelScript.prompt('Request the approval again.'))
+  await modelScript.waitForSteps(again + 1)
+  await expect(await waitForControlBanner(page)).toContainText('Plan ready for review')
+  await expect(messageContents(page).filter({ hasText: 'Plan updated, but LeapMux has no copy of it' })).toHaveCount(1)
+  await expect(await planFile()).toHaveCount(0)
+  await page.keyboard.press('Escape')
+
+  await choosePlanClearContext(page)
+  await answerPlanReview(page, 'approve')
+  await expect(page.getByText('LeapMux has no copy of this plan').first()).toBeVisible()
+  await expect(controlBanner(page)).toContainText('Plan ready for review')
+  expect((await modelScript.status()).nextStep, 'nothing ran').toBe(again + 1)
+
+  await visibleOnly(page.getByTestId('plan-clear-context-checkbox')).locator('input[type="checkbox"]').uncheck()
+  await answerPlanReview(page, 'approve')
+  await modelScript.waitForSteps(again + 2)
   await waitForAgentIdle(page)
   await expectNoControlBanner(page)
 })

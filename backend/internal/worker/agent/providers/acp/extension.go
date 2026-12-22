@@ -161,8 +161,9 @@ type Hooks struct {
 	// because its session is one that the agent does not serve. A provider whose
 	// agent withdraws such a request by an event of its own, rather than by the
 	// protocol's cancel notification, records what identifies it here.
-	// SessionID identifies the transcript that owns the request.
-	ControlRequestObserver func(sessionID string, line *providerkit.ParsedLine)
+	// SessionID identifies the transcript that owns the request. The result is
+	// agent.ControlRequest.Plan: the plan of a request whose payload states none.
+	ControlRequestObserver func(sessionID string, line *providerkit.ParsedLine) (plan string)
 	// ControlRequestSpanID returns the open tool span ID associated with a
 	// provider-specific control request method, or "" when the method has none.
 	// When empty on session/request_permission, Base falls back to

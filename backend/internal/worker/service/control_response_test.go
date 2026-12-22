@@ -1204,7 +1204,7 @@ func TestDeliverControlAnswer_ClaudeExitPlanModeClearContextMarksStructuredRow(t
 	_, err := svc.InputQueue.SetPaused(ctx, "agent-1", true)
 	require.NoError(t, err)
 	createTestControlRequest(t, ctx, svc.Output, testControlRequestParams{
-		AgentID: "agent-1", RequestID: "req-1",
+		AgentID: "agent-1", RequestID: "req-1", Plan: "# Plan\n\nKeep the approval in the transcript.\n",
 		Payload: []byte(`{"type":"control_request","request_id":"req-1","request":{"tool_name":"ExitPlanMode","tool_use_id":"toolu-exit"}}`),
 	})
 	_, err = svc.Agents.StartAgentWith(ctx, agent.Options{
@@ -1268,11 +1268,10 @@ func TestDeliverControlAnswer_EnterPlanModeAllowTrimsRequestID(t *testing.T) {
 		"a whitespace-padded request_id must still apply the EnterPlanMode transition")
 }
 
-// TestApplyControlResponsePlanModeMutations pins the once-only plan-mode side effects the WINNER
-// applies (the handler calls this inside `if firstAnswer`, so a duplicate never reaches it): an
-// approved EnterPlanMode switches the agent into plan mode, while a request-gone answer -- which
+// TestRecordControlResponsePlanMode_EnterPlanMode pins the side effect of an approved
+// EnterPlanMode: it switches the agent into plan mode, while a request-gone answer -- which
 // cannot resolve the transition -- touches nothing.
-func TestApplyControlResponsePlanModeMutations(t *testing.T) {
+func TestRecordControlResponsePlanMode_EnterPlanMode(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -1301,7 +1300,7 @@ func TestApplyControlResponsePlanModeMutations(t *testing.T) {
 	before := loadOptions(testRegistry, dbAgent.Options, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)[agent.OptionIDPermissionMode]
 	require.NotEqual(t, contracts.ClaudeModePlan, before, "sanity: the agent is not already in plan mode")
 
-	require.NoError(t, svc.applyControlResponsePlanModeMutations(dbAgent, plan))
+	require.NoError(t, svc.recordControlResponsePlanMode(ctx, "agent-1", dbAgent.AgentProvider, plan))
 	dbAgent, err = svc.Queries.GetAgentByID(ctx, "agent-1")
 	require.NoError(t, err)
 	assert.Equal(t, contracts.ClaudeModePlan, loadOptions(testRegistry, dbAgent.Options, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)[agent.OptionIDPermissionMode],
@@ -1313,7 +1312,7 @@ func TestApplyControlResponsePlanModeMutations(t *testing.T) {
 	require.False(t, gonePlan.requestMeta.Loaded, "sanity: the request is gone")
 	// Reset to Default so a no-op is distinguishable from a re-applied Enter transition (which sets Plan).
 	dbAgent = svc.setAgentPermissionModeWithAgent(dbAgent, contracts.ClaudeModeDefault)
-	require.NoError(t, svc.applyControlResponsePlanModeMutations(dbAgent, gonePlan))
+	require.NoError(t, svc.recordControlResponsePlanMode(ctx, "agent-1", dbAgent.AgentProvider, gonePlan))
 	dbAgent, err = svc.Queries.GetAgentByID(ctx, "agent-1")
 	require.NoError(t, err)
 	assert.Equal(t, contracts.ClaudeModeDefault, loadOptions(testRegistry, dbAgent.Options, leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)[agent.OptionIDPermissionMode],
@@ -1484,11 +1483,7 @@ func TestDeliverControlAnswer_GrokPlanApprovePersistsOnlyStructuredRow(t *testin
 		AgentID: "agent-1", RequestID: "jsonrpc:8",
 		Payload: []byte(`{"jsonrpc":"2.0","id":8,"method":"_x.ai/exit_plan_mode","params":{}}`),
 	})
-	_, err := svc.Agents.StartAgentWith(ctx, agent.Options{
-		AgentID: "agent-1", Options: map[string]string{agent.OptionIDModel: "opus"}, WorkingDir: t.TempDir(),
-	}, newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD), claudetest.StartEcho)
-	require.NoError(t, err)
-	defer svc.Agents.StopAgent("agent-1")
+	startPlanExitAgent(t, svc, agenttest.NewRunningAgent("agent-1"), leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD)
 
 	_, errText := deliverControlAnswerForTest(t, svc, "agent-1", "jsonrpc:8", workerAnswer{
 		content: []byte(`{"response":{"request_id":"jsonrpc:8","response":{"behavior":"allow"}}}`),
@@ -1586,17 +1581,6 @@ func TestExitPlanClearingContext(t *testing.T) {
 	assert.False(t, mk(contracts.ControlAnswerBehaviorDeny, agent.PlanModeControlExit, true).exitPlanClearingContext(), "deny is not an approval")
 	assert.False(t, mk(contracts.ControlAnswerBehaviorAllow, agent.PlanModeControlEnter, true).exitPlanClearingContext(), "enter is not exit")
 	assert.False(t, mk(contracts.ControlAnswerBehaviorAllow, agent.PlanModeControlExit, false).exitPlanClearingContext(), "not clearing context")
-}
-
-func TestResolveTargetMode(t *testing.T) {
-	t.Parallel()
-
-	// The permission mode that the plan decision states wins when present.
-	assert.Equal(t, contracts.ClaudeModePlan, resolveTargetMode(contracts.ClaudeModePlan, contracts.ClaudeModeDefault))
-	// Empty falls back to the caller's default -- the ONE thing the plan-prompt path
-	// (contracts.ClaudeModeDefault) and the ExitPlanMode path (contracts.ClaudeModeAcceptEdits) differ on.
-	assert.Equal(t, contracts.ClaudeModeDefault, resolveTargetMode("", contracts.ClaudeModeDefault))
-	assert.Equal(t, contracts.ClaudeModeAcceptEdits, resolveTargetMode("", contracts.ClaudeModeAcceptEdits))
 }
 
 // An empty response must remain empty and retain its transcript row.
@@ -1865,7 +1849,7 @@ func TestProcessControlAnswer(t *testing.T) {
 		}{
 			{
 				name: "claude", provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
-				toolName: claude.ToolNameExitPlanMode, want: contracts.ClaudeModeAcceptEdits,
+				toolName: claude.ToolNameExitPlanMode, want: contracts.ClaudeModeDefault,
 			},
 			{
 				name: "zcode", provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE,
@@ -2006,8 +1990,9 @@ func (*qoderPlanTestAgent) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
 	return qoder.Registration().OptionGroups
 }
 
+// SettingsSnapshot states the mode of a session that left plan mode.
 func (*qoderPlanTestAgent) SettingsSnapshot() agent.SettingsApplyResult {
-	return agent.ConfirmedSettings(map[string]string{agent.OptionIDPermissionMode: contracts.QoderModePlan})
+	return agent.ConfirmedSettings(map[string]string{agent.OptionIDPermissionMode: contracts.QoderModeDefault})
 }
 
 func TestDeliverControlAnswer_QoderPlanExitAppliesSelectedMode(t *testing.T) {
@@ -2016,10 +2001,15 @@ func TestDeliverControlAnswer_QoderPlanExitAppliesSelectedMode(t *testing.T) {
 		name           string
 		confirmNative  bool
 		wantStoredMode string
-		wantError      bool
+		wantErrors     []string
 	}{
 		{name: "native confirmation", confirmNative: true, wantStoredMode: contracts.QoderModeAuto},
-		{name: "native refusal", confirmNative: false, wantStoredMode: contracts.QoderModePlan, wantError: true},
+		// Qoder took the approval, so the user cannot answer the plan again. The chat reports
+		// the refusal, and the stored mode is the one that Qoder runs.
+		{name: "native refusal", confirmNative: false, wantStoredMode: contracts.QoderModeDefault, wantErrors: []string{
+			"The plan is approved, but the agent did not switch to Auto: Qoder CLI did not confirm the change of Permissions to Auto. " +
+				"It continues in Default. To switch, select the mode again.",
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -2072,104 +2062,19 @@ func TestDeliverControlAnswer_QoderPlanExitAppliesSelectedMode(t *testing.T) {
 				}
 			}
 
-			_, errText := deliverControlAnswerForTest(t, svc, "agent-1", "qoder-exit", workerAnswer{
+			state, errText := deliverControlAnswerForTest(t, svc, "agent-1", "qoder-exit", workerAnswer{
 				planApproval: &leapmuxv1.PlanApprovalSettings{PermissionMode: contracts.QoderModeAuto},
 				content:      decision,
 			})
 			assert.Equal(t, 1, nativeWrites, "an approved exit must apply the mode to Qoder")
-			if tc.wantError {
-				require.NotEmpty(t, errText)
-			} else {
-				require.Empty(t, errText)
-			}
+			require.Empty(t, errText)
+			assert.Equal(t, leapmuxv1.ControlResponseState_CONTROL_RESPONSE_STATE_COMPLETED, state)
+			assert.Equal(t, tc.wantErrors, planExitErrors(t, svc))
 			row, err := svc.Queries.GetAgentByID(ctx, "agent-1")
 			require.NoError(t, err)
 			assert.Equal(t, tc.wantStoredMode, loadOptions(testRegistry, row.Options, row.AgentProvider)[agent.OptionIDPermissionMode])
 		})
 	}
-}
-
-// planExitDeferrerStub records the modes the service hands to a running provider
-// that defers an approved plan exit's mode. IdleAgent carries the rest of the
-// agent interface, except Wait: it must block until Stop, or the manager's exit
-// watcher retires the agent the moment StartAgentWith returns.
-type planExitDeferrerStub struct {
-	agenttest.IdleAgent
-	done  chan struct{}
-	modes []string
-}
-
-func newPlanExitDeferrerStub() *planExitDeferrerStub {
-	return &planExitDeferrerStub{done: make(chan struct{})}
-}
-
-func (stub *planExitDeferrerStub) DeferPlanExitMode(mode string) {
-	stub.modes = append(stub.modes, mode)
-}
-
-func (stub *planExitDeferrerStub) Stop() {
-	select {
-	case <-stub.done:
-	default:
-		close(stub.done)
-	}
-}
-
-func (stub *planExitDeferrerStub) Wait() error {
-	<-stub.done
-	return nil
-}
-
-// TestRecordControlResponsePlanModeHandsTheExitModeToARunningDeferrer pins the
-// hand-off for a provider whose native plan exit must complete before its mode
-// can change. ZCode is the case: session/setMode turns the plan flag off, so a
-// mode sent while its ExitPlanMode still runs fails the exit ("You are not in
-// plan mode"). The service persists the chosen mode and hands the SAME value to
-// the running provider, which applies it once its own event reports the exit
-// finished. Without the hand-off, the saved mode never reached the session.
-func TestRecordControlResponsePlanModeHandsTheExitModeToARunningDeferrer(t *testing.T) {
-	t.Parallel()
-
-	ctx := context.Background()
-	svc, _, _ := setupTestService(t)
-	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
-		ID: "agent-1", WorkingDir: t.TempDir(),
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE,
-	}))
-	deferrer := newPlanExitDeferrerStub()
-	_, err := svc.Agents.StartAgentWith(ctx, agent.Options{
-		AgentID: "agent-1", WorkingDir: t.TempDir(),
-	}, newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE),
-		func(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
-			return deferrer, nil
-		})
-	require.NoError(t, err)
-	defer svc.Agents.StopAgent("agent-1")
-	require.NoError(t, svc.Queries.UpdateAgentSessionID(ctx, db.UpdateAgentSessionIDParams{
-		ID: "agent-1", AgentSessionID: "zcode-session-1",
-	}))
-
-	plan := controlResponsePlan{
-		requestMeta: controlResponseRequestMetadata{
-			RequestID: "req-1", AgentSessionID: "zcode-session-1", Loaded: true,
-		},
-		resolution:  agent.ControlResponseResolution{PlanModeControl: agent.PlanModeControlExit},
-		settings:    &leapmuxv1.PlanApprovalSettings{PermissionMode: contracts.ZCodeModeYolo},
-		hasDecision: true,
-	}
-	plan.decision.Response.RequestID = "req-1"
-	plan.decision.Response.Response.Behavior = contracts.ControlAnswerBehaviorAllow
-
-	require.NoError(t, svc.recordControlResponsePlanMode(t.Context(), "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE, plan))
-	assert.Equal(t, []string{contracts.ZCodeModeYolo}, deferrer.modes,
-		"an approved exit hands its chosen mode to the running provider that defers it")
-
-	// The denial path hands nothing: a rejected exit keeps the session's mode.
-	deferrer.modes = nil
-	plan.decision.Response.Response.Behavior = contracts.ControlAnswerBehaviorDeny
-	plan.resolution.PlanModeControl = agent.PlanModeControlNone
-	require.NoError(t, svc.recordControlResponsePlanMode(t.Context(), "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE, plan))
-	assert.Empty(t, deferrer.modes, "no approval means no deferred mode")
 }
 
 // asyncQuestionPayload is the request payload the worker stores for one Codex

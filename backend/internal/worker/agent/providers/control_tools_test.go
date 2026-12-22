@@ -116,7 +116,16 @@ func TestPlanApprovalOptionsPrecedeExitOnlyOutsideThePermissionModeOfPlan(t *tes
 		precede = append(precede, provider)
 		assert.Empty(t, plugin.PlanModePermissionMode(agent.PlanModeControlEnter), "%v enters plan mode through its permission mode", provider)
 		assert.Empty(t, plugin.PlanModePermissionMode(agent.PlanModeControlExit), "%v leaves plan mode through its permission mode", provider)
+		assert.NotEmpty(t, plugin.PlanExecutionOptions(""), "a fresh session of %v leaves plan mode through a setting of its own", provider)
 	}
 	assert.Equal(t, []leapmuxv1.AgentProvider{leapmuxv1.AgentProvider_AGENT_PROVIDER_GITHUB_COPILOT}, precede)
 	assert.False(t, agent.ProviderDefaults{}.PlanApprovalOptionsPrecedeExit())
+}
+
+// The permission mode of the approval ends plan mode in the fresh session of a provider
+// whose permission mode holds plan mode. An approval without a mode changes nothing.
+func TestPlanExecutionOptionsDefaultToThePermissionMode(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, map[string]string{agent.OptionIDPermissionMode: "acceptEdits"}, agent.ProviderDefaults{}.PlanExecutionOptions("acceptEdits"))
+	assert.Empty(t, agent.ProviderDefaults{}.PlanExecutionOptions(""))
 }

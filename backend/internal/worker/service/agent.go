@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -4817,39 +4816,41 @@ func (svc *Service) enqueueSyntheticUserInput(agentID, content string) error {
 	return err
 }
 
-// planExecutionPromptText is the turn that an approved plan starts when the
-// Worker holds no plan text of its own. The provider wrote the plan into its own
-// transcript, and the fresh context keeps that transcript, so the agent still
-// knows which plan this refers to.
+// planExecutionPromptText is the turn that an approved plan starts in the session that
+// wrote the plan. The conversation of that session holds the plan, so the agent knows
+// which plan this refers to.
 const planExecutionPromptText = "Implement the plan."
 
-// enqueuePlanExecution stores the saved plan before the queue replaces the context.
-// Providers save the plan through UpdatePlan before they publish its approval request.
-// An unreadable file fails the enqueue. Without a file, the queue retains the neutral instruction.
-func (svc *Service) enqueuePlanExecution(agentID, targetMode, inputID string) error {
+// errPlanNotSaved refuses Clear Context for a plan whose text LeapMux does not hold. The fresh
+// session would get no plan, and the agent would work on a guess.
+var errPlanNotSaved = errors.New("LeapMux has no copy of this plan, so a new context would not contain it. Turn off Clear Context, and approve the plan again")
+
+// freshContextPlanMessage is the first message of a fresh session that runs plan, the text that
+// the approved request states. It carries the whole plan, because the session holds nothing else.
+// It points at the saved plan file only while that file holds the same plan: an older plan, or
+// the next one, must not stand in.
+func (svc *Service) freshContextPlanMessage(agentID, plan string) (string, error) {
+	if strings.TrimSpace(plan) == "" {
+		return "", errPlanNotSaved
+	}
 	dbAgent, err := svc.Queries.GetAgentByID(bgCtx(), agentID)
 	if err != nil {
-		return err
+		return "", err
 	}
-	var planContent []byte
-	if dbAgent.PlanFilePath != "" {
-		planContent, err = os.ReadFile(dbAgent.PlanFilePath)
-		if err != nil {
-			return fmt.Errorf("read the saved plan: %w", err)
-		}
+	message := "Execute the following plan:\n\n---\n\n" + plan
+	if holdsPlan(dbAgent.PlanFilePath, plan) {
+		message += "\n\n---\n\nThe plan is stored at " + dbAgent.PlanFilePath + ". Read it again if needed."
 	}
-	planMessage := planExecutionPromptText
-	if len(planContent) > 0 {
-		planMessage = "Execute the following plan:\n\n---\n\n" + string(planContent)
-		planMessage += "\n\n---\n\nThe plan is stored at " + dbAgent.PlanFilePath + ". Read it again if needed."
-	} else {
-		slog.Warn("plan execution has no saved plan text, so the queued turn carries the neutral instruction",
-			"agent_id", agentID, "plan_file_path", dbAgent.PlanFilePath)
-	}
-	_, err = svc.InputQueue.Enqueue(bgCtx(), inputqueue.NewItem{
+	return message, nil
+}
+
+// enqueuePlanExecution queues message as the first turn of a fresh context. targetMode is
+// the permission mode of the approval, or "" when the approval keeps the permission mode.
+func (svc *Service) enqueuePlanExecution(agentID, message, targetMode, inputID string) error {
+	_, err := svc.InputQueue.Enqueue(bgCtx(), inputqueue.NewItem{
 		ID: inputID, AgentID: agentID,
 		Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_PLAN_EXECUTION,
-		Text: planMessage, TargetMode: targetMode, PrepareContext: true,
+		Text: message, TargetMode: targetMode, PrepareContext: true,
 	})
 	return err
 }
@@ -4903,10 +4904,10 @@ func (svc *Service) restartPlanContextLocked(agentID, targetMode string) (string
 	// test-injectable wrapper that forwards to svc.Agents.StartAgent in
 	// production — so unit tests can stub the restart out.
 	launchOptions := applyDBSettingsToAgentOptions(svc.Agents.Registry(), svc.launchOptionsForAgent(dbAgent, roots), &dbAgent)
-	// Plan execution forces the target permission mode (e.g. acceptEdits).
-	// applyDBSettingsToAgentOptions populated a fresh Options map, so writing the
-	// key here is safe (no shared aliasing).
-	launchOptions.Options[agent.OptionIDPermissionMode] = targetMode
+	// Plan execution leaves plan mode, and takes the target permission mode when the
+	// approval states one (e.g. acceptEdits). applyDBSettingsToAgentOptions populated a
+	// fresh Options map, so writing the keys here is safe (no shared aliasing).
+	maps.Copy(launchOptions.Options, svc.planExecutionOptions(dbAgent.AgentProvider, targetMode))
 	launchOptions.ConfirmStartupPrompt = svc.relaunchStartupPromptConfirmer(agentID, hold.handle)
 	// A fresh process needs a fresh control socket -- see remintAgentControlIPC.
 	// mintAndLaunch keeps a failed mint and a failed start on one exit, so the

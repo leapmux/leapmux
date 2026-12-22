@@ -452,7 +452,8 @@ export function extractSettingsChanges(parsed: ParsedMessageContent): {
  */
 export interface PlanUpdatedInfo {
   planTitle: string
-  planFilePath: string
+  /** The saved plan file, or '' when LeapMux holds no copy of the current plan. Undefined when the update states no path. */
+  planFilePath: string | undefined
   updateAgentTitle: boolean
 }
 
@@ -471,7 +472,7 @@ export function extractPlanUpdated(parsed: ParsedMessageContent): PlanUpdatedInf
       if (m.type === NOTIFICATION_TYPE.PlanUpdated) {
         return {
           planTitle: pickString(m, NOTIFICATION_FIELD.PlanTitle),
-          planFilePath: pickString(m, NOTIFICATION_FIELD.PlanFilePath),
+          planFilePath: pickString(m, NOTIFICATION_FIELD.PlanFilePath, undefined),
           updateAgentTitle: m.update_agent_title === true,
         }
       }

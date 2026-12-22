@@ -738,6 +738,7 @@ type testControlRequestParams struct {
 	ClaimToken     string
 	SourceSeq      int64
 	NonBlocking    bool
+	Plan           string // the plan that a blocking request asks to approve
 }
 
 func createTestControlRequest(t *testing.T, ctx context.Context, output *OutputHandler, params testControlRequestParams) {
@@ -763,6 +764,7 @@ func createTestControlRequest(t *testing.T, ctx context.Context, output *OutputH
 		Payload:        params.Payload,
 		ClaimToken:     params.ClaimToken,
 		SourceSeq:      params.SourceSeq,
+		Plan:           params.Plan,
 		CreatedAt:      nowMillis(),
 	})
 }

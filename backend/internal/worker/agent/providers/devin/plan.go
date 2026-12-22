@@ -3,15 +3,11 @@ package devin
 import (
 	"encoding/json"
 	"errors"
-	"io"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/util/msgcodec"
 	"github.com/leapmux/leapmux/internal/util/optionmap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp"
@@ -26,9 +22,6 @@ import (
 // devinExitPlanTool asks to leave the Plan mode.
 const devinExitPlanTool = "exit_plan_mode"
 
-// devinPlanReadLimit is the longest plan that LeapMux reads.
-const devinPlanReadLimit = 1 << 20
-
 // devinPlan is what one call to leave the Plan mode states about its plan.
 type devinPlan struct {
 	path    string
@@ -37,7 +30,7 @@ type devinPlan struct {
 
 // text returns the plan: the file, or else the summary of the model. Devin states no path when the model wrote no file.
 func (p devinPlan) text() (string, error) {
-	plan, err := readDevinPlan(p.path)
+	plan, err := providerkit.ReadPlanFile(p.path)
 	if strings.TrimSpace(plan) == "" && strings.TrimSpace(p.summary) != "" {
 		return p.summary, nil
 	}
@@ -53,14 +46,28 @@ type planExitState struct {
 	waiting bool
 	// mode is the mode to select when the Plan mode ends, or "".
 	mode string
+	// settled reports the outcome of mode (agent.PlanExitModeDeferrer). It is nil without a mode.
+	settled func(refusal error)
+}
+
+// errDevinPlanModeKept settles an approved plan whose turn ended before Devin left the Plan mode.
+var errDevinPlanModeKept = errors.New("the turn ended before Devin left the Plan mode")
+
+// endTurn settles an approved plan whose turn ends in the Plan mode: that turn implements no plan. The caller holds
+// Agent.stateMu.
+func (s *planExitState) endTurn() {
+	if s.settled != nil {
+		go s.settled(errDevinPlanModeKept)
+	}
+	*s = planExitState{}
 }
 
 // observeControlRequest reads each control request right before its publication
 // (Hooks.ControlRequestObserver). A plan approval shows the plan above itself, and LeapMux keeps
-// the plan for its title and for an implementation in a fresh context.
-func (a *Agent) observeControlRequest(_ string, line *providerkit.ParsedLine) {
+// the plan for its title and for an implementation in a fresh context. The request states no plan, so the result does.
+func (a *Agent) observeControlRequest(_ string, line *providerkit.ParsedLine) string {
 	if !isDevinPlanApproval(line.Raw) {
-		return
+		return ""
 	}
 	toolCallID := providerkit.StringField(providerkit.RawFields(line.Params)["toolCall"], contracts.ACPSupplementIdentityToolCallID)
 	a.stateMu.Lock()
@@ -71,13 +78,12 @@ func (a *Agent) observeControlRequest(_ string, line *providerkit.ParsedLine) {
 	plan, err := stated.text()
 	if err != nil {
 		slog.Warn("devin plan file not readable", "agent_id", a.AgentID(), "error", err)
-		return
+		return ""
 	}
 	if strings.TrimSpace(plan) == "" {
-		return
+		return ""
 	}
-	compressed, compression := msgcodec.Compress([]byte(plan))
-	a.Sink().UpdatePlan(compressed, compression, providerkit.ExtractPlanTitle(plan))
+	providerkit.SavePlan(a.Sink(), plan)
 	raw, err := agent.MarshalAssembledMessage(agent.AssembledMessageKindPlan, plan, agent.MessageCompletionComplete)
 	if err == nil {
 		err = a.Sink().PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: raw}, agent.SpanInfo{})
@@ -85,22 +91,23 @@ func (a *Agent) observeControlRequest(_ string, line *providerkit.ParsedLine) {
 	if agent.OutputFailed(err) {
 		slog.Error("devin persist plan", "agent_id", a.AgentID(), "error", err)
 	}
+	return plan
 }
 
 // DeferPlanExitMode selects the mode that the user chose with the approval of a plan (agent.PlanExitModeDeferrer). The
 // Worker calls it after the answer, so Devin can have left the Plan mode before.
-func (a *Agent) DeferPlanExitMode(mode string) {
+func (a *Agent) DeferPlanExitMode(mode string, settled func(refusal error)) {
 	if mode == "" || mode == contracts.DevinModePlan {
 		return
 	}
 	a.stateMu.Lock()
 	waiting := a.planExit.waiting
 	if waiting {
-		a.planExit.mode = mode
+		a.planExit.mode, a.planExit.settled = mode, settled
 	}
 	a.stateMu.Unlock()
 	if !waiting {
-		a.selectPlanExitMode(mode)
+		go a.settlePlanExit(mode, settled)
 	}
 }
 
@@ -113,21 +120,26 @@ func (a *Agent) observeMode(raw json.RawMessage) {
 		return
 	}
 	a.stateMu.Lock()
-	wanted := a.planExit.mode
+	exit := a.planExit
 	a.planExit = planExitState{}
 	a.stateMu.Unlock()
-	if wanted != "" && wanted != update.CurrentModeID {
-		a.selectPlanExitMode(wanted)
+	if exit.mode != "" {
+		// The base records the reported mode after this handler. A write that overlaps it would lose its reply.
+		a.AfterSessionUpdate(func() { a.settlePlanExit(exit.mode, exit.settled) })
 	}
 }
 
-// selectPlanExitMode runs on a goroutine of its own, because the reader must read the reply.
-func (a *Agent) selectPlanExitMode(mode string) {
-	go func() {
-		if !a.Base.UpdateSettings(optionmap.Map{agent.OptionIDPermissionMode: mode}).AppliedLive && !a.IsStopped() {
-			slog.Warn("devin mode of the approved plan not selected", "agent_id", a.AgentID(), "mode", mode)
-		}
-	}()
+// settlePlanExit brings the session into the mode of an approved plan, and reports the outcome. It waits for the reply
+// of Devin, so the reader must not run it. The base sends nothing when Devin already runs the mode.
+func (a *Agent) settlePlanExit(mode string, settled func(refusal error)) {
+	wanted := optionmap.Map{agent.OptionIDPermissionMode: mode}
+	var refusal error
+	if len(a.Base.UpdateSettings(wanted).UnconfirmedOptions(wanted)) > 0 {
+		refusal = errors.New("the reply of Devin did not confirm the mode")
+	}
+	if !a.IsStopped() {
+		settled(refusal)
+	}
 }
 
 // rememberPlan records the plan that a call to leave the Plan mode states. Devin announces the call twice, and only the
@@ -146,32 +158,6 @@ func (a *Agent) rememberPlan(update devinToolUpdate) {
 		a.calls.plans = make(map[string]devinPlan)
 	}
 	a.calls.plans[update.ToolCallID] = devinPlan{path: path, summary: summary}
-}
-
-func readDevinPlan(path string) (string, error) {
-	if !filepath.IsAbs(path) {
-		return "", errors.New("the request states no plan file")
-	}
-	file, err := os.Open(path)
-	if err != nil {
-		return "", err
-	}
-	defer func() { _ = file.Close() }()
-	info, err := file.Stat()
-	if err != nil {
-		return "", err
-	}
-	if !info.Mode().IsRegular() {
-		return "", errors.New("the plan file is no regular file")
-	}
-	plan, err := io.ReadAll(io.LimitReader(file, devinPlanReadLimit+1))
-	if err != nil {
-		return "", err
-	}
-	if len(plan) > devinPlanReadLimit {
-		return "", errors.New("the plan file is too long")
-	}
-	return string(plan), nil
 }
 
 // resolveDevinPlanApproval answers a plan approval. Devin offers the Code mode and the Bypass mode

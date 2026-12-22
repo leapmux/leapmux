@@ -2,6 +2,7 @@ package service
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
@@ -79,7 +80,7 @@ func (svc *Service) executeControlResponse(agentID string, currentAgent db.Agent
 	if !found {
 		return agent.ErrControlRequestNotPending
 	}
-	if pending.ClaimToken != plan.requestMeta.ClaimToken || !bytes.Equal(pending.Payload, plan.requestMeta.Payload) {
+	if pending.ClaimToken != plan.requestMeta.ClaimToken || !bytes.Equal(pending.Payload, plan.requestMeta.Payload) || pending.Plan != plan.requestMeta.Plan {
 		return agent.ErrControlInstanceReplaced
 	}
 	if pending.AgentSessionID != plan.requestMeta.AgentSessionID {
@@ -96,10 +97,13 @@ func (svc *Service) executeControlResponse(agentID string, currentAgent db.Agent
 	}
 	provider := svc.Agents.Registry().Plugin(latest.AgentProvider)
 	if plan.exitPlanClearingContext() {
-		if err := svc.applyControlResponsePlanModeMutations(latest, plan); err != nil {
+		message, err := svc.freshContextPlanMessage(agentID, plan.requestMeta.Plan)
+		if err != nil {
 			return err
 		}
-		return svc.enqueuePlanExecution(agentID, plan.planExitMode(provider), controlResponseQueueID(agentID, plan))
+		// The queue carries the mode to the fresh session. The session that wrote the plan
+		// keeps its own until then, so the stored settings stay as they are.
+		return svc.enqueuePlanExecution(agentID, message, svc.planExitMode(agentID, provider, plan), controlResponseQueueID(agentID, plan))
 	}
 	// A question that LeapMux owns has no provider request waiting for an answer.
 	// Its follow-up input carries the answer at dispatch.
@@ -114,8 +118,8 @@ func (svc *Service) executeControlResponse(agentID string, currentAgent db.Agent
 		if !svc.Agents.HasAgent(ownerID) {
 			return fmt.Errorf("%w: %s", agent.ErrAgentNotFound, ownerID)
 		}
-		if _, err := svc.applyPlanOptionsLocked(owner, provider.PlanApprovalOptions(plan.planExitMode(provider))); err != nil {
-			return err
+		if _, err := svc.applyPlanOptionsLocked(owner, provider.PlanApprovalOptions(svc.planExitMode(ownerID, provider, plan))); err != nil {
+			return planStillWaits(err)
 		}
 	}
 	// processControlAnswer refuses a withheld resolution before it calls this
@@ -138,16 +142,24 @@ func (svc *Service) executePlanPromptResponse(agentID string, currentAgent db.Ag
 		}
 		return nil
 	}
+	var freshContextMessage string
+	if plan.settings.GetClearContext() {
+		// Build the message before the settings change, so a refused approval changes nothing.
+		var err error
+		if freshContextMessage, err = svc.freshContextPlanMessage(agentID, plan.requestMeta.Plan); err != nil {
+			return err
+		}
+	}
 	provider := svc.Agents.Registry().Plugin(currentAgent.AgentProvider)
 	options := provider.PlanApprovalOptions(plan.settings.GetPermissionMode())
 	updatedAgent, err := svc.applyPlanOptionsLocked(currentAgent, options)
 	if err != nil {
-		return err
+		return planStillWaits(err)
 	}
 	if plan.settings.GetClearContext() {
 		mode := loadOptions(svc.Agents.Registry(), updatedAgent.Options, updatedAgent.AgentProvider)[agent.OptionIDPermissionMode]
-		mode = resolveTargetMode(mode, provider.PlanModePermissionMode(agent.PlanModeControlPrompt))
-		return svc.enqueuePlanExecution(agentID, mode, inputID)
+		mode = cmp.Or(mode, provider.PlanModePermissionMode(agent.PlanModeControlPrompt))
+		return svc.enqueuePlanExecution(agentID, freshContextMessage, mode, inputID)
 	}
 	_, err = svc.InputQueue.Enqueue(bgCtx(), inputqueue.NewItem{
 		ID: inputID, AgentID: agentID, Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_PLAN_EXECUTION, Text: planExecutionPromptText,

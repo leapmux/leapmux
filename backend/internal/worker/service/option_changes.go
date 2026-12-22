@@ -1,10 +1,12 @@
 package service
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	"github.com/leapmux/leapmux/internal/util/agentlabels"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
@@ -44,7 +46,25 @@ func (svc *Service) persistOptionChanges(current db.Agent, previous, values Opti
 	return current, nil
 }
 
-// applyPlanOptionsLocked requires exact confirmations from a running provider.
+// planSettingsRefusal is the reason why the running agent does not run the settings of an
+// approved plan. Its text uses the labels that the user sees in the app.
+type planSettingsRefusal struct{ reason error }
+
+func (r *planSettingsRefusal) Error() string { return r.reason.Error() }
+func (r *planSettingsRefusal) Unwrap() error { return r.reason }
+
+// planStillWaits adds what the user can do to a refusal that kept an approval back. It
+// returns any other error unchanged.
+func planStillWaits(err error) error {
+	var refusal *planSettingsRefusal
+	if !errors.As(err, &refusal) {
+		return err
+	}
+	return fmt.Errorf("%w. The plan still waits for your approval. Select another choice beside Approve, and approve the plan again", err)
+}
+
+// applyPlanOptionsLocked requires exact confirmations from a running provider. It returns a
+// planSettingsRefusal when the provider does not give them, and then stores nothing.
 // A stopped provider receives stored preferences that its next launch must confirm.
 // The caller holds the agent's lifecycle lock and validates its session before this call.
 func (svc *Service) applyPlanOptionsLocked(current db.Agent, wanted OptionMap) (db.Agent, error) {
@@ -52,35 +72,8 @@ func (svc *Service) applyPlanOptionsLocked(current db.Agent, wanted OptionMap) (
 		return current, nil
 	}
 	if svc.Agents.HasAgent(current.ID) {
-		for _, preset := range svc.Agents.Registry().PermissionPresets(current.AgentProvider) {
-			if !agent.PermissionPresetMatches(preset.GetOptions(), wanted.Get) {
-				continue
-			}
-			catalog := svc.editCatalog(&current, wanted.Get(agent.OptionIDModel))
-			if err := agent.ValidatePermissionPresetSelection(preset, catalog); err != nil {
-				return current, err
-			}
-			break
-		}
-		result := svc.updateAgentSettingsFn(current.ID, maps.Clone(wanted))
-		if !result.AppliedLive || result.SurfacedOptions == nil {
-			return current, fmt.Errorf("the provider did not confirm the plan settings")
-		}
-		// Every requested axis needs an EXACT confirmation, and a key with no
-		// settlement at all fails here too: an absent entry carries a nil Value,
-		// and it also carries the ZERO OptionSettlementState, which is neither
-		// Confirmed nor Unresolved -- OptionSettlementConfirmed is iota + 1. Both
-		// terms below are load-bearing; neither rejects the absent key alone. An
-		// axis the provider did
-		// not confirm is an axis the running process may still hold at its old
-		// value, and the plan would then execute under settings nobody chose --
-		// Codex's collaboration_mode is the plan-mode axis itself, so an
-		// unconfirmed one leaves the agent planning instead of executing.
-		for key, value := range wanted {
-			settlement := result.Settlements[key]
-			if settlement.State != agent.OptionSettlementConfirmed || settlement.Value == nil || *settlement.Value != value {
-				return current, fmt.Errorf("the provider did not confirm the %s plan setting", key)
-			}
+		if err := svc.confirmPlanOptions(current, wanted); err != nil {
+			return current, &planSettingsRefusal{reason: err}
 		}
 	}
 	values := loadOptions(svc.Agents.Registry(), current.Options, current.AgentProvider)
@@ -90,4 +83,29 @@ func (svc *Service) applyPlanOptionsLocked(current db.Agent, wanted OptionMap) (
 		values[key] = value
 	}
 	return svc.persistOptionChanges(current, previous, values, true)
+}
+
+// confirmPlanOptions sends wanted to the running agent, and fails unless the agent confirms
+// each exact value. An axis that the agent did not confirm is an axis that it may still hold
+// at its old value, and the plan would then execute under settings nobody chose. Codex's
+// collaboration_mode is the plan-mode axis itself, so an unconfirmed one leaves the agent
+// planning instead of executing.
+func (svc *Service) confirmPlanOptions(current db.Agent, wanted OptionMap) error {
+	for _, preset := range svc.Agents.Registry().PermissionPresets(current.AgentProvider) {
+		if !agent.PermissionPresetMatches(preset.GetOptions(), wanted.Get) {
+			continue
+		}
+		catalog := svc.editCatalog(&current, wanted.Get(agent.OptionIDModel))
+		if err := agent.ValidatePermissionPresetSelection(preset, catalog); err != nil {
+			return err
+		}
+		break
+	}
+	unconfirmed := svc.updateAgentSettingsFn(current.ID, maps.Clone(wanted)).UnconfirmedOptions(wanted)
+	if len(unconfirmed) == 0 {
+		return nil
+	}
+	key, groups := unconfirmed[0], svc.optionGroupsForAgent(&current)
+	return fmt.Errorf("%s did not confirm the change of %s to %s", agentlabels.DisplayName(current.AgentProvider),
+		optionGroupLabelInGroups(groups, key), optionLabelInGroups(groups, key, wanted[key]))
 }

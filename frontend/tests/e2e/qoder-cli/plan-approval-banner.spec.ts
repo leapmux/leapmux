@@ -1,7 +1,7 @@
 import { expect } from '@playwright/test'
 import { AgentProvider } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { enterPlanModeToolCall, exitPlanModeFromFileToolCall, writeToolCall } from '../helpers/providerToolCalls'
-import { answerControl, answerPlanReview, enterControlFeedback, expectNoControlBanner, sendMessage, waitForAgentIdle, waitForControlBanner, waitForSettingsHydrated } from '../helpers/ui'
+import { answerControl, answerPlanReview, assistantBubbles, choosePlanClearContext, enterControlFeedback, expectNoControlBanner, sendMessage, waitForAgentIdle, waitForControlBanner, waitForSettingsHydrated } from '../helpers/ui'
 import { qoderTest } from '../qoder-fixtures'
 import { expectQoderModeChip } from './scenarios'
 
@@ -119,5 +119,51 @@ qoderTest.describe('Qoder CLI plan approval', () => {
     const nextBody = JSON.stringify((await modelScript.requestAt(next)).body)
     expect(nextBody.includes('# Dummy plan second')).toBe(true)
     expect(nextBody.includes('Exited Plan Mode')).toBe(true)
+  })
+
+  // Qoder states only the path of its plan file in the request. The new session holds nothing but its first message, so
+  // that message carries the plan of the file.
+  qoderTest('runs an approved plan with Clear Context in a new session that gets the whole plan', async ({ authenticatedQoderWorkspace, page, modelScript }) => {
+    void authenticatedQoderWorkspace
+    await waitForSettingsHydrated(page)
+    await modelScript.fallback({ text: 'Working through the plan.' })
+    const enter = await modelScript.queue({
+      toolCalls: [
+        enterPlanModeToolCall(PROVIDER, 'enter-plan'),
+      ],
+    })
+    await sendMessage(page, modelScript.prompt('Enter plan mode.'))
+    await modelScript.waitForSteps(enter + 1)
+    await waitForControlBanner(page)
+    await answerControl(page, 'allow')
+    await waitForAgentIdle(page)
+
+    const { write, review } = planSteps('clear')
+    const start = await modelScript.queue(
+      {
+        toolCalls: [
+          writeToolCall(PROVIDER, 'write-plan-clear', {
+            path: '{{planFile}}',
+            content: modelScript.prompt(planText('clear')),
+          }),
+        ],
+        captures: write.captures,
+      },
+      review,
+      { text: 'The new session ran the plan.' },
+    )
+    await sendMessage(page, modelScript.prompt('Write the plan file, then present it for review.'))
+    await modelScript.waitForSteps(start + 2)
+    await waitForControlBanner(page)
+    await choosePlanClearContext(page)
+    await answerPlanReview(page, 'approve')
+    await modelScript.waitForSteps(start + 3)
+    await waitForAgentIdle(page)
+    await expectNoControlBanner(page)
+    await expect(assistantBubbles(page).filter({ hasText: 'The new session ran the plan.' })).toBeVisible()
+    const request = JSON.stringify((await modelScript.requestAt(start + 2)).body)
+    expect(request).toContain('# Dummy plan clear')
+    expect(request, 'the new session holds nothing of the ended one').not.toContain('Write the plan file, then present it for review.')
+    await expectQoderModeChip(page, 'Auto')
   })
 })

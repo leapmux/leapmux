@@ -1,8 +1,15 @@
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { expect } from '@playwright/test'
+import { CLAUDE_MODE } from '../../../src/generated/contracts/claude-protocol'
 import { claudeTest } from '../claude-fixtures'
+import { waitForNativeOptionApplied } from '../helpers/nativeSettings'
 import { enterAndExitPlanMode, enterPlanMode, exitPlanMode } from '../helpers/plan-mode'
+import { bashToolCall, writeToolCall } from '../helpers/providerToolCalls'
 import { retryUntilPass } from '../helpers/retryUntilPass'
-import { agentTabs, answerPlanReview, composerEditor, enterControlFeedback, expectNoControlBanner, expectSettingsChip, focusComposer, measureBubbleEdges, openAgentInfoCard, planReviewButton, PLATFORM_MOD, settingsBar, userBubbles, visibleOnly, waitForAgentIdle, waitForControlBanner, waitForEditorDraft, waitForWorkspaceReady } from '../helpers/ui'
+import { createTestDirectory } from '../helpers/runDirectory'
+import { quotePosixShellArgument } from '../helpers/shellArguments'
+import { agentTabs, answerControl, answerPlanReview, choosePlanClearContext, choosePlanPermissions, chooseSettingsOption, composerEditor, controlBanner, enterControlFeedback, expectNoControlBanner, expectSettingsChip, focusComposer, measureBubbleEdges, openAgentInfoCard, planReviewButton, PLATFORM_MOD, sendMessage, settingsBar, userBubbles, visibleOnly, waitForAgentIdle, waitForControlBanner, waitForEditorDraft, waitForSettingsIdle, waitForWorkspaceReady } from '../helpers/ui'
 import { listAgentsViaAPI } from '../helpers/workerTabs'
 import { CLAUDE_AGENT } from './scenarios'
 
@@ -137,6 +144,94 @@ claudeTest.describe('plan mode', () => {
     // Verify Plan File is shown in the popover (plan_execution fires on clear context).
     const popover = await openAgentInfoCard(page)
     await expect(popover.locator('[data-testid="info-row-plan-file"]')).toBeVisible()
+  })
+})
+
+// Unchanged sends no mode with the approval. Claude Code then returns to the mode from before the plan, and LeapMux shows
+// the mode that Claude Code reports. A tool call after the approval proves which mode runs: Default asks before it
+// changes a file, and Bypass Permissions does not. Accept Edits, a wrong guess, would do neither: it changes a file
+// without a question, and it asks before the command.
+claudeTest.describe('plan approval with unchanged permissions', () => {
+  claudeTest('returns to Default, which asks before a file change', async ({ native }) => {
+    const { page, modelScript, provider } = native
+    await chooseSettingsOption(page, `permissionMode-${CLAUDE_MODE.Default}`)
+    await waitForSettingsIdle(page)
+    await enterAndExitPlanMode({ page, modelScript, provider })
+    const file = join(createTestDirectory('claude-plan-default-'), 'changed.txt')
+    const start = await modelScript.queue(
+      {
+        toolCalls: [
+          writeToolCall(provider, 'write-after-plan', { path: file, content: 'changed' }),
+        ],
+      },
+    )
+    await choosePlanPermissions(page, 'Unchanged')
+    await answerPlanReview(page, 'approve')
+    await modelScript.waitForSteps(start + 1)
+    await expect(controlBanner(page)).toContainText('Permission required')
+    await expectSettingsChip(page, 'Default')
+    expect(existsSync(file)).toBe(false)
+    await answerControl(page, 'deny')
+    await waitForAgentIdle(page)
+    await waitForNativeOptionApplied(native, 'permissionMode', CLAUDE_MODE.Default)
+  })
+
+  claudeTest('returns to Bypass Permissions, which runs a command without a question', async ({ native }) => {
+    const { page, modelScript, provider } = native
+    await chooseSettingsOption(page, `permissionMode-${CLAUDE_MODE.BypassPermissions}`)
+    await waitForSettingsIdle(page)
+    await enterAndExitPlanMode({ page, modelScript, provider })
+    const file = join(createTestDirectory('claude-plan-bypass-'), 'changed.txt')
+    const start = await modelScript.queue(
+      {
+        toolCalls: [
+          bashToolCall(provider, 'command-after-plan', `printf changed > ${quotePosixShellArgument(file)}`),
+        ],
+      },
+      { text: 'The command ran.' },
+    )
+    await choosePlanPermissions(page, 'Unchanged')
+    await answerPlanReview(page, 'approve')
+    await modelScript.waitForSteps(start + 2)
+    await waitForAgentIdle(page)
+    await expectNoControlBanner(page)
+    expect(readFileSync(file, 'utf8')).toBe('changed')
+    await waitForNativeOptionApplied(native, 'permissionMode', CLAUDE_MODE.BypassPermissions)
+    await expectSettingsChip(page, 'Bypass Permissions')
+    await page.reload()
+    await waitForWorkspaceReady(page)
+    await expectSettingsChip(page, 'Bypass Permissions')
+  })
+
+  claudeTest('starts the new session of Clear Context in the mode from before the plan', async ({ native }) => {
+    const { page, modelScript, provider } = native
+    await chooseSettingsOption(page, `permissionMode-${CLAUDE_MODE.DontAsk}`)
+    await waitForSettingsIdle(page)
+    const planned = await waitForNativeOptionApplied(native, 'permissionMode', CLAUDE_MODE.DontAsk)
+    await enterPlanMode({ page, modelScript, provider }, { testId: 'unchanged-clear' })
+    // The call states no plan, as the schema of the tool allows. Claude Code puts its plan file into the request.
+    const start = await modelScript.queue(
+      {
+        toolCalls: [
+          { id: 'exit-from-file', name: 'ExitPlanMode', arguments: {} },
+        ],
+      },
+    )
+    await sendMessage(page, modelScript.prompt('Present the plan for approval.'))
+    await modelScript.waitForSteps(start + 1)
+    await expect(await waitForControlBanner(page)).toContainText('Plan ready for review')
+    await expectSettingsChip(page, 'Plan Mode')
+    await choosePlanPermissions(page, 'Unchanged')
+    await choosePlanClearContext(page)
+    await answerPlanReview(page, 'approve')
+    await expectNoControlBanner(page)
+    await expect(visibleOnly(page.getByText('Context cleared'))).toBeVisible()
+    // The ended session can send one more request while it closes, so the first request of the new one has no fixed index.
+    await expect.poll(async () => (await modelScript.status()).requests.map(request => JSON.stringify(request.body)).filter(body => body.includes('Execute the following plan:') && body.includes('# Dummy plan unchanged-clear')), { message: 'the new session gets the whole plan' }).not.toEqual([])
+    await waitForAgentIdle(page)
+    const executing = await waitForNativeOptionApplied(native, 'permissionMode', CLAUDE_MODE.DontAsk)
+    expect(executing.agentSessionId).not.toBe(planned.agentSessionId)
+    await expectSettingsChip(page, 'Don\'t Ask')
   })
 })
 

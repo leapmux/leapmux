@@ -119,8 +119,6 @@ func (NopServiceFacets) PersistChildSubagentReport(ChildSubagentReportWrite) (bo
 func (NopServiceFacets) PlanWriterFor(CapturedTranscript) (CapturedPlanWriter, error) {
 	return nopPlanWriter{}, nil
 }
-func (NopServiceFacets) StorePlanModeToolUse(string, string)                     {}
-func (NopServiceFacets) LoadAndDeletePlanModeToolUse(string) (string, bool)      { return "", false }
 func (NopServiceFacets) UpdatePlan([]byte, leapmuxv1.ContentCompression, string) {}
 
 func (NopServiceFacets) PrepareTodoSnapshot(CapturedTranscript, []todoevents.Item) (CapturedTodoSnapshot, error) {
