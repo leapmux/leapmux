@@ -130,8 +130,10 @@ func (r tabCloseBatchResult) RenderText(w io.Writer) error {
 // close dialog):
 //
 //   - keep    — close the tab, leave the worktree directory intact.
-//   - push    — git push (creating a WIP commit if dirty) first, then
-//     close. Worktree directory is kept.
+//   - push    — push the reviewed HEAD commit first, then close. Worktree
+//     directory is kept. The help text of --worktree also promises a WIP
+//     commit of the uncommitted changes, which no code makes:
+//     https://github.com/leapmux/leapmux/issues/871
 //   - discard — close the tab AND delete the worktree directory with its
 //     branch. It needs --force when this loses uncommitted changes, or
 //     commits that no other ref holds.

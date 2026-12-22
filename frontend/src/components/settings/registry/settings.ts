@@ -866,7 +866,7 @@ export const browserSettings: BrowserSettingDecl[] = [
     id: 'usage.redactPii',
     category: 'usage',
     label: 'Redact account identifiers',
-    help: 'Mask account emails, organization names, and workspace paths across Usage views and exports.',
+    help: 'Mask account emails, organization names, and folder names across Usage views and exports.',
     keywords: [
       'usage',
       'privacy',
