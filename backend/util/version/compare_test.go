@@ -3,7 +3,6 @@ package version
 import (
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -11,6 +10,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
 type buildComparisonCorpus struct {
@@ -34,7 +34,7 @@ func corpusBuild(t *testing.T, raw json.RawMessage) *leapmuxv1.BuildInfo {
 func TestCompareBuilds_Conformance(t *testing.T) {
 	t.Parallel()
 
-	corpusPath := filepath.Join("..", "..", "..", "testdata", "build_comparison_conformance.json")
+	corpusPath := testutil.RepoPath(t, "testdata", "build_comparison_conformance.json")
 	raw, err := os.ReadFile(corpusPath)
 	require.NoError(t, err)
 

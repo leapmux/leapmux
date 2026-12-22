@@ -3,6 +3,7 @@ package testutil
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -51,8 +52,14 @@ var nativePathVolume = func() string {
 // directory, so a test states a repository path the same way at every depth. A
 // relative "../../../../testdata" breaks the day its package moves one directory
 // deeper, and the failure then reads as a missing fixture.
+//
+// It also makes Go run the test again after a change of the file, which Go does
+// not do by itself outside the module. See TrackRepoInput.
 func RepoPath(t testing.TB, elem ...string) string {
 	t.Helper()
+	if dir, _, _ := strings.Cut(filepath.ToSlash(filepath.Join(elem...)), "/"); dir != "" {
+		TrackRepoInput(t, dir)
+	}
 	dir, err := os.Getwd()
 	require.NoError(t, err)
 	for {
@@ -63,4 +70,28 @@ func RepoPath(t testing.TB, elem ...string) string {
 		require.NotEqual(t, dir, parent, "no directory above the test holds backend/go.mod")
 		dir = parent
 	}
+}
+
+// repoInputsTracked is set when scripts/run-go-tool.mjs started the tests.
+const repoInputsTracked = "LEAPMUX_TEST_INPUTS_TRACKED"
+
+// TrackRepoInput makes the cached result of the test depend on a top-level
+// directory of the repository outside backend/, such as "site".
+//
+// Go caches the result of a test and repeats it while the inputs stay the same.
+// It records each file that the test opens, but it ignores a file outside the
+// module. A change of a page would then show an old "ok (cached)". Go also
+// records each environment variable that the test reads. The task targets put a
+// checksum of each directory into a variable, and this function reads it.
+//
+// `go test` without a task target sets no checksum. Pass -count=1 there.
+func TrackRepoInput(t testing.TB, dir string) {
+	t.Helper()
+	if dir == "backend" {
+		return
+	}
+	_, tracked := os.LookupEnv(repoInputsTracked)
+	_, known := os.LookupEnv("LEAPMUX_TEST_INPUT_" + strings.ToUpper(dir))
+	require.True(t, known || !tracked,
+		"no checksum of %s/ exists, so Go would repeat an old result of this test after a change there; add the directory to REPOSITORY_TEST_INPUTS in scripts/run-go-tool.mjs", dir)
 }

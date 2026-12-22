@@ -1,10 +1,10 @@
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, delimiter, join, resolve } from 'node:path'
 import process from 'node:process'
 import { afterEach, describe, expect, it } from 'bun:test'
 import { GO_TOOL_MODULES } from './go-tools.mjs'
-import { CORE_BACKEND_TEST_PACKAGES, orderGoTestPackages, PRIORITY_GO_TEST_PACKAGES, runGoTool, selectBackendTestShard, SERVICE_BACKEND_TEST_PACKAGE } from './run-go-tool.mjs'
+import { CORE_BACKEND_TEST_PACKAGES, orderGoTestPackages, PRIORITY_GO_TEST_PACKAGES, REPOSITORY_TEST_INPUTS, repositoryInputEnv, runGoTool, selectBackendTestShard, SERVICE_BACKEND_TEST_PACKAGE } from './run-go-tool.mjs'
 import { scratchDirectories } from './test-support.mjs'
 
 const scratch = scratchDirectories()
@@ -26,6 +26,85 @@ const host = {
   stdout: JSON.stringify({ GOHOSTOS: 'linux', GOHOSTARCH: 'arm64', GOROOT: '/go root' }),
 }
 const built = { status: 0, stdout: '/cache with spaces/tool\n' }
+
+describe('repositoryInputEnv', () => {
+  function repository() {
+    const root = scratch.create('repository inputs')
+    for (const args of [
+      ['init', '--quiet'],
+      ['config', 'core.fsmonitor', 'false'],
+      ['config', 'gc.auto', '0'],
+    ])
+      expect(spawnSync('git', args, { cwd: root }).status).toBe(0)
+    writeFileSync(join(root, '.gitignore'), 'site/content/ignored.md\n')
+    for (const [path, content] of [
+      ['site/content/page.md', 'one'],
+      ['skills/a/SKILL.md', 'skill'],
+    ]) {
+      mkdirSync(join(root, path, '..'), { recursive: true })
+      writeFileSync(join(root, path), content)
+    }
+    return root
+  }
+
+  it('changes the checksum of the directory that changed, and of no other one', () => {
+    const root = repository()
+    const before = repositoryInputEnv(root)
+    expect(Object.keys(before)).toHaveLength(Object.keys(REPOSITORY_TEST_INPUTS).length + 1)
+    expect(repositoryInputEnv(root)).toEqual(before)
+
+    writeFileSync(join(root, 'site/content/page.md'), 'two')
+    const edited = repositoryInputEnv(root)
+    expect(edited).toEqual({ ...before, LEAPMUX_TEST_INPUT_SITE: edited.LEAPMUX_TEST_INPUT_SITE })
+    expect(edited.LEAPMUX_TEST_INPUT_SITE).not.toBe(before.LEAPMUX_TEST_INPUT_SITE)
+
+    writeFileSync(join(root, 'site/content/ignored.md'), 'x')
+    writeFileSync(join(root, 'site/hugo.yaml'), 'x')
+    expect(repositoryInputEnv(root)).toEqual(edited)
+  })
+
+  it('notices a new, a renamed, and a deleted file', () => {
+    const root = repository()
+    expect(spawnSync('git', ['add', '--all'], { cwd: root }).status).toBe(0)
+    const site = () => repositoryInputEnv(root).LEAPMUX_TEST_INPUT_SITE
+    const seen = [
+      site(),
+    ]
+    writeFileSync(join(root, 'site/content/new.md'), 'new')
+    seen.push(site())
+    renameSync(join(root, 'site/content/new.md'), join(root, 'site/content/renamed.md'))
+    seen.push(site())
+    rmSync(join(root, 'site/content/page.md'))
+    seen.push(site())
+    expect(new Set(seen).size).toBe(4)
+  })
+
+  it('sets nothing without Git, so that no test refuses a missing checksum', () => {
+    expect(repositoryInputEnv('/absent', () => ({ status: 128, stdout: '' }))).toEqual({})
+    expect(repositoryInputEnv('/absent', () => ({
+      error: new Error('ENOENT'),
+    }))).toEqual({})
+  })
+
+  it('reaches only the processes that run Go tests', () => {
+    for (const [tool, expected] of [
+      ['gotestsum', 'sum'],
+      ['golangci-lint', undefined],
+    ]) {
+      const context = fixture([
+        host,
+        built,
+        { status: 0 },
+      ])
+      expect(runGoTool(tool, ['run'], {
+        env: { PATH: '/bin' },
+        run: context.run,
+        inputs: () => ({ LEAPMUX_TEST_INPUT_SITE: 'sum' }),
+      })).toBe(0)
+      expect(context.calls.at(-1).options.env.LEAPMUX_TEST_INPUT_SITE).toBe(expected)
+    }
+  })
+})
 
 describe('runGoTool', () => {
   it.each([0, 1])('writes a Go JUnit report for exit code %i', (exitCode) => {

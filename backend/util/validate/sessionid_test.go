@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -253,7 +254,7 @@ var sessionIDRefusalMarkers = map[string]string{
 }
 
 func TestValidateSessionIDConformance(t *testing.T) {
-	const path = "../../../testdata/session_id_conformance.json"
+	path := testutil.RepoPath(t, "testdata", "session_id_conformance.json")
 	raw, err := os.ReadFile(path)
 	require.NoError(t, err, "the conformance fixture is shared with frontend/src/lib/validate.test.ts")
 

@@ -38,6 +38,62 @@ export const CORE_BACKEND_TEST_PACKAGES = [
 
 export const SERVICE_BACKEND_TEST_PACKAGE = './internal/worker/service'
 
+// The directories outside the Go modules that Go tests read, each with the files
+// that count. Go caches the result of a test and does not notice a change of a
+// file outside its module, but it does notice a changed environment variable.
+// testutil.TrackRepoInput reads the variable of a directory and refuses one
+// that is absent here.
+export const REPOSITORY_TEST_INPUTS = {
+  contracts: ['contracts'],
+  docker: ['docker'],
+  // The tests read a stylesheet of a dependency, and the lockfile fixes its version.
+  frontend: ['frontend/package.json', 'frontend/bun.lock'],
+  icons: ['icons'],
+  site: [
+    'site/content',
+    'site/data',
+    'site/layouts',
+    'site/static/agent-guide.md',
+  ],
+  skills: ['skills'],
+  testdata: ['testdata'],
+}
+
+/** One checksum for each directory, over the paths and the contents of its files that Git does not ignore. */
+export function repositoryInputEnv(checkout, run = spawnSync) {
+  const env = {}
+  for (const [directory, paths] of Object.entries(REPOSITORY_TEST_INPUTS)) {
+    const listed = run('git', [
+      'ls-files',
+      '-z',
+      '--cached',
+      '--others',
+      '--exclude-standard',
+      '--deduplicate',
+      '--',
+      ...paths,
+    ], {
+      cwd: checkout,
+      encoding: 'utf8',
+      maxBuffer: 64 * 1024 * 1024,
+    })
+    // Without Git, as in a source archive, the tests run without the checksums.
+    if (listed.error || listed.status !== 0)
+      return {}
+    const hash = createHash('sha256')
+    for (const path of listed.stdout.split('\0').filter(Boolean).toSorted()) {
+      const file = join(checkout, path)
+      // The index still lists a deleted file.
+      if (!existsSync(file))
+        continue
+      const content = readFileSync(file)
+      hash.update(`${path}\0${content.length}\0`).update(content)
+    }
+    env[`LEAPMUX_TEST_INPUT_${directory.toUpperCase()}`] = hash.digest('hex')
+  }
+  return { ...env, LEAPMUX_TEST_INPUTS_TRACKED: '1' }
+}
+
 export function selectBackendTestShard(packages, shard) {
   if (!shard)
     return packages
@@ -141,7 +197,7 @@ function exitStatus(result) {
 }
 
 /** Build with the tool's graph, then execute with the caller's directory and environment. */
-export function runGoTool(name, args, { checkout = root, cwd = process.cwd(), env = process.env, run = spawnSync } = {}) {
+export function runGoTool(name, args, { checkout = root, cwd = process.cwd(), env = process.env, run = spawnSync, inputs = repositoryInputEnv } = {}) {
   if (!GO_TOOL_NAMES.includes(name))
     throw new Error(`Unknown Go tool: ${name ?? '(missing)'}.`)
   if (name === 'gotestsum' && env.LEAPMUX_TEST_RESULTS_DIR && !args.some(arg => arg === '--junitfile' || arg.startsWith('--junitfile='))) {
@@ -185,7 +241,11 @@ export function runGoTool(name, args, { checkout = root, cwd = process.cwd(), en
     throw new Error(`Go returned an invalid executable path for ${name}.`)
   // Match go tool: subprocesses use the Go toolchain that compiled the tool.
   const pathKey = Object.keys(env).find(key => key.toLowerCase() === 'path') ?? 'PATH'
-  const toolEnv = { ...env, [pathKey]: `${join(GOROOT, 'bin')}${delimiter}${env[pathKey] ?? ''}` }
+  const toolEnv = {
+    ...env,
+    [pathKey]: `${join(GOROOT, 'bin')}${delimiter}${env[pathKey] ?? ''}`,
+    ...(name === 'gotestsum' && inputs(checkout)),
+  }
   const toolArgs = name === 'gotestsum'
     ? expandPriorityGoTestArgs(args, { cwd, env: toolEnv, run })
     : args

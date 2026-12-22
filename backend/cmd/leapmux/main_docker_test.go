@@ -345,6 +345,7 @@ var dockerScriptsDir = func() string {
 func dockerScriptPath(t *testing.T, name string) string {
 	t.Helper()
 	require.NotEmpty(t, dockerScriptsDir, "locate the image scripts")
+	testutil.TrackRepoInput(t, "docker")
 	return filepath.Join(dockerScriptsDir, name)
 }
 

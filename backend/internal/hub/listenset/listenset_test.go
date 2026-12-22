@@ -4,13 +4,13 @@ import (
 	"encoding/json"
 	"net"
 	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/internal/hub/listenset"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
 func TestParse_Accepts(t *testing.T) {
@@ -359,7 +359,7 @@ func TestCovers_Conformance(t *testing.T) {
 			Why    string `json:"why"`
 		} `json:"cases"`
 	}
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "testdata", "listen_merge_conformance.json"))
+	raw, err := os.ReadFile(testutil.RepoPath(t, "testdata", "listen_merge_conformance.json"))
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal(raw, &corpus))
 	require.NotEmpty(t, corpus.Cases)

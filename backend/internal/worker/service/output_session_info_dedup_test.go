@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"sync"
 	"testing"
 
@@ -15,6 +14,7 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/msgcodec"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
@@ -348,8 +348,7 @@ func TestSessionInfoKeysStateTheirDedupPolicy(t *testing.T) {
 		// cached suggestion.
 		contracts.SessionInfoKeyPromptSuggestion: {},
 	}
-	contractPath := filepath.Join("..", "..", "..", "..",
-		"contracts", "session-info.json")
+	contractPath := testutil.RepoPath(t, "contracts", "session-info.json")
 	raw, err := os.ReadFile(contractPath)
 	require.NoError(t, err, "the session-info contract must stay readable at %s", contractPath)
 

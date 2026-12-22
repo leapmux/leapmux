@@ -5,6 +5,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -60,7 +61,7 @@ type branchNameConformanceFixture struct {
 func TestValidateBranchNameConformance(t *testing.T) {
 	t.Parallel()
 
-	const path = "../../../../testdata/branch_name_conformance.json"
+	path := testutil.RepoPath(t, "testdata", "branch_name_conformance.json")
 	raw, err := os.ReadFile(path)
 	require.NoError(t, err, "the conformance fixture is shared with frontend/src/lib/validate.test.ts")
 
@@ -94,7 +95,7 @@ func TestValidateBranchNameConformance(t *testing.T) {
 func TestBranchNameCorpusCoversEveryRule(t *testing.T) {
 	t.Parallel()
 
-	raw, err := os.ReadFile("../../../../testdata/branch_name_conformance.json")
+	raw, err := os.ReadFile(testutil.RepoPath(t, "testdata", "branch_name_conformance.json"))
 	require.NoError(t, err)
 	var fixture branchNameConformanceFixture
 	require.NoError(t, json.Unmarshal(raw, &fixture))

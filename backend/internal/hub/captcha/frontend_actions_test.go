@@ -3,10 +3,10 @@ package captcha
 import (
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"sort"
 	"testing"
 
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -21,8 +21,7 @@ import (
 // A drift on either end denies every token for the affected procedure, and
 // no other test compiles both ends together.
 func TestCaptchaActionsMatchProcedureActions(t *testing.T) {
-	contractPath := filepath.Join("..", "..", "..", "..",
-		"contracts", "captcha.json")
+	contractPath := testutil.RepoPath(t, "contracts", "captcha.json")
 	raw, err := os.ReadFile(contractPath)
 	require.NoError(t, err, "the captcha action contract must stay readable at %s", contractPath)
 

@@ -13,16 +13,15 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 )
-
-const canonicalIconPath = "../../../icons/leapmux-icon.svg"
 
 // TestBrandIconMatchesCanonicalSVG pins BrandIconSVG and FaviconDataURI to
 // icons/leapmux-icon.svg so brand mark artwork never drifts across surfaces.
 func TestBrandIconMatchesCanonicalSVG(t *testing.T) {
 	t.Parallel()
 
-	raw, err := os.ReadFile(canonicalIconPath)
+	raw, err := os.ReadFile(testutil.RepoPath(t, "icons", "leapmux-icon.svg"))
 	require.NoError(t, err, "canonical LeapMux SVG must stay readable from the repository")
 	canonical := string(raw)
 

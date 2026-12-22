@@ -115,3 +115,26 @@ func TestRepoPath_FailsOutsideTheRepository(t *testing.T) {
 	assert.True(t, rec.failed, "the walk must stop at the root and fail")
 	assert.Empty(t, got, "a failed walk returns no path")
 }
+
+// A test that reads a directory without a checksum would repeat an old result,
+// so it fails as soon as a task target runs it.
+func TestTrackRepoInput_RefusesADirectoryWithoutAChecksum(t *testing.T) {
+	refused := func(dir string) bool {
+		rec := &failRecorder{TB: t}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			testutil.TrackRepoInput(rec, dir)
+		}()
+		<-done
+		return rec.failed
+	}
+	t.Setenv("LEAPMUX_TEST_INPUTS_TRACKED", "1")
+	t.Setenv("LEAPMUX_TEST_INPUT_SITE", "0123")
+	assert.False(t, refused("site"))
+	assert.False(t, refused("backend"), "Go tracks the files of the module itself")
+	assert.True(t, refused("desktop"))
+
+	require.NoError(t, os.Unsetenv("LEAPMUX_TEST_INPUTS_TRACKED"))
+	assert.False(t, refused("desktop"), "a plain go test has no checksums")
+}

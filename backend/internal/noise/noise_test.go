@@ -27,6 +27,7 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
 const testWorkerID = "worker-test"
@@ -473,7 +474,7 @@ type rekeyRatchetFixture struct {
 }
 
 func TestCipherStateRekeyMatchesHKDF(t *testing.T) {
-	const path = "../../../testdata/noise_rekey_vectors.json"
+	path := testutil.RepoPath(t, "testdata", "noise_rekey_vectors.json")
 	data, err := os.ReadFile(path)
 	require.NoError(t, err, "the rekey vectors are shared with frontend/src/lib/noise.test.ts")
 	var fixture rekeyRatchetFixture
@@ -1423,7 +1424,7 @@ func replayHandshakeVector(t *testing.T, v noiseHandshakeVector) noiseHandshakeV
 }
 
 func TestHandshakeVectors(t *testing.T) {
-	const path = "../../../testdata/noise_handshake_vectors.json"
+	path := testutil.RepoPath(t, "testdata", "noise_handshake_vectors.json")
 	if *updateVectors {
 		fixture := sourceHandshakeVectors(t)
 		for i, vector := range fixture.Vectors {
@@ -1497,7 +1498,7 @@ func replayRekeyPQVector(t *testing.T, v noiseRekeyPQVector) (staticCiphertext, 
 }
 
 func TestRekeyPQVectors(t *testing.T) {
-	const path = "../../../testdata/noise_rekey_pq_vectors.json"
+	path := testutil.RepoPath(t, "testdata", "noise_rekey_pq_vectors.json")
 	if *updateVectors {
 		fixture := sourceRekeyPQVectors()
 		for i := range fixture.Exchanges {
