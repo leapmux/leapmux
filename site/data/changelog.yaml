@@ -21,7 +21,6 @@ entries:
         items:
           - "Monitor token consumption, cache hit rates, live overage, estimated API-equivalent costs, and deduplicated subscription quotas in the [Usage View](/docs/using/usage/) (`⌘U` / `Ctrl+U`), the collapsible **Usage** sidebar section, the quick popover, and Agent Launcher headroom badges."
           - "Run `leapmux usage` (`overview`, `limits`, and `sessions`) for matching multi-Worker aggregates, export CSV or JSON reports, set per-model price overrides in Preferences, and focus, interrupt, or cancel retries on active tabs from **Limits**."
-          - "Stacked Usage charts animate when series toggle or scales change, and Codex overage detection keeps sessions running while overage credits remain."
       - title: "Agents & Provider Capabilities"
         items:
           - "Added [Hermes](/agents/hermes/) (over its native WebSocket gateway) and [Devin](/agents/devin/), and focused the [Supported Agents & Feature Matrix](/docs/reference/supported-agents/) on 15 coding-agent providers (removing 18 earlier providers)."
