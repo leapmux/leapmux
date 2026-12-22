@@ -168,6 +168,7 @@ func StateDirForDataDir(dataDir string) (string, error) {
 	if dataDir == "" {
 		return "", fmt.Errorf("accountpaths: data directory is required")
 	}
+	refuseAccountStateInTest()
 	canonical, err := canonicalpath.Directory(dataDir)
 	if err != nil {
 		canonical = filepath.Clean(dataDir)

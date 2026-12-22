@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"testing"
 
+	"github.com/leapmux/leapmux/util/accountpaths/accountpathstest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -23,7 +24,7 @@ func TestMain(m *testing.M) {
 	if code, ok := runAsFakeBrowser(os.Args[1:]); ok {
 		os.Exit(code)
 	}
-	os.Exit(m.Run())
+	os.Exit(accountpathstest.Run(m))
 }
 
 // runMain starts main as a child process with args and extraEnv, and returns
