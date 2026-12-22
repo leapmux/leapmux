@@ -718,8 +718,7 @@ async function captureDialogsAndMenus(
   await newWsDialog.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
 
   // 7. One local draft exercises the Agent and Terminal modes without launching any processes. It opens in
-  // Tile 1, so it hides the file tab of that tile. The diff toolbar of a visible file tab shows above the Full
-  // View of a launcher (FileViewer.css.ts gives it a higher z-index than LauncherFullViewOverlay.css.ts).
+  // Tile 1, so it hides the file tab of that tile.
   const launcher = visibleLauncher(page)
   const draftTile = page.locator('[data-testid="tile"]').nth(1)
   const viewport = {

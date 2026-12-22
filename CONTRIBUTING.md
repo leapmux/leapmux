@@ -896,10 +896,10 @@ These rules prevent the most frequent mistakes:
 task test-scripts -- scripts/ui-labels.test.mjs scripts/site-prose.test.mjs scripts/site-media-files.test.mjs scripts/site-install-script.test.mjs
 
 # Every leapmux command and flag in the pages and the skills, and the generated pages
-task test-backend-fast -- -count=1 -run 'TestSitePages|TestAgentGuides|TestBundledSkills|TestControlReference' ./cmd/leapmux
+task test-backend-fast -- -run 'TestSitePages|TestAgentGuides|TestBundledSkills|TestControlReference' ./cmd/leapmux
 
 # Every option, setting, and metric of the Hub and the Worker in the configuration reference
-task test-backend-fast -- -count=1 -run TestConfigReference ./internal/hub/... ./internal/worker/config ./internal/metrics ./solo
+task test-backend-fast -- -run TestConfigReference ./internal/hub/... ./internal/worker/config ./internal/metrics ./solo
 
 # The build, every internal link and anchor, and the Markdown export
 task site
@@ -908,7 +908,7 @@ task site
 task test-site
 ```
 
-Keep `-count=1` in the two Go commands. Go caches the result of a test and does not notice a change in a file outside `backend/`, so without this flag an old `ok (cached)` hides the change.
+Run the two Go commands through `task`. Go caches the result of a test and does not notice a change in a file outside `backend/`. `task` gives Go a checksum of the pages, the skills, and the other shared files, so a change runs the tests again. A plain `go test` has no such checksum and can show an old `ok (cached)`. Add `-count=1` to it.
 
 Then read the page once in `task dev-site`, from start to end, on a wide and on a narrow window. No check finds a missing step or a sentence that a new reader cannot understand.
 
