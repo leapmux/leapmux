@@ -2885,11 +2885,29 @@ describe('cache workflow execution', () => {
     expect(exportStep.with['build-args']).toContain('GO_CACHE_EXPORT_TOKEN=')
   })
 
+  // GitHub blocks pull_request_target in a public repository unless an Actions
+  // policy allows it. A workflow that uses the event ends with a startup failure,
+  // and GitHub creates no job that could report the reason.
+  it('uses no trigger that the default Actions policy blocks', () => {
+    for (const file of workflowFiles) {
+      // GitHub accepts one event name, a list of names, or a map.
+      const triggers = yaml(file).on
+      const events = typeof triggers === 'object' && !Array.isArray(triggers)
+        ? Object.keys(triggers)
+        : [triggers].flat()
+      expect(events.length, `${file}: no trigger`).toBeGreaterThan(0)
+      expect(events, file).not.toContain('pull_request_target')
+    }
+  })
+
   it('configures the PR labeler workflow safely without checking out untrusted code', () => {
     const workflow = yaml('.github/workflows/labeler.yaml')
-    expect(workflow.on).toHaveProperty('pull_request_target')
+    expect(Object.keys(workflow.on)).toEqual(['pull_request'])
+    expect(workflow.on.pull_request.types).toEqual(['opened', 'synchronize', 'reopened'])
     expect(workflow.permissions).toEqual({ contents: 'read' })
     const job = workflow.jobs.labeler
+    // A pull request from a fork gets a read-only token, so the job could only fail there.
+    expect(job.if).toBe('github.event.pull_request.head.repo.full_name == github.repository')
     expect(job.permissions).toEqual({ 'contents': 'read', 'pull-requests': 'write' })
     expect(job.steps.some(step => String(step.uses ?? '').startsWith('actions/checkout@'))).toBe(false)
     const labelerStep = job.steps.find(step => String(step.uses ?? '').startsWith('actions/labeler@'))

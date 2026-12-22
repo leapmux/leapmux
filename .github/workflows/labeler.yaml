@@ -1,7 +1,11 @@
 name: Pull Request Labeler
 
+# Do not use pull_request_target. GitHub blocks that event in a public
+# repository unless an Actions policy allows it. Each run then ends with a
+# startup failure and creates no job.
+# https://docs.github.com/en/actions/reference/security/securely-using-pull_request_target
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened]
 
 permissions:
@@ -13,6 +17,9 @@ concurrency:
 
 jobs:
   labeler:
+    # A pull request from a fork gets a read-only token, so the job cannot
+    # write labels there. A maintainer labels such a pull request.
+    if: github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
