@@ -68,14 +68,14 @@ async function main() {
     await expect(username).toHaveValue('solo')
     await expect(username).not.toBeEditable()
     await login.getByLabel('Password', { exact: true }).fill(password)
-    await login.getByRole('button', { name: 'Sign in', exact: true }).click()
+    await login.getByRole('button', { name: 'Sign In', exact: true }).click()
 
     stage = 'confirming Desktop sign-in on the Hub'
     await onPage(page, hub, authorizePath)
     const consent = page.locator('form[action="/oauth/consent"]')
     if (await consent.locator('input[name="client_id"]').inputValue() !== 'leapmux-desktop')
       throw new Error('Expected Desktop sign-in consent.')
-    await consent.getByRole('button', { name: 'Sign in', exact: true }).click()
+    await consent.getByRole('button', { name: 'Sign In', exact: true }).click()
 
     stage = 'returning to the Desktop loopback listener'
     await page.waitForURL(isCallback)

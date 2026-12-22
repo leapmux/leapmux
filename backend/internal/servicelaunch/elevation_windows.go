@@ -108,7 +108,10 @@ func prepareNativeOperation(ctx context.Context, helper string, request nativeOp
 	request.Spec.RuntimeEnvironment = nil
 	request.Spec.EnvironmentFile = nil
 	if windows.GetCurrentProcessToken().IsElevated() {
-		if request.Operation.install() && !sameWindowsExecutable(request.Spec.Executable) {
+		// An elevated caller runs the operation in-process instead of starting
+		// helper. The installation still registers helper, as the helper
+		// process would require of itself, so both paths enforce one rule.
+		if request.Operation.install() && !sameWindowsFile(helper, request.Spec.Executable) {
 			return nil, errors.New("the native installation request must run this LeapMux executable")
 		}
 		return &preparedNativeOperation{local: func(ctx context.Context) error { return executeNativeOperation(ctx, request) }}, nil

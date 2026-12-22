@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/windows"
 
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/lifecycle"
@@ -99,6 +101,58 @@ func TestPreparedNativeOperation(t *testing.T) {
 	require.Error(t, op.Commit(t.Context()))
 	require.NoError(t, op.Close())
 	assert.Equal(t, 1, mutations)
+}
+
+// An elevated process compares the executable that an installation registers
+// with the helper by file identity. The check applies only to an installation.
+func TestElevatedPreparationComparesTheRegisteredExecutable(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	helper := filepath.Join(dir, "leapmux.exe")
+	testutil.WriteExecutable(t, helper, "")
+	respelled := filepath.Join(strings.ToUpper(dir), "LEAPMUX.EXE")
+	missing := filepath.Join(dir, "missing.exe")
+	testBinary, err := os.Executable()
+	require.NoError(t, err)
+
+	assert.True(t, sameWindowsFile(helper, respelled), "another spelling identifies the same file")
+	assert.False(t, sameWindowsFile(helper, testBinary))
+	assert.False(t, sameWindowsFile(helper, missing))
+	assert.False(t, sameWindowsFile(missing, helper))
+	assert.True(t, sameWindowsExecutable(strings.ToUpper(testBinary)))
+	assert.False(t, sameWindowsExecutable(helper))
+
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		t.Skip("only an elevated process runs an operation in-process")
+	}
+	for _, tc := range []struct {
+		startup         lifecycle.StartupKind
+		install, remove nativeOperation
+	}{
+		{lifecycle.StartupLogin, nativeInstallTask, nativeRemoveTask},
+		{lifecycle.StartupBoot, nativeInstallService, nativeRemoveService},
+		{lifecycle.StartupBoot, nativePreparedInstallService, nativeRemoveService},
+	} {
+		t.Run(string(tc.install), func(t *testing.T) {
+			t.Parallel()
+			spec := windowsSpec(t, tc.startup)
+			spec.Executable = helper
+			install := nativeOperationRequest{Operation: tc.install, Spec: spec, Password: []byte("private")}
+
+			op, err := prepareNativeOperation(t.Context(), respelled, install)
+			require.NoError(t, err)
+			require.NotNil(t, op.local, "an elevated process prepares the operation in-process")
+			require.NoError(t, op.Close())
+
+			_, err = prepareNativeOperation(t.Context(), missing, install)
+			require.ErrorContains(t, err, "must run this LeapMux executable")
+
+			op, err = prepareNativeOperation(t.Context(), missing, nativeOperationRequest{Operation: tc.remove, Spec: spec})
+			require.NoError(t, err, "a removal registers no executable")
+			require.NotNil(t, op.local)
+			require.NoError(t, op.Close())
+		})
+	}
 }
 
 func TestNativeHelperPreparedExchange(t *testing.T) {
@@ -250,4 +304,29 @@ func TestNativeHelperPreparedExchange(t *testing.T) {
 			require.Zero(t, grants.Load())
 		})
 	}
+}
+
+// An elevated process runs an installation in-process instead of starting the
+// helper, and it still registers the helper. The helper here is not the test
+// binary, as in the native lifecycle acceptance test.
+func TestElevatedInstallationRegistersTheHelper(t *testing.T) {
+	t.Parallel()
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		t.Skip("only an elevated process runs an installation in-process")
+	}
+	helper := filepath.Join(t.TempDir(), "leapmux.exe")
+	testutil.WriteExecutable(t, helper, "")
+	spec := windowsSpec(t, lifecycle.StartupLogin)
+	testBinary := spec.Executable
+	spec.Executable = helper
+	req := nativeOperationRequest{Operation: nativePreparedInstallTask, Spec: spec, Password: []byte("private")}
+
+	op, err := prepareNativeOperation(t.Context(), helper, req)
+	require.NoError(t, err)
+	require.NotNil(t, op.local, "an elevated process prepares the operation in-process")
+	require.NoError(t, op.Close())
+
+	req.Spec.Executable = testBinary
+	_, err = prepareNativeOperation(t.Context(), helper, req)
+	require.ErrorContains(t, err, "must run this LeapMux executable")
 }

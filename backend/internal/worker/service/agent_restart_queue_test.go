@@ -33,7 +33,7 @@ func TestRestartAgentQueuePublicGuard(t *testing.T) {
 	} {
 		t.Run(state.String(), func(t *testing.T) {
 			t.Parallel()
-			ctx := testutil.DeadlineContext(t)
+			ctx := testutil.WallClockContext(t)
 			svc, d, starts := manualRestartFixture(t)
 			const id = "guarded"
 			seedRecoveryAgent(t, svc, id, "thread")
@@ -251,7 +251,7 @@ func TestRestartAgentChildReadinessEchoAdmission(t *testing.T) {
 	for _, steerFirst := range []bool{false, true} {
 		t.Run(fmt.Sprintf("steer first %v", steerFirst), func(t *testing.T) {
 			t.Parallel()
-			ctx := testutil.DeadlineContext(t)
+			ctx := testutil.WallClockContext(t)
 			entered, release := make(chan struct{}), make(chan struct{})
 			unblock := sync.OnceFunc(func() { close(release) })
 			defer unblock()
@@ -381,7 +381,7 @@ func TestRestartAgentChildReadinessDispatchThroughHandoff(t *testing.T) {
 	for _, mode := range []string{"ready", "changed route", "manual pause", "requeue failure", "replacement exits", "replacement changes"} {
 		t.Run(mode, func(t *testing.T) {
 			t.Parallel()
-			ctx := testutil.DeadlineContext(t)
+			ctx := testutil.WallClockContext(t)
 			prepareEntered, prepareRelease := make(chan struct{}), make(chan struct{})
 			dispatchEntered, dispatchRelease := make(chan struct{}), make(chan struct{})
 			routeEntered, routeRelease := make(chan struct{}), make(chan struct{})
@@ -546,7 +546,7 @@ func TestRestartAgentChildReadinessDispatchThroughHandoff(t *testing.T) {
 
 func TestRestartAgentChildReadinessEnqueueAtFinalInventory(t *testing.T) {
 	t.Parallel()
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 	readyToInventory, releaseInventory := make(chan struct{}), make(chan struct{})
 	unblock := sync.OnceFunc(func() { close(releaseInventory) })
 	defer unblock()
@@ -619,7 +619,7 @@ func TestAgentInputQueueRetryAfterRecoveryIsExplicit(t *testing.T) {
 	} {
 		t.Run(state.String(), func(t *testing.T) {
 			t.Parallel()
-			ctx := testutil.DeadlineContext(t)
+			ctx := testutil.WallClockContext(t)
 			svc, d, starts := newInputRecoveryFixture(t, staleFirstInputPreparation)
 			const id = "login"
 			seedRecoveryAgent(t, svc, id, "thread")
@@ -711,7 +711,7 @@ func TestRestartAgentQueueRefusesRootOrChildDispatchBeforeStop(t *testing.T) {
 
 func TestRestartAgentChildReadinessAfterOwnerCrashAndFailedLaunch(t *testing.T) {
 	t.Parallel()
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 	var owner, replacement *restartChildQueueAgent
 	svc, d, root, starts := newRestartChildQueueFixture(t, func(launch int, a *restartChildQueueAgent) {
 		if launch == 1 {

@@ -367,16 +367,21 @@ func verifyServiceOwner(service *mgr.Service, spec LaunchSpec) error {
 	return nil
 }
 
-// sameWindowsExecutable compares file identity rather than display spelling.
+// sameWindowsExecutable reports whether path names the executable of this process.
 func sameWindowsExecutable(path string) bool {
 	current, err := os.Executable()
 	if err != nil {
 		return false
 	}
-	expected, err := os.Stat(current)
+	return sameWindowsFile(current, path)
+}
+
+// sameWindowsFile compares file identity rather than display spelling.
+func sameWindowsFile(expectedPath, actualPath string) bool {
+	expected, err := os.Stat(expectedPath)
 	if err != nil {
 		return false
 	}
-	actual, err := os.Stat(path)
+	actual, err := os.Stat(actualPath)
 	return err == nil && os.SameFile(expected, actual)
 }

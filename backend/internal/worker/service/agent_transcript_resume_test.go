@@ -925,7 +925,7 @@ func TestRestartAgentForkReservationBothKeys(t *testing.T) {
 
 func useRestartSQLiteConnections(t *testing.T, svc *Service, install func(any) error) {
 	t.Helper()
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 	count := svc.DB.Stats().MaxOpenConnections
 	svc.DB.SetMaxIdleConns(count)
 	var connections []*sql.Conn
@@ -944,7 +944,7 @@ func useRestartSQLiteConnections(t *testing.T, svc *Service, install func(any) e
 
 func holdResumeClaimCommit(t *testing.T, svc *Service, id string, abort bool, entered chan<- struct{}, release <-chan struct{}) {
 	t.Helper()
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 	var rowID int64
 	require.NoError(t, svc.DB.QueryRowContext(ctx, "SELECT rowid FROM agents WHERE id = ?", id).Scan(&rowID))
 	var armed atomic.Bool
@@ -1003,7 +1003,7 @@ func TestRestartAgentForkReservationAgainstPublicResume(t *testing.T) {
 	} {
 		t.Run(mode.name, func(t *testing.T) {
 			t.Parallel()
-			ctx := testutil.DeadlineContext(t)
+			ctx := testutil.WallClockContext(t)
 			svc, d := transcriptResumeService(t, retentionDatabase(t))
 			const provider = leapmuxv1.AgentProvider_AGENT_PROVIDER_OH_MY_PI
 			const nativeID = "thread-a"
@@ -1180,7 +1180,7 @@ func TestRestartAgentFileSelectionRacesTokenOpen(t *testing.T) {
 	for _, fileFirst := range []bool{false, true} {
 		t.Run(fmt.Sprintf("file first %v", fileFirst), func(t *testing.T) {
 			t.Parallel()
-			ctx := testutil.DeadlineContext(t)
+			ctx := testutil.WallClockContext(t)
 			svc, d := transcriptResumeService(t, retentionDatabase(t))
 			dir := t.TempDir()
 			const nativeID = "thread-a"
@@ -1266,7 +1266,7 @@ func TestRestartAgentFileSelectionRacesTokenOpen(t *testing.T) {
 
 func TestRestartAgentForkReservationReaderFirstRefusesPublicResumes(t *testing.T) {
 	t.Parallel()
-	ctx := testutil.DeadlineContext(t)
+	ctx := testutil.WallClockContext(t)
 	svc, d := transcriptResumeService(t, retentionDatabase(t))
 	const provider = leapmuxv1.AgentProvider_AGENT_PROVIDER_OH_MY_PI
 	const nativeID = "thread"
