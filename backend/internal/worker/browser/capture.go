@@ -68,6 +68,10 @@ type captureClipOptions struct {
 	minScaledSide    float64
 	pauseMode        screencastPauseMode
 	fullPage         bool
+	// withinViewport omits CaptureBeyondViewport so Chromium keeps the current
+	// scrollbars and position:fixed layout intact when cropping an already
+	// visible element (e.g. element picker preview crops).
+	withinViewport bool
 }
 
 // errCaptureScaleExhausted reports that captureClip could not satisfy its
@@ -75,9 +79,9 @@ type captureClipOptions struct {
 var errCaptureScaleExhausted = errors.New("capture scale exhausted")
 
 // captureClip captures a viewport clip through Page.captureScreenshot,
-// applying DSF-aware scaling, CaptureBeyondViewport, explicit screencast
-// pause handling, and an area-based shrink loop until pixel and byte limits
-// are satisfied.
+// applying DSF-aware scaling, CaptureBeyondViewport (unless withinViewport is
+// set), explicit screencast pause handling, and an area-based shrink loop
+// until pixel and byte limits are satisfied.
 func (p *Page) captureClip(ctx context.Context, opts captureClipOptions) ([]byte, image.Config, error) {
 	clip := *opts.clip
 	dsf := opts.dsfOverride
@@ -109,6 +113,10 @@ func (p *Page) captureClip(ctx context.Context, opts captureClipOptions) ([]byte
 		defer resume()
 	}
 
+	var captureBeyondViewport *bool
+	if !opts.withinViewport {
+		captureBeyondViewport = ptrconv.Ptr(true)
+	}
 	maxAttempts := max(1, opts.maxAttempts)
 	for attempt := 1; ; attempt++ {
 		var shot cdppage.CaptureScreenshotResult
@@ -116,7 +124,7 @@ func (p *Page) captureClip(ctx context.Context, opts captureClipOptions) ([]byte
 			Format:                opts.format,
 			Quality:               opts.quality,
 			Clip:                  &clip,
-			CaptureBeyondViewport: ptrconv.Ptr(true),
+			CaptureBeyondViewport: captureBeyondViewport,
 		}, &shot); err != nil {
 			return nil, image.Config{}, err
 		}

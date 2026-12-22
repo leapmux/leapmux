@@ -680,6 +680,11 @@ func (a *Agent) handleZCodeTurnCompleted(event zcodeEventEnvelope, owner *zcodeT
 	}
 	cancelled := payload.ResultType == contracts.ZCodeResultCancelled
 	a.Mu.Lock()
+	finalized := owner.finalized
+	turnSessionID := event.SessionID
+	if turnSessionID == "" {
+		turnSessionID = a.sessionID
+	}
 	foreground := !owner.background && a.foregroundTurnID == owner.id && !owner.settled
 	a.Mu.Unlock()
 	if foreground {
@@ -688,6 +693,9 @@ func (a *Agent) handleZCodeTurnCompleted(event zcodeEventEnvelope, owner *zcodeT
 		cancelled = a.takeStopCancelledRequest() || cancelled
 	}
 	a.finishZCodeTurn(event, owner, zcodeTurnEnd{toolCallCount: payload.ToolCallCount, cancelled: cancelled, resultType: payload.ResultType})
+	if !finalized {
+		a.scheduleZCodeLiveUsageCapture(turnSessionID, payload.Usage)
+	}
 }
 
 func (a *Agent) takeStopCancelledRequest() bool {
@@ -724,10 +732,20 @@ func (a *Agent) handleZCodeTurnFailed(event zcodeEventEnvelope, owner *zcodeTurn
 	if strings.Contains(failureKind, "cancel") || strings.Contains(failureKind, "interrupt") {
 		completion = agent.MessageCompletionInterrupted
 	}
+	a.Mu.Lock()
+	finalized := owner.finalized
+	turnSessionID := event.SessionID
+	if turnSessionID == "" {
+		turnSessionID = a.sessionID
+	}
+	a.Mu.Unlock()
 	a.finishZCodeTurn(event, owner, zcodeTurnEnd{
 		failedCompletion: completion,
 		retryable:        zcodeFailureIsRetryable(payload),
 	})
+	if !finalized {
+		a.scheduleZCodeLiveUsageCapture(turnSessionID, nil)
+	}
 }
 
 // zcodeFailureIsRetryable reports whether a failed turn should be retried.

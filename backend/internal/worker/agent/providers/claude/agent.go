@@ -121,6 +121,17 @@ type Agent struct {
 	thinkingOffSupport map[string]bool
 	// Mu guards the account-default resolution when the first native readback arrives.
 	accountDefaultModel string
+	// usageAccount caches the canonical account metadata parsed from initialize.account
+	// or get_usage so live usage records and quota observations can attach it. Guarded by a.Mu.
+	usageAccount *agent.UsageAccountInfo
+	// activeOverageByTier tracks whether each Claude rate-limit tier currently
+	// reports active overage consumption from live rate_limit_event frames.
+	// Guarded by a.Mu.
+	activeOverageByTier map[string]bool
+	// usageDedup tracks the highest total tokens emitted per (message.id, requestId)
+	// so multi-block streaming assistant frames can update monotonically.
+	usageDedupMu sync.Mutex
+	usageDedup   providerkit.CappedMap[string, int64]
 
 	// tasks indexes everything this agent knows about a Claude task. It carries
 	// its own mutex, so the eight maps no longer contend on Process.Mu --

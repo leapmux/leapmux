@@ -9,8 +9,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/quartz"
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -58,6 +61,8 @@ func TestAntigravityQuotaPublishesNativeGroupsAndWindows(t *testing.T) {
 	assert.ElementsMatch(t, []string{
 		languageServerService + "GetCascadeModelConfigData",
 		languageServerService + "RetrieveUserQuotaSummary",
+		languageServerService + "GetUserStatus",
+		languageServerService + "GetAuthStatus",
 	}, requests)
 	mu.Unlock()
 	value, ok := sink.LastSessionInfoValue(contracts.SessionInfoKeyRateLimits)
@@ -177,7 +182,15 @@ func TestAntigravityKeepsQuotaWhenResponseIsMissing(t *testing.T) {
 }
 
 func TestAntigravityQuotaRefreshContinuesWhileCatalogIsHeld(t *testing.T) {
-	a, _ := testAgent(t)
+	mockClock := quartz.NewMock(t)
+	mockClock.Set(time.Date(2026, 12, 21, 9, 0, 0, 0, time.UTC))
+	sink := &agenttest.Sink{Plugin: Registration().Plugin}
+	a := newAgentState(agent.NewProviderServices(sink), antigravityRPC{}, t.TempDir(), mockClock)
+	t.Cleanup(a.streamCancel)
+	a.Mu.Lock()
+	a.installRoot("cascade", false)
+	a.Mu.Unlock()
+
 	catalog := make(chan struct{}, 2)
 	quota := make(chan struct{}, 2)
 	release, unblock := newTestGate(t)
@@ -199,9 +212,62 @@ func TestAntigravityQuotaRefreshContinuesWhileCatalogIsHeld(t *testing.T) {
 	require.NoError(t, a.endTurn(a.root, agent.MessageCompletionComplete))
 	receiveTestValue(t, catalog)
 	receiveTestValue(t, quota)
+	require.Eventually(t, func() bool {
+		return a.quotaRefreshWithinCooldown()
+	}, time.Second, time.Millisecond)
+	mockClock.Advance(antigravityQuotaRefreshCooldown)
 	a.beginTurn(a.root)
 	require.NoError(t, a.endTurn(a.root, agent.MessageCompletionComplete))
 	receiveTestValue(t, quota)
+}
+
+func TestAntigravityPostTurnQuotaRefreshRespectsCooldown(t *testing.T) {
+	t.Parallel()
+	mockClock := quartz.NewMock(t)
+	mockClock.Set(time.Date(2026, 12, 21, 9, 30, 0, 0, time.UTC))
+	sink := &agenttest.Sink{Plugin: Registration().Plugin}
+	a := newAgentState(agent.NewProviderServices(sink), antigravityRPC{}, t.TempDir(), mockClock)
+	t.Cleanup(a.streamCancel)
+	a.Mu.Lock()
+	a.installRoot("cascade", false)
+	a.Mu.Unlock()
+
+	var quotaCalls atomic.Int32
+	quotaDone := make(chan struct{}, 4)
+	a.rpc = testAntigravityRPC(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case languageServerService + "RetrieveUserQuotaSummary":
+			quotaCalls.Add(1)
+			_, _ = w.Write([]byte(`{"response":{"buckets":[{"bucketId":"gemini-5h","remainingFraction":0.7}]}}`))
+			quotaDone <- struct{}{}
+		default:
+			_, _ = w.Write([]byte(`{}`))
+		}
+	})
+	defer a.accountRefreshWork.CloseAndWait()
+
+	// First turn fetches quota once.
+	a.beginTurn(a.root)
+	require.NoError(t, a.endTurn(a.root, agent.MessageCompletionComplete))
+	receiveTestValue(t, quotaDone)
+	require.Eventually(t, func() bool {
+		return a.quotaRefreshWithinCooldown()
+	}, time.Second, time.Millisecond)
+
+	// Second turn inside the 60s cooldown skips RetrieveUserQuotaSummary.
+	mockClock.Advance(antigravityQuotaRefreshCooldown - time.Second)
+	a.beginTurn(a.root)
+	require.NoError(t, a.endTurn(a.root, agent.MessageCompletionComplete))
+	a.accountRefreshWork.CloseAndWait()
+	assert.Equal(t, int32(1), quotaCalls.Load())
+
+	// Third turn once the cooldown elapses fetches quota again.
+	a.accountRefreshWork = providerkit.CoalescingWork{}
+	mockClock.Advance(time.Second)
+	a.beginTurn(a.root)
+	require.NoError(t, a.endTurn(a.root, agent.MessageCompletionComplete))
+	receiveTestValue(t, quotaDone)
+	assert.Equal(t, int32(2), quotaCalls.Load())
 }
 
 func TestAntigravityLateQuotaCannotReplaceNewSessionReading(t *testing.T) {

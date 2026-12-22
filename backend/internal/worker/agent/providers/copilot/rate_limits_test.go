@@ -3,8 +3,10 @@ package copilot
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -95,11 +97,17 @@ func TestCopilotQuotaStatusPreservesZeroAndNativeUsagePermission(t *testing.T) {
 
 func TestCopilotQuotaUnlimitedResourceClearsFiniteUsageFields(t *testing.T) {
 	t.Parallel()
-	info := copilotQuotaInfo("chat", json.RawMessage(`{"isUnlimitedEntitlement":true,"remainingPercentage":0,"resetDate":"2026-10-01T00:00:00Z"}`))
+	raw := json.RawMessage(`{"isUnlimitedEntitlement":true,"remainingPercentage":0,"resetDate":"2026-10-01T00:00:00Z"}`)
+	info := copilotQuotaInfo("chat", raw)
 	assert.Equal(t, map[string]interface{}{
 		contracts.RateLimitFieldRateLimitType: "chat",
 		contracts.RateLimitFieldStatus:        "allowed",
 	}, info)
+
+	obs, ok := copilotUsageQuotaObservation("chat", raw, leapmuxv1.UsageQuotaProvenance_USAGE_QUOTA_PROVENANCE_PASSIVE_STREAM, time.Unix(1800000000, 0).UTC())
+	require.True(t, ok)
+	assert.True(t, obs.IsUnlimited)
+	assert.Equal(t, leapmuxv1.UsageQuotaStatus_USAGE_QUOTA_STATUS_ALLOWED, obs.Status)
 }
 
 func TestCopilotQuotaMissingOptionalFieldsStayAbsent(t *testing.T) {

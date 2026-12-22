@@ -186,6 +186,10 @@ func (NopServiceFacets) ListBackgroundTaskGroupRowKeys(string) ([]string, error)
 	return nil, nil
 }
 
+func (NopServiceFacets) RecordUsage(UsageRecord)                          {}
+func (NopServiceFacets) RecordUsageAccount(UsageAccountInfo)              {}
+func (NopServiceFacets) RecordUsageQuota(string, []UsageQuotaObservation) {}
+
 type nopSessionObservationWriter struct{}
 
 func (nopSessionObservationWriter) PersistSettingsRefresh(optionmap.Map)           {}

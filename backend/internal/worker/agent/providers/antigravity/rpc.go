@@ -130,6 +130,89 @@ func (r antigravityRPC) quotaSummary(ctx context.Context) (antigravityQuotaSumma
 	return *reply.Response, nil
 }
 
+type antigravityUserStatusPayload struct {
+	Email            string `json:"email"`
+	G1Tier           string `json:"g1Tier"`
+	GoogleOneTier    string `json:"googleOneTier"`
+	OrganizationName string `json:"organizationName"`
+	AuthMode         string `json:"authMode"`
+	AuthType         string `json:"authType"`
+	UserTier         struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	} `json:"userTier"`
+	Organization struct {
+		Name string `json:"name"`
+	} `json:"organization"`
+	PlanStatus struct {
+		PlanInfo struct {
+			TeamsTier        string `json:"teamsTier"`
+			PlanName         string `json:"planName"`
+			G1Tier           string `json:"g1Tier"`
+			OrganizationName string `json:"organizationName"`
+		} `json:"planInfo"`
+	} `json:"planStatus"`
+}
+
+func (p antigravityUserStatusPayload) toUsageAccountInfo() (agent.UsageAccountInfo, bool) {
+	emailHash := providerkit.HashEmailForIdentity(p.Email)
+	if emailHash == "" {
+		return agent.UsageAccountInfo{}, false
+	}
+	redacted := providerkit.RedactEmail(p.Email)
+	planTier := providerkit.FirstNonEmpty(
+		p.G1Tier,
+		p.GoogleOneTier,
+		p.PlanStatus.PlanInfo.G1Tier,
+		p.PlanStatus.PlanInfo.PlanName,
+		p.UserTier.Name,
+		p.UserTier.ID,
+		p.PlanStatus.PlanInfo.TeamsTier,
+	)
+	orgName := providerkit.FirstNonEmpty(
+		p.OrganizationName,
+		p.PlanStatus.PlanInfo.OrganizationName,
+		p.Organization.Name,
+	)
+	authMode := providerkit.FirstNonEmpty(p.AuthMode, p.AuthType, "google_oauth")
+	return agent.UsageAccountInfo{
+		IdentityKey:   "agy:email:" + emailHash,
+		DisplayLabel:  redacted,
+		EmailRedacted: redacted,
+		PlanTier:      planTier,
+		AuthMode:      authMode,
+		OrgName:       orgName,
+	}, true
+}
+
+func (r antigravityRPC) userStatus(ctx context.Context) (antigravityUserStatusPayload, error) {
+	var reply struct {
+		UserStatus *antigravityUserStatusPayload `json:"userStatus"`
+		antigravityUserStatusPayload
+	}
+	if err := r.do(ctx, "GetUserStatus", map[string]any{}, &reply); err != nil {
+		return antigravityUserStatusPayload{}, err
+	}
+	if reply.UserStatus != nil {
+		return *reply.UserStatus, nil
+	}
+	return reply.antigravityUserStatusPayload, nil
+}
+
+func (r antigravityRPC) authStatus(ctx context.Context) (antigravityUserStatusPayload, error) {
+	var reply struct {
+		AuthStatus *antigravityUserStatusPayload `json:"authStatus"`
+		antigravityUserStatusPayload
+	}
+	if err := r.do(ctx, "GetAuthStatus", map[string]any{}, &reply); err != nil {
+		return antigravityUserStatusPayload{}, err
+	}
+	if reply.AuthStatus != nil {
+		return *reply.AuthStatus, nil
+	}
+	return reply.antigravityUserStatusPayload, nil
+}
+
 func (r antigravityRPC) steps(ctx context.Context, cascadeID string, offset int) ([]json.RawMessage, error) {
 	var reply struct {
 		Steps []json.RawMessage `json:"steps"`

@@ -1,0 +1,390 @@
+syntax = "proto3";
+package leapmux.v1;
+
+import "leapmux/v1/agent.proto";
+
+enum UsageSourceOrigin {
+  USAGE_SOURCE_ORIGIN_UNSPECIFIED = 0;
+  USAGE_SOURCE_ORIGIN_LEAPMUX_LIVE = 1;
+  USAGE_SOURCE_ORIGIN_NATIVE_SCAN = 2;
+}
+
+enum UsageCostSource {
+  USAGE_COST_SOURCE_UNSPECIFIED = 0;
+  USAGE_COST_SOURCE_PROVIDER_REPORTED = 1;
+  USAGE_COST_SOURCE_SERVER_ESTIMATE = 2;
+  USAGE_COST_SOURCE_CATALOG_ESTIMATE = 3;
+  USAGE_COST_SOURCE_USER_OVERRIDE = 4;
+  USAGE_COST_SOURCE_UNPRICED = 5;
+  USAGE_COST_SOURCE_CREDITS_ONLY = 6;
+}
+
+enum UsageQuotaPrimitive {
+  USAGE_QUOTA_PRIMITIVE_UNSPECIFIED = 0;
+  USAGE_QUOTA_PRIMITIVE_ROLLING_WINDOW = 1;
+  USAGE_QUOTA_PRIMITIVE_CREDIT_BALANCE = 2;
+  USAGE_QUOTA_PRIMITIVE_PAYG_SPEND = 3;
+}
+
+enum UsageQuotaStatus {
+  USAGE_QUOTA_STATUS_UNSPECIFIED = 0;
+  USAGE_QUOTA_STATUS_ALLOWED = 1;
+  USAGE_QUOTA_STATUS_ALLOWED_WARNING = 2;
+  USAGE_QUOTA_STATUS_EXCEEDED = 3;
+  USAGE_QUOTA_STATUS_UNKNOWN = 4;
+}
+
+enum UsageQuotaProvenance {
+  USAGE_QUOTA_PROVENANCE_UNSPECIFIED = 0;
+  USAGE_QUOTA_PROVENANCE_PASSIVE_STREAM = 1;
+  USAGE_QUOTA_PROVENANCE_ACTIVE_RPC = 2;
+  USAGE_QUOTA_PROVENANCE_ACTIVE_HTTP = 3;
+  USAGE_QUOTA_PROVENANCE_DISK_CACHE = 4;
+  USAGE_QUOTA_PROVENANCE_REACTIVE_ERROR = 5;
+}
+
+enum UsageScanConsent {
+  USAGE_SCAN_CONSENT_UNSPECIFIED = 0;
+  USAGE_SCAN_CONSENT_NOT_ASKED = 1;
+  USAGE_SCAN_CONSENT_OPTED_IN = 2;
+  USAGE_SCAN_CONSENT_DECLINED = 3;
+}
+
+enum UsageScopeFilter {
+  USAGE_SCOPE_FILTER_UNSPECIFIED = 0;
+  USAGE_SCOPE_FILTER_ALL_ACTIVITY = 1;
+  USAGE_SCOPE_FILTER_LEAPMUX_ONLY = 2;
+}
+
+message UsageTokenBuckets {
+  int64 uncached_input_tokens = 1;
+  int64 cache_read_tokens = 2;
+  int64 cache_write_tokens = 3;
+  int64 non_reasoning_output_tokens = 4;
+  int64 reasoning_tokens = 5;
+}
+
+message UsageAccount {
+  string id = 1;
+  AgentProvider agent_provider = 2;
+  string identity_key = 3;
+  string display_label = 4;
+  string email_redacted = 5;
+  string plan_tier = 6;
+  string auth_mode = 7;
+  string org_name = 8;
+  string updated_at = 9;
+}
+
+message UsageAccountFilter {
+  AgentProvider agent_provider = 1;
+  string identity_key = 2;
+}
+
+message UsageFilter {
+  string start_rfc3339 = 1;
+  string end_rfc3339 = 2;
+  repeated AgentProvider providers = 3;
+  repeated string model_ids = 4;
+  repeated UsageAccountFilter accounts = 5;
+  repeated string workspace_hints = 6;
+  bool include_unassigned_workspace = 7;
+  UsageScopeFilter scope = 8;
+}
+
+message UsageHourlyBucket {
+  string utc_hour_bucket = 1;
+  AgentProvider agent_provider = 2;
+  string account_id = 3;
+  string model_id = 4;
+  string working_dir = 5;
+  string workspace_hint = 6;
+  UsageSourceOrigin source_origin = 7;
+  UsageTokenBuckets tokens = 8;
+  int64 cost_usd_micros = 9;
+  UsageCostSource cost_source = 10;
+  int64 priced_tokens = 11;
+  int64 total_tokens = 12;
+  int64 turn_count = 13;
+  int64 subagent_tokens = 14;
+  int64 zero_cache_turns = 15;
+  int64 cache_savings_usd_micros = 16;
+  int64 credits_amount_micros = 17;
+  string credits_unit = 18;
+  int64 overage_tokens = 19;
+}
+
+message QueryUsageOverviewRequest {
+  UsageFilter filter = 1;
+  // Also return the immediately preceding equal-length period totals for delta display.
+  bool include_prior_period = 2;
+  // Return event-level dedup digests when multi-Worker shared-FS overlap is detected.
+  bool include_dedup_digests = 3;
+  // When true alongside include_dedup_digests, omit hourly buckets, accounts, session counts,
+  // and session keys so multi-Worker second-pass dedup RPCs avoid repeating rollup queries.
+  bool digests_only = 4;
+}
+
+message QueryUsageOverviewResponse {
+  repeated UsageHourlyBucket buckets = 1;
+  repeated UsageAccount accounts = 2;
+  int64 distinct_sessions = 3;
+  int64 distinct_subagent_runs = 4;
+  int64 prior_period_total_tokens = 5;
+  int64 prior_period_cost_usd_micros = 6;
+  int32 retention_days = 7;
+  string generated_at = 8;
+  // Distinct "<provider>:<agent_session_id>" keys across both LEAPMUX_LIVE and NATIVE_SCAN
+  // in the queried window (plus the immediately preceding prior period when include_prior_period
+  // is true; populated when scope != LEAPMUX_ONLY) for shared-FS overlap detection.
+  repeated string session_keys = 9;
+  // Populated only when QueryUsageOverviewRequest.include_dedup_digests is true.
+  repeated UsageEventDedupDigest dedup_digests = 10;
+  // Populated only when both include_prior_period and include_dedup_digests are true.
+  repeated UsagePriorDedupDigest prior_period_dedup_digests = 11;
+}
+
+message UsageEventDedupDigest {
+  AgentProvider agent_provider = 1;
+  string dedup_key = 2;
+  string utc_hour_bucket = 3;
+  string account_id = 4;
+  string model_id = 5;
+  string workspace_hint = 6;
+  string working_dir = 7;
+  UsageSourceOrigin source_origin = 8;
+  string agent_session_id = 9;
+  bool is_subagent = 10;
+  bool zero_cache_turn = 11;
+  UsageTokenBuckets tokens = 12;
+  int64 cost_usd_micros = 13;
+  UsageCostSource cost_source = 14;
+  int64 priced_tokens = 15;
+  int64 cache_savings_usd_micros = 16;
+  int64 credits_amount_micros = 17;
+  string credits_unit = 18;
+  string parent_session_id = 19;
+  bool is_overage = 20;
+}
+
+message UsagePriorDedupDigest {
+  AgentProvider agent_provider = 1;
+  string dedup_key = 2;
+  int64 total_tokens = 3;
+  int64 cost_usd_micros = 4;
+  UsageSourceOrigin source_origin = 5;
+}
+
+message UsageSessionSummary {
+  string agent_session_id = 1;
+  string agent_id = 2;
+  AgentProvider agent_provider = 3;
+  UsageSourceOrigin source_origin = 4;
+  string title = 5;
+  string primary_model_id = 6;
+  string account_id = 7;
+  string working_dir = 8;
+  string workspace_hint = 9;
+  bool is_live_tab = 10;
+  int64 turn_count = 11;
+  int64 subagent_count = 12;
+  UsageTokenBuckets tokens = 13;
+  int64 cost_usd_micros = 14;
+  UsageCostSource cost_source = 15;
+  int64 credits_amount_micros = 16;
+  string credits_unit = 17;
+  string first_occurred_at = 18;
+  string last_occurred_at = 19;
+  int64 overage_tokens = 20;
+}
+
+message QueryUsageSessionsRequest {
+  UsageFilter filter = 1;
+  int32 limit = 2;
+  string cursor = 3;
+  string search_query = 4;
+}
+
+message QueryUsageSessionsResponse {
+  repeated UsageSessionSummary sessions = 1;
+  string next_cursor = 2;
+}
+
+message UsageTurnEvent {
+  string id = 1;
+  AgentProvider agent_provider = 2;
+  string dedup_key = 3;
+  UsageSourceOrigin source_origin = 4;
+  string agent_id = 5;
+  string agent_session_id = 6;
+  string parent_session_id = 7;
+  string subagent_role = 8;
+  string account_id = 9;
+  string model_id = 10;
+  string serving_model_id = 11;
+  string occurred_at = 12;
+  UsageTokenBuckets tokens = 13;
+  int64 cost_usd_micros = 14;
+  UsageCostSource cost_source = 15;
+  int64 credits_amount_micros = 16;
+  string credits_unit = 17;
+  int64 latency_ms = 18;
+  int64 ttft_ms = 19;
+  bool is_overage = 20;
+}
+
+message QueryUsageSessionTurnsRequest {
+  AgentProvider agent_provider = 1;
+  string agent_session_id = 2;
+}
+
+message QueryUsageSessionTurnsResponse {
+  repeated UsageTurnEvent turns = 1;
+}
+
+message UsageQuotaSnapshot {
+  AgentProvider agent_provider = 1;
+  string account_id = 2;
+  string bucket_key = 3;
+  UsageQuotaPrimitive primitive_kind = 4;
+  string label = 5;
+  string rate_limit_type = 6;
+  optional double utilization = 7;
+  int64 amount_used_micros = 8;
+  int64 amount_limit_micros = 9;
+  string amount_currency = 10;
+  UsageQuotaStatus status = 11;
+  string resets_at = 12;
+  string resets_on = 13;
+  bool is_using_overage = 14;
+  UsageQuotaProvenance source_provenance = 15;
+  int64 window_duration_secs = 16;
+  string observed_at = 17;
+  int32 banked_resets = 18;
+  optional int64 amount_remaining_micros = 19;
+  bool is_unlimited = 20;
+}
+
+message ListUsageQuotasRequest {
+  repeated AgentProvider providers = 1;
+}
+
+message ListUsageQuotasResponse {
+  repeated UsageQuotaSnapshot snapshots = 1;
+  repeated UsageAccount accounts = 2;
+  repeated UsageBurningTab burning_tabs = 3;
+  repeated UsageScheduledRetry scheduled_retries = 4;
+}
+
+message RefreshUsageQuotasRequest {
+  repeated AgentProvider providers = 1;
+  // Bypass the 5-minute TTL cache when true (still honors provider retryAt).
+  bool force = 2;
+}
+
+message RefreshUsageQuotasResponse {
+  repeated UsageQuotaSnapshot snapshots = 1;
+  repeated UsageAccount accounts = 2;
+  repeated UsageQuotaRefreshStatus provider_statuses = 3;
+  repeated UsageBurningTab burning_tabs = 4;
+  repeated UsageScheduledRetry scheduled_retries = 5;
+}
+
+message UsageQuotaRefreshStatus {
+  AgentProvider agent_provider = 1;
+  bool served_from_cache = 2;
+  string retry_after = 3;
+  string error_message = 4;
+}
+
+message UsageBurningTab {
+  string agent_id = 1;
+  string title = 2;
+  AgentProvider agent_provider = 3;
+  string account_identity_key = 4;
+  string model_id = 5;
+  string working_dir = 6;
+  string workspace_hint = 7;
+  int64 tokens_per_min = 8;
+  optional double context_percent = 9;
+  int64 context_tokens = 10;
+  int64 context_window = 11;
+  double cache_hit_percent = 12;
+  int64 session_window_tokens = 13;
+  bool active_turn = 14;
+}
+
+message UsageScheduledRetry {
+  string agent_id = 1;
+  string input_id = 2;
+  string title = 3;
+  AgentProvider agent_provider = 4;
+  string account_identity_key = 5;
+  string scheduled_at = 6;
+  string reason = 7;
+}
+
+message UsageQuotaStateLevel {
+  repeated UsageQuotaSnapshot snapshots = 1;
+  repeated UsageAccount accounts = 2;
+}
+
+message UsageLiveActivityLevel {
+  repeated UsageBurningTab burning_tabs = 1;
+  repeated UsageScheduledRetry scheduled_retries = 2;
+}
+
+message UsagePriceOverride {
+  string model_pattern = 1;
+  string alias_target = 2;
+  int64 input_usd_per_mtok_micros = 3;
+  int64 cache_read_usd_per_mtok_micros = 4;
+  int64 cache_write_usd_per_mtok_micros = 5;
+  int64 output_usd_per_mtok_micros = 6;
+  int64 reasoning_usd_per_mtok_micros = 7;
+  string updated_at = 8;
+}
+
+message ListUsagePriceOverridesRequest {}
+message ListUsagePriceOverridesResponse {
+  repeated UsagePriceOverride overrides = 1;
+  string catalog_version = 2;
+}
+
+message SetUsagePriceOverrideRequest {
+  UsagePriceOverride override = 1;
+  bool delete = 2;
+}
+message SetUsagePriceOverrideResponse {
+  repeated UsagePriceOverride overrides = 1;
+}
+
+message UsageProviderScanStatus {
+  AgentProvider agent_provider = 1;
+  UsageScanConsent consent = 2;
+  string last_scanned_at = 3;
+  string last_error = 4;
+  bool scan_in_progress = 5;
+}
+
+message GetUsageConfigRequest {}
+message GetUsageConfigResponse {
+  int32 retention_days = 1;
+  repeated UsageProviderScanStatus provider_scans = 2;
+}
+
+message UpdateUsageConfigRequest {
+  optional int32 retention_days = 1;
+  repeated UsageProviderScanConsentUpdate scan_consents = 2;
+  bool trigger_scan_now = 3;
+}
+
+message UsageProviderScanConsentUpdate {
+  AgentProvider agent_provider = 1;
+  UsageScanConsent consent = 2;
+}
+
+message UpdateUsageConfigResponse {
+  int32 retention_days = 1;
+  repeated UsageProviderScanStatus provider_scans = 2;
+}

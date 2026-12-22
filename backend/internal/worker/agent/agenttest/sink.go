@@ -203,6 +203,15 @@ type Sink struct {
 	// retractedKeys holds the eviction receipts: a retained key never reinserts.
 	retractedKeys map[nativeMessageIdentity]struct{}
 	retractions   []MessageRetraction
+	usageRecords  []agent.UsageRecord
+	usageAccounts []agent.UsageAccountInfo
+	usageQuotas   []RecordedUsageQuota
+}
+
+// RecordedUsageQuota records one RecordUsageQuota call on Sink.
+type RecordedUsageQuota struct {
+	AccountIdentityKey string
+	Observations       []agent.UsageQuotaObservation
 }
 
 type nativeMessageIdentity struct{ sessionID, key string }
@@ -2586,6 +2595,55 @@ func (sink *Sink) ReserveTranscriptOutput(queue *agent.OutputQueue, writes ...ag
 
 func (sink *Sink) ValidateTranscriptOutput(ticket *agent.OutputTicket) error {
 	return agent.ValidateTranscriptOutputTicket(ticket)
+}
+
+func (s *Sink) RecordUsage(record agent.UsageRecord) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.usageRecords = append(s.usageRecords, record)
+}
+
+func (s *Sink) RecordUsageAccount(account agent.UsageAccountInfo) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.usageAccounts = append(s.usageAccounts, account)
+}
+
+func (s *Sink) RecordUsageQuota(accountIdentityKey string, observations []agent.UsageQuotaObservation) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.usageQuotas = append(s.usageQuotas, RecordedUsageQuota{
+		AccountIdentityKey: accountIdentityKey,
+		Observations:       slices.Clone(observations),
+	})
+}
+
+// UsageRecords returns every recorded UsageRecord in order.
+func (s *Sink) UsageRecords() []agent.UsageRecord {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.usageRecords)
+}
+
+// UsageAccounts returns every recorded UsageAccountInfo in order.
+func (s *Sink) UsageAccounts() []agent.UsageAccountInfo {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.usageAccounts)
+}
+
+// UsageQuotas returns every recorded RecordUsageQuota call in order.
+func (s *Sink) UsageQuotas() []RecordedUsageQuota {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([]RecordedUsageQuota, len(s.usageQuotas))
+	for i, q := range s.usageQuotas {
+		out[i] = RecordedUsageQuota{
+			AccountIdentityKey: q.AccountIdentityKey,
+			Observations:       slices.Clone(q.Observations),
+		}
+	}
+	return out
 }
 
 func (owner *testTranscriptOwner) IsTranscriptFrameCurrent() bool {

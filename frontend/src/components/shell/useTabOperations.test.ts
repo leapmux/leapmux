@@ -207,6 +207,7 @@ vi.mock('~/api/workerRpc', () => ({
         artifact: TabType.ARTIFACT,
         artifactLibrary: TabType.ARTIFACTS,
         browser: TabType.BROWSER,
+        usage: TabType.USAGE,
       } as const
       const kind = request.payload?.kind.case
       const type = kind === undefined

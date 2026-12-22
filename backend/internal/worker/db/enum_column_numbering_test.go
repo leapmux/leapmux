@@ -63,8 +63,8 @@ func integerEnumColumns() []integerEnumColumn {
 	providers := providerOrdinals()
 	return []integerEnumColumn{
 		{"tab_creations.state", "UPDATE tab_creations SET state = ?", "SELECT typeof(state), state FROM tab_creations", 1, 6, nil, false},
-		{"tab_creations.tab_type", "UPDATE tab_creations SET tab_type = ?", "SELECT typeof(tab_type), tab_type FROM tab_creations", 1, int64(leapmuxv1.TabType_TAB_TYPE_BROWSER), nil, false},
-		{"worker_tab_payloads.tab_type", "UPDATE worker_tab_payloads SET tab_type = ?", "SELECT typeof(tab_type), tab_type FROM worker_tab_payloads", int64(leapmuxv1.TabType_TAB_TYPE_FILE), int64(leapmuxv1.TabType_TAB_TYPE_BROWSER), nil, false},
+		{"tab_creations.tab_type", "UPDATE tab_creations SET tab_type = ?", "SELECT typeof(tab_type), tab_type FROM tab_creations", 1, int64(leapmuxv1.TabType_TAB_TYPE_USAGE), nil, false},
+		{"worker_tab_payloads.tab_type", "UPDATE worker_tab_payloads SET tab_type = ?", "SELECT typeof(tab_type), tab_type FROM worker_tab_payloads", int64(leapmuxv1.TabType_TAB_TYPE_FILE), int64(leapmuxv1.TabType_TAB_TYPE_USAGE), nil, false},
 		{"artifact_snapshots.kind", "UPDATE artifact_snapshots SET kind = ?", "SELECT typeof(kind), kind FROM artifact_snapshots", 1, int64(leapmuxv1.ArtifactKind_ARTIFACT_KIND_PDF), nil, false},
 		{"artifact_snapshot_provenance.capture_kind", "UPDATE artifact_snapshot_provenance SET capture_kind = ?", "SELECT typeof(capture_kind), capture_kind FROM artifact_snapshot_provenance", 1, int64(leapmuxv1.ArtifactBrowserCaptureKind_ARTIFACT_BROWSER_CAPTURE_KIND_VIEWPORT_MATRIX), nil, false},
 		{"artifact_snapshots.content_compression", fmt.Sprintf("UPDATE artifact_snapshots SET content_compression = ?1, uncompressed_size = CASE WHEN ?1 = %d THEN 2 ELSE 1 END", leapmuxv1.ContentCompression_CONTENT_COMPRESSION_ZSTD), "SELECT typeof(content_compression), content_compression FROM artifact_snapshots", int64(leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE), int64(leapmuxv1.ContentCompression_CONTENT_COMPRESSION_ZSTD), nil, false},
@@ -109,6 +109,21 @@ func integerEnumColumns() []integerEnumColumn {
 		{"ssh_hosts.transport_mode", "UPDATE ssh_hosts SET transport_mode = ?", "SELECT typeof(transport_mode), transport_mode FROM ssh_hosts", 1, 3, nil, false},
 		{"tab_attention.tab_type", "UPDATE tab_attention SET tab_type = ?", "SELECT typeof(tab_type), tab_type FROM tab_attention", 1, 2, []int64{1, 2}, false},
 		{"tab_attention.attention_kind", "UPDATE tab_attention SET attention_kind = ?1, attention_seq = CASE WHEN ?1 IS NULL THEN 0 ELSE 1 END, ack_seq = 0, occurred_at = CASE WHEN ?1 IS NULL THEN NULL ELSE '2026-01-01T00:00:00.000Z' END", "SELECT typeof(attention_kind), attention_kind FROM tab_attention", 1, 5, nil, true},
+		{"usage_accounts.agent_provider", "UPDATE usage_accounts SET agent_provider = ?", "SELECT typeof(agent_provider), agent_provider FROM usage_accounts", 1, slices.Max(providers), providers, false},
+		{"usage_events.agent_provider", "UPDATE usage_events SET agent_provider = ?", "SELECT typeof(agent_provider), agent_provider FROM usage_events", 1, slices.Max(providers), providers, false},
+		{"usage_events.source_origin", "UPDATE usage_events SET source_origin = ?", "SELECT typeof(source_origin), source_origin FROM usage_events", 1, 2, nil, false},
+		{"usage_events.cost_source", "UPDATE usage_events SET cost_source = ?", "SELECT typeof(cost_source), cost_source FROM usage_events", 1, 6, nil, false},
+		{"usage_hourly_rollups.agent_provider", "UPDATE usage_hourly_rollups SET agent_provider = ?", "SELECT typeof(agent_provider), agent_provider FROM usage_hourly_rollups", 1, slices.Max(providers), providers, false},
+		{"usage_hourly_rollups.source_origin", "UPDATE usage_hourly_rollups SET source_origin = ?", "SELECT typeof(source_origin), source_origin FROM usage_hourly_rollups", 1, 2, nil, false},
+		{"usage_hourly_rollups.cost_source", "UPDATE usage_hourly_rollups SET cost_source = ?", "SELECT typeof(cost_source), cost_source FROM usage_hourly_rollups", 1, 6, nil, false},
+		{"usage_quota_snapshots.agent_provider", "UPDATE usage_quota_snapshots SET agent_provider = ?", "SELECT typeof(agent_provider), agent_provider FROM usage_quota_snapshots", 1, slices.Max(providers), providers, false},
+		{"usage_quota_snapshots.primitive_kind", "UPDATE usage_quota_snapshots SET primitive_kind = ?", "SELECT typeof(primitive_kind), primitive_kind FROM usage_quota_snapshots", 1, 3, nil, false},
+		{"usage_quota_snapshots.status", "UPDATE usage_quota_snapshots SET status = ?", "SELECT typeof(status), status FROM usage_quota_snapshots", 1, 4, nil, false},
+		{"usage_quota_snapshots.source_provenance", "UPDATE usage_quota_snapshots SET source_provenance = ?", "SELECT typeof(source_provenance), source_provenance FROM usage_quota_snapshots", 1, 5, nil, false},
+		{"usage_scan_cursors.agent_provider", "UPDATE usage_scan_cursors SET agent_provider = ?", "SELECT typeof(agent_provider), agent_provider FROM usage_scan_cursors", 1, slices.Max(providers), providers, false},
+		{"usage_provider_scan_prefs.agent_provider", "UPDATE usage_provider_scan_prefs SET agent_provider = ?", "SELECT typeof(agent_provider), agent_provider FROM usage_provider_scan_prefs", 1, slices.Max(providers), providers, false},
+		{"usage_provider_scan_prefs.consent", "UPDATE usage_provider_scan_prefs SET consent = ?", "SELECT typeof(consent), consent FROM usage_provider_scan_prefs", 1, 3, nil, false},
+		{"usage_quota_refresh_state.agent_provider", "UPDATE usage_quota_refresh_state SET agent_provider = ?", "SELECT typeof(agent_provider), agent_provider FROM usage_quota_refresh_state", 1, slices.Max(providers), providers, false},
 	}
 }
 
@@ -140,6 +155,13 @@ func integerEnumStore(t *testing.T) *sql.DB {
 		"INSERT INTO ssh_hosts (id, owner_user_id, hub_url, target_hash, config_payload) VALUES ('enum-ssh', 'enum-user', 'https://hub.example', 'hash-1', '{}')",
 		"INSERT INTO provider_option_catalogs (agent_provider) VALUES (1)",
 		"INSERT INTO tab_attention (tab_id, tab_type, attention_seq, ack_seq, attention_kind, occurred_at) VALUES ('enum-attn', 1, 1, 0, 1, '2026-01-01T00:00:00.000Z')",
+		"INSERT INTO usage_accounts (id, agent_provider, identity_key) VALUES ('enum-usage-acct', 1, 'claude:enum')",
+		"INSERT INTO usage_events (id, agent_provider, dedup_key, source_origin, occurred_at, cost_source) VALUES ('enum-usage-evt', 1, 'enum-dedup', 1, '2026-01-01T00:00:00.000Z', 5)",
+		"INSERT INTO usage_hourly_rollups (utc_hour_bucket, agent_provider, source_origin, cost_source) VALUES ('2026-01-01T00:00:00Z', 1, 1, 5)",
+		"INSERT INTO usage_quota_snapshots (agent_provider, account_id, bucket_key, primitive_kind, status, source_provenance, observed_at) VALUES (1, '', 'five_hour', 1, 1, 1, '2026-01-01T00:00:00.000Z')",
+		"INSERT INTO usage_scan_cursors (agent_provider, source_path) VALUES (1, '/tmp/enum.jsonl')",
+		"INSERT INTO usage_provider_scan_prefs (agent_provider, consent) VALUES (1, 1)",
+		"INSERT INTO usage_quota_refresh_state (agent_provider) VALUES (1)",
 	} {
 		_, err := store.ExecContext(t.Context(), statement)
 		require.NoError(t, err)
@@ -596,6 +618,54 @@ func TestEnumColumnChecksMatchTheirProtoRanges(t *testing.T) {
 			lastAccepted: int32(leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_INPUT),
 			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.TabAttentionKind_name),
 		},
+		{
+			column:       "usage_events.source_origin",
+			check:        "CHECK (source_origin BETWEEN 1 AND 2)",
+			lastAccepted: int32(leapmuxv1.UsageSourceOrigin_USAGE_SOURCE_ORIGIN_NATIVE_SCAN),
+			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.UsageSourceOrigin_name),
+		},
+		{
+			column:       "usage_events.cost_source",
+			check:        "CHECK (cost_source BETWEEN 1 AND 6)",
+			lastAccepted: int32(leapmuxv1.UsageCostSource_USAGE_COST_SOURCE_CREDITS_ONLY),
+			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.UsageCostSource_name),
+		},
+		{
+			column:       "usage_hourly_rollups.source_origin",
+			check:        "CHECK (source_origin BETWEEN 1 AND 2)",
+			lastAccepted: int32(leapmuxv1.UsageSourceOrigin_USAGE_SOURCE_ORIGIN_NATIVE_SCAN),
+			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.UsageSourceOrigin_name),
+		},
+		{
+			column:       "usage_hourly_rollups.cost_source",
+			check:        "CHECK (cost_source BETWEEN 1 AND 6)",
+			lastAccepted: int32(leapmuxv1.UsageCostSource_USAGE_COST_SOURCE_CREDITS_ONLY),
+			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.UsageCostSource_name),
+		},
+		{
+			column:       "usage_quota_snapshots.primitive_kind",
+			check:        "CHECK (primitive_kind BETWEEN 1 AND 3)",
+			lastAccepted: int32(leapmuxv1.UsageQuotaPrimitive_USAGE_QUOTA_PRIMITIVE_PAYG_SPEND),
+			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.UsageQuotaPrimitive_name),
+		},
+		{
+			column:       "usage_quota_snapshots.status",
+			check:        "CHECK (status BETWEEN 1 AND 4)",
+			lastAccepted: int32(leapmuxv1.UsageQuotaStatus_USAGE_QUOTA_STATUS_UNKNOWN),
+			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.UsageQuotaStatus_name),
+		},
+		{
+			column:       "usage_quota_snapshots.source_provenance",
+			check:        "CHECK (source_provenance BETWEEN 1 AND 5)",
+			lastAccepted: int32(leapmuxv1.UsageQuotaProvenance_USAGE_QUOTA_PROVENANCE_REACTIVE_ERROR),
+			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.UsageQuotaProvenance_name),
+		},
+		{
+			column:       "usage_provider_scan_prefs.consent",
+			check:        "CHECK (consent BETWEEN 1 AND 3)",
+			lastAccepted: int32(leapmuxv1.UsageScanConsent_USAGE_SCAN_CONSENT_DECLINED),
+			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.UsageScanConsent_name),
+		},
 	} {
 		t.Run(c.column, func(t *testing.T) {
 			// Count rather than Contains: a CHECK that a second column copied
@@ -608,6 +678,14 @@ func TestEnumColumnChecksMatchTheirProtoRanges(t *testing.T) {
 				require.True(t, found)
 				assert.Equal(t, 1, strings.Count(snapshot, c.check))
 				declarations = before + after
+			} else if strings.HasPrefix(c.column, "usage_") {
+				table, _, found := strings.Cut(c.column, ".")
+				require.True(t, found)
+				_, after, found := strings.Cut(sql, "CREATE TABLE "+table+" (")
+				require.True(t, found, table)
+				body, _, found := strings.Cut(after, "\n);")
+				require.True(t, found, table)
+				declarations = body
 			}
 			assert.Equalf(t, 1, strings.Count(declarations, c.check),
 				"exactly one column must carry %q, and it is %s", c.check, c.column)
@@ -649,9 +727,16 @@ func TestAgentProviderColumnChecksMatchProto(t *testing.T) {
 	}
 	sql := statementsOfMigration(t)
 	for table, column := range map[string]string{
-		"agents":                   "agent_provider",
-		"agent_input_queue_items":  "sender_provider",
-		"provider_option_catalogs": "agent_provider",
+		"agents":                    "agent_provider",
+		"agent_input_queue_items":   "sender_provider",
+		"provider_option_catalogs":  "agent_provider",
+		"usage_accounts":            "agent_provider",
+		"usage_events":              "agent_provider",
+		"usage_hourly_rollups":      "agent_provider",
+		"usage_quota_snapshots":     "agent_provider",
+		"usage_scan_cursors":        "agent_provider",
+		"usage_provider_scan_prefs": "agent_provider",
+		"usage_quota_refresh_state": "agent_provider",
 	} {
 		_, after, found := strings.Cut(sql, "CREATE TABLE "+table+" (")
 		require.True(t, found, table)
@@ -819,8 +904,8 @@ func TestTabCreationEnumColumnsMatchProto(t *testing.T) {
 	require.True(t, found)
 	assert.Contains(t, declaration, "CHECK (state BETWEEN 1 AND 6)")
 	assert.Equal(t, int32(6), lastDeclaredOrdinal(t, leapmuxv1.TabCreationState_name))
-	assert.Contains(t, declaration, "CHECK (tab_type BETWEEN 1 AND 7)")
-	assert.Equal(t, int32(7), lastDeclaredOrdinal(t, leapmuxv1.TabType_name))
+	assert.Contains(t, declaration, "CHECK (tab_type BETWEEN 1 AND 8)")
+	assert.Equal(t, int32(8), lastDeclaredOrdinal(t, leapmuxv1.TabType_name))
 	assert.Contains(t, declaration, "CHECK (cancel_action BETWEEN 1 AND 2)")
 	assert.Equal(t, int32(2), lastDeclaredOrdinal(t, leapmuxv1.WorktreeAction_name))
 	assert.Contains(t, declaration, "CHECK (cancel_mode BETWEEN 1 AND 3)")
@@ -914,6 +999,7 @@ func TestWorkerTabPayloadTypesMatchThePayloadKinds(t *testing.T) {
 		int64(leapmuxv1.TabType_TAB_TYPE_ARTIFACT),
 		int64(leapmuxv1.TabType_TAB_TYPE_ARTIFACTS),
 		int64(leapmuxv1.TabType_TAB_TYPE_BROWSER),
+		int64(leapmuxv1.TabType_TAB_TYPE_USAGE),
 	}, kinds)
 
 	data, err := os.ReadFile(workerMigration)
@@ -922,7 +1008,7 @@ func TestWorkerTabPayloadTypesMatchThePayloadKinds(t *testing.T) {
 	require.True(t, found)
 	declaration, _, found := strings.Cut(suffix, "\n);")
 	require.True(t, found)
-	assert.Contains(t, declaration, "CHECK (tab_type BETWEEN 3 AND 7)")
+	assert.Contains(t, declaration, "CHECK (tab_type BETWEEN 3 AND 8)")
 
 	store := integerEnumStore(t)
 	var admitted []int64
@@ -1069,10 +1155,14 @@ func TestTabLocationsPayloadFilterMatchesProtoOrdinals(t *testing.T) {
 		"INSERT INTO worker_tab_payloads (user_id, tab_id, tab_type, working_dir, payload) VALUES ('user', 'browser-tab', ?, '/repo', X'')",
 		leapmuxv1.TabType_TAB_TYPE_BROWSER)
 	require.NoError(t, err)
+	_, err = store.ExecContext(t.Context(),
+		"INSERT INTO worker_tab_payloads (user_id, tab_id, tab_type, working_dir, payload) VALUES ('user', 'usage-tab', ?, '/repo', X'')",
+		leapmuxv1.TabType_TAB_TYPE_USAGE)
+	require.NoError(t, err)
 
 	var nonGitCount int
 	require.NoError(t, store.QueryRowContext(t.Context(),
-		"SELECT COUNT(*) FROM tab_locations WHERE tab_id IN ('img-tab', 'art-tab', 'lib-tab')").Scan(&nonGitCount))
+		"SELECT COUNT(*) FROM tab_locations WHERE tab_id IN ('img-tab', 'art-tab', 'lib-tab', 'usage-tab')").Scan(&nonGitCount))
 	assert.Equal(t, 0, nonGitCount)
 
 	var browserCount int

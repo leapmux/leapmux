@@ -157,6 +157,9 @@ func (a *Agent) configure(opts agent.Options) acp.Hooks {
 		} else if result.StopReason == contracts.ACPStopReasonEndTurn {
 			a.clearUsageLimit()
 		}
+		if !a.IsDiscardingOutput() {
+			a.recordPromptUsage(result)
+		}
 		a.retryResolution.Reset()
 		// Every prompt end clears a live compaction: a native end frame
 		// usually arrived first, and a stop or a failure never gets one.

@@ -187,10 +187,13 @@ export function buildWorktreeTabReview(
 /**
  * Whether a tab type participates in Git worktree/checkout inspection and
  * live-process busy confirmation on close. Viewer-only tabs (`ARTIFACT`,
- * `ARTIFACTS`, `IMAGE`) never own a worktree or running process.
+ * `ARTIFACTS`, `IMAGE`, `USAGE`) never own a worktree or running process.
  */
 export function tabParticipatesInCheckoutClose(type: TabType): boolean {
-  return type !== TabType.ARTIFACT && type !== TabType.ARTIFACTS && type !== TabType.IMAGE
+  return type !== TabType.ARTIFACT
+    && type !== TabType.ARTIFACTS
+    && type !== TabType.IMAGE
+    && type !== TabType.USAGE
 }
 
 export async function inspectCheckoutSet(tabs: readonly Tab[], prepareCheckoutActions: boolean) {

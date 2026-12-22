@@ -155,6 +155,8 @@ export const KEY_SIDEBAR = 'sidebar'
 export const KEY_EXPANDED_WORKSPACES = 'expandedWorkspaces'
 /** Collapsed worker IDs in the Workers sidebar section per account. */
 export const KEY_COLLAPSED_WORKERS = 'collapsed-workers'
+/** User-confirmed cross-Worker usage account identity links per account. See usage.store. */
+export const KEY_USAGE_ACCOUNT_LINKS = 'usage-account-links'
 
 /** Dynamic key prefixes — single source of truth for all consumers. */
 export const PREFIX_EDITOR_DRAFT = 'editor-draft:'
@@ -172,6 +174,8 @@ export const PREFIX_TILE_ACTIVE_TABS = 'tileActiveTabs:'
 export const PREFIX_FOCUSED_TILE = 'focusedTile:'
 export const PREFIX_TAB_TREE = 'tabTree:'
 export const PREFIX_DIRECTORY_TREE_EXPANDED = 'directory-tree-expanded:'
+/** Offline per-Worker usage overview and quota cache (`<workerId>`). See usage.store. */
+export const PREFIX_USAGE_WORKER_CACHE = 'usage-worker-cache:'
 
 /** sessionStorage dynamic key prefixes. */
 export const PREFIX_FILE_SCROLL = 'fileScroll:'
@@ -622,6 +626,24 @@ export const LOCAL_KEY_SPECS = {
     scope: 'account',
     ttlMs: 30 * DAY_MS,
     access: 'sync',
+  },
+  // User-confirmed links merging two Worker account identities into one quota
+  // pool. `sync` so `usage.store` reads links synchronously inside reactive
+  // memos without flashing unmerged quota bars.
+  [KEY_USAGE_ACCOUNT_LINKS]: {
+    match: 'exact',
+    scope: 'account',
+    ttlMs: YEAR_MS,
+    access: 'sync',
+  },
+  // Cached per-Worker usage overview and quota snapshots for offline display.
+  // `async` because the family is unbounded (one entry per Worker) and loaded
+  // asynchronously during store hydration.
+  [PREFIX_USAGE_WORKER_CACHE]: {
+    match: 'prefix',
+    scope: 'account',
+    ttlMs: 30 * DAY_MS,
+    access: 'async',
   },
 } as const satisfies Record<string, LocalKeySpec>
 

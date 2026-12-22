@@ -198,6 +198,8 @@ type HTTPStatusError struct {
 	Path       string
 	StatusCode int
 	Status     string
+	// RetryAfter is the raw Retry-After response header, when present.
+	RetryAfter string
 	// Body is the start of the reply body, which holds the server's reason.
 	Body string
 }
@@ -208,6 +210,12 @@ func (e *HTTPStatusError) Error() string {
 	}
 	return fmt.Sprintf("%s %s: %s: %s", e.Method, e.Path, e.Status, e.Body)
 }
+
+// HTTPStatusCode returns the HTTP status code for cross-package inspection.
+func (e *HTTPStatusError) HTTPStatusCode() int { return e.StatusCode }
+
+// HTTPRetryAfter returns the raw Retry-After header for cross-package inspection.
+func (e *HTTPStatusError) HTTPRetryAfter() string { return e.RetryAfter }
 
 // IsHTTPStatus reports whether err is an HTTPStatusError with the given code.
 func IsHTTPStatus(err error, code int) bool {
@@ -402,6 +410,7 @@ func checkStatus(method, path string, response *http.Response) error {
 		Path:       path,
 		StatusCode: response.StatusCode,
 		Status:     response.Status,
+		RetryAfter: strings.TrimSpace(response.Header.Get("Retry-After")),
 		Body:       strings.TrimSpace(string(excerpt)),
 	}
 }

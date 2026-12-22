@@ -660,6 +660,24 @@ func (s *resumeServices) CancelServerErrorRetry() {
 	}
 }
 
+func (s *resumeServices) RecordUsage(record UsageRecord) {
+	if dest := s.admittedServices(false); dest != nil {
+		dest.RecordUsage(record)
+	}
+}
+
+func (s *resumeServices) RecordUsageAccount(account UsageAccountInfo) {
+	if dest := s.admittedServices(false); dest != nil {
+		dest.RecordUsageAccount(account)
+	}
+}
+
+func (s *resumeServices) RecordUsageQuota(accountIdentityKey string, observations []UsageQuotaObservation) {
+	if dest := s.admittedServices(false); dest != nil {
+		dest.RecordUsageQuota(accountIdentityKey, observations)
+	}
+}
+
 func (s *resumeServices) PersistPreparedMessage(source leapmuxv1.MessageSource, template MessageContent, span SpanInfo, prepare func() []byte) error {
 	if dest := s.admittedServices(true); dest != nil {
 		writer := preparedTranscriptWriterFor(dest)

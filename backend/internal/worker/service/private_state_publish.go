@@ -748,6 +748,8 @@ func privateDomainAllowed(caller channel.Caller, domain leapmuxv1.WorkerStateDom
 		return caller.Allows(leapmuxv1.Scope_SCOPE_GIT_READ)
 	case leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_ARTIFACTS:
 		return isDirectArtifactCaller(caller) && caller.Allows(leapmuxv1.Scope_SCOPE_ARTIFACT_READ)
+	case leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_USAGE:
+		return caller.Allows(leapmuxv1.Scope_SCOPE_AGENT_READ)
 	default:
 		return false
 	}
@@ -834,6 +836,9 @@ func stateUpdateVisible(caller channel.Caller, u *leapmuxv1.WorkerStateUpdate) b
 		return callerMaySeeCloseOutcome(caller, v.TabCloseFinished)
 	case *leapmuxv1.WorkerStateUpdate_ArtifactRevisionSubscriptionReady:
 		return isDirectArtifactCaller(caller) && caller.Allows(leapmuxv1.Scope_SCOPE_ARTIFACT_READ)
+	case *leapmuxv1.WorkerStateUpdate_UsageQuota,
+		*leapmuxv1.WorkerStateUpdate_UsageLiveActivity:
+		return caller.Allows(leapmuxv1.Scope_SCOPE_AGENT_READ)
 	default:
 		return false
 	}
@@ -1246,6 +1251,25 @@ func (svc *Service) buildPrivateEventsSnapshot(
 		appendUpdate(&leapmuxv1.WorkerStateUpdate{
 			Update: &leapmuxv1.WorkerStateUpdate_ArtifactRevisionSubscriptionReady{
 				ArtifactRevisionSubscriptionReady: &leapmuxv1.ArtifactRevisionSubscriptionReady{},
+			},
+		})
+	}
+
+	// Usage quotas and live activity (SQLite + in-memory LiveTracker only; zero subprocesses).
+	if wantDomain(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_USAGE) && svc.Usage != nil {
+		captureVersions(leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_USAGE)
+		quotaLevel, err := svc.Usage.CurrentQuotaStateLevel(ctx)
+		if err != nil {
+			return failSnapshot("snapshot usage quotas", err)
+		}
+		appendUpdate(&leapmuxv1.WorkerStateUpdate{
+			Update: &leapmuxv1.WorkerStateUpdate_UsageQuota{
+				UsageQuota: quotaLevel,
+			},
+		})
+		appendUpdate(&leapmuxv1.WorkerStateUpdate{
+			Update: &leapmuxv1.WorkerStateUpdate_UsageLiveActivity{
+				UsageLiveActivity: svc.Usage.CurrentLiveActivityLevel(),
 			},
 		})
 	}

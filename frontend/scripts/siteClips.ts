@@ -225,7 +225,7 @@ export async function captureBrowserTabClip(
         await chooseBrowserPickOwner(page, popover, agentId, click)
         const note = popover.getByTestId('browser-pick-note')
         await click(note)
-        await note.fill(BROWSER_PICK_TURN.note)
+        await recorder.pressSequentially(note, BROWSER_PICK_TURN.note, 28)
         await recorder.wait(1000)
 
         const send = popover.getByTestId('browser-pick-send')
@@ -1215,9 +1215,21 @@ export async function captureInputQueueClip(
           settleMs: 750,
         })
 
-        // Move the new prompt ahead of the README prompt, then edit it. Both steps change only the
+        // Drag the new prompt ahead of the README prompt, then edit it. Both steps change only the
         // prompt that this take added, so deleting that prompt below restores the queue of the next take.
-        await recorder.clickLocator(addedRow.getByRole('button', { name: 'Move Up', exact: true }))
+        const readmeRow = queuedInputRow(p, 'README.md').filter({ visible: true }).first()
+        const [addedBox, readmeBox] = await Promise.all([
+          requireBox(addedRow, 'newly queued prompt row'),
+          requireBox(readmeRow, 'README queued prompt row'),
+        ])
+        const dragX = addedBox.x + Math.min(addedBox.width * 0.35, 160)
+        await recorder.drag(
+          dragX,
+          addedBox.y + addedBox.height / 2,
+          dragX,
+          readmeBox.y + readmeBox.height * 0.35,
+          550,
+        )
         await waitFor('the new prompt moves ahead of the README prompt', async () => {
           const text = await queueRoot.textContent() ?? ''
           return text.includes(QUEUE_CLIP_PROMPT) && text.indexOf(QUEUE_CLIP_PROMPT) < text.indexOf('README.md')
@@ -1448,5 +1460,124 @@ export async function captureTranscriptNavigationClip(
   }
   finally {
     await deleteWorkspaceViaAPI(hubUrl, adminToken, wsNav).catch(() => {})
+  }
+}
+
+/**
+ * The Usage & Limits clip: starts on the Usage Overview dashboard with the sidebar Usage meters
+ * visible, toggles Cache Read off and back on to rescale the daily stacked bar chart, switches to
+ * Limits to inspect rolling quota windows and credit balances, expands a session in Sessions to
+ * inspect per-turn token buckets, opens the frosted sidebar quick popover, and returns cleanly to
+ * Overview for a seamless loop.
+ */
+export async function captureUsageDashboardClip(
+  videoBrowser: Browser,
+  hubUrl: string,
+  adminToken: string,
+  wsMain: string,
+  runDir: string,
+): Promise<void> {
+  if (!await hasFfmpeg())
+    return
+  for (const theme of ['light', 'dark'] as const) {
+    await recordThemeTake('usage-dashboard', theme, async ({ slowdown, workSuffix }) => {
+      const workDir = join(runDir, `clip-usage-${theme}${workSuffix}`)
+      const { ctx, page: p } = await openVideoPage(videoBrowser, hubUrl, adminToken, theme)
+      let usageTabOpened = false
+      try {
+        await p.goto('/', { waitUntil: 'domcontentloaded' })
+        const mainRow = p.locator(`[data-testid="workspace-item-${wsMain}"]:visible`).first()
+        await mainRow.waitFor({ state: 'visible', timeout: 25_000 })
+        if (await mainRow.getAttribute('data-active') !== 'true')
+          await mainRow.getByTestId('workspace-title').click()
+
+        // Collapse the Files sidebar so the Usage dashboard fills the center canvas cleanly.
+        const rightSidebar = p.getByTestId('sidebar-right')
+        await rightSidebar.first().waitFor({ state: 'attached', timeout: 5_000 })
+        const expandedRightSidebar = visibleOnly(rightSidebar).first()
+        if (await expandedRightSidebar.isVisible())
+          await p.keyboard.press(`${MOD_KEY}+Shift+BracketRight`)
+        await expandedRightSidebar.waitFor({ state: 'hidden', timeout: 5_000 })
+
+        // Wait for Claude, Codex, and OpenCode meters in the left sidebar Usage section.
+        const stripTrigger = p.locator('[data-testid="usage-sidebar-strip-trigger"]:visible').first()
+        await stripTrigger.waitFor({ state: 'visible', timeout: 15_000 })
+        await waitFor('usage sidebar strip populated with Claude, Codex, and OpenCode meters', async () => {
+          const text = await stripTrigger.textContent()
+          return Boolean(text && text.includes('Claude') && text.includes('Codex') && text.includes('OpenCode'))
+        }, 15_000)
+
+        // Open the Usage workspace tab in Overview mode before recording so Frame 0 / poster
+        // immediately showcases the Usage dashboard and multi-provider sidebar meters.
+        await p.keyboard.press(`${MOD_KEY}+u`)
+        usageTabOpened = true
+        const usageView = p.locator('[data-testid="usage-tab-view"]:visible').first()
+        await usageView.waitFor({ state: 'visible', timeout: 15_000 })
+
+        const modeGroup = usageView.getByRole('radiogroup', { name: 'Dashboard mode' })
+        await modeGroup.getByRole('radio', { name: 'Overview' }).click()
+        await waitFor('usage overview loaded for clip', async () => {
+          const hero = await usageView.getByTestId('usage-hero-value').textContent().catch(() => '')
+          const hasLimits = await usageView.getByTestId('usage-tightest-limits-strip').isVisible().catch(() => false)
+          return Boolean(hero && hero.trim() !== '' && hero.trim() !== '—' && hero.trim() !== '0' && hasLimits)
+        }, 15_000)
+
+        const outputs = clipOutputs('usage-dashboard', theme)
+        const overviewBtnBox = await requireBox(modeGroup.getByRole('radio', { name: 'Overview' }), 'usage overview mode radio')
+        const recorder = await startClipRecording(p, outputs, theme, workDir, 300, {
+          x: overviewBtnBox.x + overviewBtnBox.width / 2,
+          y: overviewBtnBox.y + overviewBtnBox.height / 2,
+        }, slowdown)
+        await recorder.wait(1200)
+
+        // Toggle Cache Read off to rescale the stacked chart for uncached input, output & reasoning,
+        // then restore it.
+        const cacheReadChip = usageView.locator('[data-testid="usage-stacked-chart"] [data-series="cacheRead"]:visible').first()
+        await recorder.clickLocator(cacheReadChip, 420)
+        await recorder.wait(1500)
+        await recorder.clickLocator(cacheReadChip, 340)
+        await recorder.wait(700)
+
+        // Switch to Limits mode to inspect rolling quota windows, pace ticks, and credit balance.
+        await recorder.clickLocator(modeGroup.getByRole('radio', { name: 'Limits' }), 420)
+        await usageView.getByTestId('usage-rolling-windows-grid').waitFor({ state: 'visible', timeout: 10_000 })
+        await recorder.wait(1900)
+
+        // Switch to Sessions mode and expand the first session to show per-turn token buckets.
+        await recorder.clickLocator(modeGroup.getByRole('radio', { name: 'Sessions' }), 360)
+        const firstSessionToggle = usageView.locator('[data-testid^="usage-session-toggle-"]:visible').first()
+        await firstSessionToggle.waitFor({ state: 'visible', timeout: 15_000 })
+        await recorder.wait(500)
+        await recorder.clickLocator(firstSessionToggle, 420)
+        await usageView.locator('[data-testid^="usage-session-turns-"]:visible table').first().waitFor({ state: 'visible', timeout: 15_000 })
+        await recorder.wait(1800)
+
+        // Open the frosted sidebar Usage Limits quick popover, then dismiss it and return to
+        // Overview so the clip loops smoothly back to Frame 0.
+        await recorder.clickLocator(stripTrigger, 480)
+        const quickPopover = p.locator('[data-testid="usage-quick-popover"]:visible').first()
+        await quickPopover.waitFor({ state: 'visible', timeout: 10_000 })
+        await recorder.wait(1800)
+        await p.keyboard.press('Escape')
+        await quickPopover.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
+        await recorder.wait(300)
+
+        await recorder.clickLocator(modeGroup.getByRole('radio', { name: 'Overview' }), 420)
+        await recorder.wait(1300)
+
+        await finishClipRecording(recorder, outputs)
+      }
+      finally {
+        if (usageTabOpened && !p.isClosed()) {
+          const usageTab = p.locator('[data-testid="tab"]:visible').filter({ hasText: 'Usage' }).first()
+          if (await usageTab.isVisible().catch(() => false)) {
+            await usageTab.locator('[data-testid="tab-close"]').click().catch(() => {})
+            await p.locator('[data-testid="usage-tab-view"]:visible').waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
+          }
+        }
+        await p.close().catch(() => {})
+        await ctx.close()
+      }
+    })
   }
 }

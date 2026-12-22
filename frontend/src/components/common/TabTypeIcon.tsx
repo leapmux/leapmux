@@ -1,6 +1,7 @@
 import type { Component } from 'solid-js'
 import type { IconSizeName } from '~/components/common/Icon'
 import type { Tab } from '~/stores/tab.types'
+import BarChart3 from 'lucide-solid/icons/chart-column'
 import CornerDownRight from 'lucide-solid/icons/corner-down-right'
 import FileChartColumn from 'lucide-solid/icons/file-chart-column'
 import FileText from 'lucide-solid/icons/file-text'
@@ -89,6 +90,9 @@ export const TabTypeIcon: Component<TabTypeIconProps> = (props) => {
       </Match>
       <Match when={props.tab.type === TabType.ARTIFACTS}>
         <Icon icon={Library} size={tokenSize()} {...classProps()} />
+      </Match>
+      <Match when={props.tab.type === TabType.USAGE}>
+        <Icon icon={BarChart3} size={tokenSize()} {...classProps()} />
       </Match>
       <Match when={props.tab.type === TabType.TERMINAL}>
         <span

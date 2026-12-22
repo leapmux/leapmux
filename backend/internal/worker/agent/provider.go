@@ -366,6 +366,13 @@ type Provider interface {
 	// into the runtime's own answer. A decision that does not answer the
 	// prompt fails with ErrInvalidControlDecision.
 	AnswerControlRequest(input ControlAnswerInput) (ControlAnswer, error)
+	// ScanUsageHistory incrementally scans this provider's native on-disk
+	// session transcripts or databases, emitting deduplicated UsageRecord and
+	// UsageAccountInfo values and returning updated resumable cursors.
+	ScanUsageHistory(ctx context.Context, q UsageScanQuery, emit func(UsageRecord) error, emitAccount func(UsageAccountInfo) error) (UsageScanResult, error)
+	// PollUsageQuota queries this provider's stateless/CLI/HTTP quota and
+	// account status when no live session implements LiveQuotaRefresher.
+	PollUsageQuota(ctx context.Context, q StoredSessionQuery) (UsageQuotaPollResult, error)
 }
 
 // PlanExitModeDeferrer is a RUNNING provider that cannot apply the permission
@@ -465,6 +472,14 @@ func (ProviderDefaults) ResolveResumeHandle(handle, _ string) (string, error) {
 // whatever the worker's own database recorded.
 func (ProviderDefaults) ListStoredSessions(context.Context, StoredSessionQuery) ([]StoredSession, error) {
 	return nil, nil
+}
+
+func (ProviderDefaults) ScanUsageHistory(context.Context, UsageScanQuery, func(UsageRecord) error, func(UsageAccountInfo) error) (UsageScanResult, error) {
+	return UsageScanResult{}, nil
+}
+
+func (ProviderDefaults) PollUsageQuota(context.Context, StoredSessionQuery) (UsageQuotaPollResult, error) {
+	return UsageQuotaPollResult{}, nil
 }
 
 // ResolveOptionConflicts defaults to a plain merge: a provider whose option axes are

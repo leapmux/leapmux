@@ -2,6 +2,7 @@ package antigravity
 
 import (
 	"encoding/json"
+	"strings"
 	"time"
 
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -96,6 +97,115 @@ func quotaRetry(raw json.RawMessage, now time.Time) (time.Time, []byte) {
 		}
 	}
 	return time.Time{}, nil
+}
+
+// googleRPCRetryAfter extracts a structured retry deadline from a Google API or
+// Connect RPC JSON error body containing google.rpc.RetryInfo (retryDelay) or
+// google.rpc.ErrorInfo (quotaResetTimeStamp / quotaResetDelay).
+func googleRPCRetryAfter(body string, now time.Time) (time.Time, bool) {
+	trimmed := strings.TrimSpace(body)
+	if trimmed == "" || trimmed[0] != '{' {
+		return time.Time{}, false
+	}
+	var envelope struct {
+		Code    string            `json:"code"`
+		Details []json.RawMessage `json:"details"`
+		Error   *struct {
+			Code    int               `json:"code"`
+			Status  string            `json:"status"`
+			Details []json.RawMessage `json:"details"`
+		} `json:"error"`
+	}
+	if json.Unmarshal([]byte(trimmed), &envelope) != nil {
+		return time.Time{}, false
+	}
+
+	details := envelope.Details
+	if envelope.Error != nil && len(envelope.Error.Details) > 0 {
+		details = append(details, envelope.Error.Details...)
+	}
+	if len(details) == 0 {
+		return time.Time{}, false
+	}
+
+	var (
+		retryDelay string
+		resetTS    string
+		resetDelay string
+	)
+	for _, rawDetail := range details {
+		if len(rawDetail) > 0 && rawDetail[0] == '"' {
+			var unquoted string
+			if json.Unmarshal(rawDetail, &unquoted) != nil {
+				continue
+			}
+			rawDetail = []byte(unquoted)
+		}
+		var detail struct {
+			AtType     string `json:"@type"`
+			Type       string `json:"type"`
+			RetryDelay string `json:"retryDelay"`
+			Metadata   struct {
+				Timestamp string `json:"quotaResetTimeStamp"`
+				Delay     string `json:"quotaResetDelay"`
+			} `json:"metadata"`
+			Debug *struct {
+				RetryDelay string `json:"retryDelay"`
+				Metadata   struct {
+					Timestamp string `json:"quotaResetTimeStamp"`
+					Delay     string `json:"quotaResetDelay"`
+				} `json:"metadata"`
+			} `json:"debug"`
+		}
+		if json.Unmarshal(rawDetail, &detail) != nil {
+			continue
+		}
+		typeName := detail.AtType
+		if typeName == "" {
+			typeName = detail.Type
+		}
+		switch typeName {
+		case quotaRetryInfo, "google.rpc.RetryInfo":
+			if retryDelay == "" {
+				if detail.RetryDelay != "" {
+					retryDelay = detail.RetryDelay
+				} else if detail.Debug != nil && detail.Debug.RetryDelay != "" {
+					retryDelay = detail.Debug.RetryDelay
+				}
+			}
+		case quotaErrorInfo, "google.rpc.ErrorInfo":
+			if resetTS == "" {
+				if detail.Metadata.Timestamp != "" {
+					resetTS = detail.Metadata.Timestamp
+				} else if detail.Debug != nil && detail.Debug.Metadata.Timestamp != "" {
+					resetTS = detail.Debug.Metadata.Timestamp
+				}
+			}
+			if resetDelay == "" {
+				if detail.Metadata.Delay != "" {
+					resetDelay = detail.Metadata.Delay
+				} else if detail.Debug != nil && detail.Debug.Metadata.Delay != "" {
+					resetDelay = detail.Debug.Metadata.Delay
+				}
+			}
+		}
+	}
+
+	// Prefer explicit RetryInfo.retryDelay, then ErrorInfo.quotaResetDelay, then quotaResetTimeStamp.
+	for _, rawDur := range []string{retryDelay, resetDelay} {
+		if rawDur == "" {
+			continue
+		}
+		if wait, err := time.ParseDuration(rawDur); err == nil && wait > 0 {
+			return now.UTC().Add(wait), true
+		}
+	}
+	if resetTS != "" {
+		if ts, err := time.Parse(time.RFC3339Nano, resetTS); err == nil && ts.After(now) {
+			return ts.UTC(), true
+		}
+	}
+	return time.Time{}, false
 }
 
 func quotaForModels(models map[string]bool) agent.UsageLimitMatch {

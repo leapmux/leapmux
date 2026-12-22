@@ -80,7 +80,19 @@ type Agent struct {
 	processPolling bool
 	goal           nativeGoal
 	usage          contextReading
-	stopped        bool
+	lastUsageRowID int64
+	lastCostUSD    float64
+	hasCostUSD     bool
+	// usageCumulative holds the last seeded or emitted cumulative totals for the
+	// fallback delta tracker when state.db is absent.
+	usageCumulative hermesCumulativeCounters
+	// latestUsage holds the most recent cumulative usageCounts observed on the wire.
+	latestUsage *usageCounts
+	// completedUsageTurns queues completed turns for the coalesced async usage reader.
+	completedUsageTurns []hermesCompletedTurn
+	// usageProfileOverride lets nil-gateway unit tests point at an isolated profile dir.
+	usageProfileOverride string
+	stopped              bool
 
 	trust providerkit.WorkspaceTrust
 
@@ -93,13 +105,14 @@ type Agent struct {
 // Compile-time checks of the optional interfaces. Without one of them the
 // manager reports the capability as absent, and no build fails.
 var (
-	_ agent.Agent            = (*Agent)(nil)
-	_ agent.InputSteerer     = (*Agent)(nil)
-	_ agent.SteerSurvivor    = (*Agent)(nil)
-	_ agent.ContextCompactor = (*Agent)(nil)
-	_ agent.GoalWriter       = (*Agent)(nil)
-	_ agent.ChildSteerer     = (*Agent)(nil)
-	_ agent.ChildInterrupter = (*Agent)(nil)
+	_ agent.Agent              = (*Agent)(nil)
+	_ agent.InputSteerer       = (*Agent)(nil)
+	_ agent.SteerSurvivor      = (*Agent)(nil)
+	_ agent.ContextCompactor   = (*Agent)(nil)
+	_ agent.GoalWriter         = (*Agent)(nil)
+	_ agent.ChildSteerer       = (*Agent)(nil)
+	_ agent.ChildInterrupter   = (*Agent)(nil)
+	_ agent.LiveQuotaRefresher = (*Agent)(nil)
 )
 
 // runningTurn is one turn of the session. Several parts of the agent read it, so

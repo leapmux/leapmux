@@ -298,7 +298,7 @@ leapmux tab list [flags]
 |---|---|
 | `--workspace string` | list only the tabs of this workspace (an id, a prefix, "title:&lt;title&gt;" or "self") |
 | `--worker string` | list only the tabs hosted by this worker (an id, a prefix, "name:&lt;name&gt;" or "self") |
-| `--type string` | list only the tabs of this type (one of: agent, terminal, file, image, artifact, artifacts, browser) |
+| `--type string` | list only the tabs of this type (one of: agent, terminal, file, image, artifact, artifacts, browser, usage) |
 | `--state string` | list only the tabs in this state (such as idle, working, waiting_for_user, ready, exited) |
 | `--attention` | list only tabs that need user attention (pending requests, errors, exited, completed, activity) |
 

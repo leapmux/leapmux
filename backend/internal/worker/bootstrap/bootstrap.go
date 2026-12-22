@@ -41,6 +41,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/hub"
 	"github.com/leapmux/leapmux/internal/worker/service"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
+	"github.com/leapmux/leapmux/internal/worker/usage"
 	"github.com/leapmux/leapmux/internal/worker/wakelock"
 	"github.com/leapmux/leapmux/internal/workerkeys"
 	"github.com/leapmux/leapmux/lifecycle"
@@ -375,6 +376,18 @@ func Wire(p Params) *Wiring {
 	egress := browser.NewEgressDialer(httpproxy.FromEnvironment().ProxyFunc())
 	svc.BrowserEgress = egress
 	svc.SetBrowserManager(newBrowserManager(p, svc, egress, siblings.client))
+	usageEngine, err := usage.NewEngine(usage.EngineConfig{
+		SQLDB:             p.DB,
+		Registry:          agents.Registry(),
+		Clock:             p.Client.Clock(),
+		HomeDir:           p.HomeDir,
+		LiveLookup:        svc.LiveQuotaRefresherForProvider,
+		WorkspaceHintFunc: svc.UsageWorkspaceHint,
+	})
+	if err != nil {
+		panic(fmt.Sprintf("bootstrap: usage engine: %v", err))
+	}
+	svc.SetUsageEngine(usageEngine)
 	if err := terminal.ReapInitialCommandLaunches(p.DataDir); err != nil {
 		slog.Warn("remove abandoned terminal command handoffs failed", "error", err)
 	}
@@ -662,6 +675,7 @@ func startBackgroundLoops(p Params, svc *service.Service, reconcileNow *triggerR
 		// inputs removed from a queue longer than the queue's own retention.
 		service.StartCleanupLoop(periodicCtx, svc.DB, svc.InputQueue, svc.Clock),
 		svc.StartOrphanSweepLoop(periodicCtx),
+		svc.StartUsagePruneLoop(periodicCtx),
 		artifactViewerProofsDone,
 	}
 
@@ -844,6 +858,7 @@ func BuildTabSync(ctx context.Context, queries *db.Queries, owner userid.UserID,
 		leapmuxv1.TabType_TAB_TYPE_ARTIFACT,
 		leapmuxv1.TabType_TAB_TYPE_ARTIFACTS,
 		leapmuxv1.TabType_TAB_TYPE_BROWSER,
+		leapmuxv1.TabType_TAB_TYPE_USAGE,
 		leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED,
 	} {
 		var ids []string
@@ -858,7 +873,7 @@ func BuildTabSync(ctx context.Context, queries *db.Queries, owner userid.UserID,
 			}
 		case leapmuxv1.TabType_TAB_TYPE_TERMINAL:
 			ids, err = queries.ListAllOpenTerminalIDs(ctx)
-		case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS, leapmuxv1.TabType_TAB_TYPE_BROWSER:
+		case leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS, leapmuxv1.TabType_TAB_TYPE_BROWSER, leapmuxv1.TabType_TAB_TYPE_USAGE:
 			// Worker publication supplies the canonical worker_id for payload tabs.
 			// The validator requires it on live tabs, so layout_tabs includes
 			// them and ListOwnedByWorker returns them across tab types. Omitting this

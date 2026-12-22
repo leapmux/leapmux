@@ -40,6 +40,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
 	"github.com/leapmux/leapmux/internal/worker/inputqueue"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
+	"github.com/leapmux/leapmux/internal/worker/usage"
 	"github.com/leapmux/leapmux/internal/worker/wakelock"
 	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/sshworker"
@@ -107,6 +108,7 @@ type Service struct {
 	Watchers   *WatcherManager // Fan-out manager for event broadcasting
 	Output     *OutputHandler  // Agent output NDJSON processor
 	InputQueue *inputqueue.Manager
+	Usage      *usage.Engine
 
 	// RemoteIPC supplies per-agent local-IPC servers for the
 	// `leapmux control` CLI. Nil disables remote control (env vars are
@@ -1382,6 +1384,11 @@ func (svc *Service) HandleAgentProcessExit(exit agent.ProcessExit) {
 	for _, id := range subtreeIDs {
 		svc.Output.ClearPendingControlRequests(id)
 	}
+	if svc.Usage != nil {
+		for _, id := range subtreeIDs {
+			svc.Usage.OnTurnStateChanged(id, false, nil)
+		}
+	}
 	if err := svc.Output.enqueueBackgroundTaskExit(exit.Output, stopped); err != nil {
 		slog.Error("retain the exited process registry", "agent_id", agentID, "error", err)
 	}
@@ -1734,6 +1741,9 @@ func (svc *Service) shutdown() {
 	// Output retries can publish completion and start an activity refresh. Stop them before the final activity drain.
 	outputFinished := svc.Output.StopOutputRetries()
 	svc.Output.CancelHeldSettles()
+	if svc.Usage != nil {
+		svc.Usage.Stop(svc.ShutdownDeadline)
+	}
 
 	// Then join the deferred activity refreshes the exits above spawned. Each
 	// one reads the registry and broadcasts, so both must finish while the
@@ -2221,6 +2231,7 @@ func registerAllWithGuards(d *channel.Dispatcher, svc *Service) map[string]metho
 	registerSemanticEventsHandler(ownerOnly, svc)
 	registerCloseTabHandler(ownerOnly, svc)
 	registerWorkerPrivateCommandHandlers(ownerOnly, svc)
+	registerUsageHandlers(ownerOnly, svc)
 	registerCleanupHandlers(ownerOnly, svc)
 	registerSysInfoHandlers(ownerOnly, svc)
 	registerSshHostHandlers(ownerOnly, svc)

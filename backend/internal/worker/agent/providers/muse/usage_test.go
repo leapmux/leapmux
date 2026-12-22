@@ -166,3 +166,31 @@ func TestMuseForeignUsageCannotRecoverRoot(t *testing.T) {
 	feed(t, a, contracts.MuseMethodUsageChanged, json.RawMessage(`{"sessionId":"another","window":{"usedPercent":0,"windowDurationMins":300,"resetsAtMs":1791611340000},"weekly":{"usedPercent":0,"resetsAtMs":1791763200000},"tier":"27681393394859588","observedAtMs":1791593354940}`))
 	assert.Zero(t, sink.AutoCancelCount())
 }
+
+func TestMusePartialSingleWindowFramePreservesSiblingAndDoesNotPrematurelyRecover(t *testing.T) {
+	t.Parallel()
+	a, sink := testAgent(t)
+
+	// Initial frame exhausts the weekly window while 5h window is healthy.
+	feed(t, a, contracts.MuseMethodUsageChanged, map[string]any{
+		"observedAtMs": int64(1791388800000),
+		"tier":         "native-tier",
+		"window":       map[string]any{"usedPercent": 10, "resetsAtMs": int64(1791406800000), "windowDurationMins": 300},
+		"weekly":       map[string]any{"usedPercent": 100, "resetsAtMs": int64(1791993600000)},
+	})
+	assert.Zero(t, sink.AutoCancelCount(), "exhausted weekly window must not trigger recovery")
+
+	// Partial frame carrying only the 5h window must preserve cached weekly window and NOT recover.
+	feed(t, a, contracts.MuseMethodUsageChanged, map[string]any{
+		"observedAtMs": int64(1791388900000),
+		"tier":         "native-tier",
+		"window":       map[string]any{"usedPercent": 15, "resetsAtMs": int64(1791406800000), "windowDurationMins": 300},
+	})
+	assert.Zero(t, sink.AutoCancelCount(), "partial frame omitting weekly must not cancel weekly retry")
+	value, exists := sink.LastSessionInfoValue(contracts.SessionInfoKeyRateLimits)
+	require.True(t, exists)
+	valuesMap, ok := value.(map[string]any)[contracts.RateLimitUpdateFieldValues].(map[string]any)
+	require.True(t, ok)
+	assert.Contains(t, valuesMap, "five_hour")
+	assert.Contains(t, valuesMap, "seven_day", "sibling weekly window must be preserved")
+}

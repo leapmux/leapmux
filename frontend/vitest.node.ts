@@ -395,6 +395,7 @@ export const NODE_SHARED_TEST_FILES = [
   'src/lib/testResetHooks.test.ts',
   'src/lib/textTruncate.test.ts',
   'src/lib/throttle.test.ts',
+  'src/lib/usageExport.test.ts',
   'src/lib/utf16Cut.test.ts',
   'src/lib/validate.test.ts',
   'src/lib/workerClient.test.ts',
@@ -837,6 +838,8 @@ export const NODE_TEST_FILES = [
 // which start with this TZ in their environment.
 export const TIMEZONE_TEST_FILES = [
   'src/components/chat/composer/scheduleSend.test.ts',
+  'src/lib/usageAggregation.test.ts',
+  'src/lib/usagePace.test.ts',
 ]
 
 /** The timezone that every `TIMEZONE_TEST_FILES` test runs in. */

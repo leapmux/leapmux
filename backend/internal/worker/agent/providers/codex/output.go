@@ -119,6 +119,12 @@ func (a *Agent) handleCodexOutputLocked(line *providerkit.ParsedLine) {
 		a.handleRawResponseItemCompleted(line.Params)
 		a.handleCodexRawExecution(line.Raw, line.Params)
 
+	case codexMethodRawResponseCompleted:
+		a.handleRawResponseCompleted(line.Params)
+
+	case contracts.CodexMethodAccountUpdated:
+		a.handleAccountUpdated(line.Params)
+
 	case contracts.CodexMethodHookCompleted:
 		a.handleHookCompleted(line.Raw, line.Params)
 
@@ -1088,8 +1094,13 @@ func (a *Agent) handleTokenUsageUpdated(params json.RawMessage) {
 	}
 	if notif.TokenUsage.ModelContextWindow != nil {
 		usage[contracts.ContextUsageFieldContextWindow] = *notif.TokenUsage.ModelContextWindow
-	} else if cw := agent.FindAvailableModel(a.availableModels, a.model).GetContextWindow(); cw > 0 {
-		usage[contracts.ContextUsageFieldContextWindow] = cw
+	} else {
+		a.Mu.Lock()
+		cw := agent.FindAvailableModel(a.availableModels, a.model).GetContextWindow()
+		a.Mu.Unlock()
+		if cw > 0 {
+			usage[contracts.ContextUsageFieldContextWindow] = cw
+		}
 	}
 	a.sink.BroadcastSessionInfo(map[string]interface{}{
 		contracts.SessionInfoKeyContextUsage: usage,

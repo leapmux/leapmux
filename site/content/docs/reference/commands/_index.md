@@ -61,4 +61,5 @@ Every control command takes these output flags. Online commands generally take `
   {{< card link="/docs/reference/commands/devtools/" title="Developer tools" icon="code" subtitle="Install CLI commands, shell completion, and Agent Skills." >}}
   {{< card link="/docs/reference/commands/admin/" title="Admin" icon="shield-check" subtitle="Administer Hub users, sessions, settings, OAuth apps, and Workers." >}}
   {{< card link="/docs/reference/commands/artifacts/" title="Artifacts" icon="chart-bar" subtitle="Publish reports and files, download an exact revision, or close a saved view." >}}
+  {{< card link="/docs/reference/commands/usage/" title="Usage" icon="chart-bar" subtitle="Inspect AI agent token usage, estimated costs, subscription quotas, and sessions." >}}
 {{< /cards >}}

@@ -56,8 +56,10 @@ func (a *Agent) openAgentTurn() {
 
 // devinAgentStopped is the part of `agent_stopped` that LeapMux reads.
 type devinAgentStopped struct {
-	Cause        string `json:"cause"`
-	ErrorMessage string `json:"errorMessage"`
+	SessionID    string          `json:"sessionId"`
+	Cause        string          `json:"cause"`
+	ErrorMessage string          `json:"errorMessage"`
+	Stats        json.RawMessage `json:"stats"`
 }
 
 // handleAgentStopped reads the end of a turn. It ends a turn that Devin started. The
@@ -83,6 +85,11 @@ func (a *Agent) handleAgentStopped(line *providerkit.ParsedLine) {
 		a.turns.failedStop = frame
 	}
 	a.stateMu.Unlock()
+	sessionID := stopped.SessionID
+	if sessionID == "" {
+		sessionID = a.CurrentSessionID()
+	}
+	a.recordAgentStoppedUsage(sessionID, turnID, stopped.Stats)
 	if turnID == "" {
 		return
 	}
@@ -100,6 +107,7 @@ func (a *Agent) handlePromptEnded(result acp.PromptOutcome) acp.PromptEnding {
 	frame := a.turns.failedStop
 	a.turns.failedStop = nil
 	a.stateMu.Unlock()
+	a.recordPromptEndedUsage(a.CurrentSessionID(), result)
 	if result.Err == nil || result.Stopped {
 		return acp.PromptEnding{}
 	}

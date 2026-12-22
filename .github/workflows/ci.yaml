@@ -176,6 +176,15 @@ jobs:
           kind: spinners
           key: ${{ steps.setup.outputs.spinner-cache-key }}
 
+      - name: Save the pricing catalog source snapshot
+        # Backend preparation ran `task generate-pricing-catalog`, so the
+        # cached upstream pricing payload is complete.
+        if: steps.setup.outputs.pricing-catalog-save-required == 'true'
+        uses: ./.github/actions/save-cache-snapshot
+        with:
+          kind: pricing-catalog
+          key: ${{ steps.setup.outputs.pricing-catalog-cache-key }}
+
       - name: Diagnose linuxdeploy (on failure)
         # Tauri discards linuxdeploy output on failure and reports only "failed to run linuxdeploy".
         # Run the wrapper and extracted AppRun directly to retain their diagnostics.
@@ -391,6 +400,15 @@ jobs:
           kind: spinners
           key: ${{ steps.setup.outputs.spinner-cache-key }}
 
+      - name: Save the pricing catalog source snapshot
+        # Backend preparation ran `task generate-pricing-catalog`, so the
+        # cached upstream pricing payload is complete.
+        if: steps.setup.outputs.pricing-catalog-save-required == 'true'
+        uses: ./.github/actions/save-cache-snapshot
+        with:
+          kind: pricing-catalog
+          key: ${{ steps.setup.outputs.pricing-catalog-cache-key }}
+
       - name: Save the Go build outputs snapshot
         # The job completed all required validation, so the trimmed build
         # outputs may publish. The saves precede the pruner, which verifies
@@ -538,6 +556,15 @@ jobs:
         with:
           kind: spinners
           key: ${{ steps.setup.outputs.spinner-cache-key }}
+
+      - name: Save the pricing catalog source snapshot
+        # Backend preparation ran `task generate-pricing-catalog`, so the
+        # cached upstream pricing payload is complete.
+        if: steps.setup.outputs.pricing-catalog-save-required == 'true'
+        uses: ./.github/actions/save-cache-snapshot
+        with:
+          kind: pricing-catalog
+          key: ${{ steps.setup.outputs.pricing-catalog-cache-key }}
 
       - name: Save the Go build outputs snapshot
         # The job completed all required validation, so the trimmed build

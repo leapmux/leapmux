@@ -663,6 +663,9 @@ func (a *agentInputQueueAdapter) QueueChanged(snapshot inputqueue.Snapshot) {
 	if a.svc.PrivateEvents != nil {
 		a.svc.PrivateEvents.PublishAgentInputQueueRevision(a.svc.agentPublicationOwner(snapshot.AgentID), snapshot.AgentID, uint64(snapshot.Revision))
 	}
+	if a.svc.Usage != nil {
+		a.svc.Usage.RefreshRetryQueue(bgCtx())
+	}
 }
 
 func (a *agentInputQueueAdapter) InputAccepted(message inputqueue.AcceptedTranscript) {

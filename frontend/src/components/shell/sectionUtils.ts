@@ -1,6 +1,7 @@
 import type { LucideIcon } from 'lucide-solid'
 import type { Section } from '~/generated/proto/leapmux/v1/section_pb'
 import Archive from 'lucide-solid/icons/archive'
+import ChartColumn from 'lucide-solid/icons/chart-column'
 import FileChartColumn from 'lucide-solid/icons/file-chart-column'
 import Folder from 'lucide-solid/icons/folder'
 import FolderTree from 'lucide-solid/icons/folder-tree'
@@ -26,6 +27,7 @@ export function sectionTypeTestId(sectionType: SectionType): string {
     case SectionType.WORKERS: return 'workers'
     case SectionType.BACKGROUND_TASKS: return 'background_tasks'
     case SectionType.ARTIFACTS: return 'artifacts'
+    case SectionType.USAGE: return 'usage'
     default: return String(sectionType)
   }
 }
@@ -60,6 +62,8 @@ export function getSectionIcon(section: Section): LucideIcon {
       return ListTree
     case SectionType.ARTIFACTS:
       return FileChartColumn
+    case SectionType.USAGE:
+      return ChartColumn
     default:
       return Folder
   }

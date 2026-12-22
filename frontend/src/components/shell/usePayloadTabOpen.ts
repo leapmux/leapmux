@@ -8,7 +8,7 @@ import type { TabPresentationSchema } from '~/generated/proto/leapmux/v1/tab_cre
 import type { FileNavigationRequest, FileNavigationTarget } from '~/lib/linkFragments'
 import type { createFloatingWindowStore } from '~/stores/floatingWindow.store'
 import type { createLayoutStore } from '~/stores/layout.store'
-import type { ArtifactTab, ArtifactViewMode, FileOpenSource, FileTab, Tab } from '~/stores/tab.types'
+import type { ArtifactTab, ArtifactViewMode, FileOpenSource, FileTab, Tab, UsageViewMode } from '~/stores/tab.types'
 import type { TabMetadata, TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
@@ -20,7 +20,7 @@ import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { getLayoutBridge } from '~/lib/layout'
 import { cleanPath, detectFlavor, isAbsolute } from '~/lib/paths'
-import { artifactLibraryTabPayload, artifactTabPayload, fileTabPayload, imageTabPayload } from '~/lib/tabPayload'
+import { artifactLibraryTabPayload, artifactTabPayload, fileTabPayload, imageTabPayload, usageTabPayload } from '~/lib/tabPayload'
 import { emitSetTabPresentation } from '~/stores/tabOps'
 import { encodeArtifactViewMode, encodeFileViewMode, initialFileModes } from '~/stores/tabPresentation'
 import { readFileCheckoutRoot } from './fileTabCheckout'
@@ -37,6 +37,8 @@ interface UsePayloadTabOpenDeps {
   getCurrentTabContext: () => TabContext
   getActiveWorkspaceId: () => string | undefined
   isWorkspaceArchived?: ((workspaceId: string) => boolean) | undefined
+  workerOnlineState?: ((workerId: string) => boolean | undefined) | undefined
+  onlineWorkerIds?: (() => ReadonlySet<string>) | undefined
   onArchivedPreview?: ((preview: ArchivedPreviewState) => void) | undefined
   onFocusExistingTab?: (() => void) | undefined
 }
@@ -129,6 +131,7 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
   }
 
   let fileNavNonce = 0
+  let usageModeNonce = 0
   const pendingRevisionSwitches = new Map<string, PendingRevisionSwitch>()
   const pendingArtifactCreates = new Set<PendingArtifactCreate>()
   const payloadOpenPatches = new Map<string, Partial<TabMetadata>>()
@@ -221,7 +224,7 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
 
     const key = JSON.stringify([
       workspaceId,
-      open.payload.kind?.case === 'artifactLibrary'
+      open.payload.kind?.case === 'artifactLibrary' || open.payload.kind?.case === 'usage'
         ? ''
         : open.workerId,
       open.parentTabId,
@@ -696,6 +699,92 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
     })
   }
 
+  const selectUsageHostWorker = (workspaceId: string): string | undefined => {
+    const onlineIds = deps.onlineWorkerIds?.()
+    const isWorkerOnline = (workerId: string | undefined): workerId is string => {
+      if (!workerId)
+        return false
+      if (onlineIds !== undefined)
+        return onlineIds.has(workerId)
+      if (deps.workerOnlineState)
+        return deps.workerOnlineState(workerId) === true
+      return false
+    }
+
+    const activeTabWorkerId = workspaceId === getActiveWorkspaceId()
+      ? (getCurrentTabContext().workerId || selection.activeTabForWorkspace(workspaceId)?.workerId)
+      : selection.activeTabForWorkspace(workspaceId)?.workerId
+    if (isWorkerOnline(activeTabWorkerId))
+      return activeTabWorkerId
+
+    const workspaceWorkerId = view.forWorkspace(workspaceId).find(
+      tab => isWorkerOnline(tab.workerId),
+    )?.workerId
+    if (workspaceWorkerId)
+      return workspaceWorkerId
+
+    if (onlineIds !== undefined) {
+      const accountWorkers = [...onlineIds].filter(Boolean).sort()
+      return accountWorkers[0]
+    }
+
+    const fallbackWorkers = [
+      ...new Set(
+        view.all()
+          .map(tab => tab.workerId)
+          .filter(isWorkerOnline),
+      ),
+    ].sort()
+    return fallbackWorkers[0]
+  }
+
+  const handleOpenUsageTab = (
+    targetWorkspaceId?: string,
+    initialMode?: UsageViewMode,
+  ): Promise<boolean> => {
+    const workspaceId = targetWorkspaceId ?? getActiveWorkspaceId() ?? ''
+    if (!workspaceId)
+      return Promise.resolve(false)
+    const modePatch: Partial<TabMetadata> | undefined = initialMode !== undefined
+      ? {
+          usageModeTarget: { mode: initialMode, nonce: ++usageModeNonce },
+        }
+      : undefined
+    // Focus any existing Usage tab in the target workspace regardless of whether
+    // its host Worker is online — Usage aggregates across all online Workers plus
+    // offline caches.
+    const existing = view.forWorkspace(workspaceId).find(
+      t => t.type === TabType.USAGE,
+    )
+    if (existing) {
+      focusExistingTab(existing, modePatch)
+      return Promise.resolve(true)
+    }
+    if (isWorkspaceArchived?.(workspaceId))
+      return Promise.resolve(false)
+    const hostWorkerId = selectUsageHostWorker(workspaceId)
+    if (!hostWorkerId)
+      return Promise.resolve(false)
+    const targetTileId = workspaceId === getActiveWorkspaceId()
+      ? (layoutStore.focusedTileId() ?? '')
+      : (layoutStore.focusedLeafIdFor(workspaceId) ?? layoutStore.firstLeafIdFor(workspaceId) ?? '')
+    return persistPayloadTab({
+      key: 'usage',
+      workerId: hostWorkerId,
+      workspaceId,
+      payload: usageTabPayload(),
+      label: 'Cannot open Usage',
+      ...(modePatch
+        ? { metadataPatch: modePatch }
+        : {}),
+      ...(targetTileId
+        ? {
+            origin: { workspaceId, tileId: targetTileId },
+          }
+        : {}),
+    })
+  }
+
   function selectOpenFile(tab: FileTab, nextTarget?: FileNavigationTarget, observer?: PayloadOpenObserver) {
     const archived = Boolean(tab.workspaceId && isWorkspaceArchived?.(tab.workspaceId))
     if (nextTarget !== undefined && tab.fileViewMode && tab.fileViewMode !== 'working' && !archived)
@@ -981,6 +1070,7 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
     findArtifactTab,
     handleArtifactOpen,
     handleOpenArtifactsLibrary,
+    handleOpenUsageTab,
     handleFileOpen,
     handleChatImageOpen,
   }

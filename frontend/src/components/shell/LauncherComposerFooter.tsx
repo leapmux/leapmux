@@ -341,6 +341,7 @@ export const LauncherComposerFooter: Component<LauncherComposerFooterProps> = (p
           onRefreshProviderCatalog={props.modelPicker.onRefreshProviderCatalog}
           onSelect={props.modelPicker.onSelect}
           disabled={props.modelPicker.disabled}
+          workerId={props.modelPicker.workerId}
           compact={tier() >= 3}
           onClose={props.onPickerClose}
         />

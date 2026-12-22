@@ -999,6 +999,7 @@ type ServiceFacets interface {
 	AutoRetryServices
 	ChildServices
 	BackgroundTaskServices
+	UsageServices
 }
 
 // ProviderServices gives a provider one opaque set of focused services.
@@ -1023,6 +1024,7 @@ type providerServices struct {
 	AutoRetryServices
 	ChildServices
 	BackgroundTaskServices
+	UsageServices
 }
 
 func (providerServices) providerServices() {}
@@ -1052,7 +1054,8 @@ func (p providerServices) directForQueue(queue *OutputQueue) (ProviderServices, 
 		p.GoalServices != inner ||
 		p.AutoRetryServices != inner ||
 		p.ChildServices != inner ||
-		p.BackgroundTaskServices != inner {
+		p.BackgroundTaskServices != inner ||
+		p.UsageServices != inner {
 		return p, false
 	}
 	direct, _ := directForQueue(queue, inner)
@@ -1075,6 +1078,7 @@ func NewProviderServices(services ServiceFacets) ProviderServices {
 		AutoRetryServices:      services,
 		ChildServices:          services,
 		BackgroundTaskServices: services,
+		UsageServices:          services,
 	}
 }
 

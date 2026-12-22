@@ -345,6 +345,19 @@ func TestQueriesRepeatTheirPartialIndexPredicate(t *testing.T) {
 				require.Empty(t, rows)
 			},
 		},
+		{
+			name:  "ListUsageSessionChildTurns",
+			index: "idx_usage_events_parent_session",
+			seek:  "SEARCH usage_events USING INDEX idx_usage_events_parent_session",
+			run: func(t *testing.T) {
+				rows, err := q.ListUsageSessionChildTurns(t.Context(), queries.ListUsageSessionChildTurnsParams{
+					AgentProvider:   leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+					ParentSessionID: "parent-session",
+				})
+				require.NoError(t, err)
+				require.Empty(t, rows)
+			},
+		},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			c.run(t)
@@ -524,7 +537,7 @@ func TestEveryQueryRepeatsThePartialIndexPredicateItNeeds(t *testing.T) {
 		}
 	}
 	require.NoError(t, rows.Close())
-	require.Len(t, terms, 7, "the schema declares inequality-family partial indexes on seven tables")
+	require.Len(t, terms, 8, "the schema declares inequality-family partial indexes on eight tables")
 
 	files, err := filepath.Glob(filepath.Join("queries", "*.sql"))
 	require.NoError(t, err)

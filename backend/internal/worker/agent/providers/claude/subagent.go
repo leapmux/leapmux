@@ -945,6 +945,7 @@ func (a *Agent) routeSubagentMessage(content []byte, msgType string, env *messag
 		return
 	}
 	frame := destination.captureFrame(content, msgType, env)
+	frame.isReplay = routing.isReplay
 	if frame.spans == nil {
 		slog.Error("the Claude child frame has no retained span authority", "agent_id", a.AgentID(), "child_agent_id", childID)
 		return
@@ -1006,10 +1007,17 @@ func (a *Agent) persistClaudeChildFrame(sequence agent.TranscriptSequence, frame
 					if !a.tasks.rememberHandbackToolUse(spawnSpanID, taskID, toolUseID, env.TaskDescription, report) {
 						return nil
 					}
-					return frame.persistChildHandback(sequence, agent.SubagentReportWrite{
+					stored, err := frame.persistChildHandback(sequence, agent.SubagentReportWrite{
 						ReportID: toolUseID,
 						Report:   agent.SubagentReport{Label: env.TaskDescription, Text: report},
 					})
+					if err != nil {
+						return err
+					}
+					if stored && !frame.isReplay {
+						a.recordClaudeChildAssistantUsage(frame.destination.sink, env, childID, spawnSpanID, taskID)
+					}
+					return nil
 				}
 				if a.tasks.isHandbackEcho(spawnSpanID, env) {
 					return nil
@@ -1040,6 +1048,9 @@ func (a *Agent) persistClaudeChildFrame(sequence agent.TranscriptSequence, frame
 	case claudeMsgTypeAssistant:
 		a.claudeRememberSubagentSpawnsFromBlocks(env)
 		if live {
+			if !frame.isReplay {
+				a.recordClaudeChildAssistantUsage(frame.destination.sink, env, childID, spawnSpanID, taskID)
+			}
 			frame.destination.sink.ReportProgress(agent.ResetModelProgress())
 			// A child's SendMessage can prepare a restart in its own run.
 			a.claudeArmRestartsFromBlocks(env, spawnSpanID)
@@ -1075,22 +1086,21 @@ func (a *Agent) persistClaudeChildFrame(sequence agent.TranscriptSequence, frame
 	return nil
 }
 
-func (frame *claudeConversationFrame) persistChildHandback(sequence agent.TranscriptSequence, write agent.SubagentReportWrite) error {
+func (frame *claudeConversationFrame) persistChildHandback(sequence agent.TranscriptSequence, write agent.SubagentReportWrite) (bool, error) {
 	content, present, err := agent.SubagentReportContent(write)
 	if err != nil || !present {
-		return err
+		return false, err
 	}
 	content.Publication = frame.content.Publication
 	content.AgentSessionID = frame.content.AgentSessionID
 	content.WriteReceipt = agent.NewTranscriptWriteReceipt()
 	captured, err := agent.CaptureTranscriptFrame(frame.destination.sink, content, agent.SpanInfo{})
 	if err != nil {
-		return err
+		return false, err
 	}
 	operation := captured.WorkerNotificationOperation()
 	frame.report = &operation
-	_, err = sequence.Persist(operation)
-	return err
+	return sequence.Persist(operation)
 }
 
 func (a *Agent) finishClaudeChildResult(childID string, completion agent.MessageCompletion, isError bool, spawnSpanID, taskID string) {
@@ -1237,9 +1247,11 @@ type claudeTaskRunIndex struct {
 // its durable child transcript and recorded spawn names after the run-specific
 // tool ids disappear.
 type claudeTaskTranscriptIndex struct {
-	childTask      map[string]string
-	spawnAgentName map[string]string
-	taskAgentNames map[string]map[string]struct{}
+	childTask         map[string]string
+	spawnAgentName    map[string]string
+	taskAgentNames    map[string]map[string]struct{}
+	spawnSubagentRole map[string]string
+	taskSubagentRole  map[string]string
 }
 
 // claudeRestartDelivery is one retained delivery intent for an ended child,
@@ -1424,6 +1436,9 @@ func (i *claudeTaskIndex) startTask(taskID string, kind bgtask.Kind, spawnSpanID
 		i.indexToolUseLocked(taskID, toolUseID)
 		if name := i.transcripts.spawnAgentName[toolUseID]; name != "" {
 			i.linkTaskAgentNameLocked(taskID, name)
+		}
+		if role := i.transcripts.spawnSubagentRole[toolUseID]; role != "" {
+			i.linkTaskSubagentRoleLocked(taskID, role)
 		}
 		if status, ok := i.runs.pendingEnd[toolUseID]; ok {
 			delete(i.runs.pendingEnd, toolUseID)
@@ -1688,8 +1703,58 @@ func (a *Agent) claudeRememberSubagentSpawnsFromBlocks(env *messageEnvelope) {
 		if block.Type != "tool_use" || block.ID == "" || !claudeToolSpawnsSubagent(block.Name) {
 			continue
 		}
-		a.tasks.rememberSpawnAgentName(block.ID, strings.TrimSpace(providerkit.StringField(block.Input, "name")))
+		name := strings.TrimSpace(providerkit.StringField(block.Input, "name"))
+		a.tasks.rememberSpawnAgentName(block.ID, name)
+		role := providerkit.FirstNonEmpty(
+			providerkit.StringField(block.Input, "subagent_type"),
+			name,
+			providerkit.StringField(block.Input, "description"),
+		)
+		a.tasks.rememberSpawnSubagentRole(block.ID, role)
 	}
+}
+
+func (i *claudeTaskIndex) rememberSpawnSubagentRole(spawnSpanID, role string) {
+	if spawnSpanID == "" || role == "" {
+		return
+	}
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.transcripts.spawnSubagentRole == nil {
+		i.transcripts.spawnSubagentRole = make(map[string]string)
+	}
+	i.transcripts.spawnSubagentRole[spawnSpanID] = role
+	if taskID := i.runs.toolUseTask[spawnSpanID]; taskID != "" {
+		i.linkTaskSubagentRoleLocked(taskID, role)
+	}
+}
+
+func (i *claudeTaskIndex) linkTaskSubagentRoleLocked(taskID, role string) {
+	if taskID == "" || role == "" {
+		return
+	}
+	if i.transcripts.taskSubagentRole == nil {
+		i.transcripts.taskSubagentRole = make(map[string]string)
+	}
+	if _, exists := i.transcripts.taskSubagentRole[taskID]; !exists {
+		i.transcripts.taskSubagentRole[taskID] = role
+	}
+}
+
+func (i *claudeTaskIndex) subagentRoleFor(spawnSpanID, taskID string) string {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if taskID != "" {
+		if role := i.transcripts.taskSubagentRole[taskID]; role != "" {
+			return role
+		}
+	}
+	if spawnSpanID != "" {
+		if role := i.transcripts.spawnSubagentRole[spawnSpanID]; role != "" {
+			return role
+		}
+	}
+	return ""
 }
 
 func (i *claudeTaskIndex) rememberSpawnAgentName(spawnSpanID, name string) {

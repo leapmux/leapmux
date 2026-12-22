@@ -1,6 +1,7 @@
 package hermes
 
 import (
+	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -48,6 +49,56 @@ type modelProvider struct {
 	Authenticated     *bool                        `json:"authenticated"`
 	UnavailableModels []string                     `json:"unavailable_models"`
 	Capabilities      map[string]modelCapabilities `json:"capabilities"`
+	Usage             *providerUsage               `json:"usage"`
+}
+
+// providerUsage is the optional usage/quota section inside model.options providers[].
+type providerUsage struct {
+	Account   *providerUsageAccount      `json:"account"`
+	Accounts  []providerUsageAccount     `json:"accounts"`
+	ID        string                     `json:"id"`
+	Label     string                     `json:"label"`
+	Email     string                     `json:"email"`
+	PlanTier  string                     `json:"plan_tier"`
+	AuthMode  string                     `json:"auth_mode"`
+	PlanGauge *planGauge                 `json:"plan_gauge"`
+	RateLimit map[string]json.RawMessage `json:"rate_limit"`
+	Bars      []usageBar                 `json:"bars"`
+	Windows   []usageBar                 `json:"windows"`
+}
+
+// providerUsageAccount is one account entry inside providers[].usage (multi-account).
+type providerUsageAccount struct {
+	ID        string                     `json:"id"`
+	Label     string                     `json:"label"`
+	Email     string                     `json:"email"`
+	PlanTier  string                     `json:"plan_tier"`
+	AuthMode  string                     `json:"auth_mode"`
+	Active    bool                       `json:"active"`
+	PlanGauge *planGauge                 `json:"plan_gauge"`
+	RateLimit map[string]json.RawMessage `json:"rate_limit"`
+	Bars      []usageBar                 `json:"bars"`
+	Windows   []usageBar                 `json:"windows"`
+}
+
+// usageBar is one quota bar or window from usage.bars, subscription.state, or providers[].usage.
+type usageBar struct {
+	ID                 string   `json:"id"`
+	Key                string   `json:"key"`
+	Label              string   `json:"label"`
+	RateLimitType      string   `json:"rate_limit_type"`
+	UsedBasisPoints    *float64 `json:"used_bp"`
+	UsedPercent        *float64 `json:"used_percent"`
+	Utilization        *float64 `json:"utilization"`
+	Used               *float64 `json:"used"`
+	Limit              *float64 `json:"limit"`
+	Currency           string   `json:"currency"`
+	Status             string   `json:"status"`
+	ResetsAtMillis     *float64 `json:"resets_at_ms"`
+	ResetsAtSeconds    *float64 `json:"resets_at"`
+	ResetsOn           string   `json:"resets_on"`
+	WindowDurationSecs int64    `json:"window_duration_secs"`
+	IsUsingOverage     bool     `json:"is_using_overage"`
 }
 
 type modelCapabilities struct {

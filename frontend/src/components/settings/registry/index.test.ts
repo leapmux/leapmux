@@ -157,7 +157,7 @@ describe('browserSettings registry', () => {
     const customRows = browserSettings.filter(
       decl => decl.protoKey === undefined && decl.control.kind === 'custom',
     )
-    expect(customRows).toHaveLength(11)
+    expect(customRows).toHaveLength(13)
     expect(customRows.filter(d => d.scope === 'destination').map(d => d.id).toSorted()).toEqual(['devtools.setup'])
     for (const decl of customRows)
       expect(decl.bind(prefs), `row "${decl.id}"`).toBe(CUSTOM_EDITOR_OWNS_ITS_VALUE)

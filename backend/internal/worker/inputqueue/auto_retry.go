@@ -14,6 +14,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/sqltime"
 	"github.com/leapmux/leapmux/internal/util/timefmt"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
 
 // Automatic retries are queue items, not a side table. The policies here are
@@ -186,4 +187,47 @@ func (m *Manager) CancelAutoRetries(ctx context.Context, agentID string) error {
 		return m.store.cancelAutoRetries(ctx, agentID, autoRetryKinds...)
 	})
 	return err
+}
+
+// ScheduledUsageLimitRetry describes one queued usage-limit automatic retry
+// across open, unarchived agents on this Worker.
+type ScheduledUsageLimitRetry struct {
+	InputID       string
+	AgentID       string
+	Title         string
+	AgentProvider leapmuxv1.AgentProvider
+	ScheduledAt   *time.Time
+	Reason        string
+}
+
+// ListScheduledUsageLimitRetries returns all queued usage-limit retries across
+// open, unarchived agents ordered by scheduled_at ascending.
+func (m *Manager) ListScheduledUsageLimitRetries(ctx context.Context) ([]ScheduledUsageLimitRetry, error) {
+	return m.store.ListScheduledUsageLimitRetries(ctx)
+}
+
+// ListScheduledUsageLimitRetries returns all queued usage-limit retries across
+// open, unarchived agents ordered by scheduled_at ascending.
+func (s *Store) ListScheduledUsageLimitRetries(ctx context.Context) ([]ScheduledUsageLimitRetry, error) {
+	rows, err := db.New(s.db).ListAllQueuedUsageLimitRetries(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ScheduledUsageLimitRetry, 0, len(rows))
+	for _, row := range rows {
+		var sched *time.Time
+		if row.ScheduledAt.Valid {
+			t := row.ScheduledAt.Time.UTC()
+			sched = &t
+		}
+		out = append(out, ScheduledUsageLimitRetry{
+			InputID:       row.ID,
+			AgentID:       row.AgentID,
+			Title:         row.AgentTitle,
+			AgentProvider: row.AgentProvider,
+			ScheduledAt:   sched,
+			Reason:        row.Text,
+		})
+	}
+	return out, nil
 }

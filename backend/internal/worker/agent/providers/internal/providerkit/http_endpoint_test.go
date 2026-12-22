@@ -610,3 +610,27 @@ func TestHTTPEndpointOpenStreamBody(t *testing.T) {
 	_ = response.Body.Close()
 	assert.Equal(t, []byte{0, 0, 0, 0, 2, '{', '}'}, <-received)
 }
+
+func TestHTTPStatusErrorCapturesRetryAfterHeader(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Retry-After", " 120 ")
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = io.WriteString(w, `{"error":"throttled"}`)
+	}))
+	t.Cleanup(server.Close)
+
+	endpoint, err := NewHTTPEndpoint(server.URL, nil)
+	require.NoError(t, err)
+	t.Cleanup(endpoint.Close)
+
+	err = endpoint.Do(t.Context(), http.MethodGet, "/quota", nil, nil)
+	require.Error(t, err)
+
+	var statusErr *HTTPStatusError
+	require.ErrorAs(t, err, &statusErr)
+	assert.Equal(t, http.StatusTooManyRequests, statusErr.HTTPStatusCode())
+	assert.Equal(t, "120", statusErr.HTTPRetryAfter())
+	assert.Equal(t, "120", statusErr.RetryAfter)
+}

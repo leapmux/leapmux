@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
@@ -79,8 +81,15 @@ type openCodeUsageBudget struct {
 	ResetsAt *float64 `json:"resetsAt"`
 }
 
+type openCodeUsageWorkspace struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	UsageURL string `json:"usageURL"`
+}
+
 type openCodeUsageLimits struct {
-	Go *struct {
+	Workspace *openCodeUsageWorkspace `json:"workspace"`
+	Go        *struct {
 		Rolling *openCodeUsageMeter `json:"rolling"`
 		Weekly  *openCodeUsageMeter `json:"weekly"`
 		Monthly *openCodeUsageMeter `json:"monthly"`
@@ -272,4 +281,168 @@ func (a *Agent) refreshUsage() {
 		return
 	}
 	providerkit.ReplaceRateLimits(a.sink, openCodeRateLimitValues(limits))
+	a.recordOpenCodeUsageQuota(limits, a.Clock().Now().UTC(), leapmuxv1.UsageQuotaProvenance_USAGE_QUOTA_PROVENANCE_ACTIVE_RPC)
+}
+
+// RefreshUsageQuota implements agent.LiveQuotaRefresher on a running OpenCode Agent.
+func (a *Agent) RefreshUsageQuota(ctx context.Context) (agent.UsageQuotaPollResult, error) {
+	callCtx, cancel := context.WithTimeout(ctx, openCodeUsageReadTimeout)
+	defer cancel()
+	var raw json.RawMessage
+	if err := a.rpc.call(callCtx, http.MethodGet, openCodeUsageLimitsRoute, nil, &raw); err != nil {
+		return agent.UsageQuotaPollResult{}, err
+	}
+	limits, err := readOpenCodeUsageLimits(raw)
+	if err != nil {
+		return agent.UsageQuotaPollResult{}, err
+	}
+	now := a.Clock().Now().UTC()
+	providerkit.ReplaceRateLimits(a.sink, openCodeRateLimitValues(limits))
+	accountInfo, observations := openCodeUsageQuotaFromLimits(limits, now, leapmuxv1.UsageQuotaProvenance_USAGE_QUOTA_PROVENANCE_ACTIVE_RPC)
+	if limits != nil && limits.Workspace != nil && strings.TrimSpace(limits.Workspace.ID) != "" {
+		a.Mu.Lock()
+		a.usageWorkspaceID = strings.TrimSpace(limits.Workspace.ID)
+		a.Mu.Unlock()
+	}
+	return agent.UsageQuotaPollResult{
+		Account:   accountInfo,
+		Snapshots: observations,
+	}, nil
+}
+
+func (a *Agent) recordOpenCodeUsageQuota(limits *openCodeUsageLimits, now time.Time, provenance leapmuxv1.UsageQuotaProvenance) {
+	if limits == nil {
+		return
+	}
+	accountInfo, observations := openCodeUsageQuotaFromLimits(limits, now, provenance)
+	accountKey := ""
+	if accountInfo != nil {
+		accountKey = accountInfo.IdentityKey
+		if limits.Workspace != nil && strings.TrimSpace(limits.Workspace.ID) != "" {
+			a.Mu.Lock()
+			a.usageWorkspaceID = strings.TrimSpace(limits.Workspace.ID)
+			a.Mu.Unlock()
+		}
+		a.sink.RecordUsageAccount(*accountInfo)
+	}
+	if len(observations) > 0 {
+		for i := range observations {
+			observations[i].CompleteSnapshot = true
+		}
+		a.sink.RecordUsageQuota(accountKey, observations)
+	}
+}
+
+func openCodeWorkspaceIdentityKey(workspaceID string) string {
+	return "opencode:workspace:" + strings.TrimSpace(workspaceID)
+}
+
+func openCodeCredentialIdentityKey(credentialID string) string {
+	return "opencode:cred:" + strings.TrimSpace(credentialID)
+}
+
+// openCodeUsageQuotaFromLimits converts OpenCode's /api/experimental/usage/limits
+// payload into canonical UsageAccountInfo and UsageQuotaObservation records:
+// go.{rolling,weekly,monthly} as ROLLING_WINDOW and budgets[] as CREDIT_BALANCE (USD).
+func openCodeUsageQuotaFromLimits(
+	limits *openCodeUsageLimits,
+	now time.Time,
+	provenance leapmuxv1.UsageQuotaProvenance,
+) (*agent.UsageAccountInfo, []agent.UsageQuotaObservation) {
+	if limits == nil {
+		return nil, nil
+	}
+	if now.IsZero() {
+		now = time.Now().UTC()
+	}
+	now = now.UTC()
+
+	var accountInfo *agent.UsageAccountInfo
+	if limits.Workspace != nil && strings.TrimSpace(limits.Workspace.ID) != "" {
+		wsID := strings.TrimSpace(limits.Workspace.ID)
+		wsName := strings.TrimSpace(limits.Workspace.Name)
+		displayLabel := wsName
+		if displayLabel == "" {
+			displayLabel = "OpenCode (" + wsID + ")"
+		}
+		planTier := ""
+		if limits.Go != nil {
+			planTier = "Go"
+		}
+		accountInfo = &agent.UsageAccountInfo{
+			IdentityKey:  openCodeWorkspaceIdentityKey(wsID),
+			DisplayLabel: displayLabel,
+			OrgName:      wsName,
+			PlanTier:     planTier,
+			AuthMode:     "console",
+		}
+	}
+
+	var observations []agent.UsageQuotaObservation
+	if limits.Go != nil {
+		for _, window := range []struct {
+			id            string
+			label         string
+			rateLimitType string
+			durationSecs  int64
+			meter         *openCodeUsageMeter
+		}{
+			{"rolling", "OpenCode Go 5h", contracts.RateLimitTypeFiveHour, 5 * 3600, limits.Go.Rolling},
+			{"weekly", "OpenCode Go Weekly", contracts.RateLimitTypeSevenDay, 7 * 86400, limits.Go.Weekly},
+			{"monthly", "OpenCode Go Monthly", contracts.RateLimitTypeOneMonth, 30 * 86400, limits.Go.Monthly},
+		} {
+			if window.meter == nil || window.meter.Percent == nil || window.meter.ResetsAt == nil {
+				continue
+			}
+			util := *window.meter.Percent / 100
+			status := providerkit.UsageQuotaStatusForUtilization(util)
+			if window.meter.Limited {
+				status = leapmuxv1.UsageQuotaStatus_USAGE_QUOTA_STATUS_EXCEEDED
+			}
+			resetsAt := time.UnixMilli(int64(*window.meter.ResetsAt)).UTC()
+			observations = append(observations, agent.UsageQuotaObservation{
+				BucketKey:          openCodeGoPlan + "/" + window.id,
+				PrimitiveKind:      leapmuxv1.UsageQuotaPrimitive_USAGE_QUOTA_PRIMITIVE_ROLLING_WINDOW,
+				Label:              window.label,
+				RateLimitType:      window.rateLimitType,
+				Utilization:        &util,
+				Status:             status,
+				ResetsAt:           &resetsAt,
+				SourceProvenance:   provenance,
+				WindowDurationSecs: window.durationSecs,
+				ObservedAt:         now,
+			})
+		}
+	}
+
+	for _, budget := range limits.Budgets {
+		if budget.ID == "" || budget.Limit == nil || budget.Spent == nil || budget.ResetsAt == nil {
+			continue
+		}
+		limit, spent := *budget.Limit, *budget.Spent
+		var util *float64
+		status := leapmuxv1.UsageQuotaStatus_USAGE_QUOTA_STATUS_EXCEEDED
+		if limit > 0 {
+			u := spent / limit
+			util = &u
+			status = providerkit.UsageQuotaStatusForUtilization(u)
+		}
+		resetsAt := time.UnixMilli(int64(*budget.ResetsAt)).UTC()
+		observations = append(observations, agent.UsageQuotaObservation{
+			BucketKey:         openCodeBudgetKey + "/" + budget.ID,
+			PrimitiveKind:     leapmuxv1.UsageQuotaPrimitive_USAGE_QUOTA_PRIMITIVE_CREDIT_BALANCE,
+			Label:             openCodeBudgetLabel(budget),
+			RateLimitType:     openCodeBudgetType,
+			Utilization:       util,
+			AmountUsedMicros:  int64(math.Round(spent * 1_000_000)),
+			AmountLimitMicros: int64(math.Round(limit * 1_000_000)),
+			AmountCurrency:    openCodeBudgetCurrency,
+			Status:            status,
+			ResetsAt:          &resetsAt,
+			SourceProvenance:  provenance,
+			ObservedAt:        now,
+		})
+	}
+
+	return accountInfo, observations
 }

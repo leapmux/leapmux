@@ -119,6 +119,7 @@ func TestEnsureDefaults_BackfillsMissingArtifactsBetweenFilesAndTodos(t *testing
 		{ID: "l2", UserID: "user-legacy", Name: "Workspaces", Position: "nn", SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS, Sidebar: leapmuxv1.Sidebar_SIDEBAR_LEFT},
 		{ID: "l3", UserID: "user-legacy", Name: "Archived", Position: "nnn", SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED, Sidebar: leapmuxv1.Sidebar_SIDEBAR_LEFT},
 		{ID: "l4", UserID: "user-legacy", Name: "Workers", Position: "nnnn", SectionType: leapmuxv1.SectionType_SECTION_TYPE_WORKERS, Sidebar: leapmuxv1.Sidebar_SIDEBAR_LEFT},
+		{ID: "l5", UserID: "user-legacy", Name: "Usage", Position: "nnnnn", SectionType: leapmuxv1.SectionType_SECTION_TYPE_USAGE, Sidebar: leapmuxv1.Sidebar_SIDEBAR_LEFT},
 		{ID: "r1", UserID: "user-legacy", Name: "Files", Position: "n", SectionType: leapmuxv1.SectionType_SECTION_TYPE_FILES, Sidebar: leapmuxv1.Sidebar_SIDEBAR_RIGHT},
 		{ID: "r2", UserID: "user-legacy", Name: "Goals & To-dos", Position: "nn", SectionType: leapmuxv1.SectionType_SECTION_TYPE_TODOS, Sidebar: leapmuxv1.Sidebar_SIDEBAR_RIGHT},
 		{ID: "r3", UserID: "user-legacy", Name: "Background tasks", Position: "nnn", SectionType: leapmuxv1.SectionType_SECTION_TYPE_BACKGROUND_TASKS, Sidebar: leapmuxv1.Sidebar_SIDEBAR_RIGHT},
@@ -183,7 +184,7 @@ func TestEnsureDefaults_BackfillsFirstSectionAndAdjacentMissingDefaults(t *testi
 	changed, err := EnsureDefaults(t.Context(), st, owner, existing)
 	require.NoError(t, err)
 	assert.True(t, changed)
-	require.Len(t, ws.created, 3)
+	require.Len(t, ws.created, 4)
 
 	byType := make(map[leapmuxv1.SectionType]store.CreateWorkspaceSectionParams, len(ws.created))
 	for _, c := range ws.created {
@@ -193,6 +194,12 @@ func TestEnsureDefaults_BackfillsFirstSectionAndAdjacentMissingDefaults(t *testi
 	workspaces := byType[leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS]
 	assert.Equal(t, leapmuxv1.Sidebar_SIDEBAR_LEFT, workspaces.Sidebar)
 	assert.Less(t, workspaces.Position, "nn", "Workspaces must sort before Archived")
+
+	usage := byType[leapmuxv1.SectionType_SECTION_TYPE_USAGE]
+	assert.Equal(t, "Usage", usage.Name)
+	assert.Equal(t, leapmuxv1.Sidebar_SIDEBAR_LEFT, usage.Sidebar)
+	assert.Greater(t, usage.Position, "nnn", "Usage must sort after Workers")
+	assert.Less(t, usage.Position, "nnnn", "Usage must sort before moved Files without colliding")
 
 	art := byType[leapmuxv1.SectionType_SECTION_TYPE_ARTIFACTS]
 	todos := byType[leapmuxv1.SectionType_SECTION_TYPE_TODOS]

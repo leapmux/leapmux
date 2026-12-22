@@ -60,6 +60,16 @@ func (codexProvider) ListStoredSessions(ctx context.Context, q agent.StoredSessi
 	return codexStoredSessions(ctx, q)
 }
 
+// ScanUsageHistory incrementally scans Codex rollout transcripts and state_5.sqlite; see usage.go.
+func (codexProvider) ScanUsageHistory(
+	ctx context.Context,
+	q agent.UsageScanQuery,
+	emit func(agent.UsageRecord) error,
+	emitAccount func(agent.UsageAccountInfo) error,
+) (agent.UsageScanResult, error) {
+	return scanCodexUsageHistory(ctx, q, emit, emitAccount)
+}
+
 func (codexProvider) Classify(raw json.RawMessage) agent.NotificationClassification {
 	var env struct {
 		Method string `json:"method"`

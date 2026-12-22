@@ -115,6 +115,9 @@ func (a *Agent) detachSession(ctx context.Context, sessionID, subscriptionID str
 func (a *Agent) adoptSnapshot(snapshot sessionSnapshot) (switchesDiffer bool) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if a.sessionID != "" && a.sessionID != snapshot.SessionID {
+		a.resetUsageStateLocked()
+	}
 	a.sessionID, a.subscriptionID = snapshot.SessionID, snapshot.SubscriptionID
 	a.cursor = eventCursor{epoch: snapshot.ReplayEpoch, sequence: snapshot.LastSequence}
 	a.settings.noteCounters(&snapshot.Revision, &snapshot.Generation)
@@ -160,9 +163,35 @@ func (a *Agent) adoptActivity(snapshot sessionSnapshot) {
 		a.applyTodos(snapshot.TodoState)
 	}
 	if snapshot.Info.Usage != nil {
+		a.seedFallbackUsage(*snapshot.Info.Usage)
 		a.publishContext(*snapshot.Info.Usage)
 	}
 	a.PublishTurnActive()
+}
+
+// resetUsageTracking resets fallback cumulative usage counters and re-seeds the
+// state.db watermark after a session reset or clear.
+func (a *Agent) resetUsageTracking() {
+	a.mu.Lock()
+	a.resetUsageStateLocked()
+	sessionID := a.sessionID
+	a.mu.Unlock()
+	if sessionID != "" {
+		a.work.Run(usageReseedWork, func() {
+			a.seedUsageWatermark(a.ctx, sessionID)
+		})
+	}
+}
+
+// resetUsageStateLocked clears per-session usage tracking fields while leaving
+// completedUsageTurns intact so pending turns from the outgoing session still
+// flush via syncCommittedUsage. Caller holds mu.
+func (a *Agent) resetUsageStateLocked() {
+	a.lastUsageRowID = 0
+	a.lastCostUSD = 0
+	a.hasCostUSD = false
+	a.usageCumulative = hermesCumulativeCounters{}
+	a.latestUsage = nil
 }
 
 // joinTurn follows a turn that began before the agent attached. Its text so far

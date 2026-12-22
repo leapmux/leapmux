@@ -8,6 +8,7 @@ import "leapmux/v1/common.proto";
 import "leapmux/v1/ssh_types.proto";
 import "leapmux/v1/tab_creation.proto";
 import "leapmux/v1/terminal.proto";
+import "leapmux/v1/usage.proto";
 import "leapmux/v1/watch.proto";
 import "leapmux/v1/worker_tab.proto";
 
@@ -136,6 +137,33 @@ service WorkerPrivateService {
   rpc ListTabAttention(ListTabAttentionRequest) returns (ListTabAttentionResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKER_READ };
   }
+  rpc QueryUsageOverview(QueryUsageOverviewRequest) returns (QueryUsageOverviewResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
+  }
+  rpc QueryUsageSessions(QueryUsageSessionsRequest) returns (QueryUsageSessionsResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
+  }
+  rpc QueryUsageSessionTurns(QueryUsageSessionTurnsRequest) returns (QueryUsageSessionTurnsResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
+  }
+  rpc ListUsageQuotas(ListUsageQuotasRequest) returns (ListUsageQuotasResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
+  }
+  rpc RefreshUsageQuotas(RefreshUsageQuotasRequest) returns (RefreshUsageQuotasResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AGENT_WRITE };
+  }
+  rpc ListUsagePriceOverrides(ListUsagePriceOverridesRequest) returns (ListUsagePriceOverridesResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
+  }
+  rpc SetUsagePriceOverride(SetUsagePriceOverrideRequest) returns (SetUsagePriceOverrideResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AGENT_WRITE };
+  }
+  rpc GetUsageConfig(GetUsageConfigRequest) returns (GetUsageConfigResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
+  }
+  rpc UpdateUsageConfig(UpdateUsageConfigRequest) returns (UpdateUsageConfigResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AGENT_WRITE };
+  }
 }
 
 enum WorkerStateDomain {
@@ -153,6 +181,7 @@ enum WorkerStateDomain {
   WORKER_STATE_DOMAIN_NOTIFICATIONS = 11;
   WORKER_STATE_DOMAIN_ARTIFACTS = 12;
   WORKER_STATE_DOMAIN_CLOSE_OUTCOMES = 13;
+  WORKER_STATE_DOMAIN_USAGE = 14;
 }
 
 // Empty domains subscribes to every domain allowed by the caller's scopes.
@@ -226,6 +255,8 @@ message WorkerStateUpdate {
     TabCloseFinished tab_close_finished = 16;
     ArtifactRevisionSubscriptionReady artifact_revision_subscription_ready = 17;
     AgentInputQueueRevisionLevel agent_input_queue_revision = 18;
+    UsageQuotaStateLevel usage_quota = 19;
+    UsageLiveActivityLevel usage_live_activity = 20;
   }
 }
 
@@ -478,8 +509,13 @@ message TabPayload {
     ArtifactAddress           artifact         = 4;
     ArtifactLibraryTabPayload artifact_library = 5;
     BrowserTabPayload         browser          = 6;
+    UsageTabPayload           usage            = 7;
   }
 }
+
+// UsageTabPayload marks a multi-Worker Usage explorer tab.
+// It does not participate in git worktree ref-counting.
+message UsageTabPayload {}
 
 // ArtifactLibraryTabPayload marks a workspace Artifacts Library manager tab.
 // It reuses TabPayload.working_dir for optional workspace context without

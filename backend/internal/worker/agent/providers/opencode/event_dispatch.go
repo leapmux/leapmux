@@ -148,20 +148,29 @@ func (a *Agent) applyRunEventLocked(ctx context.Context, run *openCodeRun, event
 		return retained.first
 	case contracts.OpenCodeNativeEventStepStarted:
 		var data struct {
-			MessageID string            `json:"assistantMessageID"`
-			Model     *openCodeModelRef `json:"model"`
+			MessageID    string            `json:"assistantMessageID"`
+			Model        *openCodeModelRef `json:"model"`
+			CredentialID string            `json:"credentialID"`
 		}
 		if err := event.decodeData(&data); err != nil {
 			return err
 		}
-		if data.MessageID != "" && data.Model != nil {
-			if run.stepModels == nil {
-				run.stepModels = make(map[string]openCodeModelRef)
+		if data.MessageID != "" {
+			if data.Model != nil {
+				if run.stepModels == nil {
+					run.stepModels = make(map[string]openCodeModelRef)
+				}
+				run.stepModels[data.MessageID] = *data.Model
 			}
-			run.stepModels[data.MessageID] = *data.Model
+			if data.CredentialID != "" {
+				if run.stepCredentials == nil {
+					run.stepCredentials = make(map[string]string)
+				}
+				run.stepCredentials[data.MessageID] = data.CredentialID
+			}
 		}
 	case contracts.OpenCodeNativeEventStepEnded, contracts.OpenCodeNativeEventStepFailed:
-		run.publishNativeStepUsage(event.Data)
+		run.publishNativeStepUsage(event.Data, event.createdAt())
 	case contracts.OpenCodeNativeEventUsageUpdated:
 		run.publishNativeTotalCost(event.Data)
 	case "session.execution.started":
@@ -313,6 +322,7 @@ func (a *Agent) finishRunExecutionLocked(run *openCodeRun, id string, raw []byte
 	run.ended[id] = true
 	run.retryResolution.Reset()
 	run.stepModels = nil
+	run.stepCredentials = nil
 	run.lastToolCount = run.tools.count
 	run.setNativeActivity(false, false)
 	a.Mu.Lock()

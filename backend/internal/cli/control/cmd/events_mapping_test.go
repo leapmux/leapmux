@@ -255,6 +255,12 @@ func TestEventMapping_EveryWorkerPrivateEventHasADecision(t *testing.T) {
 				tabID:   directAgent,
 				tabType: "agent",
 			},
+			"usage_quota": {
+				update: &leapmuxv1.WorkerStateUpdate{Update: &leapmuxv1.WorkerStateUpdate_UsageQuota{UsageQuota: &leapmuxv1.UsageQuotaStateLevel{}}},
+			},
+			"usage_live_activity": {
+				update: &leapmuxv1.WorkerStateUpdate{Update: &leapmuxv1.WorkerStateUpdate_UsageLiveActivity{UsageLiveActivity: &leapmuxv1.UsageLiveActivityLevel{}}},
+			},
 		}
 		assert.ElementsMatch(t, oneofFields(&leapmuxv1.WorkerStateUpdate{}, "update"), slices.Collect(maps.Keys(cases)),
 			"every branch of WorkerStateUpdate needs a decision here")

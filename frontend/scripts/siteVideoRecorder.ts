@@ -900,12 +900,19 @@ export function buildEncodeArgs(options: EncodeOptions): string[] {
       durationStr,
       '-c:v',
       'libx264',
+      '-profile:v',
+      'high',
+      '-level:v',
+      '5.1',
       '-preset',
       options.preset,
       '-crf',
       String(options.crf),
+      // Cap DPB reference frames and B-frame reorder depth so 2560x1600 clips stay
+      // within H.264 High@L5.1 hardware decoder limits instead of veryslow's Level 6.0
+      // (ref=16, bframes=8), which stalls cold first-play init in Chrome, Firefox, and mpv.
       '-x264-params',
-      'deblock=-2,-2:aq-mode=2',
+      'deblock=-2,-2:aq-mode=2:ref=4:bframes=3',
       '-pix_fmt',
       'yuv420p',
       '-colorspace',

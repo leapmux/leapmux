@@ -611,4 +611,57 @@ describe('createChatNavigator', () => {
       dispose()
     })
   })
+
+  it('records Back origin on jumpToBottom from scrolled-up state and auto-clears an atBottom origin', async () => {
+    await createRoot(async (dispose) => {
+      const [seqAtTop, setSeqAtTop] = createSignal<number | null>(10)
+      const [atBottom, setAtBottom] = createSignal(false)
+      const [scrollTop, setScrollTop] = createSignal(400)
+      let state: SavedViewportScroll = makeState(10n, 16, false)
+      const scrollToBottom = vi.fn(() => {
+        state = { atBottom: true, hasMoreNewer: false }
+        setAtBottom(true)
+        setSeqAtTop(20)
+        setScrollTop(1200)
+      })
+      const jumpToAnchor = vi.fn().mockResolvedValue('moved')
+
+      const nav = createChatNavigator({
+        entries: () => [],
+        seqAtViewportTop: seqAtTop,
+        atBottom,
+        scrollTop,
+        scrollState: () => state,
+        jumpToSeq: vi.fn(async (seq: bigint) => {
+          state = makeState(seq, 0, false)
+          setSeqAtTop(Number(seq))
+          setAtBottom(false)
+          setScrollTop(Number(seq) * 40)
+          return 'moved' as const
+        }),
+        jumpToAnchor,
+        scrollToBottom,
+      })
+
+      // 1. Jumping to bottom when scrolled up records the prior anchor as Back origin.
+      nav.jumpToBottom()
+      expect(scrollToBottom).toHaveBeenCalledTimes(1)
+      expect(nav.canGoBack()).toBe(true)
+      nav.back()
+      expect(jumpToAnchor).toHaveBeenCalledWith({ seq: 10n, offsetWithinRow: 16 })
+      expect(nav.canGoBack()).toBe(false)
+
+      // 2. Starting at bottom, jumping up, then jumping back to bottom auto-clears the atBottom origin.
+      state = { atBottom: true, hasMoreNewer: false }
+      setAtBottom(true)
+      setSeqAtTop(20)
+      setScrollTop(1200)
+      await nav.jumpTo(5n)
+      expect(nav.canGoBack()).toBe(true)
+      nav.jumpToBottom()
+      expect(scrollToBottom).toHaveBeenCalledTimes(2)
+      expect(nav.canGoBack()).toBe(false)
+      dispose()
+    })
+  })
 })

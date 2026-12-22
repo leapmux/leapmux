@@ -56,6 +56,7 @@ export function settingsPageHtml(theme: SiteBrowserTheme): string {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='4' fill='%234f46e5'/%3E%3C/svg%3E">
   <title>${SETTINGS_PAGE_TITLE}</title>
   <style>
     :root {

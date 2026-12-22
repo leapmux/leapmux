@@ -1,11 +1,15 @@
 package zcode
 
 import (
+	"context"
 	"encoding/json"
 	"log/slog"
 	"maps"
+	"strconv"
+	"time"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
@@ -101,22 +105,6 @@ type zcodeCost struct {
 // because a wrong number is worse than no number.
 const zcodeUsageCurrencyUSD = "USD"
 
-// ordinaryZCodeInput subtracts the cache buckets from ZCode's cache-inclusive
-// input count.
-//
-// ZCode's `inputTokens` is the TOTAL prompt traffic, so it already contains
-// `cacheReadTokens` and `cacheWriteTokens`. The broadcast's four counts are
-// exclusive rows of one breakdown, and the frontend sums them: projecting the
-// inclusive input as-is counts every cached token twice. A malformed reading
-// whose buckets exceed its input clamps to zero rather than going negative.
-func ordinaryZCodeInput(input, cacheRead, cacheWrite int64) int64 {
-	ordinary := input - cacheRead - cacheWrite
-	if ordinary < 0 {
-		return 0
-	}
-	return ordinary
-}
-
 // zcodeContextUsageMap projects token counts into the broadcast-shaped context-usage
 // map every provider emits. Returns nil for an empty usage object, so a caller does
 // not overwrite a real reading with zeros.
@@ -125,7 +113,7 @@ func zcodeContextUsageMap(usage zcodeUsage, contextWindow int64) map[string]any 
 		return nil
 	}
 	out := providerkit.ContextUsageMap(providerkit.ContextTokenCounts{
-		Input:      ordinaryZCodeInput(usage.InputTokens, usage.CacheReadTokens, usage.CacheWriteTokens),
+		Input:      providerkit.NormalizeCacheInclusiveInput(usage.InputTokens, usage.CacheReadTokens, usage.CacheWriteTokens),
 		CacheWrite: usage.CacheWriteTokens,
 		CacheRead:  usage.CacheReadTokens,
 		Output:     usage.OutputTokens,
@@ -149,7 +137,7 @@ func zcodeContextUsageFromRuntime(usage *zcodeContextUsage) map[string]any {
 	// when the readout carries no `cache` block. `output_tokens` has no source here.
 	var counts providerkit.ContextTokenCounts
 	if c := usage.Cache; c != nil {
-		counts.Input = ordinaryZCodeInput(c.InputTokens, c.CacheReadTokens, c.CacheWriteTokens)
+		counts.Input = providerkit.NormalizeCacheInclusiveInput(c.InputTokens, c.CacheReadTokens, c.CacheWriteTokens)
 		counts.CacheRead = c.CacheReadTokens
 		counts.CacheWrite = c.CacheWriteTokens
 	}
@@ -206,6 +194,10 @@ func (a *Agent) recordZCodeUsage(usage zcodeUsage) {
 	a.recordZCodeUsageLocked(usage)
 }
 
+// recordZCodeUsageLocked updates ephemeral chat context_usage only.
+// Durable usage recording runs asynchronously from model_usage on turn end
+// (scheduleZCodeLiveUsageCapture) and must NEVER be called here, because both
+// session.updated and turn.completed invoke this helper.
 func (a *Agent) recordZCodeUsageLocked(usage zcodeUsage) {
 	contextUsage := zcodeContextUsageMap(usage, a.currentZCodeContextWindow())
 	if len(contextUsage) == 0 {
@@ -345,4 +337,184 @@ func (a *Agent) currentZCodeContextWindow() int64 {
 		}
 	}
 	return 0
+}
+
+const (
+	zcodeLiveUsageWorkKey = "model_usage"
+	zcodeLiveUsageTimeout = 5 * time.Second
+)
+
+func (a *Agent) usageReadContext() context.Context {
+	if ctx := a.Context(); ctx != nil {
+		return ctx
+	}
+	return context.Background()
+}
+
+// seedZCodeUsageWatermark records the current MAX(rowid) in model_usage for
+// sessionID so resumed or newly opened sessions never replay historical rows
+// as LEAPMUX_LIVE.
+func (a *Agent) seedZCodeUsageWatermark(ctx context.Context, sessionID string) {
+	if sessionID == "" {
+		return
+	}
+	a.Mu.Lock()
+	dbPath := a.usageDBPath
+	epoch := a.sessionEpoch
+	a.Mu.Unlock()
+	if dbPath == "" {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	readCtx, cancel := context.WithTimeout(ctx, zcodeLiveUsageTimeout)
+	defer cancel()
+	maxRowID, err := zcodeSessionMaxUsageRowID(readCtx, dbPath, sessionID)
+	if err != nil {
+		slog.Debug("zcode seed model_usage watermark failed", "agent_id", a.AgentID(), "session_id", sessionID, "error", err)
+		return
+	}
+	a.Mu.Lock()
+	if a.sessionID == sessionID && a.sessionEpoch == epoch && maxRowID > a.lastUsageRowID {
+		a.lastUsageRowID = maxRowID
+	}
+	a.Mu.Unlock()
+}
+
+// reportZCodeUsageAccount extracts non-secret account identity metadata from
+// ZCode's credential store without invoking an interactive OS Keychain prompt.
+func (a *Agent) reportZCodeUsageAccount(ctx context.Context) {
+	if a.credentials.path == "" {
+		return
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	creds, err := a.credentials.readContext(ctx)
+	if err != nil {
+		return
+	}
+	selection, _ := loadZCodeAccountSelection(a.homeDir)
+	acct, _, ok := extractZCodeUsageAccount(creds, selection)
+	if !ok {
+		return
+	}
+	a.Mu.Lock()
+	a.usageAccountIdentityKey = acct.IdentityKey
+	a.Mu.Unlock()
+	if a.sink != nil {
+		a.sink.RecordUsageAccount(acct)
+	}
+}
+
+// scheduleZCodeLiveUsageCapture triggers an asynchronous read-only model_usage
+// pass strictly off the read loop, dispatchMu, and a.Mu. Only when usageDBPath
+// is empty (synthetic unit tests without a backing SQLite store) does it fall
+// back to recording turn.completed totals with a synthetic sessionID:turnSeq key.
+func (a *Agent) scheduleZCodeLiveUsageCapture(sessionID string, fallbackUsage *zcodeUsage) {
+	a.Mu.Lock()
+	if sessionID == "" {
+		sessionID = a.sessionID
+	}
+	dbPath := a.usageDBPath
+	var (
+		model        string
+		workingDir   string
+		accountKey   string
+		turnSeq      uint64
+		emitFallback bool
+	)
+	if dbPath != "" {
+		if sessionID != "" {
+			a.pendingUsageSessionID = sessionID
+		}
+	} else if fallbackUsage != nil && !fallbackUsage.empty() {
+		a.fallbackUsageTurnSeq++
+		turnSeq = a.fallbackUsageTurnSeq
+		model = a.model
+		workingDir = a.workingDir
+		accountKey = a.usageAccountIdentityKey
+		emitFallback = true
+	}
+	a.Mu.Unlock()
+
+	if dbPath != "" {
+		if sessionID != "" {
+			a.usageRefresh.Run(zcodeLiveUsageWorkKey, a.syncZCodeLiveModelUsage)
+		}
+		return
+	}
+	if !emitFallback || a.sink == nil {
+		return
+	}
+	dedupPrefix := sessionID
+	if dedupPrefix == "" {
+		dedupPrefix = "turn"
+	}
+	uncached := providerkit.NormalizeCacheInclusiveInput(
+		fallbackUsage.InputTokens,
+		fallbackUsage.CacheReadTokens,
+		fallbackUsage.CacheWriteTokens,
+	)
+	a.sink.RecordUsage(agent.UsageRecord{
+		DedupKey:                 dedupPrefix + ":" + strconv.FormatUint(turnSeq, 10),
+		AgentSessionID:           sessionID,
+		AccountIdentityKey:       accountKey,
+		ModelID:                  model,
+		WorkingDir:               workingDir,
+		OccurredAt:               a.Clock().Now().UTC(),
+		UncachedInputTokens:      uncached,
+		CacheReadTokens:          max(0, fallbackUsage.CacheReadTokens),
+		CacheWriteTokens:         max(0, fallbackUsage.CacheWriteTokens),
+		NonReasoningOutputTokens: max(0, fallbackUsage.OutputTokens),
+		CostSource:               leapmuxv1.UsageCostSource_USAGE_COST_SOURCE_UNPRICED,
+	})
+}
+
+func (a *Agent) syncZCodeLiveModelUsage() {
+	a.Mu.Lock()
+	dbPath := a.usageDBPath
+	sessionID := a.pendingUsageSessionID
+	a.pendingUsageSessionID = ""
+	if sessionID == "" {
+		sessionID = a.sessionID
+	}
+	currentSessionID := a.sessionID
+	epoch := a.sessionEpoch
+	var lastRowID int64
+	if sessionID == currentSessionID {
+		lastRowID = a.lastUsageRowID
+	}
+	workingDir := a.workingDir
+	accountKey := a.usageAccountIdentityKey
+	hook := a.beforeLiveUsageRead
+	a.Mu.Unlock()
+
+	if hook != nil {
+		hook()
+	}
+	if dbPath == "" || sessionID == "" || a.sink == nil {
+		return
+	}
+	readCtx, cancel := context.WithTimeout(a.usageReadContext(), zcodeLiveUsageTimeout)
+	defer cancel()
+
+	records, maxRowID, err := readZCodeLiveModelUsage(readCtx, dbPath, sessionID, lastRowID, workingDir, accountKey, a.Clock().Now().UTC())
+	if err != nil {
+		if readCtx.Err() == nil {
+			slog.Debug("zcode live model_usage read failed", "agent_id", a.AgentID(), "session_id", sessionID, "error", err)
+		}
+		return
+	}
+	if maxRowID > lastRowID {
+		a.Mu.Lock()
+		if a.sessionID == sessionID && a.sessionEpoch == epoch && maxRowID > a.lastUsageRowID {
+			a.lastUsageRowID = maxRowID
+		}
+		a.Mu.Unlock()
+	}
+	for _, rec := range records {
+		a.sink.RecordUsage(rec)
+	}
 }

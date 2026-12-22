@@ -526,6 +526,7 @@ func NewModelProgressResetSink(inner ProviderServices) ProviderServices {
 		AutoRetryServices:      inner,
 		ChildServices:          modelProgressResetChildren{ChildServices: inner},
 		BackgroundTaskServices: inner,
+		UsageServices:          inner,
 	}
 	return NewOrderedProviderServices(queue, decorated)
 }

@@ -47,6 +47,7 @@ func TestProviderServicesKeepOneImplementationAcrossFacets(t *testing.T) {
 	assert.Same(t, sink, composed.AutoRetryServices)
 	assert.Same(t, sink, composed.ChildServices)
 	assert.Same(t, sink, composed.BackgroundTaskServices)
+	assert.Same(t, sink, composed.UsageServices)
 	_, err := services.ReadToolResultBySeq(17)
 	require.NoError(t, err)
 	_, err = services.ReadToolResultForSession("original-span", "original-session")

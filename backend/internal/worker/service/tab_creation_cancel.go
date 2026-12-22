@@ -85,6 +85,10 @@ func (svc *Service) cancelPendingCreation(caller channel.Caller, request *leapmu
 			unlock()
 			sendInvalidArgument(sender, "artifacts tab cancellation does not remove a worktree")
 			return true
+		case leapmuxv1.TabType_TAB_TYPE_USAGE:
+			unlock()
+			sendInvalidArgument(sender, "usage tab cancellation does not remove a worktree")
+			return true
 		case leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED,
 			leapmuxv1.TabType_TAB_TYPE_AGENT,
 			leapmuxv1.TabType_TAB_TYPE_TERMINAL,

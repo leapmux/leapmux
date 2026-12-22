@@ -40,6 +40,8 @@ const (
 	methodSetApprovalMode     = "session/setApprovalMode"
 	methodModelList           = "model/list"
 	methodUsageRead           = "usage/read"
+	methodUsageRefresh        = "usage/refresh"
+	methodAccountRead         = "account/read"
 	methodApprovalDecide      = "approval/decide"
 	methodApprovalListPending = "approval/listPending"
 	methodUserInputAnswer     = "userInput/answer"

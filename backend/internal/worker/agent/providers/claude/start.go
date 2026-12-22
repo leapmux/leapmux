@@ -369,6 +369,7 @@ func (a *Agent) initializeControl(ctx context.Context, opts agent.Options) error
 	} else {
 		a.fastMode = FastModeOff
 	}
+	a.recordInitializeAccount(initResp.Account)
 	return nil
 }
 

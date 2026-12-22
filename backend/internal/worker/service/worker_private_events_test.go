@@ -782,6 +782,12 @@ func TestWorkerPrivateEventClassification(t *testing.T) {
 		"agent_input_queue_revision": {Update: &leapmuxv1.WorkerStateUpdate_AgentInputQueueRevision{
 			AgentInputQueueRevision: &leapmuxv1.AgentInputQueueRevisionLevel{AgentId: "a1", Revision: 1},
 		}},
+		"usage_quota": {Update: &leapmuxv1.WorkerStateUpdate_UsageQuota{
+			UsageQuota: &leapmuxv1.UsageQuotaStateLevel{},
+		}},
+		"usage_live_activity": {Update: &leapmuxv1.WorkerStateUpdate_UsageLiveActivity{
+			UsageLiveActivity: &leapmuxv1.UsageLiveActivityLevel{},
+		}},
 	}
 
 	updateOneof := (&leapmuxv1.WorkerStateUpdate{}).ProtoReflect().Descriptor().Oneofs().ByName("update")
@@ -810,6 +816,16 @@ func TestWorkerPrivateEventClassification(t *testing.T) {
 	kPayReg, _ := classifyWorkerStateUpdate(stateFixtures["tab_payload_registered"])
 	kPayRev, _ := classifyWorkerStateUpdate(stateFixtures["tab_payload_revoked"])
 	assert.Equal(t, kPayReg, kPayRev)
+
+	// Usage quota and live-activity updates share WORKER_STATE_DOMAIN_USAGE but
+	// MUST use distinct entity keys so burn ticks never clobber quota snapshots.
+	kUsageQuota, okQ := classifyWorkerStateUpdate(stateFixtures["usage_quota"])
+	kUsageLive, okL := classifyWorkerStateUpdate(stateFixtures["usage_live_activity"])
+	require.True(t, okQ)
+	require.True(t, okL)
+	assert.Equal(t, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_USAGE, kUsageQuota.domain)
+	assert.Equal(t, leapmuxv1.WorkerStateDomain_WORKER_STATE_DOMAIN_USAGE, kUsageLive.domain)
+	assert.NotEqual(t, kUsageQuota.entityKey, kUsageLive.entityKey)
 
 	cmdFixtures := map[protoreflect.Name]*leapmuxv1.WorkerLiveCommand{
 		"quake_panel_command": {Command: &leapmuxv1.WorkerLiveCommand_QuakePanelCommand{

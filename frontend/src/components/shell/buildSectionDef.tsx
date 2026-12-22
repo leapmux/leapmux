@@ -12,6 +12,7 @@ import type { ArtifactsSectionHandle } from '~/components/artifacts/ArtifactsSec
 import type { FilesSectionHandle } from '~/components/tree/FilesSection'
 import type { Section } from '~/generated/proto/leapmux/v1/section_pb'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
+import type { UsageWorkerTarget } from '~/stores/usage.store'
 import Bell from 'lucide-solid/icons/bell'
 import BellOff from 'lucide-solid/icons/bell-off'
 import LocateFixed from 'lucide-solid/icons/locate-fixed'
@@ -26,6 +27,7 @@ import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { RefreshButton } from '~/components/common/RefreshButton'
 import { GoalsAndTodos } from '~/components/todo/GoalsAndTodos'
 import { FilesSection, FilesSectionHeaderActions } from '~/components/tree/FilesSection'
+import { UsageSidebarFooter, UsageSidebarRailTrigger } from '~/components/usage/UsageSidebarFooter'
 import { WorkerSectionContent } from '~/components/workers/WorkerSectionContent'
 import { setWorkspacesExpanded } from '~/components/workspace/expandedWorkspaces'
 import { NeedsAttentionPanel } from '~/components/workspace/NeedsAttentionSection'
@@ -35,6 +37,7 @@ import { isSectionFilterShown, toggleSectionFilter } from '~/components/workspac
 import { WorkspaceSectionContent } from '~/components/workspace/WorkspaceSectionContent'
 import { RolledUpNotificationDot } from '~/components/workspace/WorkspaceTabTree'
 import { usePreferences } from '~/context/PreferencesContext'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { SectionType } from '~/generated/proto/leapmux/v1/section_pb'
 import { flavorFromOs } from '~/lib/paths'
 import { isWorkerKnownOnline } from '~/lib/workerLiveness'
@@ -61,6 +64,7 @@ export const SECTION_DEFAULT_SIZES: Partial<Record<SectionType, number>> = {
   [SectionType.TODOS]: 0.15,
   [SectionType.BACKGROUND_TASKS]: 0.2,
   [SectionType.WORKERS]: 0.15,
+  [SectionType.USAGE]: 0.15,
 }
 
 /**
@@ -673,6 +677,74 @@ export function buildSectionDef(
           onRegisterWorker={ctx.onRegisterWorker}
           workerReconnect={ctx.workerReconnect}
           sshHostActions={ctx.sshHostActions}
+        />
+      ),
+    }
+  }
+
+  if (sectionType === SectionType.USAGE) {
+    const usageWorkers = (): UsageWorkerTarget[] =>
+      ctx.workers.map(w => ({
+        id: w.id,
+        name: ctx.workerNameFn?.(w.id) || w.id,
+        online: w.online,
+      }))
+    const hasExistingUsageTab = () => {
+      const wsId = ctx.activeWorkspaceId
+      if (!wsId || !ctx.view)
+        return false
+      return ctx.view.forWorkspace(wsId).some(t => t.type === TabType.USAGE)
+    }
+    const handleFocusUsageAgentTab = (tabId: string) => {
+      ctx.onTabClick?.(TabType.AGENT, tabId)
+    }
+
+    return {
+      id: sectionId,
+      title: section.name,
+      railIcon: getSectionIcon(section),
+      railTitle: 'Usage Limits',
+      defaultOpen: true,
+      collapsible: true,
+      draggable: true,
+      visible: ctx.showUsage,
+      ...(defaultSize !== undefined
+        ? { defaultSize }
+        : {}),
+      testId: `section-header-${sectionTypeTestId(sectionType)}`,
+      ...(ctx.onOpenUsageTab !== undefined
+        ? {
+            headerActions: () => (
+              <IconButton
+                icon={Maximize2}
+                iconSize="sm"
+                size="md"
+                title="Open Usage tab"
+                data-testid="sidebar-open-usage-tab"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  e.preventDefault()
+                  ctx.onOpenUsageTab?.('overview')
+                }}
+              />
+            ),
+          }
+        : {}),
+      content: () => (
+        <UsageSidebarFooter
+          workers={usageWorkers()}
+          hasExistingUsageTab={hasExistingUsageTab()}
+          onOpenUsageTab={ctx.onOpenUsageTab}
+          onFocusTab={ctx.onTabClick ? handleFocusUsageAgentTab : undefined}
+          inSection
+        />
+      ),
+      railElement: () => (
+        <UsageSidebarRailTrigger
+          workers={usageWorkers()}
+          hasExistingUsageTab={hasExistingUsageTab()}
+          onOpenUsageTab={ctx.onOpenUsageTab}
+          onFocusTab={ctx.onTabClick ? handleFocusUsageAgentTab : undefined}
         />
       ),
     }

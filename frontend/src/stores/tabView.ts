@@ -1,5 +1,5 @@
 import type { AgentActivityStore } from './agentActivity.store'
-import type { AgentTab, ArtifactsTab, ArtifactTab, BrowserTab, FileTab, ImageTab, Tab, TerminalTab } from './tab.types'
+import type { AgentTab, ArtifactsTab, ArtifactTab, BrowserTab, FileTab, ImageTab, Tab, TerminalTab, UsageTab } from './tab.types'
 import type { TabMetadataStore } from './tabMetadata.store'
 import type { TabStatusStore } from './tabStatus.store'
 import type { LayoutState, LayoutTab, Projection, RenderedTab } from '~/lib/layout'
@@ -514,6 +514,12 @@ export function createTabView(opts: CreateTabViewOpts) {
           type: TabType.ARTIFACTS,
           gitToplevel: undefined,
         } satisfies Complete<ArtifactsTab>
+      case TabType.USAGE:
+        return {
+          ...base,
+          type: TabType.USAGE,
+          gitToplevel: undefined,
+        } satisfies Complete<UsageTab>
       case TabType.FILE: {
         const activeWorkspace = opts.isWorkspaceMutatable?.(r.workspaceId) !== false
         const syncedDisplayMode = decodeDisplayMode(r.displayMode)
@@ -780,6 +786,12 @@ export function createTabView(opts: CreateTabViewOpts) {
     getArtifactsTab(id: string): ArtifactsTab | undefined {
       const t = byKey().get(tabKey({ type: TabType.ARTIFACTS, id }))
       return t?.type === TabType.ARTIFACTS
+        ? t
+        : undefined
+    },
+    getUsageTab(id: string): UsageTab | undefined {
+      const t = byKey().get(tabKey({ type: TabType.USAGE, id }))
+      return t?.type === TabType.USAGE
         ? t
         : undefined
     },

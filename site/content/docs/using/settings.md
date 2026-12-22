@@ -2,7 +2,7 @@
 title: "Settings & Preferences"
 description: "Configure LeapMux in the Preferences dialog: account, apps, themes, fonts, notifications, chat, terminal, desktop app behavior, files, shortcuts, and device overrides."
 type: docs
-weight: 14
+weight: 15
 ---
 
 All personal and device preferences live in the searchable **Preferences** dialog. Open it from the avatar menu (**Preferences...**), the macOS desktop menu bar, or by pressing `⌘,` / `Ctrl+,`. Press `Esc` or click outside the modal to close it.
@@ -152,6 +152,19 @@ Settings for external editors, downloads, and the directory picker:
 | **Preferred application** (desktop only) | This device | Validated text input (also set from **Open In …**) | Blank (first detected editor) | Accepts a supported editor or file-manager ID (for example, `vscode`) used by `⇧⌘E` / `Ctrl+Shift+E`; leave blank to fall back to the first detected editor. |
 | **Reveal after download** (desktop only) | This device | Toggle (also in save dialog) | On | Highlights saved files in Finder, Explorer, or your Linux file manager. |
 | **Hidden files in directory picker** | Dual-tier | Toggle (also in directory picker) | On | Lists dotfiles inside the **Working Directory** picker. |
+
+## Usage
+
+Configure the Usage dashboard (`⌘U` / `Ctrl+U`), ambient sidebar quota strip, and per-Worker usage collection:
+
+| Setting | Scope | Control | Default | What it does |
+| --- | --- | --- | --- | --- |
+| **Sidebar usage strip** | This device | Toggle | On | Shows or hides the ambient quota headroom strip at the bottom of the left sidebar and the collapsed rail pill button. |
+| **Quota pace mode** | This device | Choice | Workday (Mon–Fri) | Selects whether quota pace ticks calculate expected burn over Monday–Friday workdays or continuously (24/7). |
+| **Redact account identifiers** | This device | Toggle | Off | Masks account emails, organization names, and workspace paths across Usage views and CSV/JSON exports. |
+
+- **Worker history retention & local CLI scanning** — pick a target Worker (or click **Apply to All Online Workers**) to configure how many days of usage history its SQLite store retains (`0` keeps history indefinitely) and toggle read-only incremental scanning of local CLI transcripts per provider.
+- **Model pricing overrides** — add, edit, or remove custom USD-per-1M-token rates or catalog aliases for unpriced models. Changes sync across all online Workers and report any offline Workers that were skipped.
 
 ## Keyboard Shortcuts and Advanced
 

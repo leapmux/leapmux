@@ -171,6 +171,7 @@ var copilotDroppedEvents = map[string]struct{}{
 	contracts.CopilotEventSubagentDeselected:                     {},
 	contracts.CopilotEventToolSearchActivated:                    {},
 	contracts.CopilotEventSessionUsageCheckpoint:                 {},
+	contracts.CopilotEventSessionQuotaObservation:                {},
 	contracts.CopilotEventSessionContextChanged:                  {},
 	contracts.CopilotEventSessionCompletionReceipt:               {},
 	contracts.CopilotEventSessionManagedSettingsResolved:         {},
@@ -389,13 +390,18 @@ func (a *Agent) handleNativeEvent(raw []byte, event copilotEvent) {
 	case contracts.CopilotEventSessionUsageInfo:
 		a.reportNativeContextUsage(sink, event.Data)
 	case contracts.CopilotEventAssistantUsage:
-		// Quota snapshots describe account state and do not create transcript rows.
+		// Usage and quota snapshots describe accounting and account state and do not create transcript rows.
+		a.reportNativeUsage(sink, child, event)
+		a.reportNativeQuota(sink, event.Data)
+		return
+	case contracts.CopilotEventSessionQuotaObservation:
+		// Passive quota observations update account quota state without creating transcript rows.
 		a.reportNativeQuota(sink, event.Data)
 		return
 	case contracts.CopilotEventSessionUsageCheckpoint:
-		// Credit totals and model cache state. LeapMux surfaces neither, and the
-		// runtime does not mark the event ephemeral, so the transcript would hold one
-		// row of counters for every turn.
+		// Cumulative session totals and cache state; live per-turn usage comes from
+		// assistant.usage, so drop checkpoints here to avoid double-counting turns
+		// and writing one counter row per turn into the transcript.
 		return
 	case contracts.CopilotEventAssistantMessageDelta, contracts.CopilotEventAssistantStreamingDelta,
 		contracts.CopilotEventAssistantReasoningDelta:

@@ -226,3 +226,69 @@ sql:
               import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
               type: "TabAttentionKind"
               pointer: true
+          - column: "usage_accounts.agent_provider"
+            go_type:
+              import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+              type: "AgentProvider"
+          - column: "usage_events.agent_provider"
+            go_type:
+              import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+              type: "AgentProvider"
+          - column: "usage_events.source_origin"
+            go_type:
+              import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+              type: "UsageSourceOrigin"
+          - column: "usage_events.cost_source"
+            go_type:
+              import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+              type: "UsageCostSource"
+          - column: "usage_events.is_overage"
+            go_type: "bool"
+          - column: "usage_hourly_rollups.agent_provider"
+            go_type:
+              import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+              type: "AgentProvider"
+          - column: "usage_hourly_rollups.source_origin"
+            go_type:
+              import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+              type: "UsageSourceOrigin"
+          - column: "usage_hourly_rollups.cost_source"
+            go_type:
+              import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+              type: "UsageCostSource"
+          - column: "usage_quota_snapshots.agent_provider"
+            go_type:
+              import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+              type: "AgentProvider"
+          - column: "usage_quota_snapshots.primitive_kind"
+            go_type:
+              import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+              type: "UsageQuotaPrimitive"
+          - column: "usage_quota_snapshots.status"
+            go_type:
+              import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+              type: "UsageQuotaStatus"
+          - column: "usage_quota_snapshots.is_using_overage"
+            go_type: "bool"
+          - column: "usage_quota_snapshots.is_unlimited"
+            go_type: "bool"
+          - column: "usage_quota_snapshots.source_provenance"
+            go_type:
+              import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+              type: "UsageQuotaProvenance"
+          - column: "usage_scan_cursors.agent_provider"
+            go_type:
+              import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+              type: "AgentProvider"
+          - column: "usage_provider_scan_prefs.agent_provider"
+            go_type:
+              import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+              type: "AgentProvider"
+          - column: "usage_provider_scan_prefs.consent"
+            go_type:
+              import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+              type: "UsageScanConsent"
+          - column: "usage_quota_refresh_state.agent_provider"
+            go_type:
+              import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+              type: "AgentProvider"

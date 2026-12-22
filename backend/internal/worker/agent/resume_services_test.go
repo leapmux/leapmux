@@ -343,6 +343,15 @@ func (r *resumeRecorder) CancelUsageLimitRetry(match agent.UsageLimitMatch) {
 	r.record("CancelUsageLimitRetry")
 }
 func (r *resumeRecorder) CancelServerErrorRetry() { r.record("CancelServerErrorRetry") }
+func (r *resumeRecorder) RecordUsage(agent.UsageRecord) {
+	r.record("RecordUsage")
+}
+func (r *resumeRecorder) RecordUsageAccount(agent.UsageAccountInfo) {
+	r.record("RecordUsageAccount")
+}
+func (r *resumeRecorder) RecordUsageQuota(string, []agent.UsageQuotaObservation) {
+	r.record("RecordUsageQuota")
+}
 func (r *resumeRecorder) PersistPreparedMessage(source leapmuxv1.MessageSource, template agent.MessageContent, span agent.SpanInfo, prepare func() []byte) error {
 	r.record("PersistPreparedMessage")
 	r.preparedSource, r.capturedMessage, r.capturedSpan = source, template, span

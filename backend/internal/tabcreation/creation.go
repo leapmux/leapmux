@@ -107,7 +107,8 @@ func TabTypeParticipatesInGit(tt leapmuxv1.TabType) bool {
 	case leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED,
 		leapmuxv1.TabType_TAB_TYPE_IMAGE,
 		leapmuxv1.TabType_TAB_TYPE_ARTIFACT,
-		leapmuxv1.TabType_TAB_TYPE_ARTIFACTS:
+		leapmuxv1.TabType_TAB_TYPE_ARTIFACTS,
+		leapmuxv1.TabType_TAB_TYPE_USAGE:
 		return false
 	}
 	return false

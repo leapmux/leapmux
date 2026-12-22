@@ -29,6 +29,7 @@ enum SectionType {
   SECTION_TYPE_WORKERS = 5;
   SECTION_TYPE_BACKGROUND_TASKS = 6;
   SECTION_TYPE_ARTIFACTS = 7;
+  SECTION_TYPE_USAGE = 8;
 }
 
 // Sidebar indicates which sidebar a section belongs to.

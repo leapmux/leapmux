@@ -8,7 +8,9 @@ import { Icon } from '~/components/common/Icon'
 import { LabeledField } from '~/components/common/LabeledField'
 import { RefreshButton } from '~/components/common/RefreshButton'
 import { SelectMenu } from '~/components/common/SelectMenu'
+import { resolveProviderHeadroom, UsageLauncherBadge } from '~/components/usage/UsageLauncherBadge'
 import { sortAgentProvidersByName } from '~/lib/agentProviders'
+import { usageStore } from '~/stores/usage.store'
 import { clippedText } from '~/styles/shared.css'
 import * as styles from './AgentProviderSelector.css'
 
@@ -16,6 +18,7 @@ interface AgentProviderSelectorProps {
   value: Accessor<AgentProvider | undefined>
   onChange: (provider: AgentProvider) => void
   availableProviders?: readonly AgentProvider[] | undefined
+  workerId?: Accessor<string | undefined> | string | undefined
   loading?: boolean
   onRefresh?: () => void
 }
@@ -35,13 +38,42 @@ export function AgentProviderSelector(props: AgentProviderSelectorProps) {
       ? 'Agent availability unknown'
       : 'No agents available'
   }
-  const options = createMemo((): SelectMenuOption[] =>
-    providers().map(provider => ({
-      value: String(provider),
-      label: agentProviderLabel(provider),
-      leading: () => <AgentProviderIcon provider={provider} size={16} />,
-    })),
-  )
+  const resolvedWorkerId = () => typeof props.workerId === 'function'
+    ? props.workerId()
+    : props.workerId
+
+  const dedupedQuotas = createMemo(() => {
+    const workerId = resolvedWorkerId()
+    return usageStore.getDeduplicatedQuotas(
+      workerId !== undefined
+        ? { workerId }
+        : undefined,
+    )
+  })
+
+  const options = createMemo((): SelectMenuOption[] => {
+    const workerId = resolvedWorkerId()
+    const deduped = dedupedQuotas()
+    return providers().map((provider) => {
+      const headroom = resolveProviderHeadroom(usageStore, provider, {
+        workerId,
+        deduped,
+      })
+      return {
+        value: String(provider),
+        label: agentProviderLabel(provider),
+        leading: () => <AgentProviderIcon provider={provider} size={16} />,
+        ...(headroom
+          ? {
+              detail: {
+                text: () => headroom.text,
+                render: () => <UsageLauncherBadge provider={provider} workerId={workerId} headroom={headroom} />,
+              },
+            }
+          : {}),
+      }
+    })
+  })
 
   return (
     <LabeledField

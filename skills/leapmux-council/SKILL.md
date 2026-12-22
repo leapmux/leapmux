@@ -32,7 +32,7 @@ Always open every council member as a child tab by passing `--child` (`leapmux a
 
 ```sh
 C1=$(leapmux agent open \
-  --provider claude \
+  --provider "$PROVIDER_A" \
   --prefer-permissions smart \
   --title council-1 \
   --child \
@@ -41,7 +41,7 @@ C1=$(leapmux agent open \
   -q)
 
 C2=$(leapmux agent open \
-  --provider codex \
+  --provider "$PROVIDER_B" \
   --prefer-permissions smart \
   --title council-2 \
   --child \

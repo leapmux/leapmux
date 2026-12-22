@@ -966,3 +966,56 @@ func TestUsageLimitMatchChecksTheCurrentQueuedReport(t *testing.T) {
 		}
 	}
 }
+
+func TestListScheduledUsageLimitRetriesAcrossMultipleAgents(t *testing.T) {
+	t.Parallel()
+	clock, database, store := newPriorityFixture(t)
+	ctx := t.Context()
+
+	// Seed two additional agents: one open Codex agent and one archived agent.
+	_, err := database.ExecContext(ctx,
+		`INSERT INTO agents (id, working_dir, title, agent_provider) VALUES (?, '/tmp', ?, ?)`,
+		"agent-2", "Matrix Run", int(leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX))
+	require.NoError(t, err)
+	_, err = database.ExecContext(ctx,
+		`INSERT INTO agents (id, working_dir, title, agent_provider) VALUES (?, '/tmp', ?, ?)`,
+		"agent-archived", "Archived Tab", int(leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE))
+	require.NoError(t, err)
+
+	// Schedule usage-limit retry on agent-1 (later) and agent-2 (earlier), plus a
+	// server-error retry on agent-1 that must be excluded.
+	_, err = store.scheduleAutoRetry(ctx, "agent-1", agent.AutoRetrySchedule{
+		Kind:    leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_USAGE_LIMIT,
+		ResetAt: clock.Now().Add(2 * time.Hour),
+	})
+	require.NoError(t, err)
+	_, err = store.scheduleAutoRetry(ctx, "agent-1", agent.AutoRetrySchedule{
+		Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_SERVER_ERROR,
+	})
+	require.NoError(t, err)
+	_, err = store.scheduleAutoRetry(ctx, "agent-2", agent.AutoRetrySchedule{
+		Kind:    leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_USAGE_LIMIT,
+		ResetAt: clock.Now().Add(30 * time.Minute),
+	})
+	require.NoError(t, err)
+	// Schedule a usage-limit retry on agent-archived before archiving it so
+	// the workspace_archived = 0 filter is actively exercised.
+	_, err = store.scheduleAutoRetry(ctx, "agent-archived", agent.AutoRetrySchedule{
+		Kind:    leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_USAGE_LIMIT,
+		ResetAt: clock.Now().Add(15 * time.Minute),
+	})
+	require.NoError(t, err)
+	_, err = database.ExecContext(ctx, `UPDATE agents SET workspace_archived = 1 WHERE id = ?`, "agent-archived")
+	require.NoError(t, err)
+
+	retries, err := store.ListScheduledUsageLimitRetries(ctx)
+	require.NoError(t, err)
+	require.Len(t, retries, 2)
+	assert.Equal(t, "agent-2", retries[0].AgentID)
+	assert.Equal(t, "Matrix Run", retries[0].Title)
+	assert.Equal(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, retries[0].AgentProvider)
+	assert.NotNil(t, retries[0].ScheduledAt)
+	assert.Equal(t, "agent-1", retries[1].AgentID)
+	assert.NotNil(t, retries[1].ScheduledAt)
+	assert.True(t, retries[0].ScheduledAt.Before(*retries[1].ScheduledAt))
+}

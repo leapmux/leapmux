@@ -278,7 +278,7 @@ CREATE TABLE workspace_sections (
     position     TEXT NOT NULL,
     -- SectionType and Sidebar ordinals (proto/leapmux/v1/section.proto).
     -- TestEnumColumnChecksMatchTheirProtoRanges checks both ranges.
-    section_type INT NOT NULL CHECK (section_type BETWEEN 1 AND 7),
+    section_type INT NOT NULL CHECK (section_type BETWEEN 1 AND 8),
     sidebar      INT NOT NULL DEFAULT 1 CHECK (sidebar BETWEEN 1 AND 2),
     created_at   DATETIME(3) NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
     -- The parent key of workspace_section_items' composite foreign key.
@@ -424,7 +424,7 @@ CREATE TABLE layout_tabs (
     tab_id             VARCHAR(255) NOT NULL CHECK (tab_id <> ''),
     workspace_id       VARCHAR(255) NOT NULL,
     tile_id            VARCHAR(255) NOT NULL,
-    tab_type           INT NOT NULL CHECK (tab_type BETWEEN 1 AND 7),
+    tab_type           INT NOT NULL CHECK (tab_type BETWEEN 1 AND 8),
     worker_id          VARCHAR(255) NOT NULL DEFAULT '',
     position           TEXT NOT NULL,
     parent_tab_id      VARCHAR(255) NOT NULL DEFAULT '',

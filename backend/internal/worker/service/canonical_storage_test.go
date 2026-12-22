@@ -284,6 +284,64 @@ func TestAllDatetimeColumnsStoreCanonicalLayout(t *testing.T) {
 	})
 	require.NoError(t, err)
 
+	// Usage tables: exercise every DATETIME column via sqlc queries so canonical UTC layout is verified.
+	require.NoError(t, queries.SetUsageRetentionDays(ctx, gendb.SetUsageRetentionDaysParams{
+		RetentionDays: 92,
+		UpdatedAt:     sqltime.NewSQLiteTime(now),
+	}))
+	_, err = queries.UpsertUsageAccount(ctx, gendb.UpsertUsageAccountParams{
+		ID:            "acct-1",
+		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		IdentityKey:   "claude:acct:1",
+		UpdatedAt:     sqltime.NewSQLiteTime(now),
+	})
+	require.NoError(t, err)
+	_, err = queries.InsertUsageEvent(ctx, gendb.InsertUsageEventParams{
+		ID:            "evt-1",
+		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		DedupKey:      "dedup-1",
+		SourceOrigin:  leapmuxv1.UsageSourceOrigin_USAGE_SOURCE_ORIGIN_LEAPMUX_LIVE,
+		OccurredAt:    sqltime.NewSQLiteTime(now),
+		CostSource:    leapmuxv1.UsageCostSource_USAGE_COST_SOURCE_UNPRICED,
+	})
+	require.NoError(t, err)
+	require.NoError(t, queries.UpsertUsageQuotaSnapshot(ctx, gendb.UpsertUsageQuotaSnapshotParams{
+		AgentProvider:    leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		AccountID:        "acct-1",
+		BucketKey:        "five_hour",
+		PrimitiveKind:    leapmuxv1.UsageQuotaPrimitive_USAGE_QUOTA_PRIMITIVE_ROLLING_WINDOW,
+		Status:           leapmuxv1.UsageQuotaStatus_USAGE_QUOTA_STATUS_ALLOWED,
+		ResetsAt:         sqltime.SQLiteNullTimeOf(now.Add(time.Hour)),
+		SourceProvenance: leapmuxv1.UsageQuotaProvenance_USAGE_QUOTA_PROVENANCE_PASSIVE_STREAM,
+		ObservedAt:       sqltime.NewSQLiteTime(now),
+	}))
+	require.NoError(t, queries.UpsertUsageScanCursor(ctx, gendb.UpsertUsageScanCursorParams{
+		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		SourcePath:    "/tmp/claude.jsonl",
+		UpdatedAt:     sqltime.NewSQLiteTime(now),
+	}))
+	require.NoError(t, queries.UpsertUsageProviderScanConsent(ctx, gendb.UpsertUsageProviderScanConsentParams{
+		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		Consent:       leapmuxv1.UsageScanConsent_USAGE_SCAN_CONSENT_OPTED_IN,
+		UpdatedAt:     sqltime.NewSQLiteTime(now),
+	}))
+	require.NoError(t, queries.UpdateUsageProviderScanResult(ctx, gendb.UpdateUsageProviderScanResultParams{
+		LastScannedAt: sqltime.SQLiteNullTimeOf(now),
+		LastError:     "",
+		UpdatedAt:     sqltime.NewSQLiteTime(now),
+		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+	}))
+	require.NoError(t, queries.UpsertUsagePriceOverride(ctx, gendb.UpsertUsagePriceOverrideParams{
+		ModelPattern: "custom-model",
+		UpdatedAt:    sqltime.NewSQLiteTime(now),
+	}))
+	require.NoError(t, queries.UpsertUsageQuotaRefreshState(ctx, gendb.UpsertUsageQuotaRefreshStateParams{
+		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		LastFetchedAt: sqltime.SQLiteNullTimeOf(now),
+		RetryAfter:    sqltime.SQLiteNullTimeOf(now.Add(time.Minute)),
+		UpdatedAt:     sqltime.NewSQLiteTime(now),
+	}))
+
 	offenders, columns, err := sqlitedb.FindNonCanonicalDatetimes(ctx, sqlDB, "goose_db_version")
 	require.NoError(t, err)
 	require.NotEmpty(t, columns, "walk discovered no DATETIME columns; the discovery query is broken")

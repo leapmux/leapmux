@@ -809,6 +809,8 @@ export function tabDisplayLabel(tab: Tab): string {
     return tab.cachedTitle || 'Artifact'
   if (tab.type === TabType.ARTIFACTS)
     return 'Artifacts Library'
+  if (tab.type === TabType.USAGE)
+    return 'Usage'
   // A Browser tab with no page title shows the host from its private payload.
   if (isBrowserTab(tab))
     return browserUrlHost(tab.url) || tab.cachedTitle || 'Browser'

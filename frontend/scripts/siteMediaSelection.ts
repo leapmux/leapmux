@@ -20,6 +20,7 @@ export const CLIP_MEDIA_NAMES: Readonly<Record<ClipKey, string>> = {
   queue: 'input-queue-steering',
   navigation: 'transcript-navigation',
   browser: 'browser-tab-workflow',
+  usage: 'usage-dashboard',
 }
 
 /** Whether a clip depends on the seeded wsMain 3-tile workspace. */
@@ -31,6 +32,7 @@ const CLIP_NEEDS_MAIN_WORKSPACE: Readonly<Record<ClipKey, boolean>> = {
   queue: true,
   navigation: false,
   browser: false,
+  usage: true,
 }
 
 export type ScreenshotGroup
@@ -53,6 +55,7 @@ export type ScreenshotGroup
     | 'launcher-view'
     | 'ssh-hosts'
     | 'browser-tab'
+    | 'usage'
 
 /** Every screenshot base name written by generate-site-media.ts, grouped by capture stage. */
 export const SCREENSHOT_GROUPS: Readonly<Record<ScreenshotGroup, readonly string[]>> = {
@@ -158,6 +161,12 @@ export const SCREENSHOT_GROUPS: Readonly<Record<ScreenshotGroup, readonly string
     'browser-tab-user-control',
     'browser-pick-popover',
   ],
+  'usage': [
+    'usage-overview',
+    'usage-limits',
+    'usage-sessions',
+    'usage-quick-popover',
+  ],
 }
 
 const GROUP_NEEDS_MAIN_WORKSPACE: Readonly<Record<ScreenshotGroup, boolean>> = {
@@ -180,6 +189,7 @@ const GROUP_NEEDS_MAIN_WORKSPACE: Readonly<Record<ScreenshotGroup, boolean>> = {
   'launcher-view': false,
   'ssh-hosts': false,
   'browser-tab': false,
+  'usage': true,
 }
 
 const SCREENSHOT_TO_GROUP = new Map<string, ScreenshotGroup>()

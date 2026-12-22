@@ -32,7 +32,7 @@ func TestWorkerLifecycleImpact(t *testing.T) {
 	for i := 0; i < 2048; i++ {
 		inv.Tabs = append(inv.Tabs, &v1.TabIdent{TabId: fmt.Sprint(i), TabType: v1.TabType_TAB_TYPE_FILE})
 	}
-	for _, kind := range []v1.TabType{v1.TabType_TAB_TYPE_IMAGE, v1.TabType_TAB_TYPE_ARTIFACT, v1.TabType_TAB_TYPE_ARTIFACTS, v1.TabType_TAB_TYPE_TERMINAL, v1.TabType_TAB_TYPE_BROWSER} {
+	for _, kind := range []v1.TabType{v1.TabType_TAB_TYPE_IMAGE, v1.TabType_TAB_TYPE_ARTIFACT, v1.TabType_TAB_TYPE_ARTIFACTS, v1.TabType_TAB_TYPE_TERMINAL, v1.TabType_TAB_TYPE_BROWSER, v1.TabType_TAB_TYPE_USAGE} {
 		inv.Tabs = append(inv.Tabs, &v1.TabIdent{TabId: kind.String(), TabType: kind})
 	}
 	manager := newFakeBrowserManager(svc)
@@ -42,7 +42,7 @@ func TestWorkerLifecycleImpact(t *testing.T) {
 	require.NoError(t, err)
 	impact, err := svc.inspectWorkerImpact(t.Context())
 	require.NoError(t, err)
-	require.Len(t, impact.tabs, 2054)
+	require.Len(t, impact.tabs, 2055)
 	require.False(t, impact.equal(empty))
 	manager.sessions["new"] = newFakeBrowserSession(key)
 	next, err := svc.inspectWorkerImpact(t.Context())

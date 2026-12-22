@@ -1319,6 +1319,31 @@ func TestHandleCodexOutput_RateLimitBroadcastsSnakeCaseWire(t *testing.T) {
 	assert.Equal(t, "seven_day", secondary["rate_limit_type"])
 }
 
+func TestHandleCodexOutput_RateLimitsByLimitIDPreservesPrimaryAndSecondaryBuckets(t *testing.T) {
+	t.Parallel()
+
+	sink := &agenttest.Sink{}
+	a := newCodexAgentWithSink(agentapi.NewProviderServices(sink))
+
+	input := `{"method":"account/rateLimits/updated","params":{"rateLimitsByLimitId":{"primary":{"limitId":"primary","primary":{"usedPercent":40,"windowDurationMins":300,"resetsAt":1893456000},"secondary":{"usedPercent":15,"windowDurationMins":10080,"resetsAt":1894000000}},"codex_spark":{"limitId":"codex_spark","primary":{"usedPercent":70,"windowDurationMins":300,"resetsAt":1893457000}}}}}`
+	handleCodexOutput(a, providerkit.ParseLine([]byte(input)))
+
+	require.Equal(t, 1, sink.SessionInfoCount())
+	values := sink.LastSessionInfo()["rate_limits"].(map[string]interface{})["values"].(map[string]interface{})
+
+	fiveHour, ok := values["five_hour"].(map[string]interface{})
+	require.True(t, ok, "primary five_hour must stay unprefixed for chat UI compatibility")
+	assert.InDelta(t, 0.40, fiveHour["utilization"], 1e-9)
+
+	sevenDay, ok := values["seven_day"].(map[string]interface{})
+	require.True(t, ok, "primary seven_day must stay unprefixed for chat UI compatibility")
+	assert.InDelta(t, 0.15, sevenDay["utilization"], 1e-9)
+
+	spark, ok := values["codex_spark:five_hour"].(map[string]interface{})
+	require.True(t, ok, "non-primary limitId must be prefixed with <limitId>:")
+	assert.InDelta(t, 0.70, spark["utilization"], 1e-9)
+}
+
 func TestHandleCodexOutput_RateLimitClearCancelsResume(t *testing.T) {
 	t.Parallel()
 
@@ -1355,6 +1380,125 @@ func TestHandleCodexOutput_ReachedTypeRateLimitReachedSchedules(t *testing.T) {
 
 	require.Equal(t, 1, sink.AutoScheduleCount())
 	assert.True(t, sink.LastAutoSchedule().ResetAt.Equal(time.Unix(1893456000, 0).UTC()))
+}
+
+// TestHandleCodexOutput_OverageCreditsAbsorbExceededWindow verifies that an exceeded rolling window
+// does not schedule an automatic retry when Codex reports active overage credit headroom and no
+// explicit rateLimitReachedType block.
+func TestHandleCodexOutput_OverageCreditsAbsorbExceededWindow(t *testing.T) {
+	t.Parallel()
+
+	t.Run("positive balance suppresses inferred retry and marks overage", func(t *testing.T) {
+		t.Parallel()
+
+		sink := &agenttest.Sink{}
+		a := newCodexAgentWithSink(agentapi.NewProviderServices(sink))
+
+		input := `{"method":"account/rateLimits/updated","params":{"rateLimits":{"primary":{"usedPercent":40,"windowDurationMins":300,"resetsAt":1893456000},"secondary":{"usedPercent":100,"windowDurationMins":10080,"resetsAt":1894000000},"credits":{"hasCredits":true,"unlimited":false,"balance":"18.50"}}}}`
+		handleCodexOutput(a, providerkit.ParseLine([]byte(input)))
+
+		assert.Equal(t, 0, sink.AutoScheduleCount(), "overage credits absorb an exceeded weekly window when rateLimitReachedType is unset")
+		assert.Equal(t, 1, sink.AutoCancelCount(), "active overage headroom should cancel stale retries for the slot")
+
+		require.Equal(t, 1, sink.SessionInfoCount())
+		rateLimits, ok := sink.LastSessionInfo()["rate_limits"].(map[string]interface{})
+		require.True(t, ok)
+		values, ok := rateLimits["values"].(map[string]interface{})
+		require.True(t, ok)
+		weekly, ok := values["seven_day"].(map[string]interface{})
+		require.True(t, ok)
+		assert.Equal(t, true, weekly["is_using_overage"])
+
+		quotas := sink.UsageQuotas()
+		require.Len(t, quotas, 1)
+		var sawWeeklyOverage, sawCreditOverage bool
+		for _, obs := range quotas[0].Observations {
+			if obs.BucketKey == "primary:seven_day" {
+				sawWeeklyOverage = obs.IsUsingOverage
+			}
+			if obs.BucketKey == "primary:credits" {
+				sawCreditOverage = obs.IsUsingOverage
+			}
+		}
+		assert.True(t, sawWeeklyOverage, "exceeded rolling window must set IsUsingOverage when credits absorb it")
+		assert.True(t, sawCreditOverage, "credits balance must set IsUsingOverage when a rolling window is at 100%")
+	})
+
+	t.Run("unlimited credits suppress inferred retry even with zero balance", func(t *testing.T) {
+		t.Parallel()
+
+		sink := &agenttest.Sink{}
+		a := newCodexAgentWithSink(agentapi.NewProviderServices(sink))
+
+		input := `{"method":"account/rateLimits/updated","params":{"rateLimits":{"secondary":{"usedPercent":100,"windowDurationMins":10080,"resetsAt":1894000000},"credits":{"hasCredits":true,"unlimited":true,"balance":"0"}}}}`
+		handleCodexOutput(a, providerkit.ParseLine([]byte(input)))
+
+		assert.Equal(t, 0, sink.AutoScheduleCount())
+		assert.Equal(t, 1, sink.AutoCancelCount())
+	})
+
+	t.Run("zero non-unlimited credits still schedule retry", func(t *testing.T) {
+		t.Parallel()
+
+		sink := &agenttest.Sink{}
+		a := newCodexAgentWithSink(agentapi.NewProviderServices(sink))
+
+		input := `{"method":"account/rateLimits/updated","params":{"rateLimits":{"secondary":{"usedPercent":100,"windowDurationMins":10080,"resetsAt":1894000000},"credits":{"hasCredits":true,"unlimited":false,"balance":"0"}}}}`
+		handleCodexOutput(a, providerkit.ParseLine([]byte(input)))
+
+		require.Equal(t, 1, sink.AutoScheduleCount())
+		assert.True(t, sink.LastAutoSchedule().ResetAt.Equal(time.Unix(1894000000, 0).UTC()))
+	})
+
+	t.Run("explicit rate_limit_reached still schedules retry despite credits", func(t *testing.T) {
+		t.Parallel()
+
+		sink := &agenttest.Sink{}
+		a := newCodexAgentWithSink(agentapi.NewProviderServices(sink))
+
+		input := `{"method":"account/rateLimits/updated","params":{"rateLimits":{"rateLimitReachedType":"rate_limit_reached","secondary":{"usedPercent":100,"windowDurationMins":10080,"resetsAt":1894000000},"credits":{"hasCredits":true,"unlimited":false,"balance":"18.50"}}}}`
+		handleCodexOutput(a, providerkit.ParseLine([]byte(input)))
+
+		require.Equal(t, 1, sink.AutoScheduleCount())
+		assert.True(t, sink.LastAutoSchedule().ResetAt.Equal(time.Unix(1894000000, 0).UTC()))
+	})
+
+	t.Run("unlimited credits with null balance emit IsUnlimited and tag live turns as overage", func(t *testing.T) {
+		t.Parallel()
+
+		sink := &agenttest.Sink{}
+		a := newCodexAgentWithSink(agentapi.NewProviderServices(sink))
+		a.threadID = "thr-ov-1"
+
+		input := `{"method":"account/rateLimits/updated","params":{"rateLimits":{"secondary":{"usedPercent":100,"windowDurationMins":10080,"resetsAt":1894000000},"credits":{"hasCredits":true,"unlimited":true,"balance":null}}}}`
+		handleCodexOutput(a, providerkit.ParseLine([]byte(input)))
+
+		quotas := sink.UsageQuotas()
+		require.Len(t, quotas, 1)
+		var creditsObs *agentapi.UsageQuotaObservation
+		for i := range quotas[0].Observations {
+			if quotas[0].Observations[i].BucketKey == "primary:credits" {
+				creditsObs = &quotas[0].Observations[i]
+			}
+		}
+		require.NotNil(t, creditsObs)
+		assert.True(t, creditsObs.IsUnlimited)
+		assert.True(t, creditsObs.IsUsingOverage)
+		assert.Nil(t, creditsObs.AmountRemainingMicros)
+
+		// Turn recorded while weekly window is absorbed by overage credits sets IsOverage=true.
+		handleCodexOutput(a, providerkit.ParseLine([]byte(`{"method":"rawResponse/completed","params":{"threadId":"thr-ov-1","turnId":"turn-1","responseId":"resp-ov-1","model":"gpt-5.4","usage":{"input_tokens":1200,"input_tokens_details":{"cached_tokens":200},"output_tokens":300,"output_tokens_details":{"reasoning_tokens":50}}}}`)))
+		records := sink.UsageRecords()
+		require.Len(t, records, 1)
+		assert.True(t, records[0].IsOverage)
+
+		// Once weekly window drops below 100%, subsequent turns clear IsOverage.
+		handleCodexOutput(a, providerkit.ParseLine([]byte(`{"method":"account/rateLimits/updated","params":{"rateLimits":{"secondary":{"usedPercent":40,"windowDurationMins":10080,"resetsAt":1894000000},"credits":{"hasCredits":true,"unlimited":true,"balance":null}}}}`)))
+		handleCodexOutput(a, providerkit.ParseLine([]byte(`{"method":"rawResponse/completed","params":{"threadId":"thr-ov-1","turnId":"turn-2","responseId":"resp-ov-2","model":"gpt-5.4","usage":{"input_tokens":500,"input_tokens_details":{"cached_tokens":100},"output_tokens":100}}}`)))
+		records = sink.UsageRecords()
+		require.Len(t, records, 2)
+		assert.False(t, records[1].IsOverage)
+	})
 }
 
 // TestHandleCodexOutput_ReachedTypeCreditsDepletedCancels verifies that credit depletion has no rolling-window reset.
@@ -1453,7 +1597,7 @@ func TestSummarizeCodexRateLimits_ResumeFallsBackToLatestReset(t *testing.T) {
 		{UsedPercent: new(99.0), WindowDurationMins: 300},                              // binding, no reset
 		{UsedPercent: new(20.0), WindowDurationMins: 10080, ResetsAt: &resetSecondary}, // sibling, has reset
 	}
-	s := summarizeCodexRateLimits(tiers, codexRateLimitReachedTimeWindow)
+	s := summarizeCodexRateLimits(tiers, codexRateLimitReachedTimeWindow, nil)
 
 	require.Nil(t, s.bindingReset, "the most-utilized window carries no reset")
 	require.NotNil(t, s.latestReset)
@@ -1479,7 +1623,7 @@ func TestSummarizeCodexRateLimits_ExceededWindowGatesElevate(t *testing.T) {
 		{UsedPercent: new(100.0), WindowDurationMins: 300},  // exceeded by status, no reset
 		{UsedPercent: new(20.0), WindowDurationMins: 10080}, // low sibling
 	}
-	s := summarizeCodexRateLimits(tiers, codexRateLimitReachedTimeWindow)
+	s := summarizeCodexRateLimits(tiers, codexRateLimitReachedTimeWindow, nil)
 
 	five, ok := s.rateLimits["five_hour"].(map[string]interface{})
 	require.True(t, ok)

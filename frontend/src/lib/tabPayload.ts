@@ -1,5 +1,5 @@
 // The client half of `leapmux.v1.TabPayload` describes what a FILE, IMAGE,
-// ARTIFACT, ARTIFACTS, or BROWSER tab displays. The Worker sends it over the private E2EE channel.
+// ARTIFACT, ARTIFACTS, BROWSER, or USAGE tab displays. The Worker sends it over the private E2EE channel.
 //
 // The proto's oneof is awkward to read at a call site (`payload.kind.case`,
 // `payload.kind.value`), and every consumer wants the same flat, discriminated
@@ -29,6 +29,7 @@ export type TabPayloadView
     }
     | { kind: 'artifact', workingDir: '', address: ArtifactAddress }
     | { kind: 'artifactLibrary', workingDir: string }
+    | { kind: 'usage', workingDir: string }
     | {
       kind: 'browser'
       workingDir: string
@@ -63,6 +64,8 @@ export function tabPayloadTypeForView(payload: TabPayloadView): TabType {
       return TabType.ARTIFACT
     case 'artifactLibrary':
       return TabType.ARTIFACTS
+    case 'usage':
+      return TabType.USAGE
     case 'browser':
       return TabType.BROWSER
     default:
@@ -103,6 +106,8 @@ export function tabPayloadView(payload: TabPayload | undefined): TabPayloadView 
   }
   if (kind.case === 'artifactLibrary')
     return { kind: 'artifactLibrary', workingDir }
+  if (kind.case === 'usage')
+    return { kind: 'usage', workingDir }
   if (kind.case === 'browser') {
     return {
       kind: 'browser',
@@ -133,6 +138,13 @@ export function artifactLibraryTabPayload(workingDir: string): MessageInitShape<
   return {
     workingDir,
     kind: { case: 'artifactLibrary', value: {} },
+  }
+}
+
+export function usageTabPayload(workingDir = ''): MessageInitShape<typeof TabPayloadSchema> {
+  return {
+    workingDir,
+    kind: { case: 'usage', value: {} },
   }
 }
 

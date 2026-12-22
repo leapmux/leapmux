@@ -121,9 +121,9 @@ func enumRangeColumns(t *testing.T) []enumRangeColumn {
 		},
 		{
 			column:       "layout_tabs.tab_type",
-			lastOrdinal:  int32(leapmuxv1.TabType_TAB_TYPE_BROWSER),
+			lastOrdinal:  int32(leapmuxv1.TabType_TAB_TYPE_USAGE),
 			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.TabType_name),
-			checks:       []string{"CHECK (tab_type BETWEEN 1 AND 7)"},
+			checks:       []string{"CHECK (tab_type BETWEEN 1 AND 8)"},
 		},
 		{
 			column:       "layout_tabs.display_mode",
@@ -170,9 +170,9 @@ func enumRangeColumns(t *testing.T) []enumRangeColumn {
 		},
 		{
 			column:       "workspace_sections.section_type",
-			lastOrdinal:  int32(leapmuxv1.SectionType_SECTION_TYPE_ARTIFACTS),
+			lastOrdinal:  int32(leapmuxv1.SectionType_SECTION_TYPE_USAGE),
 			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.SectionType_name),
-			checks:       []string{"CHECK (section_type BETWEEN 1 AND 7)"},
+			checks:       []string{"CHECK (section_type BETWEEN 1 AND 8)"},
 		},
 		{
 			column:       "workspace_sections.sidebar",

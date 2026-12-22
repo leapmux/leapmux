@@ -945,13 +945,14 @@ func (p *Page) cropPNG(ctx context.Context, box *leapmuxv1.BrowserRect) []byte {
 		return nil
 	}
 	data, _, err := p.captureClip(ctx, captureClipOptions{
-		clip:          &cdppage.Viewport{X: x + visual.PageX, Y: y + visual.PageY, Width: width, Height: height},
-		format:        cdppage.CaptureScreenshotFormatPng,
-		maxPixels:     maxPickCropPixels,
-		maxBytes:      maxPickCropBytes,
-		maxAttempts:   maxCropCaptures,
-		minScaledSide: 1,
-		pauseMode:     capturePauseScreencast,
+		clip:           &cdppage.Viewport{X: x + visual.PageX, Y: y + visual.PageY, Width: width, Height: height},
+		format:         cdppage.CaptureScreenshotFormatPng,
+		maxPixels:      maxPickCropPixels,
+		maxBytes:       maxPickCropBytes,
+		maxAttempts:    maxCropCaptures,
+		minScaledSide:  1,
+		pauseMode:      capturePauseScreencast,
+		withinViewport: true,
 	})
 	if err != nil {
 		return nil

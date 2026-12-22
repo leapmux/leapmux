@@ -105,9 +105,9 @@ func TestSectionService_ListSections_ReturnsSeededDefaults(t *testing.T) {
 	require.NoError(t, err)
 
 	sections := resp.GetSections()
-	require.Len(t, sections, 7)
+	require.Len(t, sections, 8)
 
-	var hasInProgress, hasArchived, hasWorkers, hasFiles, hasArtifacts, hasTodos, hasBackgroundTasks bool
+	var hasInProgress, hasArchived, hasWorkers, hasUsage, hasFiles, hasArtifacts, hasTodos, hasBackgroundTasks bool
 	for _, s := range sections {
 		switch s.GetSectionType() {
 		case leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS:
@@ -121,6 +121,10 @@ func TestSectionService_ListSections_ReturnsSeededDefaults(t *testing.T) {
 		case leapmuxv1.SectionType_SECTION_TYPE_WORKERS:
 			hasWorkers = true
 			assert.Equal(t, "Workers", s.GetName())
+			assert.Equal(t, leapmuxv1.Sidebar_SIDEBAR_LEFT, s.GetSidebar())
+		case leapmuxv1.SectionType_SECTION_TYPE_USAGE:
+			hasUsage = true
+			assert.Equal(t, "Usage", s.GetName())
 			assert.Equal(t, leapmuxv1.Sidebar_SIDEBAR_LEFT, s.GetSidebar())
 		case leapmuxv1.SectionType_SECTION_TYPE_FILES:
 			hasFiles = true
@@ -145,6 +149,7 @@ func TestSectionService_ListSections_ReturnsSeededDefaults(t *testing.T) {
 	assert.True(t, hasInProgress, "missing in_progress section")
 	assert.True(t, hasArchived, "missing archived section")
 	assert.True(t, hasWorkers, "missing workers section")
+	assert.True(t, hasUsage, "missing usage section")
 	assert.True(t, hasFiles, "missing files section")
 	assert.True(t, hasArtifacts, "missing artifacts section")
 	assert.True(t, hasTodos, "missing todos section")
@@ -164,6 +169,7 @@ func TestSectionService_ListSections_ReturnsSeededDefaults(t *testing.T) {
 			leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS,
 			leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED,
 			leapmuxv1.SectionType_SECTION_TYPE_WORKERS,
+			leapmuxv1.SectionType_SECTION_TYPE_USAGE,
 		},
 		{
 			leapmuxv1.SectionType_SECTION_TYPE_FILES,
@@ -240,11 +246,11 @@ func TestSectionService_ListSections_BackfillsMissingDefaultsConcurrently(t *tes
 
 	for res := range results {
 		require.NoError(t, res.err)
-		assert.Len(t, res.resp.GetSections(), 7, "every concurrent caller must observe the full default set")
+		assert.Len(t, res.resp.GetSections(), 8, "every concurrent caller must observe the full default set")
 	}
 
 	stored := mustListSections(t, env, userID)
-	assert.Len(t, stored, 7, "concurrent ListSections must backfill each default section exactly once")
+	assert.Len(t, stored, 8, "concurrent ListSections must backfill each default section exactly once")
 }
 
 func TestSectionService_ListSections_BackfillsOnlyMissingDefaultSections(t *testing.T) {
@@ -284,7 +290,7 @@ func TestSectionService_ListSections_BackfillsOnlyMissingDefaultSections(t *test
 	require.NoError(t, err)
 
 	got := resp.GetSections()
-	require.Len(t, got, 7)
+	require.Len(t, got, 8)
 
 	byType := make(map[leapmuxv1.SectionType]*leapmuxv1.Section, len(got))
 	for _, s := range got {
@@ -295,6 +301,12 @@ func TestSectionService_ListSections_BackfillsOnlyMissingDefaultSections(t *test
 	assert.Equal(t, "sec-todos", byType[leapmuxv1.SectionType_SECTION_TYPE_TODOS].GetId())
 	assert.Equal(t, "Goals & To-dos", byType[leapmuxv1.SectionType_SECTION_TYPE_TODOS].GetName())
 	assert.Equal(t, "sec-files", byType[leapmuxv1.SectionType_SECTION_TYPE_FILES].GetId())
+
+	usage := byType[leapmuxv1.SectionType_SECTION_TYPE_USAGE]
+	require.NotNil(t, usage)
+	assert.Equal(t, "Usage", usage.GetName())
+	assert.Equal(t, leapmuxv1.Sidebar_SIDEBAR_LEFT, usage.GetSidebar())
+	assert.Greater(t, usage.GetPosition(), "nnn")
 
 	art := byType[leapmuxv1.SectionType_SECTION_TYPE_ARTIFACTS]
 	require.NotNil(t, art)
@@ -351,13 +363,13 @@ func TestSectionService_CreateUser_SeedsOneSectionPerType(t *testing.T) {
 	env := setupSectionTest(t)
 
 	sections := mustListSections(t, env, userid.MustNew(env.userID))
-	require.Len(t, sections, 7)
+	require.Len(t, sections, 8)
 
 	perType := map[leapmuxv1.SectionType]int{}
 	for _, sec := range sections {
 		perType[sec.SectionType]++
 	}
-	assert.Len(t, perType, 7, "seven distinct default types")
+	assert.Len(t, perType, 8, "eight distinct default types")
 	for sectionType, count := range perType {
 		assert.Equal(t, 1, count, "%v must exist exactly once", sectionType)
 	}

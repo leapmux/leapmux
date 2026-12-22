@@ -282,7 +282,8 @@ func (svc *Service) handleAckTabAttention(
 		leapmuxv1.TabType_TAB_TYPE_IMAGE,
 		leapmuxv1.TabType_TAB_TYPE_ARTIFACT,
 		leapmuxv1.TabType_TAB_TYPE_ARTIFACTS,
-		leapmuxv1.TabType_TAB_TYPE_BROWSER:
+		leapmuxv1.TabType_TAB_TYPE_BROWSER,
+		leapmuxv1.TabType_TAB_TYPE_USAGE:
 		sendInvalidArgument(sender, "tab_type must be AGENT or TERMINAL")
 		return
 	}

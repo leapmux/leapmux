@@ -1,4 +1,5 @@
 import { create } from '@bufbuild/protobuf'
+import ChartColumn from 'lucide-solid/icons/chart-column'
 import FileChartColumn from 'lucide-solid/icons/file-chart-column'
 import ListTree from 'lucide-solid/icons/list-tree'
 import { describe, expect, it } from 'vitest'
@@ -23,6 +24,9 @@ describe('isWorkspaceSection', () => {
   it('returns false for ARTIFACTS', () => {
     expect(isWorkspaceSection(SectionType.ARTIFACTS)).toBe(false)
   })
+  it('returns false for USAGE', () => {
+    expect(isWorkspaceSection(SectionType.USAGE)).toBe(false)
+  })
 })
 
 describe('sectionTypeTestId', () => {
@@ -45,6 +49,10 @@ describe('sectionTypeTestId', () => {
     expect(sectionTypeTestId(SectionType.ARTIFACTS)).toBe('artifacts')
   })
 
+  it('returns "usage" for the usage section', () => {
+    expect(sectionTypeTestId(SectionType.USAGE)).toBe('usage')
+  })
+
   it('falls back to String(sectionType) for an unmapped value', () => {
     // The default case keeps an unknown enum value renderable rather than
     // throwing -- a forward-compatible new section type still produces a slug.
@@ -63,6 +71,11 @@ describe('getSectionIcon', () => {
   it('returns the FileChartColumn icon for the artifacts section', () => {
     const section = create(SectionSchema, { sectionType: SectionType.ARTIFACTS })
     expect(getSectionIcon(section)).toBe(FileChartColumn)
+  })
+
+  it('returns the ChartColumn icon for the usage section', () => {
+    const section = create(SectionSchema, { sectionType: SectionType.USAGE })
+    expect(getSectionIcon(section)).toBe(ChartColumn)
   })
 
   it('returns Folder (the default) for an unmapped section type', () => {

@@ -39,6 +39,7 @@ type claudeConversationFrame struct {
 	closingToolsDrained    bool
 	closingCompletion      agent.MessageCompletion
 	childResultInterrupted bool
+	isReplay               bool
 	admission              *claudeOutputDecision
 	span                   agent.SpanInfo
 	result                 *claudeReceivedResult
@@ -204,6 +205,7 @@ func (a *Agent) receiveClaudeConversation(content []byte, msgType string) {
 	route, err := a.reserveRoutedClaudeRootOutput("process Claude conversation frame", func(func()) claudeRootSequence {
 		destination := a.rootTranscript()
 		frame := destination.captureFrame(content, msgType, &env)
+		frame.isReplay = routing.isReplay
 		if frame.spans == nil {
 			a.releaseClaudeInferredTurn(inputEvidence)
 			if result != nil {
@@ -773,6 +775,9 @@ func (a *Agent) persistClaudeRootFrame(sequence agent.TranscriptSequence, frame 
 
 	if live && (msgType == claudeMsgTypeAssistant || msgType == claudeMsgTypeResult) {
 		a.extractAndBroadcastUsage(env, msgType)
+		if msgType == claudeMsgTypeAssistant && !frame.isReplay {
+			a.recordClaudeAssistantUsage(a.sink, env, frame.content.AgentSessionID, "", "")
+		}
 	}
 	switch msgType {
 	case claudeMsgTypeAssistant:

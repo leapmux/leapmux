@@ -259,6 +259,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	if err != nil {
 		return nil, errors.Join(fmt.Errorf("resolve the ZCode native store: %w", err), p.abortBeforeStart())
 	}
+	a.usageDBPath = storeLocation.databasePath
 	a.toolTranscript = newZCodeToolTranscript(ctx, a.sink, func() zcodeToolStoreLocation {
 		a.Mu.Lock()
 		defer a.Mu.Unlock()
@@ -281,6 +282,14 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	if a.resumeOutput == nil {
 		a.applyStartupSettings(p.launchRequest, timeout)
 	}
+
+	// Seed the model_usage watermark before subscribe() can deliver live events
+	// so resumed or forked sessions never replay historical rows as LEAPMUX_LIVE.
+	a.Mu.Lock()
+	openedSessionID := a.sessionID
+	a.Mu.Unlock()
+	a.seedZCodeUsageWatermark(ctx, openedSessionID)
+	a.reportZCodeUsageAccount(ctx)
 
 	if err := a.subscribe(timeout); err != nil {
 		cleanup()

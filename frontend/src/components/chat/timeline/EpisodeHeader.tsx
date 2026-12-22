@@ -2,6 +2,7 @@ import type { LucideIcon } from 'lucide-solid'
 import type { Episode } from './episodes'
 import type { ReturnPoint } from './readPosition'
 import ArrowDown from 'lucide-solid/icons/arrow-down'
+import ArrowDownToLine from 'lucide-solid/icons/arrow-down-to-line'
 import ArrowUp from 'lucide-solid/icons/arrow-up'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import ChevronUp from 'lucide-solid/icons/chevron-up'
@@ -28,6 +29,8 @@ export interface EpisodeHeaderNavigation {
   onBack: () => void
   canStepPreviousPrompt: () => boolean
   canStepNextPrompt: () => boolean
+  /** When true, the down step button jumps to the bottom instead of a later prompt. */
+  nextPromptJumpsToBottom?: () => boolean
   onStepPrompt: (direction: -1 | 1) => void
 }
 
@@ -217,10 +220,14 @@ export function EpisodeHeader(props: EpisodeHeaderProps) {
             />
             <span class={styles.stepDivider} aria-hidden="true" />
             <NavPillButton
-              label="Next prompt"
+              label={nav().nextPromptJumpsToBottom?.()
+                ? 'Jump to bottom'
+                : 'Next prompt'}
               commandId="chat.nextPrompt"
               testId="chat-episode-header-next-prompt"
-              icon={ArrowDown}
+              icon={nav().nextPromptJumpsToBottom?.()
+                ? ArrowDownToLine
+                : ArrowDown}
               disabled={!nav().canStepNextPrompt()}
               onClick={() => nav().onStepPrompt(1)}
             />

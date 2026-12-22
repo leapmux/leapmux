@@ -80,6 +80,7 @@ function makeProps() {
     activeTodos: [],
     attentionItems: [],
     showArtifacts: false,
+    showUsage: false,
     turnEndTrigger: 0,
     activeTabReady: true,
     tabStore: undefined,

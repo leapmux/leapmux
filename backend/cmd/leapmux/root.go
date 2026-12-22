@@ -72,6 +72,7 @@ func assignRootCommandGroups(root *cobra.Command) {
 		"events":       "Daily Work",
 		"notify":       "Daily Work",
 		"notification": "Daily Work",
+		"usage":        "Daily Work",
 		"file":         "Files & Git",
 		"git":          "Files & Git",
 		"worktree":     "Files & Git",

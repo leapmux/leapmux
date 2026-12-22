@@ -31,7 +31,10 @@ func TestStartUsesTheSDKControlTransport(t *testing.T) {
 func TestStartPinsTheSDKEnvironmentAfterTheLoginProfile(t *testing.T) {
 	agenttest.RequireLaunchPins(t, agenttest.LaunchProbe{
 		Binary: "qodercli", Start: startWithPrivateDirs(t),
-		Pins: []string{"QODER_SDK_CUSTOM_BASE_URL_BYOK=1", "QODER_SITE=GLOBAL", "QODER_NO_RC=1", "QODER_FORCE_FILE_STORAGE=1", "QODER_HTTPDNS=0"},
+		Pins: []string{
+			"QODER_SDK_CUSTOM_BASE_URL_BYOK=1", "QODER_SITE=GLOBAL", "QODER_NO_RC=1",
+			"QODER_FORCE_FILE_STORAGE=1", "QODER_HTTPDNS=0", "QODER_EXPOSE_TOKEN_USAGE=1",
+		},
 	})
 }
 

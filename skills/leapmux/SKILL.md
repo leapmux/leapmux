@@ -1,6 +1,6 @@
 ---
 name: leapmux
-description: Foundational reference for driving LeapMux tabs, workspaces, coding agents, terminals, worktree coordination, integration verification, Worker execution, file transfer, and artifacts via the `leapmux` CLI. Activate when running inside a LeapMux tab (`$LEAPMUX_CONTROL_SOCK`) or when the user explicitly asks to inspect or control LeapMux. For plans, Markdown documents, screenshots, images, UI mockups, visualizations, animations, charts, interactive HTML previews, or multi-section reports, use `leapmux-artifacts`. Do not activate for ordinary local shell or subagent tasks unrelated to LeapMux. Whether or not you load this skill, inside a LeapMux tab, write each file, directory, or line that you mention in a reply or a Markdown file as a Markdown link, such as [src/app.ts:42](src/app.ts#L42) or [src/app.ts:42-50](src/app.ts#L42-L50) for a range, because LeapMux opens it in its file viewer. Draw a flow or a structure as a `mermaid` code block, which LeapMux renders as a diagram.
+description: Foundational reference for driving LeapMux tabs, workspaces, coding agents, terminals, worktree coordination, integration verification, Worker execution, file transfer, and artifacts via the `leapmux` CLI. Activate when running inside a LeapMux tab (`$LEAPMUX_CONTROL_SOCK`) or when the user explicitly asks to inspect or control LeapMux. To publish a document, an image, an interactive HTML preview, or a file, use `leapmux-artifacts`. Do not activate for ordinary local shell or subagent tasks unrelated to LeapMux. Whether or not you load this skill, inside a LeapMux tab, write each file, directory, or line that you mention in a reply or a Markdown file as a Markdown link, such as [src/app.ts:42](src/app.ts#L42) or [src/app.ts:42-50](src/app.ts#L42-L50) for a range, because LeapMux opens it in its file viewer. Draw a flow or a structure as a `mermaid` code block, which LeapMux renders as a diagram.
 ---
 
 # LeapMux Control Reference
@@ -20,7 +20,7 @@ Run `leapmux guide` (or `leapmux guide <topic>`) for full flag details, `leapmux
 | Run one remote process without a PTY | `worker exec` |
 | Transfer files or directories | `file put` and `file get` |
 
-Prefer a local shell for local work and a terminal for interactive programs. Check coverage before claiming independence. Review exact inputs and obtain authorization before transferring source or running commands remotely. A stale result covers only its snapshot. Investigate unknown outcomes before retrying.
+Prefer a local shell for local work and a terminal for interactive programs. Check coverage before claiming independence. Review exact inputs and obtain authorization before you transfer files to another Worker, or before a remote command that cannot be undone or changes anything outside its checkout. A stale result covers only its snapshot. Investigate unknown outcomes before retrying.
 
 Read [worktree coordination](references/worktree-coordination.md), [integration verification](references/integration-verification.md) or [remote execution and transfer](references/remote-execution.md) for the relevant operation.
 

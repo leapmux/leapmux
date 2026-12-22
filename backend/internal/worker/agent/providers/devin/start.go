@@ -110,7 +110,9 @@ func (a *Agent) configure(ctx context.Context, sink agent.ProviderServices) acp.
 		ControlRequestObserver:     a.observeControlRequest,
 		ControlRequestSpanID:       devinControlRequestSpanID,
 		ControlOwner:               a.controlOwner,
+		PromptPrepared:             a.handlePromptPrepared,
 		PromptEnded:                a.handlePromptEnded,
+		AfterWaitCleanup:           a.usageWork.CloseAndWait,
 		TurnEndCompletion:          devinTurnEndCompletion,
 		// Devin takes a second `session/prompt` as a steer.
 		SteersByOwnRoute: true,
@@ -128,6 +130,7 @@ func (a *Agent) finishStartup(handshake *acp.SessionResult, opts agent.Options) 
 	}
 	if opts.Session.IsResume() {
 		a.restoreGoal()
+		a.seedUsageWatermark(a.CurrentSessionID())
 	}
 	a.reportQuota()
 	return nil

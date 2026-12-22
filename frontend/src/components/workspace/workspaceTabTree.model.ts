@@ -70,12 +70,13 @@ export function formatCheckoutLabel(shortRepo: string, branchName: string | null
  *
  * Terminals use `shellStartDir || workingDir` so interactive `cd` never moves
  * a terminal out of its folder Place. Files fall back to their parent directory.
- * Inline viewers (`IMAGE`, `ARTIFACT`, `ARTIFACTS`) have no directory.
+ * Inline viewers (`IMAGE`, `ARTIFACT`, `ARTIFACTS`, `USAGE`) have no directory.
  */
 function isViewerPlaceTab(tab: Tab): boolean {
   return tab.type === TabType.ARTIFACT
     || tab.type === TabType.IMAGE
     || tab.type === TabType.ARTIFACTS
+    || tab.type === TabType.USAGE
 }
 
 export function effectiveTabDirectory(tab: Tab): string {

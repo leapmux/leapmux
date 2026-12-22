@@ -187,6 +187,7 @@ export function createTaskCacheFixtures() {
       NODE_ENV: '',
       FRONTEND_INSTALL_IGNORE_SCRIPTS: '',
       SPINNERS_CACHE_DIR: join(dir, 'spinner-cache'),
+      PRICING_CACHE_DIR: join(dir, 'pricing-cache'),
     }
     delete config.dotenv
     const outputs = {
@@ -204,6 +205,8 @@ export function createTaskCacheFixtures() {
       ],
       'fetch-spinners': ['spinner-cache/spinners/default.json'],
       'generate-spinners': ['frontend/src/spinners/default.json'],
+      'fetch-pricing-catalog': ['pricing-cache/sources/litellm_model_prices.json'],
+      'generate-pricing-catalog': ['backend/internal/worker/usage/generated/pricing_catalog.json'],
       'generate-tips': ['frontend/src/generated/tips/tips.ts'],
       'generate-frontend-icons': [
         'frontend/public/icons/leapmux-icon.ico',
@@ -348,6 +351,7 @@ for (const path of outputs[task] ?? []) {
       'skills/leapmux/SKILL.md',
       'backend/internal/hub/store/sqlite/db/migrations/001.sql',
       'backend/internal/worker/db/migrations/001.sql',
+      'backend/internal/worker/usage/pricing_catalog_baseline.json',
     ])
       write(dir, path)
     return dir

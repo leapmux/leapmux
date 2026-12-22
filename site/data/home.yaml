@@ -182,6 +182,24 @@ differences:
       picture: "clip"
       clip: "transcript-navigation"
       alt: "The two-lane scroll rail opens a floating landmark lens that steps across landmarks by wheel and jumps on click, then the docked outline filters and searches prompts before the episode header Back button returns to the prior position"
+    - key: "usage"
+      title: "Track quotas, balances, and spend across all your machines"
+      body: >-
+        Keep an eye on every subscription window and credit balance without leaving your
+        workspace. The sidebar shows your tightest rolling limits at a glance, and the
+        Usage dashboard aggregates token categories, estimated API-equivalent cost,
+        deduplicated account quotas, and per-turn session breakdowns across every machine
+        that runs your agents.
+      points:
+        - "Inspect rolling quota windows with pace ticks, credit balances, and active burning tabs"
+        - "Toggle token categories on the stacked chart to separate cache reads from uncached input, output, and reasoning"
+        - "Drill into individual sessions to see per-turn token buckets and jump straight back to any tab"
+      link:
+        label: "How Usage & Limits works"
+        href: "/docs/using/usage/"
+      picture: "clip"
+      clip: "usage-dashboard"
+      alt: "The Usage dashboard toggles Cache Read on the daily stacked token chart, switches to Limits to inspect rolling quota windows and credit balances, expands a session to view per-turn token buckets, and opens the frosted sidebar Usage Limits quick popover"
 
 phone:
   title: "Answer your agents from your phone"

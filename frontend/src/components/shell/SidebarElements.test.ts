@@ -209,6 +209,10 @@ function trackedOpts() {
       reads.push('showArtifacts')
       return false
     },
+    get showUsage() {
+      reads.push('showUsage')
+      return false
+    },
     get artifactWorkers() {
       reads.push('artifactWorkers')
       return []

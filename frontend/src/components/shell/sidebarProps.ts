@@ -23,7 +23,7 @@ import type { BackgroundTaskDisplayItem, BackgroundTaskItem } from '~/stores/cha
 import type { GoalSurface } from '~/stores/chatGoal'
 import type { createRepoGitStore, GitFilterTab } from '~/stores/repoGit.store'
 import type { createSectionStore } from '~/stores/section.store'
-import type { TabItemOps } from '~/stores/tab.types'
+import type { TabItemOps, UsageViewMode } from '~/stores/tab.types'
 import type { TabView } from '~/stores/tabView'
 
 /**
@@ -60,6 +60,8 @@ export interface SidebarSharedRequiredProps {
   activeBackgroundTasksFailed: boolean
   attentionItems: readonly AttentionItem[]
   showArtifacts: boolean
+  /** Whether the Usage section is visible: the `showSidebarUsageStrip` preference. */
+  showUsage: boolean
   /** Whether the active tab's working dir is on disk and safe to query. */
   activeTabReady: boolean
   workers: Worker[]
@@ -123,6 +125,8 @@ export interface SidebarSharedOptionalProps {
   resolvePendingReason?: ((workerId: string) => PendingReason) | undefined
   /** Inline remediation callbacks for diagnostic PendingPlace rows. */
   pendingActions?: PendingPlaceActions | undefined
+  /** Open or focus the deduplicated Usage tab in the requested mode. */
+  onOpenUsageTab?: ((initialMode?: UsageViewMode) => void) | undefined
 }
 
 /**

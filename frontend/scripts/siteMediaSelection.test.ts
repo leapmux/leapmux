@@ -107,6 +107,30 @@ describe('parseMediaSelection', () => {
     expect(plan.needsVideoBrowser).toBe(false)
   })
 
+  it('selects Usage View screenshots in the usage group using the main workspace', () => {
+    const plan = parseMediaSelection(['usage-overview', 'site/static/images/docs/usage-quick-popover-dark.png'])
+    expect(plan.mode).toBe('run')
+    if (plan.mode !== 'run')
+      return
+    expect([...plan.screenshots].toSorted()).toEqual(['usage-overview', 'usage-quick-popover'])
+    expect([...plan.groups]).toEqual(['usage'])
+    expect(plan.needsMainWorkspace).toBe(true)
+    expect(plan.needsSshFixture).toBe(false)
+    expect(plan.needsVideoBrowser).toBe(false)
+  })
+
+  it('selects the Usage dashboard clip using the main workspace', () => {
+    const plan = parseMediaSelection(['usage-dashboard', 'site/static/videos/docs/usage-dashboard-dark-2x.mp4'])
+    expect(plan.mode).toBe('run')
+    if (plan.mode !== 'run')
+      return
+    expect(plan.clips).toEqual(['usage'])
+    expect(plan.screenshots.size).toBe(0)
+    expect(plan.needsMainWorkspace).toBe(true)
+    expect(plan.needsSshFixture).toBe(false)
+    expect(plan.needsVideoBrowser).toBe(true)
+  })
+
   it('selects clips by canonical name, short key, or filename and preserves canonical order', () => {
     const plan = parseMediaSelection(['transcript-navigation-dark-2x.mp4', 'fleet'])
     expect(plan.mode).toBe('run')

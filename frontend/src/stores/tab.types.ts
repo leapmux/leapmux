@@ -326,6 +326,12 @@ export interface ArtifactsTab extends BaseTab {
   type: TabType.ARTIFACTS
 }
 
+export type UsageViewMode = 'overview' | 'limits' | 'sessions'
+
+export interface UsageTab extends BaseTab {
+  type: TabType.USAGE
+}
+
 /**
  * BROWSER tab. One browser session that its Worker runs: a Chromium browser
  * context with one or more pages. The live page reaches the pane through the
@@ -352,7 +358,7 @@ export interface BrowserTab extends BaseTab {
  * Discriminated union of every tab kind. Narrow with `switch (tab.type)`
  * or the per-kind guards below.
  */
-export type Tab = AgentTab | TerminalTab | FileTab | ImageTab | ArtifactTab | ArtifactsTab | BrowserTab
+export type Tab = AgentTab | TerminalTab | FileTab | ImageTab | ArtifactTab | ArtifactsTab | BrowserTab | UsageTab
 
 export function isAgentTab(t: Tab): t is AgentTab {
   return t.type === TabType.AGENT
@@ -376,6 +382,10 @@ export function isArtifactsTab(t: Tab): t is ArtifactsTab {
 
 export function isBrowserTab(t: Tab): t is BrowserTab {
   return t.type === TabType.BROWSER
+}
+
+export function isUsageTab(t: Tab): t is UsageTab {
+  return t.type === TabType.USAGE
 }
 /**
  * True for the tab kinds whose contents live in a worker-side `TabPayload`
@@ -401,7 +411,7 @@ export function isBrowserTab(t: Tab): t is BrowserTab {
  * releases its saved reference. The UI blocks tab closes in archived workspaces.
  */
 export function isPayloadBackedTabType(type: TabType): boolean {
-  return type === TabType.FILE || type === TabType.IMAGE || type === TabType.ARTIFACT || type === TabType.ARTIFACTS || type === TabType.BROWSER
+  return type === TabType.FILE || type === TabType.IMAGE || type === TabType.ARTIFACT || type === TabType.ARTIFACTS || type === TabType.BROWSER || type === TabType.USAGE
 }
 
 export interface AgentRestartAction {

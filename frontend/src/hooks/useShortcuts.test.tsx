@@ -92,6 +92,8 @@ function makeTab(type: Tab['type'], fields: Omit<BaseTab, 'workspaceId'> & { wor
       return { ...base, type: TabType.ARTIFACT }
     case TabType.ARTIFACTS:
       return { ...base, type: TabType.ARTIFACTS }
+    case TabType.USAGE:
+      return { ...base, type: TabType.USAGE }
     case TabType.BROWSER:
       return {
         ...base,
@@ -1467,5 +1469,87 @@ describe('useShortcuts', () => {
     finally {
       viewport.remove()
     }
+  })
+
+  describe('app.openUsage', () => {
+    function pressModU(target: EventTarget = window) {
+      const mod = navigator.platform.includes('Mac')
+        ? { metaKey: true }
+        : { ctrlKey: true }
+      const event = new KeyboardEvent('keydown', {
+        key: 'u',
+        code: 'KeyU',
+        bubbles: true,
+        cancelable: true,
+        ...mod,
+      })
+      target.dispatchEvent(event)
+      return event
+    }
+
+    it('registers app.openUsage under App and invokes onOpenUsageTab on $mod+u', () => {
+      const onOpenUsageTab = vi.fn()
+      const props: UseShortcutsProps = {
+        ...makeProps(),
+        onOpenUsageTab,
+      }
+      renderShortcuts(props)
+
+      expect(getCommand('app.openUsage')).toMatchObject({ title: 'Open Usage', category: 'App' })
+
+      const event = pressModU()
+      expect(event.defaultPrevented).toBe(true)
+      expect(onOpenUsageTab).toHaveBeenCalledOnce()
+
+      executeCommand('app.openUsage')
+      expect(onOpenUsageTab).toHaveBeenCalledTimes(2)
+    })
+
+    it('respects dialogOpen and terminalFocused platform restrictions on $mod+u', () => {
+      const onOpenUsageTab = vi.fn()
+      renderShortcuts({
+        ...makeProps(),
+        onOpenUsageTab,
+      })
+
+      const dialog = document.createElement('dialog')
+      dialog.setAttribute('open', '')
+      document.body.appendChild(dialog)
+      try {
+        expect(pressModU(dialog).defaultPrevented).toBe(false)
+        expect(onOpenUsageTab).not.toHaveBeenCalled()
+      }
+      finally {
+        dialog.remove()
+      }
+
+      const xterm = document.createElement('div')
+      xterm.className = 'xterm'
+      const termInput = document.createElement('textarea')
+      xterm.appendChild(termInput)
+      document.body.appendChild(xterm)
+      termInput.focus()
+      try {
+        setContext('platform', 'linux')
+        expect(pressModU(termInput).defaultPrevented).toBe(false)
+        expect(onOpenUsageTab).not.toHaveBeenCalled()
+
+        setContext('platform', 'mac')
+        expect(pressModU(termInput).defaultPrevented).toBe(true)
+        expect(onOpenUsageTab).toHaveBeenCalledOnce()
+      }
+      finally {
+        setContext('platform', undefined)
+        xterm.remove()
+      }
+    })
+
+    it('publishes "usage" as activeTabType when a Usage tab is active', () => {
+      const props = makeProps()
+      props.activeTabType = () => TabType.USAGE
+      renderShortcuts(props)
+
+      expect(getContext('activeTabType')).toBe('usage')
+    })
   })
 })

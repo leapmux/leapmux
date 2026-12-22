@@ -15,10 +15,10 @@ import (
 )
 
 type childState struct {
-	rowKey, childID, label string
-	background             bool
-	identified             bool
-	finishedStatus         bgtask.Status
+	rowKey, childID, label, subagentType string
+	background                           bool
+	identified                           bool
+	finishedStatus                       bgtask.Status
 }
 
 var nativeAgentID = regexp.MustCompile(`(?m)^agent_id: ([A-Za-z0-9_-]+)$`)
@@ -59,7 +59,7 @@ func (a *Agent) observeChild(raw []byte, event nativeEvent) {
 		if err := a.sink.PersistChildPrompt(id, input.Prompt); agent.OutputFailed(err) {
 			slog.Warn("persist the Command Code child prompt", "error", err)
 		}
-		state = &childState{rowKey: rowKey, childID: id, label: input.Description, background: event.Background}
+		state = &childState{rowKey: rowKey, childID: id, label: input.Description, subagentType: event.SubagentType, background: event.Background}
 		a.Mu.Lock()
 		if a.children == nil {
 			a.children = make(map[string]*childState)
@@ -70,6 +70,9 @@ func (a *Agent) observeChild(raw []byte, event nativeEvent) {
 		return
 	}
 	if state == nil {
+		if event.Type == contracts.CommandCodeEventSubagentStop {
+			a.recordSubagentStopUsage(event, nil)
+		}
 		return
 	}
 	if event.Type == eventSubagentBackgrounded {
@@ -85,6 +88,7 @@ func (a *Agent) observeChild(raw []byte, event nativeEvent) {
 		return
 	}
 	if event.Type == contracts.CommandCodeEventSubagentStop {
+		a.recordSubagentStopUsage(event, state)
 		status := childStatus(event.Status)
 		if !status.IsFinished() {
 			status = bgtask.StatusSucceeded

@@ -20,6 +20,8 @@ env:
 vars:
   SPINNERS_CACHE_DIR:
     sh: echo "${HOME:-$USERPROFILE}/.cache/awesome-claude-spinners"
+  PRICING_CACHE_DIR:
+    sh: echo "${HOME:-$USERPROFILE}/.cache/leapmux-pricing-catalog"
   # Task evaluates each global dynamic variable before it selects a task.
   # Keep tool probes as static anchors. Each consumer defines its dynamic variable in task scope.
   GO_CONTEXT_COMMAND: &go_context_command >-
@@ -258,6 +260,7 @@ tasks:
       - generate-proto
       - generate-contracts
       - generate-spinners
+      - generate-pricing-catalog
       - generate-tips
     cmds:
       - task: generate-sqlc
@@ -506,6 +509,60 @@ tasks:
         --out spinners frontend/src/spinners
       - *record_artifacts
 
+  fetch-pricing-catalog:
+    desc: Obtain the upstream LiteLLM model pricing table
+    internal: true
+    status:
+      - >-
+        bun -e 'import { statSync } from "node:fs"; try { process.exit(statSync(process.argv[1]).size > 0 ? 0 : 1) } catch { process.exit(1) }'
+        {{printf "%s/sources/litellm_model_prices.json" .PRICING_CACHE_DIR | shellQuote}}
+    cmds:
+      # Snapshot activation can leave an empty subtree. Fetch privately through
+      # sync-generated so an incomplete download never corrupts the cache.
+      - >-
+        bun scripts/sync-generated.mjs
+        --out sources {{printf "%s/sources" .PRICING_CACHE_DIR | shellQuote}}
+        -- bun scripts/fetch-pricing-catalog.mjs --out-dir {STAGING}/sources
+
+  generate-pricing-catalog:
+    desc: Generate the embedded offline model pricing catalog from cached LiteLLM pricing and baseline overrides
+    deps: [fetch-pricing-catalog]
+    vars:
+      OUTPUTS: &outputs_generate_pricing_catalog
+        - backend/internal/worker/usage/generated/pricing_catalog.json
+    sources:
+      - versions.env
+      - scripts/task-state.mjs
+      - scripts/sync-generated.mjs
+      - scripts/generate-pricing-catalog.mjs
+      - backend/internal/worker/usage/pricing_catalog_baseline.json
+      - "{{.PRICING_CACHE_DIR}}/sources/**/*"
+    generates: *outputs_generate_pricing_catalog
+    status: *artifact_status
+    cmds:
+      - *forget_artifacts
+      # Publish the merged catalog through scripts/sync-generated.mjs.
+      # Identical bytes retain their modification times, keeping Go build caches warm.
+      # Quote PRICING_CACHE_DIR because Windows paths contain backslashes that Task's POSIX shell would otherwise remove.
+      - >-
+        bun scripts/sync-generated.mjs
+        --out pricing backend/internal/worker/usage/generated
+        -- bun scripts/generate-pricing-catalog.mjs
+        --upstream "{{.PRICING_CACHE_DIR}}/sources/litellm_model_prices.json"
+        --metadata "{{.PRICING_CACHE_DIR}}/sources/metadata.json"
+        --baseline backend/internal/worker/usage/pricing_catalog_baseline.json
+        --out {STAGING}/pricing/pricing_catalog.json
+      - *record_artifacts
+
+  refresh-pricing-catalog:
+    desc: Force-refresh the cached LiteLLM model pricing table and regenerate the embedded catalog
+    cmds:
+      - >-
+        bun scripts/sync-generated.mjs
+        --out sources {{printf "%s/sources" .PRICING_CACHE_DIR | shellQuote}}
+        -- bun scripts/fetch-pricing-catalog.mjs --out-dir {STAGING}/sources
+      - task: generate-pricing-catalog
+
   # --- Preparation ---
 
   prepare:
@@ -678,11 +735,11 @@ tasks:
 
   prepare-backend-code:
     desc: Prepare generated backend Go code without building or embedding the frontend bundle
-    deps: [generate-proto, generate-contracts, generate-sqlc, embed-skills, ensure-frontend-embed-stub]
+    deps: [generate-proto, generate-contracts, generate-sqlc, generate-pricing-catalog, embed-skills, ensure-frontend-embed-stub]
 
   prepare-backend:
     desc: Prepare backend for builds
-    deps: [generate-proto, generate-contracts, generate-sqlc, embed-frontend, embed-skills]
+    deps: [generate-proto, generate-contracts, generate-sqlc, generate-pricing-catalog, embed-frontend, embed-skills]
 
   embed-frontend:
     desc: Embed frontend assets in the backend
@@ -871,6 +928,8 @@ tasks:
       - backend/internal/hub/store/*/db/migrations/*.sql
       - backend/internal/worker/db/migrations/*.sql
       - backend/internal/skills/generated/catalog/files/**/*
+      - backend/internal/worker/usage/pricing_catalog_baseline.json
+      - backend/internal/worker/usage/generated/pricing_catalog.json
       - proto/**/*
       - buf.gen.yaml
       - buf.yaml
@@ -912,6 +971,8 @@ tasks:
       - backend/internal/worker/db/migrations/*.sql
       - backend/internal/hub/generated/frontend/public/**/*
       - backend/internal/skills/generated/catalog/files/**/*
+      - backend/internal/worker/usage/pricing_catalog_baseline.json
+      - backend/internal/worker/usage/generated/pricing_catalog.json
       - proto/**/*
       - buf.gen.yaml
       - buf.yaml
@@ -953,6 +1014,8 @@ tasks:
       - backend/internal/worker/db/migrations/*.sql
       - backend/internal/hub/generated/frontend/public/**/*
       - backend/internal/skills/generated/catalog/files/**/*
+      - backend/internal/worker/usage/pricing_catalog_baseline.json
+      - backend/internal/worker/usage/generated/pricing_catalog.json
       - backend/go.mod
       - backend/go.sum
       - backend/**/*.{go,s,S,c,cc,cpp,cxx,h,hpp,f,F,f90,syso}
@@ -1051,6 +1114,8 @@ tasks:
       - frontend/.output/**/*
       - backend/internal/hub/generated/frontend/public/**/*
       - backend/internal/skills/generated/catalog/files/**/*
+      - backend/internal/worker/usage/pricing_catalog_baseline.json
+      - backend/internal/worker/usage/generated/pricing_catalog.json
       - leapmux
     vars:
       GO_CONTEXT:
@@ -1190,6 +1255,8 @@ tasks:
       - frontend/.output/**/*
       - backend/internal/hub/generated/frontend/public/**/*
       - backend/internal/skills/generated/catalog/files/**/*
+      - backend/internal/worker/usage/pricing_catalog_baseline.json
+      - backend/internal/worker/usage/generated/pricing_catalog.json
       - leapmux
     vars:
       GO_CONTEXT:
@@ -1305,6 +1372,8 @@ tasks:
       - frontend/.output/**/*
       - backend/internal/hub/generated/frontend/public/**/*
       - backend/internal/skills/generated/catalog/files/**/*
+      - backend/internal/worker/usage/pricing_catalog_baseline.json
+      - backend/internal/worker/usage/generated/pricing_catalog.json
       - leapmux.exe
     vars:
       GO_CONTEXT:
@@ -1864,6 +1933,8 @@ tasks:
       - backend/internal/hub/store/*/db/migrations/*.sql
       - backend/internal/worker/db/migrations/*.sql
       - backend/internal/skills/generated/catalog/files/**/*
+      - backend/internal/worker/usage/pricing_catalog_baseline.json
+      - backend/internal/worker/usage/generated/pricing_catalog.json
       - .golangci.yml
       - backend/go.mod
       - backend/go.sum
@@ -1904,6 +1975,8 @@ tasks:
       - backend/internal/hub/store/*/db/migrations/*.sql
       - backend/internal/worker/db/migrations/*.sql
       - backend/internal/skills/generated/catalog/files/**/*
+      - backend/internal/worker/usage/pricing_catalog_baseline.json
+      - backend/internal/worker/usage/generated/pricing_catalog.json
       - backend/go.mod
       - backend/go.sum
       - backend/**/*.go
@@ -1951,6 +2024,8 @@ tasks:
       - backend/internal/worker/db/migrations/*.sql
       - backend/internal/hub/generated/frontend/public/**/*
       - backend/internal/skills/generated/catalog/files/**/*
+      - backend/internal/worker/usage/pricing_catalog_baseline.json
+      - backend/internal/worker/usage/generated/pricing_catalog.json
       - .golangci.yml
       - desktop/**/*.go
       - exclude: desktop/go/bin/**/*
@@ -1999,6 +2074,8 @@ tasks:
       - backend/internal/hub/store/*/db/migrations/*.sql
       - backend/internal/worker/db/migrations/*.sql
       - backend/internal/skills/generated/catalog/files/**/*
+      - backend/internal/worker/usage/pricing_catalog_baseline.json
+      - backend/internal/worker/usage/generated/pricing_catalog.json
       - desktop/**/*.go
       - exclude: desktop/go/bin/**/*
     vars:
@@ -2095,6 +2172,8 @@ tasks:
       - backend/internal/worker/db/migrations/*.sql
       - backend/internal/hub/generated/frontend/public/**/*
       - backend/internal/skills/generated/catalog/files/**/*
+      - backend/internal/worker/usage/pricing_catalog_baseline.json
+      - backend/internal/worker/usage/generated/pricing_catalog.json
       - backend/go.mod
       - backend/go.sum
       - backend/**/*.{go,s,S,c,cc,cpp,cxx,h,hpp,f,F,f90,syso}

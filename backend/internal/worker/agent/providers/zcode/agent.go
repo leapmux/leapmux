@@ -277,6 +277,25 @@ type Agent struct {
 	// reconnecting frontend can be rehydrated from the persisted turn end.
 	latestContextUsage map[string]any
 	contextWindow      int64
+	// usageDBPath caches the native session SQLite path resolved at Start so
+	// async post-turn model_usage reads avoid re-invoking --prepare-storage.
+	usageDBPath string
+	// lastUsageRowID tracks the highest model_usage SQLite rowid already read
+	// for the current session so resumed sessions never replay historical turns
+	// as LEAPMUX_LIVE and each live turn reads only newly committed rows.
+	lastUsageRowID int64
+	// pendingUsageSessionID holds the session ID captured when a turn completes
+	// or fails so the coalesced model_usage reader targets that session.
+	pendingUsageSessionID string
+	// usageAccountIdentityKey caches the canonical non-secret account identity
+	// key (for example "zcode:zai:<user_id>") extracted from OAuth user_info.
+	usageAccountIdentityKey string
+	// fallbackUsageTurnSeq numbers synthetic fallback usage records emitted only
+	// when usageDBPath is empty in synthetic unit tests.
+	fallbackUsageTurnSeq uint64
+	// beforeLiveUsageRead is an optional test hook invoked at the start of an
+	// async model_usage read before opening SQLite.
+	beforeLiveUsageRead func()
 	// lastGoalUpdate is the last goal this agent reported. The goal check's
 	// lifecycle re-reports that goal with its own StatusDetail, so the verifier's
 	// "verifying" rides the same objective and status the card already shows.
@@ -435,6 +454,7 @@ type zcodeInputAdmission struct {
 
 var _ agent.Agent = (*Agent)(nil)
 var _ agent.ContextCompactor = (*Agent)(nil)
+var _ agent.LiveQuotaRefresher = (*Agent)(nil)
 
 // zcodeSendRetryWindow limits how long SendInput retries a native busy refusal.
 // A recently ended turn can hold the prompt lock briefly. SendInput still

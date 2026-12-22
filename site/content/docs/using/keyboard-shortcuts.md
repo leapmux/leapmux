@@ -2,7 +2,7 @@
 title: "Keyboard Shortcuts"
 description: "Default keyboard shortcuts for workspaces, tabs, splits, terminals, and coding agents in LeapMux, plus account-synced customization in Preferences."
 type: docs
-weight: 13
+weight: 14
 ---
 
 You can open agents and terminals, switch tabs, split panes, toggle the Quake terminal, and steer the agent input queue without leaving the keyboard. Most workspace shortcuts can be remapped in **Preferences → Keyboard Shortcuts** (except `Esc`, fixed Markdown editor keys, and core desktop shortcuts like Zoom, Web Inspector, and Quit), and custom bindings sync automatically across your devices.
@@ -30,6 +30,7 @@ Press [[cmd:app.newWorkspaceDialog]] for New Workspace; `Esc` dismisses search, 
 | Action | macOS | Windows / Linux | Notes |
 | --- | --- | --- | --- |
 | Open Preferences | `⌘,` | `Ctrl+,` | Works anywhere in a workspace; also in the macOS desktop menu bar. |
+| Open Usage | `⌘U` | `Ctrl+U` | Opens or focuses the Usage tab in the active workspace (`⌘U` stays active in macOS terminals; `Ctrl+U` yields to shell line-kill in focused terminals on Windows and Linux). |
 | New Workspace Dialog | `⌥⌘N` | `Ctrl+Alt+N` | Active when no dialog is open. |
 | Close menu or dialog | `Esc` | `Esc` | Closes one layer at a time: clears search or closes an open menu before closing the dialog underneath. |
 
@@ -213,14 +214,14 @@ Preferences writes custom bindings to the account-level `keybindings` setting, w
 ]
 ```
 
-**Available `when` context keys** (supports `||`, `&&`, `!`, parentheses, `==`/`!=`, strings, and `true`/`false`): `isDesktop`, `platform` (`"mac"`, `"windows"`, `"linux"`), `dialogOpen`, `sidebarVisible`, `activeTabType` (`"agent"`, `"terminal"`, `"file"`, `"image"`, `"browser"`, `"artifact"`, `"artifacts"`), `draftTabActive`, `launcherExpandable`, `inputFocused`, `editorFocused`, `chatInputFocused`, `chatInputEmpty`, `terminalFocused`, `browserFocused` (the page of a browser tab holds the keyboard focus), and `browserPaneFocused` (any part of a browser tab, such as its toolbar or its page, holds the keyboard focus).
+**Available `when` context keys** (supports `||`, `&&`, `!`, parentheses, `==`/`!=`, strings, and `true`/`false`): `isDesktop`, `platform` (`"mac"`, `"windows"`, `"linux"`), `dialogOpen`, `sidebarVisible`, `activeTabType` (`"agent"`, `"terminal"`, `"file"`, `"image"`, `"browser"`, `"artifact"`, `"artifacts"`, `"usage"`), `draftTabActive`, `launcherExpandable`, `inputFocused`, `editorFocused`, `chatInputFocused`, `chatInputEmpty`, `terminalFocused`, `browserFocused` (the page of a browser tab holds the keyboard focus), and `browserPaneFocused` (any part of a browser tab, such as its toolbar or its page, holds the keyboard focus).
 
 **Bindable workspace command IDs:**
 
 | Command ID | Action |
 | --- | --- |
 | `app.newAgent`, `app.newTerminal`, `app.closeActiveTab`, `app.reopenClosedTab` | New Agent, New Terminal, Close Active Tab, Reopen Closed Tab |
-| `app.configureBrowserTab`, `app.newWorkspaceDialog` | Configure Browser Tab, New Workspace Dialog |
+| `app.configureBrowserTab`, `app.newWorkspaceDialog`, `app.openUsage` | Configure Browser Tab, New Workspace Dialog, Open Usage |
 | `app.toggleFloatingTab`, `app.toggleLauncherFullView`, `app.openPreferences`, `app.openInExternalApp` | Toggle Floating Tab, Toggle Launcher Full View, Open Preferences, Open in External App |
 | `app.refreshNewTab`, `app.refreshDirectoryTree`, `app.toggleHiddenFiles` | Refresh New Tab, Refresh Directory Tree, Toggle Hidden Files |
 | `app.switchToTab1` … `app.switchToTab9` | Switch to Tab 1–9 |

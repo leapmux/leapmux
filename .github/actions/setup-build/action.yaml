@@ -124,6 +124,15 @@ outputs:
   spinner-cache-key:
     description: The exact weekly spinner key.
     value: ${{ steps.spinners-restore.outputs['cache-key'] }}
+  pricing-catalog-save-required:
+    description: Whether this writer may publish a new pricing catalog snapshot.
+    value: ${{ steps.pricing-catalog-restore.outputs.save-required }}
+  pricing-catalog-cache-hit:
+    description: Whether the restored pricing catalog archive matched the exact key.
+    value: ${{ steps.pricing-catalog-restore.outputs.cache-hit }}
+  pricing-catalog-cache-key:
+    description: The exact weekly pricing catalog key.
+    value: ${{ steps.pricing-catalog-restore.outputs['cache-key'] }}
 
 runs:
   using: composite
@@ -232,11 +241,13 @@ runs:
         tauri_cli_hash="$(node scripts/tauri-cli-version.mjs --hash)"
         tauri="$(node scripts/cache-snapshot.mjs key --kind tauri-tools --hash "$tauri_cli_hash")"
         spinners="$(node scripts/cache-snapshot.mjs key --kind spinners --week "$CACHE_WEEK")"
+        pricing_catalog="$(node scripts/cache-snapshot.mjs key --kind pricing-catalog --week "$CACHE_WEEK")"
         {
           echo "apt=$apt"
           echo "homebrew=$homebrew"
           echo "tauri=$tauri"
           echo "spinners=$spinners"
+          echo "pricing-catalog=$pricing_catalog"
         } >> "$GITHUB_OUTPUT"
 
     - name: Prepare the APT package cache
@@ -580,6 +591,19 @@ runs:
       with:
         kind: spinners
         key: ${{ steps.tool-keys.outputs.spinners }}
+        writer: 'true'
+
+    - name: Restore the pricing catalog sources
+      # `task generate-pricing-catalog` fetches LiteLLM pricing into
+      # ~/.cache/leapmux-pricing-catalog/sources (see PRICING_CACHE_DIR in
+      # Taskfile.yaml). Keyed on CACHE_WEEK to refresh weekly, with no
+      # fallback: a missed key re-fetches. Restored unconditionally because
+      # backend test shards also run `prepare-backend-code`.
+      id: pricing-catalog-restore
+      uses: ./.github/actions/build-output-cache
+      with:
+        kind: pricing-catalog
+        key: ${{ steps.tool-keys.outputs['pricing-catalog'] }}
         writer: 'true'
 
     - name: Setup protoc, buf and Task

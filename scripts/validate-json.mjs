@@ -21,6 +21,11 @@ export const RULES = [
   { include: 'testdata/*.json' },
   // Backend packages keep their local test fixtures beside their tests.
   { include: 'backend/**/testdata/*.json' },
+  // Curated baseline for the embedded offline model pricing catalog.
+  {
+    include: 'backend/internal/worker/usage/pricing_catalog_baseline.json',
+    schema: 'backend/internal/worker/usage/pricing_catalog.schema.json',
+  },
   // The published provider matrix and its feature definitions are E2E data.
   { include: 'frontend/tests/e2e/feature-matrix/*.json' },
   // Vendored Zed-format syntax themes share one schema.

@@ -17,10 +17,10 @@ func validCreation() *leapmuxv1.TabCreation {
 	return &leapmuxv1.TabCreation{TabId: "tab", Placement: &leapmuxv1.TabPlacement{WorkspaceId: "workspace", Destination: &leapmuxv1.TabPlacement_TileId{TileId: "tile"}, Insertion: leapmuxv1.TabInsertion_TAB_INSERTION_LAST}}
 }
 func TestValidate(t *testing.T) {
-	for _, kind := range []leapmuxv1.TabType{leapmuxv1.TabType_TAB_TYPE_AGENT, leapmuxv1.TabType_TAB_TYPE_TERMINAL, leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_BROWSER} {
+	for _, kind := range []leapmuxv1.TabType{leapmuxv1.TabType_TAB_TYPE_AGENT, leapmuxv1.TabType_TAB_TYPE_TERMINAL, leapmuxv1.TabType_TAB_TYPE_FILE, leapmuxv1.TabType_TAB_TYPE_IMAGE, leapmuxv1.TabType_TAB_TYPE_ARTIFACT, leapmuxv1.TabType_TAB_TYPE_ARTIFACTS, leapmuxv1.TabType_TAB_TYPE_BROWSER, leapmuxv1.TabType_TAB_TYPE_USAGE} {
 		require.NoError(t, Validate(validCreation(), kind))
 	}
-	for _, kind := range []leapmuxv1.TabType{0, -1, 999, leapmuxv1.TabType_TAB_TYPE_BROWSER + 1} {
+	for _, kind := range []leapmuxv1.TabType{0, -1, 999, leapmuxv1.TabType_TAB_TYPE_USAGE + 1} {
 		require.Error(t, Validate(validCreation(), kind))
 	}
 	require.Error(t, Validate(nil, leapmuxv1.TabType_TAB_TYPE_FILE))

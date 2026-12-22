@@ -37,6 +37,7 @@ var defaults = [...]defaultSection{
 	{"Workspaces", leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_IN_PROGRESS, leapmuxv1.Sidebar_SIDEBAR_LEFT},
 	{"Archived", leapmuxv1.SectionType_SECTION_TYPE_WORKSPACES_ARCHIVED, leapmuxv1.Sidebar_SIDEBAR_LEFT},
 	{"Workers", leapmuxv1.SectionType_SECTION_TYPE_WORKERS, leapmuxv1.Sidebar_SIDEBAR_LEFT},
+	{"Usage", leapmuxv1.SectionType_SECTION_TYPE_USAGE, leapmuxv1.Sidebar_SIDEBAR_LEFT},
 	{"Files", leapmuxv1.SectionType_SECTION_TYPE_FILES, leapmuxv1.Sidebar_SIDEBAR_RIGHT},
 	{"Artifacts", leapmuxv1.SectionType_SECTION_TYPE_ARTIFACTS, leapmuxv1.Sidebar_SIDEBAR_RIGHT},
 	{"Goals & To-dos", leapmuxv1.SectionType_SECTION_TYPE_TODOS, leapmuxv1.Sidebar_SIDEBAR_RIGHT},

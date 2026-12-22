@@ -48,22 +48,23 @@ type Agent struct {
 	// launch or an update stated. effort is then the effort that the agent
 	// reports. Otherwise the host's configuration decides, and effort is only
 	// observed, never reported or stored.
-	effortChosen     bool
-	permissionMode   string
-	localOnly        bool
-	models           []*agent.ModelInfo
-	turnID           string
-	steerProofLost   bool
-	turnStarted      time.Time
-	finishedTurns    []string
-	compacting       bool
-	compactionLive   bool
-	manualCompaction *compactionAttempt
-	tools            providerkit.ToolSpanLedger[openTool]
-	children         map[string]*childState
-	usage            map[string]any
-	generation       providerkit.GenerationBuffer
-	retryResolution  providerkit.RetryResolution
+	effortChosen      bool
+	permissionMode    string
+	localOnly         bool
+	models            []*agent.ModelInfo
+	turnID            string
+	turnRecordedUsage bool
+	steerProofLost    bool
+	turnStarted       time.Time
+	finishedTurns     []string
+	compacting        bool
+	compactionLive    bool
+	manualCompaction  *compactionAttempt
+	tools             providerkit.ToolSpanLedger[openTool]
+	children          map[string]*childState
+	usage             map[string]any
+	generation        providerkit.GenerationBuffer
+	retryResolution   providerkit.RetryResolution
 }
 
 type openTool struct {
@@ -177,6 +178,7 @@ func (a *Agent) startTurn(turnID string) {
 		return
 	}
 	a.turnID, a.turnStarted, a.TurnToolUses = turnID, a.clock.Now(), 0
+	a.turnRecordedUsage = false
 	a.steerProofLost = false
 	a.Mu.Unlock()
 	a.PublishTurnActive()

@@ -4,6 +4,7 @@ import (
 	"math"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 )
 
@@ -31,6 +32,20 @@ func RateLimitStatusForUtilization(utilization float64) string {
 		return contracts.RateLimitStatusAllowedWarning
 	default:
 		return contracts.RateLimitStatusAllowed
+	}
+}
+
+// UsageQuotaStatusForUtilization maps a utilization share (1.0 = 100%) to its
+// protobuf UsageQuotaStatus using the shared RateLimitWarningUtilization and
+// RateLimitExceededUtilization thresholds.
+func UsageQuotaStatusForUtilization(utilization float64) leapmuxv1.UsageQuotaStatus {
+	switch RateLimitStatusForUtilization(utilization) {
+	case contracts.RateLimitStatusExceeded:
+		return leapmuxv1.UsageQuotaStatus_USAGE_QUOTA_STATUS_EXCEEDED
+	case contracts.RateLimitStatusAllowedWarning:
+		return leapmuxv1.UsageQuotaStatus_USAGE_QUOTA_STATUS_ALLOWED_WARNING
+	default:
+		return leapmuxv1.UsageQuotaStatus_USAGE_QUOTA_STATUS_ALLOWED
 	}
 }
 

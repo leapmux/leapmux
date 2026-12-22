@@ -138,7 +138,9 @@ func (a *Agent) handleEvent(line *providerkit.ParsedLine, state *sessionState) {
 		// The foreground ended, but the native turn still owns work.
 	case methodTurnModelAttemptStarted:
 		// Model attempt bookkeeping changes no transcript row.
-	case methodSkillChanged, methodAccountChanged, methodAccountLoginCompleted, methodMcpOAuthLoginCompleted, methodSessionListChanged:
+	case methodAccountChanged:
+		a.handleAccountChanged(line.Params, state.sink)
+	case methodSkillChanged, methodAccountLoginCompleted, methodMcpOAuthLoginCompleted, methodSessionListChanged:
 		// LeapMux starts none of these native operations.
 	case methodTurnUnqueued:
 		turnID := providerkit.StringField(line.Params, "turnId")

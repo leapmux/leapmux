@@ -66,11 +66,70 @@ type sessionInfo struct {
 	Usage           *usageCounts        `json:"usage"`
 }
 
-// usageCounts is the usage of a session. The token counters are totals of the
-// session. ContextUsed is the current size of the context.
+// usageCounts is the usage of a session. The token counters and CostUSD are
+// cumulative totals of the session. ContextUsed is the current size of the context.
 type usageCounts struct {
-	ContextUsed *int64 `json:"context_used"`
-	ContextMax  *int64 `json:"context_max"`
+	ContextUsed      *int64   `json:"context_used"`
+	ContextMax       *int64   `json:"context_max"`
+	CostUSD          *float64 `json:"cost_usd"`
+	Input            *int64   `json:"input"`
+	Output           *int64   `json:"output"`
+	CacheRead        *int64   `json:"cache_read"`
+	CacheWrite       *int64   `json:"cache_write"`
+	Reasoning        *int64   `json:"reasoning"`
+	InputTokens      *int64   `json:"input_tokens"`
+	OutputTokens     *int64   `json:"output_tokens"`
+	CacheReadTokens  *int64   `json:"cache_read_tokens"`
+	CacheWriteTokens *int64   `json:"cache_write_tokens"`
+	ReasoningTokens  *int64   `json:"reasoning_tokens"`
+}
+
+func firstNonNegativeInt64(values ...*int64) (int64, bool) {
+	for _, v := range values {
+		if v != nil && *v >= 0 {
+			return *v, true
+		}
+	}
+	return 0, false
+}
+
+func (u usageCounts) inputTokens() (int64, bool) {
+	return firstNonNegativeInt64(u.Input, u.InputTokens)
+}
+
+func (u usageCounts) outputTokens() (int64, bool) {
+	return firstNonNegativeInt64(u.Output, u.OutputTokens)
+}
+
+func (u usageCounts) cacheReadTokens() (int64, bool) {
+	return firstNonNegativeInt64(u.CacheRead, u.CacheReadTokens)
+}
+
+func (u usageCounts) cacheWriteTokens() (int64, bool) {
+	return firstNonNegativeInt64(u.CacheWrite, u.CacheWriteTokens)
+}
+
+func (u usageCounts) reasoningTokens() (int64, bool) {
+	return firstNonNegativeInt64(u.Reasoning, u.ReasoningTokens)
+}
+
+func (u usageCounts) hasCumulativeMetrics() bool {
+	if _, ok := u.inputTokens(); ok {
+		return true
+	}
+	if _, ok := u.outputTokens(); ok {
+		return true
+	}
+	if _, ok := u.cacheReadTokens(); ok {
+		return true
+	}
+	if _, ok := u.cacheWriteTokens(); ok {
+		return true
+	}
+	if _, ok := u.reasoningTokens(); ok {
+		return true
+	}
+	return validNonNegativeCost(u.CostUSD)
 }
 
 // historyMessage is one stored message. Raw is the object as the gateway sent
