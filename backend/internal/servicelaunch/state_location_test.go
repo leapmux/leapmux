@@ -3,6 +3,7 @@ package servicelaunch
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -98,6 +99,34 @@ func TestShareStateLocationReplacesSavedVariables(t *testing.T) {
 	assert.Equal(t, map[string]string{"XDG_STATE_HOME": state}, spec.RuntimeEnvironment)
 }
 
+// The XDG specification gives a relative value no meaning, so the command itself
+// ignores it, and the service must not receive it.
+func TestShareStateLocationSavesNoRelativeValue(t *testing.T) {
+	state := canonicalTempDir(t)
+	t.Setenv("XDG_STATE_HOME", state)
+	t.Setenv("XDG_DATA_HOME", filepath.Join("relative", "data"))
+	spec := stateLocationSpec(t, canonicalTempDir(t), nil)
+	require.NoError(t, ShareStateLocation(&spec))
+	assert.Equal(t, map[string]string{"PATH": "/provider/bin", "XDG_STATE_HOME": state}, spec.RuntimeEnvironment)
+}
+
+// The service takes its home directory from the account database, so no saved
+// variable can lead it to the default state directory of another HOME.
+func TestShareStateLocationRefusesTheHomeOfAnotherAccount(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("LOCALAPPDATA gives the default state directory on Windows, and not the home directory")
+	}
+	home := canonicalTempDir(t)
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_STATE_HOME", "")
+	t.Setenv("XDG_DATA_HOME", "")
+	spec := stateLocationSpec(t, canonicalTempDir(t), nil)
+	err := ShareStateLocation(&spec)
+	require.ErrorContains(t, err, "this command uses "+filepath.Join(home, ".local", "state", "leapmux"))
+	require.ErrorContains(t, err, "run the command with the home directory of the account")
+	assert.Equal(t, map[string]string{"PATH": "/provider/bin"}, spec.RuntimeEnvironment, "a refusal changes nothing")
+}
+
 func TestShareStateLocationAndTheEnvironmentFile(t *testing.T) {
 	state, other := canonicalTempDir(t), canonicalTempDir(t)
 	t.Setenv("XDG_DATA_HOME", "")
@@ -121,6 +150,7 @@ func TestShareStateLocationAndTheEnvironmentFile(t *testing.T) {
 		err := ShareStateLocation(&spec)
 		require.ErrorContains(t, err, "XDG_DATA_HOME")
 		require.ErrorContains(t, err, *spec.EnvironmentFile)
+		assert.Equal(t, map[string]string{"PATH": "/provider/bin"}, spec.RuntimeEnvironment, "a refusal changes nothing")
 	})
 	t.Run("an unreadable file", func(t *testing.T) {
 		t.Setenv("XDG_STATE_HOME", state)

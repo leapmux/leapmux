@@ -139,6 +139,39 @@ func TestNativeStartSavesTheStateDirectoryOfTheCommand(t *testing.T) {
 	})
 }
 
+// The service could not start with such a file, so the command refuses it before
+// it saves, installs, or starts anything.
+func TestNativeStartRefusesAnEnvironmentFileThatMovesTheStateDirectory(t *testing.T) {
+	data := mustCanonicalDir(t, t.TempDir())
+	t.Setenv("XDG_STATE_HOME", mustCanonicalDir(t, t.TempDir()))
+	t.Setenv("XDG_DATA_HOME", "")
+	file := filepath.Join(t.TempDir(), "environment.yaml")
+	content, err := yaml.Marshal(map[string]string{"XDG_DATA_HOME": data})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(file, content, 0o600))
+	// The state directory mirrors a data directory below the data root of the
+	// file, and the command does not know this root.
+	dataDirectory := filepath.Join(data, "leapmux", "hub")
+	manager := &nativeStartRecorder{t: t}
+	err = runLifecycleWithController("hub", "start", nativeRecorderController(manager),
+		"--data-dir", dataDirectory, "--startup=boot", "--yes", "--environment-file", file)
+	require.ErrorContains(t, err, "the environment file "+file+" moves the state directory of the service")
+	assert.Empty(t, manager.installs)
+	assert.Empty(t, manager.starts)
+	assert.NoFileExists(t, lifecycle.PathsOf(dataDirectory).ServiceSpec)
+}
+
+func TestManagedRunStatesAMissingEnvironmentFile(t *testing.T) {
+	spec := managedTestSpec(t)
+	missing := filepath.Join(t.TempDir(), "missing.yaml")
+	spec.EnvironmentFile = &missing
+	result := invokeLifecycleCLI(t, t.TempDir(), "hub", "run", "--service-spec", saveManagedTestSpec(t, spec))
+	require.Equal(t, cli.ExitFailure, result.exitCode)
+	require.Contains(t, result.stderr, "managed launch cannot locate its state directory")
+	require.Contains(t, result.stderr, "missing.yaml")
+	require.NoFileExists(t, lifecycle.PathsOf(spec.DataDirectory).RuntimeRecord)
+}
+
 // requireManagedRunServes starts the service of spec in environment, as its
 // native manager does. It requires a ready service, and then stops it.
 func requireManagedRunServes(t *testing.T, spec lifecycle.ServiceSpec, environment []string) {
