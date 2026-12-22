@@ -1,1 +1,1 @@
-{{- partial "release-index.txt" (dict "channel" "prerelease") -}}
+{{- partial "release-index.txt" (dict "channel" "prerelease" "release" (partial "channel-release.html" "prerelease")) -}}

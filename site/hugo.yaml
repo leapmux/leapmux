@@ -8,7 +8,7 @@
 #
 # The user manual is served from /docs/ (content/docs/).
 
-baseURL: "https://leapmux.dev/"
+baseURL: &public_url "https://leapmux.dev/"
 title: LeapMux
 
 enableRobotsTXT: true
@@ -206,6 +206,15 @@ menu:
         type: theme-toggle
 
 params:
+  # The address of the published site, for a command that a reader copies into a
+  # terminal. baseURL cannot serve there: `hugo server` replaces it with the
+  # address of the local server.
+  publicURL: *public_url
+  # The one plain sentence that states what LeapMux does. The <title> of the home
+  # page, the title of its social preview, and the footer of every page show it
+  # (layouts/_partials/site-tagline.html). The slogan of the landing page is
+  # `hero.headline` in data/home.yaml.
+  tagline: "Run a fleet of coding agents on machines you own."
   # Site-wide description: the home page meta/OG description and the llms.txt
   # header. Individual pages override this with their own front-matter description.
   description: "Run a fleet of coding agents on machines you own. Claude Code, Codex, and more work side by side in separate git worktrees, with end-to-end encrypted traffic."

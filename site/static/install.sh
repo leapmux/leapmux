@@ -8,15 +8,21 @@
 # short name `lmx`. It needs no root access.
 #
 # Environment variables:
-#   LEAPMUX_CHANNEL        "stable" or "prerelease". Default: the stable
-#                          release when one exists, and else the newest
-#                          pre-release.
+#   LEAPMUX_CHANNEL        Install the newest release of a channel, "stable" or
+#                          "prerelease". Default: the stable release when one
+#                          exists, and else the newest pre-release.
+#   LEAPMUX_VERSION        Install this release: a version, such as "1.2.3",
+#                          or the tag of a pre-release, such as
+#                          "prerelease-20261222-083440".
+#                          https://github.com/leapmux/leapmux/releases lists
+#                          them. Only the three newest pre-releases exist.
 #   LEAPMUX_INSTALL_DIR    Where to install. Default: $HOME/.local/bin
 #   LEAPMUX_RELEASES_URL   Where the release index lives.
 #                          Default: https://leapmux.dev/releases
 #
-# The release index is one text file for each channel, <channel>.txt, and
-# default.txt, the index of the channel that the site offers by default. A line
+# The release index is one text file for each channel, <channel>.txt, one for
+# each release, <tag>.txt, and default.txt, the index of the channel that the
+# site offers by default. A line
 # that starts with "#" is a comment, and "# channel: <channel>" states the
 # channel of the file. Every other line describes one file:
 #
@@ -110,6 +116,17 @@ index_channel() {
   sed -n 's/^# channel: //p' "$1" | head -n 1
 }
 
+# release_tag <version>: print the tag of the release that LEAPMUX_VERSION
+# selects, or nothing when it has no valid form.
+release_tag() {
+  # sed reads one line at a time, so refuse a value with a line break first.
+  case "$1" in
+    *[!0-9A-Za-z.-]*) return ;;
+  esac
+  printf '%s\n' "$1" \
+    | sed -n -E 's/^v?([0-9]+\.[0-9]+\.[0-9]+)$/v\1/p; s/^(prerelease-[0-9]{8}-[0-9]{6})$/\1/p'
+}
+
 main() {
   download_page=https://leapmux.dev/download/
   releases_url=${LEAPMUX_RELEASES_URL:-https://leapmux.dev/releases}
@@ -119,6 +136,13 @@ main() {
     "" | stable | prerelease) ;;
     *) fail "LEAPMUX_CHANNEL must be \"stable\" or \"prerelease\", not \"$channel\"." ;;
   esac
+  version=${LEAPMUX_VERSION:-}
+  tag=
+  if [ -n "$version" ]; then
+    [ -z "$channel" ] || fail "Set LEAPMUX_VERSION or LEAPMUX_CHANNEL, not both."
+    tag=$(release_tag "$version")
+    [ -n "$tag" ] || fail "LEAPMUX_VERSION must be a version, such as \"1.2.3\", or the tag of a pre-release, such as \"prerelease-20261222-083440\", not \"$version\"."
+  fi
 
   have tar || fail "Install tar first. This script needs it to extract LeapMux."
   role=$(detect_role)
@@ -131,11 +155,14 @@ main() {
 
   # With no channel chosen, the site's default index decides: the stable
   # release when one exists, and else the newest pre-release.
-  index=${channel:-default}
-  fetch "$releases_url/$index.txt" "$work/index.txt" \
-    || fail "Cannot read the release index at $releases_url/$index.txt"
+  index=${tag:-${channel:-default}}
+  if ! fetch "$releases_url/$index.txt" "$work/index.txt"; then
+    [ -z "$tag" ] || fail "Cannot read the index of the release \"$tag\" at $releases_url/$index.txt. https://github.com/leapmux/leapmux/releases lists the releases that exist."
+    fail "Cannot read the release index at $releases_url/$index.txt"
+  fi
   line=$(index_line "$work/index.txt" "$role")
   if [ -z "$line" ]; then
+    [ -z "$tag" ] || fail "The release \"$tag\" holds no LeapMux build for this machine ($role)."
     # $channel is still the choice of the user here, or empty without one.
     if [ -n "$channel" ]; then
       fail "The channel \"$channel\" holds no LeapMux build for this machine ($role). See $download_page"
@@ -165,7 +192,7 @@ main() {
       ;;
   esac
 
-  say "Downloading LeapMux ($channel) from $url"
+  say "Downloading LeapMux (${tag:-$channel}) from $url"
   fetch "$url" "$work/leapmux.tar.gz" || fail "Cannot download $url"
   actual=$(sha256_of "$work/leapmux.tar.gz")
   [ "$actual" = "$expected" ] || fail "The checksum of the download is wrong. Expected $expected, got $actual. Nothing was installed."

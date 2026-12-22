@@ -1,6 +1,18 @@
-{{- /* The index of the channel that the site offers by default (see release.html). */ -}}
+{{- /*
+  The index of the channel that the site offers by default (see release.html).
+
+  This template also publishes /releases/<tag>.txt for each release of the
+  manifest, because the installer can install one by its tag. The home page
+  renders this output once, and an output format has one fixed file name, so
+  these files are resources.
+*/ -}}
 {{- $channel := "" -}}
 {{- with hugo.Data.release -}}
   {{- $channel = .default_channel | default "" -}}
+  {{- range .releases -}}
+    {{- $index := partial "release-index.txt" (dict "channel" .channel "release" .) -}}
+    {{- /* Publish returns nil, and a template prints that. */ -}}
+    {{- $_ := (resources.FromString (printf "releases/%s.txt" .tag) $index).Publish -}}
+  {{- end -}}
 {{- end -}}
-{{- partial "release-index.txt" (dict "channel" $channel) -}}
+{{- partial "release-index.txt" (dict "channel" $channel "release" (partial "channel-release.html" $channel)) -}}

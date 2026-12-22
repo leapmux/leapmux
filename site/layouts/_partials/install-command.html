@@ -26,7 +26,7 @@
     {{- $command = printf "brew install %s/%s" .homebrew.tap .homebrew.cli_cask -}}
   {{- end -}}
 {{- else if eq $kind "install-script" -}}
-  {{- $command = printf "curl -fsSL %s | sh" ("install.sh" | absURL) -}}
+  {{- $command = printf "curl -fsSL %sinstall.sh | sh" site.Params.publicURL -}}
 {{- else if eq $kind "worker-register" -}}
   {{- $command = "leapmux daemon worker register \\\n  --hub https://hub.example.com \\\n  --registration-key <key>" -}}
 {{- else -}}

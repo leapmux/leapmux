@@ -141,7 +141,7 @@ Everybody who has the token can run programs on all Workers of its account. Give
 | 6 | The agent asked something, the time ended, or no reply matched the schema. | Open the tab in the workspace `CI` while the job runs, or give the agent a clearer task. |
 | 7 | The Worker is offline. | Start it, and run the job again. |
 
-- **The error is `version_mismatch`:** The job installs the newest version of LeapMux, and your Hub or `build-box` has an older one. [Upgrade both](/docs/self-hosting/upgrade-backup-remove/).
+- **The error is `version_mismatch`:** The job installs the newest version of LeapMux, and your Hub or `build-box` has an older one. [Upgrade both](/docs/self-hosting/upgrade-backup-remove/). To keep the job on the version of your Hub, set [`LEAPMUX_VERSION`](/docs/getting-started/installation/#install-the-leapmux-command) for the install script. A pre-release disappears after three newer ones, so this helps for long only with a stable release.
 - **The Worker does not find `npm`:** `bash -lc` reads the profile of the account. Add the program to the `PATH` there.
 - **`git fetch` fails:** The account on the Worker needs its own access to the repository, for example a deploy key.
 

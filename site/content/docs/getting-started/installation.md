@@ -84,7 +84,7 @@ The AppImage does not hold the `leapmux` command. Your agents work, but they can
 
 LeapMux remembers your choice. To change it later, open the **Menu** button at the top left, and select **Switch Mode…**.
 
-On macOS, the app does not install the `leapmux` command for your own terminal. To add it, open **Preferences → Developer tools**, and turn on the switch **Terminal**. [Set Up Developer Tools](/docs/cli/developer-tools/) explains these tools.
+On macOS, the app does not install the `leapmux` command for your own terminal. To add it, open **Preferences → Developer Tools**, and turn on the switch **Terminal**. [Set Up Developer Tools](/docs/cli/developer-tools/) explains these tools.
 
 ## Install the `leapmux` command
 
@@ -92,10 +92,11 @@ On macOS and Linux, the install script downloads the program, checks its SHA-256
 
 {{< install-command kind="install-script" >}}
 
-You can [read the script](/install.sh) before you run it. Two variables change what it does. Set them for `sh`, as in `curl … | LEAPMUX_CHANNEL=prerelease sh`:
+You can [read the script](/install.sh) before you run it. Three variables change what it does. Set them for `sh`, as in `curl … | LEAPMUX_CHANNEL=prerelease sh`:
 
 - `LEAPMUX_INSTALL_DIR` gives another folder for the program.
 - `LEAPMUX_CHANNEL` selects `stable` or `prerelease`. Without it, the script installs the newest stable release, or the newest pre-release while no stable release exists.
+- `LEAPMUX_VERSION` installs one release: a version such as `1.2.3`, or the tag of a pre-release such as `prerelease-20261222-083440`. Look for it in the [list of releases](https://github.com/leapmux/leapmux/releases). Only the three newest pre-releases stay available. Do not combine it with `LEAPMUX_CHANNEL`.
 
 With [Homebrew](https://brew.sh/), run this command instead:
 
@@ -141,8 +142,6 @@ LeapMux is pre-release software, and a new version can fail to read the database
   leapmux up
   ```
 
-- **Homebrew on Linux:** Run `leapmux daemon solo enable` between these two commands. The background service remembers the full path of the program, and Homebrew changes that path with each version.
-
 For a server, read [Upgrade, Back Up, and Remove](/docs/self-hosting/upgrade-backup-remove/) first. It explains the backup, the order of the machines, and how to go back to the old version.
 
 A Homebrew package belongs to one release channel. A package with the suffix `@prerelease` gets only pre-releases. To change to the stable channel, uninstall that package before you install the other one.
@@ -150,8 +149,8 @@ A Homebrew package belongs to one release channel. A package with the suffix `@p
 ## Remove
 
 1. Remove what LeapMux stored outside its own folders:
-   - **Developer tools:** In **Preferences → Developer tools**, turn off **Terminal** and **Coding agents**.
-   - **Start at login:** In LeapMux Desktop, open **Preferences → Desktop**, and turn off **Start at login**. If you use the same account on other computers, choose **Override on this device** beside the setting first. The other computers then keep it.
+   - **Developer Tools:** In **Preferences → Developer Tools**, turn off **Terminal** and **Coding agents**.
+   - **Start at login:** In LeapMux Desktop, open **Preferences → Desktop**, and turn off **Start at login**. If you use the same account on other computers, choose **Override on This Device** beside the setting first. The other computers then keep it.
    - **Saved SSH passwords and passphrases:** In the password store of your operating system, such as the macOS Keychain, delete the entries of `LeapMux SSH Credentials`.
 2. If you use `leapmux up`, stop LeapMux and remove its background service:
 
@@ -167,9 +166,11 @@ A Homebrew package belongs to one release channel. A package with the suffix `@p
    - **`.AppImage`:** Delete the file.
    - **Install script:** Delete `leapmux` and `lmx` from `~/.local/bin`.
    - **Homebrew:** Run `brew uninstall` with the name of the package.
-4. To delete your workspaces and conversations also, delete the data folders. You cannot undo this step.
+4. To delete your workspaces, conversations, and logs also, delete the data folders. You cannot undo this step.
    - **macOS and Linux:** `~/.config/leapmux`, `~/.local/share/leapmux`, `~/.local/state/leapmux`, and `~/.cache/leapmux`
    - **Windows:** `%APPDATA%\leapmux` and `%LOCALAPPDATA%\leapmux`
+
+   To delete only the logs of LeapMux Desktop, delete the folder `desktop/logs` in `~/.local/state/leapmux`, or in `%LOCALAPPDATA%\leapmux\state` on Windows.
 5. The window of LeapMux Desktop keeps a copy of messages and code that you viewed. Delete these folders also:
    - **macOS:** `~/Library/WebKit/dev.leapmux.desktop` and `~/Library/Caches/dev.leapmux.desktop`
    - **Linux:** `~/.local/share/dev.leapmux.desktop`
