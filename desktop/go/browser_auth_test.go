@@ -238,6 +238,8 @@ func TestBrowserAuthStepUpCarriesTheSessionIdentity(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "session:"+testSessionID(), authorizeURLValues(t, authorizeURL).Get("step_up"),
 		"the authorize URL carries step_up=session:<id> of the cookie")
+	assert.False(t, authorizeURLValues(t, authorizeURL).Has("installation_name"),
+		"a step-up does not state the name of this computer")
 
 	completeBrowserCallback(t, authorizeURL, "the-code")
 	evt := requireBrowserAuthEvent(t, events)

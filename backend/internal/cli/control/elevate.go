@@ -171,12 +171,13 @@ func (c *HubClient) elevateOnce(ctx context.Context) error {
 }
 
 func (c *HubClient) startElevation(ctx context.Context) (*DeviceGrant, error) {
-	form := url.Values{"installation_name": {DefaultDeviceName()}}
 	// The credential itself is the right to ASK. What it cannot do is
-	// approve, which needs a browser session that proves a factor.
+	// approve, which needs a browser session that proves a factor. It also
+	// identifies this installation, so the form is empty: the Hub shows the
+	// label that the sign-in recorded.
 	resp, err := loopbackauth.PostForm(ctx, c.HTTPClient,
 		locallisten.JoinPath(c.connectURL, "/oauth/step-up"),
-		form, c.ApplyAuth)
+		url.Values{}, c.ApplyAuth)
 	if err != nil {
 		return nil, err
 	}
@@ -265,10 +266,9 @@ func (c *HubClient) elevateViaLoopback(
 		return errStepUpNeedsSignIn
 	}
 	flow, err := start(loopbackauth.Request{
-		HubBaseURL:       c.HubURL,
-		App:              CLIApp(creds.ClientIDOrBuiltIn()),
-		InstallationName: DefaultDeviceName(),
-		StepUp:           loopbackauth.StepUpForToken(creds.TokenID),
+		HubBaseURL: c.HubURL,
+		App:        CLIApp(creds.ClientIDOrBuiltIn()),
+		StepUp:     loopbackauth.StepUpForToken(creds.TokenID),
 	})
 	if err != nil {
 		return err

@@ -48,7 +48,7 @@ In this table, "the Hub" means everybody who can read its memory, its logs, or i
 Two of these can reveal more than you expect:
 
 - **Workspace titles.** Do not put a secret or the name of a confidential project into a title.
-- **The name of your computer.** `leapmux auth login` labels the sign-in with `user@host`. `--device-name` chooses another label, but a command that later asks you to verify your identity sends `user@host` again.
+- **The name of your computer.** `leapmux auth login` and LeapMux Desktop label a sign-in with `user@host`. For the command, `--device-name` chooses another label.
 
 ## What the encryption does not protect you from
 

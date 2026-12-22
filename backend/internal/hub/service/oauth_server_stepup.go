@@ -104,11 +104,9 @@ func (h *OAuthServerHandler) handleStepUpAuthorization(w http.ResponseWriter, r 
 			"this credential was issued through a browser on its own computer; verify it through that browser")
 		return
 	}
-	// The installation label is what the REQUESTER calls itself, and it
-	// identifies nothing on the activation page for a step-up: the hub reads
-	// the credential's own row there instead (see grantCredential). It is
-	// stored so the grant carries the label the caller sent, and normalized at
-	// intake like every other copy of it.
+	// The grant records no device name. The activation page of a step-up
+	// identifies the credential from its own row (see grantCredential), so a
+	// label from the requester has no use, and a client sends none.
 	//
 	// The hub's address is resolved BEFORE the grant row is inserted, for the
 	// same reason the device-code stage states there: a refusal after the
@@ -118,8 +116,7 @@ func (h *OAuthServerHandler) handleStepUpAuthorization(w http.ResponseWriter, r 
 		return
 	}
 	grant, err := h.createDeviceGrant(CreateDeviceAuthorizationParams{
-		DeviceName: normalizeInstallationName(r.FormValue("installation_name")),
-		ClientID:   row.ClientID,
+		ClientID: row.ClientID,
 		// A step-up asks for NOTHING. It widens no grant; it only proves that
 		// somebody is still there, so the approval writes no scope either.
 		RequestedScopes: "",
@@ -221,10 +218,10 @@ func tokenDisplayName(row *store.APIToken) string {
 // step-up grant elevates.
 //
 // It reads the api_tokens row -- the hub's OWN record: the name the account's
-// credential list shows, and the date the account added it. The grant's
-// device_name is what the REQUESTER sent, so a stolen credential could label
-// its own step-up "the owner's laptop" and phish the owner into re-arming it
-// under a name the attacker chose. A page that asks a person to verify a
+// credential list shows, and the date the account added it. With a name from
+// the REQUESTER, a stolen credential could label its own step-up "the owner's
+// laptop" and phish the owner into re-arming it under a name the attacker
+// chose. A page that asks a person to verify a
 // credential must show what the hub knows about that credential, and nothing
 // the asker wrote.
 //

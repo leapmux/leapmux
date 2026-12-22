@@ -32,9 +32,9 @@ type elevationHub struct {
 	polls  int
 	// authorization is the credential the last start request presented.
 	authorization string
-	// deviceLabel is the installation_name the last start request carried.
-	deviceLabel string
-	grant       map[string]any
+	// startForm is the form that the last start request carried.
+	startForm url.Values
+	grant     map[string]any
 	// startStatus, when non-zero, is the answer instead of the grant.
 	startStatus int
 	// startBody is the body of that refusal, for a refusal that identifies an
@@ -89,7 +89,8 @@ func (h *elevationHub) startLeg() http.HandlerFunc {
 		h.mu.Lock()
 		h.starts++
 		h.authorization = r.Header.Get("Authorization")
-		h.deviceLabel = r.FormValue("installation_name")
+		_ = r.ParseForm()
+		h.startForm = r.PostForm
 		status, grant, hook := h.startStatus, h.grant, h.onStart
 		body := h.startBody
 		h.mu.Unlock()
@@ -178,10 +179,10 @@ func (h *elevationHub) presentedCredential() string {
 	return h.authorization
 }
 
-func (h *elevationHub) presentedDeviceName() string {
+func (h *elevationHub) presentedStartForm() url.Values {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.deviceLabel
+	return h.startForm
 }
 
 // redemption records what the loopback step-up's token request carried.
@@ -573,13 +574,13 @@ func TestElevate_KeepsOneCeremonyForEachCredential(t *testing.T) {
 	assert.Equal(t, 1, secondStarts, "each credential asks its own hub for a ceremony")
 }
 
-// TestElevate_RecordsTheLabelALoginRecords pins the device label ON THE
-// WIRE, which is the only place the two flows can be compared.
+// TestElevate_SendsNoDeviceLabel pins that a step-up does not state the name
+// of this computer.
 //
-// The step-up used to send a bare hostname while a login sent "user@host",
-// so the approval page asked a person to approve a device that matched
-// nothing in their credential list.
-func TestElevate_RecordsTheLabelALoginRecords(t *testing.T) {
+// The Hub identifies the credential from its own record, so a label here has
+// no use. The person can also have chosen another label with
+// `leapmux auth login --device-name`, because the real name is private.
+func TestElevate_SendsNoDeviceLabel(t *testing.T) {
 	t.Setenv("USER", "alice")
 	hub := newElevationHub(t)
 	// A grant that expired already: the ceremony ends at once, and the start
@@ -590,9 +591,9 @@ func TestElevate_RecordsTheLabelALoginRecords(t *testing.T) {
 	captureClientErr(c)
 	require.Error(t, c.Elevate(context.Background()))
 
-	assert.Equal(t, DefaultDeviceName(), hub.presentedDeviceName())
-	assert.Contains(t, hub.presentedDeviceName(), "alice@",
-		"the step-up records the label a login records, not a bare hostname")
+	starts, _ := hub.counts()
+	require.Equal(t, 1, starts)
+	assert.Empty(t, hub.presentedStartForm(), "the bearer alone identifies the credential")
 }
 
 // TestElevate_FallsBackToTheLoopbackCeremonyWhenTheHubDemandsABrowser is the
@@ -618,6 +619,7 @@ func TestElevate_FallsBackToTheLoopbackCeremonyWhenTheHubDemandsABrowser(t *test
 	require.Equal(t, "/oauth/authorize", u.Path)
 	assert.Equal(t, "token:tok-1", u.Query().Get("step_up"),
 		"the ceremony identifies the credential it verifies")
+	assert.False(t, u.Query().Has("installation_name"), "a step-up does not state the name of this computer")
 
 	n, bearer, form := hub.redemption()
 	assert.Equal(t, 1, n, "one redemption for one approval")

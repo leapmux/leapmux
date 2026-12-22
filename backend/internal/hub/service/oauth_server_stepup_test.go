@@ -431,6 +431,9 @@ func TestCLIStepUp_TheActivationPageIdentifiesTheStoredCredential(t *testing.T) 
 	row, err := env.store.APITokens().GetByID(t.Context(), tokenID)
 	require.NoError(t, err)
 	grant := decodeStepUpGrant(t, startStepUp(t, env, bearer, chosenName))
+	pending, ok := env.deviceAuths.Get(hubtestutil.TestSecretHasher().Hash(grant.DeviceCode))
+	require.True(t, ok)
+	assert.Empty(t, pending.DeviceName, "the hub must not record a label that a step-up sends")
 
 	page := activationPage(t, env, grant.UserCode, env.elevatedAdminCookie(t))
 
