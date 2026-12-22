@@ -83,7 +83,7 @@ When the queue waits for you to sign in to the agent again, the same key opens t
 Jump to a tab of the current tile with [[cmd:app.switchToTab1]] to [[cmd:app.switchToTab9]], or step through the tabs with [[cmd:app.previousTab]] and [[cmd:app.nextTab]].
 {{< /tip-of-the-day >}}
 
-Each action below has the name that **Preferences → Keyboard Shortcuts** shows. "Unbound" means that the action has no key until you give it one.
+An action that **Preferences → Keyboard Shortcuts** lists has the same name here. "Unbound" means that the action has no key until you give it one.
 
 {{< table-filter placeholder="Filter shortcuts by action, key, or section..." class="lm-table-filter--shortcuts" >}}
 

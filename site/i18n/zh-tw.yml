@@ -1,0 +1,8 @@
+# The texts of the Hextra theme that this language words in another way than the theme. The keys are those of the theme.
+# Hugo reads <language>.yml after the <language>.yaml of the theme, so the texts here win. <language>.yaml beside this
+# file holds the texts of the site itself, and scripts/site-translations.mjs writes it.
+mermaidDiagram: "示意圖"
+onThisPage: "本頁內容"
+permalinkLabel: "此區段的永久連結"
+searchPlaceholder: "搜尋文件…"
+toggleSection: "展開或收合區段"

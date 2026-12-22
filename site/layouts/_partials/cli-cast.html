@@ -41,7 +41,7 @@
         <span class="lm-cli-cast-dot"></span>
       </span>
       <span class="lm-cli-cast-title">{{ $title }}</span>
-      <span class="lm-cli-cast-badge">live CLI capture</span>
+      <span class="lm-cli-cast-badge">{{ partial "t.html" "live CLI capture" }}</span>
     </div>
     <div
       id="{{ $id }}"
@@ -53,7 +53,7 @@
       {{- with .rows }} data-cast-rows="{{ . }}"{{ end }}
       {{- with .poster }} data-cast-poster="{{ . }}"{{ end }}
       role="region"
-      aria-label="{{ $caption | default "Recorded LeapMux CLI session replay" }}"
+      aria-label="{{ $caption | default (partial "t.html" "Recorded LeapMux CLI session replay") }}"
     ></div>
     <noscript>
       {{- if $noscript }}

@@ -417,6 +417,7 @@ task dev-site                                     # Live-reload dev server at ht
 task generate-site-media                          # Regenerate all light/dark docs PNGs and MP4 clips
 task generate-site-media -- transcript-navigation # Regenerate specific screenshot(s) or clip(s)
 task generate-site-media -- --list                # List all selectable media targets
+task test-site                                    # Compare the translations with the English pages
 ```
 
 See [site/README.md](site/README.md) for the full site structure, media rules, and verification checks. [Documentation](#documentation) states what to update with a change and the rules for the text.
@@ -862,6 +863,7 @@ The documentation is part of each change that a user can notice. It has these pa
 | What an agent can do in LeapMux | `frontend/tests/e2e/feature-matrix/checklist.json`, or `site/data/agent_notes.yaml` for a fact that belongs to no feature. See [Coding Agent Feature Matrix](#coding-agent-feature-matrix). |
 | A label, a menu, or a dialog | Each page that shows the label, and its screenshots: `task generate-site-media -- <targets>` |
 | An error message or a new way to fail | The page of `troubleshooting/` for that part of LeapMux |
+| Any page of the site, or a text in `site/data/` or `site/layouts/` | Nothing at once. `task test-site` lists the translations that the change made stale, and the skill `translate-site` updates them. Neither blocks a pull request. |
 | What the Hub can see, or what a permission allows | `security/trust-model.md` or `security/authentication.md` |
 
 Paths without a directory of the repository are below `site/content/docs/`. For every other fact, find its page in [One fact, one owner](site/WRITING.md#one-fact-one-owner). Then search the other pages and the skills for the old behavior with `rg`, because a sentence that was true before the change is now wrong.
@@ -901,6 +903,9 @@ task test-backend-fast -- -count=1 -run TestConfigReference ./internal/hub/... .
 
 # The build, every internal link and anchor, and the Markdown export
 task site
+
+# The translations against the English pages and texts (add `-- ko` for one language)
+task test-site
 ```
 
 Keep `-count=1` in the two Go commands. Go caches the result of a test and does not notice a change in a file outside `backend/`, so without this flag an old `ok (cached)` hides the change.

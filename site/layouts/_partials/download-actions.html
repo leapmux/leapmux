@@ -15,13 +15,13 @@
     class: optional extra class of the block
 */ -}}
 {{- $release := partial "release.html" . -}}
-{{- $downloadPage := "download/" | relURL -}}
-{{- $quickStart := dict "label" "5-minute quick start" "href" ("docs/getting-started/quick-start/" | relURL) -}}
+{{- $downloadPage := partialCached "page-url.html" "/download/" "/download/" -}}
+{{- $quickStart := partialCached "page-url.html" "/docs/getting-started/quick-start/" "/docs/getting-started/quick-start/" -}}
 <div class="lm-download{{ with .class }} {{ . }}{{ end }}" data-lm-download>
   <div class="lm-actions">
-    <a class="lm-btn-primary lm-download-option" data-platform="default" href="{{ $downloadPage }}">Download LeapMux</a>
+    <a class="lm-btn-primary lm-download-option" data-platform="default" href="{{ $downloadPage }}">{{ partial "t.html" "Download LeapMux" }}</a>
     {{- with $release }}
-      {{- range $platform := hugo.Data.download.desktop.platforms }}
+      {{- range $platform := (partialCached "site-data.html" "download" "download").desktop.platforms }}
         {{- with $platform.button }}
           {{- if .role }}
             {{- with index $release.assets .role }}
@@ -35,9 +35,14 @@
         {{- end }}
       {{- end }}
     {{- end }}
-    <a class="lm-btn-secondary" href="{{ $quickStart.href }}">5-Minute Quick Start</a>
+    <a class="lm-btn-secondary" href="{{ $quickStart }}">{{ partial "t.html" "5-Minute Quick Start" }}</a>
   </div>
   <p class="lm-download-hint" data-lm-download-hint hidden>
-    The download of <code data-lm-download-hint-file></code> started. Next, follow the <a href="{{ $quickStart.href }}">{{ $quickStart.label }}</a>.
+    {{ partial "t.html" (dict
+      "text" "The download of {file} started. Next, follow the [5-minute quick start]."
+      "values" (dict "file" "<code data-lm-download-hint-file></code>")
+      "open" (printf "<a href=%q>" $quickStart)
+      "close" "</a>"
+    ) | safeHTML }}
   </p>
 </div>

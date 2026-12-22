@@ -104,6 +104,9 @@
   display: flex;
   flex-direction: column;
   gap: 1.25rem;
+  /* The parent is a flex column that does not stretch its children. */
+  width: 100%;
+  min-width: 0;
   list-style: none;
   margin: 0 0 2.5rem;
   padding: 0;

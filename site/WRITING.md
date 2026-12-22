@@ -171,6 +171,19 @@ looks for: a task ("Restart, Resume, and Fork") or a thing ("Terminals").
 A heading states its content in the words of the reader. In `troubleshooting/`,
 a heading is the symptom that the reader sees.
 
+## Translations
+
+Write English only. The skill `translate-site` updates the other languages later,
+and `task test-site` shows what they still need. Two habits keep that work small:
+
+- **Change a sentence only when its meaning or its clarity improves.** Each
+  change of a page needs a change in every language.
+- **Keep a heading when only its wording could be better.** Its anchor changes
+  with it, in every language and in the links of the app.
+
+`site/translations/glossary.yaml` lists the product terms that stay in English in
+every language. Add a new product term there, together with its meaning.
+
 ## Tips
 
 A `tip-of-the-day` shortcode puts one sentence into the app and links it to the

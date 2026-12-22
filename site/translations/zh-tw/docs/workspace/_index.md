@@ -1,0 +1,26 @@
+---
+title: "Workspace"
+description: "LeapMux 視窗的使用指南：workspace、分頁、tile、Git worktree、檔案與差異、終端機、瀏覽器分頁，以及 artifact。"
+type: docs
+weight: 4
+sidebar:
+  open: false
+source_blob: 05c6dbab0134e7355b71ac7b76b63f34c2743d89
+---
+
+一個 workspace 包含一項工作的所有分頁：您的代理程式、終端機、檔案與網頁。本區段的頁面說明您每天工作時使用的視窗。
+
+{{< cards >}}
+  {{< card link="/docs/workspace/workspaces/" title="管理 workspace" icon="collection" subtitle="建立 workspace、尋找分頁，以及封存或刪除舊的工作。" >}}
+  {{< card link="/docs/workspace/open-a-tab/" title="開啟分頁" icon="document-add" subtitle="在正確的資料夾中啟動代理程式、終端機或網頁。" >}}
+  {{< card link="/docs/workspace/tabs/" title="分頁" icon="document-duplicate" subtitle="切換、關閉、重新開啟與移動分頁。" >}}
+  {{< card link="/docs/workspace/layout/" title="Tile 與浮動視窗" icon="view-grid" subtitle="同時顯示多個分頁。" >}}
+  {{< card link="/docs/workspace/worktrees-and-branches/" title="Worktree 與分支" icon="code" subtitle="為每個代理程式提供專屬的儲存庫副本，並推送其工作成果。" >}}
+  {{< card link="/docs/workspace/close-and-delete-worktrees/" title="關閉與刪除 worktree" icon="trash" subtitle="關閉分頁時保留或刪除工作成果，並清理舊的 worktree。" >}}
+  {{< card link="/docs/workspace/files-and-diffs/" title="檔案與差異" icon="folder" subtitle="瀏覽檔案、閱讀差異，並將特定行引用給代理程式。" >}}
+  {{< card link="/docs/workspace/terminals/" title="終端機" icon="terminal" subtitle="在分頁中，或在分頁上方的面板中開啟 shell。" >}}
+  {{< card link="/docs/workspace/browser/" title="瀏覽器分頁" icon="globe-alt" subtitle="與代理程式一起使用即時網頁。" >}}
+  {{< card link="/docs/workspace/artifacts/" title="Artifact" icon="chart-bar" subtitle="檢視、引用並保留代理程式的報告與示意圖。" >}}
+{{< /cards >}}
+
+如需啟動與指揮代理程式的說明，請參閱[代理程式](/docs/agents/)。

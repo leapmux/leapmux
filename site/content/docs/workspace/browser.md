@@ -35,7 +35,7 @@ While you control the tab, the page takes your clicks and keys, and copy and pas
 - **Several pages:** One browser tab holds up to 16 pages. A link that opens a new window adds a page. Switch between the pages in the **Pages** menu, which shows the current page, such as `p1`.
 - **Test a phone layout:** Open **Viewport Size** and choose **390 × 844**. **Fit to Pane** makes the page follow the size of the tile again.
 - **Two accounts at once:** Each browser tab has its own cookies. Sign in with a different account in each tab.
-- **Files:** When the page asks for a file, choose one **From this device** or **From Artifacts**. You can give at most 8 files and 15 MiB at a time.
+- **Files:** When the page asks for a file, choose one **From this device** or **From Artifacts**. You can give at most 8 files at a time, with 15 MiB in total.
 - **On a phone:** Tap a text field to type. If the keyboard does not open, tap **Show Keyboard**. The page has no pinch zoom. **Select Element**, **Activity**, and **Record** are in the **More** (`⋯`) menu.
 
 ## Take control and hand it back
@@ -79,7 +79,7 @@ Point at a part of the page instead of describing it. [Point at a Page Element t
 
 The agent also receives the address of the page, the styles and the HTML of the element, and recent errors. It receives the picture only when it accepts images.
 
-The source line needs a development build of the page, and some frameworks need a plug-in. See [When the source line appears](/docs/guides/fix-a-page-element/#when-the-source-line-appears).
+The source line needs a development build of the page, and some frameworks need a plugin. See [When the source line appears](/docs/guides/fix-a-page-element/#when-the-source-line-appears).
 
 ## Sign in for an agent
 

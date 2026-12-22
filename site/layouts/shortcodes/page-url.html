@@ -1,0 +1,7 @@
+{{- /*
+  page-url writes the address of a page of this site in the language of the
+  current page. Use it only in HTML, because a Markdown link does this itself.
+
+      <a href="{{< page-url "/download/" >}}">Download</a>
+*/ -}}
+{{- partial "page-url.html" (.Get 0) -}}

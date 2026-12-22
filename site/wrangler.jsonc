@@ -13,6 +13,9 @@
   "name": "leapmux-site",
   "compatibility_date": "2026-08-01",
   "assets": {
-    "directory": "./public"
+    "directory": "./public",
+    // Serve the nearest 404.html for a missing address. The default sends an
+    // empty body.
+    "not_found_handling": "404-page"
   }
 }

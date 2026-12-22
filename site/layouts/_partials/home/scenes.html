@@ -8,8 +8,8 @@
 */ -}}
 {{- $scenes := .home.scenes -}}
 {{- $page := .page -}}
-<section class="lm-scenes" aria-label="LeapMux at work" data-auto-cycle="{{ cond (gt (len $scenes) 1) "true" "false" }}">
-  <div class="lm-scene-tabs" role="tablist" aria-label="Scenes">
+<section class="lm-scenes" aria-label="{{ partial "t.html" "LeapMux at work" }}" data-auto-cycle="{{ cond (gt (len $scenes) 1) "true" "false" }}">
+  <div class="lm-scene-tabs" role="tablist" aria-label="{{ partial "t.html" "Scenes" }}">
     {{- range $index, $scene := $scenes }}
     {{- $active := eq $index 0 }}
     <button
@@ -25,7 +25,7 @@
   </div>
   <div class="lm-scene-viewport">
     {{- if gt (len $scenes) 1 }}
-    <button type="button" class="lm-scene-nav lm-scene-nav--prev" aria-label="Previous scene">
+    <button type="button" class="lm-scene-nav lm-scene-nav--prev" aria-label="{{ partial "t.html" "Previous scene" }}">
       <span class="lm-scene-nav-icon" aria-hidden="true">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>
       </span>
@@ -56,7 +56,7 @@
       {{- end }}
     </div>
     {{- if gt (len $scenes) 1 }}
-    <button type="button" class="lm-scene-nav lm-scene-nav--next" aria-label="Next scene">
+    <button type="button" class="lm-scene-nav lm-scene-nav--next" aria-label="{{ partial "t.html" "Next scene" }}">
       <span class="lm-scene-nav-icon" aria-hidden="true">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
       </span>

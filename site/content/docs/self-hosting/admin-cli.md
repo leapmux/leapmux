@@ -7,7 +7,7 @@ weight: 11
 
 This page shows the common tasks of an administrator. All of them use `leapmux admin`, which works on a running Hub from any computer.
 
-The app has a part of these tasks: **Preferences → Administration** changes the settings of the Hub and its [hub-wide apps](/docs/self-hosting/app-authorization/). Accounts, sessions, Workers of other people, tokens, and sign-in providers need the commands on this page.
+The app has a part of these tasks: **Preferences → Administration** changes the settings of the Hub and its [Hub-wide apps](/docs/self-hosting/app-authorization/). Accounts, sessions, Workers of other people, tokens, and sign-in providers need the commands on this page.
 
 If the Hub does not start, or if no administrator can sign in, use [Recover Access](/docs/self-hosting/recover/) instead. To get the first administrator on a new Hub, see [Create the first administrator](/docs/self-hosting/recover/#create-the-first-administrator).
 
@@ -38,7 +38,7 @@ A new sign-in replaces the saved sign-in for the same Hub, together with its per
    leapmux-admin admin user list
    ```
 
-   The first command opens your browser again, because administration needs [elevation](/docs/security/authentication/#why-leapmux-asks-for-your-password-again). Click **Verify** there. The command then prints the list of accounts.
+   The first administration command opens your browser again, because administration needs [elevation](/docs/security/authentication/#why-leapmux-asks-for-your-password-again). Click **Verify** there. The command then prints the list of accounts.
 
 On a computer without a web browser, add `--device-code` to step 2. The command then prints an address and a code for a browser on another device.
 
@@ -157,7 +157,7 @@ leapmux admin captcha set --provider turnstile --site-key <site-key> --secret <s
 leapmux admin captcha disable
 ```
 
-`--provider` accepts `altcha` (the default), `recaptcha_v3`, and `turnstile`. A change of the provider also turns the captcha on. If you leave out `--provider`, `set` changes the current provider and does not turn anything on.
+`--provider` accepts `altcha` (the default), `recaptcha_v3`, and `turnstile`. A change of the provider also turns the captcha on. If you leave out `--provider`, `set` changes the values of the current provider and does not turn the captcha on.
 
 ```bash
 leapmux admin rate-limit list

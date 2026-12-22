@@ -223,7 +223,7 @@ describe('validateCodingAgentMatrix', () => {
     it('describes the shared workflow row and native Muse child session', () => {
       const { checklist } = readCodingAgentMatrix()
       const cell = checklist.cells['workflow-grouping']['muse-code']
-      expect(cell.userNote).toContain('Each child of a workflow has its own row')
+      expect(cell.userNote).toContain('Each task of a workflow has its own row')
       expect(cell.userNote).toContain('its own session')
       expect(cell.detailNote).toContain('childId, attempt')
       expect(cell.detailNote).toContain('subagentId')

@@ -64,11 +64,11 @@ LeapMux Desktop and the `leapmux` command remove one of these risks. They run th
 
 ### What the key of a Worker proves
 
-Each Worker has its own key. Your app remembers the key at the first connection. If the key is different later, LeapMux does not connect and asks you to check it. [Your Machines](/docs/machines/workers/) shows the steps.
+Each Worker has its own key. Your app remembers the key at the first connection. If the key is different later, LeapMux does not connect and asks you to check it. [Your Machines (Workers)](/docs/machines/workers/) shows the steps.
 
 The key has limits:
 
-- **At the first connection,** LeapMux has no earlier key to compare with. It accepts the key that the Hub announces, so a compromised Hub can give it a wrong key. To check, compare the SHA-256 value under **Preferences → Advanced → Trusted Worker keys** with the line `Key SHA-256` of `leapmux daemon worker status` on the machine. [Your Machines](/docs/machines/workers/#when-the-key-of-a-machine-changed) has the command for each kind of machine.
+- **At the first connection,** LeapMux has no earlier key to compare with. It accepts the key that the Hub announces, so a compromised Hub can give it a wrong key. To check, compare the SHA-256 value under **Preferences → Advanced → Trusted Worker keys** with the line `Key SHA-256` of `leapmux daemon worker status` on the machine. [Your Machines (Workers)](/docs/machines/workers/#when-the-key-of-a-machine-changed) has the command for each kind of machine.
 - **In a web browser,** the code that compares the keys comes from the Hub.
 - **A compromised Hub** can still act as you on the real Worker, without another key.
 
@@ -98,7 +98,7 @@ In an agent or a terminal tab, the `leapmux` command needs no sign-in. The Worke
 - **It cannot** administer the Hub, change the password or the profile of the account, register or deregister a Worker, set up developer tools, or create, rename, archive, or delete a workspace.
 - **It ends** when the last agent or terminal on the Worker closes, or {{< duration access-token >}} after the Worker last renewed it. After you deregister this Worker, the token reaches no other Worker, and nobody can renew it.
 
-These limits prevent accidents. They do not stop a hostile program, because such a program can use a sign-in that you saved on the machine. Therefore, do not run `leapmux auth login` with `admin:` permissions under an account that also runs agents.
+These limits prevent accidents. They do not stop a hostile program, because such a program can use a sign-in that you saved on the machine. Therefore, do not run `leapmux auth login` with `admin:` permissions under an operating system account that also runs agents.
 
 If two projects must not reach each other, give each one its own LeapMux account, and its own Worker under its own operating system account.
 

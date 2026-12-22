@@ -1,0 +1,113 @@
+---
+title: "Tabs"
+description: "Wechseln, schließen und verschieben Sie die Tabs eines Workspaces, benennen Sie Tabs um, öffnen Sie geschlossene wieder und finden Sie verschwundene Tabs."
+type: docs
+weight: 3
+source_blob: 2a65d5e6044ef1cc66edac578fe6a5b3e0d686c4
+---
+
+Ein Tab enthält einen Agent, ein Terminal, eine Webseite oder eine Datei. Diese Seite zeigt, wie Sie zwischen den Tabs eines Workspaces wechseln und wie Sie Tabs schließen, wieder öffnen und verschieben. Wie Sie einen neuen Tab starten, beschreibt die Seite [Einen Tab öffnen](/docs/workspace/open-a-tab/).
+
+Tabs liegen in Tiles. Eine Tile ist ein rechteckiger Bereich des Fensters mit eigener Tab-Leiste und zeigt immer nur einen Tab. Um mehrere Tabs gleichzeitig zu sehen, [teilen Sie die Tile](/docs/workspace/layout/).
+
+## Arten von Tabs {#types-of-tabs}
+
+| Art | Was der Tab zeigt |
+| --- | --- |
+| Agent | [Eine Unterhaltung mit einem Coding-Agent](/docs/agents/chat/) |
+| Terminal | [Eine Shell](/docs/workspace/terminals/) |
+| Browser | [Eine echte Webseite, die Sie und Ihre Agents verwenden](/docs/workspace/browser/) |
+| Datei | [Eine Datei oder ihr Git-Diff, schreibgeschützt](/docs/workspace/files-and-diffs/) |
+| Bild | Ein Bild aus der Antwort eines Agents |
+| Artifact | [Eine Version eines Berichts, eines Diagramms oder einer Datei](/docs/workspace/artifacts/) |
+| Artifacts Library | [Alle Ihre Artifacts](/docs/workspace/artifacts/) |
+| Usage (Nutzung) | [Tokens, Kosten und Limits](/docs/agents/usage/). Ein Workspace hat höchstens einen solchen Tab. |
+
+## Zwischen Tabs wechseln {#switch-between-tabs}
+
+- **In derselben Tile:** Klicken Sie auf den Tab. Die Tasten `⌘[` und `⌘]` / `Ctrl+[` und `Ctrl+]` wechseln zum vorherigen und zum nächsten Tab.
+- **In einer anderen Tile oder einem anderen Workspace:** Klicken Sie in der linken Seitenleiste auf den Tab.
+- **Auf einem Smartphone:** Tippen Sie oben auf den Namen des aktuellen Tabs, um die Tabs dieser Tile zu sehen. Für einen Tab einer anderen Tile öffnen Sie die linke Seitenleiste.
+
+Wenn eine Tab-Leiste mehr Tabs enthält, als hineinpassen, scrollen Sie darin mit dem Mausrad.
+
+Ein Punkt auf einem Tab kennzeichnet etwas, das Sie noch nicht gesehen haben. Der Punkt verschwindet, wenn Sie den Tab öffnen. Ein Skript oder ein Agent kann auf einem Tab auch einen kurzen Status und seinen Fortschritt anzeigen (siehe [Befehle in einem Tab](/docs/cli/inside-a-tab/)).
+
+## Einen Tab umbenennen {#rename-a-tab}
+
+Doppelklicken Sie auf einen Agent- oder Terminal-Tab, geben Sie einen Namen ein und drücken Sie `Enter`. Andere Tabs übernehmen ihren Namen von dem, was sie zeigen. Sie können sie daher nicht umbenennen.
+
+Ein neuer Agent-Tab hat einen automatisch erzeugten Namen, zum Beispiel `Agent Gabe`. Wenn der Agent einen Plan speichert, erhält der Tab den Titel des Plans. Einen Namen, den Sie eingegeben haben, ändert LeapMux nie.
+
+## Einen Tab schließen {#close-a-tab}
+
+Klicken Sie auf dem Tab auf **×** oder klicken Sie mit der mittleren Maustaste auf den Tab. Sie können auch `⌘W` / `Ctrl+W` drücken. Ein Webbrowser kann mit dieser Taste jedoch seine eigene Seite schließen.
+
+Wenn sich der Tab schließt, stoppt sein Agent oder seine Shell. Ihre Dateien bleiben auf dem Datenträger.
+
+In diesen Fällen fragt LeapMux Sie vorher:
+
+| Dialog | Wann er sich öffnet |
+| --- | --- |
+| **Close Tab** | Der Agent arbeitet noch, oder im Terminal läuft noch ein Programm. |
+| **Close Last Tab** | Der Tab ist der letzte eines Worktrees oder der letzte eines Branches mit Arbeit, die Sie verlieren können. Siehe [Den letzten Tab eines Checkouts schließen](/docs/workspace/close-and-delete-worktrees/#close-the-last-tab-of-a-checkout). |
+| **Close Tabs** | Der Tab hat [untergeordnete Tabs](/docs/workspace/open-a-tab/#open-a-child-tab), oder Sie schließen eine Tile, die Tabs enthält. |
+
+{{< screenshot src="busy-tab-close-dialog" alt="Dialog Close Tab mit dem Text This agent is still working. Closing the tab stops it. und den Schaltflächen Cancel und Close Anyway" caption="LeapMux fragt nach, bevor es einen arbeitenden Agent stoppt." >}}
+
+In den ersten beiden Dialogen erfordert **Close Anyway** einen zweiten Klick, damit Sie einen Tab nicht versehentlich schließen.
+
+Einen Tab eines archivierten Workspaces können Sie nicht schließen. Heben Sie zuerst die Archivierung des Workspaces auf.
+
+## Einen geschlossenen Tab wieder öffnen {#reopen-a-closed-tab}
+
+Um den zuletzt geschlossenen Tab wieder zu öffnen, verwenden Sie eine dieser Möglichkeiten:
+
+- Öffnen Sie das Pfeilmenü der Tab-Leiste und wählen Sie **Reopen Closed Tab**.
+- Klicken Sie mit der rechten Maustaste auf einen Tab und wählen Sie **Reopen Closed Tab**.
+- Drücken Sie `⇧⌘T` / `Ctrl+Shift+T`. Ein Webbrowser verwendet diese Taste selbst. Verwenden Sie dort ein Menü.
+- Klicken Sie auf **Undo** in der Meldung, die 5 Sekunden lang erscheint, nachdem Sie einen Tab geschlossen haben. LeapMux zeigt diese Meldung nur, wenn es den Tab ohne Dialog geschlossen hat.
+
+Wiederholen Sie dies, um den Tab wieder zu öffnen, den Sie davor geschlossen haben. Jeder Browser führt eine eigene Liste: die letzten 20 geschlossenen Tabs jedes Workspaces, bis zu 30 Tage lang.
+
+| Geschlossener Tab | Was Sie zurückerhalten |
+| --- | --- |
+| Agent | Die Unterhaltung im selben Ordner |
+| Agent ohne Unterhaltung | Einen Entwurf mit denselben Einstellungen |
+| Terminal | Eine neue Shell im selben Ordner, ohne die alte Ausgabe |
+| Browser | Dieselbe Adresse |
+| Datei, Bild oder Artifact | Dieselbe Ansicht |
+| Übergeordneter Tab mit seinen untergeordneten Tabs | Alle diese Tabs in derselben Gruppe |
+
+LeapMux kann einen Tab nicht wieder öffnen, solange sein Rechner offline ist. Ein Tab, dessen Worktree Sie zusammen mit ihm gelöscht haben, steht nicht in der Liste.
+
+## Einen Tab verschieben {#move-a-tab}
+
+Ziehen Sie den Tab an eine dieser Stellen:
+
+- **Auf einen anderen Tab derselben Tile**, um die Reihenfolge zu ändern
+- **Auf die Tab-Leiste einer anderen Tile**, um ihn in diese Tile zu verschieben
+- **Auf einen Workspace in der linken Seitenleiste**, um ihn in diesen Workspace zu verschieben
+
+Die Mitte und die Ränder einer Tile nehmen keinen Tab an. Um einen Tab neben einem anderen anzuordnen, teilen Sie zuerst die Tile.
+
+## Wenn etwas nicht funktioniert {#if-something-goes-wrong}
+
+### Ein Tab ist verschwunden {#a-tab-is-gone}
+
+Prüfen Sie diese Ursachen in dieser Reihenfolge:
+
+1. **Der Tab ist in einem anderen Workspace.** Suchen Sie ihn in der linken Seitenleiste unter den anderen Workspaces.
+2. **Der Tab ist in einer anderen Tile oder in einem schwebenden Fenster.** Klicken Sie in der Seitenleiste auf die Zeile des Tabs, um zu ihm zu wechseln.
+3. **Sie haben den Tab geschlossen.** Wählen Sie **Reopen Closed Tab** auf dem Gerät, auf dem Sie ihn geschlossen haben. Wenn ein Agent oder ein Skript den Tab geschlossen hat, steht er nicht in der Liste. Starten Sie dann einen neuen Agent im selben Ordner und [setzen Sie die alte Sitzung fort](/docs/agents/restart-and-fork/).
+4. **Der Workspace ist archiviert.** Suchen Sie den Workspace im Abschnitt **Archived** und heben Sie seine Archivierung auf.
+
+### Der Rechner eines Tabs ist offline {#the-machine-of-a-tab-is-offline}
+
+Sie können den Tab schließen. LeapMux fragt dann nicht nach, weil es weder den Agent noch die Dateien prüfen kann. Der Agent oder die Shell stoppt, sobald sich der Rechner wieder verbindet.
+
+## Verwandte Seiten {#related}
+
+- [Tiles und schwebende Fenster](/docs/workspace/layout/): Sehen Sie mehrere Tabs gleichzeitig.
+- [Einen Tab öffnen](/docs/workspace/open-a-tab/): der Launcher, der Ordner eines neuen Tabs, untergeordnete Tabs und Entwürfe.
+- [Workspace- und Tab-Befehle](/docs/reference/commands/workspaces-and-tabs/): Verschieben und schließen Sie Tabs mit einem Skript.

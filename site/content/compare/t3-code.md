@@ -10,9 +10,9 @@ The statements about T3 Code on this page describe what its site, its documentat
 
 ## The main difference
 
-T3 Code is built around one conversation at a time. Each task is a thread, and a thread can have its own Git worktree, terminals, a browser, and the pull request that it produces. For access from another device, T3 Code offers T3 Connect. This service of its vendor needs an account and uses a Cloudflare tunnel. Its documentation describes the encryption of each network connection, and not encryption from your device to your machine. Without T3 Connect, T3 Code works over a LAN, Tailscale, or SSH.
+T3 Code is built around one conversation at a time. Each task is a thread, and a thread can have its own Git worktree, terminals, a browser, and the pull request that it produces. For access from another device, T3 Code offers T3 Connect. This service of its vendor needs an account and uses a Cloudflare tunnel. The documentation of T3 Connect describes the encryption of each network connection, and not encryption from your device to your machine. Without T3 Connect, T3 Code works over a LAN, Tailscale, or SSH.
 
-LeapMux is built around many agents on one screen. Tabs share the window in split tiles, grids, and floating windows. On one computer it needs no server. For access from outside, you host a relay server, and each machine connects out to it. Your app and the machine set up an end-to-end encrypted channel through the relay. The [Trust Model](/docs/security/trust-model/) states what the relay can still see.
+LeapMux is built around many agents on one screen. Tabs share the window in split tiles, grids, and floating windows. On one computer it needs no separate server. For access from outside, you host a relay server, and each machine connects out to it. Your app and the machine set up an end-to-end encrypted channel through the relay. The [Trust Model](/docs/security/trust-model/) states what the relay can still see.
 
 Both tools set up an SSH host for you, and both stream browser tabs from the machine of the agent to your device.
 

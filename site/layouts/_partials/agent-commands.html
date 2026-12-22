@@ -14,7 +14,7 @@
   The partial ignores its context, so partialCached keeps one copy for its
   name, whatever the context of the call.
 */ -}}
-{{- $notes := hugo.Data.agent_command_notes | default dict -}}
+{{- $notes := partialCached "site-data.html" "agent_command_notes" "agent_command_notes" -}}
 {{- $commands := dict -}}
 {{- range $provider := partialCached "agent-providers.html" "providers" -}}
   {{- $names := slice -}}
@@ -32,9 +32,9 @@
   {{- end -}}
   {{- $text := index $quoted 0 -}}
   {{- if eq (len $quoted) 2 -}}
-    {{- $text = delimit $quoted " or " -}}
+    {{- $text = partial "t.html" (dict "text" "{first} or {last}" "values" (dict "first" (index $quoted 0) "last" (index $quoted 1))) -}}
   {{- else if gt (len $quoted) 2 -}}
-    {{- $text = printf "%s, or %s" (delimit (first (sub (len $quoted) 1) $quoted) ", ") (index $quoted (sub (len $quoted) 1)) -}}
+    {{- $text = partial "t.html" (dict "text" "{names}, or {last}" "values" (dict "names" (partial "join-names.html" (first (sub (len $quoted) 1) $quoted)) "last" (index $quoted (sub (len $quoted) 1)))) -}}
   {{- end -}}
   {{- with index $notes $provider.id -}}
     {{- $text = printf "%s %s" $text . -}}

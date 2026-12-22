@@ -57,7 +57,7 @@ Four words describe how your work is organized:
 
 Two more words describe parts of the window. The **launcher** is the form that opens a tab. The **composer** is the message box below a chat.
 
-Agents, terminals, and files belong to one Worker, which you select when you open the tab. They work only while that Worker runs and is connected.
+Agents, terminals, and files belong to one Worker, which you select when you open the tab. You can use them only while that Worker runs and is connected.
 
 A workspace belongs to one account. Other people on the same Hub cannot open it, and no setting shares it.
 

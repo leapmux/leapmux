@@ -1,6 +1,6 @@
 ---
 title: "Commands Inside a Tab"
-description: "What a tab in LeapMux gives to an agent or a script: the leapmux command, its own sign-in, and a folder for scratch files. See what a tab cannot do."
+description: "What a tab in LeapMux gives to an agent or a script: the leapmux command, a sign-in, and a folder for scratch files. See what a tab cannot do."
 type: docs
 weight: 5
 ---
@@ -10,7 +10,7 @@ An agent or a script that runs in a tab in LeapMux can use the `leapmux` command
 ## What a tab gives to a command
 
 - **The command:** `leapmux` and `lmx` are on the `PATH`, in the version that matches the machine. Only the `.AppImage` of LeapMux Desktop does not contain them.
-- **A sign-in:** The tab has its own credentials for your account. They reach all of your workspaces and machines, and not only this tab. They end with the tab.
+- **A sign-in:** The Worker holds one credential of your account for all its tabs. It reaches all of your workspaces and machines, and not only this tab. It ends when the last agent or terminal on the Worker closes.
 - **Defaults:** `self` is the tab itself. A new agent or terminal opens beside it, on the same machine and in the same folder.
 - **A folder for scratch files:** [`LEAPMUX_DIR`](#keep-scratch-files-in-leapmux_dir) holds its path.
 
@@ -22,21 +22,21 @@ leapmux whoami
 
 LeapMux passes this information in environment variables, such as `LEAPMUX_CONTROL_TAB_ID`. The [CLI Reference](/docs/reference/cli-reference/#variables-in-a-tab) lists them. Do not set them yourself.
 
-A [Quake terminal](/docs/workspace/terminals/#quake-terminal) belongs to a folder and not to a tab. There, `self` means the terminal or the machine. Every other command needs a target.
+A [Quake terminal](/docs/workspace/terminals/#quake-terminal) belongs to a folder and not to a tab. There, `self` means the terminal or the machine. A command for a tab or an agent needs a target.
 
 ## What a tab cannot do
 
-The credentials of a tab allow less than your own sign-in:
+The credential of the tabs allows less than your own sign-in:
 
 - **Administration:** `leapmux admin` does not run in a tab.
 - **Workspaces:** A tab cannot create, rename, archive, or delete a workspace.
-- **Your account:** `leapmux settings`, `leapmux auth`, `leapmux worker rename`, `leapmux worker deregister`, and `leapmux worker key` do not use the credentials of the tab. They work where LeapMux runs in solo mode. On another machine, they need `leapmux auth login` there. After that, the agents on the machine can use this sign-in too.
+- **Your account:** `leapmux settings`, `leapmux auth`, `leapmux worker rename`, `leapmux worker deregister`, and `leapmux worker key` do not use the credential of the tabs. They work where LeapMux runs in solo mode. On another machine, they need `leapmux auth login` there. After that, the agents on the machine can use this sign-in too.
 - **Another Hub:** `leapmux browser`, `leapmux artifact publish`, and `leapmux artifact revise` refuse `--hub`, because they act for this tab. Other commands with `--hub` use your own sign-in.
 - **SSH machines:** Only `leapmux ssh list` and `leapmux ssh get` work. A command with `--ssh` can use the machines that are connected already.
 - **Its own prompts:** An agent cannot answer its own questions and approval prompts.
 - **Itself:** A tab closes or restarts itself only with `--allow-self`.
 
-[Trust Model](/docs/security/trust-model/) explains what these credentials can reach.
+[Trust Model](/docs/security/trust-model/) explains what this credential can reach.
 
 ## Keep scratch files in LEAPMUX_DIR
 
@@ -125,7 +125,7 @@ To give the user a report or a file, publish an [artifact](/docs/workspace/artif
 - **The shell does not find `leapmux`:** The machine runs the `.AppImage`, or your shell profile replaced the `PATH`. In the second case, run `"$LEAPMUX_CONTROL_CLI"`, which holds the full path of the command.
 - **Another `leapmux` runs first:** This is no problem. When your profile puts another version first on the `PATH`, that program passes the command on to the version of the tab. Set `LEAPMUX_NO_CONTROL_HANDOFF=1` to stop this.
 - **"no Hub selected":** The command needs [your own sign-in](#what-a-tab-cannot-do).
-- **"not allowed for delegation tokens":** The credentials of a tab do not permit this command. Run it in a shell outside LeapMux, or in the app.
+- **"not allowed for delegation tokens":** The credential of the tabs does not permit this command. Run it in a shell outside LeapMux, or in the app.
 
 ## Related
 

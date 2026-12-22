@@ -94,7 +94,7 @@ Two kinds of Workers are different:
 
 ## Control SSH connections
 
-A Worker can connect other machines [over SSH](/docs/machines/ssh-hosts/). It then uses the SSH keys and the SSH config of its own OS account. The Hub never runs `ssh`, and it stores no SSH keys and no list of these machines.
+A Worker can connect to other machines [over SSH](/docs/machines/ssh-hosts/). It then uses the SSH keys and the SSH config of its own OS account. The Hub never runs `ssh`, and it stores no SSH keys and no list of these machines.
 
 To forbid this on a Worker, start it with `--ssh-enabled=false`, or put `ssh_enabled: false` into its config file.
 
@@ -110,7 +110,7 @@ Set the variables `LEAPMUX_SSH_CONFIG` and `LEAPMUX_SSH_KNOWN_HOSTS` to use othe
 
 The Hub sends a ping to each Worker every 10 seconds. It closes the connection after two pings without an answer. The Worker closes it when no ping arrives for 30 seconds.
 
-The Worker then connects again by itself, for as long as it runs. It waits 1 second before the first attempt and doubles the time after each failure, up to 3 minutes. Each wait can be 20% shorter or longer, so that many Workers do not connect at the same moment. During this time, its agents continue to work.
+The Worker then connects again by itself, for as long as it runs. It waits 1 second before the first attempt and doubles the time after each failure, up to 3 minutes. Each wait can be up to 20% shorter or longer, so that many Workers do not connect at the same moment. During this time, its agents continue to work.
 
 ## See the Workers of all users
 

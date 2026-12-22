@@ -138,7 +138,7 @@ The preview supports only a part of HTML and CSS. To see the complete page, clic
 - **You do not see your last changes:** Click **Refresh**.
 - **You want to read the staged copy as a file:** No button shows it. Run `leapmux file open <path> --view-mode staged` in a terminal tab.
 - **A file disappeared while its tab was open:** Leave the tab open. It shows the file again when the file returns.
-- **You need a file of a scratch agent that you closed:** Click **New Agent**, open the folder menu, and choose **Previous Scratch Folders**. Choose the folder and open the agent. **Files** then shows it.
+- **You need a file from the scratch folder of an agent that you closed:** Click **New Agent**, open the folder menu, and choose **Previous Scratch Folders**. Choose the folder and open the agent. **Files** then shows the folder.
 
 ## Related
 

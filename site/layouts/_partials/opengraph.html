@@ -15,9 +15,7 @@
 {{- $ogImage := partial "og-image.html" . -}}
 {{- $hasCustomImage := gt (len (.Params.images | default slice)) 0 -}}
 {{- $locale := .Params.locale | default site.Params.locale | default site.Language.Locale -}}
-{{- if eq $locale "en" -}}
-  {{- $locale = "en_US" -}}
-{{- end -}}
+{{- $locale = cond (eq $locale "en") "en_US" (replace $locale "-" "_") -}}
 
 <meta property="og:title" content="{{ partial "page-title.html" . }}" />
 <meta property="og:description" content="{{ $desc }}" />
@@ -37,7 +35,7 @@
 <meta property="og:image:alt" content="{{ partial "page-title.html" . }}" />
 
 {{- if .IsPage }}
-  {{- $section := partial "section-label.html" . | default "Documentation" }}
+  {{- $section := partial "section-label.html" . | default (partial "t.html" "Documentation") }}
 <meta property="article:section" content="{{ $section }}" />
   {{- with .PublishDate }}{{ if not .IsZero }}
 <meta property="article:published_time" {{ .Format $iso8601 | printf "content=%q" | safeHTMLAttr }} />

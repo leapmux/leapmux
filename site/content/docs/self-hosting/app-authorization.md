@@ -53,7 +53,7 @@ A permission belongs to the registration and to the consent of each person. The 
 
 This table shows the text that a person reads when the app asks for access. Most of these permissions act on a Worker, through the encrypted channel. [Build an App on LeapMux](/docs/guides/build-an-app/#what-works-over-https) shows which ones an app can use with a normal HTTPS request.
 
-| Permission | Text on the consent screen | Includes |
+| Permission | Text on the consent page | Includes |
 | --- | --- | --- |
 | `account:read` | Read your profile: your username, your email address and whether you are an administrator. | |
 | `account:write` | Change your profile and your account settings, including your password. | `account:read` |
@@ -90,7 +90,7 @@ Two actions in a [browser tab](/docs/cli/agent-browser/) need a second permissio
 
 {{< screenshot src="oauth-consent" alt="The page Authorize an unverified app? for an app with the name Deploy Bot. It shows a red warning, the account, the address to which the app returns, and a list of permissions with check marks. The buttons are Deny and Allow." caption="What a person sees when nobody vouched for the app." >}}
 
-Each new registration is unverified. The consent screen then shows a warning, and it does not show the icon of the app. When you know who runs the app and what it does, click **Vouch** beside it, or run:
+Each new registration is unverified. The consent page then shows a warning, and it does not show the icon of the app. When you know who runs the app and what it does, click **Vouch** beside it, or run:
 
 ```bash
 leapmux admin app verify <client-id>

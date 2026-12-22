@@ -102,7 +102,7 @@ At the first use, LeapMux copies its program to the machine. [Add a Machine over
 | You use no Hub at all | The computer where you type the command, until the command ends |
 | You are in a tab in LeapMux | The command starts no connection. It can use only the machines that are connected already. |
 
-In the second case, each command connects again. To keep the machine connected, run `leapmux ssh bridge gpu-box` in another terminal window. If the machine can reach the Hub itself, `leapmux ssh connect gpu-box` connects it without an open window.
+When the computer where you type runs `ssh`, each command connects again. To keep the machine connected, run `leapmux ssh bridge gpu-box` in another terminal window. If the machine can reach the Hub itself, `leapmux ssh connect gpu-box` connects it without an open window.
 
 ### Without a Hub
 
@@ -121,7 +121,7 @@ Other commands, such as `tree`, `workspace`, `tab`, or `agent open` without `--w
 ## If something goes wrong
 
 - **The connection ends during `worker exec`:** You do not know if the program is complete. Look at the machine before you run a command again that changes something. If LeapMux loses the connection right at the start, the Worker stops the program after 60 seconds.
-- **A program continues to run after the end or after `Ctrl+C`:** LeapMux stops the program and the programs that it started. On macOS and Linux, a program that detaches itself, such as a background service, can stay. Do not start services in this way.
+- **A program continues to run after the command ended or after `Ctrl+C`:** LeapMux stops the program and the programs that it started. On macOS and Linux, a program that detaches itself, such as a background service, can stay. Do not start services in this way.
 - **A copy ends without a result:** Look at the destination before you repeat the command.
 - **`--ssh` fails because your Hub does not answer:** After a sign-in, the command always uses that Hub. To work [without a Hub](#without-a-hub) for one command, set `LEAPMUX_CONTROL_CONFIG_DIR` to a new, empty folder.
 - **SSH does not know the key of the machine, or the key changed:** See [Add a Machine over SSH](/docs/machines/ssh-hosts/).

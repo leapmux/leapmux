@@ -35,7 +35,7 @@ The Worker tries again by itself, at least every four minutes. Do not restart it
 | `the hub refused this worker's public keys` | The Hub has other keys for this Worker. | See [The Hub refused the keys](#the-hub-refused-the-keys-of-a-worker). |
 | `the hub reports that this worker was deleted` | Somebody removed the Worker. | [Register it](/docs/machines/outbound-worker/) with a new key. |
 
-If the log shows no new attempt for more than four minutes, restart the Worker with `leapmux daemon worker restart`. This ends its agents and shells, and the agents then start again.
+If the log shows no new attempt for more than four minutes, restart the Worker with `leapmux daemon worker restart`. This stops its agents and shells. The agents then start again by themselves.
 
 The checks on the machine are different for two kinds of machines:
 
@@ -117,7 +117,7 @@ Open **Preferences → Desktop → Interactive SSH authentication**. The part **
 
 ### LeapMux asks again for a saved password
 
-LeapMux uses a saved password only for the same server key and the same question. It also stops after one refused attempt. Click **Sign In**, and type the password again. To delete the old one, choose **Forget Saved Password** in the menu of the machine.
+LeapMux uses a saved password only for the same server key and the same question. When the server refuses the password once, LeapMux does not send it again. Click **Sign In**, and type the password again. To delete the old one, choose **Forget Saved Password** in the menu of the machine.
 
 ### The web app says that it cannot run SSH
 

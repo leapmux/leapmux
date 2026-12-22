@@ -10,22 +10,22 @@
       or "" if none applies.
 */ -}}
 {{- $labels := dict
-  "docs" "Documentation"
-  "getting-started" "Get Started"
-  "guides" "Guides"
-  "agents" "Agents"
-  "workspace" "Workspace"
-  "machines" "Machines"
-  "preferences" "Preferences"
-  "cli" "Command Line"
-  "self-hosting" "Self-Hosting"
-  "security" "Security"
-  "reference" "Reference"
-  "commands" "CLI Reference"
-  "troubleshooting" "Troubleshooting"
-  "download" "Download"
-  "changelog" "Changelog"
-  "compare" "Compare"
+  "docs" (partial "t.html" "Documentation")
+  "getting-started" (partial "t.html" "Get Started")
+  "guides" (partial "t.html" "Guides")
+  "agents" (partial "t.html" "Agents")
+  "workspace" (partial "t.html" "Workspace")
+  "machines" (partial "t.html" "Machines")
+  "preferences" (partial "t.html" "Preferences")
+  "cli" (partial "t.html" "Command Line")
+  "self-hosting" (partial "t.html" "Self-Hosting")
+  "security" (partial "t.html" "Security")
+  "reference" (partial "t.html" "Reference")
+  "commands" (partial "t.html" "CLI Reference")
+  "troubleshooting" (partial "t.html" "Troubleshooting")
+  "download" (partial "t.html" "Download")
+  "changelog" (partial "t.html" "Changelog")
+  "compare" (partial "t.html" "Compare")
 -}}
 {{- $result := "" -}}
 {{- if reflect.IsMap . -}}

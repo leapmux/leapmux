@@ -1,6 +1,8 @@
 {{- /*
   The hero of the landing page: the slogan, what LeapMux is, the download
-  action, one line of proof, and the logos of the first agents of the matrix.
+  action, and the logos of the first agents of the matrix. Nothing else stands
+  between the buttons and the first clip. The sections below state the other
+  facts, such as the platforms, the encryption, and the license.
 
   The slogan is plain text here and in the image of the social preview
   (og-image.html), so the build fails when it holds a placeholder.
@@ -17,54 +19,44 @@
 {{- $featured := .featured -}}
 <section class="lm-hero" aria-labelledby="lm-hero-heading">
   {{- /* The label states the channel of the release that the page offers: a pre-release has no version of its own. */ -}}
-  <a class="lm-hero-status" href="{{ "changelog/" | relURL }}">
+  <a class="lm-hero-status" href="{{ partialCached "page-url.html" "/changelog/" "/changelog/" }}">
     {{- with $release }}
     {{- $stable := eq .channel "stable" }}
-    <span class="lm-hero-status-label">{{ cond $stable (printf "Version %s" .version) "Pre-release" }}</span>
-    <span class="lm-hero-status-detail">{{ cond $stable "Released on" "Build of" }} <time datetime="{{ .published_at }}">{{ (time.AsTime .published_at).Format "January 2, 2006" }}</time></span>
+    <span class="lm-hero-status-label">{{ cond $stable (partial "t.html" (dict "text" "Version {version}" "values" (dict "version" .version))) (partial "t.html" "Pre-release") }}</span>
+    <span class="lm-hero-status-detail">{{ $time := printf "<time datetime=%q>%s</time>" .published_at (time.Format (partial "t.html" "January 2, 2006") (time.AsTime .published_at) | htmlEscape) }}{{ replace (cond $stable (partial "t.html" "Released on {date}") (partial "t.html" "Build of {date}") | htmlEscape) "{date}" $time | safeHTML }}</span>
     {{- else }}
-    <span class="lm-hero-status-label">Pre-release</span>
-    <span class="lm-hero-status-detail">See the changelog</span>
+    <span class="lm-hero-status-label">{{ partial "t.html" "Pre-release" }}</span>
+    <span class="lm-hero-status-detail">{{ partial "t.html" "See the changelog" }}</span>
     {{- end }}
   </a>
-  <h1 id="lm-hero-heading" class="lm-hero-title">{{ $hero.headline }}</h1>
+  {{- /* Japanese and Chinese have no spaces. A <wbr> after the comma lets the headline break there, and home.css nowhere else. */}}
+  {{- /* In the other languages, each clause is a unit, so that a wide screen breaks the headline at its comma. */}}
+  <h1 id="lm-hero-heading" class="lm-hero-title">{{ replaceRE `([、，])` "$1<wbr>" ($hero.headline | htmlEscape) | replaceRE `^([^,]+,) (.+)$` `<span class="lm-hero-clause">$1</span> <span class="lm-hero-clause">$2</span>` | safeHTML }}</h1>
   <p class="lm-hero-subtitle">
-    {{- range $index, $phrase := split $hero.subtitle "\n" -}}
-      {{- if $index }} {{ end -}}
+    {{- $previous := "" -}}
+    {{- range $phrase := split $hero.subtitle "\n" -}}
+      {{- /* The punctuation of Japanese and Chinese already holds its space. */ -}}
+      {{- if and $previous (not (findRE `[、。，；：]$` $previous)) }} {{ end -}}
+      {{- $previous = $phrase -}}
       <span class="lm-hero-phrase">{{ partial "home/text.html" (merge $fill (dict "text" $phrase)) }}</span>
     {{- end -}}
   </p>
   {{ partial "download-actions.html" (dict "class" "lm-hero-download") }}
-  <ul class="lm-hero-meta" role="list">
-    {{- range $hero.meta }}
-    <li>{{ . }}</li>
-    {{- end }}
-  </ul>
-  {{- with $hero.proof }}
-  {{- /* The span is one unit, so that a narrow screen breaks the line after the name. */ -}}
-  <p class="lm-hero-proof">
-    Built by <a href="{{ .href }}">{{ .name }}</a>,
-    <span class="lm-hero-proof-projects">the creator of
-    {{- range $index, $project := .projects -}}
-      {{- if $index }} and{{ end }} <a href="{{ $project.href }}">{{ $project.name }}</a>
-    {{- end -}}
-    .</span>
-  </p>
-  {{- end }}
   <div class="lm-hero-agents">
     {{- /* list-style none makes Safari drop the implicit list role, so the role is explicit. */ -}}
-    <ul class="lm-hero-agent-list" role="list" aria-label="Supported coding agents">
+    <ul class="lm-hero-agent-list" role="list" aria-label="{{ partial "t.html" "Supported coding agents" }}">
       {{- range $provider := $featured }}
       <li>
-        <a class="lm-hero-agent" href="{{ printf "agents/%s/" $provider.id | relURL }}">
+        <a class="lm-hero-agent" href="{{ $url := printf "/agents/%s/" $provider.id }}{{ partialCached "page-url.html" $url $url }}">
           {{- partial "provider-icon.html" (dict "provider" $provider "size" 28 "alt" "" "lazy" false) -}}
           <span>{{ $provider.label }}</span>
         </a>
       </li>
       {{- end }}
     </ul>
-    {{- with sub (len $providers) (len $featured) }}
-    <a class="lm-hero-agents-more" href="{{ "agents/" | relURL }}">+<span data-agent-provider-rest-count>{{ . }}</span> more agents</a>
+    {{- /* The full count, because the subtitle already counts the agents without the ones that it states by name. */}}
+    {{- if lt (len $featured) (len $providers) }}
+    <a class="lm-hero-agents-more" href="{{ partialCached "page-url.html" "/agents/" "/agents/" }}">{{ replace (partial "t.html" "All {count} agents" | htmlEscape) "{count}" (printf "<span data-agent-provider-count>%d</span>" (len $providers)) | safeHTML }}</a>
     {{- end }}
   </div>
 </section>

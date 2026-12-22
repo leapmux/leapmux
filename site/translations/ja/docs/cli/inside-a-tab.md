@@ -1,0 +1,123 @@
+---
+title: "タブの中で使うコマンド"
+description: "LeapMuxのタブがエージェントやスクリプトに提供するもの（leapmuxコマンド、サインイン情報、一時ファイル用のフォルダー）と、タブではできないことを説明します。"
+type: docs
+weight: 5
+source_blob: 947d4f5e204b998a88f41cb050d49d11ef6fa296
+---
+
+LeapMuxのタブの中で動作するエージェントやスクリプトは、セットアップなしで`leapmux`コマンドを使えます。このページでは、タブがコマンドに提供するもの、タブが拒否する操作、スクリプトから作業の状況をユーザーに知らせる方法を説明します。
+
+## タブがコマンドに提供するもの {#what-a-tab-gives-to-a-command}
+
+- **コマンド:** `leapmux`と`lmx`は`PATH`にあり、マシンに合ったバージョンです。LeapMux Desktopの`.AppImage`にだけは、これらのコマンドが含まれていません。
+- **サインイン:** Workerは、そのすべてのタブ用に、ユーザーのアカウントの認証情報を1つ保持します。この認証情報は、コマンドを実行したタブだけでなく、ユーザーのすべてのworkspaceとマシンで使えます。Workerで最後のエージェントまたはターミナルが閉じると、失効します。
+- **デフォルトの対象:** `self`は、そのタブ自体を指します。新しいエージェントやターミナルは、そのタブの横に、同じマシンの同じフォルダーで開きます。
+- **一時ファイル用のフォルダー:** [`LEAPMUX_DIR`](#keep-scratch-files-in-leapmux_dir)に、そのパスが入っています。
+
+コマンドがどのタブとして動作するかを確認するには、次のコマンドを実行してください。
+
+```sh
+leapmux whoami
+```
+
+LeapMuxは、この情報を`LEAPMUX_CONTROL_TAB_ID`などの環境変数で渡します。変数の一覧は、「[CLIリファレンス](/docs/reference/cli-reference/#variables-in-a-tab)」にあります。これらの変数を自分で設定しないでください。
+
+[Quakeターミナル](/docs/workspace/terminals/#quake-terminal)は、タブではなくフォルダーに属します。そこでは、`self`はターミナルまたはマシンを指します。タブまたはエージェントに対するコマンドでは、対象を指定する必要があります。
+
+## タブではできないこと {#what-a-tab-cannot-do}
+
+タブの認証情報でできることは、自分でサインインした場合よりも限られます。
+
+- **管理:** `leapmux admin`は、タブの中では動作しません。
+- **Workspace:** タブは、workspaceの作成、名前の変更、アーカイブ、削除を実行できません。
+- **自分のアカウント:** `leapmux settings`、`leapmux auth`、`leapmux worker rename`、`leapmux worker deregister`、`leapmux worker key`は、タブの認証情報を使いません。これらのコマンドは、LeapMuxがSoloモードで動作しているマシンで使えます。ほかのマシンでは、そのマシンで`leapmux auth login`を実行する必要があります。実行した後は、そのマシンのエージェントもこのサインインを使えます。
+- **別のHub:** `leapmux browser`、`leapmux artifact publish`、`leapmux artifact revise`は、そのタブのために動作するコマンドなので、`--hub`を指定できません。`--hub`を指定したほかのコマンドは、自分のサインインを使います。
+- **SSHのマシン:** `leapmux ssh list`と`leapmux ssh get`だけを使えます。`--ssh`を指定したコマンドは、すでに接続されているマシンを使えます。
+- **自分が出したリクエスト:** エージェントは、自分が出した質問や承認リクエストに、自分で回答できません。
+- **自分自身:** タブが自分自身を閉じる、または再起動できるのは、`--allow-self`を指定した場合だけです。
+
+この認証情報でアクセスできる範囲については、「[信頼モデル](/docs/security/trust-model/)」を参照してください。
+
+## LEAPMUX_DIRに一時ファイルを保存する {#keep-scratch-files-in-leapmux_dir}
+
+エージェントとターミナルでは、変数`LEAPMUX_DIR`に、リポジトリの最上位にある`.leapmux`フォルダーのパスが入っています。リポジトリの外では、このフォルダーは作業フォルダーの中にあります。worktreeごとに専用のフォルダーがあります。
+
+その中の`tmp`フォルダーにファイルを書き込み、そのパスをコマンドに渡します。
+
+```sh
+mkdir -p "${LEAPMUX_DIR:?}/tmp"
+cat > "$LEAPMUX_DIR/tmp/brief.md" <<'TEXT'
+Read the code in src/auth, and list each risk that you find.
+TEXT
+leapmux agent open --provider claude --file "$LEAPMUX_DIR/tmp/brief.md"
+```
+
+- **`${LEAPMUX_DIR:?}`のように、`:?`を付ける:** 変数が空の場合、コマンドが停止します。この確認がないと、`"$LEAPMUX_DIR/tmp"`は`/tmp`になります。これは、マシンのすべてのプログラムが共有するフォルダーです。
+- **別のエージェントには、変数ではなく絶対パスを渡す:** 別のworktreeにあるエージェントでは、`LEAPMUX_DIR`の値が異なります。`--file`の引数には変数を使っても問題ありません。ファイルを読み取るのは自分のシェルだからです。
+- **LeapMuxの外で使う場合:** リポジトリのフォルダーで、変数を自分で設定します。
+
+  ```sh
+  export LEAPMUX_DIR="$(git rev-parse --show-toplevel)/.leapmux"
+  ```
+
+LeapMux自身は、次のフォルダーを使います。
+
+| フォルダー | 内容 | Gitが無視する |
+| --- | --- | --- |
+| `plans` | エージェントの各計画のコピー | はい |
+| `uploads` | LeapMuxがエージェントのために保存する添付ファイル | はい |
+| `ledgers` | エージェントが長いタスクの間に残すメモ | はい |
+| `tmp` | 一時ファイル | はい |
+| `conf` | 現在は何もありません。チームがコミットする設定のために、LeapMuxが予約しています。 | いいえ |
+
+LeapMuxは、最初の4つを`.git/info/exclude`に追加します。これは、自分のリポジトリのコピーにだけ存在する、Gitが無視するファイルの一覧です。`.gitignore`は変更されません。
+
+## 子タブを開く {#open-child-tabs}
+
+子タブは、サイドバーで親タブの下に表示され、親タブを閉じると一緒に閉じます。補助のエージェントを起動するエージェントは、子タブを使います。これにより、どのタブが関連しているかをユーザーが見分けられます。
+
+```sh
+leapmux agent open --provider codex --child --no-focus --message "Review the last commit"
+```
+
+- `--child`がない場合、新しいタブに親タブはありません。エージェントが開いたタブでも同じです。
+- `--parent <tab>`は、別の親タブを選択します。このフラグは、LeapMuxの外のシェルでも使えます。親タブにできるのは、エージェントまたはターミナルのタブだけです。
+- `leapmux tab set-parent <tab> <parent>`は、開いているタブを別のタブの下に移動します。`leapmux tab set-parent <tab> --top-level`は、そのタブを親タブの下から出します。両方のタブは、同じworkspaceにある必要があります。
+
+子タブでは、別のフォルダー、別のworktree、別のマシンも使えます。
+
+## 状況をユーザーに知らせる {#tell-the-user-what-happens}
+
+タブのタイトルの横に、ステータスを表示できます。ステータスは、消去するか、タブを閉じるか、そのマシンのLeapMuxが停止するまで表示されます。
+
+```sh
+leapmux tab status set self "Running tests" --progress 40
+leapmux tab status set self "Tests failed" --tone error
+leapmux tab status clear self
+```
+
+トーンには、`neutral`、`success`、`warning`、`error`があります。
+
+開いているすべてのLeapMuxウィンドウに、通知を送れます。ウィンドウが隠れているときは、**Desktop notifications**をオンにしていれば、デスクトップ通知も届きます。
+
+```sh
+npm test; leapmux notify "Tests are done" --body "Exit code $?"
+```
+
+開いているすべてのウィンドウでタブを前面に表示するには、`leapmux tab reveal <tab>`を使います。
+
+ユーザーにレポートやファイルを渡すには、[artifact](/docs/workspace/artifacts/)を公開します。
+
+## 問題が起きた場合 {#if-something-goes-wrong}
+
+- **シェルが`leapmux`を見つけられない:** マシンで`.AppImage`が動作しているか、シェルのプロファイルが`PATH`を置き換えています。後者の場合は、`"$LEAPMUX_CONTROL_CLI"`を実行してください。この変数には、コマンドの絶対パスが入っています。
+- **別の`leapmux`が先に実行される:** 問題はありません。プロファイルが別のバージョンを`PATH`の先頭に置いている場合、そのプログラムは、タブに合ったバージョンにコマンドを引き渡します。この動作を止めるには、`LEAPMUX_NO_CONTROL_HANDOFF=1`を設定してください。
+- **「no Hub selected」と表示される:** このコマンドには、[自分のサインイン](#what-a-tab-cannot-do)が必要です。
+- **「not allowed for delegation tokens」と表示される:** タブの認証情報（委任トークン）では、このコマンドは許可されていません。LeapMuxの外のシェル、またはアプリで実行してください。
+
+## 関連ページ {#related}
+
+- [エージェント、ターミナル、イベントを待つ](/docs/cli/waits-and-events/): スクリプトやエージェントが、ほかのエージェントを待てるようにします。
+- [エージェントにブラウザーを使わせる](/docs/cli/agent-browser/): タブからページを開いて確認します。
+- [タブを開く](/docs/workspace/open-a-tab/#open-a-child-tab): アプリでの親タブと子タブについて説明します。

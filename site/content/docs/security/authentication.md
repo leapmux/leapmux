@@ -117,7 +117,7 @@ The [Configuration Reference](/docs/self-hosting/configuration-reference/#rate-l
 1. Serve the Hub over HTTPS, set `public_url`, `secure_cookies`, and `trusted_proxy_ranges`, and block `/metrics` in the proxy. See [Reverse Proxy](/docs/self-hosting/reverse-proxy/).
 2. Create the administrator before other people can reach the Hub.
 3. Back up the database and `encryption.key` together, and store the copy encrypted. See [Upgrade, Back Up, and Remove](/docs/self-hosting/upgrade-backup-remove/).
-4. Do not save a sign-in with `admin:` permissions under an account that also runs agents.
+4. Do not save a sign-in with `admin:` permissions under an operating system account that also runs agents.
 5. Treat a registration key and the file `credentials.json` of a Worker as passwords.
 6. Run each Worker with an account that is not `root` and that cannot use `sudo` without a password. See [What an agent can reach](/docs/security/trust-model/#what-an-agent-can-reach).
 7. Show your users how to [check a changed Worker key](/docs/machines/workers/).

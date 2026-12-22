@@ -1,0 +1,154 @@
+---
+title: "Artifact"
+description: "保留代理程式製作的計畫、示意圖、報告、表格或圖片。您可以比較各個版本、將部分內容引用給代理程式、匯出，或發布自己的檔案。"
+type: docs
+weight: 10
+source_blob: 2199c775fa55c42b677277b086b71ce579f2f03e
+---
+
+**artifact** 是您保留的成果，例如計畫、示意圖、表格、報告或螢幕擷取畫面。artifact 會在專屬的分頁中開啟，並保留每個版本。即使聊天已經很長，或磁碟上的檔案已經變更，您仍然可以再次找到 artifact。
+
+## 從代理程式取得 artifact {#get-an-artifact-from-an-agent}
+
+1. 要求代理程式產生您想保留的成果，例如：
+
+   ```text
+   Write a plan for the retry change and publish it as an artifact.
+   ```
+
+2. 聊天中會出現顯示標題的卡片。按一下 **Open in Tab**。若為 HTML 頁面，則按一下 **Preview**。
+3. 閱讀內容，並要求代理程式進行變更。
+4. 代理程式會發布新版本。分頁的標頭中會出現 **View Version 2** 之類的按鈕。按一下該按鈕，即可查看新版本。
+
+{{< screenshot src="interactive-artifacts" alt="顯示 Mermaid 示意圖的 artifact 分頁。標頭包含標題、版本選單、Preview 與 Source、返回訊息的連結，以及用於儲存、建立連結、匯出與下載的圖示。" caption="artifact 分頁。標題旁的版本選單會列出每個版本。" >}}
+
+代理程式會從 [LeapMux 的技能](/docs/cli/agent-skills/)學會如何發布。
+
+### 保留聊天中的內容 {#keep-something-from-the-chat}
+
+代理程式也可以直接在回覆中繪製內容。LeapMux 會顯示 Mermaid 示意圖、表格、CSV 與 TSV 資料，以及包含多張投影片的輪播。這項功能不需要任何技能。例如：
+
+```text
+Draw a Mermaid flowchart of a CI job, from the queue to the runner to its report.
+```
+
+按一下繪製內容上的 **Turn into Artifact**，即可將其保留。如果之後的回覆包含更好的版本，請按一下該版本上的 **Add as Version…**，並選擇所屬的 artifact。
+
+### 保留檔案或網頁 {#keep-a-file-or-a-web-page}
+
+- **檔案：**\ 從 **Files** 區段開啟檔案，然後按一下 **Save as Artifact**。選擇 **Save as New Artifact**，或選擇 **Add as Version…** 將檔案新增至現有的 artifact。如果您先前儲存過同一個檔案，選單也會直接提供下一個版本。在差異中，請先按一下 **Working** 或 **HEAD**。
+- **網頁：**\ 在[瀏覽器分頁](/docs/workspace/browser/)的 **More**（`⋯`）選單中，選擇其中一項儲存動作。下載的檔案、錄影中的畫面，以及您選取的元素也都有儲存按鈕。
+
+## 閱讀與比較 {#read-and-compare}
+
+| 類型 | 可以在分頁中執行的操作 |
+| --- | --- |
+| Markdown、示意圖、表格、輪播、圖表 | 閱讀內容，或查看其 **Source** |
+| CSV 與 TSV | 以表格形式閱讀。`0042` 之類的值會保留開頭的零。 |
+| 圖片與 SVG | 縮放、移動，以及使用 **Compare** 比較兩個版本 |
+| PDF | 翻頁與縮放 |
+| HTML | 查看頁面，並執行其指令碼。請參閱 [HTML artifact](#html-artifacts)。 |
+| 其他任何檔案 | 查看名稱與大小，並下載檔案 |
+
+- **變更版本：**\ 開啟標題旁的選單，例如 **Version 1**。分頁會停留在該版本，直到您選擇其他版本為止。
+- **比較兩張圖片：**\ 按一下 **Compare**，選擇另一個版本，然後選擇 **Swipe**、**Overlay** 或 **Split**。圖片或 SVG 有兩個版本時，此按鈕就會出現。
+- **縮放圖片：**\ 按住 `⌘` 或 `Ctrl` 並轉動滑鼠滾輪，或以兩指縮放。拖曳即可移動圖片。
+- **返回聊天：**\ 按一下 **Message**，即可查看發布該 artifact 的訊息。
+
+動畫圖片一開始會顯示為靜態圖片。按一下 **Play** 即可播放。當您的系統要求減少動態效果時，此按鈕會停用。
+
+## 針對部分內容提問 {#ask-about-a-part-of-it}
+
+1. 選取部分文字。
+2. 按一下小型工具列中的 **Quote**。
+3. composer（聊天下方的訊息輸入框）現在會包含引用內容。在引用內容下方輸入問題，然後傳送訊息。
+
+引用內容會註明文字的來源：
+
+```markdown
+At CI queue v2, row 12:
+
+> A free runner claims the queued job.
+```
+
+來自網頁的引用內容也會告訴代理程式，這段文字是頁面中的資料，而不是您的指示。
+
+## 匯出與連結 {#export-and-link}
+
+- **傳送給他人：**\ 按一下 **Export as HTML**。您會得到一個檔案，不需要網路連線，即可在任何網頁瀏覽器中開啟。PDF 檔案、HTML 檔案與其他檔案只有下載按鈕。
+- **取得原始檔案：**\ 按一下 **Download Original**。若為 HTML 頁面，則按一下 **Download HTML Source**。
+- **取得可放入文件的表格：**\ 在 CSV 或 TSV 表格上，按一下 **Copy as Markdown**。
+- **連結至單一版本：**\ 按一下 **Copy Version Link**。該連結只有您自己的帳號才能開啟，因此無法用來分享。在 Solo 模式的 LeapMux Desktop 中，只有在 **Preferences → Administration → Network Access** 中新增位址後，此按鈕才會出現。
+
+在手機上，這些動作位於 **More**（`⋯`）選單中。
+
+## 再次找到 artifact {#find-an-artifact-again}
+
+右側邊欄的 **Artifacts** 區段會列出您在此 workspace 中保留的內容。選擇 **All**，即可查看所有 workspace 的 artifact。您可以搜尋，也可以依類型與機器篩選。
+
+按一下 **Expand to Tab**，即可開啟 **Artifacts Library**，其中的表格可以排序。在表格中選取多列，即可一次隱藏多個 artifact。
+
+### 隱藏與刪除 {#hide-and-delete}
+
+關閉 artifact 的分頁後，該 artifact 仍會留在清單中。**Hide** 會將其從清單中移除，訊息中的 **Undo** 則會將其恢復。若要在之後恢復，請在 Artifacts Library 中啟用 **Show hidden**，然後按一下 **Restore**。聊天中的連結仍然有效。
+
+LeapMux 會刪除舊的 artifact 以釋放空間。LeapMux 絕不會刪除訊息或已開啟的分頁仍在使用的 artifact，因此只要訊息仍在，聊天中的 artifact 就會保留。其他 artifact 適用下列兩項規則：
+
+- **由代理程式發布的 artifact：**\ LeapMux 可以在最後一個版本發布 7 天後將其刪除。
+- **由您儲存或由終端機發布的 artifact：**\ 會一直保留，直到您將其隱藏為止。LeapMux 可以在您隱藏 7 天後將其刪除。
+
+## HTML artifact {#html-artifacts}
+
+HTML artifact 開啟時，頁面不會執行指令碼。按一下 **Run Preview** 可執行其指令碼，按一下 **Stop Preview** 則可停止。指令碼會在隔離的環境中執行，無法存取網路、您的檔案或 LeapMux。
+
+預覽支援部分 HTML、CSS 與 JavaScript。如果頁面需要更多功能，例如 canvas、WebGL 或外部檔案，則會顯示訊息，說明預覽的外觀為何不同，或為何無法執行指令碼。
+
+在這兩種情況下，請按一下訊息中的 **Open in Offline Browser Tab**。頁面隨後會在真正的瀏覽器中執行，並以 **Offline preview** 徽章表示該分頁沒有網路連線。您也可以在該處[指定元素](/docs/workspace/browser/#ask-about-an-element)，並將其傳送給代理程式。
+
+如需所有支援的 HTML、CSS 與指令碼函式的清單，請參閱技能參考資料 [發布 artifact](/skills/leapmux-artifacts/references/artifact-authoring.md)。
+
+## 使用命令發布 {#publish-from-a-command}
+
+代理程式會在回合中使用這些命令，您也可以在終端機分頁中使用。這些命令無法在 Quake 終端機中使用。
+
+1. 發布檔案。LeapMux 會根據檔案名稱判斷類型。若為 Markdown 檔案，則以檔案中的第一個標題（heading）作為 artifact 的標題。
+
+   ```sh
+   leapmux artifact publish plan.md --json
+   ```
+
+   命令的回應會包含 `artifactId`。代理程式的 artifact 會在聊天中顯示為卡片。來自終端機的 artifact 則會出現在 **Artifacts** 區段中。
+
+2. 變更檔案後，新增一個版本。將 `<artifact>` 替換為 `artifactId`。
+
+   ```sh
+   leapmux artifact revise <artifact> plan.md --json
+   ```
+
+3. 檢查結果。清單會顯示每個 artifact 的最新版本。
+
+   ```sh
+   leapmux artifact list --json
+   ```
+
+下列三項規則在指令碼中很有用：
+
+- **標題：**\ 圖片或二進位檔案不包含標題。請使用 `--title` 指定標題，每個新版本也都要指定。
+- **作者：**\ 只有發布該 artifact 的代理程式或終端機，才能為其新增版本。由其他代理程式或終端機執行 `revise` 時，LeapMux 會建立新的 artifact，並從版本 1 開始。
+- **兩個寫入者：**\ 傳入 `--base-revision`，並指定上一次回應中的 `revisionId`。如果有其他寫入者在您之後發布了版本，該命令就會失敗。
+
+若要從標準輸入讀取，請使用 `--input -`，並以 `--kind` 指定類型。若要取得 artifact 的位元組內容，請執行 `leapmux artifact get <artifact> --output <file>`。如需所有旗標的清單，請參閱 [artifact 命令參考資料](/docs/reference/commands/artifacts/)。
+
+## 限制 {#limits}
+
+| 項目 | 限制 |
+| --- | --- |
+| 單一 artifact 的大小 | 10 MiB |
+| CSV 或 TSV 表格 | 2,000 列、128 欄與 20,000 個儲存格 |
+| PNG、JPEG、GIF 或 WebP 圖片 | 每邊 8,192 像素，總計 16,777,216 像素 |
+
+## 相關頁面 {#related}
+
+- [解決 artifact 問題](/docs/troubleshooting/artifacts/)：發布失敗，或表格、連結或 HTML 預覽無法正常運作。
+- [檔案與差異](/docs/workspace/files-and-diffs/)：開啟並儲存檔案。
+- [信任模型](/docs/security/trust-model/)：內容的所在位置，以及誰可以讀取。

@@ -1,0 +1,293 @@
+---
+title: "Tastenkürzel"
+description: "Die Tastenkürzel von LeapMux für macOS, Windows und Linux, die Tasten, die ein Webbrowser selbst verwendet, die Sendetasten und wie Sie ein Kürzel ändern."
+type: docs
+weight: 2
+llms_full: false
+source_blob: 0917cef796f3d6d2e5d6997c627295eb400fa31f
+---
+
+Diese Seite führt die Tastenkürzel von LeapMux auf und zeigt, wie Sie sie ändern. Auch eine Schaltfläche oder ein Menüeintrag in LeapMux zeigt das aktuelle Tastenkürzel an.
+
+## Diese zuerst lernen {#learn-these-first}
+
+| Ihr Ziel | macOS | Windows / Linux |
+| --- | --- | --- |
+| Einen neuen Agent öffnen | `⌘N` | `Ctrl+N` |
+| Ein neues Terminal öffnen | `⌘T` | `Ctrl+T` |
+| Eine schnelle Shell über einem beliebigen Tab öffnen oder schließen | ``⌃` `` | ``Ctrl+` `` |
+| Zum nächsten Tab springen, der Sie braucht | `⇧⌘A` | `Ctrl+Shift+A` |
+| Eine Nachricht senden, auch während der Agent arbeitet | `⌘Enter` | `Ctrl+Enter` |
+| Die Tile in zwei Spalten teilen | `⇧⌘\` | `Ctrl+Shift+\` |
+
+Unter macOS steht `⌘` für Command, `⇧` für Shift, `⌥` für Option und `⌃` für Control.
+
+## Tasten, die ein Webbrowser selbst verwendet {#keys-that-a-web-browser-keeps-for-itself}
+
+Wenn Sie LeapMux in einem Webbrowser verwenden, reagiert der Browser selbst auf einige Tasten und gibt sie nie an LeapMux weiter. Welche Tasten das genau sind, hängt vom Browser ab. Chrome und Edge behalten alle diese Tasten:
+
+| Taste | Was der Browser tut | Was Sie in LeapMux verwenden |
+| --- | --- | --- |
+| `⌘N` / `Ctrl+N` | Öffnet ein Browserfenster | Die Schaltfläche **New Agent** in der Tab-Leiste |
+| `⌘T` / `Ctrl+T` | Öffnet einen Browser-Tab | Die Schaltfläche **New Terminal** in der Tab-Leiste |
+| `⌘W` / `Ctrl+W` | Schließt den Browser-Tab, der LeapMux zeigt | Das **×** auf dem LeapMux-Tab |
+| `⇧⌘T` / `Ctrl+Shift+T` | Öffnet einen geschlossenen Browser-Tab wieder | **Reopen Closed Tab** im Kontextmenü eines Tabs |
+| `⇧⌘N` / `Ctrl+Shift+N` | Öffnet ein privates Fenster | **Reopen Closed Tab** im Kontextmenü eines Tabs |
+| `Ctrl+PageUp`, `Ctrl+PageDown` (Windows und Linux) | Wechselt den Browser-Tab | `Ctrl+[`, `Ctrl+]` |
+
+Um alle Tastenkürzel nutzen zu können, wählen Sie eine dieser Möglichkeiten:
+
+- Verwenden Sie LeapMux Desktop.
+- Installieren Sie LeapMux in Chrome oder Edge über das Menü des Browsers als App. Im Fenster einer installierten App gibt der Browser diese Tasten an LeapMux weiter.
+- [Weisen Sie dem Befehl eine andere Taste zu](#change-a-shortcut).
+
+## Eine Nachricht senden {#send-a-message}
+
+Der Composer ist das Nachrichtenfeld unter einem Chat. Mit den Standardeinstellungen verwendet er diese Tasten:
+
+| Taste | Wirkung |
+| --- | --- |
+| `⌘Enter` / `Ctrl+Enter` | Sendet die Nachricht. Während der Agent arbeitet, geht die Nachricht in den laufenden Durchgang. |
+| `⌥⌘Enter` / `Ctrl+Alt+Enter` | Sendet die Nachricht in die Warteschlange. Der Agent liest sie nach dem laufenden Durchgang. |
+| `Enter` | Beginnt eine neue Zeile. |
+
+Zwei Schalter im Menü **+** des Composers ändern diese Tasten. Der erste heißt **Send with ⌘⏎** unter macOS und **Send with Ctrl+⏎** unter Windows und Linux. Der zweite heißt **Send and Steer** und entscheidet, ob die Haupttaste in den laufenden Durchgang sendet.
+
+| Send with ⌘⏎ | Send and Steer | In den laufenden Durchgang | In die Warteschlange | Neue Zeile |
+| --- | --- | --- | --- | --- |
+| Ein | Ein | `⌘Enter` / `Ctrl+Enter` | `⌥⌘Enter` / `Ctrl+Alt+Enter` | `Enter` |
+| Ein | Aus | `⌥⌘Enter` / `Ctrl+Alt+Enter` | `⌘Enter` / `Ctrl+Enter` | `Enter` |
+| Aus | Ein | `Enter` | `⌥Enter` / `Alt+Enter` | `Shift+Enter` |
+| Aus | Aus | `⌥Enter` / `Alt+Enter` | `Enter` | `Shift+Enter` |
+
+Die Schaltfläche **Send** bewirkt dasselbe wie die Haupttaste.
+
+Manchmal kann ein Agent während seines Durchgangs keine Nachricht lesen. Solange **Send and Steer** eingeschaltet ist, wartet die Nachricht dann in der Warteschlange. Solange es ausgeschaltet ist, bewirkt die Tastenkombination mit `⌥` / `Alt` dasselbe wie [**Preempt**](/docs/agents/input-queue/#the-message-shows-preempt-and-not-steer), und der Agent liest die Nachricht als nächste.
+
+### Eine wartende Nachricht jetzt senden {#send-a-waiting-message-now}
+
+Solange der Composer leer ist, wirkt `⌘Enter` / `Ctrl+Enter` auf die Warteschlange. Die Tastenkombination setzt eine angehaltene Warteschlange fort. Außerdem sendet sie eine Nachricht in den laufenden Durchgang: die erste Nachricht, die der Agent jetzt annehmen kann. Wenn diese Nachricht [**Preempt**](/docs/agents/input-queue/#the-message-shows-preempt-and-not-steer) und nicht **Steer** zeigt, bewirkt die Tastenkombination dasselbe wie diese Schaltfläche.
+
+Wenn die Warteschlange darauf wartet, dass Sie sich wieder beim Agent anmelden, öffnet dieselbe Tastenkombination den Dialog **Recover Login**. In diesem Dialog bestätigt sie nichts.
+
+## Alle Standard-Tastenkürzel {#all-default-shortcuts}
+
+Eine Aktion hat den Namen, den **Preferences → Keyboard Shortcuts** zeigt, sofern sie dort aufgeführt ist. „Unbound“ (nicht belegt) bedeutet, dass die Aktion keine Taste hat, bis Sie ihr eine zuweisen.
+
+{{< table-filter placeholder="Tastenkürzel nach Aktion, Taste oder Abschnitt filtern..." class="lm-table-filter--shortcuts" >}}
+
+### App und Workspaces {#app-and-workspaces}
+
+| Aktion | macOS | Windows / Linux | Hinweise |
+| --- | --- | --- | --- |
+| Open Preferences | `⌘,` | `Ctrl+,` | |
+| Open Usage | `⌘U` | `Ctrl+U` | Unter Windows und Linux erhält stattdessen ein fokussiertes Terminal diese Taste. |
+| New Workspace Dialog | `⌥⌘N` | `Ctrl+Alt+N` | |
+| Ein Menü, eine Suche oder einen Dialog schließen | `Esc` | `Esc` | Schließt immer nur eines davon. Diese Taste können Sie nicht ändern. |
+
+### Tabs {#tabs}
+
+| Aktion | macOS | Windows / Linux | Hinweise |
+| --- | --- | --- | --- |
+| New Agent | `⌘N` | `Ctrl+N` | Öffnet den Launcher mit [dem Ordner des aktuellen Tabs](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab). |
+| New Terminal | `⌘T` | `Ctrl+T` | Bewirkt dasselbe für ein Terminal. |
+| Configure Browser Tab | `⇧⌘B` | `Ctrl+Shift+B` | Öffnet das Formular für einen neuen Browser-Tab. |
+| Close Active Tab | `⌘W` | `Ctrl+W` | |
+| Reopen Closed Tab | `⇧⌘T` oder `⇧⌘N` | `Ctrl+Shift+T` oder `Ctrl+Shift+N` | |
+| Switch to Tab 1 bis 9 | `⌘1` bis `⌘9` | `Ctrl+1` bis `Ctrl+9` oder `Alt+1` bis `Alt+9` | Zählt die Tabs der fokussierten Tile. Die Ziffern des Ziffernblocks funktionieren hier nicht. |
+| Previous Tab | `⌘[` oder `⌘PageUp` | `Ctrl+[` oder `Ctrl+PageUp` | |
+| Next Tab | `⌘]` oder `⌘PageDown` | `Ctrl+]` oder `Ctrl+PageDown` | |
+| Jump to Next Tab Needing Attention | `⇧⌘A` | `Ctrl+Shift+A` | Durchsucht alle Workspaces. Fragen und Genehmigungsanfragen kommen zuerst. |
+| Toggle Floating Tab | `⇧⌘O` | `Ctrl+Shift+O` | Verschiebt den Tab in ein schwebendes Fenster oder zurück in das Hauptfenster. |
+| Locate Active Tab | Unbound | Unbound | Zeigt den aktuellen Tab in der Seitenleiste. |
+
+### Launcher {#launcher}
+
+Diese Tasten funktionieren im Launcher, dem Formular, mit dem Sie einen Agent, ein Terminal oder einen Browser-Tab öffnen.
+
+| Aktion | macOS | Windows / Linux | Hinweise |
+| --- | --- | --- | --- |
+| Den Tab öffnen | `⌘Enter` | `Ctrl+Enter` | |
+| Den Tab öffnen und den Launcher geöffnet lassen | `⌥⌘Enter` | `Ctrl+Alt+Enter` | Für Agents und Terminals. Der Tab öffnet sich im Hintergrund. |
+| Im ersten Befehl eines Terminals eine neue Zeile beginnen | `⇧Enter` | `Shift+Enter` | |
+| Refresh New Tab | `⌘R` oder `F5` | `Ctrl+R` oder `F5` | Aktualisiert die Rechner, Agents, Modelle, Branches und Dateien. |
+| Toggle Launcher Full View | `⇧⌘F` | `Ctrl+Shift+F` | Vergrößert den Launcher einer kleinen Tile. |
+| Den Launcher schließen | `Esc` | `Esc` | Wenn Sie etwas eingegeben haben, zeigt LeapMux für einige Sekunden **Undo**. |
+
+### Layout und Ansicht {#layout-and-view}
+
+| Aktion | macOS | Windows / Linux | Hinweise |
+| --- | --- | --- | --- |
+| Split Tile Horizontally | `⌘\` | `Ctrl+\` | Erzeugt zwei Zeilen. |
+| Split Tile Vertically | `⇧⌘\` | `Ctrl+Shift+\` | Erzeugt zwei Spalten. |
+| Toggle Left Sidebar | `⇧⌘[` | `Ctrl+Shift+[` | |
+| Toggle Right Sidebar | `⇧⌘]` | `Ctrl+Shift+]` | |
+| Scroll Active Tab Up One Page | `⌥PageUp` | `Alt+PageUp` | Für Agent-Tabs und Terminal-Tabs. |
+| Scroll Active Tab Down One Page | `⌥PageDown` | `Alt+PageDown` | Für Agent-Tabs und Terminal-Tabs. |
+
+### Tab-Leiste und Liste der Workspaces {#tab-bar-and-workspace-list}
+
+Diese Tasten funktionieren, solange ein Tab in der Tab-Leiste oder ein Workspace in der linken Seitenleiste den Fokus hat. Sie können diese Tasten nicht ändern.
+
+| Wo der Fokus ist | Taste | Wirkung |
+| --- | --- | --- |
+| Ein Tab | `←`, `→`, `Home`, `End` | Verschiebt den Fokus auf einen anderen Tab. `Enter` öffnet diesen Tab. |
+| Ein Tab | `Delete` | Schließt den Tab. |
+| Ein Workspace | `Space`, `→`, `←` | Klappt die Liste seiner Tabs auf oder zu. |
+| Ein Workspace | `F2` | Benennt den Workspace um. |
+| Ein Workspace | `Shift+F10` | Öffnet das Menü des Workspaces. |
+
+### Dateien {#files}
+
+| Aktion | macOS | Windows / Linux | Hinweise |
+| --- | --- | --- | --- |
+| Refresh Directory Tree | `⌘R` oder `F5` | `Ctrl+R` oder `F5` | Ein fokussierter Browser-Tab erhält diese Tasten stattdessen. Ein fokussiertes Terminal erhält `F5` und unter Windows und Linux auch `Ctrl+R`. |
+| Toggle Hidden Files | `⇧⌘H` | `Ctrl+Shift+H` | Blendet Dateien ein oder aus, deren Name mit einem Punkt beginnt. |
+
+### Chat {#chat}
+
+| Aktion | macOS | Windows / Linux | Hinweise |
+| --- | --- | --- | --- |
+| Resume Queue and Steer or Preempt | `⌘Enter` | `Ctrl+Enter` | Nur, solange der Composer leer ist. |
+| Go to Previous Prompt | `⌥⌘↑` | `Ctrl+Alt+↑` | |
+| Go to Next Prompt | `⌥⌘↓` | `Ctrl+Alt+↓` | |
+| Go to Previous Landmark That Needs You | `⌥⇧⌘↑` | `Ctrl+Alt+Shift+↑` | Ein Durchgang, der auf Sie wartet, gestoppt wurde oder fehlgeschlagen ist. |
+| Go to Next Landmark That Needs You | `⌥⇧⌘↓` | `Ctrl+Alt+Shift+↓` | |
+| Go to Next Error | `⌥⌘E` | `Ctrl+Alt+E` | |
+| Toggle Chat Outline | `⌥⌘O` | `Ctrl+Alt+O` | |
+| Go Back in Chat | `⌥⌘B` | `Ctrl+Alt+B` | Kehrt zu der Stelle vor dem letzten Sprung zurück. |
+| Send Message | Unbound | Unbound | Fügt eine weitere Taste hinzu, die eine Nachricht sendet. |
+
+### Terminal {#terminal}
+
+| Aktion | macOS | Windows / Linux | Hinweise |
+| --- | --- | --- | --- |
+| Toggle Quake Terminal | ``⌃` `` | ``Ctrl+` `` | Verwendet auch unter macOS die Taste Control, weil macOS mit ``⌘` `` das Fenster wechselt. |
+| Open Quake Terminal | Unbound | Unbound | |
+| Close Quake Terminal | Unbound | Unbound | |
+| Go to Line Start | `⌘←` | | |
+| Go to Line End | `⌘→` | | |
+| Go to Previous Word | `⌥←` | | |
+| Go to Next Word | `⌥→` | | |
+
+### Browser-Tabs {#browser-tabs}
+
+| Aktion | macOS | Windows / Linux | Hinweise |
+| --- | --- | --- | --- |
+| Select Element | `⇧⌘E` | `Ctrl+Shift+E` | Startet oder stoppt die Elementauswahl in einem fokussierten Browser-Tab. |
+
+### LeapMux Desktop {#leapmux-desktop}
+
+| Aktion | macOS | Windows / Linux | Hinweise |
+| --- | --- | --- | --- |
+| Open in External App | `⇧⌘E` | `Ctrl+Shift+E` | [Öffnet den Ordner des Tabs in Ihrem Editor](/docs/preferences/settings/#open-a-folder-in-your-editor). |
+| Zoom In | `⌘=` oder `⌘Num+` | `Ctrl+=` oder `Ctrl+Num+` | |
+| Zoom Out | `⌘-` oder `⌘Num-` | `Ctrl+-` oder `Ctrl+Num-` | |
+| Actual Size | `⌘0` oder `⌘Num0` | `Ctrl+0` oder `Ctrl+Num0` | |
+| Open Web Inspector | `⌥⌘I` oder `F12` | `Ctrl+Alt+I` oder `F12` | |
+| Quit Application | `⌘Q` | `Ctrl+Q` | |
+
+### Textbearbeitung im Composer {#text-editing-in-the-composer}
+
+Diese Tasten können Sie nicht ändern.
+
+| Wo der Cursor ist | Taste | Wirkung |
+| --- | --- | --- |
+| Beliebiger Text | `⌘E` / `Ctrl+E` | Schaltet Inline-Code ein oder aus. |
+| Ein Listeneintrag, ein Zitat oder ein Codeblock | `Tab`, `Shift+Tab` | Fügt eine Einrückungsebene hinzu oder entfernt sie. |
+| Eine Überschrift | `Tab`, `Shift+Tab` | Macht die Überschrift eine Ebene kleiner oder größer. |
+| Ein normaler Absatz | `Tab` | Macht aus dem Absatz eine Überschrift. |
+| Ein normaler Absatz | `Shift+Tab` | Schaltet den Plan-Modus ein oder aus, wenn der Agent ihn unterstützt. |
+| Der Anfang eines Zitats | `Backspace` | Entfernt das Zitat und behält den Text. |
+| Ein leerer Codeblock | `Backspace` | Macht aus dem Block einen normalen Absatz. |
+
+## Ein Tastenkürzel ändern {#change-a-shortcut}
+
+1. Öffnen Sie **Preferences → Keyboard Shortcuts**.
+2. Suchen Sie die Zeile des Befehls und klicken Sie in der Spalte **Binding** auf seine Taste. Die Schaltfläche zeigt **Press Keys…**.
+3. Drücken Sie die neue Tastenkombination. Um abzubrechen, drücken Sie `Esc`.
+
+LeapMux speichert das neue Tastenkürzel sofort, für jedes Gerät Ihres Kontos. Die Spalte **Source** wechselt von „Default“ zu „Custom“.
+
+{{< screenshot src="preferences-keyboard-shortcuts" alt="Die Kategorie Keyboard Shortcuts in Preferences: eine Tabelle mit den Spalten Command, Binding und Source" caption="Klicken Sie in der Spalte Binding auf eine Taste, um sie zu ändern, auf das × daneben, um sie zu entfernen, oder auf das +, um eine weitere Taste hinzuzufügen." >}}
+
+- **Um eine zweite Taste hinzuzufügen:** Klicken Sie auf das **+** hinter der letzten Taste und drücken Sie die neue Kombination. Der Befehl behält seine anderen Tasten.
+- **Wenn ein Befehl zwei Tasten hat:** Jede Taste hat eine eigene Schaltfläche. Ihre neue Taste ersetzt nur die Taste, auf die Sie geklickt haben.
+- **Um eine Taste zu entfernen:** Klicken Sie auf das **×** daneben. Die anderen Tasten des Befehls bleiben erhalten. Ein Befehl ohne Taste zeigt „Unbound“. Klicken Sie auf diese Schaltfläche, um dem Befehl wieder eine Taste zuzuweisen.
+- **Um zum Standard zurückzukehren:** Klicken Sie in der Zeile auf **Reset**. Der Befehl erhält wieder alle seine Standardtasten.
+- **Wenn ein anderer Befehl die Kombination hat:** LeapMux lehnt sie ab und zeigt diesen Befehl an, aber nur, wenn beide Befehle dieselbe [Bedingung](#limit-a-shortcut-to-one-situation) haben. Wenn sich die Bedingungen unterscheiden, nimmt LeapMux die Kombination an, und die Taste kann weiterhin den anderen Befehl ausführen. Wählen Sie in diesem Fall eine andere Kombination.
+- **Wenn die Kombination kein `⌘`, `Ctrl`, `⌥` / `Alt` oder `⇧` enthält:** Sie funktioniert nicht, solange der Cursor in einem Textfeld ist. Die Tasten `F1` bis `F12` funktionieren dort immer.
+
+## Zwei Tasten nacheinander verwenden oder eine Bedingung festlegen {#use-two-keys-in-sequence-or-set-a-condition}
+
+Die Tabelle in Preferences zeichnet für jede Taste eine einzige Kombination auf. Um einem Befehl eine Folge von zwei Tasten zu geben oder um [ein Tastenkürzel auf eine Situation zu beschränken](#limit-a-shortcut-to-one-situation), legen Sie die Einstellung `keybindings` mit dem [Befehl `leapmux`](/docs/cli/cli-guide/) fest.
+
+{{< callout type="warning" >}}
+`settings set` ersetzt die vollständige Liste Ihrer eigenen Tastenkürzel. Führen Sie zuerst `leapmux settings get keybindings --json` aus und kopieren Sie jeden Eintrag, den Sie behalten möchten.
+{{< /callout >}}
+
+Dieses Beispiel gibt einem Befehl eine Tastenfolge, fügt einem anderen Befehl eine zweite Taste hinzu und entfernt die Taste eines dritten:
+
+```bash
+leapmux settings set keybindings '[
+  { "command": "app.toggleHiddenFiles", "key": "$mod+k $mod+h" },
+  { "command": "app.openPreferences", "key": "$mod+Comma" },
+  { "command": "app.openPreferences", "key": "F9" },
+  { "command": "app.closeActiveTab", "key": "" }
+]'
+```
+
+- `command` ist eine ID aus der [Tabelle unten](#command-ids).
+- `key` enthält die Kombination. `$mod` ist unter macOS Command und unter Windows und Linux Ctrl. Ein Leerzeichen trennt die beiden Schritte einer Folge. Führen Sie den zweiten Schritt innerhalb einer Sekunde aus.
+- Die Einträge eines Befehls ersetzen alle seine Standardtasten. Schreiben Sie einen Eintrag für jede Taste, die der Befehl haben soll, auch für eine Standardtaste, die Sie behalten möchten. Ein einzelner Eintrag mit leerem `key` lässt den Befehl ohne Taste.
+
+Schreiben Sie Buchstaben klein und diese Tasten mit ihrem Namen: `Comma`, `Backslash`, `BracketLeft`, `BracketRight`, `ArrowUp`, `PageUp`, `Numpad0` für eine Ziffer des Ziffernblocks und `grave` für die Taste unter `Esc`. Die Liste kann 200 Einträge enthalten. Einen Eintrag für `Escape` ignoriert LeapMux.
+
+### Ein Tastenkürzel auf eine Situation beschränken {#limit-a-shortcut-to-one-situation}
+
+Ein Eintrag kann in `when` eine Bedingung haben, zum Beispiel `"when": "activeTabType == \"terminal\" && !dialogOpen"`. Ohne `when` verwendet der Eintrag die Bedingung der ersten Standardtaste seines Befehls. Sie können `&&`, `||`, `!`, `==`, `!=` und Klammern verwenden.
+
+| Name | Wert |
+| --- | --- |
+| `activeTabType` | `"agent"`, `"terminal"`, `"browser"`, `"file"`, `"image"`, `"artifact"`, `"artifacts"` oder `"usage"` |
+| `platform` | `"mac"`, `"windows"` oder `"linux"` |
+| `isDesktop` | Wahr in LeapMux Desktop |
+| `dialogOpen` | Wahr, solange ein Dialog geöffnet ist |
+| `sidebarVisible` | Wahr, solange die linke Seitenleiste geöffnet ist |
+| `draftTabActive` | Wahr, solange der aktuelle Tab ein Launcher ist |
+| `launcherExpandable` | Wahr, solange der Launcher seine größere Ansicht öffnen kann |
+| `inputFocused` | Wahr, solange der Cursor in einem beliebigen Textfeld ist |
+| `editorFocused` | Wahr, solange der Cursor in einem Markdown-Editor ist |
+| `chatInputFocused` | Wahr, solange der Cursor im Composer ist |
+| `chatInputEmpty` | Wahr, solange der Composer leer ist |
+| `terminalFocused` | Wahr, solange ein Terminal den Fokus hat |
+| `browserFocused` | Wahr, solange die Seite eines Browser-Tabs den Fokus hat |
+| `browserPaneFocused` | Wahr, solange ein beliebiger Teil eines Browser-Tabs den Fokus hat, zum Beispiel seine Symbolleiste |
+
+### Befehls-IDs {#command-ids}
+
+| Gruppe | IDs |
+| --- | --- |
+| App und Workspaces | `app.openPreferences`, `app.openUsage`, `app.newWorkspaceDialog` |
+| Tabs | `app.newAgent`, `app.newTerminal`, `app.configureBrowserTab`, `app.closeActiveTab`, `app.reopenClosedTab`, `app.switchToTab1` bis `app.switchToTab9`, `app.previousTab`, `app.nextTab`, `app.nextAttentionTab`, `app.toggleFloatingTab`, `app.locateActiveTab` |
+| Launcher | `app.refreshNewTab`, `app.toggleLauncherFullView` |
+| Layout und Ansicht | `app.splitTileHorizontal`, `app.splitTileVertical`, `app.toggleLeftSidebar`, `app.toggleRightSidebar`, `app.scrollActiveTabPageUp`, `app.scrollActiveTabPageDown` |
+| Dateien | `app.refreshDirectoryTree`, `app.toggleHiddenFiles` |
+| Chat | `chat.sendMessage`, `chat.advanceInputQueue`, `chat.previousPrompt`, `chat.nextPrompt`, `chat.previousAttention`, `chat.nextAttention`, `chat.nextError`, `chat.toggleOutline`, `chat.navigateBack` |
+| Terminal | `terminal.toggleQuake`, `terminal.openQuake`, `terminal.closeQuake`, `terminal.lineStart`, `terminal.lineEnd`, `terminal.wordLeft`, `terminal.wordRight` |
+| Browser-Tabs | `browser.selectElement` |
+| LeapMux Desktop | `app.openInExternalApp`, `app.zoomInWebview`, `app.zoomOutWebview`, `app.resetWebviewZoom`, `app.openWebInspector`, `app.quit` |
+
+## Wenn ein Tastenkürzel nichts bewirkt oder versehentlich ausgelöst wird {#if-a-shortcut-does-nothing-or-runs-by-accident}
+
+- **Ein Webbrowser hat die Taste abgefangen.** Siehe [Tasten, die ein Webbrowser selbst verwendet](#keys-that-a-web-browser-keeps-for-itself).
+- **Sie haben `AltGr` gedrückt.** Mit `AltGr` geben Sie ein Zeichen ein, zum Beispiel `€`. LeapMux führt damit deshalb kein Tastenkürzel aus. Für ein Tastenkürzel mit `Ctrl+Alt` drücken Sie `Ctrl` und die linke Taste `Alt`.
+- **Eine Eingabemethode ist aktiv.** LeapMux führt kein Tastenkürzel aus, während Sie chinesischen, japanischen, koreanischen oder anderen Text zusammensetzen. Das `Enter`, mit dem Sie den Text bestätigen, sendet die Nachricht nicht.
+
+Tastenkürzel mit einem Buchstaben oder einer Ziffer richten sich nach der Position der Taste. Sie bleiben deshalb auf jeder Tastaturbelegung an derselben Stelle. LeapMux zeigt den Buchstaben, den eine US-Tastatur an dieser Position hat. Auf einer französischen Tastatur erscheint zum Beispiel die Taste `A` als `Q`.
+
+## Verwandte Seiten {#related}
+
+- Die Seite [Einstellungen](/docs/preferences/settings/) führt jede andere Einstellung auf.
+- Die Seite [Nachrichten einreihen, planen und zum Nachsteuern nutzen](/docs/agents/input-queue/) erklärt, was mit einer Nachricht geschieht, während der Agent arbeitet.
+- Die Seite [Terminals](/docs/workspace/terminals/) erklärt das Quake-Terminal.

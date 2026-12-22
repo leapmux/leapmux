@@ -5,4 +5,4 @@
   (layouts/_partials/clean-markdown-body.html) both write it through this
   partial, so the page and its export state the same text.
 */ -}}
-{{- (time.AsTime hugo.Data.compare.checked).Format "January 2, 2006" -}}
+{{- time.Format (partial "t.html" "January 2, 2006") (time.AsTime hugo.Data.compare.checked) -}}

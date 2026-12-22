@@ -188,7 +188,7 @@ The address ranges of the two providers are part of LeapMux. LeapMux does not do
 | `sqlite` (default) | You run the Hub on one server. It needs no other program. |
 | `postgres` | You want an external database, for example with managed backups. This is the best choice for a team. |
 | `mysql` | Your team already runs MySQL. |
-| `cockroachdb`, `yugabytedb`, `tidb` | Your team already runs this database. TiDB needs [one more check](/docs/self-hosting/configuration-reference/#mysql-and-tidb). |
+| `cockroachdb`, `yugabytedb`, `tidb` | Your team already runs this database. TiDB needs [more preparation](/docs/self-hosting/configuration-reference/#mysql-and-tidb). |
 
 [Configuration Reference](/docs/self-hosting/configuration-reference/#storage-backends) shows the form of each database address.
 
@@ -205,7 +205,7 @@ The setting `limits` protects the Hub against one user who opens too much. Most 
 - **`max_connections_per_user`** is `32`. An open window of the web app uses two connections, for any number of Workers. The default is therefore enough for 16 windows. Running `leapmux` commands and tunnels count too. When a user reaches the limit, the Hub refuses the next connection and keeps the open ones.
 - **`max_workers_per_user`** is `64`. A machine that LeapMux connects to over SSH counts too. A user at the limit cannot add another machine.
 
-`0` turns a limit off:
+This command allows 64 connections. `0` turns a limit off.
 
 ```bash
 leapmux admin settings set limits '{"max_connections_per_user": 64}'

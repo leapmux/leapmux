@@ -141,7 +141,7 @@ leapmux browser click e12 --tab <tab> --page <page>
 
 ## Upload and download files
 
-`leapmux browser upload <ref> <path>` gives a file to the page. The agent must run on the Worker of the browser, and the file must be in the working directory of the agent's tab. One file can have 64 MiB. One command takes at most 32 files and 128 MiB together.
+`leapmux browser upload <ref> <path>` gives a file to the page. The agent must run on the Worker of the browser, and the file must be in the working directory of the agent's tab. One file can have at most 64 MiB. One command takes at most 32 files and 128 MiB together.
 
 `leapmux browser downloads` lists the files that the page downloaded. `leapmux browser downloads --save <id>` copies one below `.leapmux/tmp/browser/` and prints its path. The Worker keeps the downloads until the browser tab closes.
 

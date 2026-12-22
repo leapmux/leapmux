@@ -803,7 +803,7 @@
       },
       "zcode": {
         "support": "agent-limit",
-        "userNote": "ZCode 3.14.4 cannot use the bytes of a generic binary file. It decodes a small file as text and drops a large one, so LeapMux refuses the file.",
+        "userNote": "ZCode 4.2.0 cannot use the bytes of a generic binary file. It decodes a small file as text and drops a large one, so LeapMux refuses the file.",
         "detailNote": "LeapMux sends text and supported images to ZCode.\n\nClassified as an agent limit: the ZCode 3.14.4 normalizer (GYa in zcode.cjs) keeps a file attachment as a path, as given text, or as UTF-8 text decoded from at most 64 KiB of bytes. It drops a larger file. Only image, video, and PDF attachments keep their bytes (checked 2026-10-05). The native prompt path carries a PDF (see pdf-attachments of zcode), but it carries no generic binary input, so this limit stands.",
         "spec": "frontend/tests/e2e/zcode/other-binary-attachments.spec.ts",
         "audit": "unsupported",
@@ -1148,7 +1148,7 @@
       },
       "muse-code": {
         "support": "supported",
-        "userNote": "Agent info shows the context use that Muse Code counts itself.",
+        "userNote": "Agent Info shows the context use that Muse Code counts itself.",
         "detailNote": "Muse counts its own occupancy from the provider-reported facts: a model reply that states zero usage still leaves the host accounting above zero, so no zero reading exists to preserve.",
         "spec": "frontend/tests/e2e/muse-code/context-usage.spec.ts",
         "audit": "source-verified",
@@ -1184,7 +1184,7 @@
       },
       "command-code": {
         "support": "supported",
-        "userNote": "Agent info shows the input, output, and cache token counts that Command Code reports. The context limit comes from the model data of the agent.",
+        "userNote": "Agent Info shows the input, output, and cache token counts that Command Code reports. The context limit comes from the model data of the agent.",
         "detailNote": "Native model_request_end reports input, output, cache-read and cache-write tokens. Native model metadata supplies the context limit. LeapMux preserves the native usage values.",
         "spec": "frontend/tests/e2e/command-code/context-usage.spec.ts",
         "audit": "source-verified",
@@ -1229,8 +1229,8 @@
       },
       "qoder-cli": {
         "support": "supported",
-        "userNote": "Qoder reports context use as a ratio. LeapMux shows the percentage in Agent info and shows no token totals when Qoder sends none.",
-        "detailNote": "Qoder reports context occupancy as a ratio. LeapMux shows its percentage in Agent info without inventing token totals when Qoder omits them.",
+        "userNote": "Qoder reports context use as a ratio. LeapMux shows the percentage in Agent Info and shows no token totals when Qoder sends none.",
+        "detailNote": "Qoder reports context occupancy as a ratio. LeapMux shows its percentage in Agent Info without inventing token totals when Qoder omits them.",
         "spec": "frontend/tests/e2e/qoder-cli/context-usage.spec.ts",
         "audit": "source-verified",
         "testStatus": "passed",
@@ -1238,7 +1238,7 @@
       },
       "deepseek-harness": {
         "support": "supported",
-        "userNote": "Agent info shows the token counts that DeepSeek Harness reports. The usage data has no context window, so LeapMux takes the window from another message that DeepSeek Harness sends.",
+        "userNote": "Agent Info shows the token counts that DeepSeek Harness reports. The usage data has no context window, so LeapMux takes the window from another message that DeepSeek Harness sends.",
         "detailNote": "web-quota-headers-probe emits request/context with contextWindow=1000000 and assistant/message.data.usage with inputTokens=1, outputTokens=1, totalTokens=2. These are actual durable native events. Native version 0.2.0-rc.2, source commit 639ed015397290b3745d163aafe02ffee4aa3f84. The Worker adds the native request/context window to each assistant block supplement.",
         "spec": "frontend/tests/e2e/deepseek-harness/context-usage.spec.ts",
         "audit": "source-verified",
@@ -1523,8 +1523,8 @@
     "rate-limit-state": {
       "claude-code": {
         "support": "supported",
-        "userNote": "Claude Code reports rate-limit windows for Claude Pro and Max sign-ins. A session that uses an API key shows no window in Agent info. See the [status line documentation](https://code.claude.com/docs/en/statusline).",
-        "detailNote": "Claude Code emits rate-limit state for Claude subscriber OAuth sessions. API-key sessions ignore the subscriber rate-limit headers, so their Agent info card shows no subscriber window.\n\nThe Claude Code status line documentation (checked 2026-10-05) states that the rate_limits object appears only for claude.ai Pro and Max subscribers, or behind a Claude apps gateway that sets a spend limit.\n\nSources fetched on 2026-10-05:\n- <https://code.claude.com/docs/en/statusline>: States that rate_limits appears only for claude.ai Pro and Max subscribers, or behind a Claude apps gateway with a spend limit, and only after the first API response.",
+        "userNote": "Claude Code reports usage-limit windows for Claude Pro and Max sign-ins. A session that uses an API key shows no window in Agent Info. See the [status line documentation](https://code.claude.com/docs/en/statusline).",
+        "detailNote": "Claude Code emits rate-limit state for Claude subscriber OAuth sessions. API-key sessions ignore the subscriber rate-limit headers, so their Agent Info card shows no subscriber window.\n\nThe Claude Code status line documentation (checked 2026-10-05) states that the rate_limits object appears only for claude.ai Pro and Max subscribers, or behind a Claude apps gateway that sets a spend limit.\n\nSources fetched on 2026-10-05:\n- <https://code.claude.com/docs/en/statusline>: States that rate_limits appears only for claude.ai Pro and Max subscribers, or behind a Claude apps gateway with a spend limit, and only after the first API response.",
         "spec": "frontend/tests/e2e/claude-code/rate-limit-state.spec.ts",
         "audit": "source-verified",
         "testStatus": "passed",
@@ -1541,7 +1541,7 @@
       },
       "antigravity-cli": {
         "support": "supported",
-        "userNote": "Antigravity CLI reports quota for a Google sign-in. A session that uses an API key shows no window in Agent info.",
+        "userNote": "Antigravity CLI reports quota for a Google sign-in. A session that uses an API key shows no window in Agent Info.",
         "detailNote": "The Worker reads the same native quota summary as the CLI. It shows each reported pool and window once. Go tests cover the signed-in response shape. The native browser test covers the API-key response, which contains no subscription buckets.",
         "spec": "frontend/tests/e2e/antigravity-cli/rate-limit-state.spec.ts",
         "audit": "source-verified",
@@ -1550,7 +1550,7 @@
       },
       "grok-build": {
         "support": "supported",
-        "userNote": "Agent info shows an exhausted weekly limit when Grok Build reports it. The reset countdown is an estimate. Grok Build does not report remaining usage.",
+        "userNote": "Agent Info shows an exhausted weekly limit when Grok Build reports it. The reset countdown is an estimate. Grok Build does not report remaining usage.",
         "detailNote": "Grok Build 2.0.15 reports a weekly refusal in ACP error -32003. A relative delay supplies the estimated reset. The browser verifies the exceeded window before and after reload. A successful prompt clears it.",
         "spec": "frontend/tests/e2e/grok-build/rate-limit-state.spec.ts",
         "audit": "covered",
@@ -1565,7 +1565,7 @@
       },
       "muse-code": {
         "support": "supported",
-        "userNote": "Agent info shows the 5-hour and the weekly window of your Meta account. A session without a Meta account shows no window.",
+        "userNote": "Agent Info shows the 5-hour and the weekly window of your Meta account. A session without a Meta account shows no window.",
         "detailNote": "Muse reports its subscription quota through usage/changed and usage/read, observed from the Meta account (a live probe on 2026-10-10 captured the exact frame: a 5-hour window and a weekly window, each usedPercent/resetsAtMs, with windowDurationMins 300). The Worker normalizes that frame into the 5-hour and 7-day rate-limit entries and the agent card renders them. The local mock endpoint carries no account, so the browser proof shows the quota UI staying absent there; a worker regression test pins the exact live bytes. The deciding evidence came from the binary itself: its exported MSP schema and a live serve probe against the signed-in account.",
         "spec": "frontend/tests/e2e/muse-code/rate-limit-state.spec.ts",
         "audit": "source-verified",
@@ -1574,7 +1574,7 @@
       },
       "github-copilot": {
         "support": "supported",
-        "userNote": "Agent info shows the used and remaining quota that Copilot reports for each of its resources.",
+        "userNote": "Agent Info shows the used and remaining quota that Copilot reports for each of its resources.",
         "detailNote": "Copilot publishes native assistant.usage quota snapshots. LeapMux maps each resource to quota state.\n\nCopilot publishes quotaSnapshots in the native assistant.usage event. LeapMux maps each resource to a quota state (rate_limits.go).",
         "spec": "frontend/tests/e2e/github-copilot/rate-limit-state.spec.ts",
         "audit": "source-verified",
@@ -1583,7 +1583,7 @@
       },
       "devin": {
         "support": "supported",
-        "userNote": "Agent info shows the daily and the weekly quota of your Devin plan. Devin reads them when it starts, so each label states the time of the value.",
+        "userNote": "Agent Info shows the daily and the weekly quota of your Devin plan. Devin reads them when it starts, so each label states the time of the value.",
         "detailNote": "Tested with Devin CLI 3000.17.20 on macOS against the isolated mock service of the suite. Devin sends no quota to an ACP client. Its CLI stores the state of the account in its cache directory when it starts. LeapMux reads that file once after the session opens, and it decodes only the fetch time and the four quota fields.",
         "spec": "frontend/tests/e2e/devin/rate-limit-state.spec.ts",
         "audit": "covered",
@@ -1592,7 +1592,7 @@
       },
       "opencode": {
         "support": "supported",
-        "userNote": "With an OpenCode Console sign-in, Agent info shows the 5-hour, weekly and monthly windows of your OpenCode Go plan and each monthly budget of your workspace. A window states its use, and a budget states its dollars spent of its limit, each with a warning near the limit and the time to its reset. LeapMux reads them when the session opens and after each turn.",
+        "userNote": "With an OpenCode Console sign-in, Agent Info shows the 5-hour, weekly and monthly windows of your OpenCode Go plan and each monthly budget of your workspace in OpenCode Console. A window states its use, and a budget states its dollars spent of its limit, each with a warning near the limit and the time to its reset. LeapMux reads them when the session opens and after each turn.",
         "detailNote": "Verified with OpenCode 2.5.1. LeapMux reads `GET /api/experimental/usage/limits` (packages/protocol/src/groups/usage.ts), an experimental route, when the session opens and after each turn of the root session, from a background loop that never delays the session. For a Console sign-in, OpenCode reads the Go allowance from `<Console origin>/zen/go/v1/usage` and the budgets from `<Console>/api/policies/current-budgets` on each call, with no cache (packages/core/src/usage-limits.ts). Each of the rolling, weekly and monthly windows of the Go allowance becomes one rate-limit window: OpenCode's own client labels the rolling window as the 5-hour window, `limited` reads as exceeded, and each window keeps its reset time. Each budget of the workspace becomes one spend window: its label states a shared budget, a limit per model, and the vendors, models or price floor that it covers, and its value states what it spent of its limit in dollars, a warning from 80% and an exceeded state at the limit, with its reset time. A null reply (no sign-in) and a reply without a Go allowance and without a budget clear the windows, and a failed or malformed read keeps them. Other model services reach OpenCode only as a retry delay.\n\nNative proof in e2e-OX1QWD: a private Worker gives OpenCode a new data directory whose legacy auth.json signs it in to the mocked Console; the `server` metadata of the credential replaces https://opencode.ai/console. The card shows the three windows and two budgets with their reset times when the session opens, such as \"Allowed, $12.40 of $50.00 spent\". After a turn it shows the five-hour window exceeded and the shared budget at \"Exceeded, $50.00 of $50.00 spent\", and it keeps them after a reload. Every Console read carried the key and the workspace of the sign-in. The second case shows no window for the suite's OpenCode, which has no sign-in, after a turn whose model reply carries quota headers.",
         "spec": "frontend/tests/e2e/opencode/rate-limit-state.spec.ts",
         "audit": "source-verified",
@@ -1601,7 +1601,7 @@
       },
       "command-code": {
         "support": "agent-limit",
-        "userNote": "Command Code reports a retry delay but no quota window or reset time, so the Agent info card shows no rate-limit state. An [upstream request](https://github.com/CommandCodeAI/command-code/issues/675) asks for a usage and rate-limit API.",
+        "userNote": "Command Code reports a retry delay but no quota window or reset time, so the Agent Info card shows no usage-limit state. An [upstream request](https://github.com/CommandCodeAI/command-code/issues/675) asks for a usage and rate-limit API.",
         "detailNote": "The complete native event catalog supplies api_retry with an attempt and delay. It supplies no quota window or reset state. LeapMux can show retry notices but cannot show a native quota window.\n\nClassified as an agent limit: the complete native event catalog of Command Code 1.73.2 and 1.74.1 has api_retry and no quota event. The CLI reads a window label only from the body of a 429 failure. Upstream issue 675 is open (checked 2026-10-05).\n\nSources fetched on 2026-10-05:\n- <https://github.com/CommandCodeAI/command-code/issues/675> (open): Issue 'Usage and rate-limit API' asks for an API that exposes account spending, usage, and rate-limit information. It is open with no maintainer reply.",
         "spec": "frontend/tests/e2e/command-code/rate-limit-state.spec.ts",
         "audit": "unsupported",
@@ -1610,8 +1610,8 @@
       },
       "pi": {
         "support": "agent-limit",
-        "userNote": "Pi reports no quota or rate-limit window to its client, so Agent info shows none. Upstream closed [a request for a rate-limit event](https://github.com/earendil-works/pi/issues/9704) as not planned.",
-        "detailNote": "Pi receives quota headers from the model service but reports no quota window through this LeapMux integration. The Agent info card shows no rate-limit state.\n\nClassified as an agent limit: no command or event in the Pi 1.0.0 RPC documentation returns a quota window, a rate-limit state or a reset time. get_session_stats returns token counts, cost and context usage only (documentation checked 2026-10-05). Extension code can read the response headers of a provider through the after_provider_response hook, and upstream issue 9704 asks for a provider-neutral rate-limit event and is closed as not planned. A LeapMux extension that forwards the headers would be an emulation that LeapMux does not build.\n\nSources fetched on 2026-10-05:\n- <https://github.com/earendil-works/pi/issues/9704> (closed): Asks for a provider-neutral rate-limit telemetry hook for extensions, because after_provider_response gives HTTP and SSE headers only. Closed as not planned.",
+        "userNote": "Pi reports no quota or usage-limit window to its client, so Agent Info shows none. Upstream closed [a request for a rate-limit event](https://github.com/earendil-works/pi/issues/9704) as not planned.",
+        "detailNote": "Pi receives quota headers from the model service but reports no quota window through this LeapMux integration. The Agent Info card shows no rate-limit state.\n\nClassified as an agent limit: no command or event in the Pi 1.0.0 RPC documentation returns a quota window, a rate-limit state or a reset time. get_session_stats returns token counts, cost and context usage only (documentation checked 2026-10-05). Extension code can read the response headers of a provider through the after_provider_response hook, and upstream issue 9704 asks for a provider-neutral rate-limit event and is closed as not planned. A LeapMux extension that forwards the headers would be an emulation that LeapMux does not build.\n\nSources fetched on 2026-10-05:\n- <https://github.com/earendil-works/pi/issues/9704> (closed): Asks for a provider-neutral rate-limit telemetry hook for extensions, because after_provider_response gives HTTP and SSE headers only. Closed as not planned.",
         "spec": "frontend/tests/e2e/pi/rate-limit-state.spec.ts",
         "audit": "unsupported",
         "testStatus": "passed",
@@ -1619,8 +1619,8 @@
       },
       "oh-my-pi": {
         "support": "agent-limit",
-        "userNote": "Oh My Pi reports no quota or rate-limit window to its client, so Agent info shows none.",
-        "detailNote": "The Oh My Pi output adapter supplies no quota window or usage value. It supplies no reset time for Agent info. Native service failures can still appear in the transcript.\n\nClassified as an agent limit: no command, state field or event in the Oh My Pi 18.6.0 RPC documentation returns a quota window, a rate-limit state or a reset time. get_session_stats and get_state return token usage and context use only (documentation and wire types checked 2026-10-05).",
+        "userNote": "Oh My Pi reports no quota or usage-limit window to its client, so Agent Info shows none.",
+        "detailNote": "The Oh My Pi output adapter supplies no quota window or usage value. It supplies no reset time for Agent Info. Native service failures can still appear in the transcript.\n\nClassified as an agent limit: no command, state field or event in the Oh My Pi 18.6.0 RPC documentation returns a quota window, a rate-limit state or a reset time. get_session_stats and get_state return token usage and context use only (documentation and wire types checked 2026-10-05).",
         "spec": "frontend/tests/e2e/oh-my-pi/rate-limit-state.spec.ts",
         "audit": "unsupported",
         "testStatus": "passed",
@@ -1637,8 +1637,8 @@
       },
       "zcode": {
         "support": "agent-limit",
-        "userNote": "ZCode 3.14.4 reports no quota window, usage, or reset time, so Agent info shows no rate-limit state. [An open upstream request](https://github.com/zai-org/feedback/issues/761) asks ZCode to show rate-limit usage.",
-        "detailNote": "ZCode receives quota headers from the model service but reports no quota window through this LeapMux integration. The Agent info card shows no rate-limit state.\n\nClassified as an agent limit: ZCode 3.14.4 has no quota event, and its v4/usage/stats method returns token statistics only (zcode.cjs). Upstream issue zai-org/feedback#761 (open) reports that ZCode shows no rate-limit usage and that 429 replies carry no rate-limit headers. The Z.ai quota web API exists, but it is not part of the ZCode protocol.\n\nSources fetched on 2026-10-05:\n- <https://github.com/zai-org/feedback/issues/761> (open): A request to show current rate-limit usage and the throttle cause in the ZCode client. The reporter states that 429 replies carry no rate-limit headers.",
+        "userNote": "ZCode 4.2.0 reports no quota window, usage, or reset time, so Agent Info shows no usage-limit state. [An open upstream request](https://github.com/zai-org/feedback/issues/761) asks ZCode to show the use of each limit.",
+        "detailNote": "ZCode receives quota headers from the model service but reports no quota window through this LeapMux integration. The Agent Info card shows no rate-limit state.\n\nClassified as an agent limit: ZCode 4.2.0 has no quota event, and its v4/usage/stats method returns token statistics only (method list of the zcode.cjs of 4.2.1 checked 2026-12-23). Upstream issue zai-org/feedback#761 (open) reports that ZCode shows no rate-limit usage and that 429 replies carry no rate-limit headers. The Z.ai quota web API exists, but it is not part of the ZCode protocol.\n\nSources fetched on 2026-10-05:\n- <https://github.com/zai-org/feedback/issues/761> (open): A request to show current rate-limit usage and the throttle cause in the ZCode client. The reporter states that 429 replies carry no rate-limit headers.",
         "spec": "frontend/tests/e2e/zcode/rate-limit-state.spec.ts",
         "audit": "unsupported",
         "testStatus": "passed",
@@ -1646,7 +1646,7 @@
       },
       "qoder-cli": {
         "support": "supported",
-        "userNote": "Agent info shows the use of each Qoder account quota: plan Credits, add-on Credits and an organization package, with a warning near the limit and an exceeded state. Qoder states no reset time that LeapMux shows.",
+        "userNote": "Agent Info shows the use of each Qoder account quota: plan Credits, add-on Credits and an organization package, with a warning near the limit and an exceeded state. Qoder reports no clear reset time, so LeapMux shows none.",
         "detailNote": "LeapMux sends Qoder's get_usage_info control request after startup and after each turn, from a background loop that never delays the session. Each quota of the reply (user_quota, add_on_quota, org_resource_package) becomes one window with its use; 80 percent reads as a warning and 100 percent as exceeded, and isQuotaExceeded adds an exceeded account entry. A reply without a quota keeps the last state. The reply's expiresAt is not shown as a reset time: Qoder 1.1.78 gives it no meaning of its own, its /usage view shows the plan's end date instead, and Qoder's Credits documentation says only that plan Credits reset when the billing period ends. Dedicated resource packages are not shown, because their time is an expiry and each applies to some models only. Qoder caches the quota for 15 seconds.\n\nVerified with Qoder CLI 1.1.78 through a private native probe against the mock account quota service. All 88 Qoder browser cases passed with zero retries in e2e-kKxQVl, including the windows before and after reload and an exceeded quota after a restart. All 415 Qoder backend tests and 415 race tests passed.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/513.",
         "spec": "frontend/tests/e2e/qoder-cli/rate-limit-state.spec.ts",
         "audit": "source-verified",
@@ -1655,7 +1655,7 @@
       },
       "deepseek-harness": {
         "support": "agent-limit",
-        "userNote": "DeepSeek Harness reports no quota window or reset time. It shows only a failure notice when a quota ends, so the Agent info card shows no rate-limit state.",
+        "userNote": "DeepSeek Harness reports no quota window or reset time. It shows only a failure notice when a quota ends, so the Agent Info card shows no usage-limit state.",
         "detailNote": "web-quota-headers-probe: the actual native model response receives standard request/token limit/reset headers and Anthropic unified quota headers. One native turn completes. No rate-limit/quota event appears, and the complete native projection catalog has no quota window. One strict mock request, zero unexpected requests. See packages/llm/llm-deepseek/src and packages/api/session-controller/src/types.ts. Native version 0.2.0-rc.2, source commit 639ed015397290b3745d163aafe02ffee4aa3f84.\n\nClassified as an agent limit: the web-quota-headers probe of DeepSeek Harness 0.2.0-rc.2 (commit 639ed01) shows quota headers on the model response and no quota event. The upstream quota note describes only a failure classification. The upstream repository has issues disabled, and its discussions hold no request for a quota window (checked 2026-10-05).",
         "spec": "frontend/tests/e2e/deepseek-harness/rate-limit-state.spec.ts",
         "audit": "unsupported",
@@ -1666,7 +1666,7 @@
     "auto-retry-usage-limit": {
       "claude-code": {
         "support": "supported",
-        "userNote": "Claude Code sends the request again by itself after a short refusal. When it reports that your plan reached a limit, with the reset time, LeapMux queues a message that continues the work at that time.",
+        "userNote": "When the model service refuses a request for a short time, Claude Code sends the request again by itself. When Claude Code reports that your plan reached a limit, with the reset time, LeapMux queues a message that continues the work at that time.",
         "detailNote": "The installed client retries a refused model call without another prompt. A successful second request leaves no queued continuation. This test proves a short native retry only.",
         "spec": "frontend/tests/e2e/claude-code/auto-retry-usage-limit.spec.ts",
         "audit": "covered",
@@ -2791,7 +2791,7 @@
       },
       "hermes": {
         "support": "supported",
-        "userNote": "Type `/plan` and the task. Hermes plans that one prompt and writes the plan into `.hermes/plans`. The next prompt runs without the instructions of the plan.",
+        "userNote": "Type `/plan` and the task. Hermes plans only this task, and writes the plan into `.hermes/plans`. Hermes has no lasting Plan mode, so it can change files again with your next prompt.",
         "detailNote": "slash.exec returns the planning prompt of Hermes, and LeapMux submits it. The instructions allow read-only tools and the plan file. No state of the session changes.\n\nVerified with Hermes 1.0.5 on 2026-12-17.",
         "spec": "frontend/tests/e2e/hermes/plan-mode.spec.ts",
         "audit": "source-verified",
@@ -2892,7 +2892,7 @@
       },
       "opencode": {
         "support": "agent-limit",
-        "userNote": "OpenCode 2.5.1 sends a finished plan without asking for approval. It has no plan-exit question, and its Plan mode lasts until you switch the agent. Switch the mode back to Build to start the work.",
+        "userNote": "OpenCode 2.5.1 sends a finished plan without asking for approval, and it stays in Plan mode. To start the work, switch the mode back to Build.",
         "detailNote": "Classified as an agent limit: OpenCode 2.5.1 has no plan-exit tool and no approval form. Its Plan agent tells the model that Plan mode lasts until the user switches agents (packages/core/src/plugin/plan.ts), so a client of `opencode serve` never receives an approval request. Tested with OpenCode 2.5.1: the complete spec passed in e2e-nvWlD7.",
         "spec": "frontend/tests/e2e/opencode/plan-approval-banner.spec.ts",
         "audit": "unsupported",
@@ -3157,7 +3157,7 @@
       },
       "devin": {
         "support": "agent-limit",
-        "userNote": "Devin has no request of its own for a secret on this machine. It passes on the form of an MCP server, but it fails a field that states the password format and drops the write-only mark, so LeapMux cannot mask the field.",
+        "userNote": "Devin CLI never asks for a secret by itself. When an MCP server asks for one with a form, the call fails if a field has the password format. A field that is only marked as write-only reaches LeapMux without that mark, so LeapMux shows what you type.",
         "detailNote": "The local agent of Devin sends no request that marks a secret. Its instructions tell the model that a password cannot be typed into its shell, and to ask the user to paste a secret into the conversation. The `request_secret` events of the binary belong to the sessions of Devin in the cloud.\n\nDevin CLI passes the form of an MCP server on to LeapMux, but its MCP client checks the form first. A string field of `format: password` fails the call: the server receives no answer, the model reads \"Failed to connect to MCP server\", and no form reaches LeapMux. The server of the spec uses revision 2026-07-28, because Devin declines the form of an earlier revision by itself. A field of `writeOnly: true` reaches LeapMux without the member in the ACP `elicitation/create` request. So no form that reaches LeapMux marks a secret, and LeapMux shows the field as plain text. The MCP schema describes a form as a request for information that is not sensitive, and it lists only the string formats email, uri, date and date-time. The spec proves both fields and the rejected form.\n\nTested with Devin CLI 3000.17.20 on macOS on 2026-12-17.",
         "spec": "frontend/tests/e2e/devin/secret-requests.spec.ts",
         "audit": "covered-negative",
@@ -3577,8 +3577,8 @@
       },
       "opencode": {
         "support": "agent-limit",
-        "userNote": "OpenCode 1.18.34 decides each tool call with fixed allow, ask, and deny rules. It has no safety-assisted permission mode ([open upstream request](https://github.com/anomalyco/opencode/issues/37564)), so LeapMux offers no Smart shortcut.",
-        "detailNote": "OpenCode offers agent modes but no safety-assisted permission axis. Its LeapMux plugin declares no Smart shortcut.\n\nClassified as an agent limit: OpenCode 1.18.34 evaluates permission rules as allow, ask, or deny and has no model-assisted review (source search of permission code 2026-10-05). Upstream issue anomalyco/opencode#37564 (open) and pull request #39015 (open) ask for an auto mode.\n\nSources fetched on 2026-10-05:\n- <https://github.com/anomalyco/opencode/issues/37564> (open): A feature request for an auto mode in which a model reviews each tool call and unsafe calls fall back to a prompt.",
+        "userNote": "OpenCode 2.5.1 decides each tool call with fixed allow, ask, and deny rules. It has no safety-assisted permission mode ([open upstream request](https://github.com/anomalyco/opencode/issues/37564)), so LeapMux offers no Smart shortcut.",
+        "detailNote": "OpenCode offers agent modes but no safety-assisted permission axis. Its LeapMux plugin declares no Smart shortcut.\n\nClassified as an agent limit: OpenCode 2.5.1 evaluates permission rules as allow, ask, or deny and has no model-assisted review (source of v2.5.1 searched 2026-12-23; 1.18.34 did the same). Upstream issue anomalyco/opencode#37564 (open) and pull request #39015 (open) ask for an auto mode.\n\nSources fetched on 2026-10-05:\n- <https://github.com/anomalyco/opencode/issues/37564> (open): A feature request for an auto mode in which a model reviews each tool call and unsafe calls fall back to a prompt.",
         "spec": "frontend/tests/e2e/opencode/smart-permissions-shortcut.spec.ts",
         "audit": "unsupported",
         "testStatus": "passed",
@@ -3622,8 +3622,8 @@
       },
       "zcode": {
         "support": "agent-limit",
-        "userNote": "ZCode 3.14.4 reserves an `auto` permission mode but does not implement it, and the mode denies tool calls. The [documented modes](https://zcode.z.ai/en/docs/safety-confirm) hold no safety-assisted preset, so LeapMux offers no Smart shortcut.",
-        "detailNote": "ZCode offers a Bypass shortcut. Its LeapMux plugin declares no safety-assisted preset or Smart shortcut.\n\nClassified as an agent limit: the ZCode permission checker returns deny with the reason 'Auto mode is reserved but not implemented yet' for mode auto (zcode.cjs). The session-mode setter accepts build, edit, plan, and yolo only. The documentation lists four modes and no safety classifier (checked 2026-10-05).\n\nTested version: ZCode 3.14.4.\n\nSources fetched on 2026-10-05:\n- <https://zcode.z.ai/en/docs/safety-confirm>: The page lists four permission modes: Ask before changes, Edit automatically, Plan, and Full access. It mentions no classifier or automatic safety review.",
+        "userNote": "ZCode 4.2.0 reserves an `auto` permission mode but does not implement it, and the mode denies tool calls. The [documented modes](https://zcode.z.ai/en/docs/safety-confirm) hold no safety-assisted preset, so LeapMux offers no Smart shortcut.",
+        "detailNote": "ZCode offers a Bypass shortcut. Its LeapMux plugin declares no safety-assisted preset or Smart shortcut.\n\nClassified as an agent limit: the ZCode permission checker returns deny with the reason 'Auto mode is reserved but not implemented yet' for mode auto (zcode.cjs). The session-mode setter accepts build, edit, plan, and yolo only. The documentation lists four modes and no safety classifier (checked 2026-10-05).\n\nTested version: ZCode 4.2.0. The zcode.cjs of 4.2.1 still holds the refusal (checked 2026-12-23).\n\nSources fetched on 2026-10-05:\n- <https://zcode.z.ai/en/docs/safety-confirm>: The page lists four permission modes: Ask before changes, Edit automatically, Plan, and Full access. It mentions no classifier or automatic safety review.",
         "spec": "frontend/tests/e2e/zcode/smart-permissions-shortcut.spec.ts",
         "audit": "unsupported",
         "testStatus": "passed",
@@ -3631,7 +3631,7 @@
       },
       "qoder-cli": {
         "support": "supported",
-        "userNote": "Smart selects Qoder's Auto mode. With Qoder CLI 1.1.111, Auto mode runs workspace writes and ordinary commands without review. A classifier model reviews only commands that the model marks as risky, commands on Qoder's danger list, such as `rm`, `chmod`, and `git reset`, and calls that a permission rule, a hook, or a safety check sends for review.",
+        "userNote": "Smart selects Qoder's Auto mode. With Qoder CLI 1.1.111, Auto mode runs workspace writes and ordinary commands without review. A classifier model reviews only commands that the agent's own model marks as risky, commands on Qoder's danger list, such as `rm`, `chmod`, and `git reset`, and calls that a permission rule, a hook, or a safety check sends for review.",
         "detailNote": "Qoder CLI 1.1.72 runs its native reviewer in headless Auto mode. Qoder CLI 1.1.111 sends a Bash call in Auto mode to the reviewer only when the call states risk: true, its command matches the danger list (such as rm, chmod, or git reset), or a permission rule, a hook, or a safety check asks for it. It runs any other command with no review, so each write of the spec states risk: true. All 4 cases of this spec passed with Qoder CLI 1.1.111 in e2e-uXq8LW. The spec requires a fresh reviewer receipt and the actual file write before and after reload. Separate cases force a reviewer HTTP failure, then prove manual approval and denial with native requests, results, and file effects. The Worker preserves the canonical model ID because SDK init.model carries a display label that the reviewer cannot resolve.",
         "spec": "frontend/tests/e2e/qoder-cli/smart-permissions-shortcut.spec.ts",
         "audit": "covered",
@@ -4405,8 +4405,8 @@
       },
       "zcode": {
         "support": "supported",
-        "userNote": "LeapMux does not offer ZCode's `auto` mode. ZCode 3.14.4 reserves it, does not implement it, and denies tool calls under it.",
-        "detailNote": "ZCode's own `auto` mode is not offered: the shipped build denies every tool call under it.\n\nThe ZCode permission checker returns deny with the reason 'Auto mode is reserved but not implemented yet' for mode auto (zcode.cjs, checked 2026-10-05).\n\nTested version: ZCode 3.14.4.",
+        "userNote": "LeapMux does not offer ZCode's `auto` mode. ZCode 4.2.0 reserves it, does not implement it, and denies tool calls under it.",
+        "detailNote": "ZCode's own `auto` mode is not offered: the shipped build denies every tool call under it.\n\nThe ZCode permission checker returns deny with the reason 'Auto mode is reserved but not implemented yet' for mode auto (zcode.cjs, checked 2026-10-05).\n\nTested version: ZCode 4.2.0. The zcode.cjs of 4.2.1 still holds the refusal (checked 2026-12-23).",
         "spec": "frontend/tests/e2e/zcode/mode.spec.ts",
         "audit": "source-verified",
         "testStatus": "passed",
@@ -5709,7 +5709,7 @@
       },
       "muse-code": {
         "support": "supported",
-        "userNote": "Each child of a workflow has its own row. A child that is a subagent also has its own session, and its row opens the transcript and the controls of that session.",
+        "userNote": "Each task of a workflow has its own row. A task that runs in a subagent also has its own session, and its row opens the transcript and the controls of that session.",
         "detailNote": "LeapMux reads the workflow children fold by (childId, attempt). A native subagent whose subagentId matches childId supplies childSessionId, its transcript, and its controls on the same grouped row.",
         "spec": "frontend/tests/e2e/muse-code/workflow-grouping.spec.ts",
         "audit": "source-verified",
@@ -5718,7 +5718,7 @@
       },
       "github-copilot": {
         "support": "agent-limit",
-        "userNote": "Copilot 1.0.125 refuses to start a workflow for the account that LeapMux tested, so the sidebar shows no workflow heading.",
+        "userNote": "Copilot 1.0.125 refused to start a workflow with the account of our test, so the sidebar shows no workflow heading.",
         "detailNote": "Native Copilot 1.0.87 evidence supersedes the earlier missing-tool-only audit. The installed native addon’s featureFlagsMetadata identifies agent_factories as availability=staff (.tmp/copilot-workflow/feature-metadata.log). A real native session opens with extensions and experimental mode, but session.factory.run returns JSON-RPC -32601 with agent_factories_unavailable, and session.workflow.run returns -32601 with dynamic_workflows_unavailable (.tmp/copilot-workflow/factory-1.log). Requesting the exact lowercase agent_factories:true flag together with EXTENSIONS does not change either refusal (factory-staff-1.log). Both direct probes use the E2E mock and make zero model requests or unexpected requests. The prior real-account metadata probes also found no factory/workflow tools; they made no model turn. These facts establish a native restriction for the tested non-staff session, not a claim about every possible account. The browser spec still creates two real native children, proves the absent workflow catalog and retains their ordinary ungrouped rows after reload. A factoryRunId in an unreachable staff feature does not establish public workflow availability. Native acceptance: all 85 Copilot browser cases passed with zero retries in e2e-qPUb1T (85 passed results, zero skipped/unexpected/flaky), including the workflow catalog/children proof and the separate new audio refusal. Corrected matrix before/after proofs are matrix-before-2.log and matrix-after-2.log. Final scripts: 3458 pass, only the separate unpublished Codex audio assertion fails. Real-tree JSON validation passes.\n\nCopilot 1.0.125 (checked 2026-12-17) still refuses session.workflow.run with dynamic_workflows_unavailable, and it removed session.factory.run.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/520.",
         "spec": "frontend/tests/e2e/github-copilot/workflow-grouping.spec.ts",
         "audit": "unsupported",
@@ -5736,8 +5736,8 @@
       },
       "opencode": {
         "support": "agent-limit",
-        "userNote": "OpenCode 1.18.34 has no workflow feature. It reports subagent tasks without a group, so the Background tasks sidebar shows no workflow heading.",
-        "detailNote": "OpenCode reports native child tasks without workflow group keys on this LeapMux path. The Background tasks sidebar cannot place those children under a workflow heading.\n\nClassified as an agent limit: OpenCode 1.18.34 has no workflow concept in its tools or events. It reports a task as a child session with a parent ID only (source search 2026-10-05).",
+        "userNote": "OpenCode 2.5.1 reports the tasks of subagents without a group, so the Background tasks sidebar shows no workflow heading.",
+        "detailNote": "OpenCode reports native child tasks without workflow group keys on this LeapMux path. The Background tasks sidebar cannot place those children under a workflow heading.\n\nClassified as an agent limit: OpenCode 2.5.1 reports a task as a child session with a parent ID, and states no group for it. Its Code Mode can start agents from a script, but only behind the experimental flag `codemode_agents` (source of v2.5.1 searched 2026-12-23).",
         "spec": "frontend/tests/e2e/opencode/workflow-grouping.spec.ts",
         "audit": "unsupported",
         "testStatus": "passed",

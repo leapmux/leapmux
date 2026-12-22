@@ -1,0 +1,123 @@
+---
+title: "Commandes dans un onglet"
+description: "Ce qu’un onglet LeapMux fournit à un agent ou à un script (la commande leapmux, une authentification, un dossier temporaire) et ce qu’il ne peut pas faire."
+type: docs
+weight: 5
+source_blob: 947d4f5e204b998a88f41cb050d49d11ef6fa296
+---
+
+Un agent ou un script qui s’exécute dans un onglet de LeapMux peut utiliser la commande `leapmux` sans aucune configuration. Cette page explique ce qu’un onglet fournit à une commande, ce qu’il refuse et comment un script vous informe de son travail.
+
+## Ce qu’un onglet fournit à une commande {#what-a-tab-gives-to-a-command}
+
+- **La commande :** `leapmux` et `lmx` figurent dans le `PATH`, dans la version qui correspond à la machine. Seule la version `.AppImage` de LeapMux Desktop ne les contient pas.
+- **Une authentification :** le Worker détient les mêmes identifiants de votre compte pour tous ses onglets. Ils donnent accès à tous vos workspaces et à toutes vos machines, et pas seulement à cet onglet. Ils cessent d’être valables à la fermeture du dernier agent ou terminal du Worker.
+- **Des valeurs par défaut :** `self` désigne l’onglet lui-même. Un nouvel agent ou un nouveau terminal s’ouvre à côté de lui, sur la même machine et dans le même dossier.
+- **Un dossier pour les fichiers temporaires :** [`LEAPMUX_DIR`](#keep-scratch-files-in-leapmux_dir) contient son chemin.
+
+Pour savoir au nom de quel onglet une commande agit, exécutez :
+
+```sh
+leapmux whoami
+```
+
+LeapMux transmet ces informations dans des variables d’environnement, comme `LEAPMUX_CONTROL_TAB_ID`. La page [Référence de la CLI](/docs/reference/cli-reference/#variables-in-a-tab) les répertorie. Ne les définissez pas vous-même.
+
+Un [terminal Quake](/docs/workspace/terminals/#quake-terminal) appartient à un dossier et non à un onglet. Dans ce terminal, `self` désigne le terminal ou la machine. Une commande destinée à un onglet ou à un agent a besoin d’une cible.
+
+## Ce qu’un onglet ne peut pas faire {#what-a-tab-cannot-do}
+
+Les identifiants des onglets autorisent moins d’actions que votre propre authentification :
+
+- **Administration :** `leapmux admin` ne s’exécute pas dans un onglet.
+- **Workspaces :** un onglet ne peut ni créer, ni renommer, ni archiver, ni supprimer un workspace.
+- **Votre compte :** `leapmux settings`, `leapmux auth`, `leapmux worker rename`, `leapmux worker deregister` et `leapmux worker key` n’utilisent pas les identifiants des onglets. Ces commandes fonctionnent là où LeapMux s’exécute en mode Solo. Sur une autre machine, elles exigent d’y exécuter `leapmux auth login`. Les agents de cette machine peuvent ensuite utiliser eux aussi cette authentification.
+- **Un autre Hub :** `leapmux browser`, `leapmux artifact publish` et `leapmux artifact revise` refusent `--hub`, car ces commandes agissent pour cet onglet. Avec `--hub`, les autres commandes utilisent votre propre authentification.
+- **Machines SSH :** seules les commandes `leapmux ssh list` et `leapmux ssh get` fonctionnent. Une commande avec `--ssh` peut utiliser les machines qui sont déjà connectées.
+- **Ses propres demandes :** un agent ne peut pas répondre à ses propres questions ni à ses propres demandes d’approbation.
+- **Lui-même :** un onglet ne se ferme ou ne se redémarre lui-même qu’avec `--allow-self`.
+
+La page [Modèle de confiance](/docs/security/trust-model/) explique à quoi ces identifiants donnent accès.
+
+## Conserver les fichiers temporaires dans LEAPMUX_DIR {#keep-scratch-files-in-leapmux_dir}
+
+Dans chaque agent et chaque terminal, la variable `LEAPMUX_DIR` contient le chemin du dossier `.leapmux` situé à la racine du dépôt. En dehors d’un dépôt, ce dossier se trouve dans le dossier de travail. Chaque worktree possède le sien.
+
+Écrivez un fichier dans son dossier `tmp`, puis transmettez le chemin à une commande :
+
+```sh
+mkdir -p "${LEAPMUX_DIR:?}/tmp"
+cat > "$LEAPMUX_DIR/tmp/brief.md" <<'TEXT'
+Read the code in src/auth, and list each risk that you find.
+TEXT
+leapmux agent open --provider claude --file "$LEAPMUX_DIR/tmp/brief.md"
+```
+
+- **Écrivez `${LEAPMUX_DIR:?}` avec `:?` :** la commande s’arrête alors lorsque la variable est vide. Sans ce contrôle, `"$LEAPMUX_DIR/tmp"` devient `/tmp`, que tous les programmes de la machine partagent.
+- **Donnez à un autre agent le chemin complet, et non la variable :** la variable `LEAPMUX_DIR` d’un agent situé dans un autre worktree a une autre valeur. L’argument de `--file` ne pose pas de problème, car c’est votre propre shell qui lit le fichier.
+- **En dehors de LeapMux :** définissez vous-même la variable dans le dossier du dépôt :
+
+  ```sh
+  export LEAPMUX_DIR="$(git rev-parse --show-toplevel)/.leapmux"
+  ```
+
+LeapMux utilise lui-même ces dossiers :
+
+| Dossier | Contenu | Ignoré par Git |
+| --- | --- | --- |
+| `plans` | Une copie de chaque plan d’un agent | Oui |
+| `uploads` | Les pièces jointes que LeapMux enregistre pour un agent | Oui |
+| `ledgers` | Les notes que les agents tiennent pendant une longue tâche | Oui |
+| `tmp` | Les fichiers temporaires | Oui |
+| `conf` | Rien pour l’instant. LeapMux le réserve aux paramètres qu’une équipe valide dans le dépôt. | Non |
+
+LeapMux ajoute les quatre premiers à `.git/info/exclude`, une liste de fichiers ignorés qui n’existe que dans votre copie du dépôt. Votre fichier `.gitignore` ne change pas.
+
+## Ouvrir des onglets enfants {#open-child-tabs}
+
+Un onglet enfant s’affiche sous son parent dans la barre latérale et se ferme avec lui. Un agent qui démarre des agents auxiliaires utilise cette possibilité, afin que vous voyiez quels onglets vont ensemble :
+
+```sh
+leapmux agent open --provider codex --child --no-focus --message "Review the last commit"
+```
+
+- Sans `--child`, un nouvel onglet n’a pas de parent. Cela vaut aussi pour un onglet ouvert par un agent.
+- `--parent <tab>` sélectionne un autre parent. Cette option fonctionne aussi dans un shell en dehors de LeapMux. Seul un agent ou un terminal peut être un parent.
+- `leapmux tab set-parent <tab> <parent>` place un onglet ouvert sous un autre, et `leapmux tab set-parent <tab> --top-level` l’en retire. Les deux onglets doivent se trouver dans le même workspace.
+
+Un onglet enfant peut utiliser un autre dossier, un autre worktree ou une autre machine.
+
+## Informer l’utilisateur {#tell-the-user-what-happens}
+
+Affichez un état à côté du titre de l’onglet. Il reste visible jusqu’à ce que vous l’effaciez, que l’onglet se ferme ou que LeapMux s’arrête sur cette machine :
+
+```sh
+leapmux tab status set self "Running tests" --progress 40
+leapmux tab status set self "Tests failed" --tone error
+leapmux tab status clear self
+```
+
+Les tons disponibles sont `neutral`, `success`, `warning` et `error`.
+
+Envoyez une notification à chaque fenêtre LeapMux ouverte. Lorsque la fenêtre est masquée, vous recevez aussi une notification de bureau, si vous avez activé **Desktop notifications** :
+
+```sh
+npm test; leapmux notify "Tests are done" --body "Exit code $?"
+```
+
+Placez un onglet au premier plan dans chaque fenêtre ouverte avec `leapmux tab reveal <tab>`.
+
+Pour remettre un rapport ou un fichier à l’utilisateur, publiez un [artifact](/docs/workspace/artifacts/).
+
+## En cas de problème {#if-something-goes-wrong}
+
+- **Le shell ne trouve pas `leapmux` :** la machine exécute la version `.AppImage`, ou le profil de votre shell a remplacé le `PATH`. Dans le second cas, exécutez `"$LEAPMUX_CONTROL_CLI"`, qui contient le chemin complet de la commande.
+- **Un autre `leapmux` s’exécute en premier :** cela ne pose aucun problème. Lorsque votre profil place une autre version en tête du `PATH`, ce programme transmet la commande à la version de l’onglet. Définissez `LEAPMUX_NO_CONTROL_HANDOFF=1` pour empêcher ce comportement.
+- **« no Hub selected » :** la commande exige [votre propre authentification](#what-a-tab-cannot-do).
+- **« not allowed for delegation tokens » :** les identifiants des onglets n’autorisent pas cette commande. Exécutez-la dans un shell en dehors de LeapMux, ou effectuez l’action dans l’application.
+
+## Pages associées {#related}
+
+- [Attendre des agents, des terminaux et des événements](/docs/cli/waits-and-events/) : laissez un script ou un agent attendre d’autres agents.
+- [Laisser un agent utiliser le navigateur](/docs/cli/agent-browser/) : ouvrez et vérifiez une page depuis un onglet.
+- [Ouvrir un onglet](/docs/workspace/open-a-tab/#open-a-child-tab) : onglets parents et onglets enfants dans l’application.

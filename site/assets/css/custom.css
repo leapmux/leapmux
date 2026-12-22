@@ -1000,3 +1000,76 @@ article > main#content > div:first-child:not(.content) > div:last-child {
   margin-top: 2rem;
   --lm-actions-justify: center;
 }
+
+/* The links to the previous and the next page: a long title breaks inside a word. */
+main > div > a[title] {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  hyphens: auto;
+}
+
+/*
+  Korean separates words with spaces, but a browser breaks a Korean line after
+  any syllable by default. Break at a space, and inside a word only when the
+  word is wider than its container.
+*/
+:lang(ko) body {
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+/*
+  A German title can be one word that is wider than a phone, such as
+  "Konfigurationsreferenz". It gets a hyphen there. A browser without a German
+  dictionary breaks it without one.
+*/
+@media (max-width: 639.98px) {
+  :lang(de) h1:not(.lm-hero-title) {
+    -webkit-hyphens: auto;
+    hyphens: auto;
+    hyphenate-limit-chars: 16;
+    overflow-wrap: break-word;
+  }
+}
+
+/*
+  Japanese and Chinese have no spaces between words, so running text breaks after
+  any character. A line of Japanese must not start with a small kana or with "ー".
+  A short text looks broken when the break splits a word. A browser that can find
+  the phrases of Japanese breaks between them, and inside one only when it is wider
+  than its container. assets/js/japanese-phrases.js does the same for the others.
+*/
+:lang(ja) body {
+  line-break: strict;
+}
+
+:lang(ja) :is(h1, h2, h3, h4, button, [role="tab"], .lm-hero p, .lm-hero li) {
+  word-break: auto-phrase;
+  overflow-wrap: anywhere;
+}
+
+/* The slogan is short enough for one line of a wide screen, but its two clauses read better on two. */
+:lang(ko) .lm-hero-title {
+  max-width: 15ch;
+}
+
+/* A button is a flex container, in which a <wbr> would split the label into columns. So its label breaks at a mark only. */
+:lang(ja) :is(.lm-btn-primary, .lm-btn-secondary) {
+  word-break: keep-all;
+}
+
+/*
+  The headline of the landing page has two clauses in Japanese and Chinese, and
+  breaks only between them, at the <wbr> of home/hero.html. The size lets the
+  longer one, ten characters, fit on one line of a phone. It grows with the
+  screen as the size in home.css does, and stays about a tenth smaller, because
+  these characters fill the height of the line and look larger than Latin
+  letters of the same size.
+*/
+:lang(ja) .lm-hero-title,
+:lang(zh) .lm-hero-title {
+  font-size: clamp(min(8.4vw, 2.25rem), 5.5vw, 4rem);
+  line-height: 1.15;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}

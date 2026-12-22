@@ -1,6 +1,6 @@
 ---
 title: "Fix Artifact Problems"
-description: "What to do when an agent cannot publish an artifact, a table shows an error, a revision link does not open, or an HTML preview does not run."
+description: "What to do when an agent cannot publish an artifact, a table shows an error, a link to a version does not open, or an HTML preview does not run."
 type: docs
 weight: 6
 ---
@@ -46,7 +46,7 @@ A CSV or TSV artifact shows an error with a record number and a field number.
 
 **Fix:** Correct the row that the message gives, and publish the file again. To see the exact file, click **Download Original**.
 
-## A revision link does not open
+## A link to a version does not open {#a-revision-link-does-not-open}
 
 LeapMux shows **Cannot open the artifact link**.
 

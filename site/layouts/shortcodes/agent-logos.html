@@ -1,7 +1,7 @@
 {{- $providers := partialCached "agent-providers.html" . -}}
 <div class="provider-logos">
   {{- range $provider := $providers -}}
-    <a class="provider-link" href="/agents/{{ $provider.id }}/">
+    <a class="provider-link" href="{{ $url := printf "/agents/%s/" $provider.id }}{{ partialCached "page-url.html" $url $url }}">
       {{- partial "provider-icon.html" (dict "provider" $provider "size" 64 "alt" $provider.label) -}}
       <span class="provider-hover-label" aria-hidden="true">{{ $provider.label }}</span>
     </a>

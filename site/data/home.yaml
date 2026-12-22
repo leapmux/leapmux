@@ -51,21 +51,7 @@ hero:
     at your own pace.
   # The download buttons and the quick-start link come from
   # layouts/_partials/download-actions.html, as on every page that offers them.
-  meta:
-    - "macOS, Linux, Windows, and any browser"
-    - "End-to-end encrypted"
-    - "Bring your own agent subscriptions"
-    - "Source-available under FSL-1.1-ALv2"
-  proof:
-    # Rendered as: Built by <name>, the creator of <project> and <project>.
-    name: "Trustin Lee"
-    href: "https://github.com/trustin"
-    projects:
-      - name: "Netty"
-        href: "https://netty.io/"
-      - name: "Armeria"
-        href: "https://armeria.dev/"
-  # How many agent logos the hero shows before the "+N more" link. The logos
+  # How many agent logos the hero shows before the link to all agents. The logos
   # are the first providers of the feature matrix, in its order. The matrix
   # excerpt of the `matrix` item below shows the same agents as its columns.
   featured_agents: 7
@@ -154,8 +140,8 @@ differences:
       title: "Steer an agent without waiting for it"
       body: >-
         Send the next prompt while the agent still works. Each prompt waits in a queue
-        that you can reorder, pause, or schedule for later. When the agent goes the wrong
-        way, steer the running turn with a new instruction.
+        that you can reorder and pause, and you can schedule a prompt for later. When the
+        agent goes the wrong way, steer the running turn with a new instruction.
       points:
         - "Queue, reorder, and edit follow-up prompts"
         - "Pause the queue, or schedule a prompt for a later time"
@@ -176,7 +162,7 @@ differences:
       points:
         - "Point at a mark to preview it, scroll the wheel to the next one, and click to jump"
         - "Open the outline to list only prompts, items that need you, errors, or reports"
-        - "Go back to the place that you left with **Back**, or read the new messages with **New since**"
+        - "With **Go Back in Chat**, go back to the place that you left. With **New since**, read the new messages"
       link:
         label: "How transcript navigation works"
         href: "/docs/agents/transcript-navigation/"
@@ -271,9 +257,9 @@ run_modes:
     - key: "distributed"
       title: "Across several machines"
       body: >-
-        Run the relay server once. On each machine that runs agents, run the command below
+        Run one relay server. On each machine that runs agents, run the command below
         and then `leapmux daemon worker start`. Every machine connects out to the relay
-        server, so you open no inbound port on it.
+        server, so you open no inbound port on the machine.
       command: "worker-register"
       link:
         label: "Set up a relay server"
@@ -304,7 +290,7 @@ comparison:
   rows:
     - label: "Agent interface"
       cells:
-        - "One chat interface for every supported agent, with diffs and permission prompts"
+        - "One chat interface for every supported agent, with diffs and approval prompts"
         - "The terminal of each agent"
         - "A chat interface or a terminal, by product"
     - label: "Number of agents"

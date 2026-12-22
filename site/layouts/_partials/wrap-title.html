@@ -1,0 +1,67 @@
+{{- /*
+  Returns the lines of a title for the social preview card (og-image.html), each
+  at most `max` wide (text-width.html).
+
+  A line breaks at a space. Japanese and Chinese have no spaces between words,
+  so the partial takes a change of the script as the end of a word. A Japanese
+  word keeps the hiragana behind it, as in "使用量を". Rules for the languages
+  that are not written in Latin letters:
+  - A clause that ends in "、", "，", or "。" starts a new line when it does not
+    fit on the line.
+  - Latin words with spaces between them stay together, such as "Claude Code".
+  - A run of Chinese characters that is wider than a line breaks after any
+    character.
+  A line never starts with a closing mark and never ends with an opening one. A
+  single word that is wider than `max` keeps its own line.
+
+  Params (dict):
+    title: the title
+    max:   the greatest width of a line, in the unit of text-width.html
+*/ -}}
+{{- $max := .max -}}
+{{- $hiragana := `[\x{3041}-\x{309F}]` -}}
+{{- $open := `[\x{300C}\x{300E}\x{3010}\x{FF08}]` -}}
+{{- $close := `[\x{3001}\x{3002}\x{300D}\x{300F}\x{3011}\x{30FB}\x{FF01}\x{FF09}\x{FF0C}\x{FF1A}\x{FF1B}\x{FF1F}]` -}}
+{{- $latin := `[^\s\x{2E80}-\x{9FFF}\x{F900}-\x{FAFF}\x{FF00}-\x{FFEF}]+` -}}
+{{- if findRE `^(?:ko|ja|zh)` site.Language.Lang 1 -}}
+  {{- $latin = printf `(?:[!-~]+(?: [!-~]+)*%s|[!-~]+(?: [!-~]+)*|%s)` $latin $latin -}}
+{{- end -}}
+{{- $word := printf `%s*(?:[\x{30A0}-\x{30FF}]+|[\x{4E00}-\x{9FFF}\x{3005}]+|%s)%s*%s*|%s+%s*|\s+|.` $open $latin $hiragana $close $hiragana $close -}}
+{{- $lines := slice -}}
+{{- $line := "" -}}
+{{- $width := 0 -}}
+{{- range $clause := findRE `[^\x{3001}\x{3002}\x{FF0C}]+[\x{3001}\x{3002}\x{FF0C}]*` .title -}}
+  {{- if and (findRE `[\x{3001}\x{3002}\x{FF0C}]$` $line 1) (gt (add $width (partial "text-width.html" $clause)) $max) -}}
+    {{- $lines = $lines | append $line -}}
+    {{- $line = "" -}}
+    {{- $width = 0 -}}
+  {{- end -}}
+  {{- $tokens := slice -}}
+  {{- range $token := findRE $word $clause -}}
+    {{- if and (gt (partial "text-width.html" $token) $max) (findRE `[\x{4E00}-\x{9FFF}]{2}` $token 1) -}}
+      {{- $tokens = $tokens | append (findRE (printf `%s*.%s*` $open $close) $token) -}}
+    {{- else -}}
+      {{- $tokens = $tokens | append $token -}}
+    {{- end -}}
+  {{- end -}}
+  {{- range $token := $tokens -}}
+    {{- $size := partial "text-width.html" $token -}}
+    {{- if findRE `^\s+$` $token 1 -}}
+      {{- if $line -}}
+        {{- $line = printf "%s " $line -}}
+        {{- $width = add $width 10 -}}
+      {{- end -}}
+    {{- else if and $line (gt (add $width $size) $max) -}}
+      {{- $lines = $lines | append (strings.TrimSpace $line) -}}
+      {{- $line = $token -}}
+      {{- $width = $size -}}
+    {{- else -}}
+      {{- $line = printf "%s%s" $line $token -}}
+      {{- $width = add $width $size -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- with strings.TrimSpace $line -}}
+  {{- $lines = $lines | append . -}}
+{{- end -}}
+{{- return $lines -}}

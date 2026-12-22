@@ -62,7 +62,7 @@ To skip the question, give the answer in the command:
 leapmux daemon hub start --startup=boot
 ```
 
-A locked screen or a disconnected remote desktop does not stop login startup.
+With login startup, LeapMux continues to run when you lock the screen or disconnect a remote desktop.
 
 On Windows, LeapMux asks for the password of your Windows account, because Windows needs it to start LeapMux in the background. LeapMux gives the password to Windows and does not save it. Windows can also ask for administrator rights.
 
@@ -96,7 +96,7 @@ The first line shows the state, such as `Hub: Running` or `Hub: Failed`. `Full l
 leapmux daemon hub logs -n 200
 ```
 
-`logs` prints the last lines of the current start or the last one, 100 by default. Older logs are in `~/.local/state/leapmux/<mode>/logs/`, one for each start. LeapMux keeps the last ten starts. For each start, it keeps at most 12 MiB, so a Hub that runs for months loses its oldest lines.
+`logs` prints the last lines of the current start, 100 by default. When LeapMux does not run, it prints those of the last start. Older logs are in `~/.local/state/leapmux/<mode>/logs/`, one for each start. LeapMux keeps the current start and the ten before it. For each start, it keeps at most 12 MiB, so a Hub that runs for months loses its oldest lines.
 
 ## After a crash
 
@@ -163,7 +163,7 @@ leapmux daemon worker start --startup=boot --yes
 ```
 
 - `--yes` accepts the service. It does not give `sudo` or Windows a password. A person must type it, for example over `ssh -t`.
-- `--timeout` changes how long a command waits: 1 minute for `start`, 3 minutes for `stop`, 4 minutes for `restart`, and 3 seconds for `status`. After the time, LeapMux can still continue to start or stop. Run `status` before you try again.
+- `--timeout` changes how long a command waits. By default, it is 1 minute for `start`, 3 minutes for `stop`, 4 minutes for `restart`, and 3 seconds for `status`. After the time, LeapMux can still continue to start or stop. Run `status` before you try again.
 - The operating system ends LeapMux by force when a shutdown takes more than 3 minutes.
 
 ## Move the data directory
@@ -190,7 +190,7 @@ You can move an instance to another path on the same machine, for example to a l
    data_dir: /srv/leapmux/hub
    ```
 
-4. Start the service. It asks its questions again, because the saved settings belong to the old path:
+4. Start the service. The command asks its questions again, because the saved settings belong to the old path:
 
    ```bash
    leapmux daemon hub start

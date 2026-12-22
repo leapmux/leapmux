@@ -10,6 +10,12 @@
   processed image, so calling this from both opengraph.html and
   twitter_cards.html is cheap.
 
+  Each language has its own cards. Hugo draws a text with one font and has no
+  fallback for a missing glyph, so `params.card_font` of the language gives a
+  font that holds the script of the language and the Latin letters. `task
+  test-site` fails for a title with a character that the font lacks. Hugo reads
+  the font from assets/fonts/ and never from the computer that builds the site.
+
   The card of the home page shows the product in place of the icon: the
   headline of data/home.yaml on the left, and the screenshot that
   `seo.card_screenshot` gives on the right. The screenshot continues past the
@@ -38,22 +44,27 @@
   {{- $base := resources.Get "og/base.png" -}}
   {{- $icon := (resources.Get "og/icon.png").Resize "240x240" -}}
   {{- $fontBold := resources.Get "fonts/Inter-Bold.ttf" -}}
+  {{- $fontTitle := resources.Get site.Params.card_font -}}
+  {{- if not $fontTitle -}}
+    {{- errorf "og-image.html: hugo.yaml gives the card font %q, and assets/ has no such file" site.Params.card_font -}}
+  {{- end -}}
   {{- $fontReg := resources.Get "fonts/Inter-Regular.ttf" -}}
 
   {{- /* Title, footer URL (path-aware), and title type size. */ -}}
   {{- $title := .Title | default .Site.Title -}}
-  {{- $url := "leapmux.dev" -}}
+  {{- $url := printf "leapmux.dev%s" site.LanguagePrefix -}}
   {{- $titleSize := 68 -}}
-  {{- $maxChars := 18 -}}
+  {{- /* The greatest width of a line, in tenths of a Latin letter (text-width.html). */ -}}
+  {{- $maxWidth := 180 -}}
   {{- /* The picture on the right, and its position. The icon is the default. */ -}}
   {{- $picture := $icon -}}
   {{- $pictureX := 860 -}}
   {{- $pictureY := 195 -}}
   {{- if .IsHome -}}
-    {{- $home := hugo.Data.home -}}
+    {{- $home := partialCached "site-data.html" "home" "home" -}}
     {{- $title = $home.hero.headline -}}
     {{- $titleSize = 46 -}}
-    {{- $maxChars = 17 -}}
+    {{- $maxWidth = 170 -}}
     {{- $screenshotPath := printf "images/docs/%s-dark.png" $home.seo.card_screenshot -}}
     {{- $screenshot := resources.Get $screenshotPath -}}
     {{- if not $screenshot -}}
@@ -62,37 +73,32 @@
     {{- $picture = $screenshot.Resize "760x" -}}
     {{- $pictureX = 580 -}}
     {{- $pictureY = int (div (sub 630 $picture.Height) 2) -}}
-  {{- else if hasPrefix .RelPermalink "/docs/" -}}
-    {{- $seg := index (split (strings.TrimPrefix "/docs/" .RelPermalink) "/") 0 -}}
-    {{- $url = "leapmux.dev/docs" -}}
-    {{- if $seg -}}{{- $url = printf "leapmux.dev/docs/%s" $seg -}}{{- end -}}
   {{- else -}}
-    {{- $seg := index (split (strings.TrimPrefix "/" .RelPermalink) "/") 0 -}}
-    {{- if $seg -}}{{- $url = printf "leapmux.dev/%s" $seg -}}{{- end -}}
+    {{- /* The section of the page, after the prefix of the language: "docs" and its first directory, or the first directory. */ -}}
+    {{- $segments := split (strings.Trim (strings.TrimPrefix site.LanguagePrefix .RelPermalink) "/") "/" -}}
+    {{- $count := cond (eq (index $segments 0) "docs") 2 1 -}}
+    {{- $url = printf "leapmux.dev%s/%s" site.LanguagePrefix (delimit (first $count $segments) "/") -}}
   {{- end -}}
 
-  {{- /* Wrap the title. One line if it fits; otherwise, if it has an " & ",
-         break right after the ampersand (so "Security & Authentication" breaks
-         cleanly); else greedy-wrap word by word without prepending blank lines
-         when a single token exceeds $maxChars. */ -}}
-  {{- $lines := slice -}}
+  {{- /* Wrap the title. A title with one " & " that does not fit on one line
+         breaks right after the ampersand (so "Security & Authentication" breaks
+         cleanly). A title that needs more than four lines, or that has a word
+         wider than the line, gets a smaller type. */ -}}
+  {{- $lines := partial "wrap-title.html" (dict "title" $title "max" $maxWidth) -}}
   {{- $amp := split $title " & " -}}
-  {{- if le (len $title) $maxChars -}}
-    {{- $lines = slice $title -}}
-  {{- else if and (eq (len $amp) 2) (le (len (printf "%s &" (index $amp 0))) $maxChars) (le (len (index $amp 1)) $maxChars) -}}
-    {{- $lines = slice (printf "%s &" (index $amp 0)) (index $amp 1) -}}
-  {{- else -}}
-    {{- $cur := "" -}}
-    {{- range $w := split $title " " -}}
-      {{- $try := cond (eq $cur "") $w (printf "%s %s" $cur $w) -}}
-      {{- if or (eq $cur "") (le (len $try) $maxChars) -}}
-        {{- $cur = $try -}}
-      {{- else -}}
-        {{- $lines = $lines | append $cur -}}
-        {{- $cur = $w -}}
-      {{- end -}}
+  {{- if and (gt (len $lines) 1) (eq (len $amp) 2) -}}
+    {{- $halves := slice (printf "%s &" (index $amp 0)) (index $amp 1) -}}
+    {{- if and (le (partial "text-width.html" (index $halves 0)) $maxWidth) (le (partial "text-width.html" (index $halves 1)) $maxWidth) -}}
+      {{- $lines = $halves -}}
     {{- end -}}
-    {{- if ne $cur "" -}}{{- $lines = $lines | append $cur -}}{{- end -}}
+  {{- end -}}
+  {{- $longest := 0 -}}
+  {{- range $lines -}}
+    {{- $longest = math.Max $longest (partial "text-width.html" .) -}}
+  {{- end -}}
+  {{- if or (gt (len $lines) 4) (gt $longest (add $maxWidth 20)) -}}
+    {{- $titleSize = int (mul $titleSize 0.72) -}}
+    {{- $lines = partial "wrap-title.html" (dict "title" $title "max" (int (div $maxWidth 0.72))) -}}
   {{- end -}}
   {{- $wrapped := delimit $lines "\n" -}}
 
@@ -120,7 +126,7 @@
         (images.Text "LeapMux" (dict
           "x" 80 "y" 72 "size" 32 "color" $nameColor "font" $fontBold "linespacing" 4))
         (images.Text $wrapped (dict
-          "x" 80 "y" $titleY "size" $titleSize "color" $titleColor "font" $fontBold "linespacing" $lineSpacing))
+          "x" 80 "y" $titleY "size" $titleSize "color" $titleColor "font" $fontTitle "linespacing" $lineSpacing))
         (images.Text $url (dict
           "x" 80 "y" 556 "size" 26 "color" $urlColor "font" $fontReg "linespacing" 4)) -}}
 

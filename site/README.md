@@ -91,6 +91,8 @@ site/
 │   ├── download/       # /download/: text below the generated download cards
 │   ├── changelog/      # /changelog/
 │   └── privacy.md      # /privacy/
+├── translations/       # The translated pages, the glossary, and english-only.yaml
+├── i18n/               # <language>.yaml: the translations of every other text. <language>.yml: the texts of the theme
 ├── data/               # The text and the facts that the layouts render
 ├── layouts/            # The home, download, and agent layouts, partials, shortcodes
 ├── assets/             # Stylesheets and scripts, one file for each concern
@@ -104,6 +106,45 @@ directory with front matter that sets `title`, `type: docs`, and a `weight`
 Internal links use absolute paths, e.g. `[Configuration](/docs/self-hosting/configuration/)`.
 If you move or rename a page, update every inbound link (the project is
 pre-release: old URLs are not kept working).
+
+## Translations
+
+English is the source. The other languages are under `languages` in
+`hugo.yaml`, and one with `disabled: true` does not build.
+
+- **Pages.** The translation of `content/<page>` is
+  `translations/<language>/<page>`. Its field `source_blob` is the Git blob ID
+  of the English page that it translates, so a later change is visible with
+  `git diff`. Translations are outside `content/`, because the app takes its
+  tips from every page there.
+- **Every other text.** A layout passes each English text to the partial
+  `t.html`, and `site-data.html` returns a file of `data/` in the language of
+  the page. Both look the English text up in `i18n/<language>.yaml`. A script
+  shows a text through `text('…')` or `siteText('…')`, and
+  `data/script_text.yaml` lists these texts. Never write a visible text into a
+  layout or a script without one of these.
+- **The texts of the theme.** Hextra translates its own texts, such as the search
+  box. `i18n/<language>.yml` replaces one that reads badly, and it holds all of
+  them for a language that Hextra does not have, such as Brazilian Portuguese.
+- **English only.** `translations/english-only.yaml` lists the pages that no
+  language translates. Each language shows them in its sidebar, with a link to
+  the English page. `llms.txt`, the release indexes, and `security.txt` exist in
+  English only.
+- **Links.** A Markdown link and the partial `page-url.html` lead to the page in
+  the language of the reader, and to the English page when no translation exists.
+- **Line breaks in Japanese and Chinese.** These languages have no spaces between
+  words. `custom.css` asks the browser to break a short Japanese text between
+  phrases (`word-break: auto-phrase`). Safari and Firefox do not support this,
+  so `assets/js/japanese-phrases.js` puts a `<wbr>` between the phrases there.
+- **Social cards.** Each page has a card in its own language. Hugo draws the
+  title with one font and never uses a font of the computer, so `card_font`
+  gives a font under `assets/fonts/` that holds the script. The Noto fonts there
+  are subsets with the common characters of each language.
+
+`task test-site` compares every translation with English in about a second. The
+CI job `site-translations` runs it, and no other job waits for it: the skill
+`translate-site` (`.agents/skills/translate-site/SKILL.md`) updates the
+translations after a change.
 
 ## The home page
 
@@ -235,6 +276,9 @@ anchors. Each concern has its own module beside it, with its own test:
 - `verify-site-security.mjs`: security.txt, the CDN integrity, and the
   immutable assets
 - `built-site.mjs`: the helpers that every module reads
+
+`task test-site` compares the translations with English. It reads only sources
+and is no part of `task site`, so a stale translation never stops a deployment.
 
 `bun test scripts/site-prose.test.mjs` checks the text itself: it rejects the
 words that [WRITING.md](WRITING.md) lists, and it compares each bold UI label

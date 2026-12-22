@@ -133,7 +133,7 @@ A client trusts the keys of a Worker at the first contact, after the signature a
 
 A desktop tunnel uses the keys of the app. It keeps the key that it started with, and it stops when the Hub announces another one.
 
-[Your Machines](/docs/machines/workers/) has the steps to compare a changed key and to remove a saved one.
+[Your Machines (Workers)](/docs/machines/workers/) has the steps to compare a changed key and to remove a saved one.
 
 ## Conformance
 

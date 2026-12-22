@@ -142,7 +142,7 @@ Run these checks on the computer where the service or the container runs. `<mode
 | [LeapMux does not run after a reboot or a crash](/docs/troubleshooting/services-and-containers/#leapmux-does-not-run-after-a-reboot-or-a-crash) | `leapmux daemon <mode> status` |
 | [The service does not start after you changed your Windows password](/docs/troubleshooting/services-and-containers/#windows-refuses-the-password) | `leapmux daemon <mode> status` |
 | ["the data directory … belongs to …"](/docs/troubleshooting/services-and-containers/#the-data-directory--belongs-to-) | `leapmux daemon <mode> status --data-dir <path>` |
-| [Port 4327 is in use](/docs/troubleshooting/services-and-containers/#address-already-in-use) | `lsof -nP -iTCP:4327` on macOS and Linux, or `netstat -ano` on Windows |
+| [Port 4327 is in use](/docs/troubleshooting/services-and-containers/#address-already-in-use) | `sudo lsof -nP -iTCP:4327` on macOS and Linux, or `netstat -ano` on Windows |
 | [Another computer or a phone cannot open LeapMux](/docs/troubleshooting/services-and-containers/#another-computer-cannot-open-leapmux) | `leapmux daemon <mode> status` shows the address. An address with `127.0.0.1` works only on the same computer. |
 | [A container stops immediately, or cannot write its data](/docs/troubleshooting/services-and-containers/#a-container-stops-immediately) | `docker logs <container>` |
 

@@ -123,18 +123,17 @@ function heroAgentErrors(document, providers) {
     if (darkIcon && darkIcon.getAttribute('src') !== `/icons/agents/dark/${provider.id}.svg`)
       errors.push(`${label} has a mismatched dark icon`)
   }
-  // The hero states how many agents its logos leave out, unless the logos show every agent.
-  const rest = Array.from(document.querySelectorAll('[data-agent-provider-rest-count]'))
-  const expectedRest = Math.max(providers.length - links.length, 0)
-  if (expectedRest === 0) {
-    if (rest.length > 0)
-      errors.push('the hero must not count more agents, because its logos show every agent')
+  // The hero links to all agents, unless its logos show every agent.
+  const all = Array.from(document.querySelectorAll('.lm-hero-agents-more'))
+  if (links.length >= providers.length) {
+    if (all.length > 0)
+      errors.push('the hero must not link to all agents, because its logos show every agent')
   }
-  else if (rest.length !== 1 || rest[0].textContent.trim() !== String(expectedRest)) {
-    errors.push(`the hero must state once that ${expectedRest} more agents exist`)
+  else if (all.length !== 1 || all[0].querySelector('[data-agent-provider-count]')?.textContent.trim() !== String(providers.length)) {
+    errors.push(`the hero must link once to all ${providers.length} agents`)
   }
-  else if (rest[0].closest('a')?.getAttribute('href') !== '/agents/') {
-    errors.push('the count of the other agents must link to /agents/')
+  else if (all[0].getAttribute('href') !== '/agents/') {
+    errors.push('the link to all agents must lead to /agents/')
   }
   return errors
 }

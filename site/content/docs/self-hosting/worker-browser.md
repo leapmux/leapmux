@@ -121,7 +121,7 @@ After a crash, the browser starts again only when somebody uses a tab.
 
 On macOS, a user can show a page in a window on the display of the machine. The setting `--browser-window` has three values:
 
-- `auto`, the default, offers the window for LeapMux Desktop and for solo mode, but not for a standalone Worker.
+- `auto`, the default, offers the window for LeapMux Desktop and for the solo and dev modes, but not for a standalone Worker.
 - `on` offers it for each Worker.
 - `off` never offers it.
 

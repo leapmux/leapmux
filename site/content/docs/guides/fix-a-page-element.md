@@ -75,7 +75,7 @@ The file must be in the folder of the browser tab, and not in `node_modules`. Th
 
 ## If something goes wrong
 
-- **The box shows no source line:** The page is not a development build, or its framework [needs a plug-in](#when-the-source-line-appears). The agent can still find the element by its name and its HTML.
+- **The box shows no source line:** The page is not a development build, or its framework [needs a plugin](#when-the-source-line-appears). The agent can still find the element by its name and its HTML.
 - **The page does not open:** Make sure that the dev server runs on the same machine as the browser. Leave **URL** empty, and click **Open** to see the servers on that machine.
 - **The page ignores your clicks:** An agent controls it. Click **Take Control**.
 

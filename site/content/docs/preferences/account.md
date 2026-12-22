@@ -90,7 +90,7 @@ You can recover your account only through a confirmed address. **Preferences →
 Did you forget to sign out on another computer? Open Preferences → Account → Sessions and click Sign Out there.
 {{< /tip-of-the-day >}}
 
-Open **Preferences → Account**. **Sessions** shows each browser and each LeapMux Desktop that is signed in to your account. For each one you see the last use, the sign-in, the end without further use, and the address from which it signed in. The mark **This session** shows the one that you use now.
+Open **Preferences → Account**. **Sessions** shows each browser and each LeapMux Desktop that is signed in to your account. For each one you see when it was used last, when it signed in, when it ends if you do not use it again, and the address from which it signed in. The mark **This session** shows the one that you use now.
 
 - **Sign Out** ends one session.
 - **Sign Out All Others** ends every session except your own. Your connected apps keep their access.

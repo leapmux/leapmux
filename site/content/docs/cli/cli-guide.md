@@ -150,9 +150,9 @@ Four checks protect your work from a wrong command. The error message tells you 
 | Close the last tab of a worktree, or of a branch with changes that exist nowhere else | 2 | `--worktree keep`, `push`, or `discard` |
 | Delete commits that exist nowhere else, or a worktree with uncommitted changes | 5, or 2 for `--worktree discard` | `--force` |
 
-- `keep` leaves the files and the branch as they are. `push` commits and pushes them first. `discard` deletes the worktree and its branch. [Close and Delete Worktrees](/docs/workspace/close-and-delete-worktrees/) explains the choice.
+- `keep` leaves the files and the branch as they are. `push` first pushes the last commit of the branch. It does not commit your changes, and they stay in the files. `discard` deletes the worktree and its branch. [Close and Delete Worktrees](/docs/workspace/close-and-delete-worktrees/) explains the choice.
 - `git branch delete`, `worktree remove`, and `--worktree discard` print the commit ID that the deleted branch had, and the command that restores the branch.
-- When you close a tab, its child tabs close with it, also on other machines. Only `--worktree keep` works there.
+- When you close a tab, its child tabs close with it, also on other machines. A command that also closes child tabs accepts only `--worktree keep`.
 
 In a tab, a command that only reads uses the tab itself when you give no target. A command that changes an agent, a terminal, a tab, a tile, or a workspace always needs a target.
 

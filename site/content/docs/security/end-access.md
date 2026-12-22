@@ -47,7 +47,7 @@ The disk of a stolen Worker holds conversations and terminal output without encr
 | One Worker | **Deregister…** in the menu of the machine | `leapmux worker deregister <worker>` |
 | One browser of another user | | `leapmux admin session revoke <session>` |
 | All browsers and apps of a user | | `leapmux admin session revoke-user <user>` |
-| All of that, and all passkeys of the user | | `leapmux admin user reset-password <user>` |
+| All browsers, apps, and passkeys of a user | | `leapmux admin user reset-password <user>` |
 | Every credential on the Hub | | [Rotate the pepper](/docs/security/encryption-and-data/#end-every-credential-at-once) |
 
 The end is immediate. The Hub also closes every open connection of that credential, so an app cannot continue to read through a channel that it opened before. A change that `leapmux recover` makes reaches a running Hub within a few seconds.

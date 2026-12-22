@@ -9,6 +9,7 @@ import { downloadResolvedSvgBlob } from '../lib/mermaidSvgExport'
 import { nextRovingValue } from '../lib/rovingFocus'
 import { MERMAID_CARD_ICONS } from './mermaidIcons'
 import { createPanZoomDialog } from './panZoomDialog'
+import { siteText } from './siteText'
 
 declare global {
   interface Window {
@@ -62,8 +63,8 @@ function resetCopyButton(slot: CopyTimerSlot): void {
     slot.timerId = undefined
   }
   slot.button.innerHTML = MERMAID_CARD_ICONS.copy
-  slot.button.setAttribute('aria-label', 'Copy Source')
-  slot.button.setAttribute('title', 'Copy Source')
+  slot.button.setAttribute('aria-label', siteText('Copy Source'))
+  slot.button.setAttribute('title', siteText('Copy Source'))
   slot.button.classList.remove('is-copied')
 }
 
@@ -73,8 +74,8 @@ function markCopyButtonCopied(slot: CopyTimerSlot, isStale: () => boolean): void
   if (slot.timerId !== undefined)
     clearTimeout(slot.timerId)
   slot.button.innerHTML = MERMAID_CARD_ICONS.check
-  slot.button.setAttribute('aria-label', 'Copied')
-  slot.button.setAttribute('title', 'Copied')
+  slot.button.setAttribute('aria-label', siteText('Copied'))
+  slot.button.setAttribute('title', siteText('Copied'))
   slot.button.classList.add('is-copied')
   slot.timerId = setTimeout(() => {
     slot.timerId = undefined
@@ -400,7 +401,7 @@ export function initSiteMermaidCards(
       if (disposed)
         return
       if (!record.source.trim()) {
-        applyCardError(record, 'Could not render diagram: Mermaid source is empty.')
+        applyCardError(record, siteText('Could not render diagram: {reason}').replace('{reason}', siteText('Mermaid source is empty.')))
         continue
       }
       try {
@@ -449,8 +450,8 @@ export function initSiteMermaidCards(
           return
         const detail = err instanceof Error && err.message
           ? err.message
-          : 'Unable to render Mermaid diagram.'
-        applyCardError(record, `Could not render diagram: ${detail}`)
+          : siteText('Unable to render Mermaid diagram.')
+        applyCardError(record, siteText('Could not render diagram: {reason}').replace('{reason}', () => detail))
       }
     }
   }

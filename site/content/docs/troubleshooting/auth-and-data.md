@@ -53,7 +53,7 @@ The administrator can also confirm the address: `leapmux admin user update <user
 | --- | --- | --- |
 | **Passkey** is disabled and mentions a secure page | The address starts with `http://`. | Open the Hub with `https://`, or at `http://localhost`. |
 | **Passkey** is missing, or the message is `origin is not allowed for passkey ceremonies` | You opened the Hub at another address than the one in `public_url`. | Open the Hub at that address. If the setting is wrong, the administrator corrects it: `leapmux admin settings set public_url https://hub.example.com`. |
-| **Passkey** is missing, and the address is an IP address | Passkeys need a name. This includes `127.0.0.1`. | Give the Hub a host name. On your own computer, use `http://localhost:<port>`. |
+| **Passkey** is missing, and the address is an IP address | Passkeys need a host name, and `127.0.0.1` is an IP address too. | Give the Hub a host name. On your own computer, use `http://localhost:<port>`. |
 | **Passkey** is missing in LeapMux Desktop | The desktop app cannot use passkeys. | Click **Sign In with Your Browser**. |
 | **Passkey** is missing in solo mode | Solo mode has only a password. | Use the password. |
 
@@ -80,7 +80,7 @@ A restart of the Hub ends every sign-in that is not complete. Start again from t
 LeapMux asks before a sensitive action, and one answer is valid for {{< duration elevation-window >}}. If it does not accept any answer, your account has nothing to verify with.
 
 - **"This account has nothing to verify with yet":** Sign out, and sign in again. Within {{< duration fresh-authentication-window >}}, open **Preferences → Account**, and set a password. Your email address must be verified, or your account must have a linked provider.
-- **"Your passkey is the only thing this account can verify with":** This page cannot use passkeys. Follow the table in [The passkey option is missing or disabled](#the-passkey-option-is-missing-or-disabled). A linked provider does not help while you have a passkey.
+- **"Your passkey is the only thing this account can verify with":** The page that you opened cannot use passkeys. Follow the table in [The passkey option is missing or disabled](#the-passkey-option-is-missing-or-disabled). A linked provider does not help while you have a passkey.
 
 ## `leapmux auth login` opens a page that does not load
 
@@ -111,9 +111,9 @@ leapmux auth login --hub <url> --scope "<permissions>"
 **For another app,** look at its permissions in **Preferences → Apps → Connected apps**. Then start the sign-in of the app again, and allow the missing permission.
 
 - A permission that starts with `admin:` does nothing for an account that is not an administrator.
-- `the application owner disabled identity verification for this credential` means that this app may not do sensitive actions. The owner of the app can [allow it](/docs/self-hosting/app-authorization/#let-an-app-ask-for-elevation). For a hub-wide app, this is an administrator.
+- `the application owner disabled identity verification for this credential` means that this app may not do sensitive actions. The owner of the app can [allow it](/docs/self-hosting/app-authorization/#let-an-app-ask-for-elevation). For a Hub-wide app, this is an administrator.
 - `this credential cannot verify your identity` means that an app, a token for a script, or a tab may not do this action. Do it in your browser, or in a terminal outside LeapMux after `leapmux auth login`.
-- A command in a tab in LeapMux [may do less](/docs/cli/inside-a-tab/) than the same command in your own terminal.
+- A command in a tab in LeapMux [has fewer permissions](/docs/cli/inside-a-tab/) than the same command in your own terminal.
 
 ## An app lost its access (`invalid_grant`)
 

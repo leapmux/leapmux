@@ -18,7 +18,7 @@
   The partial ignores its context, so partialCached keeps one copy for its
   name, whatever the context of the call.
 */ -}}
-{{- $notes := hugo.Data.agent_notes | default dict -}}
+{{- $notes := partialCached "site-data.html" "agent_notes" "agent_notes" -}}
 {{- $modes := dict -}}
 {{- range partialCached "agent-providers.html" "providers" -}}
   {{- $permissions := (index $notes .id | default dict).permissions | default dict -}}

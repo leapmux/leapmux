@@ -1,0 +1,117 @@
+---
+title: "與代理程式聊天"
+description: "向編碼代理程式傳送訊息與檔案、停止回合、檢視工具呼叫與差異、追蹤目標與子代理程式，以及變更模型或推理強度。"
+type: docs
+weight: 2
+source_blob: 53a9f39d194e3c5067791fe44b4529aee0b11dbf
+---
+
+本頁說明如何向代理程式傳送訊息與檔案、如何停止代理程式、如何檢視其工作內容，以及如何變更其設定。
+
+{{< screenshot src="coding-agent-chat" alt="代理程式分頁，其中有 Go 檔案的差異，下方是測試命令，composer 上方是帶有 Deny 與 Allow 按鈕的核准要求，狀態列則顯示分支、模型、推理強度與模式" caption="代理程式變更了一個檔案，並在執行測試之前詢問您。" >}}
+
+## 傳送訊息 {#send-a-message}
+
+composer 是聊天下方的訊息輸入框。輸入訊息，然後按 `⌘Enter` / `Ctrl+Enter`，或按一下 **Send**。代理程式隨即開始一個回合，也就是從您的訊息到代理程式最後一則回覆之間的工作。
+
+- composer 會在您輸入時套用 Markdown 格式，例如 `**bold**`、清單與程式碼區塊。按 `Enter` 會換行。
+- 若要只按 `Enter` 就傳送訊息，請開啟 composer 的 **+** 選單，然後停用 **Send with ⌘⏎**（在 Windows 與 Linux 上為 **Send with Ctrl+⏎**）。[鍵盤快速鍵](/docs/preferences/keyboard-shortcuts/)列出 composer 的所有按鍵。
+- 以 `/` 開頭的訊息會執行代理程式的命令。有兩個命令適用於所有代理程式：`/clear` 會在同一個分頁中開始脈絡為空的新工作階段，`/compact` 則會要求代理程式摘要對話內容，以釋出脈絡空間。聊天會保留先前的訊息。
+
+您也可以在代理程式工作時傳送訊息。如需代理程式何時讀取該訊息的說明，請參閱[訊息的排隊、排程與引導](/docs/agents/input-queue/)。
+
+## 附加檔案 {#attach-files}
+
+使用下列其中一種方式：
+
+- 開啟 **+** 選單，然後選取 **Attach File…**。
+- 將圖片或檔案貼到 composer。
+- 將檔案拖曳到聊天上。
+
+一則訊息的文字與檔案合計最多 10 MiB，檔案最多 100 個。個別代理程式的上限可能更低。如果代理程式無法讀取某種類型的檔案，LeapMux 會告知您。[功能矩陣](/docs/reference/agent-feature-matrix/)列出哪些代理程式可以讀取文字檔、圖片、PDF 與其他檔案。
+
+### 代理程式如何讀取 PDF {#how-an-agent-reads-a-pdf}
+
+部分代理程式（例如 Codex）無法接收 PDF。對於這些代理程式，LeapMux 會將 PDF 儲存在代理程式所在的機器上，並將路徑提供給代理程式。代理程式接著會以自己的工具開啟檔案，並可能要求您授予權限。
+
+LeapMux 會將檔案儲存在 Git worktree 根目錄下的 `.leapmux/uploads/pdfs/`。若不在 Git 儲存庫中，則使用代理程式的工作目錄。
+
+- 同一個作業系統帳號的其他程式可以讀取該檔案。
+- LeapMux 會嘗試將該資料夾排除在 Git 之外。提交之前，請檢查已暫存的內容。
+- 關閉分頁後，檔案仍會保留。當沒有任何工作階段需要該檔案時，請將其刪除。如果先前的訊息指向已刪除的檔案，該訊息就會失效。
+
+## 停止代理程式 {#stop-the-agent}
+
+按一下 composer 中的 **Interrupt**。代理程式會停止目前的回合，聊天與已變更的檔案則維持原狀。當代理程式等待您核准時，同一個動作會以方形按鈕顯示在核准要求的角落。
+
+中斷也會暫停代理程式的佇列，讓等待中的訊息不會開始新的回合。此時 **Send** 按鈕會顯示為 **Queue**，新訊息也會等待。按一下 composer 上方的 **Resume**，即可傳送等待中的訊息。
+
+如果代理程式仍繼續工作，請再次按一下 **Interrupt**。如果仍然無效，請[重新啟動代理程式](/docs/agents/restart-and-fork/)。若要比較中斷與停止代理程式的其他方式，請參閱[哪些會停止，哪些會繼續執行](/docs/machines/keep-agents-running/)。
+
+## 檢視代理程式的工作內容 {#read-what-the-agent-does}
+
+聊天會顯示代理程式的每則訊息，以及每個工具呼叫與其結果：命令、變更的檔案、搜尋與網頁。變更的檔案會以差異的形式顯示，您可以在統一檢視與並排檢視之間切換。
+
+將指標移到訊息或工具呼叫上，即可看到其按鈕；您也可以在上面按一下滑鼠右鍵來開啟選單：
+
+- **Expand** 會顯示長篇輸出的完整內容。這類輸出一開始是摺疊的。
+- **Quote** 會將文字放入 composer，方便您針對該內容回覆。
+- **Copy Markdown** 會複製訊息的文字。
+- **Copy Raw JSON** 會複製代理程式的原始資料。
+
+若要跳到某則提示詞或某個錯誤，請參閱[在長篇聊天中尋找特定位置](/docs/agents/transcript-navigation/)。
+
+### 圖片與示意圖 {#images-and-diagrams}
+
+工具結果中的圖片（例如螢幕截圖）會顯示在聊天中。按一下圖片，即可在專屬的分頁中開啟並縮放。大於 5.25 MiB 的圖片只會顯示預留位置。LeapMux 不會載入網址所指向的圖片，而是顯示連結。
+
+您可以要求代理程式在聊天中繪製示意圖或表格。若要開啟、引用或保留這些內容，請參閱 [Artifact](/docs/workspace/artifacts/)。
+
+## 追蹤目標、待辦事項與子代理程式 {#follow-goals-to-dos-and-subagents}
+
+右側邊欄有兩個區段會顯示目前代理程式的工作。每個區段在有內容可顯示時才會出現。代理程式工作時，聊天的末端也會顯示計數，例如 `2 background tasks`。按一下其中一個計數，即可看到相同的清單。
+
+{{< screenshot src="agent-goals-subagents" alt="Goals & To-dos 區段，其中有 Set a Goal 按鈕、一個進行中的待辦事項、一個尚未開始的待辦事項，以及一個已完成的待辦事項" caption="Goals & To-dos 會在代理程式工作時顯示其計畫。" >}}
+
+**Goals & To-dos** 包含兩個項目：
+
+- **待辦事項清單：**\ 代理程式為自己寫下的步驟。
+- **工作階段目標：**\ 代理程式會在每個回合後檢查此目標，並持續工作，直到達成為止。按一下 **Set a Goal** 即可設定。目標的選單提供 **Pause**、**Resume**、**Replace Goal…** 與 **Clear Goal**，前提是代理程式支援這些動作。並非每個代理程式都有目標功能。
+
+**Background tasks** 列出代理程式的子代理程式、背景命令與工作流程，也會列出在此分頁的子分頁中執行的其他代理程式。按一下子代理程式，即可在專屬的分頁中閱讀其聊天。您可以關閉該分頁，再從清單中重新開啟。
+
+部分代理程式的子代理程式分頁可以接收訊息。其他代理程式的這類分頁則為唯讀。如需了解哪些代理程式支援此功能，請參閱[功能矩陣](/docs/reference/agent-feature-matrix/)。
+
+## 在工作階段中變更設定 {#change-the-settings-during-a-session}
+
+{{< screenshot src="composer-plus-menu" alt="composer 已開啟的加號選單，其中有 Attach File、Model、Effort、Extended Thinking、Fast Mode、Output Style、Permission Mode、分支、Agent Info、Restart Agent、Smart permissions、Bypass permissions，以及 Send with、Send and Steer 與 Show Status Bar 開關" caption="+ 選單包含代理程式的所有設定。" >}}
+
+composer 下方的狀態列會顯示代理程式的分支、模型、推理強度與模式。按一下其中一項即可變更。**+** 選單包含相同的設定與其他所有設定，在 **Show Status Bar** 停用時也能使用。
+
+大多數變更會立即生效。對於少數設定，LeapMux 會重新啟動代理程式的處理程序，對話則會繼續。
+
+**+** 選單中的 **Agent Info** 會顯示工作階段、脈絡的使用比例，以及代理程式回報的用量限額。
+
+如需模式、**Smart permissions** 與 **Bypass permissions** 的說明，請參閱[權限與核准](/docs/agents/permissions/)。
+
+### 推理強度 {#effort}
+
+推理強度決定模型在回答之前思考多少。新的代理程式會使用其自身設定中的等級。此時狀態列會顯示 **Low (configured)** 之類的內容；如果代理程式沒有回報等級，則會顯示 **Configured**。當您變更該設定時，代理程式會隨之調整。
+
+當您選擇某個等級後，該等級就會固定下來。**Auto** 也是一種選擇：使用的是模型的預設推理強度，而不是您的設定所指定的等級。Pi 與 Oh My Pi 的 **Auto** 有各自的意義，其[代理程式頁面](/agents/)有相關說明。如果您換用的模型沒有您選擇的等級，則會再次由代理程式的設定決定。
+
+## 使用命令列 {#use-the-command-line}
+
+```sh
+leapmux agent send <agent> "Run the tests" --wait
+leapmux agent interrupt <agent>
+leapmux agent set <agent> --model <model> --effort high
+```
+
+`leapmux agent list` 會顯示代理程式及其 ID。請參閱 [`leapmux agent send`](/docs/reference/commands/agents/#leapmux-agent-send) 與 [`leapmux agent set`](/docs/reference/commands/agents/#leapmux-agent-set)。
+
+## 相關頁面 {#related}
+
+- [訊息的排隊、排程與引導](/docs/agents/input-queue/)：在代理程式工作時傳送訊息。
+- [權限與核准](/docs/agents/permissions/)：回應代理程式的核准要求。
+- [審查變更並傳送評論](/docs/guides/review-a-change/)：閱讀差異，並將您的意見傳送給代理程式。

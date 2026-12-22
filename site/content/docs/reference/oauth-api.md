@@ -111,7 +111,7 @@ At the authorization, the address must be equal to a registered one. There is on
 
 | Field of the request | Required | Value |
 | --- | --- | --- |
-| `client_name` | Yes | The name on the consent screen, at most 128 bytes. |
+| `client_name` | Yes | The name on the consent page, at most 128 bytes. |
 | `scope` | Yes | The permissions that the app may ask for, separated by spaces. |
 | `redirect_uris` | With `authorization_code` | See [Redirect addresses](#redirect-addresses). |
 | `grant_types` | No | Default: `["authorization_code", "refresh_token"]`. The third value is `urn:ietf:params:oauth:grant-type:device_code`. |
@@ -171,7 +171,7 @@ If the `client_id` or the `redirect_uri` is not valid, the Hub shows an error pa
 
 ## Device authorization
 
-This flow works only for a hub-wide app. The Hub answers `400` `invalid_client` for a private app. The app must have the grant type `urn:ietf:params:oauth:grant-type:device_code`.
+This flow works only for a Hub-wide app. The Hub answers `400` `invalid_client` for a private app. The app must have the grant type `urn:ietf:params:oauth:grant-type:device_code`.
 
 1. Start the flow:
 
@@ -203,7 +203,7 @@ This flow works only for a hub-wide app. The Hub answers `400` `invalid_client` 
    device_code=<device_code>
    ```
 
-Until the user answers, the Hub answers `400` with one of these codes:
+Until the app receives its tokens, the Hub answers `400` with one of these codes:
 
 | `error` | What to do |
 | --- | --- |
@@ -317,7 +317,7 @@ Answers of `/oauth/step-up`:
 | `401` `invalid_token` | The access token is missing, wrong, or ended. |
 | `403` `unauthorized_client` | The app may not use step-up. |
 | `400` `browser_step_up_required` | The credential came from an authorization code. Use the second way. |
-| `400` `unsupported_credential` | The credential of a tab cannot get elevation. |
+| `400` `unsupported_credential` | The credential that a Worker holds for its tabs cannot get elevation. |
 
 LeapMux Desktop uses the same way for its session, with `step_up=session:<session_id>`. Its sign-in code gives a session cookie and `{"signed_in": true}` instead of tokens.
 

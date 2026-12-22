@@ -1,7 +1,7 @@
 {{- /*
   changelog-list renders every milestone from data/changelog.yaml for /changelog/.
 */ -}}
-{{- $data := index hugo.Data "changelog" -}}
+{{- $data := partialCached "site-data.html" "changelog" "changelog" -}}
 {{- $entries := slice -}}
 {{- if and $data $data.entries -}}
   {{- $entries = $data.entries -}}
@@ -17,7 +17,7 @@
         <time class="lm-changelog-date" datetime="{{ .date }}">{{ .label | default .date }}</time>
         {{- if and .start_commit .end_commit -}}
         {{- $compareURL := printf "%s/compare/%s...%s" site.Params.links.repository .start_commit .end_commit -}}
-        <a class="lm-changelog-commits" href="{{ $compareURL }}" target="_blank" rel="noopener noreferrer" aria-label="Compare commits {{ .start_commit }} to {{ .end_commit }} on GitHub">{{ .start_commit }}&hellip;{{ .end_commit }}</a>
+        <a class="lm-changelog-commits" href="{{ $compareURL }}" target="_blank" rel="noopener noreferrer" aria-label="{{ partial "t.html" (dict "text" "Compare commits {start} to {end} on GitHub" "values" (dict "start" .start_commit "end" .end_commit)) }}">{{ .start_commit }}&hellip;{{ .end_commit }}</a>
         {{- end -}}
       </div>
       <h2 class="lm-changelog-title">{{ .title }}</h2>

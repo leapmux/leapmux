@@ -6,6 +6,7 @@ import { zoomLabel } from '../components/common/panZoomMath'
 import { classifySiteDiagramHref } from '../lib/mermaidSanitizeCore'
 import { downloadResolvedSvgBlob } from '../lib/mermaidSvgExport'
 import { MERMAID_CARD_ICONS } from './mermaidIcons'
+import { siteText } from './siteText'
 
 export interface PanZoomDialogOpenInput {
   cardEl: HTMLElement
@@ -62,7 +63,7 @@ function createToolbarButton(
 export function createPanZoomDialog(deps: PanZoomDialogDeps): SharedDialogHandles {
   const dialogEl = document.createElement('dialog')
   dialogEl.className = 'lm-panzoom-dialog'
-  dialogEl.setAttribute('aria-label', 'Mermaid diagram')
+  dialogEl.setAttribute('aria-label', siteText('Mermaid diagram'))
 
   const frameEl = document.createElement('div')
   frameEl.className = 'lm-panzoom-dialog-frame'
@@ -72,11 +73,11 @@ export function createPanZoomDialog(deps: PanZoomDialogDeps): SharedDialogHandle
 
   const titleEl = document.createElement('span')
   titleEl.className = 'lm-panzoom-dialog-title'
-  titleEl.textContent = 'Mermaid diagram'
+  titleEl.textContent = siteText('Mermaid diagram')
 
   const closeBtn = createToolbarButton(
     'lm-panzoom-dialog-close',
-    'Close',
+    siteText('Close'),
     MERMAID_CARD_ICONS.close,
     'data-lm-panzoom-close',
   )
@@ -90,23 +91,23 @@ export function createPanZoomDialog(deps: PanZoomDialogDeps): SharedDialogHandle
   const toolbarEl = document.createElement('div')
   toolbarEl.className = `lm-panzoom-toolbar ${PANZOOM_EXCLUDE_CLASS}`
   toolbarEl.setAttribute('role', 'toolbar')
-  toolbarEl.setAttribute('aria-label', 'Zoom controls')
+  toolbarEl.setAttribute('aria-label', siteText('Zoom controls'))
 
-  const zoomOutBtn = createToolbarButton('lm-panzoom-toolbar-btn', 'Zoom Out', MERMAID_CARD_ICONS.zoomOut, 'data-lm-panzoom-out')
+  const zoomOutBtn = createToolbarButton('lm-panzoom-toolbar-btn', siteText('Zoom Out'), MERMAID_CARD_ICONS.zoomOut, 'data-lm-panzoom-out')
   const labelEl = document.createElement('span')
   labelEl.className = 'lm-panzoom-label'
   labelEl.setAttribute('data-lm-panzoom-label', '')
-  labelEl.textContent = 'Fit'
-  const zoomInBtn = createToolbarButton('lm-panzoom-toolbar-btn', 'Zoom In', MERMAID_CARD_ICONS.zoomIn, 'data-lm-panzoom-in')
-  const fitBtn = createToolbarButton('lm-panzoom-toolbar-btn', 'Fit to View', MERMAID_CARD_ICONS.fit, 'data-lm-panzoom-fit')
-  const actualBtn = createToolbarButton('lm-panzoom-toolbar-text-btn', 'Actual Size (100%)', '100%', 'data-lm-panzoom-actual')
+  labelEl.textContent = siteText('Fit')
+  const zoomInBtn = createToolbarButton('lm-panzoom-toolbar-btn', siteText('Zoom In'), MERMAID_CARD_ICONS.zoomIn, 'data-lm-panzoom-in')
+  const fitBtn = createToolbarButton('lm-panzoom-toolbar-btn', siteText('Fit to View'), MERMAID_CARD_ICONS.fit, 'data-lm-panzoom-fit')
+  const actualBtn = createToolbarButton('lm-panzoom-toolbar-text-btn', siteText('Actual Size (100%)'), '100%', 'data-lm-panzoom-actual')
 
   const dividerEl = document.createElement('span')
   dividerEl.className = 'lm-panzoom-divider'
   dividerEl.setAttribute('aria-hidden', 'true')
 
-  const copyBtn = createToolbarButton('lm-panzoom-toolbar-btn', 'Copy Source', MERMAID_CARD_ICONS.copy, 'data-lm-panzoom-copy')
-  const downloadBtn = createToolbarButton('lm-panzoom-toolbar-btn', 'Download SVG', MERMAID_CARD_ICONS.download, 'data-lm-panzoom-download')
+  const copyBtn = createToolbarButton('lm-panzoom-toolbar-btn', siteText('Copy Source'), MERMAID_CARD_ICONS.copy, 'data-lm-panzoom-copy')
+  const downloadBtn = createToolbarButton('lm-panzoom-toolbar-btn', siteText('Download SVG'), MERMAID_CARD_ICONS.download, 'data-lm-panzoom-download')
 
   toolbarEl.append(
     zoomOutBtn,

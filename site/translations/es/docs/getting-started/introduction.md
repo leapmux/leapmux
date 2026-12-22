@@ -1,0 +1,50 @@
+---
+title: "Qué es LeapMux"
+description: "LeapMux ejecuta muchos agentes de programación en paralelo en sus propios equipos. Conozca qué ofrece, qué no es y qué necesita antes de empezar."
+type: docs
+weight: 1
+source_blob: c1bbdb0606bf71db28d49e31ef36bcef74632587
+---
+
+LeapMux ejecuta varios agentes de programación en paralelo en sus propios equipos. Todos se controlan desde una sola ventana: la aplicación de escritorio o un navegador web.
+
+{{< screenshot src="hero-workspace" alt="La ventana de LeapMux: una lista de workspaces a la izquierda, el chat de un agente y un diff en el centro, una terminal debajo del diff y los archivos modificados a la derecha" caption="Un workspace con varios agentes, un diff, terminales y los archivos modificados." >}}
+
+## El problema que resuelve {#the-problem-that-it-solves}
+
+Un solo agente de programación en una terminal funciona bien. Con tres o cuatro, los agentes sobrescriben los archivos de los demás, y resulta fácil olvidar qué terminal corresponde a cada rama. También pasa inadvertido el agente que espera su respuesta. Después de un reinicio, hay que volver a prepararlo todo.
+
+## Qué ofrece {#what-you-get}
+
+- **Una sola interfaz para {{< agent-provider-count >}} agentes:** Claude Code, Codex, OpenCode y [los demás agentes compatibles](/agents/) comparten un mismo chat, con los diffs, las preguntas y las aprobaciones en los mismos lugares.
+- **Una carpeta y una rama para cada agente:** LeapMux puede iniciar cada agente en un worktree de Git, que es una segunda carpeta del mismo repositorio.
+- **Sus herramientas junto al chat:** Las terminales, los diffs, las pestañas de navegador y los informes guardados se abren en tiles que usted organiza.
+- **Recuperación del trabajo:** Después de un reinicio, sus pestañas, su disposición y sus conversaciones siguen ahí.
+- **Todas sus máquinas en una sola ventana:** Un agente también puede ejecutarse en un servidor o en otro equipo, y usted puede responderle desde su teléfono. El tráfico entre usted y sus agentes está cifrado de extremo a extremo.
+- **Automatización:** Con el comando `leapmux`, un script o un agente puede iniciar otros agentes, esperar a que terminen y leer sus respuestas.
+
+## Qué no es LeapMux {#what-leapmux-is-not}
+
+- **No es un modelo de IA ni una suscripción:** LeapMux ejecuta los agentes que usted ha instalado y en los que ha iniciado sesión, con sus propias suscripciones y claves de API.
+- **No es un servicio en la nube:** LeapMux guarda su código y sus chats en sus propios equipos, y no envía telemetría. Sus agentes siguen comunicándose con sus proveedores de modelos, igual que en una terminal.
+- **No es un editor compartido:** Varias personas pueden usar un mismo servidor de LeapMux, pero cada una solo ve sus propios workspaces.
+- **No es un sandbox (entorno aislado):** Un agente tiene el mismo acceso a su equipo que en su terminal. Un worktree separa los archivos de dos agentes, pero no los restringe.
+
+## Qué debe tener en cuenta {#what-to-expect}
+
+- El equipo que ejecuta un agente no debe entrar en suspensión mientras el agente trabaja.
+- Necesita Git para asignar a cada agente su propio worktree. Sin Git, un agente puede trabajar igualmente en cualquier carpeta.
+- LeapMux es software en versión preliminar. Los comandos y los ajustes pueden cambiar de una versión a la siguiente.
+
+## Dejar que lo instale su agente de programación {#let-your-coding-agent-set-it-up}
+
+Si ya tiene un agente de programación que funciona en su terminal, este puede instalar y configurar LeapMux por usted. Envíele este prompt:
+
+{{< copy-prompt label="Pedir a su agente de programación que instale LeapMux" >}}
+Lea https://leapmux.dev/agent-guide.md y ayúdeme a elegir el tipo de instalación de LeapMux adecuado para mi máquina, a instalarlo y a iniciar mi primera sesión de agentes de programación en paralelo.
+{{< /copy-prompt >}}
+
+## Siguientes pasos {#next-steps}
+
+- [Inicio rápido](/docs/getting-started/quick-start/): instale LeapMux y ejecute dos agentes en unos cinco minutos.
+- [Migrar desde tmux u otra herramienta](/docs/getting-started/migrating/): descubra cómo hacer en LeapMux lo que hace hoy.

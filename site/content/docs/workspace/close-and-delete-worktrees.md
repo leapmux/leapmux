@@ -62,7 +62,7 @@ When the deletion can lose work, the dialog lists the reasons, and you must sele
 - The worktree holds a submodule or another Git repository.
 - LeapMux could not check all files, or it could not check the commits.
 
-{{< screenshot src="delete-branch-dialog" alt="Delete Worktree dialog with uncommitted changes, a warning that force delete is required, a checkbox to confirm it, and the buttons Cancel, Commit and Push, Close Tabs, Keep Worktree, and Force Delete Worktree" caption="LeapMux deletes the work only after you select the checkbox." >}}
+{{< screenshot src="delete-branch-dialog" alt="Delete Worktree dialog with uncommitted changes, a warning that force delete is required, a checkbox to confirm it, and the buttons Cancel, “Commit and Push”, “Close Tabs, Keep Worktree”, and “Force Delete Worktree”" caption="LeapMux deletes the work only after you select the checkbox." >}}
 
 Choose one of these:
 

@@ -1,7 +1,8 @@
 {{- /*
   LeapMux override of Hextra's _partials/footer.html (vendored from
   github.com/imfing/hextra@v0.13.0). Re-sync this copy if the theme module is
-  bumped. LeapMux changes, both in the copyright row:
+  bumped. LeapMux changes, all in the copyright row:
+    - The copyright text comes from t.html, as every text of the layouts.
     - Prepend the build year (`now.Year`) so the line reads "2026 (c) ...".
     - Add a right-aligned "Generated <date>" element carrying the RFC3339 build
       timestamp; assets/js/footer-generated.js rewrites it to "Generated X ago"
@@ -12,7 +13,7 @@
 {{- $footerSwitchesVisible := and $enableFooterSwitches (or hugo.IsMultilingual $displayThemeToggle) -}}
 {{- $copyrightSectionVisible := or (.Site.Params.footer.displayPoweredBy | default true) .Site.Params.footer.displayCopyright -}}
 
-{{- $copyright := (T "copyright") | default "© 2024 Hextra." -}}
+{{- $copyright := partial "t.html" "© [Event Loop, Inc.](https://eventloop.io/) — Licensed under [FSL-1.1-ALv2](/docs/reference/legal/)" -}}
 {{- $poweredBy := (T "poweredBy") | default "Powered by Hextra" -}}
 
 
@@ -42,19 +43,19 @@
             <span>{{ now.Year }} {{ $copyright | markdownify }}</span>
             <span class="lm-footer-sep" aria-hidden="true">·</span>
             <span class="lm-footer-llms">
-              <a href="{{ "llms.txt" | relURL }}" title="AI-readable site map">llms.txt</a>
+              <a href="{{ "llms.txt" | relURL }}" title="{{ partial "t.html" "AI-readable site map" }}">llms.txt</a>
               <span aria-hidden="true">·</span>
-              <a href="{{ "llms-small.txt" | relURL }}" title="Compact core documentation index for AI">llms-small.txt</a>
+              <a href="{{ "llms-small.txt" | relURL }}" title="{{ partial "t.html" "Compact core documentation index for AI" }}">llms-small.txt</a>
               <span aria-hidden="true">·</span>
-              <a href="{{ "llms-full.txt" | relURL }}" title="Bundled full documentation guides for AI">llms-full.txt</a>
+              <a href="{{ "llms-full.txt" | relURL }}" title="{{ partial "t.html" "Bundled full documentation guides for AI" }}">llms-full.txt</a>
             </span>
           </div>
           {{- end -}}
           <div
             class="lm-generated hx:whitespace-nowrap"
             data-generated="{{ now.Format "2006-01-02T15:04:05Z07:00" }}"
-            title="{{ now.Format "Jan 2, 2006, 3:04 PM MST" }}"
-          >Generated {{ now.Format "Jan 2, 2006" }}</div>
+            title="{{ now.Format "2006-01-02 15:04 MST" }}"
+          >{{ partial "t.html" (dict "text" "Generated {when}" "values" (dict "when" (time.Format (partial "t.html" "Jan 2, 2006") now))) }}</div>
         </div>
       </div>
     </div>

@@ -1,0 +1,30 @@
+{{- /*
+  Returns a text of the site in the language of the page.
+
+  The key of a translation is the English text itself, in i18n/<language>.yaml.
+  The English text therefore stays in the layout, and a changed English text
+  matches no old translation. A text without a translation shows in English, and
+  `task test-site` reports it. That check finds the texts of the layouts by the
+  literal argument of this partial, so never build the English text from parts.
+
+  Context: the English text, or a dict:
+    text:   the English text, with placeholders such as {name}
+    values: a dict from the name of a placeholder to its value. A translation can
+            put the placeholders in another order.
+    open, close: optional HTML around the one part of the text that is between
+            brackets, such as the link in "Follow the [quick start]."
+*/ -}}
+{{- $text := . -}}
+{{- $values := dict -}}
+{{- if reflect.IsMap . -}}
+  {{- $text = .text -}}
+  {{- $values = .values | default dict -}}
+{{- end -}}
+{{- $result := T $text | default $text -}}
+{{- range $name, $value := $values -}}
+  {{- $result = replace $result (printf "{%s}" $name) (string $value) -}}
+{{- end -}}
+{{- if and (reflect.IsMap .) (isset . "open") -}}
+  {{- $result = replace (replace $result "[" .open) "]" .close -}}
+{{- end -}}
+{{- return $result -}}

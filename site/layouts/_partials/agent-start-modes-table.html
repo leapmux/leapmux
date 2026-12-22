@@ -9,9 +9,9 @@
   The partial ignores its context.
 */ -}}
 {{- $modes := partialCached "agent-start-modes.html" "modes" -}}
-{{- $lines := slice "| Agent | Starts in | What it does |" "| --- | --- | --- |" -}}
+{{- $lines := slice (printf "| %s | %s | %s |" (partial "t.html" "Agent") (partial "t.html" "Starts in") (partial "t.html" "What it does")) "| --- | --- | --- |" -}}
 {{- range partialCached "agent-providers.html" "providers" -}}
   {{- $start := index $modes .id -}}
-  {{- $lines = $lines | append (printf "| [%s](/agents/%s/) | %s | %s |" .label .id ($start.mode | default "No mode") $start.behavior) -}}
+  {{- $lines = $lines | append (printf "| [%s](/agents/%s/) | %s | %s |" .label .id ($start.mode | default (partial "t.html" "No mode")) $start.behavior) -}}
 {{- end -}}
 {{- return (delimit $lines "\n") -}}

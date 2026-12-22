@@ -50,7 +50,7 @@ The first start asks two questions. A script, a CI job, or a coding agent cannot
 leapmux daemon worker start --startup=boot --yes
 ```
 
-On macOS and Linux, boot startup also needs `sudo`. A script can use it only when `sudo` asks for no password. Do not allow this for the account of a Worker, because every agent could then become `root`. Run the command with `ssh -t`, and type the password.
+On macOS and Linux, boot startup also needs `sudo`. A script can use it only when `sudo` asks for no password. Do not allow `sudo` without a password for the account of a Worker, because every agent could then become `root`. Run the command with `ssh -t`, and type the password.
 
 ### "address already in use"
 
@@ -106,7 +106,7 @@ See [When the program has a new path](/docs/self-hosting/upgrade-backup-remove/#
 Boot startup needs `sudo` to install and to start the service, and your account cannot use it. `sudo` itself can also print "Sorry, user … may not run sudo".
 
 - **An account without the right:** Let an administrator add it. On Debian and Ubuntu, `sudo usermod -aG sudo alice` adds the account `alice`. Log in again as `alice` afterwards.
-- **The account of a Hub that lost this right on purpose,** as in [Host a Hub](/docs/guides/host-a-hub/): Do not give the right back. [Restart the server](/docs/self-hosting/services/#everyday-commands) with another account instead.
+- **The account of a Hub that lost this right on purpose,** as in [Host a Hub on Your Server](/docs/guides/host-a-hub/): Do not give the right back. Instead, use another account to [restart the computer](/docs/self-hosting/services/#everyday-commands).
 
 Do not run `sudo leapmux`, because the service would then run as `root`.
 
@@ -120,7 +120,7 @@ leapmux daemon worker enable
 leapmux daemon worker start
 ```
 
-`enable` asks for the password. Approve the logon right if Windows asks for it.
+`enable` asks for the password. If Windows asks for permission to give your account a logon right, approve it.
 
 ### "The native definition is missing", or "differs from the saved configuration"
 

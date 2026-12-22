@@ -4,8 +4,10 @@
   The matrix (frontend/tests/e2e/feature-matrix/) is the source, so a new agent
   gets its page with no edit here. data/agent_notes.yaml adds the facts that
   belong to no feature. _partials/agent-page-body.html writes the Markdown body,
-  and layouts/agents/page.html draws the page around it.
+  and layouts/agents/page.html draws the page around it. The adapter runs for each
+  language of the site.
 */ -}}
+{{- .EnableAllLanguages -}}
 {{- $providers := partialCached "agent-providers.html" "providers" -}}
 {{- /* A misspelled ID would remove its notes from every page, and no page would show it. */ -}}
 {{- range $id, $notes := hugo.Data.agent_notes | default dict -}}
@@ -19,9 +21,9 @@
   {{- $summary := partialCached "agent-summary.html" $provider $provider.id -}}
   {{- $.AddPage (dict
     "path" $provider.id
-    "title" (printf "%s in LeapMux" $provider.label)
+    "title" (partial "t.html" (dict "text" "{agent} in LeapMux" "values" (dict "agent" $provider.label)))
     "linkTitle" $provider.label
-    "description" (printf "Set up %s in LeapMux, and see its permission modes, its limits, and which features work: %d of %d tested features." $provider.label $summary.supported $summary.total)
+    "description" (partial "t.html" (dict "text" "Set up {agent} in LeapMux, and see its permission modes, its limits, and which features work: {supported} of {total} tested features." "values" (dict "agent" $provider.label "supported" $summary.supported "total" $summary.total)))
     "weight" (add $index 1)
     "params" (dict "agent" $provider.id "editURL" $editURL)
     "content" (dict "mediaType" "text/markdown" "value" (partial "agent-page-body.html" $summary))

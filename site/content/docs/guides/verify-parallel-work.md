@@ -95,7 +95,7 @@ leapmux worktree cancel <run>
 
 - **`cleanup unconfirmed` in the result:** LeapMux could not check that the program ended and that the temporary folder is gone. Look at that machine before you run the command again.
 - **The connection ends while you start a run:** Use `leapmux worktree status <run>`. If it shows `unknown`, LeapMux cannot tell whether the tests started. Cancel the run, and start a new one.
-- **The start takes too long:** Each machine must be ready within 15 minutes, including the transfer. A transfer of 1 GiB over a connection with a delay of 30 ms already takes longer. The largest possible size is 2 GiB.
+- **The start takes too long:** Each machine must be ready within 15 minutes, including the transfer. A transfer of 1 GiB over a connection with a delay of 30 ms already exceeds this time. The largest possible size is 2 GiB.
 - **The snapshot is gone:** LeapMux deletes a snapshot after 24 hours. Make a new one.
 - **Files of Git LFS are missing:** The temporary folder holds the small pointer files only.
 

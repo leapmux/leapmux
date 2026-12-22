@@ -296,7 +296,14 @@ export async function prepareSiteDiagrams(options = {}) {
   )
 
   const contentDir = resolve(repoRoot, 'site/content')
-  const mdFiles = collectMarkdownFiles(contentDir)
+  // A translated diagram has other labels, and so another size.
+  const translationsDir = resolve(repoRoot, 'site/translations')
+  const mdFiles = [
+    contentDir,
+    ...(existsSync(translationsDir)
+      ? [translationsDir]
+      : []),
+  ].flatMap(dir => collectMarkdownFiles(dir))
   const renderer = await createSiteDiagramRenderer({
     repoRoot,
     frontendDir,

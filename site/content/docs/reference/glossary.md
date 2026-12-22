@@ -27,7 +27,7 @@ A program that asks for access to your LeapMux account, such as the `leapmux` co
 
 ### App registration
 
-The entry on a Hub that describes an [app](#app): its name, the addresses to which it may return, and the permissions that it may ask for. An app of your own is visible only to you, and an app of an administrator is visible to everybody. See [App Authorization](/docs/self-hosting/app-authorization/).
+The entry on a Hub that describes an [app](#app): its name, the addresses to which it may return, and the permissions that it may ask for. An app of your own is visible only to you, and a Hub-wide app of an administrator is visible to everybody. See [App Authorization](/docs/self-hosting/app-authorization/).
 
 ### Approval prompt
 
@@ -55,7 +55,7 @@ A directory with a working copy of a Git repository. It is either the main check
 
 ### Child tab
 
-A tab that belongs to another tab, for example a second agent that the first agent opened. The sidebar shows it below its parent, and closing the parent also closes the child. See [Tabs](/docs/workspace/open-a-tab/#open-a-child-tab).
+A tab that belongs to another tab, for example a second agent that the first agent opened. The sidebar shows it below its parent, and closing the parent also closes the child. See [Open a Tab](/docs/workspace/open-a-tab/#open-a-child-tab).
 
 ### Composer
 
@@ -81,7 +81,7 @@ The way to run LeapMux with a Hub on one computer and Workers on others. The opp
 
 ### Draft
 
-A new tab that you did not start yet. LeapMux keeps its text and its choices in this browser, for up to 30 days. See [Tabs](/docs/workspace/open-a-tab/#drafts).
+A new tab that you did not start yet. LeapMux keeps its text and its choices in this browser, for up to 30 days. See [Open a Tab](/docs/workspace/open-a-tab/#drafts).
 
 ## E
 
@@ -177,7 +177,7 @@ A choice that sets all the permission settings of an agent in one step, whatever
 
 ### Pin
 
-A mark that keeps something in place. A pinned checkout stays in the sidebar after its last tab closes: see [Workspaces](/docs/workspace/workspaces/#pin-a-repository-or-a-folder). A pinned key is the key of a Worker that your device trusts: see [Your Machines](/docs/machines/workers/).
+A mark that keeps something in place. A pinned checkout stays in the sidebar after its last tab closes: see [Workspaces](/docs/workspace/workspaces/#pin-a-repository-or-a-folder). A pinned key is the key of a Worker that your device trusts: see [Your Machines (Workers)](/docs/machines/workers/).
 
 ### Primary folder
 
@@ -263,7 +263,7 @@ One area of the window, with its own tab bar. It shows one tab at a time. You ca
 
 ### Trust on first use
 
-The rule that your device trusts the key of a machine at the first connection and refuses a different key later. It is often written as TOFU. LeapMux uses it for Workers, and SSH uses it for SSH hosts. See [Your Machines](/docs/machines/workers/#when-the-key-of-a-machine-changed).
+The rule that your device trusts the key of a machine at the first connection and refuses a different key later. It is often written as TOFU. LeapMux uses it for Workers, and SSH uses it for SSH hosts. See [Your Machines (Workers)](/docs/machines/workers/#when-the-key-of-a-machine-changed).
 
 ### Tunnel
 
@@ -277,7 +277,7 @@ The work of an agent from your message to its last reply. See [Chat with an Agen
 
 ### Worker
 
-The program that runs your agents and terminals on a machine. It keeps the chats and reads the files of that machine. See [Your Machines](/docs/machines/workers/).
+The program that runs your agents and terminals on a machine. It keeps the chats and reads the files of that machine. See [Your Machines (Workers)](/docs/machines/workers/).
 
 ### Workspace
 

@@ -635,7 +635,7 @@ const homeHtml = `
     <li><a class="lm-hero-agent" href="/agents/pi/"><img src="/icons/agents/pi.svg" alt=""><span>Pi</span></a></li>
     <li><a class="lm-hero-agent" href="/agents/atlas/">${ATLAS_ICONS('')}<span>Atlas</span></a></li>
   </ul>
-  <a class="lm-hero-agents-more" href="/agents/">+<span data-agent-provider-rest-count>1</span> more agents</a>
+  <a class="lm-hero-agents-more" href="/agents/">All <span data-agent-provider-count>3</span> agents</a>
 </div>
 <h2><span data-agent-provider-count>3</span> agents, and every cell of the matrix is tested</h2>
 <p>A matrix of <span data-agent-matrix-cell-count>6</span> cells.</p>
@@ -660,8 +660,8 @@ describe('verifyHomePage', () => {
   })
 
   it('rejects each count that differs from the matrix', () => {
-    expect(verify(homeHtml.replace('data-agent-provider-count>3<', 'data-agent-provider-count>31<')))
-      .toEqual(['provider count 1 is "31", expected 3'])
+    expect(verify(homeHtml.replace('<h2><span data-agent-provider-count>3<', '<h2><span data-agent-provider-count>31<')))
+      .toEqual(['provider count 2 is "31", expected 3'])
     expect(verify(homeHtml.replace('data-agent-provider-more-count>1<', 'data-agent-provider-more-count>3<')))
       .toEqual(['count of the other providers 1 is "3", expected 1'])
     expect(verify(homeHtml.replace('data-agent-matrix-cell-count>6<', 'data-agent-matrix-cell-count>9<')))
@@ -704,8 +704,8 @@ describe('verifyHomePage', () => {
   })
 
   it('rejects a page without the provider count', () => {
-    expect(verify(homeHtml.replace('<span data-agent-provider-count>3</span>', '3')))
-      .toEqual(['the page contains no generated provider count'])
+    expect(verify(homeHtml.replaceAll('<span data-agent-provider-count>3</span>', '3')))
+      .toContain('the page contains no generated provider count')
   })
 
   it('writes a large cell count with a thousands separator', () => {
@@ -769,23 +769,22 @@ describe('verifyHomePage', () => {
     expect(verify(tooMany)).toContain('the hero shows 4 agent logos, but the matrix has 3 providers')
   })
 
-  it('checks the count of the agents that the logos leave out', () => {
-    const more = '<a class="lm-hero-agents-more" href="/agents/">+<span data-agent-provider-rest-count>1</span> more agents</a>'
-    expect(verify(homeHtml.replace('data-agent-provider-rest-count>1<', 'data-agent-provider-rest-count>23<')))
-      .toEqual(['the hero must state once that 1 more agents exist'])
-    expect(verify(homeHtml.replace(more, ''))).toEqual(['the hero must state once that 1 more agents exist'])
-    expect(verify(homeHtml.replace(more, `${more}${more}`))).toEqual(['the hero must state once that 1 more agents exist'])
+  it('checks the link to all agents when the logos leave out an agent', () => {
+    const all = '<a class="lm-hero-agents-more" href="/agents/">All <span data-agent-provider-count>3</span> agents</a>'
+    const missing = 'the hero must link once to all 3 agents'
+    expect(verify(homeHtml.replace(all, all.replace('>3<', '>1<')))).toContain(missing)
+    expect(verify(homeHtml.replace(all, all.replace(/<span.*<\/span>/, '3')))).toEqual([missing])
+    expect(verify(homeHtml.replace(all, ''))).toEqual([missing])
+    expect(verify(homeHtml.replace(all, `${all}${all}`))).toEqual([missing])
     expect(verify(homeHtml.replace('<a class="lm-hero-agents-more" href="/agents/">', '<a class="lm-hero-agents-more" href="/docs/">')))
-      .toEqual(['the count of the other agents must link to /agents/'])
+      .toEqual(['the link to all agents must lead to /agents/'])
   })
 
-  it('accepts no count of other agents when the logos show every agent, and rejects a count of zero', () => {
+  it('accepts no link to all agents when the logos show every agent, and rejects one', () => {
     const nova = '<li><a class="lm-hero-agent" href="/agents/nova/"><img src="/icons/agents/nova.svg" alt=""><span>Nova</span></a></li>'
-    const more = '<a class="lm-hero-agents-more" href="/agents/">+<span data-agent-provider-rest-count>1</span> more agents</a>'
-    const all = homeHtml.replace('</ul>\n  <a class="lm-hero-agents-more"', `${nova}</ul>\n  <a class="lm-hero-agents-more"`)
-    expect(verify(all.replace(more, ''))).toEqual([])
-    expect(verify(all.replace('data-agent-provider-rest-count>1<', 'data-agent-provider-rest-count>0<')))
-      .toEqual(['the hero must not count more agents, because its logos show every agent'])
+    const every = homeHtml.replace('</ul>\n  <a class="lm-hero-agents-more"', `${nova}</ul>\n  <a class="lm-hero-agents-more"`)
+    expect(verify(every.replace(/<a class="lm-hero-agents-more".*<\/a>/, ''))).toEqual([])
+    expect(verify(every)).toEqual(['the hero must not link to all agents, because its logos show every agent'])
   })
 
   it('rejects a page without the matrix excerpt', () => {

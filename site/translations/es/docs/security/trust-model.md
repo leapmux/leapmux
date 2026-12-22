@@ -1,0 +1,145 @@
+---
+title: "Modelo de confianza"
+description: "Qué puede ver y qué no un Hub de LeapMux, por qué el cifrado no protege frente a un Hub comprometido y a qué acceden un agente, una pestaña y una máquina SSH."
+type: docs
+weight: 1
+source_blob: 167d2a2e39c5feeacebca7fe22a28b039824f5bc
+---
+
+Esta página indica qué puede ver el Hub, frente a qué no protege el cifrado y a qué puede acceder un agente. El Hub es el servidor situado entre su aplicación y sus máquinas. La página de inicio de LeapMux lo llama servidor de retransmisión.
+
+En resumen:
+
+- **Un Hub que solo retransmite mensajes no puede leer su trabajo.** La aplicación y el Worker, que es el programa que ejecuta sus agentes, cifran de extremo a extremo los chats, las terminales y los archivos.
+- **El cifrado no ofrece protección frente a un Hub comprometido.** El Hub decide quién es usted. Un Hub controlado por un atacante puede actuar en nombre de usted en sus máquinas.
+- **Un agente puede hacer todo lo que puede hacer la cuenta de su Worker.** Un worktree separa archivos. No es un sandbox (entorno aislado).
+
+Por eso, use un Hub que administre usted mismo o uno a cuyo operador confiaría sus máquinas.
+
+```mermaid
+flowchart LR
+    Frontend["Frontend (navegador o LeapMux Desktop)"]
+    Hub["Hub (cuentas, disposiciones, retransmisión)"]
+    Worker["Worker (agentes, terminales, archivos)"]
+
+    Frontend <-->|"HTTPS"| Hub
+    Hub <-->|"HTTPS y WebSocket"| Worker
+    Frontend -.->|"Canal cifrado de extremo a extremo, retransmitido por el Hub"| Worker
+```
+
+La línea de puntos es el canal cifrado. Pasa por el Hub, pero el Hub no puede leerlo. El Hub puede leer el resto del tráfico de las líneas continuas, como su inicio de sesión y la disposición de sus workspaces.
+
+## Qué puede ver y qué no puede ver el Hub {#what-the-hub-can-and-cannot-see}
+
+En esta tabla, “el Hub” significa toda persona que pueda leer su memoria, sus logs o su base de datos junto con su archivo de claves.
+
+| El Hub **puede** ver | El Hub **no puede** ver |
+| --- | --- |
+| Su nombre de usuario, su nombre visible y su dirección de correo electrónico, y el hash de su contraseña | Sus chats con agentes: los prompts, las respuestas, las llamadas a herramientas y sus resultados |
+| Sus inicios de sesión: la hora, la dirección IP y el navegador o la aplicación | Lo que escribe en una terminal y la salida de esta |
+| Sus llaves de acceso (la parte pública), los proveedores de inicio de sesión vinculados, las aplicaciones conectadas y sus permisos | El contenido de los archivos y los diffs |
+| Los títulos de sus workspaces | Los títulos de las pestañas, y los nombres, las rutas y las ramas de sus repositorios |
+| Su disposición: el tipo, el lugar y el Worker de cada pestaña, y el tamaño de los tiles y las ventanas | Las páginas de sus pestañas de navegador |
+| Qué vista muestra una pestaña de archivo o de artifact, como un diff | Sus artifacts y los títulos de estos |
+| Sus Workers: el ID, las claves públicas, la dirección IP, el estado de conexión y la hora de la última conexión | El nombre, el nombre de host y el sistema operativo de un Worker |
+| Que un workspace tiene una carpeta anclada, y en qué Worker | La ruta de esa carpeta |
+| Las preferencias de su cuenta y cuál de sus clientes está activo | Su uso de tokens y sus costos |
+| La hora y el tamaño de cada mensaje cifrado | El contenido de cualquier mensaje cifrado |
+
+Dos de estos datos pueden revelar más de lo que espera:
+
+- **Los títulos de los workspaces.** No incluya en un título un secreto ni el nombre de un proyecto confidencial.
+- **El nombre de su equipo.** `leapmux auth login` y LeapMux Desktop etiquetan un inicio de sesión con `user@host`. En el caso del comando, `--device-name` permite elegir otra etiqueta.
+
+## Frente a qué no protege el cifrado {#what-the-encryption-does-not-protect-you-from}
+
+El Worker no puede comprobar quién abre un canal. El Hub gestiona su inicio de sesión e indica al Worker quién es usted. Por lo tanto, el cifrado no ofrece protección frente a lo siguiente:
+
+- **Un Hub comprometido o malicioso.** Puede abrir en nombre de usted un canal propio con su Worker y, a continuación, leer archivos y ejecutar comandos. También puede enviar código modificado a su navegador web.
+- **Un administrador del Hub.** Un administrador puede restablecerle la contraseña e iniciar sesión como si fuera usted, o emitir un token para su cuenta.
+- **Su proveedor de inicio de sesión.** Quien controle su cuenta en GitHub, Google u otro proveedor vinculado puede iniciar sesión como si fuera usted.
+- **Una sesión o una credencial robadas.** Quien copie la cookie de sesión de su navegador o el archivo de credenciales del comando `leapmux` puede actuar en nombre de usted hasta que [revoque ese acceso](/docs/security/end-access/).
+- **Una persona con acceso a la máquina del Worker.** El Worker guarda sus conversaciones y la salida de sus terminales en un [archivo sin cifrar](/docs/security/encryption-and-data/#on-a-worker).
+
+LeapMux Desktop y el comando `leapmux` eliminan uno de estos riesgos. Ejecutan el código que usted instaló, por lo que un Hub no puede enviarles código modificado. Los demás riesgos se mantienen.
+
+### Qué demuestra la clave de un Worker {#what-the-key-of-a-worker-proves}
+
+Cada Worker tiene su propia clave. Su aplicación recuerda la clave desde la primera conexión. Si más adelante la clave es distinta, LeapMux no se conecta y le pide que la compruebe. La página [Sus máquinas (Workers)](/docs/machines/workers/) muestra los pasos.
+
+La clave tiene límites:
+
+- **En la primera conexión,** LeapMux no tiene ninguna clave anterior con la que comparar. Acepta la clave que anuncia el Hub, por lo que un Hub comprometido puede darle una clave falsa. Para comprobarla, compare el valor SHA-256 de **Preferences → Advanced → Trusted Worker keys** con la línea `Key SHA-256` de `leapmux daemon worker status` en la máquina. La página [Sus máquinas (Workers)](/docs/machines/workers/#when-the-key-of-a-machine-changed) contiene el comando para cada tipo de máquina.
+- **En un navegador web,** el código que compara las claves procede del Hub.
+- **Un Hub comprometido** puede, aun así, actuar en nombre de usted en el Worker auténtico, sin otra clave.
+
+## A qué puede acceder un agente {#what-an-agent-can-reach}
+
+Un agente es un programa de la máquina del Worker. Se ejecuta con la cuenta del sistema operativo del Worker:
+
+- Puede leer y modificar todos los archivos de esa cuenta, también fuera de las carpetas que usted seleccionó. Los [permisos](/docs/agents/permissions/) determinan cuándo le pregunta antes de actuar.
+- Puede leer las credenciales de esa cuenta: las claves SSH, los tokens de Git, el archivo de claves del Worker y el inicio de sesión guardado del comando `leapmux`.
+- Puede convertirse en `root` cuando esa cuenta puede usar `sudo` sin contraseña o cuando pertenece al grupo `docker`.
+- En el [modo Solo](#solo-mode), también puede conectarse al socket local de LeapMux sin iniciar sesión, en cuyo caso es administrador.
+
+Solo el sistema operativo puede impedirlo. Ejecute el Worker con una cuenta propia, o en un contenedor o una máquina virtual.
+
+La primera cuenta de un servidor en la nube a menudo puede usar `sudo` sin contraseña. Para comprobar una cuenta, ejecute estos comandos en el shell de esa cuenta:
+
+```bash
+sudo -k
+sudo -n true
+```
+
+El primer comando hace que `sudo` olvide una contraseña que usted haya escrito antes. Si el segundo muestra un error, esta cuenta no puede usar `sudo` sin contraseña. Si no muestra nada, sí puede. En ese caso, use otra cuenta para el Worker.
+
+En una pestaña de agente o de terminal, el comando `leapmux` no necesita iniciar sesión. El Worker tiene una sola credencial para todas sus pestañas, un token de delegación, y la usa para estos comandos. Este token actúa en nombre del propietario del Worker:
+
+- **Da acceso** a todos los workspaces del propietario, y a los agentes, las terminales, los archivos y las pestañas de navegador de **todos** los Workers del propietario.
+- **No puede** administrar el Hub, cambiar la contraseña ni el perfil de la cuenta, registrar un Worker ni anular su registro, configurar las herramientas de desarrollo, ni crear, renombrar, archivar o eliminar un workspace.
+- **Deja de ser válido** cuando ya no queda ningún agente ni ninguna terminal abiertos en el Worker, o {{< duration access-token >}} después de la última vez que el Worker lo renovó. Después de anular el registro de este Worker, el token no da acceso a ningún otro Worker, y nadie puede renovarlo.
+
+Estos límites evitan accidentes. No detienen un programa hostil, porque un programa así puede usar un inicio de sesión que usted haya guardado en la máquina. Por lo tanto, no ejecute `leapmux auth login` con permisos `admin:` en una cuenta del sistema operativo que también ejecuta agentes.
+
+Si dos proyectos no deben tener acceso el uno al otro, asigne a cada uno su propia cuenta de LeapMux y su propio Worker con su propia cuenta del sistema operativo.
+
+## Modo Solo {#solo-mode}
+
+En el modo Solo, el Hub y un Worker se ejecutan en su equipo, y una única cuenta con el nombre `solo` es propietaria de todo.
+
+- **Los programas de su cuenta del sistema operativo no necesitan iniciar sesión.** Se conectan mediante un socket local, y LeapMux comprueba que el otro extremo se ejecuta con la misma cuenta. Cada uno de estos programas es administrador de LeapMux con todos los permisos.
+- **Nadie puede acceder a LeapMux Desktop a través de la red** hasta que usted añada una dirección en **Preferences → Administration → Network Access**. `leapmux up` escucha en `127.0.0.1:4327`, una dirección a la que solo pueden acceder los programas del mismo equipo.
+- **Un navegador web siempre necesita la contraseña.** Esto también se aplica en el mismo equipo.
+
+{{< callout type="warning" >}}
+Hasta que la cuenta `solo` tenga una contraseña, cualquier persona que pueda acceder al puerto puede elegirla y apoderarse de su LeapMux. Establezca la contraseña antes de añadir una dirección a la que puedan acceder otros equipos.
+{{< /callout >}}
+
+Si otra persona estableció la contraseña antes que usted, reemplácela en el equipo que ejecuta LeapMux. Esto cierra la sesión en todos los navegadores. En LeapMux Desktop, abra **Preferences → Account** y haga clic en **Change Password**. Con `leapmux up`, use [`leapmux recover reset-password solo`](/docs/self-hosting/recover/#reset-a-password).
+
+En los modos `hub` y `dev`, el socket local no da ese acceso. En ellos, todos los usuarios deben iniciar sesión.
+
+## Máquinas por SSH {#machines-over-ssh}
+
+Cuando [añade una máquina por SSH](/docs/machines/ssh-hosts/), un Worker de su propiedad ejecuta el programa `ssh` e inicia LeapMux en la otra máquina. Ese Worker es el gateway. El Hub nunca ejecuta `ssh`, y nunca recibe su lista de máquinas SSH, sus claves ni su configuración de SSH.
+
+LeapMux comprueba dos identidades, y una no sustituye a la otra:
+
+- **La clave de host SSH** demuestra que el gateway se comunica con la máquina correcta. OpenSSH la compara con `known_hosts`. Antes de aceptar una clave nueva, LeapMux se la muestra. Rechaza una clave que ha cambiado. La configuración de SSH de la cuenta del gateway puede desactivar esta comprobación. Consulte [Claves de host](/docs/machines/ssh-options/#host-keys).
+- **La clave del Worker** demuestra que su aplicación se comunica con el Worker correcto a través del Hub.
+
+Un gateway añade un riesgo. Un Hub comprometido puede actuar en nombre de usted, por lo que también puede pedir a su gateway que se conecte a otras máquinas con las claves SSH de la cuenta del gateway. LeapMux, por su parte, no acepta ninguna opción de SSH que ejecute un comando, y no reenvía su agente de SSH a menos que usted lo active. Sin embargo, OpenSSH sí lee el archivo `~/.ssh/config` de la cuenta, y ese archivo puede ejecutar comandos, por ejemplo, con `ProxyCommand`.
+
+En un Worker que no se conecta a ninguna otra máquina, desactive el gateway con `--ssh-enabled=false`. Consulte [Controlar las conexiones SSH](/docs/self-hosting/managing-workers/#control-ssh-connections).
+
+## Contenido que usted no escribió {#content-that-you-did-not-write}
+
+- **Repositorios de Git.** Git puede ejecutar programas que elige el archivo `.git/config` de un repositorio. Cuando LeapMux lee un repositorio, desactiva el monitor del sistema de archivos y los programas de diff externos. No desactiva los filtros, y los agentes y las terminales ejecutan Git sin esta protección. Por eso, no abra una carpeta de repositorio que haya recibido como archivo comprimido de alguien en quien no confía. Un `git clone` normal no copia ese archivo de configuración.
+- **Artifacts HTML.** LeapMux muestra un artifact HTML sin sus scripts. Cuando usted hace clic en **Run Preview**, el script se ejecuta de forma aislada, sin acceso a la red, a sus archivos ni a LeapMux. La página [Artifacts](/docs/workspace/artifacts/) describe la vista previa.
+- **Páginas web.** Una pestaña de navegador se ejecuta en la máquina del Worker y accede a la red de esa máquina. Cuando usted inicia sesión allí, un agente puede leer lo que envía, incluida [la contraseña](/docs/workspace/browser/#sign-in-for-an-agent).
+
+## Páginas relacionadas {#related}
+
+- La página [Inicio de sesión y elevación de privilegios](/docs/security/authentication/) contiene la duración de cada credencial y la lista de comprobación para administradores.
+- La página [Cifrado y datos](/docs/security/encryption-and-data/) enumera dónde se almacena cada secreto.
+- La página [Criptografía](/docs/security/cryptography/) especifica el handshake y sus límites.

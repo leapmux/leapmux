@@ -1,0 +1,154 @@
+---
+title: "Artifacts"
+description: "Conserve un plan, un diagrama, un informe, una tabla o una imagen de un agente. Compare versiones, cite una parte al agente, exporte y publique sus archivos."
+type: docs
+weight: 10
+source_blob: 2199c775fa55c42b677277b086b71ce579f2f03e
+---
+
+Un **artifact** es un resultado que usted conserva, como un plan, un diagrama, una tabla, un informe o una captura de pantalla. Se abre en su propia pestaña y conserva cada versión. Puede volver a encontrarlo después de un chat largo o después de que cambie el archivo en el disco.
+
+## Obtener un artifact de un agente {#get-an-artifact-from-an-agent}
+
+1. Pida un resultado que quiera conservar, por ejemplo:
+
+   ```text
+   Write a plan for the retry change and publish it as an artifact.
+   ```
+
+2. En el chat aparece una tarjeta con el título. Haga clic en **Open in Tab**. Si se trata de una página HTML, haga clic en **Preview**.
+3. Lea el artifact y pida un cambio al agente.
+4. El agente publica una versión nueva. En el encabezado de la pestaña aparece un botón como **View Version 2**. Haga clic en él para ver la versión nueva.
+
+{{< screenshot src="interactive-artifacts" alt="Pestaña de un artifact con un diagrama de Mermaid. El encabezado contiene el título, el menú de versiones, Preview y Source, un enlace al mensaje de origen e iconos para guardar, enlazar, exportar y descargar." caption="Una pestaña de artifact. El menú de versiones, junto al título, enumera cada versión." >}}
+
+Los agentes aprenden a publicar con las [skills de LeapMux](/docs/cli/agent-skills/).
+
+### Conservar algo del chat {#keep-something-from-the-chat}
+
+Un agente también puede dibujar directamente en su respuesta. LeapMux muestra diagramas de Mermaid, tablas, datos CSV y TSV, y carruseles, que contienen varias diapositivas. Para esto no se necesita ninguna skill. Por ejemplo:
+
+```text
+Draw a Mermaid flowchart of a CI job, from the queue to the runner to its report.
+```
+
+Haga clic en **Turn into Artifact** en el dibujo para conservarlo. Cuando una respuesta posterior contenga una versión mejor, haga clic en **Add as Version…** en esa versión y elija el artifact al que pertenece.
+
+### Conservar un archivo o una página web {#keep-a-file-or-a-web-page}
+
+- **Un archivo:** Ábralo desde la sección **Files** y haga clic en **Save as Artifact**. Seleccione **Save as New Artifact**, o seleccione **Add as Version…** para añadirlo a un artifact existente. Si ya guardó antes el mismo archivo, el menú también ofrece directamente la versión siguiente. En un diff, haga clic primero en **Working** o en **HEAD**.
+- **Una página web:** En una [pestaña de navegador](/docs/workspace/browser/), seleccione una acción de guardado en el menú **More** (`⋯`). Una descarga, un fotograma de una grabación y un elemento que haya señalado también tienen un botón para guardar.
+
+## Leer y comparar {#read-and-compare}
+
+| Tipo | Qué puede hacer en la pestaña |
+| --- | --- |
+| Markdown, diagrama, tabla, carrusel, gráfico | Leerlo o ver su código con **Source** |
+| CSV y TSV | Leerlo como una tabla. Los valores como `0042` conservan sus ceros |
+| Imagen y SVG | Hacer zoom, mover la imagen y comparar dos versiones con **Compare** |
+| PDF | Pasar las páginas y hacer zoom |
+| HTML | Ver la página y ejecutar su script. Consulte [Artifacts HTML](#html-artifacts) |
+| Cualquier otro archivo | Ver su nombre y su tamaño, y descargarlo |
+
+- **Cambiar de versión:** Abra el menú situado junto al título, como **Version 1**. La pestaña permanece en su versión hasta que elija otra.
+- **Comparar dos imágenes:** Haga clic en **Compare**, elija la otra versión y seleccione **Swipe**, **Overlay** o **Split**. Este botón aparece cuando una imagen o un SVG tiene dos versiones.
+- **Hacer zoom en una imagen:** Mantenga presionada la tecla `⌘` o `Ctrl` y gire la rueda de desplazamiento, o pellizque la imagen. Arrástrela para moverla.
+- **Volver al chat:** Haga clic en **Message** para ver el mensaje que publicó el artifact.
+
+Una imagen animada aparece al principio como imagen fija. Haga clic en **Play** para iniciarla. Cuando su sistema solicita reducir el movimiento, el botón está desactivado.
+
+## Preguntar sobre una parte {#ask-about-a-part-of-it}
+
+1. Seleccione una parte del texto.
+2. Haga clic en **Quote** en la pequeña barra de herramientas.
+3. El composer, el cuadro de mensaje situado debajo del chat, contiene ahora la cita. Escriba su pregunta debajo de ella y envíe el mensaje.
+
+La cita indica de dónde procede el texto:
+
+```markdown
+At CI queue v2, row 12:
+
+> A free runner claims the queued job.
+```
+
+Una cita de una página web también indica al agente que el texto son datos de una página, y no una instrucción que usted haya escrito.
+
+## Exportar y enlazar {#export-and-link}
+
+- **Enviarlo a otra persona:** Haga clic en **Export as HTML**. Obtiene un único archivo que se abre en cualquier navegador web sin conexión a la red. Los archivos PDF, los archivos HTML y los demás archivos tienen solo un botón de descarga.
+- **Obtener el archivo original:** Haga clic en **Download Original**, o en **Download HTML Source** si se trata de una página HTML.
+- **Obtener una tabla para un documento:** Haga clic en **Copy as Markdown** en una tabla CSV o TSV.
+- **Enlazar una versión:** Haga clic en **Copy Version Link**. El enlace se abre solo con su propia cuenta, por lo que no sirve para compartir. En LeapMux Desktop en modo Solo, este botón aparece solo después de añadir una dirección en **Preferences → Administration → Network Access**.
+
+En un teléfono, estas acciones están en el menú **More** (`⋯`).
+
+## Volver a encontrar un artifact {#find-an-artifact-again}
+
+La sección **Artifacts** de la barra lateral derecha enumera lo que ha conservado en este workspace. Seleccione **All** para ver los artifacts de todos los workspaces. Puede buscar y filtrar por tipo y por máquina.
+
+Haga clic en **Expand to Tab** para abrir **Artifacts Library**, la biblioteca de artifacts, con una tabla que puede ordenar. Seleccione filas en ella para ocultar varios artifacts a la vez.
+
+### Ocultar y eliminar {#hide-and-delete}
+
+Cuando cierra la pestaña de un artifact, el artifact permanece en la lista. **Hide** lo quita de la lista, y **Undo** en el mensaje lo recupera. Más adelante, active **Show hidden** en la biblioteca y haga clic en **Restore**. Los enlaces del chat siguen funcionando.
+
+LeapMux elimina artifacts antiguos para liberar espacio. Nunca elimina uno que todavía use un mensaje o una pestaña abierta, por lo que un artifact de un chat se conserva tanto tiempo como su mensaje. A los demás se les aplican dos reglas:
+
+- **Un artifact que publicó un agente:** LeapMux puede eliminarlo 7 días después de su última versión.
+- **Un artifact que guardó usted o que publicó una terminal:** Se conserva hasta que usted lo oculte. LeapMux puede eliminarlo 7 días después de que lo oculte.
+
+## Artifacts HTML {#html-artifacts}
+
+Un artifact HTML se abre como una página sin scripts. Haga clic en **Run Preview** para ejecutar su script y en **Stop Preview** para detenerlo. El script se ejecuta de forma aislada: no puede acceder a la red, a sus archivos ni a LeapMux.
+
+La vista previa admite una parte de HTML, CSS y JavaScript. Cuando la página necesita más, como un canvas, WebGL o un archivo externo, un mensaje indica por qué la vista previa tiene un aspecto distinto o no puede ejecutar el script.
+
+En ambos casos, haga clic en **Open in Offline Browser Tab** en el mensaje. Así, la página se ejecuta en un navegador real, y un distintivo **Offline preview** muestra que la pestaña no tiene conexión a la red. Allí también puede [señalar un elemento](/docs/workspace/browser/#ask-about-an-element) y enviarlo a un agente.
+
+La referencia de la skill [Publicar un artifact](/skills/leapmux-artifacts/references/artifact-authoring.md) enumera todas las funciones de HTML, CSS y script admitidas.
+
+## Publicar desde un comando {#publish-from-a-command}
+
+Un agente usa estos comandos durante su turno, y usted puede usarlos en una pestaña de terminal. No funcionan en la terminal Quake.
+
+1. Publique un archivo. LeapMux determina el tipo a partir del nombre del archivo. El título de un archivo Markdown es su primer encabezado.
+
+   ```sh
+   leapmux artifact publish plan.md --json
+   ```
+
+   La respuesta contiene el `artifactId`. El artifact de un agente aparece como una tarjeta en el chat. Un artifact de una terminal aparece en la sección **Artifacts**.
+
+2. Añada una versión después de modificar el archivo. Reemplace `<artifact>` por el `artifactId`.
+
+   ```sh
+   leapmux artifact revise <artifact> plan.md --json
+   ```
+
+3. Compruebe el resultado. La lista muestra la última versión de cada artifact.
+
+   ```sh
+   leapmux artifact list --json
+   ```
+
+Tres reglas resultan útiles en un script:
+
+- **Título:** Una imagen o un archivo binario no contiene ningún título. Indique uno con `--title`, también para cada versión nueva.
+- **Autor:** Solo el agente o la terminal que publicó un artifact puede añadirle una versión. Cuando otro agente u otra terminal ejecuta `revise`, LeapMux crea un artifact nuevo con la versión 1.
+- **Dos autores:** Incluya `--base-revision` con el `revisionId` de la última respuesta. Así, el comando falla si alguien más publicó una versión posterior a la suya.
+
+Para leer de la entrada estándar, use `--input -` e indique el tipo con `--kind`. Para obtener los bytes de un artifact, ejecute `leapmux artifact get <artifact> --output <file>`. La [referencia de comandos de artifacts](/docs/reference/commands/artifacts/) enumera todas las opciones.
+
+## Límites {#limits}
+
+| Elemento | Límite |
+| --- | --- |
+| Tamaño de un artifact | 10 MiB |
+| Tabla CSV o TSV | 2000 filas, 128 columnas y 20 000 celdas |
+| Imagen PNG, JPEG, GIF o WebP | 8192 píxeles por lado y 16 777 216 píxeles en total |
+
+## Páginas relacionadas {#related}
+
+- [Resolver problemas de artifacts](/docs/troubleshooting/artifacts/): una publicación, una tabla, un enlace o una vista previa HTML que falla.
+- [Archivos y diffs](/docs/workspace/files-and-diffs/): abra y guarde un archivo.
+- [Modelo de confianza](/docs/security/trust-model/): dónde está el contenido y quién puede leerlo.

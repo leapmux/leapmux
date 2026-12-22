@@ -12,25 +12,25 @@
   {{- $count = 3 -}}
 {{- end -}}
 {{- $page := .page -}}
-{{- $data := index hugo.Data "changelog" -}}
+{{- $data := partialCached "site-data.html" "changelog" "changelog" -}}
 {{- $entries := slice -}}
 {{- if and $data $data.entries -}}
   {{- $entries = first $count $data.entries -}}
 {{- end -}}
 {{- if gt (len $entries) 0 -}}
 {{- $headingID := printf "lm-changelog-strip-heading-%v" (.id | default 0) -}}
-{{- $changelogURL := "changelog/" | relURL -}}
+{{- $changelogURL := partialCached "page-url.html" "/changelog/" "/changelog/" -}}
 {{- /* The strip shows the first milestones of the file, so their anchors are the first ones too. */ -}}
 {{- $anchors := partialCached "changelog-anchors.html" "anchors" -}}
 <section class="lm-changelog-strip" aria-labelledby="{{ $headingID }}">
   <div class="lm-changelog-strip-header">
     <div>
-      <div class="lm-eyebrow">Recent Milestones</div>
-      <h2 id="{{ $headingID }}" class="lm-changelog-strip-title">Latest updates</h2>
+      <div class="lm-eyebrow">{{ partial "t.html" "Recent Milestones" }}</div>
+      <h2 id="{{ $headingID }}" class="lm-changelog-strip-title">{{ partial "t.html" "Latest updates" }}</h2>
     </div>
     <div class="lm-changelog-strip-links">
-      <a class="lm-link" href="{{ $changelogURL }}">View full changelog &rarr;</a>
-      <a class="lm-link" href="{{ site.Params.links.releases }}">GitHub Releases</a>
+      <a class="lm-link" href="{{ $changelogURL }}">{{ partial "t.html" "View full changelog" }} &rarr;</a>
+      <a class="lm-link" href="{{ site.Params.links.releases }}">{{ partial "t.html" "GitHub Releases" }}</a>
     </div>
   </div>
   <div class="lm-changelog-strip-grid">

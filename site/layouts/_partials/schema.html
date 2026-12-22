@@ -40,9 +40,9 @@
         "url" .Site.Home.Permalink
         "applicationCategory" "DeveloperApplication"
         "operatingSystem" "macOS, Linux, Windows"
-        "downloadUrl" (absURL "download/")
+        "downloadUrl" (partial "page-url.html" "/download/" | absURL)
         "image" (partial "og-image.html" .)
-        "license" (absURL "docs/reference/legal/")
+        "license" (partial "page-url.html" "/docs/reference/legal/" | absURL)
         "offers" (dict "@type" "Offer" "price" "0" "priceCurrency" "USD")
         "author" $org
         "publisher" $org -}}
@@ -53,7 +53,7 @@
   {{- /* The questions of the landing page, as plain text with every count filled. */ -}}
   {{- $fill := dict "counts" (partialCached "home/counts.html" .) "page" . -}}
   {{- $questions := slice -}}
-  {{- range hugo.Data.home.faq.items -}}
+  {{- range (partialCached "site-data.html" "home" "home").faq.items -}}
     {{- $question := partial "home/text.html" (merge $fill (dict "text" .question)) | plainify | htmlUnescape -}}
     {{- $answer := partial "home/text.html" (merge $fill (dict "text" .answer "markdown" true "display" "block")) | plainify | htmlUnescape | strings.TrimSpace -}}
     {{- $questions = $questions | append (dict
@@ -65,7 +65,7 @@
 
   {{- $graph = slice $website $orgHome $app $faq -}}
 {{- else -}}
-  {{- $section := partial "section-label.html" . | default "Documentation" -}}
+  {{- $section := partial "section-label.html" . | default (partial "t.html" "Documentation") -}}
   {{- $pageType := cond .IsSection "CollectionPage" "TechArticle" -}}
   {{- $headline := .Title | default .Site.Title -}}
 

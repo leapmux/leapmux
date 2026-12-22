@@ -1,0 +1,6 @@
+# The texts of the Hextra theme that this language words in another way than the theme. The keys are those of the theme.
+# Hugo reads <language>.yml after the <language>.yaml of the theme, so the texts here win. <language>.yaml beside this
+# file holds the texts of the site itself, and scripts/site-translations.mjs writes it.
+editThisPage: "Editar esta página en GitHub →"
+noResultsFound: "No se encontraron resultados."
+toggleSection: "Mostrar u ocultar la sección"

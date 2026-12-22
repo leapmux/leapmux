@@ -2423,6 +2423,7 @@ tasks:
       - frontend/src/components/common/panZoomMath.ts
       - frontend/src/components/common/panZoomController.ts
       - site/content/**/*.md
+      - site/translations/**/*.md
     vars:
       JS_CONTEXT:
         sh: *js_context_command
@@ -2454,6 +2455,7 @@ tasks:
       - site/hugo.yaml
       - site/go.mod
       - site/content/**/*
+      - site/translations/**/*
       - site/static/**/*
       - site/layouts/**/*
       - site/assets/**/*
@@ -2520,6 +2522,13 @@ tasks:
     deps: [build-backend, install-frontend-deps]
     cmds:
       - bun frontend/scripts/generate-site-cli-cast.ts
+
+  test-site:
+    desc: Compare the translations of the site with the English pages and texts (pass `-- <language>...` to select languages)
+    # The check reads sources only and takes about a second, so it needs no state. It is no part of the `site` task: a
+    # stale translation must not stop a deployment. The skill translate-site corrects what it reports.
+    cmds:
+      - bun scripts/site-translations.mjs check {{.CLI_ARGS}}
 
   test-site-e2e:
     desc: Verify documentation diagrams and landing-page scenes in headless Chromium

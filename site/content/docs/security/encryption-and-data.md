@@ -50,7 +50,7 @@ Two secrets that work only once have a digest without the pepper (SHA-256): the 
 
 Conversations and terminal output can contain source code and passwords. Turn on the disk encryption of the operating system on every Worker.
 
-A machine that LeapMux started over SSH stores the same files below `~/.local/share/leapmux/ssh-worker/`. The list of SSH machines holds addresses, options, and the paths of key files. It never holds a private key, a passphrase, or a password.
+A machine on which LeapMux started a Worker over SSH stores the same files below `~/.local/share/leapmux/ssh-worker/`. The list of SSH machines holds addresses, options, and the paths of key files. It never holds a private key, a passphrase, or a password.
 
 ### On your computer
 
@@ -59,7 +59,7 @@ A machine that LeapMux started over SSH stores the same files below `~/.local/sh
 | The sign-in of the `leapmux` command | One file for each Hub in the [state directory of the command](/docs/reference/cli-reference/) | Not encrypted, mode `0600`. Treat it as a password. |
 | SSH passwords and passphrases that you chose to save in LeapMux Desktop | The password store of the operating system: macOS Keychain, Windows Credential Manager, or Secret Service on Linux | Protected by the operating system. Without such a store, LeapMux saves nothing. |
 | The SSH machines that the `leapmux` command uses without a Hub | `ssh-hosts.json` in the [configuration directory of the command](/docs/reference/cli-reference/) | Not encrypted, mode `0600`. It holds no key and no password. |
-| Settings of LeapMux Desktop, and an index of the saved SSH passwords | Two JSON files with mode `0600` | Not encrypted. They hold no password and no text of a prompt. |
+| Settings of LeapMux Desktop, and an index of the saved SSH passwords | Two JSON files with mode `0600` | Not encrypted. They hold no password and no text of an SSH prompt. |
 | The [log files of LeapMux Desktop](/docs/troubleshooting/desktop-app/#where-the-log-of-leapmux-desktop-is) | The folder `desktop/logs` in the [state folder](/docs/reference/cli-reference/#files-and-directories) | Not encrypted, mode `0600`. LeapMux writes no password, no token, and no text of a chat to them. |
 
 ### In the browser

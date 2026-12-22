@@ -5,11 +5,41 @@ import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'bun:test'
 import { createSiteRouteIndex } from './built-site.mjs'
 import { checklist } from './test-support/site-fixtures.mjs'
-import { copyButtonNameErrors, docImageSizeErrors, findDuplicateTopH1, findOrphanH2Headings, listBreakingFenceErrors, posterPreloadErrors, verifyBuiltSiteArtifacts, verifyChangelogCommitRanges, verifyInternalAnchors, verifyReverseProxySamples, widgetScriptErrors } from './verify-site-pages.mjs'
+import { copyButtonNameErrors, docImageSizeErrors, englishThemeTextErrors, findDuplicateTopH1, findOrphanH2Headings, listBreakingFenceErrors, posterPreloadErrors, unrenderedBoldErrors, verifyBuiltSiteArtifacts, verifyChangelogCommitRanges, verifyInternalAnchors, verifyReverseProxySamples, widgetScriptErrors } from './verify-site-pages.mjs'
 
 const require = createRequire(new URL('../frontend/package.json', import.meta.url))
 
 const { JSDOM } = require('jsdom')
+
+describe('the 404 page', () => {
+  // Cloudflare answers a missing address with an empty body unless this option selects the page, and `task site` cannot
+  // see that: the built 404.html is correct in both cases.
+  it('is the page that the deploy configuration serves for a missing address', () => {
+    const config = Bun.JSONC.parse(readFileSync(resolve(import.meta.dirname, '../site/wrangler.jsonc'), 'utf8'))
+    expect(config.assets.not_found_handling).toBe('404-page')
+  })
+})
+
+describe('englishThemeTextErrors', () => {
+  it('finds an English text of the theme only on a page in another language', () => {
+    const page = (language, text) => `<html lang=${language} dir=ltr><input type=search placeholder=${text} aria-label=x><p>x</p>`
+    expect(englishThemeTextErrors(page('pt-br', 'Search...'), 'pt-br/a.html')).toEqual([
+      'pt-br/a.html: the theme shows the English text "Search...". Add it to site/i18n/pt-br.yml',
+    ])
+    expect(englishThemeTextErrors(page('pt-br', 'Pesquisar…'), 'pt-br/a.html')).toEqual([])
+    expect(englishThemeTextErrors(page('en-US', 'Search...'), 'a.html')).toEqual([])
+    expect(englishThemeTextErrors('<html lang="fr"><p class="t">On this page</p>', 'fr/a.html')).toHaveLength(1)
+  })
+})
+
+describe('unrenderedBoldErrors', () => {
+  it('reports bold text that Markdown did not close, and no asterisks in code', () => {
+    expect(unrenderedBoldErrors('<p>**New Agent…**를 클릭합니다.</p>', 'ko/a.html')).toEqual([
+      'ko/a.html: the text "**New Agent…**" shows the asterisks of bold text',
+    ])
+    expect(unrenderedBoldErrors('<p><strong>New Agent…</strong>를</p><p>a glob (such as “**/*.go”)</p><pre><code>**a**</code></pre>', 'ko/a.html')).toEqual([])
+  })
+})
 
 describe('posterPreloadErrors', () => {
   const SIZES = '(min-width: 1280px) 1216px, calc(100vw - 3rem)'

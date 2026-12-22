@@ -1,0 +1,107 @@
+---
+title: "사용량과 한도"
+description: "에이전트 구독 한도가 얼마나 남았는지, 에이전트가 토큰을 얼마나 사용했는지, API 가격으로 비용이 얼마인지 모든 컴퓨터에 걸쳐 한 화면에서 확인하는 방법을 설명합니다."
+type: docs
+weight: 7
+source_blob: 9a3bd1e1a5febda9857f8889c1c7344cf448caf8
+---
+
+**Usage** 화면은 두 가지 질문에 답합니다. 구독 한도가 얼마나 남았는지, 그리고 에이전트가 토큰을 얼마나 사용했는지입니다. LeapMux에 연결된 모든 컴퓨터의 모든 에이전트가 포함됩니다.
+
+`⌘U` / `Ctrl+U`를 누르면 이 화면이 탭으로 열립니다. 탭에는 **Overview**, **Limits**, **Sessions**의 세 가지 모드가 있습니다.
+
+{{< video-clip src="usage-dashboard" alt="Usage 탭. 사용자가 일별 차트에서 Cache read를 숨기고, Limits로 전환해 할당량과 크레딧 잔액을 확인하고, Sessions에서 세션을 펼쳐 턴을 확인한 다음, 사이드바에서 Usage Limits 요약을 엽니다." caption="Overview는 사용한 양을, Limits는 남은 양을, Sessions는 각 대화를 보여 줍니다." >}}
+
+## 남은 한도 확인하기 {#see-how-much-is-left}
+
+왼쪽 사이드바의 **Usage** 섹션에는 가장 먼저 도달할 한도가 항상 표시됩니다. 섹션을 클릭하면 **Usage Limits** 요약이 열립니다. 사이드바를 접으면 차트 모양의 버튼에 가장 높은 비율이 표시됩니다.
+
+{{< screenshot src="usage-quick-popover" alt="사이드바의 Usage 섹션 위에 열린 Usage Limits 요약. 비율과 초기화 시각이 있는 계정 세 개, 크레딧 잔액 하나, 지금 토큰을 사용하는 에이전트 세 개가 표시됩니다." caption="요약에는 각 계정과 초기화 시각, 지금 토큰을 사용하는 에이전트가 표시됩니다." >}}
+
+더 자세히 보려면 **Open Usage Tab**을 클릭하거나 탭에서 **Limits**를 선택하세요. 다음 내용이 표시됩니다.
+
+- **Rolling quota windows:** 계정마다 카드가 하나씩 있으며, 5시간 한도나 7일 한도처럼 요금제에 있는 각 한도가 표시됩니다. 여러 컴퓨터가 같은 계정을 사용해도 LeapMux는 그 계정을 한 번만 계산합니다. 한 에이전트에 계정을 둘 이상 사용하면, 합산한 사용량을 보여 주는 카드가 하나 더 표시됩니다. **Overage** 표시는 요금제에 포함된 양보다 많이 사용한다는 뜻이며, 추가 비용이 발생할 수 있습니다.
+- **Credit, budget & prepaid balances:** 크레딧과 선불 금액을 제공자가 쓰는 단위로 표시합니다.
+- **Pay-as-you-go agents:** 요금제 한도가 없는 에이전트에 지출한 금액입니다.
+- **Burning now & waiting for reset:** 지금 토큰을 사용하는 에이전트와, 한도가 초기화될 때까지 기다리는 에이전트입니다. **Focus Tab**은 탭을 열고, **Interrupt**는 턴을 중단하고, **Cancel Retry**는 예정된 재시도를 취소합니다.
+
+{{< screenshot src="usage-limits" alt="Limits 모드의 Usage 탭. 5시간 한도와 7일 한도가 있는 Claude Code, Codex, OpenCode 계정의 카드와 Codex 크레딧 잔액이 표시됩니다." caption="각 막대의 가는 표시는 일정한 속도를 나타냅니다. 막대가 표시를 넘으면 한도를 너무 빨리 쓰고 있다는 뜻입니다." >}}
+
+막대의 가는 표시는 일정한 속도로 사용했다면 지금까지 얼마나 썼을지 보여 줍니다. 막대 아래의 줄에는 그 결과로 **Lasts to reset** 또는 한도에 도달할 때까지 남은 시간이 표시됩니다. **Pace** 버튼은 LeapMux가 일주일을 근무일 5일로 계산할지, 7일 전체로 계산할지 정합니다.
+
+LeapMux는 에이전트나 그 제공자가 한도를 보고할 때만 한도를 표시합니다. API 키로 사용하는 에이전트에는 요금제 한도가 없습니다.
+
+launcher의 에이전트 목록에도 이 비율이 표시되므로, 한도에 도달하기 전에 다른 에이전트를 선택할 수 있습니다. 선택한 에이전트가 한도에 가깝거나 초기화 전에 한도에 도달할 것으로 예상되면, launcher는 메시지 입력란 위에도 그 한도를 표시합니다. 예를 들어 `Claude Code 74% 5h · ~1h 9m`은 5시간 한도의 74%를 사용했고, 이 속도라면 약 1시간 9분 뒤에 한도에 도달한다는 뜻입니다.
+
+## 사용한 양 확인하기 {#see-what-you-used}
+
+**Overview**를 선택하세요. 처음에는 최근 30일이 표시됩니다. **Today**, **7d**, **30d**, **Custom…**\ 으로 기간을 바꾸고, **Tokens**와 **Est. cost** 사이를 전환할 수 있습니다.
+
+{{< screenshot src="usage-overview" alt="Overview 모드의 Usage 탭. 가장 가까운 한도, 에이전트 목록이 있는 토큰 합계, 하루에 누적 막대 하나씩을 보여 주는 차트가 있습니다." caption="목록에서 에이전트를 클릭하면 화면이 그 에이전트로 필터링됩니다. 차트 아래의 이름을 클릭하면 막대에서 그 부분이 숨겨집니다." >}}
+
+차트는 토큰을 다섯 부분으로 나눕니다.
+
+| 부분 | 계산 대상 |
+| --- | --- |
+| **Uncached input** | 모델이 처음 읽은 입력 |
+| **Cache read** | 제공자가 이전 요청에서 저장해 둔 입력. 가격이 더 낮습니다. |
+| **Cache write** | 제공자가 이후 요청을 위해 저장한 입력 |
+| **Output** | 답변의 텍스트 |
+| **Reasoning** | 모델이 생각하는 데 쓴 토큰 |
+
+**Cache read**가 보통 가장 큰 부분입니다. 차트 아래에서 이 이름을 클릭하면 숨길 수 있어 나머지 부분이 더 잘 보입니다.
+
+차트 아래에는 **Cache hit rate**와 네 가지 합계가 더 나옵니다. **Breakdown** 표에는 같은 토큰이 모델, 컴퓨터 또는 프로젝트 폴더별로 표시되고, 달력에는 최근 8주가 표시됩니다.
+
+## 대화 하나 자세히 보기 {#look-into-one-conversation}
+
+**Sessions**를 선택하고 세션을 클릭하면 그 세션의 턴이 표시됩니다. 각 턴에는 모델, 토큰, 비용이 표시됩니다. 하위 에이전트는 자신을 시작한 턴 아래에 별도의 행으로 표시되며, LeapMux는 하위 에이전트의 토큰을 두 번 계산하지 않습니다.
+
+채팅에서 턴의 위치로 이동하려면 **Jump**를, 하위 에이전트의 탭을 열려면 **Open Child**를 클릭하세요.
+
+{{< screenshot src="usage-sessions" alt="Sessions 모드의 Usage 탭. 펼친 세션 하나에 턴 네 개가 모델, 토큰, 비용, Jump 버튼과 함께 표시됩니다." caption="Live tab은 열린 탭이 있는 세션을 나타냅니다. External은 LeapMux 밖의 세션이나 이미 닫은 탭의 세션을 나타냅니다." >}}
+
+## LeapMux 밖의 세션 포함하기 {#include-sessions-from-outside-leapmux}
+
+LeapMux는 LeapMux에서 실행되는 에이전트의 사용량을 계산합니다. LeapMux 밖의 터미널에서 실행한 같은 에이전트의 세션 파일도 읽을 수 있지만, 허용한 경우에만 읽습니다.
+
+탭을 처음 열면 **Include local CLI history?**\ 라고 묻습니다. 다음 중 하나를 선택하세요.
+
+- **Enable All:** LeapMux가 찾은 모든 에이전트의 파일을 읽습니다.
+- **Choose Agents…:** 에이전트를 직접 선택합니다.
+- **LeapMux Only:** 파일을 읽지 않습니다.
+
+LeapMux는 이 파일을 읽기만 합니다. 답을 바꾸려면 **Preferences → Usage**를 여세요. LeapMux 밖의 세션을 잠시 숨기려면 **Scope: All Activity**를 클릭하세요.
+
+## 비용 이해하기 {#understand-the-cost}
+
+비용은 API 가격을 기준으로 한 추정치입니다. **구독 요금으로 청구되는 금액이 아닙니다.** 턴마다 LeapMux는 다음 가격 중 존재하는 첫 번째 가격을 사용합니다.
+
+1. 에이전트가 보고하는 비용입니다.
+2. 모델에 대해 직접 정한 가격입니다.
+3. LeapMux에 들어 있는 가격표입니다. 가격표는 각 릴리스에 포함되므로, LeapMux는 이를 위해 네트워크 요청을 보내지 않습니다.
+
+가격이 없는 모델에는 **Plan quota**가 표시됩니다. 가격을 추가하려면 **Breakdown** 표에서 모델 옆의 **Set Price**를 클릭하세요.
+
+## 이름 숨기기와 데이터 내보내기 {#hide-names-and-export-the-data}
+
+- **Redact PII**는 계정 이메일, 조직 이름, 폴더 이름을 숨깁니다. 화면을 공유하기 전에 켜세요.
+- **Export**는 화면의 내용을 CSV나 JSON으로 저장합니다. 파일에는 필터와 **Redact PII**가 그대로 적용됩니다.
+
+각 컴퓨터는 자체 사용 기록을 92일 동안 보관하며, Hub는 이 기록을 받지 않습니다. 보관 일수는 **Preferences → Usage**에서 컴퓨터마다 바꿀 수 있습니다. 다른 옵션은 [환경설정](/docs/preferences/settings/)에 나와 있습니다.
+
+## 명령줄 사용하기 {#use-the-command-line}
+
+[`leapmux usage`](/docs/reference/commands/usage/)는 같은 숫자를 출력합니다. 기본 기간은 최근 7일입니다.
+
+```sh
+leapmux usage                     # totals, cache hit rate, and estimated cost
+leapmux usage limits              # quota windows, balances, and active agents
+leapmux usage sessions --json     # one entry for each session
+```
+
+## 문제가 생기면 {#if-something-goes-wrong}
+
+- **카드에 "Stale"이 표시되는 경우:** 숫자를 가져온 지 15분이 넘었습니다. **Refresh**를 클릭하세요. LeapMux는 제공자에 최대 5분에 한 번 요청하며, 제공자가 요청을 거부하면 더 드물게 요청합니다.
+- **컴퓨터가 오프라인인 경우:** LeapMux는 마지막으로 확인한 숫자를 표시합니다. 이 숫자를 제외하려면 필터의 오른쪽에 있는 컴퓨터 이름을 클릭하세요.
+- **탭이 열리지 않는 경우:** 새 **Usage** 탭을 열려면 온라인 상태인 컴퓨터가 하나 이상 있어야 합니다.

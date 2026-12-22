@@ -313,6 +313,46 @@ function unrenderedBacktickErrors(html, rel) {
 }
 
 /**
+ * One error for a page whose text shows the asterisks of bold text. CommonMark does not close bold text when its last
+ * character is a punctuation mark and a letter follows, as in the Korean "**New Agent…**를". The translation then needs
+ * `\\ ` between them (`cjk.escapedSpace` in site/hugo.yaml).
+ * A single pair of asterisks, as in a glob, is no bold text.
+ */
+export function unrenderedBoldErrors(html, rel) {
+  if (!html.includes('**'))
+    return []
+  return withDocument(html, (document, window) => {
+    const walker = document.createTreeWalker(document.body, window.NodeFilter.SHOW_TEXT)
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const text = node.data.match(/\*\*[^*\n]+\*\*/)?.[0]
+      if (text && !node.parentElement?.closest(VERBATIM_ELEMENTS))
+        return [`${rel}: the text ${JSON.stringify(text)} shows the asterisks of bold text`]
+    }
+    return []
+  })
+}
+
+/** English texts that the Hextra theme shows on each page of the manual. */
+const THEME_TEXTS = [
+  'Search...',
+  'On this page',
+  'Skip to content',
+  'Edit this page on GitHub',
+]
+
+/**
+ * The English texts of the theme on a page in another language. Hugo falls back to English without a message when
+ * neither the theme nor site/i18n/<language>.yml has a text in the language.
+ */
+export function englishThemeTextErrors(html, rel) {
+  const language = html.match(/<html[^>]*\slang="?([\w-]+)/)?.[1] ?? 'en'
+  if (language.startsWith('en'))
+    return []
+  return THEME_TEXTS.filter(text => html.includes(`>${text}`) || html.includes(`placeholder=${text}`) || html.includes(`placeholder="${text}`))
+    .map(text => `${rel}: the theme shows the English text ${JSON.stringify(text)}. Add it to site/i18n/${language}.yml`)
+}
+
+/**
  * The widgets whose markup needs a script, with the markup of each and the path of its script. A page that
  * shows a widget and loads no script for it shows a dead control: a Copy button that copies nothing, or a clip
  * that never plays. A pattern matches an attribute of an element, never a style rule or a text that only gives
@@ -519,6 +559,8 @@ export function verifyBuiltSiteArtifacts(publicDir, checklist) {
       errors.push(`${rel}: contains meta-refresh redirect (Hugo alias); the pre-release site must not keep old URLs working`)
     errors.push(...widgetScriptErrors(html, rel))
     errors.push(...unrenderedBacktickErrors(html, rel))
+    errors.push(...unrenderedBoldErrors(html, rel))
+    errors.push(...englishThemeTextErrors(html, rel))
     // Each page whose theme partial loads an asset from the CDN.
     if (html.includes('https://cdn.jsdelivr.net/'))
       errors.push(...externalCdnIntegrityErrors(html, rel))

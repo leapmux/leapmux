@@ -73,7 +73,7 @@ The command asks two questions:
 1. **When LeapMux starts:** Press `Enter` to accept the suggested answer. On a personal computer, LeapMux then starts when you log in. On a Linux server without a desktop, it starts with the machine, and runs while nobody is logged in. If you want this on another machine, type `2`.
 2. **Whether to install the service:** Type `y`. `Enter` alone changes nothing.
 
-On Windows, the command then asks for the password of your account. On macOS and Linux, `sudo` can ask for your password when LeapMux starts with the machine.
+On Windows, the command then asks for the password of your account. On macOS and Linux, `sudo` can ask for your password if LeapMux will start with the machine.
 
 {{< callout type="warning" >}}
 Do not put `sudo` in front of the command. LeapMux and all its agents would then run as `root`.

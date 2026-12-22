@@ -1,0 +1,11 @@
+{{- /*
+  Returns a list of names as one text, "a, b, c", with the separator of the
+  language of the page. Japanese and Chinese write "、" without a space.
+
+  Context: a slice of strings.
+*/ -}}
+{{- $out := "" -}}
+{{- range $index, $name := . -}}
+  {{- $out = cond (eq $index 0) $name (partial "t.html" (dict "text" "{first}, {next}" "values" (dict "first" $out "next" $name))) -}}
+{{- end -}}
+{{- return $out -}}

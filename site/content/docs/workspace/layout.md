@@ -80,7 +80,7 @@ To put the tab back, click **Pop In to Main Window**, or press the same keys aga
 | --- | --- |
 | Move the window | Drag its title bar. The window snaps to a near border. |
 | Change its size | Drag an edge or a corner |
-| Make it transparent | Scroll with the mouse wheel on its title bar, down to 20% |
+| Make it transparent | Scroll with the mouse wheel on its title bar, down to 20% opacity |
 | Show several tabs in it | Drag tabs onto its tab bar, or split it |
 | Close it | Click **×** in its title bar. If it has tabs, you choose between **Move Tabs** and **Close N Tabs**. |
 

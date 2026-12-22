@@ -24,7 +24,7 @@ LeapMux Desktop and `leapmux up` both use solo mode. They show the same interfac
 | | LeapMux Desktop | `leapmux up` |
 | --- | --- | --- |
 | Where you see it | In a window of its own | In a web browser |
-| When you close the window | LeapMux quits, unless you turn on the tray icon | LeapMux continues |
+| When you close the window | LeapMux quits, unless you turn on the tray icon (on macOS, the menu bar icon) | LeapMux continues |
 | When you log out of the computer | LeapMux stops | LeapMux stops, or continues with `--startup=boot` |
 | Network | Opens no network port | Listens on `127.0.0.1:4327`, for this computer only |
 | Password | None | You set it at the first visit |

@@ -47,7 +47,7 @@ Everybody connects to the proxy, also the Workers. A Worker needs no open port, 
 
 - [ ] **Accounts:** You decided how people get an account. Sign-up is off by default. [Create accounts yourself](/docs/self-hosting/admin-cli/), use [a sign-in provider](/docs/self-hosting/sign-in-providers/), or turn on **Open sign-up** in **Preferences → Administration → Sign-Up & Access**.
 - [ ] **Second administrator:** `leapmux admin user grant-admin <user>` gives a second person access, in case the first one is not available.
-- [ ] **Email:** The Hub can send email, if people must recover a lost password themselves. Set **SMTP relay** in **Preferences → Administration → Email (SMTP)**.
+- [ ] **Email:** If people must be able to recover a lost password themselves, the Hub is set up to send email. Set **SMTP relay** in **Preferences → Administration → Email (SMTP)**.
 - [ ] **Security:** You read the [checklist for administrators](/docs/security/authentication/) and [what the Hub can see](/docs/security/trust-model/).
 - [ ] **Workers:** Each person [registers their own Workers](/docs/machines/outbound-worker/), because a Worker serves one account only. On a server, each Worker uses `--startup=boot`.
 - [ ] **Rights of the agents:** No Worker runs as `root`. The account of each Worker cannot use `sudo` without a password, because otherwise every agent on that machine [can become `root`](/docs/security/trust-model/#what-an-agent-can-reach). (In the guide)
@@ -58,9 +58,9 @@ Everybody connects to the proxy, also the Workers. A Worker needs no open port, 
 - [ ] **Uptime:** A monitor requests [`https://hub.example.com/readyz`](/docs/self-hosting/configuration-reference/#health-endpoints) and alerts you when the answer is not `200`. You need this, because [LeapMux does not start a service again after a crash](/docs/self-hosting/services/#after-a-crash).
 - [ ] **Metrics:** Prometheus reads `http://127.0.0.1:4327/metrics` on the server. Watch these first:
   - `leapmux_active_workers`: the number of connected Workers
-  - `leapmux_connections_refused_total`: users who reached their connection limit
+  - `leapmux_connections_refused_total`: connections that the Hub refused, for example because a user reached the limit
   - `leapmux_sendq_pool_overcommits_total`: a steady increase means that [the memory for slow connections](/docs/self-hosting/configuration-reference/#memory-for-slow-connections) is too small
-- [ ] **Logs:** The Hub keeps the logs of the last ten starts, and [at most 12 MiB for each start](/docs/self-hosting/services/#check-status-and-logs). Collect them on another system if you need more.
+- [ ] **Logs:** The Hub keeps the logs of the current start and the ten before it, and [at most 12 MiB for each start](/docs/self-hosting/services/#check-status-and-logs). Collect them on another system if you need more.
 
 ## Test the result
 

@@ -13,10 +13,10 @@
   {{- range $provider := partialCached "agent-providers.html" "providers" }}
   {{- $summary := partialCached "agent-summary.html" $provider $provider.id }}
   <li>
-    <a class="lm-agent-card" href="{{ printf "agents/%s/" $provider.id | relURL }}" data-agent="{{ $provider.id }}">
+    <a class="lm-agent-card" href="{{ $url := printf "/agents/%s/" $provider.id }}{{ partialCached "page-url.html" $url $url }}" data-agent="{{ $provider.id }}">
       <span class="lm-agent-card-icon">{{ partial "provider-icon.html" (dict "provider" $provider "size" 32 "alt" "") }}</span>
       <span class="lm-agent-card-name">{{ $provider.label }}</span>
-      <span class="lm-agent-card-count">{{ $summary.supported }} of {{ $summary.total }} features</span>
+      <span class="lm-agent-card-count">{{ partial "t.html" (dict "text" "{supported} of {total} features" "values" (dict "supported" $summary.supported "total" $summary.total)) }}</span>
     </a>
   </li>
   {{- end }}

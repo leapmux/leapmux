@@ -136,5 +136,5 @@ Replace the address with the one that you open in your browser. Add `--device-co
 
 - [Supported Agents](/agents/) — the setup steps and the limits of each agent.
 - [Permissions and Approvals](/docs/agents/permissions/) — why an agent asks, or why it does not.
-- [What Stops and What Keeps Running](/docs/machines/keep-agents-running/) — what a restart, a sleep, or a sign-out ends.
+- [What Stops and What Keeps Running](/docs/machines/keep-agents-running/) — what ends when the computer restarts or sleeps, or when you log out of it.
 - [Troubleshooting](/docs/troubleshooting/) — the other symptoms, and what to attach to a report.

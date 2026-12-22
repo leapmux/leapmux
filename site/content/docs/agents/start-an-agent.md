@@ -1,6 +1,6 @@
 ---
 title: "Start an Agent"
-description: "Start a coding agent in LeapMux: choose its folder, its Git worktree, its model, and its permissions, and send the first message or several at once."
+description: "Start a coding agent in LeapMux: choose its folder, Git worktree, model, and permissions, and send the first message. You can also start several at once."
 type: docs
 weight: 1
 ---
@@ -109,7 +109,7 @@ Muse Code adds **Workspace trust** here, which decides whether it loads the conf
 
 ## Start an agent from the command line
 
-This command creates a worktree for the branch `fix-login` in `~/src/shop`, starts Claude Code in it, and sends the first message:
+This command creates a worktree of the repository `~/src/shop` for the branch `fix-login`, starts Claude Code in it, and sends the first message:
 
 ```sh
 leapmux agent open --provider claude --dir ~/src/shop --worktree fix-login --message "Fix the failing login test"

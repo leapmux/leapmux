@@ -27,7 +27,7 @@ Hand your task to an agent of another company with `/leapmux-handoff`. The new a
 The seventh skill, `leapmux`, explains the `leapmux` command. The others use it, and an agent also reads it when you ask for something else, such as "Open a terminal and start the dev server".
 
 - If your agent does not know a message that starts with `/`, use normal words: "Use the leapmux-delegate skill to split this task."
-- The helpers start with **Smart permissions** when their agent has it. [Permissions and Approvals](/docs/agents/permissions/) explains it.
+- The agents that a skill starts have **Smart permissions** when their provider offers it. [Permissions and Approvals](/docs/agents/permissions/) explains it.
 - The skills use the `leapmux` command. They do not work in the `.AppImage` of LeapMux Desktop, which does not contain it.
 
 [Run Agents in Parallel](/docs/guides/parallel-agents/) and [Get a Second Opinion](/docs/guides/second-opinion-review/) show complete examples.

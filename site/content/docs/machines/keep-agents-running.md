@@ -43,7 +43,7 @@ Agents on [another machine](#agents-on-another-machine) do not stop when you qui
 | **Restart Worker…** | Everything on that machine | The agents start again by themselves |
 | **Stop Worker…** | Everything on that machine | [Start the Worker again](/docs/machines/workers/#stop-or-restart-a-machine) |
 
-If the machine is offline when you close, archive, or delete, its agents and terminals stop when it connects again.
+If the machine is offline when you close a tab, or archive or delete a workspace, the affected agents and terminals stop when it connects again.
 
 Closing a tab can also ask what to do with its worktree. See [Close and Delete Worktrees](/docs/workspace/close-and-delete-worktrees/).
 
@@ -114,7 +114,7 @@ A sleeping computer pauses its agents and commands. They continue when the compu
 
 LeapMux keeps the computer awake in these cases:
 
-- **An agent works:** during a turn, and while a subagent or a background command of the agent runs. A long build that prints nothing does not matter.
+- **An agent works:** during a turn, and while a subagent or a background command of the agent runs. This also holds for a long build that prints nothing.
 - **A terminal is active:** while a program in it writes something, or while you type.
 
 About one minute after the last of this work, the computer can sleep again.

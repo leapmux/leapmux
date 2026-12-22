@@ -178,7 +178,7 @@ A Worker is the program that runs your agents and terminals on a machine. In dis
 
 The status beside the switch shows when the Worker is connected. This computer then appears in the **Workers** section of the sidebar.
 
-The local Worker stops when you turn off the switch, log out, switch the mode, or quit LeapMux Desktop. LeapMux asks first when an agent or a terminal still works. **Stop Worker…** in the menu of the Worker also turns off the switch.
+The local Worker stops when you turn off the switch, log out of LeapMux, switch the mode, or quit LeapMux Desktop. LeapMux asks first when an agent or a terminal still works. **Stop Worker…** in the menu of the Worker also turns off the switch.
 
 ### Choose how long LeapMux keeps an SSH key unlocked
 
@@ -194,7 +194,7 @@ The same rules apply to a password that you typed. A connected machine stays con
 
 **Lock Now** locks all keys at once. It does not delete a password that you saved in the password store of your operating system.
 
-The prompts need OpenSSH 8.5 or newer. **Diagnostics** shows the version that LeapMux found.
+The dialogs in which LeapMux asks for a passphrase or a password need OpenSSH 8.5 or newer. **Diagnostics** shows the version that LeapMux found.
 
 ## Files & Applications
 
@@ -234,7 +234,7 @@ These settings control the **Usage** section of the sidebar and the Usage tab. [
 | **Worker history retention & local CLI scanning** | One machine | 92 days, no scanning | Sets how long a machine keeps its usage history, and which agent histories it reads. |
 | **Model pricing overrides** | Your online machines | None | Sets your own price for a model, in USD per million tokens, or uses the price of another model. |
 
-To change the history of a machine:
+To change the settings for the history of a machine:
 
 1. Choose the machine.
 2. Enter the number of days. `0` keeps the history without a limit.
@@ -255,7 +255,7 @@ This category changes the keys of the commands in LeapMux. See [Keyboard Shortcu
 | **Trusted Worker keys** | This device | Empty | Lists the machines whose keys this device trusts, with the SHA-256 value of each key. |
 | **Reset all browser overrides** | This device | None | Removes your overrides on this device, and returns the settings of this browser or app to their defaults. |
 
-Remove a key from **Trusted Worker keys** only when you know why it changed. See [Your Machines](/docs/machines/workers/).
+Remove a key from **Trusted Worker keys** only when you know why it changed. See [Your Machines (Workers)](/docs/machines/workers/).
 
 **Reset Overrides** does not change these values:
 
@@ -268,8 +268,8 @@ Remove a key from **Trusted Worker keys** only when you know why it changed. See
 
 The **Administration** categories change the Hub, which is the server part of LeapMux, for everybody who uses it. Only an administrator sees them.
 
-- **LeapMux Desktop in solo mode:** You are the administrator, and the categories are always open.
-- **A web browser, or a Hub on another machine:** Click **Unlock Administration…** and confirm your identity. The categories close again when that confirmation ends. With `leapmux up`, you are the administrator.
+- **LeapMux Desktop in solo mode:** You are the administrator, and the categories are always unlocked.
+- **A web browser, or a Hub on another machine:** Click **Unlock Administration…** and confirm your identity. LeapMux locks the categories again when that confirmation ends. With `leapmux up`, you are the administrator.
 
 Which category you need depends on your task:
 

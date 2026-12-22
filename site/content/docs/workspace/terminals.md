@@ -103,7 +103,7 @@ leapmux tab get
 
 A Quake terminal belongs to a folder and not to a tab. A command such as `leapmux tab get` therefore needs a target there. See [Commands Inside a Tab](/docs/cli/inside-a-tab/).
 
-To open terminals, run commands in them, and read their output from a script, see [Wait for Agents and Terminals](/docs/cli/waits-and-events/) and [the terminal commands](/docs/reference/commands/terminals/).
+To open terminals, run commands in them, and read their output from a script, see [Wait for Agents, Terminals, and Events](/docs/cli/waits-and-events/) and [the terminal commands](/docs/reference/commands/terminals/).
 
 ## Choose the shells that LeapMux offers
 

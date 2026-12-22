@@ -18,7 +18,7 @@
 <div class="copy-prompt not-prose">
   <div class="copy-prompt-header">
     <span class="copy-prompt-label" id="{{ $id }}-label">{{ .label }}</span>
-    <button type="button" class="copy-prompt-btn" id="{{ $id }}-button" aria-labelledby="{{ $id }}-button {{ .for | default (printf "%s-label" $id) }}" data-copied-label="Copied">{{ .button | default "Copy Prompt" }}</button>
+    <button type="button" class="copy-prompt-btn" id="{{ $id }}-button" aria-labelledby="{{ $id }}-button {{ .for | default (printf "%s-label" $id) }}" data-copied-label="{{ partial "t.html" "Copied" }}">{{ .button | default (partial "t.html" "Copy Prompt") }}</button>
   </div>
   <pre class="copy-prompt-body"><code>{{ .text }}</code></pre>
 </div>

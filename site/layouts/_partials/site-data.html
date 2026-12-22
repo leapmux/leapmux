@@ -1,0 +1,16 @@
+{{- /*
+  Returns one file of data/ in the language of the page, such as "home" for
+  data/home.yaml. Call it through partialCached with the name as the key. Hugo
+  keeps one cached copy for each language.
+
+  Every text that i18n/<language>.yaml translates is replaced (see t.html), and
+  every other value stays, so the structure of the data exists only once.
+*/ -}}
+{{- $data := index hugo.Data . -}}
+{{- if not $data -}}
+  {{- errorf "site-data.html: data/%s.yaml does not exist" . -}}
+{{- end -}}
+{{- if ne site.Language.Lang hugo.Sites.Default.Language.Lang -}}
+  {{- $data = partial "translate-data.html" $data -}}
+{{- end -}}
+{{- return $data -}}

@@ -65,7 +65,7 @@ These names stay the same, so a script can use them. A name that you shorten you
 
 ### Durations
 
-A flag such as `--timeout` of a control command takes `ms`, `s`, `m`, and `h`, for example `90s` or `1h30m`. The `daemon` commands and the config files also take `d` and `w`, and there a number without a unit means seconds.
+A flag such as `--timeout` takes `ms`, `s`, `m`, and `h`, for example `90s` or `1h30m`. The `daemon` commands and the config files also take `d` and `w`, and there a number without a unit means seconds.
 
 ## Exit codes
 
@@ -78,7 +78,7 @@ Every command uses these exit codes. With `--json`, a failed command prints `{"e
 | 2 | `usage` | The command line is wrong, or a required choice is missing. LeapMux sent nothing. | Correct the command. |
 | 3 | `not_logged_in`, `permission_denied` | No valid sign-in, or a missing permission | Sign in again, or use a token with more permissions. |
 | 4 | `not_found`, `ambiguous_target` | No object matches, or more than one. | Use the ID. |
-| 5 | `self_target_refused`, `tab_busy_refused` | The command would close itself or stop running work. | Wait, or pass the flag that the message shows. |
+| 5 | `self_target_refused`, `tab_busy_refused` | The command would close its own tab or stop running work. | Wait, or pass the flag that the message shows. |
 | 5 | `agent_waiting` | The agent waits for an answer, so your message was not sent. | Run `leapmux agent requests`. |
 | 5 | `browser_refused` | The Worker refused a `browser` command. | Read the reason in the message. |
 | 5 | `conflict` | `git branch delete` or `worktree remove`: the deletion would lose commits or uncommitted changes. | Keep the work, or check it and pass `--force`. |
@@ -231,11 +231,11 @@ The program that runs `ssh`, which is a Worker or the `leapmux` command, also re
 | `LEAPMUX_RELEASES_URL` | The HTTPS address of the release files. The default is `https://leapmux.dev/releases`. |
 | `LEAPMUX_CHANNEL` | `default`, `stable`, or `prerelease`. A development build uses `prerelease`, and a release uses `default`. |
 
-Each option of a Hub or a Worker also has a variable that starts with `LEAPMUX_HUB_` or `LEAPMUX_WORKER_`. The [Configuration Reference](/docs/self-hosting/configuration-reference/) lists them. A container also reads [`LEAPMUX_MODE`](/docs/self-hosting/containers/).
+Most options of a Hub or a Worker also have a variable that starts with `LEAPMUX_HUB_` or `LEAPMUX_WORKER_`. An option with a dot in its name, such as `storage.type`, has none. The [Configuration Reference](/docs/self-hosting/configuration-reference/) lists all options. A container also reads [`LEAPMUX_MODE`](/docs/self-hosting/containers/).
 
 ## Files and directories
 
-LeapMux keeps all files of your account below five folders:
+LeapMux keeps its files for your operating system account below five folders:
 
 | Folder | macOS and Linux | Windows | `XDG_*` variable |
 |---|---|---|---|
@@ -259,7 +259,7 @@ LeapMux keeps all files of your account below five folders:
 | `<data>/credentials.json` | The registration of a Worker, with its private keys. Keep it secret. |
 | `<data>/lifecycle/` | Locks and the state of the running service. Do not edit it. |
 | `<state>/<mode>/service.yaml` | The saved settings of the service |
-| `<state>/<mode>/logs/` | The logs of the last ten starts |
+| `<state>/<mode>/logs/` | The logs of the current start and the ten before it |
 | `<state>/<mode>/pending-registration.json` | A registration that is not complete, with private keys. LeapMux deletes it when the registration succeeds, or when the Hub refuses the key. |
 | `<state>/<mode>/cross-worker-pins.json` | The keys of other Workers that this Worker trusts |
 | `<runtime>/…/hub.sock`, `endpoints.json` | The local socket of a running service and its addresses |

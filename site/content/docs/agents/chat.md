@@ -55,7 +55,7 @@ If the agent continues, click **Interrupt** again. If that does not help, [resta
 
 The chat shows each message of the agent, and each tool call with its result: commands, changed files, searches, and web pages. A changed file shows as a diff, which you can switch between a unified and a split view.
 
-Point at a message or a tool call to see its buttons, or right-click it:
+Point at a message or a tool call to see its buttons, or right-click it to open a menu:
 
 - **Expand** shows all of a long output, which is folded at first.
 - **Quote** puts the text into the composer, so that you can answer it.
@@ -78,7 +78,7 @@ Set a session goal in the Goals & To-dos section, and the agent checks it after 
 
 Two sections of the right sidebar show the work of the active agent. Each one appears when it has something to show. While the agent works, the end of the chat also shows counters, such as `2 background tasks`. Click one to see the same list.
 
-{{< screenshot src="agent-goals-subagents" alt="The Goals and To-dos section with the button Set a Goal, one to-do in progress, one open to-do, and one completed to-do" caption="Goals & To-dos shows the plan of the agent while it works." >}}
+{{< screenshot src="agent-goals-subagents" alt="The Goals & To-dos section with the button Set a Goal, one to-do in progress, one open to-do, and one completed to-do" caption="Goals & To-dos shows the plan of the agent while it works." >}}
 
 **Goals & To-dos** holds two things:
 
@@ -97,7 +97,7 @@ The status bar below the composer shows the branch, the model, the effort, and t
 
 Most changes apply at once. For a few settings, LeapMux restarts the program of the agent, and the conversation continues.
 
-**Agent Info** in the **+** menu shows the session, how full the context is, and the rate limits that the agent reports.
+**Agent Info** in the **+** menu shows the session, how full the context is, and the usage limits that the agent reports.
 
 [Permissions and Approvals](/docs/agents/permissions/) explains the mode, **Smart permissions**, and **Bypass permissions**.
 

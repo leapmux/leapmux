@@ -1,0 +1,124 @@
+---
+title: "Archivos y diffs"
+description: "Vea qué cambió un agente, compare versiones de un archivo, envíe líneas al agente con un comentario y obtenga una vista previa de Markdown, imágenes y HTML."
+type: docs
+weight: 7
+source_blob: 0e0b2f88178179681cfa3c6d4b925c4e55886548
+---
+
+La sección **Files** de la barra lateral derecha muestra la carpeta de la pestaña activa, en la máquina donde se ejecuta esa pestaña. Úsela para ver qué cambió un agente, leer un archivo y enviar líneas al agente con un comentario.
+
+Aquí no puede editar un archivo. Pídaselo a un agente o use un editor en una [pestaña de terminal](/docs/workspace/terminals/).
+
+## Ver qué cambió un agente {#see-what-an-agent-changed}
+
+1. Seleccione la pestaña del agente. **Files** muestra la carpeta de ese agente.
+2. Seleccione **Changed** en la parte superior de la sección. La lista muestra cada archivo que difiere del último commit y cada archivo nuevo.
+3. Haga clic en un archivo. Se abre en una pestaña como un diff entre el último commit (`HEAD`) y el archivo en el disco.
+4. Haga clic en **Split** para ver las dos versiones una junto a otra, o en **Unified** para verlas en una sola columna. **Preferences → Appearance → Diff view** define la presentación de los próximos diffs que abra.
+
+{{< screenshot src="file-browser-diff" alt="Sección Files con el filtro Changed, que enumera tres archivos modificados con el número de líneas añadidas y eliminadas. Junto a ella está abierto un diff de backoff.go." caption="El filtro Changed enumera los archivos que difieren del último commit. Un clic abre el diff." >}}
+
+El diff sigue los cambios del archivo: cuando el agente vuelve a modificarlo, la pestaña abierta muestra la versión nueva.
+
+Para revisar un cambio de principio a fin, incluido el commit, consulte [Revisar un cambio y enviar comentarios](/docs/guides/review-a-change/).
+
+### Cambios preparados (staged) y sin preparar (unstaged) {#staged-and-unstaged-changes}
+
+El filtro que selecciona en la parte superior de la sección determina qué abre un clic:
+
+| Filtro | Archivos de la lista | Qué abre un clic |
+| --- | --- | --- |
+| **All** | Todos los archivos | El archivo tal como está en el disco |
+| **Changed** | Archivos con cualquier cambio y archivos nuevos | `HEAD` comparado con el archivo en el disco |
+| **Staged** | Archivos con cambios preparados | `HEAD` comparado con la copia preparada |
+| **Unstaged** | Archivos con cambios sin preparar | `HEAD` comparado con el archivo en el disco |
+
+En la pestaña, **HEAD** muestra la última versión confirmada, y **Working** muestra el archivo en el disco.
+
+Cuando un archivo tiene tanto cambios preparados como cambios sin preparar, aparecen dos botones más. **vs Working** compara `HEAD` con el archivo en el disco. **vs Staged** compara `HEAD` con la copia preparada, que es lo que contendrá el próximo commit.
+
+{{< screenshot src="file-browser-split-diff" alt="Un diff en la vista Split. La barra de herramientas situada encima muestra HEAD, Working, Unified, Split, vs Working y vs Staged." caption="Los botones situados encima de un archivo determinan la versión, la presentación y la comparación." >}}
+
+## Enviar líneas a un agente {#send-lines-to-an-agent}
+
+1. Arrastre hacia abajo sobre los números de línea de un archivo o de un diff para seleccionar líneas completas. También puede seleccionar una parte del texto.
+2. Haga clic en **Quote** en la pequeña barra de herramientas que aparece. Antes, coloque el puntero sobre el botón para ver qué agente recibe las líneas.
+3. El composer, el cuadro de mensaje situado debajo del chat, contiene ahora la ruta, los números de línea y las líneas. Escriba su comentario debajo de ellas y envíe el mensaje.
+
+LeapMux elige un agente que está en su pantalla y trabaja en el mismo checkout, es decir, en la misma copia del repositorio. Si no hay ninguno, elige el último agente que usted usó.
+
+**Paste into Chat**, en la misma barra de herramientas, inserta el mismo texto sin marcas de cita. **Copy** lo copia en su portapapeles.
+
+Para hacer referencia a un archivo completo, abra su menú **`⋯`** y seleccione **Mention in Chat**. Esto añade la ruta a su mensaje, como `@src/app.ts`.
+
+## Encontrar un archivo {#find-a-file}
+
+LeapMux vuelve a leer la carpeta cada vez que un agente termina un turno. Para leerla en otro momento, haga clic en **Refresh** (`⌘R` / `Ctrl+R`).
+
+Los iconos del encabezado de la sección se encargan del resto:
+
+- **Locate Active File** muestra en el árbol el archivo de la pestaña activa.
+- **Collapse All** cierra todas las carpetas.
+- **Hide Hidden Files** y **Show Hidden Files** (`⇧⌘H` / `Ctrl+Shift+H`) ocultan y muestran archivos como `.env`. LeapMux los muestra de forma predeterminada.
+- **Sort By** ordena los archivos por nombre, fecha de modificación, tamaño o tipo.
+- **Flat List** y **Tree View** aparecen mientras hay un filtro activo.
+
+Un agente puede tener [más de una carpeta](/docs/agents/start-an-agent/). En ese caso, un menú situado encima del árbol permite elegir la carpeta que muestra **Files**.
+
+El color de un icono muestra el estado de un archivo. El verde indica un archivo nuevo o preparado; el ámbar, un archivo modificado, y el rojo, un conflicto de fusión. Los números situados junto a un nombre cuentan los cambios: `+16 -9 *1` significa 16 líneas añadidas, 9 líneas eliminadas y 1 archivo nuevo.
+
+Una carpeta con más de 256 entradas muestra las primeras 256 por orden de nombre.
+
+### Acciones sobre un archivo o una carpeta {#actions-on-a-file-or-a-folder}
+
+El menú **`⋯`** de una fila tiene estas acciones:
+
+- **Mention in Chat** añade la ruta a su mensaje para un agente.
+- **Open as Child Tab…** abre el archivo debajo de otra pestaña en la barra lateral.
+- **Open a Terminal Tab Here** inicia un shell en la carpeta.
+- **Copy Path** y **Copy Relative Path** copian la ruta.
+- **Download** guarda el archivo en su dispositivo. En su lugar, LeapMux Desktop tiene **Save As…** y **Save to Downloads**.
+
+{{< screenshot src="file-context-menu" alt="Menú de un archivo en la sección Files, con su tamaño y su fecha de modificación, Mention in Chat, Open as Child Tab, Copy Path, Copy Relative Path y Download." caption="El menú de un archivo también muestra su tamaño y la hora de su último cambio." >}}
+
+## Leer un archivo {#read-a-file}
+
+| Tipo | Qué se muestra | Límite |
+| --- | --- | --- |
+| Texto y código | El texto con números de línea y colores | El primer MiB y, como máximo, 16 384 líneas |
+| Markdown | **Rendered View**, **Side-by-Side View** o **Source View** | El primer MiB |
+| Imagen | La imagen, que puede ampliar y mover | 5,25 MiB |
+| SVG | La imagen, el código fuente o ambos | 5,25 MiB |
+| HTML | **Preview** o **Source** | 10 MiB para la vista previa |
+| Cualquier otro archivo | Un botón de descarga y **Show Anyway** para ver los bytes | |
+
+LeapMux corta una línea después de 1000 caracteres. Un botón situado en el corte muestra el resto de la línea.
+
+{{< screenshot src="file-viewer-markdown" alt="Archivo README en la vista en paralelo, con el texto procesado a la izquierda y el código Markdown a la derecha. Tres iconos en la parte superior derecha cambian la vista." caption="Tres iconos alternan un archivo Markdown o SVG entre la vista procesada, ambas vistas y el código fuente." >}}
+
+Para hacer zoom en una imagen, mantenga presionada la tecla `⌘` o `Ctrl` y gire la rueda de desplazamiento, o pellizque la imagen. Arrástrela para moverla.
+
+### Archivos HTML {#html-files}
+
+Un archivo HTML se abre como una página sin scripts. Haga clic en **Run Preview** para ejecutar un script sencillo en una vista previa aislada. Cuando el archivo cambia, LeapMux detiene el script y muestra la versión nueva.
+
+La vista previa admite solo una parte de HTML y CSS. Para ver la página completa, haga clic en el icono del globo terráqueo, **Open in Offline Browser Tab**. Así, la página se ejecuta en un navegador real sin conexión a la red. Es una copia de ese momento y no refleja los cambios posteriores. Si una página necesita un servidor, abra su servidor de desarrollo en una [pestaña de navegador](/docs/workspace/browser/).
+
+## Conservar una versión de un archivo {#keep-a-version-of-a-file}
+
+**Save as Artifact**, en la parte superior de un archivo, guarda el contenido como [artifact](/docs/workspace/artifacts/). Un artifact conserva cada versión que usted guarda, también después de que el archivo cambie o desaparezca. En un diff, haga clic primero en **Working** o en **HEAD**, porque LeapMux guarda una versión del archivo, y no el diff.
+
+## Si algo sale mal {#if-something-goes-wrong}
+
+- **Faltan los filtros:** La carpeta no está en un repositorio de Git. Si eligió la carpeta en un launcher y todavía no ha abierto la pestaña, haga clic primero en **Refresh**.
+- **No ve sus últimos cambios:** Haga clic en **Refresh**.
+- **Quiere leer la copia preparada como un archivo:** Ningún botón la muestra. Ejecute `leapmux file open <path> --view-mode staged` en una pestaña de terminal.
+- **Un archivo desapareció mientras su pestaña estaba abierta:** Deje la pestaña abierta. La pestaña vuelve a mostrar el archivo cuando este reaparece.
+- **Necesita un archivo de la carpeta Scratch de un agente que cerró:** Haga clic en **New Agent**, abra el menú de carpetas y seleccione **Previous Scratch Folders**. Seleccione la carpeta y abra el agente. Después, **Files** muestra esa carpeta.
+
+## Páginas relacionadas {#related}
+
+- [Revisar un cambio y enviar comentarios](/docs/guides/review-a-change/): del diff al commit.
+- [Worktrees y ramas](/docs/workspace/worktrees-and-branches/): dónde están los cambios de cada agente y cómo enviarlos al repositorio remoto.
+- [Artifacts](/docs/workspace/artifacts/): guarde, compare y cite resultados.

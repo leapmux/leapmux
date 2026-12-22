@@ -13,7 +13,7 @@ You can use the same commands in every other CI system.
 
 - A [Hub that the CI runner can reach](/docs/guides/host-a-hub/) over HTTPS. The examples use `https://hub.example.com`.
 - An administrator of this Hub, who creates a token in step 1.
-- One of your machines, connected to this Hub as a [Worker](/docs/machines/workers/). A Worker is a machine that runs agents for you. The examples call it `build-box`. It has:
+- One of your machines, connected to this Hub as a [Worker](/docs/machines/workers/). The Worker is the program that runs the agents there. The examples call the machine `build-box`. It has:
   - Claude Code, installed and signed in
   - A clone of the repository in `/srv/app`, where `git fetch` works without a password
   - A folder `/srv/ci`, where the account that runs LeapMux can write

@@ -1,0 +1,123 @@
+---
+title: "Befehle in einem Tab"
+description: "Was ein Tab in LeapMux einem Agent oder Skript bietet: den Befehl leapmux, eine Anmeldung und einen Ordner für temporäre Dateien. Und was er nicht kann."
+type: docs
+weight: 5
+source_blob: 947d4f5e204b998a88f41cb050d49d11ef6fa296
+---
+
+Ein Agent oder ein Skript in einem Tab in LeapMux kann den Befehl `leapmux` ohne jede Einrichtung verwenden. Diese Seite erklärt, was ein Tab einem Befehl bereitstellt, was er verweigert und wie ein Skript Sie über seine Arbeit informiert.
+
+## Was ein Tab einem Befehl bereitstellt {#what-a-tab-gives-to-a-command}
+
+- **Der Befehl:** `leapmux` und `lmx` sind im `PATH`, und zwar in der Version, die zum Rechner passt. Nur das `.AppImage` von LeapMux Desktop enthält sie nicht.
+- **Eine Anmeldung:** Der Worker verwendet für alle seine Tabs dieselben Zugangsdaten für Ihr Konto. Diese Zugangsdaten gelten für alle Ihre Workspaces und Rechner und nicht nur für diesen Tab. Die Zugangsdaten werden ungültig, wenn auf dem Worker der letzte Agent oder das letzte Terminal geschlossen wird.
+- **Standardwerte:** `self` ist der Tab selbst. Ein neuer Agent oder ein neues Terminal öffnet sich daneben, auf demselben Rechner und im selben Ordner.
+- **Ein Ordner für temporäre Dateien:** [`LEAPMUX_DIR`](#keep-scratch-files-in-leapmux_dir) enthält seinen Pfad.
+
+Um zu sehen, als welcher Tab ein Befehl handelt, führen Sie Folgendes aus:
+
+```sh
+leapmux whoami
+```
+
+LeapMux übergibt diese Informationen in Umgebungsvariablen, zum Beispiel `LEAPMUX_CONTROL_TAB_ID`. Die [CLI-Referenz](/docs/reference/cli-reference/#variables-in-a-tab) führt sie auf. Setzen Sie diese Variablen nicht selbst.
+
+Ein [Quake-Terminal](/docs/workspace/terminals/#quake-terminal) gehört zu einem Ordner und nicht zu einem Tab. Dort bedeutet `self` das Terminal oder den Rechner. Ein Befehl für einen Tab oder einen Agent benötigt ein Ziel.
+
+## Was ein Tab nicht kann {#what-a-tab-cannot-do}
+
+Die Zugangsdaten der Tabs erlauben weniger als Ihre eigene Anmeldung:
+
+- **Verwaltung:** `leapmux admin` läuft in einem Tab nicht.
+- **Workspaces:** Ein Tab kann keinen Workspace erstellen, umbenennen, archivieren oder löschen.
+- **Ihr Konto:** `leapmux settings`, `leapmux auth`, `leapmux worker rename`, `leapmux worker deregister` und `leapmux worker key` verwenden die Zugangsdaten der Tabs nicht. Dort, wo LeapMux im Solo-Modus läuft, funktionieren diese Befehle. Auf einem anderen Rechner müssen Sie dort zuerst `leapmux auth login` ausführen. Danach können auch die Agents auf dem Rechner diese Anmeldung verwenden.
+- **Ein anderer Hub:** `leapmux browser`, `leapmux artifact publish` und `leapmux artifact revise` verweigern `--hub`, weil sie für diesen Tab handeln. Andere Befehle mit `--hub` verwenden Ihre eigene Anmeldung.
+- **SSH-Rechner:** Nur `leapmux ssh list` und `leapmux ssh get` funktionieren. Ein Befehl mit `--ssh` kann die Rechner verwenden, die bereits verbunden sind.
+- **Eigene Anfragen:** Ein Agent kann seine eigenen Fragen und Genehmigungsanfragen nicht beantworten.
+- **Der Tab selbst:** Nur mit `--allow-self` kann ein Tab sich selbst schließen oder neu starten.
+
+Die Seite [Vertrauensmodell](/docs/security/trust-model/) erklärt, was mit diesen Zugangsdaten erreichbar ist.
+
+## Temporäre Dateien in LEAPMUX_DIR ablegen {#keep-scratch-files-in-leapmux_dir}
+
+In jedem Agent und jedem Terminal enthält die Variable `LEAPMUX_DIR` den Pfad des Ordners `.leapmux` auf der obersten Ebene des Repositorys. Außerhalb eines Repositorys liegt der Ordner im Arbeitsverzeichnis. Jeder Worktree hat einen eigenen.
+
+Schreiben Sie eine Datei in den Unterordner `tmp` und übergeben Sie den Pfad an einen Befehl:
+
+```sh
+mkdir -p "${LEAPMUX_DIR:?}/tmp"
+cat > "$LEAPMUX_DIR/tmp/brief.md" <<'TEXT'
+Read the code in src/auth, and list each risk that you find.
+TEXT
+leapmux agent open --provider claude --file "$LEAPMUX_DIR/tmp/brief.md"
+```
+
+- **Schreiben Sie `${LEAPMUX_DIR:?}` mit `:?`:** Dann stoppt der Befehl, wenn die Variable leer ist. Ohne diese Prüfung wird aus `"$LEAPMUX_DIR/tmp"` der Ordner `/tmp`, den sich alle Programme auf dem Rechner teilen.
+- **Geben Sie einem anderen Agent den vollständigen Pfad und nicht die Variable:** Ein Agent in einem anderen Worktree hat ein anderes `LEAPMUX_DIR`. Das Argument von `--file` ist unproblematisch, weil Ihre eigene Shell die Datei liest.
+- **Außerhalb von LeapMux:** Setzen Sie die Variable selbst im Ordner des Repositorys:
+
+  ```sh
+  export LEAPMUX_DIR="$(git rev-parse --show-toplevel)/.leapmux"
+  ```
+
+Diese Ordner verwendet LeapMux selbst:
+
+| Ordner | Inhalt | Von Git ignoriert |
+| --- | --- | --- |
+| `plans` | Eine Kopie jedes Plans eines Agents | Ja |
+| `uploads` | Anhänge, die LeapMux für einen Agent speichert | Ja |
+| `ledgers` | Notizen, die Agents während einer langen Aufgabe führen | Ja |
+| `tmp` | Temporäre Dateien | Ja |
+| `conf` | Derzeit nichts. LeapMux reserviert den Ordner für Einstellungen, die ein Team committet. | Nein |
+
+LeapMux trägt die ersten vier in `.git/info/exclude` ein. Diese Liste ignorierter Dateien gibt es nur in Ihrer Kopie des Repositorys. Ihre `.gitignore` ändert sich nicht.
+
+## Untergeordnete Tabs öffnen {#open-child-tabs}
+
+Ein untergeordneter Tab erscheint in der Seitenleiste unter seinem übergeordneten Tab und schließt sich mit ihm. Ein Agent, der andere Agents zur Hilfe startet, nutzt das, damit Sie sehen, welche Tabs zusammengehören:
+
+```sh
+leapmux agent open --provider codex --child --no-focus --message "Review the last commit"
+```
+
+- Ohne `--child` hat ein neuer Tab keinen übergeordneten Tab. Das gilt auch für einen Tab, den ein Agent öffnet.
+- `--parent <tab>` wählt einen anderen übergeordneten Tab aus. Die Option funktioniert auch in einer Shell außerhalb von LeapMux. Nur ein Agent oder ein Terminal kann übergeordnet sein.
+- `leapmux tab set-parent <tab> <parent>` verschiebt einen geöffneten Tab unter einen anderen, und `leapmux tab set-parent <tab> --top-level` löst ihn wieder heraus. Beide Tabs müssen im selben Workspace sein.
+
+Ein untergeordneter Tab kann einen anderen Ordner, einen anderen Worktree oder einen anderen Rechner verwenden.
+
+## Den Benutzer informieren {#tell-the-user-what-happens}
+
+Zeigen Sie einen Status neben dem Titel des Tabs an. Er bleibt, bis Sie ihn löschen, der Tab geschlossen wird oder LeapMux auf diesem Rechner stoppt:
+
+```sh
+leapmux tab status set self "Running tests" --progress 40
+leapmux tab status set self "Tests failed" --tone error
+leapmux tab status clear self
+```
+
+Für den Ton (tone) gibt es die Werte `neutral`, `success`, `warning` und `error`.
+
+Senden Sie eine Benachrichtigung an jedes geöffnete Fenster von LeapMux. Wenn das Fenster verborgen ist, erhalten Sie zusätzlich eine Desktop-Benachrichtigung, sofern Sie **Desktop notifications** aktiviert haben:
+
+```sh
+npm test; leapmux notify "Tests are done" --body "Exit code $?"
+```
+
+Mit `leapmux tab reveal <tab>` holen Sie einen Tab in jedem geöffneten Fenster in den Vordergrund.
+
+Um dem Benutzer einen Bericht oder eine Datei zu geben, veröffentlichen Sie ein [Artifact](/docs/workspace/artifacts/).
+
+## Wenn etwas nicht funktioniert {#if-something-goes-wrong}
+
+- **Die Shell findet `leapmux` nicht:** Auf dem Rechner läuft das `.AppImage`, oder Ihr Shell-Profil hat den `PATH` ersetzt. Führen Sie im zweiten Fall `"$LEAPMUX_CONTROL_CLI"` aus. Diese Variable enthält den vollständigen Pfad des Befehls.
+- **Ein anderes `leapmux` wird zuerst ausgeführt:** Das ist kein Problem. Wenn Ihr Profil eine andere Version an die erste Stelle im `PATH` setzt, gibt dieses Programm den Befehl an die Version des Tabs weiter. Um das zu verhindern, setzen Sie `LEAPMUX_NO_CONTROL_HANDOFF=1`.
+- **„no Hub selected“:** Der Befehl benötigt [Ihre eigene Anmeldung](#what-a-tab-cannot-do).
+- **„not allowed for delegation tokens“:** Die Zugangsdaten der Tabs erlauben diesen Befehl nicht. Führen Sie ihn in einer Shell außerhalb von LeapMux oder in der App aus.
+
+## Verwandte Seiten {#related}
+
+- [Auf Agents, Terminals und Ereignisse warten](/docs/cli/waits-and-events/): Lassen Sie ein Skript oder einen Agent auf andere Agents warten.
+- [Den Browser einem Agent überlassen](/docs/cli/agent-browser/): Öffnen und prüfen Sie eine Seite von einem Tab aus.
+- [Einen Tab öffnen](/docs/workspace/open-a-tab/#open-a-child-tab): übergeordnete und untergeordnete Tabs in der App.

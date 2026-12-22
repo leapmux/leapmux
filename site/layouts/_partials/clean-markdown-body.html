@@ -11,9 +11,9 @@
   {{- /* Resolve duration shortcodes from site.Params.durations. */ -}}
   {{- if strings.Contains $body "duration" -}}
     {{- range $k, $v := site.Params.durations -}}
-      {{- $body = replace $body (printf "{{< duration %s digits >}}" $k) $v.digits -}}
-      {{- $body = replace $body (printf "{{< duration %s words >}}" $k) $v.words -}}
-      {{- $body = replace $body (printf "{{< duration %s >}}" $k) $v.words -}}
+      {{- $body = replace $body (printf "{{< duration %s digits >}}" $k) (partial "t.html" $v.digits) -}}
+      {{- $body = replace $body (printf "{{< duration %s words >}}" $k) (partial "t.html" $v.words) -}}
+      {{- $body = replace $body (printf "{{< duration %s >}}" $k) (partial "t.html" $v.words) -}}
     {{- end -}}
   {{- end -}}
   {{- /* Resolve agent-provider-count and agent-logos from cached provider list. */ -}}
@@ -27,7 +27,7 @@
       {{- range $providers -}}
         {{- $providerLabels = $providerLabels | append .label -}}
       {{- end -}}
-      {{- $joinedLabels := delimit $providerLabels ", " -}}
+      {{- $joinedLabels := partial "join-names.html" $providerLabels -}}
       {{- range findRE `\{\{[<%]\s*agent-logos\s*[>%]\}\}` $body -}}
         {{- $body = replace $body . $joinedLabels -}}
       {{- end -}}
@@ -56,13 +56,13 @@
   {{- /* Expand changelog-list shortcode into plain Markdown for /changelog/index.md. */ -}}
   {{- if strings.Contains $body "changelog-list" -}}
     {{- $clLines := slice -}}
-    {{- with hugo.Data.changelog -}}
+    {{- with partialCached "site-data.html" "changelog" "changelog" -}}
       {{- with .entries -}}
         {{- range . -}}
           {{- $clLines = $clLines | append (printf "## %s — %s" .date .title) "" -}}
           {{- if and .start_commit .end_commit -}}
             {{- $compareURL := printf "%s/compare/%s...%s" site.Params.links.repository .start_commit .end_commit -}}
-            {{- $clLines = $clLines | append (printf "Commits: [`%s...%s`](%s)" .start_commit .end_commit $compareURL) "" -}}
+            {{- $clLines = $clLines | append (printf "%s [`%s...%s`](%s)" (partial "t.html" "Commits:") .start_commit .end_commit $compareURL) "" -}}
           {{- end -}}
           {{- with .summary -}}
             {{- $clLines = $clLines | append . "" -}}
@@ -109,6 +109,12 @@
       {{- $body = replace $body (index . 0) (printf "%s%s" $indent (replace $block "\n" (printf "\n%s" $indent))) -}}
     {{- end -}}
   {{- end -}}
+  {{- /* Resolve page-url to the address that the shortcode writes. */ -}}
+  {{- if strings.Contains $body "page-url" -}}
+    {{- range findRESubmatch `\{\{<\s*page-url\s+"([^"]+)"\s*>\}\}` $body -}}
+      {{- $body = replace $body (index . 0) (partial "page-url.html" (index . 1)) -}}
+    {{- end -}}
+  {{- end -}}
   {{- /* Resolve container-image to the image that the shortcode renders. */ -}}
   {{- if strings.Contains $body "container-image" -}}
     {{- range findRESubmatch `\{\{[<%]\s*container-image(?:\s+"?([a-z-]+)"?)?\s*[>%]\}\}` $body -}}
@@ -132,14 +138,14 @@
     {{- $matrixTags := findRE `\{\{[<%]\s*matrix\s*[>%]\}\}` $body -}}
     {{- if $matrixTags -}}
       {{- $m := partialCached "feature-matrix-model.html" . -}}
-      {{- $lines := slice "Legend:" "" -}}
+      {{- $lines := slice (printf "%s:" (partial "t.html" "Legend")) "" -}}
       {{- range $state := $m.states -}}
         {{- $lines = $lines | append (printf "- %s %s" $state.symbol $state.label) -}}
       {{- end -}}
       {{- $groupCount := len $m.providerGroups -}}
       {{- range $groupIndex, $group := $m.providerGroups -}}
-        {{- $lines = $lines | append "" (printf "### Coding agent feature matrix (part %d of %d)" (add $groupIndex 1) $groupCount) "" -}}
-        {{- $headerCells := slice "Feature" -}}
+        {{- $lines = $lines | append "" (printf "### %s" (partial "t.html" (dict "text" "Coding agent feature matrix (part {part} of {parts})" "values" (dict "part" (add $groupIndex 1) "parts" $groupCount)))) "" -}}
+        {{- $headerCells := slice (partial "t.html" "Feature") -}}
         {{- $sepCells := slice "---" -}}
         {{- range $provider := $group -}}
           {{- $label := $provider.label -}}
@@ -173,21 +179,21 @@
           {{- end -}}
         {{- end -}}
       {{- end -}}
-      {{- $lines = $lines | append "" "### Feature definitions" "" -}}
+      {{- $lines = $lines | append "" (printf "### %s" (partial "t.html" "Feature definitions")) "" -}}
       {{- range $feature := $m.features -}}
-        {{- $lines = $lines | append (printf "- **%s**: %s" $feature.label $feature.description) -}}
+        {{- $lines = $lines | append (printf "- %s" (partial "t.html" (dict "text" "**{title}:** {text}" "values" (dict "title" $feature.label "text" $feature.description)))) -}}
       {{- end -}}
       {{- $noteLines := slice -}}
       {{- range $pn := $m.providerNotes -}}
         {{- $note := replaceRE `\r?\n+` " " (strings.TrimSpace $pn.note) -}}
-        {{- $noteLines = $noteLines | append (printf "- **%s**: %s" $pn.provider.label $note) -}}
+        {{- $noteLines = $noteLines | append (printf "- %s" (partial "t.html" (dict "text" "**{title}:** {text}" "values" (dict "title" $pn.provider.label "text" $note)))) -}}
       {{- end -}}
       {{- range $cn := $m.cellNotes -}}
         {{- $note := replaceRE `\r?\n+` " " (strings.TrimSpace $cn.note) -}}
-        {{- $noteLines = $noteLines | append (printf "- **%s %s — %s**: %s" $cn.state.symbol $cn.provider.label $cn.feature.label $note) -}}
+        {{- $noteLines = $noteLines | append (printf "- %s" (partial "t.html" (dict "text" "**{title}:** {text}" "values" (dict "title" (printf "%s %s — %s" $cn.state.symbol $cn.provider.label $cn.feature.label) "text" $note)))) -}}
       {{- end -}}
       {{- if $noteLines -}}
-        {{- $lines = $lines | append "" "### Notes" "" -}}
+        {{- $lines = $lines | append "" (printf "### %s" (partial "t.html" "Notes")) "" -}}
         {{- range $noteLines -}}
           {{- $lines = $lines | append . -}}
         {{- end -}}
@@ -204,14 +210,14 @@
   {{- end -}}
   {{- /* Preserve multi-line callouts as complete Markdown blockquotes (quoting every line). */ -}}
   {{- if strings.Contains $body "callout" -}}
-    {{- $calloutLabels := dict "warning" "Warning" "error" "Danger" "important" "Important" "info" "Info" -}}
+    {{- $calloutLabels := dict "warning" (partial "t.html" "Warning") "error" (partial "t.html" "Danger") "important" (partial "t.html" "Important") "info" (partial "t.html" "Info") -}}
     {{- range findRESubmatch `(?s)\{\{[<%]\s*callout((?:\s+(?:"[^"]*"|'[^']*'|[^>"'%])*)?)\s*[>%]\}\}(.*?)\{\{[<%]\s*/callout\s*[>%]\}\}` $body -}}
       {{- $full := index . 0 -}}
       {{- $attrs := index . 1 -}}
       {{- $inner := strings.TrimSpace (index . 2) -}}
-      {{- $label := "Note" -}}
+      {{- $label := partial "t.html" "Note" -}}
       {{- range findRESubmatch `type="([^"]+)"` $attrs -}}
-        {{- $label = index $calloutLabels (index . 1) | default "Note" -}}
+        {{- $label = index $calloutLabels (index . 1) | default (partial "t.html" "Note") -}}
       {{- end -}}
       {{- $rawLines := split $inner "\n" -}}
       {{- $quoted := slice -}}
@@ -236,11 +242,11 @@
   {{- $attrTransforms := slice
     (dict "tag" "tab" "attr" "name" "fmt" "\n\n#### $1\n\n")
     (dict "tag" "details" "attr" "title" "fmt" "\n\n**$1**\n\n")
-    (dict "tag" "screenshot" "attr" "caption" "fmt" "\n\n*[Screenshot: $1]*\n\n")
-    (dict "tag" "screenshot" "attr" "alt" "fmt" "\n\n*[Screenshot: $1]*\n\n")
-    (dict "tag" "video-clip" "attr" "caption" "fmt" "\n\n*[Demo clip: $1]*\n\n")
-    (dict "tag" "video-clip" "attr" "alt" "fmt" "\n\n*[Demo clip: $1]*\n\n")
-    (dict "tag" "cli-cast" "attr" "caption" "fmt" "\n\n*[CLI replay: $1]*\n\n")
+    (dict "tag" "screenshot" "attr" "caption" "fmt" (printf "\n\n*[%s: $1]*\n\n" (partial "t.html" "Screenshot")))
+    (dict "tag" "screenshot" "attr" "alt" "fmt" (printf "\n\n*[%s: $1]*\n\n" (partial "t.html" "Screenshot")))
+    (dict "tag" "video-clip" "attr" "caption" "fmt" (printf "\n\n*[%s: $1]*\n\n" (partial "t.html" "Demo clip")))
+    (dict "tag" "video-clip" "attr" "alt" "fmt" (printf "\n\n*[%s: $1]*\n\n" (partial "t.html" "Demo clip")))
+    (dict "tag" "cli-cast" "attr" "caption" "fmt" (printf "\n\n*[%s: $1]*\n\n" (partial "t.html" "CLI replay")))
   -}}
   {{- range $d := $delims -}}
     {{- range $t := $attrTransforms -}}
@@ -248,7 +254,7 @@
       {{- $body = replaceRE $pat $t.fmt $body -}}
     {{- end -}}
     {{- $body = replaceRE (printf `%s\s*copy-prompt(?:\s+%s\s|\s+)label="([^"]+)"%s%s\s*` $d.open $d.attr $d.attr $d.close) "\n\n**$1**\n\n```text\n" $body -}}
-    {{- $body = replaceRE (printf `%s\s*copy-prompt(?:\s+%s)?\s*%s\s*` $d.open $d.attr $d.close) "\n\n**Prompt for your coding agent**\n\n```text\n" $body -}}
+    {{- $body = replaceRE (printf `%s\s*copy-prompt(?:\s+%s)?\s*%s\s*` $d.open $d.attr $d.close) (printf "\n\n**%s**\n\n```text\n" (partial "t.html" "Prompt for your coding agent")) $body -}}
     {{- $body = replaceRE (printf `\s*%s\s*/copy-prompt\s*%s` $d.open $d.close) "\n```\n\n" $body -}}
     {{- if $.IsSection -}}
       {{- $body = replaceRE (printf `(?s)(?:(?:^|\n)#{2,6}[ \t]+[^\n]+\n+)?%s\s*cards(?:\s+%s)?\s*%s.*?%s\s*/cards\s*%s` $d.open $d.attr $d.close $d.open $d.close) "\n" $body -}}
@@ -293,6 +299,17 @@
   {{- $body = replaceRE `(?is)</?(?:div|section|p|span|header|footer|article|figure|figcaption|summary|details|ul|ol|li)\b[^>]*>` "\n" $body -}}
   {{- $body = replaceRE `(?m)^[ \t]+$` "" $body -}}
   {{- $body = replaceRE `(?m)^[ \t]+([^\-*+>\d \t])` "$1" $body -}}
+{{- end -}}
+{{- /* The explicit anchor of a heading is no text: "## Title {#anchor}". */ -}}
+{{- $body = replaceRE `(?m)^(#{1,6} .*?)[ \t]*\{#[^}\s]+\}[ \t]*$` "$1" $body -}}
+{{- /* A link leads to the page in the same language, when that page exists. The sources give the path of the English page. */ -}}
+{{- if site.LanguagePrefix -}}
+  {{- range findRESubmatch `\]\((/[^)#\s]*)([)#])` $body | uniq -}}
+    {{- $link := . -}}
+    {{- with site.GetPage (index $link 1) -}}
+      {{- $body = replace $body (index $link 0) (printf "](%s%s" .RelPermalink (index $link 2)) -}}
+    {{- end -}}
+  {{- end -}}
 {{- end -}}
 {{- $body = replace $body "&lt;" "<" -}}
 {{- $body = replace $body "&gt;" ">" -}}

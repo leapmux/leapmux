@@ -157,7 +157,7 @@ The Worker appears in the **Workers** section with a green dot.
 
 - **For browser tabs,** use an image with a browser on the Worker. It runs the browser without its sandbox, because a normal container cannot use it. A harmful page can then act as the account `leapmux` in the container. See [Browser Support on a Worker](/docs/self-hosting/worker-browser/).
 - **`dev`** is the newest build of the development branch. It changes often.
-- **Stable releases** also get the tags `latest`, `<version>`, and `<major>`, such as `latest-ubuntu`. In production, use the tag `<version>`, so that an upgrade happens only when you choose it. Before the first stable release, only `dev` exists.
+- **Stable releases** also get the tags `latest`, `<version>`, and `<major>`. For another image of the table, add its suffix, such as `latest-ubuntu`. In production, use the tag `<version>`, so that an upgrade happens only when you choose it. Before the first stable release, only `dev` exists.
 
 ## Configure the container
 

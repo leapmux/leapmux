@@ -1,0 +1,117 @@
+---
+title: "与智能体聊天"
+description: "向编程智能体发送消息和文件，停止其轮次，查看工具调用和差异，跟踪目标和子智能体，以及更改模型或推理强度。"
+type: docs
+weight: 2
+source_blob: 53a9f39d194e3c5067791fe44b4529aee0b11dbf
+---
+
+本页介绍如何向智能体发送消息和文件、如何停止智能体、如何查看其工作过程，以及如何更改其设置。
+
+{{< screenshot src="coding-agent-chat" alt="智能体标签页，其中有一个 Go 文件的差异，下方是一条测试命令，composer 上方是带有 Deny 和 Allow 按钮的审批请求，状态栏显示分支、模型、推理强度和模式" caption="智能体更改了一个文件，并在运行测试前请求批准。" >}}
+
+## 发送消息 {#send-a-message}
+
+composer 是聊天下方的消息输入框。输入消息，然后按 `⌘Enter` / `Ctrl+Enter` 或点击 **Send**。智能体随即开始一个轮次，即从您的消息到智能体最后一条回复之间的工作。
+
+- composer 会在您输入时即时应用 Markdown 格式，例如 `**bold**`、列表和代码块。按 `Enter` 可换行。
+- 如果只想按 `Enter` 发送，请打开 composer 的 **+** 菜单，关闭 **Send with ⌘⏎**（在 Windows 和 Linux 上为 **Send with Ctrl+⏎**）。[键盘快捷键](/docs/preferences/keyboard-shortcuts/)列出了 composer 的所有按键。
+- 以 `/` 开头的消息会运行智能体的命令。有两个命令适用于所有智能体：`/clear` 在同一标签页中启动上下文为空的新会话，`/compact` 让智能体总结对话以释放上下文。聊天中仍会保留之前的消息。
+
+智能体工作时，也可以发送消息。[消息的排队、定时与引导](/docs/agents/input-queue/)说明了智能体何时会读取这类消息。
+
+## 附加文件 {#attach-files}
+
+使用以下任一方式：
+
+- 打开 **+** 菜单，选择 **Attach File…**。
+- 将图片或文件粘贴到 composer 中。
+- 将文件拖到聊天上。
+
+一条消息中的文本和文件合计最多 10 MiB，文件最多 100 个。智能体自身的上限可能更低。如果智能体无法读取某种类型的文件，LeapMux 会告诉您。[功能矩阵](/docs/reference/agent-feature-matrix/)列出了哪些智能体可以读取文本文件、图片、PDF 和其他文件。
+
+### 智能体如何读取 PDF {#how-an-agent-reads-a-pdf}
+
+某些智能体（例如 Codex）无法接收 PDF。对于这些智能体，LeapMux 会将 PDF 保存在智能体所在的机器上，并将路径告诉智能体。智能体随后用自己的工具打开该文件，并可能请求您的许可。
+
+LeapMux 将文件保存在 Git worktree 根目录下的 `.leapmux/uploads/pdfs/` 中。如果不在 Git 仓库中，则使用智能体的工作目录。
+
+- 同一操作系统账户下的其他程序可以读取该文件。
+- LeapMux 会尝试将该文件夹排除在 Git 之外。提交前，请检查已暂存的内容。
+- 关闭标签页后，文件仍会保留。不再有会话需要该文件时，请将其删除。如果之前的消息指向已删除的文件，该消息将不再有效。
+
+## 停止智能体 {#stop-the-agent}
+
+点击 composer 中的 **Interrupt**。智能体会停止当前轮次，聊天和已更改的文件保持原样。智能体等待您批准时，审批请求角落的方形按钮执行相同的操作。
+
+中断还会暂停智能体的队列，因此等待中的消息不会启动新的轮次。此时 **Send** 按钮显示为 **Queue**，新消息也会等待。点击 composer 上方的 **Resume**，即可发送等待中的消息。
+
+如果智能体仍在继续，请再次点击 **Interrupt**。如果仍然无效，请[重启智能体](/docs/agents/restart-and-fork/)。如需比较中断与其他停止智能体的方式，请参阅[哪些会停止，哪些继续运行](/docs/machines/keep-agents-running/)。
+
+## 查看智能体的工作过程 {#read-what-the-agent-does}
+
+聊天会显示智能体的每条消息，以及每次工具调用及其结果：命令、更改的文件、搜索和网页。更改的文件以差异形式显示，可以在统一视图和并排视图之间切换。
+
+将指针悬停在消息或工具调用上即可看到相应的按钮，也可以右键点击以打开菜单：
+
+- **Expand** 显示较长输出的全部内容。这类输出最初处于折叠状态。
+- **Quote** 将文本放入 composer，以便您针对它进行回复。
+- **Copy Markdown** 复制消息的文本。
+- **Copy Raw JSON** 复制智能体的原始数据。
+
+如需跳转到某条提示词或某个错误，请参阅[在长聊天中定位](/docs/agents/transcript-navigation/)。
+
+### 图片与示意图 {#images-and-diagrams}
+
+工具结果中的图片（例如屏幕截图）会显示在聊天中。点击图片可在单独的标签页中打开，并进行缩放。大于 5.25 MiB 的图片只显示占位符。LeapMux 不会从网址加载图片，而是显示一个链接。
+
+可以让智能体在聊天中绘制示意图或表格。如需打开、引用或保留这些内容，请参阅 [Artifact](/docs/workspace/artifacts/)。
+
+## 跟踪目标、待办事项和子智能体 {#follow-goals-to-dos-and-subagents}
+
+右侧边栏的两个分区显示当前智能体的工作。每个分区在有内容可显示时才会出现。智能体工作时，聊天末尾还会显示计数，例如 `2 background tasks`。点击某个计数即可查看相同的列表。
+
+{{< screenshot src="agent-goals-subagents" alt="Goals & To-dos 分区，其中有 Set a Goal 按钮、一个进行中的待办事项、一个未开始的待办事项和一个已完成的待办事项" caption="Goals & To-dos 在智能体工作时显示其计划。" >}}
+
+**Goals & To-dos** 包含两项内容：
+
+- **待办事项列表：**\ 智能体为自己编写的步骤。
+- **会话目标：**\ 智能体在每个轮次后都会检查的目标，它会持续工作直到达成该目标。点击 **Set a Goal** 即可设置。如果智能体支持，目标的菜单会提供 **Pause**、**Resume**、**Replace Goal…** 和 **Clear Goal**。并非每个智能体都有目标功能。
+
+**Background tasks** 列出智能体的子智能体、后台命令和工作流，还会列出此标签页的子标签页中的其他智能体。点击某个子智能体，即可在单独的标签页中查看它的聊天。可以关闭该标签页，再从列表中重新打开。
+
+某些智能体可以在子智能体的标签页中接收消息。对于其他智能体，该标签页是只读的。[功能矩阵](/docs/reference/agent-feature-matrix/)列出了哪些智能体支持此功能。
+
+## 在会话期间更改设置 {#change-the-settings-during-a-session}
+
+{{< screenshot src="composer-plus-menu" alt="composer 打开的加号菜单，其中有 Attach File、Model、Effort、Extended Thinking、Fast Mode、Output Style、Permission Mode、分支、Agent Info、Restart Agent、Smart permissions、Bypass permissions，以及 Send with、Send and Steer 和 Show Status Bar 开关" caption="+ 菜单包含智能体的所有设置。" >}}
+
+composer 下方的状态栏显示智能体的分支、模型、推理强度和模式。点击其中一项即可更改。**+** 菜单包含这些设置以及所有其他设置，即使关闭了 **Show Status Bar**，该菜单也可以使用。
+
+大多数更改会立即生效。对于少数设置，LeapMux 会重启智能体的程序，对话会继续。
+
+**+** 菜单中的 **Agent Info** 显示会话信息、上下文的占用程度，以及智能体报告的用量限额。
+
+[权限与审批](/docs/agents/permissions/)介绍了模式、**Smart permissions** 和 **Bypass permissions**。
+
+### 推理强度 {#effort}
+
+推理强度决定模型在回答之前思考多少。新的智能体使用自身配置中的级别。此时状态栏会显示类似 **Low (configured)** 的内容；如果智能体没有报告级别，则显示 **Configured**。更改该配置后，智能体会随之改变。
+
+如果您选择了某个级别，该级别会一直保留。**Auto** 也是一个选项：它使用模型的默认推理强度，而不是您的配置中的级别。Pi 和 Oh My Pi 对 **Auto** 有各自的定义，请参阅它们的[智能体页面](/agents/)。如果更换为没有该级别的模型，则重新由智能体的配置决定。
+
+## 使用命令行 {#use-the-command-line}
+
+```sh
+leapmux agent send <agent> "Run the tests" --wait
+leapmux agent interrupt <agent>
+leapmux agent set <agent> --model <model> --effort high
+```
+
+`leapmux agent list` 显示各个智能体及其 ID。请参阅 [`leapmux agent send`](/docs/reference/commands/agents/#leapmux-agent-send) 和 [`leapmux agent set`](/docs/reference/commands/agents/#leapmux-agent-set)。
+
+## 相关页面 {#related}
+
+- [消息的排队、定时与引导](/docs/agents/input-queue/)：在智能体工作时发送消息。
+- [权限与审批](/docs/agents/permissions/)：回答智能体的审批请求。
+- [审查更改并发送评论](/docs/guides/review-a-change/)：查看差异，并将意见发送给智能体。

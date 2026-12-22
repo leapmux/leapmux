@@ -5,11 +5,11 @@ type: docs
 weight: 12
 ---
 
-This page shows how to save the data of a Hub, how to install a new version, and how to remove LeapMux from a server. For LeapMux on your own computer, see the parts [Update and Remove](/docs/getting-started/installation/) of the installation page.
+This page shows how to save the data of a Hub, how to install a new version, and how to remove LeapMux from a server. For LeapMux on your own computer, see [Update](/docs/getting-started/installation/#update) and [Remove](/docs/getting-started/installation/#remove) on the installation page.
 
 The examples use a Hub that runs as [a service](/docs/self-hosting/services/) with the default directories and SQLite. Log in as the account that runs the Hub, not as `root`. For Docker, see [the container section](#containers).
 
-If this account cannot use `sudo`, as after [Host a Hub](/docs/guides/host-a-hub/), run each `sudo` command of this page with another account. With that account, also run `sudo reboot` in place of `leapmux daemon hub start` and `leapmux daemon hub restart`. The Hub then [starts with the server](/docs/self-hosting/services/#everyday-commands).
+If this account cannot use `sudo`, as after [Host a Hub on Your Server](/docs/guides/host-a-hub/), run each `sudo` command of this page with another account. With that account, also run `sudo reboot` in place of `leapmux daemon hub start` and `leapmux daemon hub restart`. The Hub then [starts with the server](/docs/self-hosting/services/#everyday-commands).
 
 ## Back up a Hub
 
@@ -100,7 +100,7 @@ To restore a Worker, stop it, move the old `worker.db*` files away, copy `creden
 ## Upgrade
 
 {{< callout type="warning" >}}
-Back up the Hub and the Workers first, and keep the old program. While LeapMux is in pre-release, a new version can change the database in a way that it does not convert. The old program and the backup are then the only way back.
+Back up the Hub and the Workers first, and keep the old program. While LeapMux is in pre-release, a new version can change the structure of the database without a conversion of the existing data. The old program and the backup are then the only way back.
 {{< /callout >}}
 
 LeapMux does not promise that different versions work together. Upgrade the Hub first, and then all its Workers without a long pause. A restart of the Hub does not stop your agents. A restart of a Worker stops the agents and shells on that machine. The agents start again afterwards, but a turn that the restart cut off does not continue.
@@ -157,7 +157,7 @@ leapmux daemon hub stop
 ### Other machines
 
 - **Machines over SSH:** Open the menu of the machine in the **Workers** section. See [Your Machines (Workers)](/docs/machines/workers/).
-- **LeapMux Desktop:** Install the new version of the app. See [Installation](/docs/getting-started/installation/).
+- **LeapMux Desktop:** Install the new version of the app. See [Install LeapMux](/docs/getting-started/installation/).
 
 ## Go back to the old version
 

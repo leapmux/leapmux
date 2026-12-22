@@ -1,0 +1,6 @@
+# The texts of the Hextra theme that this language words in another way than the theme. The keys are those of the theme.
+# Hugo reads <language>.yml after the <language>.yaml of the theme, so the texts here win. <language>.yaml beside this
+# file holds the texts of the site itself, and scripts/site-translations.mjs writes it.
+backToTop: "맨 위로 이동"
+lastUpdated: "마지막 수정일"
+onThisPage: "이 페이지의 내용"

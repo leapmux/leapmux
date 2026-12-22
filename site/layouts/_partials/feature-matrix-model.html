@@ -6,9 +6,19 @@
 */ -}}
 {{- $data := index hugo.Data "feature_matrix" -}}
 {{- $checklist := index $data "checklist" -}}
-{{- $featureGroups := (index $data "features").groups -}}
-{{- $features := where (index $data "features").features "showInMatrix" true -}}
-{{- $states := $checklist.supportStates -}}
+{{- /* The labels, the definitions, and the notes are in the language of the page. The IDs and the cells are the same in each language, and `anchor_text` holds the English label of a group for the anchor of its heading. */ -}}
+{{- $featureGroups := slice -}}
+{{- range (index $data "features").groups -}}
+  {{- $featureGroups = $featureGroups | append (merge . (dict "label" (partial "t.html" .label) "anchor_text" .label)) -}}
+{{- end -}}
+{{- $features := slice -}}
+{{- range where (index $data "features").features "showInMatrix" true -}}
+  {{- $features = $features | append (merge . (dict "label" (partial "t.html" .label) "description" (partial "t.html" .description))) -}}
+{{- end -}}
+{{- $states := slice -}}
+{{- range $checklist.supportStates -}}
+  {{- $states = $states | append (merge . (dict "label" (partial "t.html" .label))) -}}
+{{- end -}}
 {{- $stateByID := dict -}}
 {{- range $state := $states -}}
   {{- $stateByID = merge $stateByID (dict $state.id $state) -}}
@@ -25,7 +35,7 @@
 {{- range $group := $checklist.providerGroups -}}
   {{- range $provider := $group -}}
     {{- with $provider.userNote -}}
-      {{- $providerNotes = $providerNotes | append (dict "provider" $provider "note" .) -}}
+      {{- $providerNotes = $providerNotes | append (dict "provider" $provider "note" (partial "t.html" .)) -}}
     {{- end -}}
   {{- end -}}
 {{- end -}}
@@ -37,7 +47,7 @@
       {{- $cell := index $row $provider.id -}}
       {{- with $cell.userNote -}}
         {{- $state := index $stateByID $cell.support -}}
-        {{- $cellNotes = $cellNotes | append (dict "provider" $provider "feature" $feature "state" $state "note" .) -}}
+        {{- $cellNotes = $cellNotes | append (dict "provider" $provider "feature" $feature "state" $state "note" (partial "t.html" .)) -}}
       {{- end -}}
     {{- end -}}
   {{- end -}}

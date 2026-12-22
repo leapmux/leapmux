@@ -54,7 +54,7 @@ The chart splits the tokens into five parts:
 
 **Cache read** is usually the largest part. Click it below the chart to hide it and to see the other parts better.
 
-Below the chart, **Cache hit rate** and four more totals follow. The **Breakdown** table lists the same tokens for each model, machine, or workspace, and a calendar shows the last eight weeks.
+Below the chart, **Cache hit rate** and four more totals follow. The **Breakdown** table lists the same tokens for each model, machine, or project folder, and a calendar shows the last eight weeks.
 
 ## Look into one conversation
 
@@ -88,7 +88,7 @@ A model without a price shows **Plan quota**. To add a price, click **Set Price*
 
 ## Hide names, and export the data
 
-- **Redact PII** hides account emails, organization names, and workspace names. Turn it on before you share your screen.
+- **Redact PII** hides account emails, organization names, and folder names. Turn it on before you share your screen.
 - **Export** saves the view as CSV or JSON. The file follows the filters and **Redact PII**.
 
 Each machine keeps its own usage history for 92 days, and the Hub does not get it. You can change the number of days for each machine under **Preferences → Usage**. [Preferences](/docs/preferences/settings/) lists the other options.

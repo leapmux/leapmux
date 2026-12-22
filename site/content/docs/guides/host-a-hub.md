@@ -69,7 +69,7 @@ The first person who opens a new Hub becomes its administrator. Create your acco
 leapmux recover create-admin alice
 ```
 
-Use your own name for `alice`, and type a password with at least 8 characters. The command prints `Created administrator "alice"`, with the path of the database. It needs no `--config`, because your config file changes only the address.
+Use your own name for `alice`, and type a password with at least 8 characters. The command prints `Created administrator "alice"`, with the path of the database. It needs no `--config`, because your config file changes only the listen address, and this command does not use that address.
 
 ### Start the Hub
 
@@ -106,7 +106,7 @@ sudo usermod -rG sudo leapmux
 sudo reboot
 ```
 
-The restart ends every program that still has the old right. Wait a minute, and open `https://hub.example.com` again. The page shows that the Hub starts by itself.
+The restart ends every program that still has the old right. Wait a minute, and open `https://hub.example.com` again. When the page opens, the Hub started by itself.
 
 The Hub account cannot restart the service any more. When another page tells you to run `leapmux daemon hub restart`, run `sudo reboot` with your first account instead.
 

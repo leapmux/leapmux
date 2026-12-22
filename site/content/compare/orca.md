@@ -12,7 +12,7 @@ The statements about Orca on this page describe what its site, its documentation
 
 Orca puts more of the development work into one app. It has a code editor, notes on diff lines, pull requests, issues, plugins, and bots that take jobs from chat apps. It has phone apps, and a web client that you pair with your own Orca server.
 
-LeapMux stays closer to the agents and the machines. On one computer it needs no server. For machines behind NAT, you host a relay server, and each machine connects out to it. The traffic between your screen and the machine is end-to-end encrypted with a hybrid post-quantum handshake. The [Trust Model](/docs/security/trust-model/) states what the relay can and cannot see.
+LeapMux stays closer to the agents and the machines. On one computer it needs no separate server. For machines behind NAT, you host a relay server, and each machine connects out to it. The traffic between your screen and the machine is end-to-end encrypted with a hybrid post-quantum handshake. The [Trust Model](/docs/security/trust-model/) states what the relay can and cannot see.
 
 Both tools run agents on your computer, set up a remote machine over SSH, and show browser tabs that agents can control.
 

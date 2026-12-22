@@ -1,0 +1,110 @@
+---
+title: "启动智能体"
+description: "在 LeapMux 中启动编程智能体：选择文件夹、Git worktree、模型和权限，然后发送第一条消息。也可以一次启动多个智能体。"
+type: docs
+weight: 1
+source_blob: 71db181bf4a7312747ea6aef1cceb04bfd5f8d43
+---
+
+在您选择的文件夹中启动编程智能体，可以附带第一条消息，也可以不附带。
+
+## 开始之前 {#before-you-begin}
+
+您需要：
+
+- 智能体的命令行程序，安装在运行该智能体的机器上。先在终端中启动一次该程序并登录。LeapMux 会使用该登录信息。[智能体页面](/agents/)介绍了每个智能体的设置方法。
+- 供智能体使用的文件夹，例如 Git 仓库。如果任务不属于任何项目，请使用 [Scratch 文件夹](#work-without-a-project)。
+
+## 启动一个智能体 {#start-one-agent}
+
+{{< screenshot src="new-agent-dialog" alt="launcher，其中有 Agent、Terminal 和 Browser 模式，一排用于选择机器、文件夹、Git 模式和选项的按钮，一个包含第一项任务的消息输入框，以及显示智能体、推理强度、权限模式、Keep Draft 和 Send 的底栏" caption="launcher：消息输入框上方的控件决定智能体在哪里运行，下方的控件决定智能体如何运行。" >}}
+
+1. 点击标签栏中的 **New Agent**。在较窄的 tile 和手机上，则显示一个 **+** 按钮。在 LeapMux Desktop 中，也可以按 `⌘N` / `Ctrl+N`。launcher 随即打开。获得焦点的空 tile 中已经显示了 launcher。
+2. 查看消息输入框上方的一排按钮。第一个按钮显示运行智能体的机器的名称。对于您自己的电脑，该名称是其主机名。点击该按钮可选择其他机器。
+3. 第二个按钮显示[当前标签页的文件夹](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab)。如需更改，请点击该按钮，然后选择文件夹。点击 **Pinned** 或 **Recent** 下的文件夹，或者在目录树中找到文件夹并点击 **Use Folder**。
+4. 对于 Git 仓库，下一个按钮显示分支和 Git 模式，例如 `main · Use Current State`。点击它，然后选择智能体的工作位置：
+   - **Use Current State** 在您选择的文件夹中工作。
+   - **Create New Worktree** 在新分支上创建仓库的单独副本。当两个智能体在同一个仓库中工作时，请使用此选项。[Worktree 与分支](/docs/workspace/worktrees-and-branches/)介绍了所有 Git 模式。
+5. 在消息输入框下方，点击显示智能体和模型的控件，例如 `Claude Code · Sonnet`。选择智能体及其模型。
+6. 输入任务，然后点击 **Send**。如需添加文件，请点击回形针按钮，或将文件粘贴到输入框中。如需启动智能体而不附带任务，请将输入框留空，然后点击 **Open Without Sending**。
+
+launcher 会变为聊天。您可以看到自己的消息，智能体随即开始工作。
+
+如果第 5 步的列表中没有您的智能体，请在该机器上安装其程序，然后点击列表搜索字段旁边的刷新按钮。[解决智能体与终端问题](/docs/troubleshooting/agents-and-terminals/)说明了智能体不显示的其他原因。
+
+{{< screenshot src="launcher-model-picker" alt="launcher 的消息输入框下方打开的列表。其中有 Search agent or model 字段，旁边是刷新按钮，每个智能体占一行。Claude Code 行已展开并显示五个模型，对勾表示已选中 Sonnet。" caption="搜索字段旁边的按钮会重新查找机器上的智能体。" >}}
+
+在第 3 步中，目录树上方的眼睛图标显示隐藏文件，房屋图标打开您的主目录。在 Windows 上，路径旁边的菜单用于选择驱动器。
+
+如需使用默认设置立即启动智能体，请打开 **New Agent** 旁边的箭头菜单（**More Options**），然后点击该智能体的图标。它同样会在当前标签页的文件夹中启动。
+
+## 选择模型、推理强度和权限 {#choose-the-model-the-effort-and-the-permissions}
+
+消息输入框下方的控件决定智能体的运行方式。这些控件因智能体和模型而异：
+
+- **智能体和模型：**\ 在列表中搜索，或在列表顶部选择最近使用的模型。
+- **推理强度：**\ 模型在回答之前思考多少。新的智能体使用自身配置中的推理强度。请参阅[推理强度](/docs/agents/chat/#effort)。
+- **模式：**\ 智能体的工作方式，例如 Plan 模式。对于大多数智能体，模式还决定智能体无需询问即可执行哪些操作。请参阅[新的智能体的模式](/docs/agents/permissions/#what-a-new-agent-can-do)。
+- **More Agent Options**（**…** 按钮）：**Smart permissions**、**Bypass permissions** 以及智能体的其他设置。在较窄的 tile 中，以及对于某些智能体，模式也位于此处。
+
+以上设置之后都可以在聊天中更改，但智能体本身除外。
+
+## 从一份草稿启动多个智能体 {#start-several-agents-from-one-draft}
+
+**Keep Draft** 需要有 workspace。标题为 **Start a Workspace** 的首个 launcher 不显示该选项。[分叉](/docs/agents/restart-and-fork/#fork-a-conversation)的 launcher 也不显示该选项。
+
+1. 在发送之前选中 **Keep Draft**。
+2. 输入第一项任务，然后点击 **Send**。智能体会在后台的标签页中启动。launcher 保持打开，消息输入框会清空，但文件夹、智能体和设置会保留。
+3. 输入下一项任务并发送。
+
+使用 **Create New Worktree** 时，launcher 会为每个智能体建议新的分支名称，因此每个智能体都有自己的 worktree。如果只想在某一次启动时保留草稿，请按 `⌥⌘Enter` / `Ctrl+Alt+Enter`。
+
+## 为智能体添加更多文件夹 {#give-the-agent-more-folders}
+
+智能体可以在多个文件夹中工作，例如同时在 API 及其客户端中工作。
+
+1. 点击文件夹旁边的 **+**（**Add Folder**），选择第二个文件夹，然后点击 **Use Folder**。
+2. 在新的一行中检查完整路径。**Remove** 会移除该文件夹。
+
+{{< screenshot src="agent-directories" alt="launcher，其中有文件夹 payments-api，下方一行是第二个文件夹 telemetry-store，并带有 Make Primary 和 Remove 按钮" caption="第一行的文件夹是主文件夹。下面各行显示其他文件夹。" >}}
+
+第一行的文件夹是主文件夹。智能体在该文件夹中启动，Git 模式也应用于该文件夹。**Make Primary** 会互换这两个文件夹。最多可以添加 32 个文件夹。
+
+智能体的权限仍然适用，因此它在读取或更改所添加文件夹中的文件之前可能会询问您。
+
+Hermes、Pi 和 Grok Build 只能在一个文件夹中工作。如果在添加文件夹之后选择了 Hermes 或 Pi，请点击 **Use Primary Only**。如果有多个文件夹，Grok Build 将无法启动。
+
+## 没有项目时如何工作 {#work-without-a-project}
+
+Scratch 文件夹是 LeapMux 为一个智能体新建的空文件夹。打开 launcher 的文件夹列表，然后选择 **Use Scratch Folder**。这会取消选择您之前选中的文件夹。如果您添加过文件夹或更改过 Git 模式，会出现一条提供 **Undo** 的消息。
+
+关闭智能体后，甚至在删除其 workspace 后，文件仍会保留在该机器上。如需再次找到这些文件，请在关闭智能体时出现的消息中点击 **View Folders**，或在文件夹列表中选择 **Previous Scratch Folders**。LeapMux 绝不会删除这些文件。不再需要该文件夹时，请自行删除。
+
+Scratch 文件夹没有 Git 模式，也无法将对话恢复或分叉到其中。
+
+## 设置标题，或在另一个标签页下打开智能体 {#set-the-title-or-open-the-agent-under-another-tab}
+
+大多数启动都不需要以下设置。如需使用，请点击消息输入框上方一排按钮中的 **Options**：
+
+- **Placement：**\ 选择 **Top-level**，或选择 **Child tab** 以在另一个标签页下打开智能体。
+- **Title：**\ 标签页的名称。LeapMux 会建议一个名称。
+- **Resume an existing session：**\ 继续之前的对话。请参阅[恢复旧会话](/docs/agents/restart-and-fork/#resume-an-old-session)。
+
+Muse Code 还会在此处添加 **Workspace trust**，它决定是否加载项目的配置。
+
+## 从命令行启动智能体 {#start-an-agent-from-the-command-line}
+
+以下命令为仓库 `~/src/shop` 的分支 `fix-login` 创建一个 worktree，在其中启动 Claude Code，并发送第一条消息：
+
+```sh
+leapmux agent open --provider claude --dir ~/src/shop --worktree fix-login --message "Fix the failing login test"
+```
+
+结果会显示智能体的 ID。其他命令（例如 `leapmux agent send`）会使用该 ID。所有标志请参阅 [`leapmux agent open`](/docs/reference/commands/agents/#leapmux-agent-open)。
+
+## 相关页面 {#related}
+
+- [与智能体聊天](/docs/agents/chat/)：智能体运行时可以执行的操作。
+- [权限与审批](/docs/agents/permissions/)：智能体无需询问即可执行的操作。
+- [并行运行智能体](/docs/guides/parallel-agents/)：将一项任务拆分给多个智能体。
+- [打开标签页](/docs/workspace/open-a-tab/)：草稿、子标签页，以及未完成的启动。

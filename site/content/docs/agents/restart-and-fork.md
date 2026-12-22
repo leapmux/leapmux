@@ -35,7 +35,7 @@ Update an agent while it is idle, because an update can replace a program that a
 
 ### Restart several agents
 
-In the dialog, choose **This Worker** for all tabs of the same agent on this machine, or **All Workers** for all your machines. A Worker is a machine that runs your agents. Then:
+In the dialog, choose **This Worker** for all tabs of the same agent on this machine, or **All Workers** for all your machines. A Worker is the program that runs your agents on a machine. Then:
 
 1. Open **View Affected Tabs**, and clear the check box of each tab that you want to leave alone.
 2. Click the button with the number of tabs, such as **Restart 3 Tabs**, or **Stop Work and Restart**.

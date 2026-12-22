@@ -21,7 +21,7 @@ These are the words that change:
 | Pane | Tile, which holds one or more tabs |
 | Server | The LeapMux app or service, which keeps your agents and shells running |
 
-An agent changes the most. In `tmux` you see the terminal of the agent. In LeapMux you see a chat with the diff of each edit. LeapMux has this chat for {{< agent-provider-count >}} [supported agents](/agents/), and any other agent runs in a terminal tab as before.
+The biggest change is how you see an agent. In `tmux` you see the terminal of the agent. In LeapMux you see a chat with the diff of each edit. LeapMux has this chat for {{< agent-provider-count >}} [supported agents](/agents/), and any other agent runs in a terminal tab as before.
 
 ## Move your work
 
@@ -144,7 +144,7 @@ These points differ for each tool:
 - **Herdr:** A space or a workspace becomes a workspace, and a pane becomes a tile. An agent becomes a chat. To keep its terminal interface, start it in a terminal tab.
 - **cmux:** Turn off "Clean Up Agent Worktrees" in the settings of cmux first. It removes the worktrees of finished agents, and it is on by default. In scripts, `leapmux agent send --wait` replaces `cmux chat send`.
 - **T3 Code:** A thread becomes an agent tab. LeapMux runs no setup script from `t3.json`.
-- **Paseo:** A session becomes an agent tab. LeapMux runs no setup hook from `paseo.json` and copies no files from `.worktreeinclude`.
+- **Paseo:** A session becomes an agent tab. LeapMux runs no setup hook from `paseo.json` and copies none of the files that `.worktreeinclude` lists.
 
 The [Compare](/compare/) pages describe each tool in detail, and state when it is the better choice.
 

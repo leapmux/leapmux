@@ -9,7 +9,7 @@
 
   Params: the kind of the command.
 */ -}}
-{{- $block := "The [download page](/download/) states this command for the newest release." -}}
+{{- $block := partial "t.html" "The [download page](/download/) states this command for the newest release." -}}
 {{- with partial "install-command.html" . -}}
   {{- $block = printf "```bash\n%s\n```" . -}}
 {{- end -}}

@@ -10,4 +10,4 @@
 {{- if not $tagline -}}
   {{- errorf "site-tagline.html: hugo.yaml has no params.tagline" -}}
 {{- end -}}
-{{- return $tagline -}}
+{{- return partial "t.html" $tagline -}}

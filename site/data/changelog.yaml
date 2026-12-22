@@ -23,7 +23,7 @@ entries:
     title: "Usage View, Hermes & Devin, Redesigned Workspaces, and Machine Controls"
     summary: "Track token usage, costs, and remaining limits across your machines, run Hermes and Devin, open tabs directly in a workspace, and manage your machines and remote checks from the app and the command line."
     sections:
-      - title: "Usage View & Telemetry"
+      - title: "Usage View and Statistics"
         items:
           - "Monitor token consumption, cache hit rates, live overage, estimated API-equivalent costs, and deduplicated subscription quotas in the [Usage View](/docs/agents/usage/) (`⌘U` / `Ctrl+U`), the collapsible **Usage** sidebar section, the quick popover, and Agent Launcher headroom badges."
           - "Run `leapmux usage` (`overview`, `limits`, and `sessions`) for matching multi-Worker aggregates, export CSV or JSON reports, set per-model price overrides in Preferences, and focus, interrupt, or cancel retries on active tabs from **Limits**."
@@ -95,7 +95,7 @@ entries:
         items:
           - "Connect to reachable Linux or macOS SSH hosts with no pre-installed Worker and no open inbound ports."
           - "LeapMux Desktop handles interactive SSH key passphrases, passwords, one-time codes, and security keys, and adds an opt-in local Worker for Remote-Hub sessions."
-          - "Set up CLI commands, shell completion, and bundled Agent Skills in one click from the Desktop banner, per-machine switches in **Preferences → Developer tools**, or `leapmux setup`."
+          - "Set up CLI commands, shell completion, and bundled Agent Skills in one click from the Desktop banner, per-machine switches in **Preferences → Developer Tools**, or `leapmux setup`."
       - title: "CLI, Security & Operations"
         items:
           - "Worker channels use signed hybrid P-521 + ML-KEM handshakes with automatic first-contact key pinning."
