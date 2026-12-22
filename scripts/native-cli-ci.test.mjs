@@ -51,6 +51,43 @@ describe('nativeCLISelection', () => {
   })
 })
 
+describe('packaged window drivers', () => {
+  // The drivers find the controls of the packaged app by their visible text, and
+  // only a hosted macOS or Windows runner can run them. Without this check, a
+  // renamed control fails there, long after the rename.
+  it('look only for texts that the app shows', () => {
+    const root = path.resolve(import.meta.dirname, '..')
+    const sources = [
+      ['frontend/src', /(?<!\.test)\.tsx?$/],
+      ['desktop/rust/src', /\.rs$/],
+      ['desktop/rust', /^tauri\.conf\.json$/],
+    ].flatMap(([directory, name]) => readdirSync(path.join(root, directory), { recursive: directory !== 'desktop/rust' })
+      .filter(file => name.test(file))
+      .map(file => readFileSync(path.join(root, directory, file), 'utf8')))
+    const drivers = {
+      'native_setup_window.swift': [
+        /\b(?:awaitElement|enabledButton|pressable)\("([^"]+)"/g,
+        /\bfind\(\w+, label: "([^"]+)"/g,
+        /\.has(?:Prefix|Suffix)\("([^"]+)"\)/g,
+      ],
+      'native_setup_uia.ps1': [
+        /\bFind-SetupControl \$root '([^']+)'/g,
+        /\bInvoke-SetupControl \$App '([^']+)'/g,
+        /\.(?:Starts|Ends)With\('([^']+)'/g,
+      ],
+    }
+    for (const [driver, lookups] of Object.entries(drivers)) {
+      const text = readFileSync(path.join(root, 'desktop/go/testdata', driver), 'utf8')
+      for (const lookup of lookups) {
+        const labels = Array.from(text.matchAll(lookup), match => match[1])
+        expect(labels.length, `${driver}: ${lookup}`).toBeGreaterThan(0)
+        for (const label of labels)
+          expect(sources.some(source => source.includes(label)), `${driver}: no source shows "${label}"`).toBe(true)
+      }
+    }
+  })
+})
+
 describe('runHostedSetup', () => {
   it('runs the shipped macOS and Windows packages after the service suite', () => {
     const runs = []

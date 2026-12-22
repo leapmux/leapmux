@@ -155,13 +155,13 @@ function Invoke-SetupSwitch($Item) {
 function Invoke-PackagedSkillSetup($App, [string]$SkillPath) {
     $entry = Wait-SetupUI $App 'the launcher or authenticated workspace' {
         param($root)
-        if (Find-SetupControl $root 'Toggle left sidebar' 'Button' -Prefix) { return 'workspace' }
+        if (Find-SetupControl $root 'Toggle Left Sidebar' 'Button' -Prefix) { return 'workspace' }
         if (Find-SetupControl $root 'Connect' 'Button' -Enabled) { return 'launcher' }
     } 60
     if ($entry -eq 'launcher') {
         Invoke-SetupControl $App 'Connect'
         $null = Wait-SetupUI $App 'the authenticated workspace' {
-            param($root) Find-SetupControl $root 'Toggle left sidebar' 'Button' -Prefix
+            param($root) Find-SetupControl $root 'Toggle Left Sidebar' 'Button' -Prefix
         } 60
     }
     Invoke-SetupControl $App 'Menu' -Expand

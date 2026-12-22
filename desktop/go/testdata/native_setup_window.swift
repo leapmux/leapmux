@@ -281,7 +281,7 @@ if !AXIsProcessTrusted() {
     }
     _ = app.activate(options: [])
     // Only the authenticated workspace title bar renders this control.
-    _ = awaitElement("Toggle left sidebar", kAXButtonRole, prefix: true)
+    _ = awaitElement("Toggle Left Sidebar", kAXButtonRole, prefix: true)
     selectDeveloperToolsMenu()
     // Flip the "Coding agents" switch in the Developer tools fleet table.
     func codingAgentsSwitch() -> AXUIElement? {
