@@ -215,7 +215,7 @@ function Find-SetupControl($root, $name, $type, [switch]$prefix, [switch]$enable
     if ($root -cne 'owned-window') { throw 'The driver left the owned window.' }
     switch ($script:phase) {
         'launcher' { if ($name -ceq 'Connect') { return $true } }
-        'workspace' { if ($name -ceq 'Toggle left sidebar') { return $true } }
+        'workspace' { if ($name -ceq 'Toggle Left Sidebar') { return $true } }
     }
 }
 function Show-SetupControl($item) { return $true }
