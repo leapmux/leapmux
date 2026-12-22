@@ -142,7 +142,7 @@ test.describe('control CLI settings, auth, and skills', () => {
       expect(added).toHaveLength(1)
       await runCLI(userCli, ['auth', 'revoke-session', added[0]!])
       expect(await sessionIds()).toEqual(before)
-      await expect(getCurrentUser(leapmuxServer.hubUrl, lostLaptop)).rejects.toThrow()
+      await expect(getCurrentUser(leapmuxServer.hubUrl, lostLaptop)).rejects.toThrow(/HTTP 401: .*"code":"unauthenticated"/)
       expect((await getCurrentUser(leapmuxServer.hubUrl, userCookie)).id).toBe(created.id)
 
       // 3. `auth change-password` on the disposable user and confirm the new password signs in.

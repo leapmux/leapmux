@@ -3,7 +3,7 @@ title: "以服務方式執行"
 description: "在 macOS、Linux 或 Windows 的背景執行 LeapMux：設定登入時或開機時啟動、查看狀態與記錄檔、變更設定，以及移動資料。"
 type: docs
 weight: 3
-source_blob: 8abed271b1e418c062ab3f87c965f4098bc99a10
+source_blob: ac94cfd91943a6467f19930aa89c1cb47b3178f0
 ---
 
 `leapmux daemon <mode> start` 會將 LeapMux 安裝為作業系統的背景服務，並啟動該服務。之後您可以關閉終端機，LeapMux 會繼續執行。本頁說明如何啟動、檢查、變更與移動這種服務。
@@ -131,7 +131,7 @@ leapmux daemon hub restart
 
 ## 為服務提供環境變數 {#give-the-service-environment-variables}
 
-除了 `PATH` 以外，服務看不到您 shell 中的任何變數。在下列兩種情況下，您不需要其他變數：
+除了 `PATH` 以及您已設定的 `XDG_STATE_HOME` 與 `XDG_DATA_HOME` 以外，服務看不到您 shell 中的任何變數。在下列兩種情況下，您不需要其他變數：
 
 - **代理程式的 API 金鑰：**\ Worker 會透過您的登入 shell 啟動代理程式。因此，代理程式看得到 shell 設定檔（例如 `~/.zshrc` 或 `~/.bashrc`）中的變數。
 - **LeapMux 的選項：**\ 請使用設定檔，而不要使用 `LEAPMUX_` 變數。

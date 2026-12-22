@@ -3,7 +3,7 @@ title: "サービスとして実行する"
 description: "macOS、Linux、WindowsでLeapMuxをバックグラウンドで実行する方法です。ログイン時またはシステム起動時の自動起動、状態とログの確認、設定の変更、データの移動を扱います。"
 type: docs
 weight: 3
-source_blob: 8abed271b1e418c062ab3f87c965f4098bc99a10
+source_blob: ac94cfd91943a6467f19930aa89c1cb47b3178f0
 ---
 
 `leapmux daemon <mode> start`は、LeapMuxをオペレーティングシステムのバックグラウンドサービスとしてインストールし、起動します。その後はターミナルを閉じても、LeapMuxは動作し続けます。このページでは、このサービスを起動、確認、変更、移動する方法を説明します。
@@ -131,7 +131,7 @@ leapmux daemon hub restart
 
 ## サービスに環境変数を渡す {#give-the-service-environment-variables}
 
-サービスには、`PATH`を除いて、シェルの環境変数が引き継がれません。次の2つの場合、ほかの環境変数を渡す必要はありません。
+サービスには、`PATH`と、設定している場合の`XDG_STATE_HOME`および`XDG_DATA_HOME`を除いて、シェルの環境変数が引き継がれません。次の2つの場合、ほかの環境変数を渡す必要はありません。
 
 - **エージェントのAPIキー:** Workerは、ログインシェルを通じてエージェントを起動します。そのため、エージェントは、`~/.zshrc`や`~/.bashrc`など、シェルのプロファイルで設定した環境変数を使えます。
 - **LeapMuxのオプション:** `LEAPMUX_`で始まる環境変数ではなく、設定ファイルを使ってください。

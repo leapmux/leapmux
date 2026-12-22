@@ -581,6 +581,7 @@ func TestPlainNativeStartPreservesSavedConfiguration(t *testing.T) {
 			spec := managedTestSpec(t)
 			spec.RuntimeArguments = []string{"--log-level", "debug"}
 			spec.RuntimeEnvironment = map[string]string{"PATH": "/saved/provider/bin"}
+			require.NoError(t, servicelaunch.ShareStateLocation(&spec))
 			environment := filepath.Join(t.TempDir(), "environment.yaml")
 			require.NoError(t, os.WriteFile(environment, []byte("API_KEY: private\n"), 0o600))
 			spec.EnvironmentFile = &environment
@@ -898,6 +899,9 @@ func TestNativeWorkerSelectionUsesSavedLaunchDespiteMalformedInvokingMode(t *tes
 		t.Setenv("APPDATA", filepath.Join(home, "AppData", "Roaming"))
 		t.Setenv("LOCALAPPDATA", filepath.Join(home, "AppData", "Local"))
 	}
+	// A service takes its home directory from the account and not from HOME, so
+	// only this variable leads it to the state directory of the test.
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
 	spec := managedModeTestSpec(t, lifecycle.RoleWorker)
 	spec.RuntimeArguments = []string{"--encryption-mode", "pq"}
 	saveManagedTestSpec(t, spec)

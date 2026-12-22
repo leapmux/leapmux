@@ -6,11 +6,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"go.yaml.in/yaml/v4"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/internal/cli"
@@ -28,13 +31,16 @@ func managedTestSpec(t *testing.T) lifecycle.ServiceSpec {
 	require.NoError(t, err)
 	configuration := filepath.Join(t.TempDir(), "hub.yaml")
 	require.NoError(t, os.WriteFile(configuration, []byte("data_dir: "+filepath.ToSlash(filepath.Join(t.TempDir(), "wrong-root"))+"\n"), 0o600))
-	return lifecycle.ServiceSpec{
+	spec := lifecycle.ServiceSpec{
 		InstanceID: lifecycle.NewInstanceID(lifecycle.CurrentAccountID(), lifecycle.RoleHub, root).String(),
 		Mode:       lifecycle.RoleHub, Startup: lifecycle.StartupBoot,
 		AccountID: lifecycle.CurrentAccountID(), AccountName: currentAccountName(),
 		Executable: executable, WorkingDirectory: t.TempDir(), ConfigFile: configuration, DataDirectory: root,
 		RuntimeArguments: []string{"--listen", locallistentest.UniqueListenURL(t, "lmx-managed")},
 	}
+	// TestMain moves the state directory, so a command would save its location.
+	require.NoError(t, servicelaunch.ShareStateLocation(&spec))
+	return spec
 }
 
 func saveManagedTestSpec(t *testing.T, spec lifecycle.ServiceSpec) string {
@@ -72,7 +78,7 @@ func TestManagedRunRejectsInvalidIdentityBeforeRuntime(t *testing.T) {
 			require.Equal(t, 1, result.exitCode)
 			require.Contains(t, result.stderr, "managed launch")
 			if field == "path" {
-				require.Contains(t, result.stderr, "does not match the selected account, mode, or data directory")
+				require.Contains(t, result.stderr, "is not the one of its data directory, "+lifecycle.PathsOf(spec.DataDirectory).ServiceSpec)
 			}
 			require.NoFileExists(t, lifecycle.PathsOf(spec.DataDirectory).RuntimeRecord)
 		})
@@ -88,11 +94,60 @@ func TestManagedRunUsesSavedRootAndReportsService(t *testing.T) {
 	defaultConfig := filepath.Join(home, ".config", "leapmux", "hub", "hub.yaml")
 	require.NoError(t, os.MkdirAll(filepath.Dir(defaultConfig), 0o700))
 	require.NoError(t, os.WriteFile(defaultConfig, []byte("listen: [unterminated"), 0o600))
+	requireManagedRunServes(t, spec, lifecycleCLIEnvironment(home))
+}
+
+// A native manager starts the service without the variables of the shell that
+// configured it, so only the specification can lead it to the state directory.
+func TestManagedRunFindsTheStateDirectoryOfTheCommand(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, "moved-state"))
+	spec := managedTestSpec(t)
+	path := saveManagedTestSpec(t, spec)
+	require.True(t, strings.HasPrefix(path, filepath.Join(home, "moved-state")), path)
+	environment := slices.DeleteFunc(lifecycleCLIEnvironment(home), func(entry string) bool {
+		return strings.HasPrefix(strings.ToUpper(entry), "XDG_")
+	})
+	requireManagedRunServes(t, spec, environment)
+}
+
+// The variable reaches the service whether the command creates the configuration
+// or finds one that an older version saved without it.
+func TestNativeStartSavesTheStateDirectoryOfTheCommand(t *testing.T) {
+	state := mustCanonicalDir(t, t.TempDir())
+	t.Setenv("XDG_STATE_HOME", state)
+	start := func(t *testing.T, dataDirectory string, installed bool) {
+		t.Helper()
+		manager := &nativeStartRecorder{t: t, installed: installed}
+		require.NoError(t, runLifecycleWithController("hub", "start", nativeRecorderController(manager),
+			"--data-dir", dataDirectory, "--startup=boot", "--yes"))
+		require.Len(t, manager.installs, 1)
+		require.Len(t, manager.starts, 1)
+		assert.Equal(t, state, manager.starts[0].RuntimeEnvironment["XDG_STATE_HOME"])
+		saved, err := lifecycle.ReadServiceSpec(lifecycle.PathsOf(dataDirectory).ServiceSpec)
+		require.NoError(t, err)
+		assert.Equal(t, state, saved.RuntimeEnvironment["XDG_STATE_HOME"])
+	}
+	t.Run("new service", func(t *testing.T) {
+		start(t, mustCanonicalDir(t, t.TempDir()), false)
+	})
+	t.Run("saved service without the variable", func(t *testing.T) {
+		spec := managedTestSpec(t)
+		spec.RuntimeEnvironment = map[string]string{"PATH": "/saved/provider/bin"}
+		saveManagedTestSpec(t, spec)
+		start(t, spec.DataDirectory, true)
+	})
+}
+
+// requireManagedRunServes starts the service of spec in environment, as its
+// native manager does. It requires a ready service, and then stops it.
+func requireManagedRunServes(t *testing.T, spec lifecycle.ServiceSpec, environment []string) {
+	t.Helper()
 	launch, err := servicelaunch.LaunchSpecFromService(spec)
 	require.NoError(t, err)
 	ctx := testutil.WallClockContext(t)
 	command := exec.CommandContext(ctx, os.Args[0], append([]string{"-test.run=^TestHelperProcessLifecycleCLI$", "--"}, launch.RunArguments()...)...)
-	command.Env = lifecycleCLIEnvironment(home)
+	command.Env = environment
 	if rtDir := os.Getenv("LEAPMUX_RUNTIME_DIR"); rtDir != "" {
 		command.Env = append(command.Env, "LEAPMUX_RUNTIME_DIR="+rtDir)
 	}
@@ -106,11 +161,21 @@ func TestManagedRunUsesSavedRootAndReportsService(t *testing.T) {
 		_ = command.Process.Kill()
 		<-done
 	})
-	require.Eventually(t, func() bool {
+	ready := func() bool {
 		status, err := lifecycle.Observe(ctx, spec.DataDirectory)
 		return err == nil && status.Readiness != nil && *status.Readiness == lifecycle.ReadinessReady &&
 			status.Execution != nil && *status.Execution == lifecycle.ExecutionService
-	}, 30*time.Second, 50*time.Millisecond)
+	}
+	deadline := time.After(30 * time.Second)
+	for !ready() {
+		select {
+		case <-done:
+			t.Fatalf("the managed run ended before it was ready: %v\n%s", commandErr, output.String())
+		case <-deadline:
+			t.Fatal("the managed run did not become ready")
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
 	stopCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	record, err := lifecycle.ReadRuntimeRecord(lifecycle.PathsOf(spec.DataDirectory).RuntimeRecord)

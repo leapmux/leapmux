@@ -1,7 +1,7 @@
 import type { ResolvedConfig, ViteDevServer } from 'vite'
 import { existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import { createServer } from 'vite'
+import { createServer, normalizePath } from 'vite'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { pierreShikiStubPlugin } from './pierreShikiStub'
 
@@ -58,7 +58,8 @@ describe('the Vite config of the app', () => {
     '@pierre/theming/themes',
     '@pierre/highlights/themes/loader',
   ])('replaces %s for the pierre packages', async (source) => {
-    expect(await resolved(source, pierreFile)).toBe(stub)
+    // Vite writes each resolved ID with forward slashes, also on Windows.
+    expect(await resolved(source, pierreFile)).toBe(normalizePath(stub))
   })
 
   it.each([

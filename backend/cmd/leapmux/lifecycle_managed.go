@@ -35,7 +35,8 @@ func managedRun(mode string, selection managedRunSelection) (*lifecycle.ServiceS
 	if err != nil {
 		return nil, nil, fmt.Errorf("managed launch cannot read its service specification: %w", err)
 	}
-	if _, err := servicelaunch.LaunchSpecFromService(spec); err != nil {
+	launch, err := servicelaunch.LaunchSpecFromService(spec)
+	if err != nil {
 		return nil, nil, fmt.Errorf("managed launch has an invalid specification: %w", err)
 	}
 	canonical, err := lifecycle.CanonicalDir(spec.DataDirectory)
@@ -43,9 +44,18 @@ func managedRun(mode string, selection managedRunSelection) (*lifecycle.ServiceS
 		return nil, nil, fmt.Errorf("managed launch cannot resolve its data directory: %w", err)
 	}
 	if spec.Mode.String() != mode || spec.AccountID != lifecycle.CurrentAccountID() || spec.AccountName != currentAccountName() ||
-		canonical != spec.DataDirectory || filepath.Clean(path) != lifecycle.PathsOf(canonical).ServiceSpec ||
+		canonical != spec.DataDirectory ||
 		spec.InstanceID != lifecycle.NewInstanceID(spec.AccountID, spec.Mode, canonical).String() {
 		return nil, nil, fmt.Errorf("managed launch specification does not match the selected account, mode, or data directory")
+	}
+	// The managed environment does not apply yet, and it can move the state
+	// directory, so lifecycle.PathsOf would give another path here.
+	expectedPath, err := launch.SpecificationPath(os.Getenv)
+	if err != nil {
+		return nil, nil, fmt.Errorf("managed launch cannot locate its state directory: %w", err)
+	}
+	if filepath.Clean(path) != expectedPath {
+		return nil, nil, fmt.Errorf("managed launch specification %s is not the one of its data directory, %s", path, expectedPath)
 	}
 	executable, err := os.Executable()
 	if err != nil {

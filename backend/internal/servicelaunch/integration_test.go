@@ -42,6 +42,9 @@ func TestNativeServiceLifecycle(t *testing.T) {
 				RuntimeArguments:   []string{"--listen", locallistentest.UniqueListenURL(t, "lmx-native-acceptance")},
 				RuntimeEnvironment: map[string]string{"PATH": os.Getenv("PATH")},
 			}
+			// TestMain moves the state directory, and the native manager does
+			// not pass that variable on.
+			require.NoError(t, ShareStateLocation(&saved))
 			lease, err := lifecycle.AcquireDirectory(lifecycle.NewDirectoryOwner(saved.Mode, root), saved.Mode, root)
 			require.NoError(t, err)
 			require.NoError(t, lifecycle.WriteServiceSpec(lifecycle.PathsOf(root).ServiceSpec, saved))
@@ -73,14 +76,17 @@ func TestNativeServiceLifecycle(t *testing.T) {
 			assert.NoFileExists(t, lifecycle.PathsOf(root).RuntimeRecord)
 			require.NoError(t, manager.Start(ctx, spec))
 			var ready lifecycle.Status
-			require.Eventually(t, func() bool {
+			if !assert.Eventually(t, func() bool {
 				status, err := lifecycle.Observe(ctx, root)
 				if err != nil || status.Execution == nil || *status.Execution != lifecycle.ExecutionService || status.Readiness == nil || *status.Readiness != lifecycle.ReadinessReady {
 					return false
 				}
 				ready = status
 				return status.Registration.State == lifecycle.RegistrationRegistered && status.Connection.State == lifecycle.ConnectionConnected
-			}, time.Minute, 100*time.Millisecond, "the native process must reach actual Hub/Worker readiness")
+			}, time.Minute, 100*time.Millisecond, "the native process must reach actual Hub/Worker readiness") {
+				notes, err := manager.Diagnose(ctx, spec)
+				t.Fatalf("native evidence (diagnostic error: %v):\n%s", err, strings.Join(notes, "\n"))
+			}
 			assert.NotNil(t, ready.Registration.WorkerID)
 			record, err := lifecycle.ReadRuntimeRecord(lifecycle.PathsOf(root).RuntimeRecord)
 			require.NoError(t, err)

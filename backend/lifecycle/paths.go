@@ -119,6 +119,13 @@ func controlSocketPathError(path string) error {
 	return fmt.Errorf("lifecycle: the control socket path %s is too long for the kernel; set XDG_RUNTIME_DIR or LEAPMUX_RUNTIME_DIR to a shorter directory", path)
 }
 
+// ServiceSpecPathIn returns the path of the service specification of one
+// canonical data directory, for a process with the environment getenv and the
+// home directory home. PathsOf gives the path for this process.
+func ServiceSpecPathIn(getenv func(string) string, home, canonical string) string {
+	return filepath.Join(accountpaths.StateDirFor(getenv, home, canonical), serviceSpecName)
+}
+
 // PathsOf identifies the lifecycle resources of one canonical data
 // directory, for callers that already canonicalized it.
 func PathsOf(canonical string) Paths { return pathsFor(canonical) }

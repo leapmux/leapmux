@@ -3,7 +3,7 @@ title: "Exécuter en tant que service"
 description: "Exécutez LeapMux en arrière-plan sous macOS, Linux ou Windows : démarrage automatique, état, journaux, paramètres et déplacement des données."
 type: docs
 weight: 3
-source_blob: 8abed271b1e418c062ab3f87c965f4098bc99a10
+source_blob: ac94cfd91943a6467f19930aa89c1cb47b3178f0
 ---
 
 `leapmux daemon <mode> start` installe LeapMux en tant que service en arrière-plan de votre système d’exploitation, et le démarre. Vous pouvez ensuite fermer le terminal : LeapMux continue de fonctionner. Cette page indique comment démarrer, vérifier, modifier et déplacer un tel service.
@@ -131,7 +131,7 @@ Un service a aussi ses propres paramètres. LeapMux les enregistre au premier d�
 
 ## Fournir des variables d’environnement au service {#give-the-service-environment-variables}
 
-Un service ne voit aucune variable de votre shell, à l’exception de `PATH`. Dans les deux cas suivants, vous n’avez besoin d’aucune autre variable :
+Un service ne voit aucune variable de votre shell, à l’exception de `PATH` et, si vous les avez définies, de `XDG_STATE_HOME` et `XDG_DATA_HOME`. Dans les deux cas suivants, vous n’avez besoin d’aucune autre variable :
 
 - **Clés d’API pour les agents :** un Worker démarre les agents par l’intermédiaire de votre shell de connexion. Un agent voit donc les variables de votre profil du shell, comme `~/.zshrc` ou `~/.bashrc`.
 - **Options de LeapMux :** utilisez le fichier de configuration, et non des variables `LEAPMUX_`.

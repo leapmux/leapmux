@@ -80,6 +80,9 @@ func serviceSpecFromConfiguration(configuration *lifecycleConfiguration, options
 			return lifecycle.ServiceSpec{}, err
 		}
 	}
+	if err := servicelaunch.ShareStateLocation(&spec); err != nil {
+		return lifecycle.ServiceSpec{}, err
+	}
 	launch, err := servicelaunch.LaunchSpecFromService(spec)
 	if err != nil {
 		return lifecycle.ServiceSpec{}, err

@@ -3,7 +3,7 @@ title: "作为服务运行"
 description: "在 macOS、Linux 或 Windows 的后台运行 LeapMux：设置登录时或开机时启动，查看状态和日志，更改设置，以及移动数据。"
 type: docs
 weight: 3
-source_blob: 8abed271b1e418c062ab3f87c965f4098bc99a10
+source_blob: ac94cfd91943a6467f19930aa89c1cb47b3178f0
 ---
 
 `leapmux daemon <mode> start` 会将 LeapMux 安装为操作系统的后台服务并启动它。之后可以关闭终端，LeapMux 会继续运行。本页介绍如何启动、检查、更改和移动这样的服务。
@@ -131,7 +131,7 @@ leapmux daemon hub restart
 
 ## 为服务提供环境变量 {#give-the-service-environment-variables}
 
-除 `PATH` 外，服务看不到您的 shell 中的任何变量。在以下两种情况下，不需要其他变量：
+除 `PATH` 以及您已设置的 `XDG_STATE_HOME` 和 `XDG_DATA_HOME` 外，服务看不到您的 shell 中的任何变量。在以下两种情况下，不需要其他变量：
 
 - **智能体的 API 密钥：**\ Worker 通过您的登录 shell 启动智能体。因此，智能体能够看到 shell 配置文件（例如 `~/.zshrc` 或 `~/.bashrc`）中的变量。
 - **LeapMux 的选项：**\ 请使用配置文件，而不是 `LEAPMUX_` 变量。

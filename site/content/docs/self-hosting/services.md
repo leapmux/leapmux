@@ -130,7 +130,7 @@ A service also has settings of its own. LeapMux saves them at the first start:
 
 ## Give the service environment variables
 
-A service sees no variable of your shell except `PATH`. In these two cases, you need no other variable:
+A service sees no variable of your shell except `PATH`, and `XDG_STATE_HOME` and `XDG_DATA_HOME` if you set them. In the following two cases, you need no other variable:
 
 - **API keys for agents:** A Worker starts agents through your login shell. An agent therefore sees the variables of your shell profile, such as `~/.zshrc` or `~/.bashrc`.
 - **Options of LeapMux:** Use the config file, not `LEAPMUX_` variables.

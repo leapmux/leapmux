@@ -166,6 +166,13 @@ func StateDirFor(getenv func(string) string, home, canonicalDataDir string) stri
 	return filepath.Join(stateRoot, "instances", InstanceHash(canonicalDataDir))
 }
 
+// StateDirVariables returns the names of the variables that a user can set to
+// change the result of StateDirFor. A process that starts LeapMux in another
+// environment must pass them on, so that both processes use one directory.
+func StateDirVariables() []string {
+	return []string{"XDG_STATE_HOME", "XDG_DATA_HOME"}
+}
+
 // StateDirForDataDir resolves the state directory for dataDir using the
 // current process environment and home directory.
 func StateDirForDataDir(dataDir string) (string, error) {

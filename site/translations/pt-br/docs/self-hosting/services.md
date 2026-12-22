@@ -3,7 +3,7 @@ title: "Rodar como serviço"
 description: "Rode o LeapMux em segundo plano no macOS, Linux ou Windows: inicie-o no login ou com o sistema, veja status e logs, altere as configurações e mova os dados."
 type: docs
 weight: 3
-source_blob: 8abed271b1e418c062ab3f87c965f4098bc99a10
+source_blob: ac94cfd91943a6467f19930aa89c1cb47b3178f0
 ---
 
 `leapmux daemon <mode> start` instala o LeapMux como um serviço em segundo plano do seu sistema operacional e o inicia. Depois disso, você pode fechar o terminal, e o LeapMux continua em execução. Esta página mostra como iniciar, verificar, alterar e mover esse serviço.
@@ -131,7 +131,7 @@ Um serviço também tem configurações próprias. O LeapMux as salva na primeir
 
 ## Fornecer variáveis de ambiente ao serviço {#give-the-service-environment-variables}
 
-Um serviço não vê nenhuma variável do seu shell, exceto `PATH`. Nestes dois casos, você não precisa de outra variável:
+Um serviço não vê nenhuma variável do seu shell, exceto `PATH` e, se você as tiver definido, `XDG_STATE_HOME` e `XDG_DATA_HOME`. Nos dois casos a seguir, você não precisa de outra variável:
 
 - **Chaves de API para agentes:** Um Worker inicia os agentes por meio do seu shell de login. Um agente vê, portanto, as variáveis do perfil do seu shell, como `~/.zshrc` ou `~/.bashrc`.
 - **Opções do LeapMux:** Use o arquivo de configuração, e não variáveis `LEAPMUX_`.

@@ -3,7 +3,7 @@ title: "서비스로 실행하기"
 description: "macOS, Linux, Windows에서 LeapMux를 백그라운드로 실행하는 방법입니다. 로그인 또는 부팅 시 시작, 상태와 로그 확인, 설정 변경, 데이터 이동을 다룹니다."
 type: docs
 weight: 3
-source_blob: 8abed271b1e418c062ab3f87c965f4098bc99a10
+source_blob: ac94cfd91943a6467f19930aa89c1cb47b3178f0
 ---
 
 `leapmux daemon <mode> start`는 LeapMux를 운영체제의 백그라운드 서비스로 설치하고 시작합니다. 그런 다음에는 터미널을 닫아도 LeapMux가 계속 실행됩니다. 이 페이지에서는 이런 서비스를 시작하고, 확인하고, 변경하고, 옮기는 방법을 설명합니다.
@@ -131,7 +131,7 @@ leapmux daemon hub restart
 
 ## 서비스에 환경 변수 전달하기 {#give-the-service-environment-variables}
 
-서비스에는 `PATH`를 제외한 셸의 변수가 전달되지 않습니다. 다음 두 경우에는 다른 변수가 필요하지 않습니다.
+서비스에는 `PATH`를 제외한 셸의 변수가 전달되지 않습니다. 단, `XDG_STATE_HOME`과 `XDG_DATA_HOME`은 설정되어 있으면 함께 전달됩니다. 다음 두 경우에는 다른 변수가 필요하지 않습니다.
 
 - **에이전트의 API 키:** Worker는 로그인 셸을 통해 에이전트를 시작합니다. 따라서 에이전트는 `~/.zshrc`나 `~/.bashrc` 같은 셸 프로필의 변수를 볼 수 있습니다.
 - **LeapMux의 옵션:** `LEAPMUX_` 변수 대신 설정 파일을 사용하세요.

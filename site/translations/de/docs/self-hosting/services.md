@@ -3,7 +3,7 @@ title: "Als Dienst ausführen"
 description: "Führen Sie LeapMux unter macOS, Linux oder Windows im Hintergrund aus: automatischer Start, Status, Logs, Einstellungen und das Verschieben der Daten."
 type: docs
 weight: 3
-source_blob: 8abed271b1e418c062ab3f87c965f4098bc99a10
+source_blob: ac94cfd91943a6467f19930aa89c1cb47b3178f0
 ---
 
 `leapmux daemon <mode> start` installiert LeapMux als Hintergrunddienst Ihres Betriebssystems und startet ihn. Sie können das Terminal danach schließen, und LeapMux läuft weiter. Diese Seite zeigt, wie Sie einen solchen Dienst starten, prüfen, ändern und verschieben.
@@ -131,7 +131,7 @@ Ein Dienst hat auch eigene Einstellungen. LeapMux speichert sie beim ersten Star
 
 ## Dem Dienst Umgebungsvariablen übergeben {#give-the-service-environment-variables}
 
-Ein Dienst sieht keine Variable Ihrer Shell außer `PATH`. In diesen beiden Fällen benötigen Sie keine weitere Variable:
+Ein Dienst sieht keine Variable Ihrer Shell außer `PATH` und, falls gesetzt, `XDG_STATE_HOME` und `XDG_DATA_HOME`. In den folgenden beiden Fällen benötigen Sie keine weitere Variable:
 
 - **API-Schlüssel für Agents:** Ein Worker startet Agents über Ihre Login-Shell. Ein Agent sieht deshalb die Variablen Ihres Shell-Profils, zum Beispiel aus `~/.zshrc` oder `~/.bashrc`.
 - **Optionen von LeapMux:** Verwenden Sie die Konfigurationsdatei und keine `LEAPMUX_`-Variablen.

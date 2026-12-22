@@ -1,7 +1,9 @@
 package accountpaths
 
 import (
+	"maps"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -210,4 +212,19 @@ func TestRuntimeRootAndDataDirEdgeCases(t *testing.T) {
 	_, err := StateDirForDataDir("")
 	require.Error(t, err)
 	assert.Empty(t, RuntimeDirForDataDir(""))
+}
+
+// A command passes these variables to a service, so that both use one state
+// directory. A variable that StateDirFor reads and the list omits would make the
+// service look elsewhere.
+func TestStateDirVariablesListsWhatStateDirForReads(t *testing.T) {
+	read := make(map[string]bool)
+	StateDirFor(func(name string) string {
+		read[name] = true
+		return ""
+	}, t.TempDir(), t.TempDir())
+	// Windows gives LOCALAPPDATA to every process of the account, also to a
+	// service, so no command needs to pass it on.
+	delete(read, "LOCALAPPDATA")
+	assert.ElementsMatch(t, StateDirVariables(), slices.Collect(maps.Keys(read)))
 }
