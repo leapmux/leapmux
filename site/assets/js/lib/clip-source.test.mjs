@@ -4,8 +4,8 @@
 import { describe, expect, it } from 'bun:test'
 import { chooseClipSource } from './clip-source.mjs'
 
-const SMALL = '/videos/docs/agent-fleet-dark.mp4'
-const LARGE = '/videos/docs/agent-fleet-dark-2x.mp4'
+const SMALL = '/videos/docs/agent-team-dark.mp4'
+const LARGE = '/videos/docs/agent-team-dark-2x.mp4'
 function choose(cssWidth, devicePixelRatio, smallWidth = 1280) {
   return chooseClipSource({
     small: SMALL,

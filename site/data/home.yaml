@@ -67,41 +67,36 @@ hero:
 # static/videos/docs/, and its first frame as the poster under
 # static/images/docs/ (see layouts/_partials/theme-video.html).
 scenes:
-  - key: "fleet"
-    label: "Three agents at work"
-    clip: "agent-fleet"
-    alt: "Claude Code, Codex, and Antigravity each receive a prompt and work at the same time, each in its own tile and its own git worktree"
-    caption: "Three prompts, three agents, three worktrees. Claude Code, Codex, and Antigravity work at the same time."
-  - key: "worktrees"
-    label: "Diffs, worktrees, terminal"
-    clip: "parallel-worktrees"
-    alt: "A diff switches between the split view and the unified view, the sidebar switches between the agents of three worktrees, where one ran a shell command, one wrote a plan, and one edited a file, and a terminal slides down over the workspace"
-    caption: "Review a diff beside the agent, switch between the agents of each worktree, and pull down a terminal."
+  - key: "team"
+    label: "An agent team"
+    clip: "agent-team"
+    alt: "One agent splits its tile into a 2 by 2 grid and starts Codex, Antigravity, and Claude Code as its child tabs, each in its own git worktree and Claude Code on another machine. The three child tabs appear under it in the sidebar. Each of them edits a file and builds the module, and the first agent reports their results."
+    caption: "One agent starts a team: three agents in a 2×2 grid, each in its own worktree, one on another machine. It waits for them and reports."
+  - key: "review"
+    label: "Review and fix"
+    clip: "review-and-fix"
+    alt: "The diff of an agent's change shows beside its chat. The reviewer drags down the line numbers of three lines that end in a signature comparison, quotes them into the agent's message box with a note, and the agent fixes the comparison and builds the module while the diff follows the file. An outline marks the changed lines."
+    caption: "Drag down the line numbers in a diff, send the lines to the agent with a note, and watch the diff follow the fix."
   - key: "layout"
-    label: "Tiles and floating windows"
+    label: "Tiles, floating windows, drop-down terminal"
     clip: "tiling-floating-layout"
-    alt: "A tile splits in two, one half becomes a grid of four tiles, and an agent tab moves into a floating window and back"
-    caption: "Split a tile, build a grid, and move a tab into a floating window."
+    alt: "A tile splits side by side and then top and bottom, and tabs move into the new tiles by drag. The agent tab floats above the tiles in a window that moves to the lower right, turns translucent, and docks again by a drag of its tab. A terminal drops down over the workspace and runs the tests."
+    caption: "Split tiles, drag tabs between them, float a tab above the rest, and drop down a terminal from any tab."
   - key: "browser"
     label: "Browser tabs"
     clip: "browser-tab-workflow"
-    alt: "An agent splits its tile and opens the billing page beside its chat. The agent edits the billing email. The user takes control and sends a pick of Save with a note, source location, and screenshot."
+    alt: "An agent splits its tile and opens the billing page beside its chat, and the view closes in on the form while the agent changes the billing email. The user takes control and sends a pick of Save with a note, source location, and screenshot. The agent reads the page source and explains why Save does nothing."
     caption: "Watch an agent open a browser beside its chat and edit a page. Then [send the agent a page element](/docs/using/browser/#ask-about-an-element) with a note and source location."
   - key: "queue"
     label: "Input queue and steering"
     clip: "input-queue-steering"
-    alt: "Follow-up prompts wait in the input queue of a running agent, and one of them moves up the queue and takes an edit"
-    caption: "Pause, schedule, reorder, and edit follow-up prompts while an agent still works."
-  - key: "navigation"
-    label: "Scroll rail and outline"
-    clip: "transcript-navigation"
-    alt: "The two-lane scroll rail opens a floating landmark lens that steps across landmarks by wheel and jumps on click, then the docked outline filters and searches prompts before the episode header Back button returns to the prior position"
-    caption: "Preview landmarks on the scroll rail, filter and search in the outline, and return with Back."
+    alt: "The input queue of a running agent pauses and resumes. A new prompt joins the queue, moves up, takes an edit, and is steered into the running turn."
+    caption: "Queue the next prompts while an agent works. Pause the queue, reorder and edit a prompt, and steer it into the running turn."
   - key: "remote"
     label: "Remote machines"
     clip: "remote-workers-ssh"
-    alt: "Connect SSH host picks an SSH alias from local SSH config, confirms its host-key fingerprint, connects the remote Linux machine beside an existing remote devbox, and runs git status in a remote terminal"
-    caption: "Connect any SSH machine with nothing pre-installed, or dial out from machines behind NAT."
+    alt: "Connect SSH host picks a Linux machine from the local SSH config and verifies its host-key fingerprint. LeapMux uploads itself to the machine and starts there, and a terminal on that machine runs uname and git status."
+    caption: "Connect any SSH machine with nothing installed: LeapMux uploads itself and starts there. Machines behind NAT can dial out instead."
 
 differences:
   eyebrow: "Why LeapMux"
@@ -164,7 +159,7 @@ differences:
       # A clip, as a scene states it: the base name under static/videos/docs/ and its label.
       picture: "clip"
       clip: "input-queue-steering"
-      alt: "Follow-up prompts wait in the input queue of a running agent, and one of them moves up the queue and takes an edit"
+      alt: "The input queue of a running agent pauses and resumes. A new prompt joins the queue, moves up, takes an edit, and is steered into the running turn."
     - key: "navigation"
       title: "Find anything in a long transcript"
       body: >-
@@ -181,7 +176,7 @@ differences:
         href: "/docs/using/transcript-navigation/"
       picture: "clip"
       clip: "transcript-navigation"
-      alt: "The two-lane scroll rail opens a floating landmark lens that steps across landmarks by wheel and jumps on click, then the docked outline filters and searches prompts before the episode header Back button returns to the prior position"
+      alt: "The two-lane scroll rail opens a floating landmark lens that steps across landmarks by wheel and jumps on click. The episode header steps between prompts, and the docked outline filters and searches prompts before the episode header Back button returns to the prior position"
     - key: "usage"
       title: "Track quotas, balances, and spend across all your machines"
       body: >-
@@ -205,13 +200,14 @@ phone:
   title: "Answer your agents from your phone"
   body: >-
     LeapMux has a single-column layout for narrow screens. When your phone can reach your
-    LeapMux address, open it in the phone browser to read a diff, answer a permission
-    prompt, or send the next instruction. No phone app is necessary.
+    LeapMux address, open it in the phone browser to answer a question, read a diff, or
+    send the next instruction. No phone app is necessary.
   link:
     label: "How the narrow layout works"
     href: "/docs/using/tabs-and-layout/"
-  screenshot: "mobile-layout"
-  alt: "LeapMux in a phone browser: an agent chat with an inline diff, a tool result, and the message composer"
+  # A clip, as a scene states it: the base name under static/videos/docs/.
+  clip: "phone-agent"
+  alt: "LeapMux in a phone browser: an agent asks which jitter strategy to use, the user answers with two taps, and the agent edits the code, builds the module, and ends its answer with a diagram of the backoff"
 
 cli:
   eyebrow: "Automation"

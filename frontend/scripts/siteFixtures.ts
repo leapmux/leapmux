@@ -17,11 +17,9 @@ export interface FixtureRepos {
   wtWebhookSigs: string
   wtTokenRace: string
   telemetryRepo: string
-  mobileRepo: string
   /** The web app of the Browser tab screenshots. The page gives its `src/SaveBar.tsx` as the source of Save (siteBrowserPage.ts). */
   billingWebRepo: string
   backoffPath: string
-  mobileBackoffPath: string
   webhookPath: string
   readmePath: string
 }
@@ -106,7 +104,8 @@ func CalculateBackoff(attempt int) time.Duration {
 \treturn rand.N(ceiling + 1)
 }`
 
-const BACKOFF_TEST = `package retry
+/** The tests of the retry package. They pass for BACKOFF_AFTER, and SpreadsAttempts fails for the committed backoff. */
+export const BACKOFF_TEST = `package retry
 
 import (
 \t"testing"
@@ -139,7 +138,10 @@ func TestCalculateBackoffSpreadsAttempts(t *testing.T) {
 }
 `
 
-const WEBHOOK_INITIAL = `package handler
+/** The retry package after the jitter change: the committed backoff.go with BACKOFF_NEW_SNIPPET in place of BACKOFF_OLD_SNIPPET. */
+export const BACKOFF_AFTER = BACKOFF_BEFORE.replace(BACKOFF_OLD_SNIPPET, BACKOFF_NEW_SNIPPET)
+
+export const WEBHOOK_INITIAL = `package handler
 
 import "net/http"
 
@@ -200,7 +202,7 @@ func HandleWebhook(w http.ResponseWriter, r *http.Request) {
 }
 `
 
-const TOKEN_INITIAL = `package auth
+export const TOKEN_INITIAL = `package auth
 
 import "time"
 
@@ -305,19 +307,6 @@ export function createFixtureRepos(runDir: string): FixtureRepos {
     'package store\n\nconst (\n\tJournalMode     = "WAL"\n\tBusyTimeoutMS   = 5000\n\tSynchronousMode = "NORMAL"\n)\n',
   )
 
-  // Dedicated repository for the self-contained mobile-layout screenshot so its
-  // inline-diff turn stays independent from the main workspace's Mermaid reply.
-  const mobileRepo = join(runDir, 'repos', 'mobile', 'payments-api')
-  mkdirSync(mobileRepo, { recursive: true })
-  initGitRepo(mobileRepo)
-  fixtureGit(mobileRepo, 'remote', 'add', 'origin', 'https://github.com/acme/payments-api.git')
-  writeFile(join(mobileRepo, 'go.mod'), 'module acme.dev/payments\n\ngo 1.24\n')
-  writeFile(join(mobileRepo, 'internal/retry/backoff.go'), BACKOFF_BEFORE)
-  writeFile(join(mobileRepo, 'internal/retry/backoff_test.go'), BACKOFF_TEST)
-  fixtureGit(mobileRepo, 'add', '.')
-  fixtureGit(mobileRepo, 'commit', '-m', 'feat(retry): add exponential backoff helper')
-  fixtureGit(mobileRepo, 'checkout', '-b', 'feat/retry-jitter')
-
   // The web app of the Browser tab screenshots. A pick resolves the source location that the page
   // states by its suffix among the files of the agent's working directory, so the save bar of the
   // page must exist here. The file is the one that the Worker's pick fixtures hold, so the Go
@@ -340,10 +329,8 @@ export function createFixtureRepos(runDir: string): FixtureRepos {
     wtWebhookSigs,
     wtTokenRace,
     telemetryRepo,
-    mobileRepo,
     billingWebRepo,
     backoffPath: join(wtRetryJitter, 'internal/retry/backoff.go'),
-    mobileBackoffPath: join(mobileRepo, 'internal/retry/backoff.go'),
     webhookPath: join(wtRetryJitter, 'internal/handler/webhook.go'),
     readmePath: join(wtRetryJitter, 'README.md'),
   }

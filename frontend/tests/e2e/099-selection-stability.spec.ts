@@ -3,10 +3,10 @@ import { expect } from '@playwright/test'
 import { test } from './fixtures'
 import { settleFrames } from './helpers/frames'
 import { openLocalDraft } from './helpers/localDraft'
-import { QUICK_BROWN_FOX, sayExactly, sendScriptedTurn } from './helpers/scriptedTurn'
+import { QUICK_BROWN_FOX, sayExactly, sendScriptedMarkdownTurn, sendScriptedTurn } from './helpers/scriptedTurn'
 import { selectedText } from './helpers/selection'
 import { tabIdSelector } from './helpers/tabSelectors'
-import { ASSISTANT_BUBBLE_SELECTOR, chatScrollContainer, chatScrollTop, firstAssistantMessageRow } from './helpers/ui'
+import { ASSISTANT_BUBBLE_SELECTOR, assistantBubbles, chatScrollContainer, chatScrollTop, firstAssistantMessageRow } from './helpers/ui'
 
 /**
  * A text selection in the chat transcript must survive the mouse release, and
@@ -73,6 +73,75 @@ test.describe('chat text selection stability', () => {
     await expectReleaseSettled(page)
     expect(await selectionLength(page), 'the selection survives the release').toBeGreaterThan(0)
     await expect(local).toHaveCount(1)
+  })
+
+  // An engine's own triple-click also selects what follows the paragraph up to
+  // the next block it can place a caret in, which on a chat row is the row's
+  // footer, so Copy took the timestamp too. The app selects the paragraph alone.
+  test('a triple-click selects the paragraph and nothing past it', async ({ page, authenticatedWorkspace, modelScript }) => {
+    void authenticatedWorkspace // fixture trigger
+    const last = 'The last paragraph ends the reply.'
+    // The Markdown helper: the rendered paragraphs hold no newline for the plain helper's text match.
+    await sendScriptedMarkdownTurn(page, modelScript, sayExactly(`The first paragraph opens the reply.\n\n${last}`))
+    const content = firstAssistantMessageRow(page).locator(ASSISTANT_BUBBLE_SELECTOR).locator('[data-testid="message-content"]')
+    await expect(content).toContainText(last)
+
+    await content.getByText(last).click({ clickCount: 3 })
+
+    await expect.poll(() => selectedText(page)).toBe(last)
+    await expectReleaseSettled(page)
+    expect(await selectedText(page)).toBe(last)
+  })
+
+  // The list mounts only the rows near the view, and unmounting a row removes
+  // its text from the document, and the selection with it. The rows that the
+  // selection spans stay mounted, and the toolbar hides while they are out of
+  // view.
+  test('a selection survives a scroll that takes its row out of view', async ({ page, authenticatedWorkspace, modelScript }) => {
+    void authenticatedWorkspace // fixture trigger
+    const filler = Array.from({ length: 30 }, (_, i) => `Filler line ${i + 1} keeps the reply tall.`).join('\n\n')
+    for (const n of [1, 2, 3, 4, 5, 6]) {
+      await sendScriptedMarkdownTurn(page, modelScript, sayExactly(`Reply ${n} starts here. ${QUICK_BROWN_FOX}\n\n${filler}`))
+      await expect(assistantBubbles(page).filter({ hasText: `Reply ${n} starts here.` })).toHaveCount(1)
+    }
+
+    // Select the last line of the last reply, which is in view at the bottom of the transcript.
+    const lastLine = assistantBubbles(page).filter({ hasText: 'Reply 6 starts here.' }).getByText('Filler line 30 keeps the reply tall.')
+    await expect(lastLine).toBeInViewport()
+    await settleFrames(page)
+    const rowId = await lastLine.evaluate(el => el.closest('[data-chat-row-id]')?.getAttribute('data-chat-row-id') ?? '')
+    expect(rowId).not.toBe('')
+    const selectedRow = page.locator(`[data-chat-row-id="${rowId}"]`)
+    const box = (await lastLine.boundingBox())!
+    await page.mouse.move(box.x + 2, box.y + box.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(box.x + Math.min(box.width - 2, 220), box.y + box.height / 2, { steps: 12 })
+    await page.mouse.up()
+    await expectReleaseSettled(page)
+    const selected = await selectedText(page)
+    expect(selected.length, 'the drag selects text').toBeGreaterThan(0)
+    const toolbar = page.getByTestId('quote-selection-popover')
+
+    const scroller = chatScrollContainer(page)
+    await scroller.evaluate(el => el.scrollTo({ top: 0 }))
+    await expect(lastLine).not.toBeInViewport()
+    await settleFrames(page)
+    await expect(selectedRow).toHaveCount(1)
+    expect(await selectedText(page)).toBe(selected)
+    await expect(toolbar).toBeHidden()
+
+    await scroller.evaluate(el => el.scrollTo({ top: el.scrollHeight }))
+    await expect(lastLine).toBeInViewport()
+    await settleFrames(page)
+    await expect(toolbar).toBeVisible()
+    expect(await selectedText(page)).toBe(selected)
+
+    // The control: without a selection, the same scroll unmounts the row, so the
+    // row was kept for the selection and not by a window that reaches it.
+    await page.evaluate(() => window.getSelection()?.removeAllRanges())
+    await scroller.evaluate(el => el.scrollTo({ top: 0 }))
+    await settleFrames(page)
+    await expect(selectedRow).toHaveCount(0)
   })
 
   test('selecting text while scrolled up does not move the viewport', async ({ page, authenticatedWorkspace, modelScript }) => {

@@ -17,13 +17,10 @@ import { guessLanguage } from '~/lib/languageMap'
 import { formatAnchorNotFoundMessage, resolveNavigationLineRange } from '~/lib/linkFragments'
 import { isEscapeBlockedByFocus } from '~/lib/textInputBehavior'
 import { floatingToolbarClearancePx } from '~/styles/tokens'
+import { isCodeGutterEventPath } from './codeGutter'
 import * as styles from './FileViewer.css'
 
 export type TextSelectionOrigin = 'navigation' | 'gutter' | null
-
-function isCodeGutterEventPath(path: readonly EventTarget[]): boolean {
-  return path.some(node => node instanceof Element && node.closest('[data-gutter], [data-column-number]') !== null)
-}
 
 /** Split decoded file text into 1-based numbered lines, stripping trailing `\r` on CRLF lines and dropping a trailing empty line after a final `\n`. */
 export function splitNumberedLines(text: string): NumberedFileLine[] {
@@ -163,8 +160,7 @@ export function TextFileView(props: {
     const staticStartLine = range.startLine
     const staticEndLine = range.endLine
     return {
-      startLine: staticStartLine,
-      endLine: staticEndLine,
+      lines: { startLine: staticStartLine, endLine: staticEndLine },
       getText: () => {
         const currentLines = lines()
         const startIdx = Math.max(0, staticStartLine - 1)

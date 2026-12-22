@@ -367,7 +367,7 @@ The Worker also stops the requests that the pinned browser makes to Google on it
 ## Use another Worker's network
 
 {{< tip-of-the-day >}}
-In the Browser launcher, set Run the browser on to your machine and Reach the network of to a remote Worker to reach its `localhost`.
+To reach a remote Worker's `localhost` from a browser on your machine, open the **Browser** launcher. Choose your machine in **Run the browser on** and the remote Worker in **Reach the network of**.
 {{< /tip-of-the-day >}}
 
 A browser tab can run its browser on one Worker and send every connection of its pages from another Worker of yours, its **network Worker**. For example, run the browser on Desktop's local Worker, and reach a dev server on a remote build machine at `localhost`.

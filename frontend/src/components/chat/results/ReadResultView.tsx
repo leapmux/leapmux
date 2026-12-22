@@ -184,7 +184,8 @@ function PierreReadBody(props: {
   prePaint: boolean
   selectedLines: () => LineRange | null | undefined
   selectableLines: () => boolean
-  onUserSelectLines: (range: LineRange | null) => void
+  /** `endLine` is the line where the drag ended, which the selection toolbar shows at. */
+  onUserSelectLines: (range: LineRange | null, endLine: number | undefined) => void
   onHostRef: (el: HTMLElement | undefined) => void
   onPainted: (renderedCacheKey: string | undefined, highlighted: boolean) => void
   onFailed: () => void
@@ -212,7 +213,10 @@ function PierreReadBody(props: {
   // Keep a single stable callback reference across reactive option reads so
   // `areOptionsEqual` in `pierreSurface.ts` never triggers redundant full re-renders.
   const handleLineSelectionEnd = (range: SelectedLineRange | null) => {
-    props.onUserSelectLines(normalizePierreLineSelection(untrack(() => props.lines), range))
+    const lines = untrack(() => props.lines)
+    props.onUserSelectLines(normalizePierreLineSelection(lines, range), range === null
+      ? undefined
+      : lines[range.end - 1]?.num ?? undefined)
   }
 
   const syncSelectedLines = (inst: { setSelectedLines: (range: SelectedLineRange | null) => void }, range: LineRange | null | undefined) => {
@@ -542,13 +546,31 @@ export function ReadResultView(props: {
       : null
   }
 
+  /** The line-number cell of a line, which a gutter selection starts and ends on. */
+  const resolveGutterElement = (lineNum: number): HTMLElement | null => {
+    if (pierre.revealed() && pierreHostEl?.shadowRoot) {
+      const pierreGutter = pierreHostEl.shadowRoot.querySelector<HTMLElement>(`[data-column-number="${lineNum}"]`)
+      if (pierreGutter?.isConnected)
+        return pierreGutter
+    }
+    const plainGutter = containerEl?.querySelector<HTMLElement>(`[data-gutter][data-gutter-line-num="${lineNum}"]`)
+    return plainGutter?.isConnected
+      ? plainGutter
+      : null
+  }
+
+  /**
+   * Where the selection toolbar shows: the line number of `lineNum`, where the gesture ended. The box
+   * of the whole line ends at the right edge of the view, so the toolbar would show far from the
+   * pointer. A line with no line number anchors at its own box.
+   */
   const makeAnchorRect = (lineNum: number): (() => DOMRect | null) => {
     let cachedEl: HTMLElement | null = null
     let cachedRevealed = false
     return () => {
       const revealed = pierre.revealed()
       if (!cachedEl || !cachedEl.isConnected || cachedRevealed !== revealed) {
-        cachedEl = resolveLineElement(lineNum)
+        cachedEl = resolveGutterElement(lineNum) ?? resolveLineElement(lineNum)
         cachedRevealed = revealed
       }
       if (!cachedEl || !cachedEl.isConnected)
@@ -567,14 +589,14 @@ export function ReadResultView(props: {
       plainAnchorLine = currentSelection.startLine
   })
 
-  const handlePierreUserSelect = (range: LineRange | null) => {
+  const handlePierreUserSelect = (range: LineRange | null, endLine: number | undefined) => {
     if (range === null) {
       plainAnchorLine = null
       props.onUserSelectLines?.(null, () => null)
       return
     }
     plainAnchorLine = range.startLine
-    props.onUserSelectLines?.(range, makeAnchorRect(range.endLine))
+    props.onUserSelectLines?.(range, makeAnchorRect(endLine ?? range.endLine))
   }
 
   const handlePlainGutterClick = (lineNum: number, shiftKey: boolean) => {
@@ -585,7 +607,7 @@ export function ReadResultView(props: {
         startLine: Math.min(anchor, lineNum),
         endLine: Math.max(anchor, lineNum),
       }
-      props.onUserSelectLines?.(next, makeAnchorRect(next.endLine))
+      props.onUserSelectLines?.(next, makeAnchorRect(lineNum))
       return
     }
     if (!shiftKey && current != null && current.startLine === lineNum && current.endLine === lineNum) {

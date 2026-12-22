@@ -275,7 +275,7 @@ The **Workers** section lists each such tunnel under the Worker that it reaches,
 
 You can also connect reachable Linux (`amd64`/`arm64`) and Apple Silicon macOS (`arm64`) machines over SSH without installing LeapMux beforehand. An online SSH-capable **gateway Worker** probes the remote platform over OpenSSH, provisions a matching Worker binary into the remote user's data directory, and connects the remote Worker to the Hub through an encrypted SSH bridge (or directly to the Hub's HTTP(S) URL when configured in Direct mode). The Hub never runs OpenSSH and never stores SSH host records or credentials. See [SSH Hosts](/docs/using/ssh-hosts/) for end-user setup steps, transport modes, and host-key verification.
 
-{{< video-clip src="remote-workers-ssh" alt="Animated walkthrough showing an existing outbound Worker in the sidebar, opening Connect SSH host, picking an SSH config alias, verifying its SHA-256 fingerprint, seeing the connected SSH Worker badge appear, and opening a remote terminal running git status" caption="Connect SSH hosts directly from the Workers sidebar alongside standalone outbound Workers." >}}
+{{< video-clip src="remote-workers-ssh" alt="Animated walkthrough showing an existing outbound Worker in the sidebar, opening Connect SSH host, picking a Linux machine from the SSH config, verifying its SHA-256 fingerprint, watching LeapMux upload and start a Worker there, and opening a terminal on it that runs uname and git status" caption="Connect SSH hosts directly from the Workers sidebar alongside standalone outbound Workers." >}}
 
 ### Worker SSH gateway capability (`--ssh-enabled`)
 

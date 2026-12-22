@@ -9,11 +9,11 @@ describe('selectedClipKeys', () => {
   })
 
   it('records the listed clips in the order of a full run, once each', () => {
-    expect(selectedClipKeys('queue, Parallel,queue')).toEqual(['parallel', 'queue'])
+    expect(selectedClipKeys('queue, Review,queue')).toEqual(['review', 'queue'])
   })
 
   // A mistyped key used to record nothing, and the run still reported success.
   it('fails for an unknown key, and states the known ones', () => {
-    expect(() => selectedClipKeys('parallel,worker')).toThrow('DOCS_CLIPS_FILTER lists the unknown clips worker. The clips are fleet, parallel, tiling, workers, queue, navigation, browser, usage.')
+    expect(() => selectedClipKeys('review,worker')).toThrow('DOCS_CLIPS_FILTER lists the unknown clips worker. The clips are team, review, tiling, workers, queue, navigation, browser, usage, phone.')
   })
 })

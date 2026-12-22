@@ -1,4 +1,5 @@
-import type { JSX } from 'solid-js'
+import type { SelectedLineRange } from '@pierre/diffs'
+import type { Accessor, JSX } from 'solid-js'
 import type { MarkdownRenderContext } from '../renderContext'
 import type { ComputedDiff, WholeReplacementReason } from './diffCompute'
 import type { DiffOriginalContext } from './diffTypes'
@@ -6,7 +7,7 @@ import type { StructuredHunksToFileDiffParams } from './pierreDiffMetadata'
 import type { PlainDiffLineKind, PlainDiffSlot } from './plainDiffLayout'
 import type { DiffViewPreference } from '~/context/PreferencesContext'
 import type { PierreDiffMetadata } from '~/lib/pierreSurface'
-import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, on, Show, untrack } from 'solid-js'
 import { joinClassNames } from '~/lib/classNames'
 import { highlightsStatus } from '~/lib/highlightsEngine'
 import { guessLanguage } from '~/lib/languageMap'
@@ -60,20 +61,35 @@ const WHOLE_REPLACEMENT_NOTICES: Record<WholeReplacementReason, string> = {
 
 const GAP_EXPAND_STEP = 10
 
+/**
+ * The selection of whole lines by a drag down the line numbers of a diff. The owner holds the range:
+ * the diff reports the range that a drag ends with, and clears its highlighted lines when the owner's
+ * range becomes null. The plain rows that show before Pierre paints select no lines.
+ */
+export interface DiffLineSelection {
+  selected: Accessor<SelectedLineRange | null>
+  onSelectionEnd: (range: SelectedLineRange | null) => void
+}
+
 function PierreDiffBody(props: {
   fileDiff: PierreDiffMetadata
   view: DiffViewPreference
   showLineNumbers: boolean | undefined
   showFileHeader: boolean | undefined
   context: MarkdownRenderContext | undefined
+  lineSelection: DiffLineSelection | undefined
   prePaint: boolean
   onPainted: (renderedCacheKey: string | undefined, highlighted: boolean) => void
   onInitialRenderSettled: () => void
 }): JSX.Element {
   const host = createPierrePrePaintHost(() => props.prePaint)
 
+  // One callback for every read of the options, so that `areOptionsEqual` in `pierreSurface.ts` sees
+  // the same options and starts no full render.
+  const handleLineSelectionEnd = (range: SelectedLineRange | null) => props.lineSelection?.onSelectionEnd(range)
+
   const { createPierreDiffSurface } = untrack(pierreSurfaceModule)!
-  createPierreDiffSurface({
+  const surface = createPierreDiffSurface({
     container: () => host,
     fileDiff: () => props.fileDiff,
     options: () => ({
@@ -87,6 +103,12 @@ function PierreDiffBody(props: {
       hunkSeparators: 'line-info',
       collapsedContextThreshold: PIERRE_COLLAPSED_CONTEXT_THRESHOLD,
       expansionLineCount: GAP_EXPAND_STEP,
+      ...(props.lineSelection
+        ? {
+            enableLineSelection: true,
+            onLineSelectionEnd: handleLineSelectionEnd,
+          }
+        : {}),
     }),
     paused: () => shouldPauseSyntaxHighlighting(props.context),
     selecting: () => props.context?.textSelectionActive?.() === true,
@@ -102,6 +124,12 @@ function PierreDiffBody(props: {
   createEffect(() => {
     props.onInitialRenderSettled()
   })
+
+  // A quote or a dismissal clears the owner's range, and the highlighted lines go with it.
+  createEffect(on(() => props.lineSelection?.selected() ?? null, (range) => {
+    if (range === null)
+      surface.instance()?.setSelectedLines(null)
+  }, { defer: true }))
 
   return host
 }
@@ -378,6 +406,8 @@ export function DiffView(props: {
   showLineNumbers?: boolean
   showFileHeader?: boolean
   context?: MarkdownRenderContext
+  /** Select whole lines by a drag down the line numbers (see DiffLineSelection). */
+  lineSelection?: DiffLineSelection
 }): JSX.Element {
   const hunks = createMemo(() => props.diff.hunks, undefined, { equals: sameHunks })
   const drawnLineLimit = createMemo(() => props.diff.drawnLineLimit)
@@ -515,6 +545,7 @@ export function DiffView(props: {
               showLineNumbers={props.showLineNumbers}
               showFileHeader={props.showFileHeader}
               context={props.context}
+              lineSelection={props.lineSelection}
               prePaint={!pierre.revealed()}
               onPainted={pierre.markPainted}
               onInitialRenderSettled={pierre.markInitialRenderSettled}

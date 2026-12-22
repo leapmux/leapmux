@@ -13,26 +13,28 @@ import { CLIP_KEYS, selectedClipKeys } from './siteClipSelection'
 
 /** Canonical clip base names (under site/static/videos/docs/) keyed by short ClipKey. */
 export const CLIP_MEDIA_NAMES: Readonly<Record<ClipKey, string>> = {
-  fleet: 'agent-fleet',
-  parallel: 'parallel-worktrees',
+  team: 'agent-team',
+  review: 'review-and-fix',
   tiling: 'tiling-floating-layout',
   workers: 'remote-workers-ssh',
   queue: 'input-queue-steering',
   navigation: 'transcript-navigation',
   browser: 'browser-tab-workflow',
   usage: 'usage-dashboard',
+  phone: 'phone-agent',
 }
 
 /** Whether a clip depends on the seeded wsMain 3-tile workspace. */
 const CLIP_NEEDS_MAIN_WORKSPACE: Readonly<Record<ClipKey, boolean>> = {
-  fleet: false,
-  parallel: true,
+  team: false,
+  review: false,
   tiling: false,
   workers: true,
-  queue: true,
+  queue: false,
   navigation: false,
   browser: false,
   usage: true,
+  phone: false,
 }
 
 export type ScreenshotGroup
@@ -46,7 +48,6 @@ export type ScreenshotGroup
     | 'dialogs'
     | 'devtools'
     | 'preferences'
-    | 'mobile'
     | 'login'
     | 'input-queue'
     | 'transcript-nav-views'
@@ -117,9 +118,6 @@ export const SCREENSHOT_GROUPS: Readonly<Record<ScreenshotGroup, readonly string
     'preferences-keyboard-shortcuts',
     'preferences-admin',
   ],
-  'mobile': [
-    'mobile-layout',
-  ],
   'login': [
     'login-page',
   ],
@@ -180,7 +178,6 @@ const GROUP_NEEDS_MAIN_WORKSPACE: Readonly<Record<ScreenshotGroup, boolean>> = {
   'dialogs': true,
   'devtools': false,
   'preferences': false,
-  'mobile': false,
   'login': false,
   'input-queue': true,
   'transcript-nav-views': false,
@@ -234,7 +231,6 @@ export interface MediaSelectionPlan {
   groups: ReadonlySet<ScreenshotGroup>
   clips: readonly ClipKey[]
   needsMainWorkspace: boolean
-  needsQueuePrep: boolean
   needsSshFixture: boolean
   needsVideoBrowser: boolean
 }
@@ -289,8 +285,8 @@ function buildPlan(
   const needsMainWorkspace = !isFiltered
     || [...groups].some(group => GROUP_NEEDS_MAIN_WORKSPACE[group])
     || clips.some(key => CLIP_NEEDS_MAIN_WORKSPACE[key])
-  const needsQueuePrep = clips.includes('queue') && !groups.has('input-queue')
-  const needsSshFixture = groups.has('ssh-hosts') || clips.includes('workers')
+  // The remote-workers clip connects a Linux SSH host in Docker (siteSshHost.ts), not sshtestd.
+  const needsSshFixture = groups.has('ssh-hosts')
   return {
     mode: 'run',
     isFiltered,
@@ -298,7 +294,6 @@ function buildPlan(
     groups,
     clips,
     needsMainWorkspace,
-    needsQueuePrep,
     needsSshFixture,
     needsVideoBrowser: clips.length > 0,
   }

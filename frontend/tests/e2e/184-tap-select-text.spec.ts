@@ -239,12 +239,10 @@ test.describe('tap to select text (phone)', () => {
     const drawer = page.getByTestId('mobile-drawer-left')
     const width = page.viewportSize()!.width
     const point = await aimAt(page, row, 'brown')
-    // The band BEGINS on the selected word. A touch that starts outside a live
-    // selection collapses it before the recognizer sees pointerdown, so the
-    // guard has nothing left to read and the swipe runs -- which is what made
-    // this test fail from a band starting at 20% of the viewport. The case the
-    // guard documents is a drag ALONG the selection, where widening it and
-    // swiping share the same shape.
+    // The band BEGINS on the selected word. The guard covers a press on or near
+    // the selection only: a swipe that starts farther away opens the drawer (see
+    // the next test). The case the guard documents is a drag ALONG the
+    // selection, where widening it and swiping share the same shape.
     const band = {
       from: { x: point.x, y: point.y },
       to: { x: width * 0.9, y: point.y },
@@ -266,6 +264,49 @@ test.describe('tap to select text (phone)', () => {
 
     await touchSwipe(page, band)
     await expect(drawer).toBeInViewport()
+  })
+
+  // A swipe that starts away from the selection is not a reach for a handle, so it
+  // opens the drawer. The selection stays: the press travelled, so it was no tap.
+  test('a swipe that starts away from a live selection opens the drawer', async ({ page }) => {
+    const row = messageRow(page)
+    const reply = page.locator('[data-ctx-menu="selectable"]:visible').nth(1)
+    const drawer = page.getByTestId('mobile-drawer-left')
+    const width = page.viewportSize()!.width
+    await touchTap(page, await aimAt(page, row, 'brown'), { taps: 2 })
+    await expect.poll(() => selectedText(page)).toBe('brown')
+    await expect(drawer).not.toBeInViewport()
+
+    const start = await aimAt(page, reply, 'quick')
+    await touchSwipe(page, {
+      from: start,
+      to: { x: width * 0.9, y: start.y },
+    })
+
+    await expect(drawer).toBeInViewport()
+    expect(await selectedText(page)).toBe('brown')
+  })
+
+  // A reader scrolls to see the rest of what they selected, and a scroll starts
+  // as a press away from the highlight. The press only arms the drop, and its
+  // travel disarms it.
+  test('a drag that starts away from a live selection keeps it', async ({ page }) => {
+    const row = messageRow(page)
+    const reply = page.locator('[data-ctx-menu="selectable"]:visible').nth(1)
+    await touchTap(page, await aimAt(page, row, 'brown'), { taps: 2 })
+    await expect.poll(() => selectedText(page)).toBe('brown')
+
+    // A word on the left: the row's toolbar covers its right end.
+    const start = await aimAt(page, reply, 'quick')
+    await touchSwipe(page, {
+      from: start,
+      to: { x: start.x, y: start.y + 120 },
+      steps: 8,
+    })
+    await settleFrames(page)
+
+    expect(await selectedText(page)).toBe('brown')
+    await expect.poll(() => row.evaluate(el => getComputedStyle(el).userSelect)).toBe('text')
   })
 
   // The trade the suppression exists to make: the long press stays the message

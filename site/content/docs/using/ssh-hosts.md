@@ -9,7 +9,7 @@ Already have SSH access to a remote devbox or GPU server? Connect it from the **
 
 The Hub never runs `ssh` and never stores SSH host records or SSH credentials. Once connected, the SSH-hosted Worker behaves like any other Worker: your agents, terminals, file diffs, git worktrees, and TCP tunnels run on the remote machine over end-to-end encrypted (`Noise_NK`) channels.
 
-{{< video-clip src="remote-workers-ssh" alt="Animated walkthrough showing an existing outbound Worker in the sidebar, opening Connect SSH host, picking an SSH config alias, verifying its SHA-256 fingerprint, seeing the connected SSH Worker badge appear, and opening a remote terminal running git status" caption="Connect a remote machine from your SSH config, verify its host key, and launch live remote shells alongside your other Workers." >}}
+{{< video-clip src="remote-workers-ssh" alt="Animated walkthrough showing an existing outbound Worker in the sidebar, opening Connect SSH host, picking a Linux machine from the SSH config, verifying its SHA-256 fingerprint, watching LeapMux upload and start a Worker there, and opening a terminal on it that runs uname and git status" caption="Connect a remote machine from your SSH config, verify its host key, and launch live remote shells alongside your other Workers." >}}
 
 ## Before you start
 

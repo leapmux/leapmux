@@ -15,8 +15,9 @@
   The site generator (frontend/scripts/generate-site-media.ts) writes
   three files for each clip and theme, and this partial needs all of them:
 
-    static/videos/docs/<src>-<theme>.mp4       the clip at 1280x800
-    static/videos/docs/<src>-<theme>-2x.mp4    the clip at 2560x1600
+    static/videos/docs/<src>-<theme>.mp4       the clip at its layout size,
+                                               such as 1280x800
+    static/videos/docs/<src>-<theme>-2x.mp4    the clip at twice that size
     static/images/docs/<src>-poster-<theme>.png  the first frame of the clip
 
   site-media.js loads the large clip only when the element shows more device
@@ -70,6 +71,14 @@
 {{- $width := div $posterLight.Width 2 -}}
 {{- $height := div $posterLight.Height 2 -}}
 {{- $role := .role | default "clip" -}}
+{{- /* Each clip ends with a crossfade back to its first frame, so that a loop
+  restarts without a jump. data/clip_timing.json states its length for the
+  site generator and for site-media.js, which ends a scene that plays once
+  before the crossfade. */ -}}
+{{- $loopTailMs := index hugo.Data.clip_timing "loop_crossfade_ms" -}}
+{{- if not $loopTailMs -}}
+  {{- errorf "theme-video: data/clip_timing.json states no loop_crossfade_ms (%s)" $pos -}}
+{{- end -}}
 {{- $extraClass := .class | default "" -}}
 {{- $eager := eq .eager true -}}
 {{- $sizes := .sizes | default "" -}}
@@ -96,6 +105,7 @@
         data-video-role="{{ $role }}"
         data-video-src="{{ printf "videos/docs/%s-%s.mp4" $src $variant | relURL }}"
         data-video-src-2x="{{ printf "videos/docs/%s-%s-2x.mp4" $src $variant | relURL }}"
+        data-loop-tail-ms="{{ $loopTailMs }}"
         loop
         muted
         playsinline

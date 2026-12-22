@@ -1,6 +1,6 @@
 import type { Accessor } from 'solid-js'
 import type { SyncLane } from './clientId'
-import { batch, createComputed, createRoot, createSignal } from 'solid-js'
+import { batch, createMemo, createRoot, createSignal } from 'solid-js'
 import { floorLaneClientSeq, laneClientId, nextLaneClientSeq } from './clientId'
 import { generateId } from './id'
 
@@ -172,9 +172,9 @@ interface FlushWaiter {
  * Shared optimistic rebase + single-flight FIFO command queue for Hub lanes
  * (`layout`, `workspaces`, `sections`, `prefs`) and per-Worker `worker-meta`.
  *
- * `speculative()` is computed synchronously via `createComputed` so same-tick
- * command chains (e.g. `addWindow()` -> `moveTabToTile()` -> `closeTile()`)
- * observe each optimistic mutation immediately on the next line.
+ * `confirmed()` and `speculative()` are memos, so same-tick command chains
+ * (e.g. `addWindow()` -> `moveTabToTile()` -> `closeTile()`) observe each
+ * optimistic mutation immediately on the next line, inside a Solid update too.
  */
 export function createSyncEngine<S, Cmd, R = void>(
   options: SyncEngineOptions<S, Cmd, R>,
@@ -188,20 +188,16 @@ export function createSyncEngine<S, Cmd, R = void>(
   let authoritativeConfirmed!: Accessor<S>
   let setAuthoritativeConfirmed!: (v: S | ((prev: S) => S)) => S
   let confirmed!: Accessor<S>
-  let setConfirmed!: (v: S | ((prev: S) => S)) => S
   let pendingEntries!: Accessor<readonly PendingEntry<Cmd, R>[]>
   let setPendingEntries!: (v: readonly PendingEntry<Cmd, R>[] | ((prev: readonly PendingEntry<Cmd, R>[]) => readonly PendingEntry<Cmd, R>[])) => readonly PendingEntry<Cmd, R>[]
   let speculative!: Accessor<S>
-  let setSpeculative!: (v: S | ((prev: S) => S)) => S
   let ackedSeqSignal!: Accessor<number>
   let setAckedSeqSignal!: (v: number) => number
 
   createRoot((dispose) => {
     disposeRoot = dispose
     ;[authoritativeConfirmed, setAuthoritativeConfirmed] = createSignal<S>(options.initialState)
-    ;[confirmed, setConfirmed] = createSignal<S>(options.initialState)
     ;[pendingEntries, setPendingEntries] = createSignal<readonly PendingEntry<Cmd, R>[]>([])
-    ;[speculative, setSpeculative] = createSignal<S>(options.initialState)
     ;[ackedSeqSignal, setAckedSeqSignal] = createSignal<number>(0)
 
     // Cache confirmedState across pure enqueue() ticks so adding queued entries
@@ -212,12 +208,18 @@ export function createSyncEngine<S, Cmd, R = void>(
     let cachedCommittedEntries: PendingEntry<Cmd, R>[] = []
     let cachedConfirmedState: S = options.initialState
 
-    // Synchronous recomputation guarantees confirmed() and speculative() are
-    // immediately current on the line after enqueue(), commit(), or
-    // applyAuthoritative(). HTTP-committed entries awaiting their WebSocket
-    // delta echo advance confirmed() immediately so callers reading confirmed
-    // state do not stall while the push stream catches up.
-    createComputed(() => {
+    // confirmed() and speculative() are current on the line after enqueue(),
+    // commit(), or applyAuthoritative(), because they are MEMOS: Solid
+    // recomputes a stale memo when it is read. A computation that wrote them
+    // into signals is impossible here. Solid runs such a computation only when
+    // it flushes its queue, which inside an effect or a batch is after the
+    // effect or the batch ends -- and solid-dnd calls its drop handler from an
+    // effect, so a drop that moved a tab read the state from before its own move.
+    //
+    // HTTP-committed entries awaiting their WebSocket delta echo advance
+    // confirmed() immediately so callers reading confirmed state do not stall
+    // while the push stream catches up.
+    confirmed = createMemo(() => {
       const auth = authoritativeConfirmed()
       const entries = pendingEntries()
       const committedNow: PendingEntry<Cmd, R>[] = []
@@ -232,29 +234,27 @@ export function createSyncEngine<S, Cmd, R = void>(
         && committedNow.length === cachedCommittedEntries.length
         && committedNow.every((e, i) => e === cachedCommittedEntries[i])
 
-      let confirmedState: S
-      if (confirmedUnchanged) {
-        confirmedState = cachedConfirmedState
+      if (confirmedUnchanged)
+        return cachedConfirmedState
+      let confirmedState = auth
+      for (const entry of committedNow) {
+        confirmedState = options.reducer(confirmedState, entry.cmd)
       }
-      else {
-        confirmedState = auth
-        for (const entry of committedNow) {
-          confirmedState = options.reducer(confirmedState, entry.cmd)
-        }
-        cachedAuthInitialized = true
-        cachedAuth = auth
-        cachedCommittedEntries = committedNow
-        cachedConfirmedState = confirmedState
-        setConfirmed(() => confirmedState)
-      }
+      cachedAuthInitialized = true
+      cachedAuth = auth
+      cachedCommittedEntries = committedNow
+      cachedConfirmedState = confirmedState
+      return confirmedState
+    })
 
-      let speculativeState = confirmedState
-      for (const entry of entries) {
+    speculative = createMemo(() => {
+      let speculativeState = confirmed()
+      for (const entry of pendingEntries()) {
         if (entry.optimistic && entry.status !== 'committed_awaiting_ack') {
           speculativeState = options.reducer(speculativeState, entry.cmd)
         }
       }
-      setSpeculative(() => speculativeState)
+      return speculativeState
     })
   })
 

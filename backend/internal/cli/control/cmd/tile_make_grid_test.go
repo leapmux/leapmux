@@ -109,3 +109,18 @@ func TestInverseSplitMigration_PreservesSiblingTabOrder(t *testing.T) {
 	assert.Less(t, next.Tabs["sib-first"].GetPosition(), next.Tabs["sib-mid"].GetPosition())
 	assert.Less(t, next.Tabs["sib-mid"].GetPosition(), next.Tabs["sib-last"].GetPosition())
 }
+
+// A script makes a grid to put something in each cell, so -q prints the cells, one per line in
+// row-major order, the way `tile split -q` prints the tile that it made. The first cell holds the
+// tabs of the tile that became the grid. The grid's own id stays in the JSON.
+func TestTileMakeGridResult_QuietLinesPrintsTheCells(t *testing.T) {
+	t.Parallel()
+	res := tileMakeGridResult{
+		GridTileID:                 "grid",
+		Rows:                       2,
+		Cols:                       2,
+		LeafTileIDs:                []string{"cell-1", "cell-2", "cell-3", "cell-4"},
+		LeafTileWithExistingTabsID: "cell-1",
+	}
+	assert.Equal(t, []string{"cell-1", "cell-2", "cell-3", "cell-4"}, res.QuietLines())
+}

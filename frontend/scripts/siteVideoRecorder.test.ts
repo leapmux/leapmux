@@ -894,7 +894,7 @@ describe('measureClipSmoothness', () => {
     ], [], 1, 0).smooth).toBe(true)
   })
 
-  it('scales shortenWait keepMs and typeText keystroke delay by captureSlowdown', async () => {
+  it('scales shortenWait keepMs and typeText keystroke delay by captureSlowdown, and the expected step by the pace', async () => {
     let clock = 0
     const typed: Array<{ text: string, delay: number }> = []
     const recorder: SiteVideoRecorder = Object.assign(Object.create(SiteVideoRecorder.prototype), {
@@ -902,6 +902,7 @@ describe('measureClipSmoothness', () => {
       waitCuts: [],
       motionWindows: [],
       captureSlowdown: 3,
+      pace: 1.25,
       page: {
         keyboard: {
           type: async (text: string, opts?: { delay?: number }) => {
@@ -932,9 +933,45 @@ describe('measureClipSmoothness', () => {
         label: 'typing',
         startMs: 2000,
         endMs: 2600,
-        expectedStepMs: 50,
+        // A scripted keystroke of 50 ms plays for 62.5 ms at a pace of 1.25.
+        expectedStepMs: 62.5,
       },
     ])
+  })
+})
+
+describe('SiteVideoRecorder.highlightRect', () => {
+  it('states the outline animation in scripted time, because the recorder already slows the page animations', async () => {
+    const evaluated: unknown[] = []
+    const timeouts: number[] = []
+    const recorder: SiteVideoRecorder = Object.assign(Object.create(SiteVideoRecorder.prototype), {
+      captureSlowdown: 4,
+      pace: 1.25,
+      highlightCount: 0,
+      page: {
+        evaluate: async (_fn: unknown, arg: unknown) => {
+          evaluated.push(arg)
+        },
+        waitForTimeout: async (ms: number) => {
+          timeouts.push(ms)
+        },
+      },
+    })
+    await recorder.highlightRect({ x: 10, y: 20, width: 100, height: 30 }, { holdMs: 1800 })
+    // The page runs its animations at a quarter speed, so 1800 ms of animation lasts as long as the wait.
+    expect(evaluated[0]).toMatchObject({
+      durationMs: 1800,
+      padding: 6,
+      box: { x: 10, y: 20, width: 100, height: 30 },
+    })
+    expect(timeouts).toEqual([1800 * 4])
+    // The second evaluation removes the outline after its animation finished.
+    expect(evaluated[1]).toBe('lm-video-highlight-1')
+  })
+
+  it('refuses an empty rectangle', async () => {
+    const recorder: SiteVideoRecorder = Object.assign(Object.create(SiteVideoRecorder.prototype), { captureSlowdown: 4, pace: 1.25, highlightCount: 0 })
+    await expect(recorder.highlightRect({ x: 0, y: 0, width: 0, height: 10 })).rejects.toThrow('empty rectangle')
   })
 })
 

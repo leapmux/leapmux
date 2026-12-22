@@ -582,6 +582,16 @@ article > main#content > div:first-child:not(.content) > div:last-child {
   );
 }
 
+/*
+  Cap a portrait clip inside an article the way the rule above caps a portrait screenshot, so a phone
+  clip does not grow taller than the page. A landscape clip is wider than the article at that height,
+  so the cap leaves it alone.
+*/
+.content .lm-video-clip .doc-screenshot-frame {
+  max-width: min(100%, calc(var(--lm-clip-w) / var(--lm-clip-h) * 660px));
+  margin-inline: auto;
+}
+
 .doc-screenshot img,
 .content .doc-screenshot img {
   margin: 0;

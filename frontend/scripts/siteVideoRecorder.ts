@@ -1,8 +1,8 @@
 import type { CDPSession, Locator, Page } from '@playwright/test'
-import type { PointerOverlay, PointerOverlayLayout } from './siteVideoPointer'
+import type { PointerOverlay, PointerOverlayLayout, PointerStyle } from './siteVideoPointer'
 import { Buffer } from 'node:buffer'
 import { execFile } from 'node:child_process'
-import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import process from 'node:process'
@@ -45,6 +45,18 @@ export interface CameraKeyframe {
   frame: CameraFrame
 }
 
+/**
+ * The length in milliseconds of the crossfade that ends each clip. site/data/clip_timing.json
+ * states it, because the site reads it too: a home page scene that plays once ends before it.
+ */
+export const LOOP_CROSSFADE_MS: number = (() => {
+  const path = join(import.meta.dirname, '..', '..', 'site', 'data', 'clip_timing.json')
+  const value = (JSON.parse(readFileSync(path, 'utf8')) as { loop_crossfade_ms?: unknown }).loop_crossfade_ms
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0)
+    throw new Error(`${path} must state loop_crossfade_ms as a non-negative number of milliseconds`)
+  return value
+})()
+
 /** Default smooth camera pan/zoom transition duration in milliseconds. */
 export const DEFAULT_ZOOM_TRANSITION_MS = 550
 /**
@@ -58,10 +70,19 @@ export const DEFAULT_PRE_CLICK_PAUSE_MS = 100
 const MIN_POINTER_GLIDE_MS = 120
 /**
  * Default wall-clock slowdown factor during capture. Slowing CSS animations and
- * scripted gestures by 3x lets Chromium sustain a full 30 fps output even if
- * 2560x1600 software PNG screencasting only runs at 10 fps under heavy load.
+ * scripted gestures by 4x lets Chromium sustain a full 30 fps output, at the
+ * playback pace below, even if 2560x1600 software PNG screencasting only runs
+ * at 10 fps under heavy load.
  */
-export const DEFAULT_CAPTURE_SLOWDOWN = 3
+export const DEFAULT_CAPTURE_SLOWDOWN = 4
+/**
+ * How much slower than its script a clip plays (default of `pace`). At 1, a wait of 1000 ms plays for
+ * 1000 ms. At 1.25, every scripted wait, glide, keystroke, camera move, and CSS animation plays 25%
+ * longer, and so does each model delay that the clip scales to playback time. Work that runs in real
+ * time during the capture, such as a build, still plays faster than real time: by
+ * `pace / captureSlowdown`.
+ */
+export const DEFAULT_PLAYBACK_PACE = 1.25
 /** Maximum concurrent PNG disk writes before deferring Page.screencastFrameAck. */
 export const DEFAULT_MAX_PENDING_FRAME_WRITES = 4
 /** Minimum effective framerate required during active DOM motion windows (catches >= 2 consecutive dropped 30 fps frames). */
@@ -140,20 +161,27 @@ export interface RecorderOptions {
   preset?: string
   /**
    * Duration in milliseconds of the smooth crossfade appended at the end of the
-   * clip back to frame 0 so HTML `<video loop>` loops seamlessly (default: 1000;
-   * pass 0 to disable).
+   * clip back to frame 0 so HTML `<video loop>` loops seamlessly (default:
+   * LOOP_CROSSFADE_MS; pass 0 to disable).
    */
   loopCrossfadeMs?: number
   /** Render the cursor and the click and wheel ripples in the video (default: true). */
   showCursor?: boolean
+  /**
+   * How the video shows the pointer when `showCursor` is on (default: 'cursor'). A phone clip uses
+   * 'touch': no cursor, a fingertip at each tap, and no glide between taps.
+   */
+  pointerStyle?: PointerStyle
   /** Starting logical pointer coordinates before the first move (default: viewport center). */
   initialPointer?: { x: number, y: number }
   /**
-   * Wall-clock slowdown factor applied during capture (`>= 1`, default: 3).
+   * Wall-clock slowdown factor applied during capture (`>= 1`, default: DEFAULT_CAPTURE_SLOWDOWN).
    * CSS animations run at `1 / captureSlowdown` speed, scripted delays scale by
-   * `captureSlowdown`, and `finish()` retimes all frames back to 1.0x speed.
+   * `captureSlowdown`, and `finish()` retimes all frames to `pace`.
    */
   captureSlowdown?: number
+  /** How much slower than its script the clip plays (`> 0`, default: DEFAULT_PLAYBACK_PACE). */
+  pace?: number
   /**
    * Maximum in-flight PNG disk writes allowed before `Page.screencastFrameAck`
    * waits for a write to finish (default: 4).
@@ -957,7 +985,9 @@ export class SiteVideoRecorder {
   private readonly preset: string
   private readonly loopCrossfadeMs: number
   private readonly showCursor: boolean
+  private readonly pointerStyle: PointerStyle
   private readonly captureSlowdown: number
+  private readonly pace: number
   private readonly maxPendingWrites: number
   private readonly minMotionFps: number
   private readonly strictSmoothness: boolean
@@ -969,11 +999,11 @@ export class SiteVideoRecorder {
   private readonly keyframes: CameraKeyframe[] = []
   private readonly motionWindows: MotionWindow[] = []
   private waitCuts: VideoWaitCut[] = []
-  private readonly initialPointer: { x: number, y: number }
   private currentCamera: CameraFrame
   private readonly inFlightWrites = new Set<Promise<void>>()
   private readonly deferredAcks: number[] = []
   private nextFrameIndex = 0
+  private highlightCount = 0
   private writeError: unknown = undefined
   private stopped = false
   private pointerX: number
@@ -982,7 +1012,7 @@ export class SiteVideoRecorder {
   private constructor(
     page: Page,
     cdp: CDPSession,
-    options: Required<Pick<RecorderOptions, 'workDir' | 'viewport' | 'scaleFactor' | 'fps' | 'crf' | 'preset' | 'loopCrossfadeMs' | 'showCursor' | 'initialPointer' | 'captureSlowdown' | 'maxPendingWrites' | 'minMotionFps' | 'strictSmoothness'>>,
+    options: Required<Pick<RecorderOptions, 'workDir' | 'viewport' | 'scaleFactor' | 'fps' | 'crf' | 'preset' | 'loopCrossfadeMs' | 'showCursor' | 'pointerStyle' | 'initialPointer' | 'captureSlowdown' | 'pace' | 'maxPendingWrites' | 'minMotionFps' | 'strictSmoothness'>>,
     startPerfMs: number,
   ) {
     this.page = page
@@ -995,7 +1025,9 @@ export class SiteVideoRecorder {
     this.preset = options.preset
     this.loopCrossfadeMs = options.loopCrossfadeMs
     this.showCursor = options.showCursor
+    this.pointerStyle = options.pointerStyle
     this.captureSlowdown = options.captureSlowdown
+    this.pace = options.pace
     this.maxPendingWrites = options.maxPendingWrites
     this.minMotionFps = options.minMotionFps
     this.strictSmoothness = options.strictSmoothness
@@ -1005,7 +1037,6 @@ export class SiteVideoRecorder {
     this.startEpochMs = performance.timeOrigin + startPerfMs
     this.currentCamera = fullCameraFrame(options.viewport)
     this.keyframes.push({ tMs: 0, frame: this.currentCamera })
-    this.initialPointer = options.initialPointer
     this.pointerX = options.initialPointer.x
     this.pointerY = options.initialPointer.y
   }
@@ -1019,9 +1050,13 @@ export class SiteVideoRecorder {
     const fps = options.fps ?? 30
     const crf = options.crf ?? 12
     const preset = options.preset ?? 'veryslow'
-    const loopCrossfadeMs = Math.max(0, options.loopCrossfadeMs ?? 1000)
+    const loopCrossfadeMs = Math.max(0, options.loopCrossfadeMs ?? LOOP_CROSSFADE_MS)
     const showCursor = options.showCursor ?? true
+    const pointerStyle = options.pointerStyle ?? 'cursor'
     const captureSlowdown = resolveCaptureSlowdown(options.captureSlowdown)
+    const pace = options.pace ?? DEFAULT_PLAYBACK_PACE
+    if (!(pace > 0))
+      throw new RangeError(`The playback pace must be positive, not ${pace}.`)
     const maxPendingWrites = Math.max(1, Math.floor(options.maxPendingWrites ?? DEFAULT_MAX_PENDING_FRAME_WRITES))
     const minMotionFps = Math.max(0, options.minMotionFps ?? DEFAULT_MIN_MOTION_FPS)
     const strictSmoothness = options.strictSmoothness ?? false
@@ -1061,8 +1096,10 @@ export class SiteVideoRecorder {
         preset,
         loopCrossfadeMs,
         showCursor,
+        pointerStyle,
         initialPointer,
         captureSlowdown,
+        pace,
         maxPendingWrites,
         minMotionFps,
         strictSmoothness,
@@ -1130,7 +1167,7 @@ export class SiteVideoRecorder {
     return this.captureSlowdown
   }
 
-  /** Wait `ms` playback milliseconds (scaled by `captureSlowdown` in capture time). */
+  /** Wait `ms` scripted milliseconds: `ms * captureSlowdown` in capture time, `ms * pace` in playback. */
   async wait(ms: number): Promise<void> {
     if (ms > 0)
       await this.page.waitForTimeout(ms * this.captureSlowdown)
@@ -1149,8 +1186,9 @@ export class SiteVideoRecorder {
           label,
           startMs,
           endMs,
+          // The check measures gaps in playback time, where each scripted step lasts `pace` times longer.
           ...(expectedStepMs !== undefined
-            ? { expectedStepMs }
+            ? { expectedStepMs: expectedStepMs * this.pace }
             : {}),
         })
       }
@@ -1230,13 +1268,22 @@ export class SiteVideoRecorder {
       await this.wait(waitMs)
   }
 
-  /** Move the pointer smoothly from its previous position to `(x, y)`. */
+  /**
+   * Move the pointer smoothly from its previous position to `(x, y)`. In the touch style the pointer
+   * jumps, because a finger lifts between two taps and the video shows no cursor.
+   */
   async movePointer(x: number, y: number, steps = 14, durationMs = DEFAULT_POINTER_GLIDE_MS): Promise<void> {
     const startX = this.pointerX
     const startY = this.pointerY
     const distance = Math.hypot(x - startX, y - startY)
     if (distance === 0)
       return
+    if (this.pointerStyle === 'touch') {
+      await this.page.mouse.move(x, y)
+      this.pointerX = x
+      this.pointerY = y
+      return
+    }
     const playDurationMs = Math.max(MIN_POINTER_GLIDE_MS, durationMs, distance / POINTER_PIXELS_PER_MS)
     const count = Math.max(1, steps, Math.ceil((playDurationMs * this.fps) / 1000))
     const stepDelay = playDurationMs / count
@@ -1257,6 +1304,106 @@ export class SiteVideoRecorder {
       if (this.showCursor)
         await setVideoPointerGliding(this.page, false)
     }
+  }
+
+  /**
+   * Draw an animated outline around `locator` for `holdMs` scripted milliseconds, to show the viewer a part of
+   * the page that changed without a click (see `highlightRect`).
+   */
+  async highlightLocator(locator: Locator, options: { holdMs?: number, padding?: number } = {}): Promise<void> {
+    const box = await locator.boundingBox()
+    if (!box || box.width <= 0 || box.height <= 0)
+      throw new Error(`Cannot highlight a locator with no visible box: ${locator}`)
+    await this.highlightRect(box, options)
+  }
+
+  /**
+   * Draw an animated outline around `box`, in CSS pixels, for `holdMs` scripted milliseconds. The
+   * outline is an element of the page, so the camera moves it with the page. The recorder slows the
+   * animations of the page by the capture slowdown, so the animation states `holdMs` as written and
+   * lasts as long as `wait(holdMs)`. The outline fades in, pulses twice, and fades out, and it stays
+   * translucent, so it points at the box without hiding it.
+   */
+  async highlightRect(box: Rect, options: { holdMs?: number, padding?: number } = {}): Promise<void> {
+    const holdMs = options.holdMs ?? 1800
+    const padding = options.padding ?? 6
+    if (box.width <= 0 || box.height <= 0)
+      throw new Error(`Cannot highlight an empty rectangle: ${JSON.stringify(box)}`)
+    const id = `lm-video-highlight-${++this.highlightCount}`
+    await this.page.evaluate(({ id, box, padding, durationMs }) => {
+      const outline = document.createElement('div')
+      outline.id = id
+      outline.setAttribute('aria-hidden', 'true')
+      // The click ripple of the pointer overlay uses the same blue (siteVideoPointer.ts).
+      Object.assign(outline.style, {
+        position: 'fixed',
+        left: `${box.x - padding}px`,
+        top: `${box.y - padding}px`,
+        width: `${box.width + 2 * padding}px`,
+        height: `${box.height + 2 * padding}px`,
+        boxSizing: 'border-box',
+        border: '2px solid #2563eb',
+        borderRadius: '9px',
+        background: 'rgba(37, 99, 235, 0.06)',
+        pointerEvents: 'none',
+        zIndex: '2147483647',
+        opacity: '0',
+      })
+      document.body.append(outline)
+      const peak = 0.6
+      const ring = (spread: number, alpha: number) => `0 0 0 ${spread}px rgba(37, 99, 235, ${alpha})`
+      outline.animate([
+        {
+          offset: 0,
+          opacity: 0,
+          transform: 'scale(1.12)',
+          boxShadow: ring(0, 0.3),
+          easing: 'ease-out',
+        },
+        {
+          offset: 0.16,
+          opacity: peak,
+          transform: 'scale(1)',
+          boxShadow: ring(0, 0.3),
+          easing: 'ease-out',
+        },
+        {
+          offset: 0.44,
+          opacity: peak,
+          transform: 'scale(1)',
+          boxShadow: ring(8, 0),
+        },
+        {
+          offset: 0.46,
+          opacity: peak,
+          transform: 'scale(1)',
+          boxShadow: ring(0, 0.3),
+          easing: 'ease-out',
+        },
+        {
+          offset: 0.7,
+          opacity: peak,
+          transform: 'scale(1)',
+          boxShadow: ring(8, 0),
+          easing: 'ease-in-out',
+        },
+        {
+          offset: 1,
+          opacity: 0,
+          transform: 'scale(1)',
+          boxShadow: ring(8, 0),
+        },
+      ], { id, duration: durationMs, fill: 'forwards' })
+    }, { id, box, padding, durationMs: holdMs })
+    await this.wait(holdMs)
+    // Remove the outline once its fade-out has finished, so no frame shows it vanish.
+    await this.page.evaluate(async (id) => {
+      const outline = document.getElementById(id)
+      if (!outline)
+        return
+      await Promise.all(outline.getAnimations().map(animation => animation.finished))
+      outline.remove()
+    }, id)
   }
 
   /** Glide pointer smoothly to the center of `locator` and hover it. */
@@ -1286,14 +1433,51 @@ export class SiteVideoRecorder {
     }
   }
 
+  /**
+   * Click `locator` where the pointer rests, with no glide. Use it for a second click on a control that
+   * changed under the pointer, such as Pause Queue that became Resume Queue: a glide to the new center
+   * would move the pointer for no reason. The pointer must rest inside the box of `locator`.
+   */
+  async clickAtPointer(locator: Locator): Promise<void> {
+    const box = await locator.boundingBox()
+    const inside = box !== null
+      && this.pointerX >= box.x && this.pointerX <= box.x + box.width
+      && this.pointerY >= box.y && this.pointerY <= box.y + box.height
+    if (!inside)
+      throw new Error(`The pointer at (${Math.round(this.pointerX)}, ${Math.round(this.pointerY)}) does not rest on ${locator}.`)
+    await this.wait(DEFAULT_PRE_CLICK_PAUSE_MS)
+    await this.page.mouse.click(this.pointerX, this.pointerY)
+  }
+
   /** Glide pointer to `(fromX, fromY)` and drag smoothly to `(toX, toY)`. */
   async drag(fromX: number, fromY: number, toX: number, toY: number, durationMs = 480): Promise<void> {
+    await this.dragGesture(fromX, fromY, toX, toY, durationMs, async (move) => {
+      await this.markMotionWindow('drag', move)
+    })
+  }
+
+  /**
+   * Drag from `(fromX, fromY)` to `(toX, toY)` to select text, or lines by their line numbers. The page
+   * repaints only when the selection grows, and not while the pointer crosses whitespace or stays on
+   * one line, so the smoothness check, which measures repaints, does not apply. The overlay draws the
+   * pointer smoothly all the same.
+   */
+  async selectByDrag(fromX: number, fromY: number, toX: number, toY: number, durationMs = 600): Promise<void> {
+    await this.dragGesture(fromX, fromY, toX, toY, durationMs, move => move())
+  }
+
+  private async dragGesture(
+    fromX: number,
+    fromY: number,
+    toX: number,
+    toY: number,
+    durationMs: number,
+    measure: (move: () => Promise<void>) => Promise<void>,
+  ): Promise<void> {
     await this.movePointer(fromX, fromY, 12, 260)
     await this.wait(120)
     await this.page.mouse.down()
-    await this.markMotionWindow('drag', async () => {
-      await this.movePointer(toX, toY, 20, durationMs)
-    })
+    await measure(() => this.movePointer(toX, toY, 20, durationMs))
     await this.wait(120)
     await this.page.mouse.up()
   }
@@ -1306,11 +1490,6 @@ export class SiteVideoRecorder {
     if (this.stopped)
       throw new Error('SiteVideoRecorder.finish() was already called')
 
-    // The two sides of the loop blend share a cursor position.
-    if (this.showCursor && this.loopCrossfadeMs > 0 && (this.pointerX !== this.initialPointer.x || this.pointerY !== this.initialPointer.y)) {
-      await this.movePointer(this.initialPointer.x, this.initialPointer.y)
-      await this.wait(100)
-    }
     const finalPng = await this.page.screenshot({ type: 'png' })
     const captureMs = Math.max(100, this.nowMs())
     this.stopped = true
@@ -1332,14 +1511,16 @@ export class SiteVideoRecorder {
 
     // Hold the final camera state until the end of the clip.
     this.keyframes.push({ tMs: captureMs, frame: this.currentCamera })
-    const playbackTime = (tMs: number) => retimeAfterWaitCuts(tMs, this.waitCuts) / this.captureSlowdown
+    // A millisecond of capture plays for `pace / captureSlowdown` milliseconds.
+    const retimeDivisor = this.captureSlowdown / this.pace
+    const playbackTime = (tMs: number) => retimeAfterWaitCuts(tMs, this.waitCuts) / retimeDivisor
     const totalMs = Math.max(100, playbackTime(captureMs))
-    const screenFrames = retimeCapturedFrames(this.frames, this.waitCuts, this.captureSlowdown)
+    const screenFrames = retimeCapturedFrames(this.frames, this.waitCuts, retimeDivisor)
     const smoothness = measureClipSmoothness(
       screenFrames,
       this.motionWindows,
       this.waitCuts,
-      this.captureSlowdown,
+      retimeDivisor,
       this.minMotionFps,
     )
     if (this.strictSmoothness && !smoothness.smooth)
@@ -1363,8 +1544,10 @@ export class SiteVideoRecorder {
         ...event,
         tMs: playbackTime(event.tMs - this.startEpochMs),
       }))
-      const frames = samplePointerFrames(recordedEvents, totalMs, this.fps)
-      pointer = writePointerOverlay(this.workDir, frames, this.scaleFactor)
+      // The cursor stays where the clip left it. The loop crossfade fades it out with the last frame,
+      // while frame 0 fades in with the cursor at its start, so the end is one fade and no glide.
+      const frames = samplePointerFrames(recordedEvents, totalMs, this.fps, this.pointerStyle)
+      pointer = writePointerOverlay(this.workDir, frames, this.scaleFactor, this.pointerStyle)
     }
     let firstFramePath = firstScreenFrame
     if (pointer) {

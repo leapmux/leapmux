@@ -1,5 +1,5 @@
 import { INPUT_OR_EDITABLE_SELECTOR } from '~/lib/textInputBehavior'
-import { selectionInside } from '~/lib/textSelection'
+import { pointIsInsideSelection, SELECTION_REACH_PX, selectionInside } from '~/lib/textSelection'
 
 /**
  * A horizontal finger swipe over a region — the input that opens and closes the
@@ -81,7 +81,8 @@ import { selectionInside } from '~/lib/textSelection'
  * declines at each point rather than compete:
  *
  * 1. At the press, against the element it landed on (`pressBelongsToAnotherOwner`)
- *    and against any live text selection on the region (`selectionInside`).
+ *    and against a live text selection on the region that the finger lands on
+ *    or reaches for (`selectionInside`, `pointIsInsideSelection`).
  * 2. At the axis lock, against the direction the finger actually took
  *    (`scrollerConsumesSwipe`).
  *
@@ -300,13 +301,14 @@ export function attachHorizontalSwipe(root: HTMLElement, opts: HorizontalSwipeOp
       : null
     if (!target || pressBelongsToAnotherOwner(target, root))
       return
-    if (selectionInside(root)) {
-      // A live selection owns every finger on this region until it is gone.
-      // Widening a selection means dragging the platform's own handles, and that
-      // drag is HORIZONTAL along the line -- the same shape this recognizer
-      // reads as a swipe. Competing for it would open a drawer instead of
-      // moving the range, and the drawer would cover the text. See
-      // ~/lib/tapSelect.ts, which is how a finger makes a selection here.
+    if (selectionInside(root) && pointIsInsideSelection(e.clientX, e.clientY, SELECTION_REACH_PX)) {
+      // A finger on or near a live selection belongs to it. Widening a
+      // selection means dragging the platform's own handles, and that drag is
+      // HORIZONTAL along the line -- the same shape this recognizer reads as a
+      // swipe. Competing for it would open a drawer instead of moving the
+      // range, and the drawer would cover the text. A swipe that starts
+      // farther away still opens the drawer, and ~/lib/tapSelect.ts keeps the
+      // selection through it, as it does through a scroll.
       return
     }
 

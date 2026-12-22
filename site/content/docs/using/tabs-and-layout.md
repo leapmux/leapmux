@@ -139,7 +139,7 @@ Moving the active tab promotes another tab in the source tile. Dragging the last
 Press [[cmd:app.splitTileHorizontal]] to split horizontally, [[cmd:app.splitTileVertical]] vertically, or Make grid up to 20 × 20.
 {{< /tip-of-the-day >}}
 
-{{< video-clip src="tiling-floating-layout" alt="Animated walkthrough of splitting a single tile side by side, turning the right tile into a 2 by 2 grid, popping the agent tab out into a translucent floating window, and dragging it back into the grid" caption="Split a single tile side by side, turn the right tile into a 2×2 grid, pop the agent tab out into a draggable translucent floating window, and drag it right back into the grid." >}}
+{{< video-clip src="tiling-floating-layout" alt="Animated walkthrough of splitting a tile side by side and then top and bottom, dragging file tabs into the new tiles, popping the agent tab out into a floating window, moving the window to the lower right and making it translucent, docking the tab again by drag, and running the tests in the Quake terminal" caption="Split tiles, drag tabs into them, float the agent tab above the tiles and dock it again, then drop down the Quake terminal to run the tests." >}}
 
 Divide any tile into a two-pane **split** or an **R × C grid**. Splits and grids can nest up to a depth of **3** in the main layout (split and grid buttons disappear once a pane reaches depth 3; floating windows have no depth limit).
 
@@ -204,9 +204,9 @@ When no workspace is open, the canvas shows the **New tab** welcome launcher wit
 
 On **desktop**, LeapMux renders three columns: the left Workspaces sidebar (`⇧⌘[` / `Ctrl+Shift+[`), the center tiling canvas, and the right Files sidebar (`⇧⌘]` / `Ctrl+Shift+]`). Drag either sidebar border to resize it. When you shrink the browser window, LeapMux auto-collapses open sidebars if they would occupy more than half the viewport and restores auto-collapsed sidebars when space returns.
 
-{{< screenshot src="mobile-layout" alt="LeapMux mobile single-column layout showing an agent chat with inline diff, tool output, composer, and top-bar drawer buttons" caption="On narrow viewports, LeapMux switches to a single-column layout with slide-out Workspaces and Files drawers." >}}
-
 On **mobile** and narrow viewports, LeapMux switches to a single-column shell displaying one tile at a time. Splits, grids, and floating windows are desktop-only; top-bar buttons and edge swipes open the Workspaces and Files sidebars as off-canvas drawers.
+
+{{< video-clip src="phone-agent" alt="Animated walkthrough of LeapMux in a phone browser: an agent asks which jitter strategy to use, the user answers with two taps, and the agent edits the code, builds the module, and ends its answer with a diagram of the backoff" caption="Answer an agent's question with two taps, then follow its edit, its build, and the diagram in its answer, all on a phone." >}}
 
 ## Related chapters
 

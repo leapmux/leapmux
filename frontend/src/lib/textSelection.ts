@@ -388,6 +388,21 @@ export function selectionInside(container: Node): Selection | null {
 }
 
 /**
+ * How far outside the highlight a finger still counts as reaching FOR it.
+ *
+ * The platform draws its selection handles at the edges of the highlight and
+ * below its last line, so a finger going for one lands outside every rect the
+ * selection reports. About a fingertip's radius, which is what that reach costs.
+ * ~/lib/tapSelect.ts keeps the selection for such a press, and
+ * ~/lib/horizontalSwipe.ts opens no drawer from one.
+ *
+ * The same value as `MULTI_TAP_RADIUS_PX` in ~/lib/tapSelect.ts today and for a
+ * different reason: that one is how far a finger drifts coming back to the same
+ * word. Neither should be derived from the other.
+ */
+export const SELECTION_REACH_PX = 24
+
+/**
  * Whether a point sits on live selected text, within `tolerancePx` of it.
  *
  * The test is the POINT against the selection's rects, not the event target
@@ -399,10 +414,10 @@ export function selectionInside(container: Node): Selection | null {
  *
  * `~/components/common/contextMenuGesture.ts` asks it of a right-click with no
  * tolerance, to leave the native Copy menu alone; a mouse points at what it
- * means. `~/lib/tapSelect.ts` asks it of a finger with a fingertip's worth,
- * because the platform draws its selection handles at the edges of the highlight
- * and below its last line — so a finger reaching for one lands outside every
- * rect the selection reports.
+ * means. `~/lib/tapSelect.ts` and `~/lib/horizontalSwipe.ts` ask it of a finger
+ * with {@link SELECTION_REACH_PX}, because the platform draws its selection
+ * handles at the edges of the highlight and below its last line — so a finger
+ * reaching for one lands outside every rect the selection reports.
  */
 export function pointIsInsideSelection(clientX: number, clientY: number, tolerancePx = 0): boolean {
   const selection = window.getSelection()

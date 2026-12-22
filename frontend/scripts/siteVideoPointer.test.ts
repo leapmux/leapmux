@@ -62,9 +62,95 @@ describe('writePointerOverlay', () => {
       rmSync(dir, { recursive: true, force: true })
     }
   })
+
+  it('draws no cursor in the touch style, and draws each tap as a fingertip with a click ripple', () => {
+    const root = resolve(import.meta.dirname, '../../.tmp')
+    mkdirSync(root, { recursive: true })
+    const dir = mkdtempSync(join(root, 'pointer-touch-'))
+    try {
+      const events = [
+        {
+          kind: 'move' as const,
+          x: 40,
+          y: 60,
+          tMs: 0,
+          glide: 0,
+        },
+        {
+          kind: 'click' as const,
+          x: 40,
+          y: 60,
+          tMs: 100,
+          glide: 0,
+        },
+      ]
+      const cursor = writePointerOverlay(dir, samplePointerFrames(events, 1000, 10), 2)
+      const cursorSvgs = renders.splice(0).map(([svg]) => String(svg))
+      const touch = writePointerOverlay(dir, samplePointerFrames(events, 1000, 10, 'touch'), 2, 'touch')
+      const touchSvgs = renders.splice(0).map(([svg]) => String(svg))
+
+      // The cursor style places its arrow on the page. The touch style keeps layer 0 off the page.
+      expect(cursor.layers[0]!.x).not.toBe(String(-cursor.spriteSize))
+      expect(touch.layers[0]!.x).toBe(String(-touch.spriteSize))
+      expect(cursorSvgs.some(svg => svg.includes('<path'))).toBe(true)
+      expect(touchSvgs.some(svg => svg.includes('<path'))).toBe(false)
+      expect(cursorSvgs.some(svg => svg.includes('fill="#475569"'))).toBe(false)
+      // The tap starts as a fingertip with the blue click ripple around it...
+      const fingertip = (svg: string) => svg.includes('fill="#475569"')
+      const ripple = (svg: string) => svg.includes('#2563eb')
+      expect(touchSvgs.some(svg => fingertip(svg) && ripple(svg))).toBe(true)
+      // ...and the fingertip stays after the ripple has ended.
+      expect(touchSvgs.some(svg => fingertip(svg) && !ripple(svg))).toBe(true)
+    }
+    finally {
+      renders.length = 0
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
 })
 
 describe('samplePointerFrames', () => {
+  it('fades the cursor out at a key press, keeps it hidden while typing, and fades it in at the next move', () => {
+    const at = (tMs: number, kind: 'move' | 'click' | 'key', x = 40) => ({ kind, x, y: 60, tMs, glide: 0 })
+    const frames = samplePointerFrames([
+      at(0, 'move'),
+      at(100, 'key'),
+      at(150, 'key'),
+      at(1000, 'move', 41),
+    ], 1300, 10)
+    const opacityAt = (tMs: number) => {
+      const frame = frames[tMs / 100]!
+      return frame.cursor === undefined
+        ? 0
+        : frame.cursorOpacity ?? 1
+    }
+    expect(opacityAt(0)).toBe(1)
+    expect(opacityAt(100)).toBe(1)
+    // 100 ms into the 220 ms fade-out.
+    expect(opacityAt(200)).toBe(0.55)
+    expect(opacityAt(400)).toBe(0)
+    expect(opacityAt(900)).toBe(0)
+    // The move at 1000 ms starts the 160 ms fade-in from zero.
+    expect(opacityAt(1000)).toBe(0)
+    expect(opacityAt(1100)).toBe(0.63)
+    expect(opacityAt(1200)).toBe(1)
+    // A key press draws no ripple.
+    expect(frames.every(frame => frame.ripples.length === 0)).toBe(true)
+  })
+
+  it('fades the cursor in from where its fade-out stopped when a click comes early', () => {
+    const at = (tMs: number, kind: 'move' | 'click' | 'key') => ({ kind, x: 40, y: 60, tMs, glide: 0 })
+    const frames = samplePointerFrames([
+      at(0, 'move'),
+      at(100, 'key'),
+      at(200, 'click'),
+    ], 400, 10)
+    // At 200 ms the cursor has 0.545 left, and 100 ms of fade-in add 0.625.
+    expect(frames[3]!.cursorOpacity).toBeUndefined()
+    expect(frames[3]!.cursor).toEqual({ x: 40, y: 60 })
+    expect(frames[2]!.cursorOpacity).toBe(0.55)
+  })
+
   it('eases the cursor on every output frame even when input events are sparse', () => {
     const frames = samplePointerFrames([
       {
@@ -115,6 +201,40 @@ describe('samplePointerFrames', () => {
         progress: 0,
       },
     ])
+  })
+
+  // A phone has no cursor that leads the eye to a tap, so a tap stays longer than a click.
+  it('keeps a tap of the touch style on screen longer than a click', () => {
+    const events = [
+      {
+        kind: 'click' as const,
+        x: 20,
+        y: 30,
+        tMs: 0,
+        glide: 0,
+      },
+    ]
+    const click = samplePointerFrames(events, 1000, 10)
+    expect(click[3]?.ripples).toHaveLength(1)
+    expect(click[4]?.ripples).toEqual([])
+
+    const tap = samplePointerFrames(events, 1000, 10, 'touch')
+    expect(tap[7]?.ripples).toHaveLength(1)
+    expect(tap[7]!.ripples[0]!.progress).toBeCloseTo(700 / 800)
+    expect(tap[8]?.ripples).toEqual([])
+  })
+
+  it('keeps a wheel step as short in the touch style as in the cursor style', () => {
+    const events = [
+      {
+        kind: 'wheel' as const,
+        x: 20,
+        y: 30,
+        tMs: 0,
+        glide: 0,
+      },
+    ]
+    expect(samplePointerFrames(events, 1000, 10, 'touch')).toEqual(samplePointerFrames(events, 1000, 10))
   })
 
   it('advances overlapping click and wheel ripples on each frame and ends them independently', () => {

@@ -15,7 +15,7 @@ describe('normalizeMediaTarget', () => {
     expect(normalizeMediaTarget('hero-workspace')).toBe('hero-workspace')
     expect(normalizeMediaTarget('site/static/images/docs/hero-workspace-dark.png')).toBe('hero-workspace')
     expect(normalizeMediaTarget('transcript-navigation-light-2x.mp4')).toBe('transcript-navigation')
-    expect(normalizeMediaTarget('site/static/images/docs/agent-fleet-poster-light.png')).toBe('agent-fleet')
+    expect(normalizeMediaTarget('site/static/images/docs/agent-team-poster-light.png')).toBe('agent-team')
     expect(normalizeMediaTarget('NAVIGATION')).toBe('navigation')
   })
 })
@@ -46,7 +46,6 @@ describe('parseMediaSelection', () => {
     expect(plan.screenshots.size).toBe(ALL_SCREENSHOT_NAMES.length)
     expect(plan.clips).toEqual([...CLIP_KEYS])
     expect(plan.needsMainWorkspace).toBe(true)
-    expect(plan.needsQueuePrep).toBe(false)
     expect(plan.needsVideoBrowser).toBe(true)
   })
 
@@ -71,7 +70,6 @@ describe('parseMediaSelection', () => {
       'transcript-scroll-rail-lens',
       'site/static/images/docs/login-page-dark.png',
       'ssh-host-dialog',
-      'mobile-layout',
     ])
     expect(plan.mode).toBe('run')
     if (plan.mode !== 'run')
@@ -79,13 +77,11 @@ describe('parseMediaSelection', () => {
     expect(plan.isFiltered).toBe(true)
     expect([...plan.screenshots].toSorted()).toEqual([
       'login-page',
-      'mobile-layout',
       'ssh-host-dialog',
       'transcript-scroll-rail-lens',
     ])
     expect([...plan.groups].toSorted()).toEqual([
       'login',
-      'mobile',
       'ssh-hosts',
       'transcript-nav-views',
     ])
@@ -132,15 +128,31 @@ describe('parseMediaSelection', () => {
   })
 
   it('selects clips by canonical name, short key, or filename and preserves canonical order', () => {
-    const plan = parseMediaSelection(['transcript-navigation-dark-2x.mp4', 'fleet'])
+    const plan = parseMediaSelection(['transcript-navigation-dark-2x.mp4', 'team'])
     expect(plan.mode).toBe('run')
     if (plan.mode !== 'run')
       return
     expect(plan.isFiltered).toBe(true)
     expect(plan.screenshots.size).toBe(0)
-    expect(plan.clips).toEqual(['fleet', 'navigation'])
+    expect(plan.clips).toEqual(['team', 'navigation'])
     expect(plan.needsMainWorkspace).toBe(false)
     expect(plan.needsVideoBrowser).toBe(true)
+  })
+
+  it('records the remote-workers clip against the Docker SSH host, without sshtestd', () => {
+    const plan = parseMediaSelection(['workers'])
+    expect(plan).toMatchObject({
+      mode: 'run',
+      clips: ['workers'],
+      needsMainWorkspace: true,
+      needsSshFixture: false,
+      needsVideoBrowser: true,
+    })
+    const withScreenshots = parseMediaSelection(['workers', 'ssh-host-dialog'])
+    expect(withScreenshots).toMatchObject({
+      clips: ['workers'],
+      needsSshFixture: true,
+    })
   })
 
   it('selects the Browser tab clip without the main workspace or SSH fixture', () => {
@@ -167,20 +179,18 @@ describe('parseMediaSelection', () => {
     })
   })
 
-  it('enables queue prep only when queue clip runs without the input-queue screenshot group', () => {
-    const clipOnly = parseMediaSelection(['input-queue-steering'])
-    expect(clipOnly.mode).toBe('run')
-    if (clipOnly.mode === 'run') {
-      expect(clipOnly.needsMainWorkspace).toBe(true)
-      expect(clipOnly.needsQueuePrep).toBe(true)
-    }
-
-    const withScreenshots = parseMediaSelection(['input-queue,input-queue-steering'])
-    expect(withScreenshots.mode).toBe('run')
-    if (withScreenshots.mode === 'run') {
-      expect(withScreenshots.needsMainWorkspace).toBe(true)
-      expect(withScreenshots.needsQueuePrep).toBe(false)
-    }
+  it('records the queue clip in a workspace of its own, without the main workspace', () => {
+    // Each take stacks its own queue, so the clip shares no queue with the input-queue screenshots.
+    expect(parseMediaSelection(['input-queue-steering'])).toMatchObject({
+      mode: 'run',
+      clips: ['queue'],
+      needsMainWorkspace: false,
+    })
+    expect(parseMediaSelection(['input-queue,input-queue-steering'])).toMatchObject({
+      mode: 'run',
+      clips: ['queue'],
+      needsMainWorkspace: true,
+    })
   })
 
   it('preserves DOCS_CLIPS_ONLY and DOCS_CLIPS_FILTER compatibility when no CLI args are given', () => {

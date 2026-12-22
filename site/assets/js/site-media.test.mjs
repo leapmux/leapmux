@@ -169,7 +169,11 @@ async function createScenesFixture({
   reducedMotion = false,
   keys = ['first', 'second', 'third'],
   play = () => Promise.resolve(),
+  loopTailMs,
 } = {}) {
+  const tailAttr = loopTailMs === undefined
+    ? ''
+    : ` data-loop-tail-ms="${loopTailMs}"`
   const tabHtml = keys
     .map((key, idx) => `<button role="tab" id="lm-scene-tab-${key}" aria-controls="lm-scene-panel-${key}" aria-selected="${idx === 0
       ? 'true'
@@ -184,8 +188,8 @@ async function createScenesFixture({
       ? ''
       : ' aria-hidden="true" inert'}>
       <figure class="doc-screenshot"><div class="lm-clip"><img class="lm-clip-poster" src="/images/${key}.webp" alt="">
-      <video class="lm-managed-video" data-video-role="scene" data-theme-variant="light" data-video-src="/videos/${key}.mp4" width="1280" loop muted playsinline></video>
-      <video class="lm-managed-video" data-video-role="scene" data-theme-variant="dark" data-video-src="/videos/${key}-dark.mp4" width="1280" loop muted playsinline></video>
+      <video class="lm-managed-video" data-video-role="scene" data-theme-variant="light" data-video-src="/videos/${key}.mp4"${tailAttr} width="1280" loop muted playsinline></video>
+      <video class="lm-managed-video" data-video-role="scene" data-theme-variant="dark" data-video-src="/videos/${key}-dark.mp4"${tailAttr} width="1280" loop muted playsinline></video>
       </div></figure></div>`)
     .join('')
 
@@ -217,9 +221,15 @@ async function createScenesFixture({
     matches: reducedMotion,
     addEventListener() {},
   })
+  // The videos that the script played or paused, in order.
+  const playCalls = []
+  const pauseCalls = []
   window.HTMLMediaElement.prototype.load = () => {}
-  window.HTMLMediaElement.prototype.pause = () => {}
+  window.HTMLMediaElement.prototype.pause = function () {
+    pauseCalls.push(this)
+  }
   window.HTMLMediaElement.prototype.play = function () {
+    playCalls.push(this)
     return play(window, this)
   }
 
@@ -298,6 +308,8 @@ async function createScenesFixture({
     darkVideos,
     outsideButton,
     timers,
+    playCalls,
+    pauseCalls,
     dispatchTouch,
     swipe,
     activeKey,
@@ -469,6 +481,95 @@ describe('site-media.js scene auto-cycling, progress, arrows, and slide transiti
       expect(fx.tabs[0].style.getPropertyValue('--lm-scene-progress')).toBe('0.0000')
       fx.videos[0].dispatchEvent(new fx.window.Event('ended'))
       expect(fx.timers.size).toBe(0)
+    }
+    finally {
+      fx.close()
+    }
+  })
+
+  /** Stub the playback position of a <video>: `duration` and `currentTime` in seconds. */
+  const setPlayback = (video, duration, currentTime) => {
+    Object.defineProperty(video, 'duration', { configurable: true, value: duration })
+    Object.defineProperty(video, 'currentTime', { configurable: true, writable: true, value: currentTime })
+  }
+
+  it('ends a scene where its loop crossfade starts, holds that frame, and advances', async () => {
+    const fx = await createScenesFixture({ loopTailMs: 1000 })
+    try {
+      const video = fx.videos[0]
+      // The progress counts the 9 seconds before the 1-second crossfade of a 10-second clip.
+      setPlayback(video, 10, 4.5)
+      video.dispatchEvent(new fx.window.Event('timeupdate'))
+      expect(fx.tabs[0].style.getPropertyValue('--lm-scene-progress')).toBe('0.5000')
+      expect(fx.pauseCalls).not.toContain(video)
+      expect(fx.timers.size).toBe(0)
+
+      video.currentTime = 9
+      video.dispatchEvent(new fx.window.Event('timeupdate'))
+      expect(fx.pauseCalls).toContain(video)
+      expect(fx.tabs[0].style.getPropertyValue('--lm-scene-progress')).toBe('1.0000')
+      expect(fx.timers.size).toBe(1)
+      fx.runTimers()
+      expect(fx.activeKey()).toBe('second')
+    }
+    finally {
+      fx.close()
+    }
+  })
+
+  it('ignores a crossfade that is not shorter than its clip', async () => {
+    const fx = await createScenesFixture({ loopTailMs: 1000 })
+    try {
+      const video = fx.videos[0]
+      setPlayback(video, 1, 0.5)
+      video.dispatchEvent(new fx.window.Event('timeupdate'))
+      expect(fx.tabs[0].style.getPropertyValue('--lm-scene-progress')).toBe('0.5000')
+      expect(fx.pauseCalls).not.toContain(video)
+      expect(fx.timers.size).toBe(0)
+    }
+    finally {
+      fx.close()
+    }
+  })
+
+  it('restarts a scene that waits at its crossfade as a loop when the visitor clicks it', async () => {
+    const fx = await createScenesFixture({ loopTailMs: 1000 })
+    try {
+      const video = fx.videos[0]
+      setPlayback(video, 10, 9.5)
+      video.dispatchEvent(new fx.window.Event('timeupdate'))
+      expect(fx.timers.size).toBe(1)
+      fx.playCalls.length = 0
+
+      video.click()
+      expect(fx.root.dataset.autoCycle).toBe('false')
+      expect(video.loop).toBe(true)
+      expect(video.currentTime).toBe(0)
+      expect(fx.playCalls).toContain(video)
+      expect(fx.timers.size).toBe(0)
+      expect(fx.activeKey()).toBe('first')
+    }
+    finally {
+      fx.close()
+    }
+  })
+
+  it('keeps a scene that waits at its crossfade paused when the page shows again', async () => {
+    const fx = await createScenesFixture({ loopTailMs: 1000 })
+    try {
+      const video = fx.videos[0]
+      setPlayback(video, 10, 9)
+      video.dispatchEvent(new fx.window.Event('timeupdate'))
+      fx.setHidden(true)
+      expect(fx.timers.size).toBe(0)
+      fx.playCalls.length = 0
+
+      fx.setHidden(false)
+      expect(fx.playCalls).not.toContain(video)
+      expect(video.currentTime).toBe(9)
+      expect(fx.timers.size).toBe(1)
+      fx.runTimers()
+      expect(fx.activeKey()).toBe('second')
     }
     finally {
       fx.close()

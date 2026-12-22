@@ -14,7 +14,7 @@ import { create, fromJson } from '@bufbuild/protobuf'
 import { OPTION_ID_MODEL } from '../../../src/components/chat/settingsGroups'
 import { SESSION_COOKIE_NAME } from '../../../src/generated/contracts/headers'
 import { MAX_PAGE_LIMIT } from '../../../src/generated/contracts/pagination'
-import { AgentForkSourceSchema, AgentProvider, WorkerAgentService } from '../../../src/generated/proto/leapmux/v1/agent_pb'
+import { AgentForkSourceSchema, AgentProvider, PermissionPresetKind, WorkerAgentService } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '../../../src/generated/proto/leapmux/v1/common_pb'
 import { TabInsertion } from '../../../src/generated/proto/leapmux/v1/tab_creation_pb'
 import {
@@ -774,6 +774,11 @@ export interface OpenAgentOptions {
   /** The provider. Omit it for the Worker default, because an explicit `UNSPECIFIED` fails. */
   agentProvider?: AgentProvider
   /**
+   * A standard permission preset, such as Bypass, that the Worker maps to the provider's own options.
+   * The Worker refuses a preset that the provider does not offer, and one that contradicts `optionValues`.
+   */
+  permissionPreset?: PermissionPresetKind
+  /**
    * Optional initial tab title. Browser opens use pickAgentTitle. This API helper defaults to an empty title.
    * Supply a title when the test requires visible text. A workspace move test can then detect title loss.
    */
@@ -872,6 +877,9 @@ export async function openAgentViaAPI(
       ...(options.agentProvider === undefined
         ? {}
         : { agentProvider: options.agentProvider }),
+      ...(options.permissionPreset === undefined || options.permissionPreset === PermissionPresetKind.UNSPECIFIED
+        ? {}
+        : { permissionPreset: options.permissionPreset }),
       ...(options.gitSetup === undefined
         ? {}
         : { gitSetup: options.gitSetup }),

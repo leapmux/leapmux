@@ -29,6 +29,7 @@ import { resolveArtifactQuoteContext } from '~/components/artifacts/artifactQuot
 import { Icon } from '~/components/common/Icon'
 import { SelectionQuotePopover } from '~/components/common/SelectionQuotePopover'
 import { Spinner } from '~/components/common/Spinner'
+import { StableFor } from '~/components/common/StableFor'
 import { Tooltip } from '~/components/common/Tooltip'
 import { usePreferences } from '~/context/PreferencesContext'
 import { AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
@@ -1022,10 +1023,73 @@ export const ChatView: Component<ChatViewProps> = (props) => {
   })
 
   // The rendered window: only the admitted rows in/near the viewport.
-  const visibleSlice = createMemo(() => {
+  const windowSlice = createMemo(() => {
     const all = admittedEntries()
     const r = virt.range()
     return all.slice(r.start, r.end)
+  })
+
+  // The rows at the two ends of the live text selection, as ids, or null when an end lies outside
+  // this list. Read again at each `selectionchange`, because a Selection is not reactive.
+  const [selectionEndRows, setSelectionEndRows] = createSignal<{ first: string, last: string } | null>(null, {
+    equals: (a, b) => a === b || (a !== null && b !== null && a.first === b.first && a.last === b.last),
+  })
+  // The id of this list's row that holds `node`. The walk crosses shadow roots, because code blocks
+  // and diffs render inside one.
+  const rowIdOf = (node: Node | null): string | undefined => {
+    for (let at: Node | null = node; at && at !== listEl; at = at.parentNode instanceof ShadowRoot
+      ? at.parentNode.host
+      : at.parentNode) {
+      if (at instanceof HTMLElement && at.dataset.chatRowId !== undefined) {
+        return listEl?.contains(at)
+          ? at.dataset.chatRowId
+          : undefined
+      }
+    }
+    return undefined
+  }
+  const readSelectionEndRows = () => {
+    const selection = window.getSelection()
+    const anchor = rowIdOf(selection?.anchorNode ?? null)
+    const focus = rowIdOf(selection?.focusNode ?? null)
+    if (anchor === undefined || focus === undefined) {
+      setSelectionEndRows(null)
+      return
+    }
+    setSelectionEndRows(virt.indexOfId(anchor) <= virt.indexOfId(focus)
+      ? { first: anchor, last: focus }
+      : { first: focus, last: anchor })
+  }
+  document.addEventListener('selectionchange', readSelectionEndRows)
+  onCleanup(() => document.removeEventListener('selectionchange', readSelectionEndRows))
+
+  // The mounted rows: the window, and every row that the live text selection spans. A selected row
+  // stays mounted while the reader scrolls it out of the window, because unmounting it removes the
+  // selected text from the document, and the selection with it. `textSelectionActive` is the
+  // selection popover's own answer to "does a selection with text lie in this list", which also
+  // holds for a WebKit selection inside a shadow root, whose Selection reports itself collapsed.
+  const visibleSlice = createMemo(() => {
+    const inWindow = windowSlice()
+    const ends = textSelectionActive()
+      ? selectionEndRows()
+      : null
+    if (!ends)
+      return inWindow
+    const first = virt.indexOfId(ends.first)
+    const last = virt.indexOfId(ends.last)
+    if (first < 0 || last < 0)
+      return inWindow
+    const all = admittedEntries()
+    const r = virt.range()
+    const before = all.slice(first, Math.min(last + 1, r.start))
+    const after = all.slice(Math.max(first, r.end), last + 1)
+    return before.length === 0 && after.length === 0
+      ? inWindow
+      : [
+          ...before,
+          ...inWindow,
+          ...after,
+        ]
   })
 
   // A row still loading: not mounted yet, or holding an asynchronous body (Markdown, an
@@ -1706,12 +1770,12 @@ export const ChatView: Component<ChatViewProps> = (props) => {
                       }}
                     >
                       {/* Inter-row rail segments, outside the paint-contained rows
-                      (before the <For>, so rows paint over any overlap). Keyed
-                      on the same stable entry references as the row <For>, so
+                      (before the row list, so rows paint over any overlap). Keyed
+                      on the same stable entry references as the row list, so
                       geometry changes move anchors in place instead of
                       recreating the overlay DOM. */}
                       <SpanLineGapBridges
-                        entries={visibleSlice()}
+                        entries={windowSlice()}
                         precedingEntry={admittedEntries()[virt.range().start - 1]}
                         topOf={id => virt.offsetOfId(id) ?? 0}
                         hiddenOf={rowSpanColumnHidden}
@@ -1749,7 +1813,13 @@ export const ChatView: Component<ChatViewProps> = (props) => {
                       <For each={lingeringSkeletonSlice()}>
                         {entry => positionedRowSkeleton(entry, true)}
                       </For>
-                      <For each={visibleSlice()}>
+                      {/*
+                    StableFor, not For: a row that stays must never move in the DOM.
+                    A move collapses a selection inside the row, and the selected
+                    rows stay mounted while the reader scrolls far from them (see
+                    visibleSlice), which puts new rows in front of them.
+                  */}
+                      <StableFor each={visibleSlice()}>
                         {(entry) => {
                           const { message, parsedSpanLines, rowId } = entry
                           // Offset is resolved by the row's own id, not by
@@ -1887,7 +1957,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
                             </div>
                           )
                         }}
-                      </For>
+                      </StableFor>
                     </div>
                   </div>
                   {/*

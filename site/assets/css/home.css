@@ -334,9 +334,10 @@ body {
   background: var(--lm-surface);
 }
 
+/* Three tabs per row, so the six scenes form two even rows. */
 .lm-scene-tab {
   position: relative;
-  flex: 1 1 calc(25% - 0.25rem);
+  flex: 1 1 calc(33.333% - 0.25rem);
   min-width: 0;
   overflow: hidden;
   appearance: none;
@@ -600,6 +601,18 @@ body {
   .lm-scene-tab::before {
     display: none;
   }
+}
+
+/*
+  Keep the scene tabs, the clip, and its caption on one screen: the clip is as wide as the page
+  allows, but no taller than the viewport less a reserve for the site header, the tab rows, and the
+  caption. The floor keeps a clip readable where no width fits all three, as on a phone held sideways.
+*/
+.lm-scene-panel .doc-screenshot {
+  --lm-scene-reserve: 17rem;
+  max-width: min(100%, max(24rem, calc((100vh - var(--lm-scene-reserve)) * var(--lm-clip-w) / var(--lm-clip-h))));
+  max-width: min(100%, max(24rem, calc((100svh - var(--lm-scene-reserve)) * var(--lm-clip-w) / var(--lm-clip-h))));
+  margin-inline: auto;
 }
 
 .lm-scene-panel .doc-screenshot-caption {
@@ -999,6 +1012,18 @@ body {
   width: 100%;
   height: auto;
   border-radius: 0;
+}
+
+/* The clip fills the screen between the status bar and the home bar, with no frame of its own. */
+.lm-phone-screen .doc-screenshot {
+  margin: 0;
+}
+
+.lm-phone-screen .doc-screenshot-frame {
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
 }
 
 .lm-phone-homebar {

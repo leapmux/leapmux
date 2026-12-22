@@ -1,5 +1,6 @@
 import { globalStyle, style } from '@vanilla-extract/css'
 import { controlReset, overlineProperties } from '~/styles/shared.css'
+import { motion } from '~/styles/tokens'
 
 export const usageContainer = 'usage-dashboard'
 
@@ -691,6 +692,17 @@ export const chartStage = style({
   position: 'relative',
   width: '100%',
   marginTop: 'var(--space-2)',
+})
+
+// A bar segment of the usage chart. Its transform carries its height (see segmentTransform in
+// UsageStackedChart), so this transition animates the grow-in, a series toggle, and a rescale.
+export const chartSegment = style({
+  'transition': `transform ${motion.medium}ms ${motion.easingPanel}`,
+  '@media': {
+    '(prefers-reduced-motion: reduce)': {
+      transition: 'none',
+    },
+  },
 })
 
 export const chartSvg = style({

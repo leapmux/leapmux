@@ -1230,14 +1230,14 @@ async function verifyBrowserTabScene(browser: Browser, baseUrl: string): Promise
       theme: 'light',
       width: 1440,
       height: 900,
-      rowSizes: [4, 3],
+      rowSizes: [3, 3],
       filename: 'browser-tab-workflow-light-2x.mp4',
     },
     {
       theme: 'dark',
       width: 390,
       height: 844,
-      rowSizes: [2, 2, 2, 1],
+      rowSizes: [2, 2, 2],
       filename: 'browser-tab-workflow-dark.mp4',
     },
   ] as const) {
@@ -1252,7 +1252,7 @@ async function verifyBrowserTabScene(browser: Browser, baseUrl: string): Promise
       const page = await context.newPage()
       await page.goto(`${baseUrl}/`, { waitUntil: 'domcontentloaded' })
       const scenes = page.getByRole('tablist', { name: 'Scenes' })
-      const layout = scenes.getByRole('tab', { name: 'Tiles and floating windows' })
+      const layout = scenes.getByRole('tab', { name: 'Tiles, floating windows, drop-down terminal' })
       await layout.click()
       await layout.press('ArrowRight')
       const tab = scenes.getByRole('tab', { name: 'Browser tabs' })

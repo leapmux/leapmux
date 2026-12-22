@@ -1,4 +1,5 @@
 import type { SyncCommandEnvelope, SyncDispatchOutcome } from './syncEngine'
+import { batch, createEffect, createRoot, createSignal, untrack } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { floorLaneClientSeq, getTabInstanceId, laneClientId, nextLaneClientSeq, resetTabInstanceIdForTest } from './clientId'
 import { cmpStr, generateId } from './id'
@@ -72,6 +73,72 @@ describe('createSyncEngine', () => {
 
   afterEach(() => {
     vi.useRealTimers()
+  })
+
+  /**
+   * The same-tick contract holds inside a Solid update too.
+   *
+   * Solid defers a computation that a signal write marks stale until the update
+   * that wrote it ends. solid-dnd calls its drop handler from an effect, and a
+   * drop that moves a tab and then asks whether the source tile is empty reads
+   * `speculative()` on the next line -- so a state that a deferred computation
+   * maintains still shows the tab where it was.
+   */
+  describe('inside a Solid update', () => {
+    function counterEngine() {
+      return createSyncEngine<CounterState, CounterCmd>({
+        lane: 'layout',
+        initialState: { value: 0, label: 'init' },
+        reducer: reduceCounter,
+        send: async entries => entries.map(() => ({ kind: 'committed', value: undefined })),
+      })
+    }
+
+    it('updates speculative() on the line after enqueue() in an effect', () => {
+      const engine = counterEngine()
+      const seen: number[] = []
+      const [trigger, setTrigger] = createSignal(0)
+      const dispose = createRoot((disposeRoot) => {
+        createEffect(() => {
+          if (trigger() === 0)
+            return
+          untrack(() => {
+            engine.enqueue({ type: 'add', delta: 5 })
+            seen.push(engine.speculative().value)
+            engine.enqueue({ type: 'add', delta: 3 })
+            seen.push(engine.speculative().value)
+          })
+        })
+        return disposeRoot
+      })
+      setTrigger(1)
+      expect(seen).toEqual([5, 8])
+      dispose()
+      engine.dispose()
+    })
+
+    it('updates speculative() on the line after enqueue() in a batch', () => {
+      const engine = counterEngine()
+      let inside = -1
+      batch(() => {
+        engine.enqueue({ type: 'add', delta: 5 })
+        inside = engine.speculative().value
+      })
+      expect(inside).toBe(5)
+      expect(engine.speculative().value).toBe(5)
+      engine.dispose()
+    })
+
+    it('updates confirmed() on the line after applyAuthoritative() in a batch', () => {
+      const engine = counterEngine()
+      let inside = -1
+      batch(() => {
+        engine.applyAuthoritative({ value: 7, label: 'init' }, 0)
+        inside = engine.confirmed().value
+      })
+      expect(inside).toBe(7)
+      engine.dispose()
+    })
   })
 
   it('updates speculative() synchronously on enqueue() and drops overlay on applyAuthoritative()', async () => {

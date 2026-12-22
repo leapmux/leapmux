@@ -5,6 +5,7 @@ import process from 'node:process'
 import { finishCleanupInOrder, withCleanup } from '../tests/e2e/helpers/cleanup'
 import { stopTrackedProcesses } from '../tests/e2e/helpers/processRegistry'
 import { runCommand } from './e2eCommand'
+import { removeRecordedContainers } from './siteSshHost'
 
 /** The environment variable that gives the supervised generator its run directory. */
 export const SITE_MEDIA_RUN_DIR_ENV = 'LEAPMUX_SITE_MEDIA_RUN_DIR'
@@ -23,7 +24,9 @@ export interface SiteMediaSupervision {
  * server, the second Worker, and sshtestd) record themselves in the run directory, and so do its SSH remote
  * homes, whose remote Workers detach from every process group. The child runs in a private process group, so a
  * stop reaches its whole tree. After the child ends, stopTrackedProcesses stops what the records hold, as the
- * E2E launcher does after a run. The supervisor then removes the run directory.
+ * E2E launcher does after a run. Docker runs the containers of the run outside that tree, so the supervisor
+ * removes the containers that the run recorded too (siteSshHost.ts). The supervisor then removes the run
+ * directory.
  */
 export async function superviseSiteMedia(command: string, args: string[], supervision: SiteMediaSupervision): Promise<number> {
   const runDir = mkdtempSync(join(supervision.runParent, 'lm-docs-'))
@@ -47,6 +50,7 @@ export async function superviseSiteMedia(command: string, args: string[], superv
       }),
       () => finishCleanupInOrder([
         () => stopTrackedProcesses(runDir),
+        () => removeRecordedContainers(runDir),
         () => rmSync(runDir, { recursive: true, force: true }),
       ]),
     )

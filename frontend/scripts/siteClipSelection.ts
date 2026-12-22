@@ -6,14 +6,15 @@
 
 /** The key of each clip, in the order of a full run. */
 export const CLIP_KEYS = [
-  'fleet',
-  'parallel',
+  'team',
+  'review',
   'tiling',
   'workers',
   'queue',
   'navigation',
   'browser',
   'usage',
+  'phone',
 ] as const
 
 export type ClipKey = typeof CLIP_KEYS[number]

@@ -25,6 +25,7 @@ import { RAIL, RAIL_DENSITY, RAIL_MARK } from '../tests/e2e/helpers/chatScrollRa
 import { compactionIndicator, compactionNoticeRows } from '../tests/e2e/helpers/compaction'
 import { E2E_BROWSER_HOST } from '../tests/e2e/helpers/hubTransport'
 import { chatScrollContainer, composerEditor, interruptButton, queuePauseButton, visibleOnly } from '../tests/e2e/helpers/ui'
+import { QUEUE_HOLD_PROMPT } from './siteFleetScript'
 import { waitForSyntaxColors } from './syntaxColorWait'
 
 export const execFileAsync = promisify(execFile)
@@ -94,6 +95,24 @@ export async function requireBox(locator: Locator, label: string): Promise<ClipR
   if (!box || box.width <= 0 || box.height <= 0)
     throw new Error(`Could not measure bounding box for ${label}`)
   return box
+}
+
+/**
+ * The box of `locator` once it stops changing: the same box on two reads `intervalMs` apart. An
+ * overlay that opens places itself in a later frame and may animate in, so its first box can lie
+ * where it does not end.
+ */
+export async function requireSettledBox(locator: Locator, label: string, timeoutMs = 5_000, intervalMs = 120): Promise<ClipRect> {
+  const deadline = Date.now() + timeoutMs
+  let previous = await requireBox(locator, label)
+  while (Date.now() < deadline) {
+    await new Promise(resolveDelay => setTimeout(resolveDelay, intervalMs))
+    const box = await requireBox(locator, label)
+    if (box.x === previous.x && box.y === previous.y && box.width === previous.width && box.height === previous.height)
+      return box
+    previous = box
+  }
+  throw new Error(`The bounding box of ${label} did not settle within ${timeoutMs}ms`)
 }
 
 export function unionRects(a: ClipRect, b: ClipRect): ClipRect {
@@ -303,13 +322,10 @@ export async function resetLeftSidebarScroll(page: Page): Promise<void> {
 }
 
 /**
- * Open the Quake terminal of the focused tile, and give it the prompt and the output of the demo.
- *
- * A new shell shows the prompt of the developer who runs the generator, with the user name and
- * the host name of that machine. Every picture that shows the Quake terminal therefore calls this
- * function first. The shell keeps its state, so a later open shows the same prompt.
+ * Open the Quake terminal of the focused tile, and wait until its shell runs commands. The shell
+ * keeps its state, so a later open shows the same shell.
  */
-export async function openQuakeTerminalForDemo(page: Page): Promise<Locator> {
+export async function openQuakeTerminal(page: Page): Promise<Locator> {
   const quakePanel = page.locator('[data-testid="quake-panel"][data-quake-open="true"]').first()
   // The shortcut does nothing until the page knows the Worker and the directory of the focused
   // tab, which a page that just loaded learns a moment later. It is a toggle, so press it again
@@ -330,9 +346,25 @@ export async function openQuakeTerminalForDemo(page: Page): Promise<Locator> {
     const txt = await quakePanel.locator('.xterm-rows').textContent().catch(() => '')
     return Boolean(txt && txt.includes('LM_QUAKE_READY'))
   }, 20_000, 400)
+  return quakePanel
+}
 
+/**
+ * The prompt of a demo shell: the repository, a label in parentheses, and an arrow. A new shell
+ * shows the prompt of the developer who runs the generator, with the user name and the host name
+ * of that machine, so every picture of a shell sets this prompt first.
+ */
+export function demoPromptCommand(label: string): string {
+  return `export PS1=$'\\e[36mpayments-api\\e[0m \\e[35m(${label})\\e[0m \\e[32m❯\\e[0m '`
+}
+
+/**
+ * Open the Quake terminal of the focused tile, and give it the prompt and the output of the demo.
+ */
+export async function openQuakeTerminalForDemo(page: Page): Promise<Locator> {
+  const quakePanel = await openQuakeTerminal(page)
   const quakeScript = [
-    `export PS1=$'\\e[36mpayments-api\\e[0m \\e[35m(quake)\\e[0m \\e[32m❯\\e[0m '`,
+    demoPromptCommand('quake'),
     'clear',
     `printf '\\e[36mpayments-api\\e[0m \\e[35m(quake)\\e[0m \\e[32m❯\\e[0m git diff --stat\\n'`,
     'git diff --stat',
@@ -381,13 +413,20 @@ export async function prepareActiveInputQueue(page: Page): Promise<Locator> {
   // Ensure the primary Claude Code tab is focused after collapsing split tiles.
   const claudeTabAfterCollapse = page.locator('[data-testid="tab"]').filter({ hasText: 'Retry jitter' }).first()
   await claudeTabAfterCollapse.click()
+  await stackInputQueue(page, { scheduled: false })
+  return claudeTabAfterCollapse
+}
 
-  // Trigger a held active turn so the agent stays genuinely working while we
-  // stack immediate + scheduled items in the input queue.
-  await typeComposerAndSend(
-    page,
-    'Run the retry stress benchmark across 16 goroutines and report any allocations.',
-  )
+/** The prompt that the input queue holds for a later time, behind the held turn. */
+const SCHEDULED_QUEUE_PROMPT = 'Run the full integration test suite before opening the pull request.'
+
+/**
+ * Start the held turn in the focused agent (`input-queue-hold` in siteFleetScript.ts), and stack its
+ * input queue while the turn runs: two prompts to send next, and with `scheduled` a third one for a
+ * later time.
+ */
+export async function stackInputQueue(page: Page, options: { scheduled: boolean }): Promise<void> {
+  await typeComposerAndSend(page, QUEUE_HOLD_PROMPT)
   await waitFor('agent working indicator visible', async () => {
     const pauseBtn = page.locator('[data-testid="queue-pause-button"]:visible').first()
     return pauseBtn.isVisible().catch(() => false)
@@ -409,7 +448,18 @@ export async function prepareActiveInputQueue(page: Page): Promise<Locator> {
     const text = await queueRoot.textContent()
     return Boolean(text && text.includes('PRNG seed') && text.includes('README.md') && text.includes('Steer'))
   }, 15_000)
-  return claudeTabAfterCollapse
+  if (!options.scheduled)
+    return
+
+  const scheduleTrigger = page.locator('[data-testid="schedule-send-trigger"]:visible').first()
+  await scheduleTrigger.click()
+  const schedulePopover = page.locator('[data-testid="schedule-send-popover"]:visible').first()
+  await schedulePopover.waitFor({ state: 'visible', timeout: 10_000 })
+  await schedulePopover.locator('[data-testid="schedule-send-field"]').fill(futureLocalDateTime())
+  await schedulePopover.locator('[data-testid="schedule-send-apply"]').click()
+  await schedulePopover.waitFor({ state: 'hidden', timeout: 5_000 })
+  await typeComposerAndSend(page, SCHEDULED_QUEUE_PROMPT)
+  await waitFor('scheduled item visible in input queue', async () => (await queueRoot.textContent() ?? '').includes('Scheduled for'), 15_000)
 }
 
 export function parseSessionCookie(token: string): { name: string, value: string } {
@@ -902,16 +952,11 @@ export async function presentSshMediaFixture(
   }, { ...opts, hostUsername })
 }
 
-/**
- * Remove every saved SSH host on `gatewayWorkerId`, deregister its linked Hub Worker,
- * stop detached remote Workers in `sshDaemon.remoteHome`, and clear disposable `known_hosts`
- * so the next capture pass starts from a clean first-contact state.
- */
-export async function cleanupSshHostsOnGateway(
+/** Remove every saved SSH host on `gatewayWorkerId`, and deregister the Hub Worker of each one. */
+export async function removeSshHostsOnGateway(
   hubUrl: string,
   adminToken: string,
   gatewayWorkerId: string,
-  sshDaemon: SshTestDaemonHandle,
 ): Promise<void> {
   const channel = await getTestChannel(hubUrl, adminToken)
   const listed = await channel.callWorker(gatewayWorkerId, SshHostService.method.listSshHosts, {})
@@ -932,6 +977,20 @@ export async function cleanupSshHostsOnGateway(
       return workers.every(w => !removedWorkerIds.has(w.id))
     }, 15_000)
   }
+}
+
+/**
+ * Remove every saved SSH host on `gatewayWorkerId`, deregister its linked Hub Worker,
+ * stop detached remote Workers in `sshDaemon.remoteHome`, and clear disposable `known_hosts`
+ * so the next capture pass starts from a clean first-contact state.
+ */
+export async function cleanupSshHostsOnGateway(
+  hubUrl: string,
+  adminToken: string,
+  gatewayWorkerId: string,
+  sshDaemon: SshTestDaemonHandle,
+): Promise<void> {
+  await removeSshHostsOnGateway(hubUrl, adminToken, gatewayWorkerId)
   await sshDaemon.stopDetachedWorkers()
   await sshDaemon.disconnectAll()
   sshDaemon.resetKnownHosts()

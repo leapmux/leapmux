@@ -1,82 +1,271 @@
 /**
  * The scripted model turns of the site media generator (generate-site-media.ts): the agents of the
- * fleet clip, the turns of the main workspace's tabs, and the mock model rules that answer them.
+ * clips, the turns of the main workspace's tabs, and the mock model rules that answer them.
  */
 
-import type { MockModelMatcher, MockModelRule } from '../tests/e2e/helpers/mockModelScript'
+import type { MockModelMatcher, MockModelRule, MockModelTextStream, MockModelToolCall } from '../tests/e2e/helpers/mockModelScript'
 import type { FixtureRepos } from './siteFixtures'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { AgentProvider } from '../src/generated/proto/leapmux/v1/agent_pb'
 import { assertNever } from '../src/lib/assertNever'
 import { escapeRegExp } from '../src/lib/regexp'
 import { CLAUDE_SUMMARIZER_PATTERN } from '../tests/e2e/helpers/manualCompaction'
 import { readScenarioStatus } from '../tests/e2e/helpers/mockModelScenario'
 import { AMBIENT_SCENARIO_ID, describeScenarioStatus, lastUserText } from '../tests/e2e/helpers/mockModelScript'
-import { bashToolCall, editToolCall, readToolCall, updateTodosToolCall } from '../tests/e2e/helpers/providerToolCalls'
+import { askUserQuestionToolCall, bashToolCall, editToolCall, updateTodosToolCall } from '../tests/e2e/helpers/providerToolCalls'
 import { SAVE_BUTTON_SOURCE, SETTINGS_PAGE_PATH } from './siteBrowserPage'
-import { BACKOFF_NEW_SNIPPET, BACKOFF_OLD_SNIPPET } from './siteFixtures'
+import { BACKOFF_NEW_SNIPPET, BACKOFF_OLD_SNIPPET, TOKEN_INITIAL, WEBHOOK_INITIAL } from './siteFixtures'
+import { DEFAULT_CAPTURE_SLOWDOWN } from './siteVideoRecorder'
 
 /**
- * The agents of the fleet clip. Each one works in its own worktree. `earlier` is a turn that ends
- * before the recording starts, so that frame 0 shows three conversations and no empty pane. The
- * mock model answers each prompt through a rule of the same name (see `fleetRules`).
+ * Scripted time of a clip, in the wall-clock milliseconds of the mock model. The recorder captures at
+ * `DEFAULT_CAPTURE_SLOWDOWN`, so an unscaled model delay of `n` milliseconds would play much shorter
+ * than the waits of the clip's script. This scale times each pause and each streamed answer of an agent
+ * as a scripted wait, which plays at the recorder's pace like every other step.
  */
-export const FLEET_AGENTS = [
-  {
-    key: 'claude',
-    provider: AgentProvider.CLAUDE_CODE,
-    title: 'Retry jitter',
-    worktree: 'wtRetryJitter',
-    earlier: {
-      prompt: 'Which tests cover CalculateBackoff?',
-      answer: [
-        '`internal/retry/backoff_test.go` holds three tests:',
-        '',
-        '- `TestCalculateBackoffRespectsCap` checks the cap of `30s`.',
-        '- `TestCalculateBackoffZeroAttempt` checks attempt zero.',
-        '- `TestCalculateBackoffSpreadsAttempts` checks that the delays differ.',
-      ].join('\n'),
-      marker: 'checks that the delays differ',
-    },
-    prompt: 'Add a test for a negative attempt.',
-    marker: 'the same as attempt zero',
-  },
+function clipMs(playbackMs: number): number {
+  return playbackMs * DEFAULT_CAPTURE_SLOWDOWN
+}
+
+/**
+ * A streamed answer of a clip, timed in playback milliseconds per piece. LeapMux shows a
+ * Claude Code message only when it is complete, so a stream to Claude Code shows nothing while it
+ * runs and reads as a pause. Its answer arrives whole instead.
+ */
+function clipStream(provider: AgentProvider, chunkChars: number, playbackDelayMs: number): { stream?: MockModelTextStream } {
+  return provider === AgentProvider.CLAUDE_CODE
+    ? {}
+    : {
+        stream: {
+          chunkChars,
+          delayMs: clipMs(playbackDelayMs),
+        },
+      }
+}
+
+/**
+ * A shell call that states what it does. Claude Code shows the description of its Bash call as the
+ * title of the tool card, so a generic description would read as scripted.
+ */
+function describedBashToolCall(provider: AgentProvider, id: string, command: string, description: string): MockModelToolCall {
+  const call = bashToolCall(provider, id, command)
+  return call.arguments && 'description' in call.arguments
+    ? {
+        ...call,
+        arguments: { ...call.arguments, description },
+      }
+    : call
+}
+
+/** The text of a fixture source after its `package` line, which an edit replaces. */
+function afterPackageLine(source: string): string {
+  return source.slice(source.indexOf('\n\n') + 2).trimEnd()
+}
+
+/**
+ * The worker agents of the team clip. The lead starts each one with `leapmux agent open` in a new tile
+ * and a new worktree on `branch`, from the committed state of the main checkout. Each worker edits
+ * one file for real, builds the module, and reports. `worker` names the Worker that runs the agent,
+ * when it is not the Worker of the lead.
+ */
+export const TEAM_WORKERS = [
   {
     key: 'codex',
     provider: AgentProvider.CODEX,
+    providerFlag: 'codex',
     title: 'Webhook HMAC',
-    worktree: 'wtWebhookSigs',
-    earlier: {
-      prompt: 'How does the handler verify a webhook?',
-      answer: '`VerifySignature` in `internal/handler/webhook.go` computes an HMAC-SHA256 of the payload and compares it with the header in constant time.',
-      marker: 'in constant time',
-    },
-    prompt: 'What happens when the signature header is empty?',
-    marker: 'answer 401 on a mismatch',
+    branch: 'webhook-signature',
+    worker: undefined,
+    prompt: 'Make HandleWebhook answer 401 unless the X-Signature-256 header matches an HMAC of the body.',
+    file: 'internal/handler/webhook.go',
+    before: afterPackageLine(WEBHOOK_INITIAL),
+    after: [
+      'import (',
+      '\t"crypto/hmac"',
+      '\t"crypto/sha256"',
+      '\t"encoding/hex"',
+      '\t"io"',
+      '\t"net/http"',
+      '\t"os"',
+      ')',
+      '',
+      'func VerifySignature(secret, payload []byte, header string) bool {',
+      '\tmac := hmac.New(sha256.New, secret)',
+      '\tmac.Write(payload)',
+      '\texpected := "sha256=" + hex.EncodeToString(mac.Sum(nil))',
+      '\treturn hmac.Equal([]byte(expected), []byte(header))',
+      '}',
+      '',
+      'func HandleWebhook(w http.ResponseWriter, r *http.Request) {',
+      '\tpayload, err := io.ReadAll(r.Body)',
+      '\tif err != nil || !VerifySignature([]byte(os.Getenv("WEBHOOK_SECRET")), payload, r.Header.Get("X-Signature-256")) {',
+      '\t\tw.WriteHeader(http.StatusUnauthorized)',
+      '\t\treturn',
+      '\t}',
+      '\tw.WriteHeader(http.StatusAccepted)',
+      '}',
+    ].join('\n'),
+    check: 'go build ./... && go vet ./internal/handler/',
+    checkDescription: 'Build the module and vet the handler',
+    reasoning: 'Compute the HMAC-SHA256 of the body, compare it with the header in constant time, and reject the request before it is accepted.',
+    lead: 'I will add `VerifySignature` and call it before `HandleWebhook` accepts a request.',
+    report: '`HandleWebhook` now reads the body, checks `X-Signature-256` with `VerifySignature`, and answers `401 Unauthorized` on a mismatch. The module builds, and `go vet` reports nothing.',
+    marker: 'on a mismatch. The module builds',
+    summary: 'unsigned and forged webhooks now get `401 Unauthorized`.',
   },
   {
     key: 'antigravity',
     provider: AgentProvider.ANTIGRAVITY_CLI,
-    title: 'Token refresh',
-    worktree: 'wtTokenRace',
-    earlier: {
-      prompt: 'What protects the token cache?',
-      answer: 'A `sync.RWMutex` in `internal/auth/token.go`. `Valid` takes the read lock before it reads `value` and `expiresAt`.',
-      marker: 'takes the read lock',
-    },
-    prompt: 'Is Valid safe to call while a refresh runs?',
-    marker: 'that owns that lock',
+    providerFlag: 'antigravity',
+    title: 'Token cache',
+    branch: 'token-cache-lock',
+    worker: undefined,
+    prompt: 'Guard TokenCache with a read-write lock, and add a Store method that sets the token under the write lock.',
+    file: 'internal/auth/token.go',
+    before: afterPackageLine(TOKEN_INITIAL),
+    after: [
+      'import (',
+      '\t"sync"',
+      '\t"time"',
+      ')',
+      '',
+      'type TokenCache struct {',
+      '\tmu        sync.RWMutex',
+      '\tvalue     string',
+      '\texpiresAt time.Time',
+      '}',
+      '',
+      'func (c *TokenCache) Valid(now time.Time) bool {',
+      '\tc.mu.RLock()',
+      '\tdefer c.mu.RUnlock()',
+      '\treturn c.value != "" && now.Before(c.expiresAt)',
+      '}',
+      '',
+      'func (c *TokenCache) Store(value string, expiresAt time.Time) {',
+      '\tc.mu.Lock()',
+      '\tdefer c.mu.Unlock()',
+      '\tc.value = value',
+      '\tc.expiresAt = expiresAt',
+      '}',
+    ].join('\n'),
+    check: 'go build ./... && go vet ./internal/auth/',
+    checkDescription: 'Build the module and vet the auth package',
+    reasoning: undefined,
+    lead: 'I will add a `sync.RWMutex` to `TokenCache`, take its read lock in `Valid`, and add `Store`.',
+    report: '`TokenCache` now holds a `sync.RWMutex`. `Valid` reads under the read lock, and the new `Store` method sets the token and its expiry under the write lock. The module builds, and `go vet` reports nothing.',
+    marker: 'under the write lock. The module builds',
+    summary: '`Valid` and the new `Store` share a `sync.RWMutex`, so a refresh no longer races with a read.',
+  },
+  {
+    key: 'claude',
+    provider: AgentProvider.CLAUDE_CODE,
+    providerFlag: 'claude',
+    title: 'Retry jitter',
+    branch: 'retry-jitter',
+    worker: 'gpu-devbox',
+    prompt: 'Switch CalculateBackoff to full jitter, keep the 30s cap, and vet the retry package.',
+    file: 'internal/retry/backoff.go',
+    before: BACKOFF_OLD_SNIPPET,
+    after: BACKOFF_NEW_SNIPPET,
+    check: 'go build ./... && go vet ./internal/retry/',
+    checkDescription: 'Build the module and vet the retry package',
+    reasoning: undefined,
+    lead: 'I will replace the doubling delay with a random delay up to the capped ceiling.',
+    report: '`CalculateBackoff` now returns a random delay in `[0, ceiling]`, where the ceiling doubles with each attempt up to the `30s` cap. Attempt zero still waits `baseBackoff`. The module builds, and `go vet` reports nothing.',
+    marker: 'Attempt zero still waits',
+    summary: '`CalculateBackoff` returns full jitter up to the `30s` cap.',
   },
 ] as const
 
-/** The tool call of the fleet clip. The follow-up rule finds this ID in the request body. */
-const FLEET_READ_CALL_ID = 'call_fleet_read_tests'
+export type TeamWorker = typeof TEAM_WORKERS[number]
+
+/** The lead agent of the team clip. It works in the main checkout and starts every worker. */
+export const TEAM_LEAD = {
+  title: 'Lead',
+  earlier: {
+    prompt: 'What blocks the checkout hardening?',
+    answer: [
+      'Three issues, in three packages:',
+      '',
+      '1. `CalculateBackoff` in `internal/retry/backoff.go` doubles its delay without jitter, so clients retry in lockstep after an outage.',
+      '2. `HandleWebhook` in `internal/handler/webhook.go` accepts every request without checking its signature.',
+      '3. `TokenCache` in `internal/auth/token.go` has no lock, so a refresh can race with `Valid`.',
+    ].join('\n'),
+    marker: 'so a refresh can race with',
+    durationMs: 7200,
+  },
+  // The prompt states what the viewer then sees: the layout, the child tabs, and the agent of each task.
+  prompt: 'Fix all three in parallel, each in its own worktree as a child tab, in a 2x2 grid with this tile. Give the webhook to Codex, the token cache to Antigravity, and the retry jitter to Claude Code on gpu-devbox. Report back when they finish.',
+  marker: 'Review each diff in the sidebar before you merge.',
+} as const
+
+/** The tool calls of the team clip. A follow-up rule finds the ID of its call in the request body. */
+const TEAM_CALL_IDS = {
+  leadStart: 'call_team_start_workers',
+  leadWait: 'call_team_wait_workers',
+  workerEdit: (worker: TeamWorker) => `call_team_${worker.key}_edit`,
+  workerCheck: (worker: TeamWorker) => `call_team_${worker.key}_check`,
+} as const
+
+/**
+ * The path of a worker's worktree. LeapMux places a new worktree at
+ * `<repo-parent>/<repo-dirname>-worktrees/<branch>` (see worktrees-and-branches.md).
+ */
+export function teamWorktreePath(repos: Pick<FixtureRepos, 'paymentsMain'>, branch: string): string {
+  return join(dirname(repos.paymentsMain), `${basename(repos.paymentsMain)}-worktrees`, branch)
+}
+
+/**
+ * The path that a worker's edit gives. The apply_patch instructions of Codex require a relative path ("File references
+ * can only be relative, NEVER ABSOLUTE"), and its exec card shows the patch text as it is. The edit tools of the other
+ * agents take the absolute path, and their tool cards show it relative to the working directory.
+ */
+export function teamEditPath(repos: Pick<FixtureRepos, 'paymentsMain'>, worker: TeamWorker): string {
+  return worker.provider === AgentProvider.CODEX
+    ? worker.file
+    : join(teamWorktreePath(repos, worker.branch), worker.file)
+}
+
+/**
+ * The script that the lead runs: the 2x2 grid of the prompt, and one new child agent in a new worktree
+ * in each cell but the first. `tile make-grid -q` prints the cells one per line in row-major order, and
+ * `set --` makes them `$1` to `$4` in bash and zsh alike. `$1` holds the lead's own tab.
+ */
+export function teamStartScript(): string {
+  const lines: string[] = [`set -- $(leapmux tile make-grid self --rows 2 --cols 2 -q)`]
+  TEAM_WORKERS.forEach((worker, index) => {
+    lines.push([
+      'leapmux agent open',
+      '--child',
+      `--tile "$${index + 2}"`,
+      // On another Worker, `agent open` starts in that Worker's own home unless --dir states the checkout.
+      ...(worker.worker === undefined
+        ? []
+        : [`--worker name:${worker.worker}`, '--dir "$PWD"']),
+      `--provider ${worker.providerFlag}`,
+      `--worktree ${worker.branch}`,
+      '--permissions bypass',
+      `--title "${worker.title}"`,
+      `"${worker.prompt}"`,
+    ].join(' '))
+  })
+  return lines.join('\n')
+}
+
+/**
+ * The command with which the lead waits for every worker to settle. `children` selects the lead's own
+ * child agents. A title would be ambiguous: the main workspace of a full run holds an agent titled
+ * "Webhook HMAC" too.
+ */
+export function teamWaitCommand(): string {
+  return 'leapmux agent wait children'
+}
 
 /**
  * The turns of the two agents beside Claude Code in the main workspace. Each one shows another kind
- * of work, so each tab switch of the parallel-worktrees clip shows a new scenario: Claude Code edits
- * and runs the tests, Codex plans with a to-do list, and Antigravity runs a shell command. Neither
- * turn changes a fixture file, so every screenshot keeps the diff of its worktree.
+ * of work, so the screenshots of the workspace's tabs show three scenarios: Claude Code edits and runs
+ * the tests, Codex plans with a to-do list, and Antigravity runs a shell command. Neither turn changes
+ * a fixture file, so every screenshot keeps the diff of its worktree.
  *
  * Each turn makes one tool call, and the follow-up rule of the turn finds its `callId` in the
  * request that carries the result. `marker` is a text of the final answer.
@@ -106,90 +295,6 @@ export const WORKSPACE_TAB_TURNS = {
     marker: 'No code writes',
   },
 } as const
-
-/**
- * Dedicated Edit-diff and test turn for `mobile-layout`. Keeping this separate
- * from the main 3-pane workspace lets desktop scenes replace their duplicate
- * inline diff with a Mermaid diagram while the phone screenshot keeps showing
- * an inline diff, a tool result, and the message composer.
- */
-export const MOBILE_DIFF_TURN = {
-  prompt: 'Add full jitter to CalculateBackoff in internal/retry/backoff.go and run the retry tests.',
-  editCallId: 'call_mobile_edit_backoff',
-  testCallId: 'call_mobile_test_retry',
-  answer: 'All retry package tests passed with `-race`.',
-  marker: 'All retry package tests passed',
-} as const
-
-/** Mock model rules answering MOBILE_DIFF_TURN in its isolated mobile fixture repository. */
-export function mobileDiffRules(repos: FixtureRepos): MockModelRule[] {
-  const promptPattern = escapeRegExp(MOBILE_DIFF_TURN.prompt)
-  return [
-    {
-      name: 'mobile-diff-final',
-      when: {
-        userHistory: promptPattern,
-        body: MOBILE_DIFF_TURN.testCallId,
-      },
-      respond: {
-        text: MOBILE_DIFF_TURN.answer,
-        usage: {
-          inputTokens: 51400,
-          outputTokens: 140,
-          cacheReadTokens: 39000,
-          contextWindow: 200000,
-        },
-      },
-    },
-    {
-      name: 'mobile-diff-test',
-      when: {
-        userHistory: promptPattern,
-        body: MOBILE_DIFF_TURN.editCallId,
-      },
-      respond: {
-        text: 'The backoff implementation is updated. Next, I will run the retry package tests with the race detector enabled.',
-        toolCalls: [
-          {
-            ...bashToolCall(AgentProvider.CLAUDE_CODE, MOBILE_DIFF_TURN.testCallId, 'go test -race -v ./internal/retry/...'),
-            arguments: {
-              command: 'go test -race -v ./internal/retry/...',
-              description: 'Run retry package tests with race detector',
-            },
-          },
-        ],
-        usage: {
-          inputTokens: 48200,
-          outputTokens: 290,
-          cacheReadTokens: 36000,
-          contextWindow: 200000,
-        },
-      },
-    },
-    {
-      name: 'mobile-diff-edit',
-      when: {
-        user: promptPattern,
-      },
-      respond: {
-        text: '`CalculateBackoff` currently returns an unjittered exponential delay, which lets retrying clients synchronize after an outage. I will update it to apply full jitter via `math/rand/v2` while preserving the `maxBackoff` cap.',
-        toolCalls: [
-          editToolCall(AgentProvider.CLAUDE_CODE, MOBILE_DIFF_TURN.editCallId, {
-            path: repos.mobileBackoffPath,
-            before: BACKOFF_OLD_SNIPPET,
-            after: BACKOFF_NEW_SNIPPET,
-          }),
-        ],
-        usage: {
-          inputTokens: 42800,
-          outputTokens: 520,
-          cacheReadTokens: 31000,
-          contextWindow: 200000,
-        },
-      },
-    },
-  ]
-}
 
 /** Return a deterministic future Unix-second reset timestamp relative to now. */
 function futureResetAt(offsetSecs: number): number {
@@ -315,6 +420,12 @@ export const BROWSER_WORKFLOW_TURN = {
   marker: 'The form is ready to save.',
 } as const
 
+/**
+ * How long the browser clip holds on the agent's conversation after the pick's Send, in playback
+ * milliseconds, before the agent answers.
+ */
+export const BROWSER_PICK_SENT_HOLD_MS = 2200
+
 export const BROWSER_PICK_TURN = {
   note: 'Save does nothing after I change the billing email. Why?',
   readCallId: 'call_browser_read_billing_form',
@@ -366,27 +477,31 @@ export function browserTabRules(): MockModelRule[] {
       when: { user: pickPrompt },
       respond: {
         reasoning: 'The pick identifies the Save button. I’ll read the form and the email field in the page source to see what Save submits.',
-        delayMs: 1000,
+        // Longer than BROWSER_PICK_SENT_HOLD_MS, so the clip shows the message that Send wrote before
+        // the agent's first words push it up.
+        delayMs: clipMs(BROWSER_PICK_SENT_HOLD_MS + 600),
         stream: { chunkChars: 10, delayMs: 100 },
         toolCalls: [
-          bashToolCall(AgentProvider.CLAUDE_CODE, BROWSER_PICK_TURN.readCallId, `rg -n '<form|id="email"|type="submit"' settings.html`),
+          describedBashToolCall(AgentProvider.CLAUDE_CODE, BROWSER_PICK_TURN.readCallId, `rg -n '<form|id="email"|type="submit"' settings.html`, 'Find the form, the email field, and Save in the page source'),
         ],
       },
     },
     {
       name: 'browser-workflow-result',
       when: toolResult(workflowPrompt, BROWSER_WORKFLOW_TURN.snapshotCallId, UPDATED_BILLING_EMAIL),
-      respond: { text: BROWSER_WORKFLOW_TURN.answer },
+      respond: {
+        text: BROWSER_WORKFLOW_TURN.answer,
+        delayMs: clipMs(900),
+      },
     },
     {
       name: 'browser-workflow-snapshot',
       when: toolResult(workflowPrompt, BROWSER_WORKFLOW_TURN.fillCallId),
       respond: {
-        delayMs: 1100,
+        delayMs: clipMs(1100),
         reasoning: 'I’ll take a snapshot to verify the email field and see what the form shows before saving.',
-        stream: { chunkChars: 10, delayMs: 95 },
         toolCalls: [
-          bashToolCall(AgentProvider.CLAUDE_CODE, BROWSER_WORKFLOW_TURN.snapshotCallId, 'leapmux browser snapshot -i'),
+          describedBashToolCall(AgentProvider.CLAUDE_CODE, BROWSER_WORKFLOW_TURN.snapshotCallId, 'leapmux browser snapshot -i', 'Read the page to check the billing email'),
         ],
       },
     },
@@ -394,11 +509,11 @@ export function browserTabRules(): MockModelRule[] {
       name: 'browser-workflow-fill',
       when: toolResult(workflowPrompt, BROWSER_WORKFLOW_TURN.openCallId, 'opened a new browser tab'),
       respond: {
-        delayMs: 1200,
+        // The clip closes in on the form during this pause, so the viewer sees the field change.
+        delayMs: clipMs(1800),
         reasoning: 'The billing page is in the right tile. I’ll update its email field and leave the form open for review.',
-        stream: { chunkChars: 10, delayMs: 95 },
         toolCalls: [
-          bashToolCall(AgentProvider.CLAUDE_CODE, BROWSER_WORKFLOW_TURN.fillCallId, `leapmux browser fill css=#email ${UPDATED_BILLING_EMAIL}`),
+          describedBashToolCall(AgentProvider.CLAUDE_CODE, BROWSER_WORKFLOW_TURN.fillCallId, `leapmux browser fill css=#email ${UPDATED_BILLING_EMAIL}`, 'Change the billing email'),
         ],
       },
     },
@@ -407,13 +522,13 @@ export function browserTabRules(): MockModelRule[] {
       when: { user: workflowPrompt },
       respond: {
         text: 'I’ll split this tile and open the billing page on the right.',
-        delayMs: 550,
+        delayMs: clipMs(900),
         toolCalls: [
-          bashToolCall(AgentProvider.CLAUDE_CODE, BROWSER_WORKFLOW_TURN.openCallId, [
+          describedBashToolCall(AgentProvider.CLAUDE_CODE, BROWSER_WORKFLOW_TURN.openCallId, [
             'right_tile=$(leapmux tile split self -q)',
             `leapmux browser open --tile "$right_tile" http://localhost:{{port}}${SETTINGS_PAGE_PATH}`,
             'leapmux browser viewport 520x660 --scale 2',
-          ].join(' && ')),
+          ].join(' && '), 'Split the tile and open the billing page'),
         ],
         captures,
       },
@@ -454,129 +569,488 @@ export function browserTabRules(): MockModelRule[] {
 }
 
 /**
- * The mock model rules of the fleet clip. Each rule has the normal priority: a high-priority rule
- * that matches a prompt also takes the title request of that prompt. A rule has no `once`, because
- * the clip runs once for each theme.
+ * The mock model rules of the team clip. Each rule has the normal priority: a high-priority rule that
+ * matches a prompt also takes the title request of that prompt. A rule has no `once`, because the clip
+ * runs once for each theme.
+ *
+ * A turn with tool calls takes several requests, and each later request still holds the prompt. So
+ * the rule of a tool result precedes the rule of the request before it, and the last result comes
+ * first. Every edit applies to the committed text of the main checkout, which each new worktree holds.
  */
-export function fleetRules(repos: FixtureRepos): MockModelRule[] {
-  const [claude, codex, antigravity] = FLEET_AGENTS
-  const earlier = FLEET_AGENTS.map(agent => ({
-    name: `fleet-${agent.key}-earlier`,
-    when: {
-      user: escapeRegExp(agent.earlier.prompt),
-    },
-    respond: {
-      text: agent.earlier.answer,
-      usage: agent.key === 'claude'
-        ? {
-            inputTokens: 48_000,
-            cacheReadTokens: 35_000,
-            outputTokens: 420,
-            contextWindow: 200_000,
-          }
-        : agent.key === 'codex'
-          ? {
-              inputTokens: 82_000,
-              cacheReadTokens: 61_000,
-              outputTokens: 1_180,
-              contextWindow: 200_000,
-            }
-          : {
-              inputTokens: 58_000,
-              cacheReadTokens: 42_000,
-              outputTokens: 760,
-              contextWindow: 1_000_000,
-            },
-      ...(agent.key === 'claude'
-        ? {
-            rateLimits: {
-              type: 'five_hour',
-              status: 'allowed_warning',
-              utilization: 0.78,
-              resetsAt: futureResetAt(2 * 3600),
-            },
-          }
-        : agent.key === 'codex'
-          ? {
-              rateLimits: {
-                type: 'five_hour',
-                status: 'allowed',
-                utilization: 0.62,
-                resetsAt: futureResetAt(3 * 3600),
-              },
-            }
-          : {}),
-    },
-  }))
-  return [
-    ...earlier,
-    // The second request of the Claude Code turn: it holds the tool call of the first answer.
-    // This rule precedes the rule of the prompt, which the second request can match also.
+export function teamRules(repos: Pick<FixtureRepos, 'paymentsMain'>): MockModelRule[] {
+  const workerSummary = TEAM_WORKERS.map((worker) => {
+    const where = worker.worker === undefined
+      ? ''
+      : ` on ${worker.worker}`
+    const agent = { codex: 'Codex', antigravity: 'Antigravity', claude: 'Claude Code' }[worker.key]
+    return `- **${worker.title}** (\`${worker.branch}\`, ${agent}${where}): ${worker.summary}`
+  })
+  const lead: MockModelRule[] = [
     {
-      name: 'fleet-claude-result',
+      name: 'team-lead-earlier',
       when: {
-        userHistory: escapeRegExp(claude.prompt),
-        body: FLEET_READ_CALL_ID,
+        user: escapeRegExp(TEAM_LEAD.earlier.prompt),
+      },
+      respond: {
+        text: TEAM_LEAD.earlier.answer,
+        delayMs: TEAM_LEAD.earlier.durationMs,
+        usage: {
+          inputTokens: 52_000,
+          cacheReadTokens: 38_000,
+          outputTokens: 610,
+          contextWindow: 200_000,
+        },
+      },
+    },
+    {
+      name: 'team-lead-summary',
+      when: {
+        userHistory: escapeRegExp(TEAM_LEAD.prompt),
+        body: TEAM_CALL_IDS.leadWait,
       },
       respond: {
         text: [
-          'The three tests check attempts from zero up. This test covers a negative attempt:',
+          'All three agents finished, each on its own branch:',
           '',
-          '```go',
-          'func TestCalculateBackoffNegativeAttempt(t *testing.T) {',
-          '\tif got := CalculateBackoff(-3); got != baseBackoff {',
-          '\t\tt.Fatalf("CalculateBackoff(-3) = %v, want %v", got, baseBackoff)',
-          '\t}',
-          '}',
-          '```',
+          ...workerSummary,
           '',
-          'It passes against the current code: a negative attempt returns `baseBackoff`, the same as attempt zero.',
+          `Each branch builds, and \`go vet\` reports nothing. ${TEAM_LEAD.marker}`,
         ].join('\n'),
-        delayMs: 3200,
+        delayMs: clipMs(1200),
+        ...clipStream(AgentProvider.CLAUDE_CODE, 12, 110),
       },
     },
     {
-      name: 'fleet-claude',
+      name: 'team-lead-wait',
       when: {
-        user: escapeRegExp(claude.prompt),
+        userHistory: escapeRegExp(TEAM_LEAD.prompt),
+        body: TEAM_CALL_IDS.leadStart,
       },
       respond: {
-        text: 'I will read the existing tests first, so that the new test follows their form.',
+        text: 'All three agents are working. I will wait until each one finishes.',
         toolCalls: [
-          readToolCall(AgentProvider.CLAUDE_CODE, FLEET_READ_CALL_ID, join(repos.wtRetryJitter, 'internal/retry/backoff_test.go')),
+          describedBashToolCall(AgentProvider.CLAUDE_CODE, TEAM_CALL_IDS.leadWait, teamWaitCommand(), 'Wait for the three agents'),
         ],
-        delayMs: 1800,
+        delayMs: clipMs(1100),
       },
     },
     {
-      name: 'fleet-codex',
+      name: 'team-lead',
       when: {
-        user: escapeRegExp(codex.prompt),
+        user: escapeRegExp(TEAM_LEAD.prompt),
       },
       respond: {
-        reasoning: 'Read VerifySignature and its caller before the answer.',
-        text: [
-          '`VerifySignature` returns `false`. It builds `sha256=<hex digest>` from the payload and compares that text with the header through `hmac.Equal`, which reports `false` when the lengths differ.',
-          '',
-          '`HandleWebhook` does not call `VerifySignature` yet: it answers `202 Accepted` for every request. The next step is to read the signature header there, and to answer 401 on a mismatch.',
-        ].join('\n'),
-        delayMs: 1200,
-        stream: { chunkChars: 9, delayMs: 110 },
+        text: 'I will split this tile into a 2x2 grid and start one child agent for each issue, each in its own worktree.',
+        toolCalls: [
+          describedBashToolCall(AgentProvider.CLAUDE_CODE, TEAM_CALL_IDS.leadStart, teamStartScript(), 'Start one agent for each issue'),
+        ],
+        delayMs: clipMs(1800),
+      },
+    },
+  ]
+  const workers = TEAM_WORKERS.flatMap((worker): MockModelRule[] => [
+    {
+      name: `team-${worker.key}-report`,
+      when: {
+        userHistory: escapeRegExp(worker.prompt),
+        body: TEAM_CALL_IDS.workerCheck(worker),
+      },
+      respond: {
+        text: worker.report,
+        delayMs: clipMs(900),
+        ...clipStream(worker.provider, 10, 105),
       },
     },
     {
-      name: 'fleet-antigravity',
+      name: `team-${worker.key}-check`,
       when: {
-        user: escapeRegExp(antigravity.prompt),
+        userHistory: escapeRegExp(worker.prompt),
+        body: TEAM_CALL_IDS.workerEdit(worker),
+      },
+      respond: {
+        toolCalls: [
+          describedBashToolCall(worker.provider, TEAM_CALL_IDS.workerCheck(worker), worker.check, worker.checkDescription),
+        ],
+        delayMs: clipMs(1000),
+      },
+    },
+    {
+      name: `team-${worker.key}`,
+      when: {
+        user: escapeRegExp(worker.prompt),
+      },
+      respond: {
+        ...(worker.reasoning === undefined
+          ? {}
+          : { reasoning: worker.reasoning }),
+        text: worker.lead,
+        toolCalls: [
+          editToolCall(worker.provider, TEAM_CALL_IDS.workerEdit(worker), {
+            path: teamEditPath(repos, worker),
+            before: worker.before,
+            after: worker.after,
+          }),
+        ],
+        delayMs: clipMs(1600),
+        ...clipStream(worker.provider, 9, 80),
+      },
+    },
+  ])
+  return [
+    ...lead,
+    ...workers,
+  ]
+}
+
+/** The webhook handler after the earlier turn of the review clip: it checks the signature with `==`. */
+const REVIEW_WEBHOOK_SIGNED = [
+  'import (',
+  '\t"crypto/hmac"',
+  '\t"crypto/sha256"',
+  '\t"encoding/hex"',
+  '\t"io"',
+  '\t"net/http"',
+  '\t"os"',
+  ')',
+  '',
+  '// VerifySignature reports whether header holds the HMAC-SHA256 of payload under secret.',
+  'func VerifySignature(secret, payload []byte, header string) bool {',
+  '\tmac := hmac.New(sha256.New, secret)',
+  '\tmac.Write(payload)',
+  '\treturn header == "sha256="+hex.EncodeToString(mac.Sum(nil))',
+  '}',
+  '',
+  'func HandleWebhook(w http.ResponseWriter, r *http.Request) {',
+  '\tpayload, err := io.ReadAll(r.Body)',
+  '\tif err != nil || !VerifySignature([]byte(os.Getenv("WEBHOOK_SECRET")), payload, r.Header.Get("X-Signature-256")) {',
+  '\t\tw.WriteHeader(http.StatusUnauthorized)',
+  '\t\treturn',
+  '\t}',
+  '\tw.WriteHeader(http.StatusAccepted)',
+  '}',
+].join('\n')
+
+/** The line of VerifySignature that compares the signatures, which the fix replaces. */
+const REVIEW_COMPARISON_LINE = '\treturn header == "sha256="+hex.EncodeToString(mac.Sum(nil))'
+
+/** The body of VerifySignature, which the reviewer selects by its line numbers and quotes. */
+const REVIEW_QUOTED_LINES = [
+  '\tmac := hmac.New(sha256.New, secret)',
+  '\tmac.Write(payload)',
+  REVIEW_COMPARISON_LINE,
+] as const
+
+/**
+ * The line number of `line` in the handler after the earlier turn. The earlier edit keeps the package
+ * line and the blank line after it, which come before REVIEW_WEBHOOK_SIGNED.
+ */
+function reviewLineNumber(line: string): number {
+  const index = REVIEW_WEBHOOK_SIGNED.split('\n').indexOf(line)
+  if (index < 0)
+    throw new Error(`The reviewed handler has no line ${JSON.stringify(line)}.`)
+  return index + 3
+}
+
+/**
+ * The review clip: an agent added a signature check in an earlier turn. The reviewer drags down the
+ * line numbers of the check in the diff, quotes the lines into the agent's composer with a note, and
+ * the agent fixes the comparison and builds the module. The diff beside the chat follows the file.
+ */
+export const REVIEW_CLIP = {
+  workspaceTitle: 'Webhook review',
+  agentTitle: 'Webhook HMAC',
+  branch: 'webhook-review',
+  file: 'internal/handler/webhook.go',
+  earlier: {
+    prompt: 'Reject a webhook unless its X-Signature-256 header matches an HMAC-SHA256 of the body.',
+    lead: 'I will add `VerifySignature` and call it before `HandleWebhook` accepts a request.',
+    before: afterPackageLine(WEBHOOK_INITIAL),
+    after: REVIEW_WEBHOOK_SIGNED,
+    answer: '`HandleWebhook` now answers `401 Unauthorized` unless `X-Signature-256` matches the HMAC of the body. The module builds, and `go vet` reports nothing.',
+    marker: 'matches the HMAC of the body. The module builds',
+  },
+  /** The lines that the reviewer selects by dragging down their line numbers, and quotes. */
+  quoted: {
+    lines: REVIEW_QUOTED_LINES,
+    firstLine: reviewLineNumber(REVIEW_QUOTED_LINES[0]),
+    lastLine: reviewLineNumber(REVIEW_COMPARISON_LINE),
+  },
+  // The composer edits Markdown, so the note holds no punctuation that Markdown could read as a mark.
+  note: 'Compare in constant time. The string comparison returns at the first byte that differs, so its timing leaks the signature.',
+  fix: {
+    lead: 'I will compare the two signatures with `hmac.Equal`.',
+    reasoning: '`==` on strings stops at the first byte that differs. `hmac.Equal` compares every byte of the two signatures.',
+    before: REVIEW_COMPARISON_LINE,
+    after: [
+      '\texpected := "sha256=" + hex.EncodeToString(mac.Sum(nil))',
+      '\treturn hmac.Equal([]byte(header), []byte(expected))',
+    ].join('\n'),
+    answer: '`VerifySignature` now compares with `hmac.Equal`, which reads every byte, so its timing does not depend on where the signatures differ. The module builds, and `go vet` reports nothing.',
+    marker: 'does not depend on where the signatures differ',
+  },
+  check: 'go build ./... && go vet ./internal/handler/',
+  checkDescription: 'Build the module and vet the handler',
+} as const
+
+const REVIEW_CALL_IDS = {
+  earlierEdit: 'call_review_earlier_edit',
+  earlierCheck: 'call_review_earlier_check',
+  fixEdit: 'call_review_fix_edit',
+  fixCheck: 'call_review_fix_check',
+} as const
+
+/** The path of the review clip's worktree, which the clip creates with git before it opens the agent. */
+export function reviewWorktreePath(repos: Pick<FixtureRepos, 'paymentsMain'>): string {
+  return teamWorktreePath(repos, REVIEW_CLIP.branch)
+}
+
+/** Mock model rules for the two turns of the review clip. A tool result comes before the prompt of its turn. */
+export function reviewRules(repos: Pick<FixtureRepos, 'paymentsMain'>): MockModelRule[] {
+  const path = join(reviewWorktreePath(repos), REVIEW_CLIP.file)
+  const earlier = escapeRegExp(REVIEW_CLIP.earlier.prompt)
+  const note = escapeRegExp(REVIEW_CLIP.note)
+  const check = (id: string) => describedBashToolCall(AgentProvider.CLAUDE_CODE, id, REVIEW_CLIP.check, REVIEW_CLIP.checkDescription)
+  // The latest turn comes first: a request of the fix turn still holds the tool results of the earlier turn.
+  return [
+    {
+      name: 'review-fix-final',
+      when: { userHistory: note, body: REVIEW_CALL_IDS.fixCheck },
+      respond: {
+        text: REVIEW_CLIP.fix.answer,
+        delayMs: clipMs(1100),
+      },
+    },
+    {
+      name: 'review-fix-check',
+      when: { userHistory: note, body: REVIEW_CALL_IDS.fixEdit },
+      respond: {
+        toolCalls: [
+          check(REVIEW_CALL_IDS.fixCheck),
+        ],
+        delayMs: clipMs(900),
+      },
+    },
+    {
+      name: 'review-fix',
+      when: { user: note },
+      respond: {
+        reasoning: REVIEW_CLIP.fix.reasoning,
+        text: REVIEW_CLIP.fix.lead,
+        toolCalls: [
+          editToolCall(AgentProvider.CLAUDE_CODE, REVIEW_CALL_IDS.fixEdit, {
+            path,
+            before: REVIEW_CLIP.fix.before,
+            after: REVIEW_CLIP.fix.after,
+          }),
+        ],
+        delayMs: clipMs(1600),
+      },
+    },
+    {
+      name: 'review-earlier-final',
+      when: { userHistory: earlier, body: REVIEW_CALL_IDS.earlierCheck },
+      respond: { text: REVIEW_CLIP.earlier.answer },
+    },
+    {
+      name: 'review-earlier-check',
+      when: { userHistory: earlier, body: REVIEW_CALL_IDS.earlierEdit },
+      respond: {
+        toolCalls: [
+          check(REVIEW_CALL_IDS.earlierCheck),
+        ],
+      },
+    },
+    {
+      name: 'review-earlier',
+      when: { user: earlier },
+      respond: {
+        text: REVIEW_CLIP.earlier.lead,
+        toolCalls: [
+          editToolCall(AgentProvider.CLAUDE_CODE, REVIEW_CALL_IDS.earlierEdit, {
+            path,
+            before: REVIEW_CLIP.earlier.before,
+            after: REVIEW_CLIP.earlier.after,
+          }),
+        ],
+      },
+    },
+  ]
+}
+
+/**
+ * The phone clip: an agent asks which jitter strategy to use, and the reviewer answers on a phone. The
+ * agent then edits the backoff and builds the module. The question is the first turn, which runs before
+ * the recording, so frame 0 shows the agent waiting for an answer.
+ */
+export const PHONE_CLIP = {
+  workspaceTitle: 'Retry policy',
+  agentTitle: 'Retry jitter',
+  branch: 'retry-policy',
+  file: 'internal/retry/backoff.go',
+  prompt: 'Add jitter to CalculateBackoff. Ask me which strategy to use first.',
+  intro: 'Before I change `CalculateBackoff`, choose the jitter strategy.',
+  question: {
+    header: 'Jitter',
+    question: 'Which jitter strategy should CalculateBackoff use?',
+    options: [
+      { label: 'Full jitter (Recommended)', description: 'A random delay up to the capped exponential ceiling. It spreads retries the most.' },
+      { label: 'Equal jitter', description: 'Half of the delay stays fixed, and the other half is random.' },
+      { label: 'Decorrelated jitter', description: 'Each delay grows from the previous one, up to the cap.' },
+    ],
+  },
+  /** The option that the reviewer taps. */
+  choice: 'Full jitter (Recommended)',
+  lead: 'Full jitter it is. I will draw the delay at random up to the capped ceiling.',
+  check: 'go build ./... && go vet ./internal/retry/',
+  checkDescription: 'Build the module and vet the retry package',
+  // The diagram shows that a phone renders Mermaid too. Top-down, so that it fits a phone's width.
+  answer: [
+    '`CalculateBackoff` now waits a random delay up to the ceiling, which doubles with each attempt up to `30s`. The module builds, and `go vet` reports nothing.',
+    '',
+    '```mermaid',
+    'flowchart TD',
+    '  A["Attempt n fails"] --> B["ceiling = min(150ms × 2ⁿ, 30s)"]',
+    '  B --> C["Wait a random delay up to the ceiling"]',
+    '  C --> D["Retry"]',
+    '```',
+  ].join('\n'),
+  marker: 'The module builds, and',
+} as const
+
+const PHONE_CALL_IDS = {
+  ask: 'call_phone_ask_jitter',
+  edit: 'call_phone_edit_backoff',
+  check: 'call_phone_check_retry',
+} as const
+
+/** The path of the phone clip's worktree, which the clip creates with git before it opens the agent. */
+export function phoneWorktreePath(repos: Pick<FixtureRepos, 'paymentsMain'>): string {
+  return teamWorktreePath(repos, PHONE_CLIP.branch)
+}
+
+/** Mock model rules for the phone clip. A tool result comes before the request that made its call. */
+export function phoneRules(repos: Pick<FixtureRepos, 'paymentsMain'>): MockModelRule[] {
+  const prompt = escapeRegExp(PHONE_CLIP.prompt)
+  return [
+    {
+      name: 'phone-final',
+      when: { userHistory: prompt, body: PHONE_CALL_IDS.check },
+      respond: {
+        text: PHONE_CLIP.answer,
+        delayMs: clipMs(1000),
+      },
+    },
+    {
+      name: 'phone-check',
+      when: { userHistory: prompt, body: PHONE_CALL_IDS.edit },
+      respond: {
+        toolCalls: [
+          describedBashToolCall(AgentProvider.CLAUDE_CODE, PHONE_CALL_IDS.check, PHONE_CLIP.check, PHONE_CLIP.checkDescription),
+        ],
+        delayMs: clipMs(900),
+      },
+    },
+    {
+      name: 'phone-edit',
+      when: {
+        userHistory: prompt,
+        body: [
+          PHONE_CALL_IDS.ask,
+          escapeRegExp(PHONE_CLIP.choice),
+        ],
+      },
+      respond: {
+        text: PHONE_CLIP.lead,
+        toolCalls: [
+          editToolCall(AgentProvider.CLAUDE_CODE, PHONE_CALL_IDS.edit, {
+            path: join(phoneWorktreePath(repos), PHONE_CLIP.file),
+            before: BACKOFF_OLD_SNIPPET,
+            after: BACKOFF_NEW_SNIPPET,
+          }),
+        ],
+        delayMs: clipMs(1400),
+      },
+    },
+    {
+      name: 'phone-ask',
+      when: { user: prompt },
+      respond: {
+        text: PHONE_CLIP.intro,
+        toolCalls: [
+          askUserQuestionToolCall(AgentProvider.CLAUDE_CODE, PHONE_CALL_IDS.ask, [
+            {
+              header: PHONE_CLIP.question.header,
+              question: PHONE_CLIP.question.question,
+              options: PHONE_CLIP.question.options.map(option => ({ ...option })),
+            },
+          ]),
+        ],
+      },
+    },
+  ]
+}
+
+/**
+ * The prompt that the input-queue clip queues, moves, edits, and steers into the running turn, and the
+ * words that its edit adds.
+ */
+export const QUEUE_CLIP = {
+  prompt: 'Verify zero allocations under -race before merging.',
+  edit: ' Then update the benchmark table in README.md.',
+} as const
+
+/** The prompt that starts the held turn of the input-queue screenshots and clip (prepareActiveInputQueue). */
+export const QUEUE_HOLD_PROMPT = 'Run the retry stress benchmark across 16 goroutines and report any allocations.'
+
+/**
+ * How a held answer of the input queue streams: one character every 1.5 seconds, so an answer of 600
+ * characters keeps its turn running for 15 minutes. The queue behind a running turn stays as it is, for
+ * the screenshots and for both takes of the clip.
+ *
+ * A silent hold cannot do this. A delay or a gate sends no byte until it ends, and Claude Code abandons
+ * a request that sends no byte for a few minutes and asks again: the retry finds no scripted answer, and
+ * the failed turn changes the queue. A stream sends a byte every 1.5 seconds, so no request goes silent.
+ */
+const HELD_ANSWER_STREAM = { chunkChars: 1, delayMs: 1500 } as const
+
+/** The rules of the held turn and of the prompt that the input-queue clip steers into it. */
+export function queueClipRules(): MockModelRule[] {
+  return [
+    {
+      // Every agent that starts the held turn gets it: the input-queue screenshots and each take of the clip.
+      name: 'input-queue-hold',
+      priority: 'high',
+      when: {
+        user: escapeRegExp(QUEUE_HOLD_PROMPT),
       },
       respond: {
         text: [
-          'Yes, on this branch. `Valid` holds the read lock while it reads both fields, so it never sees a new `value` with an old `expiresAt`.',
-          '',
-          'One gap remains. The code that stores a new token must take the write lock with `c.mu.Lock()`, and this package has no such function yet. I recommend a `Store(value string, expiresAt time.Time)` method that owns that lock.',
-        ].join('\n'),
-        delayMs: 900,
-        stream: { chunkChars: 9, delayMs: 120 },
+          'Completed the 16-goroutine retry stress benchmark with zero heap allocations.',
+          '`BenchmarkRetryStress-16` ran 4.1 million iterations at 287 ns/op, 0 B/op, and 0 allocs/op.',
+          '`CalculateBackoff` stays free of allocations under contention, because the jitter draws from the',
+          'ChaCha8 source of `math/rand/v2` for each goroutine, and the capped exponent keeps every shift inside',
+          'one machine word. The race detector reported nothing across 32 runs, and the p99 latency of a call',
+          'stayed under 1.2 µs at every level of `GOMAXPROCS` from 1 to 16.',
+        ].join(' '),
+        stream: HELD_ANSWER_STREAM,
+      },
+    },
+    {
+      // Claude Code reads a steer when the held answer ends, in the next request of the same turn.
+      name: 'input-queue-steer-hold',
+      priority: 'high',
+      when: {
+        user: escapeRegExp(QUEUE_CLIP.prompt),
+      },
+      respond: {
+        text: [
+          'Verified zero allocations under `-race`: every benchmark of the retry package reports 0 allocs/op,',
+          'and the race detector reported nothing across 32 runs of 16 goroutines each. Next, I will update',
+          'the benchmark table in `README.md` with the numbers of this run: 287 ns/op for `CalculateBackoff`,',
+          '0 B/op, and the p99 latency of 1.2 µs, with one row for each level of `GOMAXPROCS` from 1 to 16, so',
+          'that the table states the machine, the Go version, and the flags of the run beside the numbers.',
+        ].join(' '),
+        stream: HELD_ANSWER_STREAM,
       },
     },
   ]
@@ -789,7 +1263,7 @@ export const TRANSCRIPT_NAV_NEW_TURN = {
 } as const
 
 /** Mock model rules answering TRANSCRIPT_NAV_TURNS and TRANSCRIPT_NAV_NEW_TURN cleanly across both themes. */
-export function transcriptNavRules(repos: FixtureRepos): MockModelRule[] {
+export function transcriptNavRules(): MockModelRule[] {
   const rules: MockModelRule[] = [
     {
       name: 'transcript-nav-compact-summary',
@@ -845,15 +1319,16 @@ export function transcriptNavRules(repos: FixtureRepos): MockModelRule[] {
         })
         break
       case 'failed-tool':
-        // Match both the tool_use_id and the Read error text strictly on the final user
+        // Match both the tool_use_id and the shell's error text strictly on the final user
         // message so each follow-up rule matches only its own tool_result without relying
-        // on whole-body matching or declaration order.
+        // on whole-body matching or declaration order. The command reads the file by its
+        // relative path, so its error names no directory of the machine that runs the agent.
         failedToolResultRules.push({
           name: `transcript-nav-turn-${num}-result`,
           when: {
             lastMessage: {
               role: 'user',
-              text: [step.toolCallId, 'File does not exist'],
+              text: [step.toolCallId, 'No such file or directory'],
             },
           },
           respond: { text: step.answer },
@@ -861,10 +1336,11 @@ export function transcriptNavRules(repos: FixtureRepos): MockModelRule[] {
         pushTurnRule(`transcript-nav-turn-${num}-call`, step.prompt, {
           text: step.preToolText,
           toolCalls: [
-            readToolCall(
+            describedBashToolCall(
               AgentProvider.CLAUDE_CODE,
               step.toolCallId,
-              join(repos.wtRetryJitter, step.missingRelPath),
+              `cat ${step.missingRelPath}`,
+              `Read ${step.missingRelPath}`,
             ),
           ],
         })

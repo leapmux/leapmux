@@ -190,7 +190,9 @@ type tileMakeGridResult struct {
 	TabsMoved                  int      `json:"tabs_moved"`
 }
 
-func (r tileMakeGridResult) QuietLines() []string { return []string{r.GridTileID} }
+// QuietLines prints the cells, one per line in row-major order: a script makes a grid to put
+// something in each cell. The first cell holds the tabs of the tile that became the grid.
+func (r tileMakeGridResult) QuietLines() []string { return r.LeafTileIDs }
 
 type tileRemoveGridResult struct {
 	bulkTabCloseReview

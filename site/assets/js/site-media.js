@@ -106,6 +106,25 @@ import { chooseClipSource } from './lib/clip-source.mjs';
     tab.style.setProperty('--lm-scene-progress', clamped.toFixed(4));
   }
 
+  // Each clip ends with a crossfade back to its first frame, so that a loop
+  // restarts without a jump. The crossfade blends the last frame into the
+  // first, so a scene that plays once ends where the crossfade starts. Returns
+  // that time in seconds, the duration for a clip without a crossfade, or 0
+  // before the metadata is ready.
+  function playOnceEnd(video) {
+    const duration = video.duration;
+    if (!(duration > 0) || !Number.isFinite(duration)) return 0;
+    const tailSec = Number(video.dataset.loopTailMs) / 1000;
+    return tailSec > 0 && tailSec < duration ? duration - tailSec : duration;
+  }
+
+  // Whether a scene that plays once has nothing left to show: it ended, or it
+  // reached the crossfade.
+  function finishedPlayingOnce(video) {
+    const end = playOnceEnd(video);
+    return video.ended || (end > 0 && video.currentTime >= end);
+  }
+
   function syncVideo(video, visible, restart, options) {
     const matchesTheme = (video.dataset.themeVariant === 'dark') === isDarkTheme();
     const reduced = isReducedMotion();
@@ -122,6 +141,10 @@ import { chooseClipSource } from './lib/clip-source.mjs';
       if (reduced) {
         showControls(video);
         video.pause();
+        return;
+      }
+      if (autoCycle && !restart && video.dataset.videoRole === 'scene' && finishedPlayingOnce(video)) {
+        // The scene played once and holds its last frame until the next scene opens.
         return;
       }
       video.controls = false;
@@ -283,11 +306,14 @@ import { chooseClipSource } from './lib/clip-source.mjs';
         const activeTab = tabs[idx];
         const video = activeSceneVideo();
         if (!activeTab || !video) return;
-        const ratio = video.ended
-          ? 1
-          : video.duration > 0 && Number.isFinite(video.duration)
-            ? video.currentTime / video.duration
-            : 0;
+        if (!video.ended && finishedPlayingOnce(video)) {
+          // The clip reached its crossfade. Hold its last frame for the slide.
+          video.pause();
+          completeScene(video);
+          return;
+        }
+        const end = playOnceEnd(video);
+        const ratio = video.ended ? 1 : end > 0 ? video.currentTime / end : 0;
         setTabProgress(activeTab, ratio);
         if (!video.paused && !video.ended && typeof requestAnimationFrame === 'function') {
           progressRaf = requestAnimationFrame(tickProgress);
@@ -410,6 +436,16 @@ import { chooseClipSource } from './lib/clip-source.mjs';
         }, AUTO_ADVANCE_DELAY_MS);
       };
 
+      // The active clip finished playing once: fill its progress and advance.
+      const completeScene = (video) => {
+        if (isAutoCycling()) {
+          const activeTab = tabs[activeIndex()];
+          if (activeTab) setTabProgress(activeTab, 1);
+        }
+        if (!autoCycle || video.controls || isReducedMotion()) return;
+        scheduleAdvance();
+      };
+
       sceneControllers.set(root, {
         isAutoCycling,
         stopAutoCycle,
@@ -452,12 +488,7 @@ import { chooseClipSource } from './lib/clip-source.mjs';
         video.addEventListener('emptied', updateIfActive);
         video.addEventListener('ended', () => {
           if (!isCurrentActiveVideo()) return;
-          if (isAutoCycling()) {
-            const activeTab = tabs[activeIndex()];
-            if (activeTab) setTabProgress(activeTab, 1);
-          }
-          if (!autoCycle || video.controls || isReducedMotion()) return;
-          scheduleAdvance();
+          completeScene(video);
         });
       });
 
@@ -467,7 +498,7 @@ import { chooseClipSource } from './lib/clip-source.mjs';
         if (!inClip || !autoCycle) return;
         stopAutoCycle();
         const video = activeSceneVideo();
-        if (video && video.ended && !isReducedMotion()) {
+        if (video && video.paused && finishedPlayingOnce(video) && !isReducedMotion()) {
           try {
             video.currentTime = 0;
           } catch {

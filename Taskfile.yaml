@@ -956,7 +956,7 @@ tasks:
   build-backend:
     desc: Build backend
     deps: [prepare-backend]
-    sources:
+    sources: &build_backend_sources
       - go.work.sum
       - versions.env
       - scripts/task-state.mjs
@@ -1036,6 +1036,29 @@ tasks:
         export CGO_ENABLED=0
         export GOOS={{.GOOS | default "linux" | shellQuote}} GOARCH={{.GOARCH | default "amd64" | shellQuote}}
         cd backend && go build -ldflags {{printf "-s -w %s" .VERSION_LDFLAGS | shellQuote}} -o ../leapmux ./cmd/leapmux
+      - *record_artifacts
+
+  build-backend-linux:
+    desc: Build the backend for Linux on the host's CPU architecture, which the SSH host of the site media runs
+    deps: [prepare-backend]
+    sources: *build_backend_sources
+    vars:
+      GO_CONTEXT:
+        sh: *go_context_command
+      CACHE_CONTEXT: '{{.BUILD_CONTEXT}}/{{.GO_CONTEXT}}'
+      OUTPUTS: &outputs_build_backend_linux
+        - .tmp/site-media/leapmux-linux
+    generates: *outputs_build_backend_linux
+    status: *artifact_status
+    cmds:
+      - *forget_artifacts
+      - mkdir -p .tmp/site-media
+      # Docker runs Linux on the host's own CPU architecture, so the host architecture matches the SSH host's.
+      - |
+        export CGO_ENABLED=0 GOOS=linux
+        GOARCH="$(go env GOHOSTARCH)"
+        export GOARCH
+        cd backend && go build -ldflags {{printf "-s -w %s" .VERSION_LDFLAGS | shellQuote}} -o ../.tmp/site-media/leapmux-linux ./cmd/leapmux
       - *record_artifacts
 
   build-desktop:
@@ -2490,7 +2513,7 @@ tasks:
 
   generate-site-media:
     desc: Regenerate deterministic light and dark documentation screenshots and clips (pass `-- <targets>` or `-- --list` to filter)
-    deps: [build-backend, install-frontend-deps]
+    deps: [build-backend, build-backend-linux, install-frontend-deps]
     cmds:
       # Run explicitly when the UI or screenshot fixtures change. Do not attach
       # to `task site`, so CI and Cloudflare deploys stay fast and Chromium-free.

@@ -1,6 +1,6 @@
 import type { JSX } from 'solid-js'
 import type { MergedTimeSeriesBucket, TokenBucketTotals } from '~/lib/usageAggregation'
-import { createMemo, createSignal, For, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, Index, on, onCleanup, Show } from 'solid-js'
 import { Tooltip } from '~/components/common/Tooltip'
 import { formatShortMonthDay, formatUsdMicros } from '~/lib/usageAggregation'
 import { formatCompactTokens } from './UsageQuotaMeter'
@@ -127,6 +127,19 @@ function formatAxisValue(value: number, metric: UsageChartMetric): string {
   return formatCompactTokens(value)
 }
 
+/**
+ * The transform that draws a segment spanning [y, y + height]: the plot's full height, scaled about
+ * the baseline and moved up. A CSS transition on `transform` then animates a change of either, and
+ * every engine applies it to SVG, WebKit in the desktop shell included. A transition of the `y` and
+ * `height` attributes themselves does not work in every engine.
+ */
+function segmentTransform(y: number, height: number): string {
+  return `translateY(${y + height - PLOT_BOTTOM}px) scaleY(${height / PLOT_HEIGHT})`
+}
+
+/** A segment collapsed onto the baseline, where the bars grow from. */
+const COLLAPSED_SEGMENT = 'translateY(0px) scaleY(0)'
+
 function shortBucketLabel(bucket: MergedTimeSeriesBucket, granularity: 'day' | 'hour'): string {
   if (granularity === 'hour')
     return bucket.label.slice(0, 5)
@@ -157,6 +170,26 @@ export function UsageStackedChart(props: UsageStackedChartProps): JSX.Element {
       return next
     })
   }
+
+  // The bars grow from the baseline when the chart first has data. The first of two frames paints
+  // them collapsed, so the change after it transitions.
+  const [grown, setGrown] = createSignal(false)
+  createEffect(on(() => props.timeSeries.length > 0, (hasData) => {
+    if (!hasData) {
+      setGrown(false)
+      return
+    }
+    // Declared before the first request: an animation frame may run its callback at once, as in a
+    // test, and the callback assigns this variable.
+    let frame: number | undefined
+    frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => setGrown(true))
+    })
+    onCleanup(() => {
+      if (frame !== undefined)
+        cancelAnimationFrame(frame)
+    })
+  }))
 
   const computed = createMemo(() => {
     const hidden = hiddenSet()
@@ -334,41 +367,53 @@ export function UsageStackedChart(props: UsageStackedChartProps): JSX.Element {
               {formatAxisValue(0, props.metric)}
             </text>
 
-            {/* Stacked bars */}
+            {/*
+              Stacked bars. Index, not For: the memo builds new bar objects on every change, and a
+              For keyed on them would replace every element, so no transition could run. By
+              position, a column keeps its elements, and a series toggle or a rescale animates.
+            */}
             <g data-testid="usage-chart-bars">
-              <For each={computed().bars}>
+              <Index each={computed().bars}>
                 {(bar, colIdx) => (
-                  <g data-col={colIdx()}>
-                    <For each={bar.rects}>
+                  <g data-col={colIdx}>
+                    <Index each={bar().rects}>
                       {rect => (
                         <rect
-                          data-series-rect={rect.key}
-                          x={rect.x}
-                          y={rect.y}
-                          width={rect.width}
-                          height={rect.height}
-                          rx={(rect.key === 'cacheRead' || rect.key === 'cost') && rect.height > 2
+                          class={styles.chartSegment}
+                          data-series-rect={rect().key}
+                          data-height={rect().height}
+                          x={rect().x}
+                          y={PLOT_TOP}
+                          width={rect().width}
+                          height={PLOT_HEIGHT}
+                          rx={(rect().key === 'cacheRead' || rect().key === 'cost') && rect().height > 2
                             ? 2
                             : 0}
-                          fill={rect.color}
-                          opacity={rect.opacity}
+                          fill={rect().color}
+                          opacity={rect().opacity}
+                          style={{
+                            'transform': grown()
+                              ? segmentTransform(rect().y, rect().height)
+                              : COLLAPSED_SEGMENT,
+                            'transform-origin': `0 ${PLOT_BOTTOM}px`,
+                          }}
                         />
                       )}
-                    </For>
-                    <Show when={bar.showLabel}>
+                    </Index>
+                    <Show when={bar().showLabel}>
                       <text
-                        x={bar.centerX}
+                        x={bar().centerX}
                         y={PLOT_BOTTOM + 18}
                         text-anchor="middle"
                         fill="var(--muted-foreground)"
                         font-size="10"
                       >
-                        {bar.shortLabel}
+                        {bar().shortLabel}
                       </text>
                     </Show>
                   </g>
                 )}
-              </For>
+              </Index>
             </g>
           </svg>
 
@@ -377,17 +422,17 @@ export function UsageStackedChart(props: UsageStackedChartProps): JSX.Element {
             class={styles.chartHitOverlay}
             style={{ 'grid-template-columns': `repeat(${computed().bars.length}, minmax(0, 1fr))` }}
           >
-            <For each={computed().bars}>
+            <Index each={computed().bars}>
               {bar => (
-                <Tooltip text={buildBucketTooltip(bar.bucket)}>
+                <Tooltip text={buildBucketTooltip(bar().bucket)}>
                   <button
                     type="button"
                     class={styles.chartHitCol}
-                    aria-label={buildBucketTooltip(bar.bucket)}
+                    aria-label={buildBucketTooltip(bar().bucket)}
                   />
                 </Tooltip>
               )}
-            </For>
+            </Index>
           </div>
         </div>
       </Show>

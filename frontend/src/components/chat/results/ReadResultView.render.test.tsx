@@ -1333,24 +1333,34 @@ describe('ReadResultView', () => {
         expect(view.container.querySelectorAll('[data-gutter]')).toHaveLength(4)
       })
 
+      // The toolbar anchors at the line number where the gesture ended. The box of the whole line ends
+      // at the right edge of the view, far from the pointer.
       const gutters = view.container.querySelectorAll<HTMLElement>('[data-gutter]')
-      const plainLine2 = view.container.querySelector<HTMLElement>('[data-plain-line][data-line-num="2"]')!
-      plainLine2.getBoundingClientRect = () => new DOMRect(10, 40, 200, 20)
+      gutters[1]!.getBoundingClientRect = () => new DOMRect(10, 40, 24, 20)
+      gutters[3]!.getBoundingClientRect = () => new DOMRect(10, 80, 24, 20)
       const plainLine4 = view.container.querySelector<HTMLElement>('[data-plain-line][data-line-num="4"]')!
       plainLine4.getBoundingClientRect = () => new DOMRect(10, 80, 200, 20)
 
       // Click line 2.
       fireEvent.click(gutters[1]!)
       expect(onUserSelectLines).toHaveBeenLastCalledWith({ startLine: 2, endLine: 2 }, expect.any(Function))
-      expect(latestAnchorRect?.()?.top).toBe(40)
+      expect(latestAnchorRect?.()).toMatchObject({ top: 40, right: 34 })
       expect(window.getSelection()?.isCollapsed ?? true).toBe(true)
 
       // Shift+click line 4 extends range to 2..4.
       fireEvent.click(gutters[3]!, { shiftKey: true })
       expect(onUserSelectLines).toHaveBeenLastCalledWith({ startLine: 2, endLine: 4 }, expect.any(Function))
-      expect(latestAnchorRect?.()?.top).toBe(80)
+      expect(latestAnchorRect?.()).toMatchObject({ top: 80, right: 34 })
+
+      // Shift+click line 2 shrinks the range to 2..2 from the anchor, and anchors at the clicked line.
+      fireEvent.click(gutters[3]!)
+      fireEvent.click(gutters[1]!, { shiftKey: true })
+      expect(onUserSelectLines).toHaveBeenLastCalledWith({ startLine: 2, endLine: 4 }, expect.any(Function))
+      expect(latestAnchorRect?.()?.top).toBe(40)
 
       // Release Pierre postRender so Plain swaps out for Shadow DOM Pierre; dynamic anchorRect stays live.
+      fireEvent.click(gutters[1]!)
+      fireEvent.click(gutters[3]!, { shiftKey: true })
       paints.release()
       await settleWorkerReplies()
       await waitFor(() => {
@@ -1359,6 +1369,9 @@ describe('ReadResultView', () => {
       })
       const pierreLine4 = queryComposed(view.container, '[data-line][data-line-num="4"]') as HTMLElement
       pierreLine4.getBoundingClientRect = () => new DOMRect(12, 92, 220, 20)
+      const pierreGutter4 = queryComposed(view.container, '[data-column-number="4"]') as HTMLElement | null
+      if (pierreGutter4)
+        pierreGutter4.getBoundingClientRect = () => new DOMRect(12, 92, 24, 20)
       expect(latestAnchorRect?.()?.top).toBe(92)
 
       // Re-click sole selected line in Plain clears to null.

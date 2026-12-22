@@ -11,6 +11,7 @@ import { INPUT_OR_EDITABLE_SELECTOR } from '~/lib/textInputBehavior'
 import {
   paragraphRangeAt,
   pointIsInsideSelection,
+  SELECTION_REACH_PX,
   selectionInside,
   wordRangeAt,
 } from '~/lib/textSelection'
@@ -20,18 +21,35 @@ import { motion } from '~/styles/tokens'
  * Double tap selects the word, triple tap selects the paragraph — the mouse's
  * two selection defaults, given to a finger.
  *
- * A pointing device gets both for free: every engine selects a word on the
- * second click and a paragraph on the third. A finger gets neither. What it gets
+ * A pointing device has both already: every engine selects a word on the second
+ * click and a paragraph on the third. A finger gets neither. What it gets
  * instead is a long press, which raises the platform's own selection handles —
  * and on the chat rows this app takes that press for the message menu, so touch
  * had no way to select part of a message at all. This gesture is the way back.
  *
- * ## Touch only, decided per press
+ * ## Touch, decided per press
  *
- * `pointerType === 'touch'` is the whole gate. It is MEASURED from the input
- * that arrived rather than inferred from the device, so a hybrid laptop keeps
- * its native double-click on the mouse and gains this on the screen, and neither
- * one has to guess what `(pointer: coarse)` means for a machine that has both.
+ * `pointerType === 'touch'` is the whole gate for the taps. It is MEASURED from
+ * the input that arrived rather than inferred from the device, so a hybrid
+ * laptop keeps its native double-click on the mouse and gains this on the
+ * screen, and neither one has to guess what `(pointer: coarse)` means for a
+ * machine that has both.
+ *
+ * ## The mouse's third click
+ *
+ * The one mouse input this module takes. An engine's own triple-click selects
+ * the paragraph AND what follows it up to the next block it can place a caret
+ * in. Measured in Chromium and in WebKit, which the desktop shell runs: a
+ * triple-click on the last paragraph of a chat message ended the range in the
+ * row's footer, so Copy took the timestamp too, and in the desktop shell it was
+ * seen to run into the next row.
+ *
+ * So a `mousedown` whose `detail` is 3 or more has its default refused, and the
+ * paragraph a triple tap would select takes its place: one definition of a
+ * paragraph for both pointers. The cost is the engine's triple-click-and-drag,
+ * which extended the selection by whole paragraphs and now extends nothing. A
+ * press where the platform reports no caret keeps its default, because refusing
+ * it would leave the click selecting nothing at all.
  *
  * ## Giving the text back
  *
@@ -43,11 +61,21 @@ import { motion } from '~/styles/tokens'
  * as nothing.
  *
  * So the gesture LIFTS the suppression, on the elements that declare it, for
- * exactly as long as the selection it made stays alive. It is put back on the
+ * exactly as long as the selection it made stays alive. It is put back by the
  * next press that starts something new, and by the `selectionchange` that
  * reports the selection gone — whichever comes first. The row therefore has its
  * `user-select: none` back before any press can be held long enough to raise a
  * callout, which is what keeps the long press the menu's.
+ *
+ * ## A scroll is not something new
+ *
+ * A press away from the highlight may start a scroll, and a reader scrolls to
+ * see the rest of what they selected. So that press only ARMS the drop. Travel
+ * past the slop, or a `pointercancel` from a browser that took the touch for
+ * its own scroll, disarms it. A release carries it out at once, because a tap
+ * away from the highlight is how every platform dismisses a selection. A finger
+ * that stays still carries it out after {@link STILL_PRESS_DROP_MS}, early
+ * enough to keep the long press the menu's.
  *
  * ## A live selection owns the finger
  *
@@ -125,17 +153,15 @@ export const MULTI_TAP_MS = 400
 export const MULTI_TAP_RADIUS_PX = 24
 
 /**
- * How far outside the highlight a finger still counts as reaching FOR it.
+ * How long a finger that lands away from the highlight must stay still before
+ * it takes the selection away. See "A scroll is not something new" above.
  *
- * The platform draws its selection handles at the edges of the highlight and
- * below its last line, so a finger going for one lands outside every rect the
- * selection reports. About a fingertip's radius, which is what that reach costs.
- *
- * The same value as {@link MULTI_TAP_RADIUS_PX} today and for a different
- * reason: that one is how far a finger drifts coming back to the same word.
- * Neither should be derived from the other.
+ * Half of `motion.longPress`, because the drop must put the row's
+ * `user-select: none` back before the press is held long enough for the message
+ * menu, or for the platform's callout, which fires at about the same time. A
+ * scroll crosses `PRESS_SLOP_PX` in a few frames, well inside this window.
  */
-const SELECTION_REACH_PX = 24
+const STILL_PRESS_DROP_MS = motion.longPress / 2
 
 /**
  * How long the guard against the synthesized `mousedown` stays armed.
@@ -176,6 +202,21 @@ function composedParentElement(el: Element): Element | null {
   if (isShadowRoot(parent))
     return parent.host
   return null
+}
+
+/**
+ * The deepest element an event reached, inside open shadow roots too.
+ *
+ * `composedPath()[0]` and not `target`, because an event out of a shadow root is
+ * retargeted to its host, and the code blocks render inside one.
+ */
+function composedTargetElement(e: Event): Element | null {
+  const raw = e.composedPath?.()[0] ?? e.target
+  return raw instanceof Element
+    ? raw
+    : raw instanceof Node
+      ? raw.parentElement
+      : null
 }
 
 function pressBelongsToEmbeddedUi(target: Element, root: Element): boolean {
@@ -398,6 +439,10 @@ export function attachTapSelect(root: HTMLElement, opts: TapSelectOptions): () =
   const lifted: { el: HTMLElement, userSelect: string, webkitUserSelect: string }[] = []
   /** Disarms the guard against the synthesized `mousedown`. A no-op when none is armed. */
   let disarmCompatMouse: () => void = () => {}
+  /** The drop a press away from the highlight armed. `undefined` when none is armed. */
+  let dropTimer: ReturnType<typeof setTimeout> | undefined
+  /** The `pointerType` of the last press in the region, to tell a mouse press from the one a touch synthesizes. */
+  let lastPressPointerType = ''
 
   /**
    * Let `from` and its ancestors up to `root` be selected again.
@@ -457,6 +502,25 @@ export function attachTapSelect(root: HTMLElement, opts: TapSelectOptions): () =
     restoreLift(0)
   }
 
+  /** Take the selection away once the press that armed the drop turns out to be no scroll. */
+  function armDrop() {
+    disarmDrop()
+    dropTimer = setTimeout(carryOutDrop, STILL_PRESS_DROP_MS)
+  }
+
+  function disarmDrop() {
+    clearTimeout(dropTimer)
+    dropTimer = undefined
+  }
+
+  /** Carry out an armed drop now. A no-op when none is armed. */
+  function carryOutDrop() {
+    if (dropTimer === undefined)
+      return
+    disarmDrop()
+    dropSelection()
+  }
+
   /** Put back everything lifted from `first` onward. `restoreLift(0)` puts back all of it. */
   function restoreLift(first: number) {
     for (const entry of lifted.splice(first)) {
@@ -497,6 +561,9 @@ export function attachTapSelect(root: HTMLElement, opts: TapSelectOptions): () =
 
   /**
    * Select the word or the paragraph at a point. Reports whether it found one.
+   *
+   * The caller decides what guards the selection afterwards: a tap is followed
+   * by the `mousedown` it synthesizes, and a mouse press refuses its own.
    *
    * The lift runs from the CARET's parent and not from the element the press
    * landed on, which is a smaller chain and the only one that matters: the
@@ -545,7 +612,6 @@ export function attachTapSelect(root: HTMLElement, opts: TapSelectOptions): () =
       selection.removeAllRanges()
       selection.addRange(range)
     }
-    guardCompatMouse()
     return true
   }
 
@@ -581,14 +647,10 @@ export function attachTapSelect(root: HTMLElement, opts: TapSelectOptions): () =
   }
 
   const onPointerDown = (e: PointerEvent) => {
+    lastPressPointerType = e.pointerType
     if (e.pointerType !== 'touch' || !e.isPrimary || e.button !== 0)
       return
-    const rawTarget = e.composedPath?.()[0] ?? e.target
-    const target = rawTarget instanceof Element
-      ? rawTarget
-      : rawTarget instanceof Node
-        ? rawTarget.parentElement
-        : null
+    const target = composedTargetElement(e)
     if (!target || !composedContains(root, target) || pressBelongsToEmbeddedUi(target, root)) {
       // The press belongs to something else on the surface. It is not a tap of
       // this sequence, and it ends the sequence rather than interrupting it.
@@ -605,10 +667,10 @@ export function attachTapSelect(root: HTMLElement, opts: TapSelectOptions): () =
       tapCount = 0
       // A finger landing on or near the highlight is reaching for it — the
       // platform's selection handles, or the popover beside them. Anywhere else
-      // starts something new, and the row takes its `user-select: none` back
-      // now, while the press is still too young to have raised a callout.
+      // may start something new, or may be a scroll. See "A scroll is not
+      // something new" in the module doc.
       if (!pointIsInsideSelection(e.clientX, e.clientY, SELECTION_REACH_PX))
-        dropSelection()
+        armDrop()
     }
 
     pointerId = e.pointerId
@@ -623,8 +685,10 @@ export function attachTapSelect(root: HTMLElement, opts: TapSelectOptions): () =
   function onPointerMove(e: PointerEvent) {
     if (pointerId === null || e.pointerId !== pointerId || moved)
       return
-    if (Math.hypot(e.clientX - startX, e.clientY - startY) > PRESS_SLOP_PX)
+    if (Math.hypot(e.clientX - startX, e.clientY - startY) > PRESS_SLOP_PX) {
       moved = true
+      disarmDrop()
+    }
   }
 
   function onPointerUp(e: PointerEvent) {
@@ -632,6 +696,10 @@ export function attachTapSelect(root: HTMLElement, opts: TapSelectOptions): () =
       return
     const target = pressTarget
     endPress()
+    // A release that never travelled is a tap or a hold away from the
+    // highlight. Either one ends the selection, now if the timer has not yet.
+    if (!moved)
+      carryOutDrop()
     const releasedAt = monotonicNow()
     if (moved || releasedAt - pressedAt >= TAP_MAX_MS) {
       // A scroll, a drag, a fling, or a hold the message menu already claimed.
@@ -652,16 +720,43 @@ export function attachTapSelect(root: HTMLElement, opts: TapSelectOptions): () =
     const granularity: TapSelectGranularity = tapCount === 2
       ? 'word'
       : 'paragraph'
-    if (selectAt(startX, startY, granularity, target))
+    if (selectAt(startX, startY, granularity, target)) {
+      guardCompatMouse()
       opts.onSelect?.(granularity)
+    }
   }
 
   function onPointerCancel(e: PointerEvent) {
     if (pointerId === null || e.pointerId !== pointerId)
       return
-    // The browser took the touch for a scroll. No release follows.
+    // The browser took the touch for a scroll. No release follows, and the
+    // selection stays for the reader who scrolled to see the rest of it.
     endPress()
+    disarmDrop()
     tapCount = 0
+  }
+
+  /**
+   * Refuse the default of a mouse triple-click, and select the paragraph that a
+   * triple tap would. See "The mouse's third click" in the module doc.
+   *
+   * No guard follows the selection, unlike a tap's: this press refuses its own
+   * default, and the guard would eat the NEXT mouse press, which is a real one.
+   *
+   * Only a press whose `pointerdown` came from a mouse. Chromium synthesizes a
+   * `mousedown` for a touch and numbers it with the taps before it, so a long
+   * press after a double tap arrives as a third click.
+   */
+  const onMouseDown = (e: MouseEvent) => {
+    if (e.button !== 0 || e.detail < 3 || e.defaultPrevented || lastPressPointerType !== 'mouse')
+      return
+    const target = composedTargetElement(e)
+    if (!target || !composedContains(root, target) || pressBelongsToEmbeddedUi(target, root))
+      return
+    if (!selectAt(e.clientX, e.clientY, 'paragraph', target))
+      return
+    e.preventDefault()
+    opts.onSelect?.('paragraph')
   }
 
   /**
@@ -678,12 +773,15 @@ export function attachTapSelect(root: HTMLElement, opts: TapSelectOptions): () =
   }
 
   root.addEventListener('pointerdown', onPointerDown)
+  root.addEventListener('mousedown', onMouseDown)
   document.addEventListener('selectionchange', onSelectionChange)
 
   return () => {
     root.removeEventListener('pointerdown', onPointerDown)
+    root.removeEventListener('mousedown', onMouseDown)
     document.removeEventListener('selectionchange', onSelectionChange)
     endPress()
+    disarmDrop()
     disarmCompatMouse()
     restoreLift(0)
     pointerId = null

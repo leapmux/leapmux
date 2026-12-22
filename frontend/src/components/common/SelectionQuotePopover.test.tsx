@@ -8,6 +8,7 @@ import { pointerEvent } from '~/test-support/pointer'
 import { createComposedSelectionStub, mountPierreShadow } from '~/test-support/shadowDomQueries'
 import { createMockVisualViewport } from '~/test-support/visualViewportStub'
 import { SelectionQuotePopover } from './SelectionQuotePopover'
+import { PLATFORM_MENU_BAND_PX } from './selectionToolbarPlacement'
 
 // `~/lib/clipboard` announces a failed write itself. Mocked here so the copy
 // tests can assert that the user was told, and so the real helper does not
@@ -34,6 +35,7 @@ function mockSelection(selection: Partial<Selection> | null): void {
     rangeCount: 1,
     getRangeAt: () => ({
       toString: () => text,
+      commonAncestorContainer: selection.anchorNode ?? document.body,
     }) as unknown as Range,
     ...selection,
   }
@@ -487,6 +489,7 @@ describe('selection quote popover', () => {
       focusNode: textNode,
       toString: () => 'selected text',
       getRangeAt: () => ({
+        commonAncestorContainer: textNode,
         toString: () => 'selected text',
         getClientRects: () => [
           {
@@ -547,6 +550,7 @@ describe('selection quote popover', () => {
         toString: () => 'selected text',
         removeAllRanges,
         getRangeAt: () => ({
+          commonAncestorContainer: textNode,
           getClientRects: () => [
             {
               left: 0,
@@ -620,6 +624,7 @@ describe('selection quote popover', () => {
         toString: () => 'selected text',
         removeAllRanges,
         getRangeAt: () => ({
+          commonAncestorContainer: textNode,
           getClientRects: () => [
             {
               left: 0,
@@ -717,6 +722,394 @@ describe('selection quote popover', () => {
     expect(copy).toHaveFocus()
   })
 
+  it('shows the toolbar where a mouse drag ended, not at the right end of a selected line box', () => {
+    const originalRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
+    // A drag over the gutter selects whole lines. The range then reports the full-width box of each
+    // line that it selects completely, so its last rectangle ends at the right edge of the view.
+    Object.defineProperty(Range.prototype, 'getClientRects', {
+      configurable: true,
+      value: () => [
+        {
+          left: 0,
+          right: 900,
+          top: 100,
+          bottom: 120,
+        },
+        {
+          left: 0,
+          right: 900,
+          top: 140,
+          bottom: 160,
+        },
+      ],
+    })
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+      callback(0)
+      return 1
+    })
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+    const selection = window.getSelection()!
+    onTestFinished(() => {
+      selection.removeAllRanges()
+      if (originalRects)
+        Object.defineProperty(Range.prototype, 'getClientRects', originalRects)
+      else
+        Reflect.deleteProperty(Range.prototype, 'getClientRects')
+    })
+
+    render(() => (
+      <SelectionQuotePopover>
+        <pre data-testid="lines">{'mac := hmac.New(sha256.New, secret)\nmac.Write(payload)\n'}</pre>
+      </SelectionQuotePopover>
+    ))
+    const lines = screen.getByTestId('lines')
+    fireEvent.mouseDown(lines, { clientX: 60, clientY: 105 })
+    selection.selectAllChildren(lines)
+    fireEvent.mouseUp(lines, { clientX: 60, clientY: 150 })
+
+    const toolbar = screen.getByTestId('quote-selection-popover')
+    expect(Number.parseFloat(toolbar.style.left)).toBe(60)
+    // Above the line where the drag ended.
+    expect(Number.parseFloat(toolbar.style.top)).toBeLessThan(150)
+    expect(Number.parseFloat(toolbar.style.top)).toBeGreaterThan(120)
+  })
+
+  it('keeps the toolbar at the end of the selection after a click that did not drag', () => {
+    const originalRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
+    Object.defineProperty(Range.prototype, 'getClientRects', {
+      configurable: true,
+      value: () => [
+        {
+          left: 40,
+          right: 180,
+          top: 140,
+          bottom: 160,
+        },
+      ],
+    })
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+      callback(0)
+      return 1
+    })
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+    const selection = window.getSelection()!
+    onTestFinished(() => {
+      selection.removeAllRanges()
+      if (originalRects)
+        Object.defineProperty(Range.prototype, 'getClientRects', originalRects)
+      else
+        Reflect.deleteProperty(Range.prototype, 'getClientRects')
+    })
+
+    render(() => (
+      <SelectionQuotePopover>
+        <p data-testid="word">selected</p>
+      </SelectionQuotePopover>
+    ))
+    const word = screen.getByTestId('word')
+    // A double click selects a word without moving the pointer more than a few pixels.
+    fireEvent.mouseDown(word, { clientX: 60, clientY: 150 })
+    selection.selectAllChildren(word)
+    fireEvent.mouseUp(word, { clientX: 62, clientY: 151 })
+
+    expect(Number.parseFloat(screen.getByTestId('quote-selection-popover').style.left)).toBe(180)
+  })
+
+  it('keeps the toolbar at the end of the selection for a keyboard selection', () => {
+    const originalRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
+    Object.defineProperty(Range.prototype, 'getClientRects', {
+      configurable: true,
+      value: () => [
+        {
+          left: 40,
+          right: 180,
+          top: 140,
+          bottom: 160,
+        },
+      ],
+    })
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+      callback(0)
+      return 1
+    })
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+    const selection = window.getSelection()!
+    onTestFinished(() => {
+      selection.removeAllRanges()
+      if (originalRects)
+        Object.defineProperty(Range.prototype, 'getClientRects', originalRects)
+      else
+        Reflect.deleteProperty(Range.prototype, 'getClientRects')
+    })
+
+    render(() => (
+      <SelectionQuotePopover>
+        <p data-testid="text">selected words</p>
+      </SelectionQuotePopover>
+    ))
+    const text = screen.getByTestId('text')
+    selection.selectAllChildren(text)
+    fireEvent.keyDown(text, { key: 'ArrowRight', shiftKey: true })
+
+    const toolbar = screen.getByTestId('quote-selection-popover')
+    expect(Number.parseFloat(toolbar.style.left)).toBe(180)
+  })
+
+  /**
+   * The toolbar after it opens: a scroll, a change of the selection, and the edges of the view.
+   *
+   * jsdom has no layout, so each case gives every Range the rects in `rects`, and runs each animation
+   * frame at once.
+   */
+  describe('where the toolbar goes after it opens', () => {
+    let rects: { left: number, right: number, top: number, bottom: number }[]
+
+    function layOutRanges() {
+      const original = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
+      Object.defineProperty(Range.prototype, 'getClientRects', {
+        configurable: true,
+        value: () => rects,
+      })
+      vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => {
+        callback(0)
+        return 1
+      })
+      vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+      const selection = window.getSelection()!
+      onTestFinished(() => {
+        selection.removeAllRanges()
+        if (original)
+          Object.defineProperty(Range.prototype, 'getClientRects', original)
+        else
+          Reflect.deleteProperty(Range.prototype, 'getClientRects')
+      })
+      return selection
+    }
+
+    function pointer(coarse: boolean) {
+      vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: coarse })))
+      onTestFinished(() => {
+        vi.unstubAllGlobals()
+      })
+    }
+
+    function toolbarAt() {
+      const toolbar = screen.getByTestId('quote-selection-popover')
+      return {
+        top: Number.parseFloat(toolbar.style.top),
+        left: Number.parseFloat(toolbar.style.left),
+      }
+    }
+
+    it('follows the end of the selection when it changes, and drops the point where a drag ended', () => {
+      pointer(false)
+      rects = [
+        {
+          left: 0,
+          right: 900,
+          top: 100,
+          bottom: 120,
+        },
+      ]
+      const selection = layOutRanges()
+      render(() => (
+        <SelectionQuotePopover>
+          <p data-testid="first">first paragraph</p>
+          <p data-testid="second">second paragraph</p>
+        </SelectionQuotePopover>
+      ))
+      const first = screen.getByTestId('first')
+      fireEvent.mouseDown(first, { clientX: 60, clientY: 105 })
+      selection.selectAllChildren(first)
+      fireEvent.mouseUp(first, { clientX: 60, clientY: 115 })
+      stubRect(screen.getByTestId('quote-selection-popover'), { width: 120, height: 30 })
+      expect(toolbarAt().left).toBe(60)
+
+      // A handle drag or Shift moves an end of the selection.
+      rects = [
+        {
+          left: 0,
+          right: 500,
+          top: 200,
+          bottom: 220,
+        },
+      ]
+      selection.selectAllChildren(screen.getByTestId('second'))
+      document.dispatchEvent(new Event('selectionchange'))
+      expect(toolbarAt()).toEqual({ top: 200 - 30 - 4, left: 500 })
+    })
+
+    it('moves with the selection when an element scrolls', () => {
+      pointer(false)
+      rects = [
+        {
+          left: 0,
+          right: 200,
+          top: 300,
+          bottom: 320,
+        },
+      ]
+      const selection = layOutRanges()
+      render(() => (
+        <div data-testid="scroller">
+          <SelectionQuotePopover>
+            <p data-testid="text">some text</p>
+          </SelectionQuotePopover>
+        </div>
+      ))
+      const text = screen.getByTestId('text')
+      selection.selectAllChildren(text)
+      fireEvent.mouseUp(text)
+      stubRect(screen.getByTestId('quote-selection-popover'), { width: 120, height: 30 })
+      // Placed before the toolbar had a size to measure.
+      expect(toolbarAt().top).toBe(300 - 4)
+
+      // A scroll event does not bubble. The toolbar hears it in the capture phase.
+      rects = [
+        {
+          left: 0,
+          right: 200,
+          top: 150,
+          bottom: 170,
+        },
+      ]
+      screen.getByTestId('scroller').dispatchEvent(new Event('scroll'))
+      expect(toolbarAt().top).toBe(150 - 30 - 4)
+      expect(selection.toString()).toBe('some text')
+    })
+
+    it('hides while the selection is scrolled out of view, and shows again when it returns', () => {
+      pointer(false)
+      rects = [
+        {
+          left: 0,
+          right: 200,
+          top: 300,
+          bottom: 320,
+        },
+      ]
+      const selection = layOutRanges()
+      render(() => (
+        // The longhand: happy-dom computes no `overflow-y` from the `overflow` shorthand.
+        <div data-testid="scroller" style={{ 'overflow-y': 'auto' }}>
+          <SelectionQuotePopover>
+            <p data-testid="text">some text</p>
+          </SelectionQuotePopover>
+        </div>
+      ))
+      const scroller = screen.getByTestId('scroller')
+      stubRect(scroller, {
+        top: 100,
+        bottom: 500,
+        left: 0,
+        right: 800,
+      })
+      const text = screen.getByTestId('text')
+      selection.selectAllChildren(text)
+      fireEvent.mouseUp(text)
+      const toolbar = screen.getByTestId('quote-selection-popover')
+      stubRect(toolbar, { width: 120, height: 30 })
+      expect(toolbar.style.visibility).toBe('')
+
+      // Above the top of the scroller, though still inside the viewport, behind what sits above it.
+      rects = [
+        {
+          left: 0,
+          right: 200,
+          top: 40,
+          bottom: 60,
+        },
+      ]
+      scroller.dispatchEvent(new Event('scroll'))
+      expect(toolbar.style.visibility).toBe('hidden')
+      expect(screen.getByTestId('quote-selection-popover')).toBe(toolbar)
+      expect(selection.toString()).toBe('some text')
+
+      rects = [
+        {
+          left: 0,
+          right: 200,
+          top: 260,
+          bottom: 280,
+        },
+      ]
+      scroller.dispatchEvent(new Event('scroll'))
+      expect(toolbar.style.visibility).toBe('')
+      expect(toolbarAt().top).toBe(260 - 34)
+    })
+
+    it('dismisses the toolbar when the selection is gone, not only out of view', () => {
+      pointer(false)
+      rects = [
+        {
+          left: 0,
+          right: 200,
+          top: 300,
+          bottom: 320,
+        },
+      ]
+      const selection = layOutRanges()
+      render(() => (
+        <div data-testid="scroller">
+          <SelectionQuotePopover>
+            <p data-testid="text">some text</p>
+          </SelectionQuotePopover>
+        </div>
+      ))
+      const text = screen.getByTestId('text')
+      selection.selectAllChildren(text)
+      fireEvent.mouseUp(text)
+      expect(screen.getByTestId('quote-selection-popover')).toBeInTheDocument()
+
+      selection.removeAllRanges()
+      screen.getByTestId('scroller').dispatchEvent(new Event('scroll'))
+      expect(screen.queryByTestId('quote-selection-popover')).toBeNull()
+    })
+
+    // iOS WebKit answers a tap on a selection rect with its own callout, so a touch toolbar over the
+    // selection never receives the tap.
+    it('keeps a touch toolbar off the selection near the bottom of the viewport', () => {
+      pointer(true)
+      rects = [
+        {
+          left: 40,
+          right: 300,
+          top: innerHeight - 70,
+          bottom: innerHeight - 50,
+        },
+        {
+          left: 20,
+          right: 300,
+          top: innerHeight - 50,
+          bottom: innerHeight - 30,
+        },
+        {
+          left: 20,
+          right: 200,
+          top: innerHeight - 30,
+          bottom: innerHeight - 10,
+        },
+      ]
+      const selection = layOutRanges()
+      render(() => (
+        <div data-testid="scroller">
+          <SelectionQuotePopover>
+            <p data-testid="text">three lines of text</p>
+          </SelectionQuotePopover>
+        </div>
+      ))
+      const text = screen.getByTestId('text')
+      selection.selectAllChildren(text)
+      fireEvent.mouseUp(text)
+      stubRect(screen.getByTestId('quote-selection-popover'), { width: 120, height: 30 })
+      screen.getByTestId('scroller').dispatchEvent(new Event('scroll'))
+
+      // Below the last line leaves the viewport, and the platform's own selection menu takes the band
+      // above the first line, so the toolbar goes above that band.
+      expect(toolbarAt()).toEqual({ top: innerHeight - 70 - PLATFORM_MENU_BAND_PX - 34, left: 40 })
+    })
+  })
+
   it('clamps within visualViewport above the iOS keyboard and repositions live on viewport shifts', () => {
     const vv = createMockVisualViewport(262, 452)
     vi.stubGlobal('innerWidth', 390)
@@ -746,6 +1139,7 @@ describe('selection quote popover', () => {
       focusNode: textNode,
       toString: () => 'selected text',
       getRangeAt: () => ({
+        commonAncestorContainer: textNode,
         toString: () => 'selected text',
         getClientRects: () => [
           selectionRect,
@@ -901,8 +1295,7 @@ describe('selection quote popover', () => {
         // Manual gutter selection opens popover without triggering textSelectionActive or eagerly reading text.
         const getText = vi.fn(() => 'const a = 1\nconst b = 2\nreturn a + b')
         setExcerpt({
-          startLine: 10,
-          endLine: 12,
+          lines: { startLine: 10, endLine: 12 },
           getText,
           language: 'ts',
           anchorRect: () => new DOMRect(20, 120, 300, 20),
@@ -931,8 +1324,7 @@ describe('selection quote popover', () => {
         // Copy writes fenced code to clipboard and calls onClear.
         setExcerpt(undefined)
         setExcerpt({
-          startLine: 10,
-          endLine: 12,
+          lines: { startLine: 10, endLine: 12 },
           getText: () => 'const a = 1\nconst b = 2\nreturn a + b',
           language: 'ts',
           anchorRect: () => new DOMRect(20, 120, 300, 20),
@@ -1000,8 +1392,7 @@ describe('selection quote popover', () => {
           path.some(node => node instanceof Element && node.closest('[data-gutter], [data-column-number]') !== null)
 
         setExcerpt({
-          startLine: 10,
-          endLine: 10,
+          lines: { startLine: 10, endLine: 10 },
           getText: () => 'a',
           language: 'ts',
           anchorRect: () => currentRect,
@@ -1052,8 +1443,7 @@ describe('selection quote popover', () => {
         // Re-open, then mousedown on a gutter OUTSIDE wrapperRef (another tile) dismisses and calls onClear.
         setExcerpt(undefined)
         setExcerpt({
-          startLine: 10,
-          endLine: 10,
+          lines: { startLine: 10, endLine: 10 },
           getText: () => 'a',
           language: 'ts',
           anchorRect: () => currentRect,
@@ -1068,8 +1458,7 @@ describe('selection quote popover', () => {
         // Re-open, verify open native dialog blocks Escape from clearing `'lines'`, then Escape clears once dialog closes.
         setExcerpt(undefined)
         setExcerpt({
-          startLine: 10,
-          endLine: 10,
+          lines: { startLine: 10, endLine: 10 },
           getText: () => 'a',
           language: 'ts',
           anchorRect: () => currentRect,
@@ -1095,8 +1484,7 @@ describe('selection quote popover', () => {
         // Re-open, then active={false} hides popover and tears down document mousedown listener.
         setExcerpt(undefined)
         setExcerpt({
-          startLine: 10,
-          endLine: 10,
+          lines: { startLine: 10, endLine: 10 },
           getText: () => 'a',
           language: 'ts',
           anchorRect: () => currentRect,

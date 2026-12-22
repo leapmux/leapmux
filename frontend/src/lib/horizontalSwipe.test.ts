@@ -1,6 +1,8 @@
 import type { SwipeDirection } from './horizontalSwipe'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { SELECTION_REACH_PX } from '~/lib/textSelection'
 import { pointerEvent } from '~/test-support/pointer'
+import { selectTextWithRect } from '~/test-support/selection'
 import { attachHorizontalSwipe, AXIS_LOCK_PX, SWIPE_MIN_PX } from './horizontalSwipe'
 
 /**
@@ -268,34 +270,83 @@ describe('attachHorizontalSwipe', () => {
     })
 
     /**
-     * A live selection owns every finger on the region until it is gone.
+     * A live selection owns a finger that lands on it or reaches for it.
      *
      * Widening one means dragging the platform's own handles, and that drag is
      * HORIZONTAL along the line -- the same shape this recognizer reads as a
      * swipe. See ~/lib/tapSelect.ts, which is how a finger makes a selection.
+     * A swipe that starts farther away still opens the drawer.
      */
     describe('while the region holds a live selection', () => {
-      function selectInside(el: HTMLElement) {
+      /** Select `el`'s text, laid out in `rect`. Every swipe here starts at (200, 300). */
+      function selectInside(el: HTMLElement, rect: { left: number, right: number, top: number, bottom: number }) {
         el.textContent = 'a message body'
-        const range = document.createRange()
-        range.selectNodeContents(el)
-        const selection = window.getSelection()!
-        selection.removeAllRanges()
-        selection.addRange(range)
+        selectTextWithRect(el, rect)
       }
 
-      it('declines the press', () => {
+      it('declines a press on the selection', () => {
         const owner = document.createElement('div')
         const h = mount({ row: owner })
-        selectInside(owner)
+        selectInside(owner, {
+          left: 100,
+          right: 300,
+          top: 280,
+          bottom: 320,
+        })
         swipeTo(owner, 200 + SWIPE_MIN_PX + 40)
         expect(h.swipes).toEqual([])
+      })
+
+      // The platform draws a handle below the last line, outside every rect
+      // the selection reports. The press lands exactly at the edge of the reach.
+      it('declines a press that reaches for the selection', () => {
+        const owner = document.createElement('div')
+        const h = mount({ row: owner })
+        selectInside(owner, {
+          left: 100,
+          right: 300,
+          top: 250,
+          bottom: 300 - SELECTION_REACH_PX,
+        })
+        swipeTo(owner, 200 + SWIPE_MIN_PX + 40)
+        expect(h.swipes).toEqual([])
+      })
+
+      it('takes a swipe that starts just past the reach of the selection', () => {
+        const owner = document.createElement('div')
+        const h = mount({ row: owner })
+        selectInside(owner, {
+          left: 100,
+          right: 300,
+          top: 250,
+          bottom: 300 - SELECTION_REACH_PX - 1,
+        })
+        swipeTo(owner, 200 + SWIPE_MIN_PX + 40)
+        expect(h.swipes).toEqual(['right'])
+      })
+
+      it('takes a swipe that starts well clear of the selection', () => {
+        const owner = document.createElement('div')
+        const h = mount({ row: owner })
+        selectInside(owner, {
+          left: 100,
+          right: 300,
+          top: 50,
+          bottom: 70,
+        })
+        swipeTo(owner, 200 + SWIPE_MIN_PX + 40)
+        expect(h.swipes).toEqual(['right'])
       })
 
       it('swipes again once the selection is gone', () => {
         const owner = document.createElement('div')
         const h = mount({ row: owner })
-        selectInside(owner)
+        selectInside(owner, {
+          left: 100,
+          right: 300,
+          top: 280,
+          bottom: 320,
+        })
         swipeTo(owner, 200 + SWIPE_MIN_PX + 40)
         expect(h.swipes).toEqual([])
 

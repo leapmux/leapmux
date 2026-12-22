@@ -1,6 +1,7 @@
 export { diffStatsFromHunks, formatUnifiedDiffText } from './diffBuilder'
 export { queryDiffChangeElements } from './diffChangeQuery'
 export type { StructuredPatchHunk } from './diffTypes'
+export type { DiffLineSelection } from './DiffViewer'
 export { DiffView } from './DiffViewer'
 export type { ParsedUnifiedDiff } from './unifiedDiffParser'
 export { parseUnifiedDiff, parseUnifiedDiffCached } from './unifiedDiffParser'

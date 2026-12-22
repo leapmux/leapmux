@@ -1,9 +1,10 @@
 import type { JSX } from 'solid-js'
 import type { SelectionAction } from './SelectionActions'
 import type { SelectionDestination } from './selectionDestination'
+import type { ToolbarAnchor, ToolbarBox } from './selectionToolbarPlacement'
+import type { LineRange } from '~/lib/linkFragments'
 import type { ArtifactQuoteContext } from '~/lib/quoteUtils'
 import { createEffect, createSignal, onCleanup, onMount, Show, untrack } from 'solid-js'
-import { clamp } from '~/lib/clamp'
 import { copyTextToClipboard } from '~/lib/clipboard'
 import {
   escapeMarkdownProse,
@@ -24,6 +25,7 @@ import { readViewportRect, subscribeVisualViewport } from '~/lib/visualViewport'
 import { SelectionActions } from './SelectionActions'
 import { onElementSelection } from './selectionIntent'
 import * as styles from './SelectionQuotePopover.css'
+import { boxesIntersect, placeSelectionToolbar, visibleBand } from './selectionToolbarPlacement'
 
 type QuoteContext = ArtifactQuoteContext & { isCurrent: () => boolean }
 
@@ -49,8 +51,13 @@ function sameTextSelection(a: ReturnType<typeof textSelectionIdentity> | undefin
 }
 
 export interface SelectedLineExcerpt {
-  startLine: number
-  endLine: number
+  /**
+   * The lines that the quote names, or undefined when it names none, as for a diff block that spans
+   * both versions of a file.
+   */
+  lines: LineRange | undefined
+  /** Whether `lines` count the lines of the old version of a diff. */
+  beforeChange?: boolean | undefined
   /** Lazily produces the selected line text when Copy/Quote is invoked. */
   getText: () => string
   language: string
@@ -79,6 +86,59 @@ interface SelectionQuotePopoverProps {
 
 type PopoverSource = 'text' | 'element' | 'lines' | null
 
+/**
+ * What the visible toolbar acts on, read again at each placement.
+ *
+ * - `anchor`: the point the toolbar belongs to.
+ * - `rects`: what the toolbar must not cover on a touch screen, and what must be in view for it to show.
+ * - `clipFrom`: the element whose clipping ancestors decide what is in view.
+ */
+interface ToolbarTarget {
+  anchor: ToolbarAnchor
+  rects: readonly ToolbarBox[]
+  clipFrom: Element
+  /** Whether `rects` are a text selection of the browser, which gets the platform's own menu on touch. */
+  nativeSelection: boolean
+}
+
+/** What a placement of the toolbar reads from its target. */
+type ToolbarPlacementTarget = Pick<ToolbarTarget, 'anchor' | 'rects' | 'nativeSelection'>
+
+/** The element that holds `node`, or `node` itself when it is an element. */
+function elementOf(node: Node): Element | null {
+  return node instanceof Element
+    ? node
+    : node.parentElement
+}
+
+/** Half the height of the band around the pointer that anchors the toolbar after a mouse drag. */
+const POINTER_ANCHOR_HALF_HEIGHT = 10
+
+/**
+ * The distance, in CSS pixels, that the pointer must move between mousedown and mouseup for the
+ * selection to count as a drag. A click, a double click, or a tap moves less.
+ */
+const DRAG_DISTANCE_PX = 4
+
+/**
+ * Where the toolbar of a text selection points: the end of the selection's last rectangle, or the
+ * point where a mouse drag ended. The last rectangle of a drag over whole lines is the full-width box
+ * of the last line, whose right end can be far from the pointer, so a drag anchors at the pointer.
+ * `lastRect` is the last rectangle when the toolbar opened, so the pointer can follow the selection.
+ */
+interface TextAnchor {
+  lastRect: Pick<DOMRect, 'left' | 'top'>
+  pointer: { x: number, y: number } | undefined
+}
+
+function textToolbarAnchor(anchor: TextAnchor, lastRect: DOMRect): ToolbarAnchor {
+  if (!anchor.pointer)
+    return lastRect
+  const x = anchor.pointer.x + lastRect.left - anchor.lastRect.left
+  const y = anchor.pointer.y + lastRect.top - anchor.lastRect.top
+  return { top: y - POINTER_ANCHOR_HALF_HEIGHT, bottom: y + POINTER_ANCHOR_HALF_HEIGHT, right: x }
+}
+
 export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.Element {
   let wrapperRef!: HTMLDivElement
   let popoverRef: HTMLDivElement | undefined
@@ -90,12 +150,20 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
   }>()
   const [activeSource, setActiveSource] = createSignal<PopoverSource>(null)
   const [visible, setVisible] = createSignal(false)
+  /**
+   * Whether what the toolbar acts on is in view. The toolbar hides while it is not, and keeps the
+   * selection, so it shows again when a scroll brings the selection back.
+   */
+  const [inView, setInView] = createSignal(true)
   const [position, setPosition] = createSignal({ top: 0, left: 0 })
   let selectionActive = false
   let selectionFrame: number | undefined
   let clampFrame: number | undefined
+  let repositionFrame: number | undefined
 
   let selectionRevision = 0
+  let textAnchor: TextAnchor | undefined
+  let mouseDownPoint: { x: number, y: number } | undefined
   let observedTextSelection: ReturnType<typeof textSelectionIdentity> | undefined
   let toolbarSelection: ReturnType<typeof readSelectionPayload> = null
   let previousFocus: HTMLElement | undefined
@@ -123,6 +191,10 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
     if (clampFrame !== undefined) {
       cancelAnimationFrame(clampFrame)
       clampFrame = undefined
+    }
+    if (repositionFrame !== undefined) {
+      cancelAnimationFrame(repositionFrame)
+      repositionFrame = undefined
     }
   }
 
@@ -187,6 +259,7 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
   }
 
   const handleMouseDown = (e: MouseEvent) => {
+    mouseDownPoint = { x: e.clientX, y: e.clientY }
     // Capture-phase document listener owns dismissal in `'lines'` mode so
     // Shadow DOM gutter Shift+clicks survive between pointerdown and pointerup.
     if (untrack(activeSource) === 'lines')
@@ -201,39 +274,111 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
   }
 
   const computeClampedPosition = (
-    lastRect: Pick<DOMRect, 'top' | 'bottom' | 'right'>,
+    target: ToolbarPlacementTarget,
     popover?: HTMLDivElement,
   ): { top: number, left: number } => {
-    const viewport = readViewportRect()
     // Use the same placement before measurement. A touch can synthesize a
     // click on the toolbar between the selection and the next frame.
-    const rect = popover?.getBoundingClientRect() ?? { width: 0, height: 30 }
-    const left = clamp(lastRect.right, viewport.left, Math.max(viewport.left, viewport.right - rect.width))
-    let top = lastRect.top - rect.height - 4
-    if (window.matchMedia?.('(pointer: coarse)').matches || top < viewport.top)
-      top = lastRect.bottom + 4
-    top = clamp(top, viewport.top, Math.max(viewport.top, viewport.bottom - rect.height))
-    return { top, left }
+    const size = popover?.getBoundingClientRect() ?? { width: 0, height: 30 }
+    return placeSelectionToolbar({
+      anchor: target.anchor,
+      targetRects: target.rects,
+      nativeSelection: target.nativeSelection,
+      size: { width: size.width, height: size.height },
+      viewport: readViewportRect(),
+      coarse: window.matchMedia?.('(pointer: coarse)').matches ?? false,
+    })
   }
 
-  const showAt = (rect: DOMRect) => {
+  const showAt = (target: ToolbarPlacementTarget) => {
     selectionRevision++
     previousFocus = undefined
     toolbarSelection = null
-    setPosition(computeClampedPosition(rect))
+    setInView(true)
+    setPosition(computeClampedPosition(target))
     setVisible(true)
     clampFrame = requestAnimationFrame(() => {
       clampFrame = undefined
       if (popoverRef)
-        setPosition(computeClampedPosition(rect, popoverRef))
+        setPosition(computeClampedPosition(target, popoverRef))
+    })
+  }
+
+  /** What the toolbar acts on now. Null when it is gone, which dismisses the toolbar. */
+  const toolbarTarget = (): ToolbarTarget | null => {
+    if (activeSource() === 'lines') {
+      const rect = props.selectedLineExcerpt?.anchorRect() ?? null
+      return rect && {
+        anchor: rect,
+        rects: [rect],
+        clipFrom: wrapperRef,
+        nativeSelection: false,
+      }
+    }
+    const element = elementSelection()
+    if (element) {
+      if (!element.quoteContext.isCurrent())
+        return null
+      const rect = element.source.getBoundingClientRect()
+      return {
+        anchor: rect,
+        rects: [rect],
+        clipFrom: element.source,
+        nativeSelection: false,
+      }
+    }
+    const active = resolveActiveSelection()
+    if (!active)
+      return null
+    const rects = clientRectsFromRanges(active.resolved.ranges)
+    const lastRect = rects.at(-1)
+    const firstRange = active.resolved.ranges[0]
+    if (!lastRect || !firstRange)
+      return null
+    return {
+      anchor: textAnchor
+        ? textToolbarAnchor(textAnchor, lastRect)
+        : lastRect,
+      rects,
+      clipFrom: elementOf(firstRange.commonAncestorContainer) ?? wrapperRef,
+      nativeSelection: true,
+    }
+  }
+
+  /**
+   * Place the visible toolbar again: after a scroll, a viewport change, or a change of the selection.
+   * The toolbar hides while what it acts on is out of view (see `inView`).
+   */
+  const repositionToolbar = () => {
+    const target = toolbarTarget()
+    if (!target) {
+      hidePopover()
+      return
+    }
+    const band = visibleBand(target.clipFrom, readViewportRect())
+    const shown = target.rects.some(rect => boxesIntersect(rect, band))
+    setInView(shown)
+    if (shown && popoverRef)
+      setPosition(computeClampedPosition(target, popoverRef))
+  }
+
+  /** Place the toolbar again in the next frame, once for any number of calls before it. */
+  const scheduleReposition = () => {
+    if (repositionFrame !== undefined)
+      cancelAnimationFrame(repositionFrame)
+    repositionFrame = requestAnimationFrame(() => {
+      repositionFrame = undefined
+      if (untrack(visible))
+        repositionToolbar()
     })
   }
 
   /**
    * Wait for mouseup to finish a drag selection and for the browser to lay out
-   * a touch selection before asking for its client rectangles.
+   * a touch selection before asking for its client rectangles. A mouse drag
+   * gives the point where it ended (see TextAnchor).
    */
-  const scheduleShowForSelection = () => {
+  const scheduleShowForSelection = (pointer?: { x: number, y: number }) => {
     if (selectionFrame !== undefined) {
       cancelAnimationFrame(selectionFrame)
       selectionFrame = undefined
@@ -249,7 +394,8 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
       const active = resolveActiveSelection()
       if (!active)
         return
-      const rect = clientRectsFromRanges(active.resolved.ranges).at(-1)
+      const rects = clientRectsFromRanges(active.resolved.ranges)
+      const rect = rects.at(-1)
       if (!rect) {
         setSelectionActive(false)
         return
@@ -263,7 +409,12 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
       setElementSelection(undefined)
       setActiveSource('text')
       observedTextSelection = textSelectionIdentity(active.selection, active.resolved.ranges)
-      showAt(rect)
+      textAnchor = { lastRect: rect, pointer }
+      showAt({
+        anchor: textToolbarAnchor(textAnchor, rect),
+        rects,
+        nativeSelection: true,
+      })
     })
   }
 
@@ -292,7 +443,11 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
     cancelScheduledFrames()
     setElementSelection(undefined)
     setActiveSource('lines')
-    showAt(rect)
+    showAt({
+      anchor: rect,
+      rects: [rect],
+      nativeSelection: false,
+    })
   })
 
   // Single capture-phase dismissal listener while `'lines'` owns the popover.
@@ -319,36 +474,17 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
     onCleanup(() => document.removeEventListener('mousedown', handleDocumentMouseDown, true))
   })
 
-  // Keep the toolbar anchored when the visual viewport scrolls or resizes.
+  // Keep the toolbar with what it acts on when the visual viewport changes, or when the page or any
+  // element scrolls: the transcript scrolls inside an element, and the toolbar is fixed.
   createEffect(() => {
     if (!visible())
       return
-    const unsubscribe = subscribeVisualViewport(() => {
-      if (activeSource() === 'lines') {
-        const rect = props.selectedLineExcerpt?.anchorRect() ?? null
-        if (!rect) {
-          hidePopover()
-          return
-        }
-        if (popoverRef)
-          setPosition(computeClampedPosition(rect, popoverRef))
-        return
-      }
-      const element = elementSelection()
-      const active = element
-        ? null
-        : resolveActiveSelection()
-      const rect = element?.quoteContext.isCurrent()
-        ? element.source.getBoundingClientRect()
-        : active && clientRectsFromRanges(active.resolved.ranges).at(-1)
-      if (!rect) {
-        hidePopover()
-        return
-      }
-      if (popoverRef)
-        setPosition(computeClampedPosition(rect, popoverRef))
+    const unsubscribe = subscribeVisualViewport(repositionToolbar)
+    document.addEventListener('scroll', scheduleReposition, { capture: true, passive: true })
+    onCleanup(() => {
+      unsubscribe()
+      document.removeEventListener('scroll', scheduleReposition, true)
     })
-    onCleanup(unsubscribe)
   })
 
   const handleAction = (action: SelectionAction, event: MouseEvent) => {
@@ -365,10 +501,8 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
           markdown: fenceCode(lineExcerpt.getText(), lineExcerpt.language),
           source: {
             filePath: props.sourceFilePath,
-            lines: {
-              startLine: lineExcerpt.startLine,
-              endLine: lineExcerpt.endLine,
-            },
+            lines: lineExcerpt.lines,
+            beforeChange: lineExcerpt.beforeChange,
           },
         },
       ]
@@ -461,8 +595,15 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
       selectionRevision++
       observedTextSelection = current
       toolbarSelection = null
-      if (elementSelection() !== undefined)
+      if (elementSelection() !== undefined) {
         scheduleShowForSelection()
+      }
+      else if (activeSource() === 'text') {
+        // An end of the selection moved, by a handle or by Shift, so the point where a mouse drag
+        // ended no longer marks it. The toolbar follows the end of the selection from here.
+        textAnchor = undefined
+        scheduleReposition()
+      }
     }
     if (current === undefined && window.getSelection()?.isCollapsed === false) {
       selectionRevision++
@@ -534,8 +675,14 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
   onMount(() => {
     const el = wrapperRef
     const handleMouseUp = (event: MouseEvent) => {
-      if (event.target instanceof Node && !popoverRef?.contains(event.target))
-        scheduleShowForSelection()
+      const down = mouseDownPoint
+      mouseDownPoint = undefined
+      if (!(event.target instanceof Node) || popoverRef?.contains(event.target))
+        return
+      const dragged = down !== undefined && Math.hypot(event.clientX - down.x, event.clientY - down.y) > DRAG_DISTANCE_PX
+      scheduleShowForSelection(dragged
+        ? { x: event.clientX, y: event.clientY }
+        : undefined)
     }
     el.addEventListener('mousedown', handleMouseDown)
     el.addEventListener('mouseup', handleMouseUp)
@@ -545,7 +692,10 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
     // wrapper IS the prose: the chat transcript and both file views mount it
     // around the text they let a reader select, and it already answers "is the
     // selection inside this subtree" for the rest of the component.
-    const detachTapSelect = attachTapSelect(el, { onSelect: scheduleShowForSelection })
+    // A tap selects a word or a block, so its toolbar stays at the end of the selection.
+    const detachTapSelect = attachTapSelect(el, {
+      onSelect: () => scheduleShowForSelection(),
+    })
     const detachElementSelection = onElementSelection(el, ({ source, trigger, excerpt }) => {
       if (props.active === false)
         return
@@ -563,7 +713,12 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
         quoteContext,
       })
       setActiveSource('element')
-      showAt(source.getBoundingClientRect())
+      const rect = source.getBoundingClientRect()
+      showAt({
+        anchor: rect,
+        rects: [rect],
+        nativeSelection: false,
+      })
     })
     onCleanup(() => {
       el.removeEventListener('mousedown', handleMouseDown)
@@ -585,7 +740,13 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
         <div
           ref={popoverRef}
           class={styles.popover}
-          style={{ top: `${position().top}px`, left: `${position().left}px` }}
+          style={{
+            top: `${position().top}px`,
+            left: `${position().left}px`,
+            visibility: inView()
+              ? undefined
+              : 'hidden',
+          }}
           data-testid="quote-selection-popover"
           // A touch on the toolbar must leave the source text selected.
           data-no-tap-select

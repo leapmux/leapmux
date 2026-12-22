@@ -464,12 +464,62 @@ describe('attachTapSelect', () => {
       expect(suppressed.style.webkitUserSelect).toBe('')
     })
 
-    it('puts it back on the next press that starts something new', () => {
+    it('puts it back on the next tap that starts something new', () => {
+      tap(BROWN + 2)
+      tap(BROWN + 2)
+      clock += MULTI_TAP_MS + 1
+      tap(BROWN + 2)
+      expect(suppressed.style.userSelect).toBe('')
+    })
+
+    // The row must have its suppression back before the press can be held long
+    // enough for the message menu or the platform's callout to claim it.
+    it('puts it back while a still finger is held, before the long press', () => {
       tap(BROWN + 2)
       tap(BROWN + 2)
       clock += MULTI_TAP_MS + 1
       para.dispatchEvent(pointerEvent('pointerdown', { pointerType: 'touch', x: BROWN + 2, y: 0 }))
+      vi.advanceTimersByTime(motion.longPress - 1)
       expect(suppressed.style.userSelect).toBe('')
+      expect(window.getSelection()?.rangeCount).toBe(0)
+    })
+
+    // A reader scrolls to see the rest of what they selected, and a scroll
+    // starts as a press away from the highlight.
+    it('keeps it through a scroll that starts away from the highlight', () => {
+      tap(BROWN + 2)
+      tap(BROWN + 2)
+      clock += MULTI_TAP_MS + 1
+      para.dispatchEvent(pointerEvent('pointerdown', { pointerType: 'touch', x: BROWN + 2, y: 0 }))
+      para.dispatchEvent(pointerEvent('pointermove', { pointerType: 'touch', x: BROWN + 2, y: PRESS_SLOP_PX + 5 }))
+      vi.advanceTimersByTime(motion.longPress)
+      para.dispatchEvent(pointerEvent('pointerup', { pointerType: 'touch', x: BROWN + 2, y: PRESS_SLOP_PX + 5 }))
+      expect(suppressed.style.userSelect).toBe('text')
+      expect(window.getSelection()?.getRangeAt(0).toString()).toBe('brown')
+    })
+
+    // iOS takes the touch for its own scroll and cancels the pointer before the
+    // finger travels far in this page's coordinates.
+    it('keeps it when the browser takes the touch for a scroll', () => {
+      tap(BROWN + 2)
+      tap(BROWN + 2)
+      clock += MULTI_TAP_MS + 1
+      para.dispatchEvent(pointerEvent('pointerdown', { pointerType: 'touch', x: BROWN + 2, y: 0 }))
+      para.dispatchEvent(pointerEvent('pointercancel', { pointerType: 'touch', x: BROWN + 2, y: 0 }))
+      vi.advanceTimersByTime(motion.longPress)
+      expect(suppressed.style.userSelect).toBe('text')
+      expect(window.getSelection()?.getRangeAt(0).toString()).toBe('brown')
+    })
+
+    it('keeps it when a drift inside the slop is followed by a cancel', () => {
+      tap(BROWN + 2)
+      tap(BROWN + 2)
+      clock += MULTI_TAP_MS + 1
+      para.dispatchEvent(pointerEvent('pointerdown', { pointerType: 'touch', x: BROWN + 2, y: 0 }))
+      para.dispatchEvent(pointerEvent('pointermove', { pointerType: 'touch', x: BROWN + 2, y: PRESS_SLOP_PX - 1 }))
+      para.dispatchEvent(pointerEvent('pointercancel', { pointerType: 'touch', x: BROWN + 2, y: PRESS_SLOP_PX - 1 }))
+      vi.advanceTimersByTime(motion.longPress)
+      expect(suppressed.style.userSelect).toBe('text')
     })
 
     /**
@@ -488,7 +538,7 @@ describe('attachTapSelect', () => {
       expect(window.getSelection()?.rangeCount).toBe(1)
 
       clock += MULTI_TAP_MS + 1
-      para.dispatchEvent(pointerEvent('pointerdown', { pointerType: 'touch', x: BROWN + 2, y: 0 }))
+      tap(BROWN + 2)
       expect(window.getSelection()?.rangeCount).toBe(0)
     })
 
@@ -501,7 +551,7 @@ describe('attachTapSelect', () => {
       expect(window.getSelection()?.toString()).toBe('brown')
 
       clock += MULTI_TAP_MS + 1
-      para.dispatchEvent(pointerEvent('pointerdown', { pointerType: 'touch', x: BROWN + 2, y: 0 }))
+      tap(BROWN + 2)
       expect(window.getSelection()?.toString()).toBe('brown')
     })
 
@@ -548,7 +598,41 @@ describe('attachTapSelect', () => {
       })
       clock += MULTI_TAP_MS + 1
       para.dispatchEvent(pointerEvent('pointerdown', { pointerType: 'touch', x: 50, y: 400 }))
+      para.dispatchEvent(pointerEvent('pointerup', { pointerType: 'touch', x: 50, y: 400 }))
       expect(suppressed.style.userSelect).toBe('')
+    })
+
+    it('keeps it for a finger reaching just past the highlight, through the release', () => {
+      tap(BROWN + 2)
+      tap(BROWN + 2)
+      highlightAt({
+        left: 0,
+        right: 200,
+        top: 0,
+        bottom: 40,
+      })
+      clock += MULTI_TAP_MS + 1
+      para.dispatchEvent(pointerEvent('pointerdown', { pointerType: 'touch', x: 50, y: 60 }))
+      vi.advanceTimersByTime(motion.longPress)
+      para.dispatchEvent(pointerEvent('pointerup', { pointerType: 'touch', x: 50, y: 60 }))
+      expect(suppressed.style.userSelect).toBe('text')
+    })
+
+    it('drops nothing after detach', () => {
+      tap(BROWN + 2)
+      tap(BROWN + 2)
+      clock += MULTI_TAP_MS + 1
+      para.dispatchEvent(pointerEvent('pointerdown', { pointerType: 'touch', x: BROWN + 2, y: 0 }))
+      detach()
+      detach = () => {}
+      // Detach puts the lift back. The selection stays, and the timer the press
+      // armed must not fire into a gesture that no longer exists.
+      window.getSelection()?.removeAllRanges()
+      const range = document.createRange()
+      range.selectNodeContents(para)
+      window.getSelection()?.addRange(range)
+      vi.advanceTimersByTime(motion.longPress)
+      expect(window.getSelection()?.rangeCount).toBe(1)
     })
 
     it('puts it back on detach', () => {
@@ -613,6 +697,148 @@ describe('attachTapSelect', () => {
     it('refuses nothing when no selection was made', () => {
       tap(BROWN + 2)
       expect(mousedown()).toBe(false)
+    })
+  })
+
+  /**
+   * The mouse's third click.
+   *
+   * jsdom has no native triple-click, so these cases can show only what the
+   * gesture does and whether it refuses the default. What the default would
+   * select instead -- the row's footer, past the paragraph -- is in the E2E
+   * spec that drives a real engine.
+   */
+  describe('a mouse triple-click', () => {
+    let next: HTMLParagraphElement
+
+    beforeEach(() => {
+      next = document.createElement('p')
+      next.textContent = 'the next paragraph'
+      root.append(next)
+    })
+
+    interface ClickOpts {
+      on?: Element
+      button?: number
+    }
+
+    /**
+     * Dispatch a mouse press the way an engine numbers it, and return its `mousedown`. A real mouse
+     * press starts with a `pointerdown` of the mouse.
+     */
+    function mouseDown(detail: number, opts: ClickOpts = {}): MouseEvent {
+      ;(opts.on ?? para).dispatchEvent(pointerEvent('pointerdown', { pointerType: 'mouse', x: BROWN + 2, y: 0 }))
+      const event = new MouseEvent('mousedown', {
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+        detail,
+        button: opts.button ?? 0,
+        clientX: BROWN + 2,
+        clientY: 0,
+      })
+      ;(opts.on ?? para).dispatchEvent(event)
+      return event
+    }
+
+    it('selects the paragraph and nothing past it', () => {
+      const third = mouseDown(3)
+      expect(third.defaultPrevented).toBe(true)
+      expect(selected()).toBe(PARAGRAPH)
+      expect(onSelect).toHaveBeenCalledWith('paragraph')
+    })
+
+    // An engine keeps counting while the clicks keep coming, and holds its
+    // paragraph selection for each count past three.
+    it('keeps the paragraph on a fourth click', () => {
+      mouseDown(3)
+      const fourth = mouseDown(4)
+      expect(fourth.defaultPrevented).toBe(true)
+      expect(selected()).toBe(PARAGRAPH)
+    })
+
+    it('leaves the first two clicks to the browser', () => {
+      expect(mouseDown(1).defaultPrevented).toBe(false)
+      expect(mouseDown(2).defaultPrevented).toBe(false)
+      expect(selected()).toBe('')
+      expect(onSelect).not.toHaveBeenCalled()
+    })
+
+    it('leaves a triple-click of another button alone', () => {
+      expect(mouseDown(3, { button: 2 }).defaultPrevented).toBe(false)
+      expect(selected()).toBe('')
+    })
+
+    it('leaves a triple-click on embedded UI alone', () => {
+      const button = document.createElement('button')
+      button.textContent = 'Retry'
+      root.append(button)
+      expect(mouseDown(3, { on: button }).defaultPrevented).toBe(false)
+      expect(selected()).toBe('')
+    })
+
+    it('leaves a triple-click outside the region alone', () => {
+      const outside = document.createElement('p')
+      outside.textContent = 'somewhere else'
+      document.body.append(outside)
+      expect(mouseDown(3, { on: outside }).defaultPrevented).toBe(false)
+      expect(selected()).toBe('')
+    })
+
+    it('leaves a triple-click that another handler already refused', () => {
+      const refuse = (e: Event) => e.preventDefault()
+      document.addEventListener('mousedown', refuse, true)
+      try {
+        mouseDown(3)
+        expect(selected()).toBe('')
+        expect(onSelect).not.toHaveBeenCalled()
+      }
+      finally {
+        document.removeEventListener('mousedown', refuse, true)
+      }
+    })
+
+    // Refusing the default with nothing to put in its place would leave the
+    // click selecting nothing at all.
+    it('leaves the triple-click to the browser where the platform reports no caret', () => {
+      Reflect.deleteProperty(document, 'caretPositionFromPoint')
+      expect(mouseDown(3).defaultPrevented).toBe(false)
+    })
+
+    // The guard a touch selection arms eats the next `mousedown`. A mouse press
+    // after a triple-click is a real press, and it must still place its caret.
+    it('refuses nothing after the triple-click', () => {
+      mouseDown(3)
+      expect(mouseDown(1).defaultPrevented).toBe(false)
+    })
+
+    // Chromium synthesizes a `mousedown` for a touch, and numbers it with the taps
+    // before it: a long press after a double tap arrives as a third click. The
+    // press was a touch, so it is no mouse triple-click.
+    it('ignores the mousedown that a touch synthesizes', () => {
+      tap(BROWN + 2)
+      tap(BROWN + 2)
+      expect(selected()).toBe('brown')
+      para.dispatchEvent(pointerEvent('pointerdown', { pointerType: 'touch', x: BROWN + 2, y: 0 }))
+      clock += motion.longPress + 100
+      para.dispatchEvent(pointerEvent('pointerup', { pointerType: 'touch', x: BROWN + 2, y: 0 }))
+      vi.advanceTimersByTime(2000)
+      const synthesized = new MouseEvent('mousedown', {
+        bubbles: true,
+        cancelable: true,
+        detail: 3,
+        clientX: BROWN + 2,
+      })
+      para.dispatchEvent(synthesized)
+      expect(synthesized.defaultPrevented).toBe(false)
+      expect(selected()).toBe('brown')
+    })
+
+    it('stops once detached', () => {
+      detach()
+      detach = () => {}
+      expect(mouseDown(3).defaultPrevented).toBe(false)
+      expect(selected()).toBe('')
     })
   })
 

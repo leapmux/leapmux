@@ -613,7 +613,7 @@ describe('UsageTabView', () => {
     expect(initialYMax).toBe('60.0M')
 
     const cacheReadRectBefore = container.querySelector('rect[data-series-rect="cacheRead"]')
-    expect(Number(cacheReadRectBefore?.getAttribute('height'))).toBeGreaterThan(0)
+    expect(Number(cacheReadRectBefore?.getAttribute('data-height'))).toBeGreaterThan(0)
 
     const cacheReadChip = container.querySelector('button[data-series="cacheRead"]') as HTMLButtonElement
     fireEvent.click(cacheReadChip)
@@ -624,7 +624,9 @@ describe('UsageTabView', () => {
     })
 
     const cacheReadRectAfter = container.querySelector('rect[data-series-rect="cacheRead"]')
-    expect(cacheReadRectAfter?.getAttribute('height')).toBe('0')
+    expect(cacheReadRectAfter?.getAttribute('data-height')).toBe('0')
+    // The same element: a toggle keeps the bar's elements, so the change can transition.
+    expect(cacheReadRectAfter).toBe(cacheReadRectBefore)
   })
 
   it('fans out first-open scan consent across every online worker with not-asked providers', async () => {

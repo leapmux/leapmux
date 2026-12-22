@@ -1,3 +1,4 @@
+import type { Locator, Page } from '@playwright/test'
 import { rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
@@ -14,8 +15,9 @@ import { QUICK_BROWN_FOX, sayExactly, sendScriptedMarkdownTurn, sendScriptedTurn
 import { selectedText } from './helpers/selection'
 import { waitTimeoutBeforeTestDeadline } from './helpers/testDeadline'
 import { expectToastRecorded } from './helpers/toast'
-import { agentTabs, ASSISTANT_BUBBLE_SELECTOR, clickTreeContextItem, composerEditor, firstAssistantMessageRow, loginViaToken, messageBubbles, openTreeContextMenu, openWorkspace, readAttached, sendMessage, tabById, treeMenuItem, treeRow, waitForAgentIdle } from './helpers/ui'
+import { agentTabs, ASSISTANT_BUBBLE_SELECTOR, clickTreeContextItem, composerEditor, firstAssistantMessageRow, loginViaToken, messageBubbles, openFileInDiffMode, openTreeContextMenu, openWorkspace, readAttached, sendMessage, tabById, treeMenuItem, treeRow, waitForAgentIdle } from './helpers/ui'
 import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
+import { showWorkspaceWithAgents } from './helpers/workspace'
 import { commitFile, initGitRepo } from './helpers/worktree'
 
 test.describe('Quote and Mention', () => {
@@ -359,6 +361,101 @@ test.describe('Quote and Mention', () => {
     finally {
       rmSync(checkout, { recursive: true, force: true })
       rmSync(other, { recursive: true, force: true })
+    }
+  })
+
+  /**
+   * Drag down the line numbers from `fromLine` to `toLine` inside `viewer`, and return the center of
+   * the line number where the drag ended.
+   */
+  async function dragLineNumbers(page: Page, viewer: Locator, fromLine: number, toLine: number): Promise<{ x: number, y: number }> {
+    const lineNumber = (line: number) => viewer.locator(`[data-column-number="${line}"]`).filter({ visible: true }).first()
+    await expect(lineNumber(toLine)).toBeVisible()
+    const from = await lineNumber(fromLine).boundingBox()
+    const to = await lineNumber(toLine).boundingBox()
+    expect(from).not.toBeNull()
+    expect(to).not.toBeNull()
+    const end = { x: to!.x + to!.width / 2, y: to!.y + to!.height / 2 }
+    await page.mouse.move(from!.x + from!.width / 2, from!.y + from!.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(end.x, end.y, { steps: 10 })
+    await page.mouse.up()
+    return end
+  }
+
+  /** Expect the selection toolbar right of `end` and just above its line, not at the right edge of the view. */
+  async function expectToolbarAt(page: Page, end: { x: number, y: number }): Promise<void> {
+    const toolbar = page.getByTestId('quote-selection-popover')
+    await expect(toolbar).toBeVisible()
+    const box = await toolbar.boundingBox()
+    expect(box).not.toBeNull()
+    expect(box!.x).toBeGreaterThan(end.x - 4)
+    expect(box!.x - end.x).toBeLessThan(40)
+    expect(box!.y + box!.height).toBeLessThanOrEqual(end.y)
+    expect(end.y - (box!.y + box!.height)).toBeLessThan(40)
+  }
+
+  test('selects lines of a diff by a drag down the line numbers, shows the toolbar where the drag ended, and quotes the lines', async ({ page, leapmuxServer }) => {
+    const dir = createTestDirectory('leapmux-e2e-diff-gutter-')
+    try {
+      initGitRepo(dir)
+      commitFile(dir, 'sign.go', 'package sign\n', 'initial')
+      writeFileSync(join(dir, 'sign.go'), [
+        'package sign',
+        '',
+        'func verify(secret, payload []byte, header string) bool {',
+        '\tmac := hmac.New(sha256.New, secret)',
+        '\tmac.Write(payload)',
+        '\treturn header == hex.EncodeToString(mac.Sum(nil))',
+        '}',
+        '',
+      ].join('\n'))
+      await showWorkspaceWithAgents(page, leapmuxServer, 'Diff Gutter', { workingDir: dir })
+      await openFileInDiffMode(page, 'changed', 'sign.go')
+
+      const viewer = page.locator('[data-testid="file-viewer-content"]:visible')
+      const end = await dragLineNumbers(page, viewer, 4, 6)
+      await expectToolbarAt(page, end)
+
+      await page.getByTestId('quote-selection-button').click()
+      const editor = composerEditor(page)
+      await expect(editor).toContainText('From @sign.go (Line 4-6)')
+      await expect(editor).toContainText('hmac.New(sha256.New, secret)')
+      await expect(editor).toContainText('mac.Write(payload)')
+      await expect(editor).toContainText('return header == hex.EncodeToString(mac.Sum(nil))')
+      await expect(editor).not.toContainText('func verify')
+    }
+    finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('shows the toolbar of a line selection in the file view where the drag ended', async ({ page, leapmuxServer }) => {
+    const dir = createTestDirectory('leapmux-e2e-file-gutter-')
+    try {
+      initGitRepo(dir)
+      commitFile(dir, 'notes.txt', [
+        'first line',
+        'second line',
+        'third line',
+        'fourth line',
+        '',
+      ].join('\n'), 'initial')
+      await showWorkspaceWithAgents(page, leapmuxServer, 'File Gutter', { workingDir: dir })
+      await treeRow(page, 'notes.txt').click()
+
+      const viewer = page.locator('[data-testid="file-viewer-content"]:visible')
+      const end = await dragLineNumbers(page, viewer, 1, 3)
+      await expectToolbarAt(page, end)
+
+      await page.getByTestId('quote-selection-button').click()
+      const editor = composerEditor(page)
+      await expect(editor).toContainText('From @notes.txt (Line 1-3)')
+      await expect(editor).toContainText('third line')
+      await expect(editor).not.toContainText('fourth line')
+    }
+    finally {
+      rmSync(dir, { recursive: true, force: true })
     }
   })
 

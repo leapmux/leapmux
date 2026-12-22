@@ -1,6 +1,6 @@
 {{- /*
-  LeapMux in a phone browser: the screenshot of the narrow layout in a phone
-  frame. LeapMux has no phone app, and the text says so.
+  LeapMux in a phone browser: the clip of the narrow layout in a phone frame.
+  LeapMux has no phone app, and the text says so.
 */ -}}
 {{- $section := .home.phone -}}
 <section class="lm-section lm-phone" aria-labelledby="lm-phone-heading">
@@ -40,15 +40,15 @@
             </svg>
           </span>
         </div>
-        {{- range $variant := slice "light" "dark" }}
-          {{- partial "doc-image.html" (dict
-            "name" (printf "%s-%s" $section.screenshot $variant)
-            "alt" $section.alt
-            "class" (printf "doc-screenshot-%s" $variant)
-            "sizes" "280px"
-            "pos" "data/home.yaml: phone"
-          ) }}
-        {{- end }}
+        {{- partial "theme-video.html" (dict
+          "page" .page
+          "src" $section.clip
+          "alt" $section.alt
+          "sizes" "280px"
+          "class" "lm-phone-clip"
+          "role" "clip"
+          "pos" "data/home.yaml: phone"
+        ) }}
         <div class="lm-phone-homebar" aria-hidden="true"><span></span></div>
       </div>
     </div>

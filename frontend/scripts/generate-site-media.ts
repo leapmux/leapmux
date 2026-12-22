@@ -20,6 +20,7 @@ import type { ChildProcess } from 'node:child_process'
 import type { SshTestDaemonHandle } from '../tests/e2e/helpers/sshFixture'
 import type { ScreenshotGroup } from './siteMediaSelection'
 import type { ClipRect } from './sitePageHelpers'
+import type { SshEnvironmentFiles } from './siteSshHost'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { chmodSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -62,12 +63,13 @@ import { captureInteractiveArtifacts, interactiveArtifactsRule } from './site-me
 import { seedSiteMediaUsageData } from './site-media/seedUsage'
 import { captureUsageViews } from './site-media/usage'
 import { browserSaveButtonPoint, chooseBrowserPickOwner, switchBrowserController, waitForBrowserPaneFrame, waitForFittedBrowserPage, waitForSaveButtonPick, withBrowserTabScene } from './siteBrowserScene'
-import { captureAgentFleetClip, captureBrowserTabClip, captureInputQueueClip, captureParallelWorktreesClip, captureRemoteWorkersClip, captureTilingFloatingClip, captureTranscriptNavigationClip, captureUsageDashboardClip } from './siteClips'
+import { captureAgentTeamClip, captureBrowserTabClip, captureInputQueueClip, capturePhoneClip, captureRemoteWorkersClip, captureReviewFixClip, captureTilingFloatingClip, captureTranscriptNavigationClip, captureUsageDashboardClip } from './siteClips'
 import { BACKOFF_NEW_SNIPPET, BACKOFF_OLD_SNIPPET, createFixtureRepos } from './siteFixtures'
-import { BROWSER_PICK_TURN, BROWSER_TAB_TURN, browserTabRules, fleetRules, MOBILE_DIFF_TURN, mobileDiffRules, printModelRequests, TRANSCRIPT_NAV_NEW_TURN, TRANSCRIPT_NAV_PROMPT_COUNT, TRANSCRIPT_NAV_TURNS, transcriptNavRules, WORKSPACE_TAB_TURNS, workspaceTabRules } from './siteFleetScript'
+import { BROWSER_PICK_TURN, BROWSER_TAB_TURN, browserTabRules, phoneRules, printModelRequests, queueClipRules, reviewRules, teamRules, TRANSCRIPT_NAV_NEW_TURN, TRANSCRIPT_NAV_PROMPT_COUNT, TRANSCRIPT_NAV_TURNS, transcriptNavRules, WORKSPACE_TAB_TURNS, workspaceTabRules } from './siteFleetScript'
 import { formatMediaTargetList, formatMediaUsage, parseMediaSelection } from './siteMediaSelection'
 import { SITE_MEDIA_RUN_DIR_ENV, superviseSiteMedia } from './siteMediaSupervisor'
 import { centerCanvasClip, clampClip, cleanupSshHostsOnGateway, clickHoveredAction, closeQuakeTerminal, composer, dragPointer, execFileAsync, fillSuggestedTitle, futureLocalDateTime, getActiveTerminalText, hideSiteMediaTooltips, installRegisterWorkerRoutes, lightScrollRail, locatorIsEnabledQuick, openFileTabInTile, openQuakeTerminalForDemo, OUT_DIR, padClip, parseSessionCookie, prepareActiveInputQueue, presentSshMediaFixture, presentWorkerAsLinuxHost, requireBox, requireSyntaxColors, requireTileId, resetLeftSidebarScroll, ROOT, runTabTurn, seedTranscriptNavSteps, sendTerminalLine, setSiteMediaSnapFilter, snap, typeComposerAndSend, unionRects, usePlainBusyText, VIEWPORT, waitFor, waitForControlAllowButton, waitForLayoutSaved, waitForTheme, waitForTileAnswer, waitForTranscriptNavRailReady } from './sitePageHelpers'
+import { linkWorkerBinary } from './siteSshHost'
 import { boostVideoBrowserPriority } from './siteVideoPriority'
 
 const require = createRequire(import.meta.url)
@@ -1173,95 +1175,6 @@ async function captureInputQueueAndQuestionViews(
   await waitForTheme(page, 'light')
 }
 
-async function captureMobileView(
-  browser: Browser,
-  server: { hubUrl: string, adminToken: string, workerId: string },
-  repos: Awaited<ReturnType<typeof createFixtureRepos>>,
-  recorded: Record<string, ClipRect>,
-): Promise<void> {
-  // Mobile layout (390x844 single-column shell) backed by its own isolated
-  // Edit-diff fixture so the phone screenshot shows an inline diff, tool output,
-  // and composer while desktop workspaces show the Mermaid reply instead.
-  const { hubUrl, adminToken, workerId } = server
-  const mobileViewport = { width: 390, height: 844 }
-  const wsMobile = await createWorkspaceViaAPI(hubUrl, adminToken, 'Checkout retry backoff')
-  const adminCookie = parseSessionCookie(adminToken)
-  const mobileCtx = await browser.newContext({
-    baseURL: hubUrl,
-    viewport: VIEWPORT,
-    deviceScaleFactor: 2,
-    colorScheme: 'light',
-  })
-  await usePlainBusyText(mobileCtx)
-  await hideSiteMediaTooltips(mobileCtx)
-  await mobileCtx.addCookies([
-    {
-      name: adminCookie.name,
-      value: adminCookie.value,
-      domain: E2E_BROWSER_HOST,
-      path: '/',
-      httpOnly: true,
-    },
-  ])
-  const mobilePage = await mobileCtx.newPage()
-  try {
-    const mobileAgentId = await openAgentViaAPI(
-      server,
-      wsMobile,
-      deliberateWorkingDir(repos.mobileRepo, 'documentation mobile layout screenshot'),
-      {
-        ...agentOpenOptions(AgentProvider.CLAUDE_CODE, {
-          optionValues: { permissionMode: 'default' },
-        }),
-        title: 'Retry jitter',
-      },
-    )
-    await waitForAgentStartupViaAPI(hubUrl, adminToken, workerId, wsMobile, 1, 45_000)
-
-    await mobilePage.goto('/', { waitUntil: 'domcontentloaded' })
-    const wsRow = mobilePage.locator(`[data-testid="workspace-item-${wsMobile}"]:visible`).first()
-    await wsRow.waitFor({ state: 'visible', timeout: 25_000 })
-    if (await wsRow.getAttribute('data-active') !== 'true')
-      await wsRow.getByTestId('workspace-title').click()
-    const mobileTab = mobilePage.locator(`[data-testid="tab"]${tabIdSelector(mobileAgentId)}:visible`).first()
-    await mobileTab.waitFor({ state: 'visible', timeout: 20_000 })
-    await mobileTab.click()
-
-    await typeComposerAndSend(mobilePage, MOBILE_DIFF_TURN.prompt)
-    const editAllowBtn = await waitForControlAllowButton(mobilePage, 45_000)
-    await editAllowBtn.click()
-    await waitFor('mobile Bash permission prompt visible', async () => {
-      const banner = mobilePage.locator('[data-testid="control-banner"]:visible').first()
-      if (!await banner.isVisible().catch(() => false))
-        return false
-      const text = await banner.textContent()
-      return Boolean(text && text.includes('go test'))
-    }, 45_000)
-    const bashAllowBtn = await waitForControlAllowButton(mobilePage, 15_000)
-    await bashAllowBtn.click()
-    await waitFor('mobile diff turn completed and idle', async () => {
-      const text = await mobilePage.locator('[data-testid="tile"]').first().textContent()
-      if (!text || !text.includes(MOBILE_DIFF_TURN.marker))
-        return false
-      const interruptVisible = await mobilePage.getByRole('button', { name: 'Interrupt' }).first().isVisible().catch(() => false)
-      return !interruptVisible
-    }, 45_000)
-
-    await mobilePage.setViewportSize(mobileViewport)
-    await mobilePage.locator('[data-testid="composer-editor"]:visible').first().waitFor({ state: 'visible', timeout: 25_000 })
-    await mobilePage.waitForTimeout(250)
-    await waitForTheme(mobilePage, 'light')
-    await requireSyntaxColors(mobilePage, 'mobile-layout')
-    await snap(mobilePage, 'mobile-layout', 'light', { x: 0, y: 0, ...mobileViewport }, recorded)
-    await waitForTheme(mobilePage, 'dark')
-    await snap(mobilePage, 'mobile-layout', 'dark', { x: 0, y: 0, ...mobileViewport }, recorded)
-  }
-  finally {
-    await mobileCtx.close()
-    await deleteWorkspaceViaAPI(hubUrl, adminToken, wsMobile)
-  }
-}
-
 async function captureLoginView(
   browser: Browser,
   hubUrl: string,
@@ -2150,10 +2063,6 @@ async function runStandaloneCaptures(
     || plan.groups.has('worker-key-mismatch')
     || plan.groups.has('launcher-view')
 
-  if (plan.groups.has('mobile') && browser) {
-    console.log('Capturing mobile layout (light & dark) ...')
-    await captureMobileView(browser, server, repos, recordedClips)
-  }
   if (plan.groups.has('login') && browser) {
     console.log('Capturing login page (light & dark) ...')
     await captureLoginView(browser, state.hubUrl, recordedClips)
@@ -2195,9 +2104,21 @@ async function runStandaloneCaptures(
     )
   }
   if (videoBrowser) {
-    if (hasClip('fleet')) {
-      console.log('Capturing agent fleet clips (light & dark) ...')
-      await captureAgentFleetClip(videoBrowser, server, repos, runDir)
+    if (hasClip('team')) {
+      console.log('Capturing agent team clips (light & dark) ...')
+      await captureAgentTeamClip(videoBrowser, server, repos, runDir)
+    }
+    if (hasClip('review')) {
+      console.log('Capturing review-and-fix clips (light & dark) ...')
+      await captureReviewFixClip(videoBrowser, server, repos, runDir)
+    }
+    if (hasClip('phone')) {
+      console.log('Capturing phone clips (light & dark) ...')
+      await capturePhoneClip(videoBrowser, server, repos, runDir)
+    }
+    if (hasClip('queue')) {
+      console.log('Capturing input queue steering workflow clips (light & dark) ...')
+      await captureInputQueueClip(videoBrowser, server, repos, runDir)
     }
     if (hasClip('tiling')) {
       console.log('Capturing tiling/floating workflow clips (light & dark) ...')
@@ -2277,6 +2198,15 @@ async function main(runDir: string): Promise<void> {
       chmodSync(sshConfigPath, 0o600)
       chmodSync(sshKnownHostsPath, 0o600)
     }
+    // The gateway uploads the binary that this link points at. The screenshots connect sshtestd, which runs on
+    // this machine, so the link starts at this machine's build. The remote-workers clip points it at the Linux
+    // build while it connects the Linux SSH host (useSshEnvironment in siteSshHost.ts).
+    const sshFiles: SshEnvironmentFiles = {
+      configPath: sshConfigPath,
+      knownHostsPath: sshKnownHostsPath,
+      workerBinaryLink: join(sshWorkDir, 'worker-binary'),
+    }
+    linkWorkerBinary(sshFiles.workerBinaryLink, BINARY_PATH)
 
     console.log('Starting real LeapMux Hub + Worker + mock model server ...')
     const suite = await startSuiteServer({
@@ -2285,7 +2215,7 @@ async function main(runDir: string): Promise<void> {
       runRoot: runDir,
       env: {
         ...MEDIA_WORKER_SHELL_ENV,
-        LEAPMUX_SSH_WORKER_BINARY: BINARY_PATH,
+        LEAPMUX_SSH_WORKER_BINARY: sshFiles.workerBinaryLink,
         LEAPMUX_SSH_CONFIG: sshConfigPath,
         LEAPMUX_SSH_KNOWN_HOSTS: sshKnownHostsPath,
         // The Local Worker is the embedded Worker of `daemon dev`, which reads its browser settings from the Hub's
@@ -2336,10 +2266,11 @@ async function main(runDir: string): Promise<void> {
     // realistic, deterministic tool calls and responses.
     await extendMockModelScenario(state.mockModelUrl, AMBIENT_SCENARIO_ID, {
       rules: [
-        ...fleetRules(repos),
-        ...mobileDiffRules(repos),
+        ...teamRules(repos),
+        ...reviewRules(repos),
+        ...phoneRules(repos),
         ...workspaceTabRules(),
-        ...transcriptNavRules(repos),
+        ...transcriptNavRules(),
         interactiveArtifactsRule,
         ...browserTabRules(),
         {
@@ -2405,16 +2336,7 @@ async function main(runDir: string): Promise<void> {
             },
           },
         },
-        {
-          name: 'input-queue-hold',
-          priority: 'high',
-          once: true,
-          when: { user: 'Run the retry stress benchmark' },
-          respond: {
-            text: 'Completed the 16-goroutine retry stress benchmark with zero heap allocations.',
-            delayMs: 120_000,
-          },
-        },
+        ...queueClipRules(),
         {
           name: 'question-prompt-demo',
           priority: 'high',
@@ -2924,11 +2846,7 @@ async function main(runDir: string): Promise<void> {
       }
 
       if (videoBrowser) {
-        if (hasClip('parallel')) {
-          console.log('Capturing parallel worktrees workflow clips (light & dark) ...')
-          await captureParallelWorktreesClip(videoBrowser, state.hubUrl, state.adminToken, wsMain, runDir)
-        }
-        if (hasClip('workers') && sshDaemon) {
+        if (hasClip('workers')) {
           console.log('Capturing remote-worker & SSH workflow clips (light & dark) ...')
           await captureRemoteWorkersClip(
             videoBrowser,
@@ -2936,7 +2854,7 @@ async function main(runDir: string): Promise<void> {
             state.adminToken,
             state.workerId,
             wsMain,
-            sshDaemon,
+            sshFiles,
             runDir,
           )
         }
@@ -2952,30 +2870,6 @@ async function main(runDir: string): Promise<void> {
       if (plan.groups.has('input-queue')) {
         console.log('Capturing input queue, schedule popover, busy close, goals & question banner (light & dark) ...')
         await captureInputQueueAndQuestionViews(page, server, wsMain, repos.wtRetryJitter, recordedClips)
-      }
-
-      if (videoBrowser && hasClip('queue')) {
-        if (plan.needsQueuePrep) {
-          // The queue clip needs the queue that the input-queue screenshots leave in a full run.
-          await prepareActiveInputQueue(page)
-          const scheduleTrigger = page.locator('[data-testid="schedule-send-trigger"]:visible').first()
-          await scheduleTrigger.click()
-          const schedulePopover = page.locator('[data-testid="schedule-send-popover"]:visible').first()
-          await schedulePopover.waitFor({ state: 'visible', timeout: 10_000 })
-          await schedulePopover.locator('[data-testid="schedule-send-field"]').fill(futureLocalDateTime())
-          await schedulePopover.locator('[data-testid="schedule-send-apply"]').click()
-          await schedulePopover.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
-          await typeComposerAndSend(
-            page,
-            'Run the full integration test suite before opening the pull request.',
-          )
-          await waitFor('scheduled item visible in input queue', async () => {
-            const text = await page.locator('[data-testid="agent-input-queue"]:visible').first().textContent()
-            return Boolean(text && text.includes('Scheduled for'))
-          }, 15_000)
-        }
-        console.log('Capturing input queue steering workflow clips (light & dark) ...')
-        await captureInputQueueClip(videoBrowser, state.hubUrl, state.adminToken, wsMain, claudeId, runDir)
       }
 
       await runStandaloneCaptures({
