@@ -18,8 +18,8 @@ import (
 //     because the input queue holds it and no turn runs.
 //   - The agent, or one of its subagents, waits for an answer: no work.
 //
-// The sleep lock limits how long silent work counts, because a turn can hang and
-// a background command can run for days.
+// Silent work counts for as long as it runs, so a turn that hangs, or a
+// background command that never ends, also keeps the computer awake.
 func (svc *Service) anyAgentWorks(ctx context.Context) bool {
 	for _, id := range svc.Agents.ListAgentIDs() {
 		if ctx.Err() != nil {

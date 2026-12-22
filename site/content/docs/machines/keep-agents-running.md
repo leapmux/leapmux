@@ -119,12 +119,15 @@ LeapMux keeps the computer awake in these cases:
 
 About one minute after the last of this work, the computer can sleep again.
 
+{{< callout type="info" >}}
+LeapMux sets no time limit. A background command that never ends, such as a development server, keeps the computer awake until it stops. The same applies to a turn that hangs. Stop them before you leave a laptop on battery.
+{{< /callout >}}
+
 The computer can still sleep in these cases:
 
 - You close the lid, or put the computer to sleep yourself.
 - An agent waits for your answer. While one subagent waits, the computer can also sleep between the messages of the other subagents.
 - A scheduled message or an automatic retry waits for its time.
-- No agent and no terminal wrote anything for two hours. A background command that never ends, such as a development server, therefore does not keep a laptop awake all night.
 - A command in a terminal writes nothing for a minute.
 - The computer runs Linux without systemd, or with the GNOME desktop. GNOME decides about sleep by itself.
 - A Windows laptop runs on battery. Many laptops then sleep soon after the time in the energy settings, although an agent works.

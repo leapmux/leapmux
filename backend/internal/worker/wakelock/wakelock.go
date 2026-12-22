@@ -27,24 +27,16 @@ type WakeLock interface {
 	Release() error
 }
 
-const (
-	// idleTimeout is how long the lock outlives the last activity, and how often
-	// the tracker reviews whether an agent still works.
-	idleTimeout = time.Minute
-
-	// maxSilence is how long work keeps the computer awake while it writes
-	// nothing. A turn can hang, and a background command, such as a development
-	// server, can run for days. Neither may keep a laptop awake for ever. Two
-	// hours are longer than almost every build, test run, or model request that
-	// writes nothing.
-	maxSilence = 2 * time.Hour
-)
+// idleTimeout is how long the lock outlives the last activity, and how often the
+// tracker reviews whether an agent still works.
+const idleTimeout = time.Minute
 
 // lockReason is the text that the operating system shows for the lock.
 const lockReason = "LeapMux agent or terminal active"
 
 // ActivityTracker holds a WakeLock while there is recent activity or while an
-// agent works, and releases it afterwards.
+// agent works, and releases it afterwards. Work holds the lock for as long as it
+// runs, also when it writes nothing.
 //
 // The tracker keeps no copy of the state of an agent. It asks the work check of
 // SetWorkCheck each time the last activity is idleTimeout old. A missed event
@@ -139,7 +131,7 @@ func (t *ActivityTracker) review() {
 
 	// Without t.mu: the check takes the locks of the agents, and a caller of
 	// RecordActivity can hold one of them.
-	works := silence < maxSilence && agentWorks != nil && agentWorks(t.checkCtx)
+	works := agentWorks != nil && agentWorks(t.checkCtx)
 
 	t.mu.Lock()
 	defer t.mu.Unlock()

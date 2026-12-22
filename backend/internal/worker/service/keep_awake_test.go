@@ -59,8 +59,7 @@ func (p *awakeProbe) awakeAfter(silence time.Duration) bool {
 }
 
 const (
-	// longSilence is longer than the delay of a release, and shorter than the
-	// limit for silent work.
+	// longSilence is longer than the delay of a release.
 	longSilence = 45 * time.Minute
 	// releaseDelay is the longest time that the lock outlives the last activity.
 	releaseDelay = time.Minute
@@ -150,16 +149,17 @@ func TestKeepAwake_BackgroundWorkAfterTheTurn(t *testing.T) {
 	}
 }
 
-func TestKeepAwake_BackgroundServerCannotKeepTheComputerAwakeForEver(t *testing.T) {
+func TestKeepAwake_BackgroundServerHoldsTheLockUntilItStops(t *testing.T) {
 	t.Parallel()
 	p := newAwakeProbe(t)
 	sink := startLiveBusyTestAgent(t, p.svc, "agent-1", "Development server")
 	require.NoError(t, sink.UpsertBackgroundTask(bgtask.Upsert{
 		Role: bgtask.RoleTaskOutcome, RowKey: "server", Kind: bgtask.KindShell, Title: "npm run dev", Status: bgtask.StatusRunning,
 	}))
-	require.True(t, p.awakeAfter(longSilence))
-	assert.False(t, p.awakeAfter(2*time.Hour))
-	assert.True(t, p.svc.Output.AgentBusy("agent-1", "agent-1"), "the server still runs")
+	require.True(t, p.awakeAfter(10*time.Hour), "the server runs, and nothing limits how long")
+
+	require.NoError(t, sink.CloseBackgroundTask("server", bgtask.StatusSucceeded))
+	assert.False(t, p.awakeAfter(releaseDelay))
 }
 
 func TestKeepAwake_ProcessThatDiesDuringATurnReleasesTheLock(t *testing.T) {

@@ -142,29 +142,28 @@ func TestActivityTracker_EndOfWorkNeedsNoReport(t *testing.T) {
 	assert.False(t, lock.isHeld(), "the next review reads the real state")
 }
 
-func TestActivityTracker_SilentWorkCannotHoldTheLockForEver(t *testing.T) {
+func TestActivityTracker_SilentWorkHoldsTheLockForAsLongAsItRuns(t *testing.T) {
 	t.Parallel()
 	tracker, lock, clock := newTestTracker(t)
+	var working atomic.Bool
 	var checks atomic.Int32
 	tracker.SetWorkCheck(func(context.Context) bool {
 		checks.Add(1)
-		return true
+		return working.Load()
 	})
+	working.Store(true)
 	tracker.RecordActivity()
 
-	advance(t, clock, maxSilence-time.Second)
-	require.True(t, lock.isHeld())
-	advance(t, clock, time.Second)
-	require.False(t, lock.isHeld(), "work that writes nothing for so long is a hang or a server")
+	advance(t, clock, 30*time.Hour)
+	require.True(t, lock.isHeld(), "a build that writes nothing can take longer than a night")
+
+	working.Store(false)
+	advance(t, clock, idleTimeout)
+	require.False(t, lock.isHeld(), "the work ended")
 	before := checks.Load()
 	advance(t, clock, 24*time.Hour)
 	assert.False(t, lock.isHeld())
 	assert.Equal(t, before, checks.Load(), "a released tracker runs no more reviews")
-
-	// Work that writes again counts again, from the start.
-	tracker.RecordActivity()
-	advance(t, clock, maxSilence-time.Second)
-	assert.True(t, lock.isHeld())
 }
 
 func TestActivityTracker_ActivityDuringTheCheckWinsOverItsAnswer(t *testing.T) {
