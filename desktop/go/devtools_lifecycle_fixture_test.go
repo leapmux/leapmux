@@ -105,7 +105,7 @@ func TestLiveDesktopSetupSurvivesWorkerLifecycle(t *testing.T) {
 			assert.FileExists(t, filepath.Join(home, ".agents", "skills", "leapmux", "SKILL.md"))
 			var stateFiles []string
 			require.Eventually(t, func() bool {
-				found, err := filepath.Glob(filepath.Join(nativeDevtoolsState(t, home), "*", "state.json"))
+				found, err := filepath.Glob(filepath.Join(nativeDevtoolsState(home), "*", "state.json"))
 				if err != nil {
 					return false
 				}

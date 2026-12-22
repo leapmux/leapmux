@@ -1076,7 +1076,11 @@ func renderControlReferenceGroup(tree cli.CommandTree, g controlReferenceGroup, 
 // reference pages equal to the command tree. The pages are also the reviewed
 // record of the grammar: a change to a command shows in their diff.
 func TestControlReference_IsCurrent(t *testing.T) {
-	t.Parallel()
+	// The pages print the default paths, which follow these variables. Without
+	// them, each system gives the same ~/.config/leapmux.
+	testutil.ClearXDGBaseDirectories(t)
+	t.Setenv("APPDATA", "")
+	t.Setenv("LOCALAPPDATA", "")
 	root := newRootCommand(testCLIRunners(t))
 	tree := cli.Describe(root)
 

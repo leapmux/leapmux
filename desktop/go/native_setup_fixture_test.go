@@ -23,11 +23,18 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// nativeDevtoolsState returns the directory where LeapMux keeps the state of the
+// developer tools of the account. The CLI and the packaged application inherit
+// the environment of this test, so they select the same directory.
+func nativeDevtoolsState(home string) string {
+	return filepath.Join(accountpaths.StateRootIn(os.Getenv, home), "devtools")
+}
+
 func checkPackagedSkillWindow(t *testing.T, checkout, cli, sidecar, home string) bool {
 	t.Helper()
 	skillRoot := filepath.Join(home, ".agents", "skills")
 	stageNativeDirectory(t, skillRoot)
-	stageNativeDirectory(t, nativeDevtoolsState(t, home))
+	stageNativeDirectory(t, nativeDevtoolsState(home))
 	config, err := configPath()
 	require.NoError(t, err)
 	assertNativePath(t, filepath.Join(accountpaths.ConfigRootIn(os.Getenv, home), "desktop", "desktop.json"), config)

@@ -239,7 +239,8 @@ func TestRecoverRefusesTheRootOfACombinedInstance(t *testing.T) {
 				configFile := filepath.Join(home, "instance.yaml")
 				require.NoError(t, os.WriteFile(configFile, []byte("data_dir: "+filepath.ToSlash(root)+"\n"), 0o600))
 				hub := filepath.Join(root, "hub")
-				refuses(t, root, []string{"--config", configFile}, []string{"--config", configFile, "--data-dir", hub})
+				// The message shows the directory as the config file spells it.
+				refuses(t, filepath.ToSlash(root), []string{"--config", configFile}, []string{"--config", configFile, "--data-dir", hub})
 				out, err := runRecoverOutput(t, "db", "path", "--config", configFile, "--data-dir", hub)
 				require.NoError(t, err, "the options of the hint must select the database of the instance")
 				assert.Equal(t, filepath.Join(hub, "hub.db"), strings.TrimSpace(out))

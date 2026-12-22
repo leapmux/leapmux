@@ -638,10 +638,27 @@ func TestSingleSessionReportsADownloadThatWroteNoFile(t *testing.T) {
 			testutil.WriteExecutable(t, filepath.Join(root, tool), "#!/bin/sh\n"+body)
 			cmd := exec.CommandContext(testutil.WallClockContext(t), "/bin/sh", "-s")
 			cmd.Env = append(os.Environ(), "HOME="+root, "PATH="+root+":"+os.Getenv("PATH"))
-			cmd.Stdin = strings.NewReader(buildSingleSessionCompoundScript(DefaultRemoteDataDir, "v1", "v1") +
-				"DOWNLOAD v1 " + tool + " " + strings.Repeat("a", 64) + " https://fixture.invalid/archive\n")
-			output, err := cmd.Output()
+			input, err := cmd.StdinPipe()
 			require.NoError(t, err)
+			stdout, err := cmd.StdoutPipe()
+			require.NoError(t, err)
+			require.NoError(t, cmd.Start())
+			_, err = io.WriteString(input, buildSingleSessionCompoundScript(DefaultRemoteDataDir, "v1", "v1"))
+			require.NoError(t, err)
+			// The client sends a directive only after the probe. dash reads its
+			// input ahead, so an earlier directive would become a part of the
+			// script, and the shell would run it as a command.
+			reader := bufio.NewReader(stdout)
+			for line := ""; strings.TrimSpace(line) != sessionProbeEndSentinel; {
+				line, err = reader.ReadString('\n')
+				require.NoError(t, err)
+			}
+			_, err = io.WriteString(input, "DOWNLOAD v1 "+tool+" "+strings.Repeat("a", 64)+" https://fixture.invalid/archive\n")
+			require.NoError(t, err)
+			require.NoError(t, input.Close())
+			output, err := io.ReadAll(reader)
+			require.NoError(t, err)
+			require.NoError(t, cmd.Wait())
 			_, reply, found := strings.Cut(string(output), "__LEAPMUX_ERR__ ")
 			require.True(t, found, "%s", output)
 			assert.Contains(t, reply, "cannot download https://fixture.invalid/archive")

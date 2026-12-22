@@ -13,15 +13,6 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-func nativeDevtoolsState(t *testing.T, _ string) string {
-	t.Helper()
-	base, err := windows.KnownFolderPath(windows.FOLDERID_LocalAppData, windows.KF_FLAG_DONT_VERIFY)
-	require.NoError(t, err)
-	base, err = filepath.EvalSymlinks(base)
-	require.NoError(t, err)
-	return filepath.Join(base, "leapmux", "state", "devtools")
-}
-
 // removeNativeStage removes the extracted MSI. Windows signals the end of a
 // process before it releases the executable of that process, and a scanner
 // can open a new executable for a short time. A remove right after a sidecar

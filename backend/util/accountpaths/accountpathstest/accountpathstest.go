@@ -3,8 +3,10 @@
 package accountpathstest
 
 import (
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/leapmux/leapmux/util/accountpaths"
@@ -37,6 +39,14 @@ func usePrivateState() (restore func(), err error) {
 	if err != nil {
 		return nil, err
 	}
+	// The temporary directory of macOS is behind a link, and the one of a
+	// Windows account can have a short name. A test that compares a path with
+	// the one that LeapMux reports needs the canonical spelling.
+	canonical, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return nil, errors.Join(err, os.RemoveAll(dir))
+	}
+	dir = canonical
 	previous, wasSet := os.LookupEnv("XDG_STATE_HOME")
 	restore = func() {
 		if wasSet {

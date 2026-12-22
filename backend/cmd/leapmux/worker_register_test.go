@@ -210,7 +210,9 @@ func TestWorkerRegisterRecoversAfterClientAndHubRestart(t *testing.T) {
 	env.dropRegisterResponse.Store(true)
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	t.Setenv("XDG_STATE_HOME", "")
+	// HOME moves the state directory on Unix only. This variable moves it on
+	// Windows also, and the child inherits it.
+	t.Setenv("XDG_STATE_HOME", filepath.Join(home, ".local", "state"))
 	dataDir := t.TempDir()
 	cfg := workerConfigOf(t, dataDir)
 	command := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestHelperProcessLifecycleCLI$", "--",
