@@ -263,7 +263,7 @@ func TestElevatedInstallationRegistersTheHelper(t *testing.T) {
 		t.Skip("only an elevated process runs an installation in-process")
 	}
 	helper := filepath.Join(t.TempDir(), "leapmux.exe")
-	require.NoError(t, os.WriteFile(helper, nil, 0o755))
+	testutil.WriteExecutable(t, helper, "")
 	spec := windowsSpec(t, lifecycle.StartupLogin)
 	testBinary := spec.Executable
 	spec.Executable = helper
