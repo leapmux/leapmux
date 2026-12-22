@@ -10,6 +10,48 @@
 # Entries list changes either under grouped `sections` (`title` + `items`) or a
 # flat `highlights` list for compact milestones.
 entries:
+  - date: "2026-12-22"
+    label: "2026-12-22"
+    start_commit: "3b72676a7"
+    end_commit: "026759a47"
+    title: "Usage View, Hermes & Devin, Redesigned Workspaces, and Worker Controls"
+    summary: "Track token usage, costs, and quota headroom across Workers, run Hermes and Devin in a focused 15-agent lineup, launch tabs inline in unified workspaces, and manage Workers and remote verification from the UI and CLI."
+    sections:
+      - title: "Usage View & Telemetry"
+        items:
+          - "Monitor token consumption, cache hit rates, live overage, estimated API-equivalent costs, and deduplicated subscription quotas in the [Usage View](/docs/using/usage/) (`⌘U` / `Ctrl+U`), the collapsible **Usage** sidebar section, the quick popover, and Agent Launcher headroom badges."
+          - "Run `leapmux usage` (`overview`, `limits`, and `sessions`) for matching multi-Worker aggregates, export CSV or JSON reports, set per-model price overrides in Preferences, and focus, interrupt, or cancel retries on active tabs from **Limits**."
+          - "Stacked Usage charts animate when series toggle or scales change, and Codex overage detection keeps sessions running while overage credits remain."
+      - title: "Agents & Provider Capabilities"
+        items:
+          - "Added [Hermes](/agents/hermes/) (over its native WebSocket gateway) and [Devin](/agents/devin/), and focused the [Supported Agents & Feature Matrix](/docs/reference/supported-agents/) on 15 coding-agent providers (removing 18 earlier providers)."
+          - "All 15 providers now support full-history forks, 12 support additional working directories, and providers without native PDF input receive PDF attachments as saved files under `.leapmux/uploads/pdfs/`."
+          - "Restart coding agents in place with **Restart Agent…** or `leapmux agent restart` (and **Restart Hermes Gateway…** for verified Hermes services) while keeping the tab, settings, saved session, and input queue."
+          - "Added masked secret prompts with redacted storage (plus OpenCode secret management), automatic continuations on reported quota resets, Antigravity Swarm mode, and grouped pagination for pending Codex async questions with mutually exclusive single-select answers."
+      - title: "Workspaces, Launcher & Layout Sync"
+        items:
+          - "Replaced the Layout CRDT with unified SQL-backed zero-wait state sync across browsers, the desktop app, and the CLI. All active workspaces now live in one **Workspaces** list with an inline **Needs attention** queue and **Locate Active Tab**."
+          - "Replaced modal creation dialogs with an inline **New Tab** launcher for Agent, Terminal, File, and Browser tabs. The launcher adds pre-launch model and option pickers with live catalog refresh, pinned checkouts, retained Scratch folders, and IndexedDB draft preservation with Undo."
+          - "Reopen closed tabs and drafts of any type with `⌘⇧T` / `Ctrl+Shift+T`, launch a fresh agent or shell with **New Tab with Same Settings**, and spot active tabs with floating icon animations, unified full-row progress washes, and aligned notification dots."
+          - "Refined UI surfaces with frosted overlays, 5px inset pill rows, unified slide panels, and window and titlebar titles synced to the active tab and workspace. Removed custom workspace sections (`leapmux section create`, `rename`, and `delete`)."
+      - title: "Chat, Viewers & Artifacts"
+        items:
+          - "Markdown in chat, file previews, and artifacts renders `<details>` / `<summary>` disclosures and an allowlisted set of safe HTML tags (`<kbd>`, `<sub>`/`<sup>`, tables, alignment wrappers, and sized `<img>`). Queued inputs, episode headers, and the Outline show formatted multi-line Markdown tooltips."
+          - "Open files, Git comparisons, artifacts, and the Artifacts Library refresh automatically on disk or revision changes while preserving scroll offsets, pan-zoom transforms, filters, and focus."
+          - "Improved text selection and quoting across chat and diff line numbers (keeping selected rows mounted during streaming), removed frame-count limits on animated GIF, APNG, and WebP playback, and added **Open in offline Browser tab** in the HTML file viewer."
+          - "Sandboxed HTML artifact previews report exact CSS line diagnostics and support responsive `@media` queries, `calc()`, `clamp()`, `color-mix()`, `oklab()`, `conic-gradient()`, and pure-CSS animations."
+      - title: "Workers, SSH & Remote Verification"
+        items:
+          - "Stop, restart, update, reconnect, and rename standalone, container, SSH-managed, and Desktop local Workers from the sidebar with pre-shutdown impact reviews and pinned-channel verification."
+          - "Added `leapmux worktree overlap`, `preview`, and `verify` to test combined multi-worktree changes in disposable checkouts across Workers, plus `leapmux worker exec`, `leapmux worker shell` (`lmx wk sh`), and `leapmux file put` / `get` with `file:write` and `worker:exec` scopes."
+          - "Updated `leapmux agent wait` to return when a working agent needs an answer (`--until settled` or `--until request`), and changed `leapmux tile make-grid -q` to print cell IDs in row-major order."
+          - "Unified safe and force Git worktree deletion across the UI and CLI (allowing uninitialized submodule stubs without `--force`), and kept remote-tracking branches such as `origin/main` available as branch and worktree creation bases."
+      - title: "Terminal, Mobile & Documentation"
+        items:
+          - "Terminals now default to 14 px in Default Dark, support configurable background opacity on floating and Quake terminals, resize automatically based on active client presence, fix clipboard shortcuts under Kitty keyboard mode, reset sticky modes on exit, and close exited tabs on `Ctrl+D`."
+          - "Improved touch and mobile UX with tap-to-toggle terminal soft keyboards, larger touch targets, swipe guards that preserve text selections, and per-capability **Fix** / **Fix all** Developer Tools repairs with automatic backup rollback."
+          - "Reworked the `leapmux.dev` landing page with six real-recorded workflow scenes and an updated mobile clip."
+
   - date: "2026-12-11"
     label: "2026-12-11"
     start_commit: "028eeda2f"

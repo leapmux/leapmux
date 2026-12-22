@@ -247,15 +247,27 @@
   {{- end -}}
 {{- end -}}
 {{- /*
-  Protect fenced code blocks before stripping comments/raw HTML and unescaping
-  entities. A fence may be indented, as in a list item, and the cleanup below
-  would otherwise move its lines out of that item.
+  Protect fenced code blocks and inline code spans before stripping comments,
+  raw HTML, and unescaping entities. A fence may be indented, as in a list
+  item, and the cleanup below would otherwise move its lines out of that item.
 */ -}}
 {{- $fences := slice -}}
 {{- range $idx, $fence := findRE "(?m)^[ \\t]*```[^\\n]*\\n[\\s\\S]*?^[ \\t]*```[ \\t]*$" $body -}}
   {{- $tok := printf "@@LM_CODE_FENCE_%d@@" $idx -}}
   {{- $fences = $fences | append (dict "tok" $tok "code" $fence) -}}
   {{- $body = replace $body $fence $tok -}}
+{{- end -}}
+{{- $doubleSpans := slice -}}
+{{- range $idx, $span := findRE "``(?:[^`\\n]|`[^`\\n])*?``" $body -}}
+  {{- $tok := printf "@@LM_CODE_DSPAN_%d@@" $idx -}}
+  {{- $doubleSpans = $doubleSpans | append (dict "tok" $tok "code" $span) -}}
+  {{- $body = replace $body $span $tok -}}
+{{- end -}}
+{{- $singleSpans := slice -}}
+{{- range $idx, $span := findRE "`[^`\\n]+`" $body -}}
+  {{- $tok := printf "@@LM_CODE_SSPAN_%d@@" $idx -}}
+  {{- $singleSpans = $singleSpans | append (dict "tok" $tok "code" $span) -}}
+  {{- $body = replace $body $span $tok -}}
 {{- end -}}
 {{- /* Strip inline scripts, HTML comments, and layout wrapper chrome from prose only. */ -}}
 {{- $body = replaceRE `(?is)<script\b[^>]*>.*?</script>` "" $body -}}
@@ -274,7 +286,13 @@
 {{- $body = replace $body "&gt;" ">" -}}
 {{- $body = replace $body "&rarr;" "→" -}}
 {{- $body = replace $body "&amp;" "&" -}}
-{{- /* Restore fenced code blocks untouched. */ -}}
+{{- /* Restore inline code spans and fenced code blocks untouched. */ -}}
+{{- range $singleSpans -}}
+  {{- $body = replace $body .tok .code -}}
+{{- end -}}
+{{- range $doubleSpans -}}
+  {{- $body = replace $body .tok .code -}}
+{{- end -}}
 {{- range $fences -}}
   {{- $body = replace $body .tok .code -}}
 {{- end -}}
