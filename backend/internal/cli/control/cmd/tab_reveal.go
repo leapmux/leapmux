@@ -26,7 +26,7 @@ func newTabRevealLeafFor(kind resolve.Kind) *cobra.Command {
 	noun := kind.String()
 	return cli.NewLeaf(cli.Leaf{
 		Use:     "reveal <" + noun + ">",
-		Short:   "Show a " + noun + " in every LeapMux window that you have open",
+		Short:   "Show the " + noun + " in every LeapMux window that you have open",
 		Long:    tabRevealLong,
 		Mutates: true,
 		Examples: []cli.Example{

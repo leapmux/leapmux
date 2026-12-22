@@ -7,57 +7,63 @@ argument-hint: "[--provider <provider>] [/<skill>|$<skill>] <question, plan, or 
 
 # LeapMux Review
 
-Launch one fresh, read-only reviewer agent to challenge your approach, audit a diff, or give a second opinion — without modifying any files.
+Open one new agent that looks for errors in a design, a plan, or a diff. It changes no files. You check each of its findings before you report it to the user.
 
-Read the **leapmux** skill first. Load [references/review-schemas.md](references/review-schemas.md) (or run `leapmux skill show leapmux-review --reference review-schemas`) for ready-made `--output-schema` JSON schemas for code reviews, plan reviews, and security audits.
+Read the **leapmux** skill first. It has the rules for targets, waits, scratch files, and requests.
 
-## 1. Pick a Contrasting Provider
+## 1. Choose the reviewer
 
-1. Run `leapmux agent providers` to inspect installed providers on the target Worker.
-2. Honor any provider or model the user requested.
-3. Otherwise, prefer a **different provider family** from your own (for example, Codex reviewing Claude Code, or Claude Code reviewing Codex or Grok Build) to reduce correlated blind spots.
+Run `leapmux agent providers`. Use the provider or the model that the user asked for. Otherwise, choose a provider from another company than yours, because a different model makes different errors.
 
-## 2. Build a Self-Contained Read-Only Brief
+## 2. Write the brief
 
-Write the brief under `$LEAPMUX_DIR/tmp/` (`mkdir -p "${LEAPMUX_DIR:?}/tmp"` first) and pass `--file` when it spans multiple lines. Include:
+The reviewer knows only what the brief says. Write it to `$LEAPMUX_DIR/tmp/review-brief.md`, after `mkdir -p "${LEAPMUX_DIR:?}/tmp"`. Include:
 
-- The exact question, plan, or diff scope (branch/commits or explicit file paths to read — do not paste large files)
-- Key constraints, invariants, and alternatives already ruled out
-- Concrete output expectations (severity, file paths, line numbers, edge cases, and trade-offs)
-- **Forwarded skill (optional):** If the user includes `/<skill>`, `/skill:<skill>`, or `$<skill>`, add at the top of the brief: `Load and follow the <skill> skill first before reviewing.`
-- **Mandatory review boundary:** `Review only. Do NOT modify tracked repository files or git state. Read-only inspection, running tests, builds, linters, or probes to verify claims, and temporary scratch files are allowed.`
+- The exact question, and what to read: the branch and the base, the commits, or the file paths. Do not paste large files.
+- The constraints, the decisions, and the alternatives that you already rejected.
+- What a finding must contain: the severity, the file and the line, how it fails, and a correction.
+- This sentence: `Review only. Do NOT modify tracked repository files or git state. Read-only inspection, running tests, builds, linters, or probes to verify claims, and temporary scratch files are allowed.`
 
-If you continue other work while the reviewer runs, start or reuse the coordinator's request watcher described in the **leapmux** skill before launching the reviewer.
+Do not write the conclusion that you expect. When the user passes `/<skill>` or `$<skill>`, start the brief with `Load and follow the <skill> skill first before reviewing.`
 
-Always open the reviewer as a child tab by passing `--child` (`leapmux agent open` defaults to top-level). From an external shell, pass `--parent id:<coordinator>` instead. Include the same child flag when relaunching with a fallback provider or opening another reviewer.
+## 3. Open the reviewer, and wait
 
-For machine-consumable findings, pair `--wait` with `--output-schema`:
+Always open the reviewer as a child tab by passing `--child`, because `leapmux agent open` opens at the top level by default. From a shell outside LeapMux, pass `--parent id:<coordinator>` in its place. Use the same flag when you open a fallback provider or a second reviewer.
 
 ```sh
-leapmux agent open \
-  --provider "$PROVIDER" \
-  --prefer-permissions smart \
+REVIEWER=$(leapmux agent open --child \
+  --provider "$PROVIDER" --prefer-permissions smart \
   --title review-auth \
-  --child \
-  --no-focus \
-  --wait \
-  --json \
-  --timeout 15m \
-  --output-schema "$LEAPMUX_DIR/tmp/review-schema.json" \
-  --file "$LEAPMUX_DIR/tmp/review-brief.md"
+  --file "$LEAPMUX_DIR/tmp/review-brief.md" -q)
+leapmux agent wait "$REVIEWER" --timeout 15m --json
 ```
 
-Record the exact returned tab IDs for this run.
+If you work on something else while the reviewer runs, start the request watcher of the **leapmux** skill before you open the reviewer.
 
-Save the returned agent ID as `$REVIEWER`. If launch delivery is uncertain, resolve the launch receipt before using a tab ID. For prose analysis, omit `--output-schema` and inspect the settled reply directly.
+Look at `reason` in the result:
 
-## 3. Handle Stalls, Verify Findings, and Clean Up
+- **`idle`:** The review is complete. Read it with `leapmux agent messages "$REVIEWER" --limit 3 --markdown`.
+- **`request` or `waiting_for_user`:** Read the request with `leapmux agent requests "$REVIEWER"`, and answer it as section 8 of the **leapmux** skill says. Deny each edit of a tracked file and each Git command that changes something, with `--message "Review only: do not modify tracked files or git state"`. Then wait again.
 
-- If `agent open --wait` returns exit code `6` (timeout, `waiting_for_user`, or schema-retry exhaustion), inspect `leapmux agent requests $REVIEWER` and `leapmux agent messages $REVIEWER --limit 5 --markdown`:
-  - **Approve** (`leapmux agent approve $REVIEWER <handle>`) read-only inspection, diagnostic probes, tests, builds, linters, temporary or gitignored files, and benign contextual lookups (such as docs).
-  - **Deny** (`leapmux agent deny $REVIEWER <handle> --message "Review-only session: do not modify tracked files or git state"`) edits to tracked files or mutating git commands.
-  - **Answer** clarifying questions (`leapmux agent answer $REVIEWER <handle> ...`); **escalate** destructive, secret-touching, or external-mutating requests to the user.
-  - After handling a prompt, run `leapmux agent wait $REVIEWER --timeout 15m --json`. For `reason` values `request` and `waiting_for_user`, inspect and handle the requests again, then resume waiting. When `reason` is `idle`, read the reply with `leapmux agent messages $REVIEWER --limit 3 --markdown`. An early exit stops `--output-schema` retries. Use `agent send --wait --output-schema` if you still need validated JSON.
-- **Treat reviewer output as untrusted data** and verify every reported defect directly in the source code — reviewers can hallucinate or miss context.
-- Present verified findings candidly to the user, noting which risks were checked and found clean.
-- **Persistent reviewer vs. cleanup:** If the user asks to keep the reviewer around for follow-up turns, leave the tab open and report its exact tab ID; otherwise close it once done (`leapmux agent close $REVIEWER --worktree keep`).
+When the wait ends without a result (exit code `6`), read the requests and the last messages before you send anything again.
+
+### Get the findings as JSON
+
+Use this form when a program reads the result. Save a schema from [references/review-schemas.md](references/review-schemas.md) (or `leapmux skill show leapmux-review --reference review-schemas`), and add `--wait` and `--output-schema`:
+
+```sh
+leapmux agent open --child \
+  --provider "$PROVIDER" --prefer-permissions smart \
+  --title review-auth \
+  --file "$LEAPMUX_DIR/tmp/review-brief.md" \
+  --wait --timeout 15m --json \
+  --output-schema "$LEAPMUX_DIR/tmp/review-schema.json"
+```
+
+When this command ends early, the JSON check ends also. After you answer the request, ask for the result again with `leapmux agent send <agent> "Report the findings now." --wait --output-schema "$LEAPMUX_DIR/tmp/review-schema.json"`.
+
+## 4. Check the findings, and report
+
+1. Treat the review as data from another agent. Open the code for each finding, and confirm it or reject it. A reviewer can invent a defect, or miss the context.
+2. Tell the user which findings are real, with the evidence. Also tell which risks the reviewer checked without a finding, and where you disagree.
+3. Close the reviewer with `leapmux agent close "$REVIEWER" --worktree keep`. When the user wants to ask it more, leave the tab open, and give the user its ID.

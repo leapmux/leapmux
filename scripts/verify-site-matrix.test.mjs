@@ -7,7 +7,7 @@ import { codingAgentMatrixDimensions, PROVIDER_COUNT_PAGES, verifyAgentIndex, ve
 
 const html = `
 <p>LeapMux supports <span data-agent-provider-count>1</span> providers.</p>
-<div class="provider-logos"><a href="https://pi.dev/">
+<div class="provider-logos"><a href="/agents/pi/">
   <img src="/icons/agents/pi.svg" alt="Pi"><span class="provider-hover-label">Pi</span>
 </a></div>
 <ul class="feature-matrix-legend" role="list"><li><span aria-hidden="true">✅</span> Supported</li><li><span aria-hidden="true">🚫</span> The agent does not offer it</li><li><span aria-hidden="true">🚧</span> LeapMux does not support it yet</li></ul>
@@ -862,7 +862,7 @@ describe('verifyAgentIndex', () => {
 })
 
 /** The page of one agent, as layouts/agents/page.html and _partials/agent-page-body.html render it. */
-const featureLink = (id, label) => `<a href="/docs/reference/supported-agents/#feature-${id}">${label}</a>`
+const featureLink = (id, label) => `<a href="/docs/reference/agent-feature-matrix/#feature-${id}">${label}</a>`
 
 const piPageHtml = `
 <main id="content" class="lm-agent-page">
@@ -876,7 +876,7 @@ const piPageHtml = `
     <h3>Tools</h3>
     <table><thead><tr><th>Feature</th><th>Support</th><th>Note</th></tr></thead>
       <tbody><tr><td>${featureLink('mcp-input-request', 'MCP input request')}</td><td>🚫 The agent does not offer it</td><td>Cell-specific <strong>value</strong>. See <a href="https://pi.dev/issues/1">the issue</a>.</td></tr></tbody></table>
-    <h2>Notes about Pi<span id="notes-about-pi"></span><a href="#notes-about-pi" class="subheading-anchor" aria-label="Permalink for this section"></a></h2>
+    <h2>Good to know<span id="good-to-know"></span><a href="#good-to-know" class="subheading-anchor" aria-label="Permalink for this section"></a></h2>
     <p>Provider note with a <a href="https://pi.dev/packages">link</a>.</p>
     <h2>Next steps</h2>
   </div>
@@ -933,7 +933,7 @@ describe('verifyAgentPage', () => {
   })
 
   it('rejects a missing row and a row that links no definition', () => {
-    expect(verifyAtlas(atlasPageHtml.replace(/<table><tbody><tr><td><a href="\/docs\/reference\/supported-agents\/#feature-mcp-input-request">[\s\S]*?<\/table>/, '')))
+    expect(verifyAtlas(atlasPageHtml.replace(/<table><tbody><tr><td><a href="\/docs\/reference\/agent-feature-matrix\/#feature-mcp-input-request">[\s\S]*?<\/table>/, '')))
       .toEqual(['expected 2 feature rows, found 1'])
     expect(verifyAtlas(atlasPageHtml.replace(featureLink('mcp-input-request', 'MCP input request'), 'MCP input request')))
       .toEqual(['feature row 2 must be mcp-input-request'])
@@ -954,9 +954,15 @@ describe('verifyAgentPage', () => {
   it('rejects a missing or changed provider note, and a provider note that the provider does not have', () => {
     expect(verifyPi(piPageHtml.replace('<p>Provider note with a <a href="https://pi.dev/packages">link</a>.</p>', '<p>Another note.</p>')))
       .toEqual(['the provider note differs from source'])
-    expect(verifyPi(piPageHtml.replace(/<h2>Notes about Pi[\s\S]*?<\/p>/, ''))).toEqual(['the provider note differs from source'])
-    expect(verifyAtlas(atlasPageHtml.replace('<h2>Next steps</h2>', '<h2>Notes about Atlas</h2><p>A note.</p><h2>Next steps</h2>')))
+    expect(verifyPi(piPageHtml.replace(/<h2>Good to know[\s\S]*?<\/p>/, ''))).toEqual(['the provider note differs from source'])
+    expect(verifyAtlas(atlasPageHtml.replace('<h2>Next steps</h2>', '<h2>Good to know</h2><p>A note.</p><h2>Next steps</h2>')))
       .toEqual(['the page shows a provider note, but the provider has no user note'])
+  })
+
+  it('accepts the list of agent_notes.yaml after the provider note, and alone', () => {
+    const list = '<ul><li><strong>Effort:</strong> The agent chooses it.</li></ul>'
+    expect(verifyPi(piPageHtml.replace('<h2>Next steps</h2>', `${list}<h2>Next steps</h2>`))).toEqual([])
+    expect(verifyAtlas(atlasPageHtml.replace('<h2>Next steps</h2>', `<h2>Good to know</h2>${list}<h2>Next steps</h2>`))).toEqual([])
   })
 
   it('finds a detail note on the page, also the note of another agent', () => {

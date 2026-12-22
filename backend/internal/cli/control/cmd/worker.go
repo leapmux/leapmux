@@ -93,15 +93,25 @@ func newWorkerCommand() *cobra.Command {
 				Use:     "create",
 				Mutates: true,
 				Short:   "Create a registration key that a new worker uses once, within five minutes",
+				Long: `Create a registration key for a new Worker, and print it. The key works once,
+and it expires after five minutes. On the new machine, pass it to
+"leapmux daemon worker register".`,
+				Next: []string{
+					"leapmux daemon worker register --hub <url> --registration-key <key>",
+				},
 				Examples: []cli.Example{
-					{Comment: "Register a worker on another machine with the key.", Command: `K=$(leapmux worker key create --json | jq -r .data.key)`},
+					{Command: "leapmux worker key create"},
+					{Comment: "Keep the key in a variable of a script.", Command: `K=$(leapmux worker key create --json | jq -r .data.key)`},
 				},
 				Run: runWorkerKeyCreate,
 			}),
 			cli.NewLeaf(cli.Leaf{
 				Use:     "extend <key>",
 				Mutates: true,
-				Short:   "Extend a registration key's expiry by five minutes",
+				Short:   "Renew a registration key for five more minutes from now",
+				Long: `Renew a registration key, so that it expires five minutes from now. The Hub
+accepts the renewal only while less than two minutes remain. It cannot renew a
+key that expired: create a new one.`,
 				Examples: []cli.Example{
 					{Command: "leapmux worker key extend lmx_reg_..."},
 				},

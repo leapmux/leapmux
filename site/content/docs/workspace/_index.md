@@ -1,0 +1,24 @@
+---
+title: "Workspace"
+description: "Guides to the LeapMux window: workspaces, tabs, tiles, Git worktrees, files and diffs, terminals, browser tabs, and artifacts."
+type: docs
+weight: 4
+sidebar:
+  open: false
+---
+
+A workspace holds the tabs of one piece of work: your agents, terminals, files, and web pages. The pages of this section describe the window that you work in each day.
+
+{{< cards >}}
+  {{< card link="/docs/workspace/workspaces/" title="Workspaces" icon="collection" subtitle="Create a workspace, find a tab, and archive or delete old work." >}}
+  {{< card link="/docs/workspace/tabs/" title="Tabs" icon="document-duplicate" subtitle="Open, switch, close, reopen, and move a tab." >}}
+  {{< card link="/docs/workspace/layout/" title="Tiles and Floating Windows" icon="view-grid" subtitle="Show several tabs at the same time." >}}
+  {{< card link="/docs/workspace/worktrees-and-branches/" title="Worktrees and Branches" icon="code" subtitle="Give each agent its own copy of the repository, and push the work." >}}
+  {{< card link="/docs/workspace/close-and-delete-worktrees/" title="Close and Delete Worktrees" icon="trash" subtitle="Keep or delete the work when you close a tab, and clean up old worktrees." >}}
+  {{< card link="/docs/workspace/files-and-diffs/" title="Files and Diffs" icon="folder" subtitle="Browse files, read a diff, and quote lines to an agent." >}}
+  {{< card link="/docs/workspace/terminals/" title="Terminals" icon="terminal" subtitle="Open a shell in a tab, or in a panel above your tabs." >}}
+  {{< card link="/docs/workspace/browser/" title="Browser Tabs" icon="globe-alt" subtitle="Use a live web page together with your agents." >}}
+  {{< card link="/docs/workspace/artifacts/" title="Artifacts" icon="chart-bar" subtitle="View, quote, and keep the reports and diagrams of your agents." >}}
+{{< /cards >}}
+
+To start and direct an agent, see [Agents](/docs/agents/).

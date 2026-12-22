@@ -73,16 +73,20 @@ func newDBMigrateCommand() *cobra.Command {
 	var target int64
 	return recoverExistingStoreLeaf(recoverSpec{
 		Leaf: cli.Leaf{
-			Use:     "migrate",
-			Short:   "Run schema migrations",
-			Long:    "Migrate the schema to the latest version, or to the version that --to gives. Also reconciles built-in rows when the schema is already at the latest version.",
+			Use:   "migrate",
+			Short: "Run schema migrations",
+			Long: `Migrate the schema of the database to the latest version, or to the version that
+--to gives.
+
+Make a backup before you use --to. An older version can delete data, and
+version 0 deletes every table. The command does not ask you to confirm.`,
 			Mutates: true,
 			Examples: []cli.Example{
 				{Command: "leapmux recover db migrate"},
-				{Comment: "Migrate a Hub whose configuration file selects PostgreSQL.", Command: "leapmux recover db migrate --config /etc/leapmux/hub.yaml"},
+				{Comment: "Migrate a Hub whose config file selects PostgreSQL.", Command: "leapmux recover db migrate --config /etc/leapmux/hub.yaml"},
 			},
 			Flags: func(fs *pflag.FlagSet) {
-				fs.Int64Var(&target, "to", 0, "the schema version to migrate to; the latest version when this flag is absent")
+				fs.Int64Var(&target, "to", 0, "the schema version to migrate to; an older version can delete data, and 0 deletes every table (default: the latest version)")
 			},
 		},
 		BeforeOpen: func(inv *cli.Invocation) error {

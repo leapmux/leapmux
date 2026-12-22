@@ -1,139 +1,144 @@
 ---
 title: "FAQ"
-description: "Short answers to the questions asked most often about LeapMux, each linking to the chapter that covers the topic in full."
+description: "Short answers to common questions about LeapMux: cost, subscriptions, telemetry, supported computers and agents, worktrees, phones, other machines, and data."
 type: docs
-weight: 6
+weight: 5
 ---
 
-Short answers to the questions people ask most often about LeapMux. Each answer links to the chapter that covers the topic in full.
+This page gives short answers to common questions. Each answer links to the page with the details.
 
-## Do I need a server, or can I just run it locally?
+## Cost, license, and privacy
 
-You can run everything locally. Solo mode (`leapmux up` or `leapmux daemon solo start`) runs a Hub and a Worker on `127.0.0.1:4327`. A TCP browser sets the first `solo` password before opening the app, while the Desktop app connects over a local socket and needs no credential. Add another address under **Preferences → Administration → Network access** to reach the same Hub from another machine.
+### Does LeapMux use my Claude or ChatGPT subscription?
 
-You can also connect reachable Linux (`amd64`/`arm64`) and Apple Silicon macOS (`arm64`) machines directly from Solo mode over SSH with no remote LeapMux install — see [SSH Hosts](/docs/using/ssh-hosts/). You only need a separate Hub when you want multiple users, cross-device layout sync without exposing Solo, full sign-in, or standalone outbound Workers behind NAT (`leapmux daemon hub start` plus `leapmux daemon worker start`).
+Yes. LeapMux runs the agent program that you installed and signed in to, so a subscription or an API key works as before. LeapMux itself has no subscription and sells no tokens. [Start an Agent](/docs/agents/start-an-agent/) shows what you need.
 
-See [Running LeapMux](/docs/admin/running-leapmux/) for run modes and [Concepts & Topologies](/docs/getting-started/concepts/) for solo vs. distributed deployments.
+### Is LeapMux free, and what is its license?
 
-## Is solo mode multi-user?
+LeapMux is free, also for work inside your company. Its license, FSL-1.1-ALv2, is source-available and not open source. You may not offer LeapMux to others in a commercial product that competes with it. Each version becomes Apache 2.0 after two years. [Legal](/docs/reference/legal/) explains the license.
 
-No. Solo mode is single-user by design, with one account (`solo`). Local inter-process communication (IPC) uses that account without a credential, while TCP callers complete first-password setup before any TCP session can sign in.
+### Does LeapMux send telemetry?
 
-{{< callout type="warning" >}}
-If you bind solo mode to a non-loopback address before setting a password, another machine can claim the account. LeapMux logs a warning. Set the password first and restrict access with a firewall, VPN, or SSH tunnel. Use hub mode (`leapmux daemon hub start`) for multi-user deployments.
-{{< /callout >}}
+No. The software sends no usage reports, no analytics, and no crash reports to the project. [Privacy](/privacy/) lists the few requests that some features make to other companies.
 
-For multi-user setups, see [Accounts & Connected Apps](/docs/using/accounts-and-apps/) and [Managing Workers](/docs/admin/managing-workers/).
+### Can the Hub read my code or my chats?
 
-## Where is my data stored?
+The Hub is the server that passes the messages between your app and the machine of the agent. A Hub that only observes these messages cannot read them, because they are end-to-end encrypted. A Hub that somebody took over can act as you, and the [Trust Model](/docs/security/trust-model/) explains why.
 
-The Worker stores agent transcripts, terminal output, and file/git state in its local SQLite database. The Hub stores accounts, workspace layout metadata (titles, tab positions, tiling geometry, and hosting Workers), and each Worker's pinned public keys. The browser also caches rendered message text and code locally in IndexedDB; see [Encryption & Data](/docs/admin/encryption-and-data/) for retention and sign-out behavior.
+## Install and set up
 
-Default locations:
+### Do I need a server?
 
-| Mode | Data directory |
-|---|---|
-| Solo | `~/.local/share/leapmux/solo/` (split into `hub/` and `worker/` subdirectories) |
-| Dev | `~/.local/share/leapmux/dev/` (split into `hub/` and `worker/` subdirectories) |
-| Hub | `~/.local/share/leapmux/hub/` (`hub.db`, `encryption.key`) |
-| Worker | `~/.local/share/leapmux/worker/` (`worker.db`, `credentials.json`) |
-| Docker | `/home/leapmux/.local/share/leapmux/<mode>/` inside the data volume |
+No. LeapMux Desktop runs everything on one computer. A server helps when several people use LeapMux, or when you must use a machine without SSH access while your own computer is off: see [Choose a Setup](/docs/getting-started/choose-a-setup/).
 
-Each mode reads its optional config file from `~/.config/leapmux/<mode>/<mode>.yaml`.
+### Which computers can run LeapMux?
 
-See [Configuration Reference](/docs/admin/configuration-reference/) and [Encryption & Data](/docs/admin/encryption-and-data/).
+LeapMux runs on Macs with Apple silicon, on Windows, and on Linux. There is no download for a Mac with an Intel processor. [Install LeapMux](/docs/getting-started/installation/) lists the systems and the processors.
 
-## Can the Hub read my code, chats, or terminal output?
+### Should I use the desktop app or a browser?
 
-An observing Hub cannot read that content: Frontend-to-Worker traffic is end-to-end encrypted (E2EE). The Hub is trusted for identity, and a web browser also trusts it for serving Frontend code (whereas the Desktop app runs its own bundled Frontend, so a remote Hub cannot serve it modified code).
+Both show the same interface. The desktop app needs no sign-in on your own computer, and a browser works on any device. If somebody else runs your Hub, the desktop app is safer, because [it runs no code from that Hub](/docs/security/trust-model/#what-the-encryption-does-not-protect-you-from).
 
-The Hub can see connection metadata (channel IDs, ciphertext sizes, timing), account and workspace metadata, and Worker public keys. Worker hostnames and filesystem paths travel inside the encrypted stream and are not exposed to the relay.
+### How does LeapMux compare with tmux and other tools?
 
-| The Hub can see | The Hub cannot see |
-|---|---|
-| Connection metadata (channel IDs, ciphertext sizes, timing), account and workspace records, Worker public keys | Agent transcripts, tool-call arguments and outputs, terminal I/O, file contents, diffs |
+`tmux` shows the terminal of each agent. LeapMux shows a chat with the diff of each edit, and it can give each agent its own Git worktree. [Compare](/compare/) covers six tools, and states when each one is the better choice.
 
-In solo mode, the Hub and Worker run in one process; once `solo` has a password, loopback TCP callers must sign in, while the Desktop app's local socket admits only your operating-system account. See [Security & Authentication](/docs/admin/security-and-auth/) for the full threat model.
+### Which coding agents work with LeapMux?
 
-## Which coding agents are supported?
-
-LeapMux supports {{< agent-provider-count >}} coding-agent providers. Every provider uses the same interface where the underlying CLI supports it: chat, streamed tool calls, permission prompts, plan tracking, and session resume. See [Supported Agents](/docs/reference/supported-agents/) for the E2E-verified capability matrix.
+LeapMux has a chat view for {{< agent-provider-count >}} agents. Any other agent runs in a terminal tab. The [Agent Feature Matrix](/docs/reference/agent-feature-matrix/) shows which features work for each agent.
 
 {{< agent-logos >}}
 
-The selected Worker's shell determines which providers appear in the picker by checking `PATH` and shell profiles (ZCode can also be detected from its desktop installation). For day-to-day agent workflows, see [Coding Agents](/docs/using/coding-agents/).
+### How do I install an agent and sign in?
 
-## Can Workers run behind a NAT or firewall?
+Install the program of the agent on the machine that runs it. Start it once in a terminal, and sign in there; LeapMux uses that sign-in. [Supported agents](/agents/) has a page for each agent.
 
-Yes. A **standalone Worker always initiates the connection outbound to the Hub**, so it needs zero open inbound ports. Register the Worker once against your Hub URL (using `https://` for a TLS-fronted Hub), then start it:
+### Why does my agent not appear in the launcher?
 
-```bash
-leapmux daemon worker register --hub https://hub.example.com --registration-key <key>
-leapmux daemon worker start
-```
+LeapMux did not find the program of the agent on the machine that you selected. Check that its command, such as `claude`, works in a new terminal there (on Windows, in PowerShell and not in WSL), and then click the refresh button beside the search field of the agent list. [Fix Agent and Terminal Problems](/docs/troubleshooting/agents-and-terminals/#my-agent-does-not-appear-in-the-launcher) explains the other causes.
 
-The Worker saves the Hub URL during registration and reconnects automatically after network interruptions. Local Workers can register against a Unix domain socket (`unix:<path>`) or Windows named pipe (`npipe:<name>`). If your workstation or a gateway Worker can already reach a Linux or Apple Silicon macOS devbox over SSH, you can also attach it with zero remote pre-install via [SSH Hosts](/docs/using/ssh-hosts/). See [Managing Workers](/docs/admin/managing-workers/).
+### Where do I put an API key or another environment variable?
 
-## Can I use PostgreSQL or MySQL instead of SQLite?
+Put it in the startup file of your shell, such as `~/.zshrc`, on the machine that runs the agent. LeapMux starts each agent through your shell, so a new agent gets the variable, and a running agent gets it after **Restart Agent…**. If it does not, see [Fix Agent and Terminal Problems](/docs/troubleshooting/agents-and-terminals/#a-command-or-an-api-key-works-in-my-terminal-but-not-in-an-agent).
 
-Yes, for the **Hub**. The Hub supports six storage backends via `storage.type`: `sqlite` (default), `postgres`, `mysql`, `cockroachdb`, `yugabytedb`, and `tidb`. Each external backend requires a `dsn`:
+### Can I use two accounts or another API endpoint for one agent?
 
-```yaml
-storage:
-  type: postgres
-  postgres:
-    dsn: "postgres://user:password@db.example.com:5432/leapmux?sslmode=require"
-```
+LeapMux has no setting for this, because each agent uses the account and the endpoint of its own program. Set another endpoint in the configuration of that program, or with a variable in the startup file of your shell. For a second account at the same time, run the agent on a [second machine](/docs/machines/ssh-hosts/).
 
-Migrations run automatically at startup. **Workers always use SQLite locally.** Because storage settings are nested keys, set them in YAML or via `--storage-*` flags rather than environment variables. See [Configuration Reference](/docs/admin/configuration-reference/).
+### How do I update or remove LeapMux?
 
-## How do multiple agents avoid overwriting each other's files?
+LeapMux Desktop does not update itself. Install the new version over the old one, or run `brew upgrade` if you installed it with Homebrew. [Install LeapMux](/docs/getting-started/installation/) has the steps for each system, also for the removal.
 
-Through **git worktrees**. When you open an agent or terminal, LeapMux can create a dedicated worktree and branch so parallel agents never touch the same working tree. The sidebar groups tabs by repository and branch, and closing the last tab in a dirty worktree prompts for confirmation. See [Worktrees & Branches](/docs/using/worktrees-and-branches/).
+## Work with agents
 
-## Do my sessions survive a restart or reboot?
+### What can an agent do without asking me?
+
+It depends on the agent and on its mode, which the launcher shows before you start. LeapMux never turns approvals off by itself, but some agents, such as Pi, have no approvals. [Permissions and Approvals](/docs/agents/permissions/) explains the modes.
+
+### Do my agents overwrite each other's files?
+
+They can, when they work in the same folder. Choose **Create New Worktree** in the launcher to give an agent its own files and its own branch. [Worktrees and Branches](/docs/workspace/worktrees-and-branches/) shows how.
+
+### Why does my new worktree have no `.env` and no `node_modules`?
+
+A new worktree holds only the files that you committed, and LeapMux does not copy the ignored ones. Ask the agent to copy `.env` and to install the dependencies first. [Prepare a new worktree](/docs/workspace/worktrees-and-branches/#prepare-a-new-worktree) has a message that you can paste.
+
+### How do I send comments on a change to the agent?
+
+Open the diff, select the lines, and quote them into your message with a note. [Review a Change and Send Comments](/docs/guides/review-a-change/) shows each step.
+
+### How do I show the agent a broken button?
+
+Open the page in a browser tab of LeapMux, point at the button, and send it to the agent with a note. [Point at a Page Element to Fix It](/docs/guides/fix-a-page-element/) shows each step.
+
+### How do I open a pull request?
+
+LeapMux has no pull request feature. Ask the agent to open it, or run a tool such as `gh pr create` in a terminal tab. [Review a Change and Send Comments](/docs/guides/review-a-change/) shows the way from the diff to the pull request.
+
+### How do I know that an agent needs me?
+
+The left sidebar lists each tab that waits for you, and `⇧⌘A` / `Ctrl+Shift+A` takes you to the next one. LeapMux also plays a sound when an agent finishes or asks you something. It sends no push message to a phone. See [Workspaces](/docs/workspace/workspaces/#see-which-tabs-need-you).
+
+### How do I remove old worktrees that fill my disk?
+
+In a LeapMux terminal, `leapmux worktree list` prints the worktrees of a repository, and `leapmux worktree remove <path>` deletes one together with its merged branch. The command refuses to delete work that you did not commit or merge. [Clean up old worktrees](/docs/workspace/close-and-delete-worktrees/#clean-up-old-worktrees) shows how to do it in the app.
+
+## Other devices, machines, and people
+
+### Do my agents keep running when I close LeapMux or when my laptop sleeps?
+
+When you close the window of LeapMux Desktop, its agents stop, unless you turn on **Tray icon** (**Menu bar icon** on a Mac). When the computer that runs an agent sleeps, the agent waits until it wakes. [What Stops and What Keeps Running](/docs/machines/keep-agents-running/) covers every case.
+
+### What comes back after I restart the computer?
 
 {{< tip-of-the-day >}}
-Agents auto-resume after a Worker restart, and exited terminals keep their scrollback — press `Enter` for a fresh shell in the same folder.
+After a restart, press `Enter` in a terminal tab that ended. A new shell starts in the same folder, and the old output stays above it.
 {{< /tip-of-the-day >}}
 
-Agent sessions do. Agent transcripts and queues live in the Worker's local SQLite database, so when the Worker reconnects, your agent tabs resume automatically using each provider's native session resume. You can also reopen prior CLI sessions from **Resume an existing session** in the **Agent launcher**.
+Your workspaces, tabs, and chats come back, and each agent continues its conversation. A shell and the programs in it end with the restart, but the tab keeps the last screen. [What Stops and What Keeps Running](/docs/machines/keep-agents-running/) has the details.
 
-Terminals preserve their last screen and scrollback across a Worker restart, though the underlying shell process exits; press **Enter** to start a fresh shell in the same working directory. Transient network disconnects where the Worker stays running keep live shells attached. See [Coding Agents](/docs/using/coding-agents/) and [Terminals](/docs/using/terminals/).
+### Can I use LeapMux from my phone?
 
-## How do I keep LeapMux running after I log out or restart?
+Yes, in the web browser of the phone. The phone must be able to reach the computer that runs LeapMux, and you set a password first. [Use a Phone or Another Computer](/docs/machines/phone-and-other-devices/) has the steps.
 
-Start it with `leapmux daemon <mode> start` (or `leapmux up` for `solo`). The `start` command installs an OS service and prompts whether to run at login (best for laptops) or at boot (best for servers running while nobody is logged in). In Docker, use your container restart policy. See [Starting and Stopping](/docs/admin/starting-and-stopping/).
+### Can I use a machine behind NAT or a firewall?
 
-## What's the difference between the browser and the desktop app?
+Yes. The machine connects out to a Hub that you host, so you open no port on it. [Add a Machine without SSH Access](/docs/machines/outbound-worker/) has the steps.
 
-Both run the same LeapMux interface and use the same end-to-end encryption. The difference is packaging and code trust:
+### Can other people use my LeapMux?
 
-- **Browser** — open `http://<host>:4327` (or your `https://` reverse-proxy URL) against a running Hub. The Hub serves the web interface, so you trust the Hub for that code.
-- **Desktop app** — a native installer that runs its own bundled interface locally. It can run solo mode on your machine over a local socket (with no open TCP port) or connect to a remote Hub without letting that Hub serve it code.
+LeapMux Desktop and `leapmux up` have one account, for one person. For several people, run a Hub and create an account for each of them. They cannot see the workspaces of each other: see [Host a Hub on Your Server](/docs/guides/host-a-hub/).
 
-Choose the Desktop app for a self-contained local setup or stronger client integrity against a remote Hub; use the browser for zero-install access to a shared Hub. See [Installation](/docs/getting-started/installation/) and [Running LeapMux](/docs/admin/running-leapmux/).
+## Data and problems
 
-## How do I update LeapMux?
+### Where does LeapMux keep my data?
 
-| Distribution | How to update |
-|---|---|
-| Desktop app | Download and install the newer installer from the [Download page](/download/) (or [GitHub Releases](https://github.com/leapmux/leapmux/releases)), or run `brew upgrade` on macOS if installed with Homebrew |
-| Standalone `leapmux` binary | Run `brew upgrade`, re-run the install script from the [Download page](/download/), or replace the binary from a release archive — then restart the running service (`leapmux down && leapmux up` for solo, or `leapmux daemon <mode> restart`) |
-| Docker | Pull the newer image tag (`:latest`, `:<version>`, or `:<major>`) and recreate the container against the same volumes |
+On your own machines, in `~/.local/share/leapmux` on macOS and Linux, and in `%LOCALAPPDATA%\leapmux\data` on Windows. The machine that runs your agents holds the chats and the terminal output. [Encryption and Data](/docs/security/encryption-and-data/) lists what is where.
 
-Database migrations run automatically on startup. Back up your Hub database and `encryption.key` together before upgrading.
+### Is LeapMux ready for daily work?
 
-## Is it free? What's the license?
+LeapMux is pre-release software, and a new version can change commands and settings. Back up your data before you update. [Upgrade, Back Up, and Remove](/docs/self-hosting/upgrade-backup-remove/) shows how.
 
-LeapMux is source-available under the **Functional Source License, Version 1.1, with an Apache 2.0 future grant** (`FSL-1.1-ALv2`), Copyright Event Loop, Inc.
+### What do I do when something does not work?
 
-You may use, modify, and redistribute it for any **Permitted Purpose** — including internal company use, non-commercial education, and non-commercial research — but not for a **Competing Use** (offering LeapMux to others in a commercial product or service that competes with LeapMux). Each release converts automatically to Apache 2.0 two years after publication. See [Legal](/docs/reference/legal/) for details.
-
-{{< callout type="info" >}}
-This FAQ summarizes the license for convenience and is not legal advice. `LICENSE.md` in the repository is the authoritative text.
-{{< /callout >}}
-
-## More questions?
-
-Check [Troubleshooting](/docs/reference/troubleshooting/) for symptom-to-fix guides, or the [Glossary](/docs/reference/glossary/) for term definitions. To ask a question or report a bug, [open a GitHub issue](https://github.com/leapmux/leapmux/issues).
+Look for the symptom in [Troubleshooting](/docs/troubleshooting/), which also says where the logs are. If the page does not help, report the bug in [GitHub Issues](https://github.com/leapmux/leapmux/issues), or ask a question in [GitHub Discussions](https://github.com/leapmux/leapmux/discussions).

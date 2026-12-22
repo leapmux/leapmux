@@ -214,20 +214,16 @@ describe('validateCodingAgentMatrix', () => {
   })
 
   describe('support states and notes', () => {
-    it('describes native Muse child sessions in the provider note', () => {
+    it('states the tested Muse version in the provider note', () => {
       const { checklist } = readCodingAgentMatrix()
       const provider = checklist.providerGroups.flat().find(provider => provider.id === 'muse-code')
       expect(provider.userNote).toContain('Muse Code 1.5.0')
-      expect(provider.userNote).toContain('its own session')
-      expect(provider.userNote).toContain('Auto-review')
-      expect(provider.userNote).toContain('allowAll')
-      expect(provider.userNote).toContain('Smart')
     })
 
     it('describes the shared workflow row and native Muse child session', () => {
       const { checklist } = readCodingAgentMatrix()
       const cell = checklist.cells['workflow-grouping']['muse-code']
-      expect(cell.userNote).toContain('matching native subagent')
+      expect(cell.userNote).toContain('Each child of a workflow has its own row')
       expect(cell.userNote).toContain('its own session')
       expect(cell.detailNote).toContain('childId, attempt')
       expect(cell.detailNote).toContain('subagentId')

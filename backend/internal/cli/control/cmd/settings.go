@@ -12,6 +12,9 @@ import (
 	"github.com/leapmux/leapmux/internal/cli/control"
 )
 
+// settingKeyArgHelp describes the <key> argument of the settings commands.
+const settingKeyArgHelp = `A setting key, as "leapmux settings list" prints it.`
+
 func newSettingsCommand() *cobra.Command {
 	return cli.SetAliases(cli.Group("settings", "Read and change your account preferences on the hub",
 		cli.NewLeaf(cli.Leaf{
@@ -26,8 +29,9 @@ func newSettingsCommand() *cobra.Command {
 		cli.NewLeaf(cli.Leaf{
 			Use:   "get <key>",
 			Short: "Show one account setting, its value, and its schema",
+			Args:  map[string]string{"key": settingKeyArgHelp},
 			Examples: []cli.Example{
-				{Command: "leapmux settings get appearance"},
+				{Command: "leapmux settings get theme"},
 			},
 			Complete: completeUserSettingsKeys,
 			Run:      runSettingsGet,
@@ -36,8 +40,13 @@ func newSettingsCommand() *cobra.Command {
 			Use:     "set <key> <value>",
 			Short:   "Update an account setting from JSON or a bare value",
 			Mutates: true,
+			Args: map[string]string{
+				"key":   settingKeyArgHelp,
+				"value": `The new value, as JSON or as a bare word or number. "leapmux settings get <key>" prints its schema.`,
+			},
 			Examples: []cli.Example{
-				{Command: `leapmux settings set appearance '{"theme":"dark"}'`},
+				{Command: `leapmux settings set theme '{"name":"default","mode":"dark"}'`},
+				{Comment: "Set a setting that takes one word.", Command: "leapmux settings set diff_view split"},
 			},
 			Complete: completeUserSettingsKeys,
 			Run:      runSettingsSet,
@@ -47,8 +56,9 @@ func newSettingsCommand() *cobra.Command {
 			Short:       "Reset an account setting back to its default value",
 			Mutates:     true,
 			Destructive: true,
+			Args:        map[string]string{"key": settingKeyArgHelp},
 			Examples: []cli.Example{
-				{Command: "leapmux settings reset appearance"},
+				{Command: "leapmux settings reset theme"},
 			},
 			Complete: completeUserSettingsKeys,
 			Run:      runSettingsReset,

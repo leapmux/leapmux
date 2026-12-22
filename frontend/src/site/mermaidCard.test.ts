@@ -195,7 +195,7 @@ describe('site mermaidCard controller', () => {
     const flowSource = [
       'flowchart LR',
       '  A["Install"] --> B["Hub"]',
-      '  click A "/docs/reference/troubleshooting/install-and-desktop/"',
+      '  click A "/docs/troubleshooting/desktop-app/"',
       '  click B "https://example.com/hub"',
     ].join('\n')
     const seqSource = [
@@ -222,7 +222,7 @@ describe('site mermaidCard controller', () => {
     const flowSvg = flowCard.querySelector<SVGSVGElement>('[data-lm-mermaid-stage] svg')
     expect(flowSvg).not.toBeNull()
     expect(flowSvg?.hasAttribute('data-selectable-svg')).toBe(true)
-    const siteLink = flowSvg?.querySelector('a[href="/docs/reference/troubleshooting/install-and-desktop/"]')
+    const siteLink = flowSvg?.querySelector('a[href="/docs/troubleshooting/desktop-app/"]')
     expect(siteLink).not.toBeNull()
     expect(siteLink?.hasAttribute('target')).toBe(false)
     const extLink = flowSvg?.querySelector('a[href="https://example.com/hub"]')
@@ -522,7 +522,7 @@ describe('site mermaidCard controller', () => {
       const flow1 = [
         'flowchart LR',
         '  A["Docs"] --> B["External"]',
-        '  click A "/docs/reference/troubleshooting/install-and-desktop/"',
+        '  click A "/docs/troubleshooting/desktop-app/"',
         '  click B "https://example.com/ext"',
       ].join('\n')
       const flow2 = 'flowchart TD\n  X --> Y'
@@ -686,7 +686,7 @@ describe('site mermaidCard controller', () => {
       // - Clicking https://... preserves default behavior and keeps dialog open.
       // - Unmodified primary click on /docs/... closes dialog WITHOUT preventDefault() and skips Expand focus restore.
       expand1.click()
-      const siteAnchor = surface.querySelector<SVGElement>('a[href="/docs/reference/troubleshooting/install-and-desktop/"]')!
+      const siteAnchor = surface.querySelector<SVGElement>('a[href="/docs/troubleshooting/desktop-app/"]')!
       const extAnchor = surface.querySelector<SVGElement>('a[href="https://example.com/ext"]')!
 
       const modClick = new MouseEvent('click', {

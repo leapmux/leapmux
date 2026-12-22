@@ -1,18 +1,20 @@
 ---
 title: "LeapMux and Orca"
-description: "Compare LeapMux with Orca, the open-source desktop app for parallel coding agents: what each one adds, and when each one is the better choice."
+description: "Compare LeapMux with Orca, the open-source desktop app for parallel coding agents: remote machines, agents, relays, and when each one is the better choice."
 weight: 2
 ---
 
-Orca is an open-source desktop app that runs several coding agents side by side, each in its own git worktree. LeapMux does the same job with a different shape: the agents run on machines that you choose — locally or over SSH with no relay, or behind NAT through a relay that you host — and you reach them from a desktop app or any browser.
+Orca is an open-source desktop app that runs several coding agents side by side, each in its own Git worktree. LeapMux does the same job. The main difference is the relay: with LeapMux you host it yourself, and it connects machines behind NAT to the desktop app and to any browser.
 
-The statements about Orca on this page describe what its site and documentation said on {{< compare-checked >}}.
+The statements about Orca on this page describe what its site, its documentation, and its repository said on {{< compare-checked >}}.
 
 ## The main difference
 
-Orca is a desktop app first. It adds native phone apps, a paired web client, bots that take jobs from Slack, Linear, and GitHub, a Monaco editor with inline diff annotations, mobile emulators, and a plugin marketplace.
+Orca puts more of the development work into one app. It has a code editor, notes on diff lines, pull requests, issues, plugins, and bots that take jobs from chat apps. It has phone apps, and a web client that you pair with your own Orca server.
 
-LeapMux is a self-hosted server and web interface first. An observing relay forwards post-quantum end-to-end encrypted traffic and cannot read session content (it still handles sign-in and sees metadata such as workspace titles and timing), the machines that run agents open no inbound port, and the full workspace — including remote-hosted Chromium browser tabs and versioned interactive artifacts — runs identically in the desktop app and in any browser.
+LeapMux stays closer to the agents and the machines. On one computer it needs no server. For machines behind NAT, you host a relay server, and each machine connects out to it. The traffic between your screen and the machine is end-to-end encrypted with a hybrid post-quantum handshake. The [Trust Model](/docs/security/trust-model/) states what the relay can and cannot see.
+
+Both tools run agents on your computer, set up a remote machine over SSH, and show browser tabs that agents can control.
 
 ## How the concepts map
 
@@ -20,22 +22,24 @@ LeapMux is a self-hosted server and web interface first. An observing relay forw
 
 ## Choose Orca when
 
-- You want native iOS and Android apps with push notifications and dictation. LeapMux has no native phone app, and its interface works in a phone browser.
-- You want bots that start work from a Slack message, a Linear issue, a GitHub issue, or a schedule.
-- You want a built-in Monaco code editor, line-level diff annotations, mobile emulators, or a plugin marketplace.
-- You need an open-source license. Orca uses the MIT license, and LeapMux is source-available under FSL-1.1-ALv2.
-- You want a released product with a large user community. LeapMux is pre-release software.
+- You want more agents. Orca sets up 42 agents and has a structured chat for 20 of them. LeapMux supports {{< agent-provider-count >}} agents.
+- You want iOS and Android apps, with push notifications and dictation. The apps of Orca are in beta. LeapMux has no phone app, and it works in the browser of a phone.
+- You want bots that take jobs from Slack, Discord, Telegram, GitHub, or Linear, from a webhook, or on a schedule.
+- You want an editor, notes on diff lines, pull requests, or plugins in the same app.
+- You want a new worktree to run a setup script, or to receive ignored files such as `.env`. LeapMux creates the worktree from Git only.
+- You need an open-source license. Orca uses the MIT license, and LeapMux is [source-available](/docs/reference/legal/).
+- You want a released product with a large community. LeapMux is pre-release software.
 
 ## Choose LeapMux when
 
-- You want to host the relay yourself with no vendor account, no telemetry, and a hybrid post-quantum end-to-end encrypted channel. Orca's mobile/web relay is also end-to-end encrypted, but routes through Orca Cloud alongside its bots.
-- Your agents run on a headless devbox or GPU server behind NAT, and you want full browser access (including remote-hosted Chromium browser tabs) with nothing installed on the machine that you sit at.
-- You want new sessions to start in a safe approval mode by default. Orca launches most agents in full-access (`yolo`) mode by default.
-- You want one chat interface for {{< agent-provider-count >}} agents with an automated end-to-end test matrix, plus versioned interactive artifacts.
-- You want several people on one relay server, each with private workspaces and their own sign-in.
+- Your agents run on a machine behind NAT, and you want to reach it from any browser without a VPN. Orca also has a web client, but it needs a network path to the Orca server, such as Tailscale.
+- You want to host the relay yourself. Orca also has an end-to-end encrypted relay. Orca runs it, it needs an Orca account, and only the phone app uses it.
+- Your agents run on SSH hosts, and you want the same chat there as on your own computer. In Orca, a chat on an SSH host is a view of the agent's terminal, not its structured chat.
+- You want approvals to be on for a new agent. Orca starts most agents without approval prompts, and one setting changes that. LeapMux never turns approvals off by itself, but [a few agents](/docs/agents/permissions/#what-a-new-agent-can-do), such as Pi, never ask.
+- You want several people on one server, each with their own sign-in and private workspaces.
+- You want no usage reports. Orca sends product usage events unless you turn them off, and LeapMux sends none.
+- You want to know what works for each agent before you start. A passing end-to-end test backs each cell of the [Agent Feature Matrix](/docs/reference/agent-feature-matrix/).
 
 ## Move from Orca
 
-Your worktrees are ordinary git worktrees, so LeapMux opens them as they are. Open the **Agent launcher** and pick the directory of a worktree. When the agent CLI kept its conversation in its usual place, the launcher lists it under **Resume an existing session**.
-
-See [Migrating to LeapMux](/docs/recipes/migrating/) for each step in detail.
+LeapMux opens the worktrees of Orca as they are, because they are ordinary Git worktrees. [Move from tmux or Another Tool](/docs/getting-started/migrating/) has the steps.

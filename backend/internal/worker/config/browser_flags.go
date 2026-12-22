@@ -58,7 +58,7 @@ func BrowserFlagSpecs(embedded bool) []BrowserFlagSpec {
 				KoanfKey: "browser_download",
 				Group:    group,
 				Kind:     BrowserFlagBool,
-				Usage:    "let the embedded worker download the pinned Chrome for Testing when no browser is installed",
+				Usage:    "let the embedded worker download the pinned Chrome for Testing when it is not in the LeapMux cache directory yet; a browser that you installed yourself does not count",
 				Default:  DefaultBrowserDownload,
 			},
 			{
@@ -117,7 +117,7 @@ func BrowserFlagSpecs(embedded bool) []BrowserFlagSpec {
 			KoanfKey: "browser_download",
 			Group:    group,
 			Kind:     BrowserFlagBool,
-			Usage:    "download the pinned Chrome for Testing when no browser is installed",
+			Usage:    "download the pinned Chrome for Testing when it is not in the LeapMux cache directory yet; a browser that you installed yourself does not count",
 			Default:  DefaultBrowserDownload,
 		},
 		{

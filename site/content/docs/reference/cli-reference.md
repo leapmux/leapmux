@@ -1,318 +1,287 @@
 ---
 title: "CLI Reference"
-description: "Quick-lookup reference for the leapmux (lmx) CLI: command trees, daemon modes and flags, Hub resolution order, offline recovery, developer tools setup, and environment variables."
+description: "Look up what holds for every leapmux command: short names, global flags, exit codes, how it finds the Hub, environment variables, and the files it uses."
 type: docs
 weight: 1
 ---
 
-Quick-lookup reference for `leapmux` (short alias `lmx`): command trees, daemon lifecycle (`up`, `down`, `daemon <solo|hub|worker|dev>`), Hub resolution order, `version`, `recover`, `commands`, developer tools, environment variables, and file locations.
-
-For task guides, see [Running LeapMux](/docs/admin/running-leapmux/), [Starting and Stopping](/docs/admin/starting-and-stopping/), [Configuration Reference](/docs/admin/configuration-reference/), [Recovery](/docs/admin/recover/), and [CLI Guide](/docs/using/cli-guide/).
-
-## Command trees
-
-`leapmux` ships as one binary with four command trees:
-
-| Tree | Purpose | Runs on | Auth | Reference |
-|---|---|---|---|---|
-| `up`, `down`, `daemon <solo\|hub\|worker\|dev>` | Manage local OS services or foreground daemons | Host | None (`worker register` takes a key) | [Starting and Stopping](/docs/admin/starting-and-stopping/) |
-| Control (`agent`, `terminal`, `workspace`, `file`, `git`, …) | Drive a Hub and Workers over RPC | Any machine, scripts, or tabs | `auth login`, solo IPC, or tab token | [Control Command Reference](/docs/reference/commands/) |
-| `admin` | Online Hub admin (users, sessions, settings, apps, Workers) | External shell (refuses in tab) | Admin login + step-up | [Admin CLI](/docs/admin/admin-cli/) |
-| `recover` | Offline recovery (admin, passwords, keys, DB) | Hub host (no running Hub required) | Local Hub data dir + config | [Recovery](/docs/admin/recover/) |
-
-### Disambiguating Worker deregistration commands
-
-| Command | Target | Where to run | Effect |
-|---|---|---|---|
-| `leapmux daemon worker deregister` | Local Worker in `--data-dir` | Worker host, **stopped** | Deletes Worker on Hub and removes `credentials.json` (keeps `worker.db`) |
-| `leapmux worker deregister <worker>` | Your own Worker | Anywhere with user login | Deletes Worker record on Hub over RPC |
-| `leapmux admin worker deregister <worker>` | Any user's Worker | External shell, **admin** login | Deletes Worker record on Hub over RPC |
-
-## Hub resolution order
-
-Control commands and `leapmux admin` resolve the Hub in this order:
-
-| Priority | Source | Notes |
-|---|---|---|
-| 1 | `--hub <url>` | Always wins, even inside a tab. |
-| 2 | `LEAPMUX_CONTROL_SOCK` | Worker-injected local inter-process communication (IPC) socket inside a tab (with `LEAPMUX_CONTROL_TOKEN`). |
-| 3 | `LEAPMUX_HUB` | Environment variable for external shells and scripts. |
-| 4 | `context.json` | Default set via `leapmux context use --hub <url>` or `leapmux auth use <url>`. |
-| 5 | Stored credential default | Used when only one stored credential exists. |
-| 6 | Local auto-discovery | Live local `solo`, `dev`, or standalone `hub` IPC socket (checked in that order) when no credential file exists. The CLI selects the data directory of each mode as `leapmux daemon <mode> status` does without flags: from the default config file of the mode, its environment variables, and its defaults. Setting `LEAPMUX_CONTROL_CONFIG_DIR` or `LEAPMUX_CONTROL_STATE_DIR` turns it off. |
+This page lists the facts that hold for all `leapmux` commands. For the arguments and flags of one command, use the [Command Reference](/docs/reference/commands/). To learn the command, start with [Use the Command Line](/docs/cli/cli-guide/).
 
 ## Top-level command groups and global flags
 
-Run `leapmux --help` or `leapmux help <command>` for live usage. Unambiguous command prefixes work interactively, though scripts should use full names or documented aliases (`ag`, `term`, `ws`, `ls`, `rm`, `mv`).
+`leapmux --help` shows the same groups:
 
 | Group | Commands | Reference |
 |---|---|---|
-| Daily Work | `tree`, `workspace`, `section`, `tab`, `agent`, `artifact`, `terminal`, `browser`, `events`, `notify`, `notification`, `usage` | [Workspaces & Tabs](/docs/reference/commands/workspaces-and-tabs/), [Agents](/docs/reference/commands/agents/), [Artifacts](/docs/reference/commands/artifacts/), [Terminals](/docs/reference/commands/terminals/), [Browser](/docs/reference/commands/browser/), [Usage](/docs/reference/commands/usage/) |
-| Files & Git | `file`, `git`, `worktree` | [Git & Files](/docs/reference/commands/git-and-files/) |
-| Layout & Windows | `tile`, `window`, `layout` | [Layout & Windows](/docs/reference/commands/layout-and-windows/) |
-| Fleet & Auth | `whoami`, `doctor`, `auth`, `context`, `settings`, `worker`, `ssh`, `tunnel` | [Auth & Session](/docs/reference/commands/auth-and-session/), [Workers & Events](/docs/reference/commands/workers-and-events/) |
-| Admin & Recovery | `admin`, `rpc`, `recover` | [Admin](/docs/reference/commands/admin/), [Recovery](/docs/admin/recover/) |
-| Developer tools | `setup`, `completion`, `skill` | [Developer tools commands](/docs/reference/commands/devtools/) |
-| Meta | `guide`, `version`, `commands`, `help` | [CLI Guide](/docs/using/cli-guide/) |
-| Local Daemon | `daemon`, `up` (`daemon solo start`), `down` (`daemon solo stop`) | [Mode commands](#mode-commands) |
+| Daily Work | `tree`, `workspace`, `section`, `tab`, `agent`, `artifact`, `terminal`, `browser`, `events`, `notify`, `notification`, `usage` | [Workspaces and tabs](/docs/reference/commands/workspaces-and-tabs/), [agents](/docs/reference/commands/agents/), [artifacts](/docs/reference/commands/artifacts/), [terminals](/docs/reference/commands/terminals/), [browser](/docs/reference/commands/browser/), [events](/docs/reference/commands/workers-and-events/), [usage](/docs/reference/commands/usage/) |
+| Files & Git | `file`, `git`, `worktree` | [Git and files](/docs/reference/commands/git-and-files/) |
+| Layout & Windows | `tile`, `window`, `layout` | [Layout and windows](/docs/reference/commands/layout-and-windows/) |
+| Fleet & Auth | `whoami`, `doctor`, `auth`, `context`, `settings`, `worker`, `ssh`, `tunnel`, `setup` | [Auth and session](/docs/reference/commands/auth-and-session/), [Workers](/docs/reference/commands/workers-and-events/), [developer tools](/docs/reference/commands/devtools/) |
+| Admin & Recovery | `admin`, `rpc`, `recover` | [Admin](/docs/reference/commands/admin/), [rpc](/docs/reference/commands/auth-and-session/), [recover](/docs/reference/commands/recover/) |
+| Meta | `guide`, `skill`, `version`, `commands`, `completion`, `help` | [Developer tools](/docs/reference/commands/devtools/) |
+| Local Daemon | `daemon`, `up`, `down` | [Daemon](/docs/reference/commands/daemon/) |
 
-**Global flags** (control commands; see [CLI Guide](/docs/using/cli-guide/) for output schemas):
+`up` is short for `daemon solo start`, and `down` is short for `daemon solo stop`. `rpc` calls a procedure of the Hub or of a Worker that has no command of its own. It makes none of the [safety checks](/docs/cli/cli-guide/#what-a-command-refuses) of the other commands.
 
-| Flag | Default | Meaning |
+A program can read the same information: `leapmux commands [prefix] --json` prints each command with its arguments, flags, and examples. `--compact` leaves out the descriptions, the examples, and the optional flags. `leapmux guide` prints a guide for coding agents.
+
+### Global flags
+
+| Flag | Default | What it does |
 |---|---|---|
-| `--hub <url>` | auto | Target Hub URL or local IPC socket. |
-| `--ssh <target>` | none | Target an SSH host (saved host, `~/.ssh/config` alias, `user@host[:port]`, or `ssh://...`; auto-bootstraps a remote Worker). |
-| `--via-worker <worker>` | auto | SSH gateway Worker (ID, unique prefix, or `name:<name>`) used to manage or reach SSH hosts. |
-| `--format <fmt>` | `text` | `text`, `json`, `ndjson`, or `tsv`. |
-| `--json` | off | One `{"data": ...}` JSON line per result. |
-| `-q`, `--quiet` | off | Bare result IDs, one per line. |
-| `--fields <cols>` | all | Comma-separated columns or fields. |
-| `--no-header` | off | Omit table/TSV header row. |
-| `-w`, `--wide` | off | Do not truncate columns. |
-| `--color <mode>` | `auto` | TTY ANSI color: `auto`, `always`, `never`. |
-| `-v`, `--version` | — | Binary build version offline (top-level only). |
+| `--hub <url>` | See [Hub resolution order](#hub-resolution-order) | Uses this Hub |
+| `--ssh <target>` | None | Uses this machine [over SSH](/docs/cli/remote-commands/): a saved host, a host of `~/.ssh/config`, `user@host[:port]`, or `ssh://…` |
+| `--via-worker <worker>` | Chosen by the command | Selects the Worker that runs `ssh` |
+| `--json` | Off | Prints one line of JSON for each result |
+| `--format <format>` | `text` | `text`, `json`, `ndjson`, or `tsv` |
+| `-q`, `--quiet` | Off | Prints only the IDs, one per line |
+| `--fields <names>` | All | Prints only these columns or fields, separated by commas |
+| `--no-header` | Off | Leaves out the header line of a table |
+| `-w`, `--wide` | Off | Prints full IDs and long values |
+| `--color <when>` | `auto` | `auto`, `always`, or `never` |
+| `-v`, `--version` | | Prints the version of the program. Only `leapmux` itself takes this flag. |
 
-**Dispatch rules:** Default TCP port for `solo`/`hub`/`dev` is **4327**. `-h`/`--help` works everywhere (exit `0`). Daemon modes require a subcommand before flags (`leapmux daemon solo start --listen ...`). Long flags use `--`; single-letter flags use `-`.
+Do not combine `--quiet` with `--json` or `--format`. A few commands refuse some of these flags. The [Command Reference](/docs/reference/commands/) lists them.
 
-{{< callout type="info" >}}
-**Duration formats.** Daemon/config flags accept `ns`, `us`, `ms`, `s`, `m`, `h`, `d`, `w`, combined parts, or bare **seconds**. Control flags (`--timeout`, `--heartbeat`, `--since`) use Go units (`ms`, `s`, `m`, `h`).
-{{< /callout >}}
+`leapmux version` also prints the version of the Hub and of the Worker.
 
-## Mode commands
+### Short names
 
-Every `leapmux daemon <mode>` requires a subcommand. The first eight work in every mode; `daemon worker` adds four Worker commands. Use `run` only in containers.
+These names stay the same, so a script can use them. A name that you shorten yourself, such as `works` for `workspace`, can match two commands in a later version.
 
-| Command | Action |
+| Short name | Command |
 |---|---|
-| `daemon <mode> start` | Creates OS service if needed, starts it, waits until ready, prints browser URL. |
-| `daemon <mode> stop` | Stops service or foreground process and waits for shutdown. |
-| `daemon <mode> restart` | Stops, then starts as a service. |
-| `daemon <mode> status` | Reports state, readiness, browser URL, registration, and last failure. |
-| `daemon <mode> logs` | Prints or follows (`-f`, `-n`) latest attempt log. |
-| `daemon <mode> enable` | Registers OS startup (`login`/`boot`) without starting. |
-| `daemon <mode> disable` | Removes OS service (requires stopped instance). |
-| `daemon <mode> run` | Foreground process without OS service (containers). |
-| `daemon worker register` | Registers Worker and saves credentials without starting. |
-| `daemon worker deregister` | Deletes Worker on Hub and removes local credentials (stopped only). |
-| `daemon worker cross-worker-pins` | Manages local trust-on-first-use (TOFU) pin store. |
-| `daemon worker browser` | Installs, lists the system packages of, and checks the browser of browser tabs. |
+| `lmx` | `leapmux` |
+| `ag`, `term`, `br` | `agent`, `terminal`, `browser` |
+| `ws`, `wt`, `wk`, `win` | `workspace`, `worktree`, `worker`, `window` |
+| `ev`, `notif`, `tun`, `ctx` | `events`, `notification`, `tunnel`, `context` |
+| `pref`, `prefs`, `skills` | `settings`, `settings`, `skill` |
+| `overview`, `ps` | `tree` |
+| `ls`, `mv`, `cat` | `list`, `move`, `read` |
+| `rm` | `close`, `delete`, or `remove`, whichever the group has |
+| `agent req`, `agent msg`, `agent q` | `agent requests`, `agent messages`, `agent queue` |
+| `file grep`, `file find` | `file search`, `file glob` |
+| `tunnel fwd`, `tunnel nc` | `tunnel forward`, `tunnel connect` |
 
-`start`, `restart`, `enable`, and `run` accept and persist mode runtime flags. `stop`, `status`, `logs`, and `disable` take only `--data-dir`, `--config`, and the options below:
+### Durations
 
-| Flag | Commands | Default | Meaning |
+A flag such as `--timeout` of a control command takes `ms`, `s`, `m`, and `h`, for example `90s` or `1h30m`. The `daemon` commands and the config files also take `d` and `w`, and there a number without a unit means seconds.
+
+## Exit codes
+
+Every command uses these exit codes. With `--json`, a failed command prints `{"error": …}` to standard output, with the fields `code`, `message`, `hints`, and `retryable`.
+
+| Exit | `code` in the error | Meaning | What to do |
 |---|---|---|---|
-| `--data-dir`, `--config` | all | Mode defaults | Select the instance (pass identical values to all commands). |
-| `--timeout` | `start`, `restart`, `stop`, `status`, `up`, `down`, `worker register`, `worker deregister` | `60s` (`start`/`up`), `4m` (`restart`), `3m` (`stop`/`down`), `30s` (`deregister`), `3s` (`status`), `5m` (`register`) | Max wait (duration or seconds); action may continue after timeout. |
-| `--startup` | `start`, `restart`, `enable`, `up` | Saved or prompt | `login` or `boot`. |
-| `--yes` | `start`, `restart`, `enable`, `up` | off | Skip consent prompt (does not choose `--startup`). |
-| `--environment-file` | `start`, `restart`, `enable`, `up` | none | YAML env-var map for service (`--environment-file=` clears it). |
-| `-f`, `--follow` | `logs` | off | Stream new log lines. |
-| `-n`, `--lines` | `logs` | `100` | Trailing lines (`0` = full log). |
-| `--json` | `status`, `logs`, `start`, `stop`, `restart`, `enable`, `disable`, `up`, `down`, `worker cross-worker-pins`, `worker browser`, `recover *` | off | One `{"data": ...}` line (per-entry JSON lines for `logs --follow --json`). `worker register`/`deregister` accept `--json` syntactically but print plain text. |
+| 0 | | Success | Continue. |
+| 1 | `invalid_argument`, `conflict`, `internal`, `version_mismatch` | The Hub, the Worker, or a check refused the request, or something failed there. | Read the message. For `conflict`, look at the present state. A `--request-id` with a different message also gives `conflict`. |
+| 2 | `usage` | The command line is wrong, or a required choice is missing. LeapMux sent nothing. | Correct the command. |
+| 3 | `not_logged_in`, `permission_denied` | No valid sign-in, or a missing permission | Sign in again, or use a token with more permissions. |
+| 4 | `not_found`, `ambiguous_target` | No object matches, or more than one. | Use the ID. |
+| 5 | `self_target_refused`, `tab_busy_refused` | The command would close itself or stop running work. | Wait, or pass the flag that the message shows. |
+| 5 | `agent_waiting` | The agent waits for an answer, so your message was not sent. | Run `leapmux agent requests`. |
+| 5 | `browser_refused` | The Worker refused a `browser` command. | Read the reason in the message. |
+| 5 | `conflict` | `file put` or `file get`: the destination exists. `worker exec`: the status file exists. `worktree preview` or `verify`: a checkout changed, or `--allow-transfer` is missing. | Choose another file, or decide what the message asks. |
+| 6 | `timeout`, `conflict`, or no error | A wait ended before its condition was true. With `conflict`, no reply matched the schema. | Look at the agent or the terminal. |
+| 7 | `worker_offline`, `unavailable` | The Hub or the Worker is not available now. `retryable` is `true`. | Try again later. |
+| 8 | | `daemon <mode> status` only: the service is stopped. | |
+| 130 | | You pressed `Ctrl+C`. `leapmux events` exits with 0 in this case. | |
 
-**Exit codes:** `status` exits `0` running (including disconnected Worker or `dev` awaiting `/setup`), `8` stopped, `1` failed/unresponsive, `2` usage. Other mode commands and `recover` print `error: <code>: <message>` on stderr (`{"error": ...}` with `--json`) using the [CLI Guide](/docs/using/cli-guide/) exit codes (`Ctrl+C` exits `130`).
+Two commands return other codes:
+
+- `worker exec` exits with the code of the program that it ran. With `--json`, it exits with 1 when the program failed.
+- `daemon <mode> status` exits with 0 when the service runs, also when a Worker has no connection to its Hub now. It exits with 1 when the service failed or does not answer.
+
+A `browser` command also exits with 7 while the Worker downloads its browser, and when the Worker has no browser that works.
+
+## Hub resolution order
+
+A command uses the first of these that exists:
+
+| Order | Source | Notes |
+|---|---|---|
+| 1 | `--hub <url>` | Also in a tab. `browser`, `artifact publish`, and `artifact revise` refuse it there, and `admin` does not run in a tab. |
+| 2 | The tab | `LEAPMUX_CONTROL_SOCK` connects a command in a tab to its Worker. |
+| 3 | `LEAPMUX_HUB` | |
+| 4 | The saved Hub | You save it with `leapmux context use --hub <url>` or `leapmux auth use <url>`. |
+| 5 | The only sign-in | Used when this computer has exactly one saved sign-in. |
+| 6 | LeapMux on this computer | Used only when no sign-in is saved. The command looks for a running `solo`, then `dev`, then `hub`. |
+
+The last source is off when `LEAPMUX_CONTROL_CONFIG_DIR` or `LEAPMUX_CONTROL_STATE_DIR` is set.
+
+If nothing matches, the command fails with "no hub selected". With `--ssh`, many commands then [work without a Hub](/docs/cli/remote-commands/#without-a-hub).
+
+## Worker resolution order
+
+A command that runs on one Worker uses the first of these:
+
+1. The `<worker>` argument, `--worker`, or `--ssh`
+2. `LEAPMUX_SSH`
+3. The Worker of the tab
+4. The machine that you saved with `leapmux context use --ssh <host>` or `leapmux context use --worker <worker>`
+5. Your only online Worker
+
+`file put` and `file get` always need `--worker` or `--ssh`. `agent search` and `usage` read all your online Workers when you give none.
+
+## Local services
+
+`leapmux daemon <mode>` controls LeapMux on this computer. The mode is `solo`, `hub`, `worker`, or `dev`. [Run Modes](/docs/self-hosting/run-modes/) compares them, and [Run as a Service](/docs/self-hosting/services/) explains the steps. The [daemon commands](/docs/reference/commands/daemon/) and the [recover commands](/docs/reference/commands/recover/) have pages with every flag.
+
+| Command | What it does |
+|---|---|
+| `daemon <mode> start` | Installs the service if it does not exist, starts it, and waits until it is ready |
+| `daemon <mode> stop` | Stops the service, and waits until it stopped |
+| `daemon <mode> restart` | Stops it and starts it again as a service |
+| `daemon <mode> status` | Prints the state, the address, and the last failure |
+| `daemon <mode> logs` | Prints the log of the last start. `-f` follows it. |
+| `daemon <mode> enable` | Installs the service for the start at login or at boot, and does not start it |
+| `daemon <mode> disable` | Removes the service. Stop it first. |
+| `daemon <mode> run` | Runs in the foreground without a service, for a container |
+| `daemon worker register` | Registers this computer as a Worker and does not start it |
+| `daemon worker deregister` | Removes the registration of the stopped Worker on this computer |
+| `daemon worker cross-worker-pins` | Lists and removes the keys of other Workers that this Worker saved |
+| `daemon worker browser` | Installs and checks the browser for browser tabs |
 
 ### `status --json`
 
-Prints one `{"data": <report>}` line (`null` when unavailable):
+`leapmux daemon <mode> status --json` prints one line `{"data": <report>}`. A value that is not available is `null`.
 
-| Field | Shape |
+| Field | Value |
 |---|---|
-| `instance_id`, `mode`, `startup` | String or `null` |
-| `execution` | `foreground`, `service`, or `null` |
-| `configured` | Boolean: service matches saved config |
-| `process` | `{state, pid, started_at}` (`starting`, `running`, `stopping`, `stopped`, `failed`, `unresponsive`) |
-| `readiness` | `starting`, `ready`, `ready_for_setup`, `failed`, or `null` |
-| `url` | Startup browser URL (`public_url` or `http://localhost:<port>`); `null` for Workers, IPC-only, or stopped |
-| `registration` | `{state, worker_id, hub_url}` (`not_applicable`, `unregistered`, `pending`, `registered`, `invalid`) |
-| `connection` | `{state, last_error}` (`not_applicable`, `pending_setup`, `connecting`, `connected`, `disconnected`) |
-| `attempt` | `{id, started_at, ended_at, exit_code, error, log_path}` (nullable) |
-| `diagnostics` | Array of `{kind, title, body, source}` |
+| `instance_id`, `mode` | Text |
+| `execution` | `service` or `foreground` |
+| `startup` | `login` or `boot` |
+| `configured` | `true` when the service matches its saved settings |
+| `process` | `state`, `pid`, and `started_at`. The state is `starting`, `running`, `stopping`, `stopped`, `failed`, or `unresponsive`. |
+| `readiness` | `starting`, `ready`, `ready_for_setup`, or `failed` |
+| `url` | The address to open in a browser. `null` for a Worker, for a stopped service, and without a TCP address |
+| `registration` | `state`, `worker_id`, and `hub_url`. The state is `not_applicable`, `unregistered`, `pending`, `registered`, or `invalid`. |
+| `connection` | `state` and `last_error`. The state is `not_applicable`, `pending_setup`, `connecting`, `connected`, or `disconnected`. |
+| `attempt` | The last start: `id`, `started_at`, `ended_at`, `exit_code`, `error`, and `log_path` |
+| `diagnostics` | A list of excerpts from the log, each with `kind`, `title`, `body`, and `source` |
 
-## Daemon mode flags
+### Three commands that deregister a Worker
 
-See [Configuration Reference](/docs/admin/configuration-reference/) for complete key semantics, defaults, and database settings.
-
-### `solo` and `dev`
-
-`solo` (`leapmux up` / `leapmux daemon solo start`) runs a Hub + bundled Worker on loopback with credential-free local IPC and first-password TCP setup. `dev` (`leapmux daemon dev start`) binds `:4327`, defaults `signup_enabled=true`, stores data in `~/.local/share/leapmux/dev/`, and bootstraps the first admin via `/setup` (auto-registering its bundled Worker afterward).
-
-| Flag | Default (`solo` / `dev`) | Meaning |
+| Command | Which Worker | Where you run it |
 |---|---|---|
-| `--listen` | `127.0.0.1:4327` (`solo`), `:4327` (`dev`) + IPC | Repeatable TCP or IPC (`unix:<path>`, `npipe:<name>`) bind; local IPC added if omitted. |
-| `--data-dir` / `--config` | `~/.local/share/leapmux/solo` or `~/.local/share/leapmux/dev`; `~/.config/leapmux/solo/solo.yaml` or `~/.config/leapmux/dev/dev.yaml` | Data dir (`hub/` and `worker/` subdirs) and config file. |
-| `--dev-frontend` / `--log-level` | empty / `info` | Dev frontend proxy URL; log level (`debug`, `info`, `warn`, `error`). |
-| `--storage-sqlite-max-conns` / `-cache-size` / `-mmap-size` | `4` / `0` / `0` | SQLite pool, page cache (`+` pages / `-` KiB), mmap bytes. |
-| `--encryption-mode` / `--use-login-shell` | `post-quantum` / `true` | Bundled Worker E2EE mode and login-shell wrap. |
-| `--max-incomplete-chunked` | `0` (`4`) | Max in-flight chunked sequences per channel on bundled Worker. |
-| `--agent-startup-concurrency` | `0` (`min(4, CPUs)`) | Concurrent agent restarts on bundled Worker. |
-| `--browser-enabled` / `--browser-download` | `true` / `true` | Allow browser tabs on bundled Worker; download the pinned Chrome for Testing when no browser is installed. |
-| `--browser-executable` | *(empty → pinned Chrome for Testing)* | The browser that the bundled Worker runs for browser tabs. |
-| `--browser-idle-timeout` / `--browser-max-sessions` | `15m` / `16` | Stop the idle bundled browser after this long; maximum browser tabs at once. |
-| `--browser-no-sandbox` | `false` | Run the bundled browser without its sandbox (needed in default containers without user namespaces, and in containers running as root). |
-| `--browser-window` | `auto` (`on` for the bundled Worker) | Give each page of the bundled browser a window on this computer's display: `auto`, `on`, or `off`. For now, the window works on macOS only. |
-
-Binding `solo` to a non-loopback address logs a warning because the first TCP caller can claim an unset `solo` password. `public_url` also applies in `solo` for startup URLs and **Register worker** commands.
-
-### `hub`
-
-Standalone Hub (`leapmux daemon hub start [flags]`). Policies live in the database via `leapmux admin settings`. `encryption_key_path` has no CLI flag — use YAML or `LEAPMUX_HUB_ENCRYPTION_KEY_PATH` (default `<data-dir>/encryption.key`).
-
-| Flag | Default | Meaning |
-|---|---|---|
-| `--listen` | `:4327` + IPC | Repeatable TCP or IPC listen address. |
-| `--data-dir` / `--config` | `~/.local/share/leapmux/hub`; `~/.config/leapmux/hub/hub.yaml` | Data dir and YAML config path. |
-| `--dev-frontend` / `--log-level` | empty / `info` | Frontend proxy URL and log level. |
-| `--storage-type` | `sqlite` | `sqlite`, `postgres`, `mysql`, `cockroachdb`, `yugabytedb`, or `tidb`. |
-| `--storage-sqlite-path` / `-max-conns` / `-cache-size` / `-mmap-size` | `<data-dir>/hub.db` / `4` / `0` / `0` | SQLite path and tuning. |
-| `--storage-postgres-dsn` / `--storage-mysql-dsn` | empty | External DB connection URL (required). |
-
-Shared external pool defaults (`--storage-<name>-*`):
-
-| Family | `max-conns` | `min-conns` | `max-idle-conns` | `conn-max-lifetime` | Idle-time flag | `health-check-period` |
-|---|---|---|---|---|---|---|
-| Postgres (`postgres`, `cockroachdb`, `yugabytedb`) | `25` | `5` | — | `1h` | `max-conn-idle-time` (`5m`) | `30s` |
-| MySQL (`mysql`, `tidb`) | `25` | — | `5` | `1h` | `conn-max-idle-time` (`5m`) | — |
-
-### `worker`
-
-Standalone outbound-only Worker (`daemon worker register` once, then `start`/`restart`/`enable`/`run`). Runtime commands use the saved Hub URL and reject `--hub` and `--registration-key`.
-
-| Flag | Default | Meaning |
-|---|---|---|
-| `--name` | hostname | Worker display name. |
-| `--data-dir` / `--config` | `~/.local/share/leapmux/worker`; `~/.config/leapmux/worker/worker.yaml` | Data dir (`credentials.json`, `worker.db`) and config file. |
-| `--encryption-mode` / `--use-login-shell` / `--log-level` | `post-quantum` / `true` / `info` | E2EE mode, login-shell wrap, log level. |
-| `--ssh-enabled` | `true` (standalone Workers only) | Allow this standalone Worker to supervise OpenSSH connections and serve SSH host management over E2EE (bundled Solo/Dev and Desktop local Workers always enable SSH; SSH-bootstrapped remote Workers always pass `--ssh-enabled=false`). |
-| `--max-incomplete-chunked` | `0` (`4`) | Max in-flight chunked sequences per channel. |
-| `--max-message-size` | `0` (`16 MiB`) | Max payload size in bytes. |
-| `--agent-startup-timeout` / `--api-timeout` | `5m` / `10s` | Agent startup and JSON-RPC timeouts. |
-| `--agent-startup-concurrency` | `0` (`min(4, CPUs)`) | Concurrent agent restorations on restart. |
-| `--browser-enabled` / `--browser-download` | `true` / `true` | Allow browser tabs; download the pinned Chrome for Testing when no browser is installed. |
-| `--browser-executable` | *(empty → pinned Chrome for Testing)* | The browser that the Worker runs for browser tabs. |
-| `--browser-idle-timeout` / `--browser-max-sessions` | `15m` / `16` | Stop the idle browser after this long; maximum browser tabs at once. |
-| `--browser-no-sandbox` | `false` | Run the browser without its sandbox (needed in default containers without user namespaces, and in containers running as root). |
-| `--browser-window` | `auto` (`off` for a standalone Worker) | Give each page of the browser a window on this computer's display: `auto`, `on`, or `off`. For now, the window works on macOS only. |
-| `--db-max-conns` / `--db-cache-size` / `--db-mmap-size` | `4` / `0` / `0` | Worker SQLite pool, page cache, mmap bytes. |
-
-#### `worker register`, `worker deregister`, `worker cross-worker-pins`, and `worker browser`
-
-- **`daemon worker register --hub <url> --registration-key <key> [--name <name>] [--timeout 5m] [--data-dir] [--config]`** — registers and saves credentials without starting. Pass options as flags only (`--hub` accepts `http[s]://`, `unix:`, or `npipe:`), and pass optional `--name` to save the initial display name in `worker.db`. Re-running with identical values resumes an interrupted registration; existing credentials are refused.
-- **`daemon worker deregister [--timeout 30s] [--data-dir] [--config]`** — deletes Worker on Hub and removes `credentials.json` (keeps `worker.db`). Stop Worker first; credentials remain if deletion cannot be confirmed.
-- **`daemon worker cross-worker-pins <list|get <id>|remove <id>> [--data-dir] [--config]`** — local-only sibling-Worker TOFU pins (no running Worker). `get`/`remove` exit `4` (`not_found`) when absent; `--json` emits `{"data": {"pins": [...]}}` or `{"data": {"removed": "<id>"}}`.
-- **`daemon worker browser <install|deps|check> [--data-dir] [--config]`** — local-only commands for the browser of browser tabs (no running Worker):
-  - **`install [--dir <dir>] [--link <path>]`** downloads and verifies the pinned Chrome for Testing. Without `--dir`, it installs into the LeapMux cache directory (`~/.cache/leapmux/browser/chrome/`) and removes each older version that no process runs. With `--dir`, it removes nothing. `--link` makes `<path>` a symbolic link to the executable, and `-q` prints the executable alone.
-  - **`deps [--exe <path>]`** prints, one per line, the Debian or Ubuntu packages that the `deb.deps` of Chrome for Testing needs, with the `t64` names of Ubuntu 24.04 and later. It prints nothing outside Linux or without `apt-cache`.
-  - **`check [--exe <path>] [--stray-traffic]`** starts the browser as the Worker does and prints its version. It exits `7` (`unavailable`) with the message that a browser tab shows when the browser cannot start, and `4` (`not_found`) when no browser is installed; it downloads nothing. `--stray-traffic` also fails when the browser connects anywhere but a loopback page by itself.
-
-## `version`, `recover`, and `commands`
-
-- **`version`:** Top-level `-v`/`--version` prints build info offline (`0.0.1-dev · <commit> · <branch> · <timestamp>`). `leapmux version` also prints connected Hub and host Worker versions.
-- **`recover <command> [args] [--data-dir] [--config]`:** Direct-database Hub recovery (no running Hub required; opens `<data-dir>/hub.db` directly, or pass `--config` for Postgres/MySQL). See [Recovery](/docs/admin/recover/):
-
-| Command / Group | Subcommands |
-|---|---|
-| `create-admin <username>` | Bootstrap first admin (refuses if any admin exists) |
-| `reset-password <user>` | Reset password (`<username>`, `username:<name>`, `id:<id>`) |
-| `encryption-key` | `rotate`, `remove <version>`, `reencrypt`, `rotate-pepper` |
-| `db` | `path`, `migrate`, `version` |
-
-- **`commands [prefix...] [--depth <n>] [--compact] [--json]`:** Print command tree or JSON schema (`--depth 0` = unlimited; `--compact` omits flags, arg help, and examples in JSON).
-
-## Developer tools
-
-| Task | Command |
-|---|---|
-| Inspect this computer or a Worker | `leapmux setup status` |
-| Turn on Terminal and Coding agents | `leapmux setup [--yes]` (or `leapmux setup terminal` / `leapmux setup agents`) |
-| Preview changes without writing | `leapmux setup --dry-run` |
-| Turn off Terminal or Coding agents | `leapmux setup [terminal\|agents] --off [--yes]` |
-| Configure remote Workers | `leapmux setup --worker <worker>` (repeatable) or `leapmux setup --all-workers` |
-| Print a shell completion script | `leapmux completion <bash\|zsh\|fish\|powershell\|elvish\|nushell>` |
-| Inspect, diff, install, or uninstall Agent Skills | `leapmux skill <list\|show\|status\|diff\|install\|uninstall>` |
-
-Pass `--force` with `leapmux setup` to replace a conflicting CLI link or locally edited skill (backing up the original first). [Set up developer tools](/docs/using/cli-guide/#set-up-developer-tools) · [Complete command reference](/docs/reference/commands/devtools/)
+| `leapmux daemon worker deregister` | The Worker of this computer | On that computer, after you stopped the Worker. It also deletes the saved credentials and keeps the conversations. |
+| `leapmux worker deregister <worker>` | One of your Workers | Anywhere, with your own sign-in |
+| `leapmux admin worker deregister <worker>` | The Worker of any user | Outside a tab, as an administrator |
 
 ## Environment variables
 
-### Daemon configuration (`LEAPMUX_HUB_*` / `LEAPMUX_WORKER_*`)
+### Variables that you set for a command
 
-Hub modes (`hub`, `solo`, `dev`) read `LEAPMUX_HUB_*`; standalone Workers read `LEAPMUX_WORKER_*` (lowercase suffix = top-level YAML key). Precedence: `defaults < config < env < flags`. Nested `storage.*` keys require YAML or `--storage-*` flags. OS services ignore shell env vars — use `--environment-file`.
-
-| Variable | Config key | Example |
-|---|---|---|
-| `LEAPMUX_HUB_LISTEN` | Hub `listen` (comma-delimited) | `:4327,unix:/run/leapmux/hub.sock` |
-| `LEAPMUX_HUB_DATA_DIR` | Hub `data_dir` | `/var/lib/leapmux/hub` |
-| `LEAPMUX_HUB_LOG_LEVEL` | Hub `log_level` | `info` |
-| `LEAPMUX_HUB_ENCRYPTION_KEY_PATH` | Hub `encryption_key_path` (no CLI flag) | `/etc/leapmux/encryption.key` |
-| `LEAPMUX_WORKER_NAME` | Worker `name` | `build-box-1` |
-| `LEAPMUX_WORKER_DATA_DIR` | Worker `data_dir` | `/var/lib/leapmux/worker` |
-| `LEAPMUX_HUB_ENCRYPTION_MODE` | Bundled Worker `encryption_mode` in solo or dev | `post-quantum` |
-| `LEAPMUX_WORKER_ENCRYPTION_MODE` | Worker `encryption_mode` | `post-quantum` |
-| `LEAPMUX_WORKER_SSH_ENABLED` | Worker `ssh_enabled` | `true` |
-| `LEAPMUX_WORKER_BROWSER_EXECUTABLE` | Worker `browser_executable` | `/usr/bin/chromium` |
-| `LEAPMUX_HUB_BROWSER_EXECUTABLE` | Solo/Dev `browser_executable` (bundled Worker) | `/usr/bin/chromium` |
-| `LEAPMUX_WORKER_LOG_LEVEL` | Worker `log_level` | `info` |
-| `LEAPMUX_WORKER_AGENT_STARTUP_CONCURRENCY` | Worker `agent_startup_concurrency` | `4` |
-
-### Control CLI (`leapmux`)
-
-**User-set variables:**
-
-| Variable | Meaning |
+| Variable | What it does |
 |---|---|
-| `LEAPMUX_HUB` | Hub URL when neither `--hub` nor `LEAPMUX_CONTROL_SOCK` is set. |
-| `LEAPMUX_SSH` | Default SSH target when neither `--ssh` nor an explicit `--worker` flag is set. |
-| `LEAPMUX_SSH_CONFIG` | Override OpenSSH config path read during SSH host discovery and connections. |
-| `LEAPMUX_SSH_KNOWN_HOSTS` | Override OpenSSH `UserKnownHostsFile` path used for SSH host-key verification and trust. |
-| `LEAPMUX_SSH_WORKER_BINARY` | Local Worker binary path that preempts cached and downloaded binaries during SSH bootstrap. |
-| `LEAPMUX_RELEASES_URL` | Override HTTPS releases base URL used to download remote Worker binaries during SSH bootstrap (default `https://leapmux.dev/releases`; HTTP URLs are refused). |
-| `LEAPMUX_CHANNEL` | Release channel selected during SSH bootstrap (`default`, `stable`, or `prerelease`; defaults to `prerelease` for `-dev` builds and `default` for release builds). |
-| `LEAPMUX_CONTROL_CONFIG_DIR` | Override CLI config directory (default `$XDG_CONFIG_HOME/leapmux/control`, `%APPDATA%\leapmux\control`, or `~/.config/leapmux/control`). Also isolates CLI state unless `LEAPMUX_CONTROL_STATE_DIR` is set, and turns off local auto-discovery. |
-| `LEAPMUX_CONTROL_STATE_DIR` | Override CLI state directory for credentials, TOFU pins, and event locks (default `$XDG_STATE_HOME/leapmux/control`, `%LOCALAPPDATA%\leapmux\state\control`, or `~/.local/state/leapmux/control`). Turns off local auto-discovery. |
-| `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME`, `XDG_RUNTIME_DIR` | Standard XDG base directories (absolute paths only). |
-| `LEAPMUX_CONTROL_NO_PROMPT` | Disable interactive step-up elevation prompts. |
-| `LEAPMUX_NO_CONTROL_HANDOFF` | Disable automatic handoff to `$LEAPMUX_CONTROL_CLI` inside a managed tab when non-empty (for example, `1`). |
-| `LEAPMUX_FOCUS_NEW` | Default focus for `agent`/`terminal`/`file open` (`0` = background, `1` = focus). |
-| `NO_COLOR`, `CLICOLOR_FORCE` | Disable or force ANSI colors under `--color auto` (`NO_COLOR` also disables TTY spinners). |
+| `LEAPMUX_HUB` | The Hub, when no `--hub` is given and the command does not run in a tab |
+| `LEAPMUX_SSH` | The SSH machine, when neither `--ssh` nor `--worker` is given |
+| `LEAPMUX_CONTROL_CONFIG_DIR` | The folder for [all files of the command](#files-of-the-leapmux-command): the saved defaults, the sign-ins, and the keys |
+| `LEAPMUX_CONTROL_STATE_DIR` | The folder for the sign-ins and the keys only |
+| `LEAPMUX_CONTROL_NO_PROMPT` | With any value, the command never asks a question and shows no progress animation. It fails when it needs an answer. An agent tab and `CI=true` have the same effect. |
+| `LEAPMUX_FOCUS_NEW` | `1` shows each new tab at once, and `0` opens it in the background. `--focus` and `--no-focus` take precedence. |
+| `LEAPMUX_NO_CONTROL_HANDOFF` | With any value, `leapmux` in a tab runs each command itself. Without it, another version passes the command on to the version of the tab. |
+| `NO_COLOR`, `CLICOLOR_FORCE` | Turn colors off or on when `--color` is `auto` |
+| `XDG_CONFIG_HOME`, `XDG_DATA_HOME`, `XDG_STATE_HOME`, `XDG_CACHE_HOME`, `XDG_RUNTIME_DIR` | Move the [folders of LeapMux](#files-and-directories). Each value must be a full path. |
+| `LEAPMUX_RUNTIME_DIR` | The folder for sockets. Set a short path when LeapMux reports that the path of a socket is too long. |
 
-**Worker-injected tab variables** (set automatically in spawned tabs; do not set manually):
+**To separate a script from your own sign-in, set only `LEAPMUX_CONTROL_CONFIG_DIR`, to a new folder.** `LEAPMUX_CONTROL_STATE_DIR` is not enough: the command then still reads your own `context.json`. If you saved a Hub there, the command uses that Hub, and not the one of the new sign-in.
 
-| Variable | Meaning |
+### Variables in a tab
+
+LeapMux sets these variables in each agent and terminal. Read them, and do not set them.
+
+| Variable | Set in | Value |
+|---|---|---|
+| `LEAPMUX_DIR` | All | [The folder for scratch files](/docs/cli/inside-a-tab/#keep-scratch-files-in-leapmux_dir) |
+| `LEAPMUX_CONTROL_SOCK` | All | The socket that `leapmux` connects to |
+| `LEAPMUX_CONTROL_TOKEN` | All | The credential of this tab |
+| `LEAPMUX_CONTROL_USER_ID` | All | Your user ID |
+| `LEAPMUX_CONTROL_WORKER_ID` | All | The Worker of the tab |
+| `LEAPMUX_CONTROL_CLI` | All, except with the `.AppImage` | The full path of the `leapmux` that matches the Worker |
+| `LEAPMUX_CONTROL_WORKING_DIR` | All | The folder in which the tab started |
+| `LEAPMUX_CONTROL_TAB_ID`, `LEAPMUX_CONTROL_TAB_TYPE` | All, except Quake terminals | The ID of the tab, and `agent` or `terminal` |
+| `LEAPMUX_CONTROL_TERMINAL_ID` | Terminals | The ID of the terminal |
+| `LEAPMUX_CONTROL_AGENT_PROVIDER` | Agents | The agent, which is also the default for `--provider` |
+
+A tab never gets the values of the tab that opened it.
+
+### Variables of a Worker
+
+A Worker reads these variables when it starts. [Run as a Service](/docs/self-hosting/services/) shows how to set variables for a service.
+
+| Variable | What it does |
 |---|---|
-| `LEAPMUX_CONTROL_CLI` | Path to Worker's matching `leapmux` binary for version handoff. |
-| `LEAPMUX_CONTROL_SOCK` | Local IPC socket URL (`leapmux admin` refuses when set). |
-| `LEAPMUX_CONTROL_TOKEN` | Per-process delegation token for the local IPC socket. |
-| `LEAPMUX_CONTROL_USER_ID` | Authenticated user ID (informational). |
-| `LEAPMUX_CONTROL_WORKER_ID` | Host Worker ID (`self` for Workers; default `--worker`). |
-| `LEAPMUX_CONTROL_TAB_ID` | Spawning tab ID (`self` for tab/agent/terminal targets). |
-| `LEAPMUX_CONTROL_TAB_TYPE` | `agent` or `terminal`. |
-| `LEAPMUX_CONTROL_TERMINAL_ID` | Current terminal ID (`self` for `terminal`; set alone in Quake terminals). |
-| `LEAPMUX_CONTROL_WORKING_DIR` | Working directory at spawn (default `--dir`). |
-| `LEAPMUX_CONTROL_AGENT_PROVIDER` | Agent provider in agent tabs (default `--provider`). |
-| `LEAPMUX_DIR` | The tab's `.leapmux` directory: at the Git toplevel, or in the working directory outside a repository. Present also without remote control. See [Repository-local files](/docs/using/cli-guide/#repository-local-files). |
+| `LEAPMUX_DEFAULT_SHELL`, `LEAPMUX_SHELLS` | Select the [shells of terminal tabs](/docs/workspace/terminals/) |
+| `LEAPMUX_<AGENT>_DEFAULT_MODEL` | The model of a new agent when you choose none. `<AGENT>` is `CLAUDE`, `CODEX`, `COPILOT`, `ANTIGRAVITY`, `GROK`, `MUSE`, `DEVIN`, `OPENCODE`, `COMMANDCODE`, `PI`, `OHMYPI`, `HERMES`, `ZCODE`, `QODER`, or `DEEPSEEK_HARNESS`. |
+| `LEAPMUX_<AGENT>_DEFAULT_EFFORT` | The effort of a new agent when you choose none, for the same agents. For Claude Code, it works only when you also set or choose a model. |
+| `LEAPMUX_ZCODE_SCRIPT`, `LEAPMUX_ZCODE_NODE` | The path of `zcode.cjs`, and the Node.js that runs it, when LeapMux does not find ZCode |
+| `LEAPMUX_WORKTREE_GH_CONFIG_DIR` | The full path of a folder with a GitHub CLI login. `leapmux worktree inspect --verbose` uses it to read pull requests and their checks. The Worker uses no other GitHub login for this. |
 
-## Config and data locations
+The program that runs `ssh`, which is a Worker or the `leapmux` command, also reads these:
 
-Missing YAML config files are skipped silently.
+| Variable | What it does |
+|---|---|
+| `LEAPMUX_SSH_CONFIG` | Another file in place of `~/.ssh/config` |
+| `LEAPMUX_SSH_KNOWN_HOSTS` | Another file for the known host keys |
+| `LEAPMUX_SSH_WORKER_BINARY` | A `leapmux` program on this computer to copy to the SSH machine |
+| `LEAPMUX_RELEASES_URL` | The HTTPS address of the release files. The default is `https://leapmux.dev/releases`. |
+| `LEAPMUX_CHANNEL` | `default`, `stable`, or `prerelease`. A development build uses `prerelease`, and a release uses `default`. |
 
-| Mode | Config file | Default data directory |
-|---|---|---|
-| `solo` | `~/.config/leapmux/solo/solo.yaml` | `~/.local/share/leapmux/solo` (`hub/`, `worker/`) |
-| `hub` | `~/.config/leapmux/hub/hub.yaml` | `~/.local/share/leapmux/hub` |
-| `worker` | `~/.config/leapmux/worker/worker.yaml` | `~/.local/share/leapmux/worker` |
-| `dev` | `~/.config/leapmux/dev/dev.yaml` | `~/.local/share/leapmux/dev` (`hub/`, `worker/`) |
-| `control` | `<ConfigDir>/context.json`, `ssh-hosts.json` (`0600`) | State in `<StateDir>/`: `credentials/<hub-key>.json` (`0600`), `<hub-key>/pins.json`, `event-locks/` |
+Each option of a Hub or a Worker also has a variable that starts with `LEAPMUX_HUB_` or `LEAPMUX_WORKER_`. The [Configuration Reference](/docs/self-hosting/configuration-reference/) lists them. A container also reads [`LEAPMUX_MODE`](/docs/self-hosting/containers/).
 
-**Managed files across XDG roots** (internal schema — use `status --json` in scripts, and see [Managing Workers](/docs/admin/managing-workers/) for backups):
+## Files and directories
 
-| Path | Mode | Holds |
-|---|---|---|
-| `<data-dir>/lifecycle/` | every mode | Storage ownership record (`directory.yaml`), storage lock (`data.lock`), live attempt state (`runtime.yaml`, `control.token`), and lifecycle locks (`runtime.lock`, `operation.lock`) — do not edit. |
-| `<state-dir>/service.yaml`, `<state-dir>/logs/` | every mode | Saved service settings and last ten start logs (under `~/.local/state/leapmux/<mode>`). |
-| `<runtime-dir>/` | every mode | Ephemeral live sockets (`hub.sock`, `control/`) and `endpoints.json` (under `$XDG_RUNTIME_DIR/leapmux/`). |
-| `<data-dir>/credentials.json` | `worker` | Hub URL, Worker ID, auth token, private E2EE keys (secret). |
-| `<state-dir>/pending-registration.json` | `worker` | Unfinished registration state and private keys (secret; deleted on completion). |
-| `<state-dir>/cross-worker-pins.json` | `worker` | TOFU public-key pins for sibling Workers. |
-| `<data-dir>/worker.db` | `worker` | Agent transcripts, input queues, terminal state. |
-| `~/.cache/leapmux/browser/chrome/`, `~/.cache/leapmux/ssh-binaries/` | `worker`, `ssh` | Redownloadable Chrome for Testing and SSH Worker binaries. |
+LeapMux keeps all files of your account below five folders:
+
+| Folder | macOS and Linux | Windows | `XDG_*` variable |
+|---|---|---|---|
+| Config | `~/.config/leapmux` | `%APPDATA%\leapmux` | `$XDG_CONFIG_HOME/leapmux` |
+| Data | `~/.local/share/leapmux` | `%LOCALAPPDATA%\leapmux\data` | `$XDG_DATA_HOME/leapmux` |
+| State | `~/.local/state/leapmux` | `%LOCALAPPDATA%\leapmux\state` | `$XDG_STATE_HOME/leapmux` |
+| Cache | `~/.cache/leapmux` | `%LOCALAPPDATA%\leapmux\cache` | `$XDG_CACHE_HOME/leapmux` |
+| Runtime | `/tmp/leapmux-<uid>` | A folder in the temporary folder | `$XDG_RUNTIME_DIR/leapmux` |
+
+### Files of a Hub and a Worker
+
+`<mode>` is `solo`, `hub`, `worker`, or `dev`. `<data>` is the data folder of the mode. In `solo` and `dev`, the data folder and the state folder each contain a folder `hub` and a folder `worker` with the files of these two parts.
+
+| File | What it holds |
+|---|---|
+| `<config>/<mode>/<mode>.yaml` | Your options. LeapMux also works without this file. |
+| `<data>/` | By default, the folder `<mode>` below the data folder of your account. `--data-dir` selects another one. |
+| `<data>/hub.db` | The database of a Hub with SQLite |
+| `<data>/encryption.key` | The key file of a Hub. Keep it secret. |
+| `<data>/worker.db` | The conversations, the queues, and the terminals of a Worker |
+| `<data>/credentials.json` | The registration of a Worker, with its private keys. Keep it secret. |
+| `<data>/lifecycle/` | Locks and the state of the running service. Do not edit it. |
+| `<state>/<mode>/service.yaml` | The saved settings of the service |
+| `<state>/<mode>/logs/` | The logs of the last ten starts |
+| `<state>/<mode>/pending-registration.json` | A registration that is not complete, with private keys. LeapMux deletes it at the end. |
+| `<state>/<mode>/cross-worker-pins.json` | The keys of other Workers that this Worker trusts |
+| `<runtime>/…/hub.sock`, `endpoints.json` | The local socket of a running service and its addresses |
+
+When you select a data folder outside the data folder of your account, the state is in `<state>/instances/<id>/`. A script must read the state with `status --json` and not from these files.
+
+### Files of the `leapmux` command
+
+| File | What it holds |
+|---|---|
+| `<config>/control/context.json` | The values that `leapmux context use` saves |
+| `<config>/control/ssh-hosts.json` | The SSH machines that the command itself connects |
+| `<state>/control/credentials/<hub>.json` | Your sign-in for one Hub. Keep it secret. |
+| `<state>/control/<hub>/pins.json` | The keys of the Workers that the command trusts |
+
+`LEAPMUX_CONTROL_CONFIG_DIR` replaces both folders, `<config>/control` and `<state>/control`. `LEAPMUX_CONTROL_STATE_DIR` replaces only `<state>/control`, also when you set both variables.
+
+### Downloads
+
+`<cache>/browser/chrome/` holds the browser for browser tabs, and `<cache>/ssh-binaries/` holds programs for SSH machines. You can delete both. LeapMux downloads them again.
+
+For a backup, read [Upgrade, Back Up, and Remove](/docs/self-hosting/upgrade-backup-remove/).
+
+## Related
+
+- [Command Reference](/docs/reference/commands/): the arguments and flags of each command.
+- [Configuration Reference](/docs/self-hosting/configuration-reference/): the options of a Hub and a Worker.
+- [Wait for Agents, Terminals, and Events](/docs/cli/waits-and-events/): use the exit codes in a script.

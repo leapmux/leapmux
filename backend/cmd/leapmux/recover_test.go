@@ -646,7 +646,7 @@ func TestCLI_RefusesAnAbsentConfigurationFile(t *testing.T) {
 	err := runRecover(t, "db", "version", "--config", filepath.Join(t.TempDir(), "typo.yaml"), "--data-dir", dir)
 	require.Error(t, err)
 	assert.Equal(t, cli.CodeUsage, cli.FromError(err).Code)
-	assert.Contains(t, err.Error(), "cannot read the configuration file")
+	assert.Contains(t, err.Error(), "cannot read the config file")
 	assert.NoDirExists(t, dir, "the refusal must not create the data directory")
 }
 

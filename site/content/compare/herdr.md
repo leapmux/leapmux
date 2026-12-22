@@ -1,18 +1,20 @@
 ---
 title: "LeapMux and Herdr"
-description: "Compare LeapMux with Herdr, the open-source app and terminal multiplexer for coding agents: what each one adds, and when each one is the better choice."
+description: "Compare LeapMux with Herdr, the open-source app and multiplexer for coding agents: chat or terminal, relay or SSH, and when each one is the better choice."
 weight: 3
 ---
 
-Herdr is a set of open-source programs for coding agents that run in terminals. The Herdr app is a native desktop app, and Herdr TUI is the terminal multiplexer that came first. LeapMux does a similar job with a different shape: it speaks the protocol of each agent, connects directly to SSH hosts with nothing pre-installed, and reaches machines behind NAT through a relay that you host.
+Herdr is a set of open-source programs for coding agents that run in terminals. The Herdr app is a native desktop app. Herdr TUI is an older, separate program that runs inside a terminal. LeapMux does a similar job in another way: it speaks the protocol of each agent, and it reaches machines behind NAT through a relay that you host.
 
 The statements about Herdr on this page describe what its site, its documentation, and its repositories said on {{< compare-checked >}}.
 
 ## The main difference
 
-Herdr runs each agent in a real terminal, and it does not wrap the interface of the agent. It reaches other machines over SSH, with no account and no relay. Its app has no fixed interface: an agent can rewrite its layout, its panels, and its menus.
+Herdr runs each agent in a real terminal and keeps the interface of the agent as it is. It reaches other machines over SSH, with no account and no relay. An agent can rewrite the layout, the panels, and the menus of the Herdr app.
 
-LeapMux shows one chat interface for every agent, with the diff of each edit and each permission prompt. In Solo mode it connects to remote servers over SSH with no account and no relay, bootstrapping itself over the SSH link. When a machine sits behind NAT or several devices share access, that machine dials out to a relay that you host; an observing relay forwards end-to-end encrypted traffic and cannot read session content (it still handles sign-in and sees metadata such as workspace titles and timing). The same interface runs in the desktop app and in any browser.
+LeapMux shows one chat interface for every agent, with the diff of each edit and the approval prompts of the agents that have them. It also connects to other machines over SSH without an account. When a machine is behind NAT, the machine connects out to a relay server that you host. The traffic through the relay is end-to-end encrypted, and the [Trust Model](/docs/security/trust-model/) states what the relay can still see.
+
+Both tools set up an SSH host for you, and both keep the agents running there when your computer sleeps.
 
 ## How the concepts map
 
@@ -20,22 +22,22 @@ LeapMux shows one chat interface for every agent, with the diff of each edit and
 
 ## Choose Herdr when
 
-- You want each agent in its own terminal interface, unchanged, and SSH is how you already reach your machines.
-- You want a native app for iPhone, iPad, or Android, with an inbox of every agent and dictation. LeapMux has no native phone app, and its interface works in a phone browser.
-- You want direct SSH with no account and no relay server. Both Herdr (`herdr` / `herdr-core`) and LeapMux run a persistent remote process on each SSH host; LeapMux also adds an optional self-hosted relay for behind-NAT or multi-device access.
-- You want to reshape the client itself, through layouts and mods that an agent writes, or through the plugins of Herdr TUI.
-- You need an open-source license. Herdr uses the Apache 2.0 license, and LeapMux is source-available under FSL-1.1-ALv2.
+- You want each agent in its own terminal interface, unchanged.
+- You want an app for iPhone, iPad, or Android, with a list of the agents that need you and with dictation. LeapMux has no phone app, and it works in the browser of a phone.
+- You want the phone to connect straight to each machine over SSH, with no server between them. A phone reaches LeapMux through the web address of your LeapMux server.
+- You want to change the client itself, through layouts and mods that an agent writes, or through plugins of Herdr TUI.
+- You need an open-source license. Herdr uses the Apache 2.0 license, and LeapMux is [source-available](/docs/reference/legal/).
 
 ## Choose LeapMux when
 
-- You want one chat interface for {{< agent-provider-count >}} agents, with diffs and permission prompts, and a support matrix that an automated test suite produces.
+- You want one chat interface for {{< agent-provider-count >}} agents, with diffs that you can quote to the agent.
 - Your agents run on a machine behind NAT, and you do not want to open an SSH port on it.
-- You want the full interface in a browser, with nothing to install on the machine that you sit at.
-- You want several people on one relay server, each with private workspaces and their own sign-in.
-- You want to script agents with commands that wait for a result and return JSON.
+- You want the full interface in a browser, with nothing to install on the computer in front of you.
+- You want several people on one server, each with their own sign-in and private workspaces.
+- You want browser tabs that you and an agent control together, and reports that stay as [artifacts](/docs/workspace/artifacts/).
+- You want a script that requires a JSON schema for the reply of an agent. Both tools have commands that wait for an agent and print JSON.
+- You want no usage reports. The Herdr app sends one anonymous report a day unless you turn it off, and LeapMux sends none.
 
 ## Move from Herdr
 
-A Herdr worktree is an ordinary git worktree, so LeapMux opens it as it is. Open the **Agent launcher** and pick the directory of a worktree. When the agent CLI kept its conversation in its usual place, the launcher lists it under **Resume an existing session**.
-
-See [Migrating to LeapMux](/docs/recipes/migrating/) for each step in detail.
+LeapMux opens the worktrees of Herdr as they are, because they are ordinary Git worktrees. [Move from tmux or Another Tool](/docs/getting-started/migrating/) has the steps.

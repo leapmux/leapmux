@@ -31,7 +31,7 @@ func newAdminWorkerList() *cobra.Command {
 		Flags: func(fs *pflag.FlagSet) {
 			page.bind(fs)
 			owner.bind(fs)
-			fs.StringVar(&status, "status", "active", "worker status filter")
+			fs.StringVar(&status, "status", "active", "list the workers with this registration status; an active worker is registered, and it can be offline")
 			cli.SetEnum(fs, "status", statusChoices...)
 		},
 		Run: func(inv *cli.Invocation) (any, error) {

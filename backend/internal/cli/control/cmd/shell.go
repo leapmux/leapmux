@@ -42,11 +42,11 @@ creates one with a random three-word title.`,
 		Examples: []cli.Example{
 			{Comment: "Open an interactive shell on your default worker.", Command: "leapmux worker shell"},
 			{Comment: "Open a shell on a specific worker by name.", Command: "leapmux worker shell name:gpu-box"},
-			{Comment: "Start in a specific directory and run a command after startup.", Command: "leapmux worker shell name:gpu-box --dir ~/src/app --command 'git status'"},
+			{Comment: "Start in a specific directory and run a command after startup.", Command: "leapmux worker shell name:gpu-box --dir '~/src/app' --command 'git status'"},
 			{Comment: "Keep the tab open in LeapMux after the shell exits.", Command: "leapmux worker shell --keep"},
 		},
 		Flags: func(fs *pflag.FlagSet) {
-			fs.String("dir", "", "working directory of the terminal (default: the worker user's home directory)")
+			fs.String("dir", "", "working directory of the terminal: "+workerPathForms+" (default: the home directory of the Worker's user)")
 			fs.String("start-dir", "", "directory the shell starts in (default: --dir)")
 			fs.String("shell", "", "shell to start (default: the worker's default shell)")
 			fs.String("command", "", "evaluate this command in the original shell after startup")

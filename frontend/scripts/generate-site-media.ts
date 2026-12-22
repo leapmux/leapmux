@@ -7,7 +7,7 @@
  * Claude Code / Codex / Antigravity sessions against the local mock model
  * server (zero network calls, zero API keys), drives a real xterm.js terminal,
  * floating windows, Quake-mode terminal, input queue, Markdown/diff viewers,
- * dialogs, context menus, Preferences panels, mobile layout, login screen, and
+ * dialogs, context menus, Preferences panels, login screen, and
  * a Browser tab that an agent drives, and captures Retina (2x) light & dark PNGs
  * into `site/static/images/docs/`.
  *
@@ -25,7 +25,7 @@ import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { chmodSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { delimiter, join, resolve } from 'node:path'
+import { basename, delimiter, join, resolve } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { AgentProvider } from '../src/generated/proto/leapmux/v1/agent_pb'
@@ -37,10 +37,9 @@ import { accountStorageKey, KEY_KEY_PINS, storageAccountFor } from '../src/lib/b
 import { testKeyPinHex } from '../src/test-support/keyPins'
 import { agentOpenOptions } from '../tests/e2e/agentSettings'
 import { closeTestChannels, createWorkspaceViaAPI, deleteWorkspaceViaAPI, elevatedAdminSessionViaAPI, getTestChannel, listWorkersViaAPI, mintRegistrationKeyViaAPI, openAgentViaAPI, waitForNewOnlineWorkerViaAPI } from '../tests/e2e/helpers/api'
-import { EPISODE_HEADER, EPISODE_HEADER_BACK, EPISODE_HEADER_TOGGLE, OUTLINE, OUTLINE_CLOSE, OUTLINE_EPISODE, OUTLINE_EPISODE_TOGGLE, READ_DIVIDER, READ_MARKER_PILL } from '../tests/e2e/helpers/chatOutline'
-import { LENS, LENS_CURRENT_ROW, LENS_HINT, RAIL_CARET, RAIL_MARK, RAIL_READ_LINE, THUMB } from '../tests/e2e/helpers/chatScrollRail'
+import { EPISODE_HEADER, EPISODE_HEADER_BACK, EPISODE_HEADER_TOGGLE, OUTLINE, OUTLINE_CLOSE, OUTLINE_EPISODE_TOGGLE, READ_DIVIDER, READ_MARKER_PILL } from '../tests/e2e/helpers/chatOutline'
+import { LENS, LENS_CURRENT_ROW, RAIL_MARK, RAIL_READ_LINE } from '../tests/e2e/helpers/chatScrollRail'
 import { finishCleanup, finishCleanupInOrder } from '../tests/e2e/helpers/cleanup'
-import { installDesktopBridgeMock } from '../tests/e2e/helpers/desktopProxyMock'
 import { E2E_BROWSER_HOST } from '../tests/e2e/helpers/hubTransport'
 import { extendMockModelScenario } from '../tests/e2e/helpers/mockModelScenario'
 import { AMBIENT_SCENARIO_ID } from '../tests/e2e/helpers/mockModelScript'
@@ -55,11 +54,11 @@ import { startSshTestDaemon, waitForWorkerSshEnabled } from '../tests/e2e/helper
 import { readEntry, writeEntry } from '../tests/e2e/helpers/storage'
 import { startSuiteServer } from '../tests/e2e/helpers/suiteServer'
 import { tabIdSelector } from '../tests/e2e/helpers/tabSelectors'
-import { touchSwipe } from '../tests/e2e/helpers/touch'
 import { chatScrollContainer, visibleLauncher, visibleOnly } from '../tests/e2e/helpers/ui'
 import { waitForAgentStartupViaAPI } from '../tests/e2e/helpers/workerTabs'
 import { deleteRepositoryGitEnv } from './gitRepositoryEnv'
 import { captureInteractiveArtifacts, interactiveArtifactsRule } from './site-media/interactive-artifacts'
+import { captureQuickStart } from './site-media/quick-start'
 import { seedSiteMediaUsageData } from './site-media/seedUsage'
 import { captureUsageViews } from './site-media/usage'
 import { browserSaveButtonPoint, chooseBrowserPickOwner, switchBrowserController, waitForBrowserPaneFrame, waitForFittedBrowserPage, waitForSaveButtonPick, withBrowserTabScene } from './siteBrowserScene'
@@ -68,7 +67,7 @@ import { BACKOFF_NEW_SNIPPET, BACKOFF_OLD_SNIPPET, createFixtureRepos } from './
 import { BROWSER_PICK_TURN, BROWSER_TAB_TURN, browserTabRules, phoneRules, printModelRequests, queueClipRules, reviewRules, teamRules, TRANSCRIPT_NAV_NEW_TURN, TRANSCRIPT_NAV_PROMPT_COUNT, TRANSCRIPT_NAV_TURNS, transcriptNavRules, WORKSPACE_TAB_TURNS, workspaceTabRules } from './siteFleetScript'
 import { formatMediaTargetList, formatMediaUsage, parseMediaSelection } from './siteMediaSelection'
 import { SITE_MEDIA_RUN_DIR_ENV, superviseSiteMedia } from './siteMediaSupervisor'
-import { centerCanvasClip, clampClip, cleanupSshHostsOnGateway, clickHoveredAction, closeQuakeTerminal, composer, dragPointer, execFileAsync, fillSuggestedTitle, futureLocalDateTime, getActiveTerminalText, hideSiteMediaTooltips, installRegisterWorkerRoutes, lightScrollRail, locatorIsEnabledQuick, openFileTabInTile, openQuakeTerminalForDemo, OUT_DIR, padClip, parseSessionCookie, prepareActiveInputQueue, presentSshMediaFixture, presentWorkerAsLinuxHost, requireBox, requireSyntaxColors, requireTileId, resetLeftSidebarScroll, ROOT, runTabTurn, seedTranscriptNavSteps, sendTerminalLine, setSiteMediaSnapFilter, snap, typeComposerAndSend, unionRects, usePlainBusyText, VIEWPORT, waitFor, waitForControlAllowButton, waitForLayoutSaved, waitForTheme, waitForTileAnswer, waitForTranscriptNavRailReady } from './sitePageHelpers'
+import { centerCanvasClip, clampClip, cleanupSshHostsOnGateway, clickHoveredAction, closeQuakeTerminal, composer, dragPointer, execFileAsync, fillSuggestedTitle, futureLocalDateTime, getActiveTerminalText, hideSiteMediaTooltips, installRegisterWorkerRoutes, launcherClip, lightScrollRail, locatorIsEnabledQuick, openFileTabInTile, openQuakeTerminalForDemo, OUT_DIR, padClip, parseSessionCookie, prepareActiveInputQueue, presentSshMediaFixture, requireBox, requireSettledBox, requireSyntaxColors, requireTileId, resetLeftSidebarScroll, ROOT, runTabTurn, seedTranscriptNavSteps, selectLauncherFolder, sendTerminalLine, setSiteMediaSnapFilter, snap, typeComposerAndSend, unionRects, usePlainBusyText, VIEWPORT, waitFor, waitForControlAllowButton, waitForLayoutSaved, waitForNoToast, waitForTheme, waitForTileAnswer, waitForTranscriptNavRailReady } from './sitePageHelpers'
 import { linkWorkerBinary } from './siteSshHost'
 import { boostVideoBrowserPriority } from './siteVideoPriority'
 
@@ -163,7 +162,6 @@ async function startSecondWorker(
 async function captureCleanWorkspaceViews(
   page: Page,
   theme: 'light' | 'dark',
-  mainChildren: Locator,
   recorded: Record<string, ClipRect>,
 ): Promise<void> {
   await waitForTheme(page, theme)
@@ -183,20 +181,6 @@ async function captureCleanWorkspaceViews(
     width: leftHandle.x + leftHandle.width + 150,
     height: VIEWPORT.height,
   }), recorded)
-
-  await snap(page, 'sidebar-branch-tree', theme, async () => {
-    const tree = await requireBox(mainChildren, 'expanded checkout tree')
-    const clip = clampClip({
-      x: 0,
-      y: 0,
-      width: leftHandle.x + leftHandle.width + 6,
-      height: tree.y + tree.height + 8,
-    })
-    const lastCheckout = await requireBox(mainChildren.locator('[data-testid="tab-tree-branch-group"]:visible').last(), 'last checkout')
-    if (lastCheckout.y + lastCheckout.height > clip.y + clip.height)
-      throw new Error('The branch tree screenshot cuts off the last checkout.')
-    return clip
-  }, recorded)
 
   await snap(page, 'terminal-pane', theme, clampClip({
     x: tile2.x - 24,
@@ -462,6 +446,26 @@ async function captureMarkdownViewerViews(
   await page.waitForTimeout(250)
 }
 
+/** Open a file tab in Tile 1, and close it again, so that the app has a closed tab to offer. */
+async function closeOneFileTab(
+  page: Page,
+  channel: Awaited<ReturnType<typeof getTestChannel>>,
+  workerId: string,
+  wsMain: string,
+  workingDir: string,
+  filePath: string,
+): Promise<void> {
+  const tile1 = page.locator('[data-testid="tile"]').nth(1)
+  await openFileTabInTile(channel, workerId, wsMain, await requireTileId(tile1, 'Tile 1 for the closed file tab'), workingDir, filePath)
+  const fileTab = tile1.locator('[data-testid="tab"]').filter({
+    hasText: basename(filePath),
+  }).first()
+  await fileTab.waitFor({ state: 'visible', timeout: 15_000 })
+  await fileTab.locator('[data-testid="tab-close"]').click()
+  await fileTab.waitFor({ state: 'hidden', timeout: 10_000 })
+  await waitForNoToast(page)
+}
+
 async function captureSplitDiffViews(
   page: Page,
   channel: Awaited<ReturnType<typeof getTestChannel>>,
@@ -553,24 +557,7 @@ async function captureDialogsAndMenus(
   await waitForTheme(page, theme)
   await resetLeftSidebarScroll(page)
 
-  // 1. Workspace row context menu (left sidebar).
-  const wsRow = page.locator(`[data-testid="workspace-item-${wsMain}"]:visible`).first()
-  await clickHoveredAction(wsRow, wsRow.getByTestId('workspace-row-menu-trigger'))
-  await wsRow.getByRole('menuitem', { name: 'Rename', exact: true }).waitFor({ state: 'visible', timeout: 10_000 })
-  await page.waitForTimeout(150)
-  const wsMenu = wsRow.locator('menu[popover]:visible').first()
-  const wsRowBox = await requireBox(wsRow, 'workspace row')
-  const wsMenuBox = await requireBox(wsMenu, 'workspace context menu')
-  await snap(page, 'workspace-context-menu', theme, clampClip({
-    x: 0,
-    y: wsRowBox.y - 44,
-    width: Math.max(wsRowBox.x + wsRowBox.width + 80, wsMenuBox.x + wsMenuBox.width + 48),
-    height: (wsMenuBox.y + wsMenuBox.height + 48) - (wsRowBox.y - 44),
-  }), recorded)
-  await page.keyboard.press('Escape')
-  await wsMenu.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
-
-  // 2. Branch group context menu (left sidebar tab tree).
+  // 1. Branch group context menu (left sidebar tab tree).
   const wsChildren = page.locator(`[data-testid="workspace-children-${wsMain}"]:visible`).first()
   const branchRow = wsChildren.locator('[data-testid="tab-tree-branch-group"]:visible').first()
   try {
@@ -615,7 +602,7 @@ async function captureDialogsAndMenus(
   await page.getByRole('tab', { name: 'Retry jitter', exact: true }).first().click()
   await showChangedFiles(page)
 
-  // 3. File browser context menu (right sidebar Files panel).
+  // 2. File browser context menu (right sidebar Files panel).
   const fileRow = page.locator('[data-testid="tree-row"]:visible').filter({ hasText: 'backoff.go' }).first()
   await clickHoveredAction(fileRow, fileRow.locator('[data-testid="tree-context-button"]'))
   await fileRow.locator('[data-testid="tree-copy-path-button"]:visible').first().waitFor({ state: 'visible', timeout: 10_000 })
@@ -633,27 +620,7 @@ async function captureDialogsAndMenus(
   await page.keyboard.press('Escape')
   await fileMenu.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
 
-  // 4. Worker row context menu (left sidebar Workers section).
-  const gpuRow = page.locator('[data-testid="worker-row"]:visible').filter({ hasText: 'gpu-devbox' }).first()
-  await clickHoveredAction(gpuRow, gpuRow.locator('[aria-expanded]').first())
-  await page.getByRole('menuitem', { name: 'Deregister…', exact: true }).first().waitFor({ state: 'visible', timeout: 10_000 })
-  const workerMenu = page.locator('menu[popover]:visible').first()
-  await workerMenu.getByTestId('worker-menu-restart').waitFor()
-  await workerMenu.getByTestId('worker-menu-stop').waitFor()
-  await workerMenu.getByText('Check availability…').first().waitFor({ state: 'hidden' })
-  const gpuRowBox = await requireBox(gpuRow, 'gpu-devbox worker row')
-  const workerMenuBox = await requireBox(workerMenu, 'worker context menu')
-  const workerUnion = unionRects(gpuRowBox, workerMenuBox)
-  await snap(page, 'worker-context-menu', theme, clampClip({
-    x: 0,
-    y: workerUnion.y - 44,
-    width: workerUnion.x + workerUnion.width + 48,
-    height: workerUnion.height + 88,
-  }), recorded)
-  await page.keyboard.press('Escape')
-  await workerMenu.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
-
-  // 5. Make grid popover (tile action strip — right-anchored around the popover).
+  // 3. Make grid popover (tile action strip — right-anchored around the popover).
   const tile0 = page.locator('[data-testid="tile"]').nth(0)
   const makeGridBtn = tile0.locator('[data-testid="make-grid"]').first()
   const makeGridBox = await requireBox(makeGridBtn, 'make-grid button')
@@ -674,15 +641,17 @@ async function captureDialogsAndMenus(
   await page.keyboard.press('Escape')
   await gridPopover.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
 
-  // 6. The menu beside the New tab button.
+  // 4. The menu beside the New tab button.
   const tabMoreBtn = tile0.locator('[data-testid="tab-more-menu"]:visible, [data-testid="collapsed-new-tab-button"]:visible').first()
   const tabMoreBox = await requireBox(tabMoreBtn, 'tab-more-menu button')
   await tabMoreBtn.click()
   const tabMoreMenu = page.locator('menu[popover]:visible').first()
   await tabMoreMenu.waitFor({ state: 'visible', timeout: 10_000 })
-  await page.waitForTimeout(150)
-  const tabMoreMenuBox = await requireBox(tabMoreMenu, 'tab bar more menu')
-  const tabMoreUnion = unionRects(tabMoreBox, tabMoreMenuBox)
+  // The menu grows while it opens, so its box is final only after its transition.
+  await tabMoreMenu.evaluate(async (menu) => {
+    await Promise.all(menu.getAnimations().map(animation => animation.finished))
+  })
+  const tabMoreUnion = unionRects(tabMoreBox, await requireSettledBox(tabMoreMenu, 'tab bar more menu'))
   await snap(page, 'tab-bar-more-menu', theme, clampClip({
     x: tabMoreUnion.x - 110,
     y: Math.max(0, tabMoreUnion.y - 24),
@@ -692,7 +661,7 @@ async function captureDialogsAndMenus(
   await page.keyboard.press('Escape')
   await tabMoreMenu.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
 
-  // 7. Composer "[+]" menu + status bar chips (ensure Tile 0 agent tab is focused
+  // 5. Composer "[+]" menu + status bar chips (ensure Tile 0 agent tab is focused
   // so the shared bottom agent composer is mounted).
   await tile0.click({
     position: { x: 24, y: 12 },
@@ -716,7 +685,7 @@ async function captureDialogsAndMenus(
   await page.keyboard.press('Escape')
   await plusPopover.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
 
-  // 8. Confirm a title for the suggested repository without launching an agent.
+  // 6. Confirm a title for the suggested repository without launching an agent.
   const inProgressMenuBtn = page.locator('[data-testid="sidebar-section-menu-workspaces_in_progress"]:visible').first()
   await inProgressMenuBtn.click()
   const newWsMenuItem = page.locator('[data-testid="sidebar-new-workspace"]:visible').first()
@@ -748,14 +717,17 @@ async function captureDialogsAndMenus(
   await page.keyboard.press('Escape')
   await newWsDialog.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
 
-  // 9. One local draft exercises all modes without launching any processes.
+  // 7. One local draft exercises the Agent and Terminal modes without launching any processes. It opens in
+  // Tile 1, so it hides the file tab of that tile. The diff toolbar of a visible file tab shows above the Full
+  // View of a launcher (FileViewer.css.ts gives it a higher z-index than LauncherFullViewOverlay.css.ts).
   const launcher = visibleLauncher(page)
+  const draftTile = page.locator('[data-testid="tile"]').nth(1)
   const viewport = {
     width: Math.max(VIEWPORT.width, 1560),
     height: 1560,
   }
   try {
-    await tile0.locator('[data-testid="new-tab-button"]:visible').click()
+    await draftTile.locator('[data-testid="new-tab-button"]:visible').click()
     const fullViewBtn = launcher.getByRole('button', { name: 'Full View' })
     if (await fullViewBtn.isVisible().catch(() => false)) {
       await fullViewBtn.click()
@@ -767,70 +739,49 @@ async function captureDialogsAndMenus(
     // Untargeted opens default to the Worker's homeDir; select the demo git repo
     // so new-agent-dialog and launcher-git-options show Git mode controls.
     await launcher.getByTestId('choose-primary').click()
-    const primaryPath = launcher.getByPlaceholder('Enter path...')
-    await primaryPath.fill(primaryDirectory)
-    await primaryPath.press('Enter')
-    await launcher.getByRole('button', { name: 'Use Folder', exact: true }).click()
-    const content = launcher.locator(':scope > div').first()
-    const launcherClip = async (popover?: { locator: Locator, name: string }) => {
-      await launcher.evaluate(element => element.scrollTo(0, 0))
-      await page.mouse.move(0, 0)
-      const base = await requireBox(content, 'launcher contents')
-      if (!popover && base.y + base.height > viewport.height)
-        throw new Error('The launcher does not fit the capture viewport.')
-      const region = popover
-        ? unionRects(base, await requireBox(popover.locator, popover.name))
-        : base
-      return clampClip({
-        x: region.x - 16,
-        y: region.y - 12,
-        width: region.width + 32,
-        height: region.height + 24,
-      }, viewport)
+    await selectLauncherFolder(launcher, primaryDirectory)
+    const draftClip = (popover?: { locator: Locator, name: string }) => async () => {
+      if (await page.locator('[data-testid="diff-mode-toolbar"]:visible').count() > 0)
+        throw new Error('A diff toolbar shows above the launcher.')
+      return launcherClip(page, launcher, viewport, popover)
     }
     await launcher.getByTestId('launcher-model-picker-trigger').click()
     const modelMenu = page.getByTestId('launcher-model-picker-menu').filter({ visible: true }).first()
     await modelMenu.waitFor({ state: 'visible', timeout: 10_000 })
     await page.waitForTimeout(150)
-    await snap(page, 'launcher-model-picker', theme, () => launcherClip({ locator: modelMenu, name: 'model picker menu' }), recorded)
+    await snap(page, 'launcher-model-picker', theme, draftClip({ locator: modelMenu, name: 'model picker menu' }), recorded)
     await page.locator(`[data-testid="agent-provider-option-${AgentProvider.CLAUDE_CODE}"], [data-testid^="launcher-model-option-${AgentProvider.CLAUDE_CODE}-"]`).filter({ visible: true }).first().click()
     await modelMenu.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
     await launcher.locator('[data-testid="launcher-editor"] .ProseMirror').fill('Add a rate limit to the checkout endpoint and test the retry response.')
-    await snap(page, 'new-agent-dialog', theme, () => launcherClip(), recorded)
+    await snap(page, 'new-agent-dialog', theme, draftClip(), recorded)
     const gitTrigger = launcher.getByTestId('git-mode-trigger')
     await gitTrigger.waitFor({ state: 'visible', timeout: 10_000 })
     await gitTrigger.click()
     const gitMenu = page.locator('[data-testid="git-mode-menu"]:visible').first()
     await gitMenu.waitFor({ state: 'visible', timeout: 10_000 })
     await page.waitForTimeout(150)
-    await snap(page, 'launcher-git-options', theme, () => launcherClip({ locator: gitMenu, name: 'git mode menu' }), recorded)
+    await snap(page, 'launcher-git-options', theme, draftClip({ locator: gitMenu, name: 'git mode menu' }), recorded)
     await page.keyboard.press('Escape')
     await gitMenu.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
     await launcher.getByRole('button', { name: 'Add folder' }).click()
-    const path = launcher.getByPlaceholder('Enter path...')
-    await path.fill(extraDirectory)
-    await path.press('Enter')
-    await launcher.getByRole('button', { name: 'Use Folder', exact: true }).click()
+    await selectLauncherFolder(launcher, extraDirectory)
     await launcher.getByRole('button', { name: 'Make Primary' }).waitFor({ state: 'visible' })
-    await snap(page, 'agent-directories', theme, launcherClip, recorded)
+    await snap(page, 'agent-directories', theme, draftClip(), recorded)
 
-    // 10. Terminal and Browser retain their own settings.
+    // 8. The Terminal mode has settings of its own.
     await launcher.getByRole('radio', { name: 'Terminal', exact: true }).click()
     await launcher.getByTestId('launcher-options').click()
     await fillSuggestedTitle(launcher, 'Terminal Tim')
     await launcher.getByTestId('terminal-initial-command').fill('git status -sb')
     await launcher.locator('[data-testid="terminal-command-highlight"] span[data-syntax-token]').first().waitFor({ state: 'visible', timeout: 5_000 })
     await launcher.getByTestId('launch-terminal').waitFor({ state: 'visible' })
-    await snap(page, 'new-terminal-dialog', theme, launcherClip, recorded)
-    await launcher.getByRole('radio', { name: 'Browser', exact: true }).click()
-    await launcher.getByLabel('URL', { exact: true }).fill('http://localhost:5173/checkout')
-    await snap(page, 'launcher-browser', theme, launcherClip, recorded)
+    await snap(page, 'new-terminal-dialog', theme, draftClip(), recorded)
     const exitFullViewBtn = page.getByRole('button', { name: 'Exit Full View' })
     if (await exitFullViewBtn.isVisible().catch(() => false)) {
       await exitFullViewBtn.click()
       await page.locator('[data-testid="launcher-full-view"]').waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
     }
-    await tile0.locator('[data-testid="draft-tab"][data-selected="true"] [data-testid="tab-close"]').click()
+    await draftTile.locator('[data-testid="draft-tab"][data-selected="true"] [data-testid="tab-close"]').click()
     await launcher.waitFor({ state: 'hidden' })
   }
   finally {
@@ -853,21 +804,7 @@ async function captureDialogsAndMenus(
   await unpin.click()
   await branchRow.getByLabel('Pinned').waitFor({ state: 'hidden' })
 
-  // 11. Change branch dialog (opened on Create new worktree from branch menu).
-  await clickHoveredAction(branchRow, branchRow.locator('[data-dropdown-trigger]').first())
-  await page.getByRole('menuitem', { name: 'Create New Worktree…' }).first().click()
-  const changeBranchDialog = page.locator('dialog[open]').first()
-  await changeBranchDialog.waitFor({ state: 'visible', timeout: 10_000 })
-  await fillSuggestedTitle(changeBranchDialog, 'Agent Gabe')
-  const cbInput = changeBranchDialog.getByPlaceholder('feature-branch')
-  if (await cbInput.waitFor({ state: 'visible', timeout: 5_000 }).then(() => true, () => false))
-    await cbInput.fill('feat/retry-metrics')
-  await page.waitForTimeout(350)
-  await snap(page, 'change-branch-dialog', theme, padClip(await requireBox(changeBranchDialog, 'change branch dialog'), 48, 36), recorded)
-  await page.keyboard.press('Escape')
-  await changeBranchDialog.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
-
-  // 11b. Delete branch/worktree dialog (opened from branch context menu).
+  // 9. Delete branch/worktree dialog (opened from branch context menu).
   await clickHoveredAction(branchRow, branchRow.locator('[data-dropdown-trigger]').first())
   await page.getByRole('menuitem', { name: /Delete (Worktree|Branch)…/ }).first().click()
   const deleteBranchDialog = page.locator('dialog[open]').first()
@@ -877,7 +814,7 @@ async function captureDialogsAndMenus(
   await page.keyboard.press('Escape')
   await deleteBranchDialog.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
 
-  // 12. Close last tab dialog (triggered on dirty linked worktree feat/webhook-signatures).
+  // 10. Close last tab dialog (triggered on dirty linked worktree feat/webhook-signatures).
   await page.setViewportSize({ ...VIEWPORT, height: 1280 })
   try {
     const webhookLeaf = wsChildren.locator('[data-testid="tab-tree-leaf"]:visible').filter({ hasText: 'Webhook HMAC' }).first()
@@ -899,7 +836,7 @@ async function captureDialogsAndMenus(
     await page.setViewportSize(VIEWPORT)
   }
 
-  // 13. Register worker dialog (deterministic hub URL + registration key).
+  // 11. Register worker dialog (deterministic hub URL + registration key).
   await page.locator('[data-testid="sidebar-register-worker"]:visible').first().click()
   const regDialog = page.getByRole('dialog', { name: 'Register worker' })
   await regDialog.waitFor({ state: 'visible', timeout: 10_000 })
@@ -918,25 +855,25 @@ async function capturePreferences(page: Page, theme: 'light' | 'dark', recorded:
   await prefsDialog.waitFor({ state: 'visible', timeout: 10_000 })
   const prefsClip = padClip(await requireBox(prefsDialog, 'preferences dialog'), 40, 32)
 
-  // 14a. Appearance (default overview of Preferences dialog).
+  // 12a. Appearance (default overview of Preferences dialog).
   await prefsDialog.getByTestId('preferences-nav-appearance').click()
   await prefsDialog.locator('[data-setting-id="appearance.theme"]').waitFor({ state: 'visible', timeout: 10_000 })
   await page.waitForTimeout(200)
   await snap(page, 'preferences-dialog', theme, prefsClip, recorded)
 
-  // 14b. Account.
+  // 12b. Account.
   await prefsDialog.getByTestId('preferences-nav-account').click()
   await prefsDialog.locator('[data-setting-id="account.profile"]').waitFor({ state: 'visible', timeout: 10_000 })
   await page.waitForTimeout(200)
   await snap(page, 'preferences-account', theme, prefsClip, recorded)
 
-  // 14c. Apps.
+  // 12c. Apps.
   await prefsDialog.getByTestId('preferences-nav-apps').click()
   await prefsDialog.locator('[data-setting-id="account.connectedApps"]').waitFor({ state: 'visible', timeout: 10_000 })
   await page.waitForTimeout(200)
   await snap(page, 'preferences-apps', theme, prefsClip, recorded)
 
-  // 14d. Developer tools (Agent Skills + Terminal fleet table).
+  // 12d. Developer tools (Agent Skills + Terminal fleet table).
   await prefsDialog.getByTestId('preferences-nav-devtools').click()
   const localRow = prefsDialog.getByTestId('devtools').locator('table[aria-busy="false"] [data-testid^="devtools-row-"]').first()
   await localRow.waitFor()
@@ -944,15 +881,21 @@ async function capturePreferences(page: Page, theme: 'light' | 'dark', recorded:
   await localRow.getByRole('button').first().locator(':scope > span').last().evaluate((label) => {
     label.textContent = 'Local · dev@studio'
   })
+  // The Worker compares the skills in the real home directory of that account with its own, and it counts each
+  // difference as an issue. Hide the count, so that the row shows a machine that holds no skills yet.
+  await localRow.getByRole('button', { name: /^\d+ issues? for / }).evaluateAll((badges) => {
+    for (const badge of badges)
+      (badge as HTMLElement).style.display = 'none'
+  })
   await snap(page, 'preferences-agent-skills', theme, prefsClip, recorded)
 
-  // 14e. Keyboard Shortcuts.
+  // 12e. Keyboard Shortcuts.
   await prefsDialog.getByTestId('preferences-nav-shortcuts').click()
   await prefsDialog.locator('[data-setting-id="shortcuts.keybindings"]').waitFor({ state: 'visible', timeout: 10_000 })
   await page.waitForTimeout(200)
   await snap(page, 'preferences-keyboard-shortcuts', theme, prefsClip, recorded)
 
-  // 14f. Administration -> Network access (trusted reverse proxies).
+  // 12f. Administration -> Network access (trusted reverse proxies).
   await prefsDialog.getByTestId('preferences-nav-admin-network').click()
   await page.waitForTimeout(250)
   await snap(page, 'preferences-admin', theme, prefsClip, recorded)
@@ -1399,7 +1342,6 @@ async function captureSshHostViews(
   browser: Browser,
   hubUrl: string,
   adminToken: string,
-  newuserToken: string,
   gatewayWorkerId: string,
   sshDaemon: SshTestDaemonHandle,
   recorded: Record<string, ClipRect>,
@@ -1424,22 +1366,6 @@ async function captureSshHostViews(
     },
   ])
 
-  const measurePaddedClip = async (
-    locator: ReturnType<Page['locator']>,
-    name: string,
-    padX: number,
-    padY: number,
-    viewport: { width: number, height: number },
-  ): Promise<ClipRect> => {
-    const box = await requireBox(locator, name)
-    return clampClip({
-      x: Math.max(0, box.x - padX),
-      y: Math.max(0, box.y - padY),
-      width: box.width + padX * 2,
-      height: box.height + padY * 2,
-    }, viewport)
-  }
-
   try {
     const p = await sshCtx.newPage()
     await presentSshMediaFixture(p, {
@@ -1447,7 +1373,6 @@ async function captureSshHostViews(
       sshUser: sshDaemon.sshUser,
       displayUser: 'dev',
       defaultHost: 'ml-train.internal',
-      workerNames: ['gpu-devbox', 'ml-train', 'staging-box'],
     })
     await p.goto('/', { waitUntil: 'domcontentloaded' })
 
@@ -1470,7 +1395,7 @@ async function captureSshHostViews(
     await keyDialog.locator('[data-testid="ssh-host-key-trust"]').click()
     await sshDialog.locator('[data-testid="ssh-host-test-result"]').waitFor({ state: 'visible', timeout: 20_000 })
     await waitForTheme(p, 'light')
-    const sshDialogClip = await measurePaddedClip(sshDialog, 'ssh-host-dialog', 40, 32, VIEWPORT)
+    const sshDialogClip = padClip(await requireBox(sshDialog, 'Connect SSH host dialog'), 40, 32)
     await snap(p, 'ssh-host-dialog', 'light', sshDialogClip, recorded)
     await waitForTheme(p, 'dark')
     await snap(p, 'ssh-host-dialog', 'dark', sshDialogClip, recorded)
@@ -1483,22 +1408,15 @@ async function captureSshHostViews(
     await mlRow.waitFor({ state: 'visible', timeout: 25_000 })
     await mlRow.locator('[data-testid="worker-ssh-badge"]').waitFor({ state: 'visible', timeout: 15_000 })
 
-    // 2. Verify SSH host key (first-contact TOFU) on staging-box (distinct HostKeyAlias so its key
-    //    is genuinely unknown). Capture light & dark, then cancel so staging-box stays in
-    //    Unknown host key state with an inline Verify key button in the sidebar.
+    // 2. Start a connection to staging-box, and cancel it at the host key dialog. The host then stays saved with
+    //    an unknown key, and its sidebar row shows Verify Key. staging-box has a HostKeyAlias of its own, so the
+    //    trust of ml-train does not cover it.
     await p.locator('[data-testid="sidebar-connect-ssh"]:visible').first().click()
     await sshDialog.waitFor({ state: 'visible', timeout: 10_000 })
     await sshDialog.locator('[data-testid="ssh-config-host-staging-box"]').waitFor({ state: 'visible', timeout: 15_000 })
     await sshDialog.locator('[data-testid="ssh-config-host-staging-box"]').click()
     await sshDialog.locator('[data-testid="ssh-host-save-connect"]').click()
     await keyDialog.waitFor({ state: 'visible', timeout: 20_000 })
-    await keyDialog.locator('[data-testid="ssh-host-key-fingerprint"]').waitFor({ state: 'visible', timeout: 10_000 })
-    await waitForTheme(p, 'light')
-    const keyVerifyClip = await measurePaddedClip(keyDialog, 'ssh-host-key-verify', 40, 32, VIEWPORT)
-    await snap(p, 'ssh-host-key-verify', 'light', keyVerifyClip, recorded)
-    await waitForTheme(p, 'dark')
-    await snap(p, 'ssh-host-key-verify', 'dark', keyVerifyClip, recorded)
-    await waitForTheme(p, 'light')
     await keyDialog.locator('[data-testid="ssh-host-key-cancel"]').click()
     await sshDialog.locator('[data-testid="ssh-host-cancel"]').click()
     await sshDialog.waitFor({ state: 'hidden', timeout: 5_000 })
@@ -1510,7 +1428,6 @@ async function captureSshHostViews(
 
     // 3. Workers sidebar showing Local, outbound gpu-devbox, connected ml-train (SSH), and staging-box (Verify key).
     // Collapse workspace sections above Workers so all rows and the Verify key button fit without vertical clipping.
-    const collapsedAbove: Locator[] = []
     for (const sectionId of ['section-header-workspaces_in_progress', 'section-header-workspaces_archived']) {
       const section = p.locator(`[data-testid="${sectionId}"]:visible`).first()
       if (!await section.isVisible() || await section.evaluate(el => el.hasAttribute('data-closed')))
@@ -1519,7 +1436,6 @@ async function captureSshHostViews(
       const title = section.getByTestId(`${sectionId}-summary`).getByText(/^(Workspaces|Archived)$/)
       await title.click()
       await waitFor('workspace section to close', () => section.evaluate(el => el.hasAttribute('data-closed')))
-      collapsedAbove.push(title)
     }
     await waitForTheme(p, 'light')
     const headerBox = await requireBox(workersHeader, 'workers section header')
@@ -1537,197 +1453,10 @@ async function captureSshHostViews(
     await snap(p, 'workers-sidebar-ssh', 'light', sidebarClip, recorded)
     await waitForTheme(p, 'dark')
     await snap(p, 'workers-sidebar-ssh', 'dark', sidebarClip, recorded)
-    await waitForTheme(p, 'light')
-    for (const title of collapsedAbove)
-      await title.click()
-
-    // 4. Worker selector showing online Workers (including SSH badge), SAVED SSH HOSTS inline Connect, and + Connect SSH host...
-    const emptyCreateBtn = p.getByRole('button', { name: 'Create a new workspace...' }).first()
-    if (await emptyCreateBtn.isVisible().catch(() => false)) {
-      await emptyCreateBtn.click()
-    }
-    else {
-      const wsSectionMenu = p.locator('[data-testid="sidebar-section-menu-workspaces_in_progress"]:visible').first()
-      await wsSectionMenu.click()
-      const newWsItem = p.locator('[data-testid="sidebar-new-workspace"]:visible').first()
-      await newWsItem.waitFor({ state: 'visible', timeout: 10_000 })
-      await newWsItem.click()
-    }
-    await p.getByRole('dialog', { name: 'New workspace' }).getByRole('button', { name: 'Create', exact: true }).click()
-    const launcher = visibleLauncher(p)
-    await launcher.waitFor({ state: 'visible', timeout: 10_000 })
-    await launcher.getByTestId('worker-select-menu-trigger').click()
-    const workerMenu = launcher.getByTestId('worker-select-menu')
-    await workerMenu.waitFor({ state: 'visible', timeout: 10_000 })
-    await workerMenu.getByText('staging-box').first().waitFor({ state: 'visible', timeout: 10_000 })
-
-    await waitForTheme(p, 'light')
-    const launcherBox = await requireBox(launcher, 'launcher for worker selector')
-    const menuBox = await requireBox(workerMenu, 'worker selector menu')
-    const selectorUnion = unionRects(
-      {
-        x: launcherBox.x,
-        y: launcherBox.y,
-        width: launcherBox.width,
-        height: Math.min(launcherBox.height, 260),
-      },
-      menuBox,
-    )
-    const selectorClip = clampClip(padClip(selectorUnion, 28, 24), VIEWPORT)
-    await snap(p, 'worker-selector-ssh', 'light', selectorClip, recorded)
-    await waitForTheme(p, 'dark')
-    await snap(p, 'worker-selector-ssh', 'dark', selectorClip, recorded)
-    await waitForTheme(p, 'light')
-    await p.keyboard.press('Escape')
-    await workerMenu.waitFor({ state: 'hidden' })
-
-    // 5. SSH host key changed refusal dialog (disconnect ml-train, rotate sshtestd key, reconnect).
-    await clickHoveredAction(mlRow, mlRow.locator('[aria-expanded]').first())
-    await p.locator('[data-testid="worker-menu-disconnect-ssh"]').first().click()
-    await p.getByText('SSH disconnected').first().waitFor({ state: 'visible', timeout: 15_000 })
-
-    await sshDaemon.rotateHostKey()
-    await clickHoveredAction(mlRow, mlRow.locator('[aria-expanded]').first())
-    await p.getByRole('menuitem', { name: /Connect SSH|Reconnect SSH/ }).first().click()
-    await keyDialog.locator('[data-testid="ssh-host-key-changed-warning"]').waitFor({ state: 'visible', timeout: 20_000 })
-    await waitForTheme(p, 'light')
-    const keyChangedClip = await measurePaddedClip(keyDialog, 'ssh-host-key-changed', 40, 32, VIEWPORT)
-    await snap(p, 'ssh-host-key-changed', 'light', keyChangedClip, recorded)
-    await waitForTheme(p, 'dark')
-    await snap(p, 'ssh-host-key-changed', 'dark', keyChangedClip, recorded)
-    await waitForTheme(p, 'light')
-    await keyDialog.locator('[data-testid="ssh-host-key-close"]').click()
-    await keyDialog.waitFor({ state: 'hidden', timeout: 5_000 })
   }
   finally {
     await sshCtx.close()
     await cleanupSshHostsOnGateway(hubUrl, adminToken, gatewayWorkerId, sshDaemon)
-  }
-
-  // 6. Desktop Distributed zero-gateway setup panel (real zero-Worker account + Desktop bridge mock).
-  const desktopViewport = { width: 1120, height: 760 }
-  const newuserCookie = parseSessionCookie(newuserToken)
-  const desktopCtx = await browser.newContext({
-    baseURL: hubUrl,
-    viewport: desktopViewport,
-    deviceScaleFactor: 2,
-    colorScheme: 'light',
-  })
-  await hideSiteMediaTooltips(desktopCtx)
-  await desktopCtx.addCookies([
-    {
-      name: newuserCookie.name,
-      value: newuserCookie.value,
-      domain: E2E_BROWSER_HOST,
-      path: '/',
-      httpOnly: true,
-    },
-  ])
-  try {
-    const dp = await desktopCtx.newPage()
-    await installDesktopBridgeMock(dp)
-    await dp.addInitScript(() => {
-      const win = window as unknown as {
-        __TAURI_INVOKE__: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>
-      }
-      const status = {
-        enabled: false,
-        state: 'disabled',
-        workerId: '',
-        errorMessage: '',
-        instanceId: '',
-        resetEpoch: 1,
-      }
-      win.__TAURI_INVOKE__ = (cmd) => {
-        switch (cmd) {
-          case 'get_runtime_state':
-            return Promise.resolve({
-              shellMode: 'distributed',
-              connected: true,
-              hubUrl: 'https://leapmux.example.com',
-              localWorkerRunning: false,
-              localWorkerId: '',
-              capabilities: {
-                mode: 'tauri-desktop-distributed',
-                tunnels: true,
-                localWorker: true,
-                appControl: true,
-                windowControl: true,
-                systemPermissions: true,
-                localSolo: false,
-                sshInteractiveAuth: true,
-              },
-            })
-          case 'get_startup_info':
-            return Promise.resolve({
-              config: {
-                mode: 'distributed',
-                hub_url: 'https://leapmux.example.com',
-                window_width: 1120,
-                window_height: 760,
-                window_mode: 'normal',
-              },
-              build_info: {
-                version: '0.4.0',
-                commit_hash: 'docs',
-                commit_time: '2026-01-01T00:00:00Z',
-                build_time: '2026-01-01T00:00:00Z',
-                branch: 'main',
-              },
-              launch_visibility: 'normal',
-            })
-          case 'get_local_worker_status':
-          case 'reconcile_local_worker':
-            return Promise.resolve({ ...status })
-          case 'check_full_disk_access':
-            return Promise.resolve(true)
-          case 'list_tunnels':
-            return Promise.resolve({ tunnels: [], channelEpoch: 'epoch-1' })
-          case 'list_external_apps':
-            return Promise.resolve([])
-          default:
-            return Promise.resolve(null)
-        }
-      }
-      const rewriteHubHost = () => {
-        const localHost = window.location.host
-        if (!localHost)
-          return
-        for (const el of document.querySelectorAll('[data-testid="local-worker-consent-copy"]')) {
-          const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
-          for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-            const val = node.nodeValue ?? ''
-            if (val.includes(localHost))
-              node.nodeValue = val.replaceAll(localHost, 'leapmux.example.com')
-          }
-        }
-      }
-      const observeHubHost = () => {
-        rewriteHubHost()
-        new MutationObserver(rewriteHubHost).observe(document.body, { childList: true, subtree: true, characterData: true })
-      }
-      if (document.body)
-        observeHubHost()
-      else
-        document.addEventListener('DOMContentLoaded', observeHubHost, { once: true })
-    })
-    await dp.goto('/', { waitUntil: 'domcontentloaded' })
-    const desktopWorkersHeader = dp.locator('[data-testid="section-header-workers"]:visible').first()
-    await desktopWorkersHeader.waitFor({ state: 'visible', timeout: 25_000 })
-    if (await desktopWorkersHeader.evaluate(el => el.hasAttribute('data-closed')))
-      await desktopWorkersHeader.locator('> [role="button"]').click()
-    await dp.locator('[data-testid="sidebar-connect-ssh"]:visible').first().click()
-    const setupDialog = dp.locator('[data-testid="ssh-host-dialog"]').first()
-    await setupDialog.waitFor({ state: 'visible', timeout: 10_000 })
-    await setupDialog.locator('[data-testid="ssh-host-unavailable"]').waitFor({ state: 'visible', timeout: 15_000 })
-    await waitForTheme(dp, 'light')
-    const setupClip = await measurePaddedClip(setupDialog, 'ssh-setup-desktop', 40, 32, desktopViewport)
-    await snap(dp, 'ssh-setup-desktop', 'light', setupClip, recorded)
-    await waitForTheme(dp, 'dark')
-    await snap(dp, 'ssh-setup-desktop', 'dark', setupClip, recorded)
-  }
-  finally {
-    await desktopCtx.close()
   }
 }
 
@@ -1795,44 +1524,7 @@ async function captureTranscriptNavigationViews(
       await snap(p, 'transcript-scroll-rail-lens', theme, chatClip, recorded)
     }
 
-    // 2. Active press-and-scrub fine-step lens, tightly cropped around the lens, caret, and rail (light & dark).
-    const railBox = await requireBox(rail, 'transcript scroll rail')
-    const midReaderMark = visibleOnly(p.locator(`${RAIL_MARK}[data-lane="reader"]`)).nth(8)
-    const midMarkBox = await requireBox(midReaderMark, 'middle reader mark')
-    const scrubStartX = railBox.x + railBox.width / 2
-    const scrubStartY = midMarkBox.y + midMarkBox.height / 2
-    await p.mouse.move(scrubStartX, scrubStartY)
-    await p.mouse.down()
-    try {
-      await visibleOnly(p.locator(RAIL_CARET)).waitFor({ state: 'visible', timeout: 10_000 })
-      // Drag 80px left of the rail to enter fine-step mode and surface the "Fine steps" hint.
-      await p.mouse.move(railBox.x - 80, scrubStartY, { steps: 6 })
-      const hint = visibleOnly(p.locator(LENS_HINT))
-      await waitFor('fine-step scrub hint', async () => (await hint.textContent())?.trim() === 'Fine steps', 10_000)
-      const scrubLensBox = await requireBox(visibleOnly(p.locator(LENS)), 'fine-step lens')
-      const scrubCaretBox = await requireBox(visibleOnly(p.locator(RAIL_CARET)), 'rail scrub caret')
-      const scrubUnion = unionRects(scrubLensBox, scrubCaretBox)
-      const scrubX = Math.max(chatClip.x, scrubUnion.x - 96)
-      const scrubY = Math.max(chatClip.y, scrubUnion.y - 48)
-      const scrubClip = clampClip({
-        x: scrubX,
-        y: scrubY,
-        width: Math.min(chatClip.x + chatClip.width - scrubX, (railBox.x + railBox.width + 2) - scrubX),
-        height: Math.min(chatClip.y + chatClip.height - scrubY, (scrubUnion.y + scrubUnion.height + 56) - scrubY),
-      })
-      for (const theme of ['light', 'dark'] as const) {
-        await waitForTheme(p, theme)
-        await snap(p, 'transcript-scroll-rail-scrub', theme, scrubClip, recorded)
-      }
-      // Return onto the viewport thumb before releasing so scrub cancels without moving the view.
-      const thumbBox = await requireBox(visibleOnly(p.locator(THUMB)), 'scroll rail thumb')
-      await p.mouse.move(thumbBox.x + thumbBox.width / 2, thumbBox.y + thumbBox.height / 2, { steps: 4 })
-    }
-    finally {
-      await p.mouse.up()
-    }
-
-    // 3. Click the highlighted row in the landmark lens so the header Back button activates, then open Outline (light & dark).
+    // 2. Click the highlighted row in the landmark lens so the header Back button activates, then open Outline (light & dark).
     await lightRailNow()
     await p.mouse.move(markBox.x + markBox.width / 2, markBox.y + markBox.height / 2)
     await visibleOnly(p.locator(LENS)).waitFor({ state: 'visible', timeout: 10_000 })
@@ -1850,100 +1542,7 @@ async function captureTranscriptNavigationViews(
       await snap(p, 'transcript-outline-panel', theme, chatClip, recorded)
     }
 
-    // 4. Filtered Outline ("Needs you"), tightly cropped around the header pill, Outline panel, and rail (light & dark).
-    await outline.getByRole('radio', { name: 'Needs you' }).click()
-    await p.waitForTimeout(200)
-    const headerBox = await requireBox(visibleOnly(p.locator(EPISODE_HEADER)), 'episode header for filtered outline')
-    const outlineBox = await requireBox(outline, 'filtered outline panel')
-    const filteredX = Math.max(chatClip.x, outlineBox.x - 56)
-    const filteredY = Math.max(chatClip.y, headerBox.y - 8)
-    const filteredClip = clampClip({
-      x: filteredX,
-      y: filteredY,
-      width: Math.min(chatClip.x + chatClip.width - filteredX, (railBox.x + railBox.width + 2) - filteredX),
-      height: Math.min(chatClip.y + chatClip.height - filteredY, (outlineBox.y + outlineBox.height + 24) - filteredY),
-    })
-    for (const theme of ['light', 'dark'] as const) {
-      await waitForTheme(p, theme)
-      await lightRailNow()
-      await snap(p, 'transcript-outline-filtered', theme, filteredClip, recorded)
-    }
-
-    // 5. Mobile touch header pill (cropped) and drop-down Outline sheet (390x700 coarse pointer, light & dark).
-    const mobileViewport = { width: 390, height: 700 }
-    const navStorageState = await navCtx.storageState()
-    const mobileNavCtx = await browser.newContext({
-      baseURL: hubUrl,
-      viewport: mobileViewport,
-      deviceScaleFactor: 2,
-      isMobile: true,
-      hasTouch: true,
-      colorScheme: 'light',
-      storageState: navStorageState,
-    })
-    await usePlainBusyText(mobileNavCtx)
-    await hideSiteMediaTooltips(mobileNavCtx)
-    const mp = await mobileNavCtx.newPage()
-    try {
-      await mp.goto('/', { waitUntil: 'domcontentloaded' })
-      const mobileRail = await waitForTranscriptNavRailReady(mp, TRANSCRIPT_NAV_PROMPT_COUNT)
-
-      // Jump to a descriptive recent episode via the Outline so Back activates in teal and the
-      // current row sits cleanly inside the drop-down sheet when reopened.
-      await visibleOnly(mp.locator(EPISODE_HEADER_TOGGLE)).click()
-      const mobileOutline = visibleOnly(mp.locator(OUTLINE))
-      await mobileOutline.waitFor({ state: 'visible', timeout: 10_000 })
-      await visibleOnly(mp.locator(OUTLINE_EPISODE))
-        .filter({ hasText: 'Inspect internal/audit/pii_redactor_legacy.go' })
-        .first()
-        .click()
-      await mobileOutline.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
-      const mobileBack = visibleOnly(mp.locator(EPISODE_HEADER_BACK))
-      await waitFor('mobile header Back button enabled', () => locatorIsEnabledQuick(mobileBack), 10_000)
-
-      const mobileScrollerBox = await requireBox(chatScrollContainer(mp), 'mobile transcript scroller')
-      const wakeMobileRail = async () => {
-        const swipeX = mobileScrollerBox.x + mobileScrollerBox.width / 3
-        await touchSwipe(mp, {
-          from: { x: swipeX, y: mobileScrollerBox.y + mobileScrollerBox.height * 0.5 },
-          to: { x: swipeX, y: mobileScrollerBox.y + mobileScrollerBox.height * 0.52 },
-        })
-        await waitFor('mobile scroll rail lit', async () => {
-          return (await mobileRail.evaluate(el => getComputedStyle(el).opacity)) === '1'
-        }, 5_000)
-      }
-
-      const mobileHeaderClip: ClipRect = {
-        x: 0,
-        y: 0,
-        width: mobileViewport.width,
-        height: 320,
-      }
-      for (const theme of ['light', 'dark'] as const) {
-        await waitForTheme(mp, theme)
-        await wakeMobileRail()
-        await snap(mp, 'transcript-header-mobile', theme, mobileHeaderClip, recorded)
-      }
-
-      // Open the drop-down Outline sheet directly beneath the episode header and wait for the slide to settle.
-      await visibleOnly(mp.locator(EPISODE_HEADER_TOGGLE)).click()
-      await mobileOutline.waitFor({ state: 'visible', timeout: 10_000 })
-      const mobileHeaderBox = await requireBox(visibleOnly(mp.locator(EPISODE_HEADER)), 'mobile episode header')
-      await waitFor('mobile outline settled below header', async () => {
-        const box = await mobileOutline.boundingBox()
-        return box !== null && Math.abs(box.y - (mobileHeaderBox.y + mobileHeaderBox.height)) <= 1
-      }, 5_000)
-      const mobileFullClip: ClipRect = { x: 0, y: 0, ...mobileViewport }
-      for (const theme of ['light', 'dark'] as const) {
-        await waitForTheme(mp, theme)
-        await snap(mp, 'transcript-outline-mobile', theme, mobileFullClip, recorded)
-      }
-    }
-    finally {
-      await mobileNavCtx.close()
-    }
-
-    // 6. Close Outline, return to the tail, flush read position, append a turn, and simulate an 11-minute absence.
+    // 3. Close Outline, return to the tail, flush read position, append a turn, and simulate an 11-minute absence.
     await waitForTheme(p, 'light')
     await outline.locator(OUTLINE_CLOSE).click()
     await outline.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
@@ -1982,7 +1581,7 @@ async function captureTranscriptNavigationViews(
   }
 }
 
-/** How much of the page to show below each banner, in CSS pixels. */
+/** How much of the page to show below the banner, in CSS pixels. */
 const CONTROL_PAGE_PREVIEW_HEIGHT = 160
 const PICK_CONTEXT_HEIGHT = 72
 
@@ -2017,9 +1616,6 @@ async function captureBrowserTabViews(
       await snap(p, 'browser-tab-agent-control', theme, controlClip, recorded)
 
       await switchBrowserController(pane, 'user')
-      await banner.getByText('You control this browser').hover()
-      await snap(p, 'browser-tab-user-control', theme, controlClip, recorded)
-
       const pick = pane.getByTestId('browser-pick')
       await pick.click()
       await waitFor('the element picker is on', async () => (await pick.getAttribute('aria-pressed')) === 'true', 10_000)
@@ -2041,12 +1637,15 @@ async function captureBrowserTabViews(
   }
 }
 
+/** The groups that need neither the second Worker nor a seeded workspace. They run first, on a Hub without a workspace. */
+const EMPTY_HUB_GROUPS: ReadonlySet<ScreenshotGroup> = new Set(['devtools', 'preferences', 'quick-start'])
+
 interface StandaloneCaptureContext {
   plan: Extract<ReturnType<typeof parseMediaSelection>, { mode: 'run' }>
   browser: Browser | undefined
   videoBrowser: Browser | undefined
   server: { hubUrl: string, adminToken: string, workerId: string }
-  state: { hubUrl: string, adminToken: string, newuserToken: string, adminUserId: string, workerId: string }
+  state: { hubUrl: string, adminToken: string, adminUserId: string, workerId: string }
   repos: ReturnType<typeof createFixtureRepos>
   sshDaemon: SshTestDaemonHandle | undefined
   recordedClips: Record<string, ClipRect>
@@ -2084,7 +1683,6 @@ async function runStandaloneCaptures(
       browser,
       state.hubUrl,
       state.adminToken,
-      state.newuserToken,
       state.workerId,
       sshDaemon,
       recordedClips,
@@ -2231,9 +1829,24 @@ async function main(runDir: string): Promise<void> {
 
     if (plan.groups.has('preferences')) {
       await captureAccountPreferences(state.hubUrl, state.adminToken, recordedClips)
-      if (!plan.clips.length && [...plan.groups].every(group => group === 'preferences' || group === 'devtools'))
-        return
     }
+    if (plan.groups.has('quick-start')) {
+      console.log('Capturing Quick Start screenshots (light & dark) ...')
+      const browser = await chromium.launch()
+      try {
+        await captureQuickStart(browser, {
+          hubUrl: state.hubUrl,
+          adminToken: state.adminToken,
+          mockModelUrl: state.mockModelUrl,
+          workerHome: state.agentEnv.HOME!,
+        }, recordedClips)
+      }
+      finally {
+        await browser.close()
+      }
+    }
+    if (!plan.clips.length && [...plan.groups].every(group => EMPTY_HUB_GROUPS.has(group)))
+      return
     if (plan.needsSshFixture) {
       console.log('Starting in-process OpenSSH test daemon (sshtestd) ...')
       sshDaemon = await startSshTestDaemon({
@@ -2578,8 +2191,6 @@ async function main(runDir: string): Promise<void> {
       // consumer of workerHubUrl) and supply a deterministic registration key
       // when that dialog opens during screenshot capture.
       await installRegisterWorkerRoutes(page)
-      // The Worker menu screenshot and the remote Workers clip tell one story: a Linux devbox.
-      await presentWorkerAsLinuxHost(page, 'gpu-devbox')
 
       await page.goto('/', { waitUntil: 'domcontentloaded' })
       const mainRow = page.locator(`[data-testid="workspace-item-${wsMain}"]:visible`).first()
@@ -2800,8 +2411,8 @@ async function main(runDir: string): Promise<void> {
 
       if (plan.groups.has('clean-workspace')) {
         console.log('Capturing clean 3-pane workspace views (light & dark) ...')
-        await captureCleanWorkspaceViews(page, 'light', mainChildren, recordedClips)
-        await captureCleanWorkspaceViews(page, 'dark', mainChildren, recordedClips)
+        await captureCleanWorkspaceViews(page, 'light', recordedClips)
+        await captureCleanWorkspaceViews(page, 'dark', recordedClips)
         await waitForTheme(page, 'light')
       }
 
@@ -2861,6 +2472,9 @@ async function main(runDir: string): Promise<void> {
       }
 
       if (plan.groups.has('dialogs')) {
+        // The menu beside the New tab button enables "Reopen closed tab" only after a tab closed. The scenes that
+        // close one run only when the selection includes them.
+        await closeOneFileTab(page, channel, state.workerId, wsMain, repos.wtRetryJitter, repos.readmePath)
         console.log('Capturing light mode dialogs, menus and popovers ...')
         await captureDialogsAndMenus(page, 'light', wsMain, repos.paymentsMain, repos.telemetryRepo, recordedClips)
         console.log('Capturing dark mode dialogs, menus and popovers ...')

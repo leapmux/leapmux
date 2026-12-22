@@ -97,8 +97,8 @@ nothing for 7 days after the removal.`,
 			Short:   "Move an input to another place in an agent's queue",
 			Mutates: true,
 			Args:    map[string]string{"input": queuedInputArgHelp},
-			Long: `Move an input to another place in an agent's input queue. --before, --first
-or --last gives the place.
+			Long: `Move an input to another place in an agent's input queue. --before, --after,
+--first or --last gives the place.
 
 An input moves only among the inputs of its reorder segment, as in LeapMux:
   - The inputs that the agent reads as soon as it can form one segment, and
@@ -172,9 +172,16 @@ queue list --json" states the segment of each input as reorder_segment.`,
 		}),
 		cli.NewLeaf(cli.Leaf{
 			Use:     "preempt <agent> [input]",
-			Short:   "Cancel the active turn so a queued input dispatches next",
+			Short:   "Interrupt the running turn, and send a queued input next",
 			Mutates: true,
-			Args:    map[string]string{"input": queuedInputArgHelp + " When omitted, preempts with the first preemptable input. The input moves ahead of the other waiting inputs and dispatches next."},
+			Long: `Interrupt the running turn of an agent, and send a queued input to it next.
+
+The Worker accepts this command only for an agent that cannot take a message
+during its turn. Nearly every agent can, and the command then fails with
+conflict. Send the input into the turn with "leapmux agent queue steer". Or
+stop the turn with "leapmux agent interrupt", and then run "leapmux agent queue
+resume", because an interrupt pauses the queue.`,
+			Args: map[string]string{"input": queuedInputArgHelp + " When omitted, preempts with the first preemptable input. The input moves ahead of the other waiting inputs and dispatches next."},
 			Examples: []cli.Example{
 				{Command: "leapmux agent queue preempt 87a19d5f"},
 				{Command: "leapmux agent queue preempt 87a19d5f 3kQ9xZ1b"},

@@ -1,4 +1,4 @@
 interface:
   display_name: "LeapMux Control"
-  short_description: "Coordinate worktrees, verify snapshots and run remote commands"
-  default_prompt: "Use the leapmux skill to choose the appropriate operation and check its scope before acting."
+  short_description: "Control LeapMux tabs, agents, terminals, worktrees, and Workers"
+  default_prompt: "Use the leapmux skill to check the connection, select the target, and run the right leapmux command."

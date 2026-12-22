@@ -27,7 +27,7 @@ func newAgentSearchCommand() *cobra.Command {
 		Long: `Search agent conversation transcripts across one or more workers.
 
 Plaintext transcripts stay on each worker and are searched locally over E2EE;
-the hub never sees transcript contents. Omit --worker and --agent to fan out
+a Hub that only observes cannot read them. Omit --worker and --agent to fan out
 across every online worker in parallel.`,
 		Examples: []cli.Example{
 			{Command: `leapmux agent search "race condition"`},
@@ -39,7 +39,7 @@ across every online worker in parallel.`,
 			fs.String("provider", "", "search only agents using this provider (such as claude, codex)")
 			fs.String("since", "", "include only messages at or after this RFC 3339 time or lookback duration (such as 24h, 30m)")
 			addTargetWorkspaceFlagWithUsage(fs, "search only agents belonging to this workspace")
-			addWorkerFlag(fs)
+			addWorkerFilterFlag(fs)
 			for _, name := range []string{"agent", "provider", "since", "workspace", "worker"} {
 				cli.SetFlagGroup(fs, name, "Filter")
 			}

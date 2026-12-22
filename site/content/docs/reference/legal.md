@@ -1,21 +1,34 @@
 ---
 title: "Legal"
-description: "License, trademark, third-party attribution, and privacy information for LeapMux, including a summary of the FSL-1.1-ALv2 license terms."
+description: "The license of LeapMux in plain words: what you can do, what you cannot do, and when each version becomes Apache 2.0. Also trademarks and third-party notices."
 type: docs
-weight: 8
+weight: 7
 ---
 
-License, trademark, third-party attribution, and privacy information for LeapMux. This page is informational and does not replace the full license text or professional legal advice.
+This page explains the license of LeapMux, the trademarks on this site, and the notices for third-party software. It is a summary and not legal advice. The license text decides.
 
 ## License
 
-LeapMux is licensed under the **Functional Source License, Version 1.1, Apache 2.0 Future License (FSL-1.1-ALv2)**. In short:
+LeapMux uses the **Functional Source License, Version 1.1, ALv2 Future License**. Its short name is `FSL-1.1-ALv2`. The full text is in [`LICENSE.md`](https://github.com/leapmux/leapmux/blob/main/LICENSE.md). The license is source-available: everybody can read the source, but it is not an open-source license.
 
-- You can use, modify, and distribute the software.
-- You may not use it for a **Competing Use** — making it available to others in a commercial product or service that competes with it.
-- The license automatically converts to Apache 2.0 two years after each release is first made available.
+| Question | Answer |
+| --- | --- |
+| Can I use LeapMux for my own work? | Yes |
+| Can my company use it inside the company? | Yes |
+| Can I host it for my team? | Yes |
+| Can I change it, and give copies to others? | Yes, under the same license |
+| Can I use it for teaching or research that is not commercial? | Yes |
+| Can I do paid work for somebody who uses LeapMux, such as setup or support? | Yes, when that person follows the license |
+| Can I offer it to others in a commercial product or service that competes with LeapMux? | No |
+| Does it cost money? | No |
 
-For the authoritative terms, see the full [`LICENSE.md`](https://github.com/leapmux/leapmux/blob/main/LICENSE.md).
+The license calls the forbidden case a **Competing Use**. It means that you make LeapMux available to others in a commercial product or service of one of these kinds:
+
+- It replaces LeapMux.
+- It replaces another product or service that uses LeapMux, and that Event Loop, Inc. already offered when it released this version.
+- It has the same function as LeapMux, or a very similar one.
+
+Each version of LeapMux gets a second license, Apache 2.0, two years after its release. From then on, you can use that version under Apache 2.0.
 
 LeapMux is © Event Loop, Inc.
 
@@ -25,18 +38,12 @@ All product names, logos, and trademarks are the property of their respective ow
 
 ## Third-party licenses
 
-LeapMux bundles open-source components, each under its own license. The complete list of dependencies and their license texts is generated into [`NOTICE.md`](https://github.com/leapmux/leapmux/blob/main/NOTICE.md) in the repository. It is also rendered as `NOTICE.html`: the app embeds it, and you can view it in-product. Release artifacts bundle `NOTICE.md` as a standalone file.
+LeapMux contains open-source components, each under its own license. The complete list with the license texts is in three places:
+
+- **In the app:** Open the app menu, select **About…** (**About LeapMux Desktop…** in the desktop app), and click `NOTICE.html`.
+- **In the repository:** Read [`NOTICE.md`](https://github.com/leapmux/leapmux/blob/main/NOTICE.md).
+- **In a download:** Each archive with the `leapmux` command holds `NOTICE.md` as a file. The desktop installers and the container images hold the list inside the app.
 
 ## Privacy
 
-LeapMux is **self-hosted software**, not a hosted service. You — or your organization — run the Hub and Workers. The LeapMux project does not operate a central service that receives your data. The software contains no third-party analytics and no telemetry that reports back to LeapMux. The only metrics LeapMux emits are exposed on a Prometheus `/metrics` endpoint on the Hub. The endpoint is unauthenticated; restrict its network access to infrastructure you control.
-
-What data is stored, where it lives, and what is end-to-end encrypted are described in [Security & Authentication](/docs/admin/security-and-auth/) and [Encryption & Data](/docs/admin/encryption-and-data/). Because LeapMux is self-hosted, the privacy and data-handling practices of any particular deployment are determined by whoever operates the Hub.
-
-### This documentation website
-
-The website at leapmux.dev measures page loads and page visits in aggregate, and it sets no cookie. [Privacy](/privacy/) states what the website collects. This applies only to the website; the LeapMux software you run yourself emits no analytics, as described above.
-
-{{< callout type="info" >}}
-If [Event Loop, Inc.](https://eventloop.io/) offers a hosted version of LeapMux, that service's privacy policy is provided separately and governs data you submit to it. This page describes the self-hosted LeapMux software, distributed under the Functional Source License (FSL-1.1-ALv2, a source-available license that converts to Apache 2.0 two years after each release).
-{{< /callout >}}
+LeapMux is software that you run yourself, and it sends no usage data to the project. [Privacy](/privacy/) states which requests the software makes, and what this web site collects.

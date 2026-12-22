@@ -3,7 +3,7 @@
  * small billing app, which a loopback server serves as the dev server of the app would.
  *
  * The Save button states its source in a `data-source-loc` attribute, which a pick reads on any
- * page (site/content/docs/using/browser.md, "Source locations"). The Worker resolves the path by
+ * page (site/content/docs/workspace/browser.md, "Source locations"). The Worker resolves the path by
  * its suffix among the files of the agent's working directory, which holds the pick fixture's
  * `src/SaveBar.tsx` (siteFixtures.ts).
  */

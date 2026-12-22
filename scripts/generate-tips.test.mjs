@@ -19,9 +19,9 @@ describe('generate-tips', () => {
 
   it('maps content file paths to canonical site routes', () => {
     expect(contentPathToRoute('_index.md')).toBe('/')
-    expect(contentPathToRoute('docs/using/workspaces.md')).toBe('/docs/using/workspaces/')
-    expect(contentPathToRoute('docs/admin/reverse-proxy/index.md')).toBe('/docs/admin/reverse-proxy/')
-    expect(contentPathToRoute('docs/using/_index.md')).toBe('/docs/using/')
+    expect(contentPathToRoute('docs/workspace/workspaces.md')).toBe('/docs/workspace/workspaces/')
+    expect(contentPathToRoute('docs/self-hosting/reverse-proxy/index.md')).toBe('/docs/self-hosting/reverse-proxy/')
+    expect(contentPathToRoute('docs/workspace/_index.md')).toBe('/docs/workspace/')
   })
 
   it('extracts tips bound to preceding headings, deduplicates duplicate slugs, and ignores fenced code', () => {
@@ -56,25 +56,25 @@ describe('generate-tips', () => {
       '{{< /tip-of-the-day >}}',
     ].join('\n')
 
-    const tips = extractTipsFromMarkdown(md, 'docs/using/tabs-and-layout.md')
+    const tips = extractTipsFromMarkdown(md, 'docs/workspace/tabs.md')
     expect(tips).toEqual([
       {
         text: 'Press `⌘W` to close the active tab.',
-        url: 'https://leapmux.dev/docs/using/tabs-and-layout/#tabs',
+        url: 'https://leapmux.dev/docs/workspace/tabs/#tabs',
         section: 'Tabs',
-        source: 'docs/using/tabs-and-layout.md:7',
+        source: 'docs/workspace/tabs.md:7',
       },
       {
         text: 'Duplicate headings increment the anchor suffix.',
-        url: 'https://leapmux.dev/docs/using/tabs-and-layout/#tabs-1',
+        url: 'https://leapmux.dev/docs/workspace/tabs/#tabs-1',
         section: 'Tabs',
-        source: 'docs/using/tabs-and-layout.md:20',
+        source: 'docs/workspace/tabs.md:20',
       },
       {
         text: 'Explicit anchors override the heading slug.',
-        url: 'https://leapmux.dev/docs/using/tabs-and-layout/#custom-id',
+        url: 'https://leapmux.dev/docs/workspace/tabs/#custom-id',
         section: 'Custom override',
-        source: 'docs/using/tabs-and-layout.md:26',
+        source: 'docs/workspace/tabs.md:26',
       },
     ])
   })
@@ -88,10 +88,17 @@ describe('generate-tips', () => {
       .toThrow(/single paragraph/)
   })
 
+  it('rejects bold text and links, which the app shows as plain characters', () => {
+    const page = tip => `# A\n\n{{< tip-of-the-day >}}\n${tip}\n{{< /tip-of-the-day >}}\n`
+    expect(() => extractTipsFromMarkdown(page('Click **Browser**.'), 'docs/a.md')).toThrow('renders no bold text and no link')
+    expect(() => extractTipsFromMarkdown(page('See [Tabs](/docs/).'), 'docs/a.md')).toThrow('renders no bold text and no link')
+    expect(extractTipsFromMarkdown(page('Run `a ** b`.'), 'docs/a.md')).toHaveLength(1)
+  })
+
   it('validates dynamic shortcut tokens and ignores double brackets inside backtick spans', () => {
     const valid = extractTipsFromMarkdown(
       '## Quake\n{{< tip-of-the-day >}}\nToggle with [[cmd:terminal.toggleQuake]] or [[key:$mod+Enter]] (literal `[[ignored]]`).\n{{< /tip-of-the-day >}}',
-      'docs/using/terminals.md',
+      'docs/workspace/terminals.md',
     )
     expect(valid[0].text).toBe('Toggle with [[cmd:terminal.toggleQuake]] or [[key:$mod+Enter]] (literal `[[ignored]]`).')
 
@@ -105,7 +112,7 @@ describe('generate-tips', () => {
 
   it('renders valid TypeScript module output', () => {
     const ts = renderTipsTypeScript([
-      { text: 'Use `⇧⌘\\` to split.', url: 'https://leapmux.dev/docs/using/tabs-and-layout/#tiling-splits-and-grids', section: 'Tiling: splits and grids' },
+      { text: 'Use `⇧⌘\\` to split.', url: 'https://leapmux.dev/docs/workspace/tabs/#tiling-splits-and-grids', section: 'Tiling: splits and grids' },
     ])
     expect(ts).toContain('export interface SiteTip')
     expect(ts).toContain('export const SITE_TIPS: readonly SiteTip[] = [')

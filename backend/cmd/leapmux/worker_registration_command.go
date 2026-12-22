@@ -191,7 +191,7 @@ func registerWorkerCredentialFlags(fs *pflag.FlagSet, defaultTimeout time.Durati
 	// Registration sends no runtime setting, and deregistration reads only
 	// the saved registration, so neither takes a runtime flag.
 	f := &workerCredentialFlags{worker: config.NewFlags(config.LoadOptions{CLIFlags: instanceSelectionFlags})}
-	fs.Var(internalconfig.NewDurationFlag(&f.timeout, defaultTimeout), "timeout", "maximum wait for the Hub; "+internalconfig.UnitSyntax)
+	fs.Var(internalconfig.NewDurationFlag(&f.timeout, defaultTimeout), "timeout", "maximum wait for the Hub, "+internalconfig.FlagExample)
 	f.worker.Register(fs)
 	return f
 }
@@ -209,7 +209,7 @@ func (f *workerCredentialFlags) load(fs *pflag.FlagSet) (*config.Config, workerC
 	}
 	options.configFile, err = filepath.Abs(internalconfig.ExpandHome(fs.Lookup("config").Value.String()))
 	if err != nil {
-		return nil, options, fmt.Errorf("resolve the configuration file: %w", err)
+		return nil, options, fmt.Errorf("resolve the config file: %w", err)
 	}
 	return cfg, options, nil
 }

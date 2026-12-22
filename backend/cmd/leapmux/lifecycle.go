@@ -117,7 +117,7 @@ func newDaemonCommand(deps modeDependencies) *cobra.Command {
 func newUpCommand(deps modeDependencies) *cobra.Command {
 	return newLifecycleLeaf(
 		"up",
-		"Start the local solo LeapMux daemon (shortcut for daemon solo start)",
+		"Start LeapMux on this computer in the background (same as daemon solo start)",
 		"solo",
 		"start",
 		[]cli.Example{
@@ -133,7 +133,7 @@ func newUpCommand(deps modeDependencies) *cobra.Command {
 func newDownCommand(deps modeDependencies) *cobra.Command {
 	return newLifecycleLeaf(
 		"down",
-		"Stop the local solo LeapMux daemon (shortcut for daemon solo stop)",
+		"Stop LeapMux on this computer, with its agents and terminals (same as daemon solo stop)",
 		"solo",
 		"stop",
 		[]cli.Example{
@@ -345,7 +345,7 @@ func lifecycleSummary(mode, verb string) string {
 	case "stop":
 		return "Stop the instance and wait until its shutdown completes"
 	case "restart":
-		return "Check login or boot service authorization before stopping, then start the service"
+		return "Stop the instance and start it again (it gets the login or boot service authorization before stopping)"
 	case "status":
 		return "Report the process state, readiness, registration, and diagnostics"
 	case "logs":

@@ -189,15 +189,19 @@ The agent's input queue holds the message until the agent reads it.
 "agent queue list" shows the queue. Normally the queue holds new messages
 until the running turn ends and the queue can deliver them.
 
---steer delivers the message into the running turn, and --preempt interrupts
-that turn so that the agent reads the message next. Either one moves the
-message ahead of the messages that wait for the turn to end, and those
-messages still follow when the turn ends. An idle agent accepts the message
-as an ordinary send. The command fails with conflict when a running turn
-cannot take the message, for example because the provider cannot steer the
-turn, because the queue is paused, or because the queue still delivers an
-earlier message. A paused queue holds the message: neither flag goes through
-a pause. The message then stays in the queue until the queue can deliver it.
+--steer delivers the message into the running turn, ahead of the messages
+that wait for the turn to end. An idle agent accepts the message as an
+ordinary send. The command fails with conflict when the running turn cannot
+take the message, for example because the queue is paused, or because the
+queue still delivers an earlier message. The message then stays in the queue
+until the queue can deliver it. --steer never goes through a pause.
+
+--preempt interrupts the running turn, so that the agent reads the message
+next. The Worker accepts it only for an agent that cannot take a message
+during its turn. Nearly every agent can, and the command then fails with
+conflict, the turn continues, and the message stays in the queue. To stop a
+turn of such an agent, run "leapmux agent interrupt". An interrupt pauses the
+queue, so run "leapmux agent queue resume" after it.
 
 A message that a process in an agent tab sends reaches the recipient as that
 agent's message, not as the user's. The recipient reads it exactly as the
@@ -260,7 +264,7 @@ The timeout counts from the Worker's enqueue acknowledgment.`, contracts.MaxAgen
 				fs.StringArray("attach", nil, "attach this file; repeat it for more than one")
 				fs.String("at", "", "hold the message until this time: an RFC 3339 time with its offset, or + and a duration from now, such as +10m")
 				fs.Bool("steer", false, "deliver the message into the agent's running turn")
-				fs.Bool("preempt", false, "interrupt the agent's running turn so that the agent reads this message next")
+				fs.Bool("preempt", false, "interrupt the running turn so that the agent reads this message next; only for an agent that cannot take --steer")
 				addRequestIDFlag(fs)
 				for _, name := range []string{"file", "attach", "at", "steer", "preempt", "request-id"} {
 					cli.SetFlagGroup(fs, name, "Message")
@@ -322,8 +326,8 @@ timeout expires or closed agents make the wait impossible.`,
 			Aliases: []string{"req"},
 			Short:   "List the permission prompts, plans and questions that agents wait on (default: every agent)",
 			Args:    map[string]string{"agent": resolve.KindAgent.Help() + " Without one, the command lists the requests of every agent."},
-			Long: `List the pending control requests of agents: permission prompts, plans
-to approve, questions, MCP elicitation forms and extension dialogs.
+			Long: `List the requests that agents wait on: permission prompts, plans to approve,
+questions, MCP elicitation forms and extension dialogs.
 
 Each request prints with its handle. "agent approve", "agent deny" and
 "agent answer" take the agent and the handle, or a unique prefix of the
@@ -501,7 +505,7 @@ An agent cannot answer its own requests.`,
 			Mutates: true,
 			Examples: []cli.Example{
 				{Command: "leapmux agent set 87a19d5f --model opus --effort high"},
-				{Comment: "Set an option that only one provider has.", Command: "leapmux agent set 87a19d5f --option sandbox=workspace-write"},
+				{Comment: "Set an option that only one provider has.", Command: "leapmux agent set 87a19d5f --option permission_profile=:workspace"},
 				{Comment: "Select the agent's Bypass permission preset.", Command: "leapmux agent set 87a19d5f --permissions bypass"},
 			},
 			Flags: func(fs *pflag.FlagSet) {

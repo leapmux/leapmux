@@ -26,12 +26,13 @@ func TestRunCLIRecoverLeafHelpIncludesDescription(t *testing.T) {
 // for byte. This text is what an operator reads with the hub down and what
 // the runbooks quote, so it is pinned independently of the renderer.
 func TestRecoverRootHelpGolden(t *testing.T) {
-	want := "Offline break-glass recovery (opens the database directly).\n" +
+	want := "Repair a Hub without signing in (opens its database directly).\n" +
 		"\n" +
 		"Each command works on the database and the encryption key file of a Hub, solo or\n" +
-		"dev instance, with no running Hub, no network call and no login. --data-dir\n" +
-		"selects the instance; --config reads the storage settings of a Hub on PostgreSQL\n" +
-		"or MySQL. While the Hub serves, use \"leapmux admin\" instead.\n" +
+		"dev instance. It needs no running Hub, no network and no sign-in. Run it on the\n" +
+		"computer that holds these files. --data-dir selects the instance. --config reads\n" +
+		"the storage settings of a Hub on PostgreSQL or MySQL. While the Hub runs and an\n" +
+		"administrator can sign in, use \"leapmux admin\" instead.\n" +
 		"\n" +
 		"Usage:\n" +
 		"  leapmux recover <command>\n" +

@@ -27,13 +27,14 @@ import (
 // that must work when the hub is stopped or locked out: first-admin
 // bootstrap, password reset, schema migration, and encryption-key surgery.
 func newRecoverCommand() *cobra.Command {
-	group := cli.Group("recover", "Offline break-glass recovery (opens the database directly)")
-	group.Long = `Offline break-glass recovery (opens the database directly).
+	group := cli.Group("recover", "Repair a Hub without signing in (opens its database directly)")
+	group.Long = `Repair a Hub without signing in (opens its database directly).
 
 Each command works on the database and the encryption key file of a Hub, solo or
-dev instance, with no running Hub, no network call and no login. --data-dir
-selects the instance; --config reads the storage settings of a Hub on PostgreSQL
-or MySQL. While the Hub serves, use "leapmux admin" instead.`
+dev instance. It needs no running Hub, no network and no sign-in. Run it on the
+computer that holds these files. --data-dir selects the instance. --config reads
+the storage settings of a Hub on PostgreSQL or MySQL. While the Hub runs and an
+administrator can sign in, use "leapmux admin" instead.`
 	group.AddCommand(
 		newBootstrapCreateAdminCommand(),
 		newPasswordResetCommand(),
@@ -103,8 +104,8 @@ type recoverSelection struct {
 }
 
 func (r *recoverSelection) register(fs *pflag.FlagSet) {
-	fs.StringVar(&r.dataDir, "data-dir", "", "data directory of the instance; the data_dir of --config, or "+config.DefaultHubDataDirHelp()+" without --config")
-	fs.StringVar(&r.configFile, "config", "", "configuration file whose storage settings select the database, for a Hub on PostgreSQL or MySQL; without it, the command opens the SQLite database in --data-dir")
+	fs.StringVar(&r.dataDir, "data-dir", "", "data directory of the Hub; for a solo or dev instance, this is the directory hub/ inside its data directory (default: the data_dir of --config, or "+config.DefaultHubDataDirHelp()+" without --config)")
+	fs.StringVar(&r.configFile, "config", "", "config file whose storage settings select the database, for a Hub on PostgreSQL or MySQL; without it, the command opens the SQLite database in --data-dir")
 }
 
 // load builds the configuration that the selection gives. With --config, it
@@ -124,7 +125,7 @@ func (r *recoverSelection) load() (*config.Config, error) {
 	// default path and wrong for a path that the operator typed: a typo would
 	// open the SQLite database of the data directory instead.
 	if _, err := os.Stat(configFile); err != nil {
-		return nil, cli.Usagef("cannot read the configuration file %s: %v", configFile, err)
+		return nil, cli.Usagef("cannot read the config file %s: %v", configFile, err)
 	}
 	cfg, err := config.LoadWithOptions([]string{"--config", configFile}, config.LoadOptions{})
 	if err != nil {

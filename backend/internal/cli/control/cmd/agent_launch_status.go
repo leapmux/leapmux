@@ -21,7 +21,7 @@ func newAgentLaunchStatusLeaf() *cobra.Command {
 		Short: "Check an exact agent open or fork attempt",
 		Args:  map[string]string{"attempt-id": "The full ID from the launch receipt."},
 		Flags: func(fs *pflag.FlagSet) {
-			fs.String(workerFlag, "", "the Worker from the launch receipt")
+			fs.String(workerFlag, "", "the Worker from the launch receipt (required)")
 		},
 		Examples: []cli.Example{
 			{Command: "leapmux agent launch-status id:019c1234-abcd-7000-8000-0123456789ab --worker id:worker-1234"},

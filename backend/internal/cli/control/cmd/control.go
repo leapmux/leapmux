@@ -110,9 +110,9 @@ func Attach(root *cobra.Command, versionOverride func() string) {
 // flags (--hub, --ssh, --via-worker, and output flags) on root.
 func attachControlPersistentFlags(root *cobra.Command) {
 	flags := root.PersistentFlags()
-	flags.String("hub", "", "hub URL (default: tab socket, else $LEAPMUX_HUB, else context/default credential, else local solo/dev Hub)")
+	flags.String("hub", "", "hub URL (default: the socket of the tab, else $LEAPMUX_HUB, else the saved Hub, else the only stored credential, else a running local Hub)")
 	_ = root.RegisterFlagCompletionFunc("hub", completeHubFlag)
-	flags.String("ssh", "", "target SSH host (saved host, ~/.ssh/config alias, user@host[:port], or ssh://...; auto-bootstraps remote Worker)")
+	flags.String("ssh", "", "use the Worker of this SSH host: a saved host, an alias of ~/.ssh/config, user@host[:port], or ssh://...; LeapMux starts one there when none runs")
 	_ = root.RegisterFlagCompletionFunc("ssh", completeSshFlag)
 	flags.String(viaWorkerFlag, "", "SSH gateway Worker (id, unique prefix, or name:<name>) used to manage or reach SSH hosts")
 	_ = root.RegisterFlagCompletionFunc(viaWorkerFlag, completeViaWorkerFlag)
@@ -2265,8 +2265,17 @@ const workerFlag = "worker"
 // addWorkerFlag registers --worker. The flag accepts every target form, and
 // it defaults to the worker of the tab that runs the command.
 func addWorkerFlag(fs *pflag.FlagSet) {
-	fs.String(workerFlag, "", `worker: an id, a unique id prefix, "name:<name>", "ssh:<target>", or "self"`)
+	fs.String(workerFlag, "", "worker: "+workerSelectorForms)
 	cli.SetEnvDefault(fs, workerFlag, controlenv.WorkerIDVariable)
+}
+
+// workerSelectorForms lists the target forms that --worker accepts.
+const workerSelectorForms = `an id, a unique id prefix, "name:<name>", "ssh:<target>", or "self"`
+
+// addWorkerFilterFlag registers the --worker of a command that reads every
+// online Worker when the flag is absent, inside a tab also.
+func addWorkerFilterFlag(fs *pflag.FlagSet) {
+	fs.String(workerFlag, "", "read only this Worker (default: every online Worker): "+workerSelectorForms)
 }
 
 type workerTargetMode uint8

@@ -22,7 +22,6 @@ describe('normalizeMediaTarget', () => {
 
 describe('parseMediaSelection', () => {
   it.each([
-    'launcher-browser',
     'launcher-model-picker',
     'launcher-git-options',
     'checkout-pins',
@@ -54,6 +53,21 @@ describe('parseMediaSelection', () => {
     expect(plan.mode).toBe('run')
     if (plan.mode === 'run')
       expect(plan.needsMainWorkspace).toBe(false)
+  })
+
+  it('captures the Quick Start without the main workspace, because its first form needs an account with no workspace', () => {
+    const plan = parseMediaSelection(['quick-start-launcher', 'site/static/images/docs/quick-start-split-dark.png'])
+    expect(plan).toMatchObject({
+      mode: 'run',
+      clips: [],
+      needsMainWorkspace: false,
+      needsSshFixture: false,
+      needsVideoBrowser: false,
+    })
+    if (plan.mode !== 'run')
+      throw new Error('A screenshot target must select a run.')
+    expect([...plan.screenshots].toSorted()).toEqual(['quick-start-launcher', 'quick-start-split'])
+    expect([...plan.groups]).toEqual(['quick-start'])
   })
 
   it('supports --list and --help flags', () => {

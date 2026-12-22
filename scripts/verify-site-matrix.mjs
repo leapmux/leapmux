@@ -272,7 +272,7 @@ export function verifyAgentPage(html, provider, features, checklist, detailNotes
         continue
       const cell = checklist.cells[feature.id][provider.id]
       const state = states.find(candidate => candidate.id === cell.support)
-      if (cells[0].querySelector('a')?.getAttribute('href') !== `/docs/reference/supported-agents/#feature-${feature.id}` || !sameText(cells[0].textContent ?? '', feature.label))
+      if (cells[0].querySelector('a')?.getAttribute('href') !== `/docs/reference/agent-feature-matrix/#feature-${feature.id}` || !sameText(cells[0].textContent ?? '', feature.label))
         errors.push(`feature row ${index + 1} must be ${feature.id}`)
       if (!state || !sameText(cells[1]?.textContent ?? '', `${state.symbol} ${state.label}`))
         errors.push(`wrong support for ${feature.id}`)
@@ -285,10 +285,12 @@ export function verifyAgentPage(html, provider, features, checklist, detailNotes
     }
 
     const providerNote = provider.userNote?.trim() ?? ''
-    const noteHeading = Array.from(content.querySelectorAll('h2')).find(heading => sameText(heading.textContent ?? '', `Notes about ${provider.label}`))
-    if (providerNote && !noteMatches(noteHeading?.nextElementSibling, providerNote))
+    // The section starts with the user note of the matrix. The notes of site/data/agent_notes.yaml follow as a list.
+    const notesHeading = Array.from(content.querySelectorAll('h2')).find(heading => sameText(heading.textContent ?? '', 'Good to know'))
+    const firstBlock = notesHeading?.nextElementSibling
+    if (providerNote && !noteMatches(firstBlock, providerNote))
       errors.push('the provider note differs from source')
-    if (!providerNote && noteHeading)
+    if (!providerNote && firstBlock?.tagName === 'P')
       errors.push('the page shows a provider note, but the provider has no user note')
 
     errors.push(...detailLeakErrors(document, detailNotes, '.lm-agent-page .content'))
@@ -586,7 +588,7 @@ export function verifyCodingAgentSite(html, features, checklist, detailNotes = d
       const logo = logos[index]
       if (logo?.getAttribute('alt') !== provider.label || logo?.getAttribute('src') !== provider.icon)
         errors.push(`provider logo ${index + 1} differs from ${provider.id}`)
-      if (logo?.closest('a')?.getAttribute('href') !== provider.url)
+      if (logo?.closest('a')?.getAttribute('href') !== `/agents/${provider.id}/`)
         errors.push(`provider logo ${index + 1} has the wrong URL`)
       if (!sameText(logo?.closest('a')?.querySelector('.provider-hover-label')?.textContent ?? '', provider.label))
         errors.push(`provider logo ${index + 1} has no hover label`)
@@ -638,11 +640,11 @@ export const PROVIDER_COUNT_PAGES = [
   'compare/orca',
   'compare/paseo',
   'compare/t3-code',
+  'docs/agents',
   'docs/getting-started/introduction',
-  'docs/recipes/migrating',
+  'docs/getting-started/migrating',
   'docs/reference/faq',
   'docs/reference/glossary',
-  'docs/reference/supported-agents',
-  'docs/using/coding-agents',
+  'docs/reference/agent-feature-matrix',
   'download',
 ]

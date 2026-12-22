@@ -1,6 +1,6 @@
 ---
 title: "Auth & Session"
-description: "Reference for leapmux auth, context, settings, whoami, doctor, guide, version, and rpc commands."
+description: "Reference for leapmux auth, context, settings, whoami, doctor, guide, commands, version, and rpc: sign in, set defaults, and check the CLI."
 type: docs
 weight: 8
 ---
@@ -9,7 +9,7 @@ weight: 8
      go test ./cmd/leapmux -run TestControlReference_IsCurrent -update-golden
      in backend/. -->
 
-Online commands on this page also take the [flags of every command](/docs/reference/commands/#flags-of-every-command); offline commands (`guide`, `context show`, `context clear`) do not contact a Hub and reject `--hub`, `--ssh`, and `--via-worker` (and `context use` rejects `--via-worker`). See [CLI Guide](/docs/using/cli-guide/) for target selection, output formatting, and authentication.
+The commands that contact a Hub also take the [flags of every command](/docs/reference/commands/#flags-of-every-command). `guide`, `commands`, `context show`, and `context clear` contact no Hub and refuse `--hub`, `--ssh`, and `--via-worker`. `context use` refuses `--via-worker`. [Use the Command Line](/docs/cli/cli-guide/) explains how to sign in, select a target, and read the output.
 
 ## `leapmux auth`
 
@@ -30,7 +30,7 @@ leapmux auth login [flags]
 | `--device-name string` | a label for this credential; the account's list of connected apps shows it (default: &lt;user&gt;@&lt;host&gt; of this machine) |
 | `--device-code` | sign in with a code that you enter on any device with a browser (for SSH and containers) |
 | `--scope string` | permissions to ask for, separated by spaces or commas, such as "file:read git:read" (omitting this flag excludes admin:* and worker:setup) |
-| `--with-token` | read an API token from standard input and save it, instead of signing in through a browser |
+| `--with-token` | read an API token from standard input and save it, instead of signing in through a browser; the CLI does not renew this token |
 
 ```sh
 leapmux auth login --hub https://hub.example.com
@@ -225,8 +225,10 @@ Show one account setting, its value, and its schema.
 leapmux settings get <key> [flags]
 ```
 
+_Common: `<key>` (see [common arguments and flags](#common-arguments-and-flags))._
+
 ```sh
-leapmux settings get appearance
+leapmux settings get theme
 ```
 
 ### `leapmux settings set`
@@ -239,8 +241,17 @@ _Mutates state._
 leapmux settings set <key> <value> [flags]
 ```
 
+| Argument | Description |
+|---|---|
+| `<value>` | The new value, as JSON or as a bare word or number. `leapmux settings get <key>` prints its schema. |
+
+_Common: `<key>` (see [common arguments and flags](#common-arguments-and-flags))._
+
 ```sh
-leapmux settings set appearance '{"theme":"dark"}'
+leapmux settings set theme '{"name":"default","mode":"dark"}'
+
+# Set a setting that takes one word.
+leapmux settings set diff_view split
 ```
 
 ### `leapmux settings reset`
@@ -253,8 +264,10 @@ _Mutates state._
 leapmux settings reset <key> [flags]
 ```
 
+_Common: `<key>` (see [common arguments and flags](#common-arguments-and-flags))._
+
 ```sh
-leapmux settings reset appearance
+leapmux settings reset theme
 ```
 
 ## `leapmux whoami`
@@ -313,6 +326,35 @@ leapmux guide --topics --json
 leapmux guide targets
 ```
 
+## `leapmux commands`
+
+List commands; with `--json`, include arguments, flags and examples.
+
+_Does not support `-q` / `--quiet`._
+
+```text
+leapmux commands [prefix...] [flags]
+```
+
+| Argument | Description |
+|---|---|
+| `[prefix]...` | Optional command path prefix to inspect (for example: agent, or agent send). |
+
+| Flag | Description |
+|---|---|
+| `--depth int` | limit command path depth relative to the prefix (0 prints every depth) |
+| `--compact` | omit descriptions, examples, and optional flags for compact agent discovery |
+
+```sh
+leapmux commands
+
+# Inspect only the agent command subtree.
+leapmux commands agent --json
+
+# Print compact command summaries and required arguments.
+leapmux commands --compact --json
+```
+
 ## `leapmux version`
 
 Print the version of this CLI, and of the hub and worker when connected.
@@ -336,7 +378,7 @@ The request is protobuf JSON: the second argument, "-" to read it from standard 
 
 The command passes the request directly to the Hub or Worker. The receiving service applies its own authorization and validation. Check what the procedure does before calling one that changes state.
 
-The procedures are the methods of the services in proto/leapmux/v1. A procedure of a Hub service runs on the Hub. A procedure of a Worker service needs `--worker`, the Worker that serves the call. A procedure that streams does not run here. "leapmux events" prints the events of agents and terminals, and "leapmux agent messages `--follow`" prints the messages of an agent.
+The procedures are the methods of the services in proto/leapmux/v1. A procedure of a Hub service runs on the Hub. A procedure of a Worker service needs `--worker`, the Worker that serves the call. A procedure that streams does not run here. `leapmux events` prints the events of agents and terminals, and `leapmux agent messages --follow` prints the messages of an agent.
 
 Inside a LeapMux tab, the socket of the tab relays these hub procedures alone:
 
@@ -388,3 +430,11 @@ leapmux rpc leapmux.v1.WorkerAgentService/ListAgents '{"tab_ids": ["4cbb3f34-3c1
 # Send the request that a file holds, and print the response as one JSON envelope.
 leapmux rpc WorkerTerminalService/ListAvailableShells - --worker name:build-box --json < request.json
 ```
+
+## Common arguments and flags
+
+Several commands on this page take these arguments and flags. The section of each command lists the ones that it takes.
+
+| Argument or flag | Description |
+|---|---|
+| `<key>` | A setting key, as `leapmux settings list` prints it. |

@@ -63,8 +63,8 @@ tab's checkout.`,
 			},
 			Flags: func(fs *pflag.FlagSet) {
 				addWorkingDirFlag(fs, "repository directory on the worker")
-				fs.String("base", "", "base branch or commit to branch from (default: current branch)")
-				fs.String("path", "", "explicit filesystem path for the new worktree (default: worker managed location)")
+				fs.String("base", "", "branch or commit that the new branch starts from (default: the current branch)")
+				fs.String("path", "", "path of the new worktree on the Worker (default: <parent>/<repository>-worktrees/<branch>, beside the main checkout)")
 				addWorkerFlag(fs)
 			},
 			FlagComplete: map[string]cobra.CompletionFunc{
@@ -76,13 +76,17 @@ tab's checkout.`,
 			Use:     "remove <path>",
 			Aliases: []string{"rm", "delete"},
 			Short:   "Remove a linked git worktree and its branch",
-			Long: `The command removes the worktree and deletes the local branch that the
-worktree had checked out. It deletes the branch only when the branch's commits
-are merged into its upstream, or into HEAD when the branch has no upstream.
-Otherwise it refuses, and changes nothing. --force removes a dirty worktree or
-one with initialized submodules, nested Git checkouts, or uninspected local
-filters, and deletes an unmerged branch. Locked worktrees still require
-"git worktree unlock". --keep-branch keeps the branch.`,
+			Long: `Remove a linked worktree, and delete the local branch that it had checked out.
+
+The command deletes the branch only when its commits are merged into its
+upstream, or into HEAD of the main checkout when the branch has no upstream.
+Otherwise it refuses, and changes nothing. --keep-branch keeps the branch.
+
+The command also refuses a worktree with uncommitted changes, an initialized
+submodule, a nested Git checkout, or a Git filter that the Worker could not
+inspect. --force removes such a worktree, and deletes an unmerged branch.
+This loses the uncommitted changes and the unmerged commits. A locked worktree
+needs "git worktree unlock" first, also with --force.`,
 			Mutates:     true,
 			Destructive: true,
 			Examples: []cli.Example{
@@ -91,7 +95,7 @@ filters, and deletes an unmerged branch. Locked worktrees still require
 				{Command: "leapmux worktree remove ~/wt/cli-v2 --keep-branch"},
 			},
 			Flags: func(fs *pflag.FlagSet) {
-				fs.Bool("force", false, "remove even if the worktree has modified or untracked files, initialized submodules, nested Git checkouts, or uninspected local filters, and delete its branch even if it is not merged")
+				fs.Bool("force", false, "remove a worktree that the command would refuse, and delete its branch even if it is not merged")
 				fs.Bool("keep-branch", false, "keep the local branch that the worktree had checked out")
 				addWorkingDirFlag(fs, "repository directory when resolving a branch:<branch> selector")
 				addWorkerFlag(fs)

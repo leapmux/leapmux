@@ -1,16 +1,18 @@
 # Review JSON Schemas (`--output-schema`)
 
-Save one of the schemas below under `$LEAPMUX_DIR/tmp/` and pass it with a prompt file:
+Save one of these schemas as `$LEAPMUX_DIR/tmp/review-schema.json`, and change it when the user needs other fields. Then pass it with `--wait`:
 
 ```sh
-leapmux agent open --child --no-focus --prefer-permissions smart --wait \
-  --output-schema "$LEAPMUX_DIR/tmp/review-schema.json" \
-  --file "$LEAPMUX_DIR/tmp/review-brief.md"
+leapmux agent open --child \
+  --provider "$PROVIDER" --prefer-permissions smart \
+  --file "$LEAPMUX_DIR/tmp/review-brief.md" \
+  --wait --timeout 15m --json \
+  --output-schema "$LEAPMUX_DIR/tmp/review-schema.json"
 ```
 
-`--output-schema` requires a prompt via `[prompt]`, `-m`/`--message`, `--file`, or `--attach`.
-
-From an external shell, replace `--child` with `--parent id:<coordinator>`. Record the exact reviewer tab ID.
+- `--output-schema` needs a message: a prompt argument, `--message`, `--file`, or `--attach`.
+- When the reply does not match the schema, the CLI asks the agent to correct it, at most twice by default. `--schema-retries <n>` changes this number.
+- From a shell outside LeapMux, use `--parent id:<coordinator>` in place of `--child`.
 
 ## Code Diff Review Schema
 

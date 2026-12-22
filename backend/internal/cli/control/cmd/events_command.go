@@ -46,7 +46,7 @@ func newEventsCommand() *cobra.Command {
 			}
 			fs.IntP("limit", "n", 0, "end the stream after this many events; 0 runs without a limit")
 			fs.Duration("timeout", 0, "stop the stream cleanly after this long, such as 30s or 5m; 0 runs without a limit")
-			fs.Bool("snapshot", false, "emit stream.ready (after any checkpointed backlog) and exit cleanly")
+			fs.Bool("snapshot", false, "print stream.ready and exit; with --checkpoint, print the events since the saved position first; this flag prints no current state")
 			fs.Duration("heartbeat", 0, "print a stream.heartbeat event at this interval, such as 30s; 0 prints none")
 			fs.Bool("reconnect", true, "reconnect automatically if the Hub or a Worker disconnects")
 			for _, name := range []string{"limit", "timeout", "snapshot", "heartbeat", "reconnect"} {

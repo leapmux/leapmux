@@ -57,20 +57,22 @@ func newArtifactCommand() *cobra.Command {
 	group := cli.Group("artifact", "Publish, download, and manage saved artifacts",
 		newArtifactPublishCommand(), newArtifactReviseCommand(), newArtifactGetCommand(),
 		newArtifactListCommand(), newArtifactHideCommand(), newArtifactCloseViewCommand())
-	group.Long = "Publish artifacts through an active agent tab or workspace terminal tab's local control socket, list or hide library artifacts, and download revisions."
+	group.Long = "Publish artifacts from an agent tab or a terminal tab, list, download, and hide them."
 	return group
 }
 
 func newArtifactPublishCommand() *cobra.Command {
 	return cli.NewLeaf(cli.Leaf{
 		Use: "publish [file]", Short: "Publish an artifact from the current agent or terminal tab", Mutates: true,
-		Long: `Run this command during an active turn in a LeapMux agent tab or inside a
-workspace terminal tab (Quake terminals are not supported). The command uses the
-tab's local control socket and token and rejects --hub, --ssh, and --via-worker.
+		Long: `Publish a file as an artifact, which the user opens in a tab of its own.
 
-Pass either a positional [file] path or --input (use --input - for stdin).
---kind is inferred from common file extensions when omitted and required for
-stdin or unknown extensions. --request-id is auto-generated when omitted.`,
+Run this command in an agent tab during a turn, or in a terminal tab. The Quake
+terminal cannot publish. The command acts as the tab that runs it, so it refuses
+--hub, --ssh, and --via-worker.
+
+Give the source as [file] or with --input. "-" as the path of --input reads from
+a pipe. The file extension selects the kind. For a pipe or an unknown extension,
+pass --kind.`,
 		Examples: []cli.Example{
 			{Command: "leapmux artifact publish plan.md --json"},
 			{Command: "leapmux artifact publish --kind csv --input timings.csv --request-id timings-1 --json"},
@@ -85,20 +87,25 @@ stdin or unknown extensions. --request-id is auto-generated when omitted.`,
 func newArtifactReviseCommand() *cobra.Command {
 	return cli.NewLeaf(cli.Leaf{
 		Use: "revise <artifact> [file]", Short: "Publish a new revision of an existing artifact", Mutates: true,
-		Long: `Publish a new revision from an active agent turn or workspace terminal tab.
-Omit --source-message and --source-tab to address the artifact through the
-Worker's Artifacts Library. Omit --base-revision to resolve the current head
-revision automatically before publishing.
+		Long: `Publish a new revision of an artifact. Run this command where "leapmux artifact
+publish" runs, and give the source in the same way.
 
-Pass either a positional [file] path or --input (use --input - for stdin).
---kind defaults to the base kind and --request-id is auto-generated when omitted.`,
+A revision joins an artifact only when the same agent or the same terminal
+published that artifact. For another artifact, the command creates a new
+artifact with its own ID, which the result states.
+
+The new revision keeps the kind of the base revision, but not its title and its
+summary. Without --base-revision, the base is the newest revision. With it, the
+command fails when a newer revision exists. The command finds the artifact in
+the Artifacts Library, unless --source-message or --source-tab gives another
+place.`,
 		Examples: []cli.Example{
 			{Command: "leapmux artifact revise a1 updated-plan.md --json"},
 			{Command: "leapmux artifact revise a1 --base-revision r1 --source-message m1 --input report.html --request-id run-2 --json"},
 		},
 		Flags: func(fs *pflag.FlagSet) {
 			addArtifactPublicationFlags(fs)
-			fs.String("base-revision", "", "exact base revision ID (defaults to current head)")
+			fs.String("base-revision", "", "ID of the revision that the new one replaces (default: the newest revision)")
 			cli.SetFlagGroup(fs, "base-revision", "Source")
 			addArtifactSourceFlags(fs)
 		},
@@ -107,13 +114,13 @@ Pass either a positional [file] path or --input (use --input - for stdin).
 }
 
 func addArtifactPublicationFlags(fs *pflag.FlagSet) {
-	fs.String("kind", "", "source format (inferred from file extension on publish, inherited on revise)")
+	fs.String("kind", "", "source format (default: the file extension decides for publish, and the base revision for revise)")
 	cli.SetEnum(fs, "kind", artifactKindTokens()...)
-	fs.String("input", "", "read source bytes from this path, or use - for stdin")
-	fs.String("request-id", "", "publication request ID to reuse for an exact retry (auto-generated when omitted)")
-	fs.String("title", "", "title for the artifact")
+	fs.String("input", "", "path of the source, or \"-\" to read from standard input")
+	fs.String("request-id", "", "an id of your choice that makes a retry safe: a second run with the same id and the same content publishes nothing new")
+	fs.String("title", "", "title of the artifact (default: the title of a Markdown or HTML document, or else the file name)")
 	fs.String("summary", "", "short description of the artifact")
-	fs.String("file-name", "", "filename to suggest when downloading the source")
+	fs.String("file-name", "", "file name that a download of the artifact suggests")
 	fs.String("media-type", "", "media type of the source bytes")
 	for _, flag := range []string{"kind", "input", "media-type"} {
 		cli.SetFlagGroup(fs, flag, "Input")
@@ -124,8 +131,8 @@ func addArtifactPublicationFlags(fs *pflag.FlagSet) {
 }
 
 func addArtifactSourceFlags(fs *pflag.FlagSet) {
-	fs.String("source-message", "", "exact source message ID")
-	fs.String("source-tab", "", "exact saved artifact tab ID")
+	fs.String("source-message", "", "find the artifact in the chat message with this full ID")
+	fs.String("source-tab", "", "find the artifact in the artifact tab with this full ID")
 	cli.SetFlagGroup(fs, "source-message", "Source")
 	cli.SetFlagGroup(fs, "source-tab", "Source")
 }
@@ -750,19 +757,21 @@ func readArtifactInput(stdin io.Reader, path string) (data []byte, err error) {
 func newArtifactGetCommand() *cobra.Command {
 	return withSshPolicy(cli.NewLeaf(cli.Leaf{
 		Use: "get <artifact>", Short: "Download the original bytes of an artifact revision",
-		Long: `Download the original bytes of an artifact. Omit --revision to resolve and
-download the latest head revision. Omit --source-message and --source-tab to
-address the artifact through the Worker's Artifacts Library.
+		Long: `Download the original bytes of an artifact, by default of its newest revision.
 
-The command reads every page of the source before writing any bytes. A successful
---output path replaces that file. Use --output - for raw bytes on stdout.`,
+--output saves them to a file, and replaces a file that exists there. Without
+it, the command writes the raw bytes to standard output, also with --json. To
+see the details of an artifact, run "leapmux artifact list --json".
+
+The command finds the artifact in the Artifacts Library, unless
+--source-message or --source-tab gives another place.`,
 		Examples: []cli.Example{
 			{Command: "leapmux artifact get a1 --output report.md"},
 			{Command: "leapmux artifact get a1 --revision r1 --source-message m1 --output ci-report.html"},
 		},
 		Flags: func(fs *pflag.FlagSet) {
-			fs.String("revision", "", "exact revision ID (defaults to current head)")
-			fs.String("output", "-", "replace this file after verifying the bytes, or use - for stdout")
+			fs.String("revision", "", "full ID of the revision (default: the newest one)")
+			fs.String("output", "-", "file to write, or \"-\" for standard output")
 			addArtifactSourceFlags(fs)
 			addWorkerFlag(fs)
 		},
@@ -848,7 +857,7 @@ func readArtifactTransfer(address *leapmuxv1.ArtifactAddress, fetch func(*leapmu
 func newArtifactListCommand() *cobra.Command {
 	return withSshPolicy(cli.NewLeaf(cli.Leaf{
 		Use: "list", Short: "List artifacts in the Worker's Artifacts Library",
-		Long: "List non-hidden artifacts on the target Worker. Use --all to include soft-hidden artifacts, --kind to filter by kind, and --query to search titles, summaries, filenames, and paths.",
+		Long: "List the artifacts in the Artifacts Library of a Worker.",
 		Examples: []cli.Example{
 			{Command: "leapmux artifact list"},
 			{Command: "leapmux artifact list --kind markdown,svg --query design --json"},
@@ -856,10 +865,10 @@ func newArtifactListCommand() *cobra.Command {
 		Flags: func(fs *pflag.FlagSet) {
 			fs.StringSlice("kind", nil, "filter by artifact kind (repeatable or comma-separated)")
 			cli.SetEnum(fs, "kind", artifactKindTokens()...)
-			fs.String("query", "", "case-insensitive substring search across title, summary, filename, and path")
+			fs.String("query", "", "keep only the artifacts whose title, summary, file name, or path holds this text, in any letter case")
 			fs.Uint32("limit", 50, "maximum number of artifacts to return (1-100)")
 			fs.String("cursor", "", "pagination cursor from a previous list call")
-			fs.Bool("all", false, "include artifacts soft-hidden from the Artifacts Library")
+			fs.Bool("all", false, "also list the artifacts that \"leapmux artifact hide\" removed from the library")
 			addWorkerFlag(fs)
 		},
 		Run: runArtifactList,
@@ -974,8 +983,8 @@ func runArtifactList(inv *cli.Invocation) (any, error) {
 
 func newArtifactHideCommand() *cobra.Command {
 	return withSshPolicy(cli.NewLeaf(cli.Leaf{
-		Use: "hide <artifact>", Short: "Soft-hide an artifact from the Artifacts Library", Mutates: true,
-		Long: "Soft-hide an artifact from the Artifacts Library without deleting its stored bytes or breaking existing chat links. Pass --undo to restore it to the library.",
+		Use: "hide <artifact>", Short: "Take an artifact out of the Artifacts Library", Mutates: true,
+		Long: "Take an artifact out of the Artifacts Library. The cards in chats still open it. --undo puts it back into the library.",
 		Examples: []cli.Example{
 			{Command: "leapmux artifact hide a1"},
 			{Command: "leapmux artifact hide a1 --undo"},
@@ -1027,12 +1036,12 @@ func runArtifactHide(inv *cli.Invocation) (any, error) {
 
 func newArtifactCloseViewCommand() *cobra.Command {
 	return cli.NewLeaf(cli.Leaf{
-		Use: "close-view", Short: "Close a saved artifact tab by exact Worker and tab IDs", Mutates: true, Destructive: true,
-		Long:     "Close the saved tab through a direct Hub session. The command rejects --ssh and --via-worker.",
+		Use: "close-view", Short: "Close an artifact tab, by the full IDs of its Worker and its tab", Mutates: true, Destructive: true,
+		Long:     "Close one artifact tab. The command needs your own sign-in (\"leapmux auth login\"), also inside a tab in LeapMux, and it refuses --ssh and --via-worker.",
 		Examples: []cli.Example{{Command: "leapmux artifact close-view --worker-id w1 --tab-id t1"}},
 		Flags: func(fs *pflag.FlagSet) {
-			fs.String("worker-id", "", "exact Worker ID from the artifact viewer")
-			fs.String("tab-id", "", "exact artifact tab ID from the viewer")
+			fs.String("worker-id", "", "full ID of the Worker that holds the artifact")
+			fs.String("tab-id", "", "full ID of the artifact tab, as \"leapmux tab list --json\" prints it")
 			cli.MarkRequired(fs, "worker-id")
 			cli.MarkRequired(fs, "tab-id")
 		},

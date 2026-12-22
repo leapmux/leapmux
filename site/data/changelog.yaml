@@ -1,5 +1,11 @@
 # Curated LeapMux release and development milestones (most recent first).
-# Rendered by /changelog/ (changelog-list shortcode) and / (changelog-strip shortcode).
+# Rendered by /changelog/ (changelog-list shortcode) and / (changelog-strip partial).
+#
+# The landing page shows the `title` and the `summary` of the three newest
+# entries. Its visitor does not know the product yet, so write these two fields
+# of a new entry in the plain words of data/home.yaml, and never say Hub, Worker,
+# or Frontend there. _partials/home/changelog.html fails the build otherwise. The
+# items show on /changelog/ only, and they can use every term.
 #
 # Each entry specifies `start_commit` (exclusive base commit) and `end_commit`
 # (inclusive final commit) so `git log <start_commit>..<end_commit>` and
@@ -14,24 +20,24 @@ entries:
     label: "2026-12-22"
     start_commit: "3b72676a7"
     end_commit: "026759a47"
-    title: "Usage View, Hermes & Devin, Redesigned Workspaces, and Worker Controls"
-    summary: "Track token usage, costs, and quota headroom across Workers, run Hermes and Devin in a focused 15-agent lineup, launch tabs inline in unified workspaces, and manage Workers and remote verification from the UI and CLI."
+    title: "Usage View, Hermes & Devin, Redesigned Workspaces, and Machine Controls"
+    summary: "Track token usage, costs, and remaining limits across your machines, run Hermes and Devin, open tabs directly in a workspace, and manage your machines and remote checks from the app and the command line."
     sections:
       - title: "Usage View & Telemetry"
         items:
-          - "Monitor token consumption, cache hit rates, live overage, estimated API-equivalent costs, and deduplicated subscription quotas in the [Usage View](/docs/using/usage/) (`⌘U` / `Ctrl+U`), the collapsible **Usage** sidebar section, the quick popover, and Agent Launcher headroom badges."
+          - "Monitor token consumption, cache hit rates, live overage, estimated API-equivalent costs, and deduplicated subscription quotas in the [Usage View](/docs/agents/usage/) (`⌘U` / `Ctrl+U`), the collapsible **Usage** sidebar section, the quick popover, and Agent Launcher headroom badges."
           - "Run `leapmux usage` (`overview`, `limits`, and `sessions`) for matching multi-Worker aggregates, export CSV or JSON reports, set per-model price overrides in Preferences, and focus, interrupt, or cancel retries on active tabs from **Limits**."
       - title: "Agents & Provider Capabilities"
         items:
-          - "Added [Hermes](/agents/hermes/) (over its native WebSocket gateway) and [Devin](/agents/devin/), and focused the [Supported Agents & Feature Matrix](/docs/reference/supported-agents/) on 15 coding-agent providers (removing 18 earlier providers)."
-          - "All 15 providers now support full-history forks, 12 support additional working directories, and providers without native PDF input receive PDF attachments as saved files under `.leapmux/uploads/pdfs/`."
+          - "Added [Hermes](/agents/hermes/) (over its native WebSocket gateway) and [Devin](/agents/devin/), and focused the [Supported Agents & Feature Matrix](/docs/reference/agent-feature-matrix/) on 15 coding-agent providers (removing 18 earlier providers)."
+          - "All 15 providers now support full-history forks, 12 support additional working directories, and providers without native PDF input (except Command Code) receive PDF attachments as saved files under `.leapmux/uploads/pdfs/`."
           - "Restart coding agents in place with **Restart Agent…** or `leapmux agent restart` (and **Restart Hermes Gateway…** for verified Hermes services) while keeping the tab, settings, saved session, and input queue."
           - "Added masked secret prompts with redacted storage (plus OpenCode secret management), automatic continuations on reported quota resets, Antigravity Swarm mode, and grouped pagination for pending Codex async questions with mutually exclusive single-select answers."
       - title: "Workspaces, Launcher & Layout Sync"
         items:
           - "Replaced the Layout CRDT with unified SQL-backed zero-wait state sync across browsers, the desktop app, and the CLI. All active workspaces now live in one **Workspaces** list with an inline **Needs attention** queue and **Locate Active Tab**."
           - "Replaced modal creation dialogs with an inline **New Tab** launcher for Agent, Terminal, File, and Browser tabs. The launcher adds pre-launch model and option pickers with live catalog refresh, pinned checkouts, retained Scratch folders, and IndexedDB draft preservation with Undo."
-          - "Reopen closed tabs and drafts of any type with `⌘⇧T` / `Ctrl+Shift+T`, launch a fresh agent or shell with **New Tab with Same Settings**, and spot active tabs with floating icon animations, unified full-row progress washes, and aligned notification dots."
+          - "Reopen closed tabs and drafts of any type with `⇧⌘T` / `Ctrl+Shift+T`, launch a fresh agent or shell with **New Tab with Same Settings**, and spot active tabs with floating icon animations, unified full-row progress washes, and aligned notification dots."
           - "Refined UI surfaces with frosted overlays, 5px inset pill rows, unified slide panels, and window and titlebar titles synced to the active tab and workspace. Removed custom workspace sections (`leapmux section create`, `rename`, and `delete`)."
       - title: "Chat, Viewers & Artifacts"
         items:
@@ -48,7 +54,7 @@ entries:
       - title: "Terminal, Mobile & Documentation"
         items:
           - "Terminals now default to 14 px in Default Dark, support configurable background opacity on floating and Quake terminals, resize automatically based on active client presence, fix clipboard shortcuts under Kitty keyboard mode, reset sticky modes on exit, and close exited tabs on `Ctrl+D`."
-          - "Improved touch and mobile UX with tap-to-toggle terminal soft keyboards, larger touch targets, swipe guards that preserve text selections, and per-capability **Fix** / **Fix all** Developer Tools repairs with automatic backup rollback."
+          - "Improved touch and mobile UX with tap-to-toggle terminal soft keyboards, larger touch targets, swipe guards that preserve text selections, and per-capability **Fix** / **Fix All** Developer Tools repairs with automatic backup rollback."
           - "Reworked the `leapmux.dev` landing page with six real-recorded workflow scenes and an updated mobile clip."
 
   - date: "2026-12-11"
@@ -56,14 +62,14 @@ entries:
     start_commit: "028eeda2f"
     end_commit: "3b72676a7"
     title: "Live Browser Tabs, Artifacts Library, Zero-Install SSH, and Child Tabs"
-    summary: "Drive live Chromium tabs alongside coding agents, save and preview rich Artifacts, connect to SSH hosts without pre-installing a Worker, and organize work with child tabs."
+    summary: "Control live Chromium tabs together with your coding agents, save and preview artifacts, connect to SSH hosts without installing anything there first, and organize work with child tabs."
     sections:
       - title: "Browser & Artifacts"
         items:
-          - "Open live [Browser Tabs](/docs/using/browser/) hosted on a Worker so you and your coding agents can drive the same web page from the UI or `leapmux browser`, hand control between user and agent, and capture screenshots, recordings, or downloads."
+          - "Open live [Browser Tabs](/docs/workspace/browser/) hosted on a Worker so you and your coding agents can drive the same web page from the UI or `leapmux browser`, hand control between user and agent, and capture screenshots, recordings, or downloads."
           - "Pick page elements in a Browser tab to send source-map context and element crops directly into your chat draft."
           - "Preview HTML, SVG, and PDF artifacts in hermetic offline Browser tabs with zero network egress, and upload saved artifacts into browser forms from the file chooser."
-          - "Save reports, interactive HTML previews, SVGs, multi-page PDFs, Mermaid diagrams, carousels, and raster comparisons as [Interactive Artifacts](/docs/using/interactive-artifacts/)."
+          - "Save reports, interactive HTML previews, SVGs, multi-page PDFs, Mermaid diagrams, carousels, and raster comparisons as [Interactive Artifacts](/docs/workspace/artifacts/)."
           - "Browse, filter, export, and promote workspace files or browser captures from the **Artifacts Library** and right sidebar, and scope OAuth or CLI tokens to `artifact:read` and `artifact:write`."
       - title: "Workspaces, Sidebar & Tabs"
         items:
@@ -121,7 +127,7 @@ entries:
         items:
           - "The app, desktop launcher, OAuth pages, and website share a design with higher-contrast text, clearer focus indicators, and consistent controls."
           - "The mobile `+` tab menu no longer closes as soon as it opens, the workspace layout stays steady when switching tabs or messaging an idle agent, and a spinner shows when a control response is being applied."
-          - "The redesigned site adds platform-specific installers, pages for every supported coding agent, new workflow demos, comparison guides, and the [Transcript Navigation guide](/docs/using/transcript-navigation/). LeapMux bookmarks added to the Apple Home Screen show the LeapMux icon."
+          - "The redesigned site adds platform-specific installers, pages for every supported coding agent, new workflow demos, comparison guides, and the [Transcript Navigation guide](/docs/agents/transcript-navigation/). LeapMux bookmarks added to the Apple Home Screen show the LeapMux icon."
       - title: "Installation & Reliability"
         items:
           - "Install the CLI or desktop app with Homebrew. On macOS and Linux, the install script verifies the download's SHA-256 checksum before installing the CLI, and the download page updates after the Homebrew tap so it points to the same release."

@@ -24,7 +24,7 @@ export interface FixtureRepos {
   readmePath: string
 }
 
-const README_CONTENT = `# payments-api
+export const README_CONTENT = `# payments-api
 
 Checkout retry backoff and signed webhook delivery service.
 
@@ -248,25 +248,30 @@ function writeFile(filePath: string, content: string): void {
   writeFileSync(filePath, content, 'utf8')
 }
 
+/** Build a payments-api repository in `repoDir`: three commits on `main`, with nothing uncommitted. */
+export function createPaymentsRepo(repoDir: string): void {
+  mkdirSync(repoDir, { recursive: true })
+  initGitRepo(repoDir)
+  fixtureGit(repoDir, 'remote', 'add', 'origin', 'https://github.com/acme/payments-api.git')
+
+  writeFile(join(repoDir, 'go.mod'), 'module acme.dev/payments\n\ngo 1.24\n')
+  writeFile(join(repoDir, 'README.md'), README_CONTENT)
+  fixtureGit(repoDir, 'add', '.')
+  fixtureGit(repoDir, 'commit', '-m', 'chore: scaffold payments-api module and docs')
+
+  writeFile(join(repoDir, 'internal/retry/backoff.go'), BACKOFF_BEFORE)
+  fixtureGit(repoDir, 'add', '.')
+  fixtureGit(repoDir, 'commit', '-m', 'feat(retry): add exponential backoff helper')
+
+  writeFile(join(repoDir, 'internal/handler/webhook.go'), WEBHOOK_INITIAL)
+  writeFile(join(repoDir, 'internal/auth/token.go'), TOKEN_INITIAL)
+  fixtureGit(repoDir, 'add', '.')
+  fixtureGit(repoDir, 'commit', '-m', 'feat(webhook): add handler and token cache')
+}
+
 export function createFixtureRepos(runDir: string): FixtureRepos {
   const paymentsMain = join(runDir, 'repos', 'payments-api')
-  mkdirSync(paymentsMain, { recursive: true })
-  initGitRepo(paymentsMain)
-  fixtureGit(paymentsMain, 'remote', 'add', 'origin', 'https://github.com/acme/payments-api.git')
-
-  writeFile(join(paymentsMain, 'go.mod'), 'module acme.dev/payments\n\ngo 1.24\n')
-  writeFile(join(paymentsMain, 'README.md'), README_CONTENT)
-  fixtureGit(paymentsMain, 'add', '.')
-  fixtureGit(paymentsMain, 'commit', '-m', 'chore: scaffold payments-api module and docs')
-
-  writeFile(join(paymentsMain, 'internal/retry/backoff.go'), BACKOFF_BEFORE)
-  fixtureGit(paymentsMain, 'add', '.')
-  fixtureGit(paymentsMain, 'commit', '-m', 'feat(retry): add exponential backoff helper')
-
-  writeFile(join(paymentsMain, 'internal/handler/webhook.go'), WEBHOOK_INITIAL)
-  writeFile(join(paymentsMain, 'internal/auth/token.go'), TOKEN_INITIAL)
-  fixtureGit(paymentsMain, 'add', '.')
-  fixtureGit(paymentsMain, 'commit', '-m', 'feat(webhook): add handler and token cache')
+  createPaymentsRepo(paymentsMain)
 
   // Create linked worktrees whose leaf directory basename is `payments-api` so
   // the File Browser root node displays `payments-api` cleanly.

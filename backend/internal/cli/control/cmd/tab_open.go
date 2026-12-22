@@ -41,11 +41,17 @@ func addPlacementFlags(fs *pflag.FlagSet) {
 	fs.Bool("child", false, "open under the tab that ran the command")
 	fs.String("parent", "", "open under this tab")
 	fs.Bool("top-level", false, "open without a parent tab")
-	fs.Bool("focus", false, "reveal and focus the new tab in open LeapMux windows")
-	fs.Bool("no-focus", false, "keep the new tab in the background without focusing it")
+	addFocusFlags(fs)
 	for _, name := range []string{"workspace", workerFlag, "first", "last", "before", "after", "child", "parent", "top-level", "focus", "no-focus"} {
 		cli.SetFlagGroup(fs, name, "Placement")
 	}
+}
+
+// addFocusFlags registers --focus and --no-focus. shouldFocusNewTab holds the
+// default that the help states.
+func addFocusFlags(fs *pflag.FlagSet) {
+	fs.Bool("focus", false, "show the new tab in the open LeapMux windows (default: on in an interactive terminal, off in an agent tab, in CI, and in a script; $LEAPMUX_FOCUS_NEW overrides this)")
+	fs.Bool("no-focus", false, "keep the new tab in the background")
 }
 
 func addTabTileFlag(fs *pflag.FlagSet) {
@@ -109,8 +115,19 @@ func isAgentEnvironment() bool {
 	return cli.NonInteractiveReason() != ""
 }
 
+// workerPathForms states the forms of a directory on the Worker. The Worker
+// expands a leading "~/" to its own home directory. An unquoted "~/" never
+// reaches it, because the local shell expands it to the local home directory.
+const workerPathForms = `an absolute path, or a path that starts with "~/", in quotes so that the Worker expands it`
+
 // addWorkingDirFlag registers --dir, the working directory of a new tab.
 func addWorkingDirFlag(fs *pflag.FlagSet, usage string) {
+	addAbsoluteDirFlag(fs, usage+": "+workerPathForms)
+}
+
+// addAbsoluteDirFlag registers --dir for a command whose Worker procedure
+// takes an absolute path only.
+func addAbsoluteDirFlag(fs *pflag.FlagSet, usage string) {
 	fs.String("dir", "", usage)
 	cli.SetEnvDefault(fs, "dir", controlenv.WorkingDirVariable)
 }

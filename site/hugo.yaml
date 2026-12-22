@@ -265,7 +265,7 @@ params:
   # of one duration cannot drift apart and a typo cannot render nothing.
   #
   # Change a value here and every page follows. The canonical prose home is
-  # the Key lifetimes quick reference callout in content/docs/admin/security-and-auth.md.
+  # content/docs/security/authentication.md.
   durations:
     # How long one proven factor keeps a session or a CLI credential elevated.
     elevation-window:

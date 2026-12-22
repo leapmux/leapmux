@@ -3,6 +3,7 @@ package cli
 import (
 	"fmt"
 	"io"
+	"regexp"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -67,7 +68,8 @@ func WriteSharedFlags(w io.Writer, flags []FlagInfo, intro string) error {
 // commands listed in topLevelNames, in that order, preserving each top-level
 // command's subtree order from tree. Flags present in globalFlags are omitted
 // from each leaf's flag table so callers can document them once on a shared
-// overview page.
+// overview page. The table of the arguments and flags that repeat on the page
+// comes last, so that the page starts with its commands.
 func WriteReferenceForGroups(w io.Writer, tree CommandTree, topLevelNames []string, globalFlags []FlagInfo) error {
 	if len(topLevelNames) == 0 {
 		return fmt.Errorf("topLevelNames must not be empty")
@@ -93,11 +95,11 @@ func WriteReferenceForGroups(w io.Writer, tree CommandTree, topLevelNames []stri
 	globalNames := flagNameSet(globalFlags)
 	rw := &referenceWriter{w: w}
 	common := collectCommonEntries(selected, globalNames)
+	rw.common = common.lookup
+	rw.commands(selected, globalNames)
 	if len(common.ordered) > 0 {
 		rw.commonEntries(common.ordered)
 	}
-	rw.common = common.lookup
-	rw.commands(selected, globalNames)
 	return rw.err
 }
 
@@ -118,13 +120,16 @@ func commandOf(c CommandInfo) string {
 	return c.Usage
 }
 
-type commonEntry struct {
+// referenceRow is one row of a table of arguments or flags.
+type referenceRow struct {
 	label string
 	help  string
+	// group is the section of the command's help that lists the flag, or "".
+	group string
 }
 
 type commonEntrySet struct {
-	ordered []commonEntry
+	ordered []referenceRow
 	lookup  map[string]string // "arg:<name>" or "flag:<names>" -> exact help string lifted
 }
 
@@ -135,7 +140,7 @@ const (
 
 // collectCommonEntries lifts long argument and flag descriptions that repeat
 // verbatim at least commonMinOccurrences times on one reference page into a
-// single shared table at the top of that page.
+// single shared section at the end of that page.
 func collectCommonEntries(cmds []CommandInfo, globalNames map[string]bool) commonEntrySet {
 	type countKey struct {
 		slot string
@@ -143,9 +148,10 @@ func collectCommonEntries(cmds []CommandInfo, globalNames map[string]bool) commo
 	}
 	counts := map[countKey]int{}
 	labels := map[countKey]string{}
+	groups := map[countKey]string{}
 	var order []countKey
 
-	record := func(slot, label, fallbackLabel, help string) {
+	record := func(slot, label, fallbackLabel, help, group string) {
 		if len(help) < commonMinHelpLen {
 			return
 		}
@@ -153,6 +159,7 @@ func collectCommonEntries(cmds []CommandInfo, globalNames map[string]bool) commo
 		if counts[k] == 0 {
 			order = append(order, k)
 			labels[k] = label
+			groups[k] = group
 		} else if labels[k] != label {
 			labels[k] = fallbackLabel
 		}
@@ -165,7 +172,7 @@ func collectCommonEntries(cmds []CommandInfo, globalNames map[string]bool) commo
 		}
 		for _, a := range c.Args {
 			if a.Help != "" {
-				record("arg:"+a.Name, a.Usage(), "<"+a.Name+">", a.Help)
+				record("arg:"+a.Name, a.Usage(), "<"+a.Name+">", a.Help, "")
 			}
 		}
 		for _, f := range c.Flags {
@@ -173,7 +180,7 @@ func collectCommonEntries(cmds []CommandInfo, globalNames map[string]bool) commo
 				continue
 			}
 			names := f.Names()
-			record("flag:"+names, names, names, f.Text())
+			record("flag:"+names, names, names, f.Text(), f.Group)
 		}
 	}
 
@@ -197,7 +204,7 @@ func collectCommonEntries(cmds []CommandInfo, globalNames map[string]bool) commo
 			continue
 		}
 		seenSlot[k.slot] = true
-		out.ordered = append(out.ordered, commonEntry{label: labels[k], help: k.help})
+		out.ordered = append(out.ordered, referenceRow{label: labels[k], help: k.help, group: groups[k]})
 		out.lookup[k.slot] = k.help
 	}
 	return out
@@ -209,14 +216,46 @@ type referenceWriter struct {
 	common map[string]string
 }
 
-func (rw *referenceWriter) commonEntries(entries []commonEntry) {
+func (rw *referenceWriter) commonEntries(entries []referenceRow) {
 	rw.printf("## Common arguments and flags\n\n")
-	rw.printf("These selectors and flags repeat across commands on this page.\n\n")
-	rw.printf("| Selector / Flag | Description |\n|---|---|\n")
-	for _, e := range entries {
-		rw.printf("| `%s` | %s |\n", e.label, escapeCell(e.help))
+	rw.printf("Several commands on this page take these arguments and flags. The section of each command lists the ones that it takes.\n\n")
+	rw.groupedTable("Argument or flag", entries)
+}
+
+// groupedTableMinRows is the number of rows from which a table reads better in
+// groups. A shorter table stays whole.
+const groupedTableMinRows = 8
+
+// groupedTable writes rows as one table for each group: first the rows
+// without a group, then each group in the order of its first row, as the help
+// of a command lists its flags. A short table, or a table of one group, stays
+// one table without a label.
+func (rw *referenceWriter) groupedTable(header string, rows []referenceRow) {
+	byGroup := map[string][]referenceRow{}
+	order := []string{""}
+	whole := len(rows) < groupedTableMinRows
+	for _, row := range rows {
+		if whole {
+			row.group = ""
+		}
+		if row.group != "" && len(byGroup[row.group]) == 0 {
+			order = append(order, row.group)
+		}
+		byGroup[row.group] = append(byGroup[row.group], row)
 	}
-	rw.printf("\n")
+	for _, group := range order {
+		if len(byGroup[group]) == 0 {
+			continue
+		}
+		if group != "" && len(byGroup) > 1 {
+			rw.printf("**%s**\n\n", escapeProse(group))
+		}
+		rw.printf("| %s | Description |\n|---|---|\n", header)
+		for _, row := range byGroup[group] {
+			rw.printf("| `%s` | %s |\n", row.label, escapeCell(row.help))
+		}
+		rw.printf("\n")
+	}
 }
 
 func (rw *referenceWriter) printf(format string, args ...any) {
@@ -244,7 +283,7 @@ func headingLevel(path string) string {
 }
 
 func (rw *referenceWriter) group(c CommandInfo) {
-	rw.printf("%s `%s`\n\n%s.\n\n", headingLevel(c.Path), commandOf(c), escapeProse(c.Summary))
+	rw.printf("%s `%s`\n\n%s.\n\n", headingLevel(c.Path), commandOf(c), formatInline(c.Summary))
 	if len(c.Aliases) > 0 {
 		rw.printf("Aliases: %s.\n\n", formatCodeList(c.Aliases))
 	}
@@ -366,11 +405,11 @@ func formatFlagLabel(f FlagInfo) string {
 }
 
 func (rw *referenceWriter) flagTable(flags []FlagInfo) {
-	rw.printf("| Flag | Description |\n|---|---|\n")
-	for _, f := range flags {
-		rw.printf("| `%s` | %s |\n", f.Names(), escapeCell(f.Text()))
+	rows := make([]referenceRow, len(flags))
+	for i, f := range flags {
+		rows[i] = referenceRow{label: f.Names(), help: f.Text(), group: f.Group}
 	}
-	rw.printf("\n")
+	rw.groupedTable("Flag", rows)
 }
 
 // formatProse reflows terminal-wrapped --help descriptions into clean Markdown:
@@ -427,7 +466,7 @@ func formatProse(s string) string {
 		}
 	}
 	flush()
-	return backtickFlags(escapeProse(strings.Join(blocks, "\n\n")))
+	return formatInline(strings.Join(blocks, "\n\n"))
 }
 
 var (
@@ -445,7 +484,44 @@ func escapeProse(s string) string {
 // escapeCell escapes text for one cell of a Markdown table, where a pipe
 // ends the cell and a line break ends the row.
 func escapeCell(s string) string {
-	return backtickFlags(cellEscaper.Replace(proseEscaper.Replace(s)))
+	return cellEscaper.Replace(formatInline(s))
+}
+
+// quotedCommand matches a command line that a help text quotes: a line that
+// starts with the binary, such as "leapmux agent list", or a subcommand with a
+// flag, such as "agent get --options". Help text uses quotes, because a terminal
+// shows no code spans.
+var quotedCommand = regexp.MustCompile(`"((?:(?:leapmux|lmx) |[a-z][a-z -]*--)[^"` + "`" + `\n]+)"`)
+
+// formatInline turns one block of help text into inline Markdown. A quoted
+// command and a bare flag become code spans. The text outside the code spans is
+// escaped, and a code span keeps its characters, because Markdown shows them as
+// they are.
+func formatInline(s string) string {
+	s = quotedCommand.ReplaceAllString(s, "`$1`")
+	var b strings.Builder
+	b.Grow(len(s) + 8)
+	text := 0
+	for i := 0; i < len(s); {
+		if s[i] != '`' {
+			i++
+			continue
+		}
+		ticks := 1
+		for i+ticks < len(s) && s[i+ticks] == '`' {
+			ticks++
+		}
+		end := findClosingBackticks(s, i+ticks, ticks)
+		if end < 0 {
+			i += ticks
+			continue
+		}
+		b.WriteString(backtickFlags(escapeProse(s[text:i])))
+		b.WriteString(s[i:end])
+		text, i = end, end
+	}
+	b.WriteString(backtickFlags(escapeProse(s[text:])))
+	return b.String()
 }
 
 // backtickFlags wraps bare long CLI flag tokens (such as --wait or

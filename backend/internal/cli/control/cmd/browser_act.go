@@ -717,8 +717,12 @@ func newBrowserHandoffLeaf() *cobra.Command {
 handoff gives the user control and shows the message in the Browser tab. Use
 it for sign-ins and CAPTCHAs. Until the user hands the tab back, commands
 that drive the page fail with exit code 5. You can still inspect and record
-the page if you have access. Requests made during and briefly after user
-control still show their metadata, with bodies and header values withheld.
+the page if you have access.
+
+The network inspector redacts the values of the Cookie, Set-Cookie,
+Authorization, and Proxy-Authorization headers. It does not redact the bodies
+of requests and responses, so "leapmux browser network show --bodies" can save
+a password that the page sent. Do not read the bodies of a sign-in.
 
 With --wait, handoff waits until the user hands the tab back, up to --timeout.
 When the timeout passes first, it exits with code 6, and the user still

@@ -7,73 +7,84 @@ argument-hint: "<question, setup goal, or troubleshooting issue>"
 
 # LeapMux Help & Troubleshooting
 
-Help the user understand, configure, or troubleshoot LeapMux using authoritative live documentation and read-only diagnostics.
+Answer the question of the user from the present documentation, or find out why something does not work. Look, and change nothing.
 
-For artifact questions, use the [Interactive Artifacts guide](https://leapmux.dev/docs/using/interactive-artifacts/index.md), the [artifact command reference](https://leapmux.dev/docs/reference/commands/artifacts/index.md), and [artifact troubleshooting](https://leapmux.dev/docs/reference/troubleshooting/artifacts/index.md). In the affected agent, check whether `LEAPMUX_CONTROL_SOCK` is set and run `leapmux artifact --help`. Keep the checks read-only.
+## 1. Read the documentation first
 
-## 1. Ground Answers in Live Docs First
+LeapMux changes quickly, so do not answer from memory.
 
-Never answer LeapMux feature, config, or CLI questions from stale memory:
+1. Fetch `https://leapmux.dev/llms.txt`. It lists every page, with a Markdown address that ends in `/index.md`.
+2. Fetch the pages that match the question. Start with these when something is wrong:
 
-1. Fetch `https://leapmux.dev/llms.txt` to discover the current documentation index and per-page Markdown endpoints (`/docs/.../index.md`).
-2. Fetch the specific `/docs/.../index.md` page(s) matching the user's question.
-3. **Offline fallback:** If `https://leapmux.dev/llms.txt` is unreachable (air-gapped host or no-network sandbox), fall back immediately to `leapmux guide`, `leapmux commands --compact --json`, and `leapmux <group> --help` bundled in the CLI binary.
-4. Answer the user directly with concrete steps or commands — do not deflect by telling them to go read the docs.
+   | The problem is in | Page |
+   |---|---|
+   | LeapMux Desktop | `https://leapmux.dev/docs/troubleshooting/desktop-app/index.md` |
+   | An agent or a terminal | `https://leapmux.dev/docs/troubleshooting/agents-and-terminals/index.md` |
+   | Another machine or the network | `https://leapmux.dev/docs/troubleshooting/workers-and-network/index.md` |
+   | Sign-in, accounts, or data | `https://leapmux.dev/docs/troubleshooting/auth-and-data/index.md` |
+   | A service or a container | `https://leapmux.dev/docs/troubleshooting/services-and-containers/index.md` |
+   | An artifact | `https://leapmux.dev/docs/troubleshooting/artifacts/index.md` |
 
-## 2. Establish Topology Before Diagnosing
+3. Answer with the steps or the commands. Do not only send the user to a page.
 
-LeapMux separates three roles that may live on different machines:
+Without a network connection, use the texts in the program: `leapmux guide`, `leapmux commands --compact --json`, and `leapmux <command> --help`.
 
-- **Client:** Web browser, Desktop app, or `leapmux` CLI
-- **Hub:** Local solo/dev Hub or remote Hub server (zero-knowledge relay)
-- **Worker(s):** Machine(s) hosting workspaces, terminals, files, and coding-agent CLIs
+## 2. Find the machine that has the problem
 
-Clarify which machine has the symptom before running commands so you never check the Client's shell `PATH` or logs when the issue is on a remote Worker.
+LeapMux has three parts, and each can run on its own machine:
 
-## 3. Run Minimal Read-Only Diagnostics
+- **Frontend:** the web browser, LeapMux Desktop, or the `leapmux` command. It shows the interface.
+- **Hub:** the server that signs users in, stores the workspace layout and the account data, and relays encrypted traffic between the other two. It cannot read terminal output, files, chats, or the titles of tabs. It sees the accounts, the titles of workspaces, their layout, and which Workers are online. End-to-end encryption does not protect against a Hub that somebody took over.
+- **Worker:** the program on each machine that runs the agents and the terminals and holds the files.
 
-When troubleshooting a live setup, start with read-only checks:
+LeapMux Desktop in solo mode and `leapmux up` run all three on one computer.
+
+Ask on which machine the problem appears. When an agent is missing on another machine, the `PATH` and the logs of this machine tell nothing.
+
+## 3. Look, without a change
 
 ```sh
 leapmux version
-leapmux context show
 leapmux whoami --json
+leapmux context show
 leapmux doctor
 leapmux worker list
 leapmux agent providers
 ```
 
-Compare CLI, Hub, and Worker versions when flags or RPCs fail unexpectedly. Then match the symptom:
+`leapmux doctor` checks the local services only on the machine where you run it. In LeapMux Desktop without a CLI, use the pages of step 1.
 
 | Symptom | First Read-Only Checks | What to Verify |
 |---|---|---|
-| CLI cannot connect / auth failure | `leapmux whoami --json`, `leapmux context show`, `leapmux doctor` | Inside a tab (`$LEAPMUX_CONTROL_SOCK`) vs. outside (`--hub`, `$LEAPMUX_HUB`, stored credentials) |
-| Remote Worker offline or missing | `leapmux worker list`, `leapmux doctor` | Online status, Worker ID/name, version mismatch with Hub/CLI |
-| Coding agent provider missing or unavailable | `leapmux agent providers` | Which providers the target Worker detected under its service `PATH` |
-| Agent stuck or waiting unexpectedly | `leapmux agent list` (or `leapmux agent get <agent>`), `leapmux agent requests <agent>`, `leapmux agent messages <agent> --limit 5 --markdown` | Check for ready requests even while the agent is working or idle. |
-| Skills missing or drifted on a Worker | `leapmux skill status`, `leapmux skill diff`, or `leapmux skill status --worker <worker>` | Target directory (`~/.agents/skills`, `~/.claude/skills`, etc.) and `modified`/`outdated` state |
-| Artifact publication is unavailable | Check whether `LEAPMUX_CONTROL_SOCK` is set in the affected agent, then run `leapmux artifact --help`. | The agent uses the current launch's CLI and scoped socket during its active turn. Check the tool result for a permission refusal. |
-| Invalid CSV or TSV, unavailable revision, or static HTML preview | Read the viewer's diagnostic and open [artifact troubleshooting](https://leapmux.dev/docs/reference/troubleshooting/artifacts/index.md). | Match the displayed error to the input format, the saved version and its source, or the preview profile. |
-| Overlap coverage incomplete | `leapmux worktree list` and `leapmux worker list` | Check the selected repository, missing checkouts and whether the pinned base moved. A gap loses intermediate changes. |
-| Verification stale, interrupted or unknown | `leapmux worktree status --worker id:<source-worker-id> <id> --json` | Compare snapshot ID, freshness, target outcomes and cleanup. Never relaunch as a diagnostic. |
-| Remote command failed | `leapmux worker exec --help` and the existing status receipt | Check worker:exec, the argument delimiter and whether the child or transport returned the status. |
-| Upload refused or disconnected | `leapmux file stat <remote-destination> --worker <worker>` | Check `file:write` and whether the exact Worker destination exists. |
-| Download refused or disconnected | `leapmux file stat <remote-source> --worker <worker>` and local `ls -ld -- <destination>` or `Get-Item -LiteralPath <destination>` | Check `file:read` and the Worker source. Inspect the destination on the machine running the CLI when it is a path. |
-| Version skew between CLI and Hub/Worker | `leapmux version` | Compare against Hub/Worker build version |
+| The CLI does not connect or sign in | `leapmux whoami --json`, `leapmux context show` | Is `$LEAPMUX_CONTROL_SOCK` set (inside a tab)? If not, which Hub does the CLI use? |
+| Another machine is offline or missing | `leapmux worker list` | Its status, its name, and its version |
+| An agent is not in the list | `leapmux agent providers --worker <worker>` | The Worker finds an agent on the `PATH` of its service, which can differ from the `PATH` of a shell. |
+| An agent does not continue | `leapmux agent get <agent>`, `leapmux agent requests <agent>`, `leapmux agent queue list <agent>` | A request without an answer, or a paused queue |
+| A skill is missing or old | `leapmux skill status`, `leapmux skill diff` | The directory, and the state `modified` or `outdated` |
+| A flag or a call is unknown | `leapmux version` | The versions of the CLI, the Hub, and the Worker differ. |
+| An artifact does not publish | `leapmux artifact --help` | The command runs in a tab, during the turn of the agent. |
+| An artifact shows an error | The message in the viewer | Its input, its version, or the supported HTML |
+| An overlap check is not complete | `leapmux worktree list` | A checkout is missing, or the base branch moved. |
+| A verification run is stale or unknown | `leapmux worktree status --worker id:<worker> <run> --json` | The snapshot, the result of each Worker, and the cleanup. Do not start the run again. |
+| A remote command failed | `leapmux worker exec --help`, and the status file of the command | Who returned the exit code: the program or LeapMux |
+| An upload failed | `leapmux file stat <remote-destination> --worker <worker>` | The permission `file:write`, and a destination that exists already |
+| A download failed | `leapmux file stat <remote-source> --worker <worker>`, and the local destination | The permission `file:read`, and a local file that exists already |
 
-## 4. Strict Safety & Privacy Guardrails
+## 4. Protect the user
 
-- **Never mutate without explicit user consent.** Do not edit config files, change credentials (`leapmux auth`), alter settings, open tunnels, or restart a Hub or Worker unless the user explicitly asks you to.
-- **Warn before restarting the local Worker.** Restarting the Worker hosting your current tab terminates the diagnosing agent session.
-- **Redact secrets before displaying or sharing output.** Strip bearer tokens, session cookies, private keys, recovery codes, and internal hostnames before pasting logs or drafting a GitHub issue (`https://github.com/leapmux/leapmux/issues`).
+- **Change nothing without the consent of the user.** This includes config files, sign-ins, settings, tunnels, and a restart of a Hub, a Worker, or an agent.
+- **Warn before a restart of your own Worker.** It ends your session, and the turns of all agents on that machine.
+- **Remove secrets from everything that you show or share:** tokens, cookies, private keys, recovery codes, and internal host names.
 
-Before you suggest that the user open an issue, help prepare a minimal redacted summary:
+## 5. Prepare a report
+
+When you find a defect, offer the user a text for `https://github.com/leapmux/leapmux/issues`. Do not send it yourself.
 
 ```markdown
-- LeapMux CLI / Hub / Worker versions: `<output of leapmux version>`
-- Topology: `<Solo Desktop | Self-hosted Hub + Remote Worker | CLI>`
-- OS & shell (Client + Worker): `<os / arch>`
-- Exact command or UI step: `<redacted command>`
-- Observed behavior & exit code: `<redacted error>`
-- Expected behavior: `<expected outcome>`
+- LeapMux versions (CLI, Hub, Worker): `<output of leapmux version>`
+- Setup: `<LeapMux Desktop in solo mode | leapmux up | own Hub with Workers>`
+- Operating system of each machine: `<name, version, CPU>`
+- Command or steps in the app: `<without secrets>`
+- Observed behavior: `<the exact message and the exit code>`
+- Expected behavior: `<what should happen>`
 ```

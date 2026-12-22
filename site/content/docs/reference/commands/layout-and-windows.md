@@ -9,17 +9,7 @@ weight: 5
      go test ./cmd/leapmux -run TestControlReference_IsCurrent -update-golden
      in backend/. -->
 
-Every command on this page also takes the [flags of every command](/docs/reference/commands/#flags-of-every-command). See [CLI Guide](/docs/using/cli-guide/) for target selection, output formatting, and authentication.
-
-## Common arguments and flags
-
-These selectors and flags repeat across commands on this page.
-
-| Selector / Flag | Description |
-|---|---|
-| `<tile>` | A tile id, a unique prefix of 4 or more characters of one, "id:&lt;id&gt;" for an id or id prefix, or "self" for the tile of the tab that runs this command. |
-| `--allow-busy` | close even if work is in progress or the Worker cannot verify the tab's activity |
-| `<workspace>` | A workspace id, a unique prefix of 4 or more characters of one, "id:&lt;id&gt;" for an id or id prefix, "title:&lt;title&gt;" or a bare case-insensitive title, or "self" for the workspace of the tab that runs this command. |
+The commands on this page also take the [flags of every command](/docs/reference/commands/#flags-of-every-command). [Use the Command Line](/docs/cli/cli-guide/) explains how to sign in, select a target, and read the output.
 
 ## `leapmux tile`
 
@@ -371,3 +361,13 @@ _Common: `[workspace]` (see [common arguments and flags](#common-arguments-and-f
 ```sh
 leapmux layout watch --json
 ```
+
+## Common arguments and flags
+
+Several commands on this page take these arguments and flags. The section of each command lists the ones that it takes.
+
+| Argument or flag | Description |
+|---|---|
+| `<tile>` | A tile id, a unique prefix of 4 or more characters of one, "id:&lt;id&gt;" for an id or id prefix, or "self" for the tile of the tab that runs this command. |
+| `--allow-busy` | close even if work is in progress or the Worker cannot verify the tab's activity |
+| `<workspace>` | A workspace id, a unique prefix of 4 or more characters of one, "id:&lt;id&gt;" for an id or id prefix, "title:&lt;title&gt;" or a bare case-insensitive title, or "self" for the workspace of the tab that runs this command. |

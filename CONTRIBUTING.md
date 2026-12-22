@@ -5,6 +5,8 @@ This guide covers building, developing, testing, and maintaining LeapMux from so
 > **Contribution policy:** LeapMux does not accept external code contributions yet. The project uses the Functional Source License (`FSL-1.1-ALv2`), which converts to Apache 2.0 two years after each release. That conversion requires the maintainers to hold the rights to every line of code. Until a Contributor License Agreement (CLA) is in place, please [open an issue](https://github.com/leapmux/leapmux/issues) instead of a pull request — include a plan from a frontier model if possible.
 >
 > **AI coding agents:** Read [AGENTS.md](AGENTS.md) alongside this guide for agent-specific verification and workflow rules.
+>
+> **Maintainers:** [MAINTAINING.md](MAINTAINING.md) covers the CI matrix, the build caches, Renovate, and the release credentials.
 
 ## Table of Contents
 
@@ -47,11 +49,7 @@ This guide covers building, developing, testing, and maintaining LeapMux from so
   - [Frontend Testing Conventions (Vitest)](#frontend-testing-conventions-vitest)
   - [End-to-End Testing (Playwright)](#end-to-end-testing-playwright)
   - [Coding Agent Feature Matrix](#coding-agent-feature-matrix)
-- [CI, Caching & Maintainer Operations](#ci-caching--maintainer-operations)
-  - [CI Matrix & Native Service Tests](#ci-matrix--native-service-tests)
-  - [Build Cache Snapshots](#build-cache-snapshots)
-  - [Dependency Updates with Renovate](#dependency-updates-with-renovate)
-  - [GitHub Issues, Pull Requests & Labels](#github-issues-pull-requests--labels)
+- [GitHub Issues, Pull Requests & Labels](#github-issues-pull-requests--labels)
 
 ---
 
@@ -210,7 +208,7 @@ The Worker's `--encryption-mode` defaults to `post-quantum`, the only supported 
 - The Worker's SLH-DSA-SHAKE-256f signature authenticates the transcript, including the selected `EncryptionMode` ID.
 - The client requests an in-band rekey after one hour or at the soft nonce limit to rotate transport keys without dropping the channel.
 
-Wire formats live in [`proto/leapmux/v1/`](proto/leapmux/v1/). Shared cross-language constants live once in [`contracts/`](contracts/) and generate into Go, TypeScript, and Rust. For the full deployment architecture and threat model, see [Concepts](https://leapmux.dev/docs/getting-started/concepts/), [Security & Authentication](https://leapmux.dev/docs/admin/security-and-auth/), and the [Cryptography Operator Guide](https://leapmux.dev/docs/admin/cryptography/).
+Wire formats live in [`proto/leapmux/v1/`](proto/leapmux/v1/). Shared cross-language constants live once in [`contracts/`](contracts/) and generate into Go, TypeScript, and Rust. For the full deployment architecture and threat model, see [How LeapMux Works](https://leapmux.dev/docs/getting-started/how-it-works/), [Trust Model](https://leapmux.dev/docs/security/trust-model/), and [Cryptography](https://leapmux.dev/docs/security/cryptography/).
 
 ### Project Structure
 
@@ -321,7 +319,7 @@ After editing `versions.env`, run `task sync-versions`. When adding a new versio
 
 Always use `task` (`Taskfile.yaml`) targets instead of invoking underlying tools directly, and use `bun` (`bun.lock`) as the JavaScript package manager.
 
-**Warning: Run only one `task` pipeline at a time.** Any pipeline that runs `prepare-backend` deletes `backend/internal/hub/generated/frontend/public` and copies `frontend/.output/public` into it non-atomically. Running a second pipeline concurrently tests a half-copied tree and produces ~17 misleading failures in `TestPolicy`, `TestResolveFrontend`, and siblings (`does not contain "'sha256-"`), because `hub` and `internal/hub/frontend` derive CSP hashes from the inline `<script>` tags of the embedded `index.html`. Concurrent pipelines can also exhaust CPU/RAM and make tests appear to hang.
+**Warning: Run only one `task` pipeline at a time.** Any pipeline that runs `prepare-backend` copies `frontend/.output/public` into `backend/internal/hub/generated/frontend/public` file by file, and removes each file that has no source. The copy is not atomic. Running a second pipeline concurrently tests a half-copied tree and produces ~17 misleading failures in `TestPolicy`, `TestResolveFrontend`, and siblings (`does not contain "'sha256-"`), because `hub` and `internal/hub/frontend` derive CSP hashes from the inline `<script>` tags of the embedded `index.html`. Concurrent pipelines can also exhaust CPU/RAM and make tests appear to hang.
 
 ### Code Generation & Preparation
 
@@ -370,7 +368,7 @@ task run-desktop-dev    # Launch the unbundled debug desktop build
 
 - macOS: `.dmg`
 - Linux: `.AppImage` and `.deb`
-- Windows: `.msi` and `.exe`
+- Windows: `.msi`
 
 Clean build outputs and generated directories:
 
@@ -416,7 +414,7 @@ task generate-site-media -- transcript-navigation # Regenerate specific screensh
 task generate-site-media -- --list                # List all selectable media targets
 ```
 
-See [site/README.md](site/README.md) for the full site structure, media rules, and verification checks.
+See [site/README.md](site/README.md) for the full site structure, media rules, and verification checks. Read [site/WRITING.md](site/WRITING.md) before you add or change a page, a skill, or the output of `leapmux guide`: it holds the writing rules, the term list, and the page that owns each fact.
 
 ### Docker Images
 
@@ -436,7 +434,7 @@ Override the default platforms (`linux/amd64`, `linux/arm64`) and tag:
 task docker-build-alpine PLATFORM=linux/amd64 TAG=leapmux:dev
 ```
 
-Browser images run `leapmux daemon worker browser check --stray-traffic` as their final build step, so any browser that fails to start or emits unsolicited network traffic fails the image build. See the [Browser Tabs guide](https://leapmux.dev/docs/using/browser/) for usage.
+Browser images run `leapmux daemon worker browser check --stray-traffic` as their final build step, so any browser that fails to start or emits unsolicited network traffic fails the image build. See the [Browser Tabs guide](https://leapmux.dev/docs/workspace/browser/) for usage.
 
 After publishing every image variant, GitHub Actions deletes untagged versions from `ghcr.io/leapmux/leapmux` last updated more than seven days ago, preserving tagged versions and every manifest required by a tagged or recent version (up to 300 deletions per run, oldest first, stopping early if the GitHub API budget is reached).
 
@@ -583,7 +581,7 @@ Design rules:
 
 - **Read from contracts; never duplicate literals.** Edit the contract JSON and run `task generate-contracts` (plus `task generate-notice` when `NOTICE.html` changes). Frontend modules import `~/generated/contracts/design-tokens`; Go OAuth pages splice `contracts.OAuthPagePaletteCSS` and `contracts.OAuthPageDesignTokensCSS`; `site/assets/css/theme-tokens.css` reads both contracts mounted by `site/hugo.yaml`.
 - **Radius ladder:** `--radius-small` (`2px`: inline code, checkboxes, tight tags), `--radius-medium` (`4px`: inputs, buttons, tabs, toolbars, code blocks, alerts), `--radius-pill` (`5px`: inset pill rows in menus, pickers, sidebars, trees, and nav lists), `--radius-large` (`8px`: cards, dialogs, floating windows), `--radius-overlay` (`10px`: frosted floating overlay shells), `--radius-full` (`9999px`: status dots, pills). Reserve `--lm-radius-showcase` (`12px`) for website showcase frames only.
-- **Flat controls, frosted overlays, and elevation hierarchy:** Keep buttons flat (no 3-sided bevel, no `:active` translate shift) and in-flow cards (`.card:not([popover])`) shadow-free (`1px` border only). Give all floating overlay surfaces — menus (`popoverMenuClamp`), floating cards (`popoverCard`, `floatingCardSurface`), tooltips (`Tooltip`), chat outline/rail lens, selection quote popover, and toasts — the shared frosted translucent surface (`--overlay-surface`, `--overlay-backdrop`, `--overlay-border`, `--overlay-shadow`, `--radius-overlay`) so every overlay adapts across all 31 UI themes. Keep modal `<dialog>` panels, sidebars, and main panes opaque. Reserve `--shadow-medium` and `--shadow-large` for floating surfaces, using warm `--foreground`-tinted shadows in light mode and black shadows in dark mode. Text inputs use a `2px` focus halo (`--ring` / `--danger`).
+- **Flat controls, frosted overlays, and elevation hierarchy:** Keep buttons flat (no 3-sided bevel, no `:active` translate shift) and in-flow cards (`.card:not([popover])`) shadow-free (`1px` border only). Give all floating overlay surfaces — menus (`popoverMenuClamp`), floating cards (`popoverCard`, `floatingCardSurface`), tooltips (`Tooltip`), chat outline/rail lens, selection quote popover, and toasts — the shared frosted translucent surface (`--overlay-surface`, `--overlay-backdrop`, `--overlay-border`, `--overlay-shadow`, `--radius-overlay`) so every overlay adapts across all 31 theme variants. Keep modal `<dialog>` panels, sidebars, and main panes opaque. Reserve `--shadow-medium` and `--shadow-large` for floating surfaces, using warm `--foreground`-tinted shadows in light mode and black shadows in dark mode. Text inputs use a `2px` focus halo (`--ring` / `--danger`).
 - **Grouped sections and cards (no bordered `<fieldset>`/`<legend>`):** Never draw a Windows-style notched group box by putting a visible border on `<fieldset>` with a `<legend>` label sitting on the top border. Group related items in dialogs and panels with either:
   - an in-flow flat card (`1px solid var(--border)`, `var(--card)` surface, `var(--radius-large)` or `var(--radius-medium)` radius, shadow-free) with an internal header row (`cardHeader` pattern, as in `WorkerSetupPanel.css.ts`) and `role="group"` + `aria-labelledby` when a group accessible name is needed; or
   - a plain `<section>` headed by an `overlineProperties` (`~/styles/shared.css`) label above the content.
@@ -716,7 +714,7 @@ Passing explicit selectors to `test-frontend`, `test-backend`, `test-desktop`, o
 - **Support `testing.Short()` for slow external-process suites.** Real Chromium (`browsertest.Executable` / `testBrowserExecutable`), multi-shell matrices (`internal/util/shellwrap`), Docker containers (`testutil.RequireDocker`), and real SSH bootstrap E2E (`cmd/leapmux`) skip under `go test -short` unless forced by CI environment variables (`LEAPMUX_TEST_REQUIRE_BROWSER=1`, `LEAPMUX_REQUIRE_PROFILE_SHELLS`, `LEAPMUX_TEST_SKIP_DOCKER=0`). Default `go test` and CI run everything; local iteration can use `task test-backend-fast -- -short <pkgs>`.
 - **Inject what ends a transient state; never size a window with a sleep.** Real sleeps flake under load (for example, Windows rounds timer sleeps up to ~15.6 ms, and loaded macOS runners overrun 5 ms backoffs). Inject a `quartz.Clock` (`quartz.NewReal()` in production) controlled through `internal/util/testutil` (`NewQuartzMock`, `DeadlineContext`, `WaitForTimer`), or use an explicit synchronization gate. For unasserted waits on real external work (such as starting a process or shell), use `testutil.WallClockContext` (30 s), never `DeadlineContext` (10 s, which guards only against deadlocks).
 - **Write test executables through `testutil.WriteExecutable`**, never plain `os.WriteFile`: a fork in a parallel test inherits the open file descriptor and causes random `text file busy` errors. `TestEveryExecutableGoesThroughWriteExecutable` enforces this.
-- **Do not assume `exec.Cmd.Start` makes `/proc/<pid>/cmdline` readable immediately.** Wait for the child process to emit a readiness line, as `orphanRuntime` and `startStandInDaemon` do.
+- **Do not assume `exec.Cmd.Start` makes `/proc/<pid>/cmdline` readable immediately.** Wait for the child process to emit a readiness line.
 - **Pin Git repo config in tests that run `git init`.** Set `core.fsmonitor false`, `gc.auto 0`, and `maintenance.auto false` in the repository's local config (not via `-c`), because a global `core.fsmonitor=true` spawns a background daemon that writes into `.git/` and races `t.TempDir` cleanup. `testutil.NewGitRepo` sets these; any new helper must too.
 - **Postgres and MySQL store tests require Docker.** Run affected subtests with:
 
@@ -819,142 +817,7 @@ Rules:
 
 ---
 
-## CI, Caching & Maintainer Operations
-
-### CI Matrix & Native Service Tests
-
-- **Linux amd64** runs the complete validation pipeline: Go tests, full Vitest frontend suite, repository script tests, JSON Schema validation, Go lint/vet across all three OS targets, and native build.
-- **Linux arm64** runs `task test-native-linux` (native tests plus cross-OS Go lint/vet) and the full native build.
-- **macOS and Windows** run `task test-native` and the full native build.
-
-`task test-native` runs:
-
-- Go backend tests without Docker (`LEAPMUX_TEST_SKIP_DOCKER=1`)
-- Go desktop sidecar tests
-- Rust desktop tests and Clippy for the host platform
-- Frontend script and E2E helper tests (including native process and filesystem tests)
-- Cache snapshot tests against the host's real toolchains (`task test-cache-native`)
-
-**Native OS service tests (`task test-cli-services`):** Every PR update and push to `main` verifies `enable`, `status`, and repeated `disable` across Hub, Worker, Solo, and Dev using the built CLI, plus starting and stopping Solo through the OS service manager and verifying local control access restrictions. Boot cases run on every platform; login cases run on macOS (fails if the GUI domain is unavailable), Windows, and Linux with an active graphical session.
-
-Ordinary `go test` runs skip native service installation unless a disposable-account fixture is provided (no Go build tag is needed). `task test-cli-services` requires that fixture so CI cannot silently skip verification if fixture setup fails. CI creates and removes a private disposable account (refusing workstation or self-hosted execution; on Windows it resets only the disposable runner account password in the session credential store).
-
-**CI test-result archives:** Passing and failed runs upload a compressed `test-results-*.tar.gz` archive (retained 7 days under **Artifacts**) identified by job, OS, architecture, matrix index, and attempt. Commands record console logs, exit codes, and JUnit reports (Go, Vitest, Bun; console logs for Rust) under `.tmp/test-results/`, plus any Playwright reports, traces, attachments, and launcher logs.
-
-### Build Cache Snapshots
-
-CI caches restore through one policy registry in `scripts/cache-policy.mjs`. Every archive key embeds a snapshot generation so archives from an older retention policy never restore. Core invariants:
-
-- A writer that misses its exact key starts from empty owned roots and never inherits a fallback snapshot.
-- A reader may restore a fallback snapshot from the current generation, but cannot save the resulting directory.
-- An unusable exact hit rebuilds locally without overwriting the occupied archive key or pruning older archives.
-- Dependency archives populate an isolated empty directory from current declarations so obsolete dependencies cannot leak in.
-- Compiled archives trim before publication (for example, the Rust rule retains per-profile dependency outputs and required metadata while dropping app binaries, bundles, and incremental data).
-- Any build, test, trim, or export failure blocks saving; a capacity skip reports `skipped-capacity`, saves nothing, and prunes nothing remotely.
-- The remote pruner deletes older archives only after verifying the replacement archive under the exact key and branch.
-
-Local cache verification targets:
-
-```bash
-task test-cache-native  # Snapshot tests against this machine's real toolchains
-task test-cache-linux   # APT selection against real installed-package metadata on Linux
-task test-docker-cache  # Prove Docker cache export/restore avoids recompilation (needs Docker; writes logs to .tmp/docker-cache-check-reports/)
-```
-
-### Dependency Updates with Renovate
-
-The Renovate workflow runs every Friday at **03:17 Asia/Seoul** (GitHub may delay scheduled runs by a few hours; output is identical at any hour). `renovate.json` defines update groups, and each pin in `versions.env` gets its own branch.
-
-Update and security rules:
-
-- **Routine major updates** wait for approval in the Dependency Dashboard.
-- **Security fixes** (including majors) bypass dashboard approval once the patched version is at least two hours old. Within those two hours, artifact failures halt the run so immature fixes wait for the next run.
-- **Minimum release age (7 days):** Routine updates require every added dependency version to have a release timestamp at least seven days old. The `dependency-age` check rejects any PR adding a younger version in lockfiles (wait until the version ages out, then rerun). Renovate enforces this age while writing Bun and Cargo branches (Cargo uses a filtered local crates.io index); `dependency-age` also catches younger Go modules added by `go mod tidy` after PR creation.
-- **Security PR exceptions:** A security PR may add the advisory's patched version and exact pins it requires for a package reported by an open Dependabot alert in that lockfile (noted in PR comments). Workflow tag pins have no immutable publication timestamp, so inspect their release date manually before merging. A test ensures `versions.env` contains no pin matched by a Dependabot alert.
-- **Never auto-merges:** Renovate never approves or merges PRs; the `main` ruleset governs reviews and checks.
-
-**Dashboard, PR comments, and Dependabot alerts:**
-
-- Skipped updates and alerts appear under **Skipped Dependencies** in the Dependency Dashboard with reasons.
-- PR bodies hold the update table; warnings, advisories, and release notes go into bot-owned PR comments (`task publish-renovate-details -- --dry-run` previews comments from a publishing run; dry runs capture none).
-- Keep the GitHub dependency graph and Dependabot alerts enabled (read by `dependency-age` via `vulnerability-alerts: read`), and keep Dependabot's automatic security-update PRs disabled. See [Renovate's vulnerabilityAlerts docs](https://docs.renovatebot.com/configuration-options/#vulnerabilityalerts).
-
-**Pinned runtime:** `.github/renovate/` pins Renovate and its entire dependency tree. `task install-renovate` installs with `--frozen-lockfile --ignore-scripts` and compiles Renovate's RE2 native module on macOS and Linux (so `task lint`, `task test-scripts`, and `task test` require a C++ compiler and Python 3 for `node-gyp`). `.github/renovate/patches/` holds the Bun patches of that tree. The RE2 patch removes the macOS deployment target of 10.15 from RE2's `binding.gyp`, because the libc++ of the macOS SDK warns for each file that it compiles for a target below 11.0. RE2 then inherits the target from Node's `common.gypi`. When a patch key no longer matches the installed version, Bun only prints a warning and skips the patch, so `scripts/renovate-install.test.mjs` fails instead. Run Renovate targets with the Node.js and Bun versions from `versions.env`. Runs fail after 50 minutes or on unrecoverable errors and upload logs and timings as the `renovate-diagnostics` artifact.
-
-#### Credentials
-
-A repository administrator manages the GitHub App under the `leapmux` organization (homepage = repository URL, webhooks disabled, "Only on this account", installed **only** on `leapmux/leapmux`):
-
-| Permission | Access |
-|---|---|
-| Contents | Read and write |
-| Pull requests | Read and write |
-| Issues | Read and write |
-| Workflows | Read and write |
-| Commit statuses | Read and write |
-| Checks | Read-only |
-| Administration | Read-only |
-| Metadata | Read-only |
-| Dependabot alerts | Read-only |
-
-Grant no organization permission and no merge-queue permission. Keeping Administration read-only prevents the App from modifying rulesets.
-
-- `RENOVATE_APP_PRIVATE_KEY` (Actions secret) stores the App's private key.
-- `RENOVATE_APP_CLIENT_ID` (repository variable) stores the App's Client ID.
-- Never send private keys or tokens in chat or commit them. Dry runs use a read-only installation token; publishing runs read alerts with that token and then request a separate write token.
-
-The release workflow pushes version commits and tags using `RELEASE_ADMIN_TOKEN` in the `release-admin` environment (fine-grained PAT: resource owner `leapmux`, repository `leapmux/leapmux` only, Contents read/write, 90-day expiration). The environment restricts execution to `main` and requires approval by `trustin`. Rotate the token before expiry, and never dispatch a release to test Renovate.
-
-#### Protection, Suspension & Recovery
-
-The optional `Renovate review and CI` ruleset for `refs/heads/main` requires one review, dismisses stale approvals, requires approval of the latest push by another person, and requires the Linux, macOS, Windows, Docker, `dependency-age`, and `NOTICE` checks from GitHub Actions (app ID `15368`; list exact names with `task check-renovate-protection -- --print-ruleset`). Only repository administrators may bypass it.
-
-Audit the active ruleset snapshot (required because GitHub hides bypass actors from App tokens):
-
-```bash
-mkdir -p .tmp
-task snapshot-renovate-protection > .tmp/renovate-protection-snapshot.json
-GH_TOKEN="$(gh auth token)" RENOVATE_PROTECTION_SNAPSHOT="$(cat .tmp/renovate-protection-snapshot.json)" task check-renovate-protection
-```
-
-Two repository variables control execution:
-
-- `RENOVATE_ENABLED=true` — enables the Friday schedule (set `false` to suspend).
-- `RENOVATE_PUBLISH_READY=true` — permits publishing (set `false` to block manual publishing during repairs).
-
-To resume after a suspension:
-
-1. Dispatch a dry run:
-
-   ```bash
-   gh workflow run renovate.yaml --ref main -f mode=dry-run
-   ```
-
-2. Inspect the `renovate-diagnostics` artifact. The queue (including measured rebases) must finish within 40 minutes. Rebase benchmarking runs only when a Go workspace update is proposed; if `.tmp/renovate-rebase-benchmark.json` reports `skipped`, repeat after a Go update appears.
-3. Set `RENOVATE_PUBLISH_READY=true` and dispatch one publishing run (`-f mode=publish`).
-4. Verify the dashboard, PRs, and CI, then set `RENOVATE_ENABLED=true`.
-
-When an update fails, inspect the PR's artifact error and `renovate-diagnostics`, fix the dependency or generator, and rerun a dry run. For install patch failures, reuse `frontend/src/test-support/singletonInstalls.test.ts` for the frontend and `scripts/renovate-install.test.mjs` for Renovate's tree.
-
-#### Local Validation of Renovate Changes
-
-```bash
-task test-scripts
-task test-backend -- ./cmd/leapmux-dependency-imports
-task lint-renovate
-task renovate-extract
-```
-
-`task renovate-extract` writes `.tmp/renovate-inventory.json` offline without credentials. Before merging Renovate script changes, run a local read-only dry run against the live repository:
-
-```bash
-GH_TOKEN="$(gh auth token)" task prepare-renovate
-RENOVATE_TOKEN="$(gh auth token)" task renovate-dry-run
-```
-
-Always confirm `task test-scripts` passes when upgrading Renovate, because scripts rely on internals of the pinned CLI.
-
-### GitHub Issues, Pull Requests & Labels
+## GitHub Issues, Pull Requests & Labels
 
 Every issue and pull request should carry at least one **kind** label and one or more **`area:*`** labels (plus **`platform:*`** when OS- or form-factor-specific).
 
@@ -982,7 +845,7 @@ Every issue and pull request should carry at least one **kind** label and one or
   - `area:worker` — Worker daemon, supervisor, SSH hosts, tunnels, and Worker diagnostics
   - `area:hub` — Hub server, SQL state sync, database stores, channels, relay, and E2EE
   - `area:desktop` — Tauri desktop app, Solo mode, local Worker, and installers
-  - `area:cli` — Control CLI (`leapmux`), MCP server, shell completion, and headless workflows
+  - `area:cli` — Control CLI (`leapmux`), shell completion, and headless workflows
   - `area:devtools-skills` — built-in Agent Skills, Developer tools setup/repair UI, and onboarding
   - `area:auth` — authentication, OAuth/OIDC, passkeys, sessions, RBAC, and TOFU key pinning
   - `area:ci-build` — CI workflows, Taskfile build system, Docker/Homebrew packaging, and linting

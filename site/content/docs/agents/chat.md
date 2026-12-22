@@ -1,0 +1,124 @@
+---
+title: "Chat with an Agent"
+description: "Send messages and files to a coding agent, stop its turn, read its tool calls and diffs, follow its goals and subagents, and change its model or effort."
+type: docs
+weight: 2
+---
+
+This page shows how to send messages and files to an agent, how to stop it, how to read its work, and how to change its settings.
+
+{{< screenshot src="coding-agent-chat" alt="An agent tab with a diff of a Go file, a test command below it, an approval prompt with the buttons Deny and Allow above the composer, and the status bar with the branch, the model, the effort, and the mode" caption="An agent changed a file and now asks before it runs the tests." >}}
+
+## Send a message
+
+{{< tip-of-the-day >}}
+Paste a screenshot or drag files into the composer, and send with [[key:$mod+Enter]].
+{{< /tip-of-the-day >}}
+
+The composer is the message box below the chat. Type your message, and press `⌘Enter` / `Ctrl+Enter` or click **Send**. The agent starts a turn: the work from your message to its last reply.
+
+- The composer formats Markdown while you type, such as `**bold**`, lists, and code blocks. `Enter` starts a new line.
+- To send with `Enter` alone, open the **+** menu of the composer and turn off **Send with ⌘⏎** (**Send with Ctrl+⏎** on Windows and Linux). [Keyboard Shortcuts](/docs/preferences/keyboard-shortcuts/) lists all keys of the composer.
+- A message that starts with `/` runs a command of the agent. Two commands work in every agent: `/clear` starts a new session in the same tab with an empty context, and `/compact` asks the agent to summarize the conversation to free context. The chat keeps the earlier messages.
+
+You can also send a message while the agent works. [Queue, Schedule, and Steer Messages](/docs/agents/input-queue/) explains when the agent reads it.
+
+## Attach files
+
+Use one of these ways:
+
+- Open the **+** menu, and choose **Attach file…**.
+- Paste an image or a file into the composer.
+- Drag files onto the chat.
+
+The text and the files of one message can have at most 10 MiB together, and at most 100 files. An agent can have a smaller limit. LeapMux tells you when the agent cannot read a type of file. The [feature matrix](/docs/reference/agent-feature-matrix/) shows which agents read text files, images, PDFs, and other files.
+
+### How an agent reads a PDF
+
+Some agents, such as Codex, cannot receive a PDF. For these agents, LeapMux saves the PDF on the machine of the agent and gives the agent the path. The agent then opens the file with its own tools, and it can ask for your permission.
+
+LeapMux saves the file in `.leapmux/uploads/pdfs/` at the root of the Git worktree. Outside Git, it uses the working directory of the agent.
+
+- Other programs of the same operating system account can read the file.
+- LeapMux tries to exclude the folder from Git. Check what you stage before you commit.
+- The file stays after you close the tab. Delete it when no session needs it. An earlier message that points at a deleted file no longer works.
+
+## Stop the agent
+
+Click **Interrupt** in the composer. The agent stops its turn, and the chat and the changed files stay as they are. While the agent waits for your approval, the same action is the square button in the corner of the approval prompt.
+
+An interrupt also pauses the queue of the agent, so that no waiting message starts a new turn. The **Send** button then reads **Queue**, and a new message waits too. Click **Resume** above the composer to send the waiting messages.
+
+If the agent continues, click **Interrupt** again. If that does not help, [restart the agent](/docs/agents/restart-and-fork/). [What Stops and What Keeps Running](/docs/machines/keep-agents-running/) compares an interrupt with the other ways to stop an agent.
+
+## Read what the agent does
+
+The chat shows each message of the agent, and each tool call with its result: commands, changed files, searches, and web pages. A changed file shows as a diff, which you can switch between a unified and a split view.
+
+Point at a message or a tool call to see its buttons, or right-click it:
+
+- **Expand** shows all of a long output, which is folded at first.
+- **Quote** puts the text into the composer, so that you can answer it.
+- **Copy Markdown** copies the text of a message.
+- **Copy Raw JSON** copies the original data of the agent.
+
+To jump to a prompt or an error, see [Find a Place in a Long Chat](/docs/agents/transcript-navigation/).
+
+### Images and diagrams
+
+An image in a tool result, such as a screenshot, shows in the chat. Click it to open it in its own tab, where you can zoom. An image larger than 5.25 MiB shows a placeholder instead. LeapMux does not load an image from a web address. It shows a link.
+
+You can ask an agent for a diagram or a table in the chat. See [Artifacts](/docs/workspace/artifacts/) to open, quote, or keep it.
+
+## Follow goals, to-dos, and subagents
+
+{{< tip-of-the-day >}}
+Set a session goal in the Goals & To-dos section, and the agent checks it after each turn until the goal is met.
+{{< /tip-of-the-day >}}
+
+Two sections of the right sidebar show the work of the active agent. Each one appears when it has something to show. While the agent works, the end of the chat also shows counters, such as `2 background tasks`. Click one to see the same list.
+
+{{< screenshot src="agent-goals-subagents" alt="The Goals and To-dos section with the button Set a Goal, one to-do in progress, one open to-do, and one completed to-do" caption="Goals & To-dos shows the plan of the agent while it works." >}}
+
+**Goals & To-dos** holds two things:
+
+- **The to-do list:** the steps that the agent wrote for itself.
+- **The session goal:** an objective that the agent checks after each turn, and works on until it is met. Click **Set a Goal**. The menu of the goal offers **Pause**, **Resume**, **Replace Goal…**, and **Clear Goal**, when the agent supports them. Not every agent has goals.
+
+**Background tasks** lists the subagents, the background commands, and the workflows of the agent. It also lists the other agents that are child tabs of this tab. Click a subagent to read its chat in its own tab. You can close that tab and open it again from the list.
+
+Some agents accept messages in the tab of a subagent. For the others, the tab is read-only. [The feature matrix](/docs/reference/agent-feature-matrix/) shows which agents do.
+
+## Change the settings during a session
+
+{{< screenshot src="composer-plus-menu" alt="The open plus menu of the composer with Attach file, Model, Effort, Extended Thinking, Fast Mode, Output Style, Permission Mode, the branch, Agent info, Restart Agent, Smart permissions, Bypass permissions, and the switches Send with, Send and steer, and Show status bar" caption="The + menu holds every setting of the agent." >}}
+
+The status bar below the composer shows the branch, the model, the effort, and the mode of the agent. Click one of them to change it. The **+** menu holds the same settings and all others, and it also works when **Show status bar** is off.
+
+Most changes apply at once. For a few settings, LeapMux restarts the program of the agent, and the conversation continues.
+
+**Agent info** in the **+** menu shows the session, how full the context is, and the rate limits that the agent reports.
+
+[Permissions and Approvals](/docs/agents/permissions/) explains the mode, **Smart permissions**, and **Bypass permissions**.
+
+### Effort
+
+The effort sets how much the model thinks before it answers. A new agent uses the level of its own configuration. The status bar then shows, for example, **Low (configured)**, or **Configured** when the agent does not report a level. When you change that configuration, the agent follows it.
+
+When you choose a level, that level stays. **Auto** is also a choice: it uses the default effort of the model, and not the level of your configuration. Pi and Oh My Pi give **Auto** their own meaning, which their [agent pages](/agents/) explain. If you change to a model that does not have your level, the configuration of the agent decides again.
+
+## Use the command line
+
+```sh
+leapmux agent send <agent> "Run the tests" --wait
+leapmux agent interrupt <agent>
+leapmux agent set <agent> --model <model> --effort high
+```
+
+`leapmux agent list` shows the agents and their IDs. See [`leapmux agent send`](/docs/reference/commands/agents/#leapmux-agent-send) and [`leapmux agent set`](/docs/reference/commands/agents/#leapmux-agent-set).
+
+## Related
+
+- [Queue, Schedule, and Steer Messages](/docs/agents/input-queue/): send messages while the agent works.
+- [Permissions and Approvals](/docs/agents/permissions/): answer the prompts of the agent.
+- [Review a Change and Send Comments](/docs/guides/review-a-change/): read a diff and send your notes to the agent.

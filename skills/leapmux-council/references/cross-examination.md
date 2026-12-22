@@ -1,21 +1,21 @@
 # Anonymous Cross-Examination Protocol (Round 2)
 
-Use this protocol only when Round 1 council members disagree on root cause or architecture.
+Use this round only when the members of a council disagree about something that changes the decision.
 
 ## Rules
 
-1. **Keep provider and model names hidden** from council members. Label Round 1 outputs `Member A`, `Member B`, etc. (Reveal provider names only in your final summary to the user.)
-2. **Prevent bandwagoning.** Instruct each member that changing position requires citing concrete code evidence or a flaw they missed — never agree merely because another member sounded confident.
-3. **Cap at one cross-examination round** unless the user asks for another round.
+1. **Hide the names.** Call the members `Member A` and `Member B` in the prompts. A member must judge the argument, not the company that made the model. Give the names only in your report to the user.
+2. **Ask for evidence.** A member changes its position only for evidence from the code, or for an error that it finds in its own answer.
+3. **Run one round.** Run another one only when the user asks for it.
 
-## Round 2 Prompt Template
+## Write the prompts
 
-Write `$LEAPMUX_DIR/tmp/council-r2-a.md` (for `C1`, showing `Member B`'s summary) and `$LEAPMUX_DIR/tmp/council-r2-b.md` (for `C2`, showing `Member A`'s summary):
+Write `$LEAPMUX_DIR/tmp/council-r2-a.md` for the first member, with the answer of `Member B`. Write `$LEAPMUX_DIR/tmp/council-r2-b.md` for the second member, with the answer of `Member A`. Use this template:
 
 ```markdown
 Below is an independent analysis from another council member (Member B):
 
-<concise summary of Member B's thesis, key code citations, and proposed direction>
+<short summary of the position of Member B, its most important code references, and its proposal>
 
 Respond concisely:
 1. Which specific claims from Member B hold up against the code?
@@ -25,19 +25,23 @@ Respond concisely:
 Analysis only. Do NOT modify tracked repository files or git state. Read-only inspection, running tests, builds, linters, or probes to verify claims, and temporary scratch files are allowed.
 ```
 
-Send both in parallel. Wait with `--any` over the remaining members. Handle requests and approve safe probes as in the first round. Remove each member when `reason` is `idle`.
+## Send them, and wait
 
 ```sh
 leapmux agent send "$C1" --file "$LEAPMUX_DIR/tmp/council-r2-a.md"
 leapmux agent send "$C2" --file "$LEAPMUX_DIR/tmp/council-r2-b.md"
 leapmux agent wait "$C1" "$C2" --any --timeout 15m --json
-# Once both members are idle:
+```
+
+Answer requests as in the first round, and wait again with `--any` until both members are `idle`. Then read the answers:
+
+```sh
 leapmux agent messages "$C1" --limit 2 --markdown
 leapmux agent messages "$C2" --limit 2 --markdown
 ```
 
-## Synthesis Checklist
+## Read the result
 
-- Highlight verified consensus vs. unresolved trade-offs that require a user call.
-- Flag any position flip that lacked new code evidence so the user sees whether convergence was earned.
-- Close council tabs (`leapmux agent close "$C1" "$C2"`) once the user confirms no follow-up checkpoint is needed.
+- Separate what the code proves from a trade-off that the user must decide.
+- When a member changed its position without new evidence, tell the user. That agreement has no weight.
+- Close the members with `leapmux agent close "$C1" "$C2" --worktree keep` when nobody needs them.

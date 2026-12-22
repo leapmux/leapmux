@@ -1,4 +1,15 @@
-{{- /* The newest milestones, as proof that the project moves. */ -}}
+{{- /*
+  The newest milestones, as proof that the project moves.
+
+  The landing page never says Hub, Worker, or Frontend (see data/home.yaml).
+  This section repeats text of another file, so the build checks that text here.
+*/ -}}
+{{- $count := 3 -}}
+{{- range $entry := first $count hugo.Data.changelog.entries -}}
+  {{- range findRE `\b(?:Hub|Worker|Frontend)s?\b` (printf "%s %s" $entry.title $entry.summary) 1 -}}
+    {{- errorf "home/changelog.html: the landing page shows the title and the summary of the milestone %s of data/changelog.yaml, so they must not say %q" $entry.date . -}}
+  {{- end -}}
+{{- end -}}
 <div class="lm-section lm-home-changelog">
-  {{- partial "changelog-strip.html" (dict "page" .page "count" 3 "id" "home") }}
+  {{- partial "changelog-strip.html" (dict "page" .page "count" $count "id" "home") }}
 </div>

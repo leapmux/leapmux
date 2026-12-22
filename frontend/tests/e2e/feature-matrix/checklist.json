@@ -40,8 +40,8 @@
         "label": "Antigravity CLI",
         "url": "https://antigravity.google/",
         "icon": "/icons/agents/antigravity-cli.svg",
-        "userNote": "Tested with agy 1.5.0. Antigravity uses an undocumented language-server protocol. While an agent runs, its local language-server port accepts requests without authentication, so another local process can read the conversation, send prompts, and approve permissions.",
-        "detailNote": "The provider drives the LanguageServerService API hosted by `agy acp`, because ACP supplies no wake-turn or subagent approvals and `agy --hub` ignores the strict permission config. The LS protocol is undocumented and can change with an automatic agy update. In `agy acp` mode the loopback port has no request authentication; this is upstream behavior that LeapMux cannot change."
+        "userNote": "Tested with Antigravity CLI 1.6.1. LeapMux uses the local language server of Antigravity, whose protocol is undocumented. **Use version 1.6 or later.** This version accepts only requests with a private token, which LeapMux creates for each agent. An older version accepts every local request, so another process on the machine can read the conversation, send prompts, and approve permissions.",
+        "detailNote": "The provider drives the LanguageServerService API hosted by `agy acp`, because ACP supplies no wake-turn or subagent approvals and `agy --hub` ignores the strict permission config. The LS protocol is undocumented and can change with an automatic agy update. LeapMux pins ANTIGRAVITY_SERVER_CSRF_TOKEN to a new secret for each launch and sends it in the X-Antigravity-Csrf-Token header of each request. agy 1.6 authenticates every local request with this token, discovery and streams included. In `agy acp` mode of agy 1.5 the loopback port had no request authentication; that was upstream behavior that LeapMux could not change."
       },
       {
         "userNote": "",
@@ -72,7 +72,7 @@
         "label": "DeepSeek Harness",
         "url": "https://github.com/deepseek-ai/deepseek-harness",
         "icon": "/icons/agents/deepseek-harness.svg",
-        "userNote": "LeapMux drives DeepSeek Harness through its Web Remote interface. LeapMux checked release 0.2.0-rc.2.",
+        "userNote": "Tested with DeepSeek Harness 0.2.0-rc.2. LeapMux drives it through its Web Remote interface.",
         "detailNote": "LeapMux uses the native Web Remote transport for controls and session streams."
       }
     ],
@@ -118,7 +118,7 @@
         "id": "zcode"
       },
       {
-        "userNote": "LeapMux drives Muse Code 1.5.0 over the Muse Session Protocol (MSP). Workflow folds create grouped rows. A matching native subagent supplies its own session, transcript, and controls. Smart selects Auto-review, which uses model tokens to review actions. Bypass selects allowAll.",
+        "userNote": "Tested with Muse Code 1.5.0. LeapMux drives Muse Code through the Muse Session Protocol (MSP).",
         "detailNote": "LeapMux uses the native MSP stdio host (muse serve). The private settings declare a config model catalog (context limits included) so the native model switch and the /compact summarizer both resolve under a local endpoint; a live MCP server in the shared settings would block the asynchronous compaction path, so the MCP spec registers its server per agent.",
         "url": "https://dev.meta.ai/lp/muse-code",
         "label": "Muse Code",
@@ -130,7 +130,7 @@
         "label": "Command Code",
         "url": "https://commandcode.ai/",
         "icon": "/icons/agents/command-code.svg",
-        "userNote": "LeapMux drives Command Code through its experimental JSON-RPC mode and one official mod. This mode has no route for permission prompts, questions, plan approval, goals, or child agents. Command Code 1.74 and later also has an ACP (Agent Client Protocol) mode, which LeapMux does not use.",
+        "userNote": "LeapMux drives Command Code through its experimental JSON-RPC mode. This mode has no route for permission prompts, questions, plan approval, goals, or messages to child agents. Command Code 1.74 and later also has an ACP (Agent Client Protocol) mode, which LeapMux does not use.",
         "detailNote": "LeapMux uses the installed native JSON-RPC transport and the official mod bridge."
       },
       {
@@ -731,7 +731,7 @@
       },
       "muse-code": {
         "support": "agent-limit",
-        "userNote": "Muse MSP input has no generic binary input type, so LeapMux refuses generic binary attachments.",
+        "userNote": "Muse Code has no input type for other binary files, so LeapMux refuses them.",
         "detailNote": "Muse MSP input accepts text and images only; its media/upload route carries video alone. LeapMux refuses binary attachments. The deciding evidence came from the binary itself: its exported MSP schema and a live muse serve probe under the local mock.",
         "spec": "frontend/tests/e2e/muse-code/other-binary-attachments.spec.ts",
         "audit": "covered-negative",
@@ -868,7 +868,7 @@
       },
       "muse-code": {
         "support": "agent-limit",
-        "userNote": "Muse's read of an image hands its bytes to the next model request as an image part; the tool result states the file and media type as text alone, so the row draws no picture.",
+        "userNote": "When Muse Code reads an image, only the model receives the picture. The tool result states the file and its type as text, so LeapMux shows no picture.",
         "detailNote": "Muse's read of an image hands its bytes to the next model request as an image part; the tool result states the file and media type as text alone, so the row draws no picture. The deciding evidence came from the binary itself: its exported MSP schema and a live muse serve probe under the local mock.",
         "spec": "frontend/tests/e2e/muse-code/images-in-tool-results.spec.ts",
         "audit": "covered-negative",
@@ -1148,7 +1148,7 @@
       },
       "muse-code": {
         "support": "supported",
-        "userNote": "Muse counts its own occupancy from the provider-reported facts: a model reply that states zero usage still leaves the host accounting above zero, so no zero reading exists to preserve.",
+        "userNote": "Agent info shows the context use that Muse Code counts itself.",
         "detailNote": "Muse counts its own occupancy from the provider-reported facts: a model reply that states zero usage still leaves the host accounting above zero, so no zero reading exists to preserve.",
         "spec": "frontend/tests/e2e/muse-code/context-usage.spec.ts",
         "audit": "source-verified",
@@ -1285,7 +1285,7 @@
       },
       "muse-code": {
         "support": "supported",
-        "userNote": "The private settings declare a config model catalog with context limits, so the host compaction thresholds resolve and /compact runs the native summarizer (generate_summary).",
+        "userNote": "LeapMux shows a notice after a `/compact` command, and after Muse Code compacts the context by itself.",
         "detailNote": "The private settings declare a config model catalog with context limits, so the host compaction thresholds resolve and /compact runs the native summarizer (generate_summary). The deciding evidence came from the binary itself: its exported MSP schema and a live muse serve probe under the local mock. Verified against Muse Code 1.5.0 (1.5.0-R11039.1) on 2026-12-17. Muse 1.5.0 compacts on its own before the next turn when the last reported usage passes the soft threshold (a compaction item with trigger auto), so the seed turns report the default usage. A manual /compact still summarizes the older context below that threshold (trigger manual, outcome compacted), and the next request carries the summary in place of the older context.",
         "spec": "frontend/tests/e2e/muse-code/compaction-notice.spec.ts",
         "audit": "source-verified",
@@ -1422,7 +1422,7 @@
       },
       "muse-code": {
         "support": "supported",
-        "userNote": "The private settings declare a config model catalog with context limits, so the host compaction thresholds resolve and /compact runs the native summarizer (generate_summary).",
+        "userNote": "The `/compact` command makes Muse Code replace the older context with a summary. The next model request uses the summary.",
         "detailNote": "The private settings declare a config model catalog with context limits, so the host compaction thresholds resolve and /compact runs the native summarizer (generate_summary). The deciding evidence came from the binary itself: its exported MSP schema and a live muse serve probe under the local mock. Verified against Muse Code 1.5.0 (1.5.0-R11039.1) on 2026-12-17. Muse 1.5.0 compacts on its own before the next turn when the last reported usage passes the soft threshold (a compaction item with trigger auto), so the seed turns report the default usage. A manual /compact still summarizes the older context below that threshold (trigger manual, outcome compacted), and the next request carries the summary in place of the older context.",
         "spec": "frontend/tests/e2e/muse-code/manual-compaction.spec.ts",
         "audit": "source-verified",
@@ -1458,7 +1458,7 @@
       },
       "command-code": {
         "support": "supported",
-        "userNote": "A LeapMux compaction command makes Command Code summarize the session through an official mod, and the next turn uses the summary.",
+        "userNote": "The `/compact` command makes Command Code summarize the session. The next turn uses the summary.",
         "detailNote": "The official mod API runs native session compaction. The six-turn probe records the summary request and proves that the next request uses the summary instead of the oldest task. Native summarized outcome confirms success. A finished attempt alone does not confirm success.",
         "spec": "frontend/tests/e2e/command-code/manual-compaction.spec.ts",
         "audit": "source-verified",
@@ -1512,7 +1512,7 @@
       },
       "deepseek-harness": {
         "support": "supported",
-        "userNote": "A LeapMux compaction command runs the native `/compact` of DeepSeek Harness, and the next model request uses the new summary.",
+        "userNote": "The `/compact` command starts the compaction of DeepSeek Harness. The next model request uses the new summary.",
         "detailNote": "web-compaction-probe: six actual native preparation turns, native summarizer, one completed compaction boundary, and the next request. Eight strict mock requests. The next request contained the new summary and omitted the old marker. Native version 0.2.0-rc.2, source commit 639ed015397290b3745d163aafe02ffee4aa3f84. The /compact command runs inside commands/execute, with compaction events and no turn events.",
         "spec": "frontend/tests/e2e/deepseek-harness/manual-compaction.spec.ts",
         "audit": "source-verified",
@@ -1565,7 +1565,7 @@
       },
       "muse-code": {
         "support": "supported",
-        "userNote": "Muse reports subscription quota through usage/changed and usage/read, observed from the Meta account (live probe 2026-10-10: a 5-hour and a weekly window, each usedPercent/resetsAtMs, windowDurationMins 300). The Worker normalizes the frame into 5-hour/7-day entries and the agent card renders them. The local mock carries no account, so the browser proof shows the quota UI absent there.",
+        "userNote": "Agent info shows the 5-hour and the weekly window of your Meta account. A session without a Meta account shows no window.",
         "detailNote": "Muse reports its subscription quota through usage/changed and usage/read, observed from the Meta account (a live probe on 2026-10-10 captured the exact frame: a 5-hour window and a weekly window, each usedPercent/resetsAtMs, with windowDurationMins 300). The Worker normalizes that frame into the 5-hour and 7-day rate-limit entries and the agent card renders them. The local mock endpoint carries no account, so the browser proof shows the quota UI staying absent there; a worker regression test pins the exact live bytes. The deciding evidence came from the binary itself: its exported MSP schema and a live serve probe against the signed-in account.",
         "spec": "frontend/tests/e2e/muse-code/rate-limit-state.spec.ts",
         "audit": "source-verified",
@@ -1666,7 +1666,7 @@
     "auto-retry-usage-limit": {
       "claude-code": {
         "support": "supported",
-        "userNote": "The agent retries a 429 response itself. This can happen before a long quota window resets.",
+        "userNote": "Claude Code sends the request again by itself after a short refusal. When it reports that your plan reached a limit, with the reset time, LeapMux queues a message that continues the work at that time.",
         "detailNote": "The installed client retries a refused model call without another prompt. A successful second request leaves no queued continuation. This test proves a short native retry only.",
         "spec": "frontend/tests/e2e/claude-code/auto-retry-usage-limit.spec.ts",
         "audit": "covered",
@@ -1681,7 +1681,7 @@
       },
       "codex": {
         "support": "supported",
-        "userNote": "LeapMux queues a continuation for the reported reset time. A successful turn can cancel it early.",
+        "userNote": "LeapMux queues a message that continues the work at the reported reset time. A successful turn before that time can cancel the message.",
         "detailNote": "The installed agent reports a timed refusal. The browser verifies one pending usage retry after the reset time and its removal after a successful manual prompt.",
         "spec": "frontend/tests/e2e/codex/auto-retry-usage-limit.spec.ts",
         "audit": "covered",
@@ -1696,7 +1696,7 @@
       },
       "antigravity-cli": {
         "support": "supported",
-        "userNote": "LeapMux queues a continuation for the reported reset time. A successful turn can cancel it early.",
+        "userNote": "LeapMux queues a message that continues the work at the reported reset time. A successful turn before that time can cancel the message.",
         "detailNote": "The installed agent reports a timed refusal. The browser verifies one pending usage retry after the reset time and its removal after a successful manual prompt.",
         "spec": "frontend/tests/e2e/antigravity-cli/auto-retry-usage-limit.spec.ts",
         "audit": "covered",
@@ -1711,7 +1711,7 @@
       },
       "grok-build": {
         "support": "supported",
-        "userNote": "Grok Build retries a temporary rate limit itself. If the weekly limit persists, LeapMux queues a continuation for the estimated reset when Grok Build reports a delay. A successful prompt cancels it.",
+        "userNote": "Grok Build retries a temporary rate limit itself. When the weekly limit stays and Grok Build reports a delay, LeapMux queues a message that continues the work at the estimated reset time. A successful turn cancels the message.",
         "detailNote": "The installed client retries a single HTTP 429 without a new prompt. After two weekly refusals, LeapMux schedules one continuation using the four-day delay in the final prompt error. The browser checks the deadline and early cancellation.",
         "spec": "frontend/tests/e2e/grok-build/auto-retry-usage-limit.spec.ts",
         "audit": "covered",
@@ -1726,7 +1726,7 @@
       },
       "muse-code": {
         "support": "supported",
-        "userNote": "LeapMux queues a continuation for the reported reset time. A successful turn can cancel it early.",
+        "userNote": "LeapMux queues a message that continues the work at the reported reset time. A successful turn before that time can cancel the message.",
         "detailNote": "The installed agent reports a timed refusal. The browser verifies one pending usage retry after the reset time and its removal after a successful manual prompt.",
         "spec": "frontend/tests/e2e/muse-code/auto-retry-usage-limit.spec.ts",
         "audit": "covered",
@@ -1741,7 +1741,7 @@
       },
       "github-copilot": {
         "support": "supported",
-        "userNote": "The agent retries a 429 response itself. This can happen before a long quota window resets.",
+        "userNote": "The agent sends the request again by itself after a 429 response. This retry is short, so it can end before a long quota window resets.",
         "detailNote": "The installed client retries a refused model call without another prompt. A successful second request leaves no queued continuation. This test proves a short native retry only.",
         "spec": "frontend/tests/e2e/github-copilot/auto-retry-usage-limit.spec.ts",
         "audit": "covered",
@@ -1756,7 +1756,7 @@
       },
       "devin": {
         "support": "supported",
-        "userNote": "Devin retries a temporary quota refusal itself. This can happen before a long quota window resets.",
+        "userNote": "Devin sends the request again by itself after a temporary quota refusal. This retry is short, so it can end before a long quota window resets.",
         "detailNote": "Devin CLI 3000.17.20 retries after the streaming Connect service reports resource_exhausted. The error envelope travels inside an HTTP 200. The second call succeeds without another Worker input.",
         "spec": "frontend/tests/e2e/devin/auto-retry-usage-limit.spec.ts",
         "audit": "covered",
@@ -1771,7 +1771,7 @@
       },
       "opencode": {
         "support": "supported",
-        "userNote": "The agent retries a 429 response itself. This can happen before a long quota window resets.",
+        "userNote": "The agent sends the request again by itself after a 429 response. This retry is short, so it can end before a long quota window resets.",
         "detailNote": "The installed client retries a refused model call without another prompt. A successful second request leaves no queued continuation. This test proves a short native retry only.",
         "spec": "frontend/tests/e2e/opencode/auto-retry-usage-limit.spec.ts",
         "audit": "covered",
@@ -1786,7 +1786,7 @@
       },
       "command-code": {
         "support": "supported",
-        "userNote": "The agent retries a 429 response itself. This can happen before a long quota window resets.",
+        "userNote": "The agent sends the request again by itself after a 429 response. This retry is short, so it can end before a long quota window resets.",
         "detailNote": "The installed client retries a refused model call without another prompt. A successful second request leaves no queued continuation. This test proves a short native retry only.",
         "spec": "frontend/tests/e2e/command-code/auto-retry-usage-limit.spec.ts",
         "audit": "covered",
@@ -1801,7 +1801,7 @@
       },
       "pi": {
         "support": "supported",
-        "userNote": "The agent retries a 429 response itself. This can happen before a long quota window resets.",
+        "userNote": "The agent sends the request again by itself after a 429 response. This retry is short, so it can end before a long quota window resets.",
         "detailNote": "The installed client retries a refused model call without another prompt. A successful second request leaves no queued continuation. This test proves a short native retry only.",
         "spec": "frontend/tests/e2e/pi/auto-retry-usage-limit.spec.ts",
         "audit": "covered",
@@ -1816,7 +1816,7 @@
       },
       "oh-my-pi": {
         "support": "supported",
-        "userNote": "LeapMux queues a continuation for the reported reset time. A successful turn can cancel it early.",
+        "userNote": "LeapMux queues a message that continues the work at the reported reset time. A successful turn before that time can cancel the message.",
         "detailNote": "The installed agent reports a timed refusal. The browser verifies one pending usage retry after the reset time and its removal after a successful manual prompt.",
         "spec": "frontend/tests/e2e/oh-my-pi/auto-retry-usage-limit.spec.ts",
         "audit": "covered",
@@ -1831,7 +1831,7 @@
       },
       "hermes": {
         "support": "supported",
-        "userNote": "The agent retries a 429 response itself. This can happen before a long quota window resets.",
+        "userNote": "Hermes sends the request again by itself after a 429 response. When the model service states a reset time, LeapMux queues a message that continues the work at that time.",
         "detailNote": "The installed client retries a refused model call without another prompt. A successful second request leaves no queued continuation. This test proves a short native retry only.",
         "spec": "frontend/tests/e2e/hermes/auto-retry-usage-limit.spec.ts",
         "audit": "covered",
@@ -1846,7 +1846,7 @@
       },
       "zcode": {
         "support": "supported",
-        "userNote": "The agent retries a 429 response itself. This can happen before a long quota window resets.",
+        "userNote": "The agent sends the request again by itself after a 429 response. This retry is short, so it can end before a long quota window resets.",
         "detailNote": "The installed client retries a refused model call without another prompt. A successful second request leaves no queued continuation. This test proves a short native retry only.",
         "spec": "frontend/tests/e2e/zcode/auto-retry-usage-limit.spec.ts",
         "audit": "covered",
@@ -1861,7 +1861,7 @@
       },
       "qoder-cli": {
         "support": "supported",
-        "userNote": "The agent retries a 429 response itself. This can happen before a long quota window resets.",
+        "userNote": "The agent sends the request again by itself after a 429 response. This retry is short, so it can end before a long quota window resets.",
         "detailNote": "The installed client retries a refused model call without another prompt. A successful second request leaves no queued continuation. This test proves a short native retry only.",
         "spec": "frontend/tests/e2e/qoder-cli/auto-retry-usage-limit.spec.ts",
         "audit": "covered",
@@ -1876,7 +1876,7 @@
       },
       "deepseek-harness": {
         "support": "supported",
-        "userNote": "LeapMux queues a continuation for the reported reset time. A successful turn can cancel it early.",
+        "userNote": "LeapMux queues a message that continues the work at the reported reset time. A successful turn before that time can cancel the message.",
         "detailNote": "The installed agent reports a timed refusal. The browser verifies one pending usage retry after the reset time and its removal after a successful manual prompt.",
         "spec": "frontend/tests/e2e/deepseek-harness/auto-retry-usage-limit.spec.ts",
         "audit": "covered",
@@ -2297,7 +2297,7 @@
       },
       "antigravity-cli": {
         "support": "supported",
-        "userNote": "Copy conversation history in the source directory. Choose Settings only to start in another directory or worktree.",
+        "userNote": "The agent can copy a conversation only into the same folder. To fork into another folder or a new worktree, choose **Settings only**, which starts with an empty conversation.",
         "detailNote": "LeapMux reads the source step count and calls ForkConversation at the last step in the current workspace. It starts the new cascade stream after the copied steps. The browser spec verifies that the fork’s model request includes the original turn and the source’s next request excludes the fork’s turn.",
         "spec": "frontend/tests/e2e/antigravity-cli/session-fork.spec.ts",
         "audit": "covered",
@@ -2419,7 +2419,7 @@
       },
       "command-code": {
         "support": "supported",
-        "userNote": "Copy conversation history in the source directory. Choose Settings only to start in another directory or worktree.",
+        "userNote": "The agent can copy a conversation only into the same folder. To fork into another folder or a new worktree, choose **Settings only**, which starts with an empty conversation.",
         "detailNote": "LeapMux starts Command Code in RPC mode with --resume and --fork-session and checks the session ID in the initialization reply. The browser spec verifies that the fork’s model request includes the original turn and the source’s next request excludes the fork’s turn.",
         "spec": "frontend/tests/e2e/command-code/session-fork.spec.ts",
         "audit": "covered",
@@ -2478,7 +2478,7 @@
       },
       "hermes": {
         "support": "supported",
-        "userNote": "Copy conversation history in the source directory. Choose Settings only to start in another directory or worktree.",
+        "userNote": "The agent can copy a conversation only into the same folder. To fork into another folder or a new worktree, choose **Settings only**, which starts with an empty conversation.",
         "detailNote": "LeapMux copies the idle session with session.branch, and the source session does not change.\n\nVerified with Hermes 1.0.5 on 2026-12-17.",
         "spec": "frontend/tests/e2e/hermes/session-fork.spec.ts",
         "audit": "source-verified",
@@ -2496,7 +2496,7 @@
       },
       "zcode": {
         "support": "supported",
-        "userNote": "Copy conversation history in the source directory. Choose Settings only to start in another directory or worktree.",
+        "userNote": "The agent can copy a conversation only into the same folder. To fork into another folder or a new worktree, choose **Settings only**, which starts with an empty conversation.",
         "detailNote": "ZCode requires an active source. LeapMux targets the latest message with session/fork because a text-only turn may have no file checkpoint. The new tab resumes the fork in its own app-server. The browser spec verifies that the fork’s model request includes the original turn and the source’s next request excludes the fork’s turn.",
         "spec": "frontend/tests/e2e/zcode/session-fork.spec.ts",
         "audit": "covered",
@@ -2515,7 +2515,7 @@
       },
       "qoder-cli": {
         "support": "supported",
-        "userNote": "Copy conversation history in the source directory. Choose Settings only to start in another directory or worktree.",
+        "userNote": "The agent can copy a conversation only into the same folder. To fork into another folder or a new worktree, choose **Settings only**, which starts with an empty conversation.",
         "detailNote": "LeapMux sends --resume and --fork-session in the worker arguments of daemon.open_session and checks that the daemon returned a separate session. The browser spec verifies that the fork’s model request includes the original turn and the source’s next request excludes the fork’s turn.",
         "spec": "frontend/tests/e2e/qoder-cli/session-fork.spec.ts",
         "audit": "covered",
@@ -2534,7 +2534,7 @@
       },
       "deepseek-harness": {
         "support": "supported",
-        "userNote": "Copy conversation history in the source directory. Choose Settings only to start in another directory or worktree.",
+        "userNote": "The agent can copy a conversation only into the same folder. To fork into another folder or a new worktree, choose **Settings only**, which starts with an empty conversation.",
         "detailNote": "LeapMux calls session/fork on the Web Remote API and opens the event stream for the returned session. The browser spec verifies that the fork’s model request includes the original turn and the source’s next request excludes the fork’s turn.",
         "spec": "frontend/tests/e2e/deepseek-harness/session-fork.spec.ts",
         "audit": "covered",
@@ -2710,7 +2710,7 @@
       },
       "antigravity-cli": {
         "support": "supported",
-        "userNote": "",
+        "userNote": "Plan mode asks Antigravity to plan first. It does not block a write.",
         "detailNote": "",
         "spec": "frontend/tests/e2e/antigravity-cli/plan-mode.spec.ts",
         "audit": "covered",
@@ -2728,7 +2728,7 @@
       },
       "muse-code": {
         "support": "agent-limit",
-        "userNote": "The MSP schema holds no plan method, item, or model tool, and the binary offers no plan entry tool.",
+        "userNote": "Muse Code offers no plan mode that LeapMux can start.",
         "detailNote": "The MSP schema holds no plan method, item, or model tool, and the binary offers no plan entry tool. The deciding evidence came from the binary itself: its exported MSP schema and a live muse serve probe under the local mock.",
         "spec": "frontend/tests/e2e/muse-code/plan-mode.spec.ts",
         "audit": "covered-negative",
@@ -2865,7 +2865,7 @@
       },
       "muse-code": {
         "support": "agent-limit",
-        "userNote": "The MSP schema holds no plan method, item, or model tool, so no plan review can arrive.",
+        "userNote": "Muse Code offers no plan mode, so no plan waits for your approval.",
         "detailNote": "The MSP schema holds no plan method, item, or model tool, so no plan review can arrive. The deciding evidence came from the binary itself: its exported MSP schema and a live muse serve probe under the local mock.",
         "spec": "frontend/tests/e2e/muse-code/plan-approval-banner.spec.ts",
         "audit": "covered-negative",
@@ -2975,7 +2975,7 @@
       },
       "codex": {
         "support": "supported",
-        "userNote": "Codex asks blocking questions in Plan mode. On models that offer request_user_input_async, it also asks in any mode without waiting, and you answer or skip each question later.",
+        "userNote": "In Plan mode, Codex asks a question and waits for your answer. Some models can also ask in any mode without waiting. You can answer or skip such a question later.",
         "detailNote": "Codex offers its `request_user_input` question tool in Plan mode. Its default mode does not offer that tool.\n\nIn Codex 0.160.0 the request_user_input tool answers with a message that it is unavailable in the current mode, outside its available modes (request_user_input_spec.rs).\n\nCodex 0.163 offers `request_user_input_async` to a main agent on models whose catalog entry lists it (`gpt-6-*` in the bundled catalog). LeapMux shows each question as a non-blocking control request and sends the answer in Codex’s `send_user_message_question_reply` format.",
         "spec": "frontend/tests/e2e/codex/agent-questions.spec.ts",
         "audit": "source-verified",
@@ -3056,7 +3056,7 @@
       },
       "oh-my-pi": {
         "support": "supported",
-        "userNote": "A form of choice fields appears as questions and any other form as one form, each with the instruction of the ask call; a form keeps each prefilled value. A swipe card shows its PNG, JPEG, GIF, WebP or SVG picture, also one that the Worker loads from an address or a file, or a note that states why it cannot. A picture outside a card appears as a note. A Mermaid diagram shows as a diagram.",
+        "userNote": "A form that holds only choices appears as questions. Any other form appears as one form, with each prefilled value. A card shows its picture, or a note that states why LeapMux cannot show it. A Mermaid diagram appears as a diagram.",
         "detailNote": "Verified with installed Oh My Pi 19.6.0 on 2026-12-18. In RPC mode, omp 19.x asks the whole HTML form of an ask call in one `form` extension_ui_request and reads the answer as the form data of an extension_ui_response (`requestRpcFormDialog` and `parseFormDialogResponse`); the select and input fallback chain no longer runs over RPC. The Worker publishes the form dialog unchanged, beside the ask call whose html argument it carries. It reads the radio groups, checkbox groups, lone checkboxes and selects of the form as one question request, whose message is the instruction of the ask call, with each option's title, description and code preview from its HTML label, and answers with the form data: one string for a radio group, a lone checkbox or a single select, and an array for a checkbox group or a multiple select, with the typed Other text last and disabled defaults left out. Typed text that equals an option value is refused, because omp would read it as that option. Any other form goes to the shared form of the elicitation UI, whole, as one JSON Schema in the order of the form. A text field keeps its prefilled value, its placeholder and its limits; a textarea is multiline and a password is a secret. A choice field offers its enabled options, and omp's Other answer asks its own text. A table of controls takes the labels that omp's parser gives each control, and each card of a swipe deck is a choice between its yes and its no label that a skip leaves out. The Worker answers with the form data that omp reads. A card shows its picture in the form when the form carries it: a data URL, in base64 or in plain text, of a PNG, JPEG, GIF or WebP image of at most 2 MiB and 4096 pixels on a side whose bytes are of the stated type, or of an SVG document of at most 2 MiB; or an inline svg, which becomes an SVG document with the SVG namespace. The browser draws an SVG through an img element alone, in a box of a fixed size: the img's secure static mode runs no script, loads nothing and follows no link, so the SVG needs no sanitizer. The browser changes only the figure tokens of the SVG, such as var(--fg), into the colours of the theme, and gives its root a sans-serif font unless it states one, as omp's own form does (`prepareSvg`); it keeps every other byte of the form. The pictures of one form hold at most 4096 x 4096 pixels together, and an SVG counts as 1024 x 1024. A card picture at an http or https URL, at a file: URL or at a path loads as omp's own form dialog loads it (packages/coding-agent/src/ui/forms/html-form/media.ts, loadImage): the Worker fetches or reads it on its own machine before it publishes the form, within 2 MiB for each picture, 10 seconds for the form, redirects to http or https alone and never from https to http, and a regular file alone, and the published payload carries each picture as a data URL, or the reason that it did not load, in a leapmuxPictures field. A card whose picture the form cannot draw, such as a picture that did not load or one beyond a limit, shows a note in place of the picture that states why, as omp's own form shows a picture that does not load; omp asks a deck only in a form of named cards alone (`deckProblems`). A picture outside a card becomes a note in the description of its field. A Mermaid diagram (`<pre class=\"mermaid\">`, or a `<pre>` whose only element is a `<code class=\"language-mermaid\">`, as omp's mermaidSource reads it) becomes a mermaid code block, which the chat's Mermaid renderer and its sanitizer draw as a diagram. The context of a field or a card is Markdown in the questions and in the form alike: its text is escaped and keeps its line breaks and its bold, italic and code styles, and its <pre> blocks, lists and tables are Markdown blocks. The message of the form is the instruction of the ask call. omp 19.6.0 sends the form before the tool_execution_start of its call, so the Worker publishes the form at once and publishes it again with the row of the call when the call starts. Go conformance tests compare the reader with fields and cards that omp 19.6.0's own parser read from 20 forms. All eleven question tests passed in e2e-ITtDkU, including pagination, previews, custom text, owner isolation, clearing enabled defaults, the instruction of a form of choice fields, its context drawn as Markdown with a line break, bold, italic and code text, a code block, a table and a Mermaid diagram, a form with text fields, a table of controls, a picture note and the instruction of the call, a swipe deck with a raster picture, an inline SVG whose script never runs, whose figure token paints in the accent of the theme and whose root takes a sans-serif font, and a Mermaid diagram, and card pictures that the Worker loads from an http address and a file path beside a card whose picture does not load.",
         "spec": "frontend/tests/e2e/oh-my-pi/agent-questions.spec.ts",
         "audit": "source-verified",
@@ -3166,7 +3166,7 @@
       },
       "opencode": {
         "support": "supported",
-        "userNote": "LeapMux turns on OpenCode's experimental secret tool. When the agent asks for a key, LeapMux shows a masked field and stores the key in OpenCode's secret store, which passes it to shell commands. Stored Secrets in the composer's + menu lists and removes the stored keys. OpenCode cannot mark a secret in the form of an MCP server.",
+        "userNote": "LeapMux turns on the experimental secret tool of OpenCode. When the agent asks for a key, LeapMux shows a masked field and stores the key in the secret store of OpenCode, which passes it to shell commands. To list or remove the stored keys, open **Stored Secrets…** in the **+** menu of the composer. OpenCode cannot mark a secret in the form of an MCP server.",
         "detailNote": "OpenCode asks for a secret only through its experimental `request_secret` tool, which the `env_secrets` flag turns on (off by default in every build). LeapMux adds the flag to `OPENCODE_FLAGS` for each OpenCode server that it starts, after the flags that the environment lists. A list that states the flag already stays as it is, so `-env_secrets` keeps it off, and a login profile that sets its own list replaces the one of LeapMux.\n\nThe tool publishes a `form.created` event of kind `env-secret`. Its own fields ask only whether the user added the secret, and in which scope: the value never travels in a form answer. LeapMux shows a form of a masked field for the value and a choice of the project or the global scope, with the scope that the model suggests as the default. The Worker stores the value through the write-only `PUT /api/experimental/secret`, then answers the form with the status `saved`, and the tool reads the store again before it tells the model that the secret is set. The Worker stores the placeholder in place of the value. A store that fails cancels the form with the reason, such as \"OpenCode refused to store PATH (HTTP 400)\" for a name that OpenCode reserves, so the tool fails with it, and LeapMux records no answer. A rejection or a cancel cancels the form. An empty value is refused before it reaches OpenCode.\n\nOnce a secret is stored, the flag also changes these things in OpenCode 2.5.1:\n- It sets each secret of the global scope and of the project of the session in the environment of each shell command.\n- It replaces a value of six characters or more, and its trimmed, base64, base64url, JSON-escaped and URL-encoded forms, with `[REDACTED:<name>]` in tool results, tool errors, their metadata, and shell output. Another encoding, such as hex, passes.\n- While a command runs, its shell output holds back the end that could start a secret: a page then keeps its cursor and states no output. LeapMux's live shell output now waits for those bytes, where it stopped before.\n- An `<env-secrets>` instruction tells the model the name and the scope of each secret, never the value.\nOpenCode keeps the value as plain text in its own database, and a project secret stays for later sessions of the project. Without a stored secret, the flag only adds the tool.\n\nThe spec proves the masked field, the value in the environment of a shell command through its SHA-256 digest, the `[REDACTED:...]` output, the `<env-secrets>` instruction, that no model request holds the value, and the \"Secret sent\" transcript with the placeholder in a stored message, also after a reload. It also proves that a rejection reaches the tool as the cancel, and that a refused store reaches it with its reason.\n\nLeapMux lists the secrets of OpenCode's store that the agent's shell commands receive, the global ones and those of the project of the root session, through `GET /api/experimental/secret?projectID=`, by name and scope. The Worker reads no other member of the reply, so no value passes it. Stored Secrets in the composer's + menu and `leapmux agent secrets list` show the list, and a removal asks for confirmation before `DELETE /api/experimental/secret` with the name, the scope, and the project of a project secret. A refused removal shows OpenCode's reason. OpenCode answers the removal of a secret that it does not hold as a success, so `leapmux agent secrets remove` reads the list first. The spec stores a secret, lists it, removes it, and proves through a shell command that OpenCode no longer has it.\n\nThe forms of MCP servers mark no secret: the native MCP client refuses a string field of `format: password` with JSON-RPC -32602 \"Invalid elicitation request\", whose issue at the path `format` lists only email, uri, date and date-time, and the form fields of OpenCode have no `writeOnly`, so a write-only field reaches LeapMux as plain text. OpenCode answers a rejected form with a cancel. The MCP schema describes a form as a request for information that is not sensitive, and it lists only the string formats email, uri, date and date-time.\n\nTested with OpenCode 2.5.1 on macOS on 2026-12-18.",
         "spec": "frontend/tests/e2e/opencode/secret-requests.spec.ts",
         "audit": "covered",
@@ -3276,7 +3276,7 @@
       },
       "muse-code": {
         "support": "supported",
-        "userNote": "Muse Code 1.5 starts MCP servers only in a trusted workspace. Choose Trust for this agent under Workspace trust when you create the agent, or trust the workspace in Muse. In an untrusted workspace, the transcript shows the notice of Muse that it withheld the servers.",
+        "userNote": "Muse Code starts MCP servers only in a workspace that you trust. Choose **Trust for this agent** under **Workspace trust** when you create the agent, or trust the workspace in Muse Code. In another workspace, the chat shows a notice that Muse Code did not start the servers.",
         "detailNote": "Verified against Muse Code 1.5.0 (1.5.0-R11039.1) on 2026-12-17. In an untrusted workspace, Muse 1.5.0 starts no MCP server, not even one of the user settings: mcpServer/readInventory reports the server as withheld, and mcpServer/readStartupNotices reports \"MCP startup withheld 1 server: workspace is untrusted.\" The model then sees no mcp__ tool. With --trust-workspace (Trust for this agent) the server connects, and the spec runs the echo through it. The Worker reads mcpServer/readStartupNotices when the agent starts and writes each notice as one status line (an error notice as an error line). An untrusted startup has settled when session/start replies ({\"notices\": [{\"severity\": \"warning\", \"text\": \"MCP startup withheld 2 servers: workspace is untrusted.\"}], \"settled\": true}); a startup that still runs is read again every 250 ms until it settles. The spec checks the withheld notice once before a turn, after it, and after reload, and no notice when the trusted server starts.",
         "spec": "frontend/tests/e2e/muse-code/mcp-tool-execution.spec.ts",
         "audit": "source-verified",
@@ -3413,7 +3413,7 @@
       },
       "muse-code": {
         "support": "agent-limit",
-        "userNote": "The binary contains no elicitation support: its MCP handshake requests no elicitation capability and a server elicitation/create waits unanswered until the turn is interrupted.",
+        "userNote": "The MCP client of Muse Code supports no input requests. A server that asks for input waits until you interrupt the turn.",
         "detailNote": "The binary contains no elicitation support: its MCP handshake requests no elicitation capability and a server elicitation/create waits unanswered until the turn is interrupted. The deciding evidence came from the binary itself: its exported MSP schema and a live muse serve probe under the local mock. Verified against Muse Code 1.5.0 (1.5.0-R11039.1) on 2026-12-17. Muse 1.5.0 starts no MCP server in an untrusted workspace, so the spec opens its agent with Trust for this agent. The MCP handshake of 1.5.0 still requests no elicitation capability.",
         "spec": "frontend/tests/e2e/muse-code/mcp-input-request.spec.ts",
         "audit": "covered-negative",
@@ -3532,7 +3532,7 @@
       },
       "antigravity-cli": {
         "support": "supported",
-        "userNote": "Smart permissions uses Antigravity Auto when the account and terminal sandbox support it. File reads and writes outside the workspace require review unless a permission rule allows them.",
+        "userNote": "Smart selects the Auto mode of Antigravity, when your account and the terminal sandbox support it. A read or a write outside the workspace needs a review unless a permission rule allows it.",
         "detailNote": "On macOS arm64, signed-in agy 1.5.24 allowed a harmless unsandboxed command under Auto, while the sandbox-only policy requested permission. Auto requested review for a disposable outside-workspace deletion and honored explicit Ask and Deny rules. Controlled browser peers verify preferred startup, the live shortcut, Default fallback and strict rejection. The installed CLI mode spec exercises native write approval. The controlled peer marks each idle frame `fullyIdle`, as agy 1.5.32 marks an idle cascade that has no background work (checked on 2026-12-17). LeapMux keeps the turn open after an idle frame without it.",
         "spec": "frontend/tests/e2e/antigravity-cli/smart-permissions-shortcut.spec.ts",
         "audit": "source-verified",
@@ -3660,7 +3660,7 @@
       },
       "codex": {
         "support": "supported",
-        "userNote": "Bypass also approves the requests that work started before the switch still sends.",
+        "userNote": "Bypass also approves the requests that already wait, and the later requests of work that started before the switch. A row in the chat states how many waiting requests it approved.",
         "detailNote": "Bypass selects approvalPolicy never on the :danger-full-access permission profile, which Codex calls Full access. A running turn and the subagents that it spawned keep the approval policy that they started with, so Codex still sends their approval requests after the switch. LeapMux answers each such request while the session holds Bypass and Codex acknowledged it, and it answers the cards that wait at the switch. It never answers a question or a form that asks for data. The spec proves a pending request and a later request of one turn. Tested version: codex-cli 0.162.1.",
         "spec": "frontend/tests/e2e/codex/bypass-permissions-shortcut.spec.ts",
         "audit": "source-verified",
@@ -3833,7 +3833,7 @@
       },
       "grok-build": {
         "support": "agent-limit",
-        "userNote": "Grok Build 2.0.15 accepts only a single working directory in its ACP agent mode and does not advertise additional-directory support.",
+        "userNote": "Grok Build 2.0.15 works in one folder only. If you add another folder, the agent does not start.",
         "detailNote": "Verified against grok 2.0.15 and upstream source on 2026-12-13. LeapMux launches `grok agent --no-leader stdio` (ACP over stdio), which rejects `--add-dir` on the `agent` subcommand, omits `additionalDirectories` from ACP `sessionCapabilities` (advertising only `close`, `list`, and `resume`), passes only singular `cwd` on `session/new`, and rejects non-empty `additionalDirectories` on `session/resume`.",
         "spec": "frontend/tests/e2e/grok-build/agent-directories.spec.ts",
         "audit": "refusal-covered",
@@ -3927,7 +3927,7 @@
       },
       "pi": {
         "support": "agent-limit",
-        "userNote": "Pi 1.8.0 runs against a single process working directory and offers no CLI flag or RPC option for additional working directories.",
+        "userNote": "Pi 1.8.0 works in one folder only, and it has no option for additional folders.",
         "detailNote": "Verified against Pi 1.8.0 and upstream source on 2026-12-13. Neither `pi --mode rpc` CLI flags nor RPC commands (`new_session` accepts only `parentSession`) provide an additional-directory parameter; built-in file tools and `ResourceLoader` resolve relative to a single process `cwd`.",
         "spec": "frontend/tests/e2e/pi/agent-directories.spec.ts",
         "audit": "refusal-covered",
@@ -3958,7 +3958,7 @@
       },
       "hermes": {
         "support": "agent-limit",
-        "userNote": "Hermes 1.0.5 opens a session in one working directory and offers no option for additional directories.",
+        "userNote": "Hermes 1.0.5 works in one folder only, and it has no option for additional folders.",
         "detailNote": "session.create accepts one cwd and no list of directories, and no command grants another directory. LeapMux refuses a launch with additional directories.\n\nClassified as an agent limit: the contract hermes-gateway-v1 of Hermes 1.0.5 has no field for an additional directory.\n\nVerified with Hermes 1.0.5 on 2026-12-17.",
         "spec": "frontend/tests/e2e/hermes/agent-directories.spec.ts",
         "audit": "refusal-covered",
@@ -4059,7 +4059,7 @@
       },
       "muse-code": {
         "support": "supported",
-        "userNote": "The config model catalog lists the bundled Spark routes beside the pinned model, so a native switch between them reaches the model request.",
+        "userNote": "The list holds the models that Muse Code offers. The next model request uses the model that you select.",
         "detailNote": "The config model catalog lists the bundled Spark routes beside the pinned model, so a native switch between them reaches the model request. The deciding evidence came from the binary itself: its exported MSP schema and a live muse serve probe under the local mock.",
         "spec": "frontend/tests/e2e/muse-code/model.spec.ts",
         "audit": "source-verified",
@@ -4452,7 +4452,7 @@
       },
       "antigravity-cli": {
         "support": "agent-limit",
-        "userNote": "The /goal command works in chat, but the language-server stream reports no goal state for the sidebar.",
+        "userNote": "The `/goal` command works in the chat. Antigravity reports no goal state, so the sidebar shows no goal.",
         "detailNote": "The /goal command works in chat, but the language-server stream reports no goal state for the sidebar. The Antigravity spec confirms that LeapMux exposes no corresponding feature.",
         "spec": "frontend/tests/e2e/antigravity-cli/session-goal-set-and-clear.spec.ts",
         "audit": "covered-negative",
@@ -4470,7 +4470,7 @@
       },
       "muse-code": {
         "support": "supported",
-        "userNote": "Muse works a goal in its own goal turns and parks it between them, so a settled session reads its goal as paused while the objective stays.",
+        "userNote": "Muse Code works on a goal in separate turns, and it pauses the goal between them. So the sidebar can show a goal as paused while Muse Code still keeps it.",
         "detailNote": "Muse works a goal in its own goal turns and parks it between them, so a settled session reads its goal as paused while the objective stays.",
         "spec": "frontend/tests/e2e/muse-code/session-goal-set-and-clear.spec.ts",
         "audit": "source-verified",
@@ -4589,7 +4589,7 @@
       },
       "antigravity-cli": {
         "support": "agent-limit",
-        "userNote": "The language-server stream reports no goal state that could pause or resume a sidebar goal.",
+        "userNote": "Antigravity reports no goal state, so the sidebar has no goal to pause or resume.",
         "detailNote": "The language-server stream reports no goal state that could pause or resume a sidebar goal. The Antigravity spec confirms that LeapMux exposes no corresponding feature.",
         "spec": "frontend/tests/e2e/antigravity-cli/session-goal-pause-and-resume.spec.ts",
         "audit": "covered-negative",
@@ -4607,7 +4607,7 @@
       },
       "muse-code": {
         "support": "supported",
-        "userNote": "A parked goal offers no pause (it is already paused); its resume runs a fresh native goal turn and parks again once it settles.",
+        "userNote": "A goal that Muse Code already paused offers no pause. A resume starts a new turn for the goal, and Muse Code pauses the goal again after that turn.",
         "detailNote": "A parked goal offers no pause (it is already paused); its resume runs a fresh native goal turn and parks again once it settles.",
         "spec": "frontend/tests/e2e/muse-code/session-goal-pause-and-resume.spec.ts",
         "audit": "source-verified",
@@ -4881,7 +4881,7 @@
       },
       "muse-code": {
         "support": "supported",
-        "userNote": "A yielded bash command reports background_running through its result with no registry item; the workflow row is the background process the sidebar draws.",
+        "userNote": "The sidebar shows the workflows of Muse Code. A shell command that continues in the background states this in its tool result only.",
         "detailNote": "A yielded bash command reports background_running through its result with no registry item; the workflow row is the background process the sidebar draws.",
         "spec": "frontend/tests/e2e/muse-code/background-tasks-sidebar.spec.ts",
         "audit": "source-verified",
@@ -5298,7 +5298,7 @@
       },
       "muse-code": {
         "support": "supported",
-        "userNote": "Completed-child input requires a trusted workspace. Muse can reject a human follow-up after the parent gives a completed child another task.",
+        "userNote": "You can send a message to a finished subagent only in a workspace that you trust. Muse Code can refuse the message after the parent agent gave that subagent another task.",
         "detailNote": "Muse 1.4.13-R6996.1 exports subagent/sendMessage for active children and subagent/followupTask for completed children. Native mocks run-ys21bG and run-lpwkCg prove the exact human note in the next child model request, not only admission. run-5ts9WZ repeats completed followup with real shell work and text (five requests, zero unexpected). The matching untrusted run-2OcL5M refuses followup with subagent_state_ineligible; completed-child input requires workspace trust. LeapMux preserves the selected trust policy and native command UUID on uncertain retries. Browser e2e-LTZCK8 proves active input under native trust, completed input with explicit agent trust, child responses, one human row after reload and no parent user-row contamination. Native acceptance: Native CLI mock probes recorded under .tmp/muse-current-probe/. Final Muse race package: 1002 passed in .tmp/final-focused-repairs-2.log. Complete Muse directory: 84 passed, zero retries/skips/flaky/unexpected, all 54 files match discovery in e2e-LTZCK8 (.tmp/broad-validation-audio-04.log); the combined three-provider report has 255 first-attempt passes. Native actor/session identities, original bytes and worker-owned user rows remain verified. Muse can still reject the public subagent/followupTask command with subagent_state_ineligible after a model-driven parent follow-up. An isolated native check with result.drained:true returns the same refusal before and after an accepted subagent/readResult. LeapMux retains that exact failed input and its native reason in the paused input queue.",
         "spec": "frontend/tests/e2e/muse-code/send-to-a-subagent.spec.ts",
         "audit": "source-verified",
@@ -5536,7 +5536,7 @@
     "steer-mid-turn": {
       "claude-code": {
         "support": "supported",
-        "userNote": "",
+        "userNote": "A message to a running turn can carry text files and images. A message with a PDF waits for the next turn.",
         "detailNote": "",
         "spec": "frontend/tests/e2e/claude-code/steer-mid-turn.spec.ts",
         "audit": "source-verified",
@@ -5563,7 +5563,7 @@
       },
       "grok-build": {
         "support": "supported",
-        "userNote": "",
+        "userNote": "A message to a running turn can carry text files and images. A message with only an image, or with another file, waits for the next turn.",
         "detailNote": "",
         "spec": "frontend/tests/e2e/grok-build/steer-mid-turn.spec.ts",
         "audit": "source-verified",
@@ -5581,7 +5581,7 @@
       },
       "github-copilot": {
         "support": "supported",
-        "userNote": "",
+        "userNote": "While Copilot compacts its context, it takes no message into the running turn. The queue then shows **Preempt** instead of **Steer**.",
         "detailNote": "",
         "spec": "frontend/tests/e2e/github-copilot/steer-mid-turn.spec.ts",
         "audit": "source-verified",
@@ -5608,7 +5608,7 @@
       },
       "command-code": {
         "support": "supported",
-        "userNote": "Command Code takes new text for a running turn. If the message attaches an image, LeapMux sends the whole message as the next turn.",
+        "userNote": "A message to a running turn can carry text files. A message with an image waits for the next turn.",
         "detailNote": "The native RPC dispatcher accepts turn/steer for an active turn and emits steers_delivered. LeapMux keeps the active turn and classifies a stopped turn separately from delivery failure.\n\nSteerInput of LeapMux returns ErrSteeringUnsupported for a non-text attachment, so the worker queues the message as the next turn.",
         "spec": "frontend/tests/e2e/command-code/steer-mid-turn.spec.ts",
         "audit": "source-verified",
@@ -5635,7 +5635,7 @@
       },
       "hermes": {
         "support": "supported",
-        "userNote": "",
+        "userNote": "A message to a running turn can carry text files and images. LeapMux saves each image under `.leapmux/uploads/steer-images/` and sends its path, so Hermes reads the image from the file. A message with another file waits for the next turn.",
         "detailNote": "session.steer adds the message to the running turn, and the model reads it with its next request. The message carries text only, so LeapMux puts a text file into the text and saves an image as a file. LeapMux returns a steer to the queue when a stopped turn dropped it.\n\nVerified with Hermes 1.0.5 on 2026-12-17.",
         "spec": "frontend/tests/e2e/hermes/steer-mid-turn.spec.ts",
         "audit": "source-verified",
@@ -5644,7 +5644,7 @@
       },
       "zcode": {
         "support": "supported",
-        "userNote": "You can steer a running ZCode turn with text and images (saved under `.leapmux/uploads/steer-images/`). ZCode adds the steer after the running tool or answer; interrupting first runs it as the next turn. A PDF or other binary file waits for the next turn.",
+        "userNote": "A message to a running turn can carry text files and images. LeapMux saves each image under `.leapmux/uploads/steer-images/` and sends its path. ZCode reads the message after the running tool or answer ends. When you interrupt the turn first, the message starts the next turn. A message with a PDF or another binary file waits for the next turn.",
         "detailNote": "LeapMux sends a steer through ZCode's command inbox (`v4/command`, a `sendText` with the `guide` delivery) on the stdio app-server. ZCode injects it into the running turn at the next boundary: after a tool result, or after the model's answer, where the turn continues. The model reads it as the user's own message. LeapMux writes the steer's row when ZCode reports that it drained the steer (`turn.steerDrained`). Before an interrupt, and after a turn that ends with a steer still queued (a failed turn keeps it there), LeapMux takes the steer back (`deleteQueueItem`), so the queue runs it as the next turn instead of ZCode draining it into the conversation unread. For image steers, LeapMux saves each image under `.leapmux/uploads/steer-images/` and passes its path in the steer text; PDFs and other binary files wait for the next turn. This route replaces the earlier session-mailbox route, which presented the steer to the model as reference material from another session.\n\nVerified with ZCode 3.16.3 through private native probes of a steer after a tool result, after a streamed answer, before an interrupt with and without the withdrawal, at a failed turn, and while no turn ran. All 90 ZCode browser cases passed with zero retries in e2e-yRHQz0, including a steer after a tool result, a steer that continues a streamed answer, and a steer pending at an interrupt that returns to the queue and runs once. All 1,666 tests of the ZCode package and the shared provider kit passed under the race detector.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/519.",
         "spec": "frontend/tests/e2e/zcode/steer-mid-turn.spec.ts",
         "audit": "source-verified",
@@ -5709,7 +5709,7 @@
       },
       "muse-code": {
         "support": "supported",
-        "userNote": "Workflow folds create one grouped row per child. A matching native subagent supplies its own session, transcript, and controls on that row.",
+        "userNote": "Each child of a workflow has its own row. A child that is a subagent also has its own session, and its row opens the transcript and the controls of that session.",
         "detailNote": "LeapMux reads the workflow children fold by (childId, attempt). A native subagent whose subagentId matches childId supplies childSessionId, its transcript, and its controls on the same grouped row.",
         "spec": "frontend/tests/e2e/muse-code/workflow-grouping.spec.ts",
         "audit": "source-verified",
@@ -5718,7 +5718,7 @@
       },
       "github-copilot": {
         "support": "agent-limit",
-        "userNote": "Copilot 1.0.87 restricts its native factories and dynamic workflows. Both APIs refuse the tested session.",
+        "userNote": "Copilot 1.0.125 refuses to start a workflow for the account that LeapMux tested, so the sidebar shows no workflow heading.",
         "detailNote": "Native Copilot 1.0.87 evidence supersedes the earlier missing-tool-only audit. The installed native addon’s featureFlagsMetadata identifies agent_factories as availability=staff (.tmp/copilot-workflow/feature-metadata.log). A real native session opens with extensions and experimental mode, but session.factory.run returns JSON-RPC -32601 with agent_factories_unavailable, and session.workflow.run returns -32601 with dynamic_workflows_unavailable (.tmp/copilot-workflow/factory-1.log). Requesting the exact lowercase agent_factories:true flag together with EXTENSIONS does not change either refusal (factory-staff-1.log). Both direct probes use the E2E mock and make zero model requests or unexpected requests. The prior real-account metadata probes also found no factory/workflow tools; they made no model turn. These facts establish a native restriction for the tested non-staff session, not a claim about every possible account. The browser spec still creates two real native children, proves the absent workflow catalog and retains their ordinary ungrouped rows after reload. A factoryRunId in an unreachable staff feature does not establish public workflow availability. Native acceptance: all 85 Copilot browser cases passed with zero retries in e2e-qPUb1T (85 passed results, zero skipped/unexpected/flaky), including the workflow catalog/children proof and the separate new audio refusal. Corrected matrix before/after proofs are matrix-before-2.log and matrix-after-2.log. Final scripts: 3458 pass, only the separate unpublished Codex audio assertion fails. Real-tree JSON validation passes.\n\nCopilot 1.0.125 (checked 2026-12-17) still refuses session.workflow.run with dynamic_workflows_unavailable, and it removed session.factory.run.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/520.",
         "spec": "frontend/tests/e2e/github-copilot/workflow-grouping.spec.ts",
         "audit": "unsupported",
@@ -8553,7 +8553,7 @@
       },
       "muse-code": {
         "support": "supported",
-        "userNote": "The workflow tool runs deterministic JavaScript in the native host; children submit through submit_result.",
+        "userNote": "Muse Code runs JavaScript that the model writes as a workflow. The script can start child agents, and it receives their results.",
         "detailNote": "The workflow tool runs deterministic JavaScript in the native host; children submit through submit_result.",
         "spec": "frontend/tests/e2e/muse-code/code-execution.spec.ts",
         "audit": "source-verified",

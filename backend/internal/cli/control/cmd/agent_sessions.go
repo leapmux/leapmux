@@ -32,7 +32,7 @@ to a limit of its own.
 A session's title is empty when the provider stores none.`,
 		Examples: []cli.Example{
 			{Comment: "List the sessions of this tab's provider in this tab's directory.", Command: "leapmux agent sessions"},
-			{Comment: "List the Claude Code sessions of a directory on another worker.", Command: "leapmux agent sessions --provider claude --worker name:build-box --dir ~/src/app"},
+			{Comment: "List the Claude Code sessions of a directory on another worker.", Command: "leapmux agent sessions --provider claude --worker name:build-box --dir '~/src/app'"},
 			{Comment: "Keep the id of the newest session, for agent open --resume.", Command: "S=$(leapmux agent sessions --provider claude -q | head -1)"},
 		},
 		Flags: func(fs *pflag.FlagSet) {

@@ -7,36 +7,41 @@ argument-hint: "[--provider <provider>] [--worker <worker>] [--worktree <branch>
 
 # LeapMux Handoff
 
-Transfer an active task to another agent cleanly so the receiving agent can continue immediately without repeating exploration or losing user constraints.
+Give your task to another agent. The new agent must continue at once: it does not explore again, and it does not lose a decision of the user.
 
-Read the **leapmux** skill first.
+Read the **leapmux** skill first. It has the rules for targets, permissions, and scratch files.
 
-## 1. Choose the Right Handoff Mode
+## 1. Choose the kind of handoff
 
-- **Self-handoff on the same provider, model, and options (clean session)**: use `leapmux agent fork self --fresh --top-level` with a structured briefing file. It clones provider, model, options, and working directory into a clean empty session. An active agent running `/leapmux-handoff` is mid-turn (`WORKING`), so native history forking of `self` is rejected while the turn is running.
-- **Switch provider or move to another Worker** (handing off from Claude Code to Codex, or moving responsibility to a remote Worker): use `leapmux agent open --top-level` with a structured briefing file.
-- **Fork an idle agent with native history** (branching an approach or moving onto a new git worktree while keeping prior context and prompt cache): once the source agent's turn finishes, run `leapmux agent fork <agent-id> --top-level` from another tab, terminal, or external CLI.
+| The user wants | Do this |
+|---|---|
+| A clean session with the same provider, model, and settings, the permission mode included | `leapmux agent fork self --fresh`, with a brief |
+| Another provider, or another Worker | `leapmux agent open`, with a brief |
+| A copy of the conversation | `leapmux agent fork <agent>` of an idle agent, with no brief |
 
-If only execution moves, keep responsibility with the current agent. Use `leapmux worker exec` for existing remote files. For a reviewed candidate, identify the source Worker, snapshot and execution Worker. Read the core skill's integration and remote execution references. Disclose the candidate contents and destination, and obtain transfer consent before passing `--allow-transfer`.
+- **You cannot copy your own conversation while you work.** Your turn runs, so `leapmux agent fork self` without `--fresh` fails. The user or another tab can do it after your turn ends.
+- **Some providers copy a conversation only into the same directory.** For Antigravity CLI, Command Code, DeepSeek Harness, Hermes, Qoder CLI, and ZCode, a fork with `--worktree` or with another `--dir` fails. Omit both flags, or use `--fresh` with a brief.
+- **When only a command must run on another machine,** keep the task. Use `leapmux worker exec`, or `leapmux worktree verify` with `--on`. The remote execution and integration verification references of the **leapmux** skill explain both.
+
+Look at the present state before you write the brief:
 
 ```sh
-leapmux worktree verify --worker "id:$SOURCE_WORKER" --snapshot "$SNAPSHOT_ID" \
-  --on "id:$EXECUTION_WORKER" --allow-transfer -- task lint-backend
+leapmux git status
+leapmux agent providers
+leapmux worker list
 ```
 
-Use `leapmux file put` and `leapmux file get` for authorized file transfers.
+## 2. Write the brief
 
-Inspect `leapmux worker list`, `leapmux agent providers`, and `leapmux git status` before launching.
+Write it to `$LEAPMUX_DIR/tmp/handoff-brief.md`, after `mkdir -p "${LEAPMUX_DIR:?}/tmp"`.
 
-## 2. Prepare an Accurate Briefing
+- **Keep the scope of the user.** An investigation stays an investigation, and a plan stays a plan. Do not turn it into an implementation.
+- **Report only checks that you ran** in this worktree, with their results. List every other check under Remaining Work.
+- **Commit, or list the uncommitted changes.** A new worktree starts from a commit, so it does not contain uncommitted changes.
+- **Give the first command.** It must be safe to run, and show the state.
+- Write no secrets.
 
-For clean-session handoffs (`agent fork self --fresh` or `agent open`), create `$LEAPMUX_DIR/tmp` (`mkdir -p "${LEAPMUX_DIR:?}/tmp"`) and write the briefing under `$LEAPMUX_DIR/tmp/` (for example `$LEAPMUX_DIR/tmp/handoff-brief.md`) from the template at the end of this section. Follow these rules:
-
-- **Preserve exact task scope.** Never turn an *investigate-only* or *plan-only* task into an *implement* task (or vice versa).
-- **Never fabricate verification.** Do not claim a build, lint, or test passed unless that command ran and succeeded in the current worktree; list unverified checks explicitly under Remaining Work.
-- **Give the first safe command** the receiving agent should run to orient or verify state immediately.
-
-The template:
+Use this template, and leave out a section that has no content:
 
 ```markdown
 ## 1. Goal & Scope
@@ -47,82 +52,95 @@ The template:
   - <criterion 2>
 
 ## 2. Current State
-- Repository / worktree path: <path>
-- Branch & HEAD commit: <branch> (<short sha>)
-- Uncommitted changes: <clean | list of modified/untracked files>
-- Checks actually run and passed in this worktree: <exact commands + results, or "None yet">
+- Repository or worktree path: <path>
+- Branch and HEAD commit: <branch> (<short sha>)
+- Uncommitted changes: <clean | list of modified and untracked files>
+- Checks that ran and passed in this worktree: <exact commands and results, or "None yet">
 
-## Integration evidence
-- Source Worker, checkout revisions, merge order and excluded inputs
-- Snapshot and run IDs, expiration and last freshness check
-- Exact command and outcome per target, including unknown results and pending cleanup
-- Resume with `leapmux worktree status --worker id:<source-worker-id> <run-id> --follow`. Never claim the current checkout passed a stale check. Omit secrets.
+### Integration evidence
+<Only after `leapmux worktree preview` or `leapmux worktree verify`>
+- Source Worker, base, branches in merge order, and what the snapshot excludes
+- Snapshot ID and run ID, and when the snapshot expires
+- Exact command, and the result of each Worker, with unknown results
+- To look at it again: `leapmux worktree status --worker id:<source-worker-id> <run-id>`. A result covers only its snapshot, not the present checkout.
 
 ## 3. Key Files & Symbols
-- `<path/to/file.go>` — <why it matters>
-- `<path/to/test.go>` — <what it covers>
+- `<path/to/file>` — <why it matters>
+- `<path/to/test>` — <what it covers>
 
 ## 4. Decisions & Constraints
-- <user preference or settled design decision>
-- <invariant that must not break>
+- <decision or preference of the user>
+- <what must stay true>
 
 ## 5. What Was Tried / Ruled Out
-- <approach tried and exact reason it failed or was rejected>
+- <approach, and the exact reason why it failed>
 
 ## 6. Remaining Work
 First safe command to run:
-`<read-only status/diff/test command>`
+`<status, diff, or test command that changes nothing>`
 
 Ordered next steps:
 1. <step 1>
 2. <step 2>
 
 ## 7. Verification Commands
-Run before reporting completion:
+Run before you report that the work is complete:
 - `<targeted tests>`
-- `<lint / typecheck>`
+- `<lint or type check>`
 ```
 
-## 3. Launch the Receiving Agent
+## 3. Open the new agent
 
-If the user asks you to keep supervising the handoff while you do other work, start or reuse the coordinator's request watcher described in the **leapmux** skill before launching the receiving agent.
+Open it at the top level with `--top-level`, because it takes over the task and does not report to you.
 
-**Option A — Self-handoff with cloned provider, model, and options (clean empty session):**
+**Same provider, clean session:**
 
 ```sh
-leapmux agent fork self --top-level \
-  --fresh \
+leapmux agent fork self --fresh --top-level \
   --worktree feat/next-phase \
   --title handoff-impl \
   --file "$LEAPMUX_DIR/tmp/handoff-brief.md"
 ```
 
-**Option B — Clean-context handoff (optionally switching provider or Worker):**
+Omit `--worktree` to continue in the same directory, for example with uncommitted changes. Then stop your own edits, because both agents see the same files.
 
-Pass `--dir` with the repository path on the target Worker so the CLI does not forward the local tab's working directory to another machine:
+**Another provider on your Worker:**
 
 ```sh
 leapmux agent open --top-level \
-  --worker name:build-box \
-  --dir /path/to/repo \
-  --provider codex \
-  --prefer-permissions smart \
+  --provider codex --prefer-permissions smart \
   --worktree feat/next-phase \
+  --title handoff-impl \
+  --file "$LEAPMUX_DIR/tmp/handoff-brief.md"
+```
+
+**Another Worker:** the other machine has its own copy of the repository, so your commits must reach it first. Push your branch only when the user authorized it. Then fetch it there, and start the new worktree from it. Replace `/srv/app` with the absolute path of the repository on that Worker, and `feat/parser` with your branch:
+
+```sh
+leapmux worker exec name:build-box --dir /srv/app -- git fetch origin
+leapmux agent open --top-level \
+  --worker name:build-box --dir /srv/app \
+  --provider codex --prefer-permissions smart \
+  --worktree feat/next-phase --base origin/feat/parser \
   --title handoff-build \
   --file "$LEAPMUX_DIR/tmp/handoff-brief.md"
 ```
 
-**Option C — Native history fork of an idle agent (from another tab, terminal, or external CLI after the source turn finishes):**
+**A copy of the conversation,** from another tab or a shell, when the source agent is idle:
 
 ```sh
-leapmux agent fork <idle-agent-id> --top-level \
-  --worktree feat/next-phase \
+leapmux agent fork <agent> --top-level \
   --title handoff-impl \
-  "Continue with phase 2 using the settled design."
+  "Continue with phase 2, with the design that we agreed on."
 ```
 
-## 4. Confirm and Stop (Fire-and-Forget)
+## 4. Report, and stop
 
-- Do **not** block waiting or polling on the receiving agent unless the user explicitly asked you to monitor it.
-- Report the receiving agent's ID, title, Worker, and branch/worktree path to the user.
-- Reveal the new tab (`leapmux agent reveal <id>`) only if the user asked to switch straight to it. Never close `self` unless explicitly instructed.
+1. Tell the user the ID, the title, and the Worker of the new agent, and its branch or path.
+2. End your work on the task. Do not wait for the new agent, and do not check its progress.
+
+Only when the user asks for it:
+
+- Supervise the new agent. Open it with `--child`, and follow sections 6 and 8 of the **leapmux** skill.
+- Show its tab with `leapmux agent reveal <id>`.
+- Close your own tab.

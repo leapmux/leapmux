@@ -168,11 +168,15 @@ func newTerminalCommand() *cobra.Command {
 		}),
 		cli.NewLeaf(cli.Leaf{
 			Use:     "restart <terminal>",
-			Short:   "Restart a terminal's shell",
+			Short:   "Start a new shell in a terminal tab",
 			Mutates: true,
+			Long: `Start a new shell in a terminal whose shell exited. The tab keeps its place.
+
+A terminal whose shell still runs needs --replace. It stops that shell, which
+ends every program that runs in it, and starts a new one in the same tab.`,
 			Examples: []cli.Example{
 				{Command: "leapmux terminal restart 4cbb3f34"},
-				{Command: "leapmux terminal restart 4cbb3f34 --replace --command 'npm run dev'"},
+				{Comment: "Stop the running shell, and start a command in a new one.", Command: "leapmux terminal restart 4cbb3f34 --replace --command 'npm run dev'"},
 			},
 			Flags: func(fs *pflag.FlagSet) {
 				fs.Bool("replace", false, "stop the running shell before starting a new one in the same tab")
@@ -538,9 +542,11 @@ func newQuakeLeaf(verb, short string, action leapmuxv1.QuakePanelAction) *cobra.
 		Use:     verb,
 		Mutates: true,
 		Short:   short,
+		Long: short + `. The command acts in every open LeapMux window of
+your account that has a tab in the directory.`,
 		Examples: []cli.Example{
 			{Command: "leapmux terminal quake " + verb},
-			{Command: "leapmux terminal quake " + verb + " --dir ~/src/app --worker name:build-box"},
+			{Command: "leapmux terminal quake " + verb + " --dir '~/src/app' --worker name:build-box"},
 		},
 		Flags: func(fs *pflag.FlagSet) {
 			addWorkingDirFlag(fs, "the directory whose Quake terminal to act on")

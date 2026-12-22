@@ -1,41 +1,72 @@
 ---
 name: leapmux-artifacts
-description: Create, publish, and revise LeapMux artifacts for standalone documents (plans, design docs, reports), images (screenshots, SVG diagrams, PDFs, charts), interactive HTML (UI mockups, visualizations, animations), data tables, and downloadable files. Activate whenever the user asks you to write, show, or update one of these. Check whether `$LEAPMUX_CONTROL_SOCK` is set before choosing the output format; if unset, fall back to ordinary Markdown or workspace files without calling `leapmux`.
+description: Create, publish, and revise LeapMux artifacts for standalone documents (plans, design docs, reports), images (screenshots, SVG diagrams, PDFs, charts), interactive HTML (UI mockups, visualizations, animations), data tables, and downloadable files. Activate whenever the user asks you to write, show, or update one of these. Check whether `$LEAPMUX_CONTROL_SOCK` is set before choosing the output format; if unset, fall back to ordinary Markdown or workspace files without calling `leapmux`. Do not use for a small diagram or table inside a reply, which LeapMux renders from Markdown.
 user-invocable: true
 argument-hint: "<plan, Markdown document, screenshot, SVG, PDF, UI mockup, visualization, animation, report, interactive HTML, or file to publish>"
 ---
 
 # LeapMux Artifacts
 
-Publish and revise plans, Markdown documents, screenshots, images, standalone SVGs, PDFs, UI mockups, visualizations, interactive reports, sandboxed HTML previews, and exact downloadable files as versioned LeapMux artifacts.
+An artifact is a document, an image, a page, or a file that the user opens in its own tab, with a history of its versions. Publish one when the user wants to keep, compare, or share a result.
 
-Load [references/artifact-authoring.md](references/artifact-authoring.md) (or run `leapmux skill show leapmux-artifacts --reference artifact-authoring`) for full examples, the sandboxed HTML preview profile, limits, and revision syntax.
-
-## 1. Check LeapMux Session Presence First
-
-Do not assume you are outside LeapMux just because you have not run a shell command yet. Before choosing the output format for a plan, Markdown document, screenshot, image, SVG, PDF, UI mockup, visualization, animation, chart, report, or downloadable file, check whether `$LEAPMUX_CONTROL_SOCK` is set:
+## 1. Check that you run in LeapMux
 
 ```sh
 test -n "$LEAPMUX_CONTROL_SOCK" && echo "in-leapmux-tab"
 ```
 
-- **If `$LEAPMUX_CONTROL_SOCK` is unset:** Do not call `leapmux artifact`. Respond with ordinary Markdown or workspace files as usual.
-- **If `$LEAPMUX_CONTROL_SOCK` is set:** Publish from an active agent turn or a workspace terminal tab using `leapmux` (or `"$LEAPMUX_CONTROL_CLI"` if the shell does not resolve `leapmux`). Quake terminals cannot publish artifacts.
+- **The variable is not set:** do not call `leapmux`. Answer with ordinary Markdown, or write a file in the workspace.
+- **The variable is set:** publish during your turn. When the shell does not find `leapmux`, use `"$LEAPMUX_CONTROL_CLI"`. A terminal tab can also publish, but the Quake terminal cannot.
 
-## 2. Choose the Right Artifact Format
+## 2. Choose the form
 
-- **Plans, design docs, RFCs, specs, and Markdown reports (`markdown`):** Whenever you write a plan, report, or other standalone Markdown document — including after writing a `.md` file to disk — publish it with `leapmux artifact publish <file.md> --json` (`--kind` is inferred from `.md`/`.markdown`, `--request-id` is auto-generated, and `--title` defaults to the first leading `# Heading`; pass `--summary` for a short card subtitle). It renders as a compact card in chat with **Open in Tab**, `Preview`/`Source` toggle, quoting, **Export as HTML**, and `.md` download. For live Browser tabs, generate Markdown reports directly with `leapmux browser report --publish` (diagnostic snapshot) or `leapmux browser screenshot --viewports 1440x900,390x844 --publish` (responsive matrix).
-- **Simple inline visuals (Mermaid diagrams, carousels, simple Markdown tables, fenced `csv`/`tsv` blocks):** Emit them directly in ordinary Markdown. LeapMux renders recognized blocks inline in chat so the user can turn any of them into an artifact on demand. Separate carousel slides with a line that holds only `<!-- slide -->`, and give a `csv` or `tsv` block a header row and the same number of fields in every row. The section "Write Markdown That LeapMux Renders" of the **leapmux** skill gives each form.
-- **Rich multi-section reports, UI mockups, custom animations, or interactive visuals (`html`):** Write a self-contained UTF-8 HTML file (up to 10 MiB) inside LeapMux's sandboxed HTML preview profile (pre-rendered HTML/SVG DOM, embedded `data:image/...` screenshots, inline CSS with `:root` custom properties, and classic `<script>` running in an isolated QuickJS WASM Worker on **both browser and Tauri Desktop**, or opened in an offline Browser tab for `<canvas>`/WebGL). Publish with `leapmux artifact publish <file.html> --json`.
-- **Standalone SVGs (`svg`) and PDFs (`pdf`):** Publish `.svg` files (root `<svg xmlns="http://www.w3.org/2000/svg">`, rendered safely via `<img src="blob:...">` with pan/zoom) or `.pdf` files (up to 10 MiB, rendered lazily via `pdfjs-dist` Canvas + Worker) directly with `leapmux artifact publish <file.svg|file.pdf> --json`.
-- **Screenshots, images, delimited tables, or binary downloads (`image|csv|tsv|binary|...`):** Publish the exact bytes (up to 10 MiB, or `--input -` with explicit `--kind` from stdin) with `leapmux artifact publish <file> --title '<title>' --json`.
+| The user wants | Do this |
+|---|---|
+| A diagram, a table, or a comparison inside the reply | Write it in the reply as Markdown: a `mermaid`, `carousel`, or `csv` block, or a table. The user can turn it into an artifact. The **leapmux** skill has each form. |
+| A plan, a design document, or a report | Write a `.md` file, and publish it |
+| A UI mockup, an animation, an interactive chart, or a report with its own layout | Write one self-contained `.html` file, and publish it |
+| A screenshot, an image, an SVG, or a PDF | Publish the file |
+| A data table, or a file to download | Publish the `.csv`, the `.tsv`, or any other file |
+| A capture of a page in a browser tab | `leapmux browser screenshot --publish`, or `leapmux browser report --publish` |
 
-## 3. Publish, Revise, List, Hide, and Verify
+Publish each plan and each standalone Markdown document that you write, also when you saved it as a file in the workspace.
 
-- **Revise an artifact that you already published when you update it, whatever its kind, instead of publishing a new one.** Use `leapmux artifact revise <artifactId> <updated-file> --json` (or `leapmux browser screenshot --revise <artifactId> --json` for visual regression chains so the user can inspect diffs in Image Compare mode) so every iteration stays in one artifact family. Omit `--base-revision` and `--source-*` to resolve the current head from the Artifacts Library automatically, or pass `--base-revision` explicitly for optimistic concurrency.
-- Inspect existing artifacts on the Worker with `leapmux artifact list [--kind ...] [--query ...] --json`, download bytes with `leapmux artifact get <artifactId> [--output <path>]`, and soft-hide obsolete items from the Artifacts Library with `leapmux artifact hide <artifactId>` (or `--undo` to restore).
-- Leave `--kind` omitted on `revise` to inherit the base kind. `revise` does **not** inherit `--title` or `--summary`: pass `--title` (and `--summary` when helpful) for images and files that do not embed their own heading or title.
-- Link files, lines, and images inside a Markdown artifact or an HTML `<a href>`, as in a reply: `[src/auth.ts:42](src/auth.ts#L42)` and `[src/auth.ts:42-50](src/auth.ts#L42-L50)` open in LeapMux's file viewer. A relative path resolves against the working directory of the agent that published the artifact, so use absolute paths in an artifact that must work elsewhere. See "Links to files, lines, and images" in [references/artifact-authoring.md](references/artifact-authoring.md).
-- Store scratch input files under `$LEAPMUX_DIR/tmp/` (`mkdir -p "${LEAPMUX_DIR:?}/tmp"` first) instead of leaving untracked files in the workspace unless the user also asked for a workspace file.
-- Pass an explicit `--request-id` when you want deterministic idempotent retry of the exact same payload and metadata; omit it for one-shot commands.
-- Wait for the CLI receipt before telling the user the artifact is saved. If publication fails or the CLI is unavailable, include any useful Markdown in the reply and state the exact publication failure.
+A source can hold at most 10 MiB. Before you write HTML, read [references/artifact-authoring.md](references/artifact-authoring.md) (or run `leapmux skill show leapmux-artifacts --reference artifact-authoring`). The preview supports only a part of HTML, CSS, and JavaScript.
+
+## 3. Publish
+
+```sh
+leapmux artifact publish docs/plan.md --summary 'Rollout in three phases' --json
+leapmux artifact publish "$LEAPMUX_DIR/tmp/login.png" --title 'Login screen' --json
+```
+
+- **Title:** a Markdown or an HTML document supplies its own title. Pass `--title` for an image, a PDF, or another file, or the card shows the file name.
+- **Kind:** the extension of the file decides. Pass `--kind` when it does not, and always with `--input -`, which reads from a pipe.
+- **Scratch files:** write a source that the user does not need in the workspace under `$LEAPMUX_DIR/tmp/`, after `mkdir -p "${LEAPMUX_DIR:?}/tmp"`.
+- **Links:** link files and lines as in a reply, such as `[src/auth.ts:42](src/auth.ts#L42)`. A relative path starts at your working directory.
+
+Keep the `artifactId` of the receipt. Tell the user that the artifact exists only after the receipt arrives. When the command fails, put the useful content into the reply, and state the error.
+
+## 4. Revise
+
+When you change something that you published, publish a new version of it, not a new artifact. The user can then compare the versions in one tab:
+
+```sh
+leapmux artifact revise "$ARTIFACT_ID" "$LEAPMUX_DIR/tmp/login-after.png" \
+  --title 'Login screen' --summary 'After the spacing fix' --json
+```
+
+- `revise` keeps the kind, but not the title and the summary. Pass `--title` again for an image or a file.
+- `leapmux browser screenshot --revise "$ARTIFACT_ID" --json` captures the page again as the next version.
+- You can add a version only to an artifact that you published. For the artifact of another agent or terminal, the command creates a new artifact. Use the `artifactId` of the new receipt from then on.
+- Without `--base-revision`, the command appends to the newest version. Pass `--base-revision <revisionId>` when it must fail after somebody else published a version. You do not need the `--source-*` flags, because the command finds the artifact in the library.
+
+## 5. Find, read, and hide
+
+```sh
+leapmux artifact list --kind markdown,svg --query design --json
+leapmux artifact get "$ARTIFACT_ID" --output design.md
+leapmux artifact hide "$ARTIFACT_ID"
+```
+
+`get` always writes the raw bytes of the artifact, also with `--json`, so give `--output`. To see the newest version number, use `list`. `hide` takes an old artifact out of the library, and the cards in chats still open it. `leapmux artifact hide "$ARTIFACT_ID" --undo` brings it back.

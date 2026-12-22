@@ -9,18 +9,7 @@ weight: 7
      go test ./cmd/leapmux -run TestControlReference_IsCurrent -update-golden
      in backend/. -->
 
-Every command on this page also takes the [flags of every command](/docs/reference/commands/#flags-of-every-command). See [CLI Guide](/docs/using/cli-guide/) for target selection, output formatting, and authentication.
-
-## Common arguments and flags
-
-These selectors and flags repeat across commands on this page.
-
-| Selector / Flag | Description |
-|---|---|
-| `<worker>` | A worker id, a unique prefix of 4 or more characters of one, "id:&lt;id&gt;" for an id or id prefix, "name:&lt;name&gt;" or a bare case-insensitive worker name, "ssh:&lt;target&gt;" for an SSH host, or "self" for the worker of the tab that runs this command. |
-| `<host>` | SSH host ID, unique ID prefix, display name, or target |
-| `--trust-host-key` | trust an unknown host key on first contact (never bypasses a changed host key) |
-| `--worker string` | worker: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |
+The commands on this page also take the [flags of every command](/docs/reference/commands/#flags-of-every-command). [Use the Command Line](/docs/cli/cli-guide/) explains how to sign in, select a target, and read the output.
 
 ## `leapmux worker`
 
@@ -102,15 +91,27 @@ _Aliases: `sh` · Does not support `-q` / `--quiet`._
 leapmux worker shell [worker] [flags]
 ```
 
+**Shell**
+
 | Flag | Description |
 |---|---|
-| `--dir string` | working directory of the terminal (default: the worker user's home directory) |
+| `--dir string` | working directory of the terminal: an absolute path, or a path that starts with "~/", in quotes so that the Worker expands it (default: the home directory of the Worker's user) |
 | `--start-dir string` | directory the shell starts in (default: `--dir`) |
 | `--shell string` | shell to start (default: the worker's default shell) |
 | `--command string` | evaluate this command in the original shell after startup |
 | `--title string` | tab title (default: the worker picks one) |
+
+**Session**
+
+| Flag | Description |
+|---|---|
 | `--detach string` | key sequence that detaches without closing the remote shell (e.g. ctrl-], ctrl-b, ctrl-a) (default: ctrl-]) |
 | `--keep` | keep the terminal tab open after the shell exits |
+
+**Placement**
+
+| Flag | Description |
+|---|---|
 | `--workspace string` | workspace for the new tab (default: current tab, CLI context, first active workspace, or a new workspace) |
 | `--tile string` | tile for the new tab (default: current tab's tile, else the workspace's first tile) |
 | `--focus` | reveal and focus the new tab in open LeapMux windows |
@@ -126,7 +127,7 @@ leapmux worker shell
 leapmux worker shell name:gpu-box
 
 # Start in a specific directory and run a command after startup.
-leapmux worker shell name:gpu-box --dir ~/src/app --command 'git status'
+leapmux worker shell name:gpu-box --dir '~/src/app' --command 'git status'
 
 # Keep the tab open in LeapMux after the shell exits.
 leapmux worker shell --keep
@@ -134,7 +135,15 @@ leapmux worker shell --keep
 
 ### `leapmux worker exec`
 
-Provide a Worker or `--ssh`. Pass literal arguments after --. Use sh -c explicitly for shell syntax. Redirection is local. Raw output preserves both byte streams. With `--json`, each output chunk uses base64 and the last record gives the process outcome. On Unix, cleanup covers only the command and its observed descendants. If a tab or relay loses the start reply, the Worker requests termination after 60 seconds of inactivity. Check before retrying.
+Run one program on a Worker without a terminal, and exit with its exit status.
+
+Select the Worker with the first argument or with `--ssh`. Write the program and its arguments after "--". The Worker starts the program directly. For shell syntax, start a shell: `leapmux worker exec self -- sh -c 'cd web && npm test'`. Your own shell handles a redirection of the output, on this machine.
+
+The text output passes both output streams through as they are. With `--json`, the command prints records: each output record holds base64 data, and exit_code of the last record is the exit status of the program. The command itself then exits 1 for every program that failed.
+
+A LeapMux failure also exits with a status, such as 7. To tell it from the exit status of the program, pass `--status-file` and read the file.
+
+On Unix, cleanup covers only the command and its observed descendants. When the connection breaks during the start, the Worker stops the program after 60 seconds. Check the Worker before you run the command again.
 
 _Mutates state · Does not support `-q` / `--quiet`._
 
@@ -144,11 +153,11 @@ leapmux worker exec <worker> [flags] -- <program> [arg...]
 
 | Flag | Description |
 |---|---|
-| `--dir string` | absolute directory on the Worker (default: home) |
-| `--env string` | environment assignment KEY=VALUE, repeatable (repeatable) |
+| `--dir string` | absolute path of the working directory on the Worker (default: the home directory of its user) |
+| `--env string` | set an environment variable of the program, as KEY=VALUE (repeatable) |
 | `-i, --stdin` | forward standard input and close it at EOF |
-| `--status-file string` | save the process or transport result at a new local path |
-| `--timeout duration` | stop the remote process after this duration (maximum 24h) (default: 0s) |
+| `--status-file string` | write the result of the program, or the LeapMux failure, to this new local file |
+| `--timeout duration` | stop the program after this long, at most 24h; 0 sets no limit (default: 0s) |
 
 _Common: `<worker>` (see [common arguments and flags](#common-arguments-and-flags))._
 
@@ -198,7 +207,7 @@ Create, extend, revoke, and email registration keys for new workers.
 
 #### `leapmux worker key create`
 
-Create a registration key that a new worker uses once, within five minutes.
+Create a registration key for a new Worker, and print it. The key works once, and it expires after five minutes. On the new machine, pass it to `leapmux daemon worker register`.
 
 _Mutates state._
 
@@ -207,13 +216,15 @@ leapmux worker key create [flags]
 ```
 
 ```sh
-# Register a worker on another machine with the key.
+leapmux worker key create
+
+# Keep the key in a variable of a script.
 K=$(leapmux worker key create --json | jq -r .data.key)
 ```
 
 #### `leapmux worker key extend`
 
-Extend a registration key's expiry by five minutes.
+Renew a registration key, so that it expires five minutes from now. The Hub accepts the renewal only while less than two minutes remain. It cannot renew a key that expired: create a new one.
 
 _Mutates state._
 
@@ -285,7 +296,7 @@ leapmux worker pins get <worker> [flags]
 
 | Argument | Description |
 |---|---|
-| `<worker>` | A worker id, a unique prefix of 4 or more characters of one, or "id:&lt;id&gt;", as "leapmux worker pins list" prints it. |
+| `<worker>` | A worker id, a unique prefix of 4 or more characters of one, or "id:&lt;id&gt;", as `leapmux worker pins list` prints it. |
 
 ```sh
 leapmux worker pins get 5f2c9a1d
@@ -303,7 +314,7 @@ leapmux worker pins remove <worker> [flags]
 
 | Argument | Description |
 |---|---|
-| `<worker>` | A worker id, a unique prefix of 4 or more characters of one, or "id:&lt;id&gt;", as "leapmux worker pins list" prints it. |
+| `<worker>` | A worker id, a unique prefix of 4 or more characters of one, or "id:&lt;id&gt;", as `leapmux worker pins list` prints it. |
 
 ```sh
 # Forget the key of a worker that was reinstalled.
@@ -312,7 +323,7 @@ leapmux worker pins remove 5f2c9a1d
 
 ## `leapmux ssh`
 
-Connect, inspect, and manage zero-install SSH-hosted Workers.
+Connect and manage machines over SSH, without a LeapMux installation on them.
 
 ### `leapmux ssh list`
 
@@ -345,7 +356,7 @@ leapmux ssh get gpu-box
 
 ### `leapmux ssh connect`
 
-Connect an SSH host as a LeapMux Worker (bootstraps automatically when needed).
+Connect an SSH host as a LeapMux Worker, and start the Worker there when none runs.
 
 _Mutates state._
 
@@ -357,6 +368,8 @@ leapmux ssh connect <target> [flags]
 |---|---|
 | `<target>` | SSH config alias, user@host[:port], or ssh://user@host[:port] |
 
+**Connection**
+
 | Flag | Description |
 |---|---|
 | `--name string` | optional display name for the SSH host and Worker |
@@ -364,15 +377,25 @@ leapmux ssh connect <target> [flags]
 | `--port int` | override SSH port (1-65535) |
 | `--identity string` | path to SSH private key file |
 | `--proxy-jump string` | SSH ProxyJump host specification |
+| `--forward-agent` | forward local SSH agent (-o ForwardAgent=yes; remote agents inherit local SSH keys) |
+| `--ssh-option string` | additional safe OpenSSH -o Key=Value option; repeat for multiple (repeatable) |
+
+**Provisioning**
+
+| Flag | Description |
+|---|---|
 | `--remote-dir string` | remote directory for Worker state and cached binaries |
 | `--binary-source string` | binary provisioning source: auto, upload, download, existing (one of: auto, upload, download, existing; default: auto) |
 | `--worker-binary string` | local Worker binary to upload (CLI local fallback / ssh bridge only; rejected when routing through a gateway Worker) |
-| `--forward-agent` | forward local SSH agent (-o ForwardAgent=yes; remote agents inherit local SSH keys) |
-| `--ssh-option string` | additional safe OpenSSH -o Key=Value option; repeat for multiple (repeatable) |
 | `--transport string` | connection transport: auto, bridge, direct (one of: auto, bridge, direct; default: auto) |
+
+**Wait**
+
+| Flag | Description |
+|---|---|
 | `--auto-connect` | automatically reconnect this SSH host when LeapMux starts |
 | `--no-wait` | start connecting asynchronously without waiting for the Worker to come online |
-| `--timeout duration` | maximum time to wait for SSH bootstrap and Worker startup (default: 3m0s) |
+| `--timeout duration` | maximum time to wait for the SSH connection and the start of the Worker (default: 3m0s) |
 
 _Common: `--trust-host-key` (see [common arguments and flags](#common-arguments-and-flags))._
 
@@ -569,17 +592,24 @@ leapmux ssh bridge <target> [flags]
 |---|---|
 | `<target>` | SSH config alias, user@host[:port], or ssh://user@host[:port] |
 
+**Connection**
+
 | Flag | Description |
 |---|---|
 | `--user string` | override SSH username |
 | `--port int` | override SSH port (1-65535) |
 | `--identity string` | path to SSH private key file |
 | `--proxy-jump string` | SSH ProxyJump host specification |
+| `--forward-agent` | forward local SSH agent (-o ForwardAgent=yes) |
+| `--ssh-option string` | additional safe OpenSSH -o Key=Value option; repeat for multiple (repeatable) |
+
+**Provisioning**
+
+| Flag | Description |
+|---|---|
 | `--remote-dir string` | remote directory for Worker state and cached binaries |
 | `--binary-source string` | binary provisioning source: auto, upload, download, existing (one of: auto, upload, download, existing; default: auto) |
 | `--worker-binary string` | local Worker binary to upload (overrides same-arch auto-upload) |
-| `--forward-agent` | forward local SSH agent (-o ForwardAgent=yes) |
-| `--ssh-option string` | additional safe OpenSSH -o Key=Value option; repeat for multiple (repeatable) |
 
 _Common: `--trust-host-key` (see [common arguments and flags](#common-arguments-and-flags))._
 
@@ -651,7 +681,7 @@ Print what happens in your workspaces as it happens: tabs that open, close and m
 
 The stream watches every workspace, or the one that `--workspace` selects. A tab that opens while the stream runs joins it, and a tab that closes leaves it. With `--tab`, the stream watches that tab only and follows its moves between workspaces. If `--workspace` also selects a workspace, the stream ends when the tab leaves it. The stream also ends when the selected tab closes or the selected workspace is deleted.
 
-The first stream.ready line reports the sources that the stream watches and which of them can deliver. Read the state that you need after it, such as "leapmux agent list". A new run without `--checkpoint` starts from the present.
+The first stream.ready line reports the sources that the stream watches and which of them can deliver. Read the state that you need after it, such as `leapmux agent list`. A new run without `--checkpoint` starts from the present.
 
 Use `--tab` with `--checkpoint` to resume the retained events of one agent or terminal. The command saves its position after writing each selected event. Reuse the same file and `--kind` selection on the next run. A record can appear again if the process stops after writing its line and before saving its cursor. Use journal_id, tab_stream_id and sequence to deduplicate. The Worker reports gaps when it cannot supply retained history. A replayed agent request has a request_instance that correlates it with its end. It has a request handle only while that exact instance still needs an answer. With `--checkpoint`, `--limit` counts only the printed non-stream events. A `--tab` checkpoint follows the tab across workspace moves and does not take `--workspace`. After the Worker retires an agent or terminal, resume with its full ID and the same checkpoint. The stream exits after stream.retired confirms the final Worker position. Closing a subagent transcript keeps its history open. A terminal's shell can also exit while its tab stays open.
 
@@ -670,7 +700,7 @@ Kinds:
 - tab.closed: a tab closed
 - tab.moved: a tab moved to another workspace
 - tab.renamed: a tab was renamed on its Worker
-- tab.status: a tab's status pill was set or cleared
+- tab.status: the status beside the title of a tab was set or cleared
 - agent.activity: an agent became idle, working or waiting for the user
 - agent.status: the status of an agent's process changed to starting, active, inactive or startup_failed
 - agent.turn_end: an agent ended a turn
@@ -686,7 +716,7 @@ Kinds:
 - terminal.notification: a program in a terminal asked for a desktop notification
 - terminal.progress: a program in a terminal reported its progress
 - terminal.exit: a terminal's shell exited, with its exit code
-- notification.created: a live toast notification was published on a Worker
+- notification.created: a Worker published a notification, such as one that leapmux notify sent
 - notification.cleared: a notification was cleared on a Worker
 - stream.ready: the stream watches every source of its scope
 - stream.unavailable: the hub, a Worker, or a Worker for one tab cannot deliver events; retrying says whether the stream tries again
@@ -700,16 +730,28 @@ _Aliases: `ev` · Does not support `-q` / `--quiet`._
 leapmux events [flags]
 ```
 
+**Scope**
+
 | Flag | Description |
 |---|---|
 | `--workspace string` | watch only this workspace: an id, a prefix, "title:&lt;title&gt;" or "self" (default: every workspace) |
 | `--tab string` | watch only this tab: an id, a prefix, "id:&lt;id&gt;", "title:&lt;title&gt;" or "self" |
 | `--kind string` | print only this kind of event, or every kind of this family, such as "agent"; repeat it, or separate the values with commas (default: every kind) (one of: workspace, tab, agent, terminal, notification, stream, workspace.created, workspace.renamed, workspace.deleted, tab.opened, tab.closed, tab.moved, tab.renamed, tab.status, agent.activity, agent.status, agent.turn_end, agent.request, agent.request_ended, agent.todos, agent.background_tasks, agent.goal, agent.queue, terminal.status, terminal.title, terminal.bell, terminal.notification, terminal.progress, terminal.exit, notification.created, notification.cleared, stream.ready, stream.unavailable, stream.gap, stream.heartbeat, stream.retired; repeatable) |
+
+**Stream**
+
+| Flag | Description |
+|---|---|
 | `-n, --limit int` | end the stream after this many events; 0 runs without a limit |
 | `--timeout duration` | stop the stream cleanly after this long, such as 30s or 5m; 0 runs without a limit (default: 0s) |
-| `--snapshot` | emit stream.ready (after any checkpointed backlog) and exit cleanly |
+| `--snapshot` | print stream.ready and exit; with `--checkpoint`, print the events since the saved position first; this flag prints no current state |
 | `--heartbeat duration` | print a stream.heartbeat event at this interval, such as 30s; 0 prints none (default: 0s) |
 | `--reconnect` | reconnect automatically if the Hub or a Worker disconnects (default: true) |
+
+**Checkpoint**
+
+| Flag | Description |
+|---|---|
 | `--checkpoint string` | save and resume retained events for a tab, workspace, or account |
 
 ```sh
@@ -739,13 +781,13 @@ leapmux events --checkpoint "$LEAPMUX_DIR/tmp/account-events.json" --kind termin
 
 ## `leapmux notify`
 
-Show a notification in every LeapMux window that you have open: a toast with the title and the body. While a window is hidden, it also shows a desktop notification, when "Desktop notifications" is on in Preferences.
+Show a notification in every LeapMux window that you have open. Each window shows a message with the title and the body for a short time. While a window is hidden, it also shows a desktop notification, when "Desktop notifications" is on in Preferences.
 
 The Worker identifies the sending tab when the command runs inside one. Use `--tab` or `--workspace` to attach a destination the user can open.
 
 With `--tab`, the notification goes through the destination's Worker. For other notifications, the command uses the sending tab's Worker. Outside a tab, pass `--worker`. A window hears a Worker while one of your tabs runs there.
 
-The command returns the notification ID. Use "notification list" to read the Worker's recent notifications, and "notification clear" to remove one by ID. A window that connects later does not show an old toast.
+The command returns the notification ID. Use "notification list" to read the Worker's recent notifications, and "notification clear" to remove one by ID. A window that connects later does not show an old notification.
 
 The Worker refuses a title or a body that is too long, and states the limit.
 
@@ -788,13 +830,13 @@ Aliases: `notif`.
 
 ### `leapmux notification send`
 
-Show a notification in every LeapMux window that you have open: a toast with the title and the body. While a window is hidden, it also shows a desktop notification, when "Desktop notifications" is on in Preferences.
+Show a notification in every LeapMux window that you have open. Each window shows a message with the title and the body for a short time. While a window is hidden, it also shows a desktop notification, when "Desktop notifications" is on in Preferences.
 
 The Worker identifies the sending tab when the command runs inside one. Use `--tab` or `--workspace` to attach a destination the user can open.
 
 With `--tab`, the notification goes through the destination's Worker. For other notifications, the command uses the sending tab's Worker. Outside a tab, pass `--worker`. A window hears a Worker while one of your tabs runs there.
 
-The command returns the notification ID. Use "notification list" to read the Worker's recent notifications, and "notification clear" to remove one by ID. A window that connects later does not show an old toast.
+The command returns the notification ID. Use "notification list" to read the Worker's recent notifications, and "notification clear" to remove one by ID. A window that connects later does not show an old notification.
 
 The Worker refuses a title or a body that is too long, and states the limit.
 
@@ -847,7 +889,7 @@ leapmux notification list --worker name:build-box
 
 ### `leapmux notification clear`
 
-Remove one or more notifications from a Worker and dismiss their toasts.
+Remove one or more notifications from a Worker and from the open LeapMux windows.
 
 _Aliases: `rm` · Mutates state._
 
@@ -871,3 +913,14 @@ leapmux notification clear 7fe1879a7fe1879a7fe1879a7fe1879a7fe1879a7fe1879a --wo
 # Clear every recent notification on the Worker.
 leapmux notification clear --all --worker name:build-box
 ```
+
+## Common arguments and flags
+
+Several commands on this page take these arguments and flags. The section of each command lists the ones that it takes.
+
+| Argument or flag | Description |
+|---|---|
+| `<worker>` | A worker id, a unique prefix of 4 or more characters of one, "id:&lt;id&gt;" for an id or id prefix, "name:&lt;name&gt;" or a bare case-insensitive worker name, "ssh:&lt;target&gt;" for an SSH host, or "self" for the worker of the tab that runs this command. |
+| `<host>` | SSH host ID, unique ID prefix, display name, or target |
+| `--trust-host-key` | trust an unknown host key on first contact (never bypasses a changed host key) |
+| `--worker string` | worker: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |

@@ -9,24 +9,13 @@ weight: 12
      go test ./cmd/leapmux -run TestControlReference_IsCurrent -update-golden
      in backend/. -->
 
-Every command on this page also takes the [flags of every command](/docs/reference/commands/#flags-of-every-command). See [CLI Guide](/docs/using/cli-guide/) for target selection, output formatting, and authentication.
-
-## Common arguments and flags
-
-These selectors and flags repeat across commands on this page.
-
-| Selector / Flag | Description |
-|---|---|
-| `--worker string` | worker: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |
-| `--scope string` | activity scope (one of: all, leapmux; default: all) |
-| `--provider string` | filter by agent provider (comma-separated, such as claude, codex) |
-| `--range string` | time range: today, 7d, 30d, 90d, or YYYY-MM-DD..YYYY-MM-DD (default: 7d) |
+The commands on this page also take the [flags of every command](/docs/reference/commands/#flags-of-every-command). [Use the Command Line](/docs/cli/cli-guide/) explains how to sign in, select a target, and read the output.
 
 ## `leapmux usage`
 
 Inspect AI agent token usage, estimated costs, subscription quotas, and sessions across online Workers.
 
-Running "leapmux usage" without a subcommand runs "leapmux usage overview". Omit `--worker` to aggregate across all online Workers; unreachable or offline Workers degrade gracefully with a warning.
+Running `leapmux usage` without a subcommand runs `leapmux usage overview`. Omit `--worker` to aggregate across all online Workers; unreachable or offline Workers degrade gracefully with a warning.
 
 ```text
 leapmux usage [flags]
@@ -132,3 +121,14 @@ leapmux usage sessions --provider claude --range 30d --limit 20
 # Search sessions in one workspace as JSON.
 leapmux usage sessions --workspace leapmux --search auth --json
 ```
+
+## Common arguments and flags
+
+Several commands on this page take these arguments and flags. The section of each command lists the ones that it takes.
+
+| Argument or flag | Description |
+|---|---|
+| `--worker string` | read only this Worker (default: every online Worker): an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" |
+| `--scope string` | activity scope (one of: all, leapmux; default: all) |
+| `--provider string` | filter by agent provider (comma-separated, such as claude, codex) |
+| `--range string` | time range: today, 7d, 30d, 90d, or YYYY-MM-DD..YYYY-MM-DD (default: 7d) |

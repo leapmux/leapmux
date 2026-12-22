@@ -1,0 +1,7 @@
+{{- /*
+  agent-start-modes renders a table of every agent, the mode of a new agent,
+  and what the agent does in it. See _partials/agent-start-modes-table.html.
+
+      {{< agent-start-modes >}}
+*/ -}}
+{{- partial "agent-start-modes-table.html" . | .Page.RenderString (dict "display" "block") -}}

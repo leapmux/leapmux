@@ -31,9 +31,19 @@ func newAgentRestartCommand() *cobra.Command {
 	return cli.NewLeaf(cli.Leaf{
 		Use:   "restart <agent>...",
 		Short: "Restart one or more agents in their existing tabs",
-		Long: `Replace each agent process and resume its saved conversation with its current settings. Restart only independent agents. A provider-managed child shares its parent's process.
+		Long: `Stop the process of each agent, and start a new one in the same tab. The new
+process continues the saved conversation with the present settings.
 
-The Worker checks for active work before stopping each agent. Restarting can interrupt turns, prompts, background tasks and subagents. The command stops at the first failure. If the connection ends, check the tab before trying again. A startup prompt can require an answer in the app or through agent startup.`,
+Select agents that have a process of their own. A subagent shares the process of
+its parent, so a selection that holds a subagent fails before any restart. A
+Hermes tab shares a gateway process with other tabs. The owner of the Worker
+restarts it in the app, with "Restart Hermes Gateway…".
+
+A restart ends the running turn, open prompts, background tasks, and subagents.
+The command refuses an agent that works, unless you pass --allow-busy. It stops
+at the first failure. When the connection ends, look at the tab before you run
+the command again. The new process can ask a question at its start: answer it in
+the app or with "leapmux agent startup".`,
 		Mutates:  true,
 		Examples: []cli.Example{{Command: "leapmux agent restart 87a19d5f title:Reviewer"}, {Command: "leapmux agent restart self --allow-self --allow-busy"}},
 		Flags: func(fs *pflag.FlagSet) {

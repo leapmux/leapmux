@@ -4,6 +4,10 @@ The source for <https://leapmux.dev>, a static site built with
 [Hugo](https://gohugo.io/) and the [Hextra](https://imfing.github.io/hextra/)
 theme. The LeapMux user manual is served from `/docs/`.
 
+This page explains how the site builds. [WRITING.md](WRITING.md) holds the rules
+for its text: the readers of each section, the page that owns each fact, the
+words to use, and the UI labels. Read it before you add or change a page.
+
 ## How it works
 
 - **Hugo is not installed system-wide.** It is declared as a Go tool dependency
@@ -79,7 +83,7 @@ site/
 │   ├── _index.md       # Home page: front matter only (see "The home page")
 │   ├── docs/           # User manual (https://leapmux.dev/docs/)
 │   │   ├── _index.md   # Manual landing page
-│   │   └── <section>/  # getting-started / recipes / using / admin / reference
+│   │   └── <section>/  # one directory for each kind of reader (see WRITING.md)
 │   │       ├── _index.md   # section index (cards)
 │   │       └── *.md        # chapters, ordered by `weight`
 │   ├── agents/         # /agents/: one generated page for each coding agent
@@ -90,28 +94,31 @@ site/
 ├── data/               # The text and the facts that the layouts render
 ├── layouts/            # The home, download, and agent layouts, partials, shortcodes
 ├── assets/             # Stylesheets and scripts, one file for each concern
-└── static/             # Logo, fonts, install.sh, agent-guide.md, screenshots, clips
+├── static/             # Logo, fonts, install.sh, agent-guide.md, screenshots, clips
+└── WRITING.md          # The rules for the text
 ```
 
 To add or edit a chapter, drop a Markdown file in the right `content/docs/<section>/`
 directory with front matter that sets `title`, `type: docs`, and a `weight`
-(controls sidebar order), then add a card for it in the section's `_index.md`
-and a mention in the introduction's "How this manual is organized" list.
-Internal links use absolute paths, e.g. `[Configuration](/docs/admin/configuration/)`.
+(controls sidebar order), then add a card for it in the section's `_index.md`.
+Internal links use absolute paths, e.g. `[Configuration](/docs/self-hosting/configuration/)`.
 If you move or rename a page, update every inbound link (the project is
 pre-release: old URLs are not kept working).
 
 ## The home page
 
-`content/_index.md` holds only the title and the description. Every word of the
-page is in [`data/home.yaml`](data/home.yaml), `layouts/home.html` sets the
+`content/_index.md` holds only the title, and `params.description` in
+`hugo.yaml` holds the description. Every other word of the page is in [`data/home.yaml`](data/home.yaml), `layouts/home.html` sets the
 order of the sections, and one partial under `layouts/_partials/home/` renders
 each section. The FAQ of the page and its `FAQPage` structured data come from
 the same list of that file.
 
-The landing page comes before the Concepts page of the manual, so its text
-never says Hub, Worker, or Frontend. `data/home.yaml` states the rule and the
-plain words to use.
+The landing page comes before the page [How LeapMux Works](content/docs/getting-started/how-it-works.md)
+of the manual, so its text never says Hub, Worker, or Frontend. `data/home.yaml` states the rule and the
+plain words to use. The section "Latest updates" shows the title and the summary
+of the three newest entries of `data/changelog.yaml`, and
+`_partials/home/changelog.html` fails the build when one of them uses these
+words.
 
 ## Generated pages
 
@@ -119,6 +126,13 @@ plain words to use.
   provider of the feature matrix, and `layouts/_partials/agent-page-body.html`
   writes its Markdown body. To change a page, change the matrix
   (`frontend/tests/e2e/feature-matrix/checklist.json`) or the partial.
+  `data/agent_notes.yaml` holds the facts about one agent that belong to no
+  feature of the matrix. Its entry `permissions` gives the mode of a new agent.
+  The page of the agent shows this entry and the notes under "Good to know". The
+  shortcode `agent-start-modes` also renders the entry in the table of
+  `/docs/agents/permissions/`. The build fails when an agent of the matrix has
+  no such entry, when a key belongs to no agent, or when a note has no title or
+  no text.
   The commands that a Worker looks for are `executables` in
   `contracts/providers.json`, the list that the locator of each provider
   probes. `data/agent_command_notes.yaml` adds a few words after the commands
@@ -127,9 +141,12 @@ plain words to use.
 - **Comparison tables.** `data/compare.yaml` holds one summary line for each
   tool and the mapping of its concepts. The `compare-table` shortcode renders
   the summary on the index of `/compare/`, and the mapping of one tool on its
-  page and in the migration recipe. A statement about another product repeats
+  page. A statement about another product repeats
   what its own site, documentation, and repository said on the date that the
   file gives.
+- **Container images.** The `container-image` shortcode renders an image with a
+  tag that the registry holds: `dev` until the first stable release, and then
+  `latest`. It works inside a code block. Never write a tag by hand.
 - **Install commands.** `layouts/_partials/install-command.html` states each
   command once. Use the `install-command` shortcode in a page, and never write
   a Homebrew package name: it differs between a pre-release and a release.
@@ -213,3 +230,8 @@ anchors. Each concern has its own module beside it, with its own test:
 - `verify-site-security.mjs`: security.txt, the CDN integrity, and the
   immutable assets
 - `built-site.mjs`: the helpers that every module reads
+
+`bun test scripts/site-prose.test.mjs` checks the text itself: it rejects the
+words that [WRITING.md](WRITING.md) lists, and it compares each bold UI label
+with the strings of `frontend/src`. `task test-scripts` runs it with the other
+script tests.

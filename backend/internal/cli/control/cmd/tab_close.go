@@ -30,6 +30,24 @@ import (
 
 const layoutOnlyFlag = "layout-only"
 
+// tabCloseLong follows the short text in the help of each close command.
+const tabCloseLong = `. A close of a parent
+also closes every tab below it.
+
+The last tab of a worktree, or of a branch with work that exists nowhere else,
+needs a decision about the checkout. Without --worktree, the command refuses to
+close it.
+  - keep: leave the files and the branch as they are. The close of a parent
+    needs this value, and the close of several tabs takes no other one.
+  - push: commit all changes as "WIP", and push the branch.
+  - discard: delete the worktree and its branch, also when the commits of the
+    branch are not merged and not pushed. The command refuses a worktree with
+    uncommitted changes, an initialized submodule, a nested checkout, or a Git
+    filter that the Worker could not inspect. --force deletes it also.
+
+--layout-only removes a tab whose Worker is deregistered, and detaches its
+direct children.`
+
 // newTabCloseLeafFor builds `tab close`, `agent close`, or `terminal close`.
 func newTabCloseLeafFor(kind resolve.Kind) *cobra.Command {
 	noun := kind.String()
@@ -45,7 +63,7 @@ func newTabCloseLeafFor(kind resolve.Kind) *cobra.Command {
 		Use:         "close <" + noun + ">...",
 		Aliases:     []string{"rm"},
 		Short:       short,
-		Long:        short + ". Closing a parent also closes all of its child tabs. Use --worktree keep to close a subtree. Push and discard apply to a single tab only. Discard deletes the worktree and its branch; pass --force with --worktree discard when the worktree has uncommitted changes, initialized submodules, nested checkouts, or uninspected filters. An owner can use --layout-only to remove a stale tab and detach its direct children after the Hub confirms that its Worker is deregistered.",
+		Long:        short + tabCloseLong,
 		Mutates:     true,
 		Destructive: true,
 		Examples: []cli.Example{
@@ -53,7 +71,7 @@ func newTabCloseLeafFor(kind resolve.Kind) *cobra.Command {
 			{Comment: "Close the last tab of a worktree and keep the worktree.", Command: "leapmux " + noun + " close 87a19d5f --worktree keep"},
 		},
 		Flags: func(fs *pflag.FlagSet) {
-			addTabCloseWorktreeFlags(fs, "choose what to do when the close reaches the last tab on a checkout. Use keep for child tabs")
+			addTabCloseWorktreeFlags(fs, "what happens to the checkout when this is its last tab; a close that also closes child tabs needs keep")
 			fs.Bool(layoutOnlyFlag, false, "remove one stale tab from the layout after its Worker is deregistered")
 			fs.Bool("allow-busy", false, allowBusyFlagHelp)
 			fs.Bool(allowSelfFlag, false, "close the tab even when it is this tab, which ends this command's own process")
@@ -685,7 +703,7 @@ func addTabCloseWorktreeFlags(fs *pflag.FlagSet, worktreeHelp string) {
 	fs.String("worktree", "", worktreeHelp)
 	cli.SetEnum(fs, "worktree", "keep", "push", "discard")
 	cli.SetFlagGroup(fs, "worktree", "Worktree")
-	fs.Bool("force", false, "force worktree removal when discarding a dirty worktree or one with initialized submodules, nested checkouts, or uninspected filters")
+	fs.Bool("force", false, "with --worktree discard, also delete a worktree that the command would refuse, such as one with uncommitted changes")
 	cli.SetFlagGroup(fs, "force", "Worktree")
 }
 

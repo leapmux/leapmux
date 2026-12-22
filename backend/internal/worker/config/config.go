@@ -441,7 +441,7 @@ func workerFlagDefs(getenv func(string) string) []flagDef {
 	for _, spec := range BrowserFlagSpecs(false) {
 		usage := spec.Usage
 		if spec.Kind == BrowserFlagDuration {
-			usage += "; " + internalconfig.UnitSyntax
+			usage += ", " + internalconfig.FlagExample
 		}
 		defs = append(defs, flagDef{
 			name:     spec.Name,
@@ -454,8 +454,8 @@ func workerFlagDefs(getenv func(string) string) []flagDef {
 	return append(defs,
 		flagDef{name: "max-incomplete-chunked", koanfKey: "max_incomplete_chunked", group: "Timeout and limit options", usage: fmt.Sprintf("maximum in-flight chunked sequences per channel (0 = %d)", contracts.DefaultMaxIncompleteChunked), value: 0},
 		flagDef{name: "max-message-size", koanfKey: "max_message_size", group: "Timeout and limit options", usage: "maximum application payload size in bytes (0 = 16 MiB default); reassembled ceiling is this plus 64 KiB headroom", value: 0},
-		flagDef{name: "agent-startup-timeout", koanfKey: "agent_startup_timeout", group: "Timeout and limit options", usage: "agent startup timeout; " + internalconfig.UnitSyntax, value: DefaultAgentStartupTimeout},
-		flagDef{name: "api-timeout", koanfKey: "api_timeout", group: "Timeout and limit options", usage: "JSON-RPC request timeout; " + internalconfig.UnitSyntax, value: DefaultAPITimeout},
+		flagDef{name: "agent-startup-timeout", koanfKey: "agent_startup_timeout", group: "Timeout and limit options", usage: "longest time that the start of an agent can take, " + internalconfig.FlagExample, value: DefaultAgentStartupTimeout},
+		flagDef{name: "api-timeout", koanfKey: "api_timeout", group: "Timeout and limit options", usage: "longest wait for the answer of an agent to one request, " + internalconfig.FlagExample, value: DefaultAPITimeout},
 		// 0 means "resolve from this machine's core count" -- see Config.AgentStartupConcurrency.
 		flagDef{name: "agent-startup-concurrency", koanfKey: "agent_startup_concurrency", group: "Timeout and limit options", usage: fmt.Sprintf("how many agents to bring back at once after a restart (0 = %d, or the CPU count when that is lower); it never delays an agent you start yourself", DefaultMaxStartupConcurrency), value: 0},
 		flagDef{name: "db-max-conns", koanfKey: "db_max_conns", group: "SQLite database options", usage: "maximum number of open database connections", value: sqlitedb.DefaultMaxConns},

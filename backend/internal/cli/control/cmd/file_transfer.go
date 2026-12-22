@@ -18,14 +18,29 @@ import (
 
 func newFileTransferCommand(put bool) *cobra.Command {
 	use, short, example := "get <remote> <local>", "Download a file or directory to an exact local path", "leapmux file get --worker name:build /srv/result ./result"
+	long := "Copy a file or a directory from a Worker to this machine."
 	if put {
 		use, short, example = "put <local> <remote>", "Upload a file or directory to an exact Worker path", "leapmux file put --worker name:build ./input /srv/input"
+		long = "Copy a file or a directory from this machine to a Worker."
 	}
 	return withSshPolicy(cli.NewLeaf(cli.Leaf{Use: use, Short: short, Mutates: true, QuietUnsupported: true,
-		Long:     "Provide an explicit Worker and absolute remote path. Use - for one local byte stream. A directory requires a new destination. Transfer up to 2 GiB per file or archive, including archive headers. A directory can contain up to 100,000 entries. A trailing slash never adds another directory level. If the destination changes after the final check, overwrite can remove the new entry. It never follows a symbolic link.",
+		Long: long + `
+
+Select the Worker with --worker or --ssh. The remote path is an absolute path,
+and it is the exact destination or source: a trailing slash adds no directory.
+Use "-" as the local path to read from or write to a pipe.
+
+A directory needs --recursive and a destination that does not exist. The
+command refuses links and special files.
+
+--overwrite replaces an existing file. The command makes a final check of the
+destination and then replaces it. An entry that another program puts there
+after the final check is lost. The command never follows a symbolic link.
+
+One transfer holds at most 2 GiB and 100,000 entries.`,
 		Examples: []cli.Example{{Command: example}},
 		Flags: func(f *pflag.FlagSet) {
-			addWorkerFlag(f)
+			f.String(workerFlag, "", "the Worker to transfer with, required without --ssh: "+workerSelectorForms)
 			f.BoolP("recursive", "r", false, "copy a directory including nested files")
 			f.Bool("overwrite", false, "allow replacement at the destination if the final check finds a regular file")
 			f.Bool("mkdir", false, "create missing parent directories")

@@ -1,4 +1,4 @@
 interface:
   display_name: "LeapMux Review"
-  short_description: "Spawn a read-only contrasting LeapMux reviewer agent"
-  default_prompt: "Use the leapmux-review skill to get an independent read-only second opinion from a contrasting provider."
+  short_description: "Get a second opinion from an agent of another provider"
+  default_prompt: "Use the leapmux-review skill to get an independent read-only review from another provider, and check its findings."

@@ -83,7 +83,7 @@ func newFileCommand() *cobra.Command {
 			Short:   "Open a file in a new tab",
 			Examples: []cli.Example{
 				{Command: "leapmux file open ~/src/app/README.md"},
-				{Comment: "Open a file as its staged diff.", Command: "leapmux file open ~/src/app/main.go --view-mode unified_diff"},
+				{Comment: "Open a file as a unified diff.", Command: "leapmux file open ~/src/app/main.go --view-mode unified_diff"},
 			},
 			Flags: func(fs *pflag.FlagSet) {
 				fs.String("display-mode", "", "how a document shows at first")

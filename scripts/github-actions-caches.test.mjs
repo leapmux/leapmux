@@ -959,7 +959,7 @@ describe('cache and pin invariants of the GitHub Actions workflows', () => {
     expect(checkedExternalMounts).toBeGreaterThan(0)
     expect(matches('versions.env')).toBe(true)
     expect(matches('scripts/generate-config-reference.mjs')).toBe(true)
-    expect(matches('site/content/docs/using/coding-agents.md')).toBe(true)
+    expect(matches('site/content/docs/agents/chat.md')).toBe(true)
     expect(matches('backend/cmd/leapmux/main.go')).toBe(false)
   })
 

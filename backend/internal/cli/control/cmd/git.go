@@ -43,7 +43,7 @@ func newGitCommand() *cobra.Command {
 			QuietUnsupported: true,
 			Examples: []cli.Example{
 				{Command: "leapmux git status"},
-				{Command: "leapmux git status --dir ~/src/app --worker name:build-box"},
+				{Command: "leapmux git status --dir '~/src/app' --worker name:build-box"},
 			},
 			Flags: workingDirFlags,
 			Run:   runGitStatus,
@@ -131,9 +131,15 @@ absolute path on the worker; the worker finds its repository.`,
 				},
 			}),
 			cli.NewLeaf(cli.Leaf{
-				Use:              "delete <name>",
-				Aliases:          []string{"rm"},
-				Short:            "Check out another branch, then delete this one",
+				Use:     "delete <name>",
+				Aliases: []string{"rm"},
+				Short:   "Delete a local branch, also when it is not merged",
+				Long: `Delete a local branch. This command deletes the branch even when its commits
+are not merged and not pushed. Check out the branch and run "leapmux git
+branch inspect" first, which reports such commits.
+
+When you delete the current branch, the Worker first checks out the branch that
+--switch-to gives, or else main or master.`,
 				Mutates:          true,
 				Destructive:      true,
 				QuietUnsupported: true,
@@ -168,8 +174,11 @@ absolute path on the worker; the worker finds its repository.`,
 			}),
 		),
 		cli.NewLeaf(cli.Leaf{
-			Use:              "push",
-			Short:            "Push the current branch, with a work-in-progress commit when the tree has changes",
+			Use:   "push",
+			Short: "Push the current branch, with a work-in-progress commit when the tree has changes",
+			Long: `Push the current branch. When the working tree has changes, the Worker first
+commits all of them, new files included, with the message "WIP". To choose the
+message yourself, run "leapmux git commit" first.`,
 			Mutates:          true,
 			QuietUnsupported: true,
 			Examples: []cli.Example{

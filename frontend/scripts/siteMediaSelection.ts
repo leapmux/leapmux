@@ -38,7 +38,8 @@ const CLIP_NEEDS_MAIN_WORKSPACE: Readonly<Record<ClipKey, boolean>> = {
 }
 
 export type ScreenshotGroup
-  = | 'coding-agent-chat'
+  = | 'quick-start'
+    | 'coding-agent-chat'
     | 'interactive-artifacts'
     | 'clean-workspace'
     | 'floating'
@@ -60,16 +61,18 @@ export type ScreenshotGroup
 
 /** Every screenshot base name written by generate-site-media.ts, grouped by capture stage. */
 export const SCREENSHOT_GROUPS: Readonly<Record<ScreenshotGroup, readonly string[]>> = {
+  'quick-start': [
+    'quick-start-launcher',
+    'quick-start-split',
+  ],
   'coding-agent-chat': [
     'coding-agent-chat',
   ],
   'interactive-artifacts': [
     'interactive-artifacts',
-    'interactive-artifacts-mobile',
   ],
   'clean-workspace': [
     'sidebar-workspaces',
-    'sidebar-branch-tree',
     'terminal-pane',
     'tabs-tiling-layout',
     'file-browser-diff',
@@ -89,10 +92,8 @@ export const SCREENSHOT_GROUPS: Readonly<Record<ScreenshotGroup, readonly string
   ],
   'devtools': ['preferences-devtools'],
   'dialogs': [
-    'workspace-context-menu',
     'branch-context-menu',
     'file-context-menu',
-    'worker-context-menu',
     'tile-grid-popover',
     'tab-bar-more-menu',
     'composer-plus-menu',
@@ -102,10 +103,8 @@ export const SCREENSHOT_GROUPS: Readonly<Record<ScreenshotGroup, readonly string
     'new-agent-dialog',
     'launcher-git-options',
     'new-terminal-dialog',
-    'launcher-browser',
     'checkout-pins',
     'agent-directories',
-    'change-branch-dialog',
     'delete-branch-dialog',
     'close-last-tab-dialog',
     'register-worker-dialog',
@@ -130,11 +129,7 @@ export const SCREENSHOT_GROUPS: Readonly<Record<ScreenshotGroup, readonly string
   ],
   'transcript-nav-views': [
     'transcript-scroll-rail-lens',
-    'transcript-scroll-rail-scrub',
     'transcript-outline-panel',
-    'transcript-outline-filtered',
-    'transcript-header-mobile',
-    'transcript-outline-mobile',
     'transcript-read-position',
   ],
   'oauth-consent': [
@@ -148,15 +143,10 @@ export const SCREENSHOT_GROUPS: Readonly<Record<ScreenshotGroup, readonly string
   ],
   'ssh-hosts': [
     'ssh-host-dialog',
-    'ssh-host-key-verify',
-    'ssh-host-key-changed',
     'workers-sidebar-ssh',
-    'worker-selector-ssh',
-    'ssh-setup-desktop',
   ],
   'browser-tab': [
     'browser-tab-agent-control',
-    'browser-tab-user-control',
     'browser-pick-popover',
   ],
   'usage': [
@@ -168,6 +158,7 @@ export const SCREENSHOT_GROUPS: Readonly<Record<ScreenshotGroup, readonly string
 }
 
 const GROUP_NEEDS_MAIN_WORKSPACE: Readonly<Record<ScreenshotGroup, boolean>> = {
+  'quick-start': false,
   'coding-agent-chat': true,
   'interactive-artifacts': false,
   'clean-workspace': true,

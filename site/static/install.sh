@@ -75,10 +75,13 @@ detect_role() {
 # the index guards the archive.
 fetch() {
   if have curl; then
+    # curl 8.14.1, which macOS 27.3 includes, exits with 0 after a failed
+    # request when --retry is set. Such a request writes no file, so check the
+    # file too.
     case "$1" in
       https://*) curl -fsSL --retry 3 --proto '=https' --proto-redir '=https' -o "$2" "$1" ;;
       *) curl -fsSL --retry 3 -o "$2" "$1" ;;
-    esac
+    esac && [ -f "$2" ]
   elif have wget; then
     wget -q -O "$2" "$1"
   else
