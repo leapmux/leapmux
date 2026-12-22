@@ -56,7 +56,7 @@ beforeEach(() => {
 const button = (name: string | RegExp) => screen.getByRole('button', { name })
 const click = (name: string | RegExp) => fireEvent.click(button(name))
 const choose = (name: RegExp) => fireEvent.click(screen.getByRole('radio', { name }))
-const disclosure = () => screen.getByText(/^View affected/).closest('details')!
+const disclosure = () => screen.getByText(/^View Affected/).closest('details')!
 function mount(kind: 'process' | 'login' | 'gateway', fixture = restartFixture(kind === 'gateway'
   ? AgentProvider.HERMES
   : AgentProvider.CODEX)) {
@@ -78,14 +78,14 @@ const intents = [
 describe('AgentRestartDialog', () => {
   it.each(intents)('opens %s with a collapsed disclosure, default scope and focus on Cancel', async (kind, primary, radios) => {
     const { review } = mount(kind)
-    const titles = { process: 'Restart agent', login: 'Recover login', gateway: 'Restart Hermes gateway' }
+    const titles = { process: 'Restart Agent', login: 'Recover Login', gateway: 'Restart Hermes Gateway' }
     expect(screen.getByRole('heading', { name: titles[kind] })).toBeVisible()
     await waitFor(() => expect(button(primary)).toBeEnabled())
     expect(button('Cancel')).toHaveFocus()
     expect(screen.getAllByRole('radio')).toHaveLength(radios)
     expect(screen.getByRole('radio', { checked: true })).toHaveTextContent(kind === 'gateway'
       ? 'This Worker'
-      : 'This Tab')
+      : 'This tab')
     expect(disclosure()).not.toHaveAttribute('open')
     expect(screen.queryByRole('checkbox')).toBeNull()
     const section = disclosure().closest('section')!
@@ -101,7 +101,7 @@ describe('AgentRestartDialog', () => {
       expect(section).toHaveTextContent('Shared cleanup on Worker a')
       expect(section).toHaveTextContent('even outside LeapMux')
       expect(section).not.toHaveTextContent('review-a')
-      expect(screen.queryByRole('radio', { name: /This Tab/ })).toBeNull()
+      expect(screen.queryByRole('radio', { name: /This tab/ })).toBeNull()
     }
     await fireEvent.keyDown(disclosure().querySelector('summary')!, { key: 'Enter' })
     await click('Cancel')
@@ -153,7 +153,7 @@ describe('AgentRestartDialog', () => {
     expect(screen.getByRole('status')).toHaveTextContent('1 Codex tab on Worker a')
     await choose(/This Worker/)
     expect(button('Stop Work and Restart')).toHaveAttribute('data-variant', 'danger')
-    await fireEvent.click(screen.getByText('View affected tabs'))
+    await fireEvent.click(screen.getByText('View Affected Tabs'))
     expect(screen.getAllByRole('checkbox')).toHaveLength(3)
     expect(screen.getByRole('checkbox', { name: /<strong>Test<\/strong> \(0\)/ })).toBeChecked()
     await fireEvent.click(screen.getByRole('checkbox', { name: /Working/ }))
@@ -168,7 +168,7 @@ describe('AgentRestartDialog', () => {
     for (const box of screen.getAllByRole('checkbox'))
       await fireEvent.click(box)
     expect(button('Restart Tab')).toBeDisabled()
-    await choose(/This Tab/)
+    await choose(/This tab/)
     await click('Restart Tab')
     expect(rpc.restartAgent).toHaveBeenCalledExactlyOnceWith('a', {
       agentId: '0',
@@ -181,7 +181,7 @@ describe('AgentRestartDialog', () => {
     await waitFor(() => expect(review.check('worker').targets).toHaveLength(2))
     await choose(/This Worker/)
     expect(screen.getByText(/Only tabs with login issues are included\./)).toBeVisible()
-    const summary = within(disclosure()).getByText('View affected tabs')
+    const summary = within(disclosure()).getByText('View Affected Tabs')
     await fireEvent.click(summary)
     const list = within(disclosure()).getByRole('list')
     expect(within(list).getAllByRole('checkbox')).toHaveLength(2)
@@ -221,7 +221,7 @@ describe('AgentRestartDialog', () => {
     const { review } = mount('login')
     await waitFor(() => expect(review.check('all').targets).toHaveLength(3))
     await choose(/All Workers/)
-    await fireEvent.click(within(disclosure()).getByText('View affected tabs'))
+    await fireEvent.click(within(disclosure()).getByText('View Affected Tabs'))
     for (const title of ['Tab 0', 'Tab 1']) {
       await fireEvent.click(screen.getByRole('checkbox', {
         name: new RegExp(title),
@@ -297,7 +297,7 @@ describe('AgentRestartDialog', () => {
     await waitFor(() => expect(review.check('all').targets).toHaveLength(3))
     await choose(/All Workers/)
     expect(screen.getByText(/Shared cleanup/)).toHaveTextContent('Shared cleanup on Mirror (a)')
-    await fireEvent.click(screen.getByText('View affected gateways'))
+    await fireEvent.click(screen.getByText('View Affected Gateways'))
     for (const id of ['a', 'b', 'c']) {
       expect(screen.getByRole('checkbox', {
         name: accessible => accessible.includes(`Mirror (${id})`),
@@ -320,7 +320,7 @@ describe('AgentRestartDialog', () => {
     const gateway = kind === 'gateway'
     await waitFor(() => expect(review.check('all').checking).toBe(false))
     await choose(/All Workers/)
-    await fireEvent.click(screen.getByText(gateway ? 'View affected gateways' : 'View affected tabs'))
+    await fireEvent.click(screen.getByText(gateway ? 'View Affected Gateways' : 'View Affected Tabs'))
     const moved = screen.getByRole('checkbox', {
       name: gateway ? /Worker b/ : /Tab 3/,
     })
@@ -356,7 +356,7 @@ describe('AgentRestartDialog', () => {
     await waitFor(() => expect(review.check('all').targets).toHaveLength(3))
     await choose(/All Workers/)
     expect(screen.getByRole('status')).toHaveTextContent('3 gateways selected · 6 profiles')
-    const expand = screen.getByText('View affected gateways')
+    const expand = screen.getByText('View Affected Gateways')
     await fireEvent.click(expand)
     const boxes = screen.getAllByRole('checkbox')
     expect(boxes).toHaveLength(3)

@@ -70,6 +70,11 @@ sql:
               import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
               type: "TabFileViewMode"
               pointer: true
+          - column: "layout_tabs.file_diff_base"
+            go_type:
+              import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+              type: "TabFileDiffBase"
+              pointer: true
           - column: "layout_tabs.artifact_view_mode"
             go_type:
               import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"

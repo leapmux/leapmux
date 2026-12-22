@@ -235,7 +235,7 @@ describe('section default sizes', () => {
     expect(rail.container.textContent).toBe('2')
     const bell = actions.getByTestId('needs-attention-toggle')
     const checkBell = (expanded: boolean, muted: boolean) => {
-      const action = expanded ? 'Hide updates' : 'Show updates'
+      const action = expanded ? 'Hide Updates' : 'Show Updates'
       expect(bell).toHaveAccessibleName(`${action} (2)${muted ? ' · Sound muted' : ''}`)
       expect(bell).toHaveTextContent('2')
       expect(bell).toHaveAttribute('aria-expanded', String(expanded))

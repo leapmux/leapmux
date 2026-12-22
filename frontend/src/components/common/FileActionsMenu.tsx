@@ -222,7 +222,7 @@ export const FileActionsMenu: Component<FileActionsMenuProps> = (props) => {
         <Show when={!props.isDir && props.onOpenAsChild}>
           <button role="menuitem" type="button" data-testid={tid('open-as-child')} onClick={() => props.onOpenAsChild?.(props.path)}>
             <Icon icon={CornerDownRight} size="sm" />
-            Open as Child…
+            Open as Child Tab…
           </button>
         </Show>
         <Show when={props.isDir && props.onOpenTerminal}>

@@ -31,9 +31,10 @@ import { GitMode } from '~/hooks/useGitModeState'
 import { formatErrorMessage } from '~/lib/errors'
 import { formatShortcut } from '~/lib/shortcuts/display'
 import { randomAgentTitle } from '~/lib/tabTitles'
+import { hasOpenMenuPopover } from '~/lib/textInputBehavior'
 import { projectOptionGroups } from '~/stores/tab.helpers'
 import { canLaunchWithAdditionalDirs, LaunchDirectories } from './LaunchDirectories'
-import { findFolderCancelButton, formatLauncherSendHint, hasOpenNonTooltipPopover, PROMPT_MAX_HEIGHT_PX, PROMPT_MIN_HEIGHT_PX, useActionRef } from './launcherHelpers'
+import { findFolderCancelButton, formatLauncherSendHint, PROMPT_MAX_HEIGHT_PX, PROMPT_MIN_HEIGHT_PX, useActionRef } from './launcherHelpers'
 import { formatOptionsHint, LaunchOptionsPanel, LaunchOptionsToggle } from './LaunchOptionsDisclosure'
 import * as css from './TabLauncher.css'
 import { TabParentPicker } from './TabParentPicker'
@@ -412,7 +413,7 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
       // with provider===undefined would be a UI bug; throw explicitly so
       // an undefined value never silently rides the wire as proto enum 0.
       if (provider === undefined)
-        throw new Error('No agent provider available')
+        throw new Error('No agent is available')
       const protoAttachments = draftAttachments.toProtoAttachments()
       const validateLocation = worker.captureValidation()
       return props.onCreate({
@@ -485,7 +486,7 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
   })
 
   const handleEditorSend = (markdown: string, chord: SendChord) => {
-    if (composing || findFolderCancelButton(document.body) || hasOpenNonTooltipPopover())
+    if (composing || findFolderCancelButton(document.body) || hasOpenMenuPopover())
       return false
     if (markdown !== form.prompt)
       edit({ prompt: markdown })
@@ -508,7 +509,7 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
     <>
       {props.forkHeader}
       <WorkerLaunchPanel
-        title={props.forkHeader ? 'Fork agent' : 'New agent'}
+        title={props.forkHeader ? 'Fork Agent' : 'New Agent'}
         worker={worker}
         submitting={submitting.loading()}
         error={error()}

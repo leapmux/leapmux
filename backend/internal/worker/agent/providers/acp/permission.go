@@ -115,8 +115,9 @@ func (b *Base) PublishSessionControlRequest(line *providerkit.ParsedLine, cancel
 		owner.TurnID = b.controlRequestTurnID(sessionID, line)
 	}
 	b.storeTextBeforeControlRequest(sessionID)
+	var plan string
 	if b.hooks.ControlRequestObserver != nil {
-		b.hooks.ControlRequestObserver(sessionID, line)
+		plan = b.hooks.ControlRequestObserver(sessionID, line)
 	}
 	var spanID string
 	if b.hooks.ControlRequestSpanID != nil {
@@ -131,7 +132,7 @@ func (b *Base) PublishSessionControlRequest(line *providerkit.ParsedLine, cancel
 		answer = permissionApprovalAnswer(line.Params)
 	}
 	request := providerkit.ControlRequestPublication{
-		Owner: owner, Content: line.Raw, SpanID: spanID, CancelAnswer: cancelAnswer, ApproveAnswer: answer,
+		Owner: owner, Content: line.Raw, SpanID: spanID, Plan: plan, CancelAnswer: cancelAnswer, ApproveAnswer: answer,
 	}
 	if answer == nil {
 		publication := b.PublishControlRequest(sink, request)

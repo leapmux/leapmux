@@ -445,7 +445,7 @@ func TestManagerManualRestart(t *testing.T) {
 				_, _, err := store.TurnStarted(ctx, id, false)
 				require.NoError(t, err)
 				enqueue(t, store)
-				_, _, err = store.PreparePreempt(ctx, id, "next")
+				_, _, err = store.PreparePreempt(ctx, id, "next", false)
 				require.NoError(t, err)
 			}
 			r, err := m.BeginManualRestart(ctx, id)
@@ -537,7 +537,7 @@ func TestManagerManualRestart(t *testing.T) {
 		later := time.Date(2099, 1, 1, 0, 0, 0, 0, time.UTC)
 		_, err = store.Enqueue(ctx, NewItem{AgentID: id, ID: "scheduled", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "later", ScheduledAt: &later})
 		require.NoError(t, err)
-		_, _, err = store.PreparePreempt(ctx, id, "next")
+		_, _, err = store.PreparePreempt(ctx, id, "next", false)
 		require.NoError(t, err)
 		r, err := m.BeginManualRestart(ctx, id)
 		require.NoError(t, err)

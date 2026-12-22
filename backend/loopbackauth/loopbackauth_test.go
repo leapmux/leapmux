@@ -256,11 +256,12 @@ func TestWait_KeepsTheCallbackThatArrivedBeforeTheDeadline(t *testing.T) {
 
 func TestAuthorizeURL_CarriesStepUpAndTheBoundPort(t *testing.T) {
 	withStepUp := startFlow(t, loopbackauth.Request{
-		HubBaseURL: hubURL,
-		App:        loopbackauth.Desktop,
-		StepUp:     loopbackauth.StepUpForToken("abc"),
+		HubBaseURL:       hubURL,
+		App:              loopbackauth.Desktop,
+		InstallationName: "alice@laptop",
+		StepUp:           loopbackauth.StepUpForToken("abc"),
 	})
-	without := startFlow(t, loopbackauth.Request{HubBaseURL: hubURL, App: loopbackauth.Desktop})
+	without := startFlow(t, loopbackauth.Request{HubBaseURL: hubURL, App: loopbackauth.Desktop, InstallationName: "alice@laptop"})
 
 	parse := func(flow *loopbackauth.Flow) url.Values {
 		u, err := url.Parse(flow.AuthorizeURL())
@@ -272,6 +273,8 @@ func TestAuthorizeURL_CarriesStepUpAndTheBoundPort(t *testing.T) {
 	qWith, qWithout := parse(withStepUp), parse(without)
 	assert.Equal(t, "token:abc", qWith.Get("step_up"), "a step-up identifies its target")
 	assert.False(t, qWithout.Has("step_up"), "a plain sign-in carries no step_up")
+	assert.Equal(t, "alice@laptop", qWithout.Get("installation_name"), "a sign-in labels the new credential")
+	assert.False(t, qWith.Has("installation_name"), "a step-up creates no credential, so it sends no label")
 
 	// The redirect URI derives from the app's registered form with the BOUND
 	// port: a request to it must reach each flow's own listener.

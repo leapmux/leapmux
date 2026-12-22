@@ -25,6 +25,7 @@ type blockingControlRecord struct {
 	SourceSeq      int64
 	SpanID         string
 	ClaimToken     string
+	Plan           string // agent.RequestedPlan
 	CreatedAt      time.Time
 	publisher      any
 }
@@ -42,6 +43,7 @@ func (r blockingControlRecord) toStored() storedControlRequest {
 		SourceSeq:      r.SourceSeq,
 		SpanID:         r.SpanID,
 		ClaimToken:     r.ClaimToken,
+		Plan:           r.Plan,
 		NonBlocking:    false,
 		CreatedAt:      r.CreatedAt,
 	}
@@ -83,8 +85,12 @@ type storedControlRequest struct {
 	SourceSeq      int64
 	SpanID         string
 	ClaimToken     string
-	NonBlocking    bool
-	CreatedAt      time.Time
+	// Plan is the plan that the request asks to approve (agent.RequestedPlan). A non-blocking
+	// request holds none, because its row has no column for it. Each plan approval blocks its
+	// agent, and a non-blocking one would only refuse Clear Context.
+	Plan        string
+	NonBlocking bool
+	CreatedAt   time.Time
 }
 
 func (r storedControlRequest) controlRequest() agent.ControlRequest {
@@ -95,6 +101,7 @@ func (r storedControlRequest) controlRequest() agent.ControlRequest {
 		SpanID:         r.SpanID,
 		AgentSessionID: r.AgentSessionID,
 		NonBlocking:    r.NonBlocking,
+		Plan:           r.Plan,
 	}
 }
 

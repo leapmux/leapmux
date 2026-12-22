@@ -78,10 +78,10 @@ export interface BrowserToolbarProps {
    * workspace is archived. The banner below the toolbar says which.
    */
   disabled: boolean
-  /** Whether the viewport follows the pane (Fit to pane), rather than a fixed size. */
+  /** Whether the viewport follows the pane (Fit to Pane), rather than a fixed size. */
   fitToPane: boolean
   onAct: (action: BrowserAction) => void
-  /** Choose Fit to pane: the viewport then follows the pane's size. */
+  /** Choose Fit to Pane: the viewport then follows the pane's size. */
   onFitToPane: () => void
   onCopyUrl: () => void
   /** Open the stream again, which also starts a stopped browser. */
@@ -96,7 +96,7 @@ export interface BrowserToolbarProps {
   pickerEnabled: boolean
   /** Select element: start the picker, or stop it while it runs. */
   onTogglePicker: () => void
-  /** The To: menu, after Select element; the pane builds it. */
+  /** The To: menu, after Select Element; the pane builds it. */
   bindMenu?: JSX.Element
   /** The activity drawer is open: Activity shows pressed. */
   activityOpen: boolean
@@ -144,7 +144,7 @@ function opensInSystemBrowser(url: string | undefined): boolean {
 /**
  * The toolbar of a Browser tab: back, forward, reload or stop, the URL field,
  * Open in window (`⧉`, on a Worker whose browser has windows), the page menu,
- * the viewport menu, Select element (`⌖`), the `To:` menu, Activity (`⟲`),
+ * the viewport menu, Select Element (`⌖`), the `To:` menu, Activity (`⟲`),
  * Record (`●`), Downloads (`⤓`, while the tab has downloads), and the `⋯`
  * menu.
  *
@@ -240,11 +240,11 @@ export const BrowserToolbar: Component<BrowserToolbarProps> = (props) => {
     active: windowShown,
     disabled: () => !props.windowEnabled,
     desktopTitle: () => windowShown()
-      ? 'Hide window'
-      : 'Open in window',
+      ? 'Hide Window'
+      : 'Open in Window',
     mobileLabel: () => windowShown()
-      ? 'Hide window'
-      : 'Open in window',
+      ? 'Hide Window'
+      : 'Open in Window',
     onClick: () => props.onToggleWindow(),
   }
 
@@ -254,10 +254,10 @@ export const BrowserToolbar: Component<BrowserToolbarProps> = (props) => {
     icon: Crosshair,
     active: () => props.pickerActive,
     disabled: () => !props.pickerActive && !props.pickerEnabled,
-    desktopTitle: () => shortcutHint('Select element', 'browser.selectElement'),
+    desktopTitle: () => shortcutHint('Select Element', 'browser.selectElement'),
     mobileLabel: () => props.pickerActive
-      ? 'Stop selecting element'
-      : 'Select element',
+      ? 'Stop Selecting Element'
+      : 'Select Element',
     onClick: () => props.onTogglePicker(),
   }
 
@@ -269,7 +269,7 @@ export const BrowserToolbar: Component<BrowserToolbarProps> = (props) => {
     disabled: () => !props.activityOpen && props.state === undefined,
     desktopTitle: () => 'Activity',
     mobileLabel: () => props.activityOpen
-      ? 'Hide activity'
+      ? 'Hide Activity'
       : 'Activity',
     onClick: () => props.onToggleActivity(),
   }
@@ -281,10 +281,10 @@ export const BrowserToolbar: Component<BrowserToolbarProps> = (props) => {
     active: recording,
     disabled: () => !props.recordEnabled,
     desktopTitle: () => recording()
-      ? 'Stop recording'
+      ? 'Stop Recording'
       : 'Record',
     mobileLabel: () => recording()
-      ? 'Stop recording'
+      ? 'Stop Recording'
       : 'Record',
     desktopClass: () => recording()
       ? styles.recordingActive
@@ -423,7 +423,7 @@ export const BrowserToolbar: Component<BrowserToolbarProps> = (props) => {
             value: { operation: BrowserPageOperation.NEW },
           })}
         >
-          New page
+          New Page
         </button>
         {/* The last page is the tab itself; closing the tab closes it. */}
         <button
@@ -436,14 +436,14 @@ export const BrowserToolbar: Component<BrowserToolbarProps> = (props) => {
             value: { operation: BrowserPageOperation.CLOSE, pageId: props.state?.activePageId ?? '' },
           })}
         >
-          Close page
+          Close Page
         </button>
       </DropdownMenu>
       <DropdownMenu
-        aria-label="Viewport size"
+        aria-label="Viewport Size"
         data-testid="browser-viewport-menu"
         trigger={triggerProps => (
-          <Tooltip text="Viewport size" ariaLabel>
+          <Tooltip text="Viewport Size" ariaLabel>
             <button
               type="button"
               class={`ghost ${styles.menuTrigger}`}
@@ -459,7 +459,7 @@ export const BrowserToolbar: Component<BrowserToolbarProps> = (props) => {
       >
         <DropdownMenuCheckableItem
           kind="radio"
-          label="Fit to pane"
+          label="Fit to Pane"
           checked={props.fitToPane}
           data-testid="browser-viewport-fit"
           onSelect={() => props.onFitToPane()}
@@ -524,7 +524,7 @@ export const BrowserToolbar: Component<BrowserToolbarProps> = (props) => {
           data-testid="browser-reload-session"
           onClick={() => props.onReloadSession()}
         >
-          Reload session
+          Reload Session
         </button>
         <Show when={props.onOpenInSystemBrowser}>
           {open => (
@@ -536,7 +536,7 @@ export const BrowserToolbar: Component<BrowserToolbarProps> = (props) => {
               onClick={() => open()()}
             >
               <Icon icon={ExternalLink} size="sm" />
-              Open in system browser
+              Open in System Browser
             </button>
           )}
         </Show>
@@ -561,7 +561,7 @@ export const BrowserToolbar: Component<BrowserToolbarProps> = (props) => {
               disabled={!props.artifactCapture?.canSave}
               onClick={() => props.artifactCapture?.onSaveScreenshot?.(false)}
             >
-              Save screenshot as artifact
+              Save Screenshot as Artifact
             </button>
             <button
               type="button"
@@ -570,7 +570,7 @@ export const BrowserToolbar: Component<BrowserToolbarProps> = (props) => {
               disabled={!props.artifactCapture?.canSave}
               onClick={() => props.artifactCapture?.onSaveScreenshot?.(true)}
             >
-              Save full-page screenshot as artifact
+              Save Full-Page Screenshot as Artifact
             </button>
           </Show>
           <Show when={Boolean(props.artifactCapture?.onAddScreenshotAsVersion)}>
@@ -581,7 +581,7 @@ export const BrowserToolbar: Component<BrowserToolbarProps> = (props) => {
               disabled={!props.artifactCapture?.canSave}
               onClick={() => props.artifactCapture?.onAddScreenshotAsVersion?.()}
             >
-              Add screenshot as version…
+              Add Screenshot as Version…
             </button>
           </Show>
           <Show when={Boolean(props.artifactCapture?.onSaveViewportMatrix)}>
@@ -592,7 +592,7 @@ export const BrowserToolbar: Component<BrowserToolbarProps> = (props) => {
               disabled={!props.artifactCapture?.canSaveViewportMatrix}
               onClick={() => props.artifactCapture?.onSaveViewportMatrix?.()}
             >
-              Save responsive views as report
+              Save Responsive Views as Report
             </button>
           </Show>
           <Show when={Boolean(props.artifactCapture?.onSaveDiagnosticReport)}>
@@ -603,7 +603,7 @@ export const BrowserToolbar: Component<BrowserToolbarProps> = (props) => {
               disabled={!props.artifactCapture?.canSave}
               onClick={() => props.artifactCapture?.onSaveDiagnosticReport?.()}
             >
-              Save diagnostic report
+              Save Diagnostic Report
             </button>
           </Show>
         </Show>

@@ -12,7 +12,6 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/util/msgcodec"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
@@ -852,17 +851,14 @@ func (a *Agent) handleTurnCompleted(params json.RawMessage) {
 		}
 		providerkit.ScheduleOrCancelServerErrorAutoRetry(a.sink, retryable, params)
 		if turnStatus == "completed" && collaborationMode == CollaborationPlan && sawPlan && planText != "" {
-			// Persist plan content so initiatePlanExecution can use it.
-			compressed, compression := msgcodec.Compress([]byte(planText))
-			a.sink.UpdatePlan(compressed, compression, providerkit.ExtractPlanTitle(planText))
+			providerkit.SavePlan(a.sink, planText)
 			requestID := fmt.Sprintf("codex-plan-prompt-%s", turnID)
-			// One plan is stored for each agent, and the UpdatePlan above just
-			// REPLACED it. A card from an earlier turn identifies the plan the reader
-			// saw and would execute THIS one, so it is invalid from this line on --
-			// whether or not the new card publishes. Retiring it only on a successful
-			// publish left a publish failure with a live card pointing at a plan that
-			// is gone; the composer renders the OLDEST card, so approving what the
-			// reader could see executed a plan it never showed.
+			// One plan is current for each agent, and the SavePlan above just
+			// REPLACED it. An approval without Clear Context tells the agent to
+			// implement "the plan", which is now THIS one. So a card from an earlier
+			// turn is invalid from this line on, whether or not the new card
+			// publishes: the composer renders the OLDEST card, and approving what the
+			// reader sees must not execute a plan that it never showed.
 			//
 			// CancelControlRequest returns in silence for a row that is already gone,
 			// so an answered card costs nothing. Nothing else can retire this request:
@@ -884,7 +880,7 @@ func (a *Agent) handleTurnCompleted(params json.RawMessage) {
 				},
 			})
 			if err == nil {
-				if err := a.sink.PublishControlRequest(agent.ControlRequest{RequestID: requestID, Payload: payload}); err != nil {
+				if err := a.sink.PublishControlRequest(agent.ControlRequest{RequestID: requestID, Payload: payload, Plan: planText}); err != nil {
 					slog.Error("publish plan approval", "agent_id", a.AgentID(), "request_id", requestID, "error", err)
 				}
 			}

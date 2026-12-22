@@ -254,7 +254,7 @@ describe('TabContextMenu', () => {
     expect(container.querySelector('hr')).toBeInTheDocument()
   })
 
-  it('renders Reopen closed tab with clean dividers and honors canReopenClosedTab disabled state', () => {
+  it('renders Reopen Closed Tab with clean dividers and honors canReopenClosedTab disabled state', () => {
     const onReopen = vi.fn()
     const { container: reopenOnly, unmount: u1 } = render(() => (
       <TabContextMenu onReopenClosedTab={onReopen} canReopenClosedTab={false} />
@@ -282,7 +282,7 @@ describe('TabContextMenu', () => {
     expect(reopenAndClose.querySelectorAll('hr')).toHaveLength(1)
   })
 
-  it('shows only the primary Reopen closed tab shortcut hint in menus when alias bindings exist', () => {
+  it('shows only the primary Reopen Closed Tab shortcut hint in menus when alias bindings exist', () => {
     activateBindings(WORKSPACE_KEYBINDINGS, 'workspace')
     try {
       render(() => <TabContextMenu onReopenClosedTab={() => {}} canReopenClosedTab />)

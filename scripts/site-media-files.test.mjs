@@ -26,7 +26,20 @@ const GENERATOR_FILES = [
 const GENERATOR = GENERATOR_FILES.map(path => readFileSync(path, 'utf8')).join('\n')
 const IMAGES_DIR = resolve(ROOT, 'site/static/images/docs')
 const VIDEOS_DIR = resolve(ROOT, 'site/static/videos/docs')
+const CONTENT_DIR = resolve(ROOT, 'site/content')
+const HOME_DATA = resolve(ROOT, 'site/data/home.yaml')
 const THEMES = ['light', 'dark']
+
+/** The names that the pages and the landing page show through one shortcode or data key. */
+function usedNames(pattern) {
+  const pages = readdirSync(CONTENT_DIR, { recursive: true })
+    .filter(name => name.endsWith('.md'))
+    .map(name => join(CONTENT_DIR, name))
+  return new Set([
+    ...pages,
+    HOME_DATA,
+  ].flatMap(path => Array.from(readFileSync(path, 'utf8').matchAll(pattern), match => match[1])))
+}
 
 /** The first capture group of each match, without duplicates, in order. */
 function captures(pattern) {
@@ -74,6 +87,17 @@ describe('the media files of the site', () => {
     // Both write into one directory, and `<clip>-poster` must not meet a screenshot of that name.
     expect(SCREENSHOT_NAMES.filter(name => CLIP_NAMES.includes(name))).toEqual([])
     expect(SCREENSHOT_NAMES.filter(name => CLIP_NAMES.some(clip => name === `${clip}-poster`))).toEqual([])
+  })
+
+  it('writes no screenshot and no clip that no page shows', () => {
+    // An image that a page dropped still costs each capture run, and nobody sees that it is out of date.
+    const screenshots = usedNames(/\{\{<\s*screenshot\s[^>]*?src="([^"]+)"/g)
+    const clips = new Set([
+      ...usedNames(/\{\{<\s*video-clip\s[^>]*?src="([^"]+)"/g),
+      ...usedNames(/^\s*clip: "([^"]+)"/gm),
+    ])
+    expect(SCREENSHOT_NAMES.filter(name => !screenshots.has(name))).toEqual([])
+    expect(CLIP_NAMES.filter(name => !clips.has(name))).toEqual([])
   })
 
   it('holds exactly the screenshots and the posters that the generator writes', () => {

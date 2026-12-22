@@ -180,7 +180,7 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
       case 'offline':
         return 'The SSH gateway is offline.'
       case 'refused':
-        return 'The Hub relay connection is unavailable.'
+        return 'The connection to the Hub is unavailable.'
       case 'unavailable':
         return 'The SSH gateway is unavailable.'
       default:
@@ -197,9 +197,9 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
     if (!host)
       return ''
     if (isSshHostKeyError(host))
-      return 'Verify key'
+      return 'Verify Key'
     if (isSshAuthRequired(host) && canInteractiveSignIn())
-      return 'Sign in via SSH'
+      return 'Sign In via SSH'
     return props.sshAction?.menuLabel ?? (host.status?.state ? 'Reconnect SSH' : 'Connect SSH')
   }
   function connect(entry: ManagedSshHost): void {

@@ -184,7 +184,7 @@ func TestAgentFork_UseWorktreeDirectoryValidation(t *testing.T) {
 		var captured []*leapmuxv1.OpenAgentRequest
 		makeEnv(t, &captured)
 		f := runControl(t, "agent", "fork", srcID, "--fresh", "--worker", "worker-B", "--use-worktree", "branch:feat-1", "--no-focus").requireFailure(t, cli.CodeUsage)
-		assert.Contains(t, f.Message, "branch selection requires --dir on the selected worker")
+		assert.Contains(t, f.Message, "branch selection requires --dir on the selected Worker")
 		assert.Empty(t, captured)
 	})
 }

@@ -660,7 +660,7 @@ async function drawToolImages(row: ReturnType<typeof toolRow>): Promise<{ contai
   const { container } = render(() => <ToolMessage row={row} context={context} />)
   await settleWorkerReplies()
   const buttons = [
-    ...container.querySelectorAll<HTMLButtonElement>('button[aria-label="Open image"]'),
+    ...container.querySelectorAll<HTMLButtonElement>('button[aria-label="Open Image"]'),
   ]
   const drawn = buttons.map(button => button.querySelector('img')?.getAttribute('src') ?? '')
   for (const button of buttons)
@@ -814,7 +814,7 @@ describe('the picture a tool row opens (ToolMessage)', () => {
       expect(listed.map(source => source.data)).toEqual(expected)
 
       const { container, opened, drawn } = await drawToolImages(row)
-      expect(container.querySelectorAll('button[aria-label="Open image"]')).toHaveLength(expected.length)
+      expect(container.querySelectorAll('button[aria-label="Open Image"]')).toHaveLength(expected.length)
 
       // Each button reports the index of the image that it draws.
       expect(opened).toEqual(listed.map((_source, index) => index))

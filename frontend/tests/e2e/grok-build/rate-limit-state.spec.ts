@@ -23,7 +23,7 @@ grokTest('shows the exhausted weekly window and a readable refusal before and af
     await expect(messageContents(page).filter({ hasText: weeklyLimitMessage })).toHaveCount(1)
     await expect(messageContents(page).filter({ hasText: /json-rpc error|usage_pricing_required/ })).toHaveCount(0)
     const card = await openAgentInfoCard(page)
-    await expect(card).toContainText('7-Day Rate Limit (estimated reset)')
+    await expect(card).toContainText('7-day rate limit (estimated reset)')
     await expect(card).toContainText('Exceeded, resets in')
   }
 })

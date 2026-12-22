@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -13,6 +12,7 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
 func fullPick() *leapmuxv1.BrowserPick {
@@ -177,7 +177,7 @@ func TestFormatPickBlockKeepsTheInstructionOnOneLine(t *testing.T) {
 
 func TestFormatPickBlockConformanceCorpus(t *testing.T) {
 	t.Parallel()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "testdata", "browser_pick_block_conformance.json"))
+	raw, err := os.ReadFile(testutil.RepoPath(t, "testdata", "browser_pick_block_conformance.json"))
 	require.NoError(t, err)
 	var corpus struct {
 		Cases []struct {

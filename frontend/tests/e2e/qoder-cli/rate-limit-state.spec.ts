@@ -97,7 +97,7 @@ qoderTest('shows the native account quota windows, keeps them after reload, and 
     await expectRateLimitWindow(page, { type: 'account', status: 'exceeded' })
     const popover = await openAgentInfoCard(page)
     for (const type of ['user_quota', 'add_on_quota', 'account'])
-      await expect(popover.getByText(`Rate Limit (${type})`, { exact: true }).locator('..'), `the ${type} row is exceeded`).toContainText('Exceeded')
+      await expect(popover.getByText(`Rate limit (${type})`, { exact: true }).locator('..'), `the ${type} row is exceeded`).toContainText('Exceeded')
     await expect(popover).not.toContainText('% used')
     await expect(popover).not.toContainText('resets in')
 

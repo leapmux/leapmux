@@ -43,11 +43,6 @@ export function formatTerminalCommandHint(
   return `${enter} ${action} · ${formatShortcut('Shift+Enter', platform)} for a new line`
 }
 
-/** True when any non-tooltip popover (menu, picker, etc.) is currently open. */
-export function hasOpenNonTooltipPopover(): boolean {
-  return Boolean(document.querySelector('[popover]:popover-open:not([role="tooltip"])'))
-}
-
 /** Locate the active inline folder-selection cancel button inside a launcher container. */
 export function findFolderCancelButton(container?: HTMLElement | null): HTMLButtonElement | null {
   return container?.querySelector<HTMLButtonElement>('[data-cancel-folder-selection]') ?? null

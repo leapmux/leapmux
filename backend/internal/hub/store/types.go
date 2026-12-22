@@ -386,7 +386,7 @@ type LayoutTab struct {
 	NativeRootAgentID string
 	DisplayMode       *leapmuxv1.TabDisplayMode
 	FileViewMode      *leapmuxv1.TabFileViewMode
-	FileDiffBase      *string
+	FileDiffBase      *leapmuxv1.TabFileDiffBase
 	ArtifactViewMode  *leapmuxv1.TabArtifactViewMode
 }
 
@@ -1153,7 +1153,7 @@ type UpsertLayoutTabParams struct {
 	UpdatedRev       uint64
 	DisplayMode      *leapmuxv1.TabDisplayMode
 	FileViewMode     *leapmuxv1.TabFileViewMode
-	FileDiffBase     *string
+	FileDiffBase     *leapmuxv1.TabFileDiffBase
 	ArtifactViewMode *leapmuxv1.TabArtifactViewMode
 }
 
@@ -1192,7 +1192,7 @@ type UpdateTabPresentationParams struct {
 	TabID            string
 	DisplayMode      *leapmuxv1.TabDisplayMode
 	FileViewMode     *leapmuxv1.TabFileViewMode
-	FileDiffBase     *string
+	FileDiffBase     *leapmuxv1.TabFileDiffBase
 	ArtifactViewMode *leapmuxv1.TabArtifactViewMode
 	UpdatedRev       uint64
 }

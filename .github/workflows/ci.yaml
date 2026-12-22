@@ -651,6 +651,38 @@ jobs:
           write-snapshot: ${{ steps.go-cache.outputs.save-required }}
           build-args: ${{ steps.setup.outputs.build-args }}
 
+  site-translations:
+    # Shows which translations of the site no longer match English. A stale translation blocks
+    # nothing: no job needs this one, and it is no required check, because the maintainer
+    # updates the translations with the skill translate-site after a change.
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Load tool versions
+        uses: ./.github/actions/load-versions
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Setup Node.js
+        # Node.js runs the Task installer.
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Setup Task
+        uses: ./.github/actions/setup-cli-tools
+        with:
+          tools: task
+
+      - name: Compare the translations with English
+        run: task test-site
+
   dependency-age:
     # Renovate checks the release age only for the version that it selects, while
     # bun install and cargo update resolve the rest of a lockfile, for Renovate and for a

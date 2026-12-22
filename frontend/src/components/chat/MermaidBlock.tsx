@@ -88,7 +88,7 @@ function CopySourceButton(props: { copied: boolean, onClick: () => void }): JSX.
       size="sm"
       title={props.copied
         ? 'Copied'
-        : 'Copy source'}
+        : 'Copy Source'}
       onClick={props.onClick}
     />
   )
@@ -478,7 +478,7 @@ export function MermaidBlock(props: MermaidBlockProps): JSX.Element {
                   <IconButton
                     icon={Maximize2}
                     size="sm"
-                    title="Expand diagram"
+                    title="Expand Diagram"
                     onClick={openExpanded}
                   />
                 </Show>

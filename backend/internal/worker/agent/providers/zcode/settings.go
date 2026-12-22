@@ -116,15 +116,15 @@ func (a *Agent) recordPlanRequestLocked(requested string) {
 // A change of the axis is persisted, so a plan mode that the agent entered or left
 // survives a restart.
 //
-// The result is the stored plan-exit mode that this event releases, or empty. The
-// caller sends it, because the request needs a goroutine of its own.
-func (a *Agent) handleZCodeModeChanged(mode string, planEnabled bool, source string) string {
+// The result is the stored plan exit that this event ends, or nil. The caller settles
+// it, because its mode request needs a goroutine of its own.
+func (a *Agent) handleZCodeModeChanged(mode string, planEnabled bool, source string) *zcodePlanExit {
 	a.dispatchMu.Lock()
 	defer a.unlockZCodeDispatch()
 	return a.handleZCodeModeChangedLocked(mode, planEnabled, source)
 }
 
-func (a *Agent) handleZCodeModeChangedLocked(mode string, planEnabled bool, source string) (exitMode string) {
+func (a *Agent) handleZCodeModeChangedLocked(mode string, planEnabled bool, source string) *zcodePlanExit {
 	defer a.queuePermissionApprovals()
 	a.Mu.Lock()
 	planBefore := a.planEnabled
@@ -136,31 +136,26 @@ func (a *Agent) handleZCodeModeChangedLocked(mode string, planEnabled bool, sour
 	a.planObserved = true
 	a.modeChanges++
 	a.observationSequence++
-	// Every mode event drops a stored plan-exit mode, and only the exit itself
-	// releases it: an event of a plan tool that turns the flag OFF. A flag-off
+	// Every mode event drops a stored plan exit, and only the exit itself
+	// ends it: an event of a plan tool that turns the flag OFF. A flag-off
 	// event of another source, such as the request of the user to leave plan
-	// mode, is a later choice that the stored mode must not override. The same
-	// native mode needs no request. Entering plan mode again drops the mode
-	// too: that session chose to keep planning, and a stale exit mode must not
-	// fire at a later exit.
-	stored := a.pendingExitMode
-	a.pendingExitMode = ""
-	sendStored := planBefore && !planEnabled && source == zcodeModeSourceTool && stored != "" && stored != mode
+	// mode, is a later choice that the stored mode must not override. Entering
+	// plan mode again drops the exit too: that session chose to keep planning,
+	// and a stale exit mode must not fire at a later exit.
+	ended := a.pendingExit
+	a.pendingExit = nil
+	if !planBefore || planEnabled || source != zcodeModeSourceTool {
+		ended = nil
+	}
 	// The event states both halves of the axis, so it settles a setter reply that
 	// carried no mode.
 	delete(a.unresolvedSettings, agent.OptionIDPermissionMode)
 	after := a.permissionModeLocked()
 	a.Mu.Unlock()
-	if sendStored {
-		exitMode = stored
-	}
-	if before != after || !knownBefore || sendStored {
+	if before != after || !knownBefore || ended != nil {
 		a.captureZCodeSessionObservationLocked()
 	}
-	if before == after && !sendStored {
-		return exitMode
-	}
-	return exitMode
+	return ended
 }
 
 // zcodeSettingsRequest is the trio a caller ASKS a session to run on: the launch
@@ -1327,37 +1322,61 @@ func (a *Agent) handleZCodeCompactionState(notif zcodeStatePatch) {
 	}
 }
 
+// zcodePlanExit is an approved plan exit and the permission mode that it chose.
+type zcodePlanExit struct {
+	mode    string
+	settled func(refusal error)
+}
+
+// errZCodePlanModeKept settles an approved plan whose turn ended before ZCode left plan mode.
+var errZCodePlanModeKept = errors.New("the turn ended before ZCode left plan mode")
+
 // DeferPlanExitMode stores the permission mode an approved plan exit chose and
-// sends it once ZCode reports the exit finished.
+// sends it once ZCode reports the exit finished (agent.PlanExitModeDeferrer).
 //
 // ZCode folds session/setMode as "any value other than plan turns the plan flag
 // off", so a mode sent while the approved ExitPlanMode still runs turns the flag
 // off early and the exit fails with "You are not in plan mode". The flag-off
 // SessionModeChanged of the ExitPlanMode tool is the first moment the mode can go
 // out, so that is where the stored value fires. A flag-off event of another
-// source, and the end of the turn, drop the stored value without a request. An
-// exit that already ran when the approval settles takes its mode at once.
-func (a *Agent) DeferPlanExitMode(mode string) {
+// source drops the stored value without a request. The end of the turn refuses it.
+// An exit that already ran when the approval settles takes its mode at once.
+func (a *Agent) DeferPlanExitMode(mode string, settled func(refusal error)) {
 	if mode == "" || mode == contracts.ZCodeModePlan {
 		return
 	}
+	exit := &zcodePlanExit{mode: mode, settled: settled}
 	a.Mu.Lock()
-	sessionID := a.sessionID
-	exitAlreadyRan := !a.planEnabled && sessionID != ""
-	a.pendingExitMode = mode
+	exitAlreadyRan := !a.planEnabled && a.sessionID != ""
+	if !exitAlreadyRan {
+		a.pendingExit = exit
+	}
 	a.Mu.Unlock()
 	if exitAlreadyRan {
-		a.sendDeferredZCodeExitMode(mode)
+		a.settleZCodePlanExit(exit)
 	}
 }
 
-// sendDeferredZCodeExitMode sends one stored exit mode. The caller sits on the
-// event goroutine, so the RPC goes on a goroutine of its own: the reader must
-// keep reading frames while the request is in flight.
-func (a *Agent) sendDeferredZCodeExitMode(mode string) {
+// settleZCodePlanExit brings the session into the mode of an exit that ran, and reports
+// the outcome. The caller sits on the event goroutine, so the RPC goes on a goroutine of
+// its own: the reader must keep reading frames while the request is in flight.
+func (a *Agent) settleZCodePlanExit(exit *zcodePlanExit) {
 	go func() {
-		if err := a.applyZCodeMode(mode, a.APITimeout()); err != nil {
-			slog.Warn("zcode deferred plan exit mode failed", "agent_id", a.AgentID(), "mode", mode, "error", err)
+		a.Mu.Lock()
+		running := a.permissionModeLocked()
+		a.Mu.Unlock()
+		var refusal error
+		if running != exit.mode {
+			refusal = a.applyZCodeMode(exit.mode, a.APITimeout())
+		}
+		if refusal == nil {
+			// ZCode can accept the request and state another mode in its reply.
+			if kept := a.SettingsSnapshot().ConfirmedOptions()[agent.OptionIDPermissionMode]; kept != "" && kept != exit.mode {
+				refusal = fmt.Errorf("the reply of ZCode states the mode %s", kept)
+			}
+		}
+		if !a.IsStopped() {
+			exit.settled(refusal)
 		}
 	}()
 }

@@ -23,7 +23,7 @@ import * as styles from './NetworkAccessControl.css'
 import { ANY_HOST, mergeNotes, newRow, portOf, rowFromAddress, rowIsLoopback, rowsRepeatAddress, toAddress } from './networkAddress'
 
 /**
- * The Network access panel: which addresses this hub answers on, and the
+ * The Network Access panel: which addresses this hub answers on, and the
  * password that guards them.
  *
  * The two belong in one form because they are one decision. A passwordless
@@ -306,7 +306,7 @@ export const NetworkAccessControl: CustomEditorComponent = (props) => {
         <div class={styles.sectionHeading}>Additional addresses</div>
         <Show
           when={rows().length > 0}
-          fallback={<div class={styles.servingNote}>No additional addresses. This hub answers on the addresses -listen gives it.</div>}
+          fallback={<div class={styles.servingNote}>No additional addresses. This Hub answers on the addresses that --listen gives it.</div>}
         >
           <For each={rows()}>
             {row => (
@@ -389,7 +389,7 @@ export const NetworkAccessControl: CustomEditorComponent = (props) => {
         <button type="button" class="outline" onClick={cancel} disabled={busy()}>Cancel</button>
         <button type="button" onClick={() => void apply()} disabled={!canApply()}>
           {busy()
-            ? 'Applying...'
+            ? 'Applying…'
             : 'Apply'}
         </button>
       </div>
@@ -416,7 +416,7 @@ function ServingList(props: { status: GetListenStatusResponse | null, failed: bo
   return (
     <Show
       when={!props.failed}
-      fallback={<div class={styles.servingNote}>The hub did not report its listeners.</div>}
+      fallback={<div class={styles.servingNote}>The Hub did not report its listeners.</div>}
     >
       <Show
         when={(props.status?.bound.length ?? 0) > 0}

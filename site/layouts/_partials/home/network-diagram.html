@@ -7,29 +7,29 @@
   the Hub, and the machine is a Worker, but the landing page comes before the
   page that defines those terms.
 */ -}}
-<figure class="lm-network" aria-label="How traffic flows: your screen and your machine exchange end-to-end encrypted traffic through a relay server that cannot read it">
+<figure class="lm-network" aria-label="{{ partial "t.html" "How traffic flows: your screen and your machine exchange end-to-end encrypted traffic through a relay server that cannot read it" }}">
   <div class="lm-network-tunnel" aria-hidden="true">
     <span class="lm-network-tunnel-label">
       <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
-      End-to-end encrypted
+      {{ partial "t.html" "End-to-end encrypted" }}
     </span>
   </div>
   <ol class="lm-network-nodes" role="list">
     <li class="lm-network-node">
-      <strong>Your screen</strong>
-      <span>The desktop app, a browser, or a phone browser</span>
+      <strong>{{ partial "t.html" "Your screen" }}</strong>
+      <span>{{ partial "t.html" "The desktop app, a browser, or a phone browser" }}</span>
     </li>
     <li class="lm-network-link" aria-hidden="true"><span>HTTPS</span></li>
     <li class="lm-network-node lm-network-node--relay">
-      <strong>Relay server</strong>
-      <span>Forwards ciphertext, and cannot read it</span>
+      <strong>{{ partial "t.html" "Relay server" }}</strong>
+      <span>{{ partial "t.html" "Forwards ciphertext, and cannot read it" }}</span>
     </li>
-    <li class="lm-network-link lm-network-link--outbound" aria-hidden="true"><span>dials out</span></li>
+    <li class="lm-network-link lm-network-link--outbound" aria-hidden="true"><span>{{ partial "t.html" "dials out" }}</span></li>
     <li class="lm-network-node">
-      <strong>Your machine</strong>
-      <span>Agents, terminals, and your code</span>
-      <em>No open inbound port</em>
+      <strong>{{ partial "t.html" "Your machine" }}</strong>
+      <span>{{ partial "t.html" "Agents, terminals, and your code" }}</span>
+      <em>{{ partial "t.html" "No open inbound port" }}</em>
     </li>
   </ol>
-  <figcaption class="doc-screenshot-caption">On one machine, all three run together, and by default LeapMux accepts connections from that machine only.</figcaption>
+  <figcaption class="doc-screenshot-caption">{{ partial "t.html" "On one machine, all three run together, and by default LeapMux accepts connections from that machine only." }}</figcaption>
 </figure>

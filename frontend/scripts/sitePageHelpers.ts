@@ -204,7 +204,7 @@ export async function typeComposerAndSend(page: Page, text: string): Promise<voi
 
 /**
  * Type `text` and send it to the agent's input queue with the queue chord: the
- * send key with Alt (Option) added, which queues while "Send and steer" is on,
+ * send key with Alt (Option) added, which queues while "Send and Steer" is on,
  * its default. The plain send key steers a message into a running turn
  * instead, so a scene that stacks queued rows during a turn sends this way.
  */
@@ -321,6 +321,37 @@ export async function resetLeftSidebarScroll(page: Page): Promise<void> {
   })
 }
 
+/** Enter `directory` in the folder picker that a launcher shows, and select it. */
+export async function selectLauncherFolder(launcher: Locator, directory: string): Promise<void> {
+  const path = launcher.getByPlaceholder('Enter path…')
+  await path.fill(directory)
+  await path.press('Enter')
+  await launcher.getByRole('button', { name: 'Use Folder', exact: true }).click()
+}
+
+/** The form of a launcher, without the tip and the links below it, and with an open `popover` when one is given. */
+export async function launcherClip(
+  page: Page,
+  launcher: Locator,
+  viewport: { width: number, height: number },
+  popover?: { locator: Locator, name: string },
+): Promise<ClipRect> {
+  await launcher.evaluate(element => element.scrollTo(0, 0))
+  await page.mouse.move(0, 0)
+  const base = await requireBox(launcher.locator(':scope > div').first(), 'launcher contents')
+  if (!popover && base.y + base.height > viewport.height)
+    throw new Error('The launcher does not fit the capture viewport.')
+  const region = popover
+    ? unionRects(base, await requireBox(popover.locator, popover.name))
+    : base
+  return clampClip({
+    x: region.x - 16,
+    y: region.y - 12,
+    width: region.width + 32,
+    height: region.height + 24,
+  }, viewport)
+}
+
 /**
  * Open the Quake terminal of the focused tile, and wait until its shell runs commands. The shell
  * keeps its state, so a later open shows the same shell.
@@ -401,20 +432,30 @@ export async function prepareActiveInputQueue(page: Page): Promise<Locator> {
     const tileClose = lastTile.locator('[data-testid="close-tile"]').first()
     if (await tileClose.isVisible().catch(() => false)) {
       await tileClose.click()
-      // A tile that still holds tabs opens the "Close tabs" dialog, whose
+      // A tile that still holds tabs opens the "Close Tabs" dialog, whose
       // confirm button states the number of tabs it closes.
-      const closeTabs = page.getByRole('dialog', { name: 'Close tabs' }).getByRole('button', { name: /^Close \d+ tabs?$/ })
+      const closeTabs = page.getByRole('dialog', { name: 'Close Tabs' }).getByRole('button', { name: /^Close \d+ tabs?$/ })
       if (await closeTabs.waitFor({ state: 'visible', timeout: 1_500 }).then(() => true, () => false))
         await closeTabs.click()
     }
     await page.waitForTimeout(250)
   }
 
+  await waitForNoToast(page)
+
   // Ensure the primary Claude Code tab is focused after collapsing split tiles.
   const claudeTabAfterCollapse = page.locator('[data-testid="tab"]').filter({ hasText: 'Retry jitter' }).first()
   await claudeTabAfterCollapse.click()
   await stackInputQueue(page, { scheduled: false })
   return claudeTabAfterCollapse
+}
+
+/**
+ * Wait until the app shows no message in the corner of the window. A closed tab leaves a message with an
+ * Undo button for 10 seconds, and the message covers what a capture shows there.
+ */
+export async function waitForNoToast(page: Page): Promise<void> {
+  await waitFor('the messages in the corner of the window to disappear', async () => await page.locator('.toast:visible').count() === 0, 20_000)
 }
 
 /** The prompt that the input queue holds for a later time, behind the held turn. */
@@ -763,11 +804,18 @@ export async function requireTileId(tile: Locator, description: string): Promise
 }
 
 /**
- * Send `prompt` to the agent of the active tab, and wait until `tile` shows `marker` and the agent
- * is idle. The agent may ask to run a command first, and the helper allows each such request.
+ * Send `prompt` to the agent of the active tab, and wait until its turn ends (see `waitForTabTurn`).
  */
 export async function runTabTurn(page: Page, tile: Locator, prompt: string, marker: string): Promise<void> {
   await typeComposerAndSend(page, prompt)
+  await waitForTabTurn(page, tile, marker)
+}
+
+/**
+ * Wait until `tile` shows `marker` and the agent of the active tab is idle. The agent may ask to run
+ * a command first, and the helper allows each such request.
+ */
+export async function waitForTabTurn(page: Page, tile: Locator, marker: string): Promise<void> {
   const allow = page.getByTestId('control-allow-btn').filter({ visible: true }).first()
   await waitFor(`tile shows ${JSON.stringify(marker)} and its agent is idle`, async () => {
     if (await allow.isVisible().catch(() => false))
@@ -799,44 +847,11 @@ export async function installRegisterWorkerRoutes(page: Page): Promise<void> {
 }
 
 /**
- * State in the Worker menu that the second Worker runs on Linux. The story of the clip is a
- * remote devbox, and the Worker of the generator runs on the machine of the developer, which can
- * be a Mac.
- *
- * The page reads the platform of a Worker through the encrypted channel, which a route cannot
- * answer. A stored copy of that answer is no alternative: the page then opens no channel to the
- * Worker, and the status dot of its row turns red. This function therefore replaces the platform
- * text itself, in the menu that states the name of that Worker.
- */
-export async function presentWorkerAsLinuxHost(page: Page, workerName: string): Promise<void> {
-  await page.addInitScript((name) => {
-    const platformText = /^[a-z0-9]+ \((?:arm64|amd64)\)$/
-    const rewrite = () => {
-      // The app renders a menu as a <menu> element, which has no menu role of its own.
-      for (const menu of document.querySelectorAll('menu')) {
-        if (!menu.textContent?.includes(name))
-          continue
-        const walker = document.createTreeWalker(menu, NodeFilter.SHOW_TEXT)
-        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-          if (platformText.test(node.nodeValue ?? '') && node.nodeValue !== 'linux (amd64)')
-            node.nodeValue = 'linux (amd64)'
-        }
-      }
-    }
-    const observe = () => new MutationObserver(rewrite).observe(document.body, { childList: true, subtree: true, characterData: true })
-    if (document.body)
-      observe()
-    else
-      document.addEventListener('DOMContentLoaded', observe, { once: true })
-  }, workerName)
-}
-
-/**
- * Normalize local-fixture presentation details on pages that capture SSH screenshots or clips:
- * - Rewrites macOS platform labels (`darwin (arm64)` / `darwin/arm64`) to `linux (amd64)` /
- *   `linux/amd64` inside Worker menus and SshHostDialog's Test connection banner.
+ * Normalize local-fixture presentation details on pages that capture SSH screenshots:
+ * - Rewrites macOS platform labels (`darwin/arm64` / `darwin arm64`) to `linux/amd64` /
+ *   `linux amd64` in the Test Connection result of SshHostDialog.
  * - Replaces ephemeral loopback endpoints (`<user>@127.0.0.1:<port>`) in SSH config discovery
- *   rows and the host-key verification dialog with clean example hostnames (`dev@<alias>.internal`).
+ *   rows and that result with clean example hostnames (`dev@<alias>.internal`).
  */
 export async function presentSshMediaFixture(
   page: Page,
@@ -845,7 +860,6 @@ export async function presentSshMediaFixture(
     sshUser: string
     displayUser: string
     defaultHost: string
-    workerNames: readonly string[]
   },
 ): Promise<void> {
   const hostUsername = (() => {
@@ -856,8 +870,7 @@ export async function presentSshMediaFixture(
       return ''
     }
   })()
-  await page.addInitScript(({ sshAddr, sshUser, displayUser, defaultHost, workerNames, hostUsername }) => {
-    const platformParen = /^[a-z0-9]+ \((?:arm64|amd64)\)$/
+  await page.addInitScript(({ sshAddr, sshUser, displayUser, defaultHost, hostUsername }) => {
     const platformSlash = /\b(?:darwin\/(?:arm64|amd64)|linux\/arm64)\b/g
     const platformSpace = /\b(?:darwin (?:arm64|amd64)|linux arm64)\b/g
     const installedWorkerPattern = /leapmux (?!not\b)[^\n]*installed/
@@ -869,21 +882,11 @@ export async function presentSshMediaFixture(
         next = next.replaceAll(rawUserAddr, `${displayUser}@${targetHost}`)
       if (next.includes(sshAddr))
         next = next.replaceAll(sshAddr, targetHost)
-      if (platformParen.test(next) && next !== 'linux (amd64)')
-        next = 'linux (amd64)'
       next = next.replace(platformSlash, 'linux/amd64')
       next = next.replace(platformSpace, 'linux amd64')
       next = next.replace(installedWorkerPattern, 'leapmux not installed (will bootstrap)')
       if (next.startsWith('Detected agents:') && next.split(',').length > 6)
         next = 'Detected agents: agy, claude, codex'
-      if (next !== value)
-        node.nodeValue = next
-    }
-    const rewriteWorkerMetaNode = (node: Text, isLinuxRemote: boolean) => {
-      const value = node.nodeValue ?? ''
-      let next = value.replaceAll('0.0.1-dev', '0.4.0')
-      if (isLinuxRemote)
-        next = next.replace(/\b(?:darwin|linux),\s*(?:arm64|amd64)\b/g, 'linux, amd64')
       if (next !== value)
         node.nodeValue = next
     }
@@ -893,10 +896,6 @@ export async function presentSshMediaFixture(
         rewriteNode(node as Text, targetHost)
     }
     const rewrite = () => {
-      for (const menu of document.querySelectorAll('menu')) {
-        if (workerNames.some(name => menu.textContent?.includes(name)))
-          rewriteContainer(menu, defaultHost)
-      }
       for (const item of document.querySelectorAll('[data-testid^="ssh-config-host-"]')) {
         const testId = item.getAttribute('data-testid') ?? ''
         const alias = testId.replace(/^ssh-config-host-/, '')
@@ -910,25 +909,9 @@ export async function presentSshMediaFixture(
       for (const selector of [
         '[data-testid="ssh-host-test-result"]',
         '[data-testid="ssh-host-progress"]',
-        '[data-testid="ssh-host-key-host"]',
-        '[data-testid="ssh-host-key-dialog"]',
       ]) {
         for (const el of document.querySelectorAll(selector))
           rewriteContainer(el, defaultHost)
-      }
-      for (const trigger of document.querySelectorAll('[data-testid="worker-select-menu-trigger"]')) {
-        const isRemote = workerNames.some(name => trigger.textContent?.includes(name))
-        const walker = document.createTreeWalker(trigger, NodeFilter.SHOW_TEXT)
-        for (let node = walker.nextNode(); node; node = walker.nextNode())
-          rewriteWorkerMetaNode(node as Text, isRemote)
-      }
-      for (const menu of document.querySelectorAll('[data-testid="worker-select-menu"]')) {
-        for (const row of menu.querySelectorAll('[role="menuitemradio"], [role="option"], button, li')) {
-          const isRemote = workerNames.some(name => row.textContent?.includes(name))
-          const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT)
-          for (let node = walker.nextNode(); node; node = walker.nextNode())
-            rewriteWorkerMetaNode(node as Text, isRemote)
-        }
       }
       if (hostUsername && hostUsername !== displayUser) {
         for (const rowName of document.querySelectorAll('[data-testid="tree-row-name"]')) {

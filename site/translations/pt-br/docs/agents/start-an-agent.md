@@ -1,0 +1,110 @@
+---
+title: "Iniciar um agente"
+description: "Inicie um agente de programação ou vários de uma vez no LeapMux: escolha a pasta, a worktree do Git, o modelo e as permissões e envie a primeira mensagem."
+type: docs
+weight: 1
+source_blob: 71db181bf4a7312747ea6aef1cceb04bfd5f8d43
+---
+
+Inicie um agente de programação em uma pasta à sua escolha, com ou sem uma primeira mensagem.
+
+## Antes de começar {#before-you-begin}
+
+Você precisa de:
+
+- O programa de linha de comando do agente na máquina em que ele roda. Inicie o programa uma vez em um terminal e faça login. O LeapMux usa esse login. As [páginas dos agentes](/agents/) mostram a instalação de cada agente.
+- Uma pasta para o agente, como um repositório Git. Para uma tarefa sem projeto, use uma [pasta Scratch](#work-without-a-project).
+
+## Iniciar um agente {#start-one-agent}
+
+{{< screenshot src="new-agent-dialog" alt="Launcher com os modos Agent, Terminal e Browser, uma linha de botões para a máquina, a pasta, o modo do Git e as opções, uma caixa de mensagem com uma primeira tarefa e um rodapé com o agente, o nível de esforço, o modo de permissão, Keep Draft e Send" caption="O launcher: os controles acima da caixa de mensagem definem onde o agente trabalha, e os controles abaixo dela definem como." >}}
+
+1. Clique em **New Agent** na barra de abas. Um tile estreito e um celular mostram um único botão **+** no lugar dele. No LeapMux Desktop, você também pode pressionar `⌘N` / `Ctrl+N`. O launcher é aberto. Um tile vazio que está em foco já o mostra.
+2. Observe a linha de botões acima da caixa de mensagem. O primeiro botão mostra o nome da máquina que roda o agente. No caso do seu próprio computador, esse é o nome de host dele. Para escolher outra máquina, clique no botão.
+3. O segundo botão mostra [a pasta da aba atual](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab). Para mudá-la, clique no botão e selecione uma pasta. Clique em uma pasta em **Pinned** ou **Recent**, ou encontre-a na árvore e clique em **Use Folder**.
+4. No caso de um repositório Git, o botão seguinte mostra o branch e o modo do Git, como `main · Use Current State`. Clique nele e escolha onde o agente trabalha:
+   - **Use Current State** trabalha na pasta que você selecionou.
+   - **Create New Worktree** cria uma cópia separada do repositório em um novo branch. Use essa opção quando dois agentes trabalham em um mesmo repositório. A página [Worktrees e branches](/docs/workspace/worktrees-and-branches/) explica todos os modos do Git.
+5. Abaixo da caixa de mensagem, clique no controle que mostra um agente e um modelo, como `Claude Code · Sonnet`. Selecione o agente e o modelo dele.
+6. Digite a tarefa e clique em **Send**. Para adicionar arquivos, clique no botão com o clipe de papel ou cole-os na caixa. Para iniciar o agente sem uma tarefa, deixe a caixa vazia e clique em **Open Without Sending**.
+
+O launcher se transforma em um chat. Você vê a sua mensagem, e o agente começa a trabalhar.
+
+Se a lista da etapa 5 não contiver o seu agente, instale o programa dele nessa máquina e clique no botão de atualização ao lado do campo de pesquisa da lista. A página [Resolver problemas de agentes e terminais](/docs/troubleshooting/agents-and-terminals/) explica o que mais pode ocultar um agente.
+
+{{< screenshot src="launcher-model-picker" alt="Lista aberta abaixo da caixa de mensagem do launcher. Ela tem o campo Search agent or model, com um botão de atualização ao lado, e uma linha para cada agente. A linha do Claude Code está aberta e mostra cinco modelos, e uma marca de seleção mostra que Sonnet está selecionado." caption="O botão ao lado do campo de pesquisa procura novamente os agentes na máquina." >}}
+
+Na etapa 3, o ícone de olho acima da árvore de pastas mostra os arquivos ocultos, e o ícone de casa abre a sua pasta pessoal. No Windows, um menu ao lado do caminho seleciona a unidade.
+
+Para iniciar um agente imediatamente com as configurações padrão, abra o menu da seta ao lado de **New Agent** (**More Options**) e clique no ícone do agente. Ele também inicia na pasta da aba atual.
+
+## Escolher o modelo, o nível de esforço e as permissões {#choose-the-model-the-effort-and-the-permissions}
+
+Os controles abaixo da caixa de mensagem definem como o agente trabalha. Eles dependem do agente e do modelo:
+
+- **Agente e modelo:** Pesquise na lista ou selecione um modelo recente no topo dela.
+- **Nível de esforço:** o quanto o modelo pensa antes de responder. Um novo agente usa o nível de esforço da própria configuração. Consulte [nível de esforço](/docs/agents/chat/#effort).
+- **Modo:** como o agente trabalha, por exemplo, no modo Plan. Na maioria dos agentes, o modo também decide o que o agente faz sem perguntar. Consulte [o modo de um novo agente](/docs/agents/permissions/#what-a-new-agent-can-do).
+- **More Agent Options** (o botão **…**): **Smart permissions**, **Bypass permissions** e as outras configurações do agente. Em um tile estreito, e no caso de alguns agentes, o modo também fica aqui.
+
+Você pode mudar tudo isso depois no chat, exceto o próprio agente.
+
+## Iniciar vários agentes a partir de um rascunho {#start-several-agents-from-one-draft}
+
+**Keep Draft** precisa de um workspace. O primeiro launcher, com o título **Start a Workspace**, não mostra essa opção. O launcher de uma [bifurcação](/docs/agents/restart-and-fork/#fork-a-conversation) também não a mostra.
+
+1. Selecione **Keep Draft** antes de enviar.
+2. Digite a primeira tarefa e clique em **Send**. O agente inicia em uma aba em segundo plano. O launcher permanece aberto com uma caixa de mensagem vazia e mantém a pasta, o agente e as configurações.
+3. Digite a próxima tarefa e envie-a.
+
+Com **Create New Worktree**, o launcher sugere um novo nome de branch para cada agente, para que cada um tenha a própria worktree. Para manter o rascunho somente em uma inicialização, pressione `⌥⌘Enter` / `Ctrl+Alt+Enter`.
+
+## Dar mais pastas ao agente {#give-the-agent-more-folders}
+
+Um agente pode trabalhar em mais de uma pasta, por exemplo, em uma API e no cliente dela.
+
+1. Clique no **+** ao lado da pasta (**Add Folder**), selecione uma segunda pasta e clique em **Use Folder**.
+2. Confira o caminho completo na nova linha. **Remove** retira a pasta da lista.
+
+{{< screenshot src="agent-directories" alt="Launcher com a pasta payments-api e, em uma linha abaixo, uma segunda pasta, telemetry-store, com os botões Make Primary e Remove" caption="A pasta na primeira linha é a pasta principal. As linhas abaixo mostram as outras pastas." >}}
+
+A pasta na primeira linha é a pasta principal. O agente inicia nela, e o modo do Git se aplica a ela. **Make Primary** troca as duas pastas de lugar. Você pode adicionar até 32 pastas.
+
+As permissões do agente continuam valendo; por isso, ele pode perguntar antes de ler ou alterar um arquivo em uma pasta adicionada.
+
+O Hermes, o Pi e o Grok Build trabalham com apenas uma pasta. Se você selecionar o Hermes ou o Pi depois de adicionar uma pasta, clique em **Use Primary Only**. O Grok Build falha ao iniciar com mais de uma pasta.
+
+## Trabalhar sem um projeto {#work-without-a-project}
+
+Uma pasta Scratch é uma pasta nova e vazia que o LeapMux cria para um único agente. Abra a lista de pastas do launcher e escolha **Use Scratch Folder**. Isso desfaz a sua seleção de pastas. Se você tiver adicionado pastas ou mudado o modo do Git, uma mensagem oferece **Undo**.
+
+Os arquivos permanecem nessa máquina depois que você fecha o agente e também depois que você exclui o workspace dele. Para encontrá-los novamente, clique em **View Folders** na mensagem que aparece quando você fecha o agente ou escolha **Previous Scratch Folders** na lista de pastas. O LeapMux nunca exclui esses arquivos. Exclua a pasta você mesmo quando não precisar mais dela.
+
+Uma pasta Scratch não tem modo do Git, e não é possível retomar nem bifurcar uma conversa nela.
+
+## Definir o título ou abrir o agente sob outra aba {#set-the-title-or-open-the-agent-under-another-tab}
+
+Clique em **Options**, na linha acima da caixa de mensagem, para ver as configurações de que a maioria das inicializações não precisa:
+
+- **Placement:** **Top-level** ou, para abrir o agente sob outra aba, **Child tab**.
+- **Title:** o nome da aba. O LeapMux sugere um.
+- **Resume an existing session:** Continue uma conversa anterior. Consulte [Retomar uma sessão antiga](/docs/agents/restart-and-fork/#resume-an-old-session).
+
+O Muse Code acrescenta aqui **Workspace trust**, que decide se ele carrega a configuração do projeto.
+
+## Iniciar um agente pela linha de comando {#start-an-agent-from-the-command-line}
+
+Este comando cria uma worktree do repositório `~/src/shop` para o branch `fix-login`, inicia o Claude Code nela e envia a primeira mensagem:
+
+```sh
+leapmux agent open --provider claude --dir ~/src/shop --worktree fix-login --message "Fix the failing login test"
+```
+
+O resultado mostra o ID do agente. Outros comandos, como `leapmux agent send`, recebem esse ID. Consulte [`leapmux agent open`](/docs/reference/commands/agents/#leapmux-agent-open) para ver todas as opções.
+
+## Páginas relacionadas {#related}
+
+- [Conversar com um agente](/docs/agents/chat/): o que você pode fazer quando o agente está em execução.
+- [Permissões e aprovações](/docs/agents/permissions/): o que o agente faz sem perguntar.
+- [Rodar agentes em paralelo](/docs/guides/parallel-agents/): divida uma tarefa entre vários agentes.
+- [Abrir uma aba](/docs/workspace/open-a-tab/): rascunhos, abas filhas e uma inicialização que não foi concluída.

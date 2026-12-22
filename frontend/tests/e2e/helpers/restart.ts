@@ -22,7 +22,7 @@ export async function restartDialog(page: Page, gateway = false) {
   const scopes = dialog.getByRole('radio')
   await expect(scopes).toHaveCount(gateway ? 2 : 3)
   await expect(scopes.first()).toBeChecked()
-  await expect(scopes.first()).toContainText(gateway ? 'This Worker' : 'This Tab')
+  await expect(scopes.first()).toContainText(gateway ? 'This Worker' : 'This tab')
   await expect(dialog.locator('details')).not.toHaveAttribute('open')
   await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused()
   return dialog

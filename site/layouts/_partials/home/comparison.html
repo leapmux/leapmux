@@ -6,13 +6,13 @@
 {{- $section := .home.comparison -}}
 {{- $fill := dict "counts" .counts "page" .page "markdown" true -}}
 <section class="lm-section lm-comparison" aria-labelledby="lm-comparison-heading">
-  {{- $month := (time.AsTime hugo.Data.compare.checked).Format "January 2006" }}
+  {{- $month := time.Format (partial "t.html" "January 2006") (time.AsTime hugo.Data.compare.checked) }}
   {{- partial "home/section-header.html" (dict "page" .page "section" $section "id" "lm-comparison-heading" "note" (replace $section.note "{compare_month}" $month)) }}
   <div class="lm-comparison-scroll">
     <table class="lm-comparison-table">
       <thead>
         <tr>
-          <th scope="col"><span class="hx:sr-only">Aspect</span></th>
+          <th scope="col"><span class="hx:sr-only">{{ partial "t.html" "Aspect" }}</span></th>
           {{- range $section.columns }}
           <th scope="col">{{ . }}</th>
           {{- end }}
@@ -24,7 +24,7 @@
           <th scope="row">
             {{ $row.label }}
             {{- if $row.weaker }}
-            <span class="lm-comparison-badge">LeapMux is behind</span>
+            <span class="lm-comparison-badge">{{ partial "t.html" "LeapMux is behind" }}</span>
             {{- end }}
           </th>
           {{- range $row.cells }}

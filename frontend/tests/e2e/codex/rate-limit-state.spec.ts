@@ -11,7 +11,7 @@ codexTest.describe('Codex rate-limit state', () => {
   })
 
   // A `seven_day` step rides Codex's secondary window. The popover labels that
-  // window "7-Day Rate Limit", so the heading proves which tier arrived.
+  // window "7-day rate limit", so the heading proves which tier arrived.
   codexTest('the agent info card shows the weekly window when the model reports one', async ({ native }) => {
     await exerciseRateLimitWindow(native, {
       type: 'seven_day',

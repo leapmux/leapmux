@@ -34,7 +34,7 @@ function DesktopVerifyEmail(props: { isCurrentArrival: () => boolean }) {
 export const ceremonyConfig: CeremonyConfig = {
   // A gate would bounce the signed-in visitor this page serves mid-flow.
   gate: false,
-  title: 'Verify email',
+  title: 'Verify Your Email',
   inDesktop: isCurrentArrival => <DesktopVerifyEmail isCurrentArrival={isCurrentArrival} />,
 }
 

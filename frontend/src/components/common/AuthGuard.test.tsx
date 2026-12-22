@@ -141,7 +141,7 @@ describe('AuthGuard', () => {
 
     renderGuard()
 
-    expect(await screen.findByText('Continue in your browser')).toBeInTheDocument()
+    expect(await screen.findByText('Continue in Your Browser')).toBeInTheDocument()
     expect(screen.queryByTestId('password-setup-gate')).not.toBeInTheDocument()
     expect(pageTitle()).toBe('Set Password – LeapMux Web')
     expect(document.title).toBe('Set Password – LeapMux Web')
@@ -320,7 +320,7 @@ describe('AuthGuard', () => {
     const { navigations } = renderGuard()
 
     const panel = await screen.findByTestId('auth-bootstrap-error')
-    expect(panel).toHaveTextContent('Could not reach the hub.')
+    expect(panel).toHaveTextContent('Could not reach the Hub.')
     expect(panel).toHaveTextContent('network down')
     expect(screen.queryByText('Protected Content')).not.toBeInTheDocument()
     expect(navigations).toEqual([])
@@ -352,7 +352,7 @@ describe('AuthGuard', () => {
 
     renderGuard()
 
-    expect(await screen.findByTestId('auth-bootstrap-error')).toHaveTextContent('Could not reach the hub.')
+    expect(await screen.findByTestId('auth-bootstrap-error')).toHaveTextContent('Could not reach the Hub.')
     expect(screen.queryByText('Protected Content')).not.toBeInTheDocument()
   })
 

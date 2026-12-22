@@ -47,7 +47,7 @@ import { useBrowserPicker } from './useBrowserPicker'
 
 const log = createLogger('BrowserPane')
 
-/** How long Fit to pane waits for a resize to settle before it sizes the page. */
+/** How long Fit to Pane waits for a resize to settle before it sizes the page. */
 const FIT_DEBOUNCE_MS = 300
 
 /** Why nothing in an archived workspace's Browser tab can act. */
@@ -138,7 +138,7 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
     return current?.pages.find(page => page.pageId === current.activePageId)
   }
 
-  // Bumped to open the stream again: Check Again, Start Again, Reload session.
+  // Bumped to open the stream again: Check Again, Start Again, Reload Session.
   const [streamGeneration, setStreamGeneration] = createSignal(0)
   const reopenStream = () => setStreamGeneration(n => n + 1)
   const [controlBusy, setControlBusy] = createSignal(false)
@@ -435,7 +435,7 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
     runAction(action).catch(() => {})
   }
 
-  /** A toolbar action. A fixed viewport size ends Fit to pane. */
+  /** A toolbar action. A fixed viewport size ends Fit to Pane. */
   const actFromToolbar = (action: BrowserAction) => {
     if (action.case === 'viewport')
       setFitToPane(false)
@@ -911,7 +911,7 @@ export const BrowserPane: Component<BrowserPaneProps> = (props) => {
             artifactKind: ArtifactKind.IMAGE,
             title: activePage()?.title || 'Browser screenshot',
             sourceKindLabel: 'Screenshot',
-            saveErrorMessage: 'Could not save the screenshot as a revision.',
+            saveErrorMessage: 'Could not save the screenshot as a version.',
             onSelect: (base, baseTitle) => capture.publishBrowserArtifact(
               {
                 case: 'screenshot',

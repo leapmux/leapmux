@@ -6,7 +6,7 @@ import { testControlRequest } from '~/test-support/controlRequests'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { PermissionRequestContent } from './PermissionRequestContent'
 
-const PERMISSION_REQUIRED_RE = /Permission Required/
+const PERMISSION_REQUIRED_RE = /Permission required/
 const BASH_RE = /Bash/
 const KEY_19_RE = /key_19/
 

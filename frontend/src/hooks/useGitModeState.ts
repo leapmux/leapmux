@@ -154,7 +154,7 @@ export function gitModeMenuLabel(mode: GitMode): string {
  */
 const DIRTY_WARNINGS: Record<GitMode, string | null> = {
   [GitMode.Current]: null,
-  [GitMode.SwitchBranch]: 'The working copy has uncommitted changes. Switching branches may fail or discard changes.',
+  [GitMode.SwitchBranch]: 'The working copy has uncommitted changes. They stay in the working copy when you switch the branch. When the other branch changes the same files, Git refuses the switch and changes nothing.',
   [GitMode.CreateBranch]: 'The working copy has uncommitted changes. Creating a new branch will include them.',
   [GitMode.CreateWorktree]: 'The selected working copy has uncommitted changes that will not be transferred to the new worktree.',
   [GitMode.UseWorktree]: null,

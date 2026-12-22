@@ -52,7 +52,7 @@ func (s *Suite) testLayout(t *testing.T) {
 			}), "layout_tabs.tab_type must reject %d", badType)
 		}
 
-		// Invalid DisplayMode, FileViewMode, ArtifactViewMode.
+		// Invalid DisplayMode, FileViewMode, FileDiffBase, ArtifactViewMode.
 		for _, bad := range []int32{0, 99} {
 			dm := leapmuxv1.TabDisplayMode(bad)
 			require.Error(t, st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
@@ -65,6 +65,12 @@ func (s *Suite) testLayout(t *testing.T) {
 				UserID: uid, TabID: id.Generate(), WorkspaceID: wsID, TileID: tileID,
 				TabType: leapmuxv1.TabType_TAB_TYPE_FILE, WorkerID: worker.ID, Position: "a0",
 				FileViewMode: &fvm, UpdatedRev: 1,
+			}))
+			fdb := leapmuxv1.TabFileDiffBase(bad)
+			require.Error(t, st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
+				UserID: uid, TabID: id.Generate(), WorkspaceID: wsID, TileID: tileID,
+				TabType: leapmuxv1.TabType_TAB_TYPE_FILE, WorkerID: worker.ID, Position: "a0",
+				FileDiffBase: &fdb, UpdatedRev: 1,
 			}))
 			avm := leapmuxv1.TabArtifactViewMode(bad)
 			require.Error(t, st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
@@ -216,7 +222,7 @@ func (s *Suite) testLayout(t *testing.T) {
 
 		dm := leapmuxv1.TabDisplayMode_TAB_DISPLAY_MODE_RENDER
 		fvm := leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_UNIFIED_DIFF
-		diffBase := "HEAD~1"
+		diffBase := leapmuxv1.TabFileDiffBase_TAB_FILE_DIFF_BASE_HEAD_VS_WORKING
 		avm := leapmuxv1.TabArtifactViewMode_TAB_ARTIFACT_VIEW_MODE_DATA
 
 		require.NoError(t, st.Layout().UpsertTab(ctx, store.UpsertLayoutTabParams{
@@ -255,17 +261,22 @@ func (s *Suite) testLayout(t *testing.T) {
 		assert.Empty(t, gotPlain.NativeRootAgentID)
 		assert.Equal(t, uint64(10), gotPlain.UpdatedRev)
 
-		// Verify presentation update and arbitrary git-ref diff base.
-		newBase := "origin/main"
+		gotChild, err := st.Layout().GetTab(ctx, uid, childCrossWorker)
+		require.NoError(t, err)
+		require.NotNil(t, gotChild.FileDiffBase)
+		assert.Equal(t, diffBase, *gotChild.FileDiffBase)
+
+		// Verify presentation update.
+		newBase := leapmuxv1.TabFileDiffBase_TAB_FILE_DIFF_BASE_HEAD_VS_STAGED
 		newFvm := leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_SPLIT_DIFF
 		require.NoError(t, st.Layout().UpdateTabPresentation(ctx, store.UpdateTabPresentationParams{
 			UserID: uid, TabID: childCrossWorker, DisplayMode: &dm,
 			FileViewMode: &newFvm, FileDiffBase: &newBase, UpdatedRev: 20,
 		}))
-		gotChild, err := st.Layout().GetTab(ctx, uid, childCrossWorker)
+		gotChild, err = st.Layout().GetTab(ctx, uid, childCrossWorker)
 		require.NoError(t, err)
 		require.NotNil(t, gotChild.FileDiffBase)
-		assert.Equal(t, "origin/main", *gotChild.FileDiffBase)
+		assert.Equal(t, newBase, *gotChild.FileDiffBase)
 		assert.Equal(t, uint64(20), gotChild.UpdatedRev)
 
 		// DetachTabsByParentIDs clears parent_tab_id across ALL workers and bumps parent_rev + updated_rev.

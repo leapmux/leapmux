@@ -157,6 +157,13 @@ export const errorText = style({
   wordBreak: 'break-word',
 })
 
+export const logFile = style({
+  display: 'flex',
+  justifyContent: 'center',
+  marginTop: 'var(--space-3)',
+  fontSize: 'var(--text-7)',
+})
+
 export const fdaCard = style({
   background: 'var(--card)',
   border: '1px solid var(--border)',

@@ -128,7 +128,7 @@ codexTest.describe('codex interrupt', () => {
       const interruptBtn = interruptButton(page)
       await expect(interruptBtn).toBeVisible()
       await interruptBtn.click()
-      await expect(interruptBtn).toHaveText('Interrupting...')
+      await expect(interruptBtn).toHaveText('Interrupting…')
 
       await expect(page.locator('[data-testid="result-divider"]:visible').filter({ hasText: /^Turn interrupted$/ })).toBeVisible()
       await expect(interruptBtn).toBeEnabled()

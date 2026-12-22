@@ -80,7 +80,7 @@ interface GitOptionsProps {
   preloadedBranches?: Accessor<GitBranchEntry[] | null>
   /**
    * Loading flag paired with {@link preloadedBranches}. While true the
-   * dialog's BranchSelect renders its "Loading branches..." placeholder
+   * dialog's BranchSelect renders its "Loading branches…" placeholder
    * even when `preloadedBranches()` is empty/null.
    */
   preloadedBranchesLoading?: Accessor<boolean>
@@ -530,7 +530,7 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
     />
   )
 
-  // Shared "Branch Name + Randomize + error" + "Base Branch picker"
+  // Shared "Branch Name + Randomize + error" + "Base branch picker"
   // block. CreateBranch and CreateWorktree both render this identical
   // pair of fields under the same branchName()/branchError()/
   // selectedBaseBranch() signals — the only thing that varies is the
@@ -538,14 +538,14 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
   const renderBranchNameAndBase = () => (
     <div class={styles.branchFieldsGrid}>
       <LabeledField
-        label="Branch Name"
-        actions={<RefreshButton onClick={randomizeBranch} title="Generate random name" />}
+        label="Branch name"
+        actions={<RefreshButton onClick={randomizeBranch} title="Generate Random Name" />}
         error={branchError()}
         errorId={branchNameErrorId}
       >
         <input
           type="text"
-          aria-label="Branch Name"
+          aria-label="Branch name"
           aria-invalid={branchError()
             ? 'true'
             : undefined}
@@ -557,7 +557,7 @@ export const GitOptions: Component<GitOptionsProps> = (props) => {
           placeholder="feature-branch"
         />
       </LabeledField>
-      <LabeledField label="Base Branch">
+      <LabeledField label="Base branch">
         {renderBranchSelect({
           value: selectedBaseBranch,
           onChange: setExplicitBase,

@@ -21,11 +21,11 @@ import (
 )
 
 func newTunnelCommand() *cobra.Command {
-	return withSshPolicy(cli.SetAliases(cli.Group("tunnel", "Forward TCP ports or connect stdio to a host on a worker over E2EE",
+	return withSshPolicy(cli.SetAliases(cli.Group("tunnel", "Forward TCP ports or connect stdio to a host on a Worker over E2EE",
 		cli.NewLeaf(cli.Leaf{
 			Use:              "forward <spec>",
 			Aliases:          []string{"fwd"},
-			Short:            "Listen on a local TCP port and forward connections to a target through a worker",
+			Short:            "Listen on a local TCP port and forward connections to a target through a Worker",
 			QuietUnsupported: true,
 			Long: `Listen on a local TCP address and forward every accepted connection to
 <target-host>:<target-port> on a Worker's network. Outside a LeapMux tab,
@@ -55,7 +55,7 @@ section of the UI lists the tunnel.`,
 		cli.NewLeaf(cli.Leaf{
 			Use:              "connect <target>",
 			Aliases:          []string{"nc"},
-			Short:            "Bridge stdin/stdout to <host>:<port> through a worker (for ssh ProxyCommand)",
+			Short:            "Bridge stdin/stdout to <host>:<port> through a Worker (for ssh ProxyCommand)",
 			QuietUnsupported: true,
 			Long: `Dial <host>:<port> from a Worker, and bridge stdin and stdout directly to
 the TCP stream. Useful with "ssh -o ProxyCommand='leapmux tunnel connect %h:%p --worker <name>'".
@@ -256,9 +256,9 @@ func tunnelSessionEndError(end tunnelSessionEnd, workerID string) error {
 	case tunnelEndSocketClosed:
 		return cli.Newf(cli.CodeUnavailable, "the control socket of this tab closed")
 	case tunnelEndWorkerStopping:
-		return cli.Newf(cli.CodeUnavailable, "the LeapMux worker of this tab is stopping")
+		return cli.Newf(cli.CodeUnavailable, "the LeapMux Worker of this tab is stopping")
 	default:
-		return cli.Newf(cli.CodeWorkerOffline, "the tunnel session to worker %s closed", cli.ShortID(workerID))
+		return cli.Newf(cli.CodeWorkerOffline, "the tunnel session to Worker %s closed", cli.ShortID(workerID))
 	}
 }
 
@@ -411,7 +411,7 @@ func runTunnelForward(inv *cli.Invocation) (any, error) {
 	defer func() { _ = ln.Close() }()
 
 	targetAddr := net.JoinHostPort(spec.TargetHost, strconv.Itoa(int(spec.TargetPort)))
-	_ = inv.Printer.Notice("Forwarding %s -> %s via worker %s (Ctrl-C to stop)",
+	_ = inv.Printer.Notice("Forwarding %s -> %s via Worker %s (Ctrl-C to stop)",
 		ln.Addr().String(), targetAddr, cli.ShortID(workerID))
 
 	// Tie forwarding lifetime to both the CLI signal context AND the tunnel

@@ -644,7 +644,7 @@ export function useWorkspaceOperations(props: UseWorkspaceOperationsProps) {
    * One section's workspaces, in the order the rows are drawn.
    *
    * The ONE place the view order is produced, so every consumer -- the rows,
-   * the header menu's Collapse all, the repository list -- sees the same list.
+   * the header menu's Collapse All, the repository list -- sees the same list.
    * `buildSectionGroups` above answers the MODEL order (lexorank); the filter
    * and the sort are applied here, on top of it.
    *

@@ -1,6 +1,6 @@
 import { fromBinary } from '@bufbuild/protobuf'
 import { describe, expect, it } from 'vitest'
-import { decodeProxyResponse } from '~/api/platformBridge'
+import { decodeProxyResponse } from '~/api/proxyResponse'
 import { RelayReadResponseSchema } from '../../../src/generated/proto/leapmux/desktop/v1/frame_pb'
 import { encodeDesktopProxyResponse, encodeDesktopRelayRead } from './desktopProxyMock'
 

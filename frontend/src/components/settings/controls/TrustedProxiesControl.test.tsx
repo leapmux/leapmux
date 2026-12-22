@@ -27,7 +27,7 @@ function openAddMenu() {
 /** The manual entry is a plain action; each provider is a checkable state. */
 function chooseManualAdd() {
   openAddMenu()
-  fireEvent.click(screen.getByRole('menuitem', { name: /IP address or range/, hidden: true }))
+  fireEvent.click(screen.getByRole('menuitem', { name: /IP Address or Range/, hidden: true }))
 }
 
 function chooseProvider(label: string) {
@@ -72,6 +72,58 @@ describe('TrustedProxiesControl', () => {
     expect(warning).toHaveTextContent('authenticated origin requests')
     expect(warning).toHaveTextContent('remove client-supplied forwarding headers')
     expect(warning.querySelector('button')).toBeNull()
+  })
+
+  // The hub refuses the plain session cookie once it knows that the browser
+  // uses HTTPS. The warning must stand before the click, and only for a change
+  // that can do this.
+  describe('sign-out warning', () => {
+    const warning = () => screen.queryByTestId('trusted-proxy-sign-out-warning')
+
+    it('appears before Apply when a proxy is added, and goes with it', async () => {
+      const current = binding(['192.0.2.1'])
+      render(() => <TrustedProxiesControl binding={current.model} />)
+      expect(warning()).toBeNull()
+
+      chooseManualAdd()
+      expect(warning(), 'an empty row trusts nothing yet').toBeNull()
+      const inputs = screen.getAllByLabelText('Trusted proxy selector')
+      fireEvent.input(inputs[inputs.length - 1]!, {
+        target: { value: '192.0.2.2' },
+      })
+      expect(warning()).toHaveTextContent('While Secure cookies is off, everyone who uses LeapMux through a proxy that you add must sign in again, if that proxy reports HTTPS.')
+      expect(warning()!.compareDocumentPosition(screen.getByRole('button', { name: 'Apply' })))
+        .toBe(Node.DOCUMENT_POSITION_FOLLOWING)
+      expect(current.write).not.toHaveBeenCalled()
+
+      fireEvent.click(screen.getByRole('button', { name: 'Apply' }))
+      expect(await screen.findByText('Trusted reverse proxies updated.')).toBeInTheDocument()
+      expect(warning(), 'the new proxy is stored').toBeNull()
+    })
+
+    it('appears when an entry changes or a provider is added', () => {
+      render(() => <TrustedProxiesControl binding={binding(['192.0.2.1']).model} />)
+      const input = screen.getByLabelText('Trusted proxy selector')
+      fireEvent.input(input, {
+        target: { value: '192.0.2.0/24' },
+      })
+      expect(warning()).toBeInTheDocument()
+      fireEvent.input(input, {
+        target: { value: ' 192.0.2.1 ' },
+      })
+      expect(warning(), 'the same entry again').toBeNull()
+      chooseProvider('Cloudflare')
+      expect(warning()).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+      expect(warning()).toBeNull()
+    })
+
+    it('does not appear when an entry is removed', () => {
+      render(() => <TrustedProxiesControl binding={binding(['cloudflare', '192.0.2.1']).model} />)
+      fireEvent.click(screen.getByRole('button', { name: 'Remove cloudflare' }))
+      expect(screen.getByRole('button', { name: 'Apply' })).toBeEnabled()
+      expect(warning()).toBeNull()
+    })
   })
 
   it('adds and edits a manual selector before apply', () => {

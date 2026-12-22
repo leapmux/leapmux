@@ -209,10 +209,10 @@ describe('the first-run setup page (SetupPage)', () => {
     renderSetup()
     await screen.findByText('Welcome to LeapMux')
     fillCommonFields('admin')
-    fireEvent.input(screen.getByLabelText('New Password'), {
+    fireEvent.input(screen.getByLabelText('New password'), {
       target: { value: 'strongpass1' },
     })
-    fireEvent.input(screen.getByLabelText('Confirm Password'), {
+    fireEvent.input(screen.getByLabelText('Confirm password'), {
       target: { value: 'strongpass1' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Create Account' }))
@@ -251,10 +251,10 @@ describe('the first-run setup page routing (SetupPage)', () => {
   async function submitPasswordSetup() {
     await screen.findByText('Welcome to LeapMux')
     fillCommonFields('admin')
-    fireEvent.input(screen.getByLabelText('New Password'), {
+    fireEvent.input(screen.getByLabelText('New password'), {
       target: { value: 'strongpass1' },
     })
-    fireEvent.input(screen.getByLabelText('Confirm Password'), {
+    fireEvent.input(screen.getByLabelText('Confirm password'), {
       target: { value: 'strongpass1' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Create Account' }))

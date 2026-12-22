@@ -260,7 +260,7 @@ describe('shared elicitation control', () => {
     }))
     expect(screen.getByText(/This request type is not supported/)).toBeVisible()
     expect(screen.getByRole('button', { name: 'Approve' })).toBeDisabled()
-    fireEvent.click(screen.getByRole('button', { name: 'More actions' }))
+    fireEvent.click(screen.getByRole('button', { name: 'More Actions' }))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Cancel', hidden: true }))
     await waitFor(() => expect(onDecide).toHaveBeenCalledOnce())
     expect(decided(onDecide)).toMatchObject({ action: ElicitationAction.CANCEL, contentJson: '' })
@@ -382,7 +382,7 @@ describe('shared elicitation control', () => {
       />
     ))
     fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
-    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Could not complete the response: offline'))
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('Could not send the answer: offline'))
     expect(screen.getByRole('button', { name: 'Approve' })).toBeEnabled()
     fireEvent.click(screen.getByRole('button', { name: 'Reject' }))
     await waitFor(() => expect(onDecide).toHaveBeenCalledTimes(2))

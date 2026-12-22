@@ -150,7 +150,7 @@ export const SetGoalDialog: Component<SetGoalDialogProps> = (props) => {
           }}
           minHeight={EDITOR_MIN_HEIGHT_PX}
           maxHeight={EDITOR_MAX_HEIGHT_PX}
-          placeholder="Describe the condition the agent works toward..."
+          placeholder="Describe the condition the agent works toward…"
           imperative={{
             sendRef: (send) => { triggerSend = send },
             // Enable submission after the editor installs its document and send function.

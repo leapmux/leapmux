@@ -25,7 +25,7 @@ export const PlanApprovalContent: Component<{ request: ControlRequest, permissio
     <>
       <div class={styles.controlBannerTitle}>
         {canAnswerControlRequest(props.request)
-          ? 'Plan Ready for Review'
+          ? 'Plan ready for review'
           : 'Plan approval'}
       </div>
       <Show when={groups().length}>

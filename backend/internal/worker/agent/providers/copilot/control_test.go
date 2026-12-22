@@ -11,6 +11,7 @@ import (
 	"testing/synctest"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	"github.com/leapmux/leapmux/internal/util/msgcodec"
 	"github.com/leapmux/leapmux/internal/util/optionmap"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	agentapi "github.com/leapmux/leapmux/internal/worker/agent"
@@ -336,6 +337,66 @@ func TestNativeCopilotFailedControlPublicationKeepsNoPendingEntry(t *testing.T) 
 	agent.HandleOutput([]byte(`{"method":"session.event","params":{"sessionId":"session","event":{"type":"user_input.requested","data":{"requestId":"question"}}}}`))
 	require.Zero(t, sink.PublishedControlCount())
 	require.Empty(t, agent.controls)
+}
+
+// copilotPlanSink records the plans that the Worker held when each request reached the user.
+type copilotPlanSink struct {
+	agenttest.ControlSink
+	savedAtPublication []string
+}
+
+func (s *copilotPlanSink) PublishControlRequest(request agentapi.ControlRequest) error {
+	saved := s.LastPlanUpdate()
+	plan, err := msgcodec.Decompress(saved.Content, saved.Compression)
+	if len(saved.Content) > 0 && err != nil {
+		return err
+	}
+	s.savedAtPublication = append(s.savedAtPublication, string(plan))
+	return s.ControlSink.PublishControlRequest(request)
+}
+
+// Only the approval request states the plan, so the plan is saved before the user can answer. An
+// approval with Clear Context runs the plan of the request.
+func TestNativeCopilotSavesThePlanBeforeItAsksForTheApproval(t *testing.T) {
+	t.Parallel()
+	for name, tc := range map[string]struct {
+		data                string
+		wantPlan, wantTitle string
+	}{
+		"the plan":               {`{"requestId":"plan","planContent":"# Ship it\n\n1. Build.","summary":"Ship"}`, "# Ship it\n\n1. Build.", "Ship it"},
+		"a summary alone":        {`{"requestId":"plan","planContent":"","summary":"Ship the build."}`, "Ship the build.", "Ship the build."},
+		"no plan":                {`{"requestId":"plan"}`, "", ""},
+		"a plan of blanks alone": {`{"requestId":"plan","planContent":" \n"}`, "", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			sink := &copilotPlanSink{}
+			a := newCopilotControlAgent(agentapi.NewProviderServices(sink))
+			request := fmt.Appendf(nil, `{"method":"session.event","params":{"sessionId":"session","event":{"type":%q,"data":%s}}}`,
+				contracts.CopilotEventExitPlanModeRequested, tc.data)
+			a.HandleOutput(request)
+			// Copilot can announce one waiting request again.
+			a.HandleOutput(request)
+
+			require.Equal(t, tc.wantPlan, sink.savedAtPublication[0])
+			require.Equal(t, tc.wantTitle, sink.LastPlanUpdate().Title)
+			require.LessOrEqual(t, sink.PlanUpdateCount(), 1, "one request saves its plan once")
+			require.Equal(t, tc.wantPlan, strings.TrimSpace(agenttest.RequestedPlanOf(copilotProvider{}, sink.LastPublishedControl())), "the request states its own plan")
+		})
+	}
+}
+
+// The plan of a new request replaces the plan that the user sent back.
+func TestNativeCopilotSavesTheRevisedPlan(t *testing.T) {
+	t.Parallel()
+	sink := &copilotPlanSink{}
+	a := newCopilotControlAgent(agentapi.NewProviderServices(sink))
+	for _, plan := range []string{"# First", "# Second", ""} {
+		a.HandleOutput(fmt.Appendf(nil, `{"method":"session.event","params":{"sessionId":"session","event":{"type":%q,"data":{"requestId":%q,"planContent":%q}}}}`,
+			contracts.CopilotEventExitPlanModeRequested, "request of "+plan, plan))
+		require.Equal(t, plan, agenttest.RequestedPlanOf(copilotProvider{}, sink.LastPublishedControl()), "a request never states the plan of an earlier one")
+	}
+	require.Equal(t, []string{"# First", "# Second", "# Second"}, sink.savedAtPublication)
 }
 
 func TestNativeCopilotClosingProcessKeepsLateControlsOutOfTheUI(t *testing.T) {

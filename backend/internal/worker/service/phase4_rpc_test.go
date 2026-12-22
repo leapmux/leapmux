@@ -287,12 +287,13 @@ func TestPhase4_TerminalSendInputIdempotency(t *testing.T) {
 	release := make(chan struct{})
 	firstDone := make(chan sendInputReceiptOutcome, 1)
 	go func() {
-		o, err := c.execute(context.Background(), "t1", "req-1", fp1, func() error {
+		o, offset, err := c.execute(context.Background(), "t1", "req-1", fp1, func() (int64, error) {
 			close(started)
 			<-release
-			return nil
+			return 42, nil
 		})
 		require.NoError(t, err)
+		assert.Equal(t, int64(42), offset)
 		firstDone <- o
 	}()
 	<-started
@@ -300,7 +301,7 @@ func TestPhase4_TerminalSendInputIdempotency(t *testing.T) {
 	// WRAPPERS-1: Filling the 1024-entry completed FIFO must not evict the in-flight entry.
 	for i := range maxTerminalSendInputReceipts + 16 {
 		id := strings.Repeat("k", 1) + string(rune('a'+(i%26))) + "-" + string(rune('0'+(i/26)%10)) + "-" + string(rune('0'+(i/260)%10)) + "-" + string(rune('0'+(i/2600)%10))
-		o, err := c.execute(context.Background(), "t1", id, fp1, func() error { return nil })
+		o, _, err := c.execute(context.Background(), "t1", id, fp1, func() (int64, error) { return 0, nil })
 		require.NoError(t, err)
 		require.Equal(t, sendInputNew, o)
 	}
@@ -309,23 +310,24 @@ func TestPhase4_TerminalSendInputIdempotency(t *testing.T) {
 	// observe sendInputDuplicate once fn returns nil — never sendInputNew.
 	dupDone := make(chan sendInputReceiptOutcome, 1)
 	go func() {
-		o, err := c.execute(context.Background(), "t1", "req-1", fp1, func() error {
+		o, offset, err := c.execute(context.Background(), "t1", "req-1", fp1, func() (int64, error) {
 			t.Error("duplicate retry must not execute fn")
-			return nil
+			return 99, nil
 		})
 		require.NoError(t, err)
+		assert.Equal(t, int64(42), offset, "a duplicate that waited gets the offset of the request that ran")
 		dupDone <- o
 	}()
 
 	// TRAPS-13: Canceled context while waiting on an in-flight duplicate returns promptly.
 	canceledCtx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, err := c.execute(canceledCtx, "t1", "req-1", fp1, func() error { return nil })
+	_, _, err := c.execute(canceledCtx, "t1", "req-1", fp1, func() (int64, error) { return 0, nil })
 	require.ErrorIs(t, err, context.Canceled)
 
 	// Different payload with the same request_id conflicts immediately.
 	req2 := &leapmuxv1.SendInputRequest{TerminalId: "t1", Data: []byte("rm -rf /\n"), RequestId: "req-1"}
-	conflictOutcome, err := c.execute(context.Background(), "t1", "req-1", terminalSendInputFingerprint(req2), func() error { return nil })
+	conflictOutcome, _, err := c.execute(context.Background(), "t1", "req-1", terminalSendInputFingerprint(req2), func() (int64, error) { return 0, nil })
 	require.NoError(t, err)
 	assert.Equal(t, sendInputConflict, conflictOutcome)
 
@@ -334,17 +336,22 @@ func TestPhase4_TerminalSendInputIdempotency(t *testing.T) {
 	assert.Equal(t, sendInputDuplicate, <-dupDone)
 
 	// Subsequent retry after completion also observes duplicate.
-	afterOutcome, err := c.execute(context.Background(), "t1", "req-1", fp1, func() error { return nil })
+	afterOutcome, afterOffset, err := c.execute(context.Background(), "t1", "req-1", fp1, func() (int64, error) { return 99, nil })
 	require.NoError(t, err)
 	assert.Equal(t, sendInputDuplicate, afterOutcome)
+	assert.Equal(t, int64(42), afterOffset, "a retry gets the offset of the first request")
+	afterOutcome, afterOffset, settled := c.lookupCompleted("t1", "req-1", fp1)
+	assert.True(t, settled)
+	assert.Equal(t, sendInputDuplicate, afterOutcome)
+	assert.Equal(t, int64(42), afterOffset)
 
 	// TRAPS-13: Panic in fn releases the reservation so a later retry runs cleanly.
 	require.Panics(t, func() {
-		_, _ = c.execute(context.Background(), "t1", "req-panic", fp1, func() error {
+		_, _, _ = c.execute(context.Background(), "t1", "req-panic", fp1, func() (int64, error) {
 			panic("boom")
 		})
 	})
-	o, err := c.execute(context.Background(), "t1", "req-panic", fp1, func() error { return nil })
+	o, _, err := c.execute(context.Background(), "t1", "req-panic", fp1, func() (int64, error) { return 0, nil })
 	require.NoError(t, err)
 	assert.Equal(t, sendInputNew, o)
 }

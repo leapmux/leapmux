@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -17,12 +18,16 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/clitest"
 	"github.com/leapmux/leapmux/internal/skills"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
 var (
 	skillInlineMention = regexp.MustCompile(`(?m)(^|[([ \t"'` + "`" + `])(?:leapmux|lmx)[ \t]+`)
 	skillCommandWord   = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 	shellEnvAssign     = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*=`)
+
+	frontMatterDescription = regexp.MustCompile(`(?m)^description: .*$`)
+	proseLeapmuxCommand    = regexp.MustCompile(`leapmux command\b`)
 )
 
 func normalizeNewlines(s string) string {
@@ -90,23 +95,70 @@ func TestBundledSkills_CommandsAndFlagsExistInTree(t *testing.T) {
 	}
 }
 
-// TestAgentGuides_CommandsAndFlagsExistInTree validates the bundled CLI agent
-// guide, the website's static agent guide, and the steps of each agent page of
-// the website against the live Cobra tree. The agent page is a Hugo template,
-// and its Markdown is the text of the page.
+// TestAgentGuides_CommandsAndFlagsExistInTree validates the website's static
+// agent guide and the steps of each agent page of the website against the live
+// Cobra tree. The agent page is a Hugo template, and its Markdown is the text
+// of the page. `leapmux guide` prints the leapmux skill, which
+// TestBundledSkills_CommandsAndFlagsExistInTree validates.
 func TestAgentGuides_CommandsAndFlagsExistInTree(t *testing.T) {
 	t.Parallel()
 	root := newRootCommand(testCLIRunners(t))
-	repoRoot := filepath.Join("..", "..", "..")
 	for _, rel := range []string{
-		filepath.Join("backend", "internal", "cli", "control", "cmd", "guide", "agent-guide.md"),
 		filepath.Join("site", "static", "agent-guide.md"),
 		filepath.Join("site", "layouts", "_partials", "agent-page-body.html"),
 	} {
-		raw, err := os.ReadFile(filepath.Join(repoRoot, rel))
+		raw, err := os.ReadFile(testutil.RepoPath(t, rel))
 		require.NoError(t, err, "read %s", rel)
 		validateMarkdownCommandDocs(t, root, filepath.ToSlash(rel), string(raw), true)
 	}
+}
+
+// TestSitePages_CommandsAndFlagsExistInTree validates every `leapmux` command
+// that a person wrote into a page or a data file of the site. The generator
+// writes the pages under reference/commands, so this test skips them.
+func TestSitePages_CommandsAndFlagsExistInTree(t *testing.T) {
+	t.Parallel()
+	root := newRootCommand(testCLIRunners(t))
+	site := testutil.RepoPath(t, "site")
+	generated := filepath.Join(site, "content", "docs", "reference", "commands")
+	pages := 0
+	for _, dir := range []string{"content", "data"} {
+		require.NoError(t, filepath.WalkDir(filepath.Join(site, dir), func(path string, entry fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if entry.IsDir() {
+				if path == generated {
+					return fs.SkipDir
+				}
+				return nil
+			}
+			// The changelog states the commands of past milestones.
+			if ext := filepath.Ext(path); (ext != ".md" && ext != ".yaml") || entry.Name() == "changelog.yaml" {
+				return nil
+			}
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			rel, err := filepath.Rel(site, path)
+			if err != nil {
+				return err
+			}
+			pages++
+			// The description of a page is plain prose for a search result, and a
+			// title or a heading can say "the leapmux command". Neither is a command.
+			body := frontMatterDescription.ReplaceAllString(string(raw), "")
+			body = proseLeapmuxCommand.ReplaceAllString(body, "command")
+			// `leapmux daemon <mode> status` stands for the command of each mode.
+			body = strings.ReplaceAll(body, "daemon <mode>", "daemon hub")
+			t.Run(filepath.ToSlash(rel), func(t *testing.T) {
+				validateMarkdownCommandDocs(t, root, filepath.ToSlash(rel), body, false)
+			})
+			return nil
+		}))
+	}
+	assert.Greater(t, pages, 60, "the walk must find the pages of the site")
 }
 
 func resolveCommand(root *cobra.Command, source string, parts []string) (*cobra.Command, error) {
@@ -151,6 +203,10 @@ func validateInvocationCommandsAndFlags(root *cobra.Command, source string, toke
 		return nil
 	}
 	args := tokens[1:]
+	// Cobra adds the version flag of the root command when it runs the command.
+	if len(args) == 1 && (args[0] == "--version" || args[0] == "-v") {
+		return nil
+	}
 
 	// Parse leading global flags before the subcommand path.
 	rootFlags := clitest.CloneCommandFlags(root, true)
@@ -620,12 +676,35 @@ func extractCommandSubstitutions(seg string) ([]string, error) {
 	return out, nil
 }
 
+// logicalShellLines splits a snippet into lines, and keeps the lines of one
+// quoted string together, such as a JSON document over several lines.
+func logicalShellLines(snippet string) []string {
+	var lines []string
+	pending := ""
+	for _, raw := range strings.Split(snippet, "\n") {
+		if pending != "" {
+			raw = pending + "\n" + raw
+		}
+		if _, err := splitShellWords(stripInlineShellComment(raw)); err != nil {
+			pending = raw
+			continue
+		}
+		lines = append(lines, raw)
+		pending = ""
+	}
+	if pending != "" {
+		// The quote never closes. The caller reports the snippet.
+		lines = append(lines, pending)
+	}
+	return lines
+}
+
 func extractLeapmuxInvocations(snippet string) ([][]string, error) {
 	norm := normalizeNewlines(snippet)
 	// Join backslash line continuations.
 	joined := strings.ReplaceAll(norm, "\\\n", " ")
 	var out [][]string
-	for _, rawLine := range strings.Split(joined, "\n") {
+	for _, rawLine := range logicalShellLines(joined) {
 		line := strings.TrimSpace(stripInlineShellComment(rawLine))
 		if line == "" {
 			continue
@@ -751,6 +830,18 @@ func splitShellWords(s string) ([]string, error) {
 
 func TestSkillDocHelpers_ShellExtractionAndFlagValidation(t *testing.T) {
 	t.Parallel()
+	t.Run("extractLeapmuxInvocations keeps a quoted block over several lines together", func(t *testing.T) {
+		got, err := extractLeapmuxInvocations("leapmux settings set keybindings '[\n  { \"key\": \"\" }\n]'\nleapmux whoami --json")
+		require.NoError(t, err)
+		assert.Equal(t, [][]string{
+			{"leapmux", "settings", "set", "keybindings", "[\n  { \"key\": \"\" }\n]"},
+			{"leapmux", "whoami", "--json"},
+		}, got)
+
+		_, err = extractLeapmuxInvocations("leapmux agent send a 'never closed\nleapmux whoami")
+		assert.ErrorContains(t, err, "unclosed")
+	})
+
 	t.Run("extractShellCodeBlocks handles CRLF, outer non-shell fences, zsh, shader, and unclosed fence", func(t *testing.T) {
 		md := strings.Join([]string{
 			"````markdown",

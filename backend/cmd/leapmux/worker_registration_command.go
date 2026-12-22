@@ -18,8 +18,8 @@ import (
 // The one-line descriptions of the credential commands. The worker's command
 // list and each command's own --help both print them.
 const (
-	workerRegisterSummary   = "Register with a Hub and save the credentials (never starts the worker)"
-	workerDeregisterSummary = "Remove this worker's registration, keeping the worker database"
+	workerRegisterSummary   = "Register with a Hub and save the credentials (never starts the Worker)"
+	workerDeregisterSummary = "Remove this Worker's registration, keeping the Worker database"
 )
 
 // defaultDeregisterTimeout limits the wait for the Hub. Deregistration
@@ -63,7 +63,7 @@ again: it finishes that registration instead of using a second key.`,
 		Mutates:          true,
 		QuietUnsupported: true,
 		Examples: []cli.Example{
-			{Comment: "Register with the key from the Register worker dialog of the Hub.", Command: "leapmux daemon worker register --hub https://hub.example.com --registration-key KEY"},
+			{Comment: "Register with the key from the Register Worker dialog of the Hub.", Command: "leapmux daemon worker register --hub https://hub.example.com --registration-key KEY"},
 			{Comment: "Register with an explicit display name.", Command: `leapmux daemon worker register --hub https://hub.example.com --registration-key KEY --name "GPU Box"`},
 			{Comment: "Register an instance in a data directory of its own.", Command: "leapmux daemon worker register --hub unix:/run/leapmux/hub.sock --registration-key KEY --data-dir /srv/leapmux-worker"},
 		},
@@ -147,8 +147,8 @@ func registerWorkerRegisterFlags(fs *pflag.FlagSet) *workerRegisterFlags {
 	f := &workerRegisterFlags{}
 	fs.StringVar(&f.hubURL, "hub", "", "URL of the Hub to register with: http[s]://..., unix:<socket-path>, or npipe:<pipe-name>")
 	cli.MarkRequired(fs, "hub")
-	fs.StringVar(&f.registrationKey, "registration-key", "", "registration key from the Register worker dialog of the Hub")
-	fs.StringVar(&f.name, "name", "", "worker display name (default: hostname)")
+	fs.StringVar(&f.registrationKey, "registration-key", "", "registration key from the Register Worker dialog of the Hub")
+	fs.StringVar(&f.name, "name", "", "Worker display name (default: hostname)")
 	f.credential = registerWorkerCredentialFlags(fs, hub.DefaultRegistrationDeadline)
 	return f
 }
@@ -163,12 +163,12 @@ func (f *workerRegisterFlags) load(fs *pflag.FlagSet) (*config.Config, workerReg
 		return nil, options, cli.Usagef("missing required flag --registration-key or --registration-key-stdin")
 	}
 	if options.registrationKey == "" {
-		return nil, options, cli.Usagef("--registration-key is empty").WithHint("generate a key in the Register worker dialog of the Hub")
+		return nil, options, cli.Usagef("--registration-key is empty").WithHint("generate a key in the Register Worker dialog of the Hub")
 	}
 	if fs.Changed("name") {
 		cleaned := validate.CleanName(f.name)
 		if cleaned == "" {
-			return nil, options, cli.Usagef("--name is empty").WithHint("give a non-empty worker display name or omit --name to use the hostname")
+			return nil, options, cli.Usagef("--name is empty").WithHint("give a non-empty Worker display name or omit --name to use the hostname")
 		}
 		options.name = cleaned
 	}
@@ -191,7 +191,7 @@ func registerWorkerCredentialFlags(fs *pflag.FlagSet, defaultTimeout time.Durati
 	// Registration sends no runtime setting, and deregistration reads only
 	// the saved registration, so neither takes a runtime flag.
 	f := &workerCredentialFlags{worker: config.NewFlags(config.LoadOptions{CLIFlags: instanceSelectionFlags})}
-	fs.Var(internalconfig.NewDurationFlag(&f.timeout, defaultTimeout), "timeout", "maximum wait for the Hub; "+internalconfig.UnitSyntax)
+	fs.Var(internalconfig.NewDurationFlag(&f.timeout, defaultTimeout), "timeout", "maximum wait for the Hub, "+internalconfig.FlagExample)
 	f.worker.Register(fs)
 	return f
 }
@@ -209,7 +209,7 @@ func (f *workerCredentialFlags) load(fs *pflag.FlagSet) (*config.Config, workerC
 	}
 	options.configFile, err = filepath.Abs(internalconfig.ExpandHome(fs.Lookup("config").Value.String()))
 	if err != nil {
-		return nil, options, fmt.Errorf("resolve the configuration file: %w", err)
+		return nil, options, fmt.Errorf("resolve the config file: %w", err)
 	}
 	return cfg, options, nil
 }

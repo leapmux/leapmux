@@ -20,7 +20,7 @@ export function ViewToggle(props: {
 }): JSX.Element {
   return (
     <div class={styles.viewToggle}>
-      <Tooltip text="Rendered view" ariaLabel>
+      <Tooltip text="Rendered View" ariaLabel>
         <button
           class={styles.viewToggleButton}
           classList={{ [styles.viewToggleActive]: props.mode === 'render' }}
@@ -30,7 +30,7 @@ export function ViewToggle(props: {
         </button>
       </Tooltip>
       <Show when={props.showSplit}>
-        <Tooltip text="Side-by-side view" ariaLabel>
+        <Tooltip text="Side-by-Side View" ariaLabel>
           <button
             class={styles.viewToggleButton}
             classList={{ [styles.viewToggleActive]: props.mode === 'split' }}
@@ -40,7 +40,7 @@ export function ViewToggle(props: {
           </button>
         </Tooltip>
       </Show>
-      <Tooltip text="Source view" ariaLabel>
+      <Tooltip text="Source View" ariaLabel>
         <button
           class={styles.viewToggleButton}
           classList={{ [styles.viewToggleActive]: props.mode === 'source' }}

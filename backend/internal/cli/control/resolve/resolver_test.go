@@ -126,7 +126,7 @@ func TestResolve_AnExplicitWorkspaceShadowsTheRowWithoutReplacingIt(t *testing.T
 	require.NoError(t, err)
 	assert.Equal(t, "ws-typed", got.WorkspaceID, "the typed workspace wins over the ambient tab's")
 	require.NotNil(t, got.Tab)
-	assert.Equal(t, "ws-of-the-tab", got.Tab.GetWorkspaceId(), "the row keeps the workspace the hub answered")
+	assert.Equal(t, "ws-of-the-tab", got.Tab.GetWorkspaceId(), "the row keeps the workspace the Hub answered")
 }
 
 // TestResolve_WorkspaceID_ChecksExistence pins the workspace leg:

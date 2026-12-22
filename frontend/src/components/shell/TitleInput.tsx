@@ -42,7 +42,7 @@ export const TitleInput: Component<TitleInputProps> = (props) => {
       actions={(
         <RefreshButton
           onClick={() => props.state.regenerate()}
-          title="Generate random name"
+          title="Generate Random Name"
           data-testid="title-regenerate"
         />
       )}

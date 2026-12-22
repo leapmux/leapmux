@@ -126,6 +126,16 @@
   .lm-agent-page .content table td {
     padding: 0.5rem 0.5rem;
   }
+}
+
+/* Below this width, the labels of some languages leave no room for the note beside them. */
+@media (max-width: 63.99rem) {
+  .lm-agent-page .content table th,
+  .lm-agent-page .content table td {
+    /* A German or Portuguese word can be wider than its column. */
+    overflow-wrap: anywhere;
+    hyphens: auto;
+  }
 
   .lm-agent-page .content table th:nth-child(1),
   .lm-agent-page .content table td:nth-child(1) {
@@ -138,7 +148,7 @@
   }
 }
 
-@media (min-width: 40rem) {
+@media (min-width: 64rem) {
   .lm-agent-page .content table th:nth-child(-n + 2),
   .lm-agent-page .content table td:nth-child(-n + 2) {
     white-space: nowrap;

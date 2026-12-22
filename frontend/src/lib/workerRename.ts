@@ -45,5 +45,5 @@ export async function syncRemoteWorkerName(opts: SyncRemoteWorkerNameOptions): P
     return finalName
   }
 
-  throw outcome.reason ?? new Error('Failed to rename worker')
+  throw outcome.reason ?? new Error('Failed to rename the Worker')
 }

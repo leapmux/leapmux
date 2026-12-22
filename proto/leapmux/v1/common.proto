@@ -93,6 +93,10 @@ message WorktreeBranchCleanup {
   // Empty when the branch is gone. Otherwise, one sentence that says why
   // the Worker kept the branch.
   string kept_reason = 2;
+  // The full commit ID that the deleted branch pointed at. The command
+  // `git branch <branch_name> <deleted_commit>` restores the branch. Set
+  // exactly when kept_reason is empty.
+  string deleted_commit = 3;
 }
 
 // --- Per-file git status ---

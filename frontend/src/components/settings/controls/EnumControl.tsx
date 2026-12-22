@@ -53,7 +53,7 @@ export const EnumControl: Component<EnumControlProps> = (props) => {
             // Show a selection prompt when the value is empty but the menu has options.
             // A fresh installation or an unset enum value can reach this state.
             // The emptyLabel describes an absent option list and must not describe this populated menu.
-            placeholder="Select an option..."
+            placeholder="Select an option…"
             options={menuOptions()}
             data-testid="enum-control-menu"
           />

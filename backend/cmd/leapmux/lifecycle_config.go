@@ -135,7 +135,7 @@ func registerLifecycleFlagsWithEnvironment(mode, verb string, fs *pflag.FlagSet,
 		}
 	}
 	if timeout, ok := verbTimeout(verb); ok {
-		fs.Var(internalconfig.NewDurationFlag(&f.options.timeout, timeout), "timeout", "maximum wait for the operation; "+internalconfig.UnitSyntax)
+		fs.Var(internalconfig.NewDurationFlag(&f.options.timeout, timeout), "timeout", "maximum wait for the operation, "+internalconfig.FlagExample)
 	}
 	if verb == "logs" {
 		fs.BoolVarP(&f.options.logFollow, "follow", "f", false, "follow new log lines until interrupted")
@@ -143,10 +143,10 @@ func registerLifecycleFlagsWithEnvironment(mode, verb string, fs *pflag.FlagSet,
 	}
 	switch verb {
 	case "start", "restart", "enable":
-		fs.StringVar(&f.startup, "startup", "", "automatic startup")
+		fs.StringVar(&f.startup, "startup", "", "when the service starts by itself: login is when you log in, and boot is when the computer starts, before anybody logs in (default: the saved choice, or else a question)")
 		cli.SetEnum(fs, "startup", string(lifecycle.StartupLogin), string(lifecycle.StartupBoot))
-		fs.BoolVar(&f.options.yes, "yes", false, "apply the explained configuration without a consent prompt")
-		fs.StringVar(&f.options.environmentFile, "environment-file", "", "absolute path to a YAML map of service environment variables")
+		fs.BoolVar(&f.options.yes, "yes", false, "apply the service configuration without a question")
+		fs.StringVar(&f.options.environmentFile, "environment-file", "", "absolute path of a YAML file with a map of environment variables for the service")
 	case "run":
 		// The service definition passes this flag; a person never does, so
 		// help omits it.
@@ -374,7 +374,7 @@ func (f *lifecycleFlags) loadConfiguration(fs *pflag.FlagSet) (*lifecycleConfigu
 		}
 		configuration.checkStartup = func(directory *lifecycle.DirectoryLease) error {
 			if directory == nil || directory.Closed() || directory.Mode() != lifecycle.RoleWorker || directory.Path() != configuration.dataDirectory {
-				return fmt.Errorf("worker startup requires its held data directory lease")
+				return fmt.Errorf("the Worker startup requires its held data directory lease")
 			}
 			_, registrationErr := cfg.UsableRegistration()
 			return registrationErr

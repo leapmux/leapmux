@@ -57,7 +57,7 @@ piTest('rejects the native Pi plan review and keeps planning in the same session
     await sendMessage(page, modelScript.prompt('Finish the plan.'))
     await modelScript.waitForSteps(start + 1)
     const banner = controlBanner(page)
-    await expect(banner).toContainText('Plan Ready for Review')
+    await expect(banner).toContainText('Plan ready for review')
     const observed = await waitForOneNativeControl(watch)
     await answerPlanReview(page, 'reject')
 

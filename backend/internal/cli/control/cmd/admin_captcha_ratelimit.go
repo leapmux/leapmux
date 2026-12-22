@@ -200,7 +200,7 @@ func readCaptchaState(ctx context.Context, c *control.HubClient) (captchaState, 
 		}
 	}
 	if !found {
-		return out, fmt.Errorf("this hub reports no captcha configuration")
+		return out, fmt.Errorf("this Hub reports no captcha configuration")
 	}
 	return out, nil
 }

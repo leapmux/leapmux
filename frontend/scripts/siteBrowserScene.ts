@@ -121,7 +121,7 @@ export async function withBrowserTabScene(
   }
 }
 
-/** Wait for the Browser tab to draw the size that Fit to pane requests after Take control. */
+/** Wait for the Browser tab to draw the size that Fit to Pane requests after Take control. */
 export async function waitForFittedBrowserPage(pane: Locator): Promise<void> {
   const viewport = pane.getByTestId('browser-viewport')
   await waitFor('the Browser page fits its pane', async () => {

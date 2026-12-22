@@ -5,7 +5,7 @@ import { repoKey } from '~/stores/repoGit'
 /**
  * Re-label one repo's branch in the keyed git store, immediately.
  *
- * A Change/Delete branch dialog knows the new branch the moment its RPC
+ * A Change/Delete Branch dialog knows the new branch the moment its RPC
  * returns. This writes it straight through instead of waiting for the next
  * git-status refresh.
  */

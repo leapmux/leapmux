@@ -51,14 +51,14 @@ function usernameInput() {
 }
 
 function displayNameInput() {
-  return screen.getByLabelText('Display Name') as HTMLInputElement
+  return screen.getByLabelText('Display name') as HTMLInputElement
 }
 
 function renderForm(overrides: Partial<Parameters<typeof SignupForm>[0]> = {}) {
   return render(() => (
     <SignupForm
       submitLabel="Create Account"
-      submittingLabel="Creating account..."
+      submittingLabel="Creating account…"
       onSuccess={() => {}}
       {...overrides}
     />
@@ -155,7 +155,7 @@ describe('signup form passkey path', () => {
     renderForm()
     expect(screen.queryByRole('radio', { name: 'Passkey' })).not.toBeInTheDocument()
     expect(screen.getByRole('radio', { name: 'Password' })).toBeInTheDocument()
-    expect(screen.getByLabelText('New Password')).toBeInTheDocument()
+    expect(screen.getByLabelText('New password')).toBeInTheDocument()
   })
 
   // When the browser refuses passkeys, retain the option and explain why it is disabled.
@@ -172,17 +172,17 @@ describe('signup form passkey path', () => {
     expect(passkey).not.toBeDisabled()
     expect(passkey).not.toHaveAttribute('title')
     expect(reasonOf(passkey)).toMatch(expected)
-    expect(screen.getByLabelText('New Password')).toBeInTheDocument()
+    expect(screen.getByLabelText('New password')).toBeInTheDocument()
   })
 
   it('hides the password fields when the user selects passkey', () => {
     renderForm()
     // Check that the password fields exist before switching methods.
     // Use the actual New Password label, or an absence check could pass when the form never rendered it.
-    expect(screen.getByLabelText('New Password')).toBeInTheDocument()
+    expect(screen.getByLabelText('New password')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('radio', { name: 'Passkey' }))
-    expect(screen.queryByLabelText('New Password')).not.toBeInTheDocument()
-    expect(screen.queryByLabelText('Confirm Password')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('New password')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Confirm password')).not.toBeInTheDocument()
   })
 
   it('switches the captcha action when the user selects the passkey method', async () => {
@@ -206,10 +206,10 @@ describe('signup form passkey path', () => {
     fireEvent.input(screen.getByLabelText('Email'), {
       target: { value: 'alice@example.com' },
     })
-    fireEvent.input(screen.getByLabelText('New Password'), {
+    fireEvent.input(screen.getByLabelText('New password'), {
       target: { value: 'newpass123' },
     })
-    fireEvent.input(screen.getByLabelText('Confirm Password'), {
+    fireEvent.input(screen.getByLabelText('Confirm password'), {
       target: { value: 'newpass123' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Create Account' }))
@@ -235,10 +235,10 @@ describe('signup username validation', () => {
     fireEvent.input(usernameInput(), {
       target: { value: username },
     })
-    fireEvent.input(screen.getByLabelText('New Password'), {
+    fireEvent.input(screen.getByLabelText('New password'), {
       target: { value: 'newpass123' },
     })
-    fireEvent.input(screen.getByLabelText('Confirm Password'), {
+    fireEvent.input(screen.getByLabelText('Confirm password'), {
       target: { value: 'newpass123' },
     })
   }
@@ -278,10 +278,10 @@ describe('signup form success', () => {
     fireEvent.input(usernameInput(), {
       target: { value: 'alice' },
     })
-    fireEvent.input(screen.getByLabelText('New Password'), {
+    fireEvent.input(screen.getByLabelText('New password'), {
       target: { value: 'newpass123' },
     })
-    fireEvent.input(screen.getByLabelText('Confirm Password'), {
+    fireEvent.input(screen.getByLabelText('Confirm password'), {
       target: { value: 'newpass123' },
     })
   }
@@ -334,7 +334,7 @@ describe('signup form success', () => {
     const form = screen.getByRole('button', { name: 'Create Account' }).closest('form')!
 
     form.requestSubmit()
-    expect(await screen.findByRole('button', { name: 'Creating account...' })).toBeDisabled()
+    expect(await screen.findByRole('button', { name: 'Creating account…' })).toBeDisabled()
     form.requestSubmit()
     await settle()
 

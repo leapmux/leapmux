@@ -127,6 +127,7 @@ type worktreeForceReasonKind uint8
 
 const (
 	worktreeForceReasonUncommittedChanges worktreeForceReasonKind = iota + 1
+	worktreeForceReasonCommitLoss
 	worktreeForceReasonInitializedSubmodule
 	worktreeForceReasonNestedCheckout
 	worktreeForceReasonFilterConfigUnreadable
@@ -138,12 +139,17 @@ const (
 type worktreeForceReason struct {
 	kind worktreeForceReasonKind
 	path string
+	// loss is set for worktreeForceReasonCommitLoss. A reviewed reason covers a
+	// current one only when both report the same loss.
+	loss commitLoss
 }
 
 func (r worktreeForceReason) String() string {
 	switch r.kind {
 	case worktreeForceReasonUncommittedChanges:
 		return "The worktree has uncommitted or untracked changes"
+	case worktreeForceReasonCommitLoss:
+		return r.loss.String()
 	case worktreeForceReasonInitializedSubmodule:
 		return fmt.Sprintf("Initialized submodule %q (its contents were not inspected)", r.path)
 	case worktreeForceReasonNestedCheckout:
@@ -192,6 +198,9 @@ type policyEvalOptions struct {
 	hardBlocksOnly        bool
 	needStatusDetails     bool
 	skipWorktreeLockCheck bool
+	// skipCommitLoss leaves out the commits that the removal loses. It is for a
+	// removal that keeps the branch, and for a review that offers no removal.
+	skipCommitLoss bool
 }
 
 func (p worktreeRemovalPolicy) firstUninspectedReason() string {
@@ -242,15 +251,28 @@ func worktreeRemovalBlockedVerdict(reason string) *leapmuxv1.WorktreeRemovalVerd
 	}
 }
 
-func worktreeRemovalForceVerdict(reasons []string) *leapmuxv1.WorktreeRemovalVerdict {
+func worktreeRemovalForceVerdict(reasons []worktreeForceReason) *leapmuxv1.WorktreeRemovalVerdict {
 	if len(reasons) == 0 {
 		return nil
 	}
 	return &leapmuxv1.WorktreeRemovalVerdict{
 		State: &leapmuxv1.WorktreeRemovalVerdict_ForceRequired{
-			ForceRequired: &leapmuxv1.WorktreeRemovalForceReasons{Reasons: reasons},
+			ForceRequired: &leapmuxv1.WorktreeRemovalForceReasons{
+				Reasons:    formatWorktreeForceReasons(reasons),
+				CommitLoss: commitLossIn(reasons).toProto(),
+			},
 		},
 	}
+}
+
+// commitLossIn returns the loss that reasons report, or nil.
+func commitLossIn(reasons []worktreeForceReason) *commitLoss {
+	for _, reason := range reasons {
+		if reason.kind == worktreeForceReasonCommitLoss {
+			return &reason.loss
+		}
+	}
+	return nil
 }
 
 func forceReasonsCoveredBy(current, reviewed []worktreeForceReason) bool {
@@ -442,6 +464,15 @@ func (svc *Service) evaluateWorktreeRemovalPolicyWithOptions(ctx context.Context
 	if info.IsWorktree && policy.hardBlock == "" {
 		if hasUncommittedChanges {
 			policy.forceReasons = append(policy.forceReasons, worktreeForceReason{kind: worktreeForceReasonUncommittedChanges})
+		}
+		if !opts.skipCommitLoss {
+			loss, err := readCommitLoss(ctx, gitutil.Repository{GitDir: info.CommonDir}, info.BranchName, info.HeadSHA)
+			if err != nil {
+				return worktreeRemovalPolicy{}, err
+			}
+			if loss != nil {
+				policy.forceReasons = append(policy.forceReasons, worktreeForceReason{kind: worktreeForceReasonCommitLoss, loss: *loss})
+			}
 		}
 		for _, rel := range policy.initializedSubmodules {
 			policy.forceReasons = append(policy.forceReasons, worktreeForceReason{kind: worktreeForceReasonInitializedSubmodule, path: rel})
@@ -953,7 +984,8 @@ func (svc *Service) inspectReviewedBranchDeletion(ctx context.Context, caller ch
 		response.WorktreeRemovalVerdict = worktreeRemovalBlockedVerdict("Deleting a worktree requires Git write access")
 		return response, nil
 	}
-	response.WorktreeRemovalVerdict = worktreeRemovalForceVerdict(formatWorktreeForceReasons(policy.forceReasons))
+	response.WorktreeRemovalVerdict = worktreeRemovalForceVerdict(policy.forceReasons)
+	response.CommitLoss = commitLossIn(policy.forceReasons).toProto()
 	selection.forceReasons = slices.Clone(policy.forceReasons)
 	if pin != nil {
 		captured := &pinnedLocation{Path: selection.identity.Path, Identity: locationIdentity{Git: &pinGitPaths{

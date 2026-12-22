@@ -48,7 +48,7 @@ test.describe('the evidence of a Browser tab', () => {
 
     await record.click()
     await expect(record).toHaveAttribute('aria-pressed', 'true')
-    await expect(record).toHaveAccessibleName('Stop recording')
+    await expect(record).toHaveAccessibleName('Stop Recording')
     await browserCLI(cli, [
       'fill',
       'css=#email',

@@ -73,8 +73,8 @@ function fakeBinding(stored: { addresses: string[] } | undefined, set = vi.fn())
 
 /** Types a valid password pair into the panel. */
 async function fillPassword(pw = 'correct-horse-battery-staple') {
-  const newPassword = await screen.findByLabelText('New Password')
-  const confirm = screen.getByLabelText('Confirm Password')
+  const newPassword = await screen.findByLabelText('New password')
+  const confirm = screen.getByLabelText('Confirm password')
   fireEvent.input(newPassword, {
     target: { value: pw },
   })
@@ -138,7 +138,7 @@ describe('NetworkAccessControl', () => {
     mockGetListenStatus.mockRejectedValue(new Error('boom'))
     render(() => <NetworkAccessControl binding={fakeBinding(undefined)} />)
 
-    expect(await screen.findByText('The hub did not report its listeners.')).toBeInTheDocument()
+    expect(await screen.findByText('The Hub did not report its listeners.')).toBeInTheDocument()
     expect(screen.queryByText('No TCP listeners')).toBeNull()
     expect(screen.queryByText('Local access')).toBeNull()
   })
@@ -387,7 +387,7 @@ describe('NetworkAccessControl', () => {
     ))
 
     expect(await screen.findByText(/Change it in Account → Password/)).toBeInTheDocument()
-    expect(screen.queryByLabelText('New Password')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('New password')).not.toBeInTheDocument()
     // And Apply is free: the address is already guarded.
     expect(screen.getByRole('button', { name: 'Apply' })).toBeEnabled()
   })
@@ -653,7 +653,7 @@ describe('NetworkAccessControl', () => {
       />
     ))
 
-    expect(await screen.findByText('The hub did not report its listeners.')).toBeInTheDocument()
+    expect(await screen.findByText('The Hub did not report its listeners.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Apply' })).toBeEnabled()
     expect(screen.queryByText(/Set the password below first/)).toBeNull()
   })
@@ -737,7 +737,7 @@ describe('NetworkAccessControl', () => {
     const applyButton = await screen.findByRole('button', { name: 'Apply' })
     fireEvent.click(applyButton)
 
-    const applying = await screen.findByRole('button', { name: 'Applying...' })
+    const applying = await screen.findByRole('button', { name: 'Applying…' })
     expect(applying).toBeDisabled()
 
     finishReadBack()

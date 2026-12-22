@@ -654,7 +654,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
                   : IconButtonState.Enabled}
                 data-testid="tab-close"
                 data-closing={isClosing() || undefined}
-                title="Close tab"
+                title="Close Tab"
                 onPointerDown={e => e.stopPropagation()}
                 onClick={(e) => {
                   e.stopPropagation()
@@ -827,7 +827,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
           icon={X}
           class={styles.tabClose}
           data-testid="tab-close"
-          title="Close local draft"
+          title="Close Local Draft"
           onPointerDown={e => e.stopPropagation()}
           onClick={(e) => {
             e.stopPropagation()
@@ -847,10 +847,10 @@ export const TabBar: Component<TabBarProps> = (props) => {
   // Shared menu items for "More options" (used in full, collapsed-new-tab, and collapsed-overflow menus)
   const renderMoreMenuItems = () => (
     <>
-      {/* `shortcuts`: these items act on the CURRENT tab context, which is
-          exactly what app.newAgent / app.newTerminal do, so the hints are
-          true here. The branch context menu renders the same block WITHOUT
-          them, because there the items act on that branch instead. */}
+      {/* `shortcuts`: these items start in the folder of the active tab, as
+          app.newAgent and app.newTerminal do, so the hints are true here. The
+          branch context menu renders the same block WITHOUT them, because
+          there the items start in the checkout of that branch instead. */}
       <NewTabMenuItems
         shortcuts
         {...(props.newTab.availableProviders !== undefined
@@ -883,7 +883,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
         >
           <Icon icon={Undo2} size="sm" />
           <DropdownMenuItemContent
-            label="Reopen closed tab"
+            label="Reopen Closed Tab"
             {...optionalProp('detail', getPrimaryShortcutHintText('app.reopenClosedTab'))}
           />
         </button>
@@ -892,7 +892,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
       <li class={menuSectionHeader}>Advanced</li>
       <DropdownMenuCheckableItem
         kind="checkbox"
-        label="Expand agent thoughts"
+        label="Expand Agent Thoughts"
         checked={prefs.expandAgentThoughts()}
         onSelect={() => {
           void prefs.setExpandAgentThoughts(!prefs.expandAgentThoughts())
@@ -900,7 +900,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
       />
       <DropdownMenuCheckableItem
         kind="checkbox"
-        label="Show hidden messages"
+        label="Show Hidden Messages"
         checked={prefs.showHiddenMessages()}
         onSelect={() => {
           void prefs.setShowHiddenMessages(!prefs.showHiddenMessages())
@@ -917,8 +917,8 @@ export const TabBar: Component<TabBarProps> = (props) => {
   const AddTab = () => (
     <IconButton
       icon={Plus}
-      title={shortcutHint('New tab', 'app.newAgent')}
-      aria-label="New tab"
+      title={shortcutHint('New Tab', 'app.newAgent')}
+      aria-label="New Tab"
       size="md"
       data-testid="new-tab-button"
       onClick={() => props.newTab.onNewAgentAdvanced?.()}
@@ -937,7 +937,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
             state={moreMenuLoading()
               ? IconButtonState.Loading
               : IconButtonState.Enabled}
-            title="More tab options"
+            title="More Tab Options"
             data-testid="collapsed-new-tab-button"
             {...triggerProps}
           />
@@ -1000,8 +1000,8 @@ export const TabBar: Component<TabBarProps> = (props) => {
                   icon={LAUNCH_MODE_ICONS.agent}
                   iconSize="md"
                   size="md"
-                  title={shortcutHint('New agent', 'app.newAgent')}
-                  aria-label="New agent"
+                  title={shortcutHint('New Agent', 'app.newAgent')}
+                  aria-label="New Agent"
                   data-testid="new-tab-button"
                   onClick={() => props.newTab.onNewAgentAdvanced?.()}
                 />
@@ -1009,8 +1009,8 @@ export const TabBar: Component<TabBarProps> = (props) => {
                   icon={LAUNCH_MODE_ICONS.terminal}
                   iconSize="md"
                   size="md"
-                  title={shortcutHint('New terminal', 'app.newTerminal')}
-                  aria-label="New terminal"
+                  title={shortcutHint('New Terminal', 'app.newTerminal')}
+                  aria-label="New Terminal"
                   data-testid="new-terminal-button"
                   onClick={() => props.newTab.onNewTerminalAdvanced?.()}
                 />
@@ -1021,15 +1021,15 @@ export const TabBar: Component<TabBarProps> = (props) => {
                   state={browserDisabledReason()
                     ? IconButtonState.Disabled
                     : IconButtonState.Enabled}
-                  title={browserDisabledReason() ?? 'New browser'}
-                  aria-label="New browser"
+                  title={browserDisabledReason() ?? 'New Browser'}
+                  aria-label="New Browser"
                   data-testid="new-browser-button"
                   onClick={() => props.newTab.onNewBrowser?.()}
                 />
                 <DropdownMenu
                   onToggle={onNewTabMenuToggle}
                   trigger={triggerProps => (
-                    <TabBarTooltip text="More options">
+                    <TabBarTooltip text="More Options">
                       <IconButton
                         icon={ChevronDown}
                         iconSize="md"
@@ -1131,7 +1131,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
                   : PanelLeft}
                 iconSize="lg"
                 size="xl"
-                aria-label="Toggle workspaces"
+                aria-label="Toggle Workspaces"
                 aria-expanded={isLeftOpen()}
                 onClick={() => mobile().onToggleDrawer('left')}
               />
@@ -1164,7 +1164,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
                         {displayed()?.kind === 'draft'
                           ? draftTabLabel((displayed() as Extract<StripItem, { kind: 'draft' }>).draft)
                           : items().length
-                            ? 'New tab'
+                            ? 'New Tab'
                             : 'Pending launches'}
                       </span>
                     )}
@@ -1203,7 +1203,7 @@ export const TabBar: Component<TabBarProps> = (props) => {
                   : PanelRight}
                 iconSize="lg"
                 size="xl"
-                aria-label="Toggle files"
+                aria-label="Toggle Files"
                 aria-expanded={isRightOpen()}
                 onClick={() => mobile().onToggleDrawer('right')}
               />

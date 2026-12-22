@@ -592,7 +592,7 @@ export interface UseChatScrollResult {
   stalledOlder: Accessor<boolean>
   /**
    * True only while the view is stalled hard against the loaded BOTTOM edge waiting on
-   * an in-flight newer fetch. Drives the "Loading newer messages..." indicator AND hides
+   * an in-flight newer fetch. Drives the "Loading newer messages…" indicator AND hides
    * the scroll-to-bottom button (the indicator takes the same bottom-center slot).
    */
   stalledNewer: Accessor<boolean>

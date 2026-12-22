@@ -224,8 +224,8 @@ describe('ArtifactTabView', () => {
       />
     ))
 
-    fireEvent.click(screen.getByRole('button', { name: 'Copy revision link' }))
-    expect(await screen.findByText('Revision link copied.')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Copy Version Link' }))
+    expect(await screen.findByText('Version link copied.')).toBeVisible()
     expect(copy).toHaveBeenCalledOnce()
     const link = new URL(copy.mock.calls[0]![0])
     expect(link.origin).toBe('https://hub.example.test')
@@ -240,7 +240,7 @@ describe('ArtifactTabView', () => {
     })
   })
 
-  it('hides Copy revision link in Desktop Solo when no TCP listener is active and restores it reactively', () => {
+  it('hides Copy Version Link in Desktop Solo when no TCP listener is active and restores it reactively', () => {
     const address = create(ArtifactAddressSchema, {
       ref: { artifactId: 'queue', revisionId: 'run-one' },
       source: {
@@ -263,11 +263,11 @@ describe('ArtifactTabView', () => {
       />
     ))
 
-    expect(screen.queryByRole('button', { name: 'Copy revision link' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Copy Version Link' })).not.toBeInTheDocument()
     setOrigin('http://127.0.0.1:4327')
-    expect(screen.getByRole('button', { name: 'Copy revision link' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Copy Version Link' })).toBeVisible()
     setOrigin(undefined)
-    expect(screen.queryByRole('button', { name: 'Copy revision link' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Copy Version Link' })).not.toBeInTheDocument()
   })
 
   it('copies the local Hub HTTP link in Desktop Solo when TCP listening is active', async () => {
@@ -292,8 +292,8 @@ describe('ArtifactTabView', () => {
       />
     ))
 
-    fireEvent.click(screen.getByRole('button', { name: 'Copy revision link' }))
-    expect(await screen.findByText('Revision link copied.')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Copy Version Link' }))
+    expect(await screen.findByText('Version link copied.')).toBeVisible()
     expect(copy).toHaveBeenCalledOnce()
     const link = new URL(copy.mock.calls[0]![0])
     expect(link.origin).toBe('http://127.0.0.1:4327')
@@ -411,15 +411,15 @@ describe('ArtifactTabView', () => {
 
     expect(request).not.toHaveBeenCalled()
     setVisible(true)
-    expect(await screen.findByText('The saved revision is unavailable.')).toHaveAttribute('role', 'status')
-    expect(screen.getByRole('button', { name: 'Download original' })).toBeDisabled()
+    expect(await screen.findByText('The saved version is unavailable.')).toHaveAttribute('role', 'status')
+    expect(screen.getByRole('button', { name: 'Download Original' })).toBeDisabled()
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     const reader = await screen.findByRole('region', { name: 'Build archive' })
     expect(reader).toHaveAttribute('data-artifact-revision', 'original')
     expect(reader).toHaveAttribute('data-artifact-ordinal', '2')
     expect(reader).toHaveTextContent('application/octet-stream · 2 B')
-    expect(screen.getByRole('button', { name: 'Download original' })).toBeEnabled()
-    expect(screen.getByRole('button', { name: 'Save as revision' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Download Original' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Save as Version…' })).toBeEnabled()
     expect(screen.queryByRole('radio', { name: 'Source' })).not.toBeInTheDocument()
 
     setVisible(false)
@@ -430,7 +430,7 @@ describe('ArtifactTabView', () => {
     expect(request.mock.calls.map(([, input]) => input?.address)).toEqual([address, address])
   })
 
-  it('disables Save as revision in an archived workspace', async () => {
+  it('disables Save as Version… in an archived workspace', async () => {
     const address = create(ArtifactAddressSchema, {
       ref: { artifactId: 'archive', revisionId: 'original' },
       source: {
@@ -466,8 +466,8 @@ describe('ArtifactTabView', () => {
       />
     ))
     await screen.findByRole('heading', { name: 'Archived binary' })
-    expect(screen.getByText('Unarchive this workspace to save revisions.')).toBeVisible()
-    expect(screen.queryByRole('button', { name: 'Save as revision' })).not.toBeInTheDocument()
+    expect(screen.getByText('Unarchive this workspace to save versions.')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Save as Version…' })).not.toBeInTheDocument()
   })
 
   it('restores a carousel slide after hiding and keeps each revision independent', async () => {
@@ -508,7 +508,7 @@ describe('ArtifactTabView', () => {
       />
     ))
 
-    const secondSlide = () => screen.getByRole('button', { name: 'Go to slide 2' })
+    const secondSlide = () => screen.getByRole('button', { name: 'Go to Slide 2' })
     const reopen = async () => {
       await screen.findByRole('heading', { name: 'Build slides' })
       await settleWorkerReplies()
@@ -647,12 +647,12 @@ describe('ArtifactTabView', () => {
       />
     ))
 
-    const closeButton = () => screen.getByRole('button', { name: 'Close original viewer' })
+    const closeButton = () => screen.getByRole('button', { name: 'Close Original Viewer' })
     fireEvent.click(closeButton())
     expect(await screen.findByText('The original viewer could not be closed. Try again.')).toHaveAttribute('role', 'status')
     fireEvent.click(closeButton())
     expect(await screen.findByText('Original viewer closed.')).toHaveAttribute('role', 'status')
-    expect(screen.queryByRole('button', { name: 'Close original viewer' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Close Original Viewer' })).toBeNull()
     expect(screen.getByRole('region', { name: 'Artifact' })).toHaveAttribute('data-artifact-revision', 'original')
     expect(close).toHaveBeenCalledTimes(2)
   })
@@ -709,7 +709,7 @@ describe('ArtifactTabView', () => {
     expect(content).toContainElement(bodyText)
 
     fireEvent.click(screen.getByRole('radio', { name: 'Source' }))
-    expect(header).toContainElement(await screen.findByRole('button', { name: 'Copy source' }))
+    expect(header).toContainElement(await screen.findByRole('button', { name: 'Copy Source' }))
     expect(content).toContainElement(screen.getByText(/# Section one/))
   })
 
@@ -758,7 +758,7 @@ describe('ArtifactTabView', () => {
 
     fireEvent.click(screen.getByRole('radio', { name: 'Source' }))
     expect(await screen.findByText(/# Rollout Plan/)).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Copy source' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Copy Source' })).toBeVisible()
   })
 
   it('reports the loaded revision metadata to onRevisionMeta', async () => {
@@ -864,11 +864,11 @@ describe('ArtifactTabView', () => {
     content.scrollLeft = 37
     fireEvent.scroll(content)
     expect(list).toHaveBeenCalledOnce()
-    expect(screen.queryByRole('button', { name: 'View Revision 3' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'View Version 3' })).toBeNull()
 
     versions = [3, 2, 1]
     invalidateArtifactHistory('worker', 'pinned-notes')
-    await screen.findByRole('button', { name: 'View Revision 3' })
+    await screen.findByRole('button', { name: 'View Version 3' })
     expect(screen.getByRole('button', { name: 'Version 2' })).toBeVisible()
     expect(screen.getByText('Body of revision 2')).toBe(body)
 
@@ -877,7 +877,7 @@ describe('ArtifactTabView', () => {
     await settle()
     await flushAnimationFrame()
     expect(list).toHaveBeenCalledTimes(3)
-    expect(screen.getByRole('button', { name: 'View Revision 3' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'View Version 3' })).toBeVisible()
     expect(screen.getByRole('button', { name: 'Version 2' })).toBeVisible()
     expect(screen.getByText('Body of revision 2')).toBe(body)
     expect(content.scrollTop).toBe(242)
@@ -885,15 +885,15 @@ describe('ArtifactTabView', () => {
     expect(get.mock.calls.map(([, request]) => request.address?.ref?.revisionId)).toEqual(['v2'])
     expect(onRevision).not.toHaveBeenCalled()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Copy revision link' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Copy Version Link' }))
     await waitFor(() => expect(copy).toHaveBeenCalledOnce())
     expect(parseArtifactLinkHash(new URL(copy.mock.calls[0]![0]).hash)?.revisionId).toBe('v2')
-    fireEvent.click(screen.getByRole('button', { name: 'Download original' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Download Original' }))
     await waitFor(() => expect(save).toHaveBeenCalledOnce())
     expect(save.mock.calls[0]![1]).toBe('notes-v2.md')
     expect(new TextDecoder().decode(save.mock.calls[0]![0])).toBe('Body of revision 2')
 
-    fireEvent.click(screen.getByRole('button', { name: 'View Revision 3' }))
+    fireEvent.click(screen.getByRole('button', { name: 'View Version 3' }))
     expect(onRevision).toHaveBeenCalledExactlyOnceWith(address(3))
     expect(await screen.findByText('Body of revision 3')).not.toBe(body)
     expect(screen.getByRole('button', { name: 'Version 3' })).toBeVisible()
@@ -972,7 +972,7 @@ describe('ArtifactTabView', () => {
     await waitFor(() => expect(save).toHaveBeenCalledOnce())
     expect(save.mock.calls[0]![1]).toBe('Report-v3.html')
     expect(new TextDecoder().decode(save.mock.calls[0]![0])).toContain('<td>Build</td>')
-    fireEvent.click(screen.getByRole('button', { name: 'Download original' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Download Original' }))
     await screen.findByText('The artifact download failed. Try again.')
     expect(get.mock.calls.at(-1)?.[1].address?.ref?.revisionId).toBe('v3')
     expect(save).toHaveBeenCalledOnce()
@@ -1181,7 +1181,7 @@ describe('ArtifactTabView', () => {
     expect(screen.getByRole('button', { name: 'Back to Message' })).toBeVisible()
 
     setAddr(rev2)
-    await screen.findByText('The saved revision is unavailable.')
+    await screen.findByText('The saved version is unavailable.')
     expect(screen.queryByRole('heading', { name: 'Spec v1' })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Back to Message' })).not.toBeInTheDocument()
   })
@@ -1707,14 +1707,14 @@ describe('ArtifactTabView', () => {
     outer.scrollLeft = 63
     first.scrollTop = 180
     first.scrollLeft = 51
-    fireEvent.click(await screen.findByRole('button', { name: 'View Revision 2' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'View Version 2' }))
     expect(preview()).toBe(first)
     expect(outer).toHaveAttribute('aria-busy', 'true')
     first.scrollTop = 142
     first.scrollLeft = 32
 
     replacement.reject(new ChannelError('rpc', 'unavailable', { code: Code.Unavailable }))
-    await screen.findByText('The saved revision is unavailable.')
+    await screen.findByText('The saved version is unavailable.')
     expect(first.isConnected).toBe(false)
     expect(peekArtifactFamilyViewState('worker', 'html-scroll')?.scroll.preview).toEqual({
       outer: { top: 270, left: 63 },
@@ -1761,7 +1761,7 @@ describe('ArtifactTabView', () => {
     expect(get.mock.calls.map(([, request]) => request.address?.ref?.revisionId)).toEqual(['v1', 'v2', 'v2'])
   })
 
-  it('offers Open in offline Browser tab for HTML/SVG artifacts when unarchived and hides it when archived', async () => {
+  it('offers Open in Offline Browser Tab for HTML/SVG artifacts when unarchived and hides it when archived', async () => {
     const htmlBytes = new TextEncoder().encode('<!doctype html><p>hi</p>')
     const htmlAddr = create(ArtifactAddressSchema, {
       ref: { artifactId: 'html-1', revisionId: 'h-1' },
@@ -2004,7 +2004,7 @@ describe('ArtifactTabView', () => {
     expect(reader).not.toHaveTextContent('The saved artifact could not be read.')
     expect(workerArtifact.getArtifact).toHaveBeenCalledOnce()
     expect(screen.queryByRole('radio', { name: 'Source' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Copy source' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Copy Source' })).toBeNull()
   })
 
   it('shows tooltips on clipped tab titles and renamed version titles', async () => {
@@ -2138,7 +2138,7 @@ describe('ArtifactTabView', () => {
     getArtifact.mockRejectedValue(new Error('No access'))
     setStorageAccountForTests('reader-two')
     expect(screen.queryByText('Account one')).toBeNull()
-    await screen.findByText('The saved revision is unavailable.')
+    await screen.findByText('The saved version is unavailable.')
     expect(getArtifact).toHaveBeenCalledTimes(2)
   })
 
@@ -2326,7 +2326,7 @@ describe('ArtifactTabView', () => {
     fireEvent.scroll(content)
 
     // Switch to rev-2 while the RPC is still pending:
-    // - No "Loading revision…" placeholder replaces the body
+    // - No "Loading version…" placeholder replaces the body
     // - Previous content stays mounted and scrollTop stays at 310
     // - Header updates to Version 2 metadata from revision history without dropping controls
     // - Byte-scoped actions disable while loading
@@ -2335,14 +2335,14 @@ describe('ArtifactTabView', () => {
     selectArtifactText(screen.getByText('Original section content.'))
     frames.runFrames()
     expect(screen.queryByRole('button', { name: /Quote/i })).toBeNull()
-    expect(screen.queryByText('Loading revision…')).toBeNull()
+    expect(screen.queryByText('Loading version…')).toBeNull()
     expect(content).toHaveTextContent('Original section content.')
     expect(content).toHaveAttribute('aria-busy', 'true')
     expect(content.scrollTop).toBe(310)
     expect(screen.getByRole('heading', { level: 2, name: 'Architecture v2' })).toBeVisible()
     expect(screen.getByRole('button', { name: 'Version 2' })).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Download original' })).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Save as revision' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Download Original' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Save as Version…' })).toBeDisabled()
 
     // Hold Markdown worker replies as rev-2 bytes arrive:
     // - No Markdown skeleton flashes; rev-1 DOM stays visible until rev-2 finishes rendering
@@ -2361,8 +2361,8 @@ describe('ArtifactTabView', () => {
       frames.runFrames()
       expect(screen.queryByRole('button', { name: /Quote/i })).toBeNull()
       expect(content.scrollTop).toBe(310)
-      expect(screen.getByRole('button', { name: 'Download original' })).toBeEnabled()
-      expect(screen.getByRole('button', { name: 'Save as revision' })).toBeEnabled()
+      expect(screen.getByRole('button', { name: 'Download Original' })).toBeEnabled()
+      expect(screen.getByRole('button', { name: 'Save as Version…' })).toBeEnabled()
 
       holdMd.release()
       await settleWorkerReplies()
@@ -2388,7 +2388,7 @@ describe('ArtifactTabView', () => {
     content.scrollTop = 480
     fireEvent.scroll(content)
     setAddress(rev1Addr)
-    expect(screen.queryByText('Loading revision…')).toBeNull()
+    expect(screen.queryByText('Loading version…')).toBeNull()
     await waitFor(() => expect(content).toHaveTextContent('Original section content.'))
     expect(content.scrollTop).toBe(480)
     expect(getArtifact).toHaveBeenCalledTimes(2)
@@ -2400,7 +2400,7 @@ describe('ArtifactTabView', () => {
     expect(content.scrollTop).toBe(355)
   })
 
-  it('keeps source text mounted, disables Copy source while loading, and preserves source scroll across revisions', async () => {
+  it('keeps source text mounted, disables Copy Source while loading, and preserves source scroll across revisions', async () => {
     const rev1Addr = create(ArtifactAddressSchema, {
       ref: { artifactId: 'src-doc', revisionId: 'src-1' },
       source: {
@@ -2460,14 +2460,14 @@ describe('ArtifactTabView', () => {
 
     const content = screen.getByTestId('artifact-tab-content')
     await waitFor(() => expect(content.querySelector('pre')).toHaveTextContent('# Source v1'))
-    const copyBtn = () => screen.getByRole('button', { name: 'Copy source' })
+    const copyBtn = () => screen.getByRole('button', { name: 'Copy Source' })
     expect(copyBtn()).toBeEnabled()
 
     content.scrollTop = 140
     fireEvent.scroll(content)
 
     setAddress(rev2Addr)
-    expect(screen.queryByText('Loading revision…')).toBeNull()
+    expect(screen.queryByText('Loading version…')).toBeNull()
     expect(content.querySelector('pre')).toHaveTextContent('# Source v1')
     expect(content.scrollTop).toBe(140)
     expect(copyBtn()).toBeDisabled()
@@ -2554,8 +2554,8 @@ describe('ArtifactTabView', () => {
     expect(await screen.findByRole('img', { name: 'Screenshot v1' })).toHaveAttribute('src', 'blob:img-rev-1')
     const stageBefore = document.querySelector('[data-panzoom-stage]')
     expect(stageBefore).not.toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Actual size (100%)' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Actual Size (100%)' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom In' }))
     const zoomed = peekArtifactFamilyViewState('img-zoom-worker', 'zoom-img')?.state.rasterZoom
     expect(typeof zoomed).toBe('number')
 
@@ -2680,13 +2680,13 @@ describe('ArtifactTabView', () => {
     ))
 
     await screen.findByRole('heading', { name: 'Doc rev-1' })
-    fireEvent.click(screen.getByRole('button', { name: 'Download original' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Download Original' }))
     await waitFor(() => expect(downloadSignal).toBeDefined())
     expect(downloadSignal?.aborted).toBe(false)
 
     setAddress(revAddress('rev-2'))
     await screen.findByRole('heading', { name: 'Doc rev-2' })
     expect(downloadSignal?.aborted).toBe(true)
-    expect(screen.getByRole('button', { name: 'Download original' })).not.toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Download Original' })).not.toBeDisabled()
   })
 })

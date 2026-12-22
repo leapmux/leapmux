@@ -423,7 +423,7 @@ func (s *eventStream) onBootstrapComplete(fs *feedState, _ *leapmuxv1.WorkerBoot
 		fs.unavailableTabs[id] = true
 		ev := tabStreamEvent(kindStreamUnavailable, tab)
 		ev.Source = "worker"
-		if err := s.emit(unavailableEvent(ev, cli.Newf(cli.CodeNotFound, "the worker holds no %s %s", noun, tab.ID), false)); err != nil {
+		if err := s.emit(unavailableEvent(ev, cli.Newf(cli.CodeNotFound, "the Worker holds no %s %s", noun, tab.ID), false)); err != nil {
 			return err
 		}
 	}
@@ -1148,9 +1148,9 @@ func (s *eventStream) scopeCounts() *scopeCounts {
 
 func (s *eventStream) heartbeatSummary() string {
 	scope := s.scopeCounts()
-	hub := "the hub delivers"
+	hub := "the Hub delivers"
 	if !scope.HubLive {
-		hub = "the hub cannot deliver now"
+		hub = "the Hub cannot deliver now"
 	}
 	return fmt.Sprintf("%s; %d of %s deliver", hub, scope.WorkersLive, pluralize(scope.Workers, "worker"))
 }

@@ -8,7 +8,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { TabIdentSchema, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { GitCommitComparisonBasis, GitCommitComparisonFailure, LastTabCloseTarget, TabCloseCheckoutDisposition, TabCloseCheckoutReviewSchema } from '~/generated/proto/leapmux/v1/git_pb'
 import { deferred } from '~/test-support/async'
-import { makeWorktreeRemovalVerdict } from '~/test-support/gitBranchFixtures'
+import { makeCommitLoss, makeWorktreeRemovalVerdict, splitBranchGitFixture } from '~/test-support/gitBranchFixtures'
 import { CloseTabTreeDialog } from './CloseTabTreeDialog'
 import { RemoveStaleTabDialog } from './RemoveStaleTabDialog'
 
@@ -141,7 +141,7 @@ describe('CloseTabTreeDialog', () => {
       />
     ))
     const group = within(screen.getByRole('group', { name: 'child' }))
-    const note = 'Deleting the worktree also deletes its branch. Commits that no other branch or remote holds are lost.'
+    const note = 'Deleting the worktree also deletes its branch.'
     expect(group.getAllByText(note).filter(element => element.tagName === 'P')).toHaveLength(1)
     expect(group.queryByText('Deleting the worktree keeps the branch.')).toBeNull()
   })
@@ -321,7 +321,7 @@ describe('CloseTabTreeDialog', () => {
     }))
     reply.resolve('The remote update could not be confirmed.')
     await waitFor(() => expect(within(dialog).getByText('The remote update could not be confirmed.')).toBeVisible())
-    expect(within(changed()).getByRole('radio', { name: 'Keep worktree' })).toHaveAttribute('aria-checked', 'true')
+    expect(within(changed()).getByRole('radio', { name: 'Keep Worktree' })).toHaveAttribute('aria-checked', 'true')
     expect(within(keep()).getByRole('radio', { name: 'Delete Worktree' })).toHaveAttribute('aria-checked', 'true')
     expect(within(dialog).getByRole('button', { name: 'Close 1 Tab and Delete 1 Worktree' })).toBeEnabled()
   })
@@ -399,7 +399,7 @@ describe('CloseTabTreeDialog', () => {
 
     const submodGroup = within(screen.getByRole('group', { name: 'submod' }))
     expect(submodGroup.getByText('Initialized submodule "vendor/lib" (its contents were not inspected)')).toBeVisible()
-    const forceRadio = submodGroup.getByRole('radio', { name: 'Force delete' })
+    const forceRadio = submodGroup.getByRole('radio', { name: 'Force Delete' })
     expect(forceRadio).toBeEnabled()
 
     const lockedGroup = within(screen.getByRole('group', { name: 'locked' }))
@@ -420,6 +420,73 @@ describe('CloseTabTreeDialog', () => {
     const selectedKeys = onCloseTabs.mock.calls[0]![0]
     expect(selectedKeys.size).toBe(1)
     expect(selectedKeys.has(JSON.stringify(['worker', '/submod', 'submod']))).toBe(true)
+  })
+
+  // Keep deletes nothing, so a close that keeps each worktree states no loss.
+  it('states the lost commits only for a worktree that is set to Force delete', () => {
+    const loss = makeCommitLoss(2, 'feat')
+    const row = checkout('/feat', 'feat-proof')
+    row.review.worktreeRemovalVerdict = makeWorktreeRemovalVerdict(undefined, [], loss)
+    row.review.gitState = splitBranchGitFixture({ unpushedCommitCount: 5 }).gitState
+    const onCloseTabs = vi.fn<(selected: ReadonlySet<string>) => Promise<string | undefined>>(async () => undefined)
+    render(() => (
+      <CloseTabTreeDialog
+        review={{
+          tabs: [],
+          busy: [],
+          hints: [],
+          checkouts: [row],
+        }}
+        onCancel={vi.fn()}
+        onCloseTabs={onCloseTabs}
+        onPush={vi.fn()}
+      />
+    ))
+    const group = within(screen.getByRole('group', { name: 'feat' }))
+    const expectKeep = () => {
+      expect(group.queryByText(loss.reason)).toBeNull()
+      expect(group.queryByRole('alert')).toBeNull()
+      expect(group.getByText(/5 commits/)).toHaveTextContent('5 commits not pushed.')
+      expect(screen.getByRole('button', { name: 'Close 0 Tabs' })).toBeEnabled()
+    }
+    expectKeep()
+
+    fireEvent.click(group.getByRole('radio', { name: 'Force Delete' }))
+    expect(group.getByRole('alert')).toHaveTextContent(loss.reason)
+    expect(group.queryByText(/not pushed/)).toBeNull()
+    expect(group.getByText('Deleting the worktree also deletes its branch.')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Close 0 Tabs and Force Delete 1 Worktree' })).toBeEnabled()
+
+    fireEvent.click(group.getByRole('radio', { name: 'Keep Worktree' }))
+    expectKeep()
+    fireEvent.click(screen.getByRole('button', { name: 'Close 0 Tabs' }))
+    expect(onCloseTabs).toHaveBeenCalledExactlyOnceWith(new Set())
+  })
+
+  it('keeps the warning about uncommitted changes beside Keep and adds the lost commits for Force delete', () => {
+    const loss = makeCommitLoss(1, 'feat')
+    const uncommitted = 'The worktree has uncommitted or untracked changes'
+    const row = checkout('/feat', 'feat-proof')
+    row.review.worktreeRemovalVerdict = makeWorktreeRemovalVerdict(undefined, [uncommitted], loss)
+    render(() => (
+      <CloseTabTreeDialog
+        review={{
+          tabs: [],
+          busy: [],
+          hints: [],
+          checkouts: [row],
+        }}
+        onCancel={vi.fn()}
+        onCloseTabs={vi.fn()}
+        onPush={vi.fn()}
+      />
+    ))
+    const group = within(screen.getByRole('group', { name: 'feat' }))
+    const reasons = () => within(group.getByRole('alert')).getAllByRole('listitem').map(item => item.textContent)
+    expect(reasons()).toEqual([uncommitted])
+    fireEvent.click(group.getByRole('radio', { name: 'Force Delete' }))
+    expect(reasons()).toEqual([uncommitted, loss.reason])
+    expect(group.getByText('Force deleting removes this worktree, discards uncommitted or uninspected contents, and deletes its branch.')).toBeVisible()
   })
 
   it('suppresses the clean summary when force reasons mark the working tree uninspected and labels main checkouts', () => {
@@ -478,7 +545,7 @@ describe('RemoveStaleTabDialog', () => {
         onRemove={onRemove}
       />
     ))
-    const dialog = screen.getByRole('dialog', { name: 'Remove stale tab' })
+    const dialog = screen.getByRole('dialog', { name: 'Remove Stale Tab' })
     expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveClass('outline')
     expect(within(dialog).getByText('Stale Agent')).toBeVisible()
     expect(within(dialog).getByText(/Worker is unavailable/)).toBeVisible()
@@ -507,7 +574,7 @@ describe('RemoveStaleTabDialog', () => {
         onRemove={onRemove}
       />
     ))
-    const dialog = screen.getByRole('dialog', { name: 'Remove stale tab' })
+    const dialog = screen.getByRole('dialog', { name: 'Remove Stale Tab' })
     expect(within(dialog).getByText('Live Title')).toBeVisible()
     const removeButton = within(dialog).getByRole('button', { name: 'Remove Tab from Layout' })
     fireEvent.click(removeButton)

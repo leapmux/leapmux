@@ -1,4 +1,4 @@
-import type { ArtifactViewMode, FileDisplayMode, FileViewMode, Tab } from './tab.types'
+import type { ArtifactViewMode, FileDiffBase, FileDisplayMode, FileViewMode, Tab } from './tab.types'
 import type { LayoutCommandCommitted } from '~/generated/proto/leapmux/v1/layout_pb'
 import { create } from '@bufbuild/protobuf'
 import { TabIdentSchema, TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -12,7 +12,7 @@ import {
   SetTabPresentationCommandSchema,
   TabPlacementTargetSchema,
 } from '~/generated/proto/leapmux/v1/layout_pb'
-import { TabArtifactViewMode, TabDisplayMode, TabFileViewMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
+import { TabArtifactViewMode, TabDisplayMode, TabFileDiffBase, TabFileViewMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import {
   canSetTabParent,
   getLayoutBridge,
@@ -25,6 +25,7 @@ import { tabKey } from './tab.helpers'
 import {
   encodeArtifactViewMode,
   encodeDisplayMode,
+  encodeFileDiffBase,
   encodeFileViewMode,
 } from './tabPresentation'
 
@@ -129,7 +130,7 @@ export function emitSetTabPosition(type: TabType, id: string, position: string):
 export interface TabPresentationPatch {
   displayMode?: FileDisplayMode | null | undefined
   fileViewMode?: FileViewMode | null | undefined
-  fileDiffBase?: string | null | undefined
+  fileDiffBase?: FileDiffBase | null | undefined
   artifactViewMode?: ArtifactViewMode | null | undefined
 }
 
@@ -159,8 +160,8 @@ export function emitSetTabPresentation(
   const fileDiffBase = patch.fileDiffBase === undefined
     ? undefined
     : patch.fileDiffBase === null
-      ? ''
-      : patch.fileDiffBase
+      ? TabFileDiffBase.UNSPECIFIED
+      : encodeFileDiffBase(patch.fileDiffBase)
   const artifactViewMode = patch.artifactViewMode === undefined
     ? undefined
     : patch.artifactViewMode === null

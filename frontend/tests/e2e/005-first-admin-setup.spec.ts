@@ -14,9 +14,9 @@ import { enableVirtualAuthenticator } from './helpers/webauthn'
  */
 async function submitSetupForm(page: Page, username: string, displayName: string): Promise<void> {
   await page.getByLabel('Username').fill(username)
-  await page.getByLabel('Display Name').fill(displayName)
-  await page.getByLabel('New Password').fill('strongpass1')
-  await page.getByLabel('Confirm Password').fill('strongpass1')
+  await page.getByLabel('Display name').fill(displayName)
+  await page.getByLabel('New password').fill('strongpass1')
+  await page.getByLabel('Confirm password').fill('strongpass1')
   await solveCaptchaViaUI(page)
   await page.getByRole('button', { name: 'Create Account' }).click()
 }
@@ -122,12 +122,12 @@ test.describe('First-admin setup', () => {
 
     await page.goto('/setup')
     await page.getByLabel('Username').fill('admin')
-    await page.getByLabel('Display Name').fill('Admin')
+    await page.getByLabel('Display name').fill('Admin')
     await page.getByLabel('Email').fill('admin@test.local')
     await page.getByRole('radio', { name: 'Passkey' }).click()
     // The password fields belong to the other method and must be gone, or the
     // form asks the first administrator for a credential it will not use.
-    await expect(page.getByLabel('New Password')).toHaveCount(0)
+    await expect(page.getByLabel('New password')).toHaveCount(0)
     await solveCaptchaViaUI(page)
     await page.getByRole('button', { name: 'Sign Up with Passkey' }).click()
     await expect(page).toHaveURL(/\/$/)

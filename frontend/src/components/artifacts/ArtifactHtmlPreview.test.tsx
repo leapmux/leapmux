@@ -909,7 +909,7 @@ describe('ArtifactHtmlPreview', () => {
     expect(surface?.hasAttribute('data-layout')).toBe(false)
   })
 
-  it('offers Open in offline Browser tab on diagnostic when callback is provided, and omits it when unset', async () => {
+  it('offers Open in Offline Browser Tab on diagnostic when callback is provided, and omits it when unset', async () => {
     const onOpenInOfflineBrowserTab = vi.fn()
     // Invalid UTF-8 bytes trigger an immediate diagnostic without starting a worker.
     const invalidUtf8 = new Uint8Array([0xFF, 0xFE, 0x00])

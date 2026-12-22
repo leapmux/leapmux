@@ -9,24 +9,7 @@ weight: 1
      go test ./cmd/leapmux -run TestControlReference_IsCurrent -update-golden
      in backend/. -->
 
-Every command on this page also takes the [flags of every command](/docs/reference/commands/#flags-of-every-command). See [CLI Guide](/docs/using/cli-guide/) for target selection, output formatting, and authentication.
-
-## Common arguments and flags
-
-These selectors and flags repeat across commands on this page.
-
-| Selector / Flag | Description |
-|---|---|
-| `<agent>` | An agent id, a unique prefix of 4 or more characters of one, "id:&lt;id&gt;" for an id or id prefix, "title:&lt;title&gt;" or a bare case-insensitive title, "parent" for the calling agent's parent, or "self" for the agent tab that runs this command. |
-| `--workspace string` | narrow target lookup to this workspace (an id, a prefix, "title:&lt;title&gt;" or "self") |
-| `--permissions string` | a standard permission preset, which the Worker turns into the settings of the agent's provider (one of: smart, bypass) |
-| `--request-id string` | an id of your choice that makes a retry safe: a second run with the same id and the same arguments creates nothing new |
-| `--timeout duration` | with `--wait`, stop waiting after this long, such as 90s or 30m; 0 waits without a limit (default: 0s) |
-| `--output-schema string` | validate the reply against a JSON Schema (file path, inline JSON object, or "-" for stdin); requires `--wait` |
-| `--schema-retries int` | with `--output-schema`, maximum corrective follow-up turns on validation failure (0-10) (default: 2) |
-| `--worker string` | worker: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |
-| `[request]` | The request's handle, as "agent requests" prints it, or a unique prefix of it. |
-| `<input>` | A queued input's id, as "agent queue list" prints it, or a unique prefix of it. |
+The commands on this page also take the [flags of every command](/docs/reference/commands/#flags-of-every-command). [Use the Command Line](/docs/cli/cli-guide/) explains how to sign in, select a target, and read the output.
 
 ## `leapmux agent`
 
@@ -47,7 +30,7 @@ leapmux agent list [flags]
 | Flag | Description |
 |---|---|
 | `--workspace string` | list only the agents of this workspace (an id, a prefix, "title:&lt;title&gt;" or "self") |
-| `--worker string` | list only the agents hosted by this worker (an id, a prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self") |
+| `--worker string` | list only the agents hosted by this Worker (an id, a prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self") |
 | `--state string` | list only the agents in this activity state (one of: idle, working, waiting_for_user) |
 | `--provider string` | list only the agents of this provider (such as claude, codex) |
 | `--parent string` | list only direct child subagents or spawned agents of this parent agent (an id, prefix, title, or "self") |
@@ -112,22 +95,39 @@ leapmux agent open [prompt] [flags]
 |---|---|
 | `[prompt]` | Optional first message to send to the new agent ("-" reads stdin). Mutually exclusive with `--message` and `--file`. |
 
+**Agent**
+
 | Flag | Description |
 |---|---|
-| `--provider string` | agent provider. When both this flag and the variable are unset, uses the sole provider on the Worker. Run "leapmux agent providers" to list providers (default: $LEAPMUX_CONTROL_AGENT_PROVIDER) |
+| `--provider string` | agent provider. When both this flag and the variable are unset, uses the sole provider on the Worker. Run `leapmux agent providers` to list providers (default: $LEAPMUX_CONTROL_AGENT_PROVIDER) |
 | `--model string` | model |
 | `--effort string` | reasoning effort |
 | `--permission-mode string` | permission mode |
 | `--prefer-permissions string` | prefer Smart permissions when the provider can select them (one of: smart) |
-| `--option string` | provider option as key=value. Repeat this flag to set multiple options. Run "agent get `--options`" to list options (repeatable) |
+| `--option string` | provider option as key=value. Repeat this flag to set multiple options. Run `agent get --options` to list options (repeatable) |
 | `--title string` | tab title (default: the Worker picks one) |
+
+**Session &amp; Input**
+
+| Flag | Description |
+|---|---|
 | `-m, --message string` | queue a first message with the agent creation ("-" reads stdin) |
 | `--file string` | read the first message from this file ("-" reads stdin) |
 | `--attach string` | attach this file to the first message; repeat it for more than one (repeatable) |
 | `--resume string` | resume this earlier session of the provider; "agent sessions" lists them |
+
+**Wait**
+
+| Flag | Description |
+|---|---|
 | `--wait` | wait until the agent settles (and print its reply when a message was sent) |
 | `--all` | with `--wait` and a message, print every reply, not only the last one |
-| `--dir string` | working directory of the agent (default: $LEAPMUX_CONTROL_WORKING_DIR) |
+
+**Git &amp; Directory**
+
+| Flag | Description |
+|---|---|
+| `--dir string` | working directory of the agent: an absolute path, or a path that starts with "~/", in quotes so that the Worker expands it (default: $LEAPMUX_CONTROL_WORKING_DIR) |
 | `--scratch` | create a new retained Scratch folder on the Worker |
 | `--add-dir string` | request access to another absolute directory on this Worker (repeat for each directory) (repeatable) |
 | `--worktree string` | create a git worktree on this new branch and start in it |
@@ -135,6 +135,11 @@ leapmux agent open [prompt] [flags]
 | `--checkout string` | check out this existing branch first |
 | `--new-branch string` | create this branch and check it out first |
 | `--base string` | the branch that `--worktree` or `--new-branch` starts from (default: the current branch) |
+
+**Placement**
+
+| Flag | Description |
+|---|---|
 | `--workspace string` | workspace of the new tab (default: the workspace of this tab); the tab lands on its first tile unless `--tile` says otherwise |
 | `--tile string` | tile of the new tab (default: the tile of this tab) |
 | `--first` | put the new tab first on the destination tile |
@@ -144,8 +149,8 @@ leapmux agent open [prompt] [flags]
 | `--child` | open under the tab that ran the command |
 | `--parent string` | open under this tab |
 | `--top-level` | open without a parent tab |
-| `--focus` | reveal and focus the new tab in open LeapMux windows |
-| `--no-focus` | keep the new tab in the background without focusing it |
+| `--focus` | show the new tab in the open LeapMux windows (default: on in an interactive terminal, off in an agent tab, in CI, and in a script; $LEAPMUX_FOCUS_NEW overrides this) |
+| `--no-focus` | keep the new tab in the background |
 
 _Common: `--permissions`, `--request-id`, `--timeout`, `--output-schema`, `--schema-retries`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
@@ -183,7 +188,9 @@ The text is the second argument, "-" to read it from stdin, or `--file`. A messa
 
 The agent's input queue holds the message until the agent reads it. "agent queue list" shows the queue. Normally the queue holds new messages until the running turn ends and the queue can deliver them.
 
-`--steer` delivers the message into the running turn, and `--preempt` interrupts that turn so that the agent reads the message next. Either one moves the message ahead of the messages that wait for the turn to end, and those messages still follow when the turn ends. An idle agent accepts the message as an ordinary send. The command fails with conflict when a running turn cannot take the message, for example because the provider cannot steer the turn, because the queue is paused, or because the queue still delivers an earlier message. A paused queue holds the message: neither flag goes through a pause. The message then stays in the queue until the queue can deliver it.
+`--steer` delivers the message into the running turn, ahead of the messages that wait for the turn to end. An idle agent accepts the message as an ordinary send. The command fails with conflict when the running turn cannot take the message, for example because the queue is paused, or because the queue still delivers an earlier message. The message then stays in the queue until the queue can deliver it. `--steer` never goes through a pause.
+
+`--preempt` interrupts the running turn, and the agent reads the message next, ahead of the messages that wait. The work that the turn did not finish is lost. An idle agent accepts the message as an ordinary send. While the agent compacts its context, `--preempt` does not interrupt the compaction: the command says so on stderr, and the agent reads the message after the compaction. Like `--steer`, `--preempt` never goes through a pause: the command then fails with conflict, and the message stays in the queue. A subagent does not accept it.
 
 A message that a process in an agent tab sends reaches the recipient as that agent's message, not as the user's. The recipient reads it exactly as the sender wrote it, so a slash command in it runs as a command, and LeapMux shows the sender beside it. The Worker states the sender from the tab's own credentials, so no flag sets or hides it. A message that an agent sends to itself, such as a reminder that `--at` holds, reaches it as its own message too. A message from a terminal tab, or from outside LeapMux, reaches the agent as the user's.
 
@@ -216,7 +223,7 @@ leapmux agent send <agent> [text] [flags]
 | `--attach string` | attach this file; repeat it for more than one (repeatable) |
 | `--at string` | hold the message until this time: an RFC 3339 time with its offset, or + and a duration from now, such as +10m |
 | `--steer` | deliver the message into the agent's running turn |
-| `--preempt` | interrupt the agent's running turn so that the agent reads this message next |
+| `--preempt` | interrupt the running turn so that the agent reads this message next |
 | `--wait` | wait until the agent settles after the message, then print its last reply |
 | `--all` | with `--wait`, print every reply after the message, not only the last one |
 
@@ -250,7 +257,7 @@ By default, wait until each agent settles or has a request ready for an answer. 
 
 "settled" matches idle or waiting_for_user. An idle agent with an active turn or input ready for dispatch still has work to do and does not match. "request" matches both blocking and non-blocking requests. An unanswered request matches again on the next wait.
 
-STATE shows the last activity. REASON shows the first match for each agent. A ready request takes precedence over activity in the same snapshot, even when the agent is working or idle. Inspect the handles in REQUESTS with "leapmux agent requests &lt;agent&gt;" before answering.
+STATE shows the last activity. REASON shows the first match for each agent. A ready request takes precedence over activity in the same snapshot, even when the agent is working or idle. Inspect the handles in REQUESTS with `leapmux agent requests <agent>` before answering.
 
 The command prints every target and exits 0 on success. It exits 6 if the timeout expires or closed agents make the wait impossible.
 
@@ -285,7 +292,7 @@ leapmux agent wait 87a19d5f 5c2e0b91 --until request --any --timeout 10m
 
 ### `leapmux agent requests`
 
-List the pending control requests of agents: permission prompts, plans to approve, questions, MCP elicitation forms and extension dialogs.
+List the requests that agents wait on: permission prompts, plans to approve, questions, MCP elicitation forms and extension dialogs.
 
 Each request prints with its handle. "agent approve", "agent deny" and "agent answer" take the agent and the handle, or a unique prefix of the handle. A request that the agent replaces gets a new handle, so an answer never reaches a request that you did not read.
 
@@ -339,9 +346,9 @@ leapmux agent watch-requests --notify self
 
 Approve a pending request:
 
-- A permission prompt: its one-time approval. Choose another option, such as an approval for the session, with "agent answer `--option`".
+- A permission prompt: its one-time approval. Choose another option, such as an approval for the session, with `agent answer --option`.
 - A plan: the approval. `--permission-mode` and `--clear-context` set how the agent implements it.
-- An MCP elicitation: the accept, with the form's default values. Fill a form with "agent answer `--field`".
+- An MCP elicitation: the accept, with the form's default values. Fill a form with `agent answer --field`.
 - A confirm dialog: the confirmation.
 
 When [request] is omitted and the agent has exactly one pending request, it approves that request automatically. A single globally unique request handle also resolves its owning agent automatically.
@@ -489,9 +496,11 @@ leapmux agent interrupt 87a19d5f
 
 ### `leapmux agent restart`
 
-Replace each agent process and resume its saved conversation with its current settings. Restart only independent agents. A provider-managed child shares its parent's process.
+Stop the process of each agent, and start a new one in the same tab. The new process continues the saved conversation with the present settings.
 
-The Worker checks for active work before stopping each agent. Restarting can interrupt turns, prompts, background tasks and subagents. The command stops at the first failure. If the connection ends, check the tab before trying again. A startup prompt can require an answer in the app or through agent startup.
+Select agents that have a process of their own. A subagent shares the process of its parent, so a selection that holds a subagent fails before any restart. A Hermes tab shares a gateway process with other tabs. The owner of the Worker restarts it in the app, with "Restart Hermes Gateway…".
+
+A restart ends the running turn, open prompts, background tasks, and subagents. The command refuses an agent that works, unless you pass `--allow-busy`. It stops at the first failure. When the connection ends, look at the tab before you run the command again. The new process can ask a question at its start: answer it in the app or with `leapmux agent startup`.
 
 _Mutates state._
 
@@ -569,7 +578,7 @@ leapmux agent set <agent> [flags]
 | `--model string` | model id |
 | `--effort string` | effort id |
 | `--permission-mode string` | permission mode |
-| `--option string` | provider option as key=value. Repeat this flag to set multiple options. Run "agent get `--options`" to list options (repeatable) |
+| `--option string` | provider option as key=value. Repeat this flag to set multiple options. Run `agent get --options` to list options (repeatable) |
 
 _Common: `<agent>`, `--permissions`, `--workspace` (see [common arguments and flags](#common-arguments-and-flags))._
 
@@ -577,7 +586,7 @@ _Common: `<agent>`, `--permissions`, `--workspace` (see [common arguments and fl
 leapmux agent set 87a19d5f --model opus --effort high
 
 # Set an option that only one provider has.
-leapmux agent set 87a19d5f --option sandbox=workspace-write
+leapmux agent set 87a19d5f --option permission_profile=:workspace
 
 # Select the agent's Bypass permission preset.
 leapmux agent set 87a19d5f --permissions bypass
@@ -595,12 +604,19 @@ _Aliases: `msg`._
 leapmux agent messages [agent] [flags]
 ```
 
+**Pagination**
+
 | Flag | Description |
 |---|---|
 | `--anchor string` | page to print (one of: latest, oldest, before, after; default: latest) |
 | `--cursor-seq int` | the seq that `--anchor` before or after starts from; the page excludes it |
 | `-n, --limit int` | messages per page (default: 50) |
 | `-f, --follow` | print new messages as they arrive, until interrupted |
+
+**Display**
+
+| Flag | Description |
+|---|---|
 | `--raw` | print raw provider JSON payloads in text mode |
 | `--full` | do not truncate long message lines in text mode |
 | `--markdown` | render messages as Markdown sections |
@@ -660,7 +676,7 @@ Remove one or more inputs from an agent's input queue. The agent never reads the
 
 An input that the agent already reads stays: the command fails with conflict. A removal also ends an edit of the input that LeapMux has open.
 
-A retry of the "agent send `--request-id`" run that queued the input queues nothing for 7 days after the removal.
+A retry of the `agent send --request-id` run that queued the input queues nothing for 7 days after the removal.
 
 _Aliases: `rm` · Mutates state._
 
@@ -679,14 +695,14 @@ leapmux agent queue remove 87a19d5f 3kQ9xZ1b 9Lm2Pq7c
 
 #### `leapmux agent queue move`
 
-Move an input to another place in an agent's input queue. `--before`, `--first` or `--last` gives the place.
+Move an input to another place in an agent's input queue. `--before`, `--after`, `--first` or `--last` gives the place.
 
 An input moves only among the inputs of its reorder segment, as in LeapMux:
 
 - The inputs that the agent reads as soon as it can form one segment, and the inputs that `--at` holds until one time form another. An input never moves past an input of another time.
 - An input that the agent already reads is locked. It stays in its place, and the inputs on its two sides form two segments.
 
-`--first` and `--last` mean the first and the last place of the segment. "agent queue list `--json`" states the segment of each input as reorder_segment.
+`--first` and `--last` mean the first and the last place of the segment. `agent queue list --json` states the segment of each input as reorder_segment.
 
 _Aliases: `mv` · Mutates state._
 
@@ -778,7 +794,11 @@ leapmux agent queue steer 87a19d5f 3kQ9xZ1b
 
 #### `leapmux agent queue preempt`
 
-Cancel the active turn so a queued input dispatches next.
+Interrupt the running turn of an agent, and send a queued input to it next. The work that the turn did not finish is lost. To send the input into the turn instead, run `leapmux agent queue steer`.
+
+While the agent compacts its context, this command does not interrupt the compaction. It says so on stderr, and the agent reads the input next, after the compaction. `leapmux agent queue list --json` states preempts_after_compaction on the input meanwhile. To cancel, remove or edit the input, or pause the queue. A later preemption with another input takes the place of this one.
+
+The command never goes through a pause. When the queue is paused, it fails with conflict: run `leapmux agent queue resume` first. `leapmux agent interrupt` interrupts the turn also, but it pauses the queue. A subagent does not accept a preemption.
 
 _Mutates state._
 
@@ -858,7 +878,7 @@ leapmux agent queue clear 87a19d5f
 
 Pause an agent's input queue. The agent finishes its current turn, and then reads no queued input until the queue resumes. New inputs still join the queue.
 
-LeapMux pauses a queue by itself too: when you interrupt the agent, when the agent stops, and when an input does not reach the agent. "agent queue list" states why a queue is paused.
+LeapMux pauses a queue by itself too: when somebody interrupts the agent, when the agent stops, when LeapMux restarts while the agent works, and when an input does not reach the agent. "agent queue list" states why a queue is paused.
 
 _Mutates state._
 
@@ -1345,13 +1365,15 @@ leapmux agent secrets remove 87a19d5f PROBE_API_KEY --scope global
 
 ### `leapmux agent search`
 
-Search agent conversation transcripts across one or more workers.
+Search agent conversation transcripts across one or more Workers.
 
-Plaintext transcripts stay on each worker and are searched locally over E2EE; the hub never sees transcript contents. Omit `--worker` and `--agent` to fan out across every online worker in parallel.
+Plaintext transcripts stay on each Worker and are searched locally over E2EE; a Hub that only observes cannot read them. Omit `--worker` and `--agent` to fan out across every online Worker in parallel.
 
 ```text
 leapmux agent search <query> [flags]
 ```
+
+**Filter**
 
 | Flag | Description |
 |---|---|
@@ -1359,11 +1381,15 @@ leapmux agent search <query> [flags]
 | `--provider string` | search only agents using this provider (such as claude, codex) |
 | `--since string` | include only messages at or after this RFC 3339 time or lookback duration (such as 24h, 30m) |
 | `--workspace string` | search only agents belonging to this workspace |
+| `--worker string` | read only this Worker (default: every online Worker): an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" |
+
+**Match**
+
+| Flag | Description |
+|---|---|
 | `--regex` | treat &lt;query&gt; as an RE2 regular expression |
 | `--case-sensitive` | match case-sensitively (default is case-insensitive) |
 | `-n, --limit int` | maximum number of hits to return (max 200) (default: 50) |
-
-_Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux agent search "race condition"
@@ -1373,9 +1399,15 @@ leapmux agent search "timeout" --agent 87a19d5f --limit 20
 
 ### `leapmux agent fork`
 
-Fork an existing agent into a new agent tab, cloning its provider session history and Worker transcript while preserving the provider prompt cache.
+Open a new agent tab with a copy of an agent's conversation history and settings.
 
-Pass `--fresh` to clone only the agent's settings (provider, model, effort, permission mode, provider options, and working directory) into a fresh empty session without copying conversation history. `--fresh` also allows launching the clone on another Worker with `--worker`.
+A copy of the history has these conditions:
+
+- The source agent is idle: it does not work and does not wait for an answer. An agent can therefore fork itself only with `--fresh`.
+- The provider can copy a session, and the agent has one.
+- Some providers copy the history only into the source directory. They refuse `--worktree` and another `--dir`.
+
+`--fresh` copies only the settings (provider, model, effort, permission mode, provider options, and working directory) into an empty session. It needs none of these conditions, and it also takes another Worker with `--worker`.
 
 The fork requests access to the primary directory only. Repeat `--add-dir` for each additional directory on the target Worker. Use `--fresh` `--scratch` to start with a new folder and no history.
 
@@ -1393,6 +1425,8 @@ leapmux agent fork <agent> [prompt] [flags]
 |---|---|
 | `[prompt]` | Optional first message to send to the forked agent ("-" reads stdin). Mutually exclusive with `--message` and `--file`. |
 
+**Agent**
+
 | Flag | Description |
 |---|---|
 | `--model string` | override model id |
@@ -1400,13 +1434,28 @@ leapmux agent fork <agent> [prompt] [flags]
 | `--permission-mode string` | override permission mode |
 | `--option string` | override provider option as key=value; repeat for more than one (repeatable) |
 | `--title string` | tab title (default: "&lt;source title&gt; (fork)") |
+
+**Session &amp; Input**
+
+| Flag | Description |
+|---|---|
 | `--fresh` | clone settings into a fresh empty session without copying conversation history |
 | `-m, --message string` | queue a first message on the forked agent ("-" reads stdin) |
 | `--file string` | read the first message from this file ("-" reads stdin) |
 | `--attach string` | attach this file to the first message; repeat for more than one (repeatable) |
+
+**Wait**
+
+| Flag | Description |
+|---|---|
 | `--wait` | wait until the forked agent settles (and print its reply when a message was sent) |
 | `--all` | with `--wait` and a message, print every reply, not only the last one |
-| `--dir string` | override working directory (default: source agent's working directory) |
+
+**Git &amp; Directory**
+
+| Flag | Description |
+|---|---|
+| `--dir string` | working directory of the new agent: an absolute path, or a path that starts with "~/", in quotes so that the Worker expands it (default: the directory of the source agent) |
 | `--scratch` | create a new retained Scratch folder on the Worker |
 | `--add-dir string` | request access to another absolute directory on this Worker (repeat for each directory) (repeatable) |
 | `--worktree string` | create a git worktree on this new branch and start in it |
@@ -1414,6 +1463,11 @@ leapmux agent fork <agent> [prompt] [flags]
 | `--checkout string` | check out this existing branch first |
 | `--new-branch string` | create this branch and check it out first |
 | `--base string` | the branch that `--worktree` or `--new-branch` starts from (default: the current branch) |
+
+**Placement**
+
+| Flag | Description |
+|---|---|
 | `--workspace string` | workspace of the new tab (default: the workspace of this tab); the tab lands on its first tile unless `--tile` says otherwise |
 | `--tile string` | tile of the new tab (default: the tile of this tab) |
 | `--first` | put the new tab first on the destination tile |
@@ -1423,8 +1477,8 @@ leapmux agent fork <agent> [prompt] [flags]
 | `--child` | open under the tab that ran the command |
 | `--parent string` | open under this tab |
 | `--top-level` | open without a parent tab |
-| `--focus` | reveal and focus the new tab in open LeapMux windows |
-| `--no-focus` | keep the new tab in the background without focusing it |
+| `--focus` | show the new tab in the open LeapMux windows (default: on in an interactive terminal, off in an agent tab, in CI, and in a script; $LEAPMUX_FOCUS_NEW overrides this) |
+| `--no-focus` | keep the new tab in the background |
 
 _Common: `<agent>`, `--permissions`, `--request-id`, `--timeout`, `--output-schema`, `--schema-retries`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
@@ -1469,7 +1523,7 @@ leapmux agent launch-status <attempt-id> [flags]
 
 | Flag | Description |
 |---|---|
-| `--worker string` | the Worker from the launch receipt |
+| `--worker string` | the Worker from the launch receipt (required) |
 
 ```sh
 leapmux agent launch-status id:019c1234-abcd-7000-8000-0123456789ab --worker id:worker-1234
@@ -1481,9 +1535,9 @@ List providers, permission presets, and directory capabilities on a Worker.
 
 The table columns and corresponding structured output fields describe additional directory support:
 
-- EXTRA DIRS (supports_additional_dirs) applies to `--add-dir` on a fresh launch, including "agent fork `--fresh`".
+- EXTRA DIRS (supports_additional_dirs) applies to `--add-dir` on a fresh launch, including `agent fork --fresh`.
 - CHECK AT START (checks_additional_dirs_at_start) means the provider must confirm the grant during startup for a supported launch.
-- RESUME DIRS (supports_additional_dirs_on_resume) applies to `--add-dir` with "agent open `--resume`".
+- RESUME DIRS (supports_additional_dirs_on_resume) applies to `--add-dir` with `agent open --resume`.
 - FORK DIRS (supports_additional_dirs_on_fork) applies to `--add-dir` when "agent fork" copies the session history.
 
 The Worker refuses unsupported directory operations before publishing a tab. A provider that refuses the grant during startup can leave a published agent ID even though the command exits with an error. Inspect that ID with "agent get" on the same Worker and use the status command from the receipt when it is present. When the receipt includes a replay command, run it as printed to repeat the exact request, including its directory order, on the same Hub and Worker. Replaying an already published attempt keeps its original agent ID.
@@ -1501,7 +1555,7 @@ leapmux agent providers --worker name:build-box
 
 ### `leapmux agent sessions`
 
-List the earlier sessions of a provider in one directory, newest first: the sessions that "agent open `--resume`" continues with the same `--provider`, `--worker` and `--dir`.
+List the earlier sessions of a provider in one directory, newest first: the sessions that `agent open --resume` continues with the same `--provider`, `--worker` and `--dir`.
 
 The Worker lists the sessions that LeapMux started and the sessions that the provider's own store holds, such as a session that you started in a terminal. It leaves out each session that an open agent runs, because a second process on one session damages the session. It returns only the newest sessions, up to a limit of its own.
 
@@ -1513,8 +1567,8 @@ leapmux agent sessions [flags]
 
 | Flag | Description |
 |---|---|
-| `--provider string` | agent provider; when neither this flag nor the variable gives one, the only provider that the worker offers (default: $LEAPMUX_CONTROL_AGENT_PROVIDER) |
-| `--dir string` | the directory that the sessions ran in (default: $LEAPMUX_CONTROL_WORKING_DIR) |
+| `--provider string` | agent provider; when neither this flag nor the variable gives one, the only provider that the Worker offers (default: $LEAPMUX_CONTROL_AGENT_PROVIDER) |
+| `--dir string` | the directory that the sessions ran in: an absolute path, or a path that starts with "~/", in quotes so that the Worker expands it (default: $LEAPMUX_CONTROL_WORKING_DIR) |
 
 _Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
@@ -1522,8 +1576,8 @@ _Common: `--worker` (see [common arguments and flags](#common-arguments-and-flag
 # List the sessions of this tab's provider in this tab's directory.
 leapmux agent sessions
 
-# List the Claude Code sessions of a directory on another worker.
-leapmux agent sessions --provider claude --worker name:build-box --dir ~/src/app
+# List the Claude Code sessions of a directory on another Worker.
+leapmux agent sessions --provider claude --worker name:build-box --dir '~/src/app'
 
 # Keep the id of the newest session, for agent open --resume.
 S=$(leapmux agent sessions --provider claude -q | head -1)
@@ -1531,7 +1585,15 @@ S=$(leapmux agent sessions --provider claude -q | head -1)
 
 ### `leapmux agent close`
 
-Close one or more agent tabs and stop their processes. Closing a parent also closes all of its child tabs. Use `--worktree` keep to close a subtree. Push and discard apply to a single tab only. Discard deletes the worktree and its branch; pass `--force` with `--worktree` discard when the worktree has uncommitted changes, initialized submodules, nested checkouts, or uninspected filters. An owner can use `--layout-only` to remove a stale tab and detach its direct children after the Hub confirms that its Worker is deregistered.
+Close one or more agent tabs and stop their processes. A close of a parent also closes every tab below it.
+
+The last tab of a worktree, or of a branch with work that exists nowhere else, needs a decision about the checkout. Without `--worktree`, the command refuses to close it.
+
+- keep: leave the files and the branch as they are. The close of a parent needs this value, and the close of several tabs takes no other one.
+- push: push the commits of the branch, and leave the files as they are. It does not commit your changes. To push them too, commit them first.
+- discard: delete the worktree and its branch. The command refuses a branch with commits that no other local branch, no tag, and no remote-tracking ref holds. It also refuses a worktree with uncommitted changes, an initialized submodule, a nested checkout, or a Git filter that the Worker could not inspect. `--force` deletes both also in these cases, and this work is lost. The result gives the commit ID that the branch had, and the command that restores the branch.
+
+`--layout-only` removes a tab whose Worker is deregistered, and detaches its direct children.
 
 _Aliases: `rm` · Mutates state._
 
@@ -1541,8 +1603,8 @@ leapmux agent close <agent>... [flags]
 
 | Flag | Description |
 |---|---|
-| `--worktree string` | choose what to do when the close reaches the last tab on a checkout. Use keep for child tabs (one of: keep, push, discard) |
-| `--force` | force worktree removal when discarding a dirty worktree or one with initialized submodules, nested checkouts, or uninspected filters |
+| `--worktree string` | what happens to the checkout when this is its last tab; a close that also closes child tabs needs keep; discard deletes the worktree and its branch (one of: keep, push, discard) |
+| `--force` | with `--worktree` discard, delete the worktree and its branch also when this loses uncommitted changes, or commits that no other ref holds |
 | `--layout-only` | remove one stale tab from the layout after its Worker is deregistered |
 | `--allow-busy` | close even if work is in progress or the Worker cannot verify the tab's activity |
 | `--allow-self` | close the tab even when it is this tab, which ends this command's own process |
@@ -1592,3 +1654,40 @@ leapmux agent reveal 87a19d5f
 # Bring the tab that runs this command into view.
 leapmux agent reveal self
 ```
+
+## Common arguments and flags
+
+Several commands on this page take these arguments and flags. The section of each command lists the ones that it takes.
+
+| Argument or flag | Description |
+|---|---|
+| `<agent>` | An agent id, a unique prefix of 4 or more characters of one, "id:&lt;id&gt;" for an id or id prefix, "title:&lt;title&gt;" or a bare case-insensitive title, "parent" for the calling agent's parent, or "self" for the agent tab that runs this command. |
+| `--workspace string` | narrow target lookup to this workspace (an id, a prefix, "title:&lt;title&gt;" or "self") |
+| `[request]` | The request's handle, as "agent requests" prints it, or a unique prefix of it. |
+| `<input>` | A queued input's id, as "agent queue list" prints it, or a unique prefix of it. |
+
+**Agent**
+
+| Argument or flag | Description |
+|---|---|
+| `--permissions string` | a standard permission preset, which the Worker turns into the settings of the agent's provider (one of: smart, bypass) |
+
+**Session &amp; Input**
+
+| Argument or flag | Description |
+|---|---|
+| `--request-id string` | an id of your choice that makes a retry safe: a second run with the same id and the same arguments creates nothing new |
+
+**Wait**
+
+| Argument or flag | Description |
+|---|---|
+| `--timeout duration` | with `--wait`, stop waiting after this long, such as 90s or 30m; 0 waits without a limit (default: 0s) |
+| `--output-schema string` | validate the reply against a JSON Schema (file path, inline JSON object, or "-" for stdin); requires `--wait` |
+| `--schema-retries int` | with `--output-schema`, maximum corrective follow-up turns on validation failure (0-10) (default: 2) |
+
+**Placement**
+
+| Argument or flag | Description |
+|---|---|
+| `--worker string` | Worker: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |

@@ -9,15 +9,7 @@ weight: 11
      go test ./cmd/leapmux -run TestControlReference_IsCurrent -update-golden
      in backend/. -->
 
-Every command on this page also takes the [flags of every command](/docs/reference/commands/#flags-of-every-command). See [CLI Guide](/docs/using/cli-guide/) for target selection, output formatting, and authentication.
-
-## Common arguments and flags
-
-These selectors and flags repeat across commands on this page.
-
-| Selector / Flag | Description |
-|---|---|
-| `--worker string` | worker: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |
+The commands on this page also take the [flags of every command](/docs/reference/commands/#flags-of-every-command). [Use the Command Line](/docs/cli/cli-guide/) explains how to sign in, select a target, and read the output.
 
 ## `leapmux artifact`
 
@@ -25,9 +17,11 @@ Publish, download, and manage saved artifacts.
 
 ### `leapmux artifact publish`
 
-Run this command during an active turn in a LeapMux agent tab or inside a workspace terminal tab (Quake terminals are not supported). The command uses the tab's local control socket and token and rejects `--hub`, `--ssh`, and `--via-worker`.
+Publish a file as an artifact, which the user opens in a tab of its own.
 
-Pass either a positional [file] path or `--input` (use `--input` - for stdin). `--kind` is inferred from common file extensions when omitted and required for stdin or unknown extensions. `--request-id` is auto-generated when omitted.
+Run this command in an agent tab during a turn, or in a terminal tab. The Quake terminal cannot publish. The command acts as the tab that runs it, so it refuses `--hub`, `--ssh`, and `--via-worker`.
+
+Give the source as [file] or with `--input`. "-" as the path of `--input` reads from a pipe. The file extension selects the kind. For a pipe or an unknown extension, pass `--kind`.
 
 _Mutates state._
 
@@ -37,12 +31,12 @@ leapmux artifact publish [file] [flags]
 
 | Flag | Description |
 |---|---|
-| `--kind string` | source format (inferred from file extension on publish, inherited on revise) (one of: html, mermaid, carousel, table, chart, image, binary, csv, tsv, markdown, svg, pdf) |
-| `--input string` | read source bytes from this path, or use - for stdin |
-| `--request-id string` | publication request ID to reuse for an exact retry (auto-generated when omitted) |
-| `--title string` | title for the artifact |
+| `--kind string` | source format (default: the file extension decides for publish, and the base revision for revise) (one of: html, mermaid, carousel, table, chart, image, binary, csv, tsv, markdown, svg, pdf) |
+| `--input string` | path of the source, or "-" to read from standard input |
+| `--request-id string` | an id of your choice that makes a retry safe: a second run with the same id and the same content publishes nothing new |
+| `--title string` | title of the artifact (default: the title of a Markdown or HTML document, or else the file name) |
 | `--summary string` | short description of the artifact |
-| `--file-name string` | filename to suggest when downloading the source |
+| `--file-name string` | file name that a download of the artifact suggests |
 | `--media-type string` | media type of the source bytes |
 
 ```sh
@@ -52,9 +46,11 @@ leapmux artifact publish --kind csv --input timings.csv --request-id timings-1 -
 
 ### `leapmux artifact revise`
 
-Publish a new revision from an active agent turn or workspace terminal tab. Omit `--source-message` and `--source-tab` to address the artifact through the Worker's Artifacts Library. Omit `--base-revision` to resolve the current head revision automatically before publishing.
+Publish a new revision of an artifact. Run this command where `leapmux artifact publish` runs, and give the source in the same way.
 
-Pass either a positional [file] path or `--input` (use `--input` - for stdin). `--kind` defaults to the base kind and `--request-id` is auto-generated when omitted.
+A revision joins an artifact only when the same agent or the same terminal published that artifact. For another artifact, the command creates a new artifact with its own ID, which the result states.
+
+The new revision keeps the kind of the base revision, but not its title and its summary. Without `--base-revision`, the base is the newest revision. With it, the command fails when a newer revision exists. The command finds the artifact in the Artifacts Library, unless `--source-message` or `--source-tab` gives another place.
 
 _Mutates state._
 
@@ -62,18 +58,30 @@ _Mutates state._
 leapmux artifact revise <artifact> [file] [flags]
 ```
 
+**Input**
+
 | Flag | Description |
 |---|---|
-| `--kind string` | source format (inferred from file extension on publish, inherited on revise) (one of: html, mermaid, carousel, table, chart, image, binary, csv, tsv, markdown, svg, pdf) |
-| `--input string` | read source bytes from this path, or use - for stdin |
-| `--request-id string` | publication request ID to reuse for an exact retry (auto-generated when omitted) |
-| `--title string` | title for the artifact |
-| `--summary string` | short description of the artifact |
-| `--file-name string` | filename to suggest when downloading the source |
+| `--kind string` | source format (default: the file extension decides for publish, and the base revision for revise) (one of: html, mermaid, carousel, table, chart, image, binary, csv, tsv, markdown, svg, pdf) |
+| `--input string` | path of the source, or "-" to read from standard input |
 | `--media-type string` | media type of the source bytes |
-| `--base-revision string` | exact base revision ID (defaults to current head) |
-| `--source-message string` | exact source message ID |
-| `--source-tab string` | exact saved artifact tab ID |
+
+**Publication**
+
+| Flag | Description |
+|---|---|
+| `--request-id string` | an id of your choice that makes a retry safe: a second run with the same id and the same content publishes nothing new |
+| `--title string` | title of the artifact (default: the title of a Markdown or HTML document, or else the file name) |
+| `--summary string` | short description of the artifact |
+| `--file-name string` | file name that a download of the artifact suggests |
+
+**Source**
+
+| Flag | Description |
+|---|---|
+| `--base-revision string` | ID of the revision that the new one replaces (default: the newest revision) |
+| `--source-message string` | find the artifact in the chat message with this full ID |
+| `--source-tab string` | find the artifact in the artifact tab with this full ID |
 
 ```sh
 leapmux artifact revise a1 updated-plan.md --json
@@ -82,9 +90,11 @@ leapmux artifact revise a1 --base-revision r1 --source-message m1 --input report
 
 ### `leapmux artifact get`
 
-Download the original bytes of an artifact. Omit `--revision` to resolve and download the latest head revision. Omit `--source-message` and `--source-tab` to address the artifact through the Worker's Artifacts Library.
+Download the original bytes of an artifact, by default of its newest revision.
 
-The command reads every page of the source before writing any bytes. A successful `--output` path replaces that file. Use `--output` - for raw bytes on stdout.
+`--output` saves them to a file, and replaces a file that exists there. Without it, the command writes the raw bytes to standard output, also with `--json`. To see the details of an artifact, run `leapmux artifact list --json`.
+
+The command finds the artifact in the Artifacts Library, unless `--source-message` or `--source-tab` gives another place.
 
 ```text
 leapmux artifact get <artifact> [flags]
@@ -92,10 +102,10 @@ leapmux artifact get <artifact> [flags]
 
 | Flag | Description |
 |---|---|
-| `--revision string` | exact revision ID (defaults to current head) |
-| `--output string` | replace this file after verifying the bytes, or use - for stdout (default: -) |
-| `--source-message string` | exact source message ID |
-| `--source-tab string` | exact saved artifact tab ID |
+| `--revision string` | full ID of the revision (default: the newest one) |
+| `--output string` | file to write, or "-" for standard output (default: -) |
+| `--source-message string` | find the artifact in the chat message with this full ID |
+| `--source-tab string` | find the artifact in the artifact tab with this full ID |
 
 _Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
@@ -106,7 +116,7 @@ leapmux artifact get a1 --revision r1 --source-message m1 --output ci-report.htm
 
 ### `leapmux artifact list`
 
-List non-hidden artifacts on the target Worker. Use `--all` to include soft-hidden artifacts, `--kind` to filter by kind, and `--query` to search titles, summaries, filenames, and paths.
+List the artifacts in the Artifacts Library of a Worker.
 
 ```text
 leapmux artifact list [flags]
@@ -115,10 +125,10 @@ leapmux artifact list [flags]
 | Flag | Description |
 |---|---|
 | `--kind string` | filter by artifact kind (repeatable or comma-separated) (one of: html, mermaid, carousel, table, chart, image, binary, csv, tsv, markdown, svg, pdf; repeatable) |
-| `--query string` | case-insensitive substring search across title, summary, filename, and path |
+| `--query string` | keep only the artifacts whose title, summary, file name, or path holds this text, in any letter case |
 | `--limit int` | maximum number of artifacts to return (1-100) (default: 50) |
 | `--cursor string` | pagination cursor from a previous list call |
-| `--all` | include artifacts soft-hidden from the Artifacts Library |
+| `--all` | also list the artifacts that `leapmux artifact hide` removed from the library |
 
 _Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
@@ -129,7 +139,7 @@ leapmux artifact list --kind markdown,svg --query design --json
 
 ### `leapmux artifact hide`
 
-Soft-hide an artifact from the Artifacts Library without deleting its stored bytes or breaking existing chat links. Pass `--undo` to restore it to the library.
+Take an artifact out of the Artifacts Library. The cards in chats still open it. `--undo` puts it back into the library.
 
 _Mutates state._
 
@@ -150,7 +160,7 @@ leapmux artifact hide a1 --undo
 
 ### `leapmux artifact close-view`
 
-Close the saved tab through a direct Hub session. The command rejects `--ssh` and `--via-worker`.
+Close one artifact tab. The command needs your own sign-in (`leapmux auth login`), also inside a tab in LeapMux, and it refuses `--ssh` and `--via-worker`.
 
 _Mutates state._
 
@@ -160,9 +170,17 @@ leapmux artifact close-view [flags]
 
 | Flag | Description |
 |---|---|
-| `--worker-id string` | exact Worker ID from the artifact viewer (required) |
-| `--tab-id string` | exact artifact tab ID from the viewer (required) |
+| `--worker-id string` | full ID of the Worker that holds the artifact (required) |
+| `--tab-id string` | full ID of the artifact tab, as `leapmux tab list --json` prints it (required) |
 
 ```sh
 leapmux artifact close-view --worker-id w1 --tab-id t1
 ```
+
+## Common arguments and flags
+
+Several commands on this page take these arguments and flags. The section of each command lists the ones that it takes.
+
+| Argument or flag | Description |
+|---|---|
+| `--worker string` | Worker: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |

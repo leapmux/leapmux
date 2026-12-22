@@ -91,6 +91,7 @@ func TestGrokPlanApprovalStoresThePlanWithoutItsFrontMatter(t *testing.T) {
 	plan, err := msgcodec.Decompress(update.Content, update.Compression)
 	require.NoError(t, err)
 	assert.Equal(t, "# Ship the release\n\n1. Tag it.", string(plan))
+	assert.Equal(t, string(plan), agenttest.RequestedPlanOf(grokProvider{}, sink.LastPublishedControl()))
 }
 
 // A plan file that holds only front matter states no plan.
@@ -105,9 +106,8 @@ func TestGrokPlanApprovalWithOnlyFrontMatterStoresNothing(t *testing.T) {
 	assert.Equal(t, 1, sink.PublishedControlCount())
 }
 
-// A plan that is empty, or that holds only whitespace, states no plan. Stored,
-// it would replace the plan of an earlier approval with a blank one, and a
-// clear-context approval would hand the new session nothing to implement.
+// A plan that is empty, or that holds only whitespace, states no plan. The
+// request then states none either, so a clear-context approval is refused.
 func TestGrokPlanApprovalWithAnEmptyPlanStoresNothing(t *testing.T) {
 	t.Parallel()
 	for _, plan := range []any{nil, "", " \n\t "} {
@@ -118,6 +118,7 @@ func TestGrokPlanApprovalWithAnEmptyPlanStoresNothing(t *testing.T) {
 		}))
 		assert.Zero(t, sink.PlanUpdateCount(), "plan %v", plan)
 		assert.Equal(t, 1, sink.PublishedControlCount())
+		assert.Empty(t, strings.TrimSpace(agenttest.RequestedPlanOf(grokProvider{}, sink.LastPublishedControl())))
 	}
 }
 

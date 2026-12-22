@@ -151,7 +151,14 @@ message SendInputRequest {
   string request_id = 5;
 }
 
-message SendInputResponse {}
+message SendInputResponse {
+  // The cumulative PTY byte offset (TerminalInfo.screen_end_offset) just
+  // before the Worker wrote this input. Every byte that this input causes the
+  // terminal to print comes after it. A replayed request_id returns the
+  // offset of the first write, so that a repeated wait still finds the output
+  // that arrived in between.
+  int64 screen_offset = 1;
+}
 
 message ResizeTerminalRequest {
   string terminal_id = 1;

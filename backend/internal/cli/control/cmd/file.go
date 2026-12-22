@@ -25,7 +25,7 @@ var readLimitUsage = fmt.Sprintf("the most bytes to read (0 reads the default of
 
 func newFileCommand() *cobra.Command {
 	fileReadPolicy := commandSshPolicy{ambientWorker: true, temporary: temporarySshAllow}
-	return cli.Group("file", "List, read, search, glob, and open files on a worker",
+	return cli.Group("file", "List, read, search, glob, and open files on a Worker",
 		withSshPolicy(cli.NewLeaf(cli.Leaf{
 			Use:     "list [path]",
 			Aliases: []string{"ls"},
@@ -70,7 +70,7 @@ func newFileCommand() *cobra.Command {
 		}), fileReadPolicy),
 		withSshPolicy(cli.NewLeaf(cli.Leaf{
 			Use:   "roots",
-			Short: "List the filesystem roots of a worker",
+			Short: "List the filesystem roots of a Worker",
 			Examples: []cli.Example{
 				{Command: "leapmux file roots"},
 			},
@@ -83,14 +83,16 @@ func newFileCommand() *cobra.Command {
 			Short:   "Open a file in a new tab",
 			Examples: []cli.Example{
 				{Command: "leapmux file open ~/src/app/README.md"},
-				{Comment: "Open a file as its staged diff.", Command: "leapmux file open ~/src/app/main.go --view-mode unified_diff"},
+				{Comment: "Open a file as a unified diff.", Command: "leapmux file open ~/src/app/main.go --view-mode unified_diff"},
+				{Comment: "Compare the last commit with the staged copy.", Command: "leapmux file open ~/src/app/main.go --view-mode unified_diff --diff-base head_vs_staged"},
 			},
 			Flags: func(fs *pflag.FlagSet) {
 				fs.String("display-mode", "", "how a document shows at first")
 				cli.SetEnum(fs, "display-mode", enumTokens(leapmuxv1.TabDisplayMode_TAB_DISPLAY_MODE_UNSPECIFIED)...)
 				fs.String("view-mode", "", "which version of the file shows at first")
 				cli.SetEnum(fs, "view-mode", enumTokens(leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_UNSPECIFIED)...)
-				fs.String("diff-base", "", "base git ref or revision for diff view modes")
+				fs.String("diff-base", "", "which versions a diff view compares at first")
+				cli.SetEnum(fs, "diff-base", enumTokens(leapmuxv1.TabFileDiffBase_TAB_FILE_DIFF_BASE_UNSPECIFIED)...)
 				for _, name := range []string{"display-mode", "view-mode", "diff-base"} {
 					cli.SetFlagGroup(fs, name, "Display")
 				}
@@ -106,7 +108,7 @@ func newFileCommand() *cobra.Command {
 			Short:   "Change a file tab's display mode, view mode, or diff base",
 			Mutates: true,
 			Examples: []cli.Example{
-				{Command: "leapmux file set 11aa22bb --view-mode unified_diff --diff-base HEAD"},
+				{Command: "leapmux file set 11aa22bb --view-mode unified_diff --diff-base head_vs_staged"},
 				{Command: "leapmux file set 11aa22bb --display-mode split"},
 			},
 			Flags: func(fs *pflag.FlagSet) {
@@ -114,7 +116,8 @@ func newFileCommand() *cobra.Command {
 				cli.SetEnum(fs, "display-mode", enumTokens(leapmuxv1.TabDisplayMode_TAB_DISPLAY_MODE_UNSPECIFIED)...)
 				fs.String("view-mode", "", "which version or diff view of the file shows")
 				cli.SetEnum(fs, "view-mode", enumTokens(leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_UNSPECIFIED)...)
-				fs.String("diff-base", "", "base git ref or revision for diff view modes")
+				fs.String("diff-base", "", "which versions a diff view compares")
+				cli.SetEnum(fs, "diff-base", enumTokens(leapmuxv1.TabFileDiffBase_TAB_FILE_DIFF_BASE_UNSPECIFIED)...)
 				addTargetWorkspaceFlag(fs)
 			},
 			Complete: completeTargets,
@@ -386,23 +389,27 @@ func runFileSet(inv *cli.Invocation) (any, error) {
 	if !inv.Changed("display-mode") && !inv.Changed("view-mode") && !inv.Changed("diff-base") {
 		return nil, cli.Usagef("give at least one of --display-mode, --view-mode, or --diff-base")
 	}
-	var displayMode leapmuxv1.TabDisplayMode
-	var viewMode leapmuxv1.TabFileViewMode
+	pres := &leapmuxv1.SetTabPresentationCommand{}
 	if inv.Changed("display-mode") {
-		raw := stringFlag(inv, "display-mode")
-		n, ok := parseEnumToken(leapmuxv1.TabDisplayMode_TAB_DISPLAY_MODE_UNSPECIFIED, raw)
-		if !ok {
-			return nil, cli.Usagef("--display-mode must be one of %s; got %q", strings.Join(enumTokens(leapmuxv1.TabDisplayMode_TAB_DISPLAY_MODE_UNSPECIFIED), ", "), raw)
+		mode, err := parseEnumFlag[leapmuxv1.TabDisplayMode]("display-mode", stringFlag(inv, "display-mode"))
+		if err != nil {
+			return nil, err
 		}
-		displayMode = leapmuxv1.TabDisplayMode(n)
+		pres.DisplayMode = &mode
 	}
 	if inv.Changed("view-mode") {
-		raw := stringFlag(inv, "view-mode")
-		n, ok := parseEnumToken(leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_UNSPECIFIED, raw)
-		if !ok {
-			return nil, cli.Usagef("--view-mode must be one of %s; got %q", strings.Join(enumTokens(leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_UNSPECIFIED), ", "), raw)
+		mode, err := parseEnumFlag[leapmuxv1.TabFileViewMode]("view-mode", stringFlag(inv, "view-mode"))
+		if err != nil {
+			return nil, err
 		}
-		viewMode = leapmuxv1.TabFileViewMode(n)
+		pres.FileViewMode = &mode
+	}
+	if inv.Changed("diff-base") {
+		base, err := parseEnumFlag[leapmuxv1.TabFileDiffBase]("diff-base", stringFlag(inv, "diff-base"))
+		if err != nil {
+			return nil, err
+		}
+		pres.FileDiffBase = &base
 	}
 	s, err := openSession(inv)
 	if err != nil {
@@ -420,19 +427,7 @@ func runFileSet(inv *cli.Invocation) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	pres := &leapmuxv1.SetTabPresentationCommand{
-		Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_FILE, TabId: got.ID},
-	}
-	if inv.Changed("display-mode") {
-		pres.DisplayMode = &displayMode
-	}
-	if inv.Changed("view-mode") {
-		pres.FileViewMode = &viewMode
-	}
-	if inv.Changed("diff-base") {
-		base := stringFlag(inv, "diff-base")
-		pres.FileDiffBase = &base
-	}
+	pres.Tab = &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_FILE, TabId: got.ID}
 	if err := lc.submitCommands(&leapmuxv1.LayoutCommand{
 		Kind: &leapmuxv1.LayoutCommand_SetTabPresentation{SetTabPresentation: pres},
 	}); err != nil {
@@ -445,8 +440,8 @@ func runFileSet(inv *cli.Invocation) (any, error) {
 		DiffBase    string `json:"diff_base,omitempty"`
 	}{
 		ID:          got.ID,
-		DisplayMode: stringFlag(inv, "display-mode"),
-		ViewMode:    stringFlag(inv, "view-mode"),
-		DiffBase:    stringFlag(inv, "diff-base"),
+		DisplayMode: enumToken(pres.GetDisplayMode()),
+		ViewMode:    enumToken(pres.GetFileViewMode()),
+		DiffBase:    enumToken(pres.GetFileDiffBase()),
 	}, nil
 }

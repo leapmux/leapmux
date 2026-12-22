@@ -161,7 +161,7 @@ const OAuthCompleteSignupPage: Component = () => {
         <Show when={!loading() && tokenError()}>
           <div class={errorText}>{tokenError()}</div>
           <div class={styles.authFooter}>
-            <A href="/login">Back to login</A>
+            <A href="/login">Back to Login</A>
           </div>
         </Show>
         <Show when={!loading() && !tokenError()}>
@@ -176,7 +176,7 @@ const OAuthCompleteSignupPage: Component = () => {
           <form class="vstack gap-4" onSubmit={handleSubmit}>
             <UsernameField value={username} onInput={setUsername} />
             <label>
-              Display Name
+              Display name
               <input
                 type="text"
                 value={displayName()}
@@ -207,14 +207,14 @@ const OAuthCompleteSignupPage: Component = () => {
             <button type="submit" disabled={submitBlocked()}>
               <Show when={submitting()}><Spinner /></Show>
               {submitting()
-                ? 'Creating account...'
+                ? 'Creating account…'
                 : 'Create Account'}
             </button>
           </form>
           <div class={styles.authFooter}>
             Already have an account?
             {' '}
-            <A href="/login">Sign in</A>
+            <A href="/login">Sign In</A>
           </div>
         </Show>
       </div>

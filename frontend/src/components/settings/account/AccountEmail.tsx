@@ -102,7 +102,7 @@ export const AccountEmail: Component = () => {
   return (
     <div class="vstack gap-4">
       <label class={styles.fieldLabel}>
-        Current Email
+        Current email
         <div class={styles.emailValue}>
           {auth.user()?.email || 'Not set'}
           <Show when={auth.user()?.email}>
@@ -144,7 +144,7 @@ export const AccountEmail: Component = () => {
           fallback={(
             <VerificationResendControl
               resend={verification}
-              footerExtra={<A href="/verify-email">Enter the code</A>}
+              footerExtra={<A href="/verify-email">Enter the Code</A>}
             />
           )}
         >
@@ -167,7 +167,7 @@ export const AccountEmail: Component = () => {
         </div>
       </Show>
       <label class={styles.fieldLabel}>
-        New Email
+        New email
         <input
           type="email"
           value={newEmail()}
@@ -186,7 +186,7 @@ export const AccountEmail: Component = () => {
           disabled={action.running() || elevationPrompting() || !newEmail().trim() || sameAsCurrent()}
         >
           {action.running()
-            ? 'Requesting...'
+            ? 'Requesting…'
             : 'Change Email'}
         </button>
       </div>

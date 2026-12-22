@@ -1,0 +1,17 @@
+{{- /*
+  LeapMux override of Hextra's _partials/utils/page-description.html (vendored
+  from github.com/imfing/hextra@v0.13.0). Re-sync this copy if the theme module
+  is bumped. LeapMux changes one line: the description of the home page has a
+  translation.
+*/ -}}
+{{ with .Description | plainify | htmlUnescape -}}
+  {{ . -}}
+{{ else -}}
+  {{ if .IsHome -}}
+    {{ with partial "t.html" .Site.Params.description | plainify | htmlUnescape -}}
+      {{ . -}}
+    {{ end -}}
+  {{ else -}}
+    {{ .Summary | plainify | htmlUnescape | chomp -}}
+  {{ end -}}
+{{ end -}}

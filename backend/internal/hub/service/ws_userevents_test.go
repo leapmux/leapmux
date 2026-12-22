@@ -1255,7 +1255,20 @@ func TestUserEvents_AccountStateChangedDomainsAndIsolation(t *testing.T) {
 	assertNoUnexpectedAccountEvents(adminUID, adminFullConn, adminNoAdminReadConn)
 	assertNoUnexpectedAccountEvents(userCUID, userCConn)
 
-	// 11. ChangePassword emits BOTH PROFILE and CREDENTIALS to the surviving
+	// 11. The end of another session emits CREDENTIALS to the owner only, so
+	// the list of sessions in every other window refetches.
+	endedSession, err := auth.CreateSession(ctx, st, hubtestutil.TestSecretHasher(), userid.MustNew(userBID),
+		auth.SessionCreationOptions{Lifetime: auth.DefaultSessionDuration, Proof: auth.SignInProvedNoFactor})
+	require.NoError(t, err)
+	_, err = userClient.RevokeMySession(authedReq(ctx, &leapmuxv1.RevokeMySessionRequest{Id: endedSession.ID}, userBSession))
+	require.NoError(t, err)
+	wantCreds := []leapmuxv1.AccountStateDomain{leapmuxv1.AccountStateDomain_ACCOUNT_STATE_DOMAIN_CREDENTIALS}
+	assert.Equal(t, wantCreds, readAccountDomains(userBConn, 1))
+	assert.Equal(t, wantCreds, readAccountDomains(userBAdminScopeConn, 1))
+	assertNoUnexpectedAccountEvents(adminUID, adminFullConn, adminNoAdminReadConn)
+	assertNoUnexpectedAccountEvents(userCUID, userCConn)
+
+	// 12. ChangePassword emits BOTH PROFILE and CREDENTIALS to the surviving
 	// acting session (other credentials like API bearer tokens are revoked).
 	wsURL, err := channelwire.UserEventsURL(srv.URL, channelwire.UserEventsOptions{})
 	require.NoError(t, err)

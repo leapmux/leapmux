@@ -79,7 +79,7 @@ func (c hermesCLI) attach(ctx context.Context, timeout time.Duration) (attachmen
 		return attachment{}, err
 	}
 	if verdict.ClientCodeSHA != "" && verdict.Endpoint.CodeSHA != "" && verdict.ClientCodeSHA != verdict.Endpoint.CodeSHA {
-		slog.Info("the Hermes gateway runs an older version than the installed hermes; it restarts by itself after an update",
+		slog.Info("the Hermes gateway runs another version than the installed hermes; restart the gateway to use the installed version",
 			"gateway", verdict.Endpoint.CodeSHA, "installed", verdict.ClientCodeSHA)
 	}
 	return verdict, nil

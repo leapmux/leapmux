@@ -151,7 +151,7 @@ export interface BrowserPreferences {
   /**
    * Optional device override of the account `steer_on_send` tier.
    * Whether the composer's primary send chord also steers the message into a
-   * running turn ("Send and steer"), with Alt (Option) added for a plain send.
+   * running turn ("Send and Steer"), with Alt (Option) added for a plain send.
    * Off swaps the two chords. Default on; toggled from the composer's `[+]`
    * menu.
    */

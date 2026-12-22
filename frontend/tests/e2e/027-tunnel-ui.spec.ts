@@ -2,7 +2,7 @@ import type { Locator, Page } from '@playwright/test'
 import type { StorageAccount } from '../../src/lib/browserStorage'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
-import { decodeProxyResponse } from '~/api/platformBridge'
+import { decodeProxyResponse } from '~/api/proxyResponse'
 import { accountStorageKey, KEY_KEY_PINS, storageAccountFor } from '../../src/lib/browserStorage'
 import { keyFingerprintHex } from '../../src/lib/fingerprint'
 import { testKeyPinHex } from '../../src/test-support/keyPins'
@@ -61,7 +61,7 @@ async function openWorkerMenu(page: Page) {
   return workersSection
 }
 
-/** Open the "Add tunnel" dialog via the worker context menu. */
+/** Open the "Add Tunnel" dialog via the worker context menu. */
 async function openAddTunnelDialog(page: Page) {
   const workersSection = await openWorkerMenu(page)
   await page.getByRole('menuitem', { name: 'Add Tunnel…' }).click()

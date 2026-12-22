@@ -80,6 +80,11 @@ describe('showInfoToast', () => {
     expect(shown[0]!.el.querySelector('[data-toast-action]')).toBeNull()
   })
 
+  it('breaks a word that is wider than the toast, such as a commit ID', () => {
+    showInfoToast(`Branch deleted. The branch pointed at commit ${'a'.repeat(64)}.`)
+    expect(shown[0]!.el.querySelector<HTMLElement>('.toast-message')?.style.overflowWrap).toBe('anywhere')
+  })
+
   // The button is wired onto the node that the host mounted: the host shows a
   // copy, and a copy has no listener that was added before it was made.
   it('shows a button that runs its action and dismisses the toast', async () => {
@@ -298,15 +303,15 @@ describe('showWarnToastWithLoggedCause', () => {
   // The whole reason it exists: showWarnToast renders err.message, and a
   // transport failure's message names our own plumbing.
   it('renders the caller\'s sentence, not the error\'s', () => {
-    showWarnToastWithLoggedCause('Connection to worker lost, reconnecting\u2026', new ChannelError('transport', 'channel disconnected'))
+    showWarnToastWithLoggedCause('Connection to the Worker lost, reconnecting…', new ChannelError('transport', 'channel disconnected'))
 
     expect(shown).toHaveLength(1)
-    expect(shown[0]!.el.textContent).toContain('Connection to worker lost')
+    expect(shown[0]!.el.textContent).toContain('Connection to the Worker lost')
     expect(shown[0]!.el.textContent).not.toContain('channel disconnected')
   })
 
   it('dismisses itself, because a redial is still running behind it', () => {
-    showWarnToastWithLoggedCause('Connection to worker lost, reconnecting\u2026', undefined)
+    showWarnToastWithLoggedCause('Connection to the Worker lost, reconnecting…', undefined)
 
     expect(shown[0]!.duration).toBe(3000)
   })

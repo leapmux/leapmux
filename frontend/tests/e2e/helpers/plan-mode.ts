@@ -1,9 +1,7 @@
 import type { Locator } from '@playwright/test'
 import type { ModelScript } from './modelScriptFixture'
 import type { NativeScenarioContext } from './nativeScenario'
-import { join } from 'node:path'
 import { enterPlanModeToolCall, exitPlanModeToolCall, writeToolCall } from './providerToolCalls'
-import { getGlobalState } from './server'
 import { sendMessage, waitForAgentIdle, waitForControlBanner } from './ui'
 
 // ──────────────────────────────────────────────
@@ -41,22 +39,15 @@ export function planText(testId?: string): string {
 }
 
 /**
- * The path a plan file must take for the worker to recognize it.
+ * The plan file, which Claude Code chooses for each session. It states the path
+ * only in the guidance of the plan mode, so the write captures it from there.
  *
- * `providers/claude/output.go` tracks a `Write` or `Edit` whose `file_path` sits under
- * `<HOME>/.claude/plans/`, and reads the plan title and body straight out of
- * that tool input. A plan written anywhere else records no plan file, so the
- * agent-info card shows no plan row and the tab keeps its default name. The
- * Worker of another provider records no plan file from this path.
+ * `ExitPlanMode` of Claude Code refuses to ask for the approval when this file
+ * does not exist. The Worker reads the title and the body of the plan from the
+ * input of the write, and only for a file under `<HOME>/.claude/plans/` (see
+ * `providers/claude/output.go`).
  */
-function planFilePath(testId?: string): string {
-  const home = getGlobalState().agentEnv.HOME
-  if (!home)
-    throw new Error('The run state carries no agent HOME, so no plan path can be built')
-  return join(home, '.claude', 'plans', `dummy-plan${testId
-    ? `-${testId}`
-    : ''}.md`)
-}
+const PLAN_FILE_CAPTURE = '(/\\S+?/\\.claude/plans/[\\w-]+\\.md)'
 
 /**
  * Enter plan mode and write the plan file.
@@ -78,10 +69,11 @@ export async function enterPlanMode(context: PlanModeContext, options: PlanModeO
     {
       toolCalls: [
         writeToolCall(provider, 'write-plan', {
-          path: planFilePath(options.testId),
+          path: '{{planFile}}',
           content: script.prompt(planText(options.testId)),
         }),
       ],
+      captures: { planFile: PLAN_FILE_CAPTURE },
     },
     { text: 'I am in plan mode and the plan is written.' },
   )

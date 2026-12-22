@@ -12,6 +12,7 @@ const bridgeMocks = vi.hoisted(() => ({
   checkFullDiskAccess: vi.fn(),
   restoreWindowGeometry: vi.fn(),
   connectDistributed: vi.fn(),
+  getDesktopLogFile: vi.fn(),
 }))
 
 vi.mock('~/api/platformBridge', async (importOriginal) => {
@@ -26,6 +27,7 @@ vi.mock('~/api/platformBridge', async (importOriginal) => {
       getStartupInfo: bridgeMocks.getStartupInfo,
       checkFullDiskAccess: bridgeMocks.checkFullDiskAccess,
       connectDistributed: bridgeMocks.connectDistributed,
+      getDesktopLogFile: bridgeMocks.getDesktopLogFile,
     },
   }
 })
@@ -54,6 +56,8 @@ describe('LauncherView', () => {
     bridgeMocks.restoreWindowGeometry.mockResolvedValue(undefined)
     bridgeMocks.connectDistributed.mockReset()
     bridgeMocks.connectDistributed.mockResolvedValue(undefined)
+    bridgeMocks.getDesktopLogFile.mockReset()
+    bridgeMocks.getDesktopLogFile.mockResolvedValue('/state/desktop/logs/start.log')
     localStorageClearForTests()
     applyTheme(DEFAULT_THEME_VALUE)
   })
@@ -189,6 +193,27 @@ describe('LauncherView', () => {
     expect(await screen.findByText('no such hub')).toBeInTheDocument()
     expect(onConnected).not.toHaveBeenCalled()
     expect(bridgeMocks.connectDistributed).toHaveBeenCalledExactlyOnceWith('https://hub.example')
+  })
+
+  // The log belongs to the error: a start screen without a problem shows no path.
+  it('shows the log file with an error and hides it with the error', async () => {
+    window.history.replaceState({}, '', '/')
+    bridgeMocks.connectDistributed.mockReset()
+    bridgeMocks.connectDistributed.mockRejectedValue(new Error('no such hub'))
+    render(() => <LauncherView onConnected={() => {}} />)
+    await chooseDistributed('https://hub.example')
+    expect(screen.queryByTestId('desktop-log-file')).toBeNull()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Connect' }))
+
+    expect(await screen.findByText('/state/desktop/logs/start.log')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Open Log Folder' })).toBeInTheDocument()
+
+    fireEvent.input(screen.getByLabelText('Hub URL'), {
+      target: { value: 'https://hub2.example' },
+    })
+    expect(screen.queryByText('no such hub')).toBeNull()
+    expect(screen.queryByTestId('desktop-log-file')).toBeNull()
   })
 
   it('renders Lucide icons on mode cards and an outline Full Disk Access button without emoji', async () => {

@@ -322,7 +322,7 @@ func run(ctx context.Context, cfg RunConfig, cleanup runCleanup) (result error) 
 
 	homeDir, _ := os.UserHomeDir()
 
-	wakeLockTracker := wakelock.NewActivityTracker()
+	wakeLockTracker := wakelock.NewActivityTracker(quartz.NewReal())
 	defer wakeLockTracker.Close()
 
 	hostname, _ := os.Hostname()

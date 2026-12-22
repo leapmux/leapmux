@@ -1,18 +1,20 @@
 ---
 title: "LeapMux and cmux"
-description: "Compare LeapMux with cmux, the native macOS terminal for coding agents: what each one adds, and when each one is the better choice."
+description: "Compare LeapMux with cmux, the native Mac app for terminals, agent chats, and browser tabs: platforms, remote machines, and when each one is the better choice."
 weight: 4
 ---
 
-cmux is a native macOS terminal for coding agents. It is built on the terminal engine of Ghostty, and it adds vertical tabs, notifications, split panes, and an embedded browser. LeapMux does a similar job with a different shape: it is a server and a web interface first, and it runs on macOS, Linux, and Windows.
+cmux is a native Mac app that holds terminals, agent chats, and Chromium browser tabs. LeapMux does a similar job in another way: it is a server with a web interface, and it runs on macOS, Linux, and Windows.
 
-The statements about cmux on this page describe what its site, its documentation, and its repository said on {{< compare-checked >}}.
+This page describes cmux NEXT, the version that cmux.com offers as the main download. It is in preview and changes each day. The older version is cmux classic, and it differs in several points. The statements about cmux describe what its site, its documentation, and its repository said on {{< compare-checked >}}.
 
 ## The main difference
 
-cmux is a terminal first. Each agent runs in it as it runs in any terminal, and cmux adds workspaces, notification rings, an embedded macOS WebKit browser, and a CLI around it. It has also added an early `agent-chat` view and `cmux-tui` for Linux, Windows, and web. It has no built-in git worktrees, so you script your own worktree workflow.
+cmux puts everything into one app on your Mac. Any agent runs in its own terminal. An agent that speaks the Agent Client Protocol (ACP) can also run as a chat that shows its tool calls and diffs. cmux draws a ring around each pane that needs attention. An assistant named Chief can start agents and watch them.
 
-LeapMux speaks the native protocol of each agent. It shows one chat interface with the diff of each edit, permission prompts, remote-hosted Chromium browser tabs, and versioned interactive artifacts, and it creates a git worktree for a tab when you ask for one. The machines that run agents can be anywhere, and the same interface runs in the desktop app and in any browser.
+LeapMux separates the interface from the machines. The same interface runs in the desktop app and in any browser. The agents run on your computer, on SSH hosts, or on machines behind NAT that connect out to a relay server that you host. LeapMux shows one chat interface for every agent that it supports.
+
+Both tools create Git worktrees, set up a remote machine over SSH, and show browser tabs that agents can control. In both, agents can keep running after you close the window.
 
 ## How the concepts map
 
@@ -20,28 +22,26 @@ LeapMux speaks the native protocol of each agent. It shows one chat interface wi
 
 ## Choose cmux when
 
-- You work on a Mac, and you want a native app. cmux is built with Swift and AppKit, and not with a web runtime.
-- You want each agent in its own terminal interface, unchanged, for any agent that runs in a terminal.
-- You want a colored notification ring drawn around each terminal pane that needs attention. LeapMux highlights tabs that need attention in the sidebar's **Needs attention** list and cycles through them with a keyboard shortcut (`⇧⌘A` / `Ctrl+Shift+A`).
-- You want an embedded macOS WebKit browser that imports cookies and logins directly from your existing desktop browsers. LeapMux runs remote-hosted Chromium browser tabs that work from any browser or remote machine, without importing your local browser profile.
-- You want the vendor to host the machines that run your agents. cmux sells Cloud VMs, and LeapMux hosts nothing.
+- You work on a Mac, and you want a native app. cmux is written in Swift on a Rust core, and it reads your Ghostty configuration.
+- You want browser tabs on your Mac with Chrome extensions and with the cookies of your own Chrome. LeapMux runs its browser on the machine of the agent, and it imports no cookies.
+- You want to see at once which pane needs you. cmux draws a ring around it. LeapMux puts a dot on the tab, and the left sidebar lists the tabs that wait for you.
+- You want the vendor to host the machines that run your agents. cmux sells cloud machines, and LeapMux hosts nothing.
+- You want an iPhone app. The app of cmux is in beta. LeapMux has no phone app, and it works in the browser of a phone.
+- You need an open-source license. The cmux app uses GPL 3.0 or later. LeapMux is [source-available](/docs/reference/legal/).
 
 ## Choose LeapMux when
 
-- You work on Linux or Windows, or you want the full graphical workspace in a browser. The cmux desktop app runs on macOS only; `cmux-tui` adds Linux, Windows, and a web frontend.
-- You want to self-host the relay server for personal or internal company use without a commercial license. cmux's server and relay components use BUSL 1.1, which requires a commercial license for production self-hosting; LeapMux's FSL-1.1-ALv2 permits free internal self-hosting and converts to Apache 2.0 after two years.
-- You want one chat interface for {{< agent-provider-count >}} agents, with diffs, permission prompts, versioned interactive artifacts, and a support matrix that an automated test suite produces.
-- You want each agent in its own git worktree without a script.
-- Your agents run on machines that you own behind NAT, and you want post-quantum end-to-end encryption and multi-user accounts on one relay server.
+- You work on Linux or Windows, or you want the full interface in a browser. The cmux app needs a Mac. The terminal program `cmux-tui` runs on macOS and Linux and has a web frontend. The site of cmux also lists Windows, but we found no Windows build of it.
+- Your agents run on a machine behind NAT, and you want to reach it from any browser through a relay that you host. The cmux app reaches your machines over SSH or Tailscale. The separate program `cmux-tui` can also use Iroh, or an encrypted relay that you build and host.
+- You want to host every server part without a commercial license. Most of the server software of cmux uses BUSL 1.1, which requires one for production use, also when you host it yourself. LeapMux allows internal use in a company.
+- You want several people on one server, each with their own sign-in and private workspaces.
+- You want approvals to be on for a new agent. A new chat in cmux starts with full access, and one setting changes that. LeapMux never turns approvals off by itself, but [a few agents](/docs/agents/permissions/#what-a-new-agent-can-do), such as Pi, never ask.
+- You want to know what works for each of the {{< agent-provider-count >}} supported agents before you start. A passing end-to-end test backs each cell of the [Agent Feature Matrix](/docs/reference/agent-feature-matrix/).
 
 ## Use both
 
-The `leapmux` command-line client also works outside LeapMux, after you sign in once. You can therefore keep cmux as your terminal on a Mac, and run `leapmux` commands in a cmux pane to start and control agents on your LeapMux machines. See the [CLI Guide](/docs/using/cli-guide/).
+Keep cmux as your terminal, and use the `leapmux` command in a cmux pane to start and control agents on your LeapMux machines. The command works in any terminal. [Use the Command Line](/docs/cli/cli-guide/) shows how to install it and sign in.
 
 ## Move from cmux
 
-1. Let LeapMux create your worktrees. Pick **Create new worktree** in the **Agent launcher** in place of a custom command in `cmux.json`.
-2. Resume a conversation that you started in cmux. Open the **Agent launcher**, pick the same directory and agent, and select the conversation under **Resume an existing session**.
-3. Replace `cmux send` scripts with `leapmux` commands such as `leapmux agent send --wait`.
-
-See [Migrating to LeapMux](/docs/recipes/migrating/) for each step in detail.
+LeapMux opens the worktrees of cmux as they are, because they are ordinary Git worktrees. [Move from tmux or Another Tool](/docs/getting-started/migrating/) has the steps.

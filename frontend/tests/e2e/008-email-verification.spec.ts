@@ -130,11 +130,11 @@ test.describe('the account panel on an unverified address', () => {
     await withCaptureSmtp(leapmuxServer, async () => {
       const prefs = await openPreferencesAs(page, cookie, 'account')
 
-      await expect(prefs.getByRole('link', { name: 'Enter the code' })).toBeVisible()
+      await expect(prefs.getByRole('link', { name: 'Enter the Code' })).toBeVisible()
       await expect(prefs.getByRole('button', { name: 'Resend Code' })).toBeVisible()
       // The app's error boundary, which the crash rendered in place of
       // everything else.
-      await expect(page.getByRole('heading', { name: 'Uncaught Error' })).toHaveCount(0)
+      await expect(page.getByRole('heading', { name: 'Uncaught error' })).toHaveCount(0)
     })
   })
 })

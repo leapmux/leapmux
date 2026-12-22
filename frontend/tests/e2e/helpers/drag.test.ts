@@ -72,6 +72,38 @@ describe('mouseDragOnto', () => {
     ])
   })
 
+  it('follows a target element that moves under the held drag, and releases on its last place', async () => {
+    const log: string[] = []
+    // Each read of the box takes the next place. The last one repeats, as an element that stays in place does.
+    const places = [100, 180, 180]
+    const target = {
+      get box() {
+        return {
+          x: 0,
+          y: places.length > 1
+            ? places.shift()!
+            : places[0]!,
+          width: 40,
+          height: 20,
+        }
+      },
+    } as unknown as Locator
+    await mouseDragOnto(recordingPage(log), {
+      from: { x: 300, y: 10 },
+      to: target,
+    })
+    expect(log).toEqual([
+      'move 300,10',
+      'down',
+      'move 308,30',
+      'move 20,110 in 12',
+      'frames',
+      'move 20,190 in 12',
+      'frames',
+      'up',
+    ])
+  })
+
   it('uses the step count of the caller', async () => {
     const log: string[] = []
     await mouseDragOnto(recordingPage(log), {

@@ -408,13 +408,13 @@ test.describe('desktop Solo stop confirmation', () => {
     })
   })
 
-  test('confirms Switch mode when solo work is active before calling switch_mode', async ({ page }) => {
+  test('confirms Switch Mode when solo work is active before calling switch_mode', async ({ page }) => {
     await page.getByTestId('app-menu-trigger').click()
     await page.getByRole('menuitem', { name: 'Switch Mode…' }).click()
 
     const dialog = page.getByTestId('local-stop-confirm-dialog')
     await expect(dialog).toBeVisible()
-    await expect(dialog.getByRole('heading', { name: 'Switch mode' })).toBeVisible()
+    await expect(dialog.getByRole('heading', { name: 'Switch Mode' })).toBeVisible()
     await expect(dialog).toContainText('Switching mode stops work in 2 tabs:')
 
     // Cancelling leaves no fade overlay and skips switch_mode.
@@ -893,7 +893,7 @@ test.describe('desktop Distributed local worker', () => {
         const row = workers.locator(`[data-worker-id="${cssAttributeValue(workerId)}"]:visible`)
         await row.hover()
         await row.locator('button[aria-expanded]').click()
-        await expect(row).toContainText('Restart Desktop')
+        await expect(row).toContainText('Restart LeapMux Desktop')
         await expect(row.getByTestId('worker-menu-restart')).toBeDisabled()
         return row.getByTestId('worker-menu-stop')
       }
@@ -1003,7 +1003,7 @@ test.describe('desktop Distributed local worker', () => {
     await expect(retry).toHaveAttribute('aria-disabled', 'false')
     await retry.click()
     await expect.poll(async () => (await readDistributedHarnessState(page)).wakeCalls).toEqual([wake, wake])
-    await expect(section.getByText('Reconnecting...', { exact: true })).toBeVisible()
+    await expect(section.getByText('Reconnecting…', { exact: true })).toBeVisible()
     await testInfo.attach('local-reconnecting', { body: await section.screenshot(), contentType: 'image/png' })
     await emitDistributedLocalWorkerStatus(page, { ...reconnecting, state: 'connected' })
     await expect(retry).toHaveCount(0)
@@ -1072,7 +1072,7 @@ test.describe('desktop Distributed local worker', () => {
     await toggle.click()
     const confirmDialog = page.getByTestId('local-stop-confirm-dialog')
     await expect(confirmDialog).toBeVisible()
-    await expect(confirmDialog.getByRole('heading', { name: 'Stop local worker' })).toBeVisible()
+    await expect(confirmDialog.getByRole('heading', { name: 'Stop Local Worker' })).toBeVisible()
     await expect(confirmDialog).toContainText('Stopping the local Worker stops work in 2 tabs:')
     await confirmDialog.getByTestId('local-stop-confirm-cancel').click()
     await expect(confirmDialog).not.toBeVisible()
@@ -1185,7 +1185,7 @@ test.describe('desktop Distributed local worker', () => {
     await page.getByTestId('app-menu-trigger').click()
     await page.getByRole('menuitem', { name: 'Log Out' }).click()
     await expect(confirmDialog).toBeVisible()
-    await expect(confirmDialog.getByRole('heading', { name: 'Sign out' })).toBeVisible()
+    await expect(confirmDialog.getByRole('heading', { name: 'Sign Out' })).toBeVisible()
     await expect(confirmDialog).toContainText('Signing out stops work in 2 tabs:')
     await confirmDialog.getByTestId('local-stop-confirm-cancel').click()
     await expect(confirmDialog).not.toBeVisible()

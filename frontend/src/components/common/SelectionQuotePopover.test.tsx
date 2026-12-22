@@ -135,6 +135,20 @@ describe('selection quote popover', () => {
       window.getSelection()?.removeAllRanges()
     })
 
+    // The toolbar can reach over another tile or the sidebar, and a `z-index` inside a tile ends at the tile.
+    it('shows the toolbar in the top layer', () => {
+      render(() => (
+        <SelectionQuotePopover destination={destination(vi.fn())}>
+          <p data-testid="selectable">{TEXT}</p>
+        </SelectionQuotePopover>
+      ))
+      withLayout(screen.getByTestId('selectable').firstChild as Text)
+      doubleTap(screen.getByTestId('selectable'), 6)
+      const toolbar = screen.getByTestId('quote-selection-popover')
+      expect(toolbar).toHaveAttribute('popover', 'manual')
+      expect(toolbar.matches(':popover-open')).toBe(true)
+    })
+
     it('selects a word and offers to copy or quote it', () => {
       render(() => (
         <SelectionQuotePopover destination={destination(vi.fn())}>
@@ -215,7 +229,7 @@ describe('selection quote popover', () => {
       const paragraph = screen.getByTestId('selectable')
       withLayout(paragraph.firstChild as Text)
       doubleTap(paragraph, TEXT.indexOf('brown') + 2)
-      fireEvent.click(screen.getByRole('button', { name: 'Paste into chat → Review agent' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Paste into Chat → Review agent' }))
       expect(insert).toHaveBeenCalledWith('brown')
     })
 
@@ -386,7 +400,7 @@ describe('selection quote popover', () => {
       doubleTap(paragraph, TEXT.indexOf('brown') + 2)
       expect(screen.getByRole('button', { name: 'Copy' })).toBeEnabled()
       expect(screen.getByRole('button', { name: 'Quote' })).toBeDisabled()
-      expect(screen.getByRole('button', { name: 'Paste into chat' })).toBeDisabled()
+      expect(screen.getByRole('button', { name: 'Paste into Chat' })).toBeDisabled()
     })
 
     it('preserves the caret placed in the composer by the quote action', () => {

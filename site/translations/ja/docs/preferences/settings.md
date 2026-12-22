@@ -1,0 +1,250 @@
+---
+title: "環境設定"
+description: "LeapMuxのPreferencesダイアログにあるすべての設定について、機能、デフォルト値、アカウント全体に適用されるか1台のデバイスだけに適用されるかを説明します。"
+type: docs
+weight: 1
+llms_full: false
+source_blob: a02f06580df67fd1e833a82aa34612622884eef6
+---
+
+LeapMuxの個人用の設定は、すべて**Preferences**ダイアログにあります。このページでは、設定を変更する方法を説明し、続いて、各設定とそのデフォルト値を示します。
+
+## 環境設定を開いて設定を探す {#open-preferences-and-find-a-setting}
+
+1. `⌘,` / `Ctrl+,`を押します。左上の**Menu**ボタン（☰）をクリックし、**Preferences…**\ を選択して開くこともできます。
+2. 左側でカテゴリーを選択します。すべてのカテゴリーを検索するには、`/`を押し、`font`などの単語を入力します。
+3. 設定を変更します。LeapMuxは、変更をすぐに適用します。**Save Profile**などの独自のボタンがあるフォームでは、そのボタンをクリックするまで、変更は適用されません。
+
+{{< screenshot src="preferences-dialog" alt="左側に検索ボックスとカテゴリーの一覧、右側にAppearanceの設定が表示されたPreferencesダイアログ。各設定の名前の横にAccount defaultメニューがある画面" caption="各設定の横にあるメニューは、値が適用される範囲を示します。" >}}
+
+## すべてのデバイスで同じ値を使うか、このデバイスだけ別の値にする {#use-one-value-everywhere-or-another-value-on-this-device}
+
+LeapMuxは、ほとんどの設定を、次の2つの場所のいずれかに保存します。以下の表では、「適用範囲」列にその場所を示します。
+
+- **アカウント:** LeapMuxは、値をアカウントに保存します。値は、サインインしたすべてのブラウザーとデスクトップアプリに適用されます。
+- **このデバイス:** LeapMuxは、値をこのブラウザー、またはこのコンピューターのLeapMux Desktopに保存します。この値は、ほかのデバイスからは見えません。
+
+[使用量（Usage）](#usage)の最後の2つの設定は異なります。ダイアログでは横に**This device**と表示されますが、LeapMuxは、これらの設定をマシンに保存します。
+
+アカウントの設定でも、1台のデバイスだけで別の値を使用できます。
+
+1. 設定の横にある**Account default**をクリックします。
+2. **Override on This Device**を選択します。
+3. 値を変更します。
+
+設定に、**Overridden on this device**と表示されます。アカウントの値をもう一度使用するには、設定の下にある**Reset**をクリックしてください。
+
+**Account**、**Apps**、**Keyboard Shortcuts**の各カテゴリーは、常にアカウント全体に適用されます。1台のデバイスだけで上書きすることはできません。
+
+ブラウザーのサイトデータを削除すると、そのデバイスの値も削除されます。アカウントの値は残ります。
+
+## アカウントとアプリ（Account、Apps） {#account-and-apps}
+
+**Account**には、プロフィール、メールアドレス、パスワード、パスキーがあります。**Apps**には、アカウントを使用できるプログラムが表示されます。どちらについても、「[アカウントと接続済みアプリ](/docs/preferences/account/)」を参照してください。
+
+## 外観（Appearance） {#appearance}
+
+| 設定 | 適用範囲 | デフォルト | 機能 |
+| --- | --- | --- | --- |
+| **Theme** | アカウント | **Default**、**System** | アプリの配色と、表示モード（ライト、ダーク、またはシステムに従う）を設定します。 |
+| **Terminal theme** | アカウント | **Default (Dimidium)**、**Dark** | ターミナルの配色を設定します。**Match UI**は、アプリのテーマに従います。 |
+| **Syntax theme** | アカウント | **Match UI** | チャット、差分、ファイルにあるコードの配色を設定します。 |
+| **Diff view** | アカウント | **Unified** | チャットと、開いたファイルのタブで、差分を1列（**Unified**）または2列（**Side by side**）で表示します。すでに開いているファイルのタブの表示形式は変わりません。 |
+| **Custom UI fonts** | アカウント | オフ | アプリに、自分で選んだフォントを使用します。 |
+| **UI font stack** | アカウント | 空 | そのフォントの一覧です。**Custom UI fonts**がオンのときに表示されます。 |
+| **Custom monospace fonts** | アカウント | オフ | ターミナルとコードに、自分で選んだフォントを使用します。 |
+| **Monospace font stack** | アカウント | 空 | そのフォントの一覧です。**Custom monospace fonts**がオンのときに表示されます。 |
+
+LeapMuxは、一覧のフォントのうち、デバイスにある最初のフォントを使用します。一覧での位置を変更するにはフォントをドラッグし、名前を編集するにはフォントをダブルクリックしてください。1つの一覧に追加できるフォントは、最大32個です。
+
+自分で選んだ等幅フォントの次に、LeapMuxは、同梱の**Hack NF**フォントを試します。そのため、Nerd Fontのアイコンは、セットアップをしなくても正しく表示されます。
+
+## 通知（Notifications） {#notifications}
+
+| 設定 | 適用範囲 | デフォルト | 機能 |
+| --- | --- | --- | --- |
+| **Turn-end sound** | アカウント | **Ding dong** | エージェントがターンを完了したとき、回答を待つとき、または終了したときに、音を鳴らします。 |
+| **Turn-end volume** | アカウント | 100% | その音の音量を設定します。 |
+| **Desktop notifications** | このデバイス | オフ | オペレーティングシステムの通知を表示します。オンにすると、LeapMuxが許可を求めます。 |
+
+音は、毎回鳴るわけではありません。
+
+- 音を鳴らすのは、最後に使用したウィンドウだけです。ほかのデバイスでは鳴りません。
+- 音が鳴るのは、最大で1分に1回です。
+- エージェントがツールを使用しなかったターンでは、音は鳴りません。サブエージェントと子タブでも、音は鳴りません。
+
+**Desktop notifications**がオンの場合、次の2つが通知として表示されます。
+
+- ターミナルのアラート（OSC 9、777、または99）は、そのターミナルが画面に表示されていないときに通知されます。ターミナルのベルは通知されません。
+- `leapmux notify`コマンドのメッセージは、LeapMuxのウィンドウが隠れている間に通知されます。
+
+この設定がオフの場合、LeapMuxは、これらのメッセージを自身のウィンドウに表示します。LeapMuxはプッシュ通知を送信しないため、スマートフォンでLeapMuxを閉じている間は、そのスマートフォンに何も表示されません。
+
+## チャットとcomposer（Chat & Composer） {#chat--composer}
+
+composerは、チャットの下にあるメッセージ入力欄です。
+
+| 設定 | 適用範囲 | デフォルト | 機能 |
+| --- | --- | --- | --- |
+| **Expand agent thoughts** | アカウント | オン | エージェントの思考を、折りたたまずに、開いた状態で表示します。 |
+| **Show hidden messages** | アカウント | オフ | LeapMuxが通常は表示しない内部メッセージを表示します。 |
+| **Enter key behavior** | このデバイス | `⌘Enter` / `Ctrl+Enter`で送信 | メッセージを送信するキーを選択します。 |
+| **Send and steer** | アカウント | オン | メッセージを、キューではなく、実行中のターンに送ります。 |
+| **Composer status bar** | アカウント | オン | Composerの下に、ブランチ、モデル、推論強度、モードを表示します。 |
+
+選択した設定ごとの各キーの機能については、「[キーボードショートカット](/docs/preferences/keyboard-shortcuts/#send-a-message)」を参照してください。
+
+これらの設定は、実際に使用する場所でも変更できます。
+
+- **Expand Agent Thoughts**と**Show Hidden Messages**は、タブバーにあります。新しいタブを開くボタンの横にある矢印（**More Options**）をクリックし、**Advanced**の下を確認してください。
+- ほかの3つは、composerの\ **+**\ メニューにあります。このメニューでは、**Enter key behavior**は、macOSでは**Send with ⌘⏎**、WindowsとLinuxでは**Send with Ctrl+⏎**\ と表示されます。**Composer status bar**は、**Show Status Bar**と表示されます。
+
+## 開発者ツール（Developer Tools） {#developer-tools}
+
+このカテゴリーでは、自分の各マシンに次の2つをインストールします。
+
+- **Terminal:** 自分のターミナルで使用する、`leapmux`コマンドとシェルの補完です。LeapMuxのターミナルでは、このスイッチがオフでもコマンドを使用できます。
+- **Coding agents:** エージェントにLeapMuxの使い方を教える、[Agent Skills](/docs/cli/agent-skills/)です。LeapMuxのタブでも、自分のターミナルでも機能します。
+
+**Developer Tools**の横にある点は、マシンに修復が必要なものがあることを示します。カテゴリーを開いて確認してください。セットアップと修復については、「[開発者ツールをセットアップする](/docs/cli/developer-tools/)」を参照してください。
+
+## ターミナル（Terminal） {#terminal}
+
+| 設定 | 適用範囲 | デフォルト | 機能 |
+| --- | --- | --- | --- |
+| **Terminal font size** | アカウント | 14 px | すべてのターミナルの文字サイズを、6～100 pxの範囲で設定します。 |
+| **Terminal background opacity** | アカウント | 0.9 | 背景の不透明度を、0.05～1の範囲で設定します。文字は不透明のままです。 |
+| **Quake terminal position** | アカウント | **Top** | Quakeターミナルをどの端から開くかを設定します。 |
+| **Quake terminal size** | アカウント | 65% | Quakeターミナルが中央の領域を覆う割合を、20%～100%の範囲で設定します。 |
+| **Quake terminal animation** | アカウント | 200 ms | 開閉にかかる時間を、0～2000 msの範囲で設定します。 |
+| **Terminal renderer** | このデバイス | **Auto** | アプリがターミナルの文字を描画する方法を選択します。グラフィックプロセッサーを使用する方法（**WebGL**）と、ページのテキストとして描画する方法（**DOM**）があります。 |
+
+[Quakeターミナル](/docs/workspace/terminals/)は、``⌃` `` / ``Ctrl+` ``で、どのタブの上にも開閉できるシェルです。システムで視覚効果を減らすように設定している場合は、アニメーションなしで開きます。
+
+**Auto**は、WebGLを使用します。ただし、LinuxのLeapMux Desktopでは、DOMを使用します。変更は、ターミナルを開くときに適用されます。すでに開いているターミナルに適用するには、ページを再読み込みしてください。
+
+## デスクトップ（Desktop） {#desktop}
+
+このカテゴリーは、LeapMux Desktopだけに表示されます。
+
+| 設定 | 適用範囲 | デフォルト | 機能 |
+| --- | --- | --- | --- |
+| **Menu bar icon**（macOS）、**Tray icon**（WindowsとLinux） | アカウント | オフ | アイコンを表示し、ウィンドウが開いていないときもLeapMuxを使用できる状態に保ちます。 |
+| **When you close the window** | アカウント | **Hide to the menu bar**または**Hide to the tray** | ウィンドウを隠すか、LeapMuxを終了します。アイコンがオンのときに表示されます。 |
+| **When you minimize the window** | アカウント | **Keep in the Dock**または**Keep in the taskbar** | ウィンドウの移動先を選択します。アイコンがオンのときに表示されます。 |
+| **Start at login** | アカウント | オフ | コンピューターにログインしたときに、LeapMuxを起動します。 |
+| **Window at login** | アカウント | **Show the window** | ログイン時の自動起動で、ウィンドウを表示するか、隠すかを設定します。アイコンがない場合、隠したウィンドウは、最小化された状態で起動します。**Start at login**がオンのときに表示されます。 |
+| **Run local Worker on this device** | このデバイス | オフ | リモートのHubを使用している間、このコンピューターでエージェントとターミナルを実行します。Distributedモードだけに表示されます。 |
+| **Interactive SSH authentication** | このデバイス | オン | LeapMuxが、パスフレーズ、パスワード、セキュリティキーを求めることを許可します。 |
+
+{{< callout type="warning" >}}
+アイコンがオフの間にウィンドウを閉じると、LeapMuxが終了します。その場合、LeapMux Desktopがこのコンピューターで実行しているエージェントとターミナルも停止します。「[停止する条件と動き続ける条件](/docs/machines/keep-agents-running/)」を参照してください。
+{{< /callout >}}
+
+### リモートのHubを使用しながら、このコンピューターでエージェントを実行する {#run-agents-on-this-computer-while-you-use-a-remote-hub}
+
+Workerは、マシンでエージェントとターミナルを実行するプログラムです。Distributedモードでは、LeapMux Desktopは別のマシンのHubに接続し、自身ではエージェントを実行しません。このコンピューターも使用するには、次の手順に従ってください。
+
+1. **Preferences → Desktop**を開きます。
+2. **Run local Worker on this device**をオンにします。
+3. macOSで、LeapMuxがフルディスクアクセスを求めた場合は、**Open Settings**をクリックし、アクセスを許可します。LeapMuxが保護されたフォルダーを読み取るには、この許可が必要です。その後、LeapMux Desktopを終了し、もう一度開きます。
+
+Workerが接続されたかどうかは、スイッチの横の状態表示でわかります。接続されると、このコンピューターが、サイドバーの**Workers**セクションに表示されます。
+
+ローカルのWorkerは、スイッチをオフにしたとき、サインアウトしたとき、モードを切り替えたとき、またはLeapMux Desktopを終了したときに停止します。エージェントまたはターミナルがまだ動作している場合は、LeapMuxが先に確認を求めます。Workerのメニューにある**Stop Worker…**\ も、スイッチをオフにします。
+
+### LeapMuxがSSH鍵のロックを解除しておく時間を選ぶ {#choose-how-long-leapmux-keeps-an-ssh-key-unlocked}
+
+これらの設定は、**Interactive SSH authentication**に属します。このコンピューターから[SSHでマシンを追加する](/docs/machines/ssh-hosts/)ときに適用されます。
+
+| 設定 | 適用範囲 | デフォルト | 機能 |
+| --- | --- | --- | --- |
+| **Idle timeout** | このデバイス | 4時間 | この時間、接続中のどのマシンでも使用されなかった鍵をロックします。15分、1時間、4時間、またはLeapMuxを終了するまでを選択できます。 |
+| **Maximum key lifetime** | このデバイス | 12時間 | マシンが使用している場合でも、この時間が経過すると鍵をロックします。4時間、8時間、12時間、またはLeapMuxを終了するまでを選択できます。 |
+| **Lock on sleep or screen lock** | このデバイス | オフ | コンピューターがスリープしたとき、または画面がロックされたときに、すべての鍵をロックします。 |
+
+入力したパスワードにも、同じルールが適用されます。鍵がロックされても、接続中のマシンは接続されたままです。LeapMuxは、次に接続するときに、もう一度入力を求めます。
+
+**Lock Now**は、すべての鍵をすぐにロックします。オペレーティングシステムのパスワードストアに保存したパスワードは削除しません。
+
+LeapMuxがパスフレーズまたはパスワードの入力を求めるダイアログを使うには、OpenSSH 8.5以降が必要です。**Diagnostics**には、LeapMuxが見つけたバージョンが表示されます。
+
+## ファイルとアプリケーション（Files & Applications） {#files--applications}
+
+| 設定 | 適用範囲 | デフォルト | 機能 |
+| --- | --- | --- | --- |
+| **Preferred application** | このデバイス | 空 | フォルダーを開くエディターまたはファイルマネージャーを設定します。LeapMux Desktop専用です。 |
+| **Reveal after download** | このデバイス | オン | ダウンロードしたファイルを、ファイルマネージャーに表示します。LeapMux Desktop専用です。 |
+| **Hidden files in directory picker** | アカウント | オン | フォルダーを選択するときに、ドットで始まるファイルを表示します。 |
+
+### フォルダーをエディターで開く {#open-a-folder-in-your-editor}
+
+1. タイトルバーの**Open In…**\ をクリックします。
+2. アプリケーションを選択します。LeapMuxは、現在のタブのフォルダーをそのアプリケーションで開き、選択した内容を**Preferred application**として記憶します。
+
+それ以降、ボタンにはそのアプリケーションの名前が表示されます。現在のタブのフォルダーを開くには、ボタンをクリックするか、`⇧⌘E` / `Ctrl+Shift+E`を押してください。
+
+- 別のアプリケーションを使用するには、ボタンの横にある矢印をクリックし、アプリケーションを選択してください。
+- アプリケーションをインストールした後は、同じメニューの**Refresh App List**をクリックしてください。
+- アプリケーションを選択する前にショートカットを押すと、LeapMuxは、最初に見つけたエディターを使用します。
+- **Preferred application**フィールドには、`vscode`などのIDを指定します。
+
+タブは、このコンピューターで動作している必要があります。LeapMux Desktopは、別のマシンのフォルダーを開けません。
+
+## 使用量（Usage） {#usage}
+
+これらの設定は、サイドバーの**Usage**セクションと、Usageタブに適用されます。数値については、「[使用量と上限](/docs/agents/usage/)」を参照してください。
+
+| 設定 | 適用範囲 | デフォルト | 機能 |
+| --- | --- | --- | --- |
+| **Usage section in the sidebar** | このデバイス | オン | サイドバーに**Usage**セクションを表示します。 |
+| **Quota pace mode** | このデバイス | **Workday (Mon–Fri)** | 上限に対する使用量を、平日だけ、またはすべての曜日で均等に使用した場合のペースと比較します。 |
+| **Redact account identifiers** | このデバイス | オフ | Usageのビューとエクスポートで、メールアドレス、組織、フォルダー名を隠します。 |
+| **Worker history retention & local CLI scanning** | 1台のマシン | 92日間、読み取りなし | マシンが使用履歴を保持する期間と、どのエージェントの履歴を読み取るかを設定します。 |
+| **Model pricing overrides** | オンラインのマシン | なし | モデルの価格を、100万トークンあたりの米ドルで独自に設定するか、別のモデルの価格を使用します。 |
+
+マシンの履歴の設定を変更するには、次の手順に従ってください。
+
+1. マシンを選択します。
+2. 日数を入力します。`0`を入力すると、履歴は無期限に保持されます。
+3. エージェント自体の履歴をLeapMuxが読み取ることを許可する場合は、そのエージェントを選択します。選択すると、LeapMuxは、LeapMuxの外で行った作業も集計します。
+4. **Save Worker**をクリックします。すべてのマシンで同じ値を使用するには、代わりに**Apply to All Online Workers**をクリックします。
+
+オフラインのマシンには、変更が適用されません。LeapMuxは、スキップしたマシンを通知します。
+
+## キーボードショートカット（Keyboard Shortcuts） {#keyboard-shortcuts}
+
+このカテゴリーでは、LeapMuxのコマンドのキーを変更します。デフォルトのキーと変更の手順については、「[キーボードショートカット](/docs/preferences/keyboard-shortcuts/)」を参照してください。
+
+## 詳細設定（Advanced） {#advanced}
+
+| 設定 | 適用範囲 | デフォルト | 機能 |
+| --- | --- | --- | --- |
+| **Debug logging** | アカウント | オフ | ブラウザーまたはLeapMux Desktopのコンソールに、詳細なメッセージを書き込みます。 |
+| **Trusted Worker keys** | このデバイス | 空 | このデバイスが鍵を信頼しているマシンを、各鍵のSHA-256の値とともに一覧表示します。 |
+| **Reset all browser overrides** | このデバイス | なし | このデバイスで上書きした値を削除し、このブラウザーまたはアプリの設定をデフォルトに戻します。 |
+
+**Trusted Worker keys**から鍵を削除するのは、鍵が変更された理由がわかっている場合だけにしてください。「[自分のマシン（Worker）](/docs/machines/workers/)」を参照してください。
+
+**Reset Overrides**は、次の値を変更しません。
+
+- アカウントの値
+- 信頼済みの鍵
+- LeapMux Desktopの**Run local Worker on this device**と**Interactive SSH authentication**
+- LeapMuxがマシンに保存する値
+
+## 管理（Administration） {#administration}
+
+**Administration**の各カテゴリーは、Hub（LeapMuxのサーバー部分）の設定を、Hubを使用する全員に対して変更します。これらのカテゴリーは、管理者だけに表示されます。
+
+- **SoloモードのLeapMux Desktop:** 自分が管理者であり、カテゴリーのロックは常に解除されています。
+- **Webブラウザー、または別のマシンのHub:** **Unlock Administration…**\ をクリックし、本人確認をしてください。確認の有効期間が終わると、LeapMuxがカテゴリーを再びロックします。`leapmux up`を使用している場合は、自分が管理者です。
+
+必要なカテゴリーは、目的によって異なります。
+
+- スマートフォンでLeapMuxを開く場合に必要なのは、**Network Access**だけです。「[スマートフォンや別のコンピューターで使う](/docs/machines/phone-and-other-devices/)」を参照してください。
+- ほかのすべてのカテゴリーについては、「[設定](/docs/self-hosting/configuration/)」を参照してください。
+
+## スクリプトから設定を変更する {#change-a-setting-from-a-script}
+
+`leapmux settings list`は、アカウントの設定を出力します。`leapmux settings set <key> <value>`は、1つの設定を変更します。これらのコマンドの一覧については、[コマンドリファレンス](/docs/reference/commands/auth-and-session/)を参照してください。このデバイスに適用される設定は、コマンドでは操作できません。

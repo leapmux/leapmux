@@ -35,7 +35,7 @@ func NewPinStore(hubURL string) (*PinStore, error) {
 		Path:             filepath.Join(dir, host, "pins.json"),
 		DirMode:          0o755,
 		FileMode:         0o644,
-		MismatchHintTmpl: "a worker keeps its keys while it stays registered. Compare the presented fingerprint with the one the worker logs at startup before clearing the pin with `leapmux worker pins remove %s`",
+		MismatchHintTmpl: "a Worker keeps its keys while it stays registered. Compare the presented fingerprint with the one the Worker logs at startup before clearing the pin with `leapmux worker pins remove %s`",
 	})
 	if err != nil {
 		return nil, err

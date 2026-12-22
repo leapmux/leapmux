@@ -22,10 +22,11 @@ vi.mock('~/components/common/Toast', () => ({
 
 const query = vi.mocked(workerGit.getBranchDeletionStatus)
 const repo = { workerId: 'worker', gitToplevel: '/repo' }
+const COMMIT = '4f0c2a7b9d1e6f3a5c8b0d2e4f6a8c1b3d5e7f90'
 const completed = create(GetBranchDeletionStatusResponseSchema, {
   outcome: {
     case: 'result',
-    value: { checkedOutBranch: 'keep' },
+    value: { checkedOutBranch: 'keep', deletedCommit: COMMIT },
   },
 })
 
@@ -69,7 +70,13 @@ describe('branch deletion recovery', () => {
     expect(refresh).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(5000)
     expect(refresh).toHaveBeenCalledExactlyOnceWith('worker', '/repo')
-    expect(showInfoToast).toHaveBeenCalledOnce()
+    expect(showInfoToast).toHaveBeenCalledExactlyOnceWith(
+      `Branch deleted in /repo. The branch pointed at commit ${COMMIT}.`,
+      {
+        label: 'Copy Commit ID',
+        run: expect.any(Function),
+      },
+    )
     setConnected(false)
     setConnected(true)
     expect(query).toHaveBeenCalledTimes(2)

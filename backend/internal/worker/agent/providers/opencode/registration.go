@@ -21,7 +21,7 @@ func fallbackOpenCodePrimaryAgents() []*leapmuxv1.AvailableOption {
 	}
 }
 
-var opencodeStaticOptionGroups = append(acp.StaticSecondaryGroup(acp.ModeChannelPrimaryAgent, fallbackOpenCodePrimaryAgents()), AutoApproveGroup)
+var opencodeStaticOptionGroups = append(acp.StaticSecondaryGroup(acp.ModeChannelPrimaryAgent, fallbackOpenCodePrimaryAgents()), permissionsGroup)
 
 // opencodeLocator finds the OpenCode CLI on the user's PATH.
 var opencodeLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE]...)
@@ -42,7 +42,7 @@ func Registration() agent.Registration {
 		EnvEffortKey:        "LEAPMUX_OPENCODE_DEFAULT_EFFORT",
 		AdditionalOptionIDs: []string{agent.OptionIDEffort},
 		PermissionPresets: agent.PermissionPresets{
-			agent.PermissionPresetBypass: {contracts.OpenCodeNativeOptionAutoApprove: "true"},
+			agent.PermissionPresetBypass: {contracts.OpenCodeNativeOptionPermissions: contracts.OpenCodeNativePermissionModeAutoApprove},
 		},
 	}
 }

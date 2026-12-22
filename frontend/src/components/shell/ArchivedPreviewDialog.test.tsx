@@ -15,6 +15,13 @@ import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
 import { ArchivedPreviewDialog } from './ArchivedPreviewDialog'
 
 const capturedFileViewerProps: Array<Parameters<typeof FileViewer>[0]> = []
+const preferences = vi.hoisted(() => ({ diffView: 'unified' }))
+
+vi.mock('~/context/PreferencesContext', () => ({
+  usePreferences: () => ({
+    diffView: () => preferences.diffView,
+  }),
+}))
 
 vi.mock('~/components/fileviewer/FileViewer', () => ({
   FileViewer: (props: Parameters<typeof FileViewer>[0]) => {
@@ -39,6 +46,7 @@ vi.mock('~/components/chat/ChatImageViewer', () => ({
 }))
 
 afterEach(() => {
+  preferences.diffView = 'unified'
   capturedFileViewerProps.length = 0
   vi.restoreAllMocks()
 })
@@ -80,6 +88,25 @@ describe('ArchivedPreviewDialog', () => {
       fileViewMode: 'unified-diff',
       fileDiffBase: 'head-vs-staged',
     })
+  })
+
+  it('opens a diff in the preferred layout', () => {
+    preferences.diffView = 'split'
+    render(() => (
+      <ArchivedPreviewDialog
+        preview={{
+          kind: 'file',
+          workerId: 'w-1',
+          workspaceId: 'ws-arch',
+          filePath: '/repo/src/main.ts',
+          workingDir: '/repo',
+          openSource: 'changed',
+        }}
+        onClose={vi.fn()}
+      />
+    ))
+
+    expect(capturedFileViewerProps[0]).toMatchObject({ fileViewMode: 'split-diff', fileDiffBase: 'head-vs-working' })
   })
 
   it('renders ChatImageViewer for transcript images in an archived workspace', () => {

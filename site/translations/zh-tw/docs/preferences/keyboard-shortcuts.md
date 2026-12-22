@@ -1,0 +1,293 @@
+---
+title: "鍵盤快速鍵"
+description: "LeapMux 在 macOS、Windows 與 Linux 上的快速鍵、網頁瀏覽器保留給自己使用的按鍵、傳送訊息的按鍵，以及變更快速鍵的方式。"
+type: docs
+weight: 2
+llms_full: false
+source_blob: 0917cef796f3d6d2e5d6997c627295eb400fa31f
+---
+
+本頁列出 LeapMux 的鍵盤快速鍵，並說明如何變更。LeapMux 中的按鈕或選單項目也會顯示目前的快速鍵。
+
+## 優先學會這些快速鍵 {#learn-these-first}
+
+| 若要執行此動作 | macOS | Windows / Linux |
+| --- | --- | --- |
+| 開啟新的代理程式 | `⌘N` | `Ctrl+N` |
+| 開啟新的終端機 | `⌘T` | `Ctrl+T` |
+| 在任何分頁之上開啟或關閉快速 shell | ``⌃` `` | ``Ctrl+` `` |
+| 跳到下一個需要您處理的分頁 | `⇧⌘A` | `Ctrl+Shift+A` |
+| 傳送訊息，在代理程式工作時也適用 | `⌘Enter` | `Ctrl+Enter` |
+| 將 tile 分割為兩欄 | `⇧⌘\` | `Ctrl+Shift+\` |
+
+在 macOS 上，`⌘` 是 Command，`⇧` 是 Shift，`⌥` 是 Option，`⌃` 是 Control。
+
+## 網頁瀏覽器保留給自己使用的按鍵 {#keys-that-a-web-browser-keeps-for-itself}
+
+在網頁瀏覽器中使用 LeapMux 時，瀏覽器會自行處理某些按鍵，一律不會傳遞給 LeapMux。確切的按鍵取決於瀏覽器。Chrome 與 Edge 會保留下列所有按鍵：
+
+| 按鍵 | 瀏覽器的動作 | 在 LeapMux 中的替代方式 |
+| --- | --- | --- |
+| `⌘N` / `Ctrl+N` | 開啟瀏覽器視窗 | 分頁列中的 **New Agent** 按鈕 |
+| `⌘T` / `Ctrl+T` | 開啟瀏覽器分頁 | 分頁列中的 **New Terminal** 按鈕 |
+| `⌘W` / `Ctrl+W` | 關閉顯示 LeapMux 的瀏覽器分頁 | LeapMux 分頁上的 **×** |
+| `⇧⌘T` / `Ctrl+Shift+T` | 重新開啟瀏覽器分頁 | 分頁右鍵選單中的 **Reopen Closed Tab** |
+| `⇧⌘N` / `Ctrl+Shift+N` | 開啟私密視窗 | 分頁右鍵選單中的 **Reopen Closed Tab** |
+| `Ctrl+PageUp`、`Ctrl+PageDown`（Windows 與 Linux） | 切換瀏覽器分頁 | `Ctrl+[`、`Ctrl+]` |
+
+若要使用所有快速鍵，請選擇下列其中一種方式：
+
+- 使用 LeapMux Desktop。
+- 在 Chrome 或 Edge 中，從瀏覽器的選單將 LeapMux 安裝為應用程式。在已安裝應用程式的視窗中，瀏覽器會將這些按鍵傳遞給 LeapMux。
+- [為命令指定其他按鍵](#change-a-shortcut)。
+
+## 傳送訊息 {#send-a-message}
+
+composer 是聊天下方的訊息輸入框。在預設設定下，composer 使用下列按鍵：
+
+| 按鍵 | 作用 |
+| --- | --- |
+| `⌘Enter` / `Ctrl+Enter` | 傳送訊息。代理程式工作時，訊息會送入執行中的回合。 |
+| `⌥⌘Enter` / `Ctrl+Alt+Enter` | 將訊息傳送到佇列。代理程式會在執行中的回合之後讀取。 |
+| `Enter` | 換行。 |
+
+composer 的 **+** 選單中有兩個開關可以變更這些按鍵。第一個在 macOS 上為 **Send with ⌘⏎**，在 Windows 與 Linux 上為 **Send with Ctrl+⏎**。第二個是 **Send and Steer**，用來決定主要按鍵是否會將訊息送入執行中的回合。
+
+| Send with ⌘⏎ | Send and Steer | 送入執行中的回合 | 排入佇列 | 換行 |
+| --- | --- | --- | --- | --- |
+| 開啟 | 開啟 | `⌘Enter` / `Ctrl+Enter` | `⌥⌘Enter` / `Ctrl+Alt+Enter` | `Enter` |
+| 開啟 | 關閉 | `⌥⌘Enter` / `Ctrl+Alt+Enter` | `⌘Enter` / `Ctrl+Enter` | `Enter` |
+| 關閉 | 開啟 | `Enter` | `⌥Enter` / `Alt+Enter` | `Shift+Enter` |
+| 關閉 | 關閉 | `⌥Enter` / `Alt+Enter` | `Enter` | `Shift+Enter` |
+
+**Send** 按鈕的作用與主要按鍵相同。
+
+有時代理程式無法在回合中讀取訊息。如果 **Send and Steer** 已啟用，訊息會在佇列中等待。如果已停用，加上 `⌥` / `Alt` 的按鍵作用會與 [**Preempt**](/docs/agents/input-queue/#the-message-shows-preempt-and-not-steer) 相同，代理程式接下來就會讀取該訊息。
+
+### 立即傳送等待中的訊息 {#send-a-waiting-message-now}
+
+當 composer 為空時，`⌘Enter` / `Ctrl+Enter` 會作用於佇列。此按鍵會恢復已暫停的佇列，也會將一則訊息送入執行中的回合，也就是代理程式目前可以接收的第一則訊息。如果該訊息顯示的是 [**Preempt**](/docs/agents/input-queue/#the-message-shows-preempt-and-not-steer) 而不是 **Steer**，此按鍵的作用就與該按鈕相同。
+
+當佇列正在等待您重新登入代理程式時，同一個按鍵會開啟 **Recover Login** 對話方塊，但不會在該對話方塊中確認任何動作。
+
+## 所有預設快速鍵 {#all-default-shortcuts}
+
+如果動作列在 **Preferences → Keyboard Shortcuts** 中，下列名稱就與該處顯示的名稱相同。「Unbound」（未指定）表示在您指定按鍵之前，該動作沒有按鍵。
+
+{{< table-filter placeholder="依動作、按鍵或區段篩選快速鍵…" class="lm-table-filter--shortcuts" >}}
+
+### 應用程式與 workspace {#app-and-workspaces}
+
+| 動作 | macOS | Windows / Linux | 備註 |
+| --- | --- | --- | --- |
+| Open Preferences（開啟偏好設定） | `⌘,` | `Ctrl+,` | |
+| Open Usage（開啟用量） | `⌘U` | `Ctrl+U` | 在 Windows 與 Linux 上，如果終端機已取得焦點，則由終端機接收此按鍵。 |
+| New Workspace Dialog（新增 workspace 對話方塊） | `⌥⌘N` | `Ctrl+Alt+N` | |
+| 關閉選單、搜尋或對話方塊 | `Esc` | `Esc` | 一次關閉其中一個。您無法變更此按鍵。 |
+
+### 分頁 {#tabs}
+
+| 動作 | macOS | Windows / Linux | 備註 |
+| --- | --- | --- | --- |
+| New Agent（新增代理程式） | `⌘N` | `Ctrl+N` | 開啟 launcher，並帶入[目前分頁的資料夾](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab)。 |
+| New Terminal（新增終端機） | `⌘T` | `Ctrl+T` | 作用相同，但用於終端機。 |
+| Configure Browser Tab（設定瀏覽器分頁） | `⇧⌘B` | `Ctrl+Shift+B` | 開啟新瀏覽器分頁的表單。 |
+| Close Active Tab（關閉目前分頁） | `⌘W` | `Ctrl+W` | |
+| Reopen Closed Tab（重新開啟已關閉的分頁） | `⇧⌘T` 或 `⇧⌘N` | `Ctrl+Shift+T` 或 `Ctrl+Shift+N` | |
+| Switch to Tab 1 至 9（切換到第 1 至 9 個分頁） | `⌘1` 至 `⌘9` | `Ctrl+1` 至 `Ctrl+9`，或 `Alt+1` 至 `Alt+9` | 依取得焦點的 tile 中的分頁順序計算。數字鍵台的數字鍵在此處無效。 |
+| Previous Tab（上一個分頁） | `⌘[` 或 `⌘PageUp` | `Ctrl+[` 或 `Ctrl+PageUp` | |
+| Next Tab（下一個分頁） | `⌘]` 或 `⌘PageDown` | `Ctrl+]` 或 `Ctrl+PageDown` | |
+| Jump to Next Tab Needing Attention（跳到下一個需要處理的分頁） | `⇧⌘A` | `Ctrl+Shift+A` | 搜尋所有 workspace。提問與核准要求優先。 |
+| Toggle Floating Tab（切換浮動分頁） | `⇧⌘O` | `Ctrl+Shift+O` | 將分頁移到浮動視窗，或移回主視窗。 |
+| Locate Active Tab（尋找目前分頁的位置） | Unbound | Unbound | 在側邊欄中顯示目前的分頁。 |
+
+### Launcher {#launcher}
+
+下列按鍵適用於 launcher，也就是用來開啟代理程式、終端機或瀏覽器分頁的表單。
+
+| 動作 | macOS | Windows / Linux | 備註 |
+| --- | --- | --- | --- |
+| 開啟分頁 | `⌘Enter` | `Ctrl+Enter` | |
+| 開啟分頁，並讓 launcher 保持開啟 | `⌥⌘Enter` | `Ctrl+Alt+Enter` | 適用於代理程式與終端機。分頁會在背景開啟。 |
+| 在終端機的第一個命令中換行 | `⇧Enter` | `Shift+Enter` | |
+| Refresh New Tab（重新整理新分頁） | `⌘R` 或 `F5` | `Ctrl+R` 或 `F5` | 更新機器、代理程式、模型、分支與檔案。 |
+| Toggle Launcher Full View（切換 launcher 完整檢視） | `⇧⌘F` | `Ctrl+Shift+F` | 放大小型 tile 中的 launcher。 |
+| 關閉 launcher | `Esc` | `Esc` | 如果您已輸入內容，LeapMux 會顯示 **Undo** 幾秒鐘。 |
+
+### 版面配置與檢視 {#layout-and-view}
+
+| 動作 | macOS | Windows / Linux | 備註 |
+| --- | --- | --- | --- |
+| Split Tile Horizontally（水平分割 tile） | `⌘\` | `Ctrl+\` | 分割為上下兩列。 |
+| Split Tile Vertically（垂直分割 tile） | `⇧⌘\` | `Ctrl+Shift+\` | 分割為左右兩欄。 |
+| Toggle Left Sidebar（切換左側邊欄） | `⇧⌘[` | `Ctrl+Shift+[` | |
+| Toggle Right Sidebar（切換右側邊欄） | `⇧⌘]` | `Ctrl+Shift+]` | |
+| Scroll Active Tab Up One Page（將目前分頁向上捲動一頁） | `⌥PageUp` | `Alt+PageUp` | 適用於代理程式與終端機分頁。 |
+| Scroll Active Tab Down One Page（將目前分頁向下捲動一頁） | `⌥PageDown` | `Alt+PageDown` | 適用於代理程式與終端機分頁。 |
+
+### 分頁列與 workspace 清單 {#tab-bar-and-workspace-list}
+
+當分頁列中的分頁或左側邊欄中的 workspace 取得焦點時，可以使用下列按鍵。您無法變更這些按鍵。
+
+| 焦點所在位置 | 按鍵 | 作用 |
+| --- | --- | --- |
+| 分頁 | `←`、`→`、`Home`、`End` | 將焦點移到其他分頁。`Enter` 會開啟該分頁。 |
+| 分頁 | `Delete` | 關閉分頁。 |
+| Workspace | `Space`、`→`、`←` | 展開或收合其分頁清單。 |
+| Workspace | `F2` | 重新命名 workspace。 |
+| Workspace | `Shift+F10` | 開啟 workspace 的選單。 |
+
+### 檔案 {#files}
+
+| 動作 | macOS | Windows / Linux | 備註 |
+| --- | --- | --- | --- |
+| Refresh Directory Tree（重新整理樹狀目錄） | `⌘R` 或 `F5` | `Ctrl+R` 或 `F5` | 如果瀏覽器分頁已取得焦點，則由該分頁接收這些按鍵。如果終端機已取得焦點，則由終端機接收 `F5`，在 Windows 與 Linux 上也會接收 `Ctrl+R`。 |
+| Toggle Hidden Files（切換隱藏檔案） | `⇧⌘H` | `Ctrl+Shift+H` | 顯示或隱藏以點開頭的檔案。 |
+
+### 聊天 {#chat}
+
+| 動作 | macOS | Windows / Linux | 備註 |
+| --- | --- | --- | --- |
+| Resume Queue and Steer or Preempt（恢復佇列，並引導或搶先傳送） | `⌘Enter` | `Ctrl+Enter` | 只有在 composer 為空時才適用。 |
+| Go to Previous Prompt（前往上一則提示詞） | `⌥⌘↑` | `Ctrl+Alt+↑` | |
+| Go to Next Prompt（前往下一則提示詞） | `⌥⌘↓` | `Ctrl+Alt+↓` | |
+| Go to Previous Landmark That Needs You（前往上一個需要您處理的標記點） | `⌥⇧⌘↑` | `Ctrl+Alt+Shift+↑` | 等待您處理、已停止或失敗的回合。 |
+| Go to Next Landmark That Needs You（前往下一個需要您處理的標記點） | `⌥⇧⌘↓` | `Ctrl+Alt+Shift+↓` | |
+| Go to Next Error（前往下一個錯誤） | `⌥⌘E` | `Ctrl+Alt+E` | |
+| Toggle Chat Outline（切換聊天大綱） | `⌥⌘O` | `Ctrl+Alt+O` | |
+| Go Back in Chat（在聊天中返回） | `⌥⌘B` | `Ctrl+Alt+B` | 回到上次跳轉之前的位置。 |
+| Send Message（傳送訊息） | Unbound | Unbound | 額外增加一個傳送訊息的按鍵。 |
+
+### 終端機 {#terminal}
+
+| 動作 | macOS | Windows / Linux | 備註 |
+| --- | --- | --- | --- |
+| Toggle Quake Terminal（切換 Quake 終端機） | ``⌃` `` | ``Ctrl+` `` | 在 macOS 上也使用 Control，因為 macOS 使用 ``⌘` `` 來切換視窗。 |
+| Open Quake Terminal（開啟 Quake 終端機） | Unbound | Unbound | |
+| Close Quake Terminal（關閉 Quake 終端機） | Unbound | Unbound | |
+| Go to Line Start（前往行首） | `⌘←` | | |
+| Go to Line End（前往行尾） | `⌘→` | | |
+| Go to Previous Word（前往上一個字詞） | `⌥←` | | |
+| Go to Next Word（前往下一個字詞） | `⌥→` | | |
+
+### 瀏覽器分頁 {#browser-tabs}
+
+| 動作 | macOS | Windows / Linux | 備註 |
+| --- | --- | --- | --- |
+| Select Element（選取元素） | `⇧⌘E` | `Ctrl+Shift+E` | 在已取得焦點的瀏覽器分頁中，啟動或停止元素選取器。 |
+
+### LeapMux Desktop {#leapmux-desktop}
+
+| 動作 | macOS | Windows / Linux | 備註 |
+| --- | --- | --- | --- |
+| Open in External App（在外部應用程式中開啟） | `⇧⌘E` | `Ctrl+Shift+E` | [在編輯器中開啟分頁的資料夾](/docs/preferences/settings/#open-a-folder-in-your-editor)。 |
+| Zoom In（放大） | `⌘=` 或 `⌘Num+` | `Ctrl+=` 或 `Ctrl+Num+` | |
+| Zoom Out（縮小） | `⌘-` 或 `⌘Num-` | `Ctrl+-` 或 `Ctrl+Num-` | |
+| Actual Size（實際大小） | `⌘0` 或 `⌘Num0` | `Ctrl+0` 或 `Ctrl+Num0` | |
+| Open Web Inspector（開啟網頁檢查器） | `⌥⌘I` 或 `F12` | `Ctrl+Alt+I` 或 `F12` | |
+| Quit Application（結束應用程式） | `⌘Q` | `Ctrl+Q` | |
+
+### 在 composer 中編輯文字 {#text-editing-in-the-composer}
+
+您無法變更這些按鍵。
+
+| 游標所在位置 | 按鍵 | 作用 |
+| --- | --- | --- |
+| 任何文字 | `⌘E` / `Ctrl+E` | 啟用或停用行內程式碼格式。 |
+| 清單項目、引用或程式碼區塊 | `Tab`、`Shift+Tab` | 增加或減少一層縮排。 |
+| 標題 | `Tab`、`Shift+Tab` | 將標題縮小或放大一個層級。 |
+| 一般段落 | `Tab` | 將段落轉換為標題。 |
+| 一般段落 | `Shift+Tab` | 在代理程式支援時，啟用或停用 Plan 模式。 |
+| 引用的開頭 | `Backspace` | 移除引用格式並保留文字。 |
+| 空的程式碼區塊 | `Backspace` | 將區塊轉換為一般段落。 |
+
+## 變更快速鍵 {#change-a-shortcut}
+
+1. 開啟 **Preferences → Keyboard Shortcuts**。
+2. 找到命令所在的列，然後按一下 **Binding** 欄中的按鍵。按鈕會顯示 **Press Keys…**。
+3. 按下新的按鍵組合。若要取消，請按 `Esc`。
+
+LeapMux 會立即儲存新的快速鍵，並套用到您帳號的所有裝置。**Source** 欄會從「Default」變為「Custom」。
+
+{{< screenshot src="preferences-keyboard-shortcuts" alt="Preferences 的 Keyboard Shortcuts 類別：包含 Command、Binding 與 Source 欄的表格" caption="按一下 Binding 欄中的按鍵可加以變更，按一下旁邊的 × 可移除按鍵，按一下 + 則可新增其他按鍵。" >}}
+
+- **若要新增第二個按鍵：**\ 按一下最後一個按鍵後方的 **+**，然後按下新的組合。命令會保留其他按鍵。
+- **當命令有兩個按鍵時：**\ 每個按鍵都有自己的按鈕。新的按鍵只會取代您按一下的那個按鍵。
+- **若要移除按鍵：**\ 按一下按鍵旁的 **×**。命令的其他按鍵會保留。沒有按鍵的命令會顯示「Unbound」。按一下該按鈕，即可重新為命令指定按鍵。
+- **若要恢復預設值：**\ 按一下該列中的 **Reset**。命令會恢復所有預設按鍵。
+- **當其他命令已使用該組合時：**\ LeapMux 會拒絕該組合，並顯示已使用該組合的命令，但只有在兩個命令具有相同的[條件](#limit-a-shortcut-to-one-situation)時才會如此。如果條件不同，LeapMux 會接受該組合，而該按鍵仍可能執行另一個命令。在這種情況下，請選擇其他組合。
+- **當組合中沒有 `⌘`、`Ctrl`、`⌥` / `Alt` 或 `⇧` 時：**\ 游標位於文字欄位中時，該組合無效。`F1` 至 `F12` 鍵在文字欄位中一律有效。
+
+## 使用兩段連續按鍵，或設定條件 {#use-two-keys-in-sequence-or-set-a-condition}
+
+Preferences 中的表格會為每個按鍵記錄一個組合。若要為命令指定兩段連續按鍵，或[將快速鍵限制在特定情況](#limit-a-shortcut-to-one-situation)，請使用 [`leapmux` 命令](/docs/cli/cli-guide/)寫入 `keybindings` 設定。
+
+{{< callout type="warning" >}}
+`settings set` 會取代您自訂快速鍵的完整清單。請先執行 `leapmux settings get keybindings --json`，並複製您要保留的每個項目。
+{{< /callout >}}
+
+下列範例會為一個命令指定連續按鍵、為另一個命令新增第二個按鍵，並移除第三個命令的按鍵：
+
+```bash
+leapmux settings set keybindings '[
+  { "command": "app.toggleHiddenFiles", "key": "$mod+k $mod+h" },
+  { "command": "app.openPreferences", "key": "$mod+Comma" },
+  { "command": "app.openPreferences", "key": "F9" },
+  { "command": "app.closeActiveTab", "key": "" }
+]'
+```
+
+- `command` 是[下方表格](#command-ids)中的 ID。
+- `key` 包含按鍵組合。`$mod` 在 macOS 上是 Command，在 Windows 與 Linux 上是 Ctrl。連續按鍵的兩個步驟以空格分隔。請在 1 秒內按下第二個步驟的按鍵。
+- 一個命令的項目會取代其所有預設按鍵。請為該命令必須具有的每個按鍵撰寫一個項目，包括您要保留的預設按鍵。只有一個 `key` 為空的項目時，該命令就沒有按鍵。
+
+字母請以小寫撰寫，下列按鍵則以名稱撰寫：`Comma`、`Backslash`、`BracketLeft`、`BracketRight`、`ArrowUp`、`PageUp`、代表數字鍵台數字的 `Numpad0`，以及代表 `Esc` 下方按鍵的 `grave`。清單最多可包含 200 個項目。LeapMux 會忽略 `Escape` 的項目。
+
+### 將快速鍵限制在特定情況 {#limit-a-shortcut-to-one-situation}
+
+項目可以在 `when` 中包含條件，例如 `"when": "activeTabType == \"terminal\" && !dialogOpen"`。如果沒有 `when`，項目會使用該命令第一個預設按鍵的條件。您可以使用 `&&`、`||`、`!`、`==`、`!=` 與括號。
+
+| 名稱 | 值 |
+| --- | --- |
+| `activeTabType` | `"agent"`、`"terminal"`、`"browser"`、`"file"`、`"image"`、`"artifact"`、`"artifacts"` 或 `"usage"` |
+| `platform` | `"mac"`、`"windows"` 或 `"linux"` |
+| `isDesktop` | 在 LeapMux Desktop 中為 true |
+| `dialogOpen` | 對話方塊開啟時為 true |
+| `sidebarVisible` | 左側邊欄開啟時為 true |
+| `draftTabActive` | 目前分頁是 launcher 時為 true |
+| `launcherExpandable` | launcher 可以開啟較大的檢視時為 true |
+| `inputFocused` | 游標位於任何文字欄位時為 true |
+| `editorFocused` | 游標位於 Markdown 編輯器時為 true |
+| `chatInputFocused` | 游標位於 composer 時為 true |
+| `chatInputEmpty` | composer 為空時為 true |
+| `terminalFocused` | 終端機取得焦點時為 true |
+| `browserFocused` | 瀏覽器分頁的頁面取得焦點時為 true |
+| `browserPaneFocused` | 瀏覽器分頁的任何部分（例如工具列）取得焦點時為 true |
+
+### 命令 ID {#command-ids}
+
+| 群組 | ID |
+| --- | --- |
+| 應用程式與 workspace | `app.openPreferences`、`app.openUsage`、`app.newWorkspaceDialog` |
+| 分頁 | `app.newAgent`、`app.newTerminal`、`app.configureBrowserTab`、`app.closeActiveTab`、`app.reopenClosedTab`、`app.switchToTab1` 至 `app.switchToTab9`、`app.previousTab`、`app.nextTab`、`app.nextAttentionTab`、`app.toggleFloatingTab`、`app.locateActiveTab` |
+| Launcher | `app.refreshNewTab`、`app.toggleLauncherFullView` |
+| 版面配置與檢視 | `app.splitTileHorizontal`、`app.splitTileVertical`、`app.toggleLeftSidebar`、`app.toggleRightSidebar`、`app.scrollActiveTabPageUp`、`app.scrollActiveTabPageDown` |
+| 檔案 | `app.refreshDirectoryTree`、`app.toggleHiddenFiles` |
+| 聊天 | `chat.sendMessage`、`chat.advanceInputQueue`、`chat.previousPrompt`、`chat.nextPrompt`、`chat.previousAttention`、`chat.nextAttention`、`chat.nextError`、`chat.toggleOutline`、`chat.navigateBack` |
+| 終端機 | `terminal.toggleQuake`、`terminal.openQuake`、`terminal.closeQuake`、`terminal.lineStart`、`terminal.lineEnd`、`terminal.wordLeft`、`terminal.wordRight` |
+| 瀏覽器分頁 | `browser.selectElement` |
+| LeapMux Desktop | `app.openInExternalApp`、`app.zoomInWebview`、`app.zoomOutWebview`、`app.resetWebviewZoom`、`app.openWebInspector`、`app.quit` |
+
+## 如果快速鍵沒有作用，或意外執行 {#if-a-shortcut-does-nothing-or-runs-by-accident}
+
+- **網頁瀏覽器攔截了按鍵。**\ 請參閱[網頁瀏覽器保留給自己使用的按鍵](#keys-that-a-web-browser-keeps-for-itself)。
+- **您按下了 `AltGr`。**\ `AltGr` 用來輸入字元（例如 `€`），因此 LeapMux 不會以此按鍵執行任何快速鍵。若要使用包含 `Ctrl+Alt` 的快速鍵，請按 `Ctrl` 與左側的 `Alt` 鍵。
+- **輸入法正在使用中。**\ 在您以輸入法組字（中文、日文、韓文或其他文字）時，LeapMux 不會執行任何快速鍵。用來確認文字的 `Enter` 不會傳送訊息。
+
+包含字母或數字的快速鍵依按鍵的位置而定，因此在每種鍵盤配置上都位於相同的位置。LeapMux 會顯示美式鍵盤在該位置上的字母。例如，在法文鍵盤上，`A` 鍵會顯示為 `Q`。
+
+## 相關頁面 {#related}
+
+- 如需其他所有設定的清單，請參閱[偏好設定](/docs/preferences/settings/)。
+- 如需代理程式工作時訊息會如何處理的說明，請參閱[訊息的排隊、排程與引導](/docs/agents/input-queue/)。
+- 如需 Quake 終端機的說明，請參閱[終端機](/docs/workspace/terminals/)。

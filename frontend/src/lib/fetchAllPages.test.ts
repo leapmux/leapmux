@@ -74,7 +74,7 @@ describe('fetchAllPages', () => {
         maxPages: 10,
         keyOf: x => x,
       },
-    )).rejects.toThrow('The hub did not end the listing: the next-page cursor did not advance.')
+    )).rejects.toThrow('The Hub did not end the list: the next page did not advance.')
     expect(calls).toBe(2)
   })
 
@@ -89,7 +89,7 @@ describe('fetchAllPages', () => {
         maxPages: 3,
         keyOf: x => x,
       },
-    )).rejects.toThrow('The hub did not end the listing: it continued past 3 pages.')
+    )).rejects.toThrow('The Hub did not end the list: it continued past 3 pages.')
     expect(calls).toBe(3)
   })
 
@@ -134,7 +134,7 @@ describe('fetchAllPages', () => {
       {
         keyOf: x => x,
       },
-    )).rejects.toThrow(`The hub did not end the listing: it continued past ${MAX_PAGES} pages.`)
+    )).rejects.toThrow(`The Hub did not end the list: it continued past ${MAX_PAGES} pages.`)
     expect(calls).toBe(MAX_PAGES)
   })
 

@@ -161,13 +161,13 @@ describe('LoginPage', () => {
     setAuthLoading(true)
 
     renderLoginPage()
-    expect(screen.queryByRole('link', { name: 'Sign up' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('link', { name: 'Sign Up' })).not.toBeInTheDocument()
 
     setSystemInfoMock({ signupEnabled: true })
     setAuthLoading(false)
 
     await vi.waitFor(() => {
-      expect(screen.getByRole('link', { name: 'Sign up' })).toBeInTheDocument()
+      expect(screen.getByRole('link', { name: 'Sign Up' })).toBeInTheDocument()
     })
   })
 
@@ -262,7 +262,7 @@ describe('LoginPage', () => {
     renderLoginPage()
 
     await vi.waitFor(() => {
-      expect(screen.getByText('Sign up')).toBeInTheDocument()
+      expect(screen.getByText('Sign Up')).toBeInTheDocument()
     })
   })
 
@@ -434,7 +434,7 @@ describe('LoginPage', () => {
     const form = screen.getByRole('button', { name: 'Sign In' }).closest('form')!
 
     form.requestSubmit()
-    expect(await screen.findByRole('button', { name: 'Signing in...' })).toBeDisabled()
+    expect(await screen.findByRole('button', { name: 'Signing in…' })).toBeDisabled()
     form.requestSubmit()
     await settle()
 
@@ -798,8 +798,8 @@ describe('LoginPage', () => {
       target: { value: 'secret' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Sign In' }))
-    expect(await screen.findByRole('button', { name: 'Signing in...' })).toBeDisabled()
-    fireEvent.click(screen.getByRole('button', { name: 'Signing in...' }))
+    expect(await screen.findByRole('button', { name: 'Signing in…' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Signing in…' }))
     expect(mockLogin).toHaveBeenCalledOnce()
     mockUser.mockReturnValue({ id: '1', username: 'alice' })
     resolveLogin({ outcome: 'adopted', verificationRequired: false })

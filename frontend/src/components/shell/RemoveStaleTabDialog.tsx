@@ -38,7 +38,7 @@ export const RemoveStaleTabDialog: Component<RemoveStaleTabDialogProps> = (props
   }
 
   return (
-    <Dialog title="Remove stale tab" busy={pending()} onClose={() => !pending() && props.onCancel()}>
+    <Dialog title="Remove Stale Tab" busy={pending()} onClose={() => !pending() && props.onCancel()}>
       <div class={styles.content}>
         <ul class={styles.tabs}>
           <For each={props.tabs}>

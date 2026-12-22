@@ -164,7 +164,7 @@ func TestDeregisterPreservesUnresolvedCommittedAttempt(t *testing.T) {
 // A deregistered Worker cannot start, so the command tells how to register it
 // again, and gives the command that removes its service when one exists.
 func TestWorkerDeregisterPrintsTheNextSteps(t *testing.T) {
-	const registerAgain = "To register this worker again, run `leapmux daemon worker register` with a new registration key.\n"
+	const registerAgain = "To register this Worker again, run `leapmux daemon worker register` with a new registration key.\n"
 	t.Run("without a service", func(t *testing.T) {
 		_, cfg := registerThroughEnv(t)
 		output, err := captureStdout(t, func() error { return runWorkerDeregister([]string{"--data-dir", cfg.DataDir}) })

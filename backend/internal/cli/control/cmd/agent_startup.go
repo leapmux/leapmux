@@ -80,7 +80,7 @@ func runAgentStartupRespond(inv *cli.Invocation, proceed bool) (any, error) {
 				}
 			}
 			if info == nil {
-				return cli.Newf(cli.CodeNotFound, "the worker has no agent %s", got.ID)
+				return cli.Newf(cli.CodeNotFound, "the Worker has no agent %s", got.ID)
 			}
 			prompt := info.GetStartupPrompt()
 			if prompt == nil || prompt.GetPromptId() == "" {

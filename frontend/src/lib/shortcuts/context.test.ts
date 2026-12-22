@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 
-import { canSatisfyWhen, deleteContext, evaluateWhen, getContext, registerLazyContext, resetContext, resetParseCache, setContext, unregisterLazyContext } from './context'
+import { canSatisfyWhen, deleteContext, evaluateWhen, getContext, registerLazyContext, resetContext, resetParseCache, sameWhen, setContext, unregisterLazyContext } from './context'
 
 afterEach(() => {
   resetContext()
@@ -317,5 +317,23 @@ describe('canSatisfyWhen', () => {
     expect(canSatisfyWhen('isDesktop || browserPaneFocused', { isDesktop: false })).toBe(true)
     expect(canSatisfyWhen('isDesktop || platform == "mac"', { isDesktop: false, platform: 'linux' })).toBe(false)
     expect(canSatisfyWhen('isDesktop || platform == "mac"', { isDesktop: false, platform: 'mac' })).toBe(true)
+  })
+})
+
+describe('sameWhen', () => {
+  it('ignores the parts that the fixed values decide', () => {
+    expect(sameWhen('platform != "mac"', undefined, { platform: 'windows' })).toBe(true)
+    expect(sameWhen('platform != "mac"', undefined, { platform: 'mac' })).toBe(false)
+    expect(sameWhen('terminalFocused && platform == "mac"', 'terminalFocused', { platform: 'mac' })).toBe(true)
+    expect(sameWhen('(!terminalFocused || platform == "mac") && !browserFocused', '!browserFocused', { platform: 'mac' })).toBe(true)
+    expect(sameWhen('(!terminalFocused || platform == "mac") && !browserFocused', '!browserFocused', { platform: 'linux' })).toBe(false)
+  })
+
+  it('compares the conditions that are left', () => {
+    expect(sameWhen(undefined, '', {})).toBe(true)
+    expect(sameWhen('a&&b', 'a && b', {})).toBe(true)
+    expect(sameWhen('a', '!a', {})).toBe(false)
+    expect(sameWhen('a', undefined, {})).toBe(false)
+    expect(sameWhen('a || b', 'a && b', {})).toBe(false)
   })
 })

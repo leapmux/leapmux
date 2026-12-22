@@ -837,7 +837,7 @@ describe('BrowserPane', () => {
       expect(toasts.showInfoToast).not.toHaveBeenCalled()
     })
 
-    it('opens the stream again on Reload session', async () => {
+    it('opens the stream again on Reload Session', async () => {
       await openedPane({ controller: BrowserController.AGENT })
       const first = channel.last()
       fireEvent.click(screen.getByTestId('browser-more-menu-trigger'))
@@ -876,7 +876,7 @@ describe('BrowserPane', () => {
       fireEvent.click(screen.getByTestId(testId))
     }
 
-    it('selects Fit to pane by default and fits a ready pane', async () => {
+    it('selects Fit to Pane by default and fits a ready pane', async () => {
       await openFitPane()
       fireEvent.click(screen.getByTestId('browser-viewport-menu-trigger'))
       expect(screen.getByTestId('browser-viewport-fit')).toHaveAttribute('aria-checked', 'true')
@@ -1003,7 +1003,7 @@ describe('BrowserPane', () => {
       ])
     })
 
-    it('can select Fit to pane after using a fixed preset', async () => {
+    it('can select Fit to Pane after using a fixed preset', async () => {
       await openFitPane()
       chooseViewport('browser-viewport-1280x800')
       resizeViewport(1000, 600)
@@ -1409,7 +1409,7 @@ describe('BrowserPane', () => {
       return call[1].activationId
     }
 
-    it('starts the picker from Select element, even while an agent controls', async () => {
+    it('starts the picker from Select Element, even while an agent controls', async () => {
       await openedPane({ controller: BrowserController.AGENT })
       fireEvent.click(screen.getByTestId('browser-pick'))
       await flush()
@@ -1429,7 +1429,7 @@ describe('BrowserPane', () => {
       expect(rpc.setBrowserPicker).toHaveBeenCalledExactlyOnceWith('w-1', { tabId: 'b1', active: false, activationId: otherActivationId })
     })
 
-    it('disables Select element in an archived workspace and before the browser is ready', async () => {
+    it('disables Select Element in an archived workspace and before the browser is ready', async () => {
       await openedPane({ controller: BrowserController.USER }, { archived: true })
       expect(screen.getByTestId('browser-pick')).toBeDisabled()
       channel.last().message(stateEvent({ status: BrowserSessionStatus.STARTING }))
@@ -1490,7 +1490,7 @@ describe('BrowserPane', () => {
 
     // A focused button that turns disabled loses the focus to the document,
     // and an Esc then never reaches the pane.
-    it('keeps Select element enabled, and focused, while the start is on its way', async () => {
+    it('keeps Select Element enabled, and focused, while the start is on its way', async () => {
       rpc.setBrowserPicker.mockImplementationOnce(() => new Promise<unknown>(() => {}))
       await openedPane({ controller: BrowserController.USER })
       const pick = screen.getByTestId('browser-pick')
@@ -1533,7 +1533,7 @@ describe('BrowserPane', () => {
       expect(rpc.setBrowserPicker).not.toHaveBeenCalled()
     })
 
-    it('answers the Select element command while it holds focus', async () => {
+    it('answers the Select Element command while it holds focus', async () => {
       await openedPane({ controller: BrowserController.AGENT })
       screen.getByTestId('browser-more-menu-trigger').focus()
       getFocusedBrowserPane()?.toggleElementPicker()
@@ -2158,7 +2158,7 @@ describe('BrowserPane', () => {
 
   it('binds the tab from the toolbar\'s To: menu', async () => {
     await openedPane({ controller: BrowserController.AGENT }, { boundAgentId: '' })
-    expect(screen.getByTestId('browser-bind-trigger')).toHaveTextContent('To: Choose agent')
+    expect(screen.getByTestId('browser-bind-trigger')).toHaveTextContent('To: Choose Agent')
     fireEvent.click(screen.getByTestId('browser-bind-trigger'))
     fireEvent.click(screen.getByTestId('browser-bind-agent-agent-2'))
     await flush()
@@ -2745,7 +2745,7 @@ describe('BrowserPane', () => {
         controller: BrowserController.USER,
         fileChooser: { chooserId: 'chooser-1', multiple: false, accept: '.pdf' },
       })
-      expect(screen.getByTestId('browser-file-chooser')).toHaveTextContent('Upload to the page')
+      expect(screen.getByTestId('browser-file-chooser')).toHaveTextContent('Upload to the Page')
       expect(screen.getByTestId('browser-file-chooser-request')).toHaveTextContent('The page asks for a file (.pdf).')
     })
 
@@ -2914,7 +2914,7 @@ describe('BrowserPane', () => {
       fireEvent.click(screen.getByTestId('browser-more-menu-trigger'))
       fireEvent.click(screen.getByTestId('browser-add-screenshot-version'))
 
-      expect(await screen.findByRole('heading', { name: 'Save as revision' })).toBeVisible()
+      expect(await screen.findByRole('heading', { name: 'Save as Version' })).toBeVisible()
       await waitFor(() => expect(rpc.listArtifacts).toHaveBeenCalledWith(
         'w-1',
         expect.objectContaining({

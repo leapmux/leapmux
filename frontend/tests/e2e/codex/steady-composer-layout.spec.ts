@@ -19,7 +19,7 @@ import { openProviderAgent } from '../helpers/workspace'
  *
  * - A focus change loads the draft of the new tab, and the editor states `aria-busy` while it loads. The base
  *   stylesheet drew a spinner before every busy element, so the composer grew by a line until the draft arrived.
- * - A message to an idle agent opened the input queue with a row, "Queued" and then "Dispatching", until the provider
+ * - A message to an idle agent opened the input queue with a row, "Queued" and then "Sending", until the provider
  *   accepted the turn. Codex takes long enough for that row to show.
  *
  * A browser can apply and undo either change inside one frame, so a sample of each frame can miss it. The sampler of
@@ -121,6 +121,6 @@ codexTest.describe('a chat that follows its tail', () => {
     await waitForAgentIdle(page)
 
     await expectAtBottom(page, 'after the answer to the four-line message')
-    await expect(page.getByRole('button', { name: 'Scroll to bottom' }), 'the chat offers no way back to a bottom it never left').toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Scroll to Bottom' }), 'the chat offers no way back to a bottom it never left').toHaveCount(0)
   })
 })

@@ -324,7 +324,7 @@ func TestGlobalSsh_AmbientEnvIsolationRpcPolicyAndFileOpenDir(t *testing.T) {
 
 		// RIPPLE-7: --ssh is rejected on Hub procedures.
 		hubRPCFail := runControl(t, "rpc", "WorkspaceService/ListWorkspaces", "--hub", hubURL, "--ssh", "gpu-box").requireFailure(t, cli.CodeUsage)
-		assert.Contains(t, hubRPCFail.Message, "runs on the hub")
+		assert.Contains(t, hubRPCFail.Message, "runs on the Hub")
 	})
 
 	t.Run("ambient LEAPMUX_SSH with no Hub does not start ephemeral Hub for tab list", func(t *testing.T) {
@@ -930,7 +930,7 @@ func TestResolveWorkerTargetCtx_PrecedenceAndTabIDFallback(t *testing.T) {
 
 		_, err = s.resolveWorkerTargetCtx(s.ctx, workerTargetMode(99))
 		require.Error(t, err)
-		assert.Contains(t, err.Error(), "unknown worker target mode")
+		assert.Contains(t, err.Error(), "unknown Worker target mode")
 	})
 
 	t.Run("workerTargetCompletion falls back to sole online Worker when context worker is stale", func(t *testing.T) {

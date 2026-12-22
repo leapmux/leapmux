@@ -281,7 +281,7 @@ describe('ArtifactRasterCompare', () => {
     }
     else if (settle === 'error') {
       fireEvent.error(currentImage)
-      expect(screen.getByRole('status')).toHaveTextContent('This revision cannot be displayed for comparison.')
+      expect(screen.getByRole('status')).toHaveTextContent('This version cannot be displayed for comparison.')
     }
     else {
       setVisible(false)
@@ -314,7 +314,7 @@ describe('ArtifactRasterCompare', () => {
       />
     ))
 
-    expect(await screen.findByText('Could not load the base revision for comparison.')).toBeVisible()
+    expect(await screen.findByText('Could not load the base version for comparison.')).toBeVisible()
     expect(screen.queryByTestId('artifact-compare-swipe')).toBeNull()
     expect(screen.queryByTestId('artifact-compare-overlay')).toBeNull()
     expect(screen.queryByTestId('artifact-compare-split')).toBeNull()
@@ -378,8 +378,8 @@ describe('ArtifactRasterCompare', () => {
       return { image, surface, viewport }
     }
     const initial = await measure('v1 Revision 1')
-    fireEvent.click(screen.getByRole('button', { name: 'Actual size (100%)' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Actual Size (100%)' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom In' }))
     fireEvent.wheel(initial.viewport, { deltaX: 40, deltaY: 20 })
     await flushAnimationFrames()
     const beforeDivider = parseTransform(initial.surface)
@@ -462,7 +462,7 @@ describe('ArtifactRasterCompare', () => {
       />
     ))
 
-    expect(await screen.findByText('This revision cannot be displayed for comparison.')).toHaveAttribute('role', 'status')
+    expect(await screen.findByText('This version cannot be displayed for comparison.')).toHaveAttribute('role', 'status')
     expect(screen.queryByTestId('artifact-compare-swipe')).toBeNull()
     expect(createUrl).toHaveBeenCalledTimes(1)
     first.unmount()
@@ -492,7 +492,7 @@ describe('ArtifactRasterCompare', () => {
       />
     ))
 
-    expect(await screen.findByText('This revision cannot be displayed for comparison.')).toHaveAttribute('role', 'status')
+    expect(await screen.findByText('This version cannot be displayed for comparison.')).toHaveAttribute('role', 'status')
     expect(screen.queryByTestId('artifact-compare-swipe')).toBeNull()
     expect(createUrl).toHaveBeenCalledTimes(1)
   })
@@ -1000,10 +1000,10 @@ describe('ArtifactRasterCompare', () => {
       ))
 
       await screen.findByTestId('artifact-compare-swipe')
-      // Click "Actual size (100%)" — for 2 stacked 2000x1500 layers at 3x DPR,
+      // Click "Actual Size (100%)" — for 2 stacked 2000x1500 layers at 3x DPR,
       // the dual-layer max is sqrt(25e6 / 2 / 2000 / 1500) / 3 ≈ 0.680 (68%),
       // whereas a single layer would allow 96%.
-      fireEvent.click(screen.getByRole('button', { name: 'Actual size (100%)' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Actual Size (100%)' }))
       expect(screen.getByTestId('panzoom-label')).toHaveTextContent('68%')
     }
     finally {

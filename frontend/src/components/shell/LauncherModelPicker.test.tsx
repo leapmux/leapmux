@@ -280,7 +280,7 @@ describe('LauncherModelPicker', () => {
     expect(onSelect).toHaveBeenCalledExactlyOnceWith(AgentProvider.CLAUDE_CODE, 'haiku')
   })
 
-  it('keeps the trigger openable so Refresh available providers stays reachable when zero providers are available', () => {
+  it('keeps the trigger openable so Refresh Available Agents stays reachable when zero providers are available', () => {
     const onRefresh = vi.fn()
 
     render(() => (
@@ -297,7 +297,7 @@ describe('LauncherModelPicker', () => {
     const trigger = screen.getByTestId('launcher-model-picker-trigger')
     expect(trigger).not.toBeDisabled()
     fireEvent.click(trigger)
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh available providers' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh Available Agents' }))
     expect(onRefresh).toHaveBeenCalledOnce()
   })
 
@@ -324,7 +324,7 @@ describe('LauncherModelPicker', () => {
     expect(screen.queryByTestId(`launcher-model-option-${AgentProvider.CODEX}-gpt-5.4`)).toBeNull()
 
     const codexRefresh = screen.getByTestId(`launcher-provider-refresh-${AgentProvider.CODEX}`)
-    expect(codexRefresh).toHaveAttribute('aria-label', 'Refresh Codex models and options')
+    expect(codexRefresh).toHaveAttribute('aria-label', 'Refresh Codex Models and Options')
     fireEvent.click(codexRefresh)
 
     expect(onRefreshCatalog).toHaveBeenCalledExactlyOnceWith(AgentProvider.CODEX)

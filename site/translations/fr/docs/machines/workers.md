@@ -1,0 +1,153 @@
+---
+title: "Vos machines (Workers)"
+description: "Lisez la liste Workers : voyez quelle machine est en ligne, reconnectez-la, arrêtez-la, redémarrez-la ou mettez-la à jour, et vérifiez une clé qui a changé."
+type: docs
+weight: 2
+source_blob: 4f227b1e9de61281c14d8dfb2b0a1be7830fb5bf
+---
+
+Cette page explique la section **Workers** de la barre latérale gauche. Elle affiche les machines qui exécutent vos agents, et vous y contrôlez chaque machine.
+
+Un Worker est le composant de LeapMux qui s’exécute sur une machine et y démarre les agents, les terminaux et les onglets de navigateur. En mode Solo, LeapMux en démarre un de lui-même sur votre propre ordinateur. Chaque machine que vous ajoutez possède sa propre ligne.
+
+## Lire la liste {#read-the-list}
+
+{{< screenshot src="workers-sidebar-ssh" alt="La section Workers avec quatre machines : ml-train, avec un badge SSH, gpu-devbox et Local ont un point vert, et staging-box a un point orange, le texte Unknown host key et le bouton Verify Key" caption="Chaque ligne correspond à une machine. Le point indique son état." >}}
+
+- **Point vert :** la machine est en ligne.
+- **Point rouge :** la machine est hors ligne. Ses onglets affichent leur dernier contenu, et vous ne pouvez pas les utiliser.
+- **Point orange :** la machine requiert votre attention. La ligne située sous le nom en indique la raison.
+- **Badge SSH :** LeapMux se connecte à cette machine [via SSH](/docs/machines/ssh-hosts/).
+
+Cliquez sur une ligne pour voir les [tunnels](/docs/machines/tunnels/) vers cette machine. Ouvrez son menu `⋯`, ou cliquez sur la ligne avec le bouton droit, pour voir sa version, son système d’exploitation et toutes les actions. Double-cliquez sur le nom pour le modifier.
+
+Lorsque vous démarrez un agent, un terminal ou un onglet de navigateur, c’est le menu **Worker** du launcher qui détermine la machine.
+
+## Ajouter une machine {#add-a-machine}
+
+| Votre situation | Que faire |
+| --- | --- |
+| Vous pouvez accéder à la machine avec `ssh` | Cliquez sur `>_` dans l’en-tête de la section. Consultez la page [Ajouter une machine via SSH](/docs/machines/ssh-hosts/). |
+| Vous ne pouvez pas y accéder avec `ssh`, elle fonctionne sous Windows ou elle doit rester accessible lorsque votre ordinateur est éteint | Cliquez sur **+** dans l’en-tête de la section. Consultez la page [Ajouter une machine sans accès SSH](/docs/machines/outbound-worker/). |
+| Il s’agit de cet ordinateur, et LeapMux Desktop est connecté à un Hub sur une autre machine | Activez **Preferences → Desktop → Run local Worker on this device** |
+
+Le Worker local de la dernière ligne s’exécute tant que LeapMux Desktop est ouvert et que vous êtes connecté à votre compte. Ses agents s’arrêtent lorsque vous vous déconnectez, choisissez **Switch Mode…** ou quittez l’application.
+
+## Lorsqu’une machine est hors ligne {#when-a-machine-is-offline}
+
+Un Worker se reconnecte de lui-même. Il attend plus longtemps après chaque échec, mais jamais plus d’environ quatre minutes. Ne redémarrez pas le Worker pour accélérer la reconnexion, car un redémarrage met fin à ses agents et à ses shells.
+
+La ligne située sous le nom vous indique le problème :
+
+| Texte | Signification | Bouton |
+| --- | --- | --- |
+| **Worker offline** | La machine n’a aucune connexion au Hub | **Refresh Status** relit l’état |
+| **Connection interrupted** | La machine est en ligne, mais cette fenêtre a perdu sa connexion avec elle | **Retry Connection** établit immédiatement la connexion |
+| **Reconnecting…** | Le Worker local de cet ordinateur attend sa prochaine tentative | **Reconnect** établit immédiatement la connexion |
+| **Local Worker failed** | Le Worker local de cet ordinateur n’a pas démarré | **Retry Local Worker** le démarre de nouveau |
+| **SSH disconnected** ou **Sign-in required** | LeapMux a perdu la connexion SSH | Consultez la section [Se reconnecter](/docs/machines/ssh-hosts/#reconnect) |
+| **Unknown host key** | L’ordinateur qui exécute `ssh` ne connaît pas la clé de cette machine SSH | **Verify Key** affiche la clé, afin que vous puissiez [la comparer](/docs/machines/ssh-hosts/#check-the-key-of-the-machine) |
+| **Host key changed** | La machine SSH présente une autre clé qu’auparavant | **Verify Key** affiche la nouvelle clé et [les étapes à suivre](/docs/machines/ssh-hosts/#ssh-host-key-changed) |
+
+Si la ligne indique qu’une passerelle est hors ligne, démarrez la machine que cette ligne mentionne. C’est elle qui établit la [connexion SSH](/docs/machines/ssh-hosts/#choose-the-machine-that-runs-ssh) avec la machine concernée.
+
+Si une machine reste hors ligne, vérifiez qu’elle est allumée, qu’elle n’est pas en veille et qu’elle est connectée au réseau. Exécutez-y ensuite `leapmux daemon worker status`. Pour d’autres causes, consultez la page [Résoudre les problèmes de machines et de réseau](/docs/troubleshooting/workers-and-network/).
+
+## Arrêter ou redémarrer une machine {#stop-or-restart-a-machine}
+
+Un arrêt et un redémarrage mettent tous deux fin à chaque agent, shell, onglet de navigateur et tunnel de cette machine, dans tous les workspaces. La machine reste enregistrée, et LeapMux conserve les conversations ainsi que le dernier écran de chaque terminal. Si cette machine connecte d’autres machines via SSH, ces connexions prennent fin elles aussi, mais les agents de ces autres machines continuent de s’exécuter.
+
+1. Ouvrez le menu de la machine, puis choisissez **Restart Worker…** ou **Stop Worker…**.
+2. Ouvrez **View Affected Tabs** et vérifiez que rien d’important n’est en cours d’exécution.
+3. Cliquez sur **Restart Worker** ou **Stop Worker**. Lorsqu’un travail est en cours, le bouton de redémarrage affiche **Stop Work and Restart**. Si vous attendez plus de 60 secondes, cliquez d’abord sur **Check Again**, car la liste peut ne plus être à jour.
+
+Après un redémarrage, les agents redémarrent d’eux-mêmes et conservent leurs conversations. Un tour que le redémarrage a interrompu ne reprend pas. Consultez la section [Ce que vous retrouvez après un arrêt](/docs/machines/keep-agents-running/#what-comes-back-after-a-stop).
+
+Après un arrêt, la façon de redémarrer dépend du mode d’exécution du Worker :
+
+| Mode d’exécution du Worker | Comment le démarrer de nouveau |
+| --- | --- |
+| Service en arrière-plan | Exécutez `leapmux daemon worker start` sur la machine. Il démarre aussi à la prochaine ouverture de session ou au prochain démarrage du système. |
+| Via SSH | Choisissez **Connect SSH** ou **Reconnect SSH** dans le menu de la machine |
+| Worker local de LeapMux Desktop | Réactivez **Run local Worker on this device** |
+| Dans un terminal avec `leapmux daemon worker run` | Exécutez de nouveau la commande |
+
+LeapMux désactive une action qui ne fonctionne pas pour une machine :
+
+- **Votre propre ordinateur en mode Solo :** le Worker fait partie de LeapMux lui-même. Quittez LeapMux Desktop et rouvrez-le, ou exécutez `leapmux daemon solo restart`.
+- **Worker local de LeapMux Desktop :** vous ne pouvez l’arrêter que sur cet ordinateur. Redémarrez l’application pour le redémarrer.
+- **Conteneur :** vous pouvez redémarrer le Worker, mais seul votre outil de gestion de conteneurs peut l’arrêter.
+- **Une machine hors ligne, ou un Worker qui s’exécute avec des droits d’administrateur :** utilisez les commandes sur la machine elle-même.
+
+Si la boîte de dialogue affiche **Restart unconfirmed** ou **Stop unconfirmed**, LeapMux a perdu la connexion avant de constater le résultat. Vérifiez la machine avant de réessayer.
+
+**Restart Hermes Gateway…**, dans le même menu, contrôle un autre service. Consultez la page [Redémarrer la passerelle Hermes](/docs/agents/hermes-gateway/).
+
+## Lorsqu’une machine a une autre version {#when-a-machine-has-another-version}
+
+Une machine devrait exécuter la même version de LeapMux que le Hub. Avec une autre version, certains onglets ne peuvent pas se rouvrir. La ligne située sous le nom affiche l’un de ces textes :
+
+- **Update available :** LeapMux peut mettre à jour cette machine SSH pour vous. Cliquez sur **Update**. Consultez la section [Mettre à jour LeapMux sur la machine](/docs/machines/ssh-hosts/#update-leapmux-on-the-machine).
+- **Newer than Hub** ou **Build mismatch :** cliquez sur **Details** pour comparer les versions et copier la commande.
+
+Pour un service en arrière-plan, installez la version du Hub sur la machine, puis redémarrez-y le Worker. Cette opération met fin à ses agents et à ses shells. La page [Mise à niveau, sauvegarde et désinstallation](/docs/self-hosting/upgrade-backup-remove/) décrit les étapes, y compris pour un conteneur.
+
+## Lorsque la clé d’une machine a changé {#when-the-key-of-a-machine-changed}
+
+Chaque Worker possède une clé qui prouve son identité. LeapMux mémorise la clé lors de la première connexion. Si la clé est différente par la suite, LeapMux n’envoie rien à la machine et ouvre **Worker public key changed**.
+
+Ce cas est rare. Un Worker conserve sa clé, et une machine que vous enregistrez de nouveau est considérée comme une nouvelle machine, sans cet avertissement. Une clé différente peut signifier qu’un autre programme se fait passer pour votre machine. Vérifiez la clé avant de l’accepter.
+
+{{< screenshot src="worker-key-mismatch" alt="La boîte de dialogue Worker public key changed avec la valeur SHA-256 et la clé publique complète, attendues et annoncées, et les boutons Reject et Accept" caption="Comparez la valeur Announced avec la valeur affichée sur la machine elle-même." >}}
+
+1. Copiez la valeur **SHA-256** située sous **Announced**, puis cliquez sur **Reject**.
+2. Ouvrez un shell sur la machine sans passer par LeapMux, par exemple avec `ssh`.
+3. Affichez l’état du Worker :
+
+   ```bash
+   leapmux daemon worker status
+   ```
+
+4. Comparez la ligne `Key SHA-256` avec la valeur que vous avez copiée.
+5. Si les valeurs sont identiques, ouvrez le menu de la machine dans **Workers**, puis choisissez **Verify Worker Key…**. Dans la boîte de dialogue, cliquez sur **Accept**, puis cliquez de nouveau dessus pour confirmer.
+6. Si les valeurs diffèrent, n’acceptez pas la clé. Prévenez la personne qui gère le Hub.
+
+La commande de l’étape 3 est différente pour ces machines :
+
+- **Un ordinateur avec LeapMux Desktop en mode Solo, ou avec `leapmux up` :** `leapmux daemon solo status`
+- **Un Worker dans un conteneur :** `docker exec <container> leapmux daemon worker status`
+- **Une machine à laquelle LeapMux se connecte via SSH :** la valeur est `key_sha256` dans la dernière ligne de cette sortie :
+
+  ```bash
+  grep 'worker initialized' ~/.local/state/leapmux/ssh-worker/hubs/*/worker.log
+  ```
+
+### Lorsqu’une commande refuse la clé {#when-a-command-refuses-the-key}
+
+La commande `leapmux` mémorise les clés séparément de l’application. Lorsqu’elle refuse une clé, elle affiche la nouvelle valeur après `presented`. Comparez cette valeur de la même façon. Si elle est correcte, supprimez l’ancienne clé sur l’ordinateur où la commande a échoué :
+
+```bash
+leapmux worker pins list
+leapmux worker pins remove <worker>
+```
+
+Si la commande utilisait `--hub`, indiquez ici la même valeur pour `--hub`. La connexion suivante enregistre la nouvelle clé.
+
+Un Worker mémorise aussi les clés d’autres Workers, par exemple pour un tunnel qui démarre dans un onglet. Supprimez une telle clé sur la machine qui a établi la connexion :
+
+```bash
+leapmux daemon worker cross-worker-pins list
+leapmux daemon worker cross-worker-pins remove <worker-id>
+```
+
+Pour voir la valeur SHA-256 de chaque clé à laquelle cette application ou ce navigateur fait confiance, ouvrez **Preferences → Advanced → Trusted Worker keys**.
+
+## Supprimer une machine {#remove-a-machine}
+
+**Deregister…**, dans le menu, met fin à tout ce qui s’exécute sur la machine et retire celle-ci de LeapMux. Pour une machine SSH, le menu contient à la place [**Remove SSH Host…**](/docs/machines/ssh-hosts/#disconnect-stop-or-remove). Pour utiliser de nouveau la machine, ajoutez-la une nouvelle fois. La page [Gérer les Workers](/docs/self-hosting/managing-workers/) explique ce qui reste sur son disque.
+
+## Pages associées {#related}
+
+- [Ce qui s’arrête et ce qui continue](/docs/machines/keep-agents-running/) : l’effet de chaque action sur vos agents.
+- [Accéder à un service d’une autre machine](/docs/machines/tunnels/) : les tunnels de cette liste.
+- [Modèle de confiance](/docs/security/trust-model/) : pourquoi LeapMux mémorise les clés, et ce qu’un Hub peut voir.

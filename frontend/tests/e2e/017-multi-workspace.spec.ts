@@ -19,7 +19,7 @@ import { createWorkspaceWithAgentsViaAPI } from './helpers/workspace'
 async function dragFirstAgentTabOnto(page: Page, workspaceId: string): Promise<void> {
   await mouseDragOnto(page, {
     from: await boxCenter(agentTabs(page).first()),
-    to: await boxCenter(workspaceRow(page, workspaceId)),
+    to: workspaceRow(page, workspaceId),
   })
 }
 
@@ -84,7 +84,7 @@ test.describe('Multi-Workspace', () => {
 
   test('keeps the empty workspace current while keyboard focus moves through another tree', async ({ page, authenticatedEmptyWorkspace, leapmuxServer }) => {
     const empty = workspaceRow(page, authenticatedEmptyWorkspace.workspaceId)
-    await page.getByRole('button', { name: 'Locate active workspace', exact: true }).click()
+    await page.getByRole('button', { name: 'Locate Active Workspace', exact: true }).click()
     await expect(empty.locator('[data-drag-row-body]')).toBeFocused()
     const located = await empty.evaluate((el) => {
       const style = getComputedStyle(el)
@@ -99,7 +99,7 @@ test.describe('Multi-Workspace', () => {
     })
     const other = workspaceRow(page, workspaceId)
     const title = other.getByRole('button', { name: 'Other workspace', exact: true })
-    const group = workspaceChildren(page, workspaceId).getByRole('button', { name: 'Toggle group' })
+    const group = workspaceChildren(page, workspaceId).getByRole('button', { name: 'Toggle Group' })
     const tab = sidebarLeaves(page, workspaceId)
     await expect(empty.getByTestId('workspace-current')).toBeVisible()
     await expect(other).toHaveAttribute('data-expanded', 'false')
@@ -202,7 +202,7 @@ test.describe('Multi-Workspace', () => {
     await openAgentLauncher(page)
     await expect(current).toHaveAttribute('data-active', 'false')
     await expect(check).toBeVisible()
-    await page.getByRole('button', { name: 'Locate active workspace', exact: true }).click()
+    await page.getByRole('button', { name: 'Locate Active Workspace', exact: true }).click()
     await expect(workspaceRow(page, workspaceId).locator('[data-drag-row-body]')).toBeFocused()
     await expect(current).toHaveAttribute('data-active', 'false')
     await closeDraftTab(page)
@@ -320,7 +320,7 @@ test.describe('Multi-Workspace', () => {
     await expect(sidebarLeaves(page, ws2)).toBeVisible()
 
     // Collapse the group inside active ws1's tab tree.
-    const ws1GroupToggle = workspaceChildren(page, ws1).locator('button[aria-label="Toggle group"]:visible').first()
+    const ws1GroupToggle = workspaceChildren(page, ws1).locator('button[aria-label="Toggle Group"]:visible').first()
     await expect(ws1GroupToggle).toHaveAttribute('aria-expanded', 'true')
     await ws1GroupToggle.click()
     await expect(ws1GroupToggle).toHaveAttribute('aria-expanded', 'false')
@@ -375,7 +375,7 @@ test.describe('Multi-Workspace', () => {
       await expect(workspaceRow(target, ws2)).toHaveAttribute('data-active', 'false')
       await expect(workspaceRow(target, ws2)).toHaveAttribute('data-expanded', 'true')
       await expect(sidebarLeaves(target, ws2)).toBeVisible()
-      await expect(workspaceChildren(target, ws1).locator('button[aria-label="Toggle group"]:visible').first()).toHaveAttribute('aria-expanded', 'false')
+      await expect(workspaceChildren(target, ws1).locator('button[aria-label="Toggle Group"]:visible').first()).toHaveAttribute('aria-expanded', 'false')
       await expect(target.locator('[data-testid="section-header-workspaces_archived"]:visible').first()).not.toHaveAttribute('data-closed')
     }
 

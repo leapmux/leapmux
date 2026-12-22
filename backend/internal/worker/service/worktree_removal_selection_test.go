@@ -58,7 +58,7 @@ func TestReviewedWorktreeRemovalKeepsObservedNewFilesAndDeletesTheBranch(t *test
 	require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_CONFIRMED, result.GetOutcome(), result)
 	require.NoDirExists(t, worktree.WorkingDir)
 	assert.False(t, localBranchExists(t, repo, "reviewed-removal"), "the reviewed removal deletes the branch")
-	assert.True(t, proto.Equal(&leapmuxv1.WorktreeBranchCleanup{BranchName: "reviewed-removal"}, result.GetBranchCleanup()), "branch cleanup %v", result.GetBranchCleanup())
+	assert.True(t, proto.Equal(&leapmuxv1.WorktreeBranchCleanup{BranchName: "reviewed-removal", DeletedCommit: info.HeadSHA}, result.GetBranchCleanup()), "branch cleanup %v", result.GetBranchCleanup())
 	result = svc.removeReviewedWorktree(ctx, caller, request, worktree.WorkingDir)
 	require.Equal(t, leapmuxv1.ReviewedWorktreeRemovalOutcome_REVIEWED_WORKTREE_REMOVAL_OUTCOME_REFUSED, result.GetOutcome())
 }
@@ -945,6 +945,7 @@ func TestReviewedWorktreeRemovalKeepsABranchThatMoved(t *testing.T) {
 	worktree := createWorktreeForTest(t, svc, repo, "moved-branch")
 	ctx := t.Context()
 	run(t, worktree.WorkingDir, "git", "commit", "--allow-empty", "-m", "work")
+	run(t, worktree.WorkingDir, "git", "tag", "holder")
 	previous := strings.TrimSpace(run(t, worktree.WorkingDir, "git", "rev-parse", "HEAD^"))
 	info, err := queryGitPathInfo(ctx, worktree.WorkingDir)
 	require.NoError(t, err)

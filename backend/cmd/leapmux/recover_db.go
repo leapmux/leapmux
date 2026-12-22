@@ -70,19 +70,28 @@ func newDBPathCommand() *cobra.Command {
 }
 
 func newDBMigrateCommand() *cobra.Command {
-	var target int64
+	var (
+		target int64
+		yes    bool
+	)
 	return recoverExistingStoreLeaf(recoverSpec{
 		Leaf: cli.Leaf{
-			Use:     "migrate",
-			Short:   "Run schema migrations",
-			Long:    "Migrate the schema to the latest version, or to the version that --to gives. Also reconciles built-in rows when the schema is already at the latest version.",
+			Use:   "migrate",
+			Short: "Run schema migrations",
+			Long: `Migrate the schema of the database to the latest version, or to the version that
+--to gives.
+
+An older version can delete data, and version 0 deletes every table. Make a
+backup first, and confirm such a migration with --yes. Without --yes, the
+command refuses it and changes nothing.`,
 			Mutates: true,
 			Examples: []cli.Example{
 				{Command: "leapmux recover db migrate"},
-				{Comment: "Migrate a Hub whose configuration file selects PostgreSQL.", Command: "leapmux recover db migrate --config /etc/leapmux/hub.yaml"},
+				{Comment: "Migrate a Hub whose config file selects PostgreSQL.", Command: "leapmux recover db migrate --config /etc/leapmux/hub.yaml"},
 			},
 			Flags: func(fs *pflag.FlagSet) {
-				fs.Int64Var(&target, "to", 0, "the schema version to migrate to; the latest version when this flag is absent")
+				fs.Int64Var(&target, "to", 0, "the schema version to migrate to; an older version can delete data, and 0 deletes every table (default: the latest version)")
+				fs.BoolVar(&yes, "yes", false, "confirm a migration to an older version, which can delete data")
 			},
 		},
 		BeforeOpen: func(inv *cli.Invocation) error {
@@ -107,6 +116,14 @@ func newDBMigrateCommand() *cobra.Command {
 			CurrentVersion:  current,
 		}
 		if inv.Changed("to") {
+			if target < current && !yes {
+				effect := "can delete data"
+				if target == 0 {
+					effect = "deletes every table, with all accounts and workspaces"
+				}
+				return nil, cli.Usagef("the migration from version %d to version %d %s, so it requires --yes", current, target, effect).
+					WithHint("make a backup, and then run the command again with --yes")
+			}
 			t := target
 			res.TargetVersion = &t
 			if err := m.MigrateTo(ctx, target); err != nil {

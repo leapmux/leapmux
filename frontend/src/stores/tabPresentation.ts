@@ -1,5 +1,6 @@
 import type { ArtifactViewMode, FileDiffBase, FileDisplayMode, FileOpenSource, FileTab, FileViewMode } from './tab.types'
-import { TabArtifactViewMode, TabDisplayMode, TabFileViewMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
+import type { DiffViewPreference } from '~/context/PreferencesContext'
+import { TabArtifactViewMode, TabDisplayMode, TabFileDiffBase, TabFileViewMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 
 // The browser interprets presentation enums. Wire value zero (UNSPECIFIED)
 // supplies no preference.
@@ -14,6 +15,10 @@ const FILE_VIEW_MODES = createModeCodec<FileViewMode, TabFileViewMode>({
   'staged': TabFileViewMode.STAGED,
   'unified-diff': TabFileViewMode.UNIFIED_DIFF,
   'split-diff': TabFileViewMode.SPLIT_DIFF,
+})
+const FILE_DIFF_BASES = createModeCodec<FileDiffBase, TabFileDiffBase>({
+  'head-vs-working': TabFileDiffBase.HEAD_VS_WORKING,
+  'head-vs-staged': TabFileDiffBase.HEAD_VS_STAGED,
 })
 const ARTIFACT_VIEW_MODES = createModeCodec<ArtifactViewMode, TabArtifactViewMode>({
   preview: TabArtifactViewMode.PREVIEW,
@@ -38,22 +43,31 @@ export const encodeDisplayMode = DISPLAY_MODES.encode
 export const decodeDisplayMode = DISPLAY_MODES.decode
 export const encodeFileViewMode = FILE_VIEW_MODES.encode
 export const decodeFileViewMode = FILE_VIEW_MODES.decode
+export const encodeFileDiffBase = FILE_DIFF_BASES.encode
+export const decodeFileDiffBase = FILE_DIFF_BASES.decode
 export const encodeArtifactViewMode = ARTIFACT_VIEW_MODES.encode
 export const decodeArtifactViewMode = ARTIFACT_VIEW_MODES.decode
 
-export function decodeFileDiffBase(value: string | undefined): FileDiffBase | undefined {
-  return value === 'head-vs-working' || value === 'head-vs-staged'
-    ? value
-    : undefined
-}
-
-export function initialFileModes(openSource?: FileOpenSource): {
+/** The modes of a new file tab. `diffView` is the preferred layout of a diff. */
+export function initialFileModes(openSource: FileOpenSource | undefined, diffView: DiffViewPreference): {
   fileViewMode: NonNullable<FileTab['fileViewMode']>
   fileDiffBase?: FileDiffBase | undefined
 } {
+  const diffMode: FileViewMode = diffView === 'split'
+    ? 'split-diff'
+    : 'unified-diff'
   if (openSource === 'staged')
-    return { fileViewMode: 'unified-diff', fileDiffBase: 'head-vs-staged' }
+    return { fileViewMode: diffMode, fileDiffBase: 'head-vs-staged' }
   if (openSource === 'changed' || openSource === 'unstaged')
-    return { fileViewMode: 'unified-diff', fileDiffBase: 'head-vs-working' }
+    return { fileViewMode: diffMode, fileDiffBase: 'head-vs-working' }
   return { fileViewMode: 'working' }
+}
+
+function isDiffMode(mode: FileViewMode): boolean {
+  return mode === 'unified-diff' || mode === 'split-diff'
+}
+
+/** Whether two modes show the same content. The layout of a diff does not count. */
+export function showsSameFileContent(left: FileViewMode, right: FileViewMode): boolean {
+  return left === right || (isDiffMode(left) && isDiffMode(right))
 }

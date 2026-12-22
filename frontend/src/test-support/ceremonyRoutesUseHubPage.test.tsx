@@ -233,14 +233,14 @@ describe('CeremonyLayout', () => {
     // BrowserSignIn, not the ContinueInBrowser fallback HubPage would take
     // without the slot.
     expect(await screen.findByRole('button', { name: 'Sign In with Your Browser' })).toBeInTheDocument()
-    expect(screen.queryByText('Continue in your browser')).toBeNull()
+    expect(screen.queryByText('Continue in Your Browser')).toBeNull()
   })
 
   it('renders the default desktop fallback for a route without a slot', async () => {
     ceremoniesInBrowser.mockReturnValue(true)
     renderCeremony('/signup')
 
-    expect(await screen.findByText('Continue in your browser')).toBeInTheDocument()
+    expect(await screen.findByText('Continue in Your Browser')).toBeInTheDocument()
   })
 
   // The gate wraps the page and HubPage wraps the content, so a signed-in
@@ -251,7 +251,7 @@ describe('CeremonyLayout', () => {
     renderCeremony('/recover-account/complete')
 
     expect(await screen.findByTestId('signed-out-only-explain')).toBeInTheDocument()
-    expect(screen.queryByText('Continue in your browser')).toBeNull()
+    expect(screen.queryByText('Continue in Your Browser')).toBeNull()
   })
 
   it('runs the default redirect gate behind the remote-Hub fallback', async () => {
@@ -260,7 +260,7 @@ describe('CeremonyLayout', () => {
     const { navigations } = renderCeremony('/recover-account')
 
     await vi.waitFor(() => expect(navigations).toEqual(['/']))
-    expect(screen.queryByText('Continue in your browser')).toBeNull()
+    expect(screen.queryByText('Continue in Your Browser')).toBeNull()
   })
 
   it('redirects a signed-in browser visitor without mounting the credential form', async () => {
@@ -295,16 +295,16 @@ describe('CeremonyLayout', () => {
   it('lets an adopted sign-in navigate after its own identity hides the form', async () => {
     const formWasHiddenBeforeNavigation: boolean[] = []
     const { auth, navigations, read } = await reachBrowserSignInAdoption('/login', () => {
-      formWasHiddenBeforeNavigation.push(screen.queryByRole('heading', { name: 'Sign in to LeapMux' }) === null)
+      formWasHiddenBeforeNavigation.push(screen.queryByRole('heading', { name: 'Sign In to LeapMux' }) === null)
     })
-    expect(screen.getByRole('heading', { name: 'Sign in to LeapMux' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Sign In to LeapMux' })).toBeInTheDocument()
 
     read.resolve(account(true))
 
     await vi.waitFor(() => expect(navigations).toEqual(['/verify-email']))
     expect(formWasHiddenBeforeNavigation).toEqual([true])
     expect(auth().user()?.username).toBe('alice')
-    expect(await screen.findByText('Continue in your browser')).toBeInTheDocument()
+    expect(await screen.findByText('Continue in Your Browser')).toBeInTheDocument()
   })
 
   it('does not let adoption navigate after the visitor leaves the login address', async () => {
@@ -372,7 +372,7 @@ describe('CeremonyLayout', () => {
 
     await vi.waitFor(() => expect(navigations).toEqual([path, destination]))
     expect(auth().user()?.username).toBe('alice')
-    expect(screen.queryByRole('heading', { name: 'Sign in to LeapMux' })).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Sign In to LeapMux' })).toBeNull()
   })
 
   it.each([
@@ -389,7 +389,7 @@ describe('CeremonyLayout', () => {
 
     read.reject(new ConnectError('initial read failed', Code.Unavailable))
     expect(await screen.findByTestId('signin-recovery')).toHaveTextContent('temporary outage')
-    expect(screen.queryByRole('heading', { name: 'Sign in to LeapMux' })).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Sign In to LeapMux' })).toBeNull()
     expect(navigations).toEqual([nextLogin])
 
     const retry = deferred<GetCurrentUserResponse>()

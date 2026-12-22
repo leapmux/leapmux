@@ -29,7 +29,7 @@ export const SetTabParentDialog: Component<{
   const [pending, setPending] = createSignal(false)
   const [error, setError] = createSignal('')
   return (
-    <Dialog title={props.tab.parentTabId ? 'Change tab parent' : 'Make child tab'} onClose={props.onCancel} busy={pending()}>
+    <Dialog title={props.tab.parentTabId ? 'Change Tab Parent' : 'Make Child Tab'} onClose={props.onCancel} busy={pending()}>
       <TabParentPicker draft={draft} hidePlacement disabled={pending()} />
       <Show when={error()}>{message => <p role="alert">{message()}</p>}</Show>
       <footer class={actionsFooter}>
@@ -199,7 +199,7 @@ export const OpenChildFileDialog: Component<{
   })
   return (
     <ChildOpenDialogShell
-      title="Open file"
+      title="Open File"
       submitLabel="Open File"
       pending={dialog.pending()}
       unresolved={props.unresolved()}
@@ -242,7 +242,7 @@ export const OpenChildArtifactDialog: Component<{
   })
   return (
     <ChildOpenDialogShell
-      title="Open artifact as child tab"
+      title="Open Artifact as Child Tab"
       submitLabel="Open Artifact"
       pending={dialog.pending()}
       unresolved={isUnresolved()}

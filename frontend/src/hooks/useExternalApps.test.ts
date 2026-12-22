@@ -138,7 +138,7 @@ describe('useExternalApps probing', () => {
 
 describe('useExternalApps sharing one list', () => {
   // The regression this exists for: each surface used to keep its own resource,
-  // so "Refresh app list" re-fetched only the copy belonging to the menu the
+  // so "Refresh App List" re-fetched only the copy belonging to the menu the
   // user clicked in. The title bar's button probes once and never again, so it
   // went on naming an editor the user had just uninstalled -- and launching it
   // -- for the life of the page.

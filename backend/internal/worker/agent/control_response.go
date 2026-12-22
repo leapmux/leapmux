@@ -98,12 +98,12 @@ func (f ControlFollowUp) Valid() bool {
 }
 
 // ControlResponseRefusedText is the reason that a withheld response states when
-// its provider gives none. The browser shows it after "The response was not
+// its provider gives none. The browser shows it after "The answer was not
 // sent: ". It is the one copy of this text.
-const ControlResponseRefusedText = "the agent provider could not read this control response"
+const ControlResponseRefusedText = "the agent cannot read this answer"
 
 // Reasons that several providers give for a refusal. Like every reason, each one
-// completes the browser's sentence "The response was not sent: ...".
+// completes the browser's sentence "The answer was not sent: ...".
 const (
 	// RefusalUnreadableRequest: the stored control request does not decode, it
 	// lacks a field that the reply needs, or its payload gives no key or another

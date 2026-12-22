@@ -28,10 +28,10 @@ export function workerOfflineReason(what: string): string {
   return `This Worker is offline. ${what} needs the machine the repository is on.`
 }
 
-/** Why Change branch and Delete branch are unusable. */
+/** Why Change Branch and Delete Branch are unusable. */
 export const WORKER_OFFLINE_BRANCH_REASON = workerOfflineReason('Changing a branch')
 
-/** Why New agent and New terminal are unusable. */
+/** Why New Agent and New Terminal are unusable. */
 export const WORKER_OFFLINE_NEW_TAB_REASON = workerOfflineReason('Opening a tab')
 
 /**
@@ -40,9 +40,9 @@ export const WORKER_OFFLINE_NEW_TAB_REASON = workerOfflineReason('Opening a tab'
  * {@link NewTabActions} so checkout rows and folder rows share one seam.
  */
 export interface BranchMutationActions {
-  /** Open the Change branch dialog with `mode` already selected. */
+  /** Open the Change Branch dialog with `mode` already selected. */
   onChangeBranch: (mode: ChangeBranchMode) => void
-  /** Open the Delete branch / Delete worktree dialog. */
+  /** Open the Delete Branch / Delete Worktree dialog. */
   onDeleteBranch: () => void
 }
 

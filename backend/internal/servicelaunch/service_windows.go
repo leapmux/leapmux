@@ -16,6 +16,8 @@ import (
 // Read/start/stop use the selected account's granted service access. Only
 // installation and removal enter the narrow administrator helper.
 type windowsServiceManager struct {
+	anyLoginStartup
+
 	credential     credentialProvider
 	inspectService func(context.Context, LaunchSpec) (NativeStatus, error)
 	elevate        func(context.Context, nativeOperationRequest) error

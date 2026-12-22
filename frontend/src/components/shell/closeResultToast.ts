@@ -1,7 +1,9 @@
+import type { DeletedCommit } from './deletionToast'
 import type { WorktreeBranchCleanup } from '~/generated/proto/leapmux/v1/common_pb'
 import type { TabCloseOutcome } from '~/generated/proto/leapmux/v1/worker_tab_pb'
-import { showInfoToast, showWarnToast } from '~/components/common/Toast'
+import { showWarnToast } from '~/components/common/Toast'
 import { WorktreeAction, WorktreeRemovalOutcome } from '~/generated/proto/leapmux/v1/common_pb'
+import { showDeletionToast } from './deletionToast'
 
 /**
  * Maps the outcome of one REMOVE close, plus whether the worktree was tracked
@@ -83,12 +85,24 @@ export function warnKeptBranch(cleanup: WorktreeBranchCleanup | undefined): void
     showWarnToast(`Kept branch ${cleanup.branchName}. ${cleanup.keptReason}`)
 }
 
+// The commit of the branch that the Worker deleted with a worktree. A kept
+// branch still holds its commit, so its cleanup carries none.
+export function deletedBranchCommit(cleanup: WorktreeBranchCleanup | undefined): DeletedCommit | undefined {
+  return cleanup?.deletedCommit
+    ? { holder: 'branch', id: cleanup.deletedCommit }
+    : undefined
+}
+
 // reportWorktreeRemoval reports the outcome of one REMOVE close: the info
-// toast of worktreeRemovalToast, and the warning for a kept branch.
+// toast of worktreeRemovalToast with the commit of the deleted branch or of
+// the removed detached HEAD, and the warning for a kept branch.
 export function reportWorktreeRemoval(result: TabCloseOutcome | undefined, trackedAtInspect: boolean): void {
   const message = worktreeRemovalToast(result, trackedAtInspect)
-  if (message)
-    showInfoToast(message)
+  if (message) {
+    showDeletionToast(message, result?.detachedHeadCommit
+      ? { holder: 'detached HEAD', id: result.detachedHeadCommit }
+      : deletedBranchCommit(result?.branchCleanup))
+  }
   if (result?.worktreeRemoval === WorktreeRemovalOutcome.REMOVED)
     warnKeptBranch(result.branchCleanup)
 }
@@ -101,5 +115,5 @@ export function reportWorktreeRemoval(result: TabCloseOutcome | undefined, track
 // handleTabClose after its inspect found the worker offline.
 export function warnWorktreeUnreachable(worktreeAction: WorktreeAction): void {
   if (worktreeAction === WorktreeAction.REMOVE)
-    showWarnToast('Closed the tab, but could not remove its worktree (no worker connection).')
+    showWarnToast('Closed the tab, but could not remove its worktree (no connection to the Worker).')
 }

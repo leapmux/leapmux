@@ -1,0 +1,26 @@
+---
+title: "Workspace"
+description: "Guias da janela do LeapMux: workspaces, abas, tiles, worktrees do Git, arquivos e diffs, terminais, abas de navegador e artifacts."
+type: docs
+weight: 4
+sidebar:
+  open: false
+source_blob: 05c6dbab0134e7355b71ac7b76b63f34c2743d89
+---
+
+Um workspace reúne as abas de um mesmo trabalho: seus agentes, terminais, arquivos e páginas da web. As páginas desta seção descrevem a janela em que você trabalha todos os dias.
+
+{{< cards >}}
+  {{< card link="/docs/workspace/workspaces/" title="Workspaces" icon="collection" subtitle="Crie um workspace, encontre uma aba e arquive ou exclua trabalhos antigos." >}}
+  {{< card link="/docs/workspace/open-a-tab/" title="Abrir uma aba" icon="document-add" subtitle="Abra um agente, um terminal ou uma página da web na pasta certa." >}}
+  {{< card link="/docs/workspace/tabs/" title="Abas" icon="document-duplicate" subtitle="Alterne entre abas e feche, reabra ou mova uma aba." >}}
+  {{< card link="/docs/workspace/layout/" title="Tiles e janelas flutuantes" icon="view-grid" subtitle="Mostre várias abas ao mesmo tempo." >}}
+  {{< card link="/docs/workspace/worktrees-and-branches/" title="Worktrees e branches" icon="code" subtitle="Dê a cada agente uma cópia própria do repositório e faça push do trabalho." >}}
+  {{< card link="/docs/workspace/close-and-delete-worktrees/" title="Fechar e excluir worktrees" icon="trash" subtitle="Mantenha ou exclua o trabalho ao fechar uma aba e limpe worktrees antigas." >}}
+  {{< card link="/docs/workspace/files-and-diffs/" title="Arquivos e diffs" icon="folder" subtitle="Navegue pelos arquivos, leia um diff e cite linhas para um agente." >}}
+  {{< card link="/docs/workspace/terminals/" title="Terminais" icon="terminal" subtitle="Abra um shell em uma aba ou em um painel acima das suas abas." >}}
+  {{< card link="/docs/workspace/browser/" title="Abas de navegador" icon="globe-alt" subtitle="Use uma página da web ao vivo em conjunto com seus agentes." >}}
+  {{< card link="/docs/workspace/artifacts/" title="Artifacts" icon="chart-bar" subtitle="Veja, cite e guarde os relatórios e diagramas dos seus agentes." >}}
+{{< /cards >}}
+
+Para iniciar e orientar um agente, consulte [Agentes](/docs/agents/).

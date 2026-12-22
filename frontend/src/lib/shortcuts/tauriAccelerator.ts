@@ -33,10 +33,20 @@ const SPECIAL_KEY_MAP: Record<string, string> = {
   'Backslash': 'Backslash',
   'BracketLeft': 'BracketLeft',
   'BracketRight': 'BracketRight',
+  'Minus': 'Minus',
+  'Equal': 'Equal',
+  'Semicolon': 'Semicolon',
+  'Quote': 'Quote',
+  'Home': 'Home',
+  'End': 'End',
+  'Insert': 'Insert',
+  'grave': 'Backquote',
 }
 
 const LETTER_KEY_RE = /^[a-z]$/i
 const DIGIT_KEY_RE = /^\d$/
+/** The `event.code` names that Tauri takes as they are. */
+const LETTER_OR_DIGIT_CODE_RE = /^(?:Key[A-Z]|Digit\d|Numpad\d)$/
 const MODIFIER_ORDER = [
   'CmdOrCtrl',
   'Super',
@@ -46,7 +56,7 @@ const MODIFIER_ORDER = [
 ]
 
 function keyCodeForTauri(key: string): string | undefined {
-  if (FUNCTION_KEY_RE.test(key))
+  if (FUNCTION_KEY_RE.test(key) || LETTER_OR_DIGIT_CODE_RE.test(key))
     return key
   if (LETTER_KEY_RE.test(key))
     return `Key${key.toUpperCase()}`

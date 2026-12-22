@@ -51,17 +51,21 @@ import (
 // here (and again on the client, in case the env var leaked in some other
 // way) keeps `admin ...` out of agent reach entirely.
 //
+// The hint does not mention the variable that this check reads. An agent
+// follows a hint, and without the variable its next attempt would run with the
+// stored administrator credential of the user.
+//
 // The refusal holds even with an explicit --hub. That flag would send the
 // call with the user's stored credential for that hub, so an agent could
 // still act as an administrator.
 func requireAdminClient(inv *cli.Invocation) (*control.HubClient, error) {
 	if os.Getenv(controlenv.SocketVariable) != "" {
 		return nil, cli.Usagef("admin commands do not run inside a LeapMux tab").
-			WithHint("run the command in a shell outside LeapMux, or unset " + controlenv.SocketVariable + " in this shell first")
+			WithHint("run the command in a shell outside LeapMux")
 	}
 	// An empty address is not a hub. hubURLWithSource reports a *NoHubError,
 	// whose hints state the flag and the variable that supply one; building a
-	// client for the empty URL answered `hub url missing hostname` instead.
+	// client for the empty URL answered `the Hub URL has no hostname` instead.
 	hub, source, err := hubURLWithSource(inv.Command)
 	if err != nil {
 		return nil, err
@@ -200,7 +204,7 @@ func resetOneSetting(ctx context.Context, c *control.HubClient, key string) (*le
 
 func onlySettingValue(values []*leapmuxv1.SettingValue) (*leapmuxv1.SettingValue, error) {
 	if len(values) != 1 {
-		return nil, fmt.Errorf("the hub answered %d setting values for one key", len(values))
+		return nil, fmt.Errorf("the Hub answered %d setting values for one key", len(values))
 	}
 	return values[0], nil
 }
@@ -338,7 +342,7 @@ func propagationName(restart bool) string {
 func addPropagation(out *adminSettingRow, restart bool) {
 	out.Propagation = propagationName(restart)
 	if restart {
-		out.NoteRestart = "this setting applies after a hub restart"
+		out.NoteRestart = "this setting applies after a Hub restart"
 	} else {
 		out.NoteHot = "The Hub that stored this setting applies it at once. The Hub picks up a value written directly to the shared database within its 30-second settings snapshot interval."
 	}
@@ -546,7 +550,7 @@ func newAdminSettingsSet() *cobra.Command {
 func newAdminSettingsSetSecret() *cobra.Command {
 	return cli.NewLeaf(cli.Leaf{
 		Use:     "set-secret <key> <json>",
-		Short:   "Set the secret fields of a setting; the hub stores them encrypted",
+		Short:   "Set the secret fields of a setting; the Hub stores them encrypted",
 		Mutates: true,
 		Examples: []cli.Example{
 			{Command: `leapmux admin settings set-secret smtp '{"password":"..."}'`},
@@ -619,8 +623,8 @@ func newAdminSettingsReset() *cobra.Command {
 // (never the worker-IPC bridge); the break-glass offline subset lives in
 // `leapmux recover`.
 func newAdminCommand() *cobra.Command {
-	admin := cli.Group("admin", "Administer the hub; needs an administrator's login (offline repair: \"leapmux recover\")",
-		cli.Group("settings", "Read and change the hub's settings: sign-in policy, SMTP, timeouts, limits",
+	admin := cli.Group("admin", "Administer the Hub; needs an administrator's login (offline repair: \"leapmux recover\")",
+		cli.Group("settings", "Read and change the Hub's settings: sign-in policy, SMTP, timeouts, limits",
 			newAdminSettingsList(),
 			newAdminSettingsGet(),
 			newAdminSettingsSet(),
@@ -645,11 +649,11 @@ func newAdminCommand() *cobra.Command {
 			newAdminSessionRevokeUser(),
 			newAdminSessionPurgeExpired(),
 		),
-		cli.Group("worker", "Manage the workers of every user",
+		cli.Group("worker", "Manage the Workers of every user",
 			newAdminWorkerList(),
 			newAdminWorkerGet(),
 			newAdminWorkerDeregister(),
-			cli.Group("reg-key", "Manage worker registration keys",
+			cli.Group("reg-key", "Manage Worker registration keys",
 				newAdminWorkerRegKeyList(),
 				newAdminWorkerRegKeyRevoke(),
 				newAdminWorkerRegKeyPurgeExpired(),
@@ -680,7 +684,7 @@ func newAdminCommand() *cobra.Command {
 				[]cli.Example{{Command: "leapmux admin idp disable 3hKd9s"}}),
 			newAdminOAuthProviderRotateSecret(),
 		),
-		cli.Group("captcha", "Manage the bot protection: ALTCHA, reCAPTCHA v3 or Turnstile (a solo hub never asks)",
+		cli.Group("captcha", "Manage the bot protection: ALTCHA, reCAPTCHA v3 or Turnstile (a solo Hub never asks)",
 			newAdminCaptchaShow(),
 			newAdminCaptchaSet(),
 			newAdminCaptchaSetEnabled(true, "enable", "Turn captcha verification on",
@@ -703,7 +707,7 @@ func newAdminCommand() *cobra.Command {
 			newAdminAPITokenIssue(),
 			newAdminAPITokenRevoke(),
 		),
-		cli.Group("delegation-token", "Manage the delegation tokens that workers mint",
+		cli.Group("delegation-token", "Manage the delegation tokens that Workers mint",
 			newAdminDelegationTokenList(),
 			newAdminDelegationTokenRevoke(),
 		),
@@ -723,7 +727,7 @@ func adminArgHelp() map[string]string {
 	}
 	return map[string]string{
 		"user":      control.UserArgumentHelp,
-		"worker":    `A worker id or unique prefix of 4 or more characters, as "leapmux admin worker list" prints it.`,
+		"worker":    `A Worker id or unique prefix of 4 or more characters, as "leapmux admin worker list" prints it.`,
 		"reg-key":   `A registration key id or unique prefix, as "leapmux admin worker reg-key list" prints it.`,
 		"app":       `An app's client id or unique prefix, as "leapmux admin app list" prints it.`,
 		"idp":       `A sign-in provider id or unique prefix, as "leapmux admin idp list" prints it.`,

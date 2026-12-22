@@ -29,7 +29,24 @@ const execCleanupScope = "On Unix, cleanup covers only the command and its obser
 func newWorkerExecCommand() *cobra.Command {
 	cmd := cli.NewLeaf(cli.Leaf{
 		Use: "exec <worker> [flags] -- <program> [arg...]", Short: "Run a command without a terminal and return its exit status",
-		Long:    "Provide a Worker or --ssh. Pass literal arguments after --. Use sh -c explicitly for shell syntax. Redirection is local. Raw output preserves both byte streams. With --json, each output chunk uses base64 and the last record gives the process outcome. " + execCleanupScope + " If a tab or relay loses the start reply, the Worker requests termination after 60 seconds of inactivity. Check before retrying.",
+		Long: `Run one program on a Worker without a terminal, and exit with its exit status.
+
+Select the Worker with the first argument or with --ssh. Write the program and
+its arguments after "--". The Worker starts the program directly. For shell
+syntax, start a shell: "leapmux worker exec self -- sh -c 'cd web && npm test'".
+Your own shell handles a redirection of the output, on this machine.
+
+The text output passes both output streams through as they are. With --json, the
+command prints records: each output record holds base64 data, and exit_code of
+the last record is the exit status of the program. The command itself then exits
+1 for every program that failed.
+
+A LeapMux failure also exits with a status, such as 7. To tell it from the exit
+status of the program, pass --status-file and read the file.
+
+` + execCleanupScope + ` When the connection breaks during
+the start, the Worker stops the program after 60 seconds. Check the Worker
+before you run the command again.`,
 		Mutates: true, QuietUnsupported: true,
 		Examples: []cli.Example{
 			{Command: "leapmux worker exec self -- uname -m"},
@@ -37,11 +54,11 @@ func newWorkerExecCommand() *cobra.Command {
 			{Command: "leapmux worker exec --ssh build -- uname -m"},
 		},
 		Flags: func(f *pflag.FlagSet) {
-			f.String("dir", "", "absolute directory on the Worker (default: home)")
-			f.StringArray("env", nil, "environment assignment KEY=VALUE, repeatable")
+			f.String("dir", "", "absolute path of the working directory on the Worker (default: the home directory of its user)")
+			f.StringArray("env", nil, "set an environment variable of the program, as KEY=VALUE")
 			f.BoolP("stdin", "i", false, "forward standard input and close it at EOF")
-			f.String("status-file", "", "save the process or transport result at a new local path")
-			f.Duration("timeout", 0, "stop the remote process after this duration (maximum 24h)")
+			f.String("status-file", "", "write the result of the program, or the LeapMux failure, to this new local file")
+			f.Duration("timeout", 0, "stop the program after this long, at most 24h; 0 sets no limit")
 		}, Complete: completeTargets, Run: runWorkerExec})
 	// An explicit SSH host supplies the required target. Cobra counts
 	// program arguments after -- together with the positional Worker.

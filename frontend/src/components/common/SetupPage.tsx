@@ -59,7 +59,7 @@ export const SetupPage: Component = () => {
         <h1>Welcome to LeapMux</h1>
         <SignupForm
           submitLabel="Create Account"
-          submittingLabel="Creating account..."
+          submittingLabel="Creating account…"
           errorPrefix="Setup failed"
           allowAdminUsername
           header={<p>Create the first administrator account.</p>}

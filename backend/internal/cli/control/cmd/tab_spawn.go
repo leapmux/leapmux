@@ -139,7 +139,7 @@ func validateTabPublication(creation *leapmuxv1.TabCreation, kind leapmuxv1.TabT
 // with the agent, so a retry cannot change it or queue it twice.
 func openAgentAndAddTab(ctx context.Context, c control.Peer, w workerCall, args openAgentArgs) (*openAgentResult, error) {
 	if args.WorkspaceID == "" || args.WorkerID == "" {
-		return nil, cli.Usagef("an agent needs a workspace and a worker")
+		return nil, cli.Usagef("an agent needs a workspace and a Worker")
 	}
 	scope := args.RequestScope
 	if scope == "" {
@@ -239,7 +239,7 @@ type openTerminalResult struct {
 // openTerminalAndAddTab returns the placement committed by the Worker operation.
 func openTerminalAndAddTab(ctx context.Context, c control.Peer, w workerCall, args openTerminalArgs) (*openTerminalResult, error) {
 	if args.WorkspaceID == "" || args.WorkerID == "" {
-		return nil, cli.Usagef("a terminal needs a workspace and a worker")
+		return nil, cli.Usagef("a terminal needs a workspace and a Worker")
 	}
 	creation, err := resolveTabCreation(ctx, c, id.Generate(), args.WorkspaceID, args.TileID, args.ParentTabID, args.Position)
 	if err != nil {

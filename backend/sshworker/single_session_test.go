@@ -620,6 +620,38 @@ func TestSingleSessionAbortedUploadCleansUpRemoteTempDir(t *testing.T) {
 	assert.Empty(t, matchesAfter, "aborted upload must clean up remote .up-tmp-* temp dir on exit")
 }
 
+// curl 8.14.1, which macOS 27.3 includes, exits with 0 after a failed request
+// when --retry is set, and it writes no file. The reply must state the failed
+// download, and not a missing file or a wrong checksum.
+func TestSingleSessionReportsADownloadThatWroteNoFile(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX session fixture")
+	}
+	for tool, body := range map[string]string{
+		"curl": "echo 'curl: (22) The requested URL returned error: 404' >&2\nexit 0\n",
+		"wget": "exit 0\n",
+	} {
+		t.Run(tool, func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			testutil.WriteExecutable(t, filepath.Join(root, tool), "#!/bin/sh\n"+body)
+			cmd := exec.CommandContext(testutil.WallClockContext(t), "/bin/sh", "-s")
+			cmd.Env = append(os.Environ(), "HOME="+root, "PATH="+root+":"+os.Getenv("PATH"))
+			cmd.Stdin = strings.NewReader(buildSingleSessionCompoundScript(DefaultRemoteDataDir, "v1", "v1") +
+				"DOWNLOAD v1 " + tool + " " + strings.Repeat("a", 64) + " https://fixture.invalid/archive\n")
+			output, err := cmd.Output()
+			require.NoError(t, err)
+			_, reply, found := strings.Cut(string(output), "__LEAPMUX_ERR__ ")
+			require.True(t, found, "%s", output)
+			assert.Contains(t, reply, "cannot download https://fixture.invalid/archive")
+			if tool == "curl" {
+				assert.Contains(t, reply, "returned error: 404", "the message of the tool states the cause")
+			}
+		})
+	}
+}
+
 func TestReviewedSessionCancellation(t *testing.T) {
 	t.Parallel()
 	if runtime.GOOS == "windows" {

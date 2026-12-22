@@ -1,20 +1,22 @@
 {{- /*
   Bundled guide-focused documentation export (/llms-full.txt) for LLM clients
   that prefer loading the core LeapMux guides in a single request. Excludes the
-  generated per-command CLI reference tree under /docs/reference/commands/ so
-  context stays focused on concepts, workflows, administration, and reference
-  guides. Uses the shared clean-markdown-body.html partial so shortcode
+  pages that a reader looks up one entry at a time (`llms_full: false` in their
+  front matter), so that the bundle fits the context of a model. Uses the shared clean-markdown-body.html partial so shortcode
   conversion stays in sync with /docs/.../index.md.
 */ -}}
 # {{ .Site.Title }} — Full Documentation Guides
 
 > {{ .Site.Params.description | default "" }}
 
-This file bundles the core LeapMux documentation guides (Getting Started, Workflow Recipes, Using LeapMux, Administration, and Reference) in a single plain-Markdown document.
+This file holds the guides of the LeapMux documentation in one plain Markdown document. It leaves out the long reference tables. Open these pages when you need one of them:
 
-- For generated per-command CLI flag tables and examples, open the individual pages under [`/docs/reference/commands/`]({{ "docs/reference/commands/index.md" | absURL }}) or run `leapmux <cmd> --help` locally.
-- For machine-readable Hub and Worker configuration keys, storage backends, and all 22 Prometheus metrics (`jq`-queryable JSON), fetch [`/config-reference.json`]({{ "config-reference.json" | absURL }}).
-- For the compact or full page index with links to individual Markdown files and Agent Skills, see [`/llms-small.txt`]({{ "llms-small.txt" | absURL }}) or [`/llms.txt`]({{ "llms.txt" | absURL }}).
+- Commands: [`/docs/reference/commands/`]({{ "docs/reference/commands/index.md" | absURL }}), or run `leapmux <command> --help`.
+- Options of the Hub and the Worker, and metrics: [`/config-reference.json`]({{ "config-reference.json" | absURL }}).
+- Features of each agent: [Agent Feature Matrix]({{ "docs/reference/agent-feature-matrix/index.md" | absURL }}).
+- The API for apps: [OAuth API]({{ "docs/reference/oauth-api/index.md" | absURL }}).
+- The handshake and the keys: [Cryptography]({{ "docs/security/cryptography/index.md" | absURL }}).
+- The index of every page and skill: [`/llms-small.txt`]({{ "llms-small.txt" | absURL }}) or [`/llms.txt`]({{ "llms.txt" | absURL }}).
 {{- $docs := site.GetPage "/docs" -}}
 {{- if not $docs -}}
   {{- errorf "llms-full.txt: /docs section not found" -}}

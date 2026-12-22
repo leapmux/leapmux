@@ -197,7 +197,7 @@ test.describe('markdown fragment links, anchor navigation, and line selection', 
     const l123Heading = fileContent.locator('h2[data-md-anchor="l123"]')
     await expect(l123Heading).toHaveAttribute('data-md-anchor-target', '')
     await expect(l123Heading).toBeInViewport()
-    await expect(page.getByRole('button', { name: 'Rendered view' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Rendered View' })).toBeVisible()
 
     // b.md#L5-L7 has no `L5-L7` anchor -> highlights rendered blocks for lines 5..7 in Preview.
     await agentTabs(page).first().click()
@@ -208,14 +208,14 @@ test.describe('markdown fragment links, anchor navigation, and line selection', 
     await expect(selectedBlocks.nth(1)).toContainText('Line seven paragraph.')
 
     // Toggle to Source mode: exact lines 5..7 are selected.
-    await page.getByRole('button', { name: 'Source view' }).click()
+    await page.getByRole('button', { name: 'Source View' }).click()
     const selectedSourceLines = fileContent.locator('[data-line][data-selected-line]')
     await expect(selectedSourceLines).toHaveCount(3)
     await expect(selectedSourceLines.nth(0)).toHaveAttribute('data-line-num', '5')
     await expect(selectedSourceLines.nth(2)).toHaveAttribute('data-line-num', '7')
 
     // Toggle to Split mode: both left Preview blocks AND right Source lines 5..7 are highlighted.
-    await page.getByRole('button', { name: 'Side-by-side view' }).click()
+    await page.getByRole('button', { name: 'Side-by-Side View' }).click()
     await expect(fileContent.locator('[data-md-line-selected]')).toHaveCount(2)
     const splitSelectedLines = fileContent.locator('[data-line][data-selected-line]')
     await expect(splitSelectedLines).toHaveCount(3)

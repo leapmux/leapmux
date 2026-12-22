@@ -394,81 +394,6 @@ func TestOpenCodeForkWorkerRestartDoesNotDuplicatePreforkHistory(t *testing.T) {
 	assert.NotNil(t, usageVal)
 }
 
-func TestOpenCodeReplacesExternalGrantsAndPreservesOtherRules(t *testing.T) {
-	t.Parallel()
-	rpc := openCodeTestRPC(t, func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, http.MethodPatch, r.Method)
-		assert.Equal(t, "/api/session/ses_fork", r.URL.Path)
-		body := readDirectoryPatch(t, r)
-		assert.JSONEq(t, `{"foreign":true,"leapmux.additionalDirectories":["/new/*"]}`, string(body["metadata"]))
-		assert.JSONEq(t, `[{"action":"external_directory","resource":"/new/*","effect":"allow"},{"action":"external_directory","resource":"/secret/*","effect":"deny"},{"action":"edit","resource":"*","effect":"ask"}]`, string(body["permissions"]))
-		w.WriteHeader(http.StatusNoContent)
-	})
-	info := openCodeSessionInfo{ID: "ses_fork", Metadata: map[string]json.RawMessage{directoryOwnerKey: json.RawMessage(`["/old/*"]`), "foreign": json.RawMessage("true")}, Permissions: []openCodePermissionRule{{"external_directory", "/old/*", "allow"}, {"external_directory", "/secret/*", "deny"}, {"edit", "*", "ask"}}}
-	require.NoError(t, rpc.setDirectoryGrants(t.Context(), info, []openCodePermissionRule{{"external_directory", "/new/*", "allow"}}))
-	for _, path := range []string{"/extra*", "/dir?"} {
-		_, _, err := (&Agent{}).openRootSession(t.Context(), agent.Options{AdditionalDirs: []string{path}})
-		require.ErrorContains(t, err, "wildcard")
-	}
-}
-
-func TestOpenCodeClearsInheritedGrantsAndReportsRefusal(t *testing.T) {
-	t.Parallel()
-	var patches atomic.Int32
-	rpc := openCodeTestRPC(t, func(w http.ResponseWriter, r *http.Request) {
-		patches.Add(1)
-		assert.Equal(t, http.MethodPatch, r.Method)
-		assert.Equal(t, "/api/session/ses_fork", r.URL.Path)
-		body := readDirectoryPatch(t, r)
-		assert.JSONEq(t, "[]", string(body["permissions"]))
-		w.WriteHeader(http.StatusForbidden)
-		_, _ = w.Write([]byte(`{"message":"grant change refused"}`))
-	})
-	info := openCodeSessionInfo{ID: "ses_fork"}
-	require.NoError(t, rpc.setDirectoryGrants(t.Context(), info, nil))
-	assert.Zero(t, patches.Load())
-	info.Permissions = []openCodePermissionRule{{"external_directory", "/source/*", "allow"}}
-	info.Metadata = directoryMetadata(info.Permissions)
-	require.ErrorContains(t, rpc.setDirectoryGrants(t.Context(), info, nil), "grant change refused")
-	assert.Equal(t, int32(1), patches.Load())
-}
-
-func TestOpenCodeKeepsIndependentDirectoryGrants(t *testing.T) {
-	t.Parallel()
-	rpc := openCodeTestRPC(t, func(w http.ResponseWriter, r *http.Request) {
-		t.Error("rewrote independent permissions")
-		w.WriteHeader(http.StatusNoContent)
-	})
-	info := openCodeSessionInfo{ID: "ses_1", Permissions: []openCodePermissionRule{{"external_directory", "/own/*", "allow"}, {"external_directory", "/private/*", "deny"}}}
-	require.NoError(t, rpc.setDirectoryGrants(t.Context(), info, nil))
-}
-
-func TestOpenCodeReplacesOnlyItsOwnCopyOfASharedGrant(t *testing.T) {
-	t.Parallel()
-	grant := openCodePermissionRule{Action: "external_directory", Resource: "/shared/*", Effect: "allow"}
-	var writes atomic.Int32
-	rpc := openCodeTestRPC(t, func(w http.ResponseWriter, r *http.Request) {
-		writes.Add(1)
-		assert.Equal(t, http.MethodPatch, r.Method)
-		body := readDirectoryPatch(t, r)
-		assert.JSONEq(t, `[{"action":"external_directory","resource":"/shared/*","effect":"allow"}]`, string(body["permissions"]))
-		assert.JSONEq(t, `{}`, string(body["metadata"]))
-		w.WriteHeader(http.StatusNoContent)
-	})
-	info := openCodeSessionInfo{ID: "ses_1", Permissions: []openCodePermissionRule{grant}}
-	require.NoError(t, rpc.setDirectoryGrants(t.Context(), info, []openCodePermissionRule{grant}))
-	assert.Zero(t, writes.Load(), "a matching independent rule stays independent")
-
-	info.Metadata = map[string]json.RawMessage{directoryOwnerKey: json.RawMessage(`{"malformed":true}`)}
-	require.ErrorContains(t, rpc.setDirectoryGrants(t.Context(), info, nil), "directory ownership")
-	assert.Zero(t, writes.Load(), "invalid metadata cannot authorize a rule change")
-
-	info.Metadata = directoryMetadata([]openCodePermissionRule{grant})
-	info.Permissions = append(info.Permissions, grant)
-	require.NoError(t, rpc.setDirectoryGrants(t.Context(), info, nil))
-	assert.Equal(t, int32(1), writes.Load())
-}
-
 func forkHistoryRPC(t *testing.T, includePostFork *atomic.Bool, withNotices bool) openCodeRPC {
 	t.Helper()
 	return openCodeTestRPC(t, func(w http.ResponseWriter, r *http.Request) {
@@ -505,30 +430,4 @@ func forkHistoryRPC(t *testing.T, includePostFork *atomic.Bool, withNotices bool
 			w.WriteHeader(http.StatusNotFound)
 		}
 	})
-}
-func readDirectoryPatch(t *testing.T, r *http.Request) map[string]json.RawMessage {
-	t.Helper()
-	var body map[string]json.RawMessage
-	assert.NoError(t, json.NewDecoder(r.Body).Decode(&body))
-	return body
-}
-
-func TestReconcileDirectoryGrantsKeepsUserDenialAndIsIdempotent(t *testing.T) {
-	t.Parallel()
-	old := openCodePermissionRule{Action: "external_directory", Resource: "/old/*", Effect: "allow"}
-	selected := openCodePermissionRule{Action: "external_directory", Resource: "/new/*", Effect: "allow"}
-	deny := openCodePermissionRule{Action: "external_directory", Resource: "/new/private/*", Effect: "deny"}
-	info := openCodeSessionInfo{Permissions: []openCodePermissionRule{old, deny}, Metadata: directoryMetadata([]openCodePermissionRule{old})}
-	info.Metadata["other"] = json.RawMessage(`true`)
-	grants := []openCodePermissionRule{selected}
-	patch, err := reconcileDirectoryGrants(info, grants)
-	require.NoError(t, err)
-	require.NotNil(t, patch)
-	assert.Equal(t, []openCodePermissionRule{selected, deny}, patch.Permissions)
-	assert.JSONEq(t, `["/new/*"]`, string(patch.Metadata[directoryOwnerKey]))
-	assert.JSONEq(t, `true`, string(patch.Metadata["other"]))
-	assert.JSONEq(t, `["/old/*"]`, string(info.Metadata[directoryOwnerKey]))
-	again, err := reconcileDirectoryGrants(openCodeSessionInfo{Permissions: patch.Permissions, Metadata: patch.Metadata}, grants)
-	require.NoError(t, err)
-	assert.Nil(t, again)
 }

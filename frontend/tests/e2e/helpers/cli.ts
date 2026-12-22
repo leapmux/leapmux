@@ -25,6 +25,9 @@ import { getGlobalState } from './server'
 
 const execFileAsync = promisify(execFile)
 
+/** The most output that a command can print. `leapmux commands --json` alone prints more than the default of Node, 1 MiB. */
+const CLI_MAX_OUTPUT_BYTES = 16 * 1024 * 1024
+
 /** A short-lived directory holding the CLI's credentials and pin store. */
 export interface CLIConfigDir {
   /** Absolute path written into `LEAPMUX_CONTROL_CONFIG_DIR`. */
@@ -51,7 +54,7 @@ export interface CLITokenSource {
 /**
  * Permissions for the test CLI credential: every scope that the hub grants, using the scope format from RFC 6749 section 3.3.
  * The list derives from the scope contract (contracts/scopes.json), so a new scope joins it with no edit here.
- * Admin procedures require admin scopes even when the credential belongs to an administrator. See site/content/docs/admin/security-and-auth.md.
+ * Admin procedures require admin scopes even when the credential belongs to an administrator. See site/content/docs/security/authentication.md.
  * An unscoped elevated session can issue this requested set.
  * The CLI uses a direct account credential, so browser:write permits user controls.
  * The request and credential file share this list, so auth status cannot report permissions absent from the stored grant.
@@ -307,6 +310,7 @@ export async function runCLI(cfg: CLIConfigDir, args: string[], options?: {
   const { binaryPath, cliArgs, env } = controlProcess(cfg, args, options?.env)
   try {
     const { stdout } = await execFileAsync(binaryPath, cliArgs, {
+      maxBuffer: CLI_MAX_OUTPUT_BYTES,
       env,
       timeout: options?.timeoutMs ?? 30_000,
     })
@@ -378,6 +382,7 @@ export async function runCLILocal(args: string[], options?: {
   const cliArgs = ['--json', ...args]
   try {
     const operation = execFileAsync(binaryPath, cliArgs, {
+      maxBuffer: CLI_MAX_OUTPUT_BYTES,
       env,
       cwd: options?.cwd,
       timeout: 30_000,
@@ -425,6 +430,7 @@ export async function runCLILocalText(args: string[], options?: {
 export async function runCLIBinary(cli: CLIConfigDir, args: string[], input?: Buffer) {
   const { binaryPath, cliArgs, env } = controlProcess(cli, args, undefined, false)
   const command = execFileAsync(binaryPath, cliArgs, {
+    maxBuffer: CLI_MAX_OUTPUT_BYTES,
     encoding: 'buffer',
     env,
     killSignal: 'SIGKILL',
@@ -452,6 +458,7 @@ async function execTextCLI(
 ): Promise<CLITextResult> {
   try {
     const { stdout, stderr } = await execFileAsync(binaryPath, cliArgs, {
+      maxBuffer: CLI_MAX_OUTPUT_BYTES,
       env,
       cwd,
       timeout: 30_000,

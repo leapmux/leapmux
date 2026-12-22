@@ -1,0 +1,25 @@
+# The texts that the scripts of the site show, by their English text.
+#
+# A script calls `text('...')` (assets/js/) or `siteText('...')`
+# (frontend/src/site/siteText.ts). layouts/_partials/custom/head-end.html writes
+# the translations of this list into each page that is not in English.
+# `task test-site` fails when this list and those calls differ.
+- "All"
+- "Showing {shown} of {total} entry"
+- "Showing {shown} of {total} entries"
+- "just now"
+- "Generated {when}"
+- "Copy Source"
+- "Copied"
+- "Mermaid diagram"
+- "Close"
+- "Zoom controls"
+- "Zoom Out"
+- "Zoom In"
+- "Fit"
+- "Fit to View"
+- "Actual Size (100%)"
+- "Download SVG"
+- "Could not render diagram: {reason}"
+- "Mermaid source is empty."
+- "Unable to render Mermaid diagram."

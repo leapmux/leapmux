@@ -726,7 +726,7 @@ describe('createAgentInputQueueOperations sendMessageNow', () => {
     })
   })
 
-  // "Send and steer" sends this way for every message, so it never cancels
+  // "Send and Steer" sends this way for every message, so it never cancels
   // the turn and never speaks up when the message just waits.
   describe('a default steer', () => {
     it('never preempts, for a provider that can only preempt', async () => {

@@ -19,18 +19,18 @@
 {{- end -}}
 <figure class="lm-mermaid-card not-prose" data-lm-mermaid-card data-lm-mermaid-state="pending">
   <div class="lm-mermaid-header" data-pagefind-ignore>
-    <div class="lm-mermaid-segmented" role="radiogroup" aria-label="Diagram view">
-      <button type="button" class="lm-mermaid-segment" role="radio" aria-checked="true" tabindex="0" data-lm-mermaid-view="diagram">Diagram</button>
-      <button type="button" class="lm-mermaid-segment" role="radio" aria-checked="false" tabindex="-1" data-lm-mermaid-view="source">Source</button>
+    <div class="lm-mermaid-segmented" role="radiogroup" aria-label="{{ partial "t.html" "Diagram view" }}">
+      <button type="button" class="lm-mermaid-segment" role="radio" aria-checked="true" tabindex="0" data-lm-mermaid-view="diagram">{{ partial "t.html" "Diagram" }}</button>
+      <button type="button" class="lm-mermaid-segment" role="radio" aria-checked="false" tabindex="-1" data-lm-mermaid-view="source">{{ partial "t.html" "Source" }}</button>
     </div>
     <div class="lm-mermaid-actions">
-      <button type="button" class="lm-mermaid-action-btn" data-lm-mermaid-copy aria-label="Copy source" title="Copy source">
+      <button type="button" class="lm-mermaid-action-btn" data-lm-mermaid-copy aria-label="{{ partial "t.html" "Copy Source" }}" title="{{ partial "t.html" "Copy Source" }}">
         {{ $icons.copy | safeHTML }}
       </button>
-      <button type="button" class="lm-mermaid-action-btn" data-lm-mermaid-download aria-label="Download SVG" title="Download SVG" hidden>
+      <button type="button" class="lm-mermaid-action-btn" data-lm-mermaid-download aria-label="{{ partial "t.html" "Download SVG" }}" title="{{ partial "t.html" "Download SVG" }}" hidden>
         {{ $icons.download | safeHTML }}
       </button>
-      <button type="button" class="lm-mermaid-action-btn" data-lm-mermaid-expand aria-label="Expand diagram" title="Expand diagram" hidden>
+      <button type="button" class="lm-mermaid-action-btn" data-lm-mermaid-expand aria-label="{{ partial "t.html" "Expand Diagram" }}" title="{{ partial "t.html" "Expand Diagram" }}" hidden>
         {{ $icons.expand | safeHTML }}
       </button>
     </div>

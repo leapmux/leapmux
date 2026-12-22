@@ -39,7 +39,7 @@ grokTest.describe('Grok Build control requests', () => {
     const banner = controlBanner(page)
     // The request carries its plan, so the banner shows it. Grok sends the
     // plan file, whose front matter of plan metadata LeapMux leaves out.
-    await expect(banner).toContainText('Proposed Plan')
+    await expect(banner).toContainText('Proposed plan')
     await expect(banner).toContainText('Ship the change.')
     await expect(banner).not.toContainText('isProject')
     await answerPlanReview(page, 'approve')
@@ -74,7 +74,7 @@ grokTest.describe('Grok Build control requests', () => {
       await sendMessage(page, modelScript.prompt('Finish planning and ask for approval.'))
       await modelScript.waitForSteps(start + 1)
       const banner = controlBanner(page)
-      await expect(banner).toContainText('Proposed Plan')
+      await expect(banner).toContainText('Proposed plan')
       await expect(banner).toContainText('Revise the change.')
       const observed = await waitForOneNativeControl(watch)
       await answerPlanReview(page, 'reject')

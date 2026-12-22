@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"os"
 	"path/filepath"
@@ -130,6 +131,11 @@ func (h *Host) Get(ctx context.Context, _ *pb.GetDevtoolsRequest) (*pb.GetDevtoo
 // unmodified managed skills whenever their capability is enabled. It never
 // modifies user dotfiles or locally edited skills, and never creates
 // <stateRoot>/account.lock when both switches are off and no retired command remains.
+//
+// It leaves the account alone when this process runs with another home
+// directory. The account record states the real home whatever HOME says, so a
+// Worker that somebody starts for a test, with a HOME of its own, would
+// otherwise replace the tools of the person who starts it.
 func (h *Host) RefreshOnStartup(ctx context.Context) error {
 	if h.cfg.Ephemeral {
 		return nil
@@ -137,6 +143,11 @@ func (h *Host) RefreshOnStartup(ctx context.Context) error {
 	a, err := h.resolveAccount(ctx)
 	if err != nil {
 		return err
+	}
+	if a.ProcessHome != "" {
+		slog.Info("did not refresh the developer tools, because this process runs with another home directory than its account",
+			"home", a.ProcessHome, "account_home", a.Home)
+		return nil
 	}
 	pre, err := readAccountState(a)
 	if err != nil {

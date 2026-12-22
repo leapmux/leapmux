@@ -185,7 +185,7 @@ describe('GitOptions activeMode ownership', () => {
     })
     renderGitOptions()
     selectMode('Switch to Branch')
-    await waitFor(() => expect(screen.getByText(/Switching branches may fail or discard changes/)).toBeVisible())
+    await waitFor(() => expect(screen.getByText(/They stay in the working copy when you switch the branch/)).toBeVisible())
     expect(workerGit.getGitWorkingTreeState).toHaveBeenCalledExactlyOnceWith('w1', { path: '/repo' }, {
       signal: expect.any(AbortSignal),
     })
@@ -199,7 +199,7 @@ describe('GitOptions activeMode ownership', () => {
     renderGitOptions({
       gitMode: () => GitMode.SwitchBranch,
     })
-    await waitFor(() => expect(screen.getByText(/Switching branches may fail or discard changes/)).toBeVisible())
+    await waitFor(() => expect(screen.getByText(/They stay in the working copy when you switch the branch/)).toBeVisible())
     expect(workerGit.getGitWorkingTreeState).toHaveBeenCalledExactlyOnceWith('w1', { path: '/repo' }, {
       signal: expect.any(AbortSignal),
     })
@@ -225,7 +225,7 @@ describe('GitOptions activeMode ownership', () => {
     expect(workerGit.getGitWorkingTreeState).toHaveBeenLastCalledWith('w1', { path: '/repo-b' }, {
       signal: expect.any(AbortSignal),
     })
-    expect(screen.queryByText(/Switching branches may fail or discard changes/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/They stay in the working copy when you switch the branch/)).not.toBeInTheDocument()
   })
 
   it('refetches working tree state when refreshing a warning mode', async () => {
@@ -243,12 +243,12 @@ describe('GitOptions activeMode ownership', () => {
       isDirty: true,
     })
     setRefresh(1)
-    await waitFor(() => expect(screen.getByText(/Switching branches may fail or discard changes/)).toBeVisible())
+    await waitFor(() => expect(screen.getByText(/They stay in the working copy when you switch the branch/)).toBeVisible())
     expect(workerGit.getGitWorkingTreeState).toHaveBeenCalledTimes(2)
   })
 
   it.each([
-    [GitMode.SwitchBranch, 'Switching branches may fail or discard changes'],
+    [GitMode.SwitchBranch, 'They stay in the working copy when you switch the branch'],
     [GitMode.CreateBranch, 'Creating a new branch will include them'],
     [GitMode.CreateWorktree, 'will not be transferred to the new worktree'],
   ] as const)('shows an unavailable status in %s without an automatic retry', async (mode, dirtyCopy) => {
@@ -282,7 +282,7 @@ describe('GitOptions activeMode ownership', () => {
     expect(screen.getByRole('button', { name: 'Retry' })).toBeDisabled()
     retry.resolve(workingTreeResponse(isDirty))
     await waitFor(() => expect(screen.queryByText('Working-tree status is unavailable.')).not.toBeInTheDocument())
-    expect(Boolean(screen.queryByText(/Switching branches may fail or discard changes/))).toBe(isDirty)
+    expect(Boolean(screen.queryByText(/They stay in the working copy when you switch the branch/))).toBe(isDirty)
     expect(workerGit.getGitWorkingTreeState).toHaveBeenCalledTimes(2)
   })
 
@@ -293,11 +293,11 @@ describe('GitOptions activeMode ownership', () => {
       gitMode: () => GitMode.SwitchBranch,
       get refreshKey() { return refresh() },
     })
-    await waitFor(() => expect(screen.getByText(/Switching branches may fail or discard changes/)).toBeVisible())
+    await waitFor(() => expect(screen.getByText(/They stay in the working copy when you switch the branch/)).toBeVisible())
     vi.mocked(workerGit.getGitWorkingTreeState).mockRejectedValueOnce(new Error('index unavailable'))
     setRefresh(1)
     await waitFor(() => expect(screen.getByText('Working-tree status is unavailable.')).toBeVisible())
-    expect(screen.queryByText(/Switching branches may fail or discard changes/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/They stay in the working copy when you switch the branch/)).not.toBeInTheDocument()
   })
 
   it('ignores a stale failure after a newer successful refresh', async () => {
@@ -311,11 +311,11 @@ describe('GitOptions activeMode ownership', () => {
     await settle()
     vi.mocked(workerGit.getGitWorkingTreeState).mockResolvedValueOnce(workingTreeResponse(true))
     setRefresh(1)
-    await waitFor(() => expect(screen.getByText(/Switching branches may fail or discard changes/)).toBeVisible())
+    await waitFor(() => expect(screen.getByText(/They stay in the working copy when you switch the branch/)).toBeVisible())
     old.reject(new Error('stale failure'))
     await settle()
     expect(screen.queryByText('Working-tree status is unavailable.')).not.toBeInTheDocument()
-    expect(screen.getByText(/Switching branches may fail or discard changes/)).toBeVisible()
+    expect(screen.getByText(/They stay in the working copy when you switch the branch/)).toBeVisible()
   })
 
   it('checks again on refresh after a working tree request fails', async () => {
@@ -328,13 +328,13 @@ describe('GitOptions activeMode ownership', () => {
       },
     })
     await settle()
-    expect(screen.queryByText(/Switching branches may fail or discard changes/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/They stay in the working copy when you switch the branch/)).not.toBeInTheDocument()
     vi.mocked(workerGit.getGitWorkingTreeState).mockResolvedValue({
       $typeName: 'leapmux.v1.GetGitWorkingTreeStateResponse',
       isDirty: true,
     })
     setRefresh(1)
-    await waitFor(() => expect(screen.getByText(/Switching branches may fail or discard changes/)).toBeVisible())
+    await waitFor(() => expect(screen.getByText(/They stay in the working copy when you switch the branch/)).toBeVisible())
     expect(workerGit.getGitWorkingTreeState).toHaveBeenCalledTimes(2)
   })
 
@@ -360,7 +360,7 @@ describe('GitOptions activeMode ownership', () => {
     })
     await settle()
     expect(workerGit.getGitWorkingTreeState).toHaveBeenCalledTimes(1)
-    expect(screen.queryByText(/Switching branches may fail or discard changes/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/They stay in the working copy when you switch the branch/)).not.toBeInTheDocument()
 
     if (target === 'path')
       setPath('/repo-b')
@@ -374,7 +374,7 @@ describe('GitOptions activeMode ownership', () => {
       signal: expect.any(AbortSignal),
     })
     expect(modeOption('Switch to Branch')).toBeChecked()
-    expect(screen.getByText(/Switching branches may fail or discard changes/)).toBeVisible()
+    expect(screen.getByText(/They stay in the working copy when you switch the branch/)).toBeVisible()
     expect(workerGit.listGitBranches).not.toHaveBeenCalled()
   })
 
@@ -408,13 +408,13 @@ describe('GitOptions activeMode ownership', () => {
       setWorkerId('w2')
     await settle()
     expect(workerGit.getGitWorkingTreeState).toHaveBeenCalledTimes(2)
-    expect(screen.queryByText(/Switching branches may fail or discard changes/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/They stay in the working copy when you switch the branch/)).not.toBeInTheDocument()
     latest.resolve(workingTreeResponse(true))
     await settle()
-    expect(screen.getByText(/Switching branches may fail or discard changes/)).toBeVisible()
+    expect(screen.getByText(/They stay in the working copy when you switch the branch/)).toBeVisible()
     old.resolve(workingTreeResponse(false))
     await settle()
-    expect(screen.getByText(/Switching branches may fail or discard changes/)).toBeVisible()
+    expect(screen.getByText(/They stay in the working copy when you switch the branch/)).toBeVisible()
   })
 
   it.each(['path', 'worker'] as const)('keeps a %s reset free of status reads until a warning mode is selected', async (target) => {
@@ -453,7 +453,7 @@ describe('GitOptions activeMode ownership', () => {
     })
     old.resolve(workingTreeResponse(true))
     await settle()
-    expect(screen.queryByText(/Switching branches may fail or discard changes/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/They stay in the working copy when you switch the branch/)).not.toBeInTheDocument()
   })
 
   it('waits for valid targets and readiness before refetching a restricted warning mode', async () => {
@@ -515,7 +515,7 @@ describe('GitOptions activeMode ownership', () => {
     expect(workerGit.getGitWorkingTreeState).toHaveBeenCalledTimes(1)
     pending.resolve(workingTreeResponse(true))
     await settle()
-    expect(screen.getByText(/Switching branches may fail or discard changes/)).toBeVisible()
+    expect(screen.getByText(/They stay in the working copy when you switch the branch/)).toBeVisible()
     selectMode('Create New Worktree')
     await settle()
     expect(screen.getByText(/will not be transferred to the new worktree/)).toBeVisible()
@@ -543,10 +543,10 @@ describe('GitOptions activeMode ownership', () => {
     expect(workerGit.getGitWorkingTreeState).toHaveBeenCalledTimes(2)
     latest.resolve(workingTreeResponse(true))
     await settle()
-    expect(screen.getByText(/Switching branches may fail or discard changes/)).toBeVisible()
+    expect(screen.getByText(/They stay in the working copy when you switch the branch/)).toBeVisible()
     old.resolve(workingTreeResponse(false))
     await settle()
-    expect(screen.getByText(/Switching branches may fail or discard changes/)).toBeVisible()
+    expect(screen.getByText(/They stay in the working copy when you switch the branch/)).toBeVisible()
   })
 
   it('retries a failed observation only after selecting another warning mode', async () => {
@@ -970,7 +970,7 @@ describe('GitOptions branch name field', () => {
 
     const input = screen.getByPlaceholderText('feature-branch') as HTMLInputElement
     expect(input.value).toBe('first-branch')
-    fireEvent.click(screen.getByLabelText('Generate random name'))
+    fireEvent.click(screen.getByLabelText('Generate Random Name'))
     expect(input.value).toBe('second-branch')
     fireEvent.input(input, {
       target: { value: '' },
@@ -981,7 +981,7 @@ describe('GitOptions branch name field', () => {
 
     // Randomize must replace the empty value and clear its error.
     // Tooltip exposes the button description through aria-label.
-    fireEvent.click(screen.getByLabelText('Generate random name'))
+    fireEvent.click(screen.getByLabelText('Generate Random Name'))
     await Promise.resolve()
     await Promise.resolve()
     expect(input.value).toBe('third-branch')
@@ -1053,7 +1053,7 @@ describe('GitOptions attached branch identity', () => {
       'other',
       'feature-x',
     ]) {
-      fireEvent.input(screen.getByLabelText('Branch Name'), {
+      fireEvent.input(screen.getByLabelText('Branch name'), {
         target: { value },
       })
       expect(latest()).toMatchObject(mode === GitMode.CreateBranch
@@ -1204,7 +1204,7 @@ describe('GitOptions attached branch identity', () => {
     pickMenuValue(menu, 'origin/other')
     expect(isGitModeInvalid(latest())).toBe(false)
     refresh()
-    expect(menuTrigger(menu)).toHaveTextContent('Loading branches...')
+    expect(menuTrigger(menu)).toHaveTextContent('Loading branches…')
     expect.soft(latest()).toMatchObject({ checkoutBranch: '', checkoutBranchError: null })
     expect.soft(isGitModeInvalid(latest())).toBe(true)
     if (outcome === 'failure') {
@@ -1286,7 +1286,7 @@ describe('GitOptions attached branch identity', () => {
     const { latest, refresh } = observeMode(mode)
     await waitFor(() => expect(menuTrigger(menu)).toBeEnabled())
     pickMenuValue(menu, 'refs/remotes/origin/other')
-    fireEvent.input(screen.getByLabelText('Branch Name'), {
+    fireEvent.input(screen.getByLabelText('Branch name'), {
       target: { value: 'main' },
     })
     refresh()
@@ -1524,7 +1524,7 @@ describe('GitOptions automatic base selection', () => {
     const radios = screen.getAllByRole('menuitemradio', { name: 'Use Current State', hidden: true })
     expect(radios[0]!.closest('[role="menu"]')).not.toBeNull()
 
-    const inputs = screen.getAllByLabelText('Branch Name')
+    const inputs = screen.getAllByLabelText('Branch name')
     fireEvent.input(inputs[0]!, {
       target: { value: '' },
     })
@@ -1555,7 +1555,7 @@ describe('GitOptions automatic base selection', () => {
         branchResetNonce={nonce}
       />
     ))
-    const input = screen.getByLabelText('Branch Name') as HTMLInputElement
+    const input = screen.getByLabelText('Branch name') as HTMLInputElement
     expect(input.value).toBe('first-branch')
 
     setNonce(1)
@@ -1581,12 +1581,12 @@ describe('GitOptions automatic base selection', () => {
     const trigger = screen.getByTestId('git-mode-trigger')
     expect(trigger).toHaveTextContent('feature/chips')
     expect(trigger).toHaveTextContent('Use Current State')
-    expect(screen.queryByLabelText('Branch Name')).toBeNull()
+    expect(screen.queryByLabelText('Branch name')).toBeNull()
 
     fireEvent.click(trigger)
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'Create New Branch', hidden: true }))
     expect(trigger).toHaveTextContent('Create New Branch')
-    expect(screen.getByLabelText('Branch Name')).toBeInTheDocument()
+    expect(screen.getByLabelText('Branch name')).toBeInTheDocument()
 
     // Closing the mode popover notifies onClose for focus restoration.
     onClose.mockClear()

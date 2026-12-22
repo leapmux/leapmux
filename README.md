@@ -10,17 +10,20 @@
 [![License: FSL-1.1-ALv2](https://img.shields.io/badge/License-FSL--1.1--ALv2-blue.svg)](LICENSE.md)
 [![llms.txt](https://img.shields.io/badge/llms.txt-available-0d9488)](https://leapmux.dev/llms.txt)
 
-Shell tabs work well for one or two coding agents.
-With three or four agents, you can lose track of which agent owns each branch.
-Agents can overwrite each other's work in a shared working tree.
-A tmux crash or machine restart requires you to resume each agent and restore the layout manually.
+LeapMux runs several coding agents side by side on computers that you own.
+You drive all of them from one window: a desktop app, or a web browser.
 
-LeapMux runs several coding agents and shell terminals in one workspace.
-Choose each agent's git worktree and branch.
-Arrange the views in tiles or floating windows on a local or remote machine.
-Sessions stay attached across restarts.
-LeapMux encrypts Frontend↔Worker traffic from end to end.
-Use LeapMux in a browser or as a native desktop app.
+One or two coding agents work well in shell tabs.
+With three or four, the agents can overwrite each other's files, and you lose track of which agent works on which branch.
+After a restart, you resume each agent and restore the layout by hand.
+
+LeapMux gives you:
+
+- **One interface for every agent:** Chats, diffs, and approval prompts look the same for each agent.
+- **A git worktree and a branch for each agent:** Select them when you open the agent.
+- **Your tools beside the chat:** Terminals, files, diffs, and browser tabs open in tiles or floating windows.
+- **Work that comes back:** After a restart, your tabs, your layout, and your conversations are still there.
+- **Agents on any machine that you own:** Use your laptop, an SSH server, or a machine behind NAT. The traffic between you and your agents is end-to-end encrypted.
 
 ![LeapMux workspace showing Claude Code, Antigravity, Codex, a unified file diff viewer, and an integrated terminal across isolated git worktrees](site/static/images/docs/hero-workspace-light.png)
 
@@ -46,10 +49,35 @@ Use LeapMux in a browser or as a native desktop app.
 
 ## Getting Started
 
-- **Downloads:** Grab a desktop app or server binary from [GitHub Releases](https://github.com/leapmux/leapmux/releases).
-- **Container images:** Pull `ghcr.io/leapmux/leapmux` from the [GitHub Container Registry](https://github.com/leapmux/leapmux/pkgs/container/leapmux).
-- **User documentation:** Read the installation guide, quick start, and operator docs at [leapmux.dev](https://leapmux.dev).
-- **Building from source:** See [CONTRIBUTING.md](CONTRIBUTING.md) for prerequisites, local development, architecture, conventions, and testing.
+LeapMux is pre-release software. Expect breaking changes.
+
+**The desktop app** runs everything on one computer, and it needs no account.
+[Download it for macOS (Apple silicon), Windows, or Linux](https://leapmux.dev/download/), or install it on a Mac with Homebrew:
+
+```sh
+brew install --cask leapmux/tap/leapmux-desktop@prerelease
+```
+
+**The `leapmux` command** runs LeapMux as a background service that you open in a web browser.
+Install it on macOS or Linux, and start it:
+
+```sh
+curl -fsSL https://leapmux.dev/install.sh | sh
+leapmux up
+```
+
+`leapmux up` asks when LeapMux starts automatically, and then asks for your consent: type `y`.
+Open `http://127.0.0.1:4327`, and set a password at the first visit.
+If your shell does not find `leapmux`, add `~/.local/bin` to your `PATH`.
+
+Next steps:
+
+- [Quick Start](https://leapmux.dev/docs/getting-started/quick-start/): run two agents side by side in about five minutes.
+- [Install LeapMux](https://leapmux.dev/docs/getting-started/installation/): see the requirements, the other packages, and how to update and remove LeapMux.
+- [Choose a Setup](https://leapmux.dev/docs/getting-started/choose-a-setup/): compare the ways to run LeapMux on one computer, on several machines, or for a team.
+- [Host a Hub on Your Server](https://leapmux.dev/docs/guides/host-a-hub/): connect several machines, or give each person of a team an account.
+- [Run in a Container](https://leapmux.dev/docs/self-hosting/containers/): use the images at `ghcr.io/leapmux/leapmux`. The tag `:dev` follows the `main` branch.
+- [CONTRIBUTING.md](CONTRIBUTING.md): build LeapMux from source.
 
 ## Architecture Overview
 
@@ -59,9 +87,9 @@ LeapMux runs three components from one Go binary (`leapmux`), a SolidJS web app,
 - **Hub** — Go service handling authentication, workspaces, worker registration, and an authenticated relay for encrypted traffic. Supports SQLite (default), PostgreSQL, MySQL, CockroachDB, YugabyteDB, and TiDB.
 - **Worker** — Go process with its own SQLite database that connects outbound to the Hub (working behind NAT) and runs agents, PTYs, file operations, and Git worktrees.
 
-Frontend↔Worker traffic uses a post-quantum hybrid `Noise_NK` handshake (P-521 + ML-KEM-1024, authenticated with SLH-DSA-SHAKE-256f) with automatic in-band key rotation. The Hub routes packets without access to session content.
+Frontend↔Worker traffic uses a post-quantum hybrid `Noise_NK` handshake (P-521 + ML-KEM-1024, authenticated with SLH-DSA-SHAKE-256f) with automatic in-band key rotation. A Hub that only observes cannot read your session content. A compromised Hub can act as you, because the Hub handles sign-in.
 
-See [Concepts](https://leapmux.dev/docs/getting-started/concepts/) and [Security & Authentication](https://leapmux.dev/docs/admin/security-and-auth/) on [leapmux.dev](https://leapmux.dev) for deployment topologies and threat model details, or [CONTRIBUTING.md](CONTRIBUTING.md#architecture--codebase-map) for developer internals.
+[How LeapMux Works](https://leapmux.dev/docs/getting-started/how-it-works/) explains these components, and [Trust Model](https://leapmux.dev/docs/security/trust-model/) states what the Hub can and cannot see. For developer internals, see [CONTRIBUTING.md](CONTRIBUTING.md#architecture--codebase-map).
 
 ## Contributing
 
@@ -77,7 +105,7 @@ For building from source, coding conventions, testing, and repository maintenanc
 
 ## License
 
-LeapMux is licensed under the **Functional Source License, Version 1.1, Apache 2.0 Future License (FSL-1.1-ALv2)**.
+LeapMux is licensed under the **Functional Source License, Version 1.1, ALv2 Future License (FSL-1.1-ALv2)**.
 
 - You can use, modify, and distribute the software.
 - Competitive use is restricted during the change period.
@@ -87,4 +115,4 @@ See [LICENSE.md](LICENSE.md) for full details.
 
 ## Disclaimer
 
-All product names, logos, and trademarks belong to their respective owners. LeapMux has no affiliation, endorsement, or sponsorship from Anomaly, Anthropic, Anysphere, Apple, Cognition, DeepSeek, Don Ho, Earendil, GitHub, Google, JetBrains, Langbase, Inc., Meta, Microsoft, OpenAI, Qoder AI, Sublime HQ, xAI, Z.ai, Zed Industries, or any other third party. Coding agent, editor, and IDE icons indicate compatibility only and are reproduced for identification only.
+All product names, logos, and trademarks belong to their respective owners. LeapMux has no affiliation, endorsement, or sponsorship from Anomaly, Anthropic, Anysphere, Apple, Cognition, DeepSeek, Don Ho, Earendil, GitHub, Google, JetBrains, Langbase, Inc., Meta, Microsoft, Nous Research, OpenAI, Qoder AI, Sublime HQ, xAI, Z.ai, Zed Industries, or any other third party. Coding agent, editor, and IDE icons indicate compatibility only and are reproduced for identification only.

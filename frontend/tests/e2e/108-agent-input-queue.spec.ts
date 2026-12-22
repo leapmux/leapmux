@@ -220,7 +220,7 @@ test.describe('agent input queue', () => {
       for (const rowId of rowIds) {
         const row = page.getByTestId(rowId)
         await row.getByRole('button', { name: 'Delete' }).click()
-        await row.getByRole('button', { name: 'Confirm delete?' }).click()
+        await row.getByRole('button', { name: 'Confirm Delete?' }).click()
         await expect(row).toHaveCount(0)
       }
       for (const clientPage of [page, secondPage])
@@ -486,10 +486,10 @@ test.describe('agent input queue', () => {
     })
   })
 
-  // With "Send and steer" on, the send chord steers into the running turn and
+  // With "Send and Steer" on, the send chord steers into the running turn and
   // the chord with Alt added queues. The fixture turns it off for the other
   // specs, so this one turns it on in the composer's [+] menu.
-  test('steers with the send chord when Send and steer is on, and queues with Alt added', async ({ page, authenticatedWorkspace, modelScript }) => {
+  test('steers with the send chord when Send and Steer is on, and queues with Alt added', async ({ page, authenticatedWorkspace, modelScript }) => {
     void authenticatedWorkspace
     const gate = 'queue-send-and-steer-hold'
     await withCleanup(async () => {
@@ -502,7 +502,7 @@ test.describe('agent input queue', () => {
       await modelScript.waitForGate(gate)
       await expect(interruptButton(page)).toBeVisible()
       const menu = await openPlusMenu(page)
-      const steerOnSend = menu.getByRole('menuitemcheckbox', { name: 'Send and steer' })
+      const steerOnSend = menu.getByRole('menuitemcheckbox', { name: 'Send and Steer' })
       await expect(steerOnSend).toHaveAttribute('aria-checked', 'false')
       await steerOnSend.click()
       await closeComposerMenus(page)
@@ -536,7 +536,7 @@ test.describe('agent input queue', () => {
   })
 
   // A steer never goes through a pause, so the send chord queues there too.
-  test('queues a message with the send chord while the queue is paused, even with Send and steer on', async ({ page, authenticatedWorkspace, modelScript }) => {
+  test('queues a message with the send chord while the queue is paused, even with Send and Steer on', async ({ page, authenticatedWorkspace, modelScript }) => {
     void authenticatedWorkspace
     const gate = 'queue-send-and-steer-paused-hold'
     await withCleanup(async () => {
@@ -548,7 +548,7 @@ test.describe('agent input queue', () => {
       await modelScript.waitForGate(gate)
       await expect(interruptButton(page)).toBeVisible()
       const menu = await openPlusMenu(page)
-      await menu.getByRole('menuitemcheckbox', { name: 'Send and steer' }).click()
+      await menu.getByRole('menuitemcheckbox', { name: 'Send and Steer' }).click()
       await closeComposerMenus(page)
       await pauseQueue(page)
 

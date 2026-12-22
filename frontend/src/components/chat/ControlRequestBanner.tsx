@@ -104,7 +104,7 @@ export const ControlRequestContent: Component<BannerContentProps> = (props) => {
                   icon={ChevronDown}
                   size="sm"
                   onClick={() => answerLater()()}
-                  title="Answer later"
+                  title="Answer Later"
                   data-testid="control-answer-later"
                 />
               )}
@@ -217,7 +217,7 @@ export const ControlRequestContent: Component<BannerContentProps> = (props) => {
                     {text => (
                       <MarkdownPlanLayout
                         toolName="Plan"
-                        title="Proposed Plan"
+                        title="Proposed plan"
                         planText={text()}
                       />
                     )}
@@ -285,13 +285,13 @@ export const ControlRequestActions: Component<BannerActionsProps> = (props) => {
           <Show when={props.answerState.responsePending() && !(canAnswerControlRequest(request()) && surfaceOf(props.controlSurface, 'question'))}>
             <span class={styles.controlActionStatus} data-testid="control-response-pending">
               <Spinner />
-              Submitting...
+              Sending your answer…
             </span>
           </Show>
           <Show when={!props.answerState.responsePending() && !request().payloadFault && peerAnswering(request())}>
             <span class={styles.controlActionStatus} data-testid="control-peer-waiting">
               <Spinner />
-              Waiting for peer...
+              Waiting for the other window or device…
             </span>
           </Show>
           {/*
@@ -317,7 +317,7 @@ export const ControlRequestActions: Component<BannerActionsProps> = (props) => {
                     })}
                   >
                     {request().responseState === ControlResponseState.DELIVERED
-                      ? 'Save Response'
+                      ? 'Save Answer'
                       : 'Check Status'}
                   </button>
                 )}

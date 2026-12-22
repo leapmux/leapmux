@@ -12,7 +12,7 @@ import (
 // The METHOD SET is the point: the wrapper delegates through the Agent
 // INTERFACE, never the concrete type, so SteerInput and SupportsSteering are
 // not promoted and the Manager's InputSteerer assertion answers false -- the
-// case that needs preemption. The stubbed
+// case in which the app offers Preempt. The stubbed
 // Interrupt exists because a mock process never answers the interrupt a real
 // provider sends.
 func NonSteerable(start agent.StartFunc) agent.StartFunc {

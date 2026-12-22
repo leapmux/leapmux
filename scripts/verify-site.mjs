@@ -19,7 +19,7 @@ import { providerIconThemeErrors, verifyCalloutClasses, verifyDarkGrayRamp, veri
 if (import.meta.main) {
   const { features, checklist } = readCodingAgentMatrix()
   const publicDir = resolve(ROOT, 'site/public')
-  const html = readFileSync(resolve(publicDir, 'docs/reference/supported-agents/index.html'), 'utf8')
+  const html = readFileSync(resolve(publicDir, 'docs/reference/agent-feature-matrix/index.html'), 'utf8')
   // The leak check of three page kinds reads one index: building it scans every detail note against every published text.
   const detailNotes = detailNoteIndex(features, checklist)
   const errors = verifyCodingAgentSite(html, features, checklist, detailNotes)
@@ -47,7 +47,7 @@ if (import.meta.main) {
   errors.push(...verifyCalloutClasses(publicDir))
   errors.push(...verifyBuiltSiteArtifacts(publicDir, checklist))
   errors.push(...verifyChangelogCommitRanges(publicDir, resolve(ROOT, 'site/data/changelog.yaml')))
-  errors.push(...verifyReverseProxySamples(resolve(ROOT, 'site/content/docs/admin/reverse-proxy')))
+  errors.push(...verifyReverseProxySamples(resolve(ROOT, 'site/content/docs/self-hosting/reverse-proxy')))
   const siteIndex = createSiteRouteIndex(publicDir)
   errors.push(...verifyInternalAnchors(publicDir, { siteIndex }))
   for (const tip of collectSiteTips()) {

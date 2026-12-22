@@ -8,7 +8,7 @@
     <h2 id="lm-phone-heading" class="lm-section-title">{{ $section.title }}</h2>
     <p class="lm-section-body">{{ $section.body | .page.RenderString (dict "display" "inline") }}</p>
     {{- with $section.link }}
-    <a class="lm-link" href="{{ .href | relURL }}">{{ .label }} &rarr;</a>
+    <a class="lm-link" href="{{ partialCached "page-url.html" .href .href }}">{{ .label }} &rarr;</a>
     {{- end }}
   </div>
   <div class="lm-phone-device">

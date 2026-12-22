@@ -58,8 +58,8 @@ describe('setPreferenceScope', () => {
   const chip = 'page >> testid=scope-chip-appearance.theme'
 
   it.each([
-    { scope: 'device' as const, item: 'Override on this device' },
-    { scope: 'account' as const, item: 'Use account default' },
+    { scope: 'device' as const, item: 'Override on This Device' },
+    { scope: 'account' as const, item: 'Use Account Default' },
   ])('selects the $scope tier through the chip and requires the chip to show it', async ({ scope, item }) => {
     const { page, log } = fakeTree()
     await setPreferenceScope(page, 'appearance.theme', scope)
@@ -95,7 +95,7 @@ describe('overrideThemeOnThisDevice', () => {
     expect(openSettingsAt).toHaveBeenCalledWith(page, 'appearance')
     expect(log).toEqual([
       'click page >> testid=scope-chip-appearance.theme',
-      'click page >> role=menuitemradio[name=Override on this device]',
+      'click page >> role=menuitemradio[name=Override on This Device]',
       'to.have.text page >> testid=scope-chip-appearance.theme',
       'pick nord in dialog >> [data-setting-id="appearance.theme"]',
       'to.have.attribute.value page >> html',

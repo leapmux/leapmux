@@ -1354,7 +1354,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
     },
     SKELETON_SHOW_DELAY_MS,
   )
-  // "Loading older messages..." and "Loading newer messages...": the view is clamped against
+  // "Loading older messages…" and "Loading newer messages…": the view is clamped against
   // the loaded edge and waits for a fetch, or it is at an edge of the list and waits for
   // staged rows there.
   const loadingOlderShown = (): boolean => scroll.stalledOlder() || delayedWaits().has('staged-top')
@@ -2034,12 +2034,12 @@ export const ChatView: Component<ChatViewProps> = (props) => {
           <ChatListLoadingIndicator
             when={loadingOlderShown()}
             class={styles.loadingOlderIndicator}
-            label="Loading older messages..."
+            label="Loading older messages…"
           />
           <ChatListLoadingIndicator
             when={loadingNewerShown()}
             class={styles.loadingNewerIndicator}
-            label="Loading newer messages..."
+            label="Loading newer messages…"
           />
           {/*
           The first view: loaded rows exist, and none is in the list yet, because a row
@@ -2048,7 +2048,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
           <ChatListLoadingIndicator
             when={delayedWaits().has('first-view')}
             class={styles.loadingFirstViewIndicator}
-            label="Loading messages..."
+            label="Loading messages…"
           />
           {/*
           Hide the scroll-to-bottom button while the newer-loading indicator is up: both
@@ -2056,7 +2056,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
           the button reappears once the rows arrive (or the fetch times out).
         */}
           <Show when={!loadingNewerShown() && (!scroll.atBottom() || props.pagination?.hasNewerMessages) && !(timeline.loaded() && timeline.outlineOpen() && timeline.outlineSheet())}>
-            <Tooltip text="Scroll to bottom" ariaLabel>
+            <Tooltip text="Scroll to Bottom" ariaLabel>
               <button
                 type="button"
                 class={`outline icon ${styles.scrollToBottomButton}`}

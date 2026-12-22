@@ -113,7 +113,7 @@ Cross-Worker subscription quotas for the same provider account and bucket are de
 			{Comment: "Inspect Claude subscription limits as JSON.", Command: "leapmux usage limits --provider claude --json"},
 		},
 		Flags: func(fs *pflag.FlagSet) {
-			addWorkerFlag(fs)
+			addWorkerFilterFlag(fs)
 			fs.String("provider", "", "filter by agent provider (comma-separated, such as claude, codex)")
 			fs.Bool("refresh", false, "trigger a live quota refresh across online Workers")
 		},
@@ -143,7 +143,7 @@ Shared sessions seen by multiple Workers are deduplicated by provider and sessio
 }
 
 func addUsageOverviewFlags(fs *pflag.FlagSet) {
-	addWorkerFlag(fs)
+	addWorkerFilterFlag(fs)
 	fs.String("scope", defaultUsageScope, "activity scope")
 	cli.SetEnum(fs, "scope", "all", "leapmux")
 	fs.String("provider", "", "filter by agent provider (comma-separated, such as claude, codex)")
@@ -460,7 +460,7 @@ func emitUsageWarnings(inv *cli.Invocation, warnings []usageWorkerWarning, queri
 		return
 	}
 	for _, w := range warnings {
-		_ = inv.Printer.Notice("worker %s skipped: %s", cli.ShortID(w.WorkerID), w.Reason)
+		_ = inv.Printer.Notice("Worker %s skipped: %s", cli.ShortID(w.WorkerID), w.Reason)
 	}
 	if queried == 0 && len(warnings) == 0 {
 		_ = inv.Printer.Notice("no online Workers available")

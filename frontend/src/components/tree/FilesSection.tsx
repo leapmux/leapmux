@@ -146,8 +146,8 @@ export const FilesSectionHeaderActions: Component<FilesSectionHeaderActionsProps
           iconSize="sm"
           size="sm"
           title={flatListMode()
-            ? 'Tree view'
-            : 'Flat list'}
+            ? 'Tree View'
+            : 'Flat List'}
           state={flatListMode()
             ? IconButtonState.Active
             : IconButtonState.Enabled}
@@ -160,7 +160,7 @@ export const FilesSectionHeaderActions: Component<FilesSectionHeaderActionsProps
           icon={LocateFixed}
           iconSize="sm"
           size="sm"
-          title="Locate active file"
+          title="Locate Active File"
           onClick={() => props.onLocateFile()}
           data-testid="files-locate-file"
         />
@@ -169,7 +169,7 @@ export const FilesSectionHeaderActions: Component<FilesSectionHeaderActionsProps
         icon={ChevronsDownUp}
         iconSize="sm"
         size="sm"
-        title="Collapse all"
+        title="Collapse All"
         onClick={() => props.handle()?.collapseAll()}
         data-testid="files-collapse-all"
       />
@@ -180,8 +180,8 @@ export const FilesSectionHeaderActions: Component<FilesSectionHeaderActionsProps
         iconSize="sm"
         size="sm"
         title={shortcutHint(showingHidden()
-          ? 'Hide hidden files'
-          : 'Show hidden files', 'app.toggleHiddenFiles')}
+          ? 'Hide Hidden Files'
+          : 'Show Hidden Files', 'app.toggleHiddenFiles')}
         state={showingHidden()
           ? IconButtonState.Enabled
           : IconButtonState.Active}

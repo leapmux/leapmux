@@ -86,7 +86,7 @@ codexTest('reviews native chart and delimited artifacts with pointer and keyboar
     await tableReader.getByRole('button', { name: 'Seconds', exact: true }).click()
     await expect(tableReader.getByRole('columnheader', { name: 'Seconds' })).toHaveAttribute('aria-sort', 'ascending')
     const save = page.waitForEvent('download')
-    await tableReader.getByRole('button', { name: 'Download original' }).click()
+    await tableReader.getByRole('button', { name: 'Download Original' }).click()
     expect(await readFile(await (await save).path())).toEqual(Buffer.from(bytes))
     await agentTabs(page).first().click()
   }

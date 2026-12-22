@@ -156,7 +156,7 @@ describe('TurnRetryOfferBanner', () => {
     render(() => (
       <TurnRetryOfferBanner offer={OFFER} provider={AgentProvider.CODEX} onRetry={accept} />
     ))
-    const link = screen.getByRole('link', { name: 'Learn more' })
+    const link = screen.getByRole('link', { name: 'Learn More' })
     expect(link).toHaveAttribute('href', OFFER.learnMoreUrl)
     expect(link).toHaveAttribute('target', '_blank')
     expect(link).toHaveAttribute('rel', 'noopener noreferrer nofollow')
@@ -179,7 +179,7 @@ describe('TurnRetryOfferBanner', () => {
 
     expect(within(dialog).getByText('Stop this attempt and retry?')).toBeInTheDocument()
     expect(within(dialog).getByText(
-      'This stops the current attempt and removes it from the native conversation history. LeapMux keeps the stopped attempt in this transcript. File changes and other actions that the agent already took stay. LeapMux sends your message again on GPT-6 Luna, a faster model that can be less capable on complex tasks.',
+      'This stops the current attempt and removes it from the agent\'s own history of the conversation. LeapMux keeps the stopped attempt in this chat. File changes and other actions that the agent already took stay. LeapMux sends your message again on GPT-6 Luna, a faster model that can be less capable on complex tasks.',
     )).toBeInTheDocument()
     expect(within(dialog).getByRole('button', { name: 'Keep Waiting' })).toBeInTheDocument()
     expect(within(dialog).getByRole('button', { name: 'Stop and Retry' })).toBeInTheDocument()

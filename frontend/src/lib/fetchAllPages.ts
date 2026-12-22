@@ -77,8 +77,8 @@ export async function fetchAllPages<T>(
       ]
     }
     if (next === cursor)
-      throw new Error('The hub did not end the listing: the next-page cursor did not advance.')
+      throw new Error('The Hub did not end the list: the next page did not advance.')
     cursor = next
   }
-  throw new Error(`The hub did not end the listing: it continued past ${maxPages} pages.`)
+  throw new Error(`The Hub did not end the list: it continued past ${maxPages} pages.`)
 }

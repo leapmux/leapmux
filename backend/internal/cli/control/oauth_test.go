@@ -3,7 +3,6 @@ package control
 import (
 	"context"
 	"net/http"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -39,32 +38,6 @@ func TestDefaultDeviceName_FallsBackToUSERNAME(t *testing.T) {
 	t.Setenv("USER", "")
 	t.Setenv("USERNAME", "winuser")
 	assert.True(t, strings.HasPrefix(DefaultDeviceName(), "winuser@"))
-}
-
-// TestDefaultDeviceName_IsTheOnlySourceOfTheLabel is the point of having one
-// function, and it reads the CALL SITES rather than the function.
-//
-// The two legs used to compute the label differently -- "user@host" for a
-// login and a bare hostname for a step-up -- so the page that asked a person
-// to approve a step-up specified a device that matched nothing in their
-// credential list. A test that called DefaultDeviceName twice and compared the
-// results could not see that, because the defect was never in the function: it
-// was that one call site did not use it.
-func TestDefaultDeviceName_IsTheOnlySourceOfTheLabel(t *testing.T) {
-	t.Parallel()
-
-	// Every file that puts an installation_name on the wire must take the
-	// label from the one function. cmd/auth_login.go reaches it through its
-	// --device-name flag default, which is the same source with an override.
-	for _, path := range []string{"elevate.go", "cmd/auth_login.go"} {
-		src, err := os.ReadFile(path)
-		require.NoError(t, err, "%s must be readable", path)
-		text := string(src)
-		require.Contains(t, text, "installation_name",
-			"%s is listed here because it writes an installation_name; remove it if that stopped being true", path)
-		assert.Contains(t, text, "DefaultDeviceName()",
-			"%s writes an installation_name, so it must take the label from DefaultDeviceName rather than build its own", path)
-	}
 }
 
 func TestDeviceGrant_PollIntervalAndDeadline(t *testing.T) {

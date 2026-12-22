@@ -80,7 +80,7 @@ export const AuthGuard: ParentComponent = (props) => {
     if (bootstrapFailure) {
       return {
         kind: 'failed',
-        title: 'Could not reach the hub.',
+        title: 'Could not reach the Hub.',
         detail: bootstrapFailure,
       }
     }
@@ -95,7 +95,7 @@ export const AuthGuard: ParentComponent = (props) => {
         return { kind: 'loading' }
       return {
         kind: 'failed',
-        title: 'Could not reach the hub.',
+        title: 'Could not reach the Hub.',
         detail: loadFailure,
       }
     }
@@ -125,8 +125,8 @@ export const AuthGuard: ParentComponent = (props) => {
     if (isAutoAuthenticated()) {
       return {
         kind: 'failed',
-        title: 'The hub reported no session.',
-        detail: 'This connection is authenticated by the hub itself, so there is no sign-in to fall back to. The hub may be misconfigured, or a proxy in front of it may strip credentials.',
+        title: 'The Hub reported no session.',
+        detail: 'This connection is authenticated by the Hub itself, so there is no sign-in to fall back to. The Hub may be misconfigured, or a proxy in front of it may strip credentials.',
       }
     }
 

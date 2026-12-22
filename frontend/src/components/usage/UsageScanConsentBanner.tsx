@@ -119,11 +119,11 @@ export function UsageScanConsentBanner(props: UsageScanConsentBannerProps): JSX.
           <div class={styles.bannerRow}>
             <strong>Include local CLI history?</strong>
             <span class={styles.mutedText}>
-              Per-provider opt-in on
+              LeapMux can also count the work of your agents outside LeapMux. It reads their history files on
               {' '}
               <span class={styles.mono}>{workerNamesLabel()}</span>
               {' '}
-              (read-only incremental scan · defaults to All Activity, toggleable to LeapMux Only)
+              and never changes them.
             </span>
           </div>
         </div>
@@ -148,7 +148,7 @@ export function UsageScanConsentBanner(props: UsageScanConsentBannerProps): JSX.
             onClick={() => setShowPicker(v => !v)}
             data-testid="usage-consent-choose"
           >
-            Choose Providers…
+            Choose Agents…
           </button>
           <button
             type="button"

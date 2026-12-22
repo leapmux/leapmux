@@ -220,7 +220,7 @@ export const BrowserPickPopover: Component<BrowserPickPopoverProps> = (props) =>
               <IconButton
                 icon={BookmarkPlus}
                 size="sm"
-                title={props.archived ? 'Unarchive this workspace to save artifacts' : 'Save crop as artifact'}
+                title={props.archived ? 'Unarchive this workspace to save artifacts' : 'Save Crop as Artifact'}
                 data-testid="browser-pick-save-artifact"
                 state={savingCrop()
                   ? IconButtonState.Loading

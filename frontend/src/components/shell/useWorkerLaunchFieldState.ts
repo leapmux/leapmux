@@ -41,7 +41,7 @@ export interface BindWorkerLaunchSubmitOptions {
 /**
  * Shared worker-targeted launch field state and submit lifecycle used by both
  * `AgentLaunchFields` and `TerminalLaunchFields`: worker dialog/location
- * wiring, directory tree state, title synchronization, `Keep draft` /
+ * wiring, directory tree state, title synchronization, `Keep Draft` /
  * background launch coordination, sticky Git key computation, and keyboard
  * submit ref registration.
  */

@@ -103,10 +103,10 @@ func newSkillCommand() *cobra.Command {
 			Aliases: []string{"add"},
 			Short:   "Install or refresh LeapMux agent skills locally or on a Worker",
 			Mutates: true,
-			Long: `Install bundled LeapMux SKILL.md playbooks (plus companion references and
-Codex metadata) into standard coding-agent skill directories so agents (Claude
-Code, Codex, OpenCode, Antigravity, Hermes, and others) can invoke them
-directly.
+			Long: `Install the LeapMux skills into the skill directories of your coding agents,
+such as Claude Code, Codex, OpenCode, Antigravity, and Hermes. A skill is a
+SKILL.md file with instructions, its companion references, and metadata for
+Codex. The agent loads it when a task needs it.
 
 For a user install, --target auto always includes ~/.agents/skills. It detects
 Claude's configuration directory (an absolute CLAUDE_CONFIG_DIR or ~/.claude) and installs

@@ -223,8 +223,8 @@ const ProviderModelSection: Component<{
                   ? 'true'
                   : 'false'}
                 aria-label={isExpanded()
-                  ? `Collapse ${props.section().label} models`
-                  : `Expand ${props.section().label} models`}
+                  ? `Collapse ${props.section().label} Models`
+                  : `Expand ${props.section().label} Models`}
                 onClick={(e) => {
                   e.stopPropagation()
                   props.onToggleExpand(provider())
@@ -248,7 +248,7 @@ const ProviderModelSection: Component<{
                 data-testid={`launcher-provider-refresh-${provider()}`}
                 title={isRefreshing()
                   ? `Refreshing ${props.section().label} models…`
-                  : `Refresh ${props.section().label} models and options`}
+                  : `Refresh ${props.section().label} Models and Options`}
                 onClick={(e) => {
                   e.stopPropagation()
                   props.onEnsureExpanded(provider())
@@ -634,7 +634,7 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
             >
               {renderTriggerLabel(() => (visibleProviders().length === 0
                 ? emptyTriggerLabel()
-                : 'Select agent'))}
+                : 'Select Agent'))}
               <Icon icon={ChevronDown} size="xs" class={styles.triggerChevron} />
             </button>
           </Tooltip>
@@ -657,7 +657,7 @@ export const LauncherModelPicker: Component<LauncherModelPickerProps> = (props) 
             <RefreshButton
               onClick={() => props.onRefresh?.()}
               loading={props.loading ?? false}
-              title="Refresh available providers"
+              title="Refresh Available Agents"
             />
           )}
         />

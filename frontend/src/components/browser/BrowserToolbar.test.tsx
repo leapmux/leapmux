@@ -195,7 +195,7 @@ describe('BrowserToolbar', () => {
     expect(screen.getByTestId('browser-back')).toHaveAccessibleName('Back')
     expect(screen.getByTestId('browser-forward')).toHaveAccessibleName('Forward')
     expect(screen.getByTestId('browser-reload')).toHaveAccessibleName('Reload')
-    expect(screen.getByTestId('browser-viewport-menu-trigger')).toHaveAccessibleName('Viewport size')
+    expect(screen.getByTestId('browser-viewport-menu-trigger')).toHaveAccessibleName('Viewport Size')
   })
 
   it('goes back and reloads', () => {
@@ -400,7 +400,7 @@ describe('BrowserToolbar', () => {
     expect(props.onAct).toHaveBeenCalledExactlyOnceWith({ case: 'navigateUrl', value: 'http://localhost:5173/settings' })
   })
 
-  it('disables reload, back and forward, and Close page, while the tab has no page', () => {
+  it('disables reload, back and forward, and Close Page, while the tab has no page', () => {
     renderToolbar({
       state: state({ pages: [] }),
     })
@@ -517,7 +517,7 @@ describe('BrowserToolbar', () => {
     })
   })
 
-  it('checks Fit to pane instead of a size while it is on', () => {
+  it('checks Fit to Pane instead of a size while it is on', () => {
     const props = renderToolbar({ fitToPane: true })
     openMenu('browser-viewport-menu-trigger')
     expect(screen.getByTestId('browser-viewport-fit')).toHaveAttribute('aria-checked', 'true')
@@ -526,17 +526,17 @@ describe('BrowserToolbar', () => {
     expect(props.onFitToPane).toHaveBeenCalledOnce()
   })
 
-  it('starts the picker with Select element, even while an agent controls', () => {
+  it('starts the picker with Select Element, even while an agent controls', () => {
     const props = renderToolbar({ disabled: true })
     const pick = screen.getByTestId('browser-pick')
-    expect(pick).toHaveAccessibleName('Select element')
+    expect(pick).toHaveAccessibleName('Select Element')
     expect(pick).toHaveAttribute('aria-pressed', 'false')
     expect(pick).toBeEnabled()
     fireEvent.click(pick)
     expect(props.onTogglePicker).toHaveBeenCalledOnce()
   })
 
-  it('shows Select element pressed while the picker runs, and stops it on a click', () => {
+  it('shows Select Element pressed while the picker runs, and stops it on a click', () => {
     const props = renderToolbar({ pickerActive: true })
     const pick = screen.getByTestId('browser-pick')
     expect(pick).toHaveAttribute('aria-pressed', 'true')
@@ -544,7 +544,7 @@ describe('BrowserToolbar', () => {
     expect(props.onTogglePicker).toHaveBeenCalledOnce()
   })
 
-  it('disables Select element while the picker cannot start', () => {
+  it('disables Select Element while the picker cannot start', () => {
     const props = renderToolbar({ pickerEnabled: false })
     const pick = screen.getByTestId('browser-pick')
     expect(pick).toBeDisabled()
@@ -554,7 +554,7 @@ describe('BrowserToolbar', () => {
 
   // A picker that runs must stay stoppable, even after the browser stopped
   // being ready to start a new one.
-  it('keeps Select element usable to stop a running picker that could not start again', () => {
+  it('keeps Select Element usable to stop a running picker that could not start again', () => {
     const props = renderToolbar({ pickerActive: true, pickerEnabled: false })
     const pick = screen.getByTestId('browser-pick')
     expect(pick).toBeEnabled()
@@ -563,7 +563,7 @@ describe('BrowserToolbar', () => {
     expect(props.onTogglePicker).toHaveBeenCalledOnce()
   })
 
-  it('shows the To: menu between Select element and the more menu', () => {
+  it('shows the To: menu between Select Element and the more menu', () => {
     renderToolbar({ bindMenu: <span data-testid="bind-slot">To: Claude</span> })
     const toolbar = screen.getByTestId('browser-toolbar')
     const slot = screen.getByTestId('bind-slot')
@@ -630,7 +630,7 @@ describe('BrowserToolbar', () => {
       state: state({ recordingId: 'rec1' }),
     })
     const record = screen.getByTestId('browser-record')
-    expect(record).toHaveAccessibleName('Stop recording')
+    expect(record).toHaveAccessibleName('Stop Recording')
     expect(record).toHaveAttribute('aria-pressed', 'true')
     fireEvent.click(record)
     expect(props.onToggleRecording).toHaveBeenCalledOnce()
@@ -667,7 +667,7 @@ describe('BrowserToolbar', () => {
         state: state({ windowSupported: true }),
       })
       const open = screen.getByTestId('browser-window')
-      expect(open).toHaveAccessibleName('Open in window')
+      expect(open).toHaveAccessibleName('Open in Window')
       expect(open).toHaveAttribute('aria-pressed', 'false')
       expect(open).toBeEnabled()
       fireEvent.click(open)
@@ -679,7 +679,7 @@ describe('BrowserToolbar', () => {
         state: state({ windowSupported: true, windowShown: true }),
       })
       const hide = screen.getByTestId('browser-window')
-      expect(hide).toHaveAccessibleName('Hide window')
+      expect(hide).toHaveAccessibleName('Hide Window')
       expect(hide).toHaveAttribute('aria-pressed', 'true')
       fireEvent.click(hide)
       expect(props.onToggleWindow).toHaveBeenCalledOnce()
@@ -718,7 +718,7 @@ describe('BrowserToolbar', () => {
       renderToolbar({ disabled: true, onOpenInSystemBrowser })
       openMenu('browser-more-menu-trigger')
       const item = screen.getByTestId('browser-open-in-system-browser')
-      expect(item).toHaveTextContent('Open in system browser')
+      expect(item).toHaveTextContent('Open in System Browser')
       fireEvent.click(item)
       expect(onOpenInSystemBrowser).toHaveBeenCalledOnce()
     })
@@ -845,7 +845,7 @@ describe('BrowserToolbar', () => {
       expect(onSaveDiagnosticReport).toHaveBeenCalledOnce()
     })
 
-    it('disables Open in system browser when offline is true', () => {
+    it('disables Open in System Browser when offline is true', () => {
       renderToolbar({
         offline: true,
         onOpenInSystemBrowser: vi.fn(),
@@ -931,7 +931,7 @@ describe('BrowserToolbar', () => {
       fireEvent.click(screen.getAllByTestId('browser-more-menu-trigger').at(-1)!)
       const toggle = within(moreMenu).getByTestId('browser-activity-toggle')
       expect(toggle).toBeEnabled()
-      expect(toggle).toHaveTextContent('Hide activity')
+      expect(toggle).toHaveTextContent('Hide Activity')
       fireEvent.click(toggle)
       expect(open.onToggleActivity).toHaveBeenCalledOnce()
     }

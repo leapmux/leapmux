@@ -1,0 +1,117 @@
+---
+title: "Chatear con un agente"
+description: "Envíe mensajes y archivos a un agente, deténgalo, lea diffs y llamadas a herramientas, siga sus objetivos y subagentes y cambie su modelo o nivel de esfuerzo."
+type: docs
+weight: 2
+source_blob: 53a9f39d194e3c5067791fe44b4529aee0b11dbf
+---
+
+Esta página explica cómo enviar mensajes y archivos a un agente, cómo detenerlo, cómo leer su trabajo y cómo cambiar sus ajustes.
+
+{{< screenshot src="coding-agent-chat" alt="Una pestaña de agente con un diff de un archivo de Go, un comando de pruebas debajo, una solicitud de aprobación con los botones Deny y Allow encima del composer, y la barra de estado con la rama, el modelo, el nivel de esfuerzo y el modo" caption="Un agente modificó un archivo y ahora pregunta antes de ejecutar las pruebas." >}}
+
+## Enviar un mensaje {#send-a-message}
+
+El composer es el cuadro de mensaje situado debajo del chat. Escriba su mensaje y presione `⌘Enter` / `Ctrl+Enter`, o haga clic en **Send**. El agente inicia un turno: el trabajo que va desde el mensaje de usted hasta la última respuesta del agente.
+
+- El composer da formato al texto Markdown mientras usted escribe, como `**bold**`, listas y bloques de código. `Enter` inicia una línea nueva.
+- Para enviar solo con `Enter`, abra el menú **+** del composer y desactive **Send with ⌘⏎** (**Send with Ctrl+⏎** en Windows y Linux). La página [Atajos de teclado](/docs/preferences/keyboard-shortcuts/) enumera todas las teclas del composer.
+- Un mensaje que empieza por `/` ejecuta un comando del agente. Dos comandos funcionan en todos los agentes: `/clear` inicia una sesión nueva en la misma pestaña con un contexto vacío, y `/compact` pide al agente que resuma la conversación para liberar contexto. El chat conserva los mensajes anteriores.
+
+También puede enviar un mensaje mientras el agente trabaja. La página [Poner en cola y programar mensajes, y reorientar al agente](/docs/agents/input-queue/) explica cuándo lo lee el agente.
+
+## Adjuntar archivos {#attach-files}
+
+Use uno de estos métodos:
+
+- Abra el menú **+** y seleccione **Attach File…**.
+- Pegue una imagen o un archivo en el composer.
+- Arrastre archivos al chat.
+
+El texto y los archivos de un mismo mensaje pueden sumar como máximo 10 MiB, con un máximo de 100 archivos. Un agente puede tener un límite menor. LeapMux le avisa cuando el agente no puede leer un tipo de archivo. La [matriz de funciones](/docs/reference/agent-feature-matrix/) muestra qué agentes leen archivos de texto, imágenes, PDF y otros archivos.
+
+### Cómo lee un agente un PDF {#how-an-agent-reads-a-pdf}
+
+Algunos agentes, como Codex, no pueden recibir un PDF. Para estos agentes, LeapMux guarda el PDF en la máquina del agente y le indica la ruta. Después, el agente abre el archivo con sus propias herramientas, y es posible que le pida permiso a usted.
+
+LeapMux guarda el archivo en `.leapmux/uploads/pdfs/`, en la raíz del worktree de Git. Fuera de Git, usa el directorio de trabajo del agente.
+
+- Otros programas de la misma cuenta del sistema operativo pueden leer el archivo.
+- LeapMux intenta que Git ignore la carpeta. Revise lo que añade al área de preparación antes de confirmar los cambios.
+- El archivo se conserva después de cerrar la pestaña. Elimínelo cuando ninguna sesión lo necesite. Un mensaje anterior que apunta a un archivo eliminado deja de funcionar.
+
+## Detener el agente {#stop-the-agent}
+
+Haga clic en **Interrupt** en el composer. El agente detiene su turno, y el chat y los archivos modificados quedan como están. Mientras el agente espera su aprobación, la misma acción está en el botón cuadrado de la esquina de la solicitud de aprobación.
+
+Una interrupción también pausa la cola del agente, para que ningún mensaje en espera inicie un turno nuevo. Durante la pausa, el botón **Send** muestra **Queue**, y los mensajes nuevos también esperan. Haga clic en **Resume**, encima del composer, para enviar los mensajes en espera.
+
+Si el agente continúa, vuelva a hacer clic en **Interrupt**. Si eso no sirve, [reinicie el agente](/docs/agents/restart-and-fork/). La página [Qué se detiene y qué sigue en marcha](/docs/machines/keep-agents-running/) compara una interrupción con las demás formas de detener un agente.
+
+## Leer lo que hace el agente {#read-what-the-agent-does}
+
+El chat muestra cada mensaje del agente y cada llamada a una herramienta con su resultado: comandos, archivos modificados, búsquedas y páginas web. Un archivo modificado se muestra como un diff, que puede ver en una vista unificada o en una vista dividida.
+
+Sitúe el puntero sobre un mensaje o una llamada a una herramienta para ver sus botones, o haga clic con el botón derecho para abrir un menú:
+
+- **Expand** muestra completa una salida larga, que al principio aparece contraída.
+- **Quote** pone el texto en el composer para que pueda responder a él.
+- **Copy Markdown** copia el texto de un mensaje.
+- **Copy Raw JSON** copia los datos originales del agente.
+
+Para ir a un prompt o a un error, consulte [Encontrar un punto en un chat largo](/docs/agents/transcript-navigation/).
+
+### Imágenes y diagramas {#images-and-diagrams}
+
+Una imagen del resultado de una herramienta, como una captura de pantalla, se muestra en el chat. Haga clic en ella para abrirla en su propia pestaña, donde puede acercarla o alejarla. En lugar de una imagen de más de 5,25 MiB, se muestra un marcador de posición. LeapMux no carga una imagen desde una dirección web. Muestra un enlace.
+
+Puede pedir a un agente un diagrama o una tabla en el chat. Consulte [Artifacts](/docs/workspace/artifacts/) para saber cómo abrirlos, citarlos o conservarlos.
+
+## Seguir los objetivos, las tareas pendientes y los subagentes {#follow-goals-to-dos-and-subagents}
+
+Dos secciones de la barra lateral derecha muestran el trabajo del agente activo. Cada una aparece cuando tiene algo que mostrar. Mientras el agente trabaja, el final del chat también muestra contadores, como `2 background tasks`. Haga clic en uno para ver la misma lista.
+
+{{< screenshot src="agent-goals-subagents" alt="La sección Goals & To-dos con el botón Set a Goal, una tarea en curso, una tarea pendiente y una tarea completada" caption="Goals & To-dos muestra el plan del agente mientras trabaja." >}}
+
+**Goals & To-dos** contiene dos elementos:
+
+- **La lista de tareas pendientes:** los pasos que el agente escribió para sí mismo.
+- **El objetivo de la sesión:** una meta que el agente comprueba después de cada turno y en la que trabaja hasta cumplirla. Haga clic en **Set a Goal**. El menú del objetivo ofrece **Pause**, **Resume**, **Replace Goal…** y **Clear Goal**, cuando el agente los admite. No todos los agentes tienen objetivos.
+
+**Background tasks** enumera los subagentes, los comandos en segundo plano y los flujos de trabajo del agente. También enumera los demás agentes que son pestañas hijas de esta pestaña. Haga clic en un subagente para leer su chat en su propia pestaña. Puede cerrar esa pestaña y volver a abrirla desde la lista.
+
+Algunos agentes aceptan mensajes en la pestaña de un subagente. En los demás, la pestaña es de solo lectura. [La matriz de funciones](/docs/reference/agent-feature-matrix/) muestra cuáles los aceptan.
+
+## Cambiar los ajustes durante una sesión {#change-the-settings-during-a-session}
+
+{{< screenshot src="composer-plus-menu" alt="El menú + del composer, abierto, con Attach File, Model, Effort, Extended Thinking, Fast Mode, Output Style, Permission Mode, la rama, Agent Info, Restart Agent, Smart permissions, Bypass permissions y los interruptores Send with, Send and Steer y Show Status Bar" caption="El menú + contiene todos los ajustes del agente." >}}
+
+La barra de estado situada debajo del composer muestra la rama, el modelo, el nivel de esfuerzo y el modo del agente. Haga clic en uno de ellos para cambiarlo. El menú **+** contiene los mismos ajustes y todos los demás, y también funciona cuando **Show Status Bar** está desactivado.
+
+La mayoría de los cambios se aplican de inmediato. En el caso de unos pocos ajustes, LeapMux reinicia el programa del agente, y la conversación continúa.
+
+**Agent Info**, en el menú **+**, muestra la sesión, qué parte del contexto está ocupada y los límites de uso que indica el agente.
+
+La página [Permisos y aprobaciones](/docs/agents/permissions/) explica el modo, **Smart permissions** y **Bypass permissions**.
+
+### Nivel de esfuerzo {#effort}
+
+El nivel de esfuerzo determina cuánto piensa el modelo antes de responder. Un agente nuevo usa el nivel de su propia configuración. En ese caso, la barra de estado muestra, por ejemplo, **Low (configured)**, o **Configured** cuando el agente no indica ningún nivel. Cuando usted cambia esa configuración, el agente la sigue.
+
+Cuando elige un nivel, ese nivel se mantiene. **Auto** también es una elección: usa el nivel de esfuerzo predeterminado del modelo, y no el nivel de su configuración. Pi y Oh My Pi dan a **Auto** un significado propio, que explican sus [páginas](/agents/). Si cambia a un modelo que no tiene el nivel elegido, la configuración del agente vuelve a decidir.
+
+## Usar la línea de comandos {#use-the-command-line}
+
+```sh
+leapmux agent send <agent> "Run the tests" --wait
+leapmux agent interrupt <agent>
+leapmux agent set <agent> --model <model> --effort high
+```
+
+`leapmux agent list` muestra los agentes y sus ID. Consulte [`leapmux agent send`](/docs/reference/commands/agents/#leapmux-agent-send) y [`leapmux agent set`](/docs/reference/commands/agents/#leapmux-agent-set).
+
+## Páginas relacionadas {#related}
+
+- [Poner en cola y programar mensajes, y reorientar al agente](/docs/agents/input-queue/): envíe mensajes mientras el agente trabaja.
+- [Permisos y aprobaciones](/docs/agents/permissions/): responda a las solicitudes del agente.
+- [Revisar un cambio y enviar comentarios](/docs/guides/review-a-change/): lea un diff y envíe sus notas al agente.

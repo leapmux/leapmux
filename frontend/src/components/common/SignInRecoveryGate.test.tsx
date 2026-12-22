@@ -164,7 +164,7 @@ describe('SignInRecoveryGate', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Sign Out' }))
 
     expect(mockLogout).toHaveBeenCalledOnce()
-    expect(screen.getByRole('button', { name: 'Signing out...' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Signing out…' })).toBeDisabled()
     expect(screen.getByRole('button', { name: 'Retry' })).toBeDisabled()
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(mockRetry).not.toHaveBeenCalled()

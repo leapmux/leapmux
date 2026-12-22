@@ -1,5 +1,5 @@
 # The link columns of the site footer (layouts/_partials/custom/footer.html).
-# The sentence under the logo is `hero.headline` of data/home.yaml
+# The sentence under the logo is `params.tagline` of hugo.yaml
 # (layouts/_partials/site-tagline.html).
 #
 # An `href` that starts with "/" is a page of this site. A `param` is a key
@@ -20,14 +20,14 @@ columns:
     links:
       - label: "Quick start"
         href: "/docs/getting-started/quick-start/"
-      - label: "Concepts & topologies"
-        href: "/docs/getting-started/concepts/"
+      - label: "How LeapMux works"
+        href: "/docs/getting-started/how-it-works/"
       - label: "CLI guide"
-        href: "/docs/using/cli-guide/"
-      - label: "Security & authentication"
-        href: "/docs/admin/security-and-auth/"
+        href: "/docs/cli/cli-guide/"
+      - label: "Trust model"
+        href: "/docs/security/trust-model/"
       - label: "Agent feature matrix"
-        href: "/docs/reference/supported-agents/"
+        href: "/docs/reference/agent-feature-matrix/"
   - title: "Community"
     links:
       - label: "GitHub"

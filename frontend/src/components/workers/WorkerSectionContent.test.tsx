@@ -804,7 +804,7 @@ describe('WorkerSectionContent stopped tunnel rows', () => {
       ],
     })
     fireEvent.click(screen.getByTestId('tunnel-remove'))
-    expect(screen.getByText('Delete tunnel')).toBeInTheDocument()
+    expect(screen.getByText('Delete Tunnel')).toBeInTheDocument()
   })
 })
 
@@ -829,7 +829,7 @@ describe('WorkerSectionContent delete confirmation', () => {
       expect(screen.getByTestId('tunnel-delete-error')).toHaveTextContent('tunnel not found')
     })
     // Still there, so the reason is readable and the removal can be retried.
-    expect(screen.getByText('Delete tunnel')).toBeInTheDocument()
+    expect(screen.getByText('Delete Tunnel')).toBeInTheDocument()
     expect(remove).toHaveBeenCalledTimes(1)
   })
 
@@ -848,7 +848,7 @@ describe('WorkerSectionContent delete confirmation', () => {
     fireEvent.click(confirm)
 
     await vi.waitFor(() => {
-      expect(screen.queryByText('Delete tunnel')).not.toBeInTheDocument()
+      expect(screen.queryByText('Delete Tunnel')).not.toBeInTheDocument()
     })
     expect(remove).toHaveBeenCalledWith('t1', authState.scope!())
     expect(screen.queryByTestId('tunnel-delete-error')).not.toBeInTheDocument()
@@ -872,7 +872,7 @@ describe('WorkerSectionContent delete confirmation', () => {
     })
 
     fireEvent.click(screen.getByText('Cancel'))
-    expect(screen.queryByText('Delete tunnel')).not.toBeInTheDocument()
+    expect(screen.queryByText('Delete Tunnel')).not.toBeInTheDocument()
     expect(screen.queryByTestId('tunnel-delete-error')).not.toBeInTheDocument()
   })
 
@@ -944,7 +944,7 @@ describe('WorkerSectionContent delete confirmation', () => {
     container.querySelector<HTMLElement>(`.${actionSlot} button`)!.click()
     fireEvent.click(screen.getByText('Delete All Desktop Tunnels…'))
 
-    expect(screen.getByText('Delete all desktop tunnels')).toBeInTheDocument()
+    expect(screen.getByText('Delete All Desktop Tunnels')).toBeInTheDocument()
     expect(screen.getByText((_, element) => element?.tagName === 'P'
       && element.textContent === 'Delete all desktop tunnels for Worker test-worker?')).toBeInTheDocument()
   })
@@ -975,7 +975,7 @@ describe('WorkerSectionContent delete confirmation', () => {
 
     resolveRemove(undefined)
     await vi.waitFor(() => {
-      expect(screen.queryByText('Delete tunnel')).not.toBeInTheDocument()
+      expect(screen.queryByText('Delete Tunnel')).not.toBeInTheDocument()
     })
   })
 })
@@ -1229,8 +1229,8 @@ describe('WorkerSectionContent ssh hosts unification', () => {
     expect(menu).toBeVisible()
     expect(connect).toBeDisabled()
     expect(disconnect).toBeDisabled()
-    expect(connect).toHaveAccessibleDescription('The Hub relay connection is unavailable.')
-    expect(disconnect).toHaveAccessibleDescription('The Hub relay connection is unavailable.')
+    expect(connect).toHaveAccessibleDescription('The connection to the Hub is unavailable.')
+    expect(disconnect).toHaveAccessibleDescription('The connection to the Hub is unavailable.')
     connect.click()
     disconnect.click()
     row.click()
@@ -1549,7 +1549,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
         status: create(SshHostStatusSchema, {
           state: SshHostState.CONNECTING,
           stage: SshHostStage.UPLOADING_BINARY,
-          stageDetail: 'Uploading LeapMux...',
+          stageDetail: 'Uploading LeapMux…',
           progressPercent: 62,
         }),
       }),
@@ -1612,7 +1612,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
     const stages = screen.getAllByTestId('ssh-host-stage').map(el => el.textContent)
     expect(stages).toEqual([
       'alice@10.0.0.42:22',
-      'Uploading LeapMux... (62%)',
+      'Uploading LeapMux… (62%)',
       'Unknown host key',
     ])
 
@@ -1707,7 +1707,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
     expect(screen.getByTestId('worker-name')).toHaveTextContent('GPU Devbox Renamed')
   })
 
-  it.each([false, true])('updates the linked host subtitle and restricts Verify key with management permission %s', async (canManage) => {
+  it.each([false, true])('updates the linked host subtitle and restricts Verify Key with management permission %s', async (canManage) => {
     const tunnelStore = createTunnelStore(authState.scope!)
     const [hosts, setHosts] = createSignal([
       {
@@ -1879,7 +1879,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
     const rowBefore = screen.getByTestId('ssh-host-row')
     const menuBefore = rowBefore.querySelector('menu[popover]')
     expect(menuBefore).not.toBeNull()
-    expect(screen.getByTestId('ssh-host-stage')).toHaveTextContent('Uploading LeapMux... (15%)')
+    expect(screen.getByTestId('ssh-host-stage')).toHaveTextContent('Uploading LeapMux… (15%)')
 
     // Emit a fresh ManagedSshHost reference with updated progressPercent.
     setHosts([
@@ -1899,7 +1899,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
     ])
 
     await waitFor(() => {
-      expect(screen.getByTestId('ssh-host-stage')).toHaveTextContent('Uploading LeapMux... (60%)')
+      expect(screen.getByTestId('ssh-host-stage')).toHaveTextContent('Uploading LeapMux… (60%)')
     })
     expect(screen.getByTestId('ssh-host-row')).toBe(rowBefore)
     expect(screen.getByTestId('ssh-host-row').querySelector('menu[popover]')).toBe(menuBefore)
@@ -1941,18 +1941,18 @@ describe('WorkerSectionContent ssh hosts unification', () => {
       </TunnelProvider>
     ))
 
-    expect(screen.getByTestId('worker-list-empty')).toHaveTextContent('Loading workers...')
+    expect(screen.getByTestId('worker-list-empty')).toHaveTextContent('Loading Workers…')
     expect(screen.queryByTestId('worker-empty-register')).not.toBeInTheDocument()
 
     setLoaded(true)
-    expect(screen.getByTestId('worker-list-empty')).toHaveTextContent('No workers')
+    expect(screen.getByTestId('worker-list-empty')).toHaveTextContent('No Workers')
     fireEvent.click(screen.getByTestId('worker-empty-register'))
     fireEvent.click(screen.getByTestId('worker-empty-connect-ssh'))
     expect(onRegisterWorker).toHaveBeenCalledOnce()
     expect(onOpenConnect).toHaveBeenCalledOnce()
     first.unmount()
 
-    // Desktop distributed starting state shows a spinner instead of "No workers".
+    // Desktop distributed starting state shows a spinner instead of "No Workers".
     const previousCapabilities = getCapabilities()
     vi.mocked(getCapabilities).mockReturnValue({
       mode: 'tauri-desktop-distributed',
@@ -1989,13 +1989,13 @@ describe('WorkerSectionContent ssh hosts unification', () => {
       </TunnelProvider>
     ))
     try {
-      expect(screen.getByTestId('worker-list-local-starting')).toHaveTextContent('Starting local Worker...')
+      expect(screen.getByTestId('worker-list-local-starting')).toHaveTextContent('Starting local Worker…')
       setStatus({
         ...untrack(status)!,
         state: 'error',
       })
       expect(screen.getByRole('button', { name: 'Retry Local Worker for this device' })).toBeEnabled()
-      expect(screen.queryByText('No workers')).toBeNull()
+      expect(screen.queryByText('No Workers')).toBeNull()
       expect(screen.getByTestId('worker-empty-register')).toBeEnabled()
       setStatus({
         ...untrack(status)!,
@@ -2312,13 +2312,13 @@ describe('WorkerSectionContent ssh hosts unification', () => {
         row: () => ({
           open,
           observe: vi.fn(),
-          availability: () => ({ restart: 'Restart Desktop to replace this Worker.', stop: '' }),
+          availability: () => ({ restart: 'Restart LeapMux Desktop to replace this Worker.', stop: '' }),
         }),
       },
     })
     const restart = screen.getByRole('menuitem', { name: 'Restart Worker…', hidden: true })
     expect(restart).toBeDisabled()
-    expect(restart).toHaveAccessibleDescription('Restart Desktop to replace this Worker.')
+    expect(restart).toHaveAccessibleDescription('Restart LeapMux Desktop to replace this Worker.')
     expect(screen.queryByRole('status', { hidden: true })).toBeNull()
     screen.getByText('Stop Worker…').click()
     expect(open).toHaveBeenCalledExactlyOnceWith('stop')

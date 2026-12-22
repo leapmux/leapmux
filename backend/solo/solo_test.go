@@ -504,8 +504,8 @@ func TestBrowserExtrasReachTheEmbeddedWorker(t *testing.T) {
 			wantWorkerUsage := standalone[i].Usage
 			wantSoloUsage := embedded[i].Usage
 			if standalone[i].Kind == workerconfig.BrowserFlagDuration {
-				wantWorkerUsage += "; " + internalconfig.UnitSyntax
-				wantSoloUsage += "; " + internalconfig.UnitSyntax
+				wantWorkerUsage += ", " + internalconfig.FlagExample
+				wantSoloUsage += ", " + internalconfig.FlagExample
 			}
 			assert.Equal(t, wantWorkerUsage, wf.Usage)
 			assert.Equal(t, wantSoloUsage, sf.Usage)

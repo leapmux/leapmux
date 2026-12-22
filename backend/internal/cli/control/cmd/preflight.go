@@ -99,7 +99,7 @@ func maybePreflightWorker(ctx context.Context, c control.Peer, workerID string) 
 	case err == nil:
 		return nil
 	case connect.CodeOf(err) == connect.CodeNotFound:
-		return cli.Newf(cli.CodeNotFound, "no such worker: %s", workerID)
+		return cli.Newf(cli.CodeNotFound, "no such Worker: %s", workerID)
 	case isPreflightDenied(err):
 		// The designed outcome for a delegation bearer: an advisory check
 		// this caller is not allowed to run must not fail the command.

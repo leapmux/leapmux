@@ -154,7 +154,7 @@ test('covers Usage tab, sidebar strip, quick popover, launcher badge, operationa
     await expect(usageView.getByTestId('usage-honest-note')).toContainText('API-equivalent estimate:')
     await expect(usageView.getByTestId('usage-breakdown-model')).toBeVisible()
 
-    // Toggle Cache Read legend chip and verify Y-axis rescales down, then restore.
+    // Toggle Cache read legend chip and verify Y-axis rescales down, then restore.
     const yMaxEl = usageView.getByTestId('usage-chart-y-max')
     await expect(yMaxEl).toBeVisible()
     const yMaxBefore = (await yMaxEl.textContent()) ?? ''
@@ -181,7 +181,7 @@ test('covers Usage tab, sidebar strip, quick popover, launcher badge, operationa
     await expect(usageView).toHaveAttribute('data-mode', 'sessions')
     const firstSessionCard = usageView.locator('[data-testid^="usage-session-card-"]').first()
     await expect(firstSessionCard).toBeVisible()
-    await expect(firstSessionCard).toContainText('Live Tab')
+    await expect(firstSessionCard).toContainText('Live tab')
     await firstSessionCard.locator('[data-testid^="usage-session-toggle-"]').click()
     const turnsWrap = firstSessionCard.locator('[data-testid^="usage-session-turns-"]')
     await expect(turnsWrap).toBeVisible()
@@ -223,7 +223,7 @@ test('covers Usage tab, sidebar strip, quick popover, launcher badge, operationa
 
     const burningRow = usageView.getByTestId(`usage-burning-row-${agentId}`)
     await expect(burningRow).toBeVisible()
-    await expect(burningRow).toContainText('Active Turn')
+    await expect(burningRow).toContainText('Active turn')
 
     // Verify Focus Tab jumps back to the agent tab.
     await usageView.getByTestId(`usage-focus-tab-${agentId}`).click()
@@ -292,7 +292,7 @@ test('covers Usage tab, sidebar strip, quick popover, launcher badge, operationa
     // 11. Views 4–5: Preferences -> Usage (strip toggle, retention save, and price override dialog).
     await openPreferencesDialog(page, 'usage')
     const prefsDialog = page.getByRole('dialog', { name: 'Preferences' })
-    const stripSwitch = prefsDialog.getByRole('switch', { name: 'Sidebar usage strip' })
+    const stripSwitch = prefsDialog.getByRole('switch', { name: 'Usage section in the sidebar' })
     await expect(stripSwitch).toBeChecked()
     await stripSwitch.click()
     await expect(stripSwitch).not.toBeChecked()

@@ -116,7 +116,7 @@ func TestRunWorkerPinsListAndGetDistinguishReadErrorsFromMissingPins(t *testing.
 
 	require.NoError(t, os.WriteFile(path, []byte(`{"pins":{}}`), 0o644))
 	assert.Equal(t, []any{}, list().Data(t)["pins"])
-	assert.Contains(t, get().requireFailure(t, cli.CodeNotFound).Message, "no worker key is pinned")
+	assert.Contains(t, get().requireFailure(t, cli.CodeNotFound).Message, "no Worker key is pinned")
 }
 
 // TestRunWorkerListReadsEveryPage pins that `worker list` prints the workers
@@ -202,7 +202,7 @@ func TestRunWorkerListReportsAListingTheHubDidNotEnd(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(out, &env), "exactly one envelope: %s", out)
 	assert.Equal(t, "internal", env.Error["code"])
-	assert.Contains(t, env.Error["message"], "the hub did not end the listing")
+	assert.Contains(t, env.Error["message"], "the Hub did not end the listing")
 	assert.Empty(t, env.Data)
 	assert.Equal(t, []string{leapmuxv1connect.WorkerManagementServiceListWorkersProcedure, leapmuxv1connect.WorkerManagementServiceListWorkersProcedure}, hub.called(),
 		"the loop stops at the first page whose cursor did not advance")
@@ -431,7 +431,7 @@ func TestRunWorkerInfoRefusesAnUnknownWorker(t *testing.T) {
 
 	got := envelopeError(t, out)
 	assert.Equal(t, "not_found", got["code"])
-	assert.Equal(t, "no such worker: "+ghost, got["message"])
+	assert.Equal(t, "no such Worker: "+ghost, got["message"])
 	assert.Empty(t, disp.called(), "a rejected worker id must not reach the worker")
 }
 

@@ -1,0 +1,26 @@
+---
+title: "Workspace"
+description: "Guides de la fenêtre de LeapMux : workspaces, onglets, tiles, worktrees Git, fichiers et diffs, terminaux, onglets de navigateur et artifacts."
+type: docs
+weight: 4
+sidebar:
+  open: false
+source_blob: 05c6dbab0134e7355b71ac7b76b63f34c2743d89
+---
+
+Un workspace contient les onglets d’un même travail : vos agents, vos terminaux, vos fichiers et vos pages web. Les pages de cette section décrivent la fenêtre dans laquelle vous travaillez au quotidien.
+
+{{< cards >}}
+  {{< card link="/docs/workspace/workspaces/" title="Workspaces" icon="collection" subtitle="Créez un workspace, retrouvez un onglet, et archivez ou supprimez un ancien travail." >}}
+  {{< card link="/docs/workspace/open-a-tab/" title="Ouvrir un onglet" icon="document-add" subtitle="Démarrez un agent ou un terminal, ou ouvrez une page web, dans le bon dossier." >}}
+  {{< card link="/docs/workspace/tabs/" title="Onglets" icon="document-duplicate" subtitle="Changez d’onglet, et fermez, rouvrez ou déplacez un onglet." >}}
+  {{< card link="/docs/workspace/layout/" title="Tiles et fenêtres flottantes" icon="view-grid" subtitle="Affichez plusieurs onglets en même temps." >}}
+  {{< card link="/docs/workspace/worktrees-and-branches/" title="Worktrees et branches" icon="code" subtitle="Attribuez à chaque agent sa propre copie du dépôt et poussez son travail." >}}
+  {{< card link="/docs/workspace/close-and-delete-worktrees/" title="Fermer et supprimer des worktrees" icon="trash" subtitle="Conservez ou supprimez le travail à la fermeture d’un onglet et nettoyez les anciens worktrees." >}}
+  {{< card link="/docs/workspace/files-and-diffs/" title="Fichiers et diffs" icon="folder" subtitle="Parcourez les fichiers, lisez un diff et citez des lignes à un agent." >}}
+  {{< card link="/docs/workspace/terminals/" title="Terminaux" icon="terminal" subtitle="Ouvrez un shell dans un onglet ou dans un panneau au-dessus de vos onglets." >}}
+  {{< card link="/docs/workspace/browser/" title="Onglets de navigateur" icon="globe-alt" subtitle="Partagez une page web en direct avec vos agents." >}}
+  {{< card link="/docs/workspace/artifacts/" title="Artifacts" icon="chart-bar" subtitle="Consultez, citez et conservez les rapports et les diagrammes de vos agents." >}}
+{{< /cards >}}
+
+Pour démarrer et diriger un agent, consultez la page [Agents](/docs/agents/).

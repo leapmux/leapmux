@@ -246,7 +246,7 @@ func TestRunAgentSearch_MultiWorkerFailurePriorityAndPartialWarning(t *testing.T
 		mountWorkerSearchDispatcher(h, "worker-B", dispB)
 
 		f := runControl(t, "agent", "search", "timeout", "--hub", h.url).requireFailure(t, cli.CodeWorkerOffline)
-		assert.Contains(t, f.Message, "failed on all 2 workers")
+		assert.Contains(t, f.Message, "failed on all 2 Workers")
 		assert.Contains(t, f.Message, "worker-A unreachable")
 	})
 

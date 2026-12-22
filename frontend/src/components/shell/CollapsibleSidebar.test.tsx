@@ -252,7 +252,7 @@ describe('CollapsibleSidebar', () => {
       })
 
       // The Archived section ships closed, and its menu is the only route to
-      // Unarchive all / Empty archive / the section CRUD.
+      // Unarchive all / Empty Archive / the section CRUD.
       expect(screen.getByTestId('hdr-a')).toBeInTheDocument()
     })
 

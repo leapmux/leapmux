@@ -89,7 +89,7 @@ describe('the notification thread: compaction and context_cleared rendering', ()
 
   it('draws no spinner for an obsolete stored compacting status', async () => {
     const messages = [compactingStatusMsg]
-    expect(await renderedContains(messages, 'Compacting context...')).toBe(false)
+    expect(await renderedContains(messages, 'Compacting context…')).toBe(false)
   })
 
   it('plan_execution renders together with compaction', async () => {
@@ -775,6 +775,13 @@ describe('the notification thread: plan_updated', () => {
       { type: 'plan_updated', plan_title: '', plan_file_path: '/p.md' },
     ]
     expect(await renderText(messages)).toBe('')
+  })
+
+  it('without a title and a file states that LeapMux has no copy of the plan', async () => {
+    const messages = [
+      { type: 'plan_updated', plan_title: '', plan_file_path: '' },
+    ]
+    expect(await renderText(messages)).toBe('Plan updated, but LeapMux has no copy of it')
   })
 
   it('with missing plan_title renders nothing', async () => {

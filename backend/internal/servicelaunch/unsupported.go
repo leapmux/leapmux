@@ -21,6 +21,8 @@ type UnsupportedManager struct {
 
 var _ Manager = (*UnsupportedManager)(nil)
 
+func (m *UnsupportedManager) CheckLoginStartup(context.Context) error { return m.refuse() }
+
 func (m *UnsupportedManager) Inspect(context.Context, LaunchSpec) (NativeStatus, error) {
 	return NativeStatus{}, m.refuse()
 }

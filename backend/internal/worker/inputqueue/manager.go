@@ -47,12 +47,16 @@ type coordinator struct {
 	// process makes that goroutine call Pause, which took the same mutex. The
 	// durable pause_owner column now carries what the mutex protected, so no
 	// lock spans a process stop.
-	restart    *restartGuard
+	restart *restartGuard
+	// preempting counts the provider calls that interrupt a turn for a
+	// preemption (see interruptForPreemptionLocked). They hold the drain.
 	preempting int
 	// A native fork reads the current session until its startup handshake
 	// completes. Inputs can queue during that interval but cannot start a turn.
-	forkReaders      int
-	forkDrainPending bool
+	forkReaders int
+	// drainPending records a drain request that a hold refused (see
+	// drainHeld). The end of the last hold schedules the drain.
+	drainPending bool
 	// publications retain committed data until unlocked observer delivery.
 	publications []queuePublication
 	publishing   bool
@@ -94,6 +98,20 @@ func cloneQueueSnapshot(snapshot Snapshot) Snapshot {
 		snapshot.Items[index].Metadata = slices.Clone(snapshot.Items[index].Metadata)
 	}
 	return snapshot
+}
+
+// drainHeld reports that no drain may dispatch now: a native fork reads the
+// session, or an interrupt for a preemption is on its way.
+func (c *coordinator) drainHeld() bool { return c.forkReaders != 0 || c.preempting != 0 }
+
+// takeHeldDrain reports whether the end of a hold must schedule the drain that
+// the hold refused. The caller holds c.mu.
+func (c *coordinator) takeHeldDrain() bool {
+	if c.drainHeld() || !c.drainPending {
+		return false
+	}
+	c.drainPending = false
+	return !c.retired
 }
 
 func (c *coordinator) applyForkHold(snapshot Snapshot) {
@@ -308,11 +326,13 @@ func (m *Manager) mutateAndDrain(agentID string, mutate func() (Snapshot, bool, 
 
 // drainIfReleased schedules an unpaused queue with a waiting item.
 // An active turn permits a recorded plan replacement or a steerable question answer.
+// A preemption that waits for a compaction asks the drain too, because the drain
+// decides whether the compaction ended (see interruptAfterCompactionLocked).
 //
 // The caller must NOT hold the coordinator lock, because scheduleDrain takes
 // that same non-reentrant mutex.
 func (m *Manager) drainIfReleased(agentID string, snapshot Snapshot) {
-	if canDrainAutomatically(snapshot) {
+	if canDrainAutomatically(snapshot) || snapshot.preemptionWaits() {
 		m.scheduleDrain(agentID)
 	}
 }
@@ -607,10 +627,7 @@ func (m *Manager) HoldForkSource(ctx context.Context, agentID string) (func(), e
 	return sync.OnceFunc(func() {
 		c.mu.Lock()
 		c.forkReaders--
-		resume := c.forkReaders == 0 && c.forkDrainPending && !c.retired
-		if c.forkReaders == 0 {
-			c.forkDrainPending = false
-		}
+		resume := c.takeHeldDrain()
 		c.mu.Unlock()
 		if resume {
 			m.scheduleDrain(agentID)
@@ -947,7 +964,6 @@ func (m *Manager) finishPreparedBypassLocked(
 	agentID string,
 	prepared PreparedDispatch,
 	snapshot Snapshot,
-	alwaysDrain bool,
 ) (Snapshot, error) {
 	m.enqueueSnapshotLocked(c, snapshot)
 	m.unlockAndPublish(c)
@@ -964,11 +980,7 @@ func (m *Manager) finishPreparedBypassLocked(
 	}
 	m.unlockAndPublish(c)
 	if err == nil {
-		if alwaysDrain {
-			m.scheduleDrain(agentID)
-		} else {
-			m.drainIfReleased(agentID, finished)
-		}
+		m.drainIfReleased(agentID, finished)
 	}
 	return finished, err
 }
@@ -1058,7 +1070,7 @@ func (m *Manager) steerLocked(c *coordinator, ctx context.Context, agentID, inpu
 		return snapshot, ErrSteeringState
 	}
 	if !prepared.Steering {
-		return m.finishPreparedBypassLocked(c, ctx, agentID, *prepared, snapshot, false)
+		return m.finishPreparedBypassLocked(c, ctx, agentID, *prepared, snapshot)
 	}
 	c.steerPolicy = policy
 	var echo *pendingEchoSteer
@@ -1075,7 +1087,7 @@ func (m *Manager) steerLocked(c *coordinator, ctx context.Context, agentID, inpu
 	if retErr == nil && outcome == steerTurnEnded && !finished.ActiveTurn && finished.ActiveBackgroundWork {
 		bypassPrepared, bypassSnap, bypassErr := m.store.prepareBypass(ctx, agentID, inputID, dispatchBypassSteer)
 		if bypassErr == nil {
-			return m.finishPreparedBypassLocked(c, ctx, agentID, *bypassPrepared, bypassSnap, false)
+			return m.finishPreparedBypassLocked(c, ctx, agentID, *bypassPrepared, bypassSnap)
 		}
 		if !errors.Is(bypassErr, ErrSteeringState) {
 			m.unlockAndPublish(c)
@@ -1342,22 +1354,22 @@ func (m *Manager) holdForEcho(c *coordinator, ctx context.Context, prepared Prep
 }
 
 // PreemptResult holds the queue after a preemption and whether the provider
-// accepted an interrupt request.
+// accepted an interrupt request. A preemption that waits for a compaction
+// requests none, and its item carries PreemptsAfterCompaction.
 type PreemptResult struct {
 	Snapshot
 	InterruptRequested bool
 }
 
-// Preempt cancels the agent's active turn so the specified queued item is sent as
-// the next ordinary dispatch.
+// Preempt interrupts the agent's active turn so the specified queued item is
+// sent as the next ordinary dispatch. While a compaction runs, it interrupts
+// nothing and waits for the end of the compaction (see preemption.go).
 //
-// Preempt is the steer of a provider that cannot inject into a running turn
-// (Kilo): it INTERRUPTS the turn instead, and the message follows the
-// moment the cancelled turn reports its end. Nothing is delivered here -- the
-// item stays queued, and the drain that the provider's turn-end publish
-// triggers is what sends it. That drain is also why the item is only
-// validated, never reserved: a reserved head is invisible to PrepareDispatch,
-// and a cancel whose turn-end lands before a requeue would strand it.
+// Nothing is delivered here -- the item stays queued, and the drain that the
+// provider's turn-end publish triggers is what sends it. That drain is also why
+// the item is only validated, never reserved: a reserved head is invisible to
+// PrepareDispatch, and a cancel whose turn-end lands before a requeue would
+// strand it.
 func (m *Manager) Preempt(ctx context.Context, agentID, inputID string) (PreemptResult, error) {
 	if !m.beginActivity() {
 		return PreemptResult{}, ErrManagerStopped
@@ -1383,78 +1395,41 @@ func (m *Manager) Preempt(ctx context.Context, agentID, inputID string) (Preempt
 	}
 	c.dispatches.Add()
 	defer c.dispatches.Done()
-	return m.preemptWithBypassLocked(c, ctx, agentID, inputID, false)
+	return m.preemptLocked(c, ctx, agentID, inputID)
 }
 
-// preemptWithBypassLocked atomically validates preemption and either dispatches
-// inputID directly (when idle with active background work) or records the
-// preemption bypass and interrupts the active turn. The caller must hold c.mu
-// on entry; c.mu is released on every return path.
-func (m *Manager) preemptWithBypassLocked(
-	c *coordinator,
-	ctx context.Context,
-	agentID, inputID string,
-	alwaysDrain bool,
-) (PreemptResult, error) {
-	prepared, snapshot, err := m.store.PreparePreempt(ctx, agentID, inputID)
+// preemptLocked atomically validates the preemption of inputID, and then does
+// one of three things: it dispatches inputID directly (when only background
+// work holds the queue), it leaves the preemption to wait (while a compaction
+// runs), or it interrupts the active turn. The caller must hold c.mu on entry;
+// c.mu is released on every return path.
+func (m *Manager) preemptLocked(c *coordinator, ctx context.Context, agentID, inputID string) (PreemptResult, error) {
+	prepared, snapshot, err := m.store.PreparePreempt(ctx, agentID, inputID, m.dispatcher.CompactionRuns(agentID))
 	if err != nil {
 		m.unlockAndPublish(c)
 		return PreemptResult{Snapshot: snapshot}, err
 	}
-	snapshot, err = m.finishPreparedPreemptLocked(c, ctx, agentID, inputID, prepared, snapshot, alwaysDrain)
-	return PreemptResult{Snapshot: snapshot, InterruptRequested: prepared == nil && err == nil}, err
-}
-
-func (m *Manager) finishPreparedPreemptLocked(
-	c *coordinator,
-	ctx context.Context,
-	agentID, inputID string,
-	prepared *PreparedDispatch,
-	snapshot Snapshot,
-	alwaysDrain bool,
-) (Snapshot, error) {
 	if prepared != nil {
-		return m.finishPreparedBypassLocked(c, ctx, agentID, *prepared, snapshot, alwaysDrain)
+		snapshot, err = m.finishPreparedBypassLocked(c, ctx, agentID, *prepared, snapshot)
+		return PreemptResult{Snapshot: snapshot}, err
 	}
-	// Publication can run a replacement before the interrupt returns.
-	// Pin the process now and keep manual restarts excluded until delivery.
-	interrupt := m.dispatcher.CaptureInterrupt(agentID)
-	c.preempting++
-	defer func() { c.mu.Lock(); c.preempting--; c.mu.Unlock() }()
-	m.enqueueSnapshotLocked(c, snapshot)
+	if snapshot.preemptionWaits() {
+		m.enqueueSnapshotLocked(c, snapshot)
+		m.unlockAndPublish(c)
+		return PreemptResult{Snapshot: snapshot}, nil
+	}
+	// Whatever the interrupt did, the queue's own drain owns the delivery: an
+	// interrupt that already ended the turn is caught by the drain below, and one
+	// still settling is reported by the provider's turn-end publish.
+	snapshot, interrupted, err := m.interruptForPreemptionLocked(c, ctx, agentID, inputID, snapshot, false)
+	resume := c.takeHeldDrain()
 	m.unlockAndPublish(c)
-	interruptErr := interrupt()
-
-	// Whatever the cancel did, the queue's own drain owns the delivery: a
-	// cancel that already ended the turn is caught by the drain below, and one
-	// still settling is reported by the provider's turn-end publish. The
-	// answer must reflect the world AFTER the interrupt, not before it.
-	c.mu.Lock()
-	if interruptErr != nil && inputID != "" {
-		cleared, clearErr := m.store.ClearPreemptBypass(ctx, agentID, inputID)
-		if clearErr == nil {
-			m.enqueueSnapshotLocked(c, cleared)
-			m.unlockAndPublish(c)
-			if alwaysDrain {
-				m.scheduleDrain(agentID)
-			} else {
-				m.drainIfReleased(agentID, cleared)
-			}
-			return cleared, interruptErr
-		}
-		m.enqueueFailureLocked(c, "agent input queue clear preempt bypass failed", "agent_id", agentID, "input_id", inputID, "error", clearErr)
-	}
-	current, snapshotErr := m.store.Snapshot(ctx, agentID)
-	m.unlockAndPublish(c)
-	if snapshotErr != nil {
-		return snapshot, interruptErr
-	}
-	if alwaysDrain {
+	if resume {
 		m.scheduleDrain(agentID)
 	} else {
-		m.drainIfReleased(agentID, current)
+		m.drainIfReleased(agentID, snapshot)
 	}
-	return current, interruptErr
+	return PreemptResult{Snapshot: snapshot, InterruptRequested: interrupted}, err
 }
 
 func hasDispatchingItem(snapshot Snapshot) bool {
@@ -1474,9 +1449,12 @@ func steerTarget(snapshot Snapshot, supportsSteer, recoveryRequired bool) int {
 	return advanceTarget(snapshot, recoveryRequired, func(item SnapshotItem) bool { return item.CanSteer })
 }
 
-// preemptTarget returns the index of the row that an advance preempts for, or -1.
+// preemptTarget returns the index of the row that an advance preempts for, or
+// -1. While a preemption waits for a compaction, the advance has nothing to do:
+// the waiting row offers no Preempt, and a preemption for the next row would
+// take the place that the user gave to the waiting one.
 func preemptTarget(snapshot Snapshot, supportsPreempt, recoveryRequired bool) int {
-	if !supportsPreempt {
+	if !supportsPreempt || snapshot.preemptionWaits() {
 		return -1
 	}
 	return advanceTarget(snapshot, recoveryRequired, func(item SnapshotItem) bool { return item.CanPreempt })
@@ -1503,7 +1481,10 @@ func advanceTarget(snapshot Snapshot, recoveryRequired bool, offered func(Snapsh
 //   - Resume a paused queue, unless login recovery holds it: then return the
 //     current snapshot, so that the client can open the approval dialog.
 //   - Steer the first row that offers Steer.
-//   - Otherwise, preempt for the first row that offers Preempt.
+//   - Otherwise, when the agent cannot steer at this moment, preempt for the
+//     first row that offers Preempt, as Preempt does. For an agent that can
+//     steer, the step never interrupts a turn: the user asks for that with a
+//     Preempt of its own.
 //
 // A crash or a failed delivery during the steer pauses the queue again by its
 // own path, so the resume never relaunches a process that just failed.
@@ -1619,7 +1600,7 @@ func (m *Manager) advanceClaimed(ctx context.Context, agentID string, c *coordin
 		return m.steerLocked(c, ctx, agentID, snapshot.Items[target].ID, steerPolicy)
 	}
 	if target := preemptTarget(snapshot, supportsPreempt, recoveryAtStart); target >= 0 {
-		result, err := m.preemptWithBypassLocked(c, ctx, agentID, snapshot.Items[target].ID, false)
+		result, err := m.preemptLocked(c, ctx, agentID, snapshot.Items[target].ID)
 		return result.Snapshot, err
 	}
 	c.mu.Unlock()
@@ -1973,14 +1954,16 @@ func (m *Manager) scheduleDrainFrom(agentID string, admission agent.InputReadine
 		m.endActivity()
 		return
 	}
-	if c.forkReaders != 0 {
-		c.forkDrainPending = true
+	// The running loop takes the request, also while a hold applies: it records
+	// the request for the end of the hold.
+	if c.draining {
+		c.drainAgain = true
 		c.mu.Unlock()
 		m.endActivity()
 		return
 	}
-	if c.draining {
-		c.drainAgain = true
+	if c.drainHeld() {
+		c.drainPending = true
 		c.mu.Unlock()
 		m.endActivity()
 		return
@@ -2017,8 +2000,8 @@ func (m *Manager) scheduleDrainFrom(agentID string, admission agent.InputReadine
 func (m *Manager) drain(agentID string, c *coordinator) {
 	for {
 		c.mu.Lock()
-		if m.isStopped() || c.forkReaders != 0 {
-			c.forkDrainPending = c.forkReaders != 0
+		if m.isStopped() || c.drainHeld() {
+			c.drainPending = c.drainPending || c.drainHeld()
 			c.draining = false
 			c.drainAgain = false
 			m.unlockAndPublish(c)
@@ -2044,6 +2027,14 @@ func (m *Manager) drain(agentID string, c *coordinator) {
 			c.draining = false
 			m.unlockAndPublish(c)
 			return
+		}
+		if prepared == nil && m.interruptAfterCompactionLocked(c, context.Background(), agentID, snapshot) {
+			// A turn that ended during the interrupt asked for this loop again. One
+			// that still ends asks for the next loop.
+			if m.stopRoundAndPublish(c) {
+				return
+			}
+			continue
 		}
 		if prepared == nil {
 			// The refused head leaves the durable order unchanged, but the

@@ -96,18 +96,18 @@ func receiveTunnelSessionOpened(ctx context.Context, client leapmuxv1connect.Con
 	if err != nil {
 		_ = stream.Close()
 		if errors.Is(err, io.EOF) {
-			err = errors.New("the worker ended the tunnel session before it opened")
+			err = errors.New("the Worker ended the tunnel session before it opened")
 		}
 		return stream, nil, err
 	}
 	opened := first.GetOpened()
 	if opened == nil {
 		_ = stream.Close()
-		return stream, nil, fmt.Errorf("the worker answered a tunnel session with %T before it opened the session", first.GetEvent())
+		return stream, nil, fmt.Errorf("the Worker answered a tunnel session with %T before it opened the session", first.GetEvent())
 	}
 	if opened.GetSessionId() == "" {
 		_ = stream.Close()
-		return stream, nil, errors.New("the worker opened a tunnel session with no id")
+		return stream, nil, errors.New("the Worker opened a tunnel session with no id")
 	}
 	return stream, opened, nil
 }
@@ -205,7 +205,7 @@ func (s *ipcTunnelSession) Dial(ctx context.Context) (tunnelStream, error) {
 		return nil, tunnelSessionEndError(tunnelSessionEndOf(event.SessionEnded), s.workerID)
 	default:
 		conn.close()
-		return nil, fmt.Errorf("the worker answered a tunnel dial with %T before it opened the connection", event)
+		return nil, fmt.Errorf("the Worker answered a tunnel dial with %T before it opened the connection", event)
 	}
 }
 

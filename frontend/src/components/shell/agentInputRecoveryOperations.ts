@@ -65,13 +65,13 @@ export function replacementFailure(error: unknown) {
 
 function copyRecovery(recovery: AgentInputProcessRecovery): AgentInputProcessRecovery {
   if (!validRecovery(recovery))
-    throw new Error('The recovery target is incomplete. Reopen Recover login and try again.')
+    throw new Error('The recovery data is incomplete. Choose Recover Login again.')
   return clone(AgentInputProcessRecoverySchema, recovery)
 }
 
 function copyTarget(target: InputRecoveryTarget): InputRecoveryTarget {
   if (!target.workerId || !target.agentId)
-    throw new Error('Recovery requires an agent and its worker.')
+    throw new Error('Recovery requires an agent and its Worker.')
   return {
     ...target,
     recovery: copyRecovery(target.recovery),
@@ -87,7 +87,7 @@ export function createAgentInputRecoveryOperations(deps: {
     const tab = deps.view.getAgentTab(agentId)
     const workerId = tab?.workerId
     if (!tab || !workerId)
-      throw new Error('The worker for this tab is unavailable. Reopen the tab and try again.')
+      throw new Error('The Worker for this tab is unavailable. Reopen the tab and try again.')
     return {
       workerId,
       workerName: deps.workerName(workerId),
@@ -115,11 +115,11 @@ export function createAgentInputRecoveryOperations(deps: {
     const workerName = deps.workerName(workerId)
     for (const { agentId, recovery, title } of response.targets) {
       if (!agentId)
-        throw new Error('The worker returned an invalid recovery target. Retry the checks.')
+        throw new Error('The Worker returned an invalid answer. Retry the checks.')
       if (!agentIds.has(agentId))
         continue
       if (!recovery || recovery.agentProvider !== agentProvider || targets.has(agentId))
-        throw new Error('The worker returned an invalid recovery target. Retry the checks.')
+        throw new Error('The Worker returned an invalid answer. Retry the checks.')
       targets.set(agentId, {
         agentId,
         workerId,

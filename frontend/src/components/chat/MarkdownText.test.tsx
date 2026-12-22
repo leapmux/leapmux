@@ -1850,7 +1850,7 @@ describe('MarkdownText rich segments (mermaid and carousel)', () => {
     const nestedView = render(() => <MarkdownText text={nestedMd()} />)
     await settleWorkerReplies()
 
-    const expandBtn = nestedView.container.querySelector('blockquote button[aria-label="Expand diagram"]') as HTMLButtonElement
+    const expandBtn = nestedView.container.querySelector('blockquote button[aria-label="Expand Diagram"]') as HTMLButtonElement
     fireEvent.click(expandBtn)
     expect(screen.getByTestId('mermaid-expand-dialog')).not.toBeNull()
 
@@ -2013,7 +2013,7 @@ describe('in-document fragment links', () => {
     expect(onAnchorJump).not.toHaveBeenCalled()
 
     // Open expanded carousel dialog (`CarouselExpandedDialog`): slides stay isolated and strip outer callbacks.
-    const expandBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Expand slides"]')!
+    const expandBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Expand Slides"]')!
     fireEvent.click(expandBtn)
     const dialog = document.body.querySelector<HTMLElement>('[data-testid="carousel-expand-dialog"]')!
     expect(dialog).not.toBeNull()

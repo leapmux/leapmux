@@ -102,6 +102,18 @@ func TestEnumColumnsRefuseValuesOutsideTheirOrdinals(t *testing.T) {
 			},
 		},
 		{
+			column: "layout_tabs.file_diff_base",
+			valid:  int32(leapmuxv1.TabFileDiffBase_TAB_FILE_DIFF_BASE_HEAD_VS_STAGED),
+			last:   int32(leapmuxv1.TabFileDiffBase_TAB_FILE_DIFF_BASE_HEAD_VS_STAGED),
+			insert: func(value any) error {
+				_, err := db.ExecContext(ctx,
+					`INSERT INTO layout_tabs (user_id, tab_id, workspace_id, tile_id, tab_type, worker_id, position, file_diff_base)
+					 VALUES (?, ?, ?, ?, ?, 'worker', 'a', ?)`,
+					user.ID, id.Generate(), workspaceID, tileID, int32(leapmuxv1.TabType_TAB_TYPE_FILE), value)
+				return err
+			},
+		},
+		{
 			column: "layout_tabs.artifact_view_mode",
 			valid:  int32(leapmuxv1.TabArtifactViewMode_TAB_ARTIFACT_VIEW_MODE_COMPARE),
 			last:   int32(leapmuxv1.TabArtifactViewMode_TAB_ARTIFACT_VIEW_MODE_COMPARE),

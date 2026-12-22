@@ -35,7 +35,7 @@ export function toggleWorkspaceExpanded(workspaceId: string): void {
  * Expand or collapse every id in `workspaceIds`, leaving every other id alone.
  *
  * A SET operation rather than a replace, because the caller is one section's
- * "Collapse all" / "Expand all" and the other sections' rows are not its to
+ * "Collapse All" / "Expand all" and the other sections' rows are not its to
  * touch. That is exactly the merge the per-instance signals could not do.
  */
 export function setWorkspacesExpanded(workspaceIds: readonly string[], expandedState: boolean): void {

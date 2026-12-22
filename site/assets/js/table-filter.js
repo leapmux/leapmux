@@ -5,6 +5,9 @@
 
   const URL_DEBOUNCE_MS = 250;
 
+  // The texts of the page's language, which custom/head-end.html writes. English pages have none.
+  const text = (english) => (window.__lmText && window.__lmText[english]) || english;
+
   function headingTitle(el) {
     const clone = el.cloneNode(true);
     clone.querySelectorAll('.subheading-anchor').forEach((a) => a.remove());
@@ -188,7 +191,7 @@
     }
 
     if (filterableSections.length > 1) {
-      addPill('all', 'All');
+      addPill('all', text('All'));
       filterableSections.forEach((sec) => addPill(sec.id, sec.title));
     } else {
       pillsEl.hidden = true;
@@ -269,7 +272,8 @@
       const hasTokens = tokens.length > 0;
       filterableSections.forEach((sec) => syncSectionVisibility(sec, hasTokens));
 
-      countEl.textContent = `Showing ${visibleRows} of ${totalRows} ${totalRows === 1 ? 'entry' : 'entries'}`;
+      const count = totalRows === 1 ? text('Showing {shown} of {total} entry') : text('Showing {shown} of {total} entries');
+      countEl.textContent = count.replace('{shown}', String(visibleRows)).replace('{total}', String(totalRows));
       setHidden(clearBtn, !raw && activeCategory === 'all');
       setHidden(emptyEl, visibleRows > 0);
       if (updateUrl) scheduleUrlSync(trimmed, Boolean(immediateUrl));

@@ -225,7 +225,7 @@ tabs:
     path: README.md
     display_mode: source
     view_mode: unified_diff
-    diff_base: main
+    diff_base: head_vs_staged
 `
 		tmpl, err := parseWorkspaceTemplate([]byte(raw))
 		require.NoError(t, err)
@@ -234,7 +234,7 @@ tabs:
 		require.NotNil(t, pres)
 		assert.Equal(t, leapmuxv1.TabDisplayMode_TAB_DISPLAY_MODE_SOURCE, pres.GetDisplayMode())
 		assert.Equal(t, leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_UNIFIED_DIFF, pres.GetFileViewMode())
-		assert.Equal(t, "main", pres.GetFileDiffBase())
+		assert.Equal(t, leapmuxv1.TabFileDiffBase_TAB_FILE_DIFF_BASE_HEAD_VS_STAGED, pres.GetFileDiffBase())
 	})
 
 	t.Run("invalid display_mode fails with usage", func(t *testing.T) {
@@ -261,6 +261,20 @@ tabs:
 		_, err := parseWorkspaceTemplate([]byte(raw))
 		require.Error(t, err)
 		assert.Equal(t, cli.CodeUsage, cli.FromError(err).Code)
+	})
+
+	t.Run("a Git reference as diff_base fails with usage", func(t *testing.T) {
+		raw := `
+version: 1
+tabs:
+  - type: file
+    path: README.md
+    diff_base: main
+`
+		_, err := parseWorkspaceTemplate([]byte(raw))
+		require.Error(t, err)
+		assert.Equal(t, cli.CodeUsage, cli.FromError(err).Code)
+		assert.Contains(t, cli.FromError(err).Message, "head_vs_working, head_vs_staged")
 	})
 }
 
@@ -372,6 +386,8 @@ func TestWorkspaceExport_UsesLayoutSnapshotAndSingleWorkerPass(t *testing.T) {
 		leafNode(fwRootID, "", "a0").
 		tabOnWorker(fileTabID, rootID, "worker-A", leapmuxv1.TabType_TAB_TYPE_FILE).
 		floatingWindow("fw-1", "ws-1", fwRootID, 10, 20, 500, 400, 0.0)
+	b.tabRecord(fileTabID).FileViewMode = leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_SPLIT_DIFF.Enum()
+	b.tabRecord(fileTabID).FileDiffBase = leapmuxv1.TabFileDiffBase_TAB_FILE_DIFF_BASE_HEAD_VS_STAGED.Enum()
 
 	disp := &exportPayloadDispatcher{
 		filePath:   "/repo/README.md",
@@ -395,6 +411,8 @@ func TestWorkspaceExport_UsesLayoutSnapshotAndSingleWorkerPass(t *testing.T) {
 	assert.Equal(t, "file", tabMap["type"])
 	assert.Equal(t, "/repo/README.md", tabMap["path"])
 	assert.Equal(t, "/repo", tabMap["working_dir"])
+	assert.Equal(t, "split_diff", tabMap["view_mode"])
+	assert.Equal(t, "head_vs_staged", tabMap["diff_base"], "workspace apply reads the exported token back")
 
 	fws, ok := data["floating_windows"].([]any)
 	require.True(t, ok)

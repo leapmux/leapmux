@@ -337,7 +337,8 @@ func (a *Agent) handlePreparedUserInputRequest(id, params, original json.RawMess
 	if req.isPlanApproval() {
 		toolName = zcodeControlPlanApproval
 		if planText != "" {
-			// A context-clear approval reads this canonical copy after it replaces the native session.
+			// The canonical copy gives the plan its file and its title. An approval with Clear
+			// Context runs the plan of the request itself (agent.RequestedPlan).
 			writer, err := a.sink.PlanWriterFor(record.captured)
 			if err == nil {
 				err = writer.UpdatePlan([]byte(planText), leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE, providerkit.ExtractPlanTitle(planText))

@@ -122,7 +122,6 @@ type Sink struct {
 	autoSchedules              []agent.AutoRetrySchedule
 	autoCancels                []leapmuxv1.AgentInputKind
 	usageMatcher               agent.UsageLimitMatch
-	planModeToolUses           sync.Map
 	// childSinkMu + children let Sink serve ChildSink as a per-child Sink
 	// so provider tests can assert what got routed into a subagent transcript.
 	childSinkMu sync.Mutex
@@ -1279,17 +1278,6 @@ func (s *Sink) PersistChildSubagentReport(write agent.ChildSubagentReportWrite) 
 	reportWrite.ReportID = agent.ScopeSubagentReportID(reportWrite.ReportID, item.ReviveCount)
 	reportWrite.RowKey = ""
 	return s.ChildSink(childID).PersistSubagentReport(reportWrite)
-}
-func (s *Sink) StorePlanModeToolUse(toolUseID, targetMode string) {
-	s.planModeToolUses.Store(toolUseID, targetMode)
-}
-
-func (s *Sink) LoadAndDeletePlanModeToolUse(toolUseID string) (string, bool) {
-	v, ok := s.planModeToolUses.LoadAndDelete(toolUseID)
-	if !ok {
-		return "", false
-	}
-	return v.(string), true
 }
 
 // ownsGoal matches the Worker: only a root sink can write a goal.

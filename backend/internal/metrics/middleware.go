@@ -3,8 +3,9 @@ package metrics
 import (
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
+
+	"github.com/leapmux/leapmux/internal/rpcaccess"
 )
 
 // HTTPMiddleware returns an http.Handler that records HTTP request
@@ -16,11 +17,11 @@ func HTTPMiddleware(next http.Handler) http.Handler {
 		next.ServeHTTP(rw, r)
 
 		duration := time.Since(start).Seconds()
-		path := normalizePath(r.URL.Path)
+		method, path := methodLabel(r.Method), pathLabel(r.URL.Path)
 		status := strconv.Itoa(rw.status)
 
-		HTTPRequestsTotal.WithLabelValues(r.Method, path, status).Inc()
-		HTTPRequestDuration.WithLabelValues(r.Method, path).Observe(duration)
+		HTTPRequestsTotal.WithLabelValues(method, path, status).Inc()
+		HTTPRequestDuration.WithLabelValues(method, path).Observe(duration)
 	})
 }
 
@@ -55,17 +56,31 @@ func (w *metricsResponseWriter) Unwrap() http.ResponseWriter {
 	return w.ResponseWriter
 }
 
-// normalizePath groups paths to avoid high-cardinality labels.
-// RPC paths are kept as-is; static assets are grouped under "/static".
-func normalizePath(path string) string {
-	// ConnectRPC service paths.
-	if strings.HasPrefix(path, "/leapmux.v1.") {
+// methodLabel and pathLabel map a request to label values from a fixed set.
+//
+// The client chooses both the method and the path, and it needs no sign-in for
+// that. A label value that repeats the request would create a new series each
+// time, and the registry keeps every series until the Hub stops. So anybody
+// could fill the memory of the Hub.
+func methodLabel(method string) string {
+	switch method {
+	case http.MethodGet, http.MethodHead, http.MethodPost, http.MethodPut, http.MethodPatch,
+		http.MethodDelete, http.MethodConnect, http.MethodOptions, http.MethodTrace:
+		return method
+	default:
+		return "other"
+	}
+}
+
+// pathLabel keeps the path of a declared RPC method and of a probe, and groups
+// every other path, such as a file of the web app, under "/static".
+func pathLabel(path string) string {
+	switch path {
+	case "/metrics", "/livez", "/readyz":
 		return path
 	}
-	// Metrics and health probe endpoints.
-	if path == "/metrics" || path == "/livez" || path == "/readyz" {
+	if rpcaccess.Declared(path) {
 		return path
 	}
-	// Everything else (frontend assets, etc.) is grouped.
 	return "/static"
 }

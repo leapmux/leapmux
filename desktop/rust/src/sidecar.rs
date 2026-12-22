@@ -12,14 +12,15 @@
 //! Extracted from `main.rs`.
 
 use std::fs;
-use std::io::{BufRead, BufReader, BufWriter, Read, Write};
+use std::io::{self, BufRead, BufReader, BufWriter, Read, Write};
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
-use std::thread;
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 
+use crate::desktop_log;
 use crate::frame::{read_frame, write_frame};
 use crate::proto;
 use crate::shutdown::SIDECAR_SHUTDOWN_TIMEOUT;
@@ -31,8 +32,8 @@ use crate::sidecar_ipc::{
 #[cfg(unix)]
 use crate::sidecar_ipc::{finalize_sidecar_streams, SidecarReader, SidecarWriter};
 use crate::{
-    SidecarMetadata, DEV_SIDECAR_CONNECT_TIMEOUT, ENV_BINARY_HASH, ENV_DEV_ENDPOINT,
-    ENV_DEV_FRONTEND, ENV_SSH_ASKPASS_HELPER, SIDECAR_PROTOCOL_VERSION,
+    SidecarMetadata, DEV_SIDECAR_CONNECT_TIMEOUT, ENV_BINARY_HASH, ENV_DESKTOP_LOG_FILE,
+    ENV_DEV_ENDPOINT, ENV_DEV_FRONTEND, ENV_SSH_ASKPASS_HELPER, SIDECAR_PROTOCOL_VERSION,
 };
 // `sidecar_info_frame` / `check_response` / `sidecar_info_from_response`
 // back the unix `fetch_sidecar_info` handshake; the Windows twin lives in
@@ -49,7 +50,10 @@ use crate::connect_and_handshake_dev_sidecar;
 /// process (owned, when we spawned it) plus the reader/writer halves of the
 /// transport the reader/writer threads will own.
 pub(crate) struct SidecarBootstrap {
-    pub(crate) child: Option<Child>,
+    pub(crate) child: Child,
+    /// Copies the standard error of the packaged sidecar. A dev sidecar inherits
+    /// that of the shell, and has no such thread.
+    pub(crate) stderr_thread: Option<JoinHandle<()>>,
     pub(crate) reader: Box<dyn Read + Send>,
     pub(crate) writer: Box<dyn Write + Send>,
 }
@@ -108,7 +112,8 @@ fn bootstrap_dev_sidecar(sidecar_path: &Path) -> Result<SidecarBootstrap, String
                 }
                 write_sidecar_metadata(&metadata_path, &endpoint, &binary_hash)?;
                 return Ok(SidecarBootstrap {
-                    child: Some(child),
+                    child,
+                    stderr_thread: None,
                     reader,
                     writer,
                 });
@@ -165,6 +170,7 @@ fn dev_sidecar_command(sidecar_path: &Path, endpoint: &str, binary_hash: &str) -
     let mut command = Command::new(sidecar_path);
     // An inherited SSH askpass marker would start the sidecar as a helper.
     command.env_remove(ENV_SSH_ASKPASS_HELPER);
+    assign_log_file(&mut command, desktop_log::path());
     // Same URL as tauri.conf.json build.devUrl and contracts.devFrontendUrl
     // (crate::DEV_FRONTEND_URL). Without it, TCP extra listen addresses serve
     // the embedded SPA from the sidecar binary instead of the Vite/Bun server.
@@ -186,11 +192,22 @@ fn stdio_sidecar_command(sidecar_path: &Path) -> Command {
     // not running. Debug spawn sets the env explicitly in dev_sidecar_command.
     command.env_remove(ENV_DEV_FRONTEND);
     command.env_remove(ENV_SSH_ASKPASS_HELPER);
+    assign_log_file(&mut command, desktop_log::path());
     command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     command
+}
+
+/// Tells the sidecar which log file belongs to this start of the app. Without a
+/// file, it removes the variable, so a shell that somebody starts from a
+/// terminal never hands on a value that the terminal inherited.
+fn assign_log_file(command: &mut Command, log_file: Option<&Path>) {
+    match log_file {
+        Some(path) => command.env(ENV_DESKTOP_LOG_FILE, path),
+        None => command.env_remove(ENV_DESKTOP_LOG_FILE),
+    };
 }
 
 fn spawn_stdio_sidecar(sidecar_path: &Path) -> Result<SidecarBootstrap, String> {
@@ -209,25 +226,95 @@ fn spawn_stdio_sidecar(sidecar_path: &Path) -> Result<SidecarBootstrap, String> 
         .stderr
         .take()
         .ok_or_else(|| "desktop sidecar stderr unavailable".to_string())?;
-    start_sidecar_stderr_thread(stderr);
     Ok(SidecarBootstrap {
-        child: Some(child),
+        child,
+        stderr_thread: Some(start_sidecar_stderr_thread(stderr)),
         reader: Box::new(stdout),
         writer: Box::new(BufWriter::new(stdin)),
     })
 }
 
-fn start_sidecar_stderr_thread(stderr: impl Read + Send + 'static) {
+fn start_sidecar_stderr_thread(stderr: impl Read + Send + 'static) -> JoinHandle<()> {
     thread::spawn(move || {
         let reader = BufReader::new(stderr);
         for line in reader.lines().map_while(Result::ok) {
-            // The one `eprintln!` that `shell_log!` must not replace. This
-            // forwards what the SIDECAR wrote, so the prefix marks another
-            // program's output and reading it as a shell line would misattribute
-            // every sidecar error.
-            eprintln!("desktop-sidecar: {line}");
+            desktop_log::sidecar_stderr_line(&line);
         }
-    });
+    })
+}
+
+/// What the shell knows about a sidecar that closed its output.
+pub(crate) enum SidecarEnd {
+    Exited(ExitStatus),
+    /// It still runs: a sidecar that lost its shell first stops the Hub and the
+    /// Worker.
+    Running(Child),
+    Unknown(io::Error),
+}
+
+impl SidecarEnd {
+    /// Waits for at most `grace` until `child` has an exit status, and until the
+    /// log holds the last text that an ended child wrote to standard error.
+    pub(crate) fn observe(
+        mut child: Child,
+        stderr_thread: Option<JoinHandle<()>>,
+        grace: Duration,
+    ) -> Self {
+        const POLL_INTERVAL: Duration = Duration::from_millis(20);
+        let deadline = Instant::now() + grace;
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Err(err) => return Self::Unknown(err),
+                Ok(None) if Instant::now() >= deadline => return Self::Running(child),
+                Ok(None) => thread::sleep(POLL_INTERVAL),
+            }
+        };
+        // Not a join: a process that the sidecar left behind can hold its
+        // standard error open for longer than the shell may wait.
+        while stderr_thread
+            .as_ref()
+            .is_some_and(|copying| !copying.is_finished())
+            && Instant::now() < deadline
+        {
+            thread::sleep(POLL_INTERVAL);
+        }
+        Self::Exited(status)
+    }
+
+    /// The line that states the end, and its severity.
+    fn describe(&self) -> (desktop_log::Level, String) {
+        match self {
+            Self::Exited(status) => {
+                let level = if status.success() {
+                    desktop_log::Level::Info
+                } else {
+                    desktop_log::Level::Error
+                };
+                (level, format!("the sidecar ended: {status}"))
+            }
+            Self::Running(_) => (
+                desktop_log::Level::Warn,
+                "the sidecar closed its connection and still runs".to_string(),
+            ),
+            Self::Unknown(err) => (
+                desktop_log::Level::Warn,
+                format!("the sidecar closed its connection, and its exit status is unknown: {err}"),
+            ),
+        }
+    }
+
+    pub(crate) fn log(&self) {
+        let (level, line) = self.describe();
+        desktop_log::shell_line(level, format_args!("{line}"));
+    }
+
+    /// Logs the exit status of a sidecar that `log` reported as still running.
+    pub(crate) fn wait_and_log(self) {
+        if let Self::Running(mut child) = self {
+            child.wait().map_or_else(Self::Unknown, Self::Exited).log();
+        }
+    }
 }
 
 type DevSidecarConnection = (
@@ -396,6 +483,124 @@ mod tests {
             &dev_sidecar_command(path, "endpoint", "hash"),
             ENV_SSH_ASKPASS_HELPER
         ));
+    }
+
+    #[test]
+    fn the_sidecar_gets_the_log_file_of_this_start_alone() {
+        let mut command = Command::new("leapmux-desktop-sidecar");
+        assign_log_file(
+            &mut command,
+            Some(Path::new("/state/desktop/logs/start.log")),
+        );
+        assert_eq!(
+            env_value(&command, ENV_DESKTOP_LOG_FILE),
+            Some(OsStr::new("/state/desktop/logs/start.log"))
+        );
+
+        // A shell without a log file must not hand on an inherited value. A unit
+        // test never calls `desktop_log::init`, so both spawns have no file.
+        let path = Path::new("leapmux-desktop-sidecar");
+        assert!(removes_env(
+            &stdio_sidecar_command(path),
+            ENV_DESKTOP_LOG_FILE
+        ));
+        #[cfg(any(unix, windows))]
+        assert!(removes_env(
+            &dev_sidecar_command(path, "endpoint", "hash"),
+            ENV_DESKTOP_LOG_FILE
+        ));
+    }
+
+    /// Runs a shell script as the stand-in for a sidecar.
+    #[cfg(unix)]
+    fn child_that_runs(script: &str) -> Child {
+        Command::new("/bin/sh")
+            .args(["-c", script])
+            .stdin(Stdio::piped())
+            .spawn()
+            .expect("start the stand-in sidecar")
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_end_of_the_sidecar_states_its_exit_status() {
+        for (script, level, line) in [
+            (
+                "exit 0",
+                desktop_log::Level::Info,
+                "the sidecar ended: exit status: 0",
+            ),
+            (
+                "exit 3",
+                desktop_log::Level::Error,
+                "the sidecar ended: exit status: 3",
+            ),
+            (
+                "kill -9 $$",
+                desktop_log::Level::Error,
+                "the sidecar ended: signal: 9 (SIGKILL)",
+            ),
+        ] {
+            let end = SidecarEnd::observe(child_that_runs(script), None, Duration::from_secs(30));
+            assert_eq!(end.describe(), (level, line.to_string()), "{script}");
+        }
+    }
+
+    // A failed first handshake ends the shell right after this wait. The log must
+    // then hold the reason that the sidecar wrote before it ended.
+    #[cfg(unix)]
+    #[test]
+    fn the_end_waits_for_the_last_text_of_the_sidecar() {
+        let (release, gate) = std::sync::mpsc::channel::<()>();
+        let copying = thread::spawn(move || {
+            let _ = gate.recv_timeout(Duration::from_millis(200));
+        });
+        let copied = Instant::now();
+
+        let end = SidecarEnd::observe(
+            child_that_runs("exit 1"),
+            Some(copying),
+            Duration::from_secs(30),
+        );
+
+        assert!(matches!(end, SidecarEnd::Exited(_)));
+        assert!(copied.elapsed() >= Duration::from_millis(200));
+        drop(release);
+
+        // A process that the sidecar left behind keeps the copy open. The limit
+        // ends the wait.
+        let (release, gate) = std::sync::mpsc::channel::<()>();
+        let stuck = thread::spawn(move || {
+            let _ = gate.recv();
+        });
+        let end = SidecarEnd::observe(
+            child_that_runs("exit 1"),
+            Some(stuck),
+            Duration::from_millis(300),
+        );
+        assert!(!matches!(end, SidecarEnd::Unknown(_)));
+        drop(release);
+    }
+
+    // The pending requests fail right after this wait, so a sidecar that still
+    // stops the Hub must not hold them.
+    #[cfg(unix)]
+    #[test]
+    fn a_sidecar_that_still_runs_does_not_hold_the_shell() {
+        let mut child = child_that_runs("read line");
+        let release = child.stdin.take();
+
+        let end = SidecarEnd::observe(child, None, Duration::ZERO);
+
+        assert_eq!(
+            end.describe(),
+            (
+                desktop_log::Level::Warn,
+                "the sidecar closed its connection and still runs".to_string()
+            )
+        );
+        drop(release);
+        end.wait_and_log();
     }
 
     #[cfg(unix)]

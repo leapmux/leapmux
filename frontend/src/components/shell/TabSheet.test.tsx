@@ -22,7 +22,7 @@ describe('TabSheet', () => {
         <button type="button" onClick={() => set(true)}>Tabs</button>
         <TabSheet tileId="tile" open={open} onClose={() => set(false)} tabCount={() => 3}>
           <button type="button" role="tab" tabIndex={-1}>A</button>
-          <button type="button" role="tab" aria-selected="true">New tab</button>
+          <button type="button" role="tab" aria-selected="true">New Tab</button>
           <button type="button" role="tab" tabIndex={-1}>B</button>
           <button type="button">Close</button>
         </TabSheet>
@@ -31,7 +31,7 @@ describe('TabSheet', () => {
     const trigger = screen.getByText('Tabs')
     trigger.focus()
     fireEvent.click(trigger)
-    const draft = screen.getByText('New tab')
+    const draft = screen.getByText('New Tab')
     expect(screen.getByTestId('tab-sheet-title')).toHaveTextContent('3 tabs')
     await waitFor(() => expect(draft).toHaveFocus())
     fireEvent.keyDown(draft, { key: 'Tab', shiftKey: true })

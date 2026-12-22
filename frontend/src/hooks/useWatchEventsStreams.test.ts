@@ -1757,7 +1757,7 @@ describe('useWatchEventsStreams', () => {
     expect(showWarnToastWithLoggedCause).toHaveBeenCalledTimes(1)
     // Show the caller's connection message. Keep the transport diagnostic in the log.
 
-    expect(vi.mocked(showWarnToastWithLoggedCause).mock.calls[0]![0]).toContain('Connection to worker lost')
+    expect(vi.mocked(showWarnToastWithLoggedCause).mock.calls[0]![0]).toContain('Connection to the Worker lost')
   })
 
   // The end-to-end test waits for this event after each failed reconnect.

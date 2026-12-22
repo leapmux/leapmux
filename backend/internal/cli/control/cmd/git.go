@@ -36,14 +36,14 @@ func newGitCommand() *cobra.Command {
 		addWorkingDirFlag(fs, "a directory inside the git working tree")
 		addWorkerFlag(fs)
 	}
-	return withSshPolicy(cli.Group("git", "Read and change the git state of a directory on a worker",
+	return withSshPolicy(cli.Group("git", "Read and change the git state of a directory on a Worker",
 		cli.NewLeaf(cli.Leaf{
 			Use:              "status",
 			Short:            "Show the branch and the changed files of a working tree",
 			QuietUnsupported: true,
 			Examples: []cli.Example{
 				{Command: "leapmux git status"},
-				{Command: "leapmux git status --dir ~/src/app --worker name:build-box"},
+				{Command: "leapmux git status --dir '~/src/app' --worker name:build-box"},
 			},
 			Flags: workingDirFlags,
 			Run:   runGitStatus,
@@ -54,7 +54,7 @@ func newGitCommand() *cobra.Command {
 			Short:            "Print a file as the last commit or the index holds it",
 			QuietUnsupported: true,
 			Long: `Print a file as the last commit or the index holds it. The path is the file's
-absolute path on the worker; the worker finds its repository.`,
+absolute path on the Worker; the Worker finds its repository.`,
 			Examples: []cli.Example{
 				{Command: "leapmux git read ~/src/app/main.go"},
 				{Command: "leapmux git read ~/src/app/main.go --ref staged"},
@@ -131,19 +131,33 @@ absolute path on the worker; the worker finds its repository.`,
 				},
 			}),
 			cli.NewLeaf(cli.Leaf{
-				Use:              "delete <name>",
-				Aliases:          []string{"rm"},
-				Short:            "Check out another branch, then delete this one",
+				Use:     "delete <name>",
+				Aliases: []string{"rm"},
+				Short:   "Delete a local branch",
+				Long: `Delete a local branch.
+
+The command refuses to delete a branch with commits that no other local branch,
+no tag, and no remote-tracking ref holds. It also refuses when the Worker cannot
+count these commits. A squash merge makes a new commit, so it does not save the
+commits of the branch. --force deletes such a branch, and its commits are lost.
+
+The result gives the commit ID that the branch had, and the command that
+restores the branch. Git removes the commits some time after the deletion.
+
+When you delete the current branch, the Worker first checks out the branch that
+--switch-to gives, or else main or master.`,
 				Mutates:          true,
 				Destructive:      true,
 				QuietUnsupported: true,
 				Examples: []cli.Example{
 					{Command: "leapmux git branch delete fix-login"},
 					{Comment: "Delete the current branch and switch to develop.", Command: "leapmux git branch delete fix-login --switch-to develop"},
+					{Comment: "Delete a branch after a squash merge.", Command: "leapmux git branch delete fix-login --force"},
 				},
 				Flags: func(fs *pflag.FlagSet) {
 					workingDirFlags(fs)
 					fs.String("switch-to", "", "the branch to check out before deleting the current branch (default: keep HEAD if deleting another branch, else main/master)")
+					fs.Bool("force", false, "delete the branch also when this loses commits that no other ref holds")
 				},
 				FlagComplete: map[string]cobra.CompletionFunc{
 					"switch-to": func(cmd *cobra.Command, args []string, word string) ([]string, cobra.ShellCompDirective) {
@@ -159,6 +173,7 @@ absolute path on the worker; the worker finds its repository.`,
 			cli.NewLeaf(cli.Leaf{
 				Use:              "inspect",
 				Short:            "Check whether the current branch or worktree has uncommitted or unpushed work before deletion",
+				Long:             "Check whether the current branch or worktree has uncommitted or unpushed work before deletion.\n\n" + lostCommitsHelp,
 				QuietUnsupported: true,
 				Examples: []cli.Example{
 					{Command: "leapmux git branch inspect"},
@@ -168,8 +183,11 @@ absolute path on the worker; the worker finds its repository.`,
 			}),
 		),
 		cli.NewLeaf(cli.Leaf{
-			Use:              "push",
-			Short:            "Push the current branch, with a work-in-progress commit when the tree has changes",
+			Use:   "push",
+			Short: "Push the current branch, with a work-in-progress commit when the tree has changes",
+			Long: `Push the current branch. When the working tree has changes, the Worker first
+commits all of them, new files included, with the message "WIP". To choose the
+message yourself, run "leapmux git commit" first.`,
 			Mutates:          true,
 			QuietUnsupported: true,
 			Examples: []cli.Example{
@@ -339,7 +357,7 @@ func checkGitDirInput(inv *cli.Invocation) error {
 		return cli.Usagef("--dir is empty")
 	}
 	if intent.source == targetSourceExplicitWorkerFlag && intent.value != "" && !inTabEnv() {
-		return cli.Usagef("--dir is required when targeting another worker")
+		return cli.Usagef("--dir is required when targeting another Worker")
 	}
 	return nil
 }
@@ -375,7 +393,7 @@ func (s *session) resolveGitDir(workerID string) (string, error) {
 		return dir, nil
 	}
 	if !s.isTargetingTabEnvWorker(workerID) {
-		return "", cli.Usagef("--dir is required when targeting another worker")
+		return "", cli.Usagef("--dir is required when targeting another Worker")
 	}
 	if rawEnv := workingDirEnv(); rawEnv != "" && strings.TrimSpace(rawEnv) == "" {
 		return "", cli.Usagef("--dir is empty")
@@ -385,6 +403,14 @@ func (s *session) resolveGitDir(workerID string) (string, error) {
 	}
 	return "", cli.Usagef("--dir is required (pass --dir <path> or run inside a tab)")
 }
+
+// lostCommitsHelp explains the commit counts of `git branch inspect` and
+// `worktree inspect`.
+const lostCommitsHelp = `unpushed_commits compares the branch with its remote. lost_commits counts the
+commits that the deletion loses, because no other local branch, no tag, and no
+remote-tracking ref holds them. This count needs no remote. The deletion needs
+--force when lost_commits has a value, or when commit_loss_reason says that the
+Worker could not count the commits.`
 
 // gitBranchInspectResult is the result of `git branch inspect`.
 type gitBranchInspectResult struct {
@@ -428,7 +454,7 @@ func runGitBranchInspect(inv *cli.Invocation) (any, error) {
 		DiffAdded:                    gs.GetDiffAdded(),
 		DiffDeleted:                  gs.GetDiffDeleted(),
 		DiffUntracked:                gs.GetDiffUntracked(),
-		gitInspectionFacts:           inspectionFacts(gs),
+		gitInspectionFacts:           inspectionFacts(&resp),
 		WorktreeRemovalBlockedReason: resp.GetWorktreeRemovalVerdict().GetBlockedReason(),
 		WorktreeRemovalForceReasons:  resp.GetWorktreeRemovalVerdict().GetForceRequired().GetReasons(),
 		ErrorHint:                    resp.GetErrorHint(),
@@ -443,18 +469,27 @@ type gitInspectionFacts struct {
 	OriginExists        bool   `json:"origin_exists"`
 	CanPush             bool   `json:"can_push"`
 	UnpushedCommits     *int32 `json:"unpushed_commits,omitempty"`
-	ComparisonBasis     string `json:"comparison_basis,omitempty"`
-	ComparisonFailure   string `json:"comparison_failure,omitempty"`
-	PushDestination     string `json:"push_destination,omitempty"`
-	PushStatus          string `json:"push_status,omitempty"`
+	// LostCommits is the number of commits that the deletion loses. It is
+	// absent when the deletion loses none, and also when the Worker could not
+	// count them. CommitLossReason tells the two cases apart: it is set whenever
+	// the commits need the force.
+	LostCommits       int32  `json:"lost_commits,omitempty"`
+	CommitLossReason  string `json:"commit_loss_reason,omitempty"`
+	ComparisonBasis   string `json:"comparison_basis,omitempty"`
+	ComparisonFailure string `json:"comparison_failure,omitempty"`
+	PushDestination   string `json:"push_destination,omitempty"`
+	PushStatus        string `json:"push_status,omitempty"`
 }
 
-func inspectionFacts(state *leapmuxv1.BranchGitState) gitInspectionFacts {
+func inspectionFacts(inspection *leapmuxv1.InspectBranchDeletionResponse) gitInspectionFacts {
+	state := inspection.GetGitState()
 	fields := gitInspectionFacts{
 		UpstreamExists:      state.GetUpstreamExists(),
 		RemoteBranchMissing: state.GetRemoteBranchMissing(),
 		OriginExists:        state.GetOriginExists(),
 		CanPush:             state.GetCanPush(),
+		LostCommits:         inspection.GetCommitLoss().GetCommitCount(),
+		CommitLossReason:    inspection.GetCommitLoss().GetReason(),
 	}
 	if comparison := state.GetComparison(); comparison != nil {
 		if count, ok := comparison.GetResult().(*leapmuxv1.GitCommitComparison_AheadCount); ok {
@@ -743,6 +778,13 @@ func runGitWrite(inv *cli.Invocation, method string, build func(dir string) prot
 	return gitWriteResult{Dir: dir, OK: true}, nil
 }
 
+// gitBranchDeleteResult is the result of `git branch delete`.
+type gitBranchDeleteResult struct {
+	gitWriteResult
+	Branch string `json:"branch"`
+	deletedCommit
+}
+
 // runGitBranchDelete deletes <name>. When --switch-to is omitted, it passes an
 // empty switch_to_branch so the worker deletes non-current branches directly or
 // chooses a local fallback branch atomically under the repository index lock.
@@ -758,16 +800,17 @@ func runGitBranchDelete(inv *cli.Invocation) (any, error) {
 			return nil, cli.Usagef("--switch-to is empty")
 		}
 	}
+	request := &leapmuxv1.DeleteBranchRequest{
+		BranchToDelete: name,
+		SwitchToBranch: switchTo,
+		Force:          boolFlag(inv, "force"),
+	}
 	var response leapmuxv1.DeleteBranchResponse
-	result, err := runGitWrite(inv, leapmuxv1connect.WorkerGitServiceDeleteBranchProcedure, func(dir string) proto.Message {
-		return &leapmuxv1.DeleteBranchRequest{
-			Path:           dir,
-			BranchToDelete: name,
-			SwitchToBranch: switchTo,
-		}
-	}, &response)
-	if err != nil {
-		return nil, err
+	if err := callOnWorkerWithDir(inv, leapmuxv1connect.WorkerGitServiceDeleteBranchProcedure, func(dir string) proto.Message {
+		request.Path = dir
+		return request
+	}, &response); err != nil {
+		return nil, forceRequiredRefusal(err, "keep the branch, or check its commits and pass --force to delete it anyway")
 	}
 	if response.DeletionError != "" {
 		if response.CheckedOutBranch != "" {
@@ -775,5 +818,9 @@ func runGitBranchDelete(inv *cli.Invocation) (any, error) {
 		}
 		return nil, cli.Newf(cli.CodeInternal, "%s", response.DeletionError)
 	}
-	return result, nil
+	return gitBranchDeleteResult{
+		gitWriteResult: gitWriteResult{Dir: request.GetPath(), OK: true},
+		Branch:         name,
+		deletedCommit:  deletedCommitOf(name, response.GetDeletedCommit()),
+	}, nil
 }

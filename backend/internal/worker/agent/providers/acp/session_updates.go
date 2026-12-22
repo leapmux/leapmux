@@ -250,6 +250,22 @@ func (b *Base) handleACPSessionUpdate(params json.RawMessage) {
 	b.dispatchACPSessionUpdate(params)
 }
 
+// AfterSessionUpdate runs work on a goroutine of its own, after the dispatch of the current
+// session update ended. A SessionUpdateHandler uses it for work that needs what the base
+// records from the same update.
+func (b *Base) AfterSessionUpdate(work func()) {
+	go func() {
+		b.awaitSessionUpdate()
+		work()
+	}()
+}
+
+// awaitSessionUpdate returns once no session update is in dispatch.
+func (b *Base) awaitSessionUpdate() {
+	b.sessionUpdates.mu.Lock()
+	defer b.sessionUpdates.mu.Unlock()
+}
+
 type acpSessionUpdate struct {
 	SessionID string                     `json:"sessionId"`
 	Update    json.RawMessage            `json:"update"`

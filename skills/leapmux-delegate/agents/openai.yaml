@@ -1,4 +1,4 @@
 interface:
   display_name: "LeapMux Delegate"
-  short_description: "Coordinate parallel agents and verify combined worktrees"
-  default_prompt: "Use the leapmux-delegate skill to check overlapping edits, delegate isolated work and verify the integration."
+  short_description: "Split a task across parallel agents and test the combined result"
+  default_prompt: "Use the leapmux-delegate skill to split this task across agents in their own worktrees, answer their requests, and test the combined result."

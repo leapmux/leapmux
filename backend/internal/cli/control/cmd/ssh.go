@@ -82,7 +82,7 @@ func newSshCommand() *cobra.Command {
 
 	connectCmd := cli.NewLeaf(cli.Leaf{
 		Use:     "connect <target>",
-		Short:   "Connect an SSH host as a LeapMux Worker (bootstraps automatically when needed)",
+		Short:   "Connect an SSH host as a LeapMux Worker, and start the Worker there when none runs",
 		Mutates: true,
 		Args: map[string]string{
 			"target": "SSH config alias, user@host[:port], or ssh://user@host[:port]",
@@ -104,7 +104,7 @@ func newSshCommand() *cobra.Command {
 			cli.SetEnum(fs, "transport", transportModes...)
 			fs.Bool("auto-connect", false, "automatically reconnect this SSH host when LeapMux starts")
 			fs.Bool("no-wait", false, "start connecting asynchronously without waiting for the Worker to come online")
-			fs.Duration("timeout", defaultSshConnectTimeout, "maximum time to wait for SSH bootstrap and Worker startup")
+			fs.Duration("timeout", defaultSshConnectTimeout, "maximum time to wait for the SSH connection and the start of the Worker")
 			cli.SetFlagGroup(fs, "name", "Connection")
 			cli.SetFlagGroup(fs, "transport", "Provisioning")
 			for _, name := range []string{"auto-connect", "no-wait", "timeout"} {
@@ -268,7 +268,7 @@ func newSshCommand() *cobra.Command {
 	})
 	cli.DisallowInheritedFlags(bridgeCmd, viaWorkerFlag)
 
-	grp := withSshPolicy(cli.Group("ssh", "Connect, inspect, and manage zero-install SSH-hosted Workers",
+	grp := withSshPolicy(cli.Group("ssh", "Connect and manage machines over SSH, without a LeapMux installation on them",
 		listCmd,
 		getCmd,
 		connectCmd,

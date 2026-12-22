@@ -83,7 +83,7 @@ export const ExternalAppMenuItems: Component<ExternalAppMenuItemsProps> = (props
               ? { class: spinner }
               : {})}
           />
-          <span>Refresh app list</span>
+          <span>Refresh App List</span>
         </span>
       </button>
     </>

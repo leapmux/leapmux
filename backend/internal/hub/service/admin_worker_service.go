@@ -44,13 +44,17 @@ func NewAdminWorkerService(st store.Store, workers workerPresence, deregisterEff
 	return &AdminWorkerService{store: st, workers: workers, deregisterEffects: deregisterEffects}
 }
 
-func adminWorkerToProto(w store.WorkerWithOwner) *leapmuxv1.AdminWorker {
+// adminWorkerToProto maps one stored row to the wire shape. The row holds the
+// registration and never the connection, so online is a separate argument: each
+// handler reads it from the registry.
+func adminWorkerToProto(w store.WorkerWithOwner, online bool) *leapmuxv1.AdminWorker {
 	out := &leapmuxv1.AdminWorker{
 		Id:             w.ID,
 		RegisteredBy:   w.RegisteredBy,
 		OwnerUsername:  w.OwnerUsername,
 		OwnerDeleted:   w.OwnerDeleted,
 		Status:         w.Status,
+		Online:         online,
 		AutoRegistered: w.AutoRegistered,
 		CreatedAt:      timestamppb.New(w.CreatedAt),
 		LastSeenAt:     optTimestamp(w.LastSeenAt),
@@ -77,7 +81,7 @@ func (s *AdminWorkerService) ListWorkers(ctx context.Context, req *leapmuxv1.Adm
 	}
 	workers := make([]*leapmuxv1.AdminWorker, 0, len(page.Rows))
 	for _, w := range page.Rows {
-		workers = append(workers, adminWorkerToProto(w))
+		workers = append(workers, adminWorkerToProto(w, s.workers.OnlineForTrustedPath(w.ID)))
 	}
 	return &leapmuxv1.AdminWorkerServiceListWorkersResponse{Workers: workers, Page: pageResponse(page.NextCursor)}, nil
 }
@@ -95,7 +99,7 @@ func (s *AdminWorkerService) GetWorker(ctx context.Context, req *leapmuxv1.Admin
 		return nil, storeConnectError(err, "get worker")
 	}
 	return &leapmuxv1.AdminWorkerServiceGetWorkerResponse{
-		Worker: adminWorkerToProto(*w),
+		Worker: adminWorkerToProto(*w, s.workers.OnlineForTrustedPath(w.ID)),
 	}, nil
 }
 

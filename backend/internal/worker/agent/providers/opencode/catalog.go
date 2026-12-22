@@ -39,6 +39,9 @@ type openCodeAgentInfo struct {
 	Mode        string            `json:"mode"`
 	Hidden      bool              `json:"hidden"`
 	Model       *openCodeModelRef `json:"model"`
+	// Permissions is the resolved list of the agent: the defaults of OpenCode,
+	// then the global, the project, and the agent rules of the configuration.
+	Permissions []openCodePermissionRule `json:"permissions"`
 }
 
 type openCodeCatalog struct {
@@ -314,6 +317,21 @@ func (c openCodeCatalog) offersAgent(id string) bool {
 		}
 	}
 	return false
+}
+
+// agentPermissions returns the permission rules of an agent, or of the default
+// agent for a session that states none. OpenCode denies every action of an agent
+// that it does not know (missingAgentPermissions in packages/core/src/permission.ts).
+func (c openCodeCatalog) agentPermissions(id string) []openCodePermissionRule {
+	if id == "" {
+		id = c.defaultAgent
+	}
+	for _, entry := range c.agents {
+		if entry.ID == id {
+			return entry.Permissions
+		}
+	}
+	return []openCodePermissionRule{{Action: "*", Resource: "*", Effect: openCodeEffectDeny}}
 }
 
 func (c openCodeCatalog) modelOptions() []*agent.ModelInfo {

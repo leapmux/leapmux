@@ -1,0 +1,125 @@
+---
+title: "Terminals"
+description: "Öffnen Sie eine Shell in einem Tab, zeigen Sie das Quake-Terminal mit einer Taste an, starten Sie eine beendete Shell neu und wählen Sie die Shells aus."
+type: docs
+weight: 8
+source_blob: b48643dd5374bfd83563c7ef4af2486193335e27
+---
+
+In einem Terminal-Tab läuft eine Shell auf demselben Rechner wie Ihre Agents. Diese Seite zeigt, wie Sie ein Terminal öffnen, wie Sie eine Shell mit einer Taste über Ihren Tabs anzeigen und was geschieht, wenn eine Shell endet.
+
+Die Shell liest Ihre Profildateien. Sie hat daher den Prompt, die Aliasse und den `PATH`, die Sie kennen. Auch Programme, die den gesamten Bildschirm verwenden, funktionieren, zum Beispiel `vim`, `htop` und `tmux`.
+
+## Ein Terminal öffnen {#open-a-terminal}
+
+1. Klicken Sie in der [Tab-Leiste](/docs/workspace/open-a-tab/) auf **New Terminal** oder drücken Sie `⌘T` / `Ctrl+T`. Der Launcher öffnet sich.
+2. Prüfen Sie den Ordner und ändern Sie ihn bei Bedarf. Der Launcher beginnt mit [dem Ordner des aktuellen Tabs](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab).
+3. Geben Sie einen ersten Befehl ein oder lassen Sie das Feld leer.
+4. Drücken Sie `Enter` oder klicken Sie auf **Open Terminal** oder **Run in Terminal**.
+
+Das Terminal öffnet sich anstelle des Launchers. Wenn Sie einen Befehl eingegeben haben, führt die Shell ihn aus, nachdem sie Ihre Profildateien gelesen hat. Die Shell bleibt geöffnet, wenn der Befehl endet.
+
+{{< screenshot src="new-terminal-dialog" alt="Launcher für ein Terminal mit Schaltflächen für den Worker, die Shell, den Ordner, den Git-Modus und Options, dem Befehl git status -sb, dem Kontrollkästchen Keep Draft und der Schaltfläche Run in Terminal" caption="Prüfen Sie die Shell und den Ordner über dem Feld für den ersten Befehl." >}}
+
+Die Schaltflächen über dem Feld haben diese Funktionen:
+
+| Schaltfläche | Verwendung |
+| --- | --- |
+| Worker | Der Rechner, auf dem die Shell läuft |
+| Shell | Eine andere Shell, zum Beispiel `bash` |
+| Ordner | Der Ordner, in dem die Shell startet |
+| Git-Modus | Ein anderer Branch oder [ein Worktree](/docs/workspace/worktrees-and-branches/) |
+| **Options** | Ein Titel oder ein übergeordneter Tab für einen [untergeordneten Tab](/docs/workspace/open-a-tab/#open-a-child-tab) |
+
+Drücken Sie `Shift+Enter`, um einen Befehl mit mehreren Zeilen zu schreiben. Aktivieren Sie **Keep Draft**, um das Terminal im Hintergrund zu öffnen und das Formular für das nächste Terminal geöffnet zu lassen.
+
+Um eine Shell ohne das Formular zu öffnen, öffnen Sie das Pfeilmenü der Tab-Leiste und wählen Sie unter **Terminals** eine Shell aus. Auch diese Shell startet im Ordner des aktuellen Tabs.
+
+## Quake-Terminal {#quake-terminal}
+
+Das Quake-Terminal ist eine Shell in einem Panel, das sich über Ihre Tabs schiebt. Verwenden Sie es für einen kurzen Befehl wie `git status`, ohne einen neuen Tab zu öffnen. Der Name stammt von der Konsole des Spiels Quake.
+
+1. Wählen Sie einen Tab aus. Die Shell startet im Ordner dieses Tabs.
+2. Drücken Sie ``⌃` `` / ``Ctrl+` ``. Verwenden Sie die Taste unter `Esc` und auf einem Mac die Taste Control, nicht die Taste Command. Das Panel öffnet sich.
+3. Drücken Sie dieselben Tasten, um das Panel auszublenden.
+
+{{< screenshot src="quake-terminal" alt="Transparentes Terminal-Panel, das den oberen Teil von drei Tiles verdeckt und die Ausgabe von git diff --stat zeigt" caption="Das Quake-Terminal verdeckt einen Teil Ihrer Tiles, während Sie es verwenden." >}}
+
+Jeder Ordner hat ein eigenes Quake-Terminal. Alle Tabs, die in einem Ordner arbeiten, zeigen dieselbe Shell, und zwar auf allen Ihren Geräten. Die Tasten blenden das Panel nur auf dem Gerät ein oder aus, das Sie verwenden. Die Befehle `leapmux terminal quake open`, `close` und `toggle` wirken in jedem geöffneten LeapMux-Fenster, das einen Tab in dem Ordner hat.
+
+Die Shell läuft weiter, während das Panel ausgeblendet ist. Sie endet, wenn Sie `exit` eingeben oder wenn Sie den letzten Tab, der den Ordner verwendet, schließen oder archivieren. Der nächste Tastendruck startet eine neue Shell.
+
+Die Position, die Größe und die Geschwindigkeit des Panels können Sie unter **Preferences → Terminal** festlegen.
+
+## Kopieren, einfügen und scrollen {#copy-paste-and-scroll}
+
+- **Kopieren:** Markieren Sie den Text. LeapMux kopiert ihn sofort.
+- **Einfügen:** Drücken Sie `⌘V` / `Ctrl+Shift+V`.
+- **Scrollen:** Verwenden Sie das Mausrad oder drücken Sie `⌥PageUp` und `⌥PageDown` / `Alt+PageUp` und `Alt+PageDown`. Ein Terminal behält die letzten 1.000 Zeilen.
+- **Den Tab umbenennen:** Doppelklicken Sie auf seinen Namen. Wenn ein Programm einen Fenstertitel setzt, zeigt ihn nur der Tooltip des Tabs.
+- **Schrift und Farben:** Legen Sie die Größe des Textes und den Hintergrund unter **Preferences → Terminal** fest und das Farbschema unter **Preferences → Appearance**.
+
+{{< screenshot src="terminal-pane" alt="Terminal-Tab mit der farbigen Ausgabe von git status und go test" caption="Ein Terminal-Tab steht neben dem Diff einer Datei." >}}
+
+Ein Punkt auf einem Terminal-Tab zeigt an, dass etwas geschehen ist, während Sie einen anderen Tab angesehen haben:
+
+- Ein Programm hat den Signalton (Bell) ausgelöst oder eine Benachrichtigung gesendet.
+- Die Shell ist beendet.
+- Die Shell ist nicht gestartet.
+
+## Wenn die Shell endet {#when-the-shell-ends}
+
+Eine Shell läuft weiter, wenn Sie den Browser schließen, zu einem anderen Workspace wechseln oder die Verbindung verlieren. LeapMux zeigt den aktuellen Bildschirm, wenn Sie zurückkehren. Welche Ereignisse eine Shell beenden, zum Beispiel ein Neustart des Workers, beschreibt die Seite [Was stoppt und was weiterläuft](/docs/machines/keep-agents-running/).
+
+Nach dem Ende der Shell bleibt der Tab geöffnet und zeigt die letzte Ausgabe mit dem Exit-Code. Der Name des Tabs ist durchgestrichen.
+
+- Drücken Sie `Enter`, um eine neue Shell im selben Ordner zu starten. LeapMux behält die alte Ausgabe darüber und führt den ersten Befehl nicht noch einmal aus.
+- Drücken Sie `Ctrl+D`, um den Tab zu schließen.
+
+Wenn Sie einen Terminal-Tab schließen, stoppt LeapMux die Shell und alle Programme, die sie gestartet hat. LeapMux [fragt Sie vorher](/docs/workspace/tabs/#close-a-tab), wenn noch ein Programm läuft.
+
+## Den Befehl leapmux in einem Terminal verwenden {#use-the-leapmux-command-in-a-terminal}
+
+Mit dem Befehl `leapmux` steuern Sie Ihre Workspaces aus der Shell. Jedes Terminal hat ihn mit einer eigenen Anmeldung, außer in der `.AppImage`-Version von LeapMux Desktop. Dort müssen Sie zuerst [den Befehl installieren](/docs/getting-started/installation/#install-the-leapmux-command). Dieser Befehl zeigt zum Beispiel den Status des Tabs:
+
+```sh
+leapmux tab get
+```
+
+Ein Quake-Terminal gehört zu einem Ordner und nicht zu einem Tab. Ein Befehl wie `leapmux tab get` benötigt dort daher ein Ziel. Siehe [Befehle in einem Tab](/docs/cli/inside-a-tab/).
+
+Wie Sie mit einem Skript Terminals öffnen, Befehle darin ausführen und ihre Ausgabe lesen, beschreiben die Seiten [Auf Agents, Terminals und Ereignisse warten](/docs/cli/waits-and-events/) und [Terminal-Befehle](/docs/reference/commands/terminals/).
+
+## Die Shells auswählen, die LeapMux anbietet {#choose-the-shells-that-leapmux-offers}
+
+Der [Worker](/docs/machines/workers/), also das Programm, das Ihre Terminals ausführt, sucht bei seinem Start nach Shells. Er bietet zuerst Ihre Standard-Shell an und dann jede dieser Shells, die er in seinem `PATH` findet: `sh`, `bash`, `zsh`, `fish`, `nu`, `elvish`, `pwsh` und `powershell`.
+
+Die Standard-Shell ist die erste vorhandene in dieser Reihenfolge:
+
+1. Der Wert von `LEAPMUX_DEFAULT_SHELL`
+2. Der Wert von `SHELL`
+3. Die Login-Shell Ihres Kontos oder PowerShell unter Windows
+
+Um eine andere Liste anzubieten, setzen Sie `LEAPMUX_SHELLS` in der Umgebung des Workers. Trennen Sie die Shells mit `:` oder unter Windows mit `;`. Jeder Eintrag ist ein Name oder ein vollständiger Pfad. Mit `LEAPMUX_SHELLS=/bin/bash:fish` bietet der Worker zum Beispiel die Standard-Shell, `/bin/bash` und `fish` an.
+
+Der Worker liest diese Variablen nur bei seinem Start. Ein Worker, der als Dienst läuft, sieht die Variablen Ihrer Shell nicht. Die Seite [Als Dienst ausführen](/docs/self-hosting/services/) zeigt, wie Sie ihm Variablen geben.
+
+## Wenn etwas nicht funktioniert {#if-something-goes-wrong}
+
+### Eine Shell fehlt in der Liste {#a-shell-is-missing-from-the-list}
+
+Der Worker sucht nur bei seinem Start nach Shells und nur in seinem eigenen `PATH`. Bis zu seinem nächsten Start öffnen Sie ein Terminal und geben den Namen der neuen Shell ein. Damit der Worker sofort erneut sucht, [starten Sie ihn neu](/docs/machines/workers/). Der Neustart beendet alle Shells und alle laufenden Durchgänge auf diesem Rechner. Warten Sie daher, bis deren Arbeit abgeschlossen ist.
+
+### Die Taste für das Quake-Terminal bewirkt nichts {#the-key-for-the-quake-terminal-does-nothing}
+
+Auf einer japanischen Tastatur kann diese Taste die Eingabemethode wechseln. Wählen Sie unter **Preferences → Keyboard Shortcuts** eine andere Taste für **Toggle Quake Terminal**.
+
+### Der Name des Tabs ist blass {#the-name-of-the-tab-is-faded}
+
+Der Rechner ist offline, oder Ihr Gerät hat die Verbindung verloren. Die Shell kann noch laufen. LeapMux zeigt ihre Ausgabe wieder an, sobald die Verbindung zurückkehrt.
+
+## Verwandte Seiten {#related}
+
+- [Einen Agent starten](/docs/agents/start-an-agent/): wie Sie einen Ordner auswählen und die anderen Felder des Launchers ausfüllen.
+- [Tastenkürzel](/docs/preferences/keyboard-shortcuts/): alle Tasten, die in einem Terminal funktionieren.
+- [Einstellungen](/docs/preferences/settings/): Schriften, Farben und das Quake-Terminal.

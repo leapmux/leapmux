@@ -84,8 +84,8 @@ export async function captureInteractiveArtifacts(
     await reply.locator('[data-artifact-title="Mermaid diagram"]').getByRole('button', { name: 'Turn into Artifact' }).click()
     const reader = page.getByRole('region', { name: 'Mermaid diagram' }).and(page.locator(':visible'))
     await reader.locator('[data-mermaid-block] svg').waitFor({ state: 'visible', timeout: 20_000 })
-    // The reader fills the tile. Measure the card after the theme and
-    // viewport settle so the crop ends just below the diagram.
+    // The reader fills the tile. Measure the card after the theme settles,
+    // so the crop ends just below the diagram.
     const diagramClip = async (): Promise<ClipRect> => {
       const [pane, card] = await Promise.all([
         requireBox(reader, 'artifact reader'),
@@ -104,12 +104,6 @@ export async function captureInteractiveArtifacts(
     for (const theme of ['light', 'dark'] as const) {
       await waitForTheme(page, theme)
       await snap(page, 'interactive-artifacts', theme, diagramClip, recorded)
-    }
-
-    await page.setViewportSize({ width: 390, height: 700 })
-    for (const theme of ['light', 'dark'] as const) {
-      await waitForTheme(page, theme)
-      await snap(page, 'interactive-artifacts-mobile', theme, diagramClip, recorded)
     }
   }
   finally {

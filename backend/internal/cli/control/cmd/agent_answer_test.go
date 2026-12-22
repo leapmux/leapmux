@@ -629,7 +629,7 @@ func TestAgentApproveOverIPC_PreflightsWorker(t *testing.T) {
 		}, w)
 
 		f := runControl(t, "agent", "approve", id, "claim-1").requireFailure(t, cli.CodeNotFound)
-		assert.Contains(t, f.Message, "no such worker: worker-A")
+		assert.Contains(t, f.Message, "no such Worker: worker-A")
 		assert.Equal(t, 0, w.listCallCount(), "worker must not be dialed when preflight fails")
 		assert.Empty(t, w.recordedAnswers())
 	})

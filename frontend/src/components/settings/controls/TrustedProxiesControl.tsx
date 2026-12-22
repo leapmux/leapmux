@@ -62,6 +62,17 @@ export const TrustedProxiesControl: CustomEditorComponent = (props) => {
 
   const canAdd = () => state.rows.length < MAX_TRUSTED_PROXY_SELECTORS
 
+  /*
+   * Whether Apply makes the hub trust a proxy that it does not trust yet. Only
+   * that can sign somebody out: the hub then learns that the browser uses
+   * HTTPS, and refuses the session cookie that it set without the secure
+   * prefix. It reads the prefixed cookie always, so a removal signs out nobody.
+   */
+  const trustsNewProxy = () => {
+    const stored = new Set(storedSelectors())
+    return state.rows.some(item => item.value.trim() !== '' && !stored.has(item.value.trim()))
+  }
+
   const add = (value: string) => {
     if (!canAdd())
       return
@@ -152,7 +163,7 @@ export const TrustedProxiesControl: CustomEditorComponent = (props) => {
 
       <div class={styles.addRow}>
         <DropdownMenu
-          aria-label="Add trusted proxy"
+          aria-label="Add Trusted Proxy"
           trigger={triggerProps => (
             <button type="button" class="outline small" disabled={!canAdd()} {...triggerProps}>
               Add
@@ -169,7 +180,7 @@ export const TrustedProxiesControl: CustomEditorComponent = (props) => {
             * item does not have.
             */}
           <button type="button" role="menuitem" onClick={() => add('')}>
-            <DropdownMenuItemContent label="IP address or range" />
+            <DropdownMenuItemContent label="IP Address or Range" />
           </button>
           <For each={TRUSTED_PROXY_PROVIDERS}>
             {provider => (
@@ -189,12 +200,22 @@ export const TrustedProxiesControl: CustomEditorComponent = (props) => {
         </Show>
       </div>
 
+      <Show when={trustsNewProxy()}>
+        <Alert variant="warning" label="You may need to sign in again." data-testid="trusted-proxy-sign-out-warning">
+          While
+          {' '}
+          <strong>Secure cookies</strong>
+          {' '}
+          is off, everyone who uses LeapMux through a proxy that you add must sign in again, if that proxy reports HTTPS.
+        </Alert>
+      </Show>
+
       <StatusLine message={action.message()} />
       <div class={actionsFooter}>
         <button type="button" class="outline" disabled={action.running()} onClick={cancel}>Cancel</button>
         <button type="button" disabled={!dirty() || action.running()} onClick={() => void apply()}>
           {action.running()
-            ? 'Applying...'
+            ? 'Applying…'
             : 'Apply'}
         </button>
       </div>

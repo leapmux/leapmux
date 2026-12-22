@@ -165,7 +165,7 @@ export function UsagePriceOverrideDialog(props: UsagePriceOverrideDialogProps): 
     >
       <form class={styles.dialogForm} onSubmit={handleSubmit}>
         <p class={styles.dialogHint}>
-          Applies to unpriced or catalog-estimated tokens across all online Workers. Provider-reported and credit-only rows remain unchanged.
+          Applies on all online Workers to tokens whose price LeapMux does not know or only estimates. A cost that the agent reports, and use that is paid with credits, do not change.
           <Show when={offlineCount() > 0}>
             {' '}
             (
@@ -181,7 +181,7 @@ export function UsagePriceOverrideDialog(props: UsagePriceOverrideDialogProps): 
         </p>
 
         <div class={styles.dialogField}>
-          <label class={styles.dialogLabel} for="usage-override-pattern">Model Pattern</label>
+          <label class={styles.dialogLabel} for="usage-override-pattern">Model pattern</label>
           <input
             id="usage-override-pattern"
             type="text"
@@ -195,7 +195,7 @@ export function UsagePriceOverrideDialog(props: UsagePriceOverrideDialogProps): 
         </div>
 
         <div class={styles.dialogField}>
-          <label class={styles.dialogLabel} for="usage-override-alias">Catalog Alias Target (optional)</label>
+          <label class={styles.dialogLabel} for="usage-override-alias">Use the price of this model (optional)</label>
           <input
             id="usage-override-alias"
             type="text"
@@ -206,7 +206,7 @@ export function UsagePriceOverrideDialog(props: UsagePriceOverrideDialogProps): 
             disabled={saving()}
             data-testid="usage-override-alias-input"
           />
-          <span class={styles.dialogHint}>Map this model to a built-in catalog model, or leave empty to set custom USD per 1M token rates below.</span>
+          <span class={styles.dialogHint}>Enter a model that LeapMux has a price for, or leave this empty and enter your own prices in USD per 1 million tokens below.</span>
         </div>
 
         <div class={styles.dialogGrid}>
@@ -225,7 +225,7 @@ export function UsagePriceOverrideDialog(props: UsagePriceOverrideDialogProps): 
             />
           </div>
           <div class={styles.dialogField}>
-            <label class={styles.dialogLabel} for="usage-override-cache-read">Cache Read ($ / 1M)</label>
+            <label class={styles.dialogLabel} for="usage-override-cache-read">Cache read ($ / 1M)</label>
             <input
               id="usage-override-cache-read"
               type="text"
@@ -239,7 +239,7 @@ export function UsagePriceOverrideDialog(props: UsagePriceOverrideDialogProps): 
             />
           </div>
           <div class={styles.dialogField}>
-            <label class={styles.dialogLabel} for="usage-override-cache-write">Cache Write ($ / 1M)</label>
+            <label class={styles.dialogLabel} for="usage-override-cache-write">Cache write ($ / 1M)</label>
             <input
               id="usage-override-cache-write"
               type="text"

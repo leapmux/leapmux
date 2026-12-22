@@ -2,7 +2,7 @@ import { style } from '@vanilla-extract/css'
 import { overlineProperties } from '~/styles/shared.css'
 
 /*
- * The Network access panel's vocabulary.
+ * The Network Access panel's vocabulary.
  *
  * No outer border and no heading: this editor is the control of ONE
  * `SettingRow`, and the row supplies the label, the help text and the

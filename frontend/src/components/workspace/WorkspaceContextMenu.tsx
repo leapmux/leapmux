@@ -63,7 +63,7 @@ interface WorkspaceContextMenuProps extends ContextMenuTargetProps {
  * keeps.
  *
  * The repository comes FIRST and the actions hang off it. The previous shape
- * asked for the action first -- `New agent in ▸`, `New terminal in ▸`,
+ * asked for the action first -- `New Agent in ▸`, `New Terminal in ▸`,
  * `Repository ▸` -- which scattered one repository's actions across three
  * submenus, and let an offline repository appear in one of them and not the
  * others.

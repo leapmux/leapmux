@@ -11,7 +11,7 @@
           summary: one row for each tool, with a link to its page under
           /compare/, and one row for LeapMux.
 */ -}}
-{{- $data := hugo.Data.compare -}}
+{{- $data := partialCached "site-data.html" "compare" "compare" -}}
 {{- /* agent-providers.html reads the matrix data and ignores its context, so any context gives the same list, and partialCached keeps one copy for its name. */ -}}
 {{- $agents := len (partialCached "agent-providers.html" "providers") -}}
 {{- $lines := slice -}}
@@ -22,7 +22,7 @@
   {{- end -}}
   {{- $tool := index $tools 0 -}}
   {{- $lines = slice
-    (printf "| Concept | %s | LeapMux |" $tool.name)
+    (printf "| %s | %s | LeapMux |" (partial "t.html" "Concept") $tool.name)
     "| --- | --- | --- |"
   -}}
   {{- range $row := $data.rows -}}
@@ -34,7 +34,7 @@
   {{- end -}}
 {{- else -}}
   {{- $lines = slice
-    "| Tool | What it is | License |"
+    (printf "| %s | %s | %s |" (partial "t.html" "Tool") (partial "t.html" "What it is") (partial "t.html" "License"))
     "| --- | --- | --- |"
   -}}
   {{- range $tool := $data.tools -}}

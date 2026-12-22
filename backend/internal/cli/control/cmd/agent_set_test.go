@@ -228,6 +228,6 @@ func TestRunAgentSet_PreflightsMissingWorkerBeforeDialing(t *testing.T) {
 	}, w)
 
 	f := runControl(t, "agent", "set", agID, "--model", "sonnet").requireFailure(t, cli.CodeNotFound)
-	assert.Contains(t, f.Message, "no such worker: worker-missing")
+	assert.Contains(t, f.Message, "no such Worker: worker-missing")
 	assert.Empty(t, w.recordedCalls())
 }

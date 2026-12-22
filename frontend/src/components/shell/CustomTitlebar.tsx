@@ -7,6 +7,7 @@ import { createSignal, onCleanup, Show } from 'solid-js'
 import { observeWindowMode, openWebInspector, quitApp, windowClose, windowExitFullscreen, windowMinimize, windowToggleMaximize } from '~/api/platformBridge'
 import { DropdownMenu, DropdownMenuItemContent } from '~/components/common/DropdownMenu'
 import { IconButton } from '~/components/common/IconButton'
+import { optionalProp } from '~/lib/optionalProp'
 import { pageTitle } from '~/lib/pageTitle'
 import { getShortcutHintsText, shortcutHint } from '~/lib/shortcuts/display'
 import { getPlatform } from '~/lib/shortcuts/platform'
@@ -49,14 +50,14 @@ const WorkspaceActions: Component<WorkspaceCustomTitlebarProps> = props => (
       icon={props.leftSidebarVisible ? PanelLeftFilled : PanelLeft}
       iconSize="lg"
       size="md"
-      title={shortcutHint('Toggle left sidebar', 'app.toggleLeftSidebar')}
+      title={shortcutHint('Toggle Left Sidebar', 'app.toggleLeftSidebar')}
       onClick={() => props.onToggleLeftSidebar()}
     />
     <IconButton
       icon={props.rightSidebarVisible ? PanelRightFilled : PanelRight}
       iconSize="lg"
       size="md"
-      title={shortcutHint('Toggle right sidebar', 'app.toggleRightSidebar')}
+      title={shortcutHint('Toggle Right Sidebar', 'app.toggleRightSidebar')}
       onClick={() => props.onToggleRightSidebar()}
     />
   </>
@@ -84,10 +85,6 @@ export const CustomTitlebar: Component<CustomTitlebarProps> = (props) => {
   const macPadding = () => (isMacDesktop && !isFullscreen()
     ? `${MAC_TRAFFIC_LIGHT_INSET_PX}px`
     : undefined)
-  // Hoisted so the detail spread narrows: a second call would read as
-  // `string | undefined` again, which `detail?: string` does not take.
-  const webInspectorHint = getShortcutHintsText('app.openWebInspector')
-  const quitHint = getShortcutHintsText('app.quit')
 
   return (
     <div
@@ -123,17 +120,13 @@ export const CustomTitlebar: Component<CustomTitlebarProps> = (props) => {
           <button role="menuitem" onClick={() => openWebInspector()}>
             <DropdownMenuItemContent
               label="Open Web Inspector"
-              {...(webInspectorHint !== undefined
-                ? { detail: webInspectorHint }
-                : {})}
+              {...optionalProp('detail', getShortcutHintsText('app.openWebInspector'))}
             />
           </button>
           <button role="menuitem" onClick={() => quitApp()}>
             <DropdownMenuItemContent
               label="Quit"
-              {...(quitHint !== undefined
-                ? { detail: quitHint }
-                : {})}
+              {...optionalProp('detail', getShortcutHintsText('app.quit'))}
             />
           </button>
         </Show>

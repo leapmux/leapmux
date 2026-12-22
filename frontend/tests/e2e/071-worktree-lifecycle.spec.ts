@@ -436,9 +436,9 @@ test.describe('Worktree Lifecycle', () => {
 
     // Dialog should show the branch name
     await expect(page.getByRole('dialog').getByTestId('working-tree-name')).toHaveText('dialog-branch')
-    // ...and what Delete worktree does with the branch.
+    // ...and what Delete Worktree does with the branch.
     await expect(page.getByRole('dialog').getByTestId('last-tab-delete-consequence'))
-      .toHaveText('Delete worktree removes this directory and its branch. Commits that no other branch or remote holds are lost.')
+      .toHaveText('Delete Worktree removes this directory and its branch.')
 
     // Dirty worktrees require the force-delete acknowledgment checkbox before arming.
     const forceDeleteBtn = page.getByRole('button', { name: 'Force Delete Worktree' })
@@ -614,7 +614,7 @@ test.describe('Worktree Lifecycle', () => {
     await openWorkspace(page, workspaceId)
 
     await clickBranchMenuItem(page, branchGroupRow(page), 'Delete Worktree…')
-    const dialog = page.getByRole('dialog', { name: 'Delete worktree', exact: true })
+    const dialog = page.getByRole('dialog', { name: 'Delete Worktree', exact: true })
     await expect(dialog).toBeVisible()
     await expect(dialog.getByRole('checkbox')).toHaveCount(0)
 
@@ -656,7 +656,7 @@ test.describe('Worktree Lifecycle', () => {
     await openWorkspace(page, workspaceId)
 
     await clickBranchMenuItem(page, branchGroupRow(page), 'Delete Worktree…')
-    const dialog = page.getByRole('dialog', { name: 'Delete worktree', exact: true })
+    const dialog = page.getByRole('dialog', { name: 'Delete Worktree', exact: true })
     await expect(dialog).toBeVisible()
     await expect(dialog.getByText(/vendor\/lib/)).toBeVisible()
 

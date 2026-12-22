@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
@@ -240,43 +241,131 @@ func (svc *Service) finalizeControlResponse(ctx context.Context, answer db.Contr
 	return nil
 }
 
+// recordControlResponsePlanMode follows the plan mode that an answer changed in its
+// provider session. The provider took the answer before.
 func (svc *Service) recordControlResponsePlanMode(ctx context.Context, agentID string, provider leapmuxv1.AgentProvider, plan controlResponsePlan) error {
-	if plan.resolution.PlanModeControl == agent.PlanModeControlNone {
+	if plan.resolution.PlanModeControl == agent.PlanModeControlNone || !plan.decidesPlanMode() {
+		return nil
+	}
+	plugin := svc.Agents.Registry().Plugin(provider)
+	if plan.optionsPrecedeExit(plugin) {
+		// executeControlResponse applied and stored the options before the approval. A
+		// second write here could hide a mode that the provider reported since.
 		return nil
 	}
 	unlock := svc.Agents.LockAgent(agentID)
 	defer unlock()
-	current, err := svc.Queries.GetAgentByID(ctx, agentID)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
+	current, err := svc.planSessionRow(ctx, agentID, provider, plan)
+	if current == nil || err != nil {
 		return err
 	}
-	if current.ClosedAt.Valid || current.AgentProvider != provider || current.AgentSessionID != plan.requestMeta.AgentSessionID {
-		return nil
+	if plan.resolution.PlanModeControl == agent.PlanModeControlEnter {
+		return svc.storePlanMode(*current, plugin.PlanModePermissionMode(agent.PlanModeControlEnter))
 	}
-	plugin := svc.Agents.Registry().Plugin(provider)
-	if plan.resolution.PlanModeControl == agent.PlanModeControlExit && plan.behavior() == contracts.ControlAnswerBehaviorAllow {
-		mode := resolveTargetMode(plan.settings.GetPermissionMode(), plugin.PlanModePermissionMode(agent.PlanModeControlExit))
-		if options := plugin.PlanApprovalOptions(mode); len(options) > 0 {
-			_, err := svc.applyPlanOptionsLocked(current, options)
-			return err
-		}
-		svc.handPlanExitModeToRunningProvider(agentID, mode)
-	}
-	return svc.applyControlResponsePlanModeMutations(current, plan)
+	return svc.recordPlanExitLocked(*current, plugin, plan)
 }
 
-// handPlanExitModeToRunningProvider gives the approved plan exit's mode to a
-// running provider that defers it (see agent.PlanExitModeDeferrer). A provider
-// that does not defer keeps the persist-only path. The caller holds the
-// lifecycle lock, so this reads the agent without locking it again.
-func (svc *Service) handPlanExitModeToRunningProvider(agentID, mode string) {
-	if mode == "" {
+// planSessionRow reads the row of the agent while it still serves the provider session of
+// plan. It returns nil for a closed agent, and for an agent with another session: the
+// answer changed nothing in that one.
+func (svc *Service) planSessionRow(ctx context.Context, agentID string, provider leapmuxv1.AgentProvider, plan controlResponsePlan) (*db.Agent, error) {
+	current, err := svc.Queries.GetAgentByID(ctx, agentID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if current.ClosedAt.Valid || current.AgentProvider != provider || current.AgentSessionID != plan.requestMeta.AgentSessionID {
+		return nil, nil
+	}
+	return &current, nil
+}
+
+// recordPlanExitLocked follows an approved plan exit. The stored permission mode must be the
+// one that the agent runs, so the service stores the chosen mode only when nobody else can:
+//
+//   - A provider with options for the exit (PlanApprovalOptions) gets them now, and the
+//     service stores what the running agent confirms.
+//   - A PlanExitModeDeferrer applies the mode after the exit, and publishes what runs.
+//   - A PlanExitModeReporter publishes the mode that its runtime returned to.
+//   - Otherwise the service stores the mode, also as the launch setting of an agent that
+//     does not run.
+//
+// The approval already reached the provider, so a refused mode does not fail the answer: the
+// user cannot answer the plan again. The chat reports it (reportPlanExitRefusal). The caller
+// holds the lifecycle lock.
+func (svc *Service) recordPlanExitLocked(current db.Agent, plugin agent.Provider, plan controlResponsePlan) error {
+	mode := svc.planExitMode(current.ID, plugin, plan)
+	if options := plugin.PlanApprovalOptions(mode); len(options) > 0 {
+		_, err := svc.applyPlanOptionsLocked(current, options)
+		var refusal *planSettingsRefusal
+		if !errors.As(err, &refusal) {
+			return err
+		}
+		if running := svc.runningPermissionMode(current.ID); running != "" {
+			if err := svc.storePlanMode(current, running); err != nil {
+				return err
+			}
+		}
+		svc.reportPlanExitRefusal(current, mode, refusal)
+		return nil
+	}
+	switch running := svc.Agents.RunningAgent(current.ID).(type) {
+	case agent.PlanExitModeDeferrer:
+		if mode != "" {
+			running.DeferPlanExitMode(mode, func(refusal error) {
+				svc.settlePlanExit(current.ID, current.AgentProvider, plan, mode, refusal)
+			})
+		}
+		return nil
+	case agent.PlanExitModeReporter:
+		return nil
+	default:
+		return svc.storePlanMode(current, mode)
+	}
+}
+
+// settlePlanExit ends the exit of a PlanExitModeDeferrer. The provider stores the mode that runs,
+// so this only tells the user: about the change from plan mode, and about a refusal of wanted.
+func (svc *Service) settlePlanExit(agentID string, provider leapmuxv1.AgentProvider, plan controlResponsePlan, wanted string, refusal error) {
+	current, err := svc.planSessionRow(bgCtx(), agentID, provider, plan)
+	if err != nil {
+		slog.Warn("could not read the agent to report the end of its plan mode", "agent_id", agentID, "error", err)
 		return
 	}
-	if deferrer, ok := svc.Agents.RunningAgent(agentID).(agent.PlanExitModeDeferrer); ok {
-		deferrer.DeferPlanExitMode(mode)
+	if current == nil || svc.Agents.RunningAgent(agentID) == nil {
+		// Another session replaced the one of the plan, or the process ended.
+		return
 	}
+	sink, running := svc.Output.sinkForAgent(agentID), svc.runningPermissionMode(agentID)
+	if sink != nil && running != "" {
+		planMode := svc.Agents.Registry().Plugin(provider).PlanModePermissionMode(agent.PlanModeControlEnter)
+		sink.NotifyPermissionModeChanged(planMode, running)
+	}
+	if refusal != nil {
+		svc.reportPlanExitRefusal(*current, wanted, refusal)
+	}
+}
+
+// runningPermissionMode is the permission mode that the running agent confirms, or "" when it
+// confirms none or does not run.
+func (svc *Service) runningPermissionMode(agentID string) string {
+	return svc.Agents.CurrentSettings(agentID).ConfirmedOptions()[agent.OptionIDPermissionMode]
+}
+
+// reportPlanExitRefusal tells the user in the chat that the agent runs an approved plan under
+// another permission mode than the chosen one.
+func (svc *Service) reportPlanExitRefusal(current db.Agent, wanted string, refusal error) {
+	groups := svc.optionGroupsForAgent(&current)
+	label := func(mode string) string { return optionLabelInGroups(groups, agent.OptionIDPermissionMode, mode) }
+	slog.Warn("the agent does not run the permission mode of the approved plan", "agent_id", current.ID, "mode", wanted, "error", refusal)
+	text := fmt.Sprintf("The plan is approved, but the agent did not switch to %s: %s.", label(wanted), strings.TrimRight(refusal.Error(), ". "))
+	if running := svc.runningPermissionMode(current.ID); running != "" {
+		text += fmt.Sprintf(" It continues in %s.", label(running))
+	}
+	svc.Output.PersistLeapMuxNotification(current.ID, current.AgentProvider, map[string]interface{}{
+		contracts.NotificationFieldType:  contracts.NotificationTypeAgentError,
+		contracts.NotificationFieldError: text + " To switch, select the mode again.",
+	})
 }

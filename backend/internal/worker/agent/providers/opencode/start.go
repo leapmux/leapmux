@@ -7,9 +7,9 @@ import (
 	"log/slog"
 	"path/filepath"
 	"regexp"
-	"strings"
 	"time"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/envutil"
 	"github.com/leapmux/leapmux/internal/util/optionmap"
@@ -51,14 +51,14 @@ func ProbeCatalog(ctx context.Context, opts agent.Options) (_ []*leapmuxv1.Avail
 	if err != nil {
 		return nil, a.FormatStartupError("model catalog", err)
 	}
-	return buildOpenCodeOptionGroups(catalog, catalog.defaultAgent, nil, "", false), nil
+	return buildOpenCodeOptionGroups(catalog, catalog.defaultAgent, nil, "", permissionsGroup.GetDefaultValue()), nil
 }
 
 // Start opens the native stream before creating or restoring its root session.
 func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (_ agent.Agent, retErr error) {
-	automatic, err := autoApproveFromOptions(opts.Options)
+	permissionMode, err := permissionModeFromOptions(opts.Options)
 	if err != nil {
-		return nil, fmt.Errorf("auto-approve: %w", err)
+		return nil, err
 	}
 	a, stop, err := launchOpenCodeServer(ctx, opts, sink)
 	if err != nil {
@@ -74,7 +74,8 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 	if err != nil {
 		return nil, err
 	}
-	a.controls.setAutoApprove(automatic)
+	a.setPermissionMode(permissionMode)
+	a.controls.setAutoApprove(permissionMode == contracts.OpenCodeNativePermissionModeAutoApprove)
 	stream, err := startOpenCodeStream(ctx, openCodeStreamConfig{
 		rpc: a.rpc, clock: a.Clock(), agentID: a.AgentID(), processDone: a.ProcessDone(),
 		dispatch: a.acceptNativeEvent, restoreSessions: a.restoreStream,
@@ -271,20 +272,20 @@ func (a *Agent) moveForkedSession(ctx context.Context, sessionID, targetDir stri
 // (openCodeSessionRuntime.effortSelection): a chosen level, Auto, or "" when
 // nobody chose an effort or the model lacks a default level. Start applies the
 // stored settings to a forked or resumed session through UpdateSettings, which
-// keeps the selection itself, so those sessions return "".
+// keeps the selection itself, so those sessions return "". A new session also
+// gets its permission rules in the create request, and the restore of a forked or
+// resumed session replaces them (restoreRunWithModeLocked).
 func (a *Agent) openRootSession(ctx context.Context, opts agent.Options) (openCodeSessionInfo, string, error) {
 	if err := opts.ValidateSessionSource(); err != nil {
 		return openCodeSessionInfo{}, "", err
 	}
-	rules := make([]openCodePermissionRule, 0, len(opts.AdditionalDirs))
-	for _, dir := range opts.AdditionalDirs {
-		// A literal wildcard would also grant access to sibling directories.
-		dir = filepath.ToSlash(dir)
-		if strings.ContainsAny(dir, "*?") {
-			return openCodeSessionInfo{}, "", errors.New("OpenCode cannot grant an additional directory containing a wildcard")
-		}
-		rules = append(rules, openCodePermissionRule{Action: "external_directory", Resource: strings.TrimSuffix(dir, "/") + "/*", Effect: "allow"})
+	grants, err := openCodeDirectoryGrants(opts.AdditionalDirs)
+	if err != nil {
+		return openCodeSessionInfo{}, "", err
 	}
+	a.Mu.Lock()
+	a.directoryGrants = grants
+	a.Mu.Unlock()
 	if forkID := opts.Session.ForkID(); forkID != "" {
 		info, err := a.rpc.forkSession(ctx, forkID)
 		if err != nil {
@@ -297,7 +298,7 @@ func (a *Agent) openRootSession(ctx context.Context, opts agent.Options) (openCo
 				return info, "", fmt.Errorf("move forked OpenCode session %q to %q: %w", info.ID, targetDir, err)
 			}
 		}
-		return info, "", a.rpc.setDirectoryGrants(ctx, info, rules)
+		return info, "", nil
 	}
 	if resumeID := opts.Session.ResumeID(); resumeID != "" {
 		info, err := a.rpc.session(ctx, resumeID)
@@ -312,9 +313,9 @@ func (a *Agent) openRootSession(ctx context.Context, opts agent.Options) (openCo
 				return info, "", err
 			}
 		}
-		return info, "", a.rpc.setDirectoryGrants(ctx, info, rules)
+		return info, "", nil
 	}
-	request := openCodeSessionCreate{Metadata: directoryMetadata(rules), Permissions: rules, Location: &openCodeLocation{Directory: opts.WorkingDir}}
+	request := openCodeSessionCreate{Location: &openCodeLocation{Directory: opts.WorkingDir}}
 	primary := opts.Get(agent.OptionIDPrimaryAgent)
 	if opts.NewSessionDefaultOptionIDs[agent.OptionIDPrimaryAgent] {
 		primary = ""
@@ -325,6 +326,7 @@ func (a *Agent) openRootSession(ctx context.Context, opts agent.Options) (openCo
 		}
 		request.Agent = primary
 	}
+	request.Permissions = replaceOwnRules(nil, a.ownPermissionRules(primary))
 	if model := opts.Model(); model != "" {
 		ref, found := a.catalog.modelRef(model)
 		if !found && !opts.NewSessionDefaultOptionIDs[agent.OptionIDModel] {

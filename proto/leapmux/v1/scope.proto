@@ -52,6 +52,8 @@ enum Scope {
   SCOPE_ACCOUNT_READ = 3;
   // Change the account's profile and preferences. Does NOT reach the
   // credential surface, which is SCOPE_NEVER for every app.
+  // The calls that end the account's own sessions hold it too, but their
+  // handlers admit only a session and the built-in control CLI.
   SCOPE_ACCOUNT_WRITE = 4;
 
   // --- Workspace -----------------------------------------------------------

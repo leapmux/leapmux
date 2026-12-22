@@ -454,11 +454,11 @@ func listWorkersOnlineMap(ctx context.Context, c *HubClient) (map[string]bool, e
 			return online, nil
 		}
 		if next == cursor {
-			return nil, errors.New("list workers: next-page cursor did not advance")
+			return nil, errors.New("list Workers: next-page cursor did not advance")
 		}
 		cursor = next
 	}
-	return nil, fmt.Errorf("list workers: pagination exceeded %d pages", localSshMaxListPages)
+	return nil, fmt.Errorf("list Workers: pagination exceeded %d pages", localSshMaxListPages)
 }
 
 // LocalSshManager runs sshworker.Supervisor locally inside the CLI process when
@@ -480,7 +480,7 @@ type LocalSshManager struct {
 // NewLocalSshManager constructs a local CLI SSH manager for client.
 func NewLocalSshManager(client *HubClient, store *LocalSshHostStore) (*LocalSshManager, error) {
 	if client == nil {
-		return nil, errors.New("hub client is required")
+		return nil, errors.New("the Hub client is required")
 	}
 	if store == nil {
 		var err error

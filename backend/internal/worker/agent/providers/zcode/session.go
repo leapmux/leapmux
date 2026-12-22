@@ -587,7 +587,7 @@ func (a *Agent) resetZCodeSessionCountersLocked() {
 	a.modeObserved = false
 	a.planEnabled = false
 	a.planObserved = false
-	a.pendingExitMode = ""
+	a.pendingExit = nil
 	a.lastUsageRowID = 0
 	a.pendingUsageSessionID = ""
 	a.fallbackUsageTurnSeq = 0

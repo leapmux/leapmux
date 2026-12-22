@@ -310,7 +310,7 @@ export const StringListControl: Component<StringListControlProps> = (props) => {
                     <IconButton
                       icon={ArrowUp}
                       class={styles.actionButton}
-                      title="Move up"
+                      title="Move Up"
                       state={i() === 0
                         ? IconButtonState.Disabled
                         : IconButtonState.Enabled}
@@ -319,7 +319,7 @@ export const StringListControl: Component<StringListControlProps> = (props) => {
                     <IconButton
                       icon={ArrowDown}
                       class={styles.actionButton}
-                      title="Move down"
+                      title="Move Down"
                       state={i() === currentValue().length - 1
                         ? IconButtonState.Disabled
                         : IconButtonState.Enabled}

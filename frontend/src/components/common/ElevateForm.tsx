@@ -209,7 +209,7 @@ export const ElevateForm: Component<{
               href={oauthReauthUrl(provider.id, props.oauthRedirect)}
               data-testid={`elevate-oauth-${provider.id}`}
             >
-              Verify with
+              Verify With
               {' '}
               {provider.name}
             </a>

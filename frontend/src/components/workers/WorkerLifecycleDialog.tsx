@@ -18,7 +18,7 @@ function route(target: WorkerLifecycleTarget) {
   if (target.ssh)
     return `SSH via ${target.ssh.gateway.info.name || target.ssh.gateway.id} · ${formatSshTargetSummary(target.ssh.entry.host)}`
   switch (target.info.launchKind) {
-    case Kind.DESKTOP: return target.desktop ? 'This device · Desktop Distributed' : 'Another Desktop device'
+    case Kind.DESKTOP: return target.desktop ? 'This device · LeapMux Desktop' : 'LeapMux Desktop on another device'
     case Kind.LOGIN: return 'Login service'
     case Kind.BOOT: return 'Boot service'
     case Kind.CONTAINER: return 'Worker container'
@@ -139,8 +139,8 @@ export const WorkerLifecycleDialog: Component<{ controller: WorkerLifecycleContr
         ? 'Stop result'
         : 'Restart result'
       default: return stop()
-        ? 'Stop worker'
-        : 'Restart worker'
+        ? 'Stop Worker'
+        : 'Restart Worker'
     }
   }
   const recoveryAction = () => phase() === 'auth' || phase() === 'key' || phase() === 'worker-key'
@@ -220,7 +220,7 @@ export const WorkerLifecycleDialog: Component<{ controller: WorkerLifecycleContr
                   All work on this Worker will stop, including new work. Agents and shells will end. Browser sessions and tunnels will close. You may lose unsaved work.
                 </div>
                 <Show when={target()?.desktop}>
-                  <strong>This turns off “Run local Worker on this device” for this Hub account. Desktop locks saved SSH credentials.</strong>
+                  <strong>This turns off “Run local Worker on this device” for this Hub account. LeapMux Desktop locks saved SSH credentials.</strong>
                 </Show>
                 <Show when={r().receipt.bridgeCount}>
                   <div>
@@ -244,8 +244,8 @@ export const WorkerLifecycleDialog: Component<{ controller: WorkerLifecycleContr
               <div>
                 <div class={styles.heading}>
                   {stop()
-                    ? 'To Start Again'
-                    : 'If It Does Not Reconnect'}
+                    ? 'To start again'
+                    : 'If it does not reconnect'}
                 </div>
                 {recovery(t())}
               </div>

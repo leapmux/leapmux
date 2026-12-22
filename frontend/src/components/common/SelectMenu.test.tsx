@@ -285,7 +285,7 @@ describe('SelectMenu', () => {
         headerTitle: 'Worker',
         onRefresh,
         refreshing: false,
-        refreshTitle: 'Refresh workers',
+        refreshTitle: 'Refresh Workers',
         refreshTestId: 'worker-refresh',
         value: 'a',
       })
@@ -319,13 +319,13 @@ describe('SelectMenu', () => {
       renderMenu({
         variant: 'chip',
         options: [],
-        loadingLabel: 'Loading workers…',
+        loadingLabel: 'Loading Workers…',
         onRefresh,
         refreshTestId: 'empty-chip-refresh',
       })
       expect(menuTrigger(MENU)).toBeEnabled()
       openMenu(MENU)
-      expect(within(screen.getByTestId(MENU)).getByText('Loading workers…')).toBeInTheDocument()
+      expect(within(screen.getByTestId(MENU)).getByText('Loading Workers…')).toBeInTheDocument()
       fireEvent.click(screen.getByTestId('empty-chip-refresh'))
       expect(onRefresh).toHaveBeenCalledOnce()
     })
@@ -1167,7 +1167,7 @@ describe('SelectMenuPanel', () => {
     const onChange = vi.fn()
     renderMenu({
       filter: true,
-      loadingLabel: 'Loading...',
+      loadingLabel: 'Loading…',
       onRefresh: vi.fn(),
       onChange,
     })

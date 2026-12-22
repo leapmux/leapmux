@@ -646,7 +646,7 @@ func TestCLI_RefusesAnAbsentConfigurationFile(t *testing.T) {
 	err := runRecover(t, "db", "version", "--config", filepath.Join(t.TempDir(), "typo.yaml"), "--data-dir", dir)
 	require.Error(t, err)
 	assert.Equal(t, cli.CodeUsage, cli.FromError(err).Code)
-	assert.Contains(t, err.Error(), "cannot read the configuration file")
+	assert.Contains(t, err.Error(), "cannot read the config file")
 	assert.NoDirExists(t, dir, "the refusal must not create the data directory")
 }
 
@@ -701,6 +701,36 @@ func TestCLI_DBMigrate_ToTheLatestVersion(t *testing.T) {
 	require.NoError(t, st.Close())
 
 	out, err := runRecoverOutput(t, "db", "migrate", "--to", strconv.FormatInt(latest, 10), "--data-dir", dir)
+	require.NoError(t, err)
+	assert.Contains(t, out, fmt.Sprintf("Migration complete. Current version: %d", latest))
+}
+
+// An older version deletes data, and version 0 deletes every table, so the
+// command changes nothing without --yes.
+func TestCLI_DBMigrate_RequiresYesForAnOlderVersion(t *testing.T) {
+	t.Parallel()
+	dir := setupTestDataDir(t)
+	st := openTestStore(t, dir)
+	latest := st.Migrator().LatestVersion()
+	require.NoError(t, st.Close())
+
+	err := runRecover(t, "db", "migrate", "--to", "0", "--data-dir", dir)
+	require.Error(t, err)
+	assert.Equal(t, cli.CodeUsage, cli.FromError(err).Code)
+	assert.Contains(t, err.Error(), fmt.Sprintf("from version %d to version 0", latest))
+	assert.Contains(t, err.Error(), "deletes every table")
+	assert.Contains(t, err.Error(), "--yes")
+
+	out, err := runRecoverOutput(t, "db", "version", "--data-dir", dir)
+	require.NoError(t, err)
+	assert.Contains(t, out, fmt.Sprintf("Current schema version: %d", latest), "a refusal must leave the schema as it is")
+
+	out, err = runRecoverOutput(t, "db", "migrate", "--to", "0", "--yes", "--data-dir", dir)
+	require.NoError(t, err)
+	assert.Contains(t, out, "Migration complete. Current version: 0")
+
+	// The way back up deletes nothing, so it needs no confirmation.
+	out, err = runRecoverOutput(t, "db", "migrate", "--to", strconv.FormatInt(latest, 10), "--data-dir", dir)
 	require.NoError(t, err)
 	assert.Contains(t, out, fmt.Sprintf("Migration complete. Current version: %d", latest))
 }

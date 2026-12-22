@@ -314,7 +314,7 @@ function resolveCardPaddings(popoverPadding: string): { oat: string, popover: st
 test.describe('agent info card', () => {
   /**
    * The card opens from two places -- the status bar's context-usage trigger and
-   * the `[+]` menu's "Agent info" item -- and shows the same rows in both. They
+   * the `[+]` menu's "Agent Info" item -- and shows the same rows in both. They
    * inset those rows differently for as long as each call site sets its own
    * padding, which is what this asserts against.
    */
@@ -494,7 +494,7 @@ test.describe('menu item appearance', () => {
  * Otherwise the outer popover closes immediately and makes every inner control inaccessible.
  * Only a browser can establish this behavior.
  *
- * The plus menu and Agent info card supply this pair for every agent without requiring model output.
+ * The plus menu and Agent Info card supply this pair for every agent without requiring model output.
  * The to-do popover contains the same nesting for a session goal.
  * codex/session-goal-set-and-clear.spec.ts tests that host after the model publishes its to-do list.
  * A previous model turn that returned prose left that nested view untested.
@@ -504,7 +504,7 @@ test.describe('nested popovers', () => {
     void authenticatedWorkspace
     await openAgentViaUI(page)
 
-    // One turn first. "Agent info" appears only once the agent HAS a session --
+    // One turn first. "Agent Info" appears only once the agent HAS a session --
     // `showInfoTrigger` reads `agentSessionId` -- and an agent that was opened
     // but never prompted has none.
     await sendScriptedTurn(page, modelScript)

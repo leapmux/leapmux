@@ -1,0 +1,250 @@
+---
+title: "Einstellungen"
+description: "Jede Einstellung im Dialog Preferences von LeapMux: was sie bewirkt, ihr Standardwert und ob sie für Ihr Konto oder nur auf einem Gerät gilt."
+type: docs
+weight: 1
+llms_full: false
+source_blob: a02f06580df67fd1e833a82aa34612622884eef6
+---
+
+Der Dialog **Preferences** enthält jede persönliche Einstellung von LeapMux. Diese Seite erklärt, wie Sie eine Einstellung ändern, und führt danach jede Einstellung mit ihrem Standardwert auf.
+
+## Preferences öffnen und eine Einstellung finden {#open-preferences-and-find-a-setting}
+
+1. Drücken Sie `⌘,` / `Ctrl+,`. Sie können auch oben links auf die Schaltfläche **Menu** (☰) klicken und **Preferences…** auswählen.
+2. Wählen Sie links eine Kategorie aus. Um alle Kategorien zu durchsuchen, drücken Sie `/` und geben Sie ein Wort ein, zum Beispiel `font`.
+3. Ändern Sie die Einstellung. LeapMux wendet die Änderung sofort an. Bei einem Formular mit einer eigenen Schaltfläche, zum Beispiel **Save Profile**, gilt die Änderung erst nach einem Klick auf diese Schaltfläche.
+
+{{< screenshot src="preferences-dialog" alt="Der Dialog Preferences mit dem Suchfeld und der Liste der Kategorien auf der linken Seite und den Einstellungen von Appearance auf der rechten Seite. Neben dem Namen jeder Einstellung befindet sich ein Menü Account default." caption="Das Menü neben jeder Einstellung zeigt, wo der Wert gilt." >}}
+
+## Überall denselben Wert oder auf diesem Gerät einen anderen Wert verwenden {#use-one-value-everywhere-or-another-value-on-this-device}
+
+LeapMux speichert die meisten Einstellungen an einem von zwei Orten. Die Tabellen unten zeigen den Ort in der Spalte „Gilt für“.
+
+- **Konto:** LeapMux speichert den Wert in Ihrem Konto. Er gilt in jedem Browser und in jeder Desktop-App, in denen Sie sich anmelden.
+- **Dieses Gerät:** LeapMux speichert den Wert in diesem Browser oder in dieser Installation von LeapMux Desktop. Kein anderes Gerät sieht ihn.
+
+Die letzten beiden Einstellungen unter [Nutzung (Usage)](#usage) sind anders. LeapMux speichert sie auf Ihren Rechnern, obwohl der Dialog **This device** neben ihnen zeigt.
+
+Sie können einer Einstellung des Kontos auf einem Gerät auch einen anderen Wert geben:
+
+1. Klicken Sie neben der Einstellung auf **Account default**.
+2. Wählen Sie **Override on This Device** aus.
+3. Ändern Sie den Wert.
+
+Die Einstellung zeigt nun **Overridden on this device**. Um wieder den Wert Ihres Kontos zu verwenden, klicken Sie unter der Einstellung auf **Reset**.
+
+Die Kategorien **Account**, **Apps** und **Keyboard Shortcuts** gelten immer für das ganze Konto. Für ein einzelnes Gerät können Sie darin keine abweichenden Werte festlegen.
+
+Wenn Sie die Websitedaten eines Browsers löschen, löschen Sie auch die Werte dieses Geräts. Die Werte Ihres Kontos bleiben erhalten.
+
+## Konto und Apps (Account, Apps) {#account-and-apps}
+
+**Account** enthält Ihr Profil, Ihre E-Mail-Adresse, Ihr Passwort und Ihre Passkeys. **Apps** führt die Programme auf, die Ihr Konto verwenden können. Beides erklärt die Seite [Konto und verbundene Apps](/docs/preferences/account/).
+
+## Darstellung (Appearance) {#appearance}
+
+| Einstellung | Gilt für | Standardwert | Wirkung |
+| --- | --- | --- | --- |
+| **Theme** | Konto | **Default**, **System** | Legt die Farben der App fest und ob die App hell oder dunkel ist oder Ihrem System folgt. |
+| **Terminal theme** | Konto | **Default (Dimidium)**, **Dark** | Legt die Farben von Terminals fest. **Match UI** folgt dem Farbschema der App. |
+| **Syntax theme** | Konto | **Match UI** | Legt die Farben von Code in Chats, Diffs und Dateien fest. |
+| **Diff view** | Konto | **Unified** | Zeigt einen Diff in einer Spalte (**Unified**) oder in zwei Spalten (**Side by side**), in einem Chat und in einem Datei-Tab, den Sie öffnen. Ein bereits geöffneter Datei-Tab behält sein Layout. |
+| **Custom UI fonts** | Konto | Aus | Verwendet Ihre eigenen Schriftarten für die App. |
+| **UI font stack** | Konto | Leer | Führt diese Schriftarten auf. Erscheint, wenn **Custom UI fonts** eingeschaltet ist. |
+| **Custom monospace fonts** | Konto | Aus | Verwendet Ihre eigenen Schriftarten für Terminals und Code. |
+| **Monospace font stack** | Konto | Leer | Führt diese Schriftarten auf. Erscheint, wenn **Custom monospace fonts** eingeschaltet ist. |
+
+LeapMux verwendet aus einer Liste die erste Schriftart, die auf Ihrem Gerät vorhanden ist. Ziehen Sie eine Schriftart, um ihren Platz in der Liste zu ändern, und doppelklicken Sie auf eine Schriftart, um ihren Namen zu bearbeiten. Eine Liste kann 32 Schriftarten enthalten.
+
+Nach Ihren Festbreitenschriften greift LeapMux auf seine mitgelieferte Schriftart **Hack NF** zurück. Die Symbole einer Nerd Font erscheinen deshalb ohne jede Einrichtung richtig.
+
+## Benachrichtigungen (Notifications) {#notifications}
+
+| Einstellung | Gilt für | Standardwert | Wirkung |
+| --- | --- | --- | --- |
+| **Turn-end sound** | Konto | **Ding dong** | Spielt einen Ton ab, wenn ein Agent einen Durchgang beendet, auf Ihre Antwort wartet oder sich beendet. |
+| **Turn-end volume** | Konto | 100 % | Legt die Lautstärke dieses Tons fest. |
+| **Desktop notifications** | Dieses Gerät | Aus | Zeigt Benachrichtigungen Ihres Betriebssystems. LeapMux bittet um die Berechtigung, wenn Sie die Einstellung einschalten. |
+
+LeapMux spielt den Ton nicht jedes Mal ab:
+
+- Nur das Fenster, das Sie zuletzt verwendet haben, spielt ihn ab. Ihre anderen Geräte bleiben stumm.
+- LeapMux spielt ihn höchstens einmal pro Minute ab.
+- Ein Durchgang, in dem der Agent kein Tool verwendet hat, löst keinen Ton aus. Ein Subagent oder ein untergeordneter Tab löst keinen Ton aus.
+
+Wenn **Desktop notifications** eingeschaltet ist, lösen zwei Dinge eine Benachrichtigung aus:
+
+- Ein Terminal-Alarm (OSC 9, 777 oder 99) löst eine aus, wenn dieses Terminal nicht auf dem Bildschirm zu sehen ist. Ein Signalton des Terminals (Bell) löst keine aus.
+- Der Befehl `leapmux notify` löst eine aus, während das LeapMux-Fenster ausgeblendet ist.
+
+Wenn die Einstellung ausgeschaltet ist, zeigt LeapMux diese Meldungen in seinem eigenen Fenster. LeapMux sendet keine Push-Benachrichtigungen. Ein Smartphone zeigt deshalb nichts an, solange LeapMux darauf geschlossen ist.
+
+## Chat und Composer (Chat & Composer) {#chat--composer}
+
+Der Composer ist das Nachrichtenfeld unter einem Chat.
+
+| Einstellung | Gilt für | Standardwert | Wirkung |
+| --- | --- | --- | --- |
+| **Expand agent thoughts** | Konto | Ein | Zeigt den Denkprozess eines Agents aufgeklappt statt eingeklappt. |
+| **Show hidden messages** | Konto | Aus | Zeigt die internen Nachrichten, die LeapMux normalerweise ausblendet. |
+| **Enter key behavior** | Dieses Gerät | `⌘Enter` / `Ctrl+Enter` sendet | Legt fest, welche Taste eine Nachricht sendet. |
+| **Send and steer** | Konto | Ein | Sendet eine Nachricht in den laufenden Durchgang statt in die Warteschlange. |
+| **Composer status bar** | Konto | Ein | Zeigt den Branch, das Modell, den Denkaufwand und den Modus unter dem Composer. |
+
+Die Seite [Tastenkürzel](/docs/preferences/keyboard-shortcuts/#send-a-message) zeigt für jede Auswahl, was jede Taste bewirkt.
+
+Sie können diese Einstellungen auch dort ändern, wo Sie sie verwenden:
+
+- **Expand Agent Thoughts** und **Show Hidden Messages** befinden sich in der Tab-Leiste. Klicken Sie auf den Pfeil neben den Schaltflächen für neue Tabs (**More Options**) und sehen Sie unter **Advanced** nach.
+- Die anderen drei befinden sich im Menü **+** des Composers. Dort heißt **Enter key behavior** unter macOS **Send with ⌘⏎** und unter Windows und Linux **Send with Ctrl+⏎**, und **Composer status bar** heißt **Show Status Bar**.
+
+## Entwicklertools (Developer Tools) {#developer-tools}
+
+Diese Kategorie installiert zwei Dinge auf jedem Ihrer Rechner:
+
+- **Terminal:** der Befehl `leapmux` und die Shell-Vervollständigung, für Ihre eigenen Terminals. Die Terminals in LeapMux haben den Befehl auch ohne diesen Schalter.
+- **Coding agents:** die [Agent Skills](/docs/cli/agent-skills/), die Ihren Agents die Verwendung von LeapMux beibringen. Sie funktionieren in LeapMux-Tabs und in Ihren eigenen Terminals.
+
+Ein Punkt neben **Developer Tools** bedeutet, dass auf einem Rechner etwas repariert werden muss. Öffnen Sie die Kategorie, um es zu sehen. Die Seite [Entwicklertools einrichten](/docs/cli/developer-tools/) erklärt die Einrichtung und die Reparaturen.
+
+## Terminal {#terminal}
+
+| Einstellung | Gilt für | Standardwert | Wirkung |
+| --- | --- | --- | --- |
+| **Terminal font size** | Konto | 14 px | Legt die Textgröße aller Terminals fest, von 6 bis 100 px. |
+| **Terminal background opacity** | Konto | 0,9 | Legt fest, wie stark der Hintergrund deckt, von 0,05 bis 1. Der Text bleibt deckend. |
+| **Quake terminal position** | Konto | **Top** | Legt den Rand fest, von dem aus sich das Quake-Terminal öffnet. |
+| **Quake terminal size** | Konto | 65 % | Legt fest, wie viel des mittleren Bereichs das Quake-Terminal bedeckt, von 20 % bis 100 %. |
+| **Quake terminal animation** | Konto | 200 ms | Legt fest, wie lange das Öffnen oder Schließen dauert, von 0 bis 2000 ms. |
+| **Terminal renderer** | Dieses Gerät | **Auto** | Legt fest, wie die App den Text von Terminals zeichnet: mit dem Grafikprozessor (**WebGL**) oder als Text der Seite (**DOM**). |
+
+Das [Quake-Terminal](/docs/workspace/terminals/) ist die Shell, die Sie mit ``⌃` `` / ``Ctrl+` `` über einem beliebigen Tab öffnen und schließen. Es öffnet sich ohne Animation, wenn Ihr System reduzierte Bewegung verlangt.
+
+**Auto** verwendet WebGL, außer in LeapMux Desktop unter Linux, wo es DOM verwendet. Eine Änderung gilt für ein Terminal ab dem Zeitpunkt, an dem es geöffnet wird. Laden Sie die Seite neu, um die offenen Terminals zu ändern.
+
+## Desktop {#desktop}
+
+Diese Kategorie erscheint nur in LeapMux Desktop.
+
+| Einstellung | Gilt für | Standardwert | Wirkung |
+| --- | --- | --- | --- |
+| **Menu bar icon** (macOS), **Tray icon** (Windows und Linux) | Konto | Aus | Zeigt ein Symbol und hält LeapMux verfügbar, wenn kein Fenster geöffnet ist. |
+| **When you close the window** | Konto | **Hide to the menu bar** oder **Hide to the tray** | Blendet das Fenster aus oder beendet LeapMux. Erscheint, wenn das Symbol eingeschaltet ist. |
+| **When you minimize the window** | Konto | **Keep in the Dock** oder **Keep in the taskbar** | Legt fest, wohin das Fenster verschwindet. Erscheint, wenn das Symbol eingeschaltet ist. |
+| **Start at login** | Konto | Aus | Startet LeapMux, wenn Sie sich am Computer anmelden. |
+| **Window at login** | Konto | **Show the window** | Zeigt das Fenster bei diesem Start oder blendet es aus. Ohne das Symbol startet ein ausgeblendetes Fenster minimiert. Erscheint, wenn **Start at login** eingeschaltet ist. |
+| **Run local Worker on this device** | Dieses Gerät | Aus | Führt Agents und Terminals auf diesem Computer aus, während Sie einen entfernten Hub verwenden. Erscheint nur im Distributed-Modus. |
+| **Interactive SSH authentication** | Dieses Gerät | Ein | Erlaubt LeapMux, nach Passphrasen, Passwörtern und Sicherheitsschlüsseln zu fragen. |
+
+{{< callout type="warning" >}}
+Solange das Symbol ausgeschaltet ist, beenden Sie LeapMux, wenn Sie das Fenster schließen. Die Agents und Terminals, die LeapMux Desktop auf diesem Computer ausführt, stoppen dann. Siehe [Was stoppt und was weiterläuft](/docs/machines/keep-agents-running/).
+{{< /callout >}}
+
+### Agents auf diesem Computer ausführen, während Sie einen entfernten Hub verwenden {#run-agents-on-this-computer-while-you-use-a-remote-hub}
+
+Ein Worker ist das Programm, das Ihre Agents und Terminals auf einem Rechner ausführt. Im Distributed-Modus verbindet sich LeapMux Desktop mit einem Hub auf einem anderen Rechner und führt selbst keine Agents aus. So verwenden Sie auch diesen Computer:
+
+1. Öffnen Sie **Preferences → Desktop**.
+2. Schalten Sie **Run local Worker on this device** ein.
+3. Klicken Sie unter macOS auf **Open Settings**, wenn LeapMux um Festplattenvollzugriff (Full Disk Access) bittet, und gewähren Sie ihn. LeapMux benötigt ihn, um geschützte Ordner zu lesen. Beenden Sie dann LeapMux Desktop und öffnen Sie es wieder.
+
+Der Status neben dem Schalter zeigt an, wenn der Worker verbunden ist. Dieser Computer erscheint dann im Abschnitt **Workers** der Seitenleiste.
+
+Der lokale Worker stoppt, wenn Sie den Schalter ausschalten, sich von LeapMux abmelden, den Modus wechseln oder LeapMux Desktop beenden. LeapMux fragt vorher nach, wenn ein Agent oder ein Terminal noch arbeitet. Auch **Stop Worker…** im Menü des Workers schaltet den Schalter aus.
+
+### Festlegen, wie lange LeapMux einen SSH-Schlüssel entsperrt lässt {#choose-how-long-leapmux-keeps-an-ssh-key-unlocked}
+
+Diese Einstellungen gehören zu **Interactive SSH authentication**. Sie gelten, wenn Sie von diesem Computer aus [einen Rechner über SSH hinzufügen](/docs/machines/ssh-hosts/).
+
+| Einstellung | Gilt für | Standardwert | Wirkung |
+| --- | --- | --- | --- |
+| **Idle timeout** | Dieses Gerät | 4 Stunden | Sperrt einen Schlüssel, den so lange kein verbundener Rechner verwendet hat. Zur Auswahl stehen 15 Minuten, 1 Stunde, 4 Stunden oder bis zum Beenden. |
+| **Maximum key lifetime** | Dieses Gerät | 12 Stunden | Sperrt einen Schlüssel nach dieser Zeit, auch wenn ein Rechner ihn verwendet. Zur Auswahl stehen 4, 8 oder 12 Stunden oder bis zum Beenden. |
+| **Lock on sleep or screen lock** | Dieses Gerät | Aus | Sperrt alle Schlüssel, wenn der Computer in den Ruhezustand wechselt oder sein Bildschirm gesperrt wird. |
+
+Dieselben Regeln gelten für ein Passwort, das Sie eingegeben haben. Ein verbundener Rechner bleibt verbunden, wenn sein Schlüssel gesperrt wird, und LeapMux fragt bei der nächsten Verbindung erneut.
+
+**Lock Now** sperrt alle Schlüssel sofort. Ein Passwort, das Sie im Passwortspeicher Ihres Betriebssystems gespeichert haben, bleibt erhalten.
+
+Für die Dialoge, in denen LeapMux nach einer Passphrase oder einem Passwort fragt, ist OpenSSH 8.5 oder neuer erforderlich. **Diagnostics** zeigt die Version, die LeapMux gefunden hat.
+
+## Dateien und Anwendungen (Files & Applications) {#files--applications}
+
+| Einstellung | Gilt für | Standardwert | Wirkung |
+| --- | --- | --- | --- |
+| **Preferred application** | Dieses Gerät | Leer | Legt den Editor oder Dateimanager fest, der Ihre Ordner öffnet. Nur in LeapMux Desktop. |
+| **Reveal after download** | Dieses Gerät | Ein | Zeigt eine heruntergeladene Datei in Ihrem Dateimanager. Nur in LeapMux Desktop. |
+| **Hidden files in directory picker** | Konto | Ein | Zeigt Dateien, deren Name mit einem Punkt beginnt, wenn Sie einen Ordner auswählen. |
+
+### Einen Ordner in Ihrem Editor öffnen {#open-a-folder-in-your-editor}
+
+1. Klicken Sie in der Titelleiste auf **Open In…**.
+2. Wählen Sie eine Anwendung aus. LeapMux öffnet darin den Ordner des aktuellen Tabs und merkt sich Ihre Auswahl als **Preferred application**.
+
+Von nun an zeigt die Schaltfläche den Namen dieser Anwendung. Klicken Sie darauf oder drücken Sie `⇧⌘E` / `Ctrl+Shift+E`, um den Ordner des aktuellen Tabs zu öffnen.
+
+- Um eine andere Anwendung zu verwenden, klicken Sie auf den Pfeil neben der Schaltfläche und wählen Sie eine aus.
+- Nachdem Sie eine Anwendung installiert haben, klicken Sie im selben Menü auf **Refresh App List**.
+- Wenn Sie das Tastenkürzel drücken, bevor Sie eine Anwendung ausgewählt haben, verwendet LeapMux den ersten Editor, den es findet.
+- Das Feld **Preferred application** erwartet eine ID, zum Beispiel `vscode`.
+
+Der Tab muss auf diesem Computer laufen. LeapMux Desktop kann keinen Ordner eines anderen Rechners öffnen.
+
+## Nutzung (Usage) {#usage}
+
+Diese Einstellungen steuern den Abschnitt **Usage** der Seitenleiste und den Tab „Usage“. Die Seite [Nutzung und Limits](/docs/agents/usage/) erklärt die Zahlen.
+
+| Einstellung | Gilt für | Standardwert | Wirkung |
+| --- | --- | --- | --- |
+| **Usage section in the sidebar** | Dieses Gerät | Ein | Zeigt den Abschnitt **Usage** in der Seitenleiste. |
+| **Quota pace mode** | Dieses Gerät | **Workday (Mon–Fri)** | Vergleicht Ihren Verbrauch eines Limits mit einem gleichmäßigen Tempo über die Arbeitstage oder über alle Tage. |
+| **Redact account identifiers** | Dieses Gerät | Aus | Blendet E-Mail-Adressen, Organisationen und Ordnernamen in den Ansichten und Exporten von „Usage“ aus. |
+| **Worker history retention & local CLI scanning** | Einen Rechner | 92 Tage, kein Einlesen | Legt fest, wie lange ein Rechner seinen Nutzungsverlauf aufbewahrt und von welchen Agents er den Verlauf liest. |
+| **Model pricing overrides** | Ihre Rechner, die online sind | Keine | Legt Ihren eigenen Preis für ein Modell fest, in USD pro Million Tokens, oder verwendet den Preis eines anderen Modells. |
+
+So ändern Sie die Einstellungen für den Verlauf eines Rechners:
+
+1. Wählen Sie den Rechner aus.
+2. Geben Sie die Anzahl der Tage ein. `0` bewahrt den Verlauf unbegrenzt auf.
+3. Wählen Sie die Agents aus, deren eigenen Verlauf LeapMux lesen darf. LeapMux zählt dann auch die Arbeit, die Sie außerhalb von LeapMux erledigt haben.
+4. Klicken Sie auf **Save Worker**. Um überall dieselben Werte zu verwenden, klicken Sie stattdessen auf **Apply to All Online Workers**.
+
+Ein Rechner, der offline ist, erhält die Änderung nicht. LeapMux teilt Ihnen mit, welche Rechner es übersprungen hat.
+
+## Tastenkürzel (Keyboard Shortcuts) {#keyboard-shortcuts}
+
+Diese Kategorie ändert die Tasten der Befehle in LeapMux. Die Standardtasten und die Schritte finden Sie auf der Seite [Tastenkürzel](/docs/preferences/keyboard-shortcuts/).
+
+## Erweitert (Advanced) {#advanced}
+
+| Einstellung | Gilt für | Standardwert | Wirkung |
+| --- | --- | --- | --- |
+| **Debug logging** | Konto | Aus | Schreibt ausführliche Meldungen in die Konsole des Browsers oder von LeapMux Desktop. |
+| **Trusted Worker keys** | Dieses Gerät | Leer | Führt die Rechner auf, deren Schlüsseln dieses Gerät vertraut, mit dem SHA-256-Wert jedes Schlüssels. |
+| **Reset all browser overrides** | Dieses Gerät | Keiner | Entfernt Ihre abweichenden Werte auf diesem Gerät und setzt die Einstellungen dieses Browsers oder dieser App auf ihre Standardwerte zurück. |
+
+Entfernen Sie einen Schlüssel nur dann aus **Trusted Worker keys**, wenn Sie wissen, warum er sich geändert hat. Siehe [Ihre Rechner (Worker)](/docs/machines/workers/).
+
+**Reset Overrides** ändert diese Werte nicht:
+
+- Die Werte Ihres Kontos
+- Ihre vertrauenswürdigen Schlüssel
+- **Run local Worker on this device** und **Interactive SSH authentication** in LeapMux Desktop
+- Die Werte, die LeapMux auf Ihren Rechnern speichert
+
+## Verwaltung (Administration) {#administration}
+
+Die Kategorien unter **Administration** ändern den Hub, also den Serverteil von LeapMux, für alle Personen, die ihn verwenden. Nur ein Administrator sieht sie.
+
+- **LeapMux Desktop im Solo-Modus:** Sie sind der Administrator, und die Kategorien sind immer entsperrt.
+- **Ein Webbrowser oder ein Hub auf einem anderen Rechner:** Klicken Sie auf **Unlock Administration…** und bestätigen Sie Ihre Identität. LeapMux sperrt die Kategorien wieder, wenn diese Bestätigung abläuft. Mit `leapmux up` sind Sie der Administrator.
+
+Welche Kategorie Sie benötigen, hängt von Ihrer Aufgabe ab:
+
+- Um LeapMux auf Ihrem Smartphone zu öffnen, benötigen Sie nur **Network Access**. Siehe [Ein Smartphone oder einen anderen Computer verwenden](/docs/machines/phone-and-other-devices/).
+- Für alle anderen Kategorien siehe [Konfiguration](/docs/self-hosting/configuration/).
+
+## Eine Einstellung über ein Skript ändern {#change-a-setting-from-a-script}
+
+`leapmux settings list` gibt die Einstellungen Ihres Kontos aus. `leapmux settings set <key> <value>` ändert eine davon. Die [Befehlsreferenz](/docs/reference/commands/auth-and-session/) führt diese Befehle auf. Für eine Einstellung, die nur für dieses Gerät gilt, gibt es keinen Befehl.

@@ -7,7 +7,7 @@ import { stampBranchOnRepo } from './stampBranchOnTabs'
 const log = createLogger('handleBranchChanged')
 
 /**
- * What has to happen after a Change branch / Delete branch succeeds.
+ * What has to happen after a Change Branch / Delete Branch succeeds.
  *
  *   1. Stamp the new branch label on the repo-keyed store.
  *   2. Refresh diff stats for the affected repo via the store refresh path

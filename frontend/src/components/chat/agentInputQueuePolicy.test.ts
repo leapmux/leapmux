@@ -105,6 +105,23 @@ describe('queueAdvanceAction', () => {
     ])).toEqual({ action: 'preempt', item: head })
   })
 
+  // The waiting row offers no second Preempt, and a preemption for the next row
+  // would take its place. The Worker's Advance does nothing then either.
+  it('takes no action while a preemption waits for a compaction', () => {
+    expect(queueAdvanceAction(QueuedInputDispatch.PREEMPT, [
+      item('waiting', { preemptsAfterCompaction: true }),
+      item('later', { canPreempt: true }),
+    ])).toBeUndefined()
+  })
+
+  it('still steers a row while a preemption from the CLI waits for a compaction', () => {
+    const later = item('later', { canSteer: true })
+    expect(queueAdvanceAction(QueuedInputDispatch.STEER, [
+      item('waiting', { preemptsAfterCompaction: true }),
+      later,
+    ])).toEqual({ action: 'steer', item: later })
+  })
+
   // The Worker's Advance would act on that first row, which the Worker
   // already delivers, so the chord takes no action rather than a different one.
   it('takes no action when the Worker delivers the first row that the Worker admits now', () => {
@@ -171,6 +188,7 @@ describe('mayHoldBackQueueRow', () => {
     for (const pauseReason of [
       AgentInputQueuePauseReason.MANUAL,
       AgentInputQueuePauseReason.INTERRUPTED,
+      AgentInputQueuePauseReason.WORKER_RESTARTED,
       AgentInputQueuePauseReason.AGENT_STOPPED,
       AgentInputQueuePauseReason.DELIVERY_FAILED,
     ])

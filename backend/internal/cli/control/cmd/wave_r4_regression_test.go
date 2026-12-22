@@ -150,7 +150,7 @@ func TestTabClose_WorktreeDiscardFailureAndBatchRenderText(t *testing.T) {
 	batch := tabCloseBatchResult{Closed: []*tabCloseResult{r}}
 	require.NoError(t, batch.RenderText(&buf))
 	assert.Contains(t, buf.String(), "closed agent tab-1 [partial_failure]")
-	assert.Contains(t, buf.String(), "warning: worker teardown error: worker disconnected")
+	assert.Contains(t, buf.String(), "warning: Worker teardown error: worker disconnected")
 }
 
 func TestTerminalChunkSanitizer_HandlesSplitSequences(t *testing.T) {

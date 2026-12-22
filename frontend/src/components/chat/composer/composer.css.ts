@@ -158,7 +158,7 @@ export const subPopover = style({
   minWidth: '200px',
 })
 
-// The `[+]` menu's "Agent info" submenu has no style here. Its content is a card
+// The `[+]` menu's "Agent Info" submenu has no style here. Its content is a card
 // of labelled rows rather than a list of menu items, so it uses the shared
 // `popoverCard` class from `~/styles/popover.css.ts` -- the same one the status
 // bar's copy of that card uses, which is what keeps the two insets equal.

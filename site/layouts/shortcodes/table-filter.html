@@ -5,7 +5,7 @@
       {{< table-filter placeholder="Filter shortcuts by action, key, or section..." >}}
       {{< table-filter placeholder="Filter keys..." scope="#config-tables" >}}
 */ -}}
-{{- $placeholder := .Get "placeholder" | default "Filter table rows..." -}}
+{{- $placeholder := .Get "placeholder" | default (partial "t.html" "Filter table rows...") -}}
 {{- $label := .Get "label" | default $placeholder -}}
 {{- $scope := .Get "scope" | default "" -}}
 {{- $param := .Get "param" | default "" -}}
@@ -20,9 +20,9 @@
       autocomplete="off"
       spellcheck="false"
     />
-    <button type="button" class="lm-table-filter-clear" hidden>Clear</button>
+    <button type="button" class="lm-table-filter-clear" hidden>{{ partial "t.html" "Clear" }}</button>
     <span class="lm-table-filter-count" aria-live="polite"></span>
   </div>
-  <div class="lm-table-filter-pills" role="group" aria-label="Filter by section"></div>
-  <p class="lm-table-filter-empty" hidden>No matching rows.</p>
+  <div class="lm-table-filter-pills" role="group" aria-label="{{ partial "t.html" "Filter by section" }}"></div>
+  <p class="lm-table-filter-empty" hidden>{{ partial "t.html" "No matching rows." }}</p>
 </div>

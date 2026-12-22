@@ -786,7 +786,6 @@ func (a *Agent) persistClaudeRootFrame(sequence agent.TranscriptSequence, frame 
 		if live {
 			a.settleToolControls(env.ContentBlocks())
 			a.persistClaudeHandbackResult(env)
-			a.detectPlanModeFromToolResult(env)
 		}
 		claudeForEachToolResultID(env, func(id string) {
 			a.openTools.completeNative("", id)

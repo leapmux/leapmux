@@ -1,0 +1,177 @@
+---
+title: "Criptografia e dados"
+description: "Quais dados o LeapMux armazena no Hub, em um Worker e no navegador, o que ele criptografa, como proteger o arquivo de chaves e como rotacionar as chaves."
+type: docs
+weight: 4
+source_blob: 8f602b3e484ded4b0d43eef4475c84bf2c48bb31
+---
+
+Esta página lista os dados que o LeapMux armazena em disco, informa como cada parte é protegida e mostra como trocar as chaves de um Hub. Para os dados em trânsito pelo Hub, consulte [Modelo de confiança](/docs/security/trust-model/).
+
+## Onde os dados são armazenados {#where-data-is-stored}
+
+### No Hub {#on-the-hub}
+
+O Hub armazena os próprios dados em um único banco de dados. Por padrão, é o arquivo `hub.db` no diretório de dados do Hub. O Hub criptografa uma parte dos dados. A chave fica em um arquivo separado, `encryption.key`. Portanto, a criptografia ajuda quando alguém copia apenas o banco de dados. Ela não ajuda quando alguém copia o diretório de dados completo.
+
+**Criptografados com `encryption.key`:**
+
+- Hashes de senhas, chaves públicas das chaves de acesso e preferências das contas
+- O endereço IP e o navegador de cada sessão
+- Títulos dos workspaces e o histórico de alterações do layout
+- Provedores de login com os respectivos segredos do cliente e aplicativos registrados
+- Os nomes e as permissões das credenciais de aplicativos
+- Todas as configurações do Hub
+
+O Hub aplica o Argon2id a uma senha e, em seguida, criptografa o hash resultante.
+
+**Armazenados somente como digest,** portanto ninguém consegue recuperar o segredo. O digest é um HMAC-SHA256 com o pepper de `encryption.key`:
+
+- Segredos de sessão, credenciais de aplicativos, tokens de delegação e códigos de autorização
+- Credenciais de Workers e chaves de registro
+- Segredos de aplicativos Confidential
+
+**Não criptografados,** porque o Hub pesquisa, ordena ou verifica estes valores:
+
+- Nomes de usuário, nomes de exibição, endereços de e-mail e identidades em provedores vinculados
+- IDs, horários, contadores e chaves públicas de Workers
+- O layout atual: o tipo, o Worker e o lugar de cada aba, a visualização das abas de arquivo e de artifact, e o tamanho dos tiles e das janelas
+
+Os códigos de dispositivo e os logins não concluídos existem somente na memória, e uma reinicialização do Hub os encerra.
+
+Dois segredos que funcionam uma única vez têm um digest sem o pepper (SHA-256): o link de recuperação de conta e uma chave de registro que um Worker já usou. Os dois são valores aleatórios longos.
+
+### Em um Worker {#on-a-worker}
+
+| Dados | Arquivo | Proteção |
+| --- | --- | --- |
+| Conversas, saída dos terminais, artifacts, registros de worktrees, uso e a lista de máquinas SSH | `worker.db` no diretório de dados | Não criptografado. Somente a conta do Worker pode ler o arquivo (modo `0600`). |
+| A chave do Worker e a credencial dele no Hub | `credentials.json` no diretório de dados | Não criptografado, modo `0600`. Trate-o como uma senha. |
+| Os mesmos segredos, enquanto um registro não está concluído | `pending-registration.json` no diretório de estado | Não criptografado, modo `0600`. O LeapMux exclui o arquivo quando o registro é concluído ou quando o Hub recusa a chave. |
+
+As conversas e a saída dos terminais podem conter código-fonte e senhas. Ative a criptografia de disco do sistema operacional em todos os Workers.
+
+Uma máquina em que o LeapMux iniciou um Worker por SSH armazena os mesmos arquivos em `~/.local/share/leapmux/ssh-worker/`. A lista de máquinas SSH contém endereços, opções e os caminhos dos arquivos de chave SSH. Ela nunca contém uma chave privada, uma frase secreta ou uma senha.
+
+### No seu computador {#on-your-computer}
+
+| Dados | Local | Proteção |
+| --- | --- | --- |
+| O login do comando `leapmux` | Um arquivo para cada Hub no [diretório de estado do comando](/docs/reference/cli-reference/) | Não criptografado, modo `0600`. Trate-o como uma senha. |
+| As senhas e frases secretas de SSH que você optou por salvar no LeapMux Desktop | O repositório de senhas do sistema operacional: Chaves do macOS (Keychain), Gerenciador de Credenciais do Windows (Credential Manager) ou Secret Service no Linux | Protegidas pelo sistema operacional. Sem um repositório desse tipo, o LeapMux não salva nada. |
+| As máquinas SSH que o comando `leapmux` usa sem um Hub | `ssh-hosts.json` no [diretório de configuração do comando](/docs/reference/cli-reference/) | Não criptografado, modo `0600`. Ele não contém nenhuma chave e nenhuma senha. |
+| As configurações do LeapMux Desktop e um índice das senhas SSH salvas | Dois arquivos JSON com modo `0600` | Não criptografados. Eles não contêm nenhuma senha nem o texto de nenhuma pergunta do SSH. |
+| Os [arquivos de log do LeapMux Desktop](/docs/troubleshooting/desktop-app/#where-the-log-of-leapmux-desktop-is) | A pasta `desktop/logs` na [pasta de estado](/docs/reference/cli-reference/#files-and-directories) | Não criptografados, modo `0600`. O LeapMux não grava neles nenhuma senha, nenhum token e nenhum texto de chat. |
+
+### No navegador {#in-the-browser}
+
+O seu navegador e o LeapMux Desktop mantêm dados para que o aplicativo abra rapidamente. Esses dados não são criptografados, e fazer logout não os exclui.
+
+| Dados | Por quanto tempo permanecem sem uso |
+| --- | --- |
+| Mensagens e código que você visualizou | 7 dias. Essa parte não é separada por conta. |
+| Mensagens que você escreveu, mas não enviou | 7 dias |
+| Títulos das abas, abas fechadas, nomes dos Workers, pastas que você abriu e números de uso | 30 dias |
+| As chaves dos seus Workers e as configurações deste navegador | 1 ano |
+
+O LeapMux exclui as entradas antigas quando você o abre, portanto não consegue excluí-las no prazo em um navegador que você nunca mais abre. Antes de entregar um computador compartilhado a outra pessoa, limpe os dados do site do Hub no navegador. No caso do LeapMux Desktop, exclua as pastas da janela dele, que a seção [Remover](/docs/getting-started/installation/#remove) lista.
+
+## O arquivo de chaves do Hub {#the-key-file-of-the-hub}
+
+`encryption.key` é um arquivo de texto com dois tipos de segredo:
+
+- **Chaves de criptografia,** cada uma com um número de versão. O Hub criptografa os dados novos com a versão mais alta. Ele mantém as versões mais antigas para ler os dados mais antigos.
+- **O pepper,** um único segredo para todos os digests de credenciais.
+
+```text
+1:<key 1, in Base64>
+2:<key 2, in Base64>
+# HMAC pepper for Hub credential digests (regenerate via: leapmux recover encryption-key rotate-pepper)
+pepper:<pepper, in Base64>
+```
+
+O Hub cria o arquivo na primeira inicialização, no próprio diretório de dados, com modo `0600`. Nos modos Solo e dev, esse é o diretório `hub/` dentro do diretório de dados. Para armazenar o arquivo em outro local, defina `encryption_key_path` no arquivo de configuração. A variável de ambiente `LEAPMUX_HUB_ENCRYPTION_KEY_PATH` e, no caso de `leapmux daemon hub`, a opção `--encryption-key-path` têm o mesmo efeito. Prefira o arquivo de configuração: os [comandos de recuperação](/docs/self-hosting/recover/) o leem e não têm essa opção.
+
+{{< callout type="warning" >}}
+Quem tem `encryption.key` e o banco de dados pode ler tudo o que o Hub criptografa. Quem perde `encryption.key` perde esses dados permanentemente. Armazene uma cópia dos dois, juntos, em um local seguro. A página [Atualizar, fazer backup e remover](/docs/self-hosting/upgrade-backup-remove/) apresenta os comandos.
+{{< /callout >}}
+
+O LeapMux criptografa com XChaCha20-Poly1305. Cada valor criptografado é vinculado à tabela, à coluna e à linha dele, portanto ninguém pode movê-lo para outro lugar do banco de dados sem que isso seja detectado.
+
+## Rotacionar a chave de criptografia {#rotate-the-encryption-key}
+
+Rotacione a chave quando as suas regras de segurança exigirem ou quando uma pessoa que podia ler o arquivo deixar a organização. Os usuários percebem apenas as duas reinicializações curtas: as sessões, os Workers e as credenciais continuam funcionando. A chave antiga ainda pode ler todas as cópias do banco de dados anteriores à rotação.
+
+Rode os comandos no host do Hub com a conta que roda o Hub. A seção [Selecionar o Hub](/docs/self-hosting/recover/#select-the-hub) mostra se você precisa adicionar `--config` ou `--data-dir` a cada comando `leapmux recover`. No modo Solo, você sempre adiciona `--data-dir` e reinicia com `leapmux daemon solo restart`, ou encerra o LeapMux Desktop e o abre novamente.
+
+{{% steps %}}
+
+### Gerar uma nova versão ativa da chave {#generate-a-new-active-key-version}
+
+```bash
+leapmux recover encryption-key rotate
+```
+
+O comando exibe o número da nova versão, por exemplo, `Added encryption key version 2.`
+
+### Reiniciar o Hub {#restart-the-hub}
+
+```bash
+leapmux daemon hub restart
+```
+
+O Hub lê o arquivo de chaves somente na inicialização. Não pule esta etapa. Se você executar a próxima etapa antes desta, o Hub em execução não conseguirá ler os dados que a próxima etapa grava, e as solicitações falharão até que você o reinicie.
+
+### Criptografar novamente as linhas persistentes existentes {#re-encrypt-existing-persistent-rows}
+
+```bash
+leapmux recover encryption-key reencrypt
+```
+
+O comando transfere todos os dados das versões mais antigas para a nova. Se ele for interrompido no meio, rode-o novamente. Ele continua com o restante.
+
+### Remover a versão descontinuada da chave (opcional) {#remove-the-retired-key-version-optional}
+
+```bash
+leapmux recover encryption-key remove 1
+leapmux daemon hub restart
+```
+
+O comando se recusa a remover uma versão que ainda protege dados. Um backup mais antigo ainda precisa da chave antiga, portanto mantenha o `encryption.key` desse backup junto ao banco de dados dele.
+
+{{% /steps %}}
+
+## Encerrar todas as credenciais de uma vez {#end-every-credential-at-once}
+
+Rotacione o pepper quando houver a possibilidade de alguém ter copiado `encryption.key` ou o banco de dados. Todos os digests se tornam inválidos, portanto todas as credenciais são encerradas.
+
+{{< callout type="warning" >}}
+Não é possível desfazer esta ação. Após a reinicialização, o login de todos os navegadores é encerrado, todos os Workers são recusados e todas as credenciais de aplicativos, todos os tokens de delegação, todos os segredos de aplicativos e todas as chaves de registro perdem a validade.
+{{< /callout >}}
+
+```bash
+leapmux recover encryption-key rotate-pepper --yes
+leapmux daemon hub restart
+```
+
+Depois, restabeleça tudo:
+
+1. Faça login novamente, no navegador e com `leapmux auth login`, e peça aos seus usuários que façam o mesmo. As senhas e as chaves de acesso continuam funcionando.
+2. Registre cada Worker novamente. Remova a entrada antiga dele com `leapmux admin worker deregister <worker>` e pare o Worker. Exclua `credentials.json` na máquina dele e [registre-o com uma nova chave](/docs/machines/outbound-worker/). Ele recebe um novo ID. O Worker do modo Solo e do LeapMux Desktop faz isso por conta própria.
+3. Emita novos tokens para os seus scripts com [`leapmux admin api-token issue`](/docs/self-hosting/admin-cli/#issue-a-token-for-a-script).
+4. Registre cada aplicativo Confidential novamente, porque o segredo dele é inválido.
+
+Se houver a possibilidade de alguém ter copiado o arquivo de chaves, também [rotacione a chave de criptografia](#rotate-the-encryption-key). Um novo pepper não altera o que a chave de criptografia antiga pode ler.
+
+## Se você perdeu o arquivo de chaves {#if-you-lost-the-key-file}
+
+O Hub nunca inicia com uma chave ausente ou incorreta quando o banco de dados dele já contém dados criptografados. Ele também nunca cria um novo arquivo de chaves para um banco de dados assim. A página [Resolver problemas de login e dados](/docs/troubleshooting/auth-and-data/#the-hub-does-not-start-after-a-restore) mostra as mensagens e o que fazer.
+
+- **Você tem um backup:** Restaure `encryption.key` e o banco de dados do mesmo backup.
+- **Você não tem nenhuma cópia da chave:** Os dados criptografados estão perdidos. Mova o banco de dados antigo para outro lugar, inicie o Hub com um banco de dados vazio, crie as contas novamente e registre cada Worker novamente.
+
+## Páginas relacionadas {#related}
+
+- A página [Atualizar, fazer backup e remover](/docs/self-hosting/upgrade-backup-remove/) apresenta os comandos para um backup e uma restauração.
+- A página [Recuperar o acesso](/docs/self-hosting/recover/) lista todos os comandos offline e explica como eles encontram o Hub.
+- A página [Encerrar o acesso](/docs/security/end-access/) mostra como encerrar uma única credencial em vez de todas.

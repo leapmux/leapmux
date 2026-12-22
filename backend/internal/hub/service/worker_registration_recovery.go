@@ -85,11 +85,13 @@ func (s *WorkerConnectorService) recoveryWorker(ctx context.Context, attemptID, 
 	worker, err := s.store.Workers().GetByRegistrationAttemptID(ctx, attemptID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return nil, connect.Errorf(connect.CodeUnauthenticated,
+			return nil, nothingToRecover(connect.CodeUnauthenticated,
 				"registration attempt unknown or already recovered elsewhere")
 		}
 		return nil, wrappedConnectError(connect.CodeInternal, err)
 	}
+	// The attempt exists under another key. This is no proof that the Hub holds
+	// nothing for the caller, so the refusal does not say so.
 	if subtle.ConstantTimeCompare(worker.RegistrationKeyHash, digest) != 1 {
 		return nil, connect.Errorf(connect.CodeUnauthenticated,
 			"registration attempt unknown or already recovered elsewhere")
@@ -101,7 +103,7 @@ func (s *WorkerConnectorService) recoveryWorker(ctx context.Context, attemptID, 
 // back into an active registration: deleted rows, and rows whose owner is gone.
 func (s *WorkerConnectorService) refuseUnrecoverableWorker(ctx context.Context, worker *store.Worker) error {
 	if worker.DeletedAt != nil {
-		return connect.Errorf(connect.CodeFailedPrecondition,
+		return nothingToRecover(connect.CodeFailedPrecondition,
 			"this worker was deleted and cannot be recovered")
 	}
 	// The owner's liveness is re-read, not trusted from the worker row:
@@ -109,7 +111,7 @@ func (s *WorkerConnectorService) refuseUnrecoverableWorker(ctx context.Context, 
 	// recovered worker could serve.
 	if _, err := s.store.Users().GetByID(ctx, worker.RegisteredBy); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return connect.Errorf(connect.CodeFailedPrecondition,
+			return nothingToRecover(connect.CodeFailedPrecondition,
 				"this worker's owner is gone and it cannot be recovered")
 		}
 		return wrappedConnectError(connect.CodeInternal, err)
@@ -124,7 +126,8 @@ func (s *WorkerConnectorService) refuseUnrecoverableWorker(ctx context.Context, 
 func (s *WorkerConnectorService) GetRegistrationChallenge(
 	ctx context.Context,
 	req *leapmuxv1.GetRegistrationChallengeRequest,
-) (*leapmuxv1.GetRegistrationChallengeResponse, error) {
+) (resp *leapmuxv1.GetRegistrationChallengeResponse, err error) {
+	defer func() { markNothingToRecover(ctx, err) }()
 	info := serverCallInfo(ctx)
 	regKey, ok := auth.BearerToken(info.RequestHeader().Get("Authorization"))
 	if !ok {
@@ -165,7 +168,8 @@ func (s *WorkerConnectorService) GetRegistrationChallenge(
 func (s *WorkerConnectorService) RecoverRegistration(
 	ctx context.Context,
 	req *leapmuxv1.RecoverRegistrationRequest,
-) (*leapmuxv1.RegisterResponse, error) {
+) (resp *leapmuxv1.RegisterResponse, err error) {
+	defer func() { markNothingToRecover(ctx, err) }()
 	info := serverCallInfo(ctx)
 	regKey, ok := auth.BearerToken(info.RequestHeader().Get("Authorization"))
 	if !ok {
@@ -222,13 +226,13 @@ func (s *WorkerConnectorService) RecoverRegistration(
 	if rows == 0 {
 		current, readErr := s.store.Workers().GetByIDIncludeDeleted(ctx, fresh.ID)
 		if errors.Is(readErr, store.ErrNotFound) {
-			return nil, connect.NewError(connect.CodeFailedPrecondition, "this worker can no longer be recovered")
+			return nil, nothingToRecover(connect.CodeFailedPrecondition, "this worker can no longer be recovered")
 		}
 		if readErr != nil {
 			return nil, wrappedConnectError(connect.CodeInternal, readErr)
 		}
 		if current.DeletedAt != nil {
-			return nil, connect.NewError(connect.CodeFailedPrecondition, "this worker can no longer be recovered")
+			return nil, nothingToRecover(connect.CodeFailedPrecondition, "this worker can no longer be recovered")
 		}
 		if err := s.refuseUnrecoverableWorker(ctx, current); err != nil {
 			return nil, err

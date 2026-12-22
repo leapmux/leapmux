@@ -7,13 +7,16 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -101,7 +104,7 @@ func TestRunCLIExplicitRouting(t *testing.T) {
 			name:       "recover help prints the recover usage",
 			args:       []string{"recover", "--help"},
 			wantCode:   cli.ExitOK,
-			wantStdout: "Offline break-glass recovery (opens the database directly).\n",
+			wantStdout: "Repair a Hub without signing in (opens its database directly).\n",
 		},
 		{
 			name:       "a recover group alone prints its help",
@@ -305,8 +308,8 @@ const rootHelpGolden = "LeapMux runs coding agents and terminals on your machine
 	"  usage         Inspect AI agent token usage, estimated costs, subscription quotas, and sessions\n" +
 	"\n" +
 	"Files & Git:\n" +
-	"  file          List, read, search, glob, and open files on a worker\n" +
-	"  git           Read and change the git state of a directory on a worker\n" +
+	"  file          List, read, search, glob, and open files on a Worker\n" +
+	"  git           Read and change the git state of a directory on a Worker\n" +
 	"  worktree      Compare, verify and manage Git worktrees on a Worker\n" +
 	"\n" +
 	"Layout & Windows:\n" +
@@ -317,41 +320,41 @@ const rootHelpGolden = "LeapMux runs coding agents and terminals on your machine
 	"Fleet & Auth:\n" +
 	"  whoami        Show the identity and tab context that this CLI acts as\n" +
 	"  doctor        Check local daemons, Hub connectivity, auth, pins, and online Workers\n" +
-	"  auth          Sign this CLI in to a hub, and manage its credentials\n" +
-	"  context       Show, set, or clear persistent default hub, worker, SSH host, workspace, and provider outside a tab\n" +
-	"  settings      Read and change your account preferences on the hub\n" +
-	"  worker        List workers, open shells, read what they report, and register new ones\n" +
-	"  ssh           Connect, inspect, and manage zero-install SSH-hosted Workers\n" +
-	"  tunnel        Forward TCP ports or connect stdio to a host on a worker over E2EE\n" +
+	"  auth          Sign this CLI in to a Hub, and manage its credentials\n" +
+	"  context       Show, set, or clear persistent default Hub, Worker, SSH host, workspace, and provider outside a tab\n" +
+	"  settings      Read and change your account preferences on the Hub\n" +
+	"  worker        List Workers, open shells, read what they report, and register new ones\n" +
+	"  ssh           Connect and manage machines over SSH, without a LeapMux installation on them\n" +
+	"  tunnel        Forward TCP ports or connect stdio to a host on a Worker over E2EE\n" +
 	"  setup         Set up CLI commands, shell completion, and Agent Skills\n" +
 	"\n" +
 	"Admin & Recovery:\n" +
-	"  admin         Administer the hub; needs an administrator's login (offline repair: \"leapmux recover\")\n" +
+	"  admin         Administer the Hub; needs an administrator's login (offline repair: \"leapmux recover\")\n" +
 	"  rpc           Call one procedure of the Hub or of a Worker with a request in protobuf JSON\n" +
-	"  recover       Offline break-glass recovery (opens the database directly)\n" +
+	"  recover       Repair a Hub without signing in (opens its database directly)\n" +
 	"\n" +
 	"Meta:\n" +
 	"  guide         Print the guide for an agent that drives LeapMux\n" +
 	"  skill         Inspect and install LeapMux agent skills locally or on a Worker\n" +
-	"  version       Print the version of this CLI, and of the hub and worker when connected\n" +
+	"  version       Print the version of this CLI, and of the Hub and the Worker when connected\n" +
 	"  commands      List commands; with --json, include arguments, flags and examples\n" +
 	"  completion    Print the shell completion script\n" +
 	"  help          Print the help of a command\n" +
 	"\n" +
 	"Local Daemon:\n" +
 	"  daemon        Manage local LeapMux services (solo, hub, worker, dev)\n" +
-	"  up            Start the local solo LeapMux daemon (shortcut for daemon solo start)\n" +
-	"  down          Stop the local solo LeapMux daemon (shortcut for daemon solo stop)\n" +
+	"  up            Start LeapMux on this computer in the background (same as daemon solo start)\n" +
+	"  down          Stop LeapMux on this computer, with its agents and terminals (same as daemon solo stop)\n" +
 	"\n" +
 	"Flags:\n" +
 	"      --color string       when to emit ANSI colors on TTY output (one of: auto, always, never; default: auto)\n" +
 	"      --fields string      comma-separated columns or fields to print\n" +
 	"      --format string      output format (one of: text, json, ndjson, tsv; default: text)\n" +
-	"      --hub string         hub URL (default: tab socket, else $LEAPMUX_HUB, else context/default credential, else local solo/dev Hub)\n" +
+	"      --hub string         Hub URL (default: the socket of the tab, else $LEAPMUX_HUB, else the saved Hub, else the only stored credential, else a running local Hub)\n" +
 	"      --json               print the result as one JSON envelope per line\n" +
 	"      --no-header          omit the header row from table and TSV output\n" +
 	"  -q, --quiet              print only the ids of the result, one per line\n" +
-	"      --ssh string         target SSH host (saved host, ~/.ssh/config alias, user@host[:port], or ssh://...; auto-bootstraps remote Worker)\n" +
+	"      --ssh string         use the Worker of this SSH host: a saved host, an alias of ~/.ssh/config, user@host[:port], or ssh://...; LeapMux starts one there when none runs\n" +
 	"  -v, --version            print the version of this binary\n" +
 	"      --via-worker string  SSH gateway Worker (id, unique prefix, or name:<name>) used to manage or reach SSH hosts\n" +
 	"  -w, --wide               do not truncate table columns\n" +
@@ -361,14 +364,10 @@ const rootHelpGolden = "LeapMux runs coding agents and terminals on your machine
 	"release can make an ad-hoc prefix ambiguous, so scripts use full names or\n" +
 	"documented aliases (such as ag, term, ws, ls, rm, mv).\n"
 
-// cliReferenceUsagePath is the reference page that reproduces the top-level
-// help. The path is relative to this package's directory.
-const cliReferenceUsagePath = "../../../site/content/docs/reference/cli-reference.md"
-
 // TestRootHelp_MatchesTheReferenceDoc proves the reference page lists every
 // top-level command group, command, and global flag that the binary defines.
 func TestRootHelp_MatchesTheReferenceDoc(t *testing.T) {
-	page, err := os.ReadFile(cliReferenceUsagePath)
+	page, err := os.ReadFile(testutil.RepoPath(t, "site", "content", "docs", "reference", "cli-reference.md"))
 	require.NoError(t, err, "the reference page has to be readable from this package")
 
 	sectionStart := strings.Index(string(page), "## Top-level command groups and global flags\n")
@@ -654,9 +653,9 @@ func TestCommandsFlagValidationAndQuietRejection(t *testing.T) {
 }
 
 func TestCompletionListsGuideTopicIDsAndTitles(t *testing.T) {
-	completed := runTestCLI(t, "__complete", "guide", "tar")
+	completed := runTestCLI(t, "__complete", "guide", "sel")
 	require.Equal(t, cli.ExitOK, completed.code, completed.stderr)
-	assert.Equal(t, "targets\tHow a command finds its object\n:4\n", completed.stdout)
+	assert.Equal(t, "select-a-target\tSelect a target\n:4\n", completed.stdout)
 
 	completed = runTestCLI(t, "__complete", "guide", "--topics", "")
 	require.Equal(t, cli.ExitOK, completed.code, completed.stderr)
@@ -725,7 +724,7 @@ func TestCommandTree_KeepsTheRulesOfEveryLeaf(t *testing.T) {
 	t.Parallel()
 	var targets []string
 	for kind := resolve.KindTab; kind <= resolve.KindWorker; kind++ {
-		targets = append(targets, kind.String())
+		targets = append(targets, kind.ArgName())
 	}
 	require.Contains(t, targets, "worker", "the loop must reach the last kind")
 	clitest.CheckTree(t, newRootCommand(testCLIRunners(t)), clitest.TreeRules{
@@ -782,14 +781,6 @@ func TestRootCommandTree_Snapshot(t *testing.T) {
 
 var updateGolden = flag.Bool("update-golden", false, "rewrite the reference pages of the docs site that the command tree generates")
 
-const (
-	// controlReferenceDir holds the generated per-group control command
-	// reference pages. The path is relative to this package's directory.
-	controlReferenceDir = "../../../site/content/docs/reference/commands"
-	// legacyControlReferencePath is the superseded single-page reference file.
-	legacyControlReferencePath = "../../../site/content/docs/reference/control-commands.md"
-)
-
 const controlReferenceBanner = `<!-- The command tree generates this page. Do not edit it by hand: change the command, then run
      go test ./cmd/leapmux -run TestControlReference_IsCurrent -update-golden
      in backend/. -->
@@ -801,9 +792,16 @@ type controlReferenceGroup struct {
 	description string
 	icon        string
 	subtitle    string
-	weight      int
-	commands    []string
+	// intro is the first paragraph of the page: which shared flags the commands
+	// take, and where their guide is. Empty means controlReferenceIntro.
+	intro    string
+	weight   int
+	commands []string
 }
+
+// controlReferenceIntro is the first paragraph of the page of a group whose
+// commands take every shared flag.
+const controlReferenceIntro = "The commands on this page also take the [flags of every command](/docs/reference/commands/#flags-of-every-command). [Use the Command Line](/docs/cli/cli-guide/) explains how to sign in, select a target, and read the output."
 
 var controlReferenceGroups = []controlReferenceGroup{
 	{
@@ -830,6 +828,7 @@ var controlReferenceGroups = []controlReferenceGroup{
 		description: "Reference for leapmux browser commands: open, read, and act on web pages in browser tabs.",
 		icon:        "globe-alt",
 		subtitle:    "Open, read, and act on web pages in browser tabs that a Worker runs.",
+		intro:       "[Browser Tabs](/docs/workspace/browser/) explains the tab in the app, and how you take control and hand it back. [Let an Agent Use the Browser](/docs/cli/agent-browser/) shows how an agent uses these commands. They take the [flags of every command](/docs/reference/commands/#flags-of-every-command), but refuse `--hub` inside a tab in LeapMux, because they act as that tab.",
 		weight:      3,
 		commands:    []string{"browser"},
 	},
@@ -872,11 +871,12 @@ var controlReferenceGroups = []controlReferenceGroup{
 	{
 		slug:        "auth-and-session",
 		title:       "Auth & Session",
-		description: "Reference for leapmux auth, context, settings, whoami, doctor, guide, version, and rpc commands.",
+		description: "Reference for leapmux auth, context, settings, whoami, doctor, guide, commands, version, and rpc: sign in, set defaults, and check the CLI.",
 		icon:        "key",
 		subtitle:    "Sign in, set CLI context and preferences, run diagnostics, and call RPCs.",
+		intro:       "The commands that contact a Hub also take the [flags of every command](/docs/reference/commands/#flags-of-every-command). `guide`, `commands`, `context show`, and `context clear` contact no Hub and refuse `--hub`, `--ssh`, and `--via-worker`. `context use` refuses `--via-worker`. [Use the Command Line](/docs/cli/cli-guide/) explains how to sign in, select a target, and read the output.",
 		weight:      8,
-		commands:    []string{"auth", "context", "settings", "whoami", "doctor", "guide", "version", "rpc"},
+		commands:    []string{"auth", "context", "settings", "whoami", "doctor", "guide", "commands", "version", "rpc"},
 	},
 	{
 		slug:        "devtools",
@@ -884,6 +884,7 @@ var controlReferenceGroups = []controlReferenceGroup{
 		description: "Reference for leapmux setup, completion, and skill commands.",
 		icon:        "code",
 		subtitle:    "Install CLI commands, shell completion, and Agent Skills.",
+		intro:       "These commands set up this computer, or a Worker that you own. The setup of this computer needs no sign-in. [Use the Command Line](/docs/cli/cli-guide/) gives the steps. The commands also take the output flags of the [flags of every command](/docs/reference/commands/#flags-of-every-command).",
 		weight:      9,
 		commands:    []string{"setup", "completion", "skill"},
 	},
@@ -914,15 +915,105 @@ var controlReferenceGroups = []controlReferenceGroup{
 		weight:      12,
 		commands:    []string{"usage"},
 	},
+	{
+		slug:        "daemon",
+		title:       "Daemon",
+		description: "Reference for leapmux up, down, and daemon: start, stop, and configure LeapMux as a service on this computer, with every flag.",
+		icon:        "server",
+		subtitle:    "Start, stop, and configure LeapMux as a service on this computer.",
+		intro:       controlLocalIntro + " Only `daemon worker register` has a `--hub` flag, for the Hub to register with. [Run as a Service](/docs/self-hosting/services/) explains how to start LeapMux at login or at boot. The [Configuration Reference](/docs/self-hosting/configuration-reference/) gives the YAML key and the environment variable of each flag.",
+		weight:      13,
+		commands:    []string{"up", "down", "daemon"},
+	},
+	{
+		slug:        "recover",
+		title:       "Recover",
+		description: "Reference for leapmux recover: create an administrator, reset a password, rotate encryption keys, and migrate the Hub database offline.",
+		icon:        "shield-check",
+		subtitle:    "Repair a Hub that nobody can sign in to, and manage its keys and database.",
+		intro:       controlLocalIntro + " They open the database and the key file of the Hub directly. Read [Recover Access](/docs/self-hosting/recover/) first. It states which commands need a stopped Hub.",
+		weight:      14,
+		commands:    []string{"recover"},
+	},
 }
 
-const controlSharedFlagsIntro = "Every control command takes these output flags. Online commands generally take `--hub`, `--ssh`, and `--via-worker`. Browser commands inside a managed tab refuse `--hub`. Offline commands such as `guide`, `context show`, and `context clear` do not contact a Hub. The `ssh` subcommands take the SSH target as a positional argument, and local-only `ssh bridge` and `context use` reject `--via-worker`. Commands that lack `-q` / `--quiet` support reject `--quiet` with exit code 2."
+// controlLocalIntro starts the page of a group that acts on this computer, not
+// on a Hub that a flag selects.
+const controlLocalIntro = "Run these commands on the computer that runs LeapMux, because they act on that computer only. They take the output flags of the [flags of every command](/docs/reference/commands/#flags-of-every-command), but not `--hub`, `--ssh`, or `--via-worker`."
 
-func renderControlReferenceIndex(globalFlags []cli.FlagInfo) (string, error) {
+// controlSharedFlagsIntro returns the text above the table of the shared flags.
+// The command tree supplies the commands that refuse an output flag.
+func controlSharedFlagsIntro(root *cobra.Command) string {
+	return "Every command takes the output flags in this table, with these exceptions:\n\n" +
+		outputFlagExceptions(root) + controlSharedFlagsRules
+}
+
+const controlSharedFlagsRules = `- A command whose section states "Does not support ` + "`-q` / `--quiet`" + `" refuses that flag with exit code 2.
+
+A command that contacts a Hub also takes ` + "`--hub`, `--ssh`, and `--via-worker`" + `, with these exceptions:
+
+- ` + "`browser`" + ` commands inside a tab in LeapMux refuse ` + "`--hub`" + `. ` + "`artifact publish` and `artifact revise`" + ` refuse all three. They act as the tab that runs them.
+- The ` + "`ssh`" + ` commands take the host as an argument, so they refuse ` + "`--ssh`" + `.
+- ` + "`setup`" + ` selects a Worker with ` + "`--worker`" + `, so it refuses ` + "`--ssh`" + ` and ` + "`--via-worker`" + `.
+- ` + "`context use` and `ssh bridge`" + ` refuse ` + "`--via-worker`" + `.
+
+Commands that act on this computer only, such as ` + "`guide`, `context show`, `daemon`, and `recover`" + `, take none of the three.`
+
+// outputFlagExceptions lists the commands that refuse some of the output flags,
+// as one bullet for each set of refused flags. DisallowInheritedFlags declares
+// them.
+func outputFlagExceptions(root *cobra.Command) string {
+	probe := &cobra.Command{}
+	cli.AddOutputFlags(probe)
+	refusing := map[string][]string{}
+	var visit func(*cobra.Command)
+	visit = func(cmd *cobra.Command) {
+		if cmd.Hidden {
+			return
+		}
+		var refused []string
+		probe.PersistentFlags().VisitAll(func(f *pflag.Flag) {
+			if cmd.Runnable() && cli.IsInheritedFlagDisallowed(cmd, f.Name) {
+				refused = append(refused, "`--"+f.Name+"`")
+			}
+		})
+		if len(refused) > 0 {
+			flags := joinList(refused, "or")
+			refusing[flags] = append(refusing[flags], "`"+strings.TrimPrefix(cmd.CommandPath(), root.Name()+" ")+"`")
+		}
+		for _, child := range cmd.Commands() {
+			visit(child)
+		}
+	}
+	visit(root)
+	var b strings.Builder
+	for _, flags := range slices.Sorted(maps.Keys(refusing)) {
+		fmt.Fprintf(&b, "- No %s for %s.\n", flags, joinList(refusing[flags], "and"))
+	}
+	return b.String()
+}
+
+// joinList writes items as a series in a sentence: "a", "a or b", or
+// "a, b, or c".
+func joinList(items []string, conjunction string) string {
+	last := len(items) - 1
+	switch len(items) {
+	case 0:
+		return ""
+	case 1:
+		return items[0]
+	case 2:
+		return items[0] + " " + conjunction + " " + items[1]
+	default:
+		return strings.Join(items[:last], ", ") + ", " + conjunction + " " + items[last]
+	}
+}
+
+func renderControlReferenceIndex(root *cobra.Command, globalFlags []cli.FlagInfo) (string, error) {
 	var out bytes.Buffer
 	out.WriteString(`---
-title: "Control Command Reference"
-description: "Every control command of leapmux with its arguments, flags, and examples, generated from the command tree of the binary."
+title: "Command Reference"
+description: "Every leapmux command with its arguments, flags, and examples, generated from the binary: agents, terminals, Git, Workers, and services."
 type: docs
 weight: 2
 llms_full: false
@@ -932,7 +1023,7 @@ sidebar:
 
 `)
 	out.WriteString(controlReferenceBanner)
-	out.WriteString("\nThis section lists every control command of `leapmux` with its arguments, flags, and examples, generated directly from the binary. The binary prints the same help with `--help`, and `leapmux commands <prefix> --json` prints it for a program. See [CLI Guide](/docs/using/cli-guide/) for targeting rules, output formats, exit codes, and authentication.\n\n")
+	out.WriteString("\nThese pages list every `leapmux` command with its arguments, flags, and examples. The binary generates them, so they hold the same text as `leapmux <command> --help`. A program can read it with `leapmux commands <prefix> --json`.\n\n[Use the Command Line](/docs/cli/cli-guide/) explains how to sign in, select a target, and read the output. The [CLI Reference](/docs/reference/cli-reference/) lists the exit codes, the environment variables, and the files.\n\n")
 	out.WriteString(`## Common tasks
 
 | Task | Command |
@@ -942,15 +1033,15 @@ sidebar:
 | Request structured JSON from an agent | ` + "`leapmux agent send <agent> \"...\" --wait --output-schema schema.json`" + ` |
 | Wait for any agent to finish or ask for input | ` + "`leapmux agent wait <a1> <a2> --any`" + ` |
 | Answer a pending permission or question prompt | ` + "`leapmux agent approve <agent> [request]` / `leapmux agent deny <agent> [request]` / `leapmux agent answer <agent> [request]`" + ` |
+| Run a command on a Worker and get its exit code | ` + "`leapmux worker exec <worker> -- make test`" + ` |
 | Open an interactive shell on a Worker | ` + "`leapmux worker shell [worker]`" + ` |
-| Run a command in a terminal and wait for exit | ` + "`leapmux terminal open --command \"make test; exit\" --wait --exit`" + ` |
 | Inspect git status and diffs on a Worker | ` + "`leapmux git status`" + ` |
-| Stream workspace and agent events with checkpoints | ` + "`leapmux events --checkpoint \"$LEAPMUX_DIR/tmp/events.ckpt\"`" + ` |
+| Print each event, and continue after an interruption | ` + "`leapmux events --checkpoint \"$LEAPMUX_DIR/tmp/events.ckpt\"`" + ` |
 | Forward a TCP port to a remote Worker | ` + "`leapmux tunnel forward 8888:127.0.0.1:8888 --worker name:<worker>`" + ` |
-| Rotate an OAuth/OIDC provider client secret | ` + "`leapmux admin idp rotate-secret <idp> --client-secret <secret>`" + ` |
+| Start LeapMux on this computer | ` + "`leapmux up`" + ` |
 
 `)
-	if err := cli.WriteSharedFlags(&out, globalFlags, controlSharedFlagsIntro); err != nil {
+	if err := cli.WriteSharedFlags(&out, globalFlags, controlSharedFlagsIntro(root)); err != nil {
 		return "", err
 	}
 	out.WriteString("## Command groups\n\n{{< cards >}}\n")
@@ -971,16 +1062,11 @@ func renderControlReferenceGroup(tree cli.CommandTree, g controlReferenceGroup, 
 	fmt.Fprintf(&out, "---\ntitle: %q\ndescription: %q\ntype: docs\nweight: %d\n---\n\n",
 		g.title, g.description, g.weight)
 	out.WriteString(controlReferenceBanner)
-	switch g.slug {
-	case "auth-and-session":
-		out.WriteString("\nOnline commands on this page also take the [flags of every command](/docs/reference/commands/#flags-of-every-command); offline commands (`guide`, `context show`, `context clear`) do not contact a Hub and reject `--hub`, `--ssh`, and `--via-worker` (and `context use` rejects `--via-worker`). See [CLI Guide](/docs/using/cli-guide/) for target selection, output formatting, and authentication.\n\n")
-	case "devtools":
-		out.WriteString("\nUse these commands on this computer or on a Worker you own. Local setup does not require a Hub login. For a walkthrough of setting up CLI commands, shell completion, and Agent Skills, see [Set up developer tools](/docs/using/cli-guide/#set-up-developer-tools). For output options, see [Shared CLI flags](/docs/reference/commands/#flags-of-every-command).\n\n")
-	case "browser":
-		out.WriteString("\nSee [Browser Tabs](/docs/using/browser/) for the user interface, permissions, and control handoffs. Browser commands take the [global flags](/docs/reference/commands/#flags-of-every-command). Inside a managed tab, browser commands use that tab's credentials and refuse `--hub`. See the [CLI Guide](/docs/using/cli-guide/) for general target selection and authentication.\n\n")
-	default:
-		out.WriteString("\nEvery command on this page also takes the [flags of every command](/docs/reference/commands/#flags-of-every-command). See [CLI Guide](/docs/using/cli-guide/) for target selection, output formatting, and authentication.\n\n")
+	intro := g.intro
+	if intro == "" {
+		intro = controlReferenceIntro
 	}
+	fmt.Fprintf(&out, "\n%s\n\n", intro)
 	out.WriteString(strings.TrimRight(body.String(), "\n"))
 	out.WriteString("\n")
 	return out.String(), nil
@@ -991,25 +1077,15 @@ func renderControlReferenceGroup(tree cli.CommandTree, g controlReferenceGroup, 
 // record of the grammar: a change to a command shows in their diff.
 func TestControlReference_IsCurrent(t *testing.T) {
 	t.Parallel()
-	exclude := map[string]bool{
-		"daemon":   true,
-		"up":       true,
-		"down":     true,
-		"recover":  true,
-		"commands": true,
-		"help":     true,
-	}
 	root := newRootCommand(testCLIRunners(t))
 	tree := cli.Describe(root)
 
-	// Verify every non-excluded top-level command in the binary belongs to
-	// exactly one group in controlReferenceGroups.
-	nonExcluded := map[string]bool{}
+	// Every top-level command of the binary belongs to exactly one group, so
+	// every command and every flag has a page.
+	topLevel := map[string]bool{}
 	for _, c := range tree.Commands {
 		top, _, _ := strings.Cut(c.Path, " ")
-		if !exclude[top] {
-			nonExcluded[top] = true
-		}
+		topLevel[top] = true
 	}
 	assigned := map[string]string{}
 	seenSlugs := map[string]bool{}
@@ -1023,24 +1099,23 @@ func TestControlReference_IsCurrent(t *testing.T) {
 		require.False(t, dupWeight, "duplicate controlReferenceGroups weight %d for %q and %q", g.weight, prevSlug, g.slug)
 		seenWeights[g.weight] = g.slug
 		for _, cmd := range g.commands {
-			require.False(t, exclude[cmd], "group %q lists excluded top-level command %q", g.slug, cmd)
-			require.True(t, nonExcluded[cmd], "group %q lists unknown top-level command %q", g.slug, cmd)
+			require.True(t, topLevel[cmd], "group %q lists unknown top-level command %q", g.slug, cmd)
 			prev, dup := assigned[cmd]
 			require.False(t, dup, "top-level command %q is assigned to both %q and %q", cmd, prev, g.slug)
 			assigned[cmd] = g.slug
 		}
 	}
-	for top := range nonExcluded {
+	for top := range topLevel {
 		require.Contains(t, assigned, top, "top-level command %q is not assigned to any group in controlReferenceGroups", top)
 	}
 
-	globalFlags := cli.SharedGlobalFlags(root, exclude)
+	globalFlags := cli.SharedGlobalFlags(root, nil)
 
 	type generatedFile struct {
 		name    string
 		content string
 	}
-	indexContent, err := renderControlReferenceIndex(globalFlags)
+	indexContent, err := renderControlReferenceIndex(root, globalFlags)
 	require.NoError(t, err)
 	files := []generatedFile{{name: "_index.md", content: indexContent}}
 	expectedNames := map[string]bool{"_index.md": true}
@@ -1093,6 +1168,10 @@ func TestControlReference_IsCurrent(t *testing.T) {
 		}
 	}
 
+	// The generated reference pages, one for each command group, and the single
+	// page that they replaced.
+	controlReferenceDir := testutil.RepoPath(t, "site", "content", "docs", "reference", "commands")
+	legacyControlReferencePath := testutil.RepoPath(t, "site", "content", "docs", "reference", "control-commands.md")
 	if *updateGolden {
 		require.NoError(t, os.MkdirAll(controlReferenceDir, 0o755))
 		entries, err := os.ReadDir(controlReferenceDir)

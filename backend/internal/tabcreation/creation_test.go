@@ -133,6 +133,7 @@ func TestTabPresentationProtocol(t *testing.T) {
 	}{
 		{1, "display_mode", "TabDisplayMode", "TAB_DISPLAY_MODE_", []string{"UNSPECIFIED", "RENDER", "SOURCE", "SPLIT"}},
 		{2, "file_view_mode", "TabFileViewMode", "TAB_FILE_VIEW_MODE_", []string{"UNSPECIFIED", "WORKING", "HEAD", "STAGED", "UNIFIED_DIFF", "SPLIT_DIFF"}},
+		{3, "file_diff_base", "TabFileDiffBase", "TAB_FILE_DIFF_BASE_", []string{"UNSPECIFIED", "HEAD_VS_WORKING", "HEAD_VS_STAGED"}},
 		{4, "artifact_view_mode", "TabArtifactViewMode", "TAB_ARTIFACT_VIEW_MODE_", []string{"UNSPECIFIED", "PREVIEW", "DATA", "SOURCE", "COMPARE"}},
 	} {
 		field := fields.ByName(protoreflect.Name(expected.field))
@@ -149,11 +150,6 @@ func TestTabPresentationProtocol(t *testing.T) {
 			assert.Equal(t, expected.prefix+member, string(value.Name()))
 		}
 	}
-	diffBase := fields.ByName("file_diff_base")
-	require.NotNil(t, diffBase)
-	assert.Equal(t, protoreflect.FieldNumber(3), diffBase.Number())
-	assert.Equal(t, protoreflect.StringKind, diffBase.Kind())
-	assert.True(t, diffBase.HasPresence())
 }
 
 func TestTabPresentationNumericEncodingAndPresence(t *testing.T) {
@@ -164,10 +160,10 @@ func TestTabPresentationNumericEncodingAndPresence(t *testing.T) {
 		wire  string
 	}{
 		{"absent", &leapmuxv1.TabPresentation{}, ""},
-		{"explicit zero", &leapmuxv1.TabPresentation{DisplayMode: leapmuxv1.TabDisplayMode(0).Enum(), FileViewMode: leapmuxv1.TabFileViewMode(0).Enum(), FileDiffBase: proto.String(""), ArtifactViewMode: leapmuxv1.TabArtifactViewMode(0).Enum()}, "080010001a002000"},
-		{"known", &leapmuxv1.TabPresentation{DisplayMode: leapmuxv1.TabDisplayMode_TAB_DISPLAY_MODE_RENDER.Enum(), FileViewMode: leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_UNIFIED_DIFF.Enum(), ArtifactViewMode: leapmuxv1.TabArtifactViewMode_TAB_ARTIFACT_VIEW_MODE_COMPARE.Enum()}, "080110042004"},
-		{"unknown positive", &leapmuxv1.TabPresentation{DisplayMode: leapmuxv1.TabDisplayMode(32768).Enum(), FileViewMode: leapmuxv1.TabFileViewMode(32768).Enum(), ArtifactViewMode: leapmuxv1.TabArtifactViewMode(32768).Enum()}, "088080021080800220808002"},
-		{"unknown negative", &leapmuxv1.TabPresentation{DisplayMode: leapmuxv1.TabDisplayMode(-1).Enum(), FileViewMode: leapmuxv1.TabFileViewMode(-1).Enum(), ArtifactViewMode: leapmuxv1.TabArtifactViewMode(-1).Enum()}, "08ffffffffffffffffff0110ffffffffffffffffff0120ffffffffffffffffff01"},
+		{"explicit zero", &leapmuxv1.TabPresentation{DisplayMode: leapmuxv1.TabDisplayMode(0).Enum(), FileViewMode: leapmuxv1.TabFileViewMode(0).Enum(), FileDiffBase: leapmuxv1.TabFileDiffBase(0).Enum(), ArtifactViewMode: leapmuxv1.TabArtifactViewMode(0).Enum()}, "0800100018002000"},
+		{"known", &leapmuxv1.TabPresentation{DisplayMode: leapmuxv1.TabDisplayMode_TAB_DISPLAY_MODE_RENDER.Enum(), FileViewMode: leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_UNIFIED_DIFF.Enum(), FileDiffBase: leapmuxv1.TabFileDiffBase_TAB_FILE_DIFF_BASE_HEAD_VS_STAGED.Enum(), ArtifactViewMode: leapmuxv1.TabArtifactViewMode_TAB_ARTIFACT_VIEW_MODE_COMPARE.Enum()}, "0801100418022004"},
+		{"unknown positive", &leapmuxv1.TabPresentation{DisplayMode: leapmuxv1.TabDisplayMode(32768).Enum(), FileViewMode: leapmuxv1.TabFileViewMode(32768).Enum(), FileDiffBase: leapmuxv1.TabFileDiffBase(32768).Enum(), ArtifactViewMode: leapmuxv1.TabArtifactViewMode(32768).Enum()}, "08808002108080021880800220808002"},
+		{"unknown negative", &leapmuxv1.TabPresentation{DisplayMode: leapmuxv1.TabDisplayMode(-1).Enum(), FileViewMode: leapmuxv1.TabFileViewMode(-1).Enum(), FileDiffBase: leapmuxv1.TabFileDiffBase(-1).Enum(), ArtifactViewMode: leapmuxv1.TabArtifactViewMode(-1).Enum()}, "08ffffffffffffffffff0110ffffffffffffffffff0118ffffffffffffffffff0120ffffffffffffffffff01"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()

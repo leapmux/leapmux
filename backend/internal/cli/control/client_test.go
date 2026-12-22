@@ -489,7 +489,7 @@ func TestNewClientFromEnv_SeveralHubsAndNoDefaultAskForAChoice(t *testing.T) {
 	_, err := control.NewClientFromEnv("")
 	envelope := cli.FromError(err)
 	assert.Equal(t, cli.CodeUsage, envelope.Code)
-	assert.Contains(t, envelope.Message, "2 hubs")
+	assert.Contains(t, envelope.Message, "2 Hubs")
 	assert.Contains(t, strings.Join(envelope.Hints, "\n"), "leapmux auth use <hub>")
 
 	require.NoError(t, control.SetDefaultHub("https://b.example"))

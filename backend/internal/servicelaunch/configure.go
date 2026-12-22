@@ -87,9 +87,6 @@ func (c *Controller) Preview(ctx context.Context, desired lifecycle.ServiceSpec)
 				elevation.Reason = "Administrator authorization may be needed to remove the previous " + c.mechanism(previous.Startup) + ". " + elevation.Reason
 			}
 		}
-		if !lifecycle.ServiceSpec(*previous).Equal(desired) {
-			changes = append(changes, "Stop the instance before changing its startup configuration")
-		}
 	}
 	return ConfigurationChange{
 		Spec:              desired,

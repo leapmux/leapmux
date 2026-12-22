@@ -394,14 +394,14 @@ describe('SettingRow status area', () => {
     await vi.waitFor(() => expect(reset).toHaveBeenCalledOnce())
   })
 
-  it('shows a Requires Restart badge for restart descriptors', () => {
+  it('shows a Requires restart badge for restart descriptors', () => {
     render(() => (
       <SettingRow
         descriptor={descriptor({ scope: 'hub', restart: true })}
         binding={binding()}
       />
     ))
-    expect(screen.getByText('Requires Restart')).toBeTruthy()
+    expect(screen.getByText('Requires restart')).toBeTruthy()
   })
 
   /**
@@ -608,7 +608,7 @@ describe('SettingRow numeric draft', () => {
 
   function chooseDevice() {
     fireEvent.click(screen.getByTestId('scope-chip-test.row'))
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Override on this device', hidden: true }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Override on This Device', hidden: true }))
   }
 
   it('discards a rejected draft on scope change at the same stored value', async () => {
@@ -761,11 +761,11 @@ describe('SettingRow scope chip', () => {
     fireEvent.click(chip)
     // `hidden: true`: the popover's not-yet-open content is display:none under
     // jsdom's UA sheet, which role queries filter out by default.
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Override on this device', hidden: true }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Override on This Device', hidden: true }))
     await vi.waitFor(() => expect(beginOverride).toHaveBeenCalledOnce())
 
     fireEvent.click(chip)
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Use account default', hidden: true }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Use Account Default', hidden: true }))
     await vi.waitFor(() => expect(clearOverride).toHaveBeenCalledOnce())
   })
 

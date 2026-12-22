@@ -577,7 +577,7 @@ describe('BrowserActivityPanel', () => {
     expect(props.onClose).toHaveBeenCalledOnce()
   })
 
-  it('invokes Save diagnostic report from the panel header when enabled', () => {
+  it('invokes Save Diagnostic Report from the panel header when enabled', () => {
     const onSaveDiagnosticReport = vi.fn()
     render(() => (
       <BrowserActivityPanel

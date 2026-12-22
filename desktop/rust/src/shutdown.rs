@@ -25,7 +25,7 @@ pub(crate) async fn request_cleanup(
                 Ok(())
             } else {
                 Err(format!(
-                    "The desktop sidecar reported cleanup errors:\n- {}",
+                    "LeapMux Desktop could not finish its cleanup:\n- {}",
                     cleanup_errors.join("\n- ")
                 ))
             }

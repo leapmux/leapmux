@@ -9,28 +9,15 @@ weight: 10
      go test ./cmd/leapmux -run TestControlReference_IsCurrent -update-golden
      in backend/. -->
 
-Every command on this page also takes the [flags of every command](/docs/reference/commands/#flags-of-every-command). See [CLI Guide](/docs/using/cli-guide/) for target selection, output formatting, and authentication.
-
-## Common arguments and flags
-
-These selectors and flags repeat across commands on this page.
-
-| Selector / Flag | Description |
-|---|---|
-| `<key>` | A setting key, as "leapmux admin settings list" prints it. |
-| `<user>` | A username, "id:&lt;id&gt;" for a user id, or "username:&lt;name&gt;". |
-| `--user string` | filter by user: username, "id:&lt;id&gt;", "username:&lt;name&gt;", or user ID prefix (omit for all users) |
-| `<app>` | An app's client id or unique prefix, as "leapmux admin app list" prints it. |
-| `<idp>` | A sign-in provider id or unique prefix, as "leapmux admin idp list" prints it. |
-| `<operation>` | One of: elevation, email_change, login_anonymous, oauth_anonymous, solo_password_setup. |
+The commands on this page also take the [flags of every command](/docs/reference/commands/#flags-of-every-command). [Use the Command Line](/docs/cli/cli-guide/) explains how to sign in, select a target, and read the output.
 
 ## `leapmux admin`
 
-Administer the hub; needs an administrator's login (offline repair: "leapmux recover").
+Administer the Hub; needs an administrator's login (offline repair: `leapmux recover`).
 
 ### `leapmux admin settings`
 
-Read and change the hub's settings: sign-in policy, SMTP, timeouts, limits.
+Read and change the Hub's settings: sign-in policy, SMTP, timeouts, limits.
 
 #### `leapmux admin settings list`
 
@@ -85,7 +72,7 @@ leapmux admin settings set smtp '{"host":"smtp.example.com","port":587}'
 
 #### `leapmux admin settings set-secret`
 
-Set the secret fields of a setting; the hub stores them encrypted.
+Set the secret fields of a setting; the Hub stores them encrypted.
 
 _Mutates state._
 
@@ -325,7 +312,7 @@ leapmux admin session revoke <session> [flags]
 
 | Argument | Description |
 |---|---|
-| `<session>` | A session id or unique prefix, as "leapmux admin session list" prints it. |
+| `<session>` | A session id or unique prefix, as `leapmux admin session list` prints it. |
 
 ```sh
 leapmux admin session revoke 4f1aC2
@@ -333,7 +320,7 @@ leapmux admin session revoke 4f1aC2
 
 #### `leapmux admin session revoke-user`
 
-Revoke every session of a user.
+End every session, API token, and delegation token of a user.
 
 _Mutates state · Does not support `-q` / `--quiet`._
 
@@ -363,11 +350,11 @@ leapmux admin session purge-expired
 
 ### `leapmux admin worker`
 
-Manage the workers of every user.
+Manage the Workers of every user.
 
 #### `leapmux admin worker list`
 
-List the workers of every user.
+List the Workers of every user.
 
 _Aliases: `ls`._
 
@@ -379,20 +366,20 @@ leapmux admin worker list [flags]
 |---|---|
 | `--limit int` | page size (default: 50) |
 | `--cursor string` | the cursor that the previous page printed |
-| `--status string` | worker status filter (one of: active, deleted, all; default: active) |
+| `--status string` | list the Workers with this registration status; an active Worker is registered, and it can be offline (one of: active, deleted, all; default: active) |
 
 _Common: `--user` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux admin worker list
 
-# Include the workers that are gone.
+# Include the Workers that are gone.
 leapmux admin worker list --status all
 ```
 
 #### `leapmux admin worker get`
 
-Show a worker of any user.
+Show a Worker of any user.
 
 ```text
 leapmux admin worker get <worker> [flags]
@@ -400,7 +387,7 @@ leapmux admin worker get <worker> [flags]
 
 | Argument | Description |
 |---|---|
-| `<worker>` | A worker id or unique prefix of 4 or more characters, as "leapmux admin worker list" prints it. |
+| `<worker>` | A Worker id or unique prefix of 4 or more characters, as `leapmux admin worker list` prints it. |
 
 ```sh
 leapmux admin worker get 5f2c9a1d
@@ -408,7 +395,7 @@ leapmux admin worker get 5f2c9a1d
 
 #### `leapmux admin worker deregister`
 
-Deregister a worker of any user.
+Deregister a Worker of any user.
 
 _Mutates state._
 
@@ -418,7 +405,7 @@ leapmux admin worker deregister <worker> [flags]
 
 | Argument | Description |
 |---|---|
-| `<worker>` | A worker id or unique prefix of 4 or more characters, as "leapmux admin worker list" prints it. |
+| `<worker>` | A Worker id or unique prefix of 4 or more characters, as `leapmux admin worker list` prints it. |
 
 ```sh
 leapmux admin worker deregister 5f2c9a1d
@@ -426,11 +413,11 @@ leapmux admin worker deregister 5f2c9a1d
 
 #### `leapmux admin worker reg-key`
 
-Manage worker registration keys.
+Manage Worker registration keys.
 
 ##### `leapmux admin worker reg-key list`
 
-List worker registration keys.
+List Worker registration keys.
 
 _Aliases: `ls`._
 
@@ -450,7 +437,7 @@ leapmux admin worker reg-key list
 
 ##### `leapmux admin worker reg-key revoke`
 
-Revoke a worker registration key.
+Revoke a Worker registration key.
 
 _Mutates state._
 
@@ -460,7 +447,7 @@ leapmux admin worker reg-key revoke <reg-key> [flags]
 
 | Argument | Description |
 |---|---|
-| `<reg-key>` | A registration key id or unique prefix, as "leapmux admin worker reg-key list" prints it. |
+| `<reg-key>` | A registration key id or unique prefix, as `leapmux admin worker reg-key list` prints it. |
 
 ```sh
 leapmux admin worker reg-key revoke 9Zt4Kp
@@ -506,7 +493,7 @@ leapmux admin app list
 
 #### `leapmux admin app register`
 
-Register an app; the hub shows its secret once.
+Register an app; the Hub shows its secret once.
 
 _Mutates state._
 
@@ -662,13 +649,25 @@ _Mutates state._
 leapmux admin idp add [flags]
 ```
 
+**Provider**
+
 | Flag | Description |
 |---|---|
 | `--type string` | provider type (one of: apple, github, google, oidc; required) |
 | `--name string` | display name (defaults to the preset name) |
+| `--issuer-url string` | OIDC issuer URL |
+
+**Credentials**
+
+| Flag | Description |
+|---|---|
 | `--client-id string` | OAuth client ID |
 | `--client-secret string` | OAuth client secret |
-| `--issuer-url string` | OIDC issuer URL |
+
+**Behavior**
+
+| Flag | Description |
+|---|---|
 | `--scopes string` | space-separated scopes |
 | `--trust-email string` | trust verified provider emails (required for generic OIDC) (one of: true, false) |
 | `--response-mode string` | OAuth callback response mode (defaults to form_post for apple, query otherwise) (one of: query, form_post) |
@@ -765,7 +764,7 @@ leapmux admin idp rotate-secret 3hKd9s --client-secret new-s3cr3t
 
 ### `leapmux admin captcha`
 
-Manage the bot protection: ALTCHA, reCAPTCHA v3 or Turnstile (a solo hub never asks).
+Manage the bot protection: ALTCHA, reCAPTCHA v3 or Turnstile (a solo Hub never asks).
 
 #### `leapmux admin captcha get`
 
@@ -791,14 +790,26 @@ _Mutates state · Does not support `-q` / `--quiet`._
 leapmux admin captcha set [flags]
 ```
 
+**Provider**
+
 | Flag | Description |
 |---|---|
 | `--provider string` | provider alias; omit to tune the active provider (one of: altcha, recaptcha_v3, turnstile) |
+
+**ALTCHA**
+
+| Flag | Description |
+|---|---|
 | `--algorithm string` | ALTCHA algorithm (one of: ARGON2ID, PBKDF2/SHA-256, PBKDF2/SHA-384, PBKDF2/SHA-512, SCRYPT, SHA-256, SHA-384, SHA-512) |
 | `--cost int` | algorithm cost parameter; 0 restores the default |
 | `--memory-cost int` | algorithm memory cost; 0 restores the default |
 | `--parallelism int` | algorithm parallelism; 0 restores the default |
 | `--expires int` | challenge expiry seconds; 0 restores the default |
+
+**External Providers**
+
+| Flag | Description |
+|---|---|
 | `--site-key string` | provider site key |
 | `--secret string` | provider secret (stored encrypted) |
 | `--min-score number` | recaptcha_v3 minimum score (0 &lt; v &lt;= 1); 0 restores the default |
@@ -987,7 +998,7 @@ leapmux admin api-token issue <user> [flags]
 |---|---|
 | `--client-id string` | the app this credential belongs to (empty = the built-in service-account registration) |
 | `--installation-name string` | human-visible name for this installation, e.g. ci-runner-3 (required) |
-| `--ttl int` | fixed lifetime in seconds, with no refresh token (0 = the renewing credential: 1h access + refresh) |
+| `--ttl int` | lifetime of the token in seconds, without renewal. With 0, a token from a CLI that signed in lives as long as that sign-in, up to one year. A token from a local solo instance without a sign-in then renews itself, with one hour of access at a time |
 | `--scope string` | space- or comma-separated permissions, e.g. "file:read git:read" (omitting this flag excludes admin:* and worker:setup) |
 
 _Common: `<user>` (see [common arguments and flags](#common-arguments-and-flags))._
@@ -1016,11 +1027,11 @@ leapmux admin api-token revoke 7Qx2Lm
 
 ### `leapmux admin delegation-token`
 
-Manage the delegation tokens that workers mint.
+Manage the delegation tokens that Workers mint.
 
 #### `leapmux admin delegation-token list`
 
-List the delegation tokens that workers minted.
+List the delegation tokens that Workers minted.
 
 _Aliases: `ls`._
 
@@ -1076,3 +1087,16 @@ leapmux admin network status [flags]
 leapmux admin network status
 leapmux admin network status --json
 ```
+
+## Common arguments and flags
+
+Several commands on this page take these arguments and flags. The section of each command lists the ones that it takes.
+
+| Argument or flag | Description |
+|---|---|
+| `<key>` | A setting key, as `leapmux admin settings list` prints it. |
+| `<user>` | A username, "id:&lt;id&gt;" for a user id, or "username:&lt;name&gt;". |
+| `--user string` | filter by user: username, "id:&lt;id&gt;", "username:&lt;name&gt;", or user ID prefix (omit for all users) |
+| `<app>` | An app's client id or unique prefix, as `leapmux admin app list` prints it. |
+| `<idp>` | A sign-in provider id or unique prefix, as `leapmux admin idp list` prints it. |
+| `<operation>` | One of: elevation, email_change, login_anonymous, oauth_anonymous, solo_password_setup. |

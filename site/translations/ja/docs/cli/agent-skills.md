@@ -1,0 +1,102 @@
+---
+title: "Agent Skills"
+description: "コーディングエージェントがLeapMuxを使えるようにします。タスクの分割、セカンドオピニオン、作業の引き継ぎ、artifactの公開を依頼する方法と、スキルのインストールと更新の方法を説明します。"
+type: docs
+weight: 7
+source_blob: 3875c24cb8ed4fc5f9aa7bb2f493e8df8ef5b328
+---
+
+Agent Skillsを使うと、手動で行うLeapMuxの操作を、1つのエージェントが実行できるようになります。エージェントは、ほかのエージェントを起動し、完了を待ち、質問に答え、それぞれの作業を統合します。スキルとは、コーディングエージェントが必要なときに読む、指示が書かれたテキストファイルです。LeapMuxには7つのスキルが含まれています。
+
+## 依頼できること {#what-you-can-ask-for}
+
+先に「[スキルをインストールする](#install-the-skills)」の手順を実行してください。その後、次のようなメッセージをLeapMuxのエージェントに送ります。
+
+| 目的 | 送るメッセージ | 起こること |
+| --- | --- | --- |
+| 大きなタスクを早く終える | `/leapmux-delegate Add a rate limit to the login: one agent for src/, one for docs/` | 各エージェントは専用のworktreeを使い、子タブとして開きます。依頼したエージェントが、統合した結果をレビューしてテストします。 |
+| セカンドオピニオンを得る | `/leapmux-review Review the change on this branch against main` | 別の会社のエージェントが変更を読みます。依頼したエージェントが、報告された問題を1つずつ確認します。 |
+| 難しい問題について判断する | `/leapmux-council Why does this test fail only on Linux?` | 複数のエージェントが、同じ問題を同時に検討します。依頼したエージェントが、それぞれの回答をコードと照らし合わせます。 |
+| 別のエージェントで続ける | `/leapmux-handoff --provider codex Finish the tests` | 作業の要約を受け取った新しいエージェントが開き、依頼したエージェントは停止します。 |
+| 計画、レポート、モックアップを残す | `/leapmux-artifacts Write a migration plan` | 結果が、バージョンを持つ[artifact](/docs/workspace/artifacts/)として開きます。 |
+| LeapMuxについて調べる、または問題を解決する | `/leapmux-help Why is my machine offline?` | 依頼したエージェントがこのドキュメントを読み、何も変更せずに状況を確認します。 |
+
+7つ目のスキル`leapmux`は、`leapmux`コマンドの使い方を説明します。ほかのスキルは、このスキルを使います。「ターミナルを開いて開発サーバーを起動してください」のように別のことを依頼した場合も、エージェントはこのスキルを読みます。
+
+- `/`で始まるメッセージをエージェントが認識しない場合は、「leapmux-delegateスキルを使って、このタスクを分割してください」のように、通常の文で依頼してください。
+- スキルが起動するエージェントでは、プロバイダーが**Smart permissions**を提供している場合、これが有効になります。詳しくは、「[権限と承認](/docs/agents/permissions/)」を参照してください。
+- スキルは`leapmux`コマンドを使います。LeapMux Desktopの`.AppImage`にはこのコマンドが含まれていないため、スキルは動作しません。
+
+「[エージェントを並列で実行する](/docs/guides/parallel-agents/)」と「[セカンドオピニオンを得る](/docs/guides/second-opinion-review/)」に、最初から最後までの例があります。
+
+## スキルをインストールする {#install-the-skills}
+
+エージェントを実行するマシンごとに、**Preferences → Developer Tools**でスイッチ**Coding agents**をオンにしてください。手順と、スキルを修復または削除する方法については、「[開発者ツールをセットアップする](/docs/cli/developer-tools/)」を参照してください。その後、新しいエージェントを起動してください。すでに動作しているエージェントは、新しいスキルを読み込まないことがあります。
+
+{{< screenshot src="preferences-agent-skills" alt="1台のマシンのスイッチTerminalとCoding agentsを表示した、PreferencesのDeveloper Toolsページ" caption="スイッチCoding agentsをオンにすると、このマシンにすべてのスキルがインストールされます。" >}}
+
+### 一部のスキルだけをインストールする {#install-only-some-of-them}
+
+`leapmux skill install`を使うと、より細かく指定できます。
+
+```sh
+# 2つのスキルを、すべてのプロジェクト向けにインストールする
+leapmux skill install leapmux-review leapmux
+
+# すべてのスキルを、現在のフォルダーのリポジトリだけにインストールする
+leapmux skill install --all --scope project
+
+# すべてのスキルを、更新も含めて別のマシンにインストールする
+leapmux skill install --all --worker name:build-box --auto-sync
+```
+
+LeapMuxが起動時にホームフォルダーのスキルを更新するのは、そのマシンのスイッチ**Coding agents**がオンの場合と、`--worker`と`--auto-sync`を指定してインストールした場合です。そのほかの場合は、LeapMuxを更新した後に、コマンドをもう一度実行してください。リポジトリにインストールした場合は、常にこの操作が必要です。`leapmux skill status`は、どのスキルが古いかを表示します。
+
+### スキルの保存先 {#where-the-skills-go}
+
+| `--target` | フォルダー | `--target`を省略した場合に使用するか |
+| --- | --- | --- |
+| `agents` | `~/.agents/skills` | 常に使用 |
+| `claude` | `~/.claude/skills`、または`CLAUDE_CONFIG_DIR`の中の`skills` | `~/.claude`が存在する場合 |
+| `codex` | `~/.codex/skills` | フォルダーが存在する場合 |
+| `antigravity` | `~/.gemini/config/skills` | フォルダーが存在する場合 |
+| `hermes` | `~/.hermes/skills`、または`HERMES_HOME`の中の`skills` | フォルダーが存在する場合 |
+| `dir:<path>` | 自分のコンピューターにある、任意のフォルダー | 使用しない |
+
+`--scope project`を指定すると、`.agents/skills`や`.claude/skills`など、リポジトリの中のフォルダーが使われます。スキルをチームで共有するには、これらのフォルダーをコミットしてください。
+
+### LeapMuxを使わずにインストールする {#install-without-leapmux}
+
+`npx skills add leapmux/leapmux`は、GitHubリポジトリからスキルをインストールします。これは、リポジトリにある最新バージョンのスキルです。そのため、使用中のLeapMuxにない機能の説明が含まれることがあります。
+
+## スキルを変更する {#change-a-skill}
+
+インストールしたファイルは編集できます。LeapMuxは、ユーザーが変更したファイルを置き換えません。そのため、そのファイルは更新もされません。
+
+- 変更したファイルを元のファイルと比較するには、`leapmux skill diff leapmux-review`を実行します。アプリでは、**Developer Tools**でマシンの行を開き、**View Diff**を選択します。
+- 元のファイルに戻すには、アプリで**Reset to Bundled**を選択するか、`leapmux skill install leapmux-review --force`を実行します。アプリは、先に変更済みファイルのバックアップを保存します。
+- スキルを削除するには、`leapmux skill uninstall leapmux-review`を実行します。`--dry-run`を付けると、コマンドが削除するものを事前に確認できます。
+
+## スキルを読む {#read-a-skill}
+
+`leapmux skill show leapmux-review`は、スキルをシェルに出力します。`leapmux guide`は、`leapmux`スキルの全体、またはその1つのセクションを出力します。すべてのスキルは、ここでも読めます。
+
+| スキル | スキルのほかのページ |
+| --- | --- |
+| [`leapmux`](/skills/leapmux/SKILL.md) | [Worktree](/skills/leapmux/references/worktree-coordination.md)、[統合した作業の確認](/skills/leapmux/references/integration-verification.md)、[リモートコマンド](/skills/leapmux/references/remote-execution.md)、[ブラウザーコマンド](/skills/leapmux/references/browser.md)、[コマンドの詳細](/skills/leapmux/references/command-details.md) |
+| [`leapmux-artifacts`](/skills/leapmux-artifacts/SKILL.md) | [形式と上限](/skills/leapmux-artifacts/references/artifact-authoring.md) |
+| [`leapmux-delegate`](/skills/leapmux-delegate/SKILL.md) | |
+| [`leapmux-review`](/skills/leapmux-review/SKILL.md) | [レビューのスキーマ](/skills/leapmux-review/references/review-schemas.md) |
+| [`leapmux-council`](/skills/leapmux-council/SKILL.md) | [相互検証](/skills/leapmux-council/references/cross-examination.md) |
+| [`leapmux-handoff`](/skills/leapmux-handoff/SKILL.md) | |
+| [`leapmux-help`](/skills/leapmux-help/SKILL.md) | |
+
+## このドキュメントをエージェントに渡す {#give-an-agent-these-docs}
+
+スキルがないエージェントも、ドキュメントをMarkdownとして読めます。[llms.txt](/llms.txt)に、すべてのページとすべてのスキルの一覧があります。
+
+## 関連ページ {#related}
+
+- [コマンドラインを使う](/docs/cli/cli-guide/): スキルが使うコマンドを説明します。
+- [タブの中で使うコマンド](/docs/cli/inside-a-tab/): タブの中のエージェントにできることと、できないことを確認します。
+- [スキルのコマンド](/docs/reference/commands/devtools/): `leapmux skill`のすべてのフラグを調べます。

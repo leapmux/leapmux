@@ -46,7 +46,7 @@ func TestDecoratePeerError(t *testing.T) {
 	})
 
 	t.Run("keeps the hints of an error that the command classified", func(t *testing.T) {
-		own := cli.Wrap(cli.CodeNotLoggedIn, connect.NewError(connect.CodeUnauthenticated, "refused"), "the hub refused this credential").
+		own := cli.Wrap(cli.CodeNotLoggedIn, connect.NewError(connect.CodeUnauthenticated, "refused"), "the Hub refused this credential").
 			WithHint("its own hint")
 		got := cli.FromError(decoratePeerError(t.Context(), nil, own))
 		assert.Equal(t, []string{"its own hint"}, got.Hints)
@@ -200,7 +200,7 @@ func TestDecoratePeerError_OmitsLocalSocketURLAndCoversWorkerDirectHub(t *testin
 		err := withHubHintForPeer(peer, connect.NewError(connect.CodeUnimplemented, "no such method"))
 		got := cli.FromError(err)
 		assert.Equal(t, cli.CodeVersionMismatch, got.Code)
-		assert.Equal(t, []string{`run "leapmux version" to compare the CLI with the hub, and upgrade the older one`}, got.Hints)
+		assert.Equal(t, []string{`run "leapmux version" to compare the CLI with the Hub, and upgrade the older one`}, got.Hints)
 	})
 
 	t.Run("withHubVersion handles unsupported peer without panicking", func(t *testing.T) {
@@ -264,7 +264,7 @@ func TestWithHubHint_PreservesWrappersAndAvoidsDuplicateHints(t *testing.T) {
 		ce := cli.FromError(got)
 		assert.Equal(t, cli.CodeVersionMismatch, ce.Code)
 		assert.Equal(t, 1, countStrings(ce.Hints, "inner compatibility note"))
-		assert.Equal(t, 1, countStrings(ce.Hints, `run "leapmux version --hub <url>" to compare the CLI with the hub, and upgrade the older one`))
+		assert.Equal(t, 1, countStrings(ce.Hints, `run "leapmux version --hub <url>" to compare the CLI with the Hub, and upgrade the older one`))
 	})
 
 	t.Run("withPeerVersion preserves wrappers and avoids duplicating hints", func(t *testing.T) {

@@ -228,7 +228,7 @@ func (c *Config) applyDurationDefaults() {
 // no usable keypair. Its message states only the fact: reregistrationAdvice is
 // the one source of the remedy.
 var ErrUnusableRegisteredKeypair = errors.New(
-	"the worker state is registered, but its keypair is missing or unusable")
+	"the Worker state is registered, but its keypair is missing or unusable")
 
 // KeyMaterial is the Worker's static key material as it is persisted: the three
 // PRIVATE halves, base64-encoded.
@@ -431,7 +431,7 @@ func (fd flagDef) register(fs *pflag.FlagSet) {
 func workerFlagDefs(getenv func(string) string) []flagDef {
 	defs := []flagDef{
 		{name: "config", group: "Common options", usage: "path to config file", value: accountpaths.ConfigFile(getenv, workerMode)},
-		{name: "name", koanfKey: "name", group: "Worker options", usage: "worker display name (default: hostname)", value: ""},
+		{name: "name", koanfKey: "name", group: "Worker options", usage: "Worker display name (default: hostname)", value: ""},
 		{name: "data-dir", koanfKey: "data_dir", group: "Worker options", usage: "data directory, which LEAPMUX_WORKER_DATA_DIR and data_dir of the config file also set; a relative path is relative to the directory of the config file", value: accountpaths.DataDir(getenv, workerMode)},
 		{name: "log-level", koanfKey: "log_level", group: "Worker options", usage: "log level (debug, info, warn, error)", value: defaultLogLevel},
 		{name: "encryption-mode", koanfKey: "encryption_mode", group: "Worker options", usage: "encryption mode (post-quantum)", value: DefaultEncryptionMode},
@@ -441,7 +441,7 @@ func workerFlagDefs(getenv func(string) string) []flagDef {
 	for _, spec := range BrowserFlagSpecs(false) {
 		usage := spec.Usage
 		if spec.Kind == BrowserFlagDuration {
-			usage += "; " + internalconfig.UnitSyntax
+			usage += ", " + internalconfig.FlagExample
 		}
 		defs = append(defs, flagDef{
 			name:     spec.Name,
@@ -454,8 +454,8 @@ func workerFlagDefs(getenv func(string) string) []flagDef {
 	return append(defs,
 		flagDef{name: "max-incomplete-chunked", koanfKey: "max_incomplete_chunked", group: "Timeout and limit options", usage: fmt.Sprintf("maximum in-flight chunked sequences per channel (0 = %d)", contracts.DefaultMaxIncompleteChunked), value: 0},
 		flagDef{name: "max-message-size", koanfKey: "max_message_size", group: "Timeout and limit options", usage: "maximum application payload size in bytes (0 = 16 MiB default); reassembled ceiling is this plus 64 KiB headroom", value: 0},
-		flagDef{name: "agent-startup-timeout", koanfKey: "agent_startup_timeout", group: "Timeout and limit options", usage: "agent startup timeout; " + internalconfig.UnitSyntax, value: DefaultAgentStartupTimeout},
-		flagDef{name: "api-timeout", koanfKey: "api_timeout", group: "Timeout and limit options", usage: "JSON-RPC request timeout; " + internalconfig.UnitSyntax, value: DefaultAPITimeout},
+		flagDef{name: "agent-startup-timeout", koanfKey: "agent_startup_timeout", group: "Timeout and limit options", usage: "longest time that the start of an agent can take, " + internalconfig.FlagExample, value: DefaultAgentStartupTimeout},
+		flagDef{name: "api-timeout", koanfKey: "api_timeout", group: "Timeout and limit options", usage: "longest wait for the answer of an agent to one request, " + internalconfig.FlagExample, value: DefaultAPITimeout},
 		// 0 means "resolve from this machine's core count" -- see Config.AgentStartupConcurrency.
 		flagDef{name: "agent-startup-concurrency", koanfKey: "agent_startup_concurrency", group: "Timeout and limit options", usage: fmt.Sprintf("how many agents to bring back at once after a restart (0 = %d, or the CPU count when that is lower); it never delays an agent you start yourself", DefaultMaxStartupConcurrency), value: 0},
 		flagDef{name: "db-max-conns", koanfKey: "db_max_conns", group: "SQLite database options", usage: "maximum number of open database connections", value: sqlitedb.DefaultMaxConns},
@@ -649,7 +649,7 @@ func ClearRegistration(files interface {
 		return fmt.Errorf("clear the pending registration: %w", err)
 	}
 	if err := files.ClearState(); err != nil {
-		return fmt.Errorf("clear the worker credentials: %w", err)
+		return fmt.Errorf("clear the Worker credentials: %w", err)
 	}
 	return nil
 }

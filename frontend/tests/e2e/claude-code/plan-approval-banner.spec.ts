@@ -1,8 +1,15 @@
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { expect } from '@playwright/test'
+import { CLAUDE_MODE } from '../../../src/generated/contracts/claude-protocol'
 import { claudeTest } from '../claude-fixtures'
+import { waitForNativeOptionApplied } from '../helpers/nativeSettings'
 import { enterAndExitPlanMode, enterPlanMode, exitPlanMode } from '../helpers/plan-mode'
+import { bashToolCall, writeToolCall } from '../helpers/providerToolCalls'
 import { retryUntilPass } from '../helpers/retryUntilPass'
-import { agentTabs, answerPlanReview, composerEditor, enterControlFeedback, expectNoControlBanner, expectSettingsChip, focusComposer, measureBubbleEdges, openAgentInfoCard, planReviewButton, PLATFORM_MOD, settingsBar, userBubbles, visibleOnly, waitForAgentIdle, waitForControlBanner, waitForEditorDraft, waitForWorkspaceReady } from '../helpers/ui'
+import { createTestDirectory } from '../helpers/runDirectory'
+import { quotePosixShellArgument } from '../helpers/shellArguments'
+import { agentTabs, answerControl, answerPlanReview, choosePlanClearContext, choosePlanPermissions, chooseSettingsOption, composerEditor, controlBanner, enterControlFeedback, expectNoControlBanner, expectSettingsChip, focusComposer, measureBubbleEdges, openAgentInfoCard, planReviewButton, PLATFORM_MOD, sendMessage, settingsBar, userBubbles, visibleOnly, waitForAgentIdle, waitForControlBanner, waitForEditorDraft, waitForSettingsIdle, waitForWorkspaceReady } from '../helpers/ui'
 import { listAgentsViaAPI } from '../helpers/workerTabs'
 import { CLAUDE_AGENT } from './scenarios'
 
@@ -10,7 +17,7 @@ claudeTest.describe('control request draft persistence', () => {
   claudeTest('restores the ExitPlanMode draft after reload', async ({ page, authenticatedWorkspace, leapmuxServer, modelScript }) => {
     // Enter plan mode, write a dummy plan, and exit.
     const banner = await enterAndExitPlanMode({ page, modelScript, provider: CLAUDE_AGENT.provider })
-    await expect(banner.getByText('Plan Ready for Review')).toBeVisible()
+    await expect(banner.getByText('Plan ready for review')).toBeVisible()
 
     // Type a rejection reason in the editor.
     await enterControlFeedback(page, 'draft rejection reason')
@@ -45,7 +52,7 @@ claudeTest.describe('plan mode', () => {
 
     // ── Step 2: Exit plan mode (produces control_request banner) ──
     const exitBanner1 = await exitPlanMode({ page, modelScript, provider: CLAUDE_AGENT.provider }, { testId: 'plan-mode' })
-    await expect(exitBanner1.getByText('Plan Ready for Review')).toBeVisible()
+    await expect(exitBanner1.getByText('Plan ready for review')).toBeVisible()
 
     // ── Step 3: Reject the plan with a comment ──
     await enterControlFeedback(page, 'not ready yet')
@@ -63,7 +70,7 @@ claudeTest.describe('plan mode', () => {
 
     // ── Step 4: Exit plan mode again ──
     const exitBanner2 = await exitPlanMode({ page, modelScript, provider: CLAUDE_AGENT.provider }, { testId: 'plan-mode-again' })
-    await expect(exitBanner2.getByText('Plan Ready for Review')).toBeVisible()
+    await expect(exitBanner2.getByText('Plan ready for review')).toBeVisible()
 
     // ── Step 5: Verify clear context checkbox is visible and unchecked ──
     const clearContextCheckbox = page.locator('[data-testid="plan-clear-context-checkbox"]:visible input[type="checkbox"]')
@@ -84,7 +91,7 @@ claudeTest.describe('plan mode', () => {
   claudeTest('approve with clear context checkbox checked', async ({ page, authenticatedWorkspace, modelScript }) => {
     // Enter plan mode, then exit — get the approval banner.
     const banner = await enterAndExitPlanMode({ page, modelScript, provider: CLAUDE_AGENT.provider }, { testId: 'clear-ctx' })
-    await expect(banner.getByText('Plan Ready for Review')).toBeVisible()
+    await expect(banner.getByText('Plan ready for review')).toBeVisible()
 
     // Verify checkbox is visible and unchecked by default.
     const clearContextCheckbox = page.locator('[data-testid="plan-clear-context-checkbox"]:visible input[type="checkbox"]')
@@ -140,11 +147,99 @@ claudeTest.describe('plan mode', () => {
   })
 })
 
+// Unchanged sends no mode with the approval. Claude Code then returns to the mode from before the plan, and LeapMux shows
+// the mode that Claude Code reports. A tool call after the approval proves which mode runs: Default asks before it
+// changes a file, and Bypass Permissions does not. Accept Edits, a wrong guess, would do neither: it changes a file
+// without a question, and it asks before the command.
+claudeTest.describe('plan approval with unchanged permissions', () => {
+  claudeTest('returns to Default, which asks before a file change', async ({ native }) => {
+    const { page, modelScript, provider } = native
+    await chooseSettingsOption(page, `permissionMode-${CLAUDE_MODE.Default}`)
+    await waitForSettingsIdle(page)
+    await enterAndExitPlanMode({ page, modelScript, provider })
+    const file = join(createTestDirectory('claude-plan-default-'), 'changed.txt')
+    const start = await modelScript.queue(
+      {
+        toolCalls: [
+          writeToolCall(provider, 'write-after-plan', { path: file, content: 'changed' }),
+        ],
+      },
+    )
+    await choosePlanPermissions(page, 'Unchanged')
+    await answerPlanReview(page, 'approve')
+    await modelScript.waitForSteps(start + 1)
+    await expect(controlBanner(page)).toContainText('Permission required')
+    await expectSettingsChip(page, 'Default')
+    expect(existsSync(file)).toBe(false)
+    await answerControl(page, 'deny')
+    await waitForAgentIdle(page)
+    await waitForNativeOptionApplied(native, 'permissionMode', CLAUDE_MODE.Default)
+  })
+
+  claudeTest('returns to Bypass Permissions, which runs a command without a question', async ({ native }) => {
+    const { page, modelScript, provider } = native
+    await chooseSettingsOption(page, `permissionMode-${CLAUDE_MODE.BypassPermissions}`)
+    await waitForSettingsIdle(page)
+    await enterAndExitPlanMode({ page, modelScript, provider })
+    const file = join(createTestDirectory('claude-plan-bypass-'), 'changed.txt')
+    const start = await modelScript.queue(
+      {
+        toolCalls: [
+          bashToolCall(provider, 'command-after-plan', `printf changed > ${quotePosixShellArgument(file)}`),
+        ],
+      },
+      { text: 'The command ran.' },
+    )
+    await choosePlanPermissions(page, 'Unchanged')
+    await answerPlanReview(page, 'approve')
+    await modelScript.waitForSteps(start + 2)
+    await waitForAgentIdle(page)
+    await expectNoControlBanner(page)
+    expect(readFileSync(file, 'utf8')).toBe('changed')
+    await waitForNativeOptionApplied(native, 'permissionMode', CLAUDE_MODE.BypassPermissions)
+    await expectSettingsChip(page, 'Bypass Permissions')
+    await page.reload()
+    await waitForWorkspaceReady(page)
+    await expectSettingsChip(page, 'Bypass Permissions')
+  })
+
+  claudeTest('starts the new session of Clear Context in the mode from before the plan', async ({ native }) => {
+    const { page, modelScript, provider } = native
+    await chooseSettingsOption(page, `permissionMode-${CLAUDE_MODE.DontAsk}`)
+    await waitForSettingsIdle(page)
+    const planned = await waitForNativeOptionApplied(native, 'permissionMode', CLAUDE_MODE.DontAsk)
+    await enterPlanMode({ page, modelScript, provider }, { testId: 'unchanged-clear' })
+    // The call states no plan, as the schema of the tool allows. Claude Code puts its plan file into the request.
+    const start = await modelScript.queue(
+      {
+        toolCalls: [
+          { id: 'exit-from-file', name: 'ExitPlanMode', arguments: {} },
+        ],
+      },
+    )
+    await sendMessage(page, modelScript.prompt('Present the plan for approval.'))
+    await modelScript.waitForSteps(start + 1)
+    await expect(await waitForControlBanner(page)).toContainText('Plan ready for review')
+    await expectSettingsChip(page, 'Plan Mode')
+    await choosePlanPermissions(page, 'Unchanged')
+    await choosePlanClearContext(page)
+    await answerPlanReview(page, 'approve')
+    await expectNoControlBanner(page)
+    await expect(visibleOnly(page.getByText('Context cleared'))).toBeVisible()
+    // The ended session can send one more request while it closes, so the first request of the new one has no fixed index.
+    await expect.poll(async () => (await modelScript.status()).requests.map(request => JSON.stringify(request.body)).filter(body => body.includes('Execute the following plan:') && body.includes('# Dummy plan unchanged-clear')), { message: 'the new session gets the whole plan' }).not.toEqual([])
+    await waitForAgentIdle(page)
+    const executing = await waitForNativeOptionApplied(native, 'permissionMode', CLAUDE_MODE.DontAsk)
+    expect(executing.agentSessionId).not.toBe(planned.agentSessionId)
+    await expectSettingsChip(page, 'Don\'t Ask')
+  })
+})
+
 claudeTest.describe('plan mode - bypass permissions', () => {
   claudeTest('approve and switches toggle with feedback on editor content', async ({ page, authenticatedWorkspace, modelScript }) => {
     // Enter plan mode, write a dummy plan, and exit
     const banner = await enterAndExitPlanMode({ page, modelScript, provider: CLAUDE_AGENT.provider })
-    await expect(banner.getByText('Plan Ready for Review')).toBeVisible()
+    await expect(banner.getByText('Plan ready for review')).toBeVisible()
 
     // The visible copy of each control. A count of zero visible copies proves that no copy of the control is visible.
     const control = (testId: string) => page.getByTestId(testId).filter({ visible: true })
@@ -175,7 +270,7 @@ claudeTest.describe('plan mode - bypass permissions', () => {
 
   claudeTest('lays the pill radios and their moving copies out identically', async ({ page, authenticatedWorkspace, modelScript }) => {
     const banner = await enterAndExitPlanMode({ page, modelScript, provider: CLAUDE_AGENT.provider })
-    await expect(banner.getByText('Plan Ready for Review')).toBeVisible()
+    await expect(banner.getByText('Plan ready for review')).toBeVisible()
 
     const group = page.getByRole('radiogroup', { name: 'Permissions' })
     await expect(group).toBeVisible()
@@ -254,7 +349,7 @@ claudeTest.describe('tab titles in plan mode', () => {
     await expect(agentTab).toContainText('Dummy plan first')
 
     // ── Step 3: Approve the plan ──
-    await expect(exitBanner.getByText('Plan Ready for Review')).toBeVisible()
+    await expect(exitBanner.getByText('Plan ready for review')).toBeVisible()
     await answerPlanReview(page, 'approve')
 
     // Wait for plan execution to finish. The agent sees
@@ -301,7 +396,7 @@ claudeTest.describe('send feedback button labels', () => {
   claudeTest('the plan banner shows Reject when editor is empty and Send feedback when typing', async ({ page, authenticatedWorkspace, modelScript }) => {
     // Enter plan mode, write a dummy plan, and exit. The agent of `authenticatedWorkspace` is a Claude Code agent.
     const banner = await enterAndExitPlanMode({ page, modelScript, provider: CLAUDE_AGENT.provider })
-    await expect(banner.getByText('Plan Ready for Review')).toBeVisible()
+    await expect(banner.getByText('Plan ready for review')).toBeVisible()
 
     const rejectBtn = planReviewButton(page, 'reject')
 

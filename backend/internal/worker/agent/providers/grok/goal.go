@@ -114,7 +114,9 @@ func (a *Agent) sendGoalCommand(command string) error {
 			if err == nil || !a.IsCurrentSession(sessionID) || a.IsStopped() {
 				return
 			}
-			slog.Warn("grok goal command failed", "agent_id", a.AgentID(), "command", command, "error", err)
+			// No command in the log: it contains the objective, which is text
+			// of the user. The notification below shows it.
+			slog.Warn("grok goal command failed", "agent_id", a.AgentID(), "error", err)
 			a.Sink().PersistLeapMuxNotification(map[string]any{
 				contracts.NotificationFieldType:  contracts.NotificationTypeAgentError,
 				contracts.NotificationFieldError: fmt.Sprintf("%s failed: %v", command, err),

@@ -672,5 +672,5 @@ func TestCreationCancellation_RecoveryHonorsTheHeadPin(t *testing.T) {
 	assert.True(t, proto.Equal(result, recorded))
 	assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_FAILED, recorded.GetWorktreeRemoval())
 	assert.Equal(t, "Worktree kept: it changed after the review", recorded.GetFailureMessage())
-	assert.Equal(t, "HEAD moved from "+reviewed[:shortSHALen]+" to "+moved[:shortSHALen]+" after the Close last tab dialog read it.", recorded.GetFailureDetail())
+	assert.Equal(t, "HEAD moved from "+reviewed[:shortSHALen]+" to "+moved[:shortSHALen]+" after the Close Last Tab dialog read it.", recorded.GetFailureDetail())
 }

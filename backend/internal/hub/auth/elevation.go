@@ -330,12 +330,35 @@ func RequireElevatableSession(userInfo *UserInfo) (string, error) {
 // mintAuthority.clamp) and third-party OAuth apps are rejected without
 // ErrElevationRequired so they cannot create or take over accounts.
 func RequireElevatableSessionOrControlCLI(userInfo *UserInfo) error {
-	if userInfo != nil {
-		if userInfo.Credential.SessionID() != "" || userInfo.Credential.ClientID() == oauthapp.ControlCLIClientID {
-			return nil
-		}
+	if isSessionOrControlCLI(userInfo) {
+		return nil
 	}
 	return CredentialNotElevatableError()
+}
+
+// isSessionOrControlCLI reports whether the caller holds a session or an API
+// token issued to the built-in interactive CLI. Nil-safe.
+func isSessionOrControlCLI(userInfo *UserInfo) bool {
+	return userInfo != nil &&
+		(userInfo.Credential.SessionID() != "" || userInfo.Credential.ClientID() == oauthapp.ControlCLIClientID)
+}
+
+// RequireOwnSessionAccess refuses a credential that must not see or end the
+// sessions of its account. It admits a session, the built-in interactive CLI
+// and solo mode's local user, and it asks NONE of them for a proven factor:
+// the owner of a stolen laptop must be able to sign it out at once, and an
+// ending only reduces access.
+//
+// The scope of the procedure cannot express this rule, because a scope admits
+// every app that an account granted it to. Another app must not learn the
+// addresses and the computer names in the list, and it must not be able to
+// sign its owner out again and again.
+func RequireOwnSessionAccess(userInfo *UserInfo) error {
+	if userInfo.SoloAuthenticated() || isSessionOrControlCLI(userInfo) {
+		return nil
+	}
+	return connect.NewError(connect.CodePermissionDenied,
+		"this app cannot see or end the sessions of your account; use a browser, LeapMux Desktop, or a sign-in with \"leapmux auth login\"")
 }
 
 // RequireElevationForDurableAuthority enforces both the credential-class gate

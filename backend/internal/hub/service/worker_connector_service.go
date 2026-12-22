@@ -227,7 +227,30 @@ func (s *WorkerConnectorService) refuseIfAtWorkerCap(
 	// The typed cause is what Register's errors.As matches to count the
 	// refusal; sending its text alone would drop that.
 	limitErr := &workerRegistrationLimitError{limit: limit}
-	return wrappedConnectError(connect.CodeResourceExhausted, limitErr)
+	return connect.NewError(connect.CodeResourceExhausted, limitErr.Error()).
+		WithCause(errors.Join(limitErr, errNothingToRecover))
+}
+
+// errNothingToRecover is the cause of each refusal that proves that the Hub
+// holds nothing for a registration attempt. See
+// channelwire.NothingToRecoverHeader.
+var errNothingToRecover = errors.New("the hub holds nothing for this registration attempt")
+
+// nothingToRecover builds such a refusal.
+func nothingToRecover(code connect.Code, message string) *connect.Error {
+	return connect.NewError(code, message).WithCause(errNothingToRecover)
+}
+
+// markNothingToRecover tells the Worker that err is such a refusal. The
+// handler calls it with its final error: a transaction callback can run more
+// than once, and only the last answer counts.
+func markNothingToRecover(ctx context.Context, err error) {
+	if !errors.Is(err, errNothingToRecover) {
+		return
+	}
+	if info, ok := connect.CallInfoForServerContext(ctx); ok {
+		info.ResponseHeader().Set(channelwire.NothingToRecoverHeader, "1")
+	}
 }
 
 // Register handles the worker → hub registration RPC.
@@ -240,7 +263,8 @@ func (s *WorkerConnectorService) refuseIfAtWorkerCap(
 func (s *WorkerConnectorService) Register(
 	ctx context.Context,
 	req *leapmuxv1.RegisterRequest,
-) (*leapmuxv1.RegisterResponse, error) {
+) (resp *leapmuxv1.RegisterResponse, err error) {
+	defer func() { markNothingToRecover(ctx, err) }()
 	info := serverCallInfo(ctx)
 	regKey, ok := auth.BearerToken(info.RequestHeader().Get("Authorization"))
 	if !ok {
@@ -285,7 +309,7 @@ func (s *WorkerConnectorService) Register(
 			if replayErr := registeredAttemptRefusal(ctx, s.store.Workers(), req, keyDigest); replayErr != nil {
 				return nil, replayErr
 			}
-			return nil, connect.NewError(connect.CodeUnauthenticated, "registration key invalid or already consumed")
+			return nil, nothingToRecover(connect.CodeUnauthenticated, "registration key invalid or already consumed")
 		}
 		return nil, wrappedConnectError(connect.CodeInternal, fmt.Errorf("read registration key: %w", err))
 	}
@@ -314,13 +338,13 @@ func (s *WorkerConnectorService) Register(
 			row, err := tx.RegistrationKeys().Consume(ctx, key.ID)
 			if err != nil {
 				if errors.Is(err, store.ErrNotFound) {
-					return connect.NewError(connect.CodeUnauthenticated, "registration key invalid or already consumed")
+					return nothingToRecover(connect.CodeUnauthenticated, "registration key invalid or already consumed")
 				}
 				return wrappedConnectError(connect.CodeInternal, fmt.Errorf("consume registration key: %w", err))
 			}
 
 			if !registrantUID.Matches(row.CreatedBy) {
-				return connect.NewError(connect.CodeUnauthenticated, "registration key creator changed")
+				return nothingToRecover(connect.CodeUnauthenticated, "registration key creator changed")
 			}
 			// The live owner's lock serializes this count and insert against other
 			// registrations and account deletion. Different keys otherwise lock
@@ -344,7 +368,7 @@ func (s *WorkerConnectorService) Register(
 	})
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return nil, connect.NewError(connect.CodeUnauthenticated, "registration key creator no longer exists")
+			return nil, nothingToRecover(connect.CodeUnauthenticated, "registration key creator no longer exists")
 		}
 		// A transaction callback can run more than once. Publish only its final refusal.
 		var limitError *workerRegistrationLimitError

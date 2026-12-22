@@ -129,7 +129,10 @@ func (a *Agent) configure(opts agent.Options) acp.Hooks {
 	hooks.PromptParams = a.adjustPromptParams
 	hooks.ApplyLocalOption = a.applyLocalOption
 	hooks.ExtraMethod = a.handleExtraMethod
-	hooks.ControlRequestObserver = a.observeControlRequest
+	hooks.ControlRequestObserver = func(sessionID string, line *providerkit.ParsedLine) string {
+		a.observeControlRequest(sessionID, line)
+		return "" // The payload of a plan approval states its plan.
+	}
 	hooks.ControlRequestSpanID = acp.ToolCallIDSpanForMethods(
 		contracts.GrokMethodAskUserQuestion,
 		contracts.GrokMethodExitPlanMode,

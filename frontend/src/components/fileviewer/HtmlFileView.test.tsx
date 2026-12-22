@@ -99,7 +99,7 @@ describe('HtmlFileView', () => {
     const [content, setContent] = createSignal(bytes)
     const [size, setSize] = createSignal(bytes.length)
     const [available, setAvailable] = createSignal(true)
-    const action = () => screen.queryByRole('button', { name: 'Open in offline Browser tab' })
+    const action = () => screen.queryByRole('button', { name: 'Open in Offline Browser Tab' })
     render(() => (
       <HtmlFileView
         bytes={content()}

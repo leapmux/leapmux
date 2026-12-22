@@ -401,7 +401,7 @@ describe('WorkspaceSectionContent active workspace expansion', () => {
     })
     expect(expandedState('ws-1')).toBe('true')
 
-    // "Collapse all", then the tab's agent reports its startup: a new tab
+    // "Collapse All", then the tab's agent reports its startup: a new tab
     // object in a new list of the same length.
     setWorkspacesExpanded(['ws-1'], false)
     expect(expandedState('ws-1')).toBe('false')

@@ -163,7 +163,7 @@ export const SessionSelect: Component<SessionSelectProps> = (props) => {
       value={props.value}
       onChange={props.onChange}
       {...(props.loading
-        ? { loadingLabel: 'Loading sessions...' }
+        ? { loadingLabel: 'Loading sessions…' }
         : {})}
       // Unreachable, and required, so it is stated rather than left to puzzle a
       // reader: `options` always holds the "start a new session" row, so

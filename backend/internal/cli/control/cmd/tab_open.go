@@ -41,11 +41,17 @@ func addPlacementFlags(fs *pflag.FlagSet) {
 	fs.Bool("child", false, "open under the tab that ran the command")
 	fs.String("parent", "", "open under this tab")
 	fs.Bool("top-level", false, "open without a parent tab")
-	fs.Bool("focus", false, "reveal and focus the new tab in open LeapMux windows")
-	fs.Bool("no-focus", false, "keep the new tab in the background without focusing it")
+	addFocusFlags(fs)
 	for _, name := range []string{"workspace", workerFlag, "first", "last", "before", "after", "child", "parent", "top-level", "focus", "no-focus"} {
 		cli.SetFlagGroup(fs, name, "Placement")
 	}
+}
+
+// addFocusFlags registers --focus and --no-focus. shouldFocusNewTab holds the
+// default that the help states.
+func addFocusFlags(fs *pflag.FlagSet) {
+	fs.Bool("focus", false, "show the new tab in the open LeapMux windows (default: on in an interactive terminal, off in an agent tab, in CI, and in a script; $LEAPMUX_FOCUS_NEW overrides this)")
+	fs.Bool("no-focus", false, "keep the new tab in the background")
 }
 
 func addTabTileFlag(fs *pflag.FlagSet) {
@@ -109,8 +115,19 @@ func isAgentEnvironment() bool {
 	return cli.NonInteractiveReason() != ""
 }
 
+// workerPathForms states the forms of a directory on the Worker. The Worker
+// expands a leading "~/" to its own home directory. An unquoted "~/" never
+// reaches it, because the local shell expands it to the local home directory.
+const workerPathForms = `an absolute path, or a path that starts with "~/", in quotes so that the Worker expands it`
+
 // addWorkingDirFlag registers --dir, the working directory of a new tab.
 func addWorkingDirFlag(fs *pflag.FlagSet, usage string) {
+	addAbsoluteDirFlag(fs, usage+": "+workerPathForms)
+}
+
+// addAbsoluteDirFlag registers --dir for a command whose Worker procedure
+// takes an absolute path only.
+func addAbsoluteDirFlag(fs *pflag.FlagSet, usage string) {
 	fs.String("dir", "", usage)
 	cli.SetEnvDefault(fs, "dir", controlenv.WorkingDirVariable)
 }
@@ -306,7 +323,7 @@ func (s *session) requireWorker(p placement) error {
 	if _, err := s.workerScope(); err != nil {
 		return err
 	}
-	return cli.Usagef("no worker selected").
+	return cli.Usagef("no Worker selected").
 		WithHint("pass --worker <worker>, or run the command inside a LeapMux tab")
 }
 
@@ -934,7 +951,7 @@ func runTerminalOpen(inv *cli.Invocation) (any, error) {
 	if err := validatePositionFlags(inv); err != nil {
 		return nil, err
 	}
-	wait, waitSpec, err := optionalTerminalWaitSpec(inv, false)
+	wait, waitSpec, err := optionalTerminalWaitSpec(inv, terminalOpenWaitFlags)
 	if err != nil {
 		return nil, err
 	}
@@ -1005,26 +1022,29 @@ func runTerminalOpen(inv *cli.Invocation) (any, error) {
 }
 
 // parseTabPresentation validates and builds a TabPresentation from CLI flag
-// values. Empty displayMode or viewMode leaves that register unset;
-// hasDiffBase distinguishes an explicit --diff-base from an omitted flag.
-func parseTabPresentation(displayMode, viewMode, diffBase string, hasDiffBase bool) (*leapmuxv1.TabPresentation, error) {
+// values. An empty value leaves its register unset.
+func parseTabPresentation(displayMode, viewMode, diffBase string) (*leapmuxv1.TabPresentation, error) {
 	presentation := &leapmuxv1.TabPresentation{}
 	if displayMode != "" {
-		n, ok := parseEnumToken(leapmuxv1.TabDisplayMode_TAB_DISPLAY_MODE_UNSPECIFIED, displayMode)
-		if !ok {
-			return nil, cli.Usagef("--display-mode must be one of %s; got %q", strings.Join(enumTokens(leapmuxv1.TabDisplayMode_TAB_DISPLAY_MODE_UNSPECIFIED), ", "), displayMode)
+		mode, err := parseEnumFlag[leapmuxv1.TabDisplayMode]("display-mode", displayMode)
+		if err != nil {
+			return nil, err
 		}
-		presentation.DisplayMode = leapmuxv1.TabDisplayMode(n).Enum()
+		presentation.DisplayMode = &mode
 	}
 	if viewMode != "" {
-		n, ok := parseEnumToken(leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_UNSPECIFIED, viewMode)
-		if !ok {
-			return nil, cli.Usagef("--view-mode must be one of %s; got %q", strings.Join(enumTokens(leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_UNSPECIFIED), ", "), viewMode)
+		mode, err := parseEnumFlag[leapmuxv1.TabFileViewMode]("view-mode", viewMode)
+		if err != nil {
+			return nil, err
 		}
-		presentation.FileViewMode = leapmuxv1.TabFileViewMode(n).Enum()
+		presentation.FileViewMode = &mode
 	}
-	if hasDiffBase {
-		presentation.FileDiffBase = &diffBase
+	if diffBase != "" {
+		base, err := parseEnumFlag[leapmuxv1.TabFileDiffBase]("diff-base", diffBase)
+		if err != nil {
+			return nil, err
+		}
+		presentation.FileDiffBase = &base
 	}
 	return presentation, nil
 }
@@ -1086,7 +1106,6 @@ func runFileOpen(inv *cli.Invocation) (any, error) {
 		stringFlag(inv, "display-mode"),
 		stringFlag(inv, "view-mode"),
 		stringFlag(inv, "diff-base"),
-		inv.Changed("diff-base"),
 	)
 	if err != nil {
 		return nil, err
@@ -1112,7 +1131,7 @@ func runFileOpen(inv *cli.Invocation) (any, error) {
 	if workerID == "" {
 		workerID = findWorkerForWorkspaceInState(lc.bs.State, p.WorkspaceID)
 		if workerID == "" {
-			return nil, cli.Usagef("no worker hosts a tab of this workspace yet").
+			return nil, cli.Usagef("no Worker hosts a tab of this workspace yet").
 				WithHint("pass --worker <worker>")
 		}
 	}

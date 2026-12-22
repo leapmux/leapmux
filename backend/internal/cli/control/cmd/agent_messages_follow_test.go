@@ -820,7 +820,7 @@ func TestTailAgentMessages_ReopensTransportAfterChannelEndAndResumesCursor(t *te
 	receive(t, ctx, first.opened)
 	first.push(messageFrame("a-1", &leapmuxv1.AgentChatMessage{Seq: 12}))
 	// Simulate the E2EE channel closing transiently.
-	first.endStreamWithErr(errors.New("the channel to the worker closed"))
+	first.endStreamWithErr(errors.New("the channel to the Worker closed"))
 
 	delay := testutil.WaitForTimer(t, ctx, newTimer)
 	assert.True(t, closedFirst.Load(), "the dead transport must be closed before reconnecting")

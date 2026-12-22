@@ -436,6 +436,18 @@ func (m *Manager) SendInput(terminalID string, in terminput.Input) error {
 	return t.sendInput(in)
 }
 
+// ScreenEndOffset returns the cumulative offset at the end of a terminal's
+// output, or ok=false if the terminal is unknown.
+func (m *Manager) ScreenEndOffset(terminalID string) (offset int64, ok bool) {
+	m.mu.RLock()
+	t, ok := m.currentTerminalLocked(terminalID)
+	m.mu.RUnlock()
+	if !ok {
+		return 0, false
+	}
+	return t.screenBuf.TotalBytes(), true
+}
+
 // Resize changes a terminal's dimensions.
 func (m *Manager) Resize(terminalID string, cols, rows uint16) error {
 	m.mu.RLock()

@@ -10,18 +10,22 @@
       or "" if none applies.
 */ -}}
 {{- $labels := dict
-  "docs" "Documentation"
-  "getting-started" "Getting Started"
-  "recipes" "Workflow Recipes"
-  "using" "Using LeapMux"
-  "admin" "Administration"
-  "reference" "Reference"
-  "commands" "CLI Reference"
-  "troubleshooting" "Troubleshooting"
-  "download" "Download"
-  "changelog" "Changelog"
-  "agents" "Agents"
-  "compare" "Compare"
+  "docs" (partial "t.html" "Documentation")
+  "getting-started" (partial "t.html" "Get Started")
+  "guides" (partial "t.html" "Guides")
+  "agents" (partial "t.html" "Agents")
+  "workspace" (partial "t.html" "Workspace")
+  "machines" (partial "t.html" "Machines")
+  "preferences" (partial "t.html" "Preferences")
+  "cli" (partial "t.html" "Command Line")
+  "self-hosting" (partial "t.html" "Self-Hosting")
+  "security" (partial "t.html" "Security")
+  "reference" (partial "t.html" "Reference")
+  "commands" (partial "t.html" "CLI Reference")
+  "troubleshooting" (partial "t.html" "Troubleshooting")
+  "download" (partial "t.html" "Download")
+  "changelog" (partial "t.html" "Changelog")
+  "compare" (partial "t.html" "Compare")
 -}}
 {{- $result := "" -}}
 {{- if reflect.IsMap . -}}

@@ -175,15 +175,15 @@ export interface BrowserBindMenuProps {
  * The `To:` menu: the agent that receives the picks of a Browser tab.
  *
  * It lists the steerable agents across all Workers in the tab's workspace,
- * grouped by branch, and **New agent on this branch**. With no binding it
+ * grouped by branch, and **New Agent on This Branch**. With no binding it
  * first lists the suggestions, each with its reason. UI focus never chooses:
- * the menu shows "Choose agent" until the user picks one. **New agent on this
+ * the menu shows "Choose Agent" until the user picks one. **New Agent on this
  * branch** is such a pick: once the new agent opened, the menu chooses it.
  */
 export const BrowserBindMenu: Component<BrowserBindMenuProps> = (props) => {
   const agentsById = createMemo(() => new Map(props.directory.agents().map(agent => [agent.id, agent])))
   const selected = createMemo(() => agentsById().get(props.selectedAgentId))
-  const label = () => browserActorLabel(selected()) ?? 'Choose agent'
+  const label = () => browserActorLabel(selected()) ?? 'Choose Agent'
   const groups = createMemo(() => groupAgentsByBranch(props.directory.agents(), props.directory.branchOf))
   const groupByKey = createMemo(() => new Map(groups().map(group => [group.branch.key, group])))
   const groupKeys = createMemo(() => groups().map(group => group.branch.key), [], { equals: sameStringArray })
@@ -206,7 +206,7 @@ export const BrowserBindMenu: Component<BrowserBindMenuProps> = (props) => {
 
   return (
     <DropdownMenu
-      aria-label="Agent that receives the picks"
+      aria-label="Agent That Receives the Picks"
       data-testid={`${props.testId}-menu`}
       onBeforeToggle={(opening) => {
         if (opening)
@@ -283,7 +283,7 @@ export const BrowserBindMenu: Component<BrowserBindMenuProps> = (props) => {
         data-testid={`${props.testId}-new-agent`}
         onClick={() => void openAgentOnBranch()}
       >
-        New agent on this branch
+        New Agent on This Branch
       </DisabledReasonMenuItem>
     </DropdownMenu>
   )

@@ -290,9 +290,9 @@ tab, and print the version that it reports. A browser that cannot start fails
 the command with the message that a browser tab would show.
 
 Without --exe, it starts the browser that the Worker runs: browser_executable
-of the configuration file or LEAPMUX_WORKER_BROWSER_EXECUTABLE, or else the
-pinned Chrome for Testing in the Worker's data directory. It downloads
-nothing. browser_no_sandbox of the configuration file or
+of the config file or LEAPMUX_WORKER_BROWSER_EXECUTABLE, or else the
+pinned Chrome for Testing in the LeapMux cache directory. It downloads
+nothing. browser_no_sandbox of the config file or
 LEAPMUX_WORKER_BROWSER_NO_SANDBOX applies as it does to the Worker.
 
 With --stray-traffic, it also loads a loopback page through the egress proxy

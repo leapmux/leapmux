@@ -12,7 +12,7 @@ test.describe('Worker Registration', () => {
     await openAppAs(page, leapmuxServer.adminToken)
 
     // Through the shared helper: the section header's `+` is a MENU now, so
-    // "New workspace..." is an item inside it and the accessible name this
+    // "New Workspace..." is an item inside it and the accessible name this
     // used to click no longer exists on any button.
     await createEmptyWorkspaceViaUI(page)
 
@@ -25,15 +25,15 @@ test.describe('Worker Registration', () => {
     await openAppAs(page, leapmuxServer.adminToken)
 
     // Through the shared helper: the section header's `+` is a MENU now, so
-    // "New workspace..." is an item inside it and the accessible name this
+    // "New Workspace..." is an item inside it and the accessible name this
     // used to click no longer exists on any button.
     await createEmptyWorkspaceViaUI(page)
 
-    // Wait for initial load to find the worker, then open the worker menu to click Refresh workers.
+    // Wait for initial load to find the worker, then open the worker menu to click Refresh Workers.
     const workerTrigger = page.getByTestId('worker-select-menu-trigger')
     await expect(workerTrigger).toContainText('Local')
     await workerTrigger.click()
-    await page.getByLabel('Refresh workers').click()
+    await page.getByLabel('Refresh Workers').click()
 
     // Worker should still be shown after refresh
     await expect(workerTrigger).toContainText('Local')
@@ -43,7 +43,7 @@ test.describe('Worker Registration', () => {
     await openAppAs(page, leapmuxServer.adminToken)
 
     // Through the shared helper: the section header's `+` is a MENU now, so
-    // "New workspace..." is an item inside it and the accessible name this
+    // "New Workspace..." is an item inside it and the accessible name this
     // used to click no longer exists on any button.
     await createEmptyWorkspaceViaUI(page)
 
@@ -52,8 +52,8 @@ test.describe('Worker Registration', () => {
     await page.getByTestId('choose-primary').click()
     await expect(page.getByTestId('tree-root-node')).toBeVisible()
 
-    // Locate the "Refresh directory tree" button's icon
-    const refreshBtn = page.getByLabel('Refresh directory tree')
+    // Locate the "Refresh Directory Tree" button's icon
+    const refreshBtn = page.getByLabel('Refresh Directory Tree')
     const refreshIcon = refreshBtn.locator('svg')
 
     // Click a directory node in the tree (the root node, which is the
@@ -71,7 +71,7 @@ test.describe('Worker Registration', () => {
     await openAppAs(page, leapmuxServer.adminToken)
 
     // Through the shared helper: the section header's `+` is a MENU now, so
-    // "New workspace..." is an item inside it and the accessible name this
+    // "New Workspace..." is an item inside it and the accessible name this
     // used to click no longer exists on any button.
     await createEmptyWorkspaceViaUI(page)
 

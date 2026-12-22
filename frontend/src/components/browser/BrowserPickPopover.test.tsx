@@ -379,9 +379,9 @@ describe('BrowserPickPopover', () => {
     expect(screen.getByTestId('browser-pick-queue')).toBeEnabled()
   })
 
-  it('reads Choose agent with no binding, and sends nothing until the user chooses', async () => {
+  it('reads Choose Agent with no binding, and sends nothing until the user chooses', async () => {
     const { props } = renderPopover({ boundAgentId: '' })
-    expect(screen.getByTestId('browser-pick-to-trigger')).toHaveTextContent('To: Choose agent')
+    expect(screen.getByTestId('browser-pick-to-trigger')).toHaveTextContent('To: Choose Agent')
     expect(screen.getByTestId('browser-pick-send')).toBeDisabled()
     expect(screen.queryByTestId('browser-pick-queue')).toBeNull()
     expect(screen.queryByTestId('browser-pick-steer')).toBeNull()
@@ -395,7 +395,7 @@ describe('BrowserPickPopover', () => {
   })
 
   // The menu chooses the new agent once its tab exists, as it chooses a listed one.
-  it('sends to the agent that New agent on this branch opened', async () => {
+  it('sends to the agent that New Agent on This Branch opened', async () => {
     const NEW_AGENT = agent('a9', 'new-agent')
     const [agents, setAgents] = createSignal<readonly AgentTab[]>([FIX_AUTH, API])
     const { props } = renderPopover({
@@ -436,7 +436,7 @@ describe('BrowserPickPopover', () => {
 
   it('ignores a binding to an agent that the menu does not list', () => {
     renderPopover({ boundAgentId: 'closed-agent' })
-    expect(screen.getByTestId('browser-pick-to-trigger')).toHaveTextContent('To: Choose agent')
+    expect(screen.getByTestId('browser-pick-to-trigger')).toHaveTextContent('To: Choose Agent')
     expect(screen.getByTestId('browser-pick-send')).toBeDisabled()
   })
 
@@ -632,7 +632,7 @@ describe('BrowserPickPopover', () => {
     expect(screen.getByTestId('browser-pick-send')).toBeEnabled()
 
     setAgents([FIX_AUTH])
-    expect(screen.getByTestId('browser-pick-to-trigger')).toHaveTextContent('To: Choose agent')
+    expect(screen.getByTestId('browser-pick-to-trigger')).toHaveTextContent('To: Choose Agent')
     expect(screen.getByTestId('browser-pick-send')).toBeDisabled()
   })
 

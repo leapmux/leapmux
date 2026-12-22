@@ -42,6 +42,8 @@ type nativeStartRecorder struct {
 	inspectErr error
 	authorize  func(context.Context, servicelaunch.LaunchSpec) error
 	inspect    func(context.Context, servicelaunch.LaunchSpec) (servicelaunch.NativeStatus, error)
+	// loginStartupErr is why the machine of the test cannot run login startup.
+	loginStartupErr error
 }
 
 type callbackReader struct {
@@ -66,6 +68,8 @@ func (m *nativeStartRecorder) PrepareStart(ctx context.Context, plan servicelaun
 }
 
 func (*nativeStartRecorder) Close() error { return nil }
+
+func (m *nativeStartRecorder) CheckLoginStartup(context.Context) error { return m.loginStartupErr }
 
 func (m *nativeStartRecorder) record(event string) {
 	m.mu.Lock()
@@ -358,7 +362,7 @@ func TestSavedRuntimeOverridesReplaceOnlyExplicitFlags(t *testing.T) {
 	spec.EnvironmentFile = &file
 	configuration, options, err := loadLifecycleCommand("hub", "start", []string{"--data-dir", spec.DataDirectory, "--listen", "127.0.0.1:4300", "--environment-file="})
 	require.NoError(t, err)
-	updated, err := commandServiceSpec(configuration, options, spec.Startup, &spec, false)
+	updated, err := commandServiceSpec(configuration, options, spec.Startup, &spec, spec.Executable)
 	require.NoError(t, err)
 	require.Nil(t, updated.EnvironmentFile)
 	assert.Equal(t, []string{"--listen", "127.0.0.1:4300", "--log-level", "debug"}, updated.RuntimeArguments)
@@ -1020,7 +1024,11 @@ func desiredSpec(mode string, startup lifecycle.StartupKind, dataDir string, con
 	if err != nil {
 		return lifecycle.ServiceSpec{}, err
 	}
-	return serviceSpecFromConfiguration(configuration, options, startup)
+	executable, err := currentExecutable()
+	if err != nil {
+		return lifecycle.ServiceSpec{}, err
+	}
+	return serviceSpecFromConfiguration(configuration, options, startup, executable)
 }
 
 func waitForReadiness(ctx context.Context, mode, canonical string, timeout time.Duration) error {
@@ -1340,7 +1348,7 @@ func TestLifecycleActionResultRenderText(t *testing.T) {
 		{
 			name:   "disabled",
 			result: lifecycleActionResult{Mode: "hub", Verb: "disable", Status: "disabled"},
-			want:   "Startup configuration removed. Application data, worker credentials, and logs are preserved.\n",
+			want:   "Startup configuration removed. Application data, Worker credentials, and logs are preserved.\n",
 		},
 		{
 			name:   "not_configured",
@@ -1867,7 +1875,9 @@ func TestPreparedRestartFailures(t *testing.T) {
 			case "missing":
 				m.installed = false
 			case "changed executable":
+				// A saved program that exists stays, so only the definition differs.
 				spec.Executable = filepath.Join(t.TempDir(), "other")
+				testutil.WriteExecutable(t, spec.Executable, "#!/bin/sh\n")
 				m.inspect = func(_ context.Context, launch servicelaunch.LaunchSpec) (servicelaunch.NativeStatus, error) {
 					return servicelaunch.NativeStatus{Installed: true, DefinitionMatches: launch.Executable == installedExecutable}, nil
 				}

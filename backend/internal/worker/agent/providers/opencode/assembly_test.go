@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/util/optionids"
 	"github.com/leapmux/leapmux/internal/util/optionmap"
 
@@ -159,10 +160,10 @@ func TestNativeAssemblyRoutesClassifiedNoticesThroughNotificationReduction(t *te
 	for _, kind := range []string{"session.compaction.started", "session.compaction.delta", "session.compaction.ended", "session.compaction.failed", "session.retry.scheduled"} {
 		require.NoError(t, a.acceptNativeEvent(t.Context(), assemblyEvent(t, kind, map[string]any{"sessionID": "ses_1", "assistantMessageID": "msg_1", "text": "notice"})))
 	}
-	assert.Len(t, sink.PersistedNotifications(), 5)
+	assert.Len(t, sink.PersistedNotifications(), 3, "a compaction start and its progress are live state, and no rows")
 	assert.Empty(t, sink.Messages())
 	require.NoError(t, a.acceptNativeEvent(t.Context(), assemblyEvent(t, "session.compaction.ended", map[string]any{"sessionID": "ses_1", "assistantMessageID": "msg_1", "text": "notice"})))
-	assert.Len(t, sink.PersistedNotifications(), 5)
+	assert.Len(t, sink.PersistedNotifications(), 3)
 	require.NoError(t, a.acceptNativeEvent(t.Context(), assemblyEvent(t, "session.future.metadata", map[string]any{"sessionID": "ses_1"})))
 	assert.Len(t, sink.Messages(), 1)
 }
@@ -347,7 +348,7 @@ func TestNativeAssemblyCompleteSettingsKeepModelInheritance(t *testing.T) {
 			expectedCalls, expectedRefreshes := int32(0), 0
 			switch change {
 			case "automatic approval":
-				options[AutoApproveGroup.Id] = "true"
+				options[permissionsGroup.Id] = contracts.OpenCodeNativePermissionModeAutoApprove
 				expectedRefreshes = 1
 			case "agent":
 				options[agent.OptionIDPrimaryAgent] = "plan"

@@ -536,9 +536,6 @@ func buildTerminalRunRetryCmd(inv *cli.Invocation, terminalID, command string, w
 		if inv.Changed("after-offset") {
 			parts = append(parts, "--after-offset", shellquote.ForOS(runtime.GOOS).Arg(inv.Command.Flags().Lookup("after-offset").Value.String()))
 		}
-		if boolFlag(inv, "scrollback") {
-			parts = append(parts, "--scrollback")
-		}
 		if inv.Changed("timeout") {
 			parts = append(parts, "--timeout", shellquote.ForOS(runtime.GOOS).Arg(inv.Command.Flags().Lookup("timeout").Value.String()))
 		}

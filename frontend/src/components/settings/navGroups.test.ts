@@ -18,10 +18,10 @@ describe('the section order (NAV_GROUPS)', () => {
     expect(NAV_GROUPS.slice(firstAdmin).every(g => g.admin)).toBe(true)
   })
 
-  // Straight after Sign-up & Access, because it answers the same question one
+  // Straight after Sign-Up & Access, because it answers the same question one
   // step earlier: that section decides who may hold an account, this one
   // decides which addresses they can reach the hub at.
-  it('puts Network access directly after Sign-up & Access', () => {
+  it('puts Network Access directly after Sign-Up & Access', () => {
     const ids = NAV_GROUPS.map(g => g.id)
     expect(ids.indexOf('admin-network')).toBe(ids.indexOf('admin-signup') + 1)
   })
@@ -32,7 +32,7 @@ describe('the section order (NAV_GROUPS)', () => {
 
   // Desktop sits between Terminal and Files & Applications. The docs page
   // lists the categories in navigation order
-  // (site/content/docs/using/settings.md), and nothing derives that page from
+  // (site/content/docs/preferences/settings.md), and nothing derives that page from
   // this list, so a reorder here would leave it describing a dialog that no
   // longer matches.
   it('places Desktop between Terminal and Files & Applications', () => {
@@ -57,7 +57,7 @@ describe('Developer tools navigation', () => {
       {
         category: 'devtools',
         id: 'devtools',
-        title: 'Developer tools',
+        title: 'Developer Tools',
         admin: false,
       },
     ])

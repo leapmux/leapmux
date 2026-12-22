@@ -200,7 +200,7 @@ func runAgentTree(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 	if len(resp.GetAgents()) == 0 {
-		return nil, cli.Newf(cli.CodeNotFound, "the worker has no agent %s", got.ID)
+		return nil, cli.Newf(cli.CodeNotFound, "the Worker has no agent %s", got.ID)
 	}
 
 	openTabByID := map[string]*leapmuxv1.WorkspaceTab{}
@@ -255,7 +255,7 @@ func runAgentTree(inv *cli.Invocation) (any, error) {
 		enqueueInto(&queue, node.ID)
 	}
 	if _, ok := byID[got.ID]; !ok {
-		return nil, cli.Newf(cli.CodeNotFound, "the worker has no agent %s", got.ID)
+		return nil, cli.Newf(cli.CodeNotFound, "the Worker has no agent %s", got.ID)
 	}
 
 	for len(queue) > 0 {
@@ -528,8 +528,8 @@ func runAgentOpenTab(inv *cli.Invocation) (any, error) {
 		}
 	}
 	if workerID == "" {
-		return nil, cli.Newf(cli.CodeUsage, "could not determine the worker that hosts subagent %s", subagentID).
-			WithHint("pass --worker <worker> to specify the hosting worker")
+		return nil, cli.Newf(cli.CodeUsage, "could not determine the Worker that hosts subagent %s", subagentID).
+			WithHint("pass --worker <worker> to specify the hosting Worker")
 	}
 
 	// Verify an unresolved full ID on its Worker before requesting placement.
@@ -548,7 +548,7 @@ func runAgentOpenTab(inv *cli.Invocation) (any, error) {
 			}
 		}
 		if !found {
-			return nil, cli.Newf(cli.CodeNotFound, "no subagent %s exists on worker %s", subagentID, cli.ShortID(workerID)).
+			return nil, cli.Newf(cli.CodeNotFound, "no subagent %s exists on Worker %s", subagentID, cli.ShortID(workerID)).
 				WithHint(`run "leapmux agent tree" to list subagent ids`)
 		}
 	}

@@ -58,10 +58,23 @@ type Account struct {
 	// init scripts and on Windows the command directory. Host.resolveAccount
 	// fills it when the account source leaves it empty.
 	DataRoot string
+	// ProcessHome is the home directory of this process when it is another one
+	// than Home, or "". See foreignHome.
+	ProcessHome string
 	// StateRoot is the LeapMux state root of the account, which holds the
 	// developer tools state, account lock, and backups. Host.resolveAccount
 	// fills it when the account source leaves it empty.
 	StateRoot string
+}
+
+// foreignHome returns processHome when it is another directory than the home of
+// the account, or "" when both are the same. A process without a home directory
+// uses the one of the account.
+func foreignHome(processHome, accountHome string) string {
+	if processHome == "" || sameTargetFile(processHome, accountHome) {
+		return ""
+	}
+	return processHome
 }
 
 func (a Account) destinationID() string {

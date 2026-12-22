@@ -12,63 +12,31 @@ This is the compact index. For the full documentation tree, see [`/llms.txt`]({{
 
 ## Onboarding Guide for AI Agents
 
-- [LeapMux Agent Guide]({{ "agent-guide.md" | absURL }}): Step-by-step guide for an AI coding agent helping a human understand LeapMux, choose a deployment mode, install it, run their first parallel agent session, and run read-only diagnostics.
-
-## Getting Started
+- [LeapMux Agent Guide]({{ "agent-guide.md" | absURL }}): How a coding agent sets up LeapMux for a person: choose a setup, install it, start the first agents, and find a problem.
+{{- /* Each entry is a section of the manual and the pages of that section that an agent needs most. */ -}}
 {{- range slice
-  "/docs/getting-started/introduction"
-  "/docs/getting-started/installation"
-  "/docs/getting-started/quick-start"
-  "/docs/getting-started/concepts"
+  (dict "section" "getting-started" "pages" (slice "introduction" "quick-start" "installation" "how-it-works" "choose-a-setup" "migrating"))
+  (dict "section" "guides" "pages" (slice "parallel-agents" "second-opinion-review" "verify-parallel-work" "run-in-ci" "host-a-hub"))
+  (dict "section" "agents" "pages" (slice "start-an-agent" "chat" "input-queue" "permissions" "restart-and-fork" "usage"))
+  (dict "section" "workspace" "pages" (slice "workspaces" "tabs" "layout" "files-and-diffs" "worktrees-and-branches" "close-and-delete-worktrees" "terminals" "browser" "artifacts"))
+  (dict "section" "machines" "pages" (slice "keep-agents-running" "workers" "ssh-hosts" "ssh-options" "outbound-worker" "phone-and-other-devices" "tunnels"))
+  (dict "section" "preferences" "pages" (slice "settings" "keyboard-shortcuts" "account"))
+  (dict "section" "cli" "pages" (slice "cli-guide" "waits-and-events" "remote-commands" "inside-a-tab" "agent-browser" "agent-skills" "developer-tools"))
+  (dict "section" "self-hosting" "pages" (slice "production-checklist" "services" "containers" "configuration" "reverse-proxy" "managing-workers" "upgrade-backup-remove"))
+  (dict "section" "security" "pages" (slice "trust-model" "authentication" "end-access"))
+  (dict "section" "troubleshooting" "pages" (slice "desktop-app" "agents-and-terminals" "workers-and-network"))
+  (dict "section" "reference" "pages" (slice "cli-reference" "commands" "agent-feature-matrix" "faq"))
 }}
-{{- template "llms-small-entry" . }}
+{{- $sectionPath := printf "/docs/%s" .section }}
+{{- $sectionPage := site.GetPage $sectionPath }}
+
+## {{ $sectionPage.Title }}
+{{- if in (slice "troubleshooting") .section }}
+{{- template "llms-small-entry" $sectionPath }}
 {{- end }}
-
-## Workflow Recipes
-{{- range slice
-  "/docs/recipes/parallel-agents"
-  "/docs/recipes/second-opinion-review"
-  "/docs/recipes/remote-devbox"
-  "/docs/recipes/cli-automation"
-  "/docs/recipes/migrating"
-}}
-{{- template "llms-small-entry" . }}
+{{- range .pages }}
+{{- template "llms-small-entry" (printf "%s/%s" $sectionPath .) }}
 {{- end }}
-
-## Using LeapMux
-{{- range slice
-  "/docs/using/workspaces"
-  "/docs/using/coding-agents"
-  "/docs/using/interactive-artifacts"
-  "/docs/using/worktrees-and-branches"
-  "/docs/using/tabs-and-layout"
-  "/docs/using/terminals"
-  "/docs/using/browser"
-  "/docs/using/cli-guide"
-  "/docs/using/agent-skills"
-}}
-{{- template "llms-small-entry" . }}
-{{- end }}
-
-## Administration & Deployment
-{{- range slice
-  "/docs/admin/production-checklist"
-  "/docs/admin/running-leapmux"
-  "/docs/admin/configuration"
-  "/docs/admin/managing-workers"
-  "/docs/admin/security-and-auth"
-}}
-{{- template "llms-small-entry" . }}
-{{- end }}
-
-## Reference
-{{- range slice
-  "/docs/reference/cli-reference"
-  "/docs/reference/commands"
-  "/docs/reference/supported-agents"
-  "/docs/reference/troubleshooting"
-}}
-{{- template "llms-small-entry" . }}
 {{- end }}
 
 {{ partial "llms-agent-skills.html" . }}

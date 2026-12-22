@@ -2,18 +2,28 @@
   Adds one page for each agent of the feature matrix: /agents/<id>/.
 
   The matrix (frontend/tests/e2e/feature-matrix/) is the source, so a new agent
-  gets its page with no edit here. _partials/agent-page-body.html writes the
-  Markdown body, and layouts/agents/page.html draws the page around it.
+  gets its page with no edit here. data/agent_notes.yaml adds the facts that
+  belong to no feature. _partials/agent-page-body.html writes the Markdown body,
+  and layouts/agents/page.html draws the page around it. The adapter runs for each
+  language of the site.
 */ -}}
-{{- /* The body comes from the matrix, so "Edit this page" must open the matrix and not this file. */ -}}
+{{- .EnableAllLanguages -}}
+{{- $providers := partialCached "agent-providers.html" "providers" -}}
+{{- /* A misspelled ID would remove its notes from every page, and no page would show it. */ -}}
+{{- range $id, $notes := hugo.Data.agent_notes | default dict -}}
+  {{- if not (where $providers "id" $id) -}}
+    {{- errorf "content/agents/_content.gotmpl: data/agent_notes.yaml has the entry %q, which is no agent of the feature matrix" $id -}}
+  {{- end -}}
+{{- end -}}
+{{- /* Most of the body comes from the matrix, so "Edit this page" must open the matrix and not this file. */ -}}
 {{- $editURL := printf "%s/edit/main/frontend/tests/e2e/feature-matrix/checklist.json" site.Params.links.repository -}}
-{{- range $index, $provider := partialCached "agent-providers.html" "providers" -}}
+{{- range $index, $provider := $providers -}}
   {{- $summary := partialCached "agent-summary.html" $provider $provider.id -}}
   {{- $.AddPage (dict
     "path" $provider.id
-    "title" (printf "%s in LeapMux" $provider.label)
+    "title" (partial "t.html" (dict "text" "{agent} in LeapMux" "values" (dict "agent" $provider.label)))
     "linkTitle" $provider.label
-    "description" (printf "Run %s in LeapMux on machines you own. %d of %d tested features work. The page lists each feature, each limit, and the setup steps." $provider.label $summary.supported $summary.total)
+    "description" (partial "t.html" (dict "text" "Set up {agent} in LeapMux, and see its permission modes, its limits, and which features work: {supported} of {total} tested features." "values" (dict "agent" $provider.label "supported" $summary.supported "total" $summary.total)))
     "weight" (add $index 1)
     "params" (dict "agent" $provider.id "editURL" $editURL)
     "content" (dict "mediaType" "text/markdown" "value" (partial "agent-page-body.html" $summary))

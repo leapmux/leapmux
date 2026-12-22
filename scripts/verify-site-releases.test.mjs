@@ -46,6 +46,10 @@ describe('verifyReleaseLinks', () => {
         ? releaseIndex(manifest.channels.prerelease)
         : noRelease.replace('stable', 'prerelease'),
       'releases/default.txt': releaseIndex(release),
+      ...Object.fromEntries(manifest.releases.map(listed => [
+        `releases/${listed.tag}.txt`,
+        releaseIndex(listed),
+      ])),
     })
     return publicDir
   }
@@ -114,6 +118,18 @@ describe('verifyReleaseLinks', () => {
   })
 
   // The installer reads default.txt when no channel is chosen, so it must hold the default release.
+  it('requires the index of each release that the installer can install by its tag', () => {
+    const both = buildManifest([PRERELEASE, STABLE])
+    const publicDir = builtSite(both)
+    rmSync(join(publicDir, 'releases/prerelease-20261129-005600.txt'))
+    writeFileSync(join(publicDir, 'releases/v1.2.3.txt'), releaseIndex(both.channels.prerelease))
+    expect(verifyReleaseLinks(publicDir, both).toSorted()).toEqual([
+      'releases/prerelease-20261129-005600.txt: missing release index',
+      'releases/v1.2.3.txt: differs from the release manifest',
+      'releases/v1.2.3.txt: must state "channel: stable"',
+    ])
+  })
+
   it('rejects a default index that states another channel or another release, and requires one', () => {
     const both = buildManifest([PRERELEASE, STABLE])
     const publicDir = builtSite(both)

@@ -18,13 +18,13 @@
 {{- end -}}
 <figure class="lm-matrix-excerpt">
   <div class="lm-matrix-excerpt-scroll">
-    <table aria-label="An excerpt of the coding agent feature matrix">
+    <table aria-label="{{ partial "t.html" "An excerpt of the coding agent feature matrix" }}">
       <thead>
         <tr>
-          <th scope="col">Feature</th>
+          <th scope="col">{{ partial "t.html" "Feature" }}</th>
           {{- range $provider := $providers }}
           <th scope="col" data-provider="{{ $provider.id }}">
-            <a class="provider-link" href="{{ printf "agents/%s/" $provider.id | relURL }}">
+            <a class="provider-link" href="{{ $url := printf "/agents/%s/" $provider.id }}{{ partialCached "page-url.html" $url $url }}">
               {{- partial "provider-icon.html" (dict "provider" $provider "size" 24 "alt" $provider.label) -}}
               <span class="provider-hover-label" aria-hidden="true">{{ $provider.label }}</span>
             </a>
@@ -51,7 +51,7 @@
     </table>
   </div>
   {{- /* list-style none makes Safari drop the implicit list role, so the role is explicit. */ -}}
-  <ul class="lm-matrix-excerpt-legend" role="list" aria-label="Legend">
+  <ul class="lm-matrix-excerpt-legend" role="list" aria-label="{{ partial "t.html" "Legend" }}">
     {{- range $state := $model.states }}
     <li><span aria-hidden="true">{{ $state.symbol }}</span> {{ $state.label }}</li>
     {{- end }}

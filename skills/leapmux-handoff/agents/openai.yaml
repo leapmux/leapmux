@@ -1,4 +1,4 @@
 interface:
   display_name: "LeapMux Handoff"
-  short_description: "Hand off tasks with exact revisions and verification evidence"
-  default_prompt: "Use the leapmux-handoff skill to transfer responsibility with the source revisions and verification results."
+  short_description: "Give a task to another agent with its state and decisions"
+  default_prompt: "Use the leapmux-handoff skill to give this task to another agent, with the goal, the state, the decisions, and the open steps."

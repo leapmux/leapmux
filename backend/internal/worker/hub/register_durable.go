@@ -140,14 +140,15 @@ type DurableRegistrationOptions struct {
 	// be recovered. When nil, defaults to requiring SameHubURL(pending.HubURL,
 	// TargetHubURL).
 	ValidatePending func(pending *workerconfig.PendingRegistration) error
-	// RetainPendingOnRefusal keeps pending-registration.json on disk whenever
-	// Register returns ErrRegistrationRefused (both during pending recovery and
-	// during fresh registration) and disables falling through from a refused
-	// pending recovery to fresh registration.
-	RetainPendingOnRefusal bool
+	// SupersedesPending reports whether the caller holds another registration key
+	// than an existing pending record. The run then only recovers the earlier
+	// attempt (RegistrationOptions.RecoverOnly), and it registers with the key of
+	// the caller once a refusal removed the record, whatever
+	// ReplacePendingOnRefusal says. When nil, no record is superseded.
+	SupersedesPending func(pending *workerconfig.PendingRegistration) bool
 	// RemovePendingOnRefusal decides whether a permanent Hub refusal
-	// (ErrRegistrationRefused) removes pending-registration.json when
-	// RetainPendingOnRefusal is false. Defaults to always returning true.
+	// (ErrRegistrationRefused) removes pending-registration.json. Defaults to
+	// always returning true.
 	RemovePendingOnRefusal func(err error) bool
 	// ReplacePendingOnRefusal decides whether a refused pending recovery whose
 	// pending record was removed falls through to AcquireKey and a fresh
@@ -388,6 +389,8 @@ func recoverPendingRegistration(
 		return nil, false, err
 	}
 	regOpts.Deadline = opts.RegistrationDeadline
+	superseded := opts.SupersedesPending != nil && opts.SupersedesPending(pending)
+	regOpts.RecoverOnly = superseded
 
 	res, regErr := registerFn(ctx, opts.Endpoint, regOpts)
 	if regErr == nil {
@@ -423,13 +426,6 @@ func recoverPendingRegistration(
 		return nil, false, regErr
 	}
 
-	if opts.RetainPendingOnRefusal {
-		if opts.OnRefusedKey != nil {
-			opts.OnRefusedKey(ctx, pending.RegKey, regErr)
-		}
-		return nil, false, regErr
-	}
-
 	shouldRemove := opts.RemovePendingOnRefusal == nil || opts.RemovePendingOnRefusal(regErr)
 	if !shouldRemove {
 		if opts.OnRefusedKey != nil {
@@ -442,7 +438,7 @@ func recoverPendingRegistration(
 	if replaceFn == nil {
 		replaceFn = IsReplaceablePendingRefusal
 	}
-	shouldReplace := replaceFn(regErr)
+	shouldReplace := superseded || replaceFn(regErr)
 
 	rmErr := store.RemovePendingRegistration()
 	if opts.OnRefusedKey != nil {
@@ -517,7 +513,7 @@ func registerFresh(
 	res, regErr := registerFn(ctx, opts.Endpoint, regOpts)
 	if regErr != nil {
 		if errors.Is(regErr, ErrRegistrationRefused) {
-			if !opts.RetainPendingOnRefusal && (opts.RemovePendingOnRefusal == nil || opts.RemovePendingOnRefusal(regErr)) {
+			if opts.RemovePendingOnRefusal == nil || opts.RemovePendingOnRefusal(regErr) {
 				if rmErr := store.RemovePendingRegistration(); rmErr != nil {
 					slog.Warn("failed to remove refused pending registration", "dir", opts.Config.DataDir, "error", rmErr)
 				}

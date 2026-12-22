@@ -3,9 +3,9 @@ import { dirname, resolve } from 'node:path'
 import process from 'node:process'
 
 const ROOT = resolve(import.meta.dirname, '..')
-const DEFAULT_INPUT_PATH = resolve(ROOT, 'site/content/docs/admin/configuration-reference.md')
+const DEFAULT_INPUT_PATH = resolve(ROOT, 'site/content/docs/self-hosting/configuration-reference.md')
 const DEFAULT_OUTPUT_PATH = resolve(ROOT, 'site/public/config-reference.json')
-const SOURCE_URL = '/docs/admin/configuration-reference/'
+const SOURCE_URL = '/docs/self-hosting/configuration-reference/'
 
 /** Convert plain prose outside inline code spans to clean text without Markdown syntax. */
 function stripProseMarkdown(text) {
@@ -119,7 +119,7 @@ function stripFrontmatter(markdown) {
 }
 
 /**
- * Parse `site/content/docs/admin/configuration-reference.md` into a deterministic,
+ * Parse `site/content/docs/self-hosting/configuration-reference.md` into a deterministic,
  * jq-queryable JSON object containing all H2/H3 reference tables and Prometheus metrics.
  */
 export function parseConfigReferenceMarkdown(markdown) {

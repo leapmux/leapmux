@@ -90,7 +90,7 @@ describe('LauncherFullViewOverlay', () => {
     launcher.expand(draft.id)
     const panel = screen.getByTestId('launcher-full-view')
     expect(panel).toHaveAttribute('data-launcher-overlay-open', 'true')
-    expect(screen.getByRole('heading', { level: 1, name: 'New tab' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'New Tab' })).toBeInTheDocument()
     expect(panel).not.toHaveAttribute('aria-hidden')
     expect(panel.hasAttribute('inert')).toBe(false)
 

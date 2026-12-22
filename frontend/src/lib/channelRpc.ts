@@ -22,8 +22,8 @@ const log = createLogger('channel')
 /** The ChannelError for the in-band error of an inner RPC or stream. */
 function inBandChannelError(source: 'rpc' | 'stream', error: RpcError): ChannelError {
   const fallback = source === 'rpc'
-    ? `RPC error code ${error.code}`
-    : `stream error code ${error.code}`
+    ? `The Worker reported the error ${error.code}.`
+    : `The Worker ended the stream with the error ${error.code}.`
   return new ChannelError(source, error.message || fallback, { code: error.code, reason: error.reason })
 }
 
@@ -196,8 +196,9 @@ export class ChannelRpcMux {
         timer = setTimeout(() => {
           this.unregisterRequest(ch, requestId)
           cleanup()
-          log.debug('inner RPC request timed out', { channel_id: ch.channelId, id: requestId, method })
-          reject(new ChannelError('client', `RPC call '${method}' timed out after ${Math.round(effectiveTimeoutMs / 1000)}s (channel=${ch.channelId})`))
+          // The message is for a person, so the log alone states the call.
+          log.warn('inner RPC request timed out', { channel_id: ch.channelId, id: requestId, method })
+          reject(new ChannelError('client', `The Worker did not answer within ${Math.round(effectiveTimeoutMs / 1000)} s.`))
         }, effectiveTimeoutMs)
       }
 

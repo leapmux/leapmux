@@ -156,7 +156,7 @@ function deserializeItem(raw: unknown): ClosedTabItem | undefined {
         return undefined
       return {
         kind: 'draft',
-        label: optionalNonEmptyString(raw.label) ?? 'New tab',
+        label: optionalNonEmptyString(raw.label) ?? 'New Tab',
         draft,
       }
     }

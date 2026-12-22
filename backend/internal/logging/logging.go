@@ -36,7 +36,8 @@ var Level = new(slog.LevelVar) // default: INFO
 
 // Setup initializes the global slog logger. When stderr is a TTY it
 // uses tint for colored output; otherwise it falls back to JSON for
-// structured log aggregation (Docker, CI).
+// structured log aggregation (Docker, CI). A writer that SetMirror set
+// receives a copy of each record.
 func Setup() {
 	var handler slog.Handler
 	if isatty.IsTerminal(os.Stderr.Fd()) || isatty.IsCygwinTerminal(os.Stderr.Fd()) {
@@ -48,6 +49,9 @@ func Setup() {
 		handler = slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{
 			Level: Level,
 		})
+	}
+	if copied := mirror.Load(); copied != nil {
+		handler = mirroredHandler{console: handler, mirror: *copied}
 	}
 	slog.SetDefault(slog.New(handler))
 }

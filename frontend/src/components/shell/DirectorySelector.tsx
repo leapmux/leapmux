@@ -104,7 +104,7 @@ export const DirectorySelector: Component<DirectorySelectorProps> = (props) => {
    * `workingDir`, and nothing would have written that signal.
    *
    * The fallback chain is the selection, then the worker's home directory (a
-   * "New workspace" started from a directory opens with NO selection), then
+   * "New Workspace" started from a directory opens with NO selection), then
    * what the worker reported. Undefined until one of those answers.
    *
    * An unknown flavor does NOT stop the first two links: `filesystemRoot`
@@ -176,7 +176,7 @@ export const DirectorySelector: Component<DirectorySelectorProps> = (props) => {
       class={`vstack gap-1 ${props.fill
         ? pickerFill
         : pickerInline}`}
-      label="Working Directory"
+      label="Working directory"
       actions={(
         <>
           <IconButton
@@ -186,8 +186,8 @@ export const DirectorySelector: Component<DirectorySelectorProps> = (props) => {
             iconSize="sm"
             size="sm"
             title={shortcutHint(showHiddenFiles()
-              ? 'Hide hidden files'
-              : 'Show hidden files', 'app.toggleHiddenFiles')}
+              ? 'Hide Hidden Files'
+              : 'Show Hidden Files', 'app.toggleHiddenFiles')}
             state={showHiddenFiles()
               ? IconButtonState.Enabled
               : IconButtonState.Active}
@@ -198,7 +198,7 @@ export const DirectorySelector: Component<DirectorySelectorProps> = (props) => {
             icon={House}
             iconSize="sm"
             size="sm"
-            title="Go to home directory"
+            title="Go to Home Directory"
             state={homeDir()
               ? IconButtonState.Enabled
               : IconButtonState.Disabled}
@@ -207,7 +207,7 @@ export const DirectorySelector: Component<DirectorySelectorProps> = (props) => {
           />
           <RefreshButton
             onClick={refreshAll}
-            title={shortcutHint('Refresh directory tree', 'app.refreshDirectoryTree')}
+            title={shortcutHint('Refresh Directory Tree', 'app.refreshDirectoryTree')}
             data-testid="directory-selector-refresh"
           />
         </>

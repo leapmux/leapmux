@@ -88,7 +88,7 @@ export function renderRowContent(
       return (
         <MarkdownPlanLayout
           toolName="Plan"
-          title="Proposed Plan"
+          title="Proposed plan"
           planText={row.text}
           {...(context !== undefined
             ? { context }

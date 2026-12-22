@@ -63,18 +63,18 @@ describe('recover complete page', () => {
   it('shows a missing-token error when the recovery link has no token', async () => {
     renderRecoverCompletePage('/recover-account/complete')
     expect(await screen.findByText('Missing recovery token. Open the link from your email.')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Request a new link' })).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Request a New Link' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Set New Password' })).not.toBeInTheDocument()
   })
 
   it('keeps Set new password disabled until the new password fields match', async () => {
     renderRecoverCompletePage('/recover-account/complete?token=recovery-token')
     expect(await screen.findByRole('button', { name: 'Set New Password' })).toBeDisabled()
-    fireEvent.input(screen.getByLabelText('New Password'), {
+    fireEvent.input(screen.getByLabelText('New password'), {
       target: { value: 'newpass123' },
     })
     expect(screen.getByRole('button', { name: 'Set New Password' })).toBeDisabled()
-    fireEvent.input(screen.getByLabelText('Confirm Password'), {
+    fireEvent.input(screen.getByLabelText('Confirm password'), {
       target: { value: 'newpass123' },
     })
     expect(screen.getByRole('button', { name: 'Set New Password' })).toBeEnabled()
@@ -86,10 +86,10 @@ describe('recover complete page', () => {
       resolveReset = resolve
     }))
     renderRecoverCompletePage('/recover-account/complete?token=recovery-token')
-    fireEvent.input(await screen.findByLabelText('New Password'), {
+    fireEvent.input(await screen.findByLabelText('New password'), {
       target: { value: 'newpass123' },
     })
-    fireEvent.input(screen.getByLabelText('Confirm Password'), {
+    fireEvent.input(screen.getByLabelText('Confirm password'), {
       target: { value: 'newpass123' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Set New Password' }))
@@ -109,7 +109,7 @@ describe('recover complete page', () => {
     renderRecoverCompletePage('/recover-account/complete?token=recovery-token')
     await screen.findByRole('radiogroup', { name: 'Recovery method' })
     fireEvent.click(screen.getByRole('radio', { name: 'Passkey' }))
-    expect(screen.queryByLabelText('New Password')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('New password')).not.toBeInTheDocument()
     const submit = screen.getByRole('button', { name: 'Recover with Passkey' })
     expect(submit).toBeEnabled()
     fireEvent.click(submit)
@@ -181,10 +181,10 @@ describe('recover complete page', () => {
   it('re-enables Set new password after a failed attempt and refreshes captcha info on PermissionDenied', async () => {
     mockCompleteAccountRecoveryPassword.mockRejectedValue(new ConnectError('denied', Code.PermissionDenied))
     renderRecoverCompletePage('/recover-account/complete?token=recovery-token')
-    fireEvent.input(await screen.findByLabelText('New Password'), {
+    fireEvent.input(await screen.findByLabelText('New password'), {
       target: { value: 'newpass123' },
     })
-    fireEvent.input(screen.getByLabelText('Confirm Password'), {
+    fireEvent.input(screen.getByLabelText('Confirm password'), {
       target: { value: 'newpass123' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Set New Password' }))

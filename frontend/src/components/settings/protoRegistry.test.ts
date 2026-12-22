@@ -9,6 +9,7 @@ import { makeFakePrefs } from '~/test-support/preferencesFake'
 import { AccountEmail } from './account/AccountEmail'
 import { AccountPasskeys } from './account/AccountPasskeys'
 import { AccountProfile } from './account/AccountProfile'
+import { AccountSessions } from './account/AccountSessions'
 import { CUSTOM_EDITORS } from './controls/customEditors'
 import { NAV_GROUPS } from './navGroups'
 import { buildProtoRows, CATEGORY_IDS, conditionHolds, controlForField } from './protoRegistry'
@@ -729,7 +730,7 @@ describe('buildProtoRows', () => {
         category: 'signup',
         fields: [
           field({ name: 'enabled', label: 'Enabled', kind: SettingFieldKind.BOOL }),
-          field({ name: 'verify_email', label: 'Verify email', kind: SettingFieldKind.BOOL }),
+          field({ name: 'verify_email', label: 'Verify Your Email', kind: SettingFieldKind.BOOL }),
         ],
       }),
     ], source(object))
@@ -869,7 +870,7 @@ describe('custom editors', () => {
    * The two assertions above read `typeof … === 'function'` and a
    * descriptor id, and every component satisfies both — so mapping any
    * account id at any other editor passes them unchanged. The Account group
-   * is six rows over six editors now, and transposing two of them is the
+   * is one row for each editor, and transposing two of them is the
    * mistake identity catches.
    *
    * This file renders nothing, so it pins the mapping only. What each editor
@@ -879,6 +880,7 @@ describe('custom editors', () => {
     expect(CUSTOM_EDITORS.accountProfile).toBe(AccountProfile)
     expect(CUSTOM_EDITORS.accountEmail).toBe(AccountEmail)
     expect(CUSTOM_EDITORS.accountPasskeys).toBe(AccountPasskeys)
+    expect(CUSTOM_EDITORS.accountSessions).toBe(AccountSessions)
   })
 
   // Every browser-tier custom row still needs its component; the type only

@@ -39,9 +39,9 @@ export interface AgentInputQueueProps {
   clientId: string
   activeEditInputId?: string
   /**
-   * How a queued input reaches the running turn. STEER offers Steer, PREEMPT
-   * offers Preempt (the provider can interrupt, not inject), and anything else
-   * offers neither.
+   * The action that a row offers while the turn runs. STEER offers Steer,
+   * PREEMPT offers Preempt (the agent takes no steer at this moment), and
+   * anything else offers neither.
    */
   queuedInputDispatch: QueuedInputDispatch
   /**
@@ -79,7 +79,7 @@ const OPERATION_LABELS = {
   [AgentInputKind.COMPACT_CONTEXT]: 'Compact context',
   [AgentInputKind.PLAN_EXECUTION]: 'Execute plan',
   [AgentInputKind.AUTO_RETRY_USAGE_LIMIT]: 'Auto-retry (usage limit)',
-  [AgentInputKind.CONTROL_FEEDBACK]: 'Control feedback',
+  [AgentInputKind.CONTROL_FEEDBACK]: 'Your feedback',
   [AgentInputKind.QUESTION_ANSWER]: 'Answer',
   [AgentInputKind.AUTO_RETRY_SERVER_ERROR]: 'Auto-retry (server error)',
   // A row that states its sender shows the sender's tab instead.
@@ -94,7 +94,7 @@ const OPERATION_LABELS = {
 const STATE_LABELS = {
   [AgentInputState.UNSPECIFIED]: 'Queued',
   [AgentInputState.QUEUED]: 'Queued',
-  [AgentInputState.DISPATCHING]: 'Dispatching',
+  [AgentInputState.DISPATCHING]: 'Sending',
   [AgentInputState.FAILED]: 'Failed',
   [AgentInputState.DELIVERY_UNCERTAIN]: 'Delivery uncertain',
   [AgentInputState.AWAITING_ECHO]: 'Sent, waiting for the agent to read it',
@@ -107,8 +107,14 @@ function operationLabel(kind: AgentInputKind): string {
   return OPERATION_LABELS[kind] ?? OPERATION_LABELS[AgentInputKind.UNSPECIFIED]
 }
 
-function stateLabel(state: AgentInputState): string {
-  return STATE_LABELS[state] ?? STATE_LABELS[AgentInputState.UNSPECIFIED]
+/**
+ * The state of a row. A preempted input that waits for a compaction is not just
+ * queued: it is the next one, and the running turn is not its reason to wait.
+ */
+function stateLabel(item: QueuedAgentInput): string {
+  if (item.preemptsAfterCompaction)
+    return 'Next, waiting for the compaction to end'
+  return STATE_LABELS[item.state] ?? STATE_LABELS[AgentInputState.UNSPECIFIED]
 }
 
 function attachmentLabel(item: QueuedAgentInput): string {
@@ -474,7 +480,7 @@ export const AgentInputQueue: Component<AgentInputQueueProps> = (props) => {
               )}
             </Show>
             {' · '}
-            {stateLabel(item().state)}
+            {stateLabel(item())}
             <Show when={scheduleLabel(item())}>
               {label => ` · Scheduled for ${label()}`}
             </Show>
@@ -520,7 +526,7 @@ export const AgentInputQueue: Component<AgentInputQueueProps> = (props) => {
           <ConfirmButton
             class={ROW_ACTION_CLASS}
             tooltip="Delete"
-            confirmTooltip="Confirm delete?"
+            confirmTooltip="Confirm Delete?"
             confirmLabel={<Icon icon={TriangleExclamationPoint} size="xs" />}
             disabled={isLocked()}
             onClick={() => props.onDelete(item())}
@@ -554,7 +560,7 @@ export const AgentInputQueue: Component<AgentInputQueueProps> = (props) => {
             <LabelledRowAction
               icon={Zap}
               label="Preempt"
-              tooltip="Cancel the running turn and send this message next"
+              tooltip="Interrupt the running turn and send this message next. A running compaction ends first."
               onClick={() => props.onPreempt(item())}
             />
           </Show>

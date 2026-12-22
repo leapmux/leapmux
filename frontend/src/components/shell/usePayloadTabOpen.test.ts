@@ -16,6 +16,7 @@ describe('Browser launch identity', () => {
     const held = deferred<boolean>()
     const registerPayload = vi.fn(() => held.promise)
     const payload = usePayloadTabOpen({
+      diffView: () => 'unified',
       ...createTestTabStores(workspaceId),
       creation: { registerPayload } as unknown as TabCreationCoordinator,
       getActiveWorkspaceId: () => workspaceId,
@@ -65,6 +66,7 @@ describe('tab presentation sync on payload open', () => {
     stores.metadata.patch('file-1', { filePath: '/repo/app.ts' })
 
     const payload = usePayloadTabOpen({
+      diffView: () => 'unified',
       ...stores,
       creation: {
         registerPayload: vi.fn(),
@@ -106,6 +108,7 @@ describe('tab presentation sync on payload open', () => {
     stores.metadata.patch('file-1', { filePath: '/repo/app.ts' })
 
     const payload = usePayloadTabOpen({
+      diffView: () => 'unified',
       ...stores,
       creation: {
         registerPayload: vi.fn(),
@@ -133,6 +136,7 @@ describe('tab presentation sync on payload open', () => {
     const registerPayload = vi.fn(async () => true)
     const stores = createTestTabStores(workspaceId)
     const payload = usePayloadTabOpen({
+      diffView: () => 'unified',
       ...stores,
       creation: { registerPayload } as unknown as TabCreationCoordinator,
       getActiveWorkspaceId: () => workspaceId,
@@ -175,6 +179,7 @@ describe('tab presentation sync on payload open', () => {
     stores.metadata.patch('art-tab-1', { artifactAddress: address, hydrated: true })
 
     const payload = usePayloadTabOpen({
+      diffView: () => 'unified',
       ...stores,
       creation: {
         registerPayload: vi.fn(),
@@ -220,6 +225,7 @@ describe('tab presentation sync on payload open', () => {
     stores.metadata.patch('art-tab-1', { artifactAddress: address, hydrated: true })
 
     const payload = usePayloadTabOpen({
+      diffView: () => 'unified',
       ...stores,
       creation: {
         registerPayload: vi.fn(),

@@ -368,8 +368,8 @@ describe('StringListControl touch action buttons', () => {
       <StringListControl value={['Inter', 'Roboto', 'Hack']} addLabel="Add font" ariaLabel="Fonts" onChange={onChange} />
     ))
 
-    const moveUpButtons = screen.getAllByRole('button', { name: 'Move up' }) as HTMLButtonElement[]
-    const moveDownButtons = screen.getAllByRole('button', { name: 'Move down' }) as HTMLButtonElement[]
+    const moveUpButtons = screen.getAllByRole('button', { name: 'Move Up' }) as HTMLButtonElement[]
+    const moveDownButtons = screen.getAllByRole('button', { name: 'Move Down' }) as HTMLButtonElement[]
 
     expect(moveUpButtons[0]!.disabled).toBe(true)
     expect(moveUpButtons[1]!.disabled).toBe(false)
@@ -394,8 +394,8 @@ describe('StringListControl touch action buttons', () => {
       <StringListControl value={['Inter']} addLabel="Add font" ariaLabel="Fonts" onChange={onChange} />
     ))
 
-    const moveUp = screen.getByRole('button', { name: 'Move up' }) as HTMLButtonElement
-    const moveDown = screen.getByRole('button', { name: 'Move down' }) as HTMLButtonElement
+    const moveUp = screen.getByRole('button', { name: 'Move Up' }) as HTMLButtonElement
+    const moveDown = screen.getByRole('button', { name: 'Move Down' }) as HTMLButtonElement
     expect(moveUp.disabled).toBe(true)
     expect(moveDown.disabled).toBe(true)
     expect(onChange).not.toHaveBeenCalled()
@@ -413,7 +413,7 @@ describe('StringListControl touch action buttons', () => {
     expect(editor.value).toBe('Inter')
     // Only the non-editing row keeps its Edit / Move buttons visible while row 0 is editing.
     expect(screen.getAllByRole('button', { name: 'Edit' })).toHaveLength(1)
-    expect(screen.getAllByRole('button', { name: 'Move up' })).toHaveLength(1)
+    expect(screen.getAllByRole('button', { name: 'Move Up' })).toHaveLength(1)
 
     fireEvent.input(editor, {
       target: { value: 'IBM Plex Sans' },
@@ -440,7 +440,7 @@ describe('StringListControl touch action buttons', () => {
     expect(screen.getByText(/must not be empty/i)).toBeTruthy()
 
     // Moving row 1 up clears the failed edit instead of leaving row 0 stuck in edit mode.
-    fireEvent.click(screen.getByRole('button', { name: 'Move up' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Move Up' }))
     expect(onChange).toHaveBeenCalledWith(['Roboto', 'Inter'])
     expect(screen.queryByLabelText('Rename Fonts')).toBeNull()
     expect(screen.queryByText(/must not be empty/i)).toBeNull()
@@ -471,8 +471,8 @@ describe('StringListControl touch action buttons', () => {
       <StringListControl value={['Inter', 'Roboto']} addLabel="Add font" ariaLabel="Fonts" onChange={onChange} />
     ))
 
-    const moveUpButtons = () => screen.getAllByRole('button', { name: 'Move up' }) as HTMLButtonElement[]
-    const moveDownButtons = () => screen.getAllByRole('button', { name: 'Move down' }) as HTMLButtonElement[]
+    const moveUpButtons = () => screen.getAllByRole('button', { name: 'Move Up' }) as HTMLButtonElement[]
+    const moveDownButtons = () => screen.getAllByRole('button', { name: 'Move Down' }) as HTMLButtonElement[]
 
     fireEvent.click(moveUpButtons()[1]!)
     expect(onChange).toHaveBeenCalledWith(['Roboto', 'Inter'])

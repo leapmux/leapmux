@@ -280,7 +280,7 @@ func TestEventStream_AStreamThatEndsWithoutErrorReportsEndedAndRecovers(t *testi
 	h.requireReady()
 
 	a.priv.endStreamWithErr(nil)
-	assert.Equal(t, "the worker ended the watch", h.next().Message, "a stream that ended without a reason")
+	assert.Equal(t, "the Worker ended the watch", h.next().Message, "a stream that ended without a reason")
 	h.clock.Advance(testutil.WaitForTimer(t, h.ctx, reconnect)).MustWait(h.ctx)
 	receive(t, h.ctx, a.priv.opened)
 	h.bringLive(a, agentStateLevelUpdate("ag-1", statusActive, idle))
@@ -604,7 +604,7 @@ func TestEventStream_PrintsAHeartbeat(t *testing.T) {
 		beat := h.next()
 		assert.Equal(t, kindStreamHeartbeat, beat.Kind)
 		assert.Equal(t, &scopeCounts{Workspaces: 1, HubLive: true}, beat.Scope)
-		assert.Equal(t, "the hub delivers; 0 of 0 workers deliver", beat.Summary)
+		assert.Equal(t, "the Hub delivers; 0 of 0 workers deliver", beat.Summary)
 	}
 	select {
 	case err := <-h.done:

@@ -215,7 +215,7 @@ describe('BrowserSignIn', () => {
     renderSignIn()
     await startCeremony()
 
-    expect(screen.getByText('Waiting for your browser...')).toBeInTheDocument()
+    expect(screen.getByText('Waiting for your browser…')).toBeInTheDocument()
     expect(authLoadingHeld).toBe(false)
     expect(mockAdopt).not.toHaveBeenCalled()
   })
@@ -390,7 +390,7 @@ describe('BrowserSignIn', () => {
     await vi.waitFor(() => expect(mockRetryDesktopReset).toHaveBeenCalledOnce())
   })
 
-  it('routes Switch mode through requestDesktopSwitchMode instead of direct switchMode', async () => {
+  it('routes Switch Mode through requestDesktopSwitchMode instead of direct switchMode', async () => {
     renderSignIn()
 
     fireEvent.click(await screen.findByRole('button', { name: 'Switch Mode…' }))

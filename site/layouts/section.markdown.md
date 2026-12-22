@@ -5,7 +5,7 @@
 {{ with .Description }}
 > {{ . }}
 {{ end }}
-Canonical URL: {{ .Permalink }}
+{{ partial "t.html" "Canonical URL:" }} {{ .Permalink }}
 {{- /* A page whose layout renders data beside its content states the partial that writes that data as Markdown. */}}
 {{ with .Params.markdown_partial }}
 {{ partial . $ }}
@@ -15,7 +15,7 @@ Canonical URL: {{ .Permalink }}
 {{ end }}
 {{- if $pages }}
 
-## Pages
+## {{ partial "t.html" "Pages" }}
 {{- range $pages }}
 {{- $url := partial "markdown-permalink.html" . }}
 - [{{ .Title }}]({{ $url }}){{ with .Description }}: {{ . }}{{ end }}
@@ -23,7 +23,7 @@ Canonical URL: {{ .Permalink }}
 {{- end }}
 {{- if $sections }}
 
-## Sections
+## {{ partial "t.html" "Sections" }}
 {{- range $sections }}
 {{- $url := partial "markdown-permalink.html" . }}
 - [{{ .Title }}]({{ $url }}){{ with .Description }}: {{ . }}{{ end }}

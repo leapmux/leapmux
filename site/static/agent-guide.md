@@ -1,95 +1,181 @@
-# LeapMux Agent Guide
+# LeapMux Setup Guide for Coding Agents
 
-Use this guide when a human asks you to explain LeapMux, pick a deployment mode, install it, launch their first parallel coding-agent session, or diagnose a setup problem.
+You are a coding agent, and a person asks you to set up LeapMux. This guide shows you how to choose a setup, install LeapMux, start the first session, and find the cause of a setup problem.
 
-## Check whether you are already inside LeapMux
+## First, check where you run
 
-Check whether `LEAPMUX_CONTROL_SOCK` is set in your environment before you follow this guide:
+Run `echo "${LEAPMUX_CONTROL_SOCK:-unset}"`.
 
-- **If `LEAPMUX_CONTROL_SOCK` is set**, you are already running inside a LeapMux tab. Do not walk the user through installation. Use the `leapmux` command-line interface (CLI) directly and read `https://leapmux.dev/skills/leapmux/SKILL.md` (or run `leapmux guide` and `leapmux skill show leapmux`) to control tabs, agents, terminals, and worktrees.
-- **If `LEAPMUX_CONTROL_SOCK` is unset**, you are helping the user from outside LeapMux. Continue with this guide.
-
-This document differs from `https://leapmux.dev/skills/leapmux/SKILL.md`. That skill teaches an agent *inside* LeapMux how to operate the control CLI. This guide teaches an external coding agent how to help a human get started with LeapMux.
+- **It prints `unset`:** You run outside LeapMux. Follow this guide.
+- **It prints a path:** You already run in a tab in LeapMux, so LeapMux is installed. Do not install it again. Run `leapmux guide` to learn how to control tabs, agents, terminals, and worktrees.
 
 ## What LeapMux is
 
-LeapMux runs multiple coding-agent CLIs (Claude Code, Codex, OpenCode, GitHub Copilot, Grok Build, and more — see `https://leapmux.dev/docs/reference/supported-agents/`) alongside shell terminals. Each agent can run in its own git worktree and branch, sessions persist across restarts, and Frontend-to-Worker traffic is end-to-end encrypted.
+LeapMux runs many coding agents side by side, such as Claude Code, Codex, and OpenCode. The person sees them in a desktop app or in a web browser. Each agent can work in its own git worktree and branch.
 
-LeapMux has three roles:
+LeapMux installs no coding agent and has no subscription. It runs the agents that the person installed and signed in to.
 
-- **Frontend:** The native desktop app or web browser interface.
-- **Hub:** The central coordinator and encrypted relay (default port `4327`). It stores workspaces, layouts, and user accounts, not your code or transcripts.
-- **Worker:** The process on the machine that holds your repositories. It runs coding agents, pseudo-terminal (PTY) shells, git operations, and file browsing, and keeps transcripts in its local SQLite database. Standalone Workers open outbound connections to the Hub with zero open inbound ports; a gateway Worker can also bootstrap and supervise remote Workers over SSH (Linux amd64/arm64 and Apple Silicon macOS).
+Three words occur in the commands and in the docs:
 
-## Choose a deployment mode
+- **Worker:** the program that runs agents, terminals, and git on one machine. The conversations stay on that machine.
+- **Hub:** the server that signs people in, keeps the workspaces and layouts, and passes encrypted messages between the app and the Workers.
+- **Frontend:** the app that the person sees.
 
-Ask the user where their repositories live and whether other people or devices need access, then pick one mode (full comparison in `https://leapmux.dev/docs/getting-started/concepts/`):
+In solo mode, one Hub and one Worker run together on one computer, and nobody sets them up.
 
-| Mode | Best for | How it runs | Auth & network |
-| --- | --- | --- | --- |
-| **Solo Desktop** | One developer on macOS, Linux, or Windows (local repos and SSH servers) | Bundled Hub + local Worker over local inter-process communication (IPC); optional SSH hosts via local OpenSSH config | No login on local IPC; no TCP port opened by default |
-| **Solo Daemon** | One developer using a browser, CLI, or persistent local service (local repos and SSH servers) | `leapmux up` (`leapmux daemon solo start`) / `leapmux down`; optional SSH hosts | Listens on `127.0.0.1:4327`; first browser visit sets the `solo` password |
-| **Distributed (Hub + Workers)** | Remote devboxes behind firewalls or network address translation (NAT), browser access from other devices, or multiple users | `leapmux daemon hub start` (or Docker `LEAPMUX_MODE=hub`) plus `leapmux daemon worker` on behind-NAT hosts and/or SSH hosts through a gateway Worker | Full authentication on Hub; Workers dial out using a registration key, or connect through a gateway over SSH |
+## Step 1: Choose a setup
 
-For an all-in-one container reachable over the network, use `LEAPMUX_MODE=dev` rather than `solo`, because `solo` listens on `127.0.0.1:4327` by default. Place an HTTPS reverse proxy in front of any network-reachable Hub.
+Ask the person these two questions:
 
-## Install LeapMux
+1. On which machine is the code: on this computer, or on another machine?
+2. Does anybody else need access?
 
-Prerequisites: install at least one supported coding-agent CLI (for example `claude` or `codex`) and confirm that the Worker's shell `PATH` or profile resolves it.
+Then choose one row:
 
-- **Desktop app:** Download from `https://leapmux.dev/download/` (or [GitHub Releases](https://github.com/leapmux/leapmux/releases) — `.dmg` on macOS arm64, `.deb` or `.AppImage` on Linux amd64/arm64, `.msi` on Windows amd64), or install via Homebrew on macOS (see `/download/` for the exact command). On macOS, grant **Full Disk Access** when prompted in Solo mode, or when enabling the optional local Worker in Distributed mode. Linux `.AppImage` bundles no `leapmux` CLI; recommend `.deb` or the standalone `leapmux` binary if the user wants the CLI or Agent Skills.
-- **Standalone `leapmux` binary:** Install on macOS or Linux with the install script (`https://leapmux.dev/install.sh`) or Homebrew (see `https://leapmux.dev/download/`), or extract a platform archive from `/download/` or [GitHub Releases](https://github.com/leapmux/leapmux/releases) and place `leapmux` on `PATH`. Use `leapmux up` to start solo mode and `leapmux down` to stop it.
-- **Docker:** Pull `ghcr.io/leapmux/leapmux:latest`, set `-e LEAPMUX_MODE=hub` (or `dev` / `worker`), expose `-p 4327:4327` for `hub`/`dev`, and mount persistent volumes at `/home/leapmux/.config/leapmux`, `/home/leapmux/.local/share/leapmux`, and `/home/leapmux/.local/state/leapmux`. The container runs LeapMux as the non-root `leapmux` account (UID 1000).
+| Situation | Setup | Continue with |
+| --- | --- | --- |
+| One person, code on this computer, wants an app | LeapMux Desktop in solo mode | Step 2, "LeapMux Desktop" |
+| One person, code on this computer, wants a web browser or a background service | `leapmux up` | Step 2, "The `leapmux` command" |
+| One person, code on a machine that this computer reaches over SSH (Linux, or macOS on Apple silicon) | One of the two rows above. Then add the machine over SSH. | Step 2, and then `https://leapmux.dev/docs/machines/ssh-hosts/` |
+| A machine without an open SSH port, a Windows machine that this computer must control, or several people | A Hub on a server | `https://leapmux.dev/docs/guides/host-a-hub/` |
 
-## Run the first parallel agent session
+A person who uses LeapMux in solo mode can also add such a machine without a server. The machine must be able to open a network address of this computer. `https://leapmux.dev/docs/machines/outbound-worker/` has the steps.
 
-Guide the user through these steps:
+`https://leapmux.dev/docs/getting-started/choose-a-setup/` compares the setups in detail.
 
-1. **Start LeapMux:** Launch **LeapMux Desktop** and select **Solo**, or run `leapmux up` (same as `leapmux daemon solo start`) and open `http://127.0.0.1:4327`.
-2. **Create a workspace.** Choose **New workspace...** from the **Workspaces** section menu. Confirm the title. The workspace opens with no tabs.
-3. **Start an agent.** In **Agent**, choose the Worker, provider and repository. Under **Git options**, select **Create new worktree**. Choose a branch, then click **Open Without Sending** or enter a prompt and click **Send**.
-4. **Add a second parallel agent.** Click **+**, choose the same repository and create a second worktree on a different branch. Split the tile to see both agents.
-5. **Adjust settings mid-session:** Change the model, reasoning effort, or provider-specific mode (such as **Permission Mode** in Claude Code) from the composer's status-bar chips or **`[+]`** menu.
-6. **Install Agent Skills (optional):** Run `leapmux setup agents` (or `leapmux skill install --all`) or turn on **Coding agents** in **Preferences → Developer tools**. For publishing saved reports and interactive files from an agent turn, see `https://leapmux.dev/docs/using/interactive-artifacts/` (and `https://leapmux.dev/docs/reference/troubleshooting/artifacts/` for setup or permission failures).
+## Step 2: Install LeapMux
 
-## Verify parallel changes
+Check these requirements first:
 
-Check proposed edits before delegating. Preview ordered worktrees, then test the saved candidate. Stop on any failure. Replace the example checks and branch names with the project's own. Use an authorized Worker for remote commands and transfers.
+- **System:** macOS on Apple silicon, Windows on x64, or Linux on x64 or ARM64. No package exists for a Mac with an Intel processor.
+- **A coding agent:** At least one supported agent is installed and signed in on the machine that runs it. `https://leapmux.dev/agents/` lists every agent. `https://leapmux.dev/docs/reference/agent-feature-matrix/index.md` holds a table of the commands that LeapMux looks for. On Windows, LeapMux does not find an agent that is installed only in WSL.
+- **Git:** Worktrees need it.
+
+Before you run a command that installs or changes something, tell the person what it does, and ask for their consent.
+
+LeapMux is pre-release software. The Homebrew package names below have the suffix `@prerelease` until the first stable release. If a name does not work, read the current one on `https://leapmux.dev/download/`.
+
+### LeapMux Desktop
+
+- **macOS with Homebrew:**
+
+  ```sh
+  brew install --cask leapmux/tap/leapmux-desktop@prerelease
+  ```
+
+- **Every system without Homebrew:** `https://leapmux.dev/releases/default.txt` lists each file of the newest release. Each line holds a role, a SHA-256 checksum, a size, and a URL. Use the role `desktop-macos-arm64-dmg`, `desktop-windows-x64-msi`, `desktop-linux-amd64-deb`, or `desktop-linux-arm64-deb`. Download the file, and compare its checksum.
+- **Debian or Ubuntu, after the download:** This command needs `sudo`:
+
+  ```sh
+  sudo apt install ./leapmux-desktop_*.deb
+  ```
+
+Then ask the person to do this in the app, because you cannot do it for them:
+
+1. Open **LeapMux Desktop**. Keep **Solo** selected.
+2. On macOS, click **Open System Settings** on the card **Full Disk Access required**, and turn on **LeapMux Desktop**. The app then restarts by itself.
+3. Click **Connect**.
+
+On Linux, prefer the `.deb` package. The `.AppImage` does not hold the `leapmux` command, so the agents in it cannot start other agents.
+
+### The `leapmux` command
+
+On macOS or Linux, install it into `~/.local/bin`:
 
 ```sh
-leapmux worktree overlap --base main --path 'src/**'
-SNAP=$(leapmux worktree preview --base main branch:api branch:cli -q)
-leapmux worktree verify --snapshot "$SNAP" --require-current -- task lint-backend
-leapmux worker exec name:build -- uname -m
-leapmux file put --worker name:build ./input.bin /srv/input.bin
-leapmux file get --worker name:build /srv/result.bin ./result.bin
+curl -fsSL https://leapmux.dev/install.sh | sh
 ```
 
-Check `leapmux worktree status <run>` after a disconnect. A stale result describes only its captured inputs. For interactive work, open a terminal.
+With Homebrew, run `brew install leapmux/tap/leapmux@prerelease` instead, and write `leapmux` in place of `~/.local/bin/leapmux` in the commands below. On Windows, use the role `cli-windows-amd64-zip` of the release list, and extract the archive.
 
-## Diagnose problems safely
+LeapMux shows no prompt to a coding agent, so the first start needs both options `--startup` and `--yes`. Ask the person when LeapMux must run, and then run one of these commands:
 
-Always confirm which machine has the problem (**Frontend**, **Hub**, or **Worker**) before checking paths or logs. Start with read-only diagnostics (and consult `https://leapmux.dev/docs/reference/troubleshooting/` and `https://leapmux.dev/docs/using/cli-guide/`):
+```sh
+# Start LeapMux when the person logs in. It stops when the person logs out.
+~/.local/bin/leapmux up --startup=login --yes
+```
+
+```sh
+# Start LeapMux when the computer starts. It also runs while nobody is logged in.
+~/.local/bin/leapmux up --startup=boot --yes
+```
+
+- On a Linux server without a desktop session, only `--startup=boot` works. To open the page of the server, the person first runs `ssh -L 4327:127.0.0.1:4327 <user>@<server>` on their own computer.
+- On macOS and Linux, `--startup=boot` needs `sudo`. If `sudo` asks for a password, ask the person to run the command in a terminal of their own.
+- On Windows, the first start asks for the password of the Windows account. Ask the person to run `leapmux up` in a terminal of their own.
+
+When the command prints `Solo started.`, ask the person to open `http://127.0.0.1:4327` and to set a password there. Do not choose the password for them.
+
+### A container
+
+Use a container for a server. Follow `https://leapmux.dev/docs/self-hosting/containers/`. The image is `ghcr.io/leapmux/leapmux:dev`, and the tag `:latest` exists after the first stable release. Two facts cause most problems:
+
+- The image holds no coding agent. Add one, or the container has nothing to run.
+- The first person who opens a new Hub becomes its administrator. Create the administrator before other people can reach the address.
+
+## Step 3: Start the first two agents
+
+The person can do this in the app with `https://leapmux.dev/docs/getting-started/quick-start/`. You can also do it with commands on the same computer. In solo mode, these commands need no sign-in. If your shell does not find `leapmux`, use its full path:
+
+- After the install script: `~/.local/bin/leapmux`
+- With LeapMux Desktop on macOS: `"/Applications/LeapMux Desktop.app/Contents/MacOS/leapmux"`. To add the command to other terminals, the person turns on the switch **Terminal** in **Preferences → Developer Tools**.
+- With the `.AppImage` of LeapMux Desktop: The package does not hold the command. Install the `leapmux` command of Step 2 too, but do not run `leapmux up`, because LeapMux Desktop already runs LeapMux.
+
+1. Check that LeapMux runs and which agents it found:
+
+   ```sh
+   leapmux doctor
+   leapmux agent providers
+   ```
+
+2. Ask the person for a git repository and for two small tasks. Create a workspace, and open two agents in it. Replace `/path/to/repository` with the absolute path, `claude` with an agent of the list, and the names and messages with the tasks:
+
+   ```sh
+   WORKSPACE=$(leapmux workspace create "First session" -q)
+
+   leapmux agent open --workspace "$WORKSPACE" --provider claude \
+     --dir /path/to/repository --worktree explore \
+     --message "Read this repository, and tell me in five sentences what it does. Do not change any file."
+
+   leapmux agent open --workspace "$WORKSPACE" --provider claude \
+     --dir /path/to/repository --worktree readme-fix \
+     --message "Improve one unclear sentence in the README file. Do not change any other file, and do not commit."
+   ```
+
+Each command creates a new worktree and a new branch from the current branch, beside the repository: `<repository>-worktrees/explore`. A new worktree holds only the files of the last commit, so it has no `node_modules` and no `.env`.
+
+Tell the person where to look: the workspace **First session** is in the left sidebar. The agents can ask for approval above the message box, and the person answers there.
+
+## Step 4: Offer the Agent Skills
+
+The skills teach a coding agent to use LeapMux, for example to split a task over several agents. Ask first, and then run:
+
+```sh
+leapmux setup agents --yes
+```
+
+This command adds files under `~/.agents/skills` and in the folders of the agents that it finds. `leapmux setup agents --off --yes` removes them.
+
+## If something goes wrong
+
+Find out which machine has the problem before you check paths or logs. These commands only read:
 
 ```sh
 leapmux version
-leapmux context show
-leapmux whoami --json
 leapmux doctor
-leapmux daemon solo status   # or hub / worker / dev
+leapmux daemon solo status
 leapmux worker list
 leapmux agent providers
 ```
 
-Safety rules:
+- **An agent is missing from the list:** LeapMux looks for its command in the login shell of the person. Check that a new terminal finds the command.
+- **`leapmux up` fails with "the data directory is in use by another instance":** LeapMux Desktop runs in solo mode with the same data. Ask the person to quit one of the two.
+- **Every other problem:** Read `https://leapmux.dev/docs/troubleshooting/`.
 
-- Never modify config files, change credentials (`leapmux auth`), or restart a Hub or Worker without explicit user approval.
-- Warn the user before restarting a Worker that hosts active agent sessions.
-- Redact tokens, cookies, private keys, recovery codes, and internal hostnames before sharing logs or drafting bug reports.
+## Rules
 
-## Ground every answer — never hallucinate
-
-- **Never invent CLI commands, flags, config keys, or environment variables.**
-- Verify command syntax locally with `leapmux <command> --help`, `leapmux commands <prefix> --json`, or `leapmux guide <topic>`.
-- Fetch the compact documentation index at `https://leapmux.dev/llms-small.txt` (or the full index at `https://leapmux.dev/llms.txt`) and read only the specific `/docs/.../index.md` pages needed for the user's question (for example `/docs/getting-started/concepts/`, `/docs/using/ssh-hosts/`, `/docs/using/cli-guide/`, `/docs/reference/supported-agents/`, and `/docs/reference/troubleshooting/`).
-- Give the user direct, actionable steps instead of telling them to read the manual themselves.
+- Never invent a command, an option, a setting, or a variable. Check it with `leapmux <command> --help`.
+- Do not change a config file, sign in or out, or restart LeapMux without the consent of the person. A restart stops the agents and terminals that run.
+- Remove tokens, keys, recovery codes, and private host names before you show a log to anybody.
+- Give the person the next step, not a link to read.
+- To look something up, fetch `https://leapmux.dev/llms-small.txt`, and read only the pages that you need. Each page also exists as Markdown: add `index.md` to its address.

@@ -1,0 +1,124 @@
+---
+title: "Fichiers et diffs"
+description: "Voyez ce qu’un agent a modifié, comparez les versions d’un fichier, renvoyez des lignes commentées à l’agent, et prévisualisez Markdown, images et HTML."
+type: docs
+weight: 7
+source_blob: 0e0b2f88178179681cfa3c6d4b925c4e55886548
+---
+
+La section **Files** de la barre latérale droite affiche le dossier de l’onglet actif, sur la machine où cet onglet s’exécute. Utilisez-la pour voir ce qu’un agent a modifié, pour lire un fichier et pour renvoyer des lignes à l’agent avec un commentaire.
+
+Vous ne pouvez pas modifier de fichier ici. Demandez-le à un agent, ou utilisez un éditeur dans un [onglet de terminal](/docs/workspace/terminals/).
+
+## Voir ce qu’un agent a modifié {#see-what-an-agent-changed}
+
+1. Sélectionnez l’onglet de l’agent. **Files** affiche alors le dossier de cet agent.
+2. Choisissez **Changed** en haut de la section. La liste affiche chaque fichier qui diffère du dernier commit, ainsi que chaque nouveau fichier.
+3. Cliquez sur un fichier. Il s’ouvre dans un onglet sous forme de diff entre le dernier commit (`HEAD`) et le fichier sur le disque.
+4. Cliquez sur **Split** pour voir les deux versions côte à côte, ou sur **Unified** pour les voir dans une seule colonne. **Preferences → Appearance → Diff view** définit la présentation des prochains diffs que vous ouvrez.
+
+{{< screenshot src="file-browser-diff" alt="La section Files avec le filtre Changed, qui répertorie trois fichiers modifiés avec le nombre de lignes ajoutées et supprimées. Un diff de backoff.go est ouvert à côté." caption="Le filtre Changed répertorie les fichiers qui diffèrent du dernier commit. Un clic ouvre le diff." >}}
+
+Le diff suit le fichier : lorsque l’agent modifie de nouveau le fichier, l’onglet ouvert affiche la nouvelle version.
+
+Pour relire une modification du début à la fin, commit compris, consultez la page [Relire une modification et envoyer des commentaires](/docs/guides/review-a-change/).
+
+### Modifications indexées et non indexées {#staged-and-unstaged-changes}
+
+Le filtre que vous choisissez en haut de la section détermine ce qu’un clic ouvre :
+
+| Filtre | Fichiers de la liste | Ce qu’un clic ouvre |
+| --- | --- | --- |
+| **All** | Tous les fichiers | Le fichier tel qu’il est sur le disque |
+| **Changed** | Les fichiers modifiés, quelle que soit la modification, et les nouveaux fichiers | `HEAD` comparé au fichier sur le disque |
+| **Staged** | Les fichiers avec des modifications indexées | `HEAD` comparé à la copie indexée |
+| **Unstaged** | Les fichiers avec des modifications non indexées | `HEAD` comparé au fichier sur le disque |
+
+Dans l’onglet, **HEAD** affiche la dernière version validée, et **Working** affiche le fichier sur le disque.
+
+Lorsqu’un fichier contient à la fois des modifications indexées et non indexées, deux autres boutons apparaissent. **vs Working** compare `HEAD` au fichier sur le disque. **vs Staged** compare `HEAD` à la copie indexée, c’est-à-dire au contenu du prochain commit.
+
+{{< screenshot src="file-browser-split-diff" alt="Un diff dans la vue Split. La barre d’outils au-dessus affiche HEAD, Working, Unified, Split, vs Working et vs Staged." caption="Les boutons au-dessus d’un fichier permettent de choisir la version, la présentation et la comparaison." >}}
+
+## Envoyer des lignes à un agent {#send-lines-to-an-agent}
+
+1. Faites glisser le pointeur sur les numéros de ligne d’un fichier ou d’un diff pour sélectionner des lignes entières. Vous pouvez aussi sélectionner une partie du texte.
+2. Cliquez sur **Quote** dans la petite barre d’outils qui apparaît. Placez d’abord le pointeur sur le bouton pour voir quel agent reçoit les lignes.
+3. Le composer, la zone de saisie des messages située sous la discussion, contient désormais le chemin, les numéros de ligne et les lignes. Écrivez votre commentaire en dessous et envoyez le message.
+
+LeapMux choisit un agent affiché à l’écran qui travaille dans le même checkout, c’est-à-dire dans la même copie du dépôt. À défaut, il choisit l’agent que vous avez utilisé en dernier.
+
+**Paste into Chat**, dans la même barre d’outils, insère le même texte sans marques de citation. **Copy** le place dans votre presse-papiers.
+
+Pour faire référence à un fichier entier, ouvrez son menu **`⋯`** et choisissez **Mention in Chat**. Cette commande ajoute le chemin à votre message, par exemple `@src/app.ts`.
+
+## Trouver un fichier {#find-a-file}
+
+LeapMux relit le dossier chaque fois qu’un agent termine un tour. Pour le relire à un autre moment, cliquez sur **Refresh** (`⌘R` / `Ctrl+R`).
+
+Les icônes de l’en-tête de la section offrent les autres fonctions :
+
+- **Locate Active File** affiche le fichier de l’onglet actif dans l’arborescence.
+- **Collapse All** ferme tous les dossiers.
+- **Hide Hidden Files** et **Show Hidden Files** (`⇧⌘H` / `Ctrl+Shift+H`) masquent et affichent les fichiers comme `.env`. LeapMux les affiche par défaut.
+- **Sort By** trie les fichiers par nom, date de modification, taille ou type.
+- **Flat List** et **Tree View** apparaissent lorsqu’un filtre est actif.
+
+Un agent peut avoir [plusieurs dossiers](/docs/agents/start-an-agent/). Un menu au-dessus de l’arborescence permet alors de choisir le dossier que **Files** affiche.
+
+La couleur d’une icône indique l’état d’un fichier. Le vert signale un fichier nouveau ou indexé, l’ambre un fichier modifié et le rouge un conflit de fusion. Les nombres à côté d’un nom comptent les modifications : `+16 -9 *1` signifie 16 lignes ajoutées, 9 lignes supprimées et 1 nouveau fichier.
+
+Un dossier de plus de 256 entrées n’affiche que les 256 premières dans l’ordre des noms.
+
+### Actions sur un fichier ou un dossier {#actions-on-a-file-or-a-folder}
+
+Le menu **`⋯`** d’une ligne propose les actions suivantes :
+
+- **Mention in Chat** ajoute le chemin à votre message destiné à un agent.
+- **Open as Child Tab…** ouvre le fichier sous un autre onglet dans la barre latérale.
+- **Open a Terminal Tab Here** démarre un shell dans le dossier.
+- **Copy Path** et **Copy Relative Path** copient le chemin.
+- **Download** enregistre le fichier sur votre appareil. LeapMux Desktop propose à la place **Save As…** et **Save to Downloads**.
+
+{{< screenshot src="file-context-menu" alt="Le menu d’un fichier dans la section Files, avec sa taille et sa date de modification, Mention in Chat, Open as Child Tab, Copy Path, Copy Relative Path et Download." caption="Le menu d’un fichier affiche aussi sa taille et l’heure de sa dernière modification." >}}
+
+## Lire un fichier {#read-a-file}
+
+| Type | Affichage | Limite |
+| --- | --- | --- |
+| Texte et code | Le texte avec les numéros de ligne et les couleurs | Le premier Mio, et au maximum 16 384 lignes |
+| Markdown | **Rendered View**, **Side-by-Side View** ou **Source View** | Le premier Mio |
+| Image | L’image, que vous pouvez agrandir et déplacer | 5,25 Mio |
+| SVG | L’image, la source ou les deux | 5,25 Mio |
+| HTML | **Preview** ou **Source** | 10 Mio pour l’aperçu |
+| Tout autre fichier | Un bouton de téléchargement, et **Show Anyway** pour les octets | |
+
+LeapMux coupe une ligne après 1 000 caractères. Un bouton à l’endroit de la coupure affiche le reste de la ligne.
+
+{{< screenshot src="file-viewer-markdown" alt="Un fichier README dans la vue côte à côte, avec le texte mis en forme à gauche et la source Markdown à droite. Trois icônes en haut à droite permettent de changer de vue." caption="Pour un fichier Markdown ou SVG, trois icônes permettent d’afficher la vue mise en forme, les deux vues ou la source." >}}
+
+Pour zoomer sur une image, maintenez la touche `⌘` ou `Ctrl` enfoncée et tournez la molette de la souris, ou pincez l’image. Faites-la glisser pour la déplacer.
+
+### Fichiers HTML {#html-files}
+
+Un fichier HTML s’ouvre comme une page sans scripts. Cliquez sur **Run Preview** pour exécuter un script simple dans un aperçu isolé. Lorsque le fichier change, LeapMux arrête le script et affiche la nouvelle version.
+
+L’aperçu ne prend en charge qu’une partie de HTML et de CSS. Pour voir la page complète, cliquez sur l’icône de globe, **Open in Offline Browser Tab**. La page s’exécute alors dans un véritable navigateur sans connexion réseau. Il s’agit d’une copie faite à cet instant, qui ne suit pas les modifications ultérieures. Pour une page qui a besoin d’un serveur, ouvrez votre serveur de développement dans un [onglet de navigateur](/docs/workspace/browser/).
+
+## Conserver une version d’un fichier {#keep-a-version-of-a-file}
+
+**Save as Artifact**, en haut d’un fichier, enregistre le contenu sous forme d’[artifact](/docs/workspace/artifacts/). Un artifact conserve chaque version que vous enregistrez, même après la modification ou la disparition du fichier. Dans un diff, cliquez d’abord sur **Working** ou sur **HEAD**, car LeapMux enregistre une version du fichier et non le diff.
+
+## En cas de problème {#if-something-goes-wrong}
+
+- **Les filtres sont absents :** le dossier ne se trouve pas dans un dépôt Git. Si vous avez choisi le dossier dans un launcher sans avoir encore ouvert l’onglet, cliquez d’abord sur **Refresh**.
+- **Vous ne voyez pas vos dernières modifications :** cliquez sur **Refresh**.
+- **Vous souhaitez lire la copie indexée comme un fichier :** aucun bouton ne l’affiche. Exécutez `leapmux file open <path> --view-mode staged` dans un onglet de terminal.
+- **Un fichier a disparu alors que son onglet était ouvert :** laissez l’onglet ouvert. Il affiche de nouveau le fichier lorsque celui-ci réapparaît.
+- **Vous avez besoin d’un fichier du dossier Scratch d’un agent que vous avez fermé :** cliquez sur **New Agent**, ouvrez le menu du dossier et choisissez **Previous Scratch Folders**. Choisissez le dossier et ouvrez l’agent. **Files** affiche alors ce dossier.
+
+## Pages associées {#related}
+
+- [Relire une modification et envoyer des commentaires](/docs/guides/review-a-change/) : du diff au commit.
+- [Worktrees et branches](/docs/workspace/worktrees-and-branches/) : l’emplacement des modifications de chaque agent, et la manière de les pousser.
+- [Artifacts](/docs/workspace/artifacts/) : enregistrez, comparez et citez des résultats.

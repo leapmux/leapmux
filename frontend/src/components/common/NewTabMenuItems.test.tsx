@@ -198,7 +198,7 @@ describe('NewTabMenuItems', () => {
       renderItems({ availableProviders })
       const buttons = screen.getAllByTestId(/^menu-new-agent-\d+$/)
       expect(buttons.map(button => button.getAttribute('aria-label'))).toEqual(
-        providerGroups.flat().filter(({ label }) => labels.includes(label)).map(({ label }) => `New ${label} agent`),
+        providerGroups.flat().filter(({ label }) => labels.includes(label)).map(({ label }) => `New ${label} Agent`),
       )
     })
 
@@ -210,7 +210,7 @@ describe('NewTabMenuItems', () => {
       // no text, so without the tooltip's `ariaLabel` a screen reader announces
       // an unnamed button -- and this very lookup is the one a user of that
       // reader performs.
-      expect(screen.getByRole('button', { name: 'New Claude Code agent' })).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'New Claude Code Agent' })).toBeInTheDocument()
     })
 
     it('opens the clicked provider directly', async () => {
@@ -322,7 +322,7 @@ describe('NewTabMenuItems', () => {
       // offline, which is the exact failure `title` is banned for. The reason
       // travels as the DESCRIPTION asserted above.
       const button = screen.getByTestId(`menu-new-agent-${AgentProvider.CLAUDE_CODE}`)
-      expect(button).toHaveAccessibleName('New Claude Code agent')
+      expect(button).toHaveAccessibleName('New Claude Code Agent')
       expect(button.getAttribute('aria-label')).not.toBe(reason)
     })
 

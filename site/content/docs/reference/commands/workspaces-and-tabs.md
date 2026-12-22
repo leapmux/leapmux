@@ -9,17 +9,7 @@ weight: 4
      go test ./cmd/leapmux -run TestControlReference_IsCurrent -update-golden
      in backend/. -->
 
-Every command on this page also takes the [flags of every command](/docs/reference/commands/#flags-of-every-command). See [CLI Guide](/docs/using/cli-guide/) for target selection, output formatting, and authentication.
-
-## Common arguments and flags
-
-These selectors and flags repeat across commands on this page.
-
-| Selector / Flag | Description |
-|---|---|
-| `<workspace>` | A workspace id, a unique prefix of 4 or more characters of one, "id:&lt;id&gt;" for an id or id prefix, "title:&lt;title&gt;" or a bare case-insensitive title, or "self" for the workspace of the tab that runs this command. |
-| `<tab>` | A tab id, a unique prefix of 4 or more characters of one, "id:&lt;id&gt;" for an id or id prefix, "title:&lt;title&gt;" or a bare case-insensitive title, or "self" for the tab that runs this command. |
-| `--workspace string` | narrow target lookup to this workspace (an id, a prefix, "title:&lt;title&gt;" or "self") |
+The commands on this page also take the [flags of every command](/docs/reference/commands/#flags-of-every-command). [Use the Command Line](/docs/cli/cli-guide/) explains how to sign in, select a target, and read the output.
 
 ## `leapmux workspace`
 
@@ -223,7 +213,7 @@ leapmux workspace apply <file> [flags]
 |---|---|
 | `--workspace string` | apply the template onto this existing workspace instead of creating a new one |
 | `--title string` | override the workspace title from the template |
-| `--worker string` | worker: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |
+| `--worker string` | Worker: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |
 | `--dry-run` | validate the template and print the planned layout and tabs without mutating anything |
 
 ```sh
@@ -297,7 +287,7 @@ leapmux tab list [flags]
 | Flag | Description |
 |---|---|
 | `--workspace string` | list only the tabs of this workspace (an id, a prefix, "title:&lt;title&gt;" or "self") |
-| `--worker string` | list only the tabs hosted by this worker (an id, a prefix, "name:&lt;name&gt;" or "self") |
+| `--worker string` | list only the tabs hosted by this Worker (an id, a prefix, "name:&lt;name&gt;" or "self") |
 | `--type string` | list only the tabs of this type (one of: agent, terminal, file, image, artifact, artifacts, browser, usage) |
 | `--state string` | list only the tabs in this state (such as idle, working, waiting_for_user, ready, exited) |
 | `--attention` | list only tabs that need user attention (pending requests, errors, exited, completed, activity) |
@@ -329,7 +319,15 @@ leapmux tab get 87a19d5f
 
 ### `leapmux tab close`
 
-Close one or more tabs and stop what runs in them. Closing a parent also closes all of its child tabs. Use `--worktree` keep to close a subtree. Push and discard apply to a single tab only. Discard deletes the worktree and its branch; pass `--force` with `--worktree` discard when the worktree has uncommitted changes, initialized submodules, nested checkouts, or uninspected filters. An owner can use `--layout-only` to remove a stale tab and detach its direct children after the Hub confirms that its Worker is deregistered.
+Close one or more tabs and stop what runs in them. A close of a parent also closes every tab below it.
+
+The last tab of a worktree, or of a branch with work that exists nowhere else, needs a decision about the checkout. Without `--worktree`, the command refuses to close it.
+
+- keep: leave the files and the branch as they are. The close of a parent needs this value, and the close of several tabs takes no other one.
+- push: push the commits of the branch, and leave the files as they are. It does not commit your changes. To push them too, commit them first.
+- discard: delete the worktree and its branch. The command refuses a branch with commits that no other local branch, no tag, and no remote-tracking ref holds. It also refuses a worktree with uncommitted changes, an initialized submodule, a nested checkout, or a Git filter that the Worker could not inspect. `--force` deletes both also in these cases, and this work is lost. The result gives the commit ID that the branch had, and the command that restores the branch.
+
+`--layout-only` removes a tab whose Worker is deregistered, and detaches its direct children.
 
 _Aliases: `rm` · Mutates state._
 
@@ -339,8 +337,8 @@ leapmux tab close <tab>... [flags]
 
 | Flag | Description |
 |---|---|
-| `--worktree string` | choose what to do when the close reaches the last tab on a checkout. Use keep for child tabs (one of: keep, push, discard) |
-| `--force` | force worktree removal when discarding a dirty worktree or one with initialized submodules, nested checkouts, or uninspected filters |
+| `--worktree string` | what happens to the checkout when this is its last tab; a close that also closes child tabs needs keep; discard deletes the worktree and its branch (one of: keep, push, discard) |
+| `--force` | with `--worktree` discard, delete the worktree and its branch also when this loses uncommitted changes, or commits that no other ref holds |
 | `--layout-only` | remove one stale tab from the layout after its Worker is deregistered |
 | `--allow-busy` | close even if work is in progress or the Worker cannot verify the tab's activity |
 | `--allow-self` | close the tab even when it is this tab, which ends this command's own process |
@@ -366,7 +364,7 @@ leapmux tab set-parent <tab> [parent-tab] [flags]
 
 | Argument | Description |
 |---|---|
-| `[parent-tab]` | A tab id, a unique prefix of 4 or more characters of one, "id:&lt;id&gt;" for an id or id prefix, "title:&lt;title&gt;" or a bare case-insensitive title, or "self" for the tab that runs this command. |
+| `[parent-tab]` | A tab id, a unique prefix of 4 or more characters of one, "id:&lt;id&gt;" for an id or id prefix, "title:&lt;title&gt;" or a bare case-insensitive title, "parent" for the calling agent's parent, or "self" for the tab that runs this command. |
 
 | Flag | Description |
 |---|---|
@@ -460,13 +458,20 @@ leapmux tab open-image <agent> <seq> [flags]
 | `<agent>` | An agent id, a unique prefix of 4 or more characters of one, "id:&lt;id&gt;" for an id or id prefix, "title:&lt;title&gt;" or a bare case-insensitive title, "parent" for the calling agent's parent, or "self" for the agent tab that runs this command. |
 | `<seq>` | Positive message sequence number in the agent's transcript. |
 
+**Image**
+
 | Flag | Description |
 |---|---|
 | `--index int` | 0-based image index within the message |
 | `--title string` | tab title (default: Image #&lt;seq&gt;) |
+
+**Placement**
+
+| Flag | Description |
+|---|---|
 | `--workspace string` | workspace of the new tab (default: the workspace of this tab); the tab lands on its first tile unless `--tile` says otherwise |
 | `--tile string` | tile of the new tab (default: the tile of this tab) |
-| `--worker string` | worker: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |
+| `--worker string` | Worker: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |
 | `--first` | put the new tab first on the destination tile |
 | `--last` | put the new tab last on the destination tile (default) |
 | `--before string` | put the new tab right before this tab |
@@ -474,8 +479,8 @@ leapmux tab open-image <agent> <seq> [flags]
 | `--child` | open under the tab that ran the command |
 | `--parent string` | open under this tab |
 | `--top-level` | open without a parent tab |
-| `--focus` | reveal and focus the new tab in open LeapMux windows |
-| `--no-focus` | keep the new tab in the background without focusing it |
+| `--focus` | show the new tab in the open LeapMux windows (default: on in an interactive terminal, off in an agent tab, in CI, and in a script; $LEAPMUX_FOCUS_NEW overrides this) |
+| `--no-focus` | keep the new tab in the background |
 
 ```sh
 leapmux tab open-image 87a19d5f 42
@@ -583,7 +588,7 @@ leapmux tree [flags]
 | Flag | Description |
 |---|---|
 | `--workspace string` | show only this workspace (an id, a prefix, "title:&lt;title&gt;" or "self") |
-| `--worker string` | show only tabs hosted by this worker (an id, a prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self") |
+| `--worker string` | show only tabs hosted by this Worker (an id, a prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self") |
 | `--all` | include finished unopened subagents |
 | `--archived` | include archived workspaces |
 | `--flat` | print a flat table of tabs instead of a hierarchy |
@@ -607,3 +612,13 @@ leapmux tree --flat
 # Show only tabs needing user attention.
 leapmux tree --attention
 ```
+
+## Common arguments and flags
+
+Several commands on this page take these arguments and flags. The section of each command lists the ones that it takes.
+
+| Argument or flag | Description |
+|---|---|
+| `<workspace>` | A workspace id, a unique prefix of 4 or more characters of one, "id:&lt;id&gt;" for an id or id prefix, "title:&lt;title&gt;" or a bare case-insensitive title, or "self" for the workspace of the tab that runs this command. |
+| `<tab>` | A tab id, a unique prefix of 4 or more characters of one, "id:&lt;id&gt;" for an id or id prefix, "title:&lt;title&gt;" or a bare case-insensitive title, "parent" for the calling agent's parent, or "self" for the tab that runs this command. |
+| `--workspace string` | narrow target lookup to this workspace (an id, a prefix, "title:&lt;title&gt;" or "self") |

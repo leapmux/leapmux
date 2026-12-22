@@ -1,9 +1,13 @@
 {{- /*
-  Renders /releases/<channel>.txt: the newest release of one channel as plain
-  text, one line for each asset. static/install.sh reads this file, because a
-  shell script cannot parse the JSON manifest without another tool.
-  /releases/default.txt is the index of the default channel, and its `channel`
-  comment states that channel, or `none` while no release is known.
+  Renders the index of one release as plain text, one line for each asset.
+  static/install.sh reads it, because a shell script cannot parse the JSON
+  manifest without another tool.
+
+  - /releases/<channel>.txt holds the newest release of a channel.
+  - /releases/default.txt holds the one of the default channel. Its `channel`
+    comment states that channel, or `none` while no release is known.
+  - /releases/<tag>.txt holds the release with that tag. release-default.txt
+    publishes one for each release that is still on GitHub.
 
   Format: lines that start with "#" are comments. `status: none` in a comment
   states that the channel has no release, and the file then holds no asset
@@ -15,9 +19,10 @@
 
   Params (dict):
     channel: "stable" or "prerelease", or "" for a default with no release
+    release: the release, or false when the channel has none
 */ -}}
 {{- $channel := .channel -}}
-{{- $release := partial "channel-release.html" $channel -}}
+{{- $release := .release -}}
 # LeapMux release index. See https://leapmux.dev/download/
 # channel: {{ $channel | default "none" }}
 {{ with $release -}}

@@ -120,8 +120,8 @@ export function useAgentInfoCard(props: AgentInfoCardProps) {
       : undefined
   })
   const sessionIdCopyTitle = () => pluginFor(agent()?.agentProvider)?.session?.sessionIdIsFilePath
-    ? 'Copy session file path'
-    : 'Copy session ID'
+    ? 'Copy Session File Path'
+    : 'Copy Session ID'
 
   // 1-minute timer for countdown refresh
   const [now, setNow] = createSignal(Date.now())
@@ -272,7 +272,7 @@ export function useAgentInfoCard(props: AgentInfoCardProps) {
             </span>
             <CopyButton
               getText={() => name}
-              title="Copy branch name"
+              title="Copy Branch Name"
             />
           </div>
         )}
@@ -308,7 +308,7 @@ export function useAgentInfoCard(props: AgentInfoCardProps) {
             />
             <CopyButton
               getText={() => workingDir}
-              title="Copy directory path"
+              title="Copy Directory Path"
             />
           </div>
         )}
@@ -316,7 +316,7 @@ export function useAgentInfoCard(props: AgentInfoCardProps) {
       <Show when={sessionInfo()?.planFilePath} keyed>
         {planFilePath => (
           <div class={styles.infoRow} data-testid="info-row-plan-file">
-            <span class={styles.infoLabel}>Plan File</span>
+            <span class={styles.infoLabel}>Plan file</span>
             <PathTail
               path={tildify(planFilePath, homeDir())}
               class={styles.infoPathValue}
@@ -326,7 +326,7 @@ export function useAgentInfoCard(props: AgentInfoCardProps) {
             />
             <CopyButton
               getText={() => planFilePath}
-              title="Copy plan file path"
+              title="Copy Plan File Path"
             />
           </div>
         )}
@@ -392,8 +392,8 @@ export function useAgentInfoCard(props: AgentInfoCardProps) {
             // heading instead of rendering that function's source.
             const typeLabel = info.label?.trim() || (rateLimitPopoverLabel(info.rateLimitType)
               ?? (info.rateLimitType
-                ? `Rate Limit (${info.rateLimitType})`
-                : 'Rate Limit'))
+                ? `Rate limit (${info.rateLimitType})`
+                : 'Rate limit'))
 
             const resetsAt = getResetsAt(info)
             const statusParts = rateLimitSummaryParts(info)

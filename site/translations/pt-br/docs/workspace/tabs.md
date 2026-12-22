@@ -1,0 +1,113 @@
+---
+title: "Abas"
+description: "Alterne entre as abas de um workspace, renomeie, feche, reabra e mova abas e encontre uma aba que desapareceu."
+type: docs
+weight: 3
+source_blob: 2a65d5e6044ef1cc66edac578fe6a5b3e0d686c4
+---
+
+Uma aba contém um agente, um terminal, uma página da web ou um arquivo. Esta página mostra como alternar entre as abas de um workspace e como fechá-las, reabri-las e movê-las. Para iniciar uma nova, consulte [Abrir uma aba](/docs/workspace/open-a-tab/).
+
+As abas ficam em tiles. Um tile é uma área retangular da janela com a própria barra de abas e mostra uma aba por vez. Para ver várias abas ao mesmo tempo, [divida o tile](/docs/workspace/layout/).
+
+## Tipos de aba {#types-of-tabs}
+
+| Tipo | O que mostra |
+| --- | --- |
+| Agente | [Uma conversa com um agente de programação](/docs/agents/chat/) |
+| Terminal | [Um shell](/docs/workspace/terminals/) |
+| Navegador | [Uma página da web ao vivo que você e seus agentes usam](/docs/workspace/browser/) |
+| Arquivo | [Um arquivo ou o diff dele no Git, somente leitura](/docs/workspace/files-and-diffs/) |
+| Imagem | Uma imagem da resposta de um agente |
+| Artifact | [Uma versão de um relatório, de um diagrama ou de um arquivo](/docs/workspace/artifacts/) |
+| Artifacts Library | [Todos os seus artifacts](/docs/workspace/artifacts/) |
+| Uso (Usage) | [Tokens, custos e limites](/docs/agents/usage/). Um workspace tem no máximo uma dessas abas. |
+
+## Alternar entre abas {#switch-between-tabs}
+
+- **No mesmo tile:** Clique na aba. As teclas `⌘[` e `⌘]` / `Ctrl+[` e `Ctrl+]` vão para a aba anterior e para a próxima.
+- **Em outro tile ou workspace:** Clique na aba na barra lateral esquerda.
+- **No celular:** Toque no nome da aba atual, na parte superior, para ver as abas deste tile. Para uma aba de outro tile, abra a barra lateral esquerda.
+
+Quando uma barra de abas tem mais abas do que cabem nela, role-a com a roda do mouse.
+
+Um ponto em uma aba marca algo que você ainda não viu. O ponto desaparece quando você abre a aba. Um script ou um agente também pode mostrar um status curto e o progresso dele em uma aba (consulte [Comandos dentro de uma aba](/docs/cli/inside-a-tab/)).
+
+## Renomear uma aba {#rename-a-tab}
+
+Clique duas vezes em uma aba de agente ou de terminal, digite um nome e pressione `Enter`. As outras abas recebem o nome do que mostram, portanto não é possível renomeá-las.
+
+Uma nova aba de agente tem um nome gerado, como `Agent Gabe`. Quando o agente salva um plano, a aba recebe o título do plano. O LeapMux nunca muda um nome que você digitou.
+
+## Fechar uma aba {#close-a-tab}
+
+Clique em **×** na aba ou clique nela com o botão do meio. Você também pode pressionar `⌘W` / `Ctrl+W`, mas um navegador web pode usar essa tecla para fechar a própria página.
+
+Quando a aba é fechada, o agente ou o shell dela é interrompido. Seus arquivos permanecem no disco.
+
+O LeapMux pergunta antes nestes casos:
+
+| Caixa de diálogo | Quando ela é aberta |
+| --- | --- |
+| **Close Tab** | O agente ainda está trabalhando, ou o terminal ainda está rodando um programa. |
+| **Close Last Tab** | A aba é a última de uma worktree ou de um branch com trabalho que você pode perder. Consulte [Fechar a última aba de um checkout](/docs/workspace/close-and-delete-worktrees/#close-the-last-tab-of-a-checkout). |
+| **Close Tabs** | A aba tem [abas filhas](/docs/workspace/open-a-tab/#open-a-child-tab), ou você fecha um tile que tem abas. |
+
+{{< screenshot src="busy-tab-close-dialog" alt="Caixa de diálogo Close Tab com o texto This agent is still working. Closing the tab stops it. e os botões Cancel e Close Anyway" caption="O LeapMux pergunta antes de interromper um agente que está trabalhando." >}}
+
+Nas duas primeiras caixas de diálogo, **Close Anyway** exige um segundo clique, para que você não feche uma aba por engano.
+
+Não é possível fechar uma aba de um workspace arquivado. Primeiro, desarquive o workspace.
+
+## Reabrir uma aba fechada {#reopen-a-closed-tab}
+
+Use uma destas formas para reabrir a última aba que você fechou:
+
+- Abra o menu da seta na barra de abas e escolha **Reopen Closed Tab**.
+- Clique com o botão direito em uma aba e escolha **Reopen Closed Tab**.
+- Pressione `⇧⌘T` / `Ctrl+Shift+T`. Em um navegador web, use um dos menus, porque o navegador reserva essa tecla para si.
+- Clique em **Undo** na mensagem que aparece por 5 segundos depois que você fecha uma aba. O LeapMux mostra essa mensagem somente quando fecha a aba sem abrir uma caixa de diálogo.
+
+Repita a ação para reabrir a aba que você fechou antes dessa. Cada navegador mantém a própria lista: as últimas 20 abas fechadas de cada workspace, por até 30 dias.
+
+| Aba fechada | O que você recupera |
+| --- | --- |
+| Agente | A conversa, na mesma pasta |
+| Agente sem uma conversa | Um rascunho com as mesmas configurações |
+| Terminal | Um novo shell na mesma pasta, sem a saída antiga |
+| Navegador | O mesmo endereço |
+| Arquivo, imagem ou artifact | A mesma visualização |
+| Aba pai com as abas filhas | Todas elas, no mesmo grupo |
+
+O LeapMux não pode reabrir uma aba enquanto a máquina dela está offline. A lista não contém uma aba cuja worktree você excluiu junto com ela.
+
+## Mover uma aba {#move-a-tab}
+
+Arraste a aba para um destes lugares:
+
+- **Outra aba do mesmo tile**, para mudar a ordem
+- **A barra de abas de outro tile**, para movê-la para esse tile
+- **Um workspace na barra lateral esquerda**, para movê-la para esse workspace
+
+O meio e as bordas de um tile não aceitam abas. Para colocar uma aba ao lado de outra, divida o tile primeiro.
+
+## Se algo der errado {#if-something-goes-wrong}
+
+### Uma aba desapareceu {#a-tab-is-gone}
+
+Verifique estas causas nesta ordem:
+
+1. **A aba está em outro workspace.** Procure-a abaixo dos outros workspaces na barra lateral esquerda.
+2. **A aba está em outro tile ou em uma janela flutuante.** Clique na linha da aba na barra lateral para ir até ela.
+3. **Você fechou a aba.** Escolha **Reopen Closed Tab** no dispositivo em que você a fechou. Se um agente ou um script fechou a aba, ela não está na lista. Inicie um novo agente na mesma pasta e [retome a sessão dele](/docs/agents/restart-and-fork/).
+4. **O workspace está arquivado.** Procure o workspace na seção **Archived** e desarquive-o.
+
+### A máquina de uma aba está offline {#the-machine-of-a-tab-is-offline}
+
+Você pode fechar a aba. Nesse caso, o LeapMux não pergunta nada, porque não consegue verificar o agente nem os arquivos. O agente ou o shell é interrompido quando a máquina se conecta novamente.
+
+## Páginas relacionadas {#related}
+
+- [Tiles e janelas flutuantes](/docs/workspace/layout/): veja várias abas ao mesmo tempo.
+- [Abrir uma aba](/docs/workspace/open-a-tab/): o launcher, a pasta de uma nova aba, abas filhas e rascunhos.
+- [Comandos de workspaces e abas](/docs/reference/commands/workspaces-and-tabs/): mova e feche abas a partir de um script.

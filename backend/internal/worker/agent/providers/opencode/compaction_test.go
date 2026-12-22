@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/stretchr/testify/assert"
@@ -102,4 +103,45 @@ func TestNativeCompactionRefusesRetiredOwnership(t *testing.T) {
 	runtime.claimTurnSequence = func() uint64 { return 0 }
 	assert.ErrorIs(t, runtime.compactNativeContext(), agent.ErrInputSessionChanged)
 	assert.Zero(t, calls.Load())
+}
+
+// The input queue and the chat read a running compaction from the session info,
+// so OpenCode must state it there, for a manual and for an automatic one.
+func TestNativeCompactionPublishesItsLiveState(t *testing.T) {
+	t.Parallel()
+	started := func(reason string) map[string]any {
+		return map[string]any{"sessionID": "ses_1", "messageID": "msg_1", "reason": reason}
+	}
+	for _, tc := range []struct {
+		name, trigger, end string
+		data               map[string]any
+	}{
+		{"manual and completed", "manual", "session.compaction.ended", map[string]any{"sessionID": "ses_1", "messageID": "msg_1", "reason": "manual"}},
+		{"automatic and failed", "auto", "session.compaction.failed", map[string]any{"sessionID": "ses_1", "messageID": "msg_1", "reason": "auto"}},
+		{"no end before the turn ends", "auto", "session.execution.succeeded", map[string]any{"sessionID": "ses_1"}},
+		{"no trigger", "", "session.compaction.ended", map[string]any{"sessionID": "ses_1", "messageID": "msg_1"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			rpc := openCodeTestRPC(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) })
+			a, sink := assemblyAgent(t, rpc)
+			a.root.setNativeActivity(true, false)
+			live := map[string]any{}
+			if tc.trigger != "" {
+				live[contracts.CompactionFieldTrigger] = tc.trigger
+			}
+			require.NoError(t, a.acceptNativeEvent(t.Context(), assemblyEvent(t, "session.compaction.started", started(tc.trigger))))
+			assert.Equal(t, []any{live}, sink.SessionInfoValues(contracts.SessionInfoKeyCompaction))
+			require.NoError(t, a.acceptNativeEvent(t.Context(), assemblyEvent(t, tc.end, tc.data)))
+			assert.Equal(t, []any{live, nil}, sink.SessionInfoValues(contracts.SessionInfoKeyCompaction))
+		})
+	}
+
+	t.Run("an end without a start", func(t *testing.T) {
+		t.Parallel()
+		rpc := openCodeTestRPC(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) })
+		a, sink := assemblyAgent(t, rpc)
+		require.NoError(t, a.acceptNativeEvent(t.Context(), assemblyEvent(t, "session.compaction.ended", map[string]any{"sessionID": "ses_1", "messageID": "msg_1"})))
+		assert.Empty(t, sink.SessionInfoValues(contracts.SessionInfoKeyCompaction))
+	})
 }

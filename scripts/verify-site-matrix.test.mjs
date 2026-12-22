@@ -7,7 +7,7 @@ import { codingAgentMatrixDimensions, PROVIDER_COUNT_PAGES, verifyAgentIndex, ve
 
 const html = `
 <p>LeapMux supports <span data-agent-provider-count>1</span> providers.</p>
-<div class="provider-logos"><a href="https://pi.dev/">
+<div class="provider-logos"><a href="/agents/pi/">
   <img src="/icons/agents/pi.svg" alt="Pi"><span class="provider-hover-label">Pi</span>
 </a></div>
 <ul class="feature-matrix-legend" role="list"><li><span aria-hidden="true">✅</span> Supported</li><li><span aria-hidden="true">🚫</span> The agent does not offer it</li><li><span aria-hidden="true">🚧</span> LeapMux does not support it yet</li></ul>
@@ -635,7 +635,7 @@ const homeHtml = `
     <li><a class="lm-hero-agent" href="/agents/pi/"><img src="/icons/agents/pi.svg" alt=""><span>Pi</span></a></li>
     <li><a class="lm-hero-agent" href="/agents/atlas/">${ATLAS_ICONS('')}<span>Atlas</span></a></li>
   </ul>
-  <a class="lm-hero-agents-more" href="/agents/">+<span data-agent-provider-rest-count>1</span> more agents</a>
+  <a class="lm-hero-agents-more" href="/agents/">All <span data-agent-provider-count>3</span> agents</a>
 </div>
 <h2><span data-agent-provider-count>3</span> agents, and every cell of the matrix is tested</h2>
 <p>A matrix of <span data-agent-matrix-cell-count>6</span> cells.</p>
@@ -660,8 +660,8 @@ describe('verifyHomePage', () => {
   })
 
   it('rejects each count that differs from the matrix', () => {
-    expect(verify(homeHtml.replace('data-agent-provider-count>3<', 'data-agent-provider-count>31<')))
-      .toEqual(['provider count 1 is "31", expected 3'])
+    expect(verify(homeHtml.replace('<h2><span data-agent-provider-count>3<', '<h2><span data-agent-provider-count>31<')))
+      .toEqual(['provider count 2 is "31", expected 3'])
     expect(verify(homeHtml.replace('data-agent-provider-more-count>1<', 'data-agent-provider-more-count>3<')))
       .toEqual(['count of the other providers 1 is "3", expected 1'])
     expect(verify(homeHtml.replace('data-agent-matrix-cell-count>6<', 'data-agent-matrix-cell-count>9<')))
@@ -687,9 +687,25 @@ describe('verifyHomePage', () => {
       .toEqual(['the hero names the agent "pi" twice', 'count of the other providers 1 is "1", expected 2'])
   })
 
+  // "Antigravity CLI" reads as "Antigravity" in the sentence of the hero. Its logo keeps the full label.
+  it('requires the name of an agent in the hero without a final "CLI"', () => {
+    const providerGroups = siteChecklist.providerGroups.map(group =>
+      group.map(provider => ({
+        ...provider,
+        label: provider.id === 'atlas'
+          ? 'Atlas CLI'
+          : provider.label,
+      })))
+    const nameErrors = page => verifyHomePage(page, siteFeatures, { ...siteChecklist, providerGroups })
+      .filter(error => error.startsWith('the hero names the agent'))
+    expect(nameErrors(homeHtml)).toEqual([])
+    expect(nameErrors(homeHtml.replace('data-agent-named="atlas">Atlas<', 'data-agent-named="atlas">Atlas CLI<')))
+      .toEqual(['the hero names the agent "atlas" as "Atlas CLI", not "Atlas"'])
+  })
+
   it('rejects a page without the provider count', () => {
-    expect(verify(homeHtml.replace('<span data-agent-provider-count>3</span>', '3')))
-      .toEqual(['the page contains no generated provider count'])
+    expect(verify(homeHtml.replaceAll('<span data-agent-provider-count>3</span>', '3')))
+      .toContain('the page contains no generated provider count')
   })
 
   it('writes a large cell count with a thousands separator', () => {
@@ -753,23 +769,22 @@ describe('verifyHomePage', () => {
     expect(verify(tooMany)).toContain('the hero shows 4 agent logos, but the matrix has 3 providers')
   })
 
-  it('checks the count of the agents that the logos leave out', () => {
-    const more = '<a class="lm-hero-agents-more" href="/agents/">+<span data-agent-provider-rest-count>1</span> more agents</a>'
-    expect(verify(homeHtml.replace('data-agent-provider-rest-count>1<', 'data-agent-provider-rest-count>23<')))
-      .toEqual(['the hero must state once that 1 more agents exist'])
-    expect(verify(homeHtml.replace(more, ''))).toEqual(['the hero must state once that 1 more agents exist'])
-    expect(verify(homeHtml.replace(more, `${more}${more}`))).toEqual(['the hero must state once that 1 more agents exist'])
+  it('checks the link to all agents when the logos leave out an agent', () => {
+    const all = '<a class="lm-hero-agents-more" href="/agents/">All <span data-agent-provider-count>3</span> agents</a>'
+    const missing = 'the hero must link once to all 3 agents'
+    expect(verify(homeHtml.replace(all, all.replace('>3<', '>1<')))).toContain(missing)
+    expect(verify(homeHtml.replace(all, all.replace(/<span.*<\/span>/, '3')))).toEqual([missing])
+    expect(verify(homeHtml.replace(all, ''))).toEqual([missing])
+    expect(verify(homeHtml.replace(all, `${all}${all}`))).toEqual([missing])
     expect(verify(homeHtml.replace('<a class="lm-hero-agents-more" href="/agents/">', '<a class="lm-hero-agents-more" href="/docs/">')))
-      .toEqual(['the count of the other agents must link to /agents/'])
+      .toEqual(['the link to all agents must lead to /agents/'])
   })
 
-  it('accepts no count of other agents when the logos show every agent, and rejects a count of zero', () => {
+  it('accepts no link to all agents when the logos show every agent, and rejects one', () => {
     const nova = '<li><a class="lm-hero-agent" href="/agents/nova/"><img src="/icons/agents/nova.svg" alt=""><span>Nova</span></a></li>'
-    const more = '<a class="lm-hero-agents-more" href="/agents/">+<span data-agent-provider-rest-count>1</span> more agents</a>'
-    const all = homeHtml.replace('</ul>\n  <a class="lm-hero-agents-more"', `${nova}</ul>\n  <a class="lm-hero-agents-more"`)
-    expect(verify(all.replace(more, ''))).toEqual([])
-    expect(verify(all.replace('data-agent-provider-rest-count>1<', 'data-agent-provider-rest-count>0<')))
-      .toEqual(['the hero must not count more agents, because its logos show every agent'])
+    const every = homeHtml.replace('</ul>\n  <a class="lm-hero-agents-more"', `${nova}</ul>\n  <a class="lm-hero-agents-more"`)
+    expect(verify(every.replace(/<a class="lm-hero-agents-more".*<\/a>/, ''))).toEqual([])
+    expect(verify(every)).toEqual(['the hero must not link to all agents, because its logos show every agent'])
   })
 
   it('rejects a page without the matrix excerpt', () => {
@@ -862,7 +877,7 @@ describe('verifyAgentIndex', () => {
 })
 
 /** The page of one agent, as layouts/agents/page.html and _partials/agent-page-body.html render it. */
-const featureLink = (id, label) => `<a href="/docs/reference/supported-agents/#feature-${id}">${label}</a>`
+const featureLink = (id, label) => `<a href="/docs/reference/agent-feature-matrix/#feature-${id}">${label}</a>`
 
 const piPageHtml = `
 <main id="content" class="lm-agent-page">
@@ -876,7 +891,7 @@ const piPageHtml = `
     <h3>Tools</h3>
     <table><thead><tr><th>Feature</th><th>Support</th><th>Note</th></tr></thead>
       <tbody><tr><td>${featureLink('mcp-input-request', 'MCP input request')}</td><td>🚫 The agent does not offer it</td><td>Cell-specific <strong>value</strong>. See <a href="https://pi.dev/issues/1">the issue</a>.</td></tr></tbody></table>
-    <h2>Notes about Pi<span id="notes-about-pi"></span><a href="#notes-about-pi" class="subheading-anchor" aria-label="Permalink for this section"></a></h2>
+    <h2>Good to know<span id="good-to-know"></span><a href="#good-to-know" class="subheading-anchor" aria-label="Permalink for this section"></a></h2>
     <p>Provider note with a <a href="https://pi.dev/packages">link</a>.</p>
     <h2>Next steps</h2>
   </div>
@@ -933,7 +948,7 @@ describe('verifyAgentPage', () => {
   })
 
   it('rejects a missing row and a row that links no definition', () => {
-    expect(verifyAtlas(atlasPageHtml.replace(/<table><tbody><tr><td><a href="\/docs\/reference\/supported-agents\/#feature-mcp-input-request">[\s\S]*?<\/table>/, '')))
+    expect(verifyAtlas(atlasPageHtml.replace(/<table><tbody><tr><td><a href="\/docs\/reference\/agent-feature-matrix\/#feature-mcp-input-request">[\s\S]*?<\/table>/, '')))
       .toEqual(['expected 2 feature rows, found 1'])
     expect(verifyAtlas(atlasPageHtml.replace(featureLink('mcp-input-request', 'MCP input request'), 'MCP input request')))
       .toEqual(['feature row 2 must be mcp-input-request'])
@@ -954,9 +969,15 @@ describe('verifyAgentPage', () => {
   it('rejects a missing or changed provider note, and a provider note that the provider does not have', () => {
     expect(verifyPi(piPageHtml.replace('<p>Provider note with a <a href="https://pi.dev/packages">link</a>.</p>', '<p>Another note.</p>')))
       .toEqual(['the provider note differs from source'])
-    expect(verifyPi(piPageHtml.replace(/<h2>Notes about Pi[\s\S]*?<\/p>/, ''))).toEqual(['the provider note differs from source'])
-    expect(verifyAtlas(atlasPageHtml.replace('<h2>Next steps</h2>', '<h2>Notes about Atlas</h2><p>A note.</p><h2>Next steps</h2>')))
+    expect(verifyPi(piPageHtml.replace(/<h2>Good to know[\s\S]*?<\/p>/, ''))).toEqual(['the provider note differs from source'])
+    expect(verifyAtlas(atlasPageHtml.replace('<h2>Next steps</h2>', '<h2>Good to know</h2><p>A note.</p><h2>Next steps</h2>')))
       .toEqual(['the page shows a provider note, but the provider has no user note'])
+  })
+
+  it('accepts the list of agent_notes.yaml after the provider note, and alone', () => {
+    const list = '<ul><li><strong>Effort:</strong> The agent chooses it.</li></ul>'
+    expect(verifyPi(piPageHtml.replace('<h2>Next steps</h2>', `${list}<h2>Next steps</h2>`))).toEqual([])
+    expect(verifyAtlas(atlasPageHtml.replace('<h2>Next steps</h2>', `<h2>Good to know</h2>${list}<h2>Next steps</h2>`))).toEqual([])
   })
 
   it('finds a detail note on the page, also the note of another agent', () => {

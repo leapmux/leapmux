@@ -8,8 +8,96 @@
 #
 # The user manual is served from /docs/ (content/docs/).
 
-baseURL: "https://leapmux.dev/"
+baseURL: &public_url "https://leapmux.dev/"
 title: LeapMux
+
+# The languages of the site. The English pages are in content/, and each other
+# language has its pages in translations/<language>/. Every other text comes from
+# i18n/<language>.yaml (layouts/_partials/t.html). `task test-site` compares the
+# translations with English. A language with `disabled: true` does not build.
+#
+# Only English writes llms.txt, the release indexes, and security.txt, because
+# programs and coding agents read them.
+defaultContentLanguage: en
+disableDefaultLanguageRedirect: true
+languages:
+  en:
+    label: English
+    locale: en
+    weight: 1
+  ko:
+    label: 한국어
+    locale: ko-KR
+    weight: 2
+    outputs: &translation_outputs
+      home: [HTML, RSS]
+      section: [HTML, RSS, markdown]
+      page: [HTML, markdown]
+    params:
+      editURL:
+        base: "https://github.com/leapmux/leapmux/edit/main/site"
+      # Hugo has no fallback font, so the font of the social preview card must hold
+      # the script of the language (layouts/_partials/og-image.html).
+      card_font: fonts/NotoSansKR-Bold-subset.otf
+  ja:
+    label: 日本語
+    locale: ja-JP
+    weight: 3
+    outputs: *translation_outputs
+    params:
+      editURL:
+        base: "https://github.com/leapmux/leapmux/edit/main/site"
+      card_font: fonts/NotoSansJP-Bold-subset.otf
+  zh-cn:
+    label: 简体中文
+    locale: zh-CN
+    weight: 4
+    outputs: *translation_outputs
+    params:
+      editURL:
+        base: "https://github.com/leapmux/leapmux/edit/main/site"
+      card_font: fonts/NotoSansSC-Bold-subset.otf
+  zh-tw:
+    label: 繁體中文
+    locale: zh-TW
+    weight: 5
+    outputs: *translation_outputs
+    params:
+      editURL:
+        base: "https://github.com/leapmux/leapmux/edit/main/site"
+      card_font: fonts/NotoSansTC-Bold-subset.otf
+  es:
+    label: Español
+    locale: es-ES
+    weight: 6
+    outputs: *translation_outputs
+    params:
+      editURL:
+        base: "https://github.com/leapmux/leapmux/edit/main/site"
+  pt-br:
+    label: Português (Brasil)
+    locale: pt-BR
+    weight: 7
+    outputs: *translation_outputs
+    params:
+      editURL:
+        base: "https://github.com/leapmux/leapmux/edit/main/site"
+  fr:
+    label: Français
+    locale: fr-FR
+    weight: 8
+    outputs: *translation_outputs
+    params:
+      editURL:
+        base: "https://github.com/leapmux/leapmux/edit/main/site"
+  de:
+    label: Deutsch
+    locale: de-DE
+    weight: 9
+    outputs: *translation_outputs
+    params:
+      editURL:
+        base: "https://github.com/leapmux/leapmux/edit/main/site"
 
 enableRobotsTXT: true
 copyright: "© Event Loop, Inc. — Licensed under FSL-1.1-ALv2"
@@ -109,8 +197,55 @@ module:
   mounts:
     - source: assets
       target: assets
+    # An English page that a language does not translate shows in the sidebar of
+    # that language, with a link to the English page.
     - source: content
       target: content
+      sites:
+        matrix:
+          languages: [en]
+        complements:
+          languages: ["*"]
+    - source: translations/ko
+      target: content
+      sites:
+        matrix:
+          languages: [ko]
+    - source: translations/ja
+      target: content
+      sites:
+        matrix:
+          languages: [ja]
+    - source: translations/zh-cn
+      target: content
+      sites:
+        matrix:
+          languages: [zh-cn]
+    - source: translations/zh-tw
+      target: content
+      sites:
+        matrix:
+          languages: [zh-tw]
+    - source: translations/es
+      target: content
+      sites:
+        matrix:
+          languages: [es]
+    - source: translations/pt-br
+      target: content
+      sites:
+        matrix:
+          languages: [pt-br]
+    - source: translations/fr
+      target: content
+      sites:
+        matrix:
+          languages: [fr]
+    - source: translations/de
+      target: content
+      sites:
+        matrix:
+          languages: [de]
     - source: data
       target: data
     - source: i18n
@@ -164,6 +299,12 @@ module:
 
 markup:
   goldmark:
+    extensions:
+      # `\ ` is an invisible separator. Korean, Japanese, and Chinese need it after
+      # bold text that ends in a punctuation mark and has no space behind it.
+      cjk:
+        enable: true
+        escapedSpace: true
     renderer:
       # Allow raw HTML in Markdown (used by Hextra shortcodes and callouts).
       unsafe: true
@@ -172,20 +313,27 @@ markup:
     noClasses: false
 
 menu:
+  # The theme translates a menu entry by its `identifier`, so each one is the
+  # English name, as every key of i18n/<language>.yaml.
   main:
     - name: Docs
+      identifier: Docs
       pageRef: /docs
       weight: 1
     - name: Agents
+      identifier: Agents
       pageRef: /agents
       weight: 2
     - name: Compare
+      identifier: Compare
       pageRef: /compare
       weight: 3
     - name: Changelog
+      identifier: Changelog
       pageRef: /changelog
       weight: 4
     - name: Download
+      identifier: Download
       pageRef: /download
       weight: 5
     - name: Search
@@ -197,15 +345,31 @@ menu:
       url: "https://github.com/leapmux/leapmux"
       params:
         icon: github
+    # Icon-only language menu. The theme shows it when the site has two languages.
+    - name: Language
+      weight: 8
+      params:
+        type: language-switch
     # Icon-only theme switcher (Light/Dark/System dropdown) in the navbar.
     # No `label` param -> the partial hides the text and shows just the icon,
     # sized to the navbar icon height (matching the GitHub icon).
     - name: Theme
-      weight: 8
+      weight: 9
       params:
         type: theme-toggle
 
 params:
+  # The font of the title on the social preview card, below assets/.
+  card_font: fonts/Inter-Bold.ttf
+  # The address of the published site, for a command that a reader copies into a
+  # terminal. baseURL cannot serve there: `hugo server` replaces it with the
+  # address of the local server.
+  publicURL: *public_url
+  # The one plain sentence that states what LeapMux does. The <title> of the home
+  # page, the title of its social preview, and the footer of every page show it
+  # (layouts/_partials/site-tagline.html). The slogan of the landing page is
+  # `hero.headline` in data/home.yaml.
+  tagline: "Run a fleet of coding agents on machines you own."
   # Site-wide description: the home page meta/OG description and the llms.txt
   # header. Individual pages override this with their own front-matter description.
   description: "Run a fleet of coding agents on machines you own. Claude Code, Codex, and more work side by side in separate git worktrees, with end-to-end encrypted traffic."
@@ -265,7 +429,7 @@ params:
   # of one duration cannot drift apart and a typo cannot render nothing.
   #
   # Change a value here and every page follows. The canonical prose home is
-  # the Key lifetimes quick reference callout in content/docs/admin/security-and-auth.md.
+  # content/docs/security/authentication.md.
   durations:
     # How long one proven factor keeps a session or a CLI credential elevated.
     elevation-window:

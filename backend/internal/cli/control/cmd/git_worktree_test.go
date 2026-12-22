@@ -43,7 +43,7 @@ func TestGitWorktreeBranchRequiresTheSelectedWorkersDirectory(t *testing.T) {
 	t.Setenv(controlenv.WorkingDirVariable, "/local/repo")
 	outcome := runControl(t, "worktree", "get", "branch:topic", "--worker", "worker-B")
 	failure := outcome.requireFailure(t, cli.CodeUsage)
-	assert.Contains(t, failure.Message, "requires --dir on the selected worker")
+	assert.Contains(t, failure.Message, "requires --dir on the selected Worker")
 	assert.Empty(t, dispatcher.recorded())
 }
 
@@ -62,6 +62,7 @@ type worktreeTestDispatcher struct {
 	removalErr         string
 	branchErr          string
 	inspectionState    *leapmuxv1.BranchGitState
+	commitLoss         *leapmuxv1.CommitLoss
 	switchBranches     []*leapmuxv1.GitBranchEntry
 	removalForceReason []string
 	removalBlocked     string
@@ -185,6 +186,7 @@ func (d *worktreeTestDispatcher) DispatchWith(ctx context.Context, _ channel.Cal
 			GitState:               state,
 			Branches:               d.switchBranches,
 			WorktreeRemovalVerdict: verdict,
+			CommitLoss:             d.commitLoss,
 		})
 	default:
 		_ = w.SendError(int32(codes.Unimplemented), "unexpected method: "+req.GetMethod())
@@ -562,7 +564,7 @@ func TestWorktreeCreate_OptionalDirUsesTabOrLocalCwdAndRefusesOtherWorker(t *tes
 		t.Setenv(controlenv.WorkingDirVariable, "/tab/repo")
 
 		f := runControl(t, "worktree", "create", "feat/z", "--worker", "worker-B").requireFailure(t, cli.CodeUsage)
-		assert.Contains(t, f.Message, "--dir is required when targeting another worker")
+		assert.Contains(t, f.Message, "--dir is required when targeting another Worker")
 		assert.Empty(t, disp.createReqs)
 	})
 }
@@ -588,7 +590,7 @@ func TestGitWorktreeBranch_RemoteHubNeverLeaksTabWorkingDir(t *testing.T) {
 
 			args := append(append([]string(nil), tc.args...), "--hub", h.url, "--worker", "worker-A")
 			f := runControl(t, args...).requireFailure(t, cli.CodeUsage)
-			assert.Contains(t, f.Message, "branch selection requires --dir on the selected worker")
+			assert.Contains(t, f.Message, "branch selection requires --dir on the selected Worker")
 			assert.Equal(t, 0, h.channelOpens())
 			assert.Empty(t, disp.calledMethods())
 		})

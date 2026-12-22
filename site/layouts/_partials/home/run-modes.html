@@ -19,12 +19,12 @@
       {{- $command := partial "install-command.html" $item.command }}
       {{- if $command }}
         {{- /* Every card shows the label "Terminal", so its heading tells it apart. */ -}}
-        {{- partial "copy-prompt.html" (dict "label" "Terminal" "text" $command "button" "Copy" "for" (printf "lm-run-mode-%s-title" $item.key)) }}
+        {{- partial "copy-prompt.html" (dict "label" (partial "t.html" "Terminal") "text" $command "button" (partial "t.html" "Copy") "for" (printf "lm-run-mode-%s-title" $item.key)) }}
       {{- else }}
       <p class="lm-run-mode-fallback">{{ $item.fallback }}</p>
       {{- end }}
       {{- with $item.link }}
-      <a class="lm-link" href="{{ .href | relURL }}">{{ .label }} &rarr;</a>
+      <a class="lm-link" href="{{ partialCached "page-url.html" .href .href }}">{{ .label }} &rarr;</a>
       {{- end }}
     </article>
     {{- end }}

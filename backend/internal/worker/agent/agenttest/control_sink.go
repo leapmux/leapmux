@@ -21,6 +21,7 @@ type ControlRequestRecord struct {
 	// NonBlocking mirrors agent.ControlRequest.NonBlocking: true for a request
 	// the agent does not wait for.
 	NonBlocking bool
+	Plan        string
 }
 
 // ControlSink adds control-request and plan records to Sink.
@@ -61,6 +62,7 @@ func (s *ControlSink) PublishControlRequest(request agent.ControlRequest) error 
 		SourceSeq:      request.SourceSeq,
 		SpanID:         request.SpanID,
 		NonBlocking:    request.NonBlocking,
+		Plan:           request.Plan,
 	})
 	return nil
 }

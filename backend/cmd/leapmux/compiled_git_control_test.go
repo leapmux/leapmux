@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"testing"
 
@@ -75,24 +76,34 @@ func TestMainControlGitWritesSendExactRequestsToTheSelectedWorker(t *testing.T) 
 		args   []string
 		method string
 		body   proto.Message
+		// branch is the branch of the result, or "" when the result has none.
+		branch string
 	}{
 		{"checkout", []string{"checkout", "origin/feature"}, leapmuxv1connect.WorkerGitServiceCheckoutBranchProcedure,
-			&leapmuxv1.CheckoutBranchRequest{Path: dir, Branch: "origin/feature"}},
+			&leapmuxv1.CheckoutBranchRequest{Path: dir, Branch: "origin/feature"}, ""},
 		{"create with base", []string{"branch", "create", "release/topic", "--base", "origin/release"}, leapmuxv1connect.WorkerGitServiceCreateBranchProcedure,
-			&leapmuxv1.CreateBranchRequest{Path: dir, NewBranch: "release/topic", BaseBranch: "origin/release"}},
+			&leapmuxv1.CreateBranchRequest{Path: dir, NewBranch: "release/topic", BaseBranch: "origin/release"}, ""},
 		{"create from HEAD", []string{"branch", "create", "topic"}, leapmuxv1connect.WorkerGitServiceCreateBranchProcedure,
-			&leapmuxv1.CreateBranchRequest{Path: dir, NewBranch: "topic"}},
+			&leapmuxv1.CreateBranchRequest{Path: dir, NewBranch: "topic"}, ""},
 		{"delete", []string{"branch", "delete", "release/topic", "--switch-to", "stable"}, leapmuxv1connect.WorkerGitServiceDeleteBranchProcedure,
-			&leapmuxv1.DeleteBranchRequest{Path: dir, BranchToDelete: "release/topic", SwitchToBranch: "stable"}},
+			&leapmuxv1.DeleteBranchRequest{Path: dir, BranchToDelete: "release/topic", SwitchToBranch: "stable"}, "release/topic"},
+		{"forced delete", []string{"branch", "delete", "topic", "--force"}, leapmuxv1connect.WorkerGitServiceDeleteBranchProcedure,
+			&leapmuxv1.DeleteBranchRequest{Path: dir, BranchToDelete: "topic", Force: true}, "topic"},
 		{"push", []string{"push"}, leapmuxv1connect.WorkerGitServicePushBranchProcedure,
-			&leapmuxv1.PushBranchRequest{WorkingDir: dir}},
+			&leapmuxv1.PushBranchRequest{WorkingDir: dir}, ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			args := append([]string{"--json", "git"}, test.args...)
 			args = append(args, "--dir", dir, "--worker", "id:"+targetWorker)
 			code, stdout, stderr := runMain(t, args, env...)
 			require.Zero(t, code, stderr)
-			assert.JSONEq(t, fmt.Sprintf(`{"data":{"ok":true,"dir":%q}}`, dir), stdout)
+			result := map[string]any{"ok": true, "dir": dir}
+			if test.branch != "" {
+				result["branch"] = test.branch
+			}
+			wantOutput, err := json.Marshal(map[string]any{"data": result})
+			require.NoError(t, err)
+			assert.JSONEq(t, string(wantOutput), stdout)
 			require.Len(t, peer.calls, 1)
 			require.Len(t, hub.calls, 1)
 			want, err := proto.Marshal(test.body)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/inputqueue"
@@ -77,6 +78,12 @@ func (svc *Service) prepareApprovedPlanContext(item inputqueue.DispatchItem, inp
 	return err
 }
 
+// planExecutionOptions gives the settings that a fresh session of provider needs before
+// it runs an approved plan whose permission mode is targetMode.
+func (svc *Service) planExecutionOptions(provider leapmuxv1.AgentProvider, targetMode string) OptionMap {
+	return svc.Agents.Registry().Plugin(provider).PlanExecutionOptions(targetMode)
+}
+
 func (svc *Service) confirmPreparedPlanSettings(item inputqueue.DispatchItem, input controlInput) error {
 	_, release := svc.Agents.LockProvider(item.AgentID)
 	defer release()
@@ -87,9 +94,6 @@ func (svc *Service) confirmPreparedPlanSettings(item inputqueue.DispatchItem, in
 	if err := input.validateSession(current); err != nil {
 		return err
 	}
-	if item.TargetMode == "" {
-		return nil
-	}
-	_, err = svc.applyPlanOptionsLocked(current, OptionMap{agent.OptionIDPermissionMode: item.TargetMode})
+	_, err = svc.applyPlanOptionsLocked(current, svc.planExecutionOptions(current.AgentProvider, item.TargetMode))
 	return err
 }

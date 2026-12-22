@@ -162,22 +162,23 @@ func (claudeProvider) PlanModeControl(toolName string) agent.PlanModeControlKind
 	}
 }
 
-// PlanModePermissionMode gives Claude Code's own two modes. An approved exit lands on
-// `acceptEdits`, which is what the plan banner's unchecked state means for Claude: run
-// the plan, and do not ask again for each edit.
+// PlanModePermissionMode gives Claude Code's own two modes. An approved exit returns to the
+// mode from before the plan, which only the running agent knows (Agent.PlanExitMode). Without
+// one, Claude Code returns to `default`.
 func (claudeProvider) PlanModePermissionMode(kind agent.PlanModeControlKind) string {
 	switch kind {
 	case agent.PlanModeControlEnter:
 		return contracts.ClaudeModePlan
 	case agent.PlanModeControlExit:
-		return contracts.ClaudeModeAcceptEdits
+		return contracts.ClaudeModeDefault
 	case agent.PlanModeControlNone, agent.PlanModeControlPrompt:
 		return ""
 	}
 	return ""
 }
 
-// Claude's plan flow is EnterPlanMode/ExitPlanMode (never PlanModeControlPrompt), so no
+// Claude's plan flow is EnterPlanMode/ExitPlanMode (never PlanModeControlPrompt), and the
+// answer to ExitPlanMode carries the chosen mode (applyClaudePlanPermission), so no
 // plan-approval option settlement runs for it.
 func (claudeProvider) PlanApprovalOptions(string) map[string]string { return nil }
 

@@ -36,6 +36,12 @@ type NativeStatus struct {
 // All arguments run through native APIs or direct commands; none is a
 // shell string.
 type Manager interface {
+	// CheckLoginStartup returns nil when this machine can start an instance at
+	// login now. It returns an error that matches ErrLoginStartupUnavailable
+	// when it cannot. Install and PrepareStart apply the same check, so a
+	// caller can offer only what they accept. It changes nothing and asks for
+	// no authorization.
+	CheckLoginStartup(ctx context.Context) error
 	// Inspect states what the native mechanism holds for the instance.
 	Inspect(ctx context.Context, spec LaunchSpec) (NativeStatus, error)
 	// Install writes and enables the definition without starting it.

@@ -1,0 +1,31 @@
+{{- /*
+  Returns a map from the provider ID of the feature matrix to the start of a new
+  agent, from the entry `permissions` of data/agent_notes.yaml:
+
+    mode:     the mode and the setting that decides when the agent asks, as
+              Markdown that follows "A new agent starts in". Empty for an agent
+              without a mode (`starts_in: none`).
+    behavior: what the agent does without a question, and when it asks
+
+  Two texts use it: the table of /docs/agents/permissions/
+  (agent-start-modes-table.html) and the page of each agent
+  (agent-page-body.html), so the two cannot differ.
+
+  The build fails when an agent of the matrix has no entry, or an entry without
+  one of the two texts. content/agents/_content.gotmpl fails it when an entry
+  belongs to no agent.
+
+  The partial ignores its context, so partialCached keeps one copy for its
+  name, whatever the context of the call.
+*/ -}}
+{{- $notes := partialCached "site-data.html" "agent_notes" "agent_notes" -}}
+{{- $modes := dict -}}
+{{- range partialCached "agent-providers.html" "providers" -}}
+  {{- $permissions := (index $notes .id | default dict).permissions | default dict -}}
+  {{- if not (and $permissions.starts_in $permissions.does) -}}
+    {{- errorf "agent-start-modes.html: data/agent_notes.yaml must give the agent %q `starts_in` and `does` under `permissions`" .id -}}
+  {{- end -}}
+  {{- $mode := cond (eq $permissions.starts_in "none") "" $permissions.starts_in -}}
+  {{- $modes = merge $modes (dict .id (dict "mode" $mode "behavior" (strings.TrimSpace $permissions.does))) -}}
+{{- end -}}
+{{- return $modes -}}

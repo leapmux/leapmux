@@ -1,0 +1,89 @@
+---
+title: "Abrir uma aba"
+description: "Abra um agente, um terminal ou uma página da web em uma nova aba: use o launcher, escolha a pasta, coloque uma aba abaixo da aba pai e recupere um rascunho."
+type: docs
+weight: 2
+source_blob: 940720a4d07d07cd7f8d2344e27a0c4c5205d058
+---
+
+Um novo agente, terminal ou página da web é aberto em uma aba própria. Esta página mostra como abrir uma aba, em qual pasta ela é iniciada e como manter uma aba auxiliar abaixo da aba pai.
+
+Para fechar, reabrir ou mover uma aba aberta, consulte [Abas](/docs/workspace/tabs/).
+
+## Usar o launcher {#use-the-launcher}
+
+1. Na barra de abas de um tile, clique em **New Agent**, **New Terminal** ou **New Browser**. O **launcher** é aberto no tile. O launcher é o formulário que inicia uma aba.
+2. Preencha o formulário.
+3. Clique no botão do formulário, por exemplo, **Open Terminal**. A nova aba substitui o formulário.
+
+Um tile estreito e um celular têm um único botão **+** no lugar dos três botões. Clique nele e escolha **Agent**, **Terminal** ou **Browser** no launcher.
+
+{{< screenshot src="tab-bar-more-menu" alt="Tile estreito com um único botão + e um menu aberto que lista agentes, terminais com três shells, Browser, Reopen Closed Tab e duas opções em Advanced" caption="Um tile estreito mostra o botão + e o menu da seta aberto." >}}
+
+A seta ao lado dos botões abre um menu. Escolha nele um agente ou um shell para iniciá-lo imediatamente, na pasta da aba atual.
+
+O atalho para um agente é `⌘N` / `Ctrl+N`, e para um terminal, `⌘T` / `Ctrl+T`. Em um navegador web, use os botões, porque a maioria dos navegadores [reserva essas teclas para si](/docs/preferences/keyboard-shortcuts/#keys-that-a-web-browser-keeps-for-itself).
+
+Para abrir uma aba igual a uma que você já tem, clique com o botão direito nela e escolha **New Tab with Same Settings**:
+
+- Para um agente, o LeapMux inicia uma nova conversa com o mesmo agente, a mesma pasta, o mesmo modelo, o mesmo nível de esforço e as mesmas permissões. Para manter também a conversa, use [**Fork Agent…**](/docs/agents/restart-and-fork/).
+- Para um terminal, o LeapMux inicia o mesmo shell na mesma pasta. Ele não roda novamente o primeiro comando.
+
+### A pasta de uma nova aba {#the-folder-of-a-new-tab}
+
+O local em que você abre uma aba determina a máquina e a pasta dela:
+
+| Onde você abre a aba | Onde ela é iniciada |
+| --- | --- |
+| Na barra de abas ou com um atalho, como `⌘N` / `Ctrl+N` | Na pasta da aba atual desse tile |
+| No menu de uma aba | Na pasta dessa aba |
+| No menu de um checkout na barra lateral esquerda | Na pasta raiz do checkout |
+| No menu de uma pasta | Nessa pasta |
+| Em um tile vazio ou em uma aba sem pasta, como **Usage** | Na última pasta que você escolheu no launcher nessa máquina |
+
+Um terminal aberto pelo menu de uma pasta inicia o shell nessa pasta, mas a própria aba mantém a pasta da aba a partir da qual você abriu o terminal. Por isso, **New Agent** a partir desse terminal é iniciado na pasta da aba, e não na pasta do shell.
+
+O launcher mostra a pasta, para que você possa escolher outra antes de iniciar. Quando a aba atual está em uma worktree, a nova aba é iniciada na mesma worktree com **Use Current State**.
+
+Quando a pasta da aba atual não existe mais, o launcher mostra a última pasta que você escolheu nessa máquina. Quando a máquina está offline, o launcher seleciona uma máquina que está online e mostra a última pasta que você escolheu nela. Se você ainda não tiver escolhido uma pasta, ele mostra a sua pasta pessoal.
+
+O LeapMux memoriza uma pasta somente quando você a escolhe no launcher. Uma aba iniciada na pasta de outra aba não muda a pasta memorizada.
+
+## Abrir uma aba filha {#open-a-child-tab}
+
+Uma aba filha é uma aba que a barra lateral mostra abaixo da aba pai. Use-a para um auxiliar de uma tarefa mais longa, como um revisor ou uma execução de testes. Uma aba filha pode usar uma máquina, um repositório ou um branch diferente dos da aba pai.
+
+1. Clique com o botão direito na aba de um agente ou de um terminal. Em uma tela sensível ao toque, mantenha a aba pressionada.
+2. Escolha **New Child Tab…**.
+3. No launcher, escolha **Agent**, **Terminal** ou **File** e abra a aba.
+
+Para mudar o grupo de uma aba aberta, use o mesmo menu:
+
+- **Make Child Tab…** coloca a aba abaixo de uma aba pai. Você também pode arrastar a aba, na barra lateral, para um agente ou um terminal.
+- **Change Tab Parent…** seleciona outra aba pai.
+- **Move to Top Level** remove a aba da aba pai.
+
+Somente um agente ou um terminal pode ser uma aba pai. Um agente filho não emite o som de fim de turno. As solicitações e os erros dele ainda aparecem na [lista de atualizações](/docs/workspace/workspaces/#see-which-tabs-need-you). Quando você move uma aba filha para outro workspace sem a aba pai, ela se torna uma aba de nível superior.
+
+Quando você fecha uma aba pai, o LeapMux também fecha todas as abas filhas dela. Antes disso, a caixa de diálogo **Close Tabs** as lista, com o trabalho que será interrompido. Para manter uma aba filha aberta, mova-a para o nível superior antes de fechar a aba pai.
+
+## Rascunhos {#drafts}
+
+Um rascunho é uma aba que você ainda não iniciou. Quando você digita no launcher e vai para outra aba, o LeapMux mantém o rascunho na barra de abas. Um ponto marca um rascunho com alterações.
+
+- Os rascunhos permanecem neste navegador por até 30 dias, mesmo depois de um recarregamento. Outros dispositivos não os mostram.
+- Um arquivo que você anexou a um rascunho não é mantido depois de um recarregamento.
+- Se você digitou algo para um agente e depois abre um terminal, o LeapMux mantém o texto não usado como um rascunho fechado. Clique em **Restore** na mensagem ou use [**Reopen Closed Tab**](/docs/workspace/tabs/#reopen-a-closed-tab).
+- `Esc` fecha o rascunho. **Undo** e **Reopen Closed Tab** trazem de volta um rascunho com alterações.
+
+Se você fechar um tile com rascunhos que editou, o LeapMux pergunta o que fazer com eles. Para mantê-los, escolha **Move Drafts to Surviving Tile**.
+
+## Se o LeapMux não confirmou a abertura de uma aba {#if-leapmux-did-not-confirm-that-a-tab-opened}
+
+A conexão pode falhar enquanto uma aba é aberta. Nesse caso, o agente ou o shell pode estar em execução mesmo que você não veja nenhuma aba, portanto não o inicie uma segunda vez. Abra o launcher, encontre **Pending launches** e clique em **Retry Same Launch**. O LeapMux solicita o resultado da primeira inicialização e não envia novamente a sua mensagem nem o seu comando.
+
+## Páginas relacionadas {#related}
+
+- [Iniciar um agente](/docs/agents/start-an-agent/): os campos do launcher para um agente.
+- [Abas](/docs/workspace/tabs/): alterne entre abas e feche, reabra ou mova-as.
+- [Comandos de workspaces e abas](/docs/reference/commands/workspaces-and-tabs/): abra uma aba a partir de um script.

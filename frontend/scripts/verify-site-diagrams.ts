@@ -29,13 +29,13 @@ const PUBLIC_DIR = resolve(REPO_ROOT, 'site/public')
 
 const INTERACTIVE_ROUTES = [
   '/docs/reference/oauth-api/',
-  '/docs/admin/security-and-auth/',
-  '/docs/admin/cryptography/',
-  '/docs/reference/troubleshooting/',
+  '/docs/security/trust-model/',
+  '/docs/security/cryptography/',
+  '/docs/troubleshooting/',
 ] as const
 
-const WIDE_DIAGRAM_ROUTE = '/docs/using/coding-agents/'
-const TROUBLESHOOTING_ROUTE = '/docs/reference/troubleshooting/'
+const WIDE_DIAGRAM_ROUTE = '/docs/self-hosting/production-checklist/'
+const TROUBLESHOOTING_ROUTE = '/docs/troubleshooting/'
 const MAX_CONCURRENT_CHECKS = 4
 
 const VIEWPORTS = [
@@ -965,7 +965,7 @@ async function verifyInteractivePage(
 
 async function clickDiagramLinkAndVerifyNavigation(page: Page, link: Locator, baseUrl: string, label: string): Promise<void> {
   const expectedHref = await link.getAttribute('href')
-  assert(expectedHref, `${label}: missing /docs/reference/troubleshooting/ link`)
+  assert(expectedHref, `${label}: missing /docs/troubleshooting/ link`)
   const expectedUrl = new URL(expectedHref, baseUrl)
   await Promise.all([
     page.waitForURL(
@@ -989,7 +989,7 @@ async function verifyTroubleshootingDiagramLinks(browser: Browser, baseUrl: stri
     await waitForAllCardsRendered(page, cardCount, label)
 
     const firstCard = page.locator('[data-lm-mermaid-card]').first()
-    const inlineLink = firstCard.locator('[data-lm-mermaid-stage] svg a[href^="/docs/reference/troubleshooting/"]').first()
+    const inlineLink = firstCard.locator('[data-lm-mermaid-stage] svg a[href^="/docs/troubleshooting/"]').first()
     const inlineDecoration = await inlineLink.evaluate(el => getComputedStyle(el).textDecorationLine)
     assert(inlineDecoration === 'none', `${label}: inline SVG link inherited prose underline (got ${inlineDecoration})`)
     await clickDiagramLinkAndVerifyNavigation(page, inlineLink, baseUrl, `${label} inline`)
@@ -999,7 +999,7 @@ async function verifyTroubleshootingDiagramLinks(browser: Browser, baseUrl: stri
     const dialog = page.locator('dialog.lm-panzoom-dialog')
     await page.locator('[data-lm-mermaid-card]').first().locator('[data-lm-mermaid-expand]').click()
     await dialog.waitFor({ state: 'visible' })
-    const dialogLink = dialog.locator('[data-lm-panzoom-surface] svg a[href^="/docs/reference/troubleshooting/"]').first()
+    const dialogLink = dialog.locator('[data-lm-panzoom-surface] svg a[href^="/docs/troubleshooting/"]').first()
     const dialogDecoration = await dialogLink.evaluate(el => getComputedStyle(el).textDecorationLine)
     assert(dialogDecoration === 'none', `${label}: dialog SVG link inherited prose underline (got ${dialogDecoration})`)
     await clickDiagramLinkAndVerifyNavigation(page, dialogLink, baseUrl, `${label} dialog`)
@@ -1294,8 +1294,9 @@ async function main(): Promise<void> {
   assert(existsSync(PUBLIC_DIR), `Missing built site directory: ${PUBLIC_DIR}. Run \`task site\` first.`)
   const mermaidRoutes = findMermaidRoutes(PUBLIC_DIR)
   const totalDiagrams = mermaidRoutes.reduce((sum, entry) => sum + entry.cardCount, 0)
-  assert(mermaidRoutes.length >= 14, `Expected at least 14 Mermaid docs pages, found ${mermaidRoutes.length}`)
-  assert(totalDiagrams >= 18, `Expected at least 18 Mermaid diagrams, found ${totalDiagrams}`)
+  // The check of each card proves nothing when the build renders no card, so state the number of diagrams that exist.
+  assert(mermaidRoutes.length >= 7, `Expected at least 7 Mermaid docs pages, found ${mermaidRoutes.length}`)
+  assert(totalDiagrams >= 7, `Expected at least 7 Mermaid diagrams, found ${totalDiagrams}`)
 
   const { server, baseUrl } = await startStaticSiteServer(PUBLIC_DIR)
   let browser: Browser | undefined

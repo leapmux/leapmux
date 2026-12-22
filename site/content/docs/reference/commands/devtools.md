@@ -9,18 +9,7 @@ weight: 9
      go test ./cmd/leapmux -run TestControlReference_IsCurrent -update-golden
      in backend/. -->
 
-Use these commands on this computer or on a Worker you own. Local setup does not require a Hub login. For a walkthrough of setting up CLI commands, shell completion, and Agent Skills, see [Set up developer tools](/docs/using/cli-guide/#set-up-developer-tools). For output options, see [Shared CLI flags](/docs/reference/commands/#flags-of-every-command).
-
-## Common arguments and flags
-
-These selectors and flags repeat across commands on this page.
-
-| Selector / Flag | Description |
-|---|---|
-| `--dry-run` | preview changes without writing any files or settings |
-| `--target string` | skill root ID, auto to discover installed roots, or dir:&lt;path&gt; locally (repeat for multiple roots) (repeatable) |
-| `--scope string` | local install scope: user (home directory) or project (current working directory) (one of: user, project; default: user) |
-| `--worker string` | the Worker to inspect or manage skills on: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self"; omit for local machine |
+These commands set up this computer, or a Worker that you own. The setup of this computer needs no sign-in. [Use the Command Line](/docs/cli/cli-guide/) gives the steps. The commands also take the output flags of the [flags of every command](/docs/reference/commands/#flags-of-every-command).
 
 ## `leapmux setup`
 
@@ -210,7 +199,7 @@ leapmux skill diff --all --scope project
 
 ### `leapmux skill install`
 
-Install bundled LeapMux SKILL.md playbooks (plus companion references and Codex metadata) into standard coding-agent skill directories so agents (Claude Code, Codex, OpenCode, Antigravity, Hermes, and others) can invoke them directly.
+Install the LeapMux skills into the skill directories of your coding agents, such as Claude Code, Codex, OpenCode, Antigravity, and Hermes. A skill is a SKILL.md file with instructions, its companion references, and metadata for Codex. The agent loads it when a task needs it.
 
 For a user install, `--target` auto always includes ~/.agents/skills. It detects Claude's configuration directory (an absolute CLAUDE_CONFIG_DIR or ~/.claude) and installs under its skills subdirectory. It also detects existing Codex, Antigravity and Hermes skill directories. Antigravity uses ~/.gemini/config/skills. Hermes uses the skills subdirectory of an absolute HERMES_HOME or ~/.hermes. Pass `--target` auto|agents|claude|codex|antigravity|hermes|dir:&lt;path&gt; or `--scope` project to target another location. A custom dir:&lt;path&gt; applies only to local installation. Pass `--worker` &lt;worker&gt; to enable and sync skills on a remote Worker over E2EE (with optional `--auto-sync` to keep them updated on Worker startup).
 
@@ -283,3 +272,14 @@ leapmux skill uninstall --all --worker name:build-box
 # Stop updating the Claude target and remove its enabled skill copies.
 leapmux skill uninstall --worker name:build-box --target claude
 ```
+
+## Common arguments and flags
+
+Several commands on this page take these arguments and flags. The section of each command lists the ones that it takes.
+
+| Argument or flag | Description |
+|---|---|
+| `--dry-run` | preview changes without writing any files or settings |
+| `--target string` | skill root ID, auto to discover installed roots, or dir:&lt;path&gt; locally (repeat for multiple roots) (repeatable) |
+| `--scope string` | local install scope: user (home directory) or project (current working directory) (one of: user, project; default: user) |
+| `--worker string` | the Worker to inspect or manage skills on: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self"; omit for local machine |

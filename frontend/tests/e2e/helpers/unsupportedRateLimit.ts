@@ -18,7 +18,7 @@ export async function expectNoRateLimitState(
   await waitForIdleSoundReceipt(context.page, { agentId: agent.id, after })
   const inspect = async () => {
     const popover = await openAgentInfoCard(context.page)
-    await expect(popover.getByText(/^(?:Rate Limit(?:\s|$)|.+ Rate Limit$)/)).toHaveCount(0)
+    await expect(popover.getByText(/^(?:Rate limit(?:\s|$)|.+ rate limit$)/)).toHaveCount(0)
   }
   await inspect()
   await context.page.reload()

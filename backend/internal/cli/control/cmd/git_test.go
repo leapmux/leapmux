@@ -362,7 +362,7 @@ func TestGitReadCommands_DoNotUseTabWorkingDirForAnotherWorkerOverIPC(t *testing
 			t.Setenv(controlenv.WorkingDirVariable, "/local/tab")
 
 			failure := runControl(t, tc.args...).requireFailure(t, cli.CodeUsage)
-			assert.Contains(t, failure.Message, "--dir is required when targeting another worker")
+			assert.Contains(t, failure.Message, "--dir is required when targeting another Worker")
 			assert.Empty(t, disp.calledMethods())
 		})
 	}
@@ -511,7 +511,7 @@ func TestGitCommands_OptionalDirLocalCwdAndWriteCommands(t *testing.T) {
 			{"git", "branch", "delete", "feat", "--worker", "worker-B"},
 		} {
 			f := runControl(t, args...).requireFailure(t, cli.CodeUsage)
-			assert.Contains(t, f.Message, "--dir is required when targeting another worker")
+			assert.Contains(t, f.Message, "--dir is required when targeting another Worker")
 		}
 		assert.Empty(t, disp.calledMethods())
 	})

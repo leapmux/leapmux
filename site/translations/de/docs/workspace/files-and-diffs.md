@@ -1,0 +1,124 @@
+---
+title: "Dateien und Diffs"
+description: "Sehen Sie die Änderungen eines Agents, vergleichen Sie Dateiversionen, senden Sie Zeilen mit Kommentar und öffnen Sie Markdown, Bilder und HTML als Vorschau."
+type: docs
+weight: 7
+source_blob: 0e0b2f88178179681cfa3c6d4b925c4e55886548
+---
+
+Der Abschnitt **Files** der rechten Seitenleiste zeigt den Ordner des aktiven Tabs auf dem Rechner, auf dem dieser Tab läuft. Verwenden Sie ihn, um zu sehen, was ein Agent geändert hat, um eine Datei zu lesen und um dem Agent Zeilen mit einem Kommentar zurückzusenden.
+
+Sie können hier keine Datei bearbeiten. Bitten Sie einen Agent darum oder verwenden Sie einen Editor in einem [Terminal-Tab](/docs/workspace/terminals/).
+
+## Sehen, was ein Agent geändert hat {#see-what-an-agent-changed}
+
+1. Wählen Sie den Tab des Agents aus. **Files** zeigt dann den Ordner dieses Agents.
+2. Wählen Sie oben im Abschnitt **Changed**. Die Liste zeigt jede Datei, die vom letzten Commit abweicht, und jede neue Datei.
+3. Klicken Sie auf eine Datei. Sie öffnet sich in einem Tab als Diff zwischen dem letzten Commit (`HEAD`) und der Datei auf dem Datenträger.
+4. Klicken Sie auf **Split**, um die beiden Versionen nebeneinander zu sehen, oder auf **Unified**, um sie in einer Spalte zu sehen. **Preferences → Appearance → Diff view** legt das Layout der nächsten Diffs fest, die Sie öffnen.
+
+{{< screenshot src="file-browser-diff" alt="Der Abschnitt Files mit dem Filter Changed, der drei geänderte Dateien mit der Anzahl der hinzugefügten und gelöschten Zeilen auflistet. Daneben ist ein Diff von backoff.go geöffnet." caption="Der Filter Changed listet die Dateien auf, die vom letzten Commit abweichen. Ein Klick öffnet den Diff." >}}
+
+Der Diff folgt der Datei: Wenn der Agent die Datei noch einmal ändert, zeigt der geöffnete Tab die neue Version.
+
+Wie Sie eine Änderung von Anfang bis Ende prüfen, einschließlich des Commits, beschreibt die Seite [Eine Änderung prüfen und Kommentare senden](/docs/guides/review-a-change/).
+
+### Gestagte und nicht gestagte Änderungen {#staged-and-unstaged-changes}
+
+Der Filter, den Sie oben im Abschnitt auswählen, legt fest, was ein Klick öffnet:
+
+| Filter | Dateien in der Liste | Ein Klick öffnet |
+| --- | --- | --- |
+| **All** | Jede Datei | Die Datei, wie sie auf dem Datenträger vorliegt |
+| **Changed** | Dateien mit beliebigen Änderungen und neue Dateien | `HEAD` im Vergleich mit der Datei auf dem Datenträger |
+| **Staged** | Dateien mit gestagten Änderungen | `HEAD` im Vergleich mit der gestagten Kopie |
+| **Unstaged** | Dateien mit Änderungen, die nicht gestaged sind | `HEAD` im Vergleich mit der Datei auf dem Datenträger |
+
+Im Tab zeigt **HEAD** die zuletzt committete Version und **Working** die Datei auf dem Datenträger.
+
+Wenn eine Datei sowohl gestagte als auch nicht gestagte Änderungen enthält, erscheinen zwei weitere Schaltflächen. **vs Working** vergleicht `HEAD` mit der Datei auf dem Datenträger. **vs Staged** vergleicht `HEAD` mit der gestagten Kopie, also mit dem Inhalt des nächsten Commits.
+
+{{< screenshot src="file-browser-split-diff" alt="Ein Diff in der Ansicht Split. Die Symbolleiste darüber zeigt HEAD, Working, Unified, Split, vs Working und vs Staged." caption="Mit den Schaltflächen über einer Datei wählen Sie die Version, das Layout und den Vergleich aus." >}}
+
+## Zeilen an einen Agent senden {#send-lines-to-an-agent}
+
+1. Ziehen Sie über die Zeilennummern einer Datei oder eines Diffs nach unten, um ganze Zeilen zu markieren. Sie können auch einen Teil des Textes markieren.
+2. Klicken Sie in der kleinen Symbolleiste, die erscheint, auf **Quote**. Zeigen Sie zuerst auf die Schaltfläche, um zu sehen, welcher Agent die Zeilen erhält.
+3. Der Composer, das Nachrichtenfeld unter dem Chat, enthält nun den Pfad, die Zeilennummern und die Zeilen. Schreiben Sie Ihren Kommentar darunter und senden Sie die Nachricht.
+
+LeapMux wählt einen Agent, der auf Ihrem Bildschirm zu sehen ist und im selben Checkout arbeitet, also in derselben Kopie des Repositorys. Gibt es keinen solchen Agent, wählt es den Agent, den Sie zuletzt verwendet haben.
+
+**Paste into Chat** in derselben Symbolleiste fügt denselben Text ohne Zitatzeichen ein. **Copy** kopiert ihn in Ihre Zwischenablage.
+
+Um auf eine ganze Datei zu verweisen, öffnen Sie ihr Menü **`⋯`** und wählen Sie **Mention in Chat**. Dadurch wird der Pfad zu Ihrer Nachricht hinzugefügt, zum Beispiel `@src/app.ts`.
+
+## Eine Datei finden {#find-a-file}
+
+LeapMux liest den Ordner jedes Mal neu ein, wenn ein Agent einen Durchgang beendet. Um ihn zu einem anderen Zeitpunkt neu einzulesen, klicken Sie auf **Refresh** (`⌘R` / `Ctrl+R`).
+
+Alles Weitere erledigen die Symbole in der Kopfzeile des Abschnitts:
+
+- **Locate Active File** zeigt die Datei des aktiven Tabs im Baum.
+- **Collapse All** schließt alle Ordner.
+- **Hide Hidden Files** und **Show Hidden Files** (`⇧⌘H` / `Ctrl+Shift+H`) blenden Dateien wie `.env` aus und ein. Standardmäßig zeigt LeapMux sie an.
+- **Sort By** sortiert die Dateien nach Name, Änderungsdatum, Größe oder Typ.
+- **Flat List** und **Tree View** erscheinen, solange ein Filter aktiv ist.
+
+Ein Agent kann [mehr als einen Ordner](/docs/agents/start-an-agent/) haben. In diesem Fall wählen Sie in einem Menü über dem Baum den Ordner aus, den **Files** zeigt.
+
+Die Farbe eines Symbols zeigt den Status einer Datei. Grün steht für eine neue oder gestagte Datei, Gelb für eine geänderte Datei und Rot für einen Merge-Konflikt. Die Zahlen neben einem Namen zählen die Änderungen: `+16 -9 *1` bedeutet 16 hinzugefügte Zeilen, 9 gelöschte Zeilen und 1 neue Datei.
+
+Ein Ordner mit mehr als 256 Einträgen zeigt die ersten 256 in der Reihenfolge der Namen.
+
+### Aktionen für eine Datei oder einen Ordner {#actions-on-a-file-or-a-folder}
+
+Das Menü **`⋯`** einer Zeile enthält diese Aktionen:
+
+- **Mention in Chat** fügt den Pfad zu Ihrer Nachricht an einen Agent hinzu.
+- **Open as Child Tab…** öffnet die Datei in der Seitenleiste unter einem anderen Tab.
+- **Open a Terminal Tab Here** startet eine Shell in dem Ordner.
+- **Copy Path** und **Copy Relative Path** kopieren den Pfad.
+- **Download** speichert die Datei auf Ihrem Gerät. LeapMux Desktop hat stattdessen **Save As…** und **Save to Downloads**.
+
+{{< screenshot src="file-context-menu" alt="Das Menü einer Datei im Abschnitt Files mit ihrer Größe und ihrem Änderungsdatum, Mention in Chat, Open as Child Tab, Copy Path, Copy Relative Path und Download." caption="Das Menü einer Datei zeigt auch ihre Größe und den Zeitpunkt der letzten Änderung." >}}
+
+## Eine Datei lesen {#read-a-file}
+
+| Typ | Was Sie sehen | Grenzwert |
+| --- | --- | --- |
+| Text und Code | Den Text mit Zeilennummern und Farben | Das erste MiB und höchstens 16.384 Zeilen |
+| Markdown | **Rendered View**, **Side-by-Side View** oder **Source View** | Das erste MiB |
+| Bild | Das Bild, das Sie zoomen und verschieben können | 5,25 MiB |
+| SVG | Das Bild, die Quelle oder beides | 5,25 MiB |
+| HTML | **Preview** oder **Source** | 10 MiB für die Vorschau |
+| Jede andere Datei | Eine Schaltfläche zum Herunterladen und **Show Anyway** für die Bytes | |
+
+LeapMux schneidet eine Zeile nach 1.000 Zeichen ab. Eine Schaltfläche an dieser Stelle zeigt den Rest der Zeile.
+
+{{< screenshot src="file-viewer-markdown" alt="Eine README-Datei in der Ansicht nebeneinander, mit dem gerenderten Text links und der Markdown-Quelle rechts. Drei Symbole oben rechts wechseln die Ansicht." caption="Drei Symbole wechseln bei einer Markdown- oder SVG-Datei zwischen der gerenderten Ansicht, beiden Ansichten und der Quelle." >}}
+
+Um ein Bild zu zoomen, halten Sie `⌘` oder `Ctrl` gedrückt und drehen Sie das Mausrad, oder zoomen Sie mit zwei Fingern. Ziehen Sie das Bild, um es zu verschieben.
+
+### HTML-Dateien {#html-files}
+
+Eine HTML-Datei öffnet sich als Seite ohne Skripte. Klicken Sie auf **Run Preview**, um ein einfaches Skript in einer isolierten Vorschau auszuführen. Wenn sich die Datei ändert, stoppt LeapMux das Skript und zeigt die neue Version.
+
+Die Vorschau unterstützt nur einen Teil von HTML und CSS. Um die vollständige Seite zu sehen, klicken Sie auf das Globus-Symbol, **Open in Offline Browser Tab**. Die Seite läuft dann in einem echten Browser ohne Netzwerkverbindung. Sie ist eine Kopie des aktuellen Stands und übernimmt keine späteren Änderungen. Wenn eine Seite einen Server benötigt, öffnen Sie Ihren Entwicklungsserver in einem [Browser-Tab](/docs/workspace/browser/).
+
+## Eine Version einer Datei aufbewahren {#keep-a-version-of-a-file}
+
+**Save as Artifact** oben in einer Datei speichert den Inhalt als [Artifact](/docs/workspace/artifacts/). Ein Artifact bewahrt jede Version auf, die Sie speichern, auch nachdem sich die Datei geändert hat oder verschwunden ist. Klicken Sie in einem Diff zuerst auf **Working** oder **HEAD**, weil LeapMux eine Version der Datei speichert und nicht den Diff.
+
+## Wenn etwas nicht funktioniert {#if-something-goes-wrong}
+
+- **Die Filter fehlen:** Der Ordner liegt nicht in einem Git-Repository. Wenn Sie den Ordner in einem Launcher ausgewählt und den Tab noch nicht geöffnet haben, klicken Sie zuerst auf **Refresh**.
+- **Sie sehen Ihre letzten Änderungen nicht:** Klicken Sie auf **Refresh**.
+- **Sie möchten die gestagte Kopie als Datei lesen:** Dafür gibt es keine Schaltfläche. Führen Sie `leapmux file open <path> --view-mode staged` in einem Terminal-Tab aus.
+- **Eine Datei ist verschwunden, während ihr Tab geöffnet war:** Lassen Sie den Tab geöffnet. Er zeigt die Datei wieder an, sobald sie wieder vorhanden ist.
+- **Sie benötigen eine Datei aus dem Scratch-Ordner eines Agents, den Sie geschlossen haben:** Klicken Sie auf **New Agent**, öffnen Sie das Ordnermenü und wählen Sie **Previous Scratch Folders**. Wählen Sie den Ordner aus und öffnen Sie den Agent. **Files** zeigt dann diesen Ordner.
+
+## Verwandte Seiten {#related}
+
+- [Eine Änderung prüfen und Kommentare senden](/docs/guides/review-a-change/): vom Diff bis zum Commit.
+- [Worktrees und Branches](/docs/workspace/worktrees-and-branches/): wo die Änderungen jedes Agents liegen und wie Sie sie pushen.
+- [Artifacts](/docs/workspace/artifacts/): Speichern, vergleichen und zitieren Sie Ergebnisse.

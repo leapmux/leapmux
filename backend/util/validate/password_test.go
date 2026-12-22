@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -164,7 +165,7 @@ var passwordRefusalMarkers = map[string]string{
 // repo-level testdata dir -- the one home reachable from both the Go package
 // and frontend/src/lib -- is three levels up.
 func TestValidatePasswordConformance(t *testing.T) {
-	const path = "../../../testdata/password_policy_conformance.json"
+	path := testutil.RepoPath(t, "testdata", "password_policy_conformance.json")
 	raw, err := os.ReadFile(path)
 	require.NoError(t, err, "the conformance fixture is shared with frontend/src/lib/validate.test.ts")
 

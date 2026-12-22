@@ -158,7 +158,7 @@ describe('createTabParentDraft', () => {
       return <TabParentPicker draft={draft} />
     })
 
-    const trigger = screen.getByRole('button', { name: 'Choose parent tab' })
+    const trigger = screen.getByRole('button', { name: 'Choose Parent Tab' })
     fireEvent.click(trigger)
     const filter = screen.getByRole('combobox', { name: 'Filter tabs' })
 
@@ -185,7 +185,7 @@ describe('createTabParentDraft', () => {
       }))
       return <TabParentPicker draft={draft} />
     })
-    const trigger = screen.getByRole('button', { name: 'Choose parent tab' })
+    const trigger = screen.getByRole('button', { name: 'Choose Parent Tab' })
     expect(trigger.className.split(' ')).toEqual(expect.arrayContaining(fullWidthFieldTrigger.split(' ')))
 
     const pickerDir = dirname(fileURLToPath(import.meta.url))

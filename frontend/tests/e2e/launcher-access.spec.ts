@@ -1,22 +1,25 @@
 import type { Locator, Page } from '@playwright/test'
 import type { SafeInsets } from './helpers/safeArea'
-import { realpathSync } from 'node:fs'
+import { realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { NAME_BYTE_LIMIT } from '../../src/generated/contracts/validate'
-import { AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
+import { AgentProvider, AgentStatus } from '../../src/generated/proto/leapmux/v1/agent_pb'
 import { accountStorageKey, PREFIX_LAUNCH_DIRECTORY, storageAccountFor } from '../../src/lib/browserStorage'
 import { test } from './fixtures'
 import { createWorkspaceViaAPI, deleteWorkspaceViaAPI, openAgentViaAPI } from './helpers/api'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { holdWorkerReplies } from './helpers/holdWorkerReplies'
 import { withExtraClients } from './helpers/multiClient'
+import { createTestDirectory } from './helpers/runDirectory'
 import { applySimulatedSafeArea } from './helpers/safeArea'
 import { readEntry } from './helpers/storage'
 import { tabIdSelector } from './helpers/tabSelectors'
 import { activeXterm, waitForTerminalReady, waitForTerminalText } from './helpers/terminal'
-import { activeWorkspaceId, branchGroupRow, chooseGitMode, clickBranchMenuItem, closeDraftTab, expandWorkspaceRow, expectPrimaryDirectory, loginViaToken, openAgentLauncher, openWorkspace, PLATFORM_MOD, selectScratchFolder, setWorkingDir, sidebarLeaves, tabById, tiles, userBubbles, visibleLauncher, waitForActiveTabContext, waitForWorker, workspaceChildren, workspaceRow } from './helpers/ui'
-import { listAgentsViaAPI, listTerminalsViaAPI } from './helpers/workerTabs'
-import { createGitRepo, managedWorktreePath } from './helpers/worktree'
+import { activeWorkspaceId, branchGroupRow, chooseGitMode, clickBranchMenuItem, closeDraftTab, createEmptyWorkspaceViaUI, expandWorkspaceRow, expectPrimaryDirectory, loginViaToken, openAgentLauncher, openFileInDiffMode, openWorkspace, PLATFORM_MOD, selectScratchFolder, setWorkingDir, sidebarLeaves, tabById, tiles, userBubbles, visibleLauncher, waitForActiveTabContext, waitForWorker, workspaceChildren, workspaceRow } from './helpers/ui'
+import { listAgentsViaAPI, listTerminalsViaAPI, waitForAgentStatusViaAPI } from './helpers/workerTabs'
+import { showWorkspaceWithAgents } from './helpers/workspace'
+import { commitFile, createGitRepo, initGitRepo, managedWorktreePath } from './helpers/worktree'
 
 for (const colorScheme of ['dark', 'light'] as const) {
   test(`keeps IME text and controls reachable at a 320px viewport in ${colorScheme}`, async ({ page, authenticatedEmptyWorkspace, modelScript }) => {
@@ -134,7 +137,7 @@ test('creates, navigates and discards with the keyboard and leaves the original 
   await expect(page.getByTestId('workspace-context-menu').filter({ visible: true })).toBeVisible()
   await page.keyboard.press('Escape')
   await page.keyboard.press(`${PLATFORM_MOD}+Alt+n`)
-  const title = page.getByRole('dialog', { name: 'New workspace' }).getByTestId('title-input')
+  const title = page.getByRole('dialog', { name: 'New Workspace' }).getByTestId('title-input')
   await expect(title).toBeFocused()
   await page.keyboard.type('Keyboard creation')
   await page.keyboard.press('Enter')
@@ -184,7 +187,7 @@ test('focuses Terminal configuration from both keyboard entry points and selects
     // terminal launcher is immediately ready and focuses the initial command input.
     await expect(open).toBeEnabled()
     await expect(commandInput).toBeFocused()
-    const pathInput = launcher.getByPlaceholder('Enter path...')
+    const pathInput = launcher.getByPlaceholder('Enter path…')
     if (!await pathInput.isVisible()) {
       const choosePrimary = launcher.getByTestId('choose-primary')
       if (!await choosePrimary.isVisible())
@@ -278,7 +281,7 @@ test('corrects the File parent with the keyboard after it moves to another works
     await expect(unavailable).toBeVisible()
     const open = launcher.getByRole('button', { name: 'Open File', exact: true })
     await expect(open).toBeDisabled()
-    await launcher.getByRole('button', { name: 'Choose parent tab' }).press('Enter')
+    await launcher.getByRole('button', { name: 'Choose Parent Tab' }).press('Enter')
     const search = page.getByRole('combobox', { name: 'Filter tabs' })
     await expect(search).toBeFocused()
     await page.keyboard.type('Replacement parent')
@@ -286,7 +289,7 @@ test('corrects the File parent with the keyboard after it moves to another works
     await page.keyboard.press('Enter')
     await expect(open).toBeEnabled()
     await open.press('Enter')
-    const file = page.getByRole('dialog', { name: 'Open file' })
+    const file = page.getByRole('dialog', { name: 'Open File' })
     await expect(file.getByRole('button', { name: 'Parent tab, Replacement parent' })).toBeVisible()
     await file.getByRole('button', { name: 'Cancel' }).press('Enter')
   }
@@ -441,7 +444,7 @@ test('shows a compact launcher card in cramped grid tiles and opens center-area 
   await tiles(page).nth(1).click()
   await expect(tiles(page).nth(1).getByTestId('launcher-compact')).toBeVisible()
   await page.getByTestId('close-grid').click()
-  const closeTabs = page.getByRole('dialog', { name: 'Close tabs' })
+  const closeTabs = page.getByRole('dialog', { name: 'Close Tabs' })
   await expect(closeTabs).toBeVisible()
   await closeTabs.getByRole('button', { name: 'Move Tabs' }).click()
   await expect(tiles(page)).toHaveCount(1)
@@ -514,6 +517,50 @@ test('shows a compact launcher card in cramped grid tiles and opens center-area 
   await expect(tabById(page, agentId)).toBeVisible()
 })
 
+/** Whether a click on the centre of `target` reaches it, and nothing that covers it. */
+async function takesClicks(target: Locator): Promise<boolean> {
+  return target.evaluate((el) => {
+    const { left, top, width, height } = el.getBoundingClientRect()
+    return el.contains(document.elementFromPoint(left + width / 2, top + height / 2))
+  })
+}
+
+test('covers the floating toolbar of a file in another tile with the center-area Full view', async ({ page, leapmuxServer }) => {
+  const dir = createTestDirectory('leapmux-e2e-full-view-')
+  try {
+    initGitRepo(dir)
+    commitFile(dir, 'notes.txt', 'original\n', 'initial')
+    writeFileSync(join(dir, 'notes.txt'), 'changed\n')
+    await page.setViewportSize({ width: 1280, height: 720 })
+    await showWorkspaceWithAgents(page, leapmuxServer, 'Full View Cover', { workingDir: dir })
+    await openFileInDiffMode(page, 'changed', 'notes.txt')
+
+    await page.getByTestId('make-grid').first().click()
+    await page.getByTestId('grid-size-cell-1-1').click()
+    await expect(tiles(page)).toHaveCount(4)
+    const headButton = tiles(page).first().getByTestId('diff-mode-head')
+    await expect(headButton).toBeVisible()
+    await expect.poll(() => takesClicks(headButton)).toBe(true)
+
+    const crampedTile = tiles(page).nth(1)
+    await crampedTile.click()
+    await crampedTile.getByTestId('launcher-quick-terminal').click()
+    const overlay = page.getByTestId('launcher-full-view')
+    await expect(overlay).toHaveAttribute('data-launcher-overlay-open', 'true')
+    await expect.poll(() => takesClicks(headButton)).toBe(false)
+    // The controls of the Full view itself stay on top.
+    const exit = overlay.getByTestId('launcher-full-view-close')
+    await expect.poll(() => takesClicks(exit)).toBe(true)
+
+    await exit.click()
+    await expect(overlay).toHaveCount(0)
+    await expect.poll(() => takesClicks(headButton)).toBe(true)
+  }
+  finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('degrades narrow launcher to icon-only mode pills and overflow menu while keeping Terminal Enter launch working', async ({ page, authenticatedWorkspace }) => {
   void authenticatedWorkspace
   await waitForActiveTabContext(page)
@@ -578,7 +625,7 @@ test('shows Pinned and Recent inline when no folder is selected and inside the f
   await clickBranchMenuItem(page, branchRow, 'Pin Checkout')
   await expect(branchRow.getByLabel('Pinned')).toBeVisible()
 
-  // Opening a new untargeted draft defaults to the Worker's home (or remembered) folder, so Pinned/Recent live inside the folder chip popover.
+  // New agent starts in the folder of the active tab, so Pinned/Recent live inside the folder chip popover.
   await page.locator('[data-testid="new-tab-button"]:visible').first().click()
   const launcher = visibleLauncher(page)
   await waitForWorker(page)
@@ -598,7 +645,81 @@ test('shows Pinned and Recent inline when no folder is selected and inside the f
   await expect(launcher.getByTestId('launcher-pinned-folders')).toBeVisible()
 })
 
-test('defaults untargeted launcher to Worker homeDir, remembers selected folder across worktree launches, and never auto-remaps worktrees', async ({ page, leapmuxServer, authenticatedEmptyWorkspace }) => {
+test('starts New Agent and New Terminal in the folder of the active tab', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+  const { workspaceId } = authenticatedWorkspace
+  const { dataDir } = leapmuxServer
+  const folders = [
+    createGitRepo(dataDir, 'active-folder-one'),
+    createGitRepo(dataDir, 'active-folder-two'),
+  ]
+  const agents: { id: string, folder: string }[] = []
+  for (const folder of folders)
+    agents.push({ id: await openAgentViaAPI(leapmuxServer, workspaceId, folder), folder })
+  const launcher = visibleLauncher(page)
+  const show = async ({ id, folder }: { id: string, folder: string }) => {
+    await tabById(page, id).getByRole('tab').click()
+    await expect(page.locator('[data-working-dir]:visible').first()).toHaveAttribute('data-working-dir', folder)
+  }
+
+  // The button of the tab bar. An untouched launcher moves to the folder of the other tab.
+  for (const agent of [...agents, agents[0]!]) {
+    await show(agent)
+    await page.locator('[data-testid="new-tab-button"]:visible').first().click()
+    await expectPrimaryDirectory(launcher, agent.folder)
+    await expect(launcher.getByTestId('git-mode-trigger')).toContainText('Use Current State')
+    await expect(page.getByTestId('draft-tab')).toHaveCount(1)
+  }
+  await closeDraftTab(page)
+
+  // The item of the arrow menu and the shortcut.
+  await show(agents[1]!)
+  await expectPrimaryDirectory(await openAgentLauncher(page), agents[1]!.folder)
+  await closeDraftTab(page)
+  await show(agents[0]!)
+  await page.keyboard.press(`${PLATFORM_MOD}+t`)
+  await expect(launcher.getByTestId('launch-terminal')).toBeVisible()
+  await expectPrimaryDirectory(launcher, agents[0]!.folder)
+
+  // A folder that the user chose stays in its launcher.
+  await setWorkingDir(page, agents[1]!.folder)
+  await show(agents[0]!)
+  await page.locator('[data-testid="new-terminal-button"]:visible').first().click()
+  await expectPrimaryDirectory(launcher, agents[0]!.folder)
+  await expect(page.getByTestId('draft-tab')).toHaveCount(2)
+  await page.getByTestId('draft-tab').getByRole('tab', { selected: false }).click()
+  await expectPrimaryDirectory(launcher, agents[1]!.folder)
+})
+
+test('falls back to the home folder when the folder of the active tab is gone', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+  test.skip(process.platform === 'win32', 'Windows does not remove the working directory of a running agent')
+  const { workspaceId } = authenticatedWorkspace
+  const folder = createTestDirectory('leapmux-e2e-gone-folder-')
+  try {
+    const agentId = await openAgentViaAPI(leapmuxServer, workspaceId, folder)
+    await tabById(page, agentId).getByRole('tab').click()
+    await expect(page.locator('[data-working-dir]:visible').first()).toHaveAttribute('data-working-dir', folder)
+    // The launcher waits for the folder of a tab that starts, because the start can create it.
+    await waitForAgentStatusViaAPI(leapmuxServer, workspaceId, agentId, AgentStatus.ACTIVE)
+    rmSync(folder, { recursive: true, force: true })
+    const home = realpathSync(leapmuxServer.agentEnv.HOME!)
+    await page.locator('[data-testid="new-tab-button"]:visible').first().click()
+    await expectPrimaryDirectory(visibleLauncher(page), home)
+    await closeDraftTab(page)
+
+    // The icons of the arrow menu open the launcher instead of a tab that fails.
+    const tabs = await page.getByTestId('tab').count()
+    await page.locator('[data-testid="tab-more-menu"]:visible, [data-testid="collapsed-new-tab-button"]:visible').first().click()
+    await page.locator('menu[popover]:visible [data-testid="menu-new-terminal-shell"]').first().click()
+    await expect(visibleLauncher(page).getByTestId('launch-terminal')).toBeVisible()
+    await expectPrimaryDirectory(visibleLauncher(page), home)
+    await expect(page.getByTestId('tab')).toHaveCount(tabs)
+  }
+  finally {
+    rmSync(folder, { recursive: true, force: true })
+  }
+})
+
+test('defaults an untargeted launcher to the home folder, starts in the worktree of the active tab, and remembers only a chosen folder', async ({ page, leapmuxServer, authenticatedEmptyWorkspace }) => {
   void authenticatedEmptyWorkspace
   const repoDir = createGitRepo(leapmuxServer.dataDir, 'issue-773-repo')
   const launcher = visibleLauncher(page)
@@ -621,16 +742,26 @@ test('defaults untargeted launcher to Worker homeDir, remembers selected folder 
   const storedKey = accountStorageKey(account, `${PREFIX_LAUNCH_DIRECTORY}${leapmuxServer.workerId}`)
   await expect.poll(async () => (await readEntry(page, storedKey))?.v).toBe(repoDir)
 
-  // 3. Reopen the launcher untargeted while on the worktree tab: must restore
-  //    the remembered selected folder (`repoDir`), not the worktree tab's path.
-  const reopened = await openAgentLauncher(page)
-  await expectPrimaryDirectory(reopened, repoDir)
-
-  // 4. Explicitly selecting the linked worktree path must NOT auto-remap it
-  //    back to `repoDir`.
+  // 3. Reopen the launcher untargeted while on the worktree tab: it starts in
+  //    that worktree with "Use Current State", without a remap to `repoDir`.
   const worktreeDir = managedWorktreePath(repoDir, branch)
-  await setWorkingDir(page, worktreeDir)
-  await expect(reopened.getByTestId('git-mode-trigger')).toBeVisible()
+  const reopened = await openAgentLauncher(page)
   await expectPrimaryDirectory(reopened, worktreeDir)
-  await closeDraftTab(page)
+  await expect(reopened.getByTestId('git-mode-trigger')).toContainText('Use Current State')
+
+  // 4. A start in the folder of the active tab keeps the remembered folder,
+  //    which an empty workspace then suggests.
+  await reopened.getByTestId('launch-agent').click()
+  await expect(launcher).toHaveCount(0)
+  await expect(page.getByTestId('tab')).toHaveCount(2)
+  await createEmptyWorkspaceViaUI(page, 'Remembered folder')
+  const created = await activeWorkspaceId(page)
+  try {
+    await waitForWorker(page)
+    await expectPrimaryDirectory(launcher, repoDir)
+    expect((await readEntry(page, storedKey))?.v).toBe(repoDir)
+  }
+  finally {
+    await deleteWorkspaceViaAPI(leapmuxServer.hubUrl, leapmuxServer.adminToken, created)
+  }
 })

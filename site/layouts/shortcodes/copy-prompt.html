@@ -7,6 +7,6 @@
       {{< /copy-prompt >}}
 */ -}}
 {{- partial "copy-prompt.html" (dict
-  "label" (.Get "label" | default "Prompt for your coding agent")
+  "label" (.Get "label" | default (partial "t.html" "Prompt for your coding agent"))
   "text" (.Inner | strings.TrimSpace)
 ) -}}

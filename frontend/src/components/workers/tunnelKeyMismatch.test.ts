@@ -16,11 +16,12 @@ describe('tunnelKeyMismatchMessage', () => {
       'The Hub reported a different Worker key. '
       + `Expected: ${keyFingerprintHex(expectedPublicKeyHex)}. `
       + `Presented: ${keyFingerprintHex(presentedPublicKeyHex)}. `
-      + 'Compare the announced key with the Worker console before creating this tunnel.',
+      + 'Before you create this tunnel, run leapmux daemon worker status on the machine of the Worker, '
+      + 'and compare its line “Key SHA-256” with the key that the Hub presented.',
     )
   })
 
-  it('builds on the same two sentences that the Add tunnel dialog shows', () => {
+  it('builds on the same two sentences that the Add Tunnel dialog shows', () => {
     const message = tunnelKeyMismatchMessage({
       expectedPublicKeyHex: 'aa'.repeat(32),
       presentedPublicKeyHex: 'bb'.repeat(32),

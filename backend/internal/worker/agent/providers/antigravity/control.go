@@ -12,7 +12,6 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/util/id"
-	"github.com/leapmux/leapmux/internal/util/msgcodec"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
@@ -752,11 +751,10 @@ func (a *Agent) maybePublishPlan(state *cascadeState) {
 		slog.Warn("antigravity plan file is not eligible for approval", "agent_id", a.AgentID(), "error", err)
 		return
 	}
-	compressed, compression := msgcodec.Compress(text)
 	if !a.acceptsCascadeUpdate(state) {
 		return
 	}
-	state.sink.UpdatePlan(compressed, compression, providerkit.ExtractPlanTitle(string(text)))
+	providerkit.SavePlan(state.sink, string(text))
 	// The plan review addresses no step of the language server, so it has a
 	// key of its own, which its payload states as the control_request envelope
 	// states its key (antigravityProvider.ControlRequestKey).

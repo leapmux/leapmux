@@ -32,6 +32,10 @@ type controlResponseRequestMetadata struct {
 	SourceSeq      int64
 	SpanID         string
 	NonBlocking    bool
+	// Plan is the text of the plan that the request asks to approve, or blank when LeapMux could
+	// not get it (agent.RequestedPlan). Only the live request holds it: an answer that the
+	// Worker stored was delivered already.
+	Plan string
 }
 
 type controlResponsePlan struct {
@@ -120,6 +124,7 @@ func storedControlRequestMetadata(request storedControlRequest) controlResponseR
 		SourceSeq:      request.SourceSeq,
 		SpanID:         request.SpanID,
 		NonBlocking:    request.NonBlocking,
+		Plan:           request.Plan,
 		Exists:         true,
 	})
 }
@@ -453,6 +458,34 @@ func (plan controlResponsePlan) exitPlanClearingContext() bool {
 	return plan.approvedClearContext() && plan.resolution.PlanModeControl == agent.PlanModeControlExit
 }
 
+// optionsPrecedeExit identifies an approved plan exit whose options the provider
+// must confirm before it gets the approval (agent.Provider.PlanApprovalOptionsPrecedeExit).
+func (plan controlResponsePlan) optionsPrecedeExit(plugin agent.Provider) bool {
+	return plan.resolution.PlanModeControl == agent.PlanModeControlExit &&
+		plan.behavior() == contracts.ControlAnswerBehaviorAllow && plugin.PlanApprovalOptionsPrecedeExit()
+}
+
+// planExitMode is the permission mode of an approved plan exit. It is the first of these
+// that states one:
+//
+//   - The choice of the user
+//   - The running agent, which can know the mode from before the plan
+//     (agent.PlanExitModeReporter)
+//   - The provider's own exit mode
+//
+// It is empty when none of them does.
+func (svc *Service) planExitMode(agentID string, plugin agent.Provider, plan controlResponsePlan) string {
+	if mode := plan.settings.GetPermissionMode(); mode != "" {
+		return mode
+	}
+	if reporter, ok := svc.Agents.RunningAgent(agentID).(agent.PlanExitModeReporter); ok {
+		if mode := reporter.PlanExitMode(); mode != "" {
+			return mode
+		}
+	}
+	return plugin.PlanModePermissionMode(agent.PlanModeControlExit)
+}
+
 // needsTranscriptRow omits duplicate answer displays.
 // Plan feedback already uses a queued user message. A native answer echo also replaces the LeapMux row.
 // A fresh-context plan exit still needs the row because LeapMux rejects the retired session's echo.
@@ -480,61 +513,25 @@ func (plan controlResponsePlan) needsTranscriptRow() bool {
 	return true
 }
 
-// applyControlResponsePlanModeMutations records a plan-mode decision for its validated provider session.
-// The caller holds the lifecycle lock. Native approval applies its own mode; a context clear prepares the next session's mode.
-func (svc *Service) applyControlResponsePlanModeMutations(dbAgent db.Agent, plan controlResponsePlan) error {
-	if !plan.requestMeta.Loaded || !plan.hasDecision || plan.behavior() != contracts.ControlAnswerBehaviorAllow {
-		return nil
-	}
-
-	crPayload := plan.decision
-	// Match the normalized decision to the stored request.
-	reqID := crPayload.Response.RequestID
-	if reqID == "" || reqID != plan.requestMeta.RequestID {
-		return nil
-	}
-	persistMode := func(mode string) error {
-		values := loadOptions(svc.Agents.Registry(), dbAgent.Options, dbAgent.AgentProvider)
-		previous := OptionMap{agent.OptionIDPermissionMode: values[agent.OptionIDPermissionMode]}
-		values[agent.OptionIDPermissionMode] = mode
-		_, err := svc.persistOptionChanges(dbAgent, previous, values, false)
-		return err
-	}
-
-	// Each provider supplies its own permission-mode values.
-	plugin := svc.Agents.Registry().Plugin(dbAgent.AgentProvider)
-	switch plan.resolution.PlanModeControl {
-	case agent.PlanModeControlEnter:
-		if enterMode := plugin.PlanModePermissionMode(agent.PlanModeControlEnter); enterMode != "" {
-			return persistMode(enterMode)
-		}
-	case agent.PlanModeControlExit:
-		// The mode that the plan decision states wins; otherwise the provider's own exit mode.
-		targetMode := resolveTargetMode(plan.settings.GetPermissionMode(), plugin.PlanModePermissionMode(agent.PlanModeControlExit))
-		if targetMode != "" {
-			if err := persistMode(targetMode); err != nil {
-				return err
-			}
-		}
-
-		// Remove the planModeToolUse entry so detectPlanModeFromToolResult
-		// does not override the mode we just set.
-		if plan.requestMeta.ToolUseID != "" {
-			svc.Output.planModeToolUse.Delete(plan.requestMeta.ToolUseID)
-		}
-
-	case agent.PlanModeControlNone, agent.PlanModeControlPrompt:
-		// These decisions do not change permission mode through this path.
-	}
-	return nil
+// decidesPlanMode reports whether the plan answers its own stored request with an
+// approval. Only such an answer can change the plan mode of the agent.
+func (plan controlResponsePlan) decidesPlanMode() bool {
+	reqID := plan.decision.Response.RequestID
+	return plan.requestMeta.Loaded && plan.hasDecision && plan.behavior() == contracts.ControlAnswerBehaviorAllow &&
+		reqID != "" && reqID == plan.requestMeta.RequestID
 }
 
-// resolveTargetMode uses the requested mode, or the provider default when no mode was supplied.
-func resolveTargetMode(permissionMode, defaultMode string) string {
-	if permissionMode != "" {
-		return permissionMode
+// storePlanMode stores mode as the permission mode of the agent. The caller holds the
+// lifecycle lock and validated the provider session of dbAgent.
+func (svc *Service) storePlanMode(dbAgent db.Agent, mode string) error {
+	if mode == "" {
+		return nil
 	}
-	return defaultMode
+	values := loadOptions(svc.Agents.Registry(), dbAgent.Options, dbAgent.AgentProvider)
+	previous := OptionMap{agent.OptionIDPermissionMode: values[agent.OptionIDPermissionMode]}
+	values[agent.OptionIDPermissionMode] = mode
+	_, err := svc.persistOptionChanges(dbAgent, previous, values, false)
+	return err
 }
 
 // controlFeedback is the feedback of decision: the reason of a refused

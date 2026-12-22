@@ -51,11 +51,12 @@ export interface KeyPinConfirmState {
 /**
  * Where a new agent or terminal starts.
  *
- * Both fields are optional and travel together in practice: an EMPTY target
- * means "follow the current tab context", which is what the tab bar's own
+ * `workerId` and `workingDir` are optional and travel together in practice: an
+ * EMPTY target means "follow the active tab", which is what the tab bar's own
  * new-tab actions and the keyboard shortcuts want. The branch context menu
- * fills both in from the branch it acts on, so the dialog opens on that
- * checkout rather than on whatever tab happens to be focused.
+ * fills both in from the branch it acts on, so the launcher opens on that
+ * checkout rather than on whatever tab happens to be focused. See
+ * `resolveLaunchContext` for the complete rule.
  */
 export interface NewTabTarget {
   provider?: import('~/generated/proto/leapmux/v1/agent_pb').AgentProvider | undefined
@@ -115,7 +116,7 @@ export interface WorkspaceConfirmPayload {
 }
 
 /**
- * Open-time payload for the "Empty archive" confirm.
+ * Open-time payload for the "Empty Archive" confirm.
  *
  * The COUNT, not a workspace id: this is one prompt for the whole set. The
  * per-workspace confirm is suppressed deliberately -- `confirmDeleteWs` is a
@@ -196,7 +197,7 @@ interface AppShellDialogsProps {
   onSetGoal: (agentId: string, objective: string) => Promise<void>
   onUncertainDeletion: (repo: RepoRef, operationId: string) => void
   /**
-   * Called after a successful Change branch / non-worktree Delete
+   * Called after a successful Change Branch / non-worktree Delete
    * branch with the branch the working directory is now on. The
    * parent updates the repo-keyed git store with the new branch label and
    * refreshes diff stats for the affected repo.
@@ -290,7 +291,7 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
       <Show when={props.dialogs.confirmDeleteWs.value()} keyed>
         {state => (
           <ConfirmDialog
-            title="Delete workspace"
+            title="Delete Workspace"
             confirmLabel="Delete"
             danger
             onConfirm={() => {
@@ -302,7 +303,7 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
               props.dialogs.confirmDeleteWs.close()
             }}
           >
-            <p>Close all tabs the workspace owns when deletion commits. Running work stops. Worktrees stay on disk.</p>
+            <p>This closes every tab of the workspace, and running work stops. Worktrees stay on disk.</p>
           </ConfirmDialog>
         )}
       </Show>
@@ -310,7 +311,7 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
       <Show when={props.dialogs.confirmEmptyArchive.value()} keyed>
         {state => (
           <ConfirmDialog
-            title="Empty archive"
+            title="Empty Archive"
             confirmLabel="Delete All"
             danger
             onConfirm={() => {
@@ -338,7 +339,7 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
       <Show when={props.dialogs.confirmArchiveWs.value()} keyed>
         {state => (
           <ConfirmDialog
-            title="Archive workspace"
+            title="Archive Workspace"
             confirmLabel="Archive"
             onConfirm={() => {
               state.resolve(true)

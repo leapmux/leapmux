@@ -66,7 +66,14 @@ type layoutFixture struct {
 
 func newLayoutFixture(t *testing.T, auth layout.AuthChecker) *layoutFixture {
 	t.Helper()
-	st, err := sqlite.Open(":memory:", sqlitedb.Config{}, hubtestutil.TestKeystore(t))
+	return newLayoutFixtureAt(t, ":memory:", auth)
+}
+
+// newLayoutFixtureAt is newLayoutFixture with a chosen database path and extra
+// engine options, for a test that reads the database file or the log.
+func newLayoutFixtureAt(t *testing.T, dbPath string, auth layout.AuthChecker, opts ...layout.EngineOption) *layoutFixture {
+	t.Helper()
+	st, err := sqlite.Open(dbPath, sqlitedb.Config{}, hubtestutil.TestKeystore(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = st.Close() })
 	require.NoError(t, st.Migrator().Migrate(t.Context()))
@@ -112,7 +119,8 @@ func newLayoutFixture(t *testing.T, auth layout.AuthChecker) *layoutFixture {
 		now:         time.Date(2026, 12, 15, 10, 0, 0, 0, time.UTC),
 	}
 	t.Cleanup(f.broadcaster.Close)
-	f.engine = layout.NewEngine(st, f.broadcaster, auth, layout.WithClock(func() time.Time { return f.now }))
+	opts = append([]layout.EngineOption{layout.WithClock(func() time.Time { return f.now })}, opts...)
+	f.engine = layout.NewEngine(st, f.broadcaster, auth, opts...)
 	t.Cleanup(f.engine.Close)
 	return f
 }
@@ -984,7 +992,7 @@ func TestEngine_CommandsAndEdgeCases(t *testing.T) {
 		// Set parent, presentation, reorder.
 		dm := leapmuxv1.TabDisplayMode_TAB_DISPLAY_MODE_SOURCE
 		fvm := leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_UNIFIED_DIFF
-		diffBase := "HEAD"
+		diffBase := leapmuxv1.TabFileDiffBase_TAB_FILE_DIFF_BASE_HEAD_VS_STAGED
 		avm := leapmuxv1.TabArtifactViewMode_TAB_ARTIFACT_VIEW_MODE_DATA
 		resp := f.exec(t, "cli:layout",
 			env(1, "k-parent", &leapmuxv1.LayoutCommand{
@@ -1028,6 +1036,10 @@ func TestEngine_CommandsAndEdgeCases(t *testing.T) {
 		for i := range 4 {
 			require.NotNil(t, resp.GetResults()[i].GetCommitted(), "cmd %d", i)
 		}
+		fileRow, err := f.st.Layout().GetTab(ctx, f.owner, "c1")
+		require.NoError(t, err)
+		require.NotNil(t, fileRow.FileDiffBase)
+		assert.Equal(t, diffBase, *fileRow.FileDiffBase)
 
 		// Move artifact tab across workspaces updates artifact_viewer_lifetimes.workspace_id.
 		resp = f.exec(t, "cli:layout", env(5, "k-move-art", &leapmuxv1.LayoutCommand{
@@ -1609,7 +1621,7 @@ func TestEngine_PublishTabPresentationValidationAndPersistence(t *testing.T) {
 
 		dispMode := leapmuxv1.TabDisplayMode_TAB_DISPLAY_MODE_SPLIT
 		fileMode := leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_SPLIT_DIFF
-		diffBase := "HEAD~1"
+		diffBase := leapmuxv1.TabFileDiffBase_TAB_FILE_DIFF_BASE_HEAD_VS_STAGED
 		resFile, err := f.engine.PublishTab(ctx, f.owner, f.worker1, &leapmuxv1.TabPublication{
 			TabType:             leapmuxv1.TabType_TAB_TYPE_FILE,
 			InitiatingAuthority: &leapmuxv1.TabPublication_DirectClient{DirectClient: &emptypb.Empty{}},
@@ -1639,11 +1651,11 @@ func TestEngine_PublishTabPresentationValidationAndPersistence(t *testing.T) {
 		require.NotNil(t, fileRow.FileDiffBase)
 		assert.Equal(t, diffBase, *fileRow.FileDiffBase)
 
-		// Unspecified enum values and empty file_diff_base are stored as unset (nil).
+		// Unspecified enum values are stored as unset (nil).
 		unspecDM := leapmuxv1.TabDisplayMode_TAB_DISPLAY_MODE_UNSPECIFIED
 		unspecFVM := leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_UNSPECIFIED
 		unspecAVM := leapmuxv1.TabArtifactViewMode_TAB_ARTIFACT_VIEW_MODE_UNSPECIFIED
-		emptyBase := ""
+		unspecFDB := leapmuxv1.TabFileDiffBase_TAB_FILE_DIFF_BASE_UNSPECIFIED
 		resUnspec, err := f.engine.PublishTab(ctx, f.owner, f.worker1, &leapmuxv1.TabPublication{
 			TabType:             leapmuxv1.TabType_TAB_TYPE_ARTIFACT,
 			InitiatingAuthority: &leapmuxv1.TabPublication_DirectClient{DirectClient: &emptypb.Empty{}},
@@ -1658,7 +1670,7 @@ func TestEngine_PublishTabPresentationValidationAndPersistence(t *testing.T) {
 					DisplayMode:      &unspecDM,
 					FileViewMode:     &unspecFVM,
 					ArtifactViewMode: &unspecAVM,
-					FileDiffBase:     &emptyBase,
+					FileDiffBase:     &unspecFDB,
 				},
 			},
 		}, allowAll)
@@ -1684,7 +1696,60 @@ func TestEngine_PublishTabPresentationValidationAndPersistence(t *testing.T) {
 		assert.Equal(t, artMode, snapArt.GetArtifactViewMode())
 	})
 
-	t.Run("rejects out-of-range presentation enums and NUL file_diff_base with VALUE_DOMAIN", func(t *testing.T) {
+	t.Run("each window changes only the presentation registers that it sets", func(t *testing.T) {
+		t.Parallel()
+		f := newLayoutFixture(t, nil)
+		f.seedTab(t, f.ws1, f.ws1Root, f.worker1, leapmuxv1.TabType_TAB_TYPE_FILE, "file", "a", "")
+		set := func(clientID, key string, cmd *leapmuxv1.SetTabPresentationCommand) *leapmuxv1.LayoutCommandResult {
+			t.Helper()
+			cmd.Tab = &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_FILE, TabId: "file"}
+			return f.exec(t, clientID, env(1, key, &leapmuxv1.LayoutCommand{
+				Kind: &leapmuxv1.LayoutCommand_SetTabPresentation{SetTabPresentation: cmd},
+			})).GetResults()[0]
+		}
+		stored := func() (*leapmuxv1.TabFileViewMode, *leapmuxv1.TabFileDiffBase) {
+			t.Helper()
+			row, err := f.st.Layout().GetTab(ctx, f.owner, "file")
+			require.NoError(t, err)
+			return row.FileViewMode, row.FileDiffBase
+		}
+		working := leapmuxv1.TabFileDiffBase_TAB_FILE_DIFF_BASE_HEAD_VS_WORKING
+		staged := leapmuxv1.TabFileDiffBase_TAB_FILE_DIFF_BASE_HEAD_VS_STAGED
+		unified := leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_UNIFIED_DIFF
+
+		require.NotNil(t, set("one:layout", "base", &leapmuxv1.SetTabPresentationCommand{FileDiffBase: &staged}).GetCommitted())
+		require.NotNil(t, set("two:layout", "view", &leapmuxv1.SetTabPresentationCommand{FileViewMode: &unified}).GetCommitted())
+		view, base := stored()
+		assert.Equal(t, &unified, view)
+		assert.Equal(t, &staged, base, "the view mode of another window must keep the diff base")
+
+		// The last command wins for one register.
+		require.NotNil(t, set("three:layout", "base-2", &leapmuxv1.SetTabPresentationCommand{FileDiffBase: &working}).GetCommitted())
+		view, base = stored()
+		assert.Equal(t, &unified, view)
+		assert.Equal(t, &working, base)
+
+		// An unknown ordinal changes nothing.
+		rejected := set("four:layout", "base-3", &leapmuxv1.SetTabPresentationCommand{
+			FileViewMode: leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_HEAD.Enum(),
+			FileDiffBase: leapmuxv1.TabFileDiffBase(3).Enum(),
+		}).GetRejected()
+		require.NotNil(t, rejected)
+		assert.Equal(t, leapmuxv1.LayoutCommandRejectionReason_LAYOUT_COMMAND_REJECTION_REASON_VALUE_DOMAIN, rejected.GetReason())
+		view, base = stored()
+		assert.Equal(t, &unified, view)
+		assert.Equal(t, &working, base)
+
+		// UNSPECIFIED clears the register.
+		require.NotNil(t, set("five:layout", "base-4", &leapmuxv1.SetTabPresentationCommand{
+			FileDiffBase: leapmuxv1.TabFileDiffBase_TAB_FILE_DIFF_BASE_UNSPECIFIED.Enum(),
+		}).GetCommitted())
+		view, base = stored()
+		assert.Equal(t, &unified, view)
+		assert.Nil(t, base)
+	})
+
+	t.Run("rejects out-of-range presentation enums with VALUE_DOMAIN", func(t *testing.T) {
 		t.Parallel()
 		f := newLayoutFixture(t, nil)
 
@@ -1694,7 +1759,8 @@ func TestEngine_PublishTabPresentationValidationAndPersistence(t *testing.T) {
 		negFileView := leapmuxv1.TabFileViewMode(-1)
 		badArtView := leapmuxv1.TabArtifactViewMode(99)
 		negArtView := leapmuxv1.TabArtifactViewMode(-1)
-		nulDiffBase := "HEAD\x00bad"
+		badDiffBase := leapmuxv1.TabFileDiffBase(99)
+		negDiffBase := leapmuxv1.TabFileDiffBase(-1)
 
 		invalidCases := []struct {
 			name    string
@@ -1739,10 +1805,16 @@ func TestEngine_PublishTabPresentationValidationAndPersistence(t *testing.T) {
 				pres:    &leapmuxv1.TabPresentation{ArtifactViewMode: &negArtView},
 			},
 			{
-				name:    "file_diff_base with NUL",
-				tabID:   "bad-fdb-nul",
+				name:    "file_diff_base above range",
+				tabID:   "bad-fdb-hi",
 				tabType: leapmuxv1.TabType_TAB_TYPE_FILE,
-				pres:    &leapmuxv1.TabPresentation{FileDiffBase: &nulDiffBase},
+				pres:    &leapmuxv1.TabPresentation{FileDiffBase: &badDiffBase},
+			},
+			{
+				name:    "file_diff_base negative",
+				tabID:   "bad-fdb-neg",
+				tabType: leapmuxv1.TabType_TAB_TYPE_FILE,
+				pres:    &leapmuxv1.TabPresentation{FileDiffBase: &negDiffBase},
 			},
 		}
 

@@ -156,6 +156,30 @@ export function newestReleases(releases) {
 }
 
 /**
+ * Every release of a channel that is still on GitHub, newest first, as described releases. The installer can install
+ * each of them by its tag. An incomplete release is left out, with its reason in `skipped`: the newest release of a
+ * channel must be complete (see newestReleases), but an old one that somebody edited must not stop the site.
+ */
+export function installableReleases(releases) {
+  const described = []
+  const skipped = []
+  for (const release of releases.filter(releaseChannel)) {
+    try {
+      described.push(describeRelease(release))
+    }
+    catch (error) {
+      skipped.push(error.message)
+    }
+  }
+  return {
+    releases: described.toSorted((a, b) => Date.parse(b.published_at) - Date.parse(a.published_at) || (a.tag < b.tag
+      ? 1
+      : -1)),
+    skipped,
+  }
+}
+
+/**
  * Read the release list of the repository through the GitHub REST API. `token`
  * is a GitHub token, or ANONYMOUS of github-json.mjs for a read that may run
  * without a credential.

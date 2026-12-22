@@ -215,7 +215,7 @@ describe('LocalStopConfirmHost', () => {
 
     const cancelled = confirmDesktopSwitchMode()
     const cancelDialog = await screen.findByTestId('local-stop-confirm-dialog')
-    expect(within(cancelDialog).getByRole('heading', { name: 'Switch mode' })).toBeInTheDocument()
+    expect(within(cancelDialog).getByRole('heading', { name: 'Switch Mode' })).toBeInTheDocument()
     fireEvent.click(screen.getByTestId('local-stop-confirm-cancel'))
     await expect(cancelled).resolves.toBeNull()
     expect(screen.queryByTestId('local-stop-confirm-dialog')).toBeNull()
@@ -246,7 +246,7 @@ describe('LocalStopConfirmHost', () => {
     // (1) stop-worker prompt superseded by quit event resolves false.
     const stopPromise = requestStopLocalWorkerConfirm()
     const stopDialog = await screen.findByTestId('local-stop-confirm-dialog')
-    expect(within(stopDialog).getByRole('heading', { name: 'Stop local worker' })).toBeInTheDocument()
+    expect(within(stopDialog).getByRole('heading', { name: 'Stop Local Worker' })).toBeInTheDocument()
 
     emitQuitEvent({ promptId: 81, busyWork: BUSY_WORK })
     await expect(stopPromise).resolves.toBe(false)
@@ -257,7 +257,7 @@ describe('LocalStopConfirmHost', () => {
     // (2) logout prompt superseded by quit event resolves false.
     const logoutPromise = requestLogoutConfirm()
     const logoutDialog = await screen.findByTestId('local-stop-confirm-dialog')
-    expect(within(logoutDialog).getByRole('heading', { name: 'Sign out' })).toBeInTheDocument()
+    expect(within(logoutDialog).getByRole('heading', { name: 'Sign Out' })).toBeInTheDocument()
 
     emitQuitEvent({ promptId: 82, busyWork: BUSY_WORK })
     await expect(logoutPromise).resolves.toBe(false)

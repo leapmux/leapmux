@@ -62,6 +62,9 @@ type userTestEnv struct {
 	webauthnSessions *hubwebauthn.SessionStore
 	deviceAuths      *service.MemoryDeviceAuthorizationStore
 	lifecycle        *auth.CredentialLifecycleEffects
+	// revocations records which live connections the service told the hub to
+	// close.
+	revocations *recordingCredentialCloser
 }
 
 // bearerFor mints a working API credential for the env's user and returns
@@ -196,7 +199,8 @@ func setupUserTestOver(t *testing.T, wrap func(store.Store) store.Store) *userTe
 	require.NoError(t, settings.KeyPublicURL.Set(context.Background(), set, "http://localhost:4327"))
 	webauthnSessions := hubwebauthn.NewSessionStore()
 	deviceAuths := service.NewMemoryDeviceAuthorizationStore()
-	lifecycle := auth.NewCredentialLifecycleEffects(contexts, nil, nil,
+	revocations := &recordingCredentialCloser{}
+	lifecycle := auth.NewCredentialLifecycleEffects(contexts, revocations, nil,
 		auth.WithUserRevokedObserver(func(userID string, gen int64) {
 			if uid, ok := userid.New(userID); ok {
 				webauthnSessions.DeleteByUserBeforeGeneration(uid, gen)
@@ -260,6 +264,7 @@ func setupUserTestOver(t *testing.T, wrap func(store.Store) store.Store) *userTe
 		webauthnSessions: webauthnSessions,
 		deviceAuths:      deviceAuths,
 		lifecycle:        lifecycle,
+		revocations:      revocations,
 	}
 }
 

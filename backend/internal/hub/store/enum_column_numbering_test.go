@@ -138,6 +138,12 @@ func enumRangeColumns(t *testing.T) []enumRangeColumn {
 			checks:       []string{"CHECK (file_view_mode BETWEEN 1 AND 5)"},
 		},
 		{
+			column:       "layout_tabs.file_diff_base",
+			lastOrdinal:  int32(leapmuxv1.TabFileDiffBase_TAB_FILE_DIFF_BASE_HEAD_VS_STAGED),
+			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.TabFileDiffBase_name),
+			checks:       []string{"CHECK (file_diff_base BETWEEN 1 AND 2)"},
+		},
+		{
 			column:       "layout_tabs.artifact_view_mode",
 			lastOrdinal:  int32(leapmuxv1.TabArtifactViewMode_TAB_ARTIFACT_VIEW_MODE_COMPARE),
 			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.TabArtifactViewMode_name),

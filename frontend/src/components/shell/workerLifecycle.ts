@@ -184,7 +184,7 @@ export function lifecycleAvailability(info: Pick<GetWorkerSystemInfoResponse, 'l
       }
     case Kind.DESKTOP:
       return {
-        restart: 'Restart Desktop to replace this Worker.',
+        restart: 'Restart LeapMux Desktop to replace this Worker.',
         stop: local
           ? supported(Action.STOP)
           : 'Stop this Worker on its own device.',

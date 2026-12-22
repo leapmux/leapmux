@@ -26,7 +26,7 @@ func newAuthCommand() *cobra.Command {
 	listCmd := cli.NewLeaf(cli.Leaf{
 		Use:     "list",
 		Aliases: []string{"ls"},
-		Short:   "List the hubs that this machine holds a credential for",
+		Short:   "List the Hubs that this machine holds a credential for",
 		Examples: []cli.Example{
 			{Command: "leapmux auth list"},
 		},
@@ -38,7 +38,7 @@ func newAuthCommand() *cobra.Command {
 		Use:              "use <hub>",
 		Mutates:          true,
 		QuietUnsupported: true,
-		Short:            "Choose the hub that a command uses without --hub",
+		Short:            "Choose the Hub that a command uses without --hub",
 		Examples: []cli.Example{
 			{Command: "leapmux auth use https://hub.example.com"},
 		},
@@ -47,12 +47,12 @@ func newAuthCommand() *cobra.Command {
 	})
 	cli.MarkLocalOnly(useCmd)
 
-	return cli.Group("auth", "Sign this CLI in to a hub, and manage its credentials",
+	return cli.Group("auth", "Sign this CLI in to a Hub, and manage its credentials",
 		cli.NewLeaf(cli.Leaf{
 			Use:              "login",
 			Mutates:          true,
 			QuietUnsupported: true,
-			Short:            "Sign this CLI in to a hub through a browser, or save an API token",
+			Short:            "Sign this CLI in to a Hub through a browser, or save an API token",
 			Next: []string{
 				"leapmux whoami",
 				"leapmux tree",
@@ -76,13 +76,13 @@ func newAuthCommand() *cobra.Command {
 				fs.String("device-name", "", "a label for this credential; the account's list of connected apps shows it (default: <user>@<host> of this machine)")
 				fs.Bool("device-code", false, "sign in with a code that you enter on any device with a browser (for SSH and containers)")
 				fs.String("scope", "", `permissions to ask for, separated by spaces or commas, such as "file:read git:read" (omitting this flag excludes admin:* and worker:setup)`)
-				fs.Bool("with-token", false, "read an API token from standard input and save it, instead of signing in through a browser")
+				fs.Bool("with-token", false, "read an API token from standard input and save it, instead of signing in through a browser; the CLI does not renew this token")
 			},
 			Run: runAuthLogin,
 		}),
 		cli.NewLeaf(cli.Leaf{
 			Use:              "logout",
-			Short:            "Revoke this CLI's credential for a hub and delete it",
+			Short:            "Revoke this CLI's credential for a Hub and delete it",
 			Mutates:          true,
 			Destructive:      true,
 			QuietUnsupported: true,
@@ -96,7 +96,7 @@ func newAuthCommand() *cobra.Command {
 		cli.NewLeaf(cli.Leaf{
 			Use:              "status",
 			QuietUnsupported: true,
-			Short:            "Show the user, the expiry and the permissions of the hub's credential",
+			Short:            "Show the user, the expiry and the permissions of the Hub's credential",
 			Examples: []cli.Example{
 				{Command: "leapmux auth status"},
 			},
@@ -104,15 +104,17 @@ func newAuthCommand() *cobra.Command {
 		}),
 		cli.NewLeaf(cli.Leaf{
 			Use:   "credentials",
-			Short: "List every credential that can reach your account on the hub",
+			Short: "List every credential that can reach your account on the Hub",
 			Examples: []cli.Example{
 				{Command: "leapmux auth credentials"},
 			},
 			Run: runAuthCredentials,
 		}),
+		newAuthSessions(),
+		newAuthRevokeSession(),
 		cli.NewLeaf(cli.Leaf{
 			Use:     "change-password",
-			Short:   "Change your account password on the hub (prompts securely when --password is omitted)",
+			Short:   "Change your account password on the Hub (prompts securely when --password is omitted)",
 			Mutates: true,
 			Examples: []cli.Example{
 				{Comment: "Prompt for the new password interactively.", Command: "leapmux auth change-password"},
@@ -223,14 +225,14 @@ func runAuthLogout(inv *cli.Invocation) (any, error) {
 	switch {
 	case loadErr == nil:
 		if revokeErr := revokeBearer(inv.Context, nil, hub, creds.AccessToken, creds.ClientIDOrBuiltIn()); revokeErr != nil {
-			out.Warning = "this CLI could not revoke the credential on the hub (" + revokeErr.Error() +
+			out.Warning = "this CLI could not revoke the credential on the Hub (" + revokeErr.Error() +
 				"); it is gone from this machine, so " + disconnectInPreferences
 		}
 	case errors.Is(loadErr, control.ErrNotLoggedIn):
 		// Nothing to revoke on the hub.
 	default:
 		out.Warning = fmt.Sprintf(
-			"the stored credential file could not be read (%v), so this CLI could not revoke its grant on the hub; it is gone from this machine, so %s",
+			"the stored credential file could not be read (%v), so this CLI could not revoke its grant on the Hub; it is gone from this machine, so %s",
 			loadErr, disconnectInPreferences,
 		)
 	}
@@ -291,13 +293,13 @@ func runAuthList(*cli.Invocation) (any, error) {
 func validateDefaultHub(raw string) (string, error) {
 	canonical := control.CanonicalHubURL(raw)
 	if canonical == "" {
-		return "", cli.Usagef("hub URL is empty")
+		return "", cli.Usagef("Hub URL is empty")
 	}
 	if locallisten.IsLocal(canonical) {
 		return canonical, nil
 	}
 	if _, err := control.HubHost(canonical); err != nil {
-		return "", cli.Usagef("invalid hub URL %q: %v", raw, err)
+		return "", cli.Usagef("invalid Hub URL %q: %v", raw, err)
 	}
 	creds, err := control.LoadCredentials(canonical)
 	if err != nil {
@@ -561,16 +563,16 @@ var hubCheckTimeout = 5 * time.Second
 // hubUnconfirmedTail states, on every local-answer fallback, that the fields
 // the command printed are the file's, not the hub's. Both fallback warnings
 // end with it, so the two wordings cannot drift apart.
-const hubUnconfirmedTail = "the fields above are this machine's credential file, not the hub's answer"
+const hubUnconfirmedTail = "the fields above are this machine's credential file, not the Hub's answer"
 
 // hubUnconfirmedWarning states, on the unreachable fallback, exactly what
 // was not verified. One string, because `auth status` and `whoami` answer
 // the same question and must not word it differently.
-const hubUnconfirmedWarning = "the hub could not be reached to confirm this; " + hubUnconfirmedTail
+const hubUnconfirmedWarning = "the Hub could not be reached to confirm this; " + hubUnconfirmedTail
 
 // localHubUnreachableWarning states why an anonymous local-IPC session check
 // could not confirm the session.
-const localHubUnreachableWarning = "the local hub could not be reached to confirm this session"
+const localHubUnreachableWarning = "the local Hub could not be reached to confirm this session"
 
 // hubSessionCheck holds the non-error result of checkHubSession.
 type hubSessionCheck struct {
@@ -595,12 +597,12 @@ func checkHubSession(ctx context.Context, c *control.HubClient) (hubSessionCheck
 	case callErr == nil:
 		return hubSessionCheck{Report: me.GetSessionReport()}, nil
 	case hubRefusedCredential(callErr):
-		return hubSessionCheck{}, cli.Wrap(cli.CodeNotLoggedIn, stripHubHintError(callErr), "the hub refused this credential").
+		return hubSessionCheck{}, cli.Wrap(cli.CodeNotLoggedIn, stripHubHintError(callErr), "the Hub refused this credential").
 			WithHint(`run "%s" to sign in again`, authLoginCommand(c.HubURL))
 	case connect.CodeOf(callErr) == connect.CodePermissionDenied:
 		return hubSessionCheck{
 			Fallback: true,
-			Warning:  "this credential lacks the account:read permission, so the hub could not confirm it; " + hubUnconfirmedTail,
+			Warning:  "this credential lacks the account:read permission, so the Hub could not confirm it; " + hubUnconfirmedTail,
 		}, nil
 	case hubUnreachable(callErr):
 		return hubSessionCheck{

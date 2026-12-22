@@ -1,0 +1,291 @@
+# Facts about one agent that a user needs and that no row of the feature matrix
+# holds. The key is the provider ID of the feature matrix
+# (frontend/tests/e2e/feature-matrix/checklist.json).
+#
+# Each agent has the entry `permissions`, which states how a new agent starts:
+#
+#   starts_in  The words after "A new agent starts in": the mode, and the setting
+#              that decides when the agent asks, when that is not the mode. `none`
+#              for an agent without a mode.
+#   does       What the agent does without a question, and when it asks. Full
+#              sentences, because the agent page puts them after "starts in".
+#   more       Facts for the page of the agent only.
+#
+# `starts_in` and `does` are the source of two texts: the table of
+# /docs/agents/permissions/ (the agent-start-modes shortcode), and the item
+# "Permissions" in the section "Good to know" of the agent page (/agents/<id>/).
+# _partials/agent-start-modes.html fails the build when an agent of the matrix
+# has no entry, or an entry without one of the two.
+#
+# `notes` is a list of the other facts, which _partials/agent-page-body.html adds
+# to "Good to know". A note has a title, which says what the note is about, and a
+# text, which is one paragraph of Markdown without a table. The build fails when
+# a key belongs to no agent, and when a note has no title or no text.
+#
+# A fact that belongs to a feature of the matrix goes into the user note of its
+# cell in checklist.json, not here. A mode name is the name that the app shows:
+# the registration of the provider in
+# backend/internal/worker/agent/providers/<provider>/ holds it.
+claude-code:
+  permissions:
+    starts_in: '**Auto Mode**'
+    does: >-
+      A safety check approves the actions that it finds safe. The agent asks you about the others.
+    more: >-
+      When Claude Code cannot use this mode, for example because your account does not offer it, the agent
+      starts in **Default** and asks before a risky action. **Smart permissions** selects **Auto Mode**, and
+      **Bypass permissions** selects **Bypass Permissions**.
+  notes:
+    - title: Effort
+      text: >-
+        A new agent uses the `effortLevel` of your Claude Code settings files, such as
+        `~/.claude/settings.json`. A level that you choose in LeapMux applies to that agent only.
+    - title: Updates
+      text: >-
+        LeapMux turns off the automatic updater of Claude Code in the agents that it starts. Update Claude
+        Code yourself at a time when no agent works.
+
+codex:
+  permissions:
+    starts_in: '**Default**, with **Approval Policy** set to **Ask for Approval**'
+    does: >-
+      It changes files and runs commands in the folder. It asks before it uses the network or changes a file
+      outside the folder.
+    more: >-
+      **Smart permissions** selects **Approve for Me**. **Bypass permissions** selects **Never Ask** with
+      **Full Access**. To leave it, change two settings back: set **Approval Policy** to **Ask for
+      Approval**, and **Permissions** to **Workspace**.
+  notes:
+    - title: A denied action
+      text: >-
+        With **Approve for Me**, a reviewer agent can deny an action. Click **Approve** on the row of that
+        action to record your approval in the conversation. This does not run the action. Codex reads your
+        approval with its next model request, and it can use the approval more than once.
+    - title: Sign-in
+      text: >-
+        When Codex needs a new sign-in, sign in on the machine that runs the agent. Then click **Recover
+        Login** above the composer. See [Recover a login](/docs/agents/input-queue/#recover-a-login).
+
+antigravity-cli:
+  permissions:
+    starts_in: '**Default**'
+    does: >-
+      It reads files in the folder. It asks before it changes a file or runs a command.
+    more: >-
+      **Smart permissions** selects **Auto**, and **Bypass permissions** selects **Bypass**. LeapMux offers
+      **Auto** only when your account has this mode, the terminal sandbox of Antigravity works on the
+      machine, and the `toolPermission` value of your Antigravity settings does not override it.
+  notes:
+    - title: A change of the mode
+      text: >-
+        A new permission mode applies to your next message. To stop work that already runs in **Auto**,
+        interrupt the turn.
+    - title: Swarm
+      text: >-
+        Turn on the **Swarm** setting to let Antigravity use its swarm skill for each new message outside
+        Plan mode. While the setting is off, type `/swarm` to use the skill for one message. LeapMux shows
+        the setting when your version of Antigravity has this skill.
+
+opencode:
+  permissions:
+    starts_in: '**Build**, with **Permissions** set to **OpenCode Rules**'
+    does: >-
+      It follows the permission rules of your OpenCode configuration. Without rules of your own, it changes
+      files and runs commands without a question.
+    more: >-
+      To be asked, set **Permissions** to **Ask Before Changes**. OpenCode then asks before it changes a file,
+      runs a command, or uses an MCP tool. Your own rules for single files, commands, and tools still apply,
+      and so does each rule that denies an action. A rule that allows every file change or every command does
+      not apply. When you allow a file change for the **Project**, OpenCode saves your approval and does not
+      ask before the next file changes in this project. The [permissions page of
+      OpenCode](https://opencode.ai/docs/permissions/) shows how to write rules. **Bypass permissions**
+      selects **Auto-approve**, which answers the requests of your rules for you. OpenCode has no mode for
+      **Smart permissions**. When your configuration sets another default agent, a session starts with that
+      one and not with **Build**.
+  notes:
+    - title: A saved secret
+      text: >-
+        When OpenCode already saved a secret but still waits for your reply, LeapMux shows **Confirm saved
+        secret**. Choose **Approve** to send the reply again without typing the secret. When you reject or
+        cancel, the secret stays in OpenCode. To remove it, open **Stored Secrets…** in the **+** menu of
+        the composer.
+    - title: Updates
+      text: >-
+        LeapMux turns off the automatic updater of OpenCode in the agents that it starts. Update OpenCode
+        yourself at a time when no agent works.
+
+github-copilot:
+  permissions:
+    starts_in: '**Agent**, with **Permissions** set to **Assisted**'
+    does: >-
+      A safety check approves the actions that it finds safe. The agent asks you about the others.
+    more: >-
+      When the Copilot CLI refuses **Assisted**, the agent starts with **Manual** and asks before each tool
+      call. **Smart permissions** selects **Assisted**, and **Bypass permissions** selects **Allow All**.
+  notes:
+    - title: Fleet
+      text: >-
+        Turn on the **Fleet** setting to send each new turn as a fleet request. Copilot then starts several
+        subagents that work at the same time.
+    - title: Updates
+      text: >-
+        LeapMux turns off the automatic updater of the Copilot CLI in the agents that it starts. Update it
+        yourself at a time when no agent works.
+
+pi:
+  permissions:
+    starts_in: none
+    does: >-
+      It runs commands and changes files, and it never asks.
+    more: >-
+      Use it only in a project and with a task that you trust.
+  notes:
+    - title: Effort
+      text: >-
+        The setting is called **Thinking Level**. **Auto** selects the built-in level of Pi, Medium, and not
+        the level of your Pi settings.
+
+deepseek-harness:
+  permissions:
+    starts_in: '**Act**, with **Permissions** set to **Workspace write**'
+    does: >-
+      It changes files in the folder. It asks before it gets wider access.
+    more: >-
+      **Smart permissions** selects **Auto review**, and **Bypass permissions** selects **Full access**.
+
+hermes:
+  permissions:
+    starts_in: '**Ask**'
+    does: >-
+      It follows the approval mode of your Hermes profile.
+    more: >-
+      **Bypass permissions** selects **YOLO**, which runs every command of this session. The smart approval
+      mode of Hermes is a setting of the whole profile, so LeapMux offers no **Smart permissions**.
+  notes:
+    - title: One gateway for all chats
+      text: >-
+        One Hermes gateway serves every chat of your profile, also the chats outside LeapMux. When you close
+        a tab, LeapMux stops the turn, the background commands, and the subagents of that chat. The gateway
+        keeps running.
+    - title: Restart
+      text: >-
+        A Hermes tab has no restart of its own, because all tabs use the same gateway. The owner of the
+        machine can restart the gateway. This affects every chat that the gateway serves, also outside
+        LeapMux. See [Restart the Hermes Gateway](/docs/agents/hermes-gateway/).
+    - title: Turns from elsewhere
+      text: >-
+        Another Hermes client can use the same chat. LeapMux then shows its messages and its turns in the
+        tab.
+
+oh-my-pi:
+  permissions:
+    starts_in: '**Write**'
+    does: >-
+      It changes files. It asks before it runs a command, a script, or a subagent.
+    more: >-
+      In your own terminal, Oh My Pi starts in **Yolo**, which asks nothing. **Bypass permissions** selects
+      **Yolo**. Oh My Pi has no mode for **Smart permissions**.
+  notes:
+    - title: Effort
+      text: >-
+        The setting is called **Thinking Level**. **Auto** is the automatic level of Oh My Pi. Before each
+        message, Oh My Pi asks a model how hard the task is, and it selects the level from the answer.
+
+grok-build:
+  permissions:
+    starts_in: '**Agent**, with **Approvals** set to **Ask**'
+    does: >-
+      It asks before each action that needs a permission.
+    more: >-
+      **Smart permissions** selects **Auto**, in which a classifier model approves safe calls. **Bypass
+      permissions** selects **Always Approve**.
+  notes:
+    - title: Trust
+      text: >-
+        Grok Build loads the instructions, the MCP servers, and the hooks of a repository only when you
+        trust it. LeapMux shows this question with the answers **Trust this workspace** and **Do not
+        trust**.
+    - title: Updates
+      text: >-
+        LeapMux turns off the automatic updater of Grok Build in the agents that it starts. Update Grok
+        Build yourself at a time when no agent works.
+
+devin:
+  permissions:
+    starts_in: '**Code**'
+    does: >-
+      It changes files in the folder. It asks before it runs a command or changes a file outside the folder.
+    more: >-
+      **Smart permissions** selects **Smart**, and **Bypass permissions** selects **Bypass Permissions**.
+  notes:
+    - title: Scripted Tools
+      text: >-
+        Turn on the **Scripted Tools** setting to let the model write scripts that call the other tools of
+        Devin. Devin runs these scripts only with **Bypass Permissions**. A change of this setting restarts
+        the agent and stops the turn that runs.
+
+zcode:
+  permissions:
+    starts_in: '**Build**'
+    does: >-
+      It changes files and runs commands. It asks before a risky action.
+    more: >-
+      **Bypass permissions** selects **Yolo**. ZCode has no mode for **Smart permissions**.
+  notes:
+    - title: Installation
+      text: >-
+        LeapMux starts the `zcode` command when it is on your `PATH`. Without this command, LeapMux uses the
+        ZCode desktop app. When the app is in a place that LeapMux does not know, set `LEAPMUX_ZCODE_SCRIPT`
+        to the path of its `zcode.cjs` file. Set `LEAPMUX_ZCODE_NODE` to the path of a Node program with the
+        `node:sqlite` module only when LeapMux finds no program that can run the file. LeapMux reads both
+        variables from its own environment, so set them for the process or for the
+        [service](/docs/self-hosting/services/) that runs LeapMux.
+    - title: Sign-in
+      text: >-
+        Sign in with the ZCode desktop app on the machine that runs the agent. LeapMux reads this sign-in
+        and never changes it. On macOS, LeapMux asks you before it reads the key from the Keychain. Click
+        **Proceed**, and then **Always Allow** in the window of macOS. That window opens on the Mac that runs
+        the agent, and it shows `security` as the program that asks.
+
+muse-code:
+  permissions:
+    starts_in: '**On request**'
+    does: >-
+      It asks when the rules of Muse Code require your approval.
+    more: >-
+      **Smart permissions** selects **Auto-review**, and **Bypass permissions** selects **Bypass**.
+  notes:
+    - title: Updates
+      text: >-
+        LeapMux turns off the automatic updater of Muse Code in the agents that it starts. Update Muse Code
+        yourself at a time when no agent works.
+
+command-code:
+  permissions:
+    starts_in: '**Default**'
+    does: >-
+      It reads files. It refuses each file change, and each command that needs a permission, because it
+      cannot ask you.
+    more: >-
+      Choose **Bypass permissions** to let it work on files. It then runs every tool without a question, so
+      use it only for a task and a folder that you trust. Command Code has no mode for **Smart
+      permissions**.
+  notes:
+    - title: Updates
+      text: >-
+        LeapMux turns off the automatic updater of Command Code in the agents that it starts. Update Command
+        Code yourself at a time when no agent works.
+
+qoder-cli:
+  permissions:
+    starts_in: '**Default**'
+    does: >-
+      It runs commands that only read. It asks before it writes a file, and before each other action that
+      the rules of Qoder CLI do not allow.
+    more: >-
+      **Smart permissions** selects **Auto**, and **Bypass permissions** selects **Bypass Permissions**.
+  notes:
+    - title: Plan mode
+      text: >-
+        Select **Plan** in the status bar below the composer. The key `Shift+Tab` does not switch Plan mode
+        for Qoder CLI.

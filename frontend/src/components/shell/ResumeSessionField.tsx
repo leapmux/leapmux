@@ -157,7 +157,7 @@ export const ResumeSessionField: Component<ResumeSessionFieldProps> = (props) =>
                 props.state.setValue('')
                 setTyping(false)
               }}
-              title="Pick from the session list"
+              title="Pick from the Session List"
               data-testid="session-field-pick-from-list"
             />
           </Show>
@@ -165,7 +165,7 @@ export const ResumeSessionField: Component<ResumeSessionFieldProps> = (props) =>
             onClick={() => void refresh()}
             loading={loading()}
             disabled={source() === null}
-            title="Refresh sessions"
+            title="Refresh Sessions"
             data-testid="session-field-refresh"
           />
         </>

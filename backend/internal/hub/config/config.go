@@ -604,13 +604,13 @@ func boolFlag(name, koanfKey, category, usage string, def bool) flagDef {
 // durationFlag registers a duration, not an int of seconds. The flag then takes
 // the same spellings that the config file and the environment variable take,
 // and the seconds count that the key carried before keeps working as the
-// bare-number form. usage gains the syntax, so --help states it at each flag.
+// bare-number form. usage gains an example, so --help shows it at each flag.
 func durationFlag(name, koanfKey, category, usage string, def time.Duration) flagDef {
 	return flagDef{
 		name:     name,
 		koanfKey: koanfKey,
 		category: category,
-		usage:    usage + "; " + internalconfig.UnitSyntax,
+		usage:    usage + ", " + internalconfig.FlagExample,
 		value:    def,
 	}
 }
@@ -801,7 +801,7 @@ func NewFlags(opts LoadOptions) *Flags {
 	}
 
 	allFlags := []flagDef{
-		strSliceFlag("listen", "listen", "Server options", "listen address, a TCP address (':4327', '127.0.0.1:4327') or a local IPC URL ('unix:<path>', 'npipe:<name>'). The list is the bind set, and at least one local IPC address is always bound: the platform's local IPC URL is added when the list specifies none, so that leapmux keeps the access that socket carries. LEAPMUX_HUB_LISTEN takes the same addresses comma-delimited", nil),
+		strSliceFlag("listen", "listen", "Server options", "address that the Hub listens on, in place of the default: a TCP address (':4327', '127.0.0.1:4327') or a local socket ('unix:<path>', 'npipe:<name>'). Without a local socket in the list, the Hub also listens on its default one, which the leapmux command uses. LEAPMUX_HUB_LISTEN takes the same addresses, separated by commas", nil),
 		strFlag("data-dir", "data_dir", "Server options", "data directory, which LEAPMUX_HUB_DATA_DIR and data_dir of the config file also set; a relative path is relative to the directory of the config file", dataDir),
 		strFlag("encryption-key-path", "encryption_key_path", "Server options", "path to encryption key ring file (default: {data_dir}/encryption.key)", ""),
 		strFlag("dev-frontend", "dev_frontend", "Server options", "frontend dev server URL for local development reverse proxy", ""),
@@ -937,6 +937,30 @@ func (f *Flags) SelectDataDirectory(fs *pflag.FlagSet) (string, error) {
 		return "", err
 	}
 	return internalconfig.SelectDataDirectory(k, configPath, f.defaultDataDir)
+}
+
+// SelectStorage resolves the settings that select the database and the key file
+// of an instance, without decoding its runtime settings. The result holds only
+// DataDir, EncryptionKeyPath, and Storage, so an invalid value of another
+// setting, such as listen, does not stop a caller that repairs the instance.
+func (f *Flags) SelectStorage(fs *pflag.FlagSet) (*Config, error) {
+	k, configPath, err := f.loadSources(fs)
+	if err != nil {
+		return nil, err
+	}
+	var selection struct {
+		DataDir           string        `koanf:"data_dir"`
+		EncryptionKeyPath string        `koanf:"encryption_key_path"`
+		Storage           StorageConfig `koanf:"storage"`
+	}
+	if err := internalconfig.Unmarshal(k, &selection); err != nil {
+		return nil, fmt.Errorf("unmarshal config: %w", err)
+	}
+	return &Config{
+		DataDir:           internalconfig.ResolveDataDir(selection.DataDir, configPath, f.defaultDataDir),
+		EncryptionKeyPath: selection.EncryptionKeyPath,
+		Storage:           selection.Storage,
+	}, nil
 }
 
 // SelectExtraString resolves one extra launch option without decoding the

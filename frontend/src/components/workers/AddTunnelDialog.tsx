@@ -219,7 +219,7 @@ export const AddTunnelDialog: Component<AddTunnelDialogProps> = (props) => {
   })
 
   return (
-    <Dialog title="Add tunnel" busy={submitting.loading()} data-testid="add-tunnel-dialog" onClose={() => props.onClose()}>
+    <Dialog title="Add Tunnel" busy={submitting.loading()} data-testid="add-tunnel-dialog" onClose={() => props.onClose()}>
       <form onSubmit={handleSubmit}>
         <section>
           <div class={styles.typeSelector}>
@@ -324,7 +324,7 @@ export const AddTunnelDialog: Component<AddTunnelDialogProps> = (props) => {
 
           <Show when={trust().kind === 'needsFirstContact' && submissionError() === null}>
             <Alert variant="warning" class={styles.trustNotice}>
-              The saved Worker key was removed. Establish trust again before creating this tunnel.
+              The saved Worker key was removed. Trust the Worker again before you create this tunnel.
             </Alert>
           </Show>
 
@@ -343,7 +343,7 @@ export const AddTunnelDialog: Component<AddTunnelDialogProps> = (props) => {
               <button type="submit" disabled={isDisabled()} data-testid="tunnel-create">
                 <Show when={submitting.loading()}><Spinner /></Show>
                 {submitting.loading()
-                  ? 'Creating...'
+                  ? 'Creating…'
                   : 'Create'}
               </button>
             )}
@@ -358,7 +358,7 @@ export const AddTunnelDialog: Component<AddTunnelDialogProps> = (props) => {
             >
               <Show when={verifying()}><Spinner /></Show>
               {trust().kind === 'needsFirstContact'
-                ? 'Trust Worker on First Contact'
+                ? 'Trust This Worker'
                 : 'Verify Worker Key'}
             </button>
           </Show>

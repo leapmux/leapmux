@@ -20,7 +20,7 @@ async function setToolImageContent(page: Page, html: string): Promise<void> {
 }
 
 async function renderToolImages(page: Page, layout: ToolLayout, name: string, image: string, includeResultImage: boolean, hiddenNamedImage = false): Promise<void> {
-  const picture = `<button aria-label="Open image"><img alt="Tool picture" width="10" height="10" src="data:image/png;base64,${image}"></button>`
+  const picture = `<button aria-label="Open Image"><img alt="Tool picture" width="10" height="10" src="data:image/png;base64,${image}"></button>`
   const unrelated = `<div data-testid="message-bubble" data-tool-call-id="other-call" data-tool-row-role="result" data-tool-status="completed" data-message-seq="1"><span>Unrelated result</span>${picture}</div>`
   const resultPicture = includeResultImage ? picture : ''
   const named = layout === 'mcp'
@@ -52,7 +52,7 @@ async function renderToolResultInAnotherTile(page: Page, name: string, image: st
     </div>
     <div data-testid="chat-container" data-test-tile="unrelated">
       <main data-chat-scroll-container="true">
-        <div data-testid="message-bubble" data-tool-call-id="shared-call" data-tool-row-role="result" data-tool-status="completed" data-message-seq="2"><span>Another agent's result</span><button aria-label="Open image"><img alt="Other tile's picture" width="10" height="10" src="data:image/png;base64,${image}"></button></div>
+        <div data-testid="message-bubble" data-tool-call-id="shared-call" data-tool-row-role="result" data-tool-status="completed" data-message-seq="2"><span>Another agent's result</span><button aria-label="Open Image"><img alt="Other tile's picture" width="10" height="10" src="data:image/png;base64,${image}"></button></div>
       </main>
     </div>
   `)
@@ -151,7 +151,7 @@ test.describe('tool image result locators', () => {
     await setToolImageContent(page, `
       <div data-testid="chat-container"><main data-chat-scroll-container="true">
         <div data-testid="message-bubble" data-tool-call-id="reused-call" data-tool-row-role="request" data-message-seq="1"><div data-tool-message>${oldName}</div></div>
-        <div data-testid="message-bubble" data-tool-call-id="reused-call" data-tool-row-role="result" data-message-seq="2"><button aria-label="Open image"><img alt="Older picture" width="10" height="10" src="data:image/png;base64,${image}"></button></div>
+        <div data-testid="message-bubble" data-tool-call-id="reused-call" data-tool-row-role="result" data-message-seq="2"><button aria-label="Open Image"><img alt="Older picture" width="10" height="10" src="data:image/png;base64,${image}"></button></div>
         <div data-testid="message-bubble" data-tool-call-id="reused-call" data-tool-row-role="request" data-message-seq="3"><div data-tool-message>${newName}</div></div>
       </main></div>
     `)
@@ -168,7 +168,7 @@ test.describe('tool image result locators', () => {
     await setToolImageContent(page, `
       <div data-testid="chat-container"><main data-chat-scroll-container="true">
         <div data-testid="message-bubble" data-tool-call-id="reused-call" data-tool-row-role="request" data-message-seq="1"><div data-tool-message>${oldName}</div></div>
-        <div data-testid="message-bubble" data-tool-call-id="reused-call" data-tool-row-role="result" data-message-seq="2"><button aria-label="Open image"><img alt="Older picture" width="10" height="10" src="data:image/png;base64,${image}"></button></div>
+        <div data-testid="message-bubble" data-tool-call-id="reused-call" data-tool-row-role="result" data-message-seq="2"><button aria-label="Open Image"><img alt="Older picture" width="10" height="10" src="data:image/png;base64,${image}"></button></div>
         <div data-testid="message-bubble" data-tool-call-id="reused-call" data-tool-row-role="request" data-message-seq="3"><div data-tool-message>${newName}</div></div>
         <div data-testid="message-bubble" data-tool-call-id="reused-call" data-tool-row-role="result" data-message-seq="4"><span>Text-only result</span></div>
       </main></div>
@@ -190,7 +190,7 @@ test.describe('tool image result locators', () => {
       const scroller = document.querySelector('[data-test-tile="request"] [data-chat-scroll-container="true"]')
       if (!scroller)
         throw new Error('the request tile has no chat scroller')
-      scroller.insertAdjacentHTML('beforeend', `<div data-testid="message-bubble" data-tool-call-id="shared-call" data-tool-row-role="result" data-tool-status="completed" data-message-seq="2"><button aria-label="Open image"><img alt="Request tile picture" width="10" height="10" src="data:image/png;base64,${data}"></button></div>`)
+      scroller.insertAdjacentHTML('beforeend', `<div data-testid="message-bubble" data-tool-call-id="shared-call" data-tool-row-role="result" data-tool-status="completed" data-message-seq="2"><button aria-label="Open Image"><img alt="Request tile picture" width="10" height="10" src="data:image/png;base64,${data}"></button></div>`)
     }, image)
     expect(await (await toolResultImageForName(page, name)).count()).toBe(1)
   })
@@ -224,7 +224,7 @@ test.describe('tool image result locators', () => {
       </div>
       <div data-testid="chat-container" data-test-tile="unrelated">
         <main data-chat-scroll-container="true">
-          <div data-testid="message-bubble" data-tool-call-id="shared-mcp-call" data-tool-row-role="result" data-message-seq="2"><span>MCP image ${name}</span><button aria-label="Open image"><img alt="Other tile's picture" width="10" height="10" src="data:image/png;base64,${image}"></button></div>
+          <div data-testid="message-bubble" data-tool-call-id="shared-mcp-call" data-tool-row-role="result" data-message-seq="2"><span>MCP image ${name}</span><button aria-label="Open Image"><img alt="Other tile's picture" width="10" height="10" src="data:image/png;base64,${image}"></button></div>
         </main>
       </div>
     `)
@@ -235,7 +235,7 @@ test.describe('tool image result locators', () => {
       const scroller = document.querySelector('[data-test-tile="request"] [data-chat-scroll-container="true"]')
       if (!scroller)
         throw new Error('the request tile has no chat scroller')
-      scroller.insertAdjacentHTML('beforeend', `<div data-testid="message-bubble" data-tool-call-id="shared-mcp-call" data-tool-row-role="result" data-message-seq="2"><span>MCP image ${fileName}</span><button aria-label="Open image"><img alt="Request tile picture" width="10" height="10" src="data:image/png;base64,${data}"></button></div>`)
+      scroller.insertAdjacentHTML('beforeend', `<div data-testid="message-bubble" data-tool-call-id="shared-mcp-call" data-tool-row-role="result" data-message-seq="2"><span>MCP image ${fileName}</span><button aria-label="Open Image"><img alt="Request tile picture" width="10" height="10" src="data:image/png;base64,${data}"></button></div>`)
     }, [name, image])
     expect(await (await mcpResultImage(page, name, 'shared-mcp-call')).count()).toBe(1)
   })
@@ -258,7 +258,7 @@ test.describe('tool image result locators', () => {
     const image = readFileSync(join(directory, name)).toString('base64')
     await setToolImageContent(page, `
       <div data-testid="chat-container"><main data-chat-scroll-container="true">
-        <div data-testid="message-bubble" data-tool-call-id="old-mcp-call" data-tool-row-role="result" data-message-seq="1"><span>MCP image ${name}</span><button aria-label="Open image"><img alt="Older picture" width="10" height="10" src="data:image/png;base64,${image}"></button></div>
+        <div data-testid="message-bubble" data-tool-call-id="old-mcp-call" data-tool-row-role="result" data-message-seq="1"><span>MCP image ${name}</span><button aria-label="Open Image"><img alt="Older picture" width="10" height="10" src="data:image/png;base64,${image}"></button></div>
         <div data-testid="message-bubble" data-tool-call-id="new-mcp-call" data-tool-row-role="request" data-message-seq="2"><div data-tool-message>Call image_probe show for ${name}</div></div>
       </main></div>
     `)
@@ -274,7 +274,7 @@ test.describe('tool image result locators', () => {
     await setToolImageContent(page, `
       <div data-testid="chat-container"><main data-chat-scroll-container="true">
         <div data-testid="message-bubble" data-tool-call-id="reused-mcp-call" data-tool-row-role="request" data-message-seq="1"><div data-tool-message>Call image_probe show for ${name}</div></div>
-        <div data-testid="message-bubble" data-tool-call-id="reused-mcp-call" data-tool-row-role="result" data-message-seq="2"><span>MCP image ${name}</span><button aria-label="Open image"><img alt="Older picture" width="10" height="10" src="data:image/png;base64,${image}"></button></div>
+        <div data-testid="message-bubble" data-tool-call-id="reused-mcp-call" data-tool-row-role="result" data-message-seq="2"><span>MCP image ${name}</span><button aria-label="Open Image"><img alt="Older picture" width="10" height="10" src="data:image/png;base64,${image}"></button></div>
         <div data-testid="message-bubble" data-tool-call-id="reused-mcp-call" data-tool-row-role="request" data-message-seq="3"><div data-tool-message>Call image_probe show for ${name}</div></div>
       </main></div>
     `)
@@ -290,7 +290,7 @@ test.describe('tool image result locators', () => {
     await setToolImageContent(page, `
       <div data-testid="chat-container"><main data-chat-scroll-container="true">
         <div data-testid="message-bubble" data-tool-call-id="old-call" data-tool-row-role="request" data-message-seq="1"><div data-tool-message>${name}</div></div>
-        <div data-testid="message-bubble" data-tool-call-id="old-call" data-tool-row-role="result" data-message-seq="2"><button aria-label="Open image"><img alt="Original result" width="10" height="10" src="data:image/png;base64,${image}"></button></div>
+        <div data-testid="message-bubble" data-tool-call-id="old-call" data-tool-row-role="result" data-message-seq="2"><button aria-label="Open Image"><img alt="Original result" width="10" height="10" src="data:image/png;base64,${image}"></button></div>
       </main></div>
     `)
 
@@ -348,7 +348,7 @@ test.describe('tool image result locators', () => {
       <div data-testid="chat-container" data-chat-instance-id="selected-chat" data-test-tile="request">
         <main data-chat-scroll-container="true">
           <div data-testid="message-bubble" data-tool-call-id="shared-tile-call" data-tool-row-role="request" data-message-seq="1"><div data-tool-message>${name}</div></div>
-          <div data-testid="message-bubble" data-tool-call-id="shared-tile-call" data-tool-row-role="result" data-message-seq="2"><button aria-label="Open image"><img alt="Selected tile picture" width="10" height="10" src="data:image/png;base64,${image}"></button></div>
+          <div data-testid="message-bubble" data-tool-call-id="shared-tile-call" data-tool-row-role="result" data-message-seq="2"><button aria-label="Open Image"><img alt="Selected tile picture" width="10" height="10" src="data:image/png;base64,${image}"></button></div>
         </main>
       </div>
     `)
@@ -378,7 +378,7 @@ test.describe('tool image result locators', () => {
     const image = readFileSync(join(directory, name)).toString('base64')
     await setToolImageContent(page, `
       <div data-testid="chat-container"><main data-chat-scroll-container="true">
-        <div data-testid="message-bubble" data-tool-call-id="other-call" data-tool-row-role="result" data-message-seq="1"><button aria-label="Open image"><img alt="A teal square" width="10" height="10" src="data:image/png;base64,${image}"></button></div>
+        <div data-testid="message-bubble" data-tool-call-id="other-call" data-tool-row-role="result" data-message-seq="1"><button aria-label="Open Image"><img alt="A teal square" width="10" height="10" src="data:image/png;base64,${image}"></button></div>
         <div data-testid="message-bubble" data-tool-call-id="generated-call" data-tool-row-role="request" data-message-seq="2"><div data-tool-message>A teal square</div></div>
         <div data-testid="message-bubble" data-tool-call-id="generated-call" data-tool-row-role="result" data-message-seq="3"><span>Image request finished without a picture: ${name}</span></div>
       </main></div>
@@ -389,7 +389,7 @@ test.describe('tool image result locators', () => {
       const result = document.querySelector('[data-tool-call-id="generated-call"][data-tool-row-role="result"]')
       if (!result)
         throw new Error('the synthetic image result is absent')
-      result.insertAdjacentHTML('beforeend', `<button aria-label="Open image"><img alt="A teal square" width="10" height="10" src="data:image/png;base64,${data}"></button>`)
+      result.insertAdjacentHTML('beforeend', `<button aria-label="Open Image"><img alt="A teal square" width="10" height="10" src="data:image/png;base64,${data}"></button>`)
     }, image)
 
     const resultImage = await toolResultImageForName(page, 'A teal square')

@@ -85,7 +85,7 @@ The build must be clean. Then verify, from `site/`:
 
 1. **Tags present** on a docs page, a section index, and the home page:
    ```bash
-   sed -n '/<head>/,/<\/head>/p' public/docs/using/workspaces/index.html \
+   sed -n '/<head>/,/<\/head>/p' public/docs/workspace/workspaces/index.html \
      | grep -oE '<meta (property|name)=[^>]*(og:|twitter:|description|keywords)[^>]*>'
    ```
    Expect: `og:image`, `og:image:width/height`, `twitter:card=summary_large_image`,
@@ -105,7 +105,7 @@ The build must be clean. Then verify, from `site/`:
 
 3. **A card looks right** — extract one page's `og:image`, copy it out, and view it:
    ```bash
-   OG=$(grep -oE 'property="og:image" content="[^"]*"' public/docs/using/workspaces/index.html | head -1 | sed -E 's/.*content="([^"]*)".*/\1/')
+   OG=$(grep -oE 'property="og:image" content="[^"]*"' public/docs/workspace/workspaces/index.html | head -1 | sed -E 's/.*content="([^"]*)".*/\1/')
    cp "public/${OG#https://leapmux.dev/}" /tmp/card.png
    ```
    Read `/tmp/card.png`: legible title (word-wrapped, not clipped), "LeapMux" wordmark

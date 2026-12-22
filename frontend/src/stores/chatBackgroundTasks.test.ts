@@ -58,7 +58,7 @@ describe('protoBackgroundTaskToStore', () => {
     expect(isActiveBackgroundTaskStatus(finished.status)).toBe(false)
     expect(isOpenBackgroundTaskStatus(finished.status)).toBe(false)
     expect(backgroundTaskEndLabel(finished.status)).toBe('Ended with unknown outcome')
-    expect(backgroundTaskEndTooltip(finished.status)).toBe('The provider reports an end without a known outcome')
+    expect(backgroundTaskEndTooltip(finished.status)).toBe('The agent reported the end, but not the result')
   })
   it('maps enum statuses to the union', () => {
     expect(protoBackgroundTaskToStore(proto({
@@ -206,7 +206,7 @@ describe('backgroundTaskEndLabel', () => {
 
 describe('backgroundTaskEndTooltip', () => {
   it('explains that interrupted means a worker restart', () => {
-    expect(backgroundTaskEndTooltip('interrupted')).toBe('stopped by a worker restart')
+    expect(backgroundTaskEndTooltip('interrupted')).toBe('stopped by a restart of the Worker')
   })
 
   it('returns undefined for statuses whose label is self-explanatory', () => {
@@ -489,7 +489,7 @@ describe('background task canonical outcome names', () => {
 
   it('explains an ended row without asserting success or failure', () => {
     const task = protoBackgroundTaskToStore(proto({ id: 'unknown-result', status: BackgroundTaskStatus.ENDED_WITH_UNKNOWN_OUTCOME }))
-    expect(backgroundTaskEndTooltip(task.status)).toBe('The provider reports an end without a known outcome')
+    expect(backgroundTaskEndTooltip(task.status)).toBe('The agent reported the end, but not the result')
   })
 })
 

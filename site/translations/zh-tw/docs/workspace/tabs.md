@@ -1,0 +1,113 @@
+---
+title: "分頁"
+description: "切換、重新命名、關閉、重新開啟與移動 workspace 的分頁，以及找回消失的分頁。"
+type: docs
+weight: 3
+source_blob: 2a65d5e6044ef1cc66edac578fe6a5b3e0d686c4
+---
+
+一個分頁包含一個代理程式、一個終端機、一個網頁或一個檔案。本頁說明如何在 workspace 的分頁之間切換，以及如何關閉、重新開啟與移動分頁。若要啟動新的分頁，請參閱[開啟分頁](/docs/workspace/open-a-tab/)。
+
+分頁位於 tile 中。tile 是視窗中的矩形區域，有自己的分頁列，一次顯示一個分頁。若要同時查看多個分頁，請[分割 tile](/docs/workspace/layout/)。
+
+## 分頁的類型 {#types-of-tabs}
+
+| 類型 | 顯示內容 |
+| --- | --- |
+| 代理程式 | [與編碼代理程式的對話](/docs/agents/chat/) |
+| 終端機 | [Shell](/docs/workspace/terminals/) |
+| 瀏覽器 | [您與代理程式使用的即時網頁](/docs/workspace/browser/) |
+| 檔案 | [檔案或其 Git 差異，唯讀](/docs/workspace/files-and-diffs/) |
+| 圖片 | 代理程式回答中的圖片 |
+| Artifact | [報告、示意圖或檔案的單一版本](/docs/workspace/artifacts/) |
+| Artifacts Library | [您的所有 artifact](/docs/workspace/artifacts/) |
+| 用量 | [Token、費用與限額](/docs/agents/usage/)。一個 workspace 最多有一個此類型的分頁。 |
+
+## 在分頁之間切換 {#switch-between-tabs}
+
+- **在同一個 tile 中：**\ 按一下分頁。使用 `⌘[` 與 `⌘]` / `Ctrl+[` 與 `Ctrl+]`，可前往上一個與下一個分頁。
+- **在其他 tile 或 workspace 中：**\ 按一下左側邊欄中的分頁。
+- **在手機上：**\ 點按頂端目前分頁的名稱，即可查看此 tile 的分頁。若為其他 tile 的分頁，請開啟左側邊欄。
+
+如果分頁列無法容納所有分頁，請使用滑鼠滾輪捲動分頁列。
+
+分頁上的圓點表示有您尚未看到的內容。開啟該分頁後，圓點就會消失。指令碼或代理程式也可以在分頁上顯示簡短的狀態與進度（請參閱[分頁內的命令](/docs/cli/inside-a-tab/)）。
+
+## 重新命名分頁 {#rename-a-tab}
+
+按兩下代理程式或終端機分頁，輸入名稱，然後按 `Enter`。其他分頁的名稱取自其顯示的內容，因此無法重新命名。
+
+新的代理程式分頁會使用自動產生的名稱，例如 `Agent Gabe`。代理程式儲存計畫時，分頁會改用該計畫的標題。LeapMux 絕不會變更您輸入的名稱。
+
+## 關閉分頁 {#close-a-tab}
+
+按一下分頁上的 **×**，或在分頁上按一下滑鼠中鍵。您也可以按 `⌘W` / `Ctrl+W`，但網頁瀏覽器可能會使用此按鍵關閉自己的頁面。
+
+分頁關閉時，其代理程式或 shell 會停止。您的檔案會留在磁碟上。
+
+在下列情況下，LeapMux 會先詢問您：
+
+| 對話方塊 | 開啟時機 |
+| --- | --- |
+| **Close Tab** | 代理程式仍在工作，或終端機仍在執行程式。 |
+| **Close Last Tab** | 該分頁是 worktree 的最後一個分頁，或是分支的最後一個分頁，且該分支含有可能會遺失的工作成果。請參閱[關閉 checkout 的最後一個分頁](/docs/workspace/close-and-delete-worktrees/#close-the-last-tab-of-a-checkout)。 |
+| **Close Tabs** | 該分頁有[子分頁](/docs/workspace/open-a-tab/#open-a-child-tab)，或您要關閉的 tile 中有分頁。 |
+
+{{< screenshot src="busy-tab-close-dialog" alt="Close Tab 對話方塊，顯示文字「This agent is still working. Closing the tab stops it.」，以及 Cancel 與 Close Anyway 按鈕" caption="在停止正在工作的代理程式之前，LeapMux 會先詢問您。" >}}
+
+在前兩個對話方塊中，**Close Anyway** 需要再按一下才會執行，以免您意外關閉分頁。
+
+您無法關閉已封存 workspace 的分頁。請先取消封存該 workspace。
+
+## 重新開啟已關閉的分頁 {#reopen-a-closed-tab}
+
+若要重新開啟您最後關閉的分頁，請使用下列其中一種方式：
+
+- 開啟分頁列的箭頭選單，然後選擇 **Reopen Closed Tab**。
+- 在分頁上按一下滑鼠右鍵，然後選擇 **Reopen Closed Tab**。
+- 按 `⇧⌘T` / `Ctrl+Shift+T`。網頁瀏覽器會將此按鍵保留給自己使用，因此在瀏覽器中請使用選單。
+- 按一下訊息中的 **Undo**。該訊息會在您關閉分頁後顯示 5 秒。只有在 LeapMux 未顯示對話方塊就關閉分頁時，才會顯示此訊息。
+
+重複此操作，即可重新開啟在此之前關閉的分頁。每個瀏覽器都有自己的清單：每個 workspace 最後關閉的 20 個分頁，最多保留 30 天。
+
+| 已關閉的分頁 | 恢復的內容 |
+| --- | --- |
+| 代理程式 | 對話，位於相同的資料夾中 |
+| 沒有對話的代理程式 | 具有相同設定的草稿 |
+| 終端機 | 相同資料夾中的新 shell，不包含先前的輸出 |
+| 瀏覽器 | 相同的位址 |
+| 檔案、圖片或 artifact | 相同的檢視 |
+| 父分頁及其子分頁 | 所有這些分頁，位於相同的群組中 |
+
+當分頁的機器離線時，LeapMux 無法重新開啟該分頁。如果您在關閉分頁時一併刪除了其 worktree，清單就不會包含該分頁。
+
+## 移動分頁 {#move-a-tab}
+
+將分頁拖曳到下列其中一個位置：
+
+- **同一個 tile 的其他分頁**，可變更順序
+- **其他 tile 的分頁列**，可將分頁移至該 tile
+- **左側邊欄中的 workspace**，可將分頁移至該 workspace
+
+您無法將分頁放在 tile 的中央或邊緣。若要將分頁放在另一個分頁旁邊，請先分割 tile。
+
+## 如果發生問題 {#if-something-goes-wrong}
+
+### 分頁消失 {#a-tab-is-gone}
+
+請依照下列順序檢查可能的原因：
+
+1. **分頁位於其他 workspace 中。**\ 在左側邊欄中，查看其他 workspace 之下是否有該分頁。
+2. **分頁位於其他 tile 或浮動視窗中。**\ 按一下側邊欄中該分頁的列，即可前往該分頁。
+3. **您關閉了分頁。**\ 在您關閉分頁的裝置上，選擇 **Reopen Closed Tab**。如果是代理程式或指令碼關閉了分頁，該分頁就不在清單中。在相同的資料夾中啟動新的代理程式，並[繼續原本分頁的工作階段](/docs/agents/restart-and-fork/)。
+4. **Workspace 已封存。**\ 在 **Archived** 區段中尋找該 workspace，並取消封存。
+
+### 分頁的機器已離線 {#the-machine-of-a-tab-is-offline}
+
+您可以關閉分頁。此時 LeapMux 不會詢問任何問題，因為 LeapMux 無法檢查代理程式或檔案。機器再次連線時，代理程式或 shell 就會停止。
+
+## 相關頁面 {#related}
+
+- [Tile 與浮動視窗](/docs/workspace/layout/)：同時查看多個分頁。
+- [開啟分頁](/docs/workspace/open-a-tab/)：launcher、新分頁的資料夾、子分頁與草稿。
+- [Workspace 與分頁命令](/docs/reference/commands/workspaces-and-tabs/)：從指令碼移動與關閉分頁。

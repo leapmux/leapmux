@@ -15,7 +15,7 @@ import {
 afterEach(() => vi.restoreAllMocks())
 
 describe('ArtifactOccurrence', () => {
-  it('shows Turn into artifact and Add as version… in unarchived workspaces and opens the tab after saving on demand', async () => {
+  it('shows Turn into artifact and Add as Version… in unarchived workspaces and opens the tab after saving on demand', async () => {
     const workspaceId = 'ws-occ-single'
     const open = vi.fn()
     const [saved, setSaved] = createSignal<ReturnType<typeof create<typeof DiscoveredArtifactRevisionSchema>>>()
@@ -80,7 +80,7 @@ describe('ArtifactOccurrence', () => {
     expect(screen.getByRole('button', { name: 'Open in Tab' })).toBeVisible()
   })
 
-  it('shows contextual Add as version… when a saved sibling of the same kind exists', () => {
+  it('shows contextual Add as Version… when a saved sibling of the same kind exists', () => {
     const workspaceId = 'ws-occ-sibling'
     const queue = workspaceArtifactDiscovery(workspaceId)
     vi.spyOn(queue, 'candidates').mockReturnValue([

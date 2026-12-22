@@ -99,6 +99,9 @@ func (j *creationCancelJournal) ForceRemoval() bool { return j.forceRemoval }
 func (j *creationCancelJournal) ReviewedForceReasons() []string {
 	return j.reviewedForceReasons
 }
+func (j *creationCancelJournal) AcceptsCommitLoss(loss commitLoss) bool {
+	return reviewedForceCovers(j, loss)
+}
 func (*creationCancelJournal) TrackingCleanupFailed(err error) error {
 	return &closeProgressWriteError{err}
 }

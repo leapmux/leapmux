@@ -129,7 +129,7 @@ describe('exerciseRateLimitWindow', () => {
       'request 2',
       'answer visible',
       'card',
-      'card shows 5-Hour Rate Limit',
+      'card shows 5-hour rate limit',
       'card shows 92% used',
     ])
   })
@@ -140,7 +140,7 @@ describe('exerciseRateLimitWindow', () => {
     expect(events.slice(-4)).toEqual([
       'reload',
       'card',
-      'card shows 5-Hour Rate Limit',
+      'card shows 5-hour rate limit',
       'card shows 92% used',
     ])
   })
@@ -173,11 +173,11 @@ describe('rateLimitWindowLabel', () => {
 
   it('states the heading the card falls back to for a type the table does not carry', () => {
     expect(rateLimitWindowLabel('workspace_owner_credits_depleted'))
-      .toBe('Rate Limit (workspace_owner_credits_depleted)')
+      .toBe('Rate limit (workspace_owner_credits_depleted)')
   })
 
   it('states the bare heading when a window carries no type', () => {
-    expect(rateLimitWindowLabel(undefined)).toBe('Rate Limit')
+    expect(rateLimitWindowLabel(undefined)).toBe('Rate limit')
   })
 })
 
@@ -190,16 +190,16 @@ describe('rateLimitMarkers', () => {
       status: 'allowed_warning',
       utilization: 0.92,
       resetsAt: 1893456000,
-    })).toEqual(['5-Hour Rate Limit', '92% used'])
+    })).toEqual(['5-hour rate limit', '92% used'])
   })
 
   it('marks the weekly window by its own heading', () => {
     expect(rateLimitMarkers({ type: 'seven_day', status: 'allowed_warning', utilization: 0.81 }))
-      .toEqual(['7-Day Rate Limit', '81% used'])
+      .toEqual(['7-day rate limit', '81% used'])
   })
 
   it('skips the utilization the step did not script', () => {
     expect(rateLimitMarkers({ type: 'five_hour', status: 'allowed' }))
-      .toEqual(['5-Hour Rate Limit'])
+      .toEqual(['5-hour rate limit'])
   })
 })

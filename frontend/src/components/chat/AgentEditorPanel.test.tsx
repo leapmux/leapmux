@@ -717,7 +717,7 @@ describe('AgentEditorPanel', () => {
 
     controlStore.removeRequest('a1', 'plan-1')
 
-    expect(screen.getByTestId('control-banner')).toHaveTextContent(/Permission Required\s*Bash/)
+    expect(screen.getByTestId('control-banner')).toHaveTextContent(/Permission required\s*Bash/)
     expect(screen.queryByTestId('plan-approve-btn')).not.toBeInTheDocument()
     expect(screen.getByTestId('control-allow-btn')).toHaveTextContent('Allow')
   })
@@ -744,7 +744,7 @@ describe('AgentEditorPanel', () => {
       ...permissionRequest(),
     })
 
-    expect(screen.getByTestId('control-banner')).toHaveTextContent('Plan Ready for Review')
+    expect(screen.getByTestId('control-banner')).toHaveTextContent('Plan ready for review')
     expect(clearContext()).toBeChecked()
   })
 
@@ -1407,7 +1407,7 @@ describe('agent editor panel pending questions', () => {
     expect(screen.getByTestId('composer-attach-file')).not.toBeDisabled()
   })
 
-  it('opens the question from the banner and closes it again with Answer later', async () => {
+  it('opens the question from the banner and closes it again with Answer Later', async () => {
     const controlStore = createControlStore()
     addControlRequest(controlStore, {
       requestId: 'q1',
@@ -1697,7 +1697,7 @@ describe('agent editor panel pending questions', () => {
     expect(screen.getByTestId('control-submit-btn')).toBeDisabled()
   })
 
-  it('shows no Answer later button for a blocking request', async () => {
+  it('shows no Answer Later button for a blocking request', async () => {
     const controlStore = createControlStore()
     addControlRequest(controlStore, {
       requestId: 'b1',
@@ -1898,7 +1898,7 @@ describe('agent editor panel', () => {
     const interrupt = screen.getByTestId('interrupt-button')
     fireEvent.click(interrupt)
     expect(interrupt).toBeDisabled()
-    expect(interrupt).toHaveTextContent('Interrupting...')
+    expect(interrupt).toHaveTextContent('Interrupting…')
 
     finishInterrupt()
     await Promise.resolve()
@@ -1953,7 +1953,7 @@ describe('agent editor panel', () => {
 
     setAgentId('a1')
     expect(screen.getByTestId('interrupt-button')).toBeDisabled()
-    expect(screen.getByTestId('interrupt-button')).toHaveTextContent('Interrupting...')
+    expect(screen.getByTestId('interrupt-button')).toHaveTextContent('Interrupting…')
 
     finishInterrupt()
     await Promise.resolve()
@@ -2084,7 +2084,7 @@ describe('agent editor panel', () => {
     // The banner explains the pause even though the queue holds no items --
     // the case where nothing else on screen says anything.
     expect(screen.getByTestId('queue-pause-banner')).toHaveTextContent(
-      'Queue paused because you interrupted the agent.',
+      'Queue paused because the agent was interrupted.',
     )
     // And the press itself says what it will do. The visible word stays inside
     // the accessible name, so a by-name lookup and voice control still match.
@@ -2594,7 +2594,7 @@ describe('agent editor panel', () => {
 
     // Delete arms on the first click and deletes on the second.
     await fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
-    await fireEvent.click(screen.getByRole('button', { name: 'Confirm delete?' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Confirm Delete?' }))
     await Promise.resolve()
 
     expect(onDeleteQueueItem).toHaveBeenCalledWith('a1', expect.objectContaining({ id: 'queued-1' }))
@@ -2630,7 +2630,7 @@ describe('agent editor panel', () => {
 
     await fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     const dialog = screen.getByTestId('retry-uncertain-input-dialog')
-    expect(dialog).toHaveTextContent('The provider can already have accepted this input.')
+    expect(dialog).toHaveTextContent('The agent may already have this message.')
     expect(onRetryQueueItem).not.toHaveBeenCalled()
     await fireEvent.click(within(dialog).getByRole('button', { name: 'Retry' }))
     expect(onRetryQueueItem).toHaveBeenCalledWith('a1', expect.objectContaining({ id: 'uncertain-1' }), true)
@@ -3460,10 +3460,10 @@ describe('agent editor panel send and steer', () => {
     })
   }
 
-  /** Flip "Send and steer" through its `[+]` checkbox. */
+  /** Flip "Send and Steer" through its `[+]` checkbox. */
   function toggleSteerOnSend() {
     fireEvent.click(screen.getByTestId('composer-plus-trigger'))
-    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Send and steer', hidden: true }))
+    fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Send and Steer', hidden: true }))
   }
 
   it('steers a primary send by default', async () => {
@@ -3477,7 +3477,7 @@ describe('agent editor panel send and steer', () => {
     expect(onSendMessage).not.toHaveBeenCalled()
   })
 
-  it('sends the alternate chord plainly while Send and steer is on', async () => {
+  it('sends the alternate chord plainly while Send and Steer is on', async () => {
     const onSendMessage = vi.fn()
     const onSendMessageNow = vi.fn()
     await renderWithText({ onSendMessage, onSendMessageNow, queuedInputDispatch: QueuedInputDispatch.STEER })
@@ -3488,7 +3488,7 @@ describe('agent editor panel send and steer', () => {
     expect(onSendMessageNow).not.toHaveBeenCalled()
   })
 
-  it('swaps the chords when Send and steer is off', async () => {
+  it('swaps the chords when Send and Steer is off', async () => {
     const onSendMessage = vi.fn()
     const onSendMessageNow = vi.fn()
     await renderWithText({ onSendMessage, onSendMessageNow, queuedInputDispatch: QueuedInputDispatch.STEER })
@@ -3539,13 +3539,13 @@ describe('agent editor panel send and steer', () => {
     expect(onSendMessage.mock.calls[1]).toEqual(['another message', undefined, ''])
   })
 
-  it('checks Send and steer in the [+] menu by default', async () => {
+  it('checks Send and Steer in the [+] menu by default', async () => {
     await renderWithText({
       onSendMessageNow: vi.fn(),
       queuedInputDispatch: QueuedInputDispatch.STEER,
     })
 
     fireEvent.click(screen.getByTestId('composer-plus-trigger'))
-    expect(screen.getByRole('menuitemcheckbox', { name: 'Send and steer', hidden: true })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByRole('menuitemcheckbox', { name: 'Send and Steer', hidden: true })).toHaveAttribute('aria-checked', 'true')
   })
 })

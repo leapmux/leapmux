@@ -1,0 +1,10 @@
+{{- /*
+  container-image renders the container image that a reader can pull today, so
+  a page never spells a tag that the registry does not hold.
+
+      {{< container-image >}}            -> ghcr.io/leapmux/leapmux:dev
+      {{< container-image ubuntu >}}     -> ghcr.io/leapmux/leapmux:dev-ubuntu
+
+  It works inside a code block. See _partials/container-image.html.
+*/ -}}
+{{- partial "container-image.html" (.Get 0 | default "") -}}

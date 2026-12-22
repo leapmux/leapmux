@@ -80,6 +80,40 @@ func TestClaudeBypassApprovesPendingAndLaterToolsWithDeferredAcknowledgement(t *
 	}
 }
 
+// Claude Code puts its plan file into the request to leave plan mode. The plan is saved before the
+// user can answer, and an approval with Clear Context runs the plan of the request.
+func TestClaudeSavesThePlanOfTheApprovalRequest(t *testing.T) {
+	for name, tc := range map[string]struct {
+		request string
+		saves   int
+	}{
+		"the plan of the agent":  {`"tool_name":"ExitPlanMode","input":{"plan":"# Ship it\n\n1. Build."}`, 1},
+		"the plan of a subagent": {`"tool_name":"ExitPlanMode","agent_id":"task","input":{"plan":"# Ship it"}`, 0},
+		"a request with no plan": {`"tool_name":"ExitPlanMode","input":{}`, 0},
+		"another tool":           {`"tool_name":"Bash","input":{"plan":"# Ship it"}`, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, sink, _ := newPermissionAgent(t, false)
+			a.HandleOutput([]byte(`{"type":"control_request","request_id":"exit","request":{"subtype":"can_use_tool","tool_use_id":"exit-plan",` + tc.request + `}}`))
+			assert.Equal(t, 1, sink.PublishedControlCount())
+			assert.Equal(t, tc.saves, sink.PlanUpdateCount())
+			if tc.saves > 0 {
+				assert.Equal(t, "Ship it", sink.LastPlanUpdate().Title)
+				assert.Equal(t, "# Ship it\n\n1. Build.", agenttest.RequestedPlanOf(claudeProvider{}, sink.LastPublishedControl()))
+			}
+		})
+	}
+}
+
+// A request that states a blank plan must not pass for the plan of an earlier request.
+func TestClaudePlanRequestNeverStatesAnEarlierPlan(t *testing.T) {
+	a, sink, _ := newPermissionAgent(t, false)
+	for index, plan := range []string{"# First", "", " \n", "# First"} {
+		a.HandleOutput(fmt.Appendf(nil, `{"type":"control_request","request_id":"exit-%d","request":{"subtype":"can_use_tool","tool_use_id":"exit-plan","tool_name":"ExitPlanMode","input":{"plan":%q}}}`, index, plan))
+		assert.Equal(t, plan, agenttest.RequestedPlanOf(claudeProvider{}, sink.LastPublishedControl()))
+	}
+}
+
 func TestClaudeRefusesUnknownAndRepeatedPermissionAnswers(t *testing.T) {
 	a, sink, peer := newPermissionAgent(t, false)
 	answer := []byte(`{"type":"control_response","response":{"subtype":"success","request_id":"permission","response":{"behavior":"allow","updatedInput":{}}}}`)

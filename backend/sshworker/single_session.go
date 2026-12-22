@@ -556,6 +556,9 @@ while IFS= read -r _lmx_line; do
         else
           wget -q -O "$ARCHIVE" "$_dl_url"
         fi
+        # curl 8.14.1, which macOS 27.3 includes, exits with 0 after a failed
+        # request when --retry is set. Such a request writes no file.
+        [ -f "$ARCHIVE" ] || { echo "cannot download $_dl_url" >&2; exit 1; }
         GOT=$(sha256_file "$ARCHIVE") || { echo "remote host lacks sha256sum and shasum" >&2; exit 1; }
         if [ "$GOT" != "$_dl_sha" ]; then
           echo "remote archive sha256 mismatch: got $GOT" >&2

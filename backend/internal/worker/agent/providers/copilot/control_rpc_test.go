@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	"github.com/leapmux/leapmux/internal/util/optionmap"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
@@ -272,6 +273,149 @@ func TestNativeCopilotRefusesAnAnswerToAReplacedRequest(t *testing.T) {
 	require.Zero(t, nativeAnswers(), "no answer reaches the request that replaced the answered one")
 	require.NoError(t, a.SendRawInput(agent.RawInput{Data: answer, ControlInstanceID: current.InstanceID}))
 	require.Equal(t, 1, nativeAnswers())
+}
+
+// startCopilotWithPlan starts an agent in the Plan session mode under permissionMode, on
+// the fake runtime that env configures. A plan of the agent waits for approval. It
+// returns the agent, its sink, and the path of the log that records each request.
+func startCopilotWithPlan(t *testing.T, permissionMode string, env ...string) (*Agent, *agenttest.ControlSink, string) {
+	t.Helper()
+	requestsPath := filepath.Join(t.TempDir(), "requests.jsonl")
+	agenttest.InstallFakeCLI(t, agenttest.FakeCLI{
+		Binary: "copilot", HelperRun: "TestHelperCopilotNativeConnection",
+		WantEnv: "LEAPMUX_TEST_COPILOT_NATIVE",
+		Env:     append([]string{"LEAPMUX_TEST_COPILOT_SESSION_REQUESTS=" + requestsPath}, env...),
+	})
+	sink := &agenttest.ControlSink{}
+	provider, err := startNativeCopilot(t.Context(), agent.Options{
+		AgentID: "native-plan", WorkingDir: t.TempDir(), Shell: testutil.TestShell(), APITimeout: 30 * time.Second,
+		Options: optionmap.Map{
+			copilotOptionSessionMode: contracts.CopilotModePlan, agent.OptionIDPermissionMode: permissionMode,
+		},
+	}, agent.NewProviderServices(sink))
+	require.NoError(t, err)
+	t.Cleanup(func() { provider.Stop(); _ = provider.Wait() })
+	a := provider.(*Agent)
+	a.HandleOutput(fmt.Appendf(nil,
+		`{"method":"session.event","params":{"sessionId":%q,"event":{"type":"exit_plan_mode.requested","data":{"requestId":"plan","planContent":"# Ship it","recommendedAction":"interactive"}}}}`,
+		a.currentNativeSessionID()))
+	require.Equal(t, 1, sink.PublishedControlCount())
+	return a, sink, requestsPath
+}
+
+// approveCopilotPlan answers the waiting plan with an approval.
+func approveCopilotPlan(a *Agent, sink *agenttest.ControlSink) error {
+	identifier := sink.LastPublishedControl().RequestID
+	return a.SendRawInput(sink.Answer(identifier, fmt.Appendf(nil,
+		`{"response":{"request_id":%q,"response":{"approved":true,"selectedAction":"interactive"}}}`, identifier)))
+}
+
+// copilotPlanRequests lists, in order, the permission modes that LeapMux sent and its
+// answers to a plan. The startup sends the first permission mode.
+func copilotPlanRequests(t *testing.T, requestsPath string) []string {
+	t.Helper()
+	var requests []string
+	for _, request := range readRecordedCopilotRequests(t, requestsPath) {
+		switch request.Method {
+		case "session.permissions.setMode":
+			requests = append(requests, fmt.Sprintf("permission mode %v", request.Params["mode"]))
+		case "session.ui.handlePendingExitPlanMode":
+			requests = append(requests, "plan answer")
+		}
+	}
+	return requests
+}
+
+// The Worker applies the permission choice of a plan approval first and approves the
+// plan second (PlanApprovalOptionsPrecedeExit). The waiting plan stays answerable across
+// the change, and the exit, which ends the Plan session mode, keeps the chosen mode.
+func TestNativeCopilotPlanApprovalContinuesUnderTheChosenPermissionMode(t *testing.T) {
+	const (
+		assisted = contracts.CopilotPermissionModeAssisted
+		allowAll = contracts.CopilotPermissionModeAllowAll
+	)
+	for _, tc := range []struct {
+		name, running, choice, want string
+		requests                    []string
+	}{
+		{"Smart leaves Bypass", allowAll, assisted, assisted, []string{"permission mode " + allowAll, "permission mode " + assisted, "plan answer"}},
+		{"Bypass leaves Smart", assisted, allowAll, allowAll, []string{"permission mode " + assisted, "permission mode " + allowAll, "plan answer"}},
+		{"Unchanged keeps Bypass", allowAll, "", allowAll, []string{"permission mode " + allowAll, "plan answer"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, sink, requestsPath := startCopilotWithPlan(t, tc.running)
+			if options := (copilotProvider{}).PlanApprovalOptions(tc.choice); len(options) > 0 {
+				result := a.UpdateSettings(options)
+				require.Equal(t, agent.OptionSettlementConfirmed, result.Settlements[agent.OptionIDPermissionMode].State)
+			}
+			require.NoError(t, approveCopilotPlan(a, sink))
+
+			require.Eventually(t, func() bool {
+				return a.SettingsSnapshot().SurfacedOptions[copilotOptionSessionMode] == contracts.CopilotModeInteractive && a.backgroundWork.Idle()
+			}, 30*time.Second, time.Millisecond, "the exit ends the Plan session mode")
+			require.Equal(t, tc.want, a.SettingsSnapshot().SurfacedOptions[agent.OptionIDPermissionMode])
+			require.Equal(t, tc.want, sink.LastSettingsRefresh().PermissionMode, "the refresh after the exit stores the chosen mode")
+			require.Equal(t, tc.requests, copilotPlanRequests(t, requestsPath))
+		})
+	}
+}
+
+// An approval with Clear Context opens a new session, which takes over the Plan session
+// mode. The settings of the approved plan must end that mode before the plan runs.
+func TestNativeCopilotRunsAnApprovedPlanOutsideThePlanModeOfTheNewSession(t *testing.T) {
+	const (
+		assisted = contracts.CopilotPermissionModeAssisted
+		allowAll = contracts.CopilotPermissionModeAllowAll
+	)
+	for name, tc := range map[string]struct{ choice, want string }{
+		"a permission choice": {assisted, assisted},
+		"Unchanged":           {"", allowAll},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, _, _ := startCopilotWithPlan(t, allowAll)
+			planned := a.currentNativeSessionID()
+			executing, err := a.ClearContext()
+			require.NoError(t, err)
+			require.NotEqual(t, planned, executing)
+			require.Equal(t, contracts.CopilotModePlan, a.SettingsSnapshot().SurfacedOptions[copilotOptionSessionMode], "a clear keeps the settings of the session")
+
+			options := (copilotProvider{}).PlanExecutionOptions(tc.choice)
+			result := a.UpdateSettings(options)
+			for key := range options {
+				require.Equal(t, agent.OptionSettlementConfirmed, result.Settlements[key].State, key)
+			}
+			require.Equal(t, contracts.CopilotModeInteractive, result.SurfacedOptions[copilotOptionSessionMode])
+			require.Equal(t, tc.want, result.SurfacedOptions[agent.OptionIDPermissionMode])
+		})
+	}
+}
+
+// The Worker approves the plan only under a confirmed permission mode, so a mode that
+// Copilot refuses, or whose result LeapMux cannot read, must not settle as confirmed.
+// The plan stays open for another answer.
+func TestNativeCopilotKeepsThePlanOpenWhenThePermissionChoiceIsNotConfirmed(t *testing.T) {
+	const allowAll = contracts.CopilotPermissionModeAllowAll
+	refuse := "LEAPMUX_TEST_COPILOT_REFUSE_MODE=" + contracts.CopilotPermissionModeAssisted
+	for _, tc := range []struct {
+		name string
+		env  []string
+	}{
+		{name: "a refusal", env: []string{refuse}},
+		{name: "an error reply", env: []string{refuse, "LEAPMUX_TEST_COPILOT_REFUSAL=error"}},
+		// The startup reads the permission mode twice: once for the open session, and once
+		// after it set the stored settings.
+		{name: "an unreadable result", env: []string{"LEAPMUX_TEST_COPILOT_FAIL_PERMISSION_READS_AFTER=2"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, sink, requestsPath := startCopilotWithPlan(t, allowAll, tc.env...)
+			result := a.UpdateSettings((copilotProvider{}).PlanApprovalOptions(contracts.CopilotPermissionModeAssisted))
+			require.Equal(t, agent.OptionSettlementUnresolved, result.Settlements[agent.OptionIDPermissionMode].State)
+			require.Equal(t, []string{"permission mode " + allowAll, "permission mode " + contracts.CopilotPermissionModeAssisted},
+				copilotPlanRequests(t, requestsPath))
+			require.Empty(t, sink.CanceledControls(), "the prompt of the plan stays")
+			require.NoError(t, approveCopilotPlan(a, sink), "the plan takes another answer")
+		})
+	}
 }
 
 // deliverCopilotControl answers one pending permission request and reports the value

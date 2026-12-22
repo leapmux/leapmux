@@ -63,6 +63,15 @@ func desktopWorkerKeyFixtures() (string, string) {
 	return first.P521 + first.Mlkem + first.Slhdsa, second.P521 + second.Mlkem + second.Slhdsa
 }
 
+func TestDesktopWorkerKeyFixturesDiffer(t *testing.T) {
+	// Go does not track the fixture, which lies outside this module and is read
+	// before any test runs. The checksum in this variable makes Go run the
+	// tests again when the fixture changes. scripts/run-go-tool.mjs sets it.
+	_ = os.Getenv("LEAPMUX_TEST_INPUT_TESTDATA")
+	assert.NotEmpty(t, testExpectedWorkerKeysHex)
+	assert.NotEqual(t, testExpectedWorkerKeysHex, testOtherWorkerKeysHex)
+}
+
 // listTunnelRows returns the rows ListTunnels reports for user, asserting the
 // listing succeeds.
 func listTunnelRows(t *testing.T, m *TunnelManager, user string) []TunnelInfo {

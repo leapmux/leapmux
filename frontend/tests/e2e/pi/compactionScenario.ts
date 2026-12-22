@@ -26,5 +26,5 @@ export async function exercisePiEmptyCompaction(context: Pick<NativeScenarioCont
 
   await expectNoLiveCompaction(page)
   await expect(chat).toContainText('Nothing to compact (session too small)')
-  await expect(chat).not.toContainText('Compacting context...')
+  await expect(chat).not.toContainText('Compacting context…')
 }

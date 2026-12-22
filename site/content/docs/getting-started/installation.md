@@ -1,184 +1,192 @@
 ---
-title: "Installation"
-description: "Install LeapMux with the desktop app for macOS, Linux, and Windows, the standalone leapmux binary, Docker images, or a source build."
+title: "Install LeapMux"
+description: "Install LeapMux Desktop or the leapmux command on macOS, Windows, and Linux. Check the requirements, open it for the first time, update it, and remove it."
 type: docs
-weight: 2
+weight: 3
 ---
 
-Choose the installation method that fits how you plan to run LeapMux. Every setup runs three roles: the **Frontend** (LeapMux Desktop or a browser), a **Hub** (which stores workspaces and relays encrypted traffic), and one or more **Workers** (which run agents and terminals where your code lives). **Solo** runs a Hub and Worker together on one machine; **Distributed** connects to a remote Hub.
+This page covers every way to install LeapMux on a computer. To install it and start your first agents right away, follow the [Quick Start](/docs/getting-started/quick-start/).
 
-| Your goal | Choose | Why |
+- **LeapMux Desktop:** an app with a window of its own. Choose it for the computer that you work at.
+- **The `leapmux` command:** LeapMux runs in the background, and you use it in a web browser. Choose it for a server, or for a computer where agents must run without an open app.
+
+Both show the same interface. [Choose a Setup](/docs/getting-started/choose-a-setup/) compares them.
+
+## Requirements
+
+| System | LeapMux Desktop | The `leapmux` command |
 | --- | --- | --- |
-| Run agents on your own laptop with zero setup | **Desktop app (Solo)** | One installer with no server and no login. |
-| Connect your laptop to a remote or team Hub | **Desktop app (Distributed)** | Same installer; pick **Distributed** on launch and enter the Hub URL. |
-| Run a Hub, Worker, or local daemon without Docker | **Standalone binary** | Single `leapmux` executable for every mode and control command. |
-| Host a central Hub or container service on a server | **Docker** | Multi-architecture images for `linux/amd64` and `linux/arm64`. |
-| Modify LeapMux or build custom artifacts | **Building from source** | Full control through `task` build targets. |
+| macOS on Apple silicon | Yes | Yes |
+| macOS on Intel | No | Only as a [build from source](#other-ways-to-install) |
+| Windows on x64 | Yes | Yes |
+| Linux on x64 or ARM64 | Yes | Yes |
 
-For a topology decision tree and mode comparison, see [Concepts & Topologies](/docs/getting-started/concepts/).
+You also need:
 
-## Desktop app
+- At least one [supported coding agent](/agents/) that is installed and signed in on the computer that runs it. LeapMux installs no agent. On Windows, install the agent in Windows itself, because LeapMux does not find an agent that is only in WSL.
+- Git, if you want to give each agent its own worktree.
 
-{{< tip-of-the-day >}}
-Desktop app builds do not auto-update; download the new installer or run `brew upgrade` to upgrade.
-{{< /tip-of-the-day >}}
-
-**LeapMux Desktop** bundles the Frontend and an embedded local service. On first launch, choose **Solo** (a local Hub and Worker over inter-process communication (IPC)) or **Distributed** (connect to a remote Hub by URL).
-
-{{< screenshot src="launcher-view" alt="LeapMux Desktop launcher showing Solo and Distributed connection mode cards and a Connect button" caption="Choose Solo for a single-machine local workspace or Distributed to connect to a remote LeapMux Hub." >}}
-
-The [Download page](/download/) links each installer of the newest release directly, with its size and its SHA-256 checksum. The [Releases page](https://github.com/leapmux/leapmux/releases) holds the same files. Where `<version>` is the release version:
-
-| Platform | Artifact | Bundled CLI |
-| --- | --- | --- |
-| macOS (`arm64`) | `LeapMuxDesktop_<version>_arm64.dmg` | Turn on **Terminal** in [Preferences → Developer tools](/docs/using/cli-guide/#set-up-developer-tools) |
-| Windows (`amd64`) | `LeapMuxDesktop_<version>_x64.msi` | Installs `cli\leapmux.exe` and adds it to your user `PATH` |
-| Linux `.deb` (`amd64`, `arm64`) | `leapmux-desktop_<version>_amd64.deb`, `leapmux-desktop_<version>_arm64.deb` | Installs `/usr/bin/leapmux` |
-| Linux `.AppImage` (`amd64`, `arm64`) | `leapmux-desktop_<version>_x86_64.AppImage`, `leapmux-desktop_<version>_aarch64.AppImage` | No bundled CLI. Use the `.deb` or standalone binary for local commands and shell completion. Preferences can still install Agent Skills. |
+## Install LeapMux Desktop
 
 {{< tabs >}}
 {{< tab name="macOS" selected=true >}}
-1. Download `LeapMuxDesktop_<version>_arm64.dmg`, open it, and drag **LeapMux Desktop** into **Applications**. With [Homebrew](https://brew.sh/), run this command in place of the download:
+1. [Download the `.dmg` file](/download/#macos) and open it.
+2. Drag **LeapMux Desktop** into the Applications folder.
 
-   {{< install-command kind="homebrew-desktop" >}}
+With [Homebrew](https://brew.sh/), run this command instead:
 
-2. Launch **LeapMux Desktop**. The build is signed with a Developer ID and notarized.
-3. In Solo mode, grant **Full Disk Access** when prompted so LeapMux can browse protected folders. In Distributed mode, LeapMux prompts for Full Disk Access only if you enable **Run local Worker on this device**.
+{{< install-command kind="homebrew-desktop" >}}
+{{< /tab >}}
+
+{{< tab name="Windows" >}}
+1. [Download the `.msi` file](/download/#windows).
+2. The installer has no code signature. To check the file before you run it, open PowerShell in the folder of the download, and calculate its SHA-256 checksum:
+
+   ```powershell
+   Get-FileHash .\LeapMuxDesktop_*_x64.msi
+   ```
+
+   The value under `Hash` must be the same as the checksum on the [download page](/download/#windows). The letter case does not matter.
+3. Run the file. It installs LeapMux for your account, without administrator rights. If Windows warns about an unknown publisher, click "More info" and then "Run anyway".
+
+The installer also adds the `leapmux` command to your `PATH`.
 {{< /tab >}}
 
 {{< tab name="Linux" >}}
-- **`.deb`** (recommended on Debian and Ubuntu; includes `/usr/bin/leapmux`):
+Two packages exist, and you can [download both](/download/#linux):
 
-  ```bash
-  sudo apt install ./leapmux-desktop_<version>_amd64.deb
+- **`.deb`, for Debian and Ubuntu:** This package also installs the `leapmux` command. In the folder of the download, run:
+
+  ```sh
+  sudo apt install ./leapmux-desktop_*.deb
   ```
 
-- **`.AppImage`** (portable executable; bundles no `leapmux` CLI):
+- **`.AppImage`, for other distributions:** One file that runs without an installation. In the folder of the download, run:
 
-  ```bash
-  chmod +x leapmux-desktop_<version>_x86_64.AppImage
-  ./leapmux-desktop_<version>_x86_64.AppImage
+  ```sh
+  chmod +x leapmux-desktop_*.AppImage
+  ./leapmux-desktop_*.AppImage
   ```
-{{< /tab >}}
 
-{{< tab name="Windows" >}}
-1. Download and run `LeapMuxDesktop_<version>_x64.msi`. The installer runs per-user under `%LOCALAPPDATA%\Programs\LeapMux Desktop` without administrator elevation.
-2. Launch **LeapMux Desktop** from the Start menu. WebView2 installs automatically if missing.
+  If the AppImage reports that it finds no `fusermount`, add the option `--appimage-extract-and-run` to the second command.
+
+The AppImage does not hold the `leapmux` command. Your agents work, but they cannot start or message other agents, and the [Agent Skills](/docs/cli/agent-skills/) do not work. To get these features, also [install the `leapmux` command](#install-the-leapmux-command).
 {{< /tab >}}
 {{< /tabs >}}
 
-The desktop app does not auto-update. To upgrade, download the newer installer and install it over the existing version. An installation from Homebrew upgrades with `brew upgrade`.
+## Open LeapMux Desktop for the first time
 
-## Standalone binary
+{{< screenshot src="launcher-view" alt="The start screen of LeapMux Desktop with the cards Solo and Distributed and the button Connect" caption="The start screen. Solo runs everything on this computer." >}}
 
-{{< tip-of-the-day >}}
-After upgrading the standalone binary, run `leapmux down` and `leapmux up` to restart the running service.
-{{< /tip-of-the-day >}}
+1. On the start screen, keep **Solo** selected. To use a LeapMux server of your team instead, select **Distributed**, and enter its address.
+2. On macOS, Solo needs Full Disk Access to read the folders in your home folder. Click **Open System Settings**, and turn on **LeapMux Desktop**. LeapMux then restarts by itself. **Connect** stays disabled until you do this.
+3. Click **Connect**.
 
-Each release publishes an archive of the standalone `leapmux` binary. The [Download page](/download/) links each one directly, and the [Releases page](https://github.com/leapmux/leapmux/releases) holds the same files. One binary serves every run mode (`solo`, `hub`, `worker`, `dev`) and every control command.
+LeapMux remembers your choice. To change it later, open the **Menu** button at the top left, and select **Switch Mode…**.
 
-| Platform | Artifact | Notes |
-| --- | --- | --- |
-| macOS (`arm64`) | `leapmux_<version>_darwin_arm64.tar.gz` | Signed and notarized; includes `lmx` symlink |
-| Linux (`amd64`, `arm64`) | `leapmux_<version>_linux_amd64.tar.gz`, `leapmux_<version>_linux_arm64.tar.gz` | Includes `lmx` symlink |
-| Windows (`amd64`) | `leapmux_<version>_windows_amd64.zip` | Contains `leapmux.exe` only (no `lmx` symlink) |
+On macOS, the app does not install the `leapmux` command for your own terminal. To add it, open **Preferences → Developer Tools**, and turn on the switch **Terminal**. [Set Up Developer Tools](/docs/cli/developer-tools/) explains these tools.
 
-### Install script and Homebrew
+## Install the `leapmux` command
 
-On macOS and Linux, the install script downloads the archive for your platform, verifies its SHA-256 checksum, and installs `leapmux` and its short name `lmx` into `~/.local/bin`:
+On macOS and Linux, the install script downloads the program, checks its SHA-256 checksum, and installs `leapmux` and its short name `lmx` into `~/.local/bin`:
 
 {{< install-command kind="install-script" >}}
 
-Set `LEAPMUX_INSTALL_DIR` to install into another directory. The script is a plain text file: open [`install.sh`](/install.sh) to read it before you run it.
+You can [read the script](/install.sh) before you run it. Three variables change what it does. Set them for `sh`, as in `curl … | LEAPMUX_CHANNEL=prerelease sh`:
 
-With [Homebrew](https://brew.sh/) on macOS or Linux, install the same binary:
+- `LEAPMUX_INSTALL_DIR` gives another folder for the program.
+- `LEAPMUX_CHANNEL` selects `stable` or `prerelease`. Without it, the script installs the newest stable release, or the newest pre-release while no stable release exists.
+- `LEAPMUX_VERSION` installs one release: a version such as `1.2.3`, or the tag of a pre-release such as `prerelease-20261222-083440`. Look for it in the [list of releases](https://github.com/leapmux/leapmux/releases). Only the three newest pre-releases stay available. Do not combine it with `LEAPMUX_CHANNEL`.
+
+With [Homebrew](https://brew.sh/), run this command instead:
 
 {{< install-command kind="homebrew-cli" >}}
 
-An upgrade replaces the binary and leaves a running LeapMux service on the old version. Run `leapmux down` and `leapmux up` to restart it.
+On Windows, or without a script, [use an archive](/download/#install-from-an-archive).
 
-### Manual install from an archive
+Check the installation:
 
-Place `leapmux` on your `PATH` so you can invoke it from any directory and use the [CLI Guide](/docs/using/cli-guide/). Use `leapmux up` and `leapmux down` to start or stop solo mode as a background service:
-
-{{< tabs >}}
-{{< tab name="macOS & Linux" selected=true >}}
-```bash
-tar -xzf leapmux_<version>_linux_amd64.tar.gz
-cd leapmux_<version>_linux_amd64
-./leapmux up      # Start solo mode in the background (same as: daemon solo start)
-./leapmux down    # Stop it (same as: daemon solo stop)
+```sh
+leapmux --version
 ```
-{{< /tab >}}
 
-{{< tab name="Windows" >}}
-`Expand-Archive` extracts into a nested versioned folder (`.\leapmux\leapmux_<version>_windows_amd64\`):
+Then start LeapMux, and answer its two questions:
 
-```powershell
-Expand-Archive .\leapmux_<version>_windows_amd64.zip -DestinationPath .\leapmux
-cd .\leapmux\leapmux_<version>_windows_amd64
-.\leapmux.exe up      # Start solo mode in the background
-.\leapmux.exe down    # Stop it
+```sh
+leapmux up
 ```
-{{< /tab >}}
-{{< /tabs >}}
 
-For distributed deployments, use `leapmux daemon hub start` on your Hub host and `leapmux daemon worker register` followed by `leapmux daemon worker start` on each Worker host. See [Starting and Stopping](/docs/admin/starting-and-stopping/) and [Managing Workers](/docs/admin/managing-workers/). To upgrade, replace the binary with the newer release; database migrations run automatically on startup.
+[Quick Start](/docs/getting-started/quick-start/#install-and-open-leapmux) explains the questions and the first visit in the browser. For a server that several people use, continue with [Choose a Setup](/docs/getting-started/choose-a-setup/#a-team).
 
-## Docker
+## Update
 
-Multi-architecture images (`linux/amd64` and `linux/arm64`) are published to GitHub Container Registry (GHCR) at `ghcr.io/leapmux/leapmux`.
+{{< tip-of-the-day >}}
+LeapMux Desktop does not update itself. Download the new installer, or run `brew upgrade` if you installed it with Homebrew.
+{{< /tip-of-the-day >}}
 
-- **`LEAPMUX_MODE`** (required) — selects `hub`, `worker`, `dev`, or `solo`.
-- **Volumes** — mount persistent volumes at `/home/leapmux/.config/leapmux` (config files), `/home/leapmux/.local/share/leapmux` (databases, keys, and Worker credentials), and `/home/leapmux/.local/state/leapmux` (logs, pending registration state, CLI credentials, and TOFU pins).
-- **`LEAPMUX_UID`** and **`LEAPMUX_GID`** — the IDs that LeapMux switches to when the container starts as root. By default, the container runs as the unprivileged `leapmux` account (UID 1000). See [Choosing the container user](/docs/admin/running-leapmux/#choosing-the-container-user).
-- Port **`4327`** is the single TCP port for `hub` and `dev`. A `worker` makes only outbound connections and needs no inbound port.
+{{< tip-of-the-day >}}
+After you update the `leapmux` command, run `leapmux down` and `leapmux up`. The old version runs until you restart it.
+{{< /tip-of-the-day >}}
 
-{{< tabs >}}
-{{< tab name="Hub (central service)" selected=true >}}
-```bash
-docker run -p 4327:4327 \
-  -e LEAPMUX_MODE=hub \
-  -v leapmux-config:/home/leapmux/.config/leapmux \
-  -v leapmux-data:/home/leapmux/.local/share/leapmux \
-  -v leapmux-state:/home/leapmux/.local/state/leapmux \
-  ghcr.io/leapmux/leapmux:latest
-```
-{{< /tab >}}
-
-{{< tab name="All-in-one (dev)" >}}
-```bash
-# Runs Hub + Worker together on all interfaces (:4327) with login enabled
-docker run -p 4327:4327 \
-  -e LEAPMUX_MODE=dev \
-  -v leapmux-config:/home/leapmux/.config/leapmux \
-  -v leapmux-data:/home/leapmux/.local/share/leapmux \
-  -v leapmux-state:/home/leapmux/.local/state/leapmux \
-  ghcr.io/leapmux/leapmux:latest
-```
-{{< /tab >}}
-
-{{< tab name="Upgrade" >}}
-Pull the new tag and recreate the container with the same volumes. Database migrations run automatically on startup:
-
-```bash
-docker pull ghcr.io/leapmux/leapmux:latest
-```
-{{< /tab >}}
-{{< /tabs >}}
-
-Use `dev` rather than `solo` for an all-in-one container because `solo` listens on loopback (`127.0.0.1:4327`) by default. For image variants, Worker containers, and configuration options, see [Running LeapMux](/docs/admin/running-leapmux/) and [Configuration Guide](/docs/admin/configuration/).
+LeapMux does not update itself. An update stops the agents that work at that moment. Your workspaces and conversations normally stay.
 
 {{< callout type="warning" >}}
-The Hub does not terminate Transport Layer Security (TLS) itself. Place an HTTPS reverse proxy in front of any network-reachable Hub and follow the [Production Checklist](/docs/admin/production-checklist/) and [Reverse Proxy](/docs/admin/reverse-proxy/) guides.
+LeapMux is pre-release software, and a new version can fail to read the database of the old one. If you need your conversations, quit LeapMux or run `leapmux down`, and copy the folder `~/.local/share/leapmux/solo` before the update. On Windows, the folder is `%LOCALAPPDATA%\leapmux\data\solo`.
 {{< /callout >}}
 
-## Building from source
+- **LeapMux Desktop:** Quit the app, download the newest installer, and install it over the old version. With Homebrew, run `brew upgrade`.
+- **The `leapmux` command:** Run the install script again, or run `brew upgrade`. Then restart LeapMux, because the old version still runs:
 
-Clone the [LeapMux repository](https://github.com/leapmux/leapmux) and follow its `CONTRIBUTING.md` for toolchain prerequisites and platform packages. Run `task generate` followed by `task build` to compile the stack, or `task dev` (using `dekit`) to run the Hub and Worker locally during development.
+  ```sh
+  leapmux down
+  leapmux up
+  ```
 
-## Next steps
+For a server, read [Upgrade, Back Up, and Remove](/docs/self-hosting/upgrade-backup-remove/) first. It explains the backup, the order of the machines, and how to go back to the old version.
 
-- [Quick Start](/docs/getting-started/quick-start/) — run your first parallel agent session in under five minutes.
-- [Concepts & Topologies](/docs/getting-started/concepts/) — choose between Solo Desktop, Solo Daemon, and Distributed Hub + Workers.
-- [Production Checklist](/docs/admin/production-checklist/) — harden a self-hosted Hub before exposing it to your team.
+A Homebrew package belongs to one release channel. A package with the suffix `@prerelease` gets only pre-releases. To change to the stable channel, uninstall that package before you install the other one.
+
+## Remove
+
+1. Remove what LeapMux stored outside its own folders:
+   - **Developer Tools:** In **Preferences → Developer Tools**, turn off **Terminal** and **Coding agents**.
+   - **Start at login:** In LeapMux Desktop, open **Preferences → Desktop**, and turn off **Start at login**. If you use the same account on other computers, choose **Override on This Device** beside the setting first. The other computers then keep it.
+   - **Saved SSH passwords and passphrases:** In the password store of your operating system, such as the macOS Keychain, delete the entries of `LeapMux SSH Credentials`.
+2. If you use `leapmux up`, stop LeapMux and remove its background service:
+
+   ```sh
+   leapmux down
+   leapmux daemon solo disable
+   ```
+
+3. Quit LeapMux Desktop, and remove the program:
+   - **macOS:** Move **LeapMux Desktop** to the Trash.
+   - **Windows:** Uninstall **LeapMux Desktop** in the Windows settings.
+   - **Debian and Ubuntu:** Run `sudo apt remove leapmux-desktop`.
+   - **`.AppImage`:** Delete the file.
+   - **Install script:** Delete `leapmux` and `lmx` from `~/.local/bin`.
+   - **Homebrew:** Run `brew uninstall` with the name of the package.
+4. To delete your workspaces, conversations, and logs also, delete the data folders. You cannot undo this step.
+   - **macOS and Linux:** `~/.config/leapmux`, `~/.local/share/leapmux`, `~/.local/state/leapmux`, and `~/.cache/leapmux`
+   - **Windows:** `%APPDATA%\leapmux` and `%LOCALAPPDATA%\leapmux`
+
+   To delete only the logs of LeapMux Desktop, delete the folder `desktop/logs` in `~/.local/state/leapmux`, or in `%LOCALAPPDATA%\leapmux\state` on Windows.
+5. The window of LeapMux Desktop keeps a copy of messages and code that you viewed. Delete these folders also:
+   - **macOS:** `~/Library/WebKit/dev.leapmux.desktop` and `~/Library/Caches/dev.leapmux.desktop`
+   - **Linux:** `~/.local/share/dev.leapmux.desktop`
+   - **Windows:** `%LOCALAPPDATA%\dev.leapmux.desktop`
+
+If you used LeapMux in a web browser, clear the site data of its address in that browser.
+
+The worktrees that LeapMux created are normal git worktrees. They stay on your disk until you delete them.
+
+## Other ways to install
+
+- **Container:** [Run in a Container](/docs/self-hosting/containers/) shows the images for a server. An image holds no coding agent, so you must add one.
+- **Build from source:** [CONTRIBUTING.md](https://github.com/leapmux/leapmux/blob/main/CONTRIBUTING.md) lists the tools and the build commands.
+
+## If something goes wrong
+
+- **The start screen does not let you continue, or the app does not open:** See [Fix LeapMux Desktop Problems](/docs/troubleshooting/desktop-app/).
+- **Your terminal does not find `leapmux`:** Open a new terminal window. If it still fails, add the folder that the install script printed to your `PATH`.
+- **`leapmux up` does not start:** See [Fix Service and Container Problems](/docs/troubleshooting/services-and-containers/).

@@ -34,7 +34,7 @@ export const NewWorkspaceDialog: Component<NewWorkspaceDialogProps> = (props) =>
     return true
   }
   return (
-    <Dialog title="New workspace" busy={props.submitting} onClose={close} initialFocus={() => field}>
+    <Dialog title="New Workspace" busy={props.submitting} onClose={close} initialFocus={() => field}>
       <form
         on:keydown={(event) => {
           if (event.key === 'Enter' && (event.isComposing || event.repeat))
@@ -106,7 +106,7 @@ export const NewWorkspaceDialog: Component<NewWorkspaceDialogProps> = (props) =>
             </Show>
             <button type="submit" disabled={props.submitting || Boolean(title.error())}>
               {props.submitting
-                ? 'Creating...'
+                ? 'Creating…'
                 : props.uncertain ? 'Retry Same Creation' : 'Create'}
             </button>
           </Show>

@@ -393,7 +393,7 @@
             "tab": { "tabType": "TAB_TYPE_FILE", "tabId": "f-1" },
             "displayMode": "TAB_DISPLAY_MODE_SOURCE",
             "fileViewMode": "TAB_FILE_VIEW_MODE_UNIFIED_DIFF",
-            "fileDiffBase": "origin/main"
+            "fileDiffBase": "TAB_FILE_DIFF_BASE_HEAD_VS_STAGED"
           }
         }
       ],
@@ -428,7 +428,7 @@
             "position": "n",
             "displayMode": "TAB_DISPLAY_MODE_SOURCE",
             "fileViewMode": "TAB_FILE_VIEW_MODE_UNIFIED_DIFF",
-            "fileDiffBase": "origin/main"
+            "fileDiffBase": "TAB_FILE_DIFF_BASE_HEAD_VS_STAGED"
           }
         ]
       }

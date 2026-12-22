@@ -8,6 +8,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -606,7 +607,7 @@ type titleConformanceFixture struct {
 // repo-level testdata dir -- the one home reachable from both the Go package
 // and frontend/src/lib -- is three levels up.
 func TestCleanNameConformance(t *testing.T) {
-	const path = "../../../testdata/title_cleaning_conformance.json"
+	path := testutil.RepoPath(t, "testdata", "title_cleaning_conformance.json")
 	raw, err := os.ReadFile(path)
 	require.NoError(t, err, "the conformance fixture is shared with frontend/src/lib/validate.test.ts")
 

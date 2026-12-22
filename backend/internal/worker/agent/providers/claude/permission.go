@@ -26,6 +26,7 @@ type claudePendingControl struct {
 	elicitationServer string
 	elicitationID     string
 	payload           []byte
+	plan              string // agent.ControlRequest.Plan
 	automaticReply    []byte
 	ready             bool
 	published         bool
@@ -72,6 +73,10 @@ func (a *Agent) claudeCodeHandleControlRequest(content []byte) {
 	record := &claudePendingControl{instanceID: id.Generate(), agentID: request.AgentID, toolUseID: request.ToolUseID,
 		elicitationServer: fields.MCPServerName, elicitationID: elicitationID,
 		payload: bytes.Clone(content), publicationDone: make(chan struct{})}
+	if valid && request.AgentID == "" && request.ToolName == ToolNameExitPlanMode {
+		// Claude Code puts the plan file into the request.
+		record.plan = providerkit.StringField(request.Input, "plan")
+	}
 	var input map[string]json.RawMessage
 	if valid && request.Subtype == "can_use_tool" && request.ToolName != "" && !request.RequiresInteraction &&
 		request.ToolName != ToolNameAskUserQuestion && (claudeProvider{}).PlanModeControl(request.ToolName) == agent.PlanModeControlNone &&
@@ -117,6 +122,9 @@ func (a *Agent) claudeCodeHandleControlRequest(content []byte) {
 		a.queuePermissionApprovals()
 		return
 	}
+	// The plan can differ from the last Write of its file that LeapMux saw (processAssistantBlocks),
+	// as after an edit by a shell command.
+	providerkit.SavePlan(a.sink, record.plan)
 	a.publishRegisteredControl(envelope.RequestID, record, replacedInstanceID)
 }
 
@@ -128,7 +136,7 @@ func (a *Agent) canBypassControlLocked(record *claudePendingControl) bool {
 
 func (a *Agent) publishRegisteredControl(requestID string, record *claudePendingControl, replacedInstanceID string) {
 	err := a.sink.PublishControlRequest(agent.ControlRequest{
-		RequestID: requestID, InstanceID: record.instanceID, AgentSessionID: record.sessionID, NativeTurnID: record.nativeTurnID, Payload: record.payload, SpanID: record.toolUseID,
+		RequestID: requestID, InstanceID: record.instanceID, AgentSessionID: record.sessionID, NativeTurnID: record.nativeTurnID, Payload: record.payload, SpanID: record.toolUseID, Plan: record.plan,
 	})
 	a.Mu.Lock()
 	current := a.incomingControls[requestID] == record

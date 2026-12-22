@@ -1,0 +1,138 @@
+---
+title: "Worker 관리하기"
+description: "스크립트로 LeapMux Worker를 등록하고, 파일을 보호하고, Worker를 옮기거나 제거하고, SSH 연결을 제어하고, 관리자로서 모든 Worker를 확인하는 방법입니다."
+type: docs
+weight: 7
+source_blob: a00c3d4eb54751aaac3d60ff987ae0825d3aa7ce
+---
+
+이 페이지는 Hub를 운영하거나 스크립트로 컴퓨터를 준비하는 사람을 위한 내용입니다. 스크립트로 컴퓨터를 등록하는 방법, Worker가 보관하는 파일, Worker를 옮기거나 제거하는 방법, 관리자가 볼 수 있는 것을 설명합니다.
+
+Worker는 컴퓨터에서 실행되는 LeapMux 프로그램으로, 그곳에서 에이전트와 터미널을 실행합니다. 컴퓨터를 사용하는 사람에게는 다음 두 페이지가 도움이 됩니다. [SSH로 접속할 수 없는 컴퓨터 추가하기](/docs/machines/outbound-worker/)는 앱에서 컴퓨터를 등록하는 방법을, [내 컴퓨터(Worker) 관리하기](/docs/machines/workers/)는 **Workers** 목록을 설명합니다.
+
+계획을 세울 때 다음 세 가지를 알아 두세요.
+
+- **Worker가 Hub에 연결합니다.** Worker로 들어오는 연결은 없으므로 컴퓨터에 열린 포트가 필요하지 않습니다. 방화벽 뒤나 사설 네트워크에서도 작동합니다.
+- **Worker는 계정 하나에 속합니다.** 등록 키를 만든 계정입니다. 다른 사용자는 관리자라도 그 Worker를 쓸 수 없습니다. 팀에서는 각자 자신의 Worker를 등록합니다.
+- **에이전트는 Worker의 운영체제 계정으로 실행됩니다.** 그 계정이 읽고 변경할 수 있는 모든 것을 에이전트도 읽고 변경할 수 있습니다. `root`가 아니고, 비밀번호 없이는 `sudo`를 쓸 수 없는 별도의 계정을 사용하세요. 확인하는 방법은 [신뢰 모델](/docs/security/trust-model/#what-an-agent-can-reach)에 나와 있습니다.
+
+LeapMux Desktop과 `leapmux up`에는 자체 Worker가 있으며, 이 Worker는 등록할 필요가 없습니다.
+
+## 스크립트로 등록하기 {#register-from-a-script}
+
+등록할 컴퓨터에 `leapmux` 명령이 [설치](/docs/getting-started/installation/)되어 있어야 합니다. 여기서는 `build-box`가 그 컴퓨터입니다. 다음 명령은 자신의 컴퓨터에서 실행하세요. 먼저 자신의 컴퓨터에서, Worker를 사용할 계정으로 로그인하세요.
+
+```bash
+leapmux worker key create --json | jq -r .data.key \
+  | ssh build-box leapmux daemon worker register --hub https://hub.example.com \
+      --name build-box --registration-key-stdin
+ssh -t build-box leapmux daemon worker start --startup=boot --yes
+```
+
+- **키**는 한 번만 쓸 수 있고 5분 동안 유효합니다. `--registration-key-stdin`은 키를 표준 입력에서 읽으므로, 키가 프로세스 목록이나 셸 기록에 나타나지 않습니다.
+- **두 번째 명령**은 서비스를 설치하고 시작합니다. `--yes`는 서비스 설치에 동의합니다. macOS와 Linux에서는 그래도 `sudo`가 비밀번호를 물을 수 있으며, `ssh -t`를 쓰면 비밀번호를 입력할 수 있습니다.
+- **`ssh`가 컴퓨터에서 `leapmux`를 찾지 못하면** 프로그램의 전체 경로를 쓰세요.
+
+그런 다음 `leapmux worker ping name:build-box`로 연결을 확인하세요. 첫 번째 명령이 오류를 출력하면 [등록에 실패할 때](/docs/machines/outbound-worker/#when-registration-fails)를 참고하세요.
+
+## `--hub`에 쓰는 주소 {#addresses-for---hub}
+
+| 형식 | 예 | 용도 |
+| --- | --- | --- |
+| `https://` 또는 `http://` | `https://hub.example.com` | 다른 컴퓨터의 Hub |
+| `unix:<path>` | `unix:/run/leapmux/hub.sock` | 같은 Mac 또는 Linux 컴퓨터의 Hub |
+| `npipe:<name>` | `npipe:leapmux-hub` | 같은 Windows 컴퓨터의 Hub |
+
+이 플래그는 `register`에서만 쓸 수 있습니다. 나중에 다른 주소를 쓰려면 [Worker를 다시 등록](#move-a-worker-to-another-hub)하세요.
+
+## Worker의 파일 {#files-of-a-worker}
+
+Worker는 다음 파일을 데이터 디렉터리에 보관합니다. 기본 위치는 `~/.local/share/leapmux/worker`입니다.
+
+| 파일 | 내용 | 보호 | 백업 |
+| --- | --- | --- | --- |
+| `credentials.json` | Hub의 주소, Worker의 토큰, Worker의 개인 키 | 필요합니다. 사본이 있으면 이 Worker로 행세할 수 있습니다. | 필요합니다. |
+| `worker.db` | 암호화되지 않은 대화와 터미널 출력 | 필요합니다. 소스 코드와 비밀번호가 들어 있을 수 있습니다. | 기록을 보존하려면 필요합니다. |
+| `lifecycle/` | 잠금 파일 | 변경하지 마세요. | 필요 없습니다. |
+
+상태 디렉터리의 기본 위치는 `~/.local/state/leapmux/worker`입니다. 이곳에는 로그, 서비스의 저장된 플래그, 그리고 이 Worker가 신뢰하는 다른 Worker의 키가 있습니다. 등록이 완료되지 않은 동안에는 개인 키가 들어 있는 `pending-registration.json`도 있습니다.
+
+다른 데이터 디렉터리를 쓴다면 상태 디렉터리는 `~/.local/state/leapmux/instances/<hash>`입니다. `leapmux daemon worker status`가 로그의 경로를 출력하므로 이 위치를 찾을 수 있습니다.
+
+백업하는 방법은 [업그레이드, 백업, 제거](/docs/self-hosting/upgrade-backup-remove/)에 나와 있습니다.
+
+## Worker를 다른 Hub로 옮기기 {#move-a-worker-to-another-hub}
+
+Hub의 주소를 바꾸거나 Worker에 새 키를 줄 때도 같은 단계를 따르세요. 이 Worker는 새 Worker가 되며, 이전 탭은 새 Worker로 옮겨지지 않습니다. 실행 중인 에이전트와 셸은 종료됩니다.
+
+먼저 새 Hub에서 [등록 키를 만드세요](/docs/machines/outbound-worker/#get-the-commands). 그런 다음 Worker가 있는 컴퓨터에서 다음 명령을 실행하세요.
+
+```bash
+leapmux daemon worker stop
+leapmux daemon worker deregister
+leapmux daemon worker register --hub https://new-hub.example.com --registration-key <key>
+leapmux daemon worker start
+```
+
+`deregister`를 실행하려면 이전 Hub에 접속할 수 있어야 합니다. 이전 Hub가 더는 없거나 이 Worker를 모른다면, 두 번째 명령 대신 데이터 디렉터리의 `credentials.json`을 삭제하세요. 이전 Hub에 이 Worker가 아직 표시된다면 그곳에서도 제거하세요.
+
+## Worker 제거하기 {#remove-a-worker}
+
+Worker의 등록을 해제하면 Hub는 그 Worker에서 실행 중인 모든 것을 종료하고 접근을 즉시 차단합니다. 이 작업은 되돌릴 수 없습니다. `worker.db` 파일은 컴퓨터에 남습니다.
+
+- **앱에서:** **Workers** 섹션에서 Worker의 메뉴를 열고 **Deregister…**\ 를 선택하세요.
+- **컴퓨터에서:** `leapmux daemon worker stop`을 실행한 다음 `leapmux daemon worker deregister`를 실행하세요.
+- **관리자로서:** 어느 사용자의 Worker든 `leapmux admin worker deregister <worker>`를 실행해 제거할 수 있습니다.
+
+온라인 상태인 Worker는 자신의 등록 정보를 삭제하고 종료됩니다. 오프라인 상태인 Worker는 7일 안에 다시 연결하면, 그때 똑같이 등록 정보를 삭제하고 종료됩니다. 7일이 지나면 Hub는 그 Worker를 더는 알지 못하며, Worker는 중지할 때까지 [계속 연결을 시도합니다](/docs/troubleshooting/workers-and-network/#http-401-or-http-403).
+
+백그라운드 서비스도 제거하려면 그 컴퓨터에서 `leapmux daemon worker disable`을 실행하세요.
+
+다음 두 종류의 Worker는 다릅니다.
+
+- **LeapMux가 SSH로 연결하는 컴퓨터**에는 **Deregister…** 대신 [**Remove SSH Host…**](/docs/machines/ssh-hosts/#disconnect-stop-or-remove)가 있습니다.
+- **LeapMux Desktop이나 `leapmux up`의 Worker**에는 온라인 상태인 동안 **Deregister…**\ 가 없습니다. LeapMux가 이 Worker를 직접 등록합니다.
+
+## SSH 연결 제어하기 {#control-ssh-connections}
+
+Worker는 다른 컴퓨터에 [SSH로](/docs/machines/ssh-hosts/) 연결할 수 있습니다. 이때 자신의 운영체제 계정에 있는 SSH 키와 SSH 설정을 사용합니다. Hub는 `ssh`를 전혀 실행하지 않으며, SSH 키나 이런 컴퓨터의 목록을 저장하지 않습니다.
+
+Worker에서 이 기능을 금지하려면 `--ssh-enabled=false`로 시작하거나 설정 파일에 `ssh_enabled: false`를 넣으세요.
+
+| Worker | 다른 컴퓨터 연결 | 변경 가능 여부 |
+| --- | --- | --- |
+| 직접 등록한 Worker | 가능 | `ssh_enabled`로 변경 가능 |
+| `solo` 또는 `dev`의 Worker와 LeapMux Desktop의 Worker | 가능 | 변경 불가 |
+| LeapMux가 SSH로 시작한 Worker | 불가 | 변경 불가 |
+
+다른 SSH 파일을 쓰려면 `LEAPMUX_SSH_CONFIG`와 `LEAPMUX_SSH_KNOWN_HOSTS` 변수를 설정하세요. 인터넷이 없는 네트워크에서는 LeapMux가 다른 컴퓨터로 복사할 프로그램을 `LEAPMUX_SSH_WORKER_BINARY`로 지정합니다. 이 변수들은 [CLI 참조](/docs/reference/cli-reference/)에 나와 있습니다. 백그라운드 서비스라면 변수를 서비스의 [환경 파일](/docs/self-hosting/services/)에 넣으세요.
+
+## Worker가 연결을 유지하는 방법 {#how-a-worker-keeps-its-connection}
+
+Hub는 10초마다 각 Worker에 ping을 보냅니다. ping 두 번에 응답이 없으면 Hub가 연결을 닫습니다. 30초 동안 ping이 오지 않으면 Worker가 연결을 닫습니다.
+
+그런 다음 Worker는 실행되는 동안 계속 스스로 다시 연결을 시도합니다. 첫 시도 전에 1초를 기다리고, 실패할 때마다 대기 시간을 두 배로 늘리며, 최대 3분까지 늘립니다. 많은 Worker가 같은 순간에 연결하지 않도록, 각 대기 시간은 최대 20% 짧아지거나 길어질 수 있습니다. 그동안에도 Worker의 에이전트는 계속 작업합니다.
+
+## 모든 사용자의 Worker 보기 {#see-the-workers-of-all-users}
+
+관리자는 모든 Worker를 보고 제거할 수 있습니다. [관리자 권한으로 로그인](/docs/self-hosting/admin-cli/)한 뒤 LeapMux 밖의 셸에서 다음 명령을 실행하세요.
+
+| 명령 | 하는 일 |
+| --- | --- |
+| `leapmux admin worker list` | Worker의 목록을 표시합니다. 한 사용자만 보려면 `--user alice`를, 제거된 Worker까지 보려면 `--status all`을 추가하세요. |
+| `leapmux admin worker get <worker>` | Worker 하나를 표시합니다. 제거된 Worker도 볼 수 있습니다. |
+| `leapmux admin worker deregister <worker>` | Worker를 제거합니다. |
+| `leapmux admin worker reg-key list` | 유효한 등록 키의 목록을 표시합니다. 그 밖의 키도 보려면 `--include-expired`를 추가하세요. |
+| `leapmux admin worker reg-key revoke <reg-key>` | 키를 무효화합니다. |
+| `leapmux admin worker reg-key purge-expired` | 만료된 키와 무효화된 키를 삭제합니다. |
+
+목록에서 상태 `active`는 Worker가 등록되어 있다는 뜻입니다. `ONLINE` 열은 지금 연결되어 있는지를, `LAST SEEN` 열은 마지막으로 연결된 시각을 보여 줍니다.
+
+관리자는 다른 사용자를 위한 키를 만들 수 없습니다. 각 사용자가 자신의 키를 만듭니다.
+
+## 관련 문서 {#related}
+
+- [내 컴퓨터(Worker) 관리하기](/docs/machines/workers/): 컴퓨터의 상태, 중지와 다시 시작, 변경된 키
+- [컴퓨터와 네트워크 문제 해결하기](/docs/troubleshooting/workers-and-network/): 컴퓨터가 오프라인인 이유
+- [Worker의 브라우저 지원](/docs/self-hosting/worker-browser/): 브라우저 탭을 위해 컴퓨터 준비하기
+- [업그레이드, 백업, 제거](/docs/self-hosting/upgrade-backup-remove/): Worker의 파일 저장하기, 새 버전 설치하기

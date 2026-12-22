@@ -1601,6 +1601,15 @@ func TestAdminUserService_DurableAuthorityVerbsNeedAnElevatedSession(t *testing.
 			}, bearer))
 			return err
 		},
+		// A credential for any account acts as its owner. The bearers here hold
+		// only admin permissions, which only an administrator can own, so the
+		// target is the administrator.
+		"IssueAPIToken": func(ctx context.Context, env *adminUserEnv, bearer string) error {
+			_, err := env.client.IssueAPIToken(adminBearerReq(ctx, &leapmuxv1.IssueAPITokenRequest{
+				User: service.SelectUserByID(env.adminID), InstallationName: "from-a-bearer", Scopes: []string{"admin:read"},
+			}, bearer))
+			return err
+		},
 	} {
 		t.Run(name+" prompts an un-elevated Control CLI bearer", func(t *testing.T) {
 			env := setupAdminUserTest(t)
@@ -1813,25 +1822,23 @@ func TestAdminUserService_IssueAPITokenClampsABearerMintedCredential(t *testing.
 	ctx := context.Background()
 	env := setupAdminUserTest(t)
 
-	parent, err := env.client.IssueAPIToken(authedReq(ctx, &leapmuxv1.IssueAPITokenRequest{
-		User: service.SelectUserByID(env.adminID), InstallationName: "admin-cli", Scopes: []string{"admin:read", "admin:users", "admin:settings", "admin:workers"},
-	}, env.token))
-	require.NoError(t, err)
+	// The Control CLI is the only bearer that can issue a credential.
+	parentID, parentBearer := mintClientAdminBearer(t, env, oauthapp.ControlCLIClientID, "admin:read admin:users admin:settings admin:workers")
 
 	// The minter has to have proved a factor, exactly as a session does. It
 	// is elevated BEFORE its first request, because a credential that already
 	// authenticated is cached with the deadline it had then (see
 	// testutil.ElevateAPIToken).
-	hubtestutil.ElevateAPIToken(t, env.st, parent.GetTokenId(), env.adminID)
+	hubtestutil.ElevateAPIToken(t, env.st, parentID, env.adminID)
 
 	child, err := env.client.IssueAPIToken(adminBearerReq(ctx, &leapmuxv1.IssueAPITokenRequest{
 		User: service.SelectUserByUsername("admin"), InstallationName: "self-issued", Scopes: []string{"admin:read", "admin:users", "admin:settings", "admin:workers"},
-	}, parent.GetAccessToken()))
-	require.NoError(t, err, "the documented headless path still works")
+	}, parentBearer))
+	require.NoError(t, err)
 	assert.Empty(t, child.GetRefreshToken(),
 		"a bearer-minted credential does not rotate; a rotation would un-clamp its ceiling")
 
-	parentRow, err := env.st.APITokens().GetByID(ctx, parent.GetTokenId())
+	parentRow, err := env.st.APITokens().GetByID(ctx, parentID)
 	require.NoError(t, err)
 	childRow, err := env.st.APITokens().GetByID(ctx, child.GetTokenId())
 	require.NoError(t, err)

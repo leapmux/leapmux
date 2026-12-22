@@ -22,6 +22,6 @@
     {{- end }}
   </ul>
   {{- with $section.link }}
-  <p class="lm-section-footer"><a class="lm-link" href="{{ .href | relURL }}">{{ .label }} &rarr;</a></p>
+  <p class="lm-section-footer"><a class="lm-link" href="{{ partialCached "page-url.html" .href .href }}">{{ .label }} &rarr;</a></p>
   {{- end }}
 </section>

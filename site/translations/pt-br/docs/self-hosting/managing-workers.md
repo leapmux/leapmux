@@ -1,0 +1,138 @@
+---
+title: "Gerenciar Workers"
+description: "Registre um Worker do LeapMux a partir de um script, proteja os arquivos dele, mova-o ou remova-o, controle as conexões SSH e liste todos como administrador."
+type: docs
+weight: 7
+source_blob: a00c3d4eb54751aaac3d60ff987ae0825d3aa7ce
+---
+
+Esta página se destina a quem opera um Hub ou prepara máquinas com um script. Ela explica como registrar uma máquina a partir de um script, quais arquivos um Worker mantém, como mover ou remover um Worker e o que um administrador pode ver.
+
+Um Worker é o programa do LeapMux em uma máquina. Ele roda os agentes e os terminais nela. Outras duas páginas ajudam o usuário de uma máquina: [Adicionar uma máquina sem acesso SSH](/docs/machines/outbound-worker/) mostra como registrá-la no aplicativo, e [Suas máquinas (Workers)](/docs/machines/workers/) explica a lista **Workers**.
+
+Três fatos ajudam você a planejar:
+
+- **O Worker se conecta ao Hub.** Nada se conecta ao Worker, portanto a máquina não precisa de nenhuma porta aberta. Ele funciona atrás de um firewall e em uma rede privada.
+- **Um Worker pertence a uma única conta.** É a conta que criou a chave de registro dele. Nenhum outro usuário pode usar o Worker, nem mesmo um administrador. Em uma equipe, cada pessoa registra os próprios Workers.
+- **Os agentes rodam com a conta do sistema operacional do Worker.** Eles podem ler e alterar tudo o que essa conta pode. Use uma conta separada que não seja `root` e que não possa usar `sudo` sem uma senha. A página [Modelo de confiança](/docs/security/trust-model/#what-an-agent-can-reach) mostra como verificar isso.
+
+O LeapMux Desktop e o `leapmux up` trazem um Worker próprio, que não precisa de registro.
+
+## Registrar a partir de um script {#register-from-a-script}
+
+O comando `leapmux` precisa estar [instalado](/docs/getting-started/installation/) na máquina, aqui `build-box`. Rode estes comandos no seu próprio computador. Primeiro, faça login nele com a conta que usará o Worker:
+
+```bash
+leapmux worker key create --json | jq -r .data.key \
+  | ssh build-box leapmux daemon worker register --hub https://hub.example.com \
+      --name build-box --registration-key-stdin
+ssh -t build-box leapmux daemon worker start --startup=boot --yes
+```
+
+- **A chave** funciona uma única vez e é válida por cinco minutos. `--registration-key-stdin` a lê da entrada padrão; assim, ela não aparece nem na lista de processos nem no histórico do shell.
+- **O segundo comando** instala o serviço e o inicia. `--yes` aceita o serviço. No macOS e no Linux, o `sudo` ainda pode solicitar uma senha, e `ssh -t` permite que você a digite.
+- **Se o `ssh` não encontrar o `leapmux`** na máquina, escreva o caminho completo do programa.
+
+Em seguida, verifique a conexão com `leapmux worker ping name:build-box`. Se o primeiro comando exibir um erro, consulte [Quando o registro falha](/docs/machines/outbound-worker/#when-registration-fails).
+
+## Endereços para `--hub` {#addresses-for---hub}
+
+| Forma | Exemplo | Uso |
+| --- | --- | --- |
+| `https://` ou `http://` | `https://hub.example.com` | Um Hub em outra máquina |
+| `unix:<path>` | `unix:/run/leapmux/hub.sock` | Um Hub na mesma máquina Mac ou Linux |
+| `npipe:<name>` | `npipe:leapmux-hub` | Um Hub na mesma máquina Windows |
+
+Somente `register` aceita essa opção. Para usar outro endereço mais tarde, [registre o Worker novamente](#move-a-worker-to-another-hub).
+
+## Arquivos de um Worker {#files-of-a-worker}
+
+O Worker mantém estes arquivos no próprio diretório de dados, por padrão `~/.local/share/leapmux/worker`:
+
+| Arquivo | Conteúdo | Proteger | Fazer backup |
+| --- | --- | --- | --- |
+| `credentials.json` | O endereço do Hub, o token do Worker e as chaves privadas dele | Sim. Uma cópia pode agir como este Worker. | Sim |
+| `worker.db` | As conversas e a saída dos terminais, sem criptografia | Sim. Elas podem conter código-fonte e senhas. | Para manter o histórico |
+| `lifecycle/` | Bloqueios | Não o altere | Não |
+
+O diretório de estado, por padrão `~/.local/state/leapmux/worker`, contém os logs, as opções salvas do serviço e as chaves de outros Workers em que este Worker confia. Durante um registro não concluído, ele também contém `pending-registration.json`, que inclui chaves privadas.
+
+Se você usa outro diretório de dados, o diretório de estado é `~/.local/state/leapmux/instances/<hash>`. O `leapmux daemon worker status` exibe o caminho do log, para que você possa encontrá-lo.
+
+A página [Atualizar, fazer backup e remover](/docs/self-hosting/upgrade-backup-remove/) mostra como fazer um backup.
+
+## Mover um Worker para outro Hub {#move-a-worker-to-another-hub}
+
+Use as mesmas etapas para alterar o endereço do Hub ou para dar novas chaves a um Worker. O Worker passa a ser um novo Worker, e as abas antigas dele não são transferidas. Os agentes e os shells dele são encerrados.
+
+Primeiro, [crie uma chave de registro](/docs/machines/outbound-worker/#get-the-commands) no novo Hub. Em seguida, rode estes comandos na máquina:
+
+```bash
+leapmux daemon worker stop
+leapmux daemon worker deregister
+leapmux daemon worker register --hub https://new-hub.example.com --registration-key <key>
+leapmux daemon worker start
+```
+
+O `deregister` precisa conseguir acessar o Hub antigo. Se o Hub antigo não existir mais ou não conhecer o Worker, exclua `credentials.json` no diretório de dados em vez de rodar o segundo comando. Se o Hub antigo ainda mostrar o Worker, remova-o lá também.
+
+## Remover um Worker {#remove-a-worker}
+
+Quando você cancela o registro de um Worker, o Hub encerra tudo o que está em execução nele e revoga o acesso dele imediatamente. Não é possível desfazer essa ação. O arquivo `worker.db` permanece na máquina.
+
+- **No aplicativo:** Abra o menu do Worker na seção **Workers** e selecione **Deregister…**.
+- **Na máquina:** Rode `leapmux daemon worker stop` e, em seguida, `leapmux daemon worker deregister`.
+- **Como administrador,** para o Worker de qualquer usuário: Rode `leapmux admin worker deregister <worker>`.
+
+Um Worker que está online exclui o próprio registro e é encerrado. Um Worker que está offline faz o mesmo na próxima conexão, se ele se conectar em até sete dias. Depois disso, o Hub não o conhece mais, e o Worker [continua tentando se conectar](/docs/troubleshooting/workers-and-network/#http-401-or-http-403) até que você o interrompa.
+
+Para remover também o serviço em segundo plano, rode `leapmux daemon worker disable` na máquina.
+
+Dois tipos de Worker são diferentes:
+
+- **Uma máquina à qual o LeapMux se conecta por SSH** tem [**Remove SSH Host…**](/docs/machines/ssh-hosts/#disconnect-stop-or-remove) em vez de **Deregister…**.
+- **O Worker do LeapMux Desktop ou do `leapmux up`** não tem **Deregister…** enquanto está online. O próprio LeapMux o registra.
+
+## Controlar as conexões SSH {#control-ssh-connections}
+
+Um Worker pode se conectar a outras máquinas [por SSH](/docs/machines/ssh-hosts/). Para isso, ele usa as chaves SSH e a configuração de SSH da própria conta do sistema operacional. O Hub nunca roda o `ssh` e não armazena chaves SSH nem uma lista dessas máquinas.
+
+Para proibir isso em um Worker, inicie-o com `--ssh-enabled=false` ou inclua `ssh_enabled: false` no arquivo de configuração dele.
+
+| Worker | Conecta outras máquinas | Você pode alterar isso? |
+| --- | --- | --- |
+| Um Worker que você registrou | Sim | Sim, com `ssh_enabled` |
+| O Worker dos modos `solo` e `dev` e o do LeapMux Desktop | Sim | Não |
+| Um Worker que o LeapMux iniciou por SSH | Não | Não |
+
+Defina as variáveis `LEAPMUX_SSH_CONFIG` e `LEAPMUX_SSH_KNOWN_HOSTS` para usar outros arquivos de SSH. Em uma rede sem internet, `LEAPMUX_SSH_WORKER_BINARY` indica o programa que o LeapMux copia para a outra máquina. A página [Referência da CLI](/docs/reference/cli-reference/) lista essas variáveis. Para um serviço em segundo plano, inclua-as no [arquivo de ambiente](/docs/self-hosting/services/) dele.
+
+## Como um Worker mantém a conexão {#how-a-worker-keeps-its-connection}
+
+O Hub envia um ping a cada Worker a cada 10 segundos. Ele fecha a conexão após dois pings sem resposta. O Worker a fecha quando nenhum ping chega durante 30 segundos.
+
+Depois disso, o Worker volta a se conectar automaticamente, enquanto estiver em execução. Ele aguarda 1 segundo antes da primeira tentativa e dobra esse tempo após cada falha, até o máximo de 3 minutos. Cada espera pode ser até 20% mais curta ou mais longa, para que muitos Workers não se conectem no mesmo momento. Durante esse tempo, os agentes dele continuam trabalhando.
+
+## Ver os Workers de todos os usuários {#see-the-workers-of-all-users}
+
+Um administrador pode ver e remover todos os Workers. Rode estes comandos em um shell fora do LeapMux, depois de [fazer login com permissões de administrador](/docs/self-hosting/admin-cli/):
+
+| Comando | O que faz |
+| --- | --- |
+| `leapmux admin worker list` | Lista os Workers. Adicione `--user alice` para um único usuário ou `--status all` para incluir os removidos. |
+| `leapmux admin worker get <worker>` | Mostra um Worker, inclusive um que foi removido. |
+| `leapmux admin worker deregister <worker>` | Remove um Worker. |
+| `leapmux admin worker reg-key list` | Lista as chaves de registro válidas. Adicione `--include-expired` para ver as outras. |
+| `leapmux admin worker reg-key revoke <reg-key>` | Invalida uma chave. |
+| `leapmux admin worker reg-key purge-expired` | Exclui as chaves expiradas e revogadas. |
+
+Na lista, o status `active` significa que o Worker está registrado. A coluna `ONLINE` mostra se ele está conectado agora, e `LAST SEEN` mostra o horário da última conexão dele.
+
+Um administrador não pode criar uma chave para outro usuário. Cada usuário cria as próprias chaves.
+
+## Páginas relacionadas {#related}
+
+- [Suas máquinas (Workers)](/docs/machines/workers/): os estados de uma máquina, a interrupção, a reinicialização e uma chave alterada.
+- [Resolver problemas de máquinas e rede](/docs/troubleshooting/workers-and-network/): por que uma máquina está offline.
+- [Navegador em um Worker](/docs/self-hosting/worker-browser/): prepare uma máquina para abas de navegador.
+- [Atualizar, fazer backup e remover](/docs/self-hosting/upgrade-backup-remove/): salve os arquivos de um Worker e instale uma nova versão.

@@ -1,4 +1,4 @@
 interface:
   display_name: "LeapMux Council"
-  short_description: "Compare independent analyses against shared evidence"
-  default_prompt: "Use the leapmux-council skill to convene independent reviewers and reconcile their findings against the same inputs."
+  short_description: "Ask several agents one difficult question and compare the answers"
+  default_prompt: "Use the leapmux-council skill to ask several agents the same question, and check their answers against the code."

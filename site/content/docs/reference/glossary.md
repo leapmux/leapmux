@@ -1,251 +1,288 @@
 ---
 title: "Glossary"
-description: "Short, alphabetical definitions of the terms used throughout the LeapMux manual, each linking to the chapter that covers it in depth."
+description: "What the words in LeapMux and its documentation mean, from agent to worktree. Each entry has a short definition and a link to the page that explains it."
 type: docs
-weight: 7
+weight: 6
 ---
 
-Short, alphabetical definitions of terms used throughout the LeapMux manual. Each entry links to the chapter that covers the topic in depth.
+This page defines the words that LeapMux and its documentation use. Each entry links to the page with the details.
 
 ## A
 
-### Active client (presence)
+### Active client
 
-The client connection that owns the turn-end notification sound for a workspace. The role follows your most recent input and broadcasts over your account's event stream. When an agent finishes a turn, only the active client plays the sound; if no client is active, every connected client plays it. See [Workspaces — Live sync across devices](/docs/using/workspaces/#live-sync-across-devices).
+The one window or browser tab that you used last, on any of your devices. Only the active client plays the sound when an agent finishes a turn. See [Workspaces](/docs/workspace/workspaces/#use-a-workspace-on-several-devices).
 
 ### Agent
 
-A coding agent — one of {{< agent-provider-count >}} supported coding-agent CLIs hosted by LeapMux on a Worker, one process per agent tab. You chat with it, inspect inline tool calls and diffs, adjust its model and reasoning effort, and resume it across restarts. See [Coding Agents](/docs/using/coding-agents/) and [Supported Agents](/docs/reference/supported-agents/).
+A program that writes code and runs commands for you, such as Claude Code or Codex. LeapMux runs {{< agent-provider-count >}} different agents, each in its own agent tab, and uses the command that you installed on the machine. See [Chat with an Agent](/docs/agents/chat/).
 
 ### Agent Skill
 
-A curated `SKILL.md` playbook bundled with LeapMux (such as `leapmux`, `leapmux-artifacts`, `leapmux-delegate`, `leapmux-review`, `leapmux-council`, `leapmux-handoff`, and `leapmux-help`) that teaches coding agents how to drive the `leapmux` CLI and publish artifacts. See [Agent Skills](/docs/using/agent-skills/).
+A file of instructions that teaches an agent one task, such as how to split work over several agents. LeapMux includes a set of Agent Skills. See [Agent Skills](/docs/cli/agent-skills/).
 
 ### App
 
-A program that requests access to an account on a LeapMux Hub. Every app has a registration on the Hub defining its display name, allowed redirect URIs, and permission ceiling. A private app is visible only to its registering user; a hub-wide app is visible to every user. The `leapmux` control CLI is a built-in app. See [App Authorization](/docs/admin/app-authorization/) and [Accounts & Connected Apps](/docs/using/accounts-and-apps/).
-
-### App credential
-
-One OAuth token pair held by a **connection**: a short-lived access token and a rotating refresh token. An app holds one credential per machine, labeled by its **installation name**, so revoking one laptop leaves other machines active. Revoke individual credentials under **Preferences → Apps → Connected apps**. See [Accounts & Connected Apps](/docs/using/accounts-and-apps/) and [Security & Authentication](/docs/admin/security-and-auth/).
+A program that asks for access to your LeapMux account, such as the `leapmux` command or a tool that you wrote. You allow or refuse its permissions on a [consent page](#consent-page). See [Account and Connected Apps](/docs/preferences/account/).
 
 ### App registration
 
-The Hub's record of an **app**: its display name, redirect URIs, permission ceiling, verification state, and whether it may request **step-up** elevation. The Hub evaluates the permission ceiling and elevation setting on every request, so tightening either applies immediately to existing credentials. Manage registrations under **Preferences → Apps**. See [App Authorization](/docs/admin/app-authorization/).
+The entry on a Hub that describes an [app](#app): its name, the addresses to which it may return, and the permissions that it may ask for. An app of your own is visible only to you, and a Hub-wide app of an administrator is visible to everybody. See [App Authorization](/docs/self-hosting/app-authorization/).
+
+### Approval prompt
+
+The message above the composer in which an agent asks whether it may do something, such as run a command. The agent waits until you answer. See [Permissions and Approvals](/docs/agents/permissions/#answer-an-approval-prompt).
 
 ### Artifact
 
-A versioned visual, report, table, diagram, image, PDF, HTML preview, or binary file stored in a Worker's local SQLite database and opened in an **Artifact** tab or browsed in the **Artifacts Library**. See [Interactive Artifacts](/docs/using/interactive-artifacts/).
+A document that an agent or a script saves in LeapMux, such as a report, a diagram, a table, an image, or a web page. Each change makes a new version. See [Artifacts](/docs/workspace/artifacts/).
 
 ## B
 
 ### Browser tab
 
-A workspace tab displaying a live web page rendered by Chromium on a Worker (reaching that Worker's `localhost` directly, or another Worker's network via a **Network Worker**), controllable by you or by a coding agent via `leapmux browser`. See [Browser Tabs](/docs/using/browser/).
+A tab that shows a web page. The browser runs on one of your machines, so the page can come from the `localhost` of that machine, and both you and an agent can use it. See [Browser Tabs](/docs/workspace/browser/).
 
 ## C
 
-### Channel (E2EE)
+### Channel
 
-The end-to-end encrypted (E2EE) connection between your browser (or CLI) and a single Worker, multiplexed over one WebSocket and relayed — never decrypted — by the Hub. One channel is opened per Worker and shared across all agent transcripts, terminal streams, and file requests on that Worker. The client periodically rotates transport keys in-band without closing the channel, or opens a fresh handshake when a key epoch expires. See [Encryption & Data](/docs/admin/encryption-and-data/) and [Cryptography & Key Architecture](/docs/admin/cryptography/).
+The encrypted connection between your app and one Worker. The Hub passes its data on but cannot read it. See [Cryptography](/docs/security/cryptography/).
 
-### Connection (app authorization)
+### Checkout
 
-One account's active authorization of an **app** across all machines where it runs. It starts at the **consent screen** and ends when you click **Disconnect** under **Preferences → Apps → Connected apps**, which revokes all **app credentials** under that connection at once. See [Accounts & Connected Apps](/docs/using/accounts-and-apps/).
+A directory with a working copy of a Git repository. It is either the main checkout, which `git clone` made, or a linked [worktree](#worktree). See [Worktrees and Branches](/docs/workspace/worktrees-and-branches/).
 
-### Consent screen
+### Child tab
 
-The Hub page displayed when an app requests access. It shows the app's name, warns when no administrator has verified it, and describes every requested permission in plain language (for example, *Open and control your terminal sessions, including running arbitrary commands*). Approving requires a recently proven factor. See [Accounts & Connected Apps](/docs/using/accounts-and-apps/).
+A tab that belongs to another tab, for example a second agent that the first agent opened. The sidebar shows it below its parent, and closing the parent also closes the child. See [Open a Tab](/docs/workspace/open-a-tab/#open-a-child-tab).
 
-### Control CLI
+### Composer
 
-`leapmux` (and its short alias `lmx`): the command-line tool for driving a running Hub and its Workers from scripts or inside spawned tabs — managing workspaces, tabs, agents, terminals, layouts, files, git, and live events. External shells sign in with `leapmux auth login` or auto-discover a local `solo`, `dev`, or standalone `hub` socket; spawned tabs receive credentials automatically via `LEAPMUX_CONTROL_*` environment variables. See [CLI Guide](/docs/using/cli-guide/).
+The message box below a chat, with its **+** menu, its **Send** button, and the status bar. See [Chat with an Agent](/docs/agents/chat/).
+
+### Connected app
+
+An [app](#app) that you allowed to use your account. It holds a separate credential for each machine on which it runs, so you can end the access of one machine alone. See [Account and Connected Apps](/docs/preferences/account/#connected-apps).
+
+### Consent page
+
+The page on which your Hub shows what an [app](#app) asks for, with the buttons **Deny** and **Allow**. See [Account and Connected Apps](/docs/preferences/account/#decide-whether-to-allow-an-app).
 
 ## D
 
 ### Delegation token
 
-A credential a Worker mints for an agent or terminal running inside one of its tabs so that process can call `leapmux` without a login. It acts as the Worker owner, reaches only that owner's Workers, and cannot elevate. It expires {{< duration access-token >}} after its mint or its last renewal. The Worker renews it in place, with the same secret, for as long as a process in one of its tabs uses it, and revokes it when the last tab that uses it closes. See [Security & Authentication](/docs/admin/security-and-auth/).
-
-### Desktop local Worker
-
-On the owning Desktop device, **Stop Worker…** turns off **Run local Worker on this device** for this Hub account after one review. It locks SSH credentials and disconnects bridges. Re-enable it in **Preferences → Desktop** to reuse the registration. Restart Desktop to replace the process that hosts this Worker. The Preferences switch, mode switch and quit prompts remain separate.
-
-An opt-in Worker embedded inside **LeapMux Desktop** in Distributed mode (**Preferences → Desktop → Run local Worker on this device**, or enabled inline from zero-Worker dialogs). It runs for your signed-in account in an isolated per-Hub, per-user directory, always enables SSH gateway support, and stops when you turn it off, sign out, or quit Desktop. See [Settings & Preferences](/docs/using/settings/#desktop) and [SSH Hosts](/docs/using/ssh-hosts/).
+The credential with which the `leapmux` command works in the tabs of a Worker without a sign-in. The Worker holds one for all its agents and terminals. It acts as you on all your Workers and workspaces, but it cannot change your account or administer the Hub or a Worker. It ends when the last agent or terminal on the Worker closes. See [Sign-in and Elevation](/docs/security/authentication/).
 
 ### Distributed mode
 
-Running the Hub and one or more Workers as separate processes — typically the Hub on a shared server and Workers on developer machines — instead of a single all-in-one `solo` process. Traffic between clients and Workers is end-to-end encrypted while the Hub relays ciphertext. Contrast with **solo mode**. See [Running LeapMux](/docs/admin/running-leapmux/) and [Security & Authentication](/docs/admin/security-and-auth/).
+The way to run LeapMux with a Hub on one computer and Workers on others. The opposite is [solo mode](#solo-mode). See [Choose a Setup](/docs/getting-started/choose-a-setup/).
+
+### Draft
+
+A new tab that you did not start yet. LeapMux keeps its text and its choices in this browser, for up to 30 days. See [Open a Tab](/docs/workspace/open-a-tab/#drafts).
 
 ## E
 
-### Effort (reasoning level)
+### Effort
 
-A per-agent setting that controls how much reasoning the model applies. Available tiers depend on the model. A new agent runs the level that the provider's own configuration sets, and `auto` runs the model's own default level instead. Change effort mid-session from the composer's Effort chip or **[+]** menu. See [Coding Agents](/docs/using/coding-agents/).
+The setting for how much an agent thinks before it acts. The possible levels depend on the model. See [Chat with an Agent](/docs/agents/chat/#effort).
+
+### Elevation
+
+The {{< duration elevation-window >}} after you confirm your identity, in which LeapMux allows sensitive changes such as a new password. You confirm with your password or your passkey. An account that has neither signs in again at its linked provider. The confirmation is also called a step-up. See [Sign-in and Elevation](/docs/security/authentication/#why-leapmux-asks-for-your-password-again).
+
+### End-to-end encryption
+
+Encryption from your app to your Worker, so that the Hub between them cannot read your chats, terminals, and files. It uses algorithms that also resist quantum computers. See [Trust Model](/docs/security/trust-model/).
 
 ## F
 
 ### Floating window
 
-A tab popped out of the main tiled layout into a movable, resizable overlay with adjustable opacity. A floating window contains its own tiling tree (supporting splits and grids with no depth limit) and can be popped back into the main layout with `⌘⇧O` / `Ctrl+Shift+O`. See [Tabs & Layout](/docs/using/tabs-and-layout/).
+A window inside LeapMux that lies over the tiles and that you can move and resize. It holds tabs and can have its own tiles. See [Tiles and Floating Windows](/docs/workspace/layout/#float-a-tab-above-the-tiles).
 
 ### Frontend
 
-The web interface — running in your browser or bundled inside LeapMux Desktop — that renders workspaces, tiling layouts, agent chats, terminals, and the file browser. Workers hold authoritative agent and terminal state while the browser caches rendered messages locally in IndexedDB. One of the three core components alongside the **Hub** and **Worker**. See [Concepts & Topologies](/docs/getting-started/concepts/).
+The part of LeapMux that you see: the web page in your browser, or the window of LeapMux Desktop. See [How LeapMux Works](/docs/getting-started/how-it-works/).
 
 ## G
 
 ### Gateway Worker
 
-Any online SSH-capable Worker (such as your bundled Solo Worker, Desktop local Worker, or a standalone Worker with `--ssh-enabled=true`) that runs OpenSSH on your behalf using its `~/.ssh/config` and SSH keys, stores your saved SSH host records in its local `worker.db`, and supervises SSH bridges to remote hosts. See [SSH Hosts](/docs/using/ssh-hosts/).
+The Worker that opens the SSH connection to another machine. It uses the SSH keys and the SSH configuration of its own computer. See [Add a Machine over SSH](/docs/machines/ssh-hosts/#choose-the-machine-that-runs-ssh).
+
+### Git mode
+
+The choice in the launcher that decides where a new tab works: in the folder that you selected, on another branch, or in a [worktree](#worktree). **Use Current State** is the default. See [Worktrees and Branches](/docs/workspace/worktrees-and-branches/#the-five-git-modes).
 
 ### Grid
 
-A tile divided into a fixed `rows × cols` matrix of panes (up to 20 × 20) with draggable resize handles between rows and columns. Creating a grid moves existing tabs into the top-left cell; the grid close button lives on the top-right cell and closes the entire grid. Contrast with a **split** (two panes). See [Tabs & Layout](/docs/using/tabs-and-layout/).
+A tile that is divided into rows and columns, up to 20 by 20. See [Tiles and Floating Windows](/docs/workspace/layout/#make-a-grid).
 
 ## H
 
 ### Hub
 
-The central service (`leapmux daemon hub start`) that authenticates users, stores accounts, workspaces, and tiling layouts, issues Worker registration keys, and relays end-to-end encrypted traffic between Frontends and Workers. Its default listen port is `4327`. See [Concepts & Topologies](/docs/getting-started/concepts/) and [Running LeapMux](/docs/admin/running-leapmux/).
+The server that connects your browsers with your Workers. It holds the accounts, the workspaces, and the layout, but not your chats or your files. See [How LeapMux Works](/docs/getting-started/how-it-works/).
 
 ## I
 
 ### Input queue
 
-The Worker-owned queue that holds every input sent to an agent — messages, attachments, slash commands, plan executions, and permission answers. It survives page reloads, reconnects, and Worker restarts, and stays synchronized across all devices. You can reorder, edit, delete, schedule, pause, retry, and **steer** queued items. See [Coding Agents](/docs/using/coding-agents/).
+The list of messages that wait for an agent. You can change their order, edit them, schedule them, and pause the queue. See [Queue, Schedule, and Steer Messages](/docs/agents/input-queue/).
 
-### Installation name
+## L
 
-The per-machine label attached to an **app credential** — for example, *Alice's MacBook*. Because an app holds one credential per machine, the installation name lets you distinguish machines in **Preferences → Apps → Connected apps**. See [Accounts & Connected Apps](/docs/using/accounts-and-apps/).
+### Landmark
+
+A place in a chat to which you can jump, such as one of your messages, an error, or the end of a turn. See [Find a Place in a Long Chat](/docs/agents/transcript-navigation/).
+
+### Launcher
+
+The form that opens an agent, a terminal, or a browser tab. You choose the machine, the folder, and the options in it. See [Start an Agent](/docs/agents/start-an-agent/).
+
+### `leapmux` command
+
+The command line of LeapMux. It does in a shell what you do in the app, and `lmx` is its short name. A tab in LeapMux already has it, except with the `.AppImage` file of LeapMux Desktop. See [Use the Command Line](/docs/cli/cli-guide/).
+
+### LeapMux Desktop
+
+The app for macOS, Windows, and Linux. It can run everything on your computer, or connect to a Hub on another computer. See [Install LeapMux](/docs/getting-started/installation/).
+
+### Local Worker
+
+The Worker that LeapMux Desktop can run on your computer while you use a remote Hub. You turn it on with **Run local Worker on this device**. See [Preferences](/docs/preferences/settings/#run-agents-on-this-computer-while-you-use-a-remote-hub).
 
 ## N
 
 ### Network Worker
 
-An optional second Worker selected in the Browser launcher (**Reach the network of**) or via `leapmux browser open --network <worker>` that sends every HTTP/TCP connection for a browser tab while another Worker renders Chromium. See [Browser Tabs — Use another Worker's network](/docs/using/browser/#use-another-workers-network).
+A second Worker whose network a browser tab uses, while the browser itself runs on another Worker. See [Browser Tabs](/docs/workspace/browser/#use-the-network-of-another-machine).
 
 ## P
 
-### Permission (scope)
+### Permission
 
-A specific capability an app may request, such as `file:read` or `terminal:write`. A grant only ever **narrows** what the owning account can already do — `admin:users` on a non-admin account grants no admin access. Both the Hub and the Worker enforce scopes. See [App Authorization](/docs/admin/app-authorization/).
+One thing that an [app](#app) may do with your account, such as `file:read` or `terminal:write`. The technical word is scope. A permission never gives an app more rights than you have. See [App Authorization](/docs/self-hosting/app-authorization/#permissions).
 
 ### Permission mode
 
-A per-agent setting that controls when the agent asks for approval before acting — such as Claude Code Auto Mode, Muse Auto-review, or a provider's bypass mode. Change it from the composer's mode chip or **[+]** menu, which also offers **Smart permissions** and **Bypass permissions** shortcuts where supported. See [Coding Agents](/docs/using/coding-agents/).
+The setting of an agent that decides when it asks you before it acts. Each agent has its own modes. See [Permissions and Approvals](/docs/agents/permissions/).
 
-### Place
+### Permission preset
 
-A flat grouping header inside a workspace in the left sidebar that groups root tabs by git checkout (`<repo> / <branch>`), non-git folder (`~/dir`), standalone viewers (**Viewers**), or pending/offline tabs. See [Workspaces](/docs/using/workspaces/#organizing-workspaces-in-the-sidebar).
+A choice that sets all the permission settings of an agent in one step, whatever the agent calls them. Examples are **Smart permissions** and **Bypass permissions**. See [Permissions and Approvals](/docs/agents/permissions/).
 
-### Post-quantum encryption
+### Pin
 
-The E2EE mode `post-quantum` uses signed hybrid Noise with P-521, ML-KEM-1024, and SLH-DSA-SHAKE-256f. Configure the mode on a Worker with `--encryption-mode`. See [Cryptography & Key Architecture](/docs/admin/cryptography/).
+A mark that keeps something in place. A pinned checkout stays in the sidebar after its last tab closes: see [Workspaces](/docs/workspace/workspaces/#pin-a-repository-or-a-folder). A pinned key is the key of a Worker that your device trusts: see [Your Machines (Workers)](/docs/machines/workers/).
 
-### Presence
+### Primary folder
 
-See **Active client (presence)**.
+The folder in which an agent starts, when you give it more than one. The Git mode applies to this folder only. See [Start an Agent](/docs/agents/start-an-agent/#give-the-agent-more-folders).
+
+### Provider
+
+The kind of an agent, such as Claude Code or Codex. A sign-in provider is something else: a service such as GitHub, with whose account you sign in to a Hub. See the [Agent Feature Matrix](/docs/reference/agent-feature-matrix/) and [Sign-in Providers](/docs/self-hosting/sign-in-providers/).
 
 ### PTY
 
-A pseudo-terminal — the operating-system primitive backing each LeapMux terminal tab. Every PTY runs a real shell on the Worker; its I/O stays encrypted end-to-end and never reaches the Hub in plaintext. See [Terminals](/docs/using/terminals/).
+A pseudo-terminal, the part of the operating system that lets a program such as LeapMux run a real shell. Each terminal tab uses one. See [Terminals](/docs/workspace/terminals/).
 
 ## Q
 
 ### Quake terminal
 
-A drop-down shell overlay scoped to one working directory, toggled with ``Ctrl+` `` (or `Ctrl` plus the key under `Esc`) from any tab. One shell is shared per `(Worker, working directory)` across all tabs in that directory and across your devices, while visibility stays per-device. It closes when you exit the shell or close the last tab in that directory. See [Terminals](/docs/using/terminals/#quake-terminal).
+A shell that you open and close over any tab with ``⌃` `` / ``Ctrl+` ``. All tabs that work in the same folder of a machine share one. See [Terminals](/docs/workspace/terminals/#quake-terminal).
 
 ## R
 
 ### Registration key
 
-A short-lived, single-use secret (5-minute lifetime) minted in the Hub's **Register worker** dialog and passed to `leapmux daemon worker register --registration-key`. Possessing a valid key authorizes the Worker immediately with no separate approval queue. See [Managing Workers](/docs/admin/managing-workers/).
+A key that allows one machine to join a Hub. It works once, and it is valid for five minutes. The dialog that shows the key extends this time while it is open. See [Add a Machine without SSH Access](/docs/machines/outbound-worker/#get-the-commands).
 
 ## S
 
 ### Scratch folder
 
-A fresh empty directory created on a Worker from the launcher's **Use Scratch Folder** option for quick experiments outside a Git repository. Files stay on the Worker after closing the tab or deleting the workspace. See [Coding Agents — Scratch folders](/docs/using/coding-agents/#scratch-folders).
+A new, empty folder that LeapMux creates for an experiment outside a repository. Its files stay on the machine after you close the tab, and LeapMux never deletes them. See [Start an Agent](/docs/agents/start-an-agent/#work-without-a-project).
 
-### Session (agent session)
+### Scroll rail
 
-The persistent conversation history and runtime state of a coding agent stored in the Worker's local database so it survives browser reloads, reconnects, and Worker restarts. Distinct from a user login session in [Accounts & Connected Apps](/docs/using/accounts-and-apps/). See [Coding Agents](/docs/using/coding-agents/).
+The right edge of a long chat, with small marks for the [landmarks](#landmark). See [Find a Place in a Long Chat](/docs/agents/transcript-navigation/#jump-with-the-scroll-rail).
 
 ### Service
 
-An OS background service entry (launchd on macOS, systemd on Linux, or Task Scheduler / Service Control Manager on Windows) created by `leapmux daemon <mode> start` or `enable` to run LeapMux automatically at login or boot. See [Starting and Stopping](/docs/admin/starting-and-stopping/).
+A program that the operating system starts by itself, when you log in or when the computer starts. LeapMux can run as a service. See [Run as a Service](/docs/self-hosting/services/).
+
+### Session
+
+The saved conversation of an agent. It stays on the machine of the agent, and you can continue it after a restart. See [Restart, Resume, and Fork](/docs/agents/restart-and-fork/).
+
+For your account, a session is the sign-in of one browser or of LeapMux Desktop on one computer. See [Sign out another device](/docs/preferences/account/#sign-out-another-device).
+
+### Snapshot
+
+A saved state at one moment. For worktrees, it is the combined result of several branches that you want to test: see [Verify Parallel Work Before You Merge](/docs/guides/verify-parallel-work/). For a browser tab, it is the text description of the page that an agent reads: see [Let an Agent Use the Browser](/docs/cli/agent-browser/).
 
 ### Solo mode
 
-The single-user mode (`leapmux up` or `leapmux daemon solo start`) that runs a Hub and a Worker in one process for one account (`solo`). Local IPC requires no credential, while TCP requires first-password setup and login thereafter. Its bundled Worker supports connecting reachable remote machines over SSH. Contrast with **distributed mode**. See [Running LeapMux](/docs/admin/running-leapmux/) and [SSH Hosts](/docs/using/ssh-hosts/).
+The way to run LeapMux for one person, with the Hub and a Worker together in one program on one computer. LeapMux Desktop and `leapmux up` can both do it. See [Choose a Setup](/docs/getting-started/choose-a-setup/).
 
 ### SSH bridge
 
-LeapMux's internal OpenSSH stdio transport that relays an **SSH-hosted Worker**'s Hub connection back through its **gateway Worker** (or a foreground `leapmux ssh bridge` CLI process) so the remote machine needs zero outbound access to the Hub. Distinct from a **Worker TCP tunnel** (`leapmux tunnel forward|connect` or Desktop **Add tunnel...**), which carries user TCP traffic inside an existing encrypted Worker channel. See [SSH Hosts](/docs/using/ssh-hosts/).
+The connection through which a machine that you added over SSH reaches the Hub. It runs inside the SSH connection, so the machine needs no connection of its own to the Hub. See [SSH Options and Host Keys](/docs/machines/ssh-options/#transport).
 
 ### SSH host
 
-A reachable Linux (`amd64`/`arm64`) or Apple Silicon macOS (`arm64`) machine configured in LeapMux for zero-preinstall connection over OpenSSH, or its saved configuration record on a gateway Worker or local CLI. See [SSH Hosts](/docs/using/ssh-hosts/).
+A machine that LeapMux reaches over SSH. LeapMux installs its Worker there by itself. See [Add a Machine over SSH](/docs/machines/ssh-hosts/).
 
-### SSH-hosted Worker
+### Start screen
 
-A detached LeapMux Worker automatically provisioned and started on a remote host over OpenSSH. It registers with the Hub like any other Worker, runs with `--ssh-enabled=false` (never acting as a recursive gateway), and keeps agents and terminals alive on the remote host across SSH disconnects. See [SSH Hosts](/docs/using/ssh-hosts/).
+The first screen of LeapMux Desktop, on which you choose **Solo** or **Distributed**. See [Install LeapMux](/docs/getting-started/installation/).
 
-### Steering
+### Steer
 
-Delivering an **input queue** item into an agent's currently running turn rather than waiting for the turn to end. The steered item moves ahead of the items that wait for the turn to end, and those items still follow when the turn ends. Trigger steering with a queue row's **Steer** button, with the send key while **Send and steer** is on (the default), or by pressing `⌘Enter` / `Ctrl+Enter` on an empty composer while the provider supports mid-turn steering. A paused queue holds every item: no steer goes through a pause. See [Coding Agents](/docs/using/coding-agents/).
+To send a message into the running turn of an agent, so that the agent reads it before the turn ends. See [Queue, Schedule, and Steer Messages](/docs/agents/input-queue/).
 
-### Step-up
+### Subagent
 
-A verification ceremony that proves a factor (password or passkey) and opens an elevation window of {{< duration elevation-window >}} on an existing session or app credential without issuing a new token:
-
-- Browsers verify directly on the Hub.
-- Distributed-mode Desktop sessions and browser-issued CLI credentials use a local loopback ceremony (`GET /oauth/authorize?step_up=...`).
-- Device-code and admin-issued credentials call `POST /oauth/step-up` and approve on `/oauth/device`.
-
-See [Security & Authentication](/docs/admin/security-and-auth/).
+A helper that an agent starts by itself for a part of its work. It runs inside the agent. You can read its chat, and with some agents you can also send it a message. See [Chat with an Agent](/docs/agents/chat/#follow-goals-to-dos-and-subagents).
 
 ## T
 
 ### Tab
 
-One piece of content inside a tile. LeapMux has seven tab types:
+One item in a tile, with one of eight types: Agent, Terminal, Browser, File, Image, Artifact, Artifacts Library, or Usage. See [Tabs](/docs/workspace/tabs/).
 
-- **Agent** — a coding-agent chat.
-- **Terminal** — an interactive shell (PTY).
-- **Browser** — a live web page that a browser on the Worker renders, which you and your agents can use.
-- **File** — a file viewer or git diff.
-- **Image** — an image returned by a tool call, opened for zoom and pan.
-- **Artifact** — a viewer for a saved revision of a report, diagram, chart, table, or file.
-- **Artifacts Library** — a full-tab sortable catalog of saved artifacts with multi-select hide and restore.
+### Tile
 
-Open Agent, Terminal, and Browser tabs from the tab bar. Open File tabs from the Files sidebar, Image tabs from chat tool results, and Artifact or Artifacts Library tabs from the Artifacts sidebar or chat artifact links. Double-click an Agent or Terminal tab to rename it. Close tabs with **X** or middle-click, and drag tabs between tiles and workspaces. See [Tabs & Layout](/docs/using/tabs-and-layout/), [Browser Tabs](/docs/using/browser/), and [Interactive Artifacts](/docs/using/interactive-artifacts/).
+One area of the window, with its own tab bar. It shows one tab at a time. You can split a tile into two tiles or into a [grid](#grid). See [Tiles and Floating Windows](/docs/workspace/layout/).
 
-### Tile (leaf / split / grid)
+### Trust on first use
 
-A rectangular pane in a workspace's recursive tiling layout. A **leaf** tile shows a tab bar and its active tab, and can turn into a **split** (two panes) or a **grid** (`rows × cols`), nested up to depth 3 in the main layout. The last remaining tile in a workspace cannot be closed. See [Tabs & Layout](/docs/using/tabs-and-layout/).
+The rule that your device trusts the key of a machine at the first connection and refuses a different key later. It is often written as TOFU. LeapMux uses it for Workers, and SSH uses it for SSH hosts. See [Your Machines (Workers)](/docs/machines/workers/#when-the-key-of-a-machine-changed).
 
-### TOFU (trust on first use)
+### Tunnel
 
-The key-pinning model used in two separate layers of LeapMux:
+A connection that lets a program on your computer reach a network service on another machine, such as a database or a development server. See [Reach a Service on Another Machine](/docs/machines/tunnels/).
 
-- **Worker `Noise_NK` pinning.** A client automatically stores the full public bundle after its first successful proof. Compare a changed key and its SHA-256 digest with the Worker console.
-- **OpenSSH host-key TOFU (SSH hosts):** On first SSH contact, the gateway Worker prompts **Verify SSH host key** with the remote server's `SHA256:` fingerprint before recording it in `known_hosts`, and refuses changed keys (**"SSH host key changed"**) until you verify out of band and clear the old entry on the gateway with `ssh-keygen -R`.
+### Turn
 
-See [Managing Workers](/docs/admin/managing-workers/#tofu-key-pinning) and [Security & Authentication](/docs/admin/security-and-auth/#ssh-hosts-and-gateways).
+The work of an agent from your message to its last reply. See [Chat with an Agent](/docs/agents/chat/).
 
 ## W
 
 ### Worker
 
-The execution process on a machine holding your repositories that hosts coding agents, terminals, file browsing, and git operations, keeping agent transcripts and terminal state in its local SQLite database. Workers run as a bundled Solo/Dev Worker, a **Desktop local Worker**, a standalone outbound service (`leapmux daemon worker start`, requiring zero open inbound ports), or an **SSH-hosted Worker** provisioned automatically over OpenSSH. See [Concepts & Topologies](/docs/getting-started/concepts/#kinds-of-workers), [SSH Hosts](/docs/using/ssh-hosts/), and [Managing Workers](/docs/admin/managing-workers/).
+The program that runs your agents and terminals on a machine. It keeps the chats and reads the files of that machine. See [Your Machines (Workers)](/docs/machines/workers/).
 
 ### Workspace
 
-A container with its own title and tiling layout of tabs, owned privately by its creator. Workspaces appear in the sidebar tree and keep their layout live-synced across devices through the Hub. See [Workspaces](/docs/using/workspaces/).
+A named set of tabs with its own layout. Your workspaces look the same on each device on which you sign in. See [Workspaces](/docs/workspace/workspaces/).
 
 ### Worktree
 
-A separate working directory of a git repository checked out to its own branch so multiple agents can edit the same repository in parallel without overwriting each other's files. Closing the last tab tied to a worktree checks for uncommitted changes before offering cleanup. See [Worktrees & Branches](/docs/using/worktrees-and-branches/).
+A second working directory of the same Git repository, with its own branch. With one worktree for each agent, several agents can change the same project without changing the files of each other. See [Worktrees and Branches](/docs/workspace/worktrees-and-branches/).

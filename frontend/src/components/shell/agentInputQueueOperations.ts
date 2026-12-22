@@ -182,8 +182,9 @@ export function createAgentInputQueueOperations(deps: {
   const steerQueueItem = async (agentId: string, item: QueuedAgentInput) => {
     await runQueueRpc(agentId, 'Failed to steer queued input', workerAgentInput.steerQueuedAgentInput, { inputId: item.id })
   }
-  // Preempt cancels the running turn; the item itself is dispatched by the
-  // ordinary turn-end drain, so the response still shows it queued.
+  // Preempt interrupts the running turn, or waits for the end of a compaction
+  // first; the item itself is dispatched by the ordinary turn-end drain, so the
+  // response still shows it queued.
   const preemptQueueItem = async (agentId: string, item: QueuedAgentInput) => {
     await runQueueRpc(agentId, 'Failed to preempt queued input', workerAgentInput.preemptQueuedAgentInput, { inputId: item.id })
   }

@@ -18,6 +18,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/password"
 	"github.com/leapmux/leapmux/internal/hub/service"
 	"github.com/leapmux/leapmux/internal/hub/store"
+	"github.com/leapmux/leapmux/internal/hub/storeopen"
 	"github.com/leapmux/leapmux/internal/hub/usernames"
 	"github.com/leapmux/leapmux/util/validate"
 )
@@ -27,10 +28,13 @@ type recoverCreateAdminResult struct {
 	Username    string `json:"username"`
 	DisplayName string `json:"display_name"`
 	IsAdmin     bool   `json:"is_admin"`
+	// Database holds the account, so that a person sees an account in the
+	// wrong database at once.
+	Database storeopen.Database `json:"database"`
 }
 
 func (r recoverCreateAdminResult) RenderText(w io.Writer) error {
-	_, err := fmt.Fprintf(w, "Created administrator %q (id: %s)\n", r.Username, r.ID)
+	_, err := fmt.Fprintf(w, "Created administrator %q (id: %s) in the %s\n", r.Username, r.ID, r.Database)
 	return err
 }
 
@@ -75,7 +79,7 @@ func newBootstrapCreateAdminCommand() *cobra.Command {
 			}
 			return nil
 		},
-	}, func(inv *cli.Invocation, _ *config.Config, st store.Store) (any, error) {
+	}, func(inv *cli.Invocation, cfg *config.Config, st store.Store) (any, error) {
 		ctx := inv.Context
 		if _, err := st.Users().GetFirstAdmin(ctx); err == nil {
 			return nil, cli.Newf(cli.CodeConflict, "an administrator already exists").
@@ -143,6 +147,7 @@ func newBootstrapCreateAdminCommand() *cobra.Command {
 			Username:    slug,
 			DisplayName: dispName,
 			IsAdmin:     true,
+			Database:    storeopen.DatabaseOf(cfg),
 		}, nil
 	})
 }

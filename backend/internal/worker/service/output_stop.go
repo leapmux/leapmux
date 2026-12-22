@@ -118,23 +118,39 @@ func (st *agentActivity) stopRequestedLocked() bool {
 func (h *OutputHandler) NoteAgentStopRequested(agentID, rootAgentID string) *agentStopRequest {
 	st := h.activityFor(agentID, rootAgentID)
 	st.mu.Lock()
-	scope := h.scopeLocked(st, rootAgentID)
-	attempt := &stopAttempt{}
-	if scope.attempts == nil {
-		scope.attempts = make(map[*stopAttempt]struct{})
+	request := h.captureStopLocked(st, agentID, rootAgentID)
+	if request.scope.attempts == nil {
+		request.scope.attempts = make(map[*stopAttempt]struct{})
 	}
-	scope.attempts[attempt] = struct{}{}
+	request.scope.attempts[request.attempt] = struct{}{}
+	st.mu.Unlock()
+	h.publishStopMark(agentID, rootAgentID)
+	return request
+}
+
+// NoteAgentPreempted captures the running turn of a root agent for a
+// preemption. Like a stop, a delivered interrupt withdraws the prompts of the
+// turn. Unlike a stop, it publishes no stop mark: the agent goes on with the
+// next input at once, so it never reads as idle.
+func (h *OutputHandler) NoteAgentPreempted(agentID string) *agentStopRequest {
+	st := h.activityFor(agentID, agentID)
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return h.captureStopLocked(st, agentID, agentID)
+}
+
+// captureStopLocked captures the turn scope and the prompts that a stop or a
+// preemption ends. The caller holds st.mu.
+func (h *OutputHandler) captureStopLocked(st *agentActivity, agentID, rootAgentID string) *agentStopRequest {
 	request := &agentStopRequest{
 		h: h, activity: st, agentID: agentID, rootAgentID: rootAgentID,
-		scope: scope, attempt: attempt,
+		scope: h.scopeLocked(st, rootAgentID), attempt: &stopAttempt{},
 	}
 	for requestID, control := range st.pendingControl {
-		if control.scope == scope {
+		if control.scope == request.scope {
 			request.controls = append(request.controls, controlRequestInstance{RequestID: requestID, ClaimToken: control.claimToken})
 		}
 	}
-	st.mu.Unlock()
-	h.publishStopMark(agentID, rootAgentID)
 	return request
 }
 

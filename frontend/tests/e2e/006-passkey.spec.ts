@@ -196,7 +196,7 @@ test.describe('Passkey authentication', () => {
     // ordering guarantee moved into the layer that can hold it for every
     // surface.
     await prefs.getByRole('button', { name: 'Add Passkey' }).click()
-    const addDialog = page.getByRole('dialog', { name: 'Add passkey' })
+    const addDialog = page.getByRole('dialog', { name: 'Add Passkey' })
     await expect(addDialog).toBeVisible()
     // The add dialog carries NO secret: the step-up belongs to the session.
     await expect(addDialog.getByLabel('Current password')).toHaveCount(0)

@@ -18,7 +18,8 @@ function releaseIndexLines(assets) {
  *
  * - Each direct download link leads to the file of the default channel that it states.
  * - The download page links every file of that channel, and states both Homebrew commands.
- * - /releases/<channel>.txt, which static/install.sh reads, holds the files of its channel.
+ * - /releases/<channel>.txt, which static/install.sh reads, holds the files of its channel, and
+ *   /releases/<tag>.txt holds the files of each release that the manifest lists.
  *
  * A build without release data must offer no direct link, and its indexes must state that the
  * channel has no release.
@@ -98,6 +99,11 @@ export function verifyReleaseLinks(publicDir, manifest) {
       expected: release,
       absent: 'no release',
     },
+    ...(manifest?.releases ?? []).map(listed => ({
+      file: listed.tag,
+      channel: listed.channel,
+      expected: listed,
+    })),
   ]
   for (const { file, channel, expected, absent } of indexes) {
     const rel = `releases/${file}.txt`

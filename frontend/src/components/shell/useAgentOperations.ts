@@ -37,7 +37,8 @@ import { getTabInstanceId } from '~/lib/sync/clientId'
 import { goalActionToProto } from '~/stores/chatGoal'
 import { setOptionValue } from '~/stores/tab.helpers'
 import { emitRemoveTab, emitRemoveTabs, hasLiveTabRecord } from '~/stores/tabOps'
-import { resolveLaunchSeed } from './useLauncher'
+import { resolveLaunchContext } from './launchContext'
+import { suggestedFolderHandlers } from './launchFolder'
 import '~/components/chat/providers'
 
 export interface UseAgentOperationsProps {
@@ -77,6 +78,8 @@ export interface WorkspaceAgentOpen {
   sessionId?: string | undefined
   /** See `TabCreationOrigin.select`. Default true. */
   select?: boolean | undefined
+  /** Set for a suggested folder: runs in place of an error when the folder is gone. */
+  onFolderGone?: (() => void) | undefined
 }
 
 /** How `handleOpenAgent` shows the agent that it opens. */
@@ -122,6 +125,7 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
     if (!props.isWorkerAvailableForLaunch(open.workerId))
       return undefined
     let observedTabId: string | undefined
+    const onError = (error: unknown) => showWarnToast('Failed to open agent', error)
     const observed = await props.creation.openAgent({
       workspaceId: open.workspaceId,
       workerId: open.workerId,
@@ -148,7 +152,9 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
         if (tab)
           observedTabId = tab.id
       },
-      onError: error => showWarnToast('Failed to open agent', error),
+      ...(open.onFolderGone
+        ? suggestedFolderHandlers(open, open.onFolderGone, onError)
+        : { onError }),
     })
     return observed
       ? observedTabId
@@ -161,10 +167,10 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
   // agent tab's provider, the MRU provider and the Worker's available providers.
   // Open configuration when a selected launch needs a Worker, folder or provider.
   //
-  // `target` says WHERE the agent runs. Omit it and the agent follows the
-  // current tab context, which is what the tab bar and the shortcut want. The
-  // branch context menu passes the branch's own worker and checkout instead --
-  // that branch is often on a different machine than the focused tab.
+  // `target` says WHERE the agent runs, and `resolveLaunchContext` states the
+  // rule. Omit it and the agent follows the active tab, as the tab bar needs.
+  // The branch context menu passes the branch's own worker and checkout instead
+  // -- that branch is often on a different machine than the focused tab.
   //
   // The target does NOT decide the workspace: the tab is placed on the ACTIVE
   // workspace's focused tile, so a caller acting on another workspace's branch
@@ -179,23 +185,24 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
     const ws = props.activeWorkspace()
     if (!ws)
       return undefined
-    const { workerId, workingDir } = resolveLaunchSeed(target ?? {}, props.getCurrentTabContext())
-    const hasTarget = !!workerId && !!workingDir
-    const provider = hasTarget && props.isWorkerAvailableForLaunch(workerId)
+    const { workerId, workingDir, exact } = resolveLaunchContext(target ?? {}, props.getCurrentTabContext())
+    const provider = workerId && workingDir && props.isWorkerAvailableForLaunch(workerId)
       ? providerOverride ?? resolvePreferredProvider(workerId)
       : null
+    // The launcher resolves the same target by the same rule. It then replaces
+    // the location of an active tab that is offline or lost its folder.
+    const openLauncher = () => {
+      if (options.select === false)
+        return
+      props.openAgentDraft({
+        ...target,
+        ...(providerOverride === undefined
+          ? {}
+          : { provider: providerOverride }),
+      })
+    }
     if (provider === null) {
-      if (options.select !== false) {
-        props.openAgentDraft({
-          ...target,
-          ...(hasTarget
-            ? { workerId, workingDir }
-            : {}),
-          ...(providerOverride === undefined
-            ? {}
-            : { provider: providerOverride }),
-        })
-      }
+      openLauncher()
       return undefined
     }
     const requestGeneration = ++openGeneration
@@ -210,6 +217,9 @@ export function useAgentOperations(props: UseAgentOperationsProps) {
         workingDir,
         agentProvider: provider,
         select: options.select,
+        onFolderGone: exact
+          ? undefined
+          : openLauncher,
       })
     }
     finally {

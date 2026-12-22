@@ -6,7 +6,30 @@ import (
 
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
+
+// beginLiveCompaction publishes the compaction that OpenCode started, with its
+// trigger, "manual" or "auto". The chat shows it as running, and the input
+// queue waits for its end before it interrupts a turn. It comes before the
+// activity of the turn, so nothing sees the turn without the compaction. The
+// caller holds Agent.dispatch.
+func (run *openCodeRun) beginLiveCompaction(trigger string) {
+	run.compactionLive = true
+	providerkit.PublishCompaction(run.sink, trigger)
+}
+
+// endLiveCompaction withdraws a published compaction. The end of the execution
+// ends one for which OpenCode sent no end. It comes after the activity of the
+// turn, so a compaction that ran alone ends its turn first. The caller holds
+// Agent.dispatch.
+func (run *openCodeRun) endLiveCompaction() {
+	if !run.compactionLive {
+		return
+	}
+	run.compactionLive = false
+	providerkit.EndCompaction(run.sink)
+}
 
 func (s *openCodeSessionRuntime) compactNativeContext() error {
 	s.operations.Lock()

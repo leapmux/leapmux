@@ -193,6 +193,9 @@ func (a *Agent) handleClaudeOutput(content []byte, msgType string) {
 		}
 		msgType = envelope.Type
 	}
+	if msgType == claudeMsgTypeSystem {
+		a.observePermissionMode(content)
+	}
 
 	if a.resumeOutput != nil {
 		live := claudeIsLiveRootFrame(content)
@@ -615,18 +618,8 @@ func (a *Agent) processAssistantBlocks(env *messageEnvelope, spans agent.SpanSer
 
 		toolUseCount++
 
-		// Plan mode tracking (EnterPlanMode/ExitPlanMode).
 		if block.ID != "" {
 			spans.SetSpanType(block.ID, block.Name)
-
-			if live {
-				switch block.Name {
-				case ToolNameEnterPlanMode:
-					a.sink.StorePlanModeToolUse(block.ID, contracts.ClaudeModePlan)
-				case ToolNameExitPlanMode:
-					a.sink.StorePlanModeToolUse(block.ID, contracts.ClaudeModeDefault)
-				}
-			}
 
 			// A subagent spawn opens no span (claudeToolSpawnsSubagent). Its
 			// span type is still recorded above, because the tool_result path
@@ -1678,76 +1671,6 @@ func maxContextWindow(modelUsage map[string]json.RawMessage) int64 {
 		}
 	}
 	return maxCW
-}
-
-// detectPlanModeFromToolResult inspects a user message (tool_result) for
-// confirmation of a previously tracked EnterPlanMode or ExitPlanMode tool_use.
-func (a *Agent) detectPlanModeFromToolResult(env *messageEnvelope) {
-	for _, block := range env.ContentBlocks() {
-		if block.Type != "tool_result" || block.ToolUseID == "" {
-			continue
-		}
-
-		targetMode, ok := a.sink.LoadAndDeletePlanModeToolUse(block.ToolUseID)
-		if !ok {
-			continue
-		}
-
-		resultText := ""
-		if len(env.ToolUseResult) > 0 {
-			resultText = extractToolUseResultMessage(env.ToolUseResult)
-		}
-
-		resultLower := strings.ToLower(resultText)
-		confirmed := false
-		if targetMode == contracts.ClaudeModePlan && strings.Contains(resultLower, "entered plan mode") {
-			confirmed = true
-		} else if targetMode == contracts.ClaudeModeDefault && strings.Contains(resultLower, "approved your plan") {
-			confirmed = true
-		}
-
-		if confirmed {
-			slog.Info("plan mode change confirmed via tool_result",
-				"agent_id", a.AgentID(),
-				"tool_use_id", block.ToolUseID,
-				"mode", targetMode)
-			a.sink.UpdatePermissionMode(targetMode)
-		} else {
-			truncated := resultText
-			if len(truncated) > 64 {
-				truncated = truncated[:64]
-			}
-			slog.Debug("plan mode tool_result did not contain expected confirmation",
-				"agent_id", a.AgentID(),
-				"tool_use_id", block.ToolUseID,
-				"expected_mode", targetMode,
-				"result_text", truncated)
-		}
-	}
-}
-
-// extractToolUseResultMessage extracts the message string from a tool_use_result
-// field that may be either a plain JSON string or an object with a "message" key.
-func extractToolUseResultMessage(raw json.RawMessage) string {
-	trimmed := bytes.TrimSpace(raw)
-	if len(trimmed) == 0 {
-		return ""
-	}
-	switch trimmed[0] {
-	case '"':
-		var s string
-		if json.Unmarshal(raw, &s) == nil {
-			return s
-		}
-	case '{':
-		var obj struct {
-			Message string `json:"message"`
-		}
-		if json.Unmarshal(raw, &obj) == nil {
-			return obj.Message
-		}
-	}
-	return ""
 }
 
 // --- Notification threading helpers ---

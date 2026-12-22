@@ -15,6 +15,25 @@
 <link rel="alternate" type="text/markdown" href="{{ .Permalink }}" title="{{ $.Title }} (Markdown)">
 {{- end }}
 
+{{- /* The same page in each language, for a search engine. The English page also serves a reader of any other language. */ -}}
+{{- if .IsTranslated }}
+  {{- range .AllTranslations }}
+<link rel="alternate" hreflang="{{ .Language.Lang }}" href="{{ .Permalink }}">
+    {{- if not .Site.LanguagePrefix }}
+<link rel="alternate" hreflang="x-default" href="{{ .Permalink }}">
+    {{- end }}
+  {{- end }}
+{{- end }}
+
+{{- /* The texts of the site scripts, by their English text. A script shows the English text when the page gives no other one. */ -}}
+{{- if site.LanguagePrefix }}
+  {{- $scriptText := dict -}}
+  {{- range hugo.Data.script_text -}}
+    {{- $scriptText = merge $scriptText (dict . (partial "t.html" .)) -}}
+  {{- end }}
+<script>window.__lmText={{ $scriptText | jsonify | safeJS }}</script>
+{{- end }}
+
 {{- /*
   What this page shows. The home page and the download page render their
   widgets through partials, so .HasShortcode cannot see them there.
@@ -130,6 +149,7 @@
   (dict "asset" "js/table-filter.js" "needed" (.HasShortcode "table-filter"))
   (dict "asset" "js/copy-prompt.js" "needed" $hasCopyPrompt "bundle" true)
   (dict "asset" "js/generated/mermaid-card.js" "needed" $hasMermaid)
+  (dict "asset" "js/japanese-phrases.js" "needed" (eq site.Language.Lang "ja"))
 -}}
 {{- range $widgetScripts -}}
   {{- if .needed -}}

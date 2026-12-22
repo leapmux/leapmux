@@ -19,7 +19,7 @@ import { useMarkdownLocalLinks } from '~/components/chat/markdownLocalLinks'
 import { AgentInputKind, AgentInputProcessRecoverySchema, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputRecoveryTargetSchema, AgentInputState, AgentProvider, AgentRestartConfirmationSchema, AgentStartupPromptSchema, AgentStatus, LandmarkKind, MessageSource, QueuedInputDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ArtifactAddressSchema, ArtifactBrowserProvenanceSchema, ArtifactRevisionSchema, ArtifactRevisionViewSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { TabArtifactViewMode, TabDisplayMode, TabFileViewMode, TabPresentationSchema } from '~/generated/proto/leapmux/v1/tab_creation_pb'
+import { TabArtifactViewMode, TabDisplayMode, TabFileDiffBase, TabFileViewMode, TabPresentationSchema } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { clearDraft, saveDraft } from '~/lib/editor/draftPersistence'
 import { createImperativeRef } from '~/lib/imperativeRef'
@@ -91,7 +91,7 @@ vi.mock('~/context/PreferencesContext', () => ({
     monoFontFamily: () => 'monospace',
     // The composer reads these six. Its `[+]` menu offers all three as
     // toggles, the editor reads the Enter mode on every keystroke, and a send
-    // reads Send and steer, which is on by default.
+    // reads Send and Steer, which is on by default.
     enterKeyMode: () => 'cmd-enter-sends',
     setEnterKeyMode: () => {},
     showComposerStatusBar: () => false,
@@ -741,7 +741,7 @@ describe('TileRenderer image navigation', () => {
     })
     const view = renderRenderer(s, sourceTile, { chatStore, onOpenChatImage })
     await reportChatViewportSize(view)
-    const image = await screen.findByRole('button', { name: 'Open image' })
+    const image = await screen.findByRole('button', { name: 'Open Image' })
     fireEvent.click(image)
     expect(onOpenChatImage).toHaveBeenCalledWith(expect.objectContaining({ agentId: 'image-agent', workerId: 'image-worker' }))
     expect(focusedAtOpen).toEqual([sourceTile])
@@ -988,8 +988,8 @@ describe('TileRenderer browser panes', () => {
   })
 
   // The web client cannot reach a page on the Worker's localhost, so its
-  // panes offer no Open in system browser at all.
-  it('hands the pane no Open in system browser without the shell\'s handler', async () => {
+  // panes offer no Open in System Browser at all.
+  it('hands the pane no Open in System Browser without the shell\'s handler', async () => {
     const s = createSetup()
     const tileId = s.layoutStore.focusedTileId()!
     s.addBrowser('b1', tileId)
@@ -2351,6 +2351,12 @@ describe('createTileRenderer new-tab actions', () => {
             tile: tabKey({ type: TabType.AGENT, id: 'source' }),
           },
         ])
+        // The tab bar gives no location, so the launcher follows the active tab.
+        if (callback === 'onNewAgentAdvanced' || callback === 'onNewTerminalAdvanced') {
+          expect(action.mock.calls).toEqual([
+            [{}],
+          ])
+        }
       })
     }
   }
@@ -3815,8 +3821,8 @@ describe('StartupPromptDialog', () => {
       expect(screen.getByTestId('app-menu-trigger')).toBeInTheDocument()
       expect(screen.queryByTestId('collapsed-new-tab-button')).toBeNull()
 
-      const leftBtn = screen.getByRole('button', { name: 'Toggle workspaces' })
-      const rightBtn = screen.getByRole('button', { name: 'Toggle files' })
+      const leftBtn = screen.getByRole('button', { name: 'Toggle Workspaces' })
+      const rightBtn = screen.getByRole('button', { name: 'Toggle Files' })
       expect(leftBtn).toHaveAttribute('aria-expanded', 'false')
       expect(rightBtn).toHaveAttribute('aria-expanded', 'false')
 
@@ -4352,7 +4358,7 @@ describe('TileRenderer tab presentation sync', () => {
         case: 'setTabPresentation',
         value: expect.objectContaining({
           tab: expect.objectContaining({ tabType: TabType.FILE, tabId: 'file-pres' }),
-          fileDiffBase: 'head-vs-staged',
+          fileDiffBase: TabFileDiffBase.HEAD_VS_STAGED,
         }),
       },
       {

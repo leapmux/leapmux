@@ -199,7 +199,7 @@ func (svc *Service) recoverAgentInputProcess(agentID string, approved *leapmuxv1
 		unlock := svc.Agents.LockAgent(agentID)
 		defer unlock()
 		if !sameInputProcessRecovery(approved, svc.inputProcessRecovery(agentID)) {
-			return fmt.Errorf("%w: the agent process or conversation changed; reopen Recover login", inputqueue.ErrConflict)
+			return fmt.Errorf("%w: the agent process or conversation changed; reopen Recover Login", inputqueue.ErrConflict)
 		}
 		target, err := svc.Agents.CaptureStopTarget(agentID)
 		if err != nil {
@@ -210,7 +210,7 @@ func (svc *Service) recoverAgentInputProcess(agentID string, approved *leapmuxv1
 			return err
 		}
 		if row.ParentAgentID.Valid || row.AgentProvider != approved.AgentProvider || storedSessionID(row) != approved.AgentSessionId || svc.Output.currentOutputGeneration(agentID) != approved.OutputGeneration {
-			return fmt.Errorf("%w: the stored recovery target changed; reopen Recover login", inputqueue.ErrConflict)
+			return fmt.Errorf("%w: the stored recovery target changed; reopen Recover Login", inputqueue.ErrConflict)
 		}
 		restart, err = svc.InputQueue.BeginInputRecovery(bgCtx(), agentID)
 		if err != nil {

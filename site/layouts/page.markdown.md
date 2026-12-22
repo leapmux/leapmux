@@ -3,6 +3,6 @@
 {{ with .Description }}
 > {{ . }}
 {{ end }}
-Canonical URL: {{ .Permalink }}
+{{ partial "t.html" "Canonical URL:" }} {{ .Permalink }}
 
 {{ $body }}

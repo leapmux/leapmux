@@ -103,7 +103,7 @@ describe('clippedText', () => {
   // clipped label's own route back.
   it('shows the label above its detail, not in place of it', () => {
     const { container } = render(() => (
-      <ClippedText text="Interrupted" detail="stopped by a worker restart" />
+      <ClippedText text="Interrupted" detail="stopped by a restart of the Worker" />
     ))
 
     const el = label(container)
@@ -111,7 +111,7 @@ describe('clippedText', () => {
 
     const tip = hoverForTooltip(el)!
     expect(tip.textContent).toContain('Interrupted')
-    expect(tip.textContent).toContain('stopped by a worker restart')
+    expect(tip.textContent).toContain('stopped by a restart of the Worker')
   })
 
   // A detail carries what the label CANNOT, so clipping is not its trigger.

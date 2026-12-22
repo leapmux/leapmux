@@ -364,7 +364,7 @@ describe('createAgentInputRecoveryOperations', () => {
       }
     })
     const original = actions.captureTarget('current', recovery())
-    await expect(actions.discover(original)).rejects.toThrow('invalid recovery target')
+    await expect(actions.discover(original)).rejects.toThrow('invalid answer')
     await expect(actions.discover(original, 'worker-b')).rejects.toThrow('Worker disconnected')
     expect(original.recovery).toEqual(recovery())
     expect(rpc.recoverAgentInputProcess).not.toHaveBeenCalled()
@@ -455,7 +455,7 @@ describe('createAgentInputRecoveryOperations', () => {
 
   it('refuses an unavailable worker and an incomplete process target', () => {
     const { actions } = fixture()
-    expect(() => actions.captureTarget('absent', recovery())).toThrow('worker')
+    expect(() => actions.captureTarget('absent', recovery())).toThrow('Worker')
     expect(() => actions.captureTarget('current', recovery(0n))).toThrow('incomplete')
     const missingInstance = recovery()
     missingInstance.processInstanceId = ''

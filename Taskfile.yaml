@@ -874,6 +874,7 @@ tasks:
       - frontend/bun.lock
       - frontend/vite.config.ts
       - frontend/viteAssetAccess.ts
+      - frontend/scripts/pierreShikiStub.ts
       - frontend/scripts/workerEntryBackImportGuard.ts
       - frontend/tsconfig.json
       - frontend/.env*
@@ -936,7 +937,6 @@ tasks:
       - backend/go.mod
       - backend/go.sum
       - backend/**/*.{go,s,S,c,cc,cpp,cxx,h,hpp,f,F,f90,syso}
-      - &control_guide_source backend/internal/cli/control/cmd/guide/*.md
       - &shell_completion_source backend/cmd/leapmux/*.{elv,nu}
       - exclude: backend/**/*_test.go
     vars:
@@ -979,7 +979,6 @@ tasks:
       - backend/go.mod
       - backend/go.sum
       - backend/**/*.{go,s,S,c,cc,cpp,cxx,h,hpp,f,F,f90,syso}
-      - *control_guide_source
       - *shell_completion_source
       - exclude: backend/**/*_test.go
     vars:
@@ -1019,7 +1018,6 @@ tasks:
       - backend/go.mod
       - backend/go.sum
       - backend/**/*.{go,s,S,c,cc,cpp,cxx,h,hpp,f,F,f90,syso}
-      - *control_guide_source
       - *shell_completion_source
       - exclude: backend/**/*_test.go
     vars:
@@ -1962,7 +1960,6 @@ tasks:
       - backend/go.mod
       - backend/go.sum
       - backend/**/*.go
-      - *control_guide_source
       - *shell_completion_source
     vars:
       GO_CONTEXT:
@@ -2003,7 +2000,6 @@ tasks:
       - backend/go.mod
       - backend/go.sum
       - backend/**/*.go
-      - *control_guide_source
       - *shell_completion_source
     vars:
       GO_CONTEXT:
@@ -2427,6 +2423,7 @@ tasks:
       - frontend/src/components/common/panZoomMath.ts
       - frontend/src/components/common/panZoomController.ts
       - site/content/**/*.md
+      - site/translations/**/*.md
     vars:
       JS_CONTEXT:
         sh: *js_context_command
@@ -2458,6 +2455,7 @@ tasks:
       - site/hugo.yaml
       - site/go.mod
       - site/content/**/*
+      - site/translations/**/*
       - site/static/**/*
       - site/layouts/**/*
       - site/assets/**/*
@@ -2524,6 +2522,13 @@ tasks:
     deps: [build-backend, install-frontend-deps]
     cmds:
       - bun frontend/scripts/generate-site-cli-cast.ts
+
+  test-site:
+    desc: Compare the translations of the site with the English pages and texts (pass `-- <language>...` to select languages)
+    # The check reads sources only and takes about a second, so it needs no state. It is no part of the `site` task: a
+    # stale translation must not stop a deployment. The skill translate-site corrects what it reports.
+    cmds:
+      - bun scripts/site-translations.mjs check {{.CLI_ARGS}}
 
   test-site-e2e:
     desc: Verify documentation diagrams and landing-page scenes in headless Chromium

@@ -70,7 +70,7 @@ describe('PromptSuggestionChip', () => {
   it('dismisses without changing the editor', async () => {
     const [suggestion, setSuggestion] = createSignal<PromptSuggestion | undefined>({ text: 'run the tests' })
     render(() => <PromptSuggestionChip agentId="a" suggestion={suggestion()} idle editorEmpty onDismiss={() => setSuggestion(undefined)} />)
-    await fireEvent.click(screen.getByRole('button', { name: 'Dismiss suggestion' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Dismiss Suggestion' }))
     expect(insertIntoAgentEditor).not.toHaveBeenCalled()
     expect(screen.queryByTestId('prompt-suggestion-chip')).not.toBeInTheDocument()
   })

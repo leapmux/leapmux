@@ -1,11 +1,17 @@
 {{- /* Shared Agent Skills catalog for /llms.txt and /llms-small.txt. */ -}}
 ## Agent Skills (SKILL.md)
 
-Install all curated LeapMux skills with `leapmux skill install --all` (uses `--target auto` to detect `~/.agents/skills`, `~/.claude/skills`, and existing tool directories; matches the installed binary offline) or `npx skills add leapmux/leapmux` (tracks `main`), or fetch each raw `SKILL.md` directly:
-- [leapmux]({{ "skills/leapmux/SKILL.md" | absURL }}): Foundational reference for driving LeapMux tabs, workspaces, coding agents, terminals, worktrees, Workers, and artifacts via the `leapmux` CLI.
-- [leapmux-artifacts]({{ "skills/leapmux-artifacts/SKILL.md" | absURL }}): Create, publish, and revise LeapMux artifacts for plans, design docs, Markdown documents, screenshots, images, UI mockups, visualizations, animations, interactive diagrams, charts, data tables, HTML previews, multi-section reports, or downloadable files ([artifact-authoring]({{ "skills/leapmux-artifacts/references/artifact-authoring.md" | absURL }})).
-- [leapmux-delegate]({{ "skills/leapmux-delegate/SKILL.md" | absURL }}): Split an engineering task across parallel LeapMux agents in isolated git worktrees, wait without polling, inspect their diffs, and integrate or clean up their results.
-- [leapmux-review]({{ "skills/leapmux-review/SKILL.md" | absURL }}): Spawn an independent read-only LeapMux reviewer agent from a contrasting provider family with optional forwarded skills and `--output-schema` JSON validation ([review-schemas]({{ "skills/leapmux-review/references/review-schemas.md" | absURL }})).
-- [leapmux-council]({{ "skills/leapmux-council/SKILL.md" | absURL }}): Convene two or more contrasting read-only LeapMux agents in parallel for deep root-cause analysis or architecture planning, with optional anonymous cross-examination ([cross-examination]({{ "skills/leapmux-council/references/cross-examination.md" | absURL }})).
-- [leapmux-handoff]({{ "skills/leapmux-handoff/SKILL.md" | absURL }}): Transfer an in-progress task cleanly to another LeapMux agent via a native history fork (idle agents), a clean cloned-config fork (`--fresh`), a fresh worktree agent, or another Worker.
-- [leapmux-help]({{ "skills/leapmux-help/SKILL.md" | absURL }}): Answer questions about installing, configuring, using, or troubleshooting LeapMux by consulting live `/llms.txt` Markdown docs and running read-only diagnostics.
+Each skill teaches a coding agent one use of LeapMux. Install all of them with one of these commands:
+
+- `leapmux skill install --all` installs the skills of the installed LeapMux version. It needs no network connection, and it finds the skill directories of the agents on this computer.
+- `npx skills add leapmux/leapmux` installs the newest skills from the `main` branch.
+
+Or read a skill directly:
+
+- [leapmux]({{ "skills/leapmux/SKILL.md" | absURL }}): The base of the other skills. Control tabs, workspaces, agents, terminals, browser tabs, worktrees, and Workers with the `leapmux` CLI. References: [worktree-coordination]({{ "skills/leapmux/references/worktree-coordination.md" | absURL }}) (find edits of the same files), [integration-verification]({{ "skills/leapmux/references/integration-verification.md" | absURL }}) (test combined branches before a merge), [remote-execution]({{ "skills/leapmux/references/remote-execution.md" | absURL }}) (run a program or copy files on another machine), [browser]({{ "skills/leapmux/references/browser.md" | absURL }}) (open, read, and control a web page), and [command-details]({{ "skills/leapmux/references/command-details.md" | absURL }}) (rarer commands, target forms, and the causes of an exit code).
+- [leapmux-artifacts]({{ "skills/leapmux-artifacts/SKILL.md" | absURL }}): Publish and revise plans, documents, images, UI mockups, reports, data tables, and files. Reference: [artifact-authoring]({{ "skills/leapmux-artifacts/references/artifact-authoring.md" | absURL }}) (kinds of sources, supported HTML, and limits).
+- [leapmux-delegate]({{ "skills/leapmux-delegate/SKILL.md" | absURL }}): Split a task across parallel agents in their own Git worktrees, answer their requests, and test the combined result.
+- [leapmux-review]({{ "skills/leapmux-review/SKILL.md" | absURL }}): Get a read-only second opinion from an agent of another provider. Reference: [review-schemas]({{ "skills/leapmux-review/references/review-schemas.md" | absURL }}) (JSON schemas for the findings).
+- [leapmux-council]({{ "skills/leapmux-council/SKILL.md" | absURL }}): Ask two or more agents one difficult question, and compare their answers with the code. Reference: [cross-examination]({{ "skills/leapmux-council/references/cross-examination.md" | absURL }}) (a second round without names).
+- [leapmux-handoff]({{ "skills/leapmux-handoff/SKILL.md" | absURL }}): Give a task to another agent, provider, or Worker, with its state and decisions.
+- [leapmux-help]({{ "skills/leapmux-help/SKILL.md" | absURL }}): Answer questions about LeapMux from these docs, and diagnose problems without a change.

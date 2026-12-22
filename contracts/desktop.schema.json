@@ -22,11 +22,12 @@
     "envVars": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["devEndpoint", "binaryHash", "devFrontend", "sshAskpassHelper", "sshConfig"],
+      "required": ["devEndpoint", "binaryHash", "devFrontend", "logFile", "sshAskpassHelper", "sshConfig"],
       "properties": {
         "devEndpoint": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" },
         "binaryHash": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" },
         "devFrontend": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" },
+        "logFile": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" },
         "sshAskpassHelper": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" },
         "sshConfig": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" }
       }

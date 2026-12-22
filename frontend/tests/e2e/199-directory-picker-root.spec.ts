@@ -51,7 +51,7 @@ test.describe('Directory picker root', () => {
 
     // Selecting it writes the working directory, which the path box shows as
     // an absolute path -- it is not under home, so it cannot tildify.
-    const pathBox = page.getByPlaceholder('Enter path...')
+    const pathBox = page.getByPlaceholder('Enter path…')
     await expect(pathBox).toHaveValue(/^\/(private|tmp)/)
   })
 
@@ -94,7 +94,7 @@ test.describe('Directory picker root', () => {
     // The button SELECTS, unlike the reveal that opened the dialog. The path
     // box tildifies a path under the home directory, and the home directory
     // itself is the shortest such path.
-    await expect(page.getByPlaceholder('Enter path...')).toHaveValue(/^(~|\/(home|Users|root)\/)/)
+    await expect(page.getByPlaceholder('Enter path…')).toHaveValue(/^(~|\/(home|Users|root)\/)/)
     const homeRow = page.locator('[data-testid="tree-row"][data-active="true"]:visible')
     await expect(homeRow).toHaveCount(1)
 

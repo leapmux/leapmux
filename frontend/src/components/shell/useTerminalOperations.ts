@@ -26,7 +26,8 @@ import { CTRL_D_EOT, DEFAULT_TERMINAL_COLS, DEFAULT_TERMINAL_ROWS, ENTER_KEY_CR 
 import { terminalDisplayStatus } from '~/stores/tab.helpers'
 import { TERMINAL_DISCONNECTED } from '~/stores/tab.types'
 import { emitRemoveTab } from '~/stores/tabOps'
-import { resolveLaunchSeed } from './useLauncher'
+import { resolveLaunchContext } from './launchContext'
+import { suggestedFolderHandlers } from './launchFolder'
 
 // xterm emits Enter as a single CR byte and Ctrl+D as a single EOT byte on
 // non-modifier / Ctrl presses. We limit the EXITED-tab restart and close flows
@@ -145,13 +146,13 @@ export function useTerminalOperations(props: UseTerminalOperationsProps) {
   // workspace before the worker's TerminalStatusChange phase-1 broadcast
   // lands.
   //
-  // `args.target` says WHERE the terminal runs. Omit it and the terminal
-  // follows the current tab context, which is what the tab bar and the shortcut
-  // want. The branch context menu passes the branch's own worker and checkout
-  // instead -- that branch is often on a different machine than the focused
-  // tab. The target does NOT decide the workspace: the tab is placed on the
-  // ACTIVE workspace's focused tile, so a caller acting on another workspace's
-  // branch selects that workspace first.
+  // `args.target` says WHERE the terminal runs, and `resolveLaunchContext`
+  // states the rule. Omit it and the terminal follows the active tab, as the
+  // tab bar needs. The branch context menu passes the branch's own worker and
+  // checkout instead -- that branch is often on a different machine than the
+  // focused tab. The target does NOT decide the workspace: the tab is placed on
+  // the ACTIVE workspace's focused tile, so a caller acting on another
+  // workspace's branch selects that workspace first.
   const openTerminalCore = async (
     args: { shell: string, shellStartDir?: string, target?: NewTabTarget, setLoading: (v: boolean) => void },
   ) => {
@@ -160,26 +161,29 @@ export function useTerminalOperations(props: UseTerminalOperationsProps) {
     const ws = props.activeWorkspace()
     if (!ws)
       return
-    const ctx = resolveLaunchSeed(args.target ?? {}, props.getCurrentTabContext())
-    const hasTarget = !!ctx.workerId && !!ctx.workingDir
-    if (!hasTarget || !props.isWorkerAvailableForLaunch(ctx.workerId)) {
-      props.openTerminalDraft({
-        ...args.target,
-        ...(ctx.workerId
-          ? { workerId: ctx.workerId }
-          : {}),
-        ...(ctx.workingDir
-          ? { workingDir: ctx.workingDir }
-          : {}),
-        ...(args.shellStartDir
-          ? { shellStartDir: args.shellStartDir }
-          : {}),
-        ...(args.shell
-          ? { shell: args.shell }
-          : {}),
-      })
+    const current = props.getCurrentTabContext()
+    // A start directory is a path on the machine of the active tab, so the
+    // terminal belongs to that machine, as if the caller had given it.
+    const target = args.target ?? (args.shellStartDir
+      ? { workerId: current.workerId, workingDir: current.workingDir }
+      : {})
+    const ctx = resolveLaunchContext(target, current)
+    // The launcher resolves the same target by the same rule. It then replaces
+    // the location of an active tab that is offline or lost its folder.
+    const openLauncher = () => props.openTerminalDraft({
+      ...target,
+      ...(args.shellStartDir
+        ? { shellStartDir: args.shellStartDir }
+        : {}),
+      ...(args.shell
+        ? { shell: args.shell }
+        : {}),
+    })
+    if (!ctx.workerId || !ctx.workingDir || !props.isWorkerAvailableForLaunch(ctx.workerId)) {
+      openLauncher()
       return
     }
+    const onError = (error: unknown) => showWarnToast('Failed to open terminal', error)
     const version = (openVersions.get(args.setLoading) ?? 0) + 1
     openVersions.set(args.setLoading, version)
     args.setLoading(true)
@@ -198,7 +202,9 @@ export function useTerminalOperations(props: UseTerminalOperationsProps) {
           shell: args.shell,
           shellStartDir: args.shellStartDir ?? '',
         },
-        onError: error => showWarnToast('Failed to open terminal', error),
+        ...(ctx.exact
+          ? { onError }
+          : suggestedFolderHandlers(ctx, openLauncher, onError)),
       })
     }
     finally {
@@ -209,8 +215,8 @@ export function useTerminalOperations(props: UseTerminalOperationsProps) {
     }
   }
 
-  // Files actions specify their displayed checkout. The tab bar and shortcuts
-  // omit the target and use the active tab's checkout.
+  // Files actions specify their displayed checkout. A caller that omits the
+  // target gets the active tab's checkout.
   const handleOpenTerminal = (shellStartDir?: string, target?: NewTabTarget) =>
     openTerminalCore({
       shell: '',

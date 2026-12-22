@@ -94,7 +94,7 @@ test.describe('app consent needs an elevated session', () => {
     }))
 
     await expect(page).toHaveURL(/\/oauth\/authorize\?/)
-    await expect(page.getByRole('heading', { name: 'Verify your identity' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Verify Your Identity' })).toBeVisible()
     await expect(page.getByRole('button', { name: 'Allow' })).toHaveCount(0)
   })
 
@@ -108,7 +108,7 @@ test.describe('app consent needs an elevated session', () => {
       maxRedirects: 0,
     })
     expect(res.status()).toBe(403)
-    expect(await res.text()).toContain('Verify your identity')
+    expect(await res.text()).toContain('Verify your identity before you authorize an app')
   })
 
   test('refuses an admin scope from an account that is not an administrator', async ({ page, leapmuxServer }) => {

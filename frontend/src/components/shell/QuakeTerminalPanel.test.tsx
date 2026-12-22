@@ -261,7 +261,7 @@ describe('QuakeTerminalPanel', () => {
     })
     const terminal = getByTestId('terminal-view')
     expect(terminal).toHaveAttribute('data-focus-requested', 'true')
-    const hide = getByRole('button', { name: 'Hide the quake terminal' })
+    const hide = getByRole('button', { name: 'Hide the Quake Terminal' })
     hide.focus()
     expect(hide).toHaveFocus()
     expect(terminal).toHaveAttribute('data-focus-requested', 'false')

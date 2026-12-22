@@ -126,7 +126,7 @@ test.describe('Key Pinning', () => {
     const dialog = page.locator('[data-testid="key-pin-mismatch-dialog"]')
     await expect(dialog).toBeVisible()
 
-    await expect(dialog).toContainText('Worker console')
+    await expect(dialog).toContainText('leapmux daemon worker status')
     await expect(dialog).toContainText('key saved in this browser')
     await expect(dialog.getByTestId('expected-public-key')).toHaveText(oldPublicKey)
     await expect(dialog.getByTestId('expected-fingerprint')).toHaveText(createHash('sha256').update(Buffer.from(oldPublicKey, 'hex')).digest('hex'))
@@ -180,7 +180,7 @@ test.describe('Key Pinning', () => {
     const dialog = page.locator('[data-testid="key-pin-mismatch-dialog"]')
     await expect(dialog).toBeVisible()
 
-    await expect(dialog).toContainText('Worker console')
+    await expect(dialog).toContainText('leapmux daemon worker status')
 
     // Click "Reject".
     await page.locator('[data-testid="key-pin-reject"]').click()

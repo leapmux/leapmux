@@ -29,7 +29,7 @@ func execControlCLI(target string, argv, env []string) (int, error) {
 		return 0, err
 	}
 	if err := cmd.Wait(); err != nil && cmd.ProcessState == nil {
-		(&cli.Printer{Err: os.Stderr}).Notice("error: cannot read how the Worker's CLI %s ended: %v", target, err)
+		_ = (&cli.Printer{Err: os.Stderr}).Notice("error: cannot read how the Worker's CLI %s ended: %v", target, err)
 		return 1, nil
 	}
 	return cmd.ProcessState.ExitCode(), nil

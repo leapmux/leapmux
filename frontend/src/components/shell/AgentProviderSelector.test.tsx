@@ -179,11 +179,11 @@ describe('AgentProviderSelector', () => {
       />
     ))
     const trigger = screen.getByTestId('agent-provider-selector-trigger')
-    expect(trigger).toHaveAttribute('aria-label', 'Agent Provider')
+    expect(trigger).toHaveAttribute('aria-label', 'Agent')
     openProviderMenu()
     const codexOpt = screen.getByTestId(`agent-provider-option-${AgentProvider.CODEX}`)
     expect(codexOpt).toHaveAttribute('role', 'menuitemradio')
     expect(codexOpt).toHaveAttribute('aria-checked', 'true')
-    expect(codexOpt.closest('[role="menu"]')).toHaveAttribute('aria-label', 'Agent Provider')
+    expect(codexOpt.closest('[role="menu"]')).toHaveAttribute('aria-label', 'Agent')
   })
 })

@@ -47,7 +47,7 @@ const INTERRUPT_IGNORED_LABEL = 'Interrupt ignored — press Interrupt again to 
 // The queue can deliver the message before the row arrives.
 const INPUT_REQUEUED_LABEL = 'Message queued again — the agent dropped it before the model read it'
 const UNKNOWN_ERROR_LABEL = 'Unknown error'
-export const COMPACTING_LABEL = 'Compacting context...'
+export const COMPACTING_LABEL = 'Compacting context…'
 // The reader's approval of a denied auto-review. The button states the action, and the
 // row states the result after the worker records it.
 export const AUTO_REVIEW_APPROVE_LABEL = 'Approve'
@@ -352,12 +352,16 @@ export function parseSettingsChanges(changes: unknown, provider: AgentProvider |
 
 /**
  * Return the plan_updated label, or null when the title is empty.
+ * An update that states an empty file ends the link to an older plan, and its label says so.
  * Use the renamed label only when update_agent_title is true.
  */
 function planUpdatedLabel(source: Record<string, unknown>): string | null {
   const title = pickString(source, NOTIFICATION_FIELD.PlanTitle)
-  if (!title)
-    return null
+  if (!title) {
+    return pickString(source, NOTIFICATION_FIELD.PlanFilePath, undefined) === ''
+      ? 'Plan updated, but LeapMux has no copy of it'
+      : null
+  }
   return source[NOTIFICATION_FIELD.UpdateAgentTitle] === true
     ? `Plan updated and renamed to ${title}`
     : `Plan updated: ${title}`

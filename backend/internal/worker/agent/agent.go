@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"reflect"
 	"slices"
 	"time"
@@ -474,6 +475,10 @@ type ControlRequest struct {
 	SpanID string
 	// NonBlocking marks a request that the agent does not wait for.
 	NonBlocking bool
+	// Plan is the whole text of the plan that the request asks to approve, for a
+	// provider whose payload states no plan text (PlanPrompt.Text). It stays blank
+	// when the provider could not get that text. See RequestedPlan.
+	Plan string
 }
 
 // ControlServices persists and broadcasts control requests.
@@ -549,11 +554,9 @@ type CapturedPlanWriter interface {
 	UpdatePlan([]byte, leapmuxv1.ContentCompression, string) error
 }
 
-// PlanServices stores plan-mode state.
+// PlanServices stores the plan of the agent.
 type PlanServices interface {
 	PlanWriterFor(CapturedTranscript) (CapturedPlanWriter, error)
-	StorePlanModeToolUse(toolUseID, targetMode string)
-	LoadAndDeletePlanModeToolUse(toolUseID string) (targetMode string, ok bool)
 	UpdatePlan(content []byte, compression leapmuxv1.ContentCompression, title string)
 }
 
@@ -1115,6 +1118,21 @@ func (r SettingsApplyResult) ConfirmedOptions() optionmap.Map {
 		}
 	}
 	return confirmed
+}
+
+// UnconfirmedOptions lists the ids of requested whose exact value the provider did not
+// confirm, in ascending order. An id without a settlement is unconfirmed too, because the
+// provider said nothing about it. A result without a live snapshot confirms nothing.
+func (r SettingsApplyResult) UnconfirmedOptions(requested optionmap.Map) []string {
+	var unconfirmed []string
+	for _, id := range slices.Sorted(maps.Keys(requested)) {
+		settlement := r.Settlements[id]
+		if !r.AppliedLive || r.SurfacedOptions == nil || settlement.State != OptionSettlementConfirmed ||
+			settlement.Value == nil || *settlement.Value != requested[id] {
+			unconfirmed = append(unconfirmed, id)
+		}
+	}
+	return unconfirmed
 }
 
 func ConfirmedSettings(options map[string]string) SettingsApplyResult {

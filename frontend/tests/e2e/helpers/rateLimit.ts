@@ -73,8 +73,8 @@ export async function exerciseRateLimitWindow(
  */
 export function rateLimitWindowLabel(type: string | undefined): string {
   return rateLimitPopoverLabel(type) ?? (type
-    ? `Rate Limit (${type})`
-    : 'Rate Limit')
+    ? `Rate limit (${type})`
+    : 'Rate limit')
 }
 
 /**

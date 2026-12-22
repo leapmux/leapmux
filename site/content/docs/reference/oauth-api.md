@@ -1,399 +1,353 @@
 ---
 title: "OAuth API"
-description: "The wire contract for LeapMux's OAuth 2.1 authorization server: discovery, dynamic registration, PKCE, device authorization, step-up elevation, refresh rotation, and revocation."
+description: "Every OAuth 2.1 request that a LeapMux Hub accepts: authorization code with PKCE, device authorization, refresh, revocation, step-up, and all error codes."
 type: docs
 weight: 4
+llms_full: false
 ---
 
-This is the wire-level specification for third-party applications that request access to a LeapMux account. For administrator policies — registering apps, verifying them, and managing scope ceilings — see [App Authorization](/docs/admin/app-authorization/).
+This page specifies how a program gets, renews, and ends access to an account of a LeapMux Hub. To write your first app, start with [Build an App on LeapMux](/docs/guides/build-an-app/). An administrator finds the rules for apps in [App Authorization](/docs/self-hosting/app-authorization/).
 
-A LeapMux Hub implements an OAuth 2.1 authorization server (OAuth 2.1 is an Internet Engineering Task Force (IETF) draft profiling RFC 6749 and RFC 6750), together with RFC 7636 (PKCE), RFC 8252 (native apps), RFC 8628 (device authorization), RFC 7009 (revocation), RFC 7591 (dynamic client registration), RFC 8414 and RFC 9728 (metadata), and RFC 9700 (OAuth 2.0 security best current practice).
+The Hub is an OAuth 2.1 authorization server. It implements PKCE (RFC 7636), native apps (RFC 8252), device authorization (RFC 8628), revocation (RFC 7009), dynamic registration (RFC 7591), and the metadata documents of RFC 8414 and RFC 9728.
 
-## Authorization and elevation flows
+The examples use the Hub `https://hub.example.com`.
 
-Clients authenticate and elevate through three flows depending on whether a local browser is available and whether a credential already exists:
+## Choose a flow
 
-- **Flow 1 (Authorization Code + PKCE):** Use when the client can open a browser on the same device (such as default `leapmux auth login` or desktop sign-in).
-- **Flow 2 (Device Authorization):** Use on headless hosts, SSH sessions, and containers with no local browser (such as `leapmux auth login --device-code`); a human approves the short code on `/oauth/device`.
-- **Flow 3 (Step-Up Elevation):** Use to open an elevation window on an *existing* credential without issuing a new token — via loopback `/oauth/authorize?step_up=...` for browser-issued credentials and Desktop sessions, or via `/oauth/step-up` and `/oauth/device` for device-code and admin-issued tokens.
+| You want to | Flow |
+| --- | --- |
+| Get access when the program can open a browser on the same computer, or runs on a web server | [Authorization code with PKCE](#authorization-code-with-pkce) |
+| Get access on a computer without a browser, such as a server or a container | [Device authorization](#device-authorization) |
+| Do a sensitive action with a credential that you already have | [Step-up](#step-up) |
 
 ```mermaid
 sequenceDiagram
   autonumber
-  participant App as Client App
-  participant Browser as User Browser
+  participant App as Your app
+  participant Browser as Browser of the user
   participant Hub as LeapMux Hub
 
   rect rgba(59, 130, 246, 0.08)
-    note over App,Hub: Flow 1: Authorization Code + PKCE (browser on same device)
-    App->>Browser: Open GET /oauth/authorize (S256 challenge, state)
-    Browser->>Hub: GET /oauth/authorize (elevated session cookie)
-    Hub-->>Browser: Consent screen
-    Browser->>Hub: POST /oauth/consent (decision=allow)
-    Hub-->>Browser: 302 redirect_uri?code=...&state=...
-    Browser-->>App: Callback with code & state
-    App->>Hub: POST /oauth/token (authorization_code + code_verifier)
-    Hub-->>App: 200 access_token + refresh_token
+    note over App,Hub: Authorization code with PKCE
+    App->>Browser: Open /oauth/authorize with a code challenge
+    Browser->>Hub: The user signs in and allows the app
+    Hub-->>Browser: Redirect to the app with a code
+    Browser-->>App: code, state
+    App->>Hub: POST /oauth/token with the code and the verifier
+    Hub-->>App: access_token, refresh_token
   end
 
   rect rgba(16, 185, 129, 0.08)
-    note over App,Hub: Flow 2: Device Authorization (headless / SSH / container)
-    App->>Hub: POST /oauth/device-authorization (client_id)
-    Hub-->>App: 200 device_code, user_code, verification_uri
-    Browser->>Hub: Open /oauth/device & approve user_code (elevated session)
-    loop Every interval seconds
-      App->>Hub: POST /oauth/token (device_code)
-      Hub-->>App: 400 authorization_pending → 200 access_token + refresh_token
-    end
-  end
-
-  rect rgba(245, 158, 11, 0.08)
-    note over App,Hub: Flow 3: Step-Up Elevation (existing credential, no new token)
-    alt Browser-issued token or Desktop session (loopback)
-      App->>Browser: GET /oauth/authorize?step_up=token:<id> (or session:<id>)
-      Browser->>Hub: Approve step-up on /oauth/consent → code
-      App->>Hub: POST /oauth/token (code + Bearer/Cookie)
-      Hub-->>App: 200 {"elevated": true}
-    else Device-code or admin-issued token
-      App->>Hub: POST /oauth/step-up (Authorization: Bearer <access_token>)
-      Hub-->>App: 200 device_code, user_code, verification_uri
-      Browser->>Hub: Approve user_code on /oauth/device
-      App->>Hub: Poll POST /oauth/token (device_code)
-      Hub-->>App: 200 {"elevated": true}
+    note over App,Hub: Device authorization
+    App->>Hub: POST /oauth/device-authorization
+    Hub-->>App: device_code, user_code, verification_uri
+    Browser->>Hub: The user enters the code and allows the app
+    loop Every 5 seconds
+      App->>Hub: POST /oauth/token with the device code
+      Hub-->>App: authorization_pending, then the tokens
     end
   end
 ```
 
-## Endpoint summary
+## Endpoints
 
-| Method & Path | Content-Type | Client / User Auth | Rate Limit | Success Status |
-|---|---|---|---|---|
-| `GET /.well-known/oauth-authorization-server` | — | None | None | `200 OK` |
-| `GET /.well-known/oauth-protected-resource` | — | None | None | `200 OK` |
-| `POST /oauth/register` | `application/json` (max 16 KiB) | None (requires `open_app_registration`) | Shared anonymous | `201 Created` |
-| `GET /oauth/authorize` | — | Elevated browser session (or local solo IPC) | None | `200 OK` (HTML) or `302 Found` |
-| `POST /oauth/consent` | `application/x-www-form-urlencoded` | Elevated browser session (or local solo IPC) | None | `302 Found` |
-| `POST /oauth/device-authorization` | `application/x-www-form-urlencoded` | Client auth (hub-wide apps only) | Shared anonymous | `200 OK` |
-| `GET`, `POST /oauth/device` | — / `application/x-www-form-urlencoded` | Elevated browser session (or local solo IPC) | None | `200 OK` (HTML) |
-| `POST /oauth/token` | `application/x-www-form-urlencoded` | Client auth (+ target Bearer or Cookie for step-up codes) | Shared anonymous | `200 OK` |
-| `POST /oauth/step-up` | `application/x-www-form-urlencoded` (optional) | `Authorization: Bearer <access_token>` (API token) | Shared anonymous | `200 OK` |
-| `POST /oauth/revoke` | `application/x-www-form-urlencoded` | Client auth for API tokens; none for delegation tokens | Shared anonymous | `200 OK` |
-| `GET /oauth/credential` | — | `Authorization: Bearer <access_token>` (API token) | Shared anonymous | `200 OK` |
-| `GET /oauth/apps/<client_id>/icon` | — | None (verified apps only) | Shared anonymous | `200 OK` |
+| Endpoint | Body | Who calls it |
+| --- | --- | --- |
+| `GET /.well-known/oauth-authorization-server` | | Everybody |
+| `GET /.well-known/oauth-protected-resource` | | Everybody |
+| `POST /oauth/register` | JSON, at most 16 KiB | Everybody, if the Hub allows it |
+| `GET /oauth/authorize` | | The browser of the user |
+| `POST /oauth/consent` | Form | The consent page of the Hub |
+| `POST /oauth/device-authorization` | Form | The app |
+| `GET` and `POST /oauth/device` | Form | The browser of the user |
+| `POST /oauth/token` | Form | The app |
+| `POST /oauth/step-up` | Form (optional) | The app, with its access token |
+| `GET /oauth/credential` | | The app, with its access token |
+| `POST /oauth/revoke` | Form | The app |
+| `GET /oauth/apps/<client-id>/icon` | | The consent page, for a verified app |
+
+"Form" means `application/x-www-form-urlencoded`.
+
+**The Hub sends no CORS headers.** JavaScript on a page of another origin cannot call these endpoints or the API. For a web app, call the Hub from your own server, with a confidential app.
+
+A proxy in front of the Hub must let `/oauth/` and `/.well-known/` through.
 
 ## Discovery
 
-Fetch the metadata documents first instead of hard-coding endpoint URLs:
-
-```text
-GET /.well-known/oauth-authorization-server
-GET /.well-known/oauth-protected-resource
-```
-
-Both documents are unauthenticated and return `Cache-Control: no-store`. If the Hub cannot determine its base URL (`public_url` unset and no TCP listener), both return `503` `server_error`.
-
-Key metadata guarantees:
+Read `/.well-known/oauth-authorization-server` first, and take the address of each endpoint from it.
 
 - `code_challenge_methods_supported` is always `["S256"]`.
 - `response_types_supported` is always `["code"]`.
-- `authorization_response_iss_parameter_supported` is `false` — the Hub does not emit the RFC 9207 `iss` parameter on authorization responses.
-- `registration_endpoint` is omitted while `open_app_registration` is off (the default), so conformant client libraries do not call `/oauth/register` on a Hub that refuses it.
+- `authorization_response_iss_parameter_supported` is `false`. The answer in the redirect has no `iss` parameter (RFC 9207).
+- `registration_endpoint` exists only when the Hub allows [dynamic registration](#dynamic-registration).
 
-## Client registration
+The Hub answers `503` when it does not know its own address. The administrator must then set `public_url`.
 
-Every authorization request requires a registered `client_id`. Register an app through **Preferences → Apps**, via `leapmux admin app`, or dynamically through `POST /oauth/register` when `open_app_registration` is enabled.
+## App registration
 
-- **Public clients** (`token_endpoint_auth_method: "none"`) hold no secret and rely on PKCE. Use this type for CLIs, desktop apps, and browser apps.
-- **Confidential clients** (`client_secret_basic` or `client_secret_post`) hold a server-side secret returned once at registration.
+Every request needs a `client_id`. You get it when you [register the app](/docs/preferences/account/#register-your-own-app).
 
-Consent screens display the app's name and, for verified apps only, an icon served same-origin from `/oauth/apps/<client_id>/icon`. Unverified apps show a monogram.
+| Type | Secret | Use it for |
+| --- | --- | --- |
+| Public (`none`) | None. PKCE protects the app. | A program that people install, such as a command or a desktop app |
+| Confidential (`client_secret_basic` or `client_secret_post`) | The Hub shows it one time, at the registration. | A server that you run |
 
-### Dynamic registration (`POST /oauth/register`)
+A confidential app authenticates on every call to `/oauth/token`, `/oauth/device-authorization`, and `/oauth/revoke`. It sends the secret with HTTP Basic, or as `client_secret` in the form. A public app must not send a secret. The Hub refuses it.
 
-Accepts `application/json` with a hard **16 KiB** (`16384` bytes) body limit; larger payloads return `413` `invalid_client_metadata`. When `open_app_registration` is off, the endpoint returns `403` `access_denied`.
+### Redirect addresses
 
-Dynamically registered apps are always hub-wide and unverified, cannot request `admin:*` scopes (rejected with `400` `invalid_client_metadata`), and have `elevation_allowed` forced to `false`.
+The Hub checks these rules at the registration:
 
-**Request fields (`application/json`)**
+- At most 16 addresses, without duplicates.
+- Each address is absolute, without `#`, `*`, or line breaks.
+- `https://` for every host, except on the computer of the user. There, `http://127.0.0.1` and `http://localhost` are possible too. An IPv6 address, such as `http://[::1]`, is not possible.
+- An app can also use a scheme of its own, such as `com.example.app:/callback`. The scheme must contain a dot, and the address has no host.
 
-| Field | Type | Required | Constraints |
-|---|---|---|---|
-| `client_name` | string | Yes | Display name shown on the consent screen (max 128 bytes after cleanup). |
-| `redirect_uris` | string[] | Conditional | Required if `grant_types` includes `authorization_code`. Max 16 unique URIs (see [Redirect addresses](#redirect-addresses)). |
-| `grant_types` | string[] | No | Defaults to `["authorization_code", "refresh_token"]`. Supported: `authorization_code`, `refresh_token`, `urn:ietf:params:oauth:grant-type:device_code`. |
-| `scope` | string | Yes | Space-delimited permission ceiling (at least one scope; any `admin:*` scope is rejected). |
-| `client_uri` | string | No | App homepage URL (max 512 bytes). |
-| `token_endpoint_auth_method` | string | No | `"none"` (default), `"client_secret_basic"`, or `"client_secret_post"`. Unknown values return `400` `invalid_client_metadata`. |
+At the authorization, the address must be equal to a registered one. There is one exception (RFC 8252): for `127.0.0.1` and `localhost`, every port matches. So register `http://127.0.0.1/callback`, and use a free port.
 
-**Response fields (`201 Created`, `application/json`)**
+### Dynamic registration
 
-| Field | Type | Presence | Description |
-|---|---|---|---|
-| `client_id` | string | Always | Hub-generated client identifier. |
-| `client_secret` | string | Confidential only | One-time secret; the Hub stores only its hash. |
-| `client_id_issued_at` | integer | Always | Unix timestamp (seconds) when the client was created. |
-| `client_name` | string | Always | Accepted display name. |
-| `redirect_uris` | string[] | Always | Accepted redirect URIs. |
-| `grant_types` | string[] | Always | Accepted grant types. |
-| `scope` | string | Always | Closed permission ceiling (including implied scopes). |
-| `client_uri` | string | If set | Accepted app homepage URL. |
-| `token_endpoint_auth_method` | string | Always | Effective client authentication method. |
+`POST /oauth/register` creates an app without an administrator. It is off by default, and the Hub then answers `403` `access_denied`. An app from this endpoint is visible to everybody and unverified. It cannot ask for an `admin:` permission, and it cannot use step-up until an administrator allows it.
 
-## Redirect addresses
+| Field of the request | Required | Value |
+| --- | --- | --- |
+| `client_name` | Yes | The name on the consent page, at most 128 bytes. |
+| `scope` | Yes | The permissions that the app may ask for, separated by spaces. |
+| `redirect_uris` | With `authorization_code` | See [Redirect addresses](#redirect-addresses). |
+| `grant_types` | No | Default: `["authorization_code", "refresh_token"]`. The third value is `urn:ietf:params:oauth:grant-type:device_code`. |
+| `token_endpoint_auth_method` | No | `none` (default), `client_secret_basic`, or `client_secret_post`. |
+| `client_uri` | No | The home page of the app, at most 512 bytes. |
 
-Registration enforces all of these rules on `redirect_uris`:
-
-- **Count and uniqueness:** At most **16** redirect URIs per app; duplicate entries are rejected.
-- **Syntax:** Every URI must be absolute (with a scheme), contain no fragment (`#`), no wildcard (`*`), and no whitespace or control characters.
-- **Non-loopback web URIs:** Must use `https://`. Plain `http://` is rejected for non-loopback hosts.
-- **Loopback URIs:** `127.0.0.1` and `localhost` must use `http://` or `https://`. IPv6 literals such as `[::1]` are rejected at registration because the consent page's Content Security Policy (`form-action`) cannot represent an IPv6 host.
-- **Native private-use schemes:** Supported per RFC 8252 section 7.1 when the URI has no host and a reverse-domain scheme containing a dot (for example, `com.example.app:/cb`).
-
-At authorization time, `redirect_uri` is compared literally against the registered list with one exception per RFC 8252 section 7.3: for a registered **loopback** URI (`127.0.0.1` or `localhost`), **any port matches**. The **scheme** (case-insensitive), **host**, **escaped path** (compared without percent-decoding), and **raw query** must still match exactly, and no fragment is allowed.
+The answer is `201`. It repeats the accepted values and adds `client_id`, `client_id_issued_at` (Unix time in seconds), and for a confidential app `client_secret`. `scope` in the answer also lists the permissions that others include.
 
 ## Authorization code with PKCE
 
-Use this flow for any client that can open a browser:
+1. Create a random `code_verifier` of 43 to 128 characters from `A-Z a-z 0-9 - . _ ~`, and a random `state`.
+2. Open this address in the browser of the user:
 
-```text
-GET /oauth/authorize
-  ?client_id=<id>
-  &response_type=code
-  &redirect_uri=<registered address>
-  &state=<opaque, required>
-  &code_challenge=<BASE64URL(SHA256(verifier))>
-  &code_challenge_method=S256
-  &scope=<space-delimited, optional>
-  &installation_name=<label for this copy of the app, optional>
-  &step_up=<session:<session id> or token:<api token id>, optional>
-```
+   ```text
+   https://hub.example.com/oauth/authorize
+     ?client_id=<client-id>
+     &response_type=code
+     &redirect_uri=<registered address>
+     &state=<state>
+     &code_challenge=<BASE64URL(SHA256(code_verifier))>
+     &code_challenge_method=S256
+     &scope=<permissions, separated by spaces>
+     &installation_name=<name of this computer>
+   ```
 
-- `state` is **required**.
-- `code_challenge_method` must be `S256` (`plain` is rejected), and both `code_challenge` and `code_verifier` must be 43–128 characters from the RFC 7636 unreserved set.
-- Omitting `scope` requests the app's registered ceiling minus all `admin:*` scopes and `worker:setup`. Request admin scopes and `worker:setup` explicitly when needed.
-- Passing `step_up` (`session:<id>` or `token:<id>`) requests an elevation window on an existing credential owned by the approving user and issued to the requesting app. `scope` must then be empty, and the app registration must allow elevation.
+3. The user signs in, proves the identity if the Hub asks for it, and allows or denies the app. The browser then opens your redirect address:
 
-The Hub renders the consent screen at `GET /oauth/authorize`, and the browser submits the user's decision to `POST /oauth/consent`. Both routes require an elevated browser session (or solo local IPC). Proxies in front of the Hub must allow both routes.
+   ```text
+   <redirect_uri>?code=<code>&state=<state>
+   <redirect_uri>?error=access_denied&error_description=...&state=<state>
+   ```
 
-After the Hub verifies `client_id` and `redirect_uri`, it redirects the browser back with either a one-shot code or an error:
+4. Check that `state` is equal to your value.
+5. Exchange the code within {{< duration authorization-code-ttl >}}:
 
-```text
-<redirect_uri>?code=<one-shot code>&state=<echoed>
-<redirect_uri>?error=access_denied&error_description=...&state=<echoed>
-```
+   ```text
+   POST /oauth/token
 
-If `client_id` or `redirect_uri` is invalid, the Hub displays an error page on its own origin and does not redirect.
+   grant_type=authorization_code
+   client_id=<client-id>
+   code=<code>
+   code_verifier=<code_verifier>
+   redirect_uri=<the same address as in step 2>
+   ```
 
-Exchange the code within {{< duration authorization-code-ttl >}}:
+   The answer is [the token response](#the-token-response).
 
-```text
-POST /oauth/token
-  grant_type=authorization_code
-  client_id=<id>
-  code=<code>
-  code_verifier=<the verifier>
-  redirect_uri=<the exact redirect_uri from authorization>
-```
+Rules for the parameters:
 
-Confidential clients also authenticate with HTTP Basic or `client_secret` in the form body. To redeem a step-up code, also send the target credential: the target session cookie in `Cookie`, or the target access token in `Authorization: Bearer <access_token>` (a confidential client presenting a bearer sends `client_secret` in the form body).
+- `state`, `code_challenge`, and `code_challenge_method=S256` are required.
+- `scope` is optional. Without it, the app asks for everything in its registration, except `admin:` permissions and `worker:setup`. Ask for those by name.
+- `installation_name` is optional, at most 128 bytes. The user sees it in **Preferences → Apps**.
 
-**One-shot consumption and replay revocation:** A successful exchange consumes the code. Replaying a consumed code is rejected with `400` `invalid_grant`; if the replay passes client authentication and matches the original `redirect_uri` and PKCE verifier while the code row still exists, the Hub revokes the credential issued by the first exchange (RFC 6749 section 4.1.2) — including revoking the newly issued desktop session when a `leapmux-desktop` sign-in code is replayed.
+If the `client_id` or the `redirect_uri` is not valid, the Hub shows an error page and does not redirect.
 
-| Code kind | Response |
-|---|---|
-| Standard authorization code | `200 OK` with [the token response](#the-token-response). |
-| Sign-in code for built-in `leapmux-desktop` | `200 OK` with `{"signed_in": true}` and a new Desktop session cookie in `Set-Cookie` (starts without an elevation window). |
-| Step-up code with matching target credential | `200 OK` with `{"elevated": true}`. Opens an elevation window on the existing credential and issues no new token. |
-| Step-up code with missing or rejected credential | `401` `invalid_token`. The code stays valid so the client can retry. |
-| Step-up code with mismatched credential or un-elevatable target | `400` `invalid_grant`. The code stays valid. |
-| Step-up code when Hub fails to read the target credential | `500` `server_error`. The code is not consumed and stays valid so the client can retry. |
+**A code works one time.** If somebody sends a used code again with the correct verifier, the Hub answers `invalid_grant` and also ends the credential from the first exchange. So do not repeat this request. If its answer is lost, start again at step 1.
 
 ## Device authorization
 
-Use this flow on headless servers, SSH sessions, and containers without a local browser.
+This flow works only for a Hub-wide app. The Hub answers `400` `invalid_client` for a private app. The app must have the grant type `urn:ietf:params:oauth:grant-type:device_code`.
 
-### Starting device authorization (`POST /oauth/device-authorization`)
+1. Start the flow:
 
-Because this request carries no user session, it serves **hub-wide apps only**. Submitting a private app's `client_id` is refused with `400` `invalid_client`. Apps not registered for `urn:ietf:params:oauth:grant-type:device_code` receive `400` `unauthorized_client`.
+   ```text
+   POST /oauth/device-authorization
 
-**Request fields (`application/x-www-form-urlencoded`)**
+   client_id=<client-id>
+   scope=<permissions, optional>
+   installation_name=<name of this computer, optional>
+   ```
 
-| Field | Required | Description |
-|---|---|---|
-| `client_id` | Yes | Registered client ID (or supplied via HTTP Basic for confidential apps). |
-| `client_secret` | Confidential only | Client secret in form body or HTTP Basic header. Public apps must not send a secret. |
-| `scope` | No | Space-delimited scopes within the app ceiling. Defaults to the ceiling minus `admin:*` scopes and `worker:setup`. |
-| `installation_name` | No | Label for this copy of the app (max 128 bytes after cleanup). |
+   | Field of the answer | Value |
+   | --- | --- |
+   | `device_code` | The secret for the next requests. Do not show it. |
+   | `user_code` | The code for the user, such as `ABC-DEF`. |
+   | `verification_uri` | The page where the user enters the code. |
+   | `verification_uri_complete` | The same page with the code already filled in. |
+   | `expires_in` | `600` seconds. |
+   | `interval` | `5` seconds. |
 
-**Response fields (`200 OK`, `application/json`)**
+2. Show `verification_uri` and `user_code` to the user.
+3. Ask for the token every `interval` seconds:
 
-| Field | Type | Description |
-|---|---|---|
-| `device_code` | string | Secret polling handle for `/oauth/token`. |
-| `user_code` | string | Short human-entry code formatted as `XXX-XXX`. |
-| `verification_uri` | string | Hub activation page URL (`<hub>/oauth/device`). |
-| `verification_uri_complete` | string | `<hub>/oauth/device?user_code=XXX-XXX` (carries no scope parameters). |
-| `expires_in` | integer | Grant lifetime in seconds (`600`). |
-| `interval` | integer | Minimum polling interval in seconds (`5`). |
+   ```text
+   POST /oauth/token
 
-A device grant requesting any `admin:*` scope requires a second confirmation click on `/oauth/device` before binding. Denying a grant (or submitting without approval) is final.
+   grant_type=urn:ietf:params:oauth:grant-type:device_code
+   client_id=<client-id>
+   device_code=<device_code>
+   ```
 
-### Polling for the token
+Until the app receives its tokens, the Hub answers `400` with one of these codes:
 
-Poll `POST /oauth/token` no faster than `interval` seconds:
-
-```text
-POST /oauth/token
-  grant_type=urn:ietf:params:oauth:grant-type:device_code
-  client_id=<id>
-  device_code=<device_code>
-```
-
-| Error code (`400`) | Meaning |
-|---|---|
-| `authorization_pending` | User has not answered yet. Continue polling. |
-| `slow_down` | Polled faster than `interval` (5 seconds). Add 5 seconds to your polling interval per RFC 8628 section 3.5 and continue. |
-| `access_denied` | User refused. Stop polling. |
-| `expired_token` | Grant expired after {{< duration device-code-ttl >}}. Start a new flow. |
+| `error` | What to do |
+| --- | --- |
+| `authorization_pending` | Continue. |
+| `slow_down` | Wait 5 seconds longer between two requests, and continue. |
+| `access_denied` | Stop. The user refused. |
+| `expired_token` | Stop. Nobody answered within {{< duration device-code-ttl >}}. |
+| `invalid_grant` | Stop, and start again. The code was already used, or the Hub does not know it. A restart of the Hub also ends every open request. |
 
 ## The token response
 
 ```json
 {
   "access_token": "lmx_a...",
-  "refresh_token": "lmx_a...",
   "token_type": "Bearer",
+  "refresh_token": "lmx_a...",
   "expires_in": 3600,
   "refresh_expires_in": 7776000,
-  "scope": "workspace:read worker:read file:read",
+  "scope": "workspace:read worker:read",
   "token_id": "...",
   "user_id": "...",
-  "username": "..."
+  "username": "alice"
 }
 ```
 
-`scope` reports what the credential can actually reach: the granted scopes (including implied scopes) intersected with the app's current registered ceiling. The Hub evaluates that intersection on every request, so shrinking an app's ceiling narrows existing credentials immediately without rewriting stored consent.
+- `expires_in` and `refresh_expires_in` are seconds.
+- `scope` lists what the credential can do now: the permissions that the user allowed, limited by the registration of the app. An administrator can make the registration smaller at any time.
 
-Present the access token in the header `Authorization: Bearer <access_token>`. Bearer tokens are never accepted in query parameters or form bodies.
+Send the access token in the header `Authorization: Bearer <access_token>`. The Hub does not accept it in the address or in a form.
 
-## Refreshing
+## Refresh a token
 
 ```text
 POST /oauth/token
-  grant_type=refresh_token
-  client_id=<id>
-  refresh_token=<refresh_token>
-  scope=<optional, to narrow>
+
+grant_type=refresh_token
+client_id=<client-id>
+refresh_token=<refresh_token>
+scope=<optional, to give up permissions>
 ```
 
-Refresh tokens **rotate** on every exchange, retiring the previous token. Presenting a retired refresh token after a 60-second grace window indicates token reuse or theft, so the Hub revokes the entire credential per **OAuth 2.1 / RFC 9700 section 4.14.2**.
+The answer has the same fields as the token response, but without `user_id` and `username`. Keep these two from the first answer.
 
-An optional `scope` parameter may only narrow what the credential currently reaches; requesting a scope outside the grant or outside the app's current ceiling returns `400` `invalid_scope`.
+- **Each refresh gives you a new refresh token.** Save it before you use the new access token. The old one is invalid.
+- **You can repeat a lost request.** Within 60 seconds, the same old refresh token gives the same new tokens again.
+- **After 60 seconds, an old refresh token looks like a theft.** The Hub then ends the credential. So never use one refresh token on two computers.
+- **`scope` can only remove permissions.** For more permissions, start a new authorization.
+- **A credential has an end.** It ends after {{< duration refresh-token >}} without a refresh, and at the latest {{< duration absolute-cap >}} after the user allowed it. The Hub then answers `invalid_grant`.
 
-A credential refreshes for up to {{< duration refresh-token >}} from its last rotation and expires permanently {{< duration absolute-cap >}} after the consent that created it (`400` `invalid_grant`).
+## Describe a credential
 
-## Revocation
+`GET /oauth/credential` with the access token tells an app what its credential is. It needs no permission.
+
+| Field | Value |
+| --- | --- |
+| `token_id`, `client_id` | The credential, and the app that holds it. |
+| `user_id` | The account. |
+| `username` | Only with the permission `account:read`. |
+| `scope` | The permissions. |
+| `expires_in` | Seconds until the access token ends. |
+
+## Revoke a credential
 
 ```text
 POST /oauth/revoke
-  token=<full access or refresh token>
-  client_id=<id>                    # required for public app credentials
-  client_secret=<secret>            # or HTTP Basic, for confidential app credentials
+
+token=<access or refresh token>
+client_id=<client-id>
 ```
 
-Revocation follows RFC 7009 with strict ownership checks and non-disclosure:
+The Hub ends the credential, so the access token and the refresh token stop working. It answers `200` with an empty body. It also answers `200` for a token that it does not know, so that nobody can test tokens.
 
-1. A missing `token` parameter returns `400` `invalid_request`; a malformed form body returns plain-text `400`.
-2. If the request includes client credentials (HTTP Basic or `client_id`), the Hub authenticates that client first and rejects bad credentials with `401` `invalid_client`.
-3. Next, the Hub verifies the full presented token secret (a `token_id` alone revokes nothing). If the token is invalid, the Hub returns **`200 OK`** without leaking token validity — including for unauthenticated requests.
-4. If the token is a valid app credential, the Hub checks app ownership **after** token verification:
-   - If the owning app was already retired, the Hub returns `200 OK` idempotently.
-   - If an authenticated client submits another app's token, the Hub rejects it with **`400` `invalid_grant`** when the owning app is public, or **`401` `invalid_client`** when the owning app is confidential.
-   - If no client identity was presented, the Hub rejects it with `400` `invalid_request` (public owner) or `401` `invalid_client` (confidential owner).
-5. If the token is a delegation token, it has no owning app and the full secret alone revokes it (`200 OK`).
+It refuses the request in these cases:
 
-## Describing a credential
+- `400` `invalid_request`: `token` is missing, or `client_id` is missing for a public app.
+- `400` `invalid_grant`: The token belongs to another public app.
+- `401` `invalid_client`: The secret is wrong or missing, or the token belongs to another confidential app.
 
-An app calls `GET /oauth/credential` to learn what its own credential is: the account that holds it, what it grants, and when it expires. The endpoint requires no scope, because the caller presents the credential that it describes, and it describes no other credential. `leapmux auth login --with-token` calls it to write the credential file of the CLI.
+## Step-up
 
-**Request**
+A sensitive action needs [elevation](/docs/security/authentication/#why-leapmux-asks-for-your-password-again): the user must prove the identity again in a browser. Without it, the API answers `400` with the code `failed_precondition` and the header `Leapmux-Elevation-Required: 1`. If the [registration allows step-up](/docs/self-hosting/app-authorization/#let-an-app-ask-for-elevation), the app can ask for it. The app gets no new token. Its existing credential gets the right for {{< duration elevation-window >}}, and each sensitive action extends this time, up to {{< duration elevation-cap >}} in total.
 
-| Location & Field | Required | Description |
-|---|---|---|
-| Header `Authorization` | Yes | `Bearer <access_token>` of the app credential to describe. |
+Step-up does not help an app with [six administrator actions](/docs/security/authentication/#elevation-on-the-command-line), such as creating an account. The answer then has no such header.
 
-**Responses**
+The way depends on how the app got its credential.
 
-| Status & Error Code | Meaning |
-|---|---|
-| `200 OK` | Returns the JSON fields below, with `Cache-Control: no-store`. |
-| `401` `invalid_token` | Missing, malformed, expired, or revoked bearer token. |
-| `400` `unsupported_credential` | Presented bearer is not an API token (for example, a delegation token). |
+**With a device code, or from an administrator:**
 
-| Field | Description |
-|---|---|
-| `token_id` | ID of the credential. |
-| `client_id` | The app that holds the credential. |
-| `user_id` | ID of the account that the credential acts for. |
-| `username` | Username of that account. Present only when the grant reaches `account:read`. |
-| `scope` | The grant, in the RFC 6749 section 3.3 form that `/oauth/token` returns. |
-| `expires_in` | Seconds until the presented access token expires. |
+1. Send `POST /oauth/step-up` with the access token in the `Authorization` header. The answer has the same fields as [device authorization](#device-authorization).
+2. Show the page and the code to the user.
+3. Ask `/oauth/token` with the device code until the answer is `{"elevated": true}`.
+4. Repeat the action.
 
-## Step-up elevation
+**With an authorization code:**
 
-Sensitive operations require a recently proven factor. A credential without an active elevation window receives `FAILED_PRECONDITION` with the `Leapmux-Elevation-Required: 1` header. Both step-up ceremonies require the app's registration to have `elevation_allowed` enabled; see [Security & Authentication](/docs/admin/security-and-auth/).
+1. Open `/oauth/authorize` as in [Authorization code with PKCE](#authorization-code-with-pkce), without `scope`, and with `step_up=token:<token_id>`.
+2. Exchange the code at `/oauth/token`. Also send the access token of the credential in the `Authorization` header. A confidential app sends its secret in the form here.
+3. The answer is `{"elevated": true}`. Repeat the action.
 
-| Credential type | Ceremony |
-|---|---|
-| App credential issued via `device_code` or by an administrator | Call `POST /oauth/step-up` and poll `/oauth/token` with `device_code`. |
-| App credential issued via `authorization_code` (such as default `leapmux auth login`) | Loopback ceremony via `GET /oauth/authorize?step_up=token:<token_id>`. |
-| LeapMux Desktop session | Loopback ceremony via `GET /oauth/authorize?step_up=session:<session_id>`. |
+Answers to a step-up code at `/oauth/token`:
 
-### Starting device-code step-up (`POST /oauth/step-up`)
+| Answer | Meaning |
+| --- | --- |
+| `401` `invalid_token` | The access token is missing or invalid. The code stays valid, so you can try again. |
+| `400` `invalid_grant` | The access token belongs to another credential, or the credential ended. |
 
-**Request**
+Answers of `/oauth/step-up`:
 
-| Location & Field | Required | Description |
-|---|---|---|
-| Header `Authorization` | Yes | `Bearer <access_token>` of the app credential to elevate. |
-| Form `installation_name` | No | Optional label carried on the grant (the activation page always displays the Hub's stored record for the credential). |
+| Answer | Meaning |
+| --- | --- |
+| `401` `invalid_token` | The access token is missing, wrong, or ended. |
+| `403` `unauthorized_client` | The app may not use step-up. |
+| `400` `browser_step_up_required` | The credential came from an authorization code. Use the second way. |
+| `400` `unsupported_credential` | The credential that a Worker holds for its tabs cannot get elevation. |
 
-**Responses**
+LeapMux Desktop uses the same way for its session, with `step_up=session:<session_id>`. Its sign-in code gives a session cookie and `{"signed_in": true}` instead of tokens.
 
-| Status & Error Code | Meaning |
-|---|---|
-| `200 OK` | Returns the same six JSON fields as `/oauth/device-authorization` (`device_code`, `user_code`, `verification_uri`, `verification_uri_complete`, `expires_in`, `interval`). Poll `/oauth/token` until it returns `{"elevated": true}`. |
-| `401` `invalid_token` | Missing, malformed, expired, or revoked bearer token. |
-| `403` `insufficient_scope` | Credential is forbidden from requesting verification. |
-| `400` `unsupported_credential` | Presented bearer is not an API token (for example, a delegation token). |
-| `403` `unauthorized_client` | The app's registration does not allow elevation (`elevation_allowed` is `false`). |
-| `400` `browser_step_up_required` | The credential was issued via `authorization_code` and must elevate through the browser loopback ceremony. |
-| `503` `server_error` | Hub cannot determine its base URL (`public_url` unset and no TCP listener). |
+## Errors
 
-## Errors and rate limits
-
-OAuth JSON error responses follow RFC 6749 section 5.2:
+Most errors are JSON, as in RFC 6749:
 
 ```json
 { "error": "invalid_grant", "error_description": "code expired or already consumed" }
 ```
 
-HTTP status codes across the OAuth endpoints:
+| Status | Body | When |
+| --- | --- | --- |
+| `400` | JSON with `invalid_request`, `invalid_grant`, `invalid_scope`, `unauthorized_client`, `unsupported_grant_type`, or a code from the tables above | The request is not possible as it is. |
+| `400` | JSON with `invalid_client_metadata` or `invalid_redirect_uri` | `/oauth/register` refuses a field. |
+| `400` | Text | The form is damaged, or the code on `/oauth/device` is unknown. |
+| `401` | JSON with `invalid_client` or `invalid_token`, and the header `WWW-Authenticate` | The app or the access token is not accepted. |
+| `401` | Text, `not authenticated` | A `POST` to `/oauth/consent` or `/oauth/device` without a sign-in. |
+| `403` | JSON with `access_denied` or `unauthorized_client` | Registration is off, or the app may not use step-up. |
+| `403` | Page or text | The user must confirm the identity first, or may not give an `admin:` permission. |
+| `405` | Text, `method not allowed` | Wrong HTTP method. |
+| `413` | JSON with `invalid_client_metadata` | The registration is larger than 16 KiB. |
+| `429` | JSON with `slow_down` | Too many requests from one IP address. The Hub allows 600 in 10 minutes for all `/oauth/` endpoints that need no sign-in in a browser. |
+| `500` | Text, `internal server error` | A failure inside the Hub. Try again. |
+| `503` | JSON with `server_error` | The Hub does not know its own address. |
 
-| HTTP Status | Error shape | When returned |
-|---|---|---|
-| `400` (JSON) | RFC 6749 `{"error": ...}` | Grant, request, scope, or client-metadata errors (`invalid_grant`, `invalid_request`, `invalid_scope`, `unauthorized_client`, `unsupported_grant_type`, `authorization_pending`, `slow_down`, `access_denied`, `expired_token`, `unsupported_credential`, `browser_step_up_required`), and `invalid_client` on `/oauth/device-authorization` when called for a private app. |
-| `400` (plain text) | `bad form` | Malformed `application/x-www-form-urlencoded` body on form endpoints (`/oauth/token`, `/oauth/device-authorization`, `/oauth/revoke`, `/oauth/consent`, `/oauth/device`). |
-| `401` (JSON) | `invalid_client` or `invalid_token` | Failed client authentication (`invalid_client`) on `/oauth/token`, `/oauth/device-authorization`, or `/oauth/revoke` (including confidential owner mismatch); missing or rejected credential (`invalid_token`) when redeeming a step-up code on `/oauth/token` or calling `/oauth/step-up` or `/oauth/credential`. Includes `WWW-Authenticate`. |
-| `403` (JSON) | `access_denied`, `insufficient_scope`, `unauthorized_client` | Disabled open registration on `/oauth/register`, or forbidden/disallowed step-up on `/oauth/step-up`. |
-| `413` (JSON) | `invalid_client_metadata` | `POST /oauth/register` JSON body exceeds 16 KiB. |
-| `429` (JSON) | `slow_down` | Shared per-address anonymous rate limit exceeded (`rate_limit.oauth_anonymous`). |
+The errors at `/oauth/authorize` go to your redirect address as `error` and `error_description`, except for a wrong `client_id` or `redirect_uri`. Besides the codes above, `error` can be `access_denied` or `unsupported_response_type`.
 
-The seven anonymous-surface endpoints — `/oauth/device-authorization`, `/oauth/token`, `/oauth/revoke`, `/oauth/register`, `/oauth/step-up`, `/oauth/credential`, and `/oauth/apps/<client_id>/icon` — share one per-client-address rate-limit budget (`rate_limit.oauth_anonymous`), counting admitted requests rather than failures.
+## Related
 
-## See also
-
-- [App Authorization](/docs/admin/app-authorization/) — registering, verifying, and scoping apps
-- [Accounts & Connected Apps](/docs/using/accounts-and-apps/) — user-facing consent and disconnection
-- [Security & Authentication](/docs/admin/security-and-auth/) — session elevation and token lifetimes
-- [CLI Guide](/docs/using/cli-guide/) — reference client implementation built into `leapmux`
+- [Build an App on LeapMux](/docs/guides/build-an-app/) uses these requests from start to end.
+- [App Authorization](/docs/self-hosting/app-authorization/) lists every permission.
+- [End Access](/docs/security/end-access/) explains how a user ends the access of your app.

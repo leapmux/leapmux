@@ -130,7 +130,7 @@ export function UsageSidebarFooter(props: UsageSidebarFooterProps): JSX.Element 
             type="button"
             {...triggerProps}
             class={props.inSection ? styles.stripButtonSection : styles.stripButton}
-            aria-label="Usage limits summary"
+            aria-label="Usage Limits Summary"
             data-testid="usage-sidebar-strip-trigger"
           >
             <div class={styles.stripHeader}>

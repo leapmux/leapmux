@@ -13,6 +13,7 @@ import (
 	"connectrpc.com/connect/v2"
 	"github.com/coder/quartz"
 
+	"github.com/leapmux/leapmux/channelwire"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/hubtransport"
@@ -33,6 +34,30 @@ type RegistrationResult struct {
 // the answer, so the caller fails at once.
 var ErrRegistrationRefused = errors.New("the hub permanently refused this registration")
 
+// ErrNothingToRecover reports a refusal in which the Hub itself states that it
+// holds nothing for the attempt: the attempt never registered, or its Worker is
+// gone for good. Its pending record is then worthless. Every other refusal
+// leaves open whether the Hub holds a registration, because a reverse proxy can
+// answer with the same code after the response of the Hub was lost. See
+// channelwire.NothingToRecoverHeader.
+var ErrNothingToRecover = errors.New("the hub holds nothing for this registration attempt")
+
+// nothingToRecoverError adds ErrNothingToRecover to a refusal and keeps its
+// text.
+type nothingToRecoverError struct{ refusal error }
+
+func (e nothingToRecoverError) Error() string   { return e.refusal.Error() }
+func (e nothingToRecoverError) Unwrap() []error { return []error{e.refusal, ErrNothingToRecover} }
+
+// withRefusalScope reads from the response headers of a failed call whether the
+// Hub holds nothing for the attempt.
+func withRefusalScope(err error, info *connect.CallInfo) error {
+	if info.ResponseHeader().Get(channelwire.NothingToRecoverHeader) == "" {
+		return err
+	}
+	return nothingToRecoverError{refusal: err}
+}
+
 // RegistrationOptions states what one registration run carries and how
 // long it may take.
 type RegistrationOptions struct {
@@ -48,6 +73,10 @@ type RegistrationOptions struct {
 	// caller cannot recover (nothing is lost by trying: a hub that never
 	// answers AlreadyExists never calls it).
 	Signer func(message []byte) ([]byte, error)
+	// RecoverOnly finishes the attempt when the Hub holds its registration, and
+	// never registers it anew. A run that holds another registration key uses it
+	// for an earlier attempt, because the key of that attempt can still be valid.
+	RecoverOnly bool
 	// Deadline limits the WHOLE registration run, retries included.
 	// Zero applies DefaultRegistrationDeadline.
 	Deadline time.Duration
@@ -203,6 +232,13 @@ func registerProtocolOnce(
 ) (*RegistrationResult, registerOutcome, error) {
 	attemptCtx, cancelAttempt := context.WithTimeout(ctx, attemptTimeout)
 	defer cancelAttempt()
+	if opts.RecoverOnly {
+		result, outcome, err := recoverOnce(attemptCtx, client, opts)
+		if outcome != outcomeSuccess && ctx.Err() != nil {
+			return nil, outcomeIncomplete, ctx.Err()
+		}
+		return result, outcome, err
+	}
 	req := &leapmuxv1.RegisterRequest{Keys: opts.Keys, AttemptId: opts.AttemptID}
 	// The handler authenticates by reading the bearer key from the
 	// Authorization header — this is *not* the long-lived auth_token
@@ -228,22 +264,32 @@ func registerProtocolOnce(
 			// This attempt already committed and its response was lost.
 			// Recover the Worker's identity with a replacement token by proving
 			// possession of the private keypair the Hub pinned.
-			result, recoverErr := recoverRegistration(attemptCtx, client, opts)
-			if recoverErr != nil {
-				if isPermanentRefusal(recoverErr) {
-					return nil, outcomePermanentRefusal, recoverErr
-				}
-				return nil, outcomeTransient, recoverErr
-			}
-			return result, outcomeSuccess, nil
+			return recoverOnce(attemptCtx, client, opts)
 		case connect.CodeUnauthenticated, connect.CodeInvalidArgument,
 			connect.CodePermissionDenied, connect.CodeResourceExhausted:
-			return nil, outcomePermanentRefusal, err
+			return nil, outcomePermanentRefusal, withRefusalScope(err, info)
 		default:
 			return nil, outcomeTransient, err
 		}
 	}
 	return nil, outcomeTransient, err
+}
+
+// recoverOnce runs one recovery and states how it ended.
+func recoverOnce(
+	ctx context.Context,
+	client leapmuxv1connect.WorkerConnectorServiceClient,
+	opts RegistrationOptions,
+) (*RegistrationResult, registerOutcome, error) {
+	result, err := recoverRegistration(ctx, client, opts)
+	switch {
+	case err == nil:
+		return result, outcomeSuccess, nil
+	case isPermanentRefusal(err):
+		return nil, outcomePermanentRefusal, err
+	default:
+		return nil, outcomeTransient, err
+	}
 }
 
 // recoverRegistration drives the challenge half of the protocol: obtain
@@ -258,7 +304,7 @@ func recoverRegistration(
 	challenge, err := client.GetRegistrationChallenge(challengeCtx,
 		&leapmuxv1.GetRegistrationChallengeRequest{AttemptId: opts.AttemptID})
 	if err != nil {
-		return nil, fmt.Errorf("obtain a recovery challenge: %w", err)
+		return nil, fmt.Errorf("obtain a recovery challenge: %w", withRefusalScope(err, info))
 	}
 
 	if opts.Signer == nil {
@@ -278,7 +324,7 @@ func recoverRegistration(
 		Signature:   signature,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("recover the committed registration: %w", err)
+		return nil, fmt.Errorf("recover the committed registration: %w", withRefusalScope(err, recoverInfo))
 	}
 	result, err := registrationCredentials(resp)
 	if err != nil {

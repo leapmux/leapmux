@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"slices"
 	"testing"
 
@@ -22,6 +21,7 @@ import (
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
 )
 
@@ -39,7 +39,7 @@ type layoutParityCase struct {
 
 func TestLayoutCommandParity_GoMatchesSharedFixture(t *testing.T) {
 	t.Parallel()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "testdata", "layout_command_parity.json"))
+	raw, err := os.ReadFile(testutil.RepoPath(t, "testdata", "layout_command_parity.json"))
 	require.NoError(t, err)
 
 	var file layoutParityFile

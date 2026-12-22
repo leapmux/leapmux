@@ -43,6 +43,9 @@ var (
 		Help: "Number of currently connected workers.",
 	})
 
+	// Nothing updates ActiveAgents and ActiveTerminals, so they stay 0. The Hub
+	// cannot see the activity of an agent or a terminal. See
+	// https://github.com/leapmux/leapmux/issues/870.
 	ActiveAgents = promauto.NewGauge(prometheus.GaugeOpts{
 		Name: "leapmux_active_agents",
 		Help: "Number of currently active agents.",
@@ -61,23 +64,16 @@ var (
 
 // User-event subscribe metrics.
 //
-// The RESUME-vs-FALLBACK ratio and, when it is FALLBACK, the reason, are the
-// only way to tell from outside whether delta-resume is doing its job for a
-// given deployment: a fleet that is mostly `no_cursor` has clients that are not
-// persisting checkpoints, one that is mostly `below_retention_floor` has an
-// op-retention window that is too short for how its users work, and
-// `corrupt_row` / `park_overflow` are defects. Labelled from the service layer,
-// which reads crdt.SubscribeOutcome's Mode and Reason.
-//
-// Every connect attempt is counted, successful or not, so the series is a
-// complete partition of outcomes: a failed connect selected no bootstrap arm
-// and lands in mode="invalid", reason="invalid". Without that arm a deployment
-// whose ACL resolve started failing would show a DROP in subscribe volume,
-// indistinguishable from a drop in traffic.
+// Every connect attempt is counted, successful or not. `initial` is an attempt
+// that asked for a snapshot, with the reason `ok` or `error`. `lightweight`
+// with `no_state` asked for none. A failed connect that built no snapshot lands
+// in mode="invalid", reason="invalid". Without it, a deployment whose sign-in
+// check started failing would show a DROP in subscribe volume, which looks the
+// same as a drop in traffic.
 var (
 	UserEventsSubscribeTotal = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "leapmux_userevents_subscribe_total",
-		Help: "Total /ws/userevents subscribe attempts, by bootstrap mode and the reason for it. A failed connect is mode=invalid.",
+		Help: "Total attempts to open a /ws/userevents connection. mode=initial asked for a snapshot, and its reason is ok or error. mode=lightweight asked for none. mode=invalid failed before the Hub started to build a snapshot.",
 	}, []string{"mode", "reason"})
 
 	UserEventsSubscribeDuration = promauto.NewHistogramVec(prometheus.HistogramOpts{
@@ -378,7 +374,8 @@ func (c *sendqPoolCollector) Collect(ch chan<- prometheus.Metric) {
 	}
 }
 
-// WebSocket metrics.
+// WebSocket metrics. Nothing updates them, so they stay 0. See
+// https://github.com/leapmux/leapmux/issues/870.
 var (
 	WSConnectionsActive = promauto.NewGauge(prometheus.GaugeOpts{
 		Name: "leapmux_ws_connections_active",

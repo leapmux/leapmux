@@ -1,0 +1,145 @@
+---
+title: "信任模型"
+description: "LeapMux Hub 能看到和不能看到的内容，为什么加密无法在 Hub 被攻陷时保护您，以及智能体、标签页和 SSH 机器可以访问的内容。"
+type: docs
+weight: 1
+source_blob: 167d2a2e39c5feeacebca7fe22a28b039824f5bc
+---
+
+本页说明 Hub 能看到哪些内容、加密无法防范哪些风险，以及智能体可以访问哪些内容。Hub 是位于应用与您的机器之间的服务器。LeapMux 主页将其称为中继服务器。
+
+要点如下：
+
+- **仅转发消息的 Hub 无法读取您的工作内容。**\ 应用与 Worker（即运行智能体的程序）会对聊天、终端和文件进行端到端加密。
+- **如果 Hub 被攻陷，加密无法保护您。**\ 您的身份由 Hub 认定。受攻击者控制的 Hub 可以在您的机器上以您的身份执行操作。
+- **智能体可以执行其 Worker 的账户能够执行的一切操作。**\ Worktree 只是将文件分开，并不是沙盒。
+
+因此，请使用自己运行的 Hub，或者运营者值得您托付机器的 Hub。
+
+```mermaid
+flowchart LR
+    Frontend["Frontend（浏览器或 LeapMux Desktop）"]
+    Hub["Hub（账户、布局、中继）"]
+    Worker["Worker（智能体、终端、文件）"]
+
+    Frontend <-->|"HTTPS"| Hub
+    Hub <-->|"HTTPS 和 WebSocket"| Worker
+    Frontend -.->|"端到端加密通道，由 Hub 中继"| Worker
+```
+
+虚线表示加密通道。该通道经过 Hub，但 Hub 无法读取其内容。Hub 可以读取实线上的其余流量，例如您的登录信息和 workspace 的布局。
+
+## Hub 能看到和不能看到的内容 {#what-the-hub-can-and-cannot-see}
+
+在下表中，“Hub”是指能够读取其内存、日志，或者能够同时读取其数据库和密钥文件的任何人。
+
+| Hub **能**看到的内容 | Hub **不能**看到的内容 |
+| --- | --- |
+| 您的用户名、显示名称和电子邮件地址，以及密码的哈希 | 您与智能体的聊天：提示词、回复、工具调用及其结果 |
+| 您的登录记录：时间、IP 地址，以及浏览器或应用 | 您在终端中输入的内容，以及终端的输出 |
+| 您的通行密钥（公开部分）、已关联的登录提供方、已连接的应用及其权限 | 文件和差异的内容 |
+| 您的 workspace 的标题 | 标签页的标题，以及您的仓库的名称、路径和分支 |
+| 您的布局：每个标签页的类型、位置和 Worker，以及 tile 和窗口的大小 | 浏览器标签页中的页面 |
+| 文件标签页或 artifact 标签页显示的是哪种视图，例如差异 | 您的 artifact 及其标题 |
+| 您的 Worker：ID、公钥、IP 地址、在线状态和上次连接的时间 | Worker 的名称、主机名和操作系统 |
+| 某个 workspace 是否固定了文件夹，以及该文件夹位于哪个 Worker 上 | 该文件夹的路径 |
+| 您的账户偏好设置，以及您的哪个客户端处于活动状态 | 您的 token 用量和费用 |
+| 每条加密消息的时间和大小 | 任何加密消息的内容 |
+
+其中有两项可能会透露比您预期更多的信息：
+
+- **Workspace 标题：**\ 不要在标题中写入机密信息，也不要写入保密项目的名称。
+- **您的电脑名称：**\ `leapmux auth login` 和 LeapMux Desktop 会使用 `user@host` 标记登录。对于该命令，可以使用 `--device-name` 指定其他标记。
+
+## 加密无法防范的风险 {#what-the-encryption-does-not-protect-you-from}
+
+Worker 无法核实是谁打开了通道。Hub 负责处理您的登录，并将您的身份告知 Worker。因此，加密无法防范以下风险：
+
+- **被攻陷或恶意的 Hub。**\ 它可以冒用您的名义，自行打开通往您的 Worker 的通道，然后读取文件并运行命令。它还可以向您的网页浏览器发送被篡改的代码。
+- **Hub 的管理员。**\ 管理员可以重置您的密码并以您的身份登录，也可以为您的账户颁发令牌。
+- **您的登录提供方。**\ 任何控制您在 GitHub、Google 或其他已关联提供方的账户的人，都能以您的身份登录。
+- **被盗的会话或凭据。**\ 任何复制了您浏览器的会话 cookie 或 `leapmux` 命令的凭据文件的人，都能以您的身份执行操作，直到您[撤销该访问权限](/docs/security/end-access/)。
+- **能够访问 Worker 所在机器的人。**\ Worker 将您的对话和终端输出保存在[未加密的文件](/docs/security/encryption-and-data/#on-a-worker)中。
+
+LeapMux Desktop 和 `leapmux` 命令可以消除其中一项风险。它们运行的是您安装的代码，因此 Hub 无法向它们发送被篡改的代码。其他风险依然存在。
+
+### Worker 的密钥能证明什么 {#what-the-key-of-a-worker-proves}
+
+每个 Worker 都有自己的密钥。应用会在首次连接时记住该密钥。如果之后密钥不一致，LeapMux 不会连接，并会要求您检查该密钥。具体步骤请参阅[您的机器（Worker）](/docs/machines/workers/)。
+
+该密钥的作用有限：
+
+- **首次连接时，**\ LeapMux 没有更早的密钥可供比较。它会接受 Hub 公布的密钥，因此被攻陷的 Hub 可以向其提供错误的密钥。如需核实，请将 **Preferences → Advanced → Trusted Worker keys** 下的 SHA-256 值，与该机器上 `leapmux daemon worker status` 输出的 `Key SHA-256` 行进行比较。适用于每类机器的命令，请参阅[您的机器（Worker）](/docs/machines/workers/#when-the-key-of-a-machine-changed)。
+- **在网页浏览器中，**\ 用于比较密钥的代码来自 Hub。
+- **被攻陷的 Hub** 仍然可以在真正的 Worker 上以您的身份执行操作，而无需使用其他密钥。
+
+## 智能体可以访问的内容 {#what-an-agent-can-reach}
+
+智能体是 Worker 所在机器上的程序，以 Worker 的操作系统账户运行：
+
+- 它可以读取和更改该账户的所有文件，包括您所选文件夹之外的文件。它何时需要先询问您，由[权限](/docs/agents/permissions/)控制。
+- 它可以读取该账户的凭据：SSH 密钥、Git 令牌、Worker 的密钥文件，以及 `leapmux` 命令保存的登录信息。
+- 如果该账户可以免密码使用 `sudo`，或者属于 `docker` 组，它就可以成为 `root`。
+- 在 [Solo 模式](#solo-mode)下，它还可以不登录就连接到 LeapMux 的本地套接字，从而成为管理员。
+
+只有操作系统能够阻止这些行为。请使用单独的账户运行 Worker，或者在容器或虚拟机中运行 Worker。
+
+云服务器的首个账户通常可以免密码使用 `sudo`。如需检查某个账户，请在该账户的 shell 中运行以下命令：
+
+```bash
+sudo -k
+sudo -n true
+```
+
+第一条命令会让 `sudo` 忘记您之前输入的密码。如果第二条命令输出错误，则该账户不能免密码使用 `sudo`。如果第二条命令没有任何输出，则说明该账户可以。在这种情况下，请为 Worker 使用其他账户。
+
+在智能体标签页或终端标签页中，`leapmux` 命令无需登录。Worker 为其所有标签页持有一个凭据，即委派令牌，并将其用于这些命令。该令牌代表 Worker 的所有者执行操作：
+
+- **可以访问：**\ 所有者的所有 workspace，以及所有者的**每一个** Worker 上的智能体、终端、文件和浏览器标签页。
+- **不能执行：**\ 管理 Hub，更改账户的密码或个人资料，注册或取消注册 Worker，设置开发者工具，以及创建、重命名、归档或删除 workspace。
+- **失效时间：**\ Worker 上的最后一个智能体或终端关闭时，或者 Worker 上次为其续期 {{< duration access-token >}}后。取消注册该 Worker 后，该令牌无法访问任何其他 Worker，也没有人能够为其续期。
+
+这些限制可以防止意外操作，但无法阻止恶意程序，因为恶意程序可以使用您保存在该机器上的登录信息。因此，不要在同时用于运行智能体的操作系统账户下，使用 `admin:` 权限运行 `leapmux auth login`。
+
+如果两个项目必须相互隔离，请为每个项目分配单独的 LeapMux 账户，并在单独的操作系统账户下运行单独的 Worker。
+
+## Solo 模式 {#solo-mode}
+
+在 Solo 模式下，Hub 和一个 Worker 在您的电脑上运行，所有内容都归名为 `solo` 的账户所有。
+
+- **由您的操作系统账户运行的程序无需登录。**\ 这些程序通过本地套接字连接，LeapMux 会检查对方是否以同一账户运行。其中每个程序都拥有 LeapMux 的全部管理员权限。
+- **任何人都无法通过网络访问 LeapMux Desktop，**\ 除非您在 **Preferences → Administration → Network Access** 下添加了地址。`leapmux up` 监听 `127.0.0.1:4327`，只有同一台电脑上的程序才能访问该地址。
+- **网页浏览器始终需要密码。**\ 在同一台电脑上也是如此。
+
+{{< callout type="warning" >}}
+在为 `solo` 账户设置密码之前，任何能够访问该端口的人都可以设定密码，从而完全控制您的 LeapMux。请先设置密码，再添加其他电脑可以访问的地址。
+{{< /callout >}}
+
+如果他人抢先设置了密码，请在运行 LeapMux 的电脑上更换密码。此操作会使所有浏览器退出登录。在 LeapMux Desktop 中，打开 **Preferences → Account**，然后点击 **Change Password**。如果使用 `leapmux up`，请运行 [`leapmux recover reset-password solo`](/docs/self-hosting/recover/#reset-a-password)。
+
+在 `hub` 和 `dev` 模式下，本地套接字不提供此类访问权限，所有人都需要登录。
+
+## 通过 SSH 连接的机器 {#machines-over-ssh}
+
+当您[通过 SSH 添加机器](/docs/machines/ssh-hosts/)时，由您拥有的一个 Worker 会运行 `ssh` 程序，并在另一台机器上启动 LeapMux。该 Worker 就是网关。Hub 从不运行 `ssh`，也从不接收您的 SSH 机器列表、密钥或 SSH 配置。
+
+LeapMux 会检查两种身份，两者不能相互替代：
+
+- **SSH 主机密钥**证明网关连接的是正确的机器。OpenSSH 会根据 `known_hosts` 检查该密钥。LeapMux 会先向您显示新密钥，并拒绝已更改的密钥。网关账户的 SSH 配置可以关闭这项检查。请参阅[主机密钥](/docs/machines/ssh-options/#host-keys)。
+- **Worker 的密钥**证明您的应用通过 Hub 连接的是正确的 Worker。
+
+网关会增加一项风险。被攻陷的 Hub 能以您的身份执行操作，因此也可以要求您的网关使用其账户的 SSH 密钥连接其他机器。LeapMux 本身不接受任何会运行命令的 SSH 选项，并且除非您启用转发，否则不会转发您的 SSH agent。但是，OpenSSH 仍然会读取该账户的 `~/.ssh/config`，而该文件可以运行命令，例如通过 `ProxyCommand`。
+
+如果某个 Worker 不连接任何其他机器，请使用 `--ssh-enabled=false` 关闭其网关功能。请参阅[控制 SSH 连接](/docs/self-hosting/managing-workers/#control-ssh-connections)。
+
+## 并非由您编写的内容 {#content-that-you-did-not-write}
+
+- **Git 仓库：**\ Git 可以运行仓库的 `.git/config` 文件所指定的程序。LeapMux 在读取仓库时，会关闭文件系统监视器和外部差异程序，但不会关闭过滤器。此外，智能体和终端运行 Git 时没有这种保护。因此，如果您从不信任的人那里收到以压缩包形式提供的仓库文件夹，请不要打开它。普通的 `git clone` 不会复制该文件。
+- **HTML artifact：**\ LeapMux 显示 HTML artifact 时不会运行其中的脚本。点击 **Run Preview** 后，脚本会在隔离环境中运行，无法访问网络、您的文件或 LeapMux。有关预览的说明，请参阅 [Artifact](/docs/workspace/artifacts/)。
+- **网页：**\ 浏览器标签页在 Worker 所在的机器上运行，可以访问该机器的网络。当您在其中登录时，智能体可以读取您发送的内容，包括[密码](/docs/workspace/browser/#sign-in-for-an-agent)。
+
+## 相关页面 {#related}
+
+- [登录与权限提升](/docs/security/authentication/)：提供每种凭据的有效期和管理员检查清单。
+- [加密与数据](/docs/security/encryption-and-data/)：列出每项机密信息的存储位置。
+- [密码学](/docs/security/cryptography/)：定义握手过程及其限制。

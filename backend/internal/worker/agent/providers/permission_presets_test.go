@@ -27,7 +27,7 @@ func TestPermissionPresets(t *testing.T) {
 	registry := Registry()
 	mode := func(value string) map[string]string { return map[string]string{agent.OptionIDPermissionMode: value} }
 	option := func(id, value string) map[string]string { return map[string]string{id: value} }
-	openCodeBypass := agent.PermissionPresets{agent.PermissionPresetBypass: option(contracts.OpenCodeNativeOptionAutoApprove, "true")}
+	openCodeBypass := agent.PermissionPresets{agent.PermissionPresetBypass: option(contracts.OpenCodeNativeOptionPermissions, contracts.OpenCodeNativePermissionModeAutoApprove)}
 
 	want := map[leapmuxv1.AgentProvider]agent.PermissionPresets{
 		leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE: {

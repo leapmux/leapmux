@@ -1,0 +1,138 @@
+---
+title: "Ajouter une machine sans accès SSH"
+description: "Exécutez des agents sur une machine derrière un pare-feu, sous Windows ou toujours en service : enregistrez-la auprès de votre Hub, puis démarrez-y LeapMux."
+type: docs
+weight: 5
+source_blob: 72e78e35414bfa2bbfbb623924dbd7cc7a36f59d
+---
+
+Ajoutez une machine à laquelle vous ne pouvez pas accéder avec `ssh`, par exemple un poste de travail au bureau ou un ordinateur Windows. Vous installez LeapMux sur la machine, qui se connecte d’elle-même à votre Hub. Vous n’y ouvrez aucun port.
+
+Utilisez aussi cette méthode pour un serveur qui doit rester accessible lorsque votre propre ordinateur est éteint. Si vous pouvez accéder à la machine avec `ssh`, [l’ajouter via SSH](/docs/machines/ssh-hosts/) demande moins de travail.
+
+```mermaid
+flowchart LR
+  You["Votre ordinateur ou votre téléphone"]
+  Hub["Votre Hub"]
+  Machine["La nouvelle machine"]
+
+  You -->|"HTTPS"| Hub
+  Machine -->|"HTTPS"| Hub
+```
+
+Les deux côtés se connectent au Hub, et le Hub transmet entre eux le trafic chiffré. La machine appartient au compte LeapMux qui l’ajoute. Aucun autre utilisateur ne peut s’en servir, pas même un administrateur : chaque personne ajoute donc ses propres machines.
+
+## Avant de commencer {#before-you-start}
+
+- **Un Hub auquel la machine peut accéder.** Il s’agit de l’un des deux suivants :
+  - **Un Hub sur un serveur,** où vous avez un compte. Vous pouvez alors utiliser la nouvelle machine même lorsque votre propre ordinateur est éteint. La page [Héberger un Hub sur votre serveur](/docs/guides/host-a-hub/) indique comment en mettre un en place.
+  - **LeapMux sur votre propre ordinateur,** en mode Solo. [Ajoutez d’abord une adresse réseau](/docs/machines/phone-and-other-devices/) que la nouvelle machine peut ouvrir. Vous ne pouvez utiliser la nouvelle machine que lorsque LeapMux s’exécute sur votre ordinateur.
+- **La commande `leapmux`** sur la nouvelle machine. Consultez la page [Installer LeapMux](/docs/getting-started/installation/). Le script d’installation vous invite à exécuter `leapmux up`. Ne le faites pas sur cette machine, car cette commande y démarre un second LeapMux.
+- **Votre agent de programmation** sur la nouvelle machine, par exemple `claude` ou `codex`. Vous y avez déjà connecté cet agent à votre compte.
+- **Un compte du système d’exploitation qui n’est pas `root`,** et qui ne peut pas utiliser `sudo` sans mot de passe. Un agent peut faire tout ce que ce compte peut faire. La section [Ce qu’un agent peut atteindre](/docs/security/trust-model/#what-an-agent-can-reach) indique comment vérifier le compte.
+
+Vérifiez depuis la nouvelle machine que le Hub répond. Indiquez l’adresse de votre propre Hub. Sous Windows, écrivez `curl.exe` à la place de `curl` :
+
+```bash
+curl -sI https://hub.example.com/
+```
+
+## Ajouter la machine {#add-the-machine}
+
+{{% steps %}}
+
+### Obtenir les commandes {#get-the-commands}
+
+Dans LeapMux, cliquez sur **+** dans la section **Workers** de la barre latérale gauche. **Register Worker** s’ouvre. Saisissez un nom dans **Worker name**, par exemple `gpu-box`. Pour Windows, choisissez **PowerShell**.
+
+{{< screenshot src="register-worker-dialog" alt="La boîte de dialogue Register Worker avec un champ pour le nom du Worker, un choix entre POSIX et PowerShell, une commande pour enregistrer le Worker et une commande pour le démarrer" caption="La boîte de dialogue affiche deux commandes pour la nouvelle machine." >}}
+
+Gardez la boîte de dialogue ouverte jusqu’à la dernière étape. La première commande contient une clé d’enregistrement, qui ne fonctionne qu’une fois et reste valable cinq minutes. La boîte de dialogue prolonge ce délai tant qu’elle est ouverte. Lorsque vous la fermez, la clé cesse de fonctionner.
+
+### Enregistrer la machine {#register-the-machine}
+
+Copiez la première commande et exécutez-la sur la nouvelle machine. Pour PowerShell, la commande est plus longue. Pour les autres shells, elle ressemble à ceci :
+
+```bash
+leapmux daemon worker register --hub 'https://hub.example.com' --registration-key '<key>' --name 'gpu-box'
+```
+
+En mode Solo, vérifiez l’adresse qui suit `--hub`. Si elle contient `127.0.0.1` ou `localhost`, remplacez-la par l’adresse réseau de votre ordinateur, par exemple `http://192.168.1.20:4327`.
+
+La commande affiche `Worker registered.` lorsque le Hub connaît la machine. Si elle ne parvient pas à joindre le Hub, elle réessaie pendant cinq minutes au maximum.
+
+### Démarrer LeapMux sur la machine {#start-leapmux-on-the-machine}
+
+Exécutez la seconde commande sur la machine :
+
+```bash
+leapmux daemon worker start
+```
+
+La commande pose deux questions :
+
+1. **Quand démarrer LeapMux :** appuyez sur `Enter` pour accepter la réponse proposée. Sur un ordinateur personnel, LeapMux démarre alors lorsque vous ouvrez une session. Sur un serveur Linux sans bureau graphique, il démarre avec la machine et s’exécute même si personne n’a ouvert de session. Si vous voulez obtenir ce comportement sur une autre machine, saisissez `2`.
+2. **Installer ou non le service :** saisissez `y`. `Enter` seul ne modifie rien.
+
+Sous Windows, la commande demande ensuite le mot de passe de votre compte. Sous macOS et Linux, `sudo` peut demander votre mot de passe si LeapMux doit démarrer avec la machine.
+
+{{< callout type="warning" >}}
+Ne placez pas `sudo` devant la commande. LeapMux et tous ses agents s’exécuteraient alors en tant que `root`.
+{{< /callout >}}
+
+### Vérifier que la machine est en ligne {#check-that-it-is-online}
+
+La boîte de dialogue de LeapMux affiche maintenant « gpu-box is online ». Cliquez sur **Close**. La machine comporte un point vert dans **Workers**.
+
+### Ouvrir un agent sur cette machine {#open-an-agent-there}
+
+Démarrez un nouvel agent. Dans le launcher, cliquez sur le bouton qui affiche le nom d’une machine, puis choisissez la nouvelle machine dans le menu **Worker**. Choisissez ensuite un dossier sur cette machine, saisissez un message et cliquez sur **Send**.
+
+{{% /steps %}}
+
+La machine se reconnecte d’elle-même après une panne de réseau ou un redémarrage.
+
+## Depuis la ligne de commande {#from-the-command-line}
+
+Vous pouvez aussi créer la clé dans un shell de votre propre ordinateur. Connectez-vous une seule fois, puis créez une clé. En mode Solo, omettez la première commande :
+
+```bash
+leapmux auth login --hub https://hub.example.com
+leapmux worker key create
+```
+
+Exécutez les deux commandes des étapes ci-dessus sur la nouvelle machine avec cette clé. Vérifiez ensuite la connexion et démarrez un agent. Remplacez le dossier par un dépôt de la nouvelle machine. Si vous avez plusieurs workspaces, ajoutez `--workspace <title>` :
+
+```bash
+leapmux worker ping name:gpu-box
+leapmux agent open --worker name:gpu-box --provider claude --dir /home/dev/my-project \
+  --worktree fix-login --message "Find out why the login test fails, and fix it."
+```
+
+Pour préparer un grand nombre de machines, consultez la section [Enregistrer un Worker à l’aide d’un script](/docs/self-hosting/managing-workers/#register-from-a-script).
+
+## En cas de problème {#if-something-goes-wrong}
+
+### Lorsque l’enregistrement échoue {#when-registration-fails}
+
+Si la première commande s’est arrêtée avant d’afficher un résultat, par exemple après `Ctrl+C` ou une panne de réseau, exécutez-la de nouveau. La même commande fonctionne, tout comme une commande avec une nouvelle clé. Si le Hub a déjà enregistré la machine, LeapMux termine cet enregistrement et n’utilise pas la nouvelle clé.
+
+| Texte du message | Cause | Que faire |
+| --- | --- | --- |
+| « registration key invalid or already consumed » | Quelqu’un a utilisé la clé, elle a expiré ou la boîte de dialogue a été fermée. | Ouvrez de nouveau la boîte de dialogue et exécutez la nouvelle commande. |
+| « a pending registration for Hub … exists » | Une tentative antérieure auprès d’un autre Hub ne s’est pas terminée. | Pour l’abandonner, supprimez le fichier indiqué dans le message et exécutez de nouveau la commande. Pour la terminer, exécutez la commande avec l’adresse et une clé de l’autre Hub. |
+| « this worker is already registered » | La machine possède déjà un enregistrement. | Démarrez LeapMux sur la machine, ou [enregistrez-la de nouveau](/docs/self-hosting/managing-workers/#move-a-worker-to-another-hub). |
+| « this account already has … workers registered » | Vous avez atteint la limite de votre Hub. | [Supprimez une ancienne machine](/docs/machines/workers/#remove-a-machine), ou demandez à l’administrateur d’augmenter [la limite](/docs/self-hosting/configuration/#limits-for-each-user). |
+
+### Lorsque la machine ne démarre pas ou reste hors ligne {#when-the-machine-does-not-start-or-stays-offline}
+
+- **La commande de démarrage refuse le démarrage à l’ouverture de session sous Linux :** ce type de démarrage exige une session de bureau active. Exécutez de nouveau la commande et choisissez `2`.
+- **La commande de démarrage affiche « the Worker is unregistered » :** vous avez enregistré la machine avec un autre compte, ou avec `sudo`. Consultez la section [Le Worker n’est pas enregistré](/docs/troubleshooting/workers-and-network/#the-worker-is-unregistered).
+- **La machine reste hors ligne :** exécutez-y `leapmux daemon worker status` et suivez [les vérifications pour une machine hors ligne](/docs/troubleshooting/workers-and-network/#a-machine-shows-offline).
+
+## Pages associées {#related}
+
+- [Vos machines (Workers)](/docs/machines/workers/) : l’état de chaque machine, et comment l’arrêter, la redémarrer ou la supprimer.
+- [Gérer les Workers](/docs/self-hosting/managing-workers/) : les fichiers présents sur la machine, et comment la rattacher à un autre Hub.
+- [Exécuter en tant que service](/docs/self-hosting/services/) : démarrage, état et journaux sur la machine.
+- [Accéder à un service d’une autre machine](/docs/machines/tunnels/) : ouvrez une base de données ou un serveur de développement de cette machine.

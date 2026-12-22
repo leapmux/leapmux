@@ -25,6 +25,7 @@ import { NodeKind } from '~/generated/proto/leapmux/v1/layout_pb'
 import {
   TabArtifactViewMode,
   TabDisplayMode,
+  TabFileDiffBase,
   TabFileViewMode,
 } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { after as lexoAfter, first as lexoFirst } from '~/lib/lexorank'
@@ -1356,6 +1357,19 @@ function reduceSetTabPresentation(state: LayoutState, cmd: SetTabPresentationCom
     }
   }
 
+  let fileDiffBase = tab.fileDiffBase
+  if (cmd.fileDiffBase !== undefined) {
+    if (cmd.fileDiffBase === TabFileDiffBase.UNSPECIFIED) {
+      fileDiffBase = undefined
+    }
+    else if (cmd.fileDiffBase < TabFileDiffBase.HEAD_VS_WORKING || cmd.fileDiffBase > TabFileDiffBase.HEAD_VS_STAGED) {
+      return state
+    }
+    else {
+      fileDiffBase = cmd.fileDiffBase
+    }
+  }
+
   let artifactViewMode = tab.artifactViewMode
   if (cmd.artifactViewMode !== undefined) {
     if (cmd.artifactViewMode === TabArtifactViewMode.UNSPECIFIED) {
@@ -1367,15 +1381,6 @@ function reduceSetTabPresentation(state: LayoutState, cmd: SetTabPresentationCom
     else {
       artifactViewMode = cmd.artifactViewMode
     }
-  }
-
-  let fileDiffBase = tab.fileDiffBase
-  if (cmd.fileDiffBase !== undefined) {
-    if (cmd.fileDiffBase.includes('\0'))
-      return state
-    fileDiffBase = cmd.fileDiffBase === ''
-      ? undefined
-      : cmd.fileDiffBase
   }
 
   return {

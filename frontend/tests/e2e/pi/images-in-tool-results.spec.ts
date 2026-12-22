@@ -67,7 +67,7 @@ piTest('shows one decoded native MCP image and resource image after reload', asy
         expectDecoded: () => expectDecodedImageInBubble(resourceResult),
       },
     ]
-    const pictures = (row: Locator) => row.locator('button[aria-label="Open image"]:visible img:visible')
+    const pictures = (row: Locator) => row.locator('button[aria-label="Open Image"]:visible img:visible')
     const expectOneDecodedImageInEachResult = async () => {
       for (const { id, expectDecoded } of results) {
         const row = toolCallRow(page, id)

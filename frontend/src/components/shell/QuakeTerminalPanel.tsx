@@ -160,8 +160,8 @@ export const QuakeTerminalPanel: Component<QuakeTerminalPanelProps> = (props) =>
                 class={styles.quakeClose}
                 icon={X}
                 iconSize="xs"
-                title="Hide the quake terminal"
-                aria-label="Hide the quake terminal"
+                title="Hide the Quake Terminal"
+                aria-label="Hide the Quake Terminal"
                 onClick={() => props.onClose(shown())}
               />
             )}

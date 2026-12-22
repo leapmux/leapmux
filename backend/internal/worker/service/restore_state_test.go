@@ -193,7 +193,7 @@ func TestRestoreStatePausesQueueHeldByCrashedBackgroundTaskAndSkipsAutoDrain(t *
 		}
 	}
 	require.NotNil(t, broadcastSnapshot, "RestoreState must publish the recovered queue snapshot")
-	assert.Equal(t, leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_INTERRUPTED, broadcastSnapshot.GetPauseReason())
+	assert.Equal(t, leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_WORKER_RESTARTED, broadcastSnapshot.GetPauseReason())
 	require.Len(t, broadcastSnapshot.GetItems(), 1)
 	assert.False(t, broadcastSnapshot.GetItems()[0].GetCanSteer(), "recovered paused snapshot must not advertise stale background-work CanSteer")
 	assert.False(t, broadcastSnapshot.GetItems()[0].GetCanPreempt(), "recovered paused snapshot must not advertise stale background-work CanPreempt")
@@ -202,7 +202,7 @@ func TestRestoreStatePausesQueueHeldByCrashedBackgroundTaskAndSkipsAutoDrain(t *
 	recovered, err := svc.InputQueue.Snapshot(ctx, "root-1")
 	require.NoError(t, err)
 	assert.True(t, recovered.Paused)
-	assert.Equal(t, leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_INTERRUPTED, recovered.PauseReason)
+	assert.Equal(t, leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_WORKER_RESTARTED, recovered.PauseReason)
 	assert.False(t, recovered.ActiveBackgroundWork)
 	require.Len(t, recovered.Items, 1)
 	assert.False(t, recovered.Items[0].CanSteer)

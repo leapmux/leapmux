@@ -180,7 +180,7 @@ async function expectDecodedImage(image: Locator): Promise<void> {
 /** The visible picture inside one selected result bubble. */
 export function imageInBubble(bubble: Locator): Locator {
   return bubble.locator([
-    'button[aria-label="Open image"]:visible img:visible',
+    'button[aria-label="Open Image"]:visible img:visible',
     '[data-artifact-revision] img:visible',
   ].join(', ')).first()
 }
@@ -298,7 +298,7 @@ function firstResultSequence(rows: readonly CallBubble[], requestSequence: bigin
 const FINISHED_TOOL_STATUS_SET: ReadonlySet<string> = new Set(FINISHED_TOOL_STATUSES)
 
 function noImage(page: Page): Locator {
-  return page.locator('button[aria-label="Open image"]:not(*)')
+  return page.locator('button[aria-label="Open Image"]:not(*)')
 }
 
 /** Return one visible chat with matching rows, or reject an ambiguous call ID. */
@@ -350,8 +350,8 @@ export async function imagesForToolCall(page: Page, fileName: string): Promise<L
   ]
   if (sequences.length === 0)
     throw new Error('the named tool row left the active chat before its images were checked')
-  const visibleSelectors = sequences.map(rowSequence => `[data-chat-scroll-container="true"]:visible [data-testid="message-bubble"]${selector}[data-message-seq="${rowSequence}"] button[aria-label="Open image"] img`)
-  const hiddenSelectors = sequences.map(rowSequence => `[data-chat-premeasure-root="true"] [data-testid="message-bubble"]${selector}[data-message-seq="${rowSequence}"] button[aria-label="Open image"] img`)
+  const visibleSelectors = sequences.map(rowSequence => `[data-chat-scroll-container="true"]:visible [data-testid="message-bubble"]${selector}[data-message-seq="${rowSequence}"] button[aria-label="Open Image"] img`)
+  const hiddenSelectors = sequences.map(rowSequence => `[data-chat-premeasure-root="true"] [data-testid="message-bubble"]${selector}[data-message-seq="${rowSequence}"] button[aria-label="Open Image"] img`)
   return chatContainer.locator(visibleSelectors.join(', ')).or(chatContainer.locator(hiddenSelectors.join(', ')))
 }
 

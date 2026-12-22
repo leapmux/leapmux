@@ -31,6 +31,7 @@ import {
 import {
   TabArtifactViewMode,
   TabDisplayMode,
+  TabFileDiffBase,
   TabFileViewMode,
 } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { applyLayoutCommand } from './reducer'
@@ -813,15 +814,31 @@ describe('applyLayoutCommand', () => {
           tab: create(TabIdentSchema, { tabType: TabType.FILE, tabId: 't-2' }),
           displayMode: TabDisplayMode.SOURCE,
           fileViewMode: TabFileViewMode.UNIFIED_DIFF,
-          fileDiffBase: 'origin/main',
+          fileDiffBase: TabFileDiffBase.HEAD_VS_STAGED,
           artifactViewMode: TabArtifactViewMode.COMPARE,
         }),
       },
     }))!
     expect(state.tabs['t-2']?.displayMode).toBe(TabDisplayMode.SOURCE)
     expect(state.tabs['t-2']?.fileViewMode).toBe(TabFileViewMode.UNIFIED_DIFF)
-    expect(state.tabs['t-2']?.fileDiffBase).toBe('origin/main')
+    expect(state.tabs['t-2']?.fileDiffBase).toBe(TabFileDiffBase.HEAD_VS_STAGED)
     expect(state.tabs['t-2']?.artifactViewMode).toBe(TabArtifactViewMode.COMPARE)
+
+    const setDiffBase = (fileDiffBase: number) => applyLayoutCommand(state, create(LayoutCommandSchema, {
+      kind: {
+        case: 'setTabPresentation',
+        value: create(SetTabPresentationCommandSchema, {
+          tab: create(TabIdentSchema, { tabType: TabType.FILE, tabId: 't-2' }),
+          fileDiffBase,
+        }),
+      },
+    }))!
+    // The Hub rejects an unknown diff base, so the speculative state keeps its value.
+    expect(setDiffBase(-1)).toBe(state)
+    expect(setDiffBase(3)).toBe(state)
+    const cleared = setDiffBase(TabFileDiffBase.UNSPECIFIED)
+    expect(cleared.tabs['t-2']?.fileDiffBase).toBeUndefined()
+    expect(cleared.tabs['t-2']?.fileViewMode).toBe(TabFileViewMode.UNIFIED_DIFF)
 
     state = applyLayoutCommand(state, create(LayoutCommandSchema, {
       kind: {

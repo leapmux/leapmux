@@ -59,6 +59,17 @@ enum TabFileViewMode {
   TAB_FILE_VIEW_MODE_SPLIT_DIFF = 5;
 }
 
+// TabFileDiffBase selects the two versions that a diff view of a file compares.
+// It is a closed set on purpose. The Hub stores it, so it must not be able to
+// hold a Git reference: a branch name stays on the Worker.
+enum TabFileDiffBase {
+  TAB_FILE_DIFF_BASE_UNSPECIFIED = 0;
+  // HEAD against the working copy.
+  TAB_FILE_DIFF_BASE_HEAD_VS_WORKING = 1;
+  // HEAD against the staged version.
+  TAB_FILE_DIFF_BASE_HEAD_VS_STAGED = 2;
+}
+
 enum TabArtifactViewMode {
   TAB_ARTIFACT_VIEW_MODE_UNSPECIFIED = 0;
   TAB_ARTIFACT_VIEW_MODE_PREVIEW = 1;
@@ -69,10 +80,11 @@ enum TabArtifactViewMode {
 
 // TabPresentation contains only the initial registers the Hub already stores.
 // File paths, image references, and resource configuration remain on the Worker.
+// Every field is an enum, so that no private text can reach the Hub through it.
 message TabPresentation {
   optional TabDisplayMode display_mode = 1;
   optional TabFileViewMode file_view_mode = 2;
-  optional string file_diff_base = 3;
+  optional TabFileDiffBase file_diff_base = 3;
   optional TabArtifactViewMode artifact_view_mode = 4;
 }
 

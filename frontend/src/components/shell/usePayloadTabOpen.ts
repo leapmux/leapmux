@@ -3,6 +3,7 @@ import type { ArchivedPreviewState } from './ArchivedPreviewDialog'
 import type { PayloadOpenObserver } from './ChildTabDialogs'
 import type { TabContext } from './tabContext'
 import type { PayloadOpenOrigin, PayloadTabCreation, TabCreationCoordinator } from './useTabCreation'
+import type { DiffViewPreference } from '~/context/PreferencesContext'
 import type { ArtifactAddress } from '~/generated/proto/leapmux/v1/artifact_pb'
 import type { TabPresentationSchema } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import type { FileNavigationRequest, FileNavigationTarget } from '~/lib/linkFragments'
@@ -22,7 +23,7 @@ import { getLayoutBridge } from '~/lib/layout'
 import { cleanPath, detectFlavor, isAbsolute } from '~/lib/paths'
 import { artifactLibraryTabPayload, artifactTabPayload, fileTabPayload, imageTabPayload, usageTabPayload } from '~/lib/tabPayload'
 import { emitSetTabPresentation } from '~/stores/tabOps'
-import { encodeArtifactViewMode, encodeFileViewMode, initialFileModes } from '~/stores/tabPresentation'
+import { encodeArtifactViewMode, encodeFileDiffBase, encodeFileViewMode, initialFileModes, showsSameFileContent } from '~/stores/tabPresentation'
 import { readFileCheckoutRoot } from './fileTabCheckout'
 import { focusTile } from './tileLifecycle'
 import { isDefinitiveTabCreationError } from './useTabCreation'
@@ -36,6 +37,8 @@ interface UsePayloadTabOpenDeps {
   floatingWindowStore?: ReturnType<typeof createFloatingWindowStore> | undefined
   getCurrentTabContext: () => TabContext
   getActiveWorkspaceId: () => string | undefined
+  /** The preferred layout of a diff, which a new file tab starts with. */
+  diffView: () => DiffViewPreference
   isWorkspaceArchived?: ((workspaceId: string) => boolean) | undefined
   workerOnlineState?: ((workerId: string) => boolean | undefined) | undefined
   onlineWorkerIds?: (() => ReadonlySet<string>) | undefined
@@ -89,6 +92,7 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
     floatingWindowStore,
     getCurrentTabContext,
     getActiveWorkspaceId,
+    diffView,
     isWorkspaceArchived,
     onArchivedPreview,
     onFocusExistingTab,
@@ -460,7 +464,7 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
             if (req.observer?.onError)
               req.observer.onError(error)
             else
-              showWarnToast('Cannot switch artifact revision', error)
+              showWarnToast('Cannot switch the version of the artifact', error)
           }
           req.resolve(false)
         }
@@ -820,7 +824,7 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
       : undefined
 
     // Determine initial view mode based on open source.
-    const { fileViewMode, fileDiffBase } = initialFileModes(openSource)
+    const { fileViewMode, fileDiffBase } = initialFileModes(openSource, diffView())
 
     const workspaceId = at?.workspaceId ?? getActiveWorkspaceId() ?? ''
     const parentTabId = at?.parentTabId
@@ -848,7 +852,9 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
         fileViewMode: encodeFileViewMode(effectiveFileViewMode),
         ...(fileDiffBase === undefined
           ? {}
-          : { fileDiffBase }),
+          : {
+              fileDiffBase: encodeFileDiffBase(fileDiffBase),
+            }),
       },
       observer,
     }
@@ -882,7 +888,7 @@ export function usePayloadTabOpen(deps: UsePayloadTabOpenDeps) {
     const workingDir = normalizedFilePath(ctx.workingDir)
     const matchesFile = (tab: Tab): tab is FileTab => tab.type === TabType.FILE
       && tab.workerId === ctx.workerId && (tab.parentTabId ?? '') === (parentTabId ?? '')
-      && (tab.initialFileViewMode ?? 'working') === fileViewMode
+      && showsSameFileContent(tab.initialFileViewMode ?? 'working', fileViewMode)
       && tab.initialFileDiffBase === fileDiffBase
       && Boolean(tab.filePath) && normalizedFilePath(tab.filePath ?? '') === filePath
 

@@ -96,7 +96,7 @@ describe('TipOfTheDay', () => {
       <TipOfTheDay
         tip={{
           text: 'Slide open a persistent Quake shell with [[cmd:terminal.toggleQuake]].',
-          url: 'https://leapmux.dev/docs/using/terminals/#quake-mode-terminal',
+          url: 'https://leapmux.dev/docs/workspace/terminals/#quake-mode-terminal',
           section: 'Quake-mode terminal',
         }}
       />
@@ -107,7 +107,7 @@ describe('TipOfTheDay', () => {
     expect(note.querySelector('code')?.textContent).toBe('⌃`')
 
     const link = screen.getByTestId('launcher-tip-link')
-    expect(link).toHaveAttribute('href', 'https://leapmux.dev/docs/using/terminals/#quake-mode-terminal')
+    expect(link).toHaveAttribute('href', 'https://leapmux.dev/docs/workspace/terminals/#quake-mode-terminal')
     expect(link).toHaveAttribute('target', '_blank')
     expect(link).toHaveAttribute('rel', 'noopener noreferrer')
     expect(link).toHaveTextContent('Quake-mode terminal')
@@ -140,17 +140,17 @@ describe('TipOfTheDay', () => {
 
     const quakeTip = {
       text: 'Slide open a persistent Quake shell with [[cmd:terminal.toggleQuake]].',
-      url: 'https://leapmux.dev/docs/using/terminals/#quake-mode-terminal',
+      url: 'https://leapmux.dev/docs/workspace/terminals/#quake-mode-terminal',
       section: 'Quake-mode terminal',
     }
     const splitTip = {
       text: 'Press [[cmd:app.splitTileVertical]] to split vertically.',
-      url: 'https://leapmux.dev/docs/using/tabs-and-layout/#tiling-splits-and-grids',
+      url: 'https://leapmux.dev/docs/workspace/tabs/#tiling-splits-and-grids',
       section: 'Tiling: splits and grids',
     }
     const plainTip = {
       text: 'Double-click empty space on any tab bar to open a new tab.',
-      url: 'https://leapmux.dev/docs/using/tabs-and-layout/#tabs',
+      url: 'https://leapmux.dev/docs/workspace/tabs/#tabs',
       section: 'Tabs',
     }
 
@@ -180,17 +180,17 @@ describe('TipOfTheDay', () => {
 
     const macOnlyTip = {
       text: 'In macOS terminals, [[cmd:terminal.lineStart]] jumps to line start.',
-      url: 'https://leapmux.dev/docs/using/keyboard-shortcuts/#terminal',
+      url: 'https://leapmux.dev/docs/preferences/keyboard-shortcuts/#terminal',
       section: 'Terminal',
     }
     const desktopOnlyTip = {
       text: 'Press [[cmd:app.openInExternalApp]] to open in your editor.',
-      url: 'https://leapmux.dev/docs/using/settings/#files--applications',
+      url: 'https://leapmux.dev/docs/preferences/settings/#files--applications',
       section: 'Files & Applications',
     }
     const universalTip = {
       text: 'Press [[cmd:app.openPreferences]] to open Preferences.',
-      url: 'https://leapmux.dev/docs/using/settings/#navigating-and-scope-tiers',
+      url: 'https://leapmux.dev/docs/preferences/settings/#navigating-and-scope-tiers',
       section: 'Navigating and scope tiers',
     }
 

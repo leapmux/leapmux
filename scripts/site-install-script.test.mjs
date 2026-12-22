@@ -1,8 +1,9 @@
 // Runs the installer of the site (site/static/install.sh) against a local
 // server that plays the release index and the download host.
 //
-// The tests run on macOS and Linux only: the installer supports no other
-// system, and it needs a POSIX shell.
+// These tests run on macOS and Linux only: the installer supports no other
+// system, and it needs a POSIX shell. The tests of the command that the site
+// shows run on every system.
 
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -48,7 +49,7 @@ function buildArchive(directory, content = '#!/bin/sh\necho "leapmux fixture"\n'
 }
 
 /**
- * Serve release indexes and one archive. `indexes` maps a channel to the roles
+ * Serve release indexes and one archive. `indexes` maps a channel or a tag to the roles
  * that it lists, and an empty list stands for a channel with no release. The
  * server derives default.txt as the site does: the stable index while a stable
  * release exists, else the pre-release index, and `# channel: none` while
@@ -65,7 +66,7 @@ function serve({ archive, indexes, sha256, missingArchive = false, downloadQuery
     fetch(request) {
       const url = new URL(request.url)
       requests.push(url.pathname)
-      const requested = /^\/releases\/(\w+)\.txt$/.exec(url.pathname)?.[1]
+      const requested = /^\/releases\/([\w.-]+)\.txt$/.exec(url.pathname)?.[1]
       const channel = requested === 'default'
         ? ['stable', 'prerelease'].find(candidate => indexes[candidate]?.length > 0)
         : requested
@@ -132,6 +133,32 @@ function runInstaller({ releasesUrl, installDir, pathPrefix, env = {}, cwd }) {
  * that the installer reads spells the roles of release-assets.mjs, so a renamed role fails the first test below.
  */
 const ALL_ROLES = ASSET_ROLES.map(({ role }) => role).filter(role => /^cli-(?:macos|linux)-.+-tar$/.test(role))
+
+describe('the install command of the site', () => {
+  const site = resolve(import.meta.dirname, '../site')
+  const config = Bun.YAML.parse(readFileSync(join(site, 'hugo.yaml'), 'utf8'))
+
+  it('takes its address from the published site', () => {
+    // `hugo server` replaces baseURL with the address of the local server, and absURL follows it. The
+    // preview would then show a command that differs from the published one.
+    expect(config.params.publicURL).toBe(config.baseURL)
+    const partial = readFileSync(join(site, 'layouts/_partials/install-command.html'), 'utf8')
+    expect(partial).toContain('"curl -fsSL %sinstall.sh | sh" site.Params.publicURL')
+  })
+
+  it('has the same address wherever a text spells it out', () => {
+    const texts = [
+      resolve(site, '../README.md'),
+      ...['content', 'static'].flatMap(directory => readdirSync(join(site, directory), { recursive: true })
+        .filter(name => name.endsWith('.md'))
+        .map(name => join(site, directory, name))),
+    ]
+    const addresses = texts.flatMap(path =>
+      Array.from(readFileSync(path, 'utf8').matchAll(/https?:[^\s"'`)]+\/install\.sh\b/g), match => match[0]))
+    expect(addresses.length).toBeGreaterThan(3)
+    expect(new Set(addresses)).toEqual(new Set([`${config.params.publicURL}install.sh`]))
+  })
+})
 
 describe.skipIf(!posix)('install.sh', () => {
   it('installs leapmux and the lmx link for each supported machine, from the default index of the site', async () => {
@@ -206,6 +233,98 @@ describe.skipIf(!posix)('install.sh', () => {
     })
     expect(result.status).toBe(0)
     expect(requests).toEqual(['/releases/prerelease.txt', '/download/leapmux.tar.gz'])
+  })
+
+  it.each([
+    ['1.2.3', 'v1.2.3'],
+    ['v1.2.3', 'v1.2.3'],
+    ['prerelease-20261222-083440', 'prerelease-20261222-083440'],
+  ])('installs the release that LEAPMUX_VERSION=%s selects', async (version, tag) => {
+    const directory = scratch.create('install-script')
+    const { url, requests } = serve({
+      archive: buildArchive(directory),
+      indexes: { stable: ALL_ROLES, prerelease: ALL_ROLES, [tag]: ALL_ROLES },
+    })
+    const installDir = join(directory, 'bin-out')
+    const result = await runInstaller({
+      releasesUrl: url,
+      installDir,
+      pathPrefix: fakeUname(directory, 'Linux', 'x86_64'),
+      env: { LEAPMUX_VERSION: version },
+    })
+    expect(result.stderr).toBe('')
+    expect(result.status).toBe(0)
+    expect(requests).toEqual([`/releases/${tag}.txt`, '/download/leapmux.tar.gz'])
+    expect(result.stdout).toContain(`Downloading LeapMux (${tag})`)
+    expect(existsSync(join(installDir, 'leapmux'))).toBe(true)
+  })
+
+  it('refuses a version that no release can have, before any request', async () => {
+    const directory = scratch.create('install-script')
+    const { url, requests } = serve({
+      archive: buildArchive(directory),
+      indexes: { stable: ALL_ROLES },
+    })
+    const pathPrefix = fakeUname(directory, 'Linux', 'x86_64')
+    const installDir = join(directory, 'bin-out')
+    for (const version of [
+      'latest',
+      '1.2',
+      '1.2.3-beta',
+      '../stable',
+      'prerelease-1',
+      '1.2.3\nv9.9.9 x',
+    ]) {
+      const result = await runInstaller({
+        releasesUrl: url,
+        installDir,
+        pathPrefix,
+        env: { LEAPMUX_VERSION: version },
+      })
+      expect(result.status, version).toBe(1)
+      expect(result.stderr, version).toContain('LEAPMUX_VERSION must be a version')
+    }
+    const both = await runInstaller({
+      releasesUrl: url,
+      installDir,
+      pathPrefix,
+      env: { LEAPMUX_VERSION: '1.2.3', LEAPMUX_CHANNEL: 'stable' },
+    })
+    expect(both.status).toBe(1)
+    expect(both.stderr).toContain('Set LEAPMUX_VERSION or LEAPMUX_CHANNEL, not both.')
+    expect(requests).toEqual([])
+    expect(existsSync(installDir)).toBe(false)
+  })
+
+  it('says where the releases are when the version does not exist or has no build for this machine', async () => {
+    const directory = scratch.create('install-script')
+    const { url } = serve({
+      archive: buildArchive(directory),
+      indexes: {
+        'stable': ALL_ROLES,
+        'v1.0.0': ['cli-macos-arm64-tar'],
+      },
+    })
+    const pathPrefix = fakeUname(directory, 'Linux', 'x86_64')
+    const installDir = join(directory, 'bin-out')
+    const absent = await runInstaller({
+      releasesUrl: url,
+      installDir,
+      pathPrefix,
+      env: { LEAPMUX_VERSION: '9.9.9' },
+    })
+    expect(absent.status).toBe(1)
+    expect(absent.stderr).toContain('Cannot read the index of the release "v9.9.9"')
+    expect(absent.stderr).toContain('https://github.com/leapmux/leapmux/releases')
+    const other = await runInstaller({
+      releasesUrl: url,
+      installDir,
+      pathPrefix,
+      env: { LEAPMUX_VERSION: '1.0.0' },
+    })
+    expect(other.status).toBe(1)
+    expect(other.stderr).toContain('The release "v1.0.0" holds no LeapMux build for this machine')
+    expect(existsSync(installDir)).toBe(false)
   })
 
   it('replaces an installed binary', async () => {

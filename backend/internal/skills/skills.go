@@ -252,6 +252,14 @@ func (s Skill) Content() string {
 	return ""
 }
 
+// Body returns SKILL.md without its front matter and without the empty lines
+// before its first text. The catalog rejects a skill whose front matter does
+// not parse, so Body has no error to report.
+func (s Skill) Body() string {
+	_, body, _ := splitFrontmatter(s.Content())
+	return strings.TrimLeft(body, "\n")
+}
+
 // Reference looks up one companion Markdown reference under references/.
 // It accepts a bare name ("review-schemas"), filename ("review-schemas.md"),
 // or relative path ("references/review-schemas.md").
@@ -462,26 +470,31 @@ func bundleHash(files []SkillFile) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-func parseFrontmatter(raw []byte) (frontmatter, error) {
-	text := strings.TrimPrefix(string(raw), "\xef\xbb\xbf")
+// splitFrontmatter cuts a SKILL.md document at the two "---" lines that hold
+// its front matter. It drops a byte order mark, and both parts have LF line
+// endings.
+func splitFrontmatter(document string) (header, body string, err error) {
+	text := strings.TrimPrefix(document, "\xef\xbb\xbf")
 	text = strings.ReplaceAll(text, "\r\n", "\n")
 	lines := strings.Split(text, "\n")
 	if len(lines) < 2 || strings.TrimRight(lines[0], " \t") != "---" {
-		return frontmatter{}, errors.New("missing YAML frontmatter")
+		return "", "", errors.New("missing YAML frontmatter")
 	}
-	endIdx := -1
 	for i := 1; i < len(lines); i++ {
 		if strings.TrimRight(lines[i], " \t") == "---" {
-			endIdx = i
-			break
+			return strings.Join(lines[1:i], "\n"), strings.Join(lines[i+1:], "\n"), nil
 		}
 	}
-	if endIdx < 0 {
-		return frontmatter{}, errors.New("unterminated YAML frontmatter")
+	return "", "", errors.New("unterminated YAML frontmatter")
+}
+
+func parseFrontmatter(raw []byte) (frontmatter, error) {
+	header, _, err := splitFrontmatter(string(raw))
+	if err != nil {
+		return frontmatter{}, err
 	}
-	body := strings.Join(lines[1:endIdx], "\n")
 	var fm frontmatter
-	dec := yaml.NewDecoder(strings.NewReader(body))
+	dec := yaml.NewDecoder(strings.NewReader(header))
 	dec.KnownFields(true)
 	if err := dec.Decode(&fm); err != nil {
 		return frontmatter{}, err

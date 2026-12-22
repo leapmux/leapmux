@@ -38,7 +38,7 @@ export const PromptSuggestionChip: Component<PromptSuggestionChipProps> = (props
             <div class={styles.text}>{suggestion().text}</div>
           </div>
           <button type="button" class={styles.action} data-testid="prompt-suggestion-use" onClick={useSuggestion}>Use</button>
-          <Tooltip text="Dismiss suggestion" ariaLabel>
+          <Tooltip text="Dismiss Suggestion" ariaLabel>
             <button type="button" class={styles.dismiss} data-testid="prompt-suggestion-dismiss" onClick={() => props.onDismiss()}>
               <Icon icon={X} size="xs" />
             </button>

@@ -653,7 +653,7 @@ func TestAdminSingleKeyVerbs_RefuseAReplyWithTheWrongValueCount(t *testing.T) {
 				envErr := envelopeError(t, out)
 				assert.Equal(t, "internal", envErr["code"])
 				assert.Contains(t, envErr["message"],
-					fmt.Sprintf("the hub answered %d setting values for one key", reply.count))
+					fmt.Sprintf("the Hub answered %d setting values for one key", reply.count))
 				assert.NotContains(t, string(out), "another_key", "a value for another key must never print")
 			})
 		}

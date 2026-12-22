@@ -182,7 +182,7 @@ export const SignupForm: Component<SignupFormProps> = (props) => {
       <form class="vstack gap-4" onSubmit={handleSubmit}>
         <UsernameField value={username} onInput={handleUsernameInput} />
         <label>
-          Display Name
+          Display name
           <input
             type="text"
             value={displayName()}

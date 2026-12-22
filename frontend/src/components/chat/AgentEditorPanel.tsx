@@ -595,7 +595,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
       // An unanswered ordinary send may still use its original expired
       // schedule. The request layer checks that case and sends it atomically.
       if (check.verdict === 'invalid' || (check.verdict === 'notFuture' && editingAtSend)) {
-        showWarnToast('Schedule send', scheduleRefusalMessage(check.verdict))
+        showWarnToast('Could not schedule the message', scheduleRefusalMessage(check.verdict))
         return false
       }
       // An edit that kept the stored schedule leaves it to the Worker, so a
@@ -627,7 +627,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
         else if (check.verdict === 'notFuture') {
           const retried = await props.onRetryPendingSend?.(content, fileAttachments ?? [], check.wire) ?? false
           if (!retried) {
-            showWarnToast('Schedule send', scheduleRefusalMessage('notFuture'))
+            showWarnToast('Could not schedule the message', scheduleRefusalMessage('notFuture'))
             return false
           }
         }
@@ -828,7 +828,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
   })
 
   // The body of the agent-info card. Rendered by the status bar's info popover
-  // and by the `[+]` menu's "Agent info" submenu, so it is written once: the
+  // and by the `[+]` menu's "Agent Info" submenu, so it is written once: the
   // two surfaces must show the same rows.
   const agentInfoRows = () => <div class={styles.infoRows}>{info.infoHoverCardContent()}</div>
 
@@ -1168,7 +1168,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
                 ? { disabledReason: props.disabledReason }
                 : {})}
               {...(enqueueInFlight()
-                ? { attachmentDisabledReason: 'Queueing input...' }
+                ? { attachmentDisabledReason: 'Queueing input…' }
                 : {})}
               {...(props.settingsLoading !== undefined
                 ? { settingsLoading: props.settingsLoading }
@@ -1250,7 +1250,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
                         */}
                         <Tooltip
                           text={interrupting()
-                            ? 'Interrupting...'
+                            ? 'Interrupting…'
                             : 'Interrupt'}
                           ariaLabel
                         >
@@ -1266,7 +1266,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
                             </Show>
                             <span class={hideInNarrowComposer}>
                               {interrupting()
-                                ? 'Interrupting...'
+                                ? 'Interrupting…'
                                 : 'Interrupt'}
                             </span>
                           </button>
@@ -1366,7 +1366,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
       <Show when={uncertainRetry()}>
         {retry => (
           <ConfirmDialog
-            title="Retry uncertain input?"
+            title="Send this message again?"
             confirmLabel="Retry"
             onConfirm={() => {
               const pending = uncertainRetry()
@@ -1379,7 +1379,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
             onCancel={() => setUncertainRetry()}
             data-testid="retry-uncertain-input-dialog"
           >
-            The provider can already have accepted this input. A retry can send it twice.
+            The agent may already have this message. If you retry, the agent can get it twice.
           </ConfirmDialog>
         )}
       </Show>

@@ -1,0 +1,7 @@
+{
+  "name": "Noto Sans CJK",
+  "version": "2.004",
+  "license": "OFL-1.1",
+  "url": "https://github.com/notofonts/noto-cjk",
+  "description": "Four subsets of the Noto Sans CJK typeface (`site/assets/fonts/NotoSans*-Bold-subset.otf`)\nare used at build time to render the Open Graph card images of the Korean, Japanese, and\nChinese pages of the documentation site. They are not embedded in, served by, or\ndistributed with the LeapMux application."
+}

@@ -129,7 +129,7 @@ describe('FileViewer HTML', () => {
         onOpenInOfflineBrowserTab={open}
       />
     ))
-    const name = 'Open in offline Browser tab'
+    const name = 'Open in Offline Browser Tab'
     fireEvent.click(await screen.findByRole('button', { name }))
     expect(open).toHaveBeenCalledExactlyOnceWith(file.content)
     setArchived(true)
@@ -830,7 +830,7 @@ describe('FileViewer HTML', () => {
     })
     const [mode, setMode] = createSignal<FileViewMode>('working')
     const open = vi.fn()
-    const action = () => screen.queryByRole('button', { name: 'Open in offline Browser tab' })
+    const action = () => screen.queryByRole('button', { name: 'Open in Offline Browser Tab' })
     render(() => (
       <FileViewer
         workerId="w1"

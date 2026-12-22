@@ -1,0 +1,117 @@
+---
+title: "Discuter avec un agent"
+description: "Envoyez des messages et des fichiers à un agent, arrêtez son tour, lisez ses appels d’outils et ses diffs, suivez ses objectifs et changez son modèle."
+type: docs
+weight: 2
+source_blob: 53a9f39d194e3c5067791fe44b4529aee0b11dbf
+---
+
+Cette page explique comment envoyer des messages et des fichiers à un agent, comment l’arrêter, comment lire son travail et comment modifier ses paramètres.
+
+{{< screenshot src="coding-agent-chat" alt="Un onglet d’agent avec le diff d’un fichier Go, une commande de test en dessous, une demande d’approbation avec les boutons Deny et Allow au-dessus du composer, et la barre d’état avec la branche, le modèle, le niveau d’effort et le mode" caption="Un agent qui a modifié un fichier et qui demande une approbation avant d’exécuter les tests." >}}
+
+## Envoyer un message {#send-a-message}
+
+Le composer est la zone de saisie des messages, située sous la discussion. Saisissez votre message, puis appuyez sur `⌘Enter` / `Ctrl+Enter` ou cliquez sur **Send**. L’agent commence un tour : le travail compris entre votre message et sa dernière réponse.
+
+- Le composer met en forme le Markdown pendant la saisie, comme `**bold**`, les listes et les blocs de code. `Enter` commence une nouvelle ligne.
+- Pour envoyer un message avec `Enter` seul, ouvrez le menu **+** du composer et désactivez **Send with ⌘⏎** (**Send with Ctrl+⏎** sous Windows et Linux). La page [Raccourcis clavier](/docs/preferences/keyboard-shortcuts/) répertorie toutes les touches du composer.
+- Un message qui commence par `/` exécute une commande de l’agent. Deux commandes fonctionnent avec tous les agents : `/clear` démarre une nouvelle session dans le même onglet avec un contexte vide, et `/compact` demande à l’agent de résumer la conversation pour libérer du contexte. La discussion conserve les messages précédents.
+
+Vous pouvez aussi envoyer un message pendant que l’agent travaille. La page [File d’attente, envois planifiés et réorientation](/docs/agents/input-queue/) explique à quel moment l’agent le lit.
+
+## Joindre des fichiers {#attach-files}
+
+Utilisez l’une des méthodes suivantes :
+
+- Ouvrez le menu **+** et choisissez **Attach File…**.
+- Collez une image ou un fichier dans le composer.
+- Faites glisser des fichiers sur la discussion.
+
+Le texte et les fichiers d’un même message peuvent représenter au maximum 10 Mio au total, avec au maximum 100 fichiers. Un agent peut avoir une limite plus basse. LeapMux vous avertit lorsque l’agent ne peut pas lire un type de fichier. La [matrice des fonctionnalités](/docs/reference/agent-feature-matrix/) indique quels agents lisent les fichiers texte, les images, les PDF et les autres fichiers.
+
+### Comment un agent lit un PDF {#how-an-agent-reads-a-pdf}
+
+Certains agents, comme Codex, ne peuvent pas recevoir de PDF. Pour ces agents, LeapMux enregistre le PDF sur la machine de l’agent et communique le chemin à l’agent. L’agent ouvre ensuite le fichier avec ses propres outils, et il peut vous demander une autorisation.
+
+LeapMux enregistre le fichier dans `.leapmux/uploads/pdfs/`, à la racine du worktree Git. En dehors de Git, il utilise le répertoire de travail de l’agent.
+
+- Les autres programmes du même compte du système d’exploitation peuvent lire le fichier.
+- LeapMux essaie d’exclure ce dossier du suivi de Git. Vérifiez ce que vous indexez avant de créer un commit.
+- Le fichier est conservé après la fermeture de l’onglet. Supprimez-le lorsqu’aucune session n’en a besoin. Un message antérieur qui renvoie à un fichier supprimé ne fonctionne plus.
+
+## Arrêter l’agent {#stop-the-agent}
+
+Cliquez sur **Interrupt** dans le composer. L’agent arrête son tour ; la discussion et les fichiers modifiés restent en l’état. Lorsque l’agent attend votre approbation, le bouton carré situé dans l’angle de la demande d’approbation effectue la même action.
+
+Une interruption met aussi en pause la file d’attente de l’agent, afin qu’aucun message en attente ne démarre un nouveau tour. Le bouton **Send** affiche alors **Queue**, et tout nouveau message attend lui aussi. Cliquez sur **Resume** au-dessus du composer pour envoyer les messages en attente.
+
+Si l’agent continue, cliquez de nouveau sur **Interrupt**. Si cela ne suffit pas, [redémarrez l’agent](/docs/agents/restart-and-fork/). La page [Ce qui s’arrête et ce qui continue](/docs/machines/keep-agents-running/) compare une interruption aux autres façons d’arrêter un agent.
+
+## Lire le travail de l’agent {#read-what-the-agent-does}
+
+La discussion affiche chaque message de l’agent et chaque appel d’outil avec son résultat : commandes, fichiers modifiés, recherches et pages web. Un fichier modifié s’affiche sous forme de diff, en vue unifiée ou en vue côte à côte, selon votre choix.
+
+Placez le pointeur sur un message ou sur un appel d’outil pour afficher ses boutons, ou faites un clic droit dessus pour ouvrir un menu :
+
+- **Expand** affiche l’intégralité d’une longue sortie, repliée au départ.
+- **Quote** insère le texte dans le composer, afin que vous puissiez y répondre.
+- **Copy Markdown** copie le texte d’un message.
+- **Copy Raw JSON** copie les données d’origine de l’agent.
+
+Pour accéder directement à un prompt ou à une erreur, consultez la page [Se repérer dans une longue discussion](/docs/agents/transcript-navigation/).
+
+### Images et diagrammes {#images-and-diagrams}
+
+Une image présente dans le résultat d’un outil, comme une capture d’écran, s’affiche dans la discussion. Cliquez dessus pour l’ouvrir dans son propre onglet, où vous pouvez zoomer. Une image de plus de 5,25 Mio est remplacée par un espace réservé. LeapMux ne charge pas d’image depuis une adresse web. Il affiche un lien.
+
+Vous pouvez demander à un agent un diagramme ou un tableau dans la discussion. Pour l’ouvrir, le citer ou le conserver, consultez la page [Artifacts](/docs/workspace/artifacts/).
+
+## Suivre les objectifs, les tâches et les sous-agents {#follow-goals-to-dos-and-subagents}
+
+Deux sections de la barre latérale droite présentent le travail de l’agent actif. Chacune apparaît lorsqu’elle a quelque chose à afficher. Pendant que l’agent travaille, la fin de la discussion affiche aussi des compteurs, comme `2 background tasks`. Cliquez sur l’un d’eux pour voir la même liste.
+
+{{< screenshot src="agent-goals-subagents" alt="La section Goals & To-dos avec le bouton Set a Goal, une tâche en cours, une tâche à faire et une tâche terminée" caption="Goals & To-dos affiche le plan de l’agent pendant qu’il travaille." >}}
+
+**Goals & To-dos** contient deux éléments :
+
+- **La liste de tâches :** les étapes que l’agent a rédigées pour lui-même.
+- **L’objectif de la session :** un objectif que l’agent vérifie après chaque tour et auquel il travaille jusqu’à ce qu’il soit atteint. Cliquez sur **Set a Goal**. Le menu de l’objectif propose **Pause**, **Resume**, **Replace Goal…** et **Clear Goal**, lorsque l’agent les prend en charge. Certains agents ne gèrent pas les objectifs.
+
+**Background tasks** répertorie les sous-agents, les commandes en arrière-plan et les workflows de l’agent. Cette section répertorie aussi les autres agents ouverts dans des onglets enfants de cet onglet. Cliquez sur un sous-agent pour lire sa discussion dans son propre onglet. Vous pouvez fermer cet onglet et le rouvrir depuis la liste.
+
+Certains agents acceptent des messages dans l’onglet d’un sous-agent. Pour les autres, l’onglet est en lecture seule. [La matrice des fonctionnalités](/docs/reference/agent-feature-matrix/) indique quels agents acceptent ces messages.
+
+## Modifier les paramètres pendant une session {#change-the-settings-during-a-session}
+
+{{< screenshot src="composer-plus-menu" alt="Le menu + ouvert du composer avec Attach File, Model, Effort, Extended Thinking, Fast Mode, Output Style, Permission Mode, la branche, Agent Info, Restart Agent, Smart permissions, Bypass permissions, et les interrupteurs Send with, Send and Steer et Show Status Bar" caption="Le menu + contient tous les paramètres de l’agent." >}}
+
+La barre d’état située sous le composer affiche la branche, le modèle, le niveau d’effort et le mode de l’agent. Cliquez sur l’un de ces éléments pour le modifier. Le menu **+** contient les mêmes paramètres et tous les autres, et il fonctionne aussi lorsque **Show Status Bar** est désactivé.
+
+La plupart des modifications s’appliquent immédiatement. Pour quelques paramètres, LeapMux redémarre le programme de l’agent, et la conversation continue.
+
+Dans le menu **+**, **Agent Info** affiche la session, le taux de remplissage du contexte et les limites d’utilisation que l’agent signale.
+
+La page [Autorisations et approbations](/docs/agents/permissions/) décrit le mode, **Smart permissions** et **Bypass permissions**.
+
+### Niveau d’effort {#effort}
+
+Le niveau d’effort détermine à quel point le modèle réfléchit avant de répondre. Un nouvel agent utilise le niveau défini dans sa propre configuration. La barre d’état affiche alors, par exemple, **Low (configured)**, ou **Configured** lorsque l’agent ne signale aucun niveau. Lorsque vous modifiez cette configuration, l’agent la suit.
+
+Lorsque vous choisissez un niveau, ce niveau est conservé. **Auto** est aussi un choix : il utilise le niveau d’effort par défaut du modèle, et non celui de votre configuration. Pi et Oh My Pi donnent à **Auto** leur propre signification, que leurs [pages d’agent](/agents/) expliquent. Si vous passez à un modèle qui ne propose pas votre niveau, la configuration de l’agent s’applique de nouveau.
+
+## Utiliser la ligne de commande {#use-the-command-line}
+
+```sh
+leapmux agent send <agent> "Run the tests" --wait
+leapmux agent interrupt <agent>
+leapmux agent set <agent> --model <model> --effort high
+```
+
+`leapmux agent list` affiche les agents et leurs ID. Consultez [`leapmux agent send`](/docs/reference/commands/agents/#leapmux-agent-send) et [`leapmux agent set`](/docs/reference/commands/agents/#leapmux-agent-set).
+
+## Pages associées {#related}
+
+- [File d’attente, envois planifiés et réorientation](/docs/agents/input-queue/) : envoyez des messages pendant que l’agent travaille.
+- [Autorisations et approbations](/docs/agents/permissions/) : répondez aux demandes de l’agent.
+- [Relire une modification et envoyer des commentaires](/docs/guides/review-a-change/) : lisez un diff et envoyez vos remarques à l’agent.

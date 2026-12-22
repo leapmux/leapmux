@@ -1,16 +1,42 @@
 # Run a remote command or transfer files
 
-Use the ordinary shell for local commands. Use a terminal when a process needs a PTY or a persistent interactive session. When files already exist on the Worker, run a trusted non-interactive program there instead of transferring them. A read-only command, or a build or test in an existing checkout, needs no authorization. Obtain authorization before a command that cannot be undone or changes anything outside its checkout, such as a deletion, a push, a service restart, or a software install. An authorization covers only the commands and Workers that it names, and it does not cover a Worker that you inferred.
+Use this reference to run one program on another Worker, or to copy files to it or from it. For work on your own machine, use your own shell. For a program that needs a screen or stays open, use a terminal tab.
+
+When the files are already on the other Worker, run the program there. Do not copy them first.
+
+## Get authorization
+
+- **Not needed:** a command that only reads, and a build or a test in a checkout that exists on the Worker.
+- **Needed:** a command that cannot be undone, or that changes something outside its checkout, such as a deletion, a push, a restart of a service, or an installation of software. Also each transfer of files, because it shows them to another machine.
+
+An authorization covers only the commands and the Workers that the user named. It never covers a Worker that you chose yourself.
+
+## Run a program
 
 ```sh
-leapmux worker exec name:build --dir /srv/app --timeout 10m -- task lint-backend
+leapmux worker exec name:build --dir /srv/app --timeout 10m -- npm test
 leapmux worker exec name:build --env CI=true -- sh -c 'pwd && git status'
-leapmux worker exec name:build --stdin --status-file "$RECEIPT" -- gzip -c < input.bin > output.gz
+leapmux worker exec name:build --stdin -- gzip -c < input.bin > output.gz
 ```
 
-The default directory is the Worker user's home. Put all LeapMux flags before the delimiter. Everything after it is a literal argument after local shell expansion. Redirection is local. Stdin is closed by default. With `--stdin`, EOF closes the input pipe while stdout and stderr drain separately. Interrupt requests process termination. On Unix, the Worker can confirm cleanup only for the command and its observed descendants. An unobserved detached child can survive. Avoid commands that start daemons. If tab IPC or a pooled relay loses the start reply, the Worker requests termination after 60 seconds without client activity. Inspect the Worker before retrying.
+- Write the flags of LeapMux before `--`, and the program with its arguments after it. The Worker starts the program directly. Start `sh -c` when you need shell syntax.
+- `--dir` is an absolute path on the Worker. The default is the home directory of its user.
+- Your own shell handles `<` and `>`, on your machine. `--stdin` sends your input to the program. Without it, the program gets no input.
+- `--timeout` stops the program, at most after 24 hours. Without it, the program has no limit.
+- Do not start a background service with this command. On Unix, the Worker stops the program and the child processes that it observed. A process that detached itself can continue.
+- Never write a secret in an argument or in a log that others read.
 
-Raw mode passes through the child exit code. A child and a transport failure can both return 7. Choose a fresh local receipt path to distinguish a child result from a LeapMux error. An absent receipt or lost connection can mean an unknown outcome. Inspect before retrying. Alternatively use `--json` for a stream of typed records with base64 byte chunks. Never put secrets in command arguments or shared logs.
+**Exit code:** the command exits with the exit code of the program. LeapMux also uses exit codes, such as `7` for a lost connection. To tell them apart, give a new local file:
+
+```sh
+leapmux worker exec name:build --dir /srv/app --status-file "$LEAPMUX_DIR/tmp/build-status.json" -- npm test
+```
+
+The file holds the result of the program, or the failure of LeapMux. When the file is missing, the outcome is unknown. In place of `--status-file`, `--json` prints records with base64 output, and the last record holds `exit_code`. The command itself then exits `1` for every failure of the program.
+
+**When the connection breaks:** the Worker stops a program whose start was not confirmed after 60 seconds. Look at the Worker before you run the command again.
+
+## Copy files
 
 ```sh
 leapmux file put --worker name:build ./fixture.bin /srv/test/fixture.bin
@@ -19,6 +45,13 @@ leapmux file put --worker name:build -r --dry-run ./fixtures /srv/test/fixtures
 leapmux file get --worker name:build -r /srv/test/logs ./logs
 ```
 
-Local means the machine running the CLI. The first operand is the source and the second is the exact destination. Use absolute remote paths. Pass `-` for one local stream. Local shell redirection can truncate a file before the command starts. Prefer a destination operand for overwrite protection. Use `--mkdir` for missing parents and `--recursive` for a new directory. A transfer rejects links and special files during inspection. Overwrite replaces by path. If the entry changes after the final check, overwrite can remove the new entry without following a link. Never merge directories or use `--overwrite` without authorization. Confirm the source, destination and data disclosure before transfer. Inspect a destination after losing the final receipt.
+The first path is the source, and the second one is the exact destination. The remote path is an absolute path. `-` as the local path is a pipe.
 
-Allow staging space at both ends. The 2 GiB transfer limit includes directory archive headers. A directory can contain at most 100,000 entries. Even a dry run can consume stdin or read the full source to measure it.
+- **A destination that exists:** the command refuses it with exit code `5`. `--overwrite` replaces a file. Pass it only when the user agreed. When another program replaces the file after the final check, the new file is lost.
+- **A directory:** pass `-r`, and a destination that does not exist. The command never merges two directories.
+- **A missing parent directory:** pass `--mkdir`.
+- **Links and special files:** the command refuses them.
+- **Limits:** at most 2 GiB and 100,000 entries for each transfer. Both machines need free space for a temporary copy.
+- **A dry run** can read the whole source, and also a pipe, to measure it.
+
+Prefer a destination path to `> file`, because your shell empties the file before the command starts. When the command ends without a result, look at the destination before you copy again.

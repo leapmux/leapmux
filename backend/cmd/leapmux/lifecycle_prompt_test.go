@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/leapmux/leapmux/internal/cli"
+	"github.com/leapmux/leapmux/internal/servicelaunch"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/stretchr/testify/assert"
@@ -40,7 +41,7 @@ func TestSetupPromptsRejectFailedOutputBeforeReadingConsent(t *testing.T) {
 			assert.False(t, accepted)
 			assert.Equal(t, 4, answer.Len(), "do not consume an answer to an undisplayed prompt")
 			choice := strings.NewReader("1\n")
-			_, err = promptStartupChoice(t.Context(), output, choice)
+			_, err = promptStartupChoice(t.Context(), output, choice, true)
 			require.Error(t, err)
 			assert.Equal(t, 2, choice.Len())
 			if output.cause != nil {
@@ -89,7 +90,7 @@ func TestIncompletePromptAnswersNeverAuthorize(t *testing.T) {
 			accepted, err := promptApply(t.Context(), &bytes.Buffer{}, interruptedPromptAnswer{"yes", cause})
 			require.NoError(t, err)
 			assert.False(t, accepted, "a partial answer with an input failure cannot authorize setup")
-			_, err = promptStartupChoice(t.Context(), &bytes.Buffer{}, interruptedPromptAnswer{"1", cause})
+			_, err = promptStartupChoice(t.Context(), &bytes.Buffer{}, interruptedPromptAnswer{"1", cause}, true)
 			require.Error(t, err)
 		})
 	}
@@ -119,7 +120,7 @@ func TestPromptsEndOnAnInterrupt(t *testing.T) {
 			return err
 		},
 		"startup": func(ctx context.Context, in io.Reader) error {
-			choice, err := promptStartupChoice(ctx, &bytes.Buffer{}, in)
+			choice, err := promptStartupChoice(ctx, &bytes.Buffer{}, in, true)
 			assert.Empty(t, choice)
 			return err
 		},
@@ -228,27 +229,40 @@ func TestConsentAndNoninteractiveSetup(t *testing.T) {
 
 	t.Run("the startup choice defaults to login", func(t *testing.T) {
 		var out bytes.Buffer
-		choice, err := promptStartupChoice(t.Context(), &out, strings.NewReader("\n"))
+		choice, err := promptStartupChoice(t.Context(), &out, strings.NewReader("\n"), true)
 		require.NoError(t, err)
 		assert.Equal(t, "login", string(choice))
 		assert.Contains(t, out.String(), "When you log in")
 		assert.Contains(t, out.String(), "When the computer starts")
+		assert.Contains(t, out.String(), "Choose [1]: ")
+		assert.NotContains(t, out.String(), "desktop session")
+	})
+
+	t.Run("without a desktop session, the startup choice defaults to boot and says why", func(t *testing.T) {
+		var out bytes.Buffer
+		choice, err := promptStartupChoice(t.Context(), &out, strings.NewReader("\n"), false)
+		require.NoError(t, err)
+		assert.Equal(t, "boot", string(choice))
+		assert.Contains(t, out.String(), "\nYour account has no active desktop session, so choice 1 does not work here now.\nChoose [2]: ")
+		choice, err = promptStartupChoice(t.Context(), &bytes.Buffer{}, strings.NewReader("1\n"), false)
+		require.NoError(t, err)
+		assert.Equal(t, "login", string(choice), "the answer of the person stays, and the check refuses it")
 	})
 
 	t.Run("choice 2 selects boot", func(t *testing.T) {
-		choice, err := promptStartupChoice(t.Context(), &bytes.Buffer{}, strings.NewReader("2\n"))
+		choice, err := promptStartupChoice(t.Context(), &bytes.Buffer{}, strings.NewReader("2\n"), true)
 		require.NoError(t, err)
 		assert.Equal(t, "boot", string(choice))
 	})
 
 	t.Run("an unknown choice refuses", func(t *testing.T) {
-		_, err := promptStartupChoice(t.Context(), &bytes.Buffer{}, strings.NewReader("7\n"))
+		_, err := promptStartupChoice(t.Context(), &bytes.Buffer{}, strings.NewReader("7\n"), true)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "1 or 2")
 	})
 
 	t.Run("end of input on the startup choice identifies the flags", func(t *testing.T) {
-		_, err := promptStartupChoice(t.Context(), &bytes.Buffer{}, strings.NewReader(""))
+		_, err := promptStartupChoice(t.Context(), &bytes.Buffer{}, strings.NewReader(""), true)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "--startup")
 	})
@@ -345,4 +359,68 @@ func TestNoPromptEnvRefusesInteractiveSetup(t *testing.T) {
 			assert.Empty(t, manager.starts)
 		})
 	}
+}
+
+// hintedLoginRefusal is the refusal of a Linux server without a desktop: an
+// error with a hint, as servicelaunch returns it.
+type hintedLoginRefusal struct{}
+
+func (hintedLoginRefusal) Error() string {
+	return "login startup requires an active desktop session, and graphical-session.target is not active"
+}
+func (hintedLoginRefusal) Is(target error) bool {
+	return target == servicelaunch.ErrLoginStartupUnavailable
+}
+func (hintedLoginRefusal) CLIHints() []string { return []string{"add --startup=boot"} }
+
+// On a server without a desktop, the default answers of a first start must work.
+func TestDefaultStartupOnAMachineWithoutADesktop(t *testing.T) {
+	for _, command := range [][]string{{"up"}, {"daemon", "hub", "start"}} {
+		t.Run(strings.Join(command, " ")+" starts at boot", func(t *testing.T) {
+			manager := &nativeStartRecorder{t: t, loginStartupErr: hintedLoginRefusal{}}
+			got := runWithRecorder(t, manager, "\ny\n", append(command, "--data-dir", t.TempDir())...)
+			require.Equal(t, 0, got.code, got.stderr)
+			assert.Contains(t, got.stderr, "Choose [2]: ")
+			require.Len(t, manager.starts, 1)
+			assert.Equal(t, lifecycle.StartupBoot, manager.starts[0].Startup)
+		})
+	}
+	for _, verb := range []string{"start", "restart", "enable"} {
+		for name, answers := range map[string]string{"--startup=login": "y\n", "the answer 1": "1\ny\n"} {
+			t.Run(verb+" refuses "+name, func(t *testing.T) {
+				root := mustCanonicalDir(t, t.TempDir())
+				manager := &nativeStartRecorder{t: t, loginStartupErr: hintedLoginRefusal{}, inspect: func(context.Context, servicelaunch.LaunchSpec) (servicelaunch.NativeStatus, error) {
+					t.Error("the refusal must come before the native inspection, which fails without a login")
+					return servicelaunch.NativeStatus{}, assert.AnError
+				}}
+				args := []string{"daemon", "hub", verb, "--data-dir", root}
+				if name == "--startup=login" {
+					args = append(args, name)
+				}
+				got := runWithRecorder(t, manager, answers, args...)
+				assert.Equal(t, cli.ExitFailure, got.code)
+				assert.Contains(t, got.stderr, "graphical-session.target is not active")
+				assert.Contains(t, got.stderr, "hint: add --startup=boot")
+				assert.NotContains(t, got.stderr, "LeapMux will configure", "refuse before the preview")
+				assert.Empty(t, manager.installs)
+				assert.Empty(t, manager.starts)
+				assert.NoFileExists(t, lifecycle.PathsOf(root).ServiceSpec, "a refused choice must not stay for the next start")
+			})
+		}
+	}
+	t.Run("a saved login service needs no new installation", func(t *testing.T) {
+		spec := managedTestSpec(t)
+		spec.Startup = lifecycle.StartupLogin
+		saveManagedTestSpec(t, spec)
+		manager := &nativeStartRecorder{t: t, installed: true, loginStartupErr: hintedLoginRefusal{}}
+		require.NoError(t, runLifecycleWithController("hub", "start", nativeRecorderController(manager), "--data-dir", spec.DataDirectory, "--startup=login", "--yes"))
+		assert.Len(t, manager.starts, 1)
+	})
+	t.Run("a platform without services keeps its own error", func(t *testing.T) {
+		manager := &nativeStartRecorder{t: t, loginStartupErr: servicelaunch.ErrUnsupportedPlatform}
+		got := runWithRecorder(t, manager, "\ny\n", "daemon", "hub", "start", "--data-dir", t.TempDir())
+		assert.Equal(t, cli.ExitFailure, got.code)
+		assert.Contains(t, got.stderr, "no native startup adapter")
+		assert.NotContains(t, got.stderr, "Choose")
+	})
 }

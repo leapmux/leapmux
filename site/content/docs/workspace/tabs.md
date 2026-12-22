@@ -1,0 +1,128 @@
+---
+title: "Tabs"
+description: "Switch, rename, close, reopen, and move the tabs of a workspace, and find a tab that is gone."
+type: docs
+weight: 3
+---
+
+A tab holds one agent, one terminal, one web page, or one file. This page shows how to switch between the tabs of a workspace, and how to close, reopen, and move them. To start a new one, see [Open a Tab](/docs/workspace/open-a-tab/).
+
+Tabs sit in tiles. A tile is a rectangular area of the window with its own tab bar, and it shows one tab at a time. To see several tabs at once, [split the tile](/docs/workspace/layout/).
+
+## Types of tabs
+
+| Type | What it shows |
+| --- | --- |
+| Agent | [A conversation with a coding agent](/docs/agents/chat/) |
+| Terminal | [A shell](/docs/workspace/terminals/) |
+| Browser | [A live web page that you and your agents use](/docs/workspace/browser/) |
+| File | [A file or its Git diff, read-only](/docs/workspace/files-and-diffs/) |
+| Image | An image from the answer of an agent |
+| Artifact | [One version of a report, a diagram, or a file](/docs/workspace/artifacts/) |
+| Artifacts Library | [All your artifacts](/docs/workspace/artifacts/) |
+| Usage | [Tokens, costs, and limits](/docs/agents/usage/). A workspace has at most one. |
+
+## Switch between tabs
+
+- **In the same tile:** Click the tab. The keys `⌘[` and `⌘]` / `Ctrl+[` and `Ctrl+]` go to the previous and the next tab.
+- **In another tile or workspace:** Click the tab in the left sidebar.
+- **On a phone:** Tap the name of the current tab at the top to see the tabs of this tile. For a tab of another tile, open the left sidebar.
+
+When a tab bar has more tabs than fit, scroll it with the mouse wheel.
+
+A dot on a tab marks something that you did not see yet. The dot disappears when you open the tab. A script or an agent can also show a short status and its progress on a tab (see [Commands Inside a Tab](/docs/cli/inside-a-tab/)).
+
+## Rename a tab
+
+{{< tip-of-the-day >}}
+Double-click an agent or a terminal tab to rename it. An agent that saves a plan names its tab after the plan, but only while the tab has its generated name.
+{{< /tip-of-the-day >}}
+
+Double-click an agent or a terminal tab, type a name, and press `Enter`. Other tabs take their name from what they show, so you cannot rename them.
+
+A new agent tab has a generated name, such as `Agent Gabe`. When the agent saves a plan, the tab gets the title of the plan. LeapMux never changes a name that you typed.
+
+## Close a tab
+
+{{< tip-of-the-day >}}
+Middle-click a tab or press [[cmd:app.closeActiveTab]] to close it. LeapMux asks first when an agent still works or a terminal still runs a program.
+{{< /tip-of-the-day >}}
+
+Click **×** on the tab, or middle-click it. You can also press `⌘W` / `Ctrl+W`, but a web browser can use this key to close its own page.
+
+When the tab closes, its agent or its shell stops. Your files stay on disk.
+
+LeapMux asks you first in these cases:
+
+| Dialog | When it opens |
+| --- | --- |
+| **Close Tab** | The agent still works, or the terminal still runs a program. |
+| **Close Last Tab** | The tab is the last one of a worktree, or of a branch with work that you can lose. See [Close the last tab of a checkout](/docs/workspace/close-and-delete-worktrees/#close-the-last-tab-of-a-checkout). |
+| **Close Tabs** | The tab has [child tabs](/docs/workspace/open-a-tab/#open-a-child-tab), or you close a tile that has tabs. |
+
+{{< screenshot src="busy-tab-close-dialog" alt="Close Tab dialog with the text This agent is still working. Closing the tab stops it. and the buttons Cancel and Close Anyway" caption="LeapMux asks before it stops an agent that works." >}}
+
+In the first two dialogs, **Close Anyway** needs a second click, so that you do not close a tab by accident.
+
+You cannot close a tab of an archived workspace. Unarchive the workspace first.
+
+## Reopen a closed tab
+
+{{< tip-of-the-day >}}
+Press [[cmd:app.reopenClosedTab]] to reopen the tab that you closed last. An agent continues its earlier conversation.
+{{< /tip-of-the-day >}}
+
+Use one of these ways to reopen the tab that you closed last:
+
+- Open the arrow menu of the tab bar and choose **Reopen Closed Tab**.
+- Right-click a tab and choose **Reopen Closed Tab**.
+- Press `⇧⌘T` / `Ctrl+Shift+T`. A web browser keeps this key for itself, so use a menu there.
+- Click **Undo** in the message that shows for 5 seconds after you close a tab. LeapMux shows this message only when it closed the tab without a dialog.
+
+Do this again to reopen the tab that you closed before it. Each browser keeps its own list: the last 20 closed tabs of each workspace, for up to 30 days.
+
+| Closed tab | What you get back |
+| --- | --- |
+| Agent | The conversation, in the same folder |
+| Agent without a conversation | A draft with the same settings |
+| Terminal | A new shell in the same folder, without the old output |
+| Browser | The same address |
+| File, image, or artifact | The same view |
+| Parent with its child tabs | All of them, in the same group |
+
+LeapMux cannot reopen a tab while its machine is offline. The list does not hold a tab whose worktree you deleted with it.
+
+## Move a tab
+
+{{< tip-of-the-day >}}
+Drag a tab onto a workspace in the left sidebar to move it there. An agent continues to work during the move.
+{{< /tip-of-the-day >}}
+
+Drag the tab to one of these places:
+
+- **Another tab of the same tile**, to change the order
+- **The tab bar of another tile**, to move it to that tile
+- **A workspace in the left sidebar**, to move it to that workspace
+
+The middle and the edges of a tile accept no tab. To put a tab beside another one, split the tile first.
+
+## If something goes wrong
+
+### A tab is gone
+
+Check these causes in this order:
+
+1. **The tab is in another workspace.** Look for it below the other workspaces in the left sidebar.
+2. **The tab is in another tile or in a floating window.** Click the row of the tab in the sidebar to go to it.
+3. **You closed the tab.** Choose **Reopen Closed Tab** on the device where you closed it. If an agent or a script closed the tab, it is not in the list. Start a new agent in the same folder and [resume its session](/docs/agents/restart-and-fork/).
+4. **The workspace is archived.** Look for the workspace in the **Archived** section, and unarchive it.
+
+### The machine of a tab is offline
+
+You can close the tab. LeapMux then asks nothing, because it cannot check the agent or the files. The agent or the shell stops when the machine connects again.
+
+## Related
+
+- [Tiles and Floating Windows](/docs/workspace/layout/): see several tabs at the same time.
+- [Open a Tab](/docs/workspace/open-a-tab/): the launcher, the folder of a new tab, child tabs, and drafts.
+- [Workspace and tab commands](/docs/reference/commands/workspaces-and-tabs/): move and close tabs from a script.

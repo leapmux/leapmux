@@ -987,6 +987,7 @@ func New(cfg Config) *Service {
 		}
 		svc.publishAgentState(bgCtx(), agentID, "", 0)
 	})
+	cfg.WakeLock.SetWorkCheck(svc.anyAgentWorks)
 	svc.Output.SetControlRequestedFunc(func(agentID string) {
 		svc.RecordTabAttention(bgCtx(), leapmuxv1.TabType_TAB_TYPE_AGENT, agentID, leapmuxv1.TabAttentionKind_TAB_ATTENTION_KIND_INPUT, nil)
 	})
@@ -1027,6 +1028,7 @@ func New(cfg Config) *Service {
 				"agent_id", agentID, "error", err)
 		}
 	})
+	svc.Output.SetCompactionEndedFunc(svc.InputQueue.NotifyDependencyReady)
 	svc.Output.SetRequeueDroppedInputFunc(svc.requeueDroppedInput)
 	svc.Output.resolveSteer = func(agentID string, resolution agent.SteerResolution) (bool, error) {
 		matched, err := svc.InputQueue.ResolveSteer(bgCtx(), agentID, resolution)
@@ -2465,6 +2467,14 @@ func (svc *Service) sendStartupRefused(sender channel.ResponseWriter, inProgress
 // still starting up).
 func sendFailedPrecondition(sender channel.ResponseWriter, msg string) {
 	_ = sender.SendError(int32(codes.FailedPrecondition), msg)
+}
+
+// sendForceRequired refuses a call that would lose work and did not set its
+// force field. The reason lets a client offer the force without a comparison
+// of the message.
+func sendForceRequired(sender channel.ResponseWriter, msg string) {
+	_ = sender.SendErrorWithDetails(int32(codes.FailedPrecondition), msg,
+		leapmuxv1.RpcErrorDomain_RPC_ERROR_DOMAIN_UNSPECIFIED, leapmuxv1.RpcErrorReason_RPC_ERROR_REASON_FORCE_REQUIRED)
 }
 
 // sendUnavailable signals a transient failure. The frontend RPC layer retries

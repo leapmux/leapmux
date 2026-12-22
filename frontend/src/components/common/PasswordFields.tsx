@@ -25,7 +25,7 @@ export const PasswordFields: Component<PasswordFieldsProps> = (props) => {
   return (
     <>
       <label class={props.labelClass}>
-        New Password
+        New password
         <input
           type="password"
           value={props.password()}
@@ -51,7 +51,7 @@ export const PasswordFields: Component<PasswordFieldsProps> = (props) => {
         </Show>
       </label>
       <label class={props.labelClass}>
-        Confirm Password
+        Confirm password
         <input
           type="password"
           value={props.confirmPassword()}

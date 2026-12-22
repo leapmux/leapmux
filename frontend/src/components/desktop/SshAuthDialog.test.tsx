@@ -39,7 +39,7 @@ describe('SshAuthDialog', () => {
       />
     ))
 
-    expect(screen.getByText('Unlock SSH key')).toBeInTheDocument()
+    expect(screen.getByText('Unlock SSH Key')).toBeInTheDocument()
     expect(screen.getByTestId('ssh-auth-context')).toHaveTextContent('prod-api (alice@10.0.0.42)')
     expect(screen.getByTestId('ssh-auth-context')).toHaveTextContent('~/.ssh/id_ed25519 (SHA256:AbCdEf)')
 
@@ -93,7 +93,7 @@ describe('SshAuthDialog', () => {
       />
     ))
 
-    expect(screen.getByText('Sign in to prod-api')).toBeInTheDocument()
+    expect(screen.getByText('Sign In to prod-api')).toBeInTheDocument()
     expect(screen.getByTestId('ssh-auth-context')).toHaveTextContent('Verified hop:')
     expect(screen.getByTestId('ssh-auth-context')).toHaveTextContent('alice@10.0.0.42')
     expect(screen.getByTestId('ssh-auth-remote-notice')).toHaveTextContent('Message from remote server')

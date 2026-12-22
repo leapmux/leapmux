@@ -76,8 +76,8 @@ function showsSupportState(rendered, support, states) {
 
 /**
  * Check the agents that the hero states by name (`data-agent-named`, the `{named_agents}` placeholder of
- * data/home.yaml): each one is a provider of the matrix, under its own label, and states no name twice. Returns
- * the errors and the number of named agents, which the count of the other agents leaves out.
+ * data/home.yaml): each one is a provider of the matrix, under its own label without a final " CLI", and states no
+ * name twice. Returns the errors and the number of named agents, which the count of the other agents leaves out.
  */
 function namedAgentErrors(document, providers) {
   const errors = []
@@ -86,10 +86,11 @@ function namedAgentErrors(document, providers) {
   for (const name of names) {
     const id = name.getAttribute('data-agent-named')
     const provider = providers.find(candidate => candidate.id === id)
+    const expected = provider?.label.replace(/ CLI$/, '')
     if (!provider)
       errors.push(`the hero names the agent "${id}", which is no provider of the matrix`)
-    else if (!sameText(name.textContent ?? '', provider.label))
-      errors.push(`the hero names the agent "${id}" as "${normalizeText(name.textContent ?? '')}", not "${provider.label}"`)
+    else if (!sameText(name.textContent ?? '', expected))
+      errors.push(`the hero names the agent "${id}" as "${normalizeText(name.textContent ?? '')}", not "${expected}"`)
     if (seen.has(id))
       errors.push(`the hero names the agent "${id}" twice`)
     seen.add(id)
@@ -122,18 +123,17 @@ function heroAgentErrors(document, providers) {
     if (darkIcon && darkIcon.getAttribute('src') !== `/icons/agents/dark/${provider.id}.svg`)
       errors.push(`${label} has a mismatched dark icon`)
   }
-  // The hero states how many agents its logos leave out, unless the logos show every agent.
-  const rest = Array.from(document.querySelectorAll('[data-agent-provider-rest-count]'))
-  const expectedRest = Math.max(providers.length - links.length, 0)
-  if (expectedRest === 0) {
-    if (rest.length > 0)
-      errors.push('the hero must not count more agents, because its logos show every agent')
+  // The hero links to all agents, unless its logos show every agent.
+  const all = Array.from(document.querySelectorAll('.lm-hero-agents-more'))
+  if (links.length >= providers.length) {
+    if (all.length > 0)
+      errors.push('the hero must not link to all agents, because its logos show every agent')
   }
-  else if (rest.length !== 1 || rest[0].textContent.trim() !== String(expectedRest)) {
-    errors.push(`the hero must state once that ${expectedRest} more agents exist`)
+  else if (all.length !== 1 || all[0].querySelector('[data-agent-provider-count]')?.textContent.trim() !== String(providers.length)) {
+    errors.push(`the hero must link once to all ${providers.length} agents`)
   }
-  else if (rest[0].closest('a')?.getAttribute('href') !== '/agents/') {
-    errors.push('the count of the other agents must link to /agents/')
+  else if (all[0].getAttribute('href') !== '/agents/') {
+    errors.push('the link to all agents must lead to /agents/')
   }
   return errors
 }
@@ -272,7 +272,7 @@ export function verifyAgentPage(html, provider, features, checklist, detailNotes
         continue
       const cell = checklist.cells[feature.id][provider.id]
       const state = states.find(candidate => candidate.id === cell.support)
-      if (cells[0].querySelector('a')?.getAttribute('href') !== `/docs/reference/supported-agents/#feature-${feature.id}` || !sameText(cells[0].textContent ?? '', feature.label))
+      if (cells[0].querySelector('a')?.getAttribute('href') !== `/docs/reference/agent-feature-matrix/#feature-${feature.id}` || !sameText(cells[0].textContent ?? '', feature.label))
         errors.push(`feature row ${index + 1} must be ${feature.id}`)
       if (!state || !sameText(cells[1]?.textContent ?? '', `${state.symbol} ${state.label}`))
         errors.push(`wrong support for ${feature.id}`)
@@ -285,10 +285,12 @@ export function verifyAgentPage(html, provider, features, checklist, detailNotes
     }
 
     const providerNote = provider.userNote?.trim() ?? ''
-    const noteHeading = Array.from(content.querySelectorAll('h2')).find(heading => sameText(heading.textContent ?? '', `Notes about ${provider.label}`))
-    if (providerNote && !noteMatches(noteHeading?.nextElementSibling, providerNote))
+    // The section starts with the user note of the matrix. The notes of site/data/agent_notes.yaml follow as a list.
+    const notesHeading = Array.from(content.querySelectorAll('h2')).find(heading => sameText(heading.textContent ?? '', 'Good to know'))
+    const firstBlock = notesHeading?.nextElementSibling
+    if (providerNote && !noteMatches(firstBlock, providerNote))
       errors.push('the provider note differs from source')
-    if (!providerNote && noteHeading)
+    if (!providerNote && firstBlock?.tagName === 'P')
       errors.push('the page shows a provider note, but the provider has no user note')
 
     errors.push(...detailLeakErrors(document, detailNotes, '.lm-agent-page .content'))
@@ -586,7 +588,7 @@ export function verifyCodingAgentSite(html, features, checklist, detailNotes = d
       const logo = logos[index]
       if (logo?.getAttribute('alt') !== provider.label || logo?.getAttribute('src') !== provider.icon)
         errors.push(`provider logo ${index + 1} differs from ${provider.id}`)
-      if (logo?.closest('a')?.getAttribute('href') !== provider.url)
+      if (logo?.closest('a')?.getAttribute('href') !== `/agents/${provider.id}/`)
         errors.push(`provider logo ${index + 1} has the wrong URL`)
       if (!sameText(logo?.closest('a')?.querySelector('.provider-hover-label')?.textContent ?? '', provider.label))
         errors.push(`provider logo ${index + 1} has no hover label`)
@@ -638,11 +640,11 @@ export const PROVIDER_COUNT_PAGES = [
   'compare/orca',
   'compare/paseo',
   'compare/t3-code',
+  'docs/agents',
   'docs/getting-started/introduction',
-  'docs/recipes/migrating',
+  'docs/getting-started/migrating',
   'docs/reference/faq',
   'docs/reference/glossary',
-  'docs/reference/supported-agents',
-  'docs/using/coding-agents',
+  'docs/reference/agent-feature-matrix',
   'download',
 ]

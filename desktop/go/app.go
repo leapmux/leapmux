@@ -138,6 +138,12 @@ func (a *App) emitLocalWorkerStatusChanged(status *desktoppb.LocalWorkerStatus) 
 	if status == nil {
 		return
 	}
+	// Each failure of the local Worker reaches the app as a status, and only the
+	// webview shows it. Log it here too, because a user reads the log file after
+	// the window is gone.
+	if status.GetState() == desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_ERROR {
+		slog.Error("the local Worker failed", "worker_id", status.GetWorkerId(), "error", status.GetErrorMessage())
+	}
 	a.EmitEvent(&desktoppb.Event{
 		Payload: &desktoppb.Event_LocalWorkerStatusChanged{
 			LocalWorkerStatusChanged: &desktoppb.LocalWorkerStatusChangedEvent{
@@ -241,20 +247,20 @@ func (a *App) tryBeginTransition(timeout time.Duration) bool {
 func (a *App) beginOperation() (func(), error) {
 	done, ok := a.ops.Begin(nil)
 	if !ok {
-		return nil, fmt.Errorf("desktop sidecar is shutting down")
+		return nil, fmt.Errorf("LeapMux Desktop is shutting down")
 	}
 	// A bare-struct App (focused tests) has no context; a real one may have been
 	// cancelled by something other than Shutdown.
 	if a.ctx != nil && a.ctx.Err() != nil {
 		done()
-		return nil, fmt.Errorf("desktop sidecar is shutting down")
+		return nil, fmt.Errorf("LeapMux Desktop is shutting down")
 	}
 	return done, nil
 }
 
 func (a *App) rejectIfShuttingDown() error {
 	if a.ctx != nil && a.ctx.Err() != nil {
-		return fmt.Errorf("desktop sidecar is shutting down")
+		return fmt.Errorf("LeapMux Desktop is shutting down")
 	}
 	return nil
 }
@@ -745,7 +751,12 @@ func connectionHubURL(connection *desktopConnection) string {
 	return connection.hubURL
 }
 
-func (a *App) ConnectSolo(ctx context.Context) error {
+func (a *App) ConnectSolo(ctx context.Context) (result error) {
+	defer func() {
+		if result != nil {
+			slog.Error("could not connect in solo mode", "error", result)
+		}
+	}()
 	done, err := a.beginOperation()
 	if err != nil {
 		return err
@@ -869,7 +880,7 @@ func (a *App) rollbackDistributed(primary error, stop context.CancelFunc) error 
 	return errors.Join(primary, errwrap.Wrap(rollbackErr, "rollback distributed config"))
 }
 
-func (a *App) ConnectDistributed(ctx context.Context, hubURL string) error {
+func (a *App) ConnectDistributed(ctx context.Context, hubURL string) (result error) {
 	done, err := a.beginOperation()
 	if err != nil {
 		return err
@@ -893,6 +904,14 @@ func (a *App) ConnectDistributed(ctx context.Context, hubURL string) error {
 		return fmt.Errorf("unsupported Hub URL %q: %w", hubURL, err)
 	}
 	hubURL = canonicalURL
+	// Only from here can the log hold the address. The text that the user typed
+	// can contain a password, and an error above quotes that text. The canonical
+	// address is an origin, which contains no password.
+	defer func() {
+		if result != nil {
+			slog.Error("could not connect to the Hub", "hub_url", hubURL, "error", result)
+		}
+	}()
 	a.lifecycleMu.Lock()
 	if connection := a.connection; connection != nil && connection.solo == nil && connection.hubURL == hubURL {
 		a.lifecycleMu.Unlock()

@@ -144,7 +144,7 @@ export const BrowserDownloadsMenu: Component<BrowserDownloadsMenuProps> = (props
               <IconButton
                 icon={BookmarkPlus}
                 size="sm"
-                title={artifactDisabledReason(download) ?? 'Save as artifact'}
+                title={artifactDisabledReason(download) ?? 'Save as Artifact'}
                 data-testid="browser-download-save-artifact"
                 data-download-id={download.downloadId}
                 state={savingArtifact() === download.downloadId

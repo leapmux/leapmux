@@ -49,7 +49,7 @@ describe('ControlDecisionFooter', () => {
       expect(screen.getByTestId(id)).toBeDisabled()
       screen.getByTestId(id).click()
     }
-    fireEvent.click(screen.getByRole('button', { name: 'More actions' }))
+    fireEvent.click(screen.getByRole('button', { name: 'More Actions' }))
     const cancel = screen.getByRole('menuitem', { name: 'Cancel', hidden: true })
     expect(cancel).toBeDisabled()
     cancel.click()
@@ -81,7 +81,7 @@ describe('ControlDecisionFooter', () => {
         ]}
       />
     ))
-    const trigger = screen.getByRole('button', { name: 'More actions' })
+    const trigger = screen.getByRole('button', { name: 'More Actions' })
     expect(trigger).toHaveAttribute('aria-expanded', 'false')
     fireEvent.click(trigger)
     expect(trigger).toHaveAttribute('aria-expanded', 'true')
@@ -157,7 +157,7 @@ describe('ControlDecisionFooter', () => {
     expect(screen.getByTestId('allow')).toHaveClass(compactControl)
     expect(screen.getByTestId('allow')).not.toHaveClass('outline')
     const more = screen.getByTestId('control-more-actions')
-    expect(more).toHaveAccessibleName('More actions')
+    expect(more).toHaveAccessibleName('More Actions')
     expect(more).toHaveAttribute('aria-expanded', 'false')
     expect(more.compareDocumentPosition(screen.getByTestId('deny')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(screen.getByTestId('deny').compareDocumentPosition(screen.getByTestId('allow')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
@@ -332,7 +332,7 @@ describe('ControlDecisionFooter action descriptions', () => {
         ]}
       />
     ))
-    fireEvent.click(screen.getByRole('button', { name: 'More actions' }))
+    fireEvent.click(screen.getByRole('button', { name: 'More Actions' }))
   }
 
   // A keyboard reader reaches the description too: focus opens the tooltip, and the
@@ -417,7 +417,7 @@ describe('ControlDecisionFooter destructive extras', () => {
         ]}
       />
     ))
-    fireEvent.click(screen.getByRole('button', { name: 'More actions' }))
+    fireEvent.click(screen.getByRole('button', { name: 'More Actions' }))
     expect(screen.getByTestId('reject-always')).toHaveClass(dangerMenuItem)
     expect(screen.getByTestId('allow-workspace')).not.toHaveClass(dangerMenuItem)
   })

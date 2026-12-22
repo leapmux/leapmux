@@ -58,10 +58,10 @@ export const GoalActionsMenu: Component<GoalActionsMenuProps> = (props) => {
     <Show when={offered().length > 0 || objective() || clearVisible()}>
       <DropdownMenu
         trigger={moreHorizontalTrigger({
-          'title': 'Goal actions',
+          'title': 'Goal Actions',
           'data-testid': 'goal-actions-trigger',
         })}
-        aria-label="Goal actions"
+        aria-label="Goal Actions"
         data-testid="goal-actions-menu"
       >
         <For each={offered()}>{item => actionItem(item.action, item.label)}</For>

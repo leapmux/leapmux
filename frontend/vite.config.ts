@@ -5,6 +5,7 @@ import { solidStart } from '@solidjs/start/config'
 import { vanillaExtractPlugin } from '@vanilla-extract/vite-plugin'
 import { nitro } from 'nitro/vite'
 import { defineConfig } from 'vite'
+import { pierreShikiStubPlugin } from './scripts/pierreShikiStub.ts'
 import { noWorkerEntryBackImportPlugin } from './scripts/workerEntryBackImportGuard.ts'
 import { VITE_SOURCE_DIRECTORIES } from './viteAssetAccess.ts'
 
@@ -26,9 +27,10 @@ const decodeNamedCharacterReferenceNodeBuild = require.resolve('decode-named-cha
 // copy and all upstream themes). LeapMux pins `preferredHighlighter: 'highlights'`,
 // registers every supported theme via `registerCustomTheme(..., 'zed')`, and
 // initializes `@pierre/highlights/core` from the single shared `.wasm` asset.
-// Aliasing those specifiers keeps ~28 MB of dead non-map chunks (~58 MB with
+// Replacing those specifiers keeps ~28 MB of dead non-map chunks (~58 MB with
 // sourcemaps) out of `pierreDiffsWorker` and Go's embedded frontend assets.
 const disabledShikiStub = fileURLToPath(new URL('./src/lib/disabledShikiStub.ts', import.meta.url))
+const pierreShikiStub = () => pierreShikiStubPlugin(disabledShikiStub)
 const highlightsCoreEntry = require.resolve('@pierre/highlights/core')
 
 export default defineConfig({
@@ -42,10 +44,12 @@ export default defineConfig({
   worker: {
     format: 'es',
     plugins: () => [
+      pierreShikiStub(),
       noWorkerEntryBackImportPlugin(),
     ],
   },
   plugins: [
+    pierreShikiStub(),
     vanillaExtractPlugin({ identifiers: 'debug' }),
     solidStart({ ssr: false }),
     nitro({
@@ -86,16 +90,17 @@ export default defineConfig({
       // See decodeNamedCharacterReferenceNodeBuild above: keep the markdown
       // worker from importing the document-dependent browser build.
       { find: 'decode-named-character-reference', replacement: decodeNamedCharacterReferenceNodeBuild },
-      // See disabledShikiStub / highlightsCoreEntry above: strip unreachable
-      // Shiki backends, unused theme catalogs, and duplicate base64 WASM from
+      // See highlightsCoreEntry above: keep the duplicate base64 WASM out of
       // both client and worker bundles.
-      { find: /^shiki(?:\/.*)?$/, replacement: disabledShikiStub },
-      { find: '@pierre/theming/themes', replacement: disabledShikiStub },
-      { find: '@pierre/highlights/themes/loader', replacement: disabledShikiStub },
       { find: /^@pierre\/highlights$/, replacement: highlightsCoreEntry },
     ],
   },
   optimizeDeps: {
+    rolldownOptions: {
+      plugins: [
+        pierreShikiStub(),
+      ],
+    },
     include: [
       // Pierre syntax highlighting and diff rendering — deep sub-path imports
       // that the initial dep scan can miss because they live behind lazy routes.
@@ -117,13 +122,16 @@ export default defineConfig({
       '@milkdown/prose/model',
       '@milkdown/prose/schema-list',
       '@milkdown/prose/state',
+      '@milkdown/prose/transform',
       '@milkdown/prose/view',
       '@milkdown/utils',
       // Remark / Rehype / Unified markdown pipeline
+      'parse5',
       'rehype-stringify',
       'remark-gfm',
       'remark-parse',
       'remark-rehype',
+      'remark-stringify',
       'unified',
       'unist-util-visit',
       // Terminal
@@ -134,6 +142,7 @@ export default defineConfig({
       // Protobuf / ConnectRPC
       '@bufbuild/protobuf',
       '@bufbuild/protobuf/codegenv2',
+      '@bufbuild/protobuf/wire',
       '@bufbuild/protobuf/wkt',
       '@connectrpc/connect',
       '@connectrpc/connect-web',
@@ -142,6 +151,8 @@ export default defineConfig({
       '@noble/curves/ed25519.js',
       '@noble/hashes/blake2.js',
       '@noble/hashes/hmac.js',
+      '@noble/hashes/legacy.js',
+      '@noble/hashes/sha2.js',
       '@noble/hashes/utils.js',
       '@noble/post-quantum/ml-kem.js',
       '@noble/post-quantum/slh-dsa.js',
@@ -151,8 +162,10 @@ export default defineConfig({
       // carries development and production conditions; pre-bundling pins one.
       'dexie',
       // UI / misc
+      '@cfworker/json-schema',
       '@knadh/oat/oat.min.js',
       '@panzoom/panzoom',
+      '@simplewebauthn/browser',
       '@tauri-apps/api/core',
       '@tauri-apps/api/dpi',
       '@tauri-apps/api/event',
@@ -165,6 +178,7 @@ export default defineConfig({
       'fracturedjsonjs',
       'fzstd',
       'nanoid',
+      'source-map-js',
       'tinykeys',
     ],
   },

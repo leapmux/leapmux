@@ -711,6 +711,12 @@ func (svc *Service) continueTabClose(ctx context.Context, snapshot *tabCloseSnap
 
 }
 
+// The failure messages of a removal that needs a new or a first confirmation.
+const (
+	worktreeNeedsForce         = "Worktree kept: force delete is required"
+	worktreeChangedAfterReview = "Worktree kept: it changed after the review"
+)
+
 func (svc *Service) removeWorktreeIfLastReferenceRecorded(ctx context.Context, result *leapmuxv1.TabCloseOutcome, wt *db.Worktree, tabType leapmuxv1.TabType, tabID, userID string, retiredLiveRow bool, workingDir string, journal worktreeRemovalJournal) error {
 	mu := svc.worktreeRemovalLock(wt.ID)
 	mu.Lock()
@@ -790,8 +796,7 @@ func (svc *Service) removeWorktreeIfLastReferenceRecorded(ctx context.Context, r
 				}
 				return nil
 			}
-			result.WorktreeRemoval = leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_REMOVED
-			result.BranchCleanup = branchCleanup
+			setWorktreeRemoved(result, branchCleanup, journal.Checkpoint())
 			return nil
 		}
 	}
@@ -812,7 +817,7 @@ func (svc *Service) removeWorktreeIfLastReferenceRecorded(ctx context.Context, r
 	// orphaned HEAD reports the review-drift refusal instead of a force prompt.
 	if expected, pinned := journal.ExpectedHeadCommit(); pinned {
 		if err := reviewedHeadChange(expected, verdict.info); err != nil {
-			setWorktreeRemovalRefused(result, wt, "Worktree kept: it changed after the review", err.Error())
+			setWorktreeRemovalRefused(result, wt, worktreeChangedAfterReview, err.Error())
 			return nil
 		}
 	}
@@ -840,14 +845,14 @@ func (svc *Service) removeWorktreeIfLastReferenceRecorded(ctx context.Context, r
 		detail := strings.Join(formatWorktreeForceReasons(policy.forceReasons), "; ")
 		slog.Info("refusing a worktree removal that requires force",
 			"worktree_id", wt.ID, "worktree_path", wt.WorktreePath, "reason", detail)
-		setWorktreeRemovalRefused(result, wt, "Worktree kept: force delete is required", detail)
+		setWorktreeRemovalRefused(result, wt, worktreeNeedsForce, detail)
 		return nil
 	}
 	if journal.ForceRemoval() && !forceReasonStringsCoveredBy(policy.forceReasons, journal.ReviewedForceReasons()) {
 		detail := strings.Join(formatWorktreeForceReasons(policy.forceReasons), "; ")
 		slog.Info("refusing a forced worktree removal because unreviewed conditions appeared",
 			"worktree_id", wt.ID, "worktree_path", wt.WorktreePath, "reason", detail)
-		setWorktreeRemovalRefused(result, wt, "Worktree kept: it changed after the review", detail)
+		setWorktreeRemovalRefused(result, wt, worktreeChangedAfterReview, detail)
 		return nil
 	}
 	if svc.beforeWorktreeRemovalFn != nil {
@@ -859,7 +864,17 @@ func (svc *Service) removeWorktreeIfLastReferenceRecorded(ctx context.Context, r
 		// directory, the branch, and the tracking row, as a KEEP close does.
 		var changed *checkoutChangedAfterReviewError
 		if errors.As(err, &changed) {
-			setWorktreeRemovalRefused(result, wt, "Worktree kept: it changed after the review", err.Error())
+			setWorktreeRemovalRefused(result, wt, worktreeChangedAfterReview, err.Error())
+			return nil
+		}
+		// Another ref stopped holding the commits after the policy check.
+		var lost *commitLossError
+		if errors.As(err, &lost) {
+			message := worktreeNeedsForce
+			if journal.ForceRemoval() {
+				message = worktreeChangedAfterReview
+			}
+			setWorktreeRemovalRefused(result, wt, message, lost.loss.String())
 			return nil
 		}
 		setWorktreeRemovalFailed(result, wt, err)
@@ -869,9 +884,18 @@ func (svc *Service) removeWorktreeIfLastReferenceRecorded(ctx context.Context, r
 		}
 		return nil
 	}
+	setWorktreeRemoved(result, branchCleanup, journal.Checkpoint())
+	return nil
+}
+
+// setWorktreeRemoved reports a finished removal, with the commit ID that keeps
+// or restores the commits of its HEAD.
+func setWorktreeRemoved(result *leapmuxv1.TabCloseOutcome, branchCleanup *leapmuxv1.WorktreeBranchCleanup, checkpoint *worktreeRemovalCheckpoint) {
 	result.WorktreeRemoval = leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_REMOVED
 	result.BranchCleanup = branchCleanup
-	return nil
+	if checkpoint.Branch == "" {
+		result.DetachedHeadCommit = checkpoint.Commit
+	}
 }
 
 // setWorktreeRemovalRefused reports a deliberate refusal through the existing failure format.

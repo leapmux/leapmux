@@ -139,8 +139,8 @@ func (e *codedRPCError) CLIError() *cli.Error {
 				}
 			}
 		}
-		return cli.Wrap(cli.CodeWorkerOffline, e, "the worker cannot be reached").
-			WithHint(`run "leapmux worker list" to see which workers are online`)
+		return cli.Wrap(cli.CodeWorkerOffline, e, "the Worker cannot be reached").
+			WithHint(`run "leapmux worker list" to see which Workers are online`)
 	case stageInvalidRequest:
 		return cli.Wrap(cli.CodeUsage, e, "")
 	case stageMarshalFailed, stageUnmarshalFailed:

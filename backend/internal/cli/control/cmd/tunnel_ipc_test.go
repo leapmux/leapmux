@@ -263,7 +263,7 @@ func TestIPCTunnelSession_DialReportsASessionThatEndsDuringTheDial(t *testing.T)
 
 	double.Lose()
 
-	requireCLIFailure(t, testutil.Receive(t, result, "the dial to return"), cli.CodeWorkerOffline, "the tunnel session to worker")
+	requireCLIFailure(t, testutil.Receive(t, result, "the dial to return"), cli.CodeWorkerOffline, "the tunnel session to Worker")
 }
 
 // A dial that reaches the Worker after the session left its store gets
@@ -434,19 +434,19 @@ func TestOpenIPCTunnelSession_RefusesASessionThatDoesNotOpen(t *testing.T) {
 		first *leapmuxv1.OpenTunnelSessionResponse
 		want  string
 	}{
-		{name: "the stream ends with no message", want: "the worker ended the tunnel session before it opened"},
-		{name: "opened states no id", first: stubSessionOpened(""), want: "the worker opened a tunnel session with no id"},
+		{name: "the stream ends with no message", want: "the Worker ended the tunnel session before it opened"},
+		{name: "opened states no id", first: stubSessionOpened(""), want: "the Worker opened a tunnel session with no id"},
 		{
 			name: "the first message is ended",
 			first: &leapmuxv1.OpenTunnelSessionResponse{Event: &leapmuxv1.OpenTunnelSessionResponse_Ended{
 				Ended: &leapmuxv1.TunnelSessionEnded{Reason: leapmuxv1.TunnelSessionEndReason_TUNNEL_SESSION_END_REASON_TARGET_LOST},
 			}},
-			want: "the worker answered a tunnel session with *leapmuxv1.OpenTunnelSessionResponse_Ended before it opened the session",
+			want: "the Worker answered a tunnel session with *leapmuxv1.OpenTunnelSessionResponse_Ended before it opened the session",
 		},
 		{
 			name:  "the first message states no event",
 			first: &leapmuxv1.OpenTunnelSessionResponse{},
-			want:  "the worker answered a tunnel session with <nil> before it opened the session",
+			want:  "the Worker answered a tunnel session with <nil> before it opened the session",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -110,6 +111,22 @@ func TestFormatProse(t *testing.T) {
 	got := formatProse(wrapped)
 	assert.Equal(t, "First line wrapped at column 78 for terminal.\n\n- bullet one continued\n* bullet two\n\nParagraph right after bullet with &lt;tag&gt; &amp; &gt; and `--request-id`.", got)
 	assert.Empty(t, formatProse("   \r\n\t  "))
+}
+
+func TestFormatInline(t *testing.T) {
+	for _, tc := range []struct{ name, in, want string }{
+		{"a quoted command becomes one code span", `Run "leapmux agent requests <agent> --json" first.`, "Run `leapmux agent requests <agent> --json` first."},
+		{"a quoted subcommand with a flag becomes one code span", `See "agent get --options" and "--quiet".`, "See `agent get --options` and \"`--quiet`\"."},
+		{"a quoted command without the binary and without a flag stays a quotation", `Run "agent wait <agent>" & wait.`, `Run "agent wait &lt;agent&gt;" &amp; wait.`},
+		{"a code span keeps its characters", "see `a <b> & --c` and <d>", "see `a <b> & --c` and &lt;d&gt;"},
+		{"an unmatched backtick is text", "a ` tick, <b>, and --c", "a ` tick, &lt;b&gt;, and `--c`"},
+		{"empty", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, formatInline(tc.in))
+		})
+	}
+	assert.Equal(t, "`leapmux a <b\\|c>`, &lt;d&gt;", escapeCell(`"leapmux a <b|c>", <d>`), "a pipe ends a table cell inside a code span also")
 }
 
 func TestBacktickFlags(t *testing.T) {
@@ -283,6 +300,62 @@ func TestWriteReferenceForGroups_LiftedOptionalAndVariadicArgs(t *testing.T) {
 	assert.Contains(t, page, "_Common: `<file>...` (see [common arguments and flags](#common-arguments-and-flags))._\n")
 }
 
+// A command with many flags prints one table for each section of its help, so
+// that the page reads as --help does. A short table stays whole.
+func TestWriteReferenceForGroups_FlagGroups(t *testing.T) {
+	const sharedHelp = "a description that is long enough to move to the common table"
+	noop := func(*Invocation) (any, error) { return nil, nil }
+	leaf := func(name string, flags func(*pflag.FlagSet)) *cobra.Command {
+		return NewLeaf(Leaf{Use: name, Short: "Run " + name, Flags: flags, Run: noop})
+	}
+	shared := func(fs *pflag.FlagSet) {
+		fs.String("plain", "", sharedHelp)
+		for i := range groupedTableMinRows - 1 {
+			name := fmt.Sprintf("shared-%d", i)
+			fs.String(name, "", sharedHelp)
+			SetFlagGroup(fs, name, "Storage")
+		}
+	}
+	root := Group("tool", "Tool", Group("item", "Items",
+		leaf("many", func(fs *pflag.FlagSet) {
+			fs.String("model", "", "the model")
+			SetFlagGroup(fs, "model", "Agent & Model")
+			fs.Bool("force", false, "skip the prompt")
+			fs.Bool("wait", false, "wait for the end")
+			SetFlagGroup(fs, "wait", "Wait")
+			for i := range groupedTableMinRows - 3 {
+				name := fmt.Sprintf("agent-%d", i)
+				fs.String(name, "", "an option")
+				SetFlagGroup(fs, name, "Agent & Model")
+			}
+			shared(fs)
+		}),
+		leaf("short", func(fs *pflag.FlagSet) {
+			fs.Bool("wait", false, "wait for the end")
+			SetFlagGroup(fs, "wait", "Wait")
+			fs.String("model", "", "the model")
+			SetFlagGroup(fs, "model", "Agent & Model")
+			shared(fs)
+		}),
+		leaf("last", shared),
+	))
+	prepare(root)
+
+	var out bytes.Buffer
+	require.NoError(t, WriteReferenceForGroups(&out, Describe(root), []string{"item"}, nil))
+	page := out.String()
+	const header = "| Flag | Description |\n|---|---|\n"
+	assert.Contains(t, page, header+"| `--force` | skip the prompt |\n\n"+
+		"**Agent &amp; Model**\n\n"+header+"| `--model string` | the model |\n| `--agent-0 string` | an option |\n")
+	assert.Contains(t, page, "| `--agent-4 string` | an option |\n\n**Wait**\n\n"+header+"| `--wait` | wait for the end |\n\n")
+	assert.Contains(t, page, "tool item short [flags]\n```\n\n"+header+
+		"| `--wait` | wait for the end |\n| `--model string` | the model |\n\n", "a short table stays whole")
+	assert.Contains(t, page, "## Common arguments and flags\n")
+	const commonHeader = "| Argument or flag | Description |\n|---|---|\n"
+	assert.Contains(t, page, commonHeader+"| `--plain string` | "+sharedHelp+" |\n\n"+
+		"**Storage**\n\n"+commonHeader+"| `--shared-0 string` | "+sharedHelp+" |\n")
+}
+
 func TestWriteReferenceForGroups_CommonMinHelpLenAndMixedOwnAndCommon(t *testing.T) {
 	// 58 chars (like admin's <user> selector) lifts under the 45-char threshold;
 	// 44 chars stays inline per command.
@@ -333,9 +406,12 @@ func TestWriteReferenceForGroups_CommonMinHelpLenAndMixedOwnAndCommon(t *testing
 	require.NoError(t, WriteReferenceForGroups(&out, Describe(root), []string{"admin"}, nil))
 	page := out.String()
 
-	// Top common table lifts <user> (58 chars) and -w, --workspace string, but NOT <role> (44 chars).
-	commonSection, _, ok := strings.Cut(page, "## `tool admin`")
+	// The common table lifts <user> (58 chars) and -w, --workspace string, but NOT <role> (44 chars).
+	// It comes after the commands, so that the page starts with them.
+	commands, commonSection, ok := strings.Cut(page, "## Common arguments and flags\n")
 	require.True(t, ok)
+	assert.Contains(t, commands, "### `tool admin show`\n")
+	assert.NotContains(t, commonSection, "`tool admin")
 	assert.Contains(t, commonSection, "| `<user>` | A username, id:&lt;id&gt;, username:&lt;name&gt;, or a user ID prefix. |\n")
 	assert.Contains(t, commonSection, "| `-w, --workspace string` | "+workspaceFlagHelp+" |\n")
 	assert.NotContains(t, commonSection, "`<role>`")

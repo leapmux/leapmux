@@ -45,7 +45,7 @@ describe('BranchSelect', () => {
   it('shows the loading sentinel while loading', () => {
     renderBranchSelect({ loading: true })
     expect(menuTrigger(MENU)).toBeDisabled()
-    expect(menuTriggerText(MENU)).toContain('Loading branches...')
+    expect(menuTriggerText(MENU)).toContain('Loading branches…')
   })
 
   it('shows the empty sentinel when both lists are empty', () => {
@@ -128,7 +128,7 @@ describe('BranchSelect', () => {
       value: '',
     })
     expect(menuOptions(MENU)).toEqual(['main'])
-    expect(menuTriggerText(MENU)).toContain('Select a branch...')
+    expect(menuTriggerText(MENU)).toContain('Select a branch…')
   })
 
   // With no branches at all the menu says so, rather than offering a prompt row

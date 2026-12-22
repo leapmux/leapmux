@@ -23,9 +23,16 @@ type Status struct {
 	// address, and after the attempt ends.
 	URL          *string            `json:"url" yaml:"url"`
 	Registration RegistrationStatus `json:"registration" yaml:"registration"`
-	Connection   ConnectionStatus   `json:"connection" yaml:"connection"`
-	Attempt      AttemptStatus      `json:"attempt" yaml:"attempt"`
-	Diagnostics  []Diagnostic       `json:"diagnostics" yaml:"diagnostics"`
+	// WorkerKeySHA256 is the SHA-256 digest of the PUBLIC key of the Worker
+	// that this instance runs, as 64 lowercase hexadecimal digits. The CLI
+	// reads it from the saved credentials when it reports a status, so a
+	// person can compare it with the digest that the app shows. It is null for
+	// a Hub, for a Worker without a saved key, and in every status that the
+	// instance itself publishes.
+	WorkerKeySHA256 *string          `json:"worker_key_sha256" yaml:"worker_key_sha256"`
+	Connection      ConnectionStatus `json:"connection" yaml:"connection"`
+	Attempt         AttemptStatus    `json:"attempt" yaml:"attempt"`
+	Diagnostics     []Diagnostic     `json:"diagnostics" yaml:"diagnostics"`
 }
 
 func (s Status) matchesAttempt(record RuntimeRecord) bool {

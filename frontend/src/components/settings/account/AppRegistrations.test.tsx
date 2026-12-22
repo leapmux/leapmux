@@ -609,7 +609,7 @@ describe('accountAppRegistrations', () => {
   })
 
   // The ADMINISTRATION twin: the same editor wearing variant="hub-wide", the
-  // panel the Hub-wide Apps section renders. Its two differences are pinned
+  // panel the Hub-Wide Apps section renders. Its two differences are pinned
   // here -- the registration it writes is HUB_WIDE, and the listing it asks
   // for is the hub's own catalogue alone.
   describe('the hub-wide variant', () => {
@@ -670,7 +670,7 @@ describe('accountAppRegistrations', () => {
     it('says so when the hub holds none', async () => {
       mockList.mockResolvedValue({ apps: [] })
       render(() => <AppRegistrations variant="hub-wide" />)
-      expect(await screen.findByText(/No hub-wide app registrations/)).toBeInTheDocument()
+      expect(await screen.findByText(/No Hub-wide app registrations/)).toBeInTheDocument()
     })
   })
 

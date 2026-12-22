@@ -52,6 +52,10 @@ func DataRoot(getenv func(string) string) string {
 }
 
 // StateRoot returns the state root that getenv selects.
+//
+// state_root in desktop/rust/src/desktop_log.rs repeats this rule for the log
+// file of LeapMux Desktop. The shell must also log a sidecar that does not
+// start, so it cannot ask the Go code. Change both together.
 func StateRoot(getenv func(string) string) string {
 	return stateRootFor(runtime.GOOS, getenv)
 }
@@ -168,6 +172,7 @@ func StateDirForDataDir(dataDir string) (string, error) {
 	if dataDir == "" {
 		return "", fmt.Errorf("accountpaths: data directory is required")
 	}
+	refuseAccountStateInTest()
 	canonical, err := canonicalpath.Directory(dataDir)
 	if err != nil {
 		canonical = filepath.Clean(dataDir)

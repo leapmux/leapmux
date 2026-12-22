@@ -9,26 +9,7 @@ weight: 3
      go test ./cmd/leapmux -run TestControlReference_IsCurrent -update-golden
      in backend/. -->
 
-See [Browser Tabs](/docs/using/browser/) for the user interface, permissions, and control handoffs. Browser commands take the [global flags](/docs/reference/commands/#flags-of-every-command). Inside a managed tab, browser commands use that tab's credentials and refuse `--hub`. See the [CLI Guide](/docs/using/cli-guide/) for general target selection and authentication.
-
-## Common arguments and flags
-
-These selectors and flags repeat across commands on this page.
-
-| Selector / Flag | Description |
-|---|---|
-| `--tab string` | browser tab: an id, a unique id prefix, "id:&lt;id&gt;", or "title:&lt;title&gt;" (default: the newest browser tab that this tab owns or is bound to) |
-| `--page string` | page of the browser tab, such as "p2" (default: its active page) |
-| `--expect-url string` | refuse the action unless the URL of the page starts with this prefix |
-| `--worker string` | worker: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |
-| `<ref>` | A ref from a snapshot, such as "e5" or "@e5". |
-| `--publish` | publish the capture as an artifact instead of writing a scratch file |
-| `--revise string` | publish the capture as a new revision of this artifact ID |
-| `--title string` | title for the published artifact (with `--publish` or `--revise`) |
-| `--summary string` | short description for the published artifact (with `--publish` or `--revise`) |
-| `--request-id string` | publication request ID for idempotent retries (with `--publish` or `--revise`) |
-| `<loc>` | Give a snapshot ref such as "e5" or "@e5", "css=&lt;selector&gt;" for the first match of a CSS selector in the main frame, or "&lt;x&gt;,&lt;y&gt;" for a point in CSS pixels of the viewport. |
-| `--modifiers string` | modifier keys to hold, joined by "," or "+": alt, ctrl, meta, shift |
+[Browser Tabs](/docs/workspace/browser/) explains the tab in the app, and how you take control and hand it back. [Let an Agent Use the Browser](/docs/cli/agent-browser/) shows how an agent uses these commands. They take the [flags of every command](/docs/reference/commands/#flags-of-every-command), but refuse `--hub` inside a tab in LeapMux, because they act as that tab.
 
 ## `leapmux browser`
 
@@ -102,7 +83,9 @@ leapmux browser list
 
 Close a browser tab and its browser session.
 
-The close runs as "leapmux tab close" does: the Worker checks the close first, then the Hub removes the tab, then the Worker closes the session and deletes its files. Without `--tab`, close selects the newest browser tab that your tab owns or is bound to. An agent may close a browser tab under agent control.
+The close runs as `leapmux tab close` does: the Worker checks the close first, then the Hub removes the tab, then the Worker closes the session and deletes its files. Without `--tab`, close selects the newest browser tab that your tab owns or is bound to. An agent may close a browser tab under agent control.
+
+A browser tab can be the last tab of a worktree. The command then needs `--worktree`, as `leapmux tab close` does. `--worktree` discard deletes the worktree and its branch. The command refuses a branch with commits that no other local branch, no tag, and no remote-tracking ref holds, and a worktree with uncommitted changes. `--force` deletes both also in these cases.
 
 _Aliases: `rm` · Mutates state._
 
@@ -112,8 +95,8 @@ leapmux browser close [flags]
 
 | Flag | Description |
 |---|---|
-| `--worktree string` | what happens to the git worktree when this is its last tab; required in that case (one of: keep, push, discard) |
-| `--force` | force worktree removal when discarding a dirty worktree or one with initialized submodules, nested checkouts, or uninspected filters |
+| `--worktree string` | what happens to the git worktree when this is its last tab; required in that case; discard deletes the worktree and its branch (one of: keep, push, discard) |
+| `--force` | with `--worktree` discard, delete the worktree and its branch also when this loses uncommitted changes, or commits that no other ref holds |
 
 _Common: `--tab`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
@@ -611,7 +594,7 @@ leapmux browser network show <request-id> [flags]
 
 | Argument | Description |
 |---|---|
-| `<request-id>` | The id of a request, from "leapmux browser network". |
+| `<request-id>` | The id of a request, from `leapmux browser network`. |
 
 | Flag | Description |
 |---|---|
@@ -633,7 +616,7 @@ When the user turns on Select element in a browser tab and clicks an element, th
 
 picks prints the picks that you have not read yet; `--all` prints the picks already read too. The browser tab keeps its last 50 picks. With `--save-crops`, picks saves the image of each element to .leapmux/tmp/browser/, as screenshot does, and prints its path.
 
-To print the text that the page selects, run "leapmux browser get selection".
+To print the text that the page selects, run `leapmux browser get selection`.
 
 ```text
 leapmux browser picks [flags]
@@ -644,6 +627,11 @@ leapmux browser picks [flags]
 | `--all` | print the picks already read too |
 | `--limit int` | maximum number of picks; 0 selects 10, and the Worker allows at most 50 |
 | `--save-crops` | save the image of each element to a new file in .leapmux/tmp/browser/ and print its path |
+
+**Artifact**
+
+| Flag | Description |
+|---|---|
 | `--publish-crop string` | publish the image crop of this pick ID as an artifact |
 | `--revise string` | publish the crop as a new revision of this artifact ID (with `--publish-crop`) |
 | `--title string` | title for the published artifact (with `--publish-crop`) |
@@ -1064,9 +1052,11 @@ leapmux browser viewport 390x844 --scale 3
 
 Hand a browser tab to the user with a message, such as to sign in.
 
-handoff gives the user control and shows the message in the Browser tab. Use it for sign-ins and CAPTCHAs. Until the user hands the tab back, commands that drive the page fail with exit code 5. You can still inspect and record the page if you have access. Requests made during and briefly after user control still show their metadata, with bodies and header values withheld.
+handoff gives the user control and shows the message in the Browser tab. Use it for sign-ins and CAPTCHAs. Until the user hands the tab back, commands that drive the page fail with exit code 5. You can still inspect and record the page if you have access.
 
-With `--wait`, handoff waits until the user hands the tab back, up to `--timeout`. When the timeout passes first, it exits with code 6, and the user still controls the tab; run "leapmux browser wait" with `--agent-control` to wait again.
+The network inspector redacts the values of the Cookie, Set-Cookie, Authorization, and Proxy-Authorization headers. It does not redact the bodies of requests and responses, so `leapmux browser network show --bodies` can save a password that the page sent. Do not read the bodies of a sign-in.
+
+With `--wait`, handoff waits until the user hands the tab back, up to `--timeout`. When the timeout passes first, it exits with code 6, and the user still controls the tab; run `leapmux browser wait` with `--agent-control` to wait again.
 
 _Mutates state._
 
@@ -1097,7 +1087,7 @@ Record a browser tab, and list its recordings.
 
 Start recording a browser tab.
 
-The Worker stores each frame of the browser tab that differs from the frame before it, until "leapmux browser record stop", the close of the tab, or the stop of the Worker. The user can play the recording in the browser tab, and "leapmux browser record list" lists the recordings. The recordings of a Worker share a quota: when a frame of your recording does not fit, the Worker removes a finished recording that an agent started, or else stops your recording.
+The Worker stores each frame of the browser tab that differs from the frame before it, until `leapmux browser record stop`, the close of the tab, or the stop of the Worker. The user can play the recording in the browser tab, and `leapmux browser record list` lists the recordings. The recordings of a Worker share a quota: when a frame of your recording does not fit, the Worker removes a finished recording that an agent started, or else stops your recording.
 
 _Mutates state._
 
@@ -1224,7 +1214,7 @@ leapmux browser wait --agent-control --timeout 2m
 
 Run browser commands from standard input, one per line, until one fails.
 
-Each line is a browser command without "leapmux browser", with full command names, such as: click e5. A line splits into words as a POSIX shell splits a command, with no expansion: single and double quotes group words, and a backslash escapes the next character. run skips an empty line and a line that starts with "#".
+Each line is a browser command without `leapmux browser`, with full command names, such as: click e5. A line splits into words as a POSIX shell splits a command, with no expansion: single and double quotes group words, and a backslash escapes the next character. run skips an empty line and a line that starts with "#".
 
 run checks every line before it runs the first one. It refuses the whole input when a line does not split, gives no browser command, or has a flag or an argument that the command does not take. Then it runs the lines in order, prints the result of each one, stops at the first line that fails, and exits with the code of that line.
 
@@ -1263,3 +1253,32 @@ leapmux browser cdp
 # Keep only the URL, for a test runner.
 url=$(leapmux browser cdp -q)
 ```
+
+## Common arguments and flags
+
+Several commands on this page take these arguments and flags. The section of each command lists the ones that it takes.
+
+| Argument or flag | Description |
+|---|---|
+| `<ref>` | A ref from a snapshot, such as "e5" or "@e5". |
+| `<loc>` | Give a snapshot ref such as "e5" or "@e5", "css=&lt;selector&gt;" for the first match of a CSS selector in the main frame, or "&lt;x&gt;,&lt;y&gt;" for a point in CSS pixels of the viewport. |
+| `--modifiers string` | modifier keys to hold, joined by "," or "+": alt, ctrl, meta, shift |
+
+**Target**
+
+| Argument or flag | Description |
+|---|---|
+| `--tab string` | browser tab: an id, a unique id prefix, "id:&lt;id&gt;", or "title:&lt;title&gt;" (default: the newest browser tab that this tab owns or is bound to) |
+| `--page string` | page of the browser tab, such as "p2" (default: its active page) |
+| `--expect-url string` | refuse the action unless the URL of the page starts with this prefix |
+| `--worker string` | Worker: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |
+
+**Artifact**
+
+| Argument or flag | Description |
+|---|---|
+| `--publish` | publish the capture as an artifact instead of writing a scratch file |
+| `--revise string` | publish the capture as a new revision of this artifact ID |
+| `--title string` | title for the published artifact (with `--publish` or `--revise`) |
+| `--summary string` | short description for the published artifact (with `--publish` or `--revise`) |
+| `--request-id string` | publication request ID for idempotent retries (with `--publish` or `--revise`) |

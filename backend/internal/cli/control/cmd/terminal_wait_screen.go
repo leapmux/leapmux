@@ -24,6 +24,9 @@ type screenEmulator struct {
 
 	term     *xterm.Terminal
 	boundary *screenBoundary
+	// run separates the output of one command line from the text before it. It
+	// is nil when the whole screen counts.
+	run *runOutput
 }
 
 // newScreenEmulator creates an emulator initialized from the retained bytes
@@ -41,11 +44,11 @@ func (e *screenEmulator) init(info *leapmuxv1.TerminalInfo) error {
 	if timeline := info.GetScreenTimeline(); timeline != nil {
 		body, ok := bytes.CutPrefix(info.GetScreen(), timeline.GetModePrefix())
 		if !ok {
-			return cli.Newf(cli.CodeInternal, "the worker returned an invalid screen mode prefix for terminal %s", e.id)
+			return cli.Newf(cli.CodeInternal, "the Worker returned an invalid screen mode prefix for terminal %s", e.id)
 		}
 		start, end := timeline.GetStartOffset(), info.GetScreenEndOffset()
 		if start < 0 || end < start || end-start > int64(len(body)) {
-			return cli.Newf(cli.CodeInternal, "the worker returned an invalid screen byte range for terminal %s", e.id)
+			return cli.Newf(cli.CodeInternal, "the Worker returned an invalid screen byte range for terminal %s", e.id)
 		}
 		if end-start != int64(len(body)) {
 			return e.screenHistoryUnavailable()
@@ -63,12 +66,24 @@ func (e *screenEmulator) init(info *leapmuxv1.TerminalInfo) error {
 		return err
 	}
 	e.cols, e.rows = cols, rows
-	if err := e.reset(info.GetScreen()); err != nil {
+	if err := e.replaceScreen(info.GetScreen(), info.GetScreenEndOffset()); err != nil {
 		e.dispose()
 		return err
 	}
 	e.position.offset = info.GetScreenEndOffset()
 	return nil
+}
+
+// replaceScreen replaces the state of the emulator with screen, the retained
+// bytes that end at endOffset.
+func (e *screenEmulator) replaceScreen(screen []byte, endOffset int64) error {
+	if e.run == nil {
+		return e.reset(screen)
+	}
+	if err := e.reset(nil); err != nil {
+		return err
+	}
+	return e.writeFrom(endOffset-int64(len(screen)), screen)
 }
 
 // reset replaces the state of the emulator with screen: the bytes that the
@@ -80,12 +95,40 @@ func (e *screenEmulator) reset(screen []byte) error {
 	if e.boundary != nil {
 		e.boundary.observeScreenErases(e.term)
 	}
+	if e.run != nil {
+		e.run.attach(e.term, e.boundary)
+	}
 	if err := e.emulate(screen); err != nil {
 		return err
 	}
 	if e.boundary != nil {
 		e.boundary.followInitialViewport(e.term)
 	}
+	return nil
+}
+
+// writeFrom feeds the chunk of output that starts at offset to the emulator. It
+// stops at the offset where the output of the command line starts, so that the
+// emulator marks the text before it as old.
+func (e *screenEmulator) writeFrom(offset int64, data []byte) error {
+	if e.run != nil && !e.run.begun {
+		before := min(max(e.run.sentAt-offset, 0), int64(len(data)))
+		if err := e.write(data[:before]); err != nil {
+			return err
+		}
+		if data = data[before:]; len(data) == 0 {
+			return nil
+		}
+		if err := e.beginRun(offset + before); err != nil {
+			return err
+		}
+	}
+	return e.write(data)
+}
+
+func (e *screenEmulator) beginRun(offset int64) (err error) {
+	defer recoverTerminalEmulator(fmt.Sprintf("read the screen of terminal %s", e.id), &err)
+	e.run.begin(offset)
 	return nil
 }
 
@@ -300,25 +343,39 @@ func (b *screenBoundary) release() {
 // and every line that appears after them. A line that scrolls off the screen
 // within one chunk of output still counts, because a check reads every row
 // that scrolled into the scrollback since the last check. With --scrollback,
-// the retained history in the initial or reconnected snapshot counts too.
+// the retained history in the initial or reconnected snapshot counts too. A
+// watch of one command line (newRunOutputWatch) counts only its output, which
+// runOutput finds.
 //
 // The Worker states the size that applies at each offset. Text that a program
 // overwrites within one chunk is gone when the next check runs.
 type screenWatch struct {
 	screenEmulator
-	match func(line string) bool
+	match lineMatcher
 }
 
 // newScreenWatch starts a watch over the screen that info reports, at the
-// size that info reports. match reports whether one line meets the wait.
-func newScreenWatch(info *leapmuxv1.TerminalInfo, match func(line string) bool, scrollback bool) (*screenWatch, error) {
+// size that info reports. match finds what the wait looks for in one line.
+func newScreenWatch(info *leapmuxv1.TerminalInfo, match lineMatcher, scrollback bool) (*screenWatch, error) {
+	return startScreenWatch(info, match, &screenBoundary{scrollback: scrollback}, nil)
+}
+
+// newRunOutputWatch starts a watch over the output of command alone. info can
+// be older than command, or newer when a repeated request returned the offset
+// of the first one.
+func newRunOutputWatch(info *leapmuxv1.TerminalInfo, match lineMatcher, command typedCommand) (*screenWatch, error) {
+	return startScreenWatch(info, match, &screenBoundary{}, newRunOutput(command))
+}
+
+func startScreenWatch(info *leapmuxv1.TerminalInfo, match lineMatcher, boundary *screenBoundary, run *runOutput) (*screenWatch, error) {
 	if match == nil {
 		return nil, cli.Newf(cli.CodeInternal, "screen watch requires a line matcher for terminal %s", info.GetTerminalId())
 	}
 	w := &screenWatch{
 		screenEmulator: screenEmulator{
 			id:       info.GetTerminalId(),
-			boundary: &screenBoundary{scrollback: scrollback},
+			boundary: boundary,
+			run:      run,
 		},
 		match: match,
 	}
@@ -333,48 +390,63 @@ func newScreenWatch(info *leapmuxv1.TerminalInfo, match func(line string) bool, 
 // screen, which has no scrollback, it reads the screen.
 func (w *screenWatch) check() (line string, ok bool, err error) {
 	defer recoverTerminalEmulator(fmt.Sprintf("read the screen of terminal %s", w.id), &err)
+	if w.run != nil && !w.run.begun {
+		return "", false, nil
+	}
 	buf := w.term.Buffer()
 	end := min(buf.YBase+w.term.Rows(), buf.Lines.Length())
 	from := buf.YBase
 	alt := w.term.IsAltBufferActive()
 	if !alt {
-		from = max(w.boundary.row, w.boundary.settled)
+		from = w.boundary.settled
+		if w.run != nil {
+			// A line editor can break the echo over several lines, and the top of
+			// it can scroll off the screen while the rest arrives.
+			from = min(from, buf.YBase-w.term.Rows())
+		}
+		from = max(from, w.boundary.row)
 		// A line that the terminal wrapped is read from its first row, but
 		// never from a row above the boundary.
-		for from > w.boundary.row && from < buf.Lines.Length() {
-			row := buf.Lines.Get(from)
-			if row == nil || !row.IsWrapped {
-				break
-			}
-			from--
+		if from < buf.Lines.Length() {
+			from = firstRowOfLine(buf, from, w.boundary.row)
 		}
 	}
-	var matched string
-	var found bool
-	for y := end - 1; y >= from; {
-		start := y
-		for start > from {
-			row := buf.Lines.Get(start)
-			if row == nil || !row.IsWrapped {
-				break
-			}
-			start--
+	firstColumn := func(row int) int {
+		if !alt && row == w.boundary.row {
+			return w.boundary.column
 		}
-		column := 0
-		if !alt && start == w.boundary.row {
-			column = w.boundary.column
+		return 0
+	}
+	if w.run != nil {
+		line, ok = w.run.match(buf, from, end, firstColumn(from), w.match)
+	} else {
+		for y := end - 1; y >= from && !ok; {
+			start := firstRowOfLine(buf, y, from)
+			line, _ = logicalLine(buf, start, firstColumn(start))
+			ok = w.match.matches(line)
+			y = start - 1
 		}
-		text, _ := logicalLine(buf, start, column)
-		if w.match(text) {
-			matched, found = text, true
-			break
-		}
-		y = start - 1
+	}
+	if !ok {
+		line = ""
 	}
 	if !alt {
 		w.boundary.settled = buf.YBase
 	}
-	return matched, found, nil
+	return line, ok, nil
+}
+
+// firstRowOfLine returns the row where the wrapped line that holds row y
+// starts, but no row above lowest.
+func firstRowOfLine(buf *xterm.Buffer, y, lowest int) int {
+	for y > lowest {
+		row := buf.Lines.Get(y)
+		if row == nil || !row.IsWrapped {
+			break
+		}
+		y--
+	}
+	return y
 }
 
 // logicalLine reads the line that starts at row y of buf: row y, joined with
@@ -382,6 +454,13 @@ func (w *screenWatch) check() (line string, ok bool, err error) {
 // at its width. It returns the text without its trailing blanks, as
 // `terminal read` prints a row, and the row after the line.
 func logicalLine(buf *xterm.Buffer, y, firstColumn int) (string, int) {
+	return visitLogicalLine(buf, y, firstColumn, func(*xterm.BufferLine, int, int) {})
+}
+
+// visitLogicalLine is logicalLine. It also calls visit with each row of the
+// line, and with the columns of the row that the line holds. The last row can
+// hold blanks that the text does not.
+func visitLogicalLine(buf *xterm.Buffer, y, firstColumn int, visit func(row *xterm.BufferLine, from, to int)) (string, int) {
 	var sb strings.Builder
 	for {
 		row := buf.Lines.Get(y)
@@ -391,13 +470,16 @@ func logicalLine(buf *xterm.Buffer, y, firstColumn int) (string, int) {
 		}
 		if next < buf.Lines.Length() {
 			if continued := buf.Lines.Get(next); continued != nil && continued.IsWrapped {
-				sb.WriteString(row.TranslateToString(false, firstColumn, wrappedRowLength(row, continued)))
+				length := wrappedRowLength(row, continued)
+				sb.WriteString(row.TranslateToString(false, firstColumn, length))
+				visit(row, firstColumn, length)
 				firstColumn = 0
 				y = next
 				continue
 			}
 		}
 		sb.WriteString(row.TranslateToString(true, firstColumn, -1))
+		visit(row, firstColumn, row.Len)
 		return strings.TrimRight(sb.String(), " "), next
 	}
 }

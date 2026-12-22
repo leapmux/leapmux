@@ -1,7 +1,7 @@
 import { existsSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { expect } from '@playwright/test'
-import { OPENCODE_NATIVE_OPTION } from '../../../src/generated/contracts/opencode-native-protocol'
+import { OPENCODE_NATIVE_OPTION, OPENCODE_NATIVE_PERMISSION_MODE } from '../../../src/generated/contracts/opencode-native-protocol'
 import { exerciseBypassPermissions } from '../helpers/nativeBypassPermissions'
 import { exerciseMidTurnBypass } from '../helpers/nativeMidTurnBypass'
 import { allowNativeOperation } from '../helpers/nativePermission'
@@ -24,7 +24,7 @@ opencodeTest('offers Bypass and runs an outside-directory command without a prom
     await waitForNativeSettingsHydrated(page)
     await expectPermissionShortcuts(page, { smart: 'absent', bypass: 'offered' })
     await exerciseBypassPermissions(context, {
-      settingsProof: agent => expect(nativeOptionValue(agent, OPENCODE_NATIVE_OPTION.AutoApprove)).toBe('true'),
+      settingsProof: agent => expect(nativeOptionValue(agent, OPENCODE_NATIVE_OPTION.Permissions)).toBe(OPENCODE_NATIVE_PERMISSION_MODE.AutoApprove),
       commandProof: (target, pass) => {
         const outside = pass === 1
           ? file
@@ -74,7 +74,7 @@ opencodeTest('leaves an outside-directory command that a policy requires a perso
     await waitForNativeSettingsHydrated(page)
     await applyPermissionPreset(page, 'bypass')
     await waitForSettingsIdle(page)
-    expect(nativeOptionValue(await currentNativeAgent(context), OPENCODE_NATIVE_OPTION.AutoApprove)).toBe('true')
+    expect(nativeOptionValue(await currentNativeAgent(context), OPENCODE_NATIVE_OPTION.Permissions)).toBe(OPENCODE_NATIVE_PERMISSION_MODE.AutoApprove)
     await allowNativeOperation(context, outsideRemoval(context, file, 'opencode-required-removal', 'OPENCODE_REQUIRED_'))(async (banner) => {
       await expect(banner).toContainText('external_directory')
       expect(existsSync(file), 'Bypass did not approve the required request').toBe(true)

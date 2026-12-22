@@ -1,5 +1,5 @@
 import type { Component } from 'solid-js'
-import type { BranchGitState, GitPublication } from '~/generated/proto/leapmux/v1/git_pb'
+import type { BranchGitState, CommitLoss, GitPublication } from '~/generated/proto/leapmux/v1/git_pb'
 import type { PathFlavor } from '~/lib/paths'
 import type { Tab } from '~/stores/tab.types'
 import { Show } from 'solid-js'
@@ -86,13 +86,21 @@ export interface BranchGitStatusLinesProps {
   gitState: BranchGitState
   /** Suppress the clean summary when working-tree contents were not fully inspected. */
   uninspectedWorkingTree?: boolean | undefined
+  /**
+   * The lost commits that a warning beside these lines states. Its count
+   * replaces the comparison with the remote, because two counts of commits
+   * read as two losses. A loss without a count (0) keeps the comparison.
+   */
+  commitLoss?: CommitLoss | undefined
 }
 
 export interface BranchStatusInfoProps {
   branch: BranchSnapshot
   affectedTabs?: AffectedTabs | undefined
-  /** Suppress the clean summary when working-tree contents were not fully inspected. */
+  /** See {@link BranchGitStatusLinesProps.uninspectedWorkingTree}. */
   uninspectedWorkingTree?: boolean | undefined
+  /** See {@link BranchGitStatusLinesProps.commitLoss}. */
+  commitLoss?: CommitLoss | undefined
 }
 
 // A clean checkout has a verified zero count against its upstream, no
@@ -154,6 +162,7 @@ function publicationStatus(publication: GitPublication): string {
  * the kind/branch/directory header rows.
  */
 export const BranchGitStatusLines: Component<BranchGitStatusLinesProps> = (props) => {
+  const showsComparison = () => (props.commitLoss?.commitCount ?? 0) === 0
   const comparison = () => props.gitState.comparison
   const usesOriginComparison = () => comparison()?.basis === GitCommitComparisonBasis.FETCHED_ORIGIN
   const count = () => {
@@ -177,7 +186,7 @@ export const BranchGitStatusLines: Component<BranchGitStatusLinesProps> = (props
           <DiffStatsBadge stats={diffStatsFromRepo(props.gitState)} />
         </div>
       </Show>
-      <Show when={Math.max(0, count() ?? 0)}>
+      <Show when={showsComparison() && Math.max(0, count() ?? 0)}>
         {ahead => (
           <div>
             {pluralize(ahead(), 'commit')}
@@ -191,10 +200,10 @@ export const BranchGitStatusLines: Component<BranchGitStatusLinesProps> = (props
       <Show when={props.gitState.remoteBranchMissing}>
         <div>Upstream branch is missing locally.</div>
       </Show>
-      <Show when={usesOriginComparison() && count() === 0}>
+      <Show when={showsComparison() && usesOriginComparison() && count() === 0}>
         <div>All commits are reachable from fetched origin branches.</div>
       </Show>
-      <Show when={count() === undefined}>
+      <Show when={showsComparison() && count() === undefined}>
         <div>{comparisonUnavailableMessage(comparisonFailure())}</div>
       </Show>
       <Show when={!props.gitState.upstreamExists && props.gitState.canPush}>
@@ -240,6 +249,7 @@ export const BranchStatusInfo: Component<BranchStatusInfoProps> = (props) => {
           <BranchGitStatusLines
             gitState={gs()}
             uninspectedWorkingTree={props.uninspectedWorkingTree}
+            commitLoss={props.commitLoss}
           />
         )}
       </Show>

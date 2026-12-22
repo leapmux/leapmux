@@ -71,9 +71,9 @@ function buildCardHtml(source: string, dims?: { w: number, h: number }): string 
     '      <button type="button" class="lm-mermaid-segment" role="radio" aria-checked="false" tabindex="-1" data-lm-mermaid-view="source">Source</button>',
     '    </div>',
     '    <div class="lm-mermaid-actions">',
-    '      <button type="button" class="lm-mermaid-action-btn" data-lm-mermaid-copy aria-label="Copy source" title="Copy source"></button>',
+    '      <button type="button" class="lm-mermaid-action-btn" data-lm-mermaid-copy aria-label="Copy Source" title="Copy Source"></button>',
     '      <button type="button" class="lm-mermaid-action-btn" data-lm-mermaid-download aria-label="Download SVG" title="Download SVG" hidden></button>',
-    '      <button type="button" class="lm-mermaid-action-btn" data-lm-mermaid-expand aria-label="Expand diagram" title="Expand diagram" hidden></button>',
+    '      <button type="button" class="lm-mermaid-action-btn" data-lm-mermaid-expand aria-label="Expand Diagram" title="Expand Diagram" hidden></button>',
     '    </div>',
     '  </div>',
     `  <div class="lm-mermaid-stage" data-lm-mermaid-stage data-pagefind-ignore${styleAttr}></div>`,
@@ -195,7 +195,7 @@ describe('site mermaidCard controller', () => {
     const flowSource = [
       'flowchart LR',
       '  A["Install"] --> B["Hub"]',
-      '  click A "/docs/reference/troubleshooting/install-and-desktop/"',
+      '  click A "/docs/troubleshooting/desktop-app/"',
       '  click B "https://example.com/hub"',
     ].join('\n')
     const seqSource = [
@@ -222,7 +222,7 @@ describe('site mermaidCard controller', () => {
     const flowSvg = flowCard.querySelector<SVGSVGElement>('[data-lm-mermaid-stage] svg')
     expect(flowSvg).not.toBeNull()
     expect(flowSvg?.hasAttribute('data-selectable-svg')).toBe(true)
-    const siteLink = flowSvg?.querySelector('a[href="/docs/reference/troubleshooting/install-and-desktop/"]')
+    const siteLink = flowSvg?.querySelector('a[href="/docs/troubleshooting/desktop-app/"]')
     expect(siteLink).not.toBeNull()
     expect(siteLink?.hasAttribute('target')).toBe(false)
     const extLink = flowSvg?.querySelector('a[href="https://example.com/hub"]')
@@ -327,7 +327,7 @@ describe('site mermaidCard controller', () => {
     expect(seqCopyBtn.innerHTML).toBe(parseNormalizedHtml(MERMAID_CARD_ICONS.check))
 
     // Copy fallback via <textarea> when clipboard rejects on uncopied flowCard copy button.
-    expect(copyBtn.getAttribute('aria-label')).toBe('Copy source')
+    expect(copyBtn.getAttribute('aria-label')).toBe('Copy Source')
     expect(copyBtn.classList.contains('is-copied')).toBe(false)
     let capturedTextareaValue: string | null = null
     const execCommand = vi.fn(() => {
@@ -522,7 +522,7 @@ describe('site mermaidCard controller', () => {
       const flow1 = [
         'flowchart LR',
         '  A["Docs"] --> B["External"]',
-        '  click A "/docs/reference/troubleshooting/install-and-desktop/"',
+        '  click A "/docs/troubleshooting/desktop-app/"',
         '  click B "https://example.com/ext"',
       ].join('\n')
       const flow2 = 'flowchart TD\n  X --> Y'
@@ -630,7 +630,7 @@ describe('site mermaidCard controller', () => {
         surfaceTransformOrigin: '',
       })
       expect(clearTimeoutSpy).toHaveBeenCalledWith(card1CopyTimerId)
-      expect(dialogCopyBtn.getAttribute('aria-label')).toBe('Copy source')
+      expect(dialogCopyBtn.getAttribute('aria-label')).toBe('Copy Source')
       expect(dialogCopyBtn.classList.contains('is-copied')).toBe(false)
       expect(dialogCopyBtn.innerHTML).toContain('<rect')
       expect(dialogCopyBtn.innerHTML).not.toContain('M20 6 9 17l-5-5')
@@ -665,7 +665,7 @@ describe('site mermaidCard controller', () => {
       closeBtn.click()
       expect(dialog.open).toBe(false)
       expect(clearTimeoutSpy).toHaveBeenCalledWith(card2CopyTimerId)
-      expect(dialogCopyBtn.getAttribute('aria-label')).toBe('Copy source')
+      expect(dialogCopyBtn.getAttribute('aria-label')).toBe('Copy Source')
       expect(dialogCopyBtn.classList.contains('is-copied')).toBe(false)
       expect(dialogCopyBtn.innerHTML).toContain('<rect')
       expect(dialogCopyBtn.innerHTML).not.toContain('M20 6 9 17l-5-5')
@@ -686,7 +686,7 @@ describe('site mermaidCard controller', () => {
       // - Clicking https://... preserves default behavior and keeps dialog open.
       // - Unmodified primary click on /docs/... closes dialog WITHOUT preventDefault() and skips Expand focus restore.
       expand1.click()
-      const siteAnchor = surface.querySelector<SVGElement>('a[href="/docs/reference/troubleshooting/install-and-desktop/"]')!
+      const siteAnchor = surface.querySelector<SVGElement>('a[href="/docs/troubleshooting/desktop-app/"]')!
       const extAnchor = surface.querySelector<SVGElement>('a[href="https://example.com/ext"]')!
 
       const modClick = new MouseEvent('click', {
@@ -879,7 +879,7 @@ describe('site mermaidCard controller', () => {
       expand2.click()
       resolveCopy1()
       await flushMicrotasks()
-      expect(dialogCopyBtn.getAttribute('aria-label')).toBe('Copy source')
+      expect(dialogCopyBtn.getAttribute('aria-label')).toBe('Copy Source')
       expect(dialogCopyBtn.classList.contains('is-copied')).toBe(false)
 
       // Same check when Card 2's copy rejects after switching back to Card 1: fallback must not run.
@@ -891,7 +891,7 @@ describe('site mermaidCard controller', () => {
       rejectCopy1(new Error('denied'))
       await flushMicrotasks()
       expect(execSpy).not.toHaveBeenCalled()
-      expect(dialogCopyBtn.getAttribute('aria-label')).toBe('Copy source')
+      expect(dialogCopyBtn.getAttribute('aria-label')).toBe('Copy Source')
       closeBtn.click()
 
       // 6. SCAN-3: cleanup removes data-lm-mermaid-bound, destroys the dialog, and leaves controls inert until re-init.
@@ -980,7 +980,7 @@ describe('site mermaidCard controller', () => {
       await flushMicrotasks()
       expect(copy1.classList.contains('is-copied')).toBe(true)
       expect(copy2.classList.contains('is-copied')).toBe(false)
-      expect(copy2.getAttribute('aria-label')).toBe('Copy source')
+      expect(copy2.getAttribute('aria-label')).toBe('Copy Source')
 
       // Expand focus restoration tracks each duplicate card's own trigger button.
       const expand1 = card1.querySelector<HTMLButtonElement>('[data-lm-mermaid-expand]')!
@@ -1073,8 +1073,8 @@ describe('site mermaidCard controller', () => {
 
     // 1800ms after the second click resets label, title, class, and icon.
     vi.advanceTimersByTime(800)
-    expect(copyBtn.getAttribute('aria-label')).toBe('Copy source')
-    expect(copyBtn.getAttribute('title')).toBe('Copy source')
+    expect(copyBtn.getAttribute('aria-label')).toBe('Copy Source')
+    expect(copyBtn.getAttribute('title')).toBe('Copy Source')
     expect(copyBtn.classList.contains('is-copied')).toBe(false)
     expect(copyBtn.innerHTML).toBe(parseNormalizedHtml(MERMAID_CARD_ICONS.copy))
   })
@@ -1094,7 +1094,7 @@ describe('site mermaidCard controller', () => {
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined })
     ;(document as Document & { execCommand?: (cmd: string) => boolean }).execCommand = vi.fn(() => false)
     copyBtn1.click()
-    expect(copyBtn1.getAttribute('aria-label')).toBe('Copy source')
+    expect(copyBtn1.getAttribute('aria-label')).toBe('Copy Source')
     expect(copyBtn1.classList.contains('is-copied')).toBe(false)
 
     // 2. Rejected clipboard + absent execCommand leaves button uncopied.
@@ -1107,7 +1107,7 @@ describe('site mermaidCard controller', () => {
     })
     copyBtn1.click()
     await flushMicrotasks()
-    expect(copyBtn1.getAttribute('aria-label')).toBe('Copy source')
+    expect(copyBtn1.getAttribute('aria-label')).toBe('Copy Source')
     expect(copyBtn1.classList.contains('is-copied')).toBe(false)
 
     // 3. Unresolved writeText resolving AFTER cleanup leaves button uncopied.
@@ -1122,7 +1122,7 @@ describe('site mermaidCard controller', () => {
     cleanup1()
     resolveAfterDispose.resolve()
     await flushMicrotasks()
-    expect(copyBtn1.getAttribute('aria-label')).toBe('Copy source')
+    expect(copyBtn1.getAttribute('aria-label')).toBe('Copy Source')
     expect(copyBtn1.classList.contains('is-copied')).toBe(false)
 
     // 4. Unresolved writeText rejecting AFTER cleanup neither runs execCommand nor marks copied.
@@ -1146,7 +1146,7 @@ describe('site mermaidCard controller', () => {
     rejectAfterDispose.reject(new Error('late failure'))
     await flushMicrotasks()
     expect(execSpy).not.toHaveBeenCalled()
-    expect(copyBtn1.getAttribute('aria-label')).toBe('Copy source')
+    expect(copyBtn1.getAttribute('aria-label')).toBe('Copy Source')
     expect(copyBtn1.classList.contains('is-copied')).toBe(false)
 
     // 5. Cleanup while currently in "Copied" state resets button immediately and cancels feedback timer.
@@ -1167,8 +1167,8 @@ describe('site mermaidCard controller', () => {
     expect(copyBtn1.classList.contains('is-copied')).toBe(true)
 
     cleanup3()
-    expect(copyBtn1.getAttribute('aria-label')).toBe('Copy source')
-    expect(copyBtn1.getAttribute('title')).toBe('Copy source')
+    expect(copyBtn1.getAttribute('aria-label')).toBe('Copy Source')
+    expect(copyBtn1.getAttribute('title')).toBe('Copy Source')
     expect(copyBtn1.classList.contains('is-copied')).toBe(false)
     expect(copyBtn1.innerHTML).toBe(parseNormalizedHtml(MERMAID_CARD_ICONS.copy))
     expect(() => vi.advanceTimersByTime(5000)).not.toThrow()

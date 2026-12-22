@@ -1,0 +1,17 @@
+{{- /*
+  Returns a Markdown table: each agent of the feature matrix, the mode of a new
+  agent, and what the agent does in it (agent-start-modes.html).
+
+  The table is Markdown and not HTML, because two consumers need the same
+  text: the agent-start-modes shortcode renders it to HTML, and
+  clean-markdown-body.html puts it into the Markdown export of a page.
+
+  The partial ignores its context.
+*/ -}}
+{{- $modes := partialCached "agent-start-modes.html" "modes" -}}
+{{- $lines := slice (printf "| %s | %s | %s |" (partial "t.html" "Agent") (partial "t.html" "Starts in") (partial "t.html" "What it does")) "| --- | --- | --- |" -}}
+{{- range partialCached "agent-providers.html" "providers" -}}
+  {{- $start := index $modes .id -}}
+  {{- $lines = $lines | append (printf "| [%s](/agents/%s/) | %s | %s |" .label .id ($start.mode | default (partial "t.html" "No mode")) $start.behavior) -}}
+{{- end -}}
+{{- return (delimit $lines "\n") -}}

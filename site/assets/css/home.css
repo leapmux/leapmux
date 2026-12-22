@@ -178,10 +178,11 @@ body {
   font-weight: 600;
 }
 
+/* The smallest size follows the screen, so that each half of the slogan fits on one line of a 360 px phone. */
 .lm-hero-title {
-  max-width: 18ch;
+  max-width: 20ch;
   margin: 0;
-  font-size: clamp(2.5rem, 6.2vw, 4.5rem);
+  font-size: clamp(min(10.2vw, 2.5rem), 6.2vw, 4.5rem);
   font-weight: 700;
   line-height: 1.04;
   letter-spacing: -0.03em;
@@ -189,52 +190,42 @@ body {
   color: var(--lm-text-strong);
 }
 
+/*
+  On a wide screen, the slogan breaks between its clauses only, and the subtitle
+  between its phrases. A clause can be wider than a phone, so it breaks inside there.
+*/
+@media (min-width: 640px) {
+  .lm-hero-clause,
+  .lm-hero-phrase {
+    display: inline-block;
+  }
+}
+
+/* Two lines hold the sentence in the longest language, German. */
 .lm-hero-subtitle {
-  max-width: 42rem;
+  max-width: 53rem;
   margin: 1.5rem 0 0;
   font-size: clamp(1.0625rem, 1.5vw, 1.25rem);
   line-height: 1.6;
-  text-wrap: pretty;
+  text-wrap: balance;
   color: var(--lm-text-muted);
+}
+
+/* The name of an agent stays on one line: "Claude Code". */
+.lm-hero-subtitle [data-agent-named] {
+  white-space: nowrap;
+}
+
+/* Each phrase of the sentence starts a new line on a phone, which shows its rhythm. */
+@media (max-width: 639.98px) {
+  .lm-hero-phrase {
+    display: block;
+  }
 }
 
 .lm-hero-download {
   margin-top: 1.75rem;
   --lm-actions-justify: center;
-}
-
-.lm-hero-meta {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 0.25rem 1.25rem;
-  list-style: none;
-  margin: 1.25rem 0 0;
-  padding: 0;
-  font-size: 0.875rem;
-  color: var(--lm-text-muted);
-}
-
-/* The separators need one row. On a narrow screen the items stack with none. */
-@media (min-width: 900px) {
-  .lm-hero-meta li + li::before {
-    content: "\00b7";
-    margin-right: 1.25rem;
-    color: var(--lm-theme-faint-foreground);
-  }
-}
-
-@media (max-width: 899.98px) {
-  .lm-hero-meta {
-    flex-direction: column;
-    align-items: center;
-  }
-}
-
-.lm-hero-proof {
-  margin: 0.875rem 0 0;
-  font-size: 0.9375rem;
-  color: var(--lm-text);
 }
 
 .lm-hero-agents {
@@ -292,8 +283,12 @@ body {
   a screen reader.
 */
 @media (max-width: 639.98px) {
+  .lm-hero-agent-list {
+    gap: 0.375rem;
+  }
+
   .lm-hero-agent {
-    padding: 0.5rem;
+    padding: 0.4375rem;
   }
 
   .lm-hero-agent span {

@@ -1,29 +1,66 @@
 # Verify an ordered integration
 
-Review each diff. Use one source Worker and an explicit base. Supply checkout paths in merge order. A preview saves a private, history-free candidate without updating the source refs, indexes or files. A disposable checkout cannot restrict the effects of a command, so run only the project's own checks, such as its lint and test targets, or a command that the user gave.
+Use this reference to test the combined result of several branches before you merge them. The steps change no branch, no index, and no file of the checkouts:
 
-Set `SOURCE_WORKER` to the source Worker ID and `REPO` to the absolute repository path on that Worker. A tab on the source Worker can supply `--worker` implicitly. A tab in the source repository can also supply `--dir`.
+1. `leapmux worktree preview` merges the branches in order, and saves the result as a snapshot.
+2. `leapmux worktree verify` runs a command in a temporary checkout of the snapshot.
+
+## Test on the Worker that holds the branches
+
+Set these values first:
+
+- `SOURCE_WORKER`: the ID of the Worker that holds the checkouts. In a tab on that Worker, omit `--worker`.
+- `REPO`: the absolute path of the repository on that Worker. In a tab in the repository, omit `--dir`.
+
+Replace `main`, the branches, and `npm test` with the base, the branches in their merge order, and the checks of the project.
 
 ```sh
 SNAP=$(leapmux worktree preview --worker "id:$SOURCE_WORKER" --dir "$REPO" --base main branch:api branch:cli -q)
 leapmux worktree status --worker "id:$SOURCE_WORKER" "$SNAP" --files
-leapmux worktree verify --worker "id:$SOURCE_WORKER" --snapshot "$SNAP" --require-current -- task lint-backend
+leapmux worktree verify --worker "id:$SOURCE_WORKER" --snapshot "$SNAP" --require-current -- npm test
 ```
 
-Stop if preview fails. For conflicts, inspect the reported step before assigning a correction. For dirty work, choose `--committed` only when the goal excludes local edits. Use `--working` for final tracked contents including staged additions. Add each intended new file with `--include-untracked` and a literal repository-relative path. Never stage changes solely to work around ambiguity. Report excluded inputs. A synthetic root commit lacks tags and history. Use a normal checkout for checks that require them.
+`--require-current` fails when a source checkout changed after the preview. The temporary checkout is no sandbox. Run only the checks of the project, or a command that the user gave.
 
-For a remote run, inspect the manifest, size, included secrets and resolved target IDs. Obtain authorization before sending source or executing remotely. Set `TARGET` to an execution Worker ID and `REQUEST` to a unique request ID. The dry run sends no candidate bytes.
+**When `preview` saves no snapshot**, stop, and look at the step in its result:
+
+- **A merge conflict:** give the conflict to the agent that owns the file, and preview again.
+- **A checkout with uncommitted changes:** pass `--committed` when the changes do not belong to the result, and report what the snapshot leaves out. Pass `--working` to include the changes of tracked files, and `--include-untracked <path>` once for each new file. Do not stage a file only to avoid this choice.
+
+The snapshot has no Git history and no tags. Use a normal checkout for a check that needs them.
+
+## Test on another Worker
+
+This sends the combined files to another machine. Look at the list of files, the size, and possible secrets first. Then ask the user for authorization.
+
+Set `TARGET` to the ID of the other Worker, and `REQUEST` to a new ID of your choice. The dry run sends no file.
 
 ```sh
 leapmux worktree verify --worker "id:$SOURCE_WORKER" --snapshot "$SNAP" \
-  --on "id:$TARGET" --dry-run -- task lint-backend
+  --on "id:$TARGET" --dry-run -- npm test
 RUN=$(leapmux worktree verify --worker "id:$SOURCE_WORKER" --snapshot "$SNAP" \
-  --on "id:$TARGET" --allow-transfer --detach --request-id "$REQUEST" -q -- task lint-backend)
+  --on "id:$TARGET" --allow-transfer --detach --request-id "$REQUEST" -q -- npm test)
 leapmux worktree status --worker "id:$SOURCE_WORKER" "$RUN" --follow --json
 ```
 
-Keep the CLI connected through submission. Every target must accept its start request within 15 minutes of reservation, including transfer and checkout time. The pack and the total file contents each have a 2 GiB limit. The CLI relays up to 64 KiB per request. A 1 GiB pack needs at least 32,768 round trips per target, so 30 ms per request exceeds the launch window. The execution timeout does not extend this window.
+Repeat `--on` for more Workers. Keep the CLI connected until the command returns the run ID. These limits hold:
 
-Repeat `--on` for more targets. Record the source Worker, snapshot, request and run IDs, exact commands and per-target outcomes. Run just the checks the project requires. Keep input freshness separate from results. A passed run with stale inputs proves only the old candidate. Repeat capture and checks if the task requires current results.
+- Each Worker must accept the start within 15 minutes, which includes the transfer and the checkout. A longer `--timeout` does not change this.
+- The CLI reads the snapshot from the source Worker and sends it to the other one, at most 64 KiB in each request. A snapshot of 1 GiB needs at least 32,768 requests for each Worker. When one request takes 30 ms, the transfer does not finish in 15 minutes.
+- The files of a snapshot, and its transfer, can each hold at most 2 GiB.
 
-Ctrl-C detaches the observer. Reconnect with the same run ID and source Worker. Check logs with `leapmux worktree status --worker "id:$SOURCE_WORKER" "$RUN" --logs`. Never submit a second command because a response was lost. Use the same request ID and inputs to retrieve the saved run. A retry of an existing request never resumes dispatch. If the result is `reserved`, check every target and confirm cancellation before submitting a new request ID. Unknown outcomes need investigation. Cancel only an authorized run with `leapmux worktree cancel --worker "id:$SOURCE_WORKER" "$RUN"`. Check each target and cleanup separately. On Unix, complete cleanup covers the checkout, the command and its observed descendants. An unobserved detached process can survive. Investigate unconfirmed cleanup on the execution Worker before retrying. Retained snapshots normally expire after 24 hours. Use `leapmux worktree forget --worker "id:$SOURCE_WORKER" "$RUN"` only for an inactive record the user wants removed. Verification never authorizes branch promotion or checkout removal.
+## Read the result
+
+Report these together: the source Worker, the snapshot ID, the run ID, the exact command, and the result of each Worker.
+
+- **A result covers only its snapshot.** The status shows whether the source checkouts still match it. When they do not, a passed run proves only the old state. Preview and verify again when the task needs the present one.
+- **A passed verification permits nothing else.** It does not authorize a merge, a push, or the removal of a checkout.
+
+## If something goes wrong
+
+- **The connection ended, or you pressed Ctrl-C:** the run continues. Look at it with `leapmux worktree status --worker "id:$SOURCE_WORKER" "$RUN" --follow`, and add `--logs` for the output of the command.
+- **You did not get the run ID:** run the same command again with the same `--request-id`. It prints the run that exists, and starts nothing. Never start a second run with a new ID to see what happened.
+- **The state is `reserved`:** the command did not start on every Worker, and a repeated request does not start it. Check each Worker. Cancel the run, confirm the cancellation, and then start a new one with a new request ID.
+- **The outcome is unknown, or the cleanup is not confirmed:** look at the Worker before you run something again. On Unix, the cleanup covers the temporary checkout, the command, and the child processes that the Worker observed. A process that detached itself can continue.
+
+`leapmux worktree cancel --worker "id:$SOURCE_WORKER" "$RUN"` stops a run that you may stop. The Worker keeps a snapshot for 24 hours. `leapmux worktree forget --worker "id:$SOURCE_WORKER" "$RUN"` removes a record earlier. Use it only for a run that ended, and only when the user wants it.

@@ -77,11 +77,11 @@ test.describe('Repo git focused key alignment', () => {
 
     await clickBranchMenuItem(page, branchGroupRow(page), 'Switch to Branch…')
     const dialog = page.getByRole('dialog')
-    await expect(dialog.getByRole('heading', { name: 'Change branch' })).toBeVisible()
+    await expect(dialog.getByRole('heading', { name: 'Change Branch' })).toBeVisible()
     await dialog.getByRole('radio', { name: 'Switch to Branch', exact: true }).click()
     await pickMenuOption(dialog, 'branch-select-menu', 'feature')
     await dialog.getByRole('button', { name: 'Apply' }).click()
-    await expect(dialog.getByRole('heading', { name: 'Change branch' })).not.toBeVisible()
+    await expect(dialog.getByRole('heading', { name: 'Change Branch' })).not.toBeVisible()
 
     await expect(branchGroupRow(page)).toContainText('feature')
     await expect(branchGroupRow(page)).not.toContainText('main')

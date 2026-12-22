@@ -89,7 +89,7 @@ describe('FilesSortMenu', () => {
     ]
     expect(groups.map(g => g.getAttribute('aria-label'))).toEqual(['Sort By', 'Order'])
     // The popover is a plain div, so the menu role has to come from inside it.
-    expect(document.querySelector('[role="menu"]')?.getAttribute('aria-label')).toBe('Sort files')
+    expect(document.querySelector('[role="menu"]')?.getAttribute('aria-label')).toBe('Sort Files')
   })
 
   it('shows the current order in the trigger tooltip and flips its icon', () => {
@@ -97,7 +97,7 @@ describe('FilesSortMenu', () => {
       <FilesSortMenu sortOrder={() => ({ key: 'modified', direction: 'desc' })} onChange={vi.fn()} />
     ))
     expect(screen.getByTestId('files-sort-toggle').getAttribute('aria-label'))
-      .toBe('Sort by last modified (Newest first)')
+      .toBe('Sort By: Last modified (Newest first)')
     const descIcon = screen.getByTestId('files-sort-toggle').innerHTML
     unmount()
 

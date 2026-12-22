@@ -167,7 +167,7 @@ describe('CarouselBlock', () => {
     expect((container.querySelector('[data-carousel-slide="0"]') as HTMLElement).inert).toBe(false)
     expect((container.querySelector('[data-carousel-slide="1"]') as HTMLElement).inert).toBe(true)
 
-    fireEvent.click(container.querySelector('button[aria-label="Next slide"]')!)
+    fireEvent.click(container.querySelector('button[aria-label="Next Slide"]')!)
     expect(container.textContent).toContain('2 / 3')
     expect(setBlockUiState).toHaveBeenCalledWith('c:nav', '1')
     expect(scrollToSpy).toHaveBeenLastCalledWith({ left: 400, behavior: 'smooth' })
@@ -175,7 +175,7 @@ describe('CarouselBlock', () => {
     expect((container.querySelector('[data-carousel-slide="0"]') as HTMLElement).inert).toBe(true)
     expect((container.querySelector('[data-carousel-slide="1"]') as HTMLElement).inert).toBe(false)
 
-    fireEvent.click(container.querySelector('button[aria-label="Previous slide"]')!)
+    fireEvent.click(container.querySelector('button[aria-label="Previous Slide"]')!)
     expect(container.textContent).toContain('1 / 3')
     expect(setBlockUiState).toHaveBeenLastCalledWith('c:nav', '0')
     expect(scrollToSpy).toHaveBeenLastCalledWith({ left: 0, behavior: 'smooth' })
@@ -184,7 +184,7 @@ describe('CarouselBlock', () => {
     expect((container.querySelector('[data-carousel-slide="1"]') as HTMLElement).inert).toBe(true)
 
     // Keyboard ArrowRight/ArrowLeft/End/Home work on chrome controls, never inside slide content.
-    const nextBtn = container.querySelector('button[aria-label="Next slide"]')!
+    const nextBtn = container.querySelector('button[aria-label="Next Slide"]')!
     fireEvent.keyDown(nextBtn, { key: 'ArrowRight' })
     expect(container.textContent).toContain('2 / 3')
     expect(scrollToSpy).toHaveBeenLastCalledWith({ left: 400, behavior: 'smooth' })
@@ -202,7 +202,7 @@ describe('CarouselBlock', () => {
 
     // prefersReducedMotion() switches scrollTo behavior to 'auto'.
     vi.mocked(reducedMotion.prefersReducedMotion).mockReturnValue(true)
-    fireEvent.click(container.querySelector('button[aria-label="Go to slide 3"]')!)
+    fireEvent.click(container.querySelector('button[aria-label="Go to Slide 3"]')!)
     expect(scrollToSpy).toHaveBeenLastCalledWith({ left: 800, behavior: 'auto' })
     expect(container.textContent).toContain('3 / 3')
 
@@ -270,7 +270,7 @@ describe('CarouselBlock', () => {
     expect(track.scrollLeft).toBe(800)
 
     // Jump from slide 2 -> slide 0 (programmatic lock held across intermediate slide 1).
-    fireEvent.click(container.querySelector('button[aria-label="Go to slide 1"]')!)
+    fireEvent.click(container.querySelector('button[aria-label="Go to Slide 1"]')!)
     expect(container.textContent).toContain('1 / 4')
     triggerIntersectionEntries([
       { target: slide1, isIntersecting: true, intersectionRatio: 0.85 },
@@ -296,9 +296,9 @@ describe('CarouselBlock', () => {
     expect(setBlockUiState).toHaveBeenLastCalledWith('c:remount', '1')
 
     // Consecutive jumps cancel prior timers, and ceiling releases at 2500ms even if scroll keeps firing.
-    fireEvent.click(container.querySelector('button[aria-label="Go to slide 4"]')!)
+    fireEvent.click(container.querySelector('button[aria-label="Go to Slide 4"]')!)
     expect(container.textContent).toContain('4 / 4')
-    fireEvent.click(container.querySelector('button[aria-label="Go to slide 3"]')!)
+    fireEvent.click(container.querySelector('button[aria-label="Go to Slide 3"]')!)
     expect(container.textContent).toContain('3 / 4')
     track.scrollLeft = 1200 // landed on slide 3
     for (let t = 0; t < 24; t++) {
@@ -312,7 +312,7 @@ describe('CarouselBlock', () => {
     expect(container.textContent).toContain('4 / 4')
 
     // Unmount while locked cancels pending timers without reconciling after teardown.
-    fireEvent.click(container.querySelector('button[aria-label="Go to slide 1"]')!)
+    fireEvent.click(container.querySelector('button[aria-label="Go to Slide 1"]')!)
     const callsBeforeUnmount = setBlockUiState.mock.calls.length
     expect(vi.getTimerCount()).toBeGreaterThan(0)
     unmount()
@@ -452,18 +452,18 @@ describe('CarouselBlock', () => {
 
       // Navigating 0 -> 3 transitions Slide 0 from full -> defer; navigating 3 -> 1 re-enters Slide 0
       // with uncached image (peek returns undefined) and MUST NEVER flip parent readiness.pending() back to true.
-      fireEvent.click(asyncRow.container.querySelector('button[aria-label="Go to slide 4"]')!)
+      fireEvent.click(asyncRow.container.querySelector('button[aria-label="Go to Slide 4"]')!)
       expect(pendingResolvers.has('./img2.png')).toBe(true)
       expect(pendingResolvers.has('./img3.png')).toBe(true)
 
       const callsBeforeReentry = acquireSpy.mock.calls.filter(([req]) => req.rawSrc === './img0.png').length
-      fireEvent.click(asyncRow.container.querySelector('button[aria-label="Go to slide 2"]')!)
+      fireEvent.click(asyncRow.container.querySelector('button[aria-label="Go to Slide 2"]')!)
       const callsAfterReentry = acquireSpy.mock.calls.filter(([req]) => req.rawSrc === './img0.png').length
       expect(callsAfterReentry).toBeGreaterThan(callsBeforeReentry)
       expect(asyncReadiness.pending()).toBe(false)
 
       // Navigating to deferred slide 2 and resizing its inner wrapper updates trackHeight.
-      fireEvent.click(asyncRow.container.querySelector('button[aria-label="Go to slide 3"]')!)
+      fireEvent.click(asyncRow.container.querySelector('button[aria-label="Go to Slide 3"]')!)
       stubBoundingRect(inner2, 400, 310)
       triggerResizeObserverForSync(inner2)
       expect(track.style.height).toBe('310px')
@@ -620,7 +620,7 @@ describe('CarouselBlock', () => {
 
       // Hold Mermaid worker while opening Expand dialog to prove dialog strips parent readiness.
       const hold = holdWorkerReplies('lib/mermaidWorker.ts')
-      fireEvent.click(container.querySelector('button[aria-label="Expand slides"]')!)
+      fireEvent.click(container.querySelector('button[aria-label="Expand Slides"]')!)
 
       const dialog = screen.getByTestId('carousel-expand-dialog')
       expect(container.contains(dialog)).toBe(false)
@@ -664,7 +664,7 @@ describe('CarouselBlock', () => {
       expect(container.textContent).toContain('3 / 3')
 
       // Re-open dialog and click local link on Slide 1 -> dismisses dialog and activates local link.
-      fireEvent.click(container.querySelector('button[aria-label="Expand slides"]')!)
+      fireEvent.click(container.querySelector('button[aria-label="Expand Slides"]')!)
       const reopened = screen.getByTestId('carousel-expand-dialog')
       const localLink = reopened.querySelector(`[${LOCAL_LINK_ATTRIBUTE}="./guide.md"]`)!
       fireEvent.click(localLink)
@@ -742,7 +742,7 @@ describe('CarouselBlock', () => {
       expect(view.container.querySelector('[data-carousel-slide="1"] [data-testid="mermaid-pending"]')).not.toBeNull()
 
       // Expand dialog overrides rowOffscreen so it is never throttled by background row offscreen state.
-      fireEvent.click(view.container.querySelector('button[aria-label="Expand slides"]')!)
+      fireEvent.click(view.container.querySelector('button[aria-label="Expand Slides"]')!)
       const dialog = screen.getByTestId('carousel-expand-dialog')
       expect(dialog.querySelector('[data-testid="mermaid-pending"]')).not.toBeNull()
       await hold.release()
@@ -771,7 +771,7 @@ describe('CarouselBlock', () => {
         context={context()}
       />
     ))
-    fireEvent.keyDown(view.getByRole('button', { name: 'Expand slides' }), { key: 'End' })
+    fireEvent.keyDown(view.getByRole('button', { name: 'Expand Slides' }), { key: 'End' })
     expect(view.container.textContent).toContain('3 / 3')
     for (let change = 1; change <= 2; change++) {
       setContext({

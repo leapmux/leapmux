@@ -27,6 +27,6 @@ piTest('disables additional directories when resuming a saved session', async ({
   const row = await openStoredSessionRow(launcher, handle)
   await row.click()
   await expect(sessionMenuTrigger(launcher)).toHaveAttribute('data-value', handle)
-  await expect(launcher.getByRole('button', { name: 'Add folder' })).toBeDisabled()
+  await expect(launcher.getByRole('button', { name: 'Add Folder' })).toBeDisabled()
   await closeDraftTab(page)
 })

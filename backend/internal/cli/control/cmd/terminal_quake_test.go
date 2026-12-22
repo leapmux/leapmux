@@ -120,7 +120,7 @@ func TestQuakeCommands_OptionalDirResolution(t *testing.T) {
 			{"terminal", "quake", "send", "pwd", "--worker", "worker-B"},
 		} {
 			f := runControl(t, args...).requireFailure(t, cli.CodeUsage)
-			assert.Contains(t, f.Message, "--dir is required when targeting another worker")
+			assert.Contains(t, f.Message, "--dir is required when targeting another Worker")
 		}
 		assert.Empty(t, disp.listedDirs)
 		assert.Empty(t, disp.openedDirs)
@@ -248,7 +248,7 @@ func TestQuakePanelVerbs_DirResolutionAndSessionGuards(t *testing.T) {
 		t.Setenv(controlenv.WorkingDirVariable, "/tab/dir")
 
 		f := runControl(t, "terminal", "quake", "open", "--worker", "worker-B").requireFailure(t, cli.CodeUsage)
-		assert.Contains(t, f.Message, "--dir is required when targeting another worker")
+		assert.Contains(t, f.Message, "--dir is required when targeting another Worker")
 		assert.Empty(t, disp.panelDirs)
 	})
 

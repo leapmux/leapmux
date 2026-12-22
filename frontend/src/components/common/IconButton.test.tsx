@@ -6,23 +6,23 @@ import { IconButton, IconButtonState } from './IconButton'
 
 describe('IconButton', () => {
   it('uses title as the accessible name when aria-label is omitted', () => {
-    render(() => <IconButton icon={Globe} title="New browser" />)
+    render(() => <IconButton icon={Globe} title="New Browser" />)
 
-    const button = screen.getByRole('button', { name: 'New browser' })
-    expect(button.getAttribute('aria-label')).toBe('New browser')
+    const button = screen.getByRole('button', { name: 'New Browser' })
+    expect(button.getAttribute('aria-label')).toBe('New Browser')
   })
 
   it('preserves an explicit aria-label when title carries different text', () => {
     render(() => (
       <IconButton
         icon={Globe}
-        title="New browser (Ctrl+B)"
-        aria-label="New browser"
+        title="New Browser (Ctrl+B)"
+        aria-label="New Browser"
       />
     ))
 
-    const button = screen.getByRole('button', { name: 'New browser' })
-    expect(button.getAttribute('aria-label')).toBe('New browser')
+    const button = screen.getByRole('button', { name: 'New Browser' })
+    expect(button.getAttribute('aria-label')).toBe('New Browser')
   })
 
   it('describes a disabled button with its title when aria-label differs', () => {
@@ -31,11 +31,11 @@ describe('IconButton', () => {
         icon={Globe}
         state={IconButtonState.Disabled}
         title="Chrome for Testing needs libnss3.so."
-        aria-label="New browser"
+        aria-label="New Browser"
       />
     ))
 
-    const button = screen.getByRole('button', { name: 'New browser' })
+    const button = screen.getByRole('button', { name: 'New Browser' })
     expect(button).toBeDisabled()
     const descId = button.getAttribute('aria-describedby')
     expect(descId).toBeTruthy()
@@ -54,12 +54,12 @@ describe('IconButton', () => {
       <IconButton
         icon={Globe}
         state={IconButtonState.Loading}
-        title="Starting..."
-        aria-label="New browser"
+        title="Starting…"
+        aria-label="New Browser"
       />
     ))
 
-    const button = screen.getByRole('button', { name: 'New browser' })
+    const button = screen.getByRole('button', { name: 'New Browser' })
     expect(button).toBeDisabled()
     const svg = button.querySelector('svg')
     expect(svg).not.toBeNull()

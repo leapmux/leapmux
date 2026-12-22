@@ -125,7 +125,7 @@ export const UnsupportedFileView: Component<UnsupportedFileViewProps> = (props) 
               <SaveButtonContent
                 active={props.op?.kind === 'download'}
                 label="Download"
-                busyLabel="Downloading..."
+                busyLabel="Downloading…"
                 progress={progress()}
               />
             </button>
@@ -143,7 +143,7 @@ export const UnsupportedFileView: Component<UnsupportedFileViewProps> = (props) 
                 <SaveButtonContent
                   active={props.op?.kind === 'save-as'}
                   label="Save As…"
-                  busyLabel="Saving..."
+                  busyLabel="Saving…"
                   progress={progress()}
                 />
               </button>
@@ -158,7 +158,7 @@ export const UnsupportedFileView: Component<UnsupportedFileViewProps> = (props) 
                 <SaveButtonContent
                   active={props.op?.kind === 'save-to-downloads'}
                   label="Save to Downloads"
-                  busyLabel="Saving..."
+                  busyLabel="Saving…"
                   progress={progress()}
                 />
               </button>
@@ -175,7 +175,7 @@ export const UnsupportedFileView: Component<UnsupportedFileViewProps> = (props) 
             onClick={() => props.onShowAnyway()}
           >
             <Show when={props.loadingAnyway} fallback={<>Show Anyway</>}>
-              <StartupSpinner label="Loading..." />
+              <StartupSpinner label="Loading…" />
             </Show>
           </button>
         </Show>

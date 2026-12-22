@@ -252,7 +252,7 @@ func TestAgentRestartResults(t *testing.T) {
 				message := startupFailure
 				if failureMode == "lost reply" {
 					code = cli.CodeWorkerOffline
-					message = "the worker cannot be reached"
+					message = "the Worker cannot be reached"
 					hints = append(hints, "the restart outcome for "+second+" is unknown")
 				}
 				if format == "json" {

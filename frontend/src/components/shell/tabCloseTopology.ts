@@ -28,8 +28,9 @@ import {
 } from '~/lib/layout'
 import { closedTabItemFromTab, orderClosedTabsForRestore } from '~/stores/closedTabs.store'
 import { tabDisplayLabel } from '~/stores/tab.helpers'
-import { warnKeptBranch } from './closeResultToast'
+import { deletedBranchCommit, warnKeptBranch } from './closeResultToast'
 import { KEEP_WORKTREE } from './closeTabOnWorker'
+import { showDeletionToast } from './deletionToast'
 import { removeEmptyFloatingWindow } from './tileLifecycle'
 import { rejectionLabel } from './useLayoutRuntime'
 
@@ -480,9 +481,9 @@ export function startCheckoutRemoval(
       if (result.outcome === ReviewedWorktreeRemovalOutcome.CONFIRMED) {
         report.onCheckoutRemoved?.(workerId, path)
         const cleanup = result.branchCleanup
-        showInfoToast(cleanup && !cleanup.keptReason
+        showDeletionToast(cleanup && !cleanup.keptReason
           ? `Deleted worktree ${path} and branch ${cleanup.branchName}.`
-          : `Deleted worktree ${path}.`)
+          : `Deleted worktree ${path}.`, deletedBranchCommit(cleanup))
         warnKeptBranch(cleanup)
       }
       else if (result.outcome === ReviewedWorktreeRemovalOutcome.REFUSED) {

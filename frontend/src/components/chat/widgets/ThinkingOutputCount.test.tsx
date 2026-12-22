@@ -31,7 +31,7 @@ describe('thinking output count', () => {
       fireEvent.mouseEnter(container.querySelector('[data-animated-count]')!)
       vi.advanceTimersByTime(SHOW_DELAY_MS)
       expect(screen.getByRole('tooltip', { hidden: true }))
-        .toHaveTextContent('The provider limits live output. This count is a minimum.')
+        .toHaveTextContent('The agent limits its live output. This count is a minimum.')
       unmount()
     }
     finally {

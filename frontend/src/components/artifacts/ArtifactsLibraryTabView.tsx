@@ -352,8 +352,8 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
     const openTitle = () => {
       const label = info().title
       const verb = catalogEntryOpenVerb(info(), props.workspaceArchived)
-      return verb === 'Focus open tab'
-        ? `Focus open tab for ${label}`
+      return verb === 'Focus Open Tab'
+        ? `Focus Open Tab for ${label}`
         : `${verb} ${label}`
     }
     return (
@@ -370,7 +370,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
             icon={CornerDownRight}
             data-artifact-row-action="open-child"
             size="sm"
-            title="Open as child tab…"
+            title="Open as Child Tab…"
             onClick={() => openCatalogEntryAsChild(entry, info().title, props.onOpenArtifactAsChild)}
           />
         </Show>
@@ -379,7 +379,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
             icon={CornerUpLeft}
             data-artifact-row-action="reveal-origin"
             size="sm"
-            title="Back to message"
+            title="Back to Message"
             onClick={() => revealCatalogEntryOrigin(entry, info().origin, props.onRevealOrigin)}
           />
         </Show>
@@ -388,7 +388,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
             icon={LinkHorizontal}
             data-artifact-row-action="copy-link"
             size="sm"
-            title="Copy revision link"
+            title="Copy Version Link"
             onClick={() => void copyCatalogEntryLink(entry, props.workspaceId, linkOrigin())}
           />
         </Show>
@@ -443,7 +443,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
             label="Artifact scope"
             options={[
               { key: 'workspace', label: 'This workspace' },
-              { key: 'worker', label: 'All on worker' },
+              { key: 'worker', label: 'All on Worker' },
             ] as const}
             selectedKey={catalog.scope()}
             onSelect={catalog.setScope}
@@ -470,7 +470,7 @@ export function ArtifactsLibraryTabView(props: ArtifactsLibraryTabViewProps): JS
           <RefreshButton
             size="md"
             loading={catalog.loading()}
-            title="Refresh artifacts"
+            title="Refresh Artifacts"
             onClick={catalog.triggerRefresh}
           />
         </div>

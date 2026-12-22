@@ -14,7 +14,13 @@ vi.mock('~/components/common/Toast', () => ({
 
 const KEPT_REASON = 'The branch moved to another commit before the Worker could delete it.'
 
-function removed(cleanup?: { branchName: string, keptReason?: string }): TabCloseOutcome {
+const COMMIT = '4f0c2a7b9d1e6f3a5c8b0d2e4f6a8c1b3d5e7f90'
+const copyCommit = {
+  label: 'Copy Commit ID',
+  run: expect.any(Function),
+}
+
+function removed(cleanup?: { branchName: string, keptReason?: string, deletedCommit?: string }): TabCloseOutcome {
   return create(TabCloseOutcomeSchema, {
     worktreeRemoval: WorktreeRemovalOutcome.REMOVED,
     ...(cleanup
@@ -103,6 +109,25 @@ describe('reportWorktreeRemoval', () => {
     reportWorktreeRemoval(removed({ branchName: 'feature/login' }), true)
     expect(showInfoToast).toHaveBeenCalledExactlyOnceWith('Worktree and branch feature/login removed')
     expect(showWarnToast).not.toHaveBeenCalled()
+  })
+
+  it('gives the commit of a deleted branch', () => {
+    reportWorktreeRemoval(removed({ branchName: 'feature/login', deletedCommit: COMMIT }), true)
+    expect(showInfoToast).toHaveBeenCalledExactlyOnceWith(
+      `Worktree and branch feature/login removed. The branch pointed at commit ${COMMIT}.`,
+      copyCommit,
+    )
+  })
+
+  it('gives the commit of a removed detached HEAD', () => {
+    reportWorktreeRemoval(create(TabCloseOutcomeSchema, {
+      worktreeRemoval: WorktreeRemovalOutcome.REMOVED,
+      detachedHeadCommit: COMMIT,
+    }), true)
+    expect(showInfoToast).toHaveBeenCalledExactlyOnceWith(
+      `Worktree removed. The detached HEAD pointed at commit ${COMMIT}.`,
+      copyCommit,
+    )
   })
 
   it('stays silent for a failure', () => {

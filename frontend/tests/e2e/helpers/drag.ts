@@ -44,6 +44,8 @@ export interface DraggedRow {
  *   on each move. A jump in one event can skip the target.
  * - The release waits for two rendered frames (`settleFrames`), because a release that races the last move
  *   resolves the drop at an earlier position.
+ * - With an element as the target, the drag follows it. A page that still loads can move the element under the held
+ *   drag, for example a workspace row below a tab tree that fills in, and the release then hits another row.
  *
  * With `dragged`, the row must carry its dragging class after the activation move and lose it after the release,
  * so a press that never started a drag, or a release that the drag never saw, fails here and not later as an
@@ -55,7 +57,7 @@ export interface DraggedRow {
  */
 export async function mouseDragOnto(page: Page, opts: {
   from: ViewportPoint
-  to: ViewportPoint
+  to: ViewportPoint | Locator
   steps?: number
   dragged?: DraggedRow
   whileLifted?: () => Promise<void>
@@ -73,8 +75,22 @@ export async function mouseDragOnto(page: Page, opts: {
     if (dragged)
       await expect(dragged.row, 'the press started a drag').toHaveClass(dragged.draggingClass)
     await whileLifted?.()
-    await page.mouse.move(to.x, to.y, { steps })
+    let target = 'x' in to
+      ? to
+      : await boxCenter(to)
+    await page.mouse.move(target.x, target.y, { steps })
     await settleFrames(page)
+    if (!('x' in to)) {
+      await expect.poll(async () => {
+        const previous = target
+        target = await boxCenter(to)
+        if (target.x === previous.x && target.y === previous.y)
+          return true
+        await page.mouse.move(target.x, target.y, { steps })
+        await settleFrames(page)
+        return false
+      }, { message: 'the drop target stays in place under the drag' }).toBe(true)
+    }
   }
   finally {
     await page.mouse.up()

@@ -253,7 +253,7 @@ const permissionsTmpl = `{{define "permissions"}}
 // would let a stolen credential label its own step-up with the owner's laptop
 // name.
 var devicePageTmpl = mustParsePage("device", `{{define "pageClass"}} wide{{end}}{{define "body"}}
-<h1>{{if .Elevating}}Verify an app credential{{else}}Authorize an app{{end}}</h1>
+<h1>{{if .Elevating}}Verify an App Credential{{else}}Authorize an App{{end}}</h1>
 {{if .Elevating}}<p>This grants an existing app credential the right to make sensitive changes for the next two hours. It issues nothing new.</p>
 {{with .Credential}}<p>The credential is <strong>{{.Name}}</strong>, added {{.Added}} (UTC).{{if .Revoked}} It was revoked, so verifying it grants nothing.{{end}}{{if .Expired}} It has expired, so verifying it grants nothing.{{end}}</p>
 {{end}}{{else if .App}}{{if not .App.Verified}}<p class="alert">Nobody verified this app on this hub. It says its name is &ldquo;{{.App.Name}}&rdquo;.</p>
@@ -290,7 +290,7 @@ type deviceDonePageData struct {
 // elevationRequiredPageTmpl is the refusal a consent endpoint writes when the
 // session proved no factor recently. See writeElevationRequiredPage.
 var elevationRequiredPageTmpl = mustParsePage("elevationRequired", `{{define "body"}}
-<h1>Verify your identity</h1>
+<h1>Verify Your Identity</h1>
 <p>{{.}}</p>
 {{end}}`)
 

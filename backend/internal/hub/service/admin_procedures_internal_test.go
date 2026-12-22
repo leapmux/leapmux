@@ -82,11 +82,12 @@ var adminProcedureElevation = map[string]struct {
 	leapmuxv1connect.AdminUserServiceResetPasswordProcedure: {adminNeedsElevatedCredential, "sets any account's password without the old one"},
 	leapmuxv1connect.AdminUserServiceUpdateUserProcedure:    {adminNeedsElevatedCredential, "rewrites profile, email, and verification fields under elevation"},
 
+	leapmuxv1connect.AdminUserServiceIssueAPITokenProcedure: {adminNeedsElevatedCredential, "mints a credential for any account; the interceptor admits only a browser session and the Control CLI (durableAuthorityAdminProcedures)"},
+
 	// The credential rule: an elevated command-line credential is admitted,
-	// because each of these has a documented headless verb and none of them
-	// creates a new way INTO an account.
-	leapmuxv1connect.AdminUserServiceIssueAPITokenProcedure: {adminNeedsElevatedCredential, "mints a credential that outlives the session; the mint's own clamp contains the bearer path"},
-	leapmuxv1connect.AdminUserServiceDeleteUserProcedure:    {adminNeedsElevatedCredential, "irreversible destruction of an account and everything it owns"},
+	// because this has a documented headless verb and does not create a new way
+	// INTO an account.
+	leapmuxv1connect.AdminUserServiceDeleteUserProcedure: {adminNeedsElevatedCredential, "irreversible destruction of an account and everything it owns"},
 
 	// Reads, and revokes that only reduce access. The interceptor's check is
 	// the whole requirement for each.

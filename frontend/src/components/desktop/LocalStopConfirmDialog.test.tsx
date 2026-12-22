@@ -80,7 +80,7 @@ describe('LocalStopConfirmDialog', () => {
       />
     ))
 
-    expect(screen.getByText('Switch mode')).toBeInTheDocument()
+    expect(screen.getByText('Switch Mode')).toBeInTheDocument()
     expect(screen.getByText('Switching mode stops work in 2 tabs:')).toBeInTheDocument()
     expect(screen.getByText('Agent')).toBeInTheDocument()
     expect(screen.getByText('Terminal')).toBeInTheDocument()
@@ -110,7 +110,7 @@ describe('LocalStopConfirmDialog', () => {
         onCancel={vi.fn()}
       />
     ))
-    expect(screen.getByRole('heading', { name: 'Stop local worker' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Stop Local Worker' })).toBeInTheDocument()
     expect(screen.getByText('Stopping the local Worker stops work in 1 tab:')).toBeInTheDocument()
     expect(screen.getByText('This agent is still working. Stopping the local Worker stops it.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Stop Local Worker Anyway' })).toBeInTheDocument()
@@ -124,7 +124,7 @@ describe('LocalStopConfirmDialog', () => {
         onCancel={vi.fn()}
       />
     ))
-    expect(screen.getByText('Sign out')).toBeInTheDocument()
+    expect(screen.getByText('Sign Out')).toBeInTheDocument()
     expect(screen.getByText('Signing out stops work in 1 tab:')).toBeInTheDocument()
     expect(screen.getByText('This agent is still working. Signing out stops it.')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Sign Out Anyway' })).toBeInTheDocument()

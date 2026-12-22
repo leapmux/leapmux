@@ -611,7 +611,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
     enterModeRef = enterMode()
   })
   let disabledRef = false
-  let placeholderRef = 'Send a message...'
+  let placeholderRef = 'Send a message…'
   let disabledPlaceholderRef = ''
   let onTogglePlanModeRef: (() => void) | undefined
   createEffect(() => {
@@ -648,7 +648,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
   // earlier ones ran against refs the later effects had not assigned yet.
   createEffect(() => {
     disabledRef = editorDisabled()
-    placeholderRef = props.placeholder ?? 'Send a message...'
+    placeholderRef = props.placeholder ?? 'Send a message…'
     disabledPlaceholderRef = props.disabledPlaceholder ?? ''
     forceDecorationUpdate()
   })

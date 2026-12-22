@@ -29,12 +29,12 @@ func newContextCommand() *cobra.Command {
 
 	useCmd := cli.NewLeaf(cli.Leaf{
 		Use:              "use",
-		Short:            "Save persistent default hub, worker, SSH host, workspace, or provider",
+		Short:            "Save persistent default Hub, Worker, SSH host, workspace, or provider",
 		Mutates:          true,
 		QuietUnsupported: true,
-		Long: `Save persistent default hub, worker, SSH host, workspace, or provider in context.json.
+		Long: `Save persistent default Hub, Worker, SSH host, workspace, or provider in context.json.
 
-Inside a LeapMux tab, hub, worker, and workspace come from the tab environment
+Inside a LeapMux tab, the Hub, the Worker, and the workspace come from the tab environment
 ($LEAPMUX_CONTROL_SOCK, $LEAPMUX_CONTROL_WORKER_ID, and the workspace derived
 from $LEAPMUX_CONTROL_TAB_ID), which supersede saved context.json defaults.
 The saved provider still serves as a fallback in terminal tabs where
@@ -45,7 +45,7 @@ $LEAPMUX_CONTROL_AGENT_PROVIDER is unset.`,
 			{Command: "leapmux context use --hub https://hub.example.com --provider claude"},
 		},
 		Flags: func(fs *pflag.FlagSet) {
-			fs.String("worker", "", "default worker id or name")
+			fs.String("worker", "", "default Worker id or name")
 			fs.String("workspace", "", "default workspace id or title")
 			fs.String("provider", "", "default agent provider")
 		},
@@ -66,7 +66,7 @@ $LEAPMUX_CONTROL_AGENT_PROVIDER is unset.`,
 		QuietUnsupported: true,
 		Examples: []cli.Example{
 			{Command: "leapmux context clear"},
-			{Comment: "Clear only the saved default worker.", Command: "leapmux context clear --field worker"},
+			{Comment: "Clear only the saved default Worker.", Command: "leapmux context clear --field worker"},
 			{Comment: "Clear only the saved default SSH host.", Command: "leapmux context clear --field ssh"},
 		},
 		Flags: func(fs *pflag.FlagSet) {
@@ -77,7 +77,7 @@ $LEAPMUX_CONTROL_AGENT_PROVIDER is unset.`,
 	})
 	cli.DisallowInheritedFlags(clearCmd, "hub", "ssh", "via-worker")
 
-	return cli.SetAliases(cli.Group("context", "Show, set, or clear persistent default hub, worker, SSH host, workspace, and provider outside a tab",
+	return cli.SetAliases(cli.Group("context", "Show, set, or clear persistent default Hub, Worker, SSH host, workspace, and provider outside a tab",
 		showCmd,
 		useCmd,
 		clearCmd,
@@ -132,7 +132,7 @@ func (r contextShowResult) RenderText(w io.Writer) error {
 				return err
 			}
 		} else {
-			if _, err := fmt.Fprintf(w, "note: $LEAPMUX_HUB (%s) supersedes the saved hub default\n", termsanitize.SingleLine(r.EnvHub)); err != nil {
+			if _, err := fmt.Fprintf(w, "note: $LEAPMUX_HUB (%s) supersedes the saved Hub default\n", termsanitize.SingleLine(r.EnvHub)); err != nil {
 				return err
 			}
 		}

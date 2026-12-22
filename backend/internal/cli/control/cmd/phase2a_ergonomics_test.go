@@ -507,7 +507,7 @@ func TestResolve_BareTitleAndNameFallback(t *testing.T) {
 	_, err = resolve.Canonical(context.Background(), l, resolve.KindWorker, "missing-worker")
 	ce := cli.FromError(err)
 	assert.Equal(t, cli.CodeNotFound, ce.Code)
-	assert.Contains(t, ce.Hints, `list available workers with "leapmux worker list"`)
+	assert.Contains(t, ce.Hints, `list available Workers with "leapmux worker list"`)
 }
 
 type notifyWriter struct {

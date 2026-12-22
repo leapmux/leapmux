@@ -219,7 +219,7 @@ describe('ConfirmButton', () => {
       <ConfirmButton
         onClick={() => {}}
         tooltip="Delete"
-        confirmTooltip="Confirm delete?"
+        confirmTooltip="Confirm Delete?"
         confirmLabel={<svg data-testid="armed-icon" />}
       >
         <svg data-testid="resting-icon" />
@@ -232,7 +232,7 @@ describe('ConfirmButton', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
 
-    expect(screen.getByRole('button', { name: 'Confirm delete?' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Confirm Delete?' })).toBeInTheDocument()
     expect(screen.getByTestId('armed-icon')).toBeInTheDocument()
     expect(screen.getByTestId('resting-icon').parentElement).toHaveAttribute('aria-hidden', 'true')
     expect(screen.getByTestId('armed-icon').parentElement).toHaveAttribute('aria-hidden', 'false')
@@ -240,12 +240,12 @@ describe('ConfirmButton', () => {
 
   it('restores the resting name when the reset timer expires', () => {
     render(() => (
-      <ConfirmButton onClick={() => {}} tooltip="Delete" confirmTooltip="Confirm delete?">
+      <ConfirmButton onClick={() => {}} tooltip="Delete" confirmTooltip="Confirm Delete?">
         <svg />
       </ConfirmButton>
     ))
     fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
-    expect(screen.getByRole('button', { name: 'Confirm delete?' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Confirm Delete?' })).toBeInTheDocument()
 
     vi.advanceTimersByTime(10_000)
 
@@ -269,7 +269,7 @@ describe('ConfirmButton', () => {
     const button = screen.getByRole('button')
     expect(button).toHaveAttribute('aria-describedby', 'reason-1')
     // The reason is a DESCRIPTION and never the NAME. A sentence long enough to
-    // be useful would replace "Delete worktree" if it went to `aria-label`,
+    // be useful would replace "Delete Worktree" if it went to `aria-label`,
     // which is exactly what `title` is banned for.
     expect(button).not.toHaveAttribute('aria-label')
     expect(button).toHaveAccessibleName('Delete Worktree')

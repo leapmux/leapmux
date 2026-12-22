@@ -841,7 +841,10 @@ const (
 // The Worker drains its queue independently. After a refusal, read the state of
 // this input to distinguish acceptance or normal queueing from a missed steer
 // or preemption. An input absent from the queue requires an acceptance receipt.
-func deliverQueuedInput(call workerCaller, agentID, inputID string, mode sendDeliveryMode) error {
+//
+// notice reports a preemption that waits for a compaction (see
+// noticeCompactionWait).
+func deliverQueuedInput(call workerCaller, agentID, inputID string, mode sendDeliveryMode, notice func(format string, args ...any)) error {
 	var snapshot *leapmuxv1.AgentInputQueueSnapshot
 	var interruptRequested bool
 	var err error
@@ -864,6 +867,9 @@ func deliverQueuedInput(call workerCaller, agentID, inputID string, mode sendDel
 		item := findQueuedInput(snapshot, inputID)
 		if failure := queuedInputDeliveryFailure(item); failure != nil {
 			return failure
+		}
+		if noticeCompactionWait(notice, agentID, item) {
+			return nil
 		}
 		if item.GetState() == leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED && snapshot.GetActiveTurn() && !interruptRequested {
 			return &heldBackInputError{err: cli.Newf(cli.CodeConflict, "the running turn did not take the message"), agentID: agentID}
@@ -907,6 +913,24 @@ func deliverQueuedInput(call workerCaller, agentID, inputID string, mode sendDel
 	default:
 		return err
 	}
+}
+
+// printerNotice writes a notice of the command. The notice goes to stderr, and a
+// failed write changes no result.
+func printerNotice(inv *cli.Invocation) func(format string, args ...any) {
+	return func(format string, args ...any) { _ = inv.Printer.Notice(format, args...) }
+}
+
+// noticeCompactionWait says why the agent does not read a preempted input yet,
+// when its preemption waits for the end of a compaction. It reports whether the
+// preemption waits. A preemption never interrupts a compaction, so the wait can
+// take as long as a model request, and nothing else in the output explains it.
+func noticeCompactionWait(notice func(format string, args ...any), agentID string, item *leapmuxv1.QueuedAgentInput) bool {
+	if !item.GetPreemptsAfterCompaction() {
+		return false
+	}
+	notice("agent %s compacts its context now; it reads the message next, after the compaction", agentID)
+	return true
 }
 
 func findQueuedInput(queue *leapmuxv1.AgentInputQueueSnapshot, inputID string) *leapmuxv1.QueuedAgentInput {
@@ -1068,7 +1092,7 @@ func (ws *replyWaitSession) sendAndWaitOne(
 	}
 	if delivery != sendDeliveryNormal && ack.GetAcceptedSeq() <= 0 {
 		call := func(method string, in, out proto.Message) error { return ws.ch.CallOnce(ws.ctx, method, in, out) }
-		if err := deliverQueuedInput(call, t.ID, inputID, delivery); err != nil {
+		if err := deliverQueuedInput(call, t.ID, inputID, delivery, printerNotice(s.inv)); err != nil {
 			return agentReplyResult{}, 0, retryStageDuringWait, err
 		}
 	}

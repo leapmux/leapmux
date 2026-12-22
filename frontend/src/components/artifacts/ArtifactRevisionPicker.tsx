@@ -262,7 +262,7 @@ export function ArtifactRevisionPicker(props: {
   const label = (choice: PickerChoice): string => {
     const description = describeChoice(choice)
     return (labelCounts().get(description) ?? 0) > 1
-      ? `${description} · revision ${choice.revisionId}`
+      ? `${description} · version ${choice.revisionId}`
       : description
   }
 
@@ -290,7 +290,7 @@ export function ArtifactRevisionPicker(props: {
     if (!choice) {
       return props.target.kind === 'base'
         ? 'Choose a candidate'
-        : 'Choose a base revision'
+        : 'Choose a base version'
     }
     const latest = head()?.revision
     if (!latest || latest.ref?.revisionId === choice.revisionId)
@@ -323,12 +323,12 @@ export function ArtifactRevisionPicker(props: {
       const latest = response.revisions[0]
       const ref = latest?.revision?.ref
       if (!ref?.revisionId || ref.artifactId !== choice.artifactId)
-        throw new Error('The current base revision is unavailable.')
+        throw new Error('The current base version is unavailable.')
       setHead(latest)
     }
     catch {
       if (!request.signal.aborted)
-        setError('Could not read the current base revision. Choose the base again to retry.')
+        setError('Could not read the current base version. Choose the base again to retry.')
     }
     finally {
       if (!request.signal.aborted)
@@ -388,13 +388,13 @@ export function ArtifactRevisionPicker(props: {
     catch (failure) {
       if (!controller.signal.aborted) {
         if (failure instanceof ChannelError && failure.code === Code.Aborted) {
-          setError('This version already has a successor. Open the latest version and try again.')
+          setError('A newer version exists already. Open the latest version and try again.')
         }
         else if (target.kind === 'select-base') {
-          setError(target.saveErrorMessage ?? 'Could not save the file as a revision.')
+          setError(target.saveErrorMessage ?? 'Could not save the file as a version.')
         }
         else {
-          setError('Could not save the revision. The source message may be unavailable or archived.')
+          setError('Could not save the version. The source message may be unavailable or archived.')
         }
       }
     }
@@ -413,13 +413,13 @@ export function ArtifactRevisionPicker(props: {
     if (target.kind === 'select-base') {
       return target.title
         ? `${target.sourceKindLabel ?? 'File'}: ${target.title}`
-        : 'Choose a base revision in the Artifacts Library.'
+        : 'Choose a base version in the Artifacts Library.'
     }
     return `Candidate: ${target.candidate.title} · message ${target.candidate.seq}`
   }
 
   return (
-    <Dialog title="Save as revision" busy={saving()} onClose={props.close}>
+    <Dialog title="Save as Version" busy={saving()} onClose={props.close}>
       <div class={artifactStack}>
         <p>{targetDescription()}</p>
         <Show
@@ -433,7 +433,7 @@ export function ArtifactRevisionPicker(props: {
                 <Show when={!error()}>
                   <p>
                     {props.target.kind === 'base'
-                      ? 'No other message-backed artifacts of this kind are available to link.'
+                      ? 'No other artifact of this kind that an agent made in a chat is available.'
                       : 'No existing artifacts of this kind were found in the library. Save as a new artifact first.'}
                   </p>
                 </Show>
@@ -455,16 +455,16 @@ export function ArtifactRevisionPicker(props: {
             <SelectMenu
               variant="field"
               data-testid="artifact-revision-picker-menu"
-              ariaLabel="Artifact revisions"
+              ariaLabel="Versions"
               value={selectedId() ?? ''}
               options={menuOptions()}
               filter
-              filterAriaLabel="Filter artifact revisions"
-              filterPlaceholder="Filter revisions…"
+              filterAriaLabel="Filter versions"
+              filterPlaceholder="Filter versions…"
               query={search}
               setQuery={setSearch}
-              emptyLabel="No revisions match."
-              noMatchesLabel="No revisions match."
+              emptyLabel="No versions match."
+              noMatchesLabel="No versions match."
               disabled={saving()}
               onChange={(revId) => {
                 const choice = choices().find(item => item.revisionId === revId)
@@ -494,11 +494,11 @@ export function ArtifactRevisionPicker(props: {
             />
           </Show>
         </Show>
-        <Show when={loadingBase()}><p role="status">Loading the current base revision…</p></Show>
+        <Show when={loadingBase()}><p role="status">Loading the current base version…</p></Show>
         <Show when={error()}><p role="alert">{error()}</p></Show>
         <div class={artifactToolbar}>
           <button type="button" class={artifactActionOutline} disabled={saving()} onClick={() => props.close()}>Cancel</button>
-          <button type="button" class={artifactActionPrimary} disabled={selection() === undefined || baseAddress() === undefined || saving()} onClick={() => void save()}>Save Revision</button>
+          <button type="button" class={artifactActionPrimary} disabled={selection() === undefined || baseAddress() === undefined || saving()} onClick={() => void save()}>Save Version</button>
         </div>
       </div>
     </Dialog>

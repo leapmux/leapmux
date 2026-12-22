@@ -296,15 +296,28 @@ func TestTabCreationCLI_PublishesFilePresentationWithTheEncryptedPayload(t *test
 func TestTabCreationCLI_RejectsAnUnknownPresentationBeforeCalls(t *testing.T) {
 	for _, transport := range tabOpenTransports {
 		t.Run(transport.name, func(t *testing.T) {
-			for _, flag := range []string{"--display-mode", "--view-mode"} {
-				t.Run(flag, func(t *testing.T) {
+			for _, tc := range []struct{ flag, value string }{
+				{"--display-mode", "2"},
+				{"--view-mode", "2"},
+				{"--diff-base", "2"},
+				// The app compares a file with HEAD only. A Git reference must
+				// not reach the Hub, because the Hub stores the presentation.
+				{"--diff-base", "HEAD"},
+				{"--diff-base", "feature/confidential-branch"},
+				{"--diff-base", "head-vs-staged"},
+				{"--diff-base", "unspecified"},
+			} {
+				t.Run(tc.flag+"="+tc.value, func(t *testing.T) {
 					dispatcher := &creationPublicationDispatcher{}
 					hub := &recordingHub{workers: workerRows("worker-A"), layout: newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st}
 					hubFlag := transport.start(t, hub, dispatcher)
-					args := []string{"file", "open", "/private/report.txt", "--workspace", "ws-1", "--worker", "worker-A", "--tile", "root-1", flag, "2", "--first"}
+					args := []string{"file", "open", "/private/report.txt", "--workspace", "ws-1", "--worker", "worker-A", "--tile", "root-1", tc.flag, tc.value, "--first"}
 					o := runControl(t, append(args, testHubArgs(hubFlag)...)...)
 					f := o.requireFailure(t, "usage")
-					assert.Contains(t, f.Message, flag+" must be one of")
+					assert.Contains(t, f.Message, tc.flag+" must be one of")
+					if tc.flag == "--diff-base" {
+						assert.Contains(t, f.Message, "head_vs_working, head_vs_staged")
+					}
 					assert.Empty(t, hub.called())
 					assert.Empty(t, dispatcher.recorded())
 				})
@@ -360,6 +373,50 @@ func TestTabCreationCLI_PreservesPresentationValues(t *testing.T) {
 					assert.Nil(t, presentation.DisplayMode, "an absent flag leaves the register unset")
 				})
 			}
+			for _, diffBase := range append([]string{""}, enumTokens(leapmuxv1.TabFileDiffBase_TAB_FILE_DIFF_BASE_UNSPECIFIED)...) {
+				t.Run("base="+diffBase, func(t *testing.T) {
+					dispatcher := &creationPublicationDispatcher{}
+					hub := &recordingHub{workers: workerRows("worker-A"), layout: newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st}
+					hubFlag := transport.start(t, hub, dispatcher)
+					args := []string{"file", "open", "/private/report.txt", "--workspace", "ws-1", "--worker", "worker-A", "--tile", "root-1", "--first"}
+					args = append(args, testHubArgs(hubFlag)...)
+					if diffBase != "" {
+						args = append(args, "--diff-base", diffBase)
+					}
+					o := runControl(t, args...)
+					require.Len(t, o.lines(), 1, "exactly one envelope: %s", o.Stdout)
+					calls := dispatcher.recorded()
+					require.Len(t, calls, 1)
+					presentation := calls[0].in.(*leapmuxv1.RegisterTabPayloadRequest).GetCreation().GetPresentation()
+					require.NotNil(t, presentation)
+					assert.Equal(t, diffBase, enumToken(presentation.GetFileDiffBase()))
+					assert.Equal(t, diffBase != "", presentation.FileDiffBase != nil)
+					assert.Nil(t, presentation.FileViewMode, "an absent flag leaves the register unset")
+				})
+			}
+		})
+	}
+}
+
+// `file set` refuses an unknown value before any call: a Git reference that a
+// user types as the diff base never leaves the process.
+func TestFileSet_RejectsAnUnknownPresentationBeforeCalls(t *testing.T) {
+	for _, tc := range []struct{ flag, value, tokens string }{
+		{"--display-mode", "nope", "render, source, split"},
+		{"--view-mode", "nope", "working, head, staged, unified_diff, split_diff"},
+		{"--diff-base", "HEAD", "head_vs_working, head_vs_staged"},
+		{"--diff-base", "feature/confidential-branch", "head_vs_working, head_vs_staged"},
+		{"--diff-base", "head-vs-working", "head_vs_working, head_vs_staged"},
+		{"--diff-base", "", "head_vs_working, head_vs_staged"},
+	} {
+		t.Run(tc.flag+"="+tc.value, func(t *testing.T) {
+			hub := &recordingHub{}
+			dispatcher := &creationPublicationDispatcher{}
+			startSpawnIPC(t, hub, dispatcher)
+			f := runControl(t, "file", "set", "file-tab-1111", tc.flag, tc.value).requireFailure(t, cli.CodeUsage)
+			assert.Contains(t, f.Message, tc.flag+" must be one of "+tc.tokens)
+			assert.Empty(t, hub.called())
+			assert.Empty(t, dispatcher.recorded())
 		})
 	}
 }

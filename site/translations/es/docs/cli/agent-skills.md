@@ -1,0 +1,102 @@
+---
+title: "Agent Skills"
+description: "Enseñe a sus agentes de programación a usar LeapMux: dividir una tarea entre varios agentes, pedir una segunda opinión, traspasar trabajo y publicar artifacts."
+type: docs
+weight: 7
+source_blob: 3875c24cb8ed4fc5f9aa7bb2f493e8df8ef5b328
+---
+
+Con las Agent Skills, un agente puede hacer en LeapMux lo que usted hace manualmente: iniciar otros agentes, esperarlos, responder a sus preguntas y combinar su trabajo. Una skill es un archivo de texto con instrucciones que un agente de programación lee cuando las necesita. LeapMux incluye siete.
+
+## Qué puede pedir {#what-you-can-ask-for}
+
+Primero, siga los pasos de [Instalar las skills](#install-the-skills). Después, envíe un mensaje como estos a un agente en LeapMux:
+
+| Objetivo | Mensaje | Qué ocurre |
+| --- | --- | --- |
+| Terminar antes una tarea grande | `/leapmux-delegate Add a rate limit to the login: one agent for src/, one for docs/` | Cada agente recibe su propio worktree y se abre como pestaña hija. Su agente revisa y prueba el resultado combinado. |
+| Obtener una segunda opinión | `/leapmux-review Review the change on this branch against main` | Un agente de otra empresa lee el cambio. Su agente comprueba cada problema señalado. |
+| Decidir una cuestión difícil | `/leapmux-council Why does this test fail only on Linux?` | Varios agentes examinan la cuestión al mismo tiempo. Su agente contrasta las respuestas con el código. |
+| Continuar con otro agente | `/leapmux-handoff --provider codex Finish the tests` | Se abre un agente nuevo con un resumen del trabajo, y su agente se detiene. |
+| Conservar un plan, un informe o una maqueta | `/leapmux-artifacts Write a migration plan` | El resultado se abre como [artifact](/docs/workspace/artifacts/) con versiones. |
+| Aprender o reparar algo en LeapMux | `/leapmux-help Why is my machine offline?` | Su agente lee esta documentación y hace comprobaciones que no cambian nada. |
+
+La séptima skill, `leapmux`, explica el comando `leapmux`. Las demás la usan, y un agente también la lee cuando usted pide otra cosa, como “Abra una terminal e inicie el servidor de desarrollo”.
+
+- Si su agente no reconoce un mensaje que empieza por `/`, use palabras normales: “Use la skill leapmux-delegate para dividir esta tarea”.
+- Los agentes que inicia una skill tienen **Smart permissions** cuando el proveedor de esos agentes ofrece esa opción. La página [Permisos y aprobaciones](/docs/agents/permissions/) la explica.
+- Las skills usan el comando `leapmux`. No funcionan en el `.AppImage` de LeapMux Desktop, que no lo contiene.
+
+Las páginas [Ejecutar agentes en paralelo](/docs/guides/parallel-agents/) y [Obtener una segunda opinión](/docs/guides/second-opinion-review/) muestran ejemplos completos.
+
+## Instalar las skills {#install-the-skills}
+
+Active el interruptor **Coding agents** en **Preferences → Developer Tools** para cada máquina que ejecuta agentes. La página [Configurar las herramientas de desarrollo](/docs/cli/developer-tools/) muestra los pasos y explica cómo reparar o eliminar las skills. Después, inicie un agente nuevo, porque un agente que ya está en ejecución no siempre lee las skills nuevas.
+
+{{< screenshot src="preferences-agent-skills" alt="La página Developer Tools de Preferences, con los interruptores Terminal y Coding agents para una máquina" caption="El interruptor Coding agents instala todas las skills en esta máquina." >}}
+
+### Instalar solo algunas {#install-only-some-of-them}
+
+`leapmux skill install` ofrece más control:
+
+```sh
+# Dos skills, para todos sus proyectos
+leapmux skill install leapmux-review leapmux
+
+# Todas las skills, solo para el repositorio de la carpeta actual
+leapmux skill install --all --scope project
+
+# Todas las skills en otra máquina, con actualizaciones
+leapmux skill install --all --worker name:build-box --auto-sync
+```
+
+LeapMux actualiza las copias de su carpeta personal al iniciarse cuando el interruptor **Coding agents** está activado para la máquina, o cuando usted las instaló con `--worker` y `--auto-sync`. En todos los demás casos, y siempre para un repositorio, vuelva a ejecutar el comando después de actualizar LeapMux. `leapmux skill status` muestra qué copias son antiguas.
+
+### Dónde se instalan las skills {#where-the-skills-go}
+
+| `--target` | Carpeta | Se usa sin `--target` |
+| --- | --- | --- |
+| `agents` | `~/.agents/skills` | Siempre |
+| `claude` | `~/.claude/skills`, o `skills` en `CLAUDE_CONFIG_DIR` | Si `~/.claude` existe |
+| `codex` | `~/.codex/skills` | Si la carpeta existe |
+| `antigravity` | `~/.gemini/config/skills` | Si la carpeta existe |
+| `hermes` | `~/.hermes/skills`, o `skills` en `HERMES_HOME` | Si la carpeta existe |
+| `dir:<path>` | Una carpeta que usted elige, en su propio equipo | Nunca |
+
+Con `--scope project`, las carpetas están en el repositorio, por ejemplo `.agents/skills` y `.claude/skills`. Inclúyalas en un commit para compartir las skills con su equipo de trabajo.
+
+### Instalar sin LeapMux {#install-without-leapmux}
+
+`npx skills add leapmux/leapmux` instala las skills desde el repositorio de GitHub. Allí está la versión más reciente, que puede describir funciones que su LeapMux no tiene.
+
+## Modificar una skill {#change-a-skill}
+
+Puede editar los archivos instalados. LeapMux no sustituye un archivo que usted modificó, por lo que tampoco lo actualiza.
+
+- Para comparar su copia con el original, ejecute `leapmux skill diff leapmux-review`. En la aplicación, abra la fila de la máquina en **Developer Tools** y seleccione **View Diff**.
+- Para volver al original, seleccione **Reset to Bundled** en la aplicación o ejecute `leapmux skill install leapmux-review --force`. La aplicación guarda antes una copia de seguridad del archivo que usted modificó.
+- Para eliminar una skill, ejecute `leapmux skill uninstall leapmux-review`. Añada `--dry-run` para ver antes qué elimina el comando.
+
+## Leer una skill {#read-a-skill}
+
+`leapmux skill show leapmux-review` muestra una skill en un shell. `leapmux guide` muestra la skill `leapmux` o una de sus secciones. También puede leer todas las skills aquí:
+
+| Skill | Más páginas de la skill |
+| --- | --- |
+| [`leapmux`](/skills/leapmux/SKILL.md) | [Worktrees](/skills/leapmux/references/worktree-coordination.md), [comprobaciones del trabajo combinado](/skills/leapmux/references/integration-verification.md), [comandos remotos](/skills/leapmux/references/remote-execution.md), [comandos del navegador](/skills/leapmux/references/browser.md), [detalles de los comandos](/skills/leapmux/references/command-details.md) |
+| [`leapmux-artifacts`](/skills/leapmux-artifacts/SKILL.md) | [Formatos y límites](/skills/leapmux-artifacts/references/artifact-authoring.md) |
+| [`leapmux-delegate`](/skills/leapmux-delegate/SKILL.md) | |
+| [`leapmux-review`](/skills/leapmux-review/SKILL.md) | [Esquemas para una revisión](/skills/leapmux-review/references/review-schemas.md) |
+| [`leapmux-council`](/skills/leapmux-council/SKILL.md) | [Examen cruzado](/skills/leapmux-council/references/cross-examination.md) |
+| [`leapmux-handoff`](/skills/leapmux-handoff/SKILL.md) | |
+| [`leapmux-help`](/skills/leapmux-help/SKILL.md) | |
+
+## Dar esta documentación a un agente {#give-an-agent-these-docs}
+
+Un agente sin las skills puede leer la documentación en formato Markdown. [llms.txt](/llms.txt) enumera todas las páginas y todas las skills.
+
+## Páginas relacionadas {#related}
+
+- [Usar la línea de comandos](/docs/cli/cli-guide/): el comando que usan las skills.
+- [Comandos dentro de una pestaña](/docs/cli/inside-a-tab/): qué puede y qué no puede hacer un agente en una pestaña.
+- [Comandos para las skills](/docs/reference/commands/devtools/): todas las opciones de `leapmux skill`.

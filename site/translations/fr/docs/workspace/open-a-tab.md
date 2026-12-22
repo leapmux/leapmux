@@ -1,0 +1,89 @@
+---
+title: "Ouvrir un onglet"
+description: "Ouvrez un agent, un terminal ou une page web dans un nouvel onglet : launcher, choix du dossier, onglets enfants et brouillons."
+type: docs
+weight: 2
+source_blob: 940720a4d07d07cd7f8d2344e27a0c4c5205d058
+---
+
+Un nouvel agent, un nouveau terminal ou une nouvelle page web démarre dans son propre onglet. Cette page explique comment en ouvrir un, dans quel dossier il démarre et comment placer un onglet auxiliaire sous son parent.
+
+Pour fermer, rouvrir ou déplacer un onglet ouvert, consultez la page [Onglets](/docs/workspace/tabs/).
+
+## Utiliser le launcher {#use-the-launcher}
+
+1. Dans la barre d’onglets d’une tile, cliquez sur **New Agent**, **New Terminal** ou **New Browser**. Le **launcher** s’ouvre dans la tile. Le launcher est le formulaire qui permet de démarrer un onglet.
+2. Remplissez le formulaire.
+3. Cliquez sur le bouton du formulaire, par exemple **Open Terminal**. Le nouvel onglet remplace le formulaire.
+
+Une tile étroite et un téléphone n’ont qu’un bouton **+** à la place des trois boutons. Cliquez dessus, puis choisissez **Agent**, **Terminal** ou **Browser** dans le launcher.
+
+{{< screenshot src="tab-bar-more-menu" alt="Tile étroite avec un seul bouton + et un menu ouvert qui répertorie des agents, des terminaux avec trois shells, Browser, Reopen Closed Tab et deux options Advanced" caption="Une tile étroite avec le bouton + et le menu de la flèche ouvert." >}}
+
+La flèche à côté des boutons ouvre un menu. Choisissez-y un agent ou un shell pour le démarrer immédiatement, dans le dossier de l’onglet actuel.
+
+Le raccourci pour un agent est `⌘N` / `Ctrl+N`, et pour un terminal `⌘T` / `Ctrl+T`. Dans un navigateur web, utilisez les boutons, car la plupart des navigateurs [se réservent ces touches](/docs/preferences/keyboard-shortcuts/#keys-that-a-web-browser-keeps-for-itself).
+
+Pour ouvrir un onglet semblable à un onglet existant, faites un clic droit sur ce dernier et choisissez **New Tab with Same Settings** :
+
+- Pour un agent, LeapMux démarre une nouvelle conversation avec le même agent, le même dossier, le même modèle, le même niveau d’effort et les mêmes autorisations. Pour conserver aussi la conversation, utilisez [**Fork Agent…**](/docs/agents/restart-and-fork/).
+- Pour un terminal, LeapMux démarre le même shell dans le même dossier. Il n’exécute pas de nouveau la première commande.
+
+### Le dossier d’un nouvel onglet {#the-folder-of-a-new-tab}
+
+L’endroit depuis lequel vous ouvrez un onglet détermine sa machine et son dossier :
+
+| Où vous ouvrez l’onglet | Où il démarre |
+| --- | --- |
+| La barre d’onglets, ou un raccourci comme `⌘N` / `Ctrl+N` | Dans le dossier de l’onglet actuel de cette tile |
+| Le menu d’un onglet | Dans le dossier de cet onglet |
+| Le menu d’un checkout dans la barre latérale gauche | Dans le dossier racine du checkout |
+| Le menu d’un dossier | Dans ce dossier |
+| Une tile vide, ou un onglet sans dossier, comme **Usage** | Dans le dossier que vous avez choisi en dernier dans le launcher sur cette machine |
+
+Un terminal ouvert depuis le menu d’un dossier démarre son shell dans ce dossier, mais l’onglet lui-même conserve le dossier de l’onglet depuis lequel vous l’avez ouvert. Par conséquent, **New Agent** depuis ce terminal démarre dans le dossier de l’onglet, et non dans celui du shell.
+
+Le launcher affiche le dossier : vous pouvez donc en choisir un autre avant le démarrage. Lorsque l’onglet actuel se trouve dans un worktree, le nouvel onglet démarre dans le même worktree avec **Use Current State**.
+
+Lorsque le dossier de l’onglet actuel n’existe plus, le launcher affiche le dossier que vous avez choisi en dernier sur cette machine. Lorsque la machine est hors ligne, le launcher sélectionne une machine en ligne et affiche le dossier que vous y avez choisi en dernier. Si vous n’avez encore choisi aucun dossier, il affiche votre dossier personnel.
+
+LeapMux ne mémorise que les dossiers que vous choisissez dans le launcher. Un onglet qui démarre dans le dossier d’un autre onglet ne modifie pas le dossier mémorisé.
+
+## Ouvrir un onglet enfant {#open-a-child-tab}
+
+Un onglet enfant est un onglet que la barre latérale affiche sous son parent. Utilisez-le pour un auxiliaire d’une tâche plus longue, comme un agent de relecture ou une exécution de tests. Un onglet enfant peut utiliser une autre machine, un autre dépôt ou une autre branche que son parent.
+
+1. Faites un clic droit sur l’onglet d’un agent ou d’un terminal. Sur un écran tactile, maintenez le doigt dessus.
+2. Choisissez **New Child Tab…**.
+3. Dans le launcher, choisissez **Agent**, **Terminal** ou **File**, et ouvrez l’onglet.
+
+Pour changer le groupe d’un onglet ouvert, utilisez le même menu :
+
+- **Make Child Tab…** place l’onglet sous un parent. Vous pouvez aussi faire glisser l’onglet, dans la barre latérale, sur un agent ou un terminal.
+- **Change Tab Parent…** sélectionne un autre parent.
+- **Move to Top Level** retire l’onglet de son parent.
+
+Seul un agent ou un terminal peut être un parent. Un agent enfant n’émet aucun son de fin de tour. Ses demandes et ses erreurs apparaissent tout de même dans la [liste des nouveautés](/docs/workspace/workspaces/#see-which-tabs-need-you). Lorsque vous déplacez un onglet enfant vers un autre workspace sans son parent, il devient un onglet de premier niveau.
+
+Lorsque vous fermez un parent, LeapMux ferme aussi tous ses onglets enfants. La boîte de dialogue **Close Tabs** les répertorie au préalable, avec le travail qui s’arrête. Pour garder un onglet enfant ouvert, déplacez-le au premier niveau avant de fermer le parent.
+
+## Brouillons {#drafts}
+
+Un brouillon est un onglet que vous n’avez pas encore démarré. Lorsque vous écrivez dans le launcher et passez à un autre onglet, LeapMux conserve le brouillon dans la barre d’onglets. Un point signale un brouillon modifié.
+
+- Les brouillons restent dans ce navigateur pendant 30 jours au maximum, même après un rechargement. Les autres appareils ne les affichent pas.
+- Un fichier que vous avez joint à un brouillon n’est pas conservé après un rechargement.
+- Si vous avez écrit un texte pour un agent et que vous ouvrez ensuite un terminal, LeapMux conserve le texte inutilisé sous forme de brouillon fermé. Cliquez sur **Restore** dans le message, ou utilisez [**Reopen Closed Tab**](/docs/workspace/tabs/#reopen-a-closed-tab).
+- `Esc` ferme le brouillon. **Undo** et **Reopen Closed Tab** rétablissent un brouillon modifié.
+
+Si vous fermez une tile contenant des brouillons que vous avez modifiés, LeapMux vous demande qu’en faire. Choisissez **Move Drafts to Surviving Tile** pour les conserver.
+
+## Si LeapMux n’a pas confirmé l’ouverture d’un onglet {#if-leapmux-did-not-confirm-that-a-tab-opened}
+
+La connexion peut échouer pendant l’ouverture d’un onglet. L’agent ou le shell peut alors être en cours d’exécution même si vous ne voyez aucun onglet : ne le démarrez donc pas une seconde fois. Ouvrez le launcher, repérez **Pending launches** et cliquez sur **Retry Same Launch**. LeapMux demande le résultat du premier lancement, et n’envoie pas de nouveau votre message ou votre commande.
+
+## Pages associées {#related}
+
+- [Démarrer un agent](/docs/agents/start-an-agent/) : les champs du launcher pour un agent.
+- [Onglets](/docs/workspace/tabs/) : passez d’un onglet à l’autre, et fermez, rouvrez ou déplacez-les.
+- [Commandes des workspaces et des onglets](/docs/reference/commands/workspaces-and-tabs/) : ouvrez un onglet depuis un script.

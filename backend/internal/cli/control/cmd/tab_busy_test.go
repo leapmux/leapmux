@@ -157,7 +157,10 @@ func TestRunTabClose_LastTabPromptWinsOverTheBusyGate(t *testing.T) {
 
 	env := o.envelope(t)
 	assert.Equal(t, "usage", env.Error["code"])
-	assert.Equal(t, []any{"pass --worktree=keep|push|discard to say what happens to it"}, env.Error["hints"])
+	assert.Equal(t, []any{
+		"pass --worktree=keep|push|discard to say what happens to it",
+		"--worktree discard deletes the worktree and its branch",
+	}, env.Error["hints"])
 	assert.NotContains(t, disp.called(), leapmuxv1connect.WorkerTerminalServiceInspectTerminalProcessesProcedure,
 		"the busy probe must not even run when the worktree gate fires")
 }

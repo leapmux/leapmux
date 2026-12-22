@@ -14,7 +14,7 @@ document.documentElement.setAttribute('data-theme', params.get('theme') === 'dar
   : 'light')
 render(() => (
   <main class={styles.panel} style={{ 'padding': 'var(--space-6)', 'max-width': '46rem', 'margin': 'auto' }}>
-    <h2>Developer tools</h2>
+    <h2>Developer Tools</h2>
     <p class={styles.subtitle}>{DEVTOOLS_HELP}</p>
     <DevtoolsControl />
   </main>

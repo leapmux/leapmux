@@ -453,12 +453,17 @@ func (svc *Service) handleRemoveGitWorktree(_ context.Context, _ channel.Caller,
 		return
 	}
 
+	// A detached HEAD has no branch to keep, so its commits go also with
+	// keep_branch.
+	keepsCommits := func(info *gitPathInfo) bool { return r.GetKeepBranch() && info.BranchName != "" }
+
 	// Run the read-only containment walk and removal policy check before
 	// taking the repository-wide index lock so large working trees do not block
 	// concurrent Git operations across sibling worktrees.
 	policy, policyErr := svc.evaluateLiveWorktreeRemovalPolicy(ctx, info, policyEvalOptions{
 		hardBlocksOnly:    r.GetForce(),
 		needStatusDetails: false,
+		skipCommitLoss:    keepsCommits(info),
 	})
 	if policyErr != nil {
 		sendInternalError(sender, policyErr.Error())
@@ -469,18 +474,19 @@ func (svc *Service) handleRemoveGitWorktree(_ context.Context, _ channel.Caller,
 		return
 	}
 	if !r.GetForce() && len(policy.forceReasons) > 0 {
-		sendFailedPrecondition(sender, fmt.Sprintf("%s. Pass --force to remove it anyway", formatForceRemovalRequired(policy.forceReasons)))
+		sendForceRequired(sender, worktreeRemoveForceMessage(policy.forceReasons))
 		return
 	}
 
 	var (
 		preconditionErr error
 		internalErr     error
-		branchCleanup   *leapmuxv1.WorktreeBranchCleanup
+		forceReasons    []worktreeForceReason
+		response        leapmuxv1.RemoveGitWorktreeResponse
 	)
-	// The live identity/lock re-check, merge check, removal, and branch
-	// deletion run under one index lock, so the state verified here is the
-	// state removed.
+	// The live identity/lock re-check, the count of lost commits, the removal,
+	// and the branch deletion run under one index lock, so the state verified
+	// here is the state removed.
 	_ = svc.withGitIndexLock(info.CommonDir, func() error {
 		liveInfo, probeErr := queryGitPathInfo(ctx, info.TopLevel)
 		if probeErr != nil {
@@ -503,18 +509,15 @@ func (svc *Service) handleRemoveGitWorktree(_ context.Context, _ channel.Caller,
 			preconditionErr = errors.New(lockReason)
 			return nil
 		}
-		// Through the common directory, HEAD is the main checkout's HEAD. Inside
-		// the linked worktree, HEAD would be the branch itself, and every branch
-		// would read as merged.
 		repository := gitutil.Repository{GitDir: liveInfo.CommonDir}
-		if !r.GetKeepBranch() && !r.GetForce() && liveInfo.BranchName != "" && liveInfo.HeadSHA != "" {
-			target, merged, mergeErr := branchMergeTarget(ctx, repository, liveInfo.BranchName, liveInfo.HeadSHA)
-			if mergeErr != nil {
-				internalErr = mergeErr
+		if !r.GetForce() && !keepsCommits(liveInfo) {
+			loss, lossErr := readCommitLoss(ctx, repository, liveInfo.BranchName, liveInfo.HeadSHA)
+			if lossErr != nil {
+				internalErr = lossErr
 				return nil
 			}
-			if !merged {
-				preconditionErr = fmt.Errorf("the branch %q has commits that are not merged into %s. Keep the branch, or force the removal to delete it", liveInfo.BranchName, target)
+			if loss != nil {
+				forceReasons = []worktreeForceReason{{kind: worktreeForceReasonCommitLoss, loss: *loss}}
 				return nil
 			}
 		}
@@ -549,11 +552,17 @@ func (svc *Service) handleRemoveGitWorktree(_ context.Context, _ channel.Caller,
 
 		// The deletion uses the commit that the removal read, so a branch that
 		// moved stays. A kept branch is reported, not a failed RPC.
-		if !r.GetKeepBranch() && liveInfo.BranchName != "" {
-			branchCleanup = deleteRemovedWorktreeBranch(ctx, repository, liveInfo.BranchName, liveInfo.HeadSHA)
+		if liveInfo.BranchName == "" {
+			response.DetachedHeadCommit = liveInfo.HeadSHA
+		} else if !r.GetKeepBranch() {
+			response.BranchCleanup = deleteRemovedWorktreeBranch(ctx, repository, liveInfo.BranchName, liveInfo.HeadSHA)
 		}
 		return nil
 	})
+	if len(forceReasons) > 0 {
+		sendForceRequired(sender, worktreeRemoveForceMessage(forceReasons))
+		return
+	}
 	if preconditionErr != nil {
 		sendFailedPrecondition(sender, preconditionErr.Error())
 		return
@@ -568,7 +577,22 @@ func (svc *Service) handleRemoveGitWorktree(_ context.Context, _ channel.Caller,
 		// the surviving repository root (refreshing its worktree status).
 		svc.GitRepos.TriggerDirs([]string{dirPath, info.RepoRoot})
 	}
-	sendProtoResponse(sender, &leapmuxv1.RemoveGitWorktreeResponse{BranchCleanup: branchCleanup})
+	sendProtoResponse(sender, &response)
+}
+
+// worktreeRemoveForceMessage refuses `worktree remove` for reasons, and states
+// the flags that allow it.
+func worktreeRemoveForceMessage(reasons []worktreeForceReason) string {
+	message := formatForceRemovalRequired(reasons) + ". Pass --force to remove it anyway"
+	loss := commitLossIn(reasons)
+	switch {
+	case loss == nil || loss.branch == "":
+		return message
+	case len(reasons) == 1:
+		return message + ", or --keep-branch to keep the branch"
+	default:
+		return message + ". Add --keep-branch to keep the branch"
+	}
 }
 
 type worktreeTabUsage struct {

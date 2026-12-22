@@ -54,7 +54,7 @@ test.describe('Theme picker', () => {
       await expectHover(newTab)
       await newTab.click()
       await expectHover(page.locator('[data-testid="launcher-more-options-trigger"]:visible'))
-      await page.getByRole('button', { name: 'Close local draft' }).click()
+      await page.getByRole('button', { name: 'Close Local Draft' }).click()
     }
   })
 

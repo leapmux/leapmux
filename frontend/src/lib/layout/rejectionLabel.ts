@@ -19,7 +19,7 @@ export function layoutRejectionLabel(reason: unknown, fallback = 'The Hub reject
       case LayoutCommandRejectionReason.NOT_FOUND:
         return 'The target tab or tile no longer exists.'
       case LayoutCommandRejectionReason.ROOT_NODE_PROTECTED:
-        return 'The workspace root tile cannot be closed.'
+        return 'You cannot close the last tile of the workspace.'
       case LayoutCommandRejectionReason.TAB_PLACEMENT_INVALID:
         return 'The target tile is no longer valid.'
       case LayoutCommandRejectionReason.VALUE_DOMAIN:
@@ -31,7 +31,7 @@ export function layoutRejectionLabel(reason: unknown, fallback = 'The Hub reject
       case LayoutCommandRejectionReason.TAB_SUBTREE_CHANGED:
         return 'The tab hierarchy changed before this action could finish. Try again.'
       case LayoutCommandRejectionReason.IDEMPOTENCY_CONFLICT:
-        return 'A conflicting layout request used the same key.'
+        return 'The Hub refused this layout change. Try again.'
       case LayoutCommandRejectionReason.WORKSPACE_ARCHIVED:
         return 'This workspace is archived and cannot be modified.'
       case LayoutCommandRejectionReason.FLOATING_MOVE_WITH_DESCENDANTS:

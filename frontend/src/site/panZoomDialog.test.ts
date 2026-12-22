@@ -207,23 +207,23 @@ describe('createPanZoomDialog', () => {
       },
       {
         button: els.zoomOutBtn,
-        label: 'Zoom out',
+        label: 'Zoom Out',
         expectedHtml: parseNormalizedHtml(MERMAID_CARD_ICONS.zoomOut),
       },
       {
         button: els.zoomInBtn,
-        label: 'Zoom in',
+        label: 'Zoom In',
         expectedHtml: parseNormalizedHtml(MERMAID_CARD_ICONS.zoomIn),
       },
       {
         button: els.fitBtn,
-        label: 'Fit to view',
+        label: 'Fit to View',
         expectedHtml: parseNormalizedHtml(MERMAID_CARD_ICONS.fit),
       },
-      { button: els.actualBtn, label: 'Actual size (100%)', expectedHtml: '100%' },
+      { button: els.actualBtn, label: 'Actual Size (100%)', expectedHtml: '100%' },
       {
         button: els.copyBtn,
-        label: 'Copy source',
+        label: 'Copy Source',
         expectedHtml: parseNormalizedHtml(MERMAID_CARD_ICONS.copy),
       },
       {

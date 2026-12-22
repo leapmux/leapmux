@@ -668,7 +668,7 @@ test.describe('SSH hosts (UI and CLI)', () => {
         json: { code: 'not_found', message: 'Missing test registration' },
       })
     })
-    const dialog = page.getByRole('dialog', { name: 'Reset SSH worker registration?', exact: true })
+    const dialog = page.getByRole('dialog', { name: 'Reset SSH Worker registration?', exact: true })
     const review = async () => {
       await force()
       await expect(dialog).toBeVisible()
@@ -801,12 +801,12 @@ test.describe('SSH hosts (UI and CLI)', () => {
     })
   })
 
-  test('opens Connect SSH host from Register worker dialog and edits display name via context menu', async ({ page, server }) => {
+  test('opens Connect SSH Host from the Register Worker dialog and edits display name via context menu', async ({ page, server }) => {
     const workersSection = await openWorkersSidebar(page, server.adminToken)
 
-    // Open Register worker dialog and follow the SSH shortcut link.
+    // Open Register Worker dialog and follow the SSH shortcut link.
     await page.locator('[data-testid="sidebar-register-worker"]:visible').first().click()
-    const regDialog = page.getByRole('dialog', { name: 'Register worker' })
+    const regDialog = page.getByRole('dialog', { name: 'Register Worker' })
     await expect(regDialog).toBeVisible()
     await regDialog.getByTestId('register-worker-connect-ssh').click()
     await expect(regDialog).toHaveCount(0)
@@ -858,7 +858,7 @@ test.describe('SSH hosts (UI and CLI)', () => {
     const primaryHostId = await primaryRow.getAttribute('data-ssh-host-id')
     expect(primaryHostId).toBeTruthy()
 
-    // Save a second SSH host without connecting so WorkerSelector renders SAVED SSH HOSTS.
+    // Save a second SSH host without connecting so WorkerSelector renders Saved SSH Hosts.
     await page.locator('[data-testid="sidebar-connect-ssh"]:visible').first().click()
     const saveOnlyDialog = page.getByTestId('ssh-host-dialog')
     await expect(saveOnlyDialog).toBeVisible()
@@ -883,11 +883,11 @@ test.describe('SSH hosts (UI and CLI)', () => {
     await openMenu(wsDialog, 'worker-select-menu')
     const menu = wsDialog.getByTestId('worker-select-menu')
     await expect(menu).toContainText('SSH Primary')
-    await expect(menu).toContainText('SAVED SSH HOSTS')
+    await expect(menu).toContainText('Saved SSH Hosts')
     await expect(menu).toContainText('SSH Staging')
-    await expect(menu).toContainText('+ Connect SSH host...')
+    await expect(menu).toContainText('+ Connect SSH Host…')
 
-    // Click the offline SAVED SSH HOSTS entry to connect inline and auto-select it.
+    // Click the offline Saved SSH Hosts entry to connect inline and auto-select it.
     await menu.getByTestId(
       `loading-menu-option-__ssh_connect__:${encodeURIComponent(server.workerId)}:${encodeURIComponent(stagingHostId!)}`,
     ).first().click()
@@ -1409,7 +1409,7 @@ const zeroGatewayTest = devServerTest<ZeroGatewayHubHandle>(async (use) => {
 })
 
 zeroGatewayTest.describe('SSH hosts (zero gateways)', () => {
-  zeroGatewayTest('shows tailored browser setup, swaps to Register worker, and shrinks New workspace when zero workers are online', async ({ page, server }) => {
+  zeroGatewayTest('shows tailored browser setup, swaps to Register Worker, and shrinks New Workspace when zero workers are online', async ({ page, server }) => {
     await openWorkersSidebar(page, server.adminToken)
 
     // Empty Workers sidebar offers labeled dialog-opening actions.
@@ -1432,10 +1432,10 @@ zeroGatewayTest.describe('SSH hosts (zero gateways)', () => {
     await expect(dialog.getByTestId('ssh-cli-auth-command')).toContainText('leapmux auth login --hub')
     await expect(dialog.getByTestId('ssh-cli-bridge-command')).toContainText('leapmux ssh bridge <host>')
 
-    // Clicking "Register a Worker…" swaps cleanly to Register worker (single modal).
+    // Clicking "Register a Worker…" swaps cleanly to Register Worker (single modal).
     await dialog.getByTestId('worker-setup-register-worker').click()
     await expect(dialog).toHaveCount(0)
-    const registerDialog = page.locator('dialog[aria-label="Register worker"]')
+    const registerDialog = page.locator('dialog[aria-label="Register Worker"]')
     await expect(registerDialog).toBeVisible()
     await expect(registerDialog.getByTestId('registration-command')).toBeVisible()
     await expect(registerDialog.getByTestId('register-worker-connect-ssh')).toHaveCount(0)
@@ -1453,7 +1453,7 @@ zeroGatewayTest.describe('SSH hosts (zero gateways)', () => {
     expect(wsBox!.width).toBeLessThanOrEqual(700)
   })
 
-  zeroGatewayTest('offers inline local Worker activation in Desktop Distributed mode across SSH, Register, and New workspace dialogs', async ({ page, server }) => {
+  zeroGatewayTest('offers inline local Worker activation in Desktop Distributed mode across SSH, Register, and New Workspace dialogs', async ({ page, server }) => {
     await installDesktopBridgeMock(page)
     await page.addInitScript(({ localWorkerEvent }) => {
       const win = window as unknown as {
@@ -1556,11 +1556,11 @@ zeroGatewayTest.describe('SSH hosts (zero gateways)', () => {
 
     // Register worker shows the Option 2A inline "Use this computer instead?" offer and keeps the SSH shortcut.
     await page.locator('[data-testid="sidebar-register-worker"]:visible').first().click()
-    const registerDialog = page.locator('dialog[aria-label="Register worker"]')
+    const registerDialog = page.locator('dialog[aria-label="Register Worker"]')
     await expect(registerDialog.getByTestId('register-worker-local-offer')).toContainText('Use this computer instead?')
     await expect(registerDialog.getByTestId('register-worker-connect-ssh')).toBeVisible()
 
-    // Jump into Connect SSH host, inspect explicit consent card, and enable local Worker inline.
+    // Jump into Connect SSH Host, inspect explicit consent card, and enable local Worker inline.
     await registerDialog.getByTestId('register-worker-connect-ssh').click()
     const sshDialog = page.getByTestId('ssh-host-dialog')
     await expect(sshDialog).toBeVisible()
@@ -1568,7 +1568,7 @@ zeroGatewayTest.describe('SSH hosts (zero gateways)', () => {
     await expect(sshDialog.getByTestId('ssh-host-open-desktop-settings')).toBeVisible()
 
     await sshDialog.getByTestId('worker-setup-enable-local').click()
-    await expect(sshDialog.getByTestId('local-worker-setup-starting')).toContainText('Starting local Worker...')
+    await expect(sshDialog.getByTestId('local-worker-setup-starting')).toContainText('Starting local Worker…')
     const calls = await page.evaluate(() => (
       window as unknown as { __desktopZeroWorkerHarness: { setEnabledCalls: boolean[] } }
     ).__desktopZeroWorkerHarness.setEnabledCalls)
@@ -1577,12 +1577,12 @@ zeroGatewayTest.describe('SSH hosts (zero gateways)', () => {
     await expect(sshDialog).toHaveCount(0)
 
     // Empty Workers sidebar reflects the starting local Worker state.
-    await expect(page.locator('[data-testid="worker-list-local-starting"]:visible').first()).toContainText('Starting local Worker...')
+    await expect(page.locator('[data-testid="worker-list-local-starting"]:visible').first()).toContainText('Starting local Worker…')
 
     // The compact setup panel shows the same local Worker progress without excessive padding.
     await createEmptyWorkspaceViaUI(page)
     const wsDialog = visibleLauncher(page).getByTestId('worker-launch-panel')
-    await expect(wsDialog.getByTestId('local-worker-setup-starting')).toContainText('Starting local Worker...')
+    await expect(wsDialog.getByTestId('local-worker-setup-starting')).toContainText('Starting local Worker…')
     const wsBox = await wsDialog.boundingBox()
     expect(wsBox).not.toBeNull()
     expect(wsBox!.height).toBeLessThan(550)
@@ -1603,7 +1603,7 @@ async function openDesktopSoloWorkersSidebar(
   return workersSection
 }
 
-/** Open Connect SSH host, pick a discovered alias, and fill its display name. */
+/** Open Connect SSH Host, pick a discovered alias, and fill its display name. */
 async function openCreateSshHostDialog(page: Page, alias: string, displayName: string): Promise<Locator> {
   await page.locator('[data-testid="sidebar-connect-ssh"]:visible').first().click()
   const dialog = page.getByTestId('ssh-host-dialog')
@@ -1668,7 +1668,7 @@ base.describe('SSH interactive authentication (Desktop Solo sidecar)', () => {
       // so the subsequent disconnect/reconnect flow exercises silent session-vault reuse.
       const authDialog = page.getByTestId('ssh-auth-dialog')
       await expect(authDialog).toBeVisible()
-      await expect(authDialog.getByRole('heading', { name: 'Unlock SSH key' })).toBeVisible()
+      await expect(authDialog.getByRole('heading', { name: 'Unlock SSH Key' })).toBeVisible()
       await expect(authDialog.getByRole('radio', { name: 'Use once' })).toHaveAttribute('aria-checked', 'true')
       await authDialog.getByRole('radio', { name: 'Until LeapMux quits' }).click()
       await expect(authDialog.getByRole('radio', { name: 'Until LeapMux quits' })).toHaveAttribute('aria-checked', 'true')
@@ -1805,7 +1805,7 @@ base.describe('SSH interactive authentication (Desktop Solo sidecar)', () => {
     }
   })
 
-  base('surfaces Sign-in required without stealing focus on unattended reconnect and reconnects on Sign in click', async ({ page }) => {
+  base('surfaces Sign-in required without stealing focus on unattended reconnect and reconnects on Sign In click', async ({ page }) => {
     const passphrase = 'unattended-reconnect-pass'
     const fixture = await startDesktopSidecarFixture({
       ssh: {

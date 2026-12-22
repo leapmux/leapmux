@@ -221,6 +221,9 @@ export function extractTipsFromMarkdown(markdown, relPosixPath, baseUrl = SITE_B
     const outsideCode = text.replace(CODE_SPAN_RE, '').replace(VALID_SHORTCUT_TOKEN_RE, '')
     if (outsideCode.includes('[[') || outsideCode.includes(']]'))
       throw new Error(`${relPosixPath}:${openLine}: invalid shortcut token in tip-of-the-day`)
+    // The app renders the code spans and the shortcuts of a tip, and no other Markdown.
+    if (/\*\*|\]\(/.test(text.replace(CODE_SPAN_RE, '')))
+      throw new Error(`${relPosixPath}:${openLine}: tip-of-the-day renders no bold text and no link`)
     const anchor = explicitAnchor || currentAnchor
     const url = anchor
       ? `${baseUrl}${route}#${anchor}`

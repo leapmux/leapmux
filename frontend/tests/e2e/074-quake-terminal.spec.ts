@@ -68,7 +68,7 @@ test('applies the device font size to an open Quake terminal', async ({ page, le
   await expect(tabById(page, agentId)).toBeVisible()
   const dialog = page.getByRole('dialog', { name: 'Preferences' })
   await openPreferencesDialog(page, 'terminal')
-  await dialog.getByRole('radio', { name: 'Canvas', exact: true }).click()
+  await dialog.getByRole('radio', { name: 'DOM', exact: true }).click()
   await dialog.getByLabel('Close').click()
   await expect(dialog).toBeHidden()
 
@@ -294,7 +294,7 @@ for (const focusTarget of ['composer', 'Hide button'] as const) {
       await expect(editor).toContainText('focus stayed here')
     }
     else {
-      await expect(panel(page).getByRole('button', { name: 'Hide the quake terminal' })).toBeFocused()
+      await expect(panel(page).getByRole('button', { name: 'Hide the Quake Terminal' })).toBeFocused()
     }
   })
 }

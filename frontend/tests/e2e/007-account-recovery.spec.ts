@@ -54,8 +54,8 @@ test.describe('Account recovery', () => {
 
       await page.goto(`/recover-account/complete?token=${encodeURIComponent(token)}`)
       const newPassword = 'newpass123'
-      await page.getByLabel('New Password').fill(newPassword)
-      await page.getByLabel('Confirm Password').fill(newPassword)
+      await page.getByLabel('New password').fill(newPassword)
+      await page.getByLabel('Confirm password').fill(newPassword)
       await solveCaptchaViaUI(page)
       await page.getByRole('button', { name: 'Set New Password' }).click()
       await expect(page.getByRole('button', { name: 'Sign In' })).toBeVisible()
@@ -115,7 +115,7 @@ test.describe('Account recovery', () => {
 
       await page.goto(`/recover-account/complete?token=${encodeURIComponent(token)}`)
       await page.getByRole('radio', { name: 'Passkey' }).click()
-      await expect(page.getByLabel('New Password')).not.toBeVisible()
+      await expect(page.getByLabel('New password')).not.toBeVisible()
       await solveCaptchaViaUI(page)
       await page.getByRole('button', { name: 'Recover with Passkey' }).click()
       await expect(page.getByRole('button', { name: 'Sign In' })).toBeVisible()

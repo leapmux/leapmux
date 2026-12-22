@@ -2,21 +2,17 @@
 {{- $providerCount := len $providers -}}
 {{- $sectionLabels := partial "section-label.html" (dict "mode" "map") -}}
 {{- $popularSpecs := slice
-  (dict "path" "/docs/getting-started/quick-start" "title" "Quick Start" "subtitle" "Install LeapMux and run your first parallel agent session")
-  (dict "path" "/docs/reference/supported-agents" "title" "Supported Agents & Feature Matrix" "subtitle" (printf "Compare all %d coding agent providers across capabilities" $providerCount))
-  (dict "path" "/docs/using/worktrees-and-branches" "title" "Git Worktrees & Branches" "subtitle" "Isolate parallel agents in linked worktrees with safe cleanup")
-  (dict "path" "/docs/recipes/remote-devbox" "title" "Connect a Remote Devbox Behind NAT" "subtitle" "Outbound WebSockets with zero inbound ports open")
-  (dict "path" "/docs/using/cli-guide" "title" "CLI Guide & Automation" "subtitle" "Drive agents with --wait, --output-schema, and events checkpoints")
-  (dict "path" "/docs/admin/security-and-auth" "title" "Security & Authentication" "subtitle" "Hybrid post-quantum end-to-end encryption (E2EE), passkeys, OAuth, and step-up")
-  (dict "path" "/docs/admin/reverse-proxy" "title" "Reverse Proxy Configurations" "subtitle" "Production nginx, Caddy, Traefik, HAProxy, and Apache configs")
+  (dict "path" "/docs/getting-started/quick-start" "title" (partial "t.html" "Quick Start") "subtitle" (partial "t.html" "Install LeapMux and run two agents side by side"))
+  (dict "path" "/docs/machines/keep-agents-running" "title" (partial "t.html" "What Stops and What Keeps Running") "subtitle" (partial "t.html" "Close a tab, quit the app, or let the computer sleep"))
+  (dict "path" "/docs/agents/permissions" "title" (partial "t.html" "Permissions and Approvals") "subtitle" (partial "t.html" "Why an agent asks, and how to make it ask less"))
+  (dict "path" "/docs/workspace/worktrees-and-branches" "title" (partial "t.html" "Worktrees and Branches") "subtitle" (partial "t.html" "Give each agent its own copy of the repository"))
+  (dict "path" "/docs/machines/phone-and-other-devices" "title" (partial "t.html" "Use a Phone or Another Computer") "subtitle" (partial "t.html" "Reach your agents from another device"))
+  (dict "path" "/docs/reference/agent-feature-matrix" "title" (partial "t.html" "Agent Feature Matrix") "subtitle" (partial "t.html" (dict "text" "Compare the features of all {count} coding agents" "values" (dict "count" $providerCount))))
+  (dict "path" "/docs/troubleshooting" "title" (partial "t.html" "Troubleshooting") "subtitle" (partial "t.html" "Find the cause from what you see"))
 -}}
 {{- $popularItems := slice -}}
 {{- range $popularSpecs -}}
-  {{- $p := site.GetPage .path -}}
-  {{- if not $p -}}
-    {{- errorf "pagefind-search.js: popular search target %q not found" .path -}}
-  {{- end -}}
-  {{- $popularItems = $popularItems | append (dict "title" .title "subtitle" .subtitle "route" $p.RelPermalink) -}}
+  {{- $popularItems = $popularItems | append (dict "title" .title "subtitle" .subtitle "route" (partial "page-url.html" .path)) -}}
 {{- end -}}
 // Pagefind search adapter for Hextra's native search command palette.
 // Implements `window.hextraSearch` so Hextra's search-dialog.js owns keyboard
@@ -29,6 +25,8 @@
   const DEBOUNCE_MS = 120;
 
   const POPULAR_SEARCHES = {{ $popularItems | jsonify | safeJS }};
+  // The first part of each path in this language, or '' for English.
+  const LANGUAGE = '{{ strings.TrimPrefix "/" site.LanguagePrefix }}';
   const SECTION_LABELS = Object.assign(Object.create(null), {{ $sectionLabels | jsonify | safeJS }});
 
   const SYNONYMS = Object.assign(Object.create(null), {
@@ -77,6 +75,7 @@
   function breadcrumbsFromUrl(url) {
     const clean = url.replace(/^https?:\/\/[^/]+/, '').split('#')[0].replace(/^\/|\/$/g, '');
     const parts = clean.split('/').filter(Boolean);
+    if (parts[0] === LANGUAGE) parts.shift();
     if (parts.length <= 1) return [];
     return parts
       .slice(0, -1)
@@ -219,7 +218,7 @@
         const headingLi = document.createElement('li');
         headingLi.setAttribute('role', 'presentation');
         headingLi.className = 'lm-search-popular-heading';
-        headingLi.textContent = 'Popular searches';
+        headingLi.textContent = {{ partial "t.html" "Popular searches" | jsonify | safeJS }};
         resultsEl.appendChild(headingLi);
 
         POPULAR_SEARCHES.forEach((item, idx) => {

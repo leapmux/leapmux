@@ -20,8 +20,7 @@ import { launchExternalApp, loadExternalApps, resolvePreferredExternalApp } from
 import { refreshDialogFileTree, refreshFileTree, toggleHiddenFiles } from '~/lib/fileTreeOps'
 import { registerCommand } from '~/lib/shortcuts/commands'
 import { getContext, registerLazyContext, setContext, unregisterLazyContext } from '~/lib/shortcuts/context'
-import { WORKSPACE_KEYBINDINGS } from '~/lib/shortcuts/defaults'
-import { activateBindings, mergeKeybindings, unbindAll } from '~/lib/shortcuts/keybindings'
+import { activateBindings, slotKeybindings, unbindAll } from '~/lib/shortcuts/keybindings'
 import { syncMacMenuAccelerator } from '~/lib/shortcuts/tauriAccelerator'
 import { isTypingContext } from '~/lib/textInputBehavior'
 import { NO_WORKSPACE_TILE_ID } from '~/stores/draftTabs.store'
@@ -503,8 +502,7 @@ export function useShortcuts(props: UseShortcutsProps): void {
   })
 
   createEffect(() => {
-    const overrides = customKeybindings()
-    const merged = mergeKeybindings(WORKSPACE_KEYBINDINGS, overrides)
+    const merged = slotKeybindings('workspace', customKeybindings())
     activateBindings(merged, 'workspace')
     syncMacMenuAccelerator(SHOW_PREFERENCES_MENU_ID, 'app.openPreferences', merged)
   })

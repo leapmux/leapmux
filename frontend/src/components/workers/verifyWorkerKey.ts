@@ -6,14 +6,14 @@ import { KeyPinMissingReviewError, KeyPinPresentFirstContactError, KeyPinRejecte
 
 export class WorkerKeyPinMissingError extends Error {
   constructor(options?: ErrorOptions) {
-    super('The Worker has no stored key. Start a deliberate first-contact review.', options)
+    super('This device has no stored key of the Worker. Review its key as for a new Worker.', options)
     this.name = 'WorkerKeyPinMissingError'
   }
 }
 
 export class WorkerKeyPinPresentError extends Error {
   constructor(options?: ErrorOptions) {
-    super('A Worker key was recorded. Verify the stored key instead.', options)
+    super('This device already has a key of the Worker. Verify that key instead.', options)
     this.name = 'WorkerKeyPinPresentError'
   }
 }
@@ -37,7 +37,7 @@ export async function verifyWorkerKey(
         { cause: err },
       )
     }
-    throw new Error(`Could not verify the Worker key. ${formatErrorMessage(err, 'The channel did not open.')}`, { cause: err })
+    throw new Error(`Could not verify the Worker key. ${formatErrorMessage(err, 'LeapMux could not connect to the Worker.')}`, { cause: err })
   }
 }
 
@@ -53,6 +53,6 @@ export async function trustWorkerOnFirstContact(
   catch (err) {
     if (err instanceof KeyPinPresentFirstContactError)
       throw new WorkerKeyPinPresentError({ cause: err })
-    throw new Error(`Could not establish first-contact trust. ${formatErrorMessage(err, 'The channel did not open.')}`, { cause: err })
+    throw new Error(`Could not trust the Worker key. ${formatErrorMessage(err, 'LeapMux could not connect to the Worker.')}`, { cause: err })
   }
 }

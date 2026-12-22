@@ -173,7 +173,7 @@ export function UsageHeatmap(props: UsageHeatmapProps): JSX.Element {
   return (
     <div class={styles.panelCard} data-testid="usage-heatmap">
       <div class={styles.sectionHead}>
-        <p class={styles.overline}>Activity Calendar (8 Weeks · Local Timezone)</p>
+        <p class={styles.overline}>Activity calendar (8 weeks · local timezone)</p>
         <span class={`${styles.sectionMeta} ${styles.tabular}`}>
           <Show when={calendar().bestDayKey} fallback="Slashed cell = no Worker data">
             Best day:
@@ -288,8 +288,8 @@ export function UsageHeatmap(props: UsageHeatmapProps): JSX.Element {
                 Retention:
                 {' '}
                 {props.retentionDays === 0
-                  ? 'Unlimited in Worker SQLite'
-                  : `${props.retentionDays} days stored in Worker SQLite`}
+                  ? 'Kept on the Worker without a limit'
+                  : `${props.retentionDays} days`}
               </span>
             </Show>
             <Show when={hoveredSummary()}>

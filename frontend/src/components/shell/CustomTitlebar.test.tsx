@@ -1,9 +1,10 @@
 import type { ExternalApp, WindowMode } from '~/api/platformBridge'
 import { fireEvent, render, screen } from '@solidjs/testing-library'
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { openWebInspector, quitApp, windowClose, windowExitFullscreen, windowMinimize, windowToggleMaximize } from '~/api/platformBridge'
 import { localStorageClearForTests } from '~/lib/browserStorage'
 import { resetPageTitleForTests, setDashboardTitle, setPageTitle, setWorkspaceTitle } from '~/lib/pageTitle'
+import { activateBindings, slotKeybindings, unbindAll } from '~/lib/shortcuts/keybindings'
 
 import { editorApp } from '~/test-support/externalAppFixtures'
 /// <reference types="vitest/globals" />
@@ -185,6 +186,19 @@ describe('CustomTitlebar hamburger menu', () => {
     expect(windowToggleMaximize).toHaveBeenCalledTimes(1)
   })
 
+  // The account settings load after the titlebar mounts, so the first hint is the default key.
+  it('shows the key of a command that the user changed after the menu mounted', () => {
+    onTestFinished(() => unbindAll())
+    activateBindings(slotKeybindings('core', []), 'core')
+    const { container } = renderTitlebar()
+    expect(getMenuItemLabels(container)).toContain('QuitCtrl+Q')
+    activateBindings(slotKeybindings('core', [
+      { key: 'F8', command: 'app.quit' },
+      { key: '', command: 'app.openWebInspector' },
+    ]), 'core')
+    expect(getMenuItemLabels(container)).toEqual(expect.arrayContaining(['QuitF8', 'Open Web Inspector']))
+  })
+
   it('about… sets the about-dialog signal', () => {
     setShowAboutDialog.mockClear()
     clickMenuItem('About LeapMux Desktop')
@@ -247,13 +261,13 @@ describe('CustomTitlebar minimal variant', () => {
   it('omits workspace and account actions', () => {
     const { container } = renderMinimalTitlebar()
     const text = container.textContent ?? ''
-    expect(text).not.toContain('Switch mode')
+    expect(text).not.toContain('Switch Mode')
     expect(text).not.toContain('Preferences')
     expect(text).not.toContain('Profile')
     expect(text).not.toContain('Log Out')
     expect(container.querySelector('[data-testid="open-in-app"]')).toBeNull()
-    expect(container.querySelector('button[aria-label^="Toggle left sidebar"]')).toBeNull()
-    expect(container.querySelector('button[aria-label^="Toggle right sidebar"]')).toBeNull()
+    expect(container.querySelector('button[aria-label^="Toggle Left Sidebar"]')).toBeNull()
+    expect(container.querySelector('button[aria-label^="Toggle Right Sidebar"]')).toBeNull()
   })
 
   it('about sets the about-dialog signal', () => {
@@ -311,7 +325,7 @@ describe('CustomTitlebar open-in-app slot', () => {
     ]
     const { container } = renderTitlebar(() => '/home/u/proj')
     const button = await screen.findByTestId('open-in-app')
-    const sidebarToggle = container.querySelector('button[aria-label^="Toggle left sidebar"]')
+    const sidebarToggle = container.querySelector('button[aria-label^="Toggle Left Sidebar"]')
     expect(sidebarToggle).not.toBeNull()
     // Render order: open-in-app first, then the left-sidebar toggle.
     const cmp = button.compareDocumentPosition(sidebarToggle!)

@@ -34,7 +34,7 @@ async function fileTabs(cli: CLIConfigDir, workspaceId: string): Promise<ListedT
 /** Open the File form from a tab's menu and fill in `path`. The form starts on that tab as the parent. */
 async function openFileFormFrom(page: Page, sourceId: string, path: string): Promise<Locator> {
   const dialog = page.locator('[data-testid="tab-launcher"]:visible')
-  const file = page.getByRole('dialog', { name: 'Open file', exact: true })
+  const file = page.getByRole('dialog', { name: 'Open File', exact: true })
   const source = tabById(page, sourceId)
   // Center the source before the context menu anchors to the pointer.
   await source.evaluate(el => el.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'instant' }))
@@ -47,7 +47,7 @@ async function openFileFormFrom(page: Page, sourceId: string, path: string): Pro
 }
 
 async function pickParent(page: Page, file: Locator, title: string) {
-  await file.getByRole('button', { name: /Parent tab|Choose parent tab/ }).click()
+  await file.getByRole('button', { name: /Parent tab|Choose Parent Tab/ }).click()
   await page.getByRole('combobox', { name: 'Filter tabs' }).fill(title)
   await page.getByRole('menuitemradio', {
     name: new RegExp(title),
@@ -288,8 +288,8 @@ test('places a child in a different repository and changes its parent without re
 
   const openFromFiles = async (filename: string, mode: string) => {
     await tabById(page, parentId).click()
-    await clickContextMenuItem(treeRow(page, filename), page.getByRole('menuitem', { name: 'Open as Child…' }))
-    const file = page.getByRole('dialog', { name: 'Open file', exact: true })
+    await clickContextMenuItem(treeRow(page, filename), page.getByRole('menuitem', { name: 'Open as Child Tab…' }))
+    const file = page.getByRole('dialog', { name: 'Open File', exact: true })
     await file.getByRole('radio', { name: mode }).click()
     await pickParent(page, file, 'Parent shell')
     await submitFileForm(file)
@@ -337,7 +337,7 @@ test('places a child in a different repository and changes its parent without re
   await expect(disposableForm.getByText('The selected parent is unavailable. Choose another tab.')).toBeVisible()
   await expect(disposableForm.getByRole('textbox', { name: 'File', exact: true })).toHaveValue('README.md')
   await page.setViewportSize({ width: 390, height: 844 })
-  const chooseParent = disposableForm.getByRole('button', { name: 'Choose parent tab' })
+  const chooseParent = disposableForm.getByRole('button', { name: 'Choose Parent Tab' })
   await chooseParent.press('Enter')
   const filter = page.getByRole('combobox', { name: 'Filter tabs' })
   await expect(filter).toBeFocused()

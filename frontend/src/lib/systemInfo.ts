@@ -173,7 +173,7 @@ export function isPasswordSetupGate(): boolean {
 /**
  * Whether the solo hub's single account holds a password.
  *
- * The HUB's rule, which is what the Network access panel asks: publishing an
+ * The HUB's rule, which is what the Network Access panel asks: publishing an
  * address demands a password, so that panel offers the field while this is
  * false and points at Account → Password once it is true. Always false on a
  * multi-user hub, where each account answers for itself.

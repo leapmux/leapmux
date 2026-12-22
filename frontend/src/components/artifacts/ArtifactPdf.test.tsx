@@ -224,19 +224,19 @@ describe('ArtifactPdf', () => {
     expect(nextBtn).toBeDisabled()
 
     // Zoom controls (including Fit to width computing stageWidth / pageBaseWidth = 600 / 400 = 150%).
-    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
-    expect(screen.getByRole('button', { name: 'Reset zoom' })).toHaveTextContent('125%')
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom In' }))
+    expect(screen.getByRole('button', { name: 'Reset Zoom' })).toHaveTextContent('125%')
     const fitBtn = screen.getByRole('button', { name: 'Fit to Width' })
     expect(fitBtn).toHaveAttribute('aria-pressed', 'false')
     fireEvent.click(fitBtn)
     expect(fitBtn).toHaveAttribute('aria-pressed', 'true')
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Reset zoom' })).toHaveTextContent('150%'))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Reset Zoom' })).toHaveTextContent('150%'))
     await waitFor(() => expect(pdfMockState.deferredRenders.at(-1)?.scale).toBeCloseTo(1.5, 2))
-    fireEvent.click(screen.getByRole('button', { name: 'Reset zoom' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Reset Zoom' }))
     expect(fitBtn).toHaveAttribute('aria-pressed', 'false')
-    expect(screen.getByRole('button', { name: 'Reset zoom' })).toHaveTextContent('100%')
-    fireEvent.click(screen.getByRole('button', { name: 'Zoom out' }))
-    expect(screen.getByRole('button', { name: 'Reset zoom' })).toHaveTextContent('75%')
+    expect(screen.getByRole('button', { name: 'Reset Zoom' })).toHaveTextContent('100%')
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom Out' }))
+    expect(screen.getByRole('button', { name: 'Reset Zoom' })).toHaveTextContent('75%')
 
     expect(pdfMockState.overlapDetected).toBe(false)
 
@@ -314,7 +314,7 @@ describe('ArtifactPdf', () => {
     pwdErr.name = 'PasswordException'
     pdfMockState.failWith = pwdErr
     render(() => <ArtifactPdf bytes={new Uint8Array([1, 2, 3])} title="Locked" visible />)
-    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Encrypted PDF files cannot be previewed'))
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('LeapMux cannot preview an encrypted PDF file'))
   })
 
   it('preserves page, zoom, stage scroll, and loaded document across tab visibility toggles without reparsing', async () => {
@@ -324,9 +324,9 @@ describe('ArtifactPdf', () => {
 
     await waitFor(() => expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('Page 1 / 3'))
     fireEvent.click(screen.getByRole('button', { name: 'Next Page' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom In' }))
     await waitFor(() => expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('Page 2 / 3'))
-    expect(screen.getByRole('button', { name: 'Reset zoom' })).toHaveTextContent('125%')
+    expect(screen.getByRole('button', { name: 'Reset Zoom' })).toHaveTextContent('125%')
     expect(pdfMockState.getDocumentCalls).toHaveLength(1)
 
     const canvas = screen.getByLabelText('Manual page 2')
@@ -344,7 +344,7 @@ describe('ArtifactPdf', () => {
     stage.scrollLeft = 0
     setVisible(true)
     await waitFor(() => expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('Page 2 / 3'))
-    expect(screen.getByRole('button', { name: 'Reset zoom' })).toHaveTextContent('125%')
+    expect(screen.getByRole('button', { name: 'Reset Zoom' })).toHaveTextContent('125%')
     expect(stage.scrollTop).toBe(180)
     expect(stage.scrollLeft).toBe(45)
     expect(pdfMockState.getDocumentCalls).toHaveLength(1)
@@ -376,10 +376,10 @@ describe('ArtifactPdf', () => {
       await waitFor(() => expect(pdfMockState.deferredRenders).toHaveLength(1))
 
       // Step zoom up to 3x (6000x9000 CSS px; uncapped at 2x DPR would allocate 12000x18000 = 216 MP).
-      const zoomInBtn = screen.getByRole('button', { name: 'Zoom in' })
+      const zoomInBtn = screen.getByRole('button', { name: 'Zoom In' })
       for (let i = 0; i < 8; i++)
         fireEvent.click(zoomInBtn)
-      expect(screen.getByRole('button', { name: 'Reset zoom' })).toHaveTextContent('300%')
+      expect(screen.getByRole('button', { name: 'Reset Zoom' })).toHaveTextContent('300%')
 
       await waitFor(() => expect(pdfMockState.deferredRenders.at(-1)?.scale).toBeCloseTo(3, 2))
       const last = pdfMockState.deferredRenders.at(-1)!
@@ -418,7 +418,7 @@ describe('ArtifactPdf', () => {
 
     // Advance page, zoom, and scroll rev-1, then unmount (simulating a revision switch to rev-2).
     fireEvent.click(screen.getByRole('button', { name: 'Next Page' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom In' }))
     const canvas1 = screen.getByLabelText('Spec v1 page 2')
     await waitFor(() => expect(canvas1.style.width).toBe('500px'))
     const stage1 = canvas1.parentElement!
@@ -430,13 +430,13 @@ describe('ArtifactPdf', () => {
     // Mounting rev-2 starts cleanly at page 1, 100%, top-left.
     const second = render(() => <ArtifactPdf bytes={rev2Bytes} title="Spec v2" visible view={rev2View} />)
     await waitFor(() => expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('Page 1 / 3'))
-    expect(screen.getByRole('button', { name: 'Reset zoom' })).toHaveTextContent('100%')
+    expect(screen.getByRole('button', { name: 'Reset Zoom' })).toHaveTextContent('100%')
     second.unmount()
 
     // Returning to rev-1 restores page 2, 125% zoom, and stage scroll after canvas sizing.
     const back = render(() => <ArtifactPdf bytes={rev1Bytes} title="Spec v1" visible view={rev1View} />)
     await waitFor(() => expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('Page 2 / 3'))
-    expect(screen.getByRole('button', { name: 'Reset zoom' })).toHaveTextContent('125%')
+    expect(screen.getByRole('button', { name: 'Reset Zoom' })).toHaveTextContent('125%')
     const canvasBack = screen.getByLabelText('Spec v1 page 2')
     await waitFor(() => expect(canvasBack.style.width).toBe('500px'))
     const stageBack = canvasBack.parentElement!
@@ -478,7 +478,7 @@ describe('ArtifactPdf', () => {
 
     await waitFor(() => expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('Page 1 / 3'))
     fireEvent.click(screen.getByRole('button', { name: 'Next Page' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Zoom In' }))
     await waitFor(() => expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('Page 2 / 3'))
 
     const canvas = screen.getByLabelText<HTMLCanvasElement>('Spec page 2')
@@ -500,7 +500,7 @@ describe('ArtifactPdf', () => {
     expect(familyView.pdf.scroll).toEqual({ top: 241, left: 53 })
     expect(screen.queryByText('Loading PDF preview…')).toBeNull()
     expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('Page 2 / 3')
-    expect(screen.getByRole('button', { name: 'Reset zoom' })).toHaveTextContent('125%')
+    expect(screen.getByRole('button', { name: 'Reset Zoom' })).toHaveTextContent('125%')
     setVisible(false)
 
     await waitFor(() => expect(pdfMockState.docsCreated).toHaveLength(2))
@@ -523,7 +523,7 @@ describe('ArtifactPdf', () => {
     pdfMockState.numPages = 1
     setBytes(new TextEncoder().encode('%PDF-1.7\nrev-3-short\n%%EOF\n'))
     await waitFor(() => expect(screen.getByTestId('pdf-page-indicator')).toHaveTextContent('Page 1 / 1'))
-    expect(screen.getByRole('button', { name: 'Reset zoom' })).toHaveTextContent('125%')
+    expect(screen.getByRole('button', { name: 'Reset Zoom' })).toHaveTextContent('125%')
 
     // Switching to a corrupt revision clears the toolbar and renders the error status.
     pdfMockState.failWith = new Error('Corrupt PDF')

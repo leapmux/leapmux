@@ -61,7 +61,7 @@ const MULTI_LINE_SENDS = 6
 
 /** The scroll-to-bottom button, which shows while the view is above the bottom. */
 function scrollToBottomButton(page: Page) {
-  return page.getByRole('button', { name: 'Scroll to bottom' })
+  return page.getByRole('button', { name: 'Scroll to Bottom' })
 }
 
 /** Open the view at the width of the test, and send the turn whose earlier answer the reader reads. */
@@ -211,7 +211,7 @@ test.describe('chat scroll stability while the agent works', () => {
     }
   })
 
-  test.describe('multiline Send and steer', () => {
+  test.describe('multiline Send and Steer', () => {
     test.use({
       deviceScaleFactor: 2,
       reducedMotion: 'no-preference',
@@ -245,7 +245,7 @@ test.describe('chat scroll stability while the agent works', () => {
         await script.waitForGate(first)
         await waitForThinkingIndicator(page)
         const menu = await openPlusMenu(page)
-        await menu.getByRole('menuitemcheckbox', { name: 'Send and steer' }).click()
+        await menu.getByRole('menuitemcheckbox', { name: 'Send and Steer' }).click()
         await closeComposerMenus(page)
         const composer = visibleOnly(page.getByTestId('composer-box'))
         const settlePadding = () => composer.evaluate(async (box) => {

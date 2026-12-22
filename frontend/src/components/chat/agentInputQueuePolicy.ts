@@ -83,7 +83,7 @@ export function queueHeadIndex(items: readonly QueuedAgentInput[]): number {
 
 /**
  * Who asked a send to deliver its message into the running turn:
- * - `default`: "Send and steer" is on, so the composer steers each message
+ * - `default`: "Send and Steer" is on, so the composer steers each message
  *   that the running turn can take. It never preempts, because a preemption
  *   cancels the running turn.
  * - `requested`: the user pressed the chord that steers.
@@ -167,11 +167,17 @@ export interface QueueAdvanceAction {
  * finds the same row. When the Worker delivers that row now, the row offers no
  * action (see {@link queueRowAction}), so the chord takes none either: the
  * chord then acts on no row other than the one whose button it matches.
+ *
+ * While a preemption waits for a compaction, the chord preempts for no other
+ * row, as `preemptTarget` of the Worker: that row would take the place of the
+ * waiting one.
  */
 export function queueAdvanceAction(
   dispatch: QueuedInputDispatch | undefined,
   items: readonly QueuedAgentInput[],
 ): QueueAdvanceAction | undefined {
+  if (dispatchRowAction(dispatch) === 'preempt' && items.some(item => item.preemptsAfterCompaction))
+    return undefined
   for (const item of items) {
     const action = workerAdmittedAction(dispatch, item)
     if (action) {

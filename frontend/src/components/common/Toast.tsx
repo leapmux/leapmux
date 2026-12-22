@@ -178,6 +178,8 @@ const toastActionLifecycles = new WeakMap<HTMLElement, ToastActionLifecycle>()
  */
 function fillToastMessage(el: HTMLElement, content: string | NotificationToastContent) {
   if (typeof content === 'string') {
+    // A path or a commit ID is one word that can be wider than the toast.
+    el.style.overflowWrap = 'anywhere'
     el.textContent = content
     return
   }

@@ -89,14 +89,14 @@ func runWorkerForeground(ctx context.Context, runtime *lifecycle.Runtime, cfg *w
 	if lease == nil || lease.Mode() != lifecycle.RoleWorker {
 		// The runtime acquired the directory under the worker role by
 		// construction; this guards a future mode mix-up.
-		return errors.New("the runtime's lease is not the worker component's")
+		return errors.New("the runtime's lease is not the Worker component's")
 	}
 	canonical, err := lifecycle.CanonicalDir(cfg.DataDir)
 	if err != nil {
 		return err
 	}
 	if canonical != lease.Path() {
-		return fmt.Errorf("the worker configuration does not match its held data directory")
+		return fmt.Errorf("the Worker configuration does not match its held data directory")
 	}
 
 	state, err := cfg.LoadState()

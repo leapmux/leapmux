@@ -39,54 +39,46 @@ const REQUIRED_STEP_HEADINGS = [
   {
     file: 'docs/getting-started/quick-start/index.md',
     headings: [
-      '### Launch LeapMux in solo mode',
-      '### Create a workspace and start your first agent',
-      '### Open a second agent and a shell terminal side by side',
-      '### Send prompts, tune settings, and inspect diffs',
+      '### Install and open LeapMux',
+      '### Start the first agent',
+      '### Start the second agent',
+      '### Show both agents side by side',
+      '### Review the change',
+      '### Finish the work',
+      '### Keep the agents running',
     ],
   },
   {
-    file: 'docs/admin/encryption-and-data/index.md',
+    file: 'docs/security/encryption-and-data/index.md',
     headings: [
       '### Generate a new active key version',
       '### Restart the Hub',
       '### Re-encrypt existing persistent rows',
       '### Remove the retired key version (optional)',
-      '### Stop the Hub and affected Workers',
-      '### Restore the database and matching `encryption.key`',
-      '### Start the Hub and verify Workers',
     ],
   },
   {
-    file: 'docs/admin/reverse-proxy/index.md',
+    file: 'docs/self-hosting/reverse-proxy/index.md',
     headings: [
       '### Bind the Hub to loopback',
+      '### Configure the proxy',
       '### Set the public URL, secure cookies, and trusted proxies',
-      '### Register Workers against the external HTTPS URL',
       '### Verify HTTPS, HTTP/2, and `/metrics` protection',
       '### Register and start a Worker through the proxy',
-    ],
-  },
-  {
-    file: 'docs/admin/starting-and-stopping/index.md',
-    headings: [
-      '### Stop and disable the old service',
-      '### Move or restore the directory',
-      '### Start the instance at the new path',
     ],
   },
 ]
 
 const REQUIRED_LLMS_FULL_HEADINGS = [
   '# Quick Start',
-  '# Configuration Guide',
-  '# Configuration Reference',
-  '# Security & Authentication',
-  '# Interactive Artifacts',
+  '# Permissions and Approvals',
+  '# Artifacts',
+  '# Configuration',
+  '# Trust Model',
   '# Troubleshooting',
 ]
 
-const ARTIFACT_GUIDE = 'docs/using/interactive-artifacts/index.md'
+const ARTIFACT_GUIDE = 'docs/workspace/artifacts/index.md'
 const ARTIFACT_COMMANDS = 'docs/reference/commands/artifacts/index.md'
 const ARTIFACT_SKILL_REFERENCE = 'skills/leapmux-artifacts/references/artifact-authoring.md'
 
@@ -110,8 +102,8 @@ const PRUNED_PAGEFIND_ASSETS = [
 ]
 
 const EXPECTED_ARTICLE_SECTIONS = [
-  { file: 'docs/admin/configuration/index.html', expected: 'Administration' },
-  { file: 'docs/recipes/parallel-agents/index.html', expected: 'Workflow Recipes' },
+  { file: 'docs/self-hosting/configuration/index.html', expected: 'Self-Hosting' },
+  { file: 'docs/guides/parallel-agents/index.html', expected: 'Guides' },
 ]
 
 /** Visit each Markdown line outside top-level fenced code blocks (CRLF normalized). */
@@ -321,6 +313,46 @@ function unrenderedBacktickErrors(html, rel) {
 }
 
 /**
+ * One error for a page whose text shows the asterisks of bold text. CommonMark does not close bold text when its last
+ * character is a punctuation mark and a letter follows, as in the Korean "**New Agent…**를". The translation then needs
+ * `\\ ` between them (`cjk.escapedSpace` in site/hugo.yaml).
+ * A single pair of asterisks, as in a glob, is no bold text.
+ */
+export function unrenderedBoldErrors(html, rel) {
+  if (!html.includes('**'))
+    return []
+  return withDocument(html, (document, window) => {
+    const walker = document.createTreeWalker(document.body, window.NodeFilter.SHOW_TEXT)
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const text = node.data.match(/\*\*[^*\n]+\*\*/)?.[0]
+      if (text && !node.parentElement?.closest(VERBATIM_ELEMENTS))
+        return [`${rel}: the text ${JSON.stringify(text)} shows the asterisks of bold text`]
+    }
+    return []
+  })
+}
+
+/** English texts that the Hextra theme shows on each page of the manual. */
+const THEME_TEXTS = [
+  'Search...',
+  'On this page',
+  'Skip to content',
+  'Edit this page on GitHub',
+]
+
+/**
+ * The English texts of the theme on a page in another language. Hugo falls back to English without a message when
+ * neither the theme nor site/i18n/<language>.yml has a text in the language.
+ */
+export function englishThemeTextErrors(html, rel) {
+  const language = html.match(/<html[^>]*\slang="?([\w-]+)/)?.[1] ?? 'en'
+  if (language.startsWith('en'))
+    return []
+  return THEME_TEXTS.filter(text => html.includes(`>${text}`) || html.includes(`placeholder=${text}`) || html.includes(`placeholder="${text}`))
+    .map(text => `${rel}: the theme shows the English text ${JSON.stringify(text)}. Add it to site/i18n/${language}.yml`)
+}
+
+/**
  * The widgets whose markup needs a script, with the markup of each and the path of its script. A page that
  * shows a widget and loads no script for it shows a dead control: a Copy button that copies nothing, or a clip
  * that never plays. A pattern matches an attribute of an element, never a style rule or a text that only gives
@@ -527,6 +559,8 @@ export function verifyBuiltSiteArtifacts(publicDir, checklist) {
       errors.push(`${rel}: contains meta-refresh redirect (Hugo alias); the pre-release site must not keep old URLs working`)
     errors.push(...widgetScriptErrors(html, rel))
     errors.push(...unrenderedBacktickErrors(html, rel))
+    errors.push(...unrenderedBoldErrors(html, rel))
+    errors.push(...englishThemeTextErrors(html, rel))
     // Each page whose theme partial loads an asset from the CDN.
     if (html.includes('https://cdn.jsdelivr.net/'))
       errors.push(...externalCdnIntegrityErrors(html, rel))
@@ -563,17 +597,17 @@ export function verifyBuiltSiteArtifacts(publicDir, checklist) {
     }
   }
 
-  const reverseProxyMd = readFileSync(resolve(publicDir, 'docs/admin/reverse-proxy/index.md'), 'utf8')
+  const reverseProxyMd = readFileSync(resolve(publicDir, 'docs/self-hosting/reverse-proxy/index.md'), 'utf8')
   for (const nginxVar of REQUIRED_NGINX_VARS) {
     if (!reverseProxyMd.includes(nginxVar))
-      errors.push(`docs/admin/reverse-proxy/index.md: missing nginx variable ${nginxVar}`)
+      errors.push(`docs/self-hosting/reverse-proxy/index.md: missing nginx variable ${nginxVar}`)
   }
 
-  const recoverPath = resolve(publicDir, 'docs/admin/recover/index.md')
+  const recoverPath = resolve(publicDir, 'docs/self-hosting/recover/index.md')
   if (existsSync(recoverPath)) {
     const recoverMd = readFileSync(recoverPath, 'utf8')
-    if (recoverMd.includes('> **Warning:**') && !recoverMd.includes('> Passing the top-level'))
-      errors.push('docs/admin/recover/index.md: multi-paragraph callout lost blockquote prefix on continuation paragraph')
+    if (recoverMd.includes('> **Warning:**') && !recoverMd.includes('> The directory above it, without `/hub`'))
+      errors.push('docs/self-hosting/recover/index.md: multi-paragraph callout lost blockquote prefix on continuation paragraph')
   }
 
   for (const rel of ['download/index.md', 'changelog/index.md']) {
@@ -594,11 +628,11 @@ export function verifyBuiltSiteArtifacts(publicDir, checklist) {
   if (existsSync(downloadHtmlPath) && existsSync(downloadMarkdownPath))
     errors.push(...downloadExportErrors(readFileSync(downloadHtmlPath, 'utf8'), readFileSync(downloadMarkdownPath, 'utf8')))
 
-  const reverseProxyHtmlPath = resolve(publicDir, 'docs/admin/reverse-proxy/index.html')
+  const reverseProxyHtmlPath = resolve(publicDir, 'docs/self-hosting/reverse-proxy/index.html')
   if (existsSync(reverseProxyHtmlPath)) {
     const reverseProxyHtml = readFileSync(reverseProxyHtmlPath, 'utf8')
     if (reverseProxyHtml.includes('<code>!Path(\\</code>'))
-      errors.push('docs/admin/reverse-proxy/index.html: broken backslash-escaped backtick code span in Traefik row')
+      errors.push('docs/self-hosting/reverse-proxy/index.html: broken backslash-escaped backtick code span in Traefik row')
   }
 
   const glossaryHtmlPath = resolve(publicDir, 'docs/reference/glossary/index.html')
@@ -613,9 +647,9 @@ export function verifyBuiltSiteArtifacts(publicDir, checklist) {
   if (firstProvider && !faqMd.includes(firstProvider.label))
     errors.push(`docs/reference/faq/index.md: missing expanded provider roster (expected ${firstProvider.label})`)
 
-  const matrixMd = readFileSync(resolve(publicDir, 'docs/reference/supported-agents/index.md'), 'utf8')
+  const matrixMd = readFileSync(resolve(publicDir, 'docs/reference/agent-feature-matrix/index.md'), 'utf8')
   if (!matrixMd.includes('### Coding agent feature matrix'))
-    errors.push('docs/reference/supported-agents/index.md: missing rendered Markdown feature matrix')
+    errors.push('docs/reference/agent-feature-matrix/index.md: missing rendered Markdown feature matrix')
 
   const llmsTxt = readFileSync(resolve(publicDir, 'llms.txt'), 'utf8')
   if (!llmsTxt.includes('/docs/reference/commands/index.md'))
@@ -657,8 +691,8 @@ export function verifyBuiltSiteArtifacts(publicDir, checklist) {
       errors.push('llms-full.txt: contains unexpanded Hugo shortcode')
     if (!llmsFull.includes('$http_upgrade'))
       errors.push('llms-full.txt: missing nginx variable $http_upgrade')
-    if (llmsFull.includes('# Control Command Reference'))
-      errors.push('llms-full.txt: must exclude Control Command Reference (llms_full: false)')
+    if (llmsFull.includes('# Command Reference'))
+      errors.push('llms-full.txt: must exclude Command Reference (llms_full: false)')
     for (const heading of REQUIRED_LLMS_FULL_HEADINGS) {
       if (!llmsFull.includes(heading))
         errors.push(`llms-full.txt: missing core guide heading ${JSON.stringify(heading)}`)
@@ -712,11 +746,11 @@ export function verifyBuiltSiteArtifacts(publicDir, checklist) {
     errors.push('index.html: missing generated asciinema-player terminal theme from contracts/theme-default.json')
   errors.push(...thirdPartyStylesheetErrors(homeHTML, 'index.html'))
 
-  const adminSectionPath = resolve(publicDir, 'docs/admin/index.html')
+  const adminSectionPath = resolve(publicDir, 'docs/self-hosting/index.html')
   if (existsSync(adminSectionPath)) {
     const schemaType = readJsonLdType(readFileSync(adminSectionPath, 'utf8'))
     if (schemaType !== 'CollectionPage')
-      errors.push(`docs/admin/index.html: JSON-LD @type is ${JSON.stringify(schemaType)}, expected "CollectionPage"`)
+      errors.push(`docs/self-hosting/index.html: JSON-LD @type is ${JSON.stringify(schemaType)}, expected "CollectionPage"`)
   }
 
   errors.push(...immutableAssetErrors(publicDir))

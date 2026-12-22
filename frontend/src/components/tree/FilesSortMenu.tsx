@@ -19,7 +19,7 @@ export interface FilesSortMenuProps {
 }
 
 /**
- * The Files section's "Sort by" control: a criterion group and a direction
+ * The Files section's "Sort By" control: a criterion group and a direction
  * group in one popover.
  */
 export const FilesSortMenu: Component<FilesSortMenuProps> = (props) => {
@@ -48,7 +48,7 @@ export const FilesSortMenu: Component<FilesSortMenuProps> = (props) => {
             : ArrowUpNarrowWide}
           iconSize="sm"
           size="sm"
-          title={`Sort by ${sortKeyLabel(props.sortOrder().key).toLowerCase()} (${sortDirectionLabel(props.sortOrder().key, props.sortOrder().direction)})`}
+          title={`Sort By: ${sortKeyLabel(props.sortOrder().key)} (${sortDirectionLabel(props.sortOrder().key, props.sortOrder().direction)})`}
           data-testid="files-sort-toggle"
         />
       )}
@@ -60,7 +60,7 @@ export const FilesSortMenu: Component<FilesSortMenuProps> = (props) => {
         name two groups and six consecutive radios would otherwise announce as
         one six-option group.
       */}
-      <div role="menu" aria-label="Sort files">
+      <div role="menu" aria-label="Sort Files">
         <div role="group" aria-label="Sort By">
           <div class={menuSectionHeader} aria-hidden="true">Sort By</div>
           <For each={FILE_SORT_KEYS}>

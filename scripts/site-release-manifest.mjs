@@ -4,9 +4,11 @@
 // point at a download that the others do not know:
 // - the download buttons and the download page (direct links, sizes, dates)
 // - the `brew` commands
-// - /releases/<channel>.txt, the index that site/static/install.sh reads
+// - /releases/<channel>.txt and /releases/<tag>.txt, the indexes that
+//   site/static/install.sh reads
 //
-// The manifest lists the newest release of each channel. A pre-release leaves
+// The manifest lists the newest release of each channel, and every release
+// that is still on GitHub. A pre-release leaves
 // GitHub after three newer ones (see the job prune-prereleases of
 // .github/workflows/ci.yaml), so a manifest ages. The release workflows
 // therefore publish the site again after each release and each pre-release.
@@ -31,7 +33,7 @@ import process from 'node:process'
 import { parseArgs } from 'node:util'
 import { ANONYMOUS } from './github-json.mjs'
 import { homebrewNames } from './homebrew-tap.mjs'
-import { defaultChannel, newestReleases, readReleases, RELEASE_REPOSITORY } from './release-assets.mjs'
+import { defaultChannel, installableReleases, newestReleases, readReleases, RELEASE_REPOSITORY } from './release-assets.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const DEFAULT_OUTPUT_PATH = resolve(ROOT, 'site/data/release.json')
@@ -46,8 +48,7 @@ export const MANIFEST_SCHEMA_VERSION = 1
  * never spells one.
  */
 export function buildManifest(githubReleases) {
-  const releases = newestReleases(githubReleases)
-  const channels = Object.fromEntries(Object.entries(releases).map(([channel, release]) => [
+  const channels = Object.fromEntries(Object.entries(newestReleases(githubReleases)).map(([channel, release]) => [
     channel,
     {
       ...release,
@@ -60,6 +61,7 @@ export function buildManifest(githubReleases) {
     repository: RELEASE_REPOSITORY,
     default_channel: defaultChannel(channels),
     channels,
+    releases: installableReleases(githubReleases).releases,
   }
 }
 

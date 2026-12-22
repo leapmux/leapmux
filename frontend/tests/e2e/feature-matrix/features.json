@@ -87,7 +87,7 @@
     {
       "id": "agent-questions",
       "label": "Agent questions",
-      "description": "LeapMux shows a question from the agent and returns the user's selected or typed answer through the native question path.",
+      "description": "LeapMux shows a question from the agent and returns the user's selected or typed answer through the agent's own question feature.",
       "showInMatrix": true,
       "group": "conversation"
     },
@@ -115,7 +115,7 @@
     {
       "id": "context-usage",
       "label": "Context usage",
-      "description": "Agent info shows the provider's reported context use as token counts or an occupancy ratio.",
+      "description": "Agent Info shows the provider's reported context use as token counts or an occupancy ratio.",
       "showInMatrix": true,
       "group": "context"
     },
@@ -149,8 +149,8 @@
     },
     {
       "id": "rate-limit-state",
-      "label": "Rate-limit state",
-      "description": "Agent info shows a provider-reported quota window, use, or reset time. A retry notice alone does not count.",
+      "label": "Usage-limit state",
+      "description": "Agent Info shows a provider-reported quota window, use, or reset time. A retry notice alone does not count.",
       "showInMatrix": true,
       "group": "context"
     },
@@ -220,21 +220,21 @@
     {
       "id": "session-goal-set-and-clear",
       "label": "Session goal: set and clear",
-      "description": "The Goals sidebar lets the user set a standing objective and clear it through the provider's native goal path.",
+      "description": "The Goals & To-dos section of the sidebar lets the user set a standing objective and clear it through the provider's own goal feature.",
       "showInMatrix": true,
       "group": "planning"
     },
     {
       "id": "session-goal-pause-and-resume",
       "label": "Session goal: pause and resume",
-      "description": "The Goals sidebar lets the user pause an active objective and resume it through the provider's native goal path.",
+      "description": "The Goals & To-dos section of the sidebar lets the user pause an active objective and resume it through the provider's own goal feature.",
       "showInMatrix": true,
       "group": "planning"
     },
     {
       "id": "to-do-sidebar",
       "label": "To-do sidebar",
-      "description": "A native to-do or plan update appears with item statuses in LeapMux's Goals and To-dos sidebar.",
+      "description": "A native to-do or plan update appears with item statuses in the Goals & To-dos section of the LeapMux sidebar.",
       "showInMatrix": true,
       "group": "planning"
     },

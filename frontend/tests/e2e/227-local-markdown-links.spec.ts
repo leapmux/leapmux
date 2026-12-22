@@ -154,11 +154,11 @@ test.describe('local Markdown links, directory reveal, and inline local images',
     await expect(treeRow(page, 'docs')).toBeVisible()
 
     // Click the Files title text rather than the summary center, which overlaps
-    // the Collapse all action button inside the header.
+    // the Collapse All action button inside the header.
     await filesHeader.getByTestId('section-header-files-summary').getByText('Files', { exact: true }).click()
     await expect(filesHeader).toHaveAttribute('data-closed', '')
 
-    const toggleRightSidebar = page.getByRole('button', { name: /Toggle right sidebar/u })
+    const toggleRightSidebar = page.getByRole('button', { name: /Toggle Right Sidebar/u })
     await toggleRightSidebar.click()
     await expect(filesHeader).toBeHidden()
 

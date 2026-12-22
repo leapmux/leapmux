@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
 	"strings"
 
@@ -242,6 +243,31 @@ func (copilotProvider) ResolveControlResponse(ctx agent.ControlResponseContext) 
 // mode pushed from here would travel down the permission-mode axis, whose values are
 // manual, assisted and allow-all, and the runtime rejects every other word.
 func (copilotProvider) PlanModePermissionMode(agent.PlanModeControlKind) string { return "" }
+
+// PlanApprovalOptions gives the permission mode that the user chose in the plan
+// prompt. Without a choice it gives none: the exit leaves the permission mode alone,
+// so the session keeps the one that it runs.
+func (copilotProvider) PlanApprovalOptions(permissionMode string) map[string]string {
+	if permissionMode == "" {
+		return nil
+	}
+	return map[string]string{agent.OptionIDPermissionMode: permissionMode}
+}
+
+// PlanApprovalOptionsPrecedeExit is true: Copilot takes `permissions.setMode` while its
+// `exit_plan_mode` call waits, and the exit moves the session mode alone. Copilot CLI
+// 1.0.128 itself sets the permission mode first and answers the plan second. The
+// opposite order leaves a gap: the runtime reports the end of the call and starts the
+// next model request at once, so that step could still run in Allow All.
+func (copilotProvider) PlanApprovalOptionsPrecedeExit() bool { return true }
+
+// PlanExecutionOptions also leaves the Plan session mode. Copilot keeps plan mode there,
+// and a fresh session opens in the session mode of the one before it.
+func (p copilotProvider) PlanExecutionOptions(permissionMode string) map[string]string {
+	options := map[string]string{copilotOptionSessionMode: contracts.CopilotModeInteractive}
+	maps.Copy(options, p.PlanApprovalOptions(permissionMode))
+	return options
+}
 
 // ChildCapabilities states what a child tab offers. Copilot's task cancel
 // stops any subagent (Agent.InterruptChild). Copilot's task message reaches

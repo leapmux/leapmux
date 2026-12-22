@@ -59,7 +59,7 @@ codexTest.describe('Codex Plan Mode Prompt', () => {
     // visible.
     const control = (testId: string) => page.getByTestId(testId).filter({ visible: true })
     const firstBanner = await waitForControlBanner(page)
-    await expect(firstBanner.getByText('Plan Ready for Review')).toBeVisible()
+    await expect(firstBanner.getByText('Plan ready for review')).toBeVisible()
     await expect(planReviewButton(page, 'reject')).toHaveText('Reject')
     await expect(planReviewButton(page, 'approve')).toHaveText('Approve')
     await expect(control('plan-clear-context-checkbox')).toBeVisible()
@@ -90,7 +90,7 @@ codexTest.describe('Codex Plan Mode Prompt', () => {
     await expect(visibleOnly(page.getByText('Add tests before implementation.')).last()).toBeVisible()
 
     const revisedBanner = await waitForControlBanner(page)
-    await expect(revisedBanner.getByText('Plan Ready for Review')).toBeVisible()
+    await expect(revisedBanner.getByText('Plan ready for review')).toBeVisible()
 
     const clearContextSwitch = control('plan-clear-context-checkbox').locator('input[type="checkbox"]')
     await expect(clearContextSwitch).not.toBeChecked()
@@ -99,7 +99,7 @@ codexTest.describe('Codex Plan Mode Prompt', () => {
     // Scoped to the prompt's own text, not to the banner slot. Executing the
     // approved plan can raise the NEXT control request into that same slot,
     // which says nothing about whether this approval cleared.
-    await expect(revisedBanner.getByText('Plan Ready for Review')).not.toBeVisible()
+    await expect(revisedBanner.getByText('Plan ready for review')).not.toBeVisible()
     await expectSettingsChip(page, 'Default')
     // The approval applied the complete Smart preset, not only its approval policy.
     await expectSettingsOptionChosen(page, 'permissionMode-auto-review')

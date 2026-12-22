@@ -360,7 +360,7 @@ test.describe('DirectoryTree', () => {
     // The box belongs to the dialog picker, where a typed path retargets the
     // tree. The sidebar shows the active tab's working directory, which the
     // user cannot retarget by typing.
-    await expect(page.getByPlaceholder('Enter path...')).toHaveCount(0)
+    await expect(page.getByPlaceholder('Enter path…')).toHaveCount(0)
   })
 
   /**

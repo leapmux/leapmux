@@ -35,7 +35,7 @@ interface BranchContextMenuProps extends ContextMenuTargetProps {
   /**
    * True iff the row's checkout is a linked worktree. It labels the DELETE item
    * only: deleting a worktree removes a whole directory, and calling that
-   * "Delete branch..." is how a user destroys a directory they meant to keep.
+   * "Delete Branch..." is how a user destroys a directory they meant to keep.
    *
    * The three CHANGE items keep their names either way, because a worktree has
    * a branch checked out and the dialog still changes that branch.

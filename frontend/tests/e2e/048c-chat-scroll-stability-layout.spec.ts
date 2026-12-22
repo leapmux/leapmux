@@ -148,7 +148,7 @@ test.describe('chat scroll stability when the layout changes', () => {
     const narrower = await readTopParagraph(page, MARKER)
     await resizeWidth(page, NARROWEST_WIDTH, narrower!.rowHeight)
     await expectAtBottom(page, 'after the chat narrows again')
-    await expect(page.getByRole('button', { name: 'Scroll to bottom' })).toBeHidden()
+    await expect(page.getByRole('button', { name: 'Scroll to Bottom' })).toBeHidden()
   })
 
   test('keeps the top of the history in view when the width changes', async ({ page, authenticatedWorkspace, modelScript }) => {
@@ -195,7 +195,7 @@ test.describe('chat scroll stability when the layout changes', () => {
     await expect.poll(() => readScrollHeight(page), { message: 'the answer is below the reader' }).toBeGreaterThan(heightBefore + 1000)
     await waitForScrollRest(page)
     await expectRowHeld(page, before, 'after the answer measures')
-    await expect(page.getByRole('button', { name: 'Scroll to bottom' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Scroll to Bottom' })).toBeVisible()
   })
 
   test('keeps the paragraph at the top in place when the width changes while another tab hides the chat', async ({ page, authenticatedWorkspace, modelScript }) => {
@@ -247,7 +247,7 @@ test.describe('chat scroll stability when the layout changes', () => {
     await waitForScrollRest(page)
 
     await expectAtBottom(page, 'after returning to the working agent tab')
-    await expect(page.getByRole('button', { name: 'Scroll to bottom' })).toBeHidden()
+    await expect(page.getByRole('button', { name: 'Scroll to Bottom' })).toBeHidden()
     const indicator = chatScrollContainer(page).getByTestId('thinking-indicator')
     await expect(indicator).toBeInViewport({ ratio: 1 })
 
@@ -256,7 +256,7 @@ test.describe('chat scroll stability when the layout changes', () => {
     await waitForAgentIdle(page)
     await waitForScrollRest(page)
     await expectAtBottom(page, 'after the working turn finishes')
-    await expect(page.getByRole('button', { name: 'Scroll to bottom' })).toBeHidden()
+    await expect(page.getByRole('button', { name: 'Scroll to Bottom' })).toBeHidden()
   })
 
   test.describe('at a device pixel ratio of 1.5', () => {

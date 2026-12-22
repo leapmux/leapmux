@@ -455,7 +455,7 @@ func TestRunAuthLogout_ToleratesMissingCreds(t *testing.T) {
 func TestRunAuthLogout_RequiresHub(t *testing.T) {
 	isolateCLIEnv(t)
 	f := runControl(t, "auth", "logout").requireFailure(t, cli.CodeNotLoggedIn)
-	assert.Equal(t, "no hub selected", f.Message)
+	assert.Equal(t, "no Hub selected", f.Message)
 	assert.Contains(t, strings.Join(f.Hints, "\n"), "--hub")
 }
 
@@ -1435,13 +1435,13 @@ func TestRunAuthStatus_HungHubCannotHoldTheCommand(t *testing.T) {
 		"a rotation that could not run leaves the local identity, not a refusal")
 }
 
-// `auth login` with no hub selected states the flag that selects one. The
+// `auth login` with no Hub selected states the flag that selects one. The
 // generic no-hub hint would point at `auth login` itself.
 func TestRunAuthLogin_RefusesWithoutAHub(t *testing.T) {
 	isolateCLIEnv(t)
 	f := runControl(t, "auth", "login").requireFailure(t, cli.CodeUsage)
-	assert.Equal(t, "no hub selected", f.Message)
-	assert.Equal(t, []string{"pass --hub <url> to choose the hub to sign in to"}, f.Hints)
+	assert.Equal(t, "no Hub selected", f.Message)
+	assert.Equal(t, []string{"pass --hub <url> to choose the Hub to sign in to"}, f.Hints)
 }
 
 // The device name defaults to <user>@<host> of this machine, computed when
@@ -1553,8 +1553,8 @@ func TestRunAuthLogin_IgnoresAutoDiscoveredLocalSoloSocket(t *testing.T) {
 	require.Equal(t, "unix:"+soloSock, control.DiscoverLocalHub())
 
 	f := runControl(t, "auth", "login").requireFailure(t, cli.CodeUsage)
-	assert.Equal(t, "no hub selected", f.Message)
-	assert.Equal(t, []string{"pass --hub <url> to choose the hub to sign in to"}, f.Hints)
+	assert.Equal(t, "no Hub selected", f.Message)
+	assert.Equal(t, []string{"pass --hub <url> to choose the Hub to sign in to"}, f.Hints)
 
 	// Explicit --hub unix:... keeps the local-origin error and --device-code hint.
 	fExplicit := runControl(t, "auth", "login", "--hub", "unix:"+soloSock).requireFailure(t, cli.CodeUsage)
@@ -1570,7 +1570,7 @@ func TestRunAuthStatus_LocalIPCHubUnreachableAndRefused(t *testing.T) {
 		data := runControl(t, "auth", "status", "--hub", downSock).Data(t)
 		assert.Equal(t, downSock, data["hub_url"])
 		assert.Equal(t, false, data["hub_checked"])
-		assert.Equal(t, "the local hub could not be reached to confirm this session", data["warning"])
+		assert.Equal(t, "the local Hub could not be reached to confirm this session", data["warning"])
 	})
 
 	t.Run("local socket refusal hints --device-code", func(t *testing.T) {

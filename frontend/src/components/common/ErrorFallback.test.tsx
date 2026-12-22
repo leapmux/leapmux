@@ -31,7 +31,7 @@ describe('ErrorFallback', () => {
   it('renders the message and resolves the stack', async () => {
     render(() => <ErrorFallback error={errorWith('boom', 'at frame.ts:1:1')} reset={() => {}} />)
 
-    expect(screen.getByText('Uncaught Error')).toBeTruthy()
+    expect(screen.getByText('Uncaught error')).toBeTruthy()
     await waitFor(() => {
       expect(screen.getByRole('alert').textContent).toContain('resolved:')
     })

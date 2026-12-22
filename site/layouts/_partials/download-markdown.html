@@ -8,14 +8,14 @@
 
   Params: the page.
 */ -}}
-{{- $text := hugo.Data.download -}}
+{{- $text := partialCached "site-data.html" "download" "download" -}}
 {{- $release := partial "release.html" . -}}
 {{- $releasesURL := site.Params.links.releases -}}
 {{- $lines := slice -}}
 {{- with $release -}}
-  {{- $lines = $lines | append (printf "%s %s, built on %s. [Release notes](%s)" (cond (eq .channel "stable") "Release" "Pre-release") .version ((time.AsTime .published_at).Format "January 2, 2006") .page_url) "" -}}
+  {{- $lines = $lines | append (printf "%s [%s](%s)" (partial "t.html" (dict "text" "{name}: {value}" "values" (dict "name" (cond (eq .channel "stable") (partial "t.html" "Release") (partial "t.html" "Pre-release")) "value" (partial "t.html" (dict "text" "Version {version}, built on {date}." "values" (dict "version" .version "date" (time.Format (partial "t.html" "January 2, 2006") (time.AsTime .published_at)))))))) (partial "t.html" "Release notes") .page_url) "" -}}
 {{- else -}}
-  {{- $lines = $lines | append (printf "This build of the site has no release data. Get every file from the [release list on GitHub](%s)." $releasesURL) "" -}}
+  {{- $lines = $lines | append (printf "%s [%s](%s)" (partial "t.html" "This build of the site has no release data.") (partial "t.html" "Get every file from the release list on GitHub.") $releasesURL) "" -}}
 {{- end -}}
 
 {{- $lines = $lines | append (printf "## %s" $text.desktop.title) "" $text.desktop.body "" -}}
@@ -24,21 +24,21 @@
   {{- with $platform.alternative -}}
     {{- $label := .label -}}
     {{- with partial "install-command.html" .command -}}
-      {{- $lines = $lines | append (printf "%s:" $label) "" "```bash" . "```" "" -}}
+      {{- $lines = $lines | append (partial "t.html" (dict "text" "{name}:" "values" (dict "name" $label))) "" "```bash" . "```" "" -}}
     {{- end -}}
   {{- end -}}
   {{- $lines = $lines | append $platform.note "" -}}
 {{- end -}}
 
 {{- $lines = $lines | append (printf "## %s" $text.binary.title) "" $text.binary.body "" -}}
-{{- $lines = $lines | append "Install script (macOS and Linux):" "" "```bash" (partial "install-command.html" "install-script") "```" "" -}}
+{{- $lines = $lines | append (partial "t.html" (dict "text" "{name}:" "values" (dict "name" (partial "t.html" "Install script (macOS and Linux)")))) "" "```bash" (partial "install-command.html" "install-script") "```" "" -}}
 {{- with partial "install-command.html" "homebrew-cli" -}}
-  {{- $lines = $lines | append "Homebrew (macOS and Linux):" "" "```bash" . "```" "" -}}
+  {{- $lines = $lines | append (partial "t.html" (dict "text" "{name}:" "values" (dict "name" (partial "t.html" "Homebrew (macOS and Linux)")))) "" "```bash" . "```" "" -}}
 {{- end -}}
 {{- $lines = $lines | append $text.binary.script_note "" (partial "download-markdown-files.html" (dict "release" $release "files" $text.binary.files "fallback" $releasesURL)) "" -}}
 
 {{- with $release -}}
-  {{- $lines = $lines | append "## Checksums" "" (printf "The SHA-256 checksum of each file of %s, as GitHub reports it." .tag) "" "| File | SHA-256 |" "| --- | --- |" -}}
+  {{- $lines = $lines | append (printf "## %s" (partial "t.html" "Checksums")) "" (partial "t.html" (dict "text" "The SHA-256 checksum of each file of {tag}, as GitHub reports it." "values" (dict "tag" .tag))) "" (printf "| %s | SHA-256 |" (partial "t.html" "File")) "| --- | --- |" -}}
   {{- range .assets -}}
     {{- $lines = $lines | append (printf "| %s | `%s` |" .name .sha256) -}}
   {{- end -}}

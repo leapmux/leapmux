@@ -161,9 +161,9 @@ func attachHubHint(err error, hub string, isLocal bool) error {
 		return &hubHintError{cause: err, hints: []string{fmt.Sprintf(`run "leapmux auth login --hub %s" to sign in again`, hub)}}
 	case cli.CodeVersionMismatch:
 		if isLocal && hub == "<url>" {
-			return &hubHintError{cause: err, hints: []string{`run "leapmux version" to compare the CLI with the hub, and upgrade the older one`}}
+			return &hubHintError{cause: err, hints: []string{`run "leapmux version" to compare the CLI with the Hub, and upgrade the older one`}}
 		}
-		return &hubHintError{cause: err, hints: []string{fmt.Sprintf(`run "leapmux version --hub %s" to compare the CLI with the hub, and upgrade the older one`, hub)}}
+		return &hubHintError{cause: err, hints: []string{fmt.Sprintf(`run "leapmux version --hub %s" to compare the CLI with the Hub, and upgrade the older one`, hub)}}
 	default:
 		return err
 	}

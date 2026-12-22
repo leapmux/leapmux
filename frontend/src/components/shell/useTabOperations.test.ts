@@ -28,7 +28,7 @@ import {
   LayoutCommandRejectionReason,
   LayoutStateSnapshotSchema,
 } from '~/generated/proto/leapmux/v1/layout_pb'
-import { TabFileViewMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
+import { TabFileDiffBase, TabFileViewMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { TerminalProcessSchema } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { RegisterTabPayloadRequestSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { TabCloseOutcomeSchema, TabTeardownState } from '~/generated/proto/leapmux/v1/worker_tab_pb'
@@ -40,6 +40,7 @@ import { createDraftTabStore, newDraft } from '~/stores/draftTabs.store'
 import { emitRemoveTab } from '~/stores/tabOps'
 import { buildCloseTileCommand } from '~/stores/tileOps'
 import { deferred, flush } from '~/test-support/async'
+import { makeCommitLoss, makeWorktreeRemovalVerdict } from '~/test-support/gitBranchFixtures'
 import { addTestTab, installTestLayoutBridge, seedWorkspace } from '~/test-support/layoutBridge'
 import { createManualFrames } from '~/test-support/manualFrames'
 import { makeMessage } from '~/test-support/messageFactory'
@@ -312,6 +313,8 @@ function setup(
     creation?: TabCreationCoordinator
     isWorkspaceArchived?: (workspaceId: string) => boolean
     onArchivedPreview?: (preview: ArchivedPreviewState) => void
+    /** The preferred layout of a diff; defaults to unified. */
+    diffView?: Parameters<typeof useTabOperations>[0]['diffView']
     /** The Worker and directory of the current tab; defaults to `w-1` at `/tmp`. */
     tabContext?: { workerId: string, workingDir: string }
   } = {},
@@ -345,6 +348,7 @@ function setup(
   const creation = opts.creation ?? createTestTabCreation(stores)
   const openBrowserDraft = vi.fn()
   const ops = useTabOperations({
+    diffView: opts.diffView ?? (() => 'unified'),
     openBrowserDraft,
     pins: opts.pins,
     onCheckoutRemoved: opts.onCheckoutRemoved,
@@ -1383,6 +1387,74 @@ describe('useTabOperations', () => {
       })
     })
 
+    it('opens a file diff in the preferred layout, and reads the preference at each open', async () => {
+      await createRoot(async (dispose) => {
+        try {
+          let diffView: 'unified' | 'split' = 'split'
+          const { ops } = setup(undefined, undefined, {
+            diffView: () => diffView,
+          })
+          const request = (call: number) => mockRegisterTabPayload.mock.calls[call]?.[1]
+
+          await ops.handleFileOpen('/repo/a.go', 'changed')
+          expect(request(0)).toMatchObject({
+            creation: {
+              presentation: { fileViewMode: TabFileViewMode.SPLIT_DIFF, fileDiffBase: TabFileDiffBase.HEAD_VS_WORKING },
+            },
+          })
+
+          diffView = 'unified'
+          await ops.handleFileOpen('/repo/b.go', 'staged')
+          expect(request(1)).toMatchObject({
+            creation: {
+              presentation: { fileViewMode: TabFileViewMode.UNIFIED_DIFF, fileDiffBase: TabFileDiffBase.HEAD_VS_STAGED },
+            },
+          })
+
+          // A file without changes shows no diff in either layout.
+          diffView = 'split'
+          await ops.handleFileOpen('/repo/c.go', 'all')
+          expect(request(2)).toMatchObject({
+            creation: {
+              presentation: { fileViewMode: TabFileViewMode.WORKING },
+            },
+          })
+        }
+        finally {
+          dispose()
+        }
+      })
+    })
+
+    it('reuses an open diff after the preferred layout changed', async () => {
+      await createRoot(async (dispose) => {
+        try {
+          let diffView: 'unified' | 'split' = 'unified'
+          const { ops, view } = setup(undefined, undefined, {
+            diffView: () => diffView,
+          })
+          publisher.publish(TabType.AGENT, 'agent-a', { workerId: 'w-1' })
+          mockGetGitInfo.mockResolvedValue({
+            isGitRepo: true,
+            checkoutDiscovery: GitCheckoutDiscovery.WORKTREE_FOUND,
+            repoRoot: '/repo',
+            checkoutRoot: '/repo',
+          })
+          const at = { workerId: 'w-1', workingDir: '/repo', parentTabId: 'agent-a' }
+
+          await ops.handleFileOpen('/repo/a.go', 'staged', at)
+          diffView = 'split'
+          await ops.handleFileOpen('/repo/a.go', 'staged', at)
+
+          expect(mockRegisterTabPayload).toHaveBeenCalledTimes(1)
+          expect(view.forWorkspace('ws-test').filter(tab => tab.type === TabType.FILE)).toHaveLength(1)
+        }
+        finally {
+          dispose()
+        }
+      })
+    })
+
     it('reuses a hydrated file in the same linked checkout even from another subdirectory', async () => {
       await createRoot(async (dispose) => {
         try {
@@ -1474,7 +1546,7 @@ describe('useTabOperations', () => {
       })
     })
 
-    // The Open file dialog offers Top-level beside a parent. A child File for
+    // The Open File dialog offers Top-level beside a parent. A child File for
     // the same path is what navigation selects, and Top-level must not reuse it.
     it('keeps an explicit top-level File apart from the child that navigation reuses', async () => {
       await createRoot(async (dispose) => {
@@ -1831,7 +1903,7 @@ describe('useTabOperations', () => {
           expect(ops.busyTabConfirmDialog.value()).toBeNull()
           expect(ops.lastTabConfirmDialog.value()).not.toBeNull()
           // It wins by ABSORBING the busy fact, not by dropping it. That dialog
-          // offers "Delete worktree", and the user picking it is the one who
+          // offers "Delete Worktree", and the user picking it is the one who
           // most needs to hear that a process is still writing into that
           // directory -- BranchStatusInfo only counts the tab.
           expect(ops.lastTabConfirmDialog.value()!.busyReason).toEqual(RUNNING_PROCESS)
@@ -2326,7 +2398,7 @@ describe('useTabOperations', () => {
           reviewedForceReasons: ['The worktree has uncommitted or untracked changes'],
         }, 'w-1')
         // The single-tab close reports the worker's REAL outcome when it lands,
-        // through the same mapper the Delete branch dialog uses. It no longer
+        // through the same mapper the Delete Branch dialog uses. It no longer
         // promises a removal at click time -- which left STILL_REFERENCED and a
         // degrade-to-KEEP silently contradicting what the user was told.
         await settle()
@@ -3038,6 +3110,7 @@ describe('useTabOperations.handleTabClose cross-workspace', () => {
       stores.metadata.patch(id, meta)
 
     const ops = useTabOperations({
+      diffView: () => 'unified',
       openBrowserDraft: vi.fn(),
       view: stores.view,
       metadata: stores.metadata,
@@ -3187,6 +3260,7 @@ describe('useTabOperations.handleTabClose focus migration', () => {
       layoutStore.setFocusedTile(focusTile)
 
       const ops = useTabOperations({
+        diffView: () => 'unified',
         openBrowserDraft: vi.fn(),
         view,
         metadata,
@@ -3253,6 +3327,7 @@ describe('useTabOperations.handleTabClose focus migration', () => {
       layoutStore.setFocusedTile(focusTile)
 
       const ops = useTabOperations({
+        diffView: () => 'unified',
         openBrowserDraft: vi.fn(),
         view,
         metadata,
@@ -3313,6 +3388,7 @@ function setupWithFloatingWindow(existingHarness?: TestLayoutBridgeHandle) {
   const handleTerminalClose = vi.fn()
 
   const ops = useTabOperations({
+    diffView: () => 'unified',
     openBrowserDraft: vi.fn(),
     view,
     metadata,
@@ -3789,7 +3865,7 @@ describe('useTabOperations.closeTabWithAction', () => {
 
       expect(result).toBeUndefined()
       expect(mockCloseTab).not.toHaveBeenCalled()
-      expect(mockShowWarnToast).toHaveBeenCalledExactlyOnceWith('Closed the tab, but could not remove its worktree (no worker connection).')
+      expect(mockShowWarnToast).toHaveBeenCalledExactlyOnceWith('Closed the tab, but could not remove its worktree (no connection to the Worker).')
       expect(view.getById(TabType.FILE, 'file-orphan')).toBeUndefined()
       dispose()
     })
@@ -3864,7 +3940,14 @@ describe('useTabOperations.closeTabWithAction', () => {
     })
   })
 
-  it('rechecks local checkout facts without preparing actions for a Keep confirmation', async () => {
+  // Keep deletes nothing, so the commits that a removal loses change nothing.
+  it.each([
+    { label: 'a worktree', commitLoss: undefined },
+    {
+      label: 'a worktree whose removal loses commits',
+      commitLoss: makeCommitLoss(2),
+    },
+  ])('rechecks local checkout facts without preparing actions for a Keep confirmation of $label', async ({ commitLoss }) => {
     await createRoot(async (dispose) => {
       try {
         const { view, ops, harness } = setup()
@@ -3874,6 +3957,8 @@ describe('useTabOperations.closeTabWithAction', () => {
         const prepared = makeReviewedCheckout(root.id)
         prepared.checkouts[0]!.removalSelectionId = 'remove-token'
         const verify = makeReviewedCheckout(root.id)
+        for (const { checkouts } of [prepared, verify])
+          checkouts[0]!.worktreeRemovalVerdict = makeWorktreeRemovalVerdict(undefined, [], commitLoss)
         mockInspectTabsClose.mockImplementation(async (_worker, request: { prepareCheckoutActions: boolean }) =>
           request.prepareCheckoutActions ? prepared : verify,
         )
@@ -4638,6 +4723,16 @@ describe('useTabOperations.closeTabWithAction', () => {
       warn: undefined,
     },
     {
+      label: 'a deleted branch with its commit',
+      reply: () => Promise.resolve({
+        outcome: ReviewedWorktreeRemovalOutcome.CONFIRMED,
+        branchCleanup: { branchName: 'feature/login', keptReason: '', deletedCommit: REVIEWED_HEAD },
+      }),
+      info: `Deleted worktree /reviewed and branch feature/login. The branch pointed at commit ${REVIEWED_HEAD}.`,
+      copiesCommit: true,
+      warn: undefined,
+    },
+    {
       label: 'a kept branch',
       reply: () => Promise.resolve({
         outcome: ReviewedWorktreeRemovalOutcome.CONFIRMED,
@@ -4678,7 +4773,7 @@ describe('useTabOperations.closeTabWithAction', () => {
       info: undefined,
       warn: 'The Worker could not confirm removal of /reviewed.',
     },
-  ])('reports the reviewed removal of $label after the flow returned', async ({ reply, info, warn }) => {
+  ])('reports the reviewed removal of $label after the flow returned', async ({ reply, info, copiesCommit, warn }) => {
     await createRoot(async (dispose) => {
       try {
         const { view, ops, handleAgentClose, harness } = setup()
@@ -4713,10 +4808,18 @@ describe('useTabOperations.closeTabWithAction', () => {
         removal.resolve()
         await settle()
 
-        if (info)
+        if (info && copiesCommit) {
+          expect(mockShowInfoToast).toHaveBeenCalledExactlyOnceWith(info, {
+            label: 'Copy Commit ID',
+            run: expect.any(Function),
+          })
+        }
+        else if (info) {
           expect(mockShowInfoToast).toHaveBeenCalledExactlyOnceWith(info)
-        else
+        }
+        else {
           expect(mockShowInfoToast).not.toHaveBeenCalled()
+        }
         if (warn)
           expect(mockShowWarnToast).toHaveBeenCalledExactlyOnceWith(expect.stringContaining(warn))
         else
@@ -5048,6 +5151,7 @@ describe('useTabOperations.closeTabWithAction', () => {
       stores.metadata.patch(id, meta)
 
     const ops = useTabOperations({
+      diffView: () => 'unified',
       openBrowserDraft: vi.fn(),
       view: stores.view,
       metadata: stores.metadata,
@@ -5156,6 +5260,7 @@ function setupForFocusMigration() {
   const handleAgentClose = vi.fn()
   const handleTerminalClose = vi.fn()
   const ops = useTabOperations({
+    diffView: () => 'unified',
     openBrowserDraft: vi.fn(),
     view,
     metadata,
@@ -5922,7 +6027,7 @@ describe('useTabOperations artifacts library tab', () => {
             expect(metadata.get('art-top')?.artifactAddress?.ref?.revisionId).toBe('rev-4')
             expect(metadata.get('art-top')?.artifactViewMode).toBeUndefined()
             expect(selection.activeTabForWorkspace('ws-test')?.id).toBe('term-stay')
-            expect(mockShowWarnToast).toHaveBeenCalledWith('Cannot switch artifact revision', expect.any(Error))
+            expect(mockShowWarnToast).toHaveBeenCalledWith('Cannot switch the version of the artifact', expect.any(Error))
 
             // Stale observer viewIdentity suppresses onObserved after async switch settles.
             let dialogInstance = 1
@@ -6483,6 +6588,7 @@ describe('useTabOperations artifacts library tab', () => {
           publisher = createCanonicalTabPublisher(harness)
           const stores2 = createTestTabStores('ws-test')
           const ops2 = useTabOperations({
+            diffView: () => 'unified',
             openBrowserDraft: vi.fn(),
             onTabsClosed,
             view: stores2.view,

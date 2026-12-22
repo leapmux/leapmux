@@ -202,7 +202,7 @@ func (s *RPCSession) dispatch(sessionCtx context.Context, req *desktoppb.Request
 		if cleanupDone != nil {
 			cleanupDone()
 		}
-		s.writeError(req.Id, fmt.Errorf("desktop sidecar is shutting down: %w", err))
+		s.writeError(req.Id, fmt.Errorf("LeapMux Desktop is shutting down: %w", err))
 		return
 	}
 	s.handleRequest(sessionCtx, req, cleanupDone)

@@ -42,7 +42,7 @@ function result(markup: string): HTMLElement {
   return root
 }
 
-const image = '<button aria-label="Open image"><img src="data:image/png;base64,REPEATED"></button>'
+const image = '<button aria-label="Open Image"><img src="data:image/png;base64,REPEATED"></button>'
 
 describe('deepseekHarnessRenderedMcpContent', () => {
   it('reports no attached result when the locator has no matches', () => {
@@ -127,7 +127,7 @@ describe('deepseekHarnessRenderedMcpContent', () => {
   })
 
   it('detects a missing image instead of inferring it from the control', () => {
-    const root = result('<p>First native text.</p><button aria-label="Open image"></button><p>Last native text.</p>')
+    const root = result('<p>First native text.</p><button aria-label="Open Image"></button><p>Last native text.</p>')
     const actual = deepseekHarnessRenderedMcpContent(root)
     expect(actual).toEqual([
       { type: 'text', text: 'First native text.' },

@@ -203,7 +203,7 @@ const rawScreenHint = "pass --raw to print the bytes that it retains"
 func renderDimensions(id string, c, r uint32) (cols, rows int, err error) {
 	switch {
 	case c == 0 || r == 0:
-		return 0, 0, cli.Newf(cli.CodeInternal, "the worker reports no size for terminal %s, so its screen has no layout", id)
+		return 0, 0, cli.Newf(cli.CodeInternal, "the Worker reports no size for terminal %s, so its screen has no layout", id)
 	// The product is computed only when both sides are within
 	// maxTerminalDimension, so it cannot overflow.
 	case c > maxTerminalDimension || r > maxTerminalDimension ||

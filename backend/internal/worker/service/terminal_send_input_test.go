@@ -65,6 +65,52 @@ func TestSendInput_PressesTheKeysAfterTheText(t *testing.T) {
 	}, "the Enter key after the text runs the command")
 }
 
+// The reply divides the output of the terminal: everything that the input
+// causes comes after the offset. A repeated request returns the offset of the
+// first one, although the terminal printed more output in the meantime.
+func TestSendInput_ReturnsTheOffsetOfTheOutputBeforeTheInput(t *testing.T) {
+	t.Parallel()
+	svc, d, _ := setupTestService(t)
+	const id = "term-offset"
+	startTestTerminal(t, svc, t.Context(), id)
+
+	send := func(marker, requestID string) int64 {
+		t.Helper()
+		line, err := testutil.TestShellOutputCommand(marker)
+		require.NoError(t, err)
+		w := newTestWriter()
+		dispatch(d, leapmuxv1connect.WorkerTerminalServiceSendInputProcedure, &leapmuxv1.SendInputRequest{
+			TerminalId: id, Data: []byte(line), Paste: true, Keys: []string{"enter"}, RequestId: requestID,
+		}, w)
+		require.Empty(t, w.errors)
+		require.Len(t, w.responses, 1)
+		var resp leapmuxv1.SendInputResponse
+		require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &resp))
+		return resp.GetScreenOffset()
+	}
+	printed := func(marker string, offset int64) func() bool {
+		return func() bool {
+			output, _, _, _ := svc.Terminals.ScreenSnapshotSince(id, offset)
+			return bytes.Contains(output, []byte(marker))
+		}
+	}
+
+	send("offset_first", "")
+	testutil.AssertEventually(t, printed("offset_first", 0), "the first command runs")
+	for marker, requestID := range map[string]string{"offset_plain": "", "offset_keyed": "req-offset"} {
+		offset := send(marker, requestID)
+		require.Positive(t, offset, "the first command printed output")
+		testutil.AssertEventually(t, printed(marker, offset), "the output of the command comes after the offset")
+		screen, end, _, _ := svc.Terminals.ScreenSnapshotSince(id, 0)
+		before := screen[:len(screen)-int(end-offset)]
+		assert.Contains(t, string(before), "offset_first")
+		assert.NotContains(t, string(before), marker, "nothing of the input comes before the offset")
+		if requestID != "" {
+			assert.Equal(t, offset, send(marker, requestID), "a repeated request returns the offset of the first one")
+		}
+	}
+}
+
 // An unknown key name refuses the whole request before the handler writes
 // anything: the text of the refused request never reaches the shell.
 func TestSendInput_AnUnknownKeyWritesNothing(t *testing.T) {

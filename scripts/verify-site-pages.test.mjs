@@ -5,11 +5,41 @@ import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'bun:test'
 import { createSiteRouteIndex } from './built-site.mjs'
 import { checklist } from './test-support/site-fixtures.mjs'
-import { copyButtonNameErrors, docImageSizeErrors, findDuplicateTopH1, findOrphanH2Headings, listBreakingFenceErrors, posterPreloadErrors, verifyBuiltSiteArtifacts, verifyChangelogCommitRanges, verifyInternalAnchors, verifyReverseProxySamples, widgetScriptErrors } from './verify-site-pages.mjs'
+import { copyButtonNameErrors, docImageSizeErrors, englishThemeTextErrors, findDuplicateTopH1, findOrphanH2Headings, listBreakingFenceErrors, posterPreloadErrors, unrenderedBoldErrors, verifyBuiltSiteArtifacts, verifyChangelogCommitRanges, verifyInternalAnchors, verifyReverseProxySamples, widgetScriptErrors } from './verify-site-pages.mjs'
 
 const require = createRequire(new URL('../frontend/package.json', import.meta.url))
 
 const { JSDOM } = require('jsdom')
+
+describe('the 404 page', () => {
+  // Cloudflare answers a missing address with an empty body unless this option selects the page, and `task site` cannot
+  // see that: the built 404.html is correct in both cases.
+  it('is the page that the deploy configuration serves for a missing address', () => {
+    const config = Bun.JSONC.parse(readFileSync(resolve(import.meta.dirname, '../site/wrangler.jsonc'), 'utf8'))
+    expect(config.assets.not_found_handling).toBe('404-page')
+  })
+})
+
+describe('englishThemeTextErrors', () => {
+  it('finds an English text of the theme only on a page in another language', () => {
+    const page = (language, text) => `<html lang=${language} dir=ltr><input type=search placeholder=${text} aria-label=x><p>x</p>`
+    expect(englishThemeTextErrors(page('pt-br', 'Search...'), 'pt-br/a.html')).toEqual([
+      'pt-br/a.html: the theme shows the English text "Search...". Add it to site/i18n/pt-br.yml',
+    ])
+    expect(englishThemeTextErrors(page('pt-br', 'Pesquisar…'), 'pt-br/a.html')).toEqual([])
+    expect(englishThemeTextErrors(page('en-US', 'Search...'), 'a.html')).toEqual([])
+    expect(englishThemeTextErrors('<html lang="fr"><p class="t">On this page</p>', 'fr/a.html')).toHaveLength(1)
+  })
+})
+
+describe('unrenderedBoldErrors', () => {
+  it('reports bold text that Markdown did not close, and no asterisks in code', () => {
+    expect(unrenderedBoldErrors('<p>**New Agent…**를 클릭합니다.</p>', 'ko/a.html')).toEqual([
+      'ko/a.html: the text "**New Agent…**" shows the asterisks of bold text',
+    ])
+    expect(unrenderedBoldErrors('<p><strong>New Agent…</strong>를</p><p>a glob (such as “**/*.go”)</p><pre><code>**a**</code></pre>', 'ko/a.html')).toEqual([])
+  })
+})
 
 describe('posterPreloadErrors', () => {
   const SIZES = '(min-width: 1280px) 1216px, calc(100vw - 3rem)'
@@ -63,7 +93,7 @@ describe('findOrphanH2Headings', () => {
     const md = [
       '## Run your first parallel session',
       '',
-      '### Launch LeapMux in solo mode',
+      '### Install and open LeapMux',
       '',
       '```bash',
       '## comment line one',
@@ -359,7 +389,7 @@ describe('verifyBuiltSiteArtifacts', () => {
     }))
     return {
       schema_version: 1,
-      source: '/docs/admin/configuration-reference/',
+      source: '/docs/self-hosting/configuration-reference/',
       sections: [
         {
           id: 'hub-configuration',
@@ -426,18 +456,18 @@ describe('verifyBuiltSiteArtifacts', () => {
     const dir = mkdtempSync(join(tmpdir(), 'leapmux-site-artifacts-'))
     const dirs = [
       'docs/getting-started/quick-start',
-      'docs/getting-started/concepts',
-      'docs/admin/configuration',
-      'docs/admin/encryption-and-data',
-      'docs/admin/recover',
-      'docs/admin/reverse-proxy',
-      'docs/admin/starting-and-stopping',
-      'docs/recipes/parallel-agents',
+      'docs/getting-started/how-it-works',
+      'docs/self-hosting/configuration',
+      'docs/security/encryption-and-data',
+      'docs/self-hosting/recover',
+      'docs/self-hosting/reverse-proxy',
+      'docs/self-hosting/services',
+      'docs/guides/parallel-agents',
       'docs/reference/faq',
-      'docs/reference/supported-agents',
+      'docs/reference/agent-feature-matrix',
       'docs/reference/commands',
       'docs/reference/commands/artifacts',
-      'docs/using/interactive-artifacts',
+      'docs/workspace/artifacts',
       'skills/leapmux-artifacts/references',
       'download',
       'changelog',
@@ -452,30 +482,30 @@ describe('verifyBuiltSiteArtifacts', () => {
       '',
       '## Run your first parallel session',
       '',
-      '### Launch LeapMux in solo mode',
-      '### Create a workspace and start your first agent',
-      '### Open a second agent and a shell terminal side by side',
-      '### Send prompts, tune settings, and inspect diffs',
+      '### Install and open LeapMux',
+      '### Start the first agent',
+      '### Start the second agent',
+      '### Show both agents side by side',
+      '### Review the change',
+      '### Finish the work',
+      '### Keep the agents running',
       '',
       'Done.',
     ].join('\n'))
-    writeFileSync(join(dir, 'docs/admin/encryption-and-data/index.md'), [
+    writeFileSync(join(dir, 'docs/security/encryption-and-data/index.md'), [
       '# Encryption & Data',
       '',
       '### Generate a new active key version',
       '### Restart the Hub',
       '### Re-encrypt existing persistent rows',
       '### Remove the retired key version (optional)',
-      '### Stop the Hub and affected Workers',
-      '### Restore the database and matching `encryption.key`',
-      '### Start the Hub and verify Workers',
     ].join('\n'))
-    writeFileSync(join(dir, 'docs/admin/reverse-proxy/index.md'), [
+    writeFileSync(join(dir, 'docs/self-hosting/reverse-proxy/index.md'), [
       '# Reverse Proxy',
       '',
       '### Bind the Hub to loopback',
+      '### Configure the proxy',
       '### Set the public URL, secure cookies, and trusted proxies',
-      '### Register Workers against the external HTTPS URL',
       '### Verify HTTPS, HTTP/2, and `/metrics` protection',
       '### Register and start a Worker through the proxy',
       '',
@@ -486,47 +516,40 @@ describe('verifyBuiltSiteArtifacts', () => {
       'proxy_set_header X-Forwarded-Proto $scheme;',
       '```',
     ].join('\n'))
-    writeFileSync(join(dir, 'docs/admin/recover/index.md'), [
+    writeFileSync(join(dir, 'docs/self-hosting/recover/index.md'), [
       '# Recovery',
       '',
       '> **Warning:** First paragraph.',
       '>',
-      '> Passing the top-level directory creates an orphan database.',
+      '> The directory above it, without `/hub`, is the wrong place.',
     ].join('\n'))
     writeFileSync(join(dir, 'download/index.md'), '# Download LeapMux\n\nClean markdown.\n')
     writeFileSync(join(dir, 'changelog/index.md'), '# Changelog\n\n## 2026-11-01 — Release\n\n- A highlight.\n')
-    writeFileSync(join(dir, 'docs/admin/starting-and-stopping/index.md'), [
-      '# Starting and Stopping',
-      '',
-      '### Stop and disable the old service',
-      '### Move or restore the directory',
-      '### Start the instance at the new path',
-    ].join('\n'))
     writeFileSync(join(dir, 'docs/reference/faq/index.md'), '# FAQ\n\nSupported: Pi\n')
-    writeFileSync(join(dir, 'docs/reference/supported-agents/index.md'), '# Supported Agents\n\n### Coding agent feature matrix\n')
+    writeFileSync(join(dir, 'docs/reference/agent-feature-matrix/index.md'), '# Supported Agents\n\n### Coding agent feature matrix\n')
     writeFileSync(join(dir, 'docs/reference/commands/index.md'), '# Commands\n\nUse <workspace>.\n')
     writeFileSync(join(dir, 'docs/reference/commands/artifacts/index.md'), '# Artifacts\n\n`leapmux artifact publish`\n')
-    writeFileSync(join(dir, 'docs/using/interactive-artifacts/index.md'), '# Interactive Artifacts\n\n`leapmux artifact publish`\n')
+    writeFileSync(join(dir, 'docs/workspace/artifacts/index.md'), '# Artifacts\n\n`leapmux artifact publish`\n')
     writeFileSync(join(dir, 'skills/leapmux-artifacts/references/artifact-authoring.md'), '# Artifact Authoring\n\n`leapmux artifact publish`\n')
     writeFileSync(join(dir, 'llms.txt'), [
       '# LeapMux',
       '- [Command Reference](https://leapmux.dev/docs/reference/commands/index.md)',
       '- [Changelog (Overview)](https://leapmux.dev/changelog/index.md)',
       '- [Artifacts](https://leapmux.dev/docs/reference/commands/artifacts/index.md)',
-      '- [Interactive Artifacts](https://leapmux.dev/docs/using/interactive-artifacts/index.md)',
+      '- [Artifacts](https://leapmux.dev/docs/workspace/artifacts/index.md)',
     ].join('\n'))
     writeFileSync(join(dir, 'llms-small.txt'), [
       '# LeapMux (Core Index)',
-      '- [Concepts & Topologies](https://leapmux.dev/docs/getting-started/concepts/index.md)',
-      '- [Interactive Artifacts](https://leapmux.dev/docs/using/interactive-artifacts/index.md)',
+      '- [Concepts & Topologies](https://leapmux.dev/docs/getting-started/how-it-works/index.md)',
+      '- [Artifacts](https://leapmux.dev/docs/workspace/artifacts/index.md)',
     ].join('\n'))
     writeFileSync(join(dir, 'llms-full.txt'), [
       '# LeapMux — Full Documentation Guides',
       '# Quick Start',
-      '# Configuration Guide',
-      '# Configuration Reference',
-      '# Security & Authentication',
-      '# Interactive Artifacts',
+      '# Permissions and Approvals',
+      '# Artifacts',
+      '# Configuration',
+      '# Trust Model',
       '# Troubleshooting',
       'proxy_set_header Upgrade $http_upgrade;',
     ].join('\n\n'))
@@ -538,11 +561,11 @@ describe('verifyBuiltSiteArtifacts', () => {
       '<style>.lm-cli-cast-mount .ap-player.asciinema-player-theme-leapmux{--term-color-foreground:rgb(34 32 30);--term-color-15:#b8bdbe;}</style>',
       '<video muted loop playsinline preload="none"></video>',
     ].join('\n'))
-    writeFileSync(join(dir, 'docs/admin/index.html'), '<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"CollectionPage"},{"@type":"BreadcrumbList"}]}</script>')
-    writeFileSync(join(dir, 'docs/getting-started/concepts/index.html'), '<script src="https://cdn.jsdelivr.net/npm/mermaid@11.12.2/dist/mermaid.min.js" integrity="sha384-test" crossorigin="anonymous"></script>')
+    writeFileSync(join(dir, 'docs/self-hosting/index.html'), '<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"CollectionPage"},{"@type":"BreadcrumbList"}]}</script>')
+    writeFileSync(join(dir, 'docs/getting-started/how-it-works/index.html'), '<script src="https://cdn.jsdelivr.net/npm/mermaid@11.12.2/dist/mermaid.min.js" integrity="sha384-test" crossorigin="anonymous"></script>')
     writeFileSync(join(dir, '_headers'), '/*.txt\n  Content-Type: text/plain; charset=utf-8\n\n/*.md\n  Content-Type: text/markdown; charset=utf-8\n')
-    writeFileSync(join(dir, 'docs/admin/configuration/index.html'), '<meta property="article:section" content="Administration">')
-    writeFileSync(join(dir, 'docs/recipes/parallel-agents/index.html'), '<meta property="article:section" content="Workflow Recipes">')
+    writeFileSync(join(dir, 'docs/self-hosting/configuration/index.html'), '<meta property="article:section" content="Self-Hosting">')
+    writeFileSync(join(dir, 'docs/guides/parallel-agents/index.html'), '<meta property="article:section" content="Guides">')
     writeFileSync(join(dir, 'pagefind/pagefind.js'), '// pagefind')
     writeFileSync(join(dir, 'vendor/asciinema-player/asciinema-player.min.js'), '// asciinema')
     writeFileSync(join(dir, 'vendor/asciinema-player/asciinema-player.css'), '/* asciinema */')
@@ -565,7 +588,7 @@ describe('verifyBuiltSiteArtifacts', () => {
       writeFileSync(join(dir, 'llms-small.txt'), '# LeapMux Core Index\n')
       rmSync(join(dir, 'skills/leapmux-artifacts/references/artifact-authoring.md'))
       expect(verifyBuiltSiteArtifacts(dir, checklist)).toEqual([
-        'llms-small.txt: missing /docs/using/interactive-artifacts/index.md entry',
+        'llms-small.txt: missing /docs/workspace/artifacts/index.md entry',
         'skills/leapmux-artifacts/references/artifact-authoring.md: missing artifact publish command',
       ])
     }
@@ -611,7 +634,7 @@ describe('verifyBuiltSiteArtifacts', () => {
       writeFileSync(join(dir, 'docs/getting-started/quick-start/index.md'), '# Quick Start\n\n## Run your first parallel session\n\n## Where to go next\n\nDone.\n')
       const errors = verifyBuiltSiteArtifacts(dir, checklist)
       expect(errors).toContain('docs/getting-started/quick-start/index.md: orphan empty heading "## Run your first parallel session" at line 3')
-      expect(errors).toContain('docs/getting-started/quick-start/index.md: missing expected step heading "### Launch LeapMux in solo mode"')
+      expect(errors).toContain('docs/getting-started/quick-start/index.md: missing expected step heading "### Install and open LeapMux"')
     }
     finally {
       rmSync(dir, { recursive: true, force: true })
@@ -624,16 +647,16 @@ describe('verifyBuiltSiteArtifacts', () => {
       writeFileSync(join(dir, 'llms-full.txt'), '# Quick Start\n{{% steps %}}\n')
       writeFileSync(join(dir, 'config-reference.json'), JSON.stringify({ schema_version: 1, sections: [], metrics: [] }))
       writeFileSync(join(dir, 'pagefind/pagefind-ui.js'), '// unused stock UI')
-      writeFileSync(join(dir, 'docs/admin/configuration/index.html'), '<meta property="article:section" content="Documentation">')
-      writeFileSync(join(dir, 'docs/recipes/parallel-agents/index.html'), '<meta property="article:section" content="Documentation">')
+      writeFileSync(join(dir, 'docs/self-hosting/configuration/index.html'), '<meta property="article:section" content="Documentation">')
+      writeFileSync(join(dir, 'docs/guides/parallel-agents/index.html'), '<meta property="article:section" content="Documentation">')
       const errors = verifyBuiltSiteArtifacts(dir, checklist)
       expect(errors).toContain('llms-full.txt: contains unexpanded Hugo shortcode')
       expect(errors).toContain('llms-full.txt: missing core guide heading "# Troubleshooting"')
       expect(errors).toContain('config-reference.json: missing populated section "hub-configuration"')
       expect(errors).toContain('config-reference.json: found 0 unique leapmux_ metrics (0 total), expected 22')
       expect(errors).toContain('site/public/pagefind/pagefind-ui.js: unused Pagefind stock UI asset should be pruned')
-      expect(errors).toContain('docs/admin/configuration/index.html: article:section is "Documentation", expected "Administration"')
-      expect(errors).toContain('docs/recipes/parallel-agents/index.html: article:section is "Documentation", expected "Workflow Recipes"')
+      expect(errors).toContain('docs/self-hosting/configuration/index.html: article:section is "Documentation", expected "Self-Hosting"')
+      expect(errors).toContain('docs/guides/parallel-agents/index.html: article:section is "Documentation", expected "Guides"')
     }
     finally {
       rmSync(dir, { recursive: true, force: true })
@@ -643,44 +666,44 @@ describe('verifyBuiltSiteArtifacts', () => {
   it('rejects mangled nginx variables, broken callouts, raw HTML in Markdown, escaped entities in llms.txt, overlapping _headers, missing SRI, autoplay video, and wrong section JSON-LD', () => {
     const dir = createMockPublicDir()
     try {
-      writeFileSync(join(dir, 'docs/admin/reverse-proxy/index.md'), '# Reverse Proxy\n\n### Bind the Hub to loopback\n### Set the public URL, secure cookies, and trusted proxies\n### Register Workers against the external HTTPS URL\n### Verify HTTPS, HTTP/2, and `/metrics` protection\n### Register and start a Worker through the proxy\n\nproxy_set_header Upgrade ;\n')
-      writeFileSync(join(dir, 'docs/admin/recover/index.md'), '# Recovery\n\n> **Warning:** First paragraph.\n\nPassing the top-level directory.\n')
+      writeFileSync(join(dir, 'docs/self-hosting/reverse-proxy/index.md'), '# Reverse Proxy\n\n### Bind the Hub to loopback\n### Set the public URL, secure cookies, and trusted proxies\n### Configure the proxy\n### Verify HTTPS, HTTP/2, and `/metrics` protection\n### Register and start a Worker through the proxy\n\nproxy_set_header Upgrade ;\n')
+      writeFileSync(join(dir, 'docs/self-hosting/recover/index.md'), '# Recovery\n\n> **Warning:** First paragraph.\n\nThe directory above it.\n')
       writeFileSync(join(dir, 'download/index.md'), '# Download\n<div class="hero"><script>alert(1)</script></div>\n')
       writeFileSync(join(dir, 'llms.txt'), '# LeapMux\n- [Concepts &amp; Topologies](https://leapmux.dev/docs/reference/commands/index.md)\n')
       writeFileSync(join(dir, 'llms-small.txt'), '# Core\n- [It&#39;s escaped](https://leapmux.dev/)\n')
-      writeFileSync(join(dir, 'llms-full.txt'), '# Quick Start\n# Control Command Reference\n')
+      writeFileSync(join(dir, 'llms-full.txt'), '# Quick Start\n# Command Reference\n')
       writeFileSync(join(dir, 'index.html'), [
         '<meta property="og:image:alt" content="LeapMux">',
         '<meta property="og:locale" content="en">',
         '<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/hack-font@3.3.0/build/web/hack.css">',
         '<video autoplay muted loop playsinline></video>',
       ].join('\n'))
-      writeFileSync(join(dir, 'docs/admin/index.html'), '<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"TechArticle"},{"@type":"BreadcrumbList"}]}</script>')
-      mkdirSync(join(dir, 'docs/admin/security'), { recursive: true })
-      writeFileSync(join(dir, 'docs/admin/security/index.html'), '<meta http-equiv="refresh" content="0; url=https://leapmux.dev/docs/admin/security-and-auth/">')
-      writeFileSync(join(dir, 'docs/getting-started/concepts/index.html'), '<script src="https://cdn.jsdelivr.net/npm/mermaid@11.12.2/dist/mermaid.min.js"></script>')
+      writeFileSync(join(dir, 'docs/self-hosting/index.html'), '<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"TechArticle"},{"@type":"BreadcrumbList"}]}</script>')
+      mkdirSync(join(dir, 'docs/self-hosting/security'), { recursive: true })
+      writeFileSync(join(dir, 'docs/self-hosting/security/index.html'), '<meta http-equiv="refresh" content="0; url=https://leapmux.dev/docs/security/trust-model/">')
+      writeFileSync(join(dir, 'docs/getting-started/how-it-works/index.html'), '<script src="https://cdn.jsdelivr.net/npm/mermaid@11.12.2/dist/mermaid.min.js"></script>')
       // Every page that loads from the CDN needs the integrity check, not only the pages above.
-      mkdirSync(join(dir, 'docs/admin/topology'), { recursive: true })
-      writeFileSync(join(dir, 'docs/admin/topology/index.html'), '<script src="https://cdn.jsdelivr.net/npm/mermaid@11.12.2/dist/mermaid.min.js" integrity="sha384-x"></script>')
+      mkdirSync(join(dir, 'docs/self-hosting/topology'), { recursive: true })
+      writeFileSync(join(dir, 'docs/self-hosting/topology/index.html'), '<script src="https://cdn.jsdelivr.net/npm/mermaid@11.12.2/dist/mermaid.min.js" integrity="sha384-x"></script>')
       writeFileSync(join(dir, '_headers'), '/*.md\n  Content-Type: text/markdown\n  Vary: Accept\n\n/skills/*\n  Content-Type: text/markdown\n')
       const errors = verifyBuiltSiteArtifacts(dir, checklist)
-      expect(errors).toContain('docs/admin/reverse-proxy/index.md: missing nginx variable $http_upgrade')
-      expect(errors).toContain('docs/admin/recover/index.md: multi-paragraph callout lost blockquote prefix on continuation paragraph')
+      expect(errors).toContain('docs/self-hosting/reverse-proxy/index.md: missing nginx variable $http_upgrade')
+      expect(errors).toContain('docs/self-hosting/recover/index.md: multi-paragraph callout lost blockquote prefix on continuation paragraph')
       expect(errors).toContain('download/index.md: leaks raw <script> tag')
       expect(errors).toContain('download/index.md: leaks raw <div> tag')
       expect(errors).toContain('llms.txt: missing /changelog/index.md entry')
       expect(errors).toContain('llms.txt: contains HTML-escaped entities')
       expect(errors).toContain('llms-small.txt: contains HTML-escaped entities')
-      expect(errors).toContain('llms-full.txt: must exclude Control Command Reference (llms_full: false)')
+      expect(errors).toContain('llms-full.txt: must exclude Command Reference (llms_full: false)')
       expect(errors).toContain('index.html: og:locale is "en", expected "en_US"')
       expect(errors).toContain('index.html: contains <video autoplay> attribute; video playback must be gated by JS')
       expect(errors).toContain('index.html: missing generated asciinema-player terminal theme from contracts/theme-default.json')
       expect(errors).toContain('index.html: external CDN asset https://cdn.jsdelivr.net/npm/hack-font@3.3.0/build/web/hack.css lacks sha384 integrity')
       expect(errors).toContain('index.html: loads the stylesheet https://cdn.jsdelivr.net/npm/hack-font@3.3.0/build/web/hack.css from another host, which blocks the first paint')
-      expect(errors).toContain('docs/admin/index.html: JSON-LD @type is "TechArticle", expected "CollectionPage"')
-      expect(errors).toContain('docs/admin/security/index.html: contains meta-refresh redirect (Hugo alias); the pre-release site must not keep old URLs working')
-      expect(errors).toContain('docs/getting-started/concepts/index.html: external CDN asset https://cdn.jsdelivr.net/npm/mermaid@11.12.2/dist/mermaid.min.js lacks sha384 integrity')
-      expect(errors).toContain('docs/admin/topology/index.html: external CDN asset https://cdn.jsdelivr.net/npm/mermaid@11.12.2/dist/mermaid.min.js lacks crossorigin="anonymous"')
+      expect(errors).toContain('docs/self-hosting/index.html: JSON-LD @type is "TechArticle", expected "CollectionPage"')
+      expect(errors).toContain('docs/self-hosting/security/index.html: contains meta-refresh redirect (Hugo alias); the pre-release site must not keep old URLs working')
+      expect(errors).toContain('docs/getting-started/how-it-works/index.html: external CDN asset https://cdn.jsdelivr.net/npm/mermaid@11.12.2/dist/mermaid.min.js lacks sha384 integrity')
+      expect(errors).toContain('docs/self-hosting/topology/index.html: external CDN asset https://cdn.jsdelivr.net/npm/mermaid@11.12.2/dist/mermaid.min.js lacks crossorigin="anonymous"')
       expect(errors).toContain('_headers: must define disjoint /*.txt and /*.md rules')
       expect(errors).toContain('_headers: contains overlapping /skills/* or /agent-guide.md rule that duplicates Content-Type on Cloudflare')
       expect(errors).toContain('_headers: must not emit Vary: Accept for static assets without content negotiation')
@@ -696,12 +719,12 @@ describe('verifyBuiltSiteArtifacts', () => {
       mkdirSync(join(dir, 'docs/reference/glossary'), { recursive: true })
       writeFileSync(join(dir, 'download/index.md'), '# Download LeapMux\n\n# Download LeapMux\n')
       writeFileSync(join(dir, 'download/index.html'), '<p class="lm-download-intro">Run it.</p><p class="lm-platform-note">macOS (`.dmg`)</p>')
-      writeFileSync(join(dir, 'docs/admin/reverse-proxy/index.html'), '<td><code>!Path(\\</code>/metrics`)</td>')
+      writeFileSync(join(dir, 'docs/self-hosting/reverse-proxy/index.html'), '<td><code>!Path(\\</code>/metrics`)</td>')
       writeFileSync(join(dir, 'docs/reference/glossary/index.html'), '<p><code>Ctrl+\\`` (or </code>Ctrl)</p>')
       const errors = verifyBuiltSiteArtifacts(dir, checklist)
       expect(errors).toContain('download/index.md: duplicates top-level H1 "Download LeapMux" at line 3')
       expect(errors).toContain('download/index.html: a text of the page contains unrendered Markdown backticks')
-      expect(errors).toContain('docs/admin/reverse-proxy/index.html: broken backslash-escaped backtick code span in Traefik row')
+      expect(errors).toContain('docs/self-hosting/reverse-proxy/index.html: broken backslash-escaped backtick code span in Traefik row')
       expect(errors).toContain('docs/reference/glossary/index.html: broken backslash-escaped backtick code span in Quake-mode terminal')
     }
     finally {
@@ -727,13 +750,13 @@ describe('verifyBuiltSiteArtifacts', () => {
   it('rejects a screenshot of a page whose stated size differs from its master', () => {
     const dir = createMockPublicDir()
     try {
-      mkdirSync(join(dir, 'docs/using/workspaces'), { recursive: true })
-      writeFileSync(join(dir, 'docs/using/workspaces/index.html'), screenshotFigure({
+      mkdirSync(join(dir, 'docs/workspace/workspaces'), { recursive: true })
+      writeFileSync(join(dir, 'docs/workspace/workspaces/index.html'), screenshotFigure({
         width: 1006,
         frameWidth: 1006,
         srcsetWidths: [1007, 2014],
       }))
-      expect(verifyBuiltSiteArtifacts(dir, checklist)).toContain('docs/using/workspaces/index.html: /images/docs/menu-light.webp is 1006px wide, but its master is 2014px wide')
+      expect(verifyBuiltSiteArtifacts(dir, checklist)).toContain('docs/workspace/workspaces/index.html: /images/docs/menu-light.webp is 1006px wide, but its master is 2014px wide')
     }
     finally {
       rmSync(dir, { recursive: true, force: true })
@@ -788,13 +811,13 @@ describe('verifyBuiltSiteArtifacts', () => {
         '<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/hack-font@3.3.0/build/web/hack.css" integrity="sha256-weak">',
         '<style>.lm-cli-cast-mount .ap-player.asciinema-player-theme-leapmux{--term-color-15:#b8bdbe;}</style>',
       ].join('\n'))
-      writeFileSync(join(dir, 'docs/admin/index.html'), '<script type="application/ld+json">{broken json</script>')
-      writeFileSync(join(dir, 'llms-full.txt'), '# Quick Start\n# Configuration Guide\n# Configuration Reference\n# Security & Authentication\n# Troubleshooting\n')
+      writeFileSync(join(dir, 'docs/self-hosting/index.html'), '<script type="application/ld+json">{broken json</script>')
+      writeFileSync(join(dir, 'llms-full.txt'), '# Quick Start\n# Permissions and Approvals\n# Configuration\n# Trust Model\n# Troubleshooting\n')
       rmSync(join(dir, 'vendor/asciinema-player/asciinema-player.min.js'))
       const errors = verifyBuiltSiteArtifacts(dir, checklist)
       expect(errors).toContain('index.html: external CDN asset https://cdn.jsdelivr.net/npm/hack-font@3.3.0/build/web/hack.css lacks sha384 integrity')
       expect(errors).toContain('index.html: external CDN asset https://cdn.jsdelivr.net/npm/hack-font@3.3.0/build/web/hack.css lacks crossorigin="anonymous"')
-      expect(errors).toContain('docs/admin/index.html: JSON-LD @type is null, expected "CollectionPage"')
+      expect(errors).toContain('docs/self-hosting/index.html: JSON-LD @type is null, expected "CollectionPage"')
       expect(errors).toContain('llms-full.txt: missing nginx variable $http_upgrade')
       expect(errors).toContain('site/public/vendor/asciinema-player/asciinema-player.min.js: missing locked asciinema-player bundle asset')
     }
@@ -946,7 +969,7 @@ describe('docs content regression guards', () => {
   })
 
   it('verifies shipped reverse-proxy sample configs strip Forwarded and decode HAProxy /metrics', () => {
-    const dir = resolve(import.meta.dirname, '../site/content/docs/admin/reverse-proxy')
+    const dir = resolve(import.meta.dirname, '../site/content/docs/self-hosting/reverse-proxy')
     expect(verifyReverseProxySamples(dir)).toEqual([])
   })
 

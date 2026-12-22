@@ -23,6 +23,7 @@ export const CUSTOM_EDITOR_IDS = [
   'accountPassword',
   'accountPasskeys',
   'accountLinkedProviders',
+  'accountSessions',
   'accountConnectedApps',
   'accountAppRegistrations',
   'hubWideAppRegistrations',
@@ -131,7 +132,7 @@ export interface SettingBinding {
   /**
    * Switch a dual row onto its browser tier, seeding the override with the
    * current resolved value so the control does not jump. The scope chip's
-   * "Override on this device" action.
+   * "Override on This Device" action.
    */
   beginOverride?: () => void
   customized?: () => boolean

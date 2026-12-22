@@ -264,7 +264,12 @@ describe('AppShellDialogs branch dialogs', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(makeInspectResp())
-    vi.mocked(workerGit.deleteBranch).mockResolvedValue({ $typeName: 'leapmux.v1.DeleteBranchResponse', checkedOutBranch: '', deletionError: '' })
+    vi.mocked(workerGit.deleteBranch).mockResolvedValue({
+      $typeName: 'leapmux.v1.DeleteBranchResponse',
+      checkedOutBranch: '',
+      deletionError: '',
+      deletedCommit: '',
+    })
   })
 
   // Regression: a delete of the checked-out branch left the deleted branch's
@@ -316,7 +321,7 @@ describe('AppShellDialogs branch dialogs', () => {
       ],
     })
 
-    await waitFor(() => expect(screen.getByRole('heading', { name: 'Delete worktree' })).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Delete Worktree' })).toBeInTheDocument())
   })
 
   it('delete branch: a reopen with a different repo uses the NEW identity', async () => {
@@ -766,7 +771,7 @@ describe('AppShellDialogs close tree and child dialogs', () => {
       cancel: cancelRecovery,
     })
 
-    expect(await screen.findByRole('dialog', { name: 'Remove stale tab' })).toBeInTheDocument()
+    expect(await screen.findByRole('dialog', { name: 'Remove Stale Tab' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Remove Tab from Layout' }))
     await waitFor(() => expect(confirmRecovery).toHaveBeenCalledOnce())
 
@@ -783,6 +788,6 @@ describe('AppShellDialogs close tree and child dialogs', () => {
       cancel: vi.fn(),
     })
 
-    expect(await screen.findByRole('dialog', { name: 'Close tabs' })).toBeInTheDocument()
+    expect(await screen.findByRole('dialog', { name: 'Close Tabs' })).toBeInTheDocument()
   })
 })

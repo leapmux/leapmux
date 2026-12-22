@@ -188,6 +188,56 @@ func TestMutateLocalSkills_SingleTargetAndCustomDir(t *testing.T) {
 	assert.NoDirExists(t, filepath.Join(agentsDir, "leapmux"), "RefreshOnStartup must not resurrect pruned skill")
 }
 
+// A Worker that somebody starts with another HOME, such as a build under test,
+// must not replace the tools in the real home of the OS account.
+func TestRefreshOnStartup_LeavesTheAccountAloneForAnotherHome(t *testing.T) {
+	h, a := newTestHost(t)
+	on := true
+	_, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Agents: &on})
+	require.NoError(t, err)
+
+	dir := filepath.Join(a.Home, ".agents", "skills", "leapmux")
+	old := "# older bundled leapmux\n"
+	hash := digestBytes([]byte(old))
+	marker, err := skills.RecordBytes(skills.Marker{
+		Name: "leapmux", ManagedBy: "leapmux", Version: "0.0.1", ContentHash: hash, Files: map[string]string{"SKILL.md": hash},
+	})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(old), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, skills.MarkerFileName), marker, 0o644))
+	installed := func() string {
+		raw, err := os.ReadFile(filepath.Join(dir, "SKILL.md"))
+		require.NoError(t, err)
+		return string(raw)
+	}
+
+	foreign := a
+	foreign.ProcessHome = t.TempDir()
+	h.cfg.Account = func(context.Context) (Account, error) { return foreign, nil }
+	require.NoError(t, h.RefreshOnStartup(t.Context()))
+	assert.Equal(t, old, installed(), "the process runs with another home")
+
+	h.cfg.Account = func(context.Context) (Account, error) { return a, nil }
+	require.NoError(t, h.RefreshOnStartup(t.Context()))
+	assert.NotEqual(t, old, installed(), "the same refresh works for the home of the account")
+}
+
+func TestForeignHome(t *testing.T) {
+	home := t.TempDir()
+	other := t.TempDir()
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(home, alias); err != nil {
+		alias = home
+	}
+	assert.Empty(t, foreignHome(home, home))
+	assert.Empty(t, foreignHome(home+string(filepath.Separator), home), "a trailing separator is the same directory")
+	assert.Empty(t, foreignHome(alias, home), "a link leads to the same directory")
+	assert.Empty(t, foreignHome("", home), "a process without HOME uses the home of the account")
+	assert.Equal(t, other, foreignHome(other, home))
+	missing := filepath.Join(other, "missing")
+	assert.Equal(t, missing, foreignHome(missing, home))
+}
+
 func TestRefreshOnStartup_UpdatesManagedOnly(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("uses zsh startup file fixture")

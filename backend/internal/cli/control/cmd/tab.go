@@ -37,7 +37,7 @@ func newTabCommand() *cobra.Command {
 			},
 			Flags: func(fs *pflag.FlagSet) {
 				fs.String("workspace", "", `list only the tabs of this workspace (an id, a prefix, "title:<title>" or "self")`)
-				fs.String("worker", "", `list only the tabs hosted by this worker (an id, a prefix, "name:<name>" or "self")`)
+				fs.String("worker", "", `list only the tabs hosted by this Worker (an id, a prefix, "name:<name>" or "self")`)
 				fs.String("type", "", "list only the tabs of this type")
 				cli.SetEnum(fs, "type", tabTypeTokens()...)
 				fs.String("state", "", "list only the tabs in this state (such as idle, working, waiting_for_user, ready, exited)")
@@ -318,7 +318,7 @@ func runTabGet(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 	if got.Row == nil {
-		return nil, cli.Newf(cli.CodeNotFound, "the hub has no tab %s", got.ID)
+		return nil, cli.Newf(cli.CodeNotFound, "the Hub has no tab %s", got.ID)
 	}
 	return s.tabRows([]*leapmuxv1.WorkspaceTab{got.Row})[0], nil
 }
@@ -374,7 +374,7 @@ func runTabRenameFor(inv *cli.Invocation, kind resolve.Kind) (any, error) {
 		return nil, err
 	}
 	defer s.Close()
-	got, err := s.resolveTab(kind, inv.Arg(kind.String()), resolve.Need{WorkerID: true, Want: resolve.Wants{TabType: true}})
+	got, err := s.resolveTab(kind, inv.Arg(kind.ArgName()), resolve.Need{WorkerID: true, Want: resolve.Wants{TabType: true}})
 	if err != nil {
 		return nil, err
 	}

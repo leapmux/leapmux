@@ -53,7 +53,7 @@ export const ErrorFallback: Component<ErrorFallbackProps> = (props) => {
 
   return (
     <div class={styles.container} role="alert" data-testid="error-fallback">
-      <h1>Uncaught Error</h1>
+      <h1>Uncaught error</h1>
       <div class={styles.traceColumn}>
         <pre class={styles.trace} onClick={() => void handleCopy()}>
           {displayText()}

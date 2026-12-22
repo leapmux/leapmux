@@ -216,7 +216,7 @@ test.describe('mermaid diagrams, carousel blocks, and pan-zoom image viewing', (
 
     // Expand button opens <Dialog huge> with PanZoomViewport:
     // dragging across SVG <text> selects text without panning; dragging background pans.
-    await firstCard.getByRole('button', { name: 'Expand diagram' }).click()
+    await firstCard.getByRole('button', { name: 'Expand Diagram' }).click()
     const expandDialog = page.getByTestId('mermaid-expand-dialog')
     await expect(expandDialog).toBeVisible()
     const surface = expandDialog.locator('[data-panzoom-surface]')
@@ -311,7 +311,7 @@ test.describe('mermaid diagrams, carousel blocks, and pan-zoom image viewing', (
     await expect(slide2).toHaveAttribute('inert', '')
 
     // Next advances to 2 / 3 with literal <!-- slide --> preserved inside TypeScript block.
-    await carousel.getByRole('button', { name: 'Next slide' }).click()
+    await carousel.getByRole('button', { name: 'Next Slide' }).click()
     await expect(carousel).toContainText('2 / 3')
     await expect(slide0).toHaveAttribute('inert', '')
     await expect(slide1).not.toHaveAttribute('inert')
@@ -319,7 +319,7 @@ test.describe('mermaid diagrams, carousel blocks, and pan-zoom image viewing', (
     await expect(slide1).toContainText('export const intact = true')
 
     // Expand opens full-deck search dialog; searching UNIQUE_SLIDE_THREE_MARKER filters to 1 of 3 slides.
-    await carousel.getByRole('button', { name: 'Expand slides' }).click()
+    await carousel.getByRole('button', { name: 'Expand Slides' }).click()
     const dialog = page.getByTestId('carousel-expand-dialog')
     await expect(dialog).toBeVisible()
     await expect(dialog).toContainText('3 of 3 slides')
@@ -359,23 +359,23 @@ test.describe('mermaid diagrams, carousel blocks, and pan-zoom image viewing', (
     const fitLabel = (await zoomLabelEl.textContent())?.trim() ?? ''
     expect(fitLabel).not.toBe('')
 
-    await viewer.getByRole('button', { name: 'Actual size (100%)' }).click()
+    await viewer.getByRole('button', { name: 'Actual Size (100%)' }).click()
     await expect(zoomLabelEl).toHaveText('100%')
     await expect.poll(() =>
       surface.evaluate(el => (el as HTMLElement).style.transform),
     ).toContain('scale(1)')
     const transform100 = await surface.evaluate(el => (el as HTMLElement).style.transform)
 
-    await viewer.getByRole('button', { name: 'Zoom in' }).click()
+    await viewer.getByRole('button', { name: 'Zoom In' }).click()
     await expect(zoomLabelEl).toHaveText('125%')
     await expect.poll(() =>
       surface.evaluate(el => (el as HTMLElement).style.transform),
     ).not.toBe(transform100)
 
-    await viewer.getByRole('button', { name: 'Zoom out' }).click()
+    await viewer.getByRole('button', { name: 'Zoom Out' }).click()
     await expect(zoomLabelEl).toHaveText('100%')
 
-    await viewer.getByRole('button', { name: 'Fit to view' }).click()
+    await viewer.getByRole('button', { name: 'Fit to View' }).click()
     await expect(zoomLabelEl).toHaveText(fitLabel)
 
     // Open ./docs/icon.svg -> must stay isolated inside <img src="blob:..."> with zero inline <svg> in surface.
@@ -433,8 +433,8 @@ test.describe('mermaid diagrams, carousel blocks, and pan-zoom image viewing', (
         ? el.src
         : '')
       await expect.poll(decoded).toMatch(/^blob:/u)
-      await viewer.getByRole('button', { name: 'Actual size (100%)' }).click()
-      await viewer.getByRole('button', { name: 'Zoom in' }).click()
+      await viewer.getByRole('button', { name: 'Actual Size (100%)' }).click()
+      await viewer.getByRole('button', { name: 'Zoom In' }).click()
       await settleFrames(page)
       await settleTransitions(surface)
       const stage = viewer.locator('[data-panzoom-stage]')
@@ -507,7 +507,7 @@ test.describe('mermaid diagrams, carousel blocks, and pan-zoom image viewing', (
           await settleFrames(page)
           await expect.poll(() => sourcePosition()).toBe(top)
         }
-        await page.getByRole('button', { name: 'Rendered view' }).click()
+        await page.getByRole('button', { name: 'Rendered View' }).click()
         await zoomed()
       }
 
@@ -536,7 +536,7 @@ test.describe('mermaid diagrams, carousel blocks, and pan-zoom image viewing', (
       expect(Math.abs(shrunk.x - stageCenterLimit.x)).toBeLessThanOrEqual(1)
       expect(Math.abs(shrunk.y + stageCenterLimit.y)).toBeLessThanOrEqual(1)
       await expect(img).toBeInViewport()
-      await viewer.getByRole('button', { name: 'Fit to view' }).click()
+      await viewer.getByRole('button', { name: 'Fit to View' }).click()
       await settleFrames(page)
       await settleTransitions(surface)
       const fitted = await transform()

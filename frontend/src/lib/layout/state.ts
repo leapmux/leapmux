@@ -10,6 +10,7 @@ import type {
 import type {
   TabArtifactViewMode,
   TabDisplayMode,
+  TabFileDiffBase,
   TabFileViewMode,
 } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 
@@ -61,7 +62,7 @@ export interface LayoutTab {
   readonly nativeRootAgentId: string
   readonly displayMode?: TabDisplayMode | undefined
   readonly fileViewMode?: TabFileViewMode | undefined
-  readonly fileDiffBase?: string | undefined
+  readonly fileDiffBase?: TabFileDiffBase | undefined
   readonly artifactViewMode?: TabArtifactViewMode | undefined
 }
 

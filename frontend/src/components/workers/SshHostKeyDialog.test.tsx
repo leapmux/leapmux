@@ -40,7 +40,7 @@ describe('SshHostKeyDialog', () => {
       />
     ))
 
-    expect(screen.getByText('Verify SSH host key')).toBeInTheDocument()
+    expect(screen.getByText('Verify SSH Host Key')).toBeInTheDocument()
     expect(screen.getByTestId('ssh-host-key-host')).toHaveTextContent('10.0.0.42:22')
     expect(screen.getByTestId('ssh-host-key-type')).toHaveTextContent('ssh-ed25519')
     expect(screen.getByTestId('ssh-host-key-fingerprint')).toHaveTextContent('SHA256:4kL9xQmN2pR')

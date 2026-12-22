@@ -287,7 +287,7 @@ type OutputHandler struct {
 	// one tree rather than walking every agent this worker ever published for.
 	// Derived from the rootAgentID that activityFor already records, written by
 	// the same call, and pruned by ForgetActivity. See indexTreeChild.
-	treeChildren sync.Map // rootAgentID -> *sync.Map[childAgentID]struct{}
+	treeChildren sync.Map // rootAgentID -> *sync.Map[childAgentID]*agentActivity
 
 	// rootSinks stores each root's current sink.
 	// NewRootSink creates each entry. CleanupAgent removes it.
@@ -317,9 +317,6 @@ type OutputHandler struct {
 	// sqlDB.Close() and leaving the in-memory cache disagreeing with the DB.
 	shutdownCtx    context.Context
 	shutdownCancel context.CancelFunc
-
-	// Plan mode tool_use tracking (shared across agents).
-	planModeToolUse sync.Map // tool_use_id -> target mode string ("plan" or "default")
 
 	// Auto-retry wiring: providers ask for a scheduled retry through their
 	// service facet, and the input queue owns the item. Set via
@@ -362,6 +359,10 @@ type OutputHandler struct {
 	// reads, and a wiring that sets one edge and not the other is the exact
 	// fault this callback exists to prevent.
 	turnState func(agentID string, admission agent.TurnStateAdmission)
+	// compactionEnded tells the input queue that the compaction of a root
+	// agent's context ended. A preemption waits for it (see
+	// inputqueue.Dispatcher.CompactionRuns).
+	compactionEnded func(agentID string)
 	// inputProcessState refreshes root metadata after process health changes.
 	// It reads current health rather than retaining provider-supplied state.
 	inputProcessState func(agentID string)
@@ -400,7 +401,8 @@ type OutputHandler struct {
 	onAgentInputReplyChanged func(agentID string)
 	onGitRefresh             func(workingDir string)
 
-	// wakeLock prevents system sleep while there is agent/terminal activity.
+	// wakeLock keeps the computer awake (nil = disabled). Service.New gives it
+	// the work check; this handler reports the activity.
 	wakeLock *wakelock.ActivityTracker
 
 	// usage captures live provider token usage, account info, quota snapshots,
@@ -576,6 +578,12 @@ func (h *OutputHandler) SetAgentClosingFunc(fn func(agentID string) bool) {
 // provider publishes. Call it before any agent output is processed.
 func (h *OutputHandler) SetTurnStateFunc(fn func(agentID string, admission agent.TurnStateAdmission)) {
 	h.turnState = fn
+}
+
+// SetCompactionEndedFunc wires the input queue to the end of a compaction. Call
+// it before any agent output is processed.
+func (h *OutputHandler) SetCompactionEndedFunc(fn func(agentID string)) {
+	h.compactionEnded = fn
 }
 
 // SetInputProcessStateFunc wires process-readiness publication before output starts.
@@ -1014,6 +1022,9 @@ func (h *OutputHandler) finishControlPublication(st *agentActivity, agentID, roo
 	if publication.activityChanged {
 		h.refreshActivityForEntry(st, agentID, rootAgentID)
 	}
+	// A prompt that waits lets the computer sleep. Its answer can start silent
+	// work without a new activity state: see Service.anyAgentWorks.
+	h.wakeLock.RecordActivity()
 	h.watcher.DrainAgentEvents(agentID)
 	if h.onControlsChanged != nil {
 		h.onControlsChanged(agentID)
@@ -1876,6 +1887,11 @@ func (s *agentOutputSink) PublishControlRequest(request agent.ControlRequest) er
 	if !s.ownsControlPublisher() {
 		return nil
 	}
+	plan, asksForPlan := agent.RequestedPlan(controlRequestPrompt(s.h.queries, s.plugin, s.agentID, request), request)
+	request.Plan = plan
+	if asksForPlan {
+		s.h.dropOtherPlan(s.agentID, plan)
+	}
 	source := nativeSessionSource{sink: s, publisher: s.turnPublisherSink()}
 	source.session = s.currentMessageSessionFact()
 	source.publisherSession = source.publisher.currentMessageSessionFact()
@@ -1979,7 +1995,7 @@ func (s *agentOutputSink) publishControlFrom(source nativeSessionSource, request
 			claimToken = id.Generate()
 		}
 		reusable := request.InstanceID == "" && hasCurrent && previous.claimToken == current.ClaimToken &&
-			bytes.Equal(current.Payload, payload) && current.AgentSessionID == request.AgentSessionID
+			bytes.Equal(current.Payload, payload) && current.AgentSessionID == request.AgentSessionID && current.Plan == request.Plan
 		if reusable && known && previous.scope == scope {
 			claimToken = current.ClaimToken
 		}
@@ -1991,6 +2007,7 @@ func (s *agentOutputSink) publishControlFrom(source nativeSessionSource, request
 			RequestID:      requestID,
 			Payload:        payload,
 			ClaimToken:     claimToken,
+			Plan:           request.Plan,
 			SourceSeq:      request.SourceSeq,
 			SpanID:         request.SpanID,
 			CreatedAt:      nowMillis(),
@@ -2598,6 +2615,7 @@ func (s *agentOutputSink) BroadcastSessionInfo(info map[string]interface{}) {
 	}
 	if enqueued {
 		s.h.watcher.DrainAgentEvents(s.agentID)
+		s.notifyCompactionEnd(info)
 		if rawCtx, ok := info[contracts.SessionInfoKeyContextUsage]; ok {
 			if eng := s.h.usage.Load(); eng != nil {
 				if reading, hasCtx := extractContextUsage(rawCtx); hasCtx {
@@ -2607,6 +2625,37 @@ func (s *agentOutputSink) BroadcastSessionInfo(info map[string]interface{}) {
 			}
 		}
 	}
+}
+
+// CompactionRuns reports whether the provider states a compaction of the agent's
+// context that runs now. The cached session info is the one record of that fact:
+// each provider publishes it there, whatever started the compaction, and the
+// chat draws its running indicator from the same value. An exit of the process
+// clears it.
+//
+// It takes only the mutex of the session-info cache, so a caller can hold the
+// lock of the input queue.
+func (h *OutputHandler) CompactionRuns(agentID string) bool {
+	sink := h.sinkForAgent(agentID)
+	return sink != nil && sink.compactionRuns()
+}
+
+func (s *agentOutputSink) compactionRuns() bool {
+	s.sessionInfoMu.Lock()
+	defer s.sessionInfoMu.Unlock()
+	value, found := s.lastSessionInfo[contracts.SessionInfoKeyCompaction]
+	return found && string(value) != "null"
+}
+
+// notifyCompactionEnd tells the input queue when info, which the sink just
+// published, ended a compaction of a root agent. A subagent takes no
+// preemption, so nothing waits for its compaction. Call it with no lock of the
+// sink held, because the queue takes its own lock.
+func (s *agentOutputSink) notifyCompactionEnd(info map[string]interface{}) {
+	if _, stated := info[contracts.SessionInfoKeyCompaction]; !stated || s.root != nil || s.h.compactionEnded == nil || s.compactionRuns() {
+		return
+	}
+	s.h.compactionEnded(s.agentID)
 }
 
 // PublishInputProcessState refreshes the feeding process's input metadata.
@@ -2755,18 +2804,6 @@ func (s *agentOutputSink) PersistChildSubagentReport(write agent.ChildSubagentRe
 	return childSink.PersistSubagentReport(reportWrite)
 }
 
-func (s *agentOutputSink) StorePlanModeToolUse(toolUseID, targetMode string) {
-	s.h.planModeToolUse.Store(toolUseID, targetMode)
-}
-
-func (s *agentOutputSink) LoadAndDeletePlanModeToolUse(toolUseID string) (string, bool) {
-	v, ok := s.h.planModeToolUse.LoadAndDelete(toolUseID)
-	if !ok {
-		return "", false
-	}
-	return v.(string), true
-}
-
 func (sink *agentOutputSink) UpdatePlan(content []byte, compression leapmuxv1.ContentCompression, title string) {
 	captured := agent.CaptureTranscript(sink, agent.MessageContent{}, agent.SpanInfo{})
 	writer, err := sink.PlanWriterFor(captured)
@@ -2889,9 +2926,7 @@ func (h *OutputHandler) prepareMessageWithSpanLines(
 		content.AgentSessionID = h.messageSessionID(agentID)
 	}
 	contentJSON := content.Original
-	if h.wakeLock != nil {
-		h.wakeLock.RecordActivity()
-	}
+	h.wakeLock.RecordActivity()
 	var owner *transcriptOwner
 	if content.Publication != nil {
 		owner, _ = content.Publication.Owner().(*transcriptOwner)

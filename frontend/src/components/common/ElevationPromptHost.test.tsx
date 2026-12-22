@@ -106,7 +106,7 @@ function renderHost(at = '/', content?: Component) {
 
 /** The prompt's own dialog, so a query cannot pick up the one beneath it. */
 function promptDialog() {
-  return screen.getByRole('dialog', { name: 'Verify your identity' })
+  return screen.getByRole('dialog', { name: 'Verify Your Identity' })
 }
 
 function dismissPrompt() {
@@ -139,14 +139,14 @@ describe('ElevationPromptHost', () => {
   // already holds or let them fill in a form the hub is about to refuse.
   it('shows nothing until the transport asks for a factor', () => {
     renderHost()
-    expect(screen.queryByRole('dialog', { name: 'Verify your identity' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: 'Verify Your Identity' })).not.toBeInTheDocument()
   })
 
   it('opens the prompt and resolves true once a factor is proven', async () => {
     renderHost()
 
     const answered = promptForElevation()
-    expect(await screen.findByRole('dialog', { name: 'Verify your identity' })).toBeInTheDocument()
+    expect(await screen.findByRole('dialog', { name: 'Verify Your Identity' })).toBeInTheDocument()
     expect(elevationPrompting()).toBe(true)
 
     fireEvent.input(screen.getByTestId('elevate-password'), {
@@ -219,7 +219,7 @@ describe('ElevationPromptHost', () => {
     renderHost()
 
     const answered = promptForElevation()
-    await screen.findByRole('dialog', { name: 'Verify your identity' })
+    await screen.findByRole('dialog', { name: 'Verify Your Identity' })
     dismissPrompt()
 
     await expect(answered).resolves.toBe(false)
@@ -234,8 +234,8 @@ describe('ElevationPromptHost', () => {
 
     const first = promptForElevation()
     const second = promptForElevation()
-    await screen.findByRole('dialog', { name: 'Verify your identity' })
-    expect(screen.getAllByRole('dialog', { name: 'Verify your identity' })).toHaveLength(1)
+    await screen.findByRole('dialog', { name: 'Verify Your Identity' })
+    expect(screen.getAllByRole('dialog', { name: 'Verify Your Identity' })).toHaveLength(1)
 
     fireEvent.input(screen.getByTestId('elevate-password'), {
       target: { value: 'secret' },
@@ -264,19 +264,19 @@ describe('ElevationPromptHost', () => {
    * same reasoning.
    */
   const SurfaceDialog: Component = () => (
-    <Dialog title="Add passkey" onClose={() => {}}>
+    <Dialog title="Add Passkey" onClose={() => {}}>
       <button type="button" data-testid="surface-continue">Continue</button>
     </Dialog>
   )
 
   it('opens exactly one prompt above the dialog that raised the call', async () => {
     renderHost('/', SurfaceDialog)
-    const surface = screen.getByRole('dialog', { name: 'Add passkey' })
+    const surface = screen.getByRole('dialog', { name: 'Add Passkey' })
 
     const answered = promptForElevation()
 
-    await screen.findByRole('dialog', { name: 'Verify your identity' })
-    expect(screen.getAllByRole('dialog', { name: 'Verify your identity' })).toHaveLength(1)
+    await screen.findByRole('dialog', { name: 'Verify Your Identity' })
+    expect(screen.getAllByRole('dialog', { name: 'Verify Your Identity' })).toHaveLength(1)
     // The dialog beneath stays mounted, so what the user typed into it
     // survives the prompt.
     expect(surface).toBeInTheDocument()
@@ -287,12 +287,12 @@ describe('ElevationPromptHost', () => {
 
   it('holds the dialog beneath inert until the prompt settles', async () => {
     renderHost('/', SurfaceDialog)
-    const surface = screen.getByRole('dialog', { name: 'Add passkey' })
+    const surface = screen.getByRole('dialog', { name: 'Add Passkey' })
     expect(surface).not.toHaveAttribute('inert')
 
     const answered = promptForElevation()
 
-    await screen.findByRole('dialog', { name: 'Verify your identity' })
+    await screen.findByRole('dialog', { name: 'Verify Your Identity' })
     expect(surface).toHaveAttribute('inert')
 
     dismissPrompt()
@@ -302,11 +302,11 @@ describe('ElevationPromptHost', () => {
 
   it('preserves inert on underlying dialogs that another modal host already covered', async () => {
     renderHost('/', SurfaceDialog)
-    const surface = screen.getByRole('dialog', { name: 'Add passkey' })
+    const surface = screen.getByRole('dialog', { name: 'Add Passkey' })
     surface.setAttribute('inert', '')
 
     const answered = promptForElevation()
-    await screen.findByRole('dialog', { name: 'Verify your identity' })
+    await screen.findByRole('dialog', { name: 'Verify Your Identity' })
     expect(surface).toHaveAttribute('inert')
 
     dismissPrompt()
@@ -321,7 +321,7 @@ describe('ElevationPromptHost', () => {
     expect(document.activeElement).toBe(trigger)
 
     const answered = promptForElevation()
-    await screen.findByRole('dialog', { name: 'Verify your identity' })
+    await screen.findByRole('dialog', { name: 'Verify Your Identity' })
     fireEvent.input(screen.getByTestId('elevate-password'), {
       target: { value: 'secret' },
     })
@@ -336,9 +336,9 @@ describe('ElevationPromptHost', () => {
   // to release it, and the panel would be dead for the life of the page.
   it('releases the dialog beneath when it is disposed mid-prompt', async () => {
     const { unmount } = renderHost('/', SurfaceDialog)
-    const surface = screen.getByRole('dialog', { name: 'Add passkey' })
+    const surface = screen.getByRole('dialog', { name: 'Add Passkey' })
     const abandoned = promptForElevation()
-    await screen.findByRole('dialog', { name: 'Verify your identity' })
+    await screen.findByRole('dialog', { name: 'Verify Your Identity' })
     expect(surface).toHaveAttribute('inert')
 
     unmount()
@@ -411,7 +411,7 @@ describe('ElevationPromptHost', () => {
     })
     const answered = elevationInterceptor(next)(unaryReq())
 
-    await screen.findByRole('dialog', { name: 'Verify your identity' })
+    await screen.findByRole('dialog', { name: 'Verify Your Identity' })
     dismissPrompt()
 
     await expect(answered).rejects.toThrow('recent sign-in')
@@ -436,7 +436,7 @@ describe('ElevationPromptHost', () => {
   it('settles an open prompt when it unmounts', async () => {
     const { unmount } = renderHost()
     const abandoned = promptForElevation()
-    await screen.findByRole('dialog', { name: 'Verify your identity' })
+    await screen.findByRole('dialog', { name: 'Verify Your Identity' })
 
     unmount()
 
@@ -461,7 +461,7 @@ describe('ElevationPromptHost', () => {
   it('serves a fresh prompt after a host is disposed mid-prompt', async () => {
     const first = renderHost()
     const abandoned = promptForElevation()
-    await screen.findByRole('dialog', { name: 'Verify your identity' })
+    await screen.findByRole('dialog', { name: 'Verify Your Identity' })
     first.unmount()
     await abandoned
 
@@ -516,7 +516,7 @@ describe('ElevationPromptHost', () => {
   async function openBrowserPrompt() {
     const opened = browserAuthDriver.openExternalUrl.mock.calls.length
     const answered = promptForElevation()
-    expect(await screen.findByRole('dialog', { name: 'Verify your identity' })).toBeInTheDocument()
+    expect(await screen.findByRole('dialog', { name: 'Verify Your Identity' })).toBeInTheDocument()
     fireEvent.click(within(promptDialog()).getByRole('button', { name: 'Verify in Your Browser' }))
     await vi.waitFor(() => expect(browserAuthDriver.openExternalUrl).toHaveBeenCalledTimes(opened + 1))
     // An object, not the promise itself: awaiting the helper must not await

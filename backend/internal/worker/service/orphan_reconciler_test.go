@@ -1059,7 +1059,7 @@ func TestOrphanReconcilerSweepsPinsWithoutLocalTabs(t *testing.T) {
 				require.ElementsMatch(t, []string{retire, keep}, ids)
 				switch scenario {
 				case "failed proof":
-					return nil, errors.New("Hub unreachable")
+					return nil, errors.New("the Hub unreachable")
 				case "wrong owner":
 					return &leapmuxv1.CheckPinRetirementResponse{OwnerUserId: "user-2", RetiredPinIds: []string{retire}}, nil
 				case "unexpected pin":

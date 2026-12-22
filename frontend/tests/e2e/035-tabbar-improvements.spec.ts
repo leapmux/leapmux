@@ -50,7 +50,7 @@ test.describe('TabBar Improvements', () => {
 
     const popover = await openAgentInfoCard(page)
     // Scoped to THIS popover. The same card also hangs off the `[+]` menu's
-    // "Agent info" item, and a popover keeps its children mounted while closed,
+    // "Agent Info" item, and a popover keeps its children mounted while closed,
     // so both copies of every row are in the DOM at all times -- an unscoped row
     // locator matches two elements and fails strict mode.
     const sessionIdValue = popover.locator('[data-testid="session-id-value"]')
@@ -105,13 +105,13 @@ test.describe('TabBar Improvements', () => {
     await page.locator('[data-testid="new-tab-button"]:visible').first().click()
     await expect(page.getByTestId('draft-tab')).toBeVisible()
     await expect(launcher.getByRole('radio', { name: 'Agent' })).toHaveAttribute('aria-checked', 'true')
-    await page.getByRole('button', { name: 'Close local draft' }).click()
+    await page.getByRole('button', { name: 'Close Local Draft' }).click()
     await expect(page.getByTestId('draft-tab')).toHaveCount(0)
 
     await page.locator('[data-testid="new-terminal-button"]:visible').first().click()
     await expect(page.getByTestId('draft-tab')).toBeVisible()
     await expect(launcher.getByRole('radio', { name: 'Terminal' })).toHaveAttribute('aria-checked', 'true')
-    await page.getByRole('button', { name: 'Close local draft' }).click()
+    await page.getByRole('button', { name: 'Close Local Draft' }).click()
     await expect(page.getByTestId('draft-tab')).toHaveCount(0)
 
     const browserBtn = page.locator('[data-testid="new-browser-button"]:visible').first()
@@ -120,7 +120,7 @@ test.describe('TabBar Improvements', () => {
       await browserBtn.click()
       await expect(page.getByTestId('draft-tab')).toBeVisible()
       await expect(launcher.getByRole('radio', { name: 'Browser' })).toHaveAttribute('aria-checked', 'true')
-      await page.getByRole('button', { name: 'Close local draft' }).click()
+      await page.getByRole('button', { name: 'Close Local Draft' }).click()
       await expect(page.getByTestId('draft-tab')).toHaveCount(0)
     }
 

@@ -42,6 +42,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/eventjournal"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
+	"github.com/leapmux/leapmux/internal/worker/wakelock"
 	"google.golang.org/grpc/codes"
 
 	"github.com/leapmux/leapmux/internal/authscope"
@@ -320,6 +321,13 @@ type setupConfig struct {
 	registry                     *agent.Registry
 	beforeArtifactDiscoveryWrite func()
 	browserEgress                *browser.EgressDialer
+	wakeLock                     *wakelock.ActivityTracker
+}
+
+// withWakeLock gives the Service a sleep lock tracker through Config, so
+// service.New installs its work check as it does in production.
+func withWakeLock(tracker *wakelock.ActivityTracker) setupOption {
+	return func(c *setupConfig) { c.wakeLock = tracker }
 }
 
 // withBrowserEgress sets the Service's browser egress dialer before
@@ -469,6 +477,7 @@ func setupTestService(t *testing.T, opts ...setupOption) (*Service, *testService
 		SeedRegisteredBy: "user-1",
 		Clock:            cfg.clock,
 		MaxMessageSize:   cfg.maxMessageSize,
+		WakeLock:         cfg.wakeLock,
 	})
 	// The queue arms a real maturity timer for every scheduled item, and a
 	// timer that outlives the case would read a closed database in a later

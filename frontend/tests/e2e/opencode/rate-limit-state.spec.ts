@@ -122,7 +122,7 @@ async function expectPlanWindows(page: Page, windows: readonly MockModelRateLimi
     if (window.status === 'exceeded')
       await expect(popover.getByText(rateLimitWindowLabel(window.type), { exact: true }).locator('..')).toContainText('Exceeded')
   }
-  await expect(popover.getByText(/^(?:Rate Limit(?:\s|$)|.+ Rate Limit$)/)).toHaveCount(PLAN_WINDOW_TYPES.length)
+  await expect(popover.getByText(/^(?:Rate limit(?:\s|$)|.+ rate limit$)/)).toHaveCount(PLAN_WINDOW_TYPES.length)
   await closeComposerMenus(page)
 }
 

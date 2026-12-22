@@ -150,7 +150,7 @@ function setup(mode: LaunchMode, registry = true, initialTabs: Tab[] = [], paren
       <PrefsProbe />
       <div data-testid="tab-bar" data-tab-bar-tile-id={tileId}>
         <button type="button" role="tab" aria-selected="true">File</button>
-        <button type="button" data-testid="new-tab-button">New tab</button>
+        <button type="button" data-testid="new-tab-button">New Tab</button>
       </div>
       <Show when={visible() && (drafts.selected(tileId) ?? drafts.get(draft.id))} keyed>
         {active => <TabLauncher draft={active} launcher={launcher} view={view} repoGitStore={repoGitStore} activity={() => undefined} />}
@@ -339,7 +339,7 @@ describe('launcher lifetime', () => {
     expect(openChildFile).not.toHaveBeenCalled()
     expect(await screen.findByTestId('file-launch-action')).toBeDisabled()
     expect(screen.getByRole('status')).toHaveTextContent('The selected parent is unavailable.')
-    fireEvent.click(screen.getByRole('button', { name: 'Choose parent tab' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Choose Parent Tab' }))
     fireEvent.click(screen.getByRole('menuitemradio', { name: /Replacement/ }))
     const open = screen.getByRole('button', { name: 'Open File' })
     await waitFor(() => expect(open).toBeEnabled())
@@ -372,7 +372,7 @@ describe('launcher lifetime', () => {
     drafts.edit(draft.id, { optionsOpen: true }, false)
     await waitFor(() => expect(screen.getByTestId(`launch-${mode}`)).toBeEnabled())
     fireEvent.click(screen.getByRole('radio', { name: 'Child tab' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Choose parent tab' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Choose Parent Tab' }))
     fireEvent.click(screen.getByRole('menuitemradio', { name: /Original/ }))
     await waitFor(() => expect(screen.getByTestId(`launch-${mode}`)).toBeEnabled())
     if (!mounted)
@@ -848,6 +848,50 @@ describe('launcher lifetime', () => {
       await waitFor(() => expect(screen.getByTestId('launcher-compact')).toBeInTheDocument())
       expect(screen.getByTestId('tab-launcher')).toHaveAttribute('data-full', 'false')
       expect(screen.getByTestId('launcher-open-full')).toBeInTheDocument()
+    }
+    finally {
+      Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth })
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: originalHeight })
+    }
+  }))
+
+  // New Tab reuses the launcher of an empty tile when it wants the same folder,
+  // so the tile keeps its launcher component.
+  it('opens the Full View when New Tab takes over the launcher of an empty cramped tile, and only once', () => withTestLayoutBridge(async () => {
+    const originalWidth = window.innerWidth
+    const originalHeight = window.innerHeight
+    Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1440 })
+    Object.defineProperty(window, 'innerHeight', { configurable: true, value: 900 })
+    using _rect = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue({
+      width: 280,
+      height: 180,
+      top: 0,
+      left: 0,
+      right: 280,
+      bottom: 180,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    })
+    try {
+      const { draft, drafts } = setup('agent', true, [], undefined, true, undefined, true)
+      await waitFor(() => expect(screen.getByTestId('launcher-compact')).toBeInTheDocument())
+      expect(screen.queryByTestId('launcher-full-view')).toBeNull()
+
+      const newTab = () => drafts.openDraft({
+        mode: 'agent',
+        tileId: draft.tileId,
+        workspaceId: 'ws-test',
+        workerId: 'host',
+        workingDir: '/checkout',
+        exact: false,
+      })
+      expect(newTab().id).toBe(draft.id)
+      await waitFor(() => expect(screen.getByTestId('launcher-full-view')).toHaveAttribute('data-launcher-overlay-open', 'true'))
+
+      fireEvent.click(screen.getByTestId('launcher-full-view-close'))
+      await waitFor(() => expect(screen.getByTestId('launcher-compact')).toBeInTheDocument())
+      expect(screen.getByTestId('tab-launcher')).toHaveAttribute('data-full', 'false')
     }
     finally {
       Object.defineProperty(window, 'innerWidth', { configurable: true, value: originalWidth })
@@ -1344,7 +1388,7 @@ describe('launcher lifetime', () => {
     await waitFor(() => expect(screen.getByTestId('launch-agent')).toBeEnabled())
 
     fireEvent.click(screen.getByRole('radio', { name: 'Child tab' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Choose parent tab' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Choose Parent Tab' }))
     fireEvent.click(screen.getByRole('menuitemradio', { name: /Parent Alpha/ }))
     expect(isDraftDirty(draft)).toBe(true)
     expect(draft.forms.agent.parent).toEqual({ placement: 'child', status: 'selected', tabId: 'parent-a' })
@@ -1663,14 +1707,14 @@ describe('launcher lifetime', () => {
     // Inline workspace draft keeps its heading screen-reader-only.
     const { draft, launcher } = setup('agent', false, [], undefined, true, undefined, true)
     const inlineHeading = screen.getByTestId('launcher-heading')
-    expect(inlineHeading).toHaveTextContent('New tab')
+    expect(inlineHeading).toHaveTextContent('New Tab')
     expect(inlineHeading).toHaveClass(srOnly)
 
     // Expanding into full-view overlay reveals the contextual heading, and collapsing restores srOnly.
     launcher.expand(draft.id)
     await waitFor(() => expect(screen.getByTestId('launcher-full-view')).toBeInTheDocument())
     const overlayHeading = within(screen.getByTestId('launcher-full-view')).getByTestId('launcher-heading')
-    expect(overlayHeading).toHaveTextContent('New tab')
+    expect(overlayHeading).toHaveTextContent('New Tab')
     expect(overlayHeading).not.toHaveClass(srOnly)
     expect(overlayHeading).toHaveClass(launcherCss.headingRow)
 
@@ -1679,7 +1723,7 @@ describe('launcher lifetime', () => {
     expect(within(screen.getByTestId('tab-launcher')).getByTestId('launcher-heading')).toHaveClass(srOnly)
     cleanup()
 
-    // Child draft in full-view overlay shows "New child tab".
+    // Child draft in full-view overlay shows "New Child Tab".
     const parentTab: Tab = {
       type: TabType.AGENT,
       id: 'parent-1',
@@ -1692,30 +1736,30 @@ describe('launcher lifetime', () => {
       agentStatus: AgentStatus.ACTIVE,
     }
     const child = setup('agent', false, [parentTab], parentTab.id, true, undefined, true)
-    expect(screen.getByTestId('launcher-heading')).toHaveTextContent('New child tab')
+    expect(screen.getByTestId('launcher-heading')).toHaveTextContent('New Child Tab')
     expect(screen.getByTestId('launcher-heading')).toHaveClass(srOnly)
     child.launcher.expand(child.draft.id)
     await waitFor(() => expect(screen.getByTestId('launcher-full-view')).toBeInTheDocument())
     const childOverlayHeading = within(screen.getByTestId('launcher-full-view')).getByTestId('launcher-heading')
-    expect(childOverlayHeading).toHaveTextContent('New child tab')
+    expect(childOverlayHeading).toHaveTextContent('New Child Tab')
     expect(childOverlayHeading).toHaveClass(launcherCss.headingRow)
     expect(childOverlayHeading).not.toHaveClass(srOnly)
     cleanup()
 
-    // Fork draft (even with a parentTabId) shows "Fork agent" inline beside header actions in full-view overlay.
+    // Fork draft (even with a parentTabId) shows "Fork Agent" inline beside header actions in full-view overlay.
     const fork = setup('agent', false, [parentTab], parentTab.id, true, { forkId: parentTab.id }, true)
-    expect(screen.getByTestId('launcher-heading')).toHaveTextContent('Fork agent')
+    expect(screen.getByTestId('launcher-heading')).toHaveTextContent('Fork Agent')
     expect(screen.getByTestId('launcher-heading')).toHaveClass(srOnly)
     fork.launcher.expand(fork.draft.id)
     await waitFor(() => expect(screen.getByTestId('launcher-full-view')).toBeInTheDocument())
     const forkHeading = within(screen.getByTestId('launcher-full-view')).getByTestId('launcher-heading')
-    expect(forkHeading).toHaveTextContent('Fork agent')
+    expect(forkHeading).toHaveTextContent('Fork Agent')
     expect(forkHeading).toHaveClass(launcherCss.heading)
     expect(forkHeading).not.toHaveClass(launcherCss.headingRow)
     expect(forkHeading).not.toHaveClass(srOnly)
     cleanup()
 
-    // No-workspace welcome screen shows "Start a workspace" visibly.
+    // No-workspace welcome screen shows "Start a Workspace" visibly.
     const stores = createTestTabStores('ws-welcome')
     const repoGitStore = createRepoGitStore()
     const drafts = createDraftTabStore()
@@ -1752,7 +1796,7 @@ describe('launcher lifetime', () => {
       />
     )))
     const welcomeHeading = screen.getByTestId('launcher-heading')
-    expect(welcomeHeading).toHaveTextContent('Start a workspace')
+    expect(welcomeHeading).toHaveTextContent('Start a Workspace')
     expect(welcomeHeading).toHaveClass(launcherCss.headingRow)
     expect(welcomeHeading).not.toHaveClass(srOnly)
   }))

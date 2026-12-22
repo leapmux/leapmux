@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"strconv"
 	"sync"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -40,6 +39,11 @@ type Agent struct {
 	// usageWorkspaceID caches the Console workspace ID from /api/experimental/usage/limits.
 	// Guarded by a.Mu.
 	usageWorkspaceID string
+	// permissionMode is the value of the permissions option, or "" for the default.
+	// directoryGrants allows the additional directories (permissions.go). Both
+	// apply to the root session and to each subagent. Guarded by a.Mu.
+	permissionMode  string
+	directoryGrants []openCodePermissionRule
 }
 
 type openCodeRun struct {
@@ -58,7 +62,10 @@ type openCodeRun struct {
 	suppressedBaselineIDs map[string]struct{}
 	lastToolCount         int
 	restoring             bool
-	retryResolution       providerkit.RetryResolution
+	// compactionLive records that the live session state holds a running
+	// compaction (see beginLiveCompaction). Guarded by Agent.dispatch.
+	compactionLive  bool
+	retryResolution providerkit.RetryResolution
 }
 
 var (
@@ -138,12 +145,7 @@ func (a *Agent) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
 	if err != nil {
 		return nil
 	}
-	groups := run.OptionGroups()
-	automatic := false
-	if a.controls != nil {
-		automatic = a.controls.autoApproveEnabled()
-	}
-	return append(groups, providerkit.LiveGroup(AutoApproveGroup, strconv.FormatBool(automatic)))
+	return append(run.OptionGroups(), providerkit.LiveGroup(permissionsGroup, a.currentPermissionMode()))
 }
 func (a *Agent) SettingsSnapshot() agent.SettingsApplyResult {
 	return agent.ConfirmedSettings(agent.CurrentOptions(a.OptionGroups()))
@@ -156,11 +158,12 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 		return agent.RestartRequiredSettings(options)
 	}
 	current := a.SettingsSnapshot()
-	automatic := a.controls.autoApproveEnabled()
-	if requested := options[AutoApproveGroup.Id]; requested != "" {
-		automatic, err = optionmap.Map{AutoApproveGroup.Id: requested}.Bool(AutoApproveGroup.Id)
+	previousMode := a.currentPermissionMode()
+	mode := previousMode
+	if options[permissionsGroup.Id] != "" {
+		mode, err = permissionModeFromOptions(options)
 		if err != nil {
-			return a.SettingsSnapshot()
+			return current
 		}
 	}
 	changes := make(optionmap.Map)
@@ -176,13 +179,18 @@ func (a *Agent) UpdateSettings(options optionmap.Map) agent.SettingsApplyResult 
 			changes[agent.OptionIDEffort] = effort
 		}
 	}
-	if len(changes) == 0 && automatic == a.controls.autoApproveEnabled() {
+	if len(changes) == 0 && mode == previousMode {
 		return current
 	}
 	if len(changes) > 0 && !run.UpdateSettings(changes).AppliedLive {
 		return agent.RestartRequiredSettings(options)
 	}
-	a.controls.setAutoApprove(automatic)
+	// The rules of Ask Before Changes repeat the rules of the agent, so a new
+	// primary agent needs them too.
+	if err := a.applyPermissionMode(a.Context(), mode); err != nil {
+		slog.Warn("OpenCode could not apply the permissions option", "agent_id", a.AgentID(), "error", err)
+		return agent.RestartRequiredSettings(options)
+	}
 	result := a.SettingsSnapshot()
 	a.sink.PersistSettingsRefresh(result.SurfacedOptions)
 	return result

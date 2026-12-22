@@ -426,19 +426,6 @@ func (s *resumeServices) PlanWriterFor(captured CapturedTranscript) (CapturedPla
 	return nil, ErrResumeUnverified
 }
 
-func (s *resumeServices) StorePlanModeToolUse(toolUseID, targetMode string) {
-	if dest := s.admittedServices(true); dest != nil {
-		dest.StorePlanModeToolUse(toolUseID, targetMode)
-	}
-}
-
-func (s *resumeServices) LoadAndDeletePlanModeToolUse(toolUseID string) (targetMode string, ok bool) {
-	if dest := s.admittedServices(true); dest != nil {
-		return dest.LoadAndDeletePlanModeToolUse(toolUseID)
-	}
-	return "", false
-}
-
 func (s *resumeServices) UpdatePlan(content []byte, compression leapmuxv1.ContentCompression, title string) {
 	if dest := s.admittedServices(true); dest != nil {
 		dest.UpdatePlan(content, compression, title)

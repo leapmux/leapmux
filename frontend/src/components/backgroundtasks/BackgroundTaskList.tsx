@@ -43,7 +43,7 @@ interface BackgroundTaskListProps {
  * Identify the Worker when its registry read fails.
  * Its log contains the cause. An empty-task message would hide this failure and its section.
  */
-const LOAD_FAILED_MESSAGE = 'Could not load background tasks from the worker'
+const LOAD_FAILED_MESSAGE = 'Could not load the background tasks from the Worker'
 
 // The renderer and repeat-text guard share the same first line.
 // Clean each candidate before the fallback selects it. Invisible text cannot create a blank label.

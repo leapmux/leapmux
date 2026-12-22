@@ -56,7 +56,7 @@ describe('PanZoomViewport', () => {
     if (input === 'keyboard')
       fireEvent.keyDown(view.container.firstElementChild!, { key: '1' })
     else
-      fireEvent.click(view.getByRole('button', { name: 'Actual size (100%)' }))
+      fireEvent.click(view.getByRole('button', { name: 'Actual Size (100%)' }))
     await flushAnimationFrames()
     expect(parseTransform(surface).scale).toBeCloseTo(0.732, 3)
     expect(view.getByTestId('panzoom-label')).toHaveTextContent('73%')
@@ -83,16 +83,16 @@ describe('PanZoomViewport', () => {
     expect(container.querySelector('[title]')).toBeNull()
     expect(container.querySelector(`.${styles.toolbarDivider}`)).not.toBeNull()
 
-    fireEvent.click(container.querySelector('button[aria-label="Zoom in"]')!)
+    fireEvent.click(container.querySelector('button[aria-label="Zoom In"]')!)
     expect(untrack(zoom)).toBe(1.25)
 
-    fireEvent.click(container.querySelector('button[aria-label="Zoom out"]')!)
+    fireEvent.click(container.querySelector('button[aria-label="Zoom Out"]')!)
     expect(untrack(zoom)).toBe(1)
 
-    fireEvent.click(container.querySelector('button[aria-label="Actual size (100%)"]')!)
+    fireEvent.click(container.querySelector('button[aria-label="Actual Size (100%)"]')!)
     expect(untrack(zoom)).toBe('actual')
 
-    fireEvent.click(container.querySelector('button[aria-label="Fit to view"]')!)
+    fireEvent.click(container.querySelector('button[aria-label="Fit to View"]')!)
     expect(untrack(zoom)).toBe('fit')
 
     fireEvent.click(container.querySelector(`.${styles.toolbarExtra} button`)!)
@@ -176,7 +176,7 @@ describe('PanZoomViewport', () => {
     expect(parseTransform(surface).x).not.toBe(0)
 
     dismissSpy.mockClear()
-    fireEvent.click(container.querySelector('button[aria-label="Fit to view"]')!)
+    fireEvent.click(container.querySelector('button[aria-label="Fit to View"]')!)
     await flushAnimationFrames()
     expect(parseTransform(surface)).toEqual({ scale: 1, x: 0, y: 0 })
     expect(dismissSpy).toHaveBeenCalledTimes(1)
@@ -483,7 +483,7 @@ describe('PanZoomViewport', () => {
     ))
 
     const target = container.querySelector('[data-testid="clickable"]') as HTMLElement
-    const zoomInBtn = container.querySelector('button[aria-label="Zoom in"]') as HTMLButtonElement
+    const zoomInBtn = container.querySelector('button[aria-label="Zoom In"]') as HTMLButtonElement
     await flushAnimationFrames()
 
     // Small movement <= 4px does NOT suppress click.
@@ -647,7 +647,7 @@ describe('PanZoomImage', () => {
     ))
     await flushAnimationFrames()
 
-    fireEvent.click(container.querySelector('button[aria-label="Zoom in"]')!)
+    fireEvent.click(container.querySelector('button[aria-label="Zoom In"]')!)
     expect(onZoomChange).toHaveBeenCalledWith(1.25)
     expect(container.querySelector('[data-testid="panzoom-label"]')?.textContent).toBe('125%')
   })
@@ -892,7 +892,7 @@ describe('PanZoomViewport interaction invariants', () => {
       const stage = container.querySelector('[data-panzoom-stage]') as HTMLElement
       expect(stage).toHaveClass(styles.stageCheckerboard)
 
-      fireEvent.click(container.querySelector('[aria-label="Zoom in"]')!)
+      fireEvent.click(container.querySelector('[aria-label="Zoom In"]')!)
       await flushAnimationFrames()
       expect(typeof untrack(zoom)).toBe('number')
       expect(untrack(zoom) as number).toBeLessThan(0.8)

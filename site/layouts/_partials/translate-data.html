@@ -1,0 +1,29 @@
+{{- /*
+  Returns a value of data/ with each text translated (see site-data.html). It
+  calls itself for the entries of a map and of a list.
+
+  A lowercase word without a space is an ID, such as `picture: "network"`, and
+  stays. A list that holds lists is impossible here, because `append` joins the
+  inner lists into the outer one.
+*/ -}}
+{{- $value := . -}}
+{{- $result := $value -}}
+{{- if reflect.IsMap $value -}}
+  {{- $result = dict -}}
+  {{- range $key, $entry := $value -}}
+    {{- $result = merge $result (dict $key (partial "translate-data.html" $entry)) -}}
+  {{- end -}}
+{{- else if reflect.IsSlice $value -}}
+  {{- $result = slice -}}
+  {{- range $entry := $value -}}
+    {{- if reflect.IsSlice $entry -}}
+      {{- errorf "translate-data.html: a list inside a list has no translation: %v" $entry -}}
+    {{- end -}}
+    {{- $result = $result | append (partial "translate-data.html" $entry) -}}
+  {{- end -}}
+{{- else if eq (printf "%T" $value) "string" -}}
+  {{- if not (findRE `^[a-z0-9_-]*$` $value 1) -}}
+    {{- $result = partial "t.html" $value -}}
+  {{- end -}}
+{{- end -}}
+{{- return $result -}}

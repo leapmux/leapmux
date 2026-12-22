@@ -13,7 +13,7 @@
 {{- $form := or (.Get 1) "words" -}}
 {{- with index site.Params.durations $name -}}
   {{- with index . $form -}}
-    {{- . -}}
+    {{- partial "t.html" . -}}
   {{- else -}}
     {{- errorf "duration: no %q form for duration %q (%s)" $form $name $.Position -}}
   {{- end -}}

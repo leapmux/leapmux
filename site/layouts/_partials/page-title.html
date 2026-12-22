@@ -2,9 +2,9 @@
   Returns the title of a page for the <title> element and for the social
   preview: head.html, opengraph.html, and twitter_cards.html call it.
 
-  The home page takes its title from the headline of data/home.yaml
+  The home page takes its title from `params.tagline` of hugo.yaml
   (site-tagline.html), so that a search result or a shared link states what
-  LeapMux does: "<site title> — <headline without its final period>". Every
+  LeapMux does: "<site title> — <tagline without its final period>". Every
   other page is "<Title> – LeapMux". A title that already holds the site name
   stays as it is: "Claude Code in LeapMux", not "Claude Code in LeapMux –
   LeapMux".

@@ -12,11 +12,11 @@ import {
 } from './generate-config-reference.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..')
-const REAL_CONFIG_REF_PATH = resolve(ROOT, 'site/content/docs/admin/configuration-reference.md')
+const REAL_CONFIG_REF_PATH = resolve(ROOT, 'site/content/docs/self-hosting/configuration-reference.md')
 
 describe('stripInlineMarkdown', () => {
   it('removes links, bold, and italic markers outside code spans', () => {
-    expect(stripInlineMarkdown('See [Cryptography & Key Architecture](/docs/admin/cryptography/) for **details** and *(required)* values.'))
+    expect(stripInlineMarkdown('See [Cryptography & Key Architecture](/docs/security/cryptography/) for **details** and *(required)* values.'))
       .toBe('See Cryptography & Key Architecture for details and (required) values.')
   })
 
@@ -64,41 +64,44 @@ describe('parseConfigReferenceMarkdown', () => {
     const data = parseConfigReferenceMarkdown(markdown)
 
     expect(data.schema_version).toBe(1)
-    expect(data.source).toBe('/docs/admin/configuration-reference/')
+    expect(data.source).toBe('/docs/self-hosting/configuration-reference/')
     expect(data.sections.map(section => section.id)).toEqual([
       'hub-configuration',
       'worker-configuration',
       'storage-backends',
+      'health-endpoints',
       'prometheus-metrics',
     ])
 
     const hubSection = data.sections.find(section => section.id === 'hub-configuration')
     expect(hubSection.groups.map(group => group.id)).toEqual([
       'server-options',
-      'keys-with-no-cli-flag',
-      'instance-settings-database',
-      'solo-and-dev-extras-bundled-worker',
+      'hub-settings',
+      'email-settings',
+      'limits-and-timeouts',
+      'memory-for-slow-connections',
+      'rate-limits',
+      'captcha-settings',
     ])
 
     const serverOptions = hubSection.groups.find(group => group.id === 'server-options')
     expect(serverOptions.entries.map(entry => entry.config_key)).toEqual([
       'listen',
       'data_dir',
-      'dev_frontend',
+      'encryption_key_path',
       'log_level',
+      'dev_frontend',
     ])
-    expect(serverOptions.entries[0].default).toBe('(empty = platform default)')
+    expect(serverOptions.entries[0].default).toBe(':4327, or 127.0.0.1:4327 in solo')
 
-    const noCliFlag = hubSection.groups.find(group => group.id === 'keys-with-no-cli-flag')
-    expect(noCliFlag.entries).toHaveLength(1)
-    expect(noCliFlag.entries[0].config_key).toBe('encryption_key_path')
-    expect(noCliFlag.entries[0].environment_variable).toBe('LEAPMUX_HUB_ENCRYPTION_KEY_PATH')
+    const encryptionKeyPath = serverOptions.entries.find(entry => entry.config_key === 'encryption_key_path')
+    expect(encryptionKeyPath.cli_flag).toBe('--encryption-key-path (hub only)')
 
-    const instanceSettings = hubSection.groups.find(group => group.id === 'instance-settings-database')
-    expect(instanceSettings.entries.some(entry => entry.setting_key === 'captcha.*')).toBe(true)
-    expect(instanceSettings.entries.some(entry => entry.setting_key === 'rate_limit.*')).toBe(true)
-    const secureCookies = instanceSettings.entries.find(entry => entry.setting_key === 'secure_cookies')
-    expect(secureCookies.class_and_validation_rules).toContain('__Host-')
+    const hubGroup = id => hubSection.groups.find(group => group.id === id)
+    expect(hubGroup('captcha-settings').entries.some(entry => entry.setting_key === 'captcha.enabled')).toBe(true)
+    expect(hubGroup('rate-limits').entries.some(entry => entry.setting_key === 'rate_limit.elevation')).toBe(true)
+    const secureCookies = hubGroup('hub-settings').entries.find(entry => entry.setting_key === 'secure_cookies')
+    expect(secureCookies.rules).toContain('__Host-')
 
     const workerSection = data.sections.find(section => section.id === 'worker-configuration')
     expect(workerSection.groups.map(group => group.id)).toEqual([
@@ -122,6 +125,7 @@ describe('parseConfigReferenceMarkdown', () => {
 
     const storageSection = data.sections.find(section => section.id === 'storage-backends')
     expect(storageSection.groups.map(group => group.id)).toEqual([
+      'backend',
       'sqlite-default',
       'postgresql-cockroachdb-and-yugabytedb',
       'mysql-and-tidb',

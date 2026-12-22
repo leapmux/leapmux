@@ -1,0 +1,23 @@
+{{- /*
+  Returns the relative URL of a page of this site in the language of the current
+  page, and the URL of the English page when the language has no translation of it
+  (site/translations/english-only.yaml).
+
+  Context: the English path, with an optional fragment, such as
+  "/docs/security/trust-model/#relay". An unknown page fails the build. Call it
+  through partialCached with the path as the key.
+*/ -}}
+{{- $parts := split . "#" -}}
+{{- $path := index $parts 0 -}}
+{{- $url := "" -}}
+{{- with site.GetPage $path -}}
+  {{- $url = .RelPermalink -}}
+{{- else with hugo.Sites.Default.GetPage $path -}}
+  {{- $url = .RelPermalink -}}
+{{- else -}}
+  {{- errorf "page-url.html: the site has no page %q" $path -}}
+{{- end -}}
+{{- with index $parts 1 -}}
+  {{- $url = printf "%s#%s" $url . -}}
+{{- end -}}
+{{- return $url -}}

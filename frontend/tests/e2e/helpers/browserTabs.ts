@@ -294,7 +294,7 @@ export async function clickPageElement(page: Page, cli: CLIConfigDir, tabId: str
   await page.mouse.click(center.x, center.y)
 }
 
-/** Start the element picker of the Browser tab `tabId` with the toolbar's Select element button. */
+/** Start the element picker of the Browser tab `tabId` with the toolbar's Select Element button. */
 export async function startElementPicker(page: Page, tabId: string): Promise<void> {
   const pick = browserPane(page, tabId).getByTestId('browser-pick')
   await pick.click()

@@ -20,6 +20,7 @@ import (
 	"github.com/leapmux/leapmux/hubtransport/hubtransporttest"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
+	"github.com/leapmux/leapmux/internal/hub/usersettings"
 	"github.com/leapmux/leapmux/util/version"
 )
 
@@ -164,6 +165,33 @@ func TestSettingsDirectHubCRUD(t *testing.T) {
 	require.NotNil(t, hub.lastReset)
 	assert.Equal(t, "appearance", hub.lastReset.GetKey())
 	hub.mu.Unlock()
+}
+
+// The examples of the settings commands are the reference that a user copies, so
+// each one has a key that the Hub knows and a value that the Hub accepts.
+func TestSettingsExamplesAreAcceptedByTheHub(t *testing.T) {
+	t.Parallel()
+	checked := 0
+	for _, leaf := range newSettingsCommand().Commands() {
+		for _, example := range cli.ExamplesOf(leaf) {
+			words, err := splitShellWords(example.Command)
+			require.NoError(t, err, example.Command)
+			args := words[3:]
+			if len(args) == 0 {
+				continue
+			}
+			checked++
+			_, known := usersettings.Default.State("", args[0])
+			require.True(t, known, "%q uses an unknown setting key", example.Command)
+			if len(args) > 1 {
+				value, err := parseSettingValue(args[1], "leapmux settings reset <key>")
+				require.NoError(t, err, example.Command)
+				_, err = usersettings.Default.ApplyPartial("", args[0], value)
+				require.NoError(t, err, example.Command)
+			}
+		}
+	}
+	assert.GreaterOrEqual(t, checked, 3, "get, set, and reset each show a key")
 }
 
 func TestSettingsValidationBeforeDial(t *testing.T) {

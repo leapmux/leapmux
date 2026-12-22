@@ -1284,7 +1284,7 @@ export function mergeUsageOverviews(
     ts.zeroCacheTurns += bucket.zeroCacheTurns
     ts.cacheSavingsUsdMicros += bucket.cacheSavingsUsdMicros
 
-    const providerLabel = PROVIDER_DISPLAY_NAME[bucket.agentProvider] ?? `Provider ${bucket.agentProvider}`
+    const providerLabel = PROVIDER_DISPLAY_NAME[bucket.agentProvider] ?? `Agent ${bucket.agentProvider}`
     const providerKey = String(bucket.agentProvider)
     upsertDimension(providerMap, providerKey, providerKey, providerLabel, bucket, bucket.agentProvider)
 
@@ -1556,7 +1556,7 @@ export function poolProviderQuotas(
     const sortedWindows = sortQuotasByUrgency(group.map(item => item.tightestWindow!))
     pooled.push({
       agentProvider: provider,
-      providerLabel: PROVIDER_DISPLAY_NAME[provider] ?? `Provider ${provider}`,
+      providerLabel: PROVIDER_DISPLAY_NAME[provider] ?? `Agent ${provider}`,
       weightingMode,
       segments,
       weightedUtilization,

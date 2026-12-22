@@ -75,7 +75,7 @@ async function renderItems(
   ))
   // The probe runs only for a local checkout, and only it can add rows.
   if (checkout.isLocal && apps.length > 0)
-    await waitFor(() => expect(items()).toContain('Open in…'))
+    await waitFor(() => expect(items()).toContain('Open In…'))
 }
 
 /**
@@ -138,7 +138,7 @@ describe('RepositoryMenuItems', () => {
       'Copy Repository Path',
       'Reveal in File Manager',
       'Open in Visual Studio Code',
-      'Open in…',
+      'Open In…',
     ])
   })
 
@@ -216,7 +216,7 @@ describe('RepositoryMenuItems', () => {
       'Copy Repository Path',
       'Reveal in File Manager',
       'Open in Finder',
-      'Open in…',
+      'Open In…',
     ])
   })
 
@@ -240,7 +240,7 @@ describe('RepositoryMenuItems', () => {
       'Copy Repository URL',
       'Copy Repository Path',
       'Reveal in File Manager',
-      'Open in…',
+      'Open In…',
     ])
   })
 

@@ -7,14 +7,14 @@ test.describe('creation dialog on a phone', () => {
   })
 
   test('keeps workspace confirmation compact and the launcher scrollable', async ({ page, authenticatedWorkspace }) => {
-    // The section header menu that holds "New workspace..." lives behind the
+    // The section header menu that holds "New Workspace..." lives behind the
     // workspaces drawer on a phone; open the drawer first.
-    await page.getByRole('button', { name: 'Toggle workspaces' }).click()
+    await page.getByRole('button', { name: 'Toggle Workspaces' }).click()
     await page.locator('[data-testid="sidebar-section-menu-workspaces_in_progress"]').click()
     await page.locator('[data-testid="sidebar-new-workspace"]:visible').click()
-    await expect(page.getByRole('heading', { name: 'New workspace', level: 2 })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'New Workspace', level: 2 })).toBeVisible()
 
-    const dialog = page.getByRole('dialog', { name: 'New workspace' })
+    const dialog = page.getByRole('dialog', { name: 'New Workspace' })
     await expect(dialog.getByTestId('tree-root-node')).toHaveCount(0)
     const submit = dialog.getByRole('button', { name: 'Create', exact: true })
     await expect(submit).toBeInViewport()
@@ -96,7 +96,7 @@ test.describe('creation dialog on a phone', () => {
 
   test('overflowing dialog scrolls as one container with pinned footer, stacked columns, and edge-aligned scrollbar', async ({ page, authenticatedWorkspace }) => {
     void authenticatedWorkspace
-    await page.getByRole('button', { name: 'Toggle workspaces' }).click()
+    await page.getByRole('button', { name: 'Toggle Workspaces' }).click()
     await page.locator('[data-testid="sidebar-connect-ssh"]:visible').click()
     const dialog = page.getByTestId('ssh-host-dialog')
     await expect(dialog).toBeVisible()

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect/v2"
 	"github.com/stretchr/testify/assert"
@@ -61,7 +62,7 @@ func TestStoreConnectError_PreservesTheInvalidCursorCause(t *testing.T) {
 	assert.Equal(t, "list users: "+cause.Error()+" (pass the cursor printed at the end of the previous page, or omit it to start from the first page)", rpcErr.Message())
 }
 
-// TestListingsAnswerAStoreInvalidArgumentAsInvalidArgument pins that the three
+// TestListingsAnswerAStoreInvalidArgumentAsInvalidArgument pins that the
 // per-user listings classify a store failure as every other handler does:
 // through storeConnectError, so a parameter the store refuses is the caller's
 // input, not a hub fault.
@@ -69,7 +70,9 @@ func TestListingsAnswerAStoreInvalidArgumentAsInvalidArgument(t *testing.T) {
 	t.Parallel()
 
 	st := invalidArgumentListingStore{}
-	ctx := auth.WithUser(context.Background(), &auth.UserInfo{ID: userid.MustNew("u-1")})
+	ctx := auth.WithUser(context.Background(), &auth.UserInfo{
+		ID: userid.MustNew("u-1"), Credential: auth.SessionCredential("sess-1"),
+	})
 	for name, list := range map[string]func() error{
 		"ListWorkers": func() error {
 			_, err := (&WorkerManagementService{store: st}).ListWorkers(ctx, &leapmuxv1.ListWorkersRequest{})
@@ -83,6 +86,10 @@ func TestListingsAnswerAStoreInvalidArgumentAsInvalidArgument(t *testing.T) {
 			_, err := (&UserService{store: st}).ListMyAPITokens(ctx, &leapmuxv1.ListMyAPITokensRequest{})
 			return err
 		},
+		"ListMySessions": func() error {
+			_, err := (&UserService{store: st}).ListMySessions(ctx, &leapmuxv1.ListMySessionsRequest{})
+			return err
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -93,7 +100,7 @@ func TestListingsAnswerAStoreInvalidArgumentAsInvalidArgument(t *testing.T) {
 	}
 }
 
-// invalidArgumentListingStore fails the three per-user listings with
+// invalidArgumentListingStore fails the per-user listings with
 // store.ErrInvalidArgument, as a store does for a parameter it cannot use.
 type invalidArgumentListingStore struct{ store.Store }
 
@@ -104,6 +111,8 @@ func (invalidArgumentListingStore) OAuthClients() store.OAuthClientStore {
 }
 
 func (invalidArgumentListingStore) APITokens() store.APITokenStore { return invalidArgumentAPITokens{} }
+
+func (invalidArgumentListingStore) Sessions() store.SessionStore { return invalidArgumentSessions{} }
 
 var errListingInvalidArgument = fmt.Errorf("listing parameter: %w", store.ErrInvalidArgument)
 
@@ -123,4 +132,10 @@ type invalidArgumentAPITokens struct{ store.APITokenStore }
 
 func (invalidArgumentAPITokens) ListByUser(context.Context, store.ListAPITokensByUserParams) (store.Page[store.APIToken], error) {
 	return store.Page[store.APIToken]{}, errListingInvalidArgument
+}
+
+type invalidArgumentSessions struct{ store.SessionStore }
+
+func (invalidArgumentSessions) ListByUserID(context.Context, store.ListUserSessionsParams, time.Time) (store.Page[store.UserSession], error) {
+	return store.Page[store.UserSession]{}, errListingInvalidArgument
 }

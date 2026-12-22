@@ -44,8 +44,8 @@ describe('completeSoloPasswordSetup', () => {
     await completeSoloPasswordSetup(fakePage(log))
     expect(log).toEqual([
       `to.be.visible ${gate}`,
-      `fill ${gate} >> label=New Password with ${SOLO_PASSWORD}`,
-      `fill ${gate} >> label=Confirm Password with ${SOLO_PASSWORD}`,
+      `fill ${gate} >> label=New password with ${SOLO_PASSWORD}`,
+      `fill ${gate} >> label=Confirm password with ${SOLO_PASSWORD}`,
       `click ${gate} >> role=button[name=Set Password]`,
       `to.be.hidden ${gate}`,
     ])

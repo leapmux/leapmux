@@ -41,7 +41,7 @@ export const RecoverPage: Component = () => {
   return (
     <div class={styles.container}>
       <div class={pageCard}>
-        <h1>Recover your account</h1>
+        <h1>Recover Your Account</h1>
         <Show
           when={!submitted()}
           fallback={(
@@ -49,7 +49,7 @@ export const RecoverPage: Component = () => {
               <p class={successText}>
                 If an account with that email or username exists, we sent it a recovery link.
               </p>
-              <A href="/login">Back to login</A>
+              <A href="/login">Back to Login</A>
             </div>
           )}
         >
@@ -79,7 +79,7 @@ export const RecoverPage: Component = () => {
             </div>
           </form>
           <div class={styles.authFooter}>
-            <A href="/login">Back to login</A>
+            <A href="/login">Back to Login</A>
           </div>
         </Show>
       </div>

@@ -236,7 +236,7 @@ export function ArtifactPdfSurface(props: ArtifactPdfSurfaceProps): JSX.Element 
       worker = createPdfWorker()
       pdfWorker = PDFWorker.create({ port: worker })
       // Pass a defensive copy so PDF.js transferring the ArrayBuffer to the
-      // worker never detaches the caller's bytes (used by Download original).
+      // worker never detaches the caller's bytes (used by Download Original).
       loadingTask = getDocument({
         data: bytes.slice(),
         worker: pdfWorker,
@@ -248,7 +248,7 @@ export function ArtifactPdfSurface(props: ArtifactPdfSurfaceProps): JSX.Element 
       worker?.terminate()
       setNumPages(0)
       setLoading(false)
-      setError('The PDF preview is unavailable on this surface.')
+      setError('The PDF preview is unavailable here.')
       return
     }
 
@@ -272,7 +272,7 @@ export function ArtifactPdfSurface(props: ArtifactPdfSurfaceProps): JSX.Element 
       setNumPages(0)
       setLoading(false)
       setError(name === 'PasswordException'
-        ? 'Encrypted PDF files cannot be previewed. Use Download original to open it locally.'
+        ? 'LeapMux cannot preview an encrypted PDF file. Choose Download Original to open it on this computer.'
         : 'The PDF file could not be rendered.')
     })
 
@@ -460,7 +460,7 @@ export function ArtifactPdfSurface(props: ArtifactPdfSurfaceProps): JSX.Element 
           <button
             type="button"
             class={artifactActionOutline}
-            aria-label="Zoom out"
+            aria-label="Zoom Out"
             disabled={effectiveScale() <= MIN_PDF_SCALE}
             onClick={zoomOut}
           >
@@ -469,7 +469,7 @@ export function ArtifactPdfSurface(props: ArtifactPdfSurfaceProps): JSX.Element 
           <button
             type="button"
             class={artifactActionOutline}
-            aria-label="Reset zoom"
+            aria-label="Reset Zoom"
             onClick={resetZoom}
           >
             {`${Math.round(effectiveScale() * 100)}%`}
@@ -486,7 +486,7 @@ export function ArtifactPdfSurface(props: ArtifactPdfSurfaceProps): JSX.Element 
           <button
             type="button"
             class={artifactActionOutline}
-            aria-label="Zoom in"
+            aria-label="Zoom In"
             disabled={effectiveScale() >= MAX_PDF_SCALE}
             onClick={zoomIn}
           >

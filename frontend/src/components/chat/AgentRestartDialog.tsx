@@ -114,12 +114,12 @@ export const AgentRestartDialog: Component<{ review: RestartReview }> = (props) 
   const pending = () => phase() === 'pending'
   const done = () => phase() === 'results'
   const title = () => login
-    ? 'Recover login'
+    ? 'Recover Login'
     : gateway
-      ? 'Restart Hermes gateway'
+      ? 'Restart Hermes Gateway'
       : done()
         ? `${providerName} restart results`
-        : 'Restart agent'
+        : 'Restart Agent'
   const choice = (key: RestartScope, label: string) => ({
     key,
     label: `${label}\n${check(key).checking
@@ -132,7 +132,7 @@ export const AgentRestartDialog: Component<{ review: RestartReview }> = (props) 
     return gateway
       ? [worker, all]
       : [
-          choice('tab', 'This Tab'),
+          choice('tab', 'This tab'),
           worker,
           all,
         ]
@@ -306,7 +306,7 @@ export const AgentRestartDialog: Component<{ review: RestartReview }> = (props) 
             </div>
           </Show>
           <details>
-            <summary>{`View affected ${noun}s`}</summary>
+            <summary>{gateway ? 'View Affected Gateways' : 'View Affected Tabs'}</summary>
             <ul class={styles.targetList} data-testid={testId('targets')}>
               <For each={check().targets}>
                 {target => (

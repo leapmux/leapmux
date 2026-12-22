@@ -17,7 +17,7 @@ export interface LocalPathMenuItemsProps {
 
 /**
  * Local-machine path actions (`Reveal in file manager`, preferred external
- * app, and `Open in…` submenu), shared by `RepositoryMenuItems` and
+ * app, and `Open In…` submenu), shared by `RepositoryMenuItems` and
  * `FolderContextMenu`.
  */
 export const LocalPathMenuItems: Component<LocalPathMenuItemsProps> = (props) => {
@@ -38,7 +38,7 @@ export const LocalPathMenuItems: Component<LocalPathMenuItemsProps> = (props) =>
 
       <Show when={apps.apps().length > 0}>
         <SubMenu
-          label="Open in…"
+          label="Open In…"
           data-testid={`${props.testIdPrefix}-open-in`}
           popoverTestId={`${props.testIdPrefix}-open-in-popover`}
         >

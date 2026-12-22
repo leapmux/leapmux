@@ -316,8 +316,8 @@ export function UsageOverviewPane(props: UsageOverviewPaneProps): JSX.Element {
       {/* Glanceable Tightest Active Limits Strip */}
       <Show when={tightestCards().length > 0}>
         <div class={styles.sectionHead}>
-          <p class={styles.overline}>Tightest Active Limits · Click to inspect</p>
-          <span class={styles.sectionMeta}>Sorted by exhaustion risk · Deduplicated across Workers</span>
+          <p class={styles.overline}>Tightest active limits · Click to inspect</p>
+          <span class={styles.sectionMeta}>The limit that you reach first comes first · Each account counts once</span>
         </div>
         <div class={styles.limitsStrip} data-testid="usage-tightest-limits-strip">
           <For each={tightestCards()}>
@@ -374,8 +374,8 @@ export function UsageOverviewPane(props: UsageOverviewPaneProps): JSX.Element {
                       status={item.snapshot.status}
                       stale={item.pace.isStale}
                       staleTooltip={item.pace.staleReason === 'disk_cache'
-                        ? 'Read from disk cache'
-                        : 'Quota observation is older than 15 minutes'}
+                        ? 'Read from the local cache'
+                        : 'This number is older than 15 minutes'}
                       ariaLabel={info().title}
                     />
                   </Show>
@@ -405,8 +405,8 @@ export function UsageOverviewPane(props: UsageOverviewPaneProps): JSX.Element {
               <div class={styles.heroCard} data-testid="usage-hero-card">
                 <p class={styles.overline}>
                   {props.metric === 'cost'
-                    ? 'Estimated API-Equivalent Cost'
-                    : 'Processed Tokens'}
+                    ? 'Estimated cost at API prices'
+                    : 'Processed tokens'}
                 </p>
                 <p class={styles.heroNumber} data-testid="usage-hero-value">
                   {heroPrimaryValue()}
@@ -459,11 +459,11 @@ export function UsageOverviewPane(props: UsageOverviewPaneProps): JSX.Element {
                   </div>
                 </Show>
 
-                <p class={styles.overline}>By Provider · Click to filter</p>
+                <p class={styles.overline}>By agent · Click to filter</p>
                 <div class={styles.providerRank} data-testid="usage-provider-rank">
                   <Show
                     when={ov().byProvider.length > 0}
-                    fallback={<span class={styles.sectionMeta}>No provider activity in range.</span>}
+                    fallback={<span class={styles.sectionMeta}>No agent was active in this period.</span>}
                   >
                     <For each={ov().byProvider}>
                       {(row) => {
@@ -536,7 +536,7 @@ export function UsageOverviewPane(props: UsageOverviewPaneProps): JSX.Element {
             {/* 5-Metric Totals Strip */}
             <div class={styles.totalsStrip} data-testid="usage-totals-strip">
               <div>
-                <div class={styles.metricCellLabel}>Cache Hit Rate</div>
+                <div class={styles.metricCellLabel}>Cache hit rate</div>
                 <div class={styles.metricCellVal}>{formatPercent(ov().cacheHitRate, 1)}</div>
                 <div class={styles.metricCellSub}>
                   {zeroCacheRate()}
@@ -545,7 +545,7 @@ export function UsageOverviewPane(props: UsageOverviewPaneProps): JSX.Element {
                 </div>
               </div>
               <div>
-                <div class={styles.metricCellLabel}>Est. Cache Savings</div>
+                <div class={styles.metricCellLabel}>Est. cache savings</div>
                 <div class={styles.metricCellVal}>
                   {ov().cacheSavingsUsdMicros > 0n
                     ? formatUsdMicros(ov().cacheSavingsUsdMicros)
@@ -559,7 +559,7 @@ export function UsageOverviewPane(props: UsageOverviewPaneProps): JSX.Element {
                 </div>
               </div>
               <div>
-                <div class={styles.metricCellLabel}>Output + Reasoning</div>
+                <div class={styles.metricCellLabel}>Output + reasoning</div>
                 <div class={styles.metricCellVal}>{formatCompactTokens(outputPlusReasoning().total)}</div>
                 <div class={styles.metricCellSub}>
                   {outputPlusReasoning().reasoningSharePct}
@@ -567,16 +567,16 @@ export function UsageOverviewPane(props: UsageOverviewPaneProps): JSX.Element {
                 </div>
               </div>
               <div>
-                <div class={styles.metricCellLabel}>Subagent Share</div>
+                <div class={styles.metricCellLabel}>Subagent share</div>
                 <div class={styles.metricCellVal}>{formatPercent(ov().subagentShare, 1)}</div>
                 <div class={styles.metricCellSub}>
                   {ov().distinctSubagentRuns.toString()}
                   {' '}
-                  child runs · no double-count
+                  child runs · counted once
                 </div>
               </div>
               <div>
-                <div class={styles.metricCellLabel}>Active Days</div>
+                <div class={styles.metricCellLabel}>Active days</div>
                 <div class={styles.metricCellVal}>
                   {ov().activeDays}
                   {' '}
@@ -609,7 +609,7 @@ export function UsageOverviewPane(props: UsageOverviewPaneProps): JSX.Element {
 
               <Show
                 when={sortedDimensionRows().length > 0}
-                fallback={<div class={styles.emptyPane}>No breakdown rows in this selection.</div>}
+                fallback={<div class={styles.emptyPane}>Nothing to break down in this selection.</div>}
               >
                 <div class={styles.tableWrap}>
                   <table class={styles.dataTable} data-testid={`usage-breakdown-${dimension()}`}>
@@ -626,16 +626,16 @@ export function UsageOverviewPane(props: UsageOverviewPaneProps): JSX.Element {
                           </button>
                         </th>
                         <Show when={dimension() === 'model'}>
-                          <th class={styles.tableTh}>Provider</th>
-                          <th class={styles.tableThNum}>Uncached In</th>
-                          <th class={styles.tableThNum}>Cache Read</th>
-                          <th class={styles.tableThNum}>Output / Rsn</th>
+                          <th class={styles.tableTh}>Agent</th>
+                          <th class={styles.tableThNum}>Uncached in</th>
+                          <th class={styles.tableThNum}>Cache read</th>
+                          <th class={styles.tableThNum}>Output / rsn</th>
                         </Show>
                         <Show when={dimension() === 'worker'}>
                           <th class={styles.tableThNum}>Turns</th>
                           <th class={styles.tableThNum}>
                             <button type="button" class={styles.tableSortBtn} onClick={() => toggleSort('cacheHit')}>
-                              Cache Hit
+                              Cache hit
                               <Icon icon={ArrowUpDown} size="xs" />
                             </button>
                           </th>
@@ -651,13 +651,13 @@ export function UsageOverviewPane(props: UsageOverviewPaneProps): JSX.Element {
                         </th>
                         <th class={styles.tableThNum}>
                           <button type="button" class={styles.tableSortBtn} onClick={() => toggleSort('cost')}>
-                            Est. Cost
+                            Est. cost
                             <Icon icon={ArrowUpDown} size="xs" />
                           </button>
                         </th>
                         <th class={styles.tableTh}>
                           {dimension() === 'worker'
-                            ? 'Sync Status'
+                            ? 'Sync status'
                             : 'Share'}
                         </th>
                       </tr>

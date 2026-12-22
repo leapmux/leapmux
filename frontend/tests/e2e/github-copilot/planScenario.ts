@@ -48,7 +48,7 @@ export async function exerciseCopilotPlanApproval(context: ManagedNativeScenario
     await modelScript.waitForSteps(start + 1)
 
     const banner = await waitForControlBanner(page)
-    await expect(banner).toContainText('Proposed Plan')
+    await expect(banner).toContainText('Proposed plan')
     await expect(banner).toContainText('Review the Copilot change.')
     const observed = await waitForOneNativeControl(watch)
     await answerPlanReview(page, 'approve')

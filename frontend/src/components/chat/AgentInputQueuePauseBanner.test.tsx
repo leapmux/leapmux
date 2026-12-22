@@ -16,13 +16,16 @@ describe('AgentInputQueuePauseBanner', () => {
       <AgentInputQueuePauseBanner paused reason={AgentInputQueuePauseReason.INTERRUPTED} />
     ))
     expect(screen.getByTestId('queue-pause-banner')).toHaveTextContent(
-      'Queue paused because you interrupted the agent.',
+      'Queue paused because the agent was interrupted.',
     )
   })
 
   it('states the cause for every automatic pause reason', () => {
     const cases: [AgentInputQueuePauseReason, string][] = [
-      [AgentInputQueuePauseReason.INTERRUPTED, 'you interrupted the agent'],
+      // Another agent can interrupt this one with the CLI, so the sentence blames nobody.
+      [AgentInputQueuePauseReason.INTERRUPTED, 'the agent was interrupted'],
+      // The Worker also restarts for an update, a crash, or a reboot.
+      [AgentInputQueuePauseReason.WORKER_RESTARTED, 'LeapMux restarted while the agent worked'],
       [AgentInputQueuePauseReason.AGENT_STOPPED, 'the agent stopped'],
       [AgentInputQueuePauseReason.DELIVERY_FAILED, 'did not reach the agent'],
       [AgentInputQueuePauseReason.DELIVERY_UNCERTAIN, 'may not have reached the agent'],
@@ -34,6 +37,13 @@ describe('AgentInputQueuePauseBanner', () => {
     ]
     for (const [reason, fragment] of cases)
       expect(pauseSentence(reason)).toContain(fragment)
+  })
+
+  it('blames the user for no pause', () => {
+    const reasons = Object.values(AgentInputQueuePauseReason).filter(value => typeof value === 'number')
+    expect(reasons).toContain(AgentInputQueuePauseReason.WORKER_RESTARTED)
+    for (const reason of reasons)
+      expect(pauseSentence(reason)).not.toMatch(/because you/)
   })
 
   it('describes the state, never a cause, when the Worker gives no reason', () => {
@@ -79,7 +89,7 @@ describe('AgentInputQueuePauseBanner', () => {
 
   it('keeps the separate pause reason while login is required', () => {
     render(() => <AgentInputQueuePauseBanner paused reason={AgentInputQueuePauseReason.INTERRUPTED} recoveryRequired providerLabel="Codex" busy onRecover={vi.fn()} />)
-    expect(screen.getByRole('status')).toHaveTextContent('Queue paused because you interrupted the agent. Codex needs login recovery.')
+    expect(screen.getByRole('status')).toHaveTextContent('Queue paused because the agent was interrupted. Codex needs login recovery.')
     expect(screen.getByRole('button', { name: 'Recover Login' })).toBeDisabled()
   })
 

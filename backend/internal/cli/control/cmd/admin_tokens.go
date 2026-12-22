@@ -209,7 +209,7 @@ func newAdminAPITokenIssue() *cobra.Command {
 				"human-visible name for this installation, e.g. ci-runner-3")
 			cli.MarkRequired(fs, "installation-name")
 			fs.Int64Var(&ttlSeconds, "ttl", 0,
-				"fixed lifetime in seconds, with no refresh token (0 = the renewing credential: 1h access + refresh)")
+				"lifetime of the token in seconds, without renewal. With 0, a token from a CLI that signed in lives as long as that sign-in, up to one year. A token from a local solo instance without a sign-in then renews itself, with one hour of access at a time")
 			fs.StringVar(&scopeFlag, "scope", "",
 				"space- or comma-separated permissions, e.g. \"file:read git:read\" (omitting this flag excludes admin:* and worker:setup)")
 		},
@@ -275,7 +275,7 @@ func newAdminDelegationTokenList() *cobra.Command {
 	return cli.NewLeaf(cli.Leaf{
 		Use:     "list",
 		Aliases: []string{"ls"},
-		Short:   "List the delegation tokens that workers minted",
+		Short:   "List the delegation tokens that Workers minted",
 		Examples: []cli.Example{
 			{Command: "leapmux admin delegation-token list"},
 		},

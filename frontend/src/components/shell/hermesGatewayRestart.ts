@@ -212,7 +212,7 @@ export async function restartGateway(group: GatewayGroup, signal: AbortSignal): 
       waitWhileConnected: true,
       assertBeforeSend(selected) {
         if (sent || !current() || selected !== channel)
-          throw new Error('The verified channel changed.')
+          throw new Error('The connection to the verified Worker changed.')
         sent = true
       },
     })

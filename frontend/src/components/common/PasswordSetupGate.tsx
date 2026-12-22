@@ -26,7 +26,7 @@ export const PasswordSetupGate: Component = () => {
   const [password, setPassword] = createSignal('')
   const [confirmPassword, setConfirmPassword] = createSignal('')
   /*
-   * Its own pair, where the Account rows and the Network access panel share
+   * Its own pair, where the Account rows and the Network Access panel share
    * `createAccountAction`. That helper carries ONE outcome channel: `work`
    * resolves to a success sentence, or it throws and reports the fallback. This
    * screen has two failures that need opposite sentences. A refused write is a
@@ -87,7 +87,7 @@ export const PasswordSetupGate: Component = () => {
     catch {
       setMessage({
         type: 'error',
-        text: 'The password is set, but this page could not re-read the hub. Reload to continue.',
+        text: 'The password is set, but this page could not read the account from the Hub again. Reload to continue.',
       })
     }
     finally {
@@ -98,7 +98,7 @@ export const PasswordSetupGate: Component = () => {
   return (
     <div class={centeredFull}>
       <div class={pageCard} data-testid="password-setup-gate">
-        <h1>Set a password to continue</h1>
+        <h1>Set a Password to Continue</h1>
         {/*
           * The exposed address is NOT named here. The hub can answer on
           * several, and the one this page was opened at is often not the one
@@ -136,7 +136,7 @@ export const PasswordSetupGate: Component = () => {
               disabled={busy() || !passwordCanSubmit(pwProps)}
             >
               {busy()
-                ? 'Setting...'
+                ? 'Setting…'
                 : 'Set Password'}
             </button>
           </div>

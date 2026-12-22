@@ -16,9 +16,10 @@ import (
 )
 
 // notifyLong is the help of `notify`.
-const notifyLong = `Show a notification in every LeapMux window that you have open: a toast with
-the title and the body. While a window is hidden, it also shows a desktop
-notification, when "Desktop notifications" is on in Preferences.
+const notifyLong = `Show a notification in every LeapMux window that you have open. Each window
+shows a message with the title and the body for a short time. While a window is
+hidden, it also shows a desktop notification, when "Desktop notifications" is
+on in Preferences.
 
 The Worker identifies the sending tab when the command runs inside one.
 Use --tab or --workspace to attach a destination the user can open.
@@ -29,7 +30,7 @@ tab, pass --worker. A window hears a Worker while one of your tabs runs there.
 
 The command returns the notification ID. Use "notification list" to read the
 Worker's recent notifications, and "notification clear" to remove one by ID.
-A window that connects later does not show an old toast.
+A window that connects later does not show an old notification.
 
 The Worker refuses a title or a body that is too long, and states the limit.`
 
@@ -79,7 +80,7 @@ func newNotificationCommand() *cobra.Command {
 		cli.NewLeaf(cli.Leaf{
 			Use:         "clear [notification-id]...",
 			Aliases:     []string{"rm"},
-			Short:       "Remove one or more notifications from a Worker and dismiss their toasts",
+			Short:       "Remove one or more notifications from a Worker and from the open LeapMux windows",
 			Mutates:     true,
 			Destructive: true,
 			Args: map[string]string{

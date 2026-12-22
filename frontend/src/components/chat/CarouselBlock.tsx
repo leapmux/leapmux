@@ -835,7 +835,7 @@ function CarouselDeck(props: CarouselBlockProps): JSX.Element {
                           type="button"
                           class={styles.dot}
                           classList={{ [styles.dotActive]: index === activeIndex() }}
-                          aria-label={`Go to slide ${index + 1}`}
+                          aria-label={`Go to Slide ${index + 1}`}
                           aria-current={index === activeIndex()
                             ? 'true'
                             : undefined}
@@ -851,7 +851,7 @@ function CarouselDeck(props: CarouselBlockProps): JSX.Element {
               <IconButton
                 icon={ChevronLeft}
                 size="sm"
-                title="Previous slide"
+                title="Previous Slide"
                 state={props.slides.length === 0 || activeIndex() <= 0
                   ? IconButtonState.Disabled
                   : IconButtonState.Enabled}
@@ -860,7 +860,7 @@ function CarouselDeck(props: CarouselBlockProps): JSX.Element {
               <IconButton
                 icon={ChevronRight}
                 size="sm"
-                title="Next slide"
+                title="Next Slide"
                 state={props.slides.length === 0 || activeIndex() >= props.slides.length - 1
                   ? IconButtonState.Disabled
                   : IconButtonState.Enabled}
@@ -869,7 +869,7 @@ function CarouselDeck(props: CarouselBlockProps): JSX.Element {
               <IconButton
                 icon={Maximize2}
                 size="sm"
-                title="Expand slides"
+                title="Expand Slides"
                 state={props.slides.length === 0
                   ? IconButtonState.Disabled
                   : IconButtonState.Enabled}

@@ -9,7 +9,7 @@
   The partial ignores its context.
 */ -}}
 {{- $commands := partialCached "agent-commands.html" "commands" -}}
-{{- $lines := slice "| Agent | Command that the Worker looks for |" "| --- | --- |" -}}
+{{- $lines := slice (printf "| %s | %s |" (partial "t.html" "Agent") (partial "t.html" "Command that the Worker looks for")) "| --- | --- |" -}}
 {{- range partialCached "agent-providers.html" "providers" -}}
   {{- $lines = $lines | append (printf "| [%s](/agents/%s/) | %s |" .label .id (index $commands .id)) -}}
 {{- end -}}

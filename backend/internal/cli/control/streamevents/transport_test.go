@@ -856,7 +856,7 @@ func TestEndReason_KeepsTheFirstError(t *testing.T) {
 
 	refused := errors.New("the worker refused the watch")
 	reason.record(refused)
-	reason.record(errors.New("the channel to the worker closed"))
+	reason.record(errors.New("the channel to the Worker closed"))
 	reason.record(nil)
 	assert.Same(t, refused, reason.EndErr())
 }

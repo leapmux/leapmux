@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
 // The page's .tick rules restate Oat's own checkbox piece for piece (see
@@ -19,9 +20,6 @@ import (
 // byte-exact SVG mask Oat's checkbox draws, so an Oat release that reshapes
 // its mark fails the suite here instead of leaving every consent page's tick
 // a release behind the Preferences dialog's checkboxes.
-
-// oatFormCssPath is Oat's form stylesheet, relative to this package.
-const oatFormCssPath = "../../../../frontend/node_modules/@knadh/oat/css/form.css"
 
 // oatMaskPattern matches the mask-image URL inside Oat's checked-checkbox
 // rule (form.css nests it under `input[type=checkbox]`'s `&:checked::after`).
@@ -34,7 +32,7 @@ var pageMaskPattern = regexp.MustCompile(
 
 func TestPageTickMatchesTheOatCheckbox(t *testing.T) {
 	t.Parallel()
-	raw, err := os.ReadFile(oatFormCssPath)
+	raw, err := os.ReadFile(testutil.RepoPath(t, "frontend", "node_modules", "@knadh", "oat", "css", "form.css"))
 	if err != nil {
 		t.Skipf("Oat form stylesheet not reachable from this checkout: %v", err)
 	}

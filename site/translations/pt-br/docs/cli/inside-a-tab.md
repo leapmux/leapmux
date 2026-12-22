@@ -1,0 +1,123 @@
+---
+title: "Comandos dentro de uma aba"
+description: "O que uma aba no LeapMux dá a um agente ou script: o comando leapmux, um login e uma pasta para arquivos temporários. Veja o que ela não pode fazer."
+type: docs
+weight: 5
+source_blob: 947d4f5e204b998a88f41cb050d49d11ef6fa296
+---
+
+Um agente ou um script que roda em uma aba no LeapMux pode usar o comando `leapmux` sem nenhuma preparação. Esta página explica o que uma aba fornece a um comando, o que ela recusa e como um script informa você sobre o próprio trabalho.
+
+## O que uma aba fornece a um comando {#what-a-tab-gives-to-a-command}
+
+- **O comando:** `leapmux` e `lmx` estão no `PATH`, na versão que corresponde à máquina. Somente o `.AppImage` do LeapMux Desktop não os contém.
+- **Um login:** O Worker tem uma única credencial da sua conta para todas as abas dele. Ela dá acesso a todos os seus workspaces e máquinas, e não apenas a esta aba. Ela deixa de valer quando o último agente ou terminal no Worker é fechado.
+- **Padrões:** `self` é a própria aba. Um novo agente ou terminal é aberto ao lado dela, na mesma máquina e na mesma pasta.
+- **Uma pasta para arquivos temporários:** [`LEAPMUX_DIR`](#keep-scratch-files-in-leapmux_dir) contém o caminho dela.
+
+Para ver em nome de qual aba um comando age, rode:
+
+```sh
+leapmux whoami
+```
+
+O LeapMux passa essas informações em variáveis de ambiente, como `LEAPMUX_CONTROL_TAB_ID`. A página [Referência da CLI](/docs/reference/cli-reference/#variables-in-a-tab) as lista. Não as defina por conta própria.
+
+Um [terminal Quake](/docs/workspace/terminals/#quake-terminal) pertence a uma pasta, e não a uma aba. Nele, `self` significa o terminal ou a máquina. Um comando para uma aba ou um agente precisa de um destino.
+
+## O que uma aba não pode fazer {#what-a-tab-cannot-do}
+
+A credencial das abas permite menos do que o seu próprio login:
+
+- **Administração:** `leapmux admin` não roda em uma aba.
+- **Workspaces:** Uma aba não pode criar, renomear, arquivar nem excluir um workspace.
+- **A sua conta:** `leapmux settings`, `leapmux auth`, `leapmux worker rename`, `leapmux worker deregister` e `leapmux worker key` não usam a credencial das abas. Eles funcionam onde o LeapMux roda no modo Solo. Em outra máquina, precisam de um `leapmux auth login` nela. Depois disso, os agentes dessa máquina também podem usar esse login.
+- **Outro Hub:** `leapmux browser`, `leapmux artifact publish` e `leapmux artifact revise` recusam `--hub`, porque agem em nome desta aba. Outros comandos com `--hub` usam o seu próprio login.
+- **Máquinas SSH:** Somente `leapmux ssh list` e `leapmux ssh get` funcionam. Um comando com `--ssh` pode usar as máquinas que já estão conectadas.
+- **As próprias solicitações:** Um agente não pode responder às próprias perguntas nem às próprias solicitações de aprovação.
+- **A própria aba:** Uma aba fecha ou reinicia a si mesma somente com `--allow-self`.
+
+A página [Modelo de confiança](/docs/security/trust-model/) explica o que essa credencial pode acessar.
+
+## Manter os arquivos temporários em LEAPMUX_DIR {#keep-scratch-files-in-leapmux_dir}
+
+Em cada agente e terminal, a variável `LEAPMUX_DIR` contém o caminho da pasta `.leapmux` na raiz do repositório. Fora de um repositório, a pasta fica na pasta de trabalho. Cada worktree tem uma pasta própria.
+
+Grave um arquivo na subpasta `tmp` e passe o caminho a um comando:
+
+```sh
+mkdir -p "${LEAPMUX_DIR:?}/tmp"
+cat > "$LEAPMUX_DIR/tmp/brief.md" <<'TEXT'
+Read the code in src/auth, and list each risk that you find.
+TEXT
+leapmux agent open --provider claude --file "$LEAPMUX_DIR/tmp/brief.md"
+```
+
+- **Escreva `${LEAPMUX_DIR:?}` com `:?`:** Assim, o comando é interrompido quando a variável está vazia. Sem essa verificação, `"$LEAPMUX_DIR/tmp"` se torna `/tmp`, que todos os programas da máquina compartilham.
+- **Informe a outro agente o caminho completo, e não a variável:** Um agente em outra worktree tem outro `LEAPMUX_DIR`. O argumento de `--file` é seguro, porque o seu próprio shell lê o arquivo.
+- **Fora do LeapMux:** Defina você mesmo a variável na pasta do repositório:
+
+  ```sh
+  export LEAPMUX_DIR="$(git rev-parse --show-toplevel)/.leapmux"
+  ```
+
+O próprio LeapMux usa estas pastas:
+
+| Pasta | O que contém | Ignorada pelo Git |
+| --- | --- | --- |
+| `plans` | Uma cópia de cada plano de um agente | Sim |
+| `uploads` | Anexos que o LeapMux salva para um agente | Sim |
+| `ledgers` | Anotações que os agentes mantêm durante uma tarefa longa | Sim |
+| `tmp` | Arquivos temporários | Sim |
+| `conf` | Nada no momento. O LeapMux a reserva para configurações das quais uma equipe faz commit. | Não |
+
+O LeapMux adiciona as quatro primeiras a `.git/info/exclude`, uma lista de arquivos ignorados que existe apenas na sua cópia do repositório. O seu `.gitignore` não é alterado.
+
+## Abrir abas filhas {#open-child-tabs}
+
+Uma aba filha aparece abaixo da aba pai na barra lateral e é fechada com ela. Um agente que inicia agentes auxiliares usa esse recurso para que você veja quais abas pertencem ao mesmo grupo:
+
+```sh
+leapmux agent open --provider codex --child --no-focus --message "Review the last commit"
+```
+
+- Sem `--child`, uma nova aba não tem aba pai. Isso também vale para uma aba que um agente abre.
+- `--parent <tab>` seleciona outra aba pai. Essa opção também funciona em um shell fora do LeapMux. Somente um agente ou um terminal pode ser uma aba pai.
+- `leapmux tab set-parent <tab> <parent>` move uma aba aberta para baixo de outra, e `leapmux tab set-parent <tab> --top-level` a retira de lá. As duas abas devem estar no mesmo workspace.
+
+Uma aba filha pode usar outra pasta, outra worktree ou outra máquina.
+
+## Informar o usuário sobre o que acontece {#tell-the-user-what-happens}
+
+Mostre um status ao lado do título da aba. Ele permanece até que você o limpe, a aba seja fechada ou o LeapMux seja encerrado nessa máquina:
+
+```sh
+leapmux tab status set self "Running tests" --progress 40
+leapmux tab status set self "Tests failed" --tone error
+leapmux tab status clear self
+```
+
+Os tons são `neutral`, `success`, `warning` e `error`.
+
+Envie uma notificação para cada janela aberta do LeapMux. Quando a janela está oculta, você também recebe uma notificação na área de trabalho, se tiver ativado **Desktop notifications**:
+
+```sh
+npm test; leapmux notify "Tests are done" --body "Exit code $?"
+```
+
+Traga uma aba para a frente em cada janela aberta com `leapmux tab reveal <tab>`.
+
+Para entregar ao usuário um relatório ou um arquivo, publique um [artifact](/docs/workspace/artifacts/).
+
+## Se algo der errado {#if-something-goes-wrong}
+
+- **O shell não encontra o `leapmux`:** A máquina roda o `.AppImage`, ou o perfil do seu shell substituiu o `PATH`. No segundo caso, rode `"$LEAPMUX_CONTROL_CLI"`, que contém o caminho completo do comando.
+- **Outro `leapmux` roda primeiro:** Isso não é um problema. Quando o seu perfil coloca outra versão antes no `PATH`, esse programa repassa o comando para a versão da aba. Defina `LEAPMUX_NO_CONTROL_HANDOFF=1` para impedir isso.
+- **“no Hub selected”:** O comando precisa do [seu próprio login](#what-a-tab-cannot-do).
+- **“not allowed for delegation tokens”:** A credencial das abas não permite esse comando. Rode-o em um shell fora do LeapMux ou no aplicativo.
+
+## Páginas relacionadas {#related}
+
+- [Aguardar agentes, terminais e eventos](/docs/cli/waits-and-events/): faça com que um script ou um agente aguarde outros agentes.
+- [Permitir que um agente use o navegador](/docs/cli/agent-browser/): abra e verifique uma página a partir de uma aba.
+- [Abrir uma aba](/docs/workspace/open-a-tab/#open-a-child-tab): abas pai e abas filhas no aplicativo.

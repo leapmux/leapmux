@@ -94,7 +94,7 @@ func TestParseSettingValue(t *testing.T) {
 
 	// A value that OPENS a document is a document. Treating a malformed one
 	// as a scalar string was worse than useless: for an object-valued key
-	// the hub answered with a type error that never mentioned the missing
+	// the Hub answered with a type error that never mentioned the missing
 	// brace, and for a string-valued key it accepted the malformed text and
 	// STORED it. An operator who really means a literal brace quotes it.
 	_, err = parseSettingValue("{not-json", adminReset)
@@ -636,7 +636,7 @@ func TestOnlySettingValue(t *testing.T) {
 		got, err := onlySettingValue(values)
 		require.Errorf(t, err, "%d values must be refused", len(values))
 		assert.Nil(t, got)
-		assert.Contains(t, err.Error(), fmt.Sprintf("the hub answered %d setting values for one key", len(values)))
+		assert.Contains(t, err.Error(), fmt.Sprintf("the Hub answered %d setting values for one key", len(values)))
 	}
 }
 
@@ -735,13 +735,13 @@ func TestAdminSettingsSetSecret_RefusesAnyValueThatIsNotADocument(t *testing.T) 
 
 // An admin verb with no hub address must identify the flag and the
 // variable. Falling through built a client for the empty URL, whose
-// credential lookup answered `hub url missing hostname` under the
+// credential lookup answered `the Hub URL has no hostname` under the
 // not_logged_in code -- a message that states neither.
 func TestRequireAdminClient_RefusesAnEmptyHubAddress(t *testing.T) {
 	isolateCLIEnv(t)
 
 	f := runControl(t, "admin", "settings", "list").requireFailure(t, cli.CodeNotLoggedIn)
-	assert.Equal(t, "no hub selected", f.Message)
+	assert.Equal(t, "no Hub selected", f.Message)
 	hints := strings.Join(f.Hints, "\n")
 	assert.Contains(t, hints, "--hub")
 	assert.Contains(t, hints, "LEAPMUX_HUB")
@@ -840,7 +840,7 @@ func TestAdminRowMappers_CarryEveryFieldOfTheirProtoMessage(t *testing.T) {
 			name: "adminWorkerRowOf", msg: worker,
 			render: func() any { return adminWorkerRowOf(worker) },
 			keys: merge(identity("id", "registered_by", "owner_deleted", "status",
-				"auto_registered", "created_at", "last_seen_at"),
+				"online", "auto_registered", "created_at", "last_seen_at"),
 				map[string]string{"owner_username": "username"}),
 		},
 		{
@@ -1244,7 +1244,7 @@ func TestAdminUserPasswordCommands_CheckClientBeforePrompting(t *testing.T) {
 		t.Run("no hub "+strings.Join(args, " "), func(t *testing.T) {
 			isolateCLIEnv(t)
 			f := runControl(t, args...).requireFailure(t, cli.CodeNotLoggedIn)
-			assert.Equal(t, "no hub selected", f.Message)
+			assert.Equal(t, "no Hub selected", f.Message)
 		})
 	}
 }

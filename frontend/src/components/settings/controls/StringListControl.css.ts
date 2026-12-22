@@ -30,7 +30,7 @@ export const dragHandle = style({
   'cursor': 'grab',
   'userSelect': 'none',
   // HTML5 draggable does not fire on touch browsers; coarse-pointer users
-  // reorder with the explicit Move up / Move down buttons instead.
+  // reorder with the explicit Move Up / Move Down buttons instead.
   '@media': {
     '(pointer: coarse)': {
       display: 'none',

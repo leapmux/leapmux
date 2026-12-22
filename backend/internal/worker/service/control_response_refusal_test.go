@@ -24,7 +24,7 @@ func (p refusingProvider) ResolveControlResponse(ctx agent.ControlResponseContex
 }
 
 // A refused answer states why in the error of the response, which the browser
-// shows after "The response was not sent: ". A provider that gives no reason
+// shows after "The answer was not sent: ". A provider that gives no reason
 // states the generic text, which only the agent package spells.
 func TestDeliverControlAnswerStatesTheReasonOfARefusal(t *testing.T) {
 	t.Parallel()

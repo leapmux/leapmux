@@ -467,7 +467,7 @@ describe('createPlaceholderPlugin disabled text', () => {
       .use(commonmark)
       .use(createPlaceholderPlugin({
         getDisabled: () => opts.disabled,
-        getPlaceholder: () => 'Send a message...',
+        getPlaceholder: () => 'Send a message…',
         getDisabledPlaceholder: () => opts.disabledPlaceholder ?? '',
       }))
       .create()
@@ -492,7 +492,7 @@ describe('createPlaceholderPlugin disabled text', () => {
     expect(await placeholderAttr({
       disabled: false,
       disabledPlaceholder: 'This subagent doesn\'t accept messages.',
-    })).toBe('Send a message...')
+    })).toBe('Send a message…')
   })
 })
 

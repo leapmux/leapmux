@@ -72,7 +72,7 @@ import (
 // denial means the Hub could not be ASKED, which says nothing about whether the
 // tab exists -- swallowing those would turn an outage into a confusing
 // worker-side error much later.
-var ErrTabNotLocatable = errors.New("the hub has no placement for this tab")
+var ErrTabNotLocatable = errors.New("the Hub has no placement for this tab")
 
 // Need declares which fields the caller USES, and how strongly.
 //

@@ -1,0 +1,147 @@
+---
+title: "Worker 上的瀏覽器支援"
+description: "為瀏覽器分頁準備機器：Worker 執行哪個瀏覽器、各平台與容器需要什麼、頁面可以存取哪些項目，以及您可以設定的限制。"
+type: docs
+weight: 8
+source_blob: f0e2b50d5d18b8e106abc1651277c657fd839deb
+---
+
+[瀏覽器分頁](/docs/workspace/browser/)需要 Worker 上有瀏覽器。當有人開啟第一個瀏覽器分頁時，Worker 會下載瀏覽器，因此在 macOS 與 Windows（x64）上，您不需要進行任何準備。在 Linux 上，瀏覽器還需要系統程式庫，而容器則需要含有瀏覽器的映像檔。本頁說明如何準備這類機器、頁面可以存取哪些項目，以及如何設定限制。
+
+## 執行哪個瀏覽器 {#which-browser-runs}
+
+Worker 會執行下列其中一個瀏覽器：
+
+1. 您使用 `--browser-executable <path>` 設定的瀏覽器。
+2. 若未設定，則為某個固定版本的 Chrome for Testing。Worker 會下載該瀏覽器（約 200 MB），以已知的 SHA-256 檢查碼進行驗證，並存放在 `~/.cache/leapmux/browser/chrome/`。在 Windows 上，目錄為 `%LOCALAPPDATA%\leapmux\cache\browser\chrome`。
+
+Worker 絕不會執行在機器上找到的 Chrome、Chromium 或 Edge。Chrome for Testing 是獨立的應用程式，您的組織為 Chrome 設定的原則不適用於 Chrome for Testing。
+
+## 準備機器 {#prepare-the-machine}
+
+| 平台 | 處理方式 |
+| --- | --- |
+| macOS，以及 x64 上的 Windows | 無須處理 |
+| Debian 與 Ubuntu（x64 或 arm64） | 依照下列步驟進行 |
+| 其他使用 glibc 的 Linux，例如 Fedora | 安裝該發行版 Chromium 套件的相依套件 |
+| Alpine Linux | 執行 `apk add chromium`，然後設定 `--browser-executable /usr/bin/chromium` |
+| 容器 | 使用 `-browser` 映像檔，請參閱[容器](#containers) |
+| 其他任何平台 | 安裝 Chromium 或 Chrome，然後設定 `--browser-executable <path>` |
+
+在 Debian 與 Ubuntu 上，請在 Worker 的機器上，以執行 Worker 的使用者身分執行下列命令：
+
+1. 先下載瀏覽器，因為下一個步驟會讀取該瀏覽器的程式庫清單。
+
+   ```sh
+   leapmux daemon worker browser install
+   ```
+
+2. 安裝瀏覽器所需的程式庫。此命令需要 `sudo`。
+
+   ```sh
+   sudo apt-get install --no-install-recommends $(leapmux daemon worker browser deps)
+   ```
+
+3. 以 Worker 的方式啟動瀏覽器一次。此命令會顯示瀏覽器的版本，或瀏覽器無法啟動的原因。
+
+   ```sh
+   leapmux daemon worker browser check
+   ```
+
+4. 如果檢查回報沙盒有問題，請繼續參閱下一個區段。
+
+如果您使用 `install --dir <path>` 將瀏覽器安裝在其他目錄，也請將命令顯示的路徑提供給 `--browser-executable`。Worker 不會自動在該處找到瀏覽器。
+
+### Ubuntu 23.10 與更新版本上的沙盒 {#the-sandbox-on-ubuntu-2310-and-later}
+
+瀏覽器會在沙盒中執行每個頁面，讓有害的頁面無法存取機器的其他部分。對於不是來自套件的瀏覽器，Ubuntu 23.10 與更新版本會封鎖此沙盒（`kernel.apparmor_restrict_unprivileged_userns=1`）。因此，瀏覽器無法啟動。
+
+請使用瀏覽器專用的 AppArmor profile 允許沙盒。Chromium 的指南 [AppArmor User Namespace Restrictions](https://chromium.googlesource.com/chromium/src/+/main/docs/security/apparmor-userns-restrictions.md) 說明了該 profile。瀏覽器的路徑包含版本，因此撰寫 profile 時，請涵蓋 `~/.cache/leapmux/browser/chrome/` 下的所有版本。
+
+{{< callout type="warning" >}}
+**請勿為了省事而停用沙盒。**\ 沒有沙盒時，有害的頁面可以利用瀏覽器的漏洞，以 Worker 使用者的身分執行命令。該頁面因此可以讀取該使用者的程式碼與認證資訊。只有在容器中，或沙盒無法執行的環境中，才使用 `--browser-no-sandbox`。
+{{< /callout >}}
+
+### 容器 {#containers}
+
+請使用標籤以 `-browser` 結尾的 LeapMux 映像檔。該映像檔包含瀏覽器、所需的程式庫，以及中文、日文、韓文與表情符號的字型。預設的容器無法執行瀏覽器的沙盒，因此該映像檔會停用沙盒。有害的頁面因此可以存取容器中的所有內容。請參閱[在容器中執行](/docs/self-hosting/containers/)。
+
+在您自己的映像檔中，請安裝瀏覽器，並使用 `--browser-no-sandbox` 執行 Worker。
+
+## 設定選項 {#set-an-option}
+
+請將每個選項設定為 `leapmux daemon worker start` 的旗標、設定檔中的設定鍵，或環境變數。然後重新啟動 Worker。Solo 模式內建的 Worker 會從 `solo.yaml` 讀取相同的設定鍵。如需所有形式與預設值的清單，請參閱[設定選項參考資料](/docs/self-hosting/configuration-reference/)。
+
+| 目的 | 選項 |
+| --- | --- |
+| 在此 Worker 上停用瀏覽器分頁功能 | `--browser-enabled=false` |
+| 禁止下載瀏覽器 | `--browser-download=false` |
+| 執行其他瀏覽器 | `--browser-executable <path>` |
+| 讓未使用的瀏覽器繼續執行超過 15 分鐘 | `--browser-idle-timeout 4h` |
+| 允許多於或少於 16 個瀏覽器分頁 | `--browser-max-sessions 32` |
+| 在這台 Mac 上一律不提供瀏覽器視窗 | `--browser-window off` |
+
+在 Distributed 模式下，LeapMux Desktop 在您電腦上執行的 Worker 使用預設值，且沒有瀏覽器的選項。
+
+## 頁面可以存取的項目 {#what-a-page-can-reach}
+
+頁面可以存取其 Worker 所能存取的項目，因為每個連線都從 Worker 發起：
+
+- **允許：**\ Worker 的 `localhost`、Worker 的私人網路，以及網際網路。
+- **拒絕：**\ 連結本機（link-local）位址（包括雲端提供者的中繼資料位址 `169.254.169.254`）、這些中繼資料服務的名稱，以及多點傳送位址。
+
+因此，頁面可以開啟不需要登入的內部服務。選擇 Worker 所在的網路時，請確定您允許代理程式及其頁面使用在該網路中可存取的所有項目。
+
+每個瀏覽器分頁還適用另外三項規則：
+
+- **名稱會維持其位址的種類。**\ 如果公開名稱之後指向 `localhost` 或私人網路，Worker 會拒絕連線。這可以阻止稱為 DNS rebinding 的攻擊。
+- **不使用 UDP：**\ 瀏覽器不會使用 QUIC，也不會使用 WebRTC 的 UDP 連線。
+- **不產生自己的流量：**\ Worker 會停用 Chrome for Testing 自行向 Google 傳送的請求。
+
+### 在 HTTP 代理伺服器後方 {#behind-an-http-proxy}
+
+瀏覽器會使用 Worker 的 `HTTPS_PROXY` 或 `HTTP_PROXY` 變數中的代理伺服器。除了 `localhost` 與 Worker 自身的位址以外，瀏覽器對所有主機都會使用該代理伺服器。若要直接存取私人網路中的主機，請將這些主機列在 `NO_PROXY` 中。
+
+負責查詢各名稱位址的是代理伺服器，而不是 Worker。Worker 無法檢查這些位址，因此請設定代理伺服器，拒絕頁面不得存取的主機。
+
+### 其他 Worker 的網路 {#the-network-of-another-worker}
+
+使用者可以在一個 Worker 上執行瀏覽器，並從同一位使用者的另一個 Worker 傳送其連線。此時，由另一個 Worker 套用本區段的規則。另一個 Worker 不需要瀏覽器，而在該 Worker 上設定 `--browser-enabled=false` 也不會阻止這種用法。
+
+## 瀏覽器使用的資源 {#what-a-browser-uses}
+
+一個 Worker 的所有瀏覽器分頁共用一個瀏覽器。瀏覽器會在有人開啟分頁時啟動，並在連續 15 分鐘沒有使用中的分頁後停止。概略而言，16 個分頁大約使用 1.3 GB 的記憶體。
+
+- **分頁數量：**\ Worker 允許 16 個瀏覽器分頁。Worker 啟動後，分頁從第一次使用時開始計入，直到分頁關閉為止，即使其瀏覽器已停止也一樣。
+- **錄影：**\ 一個 Worker 的所有錄影最多使用 500 MB。您無法變更此限制。
+- **分頁的檔案：**\ 分頁的下載檔案與錄影會保留在 Worker 的資料目錄中，直到分頁關閉為止，重新啟動後也一樣。
+
+當機之後，只有在有人使用分頁時，瀏覽器才會重新啟動。
+
+## Mac 上的瀏覽器視窗 {#the-browser-window-on-a-mac}
+
+在 macOS 上，使用者可以在機器螢幕上的視窗中顯示頁面。`--browser-window` 設定有三個值：
+
+- `auto` 是預設值，會為 LeapMux Desktop 以及 Solo 與 dev 模式提供視窗，但不會為獨立 Worker 提供。
+- `on` 會為每個 Worker 提供視窗。
+- `off` 一律不提供視窗。
+
+在 Linux 與 Windows 上，無論使用哪個值，瀏覽器都沒有視窗。在沒有使用者登入桌面的 Mac 上（例如您只能透過 SSH 存取的 Mac），瀏覽器會在沒有視窗的情況下執行。
+
+## 如果發生問題 {#if-something-goes-wrong}
+
+瀏覽器分頁會顯示 **This Worker cannot run a browser** 以及原因。最常見的原因如下：
+
+- **「Chrome for Testing needs libraries that this system lacks」：**\ 執行分頁中的命令，或執行[準備機器](#prepare-the-machine)中的步驟 2。
+- **提及 AppArmor 與 `kernel.apparmor_restrict_unprivileged_userns=1` 的文字：**\ 請參閱 [Ubuntu 23.10 與更新版本上的沙盒](#the-sandbox-on-ubuntu-2310-and-later)。
+- **「The browser refuses to run as root with its sandbox」：**\ 以 `root` 以外的使用者執行 Worker。
+- **「No browser is installed, and --browser-download=false forbids the download」：**\ 執行 `leapmux daemon worker browser install`，或設定 `--browser-executable`。
+- **New Browser 按鈕已停用：**\ 將滑鼠指標移至該按鈕上，即可查看原因。只有在沒有任何線上的 Worker 可以執行瀏覽器時，LeapMux 才會停用該按鈕。
+
+排除原因之後，請按一下分頁中的 **Check Again**。
+
+## 相關頁面 {#related}
+
+- [瀏覽器分頁](/docs/workspace/browser/)：使用者如何使用瀏覽器分頁。
+- [讓代理程式使用瀏覽器](/docs/cli/agent-browser/)：代理程式可以讀取哪些內容，以及執行哪些操作。
+- [信任模型](/docs/security/trust-model/)：機器上的代理程式可以存取哪些項目。

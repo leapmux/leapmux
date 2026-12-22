@@ -1,7 +1,9 @@
 import type { Component } from 'solid-js'
+import { Show } from 'solid-js'
 import { isTauriApp, platformBridge } from '~/api/platformBridge'
 import { Dialog } from '~/components/common/Dialog'
 import { labelRow } from '~/components/common/Dialog.css'
+import { DesktopLogFile } from '~/components/desktop/DesktopLogFile'
 import { createLogger } from '~/lib/logger'
 import { formatVersionLine, getBackendBuildInfo } from '~/lib/systemInfo'
 
@@ -36,6 +38,9 @@ export const AboutDialog: Component<AboutDialogProps> = (props) => {
             <div class={labelRow}>Version</div>
             {formatVersionLine(backend)}
           </div>
+          <Show when={isTauriApp()}>
+            <DesktopLogFile />
+          </Show>
           <div>
             <div class={labelRow}>Homepage</div>
             <div class="vstack gap-1">

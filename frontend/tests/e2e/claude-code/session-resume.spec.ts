@@ -486,7 +486,7 @@ claudeTest.describe('session picker in the Agent launcher', () => {
     await subject.getByTestId('tab-close').click()
     if (inspection.shouldPrompt) {
       const close = page.getByRole('dialog').filter({
-        has: page.getByRole('heading', { name: 'Close last tab', exact: true }),
+        has: page.getByRole('heading', { name: 'Close Last Tab', exact: true }),
       })
       await close.getByRole('button', { name: 'Close Anyway', exact: true }).click()
       await close.getByRole('button', { name: 'Confirm?', exact: true }).click()

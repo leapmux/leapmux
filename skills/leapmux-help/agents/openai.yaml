@@ -1,4 +1,4 @@
 interface:
   display_name: "LeapMux Help"
-  short_description: "Diagnose LeapMux connections, transfers and verification"
-  default_prompt: "Use the leapmux-help skill to check live documentation and diagnose the issue using read-only evidence."
+  short_description: "Answer questions about LeapMux and diagnose problems"
+  default_prompt: "Use the leapmux-help skill to read the present documentation and diagnose the problem without a change."

@@ -142,18 +142,18 @@ export function isSshInProgress(host: SshHost): boolean {
 
 const SSH_HOST_STAGE_LABELS: Record<SshHostStage, string> = {
   [SshHostStage.UNSPECIFIED]: '',
-  [SshHostStage.PROBING]: 'Probing remote host...',
-  [SshHostStage.CHECKING_BINARY]: 'Checking remote LeapMux binary...',
-  [SshHostStage.UPLOADING_BINARY]: 'Uploading LeapMux...',
-  [SshHostStage.DOWNLOADING_BINARY]: 'Downloading LeapMux...',
-  [SshHostStage.REGISTERING]: 'Registering remote worker...',
-  [SshHostStage.STARTING_WORKER]: 'Starting remote worker...',
-  [SshHostStage.CONNECTING_CHANNEL]: 'Connecting to remote worker...',
+  [SshHostStage.PROBING]: 'Probing remote host…',
+  [SshHostStage.CHECKING_BINARY]: 'Checking remote LeapMux binary…',
+  [SshHostStage.UPLOADING_BINARY]: 'Uploading LeapMux…',
+  [SshHostStage.DOWNLOADING_BINARY]: 'Downloading LeapMux…',
+  [SshHostStage.REGISTERING]: 'Registering remote Worker…',
+  [SshHostStage.STARTING_WORKER]: 'Starting remote Worker…',
+  [SshHostStage.CONNECTING_CHANNEL]: 'Connecting to remote Worker…',
   [SshHostStage.READY]: 'Ready',
-  [SshHostStage.RECONNECTING]: 'Reconnecting...',
+  [SshHostStage.RECONNECTING]: 'Reconnecting…',
   [SshHostStage.WORKER_DELETED]: 'Worker removed',
   [SshHostStage.AWAITING_AUTH]: 'Sign-in required',
-  [SshHostStage.RESTARTING_WORKER]: 'Restarting remote worker...',
+  [SshHostStage.RESTARTING_WORKER]: 'Restarting remote Worker…',
 }
 
 export function sshHostStageLabel(stage: SshHostStage | undefined): string {
@@ -162,12 +162,12 @@ export function sshHostStageLabel(stage: SshHostStage | undefined): string {
   return SSH_HOST_STAGE_LABELS[stage] ?? ''
 }
 
-export function formatSshProgress(host: SshHost | undefined, fallback = 'Connecting...'): string {
+export function formatSshProgress(host: SshHost | undefined, fallback = 'Connecting…'): string {
   const status = host?.status
   if (!status)
     return fallback
   const base = status.stageDetail || sshHostStageLabel(status.stage) || (status.state === SshHostState.RECONNECTING
-    ? 'Reconnecting...'
+    ? 'Reconnecting…'
     : fallback)
   if (status.progressPercent > 0 && status.progressPercent < 100 && !base.includes('%'))
     return `${base} (${status.progressPercent}%)`

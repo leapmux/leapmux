@@ -488,7 +488,7 @@ func TestUpdateAgentSettings_RefusesAPermissionPresetThatTheProviderDoesNotOffer
 
 	ctx := context.Background()
 	svc, d, w := setupTestService(t)
-	before := map[string]string{contracts.OpenCodeNativeOptionAutoApprove: "false"}
+	before := map[string]string{contracts.OpenCodeNativeOptionPermissions: contracts.OpenCodeNativePermissionModeRules}
 	createOfflineAgent(t, svc, leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE, before)
 
 	dispatch(d, leapmuxv1connect.WorkerAgentServiceUpdateAgentSettingsProcedure, &leapmuxv1.UpdateAgentSettingsRequest{

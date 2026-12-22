@@ -119,6 +119,55 @@ func (h *OutputHandler) updatePlanFrom(operation planOperation, compressed []byt
 	return err
 }
 
+// dropOtherPlan ends the link of the agent to its saved plan, unless that plan is plan, the text
+// that a new request asks to approve. A blank plan is one that LeapMux could not get, and a save
+// can fail too. The older plan would then pass for the current one in the agent info card. Its
+// file stays on disk. An approval with Clear Context never reads this link: it runs the plan of
+// its own request (controlResponseRequestMetadata.Plan).
+func (h *OutputHandler) dropOtherPlan(agentID, plan string) {
+	state := h.planStateFor(agentID)
+	state.mu.Lock()
+	dropped, err := func() (bool, error) {
+		row, err := h.queries.GetAgentByID(bgCtx(), agentID)
+		if err != nil || row.PlanFilePath == "" || holdsPlan(row.PlanFilePath, plan) {
+			return false, err
+		}
+		if err := h.queries.UpdateAgentPlan(bgCtx(), db.UpdateAgentPlanParams{ID: agentID}); err != nil {
+			return false, err
+		}
+		state.pending = append(state.pending, &planPublication{
+			operation: planOperation{agentID: agentID}, provider: row.AgentProvider, payload: planUpdatedPayload("", ""),
+		})
+		return true, nil
+	}()
+	state.mu.Unlock()
+	if err != nil {
+		slog.Warn("The Worker could not end the link to an older plan.", "agent_id", agentID, "error", err)
+	}
+	if dropped {
+		h.drainPlanPublications(agentID, state)
+	}
+}
+
+// holdsPlan reports whether the saved plan file at path holds exactly plan.
+func holdsPlan(path, plan string) bool {
+	if path == "" || plan == "" {
+		return false
+	}
+	saved, err := os.ReadFile(path)
+	return err == nil && string(saved) == plan
+}
+
+// planUpdatedPayload tells the clients the current plan. An empty path states that the agent has
+// none.
+func planUpdatedPayload(title, path string) map[string]interface{} {
+	return map[string]interface{}{
+		contracts.NotificationFieldType:         contracts.NotificationTypePlanUpdated,
+		contracts.NotificationFieldPlanTitle:    title,
+		contracts.NotificationFieldPlanFilePath: path,
+	}
+}
+
 // commitPlanLocked holds the operation mutex and any original native-source leases.
 func (h *OutputHandler) commitPlanLocked(operation planOperation, prepared preparedPlan) (*planPublication, []error, error) {
 	agentID := operation.agentID
@@ -177,7 +226,7 @@ func (h *OutputHandler) commitPlanLocked(operation planOperation, prepared prepa
 	if !titleChanged && !pathChanged || title == "" {
 		return nil, warnings, nil
 	}
-	payload := map[string]interface{}{contracts.NotificationFieldType: contracts.NotificationTypePlanUpdated, contracts.NotificationFieldPlanTitle: title, contracts.NotificationFieldPlanFilePath: path}
+	payload := planUpdatedPayload(title, path)
 	if autoRename {
 		payload[contracts.NotificationFieldUpdateAgentTitle] = true
 	}

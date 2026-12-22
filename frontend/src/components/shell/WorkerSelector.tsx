@@ -259,10 +259,10 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
       list.push({
         value: encodeManagedSshHostMenuValue(gatewayWorkerId, hostId),
         label: hostLabel,
-        group: 'SAVED SSH HOSTS',
+        group: 'Saved SSH Hosts',
         detail: {
           text: () => (isBusy()
-            ? 'Connecting...'
+            ? 'Connecting…'
             : 'Connect'),
         },
       })
@@ -271,7 +271,7 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
     if (sshAvailable()) {
       list.push({
         value: SSH_CONNECT_NEW,
-        label: '+ Connect SSH host...',
+        label: '+ Connect SSH Host…',
         group: 'SSH',
         pinned: true,
       })
@@ -308,12 +308,12 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
 
   const chipLabel = createMemo(() => {
     if (!workersLoaded())
-      return 'Loading workers…'
+      return 'Loading Workers…'
     const id = props.state.workerId()
     if (!id) {
       return props.state.workers().length === 0
-        ? 'No workers online'
-        : 'Select a worker'
+        ? 'No Workers online'
+        : 'Select a Worker'
     }
     const sshHost = sshHostByWorkerId().get(id)?.host
     return sshHost?.config?.displayName || workerInfoStore.getName(id) || sshHost?.config?.target || id
@@ -321,16 +321,16 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
 
   const connectingMessage = (host: Parameters<typeof sshHostDisplayName>[0]) =>
     sshConnect.waitingHubOnline()
-      ? 'Waiting for remote Worker to come online...'
-      : formatSshProgress(host, `Connecting to ${sshHostDisplayName(host)}...`)
+      ? 'Waiting for remote Worker to come online…'
+      : formatSshProgress(host, `Connecting to ${sshHostDisplayName(host)}…`)
 
   // Only show the loading placeholder inside the menu when no options exist yet
   // (e.g. saved offline SSH hosts stay visible while hub worker discovery runs).
   const chipLoadingLabel = () => (!workersLoaded() && options().length === 0
-    ? 'Loading workers…'
+    ? 'Loading Workers…'
     : undefined)
   const fieldLoadingLabel = () => (!workersLoaded()
-    ? 'Loading workers...'
+    ? 'Loading Workers…'
     : undefined)
 
   return (
@@ -340,7 +340,7 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
         fallback={(
           <LabeledField
             label="Worker"
-            actions={<RefreshButton onClick={props.state.refreshWorkers} loading={props.state.workersRefreshing()} title="Refresh workers" />}
+            actions={<RefreshButton onClick={props.state.refreshWorkers} loading={props.state.workersRefreshing()} title="Refresh Workers" />}
             error={sshError()}
             errorId={sshErrorId}
           >
@@ -349,8 +349,8 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
               value={props.state.workerId()}
               onChange={handleChange}
               loadingLabel={fieldLoadingLabel()}
-              emptyLabel="No workers online"
-              placeholder="Select a worker"
+              emptyLabel="No Workers online"
+              placeholder="Select a Worker"
               options={options()}
               onOpen={() => props.state.prefetchOnlineWorkerInfos()}
               data-testid="worker-select-menu"
@@ -378,11 +378,11 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
               value={props.state.workerId()}
               options={options()}
               loadingLabel={chipLoadingLabel()}
-              emptyLabel="No workers online"
+              emptyLabel="No Workers online"
               onChange={handleChange}
               onRefresh={() => void props.state.refreshWorkers()}
               refreshing={props.state.workersRefreshing()}
-              refreshTitle="Refresh workers"
+              refreshTitle="Refresh Workers"
               data-testid="worker-select-menu"
               onOpen={() => props.state.prefetchOnlineWorkerInfos()}
               ariaInvalid={Boolean(sshError())}

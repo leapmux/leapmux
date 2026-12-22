@@ -611,7 +611,8 @@ func TestZCodeStoppedTurn_LateNativeEndPreservesTheNextForegroundTurn(t *testing
 			a.HandleOutput(zcodeTurnEventLine(t, 0, "new", contracts.ZCodeEventToolUpdated,
 				`{"kind":"scheduled","toolCallId":"new-call","toolName":"Bash","input":{"command":"pwd"}}`))
 			a.Mu.Lock()
-			a.pendingExitMode = "edit"
+			waiting := &zcodePlanExit{mode: "edit", settled: func(error) {}}
+			a.pendingExit = waiting
 			a.stopCancelledRequest = true
 			a.Mu.Unlock()
 			a.HandleOutput(zcodeTurnEventLine(t, 0, "old", contracts.ZCodeEventTurnCompleted,
@@ -624,7 +625,7 @@ func TestZCodeStoppedTurn_LateNativeEndPreservesTheNextForegroundTurn(t *testing
 			assert.True(t, a.PublishTurnActive().Active)
 			assert.Equal(t, len("new output"), a.generationBuffer.RetainedTextLenForTest(zcodeTextScope("new-message")))
 			a.Mu.Lock()
-			assert.Equal(t, "edit", a.pendingExitMode)
+			assert.Same(t, waiting, a.pendingExit)
 			assert.True(t, a.stopCancelledRequest, "the old turn cannot consume the new turn's cancellation")
 			a.Mu.Unlock()
 		})

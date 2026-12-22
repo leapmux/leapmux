@@ -17,7 +17,7 @@ func newQuakeGetLeaf() *cobra.Command {
 		Short: "Show the status and details of the Quake terminal for a directory",
 		Examples: []cli.Example{
 			{Command: "leapmux terminal quake get"},
-			{Command: "leapmux terminal quake get --dir ~/src/app --worker name:build-box"},
+			{Command: "leapmux terminal quake get --dir '~/src/app' --worker name:build-box"},
 		},
 		Flags: func(fs *pflag.FlagSet) {
 			addWorkingDirFlag(fs, "the directory whose Quake terminal to inspect")
@@ -55,7 +55,7 @@ func newQuakeRunLeaf() *cobra.Command {
 		},
 		Examples: []cli.Example{
 			{Command: "leapmux terminal quake run 'go test ./...'"},
-			{Command: "leapmux terminal quake run 'make build' --dir ~/src/app --worker name:build-box"},
+			{Command: "leapmux terminal quake run 'make build' --dir '~/src/app' --worker name:build-box"},
 		},
 		Flags: func(fs *pflag.FlagSet) {
 			fs.String("file", "", `read the command line from this file ("-" reads stdin)`)
@@ -124,7 +124,7 @@ func (s *session) resolveQuakeTerminal() (string, *leapmuxv1.TerminalInfo, error
 		return "", nil, err
 	}
 	if info == nil {
-		return "", nil, cli.Newf(cli.CodeNotFound, "no quake terminal is open for %s on worker %s", dir, cli.ShortID(workerID)).
+		return "", nil, cli.Newf(cli.CodeNotFound, "no quake terminal is open for %s on Worker %s", dir, cli.ShortID(workerID)).
 			WithHint(`start it with "leapmux terminal quake open --dir %s" or "leapmux terminal quake run <command>"`, dir)
 	}
 	return workerID, info, nil

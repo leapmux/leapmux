@@ -175,6 +175,9 @@ func (a *Agent) sendSetMaxThinkingTokens(ctx context.Context, tokens *int, timeo
 // auto on success) before the requested mode is applied to restore the
 // intended state. Transient probe errors are treated as unavailable so the
 // UI does not offer a mode the agent cannot enter.
+//
+// Plan mode follows default, never the probe: Claude Code returns from an approved
+// plan to the mode from before it, and nobody chose the mode of the probe.
 func (a *Agent) applyStartupPermissionMode(ctx context.Context, requested string, timeout time.Duration) (claudeCodeControlResult, error) {
 	if requested == contracts.ClaudeModeAuto {
 		resp, err := a.sendSetPermissionMode(ctx, contracts.ClaudeModeAuto, timeout)
@@ -206,6 +209,11 @@ func (a *Agent) applyStartupPermissionMode(ctx context.Context, requested string
 		a.setAutoModeAvailable(false)
 	} else {
 		a.setAutoModeAvailable(true)
+	}
+	if requested == contracts.ClaudeModePlan {
+		if resp, err := a.sendSetPermissionMode(ctx, contracts.ClaudeModeDefault, timeout); err != nil {
+			return resp, err
+		}
 	}
 	return a.sendSetPermissionMode(ctx, requested, timeout)
 }

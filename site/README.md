@@ -4,6 +4,10 @@ The source for <https://leapmux.dev>, a static site built with
 [Hugo](https://gohugo.io/) and the [Hextra](https://imfing.github.io/hextra/)
 theme. The LeapMux user manual is served from `/docs/`.
 
+This page explains how the site builds. [WRITING.md](WRITING.md) holds the rules
+for its text: the readers of each section, the page that owns each fact, the
+words to use, and the UI labels. Read it before you add or change a page.
+
 ## How it works
 
 - **Hugo is not installed system-wide.** It is declared as a Go tool dependency
@@ -79,7 +83,7 @@ site/
 │   ├── _index.md       # Home page: front matter only (see "The home page")
 │   ├── docs/           # User manual (https://leapmux.dev/docs/)
 │   │   ├── _index.md   # Manual landing page
-│   │   └── <section>/  # getting-started / recipes / using / admin / reference
+│   │   └── <section>/  # one directory for each kind of reader (see WRITING.md)
 │   │       ├── _index.md   # section index (cards)
 │   │       └── *.md        # chapters, ordered by `weight`
 │   ├── agents/         # /agents/: one generated page for each coding agent
@@ -87,31 +91,77 @@ site/
 │   ├── download/       # /download/: text below the generated download cards
 │   ├── changelog/      # /changelog/
 │   └── privacy.md      # /privacy/
+├── translations/       # The translated pages, the glossary, and english-only.yaml
+├── i18n/               # <language>.yaml: the translations of every other text. <language>.yml: the texts of the theme
 ├── data/               # The text and the facts that the layouts render
 ├── layouts/            # The home, download, and agent layouts, partials, shortcodes
 ├── assets/             # Stylesheets and scripts, one file for each concern
-└── static/             # Logo, fonts, install.sh, agent-guide.md, screenshots, clips
+├── static/             # Logo, fonts, install.sh, agent-guide.md, screenshots, clips
+└── WRITING.md          # The rules for the text
 ```
 
 To add or edit a chapter, drop a Markdown file in the right `content/docs/<section>/`
 directory with front matter that sets `title`, `type: docs`, and a `weight`
-(controls sidebar order), then add a card for it in the section's `_index.md`
-and a mention in the introduction's "How this manual is organized" list.
-Internal links use absolute paths, e.g. `[Configuration](/docs/admin/configuration/)`.
+(controls sidebar order), then add a card for it in the section's `_index.md`.
+Internal links use absolute paths, e.g. `[Configuration](/docs/self-hosting/configuration/)`.
 If you move or rename a page, update every inbound link (the project is
 pre-release: old URLs are not kept working).
 
+## Translations
+
+English is the source. The other languages are under `languages` in
+`hugo.yaml`, and one with `disabled: true` does not build.
+
+- **Pages.** The translation of `content/<page>` is
+  `translations/<language>/<page>`. Its field `source_blob` is the Git blob ID
+  of the English page that it translates, so a later change is visible with
+  `git diff`. Translations are outside `content/`, because the app takes its
+  tips from every page there.
+- **Every other text.** A layout passes each English text to the partial
+  `t.html`, and `site-data.html` returns a file of `data/` in the language of
+  the page. Both look the English text up in `i18n/<language>.yaml`. A script
+  shows a text through `text('…')` or `siteText('…')`, and
+  `data/script_text.yaml` lists these texts. Never write a visible text into a
+  layout or a script without one of these.
+- **The texts of the theme.** Hextra translates its own texts, such as the search
+  box. `i18n/<language>.yml` replaces one that reads badly, and it holds all of
+  them for a language that Hextra does not have, such as Brazilian Portuguese.
+- **English only.** `translations/english-only.yaml` lists the pages that no
+  language translates. Each language shows them in its sidebar, with a link to
+  the English page. `llms.txt`, the release indexes, and `security.txt` exist in
+  English only.
+- **Links.** A Markdown link and the partial `page-url.html` lead to the page in
+  the language of the reader, and to the English page when no translation exists.
+- **Line breaks in Japanese and Chinese.** These languages have no spaces between
+  words. `custom.css` asks the browser to break a short Japanese text between
+  phrases (`word-break: auto-phrase`). Safari and Firefox do not support this,
+  so `assets/js/japanese-phrases.js` puts a `<wbr>` between the phrases there.
+- **Social cards.** Each page has a card in its own language. Hugo draws the
+  title with one font and never uses a font of the computer, so `card_font`
+  gives a font under `assets/fonts/` that holds the script. The Noto fonts there
+  are subsets with the common characters of each language.
+
+`task test-site` compares every translation with English in about a second. The
+CI job `site-translations` runs it, and no other job waits for it: the skill
+`translate-site` (`.agents/skills/translate-site/SKILL.md`) updates the
+translations after a change.
+
 ## The home page
 
-`content/_index.md` holds only the title and the description. Every word of the
+`content/_index.md` holds only the title. In `hugo.yaml`, `params.description`
+holds the description, and `params.tagline` holds the plain sentence that the
+`<title>` of the page and the footer of every page show. Every other word of the
 page is in [`data/home.yaml`](data/home.yaml), `layouts/home.html` sets the
 order of the sections, and one partial under `layouts/_partials/home/` renders
 each section. The FAQ of the page and its `FAQPage` structured data come from
 the same list of that file.
 
-The landing page comes before the Concepts page of the manual, so its text
-never says Hub, Worker, or Frontend. `data/home.yaml` states the rule and the
-plain words to use.
+The landing page comes before the page [How LeapMux Works](content/docs/getting-started/how-it-works.md)
+of the manual, so its text never says Hub, Worker, or Frontend. `data/home.yaml` states the rule and the
+plain words to use. The section "Latest updates" shows the title and the summary
+of the three newest entries of `data/changelog.yaml`, and
+`_partials/home/changelog.html` fails the build when one of them uses these
+words.
 
 ## Generated pages
 
@@ -119,6 +169,13 @@ plain words to use.
   provider of the feature matrix, and `layouts/_partials/agent-page-body.html`
   writes its Markdown body. To change a page, change the matrix
   (`frontend/tests/e2e/feature-matrix/checklist.json`) or the partial.
+  `data/agent_notes.yaml` holds the facts about one agent that belong to no
+  feature of the matrix. Its entry `permissions` gives the mode of a new agent.
+  The page of the agent shows this entry and the notes under "Good to know". The
+  shortcode `agent-start-modes` also renders the entry in the table of
+  `/docs/agents/permissions/`. The build fails when an agent of the matrix has
+  no such entry, when a key belongs to no agent, or when a note has no title or
+  no text.
   The commands that a Worker looks for are `executables` in
   `contracts/providers.json`, the list that the locator of each provider
   probes. `data/agent_command_notes.yaml` adds a few words after the commands
@@ -127,18 +184,24 @@ plain words to use.
 - **Comparison tables.** `data/compare.yaml` holds one summary line for each
   tool and the mapping of its concepts. The `compare-table` shortcode renders
   the summary on the index of `/compare/`, and the mapping of one tool on its
-  page and in the migration recipe. A statement about another product repeats
+  page. A statement about another product repeats
   what its own site, documentation, and repository said on the date that the
   file gives.
+- **Container images.** The `container-image` shortcode renders an image with a
+  tag that the registry holds: `dev` until the first stable release, and then
+  `latest`. It works inside a code block. Never write a tag by hand.
 - **Install commands.** `layouts/_partials/install-command.html` states each
   command once. Use the `install-command` shortcode in a page, and never write
   a Homebrew package name: it differs between a pre-release and a release.
+  Take the address of the site from `params.publicURL` in a command that the
+  reader copies. `absURL` gives the address of the local server in a preview.
 
 ## Release data
 
-The download buttons, the download page, the `brew` commands, and
-`/releases/<channel>.txt` (the index that `static/install.sh` reads) come from
-`data/release.json`. `scripts/site-release-manifest.mjs` writes that file from
+The download buttons, the download page, the `brew` commands, and the indexes
+that `static/install.sh` reads come from `data/release.json`. An index is
+`/releases/<channel>.txt` for the newest release of a channel, and
+`/releases/<tag>.txt` for each release that is still on GitHub. `scripts/site-release-manifest.mjs` writes that file from
 the newest GitHub releases before each build: `task site` runs it, and the
 workflow that publishes the site runs it with `--require`. Git ignores the file.
 
@@ -213,3 +276,11 @@ anchors. Each concern has its own module beside it, with its own test:
 - `verify-site-security.mjs`: security.txt, the CDN integrity, and the
   immutable assets
 - `built-site.mjs`: the helpers that every module reads
+
+`task test-site` compares the translations with English. It reads only sources
+and is no part of `task site`, so a stale translation never stops a deployment.
+
+`bun test scripts/site-prose.test.mjs` checks the text itself: it rejects the
+words that [WRITING.md](WRITING.md) lists, and it compares each bold UI label
+with the strings of `frontend/src`. `task test-scripts` runs it with the other
+script tests.

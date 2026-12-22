@@ -1,0 +1,29 @@
+---
+title: "Guias"
+description: "Tarefas do início ao fim: agentes em paralelo, revisão, correção de uma página, verificação do trabalho combinado, agentes na CI, Hub próprio e um aplicativo."
+type: docs
+weight: 2
+sidebar:
+  open: false
+source_blob: 88b95abe4d8829a5e75447bab76e319be4deda6b
+---
+
+Cada guia mostra como concluir uma tarefa do início ao fim. Se você ainda não iniciou um agente no LeapMux, comece pela página [Início rápido](/docs/getting-started/quick-start/).
+
+## Trabalhar com seus agentes {#work-with-your-agents}
+
+{{< cards >}}
+  {{< card link="/docs/guides/parallel-agents/" title="Rodar agentes em paralelo" icon="view-grid" subtitle="Divida uma tarefa entre dois agentes, cada um na própria worktree, e mescle os resultados." >}}
+  {{< card link="/docs/guides/review-a-change/" title="Revisar uma alteração e enviar comentários" icon="document-text" subtitle="Leia o diff, devolva linhas específicas com um comentário e faça commit." >}}
+  {{< card link="/docs/guides/fix-a-page-element/" title="Apontar um elemento da página para corrigi-lo" icon="globe-alt" subtitle="Clique no que está errado no seu servidor de desenvolvimento e envie-o ao agente." >}}
+  {{< card link="/docs/guides/second-opinion-review/" title="Obter uma segunda opinião" icon="users" subtitle="Peça a um agente de outra empresa que revise a alteração." >}}
+  {{< card link="/docs/guides/verify-parallel-work/" title="Verificar o trabalho paralelo antes do merge" icon="check-circle" subtitle="Teste as alterações combinadas de vários branches e deixe seus branches como estão." >}}
+{{< /cards >}}
+
+## Automatizar e hospedar {#automate-and-host}
+
+{{< cards >}}
+  {{< card link="/docs/guides/run-in-ci/" title="Rodar agentes a partir da CI" icon="refresh" subtitle="Compile na sua própria máquina e obtenha a revisão de um agente em um job de CI." >}}
+  {{< card link="/docs/guides/host-a-hub/" title="Hospedar um Hub no seu servidor" icon="server" subtitle="De um servidor Linux vazio até HTTPS, um administrador e dois Workers." >}}
+  {{< card link="/docs/guides/build-an-app/" title="Criar um aplicativo integrado ao LeapMux" icon="code" subtitle="Registre seu próprio aplicativo, obtenha um token e faça uma primeira chamada." >}}
+{{< /cards >}}

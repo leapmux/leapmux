@@ -3,7 +3,7 @@
   partial (vendored as _partials/footer.html) calls this partial above the
   copyright row, on every page.
 */ -}}
-{{- $footer := hugo.Data.footer -}}
+{{- $footer := partialCached "site-data.html" "footer" "footer" -}}
 <div class="lm-footer">
   <div class="lm-footer-brand">
     <a class="lm-footer-logo" href="{{ site.Home.RelPermalink }}">
@@ -20,7 +20,7 @@
       {{- range $link := $column.links }}
       {{- $href := "" }}
       {{- with $link.href }}
-        {{- $href = strings.TrimPrefix "/" . | relURL }}
+        {{- $href = partialCached "page-url.html" . . }}
       {{- else }}
         {{- $href = index site.Params (split $link.param ".") }}
         {{- if not $href }}

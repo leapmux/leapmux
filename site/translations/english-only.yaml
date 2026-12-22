@@ -1,0 +1,20 @@
+# The English pages and texts that no language translates. `task test-site` fails
+# for any other page or text without a translation.
+#
+# A `path` is a page below site/content/, or a directory when it ends in "/". Every
+# language shows these pages in its sidebar, with a link to the English page.
+pages:
+  - path: docs/reference/commands/
+    reason: The CLI help generates these pages, and the help is in English.
+  - path: docs/reference/legal.md
+    reason: A wrong translation can promise something that the license does not give.
+  - path: privacy.md
+    reason: A wrong translation can promise something that LeapMux does not do.
+
+# Texts that are the same in each language: names, and the labels of the app.
+strings:
+  - LeapMux Desktop
+  - macOS
+  - Windows
+  - Linux
+  - GitHub

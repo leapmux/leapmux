@@ -288,7 +288,7 @@ func TestTimeoutsOfferOnlyTheTimeoutsThatTakeEffect(t *testing.T) {
 
 	assert.Empty(t, ui.Fields[0].Help, "the API timeout acts on every deployment")
 	assert.Equal(t,
-		"Applies to the worker that solo and dev run inside the hub. A standalone worker uses its --agent-startup-timeout flag.",
+		"Applies to the Worker that solo and dev run inside the Hub. A standalone Worker uses its --agent-startup-timeout flag.",
 		ui.Fields[1].Help)
 }
 

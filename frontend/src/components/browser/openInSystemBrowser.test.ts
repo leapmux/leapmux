@@ -264,7 +264,7 @@ describe('openInSystemBrowser', () => {
         bindFailure(TunnelBindFailureReason.ADDRESS_IN_USE, 'The port is busy.'),
       ],
     ],
-  ])('shows a key mismatch of %s as the Add tunnel dialog does, and opens nothing', async (_, failures) => {
+  ])('shows a key mismatch of %s as the Add Tunnel dialog does, and opens nothing', async (_, failures) => {
     const mismatch = {
       expectedPublicKeyHex: '10'.repeat(32),
       presentedPublicKeyHex: '11'.repeat(32),

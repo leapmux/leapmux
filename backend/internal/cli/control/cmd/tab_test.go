@@ -1354,7 +1354,7 @@ func TestRunTabGet_AnswersNotFoundForATabTheHubCannotPlace(t *testing.T) {
 
 	require.NotNil(t, errEnvelope)
 	assert.Equal(t, "not_found", errEnvelope["code"])
-	assert.Equal(t, "the hub has no tab quake-1", errEnvelope["message"])
+	assert.Equal(t, "the Hub has no tab quake-1", errEnvelope["message"])
 	assert.Nil(t, data)
 	assert.Equal(t, 1, countOf(hub.called(), leapmuxv1connect.WorkspaceServiceLocateTabProcedure))
 }

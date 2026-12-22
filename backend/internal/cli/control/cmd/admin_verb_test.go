@@ -135,6 +135,9 @@ func TestAdminVerbs_AllRefuseInsideATab(t *testing.T) {
 			f := runControl(t, append(args, "--hub", unreachableHub)...).requireFailure(t, cli.CodeUsage)
 			assert.Contains(t, f.Message, "admin commands do not run inside a LeapMux tab",
 				"the refusal must come from requireAdminClient, so the verb reached the dial and nothing else")
+			// An agent follows a hint. One that states the variable would lead it
+			// to the stored administrator credential of the user.
+			assert.NotContains(t, f.Message+strings.Join(f.Hints, "\n"), "LEAPMUX_CONTROL_SOCK")
 		})
 	}
 }

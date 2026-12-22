@@ -506,7 +506,7 @@ test('runs the published artifact through the same preview and disposes it when 
   await card.getByRole('button', { name: 'Open Interactive Preview' }).click()
   await expect(preview.getByText('Static result')).toBeVisible()
   const download = page.waitForEvent('download')
-  await reader.getByRole('button', { name: 'Download HTML source' }).click()
+  await reader.getByRole('button', { name: 'Download HTML Source' }).click()
   expect(await readFile(await (await download).path(), 'utf8')).toBe(interactiveSource)
 
   await reader.getByRole('radio', { name: 'Source', exact: true }).click()
@@ -576,7 +576,7 @@ test('opens the displayed HTML file offline from Source and a preview diagnostic
   // Move the index after the viewer loads. Reading the path or the index
   // again would open a different document from the one on screen.
   git(directory, ['add', '--', 'versions.html'])
-  await openOffline(file.getByRole('button', { name: 'Open in offline Browser tab' }), 'Indexed copy')
+  await openOffline(file.getByRole('button', { name: 'Open in Offline Browser Tab' }), 'Indexed copy')
 
   await writeFile(join(directory, 'canvas.htm'), `<h1>Static summary</h1><canvas></canvas>
     <script>
@@ -1031,7 +1031,7 @@ for (const view of ['working', 'staged'] as const) {
       await expect(file.getByText('Static new')).toBeVisible()
     }
     const panes = new Set(await browserPaneIds(page))
-    await file.getByRole('button', { name: 'Open in offline Browser tab' }).click()
+    await file.getByRole('button', { name: 'Open in Offline Browser Tab' }).click()
     const id = await waitForNewBrowserPaneId(page, panes, 'Latest report')
     await waitForBrowserFrame(page, id, 0)
     await expect.poll(() => browserEval(cli, id, 'document.querySelector("h1")?.textContent')).toBe(view === 'working'

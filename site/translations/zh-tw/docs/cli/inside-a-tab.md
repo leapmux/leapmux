@@ -1,0 +1,123 @@
+---
+title: "分頁內的命令"
+description: "LeapMux 的分頁為代理程式或指令碼提供的內容：leapmux 命令、登入資訊，以及存放暫存檔案的資料夾。並說明分頁無法執行的操作。"
+type: docs
+weight: 5
+source_blob: 947d4f5e204b998a88f41cb050d49d11ef6fa296
+---
+
+在 LeapMux 分頁中執行的代理程式或指令碼，不需要任何設定就能使用 `leapmux` 命令。本頁說明分頁為命令提供的內容、分頁會拒絕的操作，以及指令碼如何向您回報工作狀況。
+
+## 分頁為命令提供的內容 {#what-a-tab-gives-to-a-command}
+
+- **命令：**\ `leapmux` 與 `lmx` 位於 `PATH` 中，版本與該機器相符。只有 LeapMux Desktop 的 `.AppImage` 不包含這兩個命令。
+- **登入資訊：**\ Worker 持有一份您帳號的認證資訊，供其所有分頁共用。存取範圍涵蓋您的所有 workspace 與機器，而不只是這個分頁。該 Worker 上最後一個代理程式或終端機關閉時，此認證資訊就會失效。
+- **預設值：**\ `self` 是分頁本身。新的代理程式或終端機會在該分頁旁邊開啟，並使用相同的機器與相同的資料夾。
+- **存放暫存檔案的資料夾：**\ [`LEAPMUX_DIR`](#keep-scratch-files-in-leapmux_dir) 包含該資料夾的路徑。
+
+若要查看命令是以哪個分頁的身分執行，請執行：
+
+```sh
+leapmux whoami
+```
+
+LeapMux 會透過環境變數傳遞這些資訊，例如 `LEAPMUX_CONTROL_TAB_ID`。[CLI 參考資料](/docs/reference/cli-reference/#variables-in-a-tab)列出這些變數。請勿自行設定。
+
+[Quake 終端機](/docs/workspace/terminals/#quake-terminal)屬於資料夾，而不屬於分頁。在該終端機中，`self` 是指終端機或機器。針對分頁或代理程式的命令則必須指定目標。
+
+## 分頁無法執行的操作 {#what-a-tab-cannot-do}
+
+分頁共用的認證資訊允許的操作，比您自己的登入資訊少：
+
+- **管理：**\ `leapmux admin` 無法在分頁中執行。
+- **Workspace：**\ 分頁無法建立、重新命名、封存或刪除 workspace。
+- **您的帳號：**\ `leapmux settings`、`leapmux auth`、`leapmux worker rename`、`leapmux worker deregister` 與 `leapmux worker key` 不會使用分頁共用的認證資訊。在以 Solo 模式執行 LeapMux 的電腦上，這些命令可以使用。在另一台機器上，則必須先在該機器上執行 `leapmux auth login`。在此之後，該機器上的代理程式也可以使用這份登入資訊。
+- **其他 Hub：**\ `leapmux browser`、`leapmux artifact publish` 與 `leapmux artifact revise` 會拒絕 `--hub`，因為這些命令代表此分頁執行。其他使用 `--hub` 的命令會使用您自己的登入資訊。
+- **SSH 機器：**\ 只能使用 `leapmux ssh list` 與 `leapmux ssh get`。使用 `--ssh` 的命令可以使用已連線的機器。
+- **自己的提問：**\ 代理程式無法回應自己提出的問題與核准要求。
+- **分頁本身：**\ 分頁只有在使用 `--allow-self` 時，才能關閉或重新啟動自己。
+
+如需此認證資訊的存取範圍，請參閱[信任模型](/docs/security/trust-model/)。
+
+## 將暫存檔案存放在 LEAPMUX_DIR {#keep-scratch-files-in-leapmux_dir}
+
+在每個代理程式與終端機中，變數 `LEAPMUX_DIR` 都包含儲存庫最上層的 `.leapmux` 資料夾的路徑。在儲存庫以外，該資料夾位於工作資料夾中。每個 worktree 都有自己的資料夾。
+
+將檔案寫入其中的 `tmp` 資料夾，再將路徑傳遞給命令：
+
+```sh
+mkdir -p "${LEAPMUX_DIR:?}/tmp"
+cat > "$LEAPMUX_DIR/tmp/brief.md" <<'TEXT'
+Read the code in src/auth, and list each risk that you find.
+TEXT
+leapmux agent open --provider claude --file "$LEAPMUX_DIR/tmp/brief.md"
+```
+
+- **撰寫 `${LEAPMUX_DIR:?}` 時加上 `:?`：**\ 如此一來，變數為空時命令就會停止。如果沒有這項檢查，`"$LEAPMUX_DIR/tmp"` 會變成 `/tmp`，而該機器上的所有程式都共用此資料夾。
+- **提供完整路徑給其他代理程式，而不是變數：**\ 位於其他 worktree 的代理程式有不同的 `LEAPMUX_DIR`。`--file` 的引數則沒有問題，因為檔案是由您自己的 shell 讀取。
+- **在 LeapMux 以外：**\ 請在儲存庫的資料夾中自行設定此變數：
+
+  ```sh
+  export LEAPMUX_DIR="$(git rev-parse --show-toplevel)/.leapmux"
+  ```
+
+LeapMux 本身會使用下列資料夾：
+
+| 資料夾 | 內容 | Git 是否忽略 |
+| --- | --- | --- |
+| `plans` | 代理程式每份計畫的副本 | 是 |
+| `uploads` | LeapMux 為代理程式儲存的附件 | 是 |
+| `ledgers` | 代理程式在長時間任務中保留的筆記 | 是 |
+| `tmp` | 暫存檔案 | 是 |
+| `conf` | 目前沒有內容。LeapMux 保留此資料夾，供團隊提交的設定使用。 | 否 |
+
+LeapMux 會將前四個資料夾新增至 `.git/info/exclude`，這是一份只存在於您的儲存庫副本中的忽略檔案清單。您的 `.gitignore` 不會變更。
+
+## 開啟子分頁 {#open-child-tabs}
+
+子分頁會顯示在側邊欄中的父分頁下方，並與父分頁一併關閉。啟動協助代理程式的代理程式會使用此功能，讓您看出哪些分頁屬於同一組：
+
+```sh
+leapmux agent open --provider codex --child --no-focus --message "Review the last commit"
+```
+
+- 如果沒有 `--child`，新分頁就沒有父分頁。由代理程式開啟的分頁也是如此。
+- `--parent <tab>` 會選取其他父分頁，在 LeapMux 以外的 shell 中也可以使用。只有代理程式或終端機可以作為父分頁。
+- `leapmux tab set-parent <tab> <parent>` 會將已開啟的分頁移至另一個分頁之下，而 `leapmux tab set-parent <tab> --top-level` 會將該分頁移出。兩個分頁必須位於同一個 workspace。
+
+子分頁可以使用不同的資料夾、不同的 worktree 或不同的機器。
+
+## 告知使用者目前的狀況 {#tell-the-user-what-happens}
+
+在分頁標題旁邊顯示狀態。該狀態會持續顯示，直到您清除狀態、分頁關閉，或該機器上的 LeapMux 停止為止：
+
+```sh
+leapmux tab status set self "Running tests" --progress 40
+leapmux tab status set self "Tests failed" --tone error
+leapmux tab status clear self
+```
+
+色調可以是 `neutral`、`success`、`warning` 或 `error`。
+
+傳送通知至每個開啟的 LeapMux 視窗。如果您已啟用 **Desktop notifications**，在視窗隱藏時也會收到桌面通知：
+
+```sh
+npm test; leapmux notify "Tests are done" --body "Exit code $?"
+```
+
+使用 `leapmux tab reveal <tab>`，即可在每個開啟的視窗中切換至該分頁。
+
+若要提供報告或檔案給使用者，請發布 [artifact](/docs/workspace/artifacts/)。
+
+## 如果發生問題 {#if-something-goes-wrong}
+
+- **Shell 找不到 `leapmux`：**\ 該機器執行的是 `.AppImage`，或您的 shell 設定檔取代了 `PATH`。在第二種情況下，請執行 `"$LEAPMUX_CONTROL_CLI"`，其中包含命令的完整路徑。
+- **先執行的是另一個 `leapmux`：**\ 這不是問題。如果您的 shell 設定檔將另一個版本放在 `PATH` 的最前面，該程式會將命令轉交給分頁的版本。若要停止此行為，請設定 `LEAPMUX_NO_CONTROL_HANDOFF=1`。
+- **「no Hub selected」：**\ 該命令需要[您自己的登入資訊](#what-a-tab-cannot-do)。
+- **「not allowed for delegation tokens」：**\ 分頁共用的認證資訊不允許使用此命令。請在 LeapMux 以外的 shell 或應用程式中執行。
+
+## 相關頁面 {#related}
+
+- [等待代理程式、終端機與事件](/docs/cli/waits-and-events/)：讓指令碼或代理程式等待其他代理程式。
+- [讓代理程式使用瀏覽器](/docs/cli/agent-browser/)：從分頁開啟並檢查頁面。
+- [開啟分頁](/docs/workspace/open-a-tab/#open-a-child-tab)：應用程式中的父分頁與子分頁。

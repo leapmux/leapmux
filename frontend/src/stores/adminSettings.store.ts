@@ -19,7 +19,7 @@ import { createSettingsStore } from './settingsStore'
  * passkey ceremonies and which URL the hub gives a worker to dial, the SMTP
  * key decides whether email affordances appear, and the sign-up and captcha
  * keys decide the sign-in form. An administrator who published the hub's URL
- * watched Add passkey stay disabled with no way to know why, on the very
+ * watched Add Passkey stay disabled with no way to know why, on the very
  * screen that just accepted the change.
  *
  * Nothing here is a public_url special case, and that is the point: one
@@ -80,7 +80,7 @@ export function createAdminSettingsStore(enabled: Accessor<boolean>): SettingsSt
     ),
     enabled,
     guardMessage: 'admin settings require an administrator session',
-    loadErrorFallback: 'Failed to load hub settings',
+    loadErrorFallback: 'Failed to load the Hub settings',
   })
 
   // Only subscribe while an admin settings surface (such as PreferencesDialog)

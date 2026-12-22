@@ -26,7 +26,7 @@ func newTabRevealLeafFor(kind resolve.Kind) *cobra.Command {
 	noun := kind.String()
 	return cli.NewLeaf(cli.Leaf{
 		Use:     "reveal <" + noun + ">",
-		Short:   "Show a " + noun + " in every LeapMux window that you have open",
+		Short:   "Show the " + noun + " in every LeapMux window that you have open",
 		Long:    tabRevealLong,
 		Mutates: true,
 		Examples: []cli.Example{
@@ -55,7 +55,7 @@ func runTabRevealFor(inv *cli.Invocation, kind resolve.Kind) (any, error) {
 		return nil, err
 	}
 	defer s.Close()
-	got, err := s.resolveTab(kind, inv.Arg(kind.String()), resolve.Need{WorkerID: true, Want: resolve.Wants{TabType: true, WorkspaceID: true}})
+	got, err := s.resolveTab(kind, inv.Arg(kind.ArgName()), resolve.Need{WorkerID: true, Want: resolve.Wants{TabType: true, WorkspaceID: true}})
 	if err != nil {
 		return nil, err
 	}

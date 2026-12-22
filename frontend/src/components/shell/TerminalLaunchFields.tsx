@@ -21,8 +21,9 @@ import { formatErrorMessage } from '~/lib/errors'
 import { isShellCommandIncomplete } from '~/lib/shellCommand'
 import { randomTerminalTitle } from '~/lib/tabTitles'
 import { DEFAULT_TERMINAL_COLS, DEFAULT_TERMINAL_ROWS } from '~/lib/terminal'
+import { hasOpenMenuPopover } from '~/lib/textInputBehavior'
 import { LaunchDirectories } from './LaunchDirectories'
-import { findFolderCancelButton, formatTerminalCommandHint, hasOpenNonTooltipPopover, useActionRef } from './launcherHelpers'
+import { findFolderCancelButton, formatTerminalCommandHint, useActionRef } from './launcherHelpers'
 import { formatOptionsHint, LaunchOptionsPanel, LaunchOptionsToggle } from './LaunchOptionsDisclosure'
 import { TabParentPicker } from './TabParentPicker'
 import { TerminalCommandInput } from './TerminalCommandInput'
@@ -246,7 +247,7 @@ export const TerminalLaunchFields: Component<TerminalLaunchFieldsProps> = (props
     ) {
       return
     }
-    if (hasOpenNonTooltipPopover() || findFolderCancelButton(document.body))
+    if (hasOpenMenuPopover() || findFolderCancelButton(document.body))
       return
     const target = e.target
     if (target instanceof HTMLElement) {
@@ -269,7 +270,7 @@ export const TerminalLaunchFields: Component<TerminalLaunchFieldsProps> = (props
   return (
     <div style={{ display: 'contents' }} onKeyDown={handleKeyDown}>
       <WorkerLaunchPanel
-        title="New terminal"
+        title="New Terminal"
         worker={worker}
         submitting={submitting.loading()}
         error={error()}

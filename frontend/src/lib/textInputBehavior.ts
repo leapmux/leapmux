@@ -125,9 +125,17 @@ export function isTypingContext(): boolean {
 
 const OPEN_DIALOG_SELECTOR = '[role="dialog"]:not([aria-hidden="true"]), [role="alertdialog"]:not([aria-hidden="true"]), dialog[open]:not([aria-hidden="true"])'
 
-function hasOpenPopover(): boolean {
+/**
+ * The popovers that show beside the work and take no key from it: a tooltip, a
+ * toast, and the toolbar of a selection. The `popover` attribute cannot tell
+ * them from a menu, because a menu that a long press opens is `manual` too.
+ */
+const PASSIVE_POPOVER_SELECTOR = '[role="tooltip"], .toast-container, [data-selection-toolbar]'
+
+/** Whether a popover is open that takes Enter and Escape for itself, such as a menu or a picker. */
+export function hasOpenMenuPopover(): boolean {
   try {
-    return document.querySelector(':popover-open') !== null
+    return document.querySelector(`:popover-open:not(${PASSIVE_POPOVER_SELECTOR})`) !== null
   }
   catch {
     return false
@@ -155,7 +163,7 @@ export function isEscapeBlockedByFocus(event: KeyboardEvent): boolean {
     active = active.shadowRoot.activeElement
   if (isEditableOrDialogElement(active))
     return true
-  return document.querySelector(OPEN_DIALOG_SELECTOR) !== null || hasOpenPopover()
+  return document.querySelector(OPEN_DIALOG_SELECTOR) !== null || hasOpenMenuPopover()
 }
 
 /**

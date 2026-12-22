@@ -19,8 +19,8 @@ export type PreferenceScope = 'device' | 'account'
 
 /** The menu item that selects each tier, and the text that the chip shows for it. */
 const SCOPES: Record<PreferenceScope, { item: string, chip: RegExp }> = {
-  device: { item: 'Override on this device', chip: /This device/ },
-  account: { item: 'Use account default', chip: /Account default/ },
+  device: { item: 'Override on This Device', chip: /This device/ },
+  account: { item: 'Use Account Default', chip: /Account default/ },
 }
 
 /** The scope chip of the dual preference row `settingId`, such as `appearance.theme`. */

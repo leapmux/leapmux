@@ -17,9 +17,9 @@ func newFileSearchCommand() *cobra.Command {
 	return withSshPolicy(cli.NewLeaf(cli.Leaf{
 		Use:     "search <pattern> [path]",
 		Aliases: []string{"grep"},
-		Short:   "Search text files in a directory on a worker over E2EE",
+		Short:   "Search text files in a directory on a Worker over E2EE",
 		Long: `Search text files under [path] (default: the working directory of this tab)
-directly on the worker over E2EE. Binary files, .git, and node_modules are
+directly on the Worker over E2EE. Binary files, .git, and node_modules are
 skipped automatically.`,
 		Examples: []cli.Example{
 			{Command: `leapmux file search "NewLeaf" /path/to/repo/backend/internal/cli`},
@@ -40,7 +40,7 @@ func newFileGlobCommand() *cobra.Command {
 	return withSshPolicy(cli.NewLeaf(cli.Leaf{
 		Use:     "glob <pattern> [path]",
 		Aliases: []string{"find"},
-		Short:   "List files matching a glob pattern on a worker over E2EE",
+		Short:   "List files matching a glob pattern on a Worker over E2EE",
 		Long: `List relative file paths under [path] (default: the working directory of this
 tab) matching <pattern> (supports *, ?, [...], and ** multi-directory globs).`,
 		Examples: []cli.Example{

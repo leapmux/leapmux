@@ -496,11 +496,13 @@ func TestAgentSendOverIPC_ChecksSuccessfulDeliveryOutcomes(t *testing.T) {
 		flag               string
 		kept               bool
 		interruptRequested bool
+		compacting         bool
 		wantDisposition    string
 	}{
 		{name: "steer requeued", flag: "--steer", kept: true, wantDisposition: dispositionInProgress},
 		{name: "preempt requeued without an interrupt", flag: "--preempt", kept: true, wantDisposition: dispositionInProgress},
 		{name: "preempt waits for the interrupt", flag: "--preempt", kept: true, interruptRequested: true},
+		{name: "preempt waits for a compaction", flag: "--preempt", kept: true, compacting: true},
 		{name: "preempt input removed", flag: "--preempt", interruptRequested: true, wantDisposition: dispositionOutcomeUnknown},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -511,6 +513,7 @@ func TestAgentSendOverIPC_ChecksSuccessfulDeliveryOutcomes(t *testing.T) {
 				w.queue = &leapmuxv1.AgentInputQueueSnapshot{ActiveTurn: true}
 				if test.kept {
 					w.queue = queuedAlone(inputID, true)
+					w.queue.Items[0].PreemptsAfterCompaction = test.compacting
 				}
 				return w.queue
 			}
@@ -518,6 +521,11 @@ func TestAgentSendOverIPC_ChecksSuccessfulDeliveryOutcomes(t *testing.T) {
 			result := sendTo(t, id, "Read this now.", test.flag)
 			if test.wantDisposition == "" {
 				assert.Equal(t, id, result.Data(t)["id"])
+				if test.compacting {
+					assert.Contains(t, result.Stderr, "agent "+id+" compacts its context")
+				} else {
+					assert.NotContains(t, result.Stderr, "compacts its context")
+				}
 				return
 			}
 			failure := result.requireFailure(t, cli.CodeConflict)

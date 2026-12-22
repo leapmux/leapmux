@@ -75,6 +75,9 @@ type Agent struct {
 	readerFinalReservation  chan struct{}
 	finalHoldOnce           sync.Once
 	confirmedPermissionMode string
+	// prePlanMode is the confirmed mode that the session had when it entered plan mode, or
+	// "" when it has none. An approved plan exit returns to it (PlanExitMode).
+	prePlanMode string
 	// The request identity exists before its first write. A deferred request
 	// supplies the displayed mode until its matching reply arrives.
 	permissionModeChange *permissionModeChange

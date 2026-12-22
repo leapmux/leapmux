@@ -473,7 +473,7 @@ func TestCodexReadControlRequest_AnMCPToolApprovalIsAPermission(t *testing.T) {
 		Mode:    "form", Message: "Allow this tool?", Server: "github",
 		SchemaJson:    `{"properties":{},"type":"object"}`,
 		ArgumentsJson: `{"count":0,"path":"sample.py"}`,
-		Title:         "Permission Required",
+		Title:         "Permission required",
 		Description:   "Reads a file.",
 		AcceptChoices: []*leapmuxv1.ElicitationAcceptChoice{
 			{Key: "once", Label: "Once"},

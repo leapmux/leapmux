@@ -159,7 +159,7 @@ export const TurnRetryOfferBanner: Component<TurnRetryOfferBannerProps> = (props
                   rel="noopener noreferrer nofollow"
                   {...{ [UNTRUSTED_LINK_ATTRIBUTE]: '' }}
                 >
-                  Learn more
+                  Learn More
                 </a>
               )}
             </Show>
@@ -180,7 +180,7 @@ export const TurnRetryOfferBanner: Component<TurnRetryOfferBannerProps> = (props
             onConfirm={() => void retry(offer())}
             onCancel={() => keepWaiting(offer().turnId)}
           >
-            {`This stops the current attempt and removes it from the native conversation history. LeapMux keeps the stopped attempt in this transcript. File changes and other actions that the agent already took stay. LeapMux sends your message again on ${label()}, a faster model that can be less capable on complex tasks.`}
+            {`This stops the current attempt and removes it from the agent's own history of the conversation. LeapMux keeps the stopped attempt in this chat. File changes and other actions that the agent already took stay. LeapMux sends your message again on ${label()}, a faster model that can be less capable on complex tasks.`}
           </ConfirmDialog>
         )}
       </Show>

@@ -78,29 +78,29 @@ export function controlResponseNotice(
 ): ControlResponseNotice | null {
   if (options.submitting) {
     return {
-      text: 'Submitting response...',
+      text: 'Sending your answer…',
       testId: 'control-submitting-notice',
     }
   }
   switch (state) {
     case ControlResponseState.DELIVERED:
-      return { text: 'The response action is complete. Save its transcript entry without repeating the action.' }
+      return { text: 'The agent has your answer, but this chat does not show it yet. Click Save Answer to add it to the chat. LeapMux does not send the answer again.' }
     case ControlResponseState.UNCERTAIN:
-      return { text: 'LeapMux cannot confirm response delivery. It will not send another response.' }
+      return { text: 'LeapMux cannot confirm that the agent got your answer. It will not send another answer.' }
     case ControlResponseState.PENDING:
       if (options.originClientId && options.originClientId !== options.ownClientId) {
         return {
-          text: 'Another client is answering this request...',
+          text: 'Another window or device is answering this request…',
           testId: 'control-peer-answering-notice',
         }
       }
-      return { text: 'LeapMux has a saved response but no delivery receipt yet.' }
+      return { text: 'LeapMux saved your answer, but the agent has not confirmed it yet.' }
     case ControlResponseState.UNSPECIFIED:
-      return { text: 'Check the response state before sending an answer.' }
+      return { text: 'Check the status before you send an answer.' }
     case ControlResponseState.COMPLETED:
-      return { text: 'The response is complete.' }
+      return { text: 'The agent has your answer.' }
     case ControlResponseState.CANCELED:
-      return { text: 'This request is no longer pending.' }
+      return { text: 'The agent no longer waits for this answer.' }
     default:
       return null
   }

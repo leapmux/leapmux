@@ -51,11 +51,7 @@ func nativeController(mode string, dataDir string) (*servicelaunch.Controller, e
 	}, nil
 }
 
-func serviceSpecFromConfiguration(configuration *lifecycleConfiguration, options lifecycleOptions, startup lifecycle.StartupKind) (lifecycle.ServiceSpec, error) {
-	executable, err := currentExecutable()
-	if err != nil {
-		return lifecycle.ServiceSpec{}, err
-	}
+func serviceSpecFromConfiguration(configuration *lifecycleConfiguration, options lifecycleOptions, startup lifecycle.StartupKind, executable string) (lifecycle.ServiceSpec, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return lifecycle.ServiceSpec{}, err
@@ -121,7 +117,11 @@ func enableLifecycleService(ctx context.Context, printer *cli.Printer, in io.Rea
 	if err != nil {
 		return lifecycleActionResult{}, err
 	}
-	spec, err := commandServiceSpec(configuration, options, selection.startup, selection.saved, true)
+	executable, err := currentExecutable()
+	if err != nil {
+		return lifecycleActionResult{}, err
+	}
+	spec, err := commandServiceSpec(configuration, options, selection.startup, selection.saved, executable)
 	if err != nil {
 		return lifecycleActionResult{}, err
 	}
@@ -277,7 +277,7 @@ func acquireNativeStartup(ctx context.Context, configuration *lifecycleConfigura
 				return nil, err
 			}
 			if status.Registration.State != lifecycle.RegistrationRegistered {
-				return nil, fmt.Errorf("worker is unregistered: run `leapmux daemon worker register` before restarting")
+				return nil, fmt.Errorf("the Worker is unregistered: run `leapmux daemon worker register` before restarting")
 			}
 		}
 		return nil, nil
@@ -415,7 +415,15 @@ func executeNativeStart(ctx context.Context, printer *cli.Printer, in io.Reader,
 	if err != nil {
 		return lifecycleActionResult{}, err
 	}
-	spec, err := commandServiceSpec(configuration, options, selection.startup, selection.saved, false)
+	executable, err := currentExecutable()
+	if err != nil {
+		return lifecycleActionResult{}, err
+	}
+	program := serviceProgram{path: executable}
+	if selection.saved != nil {
+		program = reviewServiceProgram(selection.saved.Executable, executable)
+	}
+	spec, err := commandServiceSpec(configuration, options, selection.startup, selection.saved, program.path)
 	if err != nil {
 		return lifecycleActionResult{}, err
 	}
@@ -431,6 +439,11 @@ func executeNativeStart(ctx context.Context, printer *cli.Printer, in io.Reader,
 		return lifecycleActionResult{}, err
 	}
 	needsConfiguration := selection.saved == nil || !selection.saved.Equal(spec) || !evidence.native.Installed || !evidence.native.DefinitionMatches
+	if program.state != serviceProgramCurrent {
+		if err := writeSetupText(errOut, serviceProgramNotice(program, *selection.saved, executable)); err != nil {
+			return lifecycleActionResult{}, err
+		}
+	}
 	if selection.startup == lifecycle.StartupBoot && (runtime.GOOS == "linux" || runtime.GOOS == "darwin") {
 		if err := writeSetupText(errOut, "Starting the boot service requires sudo authorization.\n"); err != nil {
 			return lifecycleActionResult{}, err
@@ -781,6 +794,13 @@ type nativeStartupSelection struct {
 	startup lifecycle.StartupKind
 }
 
+// selectNativeStartup finds the startup kind of the instance: the requested one,
+// the saved one, or the answer of the person.
+//
+// It refuses a new login startup that this machine cannot run, before the
+// command inspects or changes anything. The native manager applies the same
+// check when it installs the service. By then, the person already accepted the
+// configuration, and enable already saved it.
 func selectNativeStartup(ctx context.Context, out io.Writer, in io.Reader, controller *servicelaunch.Controller, requested lifecycle.StartupKind, yes bool, isInteractive func() bool) (nativeStartupSelection, error) {
 	existing, err := controller.ReadSpec()
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -794,6 +814,11 @@ func selectNativeStartup(ctx context.Context, out io.Writer, in io.Reader, contr
 		}
 	}
 	if selection.startup != "" {
+		if selection.startup == lifecycle.StartupLogin && (selection.saved == nil || selection.saved.Startup != lifecycle.StartupLogin) {
+			if err := controller.Manager.CheckLoginStartup(ctx); err != nil {
+				return nativeStartupSelection{}, err
+			}
+		}
 		return selection, nil
 	}
 	if yes {
@@ -809,6 +834,16 @@ func selectNativeStartup(ctx context.Context, out io.Writer, in io.Reader, contr
 	if in == nil {
 		in = os.Stdin
 	}
-	selection.startup, err = promptStartupChoice(ctx, out, in)
-	return selection, err
+	loginErr := controller.Manager.CheckLoginStartup(ctx)
+	if loginErr != nil && !errors.Is(loginErr, servicelaunch.ErrLoginStartupUnavailable) {
+		return nativeStartupSelection{}, loginErr
+	}
+	selection.startup, err = promptStartupChoice(ctx, out, in, loginErr == nil)
+	if err != nil {
+		return nativeStartupSelection{}, err
+	}
+	if selection.startup == lifecycle.StartupLogin && loginErr != nil {
+		return nativeStartupSelection{}, loginErr
+	}
+	return selection, nil
 }

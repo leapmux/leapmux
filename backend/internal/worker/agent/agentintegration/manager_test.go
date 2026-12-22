@@ -3,6 +3,7 @@ package agentintegration_test
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"os/exec"
 	"strconv"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/logging"
 	"github.com/leapmux/leapmux/internal/util/optionids"
 	"github.com/leapmux/leapmux/internal/util/optionmap"
 	"github.com/leapmux/leapmux/internal/util/testutil"
@@ -572,6 +574,42 @@ func TestManagerExitHandlerReceivesTheExitStatus(t *testing.T) {
 			assert.Equal(t, tc.wantCode, exitErr.ExitCode())
 		})
 	}
+}
+
+type noisyExitStub struct {
+	exitedStub
+	stderr string
+}
+
+func (s *noisyExitStub) Stderr() string { return s.stderr }
+
+// A user sends the log file of LeapMux Desktop to other people, and the standard
+// error of an agent can quote the conversation.
+//
+// It cannot run in parallel, because it replaces the process logger.
+func TestManagerKeepsTheStderrOfAnAgentOutOfTheLogFile(t *testing.T) {
+	previous := slog.Default()
+	var file testutil.LogBuffer
+	logging.SetMirror(&file)
+	logging.Setup()
+	t.Cleanup(func() {
+		logging.SetMirror(nil)
+		slog.SetDefault(previous)
+	})
+	exited := make(chan struct{})
+	m := agent.NewManager(testRegistry, func(agent.ProcessExit) { close(exited) })
+	_, err := m.StartAgentWith(t.Context(), agent.Options{AgentID: "noisy", WorkingDir: t.TempDir()}, agenttest.Nop(),
+		func(context.Context, agent.Options, agent.ProviderServices) (agent.Agent, error) {
+			return &noisyExitStub{exitedStub: exitedStub{err: exitStatusError(t, 3)}, stderr: "the user asked about payroll"}, nil
+		})
+	require.NoError(t, err)
+
+	testutil.Receive(t, exited, "the exit of the agent")
+
+	assert.Contains(t, file.String(), `"agent_id":"noisy"`)
+	assert.Contains(t, file.String(), "exit status 3")
+	assert.Contains(t, file.String(), "omitted (28 bytes)")
+	assert.NotContains(t, file.String(), "payroll")
 }
 
 func TestManager_ExitCallbackRunsBeforeSlotRelease(t *testing.T) {

@@ -106,7 +106,7 @@ func TestCheckTree_ReportsEachBrokenRule(t *testing.T) {
 		{"a summary with a period", func(l *cli.Leaf) { l.Short = "Close a tab." }, "ends without a period"},
 		{"flag help in capitals", func(l *cli.Leaf) {
 			l.Flags = func(fs *pflag.FlagSet) { fs.String("worktree", "", "What happens") }
-		}, "starts with a lowercase letter"},
+		}, "must start with a lowercase letter"},
 		{"flag help with a period", func(l *cli.Leaf) {
 			l.Flags = func(fs *pflag.FlagSet) { fs.String("worktree", "", "what happens.") }
 		}, "ends without a period"},
@@ -131,7 +131,10 @@ func TestStartsWithCapitalizedWord(t *testing.T) {
 		"Path to the file": true,
 		"P":                true,
 		"path to the file": false,
-		"URL of the hub":   false,
+		"URL of the Hub":   false,
+		"Hub URL":          false,
+		"Worker: an id":    false,
+		"Workers to list":  true,
 		"OAuth client ID":  false,
 		"":                 false,
 	} {

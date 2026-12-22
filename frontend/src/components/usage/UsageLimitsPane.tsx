@@ -182,7 +182,7 @@ export function UsageLimitsPane(props: UsageLimitsPaneProps): JSX.Element {
     <div data-testid="usage-limits-pane">
       {/* 1. Rolling Quota Windows */}
       <div class={styles.sectionHead}>
-        <p class={styles.overline}>1. Rolling Quota Windows (Pooled &amp; Deduplicated Across Workers)</p>
+        <p class={styles.overline}>1. Rolling quota windows · Each account counts once</p>
         <div class={styles.bannerActions}>
           <button
             type="button"
@@ -196,7 +196,7 @@ export function UsageLimitsPane(props: UsageLimitsPaneProps): JSX.Element {
               ? 'Workday (5d/wk)'
               : 'Continuous (24/7)'}
           </button>
-          <Tooltip text="Refresh quotas across online Workers (honors 5m cache and provider retryAt)">
+          <Tooltip text="Read the limits again on every online Worker. LeapMux asks a provider at most once in 5 minutes.">
             <button
               type="button"
               class={styles.outlineToggle}
@@ -205,7 +205,7 @@ export function UsageLimitsPane(props: UsageLimitsPaneProps): JSX.Element {
               data-testid="usage-refresh-quotas-btn"
             >
               <Icon icon={RefreshCw} size="xs" />
-              {props.refreshing ? 'Refreshing…' : 'Refresh (5m cache)'}
+              {props.refreshing ? 'Refreshing…' : 'Refresh'}
             </button>
           </Tooltip>
         </div>
@@ -230,7 +230,7 @@ export function UsageLimitsPane(props: UsageLimitsPaneProps): JSX.Element {
                     <span class={styles.tag}>
                       {pool.segments.length}
                       {' '}
-                      Accounts Pooled
+                      accounts together
                     </span>
                   </span>
                   <span class={`${styles.sectionMeta} ${styles.tabular}`}>
@@ -297,7 +297,7 @@ export function UsageLimitsPane(props: UsageLimitsPaneProps): JSX.Element {
       {/* Per-Account Rolling Quota Cards */}
       <Show
         when={rollingAccounts().length > 0}
-        fallback={<div class={styles.panelCard}><span class={styles.mutedText}>No rolling subscription quota windows observed yet.</span></div>}
+        fallback={<div class={styles.panelCard}><span class={styles.mutedText}>No agent reported a subscription limit yet.</span></div>}
       >
         <div class={styles.limitsGrid} data-testid="usage-rolling-windows-grid">
           <For each={rollingAccounts()}>
@@ -378,7 +378,7 @@ export function UsageLimitsPane(props: UsageLimitsPaneProps): JSX.Element {
                         </span>
                       )
                       const staleTip = () => win.pace.staleReason === 'disk_cache'
-                        ? 'Observed from local disk cache (may be stale)'
+                        ? 'Read from the local cache, so it can be old'
                         : 'Observed more than 15 minutes ago'
                       return (
                         <UsageQuotaMeter
@@ -444,7 +444,7 @@ export function UsageLimitsPane(props: UsageLimitsPaneProps): JSX.Element {
 
       {/* 2. Credit, Budget & Prepaid Balances + 3. PAYG & Routed Providers */}
       <div class={styles.sectionHead}>
-        <p class={styles.overline}>2. Credit, Budget &amp; Prepaid Balances (Native Units — Never Fabricated %)</p>
+        <p class={styles.overline}>2. Credit, budget &amp; prepaid balances · In the unit of the provider</p>
       </div>
       <div class={styles.limitsGrid} data-testid="usage-credits-payg-grid">
         <Show
@@ -452,9 +452,9 @@ export function UsageLimitsPane(props: UsageLimitsPaneProps): JSX.Element {
           fallback={(
             <div class={styles.quotaCard}>
               <div class={styles.quotaCardHead}>
-                <span class={styles.quotaCardTitle}>Credit &amp; Prepaid Balances</span>
+                <span class={styles.quotaCardTitle}>Credit &amp; prepaid balances</span>
               </div>
-              <span class={styles.sectionMeta}>No credit or prepaid wallet balances reported.</span>
+              <span class={styles.sectionMeta}>No agent reported a credit or a prepaid balance.</span>
             </div>
           )}
         >
@@ -530,12 +530,12 @@ export function UsageLimitsPane(props: UsageLimitsPaneProps): JSX.Element {
         {/* 3. Pay-As-You-Go & Routed Providers */}
         <div class={styles.quotaCard} data-testid="usage-payg-card">
           <div class={styles.quotaCardHead}>
-            <span class={styles.quotaCardTitle}>3. Pay-As-You-Go &amp; Routed Providers</span>
-            <span class={styles.tag}>No plan cap</span>
+            <span class={styles.quotaCardTitle}>3. Pay-as-you-go agents</span>
+            <span class={styles.tag}>No plan limit</span>
           </div>
           <Show
             when={props.quotas.paygSpends.length > 0}
-            fallback={<span class={styles.sectionMeta}>No pay-as-you-go providers active.</span>}
+            fallback={<span class={styles.sectionMeta}>No pay-as-you-go agent was active.</span>}
           >
             <For each={props.quotas.paygSpends}>
               {payg => (
@@ -556,16 +556,16 @@ export function UsageLimitsPane(props: UsageLimitsPaneProps): JSX.Element {
         </div>
       </div>
 
-      {/* Operational Panel: Burning Now & Waiting for Reset */}
+      {/* Operational Panel: Burning Now & Waiting for reset */}
       <div class={styles.panelCard} data-testid="usage-burning-panel">
         <div class={styles.sectionHead}>
-          <p class={styles.overline}>Burning Now &amp; Waiting for Reset · Live Operational Control</p>
-          <span class={styles.sectionMeta}>Connected directly to active LeapMux tabs &amp; retry scheduler</span>
+          <p class={styles.overline}>Burning now &amp; waiting for reset</p>
+          <span class={styles.sectionMeta}>Agents that use tokens now, and agents that wait until a limit resets</span>
         </div>
 
         <Show
           when={props.burningTabs.length > 0 || props.scheduledRetries.length > 0}
-          fallback={<span class={styles.sectionMeta}>No active burning tabs or scheduled usage-limit retries right now.</span>}
+          fallback={<span class={styles.sectionMeta}>No agent uses tokens now, and no agent waits for a reset.</span>}
         >
           <div class={styles.burnList}>
             <For each={props.burningTabs}>
@@ -616,7 +616,7 @@ export function UsageLimitsPane(props: UsageLimitsPaneProps): JSX.Element {
                           %
                         </span>
                         <Show when={item.tab.activeTurn}>
-                          <span class={`${styles.tag} ${styles.tagWarn}`}>Active Turn</span>
+                          <span class={`${styles.tag} ${styles.tagWarn}`}>Active turn</span>
                         </Show>
                       </span>
                     </div>

@@ -1,0 +1,137 @@
+---
+title: "Worktreeを閉じる・削除する"
+description: "Git worktreeの最後のタブを閉じるときに作業をどうするかを決める方法、コミットを失わずにworktreeを削除する方法、古いworktreeを整理する方法を説明します。"
+type: docs
+weight: 6
+source_blob: 2b5a21d631d853c6ce8afb4b04faea896d926230
+---
+
+このページでは、[worktree](/docs/workspace/worktrees-and-branches/)を閉じるときや削除するときに失われる可能性があるものと、不要になったworktreeを見つけて削除する方法を説明します。
+
+## Checkoutの最後のタブを閉じる {#close-the-last-tab-of-a-checkout}
+
+worktreeの最後のタブを閉じると、LeapMuxが**Close Last Tab**ダイアログを開き、作業をどうするかを確認します。
+
+{{< screenshot src="close-last-tab-dialog" alt="未コミットの変更があるworktreeのClose Last Tabダイアログ。強制削除のチェックボックス、「Pin checkout in this workspace」のチェックボックス、Cancel、Commit and Push、Force Delete Worktree、Close Anywayの各ボタンがある画面" caption="タブを閉じる前に、失われる可能性があるものがダイアログに表示されます。" >}}
+
+メインのcheckoutでは、ブランチの最後のタブを閉じるときに、次のいずれかに当てはまる場合にのみダイアログが開きます。
+
+- checkoutに未コミットの変更があります。
+- ブランチに、プッシュしていないコミットがあります。
+- 上流（upstream）ブランチがすでに存在しません。
+- sparse checkoutの場合など、LeapMuxがすべてのファイルを確認できませんでした。
+
+| ボタン | 機能 |
+| --- | --- |
+| **Cancel** | タブを開いたままにします。 |
+| **Commit and Push**または**Push** | 作業を`origin`に保存します。ダイアログは開いたままです。 |
+| **Close Anyway** | タブを閉じます。ファイルとブランチはディスクに残ります。 |
+| **Delete Worktree**または**Force Delete Worktree** | タブを閉じ、フォルダーとそのブランチを削除します。失われるものについては、[次のセクション](#delete-a-worktree)で説明します。 |
+
+**Close Anyway**と削除のボタンは、もう一度クリックすると実行されます。タブを閉じた後もサイドバーに行を残すには、**Pin checkout in this workspace**を選択してください。
+
+子タブがあるタブを閉じると、最後のタブを失う各worktreeが**Close Tabs**ダイアログに一覧表示されます。**Delete Worktree**または**Force Delete**を選択したworktreeを除き、すべてのworktreeが残ります。
+
+次の場合は、**Close Last Tab**ダイアログを表示せずにタブが閉じます。ファイルとブランチはディスクに残ります。
+
+- マシンがオフラインです。
+- タブが、checkoutの最上位フォルダーではなく、サブフォルダーで開かれています。
+- メインのcheckoutに未コミットの変更がなく、リポジトリに`origin`から取得したブランチがないため、LeapMuxがプッシュしていないコミットを数えられません。
+
+## Worktreeを削除する {#delete-a-worktree}
+
+{{< callout type="warning" >}}
+この削除では、`.env`など、Gitが無視するファイルも削除されます。LeapMuxは、これらのファイルについて警告しません。
+{{< /callout >}}
+
+1. 左サイドバーで、worktreeの\ **`⋯`**\ メニューを開き、**Delete Worktree…**\ を選択します。
+2. ダイアログの内容を読みます。未コミットの変更、失われる可能性があるコミット、閉じるタブが表示されます。
+3. **Delete Worktree**をクリックし、もう一度クリックして確定します。
+
+LeapMuxはworktreeのタブを閉じてから、フォルダーとそのブランチを削除します。
+
+### 作業が失われる可能性がある場合 {#when-you-can-lose-work}
+
+削除によって作業が失われる可能性がある場合は、ダイアログに理由が一覧表示されます。この場合、チェックボックスを選択しないとworktreeを削除できません。次の場合が該当します。
+
+- worktreeに未コミットの変更があります。
+- ほかのローカルブランチ、タグ、リモート追跡ブランチのいずれにも含まれていないコミットが、ブランチにあります。スカッシュマージは新しいコミットを作成するため、ブランチのコミットは保存されません。
+- worktreeに、サブモジュールまたは別のGitリポジトリが含まれています。
+- LeapMuxが、すべてのファイルを確認できなかったか、コミットを確認できませんでした。
+
+{{< screenshot src="delete-branch-dialog" alt="未コミットの変更があるDelete Worktreeダイアログ。強制削除が必要だという警告、確認用のチェックボックス、Cancel、Commit and Push、「Close Tabs, Keep Worktree」、Force Delete Worktreeの各ボタンがある画面" caption="LeapMuxは、チェックボックスを選択した後にのみ作業を削除します。" >}}
+
+次のいずれかを選択してください。
+
+- **Commit and Push**または**Push**は、作業を`origin`に保存します。その後は、強制せずにworktreeを削除できます。
+- **Close Tabs, Keep Worktree**は、タブを閉じ、フォルダーを残します。
+- **Force Delete Worktree**は、フォルダーとその中のすべての内容、およびブランチを削除します。クリックする前に、失われるものが記載されたチェックボックスを選択してください。コミットしていない変更は復元できません。
+
+### 削除したブランチを復元する {#get-a-deleted-branch-back}
+
+削除が終わると、ブランチの最後のコミットのIDがメッセージに表示されます。このIDを使うと、ブランチとそのコミットを復元できます。
+
+1. メッセージが閉じる前に、メッセージの**Copy Commit ID**をクリックします。
+2. リポジトリで`git branch <branch> <commit-id>`を実行します。
+
+復元できるのは、Gitがコミットを削除するまでの間です。Gitは、ブランチの削除からしばらくすると、コミットを削除します。
+
+## 古いworktreeを整理する {#clean-up-old-worktrees}
+
+LeapMuxが古いworktreeを自動的に削除することはありません。**Close Anyway**でタブを閉じた後も、workspaceを削除した後も、worktreeはディスクに残ります。サイドバーに表示されるのは、タブがあるworktreeと、ピン留めしたworktreeだけです。
+
+アプリで古いworktreeを1つ削除するには、次の手順に従います。
+
+1. **New Terminal**をクリックし、リポジトリのフォルダーを選択します。
+2. ブランチとGitモードが表示されたボタンをクリックし、**Use Existing Worktree**を選択します。
+3. 一覧からworktreeを選択し、**Open Terminal**をクリックします。
+4. タブを閉じ、ダイアログで**Delete Worktree**をクリックし、もう一度クリックして確定します。ボタンに**Force Delete Worktree**と表示された場合は、[作業が失われる可能性があります](#when-you-can-lose-work)。
+
+複数のworktreeを確認して削除するには、コマンドを使います。リポジトリでターミナルタブを開き、worktreeを一覧表示します。
+
+```sh
+leapmux worktree list
+```
+
+次に、worktreeを確認してから削除します。例のパスは、一覧に表示されたパスに置き換えてください。
+
+```sh
+leapmux worktree inspect ~/code/shop-worktrees/fix-login
+leapmux worktree remove ~/code/shop-worktrees/fix-login
+```
+
+`inspect`は、未コミットの変更、プッシュしていないコミット、削除によって失われるコミットを表示します。`remove`は、フォルダーとそのブランチを削除します。次の場合は削除を拒否し、何も変更しません。
+
+- タブがworktreeを使っています。アーカイブしたworkspaceのタブも含まれます。
+- worktreeに未コミットの変更があります。
+- ほかのローカルブランチ、タグ、リモート追跡ブランチのいずれにも含まれていないコミットが、ブランチにあります。スカッシュマージは新しいコミットを作成するため、ブランチのコミットは保存されません。
+
+フォルダーだけを削除するには、`--keep-branch`を追加してください。`--force`を追加すると、worktreeとそのブランチが、その中のすべての作業と一緒に削除されます。`remove`は、ブランチが指していたコミットのIDと、ブランチを復元するコマンドを出力します。復元できるのは、Gitがコミットを削除するまでの間です。Gitは、ブランチの削除からしばらくすると、コミットを削除します。[`leapmux worktree remove`](/docs/reference/commands/git-and-files/#leapmux-worktree-remove)を参照してください。
+
+## 問題が起きた場合 {#if-something-goes-wrong}
+
+### LeapMuxがworktreeを削除できない {#leapmux-cannot-delete-the-worktree}
+
+ダイアログに理由が表示されます。次の場合は、強制削除でも解決しません。
+
+| 理由 | 対処 |
+| --- | --- |
+| worktreeがロックされています。 | `git worktree unlock <path>`を実行します。 |
+| 別のworktreeが中に含まれています。 | 先に内側のworktreeを削除します。 |
+| エージェントが追加のフォルダーとして使っています。 | そのエージェントを閉じます。 |
+| ブランチがありません（detached HEAD）。 | 先に**Switch to Branch…**\ を選択します。 |
+| LeapMuxがworktreeを追跡していません。 | worktreeの最上位フォルダーでターミナルを開き、もう一度試します。 |
+
+### 削除した後もworktreeが残っている {#the-worktree-is-still-there-after-the-deletion}
+
+LeapMuxは、タブを閉じた後にworktreeをもう一度確認します。その間にエージェントがコミットを作成したりファイルを変更したりした場合、LeapMuxはworktreeを残し、理由を表示します。「[古いworktreeを整理する](#clean-up-old-worktrees)」の手順に従ってください。
+
+### プッシュ中または削除中に接続が失敗した {#the-connection-failed-during-a-push-or-a-deletion}
+
+LeapMuxは、Gitが処理を完了したかどうかを確認できません。もう一度試す前に、リモートブランチまたはフォルダーを確認してください。
+
+## 関連ページ {#related}
+
+- [Worktreeとブランチ](/docs/workspace/worktrees-and-branches/): worktreeを作成し、作業結果をコミットしてプッシュします。
+- [Workspaceをアーカイブまたは削除する](/docs/workspace/workspaces/#archive-or-delete-a-workspace): workspaceがディスクに残すものを確認します。
+- [Gitとファイルのコマンド](/docs/reference/commands/git-and-files/): スクリプトからworktreeを確認し、削除します。

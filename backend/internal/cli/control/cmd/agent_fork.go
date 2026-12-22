@@ -35,13 +35,19 @@ func newAgentForkCommand() *cobra.Command {
 		Args: map[string]string{
 			"prompt": `Optional first message to send to the forked agent ("-" reads stdin). Mutually exclusive with --message and --file.`,
 		},
-		Long: `Fork an existing agent into a new agent tab, cloning its provider session
-history and Worker transcript while preserving the provider prompt cache.
+		Long: `Open a new agent tab with a copy of an agent's conversation history and
+settings.
 
-Pass --fresh to clone only the agent's settings (provider, model, effort,
-permission mode, provider options, and working directory) into a fresh empty
-session without copying conversation history. --fresh also allows launching
-the clone on another Worker with --worker.
+A copy of the history has these conditions:
+  - The source agent is idle: it does not work and does not wait for an
+    answer. An agent can therefore fork itself only with --fresh.
+  - The provider can copy a session, and the agent has one.
+  - Some providers copy the history only into the source directory. They
+    refuse --worktree and another --dir.
+
+--fresh copies only the settings (provider, model, effort, permission mode,
+provider options, and working directory) into an empty session. It needs
+none of these conditions, and it also takes another Worker with --worker.
 
 The fork requests access to the primary directory only. Repeat --add-dir
 for each additional directory on the target Worker. Use --fresh --scratch
@@ -88,7 +94,7 @@ agent's settings for the axes that the preset sets.`,
 			for _, name := range []string{"wait", "all", "timeout", outputSchemaFlag, schemaRetriesFlag} {
 				cli.SetFlagGroup(fs, name, "Wait")
 			}
-			fs.String("dir", "", "override working directory (default: source agent's working directory)")
+			fs.String("dir", "", "working directory of the new agent: "+workerPathForms+" (default: the directory of the source agent)")
 			cli.SetFlagGroup(fs, "dir", "Git & Directory")
 			addAgentDirectoryFlags(fs)
 			addGitSetupFlags(fs)
@@ -341,7 +347,7 @@ func agentInfoOnChannel(ctx context.Context, w workerCall, agentID string) (*lea
 			return a, nil
 		}
 	}
-	return nil, cli.Newf(cli.CodeNotFound, "the worker has no agent %s", agentID)
+	return nil, cli.Newf(cli.CodeNotFound, "the Worker has no agent %s", agentID)
 }
 
 func (s *session) placementForFork(src tabTarget) (placement, error) {

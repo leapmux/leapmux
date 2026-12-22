@@ -13,9 +13,12 @@ import (
 	"github.com/leapmux/leapmux/lifecycle"
 )
 
-func commandServiceSpec(configuration *lifecycleConfiguration, options lifecycleOptions, startup lifecycle.StartupKind, saved *lifecycle.ServiceSpec, refreshExecutable bool) (lifecycle.ServiceSpec, error) {
+// commandServiceSpec builds the service specification of a command: a new one,
+// or the saved one with the options of the command. executable is the program
+// that the service runs from now on.
+func commandServiceSpec(configuration *lifecycleConfiguration, options lifecycleOptions, startup lifecycle.StartupKind, saved *lifecycle.ServiceSpec, executable string) (lifecycle.ServiceSpec, error) {
 	if saved == nil {
-		return serviceSpecFromConfiguration(configuration, options, startup)
+		return serviceSpecFromConfiguration(configuration, options, startup, executable)
 	}
 	spec := *saved
 	if spec.Mode != configuration.role || spec.DataDirectory != configuration.dataDirectory || spec.AccountID != lifecycle.CurrentAccountID() ||
@@ -23,13 +26,7 @@ func commandServiceSpec(configuration *lifecycleConfiguration, options lifecycle
 		return lifecycle.ServiceSpec{}, fmt.Errorf("the saved service specification belongs to another account, mode, or data directory")
 	}
 	spec.Startup = startup
-	if refreshExecutable {
-		current, err := os.Executable()
-		if err != nil {
-			return lifecycle.ServiceSpec{}, err
-		}
-		spec.Executable = current
-	}
+	spec.Executable = executable
 	if configuration.explicitFlags["config"] {
 		spec.ConfigFile = configuration.configurationFile
 	}

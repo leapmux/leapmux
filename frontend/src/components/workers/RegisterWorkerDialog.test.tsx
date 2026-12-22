@@ -423,7 +423,7 @@ describe('RegisterWorkerDialog', () => {
     renderDialog()
     await screen.findByTestId('registration-command')
     expect(screen.queryByTestId('register-worker-connect-ssh')).not.toBeInTheDocument()
-    expect(screen.getByTestId('register-worker-ssh-hint')).toHaveTextContent('Once a worker is online, you can also connect remote machines over SSH.')
+    expect(screen.getByTestId('register-worker-ssh-hint')).toHaveTextContent('Once a Worker is online, you can also connect remote machines over SSH.')
   })
 
   it('shows the inline local-worker offer on desktop distributed unless opened from returnToSsh', async () => {

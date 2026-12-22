@@ -44,7 +44,23 @@ const executable = process.platform === 'win32'
 
 /** The number of artifacts currently stored for the active workspace. */
 async function artifactCount(cli: CLIConfigDir): Promise<number> {
-  return ((await runCLI(cli, ['artifact', 'list']) as { artifacts?: unknown[] }).artifacts ?? []).length
+  // The specs of one run share the server, so the library can hold more than one page.
+  let count = 0
+  let cursor: string | undefined
+  do {
+    const page = await runCLI(cli, [
+      'artifact',
+      'list',
+      '--limit',
+      '100',
+      ...(cursor
+        ? ['--cursor', cursor]
+        : []),
+    ]) as { artifacts?: unknown[], nextCursor?: string }
+    count += page.artifacts?.length ?? 0
+    cursor = page.nextCursor
+  } while (cursor)
+  return count
 }
 
 /** Navigate a visible Browser tab to `url` and wait for a new screencast frame beyond its prior seq. */
@@ -271,7 +287,7 @@ test.describe('browser tabs and artifacts integration', () => {
     await expect(reopenedPdf.getByRole('heading', { name: 'sample.pdf', exact: true })).toBeVisible()
     await expect(reopenedPdf.locator('canvas')).toBeVisible()
     const savedPdfDownloadPromise = page.waitForEvent('download')
-    await reopenedPdf.getByRole('button', { name: 'Download original' }).click()
+    await reopenedPdf.getByRole('button', { name: 'Download Original' }).click()
     const savedPdfDownload = await savedPdfDownloadPromise
     const savedPdfPath = await savedPdfDownload.path()
     expect(savedPdfPath).toBeTruthy()
@@ -427,7 +443,7 @@ test.describe('browser tabs and artifacts integration', () => {
       ])).rejects.toThrow(/did not load|offline|refused|blocked|ERR_/i)
       expect(probeHits).toBe(0)
 
-      // 3. Also open Offline Canvas E2E via ArtifactHtmlPreviewSurface's "Open in offline Browser tab" button.
+      // 3. Also open Offline Canvas E2E via ArtifactHtmlPreviewSurface's "Open in Offline Browser Tab" button.
       await agentTabs(page).first().click()
       const htmlCard = visibleOnly(page.getByRole('region', { name: 'Offline Canvas E2E', exact: true }))
       await htmlCard.scrollIntoViewIfNeeded()

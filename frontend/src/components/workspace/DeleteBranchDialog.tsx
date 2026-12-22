@@ -8,8 +8,9 @@ import { workerGit } from '~/api/workerRpc'
 import { ConfirmButton } from '~/components/common/ConfirmButton'
 import { labelRow } from '~/components/common/Dialog.css'
 import { Spinner } from '~/components/common/Spinner'
-import { showInfoToast, showWarnToast } from '~/components/common/Toast'
+import { showWarnToast } from '~/components/common/Toast'
 import { workingTreeDeleteLabel } from '~/components/common/WorkingTree'
+import { showDeletionToast } from '~/components/shell/deletionToast'
 import { TabBusyDetails } from '~/components/shell/TabBusyDetails'
 import { busyGroupList } from '~/components/shell/TabBusyDetails.css'
 import { statusBanner } from '~/components/shell/TabLauncher.css'
@@ -17,13 +18,14 @@ import { WorkerDialogShell } from '~/components/shell/WorkerDialogShell'
 import { BranchSelect, createCheckoutSelection, partitionBranches, remoteCheckoutChoices } from '~/components/workspace/BranchSelect'
 import { resolveStampedBranch } from '~/components/workspace/branchStamp'
 import { BranchStatusInfo, countAffectedTabs, hasPushableWork } from '~/components/workspace/BranchStatusInfo'
-import { PushBranchButton } from '~/components/workspace/PushBranchButton'
 import {
-  useWorktreeForceConfirmation,
-  WorktreeForceWarning,
+  contentForceReasons,
+  ForceDeleteWarning,
+  useForceDeleteConfirmation,
   worktreeRemovalBlockedReason,
   worktreeRemovalForceReasons,
-} from '~/components/workspace/WorktreeForceWarning'
+} from '~/components/workspace/ForceDeleteWarning'
+import { PushBranchButton } from '~/components/workspace/PushBranchButton'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { GitCheckoutDiscovery } from '~/generated/proto/leapmux/v1/git_pb'
 import { createGuardedFetch } from '~/hooks/createGuardedFetch'
@@ -122,16 +124,18 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
     workerId: props.workerId,
     gitToplevel: props.gitToplevel,
     onError: (err) => {
-      // A failed post-push refresh leaves the old review for display only.
-      if (pushPending())
-        setBranchReviewExpired(true)
+      // A failed refresh leaves the old review for display only.
+      setBranchReviewExpired(true)
       setError(formatErrorMessage(err, 'Failed to inspect branch'))
     },
   })
   /* eslint-enable solid/reactivity */
   const info = inspect.info
 
-  const refreshAfterPush = async () => {
+  // Reads the state of the reviewed checkout again. When the inspection fails,
+  // or when the checkout is a different one, it sets the error and expires the
+  // review.
+  const refreshReview = async () => {
     const previous = info()
     await inspect.refresh()
     const current = info()
@@ -252,14 +256,26 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
       : ''
   })
 
-  const forceReasons = createMemo(() => {
+  // The commits that the deletion loses, for a worktree and for a branch in
+  // place. A deletion that the dialog refuses loses none.
+  const commitLoss = () => (removalBlockedReason() || branchBlockedReason()
+    ? undefined
+    : info()?.commitLoss)
+  const forceReasons = createMemo((): readonly string[] => {
     const i = info()
-    return i?.isWorktree && !removalBlockedReason()
-      ? worktreeRemovalForceReasons(i.worktreeRemovalVerdict)
+    if (i?.isWorktree) {
+      return removalBlockedReason()
+        ? []
+        : worktreeRemovalForceReasons(i.worktreeRemovalVerdict)
+    }
+    // An in-place deletion keeps the working files, so it can lose only commits.
+    const loss = commitLoss()
+    return loss
+      ? [loss.reason]
       : []
   })
   const requiresForce = () => forceReasons().length > 0
-  const forceConfirm = useWorktreeForceConfirmation(() => info())
+  const forceConfirm = useForceDeleteConfirmation(() => info())
 
   // Check activity only when the Worker confirms this action stops tabs.
   const [activityCheck, setActivityCheck] = createSignal<ActivityCheck>({ status: 'checking' })
@@ -311,15 +327,19 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
 
   const canSubmit = () => {
     const i = info()
-    if (!i || operationPending() || branchReviewExpired())
+    if (!i || operationPending() || branchReviewExpired() || (requiresForce() && !forceConfirm.confirmed()))
       return false
     if (i.isWorktree)
-      return canCloseWorktreeTabs() && !removalBlockedReason() && (!requiresForce() || forceConfirm.confirmed())
+      return canCloseWorktreeTabs() && !removalBlockedReason()
     return !branchBlockedReason() && switchSelection.value() !== ''
   }
 
+  // The escape hatch for a refused or force-required removal, and the
+  // counterpart of the last-tab dialog's "Close Anyway": the tabs are still
+  // closable even if the user keeps the worktree on disk.
+  const offersKeepingWorktree = () => isWorktree() && (Boolean(removalBlockedReason()) || requiresForce())
   const handleCloseTabsKeepingWorktree = () => {
-    if (!canCloseWorktreeTabs() || (!removalBlockedReason() && !requiresForce()))
+    if (!canCloseWorktreeTabs() || !offersKeepingWorktree())
       return
     void run(async () => {
       if (await props.closeWorktreeTabsKeeping())
@@ -346,7 +366,10 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
   }
 
   // Reinspecting deletion would replace the original target with the new
-  // checkout. Read only the actual attachment and keep the review intact.
+  // checkout, so read only the actual attachment first. Inspect again only when
+  // the checkout still holds the original branch, and the Worker refused
+  // because the review is out of date: the branch moved, or another ref stopped
+  // holding its commits.
   const reconcileFailedBranchDelete = async (original: string, failure: unknown) => {
     const refused = failure instanceof ChannelError && failure.source === 'rpc'
     const messages = [
@@ -362,8 +385,14 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
       messages.push(formatErrorMessage(err, 'Failed to read Git information.'))
     }
 
-    if (refused && failure.code !== Code.FailedPrecondition && attached && attached === original) {
-      setError(messages.join(' '))
+    if (refused && attached && attached === original) {
+      if (failure.code !== Code.FailedPrecondition) {
+        setError(messages.join(' '))
+        return
+      }
+      await refreshReview()
+      if (!branchReviewExpired())
+        setError('The review is out of date, so nothing was deleted. Review the current state of the branch, then delete it again.')
       return
     }
 
@@ -405,6 +434,9 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
           branchToDelete: i.branchName,
           reviewedTip: i.reviewedTip,
           switchToBranch: target,
+          ...(requiresForce()
+            ? { force: true }
+            : {}),
         }, { timeoutMs: BRANCH_DELETE_TIMEOUT_MS, retryUnavailable: false })
       }
       catch (err) {
@@ -433,7 +465,7 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
       }
       // The delete succeeded on the worker. Surface success first, so the
       // user sees it even if the stamp below warns.
-      showInfoToast('Branch deleted')
+      showDeletionToast('Branch deleted', { holder: 'branch', id: result.deletedCommit })
       // Keep a sidebar failure separate from mutation success. Close last
       // because closing disposes the dialog and its access to the review.
       try {
@@ -459,8 +491,8 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
   return (
     <WorkerDialogShell
       title={isWorktree()
-        ? 'Delete worktree'
-        : 'Delete branch'}
+        ? 'Delete Worktree'
+        : 'Delete Branch'}
       // Keep the modal open through deletion or Push and its refresh.
       submitting={operationPending()}
       error={error()}
@@ -482,15 +514,12 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
               workerId={props.workerId}
               workingDir={pushWorkingDir}
               gitState={info()?.gitState}
-              onPushed={refreshAfterPush}
+              onPushed={refreshReview}
               onPendingChange={setPushPending}
               disabled={pending() || branchReviewExpired() || !pushWorkingDir()}
             />
           </Show>
-          {/* The escape hatch for a refused or force-required removal, and the
-              counterpart of the last-tab dialog's "Close Anyway": the tabs are
-              still closable even if the user keeps the worktree on disk. */}
-          <Show when={(removalBlockedReason() || requiresForce()) && props.tabs.length > 0}>
+          <Show when={offersKeepingWorktree() && props.tabs.length > 0}>
             <ConfirmButton
               class="outline"
               disabled={!canCloseWorktreeTabs()}
@@ -531,11 +560,13 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
             <Show
               when={submitting.loading()}
               fallback={requiresForce()
-                ? 'Force Delete Worktree'
+                ? isWorktree()
+                  ? 'Force Delete Worktree'
+                  : 'Force Delete Branch'
                 : workingTreeDeleteLabel(isWorktree())}
             >
               <Spinner />
-              Deleting...
+              Deleting…
             </Show>
           </ConfirmButton>
         </>
@@ -550,7 +581,8 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
                 guard would silently drop the seed and paint the wrong kind
                 until the RPC lands. One accessor answers everywhere. */}
             <BranchStatusInfo
-              uninspectedWorkingTree={requiresForce() || Boolean(i().errorHint)}
+              uninspectedWorkingTree={contentForceReasons(forceReasons(), commitLoss()).length > 0 || Boolean(i().errorHint)}
+              commitLoss={commitLoss()}
               branch={{
                 isWorktree: isWorktree(),
                 branchName: i().branchName,
@@ -607,7 +639,7 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
                   when={isWorktree()}
                   fallback="Deleting removes the branch. This working directory switches to the branch you pick below."
                 >
-                  Deleting removes this worktree directory and its branch. Commits that no other branch or remote holds are lost.
+                  Deleting removes this worktree directory and its branch.
                 </Show>
               </div>
             </Show>
@@ -621,8 +653,10 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
                 {removalBlockedReason()}
               </div>
             </Show>
-            <WorktreeForceWarning
+            <ForceDeleteWarning
+              isWorktree={isWorktree()}
               reasons={forceReasons()}
+              commitLoss={commitLoss()}
               checkbox={{
                 id: forceConfirm.checkboxId,
                 checked: forceConfirm.confirmed(),

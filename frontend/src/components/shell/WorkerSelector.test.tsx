@@ -207,7 +207,7 @@ describe('WorkerSelector', () => {
 
     // Open the menu so options mount.
     openMenu('worker-select-menu')
-    expect(screen.getByText('SAVED SSH HOSTS')).toBeInTheDocument()
+    expect(screen.getByText('Saved SSH Hosts')).toBeInTheDocument()
     pickMenuValue('worker-select-menu', encodeManagedSshHostMenuValue('w-local', 'ssh-ml'))
 
     // Unknown host key opens SshHostKeyDialog inline.
@@ -309,7 +309,7 @@ describe('WorkerSelector', () => {
     }
   })
 
-  it('opens SshHostDialog from + Connect SSH host... and selects the newly connected worker', async () => {
+  it('opens SshHostDialog from + Connect SSH Host… and selects the newly connected worker', async () => {
     const [workerId, setWorkerId] = createSignal('')
     const [workers, setWorkers] = createSignal<Worker[]>([
       makeWorker('gw-1'),
@@ -599,7 +599,7 @@ describe('WorkerSelector', () => {
     ])
 
     await waitFor(() => {
-      expect(screen.getByTestId(`loading-menu-option-${sshValue}`)).toHaveTextContent('Connecting...')
+      expect(screen.getByTestId(`loading-menu-option-${sshValue}`)).toHaveTextContent('Connecting…')
     })
     expect(screen.getByTestId('loading-menu-option-gw-1')).toBe(onlineRowBefore)
     expect(screen.getByTestId(`loading-menu-option-${sshValue}`)).toBe(sshRowBefore)
@@ -662,7 +662,7 @@ describe('WorkerSelector', () => {
     }
   })
 
-  it('shows Loading workers while unloaded and hides Connect SSH host at zero gateways', () => {
+  it('shows Loading workers while unloaded and hides Connect SSH Host at zero gateways', () => {
     const [loaded, setLoaded] = createSignal(false)
     render(() => (
       <WorkerSelector
@@ -683,11 +683,11 @@ describe('WorkerSelector', () => {
     ))
 
     const trigger = screen.getByRole('button', { name: 'Worker' })
-    expect(trigger).toHaveTextContent('Loading workers...')
+    expect(trigger).toHaveTextContent('Loading Workers…')
     setLoaded(true)
-    expect(trigger).toHaveTextContent('No workers online')
+    expect(trigger).toHaveTextContent('No Workers online')
     openMenu('worker-select-menu')
-    expect(screen.queryByText('+ Connect SSH host...')).not.toBeInTheDocument()
+    expect(screen.queryByText('+ Connect SSH Host…')).not.toBeInTheDocument()
   })
 
   it('assigns unique SSH error IDs across two mounted WorkerSelector instances', async () => {
@@ -729,7 +729,7 @@ describe('WorkerSelector', () => {
     expect(alerts[0]!.id).not.toBe(alerts[1]!.id)
   })
 
-  it('renders a compact chip trigger with Refresh workers inside the menu in chip variant', () => {
+  it('renders a compact chip trigger with Refresh Workers inside the menu in chip variant', () => {
     const refreshWorkers = vi.fn()
     const setWorkerId = vi.fn()
     render(() => (
@@ -751,7 +751,7 @@ describe('WorkerSelector', () => {
     const trigger = screen.getByTestId('worker-select-menu-trigger')
     expect(trigger).toHaveAttribute('data-value', 'w-1')
     fireEvent.click(trigger)
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh workers' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh Workers' }))
     expect(refreshWorkers).toHaveBeenCalledOnce()
     pickMenuValue('worker-select-menu', 'w-2')
     expect(setWorkerId).toHaveBeenCalledWith('w-2')
@@ -775,7 +775,7 @@ describe('WorkerSelector', () => {
       />
     ))
     const trigger = screen.getByTestId('worker-select-menu-trigger')
-    expect(trigger).not.toHaveTextContent('Loading workers...')
+    expect(trigger).not.toHaveTextContent('Loading Workers…')
     openMenu('worker-select-menu')
     expect(screen.getByTestId('loading-menu-option-w-1')).toBeInTheDocument()
     expect(screen.getByTestId('loading-menu-option-w-2')).toBeInTheDocument()

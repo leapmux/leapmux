@@ -152,7 +152,7 @@ func validateRemoteWorkerStatus(d setupDestination, st *pb.DevtoolsStatus) error
 	}
 	got := st.GetWorkerId()
 	if got == "" || got != d.workerID {
-		return cli.Newf(cli.CodeUnavailable, "worker %s returned mismatched developer tools identity %q", d.workerID, got)
+		return cli.Newf(cli.CodeUnavailable, "Worker %s returned mismatched developer tools identity %q", d.workerID, got)
 	}
 	return nil
 }

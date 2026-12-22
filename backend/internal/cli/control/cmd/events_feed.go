@@ -277,10 +277,10 @@ const (
 const watchBootstrapTimeout = defaultInnerRPCTimeout
 
 // errNoWatchBootstrap is reported when a Worker does not complete bootstrap in time.
-var errNoWatchBootstrap = cli.Newf(cli.CodeUnavailable, "the worker did not complete bootstrap within %s", watchBootstrapTimeout)
+var errNoWatchBootstrap = cli.Newf(cli.CodeUnavailable, "the Worker did not complete bootstrap within %s", watchBootstrapTimeout)
 
 // errWatchEnded is reported when a Worker ends the stream without an error.
-var errWatchEnded = cli.Newf(cli.CodeUnavailable, "the worker ended the watch")
+var errWatchEnded = cli.Newf(cli.CodeUnavailable, "the Worker ended the watch")
 
 // workerFeed maintains one WatchWorkerPrivateEvents stream to a single Worker.
 // A stream that ends reconnects after a capped backoff, or immediately when

@@ -10,7 +10,7 @@ import { Icon } from './Icon'
  * The `DropdownMenu` props a nested menu may set for itself.
  *
  * `as` carries all three variants, not just `menu` and `div`: the composer's
- * "Agent info" panel is `card`, and a wrapper that cannot express it forces
+ * "Agent Info" panel is `card`, and a wrapper that cannot express it forces
  * that call site back to a hand-rolled `DropdownMenu` -- which is the per-site
  * drift this component exists to end.
  *

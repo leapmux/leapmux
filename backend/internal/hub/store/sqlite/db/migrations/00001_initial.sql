@@ -406,8 +406,8 @@ CREATE TABLE layout_tabs (
     display_mode       INTEGER CHECK (display_mode IS NULL OR typeof(display_mode) = 'integer') CHECK (display_mode BETWEEN 1 AND 3),
     -- TabFileViewMode ordinal (1..5, FILE only).
     file_view_mode     INTEGER CHECK (file_view_mode IS NULL OR typeof(file_view_mode) = 'integer') CHECK (file_view_mode BETWEEN 1 AND 5),
-    -- Arbitrary git diff-base ref or preset string (FILE only).
-    file_diff_base     TEXT,
+    -- TabFileDiffBase ordinal (1..2, FILE only).
+    file_diff_base     INTEGER CHECK (file_diff_base IS NULL OR typeof(file_diff_base) = 'integer') CHECK (file_diff_base BETWEEN 1 AND 2),
     -- TabArtifactViewMode ordinal (1..4, ARTIFACT only).
     artifact_view_mode INTEGER CHECK (artifact_view_mode IS NULL OR typeof(artifact_view_mode) = 'integer') CHECK (artifact_view_mode BETWEEN 1 AND 4),
     PRIMARY KEY (user_id, tab_id),

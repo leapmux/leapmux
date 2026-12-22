@@ -30,6 +30,28 @@ import (
 
 const layoutOnlyFlag = "layout-only"
 
+// tabCloseLong follows the short text in the help of each close command.
+const tabCloseLong = `. A close of a parent
+also closes every tab below it.
+
+The last tab of a worktree, or of a branch with work that exists nowhere else,
+needs a decision about the checkout. Without --worktree, the command refuses to
+close it.
+  - keep: leave the files and the branch as they are. The close of a parent
+    needs this value, and the close of several tabs takes no other one.
+  - push: push the commits of the branch, and leave the files as they are.
+    It does not commit your changes. To push them too, commit them first.
+  - discard: delete the worktree and its branch. The command refuses a branch
+    with commits that no other local branch, no tag, and no remote-tracking ref
+    holds. It also refuses a worktree with uncommitted changes, an initialized
+    submodule, a nested checkout, or a Git filter that the Worker could not
+    inspect. --force deletes both also in these cases, and this work is lost.
+    The result gives the commit ID that the branch had, and the command that
+    restores the branch.
+
+--layout-only removes a tab whose Worker is deregistered, and detaches its
+direct children.`
+
 // newTabCloseLeafFor builds `tab close`, `agent close`, or `terminal close`.
 func newTabCloseLeafFor(kind resolve.Kind) *cobra.Command {
 	noun := kind.String()
@@ -45,7 +67,7 @@ func newTabCloseLeafFor(kind resolve.Kind) *cobra.Command {
 		Use:         "close <" + noun + ">...",
 		Aliases:     []string{"rm"},
 		Short:       short,
-		Long:        short + ". Closing a parent also closes all of its child tabs. Use --worktree keep to close a subtree. Push and discard apply to a single tab only. Discard deletes the worktree and its branch; pass --force with --worktree discard when the worktree has uncommitted changes, initialized submodules, nested checkouts, or uninspected filters. An owner can use --layout-only to remove a stale tab and detach its direct children after the Hub confirms that its Worker is deregistered.",
+		Long:        short + tabCloseLong,
 		Mutates:     true,
 		Destructive: true,
 		Examples: []cli.Example{
@@ -53,7 +75,7 @@ func newTabCloseLeafFor(kind resolve.Kind) *cobra.Command {
 			{Comment: "Close the last tab of a worktree and keep the worktree.", Command: "leapmux " + noun + " close 87a19d5f --worktree keep"},
 		},
 		Flags: func(fs *pflag.FlagSet) {
-			addTabCloseWorktreeFlags(fs, "choose what to do when the close reaches the last tab on a checkout. Use keep for child tabs")
+			addTabCloseWorktreeFlags(fs, "what happens to the checkout when this is its last tab; a close that also closes child tabs needs keep")
 			fs.Bool(layoutOnlyFlag, false, "remove one stale tab from the layout after its Worker is deregistered")
 			fs.Bool("allow-busy", false, allowBusyFlagHelp)
 			fs.Bool(allowSelfFlag, false, "close the tab even when it is this tab, which ends this command's own process")
@@ -109,9 +131,14 @@ func (r tabCloseBatchResult) RenderText(w io.Writer) error {
 // close dialog):
 //
 //   - keep    — close the tab, leave the worktree directory intact.
-//   - push    — git push (creating a WIP commit if dirty) first, then
-//     close. Worktree directory is kept.
-//   - discard — close the tab AND remove the worktree directory.
+//   - push    — push the reviewed HEAD commit first, then close. Worktree
+//     directory is kept. Uncommitted changes stay uncommitted, although
+//     `leapmux git push` and the app commit them as "WIP" first. This issue
+//     decides whether the three must agree:
+//     https://github.com/leapmux/leapmux/issues/871
+//   - discard — close the tab AND delete the worktree directory with its
+//     branch. It needs --force when this loses uncommitted changes, or
+//     commits that no other ref holds.
 //
 // When `tab close` would be a last-tab close for a worktree, OR the
 // last tab on a non-worktree branch that still has uncommitted /
@@ -138,7 +165,7 @@ func runTabCloseFor(inv *cli.Invocation, kind resolve.Kind) (any, error) {
 		return nil, err
 	}
 	defer s.Close()
-	targets := inv.Variadic(kind.String())
+	targets := inv.Variadic(kind.ArgName())
 	allowSelf := boolFlag(inv, allowSelfFlag)
 	allowBusy := boolFlag(inv, "allow-busy")
 	layoutOnly := boolFlag(inv, layoutOnlyFlag)
@@ -198,7 +225,7 @@ func closeTabs(inv *cli.Invocation, s *session, resolved []tabTarget, opts tabCl
 			return nil, err
 		}
 		if got.Type == leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED {
-			return nil, cli.Newf(cli.CodeNotFound, "the hub reports no type for tab %s", got.ID)
+			return nil, cli.Newf(cli.CodeNotFound, "the Hub reports no type for tab %s", got.ID)
 		}
 		if wt == closeWorktreeDiscard && !tabcreation.TabTypeParticipatesInGit(got.Type) {
 			return nil, cli.Usagef("cannot discard: this tab is not eligible to delete a linked worktree")
@@ -294,6 +321,7 @@ type tabCloseResult struct {
 	WorktreeBranch           string `json:"worktree_branch,omitempty"`
 	WorktreeBranchRemoval    string `json:"worktree_branch_removal,omitempty"`
 	WorktreeBranchKeptReason string `json:"worktree_branch_kept_reason,omitempty"`
+	deletedCommit
 }
 
 // worktreeDiscardFailed reports whether a discard left anything that it was
@@ -325,6 +353,11 @@ func (r *tabCloseResult) RenderText(w io.Writer) error {
 	if _, err := fmt.Fprintln(w, termsanitize.SingleLine(line)); err != nil {
 		return err
 	}
+	if r.RestoreCommand != "" {
+		if _, err := fmt.Fprintf(w, "hint: run \"%s\" in the repository to restore the branch\n", termsanitize.SingleLine(r.RestoreCommand)); err != nil {
+			return err
+		}
+	}
 	if r.WorkerCloseFailure != "" {
 		msg := "warning: " + r.WorkerCloseFailure
 		if r.WorkerCloseFailureDetail != "" {
@@ -340,7 +373,7 @@ func (r *tabCloseResult) RenderText(w io.Writer) error {
 		}
 	}
 	if r.WorkerCloseError != "" {
-		if _, err := fmt.Fprintf(w, "warning: worker teardown error: %s\n", termsanitize.SingleLine(r.WorkerCloseError)); err != nil {
+		if _, err := fmt.Fprintf(w, "warning: Worker teardown error: %s\n", termsanitize.SingleLine(r.WorkerCloseError)); err != nil {
 			return err
 		}
 	}
@@ -582,6 +615,7 @@ func closeTabOnWorker(ctx context.Context, w workerCall, lc *layoutCall, got tab
 					out.WorktreeRemoval = "removed"
 					if cleanup := removeResp.GetBranchCleanup(); cleanup != nil {
 						out.WorktreeBranch, out.WorktreeBranchRemoval = cleanup.GetBranchName(), "deleted"
+						out.deletedCommit = deletedCommitOf(cleanup.GetBranchName(), cleanup.GetDeletedCommit())
 						if reason := cleanup.GetKeptReason(); reason != "" {
 							out.WorktreeBranchRemoval, out.WorktreeBranchKeptReason = "kept", reason
 						}
@@ -682,10 +716,10 @@ var tabCloseWorktreeMap = map[string]tabCloseWorktree{
 }
 
 func addTabCloseWorktreeFlags(fs *pflag.FlagSet, worktreeHelp string) {
-	fs.String("worktree", "", worktreeHelp)
+	fs.String("worktree", "", worktreeHelp+"; discard deletes the worktree and its branch")
 	cli.SetEnum(fs, "worktree", "keep", "push", "discard")
 	cli.SetFlagGroup(fs, "worktree", "Worktree")
-	fs.Bool("force", false, "force worktree removal when discarding a dirty worktree or one with initialized submodules, nested checkouts, or uninspected filters")
+	fs.Bool("force", false, "with --worktree discard, delete the worktree and its branch also when this loses uncommitted changes, or commits that no other ref holds")
 	cli.SetFlagGroup(fs, "force", "Worktree")
 }
 
@@ -722,23 +756,29 @@ type workerCaller func(method string, in proto.Message, out proto.Message) error
 // lastTabPromptError builds the "must pass --worktree" error so the user
 // sees exactly what state the close would lose.
 func lastTabPromptError(r *leapmuxv1.InspectLastTabCloseResponse) error {
-	choices := "keep|push"
-	if r.GetTarget() == leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE {
-		choices += "|discard"
+	prompt := cli.Usagef("%s", lastTabPromptMessage(r))
+	if r.GetTarget() != leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE {
+		return prompt.WithHint("pass --worktree=keep|push to say what happens to it")
 	}
-	if r.GetTarget() == leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_WORKTREE &&
-		r.GetWorktreeRemovalVerdict().GetBlockedReason() == "" &&
-		len(r.GetWorktreeRemovalVerdict().GetForceRequired().GetReasons()) > 0 {
-		return cli.Usagef("%s", lastTabPromptMessage(r)).
-			WithHint("pass --worktree=%s (add --force with --worktree discard) to say what happens to it", choices)
+	forceRequired := r.GetWorktreeRemovalVerdict().GetForceRequired()
+	force := ""
+	if len(forceRequired.GetReasons()) > 0 {
+		force = " (add --force with --worktree discard)"
 	}
-	return cli.Usagef("%s", lastTabPromptMessage(r)).
-		WithHint("pass --worktree=%s to say what happens to it", choices)
+	discard := "--worktree discard deletes the worktree and its branch"
+	if loss := forceRequired.GetCommitLoss(); loss != nil {
+		discard += ". " + loss.GetReason()
+	}
+	return prompt.
+		WithHint("pass --worktree=keep|push|discard%s to say what happens to it", force).
+		WithHint("%s", discard)
 }
 
 // lastTabPromptMessage describes what the close would lose. Mirrors the
 // frontend dialog body: worktree path / branch name / diff stats /
-// unpushed commit count / force-removal reasons, in plain text.
+// unpushed commit count / force-removal reasons, in plain text. It leaves out
+// the commits that a removal loses: a caller that offers no removal shows this
+// message also, and lastTabPromptError adds them to what discard does.
 func lastTabPromptMessage(r *leapmuxv1.InspectLastTabCloseResponse) string {
 	var b strings.Builder
 	switch r.GetTarget() {
@@ -757,7 +797,7 @@ func lastTabPromptMessage(r *leapmuxv1.InspectLastTabCloseResponse) string {
 		details = append(details, fmt.Sprintf("%d added / %d deleted / %d untracked", gs.GetDiffAdded(), gs.GetDiffDeleted(), gs.GetDiffUntracked()))
 	}
 	details = append(details, commitComparisonDetails(gs)...)
-	details = append(details, extraWorktreeForceReasons(gs, r.GetWorktreeRemovalVerdict().GetForceRequired().GetReasons())...)
+	details = append(details, extraWorktreeForceReasons(gs, keptWorktreeForceReasons(r.GetWorktreeRemovalVerdict().GetForceRequired()))...)
 	if len(details) > 0 {
 		b.WriteString(" (")
 		b.WriteString(strings.Join(details, ", "))
@@ -782,7 +822,7 @@ func discardRefusalError(wt tabCloseWorktree, force bool, r *leapmuxv1.InspectLa
 	}
 	if reasons := r.GetWorktreeRemovalVerdict().GetForceRequired().GetReasons(); len(reasons) > 0 {
 		return cli.Usagef("cannot discard: %s", strings.Join(reasons, "; ")).
-			WithHint("pass --force with --worktree discard to remove it anyway, or --worktree keep to close the tab")
+			WithHint("pass --worktree keep to close the tab and keep the worktree and its branch, or add --force to delete them anyway")
 	}
 	return nil
 }

@@ -135,7 +135,7 @@ describe('ResumeSessionField', () => {
     renderField()
     await flush()
 
-    expect(menuTriggerText(MENU)).toContain('Loading sessions...')
+    expect(menuTriggerText(MENU)).toContain('Loading sessions…')
     expect(textInput()).toBeNull()
   })
 

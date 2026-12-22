@@ -272,7 +272,7 @@ func TestStorePromotionRefusesAFutureInput(t *testing.T) {
 
 	_, _, err := store.PrepareSteer(ctx, "agent-1", "later", false)
 	assert.ErrorIs(t, err, ErrScheduled)
-	_, snapshot, err := store.PreparePreempt(ctx, "agent-1", "later")
+	_, snapshot, err := store.PreparePreempt(ctx, "agent-1", "later", false)
 	assert.ErrorIs(t, err, ErrScheduled)
 	assert.Equal(t, []string{"now", "later"}, itemIDs(snapshot))
 	assert.Equal(t, []string{"now", "later"}, itemIDs(storedSnapshot(t, store)))
@@ -306,7 +306,7 @@ func TestStorePreparePreemptOfARowBehindADispatchInFlightLeavesTheOrder(t *testi
 	require.NoError(t, err)
 	require.NotNil(t, dispatched)
 
-	prepared, snapshot, err := store.PreparePreempt(t.Context(), "agent-1", "b")
+	prepared, snapshot, err := store.PreparePreempt(t.Context(), "agent-1", "b", false)
 	require.ErrorIs(t, err, ErrPreemptionState)
 	assert.Nil(t, prepared)
 	assert.Equal(t, []string{"a", "b"}, itemIDs(snapshot))
@@ -432,7 +432,7 @@ func TestStorePreparePreemptMovesARowBehindTheHeadToTheHead(t *testing.T) {
 		enqueueMessages(t, store, "a", "b")
 		startTurn(t, store, false)
 
-		prepared, snapshot, err := store.PreparePreempt(t.Context(), "agent-1", "b")
+		prepared, snapshot, err := store.PreparePreempt(t.Context(), "agent-1", "b", false)
 		require.NoError(t, err)
 		assert.Nil(t, prepared, "the drain after the interrupt delivers the input")
 		assertQueueOrder(t, snapshot, "b", "a")
@@ -447,7 +447,7 @@ func TestStorePreparePreemptMovesARowBehindTheHeadToTheHead(t *testing.T) {
 			leapmuxv1.BackgroundTaskKind_BACKGROUND_TASK_KIND_SHELL, bgtask.RoleTaskOutcome, "", "", bgtask.StatusRunning)
 		enqueueMessages(t, store, "a", "b")
 
-		prepared, snapshot, err := store.PreparePreempt(t.Context(), "agent-1", "b")
+		prepared, snapshot, err := store.PreparePreempt(t.Context(), "agent-1", "b", false)
 		require.NoError(t, err)
 		require.NotNil(t, prepared)
 		assert.Equal(t, "b", prepared.Item.ID)

@@ -145,10 +145,13 @@ type Provider interface {
 	// none in the approval banner.
 	//
 	// This is a provider decision because the vocabulary is the provider's own:
-	// Claude Code says `plan`/`acceptEdits`, ZCode says `plan`/`build`, and Codex
+	// Claude Code says `plan`/`default`, ZCode says `plan`/`build`, and Codex
 	// says `on-request`. Shared code that stamped one provider's spelling would
 	// persist a mode the others reject, and the agent would then report a mode its
 	// session never entered.
+	//
+	// A running PlanExitModeReporter knows the exit mode better than this value,
+	// which then serves only an agent that does not run.
 	//
 	// Returns "" when the provider has no plan-mode transition or when its
 	// native result handler publishes a runtime-dependent mode. The caller
@@ -213,6 +216,28 @@ type Provider interface {
 	// plan exit. An empty mode uses the provider's default exit mode.
 	// Bypass requires the preset's exact mode.
 	PlanApprovalOptions(permissionMode string) map[string]string
+	// PlanApprovalOptionsPrecedeExit reports when the Worker applies
+	// PlanApprovalOptions to the approval of a plan exit
+	// (PlanModeControlExit):
+	//
+	//   - true: before it sends the approval, and it does not send the approval
+	//     when the provider does not confirm the options. This is right for a
+	//     provider that keeps the permission mode apart from plan mode: the exit
+	//     leaves the new mode alone, and the first step after the exit already
+	//     runs under it.
+	//   - false: after the provider took the approval. This is right for a
+	//     provider whose permission mode also holds plan mode: a mode that
+	//     arrives first ends plan mode, and the exit then has nothing to end.
+	//
+	// It says nothing about a plan prompt (PlanModeControlPrompt), which has no
+	// native exit. The Worker applies those options before it queues the plan.
+	PlanApprovalOptionsPrecedeExit() bool
+	// PlanExecutionOptions gives the settings that a FRESH session needs before
+	// it runs an approved plan (Clear Context). That session takes over the
+	// settings of the session that wrote the plan, and it never runs the native
+	// exit, so these settings alone end plan mode in it. permissionMode is the
+	// mode of the approval, or "" when the approval keeps the permission mode.
+	PlanExecutionOptions(permissionMode string) map[string]string
 	// SyntheticInterruptNotice returns the display text of the synthetic user row the service
 	// persists when the frontend forwards this provider's interrupt frame as a raw message
 	// (SendAgentRawMessage). Non-empty only for providers that consume the interrupt SILENTLY:
@@ -379,9 +404,13 @@ type Provider interface {
 // mode of an approved plan exit itself, because the exit must complete first.
 //
 // ZCode is the case: session/setMode turns the plan flag off, so a mode sent
-// while its ExitPlanMode request still runs makes the exit fail with "You are
-// not in plan mode". The provider holds the mode and sends it once its own
+// while its ExitPlanMode request still runs makes the exit fail with "You are not
+// in plan mode". The provider holds the mode and sends it once its own
 // event reports the exit turned the flag off.
+//
+// The provider publishes each mode that its session enters, so the service
+// stores no mode for it: a mode that the provider cannot apply must not look
+// like the mode that runs.
 //
 // The service type-asserts this on the agent it has running, because only the
 // instance knows its session's native state; the static Provider interface
@@ -392,7 +421,23 @@ type PlanExitModeDeferrer interface {
 	// exit chose. The mode is a value of the provider's permission-mode axis
 	// other than the plan value, and the provider owns applying it at its own
 	// moment.
-	DeferPlanExitMode(mode string)
+	//
+	// The provider calls settled once, when it knows the mode that the session
+	// runs: with nil when that is the chosen mode, and otherwise with the reason
+	// why not. It drops settled without a call when something later replaced the
+	// exit: a choice of the user, another plan, a new session, or the end of the
+	// process. settled reads the agent's settings and writes to the store, so the
+	// provider holds no lock across the call and does not run it on its reader.
+	DeferPlanExitMode(mode string, settled func(refusal error))
+}
+
+// PlanExitModeReporter is a RUNNING provider whose runtime itself returns to the
+// permission mode from before the plan. The provider publishes each mode that
+// the runtime reports, so the service stores no mode for its approved plan exit.
+type PlanExitModeReporter interface {
+	// PlanExitMode is the permission mode that an approved plan exit returns to
+	// when the approval states none, or "" when the session does not know it.
+	PlanExitMode() string
 }
 
 // ForkCapable is an optional interface for a RUNNING agent whose provider
@@ -503,6 +548,19 @@ func (ProviderDefaults) PlanModePermissionMode(PlanModeControlKind) string { ret
 // PlanApprovalOptions defaults to none: a provider with no plan-mode-prompt flow settles no
 // options on approval. The ACP-based providers inherit this via their ProviderDefaults embedding.
 func (ProviderDefaults) PlanApprovalOptions(string) map[string]string { return nil }
+
+// PlanApprovalOptionsPrecedeExit defaults to false: the permission mode of most providers also
+// holds plan mode, so only the native exit may end it.
+func (ProviderDefaults) PlanApprovalOptionsPrecedeExit() bool { return false }
+
+// PlanExecutionOptions defaults to the permission mode alone: the permission mode of most
+// providers also holds plan mode, so the mode of the approval ends it.
+func (ProviderDefaults) PlanExecutionOptions(permissionMode string) map[string]string {
+	if permissionMode == "" {
+		return nil
+	}
+	return map[string]string{OptionIDPermissionMode: permissionMode}
+}
 
 // SyntheticInterruptNotice defaults to "": a provider whose interrupt surfaces in its own
 // transcript (or that is interrupted via the InterruptAgent RPC rather than a raw frame) needs no

@@ -37,7 +37,7 @@ const log = createLogger('settingsRegistry')
 // The application id vocabulary is a generated CLOSED set, so an id outside it
 // can never name a detected application. The free-text row below refuses one
 // rather than storing it: a stored typo leaves the split button reading
-// "Open In …" and the keyboard shortcut opening some other application, with
+// "Open In…" and the keyboard shortcut opening some other application, with
 // nothing on screen saying the value matches nothing.
 //
 // From the CONTRACT, not from `~/lib/externalApps`, which would pull
@@ -228,7 +228,7 @@ export const browserSettings: BrowserSettingDecl[] = [
     id: 'appearance.theme',
     protoKey: 'theme',
     label: 'Theme',
-    help: 'Color palette, and whether it follows the system or is pinned to light or dark.',
+    help: 'The colors of the app, and whether it is light, dark, or follows your system.',
     // The palette NAMES are searchable too, so a user who knows what they want
     // can type it. The list comes from the catalogue rather than being restated,
     // so a palette added there is findable here with no second edit.
@@ -289,7 +289,7 @@ export const browserSettings: BrowserSettingDecl[] = [
     id: 'appearance.diffView',
     protoKey: 'diff_view',
     label: 'Diff view',
-    help: 'How file diffs render in chat and the file viewer.',
+    help: 'The layout of a file diff in a chat, and in a file tab that you open.',
     keywords: ['unified', 'split', 'side-by-side'],
     scope: 'dual',
     // The hub declares the VALUES; the name a user reads is the dialog's
@@ -320,7 +320,7 @@ export const browserSettings: BrowserSettingDecl[] = [
     // name, and the monospace stack renders the same pair in the same
     // panel. A shared "Add font" gave a screen-reader user two identically
     // named fields and two identically named buttons.
-    addLabel: 'Add UI font',
+    addLabel: 'Add UI Font',
     sentinel: 'nullable',
     hiddenWhen: prefs => !prefs.uiFonts().enabled,
     bind: prefs => dualFontHalf('fonts', prefs.dual.uiFonts),
@@ -342,7 +342,7 @@ export const browserSettings: BrowserSettingDecl[] = [
     label: 'Monospace font stack',
     help: 'Custom monospace families, in priority order.',
     scope: 'dual',
-    addLabel: 'Add monospace font',
+    addLabel: 'Add Monospace Font',
     sentinel: 'nullable',
     hiddenWhen: prefs => !prefs.monoFonts().enabled,
     bind: prefs => dualFontHalf('fonts', prefs.dual.monoFonts),
@@ -422,7 +422,7 @@ export const browserSettings: BrowserSettingDecl[] = [
     id: 'chat.expandAgentThoughts',
     protoKey: SETTING_KEY_EXPAND_AGENT_THOUGHTS,
     label: 'Expand agent thoughts',
-    help: 'Start thinking and reasoning bubbles expanded.',
+    help: 'Show the thoughts of an agent open instead of folded.',
     scope: 'dual',
     sentinel: 'nullable',
     bind: prefs => dualScalar(prefs.dual.expandAgentThoughts),
@@ -431,7 +431,7 @@ export const browserSettings: BrowserSettingDecl[] = [
     id: 'chat.showHiddenMessages',
     protoKey: SETTING_KEY_SHOW_HIDDEN_MESSAGES,
     label: 'Show hidden messages',
-    help: 'Developer feature: render messages the UI normally folds away.',
+    help: 'For developers: show the internal messages that LeapMux normally hides.',
     scope: 'dual',
     sentinel: 'nullable',
     bind: prefs => dualScalar(prefs.dual.showHiddenMessages),
@@ -496,7 +496,7 @@ export const browserSettings: BrowserSettingDecl[] = [
     id: 'chat.showComposerStatusBar',
     protoKey: SETTING_KEY_SHOW_COMPOSER_STATUS_BAR,
     label: 'Composer status bar',
-    help: 'Branch / model / effort chips beneath the message input.',
+    help: 'Show the branch, the model, the effort, and the mode below the composer.',
     scope: 'dual',
     sentinel: 'nullable',
     bind: prefs => dualScalar(prefs.dual.showComposerStatusBar),
@@ -593,14 +593,14 @@ export const browserSettings: BrowserSettingDecl[] = [
     id: 'terminal.renderer',
     category: 'terminal',
     label: 'Terminal renderer',
-    help: 'GPU-accelerated (WebGL) or DOM (canvas) text rendering.',
+    help: 'How a terminal draws its text: with the graphics processor (WebGL), or as text of the page (DOM). Applies to a terminal when it opens or reloads.',
     scope: 'browser',
     control: {
       kind: 'enum',
       options: [
         { value: 'auto', label: 'Auto' },
         { value: 'webgl', label: 'WebGL' },
-        { value: 'canvas', label: 'Canvas' },
+        { value: 'canvas', label: 'DOM' },
       ],
     },
     sentinel: 'nullable',
@@ -765,7 +765,7 @@ export const browserSettings: BrowserSettingDecl[] = [
     id: 'files.preferredExternalApp',
     category: 'files',
     label: 'Preferred application',
-    help: 'Editor or file manager the "Open In …" button launches (desktop only).',
+    help: 'Editor or file manager that the "Open In…" button starts (LeapMux Desktop only).',
     scope: 'browser',
     control: { kind: 'text', placeholder: 'e.g. vscode' },
     sentinel: 'nullable',
@@ -796,7 +796,7 @@ export const browserSettings: BrowserSettingDecl[] = [
     id: 'files.revealAfterDownload',
     category: 'files',
     label: 'Reveal after download',
-    help: 'Open the OS file manager on the saved file after a download (desktop only).',
+    help: 'Show the saved file in your file manager after a download (LeapMux Desktop only).',
     scope: 'browser',
     control: { kind: 'toggle' },
     sentinel: 'default-on',
@@ -818,8 +818,8 @@ export const browserSettings: BrowserSettingDecl[] = [
   {
     id: 'usage.showSidebarUsageStrip',
     category: 'usage',
-    label: 'Sidebar usage strip',
-    help: 'Show the ambient quota headroom strip at the bottom of the left sidebar.',
+    label: 'Usage section in the sidebar',
+    help: 'Show the Usage section, which lists the limits that you reach first.',
     keywords: [
       'usage',
       'quota',
@@ -838,7 +838,7 @@ export const browserSettings: BrowserSettingDecl[] = [
     id: 'usage.paceMode',
     category: 'usage',
     label: 'Quota pace mode',
-    help: 'How pace ticks project even quota consumption across rolling windows.',
+    help: 'The even pace that the marks on the quota bars show: over the workdays, or over all seven days.',
     keywords: [
       'usage',
       'pace',
@@ -866,7 +866,7 @@ export const browserSettings: BrowserSettingDecl[] = [
     id: 'usage.redactPii',
     category: 'usage',
     label: 'Redact account identifiers',
-    help: 'Mask account emails, organization names, and workspace paths across Usage views and exports.',
+    help: 'Mask account emails, organization names, and folder names across Usage views and exports.',
     keywords: [
       'usage',
       'privacy',
@@ -885,7 +885,7 @@ export const browserSettings: BrowserSettingDecl[] = [
     id: 'usage.workerConfig',
     category: 'usage',
     label: 'Worker history retention & local CLI scanning',
-    help: 'Configure SQLite retention days (0 = unlimited) and per-provider local CLI history scanning on each Worker.',
+    help: 'How many days each Worker keeps its usage history (0 = no limit), and which agents may have their own history files read.',
     keywords: [
       'usage',
       'retention',
@@ -904,7 +904,7 @@ export const browserSettings: BrowserSettingDecl[] = [
     id: 'usage.priceOverrides',
     category: 'usage',
     label: 'Model pricing overrides',
-    help: 'Set custom USD per 1M token rates or catalog aliases for unpriced models across online Workers.',
+    help: 'Your own price for a model, in USD per 1 million tokens, or the price of another model. Applies on all online Workers.',
     keywords: [
       'usage',
       'price',
@@ -925,7 +925,7 @@ export const browserSettings: BrowserSettingDecl[] = [
     id: 'shortcuts.keybindings',
     protoKey: 'keybindings',
     label: 'Keyboard shortcuts',
-    help: 'Per-command keybinding overrides, saved to your account.',
+    help: 'Your own keys for the commands, saved to your account.',
     scope: 'account',
     sentinel: 'nullable',
     bind: prefs => ({
@@ -941,7 +941,7 @@ export const browserSettings: BrowserSettingDecl[] = [
     id: 'advanced.debugLogging',
     protoKey: 'debug_logging',
     label: 'Debug logging',
-    help: 'Verbose client-side diagnostic logging.',
+    help: 'Write detailed messages to the console of the browser or of LeapMux Desktop.',
     scope: 'dual',
     sentinel: 'nullable',
     bind: prefs => dualScalar(prefs.dual.debugLogging),
@@ -949,8 +949,8 @@ export const browserSettings: BrowserSettingDecl[] = [
   {
     id: 'advanced.keyPins',
     category: 'advanced',
-    label: 'Trusted worker keys',
-    help: 'Worker public keys pinned on first use (TOFU).',
+    label: 'Trusted Worker keys',
+    help: 'The public keys of the Workers that this device trusts. LeapMux saves a key at the first connection.',
     scope: 'browser',
     control: { kind: 'custom', id: 'keyPins' },
     sentinel: 'nullable',
@@ -993,15 +993,16 @@ export const browserSettings: BrowserSettingDecl[] = [
   //
   // `needsElevation` is declared per row and not per group, because the group
   // is genuinely mixed: a name is not a credential and moves no recovery
-  // identity, and revoking a command-line credential can only REDUCE access
+  // identity, and ending a session can only REDUCE access
   // (demanding a fresh factor from somebody who believes one is stolen is the
   // wrong failure mode). The other four move a durable identity, and the hub
   // refuses each without a recently proven factor.
   //
-  // FOUR of the five are hidden in solo mode, because the hub refuses the RPCs
+  // FOUR of the six are hidden in solo mode, because the hub refuses the RPCs
   // behind them: solo authenticates local IPC as the local user, so it
   // offers no sign-up, no passkey, no account recovery and no provider link.
-  // Password is the exception, and the section exists in solo for it alone.
+  // Password and Sessions are the exceptions. Both concern the browsers that
+  // reach a solo hub over the network, which sign in with that password.
   {
     id: 'account.profile',
     category: 'account',
@@ -1048,13 +1049,13 @@ export const browserSettings: BrowserSettingDecl[] = [
     sentinel: 'nullable',
     needsElevation: true,
     /*
-     * The ONE account row a solo hub keeps, and it keeps it whether or not a
+     * A solo hub keeps this row, and it keeps it whether or not a
      * password exists yet: the editor sets the first one and replaces a stored
      * one through the same RPC. Its four neighbours stay hidden, because solo
      * refuses the RPCs behind them; ChangePassword is reachable there, because
      * the password is what lets the hub answer on a network address at all.
      *
-     * Administration → Network access asks for the first password as well,
+     * Administration → Network Access asks for the first password as well,
      * beside the addresses it guards, and that is not a duplicate: publishing
      * an address without one would put the whole app behind nothing, so the
      * panel must ask there rather than send the operator away mid-edit. Both
@@ -1101,6 +1102,32 @@ export const browserSettings: BrowserSettingDecl[] = [
     hidden: () => isSoloMode(),
     bind: () => CUSTOM_EDITOR_OWNS_ITS_VALUE,
   },
+  {
+    id: 'account.sessions',
+    category: 'account',
+    label: 'Sessions',
+    help: 'The browsers and desktop apps that are signed in to this account, and how to sign one out.',
+    keywords: [
+      'session',
+      'device',
+      'browser',
+      'sign out',
+      'log out',
+      'stolen',
+      'lost',
+    ],
+    scope: 'account',
+    control: { kind: 'custom', id: 'accountSessions' },
+    sentinel: 'nullable',
+    // NOT elevated, by the rule of Connected apps: an ending only reduces
+    // access, and the owner of a stolen laptop must be able to sign it out at
+    // once.
+    //
+    // NOT hidden in solo. LeapMux Desktop holds no session there, but a browser
+    // or a phone that signs in over the network does, and this is where its
+    // owner ends it. The editor says why the list can be empty.
+    bind: () => CUSTOM_EDITOR_OWNS_ITS_VALUE,
+  },
   /*
    * The APPS section, one errand in two halves: what this account AUTHORIZED
    * first, then what it REGISTERED. The authorized half leads because it is
@@ -1136,7 +1163,7 @@ export const browserSettings: BrowserSettingDecl[] = [
     id: 'apps.registrations',
     category: 'apps',
     label: 'App registrations',
-    help: 'Apps registered on this hub. Yours are visible to you alone; an administrator\'s are visible to everybody.',
+    help: 'Apps registered on this Hub. Only you see your own apps. Everybody sees the apps of an administrator.',
     keywords: [
       'app',
       'oauth',

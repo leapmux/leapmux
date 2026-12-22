@@ -31,7 +31,7 @@ const hubVersionTimeout = 5 * time.Second
 func newVersionCommandWithOverride(override func() string) *cobra.Command {
 	return cli.NewLeaf(cli.Leaf{
 		Use:              "version",
-		Short:            "Print the version of this CLI, and of the hub and worker when connected",
+		Short:            "Print the version of this CLI, and of the Hub and the Worker when connected",
 		QuietUnsupported: true,
 		Examples: []cli.Example{
 			{Command: "leapmux version"},
@@ -203,7 +203,7 @@ func fetchHubVersion(ctx context.Context, hubURL string) (buildInfo, error) {
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return buildInfo{}, fmt.Errorf("hub /version returned %s", resp.Status)
+		return buildInfo{}, fmt.Errorf("the Hub /version returned %s", resp.Status)
 	}
 	var body buildInfo
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {

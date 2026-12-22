@@ -220,7 +220,7 @@ export const RegisterWorkerDialog: Component<RegisterWorkerDialogProps> = (props
   }
 
   return (
-    <Dialog title="Register worker" class={styles.dialog} onClose={props.onClose}>
+    <Dialog title="Register Worker" class={styles.dialog} onClose={props.onClose}>
       <section class={styles.body}>
         <Show when={arrivalMessage()}>
           {msg => (
@@ -237,7 +237,7 @@ export const RegisterWorkerDialog: Component<RegisterWorkerDialogProps> = (props
 
         <div class={styles.intro}>
           <p class={styles.lead}>
-            Run the command below on the machine where the worker should run.
+            Run the command below on the machine where the Worker should run.
           </p>
           <p class={styles.hint}>
             Closing this dialog asks the Hub to revoke the key.
@@ -350,7 +350,7 @@ export const RegisterWorkerDialog: Component<RegisterWorkerDialogProps> = (props
 
         <Show when={!props.onConnectSsh && !props.returnToSsh && !getCapabilities().localWorker && !isSoloMode() && (props.sshGatewayWorkers?.length ?? 0) === 0}>
           <p class={styles.hint} data-testid="register-worker-ssh-hint">
-            Once a worker is online, you can also connect remote machines over SSH.
+            Once a Worker is online, you can also connect remote machines over SSH.
           </p>
         </Show>
 

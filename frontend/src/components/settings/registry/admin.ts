@@ -18,7 +18,7 @@ export const ADMIN_ROWS: readonly SettingRowModel[] = [
       id: 'apps.hubWideRegistrations',
       category: 'apps',
       label: 'Hub-wide app registrations',
-      help: 'Apps every account on this hub may authorize. Registering one is an administrator\'s act, so the hub asks for a fresh proof first.',
+      help: 'The apps that every account on this Hub can authorize. Only an administrator can register one, and the Hub asks the administrator to confirm the sign-in first.',
       keywords: [
         'app',
         'oauth',

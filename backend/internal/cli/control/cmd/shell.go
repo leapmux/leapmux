@@ -24,7 +24,7 @@ func newShellCommand() *cobra.Command {
 	cmd := cli.NewLeaf(cli.Leaf{
 		Use:              "shell [worker]",
 		Aliases:          []string{"sh"},
-		Short:            "Open a new terminal on a worker and attach to it interactively",
+		Short:            "Open a new terminal on a Worker and attach to it interactively",
 		QuietUnsupported: true,
 		Long: `Open a new terminal tab in a Worker user's home directory and attach to it
 interactively over the encrypted Worker channel.
@@ -40,17 +40,17 @@ Outside a LeapMux tab, --workspace defaults to your CLI context workspace, else
 the first active workspace on the Hub; if you have no active workspaces, LeapMux
 creates one with a random three-word title.`,
 		Examples: []cli.Example{
-			{Comment: "Open an interactive shell on your default worker.", Command: "leapmux worker shell"},
-			{Comment: "Open a shell on a specific worker by name.", Command: "leapmux worker shell name:gpu-box"},
-			{Comment: "Start in a specific directory and run a command after startup.", Command: "leapmux worker shell name:gpu-box --dir ~/src/app --command 'git status'"},
+			{Comment: "Open an interactive shell on your default Worker.", Command: "leapmux worker shell"},
+			{Comment: "Open a shell on a specific Worker by name.", Command: "leapmux worker shell name:gpu-box"},
+			{Comment: "Start in a specific directory and run a command after startup.", Command: "leapmux worker shell name:gpu-box --dir '~/src/app' --command 'git status'"},
 			{Comment: "Keep the tab open in LeapMux after the shell exits.", Command: "leapmux worker shell --keep"},
 		},
 		Flags: func(fs *pflag.FlagSet) {
-			fs.String("dir", "", "working directory of the terminal (default: the worker user's home directory)")
+			fs.String("dir", "", "working directory of the terminal: "+workerPathForms+" (default: the home directory of the Worker's user)")
 			fs.String("start-dir", "", "directory the shell starts in (default: --dir)")
-			fs.String("shell", "", "shell to start (default: the worker's default shell)")
+			fs.String("shell", "", "shell to start (default: the Worker's default shell)")
 			fs.String("command", "", "evaluate this command in the original shell after startup")
-			fs.String("title", "", "tab title (default: the worker picks one)")
+			fs.String("title", "", "tab title (default: the Worker picks one)")
 			for _, name := range []string{"dir", "start-dir", "shell", "command", "title"} {
 				cli.SetFlagGroup(fs, name, "Shell")
 			}

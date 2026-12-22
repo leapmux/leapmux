@@ -191,19 +191,16 @@ func DeviceFlowError(resp *http.Response) error {
 	case "slow_down":
 		return ErrSlowDown
 	case "":
-		return fmt.Errorf("the hub refused the device-code poll: %s", resp.Status)
+		return fmt.Errorf("the Hub refused the device-code poll: %s", resp.Status)
 	default:
 		return errors.New(body.Message())
 	}
 }
 
-// DefaultDeviceName is the label this machine records on a grant, and the
-// label the approval page shows the person as the thing that asks.
-//
-// ONE answer for the login and for the step-up. The two used to compute it
-// differently -- "user@host" for a login and a bare hostname for a step-up
-// -- so the page that asked a user to approve a step-up specified a device
-// that matched nothing in their credential list.
+// DefaultDeviceName is the label that a login records on its credential when
+// --device-name gives no other one. The account's credential list and the
+// approval page of a step-up show it, both from the Hub's record. A step-up
+// sends no label of its own.
 func DefaultDeviceName() string {
 	return machinelabel.InstallationName()
 }

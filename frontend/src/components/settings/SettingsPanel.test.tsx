@@ -140,10 +140,10 @@ describe('SettingsPanel string-list accessible names', () => {
     render(withPreferences(() => (
       <SettingsPanel rows={registryFor('appearance')} restartGroup={false} elevationGroup={false} writeErrors={[]} />
     )))
-    expect(screen.getByRole('textbox', { name: 'Add UI font' })).toBeTruthy()
-    expect(screen.getByRole('textbox', { name: 'Add monospace font' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Add UI font' })).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Add monospace font' })).toBeTruthy()
+    expect(screen.getByRole('textbox', { name: 'Add UI Font' })).toBeTruthy()
+    expect(screen.getByRole('textbox', { name: 'Add Monospace Font' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Add UI Font' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Add Monospace Font' })).toBeTruthy()
     expect(screen.queryByRole('textbox', { name: 'Add' })).toBeNull()
   })
 })
@@ -345,7 +345,7 @@ describe('SettingsPanel restart warning', () => {
         writeErrors={[]}
       />
     ))
-    expect(screen.getByRole('alert').textContent).toContain('after a hub restart')
+    expect(screen.getByRole('alert').textContent).toContain('after a restart of the Hub')
   })
 
   it('stays silent for a group that is not one', () => {
@@ -415,6 +415,6 @@ describe('SettingsPanel verified-session state', () => {
     ]
     expect(alerts).toHaveLength(2)
     expect(alerts[0]!.textContent).toContain('This session is verified')
-    expect(alerts[1]!.textContent).toContain('after a hub restart')
+    expect(alerts[1]!.textContent).toContain('after a restart of the Hub')
   })
 })

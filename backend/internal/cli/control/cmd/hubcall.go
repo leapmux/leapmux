@@ -79,7 +79,7 @@ func hubCallLocalIPC(ctx context.Context, c *control.WorkerIPCClient, procedure 
 func hubCallDirect(ctx context.Context, c *control.HubClient, procedure string, in proto.Message, out proto.Message) error {
 	desc, err := hubrpc.Lookup(procedure)
 	if err != nil {
-		return fmt.Errorf("unsupported hub method: %w", err)
+		return fmt.Errorf("unsupported Hub method: %w", err)
 	}
 	return desc.Invoke(ctx, c.ConnectClient(), in, out)
 }

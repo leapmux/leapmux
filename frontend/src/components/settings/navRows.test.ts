@@ -187,7 +187,7 @@ describe('occupiedNavGroups', () => {
     expect(groups.map(g => g.id)).toContain('admin-captcha')
   })
 
-  it('keeps Network access when the solo-only listen row is hidden', () => {
+  it('keeps Network Access when the solo-only listen row is hidden', () => {
     const groups = occupiedNavGroups(NAV_GROUPS, group({
       isAdmin: true,
       adminRows: [

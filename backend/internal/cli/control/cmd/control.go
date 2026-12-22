@@ -110,9 +110,9 @@ func Attach(root *cobra.Command, versionOverride func() string) {
 // flags (--hub, --ssh, --via-worker, and output flags) on root.
 func attachControlPersistentFlags(root *cobra.Command) {
 	flags := root.PersistentFlags()
-	flags.String("hub", "", "hub URL (default: tab socket, else $LEAPMUX_HUB, else context/default credential, else local solo/dev Hub)")
+	flags.String("hub", "", "Hub URL (default: the socket of the tab, else $LEAPMUX_HUB, else the saved Hub, else the only stored credential, else a running local Hub)")
 	_ = root.RegisterFlagCompletionFunc("hub", completeHubFlag)
-	flags.String("ssh", "", "target SSH host (saved host, ~/.ssh/config alias, user@host[:port], or ssh://...; auto-bootstraps remote Worker)")
+	flags.String("ssh", "", "use the Worker of this SSH host: a saved host, an alias of ~/.ssh/config, user@host[:port], or ssh://...; LeapMux starts one there when none runs")
 	_ = root.RegisterFlagCompletionFunc("ssh", completeSshFlag)
 	flags.String(viaWorkerFlag, "", "SSH gateway Worker (id, unique prefix, or name:<name>) used to manage or reach SSH hosts")
 	_ = root.RegisterFlagCompletionFunc(viaWorkerFlag, completeViaWorkerFlag)
@@ -127,13 +127,13 @@ func NewCommand() *cobra.Command {
 
 A command acts on the object that its first argument gives. Use a full id, a
 unique id prefix of at least 4 characters, or "id:<id>" for an id or id prefix.
-"title:<title>" selects a tab or workspace. "name:<name>" selects a worker.
-"self" selects the tab, tile, workspace or worker that runs the command.
+"title:<title>" selects a tab or workspace. "name:<name>" selects a Worker.
+"self" selects the tab, tile, workspace or Worker that runs the command.
 A command that only reads defaults to "self". A command that changes or
 removes an object needs an explicit target.
 
-Without --hub, the CLI reaches the hub through the socket of the LeapMux tab
-that runs it. Outside a tab, it uses $LEAPMUX_HUB, then the default hub of
+Without --hub, the CLI reaches the Hub through the socket of the LeapMux tab
+that runs it. Outside a tab, it uses $LEAPMUX_HUB, then the default Hub of
 the stored credentials.`
 	Attach(root, nil)
 	return root
@@ -882,7 +882,7 @@ func extractWorkerTargetIntent(inv *cli.Invocation) (workerTargetIntent, error) 
 		if rawPosWorker, ok := positionalArg(inv, "worker"); ok {
 			if posWorker := strings.TrimSpace(rawPosWorker); posWorker != "" {
 				return resolveExplicitWorkerOrSshIntent(
-					posWorker, "worker argument", sshVal, sshChanged,
+					posWorker, "Worker argument", sshVal, sshChanged,
 					targetSourceExplicitSshArg, targetSourceExplicitWorkerArg,
 				)
 			}
@@ -1065,7 +1065,7 @@ func resolveSshTargetForPeer(
 		}
 		return ensureLocalSshForSession(ctx, inv, p, existing, target)
 	default:
-		return "", "", nil, cli.Newf(cli.CodeUnavailable, `"ssh:" worker resolution is unavailable`)
+		return "", "", nil, cli.Newf(cli.CodeUnavailable, `"ssh:" Worker resolution is unavailable`)
 	}
 }
 
@@ -2265,8 +2265,17 @@ const workerFlag = "worker"
 // addWorkerFlag registers --worker. The flag accepts every target form, and
 // it defaults to the worker of the tab that runs the command.
 func addWorkerFlag(fs *pflag.FlagSet) {
-	fs.String(workerFlag, "", `worker: an id, a unique id prefix, "name:<name>", "ssh:<target>", or "self"`)
+	fs.String(workerFlag, "", "Worker: "+workerSelectorForms)
 	cli.SetEnvDefault(fs, workerFlag, controlenv.WorkerIDVariable)
+}
+
+// workerSelectorForms lists the target forms that --worker accepts.
+const workerSelectorForms = `an id, a unique id prefix, "name:<name>", "ssh:<target>", or "self"`
+
+// addWorkerFilterFlag registers the --worker of a command that reads every
+// online Worker when the flag is absent, inside a tab also.
+func addWorkerFilterFlag(fs *pflag.FlagSet) {
+	fs.String(workerFlag, "", "read only this Worker (default: every online Worker): "+workerSelectorForms)
 }
 
 type workerTargetMode uint8
@@ -2341,7 +2350,7 @@ func (s *session) resolveWorkerTargetCtx(ctx context.Context, mode workerTargetM
 	switch mode {
 	case workerTargetScope, workerTargetExplicitOrTab, workerTargetFilter, workerTargetExplicitStrict, workerTargetCompletion:
 	default:
-		return "", fmt.Errorf("unknown worker target mode %d", mode)
+		return "", fmt.Errorf("unknown Worker target mode %d", mode)
 	}
 
 	resolveExplicitWorker := func(val string, allowEmptySelf bool) (string, error) {
@@ -2501,7 +2510,7 @@ func (s *session) autoSelectSoleWorker() (string, error) {
 	workers, err := listAllWorkers(s.ctx, s.c)
 	if err != nil {
 		if connect.CodeOf(err) == connect.CodePermissionDenied {
-			return "", cli.Usagef("no worker selected").
+			return "", cli.Usagef("no Worker selected").
 				WithHint("pass --worker <worker>, or run the command inside a LeapMux tab")
 		}
 		return "", err
@@ -2516,7 +2525,7 @@ func (s *session) autoSelectSoleWorker() (string, error) {
 	case 1:
 		return online[0].GetId(), nil
 	case 0:
-		return "", cli.Usagef("no worker selected").
+		return "", cli.Usagef("no Worker selected").
 			WithHint("pass --worker <worker>, or run the command inside a LeapMux tab")
 	default:
 		ids := make([]string, 0, len(online))
@@ -2532,7 +2541,7 @@ func (s *session) autoSelectSoleWorker() (string, error) {
 				labels = append(labels, cli.ShortID(w.GetId()))
 			}
 		}
-		return "", cli.Usagef("no worker selected (%d workers online: %s)", len(online), strings.Join(labels, ", ")).
+		return "", cli.Usagef("no Worker selected (%d Workers online: %s)", len(online), strings.Join(labels, ", ")).
 			WithHint("pass --worker <worker>, or save a default with \"leapmux context use --worker <worker>\"")
 	}
 }

@@ -83,10 +83,10 @@ async function submitPasswordSignup() {
   fireEvent.input(await screen.findByLabelText('Username'), {
     target: { value: 'alice' },
   })
-  fireEvent.input(screen.getByLabelText('New Password'), {
+  fireEvent.input(screen.getByLabelText('New password'), {
     target: { value: 'strongpass1' },
   })
-  fireEvent.input(screen.getByLabelText('Confirm Password'), {
+  fireEvent.input(screen.getByLabelText('Confirm password'), {
     target: { value: 'strongpass1' },
   })
   fireEvent.click(screen.getByRole('button', { name: 'Sign Up' }))
@@ -206,7 +206,7 @@ describe('SignupPage', () => {
     await vi.waitFor(() => {
       expect(screen.getByLabelText('Username')).toBeInTheDocument()
     })
-    expect(screen.getByLabelText('New Password')).toBeInTheDocument()
+    expect(screen.getByLabelText('New password')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Sign Up' })).toBeInTheDocument()
     expect(screen.queryByText(/Sign Up with/)).not.toBeInTheDocument()
   })
@@ -257,7 +257,7 @@ describe('SignupPage', () => {
 
   it('opens the login route from the sign-in link', async () => {
     renderSignupPage()
-    const link = await screen.findByRole('link', { name: 'Sign in' })
+    const link = await screen.findByRole('link', { name: 'Sign In' })
     expect(screen.queryByTestId('captcha-field')).not.toBeInTheDocument()
     fireEvent.click(link)
     expect(await screen.findByRole('heading', { name: 'Login page' })).toBeInTheDocument()

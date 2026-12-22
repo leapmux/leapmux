@@ -5,6 +5,14 @@
   so the HTML page and the Markdown export (/agents/<id>/index.md) show the
   same text, and the body needs no shortcode.
 
+  Two sources hold the facts about one agent:
+
+  - The feature matrix: the support state and the user note of each feature,
+    and the user note of the agent.
+  - data/agent_notes.yaml: the facts that belong to no feature. Its entry
+    `permissions` gives the mode of a new agent, which the table of
+    /docs/agents/permissions/ shows too (agent-start-modes.html).
+
   Like the full matrix, the body shows the user note of a cell and never its
   detail note, which is evidence for the maintainers.
 
@@ -15,57 +23,81 @@
 {{- $label := $provider.label -}}
 {{- $model := partialCached "feature-matrix-model.html" "model" -}}
 {{- $agents := len (partialCached "agent-providers.html" "providers") -}}
+{{- $values := dict "agent" $label "url" $provider.url "agents" $agents "others" (sub $agents 1) -}}
+{{- $facts := index (partialCached "site-data.html" "agent_notes" "agent_notes") $provider.id | default dict -}}
+{{- $start := index (partialCached "agent-start-modes.html" "modes") $provider.id -}}
+{{- $startText := partial "t.html" (dict "text" "{agent} has no permission mode." "values" $values) -}}
+{{- with $start.mode -}}
+  {{- $startText = partial "t.html" (dict "text" "A new agent starts in {mode}." "values" (dict "mode" .)) -}}
+{{- end -}}
+{{- $permissions := printf "%s %s" $startText $start.behavior -}}
+{{- with strings.TrimSpace $facts.permissions.more -}}
+  {{- $permissions = printf "%s %s" $permissions . -}}
+{{- end -}}
 
 {{- $lines := slice
-  (printf "LeapMux runs the %s command-line program on a machine that you own, and shows its conversation and its tool calls in a browser or in the desktop app. Several %s sessions can work at the same time, each in its own git worktree, beside the other %d coding agents that LeapMux supports." $label $label (sub $agents 1))
+  (partial "t.html" (dict "text" "LeapMux runs the {agent} command-line program on a machine that you own. It shows the conversation and the tool calls in a browser or in LeapMux Desktop. Several {agent} agents can work at the same time, each in its own Git worktree, beside the other {others} coding agents that LeapMux supports." "values" $values))
   ""
-  (printf "- **Tested features that work:** %d of %d" $summary.supported $summary.total)
-  (printf "- **Command that LeapMux looks for:** %s" $summary.command)
-  (printf "- **Name in the `leapmux` CLI:** `%s`" $summary.cli_alias)
-  (printf "- **Site of the agent:** [%s](%s)" $label $provider.url)
+  (partial "t.html" (dict "text" "- **Tested features that work:** {supported} of {total}" "values" (dict "supported" $summary.supported "total" $summary.total)))
+  (partial "t.html" (dict "text" "- **Command that LeapMux looks for:** {command}" "values" (dict "command" $summary.command)))
+  (partial "t.html" (dict "text" "- **Name in the `leapmux` CLI:** `{alias}`" "values" (dict "alias" $summary.cli_alias)))
+  (partial "t.html" (dict "text" "- **Site of the agent:** [{agent}]({url})" "values" $values))
   ""
-  (printf "## Set up %s" $label)
+  (partial "agent-page-heading.html" (dict "level" "##" "text" "Set up {agent}" "values" $values))
   ""
-  (printf "1. Install %s on the machine that will run your agents, and confirm that it works in a terminal there. The [%s site](%s) has the steps." $label $label $provider.url)
-  "2. [Install LeapMux](/download/). The desktop app and `leapmux up` run your agents on the same machine. To run them on another machine, [add that machine as a Worker](/docs/recipes/remote-devbox/)."
-  (printf "3. Open the **New tab** launcher with `⌘N` or `Ctrl+N`, and select **%s** as the agent." $label)
+  (partial "t.html" (dict "text" "1. Install {agent} on the machine that will run your agents, and sign in to it. The [{agent} site]({url}) has the steps." "values" $values))
+  (partial "t.html" (dict "text" "2. Start {agent} once on that machine without LeapMux, and send it a message. LeapMux uses the same program and the same sign-in, so it must work there first." "values" $values))
+  (partial "t.html" "3. [Install LeapMux](/docs/getting-started/installation/). LeapMux Desktop and `leapmux up` run your agents on the same machine. [Choose a Setup](/docs/getting-started/choose-a-setup/) covers other machines.")
+  (partial "t.html" "4. Click **New Agent** in the tab bar to open the launcher. In LeapMux Desktop, you can also press `⌘N` / `Ctrl+N`.")
+  (partial "t.html" (dict "text" "5. Select **{agent}** in the menu for the agent and the model, and choose a folder." "values" $values))
+  (partial "t.html" (dict "text" "6. Type a first message, and click **Send**. The tab then shows the reply of {agent}." "values" $values))
   ""
-  (printf "LeapMux offers %s on a machine when it finds this command there: %s." $label $summary.command)
+  (partial "t.html" (dict "text" "If the menu does not list {agent}, see [the troubleshooting page](/docs/troubleshooting/agents-and-terminals/)." "values" $values))
   ""
-  "In a terminal tab of LeapMux, this command opens a new agent tab:"
+  (partial "t.html" "In a terminal tab of LeapMux, this command opens a new agent tab:")
   ""
   "```sh"
   (printf "leapmux agent open --provider %s" $summary.cli_alias)
   "```"
+-}}
+{{- $lines = $lines | append "" (partial "agent-page-heading.html" (dict "level" "##" "text" "Good to know" "values" $values)) "" -}}
+{{- with strings.TrimSpace $provider.userNote -}}
+  {{- $lines = $lines | append (partial "t.html" .) "" -}}
+{{- end -}}
+{{- $lines = $lines | append (partial "t.html" (dict "text" "- **Permissions:** {permissions}" "values" (dict "permissions" $permissions))) -}}
+{{- range $note := $facts.notes -}}
+  {{- if not (and $note.title $note.text) -}}
+    {{- errorf "agent-page-body.html: data/agent_notes.yaml has a note of %q without a title or a text" $provider.id -}}
+  {{- end -}}
+  {{- $lines = $lines | append (printf "- %s" (partial "t.html" (dict "text" "**{title}:** {text}" "values" (dict "title" $note.title "text" (strings.TrimSpace $note.text))))) -}}
+{{- end -}}
+{{- $lines = $lines | append
   ""
-  (printf "## What works with %s" $label)
+  (partial "agent-page-heading.html" (dict "level" "##" "text" "What works with {agent}" "values" $values))
   ""
-  (printf "LeapMux tests each feature below with %s in an automated end-to-end test. The [feature matrix](/docs/reference/supported-agents/) shows the same rows for all %d agents." $label $agents)
+  (partial "t.html" (dict "text" "An automated end-to-end test with {agent} backs each row below. The [feature matrix](/docs/reference/agent-feature-matrix/) shows the same rows for all {agents} agents, and it defines each feature." "values" $values))
   ""
 -}}
 {{- range $state := $model.states -}}
-  {{- $lines = $lines | append (printf "- %s %s: %d" $state.symbol $state.label (index $summary.counts $state.id)) -}}
+  {{- $lines = $lines | append (printf "- %s" (partial "t.html" (dict "text" "{name}: {value}" "values" (dict "name" (printf "%s %s" $state.symbol $state.label) "value" (index $summary.counts $state.id))))) -}}
 {{- end -}}
 {{- range $gf := $model.groupedFeatures -}}
-  {{- $lines = $lines | append "" (printf "### %s" $gf.group.label) "" "| Feature | Support | Note |" "| --- | --- | --- |" -}}
+  {{- $lines = $lines | append "" (printf "### %s {#%s}" $gf.group.label (anchorize $gf.group.anchor_text)) "" (printf "| %s | %s | %s |" (partial "t.html" "Feature") (partial "t.html" "Support") (partial "t.html" "Note")) "| --- | --- | --- |" -}}
   {{- range $feature := $gf.features -}}
     {{- $cell := index (index $model.cells $feature.id) $provider.id -}}
     {{- $state := index $model.stateByID $cell.support -}}
     {{- /* A table row is one line, and a pipe ends a cell. */ -}}
-    {{- $note := replace (replaceRE `\s*\r?\n+\s*` " " (strings.TrimSpace $cell.userNote)) "|" `\|` -}}
-    {{- $lines = $lines | append (printf "| [%s](/docs/reference/supported-agents/#feature-%s) | %s %s | %s |" (replace $feature.label "|" `\|`) $feature.id $state.symbol $state.label $note) -}}
+    {{- $note := replace (replaceRE `\s*\r?\n+\s*` " " (strings.TrimSpace (partial "t.html" ($cell.userNote | default "")))) "|" `\|` -}}
+    {{- $lines = $lines | append (printf "| [%s](/docs/reference/agent-feature-matrix/#feature-%s) | %s %s | %s |" (replace $feature.label "|" `\|`) $feature.id $state.symbol $state.label $note) -}}
   {{- end -}}
-{{- end -}}
-{{- with strings.TrimSpace $provider.userNote -}}
-  {{- $lines = $lines | append "" (printf "## Notes about %s" $label) "" . -}}
 {{- end -}}
 {{- $lines = $lines | append
   ""
-  "## Next steps"
+  (partial "agent-page-heading.html" (dict "level" "##" "text" "Next steps" "values" $values))
   ""
-  "- [Quick Start](/docs/getting-started/quick-start/) — run two agents side by side in five minutes."
-  "- [Coding Agents](/docs/using/coding-agents/) — open an agent, queue input, steer a turn, and answer permission prompts."
-  "- [Worktrees & Branches](/docs/using/worktrees-and-branches/) — give each agent its own branch and directory."
-  (printf "- [All agents](/agents/) — the other %d coding agents." (sub $agents 1))
+  (partial "t.html" "- [Quick Start](/docs/getting-started/quick-start/) — run two agents side by side in about five minutes.")
+  (partial "t.html" "- [Permissions and Approvals](/docs/agents/permissions/) — decide what an agent can do without a question.")
+  (partial "t.html" "- [Chat with an Agent](/docs/agents/chat/) — send messages and files, and read what the agent does.")
+  (partial "t.html" (dict "text" "- [All agents](/agents/) — the other {others} coding agents." "values" $values))
 -}}
 {{- return (delimit $lines "\n") -}}

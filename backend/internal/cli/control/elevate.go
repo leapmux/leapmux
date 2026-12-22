@@ -171,12 +171,13 @@ func (c *HubClient) elevateOnce(ctx context.Context) error {
 }
 
 func (c *HubClient) startElevation(ctx context.Context) (*DeviceGrant, error) {
-	form := url.Values{"installation_name": {DefaultDeviceName()}}
 	// The credential itself is the right to ASK. What it cannot do is
-	// approve, which needs a browser session that proves a factor.
+	// approve, which needs a browser session that proves a factor. It also
+	// identifies this installation, so the form is empty: the Hub shows the
+	// label that the sign-in recorded.
 	resp, err := loopbackauth.PostForm(ctx, c.HTTPClient,
 		locallisten.JoinPath(c.connectURL, "/oauth/step-up"),
-		form, c.ApplyAuth)
+		url.Values{}, c.ApplyAuth)
 	if err != nil {
 		return nil, err
 	}
@@ -210,14 +211,14 @@ func (c *HubClient) startElevation(ctx context.Context) (*DeviceGrant, error) {
 		return nil, ErrElevationUnsupported
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("the hub refused the verification request: %s", resp.Status)
+		return nil, fmt.Errorf("the Hub refused the verification request: %s", resp.Status)
 	}
 	grant := &DeviceGrant{}
 	if err := json.NewDecoder(resp.Body).Decode(grant); err != nil {
 		return nil, err
 	}
 	if grant.DeviceCode == "" {
-		return nil, errors.New("the hub returned no verification code")
+		return nil, errors.New("the Hub returned no verification code")
 	}
 	return grant, nil
 }
@@ -265,10 +266,9 @@ func (c *HubClient) elevateViaLoopback(
 		return errStepUpNeedsSignIn
 	}
 	flow, err := start(loopbackauth.Request{
-		HubBaseURL:       c.HubURL,
-		App:              CLIApp(creds.ClientIDOrBuiltIn()),
-		InstallationName: DefaultDeviceName(),
-		StepUp:           loopbackauth.StepUpForToken(creds.TokenID),
+		HubBaseURL: c.HubURL,
+		App:        CLIApp(creds.ClientIDOrBuiltIn()),
+		StepUp:     loopbackauth.StepUpForToken(creds.TokenID),
 	})
 	if err != nil {
 		return err
@@ -319,7 +319,7 @@ func (c *HubClient) redeemStepUpCode(ctx context.Context, flow *loopbackauth.Flo
 		if body.Error != "" {
 			return errors.New(body.Message())
 		}
-		return fmt.Errorf("the hub refused the verification request: %s", resp.Status)
+		return fmt.Errorf("the Hub refused the verification request: %s", resp.Status)
 	}
 	var out struct {
 		Elevated bool `json:"elevated"`
@@ -328,7 +328,7 @@ func (c *HubClient) redeemStepUpCode(ctx context.Context, flow *loopbackauth.Flo
 		return err
 	}
 	if !out.Elevated {
-		return errors.New("the hub did not confirm the verification")
+		return errors.New("the Hub did not confirm the verification")
 	}
 	return nil
 }

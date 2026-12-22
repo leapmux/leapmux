@@ -1,0 +1,7 @@
+{{- /*
+  Returns the width of a text on the social preview card, in tenths of the width
+  of a Latin letter. A Chinese or Japanese character, and a Korean syllable, is
+  1.7 times as wide as a letter.
+*/ -}}
+{{- $wide := findRE `[\x{1100}-\x{11FF}\x{2E80}-\x{9FFF}\x{AC00}-\x{D7AF}\x{F900}-\x{FAFF}\x{FF00}-\x{FFEF}]` . -}}
+{{- return add (mul (strings.RuneCount .) 10) (mul (len $wide) 7) -}}

@@ -9,24 +9,7 @@ weight: 2
      go test ./cmd/leapmux -run TestControlReference_IsCurrent -update-golden
      in backend/. -->
 
-Every command on this page also takes the [flags of every command](/docs/reference/commands/#flags-of-every-command). See [CLI Guide](/docs/using/cli-guide/) for target selection, output formatting, and authentication.
-
-## Common arguments and flags
-
-These selectors and flags repeat across commands on this page.
-
-| Selector / Flag | Description |
-|---|---|
-| `<terminal>` | A terminal id, a unique prefix of 4 or more characters of one, "id:&lt;id&gt;" for an id or id prefix, "title:&lt;title&gt;" or a bare case-insensitive title, or "self" for the terminal that runs this command. |
-| `--workspace string` | narrow target lookup to this workspace (an id, a prefix, "title:&lt;title&gt;" or "self") |
-| `--exit` | wait until the shell of the terminal ends, and print its exit code |
-| `--text string` | wait until a line of the terminal holds this text |
-| `--regex string` | wait until a line of the terminal matches this regular expression, in RE2 syntax |
-| `--change` | wait until the visible screen text changes, and print the updated screen |
-| `--scrollback` | also search the retained scrollback from before the wait |
-| `--timeout duration` | stop waiting after this long, such as 90s or 10m; 0 waits without a limit (default: 0s) |
-| `--worker string` | worker: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |
-| `--dir string` | the directory whose Quake terminal to act on (default: $LEAPMUX_CONTROL_WORKING_DIR) |
+The commands on this page also take the [flags of every command](/docs/reference/commands/#flags-of-every-command). [Use the Command Line](/docs/cli/cli-guide/) explains how to sign in, select a target, and read the output.
 
 ## `leapmux terminal`
 
@@ -47,7 +30,7 @@ leapmux terminal list [flags]
 | Flag | Description |
 |---|---|
 | `--workspace string` | list only the terminals of this workspace (an id, a prefix, "title:&lt;title&gt;" or "self") |
-| `--worker string` | list only the terminals hosted by this worker (an id, a prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self") |
+| `--worker string` | list only the terminals hosted by this Worker (an id, a prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self") |
 | `--state string` | list only the terminals in this status (one of: starting, ready, startup_failed, exited) |
 
 ```sh
@@ -81,19 +64,37 @@ _Mutates state._
 leapmux terminal open [flags]
 ```
 
+**Terminal**
+
 | Flag | Description |
 |---|---|
 | `--command string` | evaluate this command in the original shell after startup ("-" reads stdin) |
-| `--shell string` | shell to start (default: the worker's default shell) |
+| `--shell string` | shell to start (default: the Worker's default shell) |
 | `--start-dir string` | directory the shell starts in (default: `--dir`) |
-| `--title string` | tab title (default: the worker picks one) |
+| `--title string` | tab title (default: the Worker picks one) |
+
+**Wait**
+
+| Flag | Description |
+|---|---|
 | `--wait` | wait after opening until `--exit`, `--text`, `--regex`, or `--change` holds |
-| `--dir string` | working directory of the terminal (default: $LEAPMUX_CONTROL_WORKING_DIR) |
+| `--scrollback` | also search the retained scrollback from before the wait |
+
+**Git &amp; Directory**
+
+| Flag | Description |
+|---|---|
+| `--dir string` | working directory of the terminal: an absolute path, or a path that starts with "~/", in quotes so that the Worker expands it (default: $LEAPMUX_CONTROL_WORKING_DIR) |
 | `--worktree string` | create a git worktree on this new branch and start in it |
 | `--use-worktree string` | start in an existing git worktree by path, path:&lt;path&gt;, or branch:&lt;branch&gt; |
 | `--checkout string` | check out this existing branch first |
 | `--new-branch string` | create this branch and check it out first |
 | `--base string` | the branch that `--worktree` or `--new-branch` starts from (default: the current branch) |
+
+**Placement**
+
+| Flag | Description |
+|---|---|
 | `--workspace string` | workspace of the new tab (default: the workspace of this tab); the tab lands on its first tile unless `--tile` says otherwise |
 | `--tile string` | tile of the new tab (default: the tile of this tab) |
 | `--first` | put the new tab first on the destination tile |
@@ -103,10 +104,10 @@ leapmux terminal open [flags]
 | `--child` | open under the tab that ran the command |
 | `--parent string` | open under this tab |
 | `--top-level` | open without a parent tab |
-| `--focus` | reveal and focus the new tab in open LeapMux windows |
-| `--no-focus` | keep the new tab in the background without focusing it |
+| `--focus` | show the new tab in the open LeapMux windows (default: on in an interactive terminal, off in an agent tab, in CI, and in a script; $LEAPMUX_FOCUS_NEW overrides this) |
+| `--no-focus` | keep the new tab in the background |
 
-_Common: `--exit`, `--text`, `--regex`, `--change`, `--scrollback`, `--timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--exit`, `--text`, `--regex`, `--change`, `--timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 # Open a terminal beside this tab and keep its id.
@@ -167,9 +168,11 @@ leapmux terminal send 4cbb3f34 --file keys.bin
 
 Run a command in a terminal: send the command line and press Enter, in one request, so no other input can arrive between them. The command is the second argument, "-" to read it from stdin, or `--file`. The line endings at its end are dropped, because the command presses Enter itself.
 
-The command line arrives as a paste, as "terminal send `--paste`" sends it. A line editor that enabled bracketed paste therefore inserts it as it is: an abbreviation, an automatic closing bracket or a vi key binding cannot change it. A program without bracketed paste reads it as typed text. To type the command key by key in any case, run "terminal send &lt;terminal&gt; &lt;command&gt; `--key` enter".
+The command line arrives as a paste, as `terminal send --paste` sends it. A line editor that enabled bracketed paste therefore inserts it as it is: an abbreviation, an automatic closing bracket or a vi key binding cannot change it. A program without bracketed paste reads it as typed text. To type the command key by key in any case, run "terminal send &lt;terminal&gt; &lt;command&gt; `--key` enter".
 
 By default the command returns as soon as the input is written. Pass `--wait` with `--exit`, `--text`, `--regex`, or `--change` to wait until that condition holds, or read output later with "terminal read".
+
+`--text` and `--regex` look only at the output that follows the command line. The text that the terminal showed before does not count, and the command line does not count either, although the terminal shows it. You can therefore end each command with the same marker, such as "; echo DONE". When another program still runs in the terminal, its output counts too. The same applies to a program that draws an old text again, such as a full-screen program after a resize.
 
 _Mutates state._
 
@@ -188,7 +191,7 @@ leapmux terminal run <terminal> [command] [flags]
 | `--wait` | wait after running until `--exit`, `--text`, `--regex`, or `--change` holds |
 | `--after-offset int` | with `--change`, return immediately if screen_end_offset already exceeds this byte offset |
 
-_Common: `<terminal>`, `--exit`, `--text`, `--regex`, `--change`, `--scrollback`, `--timeout`, `--workspace` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `<terminal>`, `--exit`, `--text`, `--regex`, `--change`, `--timeout`, `--workspace` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux terminal run 4cbb3f34 'make test'
@@ -196,7 +199,7 @@ leapmux terminal run 4cbb3f34 'make test'
 # Run the command line that stdin holds.
 echo 'go test ./...' | leapmux terminal run 4cbb3f34 -
 
-# Run a command and wait for a sentinel line.
+# Run the tests, and wait for the line that the last command prints.
 leapmux terminal run 4cbb3f34 'make test; echo DONE' --wait --regex '^DONE$' --timeout 10m
 ```
 
@@ -244,7 +247,7 @@ Attach this terminal interactively to a LeapMux terminal over the encrypted Work
 
 Press Ctrl-] (ASCII 0x1d, or the key set by `--detach`) to detach cleanly without closing the remote shell.
 
-To open a new terminal on a Worker and attach immediately in one step, use "leapmux worker shell".
+To open a new terminal on a Worker and attach immediately in one step, use `leapmux worker shell`.
 
 _Does not support `-q` / `--quiet`._
 
@@ -295,17 +298,17 @@ Wait until a terminal meets one condition, then print what met it:
 - `--exit` waits until the shell of the terminal ends, and prints its exit code.
 - `--text` waits until a line of the terminal holds the text.
 - `--regex` waits until a line of the terminal matches the regular expression, in RE2 syntax.
-- `--change` waits until the visible screen text changes (event-driven over the live Worker output stream, with no polling), and prints the updated screen. Pass `--after-offset` with screen_end_offset from a prior "terminal read `--json`" or "terminal wait `--change` `--json`" to return immediately if the terminal already produced output since that offset.
+- `--change` waits until the visible screen text changes (event-driven over the live Worker output stream, with no polling), and prints the updated screen. Pass `--after-offset` with screen_end_offset from a prior `terminal read --json` or `terminal wait --change --json` to return immediately if the terminal already produced output since that offset.
 
 The CLI replays the output of the terminal through the emulator of "terminal read", so a line is the text that the terminal shows: an escape sequence, or a text that arrives in two parts, cannot break a match. The match is per line. A line that the terminal wraps at its width counts as one line, and it loses its trailing blanks, as "terminal read" prints it, so ^ and $ match at its ends. The command prints the line that matched. When several lines match at once, it prints the lowest one.
 
-The text that the screen shows when the wait begins counts, so a wait for a text that the terminal already shows ends at once. Each line that appears later counts too, even one that scrolls off the screen before the CLI reads it. The wait follows size changes and applies them in order after reconnect. Use `--scrollback` to include the retained history from before the wait. To wait for the output of a new command only, use the default screen scope and clear the screen first, or wait for a line that the command text does not show. In the second example, the echoed command line holds "echo DONE". The line of output matches '^DONE$'.
+The text that the screen shows when the wait begins counts, so a wait for a text that the terminal already shows ends at once. Each line that appears later counts too, even one that scrolls off the screen before the CLI reads it. The wait follows size changes and applies them in order after reconnect. Use `--scrollback` to include the retained history from before the wait. To wait for the output of a new command only, start the command with `terminal run --wait`, which skips the text from before the command.
 
 The command exits 0 when the condition holds. It exits 6 when the wait ended without it: `--timeout` passed, the shell ended before the terminal showed the text, or the shell failed to start. `--json` prints the status of the terminal in each case, and the exit code of the shell once it ended.
 
 `--exit` ends at once for a shell that ended before the wait began, and prints its exit code, which the Worker keeps. When the Worker holds no record of the code, because it was killed while the shell ran, the command prints no exit code, says so on stderr, and still exits 0. `--exit` refuses the terminal that runs the command, because its shell cannot end while the wait runs in it.
 
-"leapmux events `--kind` terminal" prints the bells, the titles, the notifications, the progress reports and the exits of terminals as they happen.
+`leapmux events --kind terminal` prints the bells, the titles, the notifications, the progress reports and the exits of terminals as they happen.
 
 ```text
 leapmux terminal wait <terminal> [flags]
@@ -314,15 +317,13 @@ leapmux terminal wait <terminal> [flags]
 | Flag | Description |
 |---|---|
 | `--after-offset int` | with `--change`, return immediately if screen_end_offset already exceeds this byte offset |
+| `--scrollback` | also search the retained scrollback from before the wait |
 
-_Common: `<terminal>`, `--exit`, `--text`, `--regex`, `--change`, `--scrollback`, `--timeout`, `--workspace` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `<terminal>`, `--exit`, `--text`, `--regex`, `--change`, `--timeout`, `--workspace` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 # Wait until the shell ends, and keep its exit code.
 CODE=$(leapmux terminal wait 4cbb3f34 --exit)
-
-# Run the tests, then wait for the line that the last command prints.
-leapmux terminal run 4cbb3f34 'make test; echo DONE' && leapmux terminal wait 4cbb3f34 --regex '^DONE$' --timeout 10m
 
 # Wait until a server reports that it listens, for 2 minutes at most.
 leapmux terminal wait 4cbb3f34 --text 'Listening on' --timeout 2m
@@ -349,7 +350,9 @@ leapmux terminal resize 4cbb3f34 120 40
 
 ### `leapmux terminal restart`
 
-Restart a terminal's shell.
+Start a new shell in a terminal whose shell exited. The tab keeps its place.
+
+A terminal whose shell still runs needs `--replace`. It stops that shell, which ends every program that runs in it, and starts a new one in the same tab.
 
 _Mutates state._
 
@@ -367,12 +370,14 @@ _Common: `<terminal>`, `--workspace` (see [common arguments and flags](#common-a
 
 ```sh
 leapmux terminal restart 4cbb3f34
+
+# Stop the running shell, and start a command in a new one.
 leapmux terminal restart 4cbb3f34 --replace --command 'npm run dev'
 ```
 
 ### `leapmux terminal shells`
 
-List the shells that a worker offers.
+List the shells that a Worker offers.
 
 ```text
 leapmux terminal shells [flags]
@@ -390,7 +395,7 @@ Show, hide, inspect, read, and drive the Quake terminal of a directory.
 
 #### `leapmux terminal quake open`
 
-Show the Quake terminal.
+Show the Quake terminal. The command acts in every open LeapMux window of your account that has a tab in the directory.
 
 _Mutates state._
 
@@ -402,12 +407,12 @@ _Common: `--dir`, `--worker` (see [common arguments and flags](#common-arguments
 
 ```sh
 leapmux terminal quake open
-leapmux terminal quake open --dir ~/src/app --worker name:build-box
+leapmux terminal quake open --dir '~/src/app' --worker name:build-box
 ```
 
 #### `leapmux terminal quake close`
 
-Hide the Quake terminal.
+Hide the Quake terminal. The command acts in every open LeapMux window of your account that has a tab in the directory.
 
 _Mutates state._
 
@@ -419,12 +424,12 @@ _Common: `--dir`, `--worker` (see [common arguments and flags](#common-arguments
 
 ```sh
 leapmux terminal quake close
-leapmux terminal quake close --dir ~/src/app --worker name:build-box
+leapmux terminal quake close --dir '~/src/app' --worker name:build-box
 ```
 
 #### `leapmux terminal quake toggle`
 
-Show the Quake terminal if it is hidden, and hide it otherwise.
+Show the Quake terminal if it is hidden, and hide it otherwise. The command acts in every open LeapMux window of your account that has a tab in the directory.
 
 _Mutates state._
 
@@ -436,7 +441,7 @@ _Common: `--dir`, `--worker` (see [common arguments and flags](#common-arguments
 
 ```sh
 leapmux terminal quake toggle
-leapmux terminal quake toggle --dir ~/src/app --worker name:build-box
+leapmux terminal quake toggle --dir '~/src/app' --worker name:build-box
 ```
 
 #### `leapmux terminal quake get`
@@ -449,13 +454,13 @@ leapmux terminal quake get [flags]
 
 | Flag | Description |
 |---|---|
-| `--dir string` | the directory whose Quake terminal to inspect (default: $LEAPMUX_CONTROL_WORKING_DIR) |
+| `--dir string` | the directory whose Quake terminal to inspect: an absolute path, or a path that starts with "~/", in quotes so that the Worker expands it (default: $LEAPMUX_CONTROL_WORKING_DIR) |
 
 _Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux terminal quake get
-leapmux terminal quake get --dir ~/src/app --worker name:build-box
+leapmux terminal quake get --dir '~/src/app' --worker name:build-box
 ```
 
 #### `leapmux terminal quake read`
@@ -474,7 +479,7 @@ leapmux terminal quake read [flags]
 | `--scrollback` | also print the lines above the screen |
 | `--raw` | print the retained bytes as they are, with their escape sequences |
 | `-f, --follow` | stream live output until Ctrl-C or shell exit |
-| `--dir string` | the directory whose Quake terminal to read (default: $LEAPMUX_CONTROL_WORKING_DIR) |
+| `--dir string` | the directory whose Quake terminal to read: an absolute path, or a path that starts with "~/", in quotes so that the Worker expands it (default: $LEAPMUX_CONTROL_WORKING_DIR) |
 
 _Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
@@ -500,13 +505,13 @@ leapmux terminal quake run [command] [flags]
 | Flag | Description |
 |---|---|
 | `--file string` | read the command line from this file ("-" reads stdin) |
-| `--dir string` | the directory whose Quake terminal to run in (default: $LEAPMUX_CONTROL_WORKING_DIR) |
+| `--dir string` | the directory whose Quake terminal to run in: an absolute path, or a path that starts with "~/", in quotes so that the Worker expands it (default: $LEAPMUX_CONTROL_WORKING_DIR) |
 
 _Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux terminal quake run 'go test ./...'
-leapmux terminal quake run 'make build' --dir ~/src/app --worker name:build-box
+leapmux terminal quake run 'make build' --dir '~/src/app' --worker name:build-box
 ```
 
 #### `leapmux terminal quake send`
@@ -528,7 +533,7 @@ leapmux terminal quake send [text] [flags]
 | `--file string` | read the bytes from this file ("-" reads stdin) |
 | `--key string` | press this key after the text, such as enter, ctrl-c or up; repeat it to press several keys in order (repeatable) |
 | `--paste` | send the text as a paste, between bracketed-paste markers when the program enabled them |
-| `--dir string` | the directory whose Quake terminal to type into (default: $LEAPMUX_CONTROL_WORKING_DIR) |
+| `--dir string` | the directory whose Quake terminal to type into: an absolute path, or a path that starts with "~/", in quotes so that the Worker expands it (default: $LEAPMUX_CONTROL_WORKING_DIR) |
 
 _Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
@@ -539,7 +544,15 @@ leapmux terminal quake send "ls -la" --key enter
 
 ### `leapmux terminal close`
 
-Close one or more terminal tabs and stop their shells. Closing a parent also closes all of its child tabs. Use `--worktree` keep to close a subtree. Push and discard apply to a single tab only. Discard deletes the worktree and its branch; pass `--force` with `--worktree` discard when the worktree has uncommitted changes, initialized submodules, nested checkouts, or uninspected filters. An owner can use `--layout-only` to remove a stale tab and detach its direct children after the Hub confirms that its Worker is deregistered.
+Close one or more terminal tabs and stop their shells. A close of a parent also closes every tab below it.
+
+The last tab of a worktree, or of a branch with work that exists nowhere else, needs a decision about the checkout. Without `--worktree`, the command refuses to close it.
+
+- keep: leave the files and the branch as they are. The close of a parent needs this value, and the close of several tabs takes no other one.
+- push: push the commits of the branch, and leave the files as they are. It does not commit your changes. To push them too, commit them first.
+- discard: delete the worktree and its branch. The command refuses a branch with commits that no other local branch, no tag, and no remote-tracking ref holds. It also refuses a worktree with uncommitted changes, an initialized submodule, a nested checkout, or a Git filter that the Worker could not inspect. `--force` deletes both also in these cases, and this work is lost. The result gives the commit ID that the branch had, and the command that restores the branch.
+
+`--layout-only` removes a tab whose Worker is deregistered, and detaches its direct children.
 
 _Aliases: `rm` · Mutates state._
 
@@ -549,8 +562,8 @@ leapmux terminal close <terminal>... [flags]
 
 | Flag | Description |
 |---|---|
-| `--worktree string` | choose what to do when the close reaches the last tab on a checkout. Use keep for child tabs (one of: keep, push, discard) |
-| `--force` | force worktree removal when discarding a dirty worktree or one with initialized submodules, nested checkouts, or uninspected filters |
+| `--worktree string` | what happens to the checkout when this is its last tab; a close that also closes child tabs needs keep; discard deletes the worktree and its branch (one of: keep, push, discard) |
+| `--force` | with `--worktree` discard, delete the worktree and its branch also when this loses uncommitted changes, or commits that no other ref holds |
 | `--layout-only` | remove one stale tab from the layout after its Worker is deregistered |
 | `--allow-busy` | close even if work is in progress or the Worker cannot verify the tab's activity |
 | `--allow-self` | close the tab even when it is this tab, which ends this command's own process |
@@ -600,3 +613,29 @@ leapmux terminal reveal 87a19d5f
 # Bring the tab that runs this command into view.
 leapmux terminal reveal self
 ```
+
+## Common arguments and flags
+
+Several commands on this page take these arguments and flags. The section of each command lists the ones that it takes.
+
+| Argument or flag | Description |
+|---|---|
+| `<terminal>` | A terminal id, a unique prefix of 4 or more characters of one, "id:&lt;id&gt;" for an id or id prefix, "title:&lt;title&gt;" or a bare case-insensitive title, or "self" for the terminal that runs this command. |
+| `--workspace string` | narrow target lookup to this workspace (an id, a prefix, "title:&lt;title&gt;" or "self") |
+| `--dir string` | the directory whose Quake terminal to act on: an absolute path, or a path that starts with "~/", in quotes so that the Worker expands it (default: $LEAPMUX_CONTROL_WORKING_DIR) |
+
+**Wait**
+
+| Argument or flag | Description |
+|---|---|
+| `--exit` | wait until the shell of the terminal ends, and print its exit code |
+| `--text string` | wait until a line of the terminal holds this text |
+| `--regex string` | wait until a line of the terminal matches this regular expression, in RE2 syntax |
+| `--change` | wait until the visible screen text changes, and print the updated screen |
+| `--timeout duration` | stop waiting after this long, such as 90s or 10m; 0 waits without a limit (default: 0s) |
+
+**Placement**
+
+| Argument or flag | Description |
+|---|---|
+| `--worker string` | Worker: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |

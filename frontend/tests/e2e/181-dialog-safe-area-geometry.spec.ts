@@ -45,14 +45,14 @@ import { openSettingsAt } from './helpers/ui'
  * On the phone band the control lives behind the workspaces drawer — always
  * open the drawer first (same as 180-dialog-mobile-scroll).
  *
- * "New workspace..." is an ITEM of the section header menu now, so every
+ * "New Workspace..." is an ITEM of the section header menu now, so every
  * branch opens the menu first. A closed `popover="auto"` is `display: none`,
  * which is why the availability probes read the TRIGGER.
  */
 async function openNewWorkspaceDialog(page: import('@playwright/test').Page) {
   const sectionMenu = page.locator('[data-testid="sidebar-section-menu-workspaces_in_progress"]:visible').first()
   const newWorkspaceItem = page.locator('[data-testid="sidebar-new-workspace"]:visible')
-  const toggle = page.getByRole('button', { name: 'Toggle workspaces' })
+  const toggle = page.getByRole('button', { name: 'Toggle Workspaces' })
   const phoneBand = (page.viewportSize()?.width ?? 0) < 640
 
   if (phoneBand) {
@@ -70,7 +70,7 @@ async function openNewWorkspaceDialog(page: import('@playwright/test').Page) {
     await newWorkspaceItem.click()
   }
 
-  await expect(page.getByRole('heading', { name: /New workspace/i, level: 2 })).toBeVisible()
+  await expect(page.getByRole('heading', { name: /New Workspace/, level: 2 })).toBeVisible()
   await expect(page.locator('dialog[open]').getByRole('button', { name: 'Close' })).toBeVisible()
 }
 

@@ -26,8 +26,8 @@ type ViewportSubscriber = (change: VisualViewportChange) => void
  * (FB19889436), `visualViewport.offsetTop` can stay positive while
  * `useVisualViewportInset` publishes a negative `--vv-shift` on
  * `document.documentElement` so `body` shifts upward. Top-layer
- * `position: fixed` overlays (`DropdownMenu`, `Tooltip`) and counter-translated
- * fixed overlays (`SelectionQuotePopover`) all share layout coordinates with
+ * `position: fixed` overlays (`DropdownMenu`, `Tooltip`,
+ * `SelectionQuotePopover`) all share layout coordinates with
  * `getBoundingClientRect()`, so honoring `--vv-shift` when set (and otherwise
  * `visualViewport.offsetTop`) keeps overlays aligned with anchors and inside
  * the visible band.

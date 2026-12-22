@@ -32,10 +32,10 @@ vi.mock('~/lib/systemInfo', async () => {
 
 /** Types a valid password pair into the gate. */
 function fillPassword(pw = 'correct-horse-battery-staple') {
-  fireEvent.input(screen.getByLabelText('New Password'), {
+  fireEvent.input(screen.getByLabelText('New password'), {
     target: { value: pw },
   })
-  fireEvent.input(screen.getByLabelText('Confirm Password'), {
+  fireEvent.input(screen.getByLabelText('Confirm password'), {
     target: { value: pw },
   })
 }
@@ -72,12 +72,12 @@ describe('PasswordSetupGate', () => {
     const submit = screen.getByRole('button', { name: 'Set Password' })
     expect(submit).toBeDisabled()
 
-    fireEvent.input(screen.getByLabelText('New Password'), {
+    fireEvent.input(screen.getByLabelText('New password'), {
       target: { value: 'correct-horse-battery-staple' },
     })
     expect(submit).toBeDisabled()
 
-    fireEvent.input(screen.getByLabelText('Confirm Password'), {
+    fireEvent.input(screen.getByLabelText('Confirm password'), {
       target: { value: 'something-else-entirely' },
     })
     expect(submit).toBeDisabled()
@@ -147,7 +147,7 @@ describe('PasswordSetupGate', () => {
     expect(screen.queryByText(/Failed to set the password/)).toBeNull()
     expect(screen.queryByText(/The password is set/)).toBeNull()
     // The gate can stay on screen, so the form must be usable again rather
-    // than stuck on "Setting...".
+    // than stuck on "Setting…".
     expect(screen.getByRole('button', { name: 'Set Password' })).toBeEnabled()
   })
 

@@ -217,10 +217,26 @@ func (a *Agent) applyRunEventLocked(ctx context.Context, run *openCodeRun, event
 		if err := run.observeSessionInfo(info); err != nil {
 			return err
 		}
+		if err := a.reconcileRunPermissionsLocked(ctx, run); err != nil {
+			return err
+		}
 		if run.parentID == "" {
 			a.sink.PersistSettingsRefresh(a.SettingsSnapshot().SurfacedOptions)
 		}
 		return nil
+	case contracts.OpenCodeNativeEventSessionPermissions:
+		var data struct {
+			Permissions []openCodePermissionRule `json:"permissions"`
+		}
+		if err := event.decodeData(&data); err != nil {
+			return err
+		}
+		// Another client can replace the list. A list without the rules of LeapMux
+		// would run changes that Ask Before Changes promises to ask about.
+		run.observePermissions(data.Permissions)
+		if err := a.reconcileRunPermissionsLocked(ctx, run); err != nil {
+			return err
+		}
 	case contracts.OpenCodeNativeEventPermissionAsked:
 		return a.controls.publishPermission(a.controlOwner(run), event.Data)
 	case "permission.replied":
@@ -256,12 +272,27 @@ func (a *Agent) applyRunEventLocked(ctx context.Context, run *openCodeRun, event
 		a.controls.retire("form", run.id, data.ID)
 		return nil
 	case contracts.OpenCodeNativeEventCompactionStarted:
+		var data struct {
+			Reason string `json:"reason"`
+		}
+		if err := event.decodeData(&data); err != nil {
+			return err
+		}
+		// A start is live state, and only the end becomes a stored row. A stored
+		// start would show the running compaction twice.
+		run.beginLiveCompaction(data.Reason)
 		run.setNativeActivity(true, true)
+		return nil
+	case contracts.OpenCodeNativeEventCompactionDelta:
+		// The text of the summary that OpenCode writes. The live state already
+		// says that the compaction runs.
+		return nil
 	case contracts.OpenCodeNativeEventCompactionEnded, contracts.OpenCodeNativeEventCompactionFailed:
 		run.mu.Lock()
 		active := run.active
 		run.mu.Unlock()
 		run.setNativeActivity(active, false)
+		run.endLiveCompaction()
 	case "session.deleted":
 		return a.retireRunLocked(run, agent.MessageCompletionInterrupted)
 	}
@@ -325,6 +356,7 @@ func (a *Agent) finishRunExecutionLocked(run *openCodeRun, id string, raw []byte
 	run.stepCredentials = nil
 	run.lastToolCount = run.tools.count
 	run.setNativeActivity(false, false)
+	run.endLiveCompaction()
 	a.Mu.Lock()
 	root := a.root
 	a.Mu.Unlock()
@@ -376,6 +408,7 @@ func (a *Agent) retireRunLocked(run *openCodeRun, completion agent.MessageComple
 		failures = errors.Join(failures, retained.failure(err))
 	}
 	providerkit.ResetSpansAndProgress(run.sink)
+	run.endLiveCompaction()
 	run.finishPendingSteers()
 	if run.childLease != nil && run.childLease.Cleanup != nil {
 		run.childLease.Cleanup()
@@ -402,6 +435,10 @@ func (a *Agent) refreshNativeCatalogLocked(ctx context.Context) error {
 		run.catalog = catalog
 		run.settingsVersion++
 		run.mu.Unlock()
+	}
+	// A changed rule of the configuration must reach the rules that repeat it.
+	if err := a.reconcileAllPermissionsLocked(ctx); err != nil {
+		return err
 	}
 	a.sink.PersistSettingsRefresh(a.SettingsSnapshot().SurfacedOptions)
 	return nil

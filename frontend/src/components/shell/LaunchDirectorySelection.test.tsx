@@ -104,7 +104,7 @@ it.each(['before', 'after'] as const)('keeps the exact current selection when an
   await waitFor(() => expect(list).toHaveBeenCalledWith('old', expect.anything()))
   setWorkerId('current')
   await waitFor(() => expect(findTreeRowByName('current ')).toBeTruthy())
-  const input = screen.getByPlaceholderText('Enter path...')
+  const input = screen.getByPlaceholderText('Enter path…')
   fireEvent.input(input, {
     target: { value: '/current ' },
   })
@@ -119,7 +119,7 @@ it.each(['before', 'after'] as const)('keeps the exact current selection when an
   const row = findTreeRowByName('.exact ')
   expect(row).toBeTruthy()
   fireEvent.click(row!)
-  await waitFor(() => expect(screen.getByPlaceholderText('Enter path...')).toHaveValue('/.exact '))
+  await waitFor(() => expect(screen.getByPlaceholderText('Enter path…')).toHaveValue('/.exact '))
   const confirm = () => fireEvent.click(screen.getByRole('button', { name: 'Use Folder' }))
   if (order === 'after') {
     confirm()
@@ -130,7 +130,7 @@ it.each(['before', 'after'] as const)('keeps the exact current selection when an
   await settle()
   expect(findTreeRowByName('old-only')).toBeUndefined()
   expect(findTreeRowByName('.exact ')).toBeTruthy()
-  expect(screen.getByPlaceholderText('Enter path...')).toHaveValue('/.exact ')
+  expect(screen.getByPlaceholderText('Enter path…')).toHaveValue('/.exact ')
   if (order === 'before')
     confirm()
   expect(binding.form.workingDir).toBe('/.exact ')

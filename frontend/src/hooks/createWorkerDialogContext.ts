@@ -283,7 +283,7 @@ export function createWorkerDialogContext(options: WorkerDialogContextOptions = 
       if (disposed || gen !== fetchGen)
         return false
       setLocalLoaded(true)
-      options.onError?.(formatErrorMessage(e, 'Failed to load workers'))
+      options.onError?.(formatErrorMessage(e, 'Failed to load Workers'))
       return false
     }
   }

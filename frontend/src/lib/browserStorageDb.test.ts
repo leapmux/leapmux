@@ -2465,7 +2465,7 @@ describe('the pin gateway', () => {
       },
       expectRevision: before.removalRevision + 1,
       expectPin: null,
-    })).rejects.toThrow(/revision changed/)
+    })).rejects.toThrow(/trusted Worker keys changed/)
     expect(await readKeyPinState()).toEqual(before)
   })
 

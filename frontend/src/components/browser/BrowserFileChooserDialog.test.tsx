@@ -135,7 +135,7 @@ describe('BrowserFileChooserDialog', () => {
 
   it('asks for a file, with no types, for a chooser that takes one of any type', () => {
     renderDialog({ multiple: false, accept: '' }, '')
-    expect(screen.getByTestId('browser-file-chooser')).toHaveTextContent('Upload to the page')
+    expect(screen.getByTestId('browser-file-chooser')).toHaveTextContent('Upload to the Page')
     expect(screen.getByTestId('browser-file-chooser-request')).toHaveTextContent('The page asks for a file.')
     expect(screen.getByTestId('browser-file-chooser-choose')).toHaveTextContent('Choose a File…')
   })

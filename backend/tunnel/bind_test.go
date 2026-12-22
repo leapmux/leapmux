@@ -6,6 +6,7 @@ import (
 	"os"
 	"testing"
 
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -36,7 +37,7 @@ type bindAddrConformanceFixture struct {
 // ("testdata") but both languages can read is exactly the point.
 func loadBindAddrConformance(t *testing.T) bindAddrConformanceFixture {
 	t.Helper()
-	const path = "../../testdata/tunnel_bind_addr_conformance.json"
+	path := testutil.RepoPath(t, "testdata", "tunnel_bind_addr_conformance.json")
 	raw, err := os.ReadFile(path)
 	require.NoError(t, err, "the conformance fixture is shared with frontend/src/lib/ipAddress.test.ts")
 

@@ -1,17 +1,19 @@
 ---
-title: "Getting Started"
-description: "New to LeapMux? Learn what it does, install it, run your first parallel agent session, and choose a deployment topology."
+title: "Get Started"
+description: "New to LeapMux? See what it does, run two coding agents in about five minutes, and then choose the setup that fits your machines or your team."
 type: docs
 weight: 1
 sidebar:
   open: true
 ---
 
-Follow these four chapters in order to learn what LeapMux does, install it, run your first parallel coding-agent session, and choose a deployment topology.
+These pages take you from nothing to your first two agents, and then to the setup that you keep. The fastest way in is the [Quick Start](/docs/getting-started/quick-start/).
 
 {{< cards >}}
-  {{< card link="/docs/getting-started/introduction/" title="Introduction" icon="book-open" subtitle="What LeapMux does, when to use it, and which path fits your setup." >}}
-  {{< card link="/docs/getting-started/installation/" title="Installation" icon="download" subtitle="Desktop app, standalone binaries, Docker images, and building from source." >}}
-  {{< card link="/docs/getting-started/quick-start/" title="Quick Start" icon="sparkles" subtitle="Launch LeapMux and run your first parallel agent session in under five minutes." >}}
-  {{< card link="/docs/getting-started/concepts/" title="Concepts & Topologies" icon="template" subtitle="Topology decision tree, deployment modes, Hub, Worker, Frontend, encryption, and persistence." >}}
+  {{< card link="/docs/getting-started/introduction/" title="What LeapMux Is" icon="book-open" subtitle="What you get, what it is not, and what you need." >}}
+  {{< card link="/docs/getting-started/quick-start/" title="Quick Start" icon="sparkles" subtitle="Run two agents side by side in about five minutes." >}}
+  {{< card link="/docs/getting-started/installation/" title="Install LeapMux" icon="download" subtitle="Every package for macOS, Windows, and Linux. Update and remove." >}}
+  {{< card link="/docs/getting-started/how-it-works/" title="How LeapMux Works" icon="template" subtitle="The parts of LeapMux, and the few words that the docs use." >}}
+  {{< card link="/docs/getting-started/choose-a-setup/" title="Choose a Setup" icon="server" subtitle="One computer, more machines, or a team." >}}
+  {{< card link="/docs/getting-started/migrating/" title="Move from tmux or Another Tool" icon="switch-horizontal" subtitle="Your daily tasks, and how to do them in LeapMux." >}}
 {{< /cards >}}

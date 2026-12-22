@@ -875,7 +875,7 @@ export function useMarkdownHtmlBehaviors(opts: MarkdownHtmlBehaviorsOptions): Ma
         <linkTooltip.Popover />
         <Show when={localLinks?.canOpenChild && isInteractive() && hasLocalMarkup()}>
           <DropdownMenu
-            aria-label="Local file actions"
+            aria-label="Local File Actions"
             open={() => Boolean(childMenu())}
             anchorRef={() => childMenu()?.target}
             onToggle={(open) => {
@@ -893,7 +893,7 @@ export function useMarkdownHtmlBehaviors(opts: MarkdownHtmlBehaviorsOptions): Ma
                   localLinks?.onActivate(selected.rawHref, 'child')
               }}
             >
-              Open as child…
+              Open as Child Tab…
             </button>
           </DropdownMenu>
         </Show>

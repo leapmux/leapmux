@@ -276,7 +276,7 @@ func dirtyCloseReasonsFromReview(review *leapmuxv1.InspectTabsCloseResponse) ([]
 			continue
 		}
 		parts := dirtyStateParts(checkout.GetGitState())
-		forceReasons := extraWorktreeForceReasons(checkout.GetGitState(), checkout.GetWorktreeRemovalVerdict().GetForceRequired().GetReasons())
+		forceReasons := extraWorktreeForceReasons(checkout.GetGitState(), keptWorktreeForceReasons(checkout.GetWorktreeRemovalVerdict().GetForceRequired()))
 		if len(parts) > 0 || len(forceReasons) > 0 {
 			var tabID string
 			if tabs := checkout.GetTabs(); len(tabs) > 0 {
@@ -340,6 +340,17 @@ func unavailableCommitComparisonDetail(failure leapmuxv1.GitCommitComparisonFail
 	default:
 		return "commit comparison unavailable"
 	}
+}
+
+// keptWorktreeForceReasons returns the force-removal reasons that also matter
+// to a close that keeps the worktree. Such a close deletes no commit, so the
+// commits that a removal loses must not stop it.
+func keptWorktreeForceReasons(force *leapmuxv1.WorktreeRemovalForceReasons) []string {
+	loss := force.GetCommitLoss()
+	if loss == nil {
+		return force.GetReasons()
+	}
+	return slices.DeleteFunc(slices.Clone(force.GetReasons()), func(reason string) bool { return reason == loss.GetReason() })
 }
 
 // extraWorktreeForceReasons returns non-empty force-removal reasons that are

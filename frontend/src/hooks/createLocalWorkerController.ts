@@ -18,7 +18,7 @@ export interface LocalWorkerStatusInfo {
 export function formatLocalWorkerStatus(status: LocalWorkerStatus | null): LocalWorkerStatusInfo {
   if (!status) {
     return {
-      label: 'Checking status...',
+      label: 'Checking status…',
       tone: 'warning',
       spinning: true,
       statusToken: 'loading',
@@ -34,21 +34,21 @@ export function formatLocalWorkerStatus(status: LocalWorkerStatus | null): Local
       }
     case 'starting':
       return {
-        label: 'Starting...',
+        label: 'Starting…',
         tone: 'warning',
         spinning: true,
         statusToken: 'starting',
       }
     case 'reconnecting':
       return {
-        label: 'Reconnecting...',
+        label: 'Reconnecting…',
         tone: 'warning',
         spinning: false,
         statusToken: 'reconnecting',
       }
     case 'stopping':
       return {
-        label: 'Stopping...',
+        label: 'Stopping…',
         tone: 'warning',
         spinning: true,
         statusToken: 'stopping',

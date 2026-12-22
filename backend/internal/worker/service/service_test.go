@@ -476,7 +476,7 @@ func TestNew_CarriesEveryConfigField(t *testing.T) {
 		AgentStartupTimeout:   11 * time.Second,
 		APITimeout:            7 * time.Second,
 		UseLoginShell:         true,
-		WakeLock:              wakelock.NewActivityTracker(),
+		WakeLock:              wakelock.NewActivityTracker(quartz.NewReal()),
 		MaxMessageSize:        32 << 20,
 		Clock:                 quartz.NewReal(),
 		ShutdownDeadline:      drain.NewDeadline(quartz.NewReal(), time.Minute),

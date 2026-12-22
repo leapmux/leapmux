@@ -19,5 +19,5 @@ grokTest('queues one retry after the weekly reset and clears it on early recover
   await sendNativeAnswer(native, 'Retry after the limit clears.', 'WEEKLY-RECOVERED')
   await expectRetrySettled(native, agent.id, 2)
   const card = await openAgentInfoCard(native.page)
-  await expect(card).not.toContainText('7-Day Rate Limit')
+  await expect(card).not.toContainText('7-day rate limit')
 })

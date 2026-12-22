@@ -106,7 +106,7 @@ describe('WorkspaceSectionMenu', () => {
 
   it('labels the trigger after its section, so it is not an unnamed button', () => {
     renderMenu()
-    expect(screen.getByTestId(triggerId(IN_PROGRESS))).toHaveAccessibleName('Workspaces actions')
+    expect(screen.getByTestId(triggerId(IN_PROGRESS))).toHaveAccessibleName('Workspaces Actions')
   })
 
   it('offers creation and view commands, in that order', () => {
@@ -143,7 +143,7 @@ describe('WorkspaceSectionMenu', () => {
     expect(screen.getByTestId('sidebar-filter-workspaces')).toHaveAttribute('aria-checked', 'true')
   })
 
-  describe('the Sort by submenu', () => {
+  describe('the Sort By submenu', () => {
     it('mounts its items only once it is opened', () => {
       // `DropdownMenu` renders children eagerly and the parent's keyboard
       // navigation queries the whole subtree, so a closed submenu's items would
@@ -192,7 +192,7 @@ describe('WorkspaceSectionMenu', () => {
     })
   })
 
-  it('offers Locate active workspace only while this section holds it', () => {
+  it('offers Locate Active Workspace only while this section holds it', () => {
     renderMenu({
       hasActiveWorkspace: () => true,
     })
@@ -200,7 +200,7 @@ describe('WorkspaceSectionMenu', () => {
     expect(inProgressItems()).toContain('Locate Active Workspace')
   })
 
-  it('disables Collapse all and Expand all for an empty section', () => {
+  it('disables Collapse All and Expand all for an empty section', () => {
     renderMenu({
       getWorkspaceIds: () => [],
     })
@@ -226,16 +226,16 @@ describe('WorkspaceSectionMenu', () => {
         repoGitStore: store,
       })
 
-      expect(screen.queryByText('New Workspace in')).not.toBeInTheDocument()
+      expect(screen.queryByText('New Workspace In')).not.toBeInTheDocument()
 
       openMenu()
-      expect(screen.getByText('New Workspace in')).toBeInTheDocument()
+      expect(screen.getByText('New Workspace In')).toBeInTheDocument()
     })
 
     it('renders neither the group nor its header when there is no repository', () => {
       renderMenu()
       openMenu()
-      expect(screen.queryByText('New Workspace in')).not.toBeInTheDocument()
+      expect(screen.queryByText('New Workspace In')).not.toBeInTheDocument()
     })
 
     it('limits suggestions to eight checkouts', () => {
@@ -271,7 +271,7 @@ describe('WorkspaceSectionMenu', () => {
       })
     })
 
-    it('reports a bare directory start point for the plain New workspace item', () => {
+    it('reports a bare directory start point for the plain New Workspace item', () => {
       const onNewWorkspace = vi.fn()
       renderMenu({ onNewWorkspace })
       openMenu()
@@ -329,7 +329,7 @@ describe('WorkspaceSectionMenu', () => {
       })
       openMenu()
 
-      expect(screen.queryByText('New Workspace in')).not.toBeInTheDocument()
+      expect(screen.queryByText('New Workspace In')).not.toBeInTheDocument()
     })
   })
 
@@ -348,7 +348,7 @@ describe('WorkspaceSectionMenu', () => {
 
       const items = itemsOf('sidebar-section-menu-workspaces_archived-popover')
       expect(items).not.toContain('New Workspace…')
-      expect(screen.queryByText('New Workspace in')).not.toBeInTheDocument()
+      expect(screen.queryByText('New Workspace In')).not.toBeInTheDocument()
       // And the In-progress-only test id stays off it, or every Playwright
       // lookup for it fails strict mode.
       expect(screen.queryByTestId('sidebar-new-workspace')).not.toBeInTheDocument()
@@ -384,7 +384,7 @@ describe('WorkspaceSectionMenu', () => {
     // The gate reads the UNFILTERED archive, not the rows on screen. Reading
     // the filtered list hid an archive full of workspaces behind a filter that
     // matched none of them -- and, the other way round, offered an
-    // irreversible "Empty archive..." for fifty while the user could see one.
+    // irreversible "Empty Archive..." for fifty while the user could see one.
     it('keeps the bulk operations while a filter hides every row', () => {
       renderMenu({
         section: ARCHIVED,

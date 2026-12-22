@@ -13,6 +13,11 @@
 (function () {
   "use strict";
 
+  // The texts of the page's language, which custom/head-end.html writes. English pages have none.
+  function text(english) {
+    return (window.__lmText && window.__lmText[english]) || english;
+  }
+
   function siteLocale() {
     return document.documentElement.lang || undefined;
   }
@@ -22,7 +27,7 @@
   function relativePhrase(then, locale) {
     var seconds = Math.round((Date.now() - then.getTime()) / 1000);
     var abs = Math.abs(seconds);
-    if (abs < 5) return "just now";
+    if (abs < 5) return text("just now");
 
     var rtf = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
     // RelativeTimeFormat treats negative values as the past, so negate seconds
@@ -41,7 +46,7 @@
     var then = new Date(iso);
     if (isNaN(then.getTime())) return;
     var locale = siteLocale();
-    el.textContent = "Generated " + relativePhrase(then, locale);
+    el.textContent = text("Generated {when}").replace("{when}", relativePhrase(then, locale));
     el.title = then.toLocaleString(locale);
   }
 

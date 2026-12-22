@@ -13,11 +13,15 @@ import (
 	"github.com/spf13/pflag"
 )
 
-// UnitSyntax describes the spellings ParseDuration accepts. Put it in the help
-// text of every duration flag, after a semicolon, so the CLI states the syntax
-// once per flag and the operator never has to find this package. It is a
-// clause, not a sentence, so the help can append its own notes after it.
+// UnitSyntax describes every spelling that ParseDuration accepts. The error for
+// a value that does not parse states it.
 const UnitSyntax = "takes ns, us, ms, s, m, h, d or w as a suffix; a bare number is seconds"
+
+// FlagExample shows how to write a duration. Put it in the help text of every
+// duration flag, after a comma. One command can list 20 duration flags, so the
+// help gives short examples, and the error for a wrong value states the full
+// UnitSyntax.
+const FlagExample = "such as 30s, 5m, or 1d"
 
 // extendedUnits holds the two units that time.ParseDuration does not know.
 // Everything else goes to the standard parser unchanged, so a duration this

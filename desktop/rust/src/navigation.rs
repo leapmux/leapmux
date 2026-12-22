@@ -60,7 +60,11 @@ pub(crate) fn plugin<R: tauri::Runtime>() -> tauri::plugin::TauriPlugin<R> {
                 .and_then(|origin| Url::parse(&origin).ok());
             let allowed = is_app_url(url, app_origin.as_ref(), dev_url.as_ref());
             if !allowed {
-                crate::shell_log!("refusing navigation to {url}");
+                // The origin alone: the rest of a URL can contain a sign-in code.
+                crate::shell_log!(
+                    "refusing navigation to {}",
+                    url.origin().ascii_serialization()
+                );
             }
             allowed
         })

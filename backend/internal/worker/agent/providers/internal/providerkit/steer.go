@@ -10,18 +10,6 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent"
 )
 
-// TextOnlySteer refuses the attachments that remain of a steer after
-// PlanSteerImages took its images, for a provider whose native steer route
-// carries text alone. Kiro and Dirac share it. The worker keeps the input
-// queued with its attachments for the next turn.
-func TextOnlySteer(agentName string, attachments []agent.ClassifiedAttachment) error {
-	if len(attachments) > 0 {
-		return fmt.Errorf("%w: %s cannot steer with %q. The attachment goes in the next turn",
-			agent.ErrSteeringUnsupported, agentName, attachments[0].Filename)
-	}
-	return nil
-}
-
 // A provider whose native steer route takes no image writes each image of a
 // steer to a new file under uploads/steer-images/ in the LeapMux directory,
 // and the steer text states the path of each file. The agent then reads the

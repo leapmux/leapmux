@@ -1,0 +1,14 @@
+{{- /*
+  Returns one heading of the page of an agent as Markdown. Its anchor comes from
+  the English text, so that a link to the heading works in each language.
+
+  Params (dict):
+    level:  the number signs, such as "##"
+    text:   the English text (see t.html)
+    values: the values of its placeholders
+*/ -}}
+{{- $english := .text -}}
+{{- range $name, $value := .values -}}
+  {{- $english = replace $english (printf "{%s}" $name) (string $value) -}}
+{{- end -}}
+{{- return printf "%s %s {#%s}" .level (partial "t.html" (dict "text" .text "values" .values)) (anchorize $english) -}}

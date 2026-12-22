@@ -11,7 +11,7 @@ export const BrowserCeremonyWaiting: Component<{
   onCancel?: () => void | Promise<void>
 }> = props => (
   <>
-    <p class={props.descriptionClass}>Waiting for your browser...</p>
+    <p class={props.descriptionClass}>Waiting for your browser…</p>
     <div class={ceremonyPage.waitingActions}>
       <button
         type="button"

@@ -56,7 +56,22 @@ describe('buildManifest determinism', () => {
       'repository',
       'default_channel',
       'channels',
+      'releases',
     ])
+  })
+
+  it('lists every release of a channel, newest first, so that the installer can install an old one', () => {
+    const older = githubRelease({ tag: 'prerelease-20261128-120000', version: '0.0.1-dev', publishedAt: '2026-11-28T12:00:00Z' })
+    const draft = githubRelease({ tag: 'v9.9.9', version: '9.9.9', draft: true })
+    const manifest = buildManifest([older, draft, STABLE, PRERELEASE])
+    expect(manifest.releases.map(release => release.tag)).toEqual(['v1.2.3', 'prerelease-20261129-005600', 'prerelease-20261128-120000'])
+    expect(manifest.releases[2].assets['cli-linux-amd64-tar'].url).toContain('/prerelease-20261128-120000/')
+  })
+
+  it('leaves out an old release that lacks a file, and still offers the others', () => {
+    const broken = githubRelease({ tag: 'prerelease-20261128-120000', version: '0.0.1-dev', publishedAt: '2026-11-28T12:00:00Z' })
+    broken.assets.pop()
+    expect(buildManifest([broken, PRERELEASE]).releases.map(release => release.tag)).toEqual(['prerelease-20261129-005600'])
   })
 })
 

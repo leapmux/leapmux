@@ -67,9 +67,9 @@ interface FakeApp {
   frameSeqs: Map<string, Array<string | null>>
   /** The box of every viewport on the host page, or null for a viewport that is not laid out. */
   viewportBox: { x: number, y: number, width: number, height: number } | null
-  /** Whether each pane's picker runs, as its Select element button states in `aria-pressed`. */
+  /** Whether each pane's picker runs, as its Select Element button states in `aria-pressed`. */
   pickers: Map<string, boolean>
-  /** Whether a click on Select element starts the picker. */
+  /** Whether a click on Select Element starts the picker. */
   startsPicker: boolean
   /** Whether a mouse click while a picker runs makes a pick, whose popover then shows. */
   picks: boolean
@@ -820,7 +820,7 @@ describe('browserElementText', () => {
 })
 
 describe('startElementPicker', () => {
-  it('presses Select element, and waits until the picker runs', async () => {
+  it('presses Select Element, and waits until the picker runs', async () => {
     const app = fakeApp()
 
     await startElementPicker(fakePage(app), 'tab-1')

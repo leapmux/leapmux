@@ -1,6 +1,6 @@
 /// <reference types="vitest/globals" />
 import type { LastTabCloseChoice, LastTabConfirmState } from './LastTabCloseDialog'
-import type { InspectLastTabCloseResponse } from '~/generated/proto/leapmux/v1/git_pb'
+import type { CommitLoss, InspectLastTabCloseResponse } from '~/generated/proto/leapmux/v1/git_pb'
 import type { BranchGitFixture } from '~/test-support/gitBranchFixtures'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
@@ -12,7 +12,7 @@ import { LastTabCloseTarget, PushBranchResponseSchema } from '~/generated/proto/
 import { TerminalProcessSchema } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { deferred } from '~/test-support/async'
-import { makeWorktreeRemovalVerdict, splitBranchGitFixture } from '~/test-support/gitBranchFixtures'
+import { makeCommitLoss, makeWorktreeRemovalVerdict, splitBranchGitFixture } from '~/test-support/gitBranchFixtures'
 import { reasonOf } from '~/test-support/tooltipReason'
 import { LastTabCloseDialog } from './LastTabCloseDialog'
 
@@ -41,6 +41,7 @@ vi.mock('~/stores/workerInfo.store', () => ({
 function makeState(overrides: Partial<LastTabConfirmState> & BranchGitFixture & {
   worktreeRemovalBlockedReason?: string
   worktreeRemovalForceReasons?: string[]
+  commitLoss?: CommitLoss
 } = {}): LastTabConfirmState {
   const {
     gitState: defaultGitState,
@@ -48,11 +49,12 @@ function makeState(overrides: Partial<LastTabConfirmState> & BranchGitFixture & 
       gitState,
       worktreeRemovalBlockedReason,
       worktreeRemovalForceReasons,
+      commitLoss,
       worktreeRemovalVerdict,
       ...rest
     },
   } = splitBranchGitFixture(overrides)
-  const verdict = worktreeRemovalVerdict ?? makeWorktreeRemovalVerdict(worktreeRemovalBlockedReason, worktreeRemovalForceReasons)
+  const verdict = worktreeRemovalVerdict ?? makeWorktreeRemovalVerdict(worktreeRemovalBlockedReason, worktreeRemovalForceReasons, commitLoss)
   return {
     $typeName: 'leapmux.v1.InspectLastTabCloseResponse',
     target: LastTabCloseTarget.BRANCH,
@@ -154,7 +156,7 @@ describe('LastTabCloseDialog', () => {
     expect(state.resolve).toHaveBeenCalledExactlyOnceWith({ kind: 'cancel' })
   })
 
-  it('renders the worktree variant with its directory and a Delete worktree button', () => {
+  it('renders the worktree variant with its directory and a Delete Worktree button', () => {
     renderDialog(makeState({
       target: LastTabCloseTarget.WORKTREE,
       worktreePath: '/tmp/wt',
@@ -214,14 +216,15 @@ describe('LastTabCloseDialog', () => {
     expect(screen.queryByText(/last non-worktree tab/)).toBeNull()
   })
 
-  it('states that Delete worktree also deletes the branch on a worktree prompt', () => {
+  it('states that Delete Worktree also deletes the branch on a worktree prompt', () => {
     renderDialog(makeState({
       target: LastTabCloseTarget.WORKTREE,
       worktreePath: '/tmp/wt',
       branchName: 'wt-branch',
     }))
     expect(screen.getByTestId('last-tab-delete-consequence').textContent)
-      .toBe('Delete worktree removes this directory and its branch. Commits that no other branch or remote holds are lost.')
+      .toBe('Delete Worktree removes this directory and its branch.')
+    expect(screen.queryByTestId('force-delete-warning')).toBeNull()
   })
 
   it('states no deletion consequence on a branch prompt', () => {
@@ -749,6 +752,88 @@ describe('LastTabCloseDialog', () => {
     expect(onDismiss).toHaveBeenCalled()
   })
 
+  it.each([
+    {
+      reasons: [],
+      label: 'Force delete worktree and lose the commits that nothing else holds',
+    },
+    {
+      reasons: ['The worktree has uncommitted or untracked changes'],
+      label: 'Force delete worktree, discard uncommitted or uninspected contents, and lose the commits that nothing else holds',
+    },
+  ])('requires the checkbox "$label" to lose commits, and sends the reviewed loss', ({ reasons, label }) => {
+    const resolve = vi.fn<(c: LastTabCloseChoice) => void>()
+    const loss = makeCommitLoss(2, 'feature')
+    renderDialog(makeState({
+      target: LastTabCloseTarget.WORKTREE,
+      worktreePath: '/tmp/wt',
+      headCommit: 'c9',
+      unpushedCommitCount: 5,
+      worktreeRemovalForceReasons: reasons,
+      commitLoss: loss,
+      resolve,
+    }))
+
+    // One statement about the commits: the reason, without the push count and
+    // without a second sentence about lost commits.
+    expect(screen.getByText('Branch "feature" has 2 commits that no other branch, tag, or remote holds')).toBeInTheDocument()
+    expect(screen.queryByText(/not pushed/)).toBeNull()
+    expect(screen.getByTestId('last-tab-delete-consequence')).not.toHaveTextContent(/lost/)
+
+    const forceBtn = screen.getByRole('button', { name: 'Force Delete Worktree' })
+    expect(forceBtn).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Close Anyway' })).toBeEnabled()
+    fireEvent.click(screen.getByRole('checkbox', { name: label }))
+    fireEvent.click(forceBtn)
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm Force Delete?' }))
+
+    expect(resolve).toHaveBeenCalledExactlyOnceWith({
+      kind: 'schedule-delete',
+      expectedHeadCommit: 'c9',
+      force: true,
+      reviewedForceReasons: [...reasons, loss.reason],
+    })
+  })
+
+  it('closes without the checkbox when the worktree and its commits stay', () => {
+    const resolve = vi.fn<(c: LastTabCloseChoice) => void>()
+    renderDialog(makeState({
+      target: LastTabCloseTarget.WORKTREE,
+      worktreePath: '/tmp/wt',
+      commitLoss: makeCommitLoss(1),
+      resolve,
+    }))
+    fireEvent.click(screen.getByRole('button', { name: 'Close Anyway' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm?' }))
+    expect(resolve).toHaveBeenCalledExactlyOnceWith({ kind: 'close-anyway' })
+  })
+
+  it('requires the checkbox for commits that the Worker could not count, and keeps the push count', () => {
+    renderDialog(makeState({
+      target: LastTabCloseTarget.WORKTREE,
+      worktreePath: '/tmp/wt',
+      unpushedCommitCount: 5,
+      commitLoss: makeCommitLoss(0),
+    }))
+    expect(screen.getByText(/^The Worker could not check whether another branch/)).toBeInTheDocument()
+    expect(screen.getByText(/5 commits/)).toHaveTextContent('5 commits not pushed.')
+    expect(screen.getByRole('button', { name: 'Force Delete Worktree' })).toBeDisabled()
+  })
+
+  it('needs no checkbox after a push puts the commits on a remote', () => {
+    const worktree = { target: LastTabCloseTarget.WORKTREE, worktreePath: '/tmp/wt', headCommit: 'c1' }
+    const [state, setState] = createSignal(makeState({
+      ...worktree,
+      commitLoss: makeCommitLoss(1),
+    }))
+    render(() => <LastTabCloseDialog state={state()} onDismiss={vi.fn()} />)
+    expect(screen.getByRole('checkbox')).toBeInTheDocument()
+
+    setState(makeState(worktree))
+    expect(screen.queryByRole('checkbox')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Delete Worktree' })).toBeEnabled()
+  })
+
   it('renders no force checkbox when a hard block is present', () => {
     renderDialog(makeState({
       target: LastTabCloseTarget.WORKTREE,
@@ -788,7 +873,7 @@ describe('LastTabCloseDialog', () => {
       upstreamExists: true,
       worktreeRemovalForceReasons: ['Initialized submodule "vendor/lib" (its contents were not inspected)'],
     }))
-    expect(screen.getByTestId('worktree-force-warning')).toBeInTheDocument()
+    expect(screen.getByTestId('force-delete-warning')).toBeInTheDocument()
     expect(screen.queryByText('No uncommitted changes or commits ahead of the upstream.')).toBeNull()
   })
 

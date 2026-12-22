@@ -543,14 +543,14 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
     if (connectCompleted())
       return 'Connected'
     if (sshConnect.waitingHubOnline())
-      return 'Waiting for remote Worker to come online...'
+      return 'Waiting for remote Worker to come online…'
     const connecting = sshConnect.connectingHost()
     if (connecting) {
       const state = sshKeyLifecycle.stateOf(connecting.gatewayWorkerId, connecting.hostId)
       if (state === 'verifying')
-        return 'Verifying remote Worker registration...'
+        return 'Verifying remote Worker registration…'
       if (state === 'retrying')
-        return 'Retrying SSH connection...'
+        return 'Retrying SSH connection…'
     }
     return formatSshProgress(liveHost())
   })
@@ -674,8 +674,8 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
           catch (renameErr) {
             if (!disposed) {
               showWarnToast(
-                'SSH host saved, but worker rename failed',
-                formatErrorMessage(renameErr, 'Could not rename remote worker.'),
+                'SSH host saved, but the Worker kept its old name',
+                formatErrorMessage(renameErr, 'Could not rename the remote Worker.'),
               )
             }
           }
@@ -795,8 +795,8 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
   })))
 
   const title = () => (isEdit()
-    ? 'Edit SSH host'
-    : 'Connect SSH host')
+    ? 'Edit SSH Host'
+    : 'Connect SSH Host')
 
   return (
     <>
@@ -966,7 +966,7 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
                     <RefreshButton
                       onClick={regenerateDisplayName}
                       disabled={saving() || isConnecting()}
-                      title="Generate random name"
+                      title="Generate Random Name"
                       data-testid="ssh-host-display-name-regenerate"
                     />
                   )}

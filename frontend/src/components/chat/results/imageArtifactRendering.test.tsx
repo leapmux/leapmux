@@ -119,7 +119,7 @@ describe('ArtifactImageResultView', () => {
         }}
       />
     ))
-    expect(screen.getByRole('button', { name: 'Open image' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Open Image' })).toBeVisible()
     setSaved(create(DiscoveredArtifactRevisionSchema, {
       blockLocator: 'image:v1:2',
       result: {
@@ -135,7 +135,7 @@ describe('ArtifactImageResultView', () => {
         },
       },
     }))
-    expect(screen.queryByRole('button', { name: 'Open image' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Open Image' })).toBeNull()
     expect(screen.getByRole('button', { name: 'Open in Tab' })).toBeVisible()
   })
 

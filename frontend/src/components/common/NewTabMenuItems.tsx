@@ -163,8 +163,8 @@ export const NewTabMenuItems: Component<NewTabMenuItemsProps> = (props) => {
                 that `<Tooltip>` publishes for a disabled control. */}
             {provider => (
               <Tooltip
-                ariaLabel={`New ${agentProviderLabel(provider)} agent`}
-                text={props.disabledReason ?? `New ${agentProviderLabel(provider)} agent`}
+                ariaLabel={`New ${agentProviderLabel(provider)} Agent`}
+                text={props.disabledReason ?? `New ${agentProviderLabel(provider)} Agent`}
               >
                 <button
                   type="button"

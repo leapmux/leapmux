@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from 'vitest'
-import { CONTENT_EDITABLE_SELECTOR, disableTextSubstitutions, INPUT_OR_EDITABLE_SELECTOR, isContentEditableElement, isTextEntryElement, isTypingContext, isTypingElement } from '~/lib/textInputBehavior'
+import { CONTENT_EDITABLE_SELECTOR, disableTextSubstitutions, hasOpenMenuPopover, INPUT_OR_EDITABLE_SELECTOR, isContentEditableElement, isEscapeBlockedByFocus, isTextEntryElement, isTypingContext, isTypingElement } from '~/lib/textInputBehavior'
 
 /**
  * An element that carries `contenteditable` set to `value`.
@@ -305,6 +305,51 @@ describe('isTypingContext', () => {
       Reflect.deleteProperty(document, 'activeElement')
     }
     expect(document.activeElement).toBe(document.body)
+  })
+})
+
+describe('hasOpenMenuPopover', () => {
+  afterEach(() => {
+    document.body.innerHTML = ''
+  })
+
+  function openPopover(kind: 'auto' | 'manual', attrs: Record<string, string> = {}): HTMLElement {
+    const el = document.createElement('div')
+    el.setAttribute('popover', kind)
+    for (const [name, value] of Object.entries(attrs))
+      el.setAttribute(name, value)
+    document.body.append(el)
+    el.showPopover()
+    return el
+  }
+
+  it('sees an open menu, also one that a long press opened as a manual popover', () => {
+    expect(hasOpenMenuPopover()).toBe(false)
+    const menu = openPopover('auto', { role: 'menu' })
+    expect(hasOpenMenuPopover()).toBe(true)
+    menu.remove()
+    openPopover('manual', { role: 'menu' })
+    expect(hasOpenMenuPopover()).toBe(true)
+    expect(isEscapeBlockedByFocus(new KeyboardEvent('keydown', { key: 'Escape' }))).toBe(true)
+  })
+
+  it.each([
+    [
+      'a tooltip',
+      { role: 'tooltip' },
+    ],
+    [
+      'a toast',
+      { class: 'toast-container' },
+    ],
+    [
+      'the toolbar of a selection',
+      { 'data-selection-toolbar': '' },
+    ],
+  ])('ignores %s, which takes no key', (_name, attrs) => {
+    openPopover('manual', attrs)
+    expect(hasOpenMenuPopover()).toBe(false)
+    expect(isEscapeBlockedByFocus(new KeyboardEvent('keydown', { key: 'Escape' }))).toBe(false)
   })
 })
 

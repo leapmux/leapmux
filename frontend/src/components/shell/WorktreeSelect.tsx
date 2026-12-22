@@ -31,10 +31,10 @@ export const WorktreeSelect: Component<WorktreeSelectProps> = (props) => {
       ariaLabel="Worktree"
       value={props.value}
       onChange={props.onChange}
-      loadingLabel={props.loading ? 'Loading worktrees...' : undefined}
+      loadingLabel={props.loading ? 'Loading worktrees…' : undefined}
       onClose={props.onClose}
       emptyLabel="No worktrees found"
-      placeholder="Select a worktree..."
+      placeholder="Select a worktree…"
       options={options()}
       data-testid="worktree-select-menu"
     />

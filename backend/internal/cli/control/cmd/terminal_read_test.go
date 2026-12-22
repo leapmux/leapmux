@@ -260,8 +260,8 @@ func TestRenderDimensions(t *testing.T) {
 	}{
 		"a common size":    {info: screenOf(80, 24, ""), cols: 80, rows: 24},
 		"one cell":         {info: screenOf(1, 1, ""), cols: 1, rows: 1},
-		"no columns":       {info: screenOf(0, 24, ""), refusal: "the worker reports no size for terminal term-1"},
-		"no rows":          {info: screenOf(80, 0, ""), refusal: "the worker reports no size for terminal term-1"},
+		"no columns":       {info: screenOf(0, 24, ""), refusal: "the Worker reports no size for terminal term-1"},
+		"no rows":          {info: screenOf(80, 0, ""), refusal: "the Worker reports no size for terminal term-1"},
 		"too many columns": {info: screenOf(maxTerminalDimension+1, 1, ""), refusal: "terminal term-1 is 10001 columns by 1 rows, too large to render"},
 		"too many rows":    {info: screenOf(1, maxTerminalDimension+1, ""), refusal: "terminal term-1 is 1 columns by 10001 rows, too large to render"},
 		"too many cells":   {info: screenOf(1000, 5000, ""), refusal: "too large to render"},
@@ -289,7 +289,7 @@ func TestRenderDimensions(t *testing.T) {
 			assert.Zero(t, rows)
 
 			_, readErr := renderScreen(tc.info, screenReadOptions{})
-			_, waitErr := newScreenWatch(tc.info, func(string) bool { return false }, false)
+			_, waitErr := newScreenWatch(tc.info, matchingWhen(func(string) bool { return false }), false)
 			assert.Equal(t, e.Message, cli.FromError(readErr).Message, "terminal read refuses the size alike")
 			assert.Equal(t, e.Message, cli.FromError(waitErr).Message, "terminal wait refuses the size alike")
 			assert.Equal(t, []string{rawScreenHint}, cli.FromError(readErr).Hints)

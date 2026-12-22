@@ -1741,8 +1741,8 @@ func (a *Agent) handleZCodeSessionUpdated(event zcodeEventEnvelope) {
 		a.handleZCodeGoalChanged(payload)
 	case zcodeSessionUpdateModeChange:
 		mode, planEnabled, _ := parseZCodeModeChange(payload.Mode, payload.PlanEnabled)
-		if exitMode := a.handleZCodeModeChangedLocked(mode, planEnabled, parseZCodeModeSource(payload.Source)); exitMode != "" {
-			a.sendDeferredZCodeExitMode(exitMode)
+		if exit := a.handleZCodeModeChangedLocked(mode, planEnabled, parseZCodeModeSource(payload.Source)); exit != nil {
+			a.settleZCodePlanExit(exit)
 		}
 	case zcodeSessionUpdateCompaction:
 		// A start is live state. Only the native end becomes a stored row.

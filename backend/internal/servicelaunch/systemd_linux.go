@@ -59,9 +59,21 @@ func runSystemctlCommand(ctx context.Context, args []string, user, escalated boo
 	cmd.Stdout = &out
 	cmd.Stderr = &out
 	if err := cmd.Run(); err != nil {
-		return out.Bytes(), fmt.Errorf("systemctl %s: %w: %s", strings.Join(args, " "), err, out.String())
+		return out.Bytes(), systemctlFailure(args, user, out.String(), err)
 	}
 	return out.Bytes(), nil
+}
+
+// systemctlFailure describes a failed systemctl command. A shell that sudo or
+// su opened has no login session of its own, so systemctl --user cannot reach
+// the service manager of the account. The output of systemctl names only the
+// bus, so the hint says what the person can do.
+func systemctlFailure(args []string, user bool, output string, cause error) error {
+	err := fmt.Errorf("systemctl %s: %w: %s", strings.Join(args, " "), cause, strings.TrimSpace(output))
+	if user && strings.Contains(output, "Failed to connect to") && strings.Contains(output, "bus") {
+		return withHints(err, "log in to the account directly, for example with ssh, because a shell from sudo or su cannot reach the login services of the account")
+	}
+	return err
 }
 
 // primaryGroupOf states the account's primary group for the system
@@ -301,7 +313,7 @@ func (m *systemdManager) PrepareStart(ctx context.Context, p StartPreparation) (
 			return nil, err
 		}
 		if stop, _ := LastSessionRule(sessions, nil); stop {
-			return nil, fmt.Errorf("login startup requires an active desktop session")
+			return nil, withHints(ErrLoginStartupUnavailable, bootStartupHint)
 		}
 	} else if err := m.checkPrerequisites(ctx, p.Desired); err != nil {
 		return nil, err
@@ -369,16 +381,29 @@ func systemctlBoot(args []string) []string {
 	return append(append([]string{"/usr/bin/systemctl"}, args...), "--no-ask-password")
 }
 
+// bootStartupHint is the next step when login startup is not available.
+const bootStartupHint = "start LeapMux when the computer starts instead: add --startup=boot"
+
+// CheckLoginStartup requires an active graphical session, because the unit of
+// a login service starts and stops with graphical-session.target.
+func (m *systemdManager) CheckLoginStartup(ctx context.Context) error {
+	out, err := m.runSystemctl(ctx, []string{"show", "graphical-session.target", "--property=LoadState", "--property=ActiveState"}, true, false)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil {
+		return withHints(fmt.Errorf("%w, and LeapMux cannot verify graphical-session.target; choose boot startup for headless use: %w", ErrLoginStartupUnavailable, err), bootStartupHint)
+	}
+	properties := nativeProperties(out)
+	if properties["LoadState"] != "loaded" || properties["ActiveState"] != "active" {
+		return withHints(fmt.Errorf("%w, and graphical-session.target is not active; choose boot startup for headless use", ErrLoginStartupUnavailable), bootStartupHint)
+	}
+	return nil
+}
+
 func (m *systemdManager) checkPrerequisites(ctx context.Context, spec LaunchSpec) error {
 	if spec.Startup == lifecycle.StartupLogin {
-		out, err := m.runSystemctl(ctx, []string{"show", "graphical-session.target", "--property=LoadState", "--property=ActiveState"}, true, false)
-		if err != nil {
-			return fmt.Errorf("cannot verify graphical-session support; choose boot startup for headless use: %w", err)
-		}
-		properties := nativeProperties(out)
-		if properties["LoadState"] != "loaded" || properties["ActiveState"] != "active" {
-			return fmt.Errorf("this desktop does not expose an active graphical-session.target; choose boot startup for headless use")
-		}
+		return m.CheckLoginStartup(ctx)
 	}
 	if spec.Startup == lifecycle.StartupBoot && m.groupOf(spec.AccountName) == "" {
 		return fmt.Errorf("cannot resolve the selected account's primary group")

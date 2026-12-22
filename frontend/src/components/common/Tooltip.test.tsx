@@ -194,14 +194,14 @@ describe('tooltip', () => {
 
   it('uses tooltip text as aria-label when ariaLabel is true', () => {
     render(() => (
-      <Tooltip text="Zoom in" ariaLabel>
+      <Tooltip text="Zoom In" ariaLabel>
         <button type="button">
           +
         </button>
       </Tooltip>
     ))
 
-    expect(screen.getByRole('button')).toHaveAttribute('aria-label', 'Zoom in')
+    expect(screen.getByRole('button')).toHaveAttribute('aria-label', 'Zoom In')
   })
 
   it('uses the explicit ariaLabel when provided', () => {
@@ -686,13 +686,13 @@ describe('tooltip on a disabled control', () => {
   it('leaves the control its own accessible name', () => {
     render(() => (
       <Tooltip text="Open the hub over HTTPS to add a passkey.">
-        <button type="button" disabled>Add passkey</button>
+        <button type="button" disabled>Add Passkey</button>
       </Tooltip>
     ))
 
     // The name is the LABEL. This is the whole defect: with the reason on
     // `title`, this lookup found nothing and the name was the reason.
-    const button = screen.getByRole('button', { name: 'Add passkey' })
+    const button = screen.getByRole('button', { name: 'Add Passkey' })
     expect(button).not.toHaveAttribute('title')
     expect(button).not.toHaveAttribute('aria-label')
   })
@@ -703,11 +703,11 @@ describe('tooltip on a disabled control', () => {
   it('describes the control for as long as it is disabled', () => {
     render(() => (
       <Tooltip text="Open the hub over HTTPS to add a passkey.">
-        <button type="button" disabled>Add passkey</button>
+        <button type="button" disabled>Add Passkey</button>
       </Tooltip>
     ))
 
-    const button = screen.getByRole('button', { name: 'Add passkey' })
+    const button = screen.getByRole('button', { name: 'Add Passkey' })
     const describedBy = button.getAttribute('aria-describedby')
     expect(describedBy).toBeTruthy()
     const description = document.getElementById(describedBy!)
@@ -838,12 +838,12 @@ describe('tooltip on a disabled control', () => {
 
   it('still describes a disabled control whose reason differs from its name', () => {
     render(() => (
-      <Tooltip text="The worker is offline." ariaLabel="New agent">
+      <Tooltip text="The worker is offline." ariaLabel="New Agent">
         <button type="button" disabled><svg /></button>
       </Tooltip>
     ))
 
-    const button = screen.getByRole('button', { name: 'New agent' })
+    const button = screen.getByRole('button', { name: 'New Agent' })
     const describedBy = button.getAttribute('aria-describedby')
     expect(describedBy).toBeTruthy()
     expect(document.getElementById(describedBy!)?.textContent).toBe('The worker is offline.')
@@ -852,11 +852,11 @@ describe('tooltip on a disabled control', () => {
   it('opens from the wrapper, which is what the pointer can reach', () => {
     render(() => (
       <Tooltip text="Open the hub over HTTPS to add a passkey.">
-        <button type="button" disabled>Add passkey</button>
+        <button type="button" disabled>Add Passkey</button>
       </Tooltip>
     ))
 
-    const wrapper = wrapperOf(screen.getByRole('button', { name: 'Add passkey' }))
+    const wrapper = wrapperOf(screen.getByRole('button', { name: 'Add Passkey' }))
     fireEvent.mouseEnter(wrapper)
     vi.advanceTimersByTime(700)
     expect(screen.getByRole('tooltip', { hidden: true })).toHaveTextContent('Open the hub over HTTPS')
@@ -978,7 +978,7 @@ describe('tooltip on a disabled control', () => {
   it('opens from the wrapper after the control becomes disabled under the pointer', async () => {
     const [disabled, setDisabled] = createSignal(false)
     render(() => (
-      <Tooltip text="Saving...">
+      <Tooltip text="Saving…">
         <button type="button" disabled={disabled()}>Save</button>
       </Tooltip>
     ))
@@ -989,7 +989,7 @@ describe('tooltip on a disabled control', () => {
 
     fireEvent.mouseEnter(wrapperOf(button))
     vi.advanceTimersByTime(700)
-    expect(screen.getByRole('tooltip', { hidden: true })).toHaveTextContent('Saving...')
+    expect(screen.getByRole('tooltip', { hidden: true })).toHaveTextContent('Saving…')
   })
 })
 

@@ -106,7 +106,7 @@ function isPageAnsweredWithOption(state: ControlAnswerState, qIdx: number, quest
  * The control already states what it ASKS. This states what it WAITS for, which a
  * disabled button cannot. A submit greyed out beside four preset options reads as
  * "these options are the only answer", and the composer is the other half of the
- * answer surface: it carries the placeholder "Type a custom answer..." for as long
+ * answer surface: it carries the placeholder "Type a custom answer…" for as long
  * as a question is open. The parity census read the disabled button that way and
  * reported the typed answer as a state no provider could reach.
  *
@@ -222,7 +222,7 @@ export const AskUserQuestionContent: Component<{
 
   return (
     <>
-      <div class={styles.controlBannerTitle}>Agent Question</div>
+      <div class={styles.controlBannerTitle}>Agent question</div>
       <Show when={props.message}>
         {message => (
           <div data-testid="control-question-message">
@@ -411,7 +411,7 @@ export const AskUserQuestionActions: Component<ActionsProps & {
   // The reset goes in `finally`, not in `catch`. A send that RESOLVES can still
   // leave the request open: the worker records a response it cannot confirm, the
   // store keeps the request, and this component stays mounted. With the reset in
-  // the catch alone, the button then read "Submitting..." and refused every further
+  // the catch alone, the button then read "Submitting…" and refused every further
   // answer until the loading timeout fired, on a card that still needs one. A
   // COMPLETED answer unmounts this component, where the reset costs nothing.
   //
@@ -508,7 +508,7 @@ export const AskUserQuestionActions: Component<ActionsProps & {
           >
             <Show when={stopping()}><Spinner /></Show>
             {stopping()
-              ? (props.request.nonBlocking ? 'Skipping...' : 'Stopping...')
+              ? (props.request.nonBlocking ? 'Skipping…' : 'Stopping…')
               : (props.request.nonBlocking ? 'Skip' : 'Stop')}
           </button>
           <Tooltip text="Auto-fill unanswered questions and submit">
@@ -558,7 +558,7 @@ export const AskUserQuestionActions: Component<ActionsProps & {
           >
             <Show when={isSubmitting()}><Spinner /></Show>
             {isSubmitting()
-              ? 'Submitting...'
+              ? 'Submitting…'
               : 'Submit'}
           </button>
         </Tooltip>

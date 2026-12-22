@@ -18,7 +18,7 @@
         {{- end }}
       </ul>
       {{- with $item.link }}
-      <a class="lm-link" href="{{ .href | relURL }}">{{ partial "home/text.html" (merge $fill (dict "text" .label)) }} &rarr;</a>
+      <a class="lm-link" href="{{ partialCached "page-url.html" .href .href }}">{{ partial "home/text.html" (merge $fill (dict "text" .label)) }} &rarr;</a>
       {{- end }}
     </div>
     <div class="lm-difference-picture">

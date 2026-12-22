@@ -21,6 +21,8 @@ import (
 // states, so the controller's flow is tested against observed calls
 // rather than mocked return values alone.
 type recordingManager struct {
+	anyLoginStartup
+
 	mu sync.Mutex
 
 	inspectResult NativeStatus
@@ -373,6 +375,22 @@ func TestPreviewDescribesSelectedNativeMechanism(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The caller shows the preview when the instance is stopped already, or when
+// `restart` stops it. So the preview never tells the person to stop it.
+func TestPreviewOfAChangeAsksForNoStop(t *testing.T) {
+	for _, running := range []bool{false, true} {
+		manager := &recordingManager{inspectResult: NativeStatus{Installed: true, DefinitionMatches: true, Running: running}}
+		controller, _ := newTestController(t, manager)
+		original := testSpec()
+		require.NoError(t, controller.SaveSpec(original))
+		desired := original
+		desired.RuntimeArguments = []string{"--log-level", "debug"}
+		change, err := controller.Preview(t.Context(), desired)
+		require.NoError(t, err)
+		assert.NotContains(t, strings.ToLower(strings.Join(change.Changes, "\n")), "stop", "running: %v", running)
 	}
 }
 

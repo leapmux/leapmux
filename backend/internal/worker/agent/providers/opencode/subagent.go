@@ -84,6 +84,12 @@ func (a *Agent) ensureOwnedRunLocked(ctx context.Context, key string) (*openCode
 		if parent == nil || currentRoot != root {
 			return nil, agent.ErrInputSessionChanged
 		}
+		// The search can read a long history, and the child runs meanwhile.
+		rules, err := a.reconcilePermissions(ctx, info)
+		if err != nil {
+			return nil, err
+		}
+		info.Permissions = rules
 		span, err := a.findNativeSpawn(ctx, parent.id, info.ID)
 		if err != nil {
 			return nil, err
@@ -206,6 +212,10 @@ func (a *Agent) observeNativeChildMetadataLocked(parent *openCodeRun, tool *open
 	}
 	if info.ParentID != parent.id {
 		return fmt.Errorf("%w: native child parent differs", errOpenCodeUnowned)
+	}
+	info.Permissions, err = a.reconcilePermissions(parent.ctx, info)
+	if err != nil {
+		return err
 	}
 	run, err := a.installChildLocked(info, parent, tool.spanID)
 	if err != nil {

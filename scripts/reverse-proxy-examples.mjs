@@ -1,13 +1,13 @@
 // The reverse proxy examples of the documentation, and what the test harness needs to run each one.
 //
-// The documentation page site/content/docs/admin/reverse-proxy/ renders each example file with the config-file
+// The documentation page site/content/docs/self-hosting/reverse-proxy/ renders each example file with the config-file
 // shortcode, and scripts/test-reverse-proxies.mjs mounts the same file into the proxy. The two therefore cannot drift.
 import { readdirSync, readFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 import { parseVersions } from './sync-versions.mjs'
 
 export const ROOT = resolve(import.meta.dirname, '..')
-export const EXAMPLES_DIR = join(ROOT, 'site', 'content', 'docs', 'admin', 'reverse-proxy')
+export const EXAMPLES_DIR = join(ROOT, 'site', 'content', 'docs', 'self-hosting', 'reverse-proxy')
 export const EXAMPLES_PAGE = join(EXAMPLES_DIR, 'index.md')
 
 /** The public host name that every example serves. The harness gives the Hub container this network alias. */

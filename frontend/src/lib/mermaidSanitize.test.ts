@@ -258,13 +258,13 @@ describe('sanitizePeleSvg', () => {
 
 describe('sanitizePeleSvgForSite', () => {
   it('classifies site-relative and external hrefs strictly and rejects every disallowed href', () => {
-    expect(classifySiteDiagramHref('/docs/reference/troubleshooting/install-and-desktop/')).toEqual({
+    expect(classifySiteDiagramHref('/docs/troubleshooting/desktop-app/')).toEqual({
       kind: 'site',
-      href: '/docs/reference/troubleshooting/install-and-desktop/',
+      href: '/docs/troubleshooting/desktop-app/',
     })
-    expect(classifySiteDiagramHref('/docs/admin/configuration/#hub')).toEqual({
+    expect(classifySiteDiagramHref('/docs/self-hosting/configuration/#hub')).toEqual({
       kind: 'site',
-      href: '/docs/admin/configuration/#hub',
+      href: '/docs/self-hosting/configuration/#hub',
     })
     expect(classifySiteDiagramHref('https://example.com/a')).toEqual({
       kind: 'external',
@@ -298,8 +298,8 @@ describe('sanitizePeleSvgForSite', () => {
   it('keeps verified site and hardened external <a> anchors while converting all unsafe links to inert <g>', () => {
     const input = [
       '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">',
-      '<a href="/docs/reference/troubleshooting/install-and-desktop/"><text x="1" y="1">site-route</text></a>',
-      '<a href="/docs/admin/configuration/#hub"><text x="1" y="2">site-hash</text></a>',
+      '<a href="/docs/troubleshooting/desktop-app/"><text x="1" y="1">site-route</text></a>',
+      '<a href="/docs/self-hosting/configuration/#hub"><text x="1" y="2">site-hash</text></a>',
       '<a href="/docs/a" target="_blank" rel="evil" onclick="alert(1)" data-diagram-link="https://evil.example"><text x="1" y="3">site-strip</text></a>',
       '<a href="https://example.com/a" target="_self" rel="opener" onclick="alert(2)"><text x="1" y="4">ext-https</text></a>',
       '<a href="http://example.com/b"><text x="1" y="5">ext-http</text></a>',
@@ -324,8 +324,8 @@ describe('sanitizePeleSvgForSite', () => {
 
     const out = sanitizePeleSvgForSite(input)
 
-    expect(out).toContain('<a href="/docs/reference/troubleshooting/install-and-desktop/"><text x="1" y="1">site-route</text></a>')
-    expect(out).toContain('<a href="/docs/admin/configuration/#hub"><text x="1" y="2">site-hash</text></a>')
+    expect(out).toContain('<a href="/docs/troubleshooting/desktop-app/"><text x="1" y="1">site-route</text></a>')
+    expect(out).toContain('<a href="/docs/self-hosting/configuration/#hub"><text x="1" y="2">site-hash</text></a>')
     expect(out).toContain('<a href="/docs/a"><text x="1" y="3">site-strip</text></a>')
     expect(out).toContain('<a href="https://example.com/a" target="_blank" rel="noopener noreferrer"><text x="1" y="4">ext-https</text></a>')
     expect(out).toContain('<a href="http://example.com/b" target="_blank" rel="noopener noreferrer"><text x="1" y="5">ext-http</text></a>')

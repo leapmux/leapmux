@@ -1,0 +1,28 @@
+{{- /*
+  Returns the container image that the site tells a reader to pull, such as
+  "ghcr.io/leapmux/leapmux:dev-ubuntu". The container-image shortcode and the
+  Markdown export call this partial, so each documented image has one source.
+
+  CI publishes the tags `latest`, `<major>`, and `<version>` for a stable
+  release only, and the tag `dev` for each push to main
+  (.github/workflows/publish-container.yaml). A page that states `latest`
+  before the first stable release therefore gives a command that fails. The
+  tag follows the default channel of data/release.json. A build without
+  release data states `dev`, which always exists.
+
+  Context: the variant ("", "ubuntu", "browser", or "ubuntu-browser").
+*/ -}}
+{{- $variant := . -}}
+{{- if not (in (slice "" "ubuntu" "browser" "ubuntu-browser") $variant) -}}
+  {{- errorf "container-image.html: unknown variant %q" $variant -}}
+{{- end -}}
+{{- $tag := "dev" -}}
+{{- with hugo.Data.release -}}
+  {{- if eq .default_channel "stable" -}}
+    {{- $tag = "latest" -}}
+  {{- end -}}
+{{- end -}}
+{{- with $variant -}}
+  {{- $tag = printf "%s-%s" $tag . -}}
+{{- end -}}
+{{- return printf "ghcr.io/leapmux/leapmux:%s" $tag -}}

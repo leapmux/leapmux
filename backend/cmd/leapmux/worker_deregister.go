@@ -55,7 +55,7 @@ func deregisterWorker(ctx context.Context, printer *cli.Printer, cfg *config.Con
 		return nil, probeErr
 	}
 	if held {
-		return nil, fmt.Errorf("the worker is running; stop it with `leapmux daemon worker stop` before deregistering")
+		return nil, fmt.Errorf("the Worker is running; stop it with `leapmux daemon worker stop` before deregistering")
 	}
 
 	lease, err := lifecycle.AcquireDirectory(lifecycle.NewDirectoryOwner(lifecycle.RoleWorker, canonical), lifecycle.RoleWorker, canonical)
@@ -101,7 +101,7 @@ func deregisterWorker(ctx context.Context, printer *cli.Printer, cfg *config.Con
 	if err != nil {
 		// The credentials stay: an unusable endpoint is not proof the
 		// deletion happened.
-		return nil, fmt.Errorf("saved hub URL %q: %w", state.HubURL, err)
+		return nil, fmt.Errorf("saved Hub URL %q: %w", state.HubURL, err)
 	}
 	// An error here keeps the credentials. The hub's retained deleted
 	// row accepts a repeat call, so a retry completes rather than wedges.
@@ -119,13 +119,13 @@ func deregisterWorker(ctx context.Context, printer *cli.Printer, cfg *config.Con
 	// The Hub confirmed deletion. Remove every local credential copy and
 	// preserve the worker database.
 	if err := config.ClearRegistration(files); err != nil {
-		return nil, fmt.Errorf("the hub removed this worker, but its registration at %s and %s could not be cleared: %w; rerun `leapmux daemon worker deregister` to finish",
+		return nil, fmt.Errorf("the Hub removed this Worker, but its registration at %s and %s could not be cleared: %w; rerun `leapmux daemon worker deregister` to finish",
 			cfg.StatePath(), cfg.PendingPath(), err)
 	}
 
 	_, _ = fmt.Fprintln(out, "Worker deregistered.")
-	_, _ = fmt.Fprintf(out, "Credentials removed from %s; the worker database is preserved\n", cfg.StatePath())
-	_, _ = fmt.Fprintln(out, "To register this worker again, run `leapmux daemon worker register` with a new registration key.")
+	_, _ = fmt.Fprintf(out, "Credentials removed from %s; the Worker database is preserved\n", cfg.StatePath())
+	_, _ = fmt.Fprintln(out, "To register this Worker again, run `leapmux daemon worker register` with a new registration key.")
 	printWorkerNextCommands(out, cfg, commandOptions.configFile, nil, []string{"disable"})
 	return &workerDeregisterResult{
 		Status:    "deregistered",
