@@ -57,7 +57,7 @@ test('keeps completion quiet for a hidden child and shows its input attention', 
   const childTab = tabById(page, child.id)
   const rootRow = sidebarTab(page, root.id)
   const childRow = sidebarTab(page, child.id)
-  const disclosure = rootRow.getByRole('button', { name: 'Child tabs of Notification root' })
+  const disclosure = rootRow.getByRole('button', { name: 'Child Tabs of Notification root' })
   await expect(disclosure).toHaveAttribute('aria-expanded', 'true')
   await expect(childRow).toHaveAttribute('data-parent-tab-id', root.id)
 

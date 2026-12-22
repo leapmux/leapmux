@@ -36,7 +36,7 @@ const SILENT_RECONNECT_ATTEMPTS = 2
  * Show a connection message that the user can understand.
  * Channel error text describes internal state. showWarnToastWithLoggedCause logs that text separately.
  */
-const OUTAGE_MESSAGE = 'Connection to worker lost, reconnecting…'
+const OUTAGE_MESSAGE = 'Connection to the Worker lost, reconnecting…'
 
 interface ReplayRequest {
   entry: Readonly<WatchAgentEntry>

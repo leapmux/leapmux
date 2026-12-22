@@ -141,7 +141,7 @@ describe('DialogFormFooter', () => {
   })
 
   it('while submitting: shows submittingLabel, disables both buttons, sets dialog busy', () => {
-    renderShellWithFormFooter({ submitting: true, submittingLabel: 'Creating...' })
+    renderShellWithFormFooter({ submitting: true, submittingLabel: 'Creating…' })
     const cancel = screen.getByRole('button', { name: 'Cancel' }) as HTMLButtonElement
     const submit = screen.getByRole('button', { name: /Creating/ }) as HTMLButtonElement
     expect(cancel.disabled).toBe(true)

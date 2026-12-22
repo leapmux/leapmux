@@ -126,7 +126,7 @@ export const SshConfigDiscoverySection: Component<SshConfigDiscoverySectionProps
           <input
             type="text"
             class={styles.discoveryFilter}
-            placeholder="Filter..."
+            placeholder="Filter…"
             aria-label="Filter SSH config hosts"
             data-testid="ssh-config-filter"
             value={configFilter()}
@@ -134,7 +134,7 @@ export const SshConfigDiscoverySection: Component<SshConfigDiscoverySectionProps
           />
           <RefreshButton
             size="sm"
-            title="Refresh SSH config"
+            title="Refresh SSH Config"
             data-testid="ssh-config-refresh"
             loading={discoverLoading()}
             onClick={() => void loadConfigHosts(props.gatewayId, { force: true })}
@@ -162,7 +162,7 @@ export const SshConfigDiscoverySection: Component<SshConfigDiscoverySectionProps
             fallback={(
               <div class={styles.discoveryEmpty}>
                 {discoverLoading()
-                  ? 'Reading ~/.ssh/config...'
+                  ? 'Reading ~/.ssh/config…'
                   : 'No hosts found in ~/.ssh/config'}
               </div>
             )}

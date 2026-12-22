@@ -65,7 +65,7 @@ export const CodeLanguagePopover: Component<CodeLanguagePopoverProps> = (props) 
         value=""
         ariaLabel="Code language"
         filter
-        filterPlaceholder="Filter languages..."
+        filterPlaceholder="Filter languages…"
         filterTestId="code-lang-filter"
         optionTestIdPrefix="code-lang"
         revealClippedLabel={false}

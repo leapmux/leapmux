@@ -248,10 +248,10 @@ describe('AccountPasskeys', () => {
     expect(await screen.findByText(/only sign-in method/i)).toBeInTheDocument()
     expect(await screen.findByRole('button', { name: 'Remove Passkey' })).toBeDisabled()
 
-    fireEvent.input(lastLabelled('New Password'), {
+    fireEvent.input(lastLabelled('New password'), {
       target: { value: 'newpass123' },
     })
-    fireEvent.input(lastLabelled('Confirm Password'), {
+    fireEvent.input(lastLabelled('Confirm password'), {
       target: { value: 'newpass123' },
     })
     expect(screen.getByRole('button', { name: 'Remove Passkey' })).toBeEnabled()
@@ -262,6 +262,25 @@ describe('AccountPasskeys', () => {
     await vi.waitFor(() => {
       expect(mockDeletePasskey).toHaveBeenCalledWith({ id: 'pk-1', newPassword: 'newpass123' })
     })
+  })
+
+  // A passkey and a session are two things: the removal of the passkey of a
+  // lost laptop leaves the laptop signed in. A replacement password ends every
+  // other session, so the sentence would be wrong beside its fields.
+  it('says that a removal leaves the sessions, except when a new password ends them', async () => {
+    const stays = /already signed in stays signed in\. You can sign it out under Sessions/
+    const first = render(() => <AccountPasskeys />)
+    expect(await screen.findByText('Laptop')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
+    expect(await screen.findByText(stays)).toBeInTheDocument()
+    first.unmount()
+
+    mockUser.mockReturnValue(passkeyOnlyUser)
+    render(() => <AccountPasskeys />)
+    expect(await screen.findByText('Laptop')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
+    expect(await screen.findByText(/only sign-in method/i)).toBeInTheDocument()
+    expect(screen.queryByText(stays)).not.toBeInTheDocument()
   })
 
   it('deactivates passkey sign-in and signals every removed credential', async () => {
@@ -285,10 +304,10 @@ describe('AccountPasskeys', () => {
     const disabled = await screen.findAllByRole('button', { name: 'Disable Passkey Sign-In' })
     expect(disabled[disabled.length - 1]!).toBeDisabled()
 
-    fireEvent.input(lastLabelled('New Password'), {
+    fireEvent.input(lastLabelled('New password'), {
       target: { value: 'newpass123' },
     })
-    fireEvent.input(lastLabelled('Confirm Password'), {
+    fireEvent.input(lastLabelled('Confirm password'), {
       target: { value: 'newpass123' },
     })
     const enabled = screen.getAllByRole('button', { name: 'Disable Passkey Sign-In' })
@@ -367,7 +386,7 @@ describe('AccountPasskeys', () => {
     expect(await screen.findByText('Laptop')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Add Passkey' }))
-    const addDialog = await screen.findByRole('dialog', { name: 'Add passkey' })
+    const addDialog = await screen.findByRole('dialog', { name: 'Add Passkey' })
     expect(within(addDialog).getByLabelText('Name')).toBeInTheDocument()
     expect(within(addDialog).queryByTestId('elevate-passkey')).not.toBeInTheDocument()
   })
@@ -503,21 +522,21 @@ describe('AccountPasskeys on a page that cannot run a ceremony', () => {
     mockListPasskeys.mockResolvedValue({ passkeys: [], rpId: 'localhost' })
   })
 
-  it('disables Add passkey and says why', async () => {
+  it('disables Add Passkey and says why', async () => {
     setSystemInfoMock({ passkeyBlocker: 'origin-not-allowed' })
     render(() => <AccountPasskeys />)
 
     expect(await screen.findByText('No passkeys registered yet.')).toBeInTheDocument()
     const add = screen.getByRole('button', { name: 'Add Passkey' })
     expect(add).toBeDisabled()
-    expect(reasonOf(add)).toMatch(/does not run passkey ceremonies at this address/i)
+    expect(reasonOf(add)).toMatch(/accepts no passkey at this address/i)
     expect(screen.getByRole('alert').textContent).toMatch(/configured URL/i)
   })
 
   // Remote-Hub mode: the ceremony runs in the system browser. Listing,
   // renaming and removing keep working here; the remedy for an addition is
   // the hub's own page.
-  it('disables Add passkey and opens the hub from the browser remedy', async () => {
+  it('disables Add Passkey and opens the hub from the browser remedy', async () => {
     setSystemInfoMock({ passkeyBlocker: 'needs-browser' })
     mockListPasskeys.mockResolvedValue({
       passkeys: [
@@ -543,7 +562,7 @@ describe('AccountPasskeys on a page that cannot run a ceremony', () => {
    *
    * The reason is three sentences, and a `title` alone became the whole
    * accessible NAME of the button: a screen reader announced the remedy in
-   * place of "Add passkey", and every by-name lookup stopped matching. jsdom's
+   * place of "Add Passkey", and every by-name lookup stopped matching. jsdom's
    * name computation prefers the contents, so only a real browser showed it --
    * which is why the E2E spec that switches sections is the other half of this
    * cover.
@@ -558,10 +577,10 @@ describe('AccountPasskeys on a page that cannot run a ceremony', () => {
     const add = screen.getByRole('button', { name: 'Add Passkey' })
     expect(add).not.toHaveAttribute('title')
     expect(add).not.toHaveAttribute('aria-label')
-    expect(reasonOf(add)).toMatch(/does not run passkey ceremonies at this address/i)
+    expect(reasonOf(add)).toMatch(/accepts no passkey at this address/i)
   })
 
-  it('leaves Add passkey working on an origin the hub serves', async () => {
+  it('leaves Add Passkey working on an origin the hub serves', async () => {
     render(() => <AccountPasskeys />)
 
     // The listing disables the button too, so wait for it before reading the
@@ -577,7 +596,7 @@ describe('AccountPasskeys on a page that cannot run a ceremony', () => {
    * The blocker the BROWSER raises, and the reason this test exists at all.
    *
    * A hub reached at its own published plain-HTTP address answers
-   * passkey_enabled = true, so the panel used to enable Add passkey and the
+   * passkey_enabled = true, so the panel used to enable Add Passkey and the
    * ceremony died inside @simplewebauthn/browser with "WebAuthn is not
    * supported in this browser" -- which specifies the browser, when the
    * browser is fine and the PAGE is not secure. The remedy must not specify an
@@ -694,7 +713,7 @@ describe('AccountPasskeys opens its dialogs on the click', () => {
     expect(await screen.findByText('Laptop')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Add Passkey' }))
 
-    expect(await screen.findByRole('dialog', { name: 'Add passkey' })).toBeInTheDocument()
+    expect(await screen.findByRole('dialog', { name: 'Add Passkey' })).toBeInTheDocument()
     expect(prompt).not.toHaveBeenCalled()
     // The ceremony starts on Continue, so the click that opens the dialog
     // asks the hub for nothing.
@@ -709,14 +728,14 @@ describe('AccountPasskeys opens its dialogs on the click', () => {
     expect(await screen.findByText('Laptop')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
-    expect(await screen.findByRole('dialog', { name: 'Remove passkey' })).toBeInTheDocument()
+    expect(await screen.findByRole('dialog', { name: 'Remove Passkey' })).toBeInTheDocument()
 
-    fireEvent.click(within(screen.getByRole('dialog', { name: 'Remove passkey' })).getByRole('button', { name: /close/i }))
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Remove Passkey' })).getByRole('button', { name: /close/i }))
     await vi.waitFor(() =>
-      expect(screen.queryByRole('dialog', { name: 'Remove passkey' })).not.toBeInTheDocument())
+      expect(screen.queryByRole('dialog', { name: 'Remove Passkey' })).not.toBeInTheDocument())
 
     fireEvent.click(screen.getByRole('button', { name: 'Disable Passkey Sign-In' }))
-    expect(await screen.findByRole('dialog', { name: 'Disable passkey sign-in' })).toBeInTheDocument()
+    expect(await screen.findByRole('dialog', { name: 'Disable Passkey Sign-In' })).toBeInTheDocument()
 
     expect(prompt).not.toHaveBeenCalled()
   })

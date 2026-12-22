@@ -365,7 +365,7 @@ function ArtifactReader(props: ArtifactTabViewProps) {
       targetOrigin,
       { toast: false },
     )
-    setNotice(copied ? 'Revision link copied.' : 'Could not copy the revision link.')
+    setNotice(copied ? 'Version link copied.' : 'Could not copy the version link.')
   }
 
   const contentReadiness = createRenderReadinessScope({ drawsOwnSkeleton: true })
@@ -452,7 +452,7 @@ function ArtifactReader(props: ArtifactTabViewProps) {
         sourceSeek = undefined
     }
     if (!controller.signal.aborted)
-      setNotice('The source message is unavailable. The saved revision is still here.')
+      setNotice('The source message is unavailable. The saved version is still here.')
   }
 
   async function closeOriginalViewer() {
@@ -474,8 +474,8 @@ function ArtifactReader(props: ArtifactTabViewProps) {
 
   const title = () => revision()?.title || 'Artifact'
   const downloadLabel = () => kind() === ArtifactKind.HTML
-    ? 'Download HTML source'
-    : 'Download original'
+    ? 'Download HTML Source'
+    : 'Download Original'
   let pickerTrigger: HTMLButtonElement | undefined
   let moreTrigger: HTMLButtonElement | undefined
   const closePicker = () => {
@@ -489,7 +489,7 @@ function ArtifactReader(props: ArtifactTabViewProps) {
   const promotionUnavailable = () => {
     if (!revision() || canSaveRevision())
       return undefined
-    return 'Unarchive this workspace to save revisions.'
+    return 'Unarchive this workspace to save versions.'
   }
   const canOpenInOfflineBrowser = () => {
     if (props.workspaceArchived || !props.onOpenInOfflineBrowserTab)
@@ -522,7 +522,7 @@ function ArtifactReader(props: ArtifactTabViewProps) {
   const readerActions: readonly ReaderAction[] = [
     {
       key: 'open-offline-browser',
-      label: () => 'Open in offline Browser tab',
+      label: () => 'Open in Offline Browser Tab',
       icon: Globe,
       testId: 'artifact-open-offline-browser',
       visible: () => canOpenInOfflineBrowser(),
@@ -531,7 +531,7 @@ function ArtifactReader(props: ArtifactTabViewProps) {
     },
     {
       key: 'save-revision',
-      label: () => 'Save as revision',
+      label: () => 'Save as Version…',
       icon: BookmarkPlus,
       visible: () => canSaveRevision(),
       disabled: () => !loadedRevision(),
@@ -542,14 +542,14 @@ function ArtifactReader(props: ArtifactTabViewProps) {
     },
     {
       key: 'copy-link',
-      label: () => 'Copy revision link',
+      label: () => 'Copy Version Link',
       icon: LinkHorizontal,
       visible: () => Boolean(linkOrigin()),
-      onClick: () => void copyLink().catch(() => setNotice('Could not copy the revision link.')),
+      onClick: () => void copyLink().catch(() => setNotice('Could not copy the version link.')),
     },
     {
       key: 'close-original',
-      label: () => 'Close original viewer',
+      label: () => 'Close Original Viewer',
       icon: PanelTopClose,
       visible: () => Boolean(props.closeOriginalViewer),
       disabled: () => closingOriginal(),
@@ -657,7 +657,7 @@ function ArtifactReader(props: ArtifactTabViewProps) {
               <IconButton
                 icon={Copy}
                 size="lg"
-                title="Copy source"
+                title="Copy Source"
                 state={body()?.representation === ArtifactRepresentation.SOURCE
                   ? IconButtonState.Enabled
                   : IconButtonState.Disabled}
@@ -699,7 +699,7 @@ function ArtifactReader(props: ArtifactTabViewProps) {
                   }}
                   icon={Ellipsis}
                   size="lg"
-                  title="More artifact actions"
+                  title="More Artifact Actions"
                 />
               )}
               >
@@ -719,7 +719,7 @@ function ArtifactReader(props: ArtifactTabViewProps) {
           <Show when={promotionUnavailable()}>{reason => <p>{reason()}</p>}</Show>
           <Show when={notice()}><p role="status">{notice()}</p></Show>
           <Show when={promoted()}>
-            {address => <button type="button" class={artifactActionOutline} onClick={() => props.onRevision(address())}>Open Saved Revision</button>}
+            {address => <button type="button" class={artifactActionOutline} onClick={() => props.onRevision(address())}>Open Saved Version</button>}
           </Show>
           <Show when={props.visible && canSaveRevision() && choosingRevision()
             ? loadedRevision()
@@ -746,11 +746,11 @@ function ArtifactReader(props: ArtifactTabViewProps) {
           </Show>
           <Switch>
             <Match when={error() !== undefined}>
-              <p role="status">The saved revision is unavailable.</p>
+              <p role="status">The saved version is unavailable.</p>
               <button type="button" class={artifactActionOutline} onClick={retry}>Retry</button>
             </Match>
             <Match when={!displayedBody() && props.visible}>
-              <p role="status">Loading revision…</p>
+              <p role="status">Loading version…</p>
             </Match>
             <Match when={displayedBody()}>
               {loaded => (

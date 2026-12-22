@@ -70,7 +70,7 @@ test.describe('Preferences administration groups', () => {
    *
    * public_url is the sharpest case: it decides which browser origin the hub
    * runs passkey ceremonies for. An administrator who published the hub's URL
-   * watched Add passkey stay disabled -- on the very screen that just
+   * watched Add Passkey stay disabled -- on the very screen that just
    * accepted the change -- until a page reload, with nothing to say why.
    *
    * The test drives the two sections the way a person does, because the store

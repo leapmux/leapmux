@@ -1,22 +1,44 @@
-import type { BranchGitState, GitBranchEntry, InspectBranchDeletionResponse, WorktreeRemovalVerdict } from '~/generated/proto/leapmux/v1/git_pb'
+import type { BranchGitState, CommitLoss, GitBranchEntry, InspectBranchDeletionResponse, WorktreeRemovalVerdict } from '~/generated/proto/leapmux/v1/git_pb'
 import { create } from '@bufbuild/protobuf'
-import { BranchGitStateSchema, GitCommitComparisonBasis, GitCommitComparisonSchema, GitPublicationSchema, GitPublicationState, WorktreeRemovalForceReasonsSchema, WorktreeRemovalVerdictSchema } from '~/generated/proto/leapmux/v1/git_pb'
+import { BranchGitStateSchema, CommitLossSchema, GitCommitComparisonBasis, GitCommitComparisonSchema, GitPublicationSchema, GitPublicationState, WorktreeRemovalForceReasonsSchema, WorktreeRemovalVerdictSchema } from '~/generated/proto/leapmux/v1/git_pb'
 
+/**
+ * The loss of `commitCount` commits of `branch`, in the words of the Worker. 0
+ * is the loss that the Worker could not count.
+ */
+export function makeCommitLoss(commitCount: number, branch = 'doomed'): CommitLoss {
+  return create(CommitLossSchema, {
+    commitCount,
+    reason: commitCount === 0
+      ? `The Worker could not check whether another branch, a tag, or a remote holds the commits of branch "${branch}"`
+      : `Branch "${branch}" has ${commitCount} ${commitCount === 1
+        ? 'commit'
+        : 'commits'} that no other branch, tag, or remote holds`,
+  })
+}
+
+/** A `commitLoss` also adds its sentence to the force reasons, as the Worker does. */
 export function makeWorktreeRemovalVerdict(
   blockedReason?: string,
-  forceReasons?: readonly string[],
+  forceReasons: readonly string[] = [],
+  commitLoss?: CommitLoss,
 ): WorktreeRemovalVerdict | undefined {
   if (blockedReason) {
     return create(WorktreeRemovalVerdictSchema, {
       state: { case: 'blockedReason', value: blockedReason },
     })
   }
-  if (forceReasons && forceReasons.length > 0) {
+  if (forceReasons.length > 0 || commitLoss) {
     return create(WorktreeRemovalVerdictSchema, {
       state: {
         case: 'forceRequired',
         value: create(WorktreeRemovalForceReasonsSchema, {
-          reasons: [...forceReasons],
+          reasons: commitLoss
+            ? [...forceReasons, commitLoss.reason]
+            : [...forceReasons],
+          ...(commitLoss
+            ? { commitLoss }
+            : {}),
         }),
       },
     })
@@ -120,7 +142,14 @@ export function makeInspectResp(overrides: Partial<InspectBranchDeletionResponse
   const defaultBranches: GitBranchEntry[] = isWorktree
     ? []
     : makeBranches(['main', 'doomed'])
-  const verdict = worktreeRemovalVerdict ?? makeWorktreeRemovalVerdict(worktreeRemovalBlockedReason, worktreeRemovalForceReasons)
+  // The Worker repeats the loss of a linked worktree in its verdict.
+  const verdict = worktreeRemovalVerdict ?? makeWorktreeRemovalVerdict(
+    worktreeRemovalBlockedReason,
+    worktreeRemovalForceReasons,
+    isWorktree
+      ? rest.commitLoss
+      : undefined,
+  )
   const hasBlockedReason = verdict?.state.case === 'blockedReason' && Boolean(verdict.state.value)
   return {
     $typeName: 'leapmux.v1.InspectBranchDeletionResponse',

@@ -1470,7 +1470,7 @@ describe('useWorkspaceOperations emptyArchive', () => {
 // ----- The view order: filter, then sort -----
 //
 // `getWorkspacesForGroup` is the ONE place the row list is produced, so every
-// consumer -- the rows, the header menu's Collapse all, the repository list --
+// consumer -- the rows, the header menu's Collapse All, the repository list --
 // sees the same order.
 
 function viewOrder(

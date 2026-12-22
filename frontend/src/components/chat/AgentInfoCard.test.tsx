@@ -163,7 +163,7 @@ describe('agent info card path rows', () => {
     expect(screen.getByTestId('info-row-directory')).toHaveTextContent('~/projects/app')
     expect(screen.getByTestId('info-row-directory')).not.toHaveTextContent(HOME)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Copy directory path' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Copy Directory Path' }))
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith(workingDir)
   })
 
@@ -190,7 +190,7 @@ describe('agent info card path rows', () => {
     expect(screen.getByTestId('info-row-plan-file')).toHaveTextContent('~/projects/app/PLAN.md')
     expect(screen.getByTestId('info-row-plan-file')).not.toHaveTextContent(HOME)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Copy plan file path' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Copy Plan File Path' }))
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith(planFilePath)
   })
 
@@ -205,7 +205,7 @@ describe('agent info card path rows', () => {
 
     expect(screen.getByTestId('info-row-directory')).toHaveTextContent(workingDir)
 
-    fireEvent.click(screen.getByRole('button', { name: 'Copy directory path' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Copy Directory Path' }))
     expect(navigator.clipboard.writeText).toHaveBeenCalledWith(workingDir)
   })
 })
@@ -342,7 +342,7 @@ describe('agent info card rate-limit rows', () => {
       />
     ))
     const text = container.textContent ?? ''
-    expect(text).toContain('5-Hour Rate Limit')
+    expect(text).toContain('5-hour rate limit')
     expect(text).toContain('Warning')
     expect(text).toContain('85% used')
     expect(text).toContain('resets in')
@@ -365,7 +365,7 @@ describe('agent info card rate-limit rows', () => {
       />
     ))
     const text = container.textContent ?? ''
-    expect(text).toContain('7-Day Rate Limit')
+    expect(text).toContain('7-day rate limit')
     expect(text).toContain('Exceeded')
     expect(text).toContain('resets in')
     expect(text).not.toContain('% used')
@@ -386,7 +386,7 @@ describe('agent info card rate-limit rows', () => {
       />
     ))
 
-    expect(container).toHaveTextContent('Rate Limit (workspace_owner_credits_depleted)')
+    expect(container).toHaveTextContent('Rate limit (workspace_owner_credits_depleted)')
     expect(container).toHaveTextContent('Exceeded')
     expect(container).not.toHaveTextContent('resets in')
   })
@@ -519,7 +519,7 @@ describe('agent info card branch row', () => {
       />
     ))
 
-    expect(screen.getByRole('button', { name: 'Copy branch name' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Copy Branch Name' })).toBeInTheDocument()
   })
 })
 

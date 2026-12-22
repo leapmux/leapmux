@@ -30,7 +30,7 @@ leapmux agent list [flags]
 | Flag | Description |
 |---|---|
 | `--workspace string` | list only the agents of this workspace (an id, a prefix, "title:&lt;title&gt;" or "self") |
-| `--worker string` | list only the agents hosted by this worker (an id, a prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self") |
+| `--worker string` | list only the agents hosted by this Worker (an id, a prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self") |
 | `--state string` | list only the agents in this activity state (one of: idle, working, waiting_for_user) |
 | `--provider string` | list only the agents of this provider (such as claude, codex) |
 | `--parent string` | list only direct child subagents or spawned agents of this parent agent (an id, prefix, title, or "self") |
@@ -190,7 +190,7 @@ The agent's input queue holds the message until the agent reads it. "agent queue
 
 `--steer` delivers the message into the running turn, ahead of the messages that wait for the turn to end. An idle agent accepts the message as an ordinary send. The command fails with conflict when the running turn cannot take the message, for example because the queue is paused, or because the queue still delivers an earlier message. The message then stays in the queue until the queue can deliver it. `--steer` never goes through a pause.
 
-`--preempt` interrupts the running turn, so that the agent reads the message next. The Worker accepts it only for an agent that cannot take a message during its turn. Nearly every agent can, and the command then fails with conflict, the turn continues, and the message stays in the queue. To stop a turn of such an agent, run `leapmux agent interrupt`. An interrupt pauses the queue, so run `leapmux agent queue resume` after it.
+`--preempt` interrupts the running turn, and the agent reads the message next, ahead of the messages that wait. The work that the turn did not finish is lost. An idle agent accepts the message as an ordinary send. While the agent compacts its context, `--preempt` does not interrupt the compaction: the command says so on stderr, and the agent reads the message after the compaction. Like `--steer`, `--preempt` never goes through a pause: the command then fails with conflict, and the message stays in the queue. A subagent does not accept it.
 
 A message that a process in an agent tab sends reaches the recipient as that agent's message, not as the user's. The recipient reads it exactly as the sender wrote it, so a slash command in it runs as a command, and LeapMux shows the sender beside it. The Worker states the sender from the tab's own credentials, so no flag sets or hides it. A message that an agent sends to itself, such as a reminder that `--at` holds, reaches it as its own message too. A message from a terminal tab, or from outside LeapMux, reaches the agent as the user's.
 
@@ -223,7 +223,7 @@ leapmux agent send <agent> [text] [flags]
 | `--attach string` | attach this file; repeat it for more than one (repeatable) |
 | `--at string` | hold the message until this time: an RFC 3339 time with its offset, or + and a duration from now, such as +10m |
 | `--steer` | deliver the message into the agent's running turn |
-| `--preempt` | interrupt the running turn so that the agent reads this message next; only for an agent that cannot take `--steer` |
+| `--preempt` | interrupt the running turn so that the agent reads this message next |
 | `--wait` | wait until the agent settles after the message, then print its last reply |
 | `--all` | with `--wait`, print every reply after the message, not only the last one |
 
@@ -794,9 +794,11 @@ leapmux agent queue steer 87a19d5f 3kQ9xZ1b
 
 #### `leapmux agent queue preempt`
 
-Interrupt the running turn of an agent, and send a queued input to it next.
+Interrupt the running turn of an agent, and send a queued input to it next. The work that the turn did not finish is lost. To send the input into the turn instead, run `leapmux agent queue steer`.
 
-The Worker accepts this command only for an agent that cannot take a message during its turn. Nearly every agent can, and the command then fails with conflict. Send the input into the turn with `leapmux agent queue steer`. Or stop the turn with `leapmux agent interrupt`, and then run `leapmux agent queue resume`, because an interrupt pauses the queue.
+While the agent compacts its context, this command does not interrupt the compaction. It says so on stderr, and the agent reads the input next, after the compaction. `leapmux agent queue list --json` states preempts_after_compaction on the input meanwhile. To cancel, remove or edit the input, or pause the queue. A later preemption with another input takes the place of this one.
+
+The command never goes through a pause. When the queue is paused, it fails with conflict: run `leapmux agent queue resume` first. `leapmux agent interrupt` interrupts the turn also, but it pauses the queue. A subagent does not accept a preemption.
 
 _Mutates state._
 
@@ -876,7 +878,7 @@ leapmux agent queue clear 87a19d5f
 
 Pause an agent's input queue. The agent finishes its current turn, and then reads no queued input until the queue resumes. New inputs still join the queue.
 
-LeapMux pauses a queue by itself too: when you interrupt the agent, when the agent stops, and when an input does not reach the agent. "agent queue list" states why a queue is paused.
+LeapMux pauses a queue by itself too: when somebody interrupts the agent, when the agent stops, when LeapMux restarts while the agent works, and when an input does not reach the agent. "agent queue list" states why a queue is paused.
 
 _Mutates state._
 
@@ -1363,9 +1365,9 @@ leapmux agent secrets remove 87a19d5f PROBE_API_KEY --scope global
 
 ### `leapmux agent search`
 
-Search agent conversation transcripts across one or more workers.
+Search agent conversation transcripts across one or more Workers.
 
-Plaintext transcripts stay on each worker and are searched locally over E2EE; a Hub that only observes cannot read them. Omit `--worker` and `--agent` to fan out across every online worker in parallel.
+Plaintext transcripts stay on each Worker and are searched locally over E2EE; a Hub that only observes cannot read them. Omit `--worker` and `--agent` to fan out across every online Worker in parallel.
 
 ```text
 leapmux agent search <query> [flags]
@@ -1565,7 +1567,7 @@ leapmux agent sessions [flags]
 
 | Flag | Description |
 |---|---|
-| `--provider string` | agent provider; when neither this flag nor the variable gives one, the only provider that the worker offers (default: $LEAPMUX_CONTROL_AGENT_PROVIDER) |
+| `--provider string` | agent provider; when neither this flag nor the variable gives one, the only provider that the Worker offers (default: $LEAPMUX_CONTROL_AGENT_PROVIDER) |
 | `--dir string` | the directory that the sessions ran in: an absolute path, or a path that starts with "~/", in quotes so that the Worker expands it (default: $LEAPMUX_CONTROL_WORKING_DIR) |
 
 _Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
@@ -1574,7 +1576,7 @@ _Common: `--worker` (see [common arguments and flags](#common-arguments-and-flag
 # List the sessions of this tab's provider in this tab's directory.
 leapmux agent sessions
 
-# List the Claude Code sessions of a directory on another worker.
+# List the Claude Code sessions of a directory on another Worker.
 leapmux agent sessions --provider claude --worker name:build-box --dir '~/src/app'
 
 # Keep the id of the newest session, for agent open --resume.
@@ -1589,7 +1591,7 @@ The last tab of a worktree, or of a branch with work that exists nowhere else, n
 
 - keep: leave the files and the branch as they are. The close of a parent needs this value, and the close of several tabs takes no other one.
 - push: commit all changes as "WIP", and push the branch.
-- discard: delete the worktree and its branch, also when the commits of the branch are not merged and not pushed. The command refuses a worktree with uncommitted changes, an initialized submodule, a nested checkout, or a Git filter that the Worker could not inspect. `--force` deletes it also.
+- discard: delete the worktree and its branch. The command refuses a branch with commits that no other local branch, no tag, and no remote-tracking ref holds. It also refuses a worktree with uncommitted changes, an initialized submodule, a nested checkout, or a Git filter that the Worker could not inspect. `--force` deletes both also in these cases, and this work is lost. The result gives the commit ID that the branch had, and the command that restores the branch.
 
 `--layout-only` removes a tab whose Worker is deregistered, and detaches its direct children.
 
@@ -1601,8 +1603,8 @@ leapmux agent close <agent>... [flags]
 
 | Flag | Description |
 |---|---|
-| `--worktree string` | what happens to the checkout when this is its last tab; a close that also closes child tabs needs keep (one of: keep, push, discard) |
-| `--force` | with `--worktree` discard, also delete a worktree that the command would refuse, such as one with uncommitted changes |
+| `--worktree string` | what happens to the checkout when this is its last tab; a close that also closes child tabs needs keep; discard deletes the worktree and its branch (one of: keep, push, discard) |
+| `--force` | with `--worktree` discard, delete the worktree and its branch also when this loses uncommitted changes, or commits that no other ref holds |
 | `--layout-only` | remove one stale tab from the layout after its Worker is deregistered |
 | `--allow-busy` | close even if work is in progress or the Worker cannot verify the tab's activity |
 | `--allow-self` | close the tab even when it is this tab, which ends this command's own process |
@@ -1688,4 +1690,4 @@ Several commands on this page take these arguments and flags. The section of eac
 
 | Argument or flag | Description |
 |---|---|
-| `--worker string` | worker: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |
+| `--worker string` | Worker: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |

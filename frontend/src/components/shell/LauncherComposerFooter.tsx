@@ -80,14 +80,14 @@ export const KeepDraftToggle: Component<KeepDraftToggleProps> = props => (
         type="checkbox"
         class={styles.keepDraftInput}
         checked={props.checked}
-        aria-label="Keep draft"
+        aria-label="Keep Draft"
         onChange={e => props.onChange(e.currentTarget.checked)}
       />
       <Show
         when={!props.compact}
         fallback={<Icon icon={Layers} size="xs" aria-hidden="true" />}
       >
-        <span>Keep draft</span>
+        <span>Keep Draft</span>
       </Show>
     </label>
   </Tooltip>
@@ -317,7 +317,7 @@ export const LauncherComposerFooter: Component<LauncherComposerFooterProps> = (p
                 props.onAttachFiles?.(files)
             }}
           />
-          <Tooltip text="Attach files or images" ariaLabel>
+          <Tooltip text="Attach Files or Images" ariaLabel>
             <button
               type="button"
               class={styles.iconBtn}
@@ -356,7 +356,7 @@ export const LauncherComposerFooter: Component<LauncherComposerFooterProps> = (p
 
         <Show when={hasMoreMenu()}>
           <DropdownMenu
-            aria-label="More agent options"
+            aria-label="More Agent Options"
             class={styles.moreMenu}
             data-testid="launcher-more-options-menu"
             popoverRef={(el) => { moreMenuEl = el }}
@@ -365,7 +365,7 @@ export const LauncherComposerFooter: Component<LauncherComposerFooterProps> = (p
                 props.onPickerClose?.()
             }}
             trigger={triggerProps => (
-              <Tooltip text="More agent options" ariaLabel>
+              <Tooltip text="More Agent Options" ariaLabel>
                 <button
                   type="button"
                   class={styles.iconBtn}

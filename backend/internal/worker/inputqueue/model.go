@@ -91,9 +91,12 @@ var (
 	// and a future one never share a segment, and two future items share one
 	// only at exactly the same scheduled instant.
 	ErrScheduleOrder = errors.New("queued agent input cannot move across reorder groups")
-	// ErrPreemptionUnsupported is steering's counterpart for the interrupt-only
-	// route: the running provider cannot steer and Preempt refuses outright.
-	ErrPreemptionUnsupported = errors.New("agent provider does not support preemption")
+	// ErrPreemptionUnsupported refuses a preemption for an agent that has no
+	// turn of its own to interrupt: one that does not run, and a subagent.
+	ErrPreemptionUnsupported = errors.New("only a running agent that is not a subagent accepts a preemption")
+	// ErrPreemptionInterrupt wraps the reason that the provider gave when it did
+	// not interrupt the running turn for a preemption.
+	ErrPreemptionInterrupt = errors.New("could not interrupt the running turn")
 	// ErrPreemptionState is ErrSteeringState's counterpart. It must not reuse
 	// ErrTurnEnded, whose text states STEERING and asserts that a turn ended: the
 	// head can also be refused because another tab holds its edit, and the reader
@@ -285,14 +288,20 @@ type SnapshotItem struct {
 	CanSteer bool
 	// CanPreempt uses the same predicate the manager's preemption guard applies:
 	// queued, unedited, and an active turn to cancel. The same rows as for
-	// CanSteer can carry it. Unlike CanSteer it does NOT require a steerable
-	// turn, nor a kind the model can take mid-turn -- the whole point is the turn
-	// the provider can only cancel, not inject into, and the ordinary turn-end
-	// drain is what delivers the item afterwards.
+	// CanSteer can carry it, and so can the rows behind a compaction that the
+	// agent still takes (see preemptionSlot). Unlike CanSteer it does NOT require
+	// a steerable turn, nor a kind the model can take mid-turn, because the
+	// ordinary turn-end drain is what delivers the item afterwards. It says
+	// nothing about the agent (see Dispatcher.SupportsPreemption).
 	//
 	// It excludes the one head that REPLACES the turn, because the store already
-	// dispatches that one through the running turn.
+	// dispatches that one through the running turn, and an item whose preemption
+	// already waits for a compaction.
 	CanPreempt bool
+	// PreemptsAfterCompaction reports that a preemption of this item waits for
+	// the end of a compaction (see preemptionRequest). At most one item carries
+	// it.
+	PreemptsAfterCompaction bool
 	// EditRefusal is the text of the error that refuses every edit of this
 	// item (see editRefusal), or "" when the item allows an edit. It states a
 	// rule of the item, never a state that passes, such as a dispatch.
@@ -519,9 +528,18 @@ type Dispatcher interface {
 	// dispatches through the ordinary turn-end drain, and that drain must not
 	// find a stop-pause holding it.
 	CaptureInterrupt(agentID string) func() error
-	// SupportsPreemption answers whether Preempt may be offered for this agent:
-	// a running provider that cannot steer but can interrupt.
+	// SupportsPreemption answers whether this agent accepts a preemption: a root
+	// agent that runs. Each provider can interrupt, so the answer depends on no
+	// provider and not on steering.
 	SupportsPreemption(agentID string) bool
+	// CompactionRuns answers whether the provider reports a compaction of the
+	// agent's context that runs now. The end of a compaction calls
+	// NotifyDependencyReady.
+	//
+	// The queue asks while it holds its lock, so that no end can fall between the
+	// answer and the preemption that waits for it. The implementation therefore
+	// takes no lock that a caller of the queue can hold.
+	CompactionRuns(agentID string) bool
 	// AcceptsKind answers whether this agent accepts the kind at all. Enqueue
 	// and Update ask before they store the item, so an input that dispatch can
 	// never deliver is refused at the RPC instead of failing the whole queue.

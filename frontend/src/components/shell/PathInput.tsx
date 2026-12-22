@@ -42,7 +42,7 @@ export interface PathInputProps {
  * hosted the same box until this component was extracted, bound to the tree's
  * SELECTED path -- typing one jumped the tree there. That capability was
  * dropped deliberately along with the box; the sidebar now navigates by
- * clicking and by "Locate active file". Do not describe the sidebar's box as
+ * clicking and by "Locate Active File". Do not describe the sidebar's box as
  * having led nowhere: it worked, and the tree still scrolls to whatever
  * `selectedPath` becomes, which is how this box drives the picker's tree.
  */
@@ -96,8 +96,8 @@ export const PathInput: Component<PathInputProps> = (props) => {
     if (rawFlavor === props.flavor)
       return null
     return props.flavor === 'win32'
-      ? 'This looks like a POSIX path but the worker expects Windows paths.'
-      : 'This looks like a Windows path but the worker expects POSIX paths.'
+      ? 'This looks like a POSIX path, but the Worker expects Windows paths.'
+      : 'This looks like a Windows path, but the Worker expects POSIX paths.'
   })
 
   return (
@@ -112,7 +112,7 @@ export const PathInput: Component<PathInputProps> = (props) => {
             // Direct listener so preventDefault() fires before Dialog's keydown handler.
             on:keydown={handleKeyDown}
             onBlur={handleBlur}
-            placeholder="Enter path..."
+            placeholder="Enter path…"
           />
         </Tooltip>
       </div>

@@ -45,7 +45,7 @@ describe('DesktopResetRecovery', () => {
     const button = screen.getByRole('button', { name: 'Retry Desktop Cleanup' })
     fireEvent.click(button)
     expect(button).toBeDisabled()
-    expect(button).toHaveTextContent('Retrying...')
+    expect(button).toHaveTextContent('Retrying…')
 
     retryDeferred.resolve()
     await vi.waitFor(() => expect(screen.queryByTestId('desktop-reset-recovery')).not.toBeInTheDocument())

@@ -12,7 +12,7 @@ The `leapmux` command does in a shell what you do in the app: it starts agents, 
 | Where you want to use it | What you do |
 | --- | --- |
 | In a tab in LeapMux | Nothing. The command is there, and it is signed in. |
-| In your own terminal, with LeapMux Desktop on macOS | Open **Preferences → Developer tools**, and turn on **Terminal**. See [Set Up Developer Tools](/docs/cli/developer-tools/). |
+| In your own terminal, with LeapMux Desktop on macOS | Open **Preferences → Developer Tools**, and turn on **Terminal**. See [Set Up Developer Tools](/docs/cli/developer-tools/). |
 | In your own terminal, with LeapMux Desktop on Windows or from the `.deb` package | Nothing. The installer added the command. |
 | On any other computer | [Install the `leapmux` command](/docs/getting-started/installation/). |
 
@@ -141,15 +141,17 @@ A script can also use the exit code. The [CLI Reference](/docs/reference/cli-ref
 
 ## What a command refuses
 
-Three checks protect your work from a wrong command. The error message tells you which flag to add:
+Four checks protect your work from a wrong command. The error message tells you which flag to add:
 
 | The command would | Exit code | To do it anyway |
 | --- | --- | --- |
 | Close the tab, tile, window, or workspace that runs it | 5 | `--allow-self` |
 | Close or restart a tab that works | 5 | `--allow-busy` |
 | Close the last tab of a worktree, or of a branch with changes that exist nowhere else | 2 | `--worktree keep`, `push`, or `discard` |
+| Delete commits that exist nowhere else, or a worktree with uncommitted changes | 5, or 2 for `--worktree discard` | `--force` |
 
 - `keep` leaves the files and the branch as they are. `push` commits and pushes them first. `discard` deletes the worktree and its branch. [Close and Delete Worktrees](/docs/workspace/close-and-delete-worktrees/) explains the choice.
+- `git branch delete`, `worktree remove`, and `--worktree discard` print the commit ID that the deleted branch had, and the command that restores the branch.
 - When you close a tab, its child tabs close with it, also on other machines. Only `--worktree keep` works there.
 
 In a tab, a command that only reads uses the tab itself when you give no target. A command that changes an agent, a terminal, a tab, a tile, or a workspace always needs a target.
@@ -158,7 +160,7 @@ In a tab, a command that only reads uses the tab itself when you give no target.
 
 Run `leapmux doctor`. It checks the local services, the Hub, your sign-in, and your Workers.
 
-- **"no hub selected":** The command does not know which Hub to use. Pass `--hub <url>`, or sign in. [Hub resolution order](/docs/reference/cli-reference/#hub-resolution-order) lists the places where it looks. In a tab, [a few commands](/docs/cli/inside-a-tab/#what-a-tab-cannot-do) need your own sign-in.
+- **"no Hub selected":** The command does not know which Hub to use. Pass `--hub <url>`, or sign in. [Hub resolution order](/docs/reference/cli-reference/#hub-resolution-order) lists the places where it looks. In a tab, [a few commands](/docs/cli/inside-a-tab/#what-a-tab-cannot-do) need your own sign-in.
 - **The command does not show the LeapMux on your own computer:** After you sign in to a Hub, the command uses that Hub. For your own computer, run the command in a tab there, or sign out of the Hub with `leapmux auth logout`.
 - **The command refuses the key of a Worker:** [Check the key](/docs/machines/workers/#when-the-key-of-a-machine-changed) before you accept it.
 - **A message that starts with `-` fails as an unknown flag:** Put `--` before it, as in `leapmux agent send tests -- "-v is the verbose flag"`.

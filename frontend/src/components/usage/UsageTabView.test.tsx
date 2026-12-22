@@ -536,7 +536,7 @@ describe('UsageTabView', () => {
       expect(screen.getByTestId('usage-hero-value').textContent).toBe('70.0M')
     })
 
-    fireEvent.click(screen.getByRole('radio', { name: 'Est. Cost' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Est. cost' }))
     await waitFor(() => {
       expect(screen.getByTestId('usage-hero-value').textContent).toBe('$120.00+')
     })
@@ -803,7 +803,7 @@ describe('UsageTabView', () => {
       expect(screen.getByTestId('usage-session-card-sess-ext-2')).toBeTruthy()
     })
 
-    expect(screen.getByTestId('usage-session-card-sess-root-1').textContent).toContain('Live Tab')
+    expect(screen.getByTestId('usage-session-card-sess-root-1').textContent).toContain('Live tab')
     expect(screen.getByTestId('usage-session-card-sess-ext-2').textContent).toContain('External')
 
     fireEvent.click(screen.getByTestId('usage-session-toggle-sess-root-1'))
@@ -1008,7 +1008,7 @@ describe('UsageTabView', () => {
     expect(rpc.refreshUsageQuotas).not.toHaveBeenCalled()
   })
 
-  it('validates overflowing price rates, uses single Plan quota tag and Title Case Set Price, renders aggregate Est. Cost bars, retries failed session turns, and preserves consent checkboxes', async () => {
+  it('validates overflowing price rates, uses single Plan quota tag and Title Case Set Price, renders aggregate Est. cost bars, retries failed session turns, and preserves consent checkboxes', async () => {
     const { rpc, store, workers } = setupHarness()
     rpc.queryUsageSessionTurns.mockRejectedValueOnce(new Error('transient worker error'))
 
@@ -1045,7 +1045,7 @@ describe('UsageTabView', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
 
     // SCAN-33: Est. Cost mode renders truthful aggregate cost rects without token-category legend chips.
-    fireEvent.click(screen.getByRole('radio', { name: 'Est. Cost' }))
+    fireEvent.click(screen.getByRole('radio', { name: 'Est. cost' }))
     await waitFor(() => {
       expect(container.querySelector('rect[data-series-rect="cost"]')).toBeTruthy()
       expect(container.querySelector('[data-series="cacheRead"]')).toBeNull()

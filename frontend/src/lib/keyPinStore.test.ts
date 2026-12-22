@@ -477,7 +477,7 @@ describe('clearKeyPin', () => {
     const pending = await store.resolve('absent', bundle(1))
 
     await clearKeyPin('absent')
-    await expect(pending.commit()).rejects.toThrow(/revision changed/)
+    await expect(pending.commit()).rejects.toThrow(/The trusted Worker keys changed since your decision/)
     expect(await readKeyPinState()).toEqual({
       pins: {
         w1: {
@@ -500,7 +500,7 @@ describe('clearKeyPin', () => {
     const pending = await store.resolve('w1', bundle(1))
 
     await clearAllKeyPins()
-    await expect(pending.commit()).rejects.toThrow(/revision changed/)
+    await expect(pending.commit()).rejects.toThrow(/The trusted Worker keys changed since your decision/)
     expect(await readKeyPinState()).toEqual({ pins: {}, removalRevision: 1 })
 
     await seedKeyPin('w1', {

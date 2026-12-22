@@ -42,9 +42,9 @@ curl -sI https://hub.example.com/
 
 ### Get the commands
 
-In LeapMux, click **+** in the **Workers** section of the left sidebar. **Register worker** opens. Type a **Worker name**, for example `gpu-box`. For Windows, choose **PowerShell**.
+In LeapMux, click **+** in the **Workers** section of the left sidebar. **Register Worker** opens. Type a **Worker name**, for example `gpu-box`. For Windows, choose **PowerShell**.
 
-{{< screenshot src="register-worker-dialog" alt="The Register worker dialog with a field for the Worker name, a choice between POSIX and PowerShell, and one command to register and one command to start the Worker" caption="The dialog shows two commands for the new machine." >}}
+{{< screenshot src="register-worker-dialog" alt="The Register Worker dialog with a field for the Worker name, a choice between POSIX and PowerShell, and one command to register and one command to start the Worker" caption="The dialog shows two commands for the new machine." >}}
 
 Keep the dialog open until the last step. The first command contains a registration key, which works once and is valid for five minutes. The dialog extends this time while it is open. When you close it, the key stops working.
 
@@ -62,19 +62,22 @@ The command prints `Worker registered.` when the Hub knows the machine. If it ca
 
 ### Start LeapMux on the machine
 
-Run the second command on the machine. On a server, add `--startup=boot`, so that LeapMux starts with the machine and runs while nobody is logged in:
+Run the second command on the machine:
 
 ```bash
-leapmux daemon worker start --startup=boot
+leapmux daemon worker start
 ```
 
-The command shows the service that it will install. Type `y` to accept it. `Enter` alone changes nothing. Then type the password that the command asks for: your `sudo` password on macOS and Linux, or the password of your account on Windows.
+The command asks two questions:
+
+1. **When LeapMux starts:** Press `Enter` to accept the suggested answer. On a personal computer, LeapMux then starts when you log in. On a Linux server without a desktop, it starts with the machine, and runs while nobody is logged in. If you want this on another machine, type `2`.
+2. **Whether to install the service:** Type `y`. `Enter` alone changes nothing.
+
+On Windows, the command then asks for the password of your account. On macOS and Linux, `sudo` can ask for your password when LeapMux starts with the machine.
 
 {{< callout type="warning" >}}
 Do not put `sudo` in front of the command. LeapMux and all its agents would then run as `root`.
 {{< /callout >}}
-
-On a personal computer, leave out `--startup=boot`. The command then asks when LeapMux should start. Press `Enter` to choose the start at login.
 
 ### Check that it is online
 
@@ -111,19 +114,19 @@ To prepare many machines, see [Register from a script](/docs/self-hosting/managi
 
 ### When registration fails
 
-If the first command stopped before it printed a result, for example after `Ctrl+C`, run exactly the same command again. It continues the same registration and needs no new key.
+If the first command stopped before it printed a result, for example after `Ctrl+C` or a network failure, run it again. The same command works, and a command with a new key works also. If the Hub already registered the machine, LeapMux finishes that registration and does not use the new key.
 
 | The message says | Cause | What to do |
 | --- | --- | --- |
-| "registration key invalid or already consumed" | Somebody used the key, it expired, or the dialog was closed. | Open the dialog again, and run the new command. It reports the next message, because LeapMux still holds the old attempt. |
-| "a pending registration for hub … already exists" | An earlier attempt with another key or another Hub did not finish. | Run the earlier command again. If its key is not valid any more, delete the file that the message shows, and run the new command again. |
+| "registration key invalid or already consumed" | Somebody used the key, it expired, or the dialog was closed. | Open the dialog again, and run the new command. |
+| "a pending registration for Hub … exists" | An earlier attempt with another Hub did not finish. | To forget it, delete the file that the message shows, and run the command again. To finish it, run the command with the address and a key of the other Hub. |
 | "this worker is already registered" | The machine has a registration. | Start LeapMux on it, or [register it again](/docs/self-hosting/managing-workers/#move-a-worker-to-another-hub). |
 | "this account already has … workers registered" | You reached the limit of your Hub. | [Remove an old machine](/docs/machines/workers/#remove-a-machine), or ask the administrator to raise [the limit](/docs/self-hosting/configuration/#limits-for-each-user). |
 
 ### When the machine does not start or stays offline
 
-- **The start command refuses login startup on a Linux server:** Login startup needs a graphical session. Use `--startup=boot`.
-- **The start command says "worker is unregistered":** You registered the machine with another account, or with `sudo`. See [Worker is unregistered](/docs/troubleshooting/workers-and-network/#worker-is-unregistered).
+- **The start command refuses login startup on Linux:** Login startup needs an active desktop session. Run the command again, and choose `2`.
+- **The start command says "the Worker is unregistered":** You registered the machine with another account, or with `sudo`. See [The Worker is unregistered](/docs/troubleshooting/workers-and-network/#the-worker-is-unregistered).
 - **The machine stays offline:** Run `leapmux daemon worker status` on it, and follow [the checks for an offline machine](/docs/troubleshooting/workers-and-network/#a-machine-shows-offline).
 
 ## Related

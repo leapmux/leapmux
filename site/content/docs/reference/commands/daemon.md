@@ -633,7 +633,7 @@ leapmux daemon worker start [flags]
 
 | Flag | Description |
 |---|---|
-| `--name string` | worker display name (default: hostname) |
+| `--name string` | Worker display name (default: hostname) |
 
 **Browser options**
 
@@ -701,7 +701,7 @@ leapmux daemon worker restart [flags]
 
 | Flag | Description |
 |---|---|
-| `--name string` | worker display name (default: hostname) |
+| `--name string` | Worker display name (default: hostname) |
 
 **Browser options**
 
@@ -788,7 +788,7 @@ leapmux daemon worker enable [flags]
 
 | Flag | Description |
 |---|---|
-| `--name string` | worker display name (default: hostname) |
+| `--name string` | Worker display name (default: hostname) |
 
 **Browser options**
 
@@ -845,7 +845,7 @@ leapmux daemon worker run [flags]
 
 | Flag | Description |
 |---|---|
-| `--name string` | worker display name (default: hostname) |
+| `--name string` | Worker display name (default: hostname) |
 
 **Browser options**
 
@@ -875,7 +875,7 @@ leapmux daemon worker run --data-dir /data
 
 #### `leapmux daemon worker register`
 
-Register with a Hub and save the credentials (never starts the worker).
+Register with a Hub and save the credentials (never starts the Worker).
 
 The command saves an attempt record before it sends the first request. When the command fails or stops after the Hub accepted the key, run the same command again: it finishes that registration instead of using a second key.
 
@@ -888,15 +888,15 @@ leapmux daemon worker register [flags]
 | Flag | Description |
 |---|---|
 | `--hub string` | URL of the Hub to register with: http[s]://..., unix:&lt;socket-path&gt;, or npipe:&lt;pipe-name&gt; (required) |
-| `--registration-key string` | registration key from the Register worker dialog of the Hub |
-| `--name string` | worker display name (default: hostname) |
+| `--registration-key string` | registration key from the Register Worker dialog of the Hub |
+| `--name string` | Worker display name (default: hostname) |
 | `--timeout duration` | maximum wait for the Hub, such as 30s, 5m, or 1d (default: 5m) |
 | `--registration-key-stdin` | read one registration key from a pipe or file on standard input |
 
 _Common: `--config`, `--data-dir` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
-# Register with the key from the Register worker dialog of the Hub.
+# Register with the key from the Register Worker dialog of the Hub.
 leapmux daemon worker register --hub https://hub.example.com --registration-key KEY
 
 # Register with an explicit display name.
@@ -908,7 +908,7 @@ leapmux daemon worker register --hub unix:/run/leapmux/hub.sock --registration-k
 
 #### `leapmux daemon worker deregister`
 
-Remove this worker's registration, keeping the worker database.
+Remove this Worker's registration, keeping the Worker database.
 
 The Worker must be stopped. The Hub deletes the Worker first, and only then does the command remove the saved credentials, so a failed request leaves the registration usable.
 
@@ -1289,8 +1289,8 @@ Several commands on this page take these arguments and flags. The section of eac
 
 | Argument or flag | Description |
 |---|---|
-| `--max-incomplete-chunked int` | maximum in-flight chunked sequences per channel for the embedded worker (0 = 4) |
-| `--agent-startup-concurrency int` | how many agents the embedded worker brings back at once after a restart (0 = 4, or the CPU count when that is lower) |
+| `--max-incomplete-chunked int` | maximum in-flight chunked sequences per channel for the embedded Worker (0 = 4) |
+| `--agent-startup-concurrency int` | how many agents the embedded Worker brings back at once after a restart (0 = 4, or the CPU count when that is lower) |
 | `--max-message-size int` | maximum application payload size in bytes (0 = 16 MiB default); reassembled ceiling is this plus 64 KiB headroom |
 | `--agent-startup-timeout duration` | longest time that the start of an agent can take, such as 30s, 5m, or 1d (default: 5m) |
 | `--api-timeout duration` | longest wait for the answer of an agent to one request, such as 30s, 5m, or 1d (default: 10s) |
@@ -1299,13 +1299,13 @@ Several commands on this page take these arguments and flags. The section of eac
 
 | Argument or flag | Description |
 |---|---|
-| `--browser-enabled` | allow browser tabs on the embedded worker (default: true) |
-| `--browser-executable string` | the browser that the embedded worker runs for browser tabs (default: the pinned Chrome for Testing) |
-| `--browser-download` | let the embedded worker download the pinned Chrome for Testing when it is not in the LeapMux cache directory yet; a browser that you installed yourself does not count (default: true) |
-| `--browser-idle-timeout duration` | stop the embedded worker's browser when no browser tab is used for this long, such as 30s, 5m, or 1d (default: 15m) |
-| `--browser-max-sessions int` | maximum browser tabs that run at once on the embedded worker (0 = 16) (default: 16) |
-| `--browser-no-sandbox` | run the embedded worker's browser without its sandbox, which a container that runs as root needs; an exploit of a page then runs as this user |
-| `--browser-window string` | give each page of the embedded worker's browser a window on this machine's display, hidden until the user opens it: auto, on, or off (auto is on) (default: auto) |
+| `--browser-enabled` | allow browser tabs on the embedded Worker (default: true) |
+| `--browser-executable string` | the browser that the embedded Worker runs for browser tabs (default: the pinned Chrome for Testing) |
+| `--browser-download` | let the embedded Worker download the pinned Chrome for Testing when it is not in the LeapMux cache directory yet; a browser that you installed yourself does not count (default: true) |
+| `--browser-idle-timeout duration` | stop the embedded Worker's browser when no browser tab is used for this long, such as 30s, 5m, or 1d (default: 15m) |
+| `--browser-max-sessions int` | maximum browser tabs that run at once on the embedded Worker (0 = 16) (default: 16) |
+| `--browser-no-sandbox` | run the embedded Worker's browser without its sandbox, which a container that runs as root needs; an exploit of a page then runs as this user |
+| `--browser-window string` | give each page of the embedded Worker's browser a window on this machine's display, hidden until the user opens it: auto, on, or off (auto is on) (default: auto) |
 
 **Storage common options**
 

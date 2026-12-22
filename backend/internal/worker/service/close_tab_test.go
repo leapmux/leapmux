@@ -178,7 +178,7 @@ func TestCloseAgent_WithWorktreeActionRemove_KeepsAWorktreeWhoseHeadMoved(t *tes
 			fx := setupCloseTabFixture(t, leapmuxv1.TabType_TAB_TYPE_AGENT, branch)
 			reviewed := headCommitOf(t, fx.wtDir)
 			tc.change(t, fx.wtDir)
-			detail := "HEAD moved from " + reviewed[:shortSHALen] + " to " + tc.moved(t, fx.wtDir) + " after the Close last tab dialog read it."
+			detail := "HEAD moved from " + reviewed[:shortSHALen] + " to " + tc.moved(t, fx.wtDir) + " after the Close Last Tab dialog read it."
 			wantTip := tc.branchTip(t, fx.wtDir, reviewed)
 
 			resp := closeTabAndWait(t, fx.svc, fx.d, &leapmuxv1.CloseTabRequest{
@@ -229,7 +229,7 @@ func TestCloseAgent_WithWorktreeActionRemove_KeepsAnUnbornHeadThatGainedACommit(
 		ExpectedHeadCommit: proto.String(""),
 	})
 
-	assertWorktreeKeptAfterTheReview(t, fx, resp, "HEAD gained its first commit "+gained[:shortSHALen]+" after the Close last tab dialog read it.")
+	assertWorktreeKeptAfterTheReview(t, fx, resp, "HEAD gained its first commit "+gained[:shortSHALen]+" after the Close Last Tab dialog read it.")
 	row, err := fx.svc.Queries.GetWorktreeByID(context.Background(), fx.wtID)
 	require.NoError(t, err)
 	assert.True(t, localBranchExists(t, row.RepoRoot, "unborn"))

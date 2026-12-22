@@ -290,61 +290,50 @@ export function evaluateWhen(expr: string | undefined, get?: (key: string) => Co
   return evalNode(node, get ?? getContext)
 }
 
-type TriValue = 'true' | 'false' | 'unknown'
+type FixedContext = Readonly<Record<string, ContextValue>>
 
-function evalTriNode(node: WhenNode, fixed: Readonly<Record<string, ContextValue>>): TriValue {
+/**
+ * Evaluate every part of `node` that `fixed` decides, and return the condition
+ * that is left. The answer is a boolean when `fixed` decides the whole node.
+ */
+function reduceNode(node: WhenNode, fixed: FixedContext): WhenNode | boolean {
   switch (node.type) {
     case 'true':
-      return 'true'
+      return true
     case 'ident':
-      if (!Object.hasOwn(fixed, node.name))
-        return 'unknown'
-      return fixed[node.name]
-        ? 'true'
-        : 'false'
+      return Object.hasOwn(fixed, node.name)
+        ? !!fixed[node.name]
+        : node
     case 'not': {
-      const child = evalTriNode(node.child, fixed)
-      if (child === 'unknown')
-        return 'unknown'
-      return child === 'true'
-        ? 'false'
-        : 'true'
+      const child = reduceNode(node.child, fixed)
+      return typeof child === 'boolean'
+        ? !child
+        : { type: 'not', child }
     }
-    case 'and': {
-      const left = evalTriNode(node.left, fixed)
-      if (left === 'false')
-        return 'false'
-      const right = evalTriNode(node.right, fixed)
-      if (right === 'false')
-        return 'false'
-      return left === 'true' && right === 'true'
-        ? 'true'
-        : 'unknown'
-    }
+    case 'and':
     case 'or': {
-      const left = evalTriNode(node.left, fixed)
-      if (left === 'true')
-        return 'true'
-      const right = evalTriNode(node.right, fixed)
-      if (right === 'true')
-        return 'true'
-      return left === 'false' && right === 'false'
-        ? 'false'
-        : 'unknown'
+      // The value that decides the node alone: false for `&&`, true for `||`.
+      const decisive = node.type === 'or'
+      const left = reduceNode(node.left, fixed)
+      const right = reduceNode(node.right, fixed)
+      if (left === decisive || right === decisive)
+        return decisive
+      if (typeof left === 'boolean')
+        return right
+      return typeof right === 'boolean'
+        ? left
+        : { type: node.type, left, right }
     }
     case 'eq':
-      if (!Object.hasOwn(fixed, node.key))
-        return 'unknown'
-      return String(fixed[node.key] ?? '') === node.value
-        ? 'true'
-        : 'false'
     case 'neq':
-      if (!Object.hasOwn(fixed, node.key))
-        return 'unknown'
-      return String(fixed[node.key] ?? '') !== node.value
-        ? 'true'
-        : 'false'
+      return Object.hasOwn(fixed, node.key)
+        ? (String(fixed[node.key] ?? '') === node.value) === (node.type === 'eq')
+        : node
   }
+}
+
+function reduceWhen(expr: string | undefined, fixed: FixedContext): WhenNode | boolean {
+  return reduceNode(parseWhen(expr ?? ''), fixed)
 }
 
 /**
@@ -352,13 +341,20 @@ function evalTriNode(node: WhenNode, fixed: Readonly<Record<string, ContextValue
  * values (such as `platform` and `isDesktop`), treating every other key as
  * transient state that may later become true or false.
  */
-export function canSatisfyWhen(
-  expr: string | undefined,
-  fixed: Readonly<Record<string, ContextValue>>,
-): boolean {
-  if (!expr)
-    return true
-  return evalTriNode(parseWhen(expr), fixed) !== 'false'
+export function canSatisfyWhen(expr: string | undefined, fixed: FixedContext): boolean {
+  return reduceWhen(expr, fixed) !== false
+}
+
+/**
+ * Return whether two when-expressions state the same condition under `fixed`
+ * environment values. On Windows, `platform != "mac"` and an absent expression
+ * are the same condition.
+ *
+ * Compares the text of the conditions, not their logic: `a && b` and `b && a`
+ * are different.
+ */
+export function sameWhen(a: string | undefined, b: string | undefined, fixed: FixedContext): boolean {
+  return JSON.stringify(reduceWhen(a, fixed)) === JSON.stringify(reduceWhen(b, fixed))
 }
 
 /** Check if a when-expression references a specific context key in its AST. */

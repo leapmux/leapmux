@@ -65,7 +65,7 @@ export const BrowserSignIn: Component<{
     <div class={ceremonyPage.container}>
       <div class={ceremonyPage.card}>
         <div class={ceremonyPage.header}>
-          <h1 class={ceremonyPage.title}>Sign in to LeapMux</h1>
+          <h1 class={ceremonyPage.title}>Sign In to LeapMux</h1>
           <p class={ceremonyPage.hubPill}>
             <Icon icon={Globe} size="xs" class={ceremonyPage.hubIcon} />
             <span>{`Hub: ${hubOrigin()}`}</span>

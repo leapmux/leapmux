@@ -125,7 +125,7 @@ describe('BranchContextMenu', () => {
   })
 
   // One item per git mode, so the label the user picks states the radio they
-  // then see. A single "Change branch..." made the mode invisible until the
+  // then see. A single "Change Branch..." made the mode invisible until the
   // dialog opened.
   describe('the three change items', () => {
     const cases = [
@@ -145,14 +145,14 @@ describe('BranchContextMenu', () => {
       })
     }
 
-    it('offers no undifferentiated "Change branch..." item', async () => {
+    it('offers no undifferentiated "Change Branch..." item', async () => {
       const { trigger } = renderMenu()
       await fireEvent.click(trigger)
-      expect(screen.queryByText('Change branch...')).toBeNull()
+      expect(screen.queryByText('Change Branch...')).toBeNull()
     })
   })
 
-  it('fires onDeleteBranch when Delete branch... is clicked', async () => {
+  it('fires onDeleteBranch when Delete Branch... is clicked', async () => {
     const { actions, trigger } = renderMenu()
     await fireEvent.click(trigger)
     await fireEvent.click(screen.getByText('Delete Branch…'))
@@ -161,7 +161,7 @@ describe('BranchContextMenu', () => {
   })
 
   // The DELETE item states what it destroys. On a worktree row it removes a
-  // whole directory, and "Delete branch..." there is how a user destroys a
+  // whole directory, and "Delete Branch..." there is how a user destroys a
   // directory they meant to keep. The CHANGE items keep their names on both,
   // because a worktree has a branch checked out and the dialog still changes
   // that branch.

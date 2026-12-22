@@ -13,13 +13,13 @@ The commands on this page also take the [flags of every command](/docs/reference
 
 ## `leapmux worker`
 
-List workers, open shells, read what they report, and register new ones.
+List Workers, open shells, read what they report, and register new ones.
 
 Aliases: `wk`.
 
 ### `leapmux worker list`
 
-List your workers with their names.
+List your Workers with their names.
 
 _Aliases: `ls`._
 
@@ -33,7 +33,7 @@ leapmux worker list
 
 ### `leapmux worker get`
 
-Show what the hub knows about a worker (default: the worker of this tab).
+Show what the Hub knows about a Worker (default: the Worker of this tab).
 
 ```text
 leapmux worker get [worker] [flags]
@@ -48,7 +48,7 @@ leapmux worker get name:build-box
 
 ### `leapmux worker info`
 
-Show what an online worker reports about itself: name, OS, home and build.
+Show what an online Worker reports about itself: name, OS, home and build.
 
 ```text
 leapmux worker info [worker] [flags]
@@ -62,7 +62,7 @@ leapmux worker info
 
 ### `leapmux worker ping`
 
-Measure end-to-end encrypted round-trip latency to an online worker.
+Measure end-to-end encrypted round-trip latency to an online Worker.
 
 ```text
 leapmux worker ping [worker] [flags]
@@ -97,9 +97,9 @@ leapmux worker shell [worker] [flags]
 |---|---|
 | `--dir string` | working directory of the terminal: an absolute path, or a path that starts with "~/", in quotes so that the Worker expands it (default: the home directory of the Worker's user) |
 | `--start-dir string` | directory the shell starts in (default: `--dir`) |
-| `--shell string` | shell to start (default: the worker's default shell) |
+| `--shell string` | shell to start (default: the Worker's default shell) |
 | `--command string` | evaluate this command in the original shell after startup |
-| `--title string` | tab title (default: the worker picks one) |
+| `--title string` | tab title (default: the Worker picks one) |
 
 **Session**
 
@@ -120,10 +120,10 @@ leapmux worker shell [worker] [flags]
 _Common: `[worker]` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
-# Open an interactive shell on your default worker.
+# Open an interactive shell on your default Worker.
 leapmux worker shell
 
-# Open a shell on a specific worker by name.
+# Open a shell on a specific Worker by name.
 leapmux worker shell name:gpu-box
 
 # Start in a specific directory and run a command after startup.
@@ -169,7 +169,7 @@ leapmux worker exec --ssh build -- uname -m
 
 ### `leapmux worker rename`
 
-Rename a worker.
+Rename a Worker.
 
 _Mutates state._
 
@@ -187,7 +187,7 @@ leapmux worker rename ssh:gpu-box "GPU Box"
 
 ### `leapmux worker deregister`
 
-Deregister one of your workers from the hub.
+Deregister one of your Workers from the Hub.
 
 _Aliases: `rm` · Mutates state._
 
@@ -203,7 +203,7 @@ leapmux worker deregister name:old-box
 
 ### `leapmux worker key`
 
-Create, extend, revoke, and email registration keys for new workers.
+Create, extend, revoke, and email registration keys for new Workers.
 
 #### `leapmux worker key create`
 
@@ -252,7 +252,7 @@ leapmux worker key revoke lmx_reg_...
 
 #### `leapmux worker key email`
 
-Email worker registration instructions to your verified email address.
+Email Worker registration instructions to your verified email address.
 
 _Mutates state · Does not support `-q` / `--quiet`._
 
@@ -270,11 +270,11 @@ leapmux worker key email lmx_reg_...
 
 ### `leapmux worker pins`
 
-Inspect and reset the worker keys that this machine trusts.
+Inspect and reset the Worker keys that this machine trusts.
 
 #### `leapmux worker pins list`
 
-List the worker keys that this machine pinned for the hub.
+List the Worker keys that this machine pinned for the Hub.
 
 _Aliases: `ls`._
 
@@ -288,7 +288,7 @@ leapmux worker pins list
 
 #### `leapmux worker pins get`
 
-Show the pinned key of one worker.
+Show the pinned key of one Worker.
 
 ```text
 leapmux worker pins get <worker> [flags]
@@ -296,7 +296,7 @@ leapmux worker pins get <worker> [flags]
 
 | Argument | Description |
 |---|---|
-| `<worker>` | A worker id, a unique prefix of 4 or more characters of one, or "id:&lt;id&gt;", as `leapmux worker pins list` prints it. |
+| `<worker>` | A Worker id, a unique prefix of 4 or more characters of one, or "id:&lt;id&gt;", as `leapmux worker pins list` prints it. |
 
 ```sh
 leapmux worker pins get 5f2c9a1d
@@ -304,7 +304,7 @@ leapmux worker pins get 5f2c9a1d
 
 #### `leapmux worker pins remove`
 
-Forget a worker's pinned key, so the next connection pins it again.
+Forget a Worker's pinned key, so the next connection pins it again.
 
 _Aliases: `rm` · Mutates state._
 
@@ -314,10 +314,10 @@ leapmux worker pins remove <worker> [flags]
 
 | Argument | Description |
 |---|---|
-| `<worker>` | A worker id, a unique prefix of 4 or more characters of one, or "id:&lt;id&gt;", as `leapmux worker pins list` prints it. |
+| `<worker>` | A Worker id, a unique prefix of 4 or more characters of one, or "id:&lt;id&gt;", as `leapmux worker pins list` prints it. |
 
 ```sh
-# Forget the key of a worker that was reinstalled.
+# Forget the key of a Worker that was reinstalled.
 leapmux worker pins remove 5f2c9a1d
 ```
 
@@ -620,7 +620,7 @@ leapmux ssh bridge alice@10.0.0.42 --proxy-jump bastion
 
 ## `leapmux tunnel`
 
-Forward TCP ports or connect stdio to a host on a worker over E2EE.
+Forward TCP ports or connect stdio to a host on a Worker over E2EE.
 
 Aliases: `tun`.
 
@@ -719,7 +719,7 @@ Kinds:
 - notification.created: a Worker published a notification, such as one that leapmux notify sent
 - notification.cleared: a notification was cleared on a Worker
 - stream.ready: the stream watches every source of its scope
-- stream.unavailable: the hub, a Worker, or a Worker for one tab cannot deliver events; retrying says whether the stream tries again
+- stream.unavailable: the Hub, a Worker, or a Worker for one tab cannot deliver events; retrying says whether the stream tries again
 - stream.gap: a source delivers again; events of the kinds in lost, between since and time, may be lost
 - stream.heartbeat: the stream runs; only `--heartbeat` prints it
 - stream.retired: the Worker finished the checkpointed tab's event history
@@ -920,7 +920,7 @@ Several commands on this page take these arguments and flags. The section of eac
 
 | Argument or flag | Description |
 |---|---|
-| `<worker>` | A worker id, a unique prefix of 4 or more characters of one, "id:&lt;id&gt;" for an id or id prefix, "name:&lt;name&gt;" or a bare case-insensitive worker name, "ssh:&lt;target&gt;" for an SSH host, or "self" for the worker of the tab that runs this command. |
+| `<worker>` | A Worker id, a unique prefix of 4 or more characters of one, "id:&lt;id&gt;" for an id or id prefix, "name:&lt;name&gt;" or a bare case-insensitive Worker name, "ssh:&lt;target&gt;" for an SSH host, or "self" for the Worker of the tab that runs this command. |
 | `<host>` | SSH host ID, unique ID prefix, display name, or target |
 | `--trust-host-key` | trust an unknown host key on first contact (never bypasses a changed host key) |
-| `--worker string` | worker: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |
+| `--worker string` | Worker: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |

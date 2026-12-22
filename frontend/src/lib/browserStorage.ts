@@ -2504,7 +2504,7 @@ function nextRemovalRevision(revision: number, change: KeyPinStateChange): numbe
     return revision + 1
   }
   if (revision !== change.expectRevision)
-    throw new KeyPinConflictError('The key pin removal revision changed since the decision. Verify the worker key again.')
+    throw new KeyPinConflictError('The trusted Worker keys changed since your decision. Verify the Worker key again.')
   return revision
 }
 

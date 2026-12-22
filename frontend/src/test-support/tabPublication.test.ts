@@ -1,7 +1,7 @@
 import { create } from '@bufbuild/protobuf'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { TabArtifactViewMode, TabCreationSchema, TabDisplayMode, TabFileViewMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
+import { TabArtifactViewMode, TabCreationSchema, TabDisplayMode, TabFileDiffBase, TabFileViewMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { withTestLayoutBridge } from './layoutBridge'
 import { createCanonicalTabPublisher } from './tabPublication'
 
@@ -30,7 +30,7 @@ describe('createCanonicalTabPublisher', () => {
         presentation: {
           displayMode: TabDisplayMode.RENDER,
           fileViewMode: TabFileViewMode.UNIFIED_DIFF,
-          fileDiffBase: 'head-vs-working',
+          fileDiffBase: TabFileDiffBase.HEAD_VS_WORKING,
           artifactViewMode: TabArtifactViewMode.SOURCE,
         },
       }))
@@ -39,12 +39,12 @@ describe('createCanonicalTabPublisher', () => {
       expect(tab.tileId).toBe(harness.rootTileId)
       expect(tab.displayMode).toBe(TabDisplayMode.RENDER)
       expect(tab.fileViewMode).toBe(TabFileViewMode.UNIFIED_DIFF)
-      expect(tab.fileDiffBase).toBe('head-vs-working')
+      expect(tab.fileDiffBase).toBe(TabFileDiffBase.HEAD_VS_WORKING)
       expect(tab.artifactViewMode).toBe(TabArtifactViewMode.SOURCE)
     })
   })
 
-  it('preserves explicitly supplied unspecified and empty presentation fields', () => {
+  it('preserves explicitly supplied unspecified presentation fields', () => {
     withTestLayoutBridge((harness) => {
       const publisher = createCanonicalTabPublisher(harness)
       publisher.publishCreation(TabType.FILE, 'worker', create(TabCreationSchema, {
@@ -56,14 +56,14 @@ describe('createCanonicalTabPublisher', () => {
         presentation: {
           displayMode: 0,
           fileViewMode: 0,
-          fileDiffBase: '',
+          fileDiffBase: 0,
           artifactViewMode: 0,
         },
       }))
       const tab = harness.speculativeState.tabs['published-file']!
       expect(tab.displayMode).toBe(0)
       expect(tab.fileViewMode).toBe(0)
-      expect(tab.fileDiffBase).toBe('')
+      expect(tab.fileDiffBase).toBe(0)
       expect(tab.artifactViewMode).toBe(0)
     })
   })

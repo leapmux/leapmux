@@ -291,6 +291,7 @@ func (owner *transcriptOwner) publishSessionInfo(info map[string]interface{}, se
 	sink.sessionInfoMu.Unlock()
 	owner.activity.mu.Unlock()
 	sink.h.watcher.DrainAgentEvents(sink.agentID)
+	sink.notifyCompactionEnd(changed)
 	return true
 }
 

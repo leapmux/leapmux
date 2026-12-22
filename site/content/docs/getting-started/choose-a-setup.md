@@ -68,7 +68,7 @@ When LeapMux Desktop is connected to a Hub, it can also run agents on your own c
 ## A phone or a second computer
 
 {{< tip-of-the-day >}}
-To open a solo setup on your phone, set a password, and add an address in Preferences → Administration → Network access.
+To open a solo setup on your phone, set a password, and add an address in Preferences → Administration → Network Access.
 {{< /tip-of-the-day >}}
 
 Every device that opens the same Hub shows the same workspaces.

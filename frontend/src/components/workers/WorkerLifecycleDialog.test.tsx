@@ -184,12 +184,12 @@ describe('WorkerLifecycleDialog', () => {
   })
 
   it.each([
-    ['restart', 'checking', 'Restart worker'],
-    ['restart', 'review', 'Restart worker'],
-    ['stop', 'review', 'Stop worker'],
-    ['stop', 'submitting', 'Stop worker'],
-    ['restart', 'waiting', 'Restart worker'],
-    ['stop', 'waiting', 'Stop worker'],
+    ['restart', 'checking', 'Restart Worker'],
+    ['restart', 'review', 'Restart Worker'],
+    ['stop', 'review', 'Stop Worker'],
+    ['stop', 'submitting', 'Stop Worker'],
+    ['restart', 'waiting', 'Restart Worker'],
+    ['stop', 'waiting', 'Stop Worker'],
     ['restart', 'unconfirmed', 'Restart unconfirmed'],
     ['stop', 'unconfirmed', 'Stop unconfirmed'],
     ['restart', 'result', 'Restart result'],

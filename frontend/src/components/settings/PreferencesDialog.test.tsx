@@ -235,7 +235,7 @@ describe('PreferencesDialog desktop shell refusal', () => {
 
 describe('PreferencesDialog admin restriction', () => {
   // The hub-wide register row reaches the ADMINISTRATION side alone (see
-  // ./registry/admin): an administrator gets it under Hub-wide Apps, and the
+  // ./registry/admin): an administrator gets it under Hub-Wide Apps, and the
   // user-level Apps section never lists it -- which is the whole reason the
   // admin tier exists rather than a browser-registry entry.
   it('renders the hub-wide registrations row for administrators alone', async () => {
@@ -439,7 +439,7 @@ describe('PreferencesDialog admin restriction', () => {
     renderDialog('admin-general')
     await waitFor(() => expect(screen.getByText('Session duration')).toBeTruthy())
     expect(screen.getByTestId('preferences-nav-admin-general').textContent).not.toContain('\u26A0')
-    expect(screen.queryByText('Changes in this group apply after a hub restart.')).toBeNull()
+    expect(screen.queryByText('Changes in this group apply after a restart of the Hub.')).toBeNull()
   })
 
   // The nav badge and the panel warning are derived from ONE row list, so a
@@ -456,7 +456,7 @@ describe('PreferencesDialog admin restriction', () => {
     })
     renderDialog('appearance')
     await waitFor(() =>
-      expect(screen.getByText('Changes in this group apply after a hub restart.')).toBeTruthy())
+      expect(screen.getByText('Changes in this group apply after a restart of the Hub.')).toBeTruthy())
     expect(screen.getByTestId('preferences-nav-appearance').textContent).toContain('⚠')
     // Only the group that holds it, not every user group.
     expect(screen.getByTestId('preferences-nav-chat').textContent).not.toContain('⚠')
@@ -500,7 +500,7 @@ describe('PreferencesDialog admin restriction', () => {
       ],
     })
     renderDialog('admin-advanced')
-    await waitFor(() => expect(screen.getByText('Changes in this group apply after a hub restart.')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('Changes in this group apply after a restart of the Hub.')).toBeTruthy())
   })
 })
 
@@ -883,16 +883,17 @@ describe('PreferencesDialog deep link', () => {
 describe('PreferencesDialog solo mode', () => {
   // Solo hides MOST of Account, not all of it, and the survivor is the point.
   //
-  // Password stays, because ChangePassword is the one account verb solo does
-  // not refuse: that password is what lets the hub answer on a network address
-  // at all, so a solo owner must be able to set the first one and replace it.
+  // Password stays, because solo does not refuse ChangePassword: that password
+  // is what lets the hub answer on a network address at all, so a solo owner
+  // must be able to set the first one and replace it. Sessions stays for the
+  // browsers that signed in with it.
   // The four rows that move a durable identity hide, because solo has no
   // sign-up, no passkey, no recovery and no provider link behind them.
   //
   // A solo hub also authorizes apps like any other -- the solo rung yields to a
   // presented bearer, so a scoped credential binds there too -- so its owner
   // must be able to see what they authorized and disconnect it.
-  it('keeps Account in solo for the password row, and Apps for connected apps', async () => {
+  it('keeps Account in solo for the password and the sessions, and Apps for connected apps', async () => {
     solo.mockReturnValue(true)
     renderDialog('account')
     await waitFor(() => expect(screen.getByTestId('preferences-nav-appearance')).toBeTruthy())
@@ -902,6 +903,7 @@ describe('PreferencesDialog solo mode', () => {
     expect(screen.getByTestId('preferences-nav-apps')).toBeTruthy()
     const panel = document.querySelector('#preferences-panel')!
     expect(panel.querySelector('[data-setting-id="account.password"]')).toBeTruthy()
+    expect(panel.querySelector('[data-setting-id="account.sessions"]')).toBeTruthy()
     for (const id of [
       'account.profile',
       'account.email',
@@ -1563,7 +1565,7 @@ describe('PreferencesDialog developer tools navigation', () => {
     await waitFor(() => expect(inspectMachines).toHaveBeenCalledExactlyOnceWith(controller.signal, undefined, true))
 
     setPreferencesOpen(true)
-    const preferencesItem = screen.getByRole('tab', { name: 'Developer tools' })
+    const preferencesItem = screen.getByRole('tab', { name: 'Developer Tools' })
     const menuItem = screen.getByRole('menuitem', { name: 'Developer Tools…' })
     await settle()
     expect(inspectMachines).toHaveBeenCalledOnce()
@@ -1594,7 +1596,7 @@ describe('PreferencesDialog developer tools navigation', () => {
 
     setPreferencesOpen(false)
     setPreferencesOpen(true)
-    const reopenedItem = screen.getByRole('tab', { name: 'Developer tools' })
+    const reopenedItem = screen.getByRole('tab', { name: 'Developer Tools' })
     await settle()
     expect(inspectMachines).toHaveBeenCalledOnce()
     expect(reopenedItem).toHaveAttribute('aria-description', 'Developer tools need attention')
@@ -1629,7 +1631,7 @@ describe('PreferencesDialog developer tools navigation', () => {
       fireEvent.input(search, {
         target: { value: query },
       })
-      const link = screen.getByRole('button', { name: /Developer tools.*Developer tools/i })
+      const link = screen.getByRole('button', { name: /Developer Tools.*Developer tools/i })
       fireEvent.click(link)
       expect(select).toHaveBeenLastCalledWith('devtools')
     }

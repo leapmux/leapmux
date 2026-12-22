@@ -2,7 +2,7 @@
 title: "Terminals"
 description: "Open a shell in a tab, show the Quake terminal above your tabs with one key, start an ended shell again, and choose the shells that LeapMux offers."
 type: docs
-weight: 7
+weight: 8
 ---
 
 A terminal tab runs a shell on the same machine as your agents. This page shows how to open one, how to show a shell above your tabs with one key, and what happens when a shell ends.
@@ -15,14 +15,14 @@ The shell reads your profile files, so it has the prompt, the aliases, and the `
 Press [[cmd:app.newTerminal]], type a command such as `npm run dev`, and press Enter. LeapMux opens a terminal and runs the command in it.
 {{< /tip-of-the-day >}}
 
-1. Click **New terminal** in the [tab bar](/docs/workspace/tabs/#open-a-tab), or press `⌘T` / `Ctrl+T`. The launcher opens.
-2. Check the folder, and change it if necessary.
+1. Click **New Terminal** in the [tab bar](/docs/workspace/open-a-tab/), or press `⌘T` / `Ctrl+T`. The launcher opens.
+2. Check the folder, and change it if necessary. The launcher starts with [the folder of the current tab](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab).
 3. Type a first command, or leave the box empty.
 4. Press `Enter`, or click **Open Terminal** or **Run in Terminal**.
 
 The terminal opens in place of the launcher. When you typed a command, the shell runs it after it reads your profile files. The shell stays open when the command ends.
 
-{{< screenshot src="new-terminal-dialog" alt="Launcher for a terminal with buttons for the Worker, the shell, the folder, the Git mode, and Options, the command git status -sb, the checkbox Keep draft, and the button Run in Terminal" caption="Check the shell and the folder above the box for the first command." >}}
+{{< screenshot src="new-terminal-dialog" alt="Launcher for a terminal with buttons for the Worker, the shell, the folder, the Git mode, and Options, the command git status -sb, the checkbox Keep Draft, and the button Run in Terminal" caption="Check the shell and the folder above the box for the first command." >}}
 
 The buttons above the box have these uses:
 
@@ -32,11 +32,11 @@ The buttons above the box have these uses:
 | Shell | Another shell, such as `bash` |
 | Folder | The folder in which the shell starts |
 | Git mode | Another branch or [a worktree](/docs/workspace/worktrees-and-branches/) |
-| **Options** | A title, or a parent for a [child tab](/docs/workspace/tabs/#open-a-child-tab) |
+| **Options** | A title, or a parent for a [child tab](/docs/workspace/open-a-tab/#open-a-child-tab) |
 
-Press `Shift+Enter` to write a command of several lines. Select **Keep draft** to open the terminal in the background and keep the form open for the next one.
+Press `Shift+Enter` to write a command of several lines. Select **Keep Draft** to open the terminal in the background and keep the form open for the next one.
 
-To open a shell without the form, open the arrow menu of the tab bar and choose a shell under **Terminals**. The shell starts in the folder of the current tab.
+To open a shell without the form, open the arrow menu of the tab bar and choose a shell under **Terminals**. The shell starts in the folder of the current tab too.
 
 ## Quake terminal
 

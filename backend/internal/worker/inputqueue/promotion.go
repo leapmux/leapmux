@@ -46,30 +46,41 @@ func readAddressedDispatchGate(ctx context.Context, tx db.DBTX, agentID, inputID
 var errOutsideHeadSegment = errors.New("queued agent input cannot move to the queue head")
 
 // promoteToHead moves inputID in front of the head, so a steer or a
-// preemption can address any item that waits behind the head. The move is a
-// Move in front of the head, so the item must share the head's reorder
-// segment: the combined operation does nothing that a Move followed by an
-// action on the head cannot do. It returns the order after the move, and
-// errOutsideHeadSegment, with nothing written, for an item that cannot reach
-// the head.
+// background-work bypass can address any item that waits behind the head.
 //
 // The item then IS the head while it dispatches, so every reader that
 // assumes a dispatch at the head (HeadIndex, placeDispatchedItem, the echo
 // matching of pendingSteerIDs) stays correct without a change.
 func (q *queueTx) promoteToHead(ctx context.Context, ordering queueOrdering, inputID string) (queueOrdering, error) {
+	return q.promoteTo(ctx, ordering, headIndexOf(ordering.effective), inputID)
+}
+
+// promoteForPreemption is promoteToHead for a preemption, which can also wait
+// behind a compaction that the agent still takes (see preemptionSlot).
+func (q *queueTx) promoteForPreemption(ctx context.Context, ordering queueOrdering, inputID string) (queueOrdering, error) {
+	return q.promoteTo(ctx, ordering, preemptionSlot(ordering.effective), inputID)
+}
+
+// promoteTo moves inputID in front of the item at the index place. The move is
+// a Move in front of that item, so the two must share a reorder segment: the
+// combined operation does nothing that a Move followed by an action on the
+// moved item cannot do. It returns the order after the move, and
+// errOutsideHeadSegment, with nothing written, for an item that cannot reach
+// the place.
+func (q *queueTx) promoteTo(ctx context.Context, ordering queueOrdering, place int, inputID string) (queueOrdering, error) {
 	items := ordering.effective
-	head, target := headIndexOf(items), indexOfItem(items, inputID)
-	if head < 0 || target < 0 {
+	target := indexOfItem(items, inputID)
+	if place < 0 || target < 0 {
 		return queueOrdering{}, errOutsideHeadSegment
 	}
-	if head == target {
+	if place == target {
 		return ordering, nil
 	}
 	segments := reorderSegments(items, q.now)
-	if !sameReorderSegment(segments[head], segments[target]) {
+	if !sameReorderSegment(segments[place], segments[target]) {
 		return queueOrdering{}, errOutsideHeadSegment
 	}
-	if _, err := q.moveWithinSegment(ctx, items, inputID, items[head].ID); err != nil {
+	if _, err := q.moveWithinSegment(ctx, items, inputID, items[place].ID); err != nil {
 		return queueOrdering{}, err
 	}
 	return readQueueOrdering(ctx, q.tx, q.agentID, q.now, &q.staged)

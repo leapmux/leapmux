@@ -406,7 +406,7 @@ describe('MermaidBlock', () => {
     expect(container.querySelector('[title]')).toBeNull()
 
     // Copy source button.
-    fireEvent.click(container.querySelector('button[aria-label="Copy source"]')!)
+    fireEvent.click(container.querySelector('button[aria-label="Copy Source"]')!)
     expect(copySpy).toHaveBeenCalledWith(FLOWCHART_SOURCE)
 
     // Download SVG button exports a resolved SVG blob.
@@ -628,7 +628,7 @@ describe('MermaidBlock', () => {
     vi.useRealTimers()
 
     // Open Expand dialog (mounted into document.body via <Portal>, outside `container`).
-    fireEvent.click(container.querySelector('button[aria-label="Expand diagram"]')!)
+    fireEvent.click(container.querySelector('button[aria-label="Expand Diagram"]')!)
     const dialog = screen.getByTestId('mermaid-expand-dialog')
     expect(container.contains(dialog)).toBe(false)
     expect(dialog.querySelector('[data-panzoom-surface] [data-mermaid-block] svg')).not.toBeNull()
@@ -670,7 +670,7 @@ describe('MermaidBlock', () => {
         blockKey="m:reset-expand"
       />
     ))
-    fireEvent.click(container.querySelector('button[aria-label="Expand diagram"]')!)
+    fireEvent.click(container.querySelector('button[aria-label="Expand Diagram"]')!)
     expect(screen.getByTestId('mermaid-expand-dialog')).not.toBeNull()
 
     setOpen(true)
@@ -697,7 +697,7 @@ describe('MermaidBlock', () => {
     const inlineSvg = container.querySelector('[data-mermaid-block] svg') as SVGSVGElement
     expect(inlineSvg).not.toBeNull()
 
-    fireEvent.click(container.querySelector('button[aria-label="Expand diagram"]')!)
+    fireEvent.click(container.querySelector('button[aria-label="Expand Diagram"]')!)
     const dialog = screen.getByTestId('mermaid-expand-dialog')
     const dialogSvg = dialog.querySelector('[data-panzoom-surface] [data-mermaid-block] svg') as SVGSVGElement
     expect(dialogSvg).not.toBeNull()

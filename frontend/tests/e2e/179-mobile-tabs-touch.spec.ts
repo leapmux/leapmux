@@ -110,10 +110,10 @@ test.describe('mobile tab sheet (phone)', () => {
 
     // Every top-bar control and the chip icon share the same vertical center.
     const menuCenter = await verticalCenterY(appMenuTrigger(page).locator('svg'))
-    const leftCenter = await verticalCenterY(page.getByRole('button', { name: 'Toggle workspaces' }).locator('svg'))
+    const leftCenter = await verticalCenterY(page.getByRole('button', { name: 'Toggle Workspaces' }).locator('svg'))
     const chipIconCenter = await verticalCenterY(chip.locator('svg').first())
     const addCenter = await verticalCenterY(page.getByTestId('collapsed-new-tab-button').locator('svg'))
-    const rightCenter = await verticalCenterY(page.getByRole('button', { name: 'Toggle files' }).locator('svg'))
+    const rightCenter = await verticalCenterY(page.getByRole('button', { name: 'Toggle Files' }).locator('svg'))
     for (const other of [
       leftCenter,
       chipIconCenter,
@@ -148,11 +148,11 @@ test.describe('mobile tab sheet (phone)', () => {
   test('keeps the workspace title dialog and a local launcher draft reachable on a narrow phone', async ({ page, leapmuxServer }) => {
     await page.setViewportSize({ width: 320, height: 520 })
     await openAppAs(page, leapmuxServer.adminToken)
-    await page.getByRole('button', { name: 'Toggle workspaces' }).tap()
+    await page.getByRole('button', { name: 'Toggle Workspaces' }).tap()
     await page.locator('[data-testid="sidebar-section-menu-workspaces_in_progress"]:visible').first().tap()
     await page.locator('[data-testid="sidebar-new-workspace"]:visible').first().tap()
 
-    const modal = page.getByRole('dialog', { name: 'New workspace' })
+    const modal = page.getByRole('dialog', { name: 'New Workspace' })
     const title = modal.getByRole('textbox', { name: 'Title' })
     await expect(title).toBeFocused()
     await title.fill('Mobile inline launch')
@@ -330,7 +330,7 @@ test.describe('mobile tab sheet (phone)', () => {
     const dialog = await restartDialog(page)
     for (const scope of [/This Worker/, /All Workers/])
       await dialog.getByRole('radio', { name: scope }).tap()
-    await dialog.getByText('View affected tabs').tap()
+    await dialog.getByText('View Affected Tabs').tap()
     await dialog.getByRole('checkbox', { name: /Alpha/ }).tap()
     await expect(dialog.getByRole('button', { name: 'Restart 2 Tabs' })).toBeInViewport()
     await expectRestartThemes(dialog)
@@ -366,7 +366,7 @@ test.describe('mobile tab sheet (phone)', () => {
       await expectRestartThemes(dialog)
       const details = dialog.locator('details')
       await expect(details).not.toHaveAttribute('open')
-      await dialog.getByText('View affected gateways').tap()
+      await dialog.getByText('View Affected Gateways').tap()
       const studio = details.getByRole('listitem').filter({ hasText: 'Studio' })
       const laptop = details.getByRole('listitem').filter({ hasText: 'Laptop' })
       await expect(studio.getByText('Profiles · default, ops, work', { exact: true })).toBeVisible()
@@ -447,7 +447,7 @@ test.describe('mobile drawers (phone)', () => {
   test.use(COARSE_POINTER_METRICS)
 
   test('the workspace grip follows the title and leaves the chevron at the indent edge', async ({ page, authenticatedWorkspace }) => {
-    await page.getByRole('button', { name: 'Toggle workspaces' }).click()
+    await page.getByRole('button', { name: 'Toggle Workspaces' }).click()
 
     const row = workspaceRow(page, authenticatedWorkspace.workspaceId)
     const grip = row.getByTestId('workspace-drag-handle')
@@ -490,7 +490,7 @@ test.describe('mobile drawers (phone)', () => {
   test('hides the workspace list tab close button on coarse pointers and closes the drawer when selecting a tab', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
     await openAgentViaAPI(leapmuxServer, authenticatedWorkspace.workspaceId, undefined, { title: 'KeepMe' })
 
-    const workspacesToggle = page.getByRole('button', { name: 'Toggle workspaces' })
+    const workspacesToggle = page.getByRole('button', { name: 'Toggle Workspaces' })
     await workspacesToggle.click()
     await expect(workspacesToggle).toHaveAttribute('aria-expanded', 'true')
     const drawer = page.getByTestId('mobile-drawer-left')
@@ -542,7 +542,7 @@ test.describe('mobile drawers (phone)', () => {
       answer: 'Mobile summary\n\n```csv\nMetric,Value\nChecks,42\n```',
     })
     await assistantBubbles(page).filter({ hasText: 'Mobile summary' }).getByRole('button', { name: 'Turn into Artifact' }).click()
-    const toggle = page.getByRole('button', { name: 'Toggle workspaces' })
+    const toggle = page.getByRole('button', { name: 'Toggle Workspaces' })
     await toggle.click()
     const drawer = page.getByTestId('mobile-drawer-left')
     const viewer = drawer.getByTestId('tab-tree-leaf').filter({ hasText: 'CSV table' })
@@ -572,7 +572,7 @@ test.describe('mobile drawers (phone)', () => {
     ]) as { id: string }
 
     // Ensure the initial agent tab is active so exiting Alert shell creates a Needs Attention entry.
-    const workspacesToggle = page.getByRole('button', { name: 'Toggle workspaces' })
+    const workspacesToggle = page.getByRole('button', { name: 'Toggle Workspaces' })
     await workspacesToggle.click()
     const drawer = page.getByTestId('mobile-drawer-left')
     const firstAgent = drawer.locator('[data-testid="tab-tree-leaf"]').filter({ hasNotText: 'Alert shell' }).first()
@@ -634,15 +634,15 @@ test.describe('mobile drawers (phone)', () => {
     await customUiFonts.scrollIntoViewIfNeeded()
     await customUiFonts.tap()
 
-    const addInput = dialog.getByRole('textbox', { name: 'Add UI font' })
+    const addInput = dialog.getByRole('textbox', { name: 'Add UI Font' })
     await addInput.scrollIntoViewIfNeeded()
     await addInput.fill('Inter')
-    await dialog.getByRole('button', { name: 'Add UI font' }).tap()
+    await dialog.getByRole('button', { name: 'Add UI Font' }).tap()
     await addInput.fill('Roboto')
-    await dialog.getByRole('button', { name: 'Add UI font' }).tap()
+    await dialog.getByRole('button', { name: 'Add UI Font' }).tap()
 
-    const moveUpButtons = dialog.getByRole('button', { name: 'Move up' })
-    const moveDownButtons = dialog.getByRole('button', { name: 'Move down' })
+    const moveUpButtons = dialog.getByRole('button', { name: 'Move Up' })
+    const moveDownButtons = dialog.getByRole('button', { name: 'Move Down' })
     const editButtons = dialog.getByRole('button', { name: 'Edit' })
     await expect(moveUpButtons).toHaveCount(2)
     await expect(moveDownButtons).toHaveCount(2)
@@ -693,7 +693,7 @@ test.describe('mobile drawers (phone)', () => {
   })
 
   test('the drawer starts below the tab bar, leaving the Files header actions reachable', async ({ page, authenticatedWorkspace }) => {
-    await page.getByRole('button', { name: 'Toggle files' }).click()
+    await page.getByRole('button', { name: 'Toggle Files' }).click()
 
     // The Files section header itself — the band the tab bar used to cover —
     // and the action buttons that live in it.
@@ -1097,8 +1097,8 @@ test.describe('tablet touch (desktop layout)', () => {
 
     // Desktop CustomTitlebar menu and sidebar toggles share the same vertical center.
     const menuCenter = await verticalCenterY(appMenuTrigger(page).locator('svg'))
-    const leftSidebarCenter = await verticalCenterY(page.getByRole('button', { name: /Toggle left sidebar/ }).locator('svg'))
-    const rightSidebarCenter = await verticalCenterY(page.getByRole('button', { name: /Toggle right sidebar/ }).locator('svg'))
+    const leftSidebarCenter = await verticalCenterY(page.getByRole('button', { name: /Toggle Left Sidebar/ }).locator('svg'))
+    const rightSidebarCenter = await verticalCenterY(page.getByRole('button', { name: /Toggle Right Sidebar/ }).locator('svg'))
     expect(Math.abs(menuCenter - leftSidebarCenter)).toBeLessThanOrEqual(0.5)
     expect(Math.abs(menuCenter - rightSidebarCenter)).toBeLessThanOrEqual(0.5)
   })

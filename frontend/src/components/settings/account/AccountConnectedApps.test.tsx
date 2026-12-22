@@ -154,11 +154,11 @@ describe('AccountConnectedApps', () => {
     })
     render(() => <AccountConnectedApps />)
     expect(await screen.findByText('ci-bot')).toBeInTheDocument()
-    expect(screen.getByText('hub administration')).toBeInTheDocument()
+    expect(screen.getByText('Hub administration')).toBeInTheDocument()
 
     // Exactly ONE row carries it. Without this the assertion above would pass
     // for a badge rendered on every row.
-    expect(screen.getAllByText('hub administration')).toHaveLength(1)
+    expect(screen.getAllByText('Hub administration')).toHaveLength(1)
   })
 
   // The permission list is the point of this panel: it is what a person reads
@@ -384,7 +384,7 @@ describe('AccountConnectedApps', () => {
 
     render(() => <AccountConnectedApps />)
 
-    expect(await screen.findByText('The hub did not end the listing: the next-page cursor did not advance.')).toBeInTheDocument()
+    expect(await screen.findByText('The Hub did not end the list: the next page did not advance.')).toBeInTheDocument()
     expect(mockList).toHaveBeenCalledTimes(2)
     expect(screen.queryByText('alice@laptop')).not.toBeInTheDocument()
     expect(screen.queryByText(/No connected apps/)).not.toBeInTheDocument()

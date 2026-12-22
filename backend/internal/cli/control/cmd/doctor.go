@@ -158,7 +158,7 @@ func (r doctorReport) RenderText(w io.Writer) error {
 					if _, err := fmt.Fprintf(w, "         fix: run \"leapmux ssh update %s\" to update and restart this SSH Worker (CLI is %s)\n", quotedTarget, termsanitize.SingleLine(r.CLIVersion)); err != nil {
 						return err
 					}
-				} else if _, err := fmt.Fprintf(w, "         fix: upgrade worker or CLI so versions match (CLI is %s)\n", termsanitize.SingleLine(r.CLIVersion)); err != nil {
+				} else if _, err := fmt.Fprintf(w, "         fix: upgrade Worker or CLI so versions match (CLI is %s)\n", termsanitize.SingleLine(r.CLIVersion)); err != nil {
 					return err
 				}
 			}
@@ -269,7 +269,7 @@ func runDoctor(inv *cli.Invocation, workerTimeout time.Duration) (any, error) {
 		connCheck = doctorCheck{
 			Name:   "connection",
 			Status: "ok",
-			Detail: "hub " + hc.HubURL,
+			Detail: "Hub " + hc.HubURL,
 		}
 		authCheck, confirmedAdmin := checkDoctorAuth(inv.Context, hc)
 		isAdmin = confirmedAdmin
@@ -358,20 +358,20 @@ func checkDoctorTabDirectHubAuth() (doctorCheck, string) {
 				return doctorCheck{
 					Name:   "direct_hub_auth",
 					Status: "warn",
-					Detail: fmt.Sprintf("no default hub selected for direct CLI use (%d stored credentials)", noHub.Stored),
-					Fix:    `run "leapmux auth use <hub>" to select a default hub`,
+					Detail: fmt.Sprintf("no default Hub selected for direct CLI use (%d stored credentials)", noHub.Stored),
+					Fix:    `run "leapmux auth use <hub>" to select a default Hub`,
 				}, ""
 			}
 			return doctorCheck{
 				Name:   "direct_hub_auth",
 				Status: "info",
-				Detail: "no direct hub configured for outside-tab CLI use (tab IPC handles in-tab commands)",
+				Detail: "no direct Hub configured for outside-tab CLI use (tab IPC handles in-tab commands)",
 			}, ""
 		}
 		return doctorCheck{
 			Name:   "direct_hub_auth",
 			Status: "warn",
-			Detail: fmt.Sprintf("could not read direct hub config: %v", err),
+			Detail: fmt.Sprintf("could not read direct Hub config: %v", err),
 		}, ""
 	}
 
@@ -393,7 +393,7 @@ func checkDoctorTabDirectHubAuth() (doctorCheck, string) {
 			return doctorCheck{
 				Name:   "direct_hub_auth",
 				Status: "warn",
-				Detail: fmt.Sprintf("direct hub %s (%s): stored credential for %s refresh token expired%s", hub, sourceLabel, userLabel, precedenceNote),
+				Detail: fmt.Sprintf("direct Hub %s (%s): stored credential for %s refresh token expired%s", hub, sourceLabel, userLabel, precedenceNote),
 				Fix:    fmt.Sprintf(`run "%s"`, authLoginCommand(hub)),
 			}, hub
 		}
@@ -402,40 +402,40 @@ func checkDoctorTabDirectHubAuth() (doctorCheck, string) {
 				return doctorCheck{
 					Name:   "direct_hub_auth",
 					Status: "ok",
-					Detail: fmt.Sprintf("direct hub %s (%s): stored credential for %s (access token expired; will refresh)%s", hub, sourceLabel, userLabel, precedenceNote),
+					Detail: fmt.Sprintf("direct Hub %s (%s): stored credential for %s (access token expired; will refresh)%s", hub, sourceLabel, userLabel, precedenceNote),
 				}, hub
 			}
 			return doctorCheck{
 				Name:   "direct_hub_auth",
 				Status: "warn",
-				Detail: fmt.Sprintf("direct hub %s (%s): stored credential for %s access token expired%s", hub, sourceLabel, userLabel, precedenceNote),
+				Detail: fmt.Sprintf("direct Hub %s (%s): stored credential for %s access token expired%s", hub, sourceLabel, userLabel, precedenceNote),
 				Fix:    fmt.Sprintf(`run "%s"`, authLoginCommand(hub)),
 			}, hub
 		}
 		return doctorCheck{
 			Name:   "direct_hub_auth",
 			Status: "ok",
-			Detail: fmt.Sprintf("direct hub %s (%s): stored credential for %s%s", hub, sourceLabel, userLabel, precedenceNote),
+			Detail: fmt.Sprintf("direct Hub %s (%s): stored credential for %s%s", hub, sourceLabel, userLabel, precedenceNote),
 		}, hub
 	case errors.Is(loadErr, control.ErrNotLoggedIn):
 		if locallisten.IsLocal(hub) {
 			return doctorCheck{
 				Name:   "direct_hub_auth",
 				Status: "ok",
-				Detail: fmt.Sprintf("direct hub %s (%s): local IPC hub (no stored credential required)%s", hub, sourceLabel, precedenceNote),
+				Detail: fmt.Sprintf("direct Hub %s (%s): local IPC Hub (no stored credential required)%s", hub, sourceLabel, precedenceNote),
 			}, hub
 		}
 		return doctorCheck{
 			Name:   "direct_hub_auth",
 			Status: "warn",
-			Detail: fmt.Sprintf("direct hub %s (%s): no stored credential%s", hub, sourceLabel, precedenceNote),
+			Detail: fmt.Sprintf("direct Hub %s (%s): no stored credential%s", hub, sourceLabel, precedenceNote),
 			Fix:    fmt.Sprintf(`run "%s"`, authLoginCommand(hub)),
 		}, hub
 	default:
 		return doctorCheck{
 			Name:   "direct_hub_auth",
 			Status: "warn",
-			Detail: fmt.Sprintf("direct hub %s (%s): stored credential unreadable (%v)%s", hub, sourceLabel, loadErr, precedenceNote),
+			Detail: fmt.Sprintf("direct Hub %s (%s): stored credential unreadable (%v)%s", hub, sourceLabel, loadErr, precedenceNote),
 			Fix:    fmt.Sprintf(`run "%s" to replace it`, authLoginCommand(hub)),
 		}, hub
 	}
@@ -450,9 +450,9 @@ func doctorHubSourceLabel(source control.HubSource) string {
 	case control.HubSourceSingleCredential:
 		return "stored credential"
 	case control.HubSourceDiscovered:
-		return "local hub discovery"
+		return "local Hub discovery"
 	default:
-		return "configured hub"
+		return "configured Hub"
 	}
 }
 
@@ -623,7 +623,7 @@ func checkDoctorPins(ctx context.Context, hubURL string) doctorCheck {
 	return doctorCheck{
 		Name:   "worker-pins",
 		Status: "ok",
-		Detail: pluralize(len(entries), "pinned worker"),
+		Detail: pluralize(len(entries), "pinned Worker"),
 	}
 }
 
@@ -644,7 +644,7 @@ func checkDoctorWorkers(ctx context.Context, c control.Peer, timeout time.Durati
 			check: doctorCheck{
 				Name:   "workers",
 				Status: "warn",
-				Detail: "could not list workers: " + err.Error(),
+				Detail: "could not list Workers: " + err.Error(),
 			},
 		}
 	}

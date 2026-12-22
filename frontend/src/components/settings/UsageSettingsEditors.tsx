@@ -345,9 +345,9 @@ export const UsageWorkerConfigEditor: Component<UsageSettingsEditorProps> = (pro
             </div>
 
             <div>
-              <strong>Per-provider local CLI history scanning</strong>
+              <strong>Local history of each agent</strong>
               <p class={styles.settingsNote}>
-                Opt in per provider to scan existing local CLI transcripts on this Worker (read-only incremental scan).
+                Choose the agents whose own history files LeapMux may read on this Worker. LeapMux never changes these files.
               </p>
               <div class={styles.settingsConsentGrid} data-testid="usage-settings-scan-consents">
                 <For each={availableProviders()}>
@@ -469,7 +469,7 @@ export const UsagePriceOverridesEditor: Component<UsageSettingsEditorProps> = (p
       <div class={styles.settingsCard}>
         <div class={styles.settingsRow}>
           <p class={styles.settingsNote}>
-            Overrides sync across all online Workers and apply to unpriced or catalog-estimated models.
+            LeapMux uses these prices on all online Workers, for models whose price it does not know or only estimates.
             <Show when={offlineWorkers().length > 0}>
               {' '}
               (Offline Workers skipped:

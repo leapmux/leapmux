@@ -1,20 +1,33 @@
-import { onCleanup } from 'solid-js'
+import type { Accessor } from 'solid-js'
+import type { UserKeybindingOverride } from '~/lib/shortcuts/types'
+import { createEffect, onCleanup } from 'solid-js'
 import { isTauriApp, openWebInspector, quitApp, resetWebviewZoom, zoomInWebview, zoomOutWebview } from '~/api/platformBridge'
 import { registerCommand } from '~/lib/shortcuts/commands'
 import { setContext } from '~/lib/shortcuts/context'
-import { CORE_KEYBINDINGS } from '~/lib/shortcuts/defaults'
-import { activateBindings, unbindAll } from '~/lib/shortcuts/keybindings'
+import { activateBindings, slotKeybindings, unbindAll } from '~/lib/shortcuts/keybindings'
 import { getPlatform } from '~/lib/shortcuts/platform'
 import { syncMacMenuAccelerator } from '~/lib/shortcuts/tauriAccelerator'
 
 // FFI contract: must match OPEN_WEB_INSPECTOR_MENU_ID in desktop/rust/src/main.rs.
 const OPEN_WEB_INSPECTOR_MENU_ID = 'open-web-inspector'
+// FFI contract: must match QUIT_APP_MENU_ID in desktop/rust/src/main.rs.
+const QUIT_APP_MENU_ID = 'quit-app'
+
+function bindCoreShortcuts(overrides: readonly UserKeybindingOverride[]): void {
+  const bindings = slotKeybindings('core', overrides)
+  activateBindings(bindings, 'core')
+  syncMacMenuAccelerator(OPEN_WEB_INSPECTOR_MENU_ID, 'app.openWebInspector', bindings)
+  syncMacMenuAccelerator(QUIT_APP_MENU_ID, 'app.quit', bindings)
+}
 
 /**
  * Mounted at the App root so quit / web inspector / webview zoom work on
  * every route — including launcher and auth/setup routes that don't mount
  * AppShell. Owns the 'core' binding slot, disjoint from the 'workspace'
  * slot bound by useShortcuts.
+ *
+ * It binds the default keys. The App root is outside PreferencesProvider, so
+ * the keys of the user come from `useCoreShortcutOverrides`.
  */
 export function useCoreShortcuts(): void {
   const cleanups: (() => void)[] = []
@@ -32,12 +45,21 @@ export function useCoreShortcuts(): void {
   setContext('isDesktop', isTauriApp())
   setContext('platform', getPlatform())
 
-  activateBindings(CORE_KEYBINDINGS, 'core')
-  syncMacMenuAccelerator(OPEN_WEB_INSPECTOR_MENU_ID, 'app.openWebInspector', CORE_KEYBINDINGS)
+  bindCoreShortcuts([])
 
   onCleanup(() => {
     unbindAll('core')
     for (const cleanup of cleanups)
       cleanup()
   })
+}
+
+/**
+ * Applies the user's keys to the shortcuts of `useCoreShortcuts`, and brings
+ * the default keys back when the preferences unmount, as in the launcher of
+ * LeapMux Desktop. Call it inside PreferencesProvider.
+ */
+export function useCoreShortcutOverrides(customKeybindings: Accessor<readonly UserKeybindingOverride[]>): void {
+  createEffect(() => bindCoreShortcuts(customKeybindings()))
+  onCleanup(() => bindCoreShortcuts([]))
 }

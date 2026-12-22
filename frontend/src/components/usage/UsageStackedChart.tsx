@@ -17,11 +17,11 @@ interface SeriesSpec {
   readTokens: (t: TokenBucketTotals) => bigint
 }
 
-/** Bottom-to-top stacking order (Cache Read sits on top so toggling it cleanly rescales the rest). */
+/** Bottom-to-top stacking order (Cache read sits on top so toggling it cleanly rescales the rest). */
 const STACK_ORDER: readonly SeriesSpec[] = [
   {
     key: 'uncachedInput',
-    label: 'Uncached Input',
+    label: 'Uncached input',
     color: 'var(--usage-series-input)',
     readTokens: t => t.uncachedInputTokens,
   },
@@ -39,13 +39,13 @@ const STACK_ORDER: readonly SeriesSpec[] = [
   },
   {
     key: 'cacheWrite',
-    label: 'Cache Write',
+    label: 'Cache write',
     color: 'var(--usage-series-cache-write)',
     readTokens: t => t.cacheWriteTokens,
   },
   {
     key: 'cacheRead',
-    label: 'Cache Read',
+    label: 'Cache read',
     color: 'var(--usage-series-cache-read)',
     opacity: 0.6,
     readTokens: t => t.cacheReadTokens,
@@ -308,8 +308,8 @@ export function UsageStackedChart(props: UsageStackedChartProps): JSX.Element {
   const titleText = () => `${props.granularity === 'hour'
     ? 'Hourly'
     : 'Daily'} ${props.metric === 'cost'
-    ? 'Estimated Cost · Aggregate Per Bucket'
-    : 'Token Usage · Disjoint Categories'}`
+    ? 'estimated cost'
+    : 'token usage'}`
 
   return (
     <div class={styles.chartCard} data-testid="usage-stacked-chart">
@@ -318,8 +318,8 @@ export function UsageStackedChart(props: UsageStackedChartProps): JSX.Element {
           <p class={styles.overline}>{titleText()}</p>
           <span class={styles.sectionMeta}>
             {props.metric === 'cost'
-              ? 'Total API-equivalent estimated cost per bucket (unpriced tokens excluded)'
-              : 'Click Cache Read below to rescale and inspect uncached input, output & reasoning'}
+              ? 'The estimated cost at API prices, without the tokens that have no price'
+              : 'Click Cache read below to hide it, and to see the other parts better'}
           </span>
         </div>
         <Show when={computed().peakVal > 0}>

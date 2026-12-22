@@ -130,15 +130,14 @@ test.describe('Worktree Git Modes', () => {
     expect(derivedHead).not.toBe(mainHead)
   })
 
-  // ─── Dialog Default Working Directory Resolution ──────────────────
+  // ─── Dialog Default Working directory Resolution ──────────────────
 
-  test('new agent dialog defaults to Worker home directory when opened untargeted from worktree tab and keeps explicit worktree selection', async ({
+  test('new agent dialog starts in the worktree of the active tab and keeps an explicit selection', async ({
     page,
     leapmuxServer,
   }) => {
-    const { hubUrl, adminToken, workerId, dataDir, agentEnv } = leapmuxServer
+    const { hubUrl, adminToken, workerId, dataDir } = leapmuxServer
     const repoDir = createGitRepo(dataDir, 'test-repo-agent-resolve')
-    const expectedHome = realpathSync(agentEnv.HOME!)
 
     // Create workspace with worktree so the initial agent tab is in the worktree.
     const { workspaceId, worktreeDir } = await createWorkspaceWithWorktreeViaAPI(
@@ -155,26 +154,27 @@ test.describe('Worktree Git Modes', () => {
     await openWorkspace(page, workspaceId)
     await waitForActiveTabContext(page)
 
-    // Untargeted open does not inherit the active worktree tab; it defaults to the Worker's homeDir.
+    // An untargeted open starts in the worktree of the active tab, not in the main repo root.
     await openAgentLauncher(page)
 
     const dialog = page.locator('[data-testid="tab-launcher"]:visible')
-    await expectPrimaryDirectory(dialog, expectedHome)
+    await expectPrimaryDirectory(dialog, realWorktreeDir)
+    await expect(dialog.getByTestId('git-mode-trigger')).toContainText('Use Current State')
 
     // Explicitly selecting the worktree path keeps it without auto-remapping to the main repo root.
+    await setWorkingDir(page, repoDir)
     await setWorkingDir(page, realWorktreeDir)
     await expectPrimaryDirectory(dialog, realWorktreeDir)
 
     await closeDraftTab(page)
   })
 
-  test('new terminal dialog defaults to Worker home directory when opened untargeted from worktree tab and keeps explicit worktree selection', async ({
+  test('new terminal dialog starts in the worktree of the active tab and keeps an explicit selection', async ({
     page,
     leapmuxServer,
   }) => {
-    const { hubUrl, adminToken, workerId, dataDir, agentEnv } = leapmuxServer
+    const { hubUrl, adminToken, workerId, dataDir } = leapmuxServer
     const repoDir = createGitRepo(dataDir, 'test-repo-terminal-resolve')
-    const expectedHome = realpathSync(agentEnv.HOME!)
 
     // Create workspace with worktree so the initial agent tab is in the worktree.
     const { workspaceId, worktreeDir } = await createWorkspaceWithWorktreeViaAPI(
@@ -191,13 +191,15 @@ test.describe('Worktree Git Modes', () => {
     await openWorkspace(page, workspaceId)
     await waitForActiveTabContext(page)
 
-    // Untargeted open does not inherit the active worktree tab; it defaults to the Worker's homeDir.
+    // An untargeted open starts in the worktree of the active tab, not in the main repo root.
     await openTerminalLauncher(page)
 
     const dialog = page.locator('[data-testid="tab-launcher"]:visible')
-    await expectPrimaryDirectory(dialog, expectedHome)
+    await expectPrimaryDirectory(dialog, realWorktreeDir)
+    await expect(dialog.getByTestId('git-mode-trigger')).toContainText('Use Current State')
 
     // Explicitly selecting the worktree path keeps it without auto-remapping to the main repo root.
+    await setWorkingDir(page, repoDir)
     await setWorkingDir(page, realWorktreeDir)
     await expectPrimaryDirectory(dialog, realWorktreeDir)
 
@@ -512,7 +514,7 @@ test.describe('Worktree Git Modes', () => {
     expect(branchExists(repoDir, 'ext-branch')).toBe(true)
   })
 
-  // ─── Git Mode: Create Worktree with Base Branch ─────────────────────
+  // ─── Git Mode: Create Worktree with Base branch ─────────────────────
 
   test('create-worktree with base branch: new worktree starts from specified base', async ({
     leapmuxServer,
@@ -602,7 +604,7 @@ test.describe('Worktree Git Modes', () => {
 
     // Base Branch label and selector should be visible
     const dialog = page.locator('[data-testid="tab-launcher"]:visible')
-    await expect(dialog.getByText('Base Branch')).toBeVisible()
+    await expect(dialog.getByText('Base branch')).toBeVisible()
 
     // The base branch selector should default to "main" (current)
     // and include "feature-ui-base"

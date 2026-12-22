@@ -34,8 +34,9 @@ const localHubProbeTimeout = 150 * time.Millisecond
 // selects the data_dir of each mode (with a fallback to ShortRuntimeRoot when
 // LEAPMUX_RUNTIME_DIR is unset, so a login shell discovers a Linux boot service
 // started without XDG_RUNTIME_DIR). On Windows, local Hubs bind the per-user
-// named pipe `npipe:leapmux-hub-<SID>`. LEAPMUX_CONTROL_CONFIG_DIR isolates the
-// CLI, so with it set, no Hub is discovered on any platform.
+// named pipe `npipe:leapmux-hub-<SID>`. LEAPMUX_CONTROL_CONFIG_DIR and
+// LEAPMUX_CONTROL_STATE_DIR isolate the CLI, so with one of them set, no Hub is
+// discovered on any platform.
 func DiscoverLocalHub() string {
 	candidates := localHubCandidates()
 	if len(candidates) == 0 {
@@ -83,10 +84,10 @@ func DiscoverLocalHub() string {
 	return ""
 }
 
-// ErrIsolated reports that LEAPMUX_CONTROL_CONFIG_DIR isolates this CLI from
-// the files of its account, so that the CLI reaches no local instance of the
-// account.
-var ErrIsolated = errors.New("LEAPMUX_CONTROL_CONFIG_DIR isolates this CLI from the local instances of its account")
+// ErrIsolated reports that LEAPMUX_CONTROL_CONFIG_DIR or
+// LEAPMUX_CONTROL_STATE_DIR isolates this CLI from the files of its account, so
+// that the CLI reaches no local instance of the account.
+var ErrIsolated = errors.New("LEAPMUX_CONTROL_CONFIG_DIR or LEAPMUX_CONTROL_STATE_DIR is set, so this CLI does not use the local instances of its account")
 
 // isolated reports whether LEAPMUX_CONTROL_CONFIG_DIR or
 // LEAPMUX_CONTROL_STATE_DIR isolates this CLI.
@@ -115,7 +116,7 @@ type LocalInstance struct {
 // `leapmux daemon <mode> status` does without flags: from the default
 // configuration file of the mode, its environment variables, and its
 // defaults, which follow XDG_CONFIG_HOME and XDG_DATA_HOME. It returns
-// ErrIsolated when LEAPMUX_CONTROL_CONFIG_DIR isolates this CLI, so that an
+// ErrIsolated when one of the two variables isolates this CLI, so that an
 // isolated run never reaches the account's own instances.
 func LocalInstances(modes ...string) ([]LocalInstance, error) {
 	if isolated() {

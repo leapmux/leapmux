@@ -318,7 +318,7 @@ export async function closeBusyAgentTab(context: ManagedNativeScenarioContext, a
   await tabById(page, agentId).getByTestId('tab-close').click()
   const dialog = inspection.shouldPrompt
     ? page.getByRole('dialog').filter({
-        has: page.getByRole('heading', { name: 'Close last tab', exact: true }),
+        has: page.getByRole('heading', { name: 'Close Last Tab', exact: true }),
       })
     : page.getByTestId('busy-tab-close-dialog')
   await expect(dialog).toBeVisible()

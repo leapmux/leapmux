@@ -1,12 +1,12 @@
 import type { NativeCompactionOptions } from '../helpers/manualCompaction'
 import type { ManagedNativeScenarioContext } from '../helpers/nativeScenario'
 import { expect } from '@playwright/test'
-import { compactionNoticeRows, expectCompactionNoticeAfterReload } from '../helpers/compaction'
+import { compactionIndicator, compactionNoticeRows, expectCompactionNoticeAfterReload } from '../helpers/compaction'
 import { exerciseFailedNativeCompaction, exerciseNativeCompaction, MANUAL_COMPACTION_SUMMARY, OLDER_CONTEXT_MARKER, requestNativeCompaction } from '../helpers/manualCompaction'
 import { sendNativeAnswer } from '../helpers/nativeConversation'
 import { readNativeMessageSnapshot } from '../helpers/nativeMessages'
 import { currentNativeAgent, expectSameNativeSession, nativeScenarioModelContextText } from '../helpers/nativeScenario'
-import { waitForAgentIdle } from '../helpers/ui'
+import { messageContents, waitForAgentIdle } from '../helpers/ui'
 import { openCodeCompactionEvents } from './compactionNotice'
 
 const summaryMarker = 'You MUST summarize the conversation above into a structured summary'
@@ -27,6 +27,9 @@ export async function exerciseOpenCodeCompactionNotice(context: ManagedNativeSce
     ...OPENCODE_COMPACTION,
     summaryGate: 'opencode-family-compaction-notice',
     onHeld: async () => {
+      // The running compaction is live state. No stored row draws it a second time.
+      await expect(compactionIndicator(context.page)).toBeVisible()
+      await expect(messageContents(context.page).filter({ hasText: 'Compacting context' })).toHaveCount(0)
       await expect(compactionNoticeRows(context.page)).toHaveCount(0)
       expect(openCodeCompactionEvents(await readNativeMessageSnapshot(context, before.id))).toEqual([])
     },

@@ -49,6 +49,11 @@ This guide covers building, developing, testing, and maintaining LeapMux from so
   - [Frontend Testing Conventions (Vitest)](#frontend-testing-conventions-vitest)
   - [End-to-End Testing (Playwright)](#end-to-end-testing-playwright)
   - [Coding Agent Feature Matrix](#coding-agent-feature-matrix)
+- [Documentation](#documentation)
+  - [What to Update with a Change](#what-to-update-with-a-change)
+  - [Add or Change a Page](#add-or-change-a-page)
+  - [Rules for the Text](#rules-for-the-text)
+  - [Check the Documentation](#check-the-documentation)
 - [GitHub Issues, Pull Requests & Labels](#github-issues-pull-requests--labels)
 
 ---
@@ -414,7 +419,7 @@ task generate-site-media -- transcript-navigation # Regenerate specific screensh
 task generate-site-media -- --list                # List all selectable media targets
 ```
 
-See [site/README.md](site/README.md) for the full site structure, media rules, and verification checks. Read [site/WRITING.md](site/WRITING.md) before you add or change a page, a skill, or the output of `leapmux guide`: it holds the writing rules, the term list, and the page that owns each fact.
+See [site/README.md](site/README.md) for the full site structure, media rules, and verification checks. [Documentation](#documentation) states what to update with a change and the rules for the text.
 
 ### Docker Images
 
@@ -546,6 +551,14 @@ In LeapMux code that interacts with Git, treat Git operations as best effort:
 - If a command fails, report to the user what completed and what failed or remains uncertain, and continue independent work.
 - Add stronger safeguards only when a concrete failure could cause serious data loss, such as deleting uncommitted files or an unrelated checkout.
 
+### Logging
+
+LeapMux Desktop copies each record at `INFO` and above to its log file (`desktop/go/desktop_log.go`), and users attach that file to public bug reports.
+
+- Never log a password, a token, a key, a URL with its query, or the text of a message at `INFO` or above. A debug record never reaches the file.
+- Pass text that another program wrote and that can quote a conversation, such as the standard error of an agent, as `logging.ConsoleOnly`. The file then holds only its length.
+- In the Rust shell, log through `shell_log!`. It writes to the same file.
+
 ---
 
 ## Frontend Conventions (SolidJS, CSS & UI)
@@ -605,22 +618,30 @@ Design rules:
 
 #### Capitalization and ellipses
 
-Choose the capitalization of English UI text by its role. The **Restart Worker…** menu item opens the **Restart worker** dialog. Its confirmation button reads **Restart Worker**.
+Choose the capitalization of English UI text by its role. The name of an action is in title case everywhere, so each place shows the same words: the **Restart Worker…** menu item opens the **Restart Worker** dialog, and its confirmation button reads **Restart Worker**. Everything else is in sentence case.
 
 | UI element | Style | Examples |
 |---|---|---|
-| Menu item | Title case | **Restart Worker…**, **Delete Branch…**, **Disconnect SSH** |
-| Dialog title | Sentence case, no trailing ellipsis | **Restart worker**, **Delete branch**, **Reset SSH worker registration?** |
-| Section header | Title case | **View Affected Tabs**, **To Start Again** |
-| Action button | Title case | **Restart Worker**, **Delete Branch**, **Stop Work and Restart**, **Sign In** |
-| Prose description | Sentence case | The installed binary stays in place until shutdown. |
-| Checkbox explanation | Sentence case | Refresh remote LeapMux binary before restarting |
+| Menu item, button, command, and toast action | Title case | **Restart Worker…**, **Delete Branch…**, **Stop Work and Restart**, **Sign In** |
+| Icon button: its tooltip and its accessible name | Title case | **Close Tab**, **Zoom In**, **More Options** |
+| Choice or switch that names an action | Title case | **Keep Worktree**, **Create New Worktree**, **Keep Draft** |
+| Tab, section of Preferences, and accessible name of a menu | Title case | **New Tab**, **Developer Tools**, **Viewport Size** |
+| Heading inside a menu | Title case | **Sort By**, **Saved SSH Hosts** |
+| Title of a dialog or a page that states an action, or that repeats the label of the control that opens it | Title case, no trailing ellipsis | **Restart Worker**, **Verify Your Identity**, **Stored Secrets** |
+| Any other title: a question, a statement, or a thing | Sentence case | **Reset SSH Worker registration?**, **Worker public key changed**, **Session goal** |
+| Heading inside a page, a panel, or a dialog | Sentence case | **Tabs to close**, **Pending launches**, **To start again** |
+| Field label, name of a setting, table header, value of a choice, badge, status, and placeholder | Sentence case | **Display name**, **Terminal font size**, **This device**, Loading Workers… |
+| Sentence: a description, a hint, an error, and the reason why a control is disabled | Sentence case | The installed binary stays in place until shutdown. |
 
-Follow the Apple Human Interface Guidelines for [buttons](https://developer.apple.com/design/human-interface-guidelines/buttons) and [menus](https://developer.apple.com/design/human-interface-guidelines/menus). In title case, capitalize the first and last words and all principal words. Lowercase internal articles, coordinating conjunctions, and short prepositions, as in **Open in Browser**. Capitalize particles in verb phrases, as in **Sign In with Passkey**.
+Follow the Apple Human Interface Guidelines for [buttons](https://developer.apple.com/design/human-interface-guidelines/buttons) and [menus](https://developer.apple.com/design/human-interface-guidelines/menus). In title case, capitalize the first and last words and all principal words, also after a hyphen (**Side-by-Side View**). Lowercase internal articles, coordinating conjunctions, and short prepositions, as in **Open in Browser**. Capitalize particles in verb phrases, as in **Sign In with Passkey**.
 
-Use the Unicode ellipsis `…` (`U+2026`, never `...`) when a command requires more input before it can run. Omit it from the button that performs the action. Keep the question mark when the dialog title is a question.
+Use the Unicode ellipsis `…` (`U+2026`, never `...`) when a command requires more input before it can run, and in the text of a running action (**Saving…**). Omit it from the button that performs the action. Keep the question mark when the dialog title is a question.
 
-Preserve the spelling of proper names and acronyms, as in **Restart Hermes gateway** and **Claude Code restart results**. Leave titles supplied by users, files, providers, and web pages unchanged.
+**Hub** and **Worker** always have a capital letter. Preserve the spelling of other proper names and acronyms, as in **Claude Code restart results**. Leave titles supplied by users, files, agents, and web pages unchanged.
+
+Write for the person who uses the app, with the words of [site/WRITING.md](site/WRITING.md#words). Say "agent" and not "provider", "version" of an artifact and not "revision", and never show the name of an RPC, a payload, or a process of LeapMux.
+
+`scripts/ui-labels.test.mjs` fails when two strings of the app differ only in letter case, when a string ends in three dots, and when a button, an icon button, a menu, or the title of a dialog is not in title case. Its two lists hold the exceptions, each with its reason. A changed label also changes the documentation, the E2E specs, and the screenshots.
 
 ### Styling with vanilla-extract (`.css.ts`)
 
@@ -635,7 +656,7 @@ Preserve the spelling of proper names and acronyms, as in **Restart Hermes gatew
 - **Tooltips (`<Tooltip>`):** Hover text on an interactive element uses `<Tooltip>` (`~/components/common/Tooltip`), never a bare DOM `title` attribute. Pass `ariaLabel` when the control has no visible text so the tooltip also serves as its accessible name:
 
   ```tsx
-  <Tooltip text="Remove link, keeping the text" ariaLabel>
+  <Tooltip text="Remove Link, Keeping the Text" ariaLabel>
     <button onClick={remove}><Icon icon={Trash2} size="xs" /></button>
   </Tooltip>
   ```
@@ -815,6 +836,76 @@ Rules:
 - Mark a browser entry passed only after its complete spec passes; unsupported features still require native refusal or limitation assertions.
 - Run `task test-scripts` to verify matrix scripts and `task site` to regenerate the published feature matrix.
 - Run `task test-provider-upgrades` after a provider upgrade. Pass provider IDs after `--` to check selected installations. The task compares each installed version with the dated evidence and runs the affected browser specs. Review the mechanism and negative case before recording the new version and date. A short native retry of an HTTP 429 does not prove a scheduled continuation at the quota reset.
+
+---
+
+## Documentation
+
+The documentation is part of each change that a user can notice. It has these parts:
+
+- the site under `site/`
+- the skills under `skills/` (`leapmux guide` prints the `leapmux` skill)
+- the help texts of the CLI
+- `README.md` and `SECURITY.md`
+
+[site/WRITING.md](site/WRITING.md) holds the complete rules for the text, and it decides when this section and that guide differ. [site/README.md](site/README.md) explains how the site builds.
+
+### What to Update with a Change
+
+| You change | Update |
+| --- | --- |
+| A command, a flag, or a help text | The help text in the Go code. Then run `cd backend && go test ./cmd/leapmux -run TestControlReference_IsCurrent -update-golden`, which writes `site/content/docs/reference/commands/`. Never edit these pages by hand. |
+| How an agent must use a command | `skills/leapmux/SKILL.md` or a file in its `references/` |
+| An option, a setting, or a metric of the Hub or the Worker | `self-hosting/configuration-reference.md`. The `TestConfigReference…` test of the package that defines it fails until the page has the same names and defaults. No test reads the descriptions and the allowed values. |
+| A user setting | `preferences/settings.md` |
+| A default shortcut | `preferences/keyboard-shortcuts.md` |
+| What an agent can do in LeapMux | `frontend/tests/e2e/feature-matrix/checklist.json`, or `site/data/agent_notes.yaml` for a fact that belongs to no feature. See [Coding Agent Feature Matrix](#coding-agent-feature-matrix). |
+| A label, a menu, or a dialog | Each page that shows the label, and its screenshots: `task generate-site-media -- <targets>` |
+| An error message or a new way to fail | The page of `troubleshooting/` for that part of LeapMux |
+| What the Hub can see, or what a permission allows | `security/trust-model.md` or `security/authentication.md` |
+
+Paths without a directory of the repository are below `site/content/docs/`. For every other fact, find its page in [One fact, one owner](site/WRITING.md#one-fact-one-owner). Then search the other pages and the skills for the old behavior with `rg`, because a sentence that was true before the change is now wrong.
+
+### Add or Change a Page
+
+1. Find the page that owns the fact, and change it there. Other pages state at most one sentence and link to it.
+2. Add a page only for a job that no page has. Choose its section by the reader, as the [table of readers](site/WRITING.md#who-reads-the-docs) shows, and not by the component.
+3. Give the page a `title`, a `description` of at most 160 characters, `type: docs`, and a `weight`. Add a card to the `_index.md` of the section, and add a new fact to the table of owners.
+4. Prove each statement in the code or in the running app. Run each command of a guide in the given order.
+5. When you move or rename a page or a heading, update every link to it. The project is pre-release, so an old address gets no redirect.
+
+### Rules for the Text
+
+These rules prevent the most frequent mistakes:
+
+- **Write for a person who does not know LeapMux.** Explain a term where a new reader meets it first, and give one thing one name. See [Words](site/WRITING.md#words).
+- **Start with the main path.** Put options after it, and put rare cases and failures last.
+- **Put the prerequisites before the first step**, and say what the reader sees when a step worked.
+- **Explain a value that the reader can question.** Say why a command sets a variable, or why a later step uses a different address or port.
+- **Write short sentences with one meaning.** Say who acts. Use no idiom and no metaphor.
+- **Copy a UI label from the app**, and write it in bold.
+- **Let the build supply a value that it knows**, such as an install command, an image tag, a time limit, or the number of agents. [One fact, one owner](site/WRITING.md#one-fact-one-owner) lists the shortcodes.
+- **Describe the product as it is now**, with its limits. Never write what changed.
+
+### Check the Documentation
+
+```bash
+# Words, UI labels, screenshots, and install commands
+task test-scripts -- scripts/ui-labels.test.mjs scripts/site-prose.test.mjs scripts/site-media-files.test.mjs scripts/site-install-script.test.mjs
+
+# Every leapmux command and flag in the pages and the skills, and the generated pages
+task test-backend-fast -- -count=1 -run 'TestSitePages|TestAgentGuides|TestBundledSkills|TestControlReference' ./cmd/leapmux
+
+# Every option, setting, and metric of the Hub and the Worker in the configuration reference
+task test-backend-fast -- -count=1 -run TestConfigReference ./internal/hub/... ./internal/worker/config ./internal/metrics ./solo
+
+# The build, every internal link and anchor, and the Markdown export
+task site
+```
+
+Keep `-count=1` in the two Go commands. Go caches the result of a test and does not notice a change in a file outside `backend/`, so without this flag an old `ok (cached)` hides the change.
+
+Then read the page once in `task dev-site`, from start to end, on a wide and on a narrow window. No check finds a missing step or a sentence that a new reader cannot understand.
 
 ---
 

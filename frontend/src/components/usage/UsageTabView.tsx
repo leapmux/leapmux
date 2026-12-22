@@ -82,7 +82,7 @@ const RANGE_OPTIONS = [
 
 const METRIC_OPTIONS = [
   { key: 'tokens' as const, label: 'Tokens' },
-  { key: 'cost' as const, label: 'Est. Cost' },
+  { key: 'cost' as const, label: 'Est. cost' },
 ] as const
 
 const ALL_VALUE = '__all__'
@@ -229,7 +229,7 @@ export function UsageTabView(props: UsageTabViewProps): JSX.Element {
     }
 
     const caption = preset === 'today'
-      ? `Today · ${formatCaptionDate(now)} · Hourly buckets`
+      ? `Today · ${formatCaptionDate(now)} · Per hour`
       : `${formatCaptionDate(start)} – ${formatCaptionDate(end)}`
 
     return {
@@ -620,7 +620,7 @@ export function UsageTabView(props: UsageTabViewProps): JSX.Element {
         setRefreshNotice(`Rate-limited: ${retryHints.join(' · ')}`)
       }
       else if (cachedCount > 0) {
-        setRefreshNotice('Quotas refreshed (some providers served from 5m cache).')
+        setRefreshNotice('Limits refreshed. For some agents, LeapMux used a result that is less than 5 minutes old.')
       }
       else if (result.refreshedWorkerIds.length > 0) {
         setRefreshNotice(`Refreshed quotas across ${result.refreshedWorkerIds.length} Worker${result.refreshedWorkerIds.length === 1
@@ -714,7 +714,7 @@ export function UsageTabView(props: UsageTabViewProps): JSX.Element {
 
   // SelectMenu option lists
   const providerOptions = createMemo<SelectMenuOption[]>(() => [
-    { value: ALL_VALUE, label: `All Providers (${PROVIDER_DISPLAY_ORDER.length})` },
+    { value: ALL_VALUE, label: `All agents (${PROVIDER_DISPLAY_ORDER.length})` },
     ...PROVIDER_DISPLAY_ORDER.map(p => ({
       value: String(p),
       label: agentProviderLabel(p),
@@ -735,7 +735,7 @@ export function UsageTabView(props: UsageTabViewProps): JSX.Element {
   const accountOptions = createMemo<SelectMenuOption[]>(() => {
     const accounts = overview()?.accounts ?? []
     return [
-      { value: ALL_VALUE, label: `All Accounts (${accounts.length})` },
+      { value: ALL_VALUE, label: `All accounts (${accounts.length})` },
       ...accounts.map((a) => {
         const prov = agentProviderLabel(a.agentProvider)
         const name = redactPii()
@@ -761,7 +761,7 @@ export function UsageTabView(props: UsageTabViewProps): JSX.Element {
     const models = overview()?.byModel ?? []
     const seen = new Set<string>()
     const opts: SelectMenuOption[] = [
-      { value: ALL_VALUE, label: 'All Models' },
+      { value: ALL_VALUE, label: 'All models' },
     ]
     for (const m of models) {
       if (!m.filterValue || seen.has(m.filterValue))
@@ -780,7 +780,7 @@ export function UsageTabView(props: UsageTabViewProps): JSX.Element {
     const seen = new Set<string>()
     let hasUnassigned = false
     const opts: SelectMenuOption[] = [
-      { value: ALL_VALUE, label: 'All Workspaces' },
+      { value: ALL_VALUE, label: 'All workspaces' },
     ]
     for (const ws of workspaces) {
       if (!ws.filterValue) {
@@ -905,8 +905,8 @@ export function UsageTabView(props: UsageTabViewProps): JSX.Element {
                   : 'days'}
                 {' · '}
                 {dateWindow().granularity === 'hour'
-                  ? 'Hourly buckets'
-                  : 'Daily buckets'}
+                  ? 'Per hour'
+                  : 'Per day'}
               </span>
             </div>
             <button
@@ -924,11 +924,11 @@ export function UsageTabView(props: UsageTabViewProps): JSX.Element {
         <div class={styles.filterRow} data-testid="usage-filter-row">
           <SelectMenu
             variant="chip"
-            ariaLabel="Filter by provider"
+            ariaLabel="Filter by agent"
             options={providerOptions()}
             value={providerFilter()}
             onChange={setProviderFilter}
-            emptyLabel="No providers"
+            emptyLabel="No agents"
             customized={providerFilter() !== ALL_VALUE}
             triggerTestId="usage-filter-provider"
           />
@@ -1008,7 +1008,7 @@ export function UsageTabView(props: UsageTabViewProps): JSX.Element {
           </button>
 
           <DropdownMenu
-            aria-label="Export usage data"
+            aria-label="Export Usage Data"
             data-testid="usage-export-menu"
             trigger={triggerProps => (
               <button

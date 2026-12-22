@@ -104,7 +104,7 @@ export const BranchSelect: Component<BranchSelectProps> = (props) => {
   // character typed tore down and rebuilt every row instead of hiding the ones
   // that stopped matching. With stable identities `.filter` preserves the
   // survivors and only the non-matching rows leave.
-  // NO "Select a branch..." ROW. It used to be injected here when `showPrompt`
+  // NO "Select a branch…" ROW. It used to be injected here when `showPrompt`
   // was set, and it was the same string this component already passes as
   // `placeholder` -- so the prompt showed twice, once on the trigger and once
   // as a selectable row whose only effect was to put the value back to "". It
@@ -137,10 +137,10 @@ export const BranchSelect: Component<BranchSelectProps> = (props) => {
       value={props.value}
       onChange={props.onChange}
       {...(props.loading
-        ? { loadingLabel: 'Loading branches...' }
+        ? { loadingLabel: 'Loading branches…' }
         : {})}
       emptyLabel="No branches found"
-      placeholder="Select a branch..."
+      placeholder="Select a branch…"
       {...(props.disabled !== undefined
         ? { disabled: props.disabled }
         : {})}

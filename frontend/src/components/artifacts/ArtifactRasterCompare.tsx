@@ -340,12 +340,12 @@ export function ArtifactRasterCompare(props: {
           <span>Compare:</span>
           <SelectMenu
             variant="chip"
-            ariaLabel="Base revision"
+            ariaLabel="Base version"
             data-testid="artifact-compare-base-menu"
             triggerTestId="artifact-compare-base-select"
             value={effectiveBaseId()}
             options={baseOptions()}
-            emptyLabel="No other revisions"
+            emptyLabel="No other versions"
             onChange={setSelectedBaseId}
           />
           <span>{`vs v${currentOrdinal()}`}</span>
@@ -379,12 +379,12 @@ export function ArtifactRasterCompare(props: {
         </div>
       </div>
 
-      <Switch fallback={<p role="status">This revision cannot be displayed for comparison.</p>}>
+      <Switch fallback={<p role="status">This version cannot be displayed for comparison.</p>}>
         <Match when={baseError() !== undefined}>
-          <p role="status">Could not load the base revision for comparison.</p>
+          <p role="status">Could not load the base version for comparison.</p>
         </Match>
         <Match when={!baseBody()}>
-          <p role="status">Loading base revision…</p>
+          <p role="status">Loading base version…</p>
         </Match>
         <Match when={baseVisual.loading() || currentVisual.loading()}>
           <p role="status">Preparing comparison…</p>

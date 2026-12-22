@@ -309,7 +309,7 @@ export const FloatingWindowContainer: Component<FloatingWindowContainerProps> = 
             props.onClose()
           }}
           data-testid="floating-window-close"
-          title="Close window"
+          title="Close Window"
         />
       </div>
 

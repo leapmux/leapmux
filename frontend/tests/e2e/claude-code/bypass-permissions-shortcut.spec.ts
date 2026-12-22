@@ -22,7 +22,7 @@ claudeTest.describe('plan mode - bypass permissions', () => {
 
     // Step 2: Exit plan mode (produces control_request banner)
     const banner = await exitPlanMode({ page, modelScript, provider: CLAUDE_AGENT.provider })
-    await expect(banner.getByText('Plan Ready for Review')).toBeVisible()
+    await expect(banner.getByText('Plan ready for review')).toBeVisible()
 
     // Verify the switch and the permission pills are visible, with Smart selected.
     const clearContextSwitch = page.locator('[data-testid="plan-clear-context-checkbox"] input[type="checkbox"]')

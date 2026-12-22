@@ -57,6 +57,17 @@ func initRepo(t *testing.T) string {
 	return testutil.NewGitRepo(t)
 }
 
+// deleteBranchInDir runs the deletion of the DeleteBranch RPC in dir, without
+// force.
+func deleteBranchInDir(ctx context.Context, dir, branch, switchTo string) error {
+	current, err := queryGitPathInfo(ctx, dir)
+	if err != nil {
+		return err
+	}
+	_, err = deleteBranchInDirWithInfo(ctx, dir, current, &leapmuxv1.DeleteBranchRequest{BranchToDelete: branch, SwitchToBranch: switchTo})
+	return err
+}
+
 // initBareRepo creates a bare remote without background Git processes.
 func initBareRepo(t *testing.T, dir string) {
 	t.Helper()
@@ -1784,6 +1795,7 @@ func TestBranchDeletionOutcome(t *testing.T) {
 	svc, dispatcher, _ := setupTestService(t, withClock(clock))
 	repo := initRepo(t)
 	run(t, repo, "git", "branch", "keep")
+	tip := headCommitOf(t, repo)
 	const operation = "4aeecbfd-66fb-448f-99d2-6964d36740c8"
 	request := &leapmuxv1.DeleteBranchRequest{Path: repo, BranchToDelete: "main", SwitchToBranch: "refs/heads/keep", OperationId: operation}
 	lookup := func() *leapmuxv1.GetBranchDeletionStatusResponse {
@@ -1835,6 +1847,7 @@ func TestBranchDeletionOutcome(t *testing.T) {
 	<-done
 	require.NotNil(t, lookup().GetResult())
 	assert.Equal(t, "keep", lookup().GetResult().CheckedOutBranch)
+	assert.Equal(t, tip, lookup().GetResult().DeletedCommit, "a lost reply still reports the commit")
 	run(t, repo, "git", "branch", "main")
 	duplicate()
 	assert.NotEmpty(t, run(t, repo, "git", "branch", "--list", "main"))
@@ -1859,6 +1872,7 @@ func TestBranchDeletionReportsPartialAndRefusedOutcomes(t *testing.T) {
 			result := decodeResponse(t, w, &leapmuxv1.DeleteBranchResponse{})
 			assert.Equal(t, "keep", result.CheckedOutBranch)
 			assert.Contains(t, result.DeletionError, "git branch -D main")
+			assert.Empty(t, result.DeletedCommit)
 		}
 		require.Contains(t, dispatcher.Methods(), leapmuxv1connect.WorkerGitServiceGetBranchDeletionStatusProcedure)
 		status := newTestWriter()
@@ -1928,7 +1942,7 @@ func TestDeleteBranch_RechecksTipAfterCheckout(t *testing.T) {
 	testutil.WriteExecutable(t, filepath.Join(hooks, "post-checkout"), "#!/bin/sh\ngit update-ref refs/heads/main refs/heads/keep\n")
 	_, dispatcher, writer := setupTestService(t)
 	dispatch(dispatcher, leapmuxv1connect.WorkerGitServiceDeleteBranchProcedure,
-		&leapmuxv1.DeleteBranchRequest{Path: repo, BranchToDelete: "main", SwitchToBranch: "keep", ReviewedTip: &tip}, writer)
+		&leapmuxv1.DeleteBranchRequest{Path: repo, BranchToDelete: "main", SwitchToBranch: "keep", ReviewedTip: &tip, Force: true}, writer)
 	require.Empty(t, writer.rejections())
 	result := decodeResponse(t, writer, &leapmuxv1.DeleteBranchResponse{})
 	assert.Contains(t, result.DeletionError, "checkout succeeded")
@@ -2352,6 +2366,8 @@ func TestCloseTabCommon_FileLastTabRemoveWorktree(t *testing.T) {
 	require.NoError(t, os.WriteFile(openPath, []byte("open\n"), 0o644))
 	run(t, wtDir, "git", "add", "open.txt")
 	run(t, wtDir, "git", "commit", "-m", "Add open.txt")
+	// The tag holds the commit, so the removal loses nothing.
+	run(t, wtDir, "git", "tag", "holder")
 
 	wtID, err := svc.ensureTrackedWorktree(context.Background(), wtDir)
 	require.NoError(t, err)
@@ -4139,12 +4155,11 @@ func TestGitCommandsPreserveUnicodeRefs(t *testing.T) {
 	assert.Equal(t, "refs/heads/"+branch+"\n", run(t, dir, "git", "symbolic-ref", "HEAD"))
 	assert.Equal(t, tip+"\n", run(t, dir, "git", "rev-parse", "HEAD"))
 
-	run(t, repo, "git", "branch", "--set-upstream-to="+base, "main")
-	target, merged, err := branchMergeTarget(ctx, gitutil.Repository{GitDir: filepath.Join(repo, ".git")}, "main",
-		strings.TrimSpace(run(t, repo, "git", "rev-parse", "HEAD")))
+	unique := commitWork(t, dir, 1)
+	run(t, repo, "git", "branch", "new")
+	loss, err := readCommitLoss(ctx, gitutil.Repository{GitDir: filepath.Join(repo, ".git")}, branch, unique)
 	require.NoError(t, err)
-	assert.Equal(t, base, target)
-	assert.False(t, merged, "the new commit belongs only to the plain spelling")
+	assert.Equal(t, &commitLoss{branch: branch, commits: 1}, loss, "the plain spelling holds none of the commits")
 }
 
 func TestBranchMutationPreservesUnicodeWhitespace(t *testing.T) {
@@ -4711,6 +4726,7 @@ func TestDeleteBranch_DeleteFailureReturnsError(t *testing.T) {
 	require.Error(t, err)
 	assert.ErrorContains(t, err, "checkout succeeded")
 	assert.ErrorContains(t, err, "git branch -D doomed")
+	assert.ErrorContains(t, err, headCommitOf(t, wtDir), "Git can fail after it deleted the ref, so the error gives the commit")
 	var commandErr *gitutil.CommandError
 	assert.ErrorAs(t, err, &commandErr)
 

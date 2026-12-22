@@ -31,7 +31,7 @@ export function fatalCloseMessage(info: FatalCloseInfo): string {
     // Nothing the user can do, so do not imply otherwise: reloading and closing
     // tabs both leave the snapshot exactly as large as it was.
     return 'Your workspace is too large for this server\u2019s configured limit. '
-      + 'Ask an administrator to raise the user-events queue memory budget.'
+      + 'Ask an administrator to raise "Queue budget - user events" in Preferences, under Administration → Advanced.'
   }
   if (info.reason === CLOSE_REASON_FORBIDDEN) {
     // Not a credential problem, so do not send them to sign in again: the

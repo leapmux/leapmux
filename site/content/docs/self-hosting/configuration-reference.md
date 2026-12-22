@@ -71,7 +71,8 @@ Every change applies immediately, except a change of `max_message_size_bytes` or
 | `session_duration_seconds` | Integer | `604800` (7 days) | A sign-in ends after this time without use. From `300` to `315360000` (10 years). |
 | `open_app_registration` | Boolean | `false` | Lets every caller register an OAuth app. See [App Authorization](/docs/self-hosting/app-authorization/). |
 
-- **When you turn on `secure_cookies`:** Everybody who signed in before must sign in again. When you turn it off, they stay signed in.
+- **When you turn on `secure_cookies`:** Everybody who signed in before must sign in again, except a user whose trusted proxy already reported `https`. When you turn it off, everybody stays signed in.
+- **When you add an entry to `trusted_proxy_ranges`:** While `secure_cookies` is `false`, everybody who uses LeapMux through that proxy must sign in again, if the proxy reports `https`. When you remove an entry, everybody stays signed in.
 - **Without `public_url`:** The Hub builds its links from the first TCP address in `listen`. For `:4327`, `0.0.0.0:4327`, and `[::]:4327`, the host is `localhost`. The scheme is `https` when `secure_cookies` is `true`, or when a trusted proxy reports `https` for the request.
 - **In `solo`:** The settings `signup_enabled`, `smtp`, `mail_limits`, `captcha.*`, `rate_limit.elevation`, and `rate_limit.email_change` do not exist, because there is only one account and no email.
 
@@ -164,6 +165,7 @@ A captcha protects sign-in, sign-up, and account recovery against scripts. Chang
 | `captcha.altcha` | `memory_cost` | `0` | For `SCRYPT` and `ARGON2ID` only. |
 | `captcha.altcha` | `parallelism` | `0` | At most `8`. For `SCRYPT` and `ARGON2ID` only. |
 | `captcha.altcha` | `challenge_expiry_seconds` | `1200` | From `60` to `86400`. |
+| `captcha.altcha` | `hmac_key` | *(empty)* | A secret. The Hub creates this key by itself and signs each captcha with it, so do not set it. |
 | `captcha.recaptcha_v3` | `site_key` | *(empty)* | |
 | `captcha.recaptcha_v3` | `secret_key` | *(empty)* | A secret. |
 | `captcha.recaptcha_v3` | `min_score` | `0.5` | More than `0`, and at most `1`. |

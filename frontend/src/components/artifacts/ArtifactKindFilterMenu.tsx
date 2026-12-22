@@ -96,8 +96,8 @@ export function ArtifactWorkerFilterMenu(props: ArtifactWorkerFilterMenuProps): 
   return (
     <ArtifactFilterMenu
       testId="artifact-worker-filter-menu"
-      ariaLabel="Filter by worker"
-      allLabel="All workers"
+      ariaLabel="Filter by Worker"
+      allLabel="All Workers"
       allValue=""
       options={options()}
       value={props.value}

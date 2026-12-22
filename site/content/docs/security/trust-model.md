@@ -39,7 +39,7 @@ In this table, "the Hub" means everybody who can read its memory, its logs, or i
 | Your passkeys (public part), linked sign-in providers, connected apps, and their permissions | The content of files and diffs |
 | The titles of your workspaces | The titles of tabs, and the names, paths, and branches of your repositories |
 | Your layout: the type, the place, and the Worker of each tab, and the size of tiles and windows | The pages in your browser tabs |
-| Which view a file tab shows, and the Git reference that a `leapmux file` command gives in `--diff-base` | Your artifacts and their titles |
+| Which view a file tab or an artifact tab shows, such as a diff | Your artifacts and their titles |
 | Your Workers: ID, public keys, IP address, online state, and time of the last connection | The name, the host name, and the operating system of a Worker |
 | That a workspace has a pinned folder, and on which Worker | The path of that folder |
 | Your account preferences, and which of your clients is active | Your token usage and costs |
@@ -68,7 +68,7 @@ Each Worker has its own key. Your app remembers the key at the first connection.
 
 The key has limits:
 
-- **At the first connection,** LeapMux has no earlier key to compare with. It accepts the key that the Hub announces, so a compromised Hub can give it a wrong key. To check, compare the key under **Preferences → Advanced → Trusted worker keys** with [the key in the log of the Worker](/docs/machines/workers/#when-the-key-of-a-machine-changed).
+- **At the first connection,** LeapMux has no earlier key to compare with. It accepts the key that the Hub announces, so a compromised Hub can give it a wrong key. To check, compare the SHA-256 value under **Preferences → Advanced → Trusted Worker keys** with the line `Key SHA-256` of `leapmux daemon worker status` on the machine. [Your Machines](/docs/machines/workers/#when-the-key-of-a-machine-changed) has the command for each kind of machine.
 - **In a web browser,** the code that compares the keys comes from the Hub.
 - **A compromised Hub** can still act as you on the real Worker, without another key.
 
@@ -107,7 +107,7 @@ If two projects must not reach each other, give each one its own LeapMux account
 In solo mode, the Hub and one Worker run on your computer, and one account with the name `solo` owns everything.
 
 - **Programs of your operating system account need no sign-in.** They connect through a local socket, and LeapMux checks that the other side runs as the same account. Each of these programs is a full administrator of LeapMux.
-- **Nobody can reach LeapMux Desktop over the network** until you add an address under **Preferences → Administration → Network access**. `leapmux up` listens on `127.0.0.1:4327`, which only programs on the same computer can reach.
+- **Nobody can reach LeapMux Desktop over the network** until you add an address under **Preferences → Administration → Network Access**. `leapmux up` listens on `127.0.0.1:4327`, which only programs on the same computer can reach.
 - **A web browser always needs the password.** This is also true on the same computer.
 
 {{< callout type="warning" >}}

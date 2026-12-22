@@ -213,6 +213,22 @@ type Provider interface {
 	// plan exit. An empty mode uses the provider's default exit mode.
 	// Bypass requires the preset's exact mode.
 	PlanApprovalOptions(permissionMode string) map[string]string
+	// PlanApprovalOptionsPrecedeExit reports when the Worker applies
+	// PlanApprovalOptions to the approval of a plan exit
+	// (PlanModeControlExit):
+	//
+	//   - true: before it sends the approval, and it does not send the approval
+	//     when the provider does not confirm the options. This is right for a
+	//     provider that keeps the permission mode apart from plan mode: the exit
+	//     leaves the new mode alone, and the first step after the exit already
+	//     runs under it.
+	//   - false: after the provider took the approval. This is right for a
+	//     provider whose permission mode also holds plan mode: a mode that
+	//     arrives first ends plan mode, and the exit then has nothing to end.
+	//
+	// It says nothing about a plan prompt (PlanModeControlPrompt), which has no
+	// native exit. The Worker applies those options before it queues the plan.
+	PlanApprovalOptionsPrecedeExit() bool
 	// SyntheticInterruptNotice returns the display text of the synthetic user row the service
 	// persists when the frontend forwards this provider's interrupt frame as a raw message
 	// (SendAgentRawMessage). Non-empty only for providers that consume the interrupt SILENTLY:
@@ -503,6 +519,10 @@ func (ProviderDefaults) PlanModePermissionMode(PlanModeControlKind) string { ret
 // PlanApprovalOptions defaults to none: a provider with no plan-mode-prompt flow settles no
 // options on approval. The ACP-based providers inherit this via their ProviderDefaults embedding.
 func (ProviderDefaults) PlanApprovalOptions(string) map[string]string { return nil }
+
+// PlanApprovalOptionsPrecedeExit defaults to false: the permission mode of most providers also
+// holds plan mode, so only the native exit may end it.
+func (ProviderDefaults) PlanApprovalOptionsPrecedeExit() bool { return false }
 
 // SyntheticInterruptNotice defaults to "": a provider whose interrupt surfaces in its own
 // transcript (or that is interrupted via the InterruptAgent RPC rather than a raw frame) needs no

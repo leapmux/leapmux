@@ -20,6 +20,8 @@ import (
 //	  to an already-running sidecar across reloads.
 //	envBinaryHash — hash the Rust shell computed from the sidecar binary;
 //	  the sidecar reports it back so the shell can detect stale processes.
+//	EnvDesktopLogFile — path of the log file of this start of the app; see
+//	  startDesktopLog.
 //	EnvDevFrontend — debug-only URL of the Vite/Bun frontend. When set,
 //	  solo starts with --dev-frontend so TCP extra listen addresses proxy
 //	  to that server (see desktopSoloConfig). Release builds leave it unset.
@@ -41,8 +43,11 @@ func run() (exitCode int) {
 	// first log write, not kill the process before the drain finishes. See
 	// procutil.KeepRunningOnBrokenPipe.
 	procutil.KeepRunningOnBrokenPipe()
-	handler := slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo})
-	slog.SetDefault(slog.New(handler))
+	closeLog := startDesktopLog()
+	defer func() {
+		slog.Info("desktop sidecar stopped", "exit_code", exitCode)
+		closeLog()
+	}()
 	app := NewApp(os.Getenv(envBinaryHash))
 	installSignalShutdown(app)
 	app.startDevtoolsRefresh()

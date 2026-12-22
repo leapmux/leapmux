@@ -34,13 +34,13 @@ async function accepts(port: number): Promise<boolean> {
 }
 
 /**
- * The Network access panel, on a real `leapmux solo` hub.
+ * The Network Access panel, on a real `leapmux solo` hub.
  *
  * A solo instance of its own, not the shared `leapmux dev` fixture. The
  * additional listen-address row exists only in solo mode. The trusted-proxy
  * row also appears in hub and dev modes.
  */
-test.describe('Network access', () => {
+test.describe('Network Access', () => {
   test('publishes an address, then asks every address for the password', async ({ page, soloServer: solo }) => {
     await page.goto(`${solo.hubUrl}/`)
     await completeSoloPasswordSetup(page)
@@ -156,8 +156,12 @@ test.describe('Network access', () => {
     // list already holds, and refuses a second copy of one.
     await page.getByRole('menuitemcheckbox', { name: /AWS CloudFront/ }).click()
     await expect(row.getByLabel('Trusted proxy selector')).toHaveValue('cloudfront')
+    // The change can end a session, and the row says so before the click.
+    const signOutWarning = row.getByTestId('trusted-proxy-sign-out-warning')
+    await expect(signOutWarning).toContainText('must sign in again, if that proxy reports HTTPS')
     await row.getByRole('button', { name: 'Apply' }).click()
     await expect(row.getByText('Trusted reverse proxies updated.')).toBeVisible()
+    await expect(signOutWarning).toBeHidden()
 
     await dialog.getByRole('button', { name: 'Close' }).click()
     await expect(dialog).toBeHidden()

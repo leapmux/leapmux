@@ -26,13 +26,13 @@ const WorkerKeySection: Component<WorkerKeySectionProps> = (props) => {
       <strong>{heading()}</strong>
       <KeyMaterial
         label="SHA-256"
-        copyLabel={`Copy ${props.side} SHA-256 digest`}
+        copyLabel={`Copy ${props.side} SHA-256 Digest`}
         value={keyFingerprintHex(props.publicKeyHex)}
         testId={`${testPrefix()}-fingerprint`}
       />
       <KeyMaterial
         label="Full public key"
-        copyLabel={`Copy ${props.side} public key`}
+        copyLabel={`Copy ${props.side} Public Key`}
         value={props.publicKeyHex}
         testId={`${testPrefix()}-public-key`}
         scrollable

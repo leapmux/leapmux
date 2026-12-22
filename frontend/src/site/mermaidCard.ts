@@ -62,8 +62,8 @@ function resetCopyButton(slot: CopyTimerSlot): void {
     slot.timerId = undefined
   }
   slot.button.innerHTML = MERMAID_CARD_ICONS.copy
-  slot.button.setAttribute('aria-label', 'Copy source')
-  slot.button.setAttribute('title', 'Copy source')
+  slot.button.setAttribute('aria-label', 'Copy Source')
+  slot.button.setAttribute('title', 'Copy Source')
   slot.button.classList.remove('is-copied')
 }
 

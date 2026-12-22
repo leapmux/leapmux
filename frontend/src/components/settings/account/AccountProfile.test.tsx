@@ -61,7 +61,7 @@ describe('AccountProfile', () => {
     const save = await screen.findByRole('button', { name: 'Save Profile' })
     expect(save).toBeDisabled()
 
-    fireEvent.input(screen.getByLabelText('Display Name'), {
+    fireEvent.input(screen.getByLabelText('Display name'), {
       target: { value: 'Alice B' },
     })
     expect(save).toBeEnabled()
@@ -69,7 +69,7 @@ describe('AccountProfile', () => {
 
   it('sends both fields in one write', async () => {
     render(() => <AccountProfile />)
-    fireEvent.input(await screen.findByLabelText('Display Name'), {
+    fireEvent.input(await screen.findByLabelText('Display name'), {
       target: { value: 'Alice B' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Save Profile' }))
@@ -90,7 +90,7 @@ describe('AccountProfile', () => {
       return { user: stored }
     })
     render(() => <AccountProfile />)
-    fireEvent.input(await screen.findByLabelText('Display Name'), {
+    fireEvent.input(await screen.findByLabelText('Display name'), {
       target: { value: 'Alice B' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Save Profile' }))
@@ -109,13 +109,13 @@ describe('AccountProfile', () => {
       mockUser.mockReturnValue(user)
     })
     render(() => <AccountProfile />)
-    fireEvent.input(await screen.findByLabelText('Display Name'), {
+    fireEvent.input(await screen.findByLabelText('Display name'), {
       target: { value: 'Alice B' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Save Profile' }))
 
     expect(await screen.findByText('Profile updated.')).toBeInTheDocument()
-    expect(screen.getByLabelText('Display Name')).toHaveValue('Alice B (stored)')
+    expect(screen.getByLabelText('Display name')).toHaveValue('Alice B (stored)')
     expect(screen.getByLabelText('Username')).toHaveValue('alice')
   })
 
@@ -124,7 +124,7 @@ describe('AccountProfile', () => {
   it('hands an absent user to the adoption and reports the update', async () => {
     mockUpdateProfile.mockResolvedValue({})
     render(() => <AccountProfile />)
-    fireEvent.input(await screen.findByLabelText('Display Name'), {
+    fireEvent.input(await screen.findByLabelText('Display name'), {
       target: { value: 'Alice B' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Save Profile' }))
@@ -138,7 +138,7 @@ describe('AccountProfile', () => {
     // Over the 128-byte name limit, which `sanitizeName` refuses. An EMPTY
     // display name is deliberately allowed (it falls back to the username), so
     // the empty string cannot stand in for "invalid".
-    fireEvent.input(await screen.findByLabelText('Display Name'), {
+    fireEvent.input(await screen.findByLabelText('Display name'), {
       target: {
         value: 'A'.repeat(129),
       },
@@ -154,7 +154,7 @@ describe('AccountProfile', () => {
   // clear.
   it('allows an empty display name', async () => {
     render(() => <AccountProfile />)
-    fireEvent.input(await screen.findByLabelText('Display Name'), {
+    fireEvent.input(await screen.findByLabelText('Display name'), {
       target: { value: '' },
     })
 
@@ -195,7 +195,7 @@ describe('AccountProfile', () => {
   it('syncs clean fields on AccountStateDomain.PROFILE, preserves dirty edits, and stops after unmount', async () => {
     const accountKey = storageAccountFor(TEST_HUB, 'user-1')
     const { unmount } = render(() => <AccountProfile />)
-    expect(await screen.findByLabelText('Display Name')).toHaveValue('Alice')
+    expect(await screen.findByLabelText('Display name')).toHaveValue('Alice')
 
     // Remote PROFILE update while form is clean updates fields immediately.
     mockUser.mockReturnValue({ ...alice, displayName: 'Alice Remote' })
@@ -203,18 +203,18 @@ describe('AccountProfile', () => {
       accountKey: storageAccountFor(TEST_HUB, 'other'),
       domain: AccountStateDomain.PROFILE,
     })
-    expect(screen.getByLabelText('Display Name')).toHaveValue('Alice')
+    expect(screen.getByLabelText('Display name')).toHaveValue('Alice')
 
     emitAccountStateChanged({ accountKey, domain: AccountStateDomain.PROFILE })
-    expect(screen.getByLabelText('Display Name')).toHaveValue('Alice Remote')
+    expect(screen.getByLabelText('Display name')).toHaveValue('Alice Remote')
 
     // Local dirty edits are preserved across remote PROFILE updates.
-    fireEvent.input(screen.getByLabelText('Display Name'), {
+    fireEvent.input(screen.getByLabelText('Display name'), {
       target: { value: 'Unsaved Draft' },
     })
     mockUser.mockReturnValue({ ...alice, displayName: 'Alice Remote 2' })
     emitAccountStateChanged({ accountKey, domain: AccountStateDomain.PROFILE })
-    expect(screen.getByLabelText('Display Name')).toHaveValue('Unsaved Draft')
+    expect(screen.getByLabelText('Display name')).toHaveValue('Unsaved Draft')
 
     unmount()
     mockUser.mockClear()

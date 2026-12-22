@@ -221,8 +221,8 @@ export const messageListRailActive = style({
 hideNativeScrollbar(messageListRailActive)
 
 /**
- * Shared look of the loading indicators of the chat list ("Loading older messages...",
- * "Loading newer messages...", "Loading messages..."). Each is an absolute
+ * Shared look of the loading indicators of the chat list ("Loading older messages…",
+ * "Loading newer messages…", "Loading messages…"). Each is an absolute
  * OVERLAY pill (a sibling of the scroll container, inside the relative wrapper), NOT in
  * the scroll flow. An in-flow indicator would shift the virtualized content by its
  * height when fetching toggles -- and that shift is invisible to the layout shift
@@ -252,7 +252,7 @@ const loadingIndicatorBase = style({
 })
 
 /**
- * "Loading older messages..." overlay, pinned top-center while the view waits at the top:
+ * "Loading older messages…" overlay, pinned top-center while the view waits at the top:
  * against the loaded top edge for a fetch, or at the top edge of the list for staged rows.
  */
 export const loadingOlderIndicator = style([
@@ -261,7 +261,7 @@ export const loadingOlderIndicator = style([
 ])
 
 /**
- * "Loading newer messages..." overlay, pinned bottom-center. It takes the scroll-to-bottom
+ * "Loading newer messages…" overlay, pinned bottom-center. It takes the scroll-to-bottom
  * button's exact slot (same bottom-center anchor); ChatView hides that button while this is
  * shown so the two never overlap.
  */
@@ -271,7 +271,7 @@ export const loadingNewerIndicator = style([
 ])
 
 /**
- * "Loading messages..." overlay, centred in the list area. ChatView shows it while loaded
+ * "Loading messages…" overlay, centred in the list area. ChatView shows it while loaded
  * rows exist and none is in the list yet, because a row of the first view is not measured.
  */
 export const loadingFirstViewIndicator = style([

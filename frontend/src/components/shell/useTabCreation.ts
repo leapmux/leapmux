@@ -41,6 +41,7 @@ import { SyncFlushRejectedError } from '~/lib/sync/syncEngine'
 import { tabPayloadTypeForView, tabPayloadView } from '~/lib/tabPayload'
 import { parseTabKey, planOptimisticRepoGit, protoToAgentTabFields, tabKey, withoutLiveStatusFields } from '~/stores/tab.helpers'
 import { tabPayloadMetadata, watchTabWrites } from '~/stores/tabMetadata.store'
+import { LaunchFolderGoneError } from './launchFolder'
 import { focusTile } from './tileLifecycle'
 
 export interface TabCreationOrigin {
@@ -61,6 +62,11 @@ export interface TabCreationOrigin {
   /** Local UI completion after the canonical tab arrives, with that tab. */
   onObserved?: (tab?: Tab) => void
   onError: (error: unknown) => void
+  /**
+   * Runs after the placement is captured and before the request goes to the
+   * Worker. A `LaunchFolderGoneError` from it ends the creation.
+   */
+  beforeSend?: (() => Promise<void>) | undefined
   /**
    * Whether the arrival selects the new tab, as a new tab normally does: it
    * becomes the active tab of its tile, its tile takes the focus, and so does
@@ -243,7 +249,7 @@ function captureAgentRequest(input: AgentTabCreation['request']): OpenAgentReque
 }
 
 export function isDefinitiveTabCreationError(error: unknown): boolean {
-  if (error instanceof SyncFlushRejectedError)
+  if (error instanceof SyncFlushRejectedError || error instanceof LaunchFolderGoneError)
     return true
   if (error instanceof ChannelError && error.source === 'rpc') {
     return error.code === Code.Aborted
@@ -633,7 +639,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
             workspaceIds: [attempt.creation.placement.workspaceId],
           })
           if (!snapshot)
-            throw new Error('The Hub did not return a workspace snapshot.')
+            throw new Error('The Hub did not return the workspace.')
           const state = layoutStateFromSnapshot(snapshot)
           const parent = state.tabs[parentId]
           if (!canParentTab(parent) || tabWorkspaces(state)(parent.tileId) !== attempt.creation.placement.workspaceId) {
@@ -806,8 +812,12 @@ export function useTabCreation(options: UseTabCreationOptions) {
         observers: new Set(),
         fileViews: new Map(),
       }
+      const send = prepare(context)
+      const { beforeSend } = origin
       const attempt: PreparedTabCreation = Object.assign(context, {
-        send: prepare(context),
+        send: beforeSend
+          ? () => beforeSend().then(send)
+          : send,
       })
       operation.stage = { kind: 'tab_pending', prepared: attempt }
       origin.draftOrigin?.onPrepared(tabId, operation.type, operation.workerId, () => {
@@ -1037,7 +1047,7 @@ export function useTabCreation(options: UseTabCreationOptions) {
       request.creation = undefined
       const payload = tabPayloadView(request.payload)
       if (!payload)
-        throw new Error('The tab payload is invalid.')
+        throw new Error('The content of the tab is not valid.')
       const type = tabPayloadTypeForView(payload)
       const fileOpenSource = input.fileOpenSource
       const explicitFile = payload.kind === 'file'

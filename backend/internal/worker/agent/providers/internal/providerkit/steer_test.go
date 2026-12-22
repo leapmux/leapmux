@@ -27,15 +27,6 @@ func steerTestText(name string) agent.ClassifiedAttachment {
 	return agent.ClassifiedAttachment{Filename: name, MIMEType: "text/plain", Data: []byte("notes"), Kind: contracts.AttachmentMediaKindText}
 }
 
-func TestTextOnlySteer(t *testing.T) {
-	t.Parallel()
-	assert.NoError(t, TextOnlySteer("Hermes", nil))
-	err := TextOnlySteer("Hermes", []agent.ClassifiedAttachment{steerTestText("probe.txt")})
-	assert.ErrorIs(t, err, agent.ErrSteeringUnsupported)
-	assert.Contains(t, err.Error(), "Hermes cannot steer with")
-	assert.Contains(t, err.Error(), `"probe.txt"`)
-}
-
 // PlanSteerImages takes the images and returns the other attachments in their
 // order, and it writes nothing.
 func TestPlanSteerImagesSplitsTheImagesFromTheOtherAttachments(t *testing.T) {

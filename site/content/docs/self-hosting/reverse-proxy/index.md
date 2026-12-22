@@ -110,13 +110,13 @@ Open `https://hub.example.com`, and sign in as the administrator. Click the **Me
 
 1. In **General**, set **Public base URL** to `https://hub.example.com`. The Hub uses it in emails and in the command to register a Worker.
 2. In **General**, turn on **Secure cookies**. This signs out everybody, you too. Sign in again, and open the preferences again.
-3. In **Network access**, find **Trusted reverse proxies**. Click **Add → IP address or range**, and type `127.0.0.1`. Add `::1` in the same way, and click **Apply**. The Hub now knows the real address of each user. If the Hub runs in a container, or if the proxy is on another machine, use the address from [Other setups](#other-setups).
+3. In **Network Access**, find **Trusted reverse proxies**. Click **Add → IP Address or Range**, and type `127.0.0.1`. Add `::1` in the same way, and click **Apply**. The Hub now knows the real address of each user. If the Hub runs in a container, or if the proxy is on another machine, use the address from [Other setups](#other-setups).
 
-Do not start with the trusted proxies. The Hub would sign you out at that step, before the other two settings are saved.
+Do not start with the trusted proxies. While **Secure cookies** is off, that step signs out everybody who uses LeapMux through the proxy, you too, before the other two settings are saved.
 
 If you do not see these pages, click **Unlock Administration…**, and verify your identity.
 
-{{< screenshot src="preferences-admin" alt="The Network access page of the administration preferences, with the section Trusted reverse proxies, a warning about provider ranges, examples of addresses, and the buttons Add, Cancel, and Apply" caption="Add the address of your proxy under Trusted reverse proxies." >}}
+{{< screenshot src="preferences-admin" alt="The Network Access page of the administration preferences, with the section Trusted reverse proxies, a warning about provider ranges, examples of addresses, and the buttons Add, Cancel, and Apply" caption="Add the address of your proxy under Trusted reverse proxies." >}}
 
 You can do the same with the `leapmux` command. It needs [a sign-in with administrator permissions](/docs/self-hosting/admin-cli/):
 

@@ -18,10 +18,11 @@ interface AgentInputQueueState {
  * The rows of `snapshot` that the queue panel holds back, after `previous` held back `held`, or
  * `undefined` for none.
  *
- * - The first snapshot of an agent holds back nothing. The watch of an agent replays its queue
- *   first, so each row of that snapshot waited before the page loaded.
  * - The row of an input that `previous` did not hold stays hidden until
  *   IMMEDIATE_INPUT_REVEAL_DELAY_MS after `now`, while the queue lets it (see mayHoldBackQueueRow).
+ *   This includes the first snapshot of an agent, because a user can send a message before the
+ *   watch of the agent replays its queue. An input that waited before the page loaded still waits,
+ *   so its row shows at once.
  * - A held-back row shows for good when a snapshot no longer lets it stay hidden, and when its time
  *   comes. A row that a reader saw therefore never hides again.
  */
@@ -31,9 +32,7 @@ function nextHeldBackRows(
   snapshot: AgentInputQueueSnapshot,
   now: number,
 ): HeldBackRows | undefined {
-  if (!previous)
-    return undefined
-  const previousIds = new Set(previous.items.map(item => item.id))
+  const previousIds = new Set(previous?.items.map(item => item.id))
   const next: HeldBackRows = {}
   let holdsAny = false
   for (const item of snapshot.items) {

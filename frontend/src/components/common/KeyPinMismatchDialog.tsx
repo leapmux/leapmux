@@ -1,6 +1,7 @@
 import type { Component } from 'solid-js'
 import type { KeyPinDecision, KeyPinExpectedSource } from '~/lib/keyPinStore'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
+import { WORKER_KEY_COMMAND, WORKER_KEY_LINE } from '~/lib/workerKeyStatus'
 import { ConfirmButton } from './ConfirmButton'
 import { Dialog } from './Dialog'
 import { WorkerKeyComparison } from './WorkerKeyComparison'
@@ -33,8 +34,17 @@ export const KeyPinMismatchDialog: Component<KeyPinMismatchDialogProps> = (props
           {props.expectedSource === 'tunnel-expectation'
             ? ' differs from the key expected by this tunnel operation.'
             : ' differs from the key saved in this browser.'}
+        </p>
+        <p>
+          Before you accept it, run
           {' '}
-          Compare the announced public key and SHA-256 digest with the values printed on the Worker console before accepting.
+          <code>{WORKER_KEY_COMMAND}</code>
+          {' '}
+          on the machine of the Worker, and compare its line
+          {' '}
+          <b>{WORKER_KEY_LINE}</b>
+          {' '}
+          with the announced SHA-256 digest.
         </p>
         <WorkerKeyComparison
           expectedPublicKeyHex={props.expectedPublicKeyHex}

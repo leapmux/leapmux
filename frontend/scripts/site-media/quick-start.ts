@@ -143,7 +143,7 @@ export function quickStartRules(repo: string): MockModelRule[] {
 /** Fill the form as the page describes it: a new worktree on `branch`, and then the message. */
 async function fillAgentForm(page: Page, launcher: Locator, agent: { branch: string, prompt: string }): Promise<void> {
   await chooseGitMode(page, 'Create New Worktree')
-  await launcher.getByRole('textbox', { name: 'Branch Name' }).fill(agent.branch)
+  await launcher.getByRole('textbox', { name: 'Branch name' }).fill(agent.branch)
   await launcherPrompt(launcher).fill(agent.prompt)
 }
 
@@ -185,7 +185,7 @@ export async function captureQuickStart(
   try {
     await page.goto('/', { waitUntil: 'domcontentloaded' })
     const launcher = visibleLauncher(page)
-    await launcher.getByRole('heading', { name: 'Start a workspace', exact: true }).waitFor({ state: 'visible', timeout: 30_000 })
+    await launcher.getByRole('heading', { name: 'Start a Workspace', exact: true }).waitFor({ state: 'visible', timeout: 30_000 })
     await setWorkingDir(page, repo)
     await fillAgentForm(page, launcher, explore)
     for (const theme of ['light', 'dark'] as const) {

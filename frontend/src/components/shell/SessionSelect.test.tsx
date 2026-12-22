@@ -231,7 +231,7 @@ describe('SessionSelect', () => {
 
   it('shows the loading label while the list is on its way', () => {
     renderSelect({ loading: true, sessions: [] })
-    expect(menuTriggerText(MENU)).toContain('Loading sessions...')
+    expect(menuTriggerText(MENU)).toContain('Loading sessions…')
   })
 
   // The filter box is passed explicitly, so it is present at ANY list length --

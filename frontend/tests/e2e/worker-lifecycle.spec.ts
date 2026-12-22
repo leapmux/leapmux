@@ -163,8 +163,8 @@ async function review(page: Page, workerId: string, action = 'restart') {
   const confirm = dialog.getByTestId('worker-lifecycle-confirm')
   await expect(confirm).toBeEnabled()
   const title = action === 'stop'
-    ? 'Stop worker'
-    : 'Restart worker'
+    ? 'Stop Worker'
+    : 'Restart Worker'
   await expect(dialog.getByRole('heading', { name: title, exact: true })).toBeVisible()
   return { dialog, confirm, trigger }
 }
@@ -363,7 +363,7 @@ test.describe('empty Worker', () => {
       await waitForWorkerPin(page, hub, workerId)
       const { dialog, confirm } = await review(page, workerId, 'stop')
       await expect(dialog).toContainText('0 tabs across 0 workspaces')
-      await expect(dialog).toContainText('To Start Again')
+      await expect(dialog).toContainText('To start again')
       await test.info().attach('worker-stop', { body: await dialog.screenshot({ animations: 'disabled' }), contentType: 'image/png' })
       await confirm.tap()
       await expect(dialog).toContainText(/Stop accepted|unconfirmed/)

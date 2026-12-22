@@ -25,12 +25,12 @@ Everybody who signs in to this address can run commands on your computer. The ad
 ## Make LeapMux reachable
 
 {{< tip-of-the-day >}}
-Open LeapMux on your phone: add an address in Preferences → Administration → Network access, and sign in as `solo`.
+Open LeapMux on your phone: add an address in Preferences → Administration → Network Access, and sign in as `solo`.
 {{< /tip-of-the-day >}}
 
 Do these steps on the computer that runs LeapMux.
 
-1. Open **Preferences → Administration → Network access**. In a web browser, first click **Unlock Administration…** if you see it, and type your password.
+1. Open **Preferences → Administration → Network Access**. In a web browser, first click **Unlock Administration…** if you see it, and type your password.
 2. Under **Additional addresses**, click **+ Add Address**.
 3. In the new row, open the menu **All interfaces**, and choose one address of your computer:
    - For your home network, choose the address of your Wi-Fi or Ethernet, for example `192.168.1.20`.
@@ -69,13 +69,13 @@ For an address with HTTPS, put a web server in front of LeapMux. See [Reverse Pr
 
 ## Stop the access
 
-Open **Preferences → Administration → Network access** again. Click **×** beside the address, and click **Apply**.
+Open **Preferences → Administration → Network Access** again. Click **×** beside the address, and click **Apply**.
 
 ## If something goes wrong
 
 - **The phone cannot open the page:** Check that the computer is awake, that both devices are in the same network, and that the address starts with `http://`. A firewall on the computer must allow incoming connections to port `4327`.
 - **The address shows "bind failed":** The computer does not have this address any more. Your router can give it a new address at any time. Remove the row, and add the current address. A fixed address in the settings of your router prevents this.
-- **The page says "Set a password to continue":** The `solo` account has no password yet. Set it immediately, because the first person who opens the page can set it.
+- **The page says "Set a Password to Continue":** The `solo` account has no password yet. Set it immediately, because the first person who opens the page can set it.
 - **Copying does not work:** Some browsers allow no access to the clipboard on a page without HTTPS.
 
 ## Related

@@ -276,8 +276,8 @@ describe('EpisodeHeader', () => {
       // Disabled buttons must not inject offscreen duplicate tooltip text inside the pill group.
       expect(stepGroup.textContent).toBe('')
       expect(backBtn.getAttribute('aria-label')).toBe(shortcutHint('Go Back in Chat', 'chat.navigateBack'))
-      expect(prevBtn.getAttribute('aria-label')).toBe(shortcutHint('Previous prompt', 'chat.previousPrompt'))
-      expect(nextBtn.getAttribute('aria-label')).toBe(shortcutHint('Next prompt', 'chat.nextPrompt'))
+      expect(prevBtn.getAttribute('aria-label')).toBe(shortcutHint('Previous Prompt', 'chat.previousPrompt'))
+      expect(nextBtn.getAttribute('aria-label')).toBe(shortcutHint('Next Prompt', 'chat.nextPrompt'))
 
       fireEvent.click(backBtn)
       expect(onBack).toHaveBeenCalledTimes(1)
@@ -290,9 +290,9 @@ describe('EpisodeHeader', () => {
       expect(onStepPrompt).toHaveBeenCalledTimes(1)
 
       expectShortcutTooltip(backBtn, 'Go Back in Chat', 'chat.navigateBack')
-      expectShortcutTooltip(prevBtn, 'Previous prompt', 'chat.previousPrompt')
+      expectShortcutTooltip(prevBtn, 'Previous Prompt', 'chat.previousPrompt')
       // Disabled next button still opens its shortcut tooltip via the Tooltip hover wrapper.
-      expectShortcutTooltip(nextBtn.parentElement!, 'Next prompt', 'chat.nextPrompt')
+      expectShortcutTooltip(nextBtn.parentElement!, 'Next Prompt', 'chat.nextPrompt')
       shown.unmount()
 
       const backDisabled = renderEpisodeHeader({
@@ -327,8 +327,8 @@ describe('EpisodeHeader', () => {
       })
       const bottomNextBtn = jumpToBottomView.getByTestId('chat-episode-header-next-prompt') as HTMLButtonElement
       expect(bottomNextBtn.disabled).toBe(false)
-      expect(bottomNextBtn.getAttribute('aria-label')).toBe(shortcutHint('Jump to bottom', 'chat.nextPrompt'))
-      expectShortcutTooltip(bottomNextBtn, 'Jump to bottom', 'chat.nextPrompt')
+      expect(bottomNextBtn.getAttribute('aria-label')).toBe(shortcutHint('Jump to Bottom', 'chat.nextPrompt'))
+      expectShortcutTooltip(bottomNextBtn, 'Jump to Bottom', 'chat.nextPrompt')
       fireEvent.click(bottomNextBtn)
       expect(onStepPrompt).toHaveBeenCalledTimes(3)
       expect(onStepPrompt).toHaveBeenLastCalledWith(1)

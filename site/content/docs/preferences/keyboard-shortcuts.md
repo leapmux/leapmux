@@ -31,8 +31,8 @@ When you use LeapMux in a web browser, the browser acts on some keys and never p
 
 | Key | What the browser does | What to use in LeapMux |
 | --- | --- | --- |
-| `⌘N` / `Ctrl+N` | Opens a browser window | The **New agent** button in the tab bar |
-| `⌘T` / `Ctrl+T` | Opens a browser tab | The **New terminal** button in the tab bar |
+| `⌘N` / `Ctrl+N` | Opens a browser window | The **New Agent** button in the tab bar |
+| `⌘T` / `Ctrl+T` | Opens a browser tab | The **New Terminal** button in the tab bar |
 | `⌘W` / `Ctrl+W` | Closes the browser tab that shows LeapMux | The **×** on the LeapMux tab |
 | `⇧⌘T` / `Ctrl+Shift+T` | Reopens a browser tab | **Reopen Closed Tab** in the right-click menu of a tab |
 | `⇧⌘N` / `Ctrl+Shift+N` | Opens a private window | **Reopen Closed Tab** in the right-click menu of a tab |
@@ -58,9 +58,9 @@ The composer is the message box below a chat. With the default settings, it uses
 | `⌥⌘Enter` / `Ctrl+Alt+Enter` | Sends the message to the queue. The agent reads it after the running turn. |
 | `Enter` | Starts a new line. |
 
-Two switches in the **+** menu of the composer change these keys. The first one is **Send with ⌘⏎** on macOS and **Send with Ctrl+⏎** on Windows and Linux. The second one is **Send and steer**, which decides whether the main key sends into the running turn.
+Two switches in the **+** menu of the composer change these keys. The first one is **Send with ⌘⏎** on macOS and **Send with Ctrl+⏎** on Windows and Linux. The second one is **Send and Steer**, which decides whether the main key sends into the running turn.
 
-| Send with ⌘⏎ | Send and steer | Into the running turn | Into the queue | New line |
+| Send with ⌘⏎ | Send and Steer | Into the running turn | Into the queue | New line |
 | --- | --- | --- | --- | --- |
 | On | On | `⌘Enter` / `Ctrl+Enter` | `⌥⌘Enter` / `Ctrl+Alt+Enter` | `Enter` |
 | On | Off | `⌥⌘Enter` / `Ctrl+Alt+Enter` | `⌘Enter` / `Ctrl+Enter` | `Enter` |
@@ -69,13 +69,13 @@ Two switches in the **+** menu of the composer change these keys. The first one 
 
 The **Send** button does the same as the main key.
 
-Sometimes an agent cannot read a message during its turn. While **Send and steer** is on, the message then waits in the queue. While it is off, the key with `⌥` / `Alt` interrupts the turn and sends the message next. See [Queue, Schedule, and Steer Messages](/docs/agents/input-queue/).
+Sometimes an agent cannot read a message during its turn. While **Send and Steer** is on, the message then waits in the queue. While it is off, the key with `⌥` / `Alt` does the same as [**Preempt**](/docs/agents/input-queue/#the-message-shows-preempt-and-not-steer), and the agent reads the message next.
 
 ### Send a waiting message now
 
-While the composer is empty, `⌘Enter` / `Ctrl+Enter` acts on the queue. It resumes a paused queue. It also puts a message into the running turn: the first message that the agent can take now. If that message shows **Preempt** and not **Steer**, the key interrupts the running turn and sends the message next.
+While the composer is empty, `⌘Enter` / `Ctrl+Enter` acts on the queue. It resumes a paused queue. It also puts a message into the running turn: the first message that the agent can take now. If that message shows [**Preempt**](/docs/agents/input-queue/#the-message-shows-preempt-and-not-steer) and not **Steer**, the key does the same as that button.
 
-When the queue waits for you to sign in to the agent again, the same key opens the dialog **Recover login**. It confirms nothing in that dialog.
+When the queue waits for you to sign in to the agent again, the same key opens the dialog **Recover Login**. It confirms nothing in that dialog.
 
 ## All default shortcuts
 
@@ -100,12 +100,12 @@ Each action below has the name that **Preferences → Keyboard Shortcuts** shows
 
 | Action | macOS | Windows / Linux | Notes |
 | --- | --- | --- | --- |
-| New Agent | `⌘N` | `Ctrl+N` | |
-| New Terminal | `⌘T` | `Ctrl+T` | |
+| New Agent | `⌘N` | `Ctrl+N` | Opens the launcher with [the folder of the current tab](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab). |
+| New Terminal | `⌘T` | `Ctrl+T` | Does the same for a terminal. |
 | Configure Browser Tab | `⇧⌘B` | `Ctrl+Shift+B` | Opens the form for a new browser tab. |
 | Close Active Tab | `⌘W` | `Ctrl+W` | |
 | Reopen Closed Tab | `⇧⌘T` or `⇧⌘N` | `Ctrl+Shift+T` or `Ctrl+Shift+N` | |
-| Switch to Tab 1 to 9 | `⌘1` to `⌘9` | `Ctrl+1` to `Ctrl+9`, or `Alt+1` to `Alt+9` | Counts the tabs of the focused tile. |
+| Switch to Tab 1 to 9 | `⌘1` to `⌘9` | `Ctrl+1` to `Ctrl+9`, or `Alt+1` to `Alt+9` | Counts the tabs of the focused tile. The digits of the numeric keypad do not work here. |
 | Previous Tab | `⌘[` or `⌘PageUp` | `Ctrl+[` or `Ctrl+PageUp` | |
 | Next Tab | `⌘]` or `⌘PageDown` | `Ctrl+]` or `Ctrl+PageDown` | |
 | Jump to Next Tab Needing Attention | `⇧⌘A` | `Ctrl+Shift+A` | Searches all workspaces. Questions and approval prompts come first. |
@@ -240,42 +240,43 @@ You can give each command another key in Preferences → Keyboard Shortcuts. You
 
 LeapMux saves the new shortcut at once, for every device of your account. The column **Source** changes from "Default" to "Custom".
 
-{{< screenshot src="preferences-keyboard-shortcuts" alt="The Keyboard Shortcuts category of Preferences: a table with the columns Command, Binding, and Source" caption="Click a key in the Binding column to change it." >}}
+{{< screenshot src="preferences-keyboard-shortcuts" alt="The Keyboard Shortcuts category of Preferences: a table with the columns Command, Binding, and Source" caption="Click a key in the Binding column to change it, the × beside it to remove it, or the + to add another key." >}}
 
+- **To add a second key:** click the **+** after the last key, and press the new combination. The command keeps its other keys.
+- **When a command has two keys:** each key has its own button. Your new key replaces only the key that you clicked.
+- **To remove a key:** click the **×** beside it. The other keys of the command stay. A command without a key shows "Unbound". Click that button to give the command a key again.
+- **To go back:** click **Reset** in the row. The command gets all its default keys again.
 - **When another command has the combination:** LeapMux refuses it and shows that command, but only when both commands have the same [condition](#limit-a-shortcut-to-one-situation). When the conditions differ, LeapMux accepts the combination, and the key can still run the other command. Choose another combination in that case.
 - **When the combination has no `⌘`, `Ctrl`, `⌥` / `Alt`, or `⇧`:** it does not work while the cursor is in a text field. The keys `F1` to `F12` always work there.
-- **When a command has two default keys:** your new key replaces both of them.
-- **To go back:** click **Reset** in the row.
 
-The zoom commands, **Open Web Inspector**, and **Quit Application** always keep their default keys. A key that you add for them works as a second key.
+## Use two keys in sequence, or set a condition
 
-## Remove a shortcut, or use two keys in sequence
-
-The table in Preferences records one key combination for each command. For everything else, write the setting `keybindings` with the [`leapmux` command](/docs/cli/cli-guide/).
+The table in Preferences records one combination for each key. To give a command a sequence of two keys, or to [limit a shortcut to one situation](#limit-a-shortcut-to-one-situation), write the setting `keybindings` with the [`leapmux` command](/docs/cli/cli-guide/).
 
 {{< callout type="warning" >}}
 `settings set` replaces the complete list of your custom shortcuts. First run `leapmux settings get keybindings --json`, and copy every entry that you want to keep.
 {{< /callout >}}
 
-This example removes the key of one command, and gives another command a sequence:
+This example gives one command a sequence, adds a second key to another command, and removes the key of a third one:
 
 ```bash
 leapmux settings set keybindings '[
-  { "command": "app.closeActiveTab", "key": "" },
-  { "command": "app.toggleHiddenFiles", "key": "$mod+k $mod+h" }
+  { "command": "app.toggleHiddenFiles", "key": "$mod+k $mod+h" },
+  { "command": "app.openPreferences", "key": "$mod+Comma" },
+  { "command": "app.openPreferences", "key": "F9" },
+  { "command": "app.closeActiveTab", "key": "" }
 ]'
 ```
 
 - `command` is an ID from the [table below](#command-ids).
-- `key` holds the combination. `$mod` is Command on macOS and Ctrl on Windows and Linux. An empty `key` removes the shortcut.
-- A space separates the two steps of a sequence. Press the second step within one second.
-- To give one command two shortcuts, write two entries.
+- `key` holds the combination. `$mod` is Command on macOS and Ctrl on Windows and Linux. A space separates the two steps of a sequence. Press the second step within one second.
+- The entries of a command replace all its default keys. Write one entry for each key that the command must have, also for a default key that you want to keep. One entry with an empty `key` leaves the command without a key.
 
-Write letters in lower case, and write these keys by name: `Comma`, `Backslash`, `BracketLeft`, `BracketRight`, `ArrowUp`, `PageUp`, and `grave` for the key below `Esc`. The list can hold 200 entries. LeapMux ignores an entry for `Escape`.
+Write letters in lower case, and write these keys by name: `Comma`, `Backslash`, `BracketLeft`, `BracketRight`, `ArrowUp`, `PageUp`, `Numpad0` for a digit of the numeric keypad, and `grave` for the key below `Esc`. The list can hold 200 entries. LeapMux ignores an entry for `Escape`.
 
 ### Limit a shortcut to one situation
 
-An entry can have a condition in `when`, such as `"when": "activeTabType == \"terminal\" && !dialogOpen"`. Without `when`, the entry uses the default condition of its command. You can use `&&`, `||`, `!`, `==`, `!=`, and parentheses.
+An entry can have a condition in `when`, such as `"when": "activeTabType == \"terminal\" && !dialogOpen"`. Without `when`, the entry uses the condition of the first default key of its command. You can use `&&`, `||`, `!`, `==`, `!=`, and parentheses.
 
 | Name | Value |
 | --- | --- |
@@ -311,11 +312,10 @@ An entry can have a condition in `when`, such as `"when": "activeTabType == \"te
 ## If a shortcut does nothing, or runs by accident
 
 - **A web browser took the key.** See [Keys that a web browser keeps for itself](#keys-that-a-web-browser-keeps-for-itself).
-- **Your keyboard types digits with Shift, as a French keyboard does.** The default tab shortcuts look for the digit. Open **Preferences → Keyboard Shortcuts**, click the key of each **Switch to Tab** command, and press the combination that you want. LeapMux then uses the position of the key.
-- **AltGr runs a command on Windows.** Windows reports `AltGr` as `Ctrl+Alt`. `AltGr+N` therefore opens the new workspace dialog, and in an agent tab `AltGr+E`, `AltGr+O`, and `AltGr+B` run chat commands. Give these commands other keys. In LeapMux Desktop, `AltGr+I` opens the Web Inspector, and you cannot change that.
+- **You pressed `AltGr`.** `AltGr` types a character, such as `€`, so LeapMux runs no shortcut with it. For a shortcut with `Ctrl+Alt`, press `Ctrl` and the left `Alt` key.
 - **An input method is active.** LeapMux runs no shortcut while you compose Chinese, Japanese, Korean, or other text. The `Enter` that confirms the text does not send the message.
 
-Shortcuts with a letter use the position of the key, so they stay in the same place on every keyboard layout.
+Shortcuts with a letter or a digit use the position of the key, so they stay in the same place on every keyboard layout. LeapMux shows the letter that a US keyboard has at that position. On a French keyboard, for example, the key `A` shows as `Q`.
 
 ## Related
 

@@ -55,7 +55,7 @@ A directory with a working copy of a Git repository. It is either the main check
 
 ### Child tab
 
-A tab that belongs to another tab, for example a second agent that the first agent opened. The sidebar shows it below its parent, and closing the parent also closes the child. See [Tabs](/docs/workspace/tabs/#open-a-child-tab).
+A tab that belongs to another tab, for example a second agent that the first agent opened. The sidebar shows it below its parent, and closing the parent also closes the child. See [Tabs](/docs/workspace/open-a-tab/#open-a-child-tab).
 
 ### Composer
 
@@ -81,7 +81,7 @@ The way to run LeapMux with a Hub on one computer and Workers on others. The opp
 
 ### Draft
 
-A new tab that you did not start yet. LeapMux keeps its text and its choices in this browser, for up to 30 days. See [Tabs](/docs/workspace/tabs/#drafts).
+A new tab that you did not start yet. LeapMux keeps its text and its choices in this browser, for up to 30 days. See [Tabs](/docs/workspace/open-a-tab/#drafts).
 
 ## E
 
@@ -220,6 +220,8 @@ A program that the operating system starts by itself, when you log in or when th
 ### Session
 
 The saved conversation of an agent. It stays on the machine of the agent, and you can continue it after a restart. See [Restart, Resume, and Fork](/docs/agents/restart-and-fork/).
+
+For your account, a session is the sign-in of one browser or of LeapMux Desktop on one computer. See [Sign out another device](/docs/preferences/account/#sign-out-another-device).
 
 ### Snapshot
 

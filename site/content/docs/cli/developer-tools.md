@@ -15,14 +15,14 @@ The developer tools are the `leapmux` command for your own terminal, and the Age
 ## Install them in the app
 
 {{< tip-of-the-day >}}
-Turn on the switches in Preferences → Developer tools, or run `leapmux setup`, to use `leapmux`, its shell completion, and the Agent Skills everywhere.
+Turn on the switches in Preferences → Developer Tools, or run `leapmux setup`, to use `leapmux`, its shell completion, and the Agent Skills everywhere.
 {{< /tip-of-the-day >}}
 
-1. Open **Preferences → Developer tools**. The list shows your Workers, which are the machines that run agents for you. LeapMux Desktop also shows the computer that you use.
+1. Open **Preferences → Developer Tools**. The list shows your Workers, which are the machines that run agents for you. LeapMux Desktop also shows the computer that you use.
 2. Turn on **Terminal**, **Coding agents**, or both for a machine. With several machines, **Turn On Terminal for All** and **Turn On Coding Agents for All** do this for all of them.
 3. Open a new terminal window on that machine, and run `leapmux --version`.
 
-{{< screenshot src="preferences-devtools" alt="The Developer tools page with one row for a Linux machine and one row for a Windows machine. Each row has the switches Terminal and Coding agents, and the Windows row shows 1 issue and the button Fix (1)." caption="One row for each machine. The button Fix appears when a switch is on and something needs a repair." >}}
+{{< screenshot src="preferences-devtools" alt="The Developer Tools page with one row for a Linux machine and one row for a Windows machine. Each row has the switches Terminal and Coding agents, and the Windows row shows 1 issue and the button Fix (1)." caption="One row for each machine. The button Fix appears when a switch is on and something needs a repair." >}}
 
 - **Repair:** **Fix** repairs one switch, and **Fix All** repairs everything. A number on the button tells you how many files LeapMux replaces. It saves a copy of each one first, and **Changes** lists the copies.
 - **Update:** LeapMux updates its files at each start. If you install another agent later, click **Fix** to add the skills to the folder of that agent.

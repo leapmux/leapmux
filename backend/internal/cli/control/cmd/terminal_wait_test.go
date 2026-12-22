@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"iter"
 	"strings"
 	"sync"
 	"testing"
@@ -40,7 +41,7 @@ func screenInfo(cols, rows uint32, screen string) *leapmuxv1.TerminalInfo {
 }
 
 // containing matches a line that holds text.
-func containing(t *testing.T, text string) func(string) bool {
+func containing(t *testing.T, text string) lineMatcher {
 	t.Helper()
 	match, err := textMatcher(text)
 	require.NoError(t, err)
@@ -48,11 +49,22 @@ func containing(t *testing.T, text string) func(string) bool {
 }
 
 // matching matches a line that pattern matches.
-func matching(t *testing.T, pattern string) func(string) bool {
+func matching(t *testing.T, pattern string) lineMatcher {
 	t.Helper()
 	match, err := regexMatcher(pattern)
 	require.NoError(t, err)
 	return match
+}
+
+// matchingWhen matches the whole of each line for which holds returns true.
+func matchingWhen(holds func(line string) bool) lineMatcher {
+	return func(line string) iter.Seq2[int, int] {
+		return func(yield func(int, int) bool) {
+			if holds(line) {
+				yield(0, len(line))
+			}
+		}
+	}
 }
 
 // newTestEmulator starts a screen emulator of cols by rows over screen.
@@ -65,7 +77,7 @@ func newTestEmulator(t *testing.T, cols, rows uint32, screen string) *screenEmul
 }
 
 // newTestScreen starts a screen watch of cols by rows over screen.
-func newTestScreen(t *testing.T, cols, rows uint32, screen string, match func(string) bool) *screenWatch {
+func newTestScreen(t *testing.T, cols, rows uint32, screen string, match lineMatcher) *screenWatch {
 	t.Helper()
 	w, err := newScreenWatch(screenInfo(cols, rows, screen), match, false)
 	require.NoError(t, err)
@@ -146,16 +158,16 @@ func TestTerminalWaitSpec_RefusesACommandLineWithoutOneCondition(t *testing.T) {
 func TestTextMatcher_MatchesASubstringOfOneLine(t *testing.T) {
 	t.Parallel()
 	match := containing(t, "PASS")
-	assert.True(t, match("--- PASS: TestX"))
-	assert.False(t, match("--- pass: TestX"), "the match is case sensitive")
-	assert.False(t, match(""))
+	assert.True(t, match.matches("--- PASS: TestX"))
+	assert.False(t, match.matches("--- pass: TestX"), "the match is case sensitive")
+	assert.False(t, match.matches(""))
 }
 
 func TestRegexMatcher_AnchorsAtTheEndsOfTheLine(t *testing.T) {
 	t.Parallel()
 	match := matching(t, "^DONE$")
-	assert.True(t, match("DONE"))
-	assert.False(t, match("$ make; echo DONE"), "the echoed command line does not match")
+	assert.True(t, match.matches("DONE"))
+	assert.False(t, match.matches("$ make; echo DONE"), "the echoed command line does not match")
 }
 
 func TestNewScreenWatch_RefusesAScreenWithoutASize(t *testing.T) {
@@ -289,10 +301,10 @@ func TestScreenWatch_IgnoresTheScrollbackFromBeforeTheWait(t *testing.T) {
 
 func TestScreenWatch_ReadsALineAboveTheScreenOnce(t *testing.T) {
 	var read []string
-	w := newTestScreen(t, 20, 3, "", func(line string) bool {
+	w := newTestScreen(t, 20, 3, "", matchingWhen(func(line string) bool {
 		read = append(read, line)
 		return false
-	})
+	}))
 	requireWrite(t, w, "a\r\nb\r\nc\r\nd\r\ne")
 	requireCheck(t, w)
 	assert.Equal(t, []string{"e", "d", "c", "b", "a"}, read, "the first check reads the screen and the rows that scrolled above it")
@@ -351,20 +363,20 @@ func TestScreenWatch_ReturnsTheLowestLineThatMatches(t *testing.T) {
 func TestScreenWatch_StopsScanningAfterLowestMatch(t *testing.T) {
 	t.Run("plain lines", func(t *testing.T) {
 		var seen []string
-		w := newTestScreen(t, 20, 4, "top\r\nok 1\r\nok 2\r\ntail", func(line string) bool {
+		w := newTestScreen(t, 20, 4, "top\r\nok 1\r\nok 2\r\ntail", matchingWhen(func(line string) bool {
 			seen = append(seen, line)
 			return strings.Contains(line, "ok")
-		})
+		}))
 		assert.Equal(t, "ok 2", requireCheck(t, w))
 		assert.Equal(t, []string{"tail", "ok 2"}, seen, "scanning stops as soon as the lowest matching line is found")
 	})
 
 	t.Run("wrapped lines", func(t *testing.T) {
 		var seen []string
-		w := newTestScreen(t, 6, 5, "top\r\n0123456789\r\ntail", func(line string) bool {
+		w := newTestScreen(t, 6, 5, "top\r\n0123456789\r\ntail", matchingWhen(func(line string) bool {
 			seen = append(seen, line)
 			return strings.Contains(line, "0123456789")
-		})
+		}))
 		assert.Equal(t, "0123456789", requireCheck(t, w))
 		assert.Equal(t, []string{"", "tail", "0123456789"}, seen)
 	})
@@ -1460,7 +1472,6 @@ func TestTerminalRun_WaitOnlyFlagsRequireWaitBeforeDialing(t *testing.T) {
 		{"text", []string{"--text", "DONE"}},
 		{"regex", []string{"--regex", "^DONE$"}},
 		{"change", []string{"--change"}},
-		{"scrollback", []string{"--scrollback"}},
 		{"timeout", []string{"--timeout", "5s"}},
 		{"after-offset", []string{"--after-offset", "10"}},
 	}
@@ -1471,4 +1482,13 @@ func TestTerminalRun_WaitOnlyFlagsRequireWaitBeforeDialing(t *testing.T) {
 			assert.Contains(t, f.Message, "--"+tc.flag+" needs --wait")
 		})
 	}
+}
+
+// The wait of `terminal run` reads only what comes after the command line, so
+// a flag that adds the earlier output would contradict it.
+func TestTerminalRun_OffersNoScrollback(t *testing.T) {
+	clearRemoteEnv(t)
+	f := runControl(t, "terminal", "run", fullTestID("term-run"), "echo hi", "--wait", "--text", "hi", "--scrollback",
+		"--hub", "https://stub.invalid").requireFailure(t, cli.CodeUsage)
+	assert.Contains(t, f.Message, "--scrollback")
 }

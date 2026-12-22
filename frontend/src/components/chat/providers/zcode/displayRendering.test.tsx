@@ -249,7 +249,7 @@ describe('zcode result display hints', () => {
     }, { images })
     await settleWorkerReplies()
     expect(container.querySelectorAll('img')).toHaveLength(1)
-    const button = container.querySelector('[aria-label="Open image"]')
+    const button = container.querySelector('[aria-label="Open Image"]')
     expect(button).not.toBeNull()
     fireEvent.click(button!)
     expect(onOpenImage).toHaveBeenCalledWith(expect.objectContaining({ index: 1 }))

@@ -211,14 +211,14 @@ func (c *HubClient) startElevation(ctx context.Context) (*DeviceGrant, error) {
 		return nil, ErrElevationUnsupported
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("the hub refused the verification request: %s", resp.Status)
+		return nil, fmt.Errorf("the Hub refused the verification request: %s", resp.Status)
 	}
 	grant := &DeviceGrant{}
 	if err := json.NewDecoder(resp.Body).Decode(grant); err != nil {
 		return nil, err
 	}
 	if grant.DeviceCode == "" {
-		return nil, errors.New("the hub returned no verification code")
+		return nil, errors.New("the Hub returned no verification code")
 	}
 	return grant, nil
 }
@@ -319,7 +319,7 @@ func (c *HubClient) redeemStepUpCode(ctx context.Context, flow *loopbackauth.Flo
 		if body.Error != "" {
 			return errors.New(body.Message())
 		}
-		return fmt.Errorf("the hub refused the verification request: %s", resp.Status)
+		return fmt.Errorf("the Hub refused the verification request: %s", resp.Status)
 	}
 	var out struct {
 		Elevated bool `json:"elevated"`
@@ -328,7 +328,7 @@ func (c *HubClient) redeemStepUpCode(ctx context.Context, flow *loopbackauth.Flo
 		return err
 	}
 	if !out.Elevated {
-		return errors.New("the hub did not confirm the verification")
+		return errors.New("the Hub did not confirm the verification")
 	}
 	return nil
 }

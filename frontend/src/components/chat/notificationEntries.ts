@@ -47,7 +47,7 @@ const INTERRUPT_IGNORED_LABEL = 'Interrupt ignored — press Interrupt again to 
 // The queue can deliver the message before the row arrives.
 const INPUT_REQUEUED_LABEL = 'Message queued again — the agent dropped it before the model read it'
 const UNKNOWN_ERROR_LABEL = 'Unknown error'
-export const COMPACTING_LABEL = 'Compacting context...'
+export const COMPACTING_LABEL = 'Compacting context…'
 // The reader's approval of a denied auto-review. The button states the action, and the
 // row states the result after the worker records it.
 export const AUTO_REVIEW_APPROVE_LABEL = 'Approve'

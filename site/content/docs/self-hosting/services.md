@@ -38,6 +38,8 @@ Do not put `sudo` in front of `leapmux`, and do not work as `root`. The service 
    Choose [1]:
    ```
 
+   On a Linux server without a desktop, `Enter` chooses `2`, because the first choice does not work there.
+
 5. LeapMux shows the service that it will install, with the account, the program, the config file, and the data directory. Type `y` to install it. `Enter` alone changes nothing.
 
 The command waits until LeapMux is ready. It then prints `Hub started.`, the address to open, and the commands for this instance.
@@ -119,7 +121,7 @@ A service also has settings of its own. LeapMux saves them at the first start:
 | --- | --- |
 | The flags that you gave to `start` or `restart`, such as `--listen` | Give the flag again: `leapmux daemon hub restart --listen 127.0.0.1:4400`. The other flags stay. |
 | Login or boot startup | `leapmux daemon hub restart --startup=boot` |
-| The path of the `leapmux` program | Run `stop`, `enable`, and `start` with the new program. See [Upgrade](/docs/self-hosting/upgrade-backup-remove/). |
+| The path of the `leapmux` program | Run `stop`, `enable`, and `start` with the other program. After an upgrade, a restart [is normally enough](/docs/self-hosting/upgrade-backup-remove/#when-the-program-has-a-new-path). |
 | The `PATH` of your shell | Run `stop`, `disable`, and `start`. This also forgets the flags. |
 
 - A saved flag wins over the config file, also at the next boot. Prefer the config file, so that you find every option in one place.

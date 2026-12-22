@@ -2,7 +2,8 @@ import type { RepoRef } from '~/stores/tab.helpers'
 import { createEffect, createSignal, onCleanup } from 'solid-js'
 import { isDisconnectError } from '~/api/workerErrors'
 import { workerGit } from '~/api/workerRpc'
-import { showInfoToast, showWarnToast } from '~/components/common/Toast'
+import { showWarnToast } from '~/components/common/Toast'
+import { showDeletionToast } from './deletionToast'
 
 interface PendingDeletion extends RepoRef {
   operationId: string
@@ -43,7 +44,7 @@ export function createBranchDeletionRecovery(
       if (outcome.case !== 'pending') {
         finish(job)
         if (outcome.case === 'result' && !outcome.value.deletionError)
-          showInfoToast(`Branch deleted in ${job.gitToplevel}`)
+          showDeletionToast(`Branch deleted in ${job.gitToplevel}`, { holder: 'branch', id: outcome.value.deletedCommit })
         else if (outcome.case === 'result')
           showWarnToast(outcome.value.deletionError)
         else if (outcome.case === 'refusal')

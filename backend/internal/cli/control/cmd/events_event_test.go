@@ -36,8 +36,8 @@ func TestStreamEvent_TextLine(t *testing.T) {
 		assert.Equal(t, stamp+" stream.ready watching 1 workspace and 0 tabs on 0 workers", ready.TextLine())
 	})
 	t.Run("the source of a stream event prints as it is", func(t *testing.T) {
-		down := streamEvent{Kind: kindStreamUnavailable, Time: at, Source: "hub", Summary: "the hub ended the stream; retrying"}
-		assert.Equal(t, stamp+" stream.unavailable source=hub the hub ended the stream; retrying", down.TextLine())
+		down := streamEvent{Kind: kindStreamUnavailable, Time: at, Source: "hub", Summary: "the Hub ended the stream; retrying"}
+		assert.Equal(t, stamp+" stream.unavailable source=hub the Hub ended the stream; retrying", down.TextLine())
 	})
 	t.Run("a summary of several lines prints as one", func(t *testing.T) {
 		ev := streamEvent{Kind: kindTerminalNotification, Time: at, TabID: "t-1", Summary: "Build:\nall\r\n\tgreen"}
@@ -80,7 +80,7 @@ func TestStreamEvent_JSONHoldsOnlyTheFieldsOfItsKind(t *testing.T) {
 	down := jsonMap(t, unavailableEvent(streamEvent{Kind: kindStreamUnavailable, Time: at, Source: "worker", WorkerID: "worker-A"}, errWatchEnded, false))
 	assert.Equal(t, false, down["retrying"], "a refusal states that the stream does not retry")
 	assert.Equal(t, "unavailable", down["code"])
-	assert.Equal(t, "the worker ended the watch", down["message"])
+	assert.Equal(t, "the Worker ended the watch", down["message"])
 	assert.NotContains(t, down, "reconciled")
 }
 

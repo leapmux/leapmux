@@ -134,7 +134,7 @@ async function runDesktopSwitchMode(): Promise<void> {
 }
 
 /**
- * Runs the desktop Switch mode workflow behind one module-level single-flight
+ * Runs the desktop Switch Mode workflow behind one module-level single-flight
  * guard so multiple or remounted `UserMenuItems` instances cannot trigger
  * duplicate fade overlays or concurrent `switchMode()` calls.
  */

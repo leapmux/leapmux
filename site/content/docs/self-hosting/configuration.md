@@ -54,7 +54,7 @@ Pass `--config <path>` to use a file in another place. The data directory does n
 
 The data directory identifies the instance. Pass the same `--config` or `--data-dir` to every later command, such as `status`, `logs`, and `restart`. Run these commands as the same OS account too. With `sudo`, the default directory is the one of `root`, so the command finds another instance or none.
 
-`leapmux recover` never reads a config file by itself. If your file changes the data directory, the database, or the place of the key file, pass `--config` to it, also for the default file.
+`leapmux recover` uses a config file only when you give it with `--config`. If your file changes the data directory, the database, or the place of the key file, pass `--config`, also for the default file. [Select the Hub](/docs/self-hosting/recover/#select-the-hub) explains the reason.
 
 ## Which value wins
 
@@ -148,13 +148,13 @@ In `solo`, you can add addresses in the app without a restart. See [Use a Phone 
 
 Behind a reverse proxy, every connection comes from the proxy. The proxy tells the Hub the real address of the user in a header. Any client can send such a header, so the Hub ignores it until you say which proxies to trust.
 
-Add the address of the proxy in **Preferences → Administration → Network access → Trusted reverse proxies**, or with a command:
+Add the address of the proxy in **Preferences → Administration → Network Access → Trusted reverse proxies**, or with a command:
 
 ```bash
 leapmux admin settings set trusted_proxy_ranges '["127.0.0.1", "::1"]'
 ```
 
-The Hub then uses the real address for its rate limits and in the list of sessions. It also knows that the user came over HTTPS, and it sets secure cookies. If **Secure cookies** was off before, everybody must sign in again. So turn it on first, in [the order of the proxy page](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies).
+The Hub then uses the real address for its rate limits and in the list of sessions. It also knows that the user came over HTTPS, and it sets secure cookies. If **Secure cookies** is off, everybody who uses LeapMux through this proxy must therefore sign in again. So turn it on first, in [the order of the proxy page](/docs/self-hosting/reverse-proxy/#set-the-public-url-secure-cookies-and-trusted-proxies).
 
 You can write an entry in these forms:
 

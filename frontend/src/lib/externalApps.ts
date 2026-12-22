@@ -21,7 +21,7 @@ const appIdentity = createIdentityCache<ExternalApp>({
 // them and every surface reads it.
 //
 // A per-consumer copy was the bug: each menu kept its own resource, and
-// "Refresh app list" re-fetched only the copy belonging to the menu the user
+// "Refresh App List" re-fetched only the copy belonging to the menu the user
 // clicked in. The title bar's split button probes once and never again, so a
 // refresh from a sidebar row never reached it — it went on naming an editor the
 // user had just uninstalled, and launching it, for the life of the page.
@@ -48,7 +48,7 @@ let generation = 0
  * dropdown snappy. Concurrent callers share one round trip.
  *
  * Pass `refresh: true` to invalidate both caches (this module and the Go
- * sidecar) and re-probe the filesystem, which is what the "Refresh app list"
+ * sidecar) and re-probe the filesystem, which is what the "Refresh App List"
  * action does after the user installs or uninstalls an editor.
  */
 export async function loadExternalApps(refresh = false): Promise<ExternalApp[]> {

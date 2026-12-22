@@ -213,7 +213,7 @@ export interface DeriveWorkerSetupStateInput {
 
 /**
  * Pure zero-Worker / zero-gateway state derivation shared by `SshHostDialog`
- * and the New workspace / agent / terminal dialogs.
+ * and the New Workspace / agent / terminal dialogs.
  */
 export function deriveWorkerSetupState(input: DeriveWorkerSetupStateInput): WorkerSetupState {
   if (input.awaitingLocalWorker && input.capabilities.localWorker)

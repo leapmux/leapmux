@@ -402,7 +402,7 @@ describe('controlPromptFromWire', () => {
       case: 'elicitation',
       value: {
         mode: 'url',
-        message: 'Sign in',
+        message: 'Sign In',
         url: 'https://example.com',
         purpose: ElicitationPurpose.PERMISSION,
         acceptChoices: [
@@ -414,7 +414,7 @@ describe('controlPromptFromWire', () => {
       kind: 'elicitation',
       elicitation: {
         mode: 'url',
-        message: 'Sign in',
+        message: 'Sign In',
         url: 'https://example.com',
         purpose: 'permission',
         acceptChoices: [

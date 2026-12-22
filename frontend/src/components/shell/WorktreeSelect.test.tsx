@@ -24,7 +24,7 @@ describe('WorktreeSelect', () => {
   it('shows the loading sentinel while loading', () => {
     renderWorktreeSelect({ loading: true })
     expect(menuTrigger(MENU)).toBeDisabled()
-    expect(menuTriggerText(MENU)).toContain('Loading worktrees...')
+    expect(menuTriggerText(MENU)).toContain('Loading worktrees…')
   })
 
   it('shows the empty sentinel when not loading and no worktrees', () => {
@@ -56,7 +56,7 @@ describe('WorktreeSelect', () => {
   })
 
   it('shows the prompt while nothing is chosen', () => {
-    // The `<option value="">Select a worktree...</option>` this replaced. A
+    // The `<option value="">Select a worktree…</option>` this replaced. A
     // menu has no empty option, so the prompt lives on the trigger.
     renderWorktreeSelect({
       worktrees: [
@@ -64,7 +64,7 @@ describe('WorktreeSelect', () => {
       ],
       value: '',
     })
-    expect(menuTriggerText(MENU)).toContain('Select a worktree...')
+    expect(menuTriggerText(MENU)).toContain('Select a worktree…')
   })
 
   it('fires onChange with the picked path', () => {

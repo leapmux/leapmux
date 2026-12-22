@@ -1,6 +1,7 @@
 package metrics_test
 
 import (
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -126,6 +127,32 @@ func TestHTTPMiddleware_NormalizesPaths(t *testing.T) {
 	_ = resp.Body.Close()
 	afterStatic := getCounterValue(t, metrics.HTTPRequestsTotal, "GET", "/static", "200")
 	assert.Equal(t, float64(1), afterStatic-beforeStatic)
+}
+
+// Every client that reaches the Hub chooses the path and the method of a
+// request, also without a sign-in. A label that repeats them would create a
+// series for each request, and the registry never deletes a series.
+func TestHTTPMiddleware_ARequestCannotCreateALabelValue(t *testing.T) {
+	handler := metrics.HTTPMiddleware(http.NotFoundHandler())
+	serve := func(method, path string) {
+		handler.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(method, path, nil))
+	}
+	// The first request of each kind creates the one series that they share.
+	serve("GET", "/leapmux.v1.AuthService/NoSuchMethod")
+	serve("BREW", "/")
+	total, durations := testutil.CollectAndCount(metrics.HTTPRequestsTotal), testutil.CollectAndCount(metrics.HTTPRequestDuration)
+	for i := range 50 {
+		serve("GET", fmt.Sprintf("/leapmux.v1.AuthService/Login%d", i))
+		serve("GET", fmt.Sprintf("/leapmux.v1.Service%d/Login", i))
+		serve(fmt.Sprintf("BREW%d", i), "/")
+	}
+	assert.Equal(t, total, testutil.CollectAndCount(metrics.HTTPRequestsTotal))
+	assert.Equal(t, durations, testutil.CollectAndCount(metrics.HTTPRequestDuration))
+
+	// Such a request still counts.
+	before := getCounterValue(t, metrics.HTTPRequestsTotal, "other", "/static", "404")
+	serve("BREW", "/leapmux.v1.AuthService/NoSuchMethod")
+	assert.InDelta(t, before+1, getCounterValue(t, metrics.HTTPRequestsTotal, "other", "/static", "404"), 0)
 }
 
 func TestHTTPMiddleware_Records404(t *testing.T) {

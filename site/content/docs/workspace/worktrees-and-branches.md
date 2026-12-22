@@ -2,7 +2,7 @@
 title: "Worktrees and Branches"
 description: "Give each agent its own Git worktree, prepare it for work, switch or create a branch, and commit and push the result."
 type: docs
-weight: 4
+weight: 5
 ---
 
 Two agents that work in the same folder overwrite each other's files. This page shows how to give each agent its own Git worktree, how to change branches, and how to push the work. When the work is done, see [Close and Delete Worktrees](/docs/workspace/close-and-delete-worktrees/).
@@ -17,10 +17,10 @@ Choose Create New Worktree in the launcher when you start a second agent on a re
 
 You need a Git repository with at least one commit.
 
-1. Click **New agent** in the [tab bar](/docs/workspace/tabs/#open-a-tab). This opens the launcher, the form for a new tab.
-2. Choose the top folder of the repository. For a subfolder, the launcher shows no Git button.
+1. Click **New Agent** in the [tab bar](/docs/workspace/open-a-tab/). This opens the launcher, the form for a new tab.
+2. Choose the top folder of the repository. The launcher starts with [the folder of the current tab](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab). For a subfolder, it shows no Git button.
 3. Click the button that shows the branch and **Use Current State**, and choose **Create New Worktree**.
-4. Keep the suggested **Branch Name**, or type your own. The new branch starts from the last commit of the **Base Branch**.
+4. Keep the suggested **Branch name**, or type your own. The new branch starts from the last commit of the **Base branch**.
 5. Write your message, and start the agent.
 
 The left sidebar shows a new row with the repository and the new branch. The tab of the agent is below it.
@@ -28,7 +28,7 @@ The left sidebar shows a new row with the repository and the new branch. The tab
 {{< screenshot src="launcher-git-options" alt="Launcher for an agent with the Git button main, Use Current State, and its menu open, which lists the five Git modes" caption="The Git button of the launcher shows the branch and the Git mode." >}}
 
 {{< callout type="warning" >}}
-The launcher starts with **Use Current State**, which creates no worktree. Two agents that you start this way in one folder share the files, the branch, and the staged changes.
+The launcher starts with **Use Current State**, which creates no worktree. Two agents that you start this way in one folder share the files, the branch, and the staged changes. This is also true for a second agent that you start from the tab of an agent in a worktree.
 {{< /callout >}}
 
 LeapMux puts the worktree beside the repository, in a folder with the ending `-worktrees`:
@@ -87,7 +87,7 @@ Commit your changes before you switch to another branch. If you do not, Git eith
 ## Commit and push the work
 
 {{< tip-of-the-day >}}
-Commit and Push in the Close last tab dialog saves all changes as one commit with the message `WIP` and pushes the branch.
+Commit and Push in the Close Last Tab dialog saves all changes as one commit with the message `WIP` and pushes the branch.
 {{< /tip-of-the-day >}}
 
 Ask the agent to commit, or run `git` in a terminal tab. LeapMux has no command for a pull request. Ask the agent to open one, or run a tool such as `gh` in a terminal tab.
@@ -109,13 +109,11 @@ Git runs on the machine of the checkout and cannot ask you for a password. For a
 
 When you delete the branch of the main checkout, the folder stays and changes to another branch. Your tabs stay open and continue on that branch.
 
-{{< callout type="warning" >}}
-LeapMux deletes the branch also when it is not merged. Commits that you did not merge or push are lost.
-{{< /callout >}}
-
 1. Open the **`⋯`** menu of the main checkout in the left sidebar, and choose **Delete Branch…**.
 2. Under **Switch this working directory to:**, choose the branch that the folder uses next.
 3. Click **Delete Branch**, and click it again to confirm.
+
+The deletion can lose commits that no other local branch, no tag, and no remote-tracking branch holds. The dialog then shows how many, and the button says **Force Delete Branch**. Push the branch first, or select the checkbox to delete these commits. To restore the branch later, see [Get a deleted branch back](/docs/workspace/close-and-delete-worktrees/#get-a-deleted-branch-back).
 
 ## If LeapMux cannot create the worktree
 

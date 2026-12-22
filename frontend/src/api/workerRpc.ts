@@ -139,7 +139,7 @@ export class TunnelKeyApprovalExpiredError extends Error {
 
 export class TunnelKeyPinMissingError extends Error {
   constructor() {
-    super('The approved Worker key was removed. Establish first-contact trust again.')
+    super('The approved Worker key was removed. Trust the Worker again.')
     this.name = 'TunnelKeyPinMissingError'
   }
 }

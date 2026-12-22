@@ -11,7 +11,7 @@ The **start screen** is the first screen of LeapMux Desktop, with the cards **So
 
 ## The start screen asks for Full Disk Access (macOS)
 
-The start screen shows the card **Full Disk Access Required**, and you cannot click **Connect**.
+The start screen shows the card **Full Disk Access required**, and you cannot click **Connect**.
 
 In solo mode, LeapMux Desktop runs your agents on this Mac and shows the folders of your home directory. macOS blocks some of these folders until you give LeapMux Desktop access.
 
@@ -83,13 +83,13 @@ Until the icon appears, closing the window quits LeapMux Desktop.
 
 The launcher is the form that opens a tab. LeapMux Desktop does not install agents. It finds the agents that work in your own shell on this computer. On Windows, this shell is PowerShell, so LeapMux does not find an agent that you installed only in WSL.
 
-Open a terminal tab in LeapMux, and start your agent there, for example with `claude`. If this works, click **Refresh available providers** in the agent menu of the launcher. If the shell does not find the command, see [Fix Agent and Terminal Problems](/docs/troubleshooting/agents-and-terminals/).
+Open a terminal tab in LeapMux, and start your agent there, for example with `claude`. If this works, click **Refresh Available Agents** in the agent menu of the launcher. If the shell does not find the command, see [Fix Agent and Terminal Problems](/docs/troubleshooting/agents-and-terminals/).
 
 ## A terminal says that `leapmux` is not found
 
 This section is about your own terminal, outside LeapMux. What you do depends on how you installed LeapMux Desktop:
 
-- **macOS:** open **Preferences → Developer tools**. In the row of this computer, turn on the switch in the column **Terminal**. Then open a new terminal window.
+- **macOS:** open **Preferences → Developer Tools**. In the row of this computer, turn on the switch in the column **Terminal**. Then open a new terminal window.
 - **Windows, and the `.deb` package on Linux:** the installer adds the command. Open a new terminal window.
 - **The `.AppImage` file on Linux:** it does not contain the command, so a terminal tab in LeapMux does not have it either. [Install the `leapmux` command](/docs/getting-started/installation/#install-the-leapmux-command) as well.
 
@@ -111,15 +111,32 @@ leapmux-desktop
 For the `.AppImage` file, run the file itself. If it prints that it finds no `fusermount`, add the option `--appimage-extract-and-run`.
 {{< /tab >}}
 {{< tab name="Windows" >}}
-On Windows, the app prints nothing in a terminal. Run the [installer](/download/#windows) again. The app needs Microsoft Edge WebView2, and the installer adds it when it is missing.
+On Windows, the app prints nothing in a terminal. Read its [log file](#where-the-log-of-leapmux-desktop-is) instead. Then run the [installer](/download/#windows) again. The app needs Microsoft Edge WebView2, and the installer adds it when it is missing.
 {{< /tab >}}
 {{< /tabs >}}
 
-Add the output to your [report](/docs/troubleshooting/#report-a-problem).
+Add the output and the [log file](#where-the-log-of-leapmux-desktop-is) to your [report](/docs/troubleshooting/#report-a-problem).
 
 ## Where the log of LeapMux Desktop is
 
-LeapMux Desktop does not write a log file. It shows its messages in the Web Inspector, and only while the app runs.
+LeapMux Desktop writes one log file for each start. In solo mode, the file also holds the messages of the Hub and the Worker that run inside the app.
+
+To open the folder, open the **Menu** button (☰), choose **About LeapMux Desktop…**, and click **Open Log Folder**. The dialog also shows the path of the current file. The start screen shows the same path and button below an error.
+
+When the app does not open, open the folder yourself:
+
+| System | Folder |
+| --- | --- |
+| macOS and Linux | `~/.local/state/leapmux/desktop/logs` |
+| Windows | `%LOCALAPPDATA%\leapmux\state\desktop\logs` |
+
+When you sort the files by name, the newest file is the last one. LeapMux Desktop keeps the files of the current start and of the ten starts before it. For each start, it keeps about 12 MiB, in files that end with `.log`, `.log.1`, and `.log.2`. The file `.log` is the newest of the three.
+
+LeapMux writes no password, no token, and no text of your chats to this file. The file does hold the names of folders and branches, and the addresses of your Hub and your tunnels. It also holds error messages from agents and from Git, and LeapMux cannot check what another program writes. Read the file before you send it to somebody.
+
+### Messages of the window
+
+The log file does not hold the messages of the window itself, such as an error while it draws a chat. The Web Inspector shows them, and only while the app runs.
 
 1. Open the **Menu** button (☰) and choose **Open Web Inspector**. You can also press `⌥⌘I` / `Ctrl+Alt+I`.
 2. Select the tab **Console** of the inspector.

@@ -1,9 +1,12 @@
 import type { ContextValue, Keybinding, UserKeybindingOverride } from './types'
 import { createSignal } from 'solid-js'
-import { tinykeys } from 'tinykeys'
+import { matchKeybindingPress, parseKeybinding, tinykeys } from 'tinykeys'
 import { createLogger } from '~/lib/logger'
+import { isAltGrPress } from './altGraph'
 import { executeCommand } from './commands'
 import { canSatisfyWhen, evaluateWhen, getContext, whenReferencesKey } from './context'
+import { CORE_KEYBINDINGS, WORKSPACE_KEYBINDINGS } from './defaults'
+import { getPlatform } from './platform'
 
 const log = createLogger('shortcuts')
 
@@ -113,6 +116,74 @@ export function mergeKeybindings(
   return result
 }
 
+// Each slot has its own tinykeys instance so independent activation sites
+// (App root vs AppShell) don't stomp on each other. The merged
+// `activeBindings` signal feeds menu hint lookups across both.
+type BindingSlot = 'core' | 'workspace'
+
+const DEFAULT_KEYBINDINGS: Record<BindingSlot, readonly Keybinding[]> = {
+  core: CORE_KEYBINDINGS,
+  workspace: WORKSPACE_KEYBINDINGS,
+}
+
+const CORE_COMMANDS: ReadonlySet<string> = new Set(CORE_KEYBINDINGS.map(b => b.command))
+
+function slotOf(command: string): BindingSlot {
+  return CORE_COMMANDS.has(command)
+    ? 'core'
+    : 'workspace'
+}
+
+/**
+ * The bindings of one slot: its defaults with the user's overrides applied.
+ *
+ * Each override goes to exactly one slot. An override of a core command in the
+ * workspace slot would bind a second key and leave the default key active.
+ */
+export function slotKeybindings(slot: BindingSlot, overrides: readonly UserKeybindingOverride[]): Keybinding[] {
+  return mergeKeybindings(DEFAULT_KEYBINDINGS[slot], overrides.filter(o => slotOf(o.command) === slot))
+}
+
+function sameKeys(a: readonly Keybinding[], b: readonly Keybinding[]): boolean {
+  return a.length === b.length
+    && a.every((binding, i) => binding.key === b[i]?.key && binding.when === b[i]?.when)
+}
+
+/**
+ * Return `overrides` with `bindings` as the complete list of keys of `command`.
+ *
+ * The overrides of a command replace its defaults as a whole, so the list that
+ * stays states also which default key is off: the key that is not in it. A
+ * command without any key gets one override with an empty key. A command whose
+ * keys equal its defaults gets no override.
+ */
+export function withCommandKeys(
+  overrides: readonly UserKeybindingOverride[],
+  command: string,
+  bindings: readonly Pick<Keybinding, 'key' | 'when'>[],
+): UserKeybindingOverride[] {
+  const others = overrides.filter(o => o.command !== command)
+  const next = bindings.map(({ key, when }): UserKeybindingOverride => ({
+    key,
+    command,
+    ...(when === undefined
+      ? {}
+      : { when }),
+  }))
+  const defaults = slotKeybindings(slotOf(command), []).filter(b => b.command === command)
+  if (sameKeys(next, defaults))
+    return others
+  return next.length === 0
+    ? [
+        ...others,
+        { key: '', command },
+      ]
+    : [
+        ...others,
+        ...next,
+      ]
+}
+
 interface BindingGroup {
   key: string
   bindings: Keybinding[]
@@ -135,6 +206,7 @@ export function groupBindings(bindings: readonly Keybinding[]): BindingGroup[] {
 const MODIFIER_RE = /\$mod|Control|Alt|Meta|Shift/
 export const FUNCTION_KEY_RE = /^F(?:[1-9]|1[0-2])$/
 const SINGLE_LETTER_RE = /^[a-z]$/i
+const SINGLE_DIGIT_RE = /^\d$/
 
 /** Check if a key string contains modifier keys. */
 function hasModifier(key: string): boolean {
@@ -206,6 +278,11 @@ export function physicalKeyAliasFor(code: string): string | undefined {
  * (e.g. Cmd+Alt+N produces `event.key = '\u02dc'`). `event.code` stays `KeyN`
  * regardless of the Option transformation or keyboard layout.
  *
+ * Single digits become their `DigitN` form for the same reason: a French
+ * keyboard types a digit only with Shift, so its Ctrl+1 reports
+ * `event.key = '&'`. A digit is therefore the key of the digit row. The numpad
+ * keys have names of their own, such as `Numpad0`.
+ *
  * A name in `PHYSICAL_KEY_ALIASES` becomes the set of codes that key can
  * report -- the same problem one level further out, for punctuation whose
  * position moves between layouts and engines.
@@ -220,13 +297,21 @@ function toTinykeysKey(key: string): string {
           const alias = PHYSICAL_KEY_ALIASES[part.toLowerCase()]
           if (alias !== undefined)
             return alias
-          return SINGLE_LETTER_RE.test(part)
-            ? `Key${part.toUpperCase()}`
+          if (SINGLE_LETTER_RE.test(part))
+            return `Key${part.toUpperCase()}`
+          return SINGLE_DIGIT_RE.test(part)
+            ? `Digit${part}`
             : part
         })
         .join('+'),
     )
     .join(' ')
+}
+
+/** Whether this key press alone completes `key`. A sequence of two steps never matches. */
+export function keyPressMatches(e: KeyboardEvent, key: string): boolean {
+  const [press, ...rest] = parseKeybinding(toTinykeysKey(key))
+  return press !== undefined && rest.length === 0 && matchKeybindingPress(e, press)
 }
 
 /** Check if a key string is a plain function key like F5 or F12. */
@@ -258,11 +343,6 @@ export function resolve(bindings: readonly Keybinding[], key: string): string | 
   return null
 }
 
-// Each slot has its own tinykeys instance so independent activation sites
-// (App root vs AppShell) don't stomp on each other. The merged
-// `activeBindings` signal feeds menu hint lookups across both.
-type BindingSlot = 'core' | 'workspace'
-
 interface SlotState {
   unsubscribe: () => void
   bindings: readonly Keybinding[]
@@ -279,17 +359,44 @@ function recomputeActiveBindings(): void {
   setActiveBindings(all)
 }
 
+let suspensions = 0
+
+/**
+ * Stop every shortcut until the returned function runs.
+ *
+ * The recorder of the shortcut editor needs this: a person records a key that a
+ * command already has, and the key must not also run the command.
+ */
+export function suspendBindings(): () => void {
+  suspensions++
+  let suspended = true
+  return () => {
+    if (suspended)
+      suspensions--
+    suspended = false
+  }
+}
+
 export function activateBindings(bindings: readonly Keybinding[], slot: BindingSlot): void {
   slotState.get(slot)?.unsubscribe()
 
-  const groups = groupBindings(bindings)
+  // Two spellings of one key, such as `$mod+1` and `$mod+Digit1`, become one
+  // group. As two groups, the second would replace the first in `keyMap`.
+  const groups = groupBindings(bindings.map(b => ({
+    ...b,
+    key: toTinykeysKey(b.key),
+  })))
   const keyMap: Record<string, (e: KeyboardEvent) => void> = {}
 
   for (const group of groups) {
-    keyMap[toTinykeysKey(group.key)] = (e: KeyboardEvent) => {
+    keyMap[group.key] = (e: KeyboardEvent) => {
       // Skip dispatch while an IME composition is active so CJK input is not
       // hijacked by modifier shortcuts that share keys with composition commits.
       if (e.isComposing)
+        return
+      // One key press runs one command. The listener of the other slot is on
+      // `window` also, where `stopPropagation` does not stop it.
+      if (suspensions > 0 || e.defaultPrevented)
         return
       const commandId = resolve(group.bindings, group.key)
       if (commandId) {
@@ -306,11 +413,13 @@ export function activateBindings(bindings: readonly Keybinding[], slot: BindingS
   // always focused inside the chat input (ProseMirror contenteditable), a
   // terminal (xterm textarea), or a form field, that filter would swallow nearly
   // every shortcut before it reaches us. We already do focus-aware filtering in
-  // resolve() (and skip IME composition in the handler above), so disable the
-  // built-in ignore and let every event through.
+  // resolve() (and skip IME composition in the handler above), so replace the
+  // built-in ignore. The one press that no shortcut may take is AltGr, which
+  // types a character: tinykeys reads it as Ctrl+Alt on Windows, and as Alt on
+  // every other platform.
   const unsubscribe = tinykeys(window, keyMap, {
     capture: true,
-    ignore: () => false,
+    ignore: isAltGrPress,
   })
   slotState.set(slot, { unsubscribe, bindings })
   recomputeActiveBindings()
@@ -332,12 +441,13 @@ export function unbindAll(slot?: BindingSlot): void {
 
 /**
  * Get all active key strings for a command ID, preferring currently-enabled
- * bindings. When `fixedContext` is given, bindings whose `when` clause cannot
- * hold under those static environment values are excluded.
+ * bindings. Bindings whose `when` clause cannot hold under the static
+ * environment values of `fixedContext` are excluded. By default that is the
+ * current platform, so a key of another platform never becomes a hint.
  */
 export function getBindingsForCommand(
   commandId: string,
-  fixedContext?: Readonly<Record<string, ContextValue>>,
+  fixedContext: Readonly<Record<string, ContextValue>> = { platform: getContext('platform') ?? getPlatform() },
 ): string[] {
   const active: string[] = []
   const fallback: string[] = []
@@ -350,7 +460,7 @@ export function getBindingsForCommand(
   for (const b of activeBindings()) {
     if (b.command !== commandId)
       continue
-    if (fixedContext && !canSatisfyWhen(b.when, fixedContext))
+    if (!canSatisfyWhen(b.when, fixedContext))
       continue
     if (evaluateWhen(b.when))
       addUnique(active, b.key)

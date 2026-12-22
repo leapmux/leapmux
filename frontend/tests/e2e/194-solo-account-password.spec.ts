@@ -14,8 +14,8 @@ const test = base.extend<SoloServerFixtures>(soloServerFixtures)
  * credentials, holding no password at all. Dev mode has a real password from
  * the first request.
  *
- * The row is the ONE Account row solo keeps, because ChangePassword is the one
- * account verb solo does not refuse. Its four neighbours stay hidden: solo
+ * Solo keeps this row and Sessions, because it does not refuse the RPCs behind
+ * them. Their four neighbours stay hidden: solo
  * offers no sign-up, no passkey, no recovery and no provider link.
  */
 test.describe('Account password in solo mode', () => {
@@ -26,7 +26,7 @@ test.describe('Account password in solo mode', () => {
     // app behind this setup page until the account has a password, so there is
     // no app menu to open yet -- the test used to look for one and time out.
     // This page IS the first-password flow for a TCP caller.
-    await expect(page.getByRole('heading', { name: 'Set a password to continue' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'Set a Password to Continue' })).toBeVisible()
     // It states what the first password arms, because it reaches every address
     // rather than this account alone.
     await expect(page.getByText(/Every TCP address asks for the password after setup/)).toBeVisible()
@@ -51,13 +51,19 @@ test.describe('Account password in solo mode', () => {
     // The warning goes with the gate: replacing a password arms nothing further.
     await expect(row.getByText(/asks every network address for a sign-in as “solo”/)).toBeHidden()
 
+    // This browser came over TCP, so it holds a session now, and Sessions lists
+    // it. The row mounts its editor when it comes into view.
+    const sessions = dialog.locator('[data-setting-id="account.sessions"]')
+    await sessions.scrollIntoViewIfNeeded()
+    await expect(sessions.getByText('This session')).toBeVisible()
+
     // The snapshot is re-read too: Network access asks for a first password
     // beside the addresses it guards, and it must stop asking now. Applying an
     // address there would otherwise replace the password just stored.
     const network = await openSettingsAt(page, 'admin-network')
     const addresses = network.locator('[data-setting-id="extra_listen_addresses"]')
     await expect(addresses.getByText(/Change it in Account → Password/)).toBeVisible()
-    await expect(addresses.getByLabel('New Password')).toHaveCount(0)
+    await expect(addresses.getByLabel('New password')).toHaveCount(0)
 
     // And the password SIGNS IN. Storing it is what started demanding one. The
     // helper drops the session that the reply handed this browser first.

@@ -34,20 +34,54 @@ type reservedMessageSlot struct {
 }
 
 type agentEphemeralState struct {
-	restarting                  bool
-	activeTurnSteerable         bool
-	wakeupPending               bool
-	activeInputID               string
-	bypassBackgroundWorkInputID string
-	editItemID                  string
-	editOwner                   string
-	reservedRows                map[string]reservedMessageSlot
+	restarting          bool
+	activeTurnSteerable bool
+	wakeupPending       bool
+	activeInputID       string
+	// compactionInputID is the COMPACT_CONTEXT input whose dispatch opened the
+	// active turn, or "". That turn does nothing but compact the context, so a
+	// preemption waits for its end. It covers what the provider does not
+	// report: the time before the provider reports the start of the
+	// compaction, and a provider that reports no start at all.
+	compactionInputID string
+	preemption        preemptionRequest
+	editItemID        string
+	editOwner         string
+	reservedRows      map[string]reservedMessageSlot
 }
 
 func (e agentEphemeralState) isZero() bool {
 	return !e.restarting && !e.activeTurnSteerable && !e.wakeupPending && e.activeInputID == "" &&
-		e.bypassBackgroundWorkInputID == "" && e.editItemID == "" && e.editOwner == "" &&
+		e.compactionInputID == "" && e.preemption == (preemptionRequest{}) && e.editItemID == "" && e.editOwner == "" &&
 		len(e.reservedRows) == 0
+}
+
+// compacts reports whether the active turn compacts the context. reported is
+// the answer of the provider (see Dispatcher.CompactionRuns).
+func (e *agentEphemeralState) compacts(reported bool) bool {
+	return reported || e.compactionInputID != ""
+}
+
+// endTurn forgets the facts of the active turn.
+func (e *agentEphemeralState) endTurn() {
+	e.activeTurnSteerable = false
+	e.activeInputID = ""
+	e.compactionInputID = ""
+}
+
+// releaseTurnClaim forgets what the dispatch of inputID claimed about the
+// active turn, after the input returned to the queue. It reports whether the
+// dispatch still owned the turn.
+func (e *agentEphemeralState) releaseTurnClaim(inputID string) bool {
+	if e.compactionInputID == inputID {
+		e.compactionInputID = ""
+	}
+	if e.activeInputID != inputID {
+		return false
+	}
+	e.activeTurnSteerable = false
+	e.activeInputID = ""
+	return true
 }
 
 func (e agentEphemeralState) clone() agentEphemeralState {
@@ -107,8 +141,16 @@ func (e *agentEphemeralState) clearEditIf(itemID string) {
 func (e *agentEphemeralState) clearItem(itemID string) {
 	e.clearEditIf(itemID)
 	e.setReservedRow(itemID, 0, "")
-	if e.bypassBackgroundWorkInputID == itemID {
-		e.bypassBackgroundWorkInputID = ""
+	e.cancelPreemptionOf(itemID)
+}
+
+// cancelPreemptionOf forgets the preemption of itemID, and keeps the preemption
+// of any other input. A change of the order needs no such call: the snapshot
+// that each change commits forgets a preemption whose input lost its place (see
+// snapshotTxWithState).
+func (e *agentEphemeralState) cancelPreemptionOf(itemID string) {
+	if e.preemption.inputID == itemID {
+		e.preemption = preemptionRequest{}
 	}
 }
 
@@ -738,7 +780,7 @@ func (s *Store) BeginEdit(ctx context.Context, agentID, inputID, clientID string
 	}
 	q.staged.editItemID = inputID
 	q.staged.editOwner = clientID
-	q.staged.bypassBackgroundWorkInputID = ""
+	q.staged.cancelPreemptionOf(inputID)
 	if err := q.bumpRevision(ctx); err != nil {
 		return Snapshot{}, "", nil, err
 	}
@@ -805,7 +847,6 @@ func (s *Store) Update(ctx context.Context, request UpdateRequest) (Snapshot, er
 		return Snapshot{}, err
 	}
 	q.staged.clearItem(request.InputID)
-	q.staged.bypassBackgroundWorkInputID = ""
 	if err := q.bumpRevision(ctx); err != nil {
 		return Snapshot{}, err
 	}
@@ -885,7 +926,6 @@ func (s *Store) Delete(ctx context.Context, agentID, inputID string) (Snapshot, 
 		return Snapshot{}, err
 	}
 	q.staged.clearItem(inputID)
-	q.staged.bypassBackgroundWorkInputID = ""
 	if err := q.bumpRevision(ctx); err != nil {
 		return Snapshot{}, err
 	}
@@ -987,7 +1027,6 @@ func (q *queueTx) moveWithinSegment(ctx context.Context, items []OrderingMetadat
 	if err := writeOrderSlots(ctx, q.tx, q.agentID, order, slots); err != nil {
 		return false, err
 	}
-	q.staged.bypassBackgroundWorkInputID = ""
 	return true, nil
 }
 
@@ -1009,7 +1048,7 @@ func (s *Store) SetPaused(ctx context.Context, agentID string, paused bool, reas
 	owner := pauseOwnerNone
 	if paused {
 		owner = pauseOwnerManual
-		q.staged.bypassBackgroundWorkInputID = ""
+		q.staged.preemption = preemptionRequest{}
 	}
 	if _, err := q.tx.ExecContext(ctx, `UPDATE agent_input_queue_state SET pause_reason = ?, pause_owner = ?, revision = revision + 1, updated_at = ? WHERE agent_id = ?`, workerdb.OptionalStorageEnum(reason), workerdb.OptionalStorageEnum(leapmuxv1.AgentInputQueuePauseOwner(owner)), timefmt.Format(q.now), agentID); err != nil {
 		return Snapshot{}, err
@@ -1079,7 +1118,7 @@ func (s *Store) pauseForPlannedRestart(ctx context.Context, agentID string) (Sna
 		return Snapshot{}, false, err
 	}
 	q.staged.restarting = true
-	q.staged.bypassBackgroundWorkInputID = ""
+	q.staged.preemption = preemptionRequest{}
 	snapshot, err := q.commitSnapshot(ctx)
 	return snapshot, changed == 1, err
 }
@@ -1129,7 +1168,7 @@ WHERE agent_id = ?`,
 	}
 	q.staged.restarting = true
 	if !previous.manualRestart {
-		q.staged.bypassBackgroundWorkInputID = ""
+		q.staged.preemption = preemptionRequest{}
 	}
 	snapshot, err := q.commitSnapshot(ctx)
 	return snapshot, previous, err
@@ -1170,7 +1209,7 @@ WHERE agent_id = ?`,
 	}
 	q.staged.restarting = false
 	if !previous.manualRestart || oldProcessEnded {
-		q.staged.bypassBackgroundWorkInputID = ""
+		q.staged.preemption = preemptionRequest{}
 	}
 	snapshot, err := q.commitSnapshot(ctx)
 	return snapshot, true, err
@@ -1211,11 +1250,10 @@ func (s *Store) finishPlannedRestart(ctx context.Context, agentID string, oldTur
 		nextActive = false
 	}
 	q.staged.restarting = false
-	q.staged.bypassBackgroundWorkInputID = ""
+	q.staged.preemption = preemptionRequest{}
 	q.staged.wakeupPending = false
 	if !nextActive {
-		q.staged.activeTurnSteerable = false
-		q.staged.activeInputID = ""
+		q.staged.endTurn()
 	}
 	changed := nextReason != reason || nextOwner != owner || nextActive != active
 	if changed {
@@ -1268,12 +1306,21 @@ func (s *Store) prepareAddressed(ctx context.Context, agentID, inputID string, m
 
 // PreparePreempt atomically checks preemption eligibility and either reserves
 // inputID for direct dispatch (when idle with active background work) or
-// records the preemption bypass on the active turn. The input may wait behind
-// the head: the store then moves it to the head first (see promoteToHead), so
-// the drain after the interrupt delivers it next. On refusal it returns the
-// current snapshot alongside ErrNotFound or ErrPreemptionState, or ErrScheduled
-// for an input whose scheduled time has not arrived.
-func (s *Store) PreparePreempt(ctx context.Context, agentID, inputID string) (*PreparedDispatch, Snapshot, error) {
+// records the preemption on the active turn. The input may wait behind
+// the head: the store then moves it to the front first (see
+// promoteForPreemption), so the drain after the interrupt delivers it next. A
+// preemption that the queue already holds for another input is replaced: only
+// one input can be the next one.
+//
+// compactionRuns is the answer of the provider (see
+// Dispatcher.CompactionRuns). While the active turn compacts the context, the
+// preemption waits, and the item carries PreemptsAfterCompaction: the caller
+// must not interrupt.
+//
+// On refusal it returns the current snapshot alongside ErrNotFound or
+// ErrPreemptionState, or ErrScheduled for an input whose scheduled time has not
+// arrived.
+func (s *Store) PreparePreempt(ctx context.Context, agentID, inputID string, compactionRuns bool) (*PreparedDispatch, Snapshot, error) {
 	if !validateIdentity(inputID) {
 		return nil, Snapshot{}, fmt.Errorf("%w: an input ID is required", ErrInvalidInput)
 	}
@@ -1302,7 +1349,7 @@ func (s *Store) PreparePreempt(ctx context.Context, agentID, inputID string) (*P
 		}
 		return refusalSnapshot(ErrPreemptionState)
 	}
-	ordering, err = q.promoteToHead(ctx, ordering, inputID)
+	ordering, err = q.promoteForPreemption(ctx, ordering, inputID)
 	if errors.Is(err, errOutsideHeadSegment) {
 		return refusalSnapshot(ErrPreemptionState)
 	}
@@ -1312,29 +1359,16 @@ func (s *Store) PreparePreempt(ctx context.Context, agentID, inputID string) (*P
 	if !gate.ActiveTurn && gate.ActiveBackgroundWork {
 		return q.reservePreparedItem(ctx, item, ordering, false, false)
 	}
-	q.staged.bypassBackgroundWorkInputID = inputID
+	q.staged.preemption = preemptionRequest{inputID: inputID, waitsForCompaction: q.staged.compacts(compactionRuns)}
+	// The text of an earlier failure says nothing about this request.
+	if err := q.setQueuedError(ctx, inputID, ""); err != nil {
+		return nil, Snapshot{}, err
+	}
 	if err := q.bumpRevision(ctx); err != nil {
 		return nil, Snapshot{}, err
 	}
 	snap, err := q.commitSnapshot(ctx)
 	return nil, snap, err
-}
-
-// ClearPreemptBypass clears a recorded preemption bypass when its interrupt
-// failed before ending the turn.
-func (s *Store) ClearPreemptBypass(ctx context.Context, agentID, inputID string) (Snapshot, error) {
-	q, err := s.beginStateTx(ctx, agentID)
-	if err != nil {
-		return Snapshot{}, err
-	}
-	defer q.rollback()
-	if inputID != "" && q.staged.bypassBackgroundWorkInputID == inputID {
-		q.staged.bypassBackgroundWorkInputID = ""
-		if err := q.bumpRevision(ctx); err != nil {
-			return Snapshot{}, err
-		}
-	}
-	return q.commitSnapshot(ctx)
 }
 
 // RefreshForBackgroundWork bumps the queue revision when the agent has queued
@@ -1587,7 +1621,10 @@ func (g dispatchGate) steersAnswerAutomatically() bool {
 
 // canPreempt reports whether preemption applies to this gate: the queue is
 // blocked by an active turn or active background work, clearing both would
-// admit the head, and the ordinary drain would not already admit it.
+// admit the head, and the ordinary drain would not already admit it. The end of
+// the turn also settles each steer that waits for its echo: the model read it,
+// or the queue takes it back behind the preempted input (see
+// placeResolvedSteers).
 func (g dispatchGate) canPreempt() bool {
 	if !g.ActiveTurn && !g.ActiveBackgroundWork {
 		return false
@@ -1596,6 +1633,9 @@ func (g dispatchGate) canPreempt() bool {
 	bypassGate.ActiveBackgroundWork = false
 	afterBypass := bypassGate
 	afterBypass.ActiveTurn = false
+	if g.ActiveTurn {
+		afterBypass.AwaitingEcho = 0
+	}
 	return afterBypass.admits(false, false) == dispatchAdmitted &&
 		g.admits(false, false) != dispatchAdmitted
 }
@@ -1715,7 +1755,7 @@ func readDispatchGateFor(ctx context.Context, tx db.DBTX, agentID string, now ti
 	if ephem != nil {
 		gate.Restarting = ephem.restarting
 		gate.TurnSteerable = ephem.activeTurnSteerable
-		gate.BypassBackgroundWorkInputID = ephem.bypassBackgroundWorkInputID
+		gate.BypassBackgroundWorkInputID = ephem.preemption.inputID
 	}
 	activeBackgroundWork, err := hasActiveBackgroundWork(ctx, tx, agentID, isChild)
 	if err != nil {
@@ -1931,9 +1971,12 @@ func (q *queueTx) reservePreparedItem(
 	stateUpdate := `UPDATE agent_input_queue_state SET revision = revision + 1, updated_at = ? WHERE agent_id = ?`
 	if !requireActive {
 		stateUpdate = `UPDATE agent_input_queue_state SET active_turn = 1, revision = revision + 1, updated_at = ? WHERE agent_id = ?`
-		q.staged.activeTurnSteerable = false
+		q.staged.endTurn()
 		q.staged.wakeupPending = false
 		q.staged.activeInputID = item.ID
+		if item.Kind == leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_COMPACT_CONTEXT {
+			q.staged.compactionInputID = item.ID
+		}
 	}
 	if _, err := q.tx.ExecContext(ctx, stateUpdate, timefmt.Format(q.now), q.agentID); err != nil {
 		return nil, Snapshot{}, err
@@ -2090,18 +2133,15 @@ func (q *queueTx) requeuePrepared(ctx context.Context, inputID string, dispositi
 	q.staged.setReservedRow(inputID, 0, "")
 	switch disposition {
 	case requeueNativeTurn:
-		if q.staged.activeInputID == inputID {
+		if q.staged.releaseTurnClaim(inputID) {
 			q.staged.activeTurnSteerable = activeTurnSteerable
-			q.staged.activeInputID = ""
 		}
-		q.staged.bypassBackgroundWorkInputID = ""
+		q.staged.cancelPreemptionOf(inputID)
 		if err := q.bumpRevision(ctx); err != nil {
 			return Snapshot{}, err
 		}
 	case requeuePendingInput:
-		if q.staged.activeInputID == inputID {
-			q.staged.activeTurnSteerable = false
-			q.staged.activeInputID = ""
+		if q.staged.releaseTurnClaim(inputID) {
 			if _, err := q.tx.ExecContext(ctx, `UPDATE agent_input_queue_state SET active_turn = 0, revision = revision + 1, updated_at = ? WHERE agent_id = ?`, timefmt.Format(q.now), agentID); err != nil {
 				return Snapshot{}, err
 			}
@@ -2146,12 +2186,8 @@ func (s *Store) RequeueAndPause(ctx context.Context, agentID, inputID string, di
 		return Snapshot{}, ErrConflict
 	}
 	q.staged.setReservedRow(inputID, 0, "")
-	ownsTurn := q.staged.activeInputID == inputID
-	if ownsTurn {
-		q.staged.activeTurnSteerable = false
-		q.staged.activeInputID = ""
-	}
-	q.staged.bypassBackgroundWorkInputID = ""
+	ownsTurn := q.staged.releaseTurnClaim(inputID)
+	q.staged.preemption = preemptionRequest{}
 	// Release this dispatch's provisional turn, but keep any turn the provider
 	// published independently. A refusal of input does not end native work.
 	if _, err := q.tx.ExecContext(ctx, `UPDATE agent_input_queue_state
@@ -2216,7 +2252,6 @@ func (s *Store) Accept(ctx context.Context, prepared PreparedDispatch, result Di
 		return AcceptedTranscript{}, Snapshot{}, err
 	}
 	q.staged.clearItem(item.ID)
-	q.staged.bypassBackgroundWorkInputID = ""
 	if result.StartsTurn && !result.Steering {
 		// The turn is asserted only while the state still holds THIS dispatch.
 		// PrepareDispatch opened the turn and recorded the input id before the
@@ -2237,9 +2272,7 @@ func (s *Store) Accept(ctx context.Context, prepared PreparedDispatch, result Di
 		if err := q.bumpRevision(ctx); err != nil {
 			return AcceptedTranscript{}, Snapshot{}, err
 		}
-	} else if q.staged.activeInputID == item.ID {
-		q.staged.activeTurnSteerable = false
-		q.staged.activeInputID = ""
+	} else if q.staged.releaseTurnClaim(item.ID) {
 		if _, err := q.tx.ExecContext(ctx, `UPDATE agent_input_queue_state SET active_turn = 0, revision = revision + 1, updated_at = ? WHERE agent_id = ?`, timefmt.Format(q.now), item.AgentID); err != nil {
 			return AcceptedTranscript{}, Snapshot{}, err
 		}
@@ -2554,11 +2587,17 @@ func requeueSteerIDs(ctx context.Context, tx db.DBTX, agentID string, ids []stri
 		}
 	}
 	remaining := slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return absorbed[id] })
-	return placeResolvedSteers(ctx, tx, agentID, remaining)
+	preempted := ""
+	if staged != nil {
+		preempted = staged.preemption.inputID
+	}
+	return placeResolvedSteers(ctx, tx, agentID, remaining, preempted)
 }
 
 // placeResolvedSteers keeps unresolved echoes first, then the selected inputs, then the remaining inputs.
-func placeResolvedSteers(ctx context.Context, tx db.DBTX, agentID string, ids []string) error {
+// preempted is the input of a recorded preemption, or "". It stays in front of the selected inputs:
+// the interrupt of a preemption can drop a steer, and the preempted input is still the next one.
+func placeResolvedSteers(ctx context.Context, tx db.DBTX, agentID string, ids []string, preempted string) error {
 	selected := make(map[string]bool, len(ids))
 	for _, id := range ids {
 		selected[id] = true
@@ -2567,7 +2606,7 @@ func placeResolvedSteers(ctx context.Context, tx db.DBTX, agentID string, ids []
 	if err != nil {
 		return err
 	}
-	var pending, rest []string
+	var pending, front, rest []string
 	for rows.Next() {
 		var id string
 		var state leapmuxv1.AgentInputState
@@ -2577,6 +2616,8 @@ func placeResolvedSteers(ctx context.Context, tx db.DBTX, agentID string, ids []
 		}
 		if state == leapmuxv1.AgentInputState_AGENT_INPUT_STATE_AWAITING_ECHO {
 			pending = append(pending, id)
+		} else if id == preempted {
+			front = append(front, id)
 		} else if !selected[id] {
 			rest = append(rest, id)
 		}
@@ -2584,7 +2625,7 @@ func placeResolvedSteers(ctx context.Context, tx db.DBTX, agentID string, ids []
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return err
 	}
-	order := append(append(pending, ids...), rest...)
+	order := slices.Concat(pending, front, ids, rest)
 	if err := writeOrder(ctx, tx, agentID, order); err != nil {
 		return err
 	}
@@ -2652,7 +2693,7 @@ func markSteerIDsUncertain(ctx context.Context, tx *sql.Tx, agentID string, ids 
 			staged.setReservedRow(id, 0, "")
 		}
 	}
-	if err := placeResolvedSteers(ctx, tx, agentID, ids); err != nil {
+	if err := placeResolvedSteers(ctx, tx, agentID, ids, ""); err != nil {
 		return err
 	}
 	paused, err := pauseAndEndTurn(ctx, tx, agentID, leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_DELIVERY_UNCERTAIN, pauseOwnerDelivery, staged, now)
@@ -2708,10 +2749,9 @@ func (s *Store) FailDispatch(ctx context.Context, agentID, inputID string, deliv
 // The caller owns the transaction and any item-state validation.
 func replacePauseAndEndTurn(ctx context.Context, tx *sql.Tx, agentID string, reason leapmuxv1.AgentInputQueuePauseReason, owner pauseOwner, staged *agentEphemeralState, now time.Time) error {
 	if staged != nil {
-		staged.activeTurnSteerable = false
+		staged.endTurn()
 		staged.wakeupPending = false
-		staged.activeInputID = ""
-		staged.bypassBackgroundWorkInputID = ""
+		staged.preemption = preemptionRequest{}
 	}
 	_, err := tx.ExecContext(ctx, `UPDATE agent_input_queue_state SET active_turn = 0, pause_reason = ?, pause_owner = ?, revision = revision + 1, updated_at = ? WHERE agent_id = ?`, reason, owner, timefmt.Format(now), agentID)
 	return err
@@ -2761,7 +2801,7 @@ func (s *Store) AbandonUnownedTurn(ctx context.Context, agentID string) (Snapsho
 			return "", nil, true
 		}
 		ephemChanged := staged.activeTurnSteerable || staged.wakeupPending
-		staged.activeTurnSteerable = false
+		staged.endTurn()
 		staged.wakeupPending = false
 		return `UPDATE agent_input_queue_state SET active_turn = 0, revision = revision + 1, updated_at = ? WHERE agent_id = ? AND (active_turn = 1 OR ?)`,
 			[]any{timefmt.Format(now), agentID, ephemChanged}, false
@@ -2775,9 +2815,11 @@ func (s *Store) setTurnState(ctx context.Context, agentID string, state agent.Tu
 	return s.execTurnState(ctx, agentID, !state.Active && requeueUnechoed, func(staged *agentEphemeralState, wasActive bool, now time.Time) (string, []any, bool) {
 		if state.Active {
 			ephemChanged := staged.activeTurnSteerable != state.Steerable || staged.wakeupPending || staged.activeInputID != ""
-			// Starting a new turn from idle invalidates any bypass recorded for a prior turn.
-			if !wasActive && staged.bypassBackgroundWorkInputID != "" {
-				staged.bypassBackgroundWorkInputID = ""
+			// Starting a new turn from idle invalidates a preemption that interrupted a
+			// prior turn. One that still waits for a compaction interrupted nothing yet,
+			// so it goes on and interrupts this turn (see takeDuePreemption).
+			if !wasActive && staged.preemption.inputID != "" && !staged.preemption.waitsForCompaction {
+				staged.preemption = preemptionRequest{}
 				ephemChanged = true
 			}
 			staged.activeTurnSteerable = state.Steerable
@@ -2787,9 +2829,8 @@ func (s *Store) setTurnState(ctx context.Context, agentID string, state agent.Tu
 				[]any{timefmt.Format(now), agentID, ephemChanged}, false
 		}
 		ephemChanged := staged.activeTurnSteerable || staged.wakeupPending != state.WakeupPending || staged.activeInputID != ""
-		staged.activeTurnSteerable = false
+		staged.endTurn()
 		staged.wakeupPending = state.WakeupPending
-		staged.activeInputID = ""
 		return `UPDATE agent_input_queue_state SET active_turn = 0, revision = revision + 1, updated_at = ? WHERE agent_id = ? AND (active_turn = 1 OR ?)`,
 			[]any{timefmt.Format(now), agentID, ephemChanged}, false
 	})
@@ -2871,11 +2912,10 @@ func (s *Store) Pause(ctx context.Context, agentID string, reason leapmuxv1.Agen
 func pauseAndEndTurn(ctx context.Context, tx *sql.Tx, agentID string, reason leapmuxv1.AgentInputQueuePauseReason, owner pauseOwner, staged *agentEphemeralState, now time.Time) (sql.Result, error) {
 	hadEphemeral := false
 	if staged != nil {
-		hadEphemeral = staged.bypassBackgroundWorkInputID != "" || staged.wakeupPending
-		staged.activeTurnSteerable = false
+		hadEphemeral = staged.preemption.inputID != "" || staged.wakeupPending
+		staged.endTurn()
 		staged.wakeupPending = false
-		staged.activeInputID = ""
-		staged.bypassBackgroundWorkInputID = ""
+		staged.preemption = preemptionRequest{}
 	}
 	return tx.ExecContext(ctx, `
 		UPDATE agent_input_queue_state
@@ -2966,10 +3006,9 @@ func (s *Store) retryAtRevision(ctx context.Context, agentID, inputID string, co
 		return Snapshot{}, err
 	}
 	q.staged.setReservedRow(inputID, 0, "")
-	q.staged.activeTurnSteerable = false
+	q.staged.endTurn()
 	q.staged.wakeupPending = false
-	q.staged.activeInputID = ""
-	q.staged.bypassBackgroundWorkInputID = ""
+	q.staged.preemption = preemptionRequest{}
 	if _, err := q.tx.ExecContext(ctx, `UPDATE agent_input_queue_state SET active_turn = 0, revision = revision + 1, updated_at = ? WHERE agent_id = ?`, timefmt.Format(q.now), agentID); err != nil {
 		return Snapshot{}, err
 	}
@@ -3367,8 +3406,12 @@ func listQueuedAgentsWithActiveBackgroundWorkTx(ctx context.Context, tx db.DBTX)
 // start inside one SQLite write transaction. When beforeRecover is non-nil, it
 // runs inside the same transaction after Recover records which queued agents
 // currently have active background work, so a boot sweep that marks active
-// background tasks interrupted still pauses those queues with INTERRUPTED while
-// the returned snapshots reflect the post-sweep state.
+// background tasks interrupted still pauses those queues, while the returned
+// snapshots reflect the post-sweep state.
+//
+// A queue whose turn or background work the restart ended pauses with
+// WORKER_RESTARTED, never with INTERRUPTED: the Worker also restarts for an
+// update, a crash, or a reboot, and nobody interrupted the agent.
 func (s *Store) Recover(ctx context.Context, beforeRecover func(context.Context, *sql.Tx) error) ([]Snapshot, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -3439,7 +3482,7 @@ func (s *Store) Recover(ctx context.Context, beforeRecover func(context.Context,
 				}
 			}
 		}
-		reason := leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_INTERRUPTED
+		reason := leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_WORKER_RESTARTED
 		if unconfirmed > 0 {
 			if _, err := tx.ExecContext(ctx, `UPDATE agent_input_queue_items SET state = ?, error = 'Worker restarted before delivery was confirmed', updated_at = ? WHERE agent_id = ? AND state IN (?, ?)`, leapmuxv1.AgentInputState_AGENT_INPUT_STATE_DELIVERY_UNCERTAIN, timefmt.Format(now), agentID, leapmuxv1.AgentInputState_AGENT_INPUT_STATE_DISPATCHING, leapmuxv1.AgentInputState_AGENT_INPUT_STATE_AWAITING_ECHO); err != nil {
 				return nil, err
@@ -3689,7 +3732,7 @@ func snapshotTxWithState(ctx context.Context, tx db.DBTX, agentID string, now ti
 	snapshot.ActiveTurn = stateRow.activeTurn
 	if ephem != nil {
 		snapshot.ActiveTurnSteerable = ephem.activeTurnSteerable
-		snapshot.BypassBackgroundWorkInputID = ephem.bypassBackgroundWorkInputID
+		snapshot.BypassBackgroundWorkInputID = ephem.preemption.inputID
 	}
 	rows, err := tx.QueryContext(ctx, `
 		SELECT id, kind, sender_tab_id, sender_provider,
@@ -3752,12 +3795,15 @@ func snapshotTxWithState(ctx context.Context, tx db.DBTX, agentID string, now ti
 		snapshot.Items[i].Metadata = metadata[snapshot.Items[i].ID]
 	}
 	head := snapshot.HeadIndex()
-	if ephem != nil && ephem.bypassBackgroundWorkInputID != "" {
-		if head < 0 || snapshot.Items[head].ID != ephem.bypassBackgroundWorkInputID ||
-			snapshot.Items[head].State != leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED {
-			ephem.bypassBackgroundWorkInputID = ""
-			snapshot.BypassBackgroundWorkInputID = ""
-		}
+	// A preemption holds only while its input is the next one that the queue
+	// delivers. This is the one place that forgets a preemption after a change
+	// of the order, so no writer of the order needs to know about it.
+	if ephem != nil && ephem.preemption.inputID != "" && !leadsQueuedItems(snapshot.Items, ephem.preemption.inputID) {
+		ephem.preemption = preemptionRequest{}
+		snapshot.BypassBackgroundWorkInputID = ""
+	}
+	if ephem != nil && ephem.preemption.waitsForCompaction {
+		snapshot.Items[indexOfItem(snapshot.Items, ephem.preemption.inputID)].PreemptsAfterCompaction = true
 	}
 	if head < 0 {
 		return snapshotWithActiveBackgroundWork(ctx, tx, snapshot, ephem)
@@ -3794,6 +3840,17 @@ func snapshotTxWithState(ctx context.Context, tx db.DBTX, agentID string, now ti
 		}
 		judgeSteerAndPreempt(&snapshot.Items[i], rowGate)
 	}
+	// Behind a compaction that the agent still takes, a preemption can wait, but
+	// nothing can steer.
+	if slot := preemptionSlot(snapshot.Items); slot > head {
+		for i := slot; i < len(snapshot.Items) && sameReorderSegment(snapshot.Items[slot].ReorderSegment, snapshot.Items[i].ReorderSegment); i++ {
+			rowGate, err := gate.judging(ctx, tx, agentID, snapshot.Items[i].OrderingMetadata)
+			if err != nil {
+				return Snapshot{}, err
+			}
+			judgePreempt(&snapshot.Items[i], rowGate)
+		}
+	}
 	return snapshot, nil
 }
 
@@ -3815,7 +3872,13 @@ func snapshotTxWithState(ctx context.Context, tx db.DBTX, agentID string, now ti
 // background work holds it).
 func judgeSteerAndPreempt(item *SnapshotItem, gate dispatchGate) {
 	item.CanSteer = gate.canSteer()
-	item.CanPreempt = gate.canPreempt()
+	judgePreempt(item, gate)
+}
+
+// judgePreempt states CanPreempt on item. A preemption that already waits for a
+// compaction is not offered again, because a second one changes nothing.
+func judgePreempt(item *SnapshotItem, gate dispatchGate) {
+	item.CanPreempt = gate.canPreempt() && !item.PreemptsAfterCompaction
 }
 
 // loadQueueAttachmentMetadata reads every attachment's metadata for one
@@ -3850,7 +3913,7 @@ func loadQueueAttachmentMetadata(ctx context.Context, tx db.DBTX, agentID string
 // Existing replies and a dispatch or failure at the front retain their order.
 func placeControlReply(ctx context.Context, tx *sql.Tx, agentID, inputID string, staged *agentEphemeralState) error {
 	if staged != nil {
-		staged.bypassBackgroundWorkInputID = ""
+		staged.preemption = preemptionRequest{}
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT id, kind, state FROM agent_input_queue_items WHERE agent_id = ? ORDER BY order_index`, agentID)
 	if err != nil {

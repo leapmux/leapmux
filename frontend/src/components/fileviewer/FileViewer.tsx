@@ -601,7 +601,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
     if (props.workspaceArchived)
       return 'Unarchive this workspace to save artifacts.'
     if (isDiffMode())
-      return 'Switch to Working, HEAD, or Staged view to save as an artifact.'
+      return 'Switch to Working or HEAD to save the file as an artifact.'
     if (!isWorkingMode() && !refVersion()?.version)
       return 'This file does not exist in the selected Git version.'
     if (artifactSourceSize() > MAX_ARTIFACT_SOURCE_BYTES)
@@ -650,7 +650,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
           : {}),
       }, { signal: controller.signal })
       if (!view?.revision?.ref?.artifactId || !view.revision.ref.revisionId)
-        throw new Error('The Worker returned an incomplete artifact revision.')
+        throw new Error('The Worker returned an incomplete version of the artifact.')
       invalidateArtifactHistory(wId, view.revision.ref.artifactId)
       if (!viewerDisposed && !controller.signal.aborted && workerIdValue() === wId && filePathValue() === path) {
         const address = artifactViewAddress(view)
@@ -909,14 +909,14 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
                     role="menuitem"
                     onClick={() => { void runDirectArtifactSave({}) }}
                   >
-                    Save as new artifact
+                    Save as New Artifact
                   </button>
                   <button
                     type="button"
                     role="menuitem"
                     onClick={() => setRevisionPickerOpen(true)}
                   >
-                    Add as version…
+                    Add as Version…
                   </button>
                 </DropdownMenu>
               </Show>
@@ -956,7 +956,7 @@ function FileViewerContent(props: FileViewerProps & { owner: { active: boolean }
           <div class={styles.loadingState} data-testid="file-viewer-loading" role="status">
             {props.workerOnline === false
               ? 'The Worker is offline.'
-              : 'Loading...'}
+              : 'Loading…'}
           </div>
         </Show>
         <Show when={isWorkingMode() && error()}>

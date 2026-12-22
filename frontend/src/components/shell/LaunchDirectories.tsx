@@ -23,6 +23,7 @@ import { PathTail } from '~/components/common/PathTail'
 import { PillGroup } from '~/components/common/PillGroup'
 import { showInfoToast } from '~/components/common/Toast'
 import { Tooltip } from '~/components/common/Tooltip'
+import { createGuardedFetch } from '~/hooks/createGuardedFetch'
 import { GitMode } from '~/hooks/useGitModeState'
 import { useViewportBelow } from '~/hooks/useViewportBelow'
 import { storageAccountId } from '~/lib/browserStorage'
@@ -36,8 +37,9 @@ import { breakpoints } from '~/styles/tokens'
 import { DirectorySelector } from './DirectorySelector'
 import * as contextCss from './LauncherContextBar.css'
 import { useActionRef } from './launcherHelpers'
+import { isLaunchFolderGone } from './launchFolder'
 import * as css from './TabLauncher.css'
-import { loadLaunchDirectory } from './useLauncher'
+import { canSuggestLaunchDirectory, loadLaunchDirectory } from './useLauncher'
 
 export const QUICK_FOLDER_PREVIEW_LIMIT = 4
 
@@ -291,6 +293,31 @@ export function useLaunchLocation(binding: CheckoutLaunchBinding, dialog: Worker
   }))
   createEffect(on(gitMode.currentIntent, git => binding.edit({ git }, false)))
   const isWorkerOnline = (id = worker.workerId()) => worker.workers().some(candidate => candidate.id === id)
+  // The user did not choose a suggested folder, so a folder that is gone, such
+  // as a deleted worktree, gives way to the next suggestion. The next one runs
+  // through the same check.
+  const folderCheck = createGuardedFetch<{ workerId: string, path: string }, boolean>({
+    fetch: ({ workerId, path }, signal) => isLaunchFolderGone(workerId, path, signal),
+    applySuccess: (gone, { workerId, path }) => {
+      if (!gone || !binding.isEditing() || !canSuggestLaunchDirectory(binding)
+        || worker.workerId() !== workerId || worker.workingDir() !== path) {
+        return
+      }
+      const remembered = resolveDefaultWorkerDirectory(workerId)
+      const next = remembered && remembered !== path
+        ? remembered
+        : worker.getHomeDir()
+      if (next !== path)
+        worker.setWorkingDir(next)
+    },
+  })
+  const canCheckFolder = createMemo(() =>
+    isWorkerOnline() && canSuggestLaunchDirectory(binding) && !binding.isFolderPending?.())
+  createEffect(on([worker.workerId, worker.workingDir, canCheckFolder], ([workerId, path, canCheck]) => {
+    void folderCheck.run(workerId && path && canCheck
+      ? { workerId, path }
+      : null)
+  }))
   const captureValidation = () => {
     const workerId = worker.workerId()
     const workingDir = worker.workingDir()
@@ -783,7 +810,7 @@ export const LaunchDirectories: Component<{
       return 'Scratch'
     const dir = form().workingDir
     if (!dir)
-      return 'Choose folder'
+      return 'Choose Folder'
     return splitQuickFolderLabel(dir).name || dir
   }
   const renderScratchTriggers = (closeFirst: boolean, variant: 'rail' | 'bar' | 'inline') => (
@@ -864,7 +891,7 @@ export const LaunchDirectories: Component<{
           ? 'true'
           : undefined}
         aria-label={isScratch()
-          ? 'Scratch folder'
+          ? 'Scratch Folder'
           : `Folder: ${form().workingDir}`}
         aria-expanded={triggerProps
           ? triggerProps['aria-expanded']
@@ -908,7 +935,7 @@ export const LaunchDirectories: Component<{
               data-testid="choose-primary"
             >
               <Icon icon={Folder} size="xs" class={contextCss.chipIcon} />
-              <span class={contextCss.chipLabel}>Choose folder</span>
+              <span class={contextCss.chipLabel}>Choose Folder</span>
             </span>
           )}
         >
@@ -919,7 +946,7 @@ export const LaunchDirectories: Component<{
                 {renderPrimaryChipButton()}
                 <Show when={picker() === 'primary'}>
                   <Dialog
-                    title="Choose folder"
+                    title="Choose Folder"
                     tall
                     class={contextCss.folderDialog}
                     data-testid="launcher-folder-dialog"
@@ -1032,7 +1059,7 @@ export const LaunchDirectories: Component<{
           </Show>
         </Show>
         <Show when={showAddFolder()}>
-          <Tooltip text="Add folder" ariaLabel>
+          <Tooltip text="Add Folder" ariaLabel>
             <button
               type="button"
               class={contextCss.chipIconAddon}
@@ -1134,12 +1161,12 @@ export const LaunchDirectories: Component<{
           <Show when={props.agent && additionalDirs().length > 0}>
             <Show when={props.additionalDirectoryCapability === 'unsupported'}>
               <div class={css.alertBanner} role="alert">
-                <span>Change provider or use only the primary folder.</span>
+                <span>Choose another agent, or use only the primary folder.</span>
                 <button type="button" class={`outline ${css.compactActionButton}`} onClick={() => agentBinding()?.edit({ additionalDirs: [] })}>Use Primary Only</button>
               </div>
             </Show>
             <Show when={props.additionalDirectoryCapability === 'startup'}>
-              <p class={css.statusBanner} role="status">The provider checks additional folders at startup.</p>
+              <p class={css.statusBanner} role="status">The agent checks additional folders when it starts.</p>
             </Show>
           </Show>
 

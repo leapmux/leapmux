@@ -9,7 +9,7 @@ import { createSignal } from 'solid-js'
 import { workerClient } from '~/api/clients'
 import { workerAgent, workerGit } from '~/api/workerRpc'
 import { showWarnToast } from '~/components/common/Toast'
-import { worktreeRemovalForceReasons } from '~/components/workspace/WorktreeForceWarning'
+import { worktreeRemovalForceReasons } from '~/components/workspace/ForceDeleteWarning'
 import { TabIdentSchema, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { ReviewedPushOutcome } from '~/generated/proto/leapmux/v1/git_pb'
 import {
@@ -450,7 +450,7 @@ export function useTabTreeClose(deps: UseTabTreeCloseDeps) {
           descendants = agentDescendants(agents, tab.id).map(child => child.id)
         }
         catch (error) {
-          showWarnToast('Could not check the full transcript lineage. Closing known views.', error)
+          showWarnToast('LeapMux could not find every tab of this chat. It closes the tabs that it knows.', error)
         }
       }
       const current = closeState()

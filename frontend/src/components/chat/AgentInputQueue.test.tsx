@@ -458,7 +458,7 @@ describe('AgentInputQueue', () => {
       ],
     })
     await fireEvent.click(within(screen.getByTestId('queued-input-one')).getByRole('button', { name: 'Delete' }))
-    expect(screen.getByRole('button', { name: 'Confirm delete?' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Confirm Delete?' })).toBeInTheDocument()
 
     // Any queue event at all delivers a whole new snapshot with new objects. A
     // reference-keyed list rebuilt every row here, so the armed state vanished
@@ -469,7 +469,7 @@ describe('AgentInputQueue', () => {
     ])
     await flush()
 
-    const armed = screen.getByRole('button', { name: 'Confirm delete?' })
+    const armed = screen.getByRole('button', { name: 'Confirm Delete?' })
     expect(armed).toBeInTheDocument()
     await fireEvent.click(armed)
     expect(handlers.onDelete).toHaveBeenCalledWith(expect.objectContaining({ id: 'one' }))
@@ -655,6 +655,30 @@ describe('AgentInputQueue', () => {
     expect(screen.queryByRole('button', { name: 'Preempt' })).not.toBeInTheDocument()
   })
 
+  // The CLI can preempt with an input of an agent that the app offers to steer,
+  // so the row states the wait for each agent.
+  it.each([QueuedInputDispatch.PREEMPT, QueuedInputDispatch.STEER])('says that a preempted input waits for the compaction (dispatch %s)', (queuedInputDispatch) => {
+    const { push } = renderQueue({
+      queuedInputDispatch,
+      items: [
+        item('one', { preemptsAfterCompaction: true }),
+        item('two', { canPreempt: true }),
+      ],
+    })
+    const waiting = screen.getByTestId('queued-input-one')
+    expect(waiting).toHaveTextContent('Next, waiting for the compaction to end')
+    expect(waiting).not.toHaveTextContent('Queued')
+    expect(within(waiting).queryByRole('button', { name: 'Preempt' })).not.toBeInTheDocument()
+    expect(screen.getByTestId('queued-input-two')).toHaveTextContent('Queued')
+
+    push([
+      item('one'),
+      item('two', { canPreempt: true }),
+    ])
+    expect(screen.getByTestId('queued-input-one')).toHaveTextContent('Queued')
+    expect(screen.getByTestId('queued-input-one')).not.toHaveTextContent('compaction')
+  })
+
   it('does not offer Preempt for a head the Worker refuses to preempt', () => {
     renderQueue({
       queuedInputDispatch: QueuedInputDispatch.PREEMPT,
@@ -713,7 +737,7 @@ describe('AgentInputQueue', () => {
       ],
     })
     await fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
-    await fireEvent.click(screen.getByRole('button', { name: 'Confirm delete?' }))
+    await fireEvent.click(screen.getByRole('button', { name: 'Confirm Delete?' }))
     expect(handlers.onDelete).toHaveBeenCalledWith(expect.objectContaining({ id: 'one' }))
   })
 
@@ -724,7 +748,7 @@ describe('AgentInputQueue', () => {
       ],
     })
     await fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
-    const armed = screen.getByRole('button', { name: 'Confirm delete?' })
+    const armed = screen.getByRole('button', { name: 'Confirm Delete?' })
     // `data-variant` alone paints a filled danger background. Keeping the
     // `outline` class is what reduces it to a danger BORDER, so the pair is
     // the contract, not either half.
@@ -739,7 +763,7 @@ describe('AgentInputQueue', () => {
       ],
     })
     await fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
-    await fireEvent.blur(screen.getByRole('button', { name: 'Confirm delete?' }))
+    await fireEvent.blur(screen.getByRole('button', { name: 'Confirm Delete?' }))
     await new Promise(resolve => setTimeout(resolve, 0))
     expect(screen.getByRole('button', { name: 'Delete' })).toBeInTheDocument()
     expect(handlers.onDelete).not.toHaveBeenCalled()
@@ -1085,7 +1109,7 @@ describe('AgentInputQueue held-back rows', () => {
     ])
 
     vi.advanceTimersByTime(IMMEDIATE_INPUT_REVEAL_DELAY_MS - 40)
-    expect(within(screen.getByTestId('queued-input-slow')).getByText(/Dispatching/)).toBeInTheDocument()
+    expect(within(screen.getByTestId('queued-input-slow')).getByText(/Sending/)).toBeInTheDocument()
   })
 
   it('shows at once a row with no reveal time, beside a row that it holds back', () => {
@@ -1196,12 +1220,23 @@ describe('AgentInputQueue with the queue store', () => {
     }
   }
 
-  it('shows at once the rows of the first snapshot, which replays a queue that waited before the page loaded', () => {
+  it('shows at once a row of the first snapshot that waits, as a queue does that waited before the page loaded', () => {
     const queue = renderFromStore()
     queue.apply([
       item('waited'),
     ])
     expect(screen.getByTestId('queued-input-waited')).toBeInTheDocument()
+  })
+
+  it('holds back the row of a message that the user sends before the first snapshot arrives', () => {
+    const queue = renderFromStore()
+    queue.apply([
+      item('sent', { dispatchesNow: true }),
+    ])
+    expect(screen.queryByTestId('agent-input-queue')).toBeNull()
+    queue.apply([])
+    vi.advanceTimersByTime(IMMEDIATE_INPUT_REVEAL_DELAY_MS)
+    expect(screen.queryByTestId('agent-input-queue')).toBeNull()
   })
 
   it('holds back the row of a message that an idle agent takes at once', () => {

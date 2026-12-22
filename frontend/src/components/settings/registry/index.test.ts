@@ -73,7 +73,7 @@ function bindingsOf(
  * The preferred-application row, whose id vocabulary is a generated CLOSED set.
  *
  * A typo used to be stored: `preferred()` then answered undefined, the split
- * button silently read "Open In …", the keyboard shortcut silently opened some
+ * button silently read "Open In…", the keyboard shortcut silently opened some
  * other application, and no surface said the stored value matched nothing.
  */
 describe('files.preferredExternalApp binding', () => {
@@ -157,7 +157,7 @@ describe('browserSettings registry', () => {
     const customRows = browserSettings.filter(
       decl => decl.protoKey === undefined && decl.control.kind === 'custom',
     )
-    expect(customRows).toHaveLength(13)
+    expect(customRows).toHaveLength(14)
     expect(customRows.filter(d => d.scope === 'destination').map(d => d.id).toSorted()).toEqual(['devtools.setup'])
     for (const decl of customRows)
       expect(decl.bind(prefs), `row "${decl.id}"`).toBe(CUSTOM_EDITOR_OWNS_ITS_VALUE)
@@ -175,6 +175,7 @@ describe('browserSettings registry', () => {
   // - `account.connectedApps` does NOT, because disconnecting only ever
   //   reduces access, and demanding a password from somebody who has just
   //   realized an app is malicious is the wrong failure mode.
+  //   `account.sessions` does not either, for the owner of a stolen laptop.
   //
   // A `hub`-scoped row needs no flag: descriptorNeedsElevation answers true for
   // the whole scope, which is why the set below is drawn from account rows only.
@@ -198,20 +199,23 @@ describe('browserSettings registry', () => {
     ])
     // Stated separately, because reading it off the list above only says it is
     // absent — not that its absence is the decision rather than an omission.
-    const connectedApps = browserSettings.find(d => d.id === 'account.connectedApps')
-    expect(connectedApps?.protoKey).toBeUndefined()
-    expect(connectedApps && connectedApps.protoKey === undefined && connectedApps.needsElevation)
-      .toBeFalsy()
+    for (const id of ['account.connectedApps', 'account.sessions']) {
+      const row = browserSettings.find(d => d.id === id)
+      expect(row, id).toBeDefined()
+      expect(row?.protoKey, id).toBeUndefined()
+      expect(row && row.protoKey === undefined && row.needsElevation, id).toBeFalsy()
+    }
   })
 
-  // The Account section on a solo hub holds ONE row, whatever the account's
+  // The Account section on a solo hub holds TWO rows, whatever the account's
   // password says.
   //
-  // Its four neighbours stay hidden, because solo refuses the RPCs behind
+  // Their four neighbours stay hidden, because solo refuses the RPCs behind
   // them. ChangePassword is reachable there -- the password is what lets the
   // hub answer on a network address at all -- so the row is where a solo owner
-  // sets the first password as well as replaces it.
-  it('keeps the Account password row in solo, with or without a password', () => {
+  // sets the first password as well as replaces it. The browsers that sign in
+  // with that password hold sessions, and Sessions is where the owner ends one.
+  it('keeps the Account password and sessions rows in solo, with or without a password', () => {
     const hiddenOf = (id: string) => {
       const d = descriptorsOf(makeFakePrefs() as unknown as PreferencesState).find(x => x.id === id)
       return d?.hidden?.() ?? false
@@ -227,11 +231,13 @@ describe('browserSettings registry', () => {
 
     solo.mockReturnValue(true)
     expect(hiddenOf('account.password'), 'the first password is set here too').toBe(false)
+    expect(hiddenOf('account.sessions')).toBe(false)
     for (const id of neighbours)
       expect(hiddenOf(id), `${id} must stay hidden in solo`).toBe(true)
 
     soloPassword.mockReturnValue(true)
     expect(hiddenOf('account.password')).toBe(false)
+    expect(hiddenOf('account.sessions')).toBe(false)
     for (const id of neighbours)
       expect(hiddenOf(id), `${id} must stay hidden whatever the password says`).toBe(true)
   })
@@ -261,8 +267,8 @@ describe('browserSettings registry', () => {
 
     const uiStack = controlOf('appearance.uiFontStack')
     const monoStack = controlOf('appearance.monoFontStack')
-    expect(uiStack).toEqual({ kind: 'stringList', addLabel: 'Add UI font' })
-    expect(monoStack).toEqual({ kind: 'stringList', addLabel: 'Add monospace font' })
+    expect(uiStack).toEqual({ kind: 'stringList', addLabel: 'Add UI Font' })
+    expect(monoStack).toEqual({ kind: 'stringList', addLabel: 'Add Monospace Font' })
   })
 
   it('claims object-shaped proto keys by the setting key, not by field id', () => {

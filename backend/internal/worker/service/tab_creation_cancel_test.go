@@ -496,7 +496,7 @@ func TestPendingCreationCancelStoresTheHeadPin(t *testing.T) {
 
 	assert.Equal(t, leapmuxv1.WorktreeRemovalOutcome_WORKTREE_REMOVAL_OUTCOME_FAILED, outcome.GetWorktreeRemoval())
 	assert.Equal(t, "Worktree kept: it changed after the review", outcome.GetFailureMessage())
-	assert.Equal(t, "HEAD moved from "+reviewed[:shortSHALen]+" to "+moved[:shortSHALen]+" after the Close last tab dialog read it.", outcome.GetFailureDetail())
+	assert.Equal(t, "HEAD moved from "+reviewed[:shortSHALen]+" to "+moved[:shortSHALen]+" after the Close Last Tab dialog read it.", outcome.GetFailureDetail())
 	assert.DirExists(t, worktree.WorkingDir)
 	assert.True(t, localBranchExists(t, repository, "pinned-cancel"))
 	stored, err := svc.Queries.GetTabCreation(t.Context(), db.GetTabCreationParams{UserID: "user-1", WorkerID: svc.WorkerID, TabID: tab.GetTabId()})

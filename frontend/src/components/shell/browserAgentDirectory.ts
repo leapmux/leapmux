@@ -11,6 +11,7 @@ import { activityInterruptsWork } from '~/stores/agentActivity.store'
 import { repoGitView } from '~/stores/repoGit'
 import { isSteerableAgentTab } from '~/stores/tab.helpers'
 import { isAgentTab } from '~/stores/tab.types'
+import { tabLaunchLocation } from './launchContext'
 
 export interface BrowserAgentDirectoryDeps {
   view: Pick<TabView, 'mruOrder' | 'getAgentTab'>
@@ -66,14 +67,9 @@ export function createBrowserAgentDirectory(
       && deps.view.getAgentTab(agentId)?.queuedInputDispatch === QueuedInputDispatch.STEER,
     openAgentOnBranch: () => {
       const tab = browserTab()
-      return deps.openAgent({
-        ...(tab?.workerId
-          ? { workerId: tab.workerId }
-          : {}),
-        ...(tab?.workingDir
-          ? { workingDir: tab.workingDir }
-          : {}),
-      })
+      return deps.openAgent(tab
+        ? tabLaunchLocation(tab)
+        : {})
     },
   }
 }

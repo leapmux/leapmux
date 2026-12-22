@@ -276,8 +276,8 @@ export const WorkerSetupPanel: Component<WorkerSetupPanelProps> = (props) => {
               <Spinner size="xs" />
               <span>
                 {props.purpose === 'ssh'
-                  ? 'Checking for SSH-capable Workers...'
-                  : 'Loading workers...'}
+                  ? 'Checking for SSH-capable Workers…'
+                  : 'Loading Workers…'}
               </span>
             </span>
           </div>
@@ -287,7 +287,7 @@ export const WorkerSetupPanel: Component<WorkerSetupPanelProps> = (props) => {
           <div class={styles.card} role="status" data-testid="worker-setup-bundled-offline">
             <span class={styles.statusRow}>
               <Spinner size="xs" />
-              <span>Waiting for the local Worker to come online...</span>
+              <span>Waiting for the local Worker to come online…</span>
             </span>
             <p class={styles.hint}>
               LeapMux manages the local Worker automatically in this mode.
@@ -308,14 +308,14 @@ export const WorkerSetupPanel: Component<WorkerSetupPanelProps> = (props) => {
               <Match when={localWorker.status() === null}>
                 <span class={styles.statusRow} role="status" data-testid="local-worker-setup-checking">
                   <Spinner size="xs" />
-                  <span>Checking local Worker status...</span>
+                  <span>Checking local Worker status…</span>
                 </span>
               </Match>
 
               <Match when={localWorker.status()?.state === 'starting'}>
                 <span class={styles.statusRow} role="status" data-testid="local-worker-setup-starting">
                   <Spinner size="xs" />
-                  <span>Starting local Worker...</span>
+                  <span>Starting local Worker…</span>
                 </span>
                 <p class={styles.hint}>
                   You can close this dialog while startup finishes in the background.
@@ -327,8 +327,8 @@ export const WorkerSetupPanel: Component<WorkerSetupPanelProps> = (props) => {
                   <Spinner size="xs" />
                   <span>
                     {props.purpose === 'ssh'
-                      ? 'Local Worker connected — checking SSH availability...'
-                      : 'Local Worker connected — finishing setup...'}
+                      ? 'Local Worker connected — checking SSH availability…'
+                      : 'Local Worker connected — finishing setup…'}
                   </span>
                 </span>
                 <Show when={syncError()}>
@@ -357,7 +357,7 @@ export const WorkerSetupPanel: Component<WorkerSetupPanelProps> = (props) => {
               <Match when={localWorker.status()?.state === 'reconnecting'}>
                 <span class={styles.statusRow} role="status" data-testid="local-worker-setup-reconnecting">
                   <StatusDot class={styles.statusWarningDot} label="Reconnecting" status="reconnecting" />
-                  <span>Local Worker is reconnecting to the Hub...</span>
+                  <span>Local Worker is reconnecting to the Hub…</span>
                 </span>
                 <Show when={localWorker.status()?.errorMessage}>
                   {msg => <p class={styles.hint}>{msg()}</p>}
@@ -367,7 +367,7 @@ export const WorkerSetupPanel: Component<WorkerSetupPanelProps> = (props) => {
               <Match when={localWorker.status()?.state === 'stopping'}>
                 <span class={styles.statusRow} role="status" data-testid="local-worker-setup-stopping">
                   <Spinner size="xs" />
-                  <span>Local Worker is stopping...</span>
+                  <span>Local Worker is stopping…</span>
                 </span>
               </Match>
 
@@ -633,7 +633,7 @@ export const LocalWorkerOffer: Component<LocalWorkerOfferProps> = (props) => {
               <Match when={localWorker.status()?.state === 'starting'}>
                 <span class={styles.statusRow} role="status" data-testid="register-local-offer-starting">
                   <Spinner size="xs" />
-                  <span>Starting...</span>
+                  <span>Starting…</span>
                 </span>
               </Match>
               <Match when={localWorker.status()?.state === 'connected'}>

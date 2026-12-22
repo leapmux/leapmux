@@ -4,17 +4,21 @@ import { batch, createEffect, createSignal, For, onCleanup, Show } from 'solid-j
 import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { ClippedText } from '~/components/common/ClippedText'
 import { ConfirmButton } from '~/components/common/ConfirmButton'
+import { KeyMaterialValue } from '~/components/common/KeyMaterial'
 import { useAuth } from '~/context/AuthContext'
 import { CorruptKeyPinMapError, discardCorruptKeyPinMap, onStorageAccountChange } from '~/lib/browserStorage'
 import { formatLocalDateTime } from '~/lib/dateFormat'
 import { formatErrorMessage } from '~/lib/errors'
+import { keyFingerprintHex } from '~/lib/fingerprint'
 import { clearAllKeyPins, clearKeyPin, listKeyPins, onKeyPinsChanged } from '~/lib/keyPinStore'
 import { errorText } from '~/styles/shared.css'
 import * as styles from './KeyPinsControl.css'
 
 /**
  * The trusted-worker-keys editor: every TOFU pin with its worker id, first
- * pinned time, a remove button per row, and a "Remove All" danger action.
+ * pinned time, the SHA-256 digest of its key, a remove button per row, and a
+ * "Remove All" danger action. The digest is what makes a first contact
+ * checkable: `leapmux daemon worker status` prints the same one.
  * Reads re-render from a local revision signal, which a committed pin change
  * in any tab and a move of the account namespace both bump — the view shows
  * durable state, not a snapshot it trusts forever.
@@ -65,7 +69,7 @@ export const KeyPinsControl: Component = () => {
     }
     catch (err) {
       if (readId === latestReadId) {
-        setReadError(formatErrorMessage(err, 'Could not read the trusted worker keys.'))
+        setReadError(formatErrorMessage(err, 'Could not read the trusted Worker keys.'))
         setCorruptMap(err instanceof CorruptKeyPinMapError)
       }
     }
@@ -139,17 +143,17 @@ export const KeyPinsControl: Component = () => {
             Retry
           </button>
           <Show when={corruptMap()}>
-            <p>This discards every trusted Worker key in the corrupt map for this account. Each Worker will require trust to be established again.</p>
+            <p>This removes every Worker key that this device trusts for this account, because the stored list is damaged. You must then trust each Worker again.</p>
             <ConfirmButton
               data-variant="danger"
               disabled={busy()}
               data-testid="key-pins-discard-corrupt"
               onClick={() => void removePins(
                 discardCorruptPins,
-                'Could not discard the corrupt trusted Worker keys. The stored data was preserved.',
+                'Could not discard the damaged list of Worker keys. The stored data did not change.',
               )}
             >
-              Discard Corrupt Pin Map
+              Discard Damaged Keys
             </ConfirmButton>
           </Show>
         </div>
@@ -160,34 +164,41 @@ export const KeyPinsControl: Component = () => {
         </div>
       </Show>
       <Show when={known()?.length === 0 && readError() === null}>
-        <div class={styles.empty}>No worker keys pinned on this device.</div>
+        <div class={styles.empty}>This device trusts no Worker keys yet.</div>
       </Show>
       <Show when={(known()?.length ?? 0) > 0}>
         <For each={known()}>
           {pin => (
-            <div class={styles.pinRow} data-worker={pin.workerId}>
-              <ClippedText text={pin.workerId} class={styles.pinWorker} testId={`key-pin-id-${pin.workerId}`} />
-              <div class={styles.pinMeta}>
-                <span class={styles.pinDate}>{formatLocalDateTime(new Date(pin.firstSeen))}</span>
-                {/*
-                  No `<Tooltip>` here. This button shows a word, so its children
-                  already give it a name, and `ConfirmButton` swaps that word
-                  for "Confirm?" when it arms. A wrapper with `ariaLabel` pinned
-                  the accessible name to "Remove" in BOTH states, so a screen
-                  reader heard "Remove" for the confirming click as well and
-                  never learnt that the first click had armed anything.
-                */}
-                <ConfirmButton
-                  class="small outline"
-                  disabled={busy()}
-                  data-testid={`key-pin-remove-${pin.workerId}`}
-                  onClick={() => void removePins(
-                    () => clearKeyPin(pin.workerId),
-                    'Could not remove the trusted worker key. Try again.',
-                  )}
-                >
-                  Remove
-                </ConfirmButton>
+            <div class={styles.pinCard} data-worker={pin.workerId}>
+              <div class={styles.pinRow}>
+                <ClippedText text={pin.workerId} class={styles.pinWorker} testId={`key-pin-id-${pin.workerId}`} />
+                <div class={styles.pinMeta}>
+                  <span class={styles.pinDate}>{formatLocalDateTime(new Date(pin.firstSeen))}</span>
+                  {/*
+                    No `<Tooltip>` here. This button shows a word, so its children
+                    already give it a name, and `ConfirmButton` swaps that word
+                    for "Confirm?" when it arms. A wrapper with `ariaLabel` pinned
+                    the accessible name to "Remove" in BOTH states, so a screen
+                    reader heard "Remove" for the confirming click as well and
+                    never learnt that the first click had armed anything.
+                  */}
+                  <ConfirmButton
+                    class="small outline"
+                    disabled={busy()}
+                    data-testid={`key-pin-remove-${pin.workerId}`}
+                    onClick={() => void removePins(
+                      () => clearKeyPin(pin.workerId),
+                      'Could not remove the trusted Worker key. Try again.',
+                    )}
+                  >
+                    Remove
+                  </ConfirmButton>
+                </div>
+              </div>
+              <div class={styles.pinDigest}>
+                SHA-256
+                {' '}
+                <KeyMaterialValue value={keyFingerprintHex(pin.publicKeyHex)} testId={`key-pin-digest-${pin.workerId}`} />
               </div>
             </div>
           )}
@@ -196,7 +207,7 @@ export const KeyPinsControl: Component = () => {
           <ConfirmButton
             data-variant="danger"
             disabled={busy()}
-            onClick={() => void removePins(clearAllKeyPins, 'Could not remove the trusted worker keys. Try again.')}
+            onClick={() => void removePins(clearAllKeyPins, 'Could not remove the trusted Worker keys. Try again.')}
             data-testid="key-pins-remove-all"
           >
             Remove All

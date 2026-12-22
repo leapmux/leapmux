@@ -378,7 +378,7 @@ CREATE TABLE layout_tabs (
     updated_rev        BIGINT NOT NULL DEFAULT 0 CHECK (updated_rev >= 0),
     display_mode       SMALLINT CHECK (display_mode BETWEEN 1 AND 3),
     file_view_mode     SMALLINT CHECK (file_view_mode BETWEEN 1 AND 5),
-    file_diff_base     TEXT,
+    file_diff_base     SMALLINT CHECK (file_diff_base BETWEEN 1 AND 2),
     artifact_view_mode SMALLINT CHECK (artifact_view_mode BETWEEN 1 AND 4),
     PRIMARY KEY (user_id, tab_id),
     FOREIGN KEY (workspace_id, user_id) REFERENCES workspaces(id, owner_user_id) ON DELETE CASCADE,

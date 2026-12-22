@@ -73,7 +73,7 @@ LeapMux is pre-release software. The Homebrew package names below have the suffi
 Then ask the person to do this in the app, because you cannot do it for them:
 
 1. Open **LeapMux Desktop**. Keep **Solo** selected.
-2. On macOS, click **Open System Settings** on the card **Full Disk Access Required**, and turn on **LeapMux Desktop**. The app then restarts by itself.
+2. On macOS, click **Open System Settings** on the card **Full Disk Access required**, and turn on **LeapMux Desktop**. The app then restarts by itself.
 3. Click **Connect**.
 
 On Linux, prefer the `.deb` package. The `.AppImage` does not hold the `leapmux` command, so the agents in it cannot start other agents.
@@ -118,7 +118,7 @@ Use a container for a server. Follow `https://leapmux.dev/docs/self-hosting/cont
 The person can do this in the app with `https://leapmux.dev/docs/getting-started/quick-start/`. You can also do it with commands on the same computer. In solo mode, these commands need no sign-in. If your shell does not find `leapmux`, use its full path:
 
 - After the install script: `~/.local/bin/leapmux`
-- With LeapMux Desktop on macOS: `"/Applications/LeapMux Desktop.app/Contents/MacOS/leapmux"`. To add the command to other terminals, the person turns on the switch **Terminal** in **Preferences → Developer tools**.
+- With LeapMux Desktop on macOS: `"/Applications/LeapMux Desktop.app/Contents/MacOS/leapmux"`. To add the command to other terminals, the person turns on the switch **Terminal** in **Preferences → Developer Tools**.
 - With the `.AppImage` of LeapMux Desktop: The package does not hold the command. Install the `leapmux` command of Step 2 too, but do not run `leapmux up`, because LeapMux Desktop already runs LeapMux.
 
 1. Check that LeapMux runs and which agents it found:

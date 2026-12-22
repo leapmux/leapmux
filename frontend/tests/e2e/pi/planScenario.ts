@@ -42,7 +42,7 @@ export async function exercisePiFreshPlanSession(context: ManagedNativeScenarioC
   await sendMessage(page, modelScript.prompt('Finish the plan.'))
   await modelScript.waitForSteps(start + 1)
   const banner = await waitForControlBanner(page)
-  await expect(banner).toContainText('Plan Ready for Review')
+  await expect(banner).toContainText('Plan ready for review')
   await page.getByTestId('plan-clear-context-checkbox').filter({ visible: true }).click()
   await answerPlanReview(page, 'approve')
   await retryUntilPass(async () => {

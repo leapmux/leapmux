@@ -23,7 +23,7 @@ for (const approval of [true, false]) {
     await modelScript.waitForSteps(start + 1)
     const banner = controlBanner(page)
     // The native request carries its plan, so the banner draws the plan under its own title, as for every provider that sends the plan.
-    await expect(banner).toContainText('Proposed Plan')
+    await expect(banner).toContainText('Proposed plan')
     await expect(banner).toContainText('Inspect the scratch file.')
     await answerPlanReview(page, approval ? 'approve' : 'reject')
     await modelScript.waitForSteps(start + 2)

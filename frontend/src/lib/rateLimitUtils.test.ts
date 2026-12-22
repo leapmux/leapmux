@@ -176,9 +176,9 @@ describe('rateLimitTypeLabel', () => {
 
 describe('rateLimitPopoverLabel', () => {
   it.each([
-    [RATE_LIMIT_TYPE.FiveHour, '5-Hour Rate Limit'],
-    [RATE_LIMIT_TYPE.SevenDay, '7-Day Rate Limit'],
-    [RATE_LIMIT_TYPE.OneMonth, 'Monthly Rate Limit'],
+    [RATE_LIMIT_TYPE.FiveHour, '5-hour rate limit'],
+    [RATE_LIMIT_TYPE.SevenDay, '7-day rate limit'],
+    [RATE_LIMIT_TYPE.OneMonth, 'Monthly rate limit'],
   ])('labels the standard type %s', (rateLimitType, label) => {
     expect(rateLimitPopoverLabel(rateLimitType)).toBe(label)
   })

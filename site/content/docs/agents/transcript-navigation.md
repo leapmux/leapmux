@@ -19,7 +19,7 @@ Move between your prompts with [[cmd:chat.previousPrompt]] and [[cmd:chat.nextPr
 
 The header above the chat shows the prompt that belongs to the messages on the screen. When several turns followed one prompt, it also shows the turn, such as `turn 2 of 3`. Three buttons are at its right end:
 
-- **Previous prompt** (up arrow) and **Next prompt** (down arrow) move by one prompt. The keys are `⌥⌘↑` / `Ctrl+Alt+↑` and `⌥⌘↓` / `Ctrl+Alt+↓`. After the last prompt, the down arrow goes to the end of the chat.
+- **Previous Prompt** (up arrow) and **Next Prompt** (down arrow) move by one prompt. The keys are `⌥⌘↑` / `Ctrl+Alt+↑` and `⌥⌘↓` / `Ctrl+Alt+↓`. After the last prompt, the down arrow goes to the end of the chat.
 - **Go Back in Chat** (curved arrow, `⌥⌘B` / `Ctrl+Alt+B`) returns to the place before your last jump. It is teal when there is a place to return to.
 
 With `⌥⌘E` / `Ctrl+Alt+E`, you jump to the next error. [Keyboard Shortcuts](/docs/preferences/keyboard-shortcuts/) lists all keys for a chat, and explains how to change them.

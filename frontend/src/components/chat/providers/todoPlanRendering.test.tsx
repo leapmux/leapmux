@@ -421,14 +421,14 @@ describe('codex plan item renders proposed plan markdown', () => {
     })
     await settleWorkerReplies()
     const text = container.textContent ?? ''
-    expect(text).toContain('Proposed Plan')
+    expect(text).toContain('Proposed plan')
     expect(text).toContain('Codex proposed plan body')
   })
 
   it('does not render the proposed-plan body when the plan item has no text', () => {
     const { container } = renderCodexItem({ type: 'plan', text: '' })
     const text = container.textContent ?? ''
-    expect(text).not.toContain('Proposed Plan')
+    expect(text).not.toContain('Proposed plan')
   })
 })
 

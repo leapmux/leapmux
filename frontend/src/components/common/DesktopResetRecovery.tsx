@@ -59,7 +59,7 @@ export const DesktopResetRecovery: Component<DesktopResetRecoveryProps> = (props
               </Show>
               <span>
                 {retrying()
-                  ? 'Retrying...'
+                  ? 'Retrying…'
                   : 'Retry Desktop Cleanup'}
               </span>
             </button>

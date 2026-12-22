@@ -5,7 +5,7 @@ import type { CheckoutPinsStore } from '~/stores/checkoutPins.store'
 import type { ClosedTabEntry, ClosedTabItem, ClosedTabStore } from '~/stores/closedTabs.store'
 import type { DraftForms, DraftSeed, DraftTab, DraftTabStore, FormLaunchMode, LaunchMode, ParentChoice } from '~/stores/draftTabs.store'
 import type { createLayoutStore } from '~/stores/layout.store'
-import type { FileTab, Tab } from '~/stores/tab.types'
+import type { Tab } from '~/stores/tab.types'
 import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
@@ -17,7 +17,6 @@ import { readStickyGitMode, rememberStickyGitMode } from '~/components/workspace
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { GitMode, initialIntentForMode } from '~/hooks/useGitModeState'
 import { formatErrorMessage } from '~/lib/errors'
-import { parentDirectory } from '~/lib/paths'
 import { generateId } from '~/lib/sync/id'
 import { rememberLastWorkerDirectory, resolveDefaultWorkerDirectory } from '~/lib/workerLaunchDirectory'
 import {
@@ -31,7 +30,9 @@ import {
   NO_WORKSPACE_TILE_ID,
   parentChoiceTabId,
 } from '~/stores/draftTabs.store'
+import { agentTabToInfo, isTabReadyForGitStatus } from '~/stores/tab.helpers'
 import { canParentTab } from '~/stores/tab.types'
+import { resolveLaunchContext, shownLaunchLocation } from './launchContext'
 import { focusTabBarAfterClose } from './tileLifecycle'
 import { isDefinitiveTabCreationError } from './useTabCreation'
 
@@ -47,6 +48,8 @@ export interface LaunchBinding<M extends FormLaunchMode = FormLaunchMode> {
   pins: readonly import('~/stores/checkoutPins.store').ResolvedPin[]
   recent: string[]
   isPinReady?: (pinId: string) => boolean
+  /** True while a tab in this folder starts, because its startup can create the folder as a worktree. */
+  isFolderPending?: () => boolean
 }
 
 export type CheckoutLaunchBinding = LaunchBinding<'agent'> | LaunchBinding<'terminal'>
@@ -59,27 +62,6 @@ export function newTabBlockedReason(id: string, writable: boolean, projected: (i
   if (!projected(id))
     return 'The workspace view is not ready yet. Try again in a moment.'
   return undefined
-}
-
-export function resolveLaunchSeed(
-  target: NewTabTarget,
-  active: (Pick<Tab, 'workerId' | 'workingDir'> & Pick<FileTab, 'filePath'>) | undefined,
-  opts?: { inheritWorkingDir?: boolean },
-) {
-  const inheritWorkingDir = opts?.inheritWorkingDir ?? true
-  const directory = inheritWorkingDir
-    ? (active?.workingDir || (active?.filePath
-        ? parentDirectory(active.filePath)
-        : ''))
-    : ''
-  return {
-    ...target,
-    workerId: target.workerId || active?.workerId || '',
-    workingDir: target.workingDir ?? (target.workerId && target.workerId !== active?.workerId
-      ? ''
-      : directory),
-    exact: !!target.workingDir || !!target.workerId,
-  }
 }
 
 export const launchModeChoices = {
@@ -348,13 +330,9 @@ export function useLauncher(opts: LauncherOptions) {
     const tab = displayed?.kind === 'crdt'
       ? displayed.tab
       : undefined
-    // Untargeted Agent/Terminal launcher opens do not inherit the active tab's
-    // working directory (they use the Worker's remembered directory or homeDir).
-    // Browser drafts have no folder picker, so they keep the active checkout's
-    // workingDir for WorkspaceTabTree grouping and openAgentOnBranch.
     const seed = {
       ...target,
-      ...resolveLaunchSeed(target, tab, { inheritWorkingDir: mode === 'browser' }),
+      ...resolveLaunchContext(target, shownLaunchLocation(displayed)),
       ...(tab?.id && !target.parentTabId
         ? { focusedTabId: tab.id }
         : {}),
@@ -363,11 +341,6 @@ export function useLauncher(opts: LauncherOptions) {
       mode,
     }
     const d = drafts.openDraft(seed, tabs, active?.id, select)
-    if (mode !== 'browser' && !target.workingDir) {
-      const browserWorkingDir = resolveLaunchSeed(target, tab).workingDir
-      if (browserWorkingDir)
-        drafts.editForm(d.id, 'browser', { workingDir: browserWorkingDir }, false)
-    }
     const sticky = readStickyGitMode(target.stickyKey)
     if (sticky !== undefined && (d.mode === 'agent' || d.mode === 'terminal')) {
       drafts.editForm(d.id, d.mode, {
@@ -452,6 +425,9 @@ export function useLauncher(opts: LauncherOptions) {
         ? opts.activeWorkspace() === d.workspaceId && layout.focusedTileId() === d.tileId
         : !opts.activeWorkspace()),
       isPinReady: (id: string) => opts.pins.ready(id),
+      isFolderPending: () => !!d.workspaceId && view.forWorkspace(d.workspaceId).some(tab =>
+        tab.workerId === form.workerId && tab.workingDir === form.workingDir
+        && !isTabReadyForGitStatus(tab, agentTabToInfo(tab))),
       edit: (patch, user) => {
         if (drafts.get(d.id) === d)
           drafts.editForm(d.id, mode, patch, user)
@@ -640,11 +616,17 @@ export function useLauncher(opts: LauncherOptions) {
           const worktreeBaseDir = checkoutForm?.git?.mode === GitMode.CreateWorktree && checkoutForm.workingDir
             ? checkoutForm.workingDir
             : undefined
-          if (primaryDirectory) {
+          // The remembered folder is the last one that the user chose in the
+          // launcher. A folder that the launcher took over from a tab or a menu
+          // does not replace it, and neither does a start without the launcher.
+          const { origin: seed } = targetDraft
+          const atSeedLocation = checkoutForm?.workingDir === seed.workingDir && checkoutForm?.workerId === seed.workerId
+          const choseFolder = !seed.workingDir || !atSeedLocation
+          if (primaryDirectory && choseFolder) {
             setPendingDirectories(rows => rows.filter(row => row.workerId !== workerId))
             rememberLastWorkerDirectory(workerId, worktreeBaseDir ?? primaryDirectory)
           }
-          else if (mode === 'terminal' && receipt.tab) {
+          else if (mode === 'terminal' && receipt.tab && choseFolder) {
             const terminalId = receipt.tab.tabId
             setPendingDirectories(rows => [
               ...rows.filter(row => row.workerId !== workerId),
@@ -662,8 +644,8 @@ export function useLauncher(opts: LauncherOptions) {
           if (checkoutForm) {
             if (checkoutForm.git) {
               const stickyKey = submitOpts?.stickyGitKey
-                ?? (checkoutForm.workingDir === targetDraft.origin.workingDir && checkoutForm.workerId === targetDraft.origin.workerId
-                  ? targetDraft.origin.stickyKey
+                ?? (atSeedLocation
+                  ? seed.stickyKey
                   : undefined)
               rememberStickyGitMode(stickyKey, checkoutForm.git.mode)
             }
@@ -889,7 +871,7 @@ export function useLauncher(opts: LauncherOptions) {
     workspaceBlock,
     workspaceLabel: (id: string) => (id
       ? opts.workspaceLabel?.(id) || id
-      : 'New workspace'),
+      : 'New Workspace'),
     welcomeDraft,
     expandedDraft,
     isExpanded,

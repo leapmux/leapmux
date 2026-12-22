@@ -85,6 +85,8 @@ Close a browser tab and its browser session.
 
 The close runs as `leapmux tab close` does: the Worker checks the close first, then the Hub removes the tab, then the Worker closes the session and deletes its files. Without `--tab`, close selects the newest browser tab that your tab owns or is bound to. An agent may close a browser tab under agent control.
 
+A browser tab can be the last tab of a worktree. The command then needs `--worktree`, as `leapmux tab close` does. `--worktree` discard deletes the worktree and its branch. The command refuses a branch with commits that no other local branch, no tag, and no remote-tracking ref holds, and a worktree with uncommitted changes. `--force` deletes both also in these cases.
+
 _Aliases: `rm` · Mutates state._
 
 ```text
@@ -93,8 +95,8 @@ leapmux browser close [flags]
 
 | Flag | Description |
 |---|---|
-| `--worktree string` | what happens to the git worktree when this is its last tab; required in that case (one of: keep, push, discard) |
-| `--force` | with `--worktree` discard, also delete a worktree that the command would refuse, such as one with uncommitted changes |
+| `--worktree string` | what happens to the git worktree when this is its last tab; required in that case; discard deletes the worktree and its branch (one of: keep, push, discard) |
+| `--force` | with `--worktree` discard, delete the worktree and its branch also when this loses uncommitted changes, or commits that no other ref holds |
 
 _Common: `--tab`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
@@ -1269,7 +1271,7 @@ Several commands on this page take these arguments and flags. The section of eac
 | `--tab string` | browser tab: an id, a unique id prefix, "id:&lt;id&gt;", or "title:&lt;title&gt;" (default: the newest browser tab that this tab owns or is bound to) |
 | `--page string` | page of the browser tab, such as "p2" (default: its active page) |
 | `--expect-url string` | refuse the action unless the URL of the page starts with this prefix |
-| `--worker string` | worker: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |
+| `--worker string` | Worker: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |
 
 **Artifact**
 

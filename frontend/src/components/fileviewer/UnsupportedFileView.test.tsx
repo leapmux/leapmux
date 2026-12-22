@@ -80,7 +80,7 @@ describe('UnsupportedFileView', () => {
       op: { kind: 'download', progress: 45 },
     })
     const btn = screen.getByTestId('unsupported-download-button') as HTMLButtonElement
-    expect(btn.textContent).toMatch(/Downloading\.\.\. 45%/)
+    expect(btn.textContent).toMatch(/Downloading… 45%/)
   })
 
   it('omits the percent when op.progress is null', () => {
@@ -88,7 +88,7 @@ describe('UnsupportedFileView', () => {
       op: { kind: 'download', progress: null },
     })
     const btn = screen.getByTestId('unsupported-download-button') as HTMLButtonElement
-    expect(btn.textContent).toMatch(/Downloading\.\.\./)
+    expect(btn.textContent).toMatch(/Downloading…/)
     expect(btn.textContent).not.toMatch(/%/)
   })
 
@@ -192,7 +192,7 @@ describe('UnsupportedFileView', () => {
         op: { kind: 'save-as', progress: 25 },
       })
       const saveAs = screen.getByTestId('unsupported-save-as-button') as HTMLButtonElement
-      expect(saveAs.textContent).toMatch(/Saving\.\.\. 25%/)
+      expect(saveAs.textContent).toMatch(/Saving… 25%/)
     })
 
     it('shows percent progress during a Save to Downloads', () => {
@@ -200,7 +200,7 @@ describe('UnsupportedFileView', () => {
         op: { kind: 'save-to-downloads', progress: 90 },
       })
       const toDownloads = screen.getByTestId('unsupported-save-to-downloads-button') as HTMLButtonElement
-      expect(toDownloads.textContent).toMatch(/Saving\.\.\. 90%/)
+      expect(toDownloads.textContent).toMatch(/Saving… 90%/)
     })
 
     it('shows the spinner on the Save-to-Downloads button when op.kind is "save-to-downloads"', () => {

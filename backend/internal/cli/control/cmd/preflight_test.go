@@ -521,7 +521,7 @@ func TestMaybePreflightWorker_RefusesAWorkerThatGetWorkerDoesNotFind(t *testing.
 
 	require.NotNil(t, errEnvelope)
 	assert.Equal(t, "not_found", errEnvelope["code"])
-	assert.Equal(t, "no such worker: worker-A", errEnvelope["message"])
+	assert.Equal(t, "no such Worker: worker-A", errEnvelope["message"])
 	assert.Equal(t, []string{leapmuxv1connect.WorkerManagementServiceGetWorkerProcedure}, hub.called())
 	assert.Empty(t, disp.called(), "a refused worker id must not reach the worker")
 }

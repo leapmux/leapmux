@@ -4,7 +4,7 @@
  * - `Error` instances: returns `err.message`.
  * - Anything else: returns `fallback` when supplied, otherwise `String(err)`.
  *
- * Use the fallback form (`formatErrorMessage(err, 'Failed to load workers')`)
+ * Use the fallback form (`formatErrorMessage(err, 'Failed to load Workers')`)
  * for dialogs that want a stable copy even when the rejection is a non-Error
  * thrown literal. Use the no-fallback form when the raw stringification is
  * the most useful thing the caller can show (debug logs, dev-only surfaces).

@@ -121,7 +121,7 @@ export const MessageContextMenuHostProvider: ParentComponent = (props) => {
         open={() => request() !== null}
         anchorRef={anchor}
         data-testid="message-context-menu"
-        aria-label="Message actions"
+        aria-label="Message Actions"
         onToggle={(open) => {
           if (!open)
             setRequest(null)

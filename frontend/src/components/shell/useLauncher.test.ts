@@ -7,7 +7,7 @@ import { workerAgent, workerTerminal } from '~/api/workerRpc'
 import { draftAttachmentKey, getAttachments, setAttachments } from '~/components/chat/attachments'
 import * as toast from '~/components/common/Toast'
 import { rememberStickyGitMode } from '~/components/workspace/workspaceStartPoint'
-import { OpenAgentResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentStatus, OpenAgentResponseSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { ListSectionsResponseSchema } from '~/generated/proto/leapmux/v1/section_pb'
 import { OpenTerminalRequestSchema, OpenTerminalResponseSchema, TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
@@ -25,7 +25,7 @@ import { deferred, settle } from '~/test-support/async'
 import { seedWorkspace, withTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createCanonicalTabPublisher, createTestTabCreation } from '~/test-support/tabPublication'
 import { createTestTabStores } from '~/test-support/tabStores'
-import { loadLaunchDirectory, newTabBlockedReason, resolveLaunchSeed, useLauncher } from './useLauncher'
+import { loadLaunchDirectory, newTabBlockedReason, useLauncher } from './useLauncher'
 import { useWorkspaceLoader } from './useWorkspaceLoader'
 
 describe('launcher placement', () => {
@@ -35,33 +35,6 @@ describe('launcher placement', () => {
     expect(newTabBlockedReason('original', false, ready)).toContain('archived')
     expect(newTabBlockedReason('original', true, ready)).toContain('not ready')
     expect(newTabBlockedReason('other', true, ready)).toBeUndefined()
-  })
-  it('keeps an explicit Worker and never takes a directory from the other host', () => {
-    const current = { workerId: 'w', workingDir: '/src' }
-    expect(resolveLaunchSeed({}, current)).toMatchObject(current)
-    const file = { workerId: 'w', workingDir: '', filePath: '/repo/file.txt' }
-    expect(resolveLaunchSeed({}, file)).toMatchObject({ workerId: 'w', workingDir: '/repo', exact: false })
-    expect(resolveLaunchSeed({ workerId: 'other' }, current).workingDir).toBe('')
-    expect(resolveLaunchSeed({ workerId: 'other', workingDir: '/repo ', checkoutPinId: 'pin' }, current)).toMatchObject({ workerId: 'other', workingDir: '/repo ', checkoutPinId: 'pin' })
-  })
-
-  it('does not inherit the active tab workingDir for untargeted launcher opens, while honoring explicit targets', () => {
-    const current = { workerId: 'w', workingDir: '/repo-worktrees/feature' }
-    expect(resolveLaunchSeed({}, current, { inheritWorkingDir: false })).toMatchObject({
-      workerId: 'w',
-      workingDir: '',
-      exact: false,
-    })
-    expect(resolveLaunchSeed({ workerId: 'other' }, current, { inheritWorkingDir: false })).toMatchObject({
-      workerId: 'other',
-      workingDir: '',
-      exact: true,
-    })
-    expect(resolveLaunchSeed({ workerId: 'w', workingDir: '/repo-worktrees/feature' }, current, { inheritWorkingDir: false })).toMatchObject({
-      workerId: 'w',
-      workingDir: '/repo-worktrees/feature',
-      exact: true,
-    })
   })
 })
 
@@ -397,21 +370,198 @@ describe('launch eligibility', () => {
     expect(binding.form.workingDir).toBe('/home/other')
   }))
 
-  it('inherits the active tab workingDir for untargeted browser drafts while leaving agent/terminal drafts blank', () => withLauncher(async ({ a, drafts, metadata, selection, view, launcher, publisher }) => {
-    publisher.publish(TabType.AGENT, 'agent-1', { tileId: a.tileId, workerId: 'host' })
-    metadata.patch('agent-1', { workingDir: '/repo/checkout' })
-    const tab = view.forTile(a.tileId).find(t => t.id === 'agent-1')!
-    selection.setActive(tab)
-    drafts.selectReal(a.tileId)
+  describe('folder of a new tab', () => {
+    const REMEMBERED = `${browserStorage.PREFIX_LAUNCH_DIRECTORY}host`
 
-    const browserDraft = launcher.open('browser', {}, a.tileId)
-    expect(browserDraft?.forms.browser.workingDir).toBe('/repo/checkout')
+    /** Put an agent tab on a tile, on screen, and return a function that shows it again. */
+    function showAgent({ publisher, metadata, view, selection, drafts }: LauncherHarness, tileId: string, id: string, workingDir: string) {
+      publisher.publish(TabType.AGENT, id, { tileId, workerId: 'host' })
+      metadata.patch(id, { workingDir })
+      const show = () => {
+        selection.setActive(view.getAgentTab(id)!)
+        drafts.selectReal(tileId)
+      }
+      show()
+      return show
+    }
 
-    drafts.selectReal(a.tileId)
-    const agentDraft = launcher.open('agent', {}, a.tileId)
-    expect(agentDraft?.forms.agent.workingDir).toBe('')
-    expect(agentDraft?.forms.browser.workingDir).toBe('/repo/checkout')
-  }))
+    it.each(['agent', 'terminal', 'browser'] as const)('starts a %s in the folder of the active tab, not in the remembered one', mode => withLauncher(async (h) => {
+      browserStorage.localStorageSet(REMEMBERED, '/remembered')
+      const { launcher, a } = h
+      const showFirst = showAgent(h, a.tileId, 'agent-1', '/repo-worktrees/feature')
+      showAgent(h, a.tileId, 'agent-2', '/other')
+
+      expect(launcher.open(mode)!.forms[mode]).toMatchObject({ workerId: 'host', workingDir: '/other' })
+      showFirst()
+      const draft = launcher.open(mode)!
+      expect(draft.forms[mode]).toMatchObject({ workerId: 'host', workingDir: '/repo-worktrees/feature' })
+      if (mode === 'browser')
+        return
+      loadLaunchDirectory(mode === 'agent'
+        ? launcher.bind(draft, 'agent')
+        : launcher.bind(draft, 'terminal'), 'host', '/home/host')
+      expect(draft.forms[mode]).toMatchObject({
+        workingDir: '/repo-worktrees/feature',
+        directoryChoice: 'suggested',
+        initialGitMode: GitMode.Current,
+      })
+      expect(draft.forms[mode].git).toBeUndefined()
+      expect(isDraftDirty(draft)).toBe(false)
+    }))
+
+    it('knows that a starting tab still creates its worktree', () => withLauncher(async (h) => {
+      const { launcher, metadata, a } = h
+      showAgent(h, a.tileId, 'agent-1', '/repo-worktrees/new')
+      metadata.patch('agent-1', { agentStatus: AgentStatus.STARTING })
+      const draft = launcher.open()!
+      const binding = launcher.bind(draft, 'agent')
+      expect(binding.isFolderPending?.()).toBe(true)
+      metadata.patch('agent-1', { agentStatus: AgentStatus.ACTIVE })
+      expect(binding.isFolderPending?.()).toBe(false)
+      metadata.patch('agent-1', { agentStatus: AgentStatus.STARTING })
+      binding.edit({ workingDir: '/elsewhere' }, false)
+      expect(binding.isFolderPending?.()).toBe(false)
+    }))
+
+    it('uses the active tab of a floating window', () => withLauncher(async (h) => {
+      const { launcher, layout, windows, first, a } = h
+      showAgent(h, a.tileId, 'main', '/main')
+      const { tileId } = windows.addWindow()!
+      showAgent(h, tileId, 'floating', '/floating')
+      layout.setFocusedTile(tileId, first)
+      expect(launcher.open()!).toMatchObject({
+        tileId,
+        forms: {
+          agent: { workingDir: '/floating' },
+        },
+      })
+      layout.setFocusedTile(a.tileId, first)
+      expect(launcher.open()!).toMatchObject({
+        tileId: a.tileId,
+        forms: {
+          agent: { workingDir: '/main' },
+        },
+      })
+    }))
+
+    it('suggests the remembered folder for an empty tile and for a tab without a folder', () => withLauncher(async (h) => {
+      browserStorage.localStorageSet(REMEMBERED, '/remembered')
+      const { launcher, layout, windows, first, publisher, view, selection, a } = h
+      showAgent(h, a.tileId, 'main', '/main')
+      const { tileId } = windows.addWindow()!
+      layout.setFocusedTile(tileId, first)
+      const empty = launcher.open()!
+      expect(empty.forms.agent).toMatchObject({ workerId: '', workingDir: '' })
+
+      publisher.publish(TabType.USAGE, 'usage', { tileId, workerId: 'host' })
+      selection.setActive(view.forTile(tileId)[0]!)
+      h.drafts.selectReal(tileId)
+      const draft = launcher.open()!
+      expect(draft.forms.agent).toMatchObject({ workerId: 'host', workingDir: '' })
+      loadLaunchDirectory(launcher.bind(draft, 'agent'), 'host', '/home/host')
+      expect(draft.forms.agent.workingDir).toBe('/remembered')
+    }))
+
+    it('uses the location of a menu object, and the remembered folder of a machine', () => withLauncher(async (h) => {
+      const { launcher, a } = h
+      showAgent(h, a.tileId, 'agent-1', '/active')
+      expect(launcher.open('agent', { workerId: 'host', workingDir: '/repo' })!.forms.agent)
+        .toMatchObject({ workerId: 'host', workingDir: '/repo', directoryChoice: 'selected' })
+      expect(launcher.open('agent', { workerId: 'host' })!.forms.agent)
+        .toMatchObject({ workerId: 'host', workingDir: '', directoryChoice: 'suggested' })
+    }))
+
+    it('shows the untouched launcher again, and keeps the folder of a started one', () => withLauncher(async (h) => {
+      const { launcher, drafts, a } = h
+      showAgent(h, a.tileId, 'agent-1', '/active')
+      const draft = launcher.open()!
+      expect(launcher.open()).toBe(draft)
+
+      drafts.editForm(draft.id, 'agent', { workingDir: '/picked', directoryChoice: 'selected' })
+      const next = launcher.open()!
+      expect(next.id).not.toBe(draft.id)
+      expect(draft.forms.agent.workingDir).toBe('/picked')
+      expect(next.forms.agent.workingDir).toBe('/picked')
+      expect(launcher.open('terminal')!.forms.terminal.workingDir).toBe('/picked')
+    }))
+
+    it.each([
+      {
+        name: 'keeps the remembered folder after a start in the folder of the active tab',
+        target: {},
+        chosen: undefined,
+        writes: [],
+      },
+      {
+        name: 'keeps the remembered folder after a start from a menu',
+        target: { workerId: 'host', workingDir: '/repo' },
+        chosen: undefined,
+        writes: [],
+      },
+      {
+        name: 'remembers the folder that the user chose instead',
+        target: {},
+        chosen: '/chosen',
+        writes: [
+          ['launch-directory:host', '/chosen'],
+        ],
+      },
+      {
+        name: 'remembers the folder that the user chose instead of the one of a menu',
+        target: { workerId: 'host', workingDir: '/repo' },
+        chosen: '/chosen',
+        writes: [
+          ['launch-directory:host', '/chosen'],
+        ],
+      },
+    ])('$name', ({ target, chosen, writes }) => withLauncher(async (h) => {
+      const { launcher, drafts, publisher, a } = h
+      showAgent(h, a.tileId, 'agent-1', '/active')
+      const write = vi.spyOn(browserStorage, 'localStorageSetIfChanged')
+      const draft = launcher.open('agent', target)!
+      if (chosen)
+        drafts.editForm(draft.id, 'agent', { workingDir: chosen, directoryChoice: 'selected' })
+      const { workingDir } = draft.forms.agent
+      vi.spyOn(workerAgent, 'openAgent').mockImplementation(async (workerId, request) => {
+        const id = request.creation!.tabId!
+        return create(OpenAgentResponseSchema, {
+          agent: { workerId, id, workingDir },
+          publication: publisher.publish(TabType.AGENT, id, { workerId }),
+        })
+      })
+      expect(await launcher.submit(draft, {
+        workerId: 'host',
+        request: { workingDir },
+        onError: vi.fn(),
+      })).toBe(true)
+      expect(launchDirectoryWrites(write)).toEqual(writes)
+    }))
+
+    it('keeps the remembered folder after a terminal starts in the folder of the active tab', () => withLauncher(async (h) => {
+      const { launcher, metadata, publisher, a } = h
+      showAgent(h, a.tileId, 'agent-1', '/active')
+      const write = vi.spyOn(browserStorage, 'localStorageSetIfChanged')
+      let terminalId = ''
+      vi.spyOn(workerTerminal, 'openTerminal').mockImplementationOnce(async (workerId, request) => {
+        const target = create(OpenTerminalRequestSchema, request).target
+        if (target.case !== 'creation')
+          throw new Error('Expected ordinary Terminal creation.')
+        terminalId = target.value.tabId
+        return create(OpenTerminalResponseSchema, {
+          terminalId,
+          publication: publisher.publishCreation(TabType.TERMINAL, workerId, target.value),
+        })
+      })
+      expect(await launcher.submit(launcher.open('terminal')!, {
+        workerId: 'host',
+        request: { workingDir: '/active' },
+        onError: vi.fn(),
+      })).toBe(true)
+      metadata.patch(terminalId, { hydrated: true, terminalStatus: TerminalStatus.READY, workingDir: '/active' })
+      await settle()
+      expect(launchDirectoryWrites(write)).toEqual([])
+    }))
+  })
 
   it('suggests the selected Worker’s remembered directory after configuration edits', () => withLauncher(async ({ a, drafts, launcher }) => {
     browserStorage.localStorageSet(`${browserStorage.PREFIX_LAUNCH_DIRECTORY}other`, '/other-primary')
@@ -465,7 +615,7 @@ describe('launch eligibility', () => {
     const welcome = launcher.welcomeDraft()
     expect(welcome.workspaceId).toBe('')
     expect(launcher.workspaceBlock(welcome)).toBeUndefined()
-    expect(launcher.workspaceLabel('')).toBe('New workspace')
+    expect(launcher.workspaceLabel('')).toBe('New Workspace')
 
     launcher.changeMode(welcome, 'browser')
     drafts.edit(welcome.id, { url: 'https://example.org' })
@@ -1000,7 +1150,8 @@ describe('launch eligibility', () => {
       directoryChoice: 'selected',
     })
 
-    // Scratch folder is Agent-only and must not carry into Terminal.
+    // Scratch folder is Agent-only and must not carry into Terminal, which
+    // keeps the folder that its launcher opened with.
     const scratchDraft = launcher.open('agent', {}, a.tileId)!
     drafts.editForm(scratchDraft.id, 'agent', {
       workerId: 'w-2',
@@ -1008,7 +1159,7 @@ describe('launch eligibility', () => {
       scratch: true,
     })
     launcher.changeMode(scratchDraft, 'terminal')
-    expect(scratchDraft.forms.terminal.workingDir).toBe('')
+    expect(scratchDraft.forms.terminal.workingDir).toBe('/srv/project')
 
     // Retained Scratch folder is Agent-only and must not carry into Terminal.
     const retainedDraft = launcher.open('agent', {}, a.tileId)!
@@ -1018,7 +1169,7 @@ describe('launch eligibility', () => {
       directoryChoice: 'retained',
     })
     launcher.changeMode(retainedDraft, 'terminal')
-    expect(retainedDraft.forms.terminal.workingDir).toBe('')
+    expect(retainedDraft.forms.terminal.workingDir).toBe('/srv/project')
 
     // Terminal -> Agent carries location when Agent is untouched, and never overwrites a dirty target.
     const termDraft = launcher.open('terminal', {}, a.tileId)!

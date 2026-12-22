@@ -15,7 +15,7 @@ One Worker runs `ssh` for you. This page calls it the gateway. In solo mode, the
 Turn on Auto-connect when LeapMux starts in the Advanced Options of an SSH machine, so that LeapMux connects it after each start.
 {{< /tip-of-the-day >}}
 
-In the **Connect SSH host** form, click **Advanced Options**. To open the form of a saved machine, choose **Edit SSH Host…** in its menu in the **Workers** section. An empty field uses the value from your `~/.ssh/config`.
+In the **Connect SSH Host** form, click **Advanced Options**. To open the form of a saved machine, choose **Edit SSH Host…** in its menu in the **Workers** section. An empty field uses the value from your `~/.ssh/config`.
 
 | Option | What it does | Default |
 | --- | --- | --- |

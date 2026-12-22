@@ -135,7 +135,7 @@ A browser tab shows **This Worker cannot run a browser** with the reason. The mo
 - **A text about AppArmor and `kernel.apparmor_restrict_unprivileged_userns=1`:** See [The sandbox on Ubuntu 23.10 and later](#the-sandbox-on-ubuntu-2310-and-later).
 - **“The browser refuses to run as root with its sandbox”:** Run the Worker as a user other than `root`.
 - **“No browser is installed, and --browser-download=false forbids the download”:** Run `leapmux daemon worker browser install`, or set `--browser-executable`.
-- **The New browser button is disabled:** Point at it to read the reason. LeapMux disables it only when no online Worker can run a browser.
+- **The New Browser button is disabled:** Point at it to read the reason. LeapMux disables it only when no online Worker can run a browser.
 
 After you correct the cause, click **Check Again** in the tab.
 

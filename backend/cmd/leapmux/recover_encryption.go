@@ -23,7 +23,7 @@ type recoverKeyRotateResult struct {
 }
 
 func (r recoverKeyRotateResult) RenderText(w io.Writer) error {
-	_, err := fmt.Fprintf(w, "Added encryption key version %d.\nRestart the hub, then run: leapmux recover encryption-key reencrypt\n", r.Version)
+	_, err := fmt.Fprintf(w, "Added encryption key version %d.\nRestart the Hub, then run: leapmux recover encryption-key reencrypt\n", r.Version)
 	return err
 }
 
@@ -33,7 +33,7 @@ type recoverKeyRemoveResult struct {
 }
 
 func (r recoverKeyRemoveResult) RenderText(w io.Writer) error {
-	_, err := fmt.Fprintf(w, "Removed encryption key version %d.\nRestart the hub to apply.\n", r.RemovedVersion)
+	_, err := fmt.Fprintf(w, "Removed encryption key version %d.\nRestart the Hub to apply.\n", r.RemovedVersion)
 	return err
 }
 
@@ -136,7 +136,7 @@ func newEncryptionKeyRemoveCommand() *cobra.Command {
 				}
 			}
 			if len(refs) > 0 {
-				return nil, fmt.Errorf("encryption key version %d still encrypts %s; run 'leapmux recover encryption-key reencrypt' first (after restarting the hub on the rotated key)", v, strings.Join(refs, ", "))
+				return nil, fmt.Errorf("encryption key version %d still encrypts %s; run 'leapmux recover encryption-key reencrypt' first (after restarting the Hub on the rotated key)", v, strings.Join(refs, ", "))
 			}
 		}
 

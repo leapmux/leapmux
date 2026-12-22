@@ -17,14 +17,14 @@ You need:
 ## Start one agent
 
 {{< tip-of-the-day >}}
-Press [[cmd:app.newAgent]] to open the launcher. It starts with the folder that you used last on that machine.
+Press [[cmd:app.newAgent]] to open the launcher. It starts with the machine and the folder of the current tab.
 {{< /tip-of-the-day >}}
 
-{{< screenshot src="new-agent-dialog" alt="The launcher with the modes Agent, Terminal, and Browser, a row of buttons for the machine, the folder, the Git mode, and the options, a message box with a first task, and a footer with the agent, the effort, the permission mode, Keep draft, and Send" caption="The launcher: where the agent runs is above the message box, and how it runs is below." >}}
+{{< screenshot src="new-agent-dialog" alt="The launcher with the modes Agent, Terminal, and Browser, a row of buttons for the machine, the folder, the Git mode, and the options, a message box with a first task, and a footer with the agent, the effort, the permission mode, Keep Draft, and Send" caption="The launcher: where the agent runs is above the message box, and how it runs is below." >}}
 
-1. Click **New agent** in the tab bar. A narrow tile and a phone show one **+** button instead. In LeapMux Desktop, you can also press `⌘N` / `Ctrl+N`. The launcher opens. An empty tile that has the focus already shows it.
+1. Click **New Agent** in the tab bar. A narrow tile and a phone show one **+** button instead. In LeapMux Desktop, you can also press `⌘N` / `Ctrl+N`. The launcher opens. An empty tile that has the focus already shows it.
 2. Look at the row of buttons above the message box. The first button shows the name of the machine that runs the agent. For your own computer, this is its host name. Click the button to choose another machine.
-3. Click the second button, and select a folder. Click one under **Pinned** or **Recent**, or find it in the tree and click **Use Folder**.
+3. The second button shows [the folder of the current tab](/docs/workspace/open-a-tab/#the-folder-of-a-new-tab). To change it, click the button, and select a folder. Click one under **Pinned** or **Recent**, or find it in the tree and click **Use Folder**.
 4. For a Git repository, the next button shows the branch and the Git mode, such as `main · Use Current State`. Click it, and choose where the agent works:
    - **Use Current State** works in the folder that you selected.
    - **Create New Worktree** makes a separate copy of the repository on a new branch. Use it when two agents work on one repository. [Worktrees and Branches](/docs/workspace/worktrees-and-branches/) explains all Git modes.
@@ -39,7 +39,7 @@ If the list in step 5 does not hold your agent, install its program on that mach
 
 In step 3, the eye above the folder tree shows hidden files, and the house opens your home folder. On Windows, a menu beside the path selects the drive.
 
-To start an agent at once with its default settings, open the arrow menu beside **New agent** (**More options**), and click the icon of the agent. It starts in the folder of the active tab.
+To start an agent at once with its default settings, open the arrow menu beside **New Agent** (**More Options**), and click the icon of the agent. It starts in the folder of the current tab too.
 
 ## Choose the model, the effort, and the permissions
 
@@ -48,19 +48,19 @@ The controls below the message box set how the agent runs. They depend on the ag
 - **Agent and model:** search in the list, or select a recent model at its top.
 - **Effort:** how much the model thinks before it answers. A new agent uses the effort of its own configuration. See [effort](/docs/agents/chat/#effort).
 - **Mode:** how the agent works, for example a plan mode. For most agents, the mode also decides what the agent does without a question. See [the mode of a new agent](/docs/agents/permissions/#what-a-new-agent-can-do).
-- **More agent options** (the **…** button): **Smart permissions**, **Bypass permissions**, and the other settings of the agent. In a narrow tile, and for some agents, the mode is here too.
+- **More Agent Options** (the **…** button): **Smart permissions**, **Bypass permissions**, and the other settings of the agent. In a narrow tile, and for some agents, the mode is here too.
 
 You can change all of these later in the chat, except the agent itself.
 
 ## Start several agents from one draft
 
 {{< tip-of-the-day >}}
-Turn on Keep draft in the launcher to start several agents in the background, one after another, from the same folder and settings.
+Turn on Keep Draft in the launcher to start several agents in the background, one after another, from the same folder and settings.
 {{< /tip-of-the-day >}}
 
-**Keep draft** needs a workspace. The first launcher, with the heading **Start a workspace**, does not show it. The launcher of a [fork](/docs/agents/restart-and-fork/#fork-a-conversation) does not show it either.
+**Keep Draft** needs a workspace. The first launcher, with the heading **Start a Workspace**, does not show it. The launcher of a [fork](/docs/agents/restart-and-fork/#fork-a-conversation) does not show it either.
 
-1. Select **Keep draft** before you send.
+1. Select **Keep Draft** before you send.
 2. Type the first task, and click **Send**. The agent starts in a tab in the background. The launcher stays open with an empty message box, and it keeps the folder, the agent, and the settings.
 3. Type the next task, and send it.
 
@@ -74,7 +74,7 @@ Click the + beside the folder in the launcher to let an agent work in a second r
 
 An agent can work in more than one folder, for example in an API and in its client.
 
-1. Click the **+** beside the folder (**Add folder**), select a second folder, and click **Use Folder**.
+1. Click the **+** beside the folder (**Add Folder**), select a second folder, and click **Use Folder**.
 2. Check the full path in the new row. **Remove** takes the folder out again.
 
 {{< screenshot src="agent-directories" alt="The launcher with the folder payments-api, and a second folder telemetry-store in a row below with the buttons Make Primary and Remove" caption="The folder in the first row is the primary folder. The rows below show the other folders." >}}
@@ -122,4 +122,4 @@ The result shows the ID of the agent. Other commands, such as `leapmux agent sen
 - [Chat with an Agent](/docs/agents/chat/): what you can do when the agent runs.
 - [Permissions and Approvals](/docs/agents/permissions/): what the agent does without a question.
 - [Run Agents in Parallel](/docs/guides/parallel-agents/): split one task over several agents.
-- [Tabs](/docs/workspace/tabs/): drafts, child tabs, and a launch that did not finish.
+- [Open a Tab](/docs/workspace/open-a-tab/): drafts, child tabs, and a launch that did not finish.

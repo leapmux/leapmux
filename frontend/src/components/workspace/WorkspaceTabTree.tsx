@@ -564,7 +564,7 @@ const TabLeaf: Component<{
             data-disclosure=""
             aria-description={props.containsCurrent ? 'Contains the current tab' : undefined}
             aria-expanded={props.childrenOpen}
-            aria-label={`Child tabs of ${tabDisplayLabel(props.tab)}`}
+            aria-label={`Child Tabs of ${tabDisplayLabel(props.tab)}`}
             onClick={(event) => {
               event.stopPropagation()
               toggle()()
@@ -934,7 +934,7 @@ const PlaceRowShell: Component<{
             class={css.childDisclosure}
             aria-expanded={!sel.isCollapsed(props.placeKey)}
             data-disclosure=""
-            aria-label="Toggle group"
+            aria-label="Toggle Group"
             aria-description={containsCurrent()
               ? 'Contains the current tab'
               : undefined}
@@ -1218,7 +1218,7 @@ const ViewersPlaceRow: Component<{ place: Accessor<ViewersPlace> }> = (props) =>
             {menuItem(
               <>
                 <Icon icon={X} size="sm" />
-                Close all viewers
+                Close All Viewers
               </>,
               closeAll,
               'viewers-close-all',

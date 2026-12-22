@@ -50,7 +50,7 @@ test.describe('Turn End Sound Preferences', () => {
     await dialog.getByRole('radio', { name: 'None' }).click()
     await expect.poll(() => getBrowserPref(page, leapmuxServer.adminUserId, 'turnEndSound')).toBe('none')
 
-    // Back to the account tier: the chip's "Use account default" deletes the
+    // Back to the account tier: the chip's "Use Account Default" deletes the
     // stored override rather than writing an account-value copy of it.
     await setPreferenceScope(page, TURN_END_SOUND, 'account')
     await expect.poll(() => getBrowserPref(page, leapmuxServer.adminUserId, 'turnEndSound')).toBeNull()

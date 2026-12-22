@@ -34,7 +34,7 @@ export function deepseekHarnessRenderedMcpContent(roots: Element | readonly Elem
     return null
   const content: DeepseekHarnessRenderedMcpBlock[] = []
   let imageIndex = 0
-  for (const element of root.querySelectorAll<HTMLElement>('p, button[aria-label="Open image"] img')) {
+  for (const element of root.querySelectorAll<HTMLElement>('p, button[aria-label="Open Image"] img')) {
     if (!element.isConnected || element.getClientRects().length === 0)
       continue
     const style = getComputedStyle(element)

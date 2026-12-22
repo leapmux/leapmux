@@ -453,6 +453,19 @@ func (plan controlResponsePlan) exitPlanClearingContext() bool {
 	return plan.approvedClearContext() && plan.resolution.PlanModeControl == agent.PlanModeControlExit
 }
 
+// optionsPrecedeExit identifies an approved plan exit whose options the provider
+// must confirm before it gets the approval (agent.Provider.PlanApprovalOptionsPrecedeExit).
+func (plan controlResponsePlan) optionsPrecedeExit(plugin agent.Provider) bool {
+	return plan.resolution.PlanModeControl == agent.PlanModeControlExit &&
+		plan.behavior() == contracts.ControlAnswerBehaviorAllow && plugin.PlanApprovalOptionsPrecedeExit()
+}
+
+// planExitMode is the permission mode of an approved plan exit: the user's choice, or
+// else the provider's own exit mode. It is empty when neither states one.
+func (plan controlResponsePlan) planExitMode(plugin agent.Provider) string {
+	return resolveTargetMode(plan.settings.GetPermissionMode(), plugin.PlanModePermissionMode(agent.PlanModeControlExit))
+}
+
 // needsTranscriptRow omits duplicate answer displays.
 // Plan feedback already uses a queued user message. A native answer echo also replaces the LeapMux row.
 // A fresh-context plan exit still needs the row because LeapMux rejects the retired session's echo.
@@ -510,7 +523,7 @@ func (svc *Service) applyControlResponsePlanModeMutations(dbAgent db.Agent, plan
 		}
 	case agent.PlanModeControlExit:
 		// The mode that the plan decision states wins; otherwise the provider's own exit mode.
-		targetMode := resolveTargetMode(plan.settings.GetPermissionMode(), plugin.PlanModePermissionMode(agent.PlanModeControlExit))
+		targetMode := plan.planExitMode(plugin)
 		if targetMode != "" {
 			if err := persistMode(targetMode); err != nil {
 				return err

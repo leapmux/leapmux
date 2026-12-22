@@ -146,7 +146,7 @@ describe('ChangeBranchDialog', () => {
       isDirty: true,
     })
     renderDialog()
-    await waitFor(() => expect(screen.getByText(/Switching branches may fail or discard changes/)).toBeVisible())
+    await waitFor(() => expect(screen.getByText(/They stay in the working copy when you switch the branch/)).toBeVisible())
     expect(workerGit.getGitWorkingTreeState).toHaveBeenCalledWith('w1', { path: '/repo' }, {
       signal: expect.any(AbortSignal),
     })
@@ -193,7 +193,7 @@ describe('ChangeBranchDialog', () => {
       renderDialog({ initialMode: GitMode.CreateWorktree })
       await awaitFormReady()
 
-      expect(screen.getByLabelText('Branch Name')).toBeInTheDocument()
+      expect(screen.getByLabelText('Branch name')).toBeInTheDocument()
       expect(screen.getByText('Open as')).toBeInTheDocument()
     })
   })
@@ -244,7 +244,7 @@ describe('ChangeBranchDialog', () => {
     // preloaded-branches path). Asserted on the TRIGGER, because the menu also
     // states it in place of the option list while loading -- the gate that
     // stops a stale list staying mounted and clickable through a refetch.
-    expect(menuTriggerText('branch-select-menu')).toContain('Loading branches...')
+    expect(menuTriggerText('branch-select-menu')).toContain('Loading branches…')
   })
 
   it('uses the seed-derived currentBranch in the base picker before the RPC lands', async () => {
@@ -282,7 +282,7 @@ describe('ChangeBranchDialog', () => {
   it('marks the current branch with "(current)" in the base-branch picker', async () => {
     renderDialog()
     await awaitFormReady()
-    // Switch into create-branch mode; its Base Branch picker passes
+    // Switch into create-branch mode; its Base branch picker passes
     // showCurrent so the currently-checked-out branch is suffixed.
     fireEvent.click(screen.getByRole('radio', { name: 'Create New Branch' }))
     await waitFor(() => {

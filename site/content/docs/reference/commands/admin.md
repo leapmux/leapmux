@@ -13,11 +13,11 @@ The commands on this page also take the [flags of every command](/docs/reference
 
 ## `leapmux admin`
 
-Administer the hub; needs an administrator's login (offline repair: `leapmux recover`).
+Administer the Hub; needs an administrator's login (offline repair: `leapmux recover`).
 
 ### `leapmux admin settings`
 
-Read and change the hub's settings: sign-in policy, SMTP, timeouts, limits.
+Read and change the Hub's settings: sign-in policy, SMTP, timeouts, limits.
 
 #### `leapmux admin settings list`
 
@@ -72,7 +72,7 @@ leapmux admin settings set smtp '{"host":"smtp.example.com","port":587}'
 
 #### `leapmux admin settings set-secret`
 
-Set the secret fields of a setting; the hub stores them encrypted.
+Set the secret fields of a setting; the Hub stores them encrypted.
 
 _Mutates state._
 
@@ -320,7 +320,7 @@ leapmux admin session revoke 4f1aC2
 
 #### `leapmux admin session revoke-user`
 
-Revoke every session of a user.
+End every session, API token, and delegation token of a user.
 
 _Mutates state · Does not support `-q` / `--quiet`._
 
@@ -350,11 +350,11 @@ leapmux admin session purge-expired
 
 ### `leapmux admin worker`
 
-Manage the workers of every user.
+Manage the Workers of every user.
 
 #### `leapmux admin worker list`
 
-List the workers of every user.
+List the Workers of every user.
 
 _Aliases: `ls`._
 
@@ -366,20 +366,20 @@ leapmux admin worker list [flags]
 |---|---|
 | `--limit int` | page size (default: 50) |
 | `--cursor string` | the cursor that the previous page printed |
-| `--status string` | list the workers with this registration status; an active worker is registered, and it can be offline (one of: active, deleted, all; default: active) |
+| `--status string` | list the Workers with this registration status; an active Worker is registered, and it can be offline (one of: active, deleted, all; default: active) |
 
 _Common: `--user` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux admin worker list
 
-# Include the workers that are gone.
+# Include the Workers that are gone.
 leapmux admin worker list --status all
 ```
 
 #### `leapmux admin worker get`
 
-Show a worker of any user.
+Show a Worker of any user.
 
 ```text
 leapmux admin worker get <worker> [flags]
@@ -387,7 +387,7 @@ leapmux admin worker get <worker> [flags]
 
 | Argument | Description |
 |---|---|
-| `<worker>` | A worker id or unique prefix of 4 or more characters, as `leapmux admin worker list` prints it. |
+| `<worker>` | A Worker id or unique prefix of 4 or more characters, as `leapmux admin worker list` prints it. |
 
 ```sh
 leapmux admin worker get 5f2c9a1d
@@ -395,7 +395,7 @@ leapmux admin worker get 5f2c9a1d
 
 #### `leapmux admin worker deregister`
 
-Deregister a worker of any user.
+Deregister a Worker of any user.
 
 _Mutates state._
 
@@ -405,7 +405,7 @@ leapmux admin worker deregister <worker> [flags]
 
 | Argument | Description |
 |---|---|
-| `<worker>` | A worker id or unique prefix of 4 or more characters, as `leapmux admin worker list` prints it. |
+| `<worker>` | A Worker id or unique prefix of 4 or more characters, as `leapmux admin worker list` prints it. |
 
 ```sh
 leapmux admin worker deregister 5f2c9a1d
@@ -413,11 +413,11 @@ leapmux admin worker deregister 5f2c9a1d
 
 #### `leapmux admin worker reg-key`
 
-Manage worker registration keys.
+Manage Worker registration keys.
 
 ##### `leapmux admin worker reg-key list`
 
-List worker registration keys.
+List Worker registration keys.
 
 _Aliases: `ls`._
 
@@ -437,7 +437,7 @@ leapmux admin worker reg-key list
 
 ##### `leapmux admin worker reg-key revoke`
 
-Revoke a worker registration key.
+Revoke a Worker registration key.
 
 _Mutates state._
 
@@ -493,7 +493,7 @@ leapmux admin app list
 
 #### `leapmux admin app register`
 
-Register an app; the hub shows its secret once.
+Register an app; the Hub shows its secret once.
 
 _Mutates state._
 
@@ -764,7 +764,7 @@ leapmux admin idp rotate-secret 3hKd9s --client-secret new-s3cr3t
 
 ### `leapmux admin captcha`
 
-Manage the bot protection: ALTCHA, reCAPTCHA v3 or Turnstile (a solo hub never asks).
+Manage the bot protection: ALTCHA, reCAPTCHA v3 or Turnstile (a solo Hub never asks).
 
 #### `leapmux admin captcha get`
 
@@ -1027,11 +1027,11 @@ leapmux admin api-token revoke 7Qx2Lm
 
 ### `leapmux admin delegation-token`
 
-Manage the delegation tokens that workers mint.
+Manage the delegation tokens that Workers mint.
 
 #### `leapmux admin delegation-token list`
 
-List the delegation tokens that workers minted.
+List the delegation tokens that Workers minted.
 
 _Aliases: `ls`._
 

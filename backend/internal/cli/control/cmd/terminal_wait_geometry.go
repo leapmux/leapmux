@@ -92,7 +92,7 @@ func (e *screenEmulator) replayScreenTimeline(data *leapmuxv1.TerminalData, obse
 	remaining := data.GetData()
 	if base.GetEpoch() == "" || base.GetRevision() == 0 || base.GetOffset() < 0 || base.GetOffset() > start ||
 		start < 0 || end < start || end-start != int64(len(remaining)) {
-		return cli.Newf(cli.CodeInternal, "the worker returned an invalid screen timeline for terminal %s", e.id)
+		return cli.Newf(cli.CodeInternal, "the Worker returned an invalid screen timeline for terminal %s", e.id)
 	}
 	from := terminalScreenPosition{epoch: base.GetEpoch(), offset: start, revision: base.GetRevision()}
 	replacement := data.GetIsSnapshot()
@@ -116,10 +116,10 @@ func (e *screenEmulator) replayScreenTimeline(data *leapmuxv1.TerminalData, obse
 	for _, change := range timeline.GetChanges() {
 		offset := change.GetOffset()
 		if offset < e.position.offset || offset > end {
-			return cli.Newf(cli.CodeInternal, "the worker returned a resize outside the screen timeline for terminal %s", e.id)
+			return cli.Newf(cli.CodeInternal, "the Worker returned a resize outside the screen timeline for terminal %s", e.id)
 		}
 		length := int(offset - e.position.offset)
-		if err := e.write(remaining[:length]); err != nil {
+		if err := e.writeFrom(e.position.offset, remaining[:length]); err != nil {
 			return err
 		}
 		remaining = remaining[length:]
@@ -130,7 +130,7 @@ func (e *screenEmulator) replayScreenTimeline(data *leapmuxv1.TerminalData, obse
 				return err
 			}
 		}
-		if err := e.applyScreenGeometry(change, !replacement); err != nil {
+		if err := e.applyScreenGeometry(change, !replacement || e.run != nil); err != nil {
 			return err
 		}
 		if !replacement && observe != nil {
@@ -141,14 +141,16 @@ func (e *screenEmulator) replayScreenTimeline(data *leapmuxv1.TerminalData, obse
 		}
 	}
 	if len(remaining) > 0 {
-		if err := e.write(remaining); err != nil {
+		if err := e.writeFrom(e.position.offset, remaining); err != nil {
 			return err
 		}
 		observedTail = false
 	}
 	e.position.offset = end
 	if replacement {
-		if e.boundary != nil {
+		// The watch of a command line starts where the command line does, which
+		// can be inside these bytes. runOutput.begin sets that boundary.
+		if e.boundary != nil && e.run == nil {
 			e.boundary.followInitialViewport(e.term)
 		}
 		observedTail = false
@@ -253,7 +255,7 @@ func (b *screenBoundary) resize(term *xterm.Terminal, id string, cols, rows int)
 }
 
 func screenHistoryUnavailableError(id string) error {
-	return cli.Newf(cli.CodeUnavailable, "the worker could not supply enough screen history to render terminal %s", id)
+	return cli.Newf(cli.CodeUnavailable, "the Worker could not supply enough screen history to render terminal %s", id)
 }
 
 func (e *screenEmulator) screenHistoryUnavailable() error {
@@ -270,10 +272,10 @@ func (e *screenEmulator) consumeScreenOutput(data *leapmuxv1.TerminalData, obser
 	}
 	e.position = next
 	var err error
-	if data.GetIsSnapshot() {
-		err = e.reset(data.GetData())
+	if output := data.GetData(); data.GetIsSnapshot() {
+		err = e.replaceScreen(output, data.GetEndOffset())
 	} else {
-		err = e.write(data.GetData())
+		err = e.writeFrom(data.GetEndOffset()-int64(len(output)), output)
 	}
 	if err != nil {
 		return err

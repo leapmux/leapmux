@@ -2,7 +2,7 @@
 title: "Browser Tabs"
 description: "Open a live web page beside your agents, use it yourself or watch an agent use it, ask about an element on the page, and sign in when an agent needs it."
 type: docs
-weight: 8
+weight: 9
 ---
 
 A **browser tab** shows a live web page beside your agents. You and your agents share the page: one side controls it, and the other side watches. The browser runs on the machine of your agent, so `localhost` is that machine. The dev server of an agent opens without a tunnel, also on a remote machine.
@@ -16,7 +16,7 @@ Type only a port, such as `5173`, in the address field of a browser tab and pres
 {{< /tip-of-the-day >}}
 
 1. Select the tab of the agent whose page you want to see. The new browser tab uses the same machine and the same folder.
-2. Click **New browser** (a globe) in the [tab bar](/docs/workspace/tabs/#open-a-tab), or press `⇧⌘B` / `Ctrl+Shift+B`.
+2. Click **New Browser** (a globe) in the [tab bar](/docs/workspace/open-a-tab/), or press `⇧⌘B` / `Ctrl+Shift+B`.
 3. Enter an address in **URL**, such as `localhost:5173`.
 4. Click **Open**.
 
@@ -33,10 +33,10 @@ The address can be a port, a host, or a complete URL. Without `http://` or `http
 While you control the tab, the page takes your clicks and keys, and copy and paste use your own clipboard.
 
 - **Several pages:** One browser tab holds up to 16 pages. A link that opens a new window adds a page. Switch between the pages in the **Pages** menu, which shows the current page, such as `p1`.
-- **Test a phone layout:** Open **Viewport size** and choose **390 × 844**. **Fit to pane** makes the page follow the size of the tile again.
+- **Test a phone layout:** Open **Viewport Size** and choose **390 × 844**. **Fit to Pane** makes the page follow the size of the tile again.
 - **Two accounts at once:** Each browser tab has its own cookies. Sign in with a different account in each tab.
 - **Files:** When the page asks for a file, choose one **From this device** or **From Artifacts**. You can give at most 8 files and 15 MiB at a time.
-- **On a phone:** Tap a text field to type. If the keyboard does not open, tap **Show Keyboard**. The page has no pinch zoom. **Select element**, **Activity**, and **Record** are in the **More** (`⋯`) menu.
+- **On a phone:** Tap a text field to type. If the keyboard does not open, tap **Show Keyboard**. The page has no pinch zoom. **Select Element**, **Activity**, and **Record** are in the **More** (`⋯`) menu.
 
 ## Take control and hand it back
 
@@ -69,7 +69,7 @@ Press [[cmd:browser.selectElement]] in a browser tab, click an element, and send
 
 Point at a part of the page instead of describing it. [Point at a Page Element to Fix It](/docs/guides/fix-a-page-element/) shows a complete example.
 
-1. Click **Select element** (a crosshair) in the toolbar, or press `⇧⌘E` / `Ctrl+Shift+E`. If an agent controls the tab, LeapMux takes control for you and gives it back after your click.
+1. Click **Select Element** (a crosshair) in the toolbar, or press `⇧⌘E` / `Ctrl+Shift+E`. If an agent controls the tab, LeapMux takes control for you and gives it back after your click.
 2. Click the element on the page. On a touch screen, tap the element, then tap **Use This Element**. Press `Esc` to cancel.
 3. Write your question or your request in the **Element** box, and choose the agent in **To:**.
 4. Click **Send**. The tab of the agent opens. While the agent works, two other buttons replace **Send**: **Queue** sends the element after the current turn, and **Steer** adds it to the current turn.
@@ -79,16 +79,7 @@ Point at a part of the page instead of describing it. [Point at a Page Element t
 
 The agent also receives the address of the page, the styles and the HTML of the element, and recent errors. It receives the picture only when it accepts images.
 
-### When the source line appears
-
-LeapMux reads the source file and line from the development build of the page:
-
-- **React and Svelte:** No setup is necessary.
-- **Vue:** LeapMux shows the file. To get the line too, add `vite-plugin-vue-inspector`.
-- **Solid:** Add `solid-devtools`.
-- **Any other page:** Put an attribute such as `data-source-loc="src/SaveBar.tsx:8"` on the element, or on an element around it.
-
-The file must be in the folder of the browser tab, and not in `node_modules`. The sign `≈` before the file means that the line can be out of date.
+The source line needs a development build of the page, and some frameworks need a plug-in. See [When the source line appears](/docs/guides/fix-a-page-element/#when-the-source-line-appears).
 
 ## Sign in for an agent
 
@@ -99,7 +90,7 @@ Tell an agent to hand you the browser when a page needs a sign-in. You sign in, 
 An agent can ask you to do a step that it cannot do, such as a sign-in or a CAPTCHA.
 
 {{< callout type="warning" >}}
-**An agent can read the password that you send.** LeapMux hides the text in password fields and the cookie and authorization headers. It does not hide the data that a request sends, and your sign-in request holds your password. An agent can read it, also while you control the tab. After you hand the tab back, the agent uses the site as you. Sign in only with an account that you trust the agent with, such as a test account.
+**An agent can read the password that you send.** LeapMux hides passwords only in some places, such as the text in a password field. It does not hide the data that a request sends, and your sign-in request often holds your password. An agent can read it, also while you control the tab. After you hand the tab back, the agent uses the site as you, and it can read your session. Sign in only with an account that you trust the agent with, such as a test account.
 {{< /callout >}}
 
 1. LeapMux notifies you that the agent asks you to take over a browser tab. Open the tab. The line above the page shows the request of the agent.
@@ -121,15 +112,15 @@ When you close the browser tab, LeapMux deletes its recordings and downloads. Ar
 
 ### Watch in a separate window
 
-When the browser runs on your own Mac, click **Open in window** in the toolbar to see the page in a window of its own. While an agent controls the tab, the window ignores your input. To hide the window, click **Hide window**. Do not close the window itself, because the page then loads again. Linux and Windows do not have this window.
+When the browser runs on your own Mac, click **Open in Window** in the toolbar to see the page in a window of its own. While an agent controls the tab, the window ignores your input. To hide the window, click **Hide Window**. Do not close the window itself, because the page then loads again. Linux and Windows do not have this window.
 
 ## Open the page in your own browser
 
 {{< tip-of-the-day >}}
-In LeapMux Desktop, choose More → Open in system browser to open the page of a remote dev server in your own browser.
+In LeapMux Desktop, choose More → Open in System Browser to open the page of a remote dev server in your own browser.
 {{< /tip-of-the-day >}}
 
-In LeapMux Desktop, choose **More** (`⋯`) → **Open in system browser**. The web app does not have this item.
+In LeapMux Desktop, choose **More** (`⋯`) → **Open in System Browser**. The web app does not have this item.
 
 For the `localhost` page of a remote machine, LeapMux Desktop opens a [tunnel](/docs/machines/tunnels/) first. The tunnel stays open until you delete it. When the port of the page is in use on your computer, the tunnel uses another port, and LeapMux tells you which one. A sign-in that expects the first port can then fail.
 
@@ -163,8 +154,8 @@ When you open the tab again, or click **Start Again** in it, LeapMux loads the l
 ## If something goes wrong
 
 - **“This Worker cannot run a browser”:** The tab shows the reason. When one command solves the problem, the tab shows that command too. Run it on the machine of the browser, then click **Check Again**. See [Browser Support on a Worker](/docs/self-hosting/worker-browser/).
-- **The picture of the page does not change any more:** Choose **More** (`⋯`) → **Reload session** to connect the tab to the browser again.
-- **The page crashed:** LeapMux opens the page again. If it crashes again before it loads, open a new page with **Pages** → **New page**.
+- **The picture of the page does not change any more:** Choose **More** (`⋯`) → **Reload Session** to connect the tab to the browser again.
+- **The page crashed:** LeapMux opens the page again. If it crashes again before it loads, open a new page with **Pages** → **New Page**.
 - **“at most 16 browser tabs run at once on this Worker”:** Close browser tabs that you do not need. A tab whose browser stopped also counts until you close it.
 - **The address field and the buttons are disabled:** An agent controls the tab. Click **Take Control**. In an archived workspace, unarchive the workspace first.
 

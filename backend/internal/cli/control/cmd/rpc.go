@@ -95,11 +95,11 @@ does not run here. "leapmux events" prints the events of agents and
 terminals, and "leapmux agent messages --follow" prints the messages
 of an agent.
 
-Inside a LeapMux tab, the socket of the tab relays these hub procedures
+Inside a LeapMux tab, the socket of the tab relays these Hub procedures
 alone:
 ` + strings.Join(relayed, "\n") + `
 
-Pass --hub <url> to call another hub procedure with your own login.`
+Pass --hub <url> to call another Hub procedure with your own login.`
 }
 
 // rpcProcedure is one procedure that `rpc` calls.
@@ -146,7 +146,7 @@ func lookupProcedure(input string) (rpcProcedure, error) {
 	p := rpcProcedure{path: path, host: declared.Host}
 	if p.host != leapmuxv1.ServiceHost_SERVICE_HOST_HUB && p.host != leapmuxv1.ServiceHost_SERVICE_HOST_WORKER {
 		return rpcProcedure{}, cli.Usagef("%s belongs to the socket of a LeapMux tab, which carries the calls of the CLI, so the CLI does not call it", p.name()).
-			WithHint("call a procedure of a hub service or of a Worker service")
+			WithHint("call a procedure of a Hub service or of a Worker service")
 	}
 	md, err := methodDescriptor(path)
 	if err != nil {
@@ -302,10 +302,10 @@ func rpcRequest(inv *cli.Invocation, p rpcProcedure) (proto.Message, error) {
 func validateRPCWorkerTarget(inv *cli.Invocation, p rpcProcedure) error {
 	if p.host == leapmuxv1.ServiceHost_SERVICE_HOST_HUB {
 		if inv.Changed(workerFlag) {
-			return cli.Usagef("%s runs on the hub, so it takes no --worker", p.name())
+			return cli.Usagef("%s runs on the Hub, so it takes no --worker", p.name())
 		}
 		if _, sshChanged := explicitSsh(inv.Command); sshChanged {
-			return cli.Usagef("%s runs on the hub, so it takes no --ssh", p.name())
+			return cli.Usagef("%s runs on the Hub, so it takes no --ssh", p.name())
 		}
 		return nil
 	}
@@ -364,7 +364,7 @@ func callHubProcedure(ctx context.Context, p control.Peer, proc rpcProcedure, in
 	switch c := p.(type) {
 	case *control.WorkerIPCClient:
 		if _, relayed := hubrpc.Registry[proc.path]; !relayed {
-			return cli.Usagef("the socket of this LeapMux tab does not relay %s to the hub", proc.name()).
+			return cli.Usagef("the socket of this LeapMux tab does not relay %s to the Hub", proc.name()).
 				WithHint(`pass --hub <url> to call it with your own login; "leapmux rpc --help" lists the procedures that the socket relays`)
 		}
 		return withHubVersion(ctx, c, hubCallLocalIPC(ctx, c, proc.path, in, out))

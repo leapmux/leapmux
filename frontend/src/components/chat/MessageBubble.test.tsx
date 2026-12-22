@@ -656,7 +656,7 @@ describe('unsupported_provider rendering', () => {
     // agentProviderLabel supplies Unknown for the zero provider enum. The banner includes that
     // label and the numeric value.
 
-    expect(bubble).toHaveTextContent('Unsupported agent provider: Unknown (0)')
+    expect(bubble).toHaveTextContent('it does not know the agent: Unknown (0)')
     expect(bubble).not.toHaveTextContent('Turn ended (1.1s)')
     const banner = bubble.firstElementChild as HTMLElement
     expect(banner.style.color).toBe('var(--danger-text)')

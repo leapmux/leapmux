@@ -180,7 +180,7 @@ export const ElevationStatus: Component = () => {
             </div>
             <button type="button" class="small outline" onClick={end} disabled={busy()} data-testid="elevation-drop">
               {busy()
-                ? 'Ending...'
+                ? 'Ending…'
                 : 'End Now'}
             </button>
           </div>

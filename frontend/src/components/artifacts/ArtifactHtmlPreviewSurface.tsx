@@ -215,7 +215,7 @@ export function ArtifactHtmlPreviewSurface(props: HtmlPreviewProps) {
       disposeProjection()
       batch(() => {
         resetDiagnostics([
-          { reason: 'The isolated preview is unavailable on this surface.' },
+          { reason: 'The isolated preview is unavailable here.' },
         ])
         setPhase('stopped')
       })

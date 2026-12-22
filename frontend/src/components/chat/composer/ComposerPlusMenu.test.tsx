@@ -283,7 +283,7 @@ describe('ComposerPlusMenu structure freeze', () => {
    *
    * A push that flips `isWorktree` on a key that already carries a branch --
    * `stampBranchOnTabs` upserts a branch without one, and the git view defaults
-   * it to false -- would otherwise rename "Delete branch..." to "Delete
+   * it to false -- would otherwise rename "Delete Branch..." to "Delete
    * worktree..." under a pointer already aimed at it. The user then clicks an
    * action that removes a whole directory after reading one that does not,
    * which is the same hazard as a row sliding into that place.
@@ -666,19 +666,19 @@ describe('ComposerPlusMenu', () => {
     expect(screen.getByTestId('composer-bypass-permissions')).toBeDisabled()
   })
 
-  it.each([true, false])('checks Send and steer as the preference states (%s)', (steerOnSend) => {
+  it.each([true, false])('checks Send and Steer as the preference states (%s)', (steerOnSend) => {
     renderMenu({ steerOnSend })
 
-    const item = screen.getByRole('menuitemcheckbox', { name: 'Send and steer', hidden: true })
+    const item = screen.getByRole('menuitemcheckbox', { name: 'Send and Steer', hidden: true })
     expect(item).toHaveAttribute('aria-checked', String(steerOnSend))
   })
 
   // A send-key preference, like "Send with ⌘↩", so a composer that takes no
   // input still lets the user change it.
-  it('toggles Send and steer, also on a disabled composer', async () => {
+  it('toggles Send and Steer, also on a disabled composer', async () => {
     const { onToggleSteerOnSend } = renderMenu({ disabledReason: 'This subagent doesn\'t accept messages.' })
 
-    await fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Send and steer', hidden: true }))
+    await fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'Send and Steer', hidden: true }))
     expect(onToggleSteerOnSend).toHaveBeenCalledOnce()
   })
 
@@ -687,7 +687,7 @@ describe('ComposerPlusMenu', () => {
 
     const attach = screen.getByTestId('composer-attach-file')
     expect(attach).toBeDisabled()
-    expect(reasonOf(attach)).toBe('Attach is unavailable during a control request')
+    expect(reasonOf(attach)).toBe('Answer the agent before you attach a file.')
   })
 
   it('keeps settings live when only attachments are unavailable', async () => {
@@ -696,10 +696,10 @@ describe('ComposerPlusMenu', () => {
         group('model', 'Model', 10, ['opus', 'sonnet']),
       ],
       canAttach: false,
-      attachmentDisabledReason: 'Queueing input...',
+      attachmentDisabledReason: 'Queueing input…',
     })
 
-    expect(reasonOf(screen.getByTestId('composer-attach-file'))).toBe('Queueing input...')
+    expect(reasonOf(screen.getByTestId('composer-attach-file'))).toBe('Queueing input…')
     await fireEvent.click(screen.getByTestId('model-sonnet'))
     expect(onSettingChange).toHaveBeenCalled()
   })
@@ -754,7 +754,7 @@ describe('ComposerPlusMenu', () => {
     // They are local display preferences, not agent settings.
     const { onToggleStatusBar } = renderMenu({ disabledReason: 'This subagent doesn\'t accept messages.' })
 
-    await fireEvent.click(screen.getByRole('menuitemcheckbox', { name: /Show status bar/, hidden: true }))
+    await fireEvent.click(screen.getByRole('menuitemcheckbox', { name: /Show Status Bar/, hidden: true }))
     expect(onToggleStatusBar).toHaveBeenCalledTimes(1)
   })
 
@@ -945,7 +945,7 @@ describe('ComposerPlusMenu', () => {
   it('reports each toggle state through aria-checked', () => {
     renderMenu()
 
-    expect(screen.getByRole('menuitemcheckbox', { name: /Show status bar/, hidden: true }))
+    expect(screen.getByRole('menuitemcheckbox', { name: /Show Status Bar/, hidden: true }))
       .toHaveAttribute('aria-checked', 'true')
   })
 

@@ -375,8 +375,8 @@ func addLinkedWorktree(t *testing.T, repo, branch string) string {
 	return dir
 }
 
-// addUnmergedWorktree adds a linked worktree on branch with one commit that
-// the HEAD of repo lacks, and no upstream.
+// addUnmergedWorktree adds a linked worktree on branch with one commit that no
+// other ref holds, and no upstream.
 func addUnmergedWorktree(t *testing.T, repo, branch string) string {
 	t.Helper()
 	dir := addLinkedWorktree(t, repo, branch)
@@ -384,8 +384,8 @@ func addUnmergedWorktree(t *testing.T, repo, branch string) string {
 	return dir
 }
 
-// addPushedWorktree adds a linked worktree on branch with one commit that the
-// HEAD of repo lacks, pushed to a bare remote with an upstream. It returns
+// addPushedWorktree adds a linked worktree on branch with one commit that no
+// other local branch holds, pushed to a bare remote with an upstream. It returns
 // the worktree, the bare remote, and the pushed commit.
 func addPushedWorktree(t *testing.T, repo, branch string) (dir, remote, pushed string) {
 	t.Helper()
@@ -413,13 +413,11 @@ func removedWorktreeResponse(t *testing.T, w *testResponseWriter) *leapmuxv1.Rem
 	return &response
 }
 
-// assertUnmergedRefusal asserts the refusal of 4.3 for branch and target, and
-// that the Worker changed nothing.
-func assertUnmergedRefusal(t *testing.T, w *testResponseWriter, repo, dir, branch, target string) {
+// assertUnmergedRefusal asserts the refusal of a removal that loses the one
+// unique commit of branch, and that the Worker changed nothing.
+func assertUnmergedRefusal(t *testing.T, w *testResponseWriter, repo, dir, branch string) {
 	t.Helper()
-	require.Len(t, w.errors, 1, "responses: %d", len(w.responses))
-	assert.Equal(t, int32(codes.FailedPrecondition), w.errors[0].code)
-	assert.Equal(t, `the branch "`+branch+`" has commits that are not merged into `+target+`. Keep the branch, or force the removal to delete it`, w.errors[0].message)
+	assertForceRequired(t, w, `force deletion is required: Branch "`+branch+`" has 1 commit that no other branch, tag, or remote holds. Pass --force to remove it anyway, or --keep-branch to keep the branch`)
 	assert.DirExists(t, dir)
 	assert.True(t, localBranchExists(t, repo, branch))
 }
@@ -432,7 +430,7 @@ func TestRemoveGitWorktreeRefusesAnUnmergedBranch(t *testing.T) {
 
 	w := dispatchRemoveGitWorktree(d, &leapmuxv1.RemoveGitWorktreeRequest{Path: dir})
 
-	assertUnmergedRefusal(t, w, repo, dir, "feat-unmerged", "HEAD")
+	assertUnmergedRefusal(t, w, repo, dir, "feat-unmerged")
 }
 
 func TestRemoveGitWorktreeDeletesAMergedBranch(t *testing.T) {
@@ -440,12 +438,13 @@ func TestRemoveGitWorktreeDeletesAMergedBranch(t *testing.T) {
 	_, d, _ := setupTestService(t)
 	repo := testutil.NewGitRepo(t)
 	dir := addLinkedWorktree(t, repo, "feat-merged")
+	tip := headCommitOf(t, dir)
 
 	response := removedWorktreeResponse(t, dispatchRemoveGitWorktree(d, &leapmuxv1.RemoveGitWorktreeRequest{Path: dir}))
 
 	assert.NoDirExists(t, dir)
 	assert.False(t, localBranchExists(t, repo, "feat-merged"))
-	assert.True(t, proto.Equal(&leapmuxv1.WorktreeBranchCleanup{BranchName: "feat-merged"}, response.GetBranchCleanup()), "branch cleanup %v", response.GetBranchCleanup())
+	assert.True(t, proto.Equal(&leapmuxv1.WorktreeBranchCleanup{BranchName: "feat-merged", DeletedCommit: tip}, response.GetBranchCleanup()), "branch cleanup %v", response.GetBranchCleanup())
 }
 
 func TestRemoveGitWorktreeDeletesAPushedBranch(t *testing.T) {
@@ -468,40 +467,44 @@ func TestRemoveGitWorktreeForceDeletesAnUnmergedBranch(t *testing.T) {
 	_, d, _ := setupTestService(t)
 	repo := testutil.NewGitRepo(t)
 	dir := addUnmergedWorktree(t, repo, "feat-forced")
+	tip := headCommitOf(t, dir)
 
 	response := removedWorktreeResponse(t, dispatchRemoveGitWorktree(d, &leapmuxv1.RemoveGitWorktreeRequest{Path: dir, Force: true}))
 
 	assert.NoDirExists(t, dir)
 	assert.False(t, localBranchExists(t, repo, "feat-forced"))
-	assert.True(t, proto.Equal(&leapmuxv1.WorktreeBranchCleanup{BranchName: "feat-forced"}, response.GetBranchCleanup()), "branch cleanup %v", response.GetBranchCleanup())
+	assert.True(t, proto.Equal(&leapmuxv1.WorktreeBranchCleanup{BranchName: "feat-forced", DeletedCommit: tip}, response.GetBranchCleanup()), "branch cleanup %v", response.GetBranchCleanup())
 }
 
 func TestRemoveGitWorktreeRefusesABranchAheadOfItsUpstream(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		name string
-		// mergedIntoHead also merges the unpushed commit into the HEAD of the
-		// main worktree, so only the upstream lacks it.
-		mergedIntoHead bool
-	}{
-		{name: "ahead of its upstream"},
-		{name: "merged into HEAD but not pushed", mergedIntoHead: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			_, d, _ := setupTestService(t)
-			repo := testutil.NewGitRepo(t)
-			dir, _, _ := addPushedWorktree(t, repo, "feat-ahead")
-			run(t, dir, "git", "commit", "--allow-empty", "-m", "unpushed work")
-			if tc.mergedIntoHead {
-				run(t, repo, "git", "merge", "--ff-only", "feat-ahead")
-			}
+	_, d, _ := setupTestService(t)
+	repo := testutil.NewGitRepo(t)
+	dir, _, _ := addPushedWorktree(t, repo, "feat-ahead")
+	run(t, dir, "git", "commit", "--allow-empty", "-m", "unpushed work")
 
-			w := dispatchRemoveGitWorktree(d, &leapmuxv1.RemoveGitWorktreeRequest{Path: dir})
+	w := dispatchRemoveGitWorktree(d, &leapmuxv1.RemoveGitWorktreeRequest{Path: dir})
 
-			assertUnmergedRefusal(t, w, repo, dir, "feat-ahead", "origin/feat-ahead")
-		})
-	}
+	assertUnmergedRefusal(t, w, repo, dir, "feat-ahead")
+}
+
+// Another local branch holds the unpushed commit, so the removal loses nothing,
+// although the upstream of the branch lacks the commit.
+func TestRemoveGitWorktreeDeletesABranchThatIsMergedButNotPushed(t *testing.T) {
+	t.Parallel()
+	_, d, _ := setupTestService(t)
+	repo := testutil.NewGitRepo(t)
+	dir, _, _ := addPushedWorktree(t, repo, "feat-merged-locally")
+	run(t, dir, "git", "commit", "--allow-empty", "-m", "unpushed work")
+	run(t, repo, "git", "merge", "--ff-only", "feat-merged-locally")
+	tip := headCommitOf(t, dir)
+
+	response := removedWorktreeResponse(t, dispatchRemoveGitWorktree(d, &leapmuxv1.RemoveGitWorktreeRequest{Path: dir}))
+
+	assert.NoDirExists(t, dir)
+	assert.False(t, localBranchExists(t, repo, "feat-merged-locally"))
+	assert.Equal(t, tip, response.GetBranchCleanup().GetDeletedCommit())
+	assert.Equal(t, tip, headCommitOf(t, repo), "main holds the commit")
 }
 
 func TestRemoveGitWorktreeRefusesWhenHeadIsUnborn(t *testing.T) {
@@ -513,7 +516,7 @@ func TestRemoveGitWorktreeRefusesWhenHeadIsUnborn(t *testing.T) {
 
 	w := dispatchRemoveGitWorktree(d, &leapmuxv1.RemoveGitWorktreeRequest{Path: dir})
 
-	assertUnmergedRefusal(t, w, repo, dir, "feat-unborn-head", "HEAD")
+	assertUnmergedRefusal(t, w, repo, dir, "feat-unborn-head")
 }
 
 func TestRemoveGitWorktreeKeepsTheBranch(t *testing.T) {

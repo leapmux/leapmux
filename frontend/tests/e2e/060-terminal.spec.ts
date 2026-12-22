@@ -29,7 +29,7 @@ test.describe('Terminal', () => {
       'Quake terminal animation',
       'Terminal renderer',
     ])
-    await dialog.getByRole('radio', { name: 'Canvas', exact: true }).click()
+    await dialog.getByRole('radio', { name: 'DOM', exact: true }).click()
     await dialog.getByLabel('Close').click()
 
     const launcher = await openTerminalLauncher(page)

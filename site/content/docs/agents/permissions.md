@@ -13,7 +13,7 @@ A worktree separates files. It is not a sandbox. An agent runs with your operati
 
 ## What a new agent can do
 
-A new agent starts in one of these modes, unless you choose another one. LeapMux never selects **Bypass permissions** by itself. Two agents still work without asking: Pi always, and OpenCode until you give it rules that ask.
+A new agent starts in one of these modes, unless you choose another one. LeapMux never selects **Bypass permissions** by itself. Two agents still work without asking: Pi always, and OpenCode until you set **Permissions** to **Ask Before Changes** or write rules that ask.
 
 {{< agent-start-modes >}}
 
@@ -44,7 +44,7 @@ Each agent has its own names for its modes. LeapMux adds two shortcuts with the 
 
 ### Change the mode
 
-- **Before the start:** select the mode below the message box of the launcher. If you see no mode there, open **More agent options** (**…**). This menu also holds **Smart permissions** and **Bypass permissions**.
+- **Before the start:** select the mode below the message box of the launcher. If you see no mode there, open **More Agent Options** (**…**). This menu also holds **Smart permissions** and **Bypass permissions**.
 - **During a session:** select the mode in the status bar below the composer, or open the **+** menu.
 - **Plan mode:** select it like the other modes, or press `Shift+Tab` in the composer. The key does not work for Qoder CLI, Hermes, and Pi. For Hermes, type `/plan` and the task. Pi needs an [extension](/agents/pi/) for its `/plan` command.
 
@@ -58,7 +58,7 @@ To leave **Bypass permissions**, change the setting that decides when the agent 
 Type a reason into the composer before you deny an approval prompt, and the agent reads why.
 {{< /tip-of-the-day >}}
 
-The prompt **Permission Required** appears above the composer, with the command or the change that the agent wants to make. The agent waits for you.
+The prompt **Permission required** appears above the composer, with the command or the change that the agent wants to make. The agent waits for you.
 
 - To allow the action, click **Allow**. If the prompt offers **Once**, **Session**, or a longer time, select first how long your approval holds. The agent can save a longer approval as a rule in its own configuration.
 - To refuse the action, click **Deny**. The agent continues without it.
@@ -82,22 +82,22 @@ Some questions do not stop the agent. A line above the composer then says that t
 
 ## Approve a plan
 
-In Plan mode, the agent writes a plan and asks for your approval with **Plan Ready for Review**.
+In Plan mode, the agent writes a plan and asks for your approval with **Plan ready for review**.
 
 1. Read the plan in the chat.
 2. Select the permissions beside the buttons. They apply to the work after your approval:
    - **Smart** is already selected when the agent offers it. The session then continues with **Smart permissions**.
    - **Bypass** runs everything without a question.
-   - The minus sign (**Unchanged**) selects the mode that the agent uses after a plan. For Claude Code and Qoder CLI, this is **Accept Edits**, which changes files without a question.
+   - The minus sign (**Unchanged**) selects the mode that the agent uses after a plan. For Claude Code and Qoder CLI, this is **Accept Edits**, which changes files without a question. Codex and GitHub Copilot keep the permissions that they have now, also when these are **Bypass permissions**.
    - Grok Build, DeepSeek Harness, and Pi show no such choice. They continue with the permissions that they have now.
-3. To start the work with an empty context that holds only the plan, turn on **Clear Context**. The number beside it shows how full the context is now.
+3. To start the work with an empty context that holds only the plan, turn on **Clear Context**. The number beside it shows how full the context is now. Leave it off for GitHub Copilot: its new session does not get the plan, and it is still in Plan mode.
 4. Click **Approve**. To change the plan, type what is wrong into the composer, and click **Send Feedback**. **Reject** refuses the plan without a reason. In both cases, the agent stays in Plan mode.
 
 OpenCode, Command Code, and Hermes write a plan and do not ask for approval. In OpenCode and Command Code, change the mode yourself to start the work.
 
 ## Give an agent a password or a key
 
-Some agents can ask for a secret, such as the `sudo` password that Hermes needs for a command. The field hides the value until you click **Show value**.
+Some agents can ask for a secret, such as the `sudo` password that Hermes needs for a command. The field hides the value until you click **Show Value**.
 
 - Your browser keeps the value only until you send it or reload the page.
 - LeapMux sends the value to the agent once and does not store it. The chat shows **Secret sent**.

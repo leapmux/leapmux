@@ -12,7 +12,7 @@ export type SelectionAction = 'quote' | 'copy' | 'paste'
 export const selectionActions = [
   { action: 'quote', icon: Quote, label: 'Quote' },
   { action: 'copy', icon: Copy, label: 'Copy' },
-  { action: 'paste', icon: ClipboardPaste, label: 'Paste into chat' },
+  { action: 'paste', icon: ClipboardPaste, label: 'Paste into Chat' },
 ] as const
 
 export function SelectionActions(props: {

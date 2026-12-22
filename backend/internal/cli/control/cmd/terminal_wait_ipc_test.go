@@ -28,6 +28,10 @@ type watchedTerminalWorker struct {
 	// answers every read after it.
 	records []*leapmuxv1.TerminalInfo
 	reads   int
+	// inputOffset is the screen offset that SendInput returns. When it is nil,
+	// SendInput returns the offset of the last read, as a Worker does whose
+	// terminal printed nothing in between.
+	inputOffset *int64
 	// watches holds the request of each watch, in order.
 	watches []*leapmuxv1.WatchEventsRequest
 	// streams holds the frames that each open watch still has to send.
@@ -68,7 +72,13 @@ func (w *watchedTerminalWorker) DispatchWith(ctx context.Context, _ channel.Call
 		w.mu.Unlock()
 		writeProtoResponse(rw, &leapmuxv1.ListTerminalsResponse{Terminals: []*leapmuxv1.TerminalInfo{record}})
 	case leapmuxv1connect.WorkerTerminalServiceSendInputProcedure:
-		writeProtoResponse(rw, &leapmuxv1.SendInputResponse{})
+		w.mu.Lock()
+		offset := w.records[min(max(w.reads-1, 0), len(w.records)-1)].GetScreenEndOffset()
+		if w.inputOffset != nil {
+			offset = *w.inputOffset
+		}
+		w.mu.Unlock()
+		writeProtoResponse(rw, &leapmuxv1.SendInputResponse{ScreenOffset: offset})
 	case leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure:
 		var in leapmuxv1.WatchEventsRequest
 		if err := proto.Unmarshal(req.GetPayload(), &in); err != nil {

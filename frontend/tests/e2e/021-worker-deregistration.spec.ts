@@ -103,7 +103,7 @@ test.describe('Worker Deregistration', () => {
     // Warning about termination should be visible
     const warning = page.getByTestId('deregister-warning')
     await expect(warning).toBeVisible()
-    await expect(warning).toContainText('terminate')
+    await expect(warning).toContainText('This stops every agent and terminal on this Worker.')
 
     // Cancel for now
     await page.getByTestId('deregister-cancel').click()
@@ -265,7 +265,7 @@ test.describe('Worker Status Indicator', () => {
 
     test('keeps the offline action visible and opens its menu on long press', async ({ page, authenticatedWorkspace, separateHubWorker }, testInfo) => {
       void authenticatedWorkspace
-      await page.getByRole('button', { name: 'Toggle workspaces' }).click()
+      await page.getByRole('button', { name: 'Toggle Workspaces' }).click()
       const section = sidebarSectionHeader(page, 'workers')
       await expandSidebarSection(section)
       const row = section.locator(`[data-worker-id="${cssAttributeValue(separateHubWorker.workerId)}"]:visible`)

@@ -239,7 +239,7 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
       if (!isScopeLive(capturedScope) || seq !== workersApplySeq)
         return null
       // Keep the last successful list and its presence history.
-      const message = formatErrorMessage(err, 'Failed to load workers')
+      const message = formatErrorMessage(err, 'Failed to load Workers')
       setWorkersError(message)
       setWorkersLoaded(true)
       log.warn('Failed to list the workers; keeping the last list', err)
@@ -627,8 +627,8 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
       }))
       if (failures.length > 0 && isCurrent()) {
         showWarnToast(
-          'Renamed worker, but some SSH gateway copies did not update',
-          formatErrorMessage(failures[0], 'Could not update all linked SSH gateway entries.'),
+          'Renamed the Worker, but some SSH gateways still show the old name',
+          formatErrorMessage(failures[0], 'Could not update the name on every SSH gateway.'),
         )
       }
     }
@@ -673,7 +673,7 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
     }
     catch (err) {
       if (isCurrent())
-        showWarnToast('Failed to rename worker', formatErrorMessage(err, 'Could not rename worker.'))
+        showWarnToast('Failed to rename the Worker', formatErrorMessage(err, 'Could not rename the Worker.'))
     }
   }
 
@@ -772,7 +772,7 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
       <Show when={removeSshTarget()} keyed>
         {entry => (
           <ConfirmDialog
-            title="Remove SSH host"
+            title="Remove SSH Host"
             danger
             busy={removeBusy()}
             confirmLabel="Remove Host"

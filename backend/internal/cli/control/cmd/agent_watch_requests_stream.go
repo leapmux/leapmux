@@ -27,8 +27,8 @@ const (
 )
 
 var (
-	errControlsStreamEnded      = cli.Newf(cli.CodeUnavailable, "the worker ended the control request stream")
-	errControlsBootstrapTimeout = cli.Newf(cli.CodeUnavailable, "the worker did not finish the control request bootstrap within %s", activityBootstrapTimeout)
+	errControlsStreamEnded      = cli.Newf(cli.CodeUnavailable, "the Worker ended the control request stream")
+	errControlsBootstrapTimeout = cli.Newf(cli.CodeUnavailable, "the Worker did not finish the control request bootstrap within %s", activityBootstrapTimeout)
 )
 
 type controlsStreamOutputKind int

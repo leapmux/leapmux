@@ -78,7 +78,7 @@ export function BrowserPickCard(props: BrowserPickCardProps): JSX.Element {
         </Show>
         <div class={styles.pickActions}>
           <Show when={props.onFocusBrowserTab && props.pick.tabId}>
-            <Tooltip text="Focus Browser tab">
+            <Tooltip text="Focus Browser Tab">
               <button
                 type="button"
                 class={styles.pickActionButton}
@@ -95,7 +95,7 @@ export function BrowserPickCard(props: BrowserPickCardProps): JSX.Element {
             </Tooltip>
           </Show>
           <Show when={props.onSavePickCrop && props.pick.pickId && props.pick.tabId}>
-            <Tooltip text="Save element crop as artifact">
+            <Tooltip text="Save Element Crop as Artifact">
               <button
                 type="button"
                 class={styles.pickActionButton}

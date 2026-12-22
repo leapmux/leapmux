@@ -220,7 +220,7 @@ describe('ChannelManager call', () => {
 
       vi.advanceTimersByTime(15_000)
 
-      await expect(callPromise).rejects.toThrow('timed out after 15s')
+      await expect(callPromise).rejects.toThrow('did not answer within 15 s')
     }
     finally {
       vi.useRealTimers()
@@ -237,7 +237,7 @@ describe('ChannelManager call', () => {
       await Promise.resolve()
 
       vi.advanceTimersByTime(1)
-      await expect(callPromise).rejects.toThrow('timed out after 40s')
+      await expect(callPromise).rejects.toThrow('did not answer within 40 s')
     }
     finally {
       vi.useRealTimers()
@@ -327,7 +327,7 @@ describe('ChannelManager callWorker', () => {
       await vi.waitFor(() => expect(guard).toHaveBeenCalledOnce())
       await h.settle()
       const frame = decodeWireMessage(h.mockWs.sent.at(-1)!)
-      const timed = expect(h.mgr.callWorker('w1', WorkerSystemService.method.ping, {}, { timeoutMs: 1000 })).rejects.toThrow(/timed out/i)
+      const timed = expect(h.mgr.callWorker('w1', WorkerSystemService.method.ping, {}, { timeoutMs: 1000 })).rejects.toThrow(/did not answer/)
       await h.settle()
       await vi.advanceTimersByTimeAsync(90000)
       await timed
@@ -1042,11 +1042,12 @@ describe('ChannelManager late frames', () => {
     try {
       const callPromise = h.mgr.call(channelId, 'SlowMethod', new Uint8Array(), 1_000)
       vi.advanceTimersByTime(1_000)
-      await expect(callPromise).rejects.toThrow('timed out after 1s')
+      await expect(callPromise).rejects.toThrow('did not answer within 1 s')
 
       await h.sendResponseFromWorker(channelId, FIRST_TEST_REQUEST_ID, new Uint8Array([1]))
 
-      expect(capture.messages('warn', 'channel')).toEqual([])
+      // The timeout warns once. The late response adds no warning.
+      expect(capture.messages('warn', 'channel')).toEqual(['inner RPC request timed out'])
       expect(retiredDrops()).toHaveLength(1)
     }
     finally {
@@ -1831,7 +1832,7 @@ describe('ChannelManager reassembly lifetime', () => {
       expect(ch.reassembly.size()).toBe(1)
       expect(ch.reassembly.liveCount()).toBe(1)
 
-      const rejected = expect(callPromise).rejects.toThrow('timed out')
+      const rejected = expect(callPromise).rejects.toThrow('did not answer')
       await vi.advanceTimersByTimeAsync(1_000)
       await rejected
       await h.settle()

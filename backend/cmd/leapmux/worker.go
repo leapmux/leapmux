@@ -21,7 +21,7 @@ func reregistrationAdvice(err error) error {
 		return nil
 	}
 	if errors.Is(err, hub.ErrKeysRefused) || errors.Is(err, config.ErrUnusableRegisteredKeypair) {
-		return fmt.Errorf("%w; to register this worker again, %s", err, reregistrationSteps)
+		return fmt.Errorf("%w; to register this Worker again, %s", err, reregistrationSteps)
 	}
 	return err
 }
@@ -32,7 +32,7 @@ func reregistrationAdvice(err error) error {
 // list as an offline Worker, and keeps its token valid for any copy of the old
 // credentials.json.
 func alreadyRegisteredError(state *config.State) error {
-	return fmt.Errorf("this worker is already registered with %s; start it with `leapmux daemon worker start` or `leapmux daemon worker run`, or, to register it again, %s",
+	return fmt.Errorf("this Worker is already registered with %s; start it with `leapmux daemon worker start` or `leapmux daemon worker run`, or, to register it again, %s",
 		state.HubURL, reregistrationSteps)
 }
 
@@ -41,7 +41,7 @@ func alreadyRegisteredError(state *config.State) error {
 // An absent file is already the desired end state.
 func clearDeletedWorkerState(cfg *config.Config) error {
 	if err := config.ClearRegistration(cfg); err != nil {
-		return fmt.Errorf("clear the worker registration at %s and %s: %w", cfg.StatePath(), cfg.PendingPath(), err)
+		return fmt.Errorf("clear the Worker registration at %s and %s: %w", cfg.StatePath(), cfg.PendingPath(), err)
 	}
 	return nil
 }

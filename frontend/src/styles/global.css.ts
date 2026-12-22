@@ -130,10 +130,10 @@ globalStyle('html, body, #app', {
 //
 // Note: the body's `transform` makes body the containing block for
 // descendant `position: fixed` elements. Native HTML `popover` API
-// consumers (DropdownMenu, Tooltip, GridSizePopover, the toast container)
-// escape via the top layer. The one non-top-layered fixed consumer is
-// `SelectionQuotePopover`, which counter-translates by
-// `calc(-1 * var(--vv-shift, 0px))` to stay viewport-relative.
+// consumers (DropdownMenu, Tooltip, GridSizePopover, SelectionQuotePopover,
+// the toast container) escape via the top layer. A fixed element outside the
+// top layer must counter-translate by `calc(-1 * var(--vv-shift, 0px))` to
+// stay viewport-relative.
 globalStyle('body', {
   position: 'fixed',
   top: 0,

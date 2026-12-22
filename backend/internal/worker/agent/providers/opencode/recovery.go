@@ -90,6 +90,9 @@ func (a *Agent) restoreRunWithModeLocked(ctx context.Context, run *openCodeRun, 
 	if err := run.observeSessionInfo(info); err != nil {
 		return err
 	}
+	if err := a.reconcileRunPermissionsLocked(ctx, run); err != nil {
+		return err
+	}
 	run.mu.Lock()
 	wasActive := run.active || run.compacting
 	run.mu.Unlock()
@@ -259,6 +262,9 @@ func (a *Agent) restoreRunWithModeLocked(ctx context.Context, run *openCodeRun, 
 	compacting := run.compacting && active[run.id]
 	run.mu.Unlock()
 	run.setNativeActivity(active[run.id], compacting)
+	if !compacting {
+		run.endLiveCompaction()
+	}
 	return a.restorePendingControlsLocked(ctx, run)
 }
 func storedOpenCodeCompletion(raw json.RawMessage) agent.MessageCompletion {

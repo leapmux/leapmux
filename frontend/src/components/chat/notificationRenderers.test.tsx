@@ -89,7 +89,7 @@ describe('the notification thread: compaction and context_cleared rendering', ()
 
   it('draws no spinner for an obsolete stored compacting status', async () => {
     const messages = [compactingStatusMsg]
-    expect(await renderedContains(messages, 'Compacting context...')).toBe(false)
+    expect(await renderedContains(messages, 'Compacting context…')).toBe(false)
   })
 
   it('plan_execution renders together with compaction', async () => {

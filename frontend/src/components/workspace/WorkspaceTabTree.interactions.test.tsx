@@ -461,7 +461,7 @@ describe('WorkspaceTabTree interactions', () => {
 
     const group = screen.getByTestId('tab-tree-branch-group')
     const parent = screen.getAllByTestId('tab-tree-leaf')[0]!
-    const toggle = within(parent).getByRole('button', { name: /Child tabs of/ })
+    const toggle = within(parent).getByRole('button', { name: /Child Tabs of/ })
     const currentChild = () => screen.getByRole('group', { name: 'Child' })
     expect(currentChild()).toHaveAttribute('aria-current', 'true')
     await fireEvent.click(toggle)
@@ -471,7 +471,7 @@ describe('WorkspaceTabTree interactions', () => {
     await fireEvent.click(group)
     expect(group).toHaveAttribute('data-contains-current', 'true')
     expect(parent).not.toHaveAttribute('data-contains-current')
-    const groupToggle = within(group).getByRole('button', { name: 'Toggle group' })
+    const groupToggle = within(group).getByRole('button', { name: 'Toggle Group' })
     expect(groupToggle).toHaveAccessibleDescription('Contains the current tab')
 
     await fireEvent.click(groupToggle)
@@ -1324,7 +1324,7 @@ describe('WorkspaceTabTree interactions', () => {
 
   it('mounts the row menu on the synthetic "(no branch)" group with branch mutations disabled', async () => {
     // Unborn / detached HEAD has branchName=null. Branch mutations stay
-    // disabled while New agent / terminal and Repository actions stay active.
+    // disabled while New Agent / terminal and Repository actions stay active.
     const toplevel = '/home/user/Workspaces/r'
     seedRepo('w1', toplevel, { branch: '' })
     const detachedTab: Tab = {
@@ -2524,7 +2524,7 @@ describe('WorkspaceTabTree activity marker', () => {
     renderTabs(() => [
       repoTab('a1'),
     ], 'ws-modifiers')
-    const toggle = within(branchRow()).getByRole('button', { name: 'Toggle group' })
+    const toggle = within(branchRow()).getByRole('button', { name: 'Toggle Group' })
     for (const modifier of [
       'altKey',
       'ctrlKey',
@@ -2541,7 +2541,7 @@ describe('WorkspaceTabTree activity marker', () => {
     renderTabs(() => [
       repoTab('a1'),
     ], 'ws-focus')
-    const toggle = within(branchRow()).getByRole('button', { name: 'Toggle group' })
+    const toggle = within(branchRow()).getByRole('button', { name: 'Toggle Group' })
     screen.getByTestId('tab-tree-leaf').focus()
     toggle.click()
     expect(toggle).toHaveFocus()
@@ -2574,7 +2574,7 @@ describe('WorkspaceTabTree activity marker', () => {
     expect(leaf).toHaveFocus()
     const group = branchRow()
     await fireEvent.click(group)
-    expect(within(group).getByRole('button', { name: 'Toggle group' })).toHaveFocus()
+    expect(within(group).getByRole('button', { name: 'Toggle Group' })).toHaveFocus()
     expect(group).toHaveAttribute('data-contains-current', 'true')
     expect(within(group).queryByTestId(MARKER)).not.toBeInTheDocument()
 
@@ -2687,7 +2687,7 @@ describe('WorkspaceTabTree unified flat places', () => {
     expect(onTabClick).toHaveBeenNthCalledWith(2, TabType.AGENT, 'a1')
   })
 
-  it('omits inline agent provenance for both top-level and nested artifact tabs and supports Close all viewers', async () => {
+  it('omits inline agent provenance for both top-level and nested artifact tabs and supports Close All Viewers', async () => {
     const onCloseTabs = vi.fn()
     renderTree(() => (
       <WorkspaceTabTree
@@ -2719,7 +2719,7 @@ describe('WorkspaceTabTree unified flat places', () => {
 
     expect(screen.queryByTestId('tab-tree-provenance')).toBeNull()
 
-    // Viewers place header exposes Close all viewers action.
+    // Viewers place header exposes Close All Viewers action.
     fireEvent.click(screen.getByTestId('viewers-row-menu-trigger'))
     fireEvent.click(screen.getByTestId('viewers-close-all'))
     expect(onCloseTabs).toHaveBeenCalledOnce()
@@ -2886,7 +2886,7 @@ describe('WorkspaceTabTree unified flat places', () => {
     }
   })
 
-  it('disables only branch mutations on an unborn HEAD checkout while keeping New agent enabled', async () => {
+  it('disables only branch mutations on an unborn HEAD checkout while keeping New Agent enabled', async () => {
     seedRepo('w1', '/repo/empty', { branch: '', originUrl: '' })
     renderTree(() => (
       <WorkspaceTabTree
@@ -3124,7 +3124,7 @@ it('does not move focus in the next account when a prior unpin finishes', async 
           <span data-testid="workspace-title">
             {originalAccount()
               ? 'Prior workspace'
-              : 'New workspace'}
+              : 'New Workspace'}
           </span>
         </button>
         <Show when={originalAccount()} fallback={<button type="button">Next account</button>}>
@@ -3388,7 +3388,7 @@ it('renders diagnostic PendingPlaceRow actions and clicks them without toggling 
 
   // All groups start expanded; clicking the inline buttons must not toggle aria-expanded.
   for (const row of rows) {
-    const toggle = within(row).getByRole('button', { name: 'Toggle group' })
+    const toggle = within(row).getByRole('button', { name: 'Toggle Group' })
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
   }
 
@@ -3412,7 +3412,7 @@ it('renders diagnostic PendingPlaceRow actions and clicks them without toggling 
   expect(onVerifyWorkerKey).toHaveBeenCalledExactlyOnceWith('w-pin')
 
   for (const row of rows) {
-    const toggle = within(row).getByRole('button', { name: 'Toggle group' })
+    const toggle = within(row).getByRole('button', { name: 'Toggle Group' })
     expect(toggle).toHaveAttribute('aria-expanded', 'true')
   }
 })

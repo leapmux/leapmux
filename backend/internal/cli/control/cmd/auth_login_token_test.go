@@ -139,7 +139,7 @@ func TestRunAuthLogin_WithTokenKeepsTheExistingLoginWhenTheHubRefusesTheToken(t 
 	o := runControlIn(t, "lmx_a_wrong", "auth", "login", "--hub", hub.URL, "--with-token", "--json")
 	assert.Equal(t, cli.ExitAuth, o.Code, o.Stdout)
 	assert.Contains(t, o.Stdout, `"code":"not_logged_in"`)
-	assert.Contains(t, o.Stdout, "the hub refused the token: invalid_token: an API token is required")
+	assert.Contains(t, o.Stdout, "the Hub refused the token: invalid_token: an API token is required")
 
 	saved, err := control.LoadCredentials(hub.URL)
 	require.NoError(t, err)
@@ -167,7 +167,7 @@ func TestRunAuthLogin_WithTokenRefusesADescriptionWithoutItsIdentity(t *testing.
 
 	o := runControlIn(t, "lmx_a_tok", "auth", "login", "--hub", hub.URL, "--with-token", "--json")
 	assert.NotEqual(t, 0, o.Code)
-	assert.Contains(t, o.Stdout, "the hub described the token without its ID or its account")
+	assert.Contains(t, o.Stdout, "the Hub described the token without its ID or its account")
 	_, err := control.LoadCredentials(hub.URL)
 	assert.ErrorIs(t, err, control.ErrNotLoggedIn)
 }

@@ -70,7 +70,7 @@ export const OpenInAppButton: Component<OpenInAppButtonProps> = (props) => {
   // Position the popover relative to the whole split-button container, not
   // the chevron alone. Anchoring to the chevron (which is small and lives
   // near the right edge of the title bar) makes the menu's auto-flip clamp
-  // it leftward into a column that overlaps the "Open In …" face. Anchoring
+  // it leftward into a column that overlaps the "Open In…" face. Anchoring
   // to the container keeps the menu's left edge aligned with the button.
   let containerRef: HTMLDivElement | undefined
 
@@ -93,7 +93,7 @@ export const OpenInAppButton: Component<OpenInAppButtonProps> = (props) => {
               fallback={(
                 <>
                   <ExternalAppIcon size={14} />
-                  <span>Open In …</span>
+                  <span>Open In…</span>
                 </>
               )}
             >
@@ -120,7 +120,7 @@ export const OpenInAppButton: Component<OpenInAppButtonProps> = (props) => {
             <Tooltip
               text={external.refreshing()
                 ? 'Refreshing application list…'
-                : 'Choose application'}
+                : 'Choose Application'}
               ariaLabel
             >
               <button

@@ -32,7 +32,7 @@ export const PermissionRequestContent: ParentComponent<{
     <>
       <div class={styles.controlBannerTitle}>
         {canAnswerControlRequest(props.request)
-          ? 'Permission Required'
+          ? 'Permission required'
           : 'Permission request'}
       </div>
       <Show when={props.source.title}>

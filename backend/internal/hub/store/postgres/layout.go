@@ -89,7 +89,7 @@ func layoutTabFromDB(t gendb.LayoutTab, nativeRootAgentID string) store.LayoutTa
 		NativeRootAgentID: nativeRootAgentID,
 		DisplayMode:       t.DisplayMode,
 		FileViewMode:      t.FileViewMode,
-		FileDiffBase:      textToPtr(t.FileDiffBase),
+		FileDiffBase:      t.FileDiffBase,
 		ArtifactViewMode:  t.ArtifactViewMode,
 	}
 }
@@ -610,7 +610,7 @@ func (s *layoutStore) UpsertTab(ctx context.Context, p store.UpsertLayoutTabPara
 		UpdatedRev:       int64(p.UpdatedRev),
 		DisplayMode:      p.DisplayMode,
 		FileViewMode:     p.FileViewMode,
-		FileDiffBase:     ptrToText(p.FileDiffBase),
+		FileDiffBase:     p.FileDiffBase,
 		ArtifactViewMode: p.ArtifactViewMode,
 	}))
 }
@@ -683,7 +683,7 @@ func (s *layoutStore) UpdateTabPresentation(ctx context.Context, p store.UpdateT
 	return mapErr(s.conn.q.UpdateLayoutTabPresentation(ctx, gendb.UpdateLayoutTabPresentationParams{
 		DisplayMode:      p.DisplayMode,
 		FileViewMode:     p.FileViewMode,
-		FileDiffBase:     ptrToText(p.FileDiffBase),
+		FileDiffBase:     p.FileDiffBase,
 		ArtifactViewMode: p.ArtifactViewMode,
 		UpdatedRev:       int64(p.UpdatedRev),
 		UserID:           owner,

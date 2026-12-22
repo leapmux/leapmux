@@ -84,14 +84,14 @@ export const RecoverCompletePage: Component = () => {
   return (
     <div class={styles.container}>
       <div class={pageCard}>
-        <h1>Recover your account</h1>
+        <h1>Recover Your Account</h1>
         <p>This link recovers the account it was sent to: every session and connected app is signed out, and any existing passkeys are removed. Recovering with a passkey also removes the password.</p>
         <Show
           when={token()}
           fallback={(
             <div class="vstack gap-4">
               <div class={errorText}>Missing recovery token. Open the link from your email.</div>
-              <A href="/recover-account">Request a new link</A>
+              <A href="/recover-account">Request a New Link</A>
             </div>
           )}
         >
@@ -125,7 +125,7 @@ export const RecoverCompletePage: Component = () => {
           </form>
         </Show>
         <div class={styles.authFooter}>
-          <A href="/login">Back to login</A>
+          <A href="/login">Back to Login</A>
         </div>
       </div>
     </div>

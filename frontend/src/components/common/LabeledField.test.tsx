@@ -28,16 +28,16 @@ describe('LabeledField', () => {
 
   it('takes fields with no actions and no error', () => {
     const { container } = render(() => (
-      <LabeledField label="Base Branch"><input aria-label="Base Branch" /></LabeledField>
+      <LabeledField label="Base branch"><input aria-label="Base branch" /></LabeledField>
     ))
-    expect(screen.getByText('Base Branch')).toBeInTheDocument()
+    expect(screen.getByText('Base branch')).toBeInTheDocument()
     expect(container.querySelector('[role="alert"]')).toBeNull()
   })
 
   it('takes more than one action', () => {
     render(() => (
       <LabeledField
-        label="Working Directory"
+        label="Working directory"
         actions={(
           <>
             <button type="button">Hidden</button>
@@ -80,7 +80,7 @@ describe('LabeledField', () => {
 
   it('puts the caller class on the outer element, for a field that needs its own layout', () => {
     const { container } = render(() => (
-      <LabeledField class="vstack gap-1" label="Working Directory"><div>tree</div></LabeledField>
+      <LabeledField class="vstack gap-1" label="Working directory"><div>tree</div></LabeledField>
     ))
     expect(container.firstElementChild).toHaveClass('vstack', 'gap-1')
   })

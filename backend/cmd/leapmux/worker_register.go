@@ -8,6 +8,8 @@ import (
 	"strings"
 	"time"
 
+	"connectrpc.com/connect/v2"
+
 	"github.com/leapmux/leapmux/hubtransport"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/logging"
@@ -35,6 +37,11 @@ import (
 //  5. The registered state is durably published, and only then is the
 //     pending record removed. A failure in between leaves the pending
 //     record as the recovery material of the NEXT run.
+//
+// A refusal that proves that the Hub holds nothing for the attempt also
+// removes the pending record, so that the next run can use a new key. Every
+// other failure keeps the record: the Hub can hold the registration. The next
+// run then first recovers it, also when that run has another key.
 type workerRegisterResult struct {
 	Status    string `json:"status"`
 	WorkerID  string `json:"worker_id"`
@@ -59,7 +66,7 @@ func registerWorker(ctx context.Context, printer *cli.Printer, cfg *config.Confi
 	// reused pending record must name the same URL (checked below).
 	endpoint, err := hubtransport.New(commandOptions.hubURL)
 	if err != nil {
-		return nil, fmt.Errorf("hub URL %q: %w", commandOptions.hubURL, err)
+		return nil, fmt.Errorf("the Hub URL %q: %w", commandOptions.hubURL, err)
 	}
 	defer endpoint.CloseIdleConnections()
 
@@ -90,6 +97,9 @@ func registerWorker(ctx context.Context, printer *cli.Printer, cfg *config.Confi
 	var (
 		registerFailed    bool
 		registerSucceeded bool
+		// supersededKey reports that the run recovered an attempt that used
+		// another registration key.
+		supersededKey bool
 	)
 	expectedKey := strings.TrimSpace(commandOptions.registrationKey)
 	res, err := hub.EnsureDurableRegistration(ctx, hub.DurableRegistrationOptions{
@@ -104,16 +114,20 @@ func registerWorker(ctx context.Context, printer *cli.Printer, cfg *config.Confi
 		VerifyPendingAgreesWithState: true,
 		StrictPendingCleanup:         true,
 		ValidatePending: func(pending *config.PendingRegistration) error {
-			if !huburl.Same(pending.HubURL, commandOptions.hubURL) || pending.RegKey != expectedKey {
-				// Never silently replace a conflicting pending identity: the
-				// operator must decide whether the old attempt is abandoned.
-				return fmt.Errorf(
-					"a pending registration for hub %s already exists in %s; it belongs to an attempt that may already have succeeded -- rerun the same command to recover it, or delete the file to abandon it",
-					pending.HubURL, cfg.PendingPath())
+			if !huburl.Same(pending.HubURL, commandOptions.hubURL) {
+				return pendingAtAnotherHubError(cfg, pending)
 			}
 			return nil
 		},
-		RetainPendingOnRefusal: true,
+		SupersedesPending: func(pending *config.PendingRegistration) bool {
+			return pending.RegKey != expectedKey
+		},
+		RemovePendingOnRefusal: func(refusal error) bool {
+			return errors.Is(refusal, hub.ErrNothingToRecover)
+		},
+		// The run with the key of the refused attempt has no other key to
+		// register with.
+		ReplacePendingOnRefusal: func(error) bool { return false },
 		AcquireKey: func(context.Context) (string, error) {
 			return commandOptions.registrationKey, nil
 		},
@@ -125,6 +139,7 @@ func registerWorker(ctx context.Context, printer *cli.Printer, cfg *config.Confi
 				return nil, regErr
 			}
 			registerSucceeded = true
+			supersededKey = opts.RecoverOnly
 			return regRes, nil
 		},
 		BeforePendingCleanup: func(hookCtx context.Context, _ *config.State, _ hub.DurableRegistrationOutcome) error {
@@ -138,16 +153,11 @@ func registerWorker(ctx context.Context, printer *cli.Printer, cfg *config.Confi
 	})
 	if err != nil {
 		if registerFailed {
-			failure := cli.FromError(fmt.Errorf("registration: %w", err))
-			if failure.Code == cli.CodeNotLoggedIn {
-				// The registration key is the credential of this call.
-				failure = failure.WithHint("generate a new registration key in the Register worker dialog of the Hub, and run the command with it")
-			}
-			return nil, failure
+			return nil, registrationFailure(cfg, commandOptions.hubURL, err)
 		}
 		if registerSucceeded && errors.Is(err, hub.ErrPendingCleanupFailed) {
 			return nil, fmt.Errorf(
-				"the worker registered and its credentials were saved, but the pending record %s could not be removed: %w; rerun `leapmux daemon worker register` to finish the cleanup",
+				"the Worker registered and its credentials were saved, but the pending record %s could not be removed: %w; rerun `leapmux daemon worker register` to finish the cleanup",
 				cfg.PendingPath(), err)
 		}
 		return nil, err
@@ -157,6 +167,9 @@ func registerWorker(ctx context.Context, printer *cli.Printer, cfg *config.Confi
 	case hub.DurableOutcomeReusedState:
 		return nil, alreadyRegisteredError(res.State)
 	case hub.DurableOutcomeFinishedCleanup, hub.DurableOutcomeRecoveredPending, hub.DurableOutcomeRegistered:
+		if supersededKey {
+			_, _ = fmt.Fprintln(out, "The Hub already held a registration from an earlier attempt of this machine. The command finished it and did not use the new registration key. The Worker belongs to the account that created the earlier key.")
+		}
 		printWorkerRegistration(out, cfg, commandOptions.name)
 		if res.Outcome != hub.DurableOutcomeFinishedCleanup {
 			printWorkerNextCommands(out, cfg, commandOptions.configFile, []string{"start", "status"}, nil)
@@ -171,6 +184,38 @@ func registerWorker(ctx context.Context, printer *cli.Printer, cfg *config.Confi
 	default:
 		return nil, fmt.Errorf("unexpected registration outcome %d", res.Outcome)
 	}
+}
+
+// pendingAtAnotherHubError refuses to replace the record of an attempt at
+// another Hub. The attempt can have succeeded there, and only the user knows
+// whether to finish or to abandon it.
+func pendingAtAnotherHubError(cfg *config.Config, pending *config.PendingRegistration) error {
+	return cli.Newf(cli.CodeConflict,
+		"a pending registration for Hub %s exists in %s; its attempt can have succeeded", pending.HubURL, cfg.PendingPath()).
+		WithHint("to finish it, run the command with --hub %s and a registration key of that Hub", pending.HubURL).
+		WithHint("to abandon it, delete %s, and run this command again", cfg.PendingPath())
+}
+
+// registrationFailure adds the next step to a failed registration. Each step
+// works with the pending record that the failure left.
+func registrationFailure(cfg *config.Config, hubURL string, err error) error {
+	failure := cli.FromError(fmt.Errorf("registration: %w", err))
+	switch {
+	case errors.Is(err, hub.ErrNothingToRecover):
+		// A refused key, and a Worker that was removed after its registration,
+		// both need a new key. A full account keeps the key valid, and the
+		// message of the Hub states what to do.
+		if connect.CodeOf(err) != connect.CodeResourceExhausted {
+			failure = failure.WithHint("generate a new registration key in the Register Worker dialog of the Hub, and run the command with it")
+		}
+	case errors.Is(err, hub.ErrRegistrationRefused):
+		failure = failure.
+			WithHint("this answer does not show whether the Hub registered the machine; check that %s leads to the Hub, and run the same command again", hubURL).
+			WithHint("to abandon the attempt, delete %s, and run the command with a new registration key", cfg.PendingPath())
+	default:
+		failure = failure.WithHint("run the same command again, or run it with a new registration key; LeapMux first finishes a registration that the Hub already accepted")
+	}
+	return failure
 }
 
 func printWorkerRegistration(w io.Writer, cfg *config.Config, name string) {

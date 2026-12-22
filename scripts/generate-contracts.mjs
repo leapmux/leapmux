@@ -2787,6 +2787,7 @@ export const DESKTOP_GO_ENV_NAMES = {
   devEndpoint: 'EnvDevEndpoint',
   binaryHash: 'EnvBinaryHash',
   devFrontend: 'EnvDevFrontend',
+  logFile: 'EnvDesktopLogFile',
   sshAskpassHelper: 'EnvSshAskpassHelper',
   sshConfig: 'EnvSshConfig',
 }
@@ -2795,6 +2796,7 @@ export const DESKTOP_RS_ENV_NAMES = {
   devEndpoint: 'ENV_DEV_ENDPOINT',
   binaryHash: 'ENV_BINARY_HASH',
   devFrontend: 'ENV_DEV_FRONTEND',
+  logFile: 'ENV_DESKTOP_LOG_FILE',
   sshAskpassHelper: 'ENV_SSH_ASKPASS_HELPER',
   sshConfig: 'ENV_SSH_CONFIG',
 }
@@ -4110,6 +4112,16 @@ export const PROVIDER_PROTOCOLS = [
         readersWhy: 'The Worker applies the option. The browser renders the option group the Worker supplies.',
         owner: 'LeapMux chose these',
         doc: 'option keys for OpenCode settings',
+      },
+      {
+        key: 'permissionModes',
+        goTable: 'PermissionMode',
+        tsTable: 'PERMISSION_MODE',
+        tsType: 'OpenCodeNativePermissionMode',
+        readers: ['go'],
+        readersWhy: 'The Worker applies the option. The browser renders the option group the Worker supplies.',
+        owner: 'LeapMux chose these',
+        doc: 'values of the permissions option',
       },
       {
         key: 'events',

@@ -123,7 +123,7 @@ describe('WorkerLaunchPanel', () => {
     render(() => (
       <WorkerRegistryProvider registry={registry}>
         <WorkerLaunchPanel
-          title="New workspace"
+          title="New Workspace"
           worker={makeWorkerCtx(workers, loaded)}
           submitting={false}
           error={null}
@@ -171,7 +171,7 @@ describe('WorkerLaunchPanel', () => {
     const onClose = vi.fn()
     render(() => (
       <WorkerLaunchPanel
-        title="New agent"
+        title="New Agent"
         worker={makeWorkerCtx(() => [], () => true)}
         submitting={false}
         error={null}

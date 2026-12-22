@@ -9,6 +9,7 @@ It is the single source of truth for repository architecture, setup, commands, c
 - **Backend conventions:** ASCII `sqlc` files, proto-enum ordinal columns, provider boundaries and file roles, best-effort failure and Git handling
 - **Frontend conventions:** three-layer chat render pipeline, Warm Precision design language, `.css.ts` rules, direct imports, `<Tooltip>`/`<ClippedText>`, `<PillGroup>`/`<DropdownMenu>`, and `~/lib/browserStorage`
 - **Testing & CI:** Go (`t.Parallel()`, `-short`, `quartz.Clock`, `WriteExecutable`, `SQLContainer`), Vitest (titles, co-location, `happy-dom` vs `jsdom`), Playwright E2E authoring rules, and the feature matrix
+- **Documentation:** what to update with a change, how to add a page, the rules for the text, and the checks
 
 [MAINTAINING.md](MAINTAINING.md) covers the CI matrix, the build caches, and Renovate. [site/WRITING.md](site/WRITING.md) governs every text that a user reads: the pages of the site, the skills, and the output of `leapmux guide`.
 

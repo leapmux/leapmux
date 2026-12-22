@@ -37,7 +37,7 @@ desktop:
       note: >-
         For Macs with Apple silicon. No build exists for Intel Macs. The app is signed and
         notarized. To use the `leapmux` command in your own terminal, open **Preferences →
-        Developer tools** in the app, and turn on the switch **Terminal**.
+        Developer Tools** in the app, and turn on the switch **Terminal**.
     - key: "windows"
       title: "Windows"
       button:

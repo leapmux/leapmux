@@ -54,7 +54,7 @@ export async function prepareGatewayFleet(page: Page, server: ServerInfo, worksp
     const dialog = await gatewayShortcut(page, worker)
     await expect(dialog.getByRole('button', { name: 'Restart Gateway' })).toBeEnabled()
     expect(worker.reviews).toBe(1)
-    await dialog.getByText('View affected gateways').click()
+    await dialog.getByText('View Affected Gateways').click()
     await expect(dialog.getByText('No verified Hermes tabs here.')).toBeVisible()
     await dialog.getByRole('button', { name: 'Cancel' }).click()
     expect(worker.restarts).toBe(0)

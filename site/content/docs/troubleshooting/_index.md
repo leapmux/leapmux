@@ -73,7 +73,7 @@ Do these checks on the computer that runs the app. [Fix LeapMux Desktop Problems
 | ["cannot reach Hub"](/docs/troubleshooting/desktop-app/#the-start-screen-says-cannot-reach-hub) | Open the same address in a web browser. |
 | [The app opens with the wrong Hub](/docs/troubleshooting/desktop-app/#the-app-opens-in-the-wrong-mode-or-with-the-wrong-hub) | On the sign-in page, read the address after "Hub:". |
 | [No tray icon on Linux](/docs/troubleshooting/desktop-app/#the-tray-icon-does-not-appear-on-linux) | Read the message below **Tray icon** in **Preferences → Desktop**. |
-| [Your own terminal does not find `leapmux`](/docs/troubleshooting/desktop-app/#a-terminal-says-that-leapmux-is-not-found) | On macOS, look at the column **Terminal** in **Preferences → Developer tools**. Is the switch of this computer on? |
+| [Your own terminal does not find `leapmux`](/docs/troubleshooting/desktop-app/#a-terminal-says-that-leapmux-is-not-found) | On macOS, look at the column **Terminal** in **Preferences → Developer Tools**. Is the switch of this computer on? |
 
 ## Agents and terminals
 
@@ -85,10 +85,10 @@ Do these checks on the computer that runs the app. [Fix LeapMux Desktop Problems
 | [An agent does not start](/docs/troubleshooting/agents-and-terminals/#the-agent-fails-to-start) | Start the same agent in a terminal tab, and read its error. | The machine of the agent |
 | [The first message to ZCode fails](/docs/troubleshooting/agents-and-terminals/#the-first-message-to-zcode-fails) | Open the ZCode desktop app. Are you signed in there? | The machine of the agent |
 | [A command or an API key works in your terminal, but not in an agent](/docs/troubleshooting/agents-and-terminals/#a-command-or-an-api-key-works-in-my-terminal-but-not-in-an-agent) | Run the command in a new terminal tab of LeapMux. | The machine of the agent |
-| [A tab is gone](/docs/workspace/tabs/#a-tab-is-gone) | Open the arrow menu of the tab bar. Can you click **Reopen closed tab**? | The app |
+| [A tab is gone](/docs/workspace/tabs/#a-tab-is-gone) | Open the arrow menu of the tab bar. Can you click **Reopen Closed Tab**? | The app |
 | [A terminal takes no input and shows "Press Enter to restart"](/docs/troubleshooting/agents-and-terminals/#a-terminal-takes-no-input-and-shows-press-enter-to-restart) | The shell ended. Read the lines above the message. | The app |
 | [Your shell is missing in the launcher](/docs/troubleshooting/agents-and-terminals/#my-shell-does-not-appear-in-the-launcher) | `leapmux terminal shells --worker name:<worker>` | Any signed-in computer |
-| [`leapmux` says "no hub selected"](/docs/troubleshooting/agents-and-terminals/#leapmux-says-no-hub-selected) | `leapmux whoami` | The tab or terminal with the error |
+| [`leapmux` says "no Hub selected"](/docs/troubleshooting/agents-and-terminals/#leapmux-says-no-hub-selected) | `leapmux whoami` | The tab or terminal with the error |
 | ["This Worker cannot run a browser"](/docs/self-hosting/worker-browser/) | Read the reason below this message in the tab. | The app |
 
 ## Machines and network
@@ -113,7 +113,7 @@ When you added the machine over SSH, run `leapmux ssh list` on a signed-in compu
 | [HTTP 401 or 403 in the log of a machine](/docs/troubleshooting/workers-and-network/#http-401-or-http-403) | `leapmux daemon worker status` | The machine |
 | [The page loads, but terminals stay empty](/docs/troubleshooting/workers-and-network/#the-page-loads-but-terminals-do-not-connect) | `leapmux daemon hub logs -n 100` | The server |
 | [You must sign in again and again behind a proxy](/docs/troubleshooting/workers-and-network/#i-must-sign-in-again-and-again-behind-a-proxy) | `leapmux admin settings get public_url` | The computer of an administrator |
-| [All sessions show the address of your proxy](/docs/troubleshooting/workers-and-network/#all-sessions-show-the-address-of-the-proxy) | Look at the trusted proxies in **Preferences → Administration → Network access**. | The app, as an administrator |
+| [All sessions show the address of your proxy](/docs/troubleshooting/workers-and-network/#all-sessions-show-the-address-of-the-proxy) | Look at the trusted proxies in **Preferences → Administration → Network Access**. | The app, as an administrator |
 
 ## Sign-in and data
 
@@ -123,7 +123,7 @@ When you added the machine over SSH, run `leapmux ssh list` on a signed-in compu
 | --- | --- | --- |
 | [The Hub refuses your password](/docs/troubleshooting/auth-and-data/#the-hub-refuses-my-password) | `leapmux admin user get <user>` | The computer of an administrator |
 | [LeapMux asks you to create the first administrator](/docs/troubleshooting/auth-and-data/#leapmux-asks-me-to-create-the-first-administrator) | Is the Hub new? If it is not, the Hub started with an empty data directory. | The server |
-| [The sign-in page has no **Sign up** link](/docs/troubleshooting/auth-and-data/#i-cannot-create-an-account) | `leapmux admin settings get signup_enabled` | The computer of an administrator |
+| [The sign-in page has no **Sign Up** link](/docs/troubleshooting/auth-and-data/#i-cannot-create-an-account) | `leapmux admin settings get signup_enabled` | The computer of an administrator |
 | [You cannot use a passkey](/docs/troubleshooting/auth-and-data/#the-passkey-option-is-missing-or-disabled) | Does the address of the Hub use HTTPS, and does it have a name instead of an IP address? | The app |
 | [A sign-in provider fails, or its button is missing](/docs/troubleshooting/auth-and-data/#a-sign-in-with-github-google-or-another-provider-fails) | `leapmux admin idp list` | The computer of an administrator |
 | [A command or an app reports `permission_denied`](/docs/troubleshooting/auth-and-data/#an-app-or-a-command-has-no-permission) | `leapmux auth status` | The computer that runs the command |
@@ -169,15 +169,15 @@ Read https://leapmux.dev/docs/troubleshooting/index.md and find out why LeapMux 
 
 | What runs | How to read its log |
 | --- | --- |
-| LeapMux Desktop | It has no log file. [Use the Web Inspector](/docs/troubleshooting/desktop-app/#where-the-log-of-leapmux-desktop-is). |
+| LeapMux Desktop | Open the **Menu** button (☰), choose **About LeapMux Desktop…**, and click **Open Log Folder**. [When the app does not open](/docs/troubleshooting/desktop-app/#where-the-log-of-leapmux-desktop-is), open the folder yourself. |
 | `leapmux up` | `leapmux daemon solo logs` |
 | A Worker | `leapmux daemon worker logs` |
 | A Hub | `leapmux daemon hub logs` |
 | A container | `docker logs <container>` |
 
-Run the command on the computer where that part runs. Add `-n 500` for more lines, or `-f` to see new lines as they arrive. The files are in `~/.local/state/leapmux/<mode>/logs/`, and on Windows in `%LOCALAPPDATA%\leapmux\state\<mode>\logs`.
+Run the command on the computer where that part runs. Add `-n 500` for more lines, or `-f` to see new lines as they arrive. The files of `leapmux up`, a Worker, and a Hub are in `~/.local/state/leapmux/<mode>/logs/`, and on Windows in `%LOCALAPPDATA%\leapmux\state\<mode>\logs`.
 
-When the log does not explain the problem, let LeapMux write more details. In these steps, `<mode>` is `solo`, `hub`, or `worker`:
+When the log of a background service does not explain the problem, let LeapMux write more details. The log of a Worker then also contains the text of your chats and the content of files, so do not publish it. In these steps, `<mode>` is `solo`, `hub`, or `worker`:
 
 1. Let the agents and terminals on that computer finish, because the restart in step 3 stops them. The restart of a Hub stops no agent.
 2. Add the line `log_level: debug` to the [config file](/docs/self-hosting/configuration/#set-a-startup-option) `~/.config/leapmux/<mode>/<mode>.yaml`. If the file does not exist, create it.

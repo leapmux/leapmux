@@ -149,7 +149,7 @@ test.describe('Workspace Context Menu', () => {
     await expect(label).toHaveText(`${repo} · retry-jitter`)
     const clipped = await label.locator('span').evaluateAll(parts => parts.map(part => part.scrollWidth > part.clientWidth))
     expect(clipped).toEqual([true, false])
-    await expect(row.getByRole('button', { name: 'Toggle group' })).toHaveCSS('width', '24px')
+    await expect(row.getByRole('button', { name: 'Toggle Group' })).toHaveCSS('width', '24px')
     await label.hover()
     await expect(page.getByRole('tooltip')).toContainText('retry-jitter')
   })
@@ -414,7 +414,7 @@ test.describe('Workspace Context Menu', () => {
       // A SECOND workspace, so both selected and unselected rows are checked.
       const otherId = await createWorkspaceViaAPI(leapmuxServer.hubUrl, leapmuxServer.adminToken, 'Unselected')
       // The mobile layout keeps the sidebar in a drawer.
-      await page.getByRole('button', { name: 'Toggle workspaces' }).click()
+      await page.getByRole('button', { name: 'Toggle Workspaces' }).click()
 
       const selected = workspaceRow(page, authenticatedWorkspace.workspaceId)
       const unselected = workspaceRow(page, otherId)
@@ -476,7 +476,7 @@ test.describe('Workspace Context Menu', () => {
         'feature/mobile-plus-dismiss',
       )
 
-      const workspacesToggle = page.getByRole('button', { name: 'Toggle workspaces' })
+      const workspacesToggle = page.getByRole('button', { name: 'Toggle Workspaces' })
       const drawer = page.getByTestId('mobile-drawer-left')
 
       // Active workspace with a directory place row (`~`).

@@ -1097,7 +1097,7 @@ describe('DirectoryTree reveal', () => {
   })
 
   // The whole point of a separate prop: a revealed node is OPEN, never
-  // selected. Seeding the selection instead would arm the New workspace
+  // selected. Seeding the selection instead would arm the New Workspace
   // dialog's Create button with a directory the user never chose.
   it('does not mark the revealed node selected', async () => {
     mockChain({

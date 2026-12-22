@@ -81,9 +81,11 @@ Every command uses these exit codes. With `--json`, a failed command prints `{"e
 | 5 | `self_target_refused`, `tab_busy_refused` | The command would close itself or stop running work. | Wait, or pass the flag that the message shows. |
 | 5 | `agent_waiting` | The agent waits for an answer, so your message was not sent. | Run `leapmux agent requests`. |
 | 5 | `browser_refused` | The Worker refused a `browser` command. | Read the reason in the message. |
-| 5 | `conflict` | `file put` or `file get`: the destination exists. `worker exec`: the status file exists. `worktree preview` or `verify`: a checkout changed, or `--allow-transfer` is missing. | Choose another file, or decide what the message asks. |
-| 6 | `timeout`, `conflict`, or no error | A wait ended before its condition was true. With `conflict`, no reply matched the schema. | Look at the agent or the terminal. |
+| 5 | `conflict` | `git branch delete` or `worktree remove`: the deletion would lose commits or uncommitted changes. | Keep the work, or check it and pass `--force`. |
+| 5 | `conflict` | `file put` or `file get`: the destination exists. `worker exec`: the status file exists. `worktree preview` or `verify`: a checkout changed, or `--allow-transfer` is missing. `worktree overlap --fail-on conflict`: it could not test each merge. `worktree forget`: the run can still be active. | Choose another file, or decide what the message asks. |
+| 6 | `timeout`, `not_found`, `conflict`, or no error | A wait ended before its condition was true. With `not_found`, the tab closed, or somebody removed the message. With `conflict`, no reply matched the schema. | Look at the agent or the terminal. |
 | 7 | `worker_offline`, `unavailable` | The Hub or the Worker is not available now. `retryable` is `true`. | Try again later. |
+| 7 | | `worktree overlap`, `verify`, or `cancel`: the result does not cover every checkout or machine. | Look at the coverage in the result. |
 | 8 | | `daemon <mode> status` only: the service is stopped. | |
 | 130 | | You pressed `Ctrl+C`. `leapmux events` exits with 0 in this case. | |
 
@@ -109,7 +111,7 @@ A command uses the first of these that exists:
 
 The last source is off when `LEAPMUX_CONTROL_CONFIG_DIR` or `LEAPMUX_CONTROL_STATE_DIR` is set.
 
-If nothing matches, the command fails with "no hub selected". With `--ssh`, many commands then [work without a Hub](/docs/cli/remote-commands/#without-a-hub).
+If nothing matches, the command fails with "no Hub selected". With `--ssh`, many commands then [work without a Hub](/docs/cli/remote-commands/#without-a-hub).
 
 ## Worker resolution order
 
@@ -156,6 +158,7 @@ A command that runs on one Worker uses the first of these:
 | `readiness` | `starting`, `ready`, `ready_for_setup`, or `failed` |
 | `url` | The address to open in a browser. `null` for a Worker, for a stopped service, and without a TCP address |
 | `registration` | `state`, `worker_id`, and `hub_url`. The state is `not_applicable`, `unregistered`, `pending`, `registered`, or `invalid`. |
+| `worker_key_sha256` | The [digest of the key](/docs/machines/workers/#when-the-key-of-a-machine-changed) of the Worker, also for the Worker of the modes `solo` and `dev` |
 | `connection` | `state` and `last_error`. The state is `not_applicable`, `pending_setup`, `connecting`, `connected`, or `disconnected`. |
 | `attempt` | The last start: `id`, `started_at`, `ended_at`, `exit_code`, `error`, and `log_path` |
 | `diagnostics` | A list of excerpts from the log, each with `kind`, `title`, `body`, and `source` |
@@ -257,11 +260,13 @@ LeapMux keeps all files of your account below five folders:
 | `<data>/lifecycle/` | Locks and the state of the running service. Do not edit it. |
 | `<state>/<mode>/service.yaml` | The saved settings of the service |
 | `<state>/<mode>/logs/` | The logs of the last ten starts |
-| `<state>/<mode>/pending-registration.json` | A registration that is not complete, with private keys. LeapMux deletes it at the end. |
+| `<state>/<mode>/pending-registration.json` | A registration that is not complete, with private keys. LeapMux deletes it when the registration succeeds, or when the Hub refuses the key. |
 | `<state>/<mode>/cross-worker-pins.json` | The keys of other Workers that this Worker trusts |
 | `<runtime>/…/hub.sock`, `endpoints.json` | The local socket of a running service and its addresses |
 
 When you select a data folder outside the data folder of your account, the state is in `<state>/instances/<id>/`. A script must read the state with `status --json` and not from these files.
+
+In solo mode, LeapMux Desktop uses the files of the mode `solo`, but it writes [its own logs](/docs/troubleshooting/desktop-app/#where-the-log-of-leapmux-desktop-is) to `<state>/desktop/logs/`.
 
 ### Files of the `leapmux` command
 

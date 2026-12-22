@@ -113,7 +113,7 @@ export const ElevationPromptHost: Component = () => {
             the app did not save it. Resolving false makes the transport rethrow
             the hub's own refusal, which every surface already renders.
           */}
-          <Dialog title="Verify your identity" onClose={() => settle(done, false)}>
+          <Dialog title="Verify Your Identity" onClose={() => settle(done, false)}>
             <div class="vstack gap-4">
               <p>This change needs a recent sign-in.</p>
               <Show

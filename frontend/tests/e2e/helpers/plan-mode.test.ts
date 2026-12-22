@@ -1,7 +1,6 @@
 import type { Page } from '@playwright/test'
 import type { MockModelStep } from './mockModelScript'
 import type { ModelScript } from './modelScriptFixture'
-import { join } from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentProvider } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { ENTER_PLAN_PROMPT, enterAndExitPlanMode, enterPlanMode, EXIT_PLAN_PROMPT, exitPlanMode, planText } from './plan-mode'
@@ -11,11 +10,6 @@ const browser = vi.hoisted(() => ({
   banner: { banner: true },
 }))
 
-vi.mock('./server', () => ({
-  getGlobalState: () => ({
-    agentEnv: { HOME: '/private/home' },
-  }),
-}))
 vi.mock('./ui', () => ({
   sendMessage: async (_page: Page, text: string) => {
     browser.events.push(`send:${text}`)
@@ -64,9 +58,12 @@ describe('enterPlanMode', () => {
       'I am in plan mode and the plan is written.',
     ])
     expect(queued[1]?.toolCalls?.[0]?.arguments).toEqual({
-      path: join('/private/home', '.claude', 'plans', 'dummy-plan-unit.md'),
+      path: '{{planFile}}',
       contents: `${planText('unit')}\nMARKER`,
     })
+    const capture = new RegExp(queued[1]?.captures?.planFile ?? '')
+    expect(capture.exec('You should create your plan at /a/home/.claude/plans/red-fox-2.md using the Write tool.')?.[1])
+      .toBe('/a/home/.claude/plans/red-fox-2.md')
     expect(fallbacks).toEqual([
       { text: 'Working through the plan.' },
     ])

@@ -353,7 +353,7 @@ func (s *eventStream) hubDown(err error) error {
 }
 
 // errHubStreamEnded is the reason of a hub stream that ended without one.
-var errHubStreamEnded = cli.Newf(cli.CodeUnavailable, "the hub ended the stream")
+var errHubStreamEnded = cli.Newf(cli.CodeUnavailable, "the Hub ended the stream")
 
 func (s *eventStream) onHubEvent(evt *leapmuxv1.WatchUserEvent) error {
 	switch e := evt.GetEvent().(type) {

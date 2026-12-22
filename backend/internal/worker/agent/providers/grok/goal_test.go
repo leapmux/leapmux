@@ -114,6 +114,30 @@ func TestGrokGoalCommandRefusalReachesTheTranscript(t *testing.T) {
 	assert.Equal(t, []string{`/goal pause failed: json-rpc error -32603: Internal error: {"message":"session is closing"}`}, agenttest.AgentErrorTexts(sink.Notifications()))
 }
 
+// The objective is text of the user, so the log holds none of it. The chat still
+// shows the whole command.
+//
+// It cannot run in parallel, because it replaces the process logger.
+func TestGrokGoalCommandRefusalKeepsTheObjectiveOutOfTheLog(t *testing.T) {
+	logs := testutil.CaptureDefaultLogger(t)
+	a, sink, _ := newGrokAgent(t, agent.Options{}, func(request agenttest.RecordedRequest) agenttest.RPCReply {
+		if request.Method == acp.MethodSessionPrompt {
+			return agenttest.RPCReply{Error: json.RawMessage(`{"code":-32603,"message":"Internal error"}`)}
+		}
+		return agenttest.RPCReply{Result: json.RawMessage(`{}`)}
+	})
+	advertiseCommands(t, a, "goal")
+
+	_, err := a.PerformGoalAction(agent.GoalActionSet, "ship the payroll export")
+	require.NoError(t, err)
+	testutil.RequireEventually(t, func() bool { return len(agenttest.AgentErrorTexts(sink.Notifications())) > 0 })
+
+	assert.Contains(t, agenttest.AgentErrorTexts(sink.Notifications())[0], "/goal ship the payroll export failed")
+	assert.Contains(t, logs.String(), "grok goal command failed")
+	assert.Contains(t, logs.String(), "Internal error")
+	assert.NotContains(t, logs.String(), "payroll")
+}
+
 // A command that the agent cannot write fails at once and reaches the caller.
 func TestGrokGoalCommandOfAStoppedAgentFails(t *testing.T) {
 	t.Parallel()

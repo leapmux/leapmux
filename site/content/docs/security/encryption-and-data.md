@@ -46,7 +46,7 @@ Two secrets that work only once have a digest without the pepper (SHA-256): the 
 | --- | --- | --- |
 | Conversations, terminal output, artifacts, worktree records, usage, and the list of SSH machines | `worker.db` in the data directory | Not encrypted. Only the account of the Worker can read the file (mode `0600`). |
 | The key of the Worker and its Hub credential | `credentials.json` in the data directory | Not encrypted, mode `0600`. Treat it as a password. |
-| The same secrets, while a registration is not complete | `pending-registration.json` in the state directory | Not encrypted, mode `0600`. LeapMux deletes the file when the registration is complete. |
+| The same secrets, while a registration is not complete | `pending-registration.json` in the state directory | Not encrypted, mode `0600`. LeapMux deletes the file when the registration is complete, or when the Hub refuses the key. |
 
 Conversations and terminal output can contain source code and passwords. Turn on the disk encryption of the operating system on every Worker.
 
@@ -60,6 +60,7 @@ A machine that LeapMux started over SSH stores the same files below `~/.local/sh
 | SSH passwords and passphrases that you chose to save in LeapMux Desktop | The password store of the operating system: macOS Keychain, Windows Credential Manager, or Secret Service on Linux | Protected by the operating system. Without such a store, LeapMux saves nothing. |
 | The SSH machines that the `leapmux` command uses without a Hub | `ssh-hosts.json` in the [configuration directory of the command](/docs/reference/cli-reference/) | Not encrypted, mode `0600`. It holds no key and no password. |
 | Settings of LeapMux Desktop, and an index of the saved SSH passwords | Two JSON files with mode `0600` | Not encrypted. They hold no password and no text of a prompt. |
+| The [log files of LeapMux Desktop](/docs/troubleshooting/desktop-app/#where-the-log-of-leapmux-desktop-is) | The folder `desktop/logs` in the [state folder](/docs/reference/cli-reference/#files-and-directories) | Not encrypted, mode `0600`. LeapMux writes no password, no token, and no text of a chat to them. |
 
 ### In the browser
 

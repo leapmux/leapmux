@@ -84,7 +84,7 @@ export function createAvailableProvidersStore() {
         // Clear only the in-flight request handle so concurrent catalog
         // refreshes that completed while `scan` was running are preserved.
         setWorkers(workerId, 'request', undefined)
-        showWarnToastUnlessDisconnected('Failed to load available agent providers', error)
+        showWarnToastUnlessDisconnected('Could not load the available agents', error)
       }
       return
     }

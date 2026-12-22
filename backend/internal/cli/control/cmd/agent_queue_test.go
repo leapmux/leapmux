@@ -759,6 +759,25 @@ func TestAgentQueueSelectInputOverIPC_SteerPreemptAndRetry(t *testing.T) {
 		)
 	})
 
+	// The input that waits offers no Preempt. The default selection still takes it,
+	// so that a second run of the command does not put another input in its place.
+	t.Run("a preemption that waits for a compaction stays the default", func(t *testing.T) {
+		waiting := queuedInput(inputBetaB, "Preempted", 1)
+		waiting.PreemptsAfterCompaction = true
+		w := newQueueWorker(waiting, preemptable)
+		startAgentWorker(t, id, w)
+
+		result := runControl(t, "agent", "queue", "preempt", id)
+		assert.Equal(t, inputBetaB, result.Data(t)["input_id"])
+		assert.Contains(t, result.Stderr, "agent "+id+" compacts its context")
+		requireRequests(t, w, &leapmuxv1.PreemptQueuedAgentInputRequest{AgentId: id, InputId: inputBetaB})
+
+		items, ok := runControl(t, "agent", "queue", "list", id).Data(t)["items"].([]any)
+		require.True(t, ok)
+		assert.Equal(t, true, items[0].(map[string]any)["preempts_after_compaction"])
+		assert.NotContains(t, items[1], "preempts_after_compaction")
+	})
+
 	t.Run("explicit prefix selects requested input", func(t *testing.T) {
 		w := newQueueWorker(queuedInput(inputBetaB, "Plain", 1), steerable)
 		startAgentWorker(t, id, w)

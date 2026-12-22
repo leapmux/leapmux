@@ -8,6 +8,7 @@ import X from 'lucide-solid/icons/x'
 import { For, Show } from 'solid-js'
 import { DropdownMenuItemContent } from '~/components/common/DropdownMenu'
 import { Icon } from '~/components/common/Icon'
+import { optionalProp } from '~/lib/optionalProp'
 import { getShortcutHintsText } from '~/lib/shortcuts/display'
 import { closeAffordance } from '~/stores/layout.store'
 
@@ -95,44 +96,32 @@ export const TileActionsMenu: Component<TileActionsMenuProps> = (props) => {
   return (
     <>
       <Show when={props.pop}>
-        {(pop) => {
-          // Hoisted so the spread narrows; `detail?: string` takes no undefined.
-          const hint = getShortcutHintsText('app.toggleFloatingTab')
-          return (
-            <button
-              role="menuitem"
-              onClick={() => pop().onClick()}
-            >
-              <DropdownMenuItemContent
-                label={pop().label}
-                {...(hint !== undefined
-                  ? { detail: hint }
-                  : {})}
-              />
-            </button>
-          )
-        }}
+        {pop => (
+          <button
+            role="menuitem"
+            onClick={() => pop().onClick()}
+          >
+            <DropdownMenuItemContent
+              label={pop().label}
+              {...optionalProp('detail', getShortcutHintsText('app.toggleFloatingTab'))}
+            />
+          </button>
+        )}
       </Show>
       <Show when={props.actions.canSplit}>
         <For each={SPLIT_ACTIONS}>
-          {(action) => {
-            // Hoisted so the spread narrows; `detail?: string` takes no undefined.
-            const hint = getShortcutHintsText(action.shortcutId)
-            return (
-              <button
-                role="menuitem"
-                onClick={() => props.actions.onSplit(action.direction)}
-              >
-                <Show when={props.withIcons}><Icon icon={action.icon} size="sm" /></Show>
-                <DropdownMenuItemContent
-                  label={action.label}
-                  {...(hint !== undefined
-                    ? { detail: hint }
-                    : {})}
-                />
-              </button>
-            )
-          }}
+          {action => (
+            <button
+              role="menuitem"
+              onClick={() => props.actions.onSplit(action.direction)}
+            >
+              <Show when={props.withIcons}><Icon icon={action.icon} size="sm" /></Show>
+              <DropdownMenuItemContent
+                label={action.label}
+                {...optionalProp('detail', getShortcutHintsText(action.shortcutId))}
+              />
+            </button>
+          )}
         </For>
       </Show>
       <Show when={props.actions.canMakeGrid}>

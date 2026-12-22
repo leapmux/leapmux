@@ -51,7 +51,7 @@ claudeTest.describe('Claude Code compaction notice', () => {
         await waitForAgentIdle(native.page)
       }
       await expect(messageContents(native.page).filter({ hasText: 'Compaction failed' })).toHaveCount(1)
-      await expect(messageContents(native.page).filter({ hasText: 'Compacting context...' })).toHaveCount(0)
+      await expect(messageContents(native.page).filter({ hasText: 'Compacting context…' })).toHaveCount(0)
       await expect(assistantBubbles(native.page).and(native.page.locator('[data-category="assistant_text"]')).filter({ hasText: 'Error during compaction' })).toHaveCount(0)
     }
     await expectNoLiveCompaction(native.page)

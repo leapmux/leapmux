@@ -37,7 +37,7 @@ A new Hub in the mode `hub` or `dev` belongs to the first person who opens it. B
 | Listens on | `:4327`, every network | Nothing | `127.0.0.1:4327`, this computer only | `:4327`, every network |
 | Sign-in in a web browser | An account | | The password of the account `solo`, which you set at the first visit | An account |
 | Sign-in on the same computer through the local socket | An account | | None | An account |
-| Add an address without a restart | No | | Yes, in **Network access** | No |
+| Add an address without a restart | No | | Yes, in **Network Access** | No |
 
 Only the OS account that runs LeapMux can use the local socket of `solo`. LeapMux Desktop in solo mode uses this socket, and by default it opens no network port. To reach a `solo` instance from another device, see [Use a Phone or Another Computer](/docs/machines/phone-and-other-devices/).
 

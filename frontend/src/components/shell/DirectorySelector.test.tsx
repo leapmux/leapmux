@@ -177,11 +177,11 @@ describe('DirectorySelector', () => {
   it('updates the visible button title through the registry callback when toggleHiddenFiles runs', () => {
     renderSelector()
 
-    expect(screen.getByRole('button', { name: 'Hide hidden files' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Hide Hidden Files' })).toBeInTheDocument()
 
     toggleHiddenFiles()
 
-    expect(screen.getByRole('button', { name: 'Show hidden files' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Show Hidden Files' })).toBeInTheDocument()
   })
 
   it('unregisters dialog ops on unmount', () => {

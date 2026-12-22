@@ -46,7 +46,7 @@ func TestPhase1B_AdminRowTablesRenderCleanHeadersAndQuietLines(t *testing.T) {
 			result: adminWorkerListResult{Workers: []adminWorkerRow{
 				{ID: "w-11112222", Username: "alice", Status: "active"},
 			}},
-			wantHeaders: []string{"ID", "USERNAME", "STATUS", "LAST SEEN"},
+			wantHeaders: []string{"ID", "USERNAME", "STATUS", "ONLINE", "LAST SEEN"},
 			wantQuiet:   []string{"w-11112222"},
 		},
 		{

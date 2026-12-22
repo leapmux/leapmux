@@ -296,9 +296,9 @@ export function backgroundTaskEndLabel(s: BackgroundTaskItem['status']): string 
 // which is not obvious from the bare "Interrupted" label.
 export function backgroundTaskEndTooltip(s: BackgroundTaskItem['status']): string | undefined {
   if (s === BACKGROUND_TASK_STATUS_TOKEN.Interrupted)
-    return 'stopped by a worker restart'
+    return 'stopped by a restart of the Worker'
   if (s === BACKGROUND_TASK_STATUS_TOKEN.EndedWithUnknownOutcome)
-    return 'The provider reports an end without a known outcome'
+    return 'The agent reported the end, but not the result'
   return undefined
 }
 

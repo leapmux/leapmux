@@ -52,7 +52,7 @@ describe('verifyWorkerKey', () => {
 
   it('explains a rejection without an error message', async () => {
     review.mockRejectedValueOnce('nope')
-    await expect(verifyWorkerKey('w1', scope)).rejects.toThrow('Could not verify the Worker key. The channel did not open.')
+    await expect(verifyWorkerKey('w1', scope)).rejects.toThrow('Could not verify the Worker key. LeapMux could not connect to the Worker.')
   })
 
   it('reports a missing review pin with a typed recovery error', async () => {

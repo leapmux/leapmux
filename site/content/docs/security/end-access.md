@@ -17,8 +17,8 @@ Do these steps on another device, in this order. If the device used LeapMux only
 
 1. **Remove the passkey of the device.** Open **Preferences → Account**. Under **Passkeys**, click **Remove** beside the passkey. Do this first, because a passkey still works after a change of the password. If it is your only passkey and you have no password, LeapMux asks for a new password here.
 2. **Deregister the Worker of the device,** if it ran one. In the **Workers** section of the sidebar, open the menu of the machine and choose **Deregister…**. Without this step, somebody with the files of the device can still get credentials that act for you.
-3. **Change your password.** Under **Password**, enter a new one, and click **Change Password**. This ends every other sign-in, every app credential, and every service token, also those that the thief created in the meantime.
-4. **Check your account.** Make sure that the email address, the passkeys, and the linked accounts are yours, and that you know every machine under **Workers**.
+3. **Change your password.** Under **Password**, enter a new one, and click **Change Password**. This ends every other session, every app credential, and every service token, also those that the thief created in the meantime.
+4. **Check your account.** Make sure that the email address, the passkeys, and the linked accounts are yours, that **Sessions** shows only the session with the mark **This session**, and that you know every machine under **Workers**.
 5. **End the access that LeapMux does not control.** The device also held the sign-in of your coding agents, SSH keys, and Git tokens. Revoke each of them at its provider, and remove the SSH key of the device from your other machines.
 
 **If you cannot sign in,** or if LeapMux accepts no proof of your identity, [recover your account](/docs/preferences/account/) with the link **Can't sign in?** on the sign-in page. The link exists only when the Hub can send email. A recovery does steps 1 and 3 together. Do step 2 after it.
@@ -41,9 +41,11 @@ The disk of a stolen Worker holds conversations and terminal output without encr
 | --- | --- | --- |
 | One app on one computer, or one service token | **Preferences → Apps → Revoke** | For the `leapmux` command: `leapmux auth logout` on that computer |
 | One app everywhere | **Preferences → Apps → Disconnect** | |
+| One of your browsers, or LeapMux Desktop on one computer | **Preferences → Account → Sessions → Sign Out** | `leapmux auth revoke-session <session>` |
+| All your other browsers and desktop apps | **Preferences → Account → Sessions → Sign Out All Others** | |
 | All your browsers and apps, except the one that you use now | **Preferences → Account → Change Password** | `leapmux auth change-password` |
 | One Worker | **Deregister…** in the menu of the machine | `leapmux worker deregister <worker>` |
-| One browser of a user | | `leapmux admin session revoke <session>` |
+| One browser of another user | | `leapmux admin session revoke <session>` |
 | All browsers and apps of a user | | `leapmux admin session revoke-user <user>` |
 | All of that, and all passkeys of the user | | `leapmux admin user reset-password <user>` |
 | Every credential on the Hub | | [Rotate the pepper](/docs/security/encryption-and-data/#end-every-credential-at-once) |
@@ -51,7 +53,8 @@ The disk of a stolen Worker holds conversations and terminal output without encr
 The end is immediate. The Hub also closes every open connection of that credential, so an app cannot continue to read through a channel that it opened before. A change that `leapmux recover` makes reaches a running Hub within a few seconds.
 
 - **A new password** does not remove your passkeys. It also does not end a Worker, which has a credential of its own.
-- **The removal of a passkey** does not end a sign-in that this passkey already made.
+- **The removal of a passkey** does not end a sign-in that this passkey already made. End it under **Sessions**.
+- **The end of a session** does not remove the password or the passkey that made it. Somebody who has one of them can sign in again, so it is not enough after a theft.
 
 ## Related
 

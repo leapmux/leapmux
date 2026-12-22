@@ -256,7 +256,7 @@ export const ChangeBranchDialog: Component<ChangeBranchDialogProps> = (props) =>
         if (worktreeTabType() === TabType.AGENT) {
           const provider = agentProvider()
           if (provider === undefined)
-            throw new Error('No agent provider available')
+            throw new Error('No agent is available')
           return props.createAgent({
             workerId: props.workerId,
             seedGitFromActiveTab: false,
@@ -294,7 +294,7 @@ export const ChangeBranchDialog: Component<ChangeBranchDialogProps> = (props) =>
 
   return (
     <WorkerDialogShell
-      title="Change branch"
+      title="Change Branch"
       submitting={submitting.loading()}
       error={error()}
       onSubmit={handleSubmit}
@@ -305,7 +305,7 @@ export const ChangeBranchDialog: Component<ChangeBranchDialogProps> = (props) =>
           submitting={submitting.loading()}
           submitDisabled={submitDisabled()}
           submitLabel="Apply"
-          submittingLabel="Applying..."
+          submittingLabel="Applying…"
           onClose={props.onClose}
         />
       )}

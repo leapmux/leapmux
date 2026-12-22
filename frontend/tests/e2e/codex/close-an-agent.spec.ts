@@ -22,7 +22,7 @@ codexTest.describe('codex agent lifecycle', () => {
     await closeBtn.click()
     if (inspection.shouldPrompt) {
       const dialog = page.getByRole('dialog').filter({
-        has: page.getByRole('heading', { name: 'Close last tab', exact: true }),
+        has: page.getByRole('heading', { name: 'Close Last Tab', exact: true }),
       })
       await expect(dialog).toBeVisible()
       await dialog.getByRole('button', { name: 'Close Anyway', exact: true }).click()

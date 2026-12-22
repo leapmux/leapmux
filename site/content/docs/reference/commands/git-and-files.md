@@ -13,7 +13,7 @@ The commands on this page also take the [flags of every command](/docs/reference
 
 ## `leapmux git`
 
-Read and change the git state of a directory on a worker.
+Read and change the git state of a directory on a Worker.
 
 ### `leapmux git status`
 
@@ -34,7 +34,7 @@ leapmux git status --dir '~/src/app' --worker name:build-box
 
 ### `leapmux git read`
 
-Print a file as the last commit or the index holds it. The path is the file's absolute path on the worker; the worker finds its repository.
+Print a file as the last commit or the index holds it. The path is the file's absolute path on the Worker; the Worker finds its repository.
 
 _Aliases: `cat` · Does not support `-q` / `--quiet`._
 
@@ -114,7 +114,11 @@ leapmux git branch create fix-login --base main
 
 #### `leapmux git branch delete`
 
-Delete a local branch. This command deletes the branch even when its commits are not merged and not pushed. Check out the branch and run `leapmux git branch inspect` first, which reports such commits.
+Delete a local branch.
+
+The command refuses to delete a branch with commits that no other local branch, no tag, and no remote-tracking ref holds. It also refuses when the Worker cannot count these commits. A squash merge makes a new commit, so it does not save the commits of the branch. `--force` deletes such a branch, and its commits are lost.
+
+The result gives the commit ID that the branch had, and the command that restores the branch. Git removes the commits some time after the deletion.
 
 When you delete the current branch, the Worker first checks out the branch that `--switch-to` gives, or else main or master.
 
@@ -127,6 +131,7 @@ leapmux git branch delete <name> [flags]
 | Flag | Description |
 |---|---|
 | `--switch-to string` | the branch to check out before deleting the current branch (default: keep HEAD if deleting another branch, else main/master) |
+| `--force` | delete the branch also when this loses commits that no other ref holds |
 
 _Common: `--dir`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
@@ -135,11 +140,16 @@ leapmux git branch delete fix-login
 
 # Delete the current branch and switch to develop.
 leapmux git branch delete fix-login --switch-to develop
+
+# Delete a branch after a squash merge.
+leapmux git branch delete fix-login --force
 ```
 
 #### `leapmux git branch inspect`
 
 Check whether the current branch or worktree has uncommitted or unpushed work before deletion.
+
+unpushed_commits compares the branch with its remote. lost_commits counts the commits that the deletion loses, because no other local branch, no tag, and no remote-tracking ref holds them. This count needs no remote. The deletion needs `--force` when lost_commits has a value, or when commit_loss_reason says that the Worker could not count the commits.
 
 _Does not support `-q` / `--quiet`._
 
@@ -258,7 +268,7 @@ leapmux worktree list
 
 ### `leapmux worktree get`
 
-Use a bare path, path:&lt;path&gt;, branch:&lt;branch&gt;, or self (the default). The worker matches the attached branch in the repository selected by `--dir`. A local tab can supply the repository directory for a branch on the same worker. An explicit path can select its own repository. Use self to find the calling local tab's checkout.
+Use a bare path, path:&lt;path&gt;, branch:&lt;branch&gt;, or self (the default). The Worker matches the attached branch in the repository selected by `--dir`. A local tab can supply the repository directory for a branch on the same Worker. An explicit path can select its own repository. Use self to find the calling local tab's checkout.
 
 ```text
 leapmux worktree get [selector] [flags]
@@ -266,7 +276,7 @@ leapmux worktree get [selector] [flags]
 
 | Flag | Description |
 |---|---|
-| `--dir string` | repository directory on the selected worker: an absolute path, or a path that starts with "~/", in quotes so that the Worker expands it (default: $LEAPMUX_CONTROL_WORKING_DIR) |
+| `--dir string` | repository directory on the selected Worker: an absolute path, or a path that starts with "~/", in quotes so that the Worker expands it (default: $LEAPMUX_CONTROL_WORKING_DIR) |
 
 _Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
@@ -288,7 +298,7 @@ leapmux worktree create <branch> [flags]
 
 | Flag | Description |
 |---|---|
-| `--dir string` | repository directory on the worker: an absolute path, or a path that starts with "~/", in quotes so that the Worker expands it (default: $LEAPMUX_CONTROL_WORKING_DIR) |
+| `--dir string` | repository directory on the Worker: an absolute path, or a path that starts with "~/", in quotes so that the Worker expands it (default: $LEAPMUX_CONTROL_WORKING_DIR) |
 | `--base string` | branch or commit that the new branch starts from (default: the current branch) |
 | `--path string` | path of the new worktree on the Worker (default: &lt;parent&gt;/&lt;repository&gt;-worktrees/&lt;branch&gt;, beside the main checkout) |
 
@@ -301,11 +311,16 @@ leapmux worktree create feat/cli-v2 --base main --path ~/wt/cli-v2
 
 ### `leapmux worktree remove`
 
-Remove a linked worktree, and delete the local branch that it had checked out.
+Remove a linked worktree, and delete the local branch that it had checked out. `--keep-branch` keeps the branch.
 
-The command deletes the branch only when its commits are merged into its upstream, or into HEAD of the main checkout when the branch has no upstream. Otherwise it refuses, and changes nothing. `--keep-branch` keeps the branch.
+The command refuses to lose work, and then changes nothing:
 
-The command also refuses a worktree with uncommitted changes, an initialized submodule, a nested Git checkout, or a Git filter that the Worker could not inspect. `--force` removes such a worktree, and deletes an unmerged branch. This loses the uncommitted changes and the unmerged commits. A locked worktree needs "git worktree unlock" first, also with `--force`.
+- Commits that no other local branch, no tag, and no remote-tracking ref holds. A squash merge makes a new commit, so it does not save the commits of the branch. The rule also holds for a worktree with a detached HEAD. `--keep-branch` does not help there, because no branch holds the commits.
+- Uncommitted changes, an initialized submodule, a nested Git checkout, or a Git filter that the Worker could not inspect.
+
+`--force` removes the worktree and its branch also in these cases, and this work is lost. A locked worktree needs "git worktree unlock" first, also with `--force`.
+
+The result gives the commit ID that the branch or the detached HEAD had, and the command that restores it. Git removes the commits some time after the deletion.
 
 _Aliases: `rm`, `delete` · Mutates state._
 
@@ -315,7 +330,7 @@ leapmux worktree remove <path> [flags]
 
 | Flag | Description |
 |---|---|
-| `--force` | remove a worktree that the command would refuse, and delete its branch even if it is not merged |
+| `--force` | remove the worktree and its branch also when this loses uncommitted changes, or commits that no other ref holds |
 | `--keep-branch` | keep the local branch that the worktree had checked out |
 | `--dir string` | repository directory when resolving a branch:&lt;branch&gt; selector: an absolute path, or a path that starts with "~/", in quotes so that the Worker expands it (default: $LEAPMUX_CONTROL_WORKING_DIR) |
 
@@ -330,6 +345,8 @@ leapmux worktree remove ~/wt/cli-v2 --keep-branch
 ### `leapmux worktree inspect`
 
 Check whether a worktree is locked, dirty, or has unpushed commits before removal.
+
+unpushed_commits compares the branch with its remote. lost_commits counts the commits that the deletion loses, because no other local branch, no tag, and no remote-tracking ref holds them. This count needs no remote. The deletion needs `--force` when lost_commits has a value, or when commit_loss_reason says that the Worker could not count the commits.
 
 _Does not support `-q` / `--quiet`._
 
@@ -515,7 +532,7 @@ leapmux worktree forget r_ABCDEFGH
 
 ## `leapmux file`
 
-List, read, search, glob, and open files on a worker.
+List, read, search, glob, and open files on a Worker.
 
 ### `leapmux file list`
 
@@ -582,7 +599,7 @@ leapmux file stat ~/src/app/go.mod
 
 ### `leapmux file roots`
 
-List the filesystem roots of a worker.
+List the filesystem roots of a Worker.
 
 ```text
 leapmux file roots [flags]
@@ -610,7 +627,7 @@ leapmux file open <path> [flags]
 |---|---|
 | `--display-mode string` | how a document shows at first (one of: render, source, split) |
 | `--view-mode string` | which version of the file shows at first (one of: working, head, staged, unified_diff, split_diff) |
-| `--diff-base string` | base git ref or revision for diff view modes |
+| `--diff-base string` | which versions a diff view compares at first (one of: head_vs_working, head_vs_staged) |
 
 **Git &amp; Directory**
 
@@ -641,6 +658,9 @@ leapmux file open ~/src/app/README.md
 
 # Open a file as a unified diff.
 leapmux file open ~/src/app/main.go --view-mode unified_diff
+
+# Compare the last commit with the staged copy.
+leapmux file open ~/src/app/main.go --view-mode unified_diff --diff-base head_vs_staged
 ```
 
 ### `leapmux file set`
@@ -655,17 +675,17 @@ leapmux file set <tab> [flags]
 
 | Argument | Description |
 |---|---|
-| `<tab>` | A tab id, a unique prefix of 4 or more characters of one, "id:&lt;id&gt;" for an id or id prefix, "title:&lt;title&gt;" or a bare case-insensitive title, or "self" for the tab that runs this command. |
+| `<tab>` | A tab id, a unique prefix of 4 or more characters of one, "id:&lt;id&gt;" for an id or id prefix, "title:&lt;title&gt;" or a bare case-insensitive title, "parent" for the calling agent's parent, or "self" for the tab that runs this command. |
 
 | Flag | Description |
 |---|---|
 | `--display-mode string` | how the document renders (one of: render, source, split) |
 | `--view-mode string` | which version or diff view of the file shows (one of: working, head, staged, unified_diff, split_diff) |
-| `--diff-base string` | base git ref or revision for diff view modes |
+| `--diff-base string` | which versions a diff view compares (one of: head_vs_working, head_vs_staged) |
 | `--workspace string` | narrow target lookup to this workspace (an id, a prefix, "title:&lt;title&gt;" or "self") |
 
 ```sh
-leapmux file set 11aa22bb --view-mode unified_diff --diff-base HEAD
+leapmux file set 11aa22bb --view-mode unified_diff --diff-base head_vs_staged
 leapmux file set 11aa22bb --display-mode split
 ```
 
@@ -731,7 +751,7 @@ leapmux file get --worker name:build /srv/result ./result
 
 ### `leapmux file search`
 
-Search text files under [path] (default: the working directory of this tab) directly on the worker over E2EE. Binary files, .git, and node_modules are skipped automatically.
+Search text files under [path] (default: the working directory of this tab) directly on the Worker over E2EE. Binary files, .git, and node_modules are skipped automatically.
 
 _Aliases: `grep`._
 
@@ -781,5 +801,5 @@ Several commands on this page take these arguments and flags. The section of eac
 | Argument or flag | Description |
 |---|---|
 | `--dir string` | a directory inside the git working tree: an absolute path, or a path that starts with "~/", in quotes so that the Worker expands it (default: $LEAPMUX_CONTROL_WORKING_DIR) |
-| `--worker string` | worker: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |
+| `--worker string` | Worker: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |
 | `--limit int` | the most bytes to read (0 reads the default of 1024 KiB) |

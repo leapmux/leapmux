@@ -198,7 +198,7 @@ describe('UserMenuItems', () => {
     expect(screen.queryByRole('menuitem', { name: 'Log Out' })).toBeNull()
   })
 
-  it('offers Switch mode only in the desktop app (return to the launcher)', async () => {
+  it('offers Switch Mode only in the desktop app (return to the launcher)', async () => {
     render(() => <UserMenuItems />)
     expect(screen.queryByRole('menuitem', { name: /Switch Mode/ })).toBeNull()
     cleanup()
@@ -210,7 +210,7 @@ describe('UserMenuItems', () => {
     await vi.waitFor(() => expect(switchMode).toHaveBeenCalledOnce())
   })
 
-  it('keeps Switch mode in solo desktop (no logout, still return to launcher)', () => {
+  it('keeps Switch Mode in solo desktop (no logout, still return to launcher)', () => {
     // The desktop app reaches its hub over the local socket, which the hub
     // authenticates by existing: no session, so nothing to log out of.
     isAutoAuthenticated.value = true
@@ -254,7 +254,7 @@ describe('UserMenuItems', () => {
     expect(switchMode).toHaveBeenCalledTimes(1)
   })
 
-  it('ignores re-entrant Switch mode clicks while confirmation is pending', async () => {
+  it('ignores re-entrant Switch Mode clicks while confirmation is pending', async () => {
     isDesktopApp.value = true
     beginSwitchMode.mockResolvedValueOnce({ kind: 'confirm', promptId: 11, busyWork: BUSY_WORK })
     const pendingConfirm = deferred<boolean>()

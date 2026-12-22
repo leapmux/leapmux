@@ -29,7 +29,7 @@ export interface DisabledReasonMenuItemProps {
  * because a disabled element dispatches no pointer event of its own -- and it
  * leaves the item its own accessible name. A `title` long enough to state a
  * reason BECOMES that name instead, so a screen reader announces a sentence of
- * remedy where "New agent..." belongs, and every `getByRole(..., { name })`
+ * remedy where "New Agent..." belongs, and every `getByRole(..., { name })`
  * lookup stops matching.
  *
  * `reason` is read inside the JSX rather than captured, so a caller may pass a

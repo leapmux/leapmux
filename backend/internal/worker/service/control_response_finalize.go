@@ -244,6 +244,12 @@ func (svc *Service) recordControlResponsePlanMode(ctx context.Context, agentID s
 	if plan.resolution.PlanModeControl == agent.PlanModeControlNone {
 		return nil
 	}
+	plugin := svc.Agents.Registry().Plugin(provider)
+	if plan.optionsPrecedeExit(plugin) {
+		// executeControlResponse applied and stored the options before the approval. A
+		// second write here could hide a mode that the provider reported since.
+		return nil
+	}
 	unlock := svc.Agents.LockAgent(agentID)
 	defer unlock()
 	current, err := svc.Queries.GetAgentByID(ctx, agentID)
@@ -256,9 +262,8 @@ func (svc *Service) recordControlResponsePlanMode(ctx context.Context, agentID s
 	if current.ClosedAt.Valid || current.AgentProvider != provider || current.AgentSessionID != plan.requestMeta.AgentSessionID {
 		return nil
 	}
-	plugin := svc.Agents.Registry().Plugin(provider)
 	if plan.resolution.PlanModeControl == agent.PlanModeControlExit && plan.behavior() == contracts.ControlAnswerBehaviorAllow {
-		mode := resolveTargetMode(plan.settings.GetPermissionMode(), plugin.PlanModePermissionMode(agent.PlanModeControlExit))
+		mode := plan.planExitMode(plugin)
 		if options := plugin.PlanApprovalOptions(mode); len(options) > 0 {
 			_, err := svc.applyPlanOptionsLocked(current, options)
 			return err

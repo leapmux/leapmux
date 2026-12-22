@@ -532,6 +532,43 @@ test.describe('control CLI terminals', () => {
     await waitForTerminalText(page, 'AFTER_56')
   })
 
+  // The echo of the command line and the marker of the first run are both on the
+  // screen when the second run starts, and neither may end its wait.
+  test('waits for the marker of each run', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    const opened = await runCLI(cli, [
+      'terminal',
+      'open',
+      '--workspace',
+      authenticatedWorkspace.workspaceId,
+      '--worker',
+      leapmuxServer.workerId,
+    ]) as OpenedTerminal
+    // The browser answers the queries of the shell, and shows the same output.
+    await tabById(page, opened.id).click()
+
+    for (const runs of [1, 2]) {
+      expect(await runCLI(cli, [
+        'terminal',
+        'run',
+        opened.id,
+        'sleep 1; echo RUN_ENDED',
+        '--wait',
+        '--text',
+        'RUN_ENDED',
+        '--timeout',
+        '20s',
+      ])).toMatchObject({ id: opened.id, reached: true, line: 'RUN_ENDED' })
+      const screen = await runCLI(cli, [
+        'terminal',
+        'read',
+        opened.id,
+        '--scrollback',
+      ]) as RenderedScreen
+      expect(screen.lines.filter(line => line === 'RUN_ENDED'), 'the wait ends after the command printed its marker').toHaveLength(runs)
+    }
+  })
+
   test('prints the exit code of a shell that ended before the wait', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
     const cli = await mintCLITokenForAdmin(leapmuxServer)
     const opened = await runCLI(cli, [

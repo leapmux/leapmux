@@ -133,7 +133,7 @@ describe('LocalWorkerSettingRow', () => {
       expect(mockSetEnabled).toHaveBeenCalledExactlyOnceWith(currentScope, true)
     })
     expect(mockConfirmStop).not.toHaveBeenCalled()
-    expect(screen.getByTestId('local-worker-status')).toHaveTextContent('Starting...')
+    expect(screen.getByTestId('local-worker-status')).toHaveTextContent('Starting…')
 
     setMockStatus({
       enabled: true,

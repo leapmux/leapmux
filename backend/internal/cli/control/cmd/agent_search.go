@@ -23,12 +23,12 @@ import (
 func newAgentSearchCommand() *cobra.Command {
 	return withSshPolicy(cli.NewLeaf(cli.Leaf{
 		Use:   "search <query>",
-		Short: "Search agent transcripts locally on workers over E2EE",
-		Long: `Search agent conversation transcripts across one or more workers.
+		Short: "Search agent transcripts locally on Workers over E2EE",
+		Long: `Search agent conversation transcripts across one or more Workers.
 
-Plaintext transcripts stay on each worker and are searched locally over E2EE;
+Plaintext transcripts stay on each Worker and are searched locally over E2EE;
 a Hub that only observes cannot read them. Omit --worker and --agent to fan out
-across every online worker in parallel.`,
+across every online Worker in parallel.`,
 		Examples: []cli.Example{
 			{Command: `leapmux agent search "race condition"`},
 			{Command: `leapmux agent search "v[0-9]+\.[0-9]+" --regex --provider claude --since 24h`},
@@ -307,7 +307,7 @@ func selectSearchFailure(failures []workerSearchFailure) error {
 			return f.err
 		}
 	}
-	return cli.Wrap(cli.CodeWorkerOffline, ordered[0].err, fmt.Sprintf("agent search failed on all %d workers", len(ordered)))
+	return cli.Wrap(cli.CodeWorkerOffline, ordered[0].err, fmt.Sprintf("agent search failed on all %d Workers", len(ordered)))
 }
 
 // sortAgentSearchHits orders search hits newest first using parsed RFC 3339

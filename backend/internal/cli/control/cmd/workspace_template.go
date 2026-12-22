@@ -327,7 +327,7 @@ func runWorkspaceExport(inv *cli.Invocation) (any, error) {
 			switch ltTab.Type {
 			case "agent":
 				if det.Agent == nil {
-					return nil, cli.Newf(cli.CodeUnavailable, "agent tab %s could not be read from its worker; cannot export a valid template", cli.ShortID(ltTab.ID))
+					return nil, cli.Newf(cli.CodeUnavailable, "agent tab %s could not be read from its Worker; cannot export a valid template", cli.ShortID(ltTab.ID))
 				}
 				if alias := agentlabels.CLIAlias(det.Agent.GetAgentProvider()); alias != "" {
 					tabDef.Provider = alias
@@ -359,7 +359,7 @@ func runWorkspaceExport(inv *cli.Invocation) (any, error) {
 					tabDef.Path = det.Payload.GetFile().GetFilePath()
 				}
 				if tabDef.Path == "" {
-					return nil, cli.Newf(cli.CodeUnavailable, "file tab %s has no readable path on its worker; cannot export a valid template", cli.ShortID(ltTab.ID))
+					return nil, cli.Newf(cli.CodeUnavailable, "file tab %s has no readable path on its Worker; cannot export a valid template", cli.ShortID(ltTab.ID))
 				}
 				if rec != nil {
 					if dm := rec.GetDisplayMode(); dm != leapmuxv1.TabDisplayMode_TAB_DISPLAY_MODE_UNSPECIFIED {
@@ -368,8 +368,8 @@ func runWorkspaceExport(inv *cli.Invocation) (any, error) {
 					if vm := rec.GetFileViewMode(); vm != leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_UNSPECIFIED {
 						tabDef.ViewMode = enumToken(vm)
 					}
-					if db := rec.GetFileDiffBase(); db != "" {
-						tabDef.DiffBase = db
+					if db := rec.GetFileDiffBase(); db != leapmuxv1.TabFileDiffBase_TAB_FILE_DIFF_BASE_UNSPECIFIED {
+						tabDef.DiffBase = enumToken(db)
 					}
 				}
 			default:
@@ -616,7 +616,7 @@ func parseWorkspaceTemplate(data []byte) (*workspaceTemplate, error) {
 			if strings.TrimSpace(tab.Path) == "" {
 				return nil, cli.Usagef("tabs[%d]: file tab requires path", i)
 			}
-			pres, err := parseTabPresentation(tab.DisplayMode, tab.ViewMode, tab.DiffBase, tab.DiffBase != "")
+			pres, err := parseTabPresentation(tab.DisplayMode, tab.ViewMode, tab.DiffBase)
 			if err != nil {
 				return nil, cli.Usagef("tabs[%d]: %s", i, cli.FromError(err).Message)
 			}
@@ -808,7 +808,7 @@ func runWorkspaceApply(inv *cli.Invocation) (any, error) {
 			wid = defaultWorkerID
 		}
 		if wid == "" {
-			return nil, cli.Usagef("tabs[%d]: no worker_id specified in template and no default worker selected", i).
+			return nil, cli.Usagef("tabs[%d]: no worker_id specified in template and no default Worker selected", i).
 				WithHint("pass --worker <worker>")
 		}
 		resolvedTabWorkers[i] = wid

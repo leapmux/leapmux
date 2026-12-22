@@ -32,12 +32,12 @@ The page "Welcome to LeapMux" means that the Hub has no account.
 
 ## I cannot create an account
 
-The sign-in page has no **Sign up** link, or the page says "Sign-up disabled". Sign-up is off by default. The administrator does one of these:
+The sign-in page has no **Sign Up** link, or the page says "Sign-up disabled". Sign-up is off by default. The administrator does one of these:
 
 - Create an account for you: `leapmux admin user create <username>`.
 - Open sign-up for everybody: `leapmux admin settings set signup_enabled true`.
 
-## LeapMux shows only "Verify your email"
+## LeapMux shows only "Verify Your Email"
 
 The Hub sends email, so you must confirm your address before you can use LeapMux.
 

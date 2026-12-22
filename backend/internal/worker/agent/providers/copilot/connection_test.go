@@ -316,6 +316,7 @@ func TestHelperCopilotNativeConnection(t *testing.T) {
 				RequireAvailable bool            `json:"requireAvailable"`
 				WorkingDirectory string          `json:"workingDirectory"`
 				Result           json.RawMessage `json:"result"`
+				Response         json.RawMessage `json:"response"`
 			}
 			require.NoError(t, json.Unmarshal(request.Params, &params))
 			if request.Method != "session.suspend" {
@@ -489,6 +490,23 @@ func TestHelperCopilotNativeConnection(t *testing.T) {
 						"session.ui.handlePendingSampling":                   "sampling.completed",
 					}[request.Method]
 					event, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": "session.event", "params": map[string]any{"sessionId": sessionID, "event": map[string]any{"type": kind, "data": map[string]any{"requestId": params.RequestID}}}})
+					require.NoError(t, err)
+					send(event)
+				}
+				// An approved plan ends the Plan session mode, and the runtime reports that
+				// change itself. A session log of Copilot records `session.mode_changed` right
+				// before the end of the approved exit_plan_mode call, and no
+				// `session.permissions_changed`: the permission mode stays as it is.
+				var plan struct {
+					Approved bool `json:"approved"`
+				}
+				if request.Method == "session.ui.handlePendingExitPlanMode" && accepted && mode == "plan" &&
+					json.Unmarshal(params.Response, &plan) == nil && plan.Approved {
+					mode = "interactive"
+					event, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": "session.event", "params": map[string]any{
+						"sessionId": sessionID,
+						"event":     map[string]any{"type": "session.mode_changed", "data": map[string]any{"previousMode": "plan", "newMode": mode}},
+					}})
 					require.NoError(t, err)
 					send(event)
 				}

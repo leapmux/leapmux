@@ -288,7 +288,7 @@ export function UsageQuickPopover(props: UsageQuickPopoverProps): JSX.Element {
               size="sm"
               title={onlineWorkers().length === 0
                 ? 'No online Workers to refresh'
-                : 'Refresh quotas (5m cache)'}
+                : 'Refresh Limits'}
               state={refreshing()
                 ? IconButtonState.Loading
                 : onlineWorkers().length === 0
@@ -306,7 +306,7 @@ export function UsageQuickPopover(props: UsageQuickPopoverProps): JSX.Element {
             when={rollingAccounts().length > 0}
             fallback={(
               <div class={styles.popoverMeta} data-testid="usage-popover-empty">
-                No active quota snapshots observed yet.
+                No agent reported a limit yet.
               </div>
             )}
           >
@@ -419,7 +419,7 @@ export function UsageQuickPopover(props: UsageQuickPopoverProps): JSX.Element {
             </div>
           </Show>
 
-          {/* Native Credit & Prepaid Balances */}
+          {/* Native Credit & prepaid balances */}
           <Show when={quotas().creditBalances.length > 0}>
             <div class={styles.popoverBalances} data-testid="usage-popover-balances">
               <strong>Balances:</strong>
@@ -431,7 +431,7 @@ export function UsageQuickPopover(props: UsageQuickPopoverProps): JSX.Element {
           {/* Active Burning Tabs */}
           <Show when={burningTabs().length > 0}>
             <div class={styles.popoverSection} data-testid="usage-popover-burning">
-              <p class={styles.popoverSectionTitle}>Burning Now</p>
+              <p class={styles.popoverSectionTitle}>Burning now</p>
               <div class={styles.popoverOpList}>
                 <For each={burningTabs().slice(0, 3)}>
                   {(item) => {
@@ -468,7 +468,7 @@ export function UsageQuickPopover(props: UsageQuickPopoverProps): JSX.Element {
           {/* Scheduled Usage-Limit Retries */}
           <Show when={scheduledRetries().length > 0}>
             <div class={styles.popoverSection} data-testid="usage-popover-retries">
-              <p class={styles.popoverSectionTitle}>Waiting for Reset</p>
+              <p class={styles.popoverSectionTitle}>Waiting for reset</p>
               <div class={styles.popoverOpList}>
                 <For each={scheduledRetries().slice(0, 3)}>
                   {(item) => {

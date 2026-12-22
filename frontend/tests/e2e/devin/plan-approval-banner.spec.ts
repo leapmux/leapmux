@@ -43,7 +43,7 @@ async function enablePlanMode(page: Page): Promise<void> {
 /** The row that shows the plan. Devin's request states no plan, so LeapMux shows it above the request. */
 function proposedPlan(page: Page) {
   return messageContents(page).filter({
-    has: page.getByText('Proposed Plan', { exact: true }),
+    has: page.getByText('Proposed plan', { exact: true }),
   })
 }
 
@@ -54,7 +54,7 @@ async function openPlanReview(native: ManagedNativeScenarioContext, ...answers: 
   const start = await modelScript.queue(...planSteps(native), ...answers.map(answer => nativeTextStep(native, answer)))
   await sendMessage(page, modelScript.prompt('Write the native plan, then request its approval.'))
   await modelScript.waitForSteps(start + 2)
-  await expect(await waitForControlBanner(page)).toContainText('Plan Ready for Review')
+  await expect(await waitForControlBanner(page)).toContainText('Plan ready for review')
   await expect(proposedPlan(page)).toHaveCount(1)
   await expect(proposedPlan(page)).toContainText(PLAN_LINE)
   return start
@@ -124,7 +124,7 @@ devinTest('shows the plan that the call states when the model wrote no plan file
   )
   await sendMessage(page, modelScript.prompt('Request the approval of a short plan.'))
   await modelScript.waitForSteps(start + 1)
-  await expect(await waitForControlBanner(page)).toContainText('Plan Ready for Review')
+  await expect(await waitForControlBanner(page)).toContainText('Plan ready for review')
   await expect(proposedPlan(page)).toContainText(PLAN_LINE)
   await answerPlanReview(page, 'approve')
   await modelScript.waitForSteps(start + 2)

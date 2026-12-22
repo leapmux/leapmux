@@ -311,7 +311,7 @@ func matchGlobalRequestHandle(
 			detail := cli.FromError(firstErr).Message
 			if len(failedWorkers) > 0 {
 				return tabTarget{}, nil, cli.Newf(cli.CodeUnavailable,
-					"cannot confirm that prefix %q is globally unique because worker %s could not be queried: %s",
+					"cannot confirm that prefix %q is globally unique because Worker %s could not be queried: %s",
 					handle, strings.Join(failedWorkers, ", "), detail).
 					WithHint(`specify both <agent> and <request>, or pass the full request handle`)
 			}

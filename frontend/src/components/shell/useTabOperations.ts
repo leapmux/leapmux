@@ -10,6 +10,7 @@ import type { PayloadOpenOrigin, TabCreationCoordinator, TabCreationOrigin } fro
 import type { useTerminalOperations } from './useTerminalOperations'
 import type { WorktreeCloseChoice } from '~/components/shell/closeTabOnWorker'
 import type { LastTabCloseChoice, LastTabConfirmState } from '~/components/shell/LastTabCloseDialog'
+import type { DiffViewPreference } from '~/context/PreferencesContext'
 import type { InspectLastTabCloseResponse } from '~/generated/proto/leapmux/v1/git_pb'
 import type { BrowserArtifactDocumentSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import type { TabCloseOutcome } from '~/generated/proto/leapmux/v1/worker_tab_pb'
@@ -76,6 +77,8 @@ interface UseTabOperationsOpts {
    * Active workspace for layout reads and the destination captured by creation.
    */
   getActiveWorkspaceId: () => string | undefined
+  /** The preferred layout of a diff, which a new file tab starts with. */
+  diffView: () => DiffViewPreference
   /**
    * Tri-state liveness for the DESTRUCTIVE close path: `false` only when the
    * worker list positively reports the worker offline, `undefined` when it has
@@ -629,6 +632,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
     floatingWindowStore,
     getCurrentTabContext,
     getActiveWorkspaceId,
+    diffView: opts.diffView,
     isWorkspaceArchived: opts.isWorkspaceArchived,
     workerOnlineState: opts.workerOnlineState,
     onlineWorkerIds: opts.onlineWorkerIds,
@@ -757,7 +761,7 @@ export function useTabOperations(opts: UseTabOperationsOpts) {
         // The two prompts are mutually exclusive, and the worktree one wins: a
         // single click must not answer two dialogs. But it wins by ABSORBING the
         // busy fact, not by dropping it -- the busy reason goes into that dialog,
-        // which otherwise offers "Delete worktree" while saying nothing about the
+        // which otherwise offers "Delete Worktree" while saying nothing about the
         // process still writing into that directory.
         if (!status.shouldPrompt && busyReason) {
           hadDialog = true

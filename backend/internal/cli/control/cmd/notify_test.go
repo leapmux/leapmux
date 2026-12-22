@@ -205,7 +205,7 @@ func TestNotify_NeedsAWorkerOutsideATab(t *testing.T) {
 	startSpawnIPC(t, &recordingHub{workers: workerRows("worker-A")}, w)
 
 	f := runControl(t, "notify", "Tests passed").requireFailure(t, cli.CodeUsage)
-	assert.Equal(t, "no worker selected", f.Message)
+	assert.Equal(t, "no Worker selected", f.Message)
 	assert.Contains(t, f.Hints, "pass --worker <worker>, or run the command inside a LeapMux tab")
 	assert.Empty(t, w.recorded())
 }

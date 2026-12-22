@@ -44,7 +44,7 @@ func newAgentCommand() *cobra.Command {
 			},
 			Flags: func(fs *pflag.FlagSet) {
 				fs.String("workspace", "", `list only the agents of this workspace (an id, a prefix, "title:<title>" or "self")`)
-				fs.String("worker", "", `list only the agents hosted by this worker (an id, a prefix, "name:<name>", "ssh:<target>", or "self")`)
+				fs.String("worker", "", `list only the agents hosted by this Worker (an id, a prefix, "name:<name>", "ssh:<target>", or "self")`)
 				fs.String("state", "", "list only the agents in this activity state")
 				cli.SetEnum(fs, "state", enumTokens(leapmuxv1.AgentActivityState(0))...)
 				fs.String("provider", "", `list only the agents of this provider (such as claude, codex)`)
@@ -196,12 +196,13 @@ take the message, for example because the queue is paused, or because the
 queue still delivers an earlier message. The message then stays in the queue
 until the queue can deliver it. --steer never goes through a pause.
 
---preempt interrupts the running turn, so that the agent reads the message
-next. The Worker accepts it only for an agent that cannot take a message
-during its turn. Nearly every agent can, and the command then fails with
-conflict, the turn continues, and the message stays in the queue. To stop a
-turn of such an agent, run "leapmux agent interrupt". An interrupt pauses the
-queue, so run "leapmux agent queue resume" after it.
+--preempt interrupts the running turn, and the agent reads the message next,
+ahead of the messages that wait. The work that the turn did not finish is
+lost. An idle agent accepts the message as an ordinary send. While the agent
+compacts its context, --preempt does not interrupt the compaction: the command
+says so on stderr, and the agent reads the message after the compaction. Like
+--steer, --preempt never goes through a pause: the command then fails with
+conflict, and the message stays in the queue. A subagent does not accept it.
 
 A message that a process in an agent tab sends reaches the recipient as that
 agent's message, not as the user's. The recipient reads it exactly as the
@@ -264,7 +265,7 @@ The timeout counts from the Worker's enqueue acknowledgment.`, contracts.MaxAgen
 				fs.StringArray("attach", nil, "attach this file; repeat it for more than one")
 				fs.String("at", "", "hold the message until this time: an RFC 3339 time with its offset, or + and a duration from now, such as +10m")
 				fs.Bool("steer", false, "deliver the message into the agent's running turn")
-				fs.Bool("preempt", false, "interrupt the running turn so that the agent reads this message next; only for an agent that cannot take --steer")
+				fs.Bool("preempt", false, "interrupt the running turn so that the agent reads this message next")
 				addRequestIDFlag(fs)
 				for _, name := range []string{"file", "attach", "at", "steer", "preempt", "request-id"} {
 					cli.SetFlagGroup(fs, name, "Message")
@@ -769,7 +770,7 @@ func runAgentSend(inv *cli.Invocation) (any, error) {
 			if delivery != sendDeliveryNormal && ack.GetAcceptedSeq() <= 0 && queueHolds(ack.GetSnapshot(), inputID) {
 				stage = retryStageDuringWait
 				call := func(method string, in, out proto.Message) error { return w.Call(reqSession.ctx, method, in, out) }
-				return deliverQueuedInput(call, got.ID, inputID, delivery)
+				return deliverQueuedInput(call, got.ID, inputID, delivery, printerNotice(inv))
 			}
 			return nil
 		}); err != nil {
@@ -896,7 +897,7 @@ func (s *session) agentInfo(t tabTarget) (*leapmuxv1.AgentInfo, error) {
 			return a, nil
 		}
 	}
-	return nil, cli.Newf(cli.CodeNotFound, "the worker has no agent %s", t.ID)
+	return nil, cli.Newf(cli.CodeNotFound, "the Worker has no agent %s", t.ID)
 }
 
 // agentList is the result of `agent list`.
@@ -1170,8 +1171,8 @@ func resolveProvider(ctx context.Context, raw string, list providerListerFn) (le
 func chooseDefaultProvider(providers []*leapmuxv1.AvailableAgentProvider) (leapmuxv1.AgentProvider, error) {
 	switch len(providers) {
 	case 0:
-		return 0, cli.Newf(cli.CodeConflict, "the worker has no agent provider installed").
-			WithHint("install a provider on the worker, or pass --provider")
+		return 0, cli.Newf(cli.CodeConflict, "the Worker has no agent provider installed").
+			WithHint("install a provider on the Worker, or pass --provider")
 	case 1:
 		return providers[0].GetProvider(), nil
 	default:
@@ -1179,7 +1180,7 @@ func chooseDefaultProvider(providers []*leapmuxv1.AvailableAgentProvider) (leapm
 		for _, p := range providers {
 			names = append(names, agentlabels.DisplayName(p.GetProvider()))
 		}
-		return 0, cli.Usagef("the worker offers more than one provider (%s)", strings.Join(names, ", ")).
+		return 0, cli.Usagef("the Worker offers more than one provider (%s)", strings.Join(names, ", ")).
 			WithHint("pass --provider to choose one")
 	}
 }

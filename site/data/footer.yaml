@@ -1,5 +1,5 @@
 # The link columns of the site footer (layouts/_partials/custom/footer.html).
-# The sentence under the logo is `hero.headline` of data/home.yaml
+# The sentence under the logo is `params.tagline` of hugo.yaml
 # (layouts/_partials/site-tagline.html).
 #
 # An `href` that starts with "/" is a page of this site. A `param` is a key

@@ -109,7 +109,7 @@ test.describe('unified flat places and needs attention section', () => {
 
     const parentRow = subtree.locator(`[data-testid="tab-tree-leaf"]${tabIdSelector(parentShell.id)}:visible`)
     const workspace = workspaceRow(page, workspaceId)
-    const groupToggle = primaryCheckout.getByRole('button', { name: 'Toggle group' })
+    const groupToggle = primaryCheckout.getByRole('button', { name: 'Toggle Group' })
     const workspaceToggle = workspace.getByTestId(`workspace-chevron-${workspaceId}`)
     const x = (element: Locator) => element.evaluate(el => el.getBoundingClientRect().x)
     expect(await x(groupToggle.locator('svg'))).toBe(await x(workspaceToggle.locator('svg')))
@@ -188,7 +188,7 @@ test.describe('unified flat places and needs attention section', () => {
     await expect(artifactLeaf).toBeVisible()
     await expect(artifactLeaf.getByTestId('tab-tree-provenance')).toHaveCount(0)
 
-    // Viewer tabs cannot be parents: UI context menu hides "New child tab…", keeps "Jump to source agent", and CLI refuses set-parent.
+    // Viewer tabs cannot be parents: UI context menu hides "New Child Tab…", keeps "Jump to source agent", and CLI refuses set-parent.
     await artifactLeaf.click({ button: 'right' })
     await expect(artifactLeaf.getByRole('menuitem', { name: 'Close', exact: true })).toBeVisible()
     await expect(artifactLeaf.getByTestId('tab-menu-jump-source-agent')).toBeVisible()
@@ -278,7 +278,7 @@ test.describe('unified flat places and needs attention section', () => {
         const icon = muted ? 'lucide-bell-off' : 'lucide-bell'
         const suffix = muted ? ' · Sound muted' : ''
         for (const expanded of [true, false]) {
-          const action = expanded ? 'Hide updates' : 'Show updates'
+          const action = expanded ? 'Hide Updates' : 'Show Updates'
           await client.mouse.move(600, 400)
           await expect(bell).toHaveAccessibleName(`${action} (1)${suffix}`)
           await expect(bell).toHaveAttribute('aria-expanded', String(expanded))

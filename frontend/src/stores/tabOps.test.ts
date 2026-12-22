@@ -14,7 +14,7 @@ import {
   LayoutCommandRejectionReason,
   NodeKind,
 } from '~/generated/proto/leapmux/v1/layout_pb'
-import { TabArtifactViewMode, TabDisplayMode, TabFileViewMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
+import { TabArtifactViewMode, TabDisplayMode, TabFileDiffBase, TabFileViewMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { LayoutTabPlacementSchema } from '~/generated/proto/leapmux/v1/workspace_pb'
 import { applyLayoutCommand, emptyLayoutState, setLayoutBridge } from '~/lib/layout'
 import { createSyncEngine } from '~/lib/sync/syncEngine'
@@ -257,8 +257,13 @@ describe('tabOps', () => {
         expect(harness.speculativeState.tabs.f1).toMatchObject({
           displayMode: TabDisplayMode.SOURCE,
           fileViewMode: TabFileViewMode.UNIFIED_DIFF,
-          fileDiffBase: 'head-vs-staged',
+          fileDiffBase: TabFileDiffBase.HEAD_VS_STAGED,
         })
+
+        expect(emitSetTabPresentation(TabType.FILE, 'f1', { fileDiffBase: null })).toBeGreaterThan(0)
+        expect(harness.submittedCommands.at(-1)?.kind.value).toMatchObject({ fileDiffBase: TabFileDiffBase.UNSPECIFIED })
+        expect(harness.speculativeState.tabs.f1?.fileDiffBase).toBeUndefined()
+        expect(harness.speculativeState.tabs.f1?.fileViewMode).toBe(TabFileViewMode.UNIFIED_DIFF)
 
         expect(emitSetTabPresentation(TabType.ARTIFACT, 'art1', {
           artifactViewMode: 'source',
@@ -333,7 +338,7 @@ describe('tabOps', () => {
 
         expect(engine.speculative()?.tabs.f1).toMatchObject({
           fileViewMode: TabFileViewMode.SPLIT_DIFF,
-          fileDiffBase: 'head-vs-staged',
+          fileDiffBase: TabFileDiffBase.HEAD_VS_STAGED,
           displayMode: TabDisplayMode.SPLIT,
         })
         expect(engine.pendingCount()).toBe(3)
@@ -345,7 +350,7 @@ describe('tabOps', () => {
           ? e.cmd.kind.value
           : null))
         expect(sentModes.some(v => v?.fileViewMode === TabFileViewMode.SPLIT_DIFF)).toBe(true)
-        expect(sentModes.some(v => v?.fileDiffBase === 'head-vs-staged')).toBe(true)
+        expect(sentModes.some(v => v?.fileDiffBase === TabFileDiffBase.HEAD_VS_STAGED)).toBe(true)
         expect(sentModes.some(v => v?.displayMode === TabDisplayMode.SPLIT)).toBe(true)
       }
       finally {

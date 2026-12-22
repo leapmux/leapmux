@@ -2,7 +2,7 @@
 title: "Files and Diffs"
 description: "See what an agent changed, compare versions of a file, send lines back to the agent with a comment, and preview Markdown, images, and HTML."
 type: docs
-weight: 6
+weight: 7
 ---
 
 The **Files** section of the right sidebar shows the folder of the active tab, on the machine where that tab runs. Use it to see what an agent changed, to read a file, and to send lines back to the agent with a comment.
@@ -12,13 +12,13 @@ You cannot edit a file here. Ask an agent, or use an editor in a [terminal tab](
 ## See what an agent changed
 
 {{< tip-of-the-day >}}
-Choose Changed in the Files section, then Flat list, to see only the files that an agent changed, without the folders.
+Choose Changed in the Files section, then Flat List, to see only the files that an agent changed, without the folders.
 {{< /tip-of-the-day >}}
 
 1. Select the tab of the agent. **Files** then shows the folder of that agent.
 2. Choose **Changed** at the top of the section. The list shows each file that differs from the last commit, and each new file.
 3. Click a file. It opens in a tab as a diff between the last commit (`HEAD`) and the file on disk.
-4. Click **Split** to see the two versions side by side, or **Unified** to see them in one column.
+4. Click **Split** to see the two versions side by side, or **Unified** to see them in one column. **Preferences → Appearance → Diff view** sets the layout of the next diffs that you open.
 
 {{< screenshot src="file-browser-diff" alt="The Files section with the Changed filter, which lists three changed files with the numbers of added and deleted lines. A diff of backoff.go is open beside it." caption="The Changed filter lists the files that differ from the last commit. A click opens the diff." >}}
 
@@ -59,7 +59,7 @@ Drag down the line numbers of a diff and click Quote. The agent gets the path, t
 
 LeapMux chooses an agent that is on your screen and works in the same checkout, which is the same copy of the repository. Without one, it chooses the agent that you used last.
 
-**Paste into chat** in the same toolbar inserts the same text without quote marks. **Copy** puts it on your clipboard.
+**Paste into Chat** in the same toolbar inserts the same text without quote marks. **Copy** puts it on your clipboard.
 
 To refer to a whole file, open its **`⋯`** menu and choose **Mention in Chat**. This adds the path to your message, such as `@src/app.ts`.
 
@@ -73,11 +73,11 @@ LeapMux reads the folder again each time an agent finishes a turn. To read it at
 
 The icons in the header of the section do the rest:
 
-- **Locate active file** shows the file of the active tab in the tree.
-- **Collapse all** closes all folders.
-- **Hide hidden files** and **Show hidden files** (`⇧⌘H` / `Ctrl+Shift+H`) hide and show files such as `.env`. LeapMux shows them by default.
-- **Sort by** orders the files by name, change date, size, or type.
-- **Flat list** and **Tree view** appear while a filter is active.
+- **Locate Active File** shows the file of the active tab in the tree.
+- **Collapse All** closes all folders.
+- **Hide Hidden Files** and **Show Hidden Files** (`⇧⌘H` / `Ctrl+Shift+H`) hide and show files such as `.env`. LeapMux shows them by default.
+- **Sort By** orders the files by name, change date, size, or type.
+- **Flat List** and **Tree View** appear while a filter is active.
 
 An agent can have [more than one folder](/docs/agents/start-an-agent/). A menu above the tree then chooses the folder that **Files** shows.
 
@@ -94,19 +94,19 @@ Open the `⋯` menu of a folder and choose Open a Terminal Tab Here to start a s
 The **`⋯`** menu of a row has these actions:
 
 - **Mention in Chat** adds the path to your message to an agent.
-- **Open as Child…** opens the file below another tab in the sidebar.
+- **Open as Child Tab…** opens the file below another tab in the sidebar.
 - **Open a Terminal Tab Here** starts a shell in the folder.
 - **Copy Path** and **Copy Relative Path** copy the path.
 - **Download** saves the file on your device. LeapMux Desktop has **Save As…** and **Save to Downloads** instead.
 
-{{< screenshot src="file-context-menu" alt="The menu of a file in the Files section, with its size and change date, Mention in Chat, Open as Child, Copy Path, Copy Relative Path, and Download." caption="The menu of a file also shows its size and the time of its last change." >}}
+{{< screenshot src="file-context-menu" alt="The menu of a file in the Files section, with its size and change date, Mention in Chat, Open as Child Tab, Copy Path, Copy Relative Path, and Download." caption="The menu of a file also shows its size and the time of its last change." >}}
 
 ## Read a file
 
 | Type | What you see | Limit |
 | --- | --- | --- |
 | Text and code | The text with line numbers and colors | The first 1 MiB, and at most 16,384 lines |
-| Markdown | **Rendered view**, **Side-by-side view**, or **Source view** | The first 1 MiB |
+| Markdown | **Rendered View**, **Side-by-Side View**, or **Source View** | The first 1 MiB |
 | Image | The image, which you can zoom and move | 5.25 MiB |
 | SVG | The image, the source, or both | 5.25 MiB |
 | HTML | **Preview** or **Source** | 10 MiB for the preview |
@@ -126,7 +126,7 @@ Open an `.html` file from the Files section to see it as a page. Click Run Previ
 
 An HTML file opens as a page without scripts. Click **Run Preview** to run a simple script in an isolated preview. When the file changes, LeapMux stops the script and shows the new version.
 
-The preview supports only a part of HTML and CSS. To see the complete page, click the globe icon, **Open in offline Browser tab**. The page then runs in a real browser without a network connection. It is a copy of this moment and does not follow later changes. For a page that needs a server, open your dev server in a [browser tab](/docs/workspace/browser/).
+The preview supports only a part of HTML and CSS. To see the complete page, click the globe icon, **Open in Offline Browser Tab**. The page then runs in a real browser without a network connection. It is a copy of this moment and does not follow later changes. For a page that needs a server, open your dev server in a [browser tab](/docs/workspace/browser/).
 
 ## Keep a version of a file
 
@@ -138,7 +138,7 @@ The preview supports only a part of HTML and CSS. To see the complete page, clic
 - **You do not see your last changes:** Click **Refresh**.
 - **You want to read the staged copy as a file:** No button shows it. Run `leapmux file open <path> --view-mode staged` in a terminal tab.
 - **A file disappeared while its tab was open:** Leave the tab open. It shows the file again when the file returns.
-- **You need a file of a scratch agent that you closed:** Click **New agent**, open the folder menu, and choose **Previous Scratch Folders**. Choose the folder and open the agent. **Files** then shows it.
+- **You need a file of a scratch agent that you closed:** Click **New Agent**, open the folder menu, and choose **Previous Scratch Folders**. Choose the folder and open the agent. **Files** then shows it.
 
 ## Related
 

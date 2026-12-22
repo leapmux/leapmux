@@ -11,6 +11,7 @@ import (
 	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/logging"
 	"github.com/leapmux/leapmux/internal/util/optionids"
 	"github.com/leapmux/leapmux/internal/util/optionmap"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
@@ -572,7 +573,8 @@ func (m *Manager) startAgentWith(ctx context.Context, opts Options, sink Provide
 			slog.Warn("agent exited with error",
 				"agent_id", opts.AgentID,
 				"error", err,
-				"stderr", stderr,
+				// The text of another program. It can quote the conversation.
+				"stderr", logging.ConsoleOnly(stderr),
 			)
 		} else {
 			slog.Info("agent exited",

@@ -7,6 +7,7 @@
   "required": [
     "_readme",
     "options",
+    "permissionModes",
     "events",
     "messageTypes",
     "partTypes",
@@ -50,6 +51,7 @@
       "minLength": 1
     },
     "options": { "$ref": "#/$defs/table" },
+    "permissionModes": { "$ref": "#/$defs/table" },
     "events": {
       "$ref": "#/$defs/table"
     },

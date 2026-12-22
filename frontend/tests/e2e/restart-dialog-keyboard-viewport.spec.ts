@@ -26,7 +26,7 @@ test('keeps the restart review scrollable above a shifted phone keyboard', async
   const dialog = await composerRestart(page)
   await dialog.getByRole('radio', { name: /This Worker/ }).tap()
   await expect(dialog.getByRole('button', { name: 'Restart 4 Tabs' })).toBeEnabled()
-  await dialog.getByText('View affected tabs', { exact: true }).tap()
+  await dialog.getByText('View Affected Tabs', { exact: true }).tap()
   const section = dialog.locator('section')
   const lastTarget = section.getByTestId('agent-restart-targets').getByRole('listitem').last()
   await expect(lastTarget).toContainText('Gamma')
@@ -62,7 +62,7 @@ test('keeps the restart review scrollable above a shifted phone keyboard', async
   }
 
   // Narrow the approval back to the origin before activating the last footer control.
-  const scope = dialog.getByRole('radio', { name: /This Tab/ })
+  const scope = dialog.getByRole('radio', { name: /This tab/ })
   await scope.focus()
   await page.keyboard.press('Space')
   const approve = dialog.getByRole('button', { name: 'Restart Tab' })

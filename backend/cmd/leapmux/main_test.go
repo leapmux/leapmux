@@ -31,8 +31,10 @@ func TestRecoverRootHelpGolden(t *testing.T) {
 		"Each command works on the database and the encryption key file of a Hub, solo or\n" +
 		"dev instance. It needs no running Hub, no network and no sign-in. Run it on the\n" +
 		"computer that holds these files. --data-dir selects the instance. --config reads\n" +
-		"the storage settings of a Hub on PostgreSQL or MySQL. While the Hub runs and an\n" +
-		"administrator can sign in, use \"leapmux admin\" instead.\n" +
+		"the storage settings of a Hub on PostgreSQL or MySQL. Without --config, a command\n" +
+		"stops when the default config file of the instance selects another database or key\n" +
+		"file. While the Hub runs and an administrator can sign in, use \"leapmux admin\"\n" +
+		"instead.\n" +
 		"\n" +
 		"Usage:\n" +
 		"  leapmux recover <command>\n" +

@@ -24,7 +24,7 @@ const (
 // errListingIncomplete reports that a guard stopped a listing before the hub
 // ended it. The caller gets no rows: printing the rows read so far would
 // present part of the listing as all of it.
-var errListingIncomplete = errors.New("the hub did not end the listing")
+var errListingIncomplete = errors.New("the Hub did not end the listing")
 
 // readAllPages reads EVERY page of a keyset-paginated hub listing, not the
 // first. fetch sends the page request it is given and returns the page's rows

@@ -218,7 +218,7 @@ export const LoginPage: Component = () => {
             >
               <Show when={submitting()}><Spinner /></Show>
               {submitting()
-                ? 'Signing in...'
+                ? 'Signing in…'
                 : effectiveMethod() === 'passkey'
                   ? 'Sign In with Passkey'
                   : 'Sign In'}
@@ -235,7 +235,7 @@ export const LoginPage: Component = () => {
         </form>
         <Show when={isSignupEnabled()}>
           <div class={styles.authFooter}>
-            <A href="/signup">Sign up</A>
+            <A href="/signup">Sign Up</A>
           </div>
         </Show>
       </div>

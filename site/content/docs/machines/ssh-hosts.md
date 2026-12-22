@@ -9,7 +9,7 @@ Connect a machine that you can reach with `ssh`, and run agents and terminals on
 
 LeapMux uses the `ssh` command, the `~/.ssh/config` file, and the SSH keys of your own computer. Agents, terminals, files, and Git worktrees then work on the machine as they do on your own computer. The agents keep running there while your computer sleeps.
 
-{{< video-clip src="remote-workers-ssh" alt="Animated walkthrough showing an existing outbound Worker in the sidebar, opening Connect SSH host, picking a Linux machine from the SSH config, verifying its SHA-256 fingerprint, watching LeapMux upload and start a Worker there, and opening a terminal on it that runs uname and git status" caption="Pick a machine from your SSH config, check its key, and open a terminal on it." >}}
+{{< video-clip src="remote-workers-ssh" alt="Animated walkthrough showing an existing outbound Worker in the sidebar, opening Connect SSH Host, picking a Linux machine from the SSH config, verifying its SHA-256 fingerprint, watching LeapMux upload and start a Worker there, and opening a terminal on it that runs uname and git status" caption="Pick a machine from your SSH config, check its key, and open a terminal on it." >}}
 
 ## Before you start
 
@@ -21,7 +21,7 @@ LeapMux uses the `ssh` command, the `~/.ssh/config` file, and the SSH keys of yo
 ## Connect the machine
 
 {{< tip-of-the-day >}}
-Click Test Connection in Connect SSH host to see the operating system and the coding agents of a machine before you connect it.
+Click Test Connection in Connect SSH Host to see the operating system and the coding agents of a machine before you connect it.
 {{< /tip-of-the-day >}}
 
 {{% steps %}}
@@ -32,7 +32,7 @@ Click Test Connection in Connect SSH host to see the operating system and the co
 Click the `>_` icon in the Workers section to run agents on a remote machine over SSH. You install nothing on that machine first.
 {{< /tip-of-the-day >}}
 
-In the **Workers** section of the left sidebar, click `>_` (**Connect SSH host**).
+In the **Workers** section of the left sidebar, click `>_` (**Connect SSH Host**).
 
 ### Choose the machine
 
@@ -42,11 +42,11 @@ Click a name under **From ~/.ssh/config**. If the machine is not in the list, ty
 
 Click **Test Connection**. LeapMux shows the operating system of the machine and the coding agents that it found.
 
-{{< screenshot src="ssh-host-dialog" alt="The Connect SSH host dialog with two machines from the SSH config, the selected machine ml-train, and a green test result with linux amd64 and the detected agents agy, claude, and codex" caption="The test shows the operating system and the agents that LeapMux found." >}}
+{{< screenshot src="ssh-host-dialog" alt="The Connect SSH Host dialog with two machines from the SSH config, the selected machine ml-train, and a green test result with linux amd64 and the detected agents agy, claude, and codex" caption="The test shows the operating system and the agents that LeapMux found." >}}
 
 ### Check the key of the machine
 
-If your computer never connected to this machine, **Verify SSH host key** opens. Compare the fingerprint with the one from your server administrator or your cloud console. If they are equal, click **Trust & Test**. If they differ, click **Cancel**, because another server can answer in place of yours. LeapMux adds a trusted key to the `known_hosts` file of your computer.
+If your computer never connected to this machine, **Verify SSH Host Key** opens. Compare the fingerprint with the one from your server administrator or your cloud console. If they are equal, click **Trust & Test**. If they differ, click **Cancel**, because another server can answer in place of yours. LeapMux adds a trusted key to the `known_hosts` file of your computer.
 
 ### Connect
 
@@ -126,7 +126,7 @@ A web browser cannot run `ssh`, and the Hub never runs it. A Worker runs it for 
 | How you use LeapMux | What runs `ssh` |
 | --- | --- |
 | LeapMux Desktop in solo mode, or `leapmux up` | Your computer. You do nothing. |
-| LeapMux Desktop, connected to a Hub on another machine | Your computer, after you click **Run Local Worker on This Device** in **Connect SSH host** |
+| LeapMux Desktop, connected to a Hub on another machine | Your computer, after you click **Run Local Worker on This Device** in **Connect SSH Host** |
 | A web browser, connected to a Hub on another machine | [Another Worker](/docs/machines/outbound-worker/) that has your SSH keys |
 
 If several Workers can run `ssh`, choose one in **Connect via Worker**. The **Workers** list then shows `via <gateway>` below each SSH machine.
@@ -174,7 +174,7 @@ The button reads **Trust & Test** or **Trust & Connect**. It is disabled when th
 
 Some machines block programs in the home directory with the mount option `noexec`. Choose another folder in **Remote dir** of the [advanced options](/docs/machines/ssh-options/#advanced-options). You can also install `leapmux` on the machine yourself, and choose **Existing** as the [binary source](/docs/machines/ssh-options/#binary-source) before the first connection.
 
-### Reset SSH worker registration?
+### Reset SSH Worker registration?
 
 LeapMux reached the machine, but the Hub does not know it any more. This happens, for example, after a restore of the Hub from an old backup.
 

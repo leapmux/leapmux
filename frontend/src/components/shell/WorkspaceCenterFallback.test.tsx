@@ -71,14 +71,14 @@ function renderFallback(ui: (deps: ReturnType<typeof createFallbackDeps>) => JSX
 }
 
 describe('WorkspaceCenterFallback', () => {
-  it('renders the New tab launcher with the theme chooser and utility footer when there is no workspace', () => {
+  it('renders the New Tab launcher with the theme chooser and utility footer when there is no workspace', () => {
     renderFallback(deps => (
       <WorkspaceCenterFallback noWorkspace bootstrapTimedOut={false} {...deps} />
     ))
 
     expect(screen.getByTestId('no-workspace-empty-state')).toBeInTheDocument()
     expect(screen.getByTestId('tab-launcher')).toBeInTheDocument()
-    expect(screen.getByRole('heading', { level: 1, name: 'Start a workspace' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Start a Workspace' })).toBeInTheDocument()
     expect(screen.getByTestId('launcher-footer')).toBeInTheDocument()
     expect(screen.getByTestId('theme-chooser')).toBeInTheDocument()
     expect(screen.getByRole('radiogroup', { name: 'Theme mode' })).toBeInTheDocument()

@@ -864,7 +864,7 @@ describe('DropdownMenu opening position', () => {
 
 describe('DropdownMenuCheckableItem', () => {
   it('renders a menuitemcheckbox with aria-checked and a checked indicator', () => {
-    render(() => <DropdownMenuCheckableItem kind="checkbox" label="Show status bar" checked onSelect={() => {}} />)
+    render(() => <DropdownMenuCheckableItem kind="checkbox" label="Show Status Bar" checked onSelect={() => {}} />)
 
     const item = screen.getByRole('menuitemcheckbox')
     expect(item).toHaveAttribute('aria-checked', 'true')
@@ -872,11 +872,11 @@ describe('DropdownMenuCheckableItem', () => {
     expect(checkbox.checked).toBe(true)
     expect(checkbox).toBeDisabled()
     expect(checkbox).toHaveAttribute('aria-hidden', 'true')
-    expect(screen.getByText('Show status bar')).toBeInTheDocument()
+    expect(screen.getByText('Show Status Bar')).toBeInTheDocument()
   })
 
   it('reports the unchecked state through aria-checked, not only the indicator', () => {
-    render(() => <DropdownMenuCheckableItem kind="checkbox" label="Show status bar" checked={false} onSelect={() => {}} />)
+    render(() => <DropdownMenuCheckableItem kind="checkbox" label="Show Status Bar" checked={false} onSelect={() => {}} />)
 
     expect(screen.getByRole('menuitemcheckbox')).toHaveAttribute('aria-checked', 'false')
     expect((screen.getByRole('checkbox', { hidden: true }) as HTMLInputElement).checked).toBe(false)
@@ -1876,7 +1876,7 @@ describe('DropdownMenu roving focus across a nested submenu', () => {
           id="tooltip-restore-menu"
           data-testid="tooltip-restore-popover"
           trigger={p => (
-            <Tooltip text="Schedule send" ariaLabel>
+            <Tooltip text="Schedule Send" ariaLabel>
               <button type="button" data-testid="tooltip-restore-trigger" {...p}>Open</button>
             </Tooltip>
           )}
@@ -1903,7 +1903,7 @@ describe('DropdownMenu roving focus across a nested submenu', () => {
       trigger.blur()
       trigger.focus()
       vi.advanceTimersByTime(SHOW_DELAY_MS)
-      expect(screen.getByRole('tooltip', { hidden: true })).toHaveTextContent('Schedule send')
+      expect(screen.getByRole('tooltip', { hidden: true })).toHaveTextContent('Schedule Send')
     }
     finally {
       vi.useRealTimers()

@@ -49,7 +49,7 @@ test.describe('Disconnection toasts', () => {
 
   /** Every toast the app raised to announce the outage. */
   function outageToasts(toasts: RecordedToast[]) {
-    return toasts.filter(t => t.message.includes('Connection to worker lost'))
+    return toasts.filter(t => t.message.includes('Connection to the Worker lost'))
   }
 
   test('announces a worker outage once, in the app\'s own words', async ({ page, authenticatedWorkspace, separateHubWorker }) => {

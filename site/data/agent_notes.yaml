@@ -88,14 +88,18 @@ antigravity-cli:
 
 opencode:
   permissions:
-    starts_in: '**Build**, with **Auto-approve** off'
+    starts_in: '**Build**, with **Permissions** set to **OpenCode Rules**'
     does: >-
       It follows the permission rules of your OpenCode configuration. Without rules of your own, it changes
       files and runs commands without a question.
     more: >-
-      To be asked, set rules with the value `ask`. The [permissions page of
-      OpenCode](https://opencode.ai/docs/permissions/) shows how. **Bypass permissions** turns on the
-      **Auto-approve** setting, which answers the requests of these rules for you. OpenCode has no mode for
+      To be asked, set **Permissions** to **Ask Before Changes**. OpenCode then asks before it changes a file,
+      runs a command, or uses an MCP tool. Your own rules for single files, commands, and tools still apply,
+      and so does each rule that denies an action. A rule that allows every file change or every command does
+      not apply. When you allow a file change for the **Project**, OpenCode saves your approval and does not
+      ask before the next file changes in this project. The [permissions page of
+      OpenCode](https://opencode.ai/docs/permissions/) shows how to write rules. **Bypass permissions**
+      selects **Auto-approve**, which answers the requests of your rules for you. OpenCode has no mode for
       **Smart permissions**. When your configuration sets another default agent, a session starts with that
       one and not with **Build**.
   notes:

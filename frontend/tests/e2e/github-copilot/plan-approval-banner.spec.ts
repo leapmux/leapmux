@@ -40,7 +40,7 @@ copilotTest('plan-approval-banner: rejects the native exit tool, ends the turn, 
     await sendMessage(page, modelScript.prompt('Present the plan for approval.'))
     await modelScript.waitForSteps(start + 1)
     const banner = controlBanner(page)
-    await expect(banner).toContainText('Proposed Plan')
+    await expect(banner).toContainText('Proposed plan')
     await expect(banner).toContainText('Keep the Copilot plan unapproved.')
     const observed = await waitForOneNativeControl(watch)
     await answerPlanReview(page, 'reject')

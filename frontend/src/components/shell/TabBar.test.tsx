@@ -516,7 +516,7 @@ describe('tabBar archived prop', () => {
 
     const browserBtn = screen.getByTestId('new-browser-button')
     expect(browserBtn).toBeDisabled()
-    expect(browserBtn).toHaveAccessibleName('New browser')
+    expect(browserBtn).toHaveAccessibleName('New Browser')
     expect(document.getElementById(browserBtn.getAttribute('aria-describedby')!)?.textContent).toBe('Chrome for Testing needs libnss3.so.')
     fireEvent.click(browserBtn)
     expect(onNewBrowser).not.toHaveBeenCalled()
@@ -541,7 +541,7 @@ describe('tabBar archived prop', () => {
 
     const browserBtn = screen.getByTestId('new-browser-button')
     expect(browserBtn).toBeDisabled()
-    expect(browserBtn).toHaveAccessibleName('New browser')
+    expect(browserBtn).toHaveAccessibleName('New Browser')
     expect(document.getElementById(browserBtn.getAttribute('aria-describedby')!)?.textContent)
       .toContain('--browser-enabled=false')
   })
@@ -716,8 +716,8 @@ describe('tabBar archived prop', () => {
     expect(screen.getAllByText('Advanced').length).toBeGreaterThan(0)
     expect(screen.queryByText('Developer')).not.toBeInTheDocument()
 
-    const expandItems = screen.getAllByRole('menuitemcheckbox', { name: /Expand agent thoughts/ })
-    const hiddenItems = screen.getAllByRole('menuitemcheckbox', { name: /Show hidden messages/ })
+    const expandItems = screen.getAllByRole('menuitemcheckbox', { name: /Expand Agent Thoughts/ })
+    const hiddenItems = screen.getAllByRole('menuitemcheckbox', { name: /Show Hidden Messages/ })
     expect(expandItems.length).toBeGreaterThan(0)
     expect(hiddenItems.length).toBeGreaterThan(0)
     expect(nthOf(expandItems, 0).compareDocumentPosition(nthOf(hiddenItems, 0)) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
@@ -736,8 +736,8 @@ describe('tabBar archived prop', () => {
 
     // The toggles carry role=menuitemcheckbox, so a screen reader announces
     // their on/off state; the display-only indicator is aria-hidden.
-    const menuItem = nthOf(screen.getAllByRole('menuitemcheckbox', { name: /Expand agent thoughts/ }), 0)
-    expect(menuItem).toHaveTextContent('Expand agent thoughts')
+    const menuItem = nthOf(screen.getAllByRole('menuitemcheckbox', { name: /Expand Agent Thoughts/ }), 0)
+    expect(menuItem).toHaveTextContent('Expand Agent Thoughts')
     expect(menuItem).toHaveAttribute('aria-checked', 'true')
     const checkbox = menuItem.querySelector('input[type="checkbox"]') as HTMLInputElement
     expect(checkbox.checked).toBe(true)
@@ -772,7 +772,7 @@ describe('tabBar archived prop', () => {
         />
       </PreferencesProvider>
     ))
-    const overriddenItems = screen.getAllByRole('menuitemcheckbox', { name: /Expand agent thoughts/ })
+    const overriddenItems = screen.getAllByRole('menuitemcheckbox', { name: /Expand Agent Thoughts/ })
     const overriddenMenuItem = overriddenItems[overriddenItems.length - 1]!
     fireEvent.click(overriddenMenuItem)
     expect(overriddenMenuItem).toHaveAttribute('aria-checked', 'false')
@@ -1439,9 +1439,9 @@ describe('tabBar mobile variant', () => {
     expect(onToggleSheetSpy).toHaveBeenCalledOnce()
 
     // The bar's drawer buttons route through the same owner.
-    fireEvent.click(screen.getByRole('button', { name: 'Toggle workspaces' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle Workspaces' }))
     expect(onToggleDrawer).toHaveBeenCalledWith('left')
-    fireEvent.click(screen.getByRole('button', { name: 'Toggle files' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle Files' }))
     expect(onToggleDrawer).toHaveBeenCalledWith('right')
     expect(onToggleDrawer).toHaveBeenCalledTimes(2)
   })
@@ -1466,11 +1466,11 @@ describe('tabBar mobile variant', () => {
     const rendered = renderMobileTabBar(twoTabs(), `${TabType.AGENT}:a1`)
     expect(barChromeLabels()).toEqual([
       'Menu',
-      'Toggle workspaces',
+      'Toggle Workspaces',
       'tab-chip',
-      'New tab',
-      'More tab options',
-      'Toggle files',
+      'New Tab',
+      'More Tab Options',
+      'Toggle Files',
     ])
     expect(screen.queryByTestId('tab-bar-spacer')).toBeNull()
     rendered.view.unmount()
@@ -1478,24 +1478,24 @@ describe('tabBar mobile variant', () => {
     const noTabs = renderMobileTabBar([], null)
     expect(barChromeLabels()).toEqual([
       'Menu',
-      'Toggle workspaces',
-      'New tab',
-      'More tab options',
-      'Toggle files',
+      'Toggle Workspaces',
+      'New Tab',
+      'More Tab Options',
+      'Toggle Files',
     ])
     expect(screen.getByTestId('tab-bar-spacer')).toBeInTheDocument()
     noTabs.view.unmount()
 
     renderMobileTabBar([], null, { showAddButton: false })
-    expect(barChromeLabels()).toEqual(['Menu', 'Toggle workspaces', 'Toggle files'])
+    expect(barChromeLabels()).toEqual(['Menu', 'Toggle Workspaces', 'Toggle Files'])
     expect(screen.getByTestId('tab-bar-spacer')).toBeInTheDocument()
     expect(screen.queryByTestId('collapsed-new-tab-button')).toBeNull()
   })
 
   it('tracks drawer open state on the left and right sidebar toggles', () => {
     renderMobileTabBar(twoTabs(), `${TabType.AGENT}:a1`)
-    const leftBtn = screen.getByRole('button', { name: 'Toggle workspaces' })
-    const rightBtn = screen.getByRole('button', { name: 'Toggle files' })
+    const leftBtn = screen.getByRole('button', { name: 'Toggle Workspaces' })
+    const rightBtn = screen.getByRole('button', { name: 'Toggle Files' })
 
     expect(leftBtn).toHaveAttribute('aria-expanded', 'false')
     expect(rightBtn).toHaveAttribute('aria-expanded', 'false')
@@ -1600,7 +1600,7 @@ describe('tabBar mobile variant', () => {
     expect(appMenu.queryByRole('menuitem', { name: 'Log Out' })).toBeNull()
   })
 
-  it('offers Switch mode on the mobile app menu in the desktop app', () => {
+  it('offers Switch Mode on the mobile app menu in the desktop app', () => {
     isDesktopApp.value = true
     renderMobileTabBar(twoTabs(), `${TabType.AGENT}:a1`)
     const appMenu = within(screen.getByTestId('app-menu'))
@@ -1657,7 +1657,7 @@ describe('tabBar mobile variant', () => {
         />
       </PreferencesProvider>
     ))
-    const close = within(screen.getByRole('tab', { name: /Saved report/ }).parentElement!).getByRole('button', { name: 'Close tab' })
+    const close = within(screen.getByRole('tab', { name: /Saved report/ }).parentElement!).getByRole('button', { name: 'Close Tab' })
     close.focus()
     fireEvent.click(close, { detail })
     await waitFor(() => expect(screen.getByRole('tab', { name: /Agent Olivia/ })).toHaveFocus())
@@ -1677,7 +1677,7 @@ describe('tabBar mobile variant', () => {
         />
       </PreferencesProvider>
     ))
-    const close = within(screen.getByRole('tab', { name: /Saved report/ }).parentElement!).getByRole('button', { name: 'Close tab' })
+    const close = within(screen.getByRole('tab', { name: /Saved report/ }).parentElement!).getByRole('button', { name: 'Close Tab' })
     const other = screen.getByRole('button', { name: 'Other action' })
     close.focus()
     fireEvent.click(close, { detail: 1 })
@@ -1992,7 +1992,7 @@ it('roves over local and real items without activating or making the draft dragg
   const rows = screen.getAllByRole('tab')
   expect(rows).toHaveLength(3)
   expect(rows.map(row => row.tabIndex)).toEqual([-1, 0, -1])
-  expect(rows[1]).toHaveTextContent('New tab')
+  expect(rows[1]).toHaveTextContent('New Tab')
   expect(screen.getByTestId('draft-tab').querySelector('[data-testid="tab-drag-handle"]')).toBeNull()
   fireEvent.keyDown(rows[1]!, { key: 'ArrowRight' })
   expect(rows[2]).toHaveFocus()
@@ -2045,7 +2045,7 @@ it('keeps focus inside the open mobile sheet after deleting its selected local d
   fireEvent.click(screen.getByTestId('tab-chip'))
   const sheet = within(screen.getByTestId('tab-sheet'))
   expect(sheet.getByTestId('tab-sheet-title')).toHaveTextContent('3 tabs')
-  const row = sheet.getByRole('tab', { name: 'New tab' })
+  const row = sheet.getByRole('tab', { name: 'New Tab' })
   await waitFor(() => expect(row).toHaveFocus())
   fireEvent.keyDown(row, { key: 'Delete' })
   await waitFor(() => expect(sheet.getByRole('tab', { name: 'Terminal B' })).toHaveFocus())
@@ -2125,7 +2125,7 @@ it('restores a surviving mobile control when closing the final draft dismisses t
   const trigger = screen.getByTestId('tab-chip')
   trigger.focus()
   fireEvent.click(trigger)
-  const row = within(screen.getByTestId('tab-sheet')).getByRole('tab', { name: 'New tab' })
+  const row = within(screen.getByTestId('tab-sheet')).getByRole('tab', { name: 'New Tab' })
   await waitFor(() => expect(row).toHaveFocus())
   fireEvent.keyDown(row, { key: 'Delete' })
   await waitFor(() => expect(screen.getByTestId('new-tab-button')).toHaveFocus())
@@ -2183,7 +2183,7 @@ it('gives draft close button data-testid="tab-close" with stopPropagation, close
   expect(screen.getByTestId('tab-chip')).toHaveTextContent('Fix auth retry backoff')
 })
 
-it('renders Reopen closed tab in More options, mobile menu, and TabContextMenu, disabling when empty and hiding in archived workspaces', () => {
+it('renders Reopen Closed Tab in More options, mobile menu, and TabContextMenu, disabling when empty and hiding in archived workspaces', () => {
   activateBindings(WORKSPACE_KEYBINDINGS, 'workspace')
   const onReopen = vi.fn()
   const tab = makeTab(TabType.TERMINAL, 't1', 'Shell')

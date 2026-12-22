@@ -30,7 +30,7 @@ export interface PanZoomToolbarProps {
 export function PanZoomToolbar(props: PanZoomToolbarProps): JSX.Element {
   return (
     <div class={`${styles.toolbar} ${PANZOOM_EXCLUDE_CLASS}`} role="toolbar" aria-label="Zoom controls">
-      <Tooltip text="Zoom out" ariaLabel>
+      <Tooltip text="Zoom Out" ariaLabel>
         <button
           type="button"
           class={styles.toolbarButton}
@@ -47,7 +47,7 @@ export function PanZoomToolbar(props: PanZoomToolbarProps): JSX.Element {
       <span class={styles.toolbarLabel} data-testid="panzoom-label">
         {zoomLabel(props.zoom, props.fitScale, props.zoomRange)}
       </span>
-      <Tooltip text="Zoom in" ariaLabel>
+      <Tooltip text="Zoom In" ariaLabel>
         <button
           type="button"
           class={styles.toolbarButton}
@@ -61,7 +61,7 @@ export function PanZoomToolbar(props: PanZoomToolbarProps): JSX.Element {
           <Icon icon={ZoomIn} size="sm" />
         </button>
       </Tooltip>
-      <Tooltip text="Fit to view" ariaLabel>
+      <Tooltip text="Fit to View" ariaLabel>
         <button
           type="button"
           class={styles.toolbarButton}
@@ -70,7 +70,7 @@ export function PanZoomToolbar(props: PanZoomToolbarProps): JSX.Element {
           <Icon icon={Maximize2} size="sm" />
         </button>
       </Tooltip>
-      <Tooltip text="Actual size (100%)" ariaLabel>
+      <Tooltip text="Actual Size (100%)" ariaLabel>
         <button
           type="button"
           class={styles.toolbarTextButton}

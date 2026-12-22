@@ -51,6 +51,7 @@ type registerEnv struct {
 	url                   string
 	key                   string
 	store                 store.Store
+	connector             *service.WorkerConnectorService
 	server                *httptest.Server
 	dropRegisterResponse  atomic.Bool
 	registrationCommitted chan struct{}
@@ -58,6 +59,10 @@ type registerEnv struct {
 	releaseOnce           sync.Once
 	holdDeregister        atomic.Bool
 	deregisterReceived    chan struct{}
+
+	// front, when set, answers each request in place of the Hub, as a reverse
+	// proxy in front of it can. It calls hub to reach the real handlers.
+	front atomic.Pointer[func(w http.ResponseWriter, r *http.Request, hub http.Handler)]
 
 	// Middleware can refuse a request or hold its response after the real
 	// registration transaction commits.
@@ -110,8 +115,12 @@ func serveRegisterEnv(t *testing.T, st store.Store, address string) *registerEnv
 	leapmuxv1connect.RegisterWorkerConnectorServiceHandler(server, connector)
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, server, connecthttp.WithReadMaxBytes(0))
-	env := &registerEnv{store: st, registrationCommitted: make(chan struct{}, 1), releaseResponse: make(chan struct{}), deregisterReceived: make(chan struct{}, 1)}
+	env := &registerEnv{store: st, connector: connector, registrationCommitted: make(chan struct{}, 1), releaseResponse: make(chan struct{}), deregisterReceived: make(chan struct{}, 1)}
 	connectorHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if front := env.front.Load(); front != nil {
+			(*front)(w, r, mux)
+			return
+		}
 		if r.URL.Path == registerPath {
 			env.registerCalls.Add(1)
 			if env.dropRegisterResponse.Load() {
@@ -583,7 +592,7 @@ func TestWorkerRegisterRefusedKeyHintsANewKey(t *testing.T) {
 	failure := cli.FromError(err)
 	assert.Equal(t, cli.CodeNotLoggedIn, failure.Code, failure.Message)
 	assert.Contains(t, failure.Message, "permanently refused")
-	assert.Equal(t, []string{"generate a new registration key in the Register worker dialog of the Hub, and run the command with it"}, failure.Hints)
+	assert.Equal(t, []string{"generate a new registration key in the Register Worker dialog of the Hub, and run the command with it"}, failure.Hints)
 }
 
 func TestWorkerRegisterPersistsExplicitName(t *testing.T) {

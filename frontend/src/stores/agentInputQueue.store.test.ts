@@ -209,12 +209,19 @@ describe('createAgentInputQueueStore revealTime', () => {
     return store
   }
 
-  it('holds back nothing in the first snapshot of an agent, which replays a queue that waited before', () => {
+  // A user can send a message before the watch of the agent replays its queue. The first snapshot
+  // then holds the message, which is on its way to the provider as in every later snapshot.
+  it('holds back an input that is on its way in the first snapshot of an agent, and no input that waits', () => {
     const store = createAgentInputQueueStore()
     store.apply('a1', snapshot(1n, [
       { id: 'm1', dispatchesNow: true },
     ]))
-    expect(store.revealTime('a1', 'm1')).toBeUndefined()
+    expect(store.revealTime('a1', 'm1')).toBe(performance.now() + IMMEDIATE_INPUT_REVEAL_DELAY_MS)
+
+    store.apply('a2', snapshot(1n, [
+      { id: 'm2' },
+    ], { activeTurn: true }))
+    expect(store.revealTime('a2', 'm2')).toBeUndefined()
   })
 
   it('holds back a new input of an idle queue until the delay after its arrival', () => {
@@ -270,8 +277,8 @@ describe('createAgentInputQueueStore revealTime', () => {
   it('holds back nothing for an input whose row already showed', () => {
     const store = createAgentInputQueueStore()
     store.apply('a1', snapshot(1n, [
-      { id: 'm1', dispatchesNow: true },
-    ]))
+      { id: 'm1' },
+    ], { activeTurn: true }))
     store.apply('a1', snapshot(2n, [
       { id: 'm1', dispatchesNow: true },
     ]))

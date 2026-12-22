@@ -118,7 +118,7 @@ The mode `dev` runs both in one container, with accounts and sign-in. Use the im
 
 3. Open `http://localhost:4327`, and sign in. Open a terminal tab, and sign in to your agent there, for example with `codex login --device-auth`. The volume keeps this sign-in.
 
-In `dev`, everybody who can open the address can create an account. To prevent this, turn off **Open sign-up** in **Preferences → Administration → Sign-up & Access**.
+In `dev`, everybody who can open the address can create an account. To prevent this, turn off **Open sign-up** in **Preferences → Administration → Sign-Up & Access**.
 
 Do not use the mode `solo` in a container. It listens on `127.0.0.1` inside the container, so the published port does not answer.
 
@@ -173,7 +173,7 @@ To use a config file of the host, add this option to `docker run`:
 ```
 
 {{< callout type="warning" >}}
-With an external database, add `--config /home/leapmux/.config/leapmux/hub/hub.yaml` to `create-admin`, and give that container the same config file. Without this option, the command creates the account in a SQLite file. The Hub then has no administrator, and the first person who opens it becomes one.
+With an external database, add `--config /home/leapmux/.config/leapmux/hub/hub.yaml` to `create-admin`, and give that container the same config file. Without the file, the command creates the account in a SQLite file. The Hub then has no administrator, and the first person who opens it becomes one.
 {{< /callout >}}
 
 Keep the volume also with an external database, because it holds the file `encryption.key`. If you prefer several volumes, mount one at each of these paths:

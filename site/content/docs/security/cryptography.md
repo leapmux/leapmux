@@ -119,7 +119,7 @@ The full public key is the lowercase hexadecimal text of these parts, in this or
 | ML-KEM-1024 encapsulation key | 1,568 bytes |
 | SLH-DSA-SHAKE-256f public key | 64 bytes |
 
-The short form is the SHA-256 digest of these bytes, as 64 hexadecimal digits. The log of the Worker shows both in the record `worker initialized`, as `public_key_hex` and `key_sha256`.
+The short form is the SHA-256 digest of these bytes, as 64 hexadecimal digits. `leapmux daemon worker status` shows the digest in the line `Key SHA-256`. The log of the Worker shows both in the record `worker initialized`, as `public_key_hex` and `key_sha256`.
 
 ### Where clients remember the keys
 

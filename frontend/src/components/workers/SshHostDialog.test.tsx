@@ -351,7 +351,7 @@ describe('SshHostDialog', () => {
       state: SshHostState.CONNECTING,
       generation: 2n,
       stage: SshHostStage.UPLOADING_BINARY,
-      stageDetail: 'Uploading LeapMux...',
+      stageDetail: 'Uploading LeapMux…',
       progressPercent: 48,
     })
     const connectedHost = makeHost({
@@ -402,7 +402,7 @@ describe('SshHostDialog', () => {
         expectedHostKeyFingerprint: 'SHA256:pin1234',
       }))
     })
-    expect(await screen.findByTestId('ssh-host-progress-stage')).toHaveTextContent('Uploading LeapMux... (48%)')
+    expect(await screen.findByTestId('ssh-host-progress-stage')).toHaveTextContent('Uploading LeapMux… (48%)')
 
     // Store update arrives -> lifecycle verifies -> dialog starts Hub online wait and stays open until online.
     sshHostsStore.upsertHost('gw-1', connectedHost)
@@ -684,7 +684,7 @@ describe('SshHostDialog', () => {
     await flush()
     expect(sshKeyLifecycle.stateOf('gw-1', 'ssh-lifecycle')).toBe('verifying')
     expect(screen.getByTestId('ssh-host-progress')).toBeInTheDocument()
-    expect(screen.getByTestId('ssh-host-progress-stage')).toHaveTextContent('Verifying remote Worker registration...')
+    expect(screen.getByTestId('ssh-host-progress-stage')).toHaveTextContent('Verifying remote Worker registration…')
     expect(screen.queryByTestId('ssh-host-form-error')).not.toBeInTheDocument()
     expect(getHubWorker).not.toHaveBeenCalled()
     expect(onConnected).not.toHaveBeenCalled()
@@ -700,7 +700,7 @@ describe('SshHostDialog', () => {
     })
     expect(sshKeyLifecycle.stateOf('gw-1', 'ssh-lifecycle')).toBe('retrying')
     expect(screen.getByTestId('ssh-host-progress')).toBeInTheDocument()
-    expect(screen.getByTestId('ssh-host-progress-stage')).toHaveTextContent('Retrying SSH connection...')
+    expect(screen.getByTestId('ssh-host-progress-stage')).toHaveTextContent('Retrying SSH connection…')
     expect(screen.queryByTestId('ssh-host-form-error')).not.toBeInTheDocument()
     expect(getHubWorker).not.toHaveBeenCalled()
     expect(onConnected).not.toHaveBeenCalled()
@@ -716,7 +716,7 @@ describe('SshHostDialog', () => {
     sshHostsStore.upsertHost('gw-1', connectedFresh)
     await flush()
     expect(sshKeyLifecycle.stateOf('gw-1', 'ssh-lifecycle')).toBe('verifying')
-    expect(screen.getByTestId('ssh-host-progress-stage')).toHaveTextContent('Verifying remote Worker registration...')
+    expect(screen.getByTestId('ssh-host-progress-stage')).toHaveTextContent('Verifying remote Worker registration…')
     expect(getHubWorker).not.toHaveBeenCalled()
 
     verifyFreshDeferred.resolve({
@@ -728,7 +728,7 @@ describe('SshHostDialog', () => {
         timeoutMs: expect.any(Number),
       }))
     })
-    expect(screen.getByTestId('ssh-host-progress-stage')).toHaveTextContent('Waiting for remote Worker to come online...')
+    expect(screen.getByTestId('ssh-host-progress-stage')).toHaveTextContent('Waiting for remote Worker to come online…')
     expect(onConnected).not.toHaveBeenCalled()
     expect(onClose).not.toHaveBeenCalled()
 
@@ -796,7 +796,7 @@ describe('SshHostDialog', () => {
       await flush()
       await flush()
 
-      expect(screen.getByTestId('ssh-host-progress-stage')).toHaveTextContent('Waiting for remote Worker to come online...')
+      expect(screen.getByTestId('ssh-host-progress-stage')).toHaveTextContent('Waiting for remote Worker to come online…')
       expect(getHubWorker).toHaveBeenCalledTimes(1)
       expect(getHubWorker).toHaveBeenCalledWith('wrk-slow', expect.objectContaining({
         signal: expect.any(AbortSignal),
@@ -887,7 +887,7 @@ describe('SshHostDialog', () => {
       />
     ))
 
-    expect(screen.getByText('Edit SSH host')).toBeInTheDocument()
+    expect(screen.getByText('Edit SSH Host')).toBeInTheDocument()
     expect(screen.queryByTestId('ssh-gateway-picker')).not.toBeInTheDocument()
     expect(mockDiscover).not.toHaveBeenCalled()
     expect(screen.getByTestId('ssh-host-advanced-panel')).toBeInTheDocument()
@@ -1494,7 +1494,7 @@ describe('SshHostDialog', () => {
       state: SshHostState.CONNECTING,
       generation: 1n,
       stage: SshHostStage.UPLOADING_BINARY,
-      stageDetail: 'Uploading LeapMux...',
+      stageDetail: 'Uploading LeapMux…',
       progressPercent: 50,
     })
     const starting = makeHost({
@@ -1551,7 +1551,7 @@ describe('SshHostDialog', () => {
 
     sshHostsStore.upsertHost('gw-1', connected)
     await waitFor(() => {
-      expect(screen.getByTestId('ssh-host-progress-stage')).toHaveTextContent('Waiting for remote Worker to come online...')
+      expect(screen.getByTestId('ssh-host-progress-stage')).toHaveTextContent('Waiting for remote Worker to come online…')
       expect(Number(screen.getByRole('progressbar').getAttribute('aria-valuenow'))).toBe(92)
     })
 
@@ -1642,7 +1642,7 @@ describe('SshHostDialog', () => {
     // A stale earlier stage (CHECKING_BINARY -> 28%) must not move the bar backward.
     sshHostsStore.upsertHost('gw-1', staleChecking)
     await waitFor(() => {
-      expect(screen.getByTestId('ssh-host-progress-stage')).toHaveTextContent('Checking remote LeapMux binary...')
+      expect(screen.getByTestId('ssh-host-progress-stage')).toHaveTextContent('Checking remote LeapMux binary…')
     })
     expect(Number(screen.getByRole('progressbar').getAttribute('aria-valuenow'))).toBe(60)
 

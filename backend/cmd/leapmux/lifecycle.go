@@ -240,7 +240,7 @@ func (r lifecycleActionResult) RenderText(w io.Writer) error {
 			return err
 		}
 	case "disabled":
-		if _, err := fmt.Fprintln(w, "Startup configuration removed. Application data, worker credentials, and logs are preserved."); err != nil {
+		if _, err := fmt.Fprintln(w, "Startup configuration removed. Application data, Worker credentials, and logs are preserved."); err != nil {
 			return err
 		}
 	case "not_configured":
@@ -797,6 +797,7 @@ func printStatusReport(w io.Writer, mode string, status lifecycle.Status, diagno
 		printStatusValue(w, "Worker ID", status.Registration.WorkerID)
 		printStatusValue(w, "Hub", status.Registration.HubURL)
 	}
+	printStatusValue(w, "Key SHA-256", status.WorkerKeySHA256)
 	if status.Connection.State != lifecycle.ConnectionNotApplicable {
 		_, _ = fmt.Fprintf(w, "Connection:    %s\n", capitalize(status.Connection.State))
 		printStatusValue(w, "Last error", status.Connection.LastError)

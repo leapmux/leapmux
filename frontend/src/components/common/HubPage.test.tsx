@@ -72,7 +72,7 @@ describe('HubPage', () => {
         <Child />
       </HubPage>
     ))
-    expect(screen.getByText('Continue in your browser')).toBeInTheDocument()
+    expect(screen.getByText('Continue in Your Browser')).toBeInTheDocument()
     expect(childConstructed).not.toHaveBeenCalled()
     cleanup()
 
@@ -99,12 +99,12 @@ describe('HubPage', () => {
 
     ceremoniesInBrowser.mockReturnValue(true)
     renderPage(() => (
-      <HubPage title="Verify email" inDesktop={() => <CustomDesktop />}>
+      <HubPage title="Verify Your Email" inDesktop={() => <CustomDesktop />}>
         <Child />
       </HubPage>
     ))
-    expect(pageTitle()).toBe('Verify email – LeapMux Web')
-    expect(document.title).toBe('Verify email – LeapMux Web')
+    expect(pageTitle()).toBe('Verify Your Email – LeapMux Web')
+    expect(document.title).toBe('Verify Your Email – LeapMux Web')
   })
 
   it('leaves the existing page title unchanged when title is omitted', () => {

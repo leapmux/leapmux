@@ -38,6 +38,17 @@ func observeLifecycleModeWithController(ctx context.Context, configuration *life
 			})
 		}
 	}
+	if directory := configuration.workerDataDirectory(); directory != "" {
+		digest, digestErr := savedWorkerKeyDigest(directory)
+		status.WorkerKeySHA256 = digest
+		// The registration above already reports the unusable credentials of a
+		// Worker. Solo and dev report no registration, so this is their report.
+		if digestErr != nil && configuration.role != lifecycle.RoleWorker {
+			status.Diagnostics = append(status.Diagnostics, lifecycle.Diagnostic{
+				Kind: "error", Title: "Worker key", Body: digestErr.Error(),
+			})
+		}
+	}
 	status, nativeErr := reconcileNativeStatus(ctx, configuration.role, configuration.dataDirectory, status, newController)
 	observeErr = errors.Join(observeErr, nativeErr)
 	if configuration.role == lifecycle.RoleWorker && observeErr == nil && (status.Process.State == lifecycle.ProcessStopped || status.Process.State == lifecycle.ProcessFailed || status.Process.State == lifecycle.ProcessStarting) {

@@ -204,9 +204,9 @@ describe('WorkspaceContextMenu', () => {
     openMenu()
 
     const items = itemsOf('workspace-context-menu')
-    expect(items.some(i => i.startsWith('New agent'))).toBe(false)
-    expect(items.some(i => i.startsWith('New terminal'))).toBe(false)
-    expect(items.some(i => i.startsWith('New browser'))).toBe(false)
+    expect(items.some(i => i.startsWith('New Agent'))).toBe(false)
+    expect(items.some(i => i.startsWith('New Terminal'))).toBe(false)
+    expect(items.some(i => i.startsWith('New Browser'))).toBe(false)
   })
 
   it('swaps Archive for Unarchive once archived', () => {
@@ -433,7 +433,7 @@ describe('WorkspaceContextMenu', () => {
       })
     })
 
-    it('offers New browser in both empty-workspace and per-repository menus', () => {
+    it('offers New Browser in both empty-workspace and per-repository menus', () => {
       const emptyActions = stubWorkspaceStartActions()
       renderMenu({ startActions: emptyActions })
       openMenu()
@@ -613,7 +613,7 @@ describe('WorkspaceContextMenu', () => {
     }
   })
 
-  it('toggles Collapse all groups and Expand all groups when the workspace has places', () => {
+  it('toggles Collapse All groups and Expand all groups when the workspace has places', () => {
     const { store, tabs } = tabsAndStore([
       { toplevel: '/home/me/alpha' },
       { toplevel: '/home/me/beta' },
@@ -684,7 +684,7 @@ describe('WorkspaceContextMenu', () => {
     expect(workspaceTreeCollapsed(workspaceId)).toEqual({ [checkoutPlaceKey('live-worker', path)]: false })
   })
 
-  it('targets offline worker pending place keys when toggling Collapse all groups', () => {
+  it('targets offline worker pending place keys when toggling Collapse All groups', () => {
     const store = createRepoGitStore()
     const offlinePendingTab = {
       type: TabType.AGENT,

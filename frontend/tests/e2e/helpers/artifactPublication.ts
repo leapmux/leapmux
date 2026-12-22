@@ -172,6 +172,6 @@ console.log('ARTIFACT_PROOF=' + JSON.stringify({ first, next, csv: csvReceipt })
   await expect(htmlTabs).toHaveCount(1)
   await expect(htmlTabs).toHaveAttribute('data-tab-id', htmlTabId)
   const downloadHTML = page.waitForEvent('download')
-  await htmlReader.getByRole('button', { name: 'Download HTML source' }).click()
+  await htmlReader.getByRole('button', { name: 'Download HTML Source' }).click()
   expect(await readFile(await (await downloadHTML).path(), 'utf8')).toBe(html)
 }

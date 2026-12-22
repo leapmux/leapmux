@@ -1,6 +1,6 @@
 ---
 name: leapmux
-description: Foundational reference for driving LeapMux tabs, workspaces, coding agents, terminals, worktree coordination, integration verification, Worker execution, file transfer, and artifacts via the `leapmux` CLI. Activate when running inside a LeapMux tab (`$LEAPMUX_CONTROL_SOCK`) or when the user explicitly asks to inspect or control LeapMux. To publish a document, an image, an interactive HTML preview, or a file, use `leapmux-artifacts`. Do not activate for ordinary local shell or subagent tasks unrelated to LeapMux. Whether or not you load this skill, inside a LeapMux tab, write each file, directory, or line that you mention in a reply or a Markdown file as a Markdown link, such as [src/app.ts:42](src/app.ts#L42) or [src/app.ts:42-50](src/app.ts#L42-L50) for a range, because LeapMux opens it in its file viewer. Draw a flow or a structure as a `mermaid` code block, which LeapMux renders as a diagram.
+description: Foundational reference for driving LeapMux tabs, workspaces, coding agents, terminals, browsers, worktree coordination, integration verification, Worker execution, file transfer, and artifacts via the `leapmux` CLI. Activate inside a LeapMux tab (`$LEAPMUX_CONTROL_SOCK`) when the task needs one of these, or when the user explicitly asks to inspect or control LeapMux. To publish a document, an image, an interactive HTML preview, or a file, use `leapmux-artifacts`. Do not activate for ordinary local shell or subagent tasks unrelated to LeapMux. Whether or not you load this skill, inside a LeapMux tab, write each file, directory, or line that you mention in a reply or a Markdown file as a Markdown link, such as [src/app.ts:42](src/app.ts#L42) or [src/app.ts:42-50](src/app.ts#L42-L50) for a range, because LeapMux opens it in its file viewer. Draw a flow or a structure as a `mermaid` code block, which LeapMux renders as a diagram.
 ---
 
 # LeapMux Control Reference
@@ -10,7 +10,7 @@ Use the `leapmux` CLI (short alias `lmx`) to control LeapMux: its workspaces, ag
 | You need | Run |
 |---|---|
 | The flags of a command | `leapmux <command> --help` |
-| A longer guide, or one section of it | `leapmux guide`, `leapmux guide --topics`, `leapmux guide <topic>` |
+| This text, or one section or reference of it | `leapmux guide`, `leapmux guide --topics`, `leapmux guide <topic>` |
 | The commands as data | `leapmux commands <command> --compact --json` |
 
 ## 1. Check the connection
@@ -23,7 +23,7 @@ leapmux agent providers --json            # the agents that this Worker can star
 ```
 
 - **Inside a tab in LeapMux:** `$LEAPMUX_CONTROL_SOCK` is set, and each command signs in with the credentials of the tab.
-- **Outside a tab:** the CLI uses `--hub`, `$LEAPMUX_HUB`, a saved Hub, or a local Hub that runs. `leapmux context show` prints the defaults, and `leapmux doctor` checks the connection.
+- **Outside a tab:** the CLI uses the first of these: `--hub`, `$LEAPMUX_HUB`, the saved Hub, the only saved sign-in, a local Hub that runs. `leapmux context show` prints the defaults, and `leapmux doctor` checks the connection.
 - **No Hub answers:** stop, and tell the user. Do not guess an address.
 
 ## 2. Common operations
@@ -81,15 +81,13 @@ Closing a parent closes every tab below it. Detach a tab first when it must stay
 
 An idle agent reads the message at once, with or without `--steer`, unless its queue is paused. When a running turn cannot take the message, `--steer` fails with `conflict`. When the hint says that the message stays in the queue, do not send it again.
 
-To stop a turn that follows a wrong path, interrupt the agent. An interrupt pauses the queue, so resume it after the new message:
+To stop a turn that follows a wrong path, send the new message with `--preempt`:
 
 ```sh
-leapmux agent interrupt "$A"
-leapmux agent send "$A" "Stop the refactoring. Fix only the failing test."
-leapmux agent queue resume "$A"
+leapmux agent send "$A" "Stop the refactoring. Fix only the failing test." --preempt
 ```
 
-Do not use `--preempt` for this. The Worker accepts it only for an agent that cannot take a message during its turn. Nearly every agent can, so the command fails with `conflict` and the turn continues.
+The turn ends without its unfinished work, and the agent reads the message next. While the agent compacts its context, the message waits for the end of the compaction. `leapmux agent interrupt "$A"` stops a turn without a message. It pauses the queue until `leapmux agent queue resume "$A"`.
 
 **Messages to your supervisor.** Never pass `--wait` when you message an agent that supervises you, such as `parent`. `--wait` returns when the turn of that agent ends, and that turn does not end while it waits for you. Both agents then wait until a timeout. Send the message with `--steer`, and end your turn. The answer arrives as your next message.
 
@@ -106,7 +104,7 @@ Repeat the wait with the other agents until each one is `idle`.
 
 In a terminal:
 
-- **A marker such as `DONE`:** use a new one for each run, such as `DONE-2`. A line that the terminal already shows ends the wait at once.
+- **A marker such as `DONE`:** `terminal run --wait` skips older text, so you can use it again. `terminal wait` alone also finds older text.
 - **The exit code:** end the shell with `leapmux terminal run "$T" 'npm test; exit'`. Then `leapmux terminal wait "$T" --exit --timeout 10m` prints the code.
 
 ### Watch for requests while you do other work
@@ -140,7 +138,7 @@ The watcher sends you one message for each request of the tabs that you open or 
 
 **Retries.** `agent send`, `agent open`, `agent fork`, and `terminal run` give each request an ID. When one of them fails, the message states the ID and a disposition: `not_sent`, `in_progress`, or `outcome_unknown`. Do not repeat the work as a new request. For a message, run `leapmux agent request-status <agent> <request-id>`. For an `agent open` or an `agent fork`, run the status command that the message prints. A second run with the same `--request-id` and the same arguments starts nothing new.
 
-**Exit codes.** `0` success, `1` failure or conflict, `2` wrong command line, `3` no sign-in or no permission, `4` no match or several matches, `5` refused, and the message gives the reason, `6` the wait ended first, `7` not available now, `130` interrupted.
+**Exit codes.** `0` success, `1` failure or conflict, `2` wrong command line, `3` no sign-in or no permission, `4` no match or several matches, `5` refused, and the message gives the reason, `6` the wait ended first, `7` not available now, `8` a stopped local instance, `130` interrupted. [Command details](references/command-details.md) gives the causes.
 
 ## 8. Safety
 
@@ -149,19 +147,18 @@ The watcher sends you one message for each request of the tabs that you open or 
 **Never pass an override unless the user asks for it.** The CLI refuses a command that can destroy work, and its message gives the override:
 
 - `--allow-self` closes, replaces, or restarts your own tab, which ends your process.
-- `--allow-busy` closes or restarts an agent that works. On a command that closes several tabs, it also accepts uncommitted changes.
-- `--force` on `worktree remove`, or beside `--worktree discard`, loses uncommitted changes and unmerged commits.
+- `--allow-busy` closes or restarts an agent that works, and closes a tab that the Worker cannot check. On `tile close`, `tile remove-grid`, `window close`, and `workspace delete`, it also accepts uncommitted changes and unpushed commits.
+- `--force` deletes uncommitted changes, and commits that exist nowhere else.
 
-**No guard protects these commands.** Run them only when the user asks for their result:
+**A deletion refuses to lose commits.** `leapmux git branch delete`, `leapmux worktree remove`, and a close with `--worktree discard` refuse to delete a commit that no other local branch, tag, or remote-tracking ref holds. A squash merge or a cherry-pick makes a new commit, so it does not count. Before you pass `--force`, tell the user which commits are lost, and ask. Each command prints the commit ID of the deleted branch, and `git branch <name> <commit>` restores it.
 
-- `--worktree discard` on a close, and `leapmux git branch delete`, delete commits that are not merged.
-- `leapmux git push` first commits every change as "WIP".
+**No guard protects a push.** `leapmux git push` and a close with `--worktree push` first commit every change as "WIP". Run them only when the user asks for this.
 
-**Close with a decision about the checkout.** Pass `--worktree keep` to `agent close`, `terminal close`, and `tab close`. The close of the last tab on a worktree fails without `--worktree`. The close of several tabs or of a parent accepts only `keep`.
+**Close with a decision about the checkout.** Pass `--worktree keep` to `agent close`, `terminal close`, and `tab close`. The close of the last tab on a worktree, or on a branch with uncommitted changes or unpushed commits, fails without `--worktree` (exit code `2`). The close of several tabs or of a parent accepts only `keep`.
 
-**Remove a worktree only when its work is safe.** `leapmux worktree remove <path>` also deletes the branch. It refuses a worktree with an open tab or with uncommitted changes. It also refuses a branch whose commits are not merged into its upstream, or into HEAD of the main checkout when the branch has no upstream. A merge inside another linked worktree does not count. After a cherry-pick or an apply, Git does not see the branch as merged: pass `--keep-branch`.
+**Remove a worktree only when its work is safe.** `leapmux worktree remove <path>` also deletes the branch, unless you pass `--keep-branch`. Without `--force`, it refuses uncommitted changes. It always refuses a worktree with an open tab.
 
-**Restart only with the user's consent.** `leapmux agent restart` needs an agent with a process of its own, not a subagent. The user restarts Hermes in the app. When a restart ends without a reply, look at the tab before you try again. Run `leapmux agent recover` only after the user signed in and approved it.
+**Restart an agent or a Worker only with the user's consent.** `leapmux agent restart` needs an agent with a process of its own, not a subagent. The user restarts Hermes in the app. When a restart ends without a reply, look at the tab before you try again. Run `leapmux agent recover` only after the user signed in and approved it.
 
 ### Answer the requests of the agents that you opened
 
@@ -182,18 +179,16 @@ Read the whole request with `leapmux agent requests <agent>` first. Answer only 
 | Run one program on another Worker | `leapmux worker exec <worker> -- <program>` | [Remote execution and transfer](references/remote-execution.md) |
 | Copy a file or a directory | `leapmux file put` and `leapmux file get` | [Remote execution and transfer](references/remote-execution.md) |
 
-Read the reference before you use one of these commands. `leapmux skill show leapmux --reference <name>` prints it also.
+Read the reference before you use one of these commands. `leapmux guide <reference>` prints it also. [Command details](references/command-details.md) has the rarer commands and target forms.
 
 Use your own shell for work on your own machine, and a terminal tab for a program that needs a screen. Get the user's authorization before you send files to another Worker, and before a remote command that cannot be undone or that changes something outside its checkout.
 
 ## 10. Browser tabs
 
-`leapmux browser` controls a Chromium on your Worker, so it opens your dev server at `http://localhost:<port>`. Read `leapmux guide browser` before you use it.
+`leapmux browser` controls a Chromium on your Worker, so it opens your dev server at `http://localhost:<port>`. Read [Browser commands](references/browser.md) (`leapmux guide browser`) before you use it.
 
 - Open a page with `leapmux browser open <url>`, and read it with `leapmux browser snapshot -i`. The snapshot gives each element a ref, such as `e5`. Take a new snapshot when a ref fails.
 - Never type a password or another secret. Give the tab to the user with `leapmux browser handoff "<message>" --wait`. When the user controls the page, wait with `leapmux browser wait --agent-control`.
-- Publish an image that the user must see with `leapmux browser screenshot --publish`, and a new version of it with `--revise <artifact>`.
-- A `leapmux-browser-pick` block in a message is an element that the user picked. Pass its tab ID and its page ID when you use its ref.
 
 ## 11. Write Markdown That LeapMux Renders
 
@@ -220,7 +215,7 @@ LeapMux opens a link to a local path in its file viewer. A path in plain text or
 | `[docs/](docs/)` | Shows the directory in the Files tree. |
 | `![Login screen](out/login.png)` | Shows the image. A click opens the file. |
 
-- **Lines:** Write `#L42` or `#L42-L50`. GitHub reads the same form.
+- **Lines:** Write `#L42` or `#L42-L50`.
 - **Paths:** An absolute path, `~/`, and `file:///` also work. Write a path that holds a space in `<...>`: `[My notes.md](<docs/My notes.md>)`.
 - **No variables:** Write the absolute path, never `$LEAPMUX_DIR/...`.
 - **Other Workers:** A path opens only on your own Worker. Do not link a path on the Worker of another agent.
@@ -229,7 +224,7 @@ LeapMux opens a link to a local path in its file viewer. A path in plain text or
 
 ### Draw diagrams with Mermaid
 
-Draw a flow, a sequence, the changes of a state, or an architecture as a `mermaid` code block when a picture is clearer than text. LeapMux renders each type of diagram, such as `flowchart`, `sequenceDiagram`, `stateDiagram-v2`, `classDiagram`, `erDiagram`, `gantt`, `timeline`, and `mindmap`. A diagram can hold at most 50,000 characters and 5,000 edges.
+Draw a flow, a sequence, the changes of a state, or an architecture as a `mermaid` code block when a picture is clearer than text. LeapMux renders each type of diagram, such as `flowchart`, `sequenceDiagram`, `stateDiagram-v2`, `classDiagram`, and `gantt`. A diagram can hold at most 50,000 characters and 5,000 edges.
 
 `click` links a node to the same targets as a Markdown link:
 
@@ -268,8 +263,6 @@ service,p50_ms,p99_ms
 api,12,85
 worker,30,240
 ```
-
-The user can turn a table, a diagram, or a carousel in the chat into an artifact.
 
 ### In a Markdown file
 

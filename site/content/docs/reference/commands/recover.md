@@ -224,4 +224,4 @@ Several commands on this page take these arguments and flags. The section of eac
 | Argument or flag | Description |
 |---|---|
 | `--data-dir string` | data directory of the Hub; for a solo or dev instance, this is the directory hub/ inside its data directory (default: the data_dir of `--config`, or ~/.local/share/leapmux/hub without `--config`) |
-| `--config string` | config file whose storage settings select the database, for a Hub on PostgreSQL or MySQL; without it, the command opens the SQLite database in `--data-dir` |
+| `--config string` | config file whose storage settings select the database, for a Hub on PostgreSQL or MySQL; without it, the command opens the SQLite database in `--data-dir`, and stops when the default config file selects another one |

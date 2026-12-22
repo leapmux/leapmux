@@ -13,7 +13,8 @@ vi.mock('~/lib/systemInfo', () => ({
   formatVersionLine: () => '1.0.0 (abc1234)',
 }))
 
-const { isTauriApp, openNoticeWindow } = vi.hoisted(() => ({
+const { getDesktopLogFile, isTauriApp, openNoticeWindow } = vi.hoisted(() => ({
+  getDesktopLogFile: vi.fn(async () => '/state/desktop/logs/start.log'),
   isTauriApp: vi.fn(() => false),
   openNoticeWindow: vi.fn(async () => {}),
 }))
@@ -21,13 +22,14 @@ const { isTauriApp, openNoticeWindow } = vi.hoisted(() => ({
 vi.mock('~/api/platformBridge', () => ({
   desktopHub: () => null,
   isTauriApp,
-  platformBridge: { openNoticeWindow },
+  platformBridge: { getDesktopLogFile, openNoticeWindow },
 }))
 
 afterEach(() => {
   cleanup()
   isTauriApp.mockReturnValue(false)
   openNoticeWindow.mockClear()
+  getDesktopLogFile.mockClear()
 })
 
 describe('AboutDialog', () => {
@@ -38,6 +40,21 @@ describe('AboutDialog', () => {
     const noticeLink = screen.getByRole('link', { name: 'NOTICE.html' })
     expect(fireEvent.click(noticeLink)).toBe(false)
     await waitFor(() => expect(openNoticeWindow).toHaveBeenCalledExactlyOnceWith())
+  })
+
+  it('shows the log file in the desktop app', async () => {
+    isTauriApp.mockReturnValue(true)
+    render(() => <AboutDialog onClose={() => {}} />)
+
+    expect(await screen.findByText('/state/desktop/logs/start.log')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Open Log Folder' })).toBeInTheDocument()
+  })
+
+  it('asks for no log file in a browser', () => {
+    render(() => <AboutDialog onClose={() => {}} />)
+
+    expect(screen.queryByText('Log file')).toBeNull()
+    expect(getDesktopLogFile).not.toHaveBeenCalled()
   })
 
   it('links directly to the notices page in a browser', () => {

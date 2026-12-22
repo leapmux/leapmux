@@ -25,9 +25,9 @@ describe('NotFoundPage', () => {
       </MemoryRouter>
     ))
 
-    expect(screen.getByRole('heading', { name: 'Not Found' })).toBeInTheDocument()
-    expect(pageTitle()).toBe('Not Found – LeapMux Web')
-    expect(document.title).toBe('Not Found – LeapMux Web')
+    expect(screen.getByRole('heading', { name: 'Not found' })).toBeInTheDocument()
+    expect(pageTitle()).toBe('Not found – LeapMux Web')
+    expect(document.title).toBe('Not found – LeapMux Web')
   })
 
   it('uses a custom title prop and updates reactively when it changes', () => {

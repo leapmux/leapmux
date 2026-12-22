@@ -91,7 +91,7 @@ describe('AccountEmail', () => {
 
   it('requests the change and reports what the hub did', async () => {
     renderRouted()
-    fireEvent.input(await screen.findByLabelText('New Email'), {
+    fireEvent.input(await screen.findByLabelText('New email'), {
       target: { value: 'new@example.com' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Change Email' }))
@@ -110,7 +110,7 @@ describe('AccountEmail', () => {
     mockAdopt.mockReturnValue(promise)
 
     renderRouted()
-    fireEvent.input(await screen.findByLabelText('New Email'), {
+    fireEvent.input(await screen.findByLabelText('New email'), {
       target: { value: 'new@example.com' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Change Email' }))
@@ -118,7 +118,7 @@ describe('AccountEmail', () => {
     await vi.waitFor(() => {
       expect(mockAdopt).toHaveBeenCalledTimes(1)
     })
-    expect(screen.getByRole('button', { name: 'Requesting...' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Requesting…' })).toBeDisabled()
 
     resolve()
     await vi.waitFor(() => {
@@ -136,7 +136,7 @@ describe('AccountEmail', () => {
       return { emailVerification: noVerification, user: stored }
     })
     renderRouted()
-    fireEvent.input(await screen.findByLabelText('New Email'), {
+    fireEvent.input(await screen.findByLabelText('New email'), {
       target: { value: 'new@example.com' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Change Email' }))
@@ -154,7 +154,7 @@ describe('AccountEmail', () => {
     const status = { verificationRequired: true, verificationEmailSent: true }
     mockRequestEmailChange.mockResolvedValue({ emailVerification: status, user: stored })
     renderRouted()
-    fireEvent.input(await screen.findByLabelText('New Email'), {
+    fireEvent.input(await screen.findByLabelText('New email'), {
       target: { value: 'new@example.com' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Change Email' }))
@@ -168,7 +168,7 @@ describe('AccountEmail', () => {
   it('adopts nothing when the hub refuses the request', async () => {
     mockRequestEmailChange.mockRejectedValue(new Error('email is already in use'))
     renderRouted()
-    fireEvent.input(await screen.findByLabelText('New Email'), {
+    fireEvent.input(await screen.findByLabelText('New email'), {
       target: { value: 'taken@example.com' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Change Email' }))
@@ -183,7 +183,7 @@ describe('AccountEmail', () => {
       emailVerification: { verificationEmailSent: true },
     })
     renderRouted()
-    fireEvent.input(await screen.findByLabelText('New Email'), {
+    fireEvent.input(await screen.findByLabelText('New email'), {
       target: { value: 'new@example.com' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Change Email' }))
@@ -195,7 +195,7 @@ describe('AccountEmail', () => {
   // hub answers with "email is unchanged"; saying so here saves it.
   it('refuses the address the account already holds', async () => {
     renderRouted()
-    fireEvent.input(await screen.findByLabelText('New Email'), {
+    fireEvent.input(await screen.findByLabelText('New email'), {
       target: { value: 'ALICE@example.com' },
     })
 
@@ -206,13 +206,13 @@ describe('AccountEmail', () => {
   it('reports a refusal instead of clearing the field', async () => {
     mockRequestEmailChange.mockRejectedValue(new Error('email is already in use'))
     renderRouted()
-    fireEvent.input(await screen.findByLabelText('New Email'), {
+    fireEvent.input(await screen.findByLabelText('New email'), {
       target: { value: 'taken@example.com' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Change Email' }))
 
     expect(await screen.findByText(/already in use/)).toBeInTheDocument()
-    expect(screen.getByLabelText('New Email')).toHaveValue('taken@example.com')
+    expect(screen.getByLabelText('New email')).toHaveValue('taken@example.com')
   })
 
   it('marks the current address verified or not', async () => {
@@ -259,19 +259,19 @@ describe('AccountEmail draft', () => {
 
   it('restores the address the user typed before the round trip', async () => {
     renderRouted()
-    fireEvent.input(await screen.findByLabelText('New Email'), {
+    fireEvent.input(await screen.findByLabelText('New email'), {
       target: { value: 'new@example.com' },
     })
     // A full-document navigation: everything in memory goes, the store stays.
     cleanup()
 
     renderRouted()
-    expect(await screen.findByLabelText('New Email')).toHaveValue('new@example.com')
+    expect(await screen.findByLabelText('New email')).toHaveValue('new@example.com')
   })
 
   it('keeps nothing once the change is sent', async () => {
     renderRouted()
-    fireEvent.input(await screen.findByLabelText('New Email'), {
+    fireEvent.input(await screen.findByLabelText('New email'), {
       target: { value: 'new@example.com' },
     })
     fireEvent.click(screen.getByRole('button', { name: /change email/i }))
@@ -279,12 +279,12 @@ describe('AccountEmail draft', () => {
     cleanup()
 
     renderRouted()
-    expect(await screen.findByLabelText('New Email')).toHaveValue('')
+    expect(await screen.findByLabelText('New email')).toHaveValue('')
   })
 
   it('keeps nothing once the user clears the field', async () => {
     renderRouted()
-    const field = await screen.findByLabelText('New Email')
+    const field = await screen.findByLabelText('New email')
     fireEvent.input(field, {
       target: { value: 'new@example.com' },
     })
@@ -294,7 +294,7 @@ describe('AccountEmail draft', () => {
     cleanup()
 
     renderRouted()
-    expect(await screen.findByLabelText('New Email')).toHaveValue('')
+    expect(await screen.findByLabelText('New email')).toHaveValue('')
   })
 
   // The address is the account's, and the store is shared by every account on
@@ -302,14 +302,14 @@ describe('AccountEmail draft', () => {
   // is actually reached from here.
   it('does not offer one account the address another typed', async () => {
     renderRouted()
-    fireEvent.input(await screen.findByLabelText('New Email'), {
+    fireEvent.input(await screen.findByLabelText('New email'), {
       target: { value: 'new@example.com' },
     })
     cleanup()
 
     setStorageAccountForTests('user-2')
     renderRouted()
-    expect(await screen.findByLabelText('New Email')).toHaveValue('')
+    expect(await screen.findByLabelText('New email')).toHaveValue('')
   })
 })
 
@@ -357,7 +357,7 @@ describe('AccountEmail verification', () => {
   it('offers nothing once the address is verified', async () => {
     mockUser.mockReturnValue(verified)
     renderRouted()
-    await screen.findByLabelText('New Email')
+    await screen.findByLabelText('New email')
     expect(screen.queryByRole('button', { name: 'Resend Code' })).not.toBeInTheDocument()
   })
 
@@ -366,7 +366,7 @@ describe('AccountEmail verification', () => {
   it('offers nothing when the hub cannot send mail', async () => {
     setSystemInfoMock({ emailEnabled: false })
     renderRouted()
-    await screen.findByLabelText('New Email')
+    await screen.findByLabelText('New email')
     expect(screen.queryByRole('button', { name: 'Resend Code' })).not.toBeInTheDocument()
   })
 

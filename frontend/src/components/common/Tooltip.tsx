@@ -537,7 +537,7 @@ export function Tooltip(props: TooltipProps) {
    *
    * An observer rather than a one-time read at mount: `disabled` is reactive at
    * nearly every call site -- a button is disabled while its request is in
-   * flight, and Preferences disables Add passkey the moment the hub's answer
+   * flight, and Preferences disables Add Passkey the moment the hub's answer
    * lands. A read at mount would leave the wrapper boxless for a control that
    * became disabled a tick later, and the tooltip would then never open.
    *

@@ -55,6 +55,7 @@ func (svc *Service) executeControlResponse(agentID string, currentAgent db.Agent
 	if latest.AgentSessionID != plan.requestMeta.AgentSessionID || latest.AgentProvider != currentAgent.AgentProvider {
 		return errors.New("the control request belongs to a different provider session")
 	}
+	owner := latest
 	currentOwnerID, err := svc.Queries.GetRootAgentID(bgCtx(), agentID)
 	if err != nil {
 		return fmt.Errorf("recheck the provider process for a control response: %w", err)
@@ -63,7 +64,7 @@ func (svc *Service) executeControlResponse(agentID string, currentAgent db.Agent
 		return errors.New("the control request belongs to a different provider process")
 	}
 	if ownerID != agentID {
-		owner, err := svc.Queries.GetAgentByID(bgCtx(), ownerID)
+		owner, err = svc.Queries.GetAgentByID(bgCtx(), ownerID)
 		if err != nil {
 			return fmt.Errorf("read the recipient provider before sending a control response: %w", err)
 		}
@@ -93,18 +94,29 @@ func (svc *Service) executeControlResponse(agentID string, currentAgent db.Agent
 	if plan.isPlanPrompt() {
 		return svc.executePlanPromptResponse(agentID, latest, plan)
 	}
+	provider := svc.Agents.Registry().Plugin(latest.AgentProvider)
 	if plan.exitPlanClearingContext() {
 		if err := svc.applyControlResponsePlanModeMutations(latest, plan); err != nil {
 			return err
 		}
-		provider := svc.Agents.Registry().Plugin(latest.AgentProvider)
-		mode := resolveTargetMode(plan.settings.GetPermissionMode(), provider.PlanModePermissionMode(agent.PlanModeControlExit))
-		return svc.enqueuePlanExecution(agentID, mode, controlResponseQueueID(agentID, plan))
+		return svc.enqueuePlanExecution(agentID, plan.planExitMode(provider), controlResponseQueueID(agentID, plan))
 	}
 	// A question that LeapMux owns has no provider request waiting for an answer.
 	// Its follow-up input carries the answer at dispatch.
 	if plan.resolution.LeapMuxOwned {
 		return nil
+	}
+	// The process of the owner serves a child too, so the owner takes the options.
+	// An error here keeps the approval back, and the user can answer the plan again.
+	if plan.optionsPrecedeExit(provider) {
+		// The process can end after the lookup above. applyPlanOptionsLocked would then
+		// store the options for the next launch, although the approval reaches nobody.
+		if !svc.Agents.HasAgent(ownerID) {
+			return fmt.Errorf("%w: %s", agent.ErrAgentNotFound, ownerID)
+		}
+		if _, err := svc.applyPlanOptionsLocked(owner, provider.PlanApprovalOptions(plan.planExitMode(provider))); err != nil {
+			return err
+		}
 	}
 	// processControlAnswer refuses a withheld resolution before it calls this
 	// function, so every plan that arrives here forwards its content. The

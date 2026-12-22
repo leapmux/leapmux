@@ -19,7 +19,7 @@ export interface SystemBrowserTarget {
   loopbackAddress?: string
 }
 
-/** What Open in system browser needs from the shell. */
+/** What Open in System Browser needs from the shell. */
 export interface SystemBrowserDeps {
   /** Whether a Worker runs on this computer (`isLocalWorker`). */
   isLocalWorker: (workerId: string) => boolean
@@ -66,7 +66,7 @@ function tunnelAddress(hostname: string): string {
  *      the move. If the address or family is unavailable, it tries a
  *      distinct fallback address when one exists.
  *   4. If the create fails, it shows the failure and leaves the page closed.
- *      A Worker key mismatch shows the Add tunnel dialog's explanation.
+ *      A Worker key mismatch shows the Add Tunnel dialog's explanation.
  *   5. After a successful create, it opens the page at the bound port.
  *
  * The opened URL keeps the page's scheme, path, query and hash. It uses the

@@ -237,7 +237,7 @@ function formatBrowserDraftLabel(rawUrl: string): string {
 
 export function draftTabLabel(draft: DraftTab): string {
   if (draft.phase !== 'editing')
-    return 'Pending launch'
+    return 'Pending Launch'
   if (draft.mode === 'agent') {
     const firstLine = firstNonEmptyLine(draft.forms.agent.prompt)
     if (firstLine)
@@ -267,7 +267,7 @@ export function draftTabLabel(draft: DraftTab): string {
         return truncateDraftLabel(name)
     }
   }
-  return 'New tab'
+  return 'New Tab'
 }
 
 function hasMeaningfulCheckoutBase(f: CheckoutDraftBase, origin: DraftSeed): boolean {
@@ -397,6 +397,37 @@ function browserForm(seed: DraftSeed): BrowserDraftForm {
   }
 }
 
+/** Whether both seeds ask for the same launch, apart from its location and its mode. */
+function isSameLaunch(a: DraftSeed, b: DraftSeed): boolean {
+  return a.workspaceId === b.workspaceId
+    && a.parentTabId === b.parentTabId
+    && a.checkoutPinId === b.checkoutPinId
+    && a.shell === b.shell
+    && a.shellStartDir === b.shellStartDir
+    && a.initialCommand === b.initialCommand
+    && a.showInventory === b.showInventory
+    && a.provider === b.provider
+    && a.forkId === b.forkId
+    && !!a.exact === !!b.exact
+    && a.stickyKey === b.stickyKey
+}
+
+function isSameLocation(
+  a: { workerId?: string | undefined, workingDir?: string | undefined },
+  b: { workerId?: string | undefined, workingDir?: string | undefined },
+): boolean {
+  return (a.workerId ?? '') === (b.workerId ?? '') && (a.workingDir ?? '') === (b.workingDir ?? '')
+}
+
+/** Whether the user selected another Worker in the launcher. `isDraftDirty` does not count this choice. */
+function hasSwitchedWorker(draft: DraftTab): boolean {
+  if (draft.mode === 'file')
+    return false
+  if (draft.mode === 'browser')
+    return !!draft.origin.workerId && draft.forms.browser.workerId !== draft.origin.workerId
+  return Object.keys(draft.forms[draft.mode].stateByWorker).length > 0
+}
+
 export function newDraft(seed: DraftSeed, generation: number): DraftTab {
   return {
     id: generateId(),
@@ -489,32 +520,42 @@ export function createDraftTabStore() {
       : undefined
   }
   function openDraft(seed: DraftSeed, tabs: readonly Tab[] = [], activeId?: string, select = true): DraftTab {
-    const existing = state.items.find(d => d.tileId === seed.tileId && !isDraftDirty(d) && d.phase === 'editing'
-      && d.mode === (seed.mode ?? 'agent') && !d.review
-      && d.origin.workspaceId === seed.workspaceId && d.origin.workerId === seed.workerId && d.origin.workingDir === seed.workingDir
-      && d.origin.parentTabId === seed.parentTabId && d.origin.checkoutPinId === seed.checkoutPinId
-      && d.origin.shell === seed.shell && d.origin.shellStartDir === seed.shellStartDir && d.origin.initialCommand === seed.initialCommand
-      && d.origin.showInventory === seed.showInventory && d.origin.provider === seed.provider && d.origin.forkId === seed.forkId
-      && d.origin.exact === seed.exact && d.origin.stickyKey === seed.stickyKey)
+    const untouched = state.items.filter(d => d.tileId === seed.tileId && !isDraftDirty(d) && d.phase === 'editing'
+      && d.mode === (seed.mode ?? 'agent') && !d.review && isSameLaunch(d.origin, seed))
+    // A draft shows the location of its seed until the user or a fallback
+    // changes it, so compare both.
+    const existing = untouched.find(d => (d.mode !== 'file' && isSameLocation(d.forms[d.mode], seed))
+      || (!hasSwitchedWorker(d) && isSameLocation(d.origin, seed)))
     if (existing) {
       update(existing.id, { implicit: false })
       if (select)
         selectDraft(existing.id)
       return existing
     }
-    if (select && tabs.length === 0) {
+    if (select) {
+      // A draft that took over the location of another tab holds nothing of the
+      // user. Move it to the new location instead of adding one for each tab.
+      const stale = seed.exact
+        ? undefined
+        : untouched.find(d => !hasSwitchedWorker(d))
       const tileDrafts = state.items.filter(d => d.tileId === seed.tileId)
-      const sole = tileDrafts.length === 1
+      const sole = tabs.length === 0 && tileDrafts.length === 1
         ? tileDrafts[0]
         : undefined
-      if (sole && !isDraftDirty(sole) && sole.phase === 'editing' && !sole.review) {
-        const replacement = newDraft(seed, state.generation)
+      const replaced = stale ?? (sole && !isDraftDirty(sole) && sole.phase === 'editing' && !sole.review
+        ? sole
+        : undefined)
+      if (replaced) {
+        const replacement = {
+          ...newDraft(seed, state.generation),
+          leftId: replaced.leftId,
+          rightId: replaced.rightId,
+        }
         batch(() => {
-          set('items', items => items.map(item => (item.id === sole.id
+          set('items', items => items.map(item => (item.id === replaced.id
             ? replacement
             : item)))
-          if (select)
-            selectDraft(replacement.id)
+          selectDraft(replacement.id)
         })
         return get(replacement.id)!
       }

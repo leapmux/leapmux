@@ -53,34 +53,25 @@ func serviceSelection(spec lifecycle.ServiceSpec) instanceSelection {
 
 // commandSelection selects the instance that a command acted on. A saved
 // service specification wins, as serviceSelection explains. Without one, the
-// command's own configuration file and the running executable select it.
+// command's own configuration file and the running executable select it. When
+// the program of the saved specification does not exist any more, the running
+// executable takes its place, as it does in the next start.
 // configured reports whether a saved specification exists. A specification
 // that cannot be read counts as none: the selection serves guidance after a
 // command that already succeeded, and `status` reports the unreadable file.
 func commandSelection(mode, configFile, dataDirectory string, newController nativeControllerFactory) (selection instanceSelection, configured bool, err error) {
-	if controller, controllerErr := newController(mode, dataDirectory); controllerErr == nil {
-		if spec, readErr := controller.ReadSpec(); readErr == nil {
-			return serviceSelection(spec), true, nil
-		}
-	}
 	executable, err := currentExecutable()
 	if err != nil {
 		return instanceSelection{}, false, err
 	}
+	if controller, controllerErr := newController(mode, dataDirectory); controllerErr == nil {
+		if spec, readErr := controller.ReadSpec(); readErr == nil {
+			selection := serviceSelection(spec)
+			selection.executable = reviewServiceProgram(spec.Executable, executable).path
+			return selection, true, nil
+		}
+	}
 	return instanceSelection{mode: mode, executable: executable, configFile: configFile, dataDirectory: dataDirectory}, false, nil
-}
-
-// currentExecutable is the path of the running LeapMux executable, as a
-// service definition records it.
-func currentExecutable() (string, error) {
-	executable, err := os.Executable()
-	if err != nil {
-		return "", err
-	}
-	if resolved, err := exec.LookPath(executable); err == nil {
-		executable = resolved
-	}
-	return executable, nil
 }
 
 // printNextCommandsTo prints the commands that act on the instance next, for
@@ -134,7 +125,6 @@ func printInstanceCommands(w io.Writer, selection instanceSelection, shell shell
 	if len(verbs) == 0 {
 		return
 	}
-	program := instanceCommandProgram(selection.executable, lookPath)
 	width := 0
 	for _, verb := range verbs {
 		width = max(width, len(verb)+1)
@@ -142,10 +132,15 @@ func printInstanceCommands(w io.Writer, selection instanceSelection, shell shell
 	var b strings.Builder
 	b.WriteString("\nCommands for this instance:\n")
 	for _, verb := range verbs {
-		fmt.Fprintf(&b, "  %-*s %s\n", width, capitalize(verb)+":",
-			shell.Command(program, "daemon", selection.mode, verb, "--config", selection.configFile, "--data-dir", selection.dataDirectory))
+		fmt.Fprintf(&b, "  %-*s %s\n", width, capitalize(verb)+":", instanceCommand(selection, shell, lookPath, verb))
 	}
 	_, _ = io.WriteString(w, b.String())
+}
+
+// instanceCommand is the exact command that runs verb on one instance.
+func instanceCommand(selection instanceSelection, shell shellquote.Shell, lookPath func(string) (string, error), verb string) string {
+	return shell.Command(instanceCommandProgram(selection.executable, lookPath), "daemon", selection.mode, verb,
+		"--config", selection.configFile, "--data-dir", selection.dataDirectory)
 }
 
 // instanceCommandProgram names the program in a printed command: `leapmux`

@@ -238,6 +238,33 @@ describe('BrowserLaunchFields', () => {
     })
   })
 
+  it.each([
+    {
+      name: 'takes the only online Worker',
+      workers: online('w-build'),
+      host: 'w-build',
+    },
+    {
+      name: 'asks for a host when several Workers are online',
+      workers: online('w-build', 'w-other'),
+      host: '',
+    },
+  ])('leaves the offline Worker of the active tab and $name', ({ workers, host }) => {
+    const launch = testLaunch('browser', 'w-laptop', '/repo')
+    render(() => <BrowserLaunchFields launch={launch} workers={() => workers} workersLoaded={() => true} onOpen={vi.fn()} />)
+    expect(launch.form).toMatchObject({ workerId: host, workingDir: '' })
+    expect(openButton().disabled).toBe(!host)
+  })
+
+  it('keeps the online Worker and the folder of the active tab, also after the Worker goes offline', () => {
+    const [workers, setWorkers] = createSignal(online('w-laptop', 'w-build'))
+    const launch = testLaunch('browser', 'w-laptop', '/repo')
+    render(() => <BrowserLaunchFields launch={launch} workers={workers} workersLoaded={() => true} onOpen={vi.fn()} />)
+    expect(launch.form).toMatchObject({ workerId: 'w-laptop', workingDir: '/repo' })
+    setWorkers(online('w-build'))
+    expect(launch.form).toMatchObject({ workerId: 'w-laptop', workingDir: '/repo' })
+  })
+
   it('names a Worker by its id until its name arrives', () => {
     names.clear()
     renderDialog()

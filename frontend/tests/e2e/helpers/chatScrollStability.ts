@@ -915,7 +915,7 @@ export function readMountedRowSeqs(page: Page): Promise<number[]> {
 const VISIBLE_CHAT_CONTAINER = '[data-testid="chat-container"]:visible'
 
 /**
- * The loading indicator of the chat on screen whose text is exactly `text`, such as "Loading older messages...". The
+ * The loading indicator of the chat on screen whose text is exactly `text`, such as "Loading older messages…". The
  * indicators are overlays beside the scroll container, not inside it, so the locator starts at the container of the
  * chat.
  *

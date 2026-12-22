@@ -212,12 +212,13 @@ type SessionStore interface {
 	// in-memory lifecycle only when rowsAffected > 0, so cached deadlines
 	// never advance past the un-updated DB expiry.
 	Touch(ctx context.Context, p TouchSessionParams, now time.Time) (int64, error)
-	// Delete ends one session because its OWNER ended it -- Logout, or a
+	// Delete ends one session because its HOLDER ended it -- Logout, or a
 	// sweep that a password rotation drives. It emits
 	// RevocationEventKindSession.
 	Delete(ctx context.Context, id string) (int64, error)
-	// Revoke ends one session because an ADMINISTRATOR took it away. It
-	// deletes the same row Delete does and emits
+	// Revoke ends one session because somebody TOOK IT AWAY from whoever
+	// holds it: an administrator, or the account's owner from another device.
+	// It deletes the same row Delete does and emits
 	// RevocationEventKindSessionRevoked instead, which is the only durable
 	// record that separates the two -- see that constant.
 	Revoke(ctx context.Context, id string) (int64, error)
@@ -612,8 +613,9 @@ const (
 	// out, or a password rotation swept the account. It closes the
 	// session's streams and drops its cached UserInfo.
 	RevocationEventKindSession = leapmuxv1.RevocationEventKind_REVOCATION_EVENT_KIND_SESSION
-	// RevocationEventKindSessionRevoked is a session an ADMINISTRATOR took
-	// away. It carries the same subject and the same consumer handling as
+	// RevocationEventKindSessionRevoked is a session that somebody TOOK AWAY:
+	// an administrator, or the account's owner from another device. It carries
+	// the same subject and the same consumer handling as
 	// RevocationEventKindSession -- the two differ only in what they say
 	// about WHO ended the session, and one reader needs that.
 	//
@@ -623,11 +625,10 @@ const (
 	// deleted row cannot either, because both paths delete the row. A
 	// step-up mutation that waits on the user-auth lock TOLERATES an absent
 	// acting session, or a legitimate sign-out in another tab would roll
-	// the change back -- and that tolerance covered the administrator's
-	// revoke as well, so a queued passkey deletion committed on the
-	// authority of a session the administrator already took away. This
-	// kind is the fact that separates the two. See
-	// recheckActingSessionUnderLock.
+	// the change back -- and without this kind that tolerance would cover a
+	// revoke as well, so a queued passkey deletion would commit on the
+	// authority of a session that was already taken away. This kind is the
+	// fact that separates the two. See recheckActingSessionUnderLock.
 	RevocationEventKindSessionRevoked   = leapmuxv1.RevocationEventKind_REVOCATION_EVENT_KIND_SESSION_REVOKED
 	RevocationEventKindAPIToken         = leapmuxv1.RevocationEventKind_REVOCATION_EVENT_KIND_API_TOKEN
 	RevocationEventKindAPITokenRotation = leapmuxv1.RevocationEventKind_REVOCATION_EVENT_KIND_API_TOKEN_ROTATION
@@ -724,8 +725,9 @@ type RevocationEventStore interface {
 	ReleaseHubRuntimeLease(ctx context.Context, holderID string) (int64, error)
 	ListPublishedAfter(ctx context.Context, afterSeq int64, limit int32) ([]PublishedRevocationEvent, error)
 	MaxPublishedSeq(ctx context.Context) (int64, error)
-	// SessionWasRevoked reports whether an administrator took the given
-	// session away, by looking for a RevocationEventKindSessionRevoked row.
+	// SessionWasRevoked reports whether an administrator or the account's
+	// owner took the given session away, by looking for a
+	// RevocationEventKindSessionRevoked row.
 	// Pending and published events both count: the fact is the insert, and
 	// the sequence number only orders the broadcast.
 	//

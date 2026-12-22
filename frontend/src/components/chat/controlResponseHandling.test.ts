@@ -1992,7 +1992,7 @@ describe('submitResponse payload fault', () => {
       }).result,
     }))
     try {
-      await expect(result.decideFor(request)(permissionDecision('leapmux:allow'))).rejects.toThrow('Check the saved response state before sending an answer.')
+      await expect(result.decideFor(request)(permissionDecision('leapmux:allow'))).rejects.toThrow('Check the status before you send an answer.')
       expect(onControlResponse).not.toHaveBeenCalled()
       await result.recordResponse(request)
       expect(onControlResponse).toHaveBeenCalledOnce()

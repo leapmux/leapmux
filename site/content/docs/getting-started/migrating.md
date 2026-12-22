@@ -51,7 +51,7 @@ The agent answers from the earlier conversation. The chat can start without the 
 
 ### Open your shells
 
-On the tab bar, click **New terminal**, select a folder, and click **Open Terminal**. A shell opens in a new tab. Start your server or your log viewer there.
+On the tab bar, click **New Terminal**, select a folder, and click **Open Terminal**. A shell opens in a new tab. Start your server or your log viewer there.
 
 ### Arrange the tiles
 
@@ -135,7 +135,7 @@ Do not delete or archive the task in the old tool before you finish. Orca and Pa
 
 1. Run `git worktree list` in your repository. It prints the folder of each worktree.
 2. End the agent in the old tool.
-3. In LeapMux, click **New agent** in the tab bar, and select the folder of the worktree.
+3. In LeapMux, click **New Agent** in the tab bar, and select the folder of the worktree.
 4. Click **Options**, and look for the conversation under **Resume an existing session**. It is there when the agent saved the conversation in its usual place. Otherwise, start a new conversation.
 
 These points differ for each tool:

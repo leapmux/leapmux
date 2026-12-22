@@ -170,17 +170,17 @@ func CanParentTab(tab store.LayoutTab) bool {
 type tabPresentationFields struct {
 	displayMode      *leapmuxv1.TabDisplayMode
 	fileViewMode     *leapmuxv1.TabFileViewMode
-	fileDiffBase     *string
+	fileDiffBase     *leapmuxv1.TabFileDiffBase
 	artifactViewMode *leapmuxv1.TabArtifactViewMode
 }
 
 // normalizeTabPresentation applies optional proto presentation overrides onto
-// base and validates every enum ordinal and string boundary.
+// base and validates every enum ordinal.
 func normalizeTabPresentation(
 	base tabPresentationFields,
 	displayMode *leapmuxv1.TabDisplayMode,
 	fileViewMode *leapmuxv1.TabFileViewMode,
-	fileDiffBase *string,
+	fileDiffBase *leapmuxv1.TabFileDiffBase,
 	artifactViewMode *leapmuxv1.TabArtifactViewMode,
 ) (tabPresentationFields, error) {
 	out := base
@@ -204,6 +204,16 @@ func normalizeTabPresentation(
 			out.fileViewMode = &v
 		}
 	}
+	if fileDiffBase != nil {
+		v := *fileDiffBase
+		if v == leapmuxv1.TabFileDiffBase_TAB_FILE_DIFF_BASE_UNSPECIFIED {
+			out.fileDiffBase = nil
+		} else if v < leapmuxv1.TabFileDiffBase_TAB_FILE_DIFF_BASE_HEAD_VS_WORKING || v > leapmuxv1.TabFileDiffBase_TAB_FILE_DIFF_BASE_HEAD_VS_STAGED {
+			return tabPresentationFields{}, errors.New("invalid file_diff_base")
+		} else {
+			out.fileDiffBase = &v
+		}
+	}
 	if artifactViewMode != nil {
 		v := *artifactViewMode
 		if v == leapmuxv1.TabArtifactViewMode_TAB_ARTIFACT_VIEW_MODE_UNSPECIFIED {
@@ -212,17 +222,6 @@ func normalizeTabPresentation(
 			return tabPresentationFields{}, errors.New("invalid artifact_view_mode")
 		} else {
 			out.artifactViewMode = &v
-		}
-	}
-	if fileDiffBase != nil {
-		v := *fileDiffBase
-		if strings.ContainsRune(v, '\x00') {
-			return tabPresentationFields{}, errors.New("invalid file_diff_base")
-		}
-		if v == "" {
-			out.fileDiffBase = nil
-		} else {
-			out.fileDiffBase = &v
 		}
 	}
 	return out, nil

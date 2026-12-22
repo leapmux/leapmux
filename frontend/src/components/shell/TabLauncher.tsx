@@ -21,12 +21,13 @@ import { useThemeChooser } from '~/components/common/useThemeChooser'
 import { useWorkerRegistry } from '~/context/WorkerRegistryContext'
 import { createRafResizeObserver } from '~/lib/resizeObserver'
 import { shortcutHint } from '~/lib/shortcuts/display'
+import { hasOpenMenuPopover } from '~/lib/textInputBehavior'
 import { themeStore } from '~/lib/themeStore'
 import { draftFormError, draftTabLabel, isDraftDirty } from '~/stores/draftTabs.store'
 import { srOnly } from '~/styles/shared.css'
 import { AgentLaunchFields } from './AgentLaunchFields'
 import { ForkLaunchFields } from './ForkLaunchFields'
-import { findFolderCancelButton, hasOpenNonTooltipPopover, LAUNCH_MODE_ICONS, PROMPT_MAX_HEIGHT_PX, PROMPT_MIN_HEIGHT_PX } from './launcherHelpers'
+import { findFolderCancelButton, LAUNCH_MODE_ICONS, PROMPT_MAX_HEIGHT_PX, PROMPT_MIN_HEIGHT_PX } from './launcherHelpers'
 import { PendingLaunches } from './PendingLaunches'
 import * as css from './TabLauncher.css'
 import { createTabParentDraft, TabParentPicker } from './TabParentPicker'
@@ -128,12 +129,12 @@ export const TabLauncher: Component<{
   const showVisibleHeading = () => isWelcomeScreen() || isOverlay()
   const headingText = () => {
     if (isWelcomeScreen())
-      return 'Start a workspace'
+      return 'Start a Workspace'
     if (draft.origin.forkId)
-      return 'Fork agent'
+      return 'Fork Agent'
     if (draft.origin.parentTabId)
-      return 'New child tab'
-    return 'New tab'
+      return 'New Child Tab'
+    return 'New Tab'
   }
   const isTileDraft = () => !draft.implicit && !!draft.workspaceId
   const showTipOfTheDay = createMemo(() => isWelcomeScreen() || !(tileSize().height > 0 && tileSize().height < 520))
@@ -163,7 +164,7 @@ export const TabLauncher: Component<{
       : {}),
   }
   let container: HTMLDivElement | undefined
-  let checkedInitialAutoFull = false
+  let checkedAutoFull = false
   let focusPrompt: (() => void) | undefined
   let writePrompt: ((markdown: string) => void) | undefined
   let submitForeground: (() => void) | undefined
@@ -216,6 +217,17 @@ export const TabLauncher: Component<{
     if (unregister)
       onCleanup(unregister)
   })
+  // Open the Full View for a tab that the user opens in a cramped tile, once for
+  // each draft, so that Exit Full View stays in effect. The launcher of an empty
+  // tile waits until the user opens a tab there: New Tab can reuse its draft, and
+  // this component then stays mounted.
+  createEffect(() => {
+    if (checkedAutoFull || isOverlay() || draft.implicit || tileSize().width <= 0 || tileSize().height <= 0)
+      return
+    checkedAutoFull = true
+    if (cramped())
+      openFullView()
+  })
   onMount(() => {
     if (isOverlay())
       return
@@ -232,15 +244,7 @@ export const TabLauncher: Component<{
       setViewportSize(readViewport())
     }
     syncViewport()
-    const measure = (width: number, height: number) => {
-      setTileSize({ width, height })
-      if (!checkedInitialAutoFull && width > 0 && height > 0) {
-        checkedInitialAutoFull = true
-        const vp = readViewport()
-        if (!draft.implicit && launcher.canExpand(draft) && isCrampedTile(width, height, vp.width, vp.height))
-          openFullView()
-      }
-    }
+    const measure = (width: number, height: number) => setTileSize({ width, height })
     const target = container?.parentElement ?? container
     if (target) {
       const rect = target.getBoundingClientRect()
@@ -381,7 +385,7 @@ export const TabLauncher: Component<{
           && !e.shiftKey
           && !e.defaultPrevented
           && !e.isComposing
-          && !hasOpenNonTooltipPopover()
+          && !hasOpenMenuPopover()
         ) {
           if (draft.phase !== 'editing' || openPicker())
             return
@@ -403,7 +407,7 @@ export const TabLauncher: Component<{
         // Escape (keyCode 27); allow Escape from the launcher editor unless a
         // popover (such as LinkPopover or CodeLanguagePopover) is open.
         const fromEditor = e.target instanceof Element && !!e.target.closest('[data-testid="launcher-editor"]')
-        if (e.key === 'Escape' && (!e.defaultPrevented || fromEditor) && !e.isComposing && !hasOpenNonTooltipPopover()) {
+        if (e.key === 'Escape' && (!e.defaultPrevented || fromEditor) && !e.isComposing && !hasOpenMenuPopover()) {
           const picker = openPicker()
           if (picker) {
             e.preventDefault()
@@ -433,8 +437,8 @@ export const TabLauncher: Component<{
                 <div class={css.compactTileHeader}>
                   <h1 class={css.compactTileTitle}>
                     {isDraftDirty(draft)
-                      ? 'Local draft'
-                      : 'New tab'}
+                      ? 'Local Draft'
+                      : 'New Tab'}
                   </h1>
                 </div>
               </Show>
@@ -701,7 +705,7 @@ export const TabLauncher: Component<{
                           &rdquo;
                         </span>
                       </button>
-                      <Tooltip text="Dismiss saved draft" ariaLabel>
+                      <Tooltip text="Dismiss Saved Draft" ariaLabel>
                         <button
                           type="button"
                           class={css.restoreChipDismiss}

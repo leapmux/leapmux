@@ -111,6 +111,12 @@ func Lookup(procedure string) (Method, bool) {
 	return copyOf(m), true
 }
 
+// Declared reports whether a procedure path belongs to a declared method.
+func Declared(procedure string) bool {
+	_, ok := index[procedure]
+	return ok
+}
+
 // Methods returns every declared method of a service with the given host,
 // sorted by procedure.
 func Methods(host leapmuxv1.ServiceHost) []Method {

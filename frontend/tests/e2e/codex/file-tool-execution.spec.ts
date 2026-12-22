@@ -184,7 +184,7 @@ for (const { pointer, hasTouch, labelOffset } of [
         expect(geometry).toEqual({ labelOffset, dividerWidth: '2px' })
         if (view === 'single') {
           await diff.click({ button: 'right' })
-          await page.getByRole('menuitem', { name: 'Switch to split view' }).click()
+          await page.getByRole('menuitem', { name: 'Switch to Split View' }).click()
         }
       }
     })

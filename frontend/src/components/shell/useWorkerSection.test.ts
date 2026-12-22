@@ -1043,7 +1043,7 @@ describe('useWorkerSection', () => {
         await flush()
         expect(automaticReset).not.toHaveBeenCalled()
         const dialog = () => el.querySelector('[data-testid="reset-ssh-registration-dialog"]')
-        expect(dialog()?.querySelector('h2')?.textContent).toBe('Reset SSH worker registration?')
+        expect(dialog()?.querySelector('h2')?.textContent).toBe('Reset SSH Worker registration?')
         for (const text of [
           'GPU lab',
           'alice@gpu',

@@ -60,7 +60,7 @@ leapmux agent open --child \
   --output-schema "$LEAPMUX_DIR/tmp/review-schema.json"
 ```
 
-When this command ends early, the JSON check ends also. After you answer the request, ask for the result again with `leapmux agent send <agent> "Report the findings now." --wait --output-schema "$LEAPMUX_DIR/tmp/review-schema.json"`.
+When this command ends early, the JSON check ends also. After you answer the request, ask for the result again with `leapmux agent send <agent> "Report the findings now." --wait --timeout 15m --output-schema "$LEAPMUX_DIR/tmp/review-schema.json"`.
 
 ## 4. Check the findings, and report
 

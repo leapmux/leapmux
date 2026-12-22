@@ -102,10 +102,10 @@ describe('usageStackedChart', () => {
     flushFrames()
     const before = container.querySelector('rect[data-series-rect="uncachedInput"]') as SVGRectElement
     const heightBefore = Number(before.dataset.height)
-    fireEvent.click(getByRole('button', { name: /Cache Read/ }))
+    fireEvent.click(getByRole('button', { name: /Cache read/ }))
     const after = container.querySelector('rect[data-series-rect="uncachedInput"]') as SVGRectElement
     expect(after).toBe(before)
-    // Without Cache Read, the axis rescales and the input segment takes more of the plot.
+    // Without Cache read, the axis rescales and the input segment takes more of the plot.
     expect(Number(after.dataset.height)).toBeGreaterThan(heightBefore)
   })
 })

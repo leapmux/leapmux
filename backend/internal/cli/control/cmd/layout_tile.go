@@ -480,7 +480,7 @@ func runTileSwap(inv *cli.Invocation) (any, error) {
 			return nil, submitErr
 		}
 	}
-	return nil, cli.Newf(cli.CodeConflict, "another client changed the layout during each of %d attempts (last hub error: %v)", layoutSetMaxAttempts, lastErr).
+	return nil, cli.Newf(cli.CodeConflict, "another client changed the layout during each of %d attempts (last Hub error: %v)", layoutSetMaxAttempts, lastErr).
 		WithHint("run the same tile swap again")
 }
 

@@ -147,7 +147,14 @@ command key by key in any case, run
 
 By default the command returns as soon as the input is written. Pass --wait
 with --exit, --text, --regex, or --change to wait until that condition holds,
-or read output later with "terminal read".`
+or read output later with "terminal read".
+
+--text and --regex look only at the output that follows the command line. The
+text that the terminal showed before does not count, and the command line does
+not count either, although the terminal shows it. You can therefore end each
+command with the same marker, such as "; echo DONE". When another program still
+runs in the terminal, its output counts too. The same applies to a program that
+draws an old text again, such as a full-screen program after a resize.`
 
 // terminalRunResult is the result of `terminal run`.
 type terminalRunResult struct {
@@ -163,7 +170,7 @@ func runTerminalRun(inv *cli.Invocation) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	wait, waitSpec, err := optionalTerminalWaitSpec(inv, true)
+	wait, waitSpec, err := optionalTerminalWaitSpec(inv, terminalRunWaitFlags)
 	if err != nil {
 		return nil, err
 	}
@@ -211,6 +218,7 @@ func runTerminalRun(inv *cli.Invocation) (any, error) {
 		RequestId:  requestID,
 	}
 	var baselineInfo *leapmuxv1.TerminalInfo
+	var sent leapmuxv1.SendInputResponse
 	stage := retryStageBeforeSend
 	err = withWorkerChannel(callSession.ctx, s.c, got.WorkerID, func(w workerCall) error {
 		if wait {
@@ -224,7 +232,7 @@ func runTerminalRun(inv *cli.Invocation) (any, error) {
 			}
 		}
 		stage = retryStageDuringSend
-		return w.Call(callSession.ctx, leapmuxv1connect.WorkerTerminalServiceSendInputProcedure, req, nil)
+		return w.Call(callSession.ctx, leapmuxv1connect.WorkerTerminalServiceSendInputProcedure, req, &sent)
 	})
 	closeCall()
 	if err != nil {
@@ -233,6 +241,7 @@ func runTerminalRun(inv *cli.Invocation) (any, error) {
 	if !wait {
 		return terminalRunResult{ID: got.ID, Command: command, RequestID: requestID}, nil
 	}
+	waitSpec.run = &typedCommand{line: command, screenOffset: sent.GetScreenOffset()}
 	waitSpec.requestID = requestID
 	waitSpec.retryCommand = buildTerminalRunRetryCmd(inv, got.ID, command, true, requestID)
 	res, err := waitTerminalWithInfo(inv, s, got, baselineInfo, waitSpec)

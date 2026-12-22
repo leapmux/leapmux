@@ -3,7 +3,7 @@
  * Hub and Worker:
  *
  *   settings list|get|set|reset,
- *   auth login|status|list|use|credentials|change-password|logout,
+ *   auth login|status|list|use|credentials|sessions|revoke-session|change-password|logout,
  *   skill list|show|status|diff|install|uninstall.
  */
 
@@ -11,7 +11,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
-import { elevateSessionViaAPI, loginViaAPI } from './helpers/api'
+import { elevateSessionViaAPI, getCurrentUser, loginViaAPI } from './helpers/api'
 import { approveOAuthDeviceCode, CLIError, elevateCLICredential, mintCLITokenForAdmin, mintInteractiveOAuthCLI, readCLICredentialToken, runCLI, runCLILocal, runCLILocalText, spawnCLILive } from './helpers/cli'
 import { setupFixtureRequired } from './helpers/fixtureRequirements'
 import { createTestDirectory } from './helpers/runDirectory'
@@ -131,6 +131,19 @@ test.describe('control CLI settings, auth, and skills', () => {
         credentials: Array<{ installation_name?: string }>
       }
       expect(creds.credentials.length).toBeGreaterThan(0)
+
+      // `auth sessions` lists the browsers of the account, and `auth revoke-session` signs out one of them.
+      const sessionIds = async () => (await runCLI(userCli, ['auth', 'sessions']) as {
+        sessions: Array<{ id: string }>
+      }).sessions.map(session => session.id)
+      const before = await sessionIds()
+      const lostLaptop = await loginViaAPI(leapmuxServer.hubUrl, disposableUser, initialPass)
+      const added = (await sessionIds()).filter(id => !before.includes(id))
+      expect(added).toHaveLength(1)
+      await runCLI(userCli, ['auth', 'revoke-session', added[0]!])
+      expect(await sessionIds()).toEqual(before)
+      await expect(getCurrentUser(leapmuxServer.hubUrl, lostLaptop)).rejects.toThrow()
+      expect((await getCurrentUser(leapmuxServer.hubUrl, userCookie)).id).toBe(created.id)
 
       // 3. `auth change-password` on the disposable user and confirm the new password signs in.
       const deviceStatus = await runCLI(userCli, ['whoami']) as { username: string }

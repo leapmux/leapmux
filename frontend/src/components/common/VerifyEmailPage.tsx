@@ -151,7 +151,7 @@ export const VerifyEmailPage: Component = () => {
   return (
     <div class={styles.container}>
       <div class={pageCard}>
-        <h1>Verify your email</h1>
+        <h1>Verify Your Email</h1>
         <p>
           Enter the 6-character code we sent to your inbox, or click the
           link in that email.

@@ -91,7 +91,7 @@ describe('sshHostStageLabel', () => {
     for (const stage of definedStages)
       expect(sshHostStageLabel(stage).length).toBeGreaterThan(0)
     expect(sshHostStageLabel(SshHostStage.AWAITING_AUTH)).toBe('Sign-in required')
-    expect(sshHostStageLabel(SshHostStage.RESTARTING_WORKER)).toBe('Restarting remote worker...')
+    expect(sshHostStageLabel(SshHostStage.RESTARTING_WORKER)).toBe('Restarting remote Worker…')
   })
 })
 
@@ -134,7 +134,7 @@ describe('formatSshProgress', () => {
         progressPercent: 45,
       }),
     })
-    expect(formatSshProgress(withEnumStage)).toBe('Uploading LeapMux... (45%)')
+    expect(formatSshProgress(withEnumStage)).toBe('Uploading LeapMux… (45%)')
 
     const withDetail = create(SshHostSchema, {
       id: 'h1',
@@ -155,7 +155,7 @@ describe('formatSshProgress', () => {
         progressPercent: -1,
       }),
     })
-    expect(formatSshProgress(reconnecting)).toBe('Reconnecting...')
-    expect(formatSshProgress(undefined, 'Starting...')).toBe('Starting...')
+    expect(formatSshProgress(reconnecting)).toBe('Reconnecting…')
+    expect(formatSshProgress(undefined, 'Starting…')).toBe('Starting…')
   })
 })

@@ -1109,11 +1109,11 @@ export async function expectDialogStaysOpen(dialog: Locator, message: string): P
 }
 
 /**
- * Locate the step-up prompt that asks the user to prove a factor ("Verify your identity").
+ * Locate the step-up prompt that asks the user to prove a factor ("Verify Your Identity").
  * The hub refuses a sensitive action on a session that proved no factor, and the client then opens this prompt.
  */
 export function elevationPrompt(page: Page): Locator {
-  return page.getByRole('dialog', { name: 'Verify your identity' })
+  return page.getByRole('dialog', { name: 'Verify Your Identity' })
 }
 
 /**
@@ -1331,13 +1331,13 @@ export async function signUpViaUI(page: Page, username: string, password: string
   await page.goto('/signup')
   await page.getByLabel('Username').fill(username)
   if (displayName) {
-    await page.getByLabel('Display Name').fill(displayName)
+    await page.getByLabel('Display name').fill(displayName)
   }
   if (email) {
     await page.getByLabel('Email').fill(email)
   }
-  await page.getByLabel('New Password').fill(password)
-  await page.getByLabel('Confirm Password').fill(password)
+  await page.getByLabel('New password').fill(password)
+  await page.getByLabel('Confirm password').fill(password)
   await solveCaptchaViaUI(page)
   await page.getByRole('button', { name: 'Sign Up' }).click()
 }
@@ -1352,7 +1352,7 @@ export async function signUpWithPasskeyViaUI(
   await page.goto('/signup')
   await page.getByLabel('Username').fill(username)
   if (displayName) {
-    await page.getByLabel('Display Name').fill(displayName)
+    await page.getByLabel('Display name').fill(displayName)
   }
   await page.getByLabel('Email').fill(email)
   await page.getByRole('radio', { name: 'Passkey' }).click()
@@ -2185,7 +2185,7 @@ export async function clickWorkspaceMenuItem(page: Page, workspaceId: string, na
  */
 export async function archiveWorkspaceViaUI(page: Page, workspaceId: string): Promise<void> {
   await clickWorkspaceMenuItem(page, workspaceId, 'Archive')
-  const dialog = page.getByRole('dialog', { name: 'Archive workspace' })
+  const dialog = page.getByRole('dialog', { name: 'Archive Workspace' })
   await dialog.getByRole('button', { name: 'Archive', exact: true }).click()
   await expect(dialog).toBeHidden()
   // Archive expands this section after the move completes. The header can
@@ -2200,7 +2200,7 @@ export async function archiveWorkspaceViaUI(page: Page, workspaceId: string): Pr
  */
 export async function deleteWorkspaceViaUI(page: Page, workspaceId: string): Promise<void> {
   await clickWorkspaceMenuItem(page, workspaceId, 'Delete')
-  const dialog = page.getByRole('dialog', { name: 'Delete workspace' })
+  const dialog = page.getByRole('dialog', { name: 'Delete Workspace' })
   await dialog.getByRole('button', { name: 'Delete', exact: true }).click()
   await dialog.getByRole('button', { name: 'Confirm?' }).click()
   await expect(workspaceRow(page, workspaceId)).toBeHidden()
@@ -2424,10 +2424,10 @@ export async function sidebarLeafIds(page: Page, workspaceId: string): Promise<s
 }
 
 /**
- * Turn the composer's "Send and steer" off for the signed-in user before the
+ * Turn the composer's "Send and Steer" off for the signed-in user before the
  * app first loads in a test. The queue specs send a message during a running
  * turn and expect it to wait in the queue, as a plain send does. A spec that
- * covers "Send and steer" turns it on through the composer's `[+]` menu.
+ * covers "Send and Steer" turns it on through the composer's `[+]` menu.
  *
  * Call it after `loginViaToken` and before the first navigation to the app. It
  * opens a static file of the hub, which boots no app, to write the preference
@@ -2455,7 +2455,7 @@ export async function openWorkspace(page: Page, workspaceId: string) {
   if (await row.getAttribute('data-active') !== 'true') {
     // Open the mobile sidebar drawer before clicking a row. Sidebar drawers start closed. Selecting a workspace closes them again.
     // `isVisible` can pass for off-screen drawer content, so a row wait cannot prove that the drawer is open.
-    const toggle = page.getByRole('button', { name: 'Toggle workspaces' })
+    const toggle = page.getByRole('button', { name: 'Toggle Workspaces' })
     if (await toggle.isVisible().catch(() => false))
       await toggle.click()
     await workspaceRowTitle(page, workspaceId).click()
@@ -2552,7 +2552,7 @@ export async function boxOf(locator: Locator): Promise<{ x: number, y: number, w
 
 /** Select the exact base when several tables share a title, version and message number. */
 export function csvBaseRevisionOption(picker: Locator, revisionId: string, ordinal = 1): Locator {
-  const name = new RegExp(`^CSV table v${ordinal} · message \\d+(?: · revision ${escapeRegExp(revisionId)})?$`, 'u')
+  const name = new RegExp(`^CSV table v${ordinal} · message \\d+(?: · version ${escapeRegExp(revisionId)})?$`, 'u')
   return picker.getByRole('menuitemradio', { name }).and(picker.getByTestId(`loading-menu-option-${revisionId}`))
 }
 
@@ -2673,7 +2673,7 @@ export async function waitForAppPageReady(page: Page) {
 /**
  * Open the "New Workspace" dialog by whichever route is available.
  *
- * The In-progress section header carries a MENU now, and "New workspace..." is
+ * The In-progress section header carries a MENU now, and "New Workspace..." is
  * an item inside it -- so the availability probe has to read the TRIGGER, not
  * the item. A closed `popover="auto"` is `display: none`, so probing the item
  * would answer "not visible" every single time, send every caller down the
@@ -2689,7 +2689,7 @@ export async function waitForAppPageReady(page: Page) {
 export async function openNewWorkspaceDialog(page: Page) {
   const sectionMenu = page.locator('[data-testid="sidebar-section-menu-workspaces_in_progress"]:visible').first()
   if (!await isMaybeVisible(sectionMenu)) {
-    const toggle = page.locator('[aria-label="Toggle workspaces"]:visible, [data-testid="left-sidebar-expand"]:visible').first()
+    const toggle = page.locator('[aria-label="Toggle Workspaces"]:visible, [data-testid="left-sidebar-expand"]:visible').first()
     if (await isMaybeVisible(toggle))
       await toggle.click()
   }
@@ -2704,7 +2704,7 @@ export async function openNewWorkspaceDialog(page: Page) {
     await expect(item).toBeVisible()
     await item.click()
   }).toPass()
-  await expect(page.getByRole('heading', { name: 'New workspace' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'New Workspace' })).toBeVisible()
 }
 
 export function visibleLauncher(page: Page): Locator {
@@ -2840,10 +2840,10 @@ export async function waitForWorker(page: Page) {
     catch {
       if (attempt === 5)
         throw new Error('No online worker found')
-      let refreshBtn = dialog.getByLabel('Refresh workers')
+      let refreshBtn = dialog.getByLabel('Refresh Workers')
       if (!await refreshBtn.isVisible()) {
         await workerSelect.click()
-        refreshBtn = page.getByLabel('Refresh workers')
+        refreshBtn = page.getByLabel('Refresh Workers')
       }
       await refreshBtn.click()
       if (await workerSelect.getAttribute('aria-expanded') === 'true')
@@ -2864,7 +2864,7 @@ export async function waitForWorker(page: Page) {
  */
 export async function setWorkingDir(page: Page, dirPath: string) {
   const dialog = visibleLauncher(page)
-  const pathInput = dialog.getByPlaceholder('Enter path...')
+  const pathInput = dialog.getByPlaceholder('Enter path…')
   const step = { timeout: 3_000 }
   await expect(async () => {
     if (!await pathInput.isVisible()) {

@@ -134,7 +134,7 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
   // one tab projection for every workspace, and it returns a new list whenever
   // any tab changes -- an agent that reports its startup, a title, a git
   // state. An effect that read the list directly expanded the active row again
-  // on each such change, and so undid the user's own collapse ("Collapse all",
+  // on each such change, and so undid the user's own collapse ("Collapse All",
   // the chevron) a moment after it.
   const activeWorkspaceWithChildren = createMemo((): string | null => {
     const activeId = props.activeWorkspaceId

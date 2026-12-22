@@ -10,6 +10,21 @@ describe('tinykeysToTauriAccelerator', () => {
     expect(tinykeysToTauriAccelerator('F12')).toBe('F12')
   })
 
+  it.each([
+    ['$mod+1', 'CmdOrCtrl+Digit1'],
+    ['$mod+Digit1', 'CmdOrCtrl+Digit1'],
+    ['$mod+KeyQ', 'CmdOrCtrl+KeyQ'],
+    ['$mod+Numpad0', 'CmdOrCtrl+Numpad0'],
+    ['$mod+Minus', 'CmdOrCtrl+Minus'],
+    ['Control+grave', 'Ctrl+Backquote'],
+  ])('converts %s to %s', (key, accelerator) => {
+    expect(tinykeysToTauriAccelerator(key)).toBe(accelerator)
+  })
+
+  it('returns undefined for a key that Tauri does not know', () => {
+    expect(tinykeysToTauriAccelerator('$mod+IntlRo')).toBeUndefined()
+  })
+
   it('returns undefined for multi-chord shortcuts', () => {
     expect(tinykeysToTauriAccelerator('$mod+k $mod+s')).toBeUndefined()
   })

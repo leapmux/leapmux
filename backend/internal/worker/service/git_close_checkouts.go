@@ -411,7 +411,7 @@ func (svc *Service) reviewCloseCheckout(ctx context.Context, group *closeCheckou
 				block(selectionErr)
 				return
 			}
-			row.WorktreeRemovalVerdict = worktreeRemovalForceVerdict(formatWorktreeForceReasons(policy.forceReasons))
+			row.WorktreeRemovalVerdict = worktreeRemovalForceVerdict(policy.forceReasons)
 		}
 	}
 	if pushErr != nil {
@@ -473,8 +473,14 @@ func populateCloseCheckoutItems(items []*leapmuxv1.TabCloseInspection, workingGr
 		item.BranchName = checkout.GetBranchName()
 		gitState := checkout.GetGitState()
 		item.GitState = gitState
+		// A close that keeps the worktree deletes no commit, so the commits that a
+		// removal loses do not prompt.
+		forceRequired := checkout.GetWorktreeRemovalVerdict().GetForceRequired()
+		hasOtherForceReason := slices.ContainsFunc(forceRequired.GetReasons(), func(reason string) bool {
+			return reason != forceRequired.GetCommitLoss().GetReason()
+		})
 		item.ShouldPrompt = checkout.GetDisposition() == checkoutReview &&
-			(gitState.GetHasUncommittedChanges() || gitState.GetComparison().GetAheadCount() > 0 || gitState.GetRemoteBranchMissing() || len(checkout.GetWorktreeRemovalVerdict().GetForceRequired().GetReasons()) > 0)
+			(gitState.GetHasUncommittedChanges() || gitState.GetComparison().GetAheadCount() > 0 || gitState.GetRemoteBranchMissing() || hasOtherForceReason)
 		if checkout.GetDisposition() == checkoutUnverified {
 			if item.GetErrorHint() == "" {
 				item.ErrorHint = checkout.GetErrorHint()

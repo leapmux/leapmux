@@ -184,6 +184,31 @@ func TestEveryRegisteredProviderReadsItsReplyText(t *testing.T) {
 		"the tests of %s must run agenttest.RunReplyTextConformance over its cases of testdata/reply_text_conformance.json")
 }
 
+// TestEveryRegisteredProviderStatesARunningCompaction sweeps the registry, so a
+// provider added after this was written fails until its package publishes a
+// running compaction. The input queue reads that state to keep a preemption from
+// interrupting a compaction, and the chat draws its running indicator from it.
+// Nothing else reports a provider that only stores the start as a row.
+func TestEveryRegisteredProviderStatesARunningCompaction(t *testing.T) {
+	t.Parallel()
+	providers := Registry().Providers()
+	require.NotEmpty(t, providers, "the sweep proves nothing against an empty registry")
+	for _, id := range providers {
+		dir, ok := providerDirs[id]
+		require.Truef(t, ok, "%v has no package directory in providerDirs", id)
+		publishes := false
+		testutil.ForEachPackageSourceFile(t, dir, func(_ *token.FileSet, file *ast.File) {
+			ast.Inspect(file, func(node ast.Node) bool {
+				if sel, isSel := node.(*ast.SelectorExpr); isSel {
+					publishes = publishes || sel.Sel.Name == "PublishCompaction" || sel.Sel.Name == "SessionInfoKeyCompaction"
+				}
+				return !publishes
+			})
+		})
+		assert.Truef(t, publishes, "%s must publish the start of a compaction with providerkit.PublishCompaction", dir)
+	}
+}
+
 // TestEveryProviderPackageRunsItsConformanceSuites checks each row of
 // requiredSuites against the tests of its package, and checks that each
 // registered provider has a row.

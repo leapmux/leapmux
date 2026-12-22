@@ -24,7 +24,7 @@ After you update an agent or change its MCP servers, choose Restart Agent… in 
 
 A restart ends the program of the agent and starts it again in the same tab. This stops the turn and the background work of the agent. The tab keeps its place, its folders, its settings, its chat, its draft, and its queue.
 
-1. Right-click the tab, or open the **+** menu of the composer, and choose **Restart Agent…**. A dialog opens with **This Tab** selected.
+1. Right-click the tab, or open the **+** menu of the composer, and choose **Restart Agent…**. A dialog opens with **This tab** selected.
 2. Click **Restart Tab**. If the agent is busy, the dialog says so, and the button is **Stop Work and Restart**. Click **Cancel** to let the agent finish first.
 
 LeapMux asks the agent to resume its conversation. Some agents check this only when you send the next message.
@@ -37,7 +37,7 @@ Update an agent while it is idle, because an update can replace a program that a
 
 In the dialog, choose **This Worker** for all tabs of the same agent on this machine, or **All Workers** for all your machines. A Worker is a machine that runs your agents. Then:
 
-1. Open **View affected tabs**, and clear the check box of each tab that you want to leave alone.
+1. Open **View Affected Tabs**, and clear the check box of each tab that you want to leave alone.
 2. Click the button with the number of tabs, such as **Restart 3 Tabs**, or **Stop Work and Restart**.
 3. When a message offers **View Results**, click it to see the result of each tab.
 

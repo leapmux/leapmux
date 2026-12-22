@@ -2,10 +2,11 @@ import type { Component } from 'solid-js'
 import Globe from 'lucide-solid/icons/globe'
 import Laptop from 'lucide-solid/icons/laptop'
 import Lock from 'lucide-solid/icons/lock'
-import { createSignal, onCleanup, onMount } from 'solid-js'
+import { createSignal, onCleanup, onMount, Show } from 'solid-js'
 import { getRuntimeState, platformBridge, restoreWindowGeometry } from '~/api/platformBridge'
 import { Icon } from '~/components/common/Icon'
 import { Spinner } from '~/components/common/Spinner'
+import { DesktopLogFile } from '~/components/desktop/DesktopLogFile'
 import { formatErrorMessage } from '~/lib/errors'
 import { createLogger } from '~/lib/logger'
 import { setPageTitle } from '~/lib/pageTitle'
@@ -208,7 +209,7 @@ export const LauncherView: Component<{ onConnected: () => void }> = (props) => {
     >
       <div class={styles.header}>
         <h1 class={styles.title}>LeapMux</h1>
-        <p class={styles.subtitle}>Choose how you'd like to connect</p>
+        <p class={styles.subtitle}>Choose how to use LeapMux</p>
       </div>
 
       <div class={styles.modeCards}>
@@ -223,9 +224,9 @@ export const LauncherView: Component<{ onConnected: () => void }> = (props) => {
             <h3 class={styles.modeTitle}>Solo</h3>
           </div>
           <p class={styles.modeDescription}>
-            Run LeapMux entirely on this machine. A Hub and Worker start together in
-            a single process &mdash; no network setup required. Your data stays local.
-            Ideal for personal use, local development, or trying out LeapMux.
+            Run LeapMux on this computer. It needs no server, no network setup, and
+            no account, and it stores your work on this computer. Choose this when
+            you use one computer, or when you want to try LeapMux.
           </p>
         </button>
 
@@ -240,9 +241,10 @@ export const LauncherView: Component<{ onConnected: () => void }> = (props) => {
             <h3 class={styles.modeTitle}>Distributed</h3>
           </div>
           <p class={styles.modeDescription}>
-            Connect to a remote LeapMux Hub shared across your team. Multiple workers
-            can connect to a centralized hub for collaborative workflows. Requires a
-            Hub server already running and accessible at the URL you provide.
+            Connect to a LeapMux Hub on another computer. The Hub connects your
+            machines, so you can use the agents on all of them from here. Several
+            people can share one Hub, and each person sees only their own
+            workspaces. The Hub must already run, and you need its address.
           </p>
         </button>
       </div>
@@ -281,13 +283,13 @@ export const LauncherView: Component<{ onConnected: () => void }> = (props) => {
           <div class={styles.fdaCard}>
             <div class={styles.fdaHeader}>
               <span class={styles.fdaIcon}><Icon icon={Lock} size="md" /></span>
-              <h4 class={styles.fdaTitle}>Full Disk Access Required</h4>
+              <h4 class={styles.fdaTitle}>Full Disk Access required</h4>
             </div>
             <div class={styles.fdaBody}>
               <p class={styles.fdaText}>
-                Solo mode needs Full Disk Access to traverse directories and files in
-                your home directory. Grant access in System Settings and the app will
-                restart automatically.
+                Solo mode needs Full Disk Access to read the files in your home
+                folder. Grant the access in System Settings. LeapMux then restarts by
+                itself.
               </p>
               <button
                 class={`outline ${styles.fdaButton}`}
@@ -318,6 +320,12 @@ export const LauncherView: Component<{ onConnected: () => void }> = (props) => {
         >
           <div class={styles.collapsibleInner}>
             <div class={styles.errorText}>{error()}</div>
+            {/* The log states more than the message, and the user needs both for a report. */}
+            <Show when={error()}>
+              <div class={styles.logFile}>
+                <DesktopLogFile />
+              </div>
+            </Show>
           </div>
         </div>
       </div>

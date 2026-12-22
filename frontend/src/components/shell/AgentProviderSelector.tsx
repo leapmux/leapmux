@@ -77,9 +77,9 @@ export function AgentProviderSelector(props: AgentProviderSelectorProps) {
 
   return (
     <LabeledField
-      label="Agent Provider"
+      label="Agent"
       actions={props.onRefresh && (
-        <RefreshButton onClick={() => props.onRefresh?.()} loading={props.loading ?? false} title="Refresh available providers" />
+        <RefreshButton onClick={() => props.onRefresh?.()} loading={props.loading ?? false} title="Refresh Available Agents" />
       )}
     >
       <Show
@@ -88,7 +88,7 @@ export function AgentProviderSelector(props: AgentProviderSelectorProps) {
           <button
             type="button"
             class={`${styles.trigger} ${styles.triggerDisabled}`}
-            aria-label="Agent Provider"
+            aria-label="Agent"
             disabled
             data-testid="agent-provider-selector-trigger"
           >
@@ -101,13 +101,13 @@ export function AgentProviderSelector(props: AgentProviderSelectorProps) {
       >
         <SelectMenu
           variant="field"
-          ariaLabel="Agent Provider"
+          ariaLabel="Agent"
           value={currentProvider() !== undefined
             ? String(currentProvider())
             : ''}
           options={options()}
           emptyLabel={emptyLabel()}
-          placeholder="Select an agent provider"
+          placeholder="Select an agent"
           data-testid="agent-provider-selector-menu"
           triggerTestId="agent-provider-selector-trigger"
           optionTestIdPrefix="agent-provider-option"

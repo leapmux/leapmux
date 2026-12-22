@@ -32,15 +32,15 @@ LeapMux did not become ready within one minute. It can still continue to start, 
 1. Run `leapmux daemon hub status` until it shows `ready` or a failure.
 2. If the machine is always this slow, wait longer the next time: `leapmux daemon hub start --timeout 5m`.
 
-### "choose boot startup for headless use", or "Failed to connect to bus"
+### "login startup requires an active desktop session", or "Failed to connect to bus"
 
-You chose login startup on a Linux machine without a graphical desktop, for example over SSH. Use boot startup, which also runs while nobody is logged in:
+You chose login startup on a Linux machine, and your account has no graphical desktop session there. A login over SSH does not count. Use boot startup, which also runs while nobody is logged in:
 
 ```bash
 leapmux daemon hub start --startup=boot
 ```
 
-The message "login startup requires an active desktop session" has the same cause and the same fix.
+If the account has a desktop session, you see "Failed to connect to bus" in a shell from `sudo` or `su`. Log in to the account directly, for example with `ssh`, and run the command again.
 
 ### "noninteractive setup requires", or "interactive prompts are disabled"
 
@@ -92,25 +92,21 @@ Each data directory belongs to one mode and to one account of the operating syst
 
 You can [move a complete directory](/docs/self-hosting/services/#move-the-data-directory) to another path. To use the data under another account, [restore a backup](/docs/self-hosting/upgrade-backup-remove/#restore-a-hub).
 
-### "check launch executable"
+### "The program of the service … does not exist any more", or "The service runs …, not …"
 
-The service starts a program that is not there any more, usually after an upgrade. Save the new path, and start again:
+The service remembers the full path of its program, and you now run another one, usually after an upgrade.
 
-```bash
-leapmux daemon hub stop
-leapmux daemon hub enable
-leapmux daemon hub start
-```
+- **The saved program does not exist any more:** Type `y`. The service then runs the program that you used for this command.
+- **The saved program still exists:** The service continues to use it. To switch, stop the service, run the command that LeapMux prints, and start the service again.
 
-[When the program has a new path](/docs/self-hosting/upgrade-backup-remove/#when-the-program-has-a-new-path) explains the reason.
+See [When the program has a new path](/docs/self-hosting/upgrade-backup-remove/#when-the-program-has-a-new-path).
 
-### "sudo could not confirm permission", or "is not in the sudoers file"
+### "boot startup needs sudo", or "is not in the sudoers file"
 
-Boot startup needs `sudo` to install and to start the service, and your account cannot use it. The message can also be "Sorry, user … may not run sudo".
+Boot startup needs `sudo` to install and to start the service, and your account cannot use it. `sudo` itself can also print "Sorry, user … may not run sudo".
 
 - **An account without the right:** Let an administrator add it. On Debian and Ubuntu, `sudo usermod -aG sudo alice` adds the account `alice`. Log in again as `alice` afterwards.
 - **The account of a Hub that lost this right on purpose,** as in [Host a Hub](/docs/guides/host-a-hub/): Do not give the right back. [Restart the server](/docs/self-hosting/services/#everyday-commands) with another account instead.
-- **`sudo` asks for a password, but the account has none:** The first account of a cloud server, such as `ubuntu`, is often of this kind. [Create another account](/docs/guides/host-a-hub/#check-the-account) for LeapMux.
 
 Do not run `sudo leapmux`, because the service would then run as `root`.
 
@@ -173,7 +169,7 @@ The browser of the other computer shows "connection refused", or it waits withou
 
 The container does not know what to run. Add `-e LEAPMUX_MODE=hub` or another mode. [Run in a Container](/docs/self-hosting/containers/) has the complete commands.
 
-### "worker is unregistered"
+### "The Worker is unregistered"
 
 The volume has no registration of this Worker. Either you did not register it, or the container uses another volume. [Register it](/docs/self-hosting/containers/#run-a-worker) with the same volume, and start the container again.
 

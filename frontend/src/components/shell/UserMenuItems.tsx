@@ -5,6 +5,7 @@ import { DropdownMenuItemContent, DropdownMenuOpen } from '~/components/common/D
 import { DEVTOOLS_ATTENTION_DESCRIPTION, DevtoolsAttentionDot } from '~/components/settings/devtools/DevtoolsAttentionDot'
 import { useAuth } from '~/context/AuthContext'
 import { requestDesktopSwitchMode, requestLogoutConfirm } from '~/lib/localStopConfirm'
+import { optionalProp } from '~/lib/optionalProp'
 import { getShortcutHintsText } from '~/lib/shortcuts/display'
 import { isAutoAuthenticated, isDesktopApp } from '~/lib/systemInfo'
 import { checkDevtoolsAttention, devtoolsAttention } from '~/stores/devtoolsAttention'
@@ -30,8 +31,6 @@ export const UserMenuItems: Component = () => {
     if (open?.())
       checkDevtoolsAttention(auth.workerTrustScope())
   })
-  // Hoisted so the spread narrows; `detail?: string` takes no undefined.
-  const preferencesHint = getShortcutHintsText('app.openPreferences')
 
   const handleLogout = () => {
     if (logoutInFlight)
@@ -70,9 +69,7 @@ export const UserMenuItems: Component = () => {
       <button role="menuitem" onClick={() => openPreferences()}>
         <DropdownMenuItemContent
           label="Preferences…"
-          {...(preferencesHint !== undefined
-            ? { detail: preferencesHint }
-            : {})}
+          {...optionalProp('detail', getShortcutHintsText('app.openPreferences'))}
         />
       </button>
 

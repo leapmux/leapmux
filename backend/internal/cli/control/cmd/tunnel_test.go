@@ -196,7 +196,7 @@ func TestOpenTunnelChannel_PreflightAndErrorClassification(t *testing.T) {
 		ghost := fullTestID("worker-ghost")
 		f := runControl(t, "tunnel", "connect", "127.0.0.1:22", "--worker", ghost, "--hub", harness.url).
 			requireFailure(t, cli.CodeNotFound)
-		assert.Equal(t, "no such worker: "+ghost, f.Message)
+		assert.Equal(t, "no such Worker: "+ghost, f.Message)
 		assert.Equal(t, 0, harness.channelOpens(), "preflight refusal must not open a channel")
 	})
 
@@ -629,7 +629,7 @@ func TestTunnelForward_InsideATabStopsWhenTheTargetIsLost(t *testing.T) {
 	h.sibling.NextSession(t).Lose()
 
 	f := run.wait(t).requireFailure(t, cli.CodeWorkerOffline)
-	assert.Contains(t, f.Message, "the tunnel session to worker")
+	assert.Contains(t, f.Message, "the tunnel session to Worker")
 }
 
 func TestTunnelForward_InsideATabStopsWhenTheUserStopsIt(t *testing.T) {
@@ -686,7 +686,7 @@ func TestTunnelConnect_InsideATabStopsWhenTheTargetIsLost(t *testing.T) {
 	session.Lose()
 
 	f := run.wait(t).requireFailure(t, cli.CodeWorkerOffline)
-	assert.Contains(t, f.Message, "the tunnel session to worker")
+	assert.Contains(t, f.Message, "the tunnel session to Worker")
 }
 
 func TestTunnelForward_InsideATabReportsAClosedSocket(t *testing.T) {
@@ -724,7 +724,7 @@ func TestTunnelForward_InsideATabReportsAStoppingWorker(t *testing.T) {
 	h.ipc.StopWorker()
 
 	f := run.wait(t).requireFailure(t, cli.CodeUnavailable)
-	assert.Equal(t, "the LeapMux worker of this tab is stopping", f.Message)
+	assert.Equal(t, "the LeapMux Worker of this tab is stopping", f.Message)
 }
 
 // A stop of the tab's Worker also closes its channel to the sibling. The
@@ -741,7 +741,7 @@ func TestTunnelConnect_InsideATabReportsAStoppingWorker(t *testing.T) {
 	session.Lose()
 
 	f := run.wait(t).requireFailure(t, cli.CodeUnavailable)
-	assert.Equal(t, "the LeapMux worker of this tab is stopping", f.Message)
+	assert.Equal(t, "the LeapMux Worker of this tab is stopping", f.Message)
 }
 
 func TestTunnelConnect_InsideATabKeepsTheWorkersRefusal(t *testing.T) {
@@ -767,7 +767,7 @@ func TestTunnelForward_HubPathStopsWhenTheChannelCloses(t *testing.T) {
 	harness.closeChannelSockets()
 
 	f := run.wait(t).requireFailure(t, cli.CodeWorkerOffline)
-	assert.Contains(t, f.Message, "the tunnel session to worker")
+	assert.Contains(t, f.Message, "the tunnel session to Worker")
 }
 
 // The Worker must receive the host and the port of the argument unchanged, and
@@ -917,7 +917,7 @@ func TestHubTunnelSession_EndsWithTheLostTarget(t *testing.T) {
 	testutil.Receive(t, session.Done(), "the session to end")
 	failure := cli.FromError(session.EndError())
 	assert.Equal(t, cli.CodeWorkerOffline, failure.Code)
-	assert.Contains(t, failure.Message, "the tunnel session to worker "+cli.ShortID(workerID)+" closed")
+	assert.Contains(t, failure.Message, "the tunnel session to Worker "+cli.ShortID(workerID)+" closed")
 }
 
 func TestTunnelSessionEndError(t *testing.T) {
@@ -926,10 +926,10 @@ func TestTunnelSessionEndError(t *testing.T) {
 		code    cli.Code
 		message string
 	}{
-		{tunnelEndTargetLost, cli.CodeWorkerOffline, "the tunnel session to worker " + cli.ShortID("worker-0123456789") + " closed"},
+		{tunnelEndTargetLost, cli.CodeWorkerOffline, "the tunnel session to Worker " + cli.ShortID("worker-0123456789") + " closed"},
 		{tunnelEndStopped, cli.CodeUnavailable, "the tunnel session was stopped from the LeapMux UI"},
 		{tunnelEndSocketClosed, cli.CodeUnavailable, "the control socket of this tab closed"},
-		{tunnelEndWorkerStopping, cli.CodeUnavailable, "the LeapMux worker of this tab is stopping"},
+		{tunnelEndWorkerStopping, cli.CodeUnavailable, "the LeapMux Worker of this tab is stopping"},
 	} {
 		failure := cli.FromError(tunnelSessionEndError(tc.end, "worker-0123456789"))
 		assert.Equal(t, tc.code, failure.Code, tc.message)

@@ -282,7 +282,7 @@ const RegisterAppForm: Component<{
         )}
       >
         <p>
-          Copy this app secret now. The hub stores only its hash and cannot show it again.
+          Copy this app secret now. The Hub stores only its hash and cannot show it again.
         </p>
         <KeyMaterial
           label="App secret"
@@ -691,8 +691,8 @@ export const AppRegistrations: Component<AppRegistrationsProps> = (props) => {
         <Show when={!loading() && !loadFailed() && apps().length === 0 && !creating()}>
           <p class={styles.credentialListEmpty}>
             {hubWide()
-              ? 'No hub-wide app registrations. Register one to let every account on this hub authorize it.'
-              : 'No app registrations. Register one to let a program ask for access to accounts on this hub.'}
+              ? 'No Hub-wide app registrations. Register one to let every account on this Hub authorize it.'
+              : 'No app registrations. Register one to let a program ask for access to accounts on this Hub.'}
           </p>
         </Show>
         {/*
@@ -706,7 +706,7 @@ export const AppRegistrations: Component<AppRegistrationsProps> = (props) => {
         <Show when={!loading() && !loadFailed() && openRegistration()}>
           <p class={styles.credentialListEmpty} data-testid="open-registration-note">
             Open registration is on: an app can register itself at /oauth/register without an
-            administrator. Administrators turn it off under Administration › Hub-wide Apps.
+            administrator. Administrators turn it off under Administration → Hub-Wide Apps.
           </p>
         </Show>
         {/*
@@ -822,7 +822,7 @@ export const AppRegistrations: Component<AppRegistrationsProps> = (props) => {
                   <Show
                     when={app.registrationSource !== 'builtin'}
                     fallback={(
-                      <Tooltip text="This app ships with the hub, so it cannot be edited.">
+                      <Tooltip text="This app is part of the Hub, so you cannot edit it.">
                         <button type="button" disabled>Edit</button>
                       </Tooltip>
                     )}
@@ -900,7 +900,7 @@ export const AppRegistrations: Component<AppRegistrationsProps> = (props) => {
                   <Show
                     when={app.registrationSource !== 'builtin'}
                     fallback={(
-                      <Tooltip text="This app ships with the hub, so it cannot be retired.">
+                      <Tooltip text="This app is part of the Hub, so you cannot retire it.">
                         <button type="button" class="outline" data-variant="danger" disabled>Retire</button>
                       </Tooltip>
                     )}
@@ -979,8 +979,7 @@ export const AppRegistrations: Component<AppRegistrationsProps> = (props) => {
             <p>
               {app().clientName || 'This app'}
               {' '}
-              will stop working immediately, and every credential it holds — for
-              every account on this hub — is revoked.
+              will stop working immediately, and every credential it holds — for every account on this Hub — is revoked.
             </p>
           </ConfirmDialog>
         )}

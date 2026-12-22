@@ -5,10 +5,10 @@ import { formatErrorMessage } from '~/lib/errors'
 export class ControlResponseDeliveryError extends Error {
   constructor(readonly state: ControlResponseState, detail: string) {
     const prefix = state === ControlResponseState.DELIVERED
-      ? 'Could not save the response'
+      ? 'Could not save the answer'
       : state === ControlResponseState.READY
-        ? 'The response was not sent'
-        : 'Could not complete the response'
+        ? 'The answer was not sent'
+        : 'Could not send the answer'
     super(`${prefix}: ${detail}`)
   }
 }
@@ -16,7 +16,7 @@ export class ControlResponseDeliveryError extends Error {
 export function controlResponseErrorMessage(error: unknown): string {
   return error instanceof ControlResponseDeliveryError
     ? error.message
-    : `Could not complete the response: ${formatErrorMessage(error)}`
+    : `Could not send the answer: ${formatErrorMessage(error)}`
 }
 
 /** The request banner or a toast already reports this delivery error. */

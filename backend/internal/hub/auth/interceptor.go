@@ -1162,6 +1162,9 @@ var durableAuthorityAdminProcedures = map[string]bool{
 	leapmuxv1connect.AdminUserServiceCreateUserProcedure:    true,
 	leapmuxv1connect.AdminUserServiceSetUserAdminProcedure:  true,
 	leapmuxv1connect.AdminUserServiceResetPasswordProcedure: true,
+	// A credential for another account acts as that person, so it takes the
+	// account over as a new password does.
+	leapmuxv1connect.AdminUserServiceIssueAPITokenProcedure: true,
 }
 
 func enforceAdmin(procedure string, userInfo *UserInfo, now time.Time) error {

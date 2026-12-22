@@ -134,11 +134,11 @@ func HubHost(hubURL string) (string, error) {
 	}
 	u, err := url.Parse(canonical)
 	if err != nil {
-		return "", fmt.Errorf("parse hub url: %w", err)
+		return "", fmt.Errorf("parse Hub url: %w", err)
 	}
 	host := strings.ToLower(u.Hostname())
 	if host == "" {
-		return "", fmt.Errorf("hub url missing hostname")
+		return "", fmt.Errorf("the Hub URL has no hostname")
 	}
 	// IPv6 literals contain colons, which are illegal in Windows filenames.
 	host = strings.ReplaceAll(host, ":", "-")
@@ -316,7 +316,7 @@ func ListCredentialFiles() ([]CredentialFile, error) {
 // the requested hub. It wraps cli.ErrNotLoggedIn, so the error envelope
 // reports not_logged_in, with the login command as its hint, wherever the
 // error surfaces.
-var ErrNotLoggedIn = fmt.Errorf("%w to this hub", cli.ErrNotLoggedIn)
+var ErrNotLoggedIn = fmt.Errorf("%w to this Hub", cli.ErrNotLoggedIn)
 
 // NoHubError reports that nothing selects a hub: no --hub flag, no tab
 // socket, no LEAPMUX_HUB, and no single or chosen default among the stored
@@ -329,9 +329,9 @@ type NoHubError struct {
 
 func (e *NoHubError) Error() string {
 	if e.Stored > 1 {
-		return fmt.Sprintf("no hub selected; this machine stores credentials for %d hubs and none is the default", e.Stored)
+		return fmt.Sprintf("no Hub selected; this machine stores credentials for %d Hubs and none is the default", e.Stored)
 	}
-	return "no hub selected"
+	return "no Hub selected"
 }
 
 // CLIError classifies the error for the envelope.
@@ -339,7 +339,7 @@ func (e *NoHubError) CLIError() *cli.Error {
 	if e.Stored > 1 {
 		return cli.Wrap(cli.CodeUsage, e, "").
 			WithHint("pass --hub <url>").
-			WithHint(`run "leapmux auth use <hub>" to choose the default hub`)
+			WithHint(`run "leapmux auth use <hub>" to choose the default Hub`)
 	}
 	return cli.Wrap(cli.CodeNotLoggedIn, e, "").
 		WithHint("pass --hub <url> or set LEAPMUX_HUB").

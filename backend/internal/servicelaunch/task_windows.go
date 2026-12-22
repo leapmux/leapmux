@@ -15,6 +15,8 @@ import (
 // Password-free S4U logon restricts network and encrypted file access, so this
 // task uses account credentials. The enable command explains the batch logon right.
 type windowsTaskManager struct {
+	anyLoginStartup
+
 	credential  credentialProvider
 	inspectTask func(context.Context, LaunchSpec) (NativeStatus, error)
 	upsertTask  func(context.Context, LaunchSpec, []byte) error

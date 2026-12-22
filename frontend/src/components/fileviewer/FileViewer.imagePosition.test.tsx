@@ -98,8 +98,8 @@ it('restores SVG transforms and each source layout after a failed read, and fits
 
   await tick()
   const rendered = await decode()
-  fireEvent.click(screen.getByRole('button', { name: 'Actual size (100%)' }))
-  fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Actual Size (100%)' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Zoom In' }))
   fireEvent.wheel(rendered.viewport, { deltaX: 75, deltaY: -40 })
   await tick()
   const transform = { scale: 1.25, x: -60, y: 32 }

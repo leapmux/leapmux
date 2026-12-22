@@ -282,8 +282,8 @@ export function useControlResponseHandling(
   })
   const editorPlaceholder = createMemo(() => {
     switch (editorPurpose()) {
-      case 'answer': return 'Type a custom answer...'
-      case 'feedback': return 'Type a rejection reason...'
+      case 'answer': return 'Type a custom answer…'
+      case 'feedback': return 'Type a rejection reason…'
       default: return undefined
     }
   })
@@ -734,7 +734,7 @@ export function useControlResponseHandling(
   const submitResponse = async (request: ControlRequest, answer: ControlAnswer): Promise<boolean> => {
     const key = JSON.stringify([request.agentId, request.requestId, request.claimToken ?? ''])
     if (pendingResponses.has(key))
-      throw new ReportedControlResponseError(new Error('This request already has a pending response.'))
+      throw new ReportedControlResponseError(new Error('LeapMux sends an answer to this request already.'))
     pendingResponses.add(key)
     const markedPending = responseIsCurrent(request)
     if (markedPending) {
@@ -745,7 +745,7 @@ export function useControlResponseHandling(
       if (!props.onControlAnswer)
         throw new Error('The response handler is unavailable.')
       if (answer.kind === 'decision' && !canSendControlResponse(request))
-        throw new Error('Check the saved response state before sending an answer.')
+        throw new Error('Check the status before you send an answer.')
       const completed = await props.onControlAnswer(request, answer)
       if (completed === false)
         return false
@@ -760,7 +760,7 @@ export function useControlResponseHandling(
       if (responseIsCurrent(request))
         answerState.setResponseError(error.message)
       else
-        showWarnToast('Could not complete the response', cause)
+        showWarnToast('Could not send the answer', cause)
       throw error
     }
     finally {
@@ -779,7 +779,7 @@ export function useControlResponseHandling(
     }
     const keys = entries.map(entry => JSON.stringify([entry.request.agentId, entry.request.requestId, entry.request.claimToken ?? '']))
     if (keys.some(key => pendingResponses.has(key)))
-      throw new ReportedControlResponseError(new Error('One or more questions already have a pending response.'))
+      throw new ReportedControlResponseError(new Error('LeapMux sends an answer to one or more of these questions already.'))
     for (const key of keys)
       pendingResponses.add(key)
     const firstRequest = entries[0]!.request
@@ -792,7 +792,7 @@ export function useControlResponseHandling(
       if (!props.onControlAnswerGroup)
         throw new Error('The grouped response handler is unavailable.')
       if (entries.some(entry => !canSendControlResponse(entry.request)))
-        throw new Error('Check the saved response state before sending an answer.')
+        throw new Error('Check the status before you send an answer.')
       const completed = await props.onControlAnswerGroup(entries)
       if (completed === false)
         return false
@@ -807,7 +807,7 @@ export function useControlResponseHandling(
       if (responseIsCurrent(firstRequest))
         answerState.setResponseError(error.message)
       else
-        showWarnToast('Could not complete the response', cause)
+        showWarnToast('Could not send the answer', cause)
       throw error
     }
     finally {

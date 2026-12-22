@@ -33,11 +33,11 @@ func TestControlRejectsConflictingOutputFormatsBeforeRequests(t *testing.T) {
 func TestControlHonorsTheLastExplicitOutputFlagValue(t *testing.T) {
 	jsonOutput := runControlText(t, "guide", "--quiet", "--quiet=false", "--json")
 	require.Equal(t, cli.ExitOK, jsonOutput.Code, jsonOutput.Stderr)
-	assert.Contains(t, jsonOutput.Data(t)["guide"], "Driving LeapMux")
+	assert.Contains(t, jsonOutput.Data(t)["guide"], "# LeapMux Control Reference")
 
 	quietOutput := runControlText(t, "guide", "--topics", "--json", "--json=false", "-q")
 	require.Equal(t, cli.ExitOK, quietOutput.Code, quietOutput.Stderr)
-	assert.Contains(t, quietOutput.Stdout, "targets\n")
+	assert.Contains(t, quietOutput.Stdout, "select-a-target\n")
 	assert.NotContains(t, quietOutput.Stdout, "{\"data\"")
 }
 

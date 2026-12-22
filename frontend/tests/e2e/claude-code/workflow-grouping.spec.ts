@@ -50,7 +50,7 @@ claudeTest('shows each agent of a native Claude Workflow run under the run group
   await sendMessage(page, modelScript.prompt('Run the one-child workflow and report its result.'))
   await modelScript.waitForSteps(start + 1)
   const permission = await waitForControlBanner(page)
-  await expect(permission).toContainText('Permission Required')
+  await expect(permission).toContainText('Permission required')
   await expect(permission).toContainText(WORKFLOW_NAME)
   // A label other than `Allow` states a remembered allow, so the exact label proves an answer for this request only.
   await expect(controlButton(page, 'allow')).toHaveText('Allow')
@@ -118,7 +118,7 @@ claudeTest('shows two agents of one Workflow run as two rows in one group', asyn
   await sendMessage(page, modelScript.prompt('Run the two-child workflow and report its result.'))
   await modelScript.waitForSteps(start + 1)
   const permission = await waitForControlBanner(page)
-  await expect(permission).toContainText('Permission Required')
+  await expect(permission).toContainText('Permission required')
   await answerControl(page, 'allow')
   await modelScript.waitForSteps(start + 2)
   await waitForAgentIdle(page)

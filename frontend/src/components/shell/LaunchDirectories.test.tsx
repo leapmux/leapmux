@@ -1,24 +1,30 @@
 import type { AdditionalDirectoryCapability } from './LaunchDirectories'
+import type { StatFileResponse } from '~/generated/proto/leapmux/v1/file_pb'
 import { create } from '@bufbuild/protobuf'
-import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
+import { Code } from '@connectrpc/connect'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { createSignal, Show } from 'solid-js'
-import { describe, expect, it, vi } from 'vitest'
-import { workerPrivate } from '~/api/workerRpc'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { workerFile, workerGit, workerPrivate } from '~/api/workerRpc'
 import * as toast from '~/components/common/Toast'
 import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import { StatFileResponseSchema } from '~/generated/proto/leapmux/v1/file_pb'
+import { GetGitInfoResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
+import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { ListScratchFoldersResponseSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { createDirectoryTreeState } from '~/hooks/createDirectoryTreeState'
 import { GitMode } from '~/hooks/useGitModeState'
 import { useWorkerDialog } from '~/hooks/useWorkerDialog'
 import { resetBrowserStorageForTests, resetStorageAccountForTests, setStorageAccountForTests } from '~/lib/browserStorage'
+import { ChannelError } from '~/lib/channelError'
 import { splitPathTail, splitQuickFolderLabel } from '~/lib/paths'
 import { rememberLastWorkerDirectory } from '~/lib/workerLaunchDirectory'
 import { isDraftDirty } from '~/stores/draftTabs.store'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { breakpoints } from '~/styles/tokens'
-import { deferred } from '~/test-support/async'
+import { deferred, settle } from '~/test-support/async'
 import { testLaunch } from '~/test-support/launch'
 import { stubMatchMedia } from '~/test-support/matchMediaStub'
 import { changeDirectories, LaunchDirectories, QUICK_FOLDER_PREVIEW_LIMIT, useLaunchLocation } from './LaunchDirectories'
@@ -152,11 +158,11 @@ describe('LaunchDirectories', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Use Folder' }))
     }
     useFolder('/a')
-    fireEvent.click(screen.getByRole('button', { name: 'Add folder' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add Folder' }))
     useFolder('/b')
     setCapability('unsupported')
-    expect(screen.getByRole('button', { name: 'Add folder' })).toBeDisabled()
-    expect(screen.getByRole('alert')).toHaveTextContent('Change provider or use only the primary folder.')
+    expect(screen.getByRole('button', { name: 'Add Folder' })).toBeDisabled()
+    expect(screen.getByRole('alert')).toHaveTextContent('Choose another agent, or use only the primary folder.')
     expect(screen.getByTestId('primary-directory')).toHaveAttribute('data-full-path', '/a')
     expect(screen.getByTestId('additional-directory')).toHaveTextContent('/b')
     expect(screen.getByTestId('additional-directory')).toHaveAttribute('data-full-path', '/b')
@@ -302,8 +308,8 @@ describe('LaunchDirectories', () => {
     const popoverPinnedCol = within(screen.getByTestId('launcher-folder-popover'))
     expect(popoverPinnedCol.getByRole('button', { name: /pinned-1/, hidden: true })).toHaveAttribute('data-active', 'true')
 
-    // Opening Add folder keeps Pinned and Recent accessible inline so 1-click adds an extra directory.
-    fireEvent.click(screen.getByRole('button', { name: 'Add folder' }))
+    // Opening Add Folder keeps Pinned and Recent accessible inline so 1-click adds an extra directory.
+    fireEvent.click(screen.getByRole('button', { name: 'Add Folder' }))
     const recentCols = screen.getAllByTestId('launcher-recent-folders')
     const inlineRecentCol = within(recentCols[recentCols.length - 1]!)
     fireEvent.click(inlineRecentCol.getByRole('button', { name: /recent-2/ }))
@@ -385,7 +391,7 @@ describe('LaunchDirectories', () => {
     })
   })
 
-  it('hides redundant Choose folder button when picker is already open and trims whitespace from typed paths', () => {
+  it('hides redundant Choose Folder button when picker is already open and trims whitespace from typed paths', () => {
     const launch = testLaunch('agent', 'host')
     render(() => (
       <LaunchDirectories
@@ -400,8 +406,8 @@ describe('LaunchDirectories', () => {
         additionalDirectoryCapability="supported"
       />
     ))
-    // Picker is already inline when workingDir is empty — no redundant Choose folder button.
-    expect(screen.queryByRole('button', { name: 'Choose folder' })).toBeNull()
+    // Picker is already inline when workingDir is empty — no redundant Choose Folder button.
+    expect(screen.queryByRole('button', { name: 'Choose Folder' })).toBeNull()
 
     fireEvent.input(screen.getByLabelText('Folder path'), {
       target: { value: '  /repo/trimmed  ' },
@@ -763,6 +769,182 @@ describe('LaunchDirectories', () => {
     }
   })
 
+  describe('fallback of a suggested folder', () => {
+    const HOMES: Record<string, string> = { laptop: '/home/laptop', server: '/home/server' }
+
+    function renderSuggested(options: {
+      folders: readonly string[]
+      online?: readonly string[]
+      workingDir?: string
+      patch?: Parameters<ReturnType<typeof testLaunch<'agent'>>['edit']>[0]
+      isFolderPending?: () => boolean
+      statFile?: (workerId: string, request: { path?: string }) => Promise<StatFileResponse>
+    }) {
+      const statFile = vi.spyOn(workerFile, 'statFile').mockImplementation(options.statFile ?? (async (_workerId, { path = '' }) => {
+        if (options.folders.includes(path)) {
+          return create(StatFileResponseSchema, {
+            info: { isDir: true },
+          })
+        }
+        throw new ChannelError('rpc', 'file not found', { code: Code.NotFound })
+      }))
+      vi.spyOn(workerInfoStore, 'getHomeDir').mockImplementation(id => HOMES[id] ?? '')
+      vi.spyOn(workerInfoStore, 'fetchWorkerInfo').mockResolvedValue(null)
+      vi.spyOn(workerGit, 'getGitInfo').mockResolvedValue(create(GetGitInfoResponseSchema))
+      const workers = (options.online ?? ['laptop']).map(id => create(WorkerSchema, { id, online: true }))
+      const registry = {
+        workers: () => workers,
+        sshGatewayWorkers: () => [],
+        loaded: () => true,
+        error: () => null,
+        refetch: vi.fn(),
+        openRegisterWorker: vi.fn(),
+        openConnectSsh: vi.fn(),
+      }
+      const binding = {
+        ...testLaunch('agent', 'laptop', options.workingDir ?? '/repo-worktrees/feature'),
+        ...(options.isFolderPending
+          ? { isFolderPending: options.isFolderPending }
+          : {}),
+      }
+      if (options.patch)
+        binding.edit(options.patch, false)
+      function Harness() {
+        const dialog = useWorkerDialog({
+          worker: {
+            exact: binding.form.directoryChoice !== 'suggested',
+            preselectedWorkerId: binding.form.workerId,
+            defaultWorkingDir: binding.form.workingDir,
+            suggestDefaultDir: () => binding.form.directoryChoice === 'suggested',
+            readSessionDir: id => binding.form.stateByWorker[id]?.workingDir,
+          },
+        })
+        useLaunchLocation(binding, dialog)
+        return null
+      }
+      render(() => (
+        <WorkerRegistryProvider registry={registry}>
+          <Harness />
+        </WorkerRegistryProvider>
+      ))
+      return { binding, statFile }
+    }
+
+    beforeEach(() => {
+      resetBrowserStorageForTests()
+      setStorageAccountForTests('launch-fallback-user')
+    })
+    afterEach(() => {
+      cleanup()
+      vi.restoreAllMocks()
+      resetStorageAccountForTests()
+    })
+
+    it('keeps a folder that exists', async () => {
+      rememberLastWorkerDirectory('laptop', '/remembered')
+      const { binding, statFile } = renderSuggested({
+        folders: ['/repo-worktrees/feature', '/remembered'],
+      })
+      await settle()
+      expect(statFile).toHaveBeenCalledExactlyOnceWith('laptop', { path: '/repo-worktrees/feature' }, {
+        signal: expect.any(AbortSignal),
+      })
+      expect(binding.form).toMatchObject({
+        workerId: 'laptop',
+        workingDir: '/repo-worktrees/feature',
+        directoryChoice: 'suggested',
+        error: '',
+      })
+    })
+
+    it('replaces a folder that is gone with the remembered folder', async () => {
+      rememberLastWorkerDirectory('laptop', '/remembered')
+      const { binding } = renderSuggested({
+        folders: ['/remembered'],
+      })
+      await waitFor(() => expect(binding.form.workingDir).toBe('/remembered'))
+      await settle()
+      expect(binding.form).toMatchObject({
+        workerId: 'laptop',
+        workingDir: '/remembered',
+        directoryChoice: 'suggested',
+        error: '',
+      })
+      expect(isDraftDirty(binding.draft)).toBe(false)
+    })
+
+    it('uses the home folder when the remembered folder is gone too', async () => {
+      rememberLastWorkerDirectory('laptop', '/repo-worktrees/feature')
+      const { binding } = renderSuggested({
+        folders: ['/home/laptop'],
+      })
+      await waitFor(() => expect(binding.form.workingDir).toBe('/home/laptop'))
+    })
+
+    it('stops at the home folder', async () => {
+      const { binding, statFile } = renderSuggested({ folders: [] })
+      await waitFor(() => expect(binding.form.workingDir).toBe('/home/laptop'))
+      await settle()
+      expect(binding.form.workingDir).toBe('/home/laptop')
+      expect(statFile).toHaveBeenCalledTimes(2)
+    })
+
+    it('uses the remembered folder of an online machine when the machine of the tab is offline', async () => {
+      rememberLastWorkerDirectory('laptop', '/repo')
+      rememberLastWorkerDirectory('server', '/srv/app')
+      const { binding } = renderSuggested({
+        folders: ['/srv/app'],
+        online: ['server'],
+      })
+      await settle()
+      expect(binding.form).toMatchObject({
+        workerId: 'server',
+        workingDir: '/srv/app',
+        directoryChoice: 'suggested',
+        error: '',
+      })
+    })
+
+    it('never replaces a folder that the user or a menu chose', async () => {
+      rememberLastWorkerDirectory('laptop', '/remembered')
+      const { binding, statFile } = renderSuggested({
+        folders: ['/remembered'],
+        patch: { directoryChoice: 'selected' },
+      })
+      await settle()
+      expect(statFile).not.toHaveBeenCalled()
+      expect(binding.form.workingDir).toBe('/repo-worktrees/feature')
+    })
+
+    it('waits for a worktree that a starting tab creates', async () => {
+      rememberLastWorkerDirectory('laptop', '/remembered')
+      const folders = ['/remembered']
+      const [pending, setPending] = createSignal(true)
+      const { binding, statFile } = renderSuggested({ folders, isFolderPending: pending })
+      await settle()
+      expect(statFile).not.toHaveBeenCalled()
+      expect(binding.form.workingDir).toBe('/repo-worktrees/feature')
+      folders.push('/repo-worktrees/feature')
+      setPending(false)
+      await settle()
+      expect(statFile).toHaveBeenCalledOnce()
+      expect(binding.form.workingDir).toBe('/repo-worktrees/feature')
+    })
+
+    it('ignores an answer that arrives after the user picked a folder', async () => {
+      rememberLastWorkerDirectory('laptop', '/remembered')
+      const held = deferred<StatFileResponse>()
+      const { binding } = renderSuggested({
+        folders: [],
+        statFile: () => held.promise,
+      })
+      binding.edit({ workingDir: '/picked', directoryChoice: 'selected' })
+      held.reject(new ChannelError('rpc', 'file not found', { code: Code.NotFound }))
+      await settle()
+      expect(binding.form.workingDir).toBe('/picked')
+    })
+  })
+
   it('switches to Scratch without an Undo toast when only a single folder is selected', () => {
     using infoToast = vi.spyOn(toast, 'showInfoToast').mockReturnValue(() => {})
     const launch = testLaunch('agent', 'host', '/home/worker-user')
@@ -1036,8 +1218,8 @@ describe('LaunchDirectories', () => {
     expect(within(widePopover).getByRole('alert', { hidden: true })).toHaveTextContent('Choose each folder only once.')
     expect(screen.getAllByRole('alert', { hidden: true })).toHaveLength(1)
 
-    // Opening Add folder with quick folders uses the inline split (fill=true) and reports duplicates in attachedPanel.
-    fireEvent.click(screen.getByRole('button', { name: 'Add folder' }))
+    // Opening Add Folder with quick folders uses the inline split (fill=true) and reports duplicates in attachedPanel.
+    fireEvent.click(screen.getByRole('button', { name: 'Add Folder' }))
     const extraInputs = screen.getAllByLabelText('Folder path')
     expect(extraInputs[extraInputs.length - 1]).toHaveAttribute('data-fill', 'true')
     fireEvent.click(within(screen.getAllByTestId('launcher-pinned-folders').at(-1)!).getByRole('button', { name: /primary/ }))

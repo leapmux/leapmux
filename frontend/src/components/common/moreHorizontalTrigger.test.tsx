@@ -18,9 +18,9 @@ function triggerProps(overrides: Partial<DropdownTriggerProps> = {}): DropdownTr
 
 describe('moreHorizontalTrigger', () => {
   it('uses a 24px button with a 14px icon', () => {
-    render(() => moreHorizontalTrigger({ title: 'More actions' })(triggerProps()))
+    render(() => moreHorizontalTrigger({ title: 'More Actions' })(triggerProps()))
 
-    const button = screen.getByRole('button', { name: 'More actions' })
+    const button = screen.getByRole('button', { name: 'More Actions' })
     expect(button.classList).toContain(iconButtonStyles.sizeMd)
     expect(button.classList).not.toContain(iconButtonStyles.sizeSm)
 
@@ -37,9 +37,9 @@ describe('moreHorizontalTrigger', () => {
       'aria-expanded': true,
       'ref': el => (attached = el),
     })
-    render(() => moreHorizontalTrigger({ title: 'More actions' })(props))
+    render(() => moreHorizontalTrigger({ title: 'More Actions' })(props))
 
-    const button = screen.getByRole('button', { name: 'More actions' })
+    const button = screen.getByRole('button', { name: 'More Actions' })
     expect(button).toHaveAttribute('aria-expanded', 'true')
 
     fireEvent.pointerDown(button)
@@ -57,11 +57,11 @@ describe('moreHorizontalTrigger', () => {
     const rowPointerDown = vi.fn()
     render(() => (
       <div onPointerDown={rowPointerDown} onClick={rowClick}>
-        {moreHorizontalTrigger({ title: 'More actions' })(triggerProps())}
+        {moreHorizontalTrigger({ title: 'More Actions' })(triggerProps())}
       </div>
     ))
 
-    const button = screen.getByRole('button', { name: 'More actions' })
+    const button = screen.getByRole('button', { name: 'More Actions' })
     fireEvent.pointerDown(button)
     fireEvent.click(button)
 

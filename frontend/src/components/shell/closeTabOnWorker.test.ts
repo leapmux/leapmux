@@ -141,7 +141,7 @@ describe('closeTabOnWorker', () => {
 
     expect(result).toBeUndefined()
     expect(closeTab).not.toHaveBeenCalled()
-    expect(showWarnToast).toHaveBeenCalledExactlyOnceWith('Closed the tab, but could not remove its worktree (no worker connection).')
+    expect(showWarnToast).toHaveBeenCalledExactlyOnceWith('Closed the tab, but could not remove its worktree (no connection to the Worker).')
   })
 
   it('sends nothing and warns about nothing without a worker for a KEEP', async () => {

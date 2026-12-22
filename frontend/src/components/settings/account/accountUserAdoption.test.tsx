@@ -130,17 +130,17 @@ async function mountSignedIn(Surface: Component, account: typeof alice): Promise
 }
 
 async function requestEmailChange(address: string) {
-  fireEvent.input(await screen.findByLabelText('New Email'), {
+  fireEvent.input(await screen.findByLabelText('New email'), {
     target: { value: address },
   })
   fireEvent.click(screen.getByRole('button', { name: 'Change Email' }))
 }
 
 async function submitPassword(submitButton: () => HTMLElement) {
-  fireEvent.input(await screen.findByLabelText('New Password'), {
+  fireEvent.input(await screen.findByLabelText('New password'), {
     target: { value: 'newpass123' },
   })
-  fireEvent.input(screen.getByLabelText('Confirm Password'), {
+  fireEvent.input(screen.getByLabelText('Confirm password'), {
     target: { value: 'newpass123' },
   })
   fireEvent.click(submitButton())

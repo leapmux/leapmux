@@ -163,13 +163,13 @@ describe('open in app button', () => {
     expect(container.querySelector('[data-testid="open-in-app"]')).toBeNull()
   })
 
-  it('shows "Open In …" when no MRU is set', async () => {
+  it('shows "Open In…" when no MRU is set', async () => {
     listAppsMock.mockResolvedValue([
       editorApp('vscode', 'VS Code'),
     ])
     renderButton()
     const main = await screen.findByTestId('open-in-app-main')
-    expect(main.textContent).toContain('Open In …')
+    expect(main.textContent).toContain('Open In…')
   })
 
   it('clicking main with no MRU does NOT launch (opens menu instead)', async () => {
@@ -286,14 +286,14 @@ describe('open in app button', () => {
     await waitFor(() => expect(main.textContent).toContain('Open in Finder'))
   })
 
-  it('falls back to "Open In …" when MRU points at an application that is no longer detected', async () => {
+  it('falls back to "Open In…" when MRU points at an application that is no longer detected', async () => {
     listAppsMock.mockResolvedValue([
       editorApp('vscode', 'VS Code'),
     ])
     localStorageSet(KEY_PREFERRED_EXTERNAL_APP, 'zed')
     renderButton()
     const main = await screen.findByTestId('open-in-app-main')
-    await waitFor(() => expect(main.textContent).toContain('Open In …'))
+    await waitFor(() => expect(main.textContent).toContain('Open In…'))
   })
 
   it('chevron button has aria-haspopup=menu', async () => {

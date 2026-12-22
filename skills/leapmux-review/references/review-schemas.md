@@ -23,7 +23,7 @@ leapmux agent open --child \
   "properties": {
     "verdict": { "type": "string", "enum": ["approve", "changes_requested"] },
     "summary": { "type": "string" },
-    "checked_areas": { "type": "array", "items": { "type": "string" } },
+    "checked_areas": { "type": "array", "description": "Each area that you checked and found no problem in", "items": { "type": "string" } },
     "findings": {
       "type": "array",
       "items": {
@@ -31,15 +31,15 @@ leapmux agent open --child \
         "additionalProperties": false,
         "properties": {
           "severity": { "type": "string", "enum": ["high", "medium", "low"] },
-          "location": { "type": "string" },
-          "issue": { "type": "string" },
-          "recommendation": { "type": "string" }
+          "location": { "type": "string", "description": "The file and the line, such as src/auth.ts:42" },
+          "issue": { "type": "string", "description": "What is wrong, and how it fails: the input or the state, and the wrong result" },
+          "recommendation": { "type": "string", "description": "The correction" }
         },
-        "required": ["severity", "location", "issue"]
+        "required": ["severity", "location", "issue", "recommendation"]
       }
     }
   },
-  "required": ["verdict", "findings"]
+  "required": ["verdict", "checked_areas", "findings"]
 }
 ```
 
@@ -51,6 +51,7 @@ leapmux agent open --child \
   "additionalProperties": false,
   "properties": {
     "verdict": { "type": "string", "enum": ["ready", "revise", "rethink"] },
+    "checked_areas": { "type": "array", "description": "Each area that you checked and found no problem in", "items": { "type": "string" } },
     "strongest_points": { "type": "array", "items": { "type": "string" } },
     "risks": {
       "type": "array",
@@ -59,16 +60,16 @@ leapmux agent open --child \
         "additionalProperties": false,
         "properties": {
           "severity": { "type": "string", "enum": ["high", "medium", "low"] },
-          "topic": { "type": "string" },
-          "concern": { "type": "string" },
-          "alternative": { "type": "string" }
+          "topic": { "type": "string", "description": "The part of the plan, or the file and the line" },
+          "concern": { "type": "string", "description": "What is wrong, and how it fails" },
+          "alternative": { "type": "string", "description": "The correction, or the better design" }
         },
-        "required": ["severity", "topic", "concern"]
+        "required": ["severity", "topic", "concern", "alternative"]
       }
     },
     "missing_prerequisites": { "type": "array", "items": { "type": "string" } }
   },
-  "required": ["verdict", "risks"]
+  "required": ["verdict", "checked_areas", "risks"]
 }
 ```
 
@@ -80,6 +81,7 @@ leapmux agent open --child \
   "additionalProperties": false,
   "properties": {
     "risk_level": { "type": "string", "enum": ["none", "low", "medium", "high", "critical"] },
+    "checked_areas": { "type": "array", "description": "Each area that you checked and found no problem in", "items": { "type": "string" } },
     "findings": {
       "type": "array",
       "items": {
@@ -88,7 +90,7 @@ leapmux agent open --child \
         "properties": {
           "severity": { "type": "string", "enum": ["critical", "high", "medium", "low"] },
           "category": { "type": "string" },
-          "location": { "type": "string" },
+          "location": { "type": "string", "description": "The file and the line, such as src/auth.ts:42" },
           "exploit_scenario": { "type": "string" },
           "fix": { "type": "string" }
         },
@@ -96,6 +98,6 @@ leapmux agent open --child \
       }
     }
   },
-  "required": ["risk_level", "findings"]
+  "required": ["risk_level", "checked_areas", "findings"]
 }
 ```

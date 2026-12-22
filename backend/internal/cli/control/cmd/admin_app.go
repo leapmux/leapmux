@@ -156,7 +156,7 @@ func newAdminAppRegister() *cobra.Command {
 	var elevation bool
 	return cli.NewLeaf(cli.Leaf{
 		Use:     "register <name>",
-		Short:   "Register an app; the hub shows its secret once",
+		Short:   "Register an app; the Hub shows its secret once",
 		Mutates: true,
 		Examples: []cli.Example{
 			{Command: `leapmux admin app register "Release bot" --scope "workspace:read" --redirect-uri http://127.0.0.1/callback`},

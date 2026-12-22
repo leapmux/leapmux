@@ -183,7 +183,7 @@ export function createWorkerReconnect(opts: WorkerReconnectOptions): WorkerRecon
         epoch: st.resetEpoch,
         inlineLabel: 'Reconnect',
         menuLabel: 'Reconnect',
-        statusText: 'Reconnecting...',
+        statusText: 'Reconnecting…',
       }
     }
     return undefined

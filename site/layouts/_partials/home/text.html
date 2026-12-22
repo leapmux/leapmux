@@ -19,8 +19,9 @@
 {{- $out = replace $out "{agents}" (printf `<span data-agent-provider-count>%d</span>` .counts.agents) -}}
 {{- if strings.Contains $out "{named_agents}" -}}
   {{- $names := slice -}}
+  {{- /* "Antigravity CLI" reads as "Antigravity" in a sentence. The logos of the hero show the full label. */ -}}
   {{- range .counts.named_agents -}}
-    {{- $names = $names | append (printf `<span data-agent-named="%s">%s</span>` .id (htmlEscape .label)) -}}
+    {{- $names = $names | append (printf `<span data-agent-named="%s">%s</span>` .id (strings.TrimSuffix " CLI" .label | htmlEscape)) -}}
   {{- end -}}
   {{- $out = replace $out "{named_agents}" (delimit $names ", ") -}}
 {{- end -}}

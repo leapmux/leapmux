@@ -148,9 +148,9 @@ export function buildMessageActions(
   if (caller?.onPaste) {
     actions.push({
       id: 'paste',
-      label: 'Paste into chat',
+      label: 'Paste into Chat',
       tooltip: caller.destinationTitle
-        ? selectionActionTitle('Paste into chat', caller.destinationTitle)
+        ? selectionActionTitle('Paste into Chat', caller.destinationTitle)
         : undefined,
       icon: ClipboardPaste,
       testId: 'message-paste',
@@ -175,7 +175,7 @@ export function buildMessageActions(
     const unified = layout.diffView === 'unified'
     actions.push({
       id: 'diff-view',
-      label: unified ? 'Switch to split view' : 'Switch to unified view',
+      label: unified ? 'Switch to Split View' : 'Switch to Unified View',
       icon: unified ? Columns2 : Rows2,
       run: layout.onToggleDiffView,
     })

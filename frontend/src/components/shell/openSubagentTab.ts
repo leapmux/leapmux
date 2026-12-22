@@ -91,7 +91,7 @@ export async function openSubagentTab(
       },
     })
     if (published.tab?.tabId !== childAgentId || published.tab.tabType !== TabType.AGENT)
-      throw new Error('The Worker did not confirm placement of this transcript.')
+      throw new Error('The Worker did not confirm the tab of this subagent.')
     metadata.patch(childAgentId, buildMetadata(item, parent?.workerId === workerId
       ? parent
       : owner))

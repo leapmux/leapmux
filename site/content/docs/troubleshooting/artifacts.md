@@ -44,7 +44,7 @@ A CSV or TSV artifact shows an error with a record number and a field number.
 - A field that holds a separator, a quote mark, or a line break is inside quote marks.
 - The table has at most 2,000 rows, 128 columns, and 20,000 cells.
 
-**Fix:** Correct the row that the message gives, and publish the file again. To see the exact file, click **Download original**.
+**Fix:** Correct the row that the message gives, and publish the file again. To see the exact file, click **Download Original**.
 
 ## A revision link does not open
 
@@ -66,7 +66,7 @@ If the link still fails, search for the title in the **Artifacts** section. Leap
 
 ## The Message button does not find the message
 
-You click **Message** in an artifact tab, and the tab says **The source message is unavailable. The saved revision is still here.** Or the button is missing.
+You click **Message** in an artifact tab, and the tab says **The source message is unavailable. The saved version is still here.** Or the button is missing.
 
 **Cause:** The message that published the artifact no longer exists. An artifact that you saved from a file, or that a terminal published, never had a message.
 
@@ -84,7 +84,7 @@ There is no **Run Preview** button, or the preview stops with a message.
 
 **Cause:** The PDF has a password. LeapMux cannot show such a file.
 
-**Fix:** Click **Download original**, and open the file on your device.
+**Fix:** Click **Download Original**, and open the file on your device.
 
 ## A download says that the Git file changed
 

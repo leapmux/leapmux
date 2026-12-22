@@ -125,7 +125,7 @@ An administrator can see and remove every Worker. Run these commands in a shell 
 | `leapmux admin worker reg-key revoke <reg-key>` | Makes a key invalid. |
 | `leapmux admin worker reg-key purge-expired` | Deletes expired and revoked keys. |
 
-In the list, `active` means that the Worker is registered. It does not mean that the Worker is online. An online Worker has a time of the last minute in the column `LAST SEEN`.
+In the list, the status `active` means that the Worker is registered. The column `ONLINE` shows whether it is connected now, and `LAST SEEN` shows the time of its last connection.
 
 An administrator cannot create a key for another user. Each user creates their own keys.
 

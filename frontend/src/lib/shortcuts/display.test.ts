@@ -149,6 +149,21 @@ describe('formatShortcut', () => {
       expect(shortcutHint('New Agent', 'app.nope')).toBe('New Agent')
     })
   })
+  // The shortcut editor records these names: a key that has no letter or digit
+  // on its position, and a key that a user wrote by its `event.code`.
+  it.each([
+    ['$mod+Minus', 'Ctrl+-'],
+    ['$mod+Equal', 'Ctrl+='],
+    ['Alt+Semicolon', 'Alt+;'],
+    ['$mod+Quote', 'Ctrl+\''],
+    ['$mod+KeyN', 'Ctrl+N'],
+    ['$mod+Digit1', 'Ctrl+1'],
+    ['$mod+Numpad5', 'Ctrl+Num5'],
+    ['$mod+NumpadMultiply', 'Ctrl+Num*'],
+  ])('formats %s as %s', (key, text) => {
+    expect(formatShortcut(key, 'windows')).toBe(text)
+  })
+
   // `grave` is an internal spelling of a physical position; the user sees the
   // keycap character, not the name.
   it('renders the grave key as its character', () => {

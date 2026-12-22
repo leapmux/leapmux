@@ -6,6 +6,7 @@ import { AccountLinkedProviders } from '../account/AccountLinkedProviders'
 import { AccountPasskeys } from '../account/AccountPasskeys'
 import { AccountPassword } from '../account/AccountPassword'
 import { AccountProfile } from '../account/AccountProfile'
+import { AccountSessions } from '../account/AccountSessions'
 import { AppRegistrations } from '../account/AppRegistrations'
 import { LocalWorkerSettingRow } from '../desktop/LocalWorkerSettingRow'
 import { SshAuthSettingRow } from '../desktop/SshAuthSettingRow'
@@ -56,8 +57,8 @@ export const CUSTOM_EDITORS: Record<CustomEditorId, CustomEditorComponent> = {
    * vocabulary: the row supplies the label, the help and the separator, and
    * the editor supplies the control.
    *
-   * Every one of them is hidden in solo mode by its registry entry's
-   * `hidden`.
+   * Solo mode hides every one of them except the password and the sessions,
+   * through the `hidden` of the registry entry.
    */
   accountProfile: AccountProfile,
   accountEmail: AccountEmail,
@@ -65,10 +66,17 @@ export const CUSTOM_EDITORS: Record<CustomEditorId, CustomEditorComponent> = {
   accountPasskeys: AccountPasskeys,
   accountLinkedProviders: AccountLinkedProviders,
   /**
+   * The browsers and the desktop apps that are signed in to the account, with
+   * self-service sign-out. Like the connected apps below, it needs NO elevated
+   * session: listing carries metadata only, and an ending can only reduce
+   * access.
+   */
+  accountSessions: AccountSessions,
+  /**
    * The account's connected apps — what it has authorized — with self-service
    * disconnection. It is the panel the credential-issued notice email links
-   * to, and the one account row that needs NO elevated session: listing
-   * carries metadata only, and disconnecting can only reduce access.
+   * to, and it needs NO elevated session: listing carries metadata only, and
+   * disconnecting can only reduce access.
    */
   accountConnectedApps: AccountConnectedApps,
   /**

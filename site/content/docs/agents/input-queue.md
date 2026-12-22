@@ -28,11 +28,11 @@ The *input queue* is the list of messages that wait. The first message starts a 
 2. To steer the agent, press `⌘Enter` / `Ctrl+Enter`. The message appears in the chat.
 3. To queue the message instead, press `⌥⌘Enter` / `Ctrl+Alt+Enter`. The message appears in the list above the composer, with the note **Queued**.
 
-**Send and steer** in the **+** menu of the composer exchanges the two keys. When you turn it off, `⌘Enter` / `Ctrl+Enter` queues the message, and the key with `⌥` / `Alt` steers.
+**Send and Steer** in the **+** menu of the composer exchanges the two keys. When you turn it off, `⌘Enter` / `Ctrl+Enter` queues the message, and the key with `⌥` / `Alt` steers.
 
 LeapMux keeps the queue on the machine of the agent. The messages stay when you reload the page, open LeapMux on another device, or restart LeapMux.
 
-On the command line, `leapmux agent send` queues a message. Add `--steer` to put it into the running turn, or `--at +10m` to schedule it.
+On the command line, `leapmux agent send` queues a message. Add `--steer` to put it into the running turn, or `--at +10m` to schedule it. `--preempt` interrupts the running turn and sends the message next. It works for every agent, and the work that the turn did not finish is lost.
 
 ## Change the messages that wait
 
@@ -52,13 +52,13 @@ Each message in the queue has these controls:
 | **Take Over** | Replaces **Edit** while a message of the queue is already in a composer, for example on another device. |
 | **Delete** | Removes the message. Click it twice. |
 
-With an empty composer, `⌘Enter` / `Ctrl+Enter` steers the first message that the agent can take. When the queue is paused, the key resumes it first. When the message shows **Preempt** and not **Steer**, the key interrupts the running turn and sends the message next. See [The message shows Preempt and not Steer](#the-message-shows-preempt-and-not-steer).
+With an empty composer, `⌘Enter` / `Ctrl+Enter` steers the first message that the agent can take. When the queue is paused, the key resumes it first. When the message shows **Preempt** and not **Steer**, the key does the same as **Preempt**. See [The message shows Preempt and not Steer](#the-message-shows-preempt-and-not-steer).
 
 If an agent drops a steered message before it reads it, for example after an interrupt, LeapMux puts the message back into the queue and says so in the chat.
 
 ## Schedule a message
 
-1. Type the message, and click the calendar button beside **Send** (**Schedule send**).
+1. Type the message, and click the calendar button beside **Send** (**Schedule Send**).
 2. Choose a date and a time, and click **Schedule**.
 3. Click **Send**.
 
@@ -72,9 +72,9 @@ Click **Pause Queue** when you want to prepare messages without sending them. Th
 
 LeapMux pauses the queue by itself in these cases, and a note above the composer gives the reason:
 
-- You interrupted the agent.
+- You or another agent interrupted the agent.
 - The agent stopped.
-- LeapMux restarted during a turn. The note can then say that you interrupted the agent, although you did not.
+- LeapMux restarted while the agent worked, for example for an update.
 - A message did not reach the agent, or possibly did not reach it.
 - The agent needs a new login. See [Recover a login](#recover-a-login).
 
@@ -112,19 +112,24 @@ For ZCode and Hermes, LeapMux saves a steered image in `.leapmux/uploads/steer-i
 
 ### The message shows Preempt and not Steer
 
-The agent cannot take a message during its turn at this moment, for example while GitHub Copilot compacts its context. Your message waits in the queue. **Preempt** interrupts the turn and sends the message next. The work that the turn did not finish is lost.
+The agent cannot take a message during its turn at this moment, for example while GitHub Copilot compacts its context. Your message waits in the queue. **Preempt** makes it the next message that the agent reads:
+
+- **During a turn:** LeapMux interrupts the turn. The work that the turn did not finish is lost.
+- **While the agent compacts its context:** LeapMux does not interrupt the compaction. The message shows **Next, waiting for the compaction to end**. When the compaction ends and the turn continues, LeapMux interrupts the turn.
+
+To cancel a preemption that waits, edit or delete the message, or pause the queue. When you preempt with another message, that message takes the place of the first one. If the agent did not read a steered message yet, it can read that message first.
 
 Two keys do the same as **Preempt**:
 
 - **With an empty composer:** `⌘Enter` / `Ctrl+Enter`. It acts on the first message that shows **Preempt**.
-- **With text in the composer:** `⌥⌘Enter` / `Ctrl+Alt+Enter`, but only while **Send and steer** is off. It sends your text and interrupts the turn for it.
+- **With text in the composer:** `⌥⌘Enter` / `Ctrl+Alt+Enter`, but only while **Send and Steer** is off. It sends your text and preempts with it.
 
 ### Recover a login
 
 When Codex needs a new login, its queue stops, and a note above the composer offers **Recover Login**.
 
 1. Sign in to Codex again on the machine that runs the agent.
-2. Click **Recover Login** in the note. A dialog opens with **This Tab** selected. To include every Codex tab on this machine that needs the new login, select **This Worker**. For all your machines, select **All Workers**.
+2. Click **Recover Login** in the note. A dialog opens with **This tab** selected. To include every Codex tab on this machine that needs the new login, select **This Worker**. For all your machines, select **All Workers**.
 3. Click **Recover Login** in the dialog. This stops the work that still runs in these tabs, and restarts the agent with the new login.
 
 The queue then continues, except when you paused it yourself. A message that failed before waits until you click **Retry**.

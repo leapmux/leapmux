@@ -92,7 +92,6 @@ import { canNotifyOnTabCompletion, getLayoutBridge, tabParentEligibility } from 
 import { createLogger } from '~/lib/logger'
 import { touchMruProvider } from '~/lib/mruAgentProviders'
 import { setDashboardTitle, setWorkspaceTitle } from '~/lib/pageTitle'
-import { parentDirectory } from '~/lib/paths'
 import { prefersReducedMotion } from '~/lib/prefersReducedMotion'
 import { createActiveClientStore } from '~/lib/presence/activeClient'
 import { claimPresenceWhenReady, mountPresenceHeartbeat } from '~/lib/presence/heartbeat'
@@ -154,6 +153,7 @@ import { followActiveTabSelection } from './fileTreeSelection'
 import { FloatingWindowLayer } from './FloatingWindowLayer'
 import { GridPopoverHostProvider } from './GridPopoverHost'
 import { handleBranchChanged } from './handleBranchChanged'
+import { tabLaunchLocation } from './launchContext'
 import { LauncherFullViewOverlay } from './LauncherFullViewOverlay'
 import { createLocalLinkActivator } from './localLinkActivation'
 import { createMobileOverlayState, MobileLayout } from './MobileLayout'
@@ -1082,25 +1082,11 @@ export const AppShell: Component = () => {
         gitToplevel: '',
       }
     }
-    const workerId = tab.workerId ?? ''
-    const homeDir = workerInfoStore.getHomeDir(workerId)
-    const gitToplevel = tab.gitToplevel ?? ''
-    if (tab.type === TabType.FILE) {
-      const dir = tab.workingDir || (tab.filePath
-        ? parentDirectory(tab.filePath)
-        : '')
-      return {
-        workerId,
-        workingDir: dir,
-        homeDir,
-        gitToplevel,
-      }
-    }
+    const location = tabLaunchLocation(tab)
     return {
-      workerId,
-      workingDir: tab.workingDir ?? '',
-      homeDir,
-      gitToplevel,
+      ...location,
+      homeDir: workerInfoStore.getHomeDir(location.workerId),
+      gitToplevel: tab.gitToplevel ?? '',
     }
   }
 
@@ -1443,6 +1429,7 @@ export const AppShell: Component = () => {
     focusEditor,
     getScrollState: () => getScrollStateRef()?.(),
     getActiveWorkspaceId: () => workspace.activeWorkspaceId() ?? undefined,
+    diffView: preferences.diffView,
     workerOnlineState: workerId => workerOnlineState(workerSection.workers(), workerId),
     onlineWorkerIds: () => onlineWorkerIdSet(workerSection.workers()),
     isWorkspaceArchived,
@@ -2854,14 +2841,12 @@ export const AppShell: Component = () => {
     onDetach: tab => void moveTabInSidebar(tab, ''),
     onOpenChild: tab => launcher.open('agent', {
       workspaceId: tab.workspaceId,
-      workerId: tab.workerId ?? '',
-      workingDir: tab.workingDir ?? '',
+      ...tabLaunchLocation(tab),
       parentTabId: tab.id,
     }),
     onFork: tab => launcher.open('agent', {
       workspaceId: tab.workspaceId,
-      workerId: tab.workerId ?? '',
-      workingDir: tab.workingDir ?? '',
+      ...tabLaunchLocation(tab),
       forkId: tab.id,
       parentTabId: activeTab()?.id ?? tab.id,
     }),

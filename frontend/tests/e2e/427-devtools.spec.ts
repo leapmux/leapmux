@@ -195,7 +195,7 @@ async function expectTrailingDot(item: Locator) {
   expect(Math.abs(right - dot.x - dot.width)).toBeLessThan(1)
 }
 
-test('aligns the Developer tools dot at the right of the app menu and section picker', setupFixtureRequired, async ({ page, leapmuxServer, authenticatedWorkspace }) => {
+test('aligns the Developer Tools dot at the right of the app menu and section picker', setupFixtureRequired, async ({ page, leapmuxServer, authenticatedWorkspace }) => {
   void authenticatedWorkspace
   const worker = await startDevtoolsWorker(leapmuxServer, 'Studio')
   try {

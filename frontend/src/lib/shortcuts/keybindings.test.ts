@@ -3,7 +3,7 @@ import type { Keybinding, UserKeybindingOverride } from './types'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { registerCommand, resetCommands } from './commands'
 import { resetContext, setContext } from './context'
-import { activateBindings, getBindingsForCommand, groupBindings, mergeKeybindings, resolve, unbindAll } from './keybindings'
+import { activateBindings, getBindingsForCommand, groupBindings, keyPressMatches, mergeKeybindings, resolve, slotKeybindings, suspendBindings, unbindAll, withCommandKeys } from './keybindings'
 
 afterEach(() => {
   resetContext()
@@ -184,6 +184,97 @@ describe('mergeKeybindings', () => {
       { key: '', command: 'app.newAgent' },
     ])
     expect(result.some(b => b.command === 'app.newAgent')).toBe(false)
+  })
+})
+
+describe('slotKeybindings', () => {
+  const overrides: UserKeybindingOverride[] = [
+    { key: 'F8', command: 'app.quit' },
+    { key: 'F9', command: 'app.newAgent' },
+    { key: 'F10', command: 'app.locateActiveTab' },
+  ]
+
+  it('gives an override of a core command to the core slot only', () => {
+    const core = slotKeybindings('core', overrides)
+    expect(core.filter(b => b.command === 'app.quit').map(b => b.key)).toEqual(['F8'])
+    expect(core.some(b => b.command === 'app.newAgent' || b.command === 'app.locateActiveTab')).toBe(false)
+  })
+
+  it('gives every other override to the workspace slot', () => {
+    const workspace = slotKeybindings('workspace', overrides)
+    expect(workspace.filter(b => b.command === 'app.newAgent').map(b => b.key)).toEqual(['F9'])
+    expect(workspace.filter(b => b.command === 'app.locateActiveTab').map(b => b.key)).toEqual(['F10'])
+    expect(workspace.some(b => b.command === 'app.quit')).toBe(false)
+  })
+})
+
+describe('withCommandKeys', () => {
+  const other: UserKeybindingOverride = { key: 'F7', command: 'app.newTerminal' }
+
+  it('turns one default key off by listing the keys that stay', () => {
+    const next = withCommandKeys([other], 'app.reopenClosedTab', [
+      { key: '$mod+Shift+n', when: '!dialogOpen' },
+    ])
+    expect(next).toEqual([
+      other,
+      { key: '$mod+Shift+n', command: 'app.reopenClosedTab', when: '!dialogOpen' },
+    ])
+    expect(slotKeybindings('workspace', next).filter(b => b.command === 'app.reopenClosedTab').map(b => b.key)).toEqual(['$mod+Shift+n'])
+  })
+
+  it('turns every default key off with one empty key', () => {
+    const next = withCommandKeys([other], 'app.reopenClosedTab', [])
+    expect(next).toEqual([
+      other,
+      { key: '', command: 'app.reopenClosedTab' },
+    ])
+    expect(slotKeybindings('workspace', next).some(b => b.command === 'app.reopenClosedTab')).toBe(false)
+  })
+
+  it('stores nothing for the default keys, for a core command also', () => {
+    expect(withCommandKeys([
+      other,
+      { key: 'F9', command: 'app.newAgent' },
+    ], 'app.newAgent', [
+      { key: '$mod+n', when: '!dialogOpen' },
+    ])).toEqual([other])
+    expect(withCommandKeys([
+      { key: 'F9', command: 'app.quit' },
+    ], 'app.quit', [
+      { key: '$mod+q', when: 'isDesktop' },
+    ])).toEqual([])
+  })
+
+  it('stores nothing for no key on a command without a default key', () => {
+    const stored = [
+      { key: 'F9', command: 'app.locateActiveTab' },
+      { key: 'F8', command: 'chat.sendMessage' },
+    ]
+    expect(withCommandKeys(stored, 'app.locateActiveTab', [])).toEqual([stored[1]])
+    expect(withCommandKeys(stored, 'chat.sendMessage', [])).toEqual([stored[0]])
+  })
+
+  it('stores a default key that has another condition', () => {
+    expect(withCommandKeys([], 'app.newAgent', [
+      { key: '$mod+n', when: 'editorFocused' },
+    ])).toEqual([
+      { key: '$mod+n', command: 'app.newAgent', when: 'editorFocused' },
+    ])
+  })
+})
+
+describe('keyPressMatches', () => {
+  it('matches a key by each of its names', () => {
+    const minus = new KeyboardEvent('keydown', { key: '-', code: 'Minus', ctrlKey: true })
+    expect(keyPressMatches(minus, '$mod+-')).toBe(true)
+    expect(keyPressMatches(minus, '$mod+Minus')).toBe(true)
+    expect(keyPressMatches(minus, '-')).toBe(false)
+  })
+
+  it('matches no sequence, because one press does not complete it', () => {
+    const k = new KeyboardEvent('keydown', { key: 'k', code: 'KeyK', ctrlKey: true })
+    expect(keyPressMatches(k, '$mod+k')).toBe(true)
+    expect(keyPressMatches(k, '$mod+k $mod+k')).toBe(false)
   })
 })
 
@@ -380,6 +471,30 @@ describe('activateBindings (slots)', () => {
     expect(wsHandler).not.toHaveBeenCalled()
   })
 
+  it('runs one command when both slots have the key', () => {
+    const coreHandler = vi.fn()
+    const wsHandler = vi.fn()
+    registerCommand({ id: 'test.core', title: 'Core', handler: coreHandler })
+    registerCommand({ id: 'test.ws', title: 'Workspace', handler: wsHandler })
+    activateBindings([
+      { key: 'F9', command: 'test.core', when: 'ctx' },
+    ], 'core')
+    activateBindings([
+      { key: 'F9', command: 'test.ws' },
+    ], 'workspace')
+    const pressF9 = () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F9', code: 'F9', cancelable: true }))
+
+    setContext('ctx', true)
+    pressF9()
+    expect(coreHandler).toHaveBeenCalledTimes(1)
+    expect(wsHandler).not.toHaveBeenCalled()
+
+    setContext('ctx', false)
+    pressF9()
+    expect(coreHandler).toHaveBeenCalledTimes(1)
+    expect(wsHandler).toHaveBeenCalledTimes(1)
+  })
+
   it('replaces a slot in place without affecting the other', () => {
     const oldCore = vi.fn()
     const newCore = vi.fn()
@@ -404,6 +519,85 @@ describe('activateBindings (slots)', () => {
     expect(oldCore).not.toHaveBeenCalled()
     expect(newCore).toHaveBeenCalledTimes(1)
     expect(ws).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('activateBindings (two names of one key)', () => {
+  afterEach(() => {
+    unbindAll()
+    resetCommands()
+  })
+
+  // The recorder stored `$mod+Digit1` on a keyboard that types a digit only
+  // with Shift, and `$mod+1` on every other keyboard. Both stay valid.
+  it('keeps each binding when one names the character and the other names the code', () => {
+    const first = vi.fn()
+    const second = vi.fn()
+    registerCommand({ id: 'test.first', title: 'First', handler: first })
+    registerCommand({ id: 'test.second', title: 'Second', handler: second })
+    activateBindings([
+      { key: '$mod+1', command: 'test.first', when: 'ctx' },
+      { key: '$mod+Digit1', command: 'test.second' },
+    ], 'workspace')
+    const pressOne = () => window.dispatchEvent(new KeyboardEvent('keydown', {
+      key: '1',
+      code: 'Digit1',
+      ctrlKey: true,
+      cancelable: true,
+    }))
+
+    setContext('ctx', true)
+    pressOne()
+    expect(first).toHaveBeenCalledTimes(1)
+    expect(second).not.toHaveBeenCalled()
+
+    setContext('ctx', false)
+    pressOne()
+    expect(second).toHaveBeenCalledTimes(1)
+  })
+
+  it('runs a digit shortcut with Shift', () => {
+    const handler = vi.fn()
+    registerCommand({ id: 'test.shift', title: 'Shift', handler })
+    activateBindings([
+      { key: '$mod+Shift+5', command: 'test.shift' },
+    ], 'workspace')
+    window.dispatchEvent(new KeyboardEvent('keydown', {
+      key: '%',
+      code: 'Digit5',
+      ctrlKey: true,
+      shiftKey: true,
+    }))
+    expect(handler).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('suspendBindings', () => {
+  afterEach(() => {
+    unbindAll()
+    resetCommands()
+  })
+
+  it('stops every shortcut until each suspension ends', () => {
+    const handler = vi.fn()
+    registerCommand({ id: 'test.suspended', title: 'Test', handler })
+    activateBindings([
+      { key: 'F9', command: 'test.suspended' },
+    ], 'workspace')
+    const pressF9 = () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'F9', code: 'F9' }))
+
+    const resumeFirst = suspendBindings()
+    const resumeSecond = suspendBindings()
+    pressF9()
+    resumeFirst()
+    // A second call of one function must not end the other suspension.
+    resumeFirst()
+    pressF9()
+    expect(handler).not.toHaveBeenCalled()
+
+    resumeSecond()
+    pressF9()
+    expect(handler).toHaveBeenCalledTimes(1)
   })
 })
 

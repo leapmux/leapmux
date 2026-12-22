@@ -389,7 +389,7 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
                         role="menuitem"
                         onClick={() => openCatalogEntryAsChild(entry, info().title, props.onOpenArtifactAsChild)}
                       >
-                        Open as child tab…
+                        Open as Child Tab…
                       </button>
                     </Show>
                     <Show when={info().origin?.agentId && props.onRevealOrigin}>
@@ -398,12 +398,12 @@ export function ArtifactsSection(props: ArtifactsSectionProps): JSX.Element {
                         role="menuitem"
                         onClick={() => revealCatalogEntryOrigin(entry, info().origin, props.onRevealOrigin)}
                       >
-                        Back to message
+                        Back to Message
                       </button>
                     </Show>
                     <Show when={linkOrigin()}>
                       <button type="button" role="menuitem" onClick={() => void copyCatalogEntryLink(entry, props.workspaceId, linkOrigin())}>
-                        Copy revision link
+                        Copy Version Link
                       </button>
                     </Show>
                     <button

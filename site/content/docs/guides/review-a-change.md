@@ -32,7 +32,7 @@ Quote lines from several files before you send. The agent then reads all of your
 
 6. Repeat steps 3 to 5 for other lines. Then click **Send**.
 7. Watch the diff. It follows the file, so you see the correction as soon as the agent saves it.
-8. Click **New terminal**, open the terminal in the same folder, and run the check of your project, for example `npm test`.
+8. Click **New Terminal**, open the terminal in the same folder, and run the check of your project, for example `npm test`.
 
 Repeat this until you agree with the change.
 

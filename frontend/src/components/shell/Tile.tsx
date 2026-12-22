@@ -155,7 +155,7 @@ export const Tile: Component<TileProps> = (props) => {
               icon={Ellipsis}
               size="md"
               class={styles.tinyOverlayTrigger}
-              title="Tile menu"
+              title="Tile Menu"
               {...triggerProps}
               ref={(el) => {
                 tinyGridAnchorRef = el

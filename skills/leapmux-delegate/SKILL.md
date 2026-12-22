@@ -160,6 +160,6 @@ Stop at each failure, and give the correction to the agent that owns the file. T
    leapmux worktree remove "$CHECKOUT1" --worker "id:$W1"
    ```
 
-   The command also deletes the branch, and refuses a branch that is not merged. After a cherry-pick, pass `--keep-branch`. Pass `--force` only when the user asks for it. Section 8 of the **leapmux** skill gives the full rule.
+   The command also deletes the branch. It refuses to delete a commit that no other local branch, tag, or remote-tracking ref holds. After a cherry-pick, pass `--keep-branch`. Pass `--force` only when the user asks for it. Section 8 of the **leapmux** skill gives the full rule.
 
 Report to the user: what each agent changed, the checks that you ran with their results, and what is open.

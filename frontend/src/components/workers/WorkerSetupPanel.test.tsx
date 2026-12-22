@@ -137,14 +137,14 @@ describe('WorkerSetupPanel', () => {
     const first = render(() => (
       <WorkerSetupPanel purpose="ssh" workers={[]} workersLoaded={false} gatewayWorkers={[]} />
     ))
-    expect(screen.getByTestId('worker-setup-loading')).toHaveTextContent('Checking for SSH-capable Workers...')
+    expect(screen.getByTestId('worker-setup-loading')).toHaveTextContent('Checking for SSH-capable Workers…')
     first.unmount()
 
     mockSoloMode.mockReturnValue(true)
     render(() => (
       <WorkerSetupPanel purpose="workspace" workers={[]} workersLoaded={true} gatewayWorkers={[]} />
     ))
-    expect(screen.getByTestId('worker-setup-bundled-offline')).toHaveTextContent('Waiting for the local Worker to come online...')
+    expect(screen.getByTestId('worker-setup-bundled-offline')).toHaveTextContent('Waiting for the local Worker to come online…')
   })
 
   it('renders tailored desktop local-worker consent copy, enables on click, and handles error retry and competing gateway', async () => {
@@ -200,7 +200,7 @@ describe('WorkerSetupPanel', () => {
       resetEpoch: 1,
     })
     setCompeting({ id: 'gw-2', name: 'VPC Bastion' })
-    expect(await screen.findByTestId('local-worker-setup-starting')).toHaveTextContent('Starting local Worker...')
+    expect(await screen.findByTestId('local-worker-setup-starting')).toHaveTextContent('Starting local Worker…')
     expect(screen.getByTestId('worker-setup-competing-gateway')).toHaveTextContent('VPC Bastion came online')
     fireEvent.click(screen.getByTestId('worker-setup-use-competing-gateway'))
     expect(onUseCompeting).toHaveBeenCalledExactlyOnceWith({ id: 'gw-2', name: 'VPC Bastion' })
@@ -372,7 +372,7 @@ describe('LocalWorkerOffer', () => {
       instanceId: '',
       resetEpoch: 1,
     })
-    expect(await screen.findByTestId('register-local-offer-starting')).toHaveTextContent('Starting...')
+    expect(await screen.findByTestId('register-local-offer-starting')).toHaveTextContent('Starting…')
 
     setMockStatus({
       enabled: true,

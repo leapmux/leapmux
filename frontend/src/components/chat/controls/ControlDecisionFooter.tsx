@@ -119,7 +119,7 @@ export const ControlDecisionFooter: Component<{
             </Index>
           </Show>
           <Show when={!props.hasEditorContent && additionalActions().length}>
-            <DropdownMenu trigger={moreHorizontalTrigger({ 'title': 'More actions', 'data-testid': 'control-more-actions' })} aria-label="More actions">
+            <DropdownMenu trigger={moreHorizontalTrigger({ 'title': 'More Actions', 'data-testid': 'control-more-actions' })} aria-label="More Actions">
               <Index each={additionalActions()}>
                 {(decision) => {
                   const item = () => (

@@ -57,6 +57,7 @@ func (writer *capturedSessionObservationWriter) PublishSessionInfo(info map[stri
 	sink.catalogMu.Unlock()
 	if enqueued {
 		sink.h.watcher.DrainAgentEvents(sink.agentID)
+		sink.notifyCompactionEnd(info)
 	}
 	return true
 }

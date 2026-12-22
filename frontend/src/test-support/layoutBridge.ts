@@ -178,7 +178,7 @@ export function addTestTab(params: {
           nativeRootAgentId: params.nativeRootAgentId ?? '',
           displayMode: 0,
           fileViewMode: 0,
-          fileDiffBase: '',
+          fileDiffBase: 0,
           artifactViewMode: 0,
         },
       },

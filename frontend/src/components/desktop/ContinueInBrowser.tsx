@@ -61,7 +61,7 @@ export const ContinueInBrowser: Component<{
     <div class={ceremonyPage.container}>
       <div class={ceremonyPage.card}>
         <div class={ceremonyPage.header}>
-          <h1 class={ceremonyPage.title}>Continue in your browser</h1>
+          <h1 class={ceremonyPage.title}>Continue in Your Browser</h1>
           <p class={ceremonyPage.hubPill}>
             <Icon icon={Globe} size="xs" class={ceremonyPage.hubIcon} />
             <span>{`Hub: ${hubOrigin()}`}</span>

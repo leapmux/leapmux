@@ -16,7 +16,7 @@ test.describe('425-admin-requires-step-up', () => {
     await page.goto(`${leapmuxServer.hubUrl}/?prefs=admin`)
 
     await expect(page.getByTestId('preferences-nav-unlock-admin')).toBeVisible()
-    await expect(page.getByText('Verify your identity')).not.toBeVisible()
+    await expect(page.getByText('Verify Your Identity')).not.toBeVisible()
   })
 
   test('reveals admin settings on unlock until verification ends', async ({ page, leapmuxServer }) => {
@@ -28,7 +28,7 @@ test.describe('425-admin-requires-step-up', () => {
     const general = page.getByTestId('preferences-nav-admin-general')
     const unlock = page.getByTestId('preferences-nav-unlock-admin')
     await unlock.click()
-    await expect(page.getByText('Verify your identity')).toBeVisible()
+    await expect(page.getByText('Verify Your Identity')).toBeVisible()
 
     await answerElevationPrompt(page, TEST_ADMIN_PASSWORD)
 
@@ -50,6 +50,6 @@ test.describe('425-admin-requires-step-up', () => {
     await openSettingsAt(page, 'admin-general')
 
     await expect(page.getByTestId('preferences-nav-admin-general')).toBeVisible()
-    await expect(page.getByRole('dialog', { name: 'Verify your identity' })).not.toBeVisible()
+    await expect(page.getByRole('dialog', { name: 'Verify Your Identity' })).not.toBeVisible()
   })
 })

@@ -109,7 +109,7 @@ export const menuTrigger = style({
 })
 
 /**
- * Primary row action button (e.g. `+` "New tab here") that reveals alongside
+ * Primary row action button (e.g. `+` "New Tab here") that reveals alongside
  * `menuTrigger` on fine pointers and stays visible on coarse pointers where
  * hover is unavailable and `menuTrigger` is hidden.
  */

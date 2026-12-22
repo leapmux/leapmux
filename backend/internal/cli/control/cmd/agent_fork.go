@@ -347,7 +347,7 @@ func agentInfoOnChannel(ctx context.Context, w workerCall, agentID string) (*lea
 			return a, nil
 		}
 	}
-	return nil, cli.Newf(cli.CodeNotFound, "the worker has no agent %s", agentID)
+	return nil, cli.Newf(cli.CodeNotFound, "the Worker has no agent %s", agentID)
 }
 
 func (s *session) placementForFork(src tabTarget) (placement, error) {

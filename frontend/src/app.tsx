@@ -18,7 +18,7 @@ import { openDevtoolsFromNativeMenu, openPreferences, PreferencesAddress, setSho
 import { AuthProvider } from '~/context/AuthContext'
 import { PreferencesProvider, usePreferences } from '~/context/PreferencesContext'
 import { TAURI_EVENT_MENU_SHOW_ABOUT, TAURI_EVENT_MENU_SHOW_DEVELOPER_TOOLS, TAURI_EVENT_MENU_SHOW_PREFERENCES } from '~/generated/contracts/desktop'
-import { useCoreShortcuts } from '~/hooks/useCoreShortcuts'
+import { useCoreShortcutOverrides, useCoreShortcuts } from '~/hooks/useCoreShortcuts'
 import { useDesktopLocalWorker } from '~/hooks/useDesktopLocalWorker'
 import { useDesktopWindowBehavior } from '~/hooks/useDesktopWindowBehavior'
 import { usePreferencesForIdentity } from '~/hooks/usePreferencesForIdentity'
@@ -57,6 +57,8 @@ const PreferencesApplier: ParentComponent = (props) => {
   const preferences = usePreferences()
 
   usePreferencesForIdentity()
+
+  useCoreShortcutOverrides(preferences.customKeybindings)
 
   // Keep the desktop shell's tray, window and login-item behaviour in step
   // with the resolved preferences. A no-op in a browser.
@@ -181,7 +183,7 @@ export default function App() {
   const [desktopState, setDesktopState] = createSignal<DesktopState>(isTauriApp()
     ? 'loading'
     : 'connected')
-  // Expose so "Switch mode..." in the menu can reset without page reload.
+  // Expose so "Switch Mode..." in the menu can reset without page reload.
   window.__leapmux_disconnectDesktop = () => {
     channelManager.closeAll()
     refreshRuntimeState()

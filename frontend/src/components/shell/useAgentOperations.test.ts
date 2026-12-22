@@ -9,7 +9,7 @@ import { Code, ConnectError } from '@connectrpc/connect'
 import { createRoot } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { workspaceBootstrapTimeoutMs } from '~/api/transport'
-import { workerAgent } from '~/api/workerRpc'
+import { workerAgent, workerFile } from '~/api/workerRpc'
 import { clearScheduleDraft, getScheduleDraft, setScheduleDraft } from '~/components/chat/composer/scheduleDrafts'
 import { approvePlanDecision, permissionDecision } from '~/components/chat/controls/controlDecision'
 import { KEEP_WORKTREE } from '~/components/shell/closeTabOnWorker'
@@ -533,7 +533,7 @@ describe('useAgentOperations', () => {
       return { ops, newAgentDialog }
     }
 
-    it('preserves an offline quick launch target in configuration and refuses a nonselecting open', async () => {
+    it('leaves the location of an offline active tab to the launcher and refuses a nonselecting open', async () => {
       await createRoot(async (dispose) => {
         try {
           const { ops, newAgentDialog } = opsWithContext({ workerId: 'offline', workingDir: '/saved/checkout' }, false)
@@ -542,12 +542,52 @@ describe('useAgentOperations', () => {
           expect(newAgentDialog.open).not.toHaveBeenCalled()
 
           await expect(ops.handleOpenAgent(provider)).resolves.toBeUndefined()
-          expect(newAgentDialog.open).toHaveBeenCalledExactlyOnceWith({
-            workerId: 'offline',
-            workingDir: '/saved/checkout',
-            provider,
-          })
+          expect(newAgentDialog.open).toHaveBeenCalledExactlyOnceWith({ provider })
           expect(mockOpenAgent).not.toHaveBeenCalled()
+        }
+        finally { dispose() }
+      })
+    })
+
+    it('preserves an offline checkout that a menu gave', async () => {
+      await createRoot(async (dispose) => {
+        try {
+          const { ops, newAgentDialog } = opsWithContext({ workerId: 'w-1', workingDir: '/tmp' }, false)
+          const checkout = { workerId: 'offline', workingDir: '/saved/checkout' }
+          await ops.handleOpenAgent(AgentProvider.CODEX, checkout)
+          expect(newAgentDialog.open).toHaveBeenCalledExactlyOnceWith({ ...checkout, provider: AgentProvider.CODEX })
+        }
+        finally { dispose() }
+      })
+    })
+
+    it('opens the launcher without an error when the folder of the active tab is gone', async () => {
+      await createRoot(async (dispose) => {
+        using statFile = vi.spyOn(workerFile, 'statFile')
+          .mockRejectedValue(new ChannelError('rpc', 'file not found', { code: Code.NotFound }))
+        try {
+          const { ops, newAgentDialog } = opsWithContext({ workerId: 'w-1', workingDir: '/repo-worktrees/deleted' })
+          await expect(ops.handleOpenAgent(AgentProvider.CODEX)).resolves.toBeUndefined()
+          expect(statFile).toHaveBeenCalledWith('w-1', { path: '/repo-worktrees/deleted' }, undefined)
+          expect(newAgentDialog.open).toHaveBeenCalledExactlyOnceWith({ provider: AgentProvider.CODEX })
+          expect(mockOpenAgent).not.toHaveBeenCalled()
+          expect(mockShowWarnToast).not.toHaveBeenCalled()
+        }
+        finally { dispose() }
+      })
+    })
+
+    it('reports the error of the Worker when the folder of a menu is gone', async () => {
+      await createRoot(async (dispose) => {
+        using statFile = vi.spyOn(workerFile, 'statFile')
+        const refused = new ChannelError('rpc', 'no such file or directory', { code: Code.InvalidArgument })
+        mockOpenAgent.mockRejectedValueOnce(refused)
+        try {
+          const { ops, newAgentDialog } = opsWithContext({ workerId: 'w-1', workingDir: '/tmp' })
+          await ops.handleOpenAgent(AgentProvider.CODEX, { workerId: 'w-1', workingDir: '/repo-worktrees/deleted' })
+          expect(statFile).not.toHaveBeenCalled()
+          expect(newAgentDialog.open).not.toHaveBeenCalled()
+          expect(mockShowWarnToast).toHaveBeenCalledExactlyOnceWith('Failed to open agent', refused)
         }
         finally { dispose() }
       })
@@ -1730,7 +1770,7 @@ describe('useAgentOperations', () => {
             state: ControlResponseState.DELIVERED,
             error: 'storage unavailable',
           }))
-          await expect(ops.handleControlAnswer(pending, allow)).rejects.toThrow('Could not save the response: storage unavailable')
+          await expect(ops.handleControlAnswer(pending, allow)).rejects.toThrow('Could not save the answer: storage unavailable')
           expect(controlStore.getRequests('a1')[0]?.responseState).toBe(ControlResponseState.DELIVERED)
           await expect(ops.handleControlAnswer(pending, record)).resolves.toBe(true)
           expect(workerAgent.recordControlResponse).toHaveBeenLastCalledWith(expect.any(String), {
@@ -2230,7 +2270,7 @@ describe('useAgentOperations', () => {
           const { ops } = setup()
           await flush()
           expect(ops.providerStore.providers('w-1')).toBeUndefined()
-          expect(mockShowWarnToast).toHaveBeenCalledWith('Failed to load available agent providers', unavailable)
+          expect(mockShowWarnToast).toHaveBeenCalledWith('Could not load the available agents', unavailable)
         }
         finally {
           dispose()

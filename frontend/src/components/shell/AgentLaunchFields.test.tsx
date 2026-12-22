@@ -125,7 +125,7 @@ describe('AgentLaunchFields worker providers', () => {
     expect(launch.form.workingDir).toBe('/tmp')
     expect(launch.form.checkoutPinId).toBe('verified')
     fireEvent.click(screen.getByTestId('choose-primary'))
-    const input = screen.getByPlaceholderText('Enter path...')
+    const input = screen.getByPlaceholderText('Enter path…')
     fireEvent.input(input, {
       target: { value: '/other' },
     })
@@ -183,7 +183,7 @@ describe('AgentLaunchFields worker providers', () => {
 
     vi.mocked(workerAgent.listAvailableProviders).mockResolvedValueOnce(availableProvidersResponse([AgentProvider.GROK_BUILD]))
     fireEvent.click(providerPicker())
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh available providers' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh Available Agents' }))
     await waitFor(() => expect(providerPicker()).toHaveTextContent('Grok Build'))
     expect(workerAgent.listAvailableProviders).toHaveBeenLastCalledWith('w-2', {}, expect.anything())
   })
@@ -247,7 +247,7 @@ describe('AgentLaunchFields directory support', () => {
     await waitFor(() => expect(workerAgent.listAvailableProviders).toHaveBeenCalledWith('w-1', {}, expect.anything()))
     expect(launch.form.additionalDirs).toEqual(['/additional'])
     expect(await screen.findByText('Checking additional folder support…')).toBeInTheDocument()
-    expect(screen.queryByText('Change provider or use only the primary folder.')).not.toBeInTheDocument()
+    expect(screen.queryByText('Choose another agent, or use only the primary folder.')).not.toBeInTheDocument()
     expect(submit).toBeDisabled()
 
     discovery.reject(new Error('Discovery failed'))
@@ -258,11 +258,11 @@ describe('AgentLaunchFields directory support', () => {
         { provider: AgentProvider.CODEX },
       ],
     }))
-    expect(await screen.findByText('The provider checks additional folders at startup.')).toBeInTheDocument()
+    expect(await screen.findByText('The agent checks additional folders when it starts.')).toBeInTheDocument()
     expect(submit).toBeEnabled()
     fireEvent.click(screen.getByTestId('launcher-model-picker-trigger'))
     fireEvent.click(screen.getByTestId(`agent-provider-option-${AgentProvider.CODEX}`))
-    expect(await screen.findByText('Change provider or use only the primary folder.')).toBeInTheDocument()
+    expect(await screen.findByText('Choose another agent, or use only the primary folder.')).toBeInTheDocument()
     expect(screen.getByTestId('launcher-folder-popover')).toHaveTextContent('/primary')
     expect(screen.getByTestId('additional-directory')).toHaveTextContent('/additional')
     expect(submit).toBeDisabled()
@@ -318,7 +318,7 @@ describe('AgentLaunchFields startup options', () => {
       const trigger = screen.getByTestId('launcher-model-picker-trigger')
       if (trigger.getAttribute('aria-expanded') !== 'true')
         fireEvent.click(trigger)
-      fireEvent.click(screen.getByRole('button', { name: 'Refresh available providers' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Refresh Available Agents' }))
     }
   }
 
@@ -813,7 +813,7 @@ describe('AgentLaunchFields zero-worker setup', () => {
   })
 })
 
-describe('AgentLaunchFields background launch and Keep draft', () => {
+describe('AgentLaunchFields background launch and Keep Draft', () => {
   beforeEach(() => {
     vi.clearAllMocks()
   })
@@ -828,7 +828,7 @@ describe('AgentLaunchFields background launch and Keep draft', () => {
     ]))
   })
 
-  it('hides Keep draft on welcome drafts and Fork drafts', async () => {
+  it('hides Keep Draft on welcome drafts and Fork drafts', async () => {
     const welcomeStore = createDraftTabStore()
     const welcomeDraft = welcomeStore.openDraft({
       workspaceId: '',
@@ -872,7 +872,7 @@ describe('AgentLaunchFields background launch and Keep draft', () => {
     expect(screen.queryByTestId('launcher-keep-draft')).toBeNull()
   })
 
-  it('keeps Alt+Enter foreground in enter-sends mode and fires background launches with clean resets when Keep draft is checked', async () => {
+  it('keeps Alt+Enter foreground in enter-sends mode and fires background launches with clean resets when Keep Draft is checked', async () => {
     const onCreate = vi.fn<(input: AgentCreationSubmission, validate: () => string | undefined, opts?: { background?: boolean }) => Promise<boolean>>(async () => true)
     const launch = testLaunch('agent', 'w-1', '/tmp')
     let setEnterKeyMode: ((mode: 'enter-sends' | 'cmd-enter-sends') => void) | undefined
@@ -925,7 +925,7 @@ describe('AgentLaunchFields background launch and Keep draft', () => {
     expect(onCreate.mock.calls[1]?.[2]).toEqual({ background: true })
     expect(isDraftDirty(launch.draft)).toBe(false)
 
-    // Check Keep draft and fire 2 consecutive launches: resets attachments/prompt and keeps draft clean.
+    // Check Keep Draft and fire 2 consecutive launches: resets attachments/prompt and keeps draft clean.
     let randomStep = 0
     vi.spyOn(Math, 'random').mockImplementation(() => {
       // Spread draws deterministically across [0, 1) so consecutive title/branch rolls never collide.
@@ -969,7 +969,7 @@ describe('AgentLaunchFields background launch and Keep draft', () => {
       expect(btn).toBeEnabled()
       return btn
     })
-    const bgKeepDraft = bgView.getByRole('checkbox', { name: 'Keep draft' })
+    const bgKeepDraft = bgView.getByRole('checkbox', { name: 'Keep Draft' })
     fireEvent.click(bgKeepDraft)
     expect(bgKeepDraft).toBeChecked()
     expect(onCreateBg).not.toHaveBeenCalled()

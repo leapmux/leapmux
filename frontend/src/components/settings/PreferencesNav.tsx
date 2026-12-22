@@ -81,13 +81,13 @@ export const PreferencesNav: Component<PreferencesNavProps> = (props) => {
   const compactSelect = (): JSX.Element => (
     <DropdownMenu
       class={styles.navMenu}
-      aria-label="Preferences sections"
+      aria-label="Preferences Sections"
       data-testid="preferences-nav-menu"
       trigger={triggerProps => (
         <button
           type="button"
           class={styles.navSelect}
-          aria-label="Preferences sections"
+          aria-label="Preferences Sections"
           aria-description={attention(props.active)
             ? DEVTOOLS_ATTENTION_DESCRIPTION
             : undefined}
@@ -142,7 +142,7 @@ export const PreferencesNav: Component<PreferencesNavProps> = (props) => {
   return (
     <Show when={!props.compact} fallback={compactSelect()}>
       <>
-        <nav role="tablist" aria-label="Preferences sections" class={styles.nav} onKeyDown={onKeyDown}>
+        <nav role="tablist" aria-label="Preferences Sections" class={styles.nav} onKeyDown={onKeyDown}>
           <Show when={userGroups().length > 0}>
             <div class={styles.navDivider} role="separator" aria-label="Preferences">Preferences</div>
           </Show>
@@ -181,7 +181,7 @@ export const PreferencesNav: Component<PreferencesNavProps> = (props) => {
                   {group.title}
                   <Show when={attention(group)}><DevtoolsAttentionDot /></Show>
                   <Show when={props.restartGroups().has(group.id)}>
-                    {/* Decorative marker; each row's Requires Restart badge carries the
+                    {/* Decorative marker; each row's Requires restart badge carries the
                     accessible statement. */}
                     <span aria-hidden="true">&#x26A0;</span>
                   </Show>

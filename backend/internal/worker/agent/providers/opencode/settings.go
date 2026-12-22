@@ -2,28 +2,12 @@ package opencode
 
 import (
 	"log/slog"
-	"strconv"
 
-	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/optionmap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
-
-// AutoApproveGroup is the client's Auto-approve option.
-//
-// LeapMux answers eligible permission requests once while this option is on.
-// Client replies preserve the session rules when this option changes.
-var AutoApproveGroup = agent.SelectGroup(contracts.OpenCodeNativeOptionAutoApprove, "Auto-approve", agent.OptionOrderPermissionMode, "false", []agent.OptionDef{
-	{Id: "false", Name: "Off", Description: "Ask before each tool call that no rule allows", Default: true},
-	{Id: "true", Name: "On", Description: "Approve eligible permission requests once. Explicit deny rules still apply."},
-})
-
-// autoApproveFromOptions reads the launch value of the Auto-approve option.
-func autoApproveFromOptions(options optionmap.Map) (bool, error) {
-	return options.Bool(contracts.OpenCodeNativeOptionAutoApprove)
-}
 
 func (s *openCodeSessionRuntime) OptionGroups() []*leapmuxv1.AvailableOptionGroup {
 	s.mu.Lock()
@@ -54,9 +38,9 @@ func buildOpenCodeSessionGroups(catalog openCodeCatalog, selectedAgentID string,
 	return append(groups, providerkit.LiveGroup(primaryGroup, primary))
 }
 
-func buildOpenCodeOptionGroups(catalog openCodeCatalog, selectedAgentID string, selectedModel *openCodeModelRef, selection string, automatic bool) []*leapmuxv1.AvailableOptionGroup {
+func buildOpenCodeOptionGroups(catalog openCodeCatalog, selectedAgentID string, selectedModel *openCodeModelRef, selection, permissionMode string) []*leapmuxv1.AvailableOptionGroup {
 	groups := buildOpenCodeSessionGroups(catalog, selectedAgentID, selectedModel, selection)
-	return append(groups, providerkit.LiveGroup(AutoApproveGroup, strconv.FormatBool(automatic)))
+	return append(groups, providerkit.LiveGroup(permissionsGroup, permissionMode))
 }
 
 func (s *openCodeSessionRuntime) SettingsSnapshot() agent.SettingsApplyResult {

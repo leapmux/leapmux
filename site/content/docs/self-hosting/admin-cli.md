@@ -135,7 +135,7 @@ These rules apply:
 - **Permissions:** Allow only what the script needs. [App Authorization](/docs/self-hosting/app-authorization/) explains each permission. Without `--scope`, the token gets everything except the `admin:` permissions and `worker:setup`.
 - **Use:** The script signs in with `leapmux auth login --hub <url> --with-token`. This command reads the token from standard input.
 - **End:** The script must not run `leapmux auth logout`, because this ends the token on the Hub.
-- **Administration:** Do not plan `leapmux admin` commands in a script. They need elevation, and a person must confirm that in a browser. The Hub refuses [five of them](/docs/security/authentication/#elevation-on-the-command-line) for every service token.
+- **Administration:** Do not plan `leapmux admin` commands in a script. They need elevation, and a person must confirm that in a browser. The Hub refuses [six of them](/docs/security/authentication/#elevation-on-the-command-line) for every service token.
 
 When the Hub can send email, the owner of the account gets a message about each new token.
 
@@ -146,7 +146,7 @@ leapmux admin worker list
 leapmux admin network status
 ```
 
-- `worker list` shows the Workers of everybody. The status `active` means that the Worker is registered, not that it is online. The column `LAST SEEN` shows the time of the last connection.
+- `worker list` shows the Workers of everybody. The status `active` means that the Worker is registered. The column `ONLINE` shows whether it is connected now, and `LAST SEEN` shows the time of its last connection.
 - `network status` shows each address that the Hub listens on, where the address comes from, and an error if the Hub could not open it.
 
 ## Change the captcha and the rate limits

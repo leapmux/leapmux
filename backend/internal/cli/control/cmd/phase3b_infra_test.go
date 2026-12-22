@@ -324,15 +324,25 @@ func TestWindowLifecycleAndFileSet(t *testing.T) {
 	require.NotNil(t, submitted[0].GetCloseFloatingWindow())
 	assert.Equal(t, "fw-11111111", submitted[0].GetCloseFloatingWindow().GetWindowId())
 
-	fset := runControl(t, "file", "set", "file-tab-1111", "--display-mode", "split", "--view-mode", "unified_diff", "--diff-base", "HEAD~1").Data(t)
+	fset := runControl(t, "file", "set", "file-tab-1111", "--display-mode", "split", "--view-mode", "unified_diff", "--diff-base", "head_vs_staged").Data(t)
 	assert.Equal(t, "split", fset["display_mode"])
 	assert.Equal(t, "unified_diff", fset["view_mode"])
-	assert.Equal(t, "HEAD~1", fset["diff_base"])
+	assert.Equal(t, "head_vs_staged", fset["diff_base"])
 	require.Len(t, submitted, 1)
 	require.NotNil(t, submitted[0].GetSetTabPresentation())
 	assert.Equal(t, leapmuxv1.TabDisplayMode_TAB_DISPLAY_MODE_SPLIT, submitted[0].GetSetTabPresentation().GetDisplayMode())
 	assert.Equal(t, leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_UNIFIED_DIFF, submitted[0].GetSetTabPresentation().GetFileViewMode())
-	assert.Equal(t, "HEAD~1", submitted[0].GetSetTabPresentation().GetFileDiffBase())
+	assert.Equal(t, leapmuxv1.TabFileDiffBase_TAB_FILE_DIFF_BASE_HEAD_VS_STAGED, submitted[0].GetSetTabPresentation().GetFileDiffBase())
+
+	// An omitted flag leaves its register out of the command, and the result
+	// prints the canonical token.
+	fset = runControl(t, "file", "set", "file-tab-1111", "--diff-base", "HEAD_VS_WORKING").Data(t)
+	assert.Equal(t, map[string]any{"id": "file-tab-1111", "diff_base": "head_vs_working"}, fset)
+	require.Len(t, submitted, 1)
+	assert.True(t, proto.Equal(&leapmuxv1.SetTabPresentationCommand{
+		Tab:          &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_FILE, TabId: "file-tab-1111"},
+		FileDiffBase: leapmuxv1.TabFileDiffBase_TAB_FILE_DIFF_BASE_HEAD_VS_WORKING.Enum(),
+	}, submitted[0].GetSetTabPresentation()))
 }
 
 func TestSettingsWorkerPingQuakePSAndGitStatus(t *testing.T) {

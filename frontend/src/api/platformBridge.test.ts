@@ -29,7 +29,8 @@ import { SetDevtoolsRequestSchema, SetDevtoolsResponseSchema, SetupCliCommandSta
 import { storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
 import { deferred, settle } from '~/test-support/async'
 import { captureLoggerOutput } from '~/test-support/loggerCapture'
-import { decodeProxyResponse as decodeProxyResponseEnvelope, DESKTOP_SESSION_HEADER, desktopFetch, desktopHub, desktopSetup, getCapabilities, localWorkerId, localWorkerStatus, observeWindowMode, openExternalUrl, parseDesktopBehaviorRefusals, parseLaunchVisibility, parseQuitConfirmEvent, parseRelayClosePayload, platformBridge, readClipboardImage, resetDesktopBridgeStateForTests, resetPlatformRuntimeState, restoreWindowGeometry, windowExitFullscreen, windowSetTitle } from './platformBridge'
+import { DESKTOP_SESSION_HEADER, desktopFetch, desktopHub, desktopSetup, getCapabilities, localWorkerId, localWorkerStatus, observeWindowMode, openExternalUrl, parseDesktopBehaviorRefusals, parseLaunchVisibility, parseQuitConfirmEvent, parseRelayClosePayload, platformBridge, readClipboardImage, resetDesktopBridgeStateForTests, resetPlatformRuntimeState, restoreWindowGeometry, windowExitFullscreen, windowSetTitle } from './platformBridge'
+import { decodeProxyResponse as decodeProxyResponseEnvelope } from './proxyResponse'
 import { TauriRelayWebSocket } from './tauriRelaySocket'
 
 // Only `openExternalUrl` reaches a toast from this module, and its contract is
@@ -1401,6 +1402,36 @@ describe('parseDesktopBehaviorRefusals', () => {
   })
 })
 
+describe('platformBridge desktop log', () => {
+  beforeEach(() => {
+    window.__TAURI_INTERNALS__ = {}
+  })
+
+  afterEach(() => {
+    clearMocks()
+    delete window.__TAURI_INTERNALS__
+  })
+
+  it('reads the path from the shell and lets the shell choose the folder to open', async () => {
+    const calls: { cmd: string, args: unknown }[] = []
+    mockIPC((cmd, args) => {
+      calls.push({ cmd, args })
+      return cmd === 'get_desktop_log_file'
+        ? '/state/desktop/logs/start.log'
+        : null
+    })
+
+    await expect(platformBridge.getDesktopLogFile()).resolves.toBe('/state/desktop/logs/start.log')
+    await expect(platformBridge.openDesktopLogFolder()).resolves.toBeUndefined()
+
+    // No path goes to the shell, so a page cannot open another folder with it.
+    expect(calls).toEqual([
+      { cmd: 'get_desktop_log_file', args: {} },
+      { cmd: 'open_desktop_log_folder', args: {} },
+    ])
+  })
+})
+
 describe('platformBridge getStartupInfo', () => {
   const WIRE_BUILD = {
     version: '1.2.3',
@@ -2677,9 +2708,9 @@ describe('desktop local worker', () => {
         resetEpoch: 0,
         instanceId: '',
       })
-      await expect(platformBridge.wakeLocalWorkerReconnect(scope, 'wrk-live', 'run-1')).rejects.toThrow(/unavailable/)
-      await expect(platformBridge.setLocalWorkerEnabled(scope, true)).rejects.toThrow(/unavailable/)
-      await expect(platformBridge.reconcileLocalWorker(scope)).rejects.toThrow(/unavailable/)
+      await expect(platformBridge.wakeLocalWorkerReconnect(scope, 'wrk-live', 'run-1')).rejects.toThrow(/only in LeapMux Desktop/)
+      await expect(platformBridge.setLocalWorkerEnabled(scope, true)).rejects.toThrow(/only in LeapMux Desktop/)
+      await expect(platformBridge.reconcileLocalWorker(scope)).rejects.toThrow(/only in LeapMux Desktop/)
       expect(invoked.filter(cmd => !cmd.startsWith('plugin:event|'))).toEqual(['get_runtime_state'])
 
       await platformBridge.getRuntimeState()
@@ -2709,10 +2740,10 @@ describe('desktop local worker', () => {
     const run = () => platformBridge.wakeLocalWorkerReconnect(scope, 'wrk-live', 'run-1')
     const agent = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('iPhone')
     try {
-      await expect(run()).rejects.toThrow(/unavailable/)
+      await expect(run()).rejects.toThrow(/only in LeapMux Desktop/)
       agent.mockRestore()
       delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__
-      await expect(run()).rejects.toThrow(/unavailable/)
+      await expect(run()).rejects.toThrow(/only in LeapMux Desktop/)
       ;(window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {}
       mockIPC((cmd) => {
         if (cmd === 'get_runtime_state')

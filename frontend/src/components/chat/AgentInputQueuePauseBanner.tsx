@@ -12,18 +12,23 @@ import * as styles from './AgentInputQueuePauseBanner.css'
  * `satisfies Record<...>` requires a sentence for every pause reason.
  * Automatic pauses need an explanation even when the user pressed nothing.
  *
+ * A sentence states only what the Worker knows. No reason says who caused the
+ * pause: another agent can interrupt this one with the CLI, and LeapMux also
+ * restarts for an update, a crash, or a reboot. So no sentence blames the user.
+ *
  * `UNSPECIFIED` reads as the manual case on purpose. A Worker that sends it has
  * told us nothing, and inventing a cause is worse than describing the state.
  */
 const PAUSE_SENTENCES = {
   [AgentInputQueuePauseReason.UNSPECIFIED]: 'Queue paused. New messages wait here until you resume.',
   [AgentInputQueuePauseReason.MANUAL]: 'Queue paused. New messages wait here until you resume.',
-  [AgentInputQueuePauseReason.INTERRUPTED]: 'Queue paused because you interrupted the agent.',
+  [AgentInputQueuePauseReason.INTERRUPTED]: 'Queue paused because the agent was interrupted.',
   [AgentInputQueuePauseReason.AGENT_STOPPED]: 'Queue paused because the agent stopped.',
   [AgentInputQueuePauseReason.DELIVERY_FAILED]: 'Queue paused because an input did not reach the agent.',
   [AgentInputQueuePauseReason.DELIVERY_UNCERTAIN]: 'Queue paused because an input may not have reached the agent.',
-  [AgentInputQueuePauseReason.STORE_FAULT]: 'Queue paused because the worker could not read its own data. Resume to try again.',
+  [AgentInputQueuePauseReason.STORE_FAULT]: 'Queue paused because the Worker could not read its own data. Resume to try again.',
   [AgentInputQueuePauseReason.PROCESS_RECOVERY]: 'Queued input is waiting for login recovery.',
+  [AgentInputQueuePauseReason.WORKER_RESTARTED]: 'Queue paused because LeapMux restarted while the agent worked.',
 } satisfies Record<AgentInputQueuePauseReason, string>
 
 /**

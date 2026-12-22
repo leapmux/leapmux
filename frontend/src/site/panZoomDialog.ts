@@ -92,20 +92,20 @@ export function createPanZoomDialog(deps: PanZoomDialogDeps): SharedDialogHandle
   toolbarEl.setAttribute('role', 'toolbar')
   toolbarEl.setAttribute('aria-label', 'Zoom controls')
 
-  const zoomOutBtn = createToolbarButton('lm-panzoom-toolbar-btn', 'Zoom out', MERMAID_CARD_ICONS.zoomOut, 'data-lm-panzoom-out')
+  const zoomOutBtn = createToolbarButton('lm-panzoom-toolbar-btn', 'Zoom Out', MERMAID_CARD_ICONS.zoomOut, 'data-lm-panzoom-out')
   const labelEl = document.createElement('span')
   labelEl.className = 'lm-panzoom-label'
   labelEl.setAttribute('data-lm-panzoom-label', '')
   labelEl.textContent = 'Fit'
-  const zoomInBtn = createToolbarButton('lm-panzoom-toolbar-btn', 'Zoom in', MERMAID_CARD_ICONS.zoomIn, 'data-lm-panzoom-in')
-  const fitBtn = createToolbarButton('lm-panzoom-toolbar-btn', 'Fit to view', MERMAID_CARD_ICONS.fit, 'data-lm-panzoom-fit')
-  const actualBtn = createToolbarButton('lm-panzoom-toolbar-text-btn', 'Actual size (100%)', '100%', 'data-lm-panzoom-actual')
+  const zoomInBtn = createToolbarButton('lm-panzoom-toolbar-btn', 'Zoom In', MERMAID_CARD_ICONS.zoomIn, 'data-lm-panzoom-in')
+  const fitBtn = createToolbarButton('lm-panzoom-toolbar-btn', 'Fit to View', MERMAID_CARD_ICONS.fit, 'data-lm-panzoom-fit')
+  const actualBtn = createToolbarButton('lm-panzoom-toolbar-text-btn', 'Actual Size (100%)', '100%', 'data-lm-panzoom-actual')
 
   const dividerEl = document.createElement('span')
   dividerEl.className = 'lm-panzoom-divider'
   dividerEl.setAttribute('aria-hidden', 'true')
 
-  const copyBtn = createToolbarButton('lm-panzoom-toolbar-btn', 'Copy source', MERMAID_CARD_ICONS.copy, 'data-lm-panzoom-copy')
+  const copyBtn = createToolbarButton('lm-panzoom-toolbar-btn', 'Copy Source', MERMAID_CARD_ICONS.copy, 'data-lm-panzoom-copy')
   const downloadBtn = createToolbarButton('lm-panzoom-toolbar-btn', 'Download SVG', MERMAID_CARD_ICONS.download, 'data-lm-panzoom-download')
 
   toolbarEl.append(

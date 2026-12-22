@@ -103,7 +103,7 @@ An agent can pause for a sign-in with `leapmux browser handoff "<message>" --wai
 {{< /tip-of-the-day >}}
 
 {{< callout type="warning" >}}
-**The agent can read a sign-in that the user makes.** `leapmux browser network show <request-id> --bodies` saves the data that the page sent, also for the requests that the page made while the user had control. A sign-in request can hold a password. LeapMux hides only the values of the `Cookie`, `Set-Cookie`, `Authorization`, and `Proxy-Authorization` headers, and the content of a password field in a snapshot.
+**The agent can read a sign-in that the user makes.** `leapmux browser network show <request-id> --bodies` saves the data that the page sent, also for the requests that the page made while the user had control. A sign-in request can hold a password, and the address of a request can hold one too. `network show` hides only the values of the `Cookie`, `Set-Cookie`, `Authorization`, and `Proxy-Authorization` headers. A snapshot hides the content of a password field, until the page shows it as text. This stops accidents, not an agent: after the hand-back, `eval` and the CDP endpoint can read the page and its session.
 {{< /callout >}}
 
 An agent can give the control of its browser tab to the user, for a sign-in, a CAPTCHA, or a payment:

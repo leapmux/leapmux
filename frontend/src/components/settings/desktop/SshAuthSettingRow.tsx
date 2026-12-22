@@ -342,7 +342,7 @@ export const SshAuthSettingRow: Component = () => {
 
           <Show
             when={diagnostics()}
-            fallback={<span class={styles.fieldHelp}>Loading SSH diagnostics...</span>}
+            fallback={<span class={styles.fieldHelp}>Loading SSH diagnostics…</span>}
           >
             {diag => (
               <ul class={styles.diagnosticsList}>

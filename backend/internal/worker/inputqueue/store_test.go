@@ -1645,7 +1645,7 @@ func TestStoreRecoveryDistinguishesUncertainAndInterrupted(t *testing.T) {
 	recovered = NewStore(database, nil)
 	snapshots, err = recovered.Recover(ctx, nil)
 	require.NoError(t, err)
-	assert.Equal(t, leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_INTERRUPTED, snapshots[0].PauseReason)
+	assert.Equal(t, leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_WORKER_RESTARTED, snapshots[0].PauseReason)
 	assert.Equal(t, pauseOwnerRecovery, readQueuePauseState(t, database).owner)
 	assert.EqualValues(t, before.revision+1, snapshots[0].Revision)
 	assertQueueTurnEnded(t, database, recovered)
@@ -3078,7 +3078,7 @@ func TestStoreBackgroundWorkBypassAndSelectiveClearing(t *testing.T) {
 		assert.ErrorIs(t, err, ErrScheduled)
 	})
 
-	t.Run("PreparePreempt records a bypass that ClearPreemptBypass clears", func(t *testing.T) {
+	t.Run("PreparePreempt records a preemption that failPreemption clears", func(t *testing.T) {
 		t.Parallel()
 		_, store := newStoreFixture(t)
 		_, err := store.Enqueue(ctx, NewItem{
@@ -3088,28 +3088,28 @@ func TestStoreBackgroundWorkBypassAndSelectiveClearing(t *testing.T) {
 		require.NoError(t, err)
 
 		// An idle queue records no bypass.
-		_, snap, err := store.PreparePreempt(ctx, "agent-1", "in-1")
+		_, snap, err := store.PreparePreempt(ctx, "agent-1", "in-1", false)
 		assert.ErrorIs(t, err, ErrPreemptionState)
 		assert.Empty(t, snap.BypassBackgroundWorkInputID)
 
 		// Active turn with NO background work still records one.
 		_, _, err = store.TurnStarted(ctx, "agent-1", false)
 		require.NoError(t, err)
-		_, _, err = store.PreparePreempt(ctx, "agent-1", "wrong")
+		_, _, err = store.PreparePreempt(ctx, "agent-1", "wrong", false)
 		assert.ErrorIs(t, err, ErrNotFound)
 
-		prepared, snap, err := store.PreparePreempt(ctx, "agent-1", "in-1")
+		prepared, snap, err := store.PreparePreempt(ctx, "agent-1", "in-1", false)
 		require.NoError(t, err)
 		assert.Nil(t, prepared)
 		assert.Equal(t, "in-1", snap.BypassBackgroundWorkInputID)
 
-		// Non-matching ClearPreemptBypass preserves it.
-		snap, err = store.ClearPreemptBypass(ctx, "agent-1", "other")
+		// A failure of another preemption keeps it.
+		snap, err = store.failPreemption(ctx, "agent-1", "other", "")
 		require.NoError(t, err)
 		assert.Equal(t, "in-1", snap.BypassBackgroundWorkInputID)
 
-		// Matching ClearPreemptBypass clears it.
-		snap, err = store.ClearPreemptBypass(ctx, "agent-1", "in-1")
+		// A failure of this preemption clears it.
+		snap, err = store.failPreemption(ctx, "agent-1", "in-1", "")
 		require.NoError(t, err)
 		assert.Empty(t, snap.BypassBackgroundWorkInputID)
 	})
@@ -3136,7 +3136,7 @@ func TestStoreBackgroundWorkBypassAndSelectiveClearing(t *testing.T) {
 		require.NoError(t, err)
 		_, _, err = store.TurnStarted(ctx, "agent-1", false)
 		require.NoError(t, err)
-		_, _, err = store.PreparePreempt(ctx, "agent-1", "in-1")
+		_, _, err = store.PreparePreempt(ctx, "agent-1", "in-1", false)
 		require.NoError(t, err)
 
 		// RefreshForBackgroundWork preserves bypass (and skips redundant bump when unchanged).
@@ -3200,7 +3200,7 @@ func TestStoreBackgroundWorkBypassAndSelectiveClearing(t *testing.T) {
 			require.NoError(t, err)
 			_, _, err = store.TurnStarted(ctx, "agent-1", false)
 			require.NoError(t, err)
-			_, _, err = store.PreparePreempt(ctx, "agent-1", "in-1")
+			_, _, err = store.PreparePreempt(ctx, "agent-1", "in-1", false)
 			require.NoError(t, err)
 			snap, _, err := store.TurnEnded(ctx, "agent-1", false)
 			require.NoError(t, err)
@@ -3228,7 +3228,7 @@ func TestStoreBackgroundWorkBypassAndSelectiveClearing(t *testing.T) {
 			clock.Advance(snap.Items[0].ScheduledAt.Sub(clock.Now()) + time.Second)
 			_, _, err = store.TurnStarted(ctx, "agent-1", false)
 			require.NoError(t, err)
-			_, _, err = store.PreparePreempt(ctx, "agent-1", retryID)
+			_, _, err = store.PreparePreempt(ctx, "agent-1", retryID, false)
 			require.NoError(t, err)
 
 			snap, changed, err := store.cancelAutoRetries(ctx, "agent-1", leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_AUTO_RETRY_SERVER_ERROR)
@@ -3258,7 +3258,7 @@ func TestStoreBackgroundWorkBypassAndSelectiveClearing(t *testing.T) {
 			_, _, err = store.TurnStarted(ctx, "agent-1", false)
 			require.NoError(t, err)
 			// in-imm is the effective head while in-sched is still in the future.
-			_, _, err = store.PreparePreempt(ctx, "agent-1", "in-imm")
+			_, _, err = store.PreparePreempt(ctx, "agent-1", "in-imm", false)
 			require.NoError(t, err)
 
 			clock.Advance(2 * time.Minute)
@@ -3287,7 +3287,7 @@ func TestStoreBackgroundWorkBypassAndSelectiveClearing(t *testing.T) {
 			require.NoError(t, err)
 			_, _, err = store.TurnStarted(ctx, "agent-1", false)
 			require.NoError(t, err)
-			_, snap, err := store.PreparePreempt(ctx, "agent-1", "in-1")
+			_, snap, err := store.PreparePreempt(ctx, "agent-1", "in-1", false)
 			require.NoError(t, err)
 			require.Equal(t, "in-1", snap.BypassBackgroundWorkInputID)
 			return database, store
@@ -3320,9 +3320,35 @@ func TestStoreBackgroundWorkBypassAndSelectiveClearing(t *testing.T) {
 		t.Run("Delete", func(t *testing.T) {
 			t.Parallel()
 			_, store := setupWithBypass(t)
-			_, err := store.Delete(ctx, "agent-1", "in-2")
+			_, err := store.Delete(ctx, "agent-1", "in-1")
 			require.NoError(t, err)
 			assertCleared(t, store)
+		})
+
+		t.Run("no change of another input behind it", func(t *testing.T) {
+			t.Parallel()
+			_, store := setupWithBypass(t)
+			assertKept := func(operation string) {
+				t.Helper()
+				snap, err := store.Snapshot(ctx, "agent-1")
+				require.NoError(t, err)
+				assert.Equal(t, "in-1", snap.BypassBackgroundWorkInputID, "%s must keep the preemption of in-1", operation)
+			}
+			enqueueMessages(t, store, "in-3")
+			_, err := store.Move(ctx, "agent-1", "in-3", "in-2")
+			require.NoError(t, err)
+			assertKept("a move behind it")
+			snap, _, _, err := store.BeginEdit(ctx, "agent-1", "in-2", "c1", false)
+			require.NoError(t, err)
+			assertKept("the start of an edit")
+			_, err = store.Update(ctx, UpdateRequest{
+				AgentID: "agent-1", InputID: "in-2", ClientID: "c1", ExpectedVersion: snapshotItem(t, snap, "in-2").Version, Text: "edited",
+			})
+			require.NoError(t, err)
+			assertKept("a saved edit")
+			_, err = store.Delete(ctx, "agent-1", "in-2")
+			require.NoError(t, err)
+			assertKept("a removal")
 		})
 
 		t.Run("BeginEdit and Update", func(t *testing.T) {
@@ -3716,7 +3742,7 @@ func TestStoreRecoveryPausesQueuedAgentHeldByActiveBackgroundWork(t *testing.T) 
 	require.NoError(t, err)
 	require.Len(t, snapshots, 1)
 	assert.True(t, snapshots[0].Paused)
-	assert.Equal(t, leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_INTERRUPTED, snapshots[0].PauseReason)
+	assert.Equal(t, leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_WORKER_RESTARTED, snapshots[0].PauseReason)
 	assert.Equal(t, pauseOwnerRecovery, readQueuePauseState(t, database).owner)
 }
 
@@ -3772,7 +3798,7 @@ func (s *Store) setBypassForTest(agentID, inputID string) {
 	s.ephemeralMu.Lock()
 	defer s.ephemeralMu.Unlock()
 	state := s.ephemeral[agentID].clone()
-	state.bypassBackgroundWorkInputID = inputID
+	state.preemption = preemptionRequest{inputID: inputID}
 	if state.isZero() {
 		delete(s.ephemeral, agentID)
 	} else {
@@ -3969,11 +3995,11 @@ func TestStoreFreshInstanceAfterRestartStartsWithCleanEphemeralState(t *testing.
 	require.NoError(t, err)
 	require.Len(t, snapshots, 1)
 	assert.True(t, snapshots[0].Paused)
-	assert.Equal(t, leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_INTERRUPTED, snapshots[0].PauseReason)
+	assert.Equal(t, leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_WORKER_RESTARTED, snapshots[0].PauseReason)
 	ephem := store2.ephemeralForTest("agent-1")
 	assert.False(t, ephem.restarting)
 	assert.Empty(t, ephem.editItemID)
-	assert.Empty(t, ephem.bypassBackgroundWorkInputID)
+	assert.Empty(t, ephem.preemption)
 	assert.Empty(t, ephem.reservedRows)
 }
 
@@ -4086,7 +4112,7 @@ func TestStoreAtomicSteerAndBypassPreconditions(t *testing.T) {
 		assert.Nil(t, prepared)
 	})
 
-	t.Run("PreparePreempt refuses future head, control replies on idle background work, and items behind AWAITING_ECHO", func(t *testing.T) {
+	t.Run("PreparePreempt refuses future head and control replies on idle background work, and admits an item behind AWAITING_ECHO", func(t *testing.T) {
 		t.Parallel()
 
 		t.Run("scheduled future head during active turn or active background work", func(t *testing.T) {
@@ -4105,7 +4131,7 @@ func TestStoreAtomicSteerAndBypassPreconditions(t *testing.T) {
 
 			_, _, err = store.TurnStarted(ctx, "agent-1", false)
 			require.NoError(t, err)
-			prepared, snap, err := store.PreparePreempt(ctx, "agent-1", "future")
+			prepared, snap, err := store.PreparePreempt(ctx, "agent-1", "future", false)
 			assert.ErrorIs(t, err, ErrScheduled)
 			assert.Nil(t, prepared)
 			assert.Equal(t, "agent-1", snap.AgentID)
@@ -4115,7 +4141,7 @@ func TestStoreAtomicSteerAndBypassPreconditions(t *testing.T) {
 			require.NoError(t, err)
 			insertBackgroundTaskRow(t, database, "agent-1", "task-1", 1,
 				leapmuxv1.BackgroundTaskKind_BACKGROUND_TASK_KIND_SHELL, bgtask.RoleTaskOutcome, "", "", bgtask.StatusRunning)
-			prepared, snap, err = store.PreparePreempt(ctx, "agent-1", "future")
+			prepared, snap, err = store.PreparePreempt(ctx, "agent-1", "future", false)
 			assert.ErrorIs(t, err, ErrScheduled)
 			assert.Nil(t, prepared)
 			assert.Equal(t, "agent-1", snap.AgentID)
@@ -4136,7 +4162,7 @@ func TestStoreAtomicSteerAndBypassPreconditions(t *testing.T) {
 				})
 				require.NoError(t, err)
 
-				prepared, snap, err := store.PreparePreempt(ctx, "agent-1", "reply")
+				prepared, snap, err := store.PreparePreempt(ctx, "agent-1", "reply", false)
 				assert.ErrorIs(t, err, ErrPreemptionState, "kind %v already bypasses idle background work", kind)
 				assert.Nil(t, prepared)
 				assert.Equal(t, "agent-1", snap.AgentID)
@@ -4166,11 +4192,24 @@ func TestStoreAtomicSteerAndBypassPreconditions(t *testing.T) {
 			_, err = store.HoldForEcho(ctx, *steered)
 			require.NoError(t, err)
 
-			prepared, snap, err := store.PreparePreempt(ctx, "agent-1", "in-2")
-			assert.ErrorIs(t, err, ErrPreemptionState)
+			// The agent can take a long time to read a steer, for example during a
+			// long command. That is when a user preempts the turn.
+			prepared, snap, err := store.PreparePreempt(ctx, "agent-1", "in-2", false)
+			require.NoError(t, err)
 			assert.Nil(t, prepared)
-			assert.Equal(t, "agent-1", snap.AgentID)
-			require.Len(t, snap.Items, 2)
+			assert.Equal(t, "in-2", snap.BypassBackgroundWorkInputID)
+			assert.Equal(t, []string{"echo-1", "in-2"}, itemIDs(snap))
+			assert.True(t, snap.Items[1].CanPreempt)
+
+			// The interrupt drops the steer. It returns behind the preempted input.
+			snap, _, err = store.TurnEnded(ctx, "agent-1", true)
+			require.NoError(t, err)
+			assert.Equal(t, []string{"in-2", "echo-1"}, itemIDs(snap))
+			assert.Equal(t, "in-2", snap.BypassBackgroundWorkInputID)
+			next, _, err := store.PrepareDispatch(ctx, "agent-1", true)
+			require.NoError(t, err)
+			require.NotNil(t, next)
+			assert.Equal(t, "in-2", next.Item.ID, "the preempted input is the next one that the agent gets")
 		})
 	})
 
@@ -4181,7 +4220,7 @@ func TestStoreAtomicSteerAndBypassPreconditions(t *testing.T) {
 		store := NewStore(database, clock)
 
 		// Empty queue -> ErrNotFound with snapshot.
-		prepared, snap, err := store.PreparePreempt(ctx, "agent-1", "in-1")
+		prepared, snap, err := store.PreparePreempt(ctx, "agent-1", "in-1", false)
 		assert.ErrorIs(t, err, ErrNotFound)
 		assert.Nil(t, prepared)
 		assert.Equal(t, "agent-1", snap.AgentID)
@@ -4193,15 +4232,15 @@ func TestStoreAtomicSteerAndBypassPreconditions(t *testing.T) {
 		require.NoError(t, err)
 
 		// Idle without background work -> ErrPreemptionState.
-		_, snap, err = store.PreparePreempt(ctx, "agent-1", "in-1")
+		_, snap, err = store.PreparePreempt(ctx, "agent-1", "in-1", false)
 		assert.ErrorIs(t, err, ErrPreemptionState)
 		assert.Len(t, snap.Items, 1)
 
 		// An unknown ID -> ErrNotFound with snapshot, and an empty ID -> ErrInvalidInput.
-		_, snap, err = store.PreparePreempt(ctx, "agent-1", "other")
+		_, snap, err = store.PreparePreempt(ctx, "agent-1", "other", false)
 		assert.ErrorIs(t, err, ErrNotFound)
 		assert.Len(t, snap.Items, 1)
-		_, _, err = store.PreparePreempt(ctx, "agent-1", "")
+		_, _, err = store.PreparePreempt(ctx, "agent-1", "", false)
 		assert.ErrorIs(t, err, ErrInvalidInput)
 
 		// Active turn while paused or being edited -> ErrPreemptionState.
@@ -4209,33 +4248,33 @@ func TestStoreAtomicSteerAndBypassPreconditions(t *testing.T) {
 		require.NoError(t, err)
 		_, err = store.SetPaused(ctx, "agent-1", true, leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_MANUAL)
 		require.NoError(t, err)
-		_, _, err = store.PreparePreempt(ctx, "agent-1", "in-1")
+		_, _, err = store.PreparePreempt(ctx, "agent-1", "in-1", false)
 		assert.ErrorIs(t, err, ErrPreemptionState)
 		_, err = store.SetPaused(ctx, "agent-1", false, leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_UNSPECIFIED)
 		require.NoError(t, err)
 
 		_, _, _, err = store.BeginEdit(ctx, "agent-1", "in-1", "client-1", false)
 		require.NoError(t, err)
-		_, _, err = store.PreparePreempt(ctx, "agent-1", "in-1")
+		_, _, err = store.PreparePreempt(ctx, "agent-1", "in-1", false)
 		assert.ErrorIs(t, err, ErrPreemptionState)
 		_, err = store.CancelEdit(ctx, "agent-1", "in-1", "client-1")
 		require.NoError(t, err)
 
 		// Active turn, unpaused, unedited -> records bypass without reserving dispatch.
-		prepared, snap, err = store.PreparePreempt(ctx, "agent-1", "in-1")
+		prepared, snap, err = store.PreparePreempt(ctx, "agent-1", "in-1", false)
 		require.NoError(t, err)
 		assert.Nil(t, prepared)
 		assert.Equal(t, "in-1", snap.BypassBackgroundWorkInputID)
 
 		// Idle with active background work -> reserves ordinary dispatch atomically.
-		_, err = store.ClearPreemptBypass(ctx, "agent-1", "in-1")
+		_, err = store.failPreemption(ctx, "agent-1", "in-1", "")
 		require.NoError(t, err)
 		_, _, err = store.TurnEnded(ctx, "agent-1", false)
 		require.NoError(t, err)
 		insertBackgroundTaskRow(t, database, "agent-1", "task-1", 1,
 			leapmuxv1.BackgroundTaskKind_BACKGROUND_TASK_KIND_SHELL, bgtask.RoleTaskOutcome, "", "", bgtask.StatusRunning)
 
-		prepared, snap, err = store.PreparePreempt(ctx, "agent-1", "in-1")
+		prepared, snap, err = store.PreparePreempt(ctx, "agent-1", "in-1", false)
 		require.NoError(t, err)
 		require.NotNil(t, prepared)
 		assert.False(t, prepared.Steering)
@@ -4297,11 +4336,11 @@ func TestStoreRecoverAtomicBeforeRecover(t *testing.T) {
 		require.Len(t, byAgent, 3)
 
 		// Both agent-1 and child-1 were waiting on active background work before the sweep,
-		// so both pause with INTERRUPTED while reporting ActiveBackgroundWork == false.
+		// so both pause with WORKER_RESTARTED while reporting ActiveBackgroundWork == false.
 		for _, agentID := range []string{"agent-1", "child-1"} {
 			snap := byAgent[agentID]
 			assert.True(t, snap.Paused, "%s must pause after interrupted background work", agentID)
-			assert.Equal(t, leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_INTERRUPTED, snap.PauseReason)
+			assert.Equal(t, leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_WORKER_RESTARTED, snap.PauseReason)
 			assert.False(t, snap.ActiveBackgroundWork, "%s snapshot must reflect post-sweep state", agentID)
 			lastActive, known := store.lastBackgroundWork(agentID)
 			assert.True(t, known)
@@ -4366,7 +4405,7 @@ func TestStoreRecoverAtomicBeforeRecover(t *testing.T) {
 
 		childSnap := byAgent["child-1"]
 		assert.True(t, childSnap.Paused)
-		assert.Equal(t, leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_INTERRUPTED, childSnap.PauseReason)
+		assert.Equal(t, leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_WORKER_RESTARTED, childSnap.PauseReason)
 		assert.False(t, childSnap.ActiveBackgroundWork)
 
 		siblingSnap := byAgent["child-sibling"]

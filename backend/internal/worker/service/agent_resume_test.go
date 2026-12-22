@@ -655,7 +655,7 @@ func TestAgentResumeRetriesAnIndeterminateHostingProof(t *testing.T) {
 	var calls atomic.Int32
 	svc.ResolveTabPublication = func(ctx context.Context, publication *leapmuxv1.TabPublication) (*leapmuxv1.ResolveTabPublicationResponse, error) {
 		if calls.Add(1) == 1 {
-			return nil, errors.New("Hub temporarily unavailable")
+			return nil, errors.New("the Hub temporarily unavailable")
 		}
 		return original(ctx, publication)
 	}

@@ -43,6 +43,8 @@ curl -fsSL https://leapmux.dev/install.sh \
 leapmux --version
 ```
 
+`LEAPMUX_INSTALL_DIR` puts the program into `/usr/local/bin`, where every account finds it at once. Without it, the script uses `~/.local/bin`, and a new account finds a program there only after the next login.
+
 Do not run `leapmux up`, although the script tells you to. That command starts LeapMux for one computer only, and it takes the port of your Hub.
 
 ### Keep the Hub private for now
@@ -67,7 +69,7 @@ The first person who opens a new Hub becomes its administrator. Create your acco
 leapmux recover create-admin alice
 ```
 
-Use your own name for `alice`, and type a password with at least 8 characters. The command prints `Created administrator "alice"`. It needs no `--config`, because your config file changes only the address.
+Use your own name for `alice`, and type a password with at least 8 characters. The command prints `Created administrator "alice"`, with the path of the database. It needs no `--config`, because your config file changes only the address.
 
 ### Start the Hub
 
@@ -114,7 +116,7 @@ Sign in as the administrator. Click the **Menu** button at the top left, and cho
 
 1. In **General**, set **Public base URL** to `https://hub.example.com`.
 2. In **General**, turn on **Secure cookies**. LeapMux signs you out. Sign in again, and open **Preferences…** again.
-3. In **Network access**, find **Trusted reverse proxies**. Click **Add → IP address or range**, and type `127.0.0.1`. Add `::1` in the same way, and click **Apply**.
+3. In **Network Access**, find **Trusted reverse proxies**. Click **Add → IP Address or Range**, and type `127.0.0.1`. Add `::1` in the same way, and click **Apply**.
 
 If you do not see these pages, click **Unlock Administration…**, and type your password.
 
@@ -146,6 +148,8 @@ curl -fsSL https://leapmux.dev/install.sh \
   | sudo LEAPMUX_INSTALL_DIR=/usr/local/bin sh
 ```
 
+This is the same command as on the server. If the account already uses `~/.local/bin`, the short form `curl -fsSL https://leapmux.dev/install.sh | sh` works too.
+
 Do not run `leapmux up` here either.
 
 ### Register the machine
@@ -161,13 +165,13 @@ The command prints `Worker registered.` For an error, see [When registration fai
 
 ### Start the Worker
 
-Add `--startup=boot` to the second command of the dialog, so that the Worker also runs while nobody is logged in:
+Run the second command of the dialog on the machine:
 
 ```bash
-leapmux daemon worker start --startup=boot
+leapmux daemon worker start
 ```
 
-Type `y`, and then your password if `sudo` asks for it. The dialog now says that the machine is online. Close it, and open it again for the next machine, because each key works once.
+The command asks when LeapMux starts. Type `2`, so that the Worker also runs while nobody is logged in. Then type `y`, and your password if `sudo` asks for it. The dialog now says that the machine is online. Close it, and open it again for the next machine, because each key works once.
 
 {{% /steps %}}
 

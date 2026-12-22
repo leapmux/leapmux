@@ -289,7 +289,7 @@ export async function exerciseAgentDirectories(
     // A Worker close requires the Hub retirement that the tab action submits.
     const row = tabById(page, id)
     await row.getByTestId('tab-close').click()
-    const review = page.getByRole('dialog', { name: 'Close last tab' })
+    const review = page.getByRole('dialog', { name: 'Close Last Tab' })
     await expect.poll(async () => !await row.count() || await review.isVisible()).toBe(true)
     if (await review.isVisible()) {
       await review.getByRole('button', { name: 'Close Anyway' }).click()
@@ -322,7 +322,7 @@ export async function exerciseAgentDirectories(
     const dialog = await openAgentLauncher(page)
     await dialog.getByTestId('launcher-model-picker-trigger').click()
     await page.getByTestId(`agent-provider-option-${provider}`).click()
-    const addFolder = dialog.getByRole('button', { name: 'Add folder' })
+    const addFolder = dialog.getByRole('button', { name: 'Add Folder' })
     if (!await addFolder.isVisible())
       await dialog.getByTestId('primary-directory').click()
     await expect(addFolder).toBeDisabled()

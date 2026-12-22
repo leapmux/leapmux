@@ -104,16 +104,16 @@ test('keeps child completions quiet and removes only the selected worktree on ca
   await page.keyboard.press(process.platform === 'darwin'
     ? 'Meta+w'
     : 'Control+w')
-  const dialog = page.getByRole('dialog', { name: 'Close tabs' })
+  const dialog = page.getByRole('dialog', { name: 'Close Tabs' })
   await expect(dialog).toBeVisible()
   await expect(dialog.getByRole('region', { name: 'Activity for Child agent' })).toBeVisible()
   await expect(dialog.getByText('Debug shell', { exact: true })).toBeVisible()
   const debugGroup = dialog.getByRole('group', { name: 'debug-branch' })
-  await expect(debugGroup.getByRole('radio', { name: 'Keep worktree' })).toHaveAttribute('aria-checked', 'true')
-  await expect(debugGroup.getByRole('radio', { name: 'Force delete' })).toBeEnabled()
+  await expect(debugGroup.getByRole('radio', { name: 'Keep Worktree' })).toHaveAttribute('aria-checked', 'true')
+  await expect(debugGroup.getByRole('radio', { name: 'Force Delete' })).toBeEnabled()
   const checkout = dialog.getByRole('group', { name: 'child-branch' })
   await checkout.getByRole('radio', { name: 'Delete Worktree' }).click()
-  await expect(checkout.getByText('Deleting the worktree also deletes its branch. Commits that no other branch or remote holds are lost.')).toBeVisible()
+  await expect(checkout.getByText('Deleting the worktree also deletes its branch.', { exact: true })).toBeVisible()
   await dialog.getByRole('button', { name: 'Close 3 Tabs and Delete 1 Worktree' }).click()
   await dialog.getByRole('button', { name: 'Confirm Close 3 Tabs and Delete 1 Worktree' }).click()
   await expect(tabById(page, parent.id)).toHaveCount(0)
@@ -168,7 +168,7 @@ test('removes one selected checkout and keeps the linked checkout used by a late
   await page.keyboard.press(process.platform === 'darwin'
     ? 'Meta+w'
     : 'Control+w')
-  const dialog = page.getByRole('dialog', { name: 'Close tabs' })
+  const dialog = page.getByRole('dialog', { name: 'Close Tabs' })
   const workingRow = dialog.getByRole('group', { name: 'mixed-working' })
   const linkedRow = dialog.getByRole('group', { name: 'mixed-linked' })
   await expect(dialog.getByRole('list').getByText('README.md', { exact: true })).toHaveCount(1)
@@ -273,7 +273,7 @@ test('keeps the checkout with unconfirmed File cleanup and removes an independen
   await page.keyboard.press(process.platform === 'darwin'
     ? 'Meta+w'
     : 'Control+w')
-  const dialog = page.getByRole('dialog', { name: 'Close tabs' })
+  const dialog = page.getByRole('dialog', { name: 'Close Tabs' })
   for (const name of ['proof-linked', 'proof-independent']) {
     await dialog.getByRole('group', { name }).getByRole('radio', { name: 'Delete Worktree' }).click()
   }
@@ -335,7 +335,7 @@ test('requires another worktree confirmation when a new independent tab uses the
   await openWorkspace(page, workspaceId)
   const branch = branchGroupRow(workspaceChildren(page, workspaceId)).filter({ hasText: 'review-refresh' })
   await clickBranchMenuItem(page, branch, 'Delete Worktree…')
-  const dialog = page.getByRole('dialog', { name: 'Delete worktree', exact: true })
+  const dialog = page.getByRole('dialog', { name: 'Delete Worktree', exact: true })
   const deleteButton = dialog.getByRole('button', { name: 'Delete Worktree' })
   const confirm = dialog.getByRole('button', { name: 'Confirm?' })
   await expect(dialog.getByText('1 terminal will be stopped.')).toBeVisible()
@@ -398,7 +398,7 @@ test('states an unverified file checkout once and closes without removing a chec
   await page.keyboard.press(process.platform === 'darwin'
     ? 'Meta+w'
     : 'Control+w')
-  const dialog = page.getByRole('dialog', { name: 'Close tabs' })
+  const dialog = page.getByRole('dialog', { name: 'Close Tabs' })
   const workingRow = dialog.getByRole('group', { name: 'unverified-working' })
   const fileRow = dialog.getByRole('group', { name: 'main' })
   const reason = 'The Git index hides tracked files (skip-worktree or assume-unchanged)'
@@ -409,7 +409,7 @@ test('states an unverified file checkout once and closes without removing a chec
   // choice of the other checkout intact.
   await workingRow.getByRole('radio', { name: 'Delete Worktree' }).click()
   await expect(dialog.getByRole('button', { name: 'Close 2 Tabs and Delete 1 Worktree' })).toBeVisible()
-  await workingRow.getByRole('radio', { name: 'Keep worktree' }).click()
+  await workingRow.getByRole('radio', { name: 'Keep Worktree' }).click()
 
   await dialog.getByRole('button', { name: 'Close 2 Tabs' }).click()
   await expect(dialog).toBeHidden()
@@ -545,7 +545,7 @@ for (const kind of [
       ? page.getByTestId('floating-window-close')
       : page.getByTestId('close-grid')
     await chrome.click()
-    const review = page.getByRole('dialog', { name: 'Close tabs' })
+    const review = page.getByRole('dialog', { name: 'Close Tabs' })
     await expect(review.getByRole('region', { name: 'Activity for Outside busy child' })).toBeVisible()
 
     if (kind === 'floating window') {

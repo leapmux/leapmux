@@ -3,6 +3,7 @@ import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import type {
   TabArtifactViewMode,
   TabDisplayMode,
+  TabFileDiffBase,
   TabFileViewMode,
 } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { createMemo } from 'solid-js'
@@ -40,7 +41,7 @@ export interface RenderedTab {
   readonly position: string
   readonly displayMode?: TabDisplayMode | undefined
   readonly fileViewMode?: TabFileViewMode | undefined
-  readonly fileDiffBase?: string | undefined
+  readonly fileDiffBase?: TabFileDiffBase | undefined
   readonly artifactViewMode?: TabArtifactViewMode | undefined
   readonly parentTabId?: string | undefined
   readonly parentRev: bigint

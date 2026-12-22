@@ -110,7 +110,7 @@ export const AccountProfile: Component = () => {
     <div class="vstack gap-4">
       <UsernameField value={username} onInput={setUsername} labelClass={styles.fieldLabel} />
       <label class={styles.fieldLabel}>
-        Display Name
+        Display name
         <input type="text" value={displayName()} onInput={e => setDisplayName(e.currentTarget.value)} />
       </label>
       <Show when={displayNameError()}>
@@ -120,7 +120,7 @@ export const AccountProfile: Component = () => {
       <div class={actionsFooter}>
         <button type="button" onClick={() => void save()} disabled={action.running() || !dirty() || !!displayNameError()}>
           {action.running()
-            ? 'Saving...'
+            ? 'Saving…'
             : 'Save Profile'}
         </button>
       </div>

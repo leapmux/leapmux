@@ -83,12 +83,12 @@ export function formatEffectiveValue(control: SettingControl, value: unknown): s
 /**
  * One setting: label, help, control, and the status area (Overridden on this
  * device + reset for overridden dual rows, Customized + reset for customized
- * rows, a Requires Restart badge for restart-class descriptors, the inline
+ * rows, a Requires restart badge for restart-class descriptors, the inline
  * error, and the "currently in effect" note when the hub enforces something
  * other than the configured value).
  *
- * Dual rows carry the scope chip — a radio menu between "Use account default"
- * and "Override on this device"; single-tier rows render the plain
+ * Dual rows carry the scope chip — a radio menu between "Use Account Default"
+ * and "Override on This Device"; single-tier rows render the plain
  * "This device" / "Account" note instead.
  */
 export const SettingRow: Component<SettingRowProps> = (props) => {
@@ -333,7 +333,7 @@ export const SettingRow: Component<SettingRowProps> = (props) => {
       const overridden = () => props.binding.overridden?.() === true
       return (
         <DropdownMenu
-          aria-label={`${d().label} scope`}
+          aria-label={`${d().label} Scope`}
           trigger={triggerProps => (
             <button
               {...triggerProps}
@@ -351,7 +351,7 @@ export const SettingRow: Component<SettingRowProps> = (props) => {
         >
           <DropdownMenuCheckableItem
             kind="radio"
-            label="Use account default"
+            label="Use Account Default"
             checked={!overridden()}
             onSelect={() => {
               props.binding.clearOverride?.()
@@ -359,7 +359,7 @@ export const SettingRow: Component<SettingRowProps> = (props) => {
           />
           <DropdownMenuCheckableItem
             kind="radio"
-            label="Override on this device"
+            label="Override on This Device"
             checked={overridden()}
             onSelect={() => {
               props.binding.beginOverride?.()
@@ -407,7 +407,7 @@ export const SettingRow: Component<SettingRowProps> = (props) => {
       {control()}
       <div class={styles.statusRow}>
         <Show when={d().restart}>
-          <span class="badge" data-variant="warning">Requires Restart</span>
+          <span class="badge" data-variant="warning">Requires restart</span>
         </Show>
         <Show when={d().scope === 'dual' && props.binding.overridden?.()}>
           <span>Overridden on this device</span>

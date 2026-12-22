@@ -842,7 +842,7 @@ describe('BackgroundTaskList clipping', () => {
     expect(secondary.textContent).toBe('Interrupted')
     const tip = hover(secondary)
     expect(tip).toContain('Interrupted')
-    expect(tip).toContain('stopped by a worker restart')
+    expect(tip).toContain('stopped by a restart of the Worker')
   })
 
   // Preserve the complete clipped label when its tooltip also carries an explanation.
@@ -856,7 +856,7 @@ describe('BackgroundTaskList clipping', () => {
     stubClipped(secondary)
     const tip = hover(secondary)
     expect(tip).toContain('Interrupted')
-    expect(tip).toContain('stopped by a worker restart')
+    expect(tip).toContain('stopped by a restart of the Worker')
   })
 
   // A final status without an explanation still exposes its complete clipped label.
@@ -889,7 +889,7 @@ describe('BackgroundTaskList load failure', () => {
 
   it('says the load failed instead of saying there are none', () => {
     const { container, queryByTestId } = renderFailed([])
-    expect(rowsText(container)).toContain('Could not load background tasks')
+    expect(rowsText(container)).toContain('Could not load the background tasks')
     expect(rowsText(container)).not.toContain('No background tasks')
     expect(queryByTestId('bg-task-load-failed')).not.toBeNull()
     expect(queryByTestId('bg-task-empty')).toBeNull()
@@ -914,7 +914,7 @@ describe('BackgroundTaskList load failure', () => {
   it('overrides the per-kind empty message on every tab when it has no rows', () => {
     const { container, getByTestId } = renderFailed([])
     fireEvent.click(getByTestId('bg-task-filter-shell'))
-    expect(rowsText(container)).toContain('Could not load background tasks')
+    expect(rowsText(container)).toContain('Could not load the background tasks')
   })
 
   /**
@@ -929,7 +929,7 @@ describe('BackgroundTaskList load failure', () => {
     fireEvent.click(getByTestId('bg-task-filter-shell'))
 
     expect(rowsText(container)).toContain('No shell commands')
-    expect(rowsText(container)).not.toContain('Could not load background tasks')
+    expect(rowsText(container)).not.toContain('Could not load the background tasks')
     expect(queryByTestId('bg-task-empty')).not.toBeNull()
     expect(queryByTestId('bg-task-load-failed')).toBeNull()
   })

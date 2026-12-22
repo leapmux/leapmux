@@ -52,6 +52,7 @@ type recordingDispatcher struct {
 	interrupted      []string
 	interruptFail    error
 	preemption       bool
+	compacting       bool
 	prepareContextFn func(DispatchItem) error
 }
 
@@ -342,6 +343,18 @@ func (d *recordingDispatcher) CaptureInterrupt(agentID string) func() error {
 }
 
 func (d *recordingDispatcher) SupportsPreemption(string) bool { return d.preemption }
+
+func (d *recordingDispatcher) CompactionRuns(string) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.compacting
+}
+
+func (d *recordingDispatcher) setCompacting(compacting bool) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.compacting = compacting
+}
 
 func (d *recordingDispatcher) interrupts() []string {
 	d.mu.Lock()
@@ -2777,7 +2790,7 @@ func TestManagerAdvanceRespectsAwaitingEchoHeadAndPlannedRestart(t *testing.T) {
 		assert.Equal(t, leapmuxv1.AgentInputState_AGENT_INPUT_STATE_AWAITING_ECHO, snapshot.Items[0].State)
 	})
 
-	t.Run("resumes paused queue without preempting while an earlier item awaits echo", func(t *testing.T) {
+	t.Run("resumes paused queue and preempts although an earlier steer awaits its echo", func(t *testing.T) {
 		t.Parallel()
 		f := newEchoQueueFixture(t, true)
 		f.enqueue(t, "e0")
@@ -2795,10 +2808,9 @@ func TestManagerAdvanceRespectsAwaitingEchoHeadAndPlannedRestart(t *testing.T) {
 		snapshot, err := f.manager.Advance(t.Context(), "agent-1", nil)
 		require.NoError(t, err)
 		assert.False(t, snapshot.Paused)
-		assert.Empty(t, f.dispatcher.interrupts(), "preempt must not cancel the turn while an earlier steer awaits echo")
-		require.Len(t, snapshot.Items, 2)
-		assert.Equal(t, "e0", snapshot.Items[0].ID)
-		assert.Equal(t, "h1", snapshot.Items[1].ID)
+		assert.Equal(t, []string{"agent-1"}, f.dispatcher.interrupts())
+		assert.Equal(t, []string{"e0", "h1"}, itemIDs(snapshot), "a row that the agent already holds keeps its place")
+		assert.Equal(t, "h1", snapshot.BypassBackgroundWorkInputID)
 	})
 
 	t.Run("steers the queued head behind an awaiting-echo row and resumes", func(t *testing.T) {
@@ -3345,7 +3357,7 @@ func TestManagerRecoverStateRunsBeforeRecoverAtomically(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
 
-	t.Run("publishes post-sweep snapshot with INTERRUPTED pause and ActiveBackgroundWork false", func(t *testing.T) {
+	t.Run("publishes post-sweep snapshot with WORKER_RESTARTED pause and ActiveBackgroundWork false", func(t *testing.T) {
 		t.Parallel()
 		database, store := newStoreFixture(t)
 		insertBackgroundTaskRow(t, database, "agent-1", "task-1", 1,
@@ -3371,7 +3383,7 @@ func TestManagerRecoverStateRunsBeforeRecoverAtomically(t *testing.T) {
 		observer.mu.Unlock()
 		require.Len(t, snapshots, 1)
 		assert.True(t, snapshots[0].Paused)
-		assert.Equal(t, leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_INTERRUPTED, snapshots[0].PauseReason)
+		assert.Equal(t, leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_WORKER_RESTARTED, snapshots[0].PauseReason)
 		assert.False(t, snapshots[0].ActiveBackgroundWork)
 	})
 

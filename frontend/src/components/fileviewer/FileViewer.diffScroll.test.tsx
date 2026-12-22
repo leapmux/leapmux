@@ -424,12 +424,12 @@ describe('FileViewer diff mode', () => {
     await waitFor(() => expect(readGitFileImpl).toHaveBeenCalledTimes(2))
     await settleWorkerReplies()
 
-    expect(screen.getByText('Loading...')).toBeInTheDocument()
+    expect(screen.getByText('Loading…')).toBeInTheDocument()
     expect(scrolledTo).toEqual([])
 
     await hold.release()
     await waitFor(() => {
-      expect(screen.queryByText('Loading...')).not.toBeInTheDocument()
+      expect(screen.queryByText('Loading…')).not.toBeInTheDocument()
       expect(queryDiffChangeElements(scroller).length).toBeGreaterThan(0)
     })
     await new Promise(resolve => requestAnimationFrame(resolve))
@@ -488,7 +488,7 @@ describe('FileViewer diff mode', () => {
     await waitFor(() => {
       expect(diffTypeOf(scroller)).toBe('split')
     })
-    expect(screen.queryByText('Loading...')).not.toBeInTheDocument()
+    expect(screen.queryByText('Loading…')).not.toBeInTheDocument()
     expect(scroller.querySelectorAll('[data-file-diff]')).toHaveLength(1)
     await new Promise(resolve => requestAnimationFrame(resolve))
     // The split layout has no saved position, so the viewer scrolls to its first change.
@@ -575,7 +575,7 @@ describe('FileViewer diff mode', () => {
     await waitFor(() => {
       expect(diffTypeOf(scroller)).toBe('split')
     })
-    expect(screen.queryByText('Loading...')).not.toBeInTheDocument()
+    expect(screen.queryByText('Loading…')).not.toBeInTheDocument()
     await new Promise(resolve => requestAnimationFrame(resolve))
     expect(scrolledTo).toHaveLength(1)
 
@@ -587,7 +587,7 @@ describe('FileViewer diff mode', () => {
     await new Promise(resolve => requestAnimationFrame(resolve))
 
     expect(scrolledTo).toEqual([])
-    expect(screen.queryByText('Loading...')).not.toBeInTheDocument()
+    expect(screen.queryByText('Loading…')).not.toBeInTheDocument()
     expect({
       file: vi.mocked(workerFile.readFile).mock.calls.length,
       git: readGitFileImpl.mock.calls.length,

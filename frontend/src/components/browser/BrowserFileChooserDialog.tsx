@@ -298,7 +298,7 @@ export const BrowserFileChooserDialog: Component<BrowserFileChooserDialogProps> 
     <Dialog
       title={props.chooser.origin
         ? `Upload to ${props.chooser.origin}`
-        : 'Upload to the page'}
+        : 'Upload to the Page'}
       busy={busy()}
       data-testid="browser-file-chooser"
       onClose={() => {

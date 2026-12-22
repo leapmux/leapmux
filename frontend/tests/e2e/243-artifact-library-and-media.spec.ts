@@ -202,7 +202,7 @@ test('publishes SVG, PDF, and raster artifacts via low-ceremony CLI and renders 
   await expect(rasterInline.getByRole('button', { name: '100%' })).toBeVisible()
   await rasterInline.getByRole('button', { name: '100%' }).click()
   await expect(rasterLabel).toHaveText('100%')
-  await rasterInline.getByRole('button', { name: 'Zoom in' }).click()
+  await rasterInline.getByRole('button', { name: 'Zoom In' }).click()
   await expect(rasterLabel).toHaveText('125%')
   await rasterInline.getByRole('button', { name: 'Fit' }).click()
   await expect(rasterLabel).toHaveText(rasterInitialFit)
@@ -243,7 +243,7 @@ test('publishes SVG, PDF, and raster artifacts via low-ceremony CLI and renders 
   expect(inlineSvgBox!.height).toBeGreaterThan(40)
   await svgInline.getByRole('button', { name: '100%' }).click()
   await expect(svgLabel).toHaveText('100%')
-  await svgInline.getByRole('button', { name: 'Zoom in' }).click()
+  await svgInline.getByRole('button', { name: 'Zoom In' }).click()
   await expect(svgLabel).toHaveText('125%')
   await svgInline.getByRole('button', { name: 'Fit' }).click()
   await expect(svgLabel).toHaveText(svgInitialFit)
@@ -471,7 +471,7 @@ test.describe('Library metadata', () => {
         ] as const) {
           await tabById(page, tabId).click()
           await visibleOnly(page.getByTestId('file-save-artifact-trigger')).click()
-          await page.getByRole('menuitem', { name: 'Save as new artifact' }).click()
+          await page.getByRole('menuitem', { name: 'Save as New Artifact' }).click()
           await expect(artifactViewer(page, file)).toBeVisible()
         }
         const sidebar = visibleOnly(page.getByTestId('artifacts-sidebar-section'))
@@ -520,7 +520,7 @@ test.describe('Library metadata', () => {
   })
 })
 
-test('manages artifacts via Right Sidebar, Expand to tab, soft-hide, Undo restore, and the CLI', async ({ page, authenticatedWorkspace, leapmuxServer, modelScript }) => {
+test('manages artifacts via Right Sidebar, Expand to Tab, soft-hide, Undo restore, and the CLI', async ({ page, authenticatedWorkspace, leapmuxServer, modelScript }) => {
   void authenticatedWorkspace
 
   // Artifacts sidebar section stays hidden until this workspace has an artifact.
@@ -574,7 +574,7 @@ test('manages artifacts via Right Sidebar, Expand to tab, soft-hide, Undo restor
   await expect(viewersPlace).toBeVisible()
   await expect(viewersPlace).toContainText('Viewers')
 
-  // Opening an artifact from Right Sidebar marks it Open + active and exposes Locate active artifact.
+  // Opening an artifact from Right Sidebar marks it Open + active and exposes Locate Active Artifact.
   await sidebarSection.getByRole('button', { name: /^Sidebar Notes/u }).click()
   const notesRow = sidebarSection.locator('[data-artifact-sidebar-row][data-active="true"]')
   await expect(notesRow).toContainText('Sidebar Notes')
@@ -747,7 +747,7 @@ test('manages artifacts via Right Sidebar, Expand to tab, soft-hide, Undo restor
   expect(reducedAnimation).toBe('none')
 })
 
-test('promotes files from FileViewer as v1, v2, and Add as version…, and exports standalone HTML from Source tab', async ({ page, authenticatedWorkspace, modelScript }) => {
+test('promotes files from FileViewer as v1, v2, and Add as Version…, and exports standalone HTML from Source tab', async ({ page, authenticatedWorkspace, modelScript }) => {
   const dir = authenticatedWorkspace.workingDir
   if (!dir)
     throw new Error('The artifact library test needs its own working directory.')
@@ -757,12 +757,12 @@ test('promotes files from FileViewer as v1, v2, and Add as version…, and expor
   })
   const bubble = assistantBubbles(page).filter({ hasText: 'Open' }).first()
 
-  // 1. Open notes.md in FileViewer and click Save as artifact -> Save as new artifact.
+  // 1. Open notes.md in FileViewer and click Save as Artifact -> Save as New Artifact.
   await bubble.locator('[data-local-link="./notes.md"]').click()
   const saveTrigger = visibleOnly(page.getByTestId('file-save-artifact-trigger'))
   await expect(saveTrigger).toBeEnabled()
   await saveTrigger.click()
-  await page.getByRole('menuitem', { name: 'Save as new artifact' }).click()
+  await page.getByRole('menuitem', { name: 'Save as New Artifact' }).click()
 
   const viewerV1 = artifactViewer(page, 'notes.md')
   await expect(viewerV1.getByRole('heading', { name: 'notes.md', exact: true })).toBeVisible()
@@ -780,18 +780,18 @@ test('promotes files from FileViewer as v1, v2, and Add as version…, and expor
   const viewerV2 = artifactViewer(page, 'notes.md')
   await expect(viewerV2).toContainText('Second revision from FileViewer.')
 
-  // 3. Open second.md and use Add as version… via library-backed ArtifactRevisionPicker to append v3.
+  // 3. Open second.md and use Add as Version… via library-backed ArtifactRevisionPicker to append v3.
   await agentTabs(page).first().click()
   await bubble.locator('[data-local-link="./second.md"]').click()
   const secondTrigger = visibleOnly(page.getByTestId('file-save-artifact-trigger'))
   await expect(secondTrigger).toBeEnabled()
   await secondTrigger.click()
-  await page.getByRole('menuitem', { name: 'Add as version…' }).click()
+  await page.getByRole('menuitem', { name: 'Add as Version…' }).click()
 
-  const picker = page.getByRole('dialog', { name: 'Save as revision' })
-  await picker.getByRole('button', { name: 'Choose a base revision' }).click()
+  const picker = page.getByRole('dialog', { name: 'Save as Version' })
+  await picker.getByRole('button', { name: 'Choose a base version' }).click()
   await picker.getByRole('menuitemradio', { name: /notes\.md v2/u }).click()
-  await picker.getByRole('button', { name: 'Save Revision', exact: true }).click()
+  await picker.getByRole('button', { name: 'Save Version', exact: true }).click()
 
   // Adding a revision from second.md onto "notes.md" preserves the family title.
   const viewerV3 = artifactViewer(page, 'notes.md')
@@ -874,7 +874,7 @@ for (const kind of ['png', 'pdf', 'md', 'html']) {
       const viewer = artifactViewer(reader, title)
       const version = viewer.getByTestId('artifact-version-trigger')
       await expect(version).toHaveText('Version 1')
-      const openRevision = (n: number) => viewer.getByRole('button', { name: `View Revision ${n}` })
+      const openRevision = (n: number) => viewer.getByRole('button', { name: `View Version ${n}` })
       if (kind === 'png') {
         await publish(2)
         await viewer.getByRole('radio', { name: 'Compare' }).click()
@@ -903,8 +903,8 @@ for (const kind of ['png', 'pdf', 'md', 'html']) {
           }
         }
         await checkPair(1)
-        await compare.getByRole('button', { name: 'Actual size (100%)' }).click()
-        await compare.getByRole('button', { name: 'Zoom in' }).click()
+        await compare.getByRole('button', { name: 'Actual Size (100%)' }).click()
+        await compare.getByRole('button', { name: 'Zoom In' }).click()
         const surface = compare.locator('[data-panzoom-surface]')
         const matrix = () => surface.evaluate((el) => {
           const m = new DOMMatrixReadOnly(getComputedStyle(el).transform)
@@ -957,7 +957,7 @@ for (const kind of ['png', 'pdf', 'md', 'html']) {
           await expect(viewer.getByTestId('pdf-page-indicator')).toContainText(n === 3
             ? '1 / 1'
             : '2 / 2')
-          await expect(viewer.getByRole('button', { name: 'Reset zoom' })).toContainText('125%')
+          await expect(viewer.getByRole('button', { name: 'Reset Zoom' })).toContainText('125%')
           await expect.poll(() => body.locator('canvas').evaluate((canvas: HTMLCanvasElement) =>
             Array.from(canvas.getContext('2d')!.getImageData(Math.floor(canvas.width / 2), Math.floor(canvas.height / 2), 1, 1).data),
           )).toEqual(REVISION_COLORS[n - 1])
@@ -971,8 +971,8 @@ for (const kind of ['png', 'pdf', 'md', 'html']) {
       }
       if (kind === 'pdf') {
         await viewer.getByRole('button', { name: 'Next Page' }).click()
-        await viewer.getByRole('button', { name: 'Reset zoom' }).click()
-        await viewer.getByRole('button', { name: 'Zoom in' }).click()
+        await viewer.getByRole('button', { name: 'Reset Zoom' }).click()
+        await viewer.getByRole('button', { name: 'Zoom In' }).click()
       }
       await ready(1)
       const scroll = async (set: boolean) => {
@@ -1087,7 +1087,7 @@ for (const mobile of [false, true]) {
           ]) as { id: string }
           await tabById(page, id).click()
           await visibleOnly(page.getByTestId('file-save-artifact-trigger')).click()
-          await page.getByRole('menuitem', { name: 'Save as new artifact' }).click()
+          await page.getByRole('menuitem', { name: 'Save as New Artifact' }).click()
           await expect(artifactViewer(page, name)).toBeVisible()
         }
         await writeFile(join(agentWorkingDir, 'catalog.mjs'), `
@@ -1234,7 +1234,7 @@ for (const mobile of [false, true]) {
           await check(key)
           if (!mobile)
             await expect(anchor.getByRole('checkbox')).toBeFocused()
-          const refresh = library.getByRole('button', { name: 'Refresh artifacts' })
+          const refresh = library.getByRole('button', { name: 'Refresh Artifacts' })
           await refresh.click()
           await expect(refresh).toBeEnabled()
           await check(key)

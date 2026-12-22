@@ -22,7 +22,7 @@ for (const temporarilyUnavailable of [false, true]) {
     await reply.getByRole('button', { name: 'Turn into Artifact' }).click()
     const viewer = visibleOnly(page.getByRole('region', { name: 'CSV table' }))
     await expect(viewer.getByRole('cell', { name: '0006' })).toBeVisible()
-    const link = new URL(await captureClipboardText(page, () => viewer.getByRole('button', { name: 'Copy revision link' }).click()))
+    const link = new URL(await captureClipboardText(page, () => viewer.getByRole('button', { name: 'Copy Version Link' }).click()))
     expect(link.origin).toBe(new URL(leapmuxServer.hubUrl).origin)
     expect(link.search).toBe('')
     expect(link.hash).toMatch(/^#artifact=[\w-]+$/u)
@@ -55,11 +55,11 @@ for (const temporarilyUnavailable of [false, true]) {
     })
     const replacement = assistantBubbles(page).filter({ hasText: 'Updated queue results' })
     await replacement.getByRole('button', { name: 'Add as Version…' }).click()
-    const picker = page.getByRole('dialog', { name: 'Save as revision' })
-    await picker.getByRole('button', { name: 'Choose a base revision' }).click()
+    const picker = page.getByRole('dialog', { name: 'Save as Version' })
+    await picker.getByRole('button', { name: 'Choose a base version' }).click()
     await csvBaseRevisionOption(picker, revisionId).click()
-    await picker.getByRole('button', { name: 'Save Revision', exact: true }).click()
-    await replacement.getByRole('button', { name: 'Open Saved Revision 2' }).click()
+    await picker.getByRole('button', { name: 'Save Version', exact: true }).click()
+    await replacement.getByRole('button', { name: 'Open Saved Version 2' }).click()
     await expect(viewer.getByRole('cell', { name: '0199' })).toBeVisible()
     await expect(viewer).not.toHaveAttribute('data-artifact-revision', revisionId)
 
@@ -202,7 +202,7 @@ test('waits for refreshed workspace authority before opening a link queued durin
       ])
       await openWorkspace(page, destination)
       await tabById(page, viewerId).click()
-      const link = new URL(await captureClipboardText(page, () => viewer.getByRole('button', { name: 'Copy revision link' }).click()))
+      const link = new URL(await captureClipboardText(page, () => viewer.getByRole('button', { name: 'Copy Version Link' }).click()))
       await second.evaluate((hash) => {
         window.location.hash = hash
       }, link.hash)
@@ -236,7 +236,7 @@ test('reveals the exact pinned viewer from another workspace after archive witho
   const selected = selectedTabRow(page, 'CSV table')
   const viewerId = (await selected.getAttribute('data-tab-id'))!
   expect(viewerId).toBeTruthy()
-  const link = new URL(await captureClipboardText(page, () => viewer.getByRole('button', { name: 'Copy revision link' }).click()))
+  const link = new URL(await captureClipboardText(page, () => viewer.getByRole('button', { name: 'Copy Version Link' }).click()))
   await archiveWorkspaceViaUI(page, workspaceId)
   await openWorkspace(page, otherWorkspace)
   await expect(viewer).toBeHidden()
@@ -292,12 +292,12 @@ test('confirms the exact viewer close when another client already closed it', as
 
     pauseEvents = true
     try {
-      await viewer.getByRole('button', { name: 'Close tab' }).click()
+      await viewer.getByRole('button', { name: 'Close Tab' }).click()
       await expect(tabById(page, viewerId)).toHaveCount(0)
       await expect(staleViewer).toBeVisible()
 
       const confirmed = second.waitForResponse(response => new URL(response.url()).pathname.endsWith('/CloseArtifactViewer'))
-      await staleViewer.getByRole('button', { name: 'Close tab' }).click()
+      await staleViewer.getByRole('button', { name: 'Close Tab' }).click()
       expect((await confirmed).ok()).toBe(true)
     }
     finally {

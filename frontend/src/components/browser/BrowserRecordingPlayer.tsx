@@ -248,7 +248,7 @@ export const BrowserRecordingPlayer: Component<BrowserRecordingPlayerProps> = (p
             <IconButton
               icon={Camera}
               size="md"
-              title={props.archived ? 'Unarchive this workspace to save frames' : 'Save frame as artifact'}
+              title={props.archived ? 'Unarchive this workspace to save frames' : 'Save Frame as Artifact'}
               data-testid="browser-recording-save-frame"
               state={savingFrame()
                 ? IconButtonState.Loading

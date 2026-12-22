@@ -311,7 +311,7 @@ func TestConnectorPublicationCallsCarryImmutableDescriptor(t *testing.T) {
 				Destination: &leapmuxv1.TabPlacement_TileId{TileId: "tile"},
 				Insertion:   leapmuxv1.TabInsertion_TAB_INSERTION_LAST,
 			},
-			Presentation: &leapmuxv1.TabPresentation{FileViewMode: leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_UNIFIED_DIFF.Enum(), FileDiffBase: proto.String("head-vs-working")},
+			Presentation: &leapmuxv1.TabPresentation{FileViewMode: leapmuxv1.TabFileViewMode_TAB_FILE_VIEW_MODE_UNIFIED_DIFF.Enum(), FileDiffBase: leapmuxv1.TabFileDiffBase_TAB_FILE_DIFF_BASE_HEAD_VS_WORKING.Enum()},
 		},
 		TabType:             leapmuxv1.TabType_TAB_TYPE_FILE,
 		InitiatingAuthority: &leapmuxv1.TabPublication_InitiatingWorkerId{InitiatingWorkerId: "origin-worker"},

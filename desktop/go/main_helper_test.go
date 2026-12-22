@@ -4,6 +4,8 @@ import (
 	"net/http"
 	"os"
 	"testing"
+
+	"github.com/leapmux/leapmux/util/accountpaths/accountpathstest"
 )
 
 // runMainEnv makes this test binary run main in place of the tests, so a test
@@ -21,5 +23,5 @@ func TestMain(m *testing.M) {
 	// repeats the two statements.
 	shared := http.DefaultTransport.(*http.Transport)
 	shared.RegisterProtocol("http", shared.Clone())
-	os.Exit(m.Run())
+	os.Exit(accountpathstest.Run(m))
 }

@@ -37,7 +37,7 @@ If your computer already uses this port, type a free one into **Bind port**. **B
 
 To end the tunnel, right-click it, and choose **Delete…**. **Delete All Desktop Tunnels…** in the menu of the machine ends all of them. They also end when you sign out or quit LeapMux Desktop.
 
-The list can hold a tunnel that you did not add. **Open in system browser** in a [browser tab](/docs/workspace/browser/) adds one to show a `localhost` page of another machine. It stays until you delete it.
+The list can hold a tunnel that you did not add. **Open in System Browser** in a [browser tab](/docs/workspace/browser/) adds one to show a `localhost` page of another machine. It stays until you delete it.
 
 ### Reach a whole network with SOCKS5
 

@@ -31,7 +31,7 @@ import { fileURLToPath } from 'node:url'
 import { AgentProvider } from '../src/generated/proto/leapmux/v1/agent_pb'
 import { AppClientType, AppVisibility } from '../src/generated/proto/leapmux/v1/app_pb'
 import { Scope } from '../src/generated/proto/leapmux/v1/scope_pb'
-import { TabFileViewMode, TabInsertion } from '../src/generated/proto/leapmux/v1/tab_creation_pb'
+import { TabFileDiffBase, TabFileViewMode, TabInsertion } from '../src/generated/proto/leapmux/v1/tab_creation_pb'
 import { WorkerTerminalService } from '../src/generated/proto/leapmux/v1/terminal_pb'
 import { accountStorageKey, KEY_KEY_PINS, storageAccountFor } from '../src/lib/browserStorage'
 import { testKeyPinHex } from '../src/test-support/keyPins'
@@ -419,7 +419,7 @@ async function captureMarkdownViewerViews(
   const readmeTab = tile1.locator('[data-testid="tab"]').filter({ hasText: 'README.md' }).first()
   await readmeTab.waitFor({ state: 'visible', timeout: 15_000 })
   await readmeTab.click()
-  const sideBySideBtn = tile1.getByRole('button', { name: 'Side-by-side view' }).first()
+  const sideBySideBtn = tile1.getByRole('button', { name: 'Side-by-Side View' }).first()
   await sideBySideBtn.waitFor({ state: 'visible', timeout: 15_000 })
   await sideBySideBtn.click()
   await waitFor('Markdown side-by-side rendered', async () => {
@@ -479,7 +479,7 @@ async function captureSplitDiffViews(
   const currentTile1Id = await requireTileId(tile1, 'Tile 1 for the Split diff viewer')
   await openFileTabInTile(channel, workerId, wsMain, currentTile1Id, wtRetryJitter, webhookPath, {
     fileViewMode: TabFileViewMode.SPLIT_DIFF,
-    fileDiffBase: 'head-vs-working',
+    fileDiffBase: TabFileDiffBase.HEAD_VS_WORKING,
   })
 
   const webhookTab = tile1.locator('[data-testid="tab"]').filter({ hasText: 'webhook.go' }).first()
@@ -641,7 +641,7 @@ async function captureDialogsAndMenus(
   await page.keyboard.press('Escape')
   await gridPopover.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
 
-  // 4. The menu beside the New tab button.
+  // 4. The menu beside the New Tab button.
   const tabMoreBtn = tile0.locator('[data-testid="tab-more-menu"]:visible, [data-testid="collapsed-new-tab-button"]:visible').first()
   const tabMoreBox = await requireBox(tabMoreBtn, 'tab-more-menu button')
   await tabMoreBtn.click()
@@ -763,7 +763,7 @@ async function captureDialogsAndMenus(
     await snap(page, 'launcher-git-options', theme, draftClip({ locator: gitMenu, name: 'git mode menu' }), recorded)
     await page.keyboard.press('Escape')
     await gitMenu.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
-    await launcher.getByRole('button', { name: 'Add folder' }).click()
+    await launcher.getByRole('button', { name: 'Add Folder' }).click()
     await selectLauncherFolder(launcher, extraDirectory)
     await launcher.getByRole('button', { name: 'Make Primary' }).waitFor({ state: 'visible' })
     await snap(page, 'agent-directories', theme, draftClip(), recorded)
@@ -819,7 +819,7 @@ async function captureDialogsAndMenus(
   try {
     const webhookLeaf = wsChildren.locator('[data-testid="tab-tree-leaf"]:visible').filter({ hasText: 'Webhook HMAC' }).first()
     await clickHoveredAction(webhookLeaf, webhookLeaf.locator('[data-testid="workspace-tab-close"]'))
-    const closeLastDialog = page.getByRole('dialog', { name: 'Close last tab' })
+    const closeLastDialog = page.getByRole('dialog', { name: 'Close Last Tab' })
     await closeLastDialog.waitFor({ state: 'visible', timeout: 10_000 })
     const keepPin = closeLastDialog.getByRole('checkbox', { name: 'Pin checkout in this workspace' })
     await keepPin.waitFor({ state: 'visible' })
@@ -838,7 +838,7 @@ async function captureDialogsAndMenus(
 
   // 11. Register worker dialog (deterministic hub URL + registration key).
   await page.locator('[data-testid="sidebar-register-worker"]:visible').first().click()
-  const regDialog = page.getByRole('dialog', { name: 'Register worker' })
+  const regDialog = page.getByRole('dialog', { name: 'Register Worker' })
   await regDialog.waitFor({ state: 'visible', timeout: 10_000 })
   await regDialog.getByTestId('registration-command').waitFor({ state: 'visible', timeout: 10_000 })
   await page.waitForTimeout(200)
@@ -895,7 +895,7 @@ async function capturePreferences(page: Page, theme: 'light' | 'dark', recorded:
   await page.waitForTimeout(200)
   await snap(page, 'preferences-keyboard-shortcuts', theme, prefsClip, recorded)
 
-  // 12f. Administration -> Network access (trusted reverse proxies).
+  // 12f. Administration -> Network Access (trusted reverse proxies).
   await prefsDialog.getByTestId('preferences-nav-admin-network').click()
   await page.waitForTimeout(250)
   await snap(page, 'preferences-admin', theme, prefsClip, recorded)
@@ -936,7 +936,7 @@ async function captureInputQueueAndQuestionViews(
   const claudeTabAfterCollapse = await prepareActiveInputQueue(page)
   const queueRoot = page.locator('[data-testid="agent-input-queue"]:visible').first()
 
-  // Open the Schedule send popover, enter tomorrow 09:00, capture it in both
+  // Open the Schedule Send popover, enter tomorrow 09:00, capture it in both
   // themes, then apply and queue a scheduled message.
   const scheduleTrigger = page.locator('[data-testid="schedule-send-trigger"]:visible').first()
   await scheduleTrigger.click()
@@ -989,7 +989,7 @@ async function captureInputQueueAndQuestionViews(
   await waitForTheme(page, 'light')
 
   // Open a second Claude tab in wtRetryJitter first so Retry jitter is NOT the
-  // last tab on the linked worktree (which would trigger Close last tab instead
+  // last tab on the linked worktree (which would trigger Close Last Tab instead
   // of BusyTabCloseDialog).
   const goalsAgentId = await openAgentViaAPI(
     server,
@@ -1322,7 +1322,7 @@ async function captureSecurityAndLauncherViews(
         const win = window as unknown as { __leapmux_disconnectDesktop?: () => void }
         win.__leapmux_disconnectDesktop?.()
       })
-      await launcherPage.getByText('Choose how you\'d like to connect').waitFor({ state: 'visible', timeout: 10_000 })
+      await launcherPage.getByText('Choose how to use LeapMux').waitFor({ state: 'visible', timeout: 10_000 })
       await waitFor('launcher view faded in', async () => {
         const opacity = await launcherPage.locator('h1').first().evaluate(el => Number.parseFloat(getComputedStyle(el.closest('div')?.parentElement ?? el).opacity || '1'))
         return opacity > 0.95
@@ -1395,7 +1395,7 @@ async function captureSshHostViews(
     await keyDialog.locator('[data-testid="ssh-host-key-trust"]').click()
     await sshDialog.locator('[data-testid="ssh-host-test-result"]').waitFor({ state: 'visible', timeout: 20_000 })
     await waitForTheme(p, 'light')
-    const sshDialogClip = padClip(await requireBox(sshDialog, 'Connect SSH host dialog'), 40, 32)
+    const sshDialogClip = padClip(await requireBox(sshDialog, 'Connect SSH Host dialog'), 40, 32)
     await snap(p, 'ssh-host-dialog', 'light', sshDialogClip, recorded)
     await waitForTheme(p, 'dark')
     await snap(p, 'ssh-host-dialog', 'dark', sshDialogClip, recorded)
@@ -1426,8 +1426,8 @@ async function captureSshHostViews(
     const verifyKeyBtn = p.getByRole('button', { name: 'Verify Key' }).first()
     await verifyKeyBtn.waitFor({ state: 'visible', timeout: 15_000 })
 
-    // 3. Workers sidebar showing Local, outbound gpu-devbox, connected ml-train (SSH), and staging-box (Verify key).
-    // Collapse workspace sections above Workers so all rows and the Verify key button fit without vertical clipping.
+    // 3. Workers sidebar showing Local, outbound gpu-devbox, connected ml-train (SSH), and staging-box (Verify Key).
+    // Collapse workspace sections above Workers so all rows and the Verify Key button fit without vertical clipping.
     for (const sectionId of ['section-header-workspaces_in_progress', 'section-header-workspaces_archived']) {
       const section = p.locator(`[data-testid="${sectionId}"]:visible`).first()
       if (!await section.isVisible() || await section.evaluate(el => el.hasAttribute('data-closed')))
@@ -1449,7 +1449,7 @@ async function captureSshHostViews(
       height: bottomEdge - headerBox.y + 20,
     }, VIEWPORT)
     if (bottomEdge > sidebarClip.y + sidebarClip.height)
-      throw new Error('The Workers screenshot cuts off the Verify key button.')
+      throw new Error('The Workers screenshot cuts off the Verify Key button.')
     await snap(p, 'workers-sidebar-ssh', 'light', sidebarClip, recorded)
     await waitForTheme(p, 'dark')
     await snap(p, 'workers-sidebar-ssh', 'dark', sidebarClip, recorded)
@@ -2204,7 +2204,7 @@ async function main(runDir: string): Promise<void> {
       await archivedRow.waitFor({ state: 'visible', timeout: 15_000 })
       await clickHoveredAction(archivedRow, archivedRow.getByTestId('workspace-row-menu-trigger'))
       await archivedRow.getByRole('menuitem', { name: 'Archive', exact: true }).click()
-      const archiveDialog = page.getByRole('dialog', { name: 'Archive workspace' })
+      const archiveDialog = page.getByRole('dialog', { name: 'Archive Workspace' })
       await archiveDialog.waitFor({ state: 'visible', timeout: 10_000 })
       await archiveDialog.getByRole('button', { name: 'Archive', exact: true }).click()
       await archiveDialog.waitFor({ state: 'hidden', timeout: 10_000 })
@@ -2314,7 +2314,7 @@ async function main(runDir: string): Promise<void> {
       const channel = await getTestChannel(state.hubUrl, state.adminToken)
       await openFileTabInTile(channel, state.workerId, wsMain, tile1Id, repos.wtRetryJitter, repos.backoffPath, {
         fileViewMode: TabFileViewMode.UNIFIED_DIFF,
-        fileDiffBase: 'head-vs-working',
+        fileDiffBase: TabFileDiffBase.HEAD_VS_WORKING,
       })
       const diffToolbar = tile1.locator('[data-testid="diff-mode-toolbar"]:visible').first()
       await diffToolbar.waitFor({ state: 'visible', timeout: 20_000 })
@@ -2472,7 +2472,7 @@ async function main(runDir: string): Promise<void> {
       }
 
       if (plan.groups.has('dialogs')) {
-        // The menu beside the New tab button enables "Reopen closed tab" only after a tab closed. The scenes that
+        // The menu beside the New Tab button enables "Reopen Closed Tab" only after a tab closed. The scenes that
         // close one run only when the selection includes them.
         await closeOneFileTab(page, channel, state.workerId, wsMain, repos.wtRetryJitter, repos.readmePath)
         console.log('Capturing light mode dialogs, menus and popovers ...')

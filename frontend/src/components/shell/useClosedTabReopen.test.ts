@@ -12,7 +12,7 @@ import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ArtifactAddressSchema } from '~/generated/proto/leapmux/v1/artifact_pb'
 import { RpcErrorReason } from '~/generated/proto/leapmux/v1/channel_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { PublishedTabSchema, TabArtifactViewMode, TabDisplayMode, TabFileViewMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
+import { PublishedTabSchema, TabArtifactViewMode, TabDisplayMode, TabFileDiffBase, TabFileViewMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import * as storage from '~/lib/browserStorage'
 import { ChannelError } from '~/lib/channelError'
 import { createClosedTabStore } from '~/stores/closedTabs.store'
@@ -547,7 +547,7 @@ describe('useClosedTabReopen', () => {
       fileOpenSource: 'changed',
       presentation: {
         fileViewMode: TabFileViewMode.UNIFIED_DIFF,
-        fileDiffBase: 'head-vs-working',
+        fileDiffBase: TabFileDiffBase.HEAD_VS_WORKING,
         displayMode: TabDisplayMode.SPLIT,
       },
     })

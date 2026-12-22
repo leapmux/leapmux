@@ -54,7 +54,7 @@ Commands that act on this computer only, such as `guide`, `context show`, `daemo
 | `--color string` | when to emit ANSI colors on TTY output (one of: auto, always, never; default: auto) |
 | `--fields string` | comma-separated columns or fields to print |
 | `--format string` | output format (one of: text, json, ndjson, tsv; default: text) |
-| `--hub string` | hub URL (default: the socket of the tab, else $LEAPMUX_HUB, else the saved Hub, else the only stored credential, else a running local Hub) |
+| `--hub string` | Hub URL (default: the socket of the tab, else $LEAPMUX_HUB, else the saved Hub, else the only stored credential, else a running local Hub) |
 | `--json` | print the result as one JSON envelope per line |
 | `--no-header` | omit the header row from table and TSV output |
 | `-q, --quiet` | print only the ids of the result, one per line |

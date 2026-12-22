@@ -188,7 +188,7 @@ export interface PreferencesState {
   setShowComposerStatusBar: (value: boolean) => Promise<void>
   /**
    * Resolved preference for whether the composer's primary send chord also
-   * steers the message into a running turn ("Send and steer"). Default on.
+   * steers the message into a running turn ("Send and Steer"). Default on.
    */
   steerOnSend: () => boolean
   setSteerOnSend: (value: boolean) => Promise<void>

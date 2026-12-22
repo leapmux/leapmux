@@ -534,7 +534,7 @@ describe('createWorkerDialogContext onError', () => {
     await createRoot(async (dispose) => {
       createWorkerDialogContext({ onError })
       await settle()
-      expect(onError).toHaveBeenCalledWith('Failed to load workers')
+      expect(onError).toHaveBeenCalledWith('Failed to load Workers')
       dispose()
     })
   })

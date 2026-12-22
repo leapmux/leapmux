@@ -30,15 +30,24 @@ func writeSetupText(out io.Writer, text string) error {
 }
 
 // promptStartupChoice shows the startup choice. Login startup is the
-// default for a new configuration.
-func promptStartupChoice(ctx context.Context, out io.Writer, in io.Reader) (lifecycle.StartupKind, error) {
+// default for a new configuration. On a machine that cannot start LeapMux at
+// login now, such as a server without a desktop, that default would only fail,
+// so boot startup is the default there and one line says why.
+func promptStartupChoice(ctx context.Context, out io.Writer, in io.Reader, loginAvailable bool) (lifecycle.StartupKind, error) {
+	defaultChoice := lifecycle.StartupLogin
+	question := "Choose [1]: "
+	if !loginAvailable {
+		defaultChoice = lifecycle.StartupBoot
+		question = "Your account has no active desktop session, so choice 1 does not work here now.\n" +
+			"Choose [2]: "
+	}
 	if err := writeSetupText(out, "\nWhen should LeapMux start automatically?\n\n"+
 		"  1. When you log in\n"+
 		"     Runs as your account.\n"+
 		"     Stops after your last applicable login session ends.\n\n"+
 		"  2. When the computer starts\n"+
 		"     Runs as your account even while you are logged out.\n\n"+
-		"Choose [1]: "); err != nil {
+		question); err != nil {
 		return "", err
 	}
 
@@ -52,7 +61,9 @@ func promptStartupChoice(ctx context.Context, out io.Writer, in io.Reader) (life
 		return "", fmt.Errorf("no startup mode chosen; pass --startup=login or --startup=boot with --yes")
 	}
 	switch line {
-	case "", "1":
+	case "":
+		return defaultChoice, nil
+	case "1":
 		return lifecycle.StartupLogin, nil
 	case "2":
 		return lifecycle.StartupBoot, nil

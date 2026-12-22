@@ -25,7 +25,7 @@ import { createAccountAction } from './createAccountAction'
  * password is set. ChangePassword is the one account verb solo does not
  * refuse, so the WRITE needs no branch for it. Two things around the write do:
  * the warning below states what a first password arms on such a hub, and the
- * re-read afterwards moves the snapshot the Network access panel decides on.
+ * re-read afterwards moves the snapshot the Network Access panel decides on.
  */
 export const AccountPassword: Component = () => {
   const auth = useAuth()
@@ -81,7 +81,7 @@ export const AccountPassword: Component = () => {
         // rule.
         //
         // The SNAPSHOT is the solo hub's copy of this same fact, and
-        // Administration → Network access reads it to decide whether it must
+        // Administration → Network Access reads it to decide whether it must
         // ask for a first password beside the addresses it guards. Without
         // this read that panel keeps offering the field, and an Apply there
         // replaces the password this row just stored. A multi-user hub reports
@@ -134,8 +134,8 @@ export const AccountPassword: Component = () => {
         >
           {action.running()
             ? (passwordSet()
-                ? 'Changing...'
-                : 'Setting...')
+                ? 'Changing…'
+                : 'Setting…')
             : (passwordSet()
                 ? 'Change Password'
                 : 'Set Password')}

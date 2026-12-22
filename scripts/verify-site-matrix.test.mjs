@@ -687,6 +687,22 @@ describe('verifyHomePage', () => {
       .toEqual(['the hero names the agent "pi" twice', 'count of the other providers 1 is "1", expected 2'])
   })
 
+  // "Antigravity CLI" reads as "Antigravity" in the sentence of the hero. Its logo keeps the full label.
+  it('requires the name of an agent in the hero without a final "CLI"', () => {
+    const providerGroups = siteChecklist.providerGroups.map(group =>
+      group.map(provider => ({
+        ...provider,
+        label: provider.id === 'atlas'
+          ? 'Atlas CLI'
+          : provider.label,
+      })))
+    const nameErrors = page => verifyHomePage(page, siteFeatures, { ...siteChecklist, providerGroups })
+      .filter(error => error.startsWith('the hero names the agent'))
+    expect(nameErrors(homeHtml)).toEqual([])
+    expect(nameErrors(homeHtml.replace('data-agent-named="atlas">Atlas<', 'data-agent-named="atlas">Atlas CLI<')))
+      .toEqual(['the hero names the agent "atlas" as "Atlas CLI", not "Atlas"'])
+  })
+
   it('rejects a page without the provider count', () => {
     expect(verify(homeHtml.replace('<span data-agent-provider-count>3</span>', '3')))
       .toEqual(['the page contains no generated provider count'])

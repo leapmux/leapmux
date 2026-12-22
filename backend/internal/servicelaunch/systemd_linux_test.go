@@ -4,7 +4,10 @@ package servicelaunch
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -241,62 +244,77 @@ func firstCommandContaining(flat, fragment string) *string {
 
 func TestPreparedSystemdStart(t *testing.T) {
 	t.Parallel()
-	for _, scenario := range []string{"boot", "login", "repair", "to login", "to boot"} {
-		t.Run(scenario, func(t *testing.T) {
-			t.Parallel()
-			m := newStubbedSystemd()
-			spec := LaunchSpec(testSpec())
-			spec.DataDirectory = t.TempDir()
-			if scenario != "login" && scenario != "to login" {
-				spec.Startup = lifecycle.StartupBoot
-			}
-			spec = localUnixLaunchPaths(t, spec)
-			old := spec
-			if scenario == "to login" {
-				old.Startup = lifecycle.StartupBoot
-			}
-			if scenario == "to boot" {
-				old.Startup = lifecycle.StartupLogin
-			}
-			configure := scenario == "repair" || old.Startup != spec.Startup
-			var checks, runs [][]string
-			prompts := 0
-			m.sudo = func(_ context.Context, args []string) ([]byte, error) {
-				if args[0] == "-v" {
-					prompts++
+	for _, passwordFree := range []bool{false, true} {
+		for _, scenario := range []string{"boot", "login", "repair", "to login", "to boot"} {
+			t.Run(fmt.Sprintf("%s/password-free=%t", scenario, passwordFree), func(t *testing.T) {
+				t.Parallel()
+				m := newStubbedSystemd()
+				spec := LaunchSpec(testSpec())
+				spec.DataDirectory = t.TempDir()
+				if scenario != "login" && scenario != "to login" {
+					spec.Startup = lifecycle.StartupBoot
+				}
+				spec = localUnixLaunchPaths(t, spec)
+				old := spec
+				if scenario == "to login" {
+					old.Startup = lifecycle.StartupBoot
+				}
+				if scenario == "to boot" {
+					old.Startup = lifecycle.StartupLogin
+				}
+				configure := scenario == "repair" || old.Startup != spec.Startup
+				var checks, runs [][]string
+				prompts, probes := 0, 0
+				m.sudo = func(_ context.Context, args []string) ([]byte, error) {
+					if args[0] == "-v" {
+						prompts++
+						return nil, nil
+					}
+					require.Equal(t, "-n", args[0])
+					if slices.Equal(args, passwordFreeProbe) {
+						probes++
+						if passwordFree {
+							return nil, nil
+						}
+						return []byte("sudo: a password is required"), errors.New("exit status 1")
+					}
+					if args[1] == "-l" {
+						require.Equal(t, "--", args[2])
+						checks = append(checks, args[3:])
+					} else {
+						require.Equal(t, "--", args[1])
+						runs = append(runs, args[2:])
+					}
 					return nil, nil
 				}
-				require.Equal(t, "-n", args[0])
-				if args[1] == "-l" {
-					require.Equal(t, "--", args[2])
-					checks = append(checks, args[3:])
-				} else {
-					require.Equal(t, "--", args[1])
-					runs = append(runs, args[2:])
-				}
-				return nil, nil
-			}
 
-			prepared, err := m.PrepareStart(t.Context(), StartPreparation{Previous: &old, Desired: spec, Configure: configure, Running: true})
-			require.NoError(t, err)
-			defer func() { require.NoError(t, prepared.Close()) }()
-			assert.Empty(t, runs)
-			if old.Startup != spec.Startup {
-				require.NoError(t, prepared.Remove(t.Context(), old))
-			}
-			if configure {
-				require.NoError(t, prepared.Install(t.Context(), spec))
-			}
-			require.NoError(t, prepared.Start(t.Context(), spec))
-			assert.Equal(t, checks, runs)
-			if scenario == "login" {
-				assert.Zero(t, prompts)
+				prepared, err := m.PrepareStart(t.Context(), StartPreparation{Previous: &old, Desired: spec, Configure: configure, Running: true})
+				require.NoError(t, err)
+				defer func() { require.NoError(t, prepared.Close()) }()
 				assert.Empty(t, runs)
-			} else {
-				assert.Equal(t, 1, prompts)
-				assert.NotEmpty(t, runs)
-			}
-		})
+				if old.Startup != spec.Startup {
+					require.NoError(t, prepared.Remove(t.Context(), old))
+				}
+				if configure {
+					require.NoError(t, prepared.Install(t.Context(), spec))
+				}
+				require.NoError(t, prepared.Start(t.Context(), spec))
+				assert.Equal(t, checks, runs)
+				if scenario == "login" {
+					assert.Zero(t, probes, "login startup needs no sudo")
+					assert.Zero(t, prompts)
+					assert.Empty(t, runs)
+				} else {
+					assert.Equal(t, 1, probes)
+					if passwordFree {
+						assert.Zero(t, prompts, "sudo needs no password, so nothing asks for one")
+					} else {
+						assert.Equal(t, 1, prompts)
+					}
+					assert.NotEmpty(t, runs)
+				}
+			})
+		}
 	}
 }
 
@@ -317,4 +335,79 @@ func TestPreparedSystemdExistingLogin(t *testing.T) {
 	plan.Configure = true
 	_, err = m.PrepareStart(t.Context(), plan)
 	require.ErrorContains(t, err, "graphical-session.target")
+}
+
+// CheckLoginStartup and the check of an installation are one check: the start
+// question offers only what the installation accepts.
+func TestSystemdLoginStartupNeedsAGraphicalSession(t *testing.T) {
+	t.Parallel()
+	spec := LaunchSpec(testSpec())
+	busFailure := "Failed to connect to bus: No medium found\n"
+	for _, test := range []struct {
+		name    string
+		output  string
+		runErr  error
+		want    string
+		refused bool
+	}{
+		{name: "desktop", output: "LoadState=loaded\nActiveState=active\n"},
+		{name: "server", output: "LoadState=loaded\nActiveState=inactive\n", want: "graphical-session.target is not active", refused: true},
+		{name: "no target", output: "LoadState=not-found\nActiveState=inactive\n", want: "graphical-session.target is not active", refused: true},
+		{name: "no user manager", output: busFailure, runErr: systemctlFailure([]string{"show"}, true, busFailure, errors.New("exit status 1")), want: "Failed to connect to bus", refused: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			m := newStubbedSystemd()
+			m.runSystemctl = func(_ context.Context, args []string, user, elevated bool) ([]byte, error) {
+				assert.True(t, user)
+				assert.False(t, elevated)
+				assert.Contains(t, args, "graphical-session.target")
+				return []byte(test.output), test.runErr
+			}
+			checked := m.CheckLoginStartup(t.Context())
+			installed := m.checkPrerequisites(t.Context(), spec)
+			if !test.refused {
+				require.NoError(t, checked)
+				require.NoError(t, installed)
+				return
+			}
+			require.ErrorIs(t, checked, ErrLoginStartupUnavailable)
+			assert.ErrorContains(t, checked, test.want)
+			assert.ErrorContains(t, checked, "choose boot startup for headless use")
+			assert.Contains(t, cliHints(checked)[0], "--startup=boot")
+			require.Error(t, installed)
+			assert.Equal(t, checked.Error(), installed.Error())
+		})
+	}
+	t.Run("interrupt", func(t *testing.T) {
+		m := newStubbedSystemd()
+		ctx, cancel := context.WithCancel(t.Context())
+		m.runSystemctl = func(context.Context, []string, bool, bool) ([]byte, error) {
+			cancel()
+			return nil, errors.New("signal: interrupt")
+		}
+		err := m.CheckLoginStartup(ctx)
+		require.ErrorIs(t, err, context.Canceled)
+		require.NotErrorIs(t, err, ErrLoginStartupUnavailable)
+	})
+}
+
+// A shell from sudo or su reaches no user service. Every command of a login
+// service fails there, and systemctl names only the bus.
+func TestSystemctlFailureExplainsAShellWithoutALogin(t *testing.T) {
+	t.Parallel()
+	cause := errors.New("exit status 1")
+	for _, output := range []string{
+		"Failed to connect to bus: No medium found\n",
+		"Failed to connect to bus: $DBUS_SESSION_BUS_ADDRESS and $XDG_RUNTIME_DIR not defined\n",
+		"Failed to connect to user scope bus via local transport: $DBUS_SESSION_BUS_ADDRESS and $XDG_RUNTIME_DIR not defined\n",
+	} {
+		err := systemctlFailure([]string{"show", "unit"}, true, output, cause)
+		require.ErrorIs(t, err, cause)
+		assert.ErrorContains(t, err, strings.TrimSpace(output))
+		require.Len(t, cliHints(err), 1)
+		assert.Contains(t, cliHints(err)[0], "ssh")
+		assert.Empty(t, cliHints(systemctlFailure([]string{"show", "unit"}, false, output, cause)), "a system service needs no login")
+	}
+	assert.Empty(t, cliHints(systemctlFailure([]string{"show", "unit"}, true, "Unit not found.\n", cause)))
 }

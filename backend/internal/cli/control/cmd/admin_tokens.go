@@ -275,7 +275,7 @@ func newAdminDelegationTokenList() *cobra.Command {
 	return cli.NewLeaf(cli.Leaf{
 		Use:     "list",
 		Aliases: []string{"ls"},
-		Short:   "List the delegation tokens that workers minted",
+		Short:   "List the delegation tokens that Workers minted",
 		Examples: []cli.Example{
 			{Command: "leapmux admin delegation-token list"},
 		},

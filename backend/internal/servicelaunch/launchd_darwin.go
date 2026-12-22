@@ -21,6 +21,8 @@ import (
 // selected account's GUI domain for login startup, or a system
 // LaunchDaemon running as that account for boot startup.
 type launchdManager struct {
+	anyLoginStartup
+
 	sudo sudoRunner
 	// runLaunchctl runs the launchctl command; a test substitutes it.
 	runLaunchctl func(ctx context.Context, args []string, escalated bool) ([]byte, error)

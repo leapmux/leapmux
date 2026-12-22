@@ -14,13 +14,13 @@ interface NotFoundPageProps {
 
 export const NotFoundPage: Component<NotFoundPageProps> = (props) => {
   createEffect(() => {
-    setPageTitle(props.title ?? 'Not Found')
+    setPageTitle(props.title ?? 'Not found')
   })
 
   return (
     <div class={styles.container}>
       <div class={pageCard}>
-        <h1>{props.title ?? 'Not Found'}</h1>
+        <h1>{props.title ?? 'Not found'}</h1>
         <p class={styles.message}>{props.message ?? 'The page you\'re looking for doesn\'t exist.'}</p>
         <A class={styles.link} href={props.linkHref}>{props.linkText}</A>
       </div>

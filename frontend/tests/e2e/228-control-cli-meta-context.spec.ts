@@ -55,8 +55,8 @@ test.describe('control CLI meta, identity, and context', () => {
 
     const topics = await runCLILocalText(['guide', '--topics'])
     expect(topics.stdout).toContain('safety')
-    expect(topics.stdout).toContain('targets')
-    expect(topics.stdout).toContain('exit-codes')
+    expect(topics.stdout).toContain('select-a-target')
+    expect(topics.stdout).toContain('command-details')
 
     const fullGuide = await runCLILocalText(['guide'])
     expect(fullGuide.stdout).toContain('leapmux')

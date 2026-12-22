@@ -306,7 +306,7 @@ export function createArtifactHtmlWorkerClient(
     }
   }
 
-  worker.onerror = () => fail('The isolated preview is unavailable on this surface.')
+  worker.onerror = () => fail('The isolated preview is unavailable here.')
   worker.onmessageerror = () => fail('The preview Worker could not read its private messages.')
   port1.onmessage = receive
   port1.onmessageerror = () => fail('The preview Worker returned unreadable data.')

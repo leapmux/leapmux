@@ -17,10 +17,10 @@ The example adds a rate limit to the login of a web service. Claude Code writes 
 
 ## In the app
 
-1. Click **New agent** in the tab bar, or press `⌘N` / `Ctrl+N`, and choose the folder of your repository.
+1. Click **New Agent** in the tab bar, or press `⌘N` / `Ctrl+N`, and choose the folder of your repository.
 2. Click the button with the branch, such as `main · Use Current State`, and choose **Create New Worktree**.
-3. Type `rate-limit` as the **Branch Name**, and check that the **Base Branch** is `main`.
-4. Select Claude Code below the message box, and select **Keep draft**.
+3. Type `rate-limit` as the **Branch name**, and check that the **Base branch** is `main`.
+4. Select Claude Code below the message box, and select **Keep Draft**.
 5. Type the first task, and click **Send**:
 
    ```text
@@ -28,7 +28,7 @@ The example adds a rate limit to the login of a web service. Claude Code writes 
    ```
 
    The agent starts in the background, and the launcher stays open.
-6. Type `rate-limit-docs` as the **Branch Name**, select Codex, type the second task, and click **Send**:
+6. Type `rate-limit-docs` as the **Branch name**, select Codex, type the second task, and click **Send**:
 
    ```text
    Describe the rate limit of the login endpoint in docs/login.md: at most 10 attempts in 5 minutes. Change only docs/, and do not commit.
@@ -108,7 +108,7 @@ git merge rate-limit-docs
 npm test
 ```
 
-Close the tabs, and remove the worktrees with their branches. `worktree remove` refuses a branch that you did not merge:
+Close the tabs, and remove the worktrees with their branches. `worktree remove` refuses to delete commits that exist nowhere else, such as those of a branch that you neither merged nor pushed:
 
 ```sh
 leapmux agent close "$A" "$B" --worktree keep

@@ -38,8 +38,8 @@ func newWorktreeCommand() *cobra.Command {
 			Use:   "get [selector]",
 			Short: "Show a worktree by path, attached branch, or calling tab (default: self)",
 			Long: `Use a bare path, path:<path>, branch:<branch>, or self (the default). The
-worker matches the attached branch in the repository selected by --dir. A local
-tab can supply the repository directory for a branch on the same worker. An
+Worker matches the attached branch in the repository selected by --dir. A local
+tab can supply the repository directory for a branch on the same Worker. An
 explicit path can select its own repository. Use self to find the calling local
 tab's checkout.`,
 			Examples: []cli.Example{
@@ -48,7 +48,7 @@ tab's checkout.`,
 				{Command: "leapmux worktree get /path/to/worktree"},
 			},
 			Flags: func(fs *pflag.FlagSet) {
-				addWorkingDirFlag(fs, "repository directory on the selected worker")
+				addWorkingDirFlag(fs, "repository directory on the selected Worker")
 				addWorkerFlag(fs)
 			},
 			Run: runGitWorktreeGet,
@@ -62,7 +62,7 @@ tab's checkout.`,
 				{Command: "leapmux worktree create feat/cli-v2 --base main --path ~/wt/cli-v2"},
 			},
 			Flags: func(fs *pflag.FlagSet) {
-				addWorkingDirFlag(fs, "repository directory on the worker")
+				addWorkingDirFlag(fs, "repository directory on the Worker")
 				fs.String("base", "", "branch or commit that the new branch starts from (default: the current branch)")
 				fs.String("path", "", "path of the new worktree on the Worker (default: <parent>/<repository>-worktrees/<branch>, beside the main checkout)")
 				addWorkerFlag(fs)
@@ -77,16 +77,21 @@ tab's checkout.`,
 			Aliases: []string{"rm", "delete"},
 			Short:   "Remove a linked git worktree and its branch",
 			Long: `Remove a linked worktree, and delete the local branch that it had checked out.
+--keep-branch keeps the branch.
 
-The command deletes the branch only when its commits are merged into its
-upstream, or into HEAD of the main checkout when the branch has no upstream.
-Otherwise it refuses, and changes nothing. --keep-branch keeps the branch.
+The command refuses to lose work, and then changes nothing:
+  - Commits that no other local branch, no tag, and no remote-tracking ref
+    holds. A squash merge makes a new commit, so it does not save the commits
+    of the branch. The rule also holds for a worktree with a detached HEAD.
+    --keep-branch does not help there, because no branch holds the commits.
+  - Uncommitted changes, an initialized submodule, a nested Git checkout, or a
+    Git filter that the Worker could not inspect.
 
-The command also refuses a worktree with uncommitted changes, an initialized
-submodule, a nested Git checkout, or a Git filter that the Worker could not
-inspect. --force removes such a worktree, and deletes an unmerged branch.
-This loses the uncommitted changes and the unmerged commits. A locked worktree
-needs "git worktree unlock" first, also with --force.`,
+--force removes the worktree and its branch also in these cases, and this work
+is lost. A locked worktree needs "git worktree unlock" first, also with --force.
+
+The result gives the commit ID that the branch or the detached HEAD had, and the
+command that restores it. Git removes the commits some time after the deletion.`,
 			Mutates:     true,
 			Destructive: true,
 			Examples: []cli.Example{
@@ -95,7 +100,7 @@ needs "git worktree unlock" first, also with --force.`,
 				{Command: "leapmux worktree remove ~/wt/cli-v2 --keep-branch"},
 			},
 			Flags: func(fs *pflag.FlagSet) {
-				fs.Bool("force", false, "remove a worktree that the command would refuse, and delete its branch even if it is not merged")
+				fs.Bool("force", false, "remove the worktree and its branch also when this loses uncommitted changes, or commits that no other ref holds")
 				fs.Bool("keep-branch", false, "keep the local branch that the worktree had checked out")
 				addWorkingDirFlag(fs, "repository directory when resolving a branch:<branch> selector")
 				addWorkerFlag(fs)
@@ -105,6 +110,7 @@ needs "git worktree unlock" first, also with --force.`,
 		cli.NewLeaf(cli.Leaf{
 			Use:              "inspect [path]",
 			Short:            "Check whether a worktree is locked, dirty, or has unpushed commits before removal",
+			Long:             "Check whether a worktree is locked, dirty, or has unpushed commits before removal.\n\n" + lostCommitsHelp,
 			QuietUnsupported: true,
 			Examples: []cli.Example{
 				{Command: "leapmux worktree inspect"},
@@ -209,7 +215,7 @@ func (s *session) worktreeRepoDir(workerID string, selector *leapmuxv1.GitWorktr
 	if dir := s.defaultWorkerDir(workerID); dir != "" {
 		return dir, nil
 	}
-	return "", cli.Usagef("branch selection requires --dir on the selected worker")
+	return "", cli.Usagef("branch selection requires --dir on the selected Worker")
 }
 
 type gitWorktreeLookup struct {
@@ -253,7 +259,7 @@ func runGitWorktreeGet(inv *cli.Invocation) (any, error) {
 	if request.GetSelf() {
 		_, isIPC := s.c.(*control.WorkerIPCClient)
 		if !isIPC || workerID != strings.TrimSpace(os.Getenv(controlenv.WorkerIDVariable)) {
-			return nil, cli.Usagef("self requires a calling tab on the selected worker")
+			return nil, cli.Usagef("self requires a calling tab on the selected Worker")
 		}
 	} else {
 		request.RepoDir, err = s.worktreeRepoDir(workerID, request.GetSelector())
@@ -272,7 +278,7 @@ func runGitWorktreeGet(inv *cli.Invocation) (any, error) {
 		return nil, ambiguousWorktreeError(raw, paths)
 	}
 	if response.GetWorktree() == nil {
-		return nil, cli.Newf(cli.CodeInternal, "the worker returned no worktree result")
+		return nil, cli.Newf(cli.CodeInternal, "the Worker returned no worktree result")
 	}
 	return gitWorktreeLookup{GitWorktreeRow: gitWorktreeOf(response.GetWorktree()), WorkerID: workerID, RepoRoot: response.GetRepoRoot()}, nil
 }
@@ -325,6 +331,7 @@ type worktreeRemoveResult struct {
 	// BranchRemoval is "deleted" or "kept".
 	BranchRemoval    string `json:"branch_removal,omitempty"`
 	BranchKeptReason string `json:"branch_kept_reason,omitempty"`
+	deletedCommit
 }
 
 func (r worktreeRemoveResult) QuietLines() []string {
@@ -366,10 +373,12 @@ func runGitWorktreeRemove(inv *cli.Invocation) (any, error) {
 			KeepBranch: boolFlag(inv, "keep-branch"),
 		}, &response)
 	}); err != nil {
-		return nil, err
+		// The message of the Worker states the flags that allow the removal.
+		return nil, forceRequiredRefusal(err)
 	}
-	result := worktreeRemoveResult{Path: path, Removed: true}
+	result := worktreeRemoveResult{Path: path, Removed: true, deletedCommit: deletedCommitOf("", response.GetDetachedHeadCommit())}
 	if cleanup := response.GetBranchCleanup(); cleanup != nil {
+		result.deletedCommit = deletedCommitOf(cleanup.GetBranchName(), cleanup.GetDeletedCommit())
 		result.Branch = cleanup.GetBranchName()
 		result.BranchRemoval = "deleted"
 		if reason := cleanup.GetKeptReason(); reason != "" {
@@ -535,7 +544,7 @@ func runGitWorktreeInspect(inv *cli.Invocation) (any, error) {
 		DiffAdded:             gs.GetDiffAdded(),
 		DiffDeleted:           gs.GetDiffDeleted(),
 		DiffUntracked:         gs.GetDiffUntracked(),
-		gitInspectionFacts:    inspectionFacts(gs),
+		gitInspectionFacts:    inspectionFacts(&brResp),
 		ErrorHint:             brResp.GetErrorHint(),
 	}, nil
 }

@@ -123,7 +123,7 @@ export function ArtifactActions(props: {
                 }}
                 icon={BookmarkPlus}
                 size="md"
-                title="Add as version…"
+                title="Add as Version…"
                 onClick={() => setChoosing(true)}
               />
             </Show>
@@ -231,7 +231,7 @@ export function ArtifactActions(props: {
               size={isOccurrence()
                 ? 'sm'
                 : 'md'}
-              title="Open as child tab…"
+              title="Open as Child Tab…"
               onClick={() => props.address && props.openAsChild?.(props.address, props.title, props.html ? 'preview' : undefined)}
             />
           </Show>
@@ -293,7 +293,7 @@ export function ArtifactActions(props: {
         {address => (
           <button type="button" class={artifactActionOutline} onClick={() => props.open?.(address())}>
             <Icon icon={ExternalLink} size="xs" />
-            <span>{`Open Saved Revision ${promoted()?.revision?.ordinal}`}</span>
+            <span>{`Open Saved Version ${promoted()?.revision?.ordinal}`}</span>
           </button>
         )}
       </Show>

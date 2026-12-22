@@ -301,6 +301,9 @@ enum RpcErrorReason {
   RPC_ERROR_REASON_AGENT_RESTART_STALE = 7;
   RPC_ERROR_REASON_AGENT_LOGIN_REQUIRED = 8;
   RPC_ERROR_REASON_AGENT_RESTART_FAILED = 9;
+  // The call would lose work, and it did not set its force field. The call
+  // changed nothing. The message states what the call would lose.
+  RPC_ERROR_REASON_FORCE_REQUIRED = 10;
 }
 
 // The error an inner RPC answered with. `code` is a google.rpc.Code value;

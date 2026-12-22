@@ -286,7 +286,7 @@ It refuses the request in these cases:
 
 A sensitive action needs [elevation](/docs/security/authentication/#why-leapmux-asks-for-your-password-again): the user must prove the identity again in a browser. Without it, the API answers `400` with the code `failed_precondition` and the header `Leapmux-Elevation-Required: 1`. If the [registration allows step-up](/docs/self-hosting/app-authorization/#let-an-app-ask-for-elevation), the app can ask for it. The app gets no new token. Its existing credential gets the right for {{< duration elevation-window >}}, and each sensitive action extends this time, up to {{< duration elevation-cap >}} in total.
 
-Step-up does not help an app with [five administrator actions](/docs/security/authentication/#elevation-on-the-command-line), such as creating an account. The answer then has no such header.
+Step-up does not help an app with [six administrator actions](/docs/security/authentication/#elevation-on-the-command-line), such as creating an account. The answer then has no such header.
 
 The way depends on how the app got its credential.
 

@@ -235,7 +235,7 @@ func TestRunAgentInterrupt_PreflightsAllWorkersBeforeInterruptingAny(t *testing.
 	startSpawnIPC(t, hub, disp)
 
 	f := runControl(t, "agent", "interrupt", "ag-aaaa1111", "ag-bbbb2222").requireFailure(t, cli.CodeNotFound)
-	assert.Contains(t, f.Message, "no such worker: worker-missing")
+	assert.Contains(t, f.Message, "no such Worker: worker-missing")
 	disp.mu.Lock()
 	defer disp.mu.Unlock()
 	assert.Empty(t, disp.interrupted, "preflight must fail before interrupting earlier workers")
@@ -329,7 +329,7 @@ var sendDeliveryCases = []struct {
 	},
 	{
 		flag: "--preempt", method: leapmuxv1connect.WorkerAgentInputServicePreemptQueuedAgentInputProcedure,
-		idleRefusal: "queue state does not permit preemption", turnRefusal: "agent provider does not support preemption",
+		idleRefusal: "queue state does not permit preemption", turnRefusal: "could not interrupt the running turn: the agent did not answer",
 	},
 }
 

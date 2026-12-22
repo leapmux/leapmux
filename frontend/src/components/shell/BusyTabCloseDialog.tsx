@@ -31,7 +31,7 @@ export const BusyTabCloseDialog: Component<{
   }
   return (
     <ConfirmDialog
-      title="Close tab"
+      title="Close Tab"
       data-testid="busy-tab-close-dialog"
       confirmLabel="Close Anyway"
       confirmTestId="busy-tab-close-confirm"

@@ -191,7 +191,7 @@ func DeviceFlowError(resp *http.Response) error {
 	case "slow_down":
 		return ErrSlowDown
 	case "":
-		return fmt.Errorf("the hub refused the device-code poll: %s", resp.Status)
+		return fmt.Errorf("the Hub refused the device-code poll: %s", resp.Status)
 	default:
 		return errors.New(body.Message())
 	}

@@ -410,7 +410,7 @@ export function ImageResultView(props: {
       <Match when={info().src && !display().decodeError}>
         <div class={toolImageRow}>
           <Show when={openable()} fallback={image()}>
-            <button type="button" class={toolImageButton} onClick={open} aria-label="Open image">
+            <button type="button" class={toolImageButton} onClick={open} aria-label="Open Image">
               {image()}
             </button>
           </Show>
@@ -632,7 +632,7 @@ function ImageResultPlaceholder(props: {
               referrerpolicy="no-referrer"
               {...{ [UNTRUSTED_LINK_ATTRIBUTE]: '' }}
             >
-              open ↗
+              Open ↗
             </a>
           </div>
         )}

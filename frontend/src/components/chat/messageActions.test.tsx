@@ -105,7 +105,7 @@ describe('buildMessageActions', () => {
       expanded: false,
       onToggleExpand: () => {},
     })
-    expect(unified.map(a => a.label)).toEqual(['Switch to split view', 'Expand'])
+    expect(unified.map(a => a.label)).toEqual(['Switch to Split View', 'Expand'])
     expect(unified.find(a => a.id === 'expand')?.icon).toBe(ArrowsFromAxisDashedHorizontal)
 
     const split = buildMessageActions({}, {
@@ -115,7 +115,7 @@ describe('buildMessageActions', () => {
       expanded: true,
       onToggleExpand: () => {},
     })
-    expect(split.map(a => a.label)).toEqual(['Switch to unified view', 'Collapse'])
+    expect(split.map(a => a.label)).toEqual(['Switch to Unified View', 'Collapse'])
     expect(split.find(a => a.id === 'expand')?.icon).toBe(ArrowsToAxisDashedHorizontal)
   })
 

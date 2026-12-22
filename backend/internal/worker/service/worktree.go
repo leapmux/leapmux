@@ -1141,7 +1141,9 @@ func (svc *Service) removeWorktreeFromDisk(wt db.Worktree, force bool) error {
 		}
 	}
 	defer releaseRemovalIdentityBestEffort(identity)
-	_, err = svc.removeWorktreeFromDiskRecorded(bgCtx(), wt, &memoryWorktreeRemovalJournal{identity: identity, forceRemoval: force})
+	_, err = svc.removeWorktreeFromDiskRecorded(bgCtx(), wt, &memoryWorktreeRemovalJournal{
+		identity: identity, forceRemoval: force, acceptsAnyCommitLoss: force,
+	})
 	return err
 }
 
@@ -1167,7 +1169,7 @@ const (
 )
 
 // checkoutChangedAfterReviewError refuses the removal of a worktree whose HEAD
-// no longer points at the commit that the Close last tab dialog read. Its text
+// no longer points at the commit that the Close Last Tab dialog read. Its text
 // is the failure_detail of the refusal.
 type checkoutChangedAfterReviewError struct {
 	// expected is the reviewed commit, or "" for an unborn HEAD.
@@ -1182,15 +1184,15 @@ func (e *checkoutChangedAfterReviewError) Error() string {
 	case checkoutHeadUnreadable:
 		return "The Worker could not read HEAD to compare it with the reviewed commit."
 	case checkoutGainedFirstCommit:
-		return "HEAD gained its first commit " + shortCommit(e.actual) + " after the Close last tab dialog read it."
+		return "HEAD gained its first commit " + shortCommit(e.actual) + " after the Close Last Tab dialog read it."
 	case checkoutHeadMoved:
 		actual := "an unborn HEAD"
 		if e.actual != "" {
 			actual = shortCommit(e.actual)
 		}
-		return "HEAD moved from " + shortCommit(e.expected) + " to " + actual + " after the Close last tab dialog read it."
+		return "HEAD moved from " + shortCommit(e.expected) + " to " + actual + " after the Close Last Tab dialog read it."
 	}
-	return "HEAD changed after the Close last tab dialog read it."
+	return "HEAD changed after the Close Last Tab dialog read it."
 }
 
 // reviewedHeadChange compares the live HEAD with expected, the commit that the
@@ -1247,6 +1249,10 @@ func (svc *Service) removeWorktreeFromDiskRecordedLocked(ctx context.Context, wt
 		}
 		checkpoint = journal.Checkpoint()
 	}
+	// counted means that this call counted the lost commits before it removed
+	// the directory.
+	counted := false
+	repository := gitutil.Repository{GitDir: wt.RepoGitDir}
 	if !checkpoint.DirectoryRemoved {
 		removed := false
 		if _, err := os.Stat(wt.WorktreePath); errors.Is(err, os.ErrNotExist) && !svc.gitStillListsWorktree(ctx, wt) {
@@ -1261,7 +1267,17 @@ func (svc *Service) removeWorktreeFromDiskRecordedLocked(ctx context.Context, wt
 			if info.BranchName != checkpoint.Branch || info.HeadSHA != checkpoint.Commit {
 				return nil, errors.New("the worktree branch or commit changed after removal was prepared")
 			}
-			removeErr = (gitutil.Repository{GitDir: wt.RepoGitDir}).Run(ctx, removeArgs...)
+			// This count is final: the index lock excludes every other deletion of
+			// LeapMux until the branch is gone.
+			loss, err := readCommitLoss(ctx, repository, checkpoint.Branch, checkpoint.Commit)
+			if err != nil {
+				return nil, err
+			}
+			if loss != nil && !journal.AcceptsCommitLoss(*loss) {
+				return nil, &commitLossError{*loss}
+			}
+			counted = true
+			removeErr = repository.Run(ctx, removeArgs...)
 			removed = removeErr == nil
 		}
 		if !removed {
@@ -1277,20 +1293,50 @@ func (svc *Service) removeWorktreeFromDiskRecordedLocked(ctx context.Context, wt
 		}
 		checkpoint = journal.Checkpoint()
 	}
-	branchCleanup, err := svc.finishRecordedWorktreeRemoval(ctx, wt, *checkpoint)
+	branchKeptReason := ""
+	if !counted {
+		if loss := readResumedBranchLoss(ctx, repository, *checkpoint); loss != nil && !journal.AcceptsCommitLoss(*loss) {
+			branchKeptReason = loss.String() + "."
+		}
+	}
+	branchCleanup, err := svc.finishRecordedWorktreeRemoval(ctx, wt, *checkpoint, branchKeptReason)
 	if err != nil {
 		return branchCleanup, journal.TrackingCleanupFailed(err)
 	}
 	return branchCleanup, nil
 }
 
+// readResumedBranchLoss counts the lost commits for a removal whose directory
+// was gone before this call. An earlier attempt removed it, for example before
+// a restart of the Worker, and another ref can have stopped holding the commits
+// since then. It returns nil when the branch does not point at the recorded
+// commit, because deleteRemovedWorktreeBranch then deletes nothing.
+func readResumedBranchLoss(ctx context.Context, repository gitutil.Repository, checkpoint worktreeRemovalCheckpoint) *commitLoss {
+	if checkpoint.Branch == "" || checkpoint.Commit == "" {
+		return nil
+	}
+	tip, err := repository.Output(ctx, "rev-parse", "--verify", "--quiet", localBranchPrefix+checkpoint.Branch)
+	if (err != nil && refMissing(err)) || (err == nil && strings.TrimSpace(tip) != checkpoint.Commit) {
+		return nil
+	}
+	loss, err := readCommitLoss(ctx, repository, checkpoint.Branch, checkpoint.Commit)
+	if err != nil {
+		// The directory is gone, so an error can stop only the branch deletion.
+		return &commitLoss{branch: checkpoint.Branch, countFailed: true}
+	}
+	return loss
+}
+
 // finishRecordedWorktreeRemoval never removes a directory. Expected-ref deletion
-// preserves a branch whose tip differs from the recorded removal commit. It
-// reports what it did with the branch.
-func (svc *Service) finishRecordedWorktreeRemoval(ctx context.Context, wt db.Worktree, checkpoint worktreeRemovalCheckpoint) (*leapmuxv1.WorktreeBranchCleanup, error) {
+// preserves a branch whose tip differs from the recorded removal commit. A
+// nonempty branchKeptReason also preserves it. It reports what it did with the
+// branch.
+func (svc *Service) finishRecordedWorktreeRemoval(ctx context.Context, wt db.Worktree, checkpoint worktreeRemovalCheckpoint, branchKeptReason string) (*leapmuxv1.WorktreeBranchCleanup, error) {
 	var cleanup errgroup.Group
 	var branchCleanup *leapmuxv1.WorktreeBranchCleanup
-	if checkpoint.Branch != "" && checkpoint.Commit != "" {
+	if branchKeptReason != "" {
+		branchCleanup = &leapmuxv1.WorktreeBranchCleanup{BranchName: checkpoint.Branch, KeptReason: branchKeptReason}
+	} else if checkpoint.Branch != "" && checkpoint.Commit != "" {
 		cleanup.Go(func() error {
 			branchCleanup = deleteRemovedWorktreeBranch(ctx, gitutil.Repository{GitDir: wt.RepoGitDir}, checkpoint.Branch, checkpoint.Commit)
 			return nil
@@ -1471,7 +1517,10 @@ func (svc *Service) rollbackCreatedWorktree(r rollbackWorktree) {
 		return
 	}
 	defer releaseRemovalIdentityBestEffort(identity)
-	journal := &memoryWorktreeRemovalJournal{identity: identity, checkpoint: &worktreeRemovalCheckpoint{
+	// The branch still points at the commit that LeapMux created it from, so its
+	// deletion only restores the refs. The rollback needs no force for that, also
+	// when no other ref holds the commit, as after a creation from a detached HEAD.
+	journal := &memoryWorktreeRemovalJournal{identity: identity, acceptsAnyCommitLoss: true, checkpoint: &worktreeRemovalCheckpoint{
 		WorktreeID: wt.ID, WorktreePath: wt.WorktreePath, RepoRoot: wt.RepoRoot, RepoGitDir: wt.RepoGitDir,
 		Branch: r.BranchName, Commit: r.initialBranchCommit,
 	}}
@@ -1647,6 +1696,8 @@ func deleteRemovedWorktreeBranch(ctx context.Context, repository gitutil.Reposit
 	cleanup := &leapmuxv1.WorktreeBranchCleanup{BranchName: branch}
 	err := deleteUnusedBranchAtCommit(ctx, repository, branch, commit)
 	if err == nil {
+		cleanup.DeletedCommit = commit
+		slog.Info("deleted the branch of a removed worktree", "branch", branch, "commit", commit)
 		return cleanup
 	}
 	if errors.Is(err, errBranchCheckedOut) {
@@ -1663,46 +1714,14 @@ func deleteRemovedWorktreeBranch(ctx context.Context, repository gitutil.Reposit
 	case readErr != nil && refMissing(readErr):
 		// Another process deleted the ref, or the config cleanup failed after
 		// the ref delete. Either way the branch is gone.
-		slog.Warn("the branch delete of a removed worktree failed, but the branch is gone", "branch", branch, "error", err)
+		slog.Warn("the branch delete of a removed worktree failed, but the branch is gone", "branch", branch, "commit", commit, "error", err)
+		cleanup.DeletedCommit = commit
 		return cleanup
 	default:
 		cleanup.KeptReason = branchKeptGitFailed + reviewedGitDiagnostic(err.Error())
 	}
 	slog.Warn("kept the branch of a removed worktree", "branch", branch, "error", err)
 	return cleanup
-}
-
-// branchMergeTarget reports whether commit, the tip of branch, is merged into
-// the branch's upstream, such as "origin/feat", or into HEAD when the branch
-// has no upstream. It returns the target that it checked. An unborn HEAD
-// merges nothing.
-//
-// A configured upstream without its remote-tracking ref also reads as "no
-// upstream", so the check falls back to HEAD and refuses in more cases.
-func branchMergeTarget(ctx context.Context, repository gitutil.Repository, branch, commit string) (target string, merged bool, err error) {
-	target = "HEAD"
-	upstream, err := repository.Output(ctx, "rev-parse", "--verify", "--quiet", "--abbrev-ref", branch+"@{upstream}")
-	switch {
-	case err == nil:
-		target = gitutil.TrimRefPadding(upstream)
-	case nativeGitExit(err) == nil:
-		return "", false, fmt.Errorf("read the upstream of branch %q: %w", branch, err)
-	default:
-		if _, err := repository.Output(ctx, "rev-parse", "--verify", "--quiet", "HEAD"); err != nil {
-			if nativeGitExit(err) == nil {
-				return "", false, fmt.Errorf("read HEAD: %w", err)
-			}
-			return target, false, nil
-		}
-	}
-	err = repository.Run(ctx, "merge-base", "--is-ancestor", commit, target)
-	if err == nil {
-		return target, true, nil
-	}
-	if native := nativeGitExit(err); native != nil && native.ExitCode() == 1 {
-		return target, false, nil
-	}
-	return "", false, fmt.Errorf("check whether branch %q is merged into %s: %w", branch, target, err)
 }
 
 // refMissing reports the exit of `git rev-parse --verify --quiet` for a ref

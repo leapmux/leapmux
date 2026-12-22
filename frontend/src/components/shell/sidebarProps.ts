@@ -43,7 +43,7 @@ export interface SidebarSharedRequiredProps {
   sectionStore: ReturnType<typeof createSectionStore>
   activeWorkspaceId: string | null
   onSelectWorkspace: (id: string) => void
-  /** Open the New workspace dialog, into `sectionId` and from `startPoint`. */
+  /** Open the New Workspace dialog, into `sectionId` and from `startPoint`. */
   onNewWorkspace: (sectionId: string | null, startPoint: WorkspaceStartPoint) => void
   fileTreePath: string
   onFileSelect: (path: string) => void

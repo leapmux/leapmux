@@ -12,7 +12,7 @@ import { writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import process from 'node:process'
 import { AgentInputState, AgentProvider, PermissionPresetKind } from '../src/generated/proto/leapmux/v1/agent_pb'
-import { TabFileViewMode } from '../src/generated/proto/leapmux/v1/tab_creation_pb'
+import { TabFileDiffBase, TabFileViewMode } from '../src/generated/proto/leapmux/v1/tab_creation_pb'
 import { agentOpenOptions } from '../tests/e2e/agentSettings'
 import { createWorkspaceViaAPI, deleteWorkspaceViaAPI, getTestChannel, openAgentViaAPI } from '../tests/e2e/helpers/api'
 import { EPISODE_HEADER, EPISODE_HEADER_BACK, EPISODE_HEADER_NEXT_PROMPT, EPISODE_HEADER_PREVIOUS_PROMPT, EPISODE_HEADER_TOGGLE, OUTLINE, OUTLINE_CLOSE, OUTLINE_EPISODE, OUTLINE_EPISODE_TOGGLE, OUTLINE_FILTER_INPUT } from '../tests/e2e/helpers/chatOutline'
@@ -490,7 +490,7 @@ export async function captureAgentTeamClip(
         const leadTile = tileWithTab(tiles, TEAM_LEAD.title)
         await sendToTile(p, leadTile, TEAM_LEAD.earlier.prompt)
         await waitForTileAnswer(leadTile, TEAM_LEAD.earlier.marker)
-        const detachedPanes = p.getByRole('button', { name: 'Scroll to bottom' })
+        const detachedPanes = p.getByRole('button', { name: 'Scroll to Bottom' })
         await waitFor('the lead pane follows its first answer', async () => await detachedPanes.count() === 0)
         await activeTab(leadTile).click()
         const editor = composer(p)
@@ -650,7 +650,7 @@ export async function captureReviewFixClip(
         const channel = await getTestChannel(hubUrl, adminToken)
         await openFileTabInTile(channel, workerId, wsReview, await requireTileId(diffTile, 'diff tile'), worktree, filePath, {
           fileViewMode: TabFileViewMode.UNIFIED_DIFF,
-          fileDiffBase: 'head-vs-working',
+          fileDiffBase: TabFileDiffBase.HEAD_VS_WORKING,
         })
         const diffLine = (text: string) => diffTile.locator('diffs-container [data-line]:visible').filter({ hasText: text }).first()
         const lineNumber = (line: number) => diffTile.locator(`diffs-container [data-column-number="${line}"]`).filter({ visible: true }).first()
@@ -659,7 +659,7 @@ export async function captureReviewFixClip(
         await lastNumber.waitFor({ state: 'visible', timeout: 20_000 })
         // The quote goes to the agent that had the focus last.
         await activeTab(agentTile).click()
-        const detachedPanes = p.getByRole('button', { name: 'Scroll to bottom' })
+        const detachedPanes = p.getByRole('button', { name: 'Scroll to Bottom' })
         await waitFor('the agent pane follows its answer', async () => await detachedPanes.count() === 0)
 
         const outputs = clipOutputs('review-and-fix', theme)
@@ -907,7 +907,7 @@ export async function captureTilingFloatingClip(
         const firstTileId = await requireTileId(firstTile, 'first tile')
         await openFileTabInTile(channel, workerId, wsTiling, firstTileId, worktree, files.backoff.path, {
           fileViewMode: TabFileViewMode.UNIFIED_DIFF,
-          fileDiffBase: 'head-vs-working',
+          fileDiffBase: TabFileDiffBase.HEAD_VS_WORKING,
         })
         await openFileTabInTile(channel, workerId, wsTiling, firstTileId, worktree, files.test.path, { fileViewMode: TabFileViewMode.WORKING })
         await openFileTabInTile(channel, workerId, wsTiling, firstTileId, worktree, files.readme.path, { fileViewMode: TabFileViewMode.WORKING })
@@ -1143,7 +1143,7 @@ export async function capturePhoneClip(
         await option.waitFor({ state: 'visible', timeout: 45_000 })
         await p.setViewportSize(PHONE_VIEWPORT)
         await option.waitFor({ state: 'visible', timeout: 15_000 })
-        const detachedPanes = p.getByRole('button', { name: 'Scroll to bottom' })
+        const detachedPanes = p.getByRole('button', { name: 'Scroll to Bottom' })
         await waitFor('the pane shows the question at its bottom', async () => await detachedPanes.count() === 0)
 
         const outputs = clipOutputs('phone-agent', theme)
@@ -1242,7 +1242,7 @@ export async function captureRemoteWorkersClip(
         // Beat 1: The workspace, with the outbound gpu-devbox and Local online.
         await recorder.wait(1000)
 
-        // Beat 2: Zoom onto the Workers section, then open Connect SSH host.
+        // Beat 2: Zoom onto the Workers section, then open Connect SSH Host.
         const gpuBox = await requireBox(gpuRow, 'gpu-devbox row')
         const workersRect = {
           x: 0,
@@ -1342,7 +1342,7 @@ export async function captureRemoteWorkersClip(
         const choosePrimary = launcher.getByTestId('choose-primary')
         if (await choosePrimary.isVisible())
           await recorder.clickLocator(choosePrimary, 280)
-        const pathInput = launcher.getByPlaceholder('Enter path...')
+        const pathInput = launcher.getByPlaceholder('Enter path…')
         await pathInput.waitFor({ state: 'visible', timeout: 15_000 })
         await recorder.clickLocator(pathInput, 260)
         await pathInput.fill('')
@@ -1535,7 +1535,7 @@ export async function captureInputQueueClip(
         await recorder.typeText(QUEUE_CLIP.prompt, 52)
         await recorder.wait(750)
         // The queue chord: the send key steers into the running turn while
-        // "Send and steer" is on, its default.
+        // "Send and Steer" is on, its default.
         await p.keyboard.press(`${MOD_KEY}+Alt+Enter`)
         const addedRow = queuedInputRow(p, QUEUE_CLIP.prompt).filter({ visible: true }).first()
         await addedRow.waitFor({ state: 'visible', timeout: 10_000 })
@@ -1802,7 +1802,7 @@ export async function captureTranscriptNavigationClip(
 
 /**
  * The Usage & Limits clip: starts on the Usage Overview dashboard with the sidebar Usage meters
- * visible, toggles Cache Read off and back on to rescale the daily stacked bar chart, switches to
+ * visible, toggles Cache read off and back on to rescale the daily stacked bar chart, switches to
  * Limits to inspect rolling quota windows and credit balances, expands a session in Sessions to
  * inspect per-turn token buckets, opens the frosted sidebar quick popover, and returns cleanly to
  * Overview for a seamless loop.
@@ -1883,7 +1883,7 @@ export async function captureUsageDashboardClip(
         }
         const pullBack = { transitionMs: 550, settleMs: 250 }
 
-        // Toggle Cache Read off to rescale the stacked chart for uncached input, output & reasoning,
+        // Toggle Cache read off to rescale the stacked chart for uncached input, output & reasoning,
         // then restore it.
         const chart = usageView.locator('[data-testid="usage-stacked-chart"]:visible').first()
         const cacheReadChip = chart.locator('[data-series="cacheRead"]:visible').first()

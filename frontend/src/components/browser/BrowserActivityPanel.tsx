@@ -281,7 +281,7 @@ export const BrowserActivityPanel: Component<BrowserActivityPanelProps> = (props
               <IconButton
                 icon={ClipboardList}
                 size="md"
-                title="Save diagnostic report"
+                title="Save Diagnostic Report"
                 data-testid="browser-activity-save-diagnostic-report"
                 state={props.canSaveDiagnosticReport
                   ? IconButtonState.Enabled
@@ -290,7 +290,7 @@ export const BrowserActivityPanel: Component<BrowserActivityPanelProps> = (props
               />
             )}
           </Show>
-          <IconButton icon={X} size="md" title="Close activity" data-testid="browser-activity-close" onClick={() => props.onClose()} />
+          <IconButton icon={X} size="md" title="Close Activity" data-testid="browser-activity-close" onClick={() => props.onClose()} />
         </div>
       </div>
       <Show when={recordings().length > 0 || recordingsError()}>

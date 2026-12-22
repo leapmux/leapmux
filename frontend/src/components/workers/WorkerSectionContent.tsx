@@ -236,7 +236,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
   const isWorkersLoaded = () => props.workersLoaded ?? registry?.loaded() ?? true
   // Only shown when the section itself has no rows yet: while Desktop's local
   // Worker is starting (or connected and awaiting the first Hub list update),
-  // show a compact progress line instead of "No workers".
+  // show a compact progress line instead of "No Workers".
   const localWorkerStarting = () => {
     if (!getCapabilities().localWorker)
       return false
@@ -754,7 +754,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
             fallback={(
               <div class={styles.emptyStarting} role="status" data-testid="worker-list-local-starting">
                 <Spinner size="xs" />
-                <span>Starting local Worker...</span>
+                <span>Starting local Worker…</span>
               </div>
             )}
           >
@@ -762,8 +762,8 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
               <Show when={!device()}>
                 <div class={styles.emptyLabel}>
                   {isWorkersLoaded()
-                    ? 'No workers'
-                    : 'Loading workers...'}
+                    ? 'No Workers'
+                    : 'Loading Workers…'}
                 </div>
               </Show>
               <Show when={isWorkersLoaded() && (props.onRegisterWorker || props.sshHostActions)}>
@@ -1204,8 +1204,8 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
         {target => (
           <ConfirmDialog
             title={target.kind === 'one'
-              ? 'Delete tunnel'
-              : 'Delete all desktop tunnels'}
+              ? 'Delete Tunnel'
+              : 'Delete All Desktop Tunnels'}
             danger
             busy={deletion.busy()}
             confirmLabel={target.kind === 'one'
@@ -1219,7 +1219,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
           >
             <p>
               {target.kind === 'one'
-                ? 'Delete tunnel '
+                ? 'Delete the tunnel '
                 : 'Delete all desktop tunnels for Worker '}
               <strong>
                 {target.kind === 'one'

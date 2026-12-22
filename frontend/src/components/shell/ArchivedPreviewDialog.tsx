@@ -11,6 +11,7 @@ import { ChatImageViewer } from '~/components/chat/ChatImageViewer'
 import { createMarkdownLocalLinkContext, MarkdownLocalLinkProvider } from '~/components/chat/markdownLocalLinks'
 import { Dialog } from '~/components/common/Dialog'
 import { FileViewer } from '~/components/fileviewer/FileViewer'
+import { usePreferences } from '~/context/PreferencesContext'
 import { GitFileStatusCode } from '~/generated/proto/leapmux/v1/common_pb'
 import { optionalProp } from '~/lib/optionalProp'
 import { basename, parentDirectory } from '~/lib/paths'
@@ -63,7 +64,8 @@ const ArchivedFilePreviewDialog: Component<{
   repoGitStore?: ReturnType<typeof createRepoGitStore> | undefined
   onActivateLocalLink?: ((rawHref: string, source: LocalLinkActivationSource) => void) | undefined
 }> = (props) => {
-  const initial = untrack(() => initialFileModes(props.preview.openSource))
+  const preferences = usePreferences()
+  const initial = untrack(() => initialFileModes(props.preview.openSource, preferences.diffView()))
   const [fileViewMode, setFileViewMode] = createSignal<NonNullable<FileTab['fileViewMode']>>(initial.fileViewMode)
   const [fileDiffBase, setFileDiffBase] = createSignal<FileDiffBase | undefined>(initial.fileDiffBase)
   const [displayMode, setDisplayMode] = createSignal<FileTab['displayMode']>()

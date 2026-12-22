@@ -48,12 +48,14 @@ mod windows_impl;
 // `sidecar_ipc` (transport) and `frame` (codec).
 mod sidecar;
 
+mod desktop_log;
 mod login_item;
 mod quit_guard;
 mod relay_queue;
 mod session_lock;
 mod shutdown;
 mod ssh_auth;
+mod user_only;
 
 // macOS: intercept `terminate:` at `applicationShouldTerminate:` so the Dock,
 // Cmd+Q, an AppleScript quit and a logout take the cooperative shutdown like
@@ -91,7 +93,7 @@ use crate::file_save::{
 };
 use crate::frame::{get_sidecar_info_request, read_frame, write_frame};
 use crate::relay_queue::RelaySlots;
-use crate::sidecar::bootstrap_sidecar;
+use crate::sidecar::{bootstrap_sidecar, SidecarEnd};
 use crate::ssh_auth::{
     begin_ssh_sign_in, cancel_ssh_sign_in, forget_ssh_host_credentials, get_ssh_auth_settings,
     lock_ssh_credentials, open_ssh_config, respond_ssh_auth_prompt, ssh_auth_event_for_main_window,
@@ -249,22 +251,28 @@ const SHOW_DEVELOPER_TOOLS_MENU_ID: &str = "show-developer-tools";
 const QUIT_APP_MENU_ID: &str = "quit-app";
 #[cfg(target_os = "macos")]
 const OPEN_WEB_INSPECTOR_MENU_ID: &str = "open-web-inspector";
-/// Write one diagnostic line from the shell to standard error.
+/// Write one diagnostic line from the shell to the log file and to standard
+/// error. The line reports a problem; an event that is no problem goes to
+/// `desktop_log::shell_line` with `Level::Info`.
 ///
-/// ONE prefix for the whole binary, so `grep leapmux-desktop:` returns the
-/// whole log. Before this macro the same program wrote four spellings --
-/// `leapmux-desktop:`, `leapmux:`, and three lines with no prefix at all -- and
-/// `grep` on any one of them found a part of the log and hid the rest.
+/// A user sends the log file to other people. Never pass a password, a token, a
+/// full URL, or the text of a message.
 ///
-/// `desktop-sidecar:` in `sidecar.rs` is the deliberate exception, and it must
-/// stay: it marks a line that the SIDECAR wrote, which is another program's
-/// output that this shell only forwards.
+/// ONE prefix on standard error for the whole binary, so
+/// `grep leapmux-desktop:` returns every line of the shell. Before this macro
+/// the same program wrote four spellings -- `leapmux-desktop:`, `leapmux:`, and
+/// three lines with no prefix at all -- and `grep` on any one of them found a
+/// part of the log and hid the rest.
 ///
-/// A macro and not a function, because `eprintln!` takes format arguments that
-/// borrow from the call site.
+/// `desktop-sidecar:` in `desktop_log::sidecar_stderr_line` is the deliberate
+/// exception, and it must stay: it marks a line that the SIDECAR wrote, which is
+/// another program's output that this shell only forwards.
+///
+/// A macro and not a function, because the format arguments borrow from the
+/// call site.
 macro_rules! shell_log {
     ($($arg:tt)*) => {
-        eprintln!("leapmux-desktop: {}", format_args!($($arg)*))
+        $crate::desktop_log::shell_line($crate::desktop_log::Level::Warn, format_args!($($arg)*))
     };
 }
 pub(crate) use shell_log;
@@ -299,6 +307,9 @@ const SIDECAR_INITIAL_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(30);
 /// path and every field it carries has a safe fallback: the cost of giving up
 /// is a tray icon that appears once the webview reports, not a broken launch.
 const CACHED_CONFIG_TIMEOUT: Duration = Duration::from_secs(5);
+/// How long the reader thread waits for the exit status of a sidecar that closed
+/// its output. A sidecar that ended by itself has a status at once.
+const SIDECAR_EXIT_GRACE: Duration = Duration::from_secs(1);
 
 // Cross-language env-var contract, generated from contracts/desktop.json
 // (the Go sidecar reads the same names from its generated contracts package;
@@ -312,9 +323,9 @@ pub(crate) mod contracts_generated {
     include!("generated/contracts.rs");
 }
 pub(crate) use contracts_generated::{
-    DEV_FRONTEND_URL, ENV_BINARY_HASH, ENV_DEV_ENDPOINT, ENV_DEV_FRONTEND, ENV_SSH_ASKPASS_HELPER,
-    IPC_HEADER_HEADERS, IPC_HEADER_METHOD, IPC_HEADER_PATH, IPC_HEADER_RELAY_ID,
-    IPC_HEADER_REQUEST_ID, MAX_FRAME_SIZE_BYTES,
+    DEV_FRONTEND_URL, ENV_BINARY_HASH, ENV_DESKTOP_LOG_FILE, ENV_DEV_ENDPOINT, ENV_DEV_FRONTEND,
+    ENV_SSH_ASKPASS_HELPER, IPC_HEADER_HEADERS, IPC_HEADER_METHOD, IPC_HEADER_PATH,
+    IPC_HEADER_RELAY_ID, IPC_HEADER_REQUEST_ID, MAX_FRAME_SIZE_BYTES,
 };
 
 /// The shell's own record of the dev sidecar it last bootstrapped, written for
@@ -556,7 +567,6 @@ struct ShellState {
 }
 
 struct SidecarProcess {
-    _child: Option<Child>,
     writer_tx: mpsc::UnboundedSender<proto::Frame>,
     pending: PendingMap,
     next_id: AtomicU64,
@@ -585,6 +595,8 @@ fn start_sidecar_reader_thread(
     app_handle: AppHandle,
     pending: PendingMap,
     reader: Box<dyn Read + Send>,
+    child: Child,
+    stderr_thread: Option<thread::JoinHandle<()>>,
 ) {
     thread::spawn(move || {
         let mut reader = BufReader::new(reader);
@@ -595,11 +607,16 @@ fn start_sidecar_reader_thread(
                     if err.kind() != io::ErrorKind::UnexpectedEof {
                         crate::shell_log!("sidecar frame read error: {err}");
                     }
-                    recover(&pending).clear();
                     break;
                 }
             }
         }
+        // Before the pending requests fail: a failed first handshake ends this
+        // process, and the log would then not state why the sidecar ended.
+        let end = SidecarEnd::observe(child, stderr_thread, SIDECAR_EXIT_GRACE);
+        end.log();
+        recover(&pending).clear();
+        end.wait_and_log();
     });
 }
 
@@ -780,14 +797,19 @@ impl DesktopShell {
         let bootstrap = bootstrap_sidecar(&sidecar_path)?;
 
         let pending: PendingMap = Arc::new(Mutex::new(HashMap::new()));
-        start_sidecar_reader_thread(app_handle.clone(), pending.clone(), bootstrap.reader);
+        start_sidecar_reader_thread(
+            app_handle.clone(),
+            pending.clone(),
+            bootstrap.reader,
+            bootstrap.child,
+            bootstrap.stderr_thread,
+        );
         let writer_tx = start_sidecar_writer_thread(bootstrap.writer, pending.clone());
 
         let shell = Self {
             app_handle,
             session: SidecarSession {
                 sidecar: SidecarProcess {
-                    _child: bootstrap.child,
                     writer_tx,
                     pending,
                     next_id: AtomicU64::new(1),
@@ -948,6 +970,10 @@ impl DesktopShell {
     }
 }
 
+/// What a person reads when the Go service of the app ended before it answered.
+const LOCAL_SERVICE_STOPPED: &str =
+    "The local service of LeapMux Desktop stopped. Start LeapMux Desktop again.";
+
 // send_sidecar_request awaits the response with NO per-request timeout, and
 // that is deliberate -- do not add one. The transport is a local pipe/socket to
 // a child (or same-user dev) process on this machine: there is no network to
@@ -1014,12 +1040,10 @@ async fn send_session_request(
         armed: true,
     };
     if sidecar.writer_tx.send(frame).is_err() {
-        return Err("desktop sidecar writer disconnected".to_string());
+        return Err(LOCAL_SERVICE_STOPPED.to_string());
     }
 
-    let result = rx
-        .await
-        .map_err(|_| "desktop sidecar disconnected".to_string())?;
+    let result = rx.await.map_err(|_| LOCAL_SERVICE_STOPPED.to_string())?;
     pending_guard.armed = false;
     result
 }
@@ -1753,7 +1777,7 @@ async fn open_notice_window(window: WebviewWindow) -> Result<(), String> {
     // The initial URL must be local by construction. WebView2 can start
     // its first navigation before the navigation hook is installed.
     match tauri::WebviewWindowBuilder::new(app, NOTICE_WINDOW_LABEL, notice_window_url())
-        .title("Third-party Licenses")
+        .title("Third-Party Licenses")
         .inner_size(800.0, 600.0)
         .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
         .build()
@@ -3121,6 +3145,9 @@ fn build_app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 }
 
 fn main() {
+    // First, so the log file also states why a start failed.
+    desktop_log::init();
+
     // Work around known WebKitGTK DMA-BUF renderer issues on Linux:
     // - DMA-BUF renderer fails with "Failed to create GBM buffer"
     // Disabling DMA-BUF avoids GPU buffer management issues while
@@ -3252,6 +3279,16 @@ fn main() {
             }
         })
         .setup(|app| {
+            desktop_log::shell_line(
+                desktop_log::Level::Info,
+                format_args!(
+                    "LeapMux Desktop {} started on {} {}",
+                    app.package_info().version,
+                    std::env::consts::OS,
+                    std::env::consts::ARCH
+                ),
+            );
+
             // Before the webview loads: the notification plugin reports no
             // click on a notification that it showed while nothing listened.
             // A click that brings no window forward is no reason to refuse
@@ -3376,7 +3413,7 @@ fn main() {
                 // for would reach nothing.
                 //
                 // Through `take()`, so the decision is CONSUMED here: a later
-                // "Switch mode..." navigates back to the launcher, which mounts
+                // "Switch Mode…" navigates back to the launcher, which mounts
                 // and asks `get_startup_info` for the launch state. Leaving the
                 // latch unread would answer `hidden` and hide the launcher the
                 // user just asked for.
@@ -3438,6 +3475,8 @@ fn main() {
             claim_setup_suggestion,
             end_desktop_session,
             open_notice_window,
+            desktop_log::get_desktop_log_file,
+            desktop_log::open_desktop_log_folder,
             open_channel_relay,
             read_channel_relay,
             send_channel_message,
@@ -4412,7 +4451,6 @@ mod tests {
         let pending: PendingMap = Arc::new(Mutex::new(HashMap::new()));
         let (writer_tx, mut receiver) = mpsc::unbounded_channel();
         let sidecar = SidecarProcess {
-            _child: None,
             writer_tx,
             pending: pending.clone(),
             next_id: AtomicU64::new(1),
@@ -4462,7 +4500,6 @@ mod tests {
         let pending: PendingMap = Arc::new(Mutex::new(HashMap::new()));
         let (writer_tx, mut receiver) = mpsc::unbounded_channel();
         let sidecar = SidecarProcess {
-            _child: None,
             writer_tx,
             pending: pending.clone(),
             next_id: AtomicU64::new(REQUEST_ID),
@@ -4533,7 +4570,6 @@ mod tests {
         let pending: PendingMap = Arc::new(Mutex::new(HashMap::new()));
         let writer_tx = start_sidecar_writer_thread(Box::new(writer), pending.clone());
         let sidecar = SidecarProcess {
-            _child: None,
             writer_tx,
             pending: pending.clone(),
             next_id: AtomicU64::new(1),
@@ -4921,7 +4957,6 @@ mod tests {
         let (writer_tx, writer_rx) = mpsc::unbounded_channel();
         let session = SidecarSession {
             sidecar: SidecarProcess {
-                _child: None,
                 writer_tx,
                 pending: Arc::new(Mutex::new(HashMap::new())),
                 next_id: AtomicU64::new(1),
@@ -5449,7 +5484,6 @@ mod tests {
         let pending: PendingMap = Arc::new(Mutex::new(HashMap::new()));
         let writer_tx = start_sidecar_writer_thread(Box::new(writer), pending.clone());
         let sidecar = Arc::new(SidecarProcess {
-            _child: None,
             writer_tx,
             pending: pending.clone(),
             next_id: AtomicU64::new(1),
@@ -5535,7 +5569,6 @@ mod tests {
         let pending: PendingMap = Arc::new(Mutex::new(HashMap::new()));
         let writer_tx = start_sidecar_writer_thread(Box::new(FailingWriter), pending.clone());
         let sidecar = SidecarProcess {
-            _child: None,
             writer_tx,
             pending: pending.clone(),
             next_id: AtomicU64::new(1),
@@ -5545,7 +5578,7 @@ mod tests {
             &sidecar,
             proto::request::Method::Shutdown(proto::ShutdownRequest {}),
         ));
-        assert_eq!(first, Err("desktop sidecar disconnected".to_string()));
+        assert_eq!(first, Err(LOCAL_SERVICE_STOPPED.to_string()));
 
         assert!(
             wait_until(|| sidecar.writer_tx.is_closed(), Duration::from_secs(1),),
@@ -5556,10 +5589,7 @@ mod tests {
             &sidecar,
             proto::request::Method::Shutdown(proto::ShutdownRequest {}),
         ));
-        assert_eq!(
-            second,
-            Err("desktop sidecar writer disconnected".to_string())
-        );
+        assert_eq!(second, Err(LOCAL_SERVICE_STOPPED.to_string()));
         assert!(pending.lock().unwrap().is_empty());
     }
 
@@ -6612,7 +6642,6 @@ mod tests {
         let pending: PendingMap = Arc::new(Mutex::new(HashMap::new()));
         let (writer_tx, _writer_rx) = mpsc::unbounded_channel();
         let sidecar = SidecarProcess {
-            _child: None,
             writer_tx,
             pending: pending.clone(),
             next_id: AtomicU64::new(1),

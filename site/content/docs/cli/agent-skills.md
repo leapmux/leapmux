@@ -34,9 +34,9 @@ The seventh skill, `leapmux`, explains the `leapmux` command. The others use it,
 
 ## Install the skills
 
-Turn on the switch **Coding agents** in **Preferences → Developer tools** for each machine that runs agents. [Set Up Developer Tools](/docs/cli/developer-tools/) shows the steps, and how to repair or remove the skills. Then start a new agent, because an agent that runs already does not always read new skills.
+Turn on the switch **Coding agents** in **Preferences → Developer Tools** for each machine that runs agents. [Set Up Developer Tools](/docs/cli/developer-tools/) shows the steps, and how to repair or remove the skills. Then start a new agent, because an agent that runs already does not always read new skills.
 
-{{< screenshot src="preferences-agent-skills" alt="The page Developer tools in Preferences, with the switches Terminal and Coding agents for one machine" caption="The switch Coding agents installs all skills on this machine." >}}
+{{< screenshot src="preferences-agent-skills" alt="The page Developer Tools in Preferences, with the switches Terminal and Coding agents for one machine" caption="The switch Coding agents installs all skills on this machine." >}}
 
 ### Install only some of them
 
@@ -76,17 +76,17 @@ With `--scope project`, the folders are in the repository, such as `.agents/skil
 
 You can edit the installed files. LeapMux does not replace a file that you changed, so it also does not update it.
 
-- To compare your copy with the original, run `leapmux skill diff leapmux-review`. In the app, open the row of the machine in **Developer tools**, and choose **View Diff**.
+- To compare your copy with the original, run `leapmux skill diff leapmux-review`. In the app, open the row of the machine in **Developer Tools**, and choose **View Diff**.
 - To go back to the original, choose **Reset to Bundled** in the app, or run `leapmux skill install leapmux-review --force`. The app saves a backup of your copy first.
 - To remove a skill, run `leapmux skill uninstall leapmux-review`. Add `--dry-run` to see first what the command removes.
 
 ## Read a skill
 
-`leapmux skill show leapmux-review` prints a skill in a shell. You can also read them here:
+`leapmux skill show leapmux-review` prints a skill in a shell. `leapmux guide` prints the `leapmux` skill, or one section of it. You can also read every skill here:
 
 | Skill | More pages of the skill |
 | --- | --- |
-| [`leapmux`](/skills/leapmux/SKILL.md) | [Worktrees](/skills/leapmux/references/worktree-coordination.md), [checks of combined work](/skills/leapmux/references/integration-verification.md), [remote commands](/skills/leapmux/references/remote-execution.md) |
+| [`leapmux`](/skills/leapmux/SKILL.md) | [Worktrees](/skills/leapmux/references/worktree-coordination.md), [checks of combined work](/skills/leapmux/references/integration-verification.md), [remote commands](/skills/leapmux/references/remote-execution.md), [browser commands](/skills/leapmux/references/browser.md), [command details](/skills/leapmux/references/command-details.md) |
 | [`leapmux-artifacts`](/skills/leapmux-artifacts/SKILL.md) | [Formats and limits](/skills/leapmux-artifacts/references/artifact-authoring.md) |
 | [`leapmux-delegate`](/skills/leapmux-delegate/SKILL.md) | |
 | [`leapmux-review`](/skills/leapmux-review/SKILL.md) | [Schemas for a review](/skills/leapmux-review/references/review-schemas.md) |

@@ -17,7 +17,7 @@ interface WorkerSettingsDialogProps {
 
 export const WorkerSettingsDialog: Component<WorkerSettingsDialogProps> = (props) => {
   const { submitting, error: deregisterError, run } = useDialogSubmit({
-    fallback: 'Failed to deregister worker',
+    fallback: 'Failed to deregister the Worker',
   })
 
   const handleDeregister = () => {
@@ -28,12 +28,12 @@ export const WorkerSettingsDialog: Component<WorkerSettingsDialogProps> = (props
   }
 
   return (
-    <Dialog title="Deregister worker" busy={submitting.loading()} data-testid="worker-settings-dialog" onClose={() => props.onClose()}>
+    <Dialog title="Deregister Worker" busy={submitting.loading()} data-testid="worker-settings-dialog" onClose={() => props.onClose()}>
       <div class={styles.description}>
-        Are you sure you want to deregister this worker?
+        Are you sure you want to deregister this Worker?
       </div>
       <div class={styles.warning} data-testid="deregister-warning">
-        This will terminate all active workspaces and terminals on this worker. This action cannot be undone.
+        This stops every agent and terminal on this Worker. This action cannot be undone.
       </div>
       <Show when={deregisterError()}>
         <div class={errorText}>{deregisterError()}</div>
@@ -45,7 +45,7 @@ export const WorkerSettingsDialog: Component<WorkerSettingsDialogProps> = (props
         <button data-variant="danger" onClick={() => handleDeregister()} disabled={submitting.loading()} data-testid="deregister-confirm">
           <Show when={submitting.loading()}><Spinner /></Show>
           {submitting.loading()
-            ? 'Deregistering...'
+            ? 'Deregistering…'
             : 'Deregister'}
         </button>
       </footer>

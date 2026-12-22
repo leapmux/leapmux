@@ -191,7 +191,7 @@ describe('AccountLinkedProviders', () => {
     await vi.waitFor(() => {
       expect(mockAdopt).toHaveBeenCalledTimes(1)
     })
-    expect(screen.getByRole('button', { name: 'Unlinking...' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Unlinking…' })).toBeDisabled()
 
     resolve()
     await vi.waitFor(() => {

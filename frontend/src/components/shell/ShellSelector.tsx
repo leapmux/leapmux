@@ -58,7 +58,7 @@ export const ShellSelector: Component<ShellSelectorProps> = (props) => {
     ? 'Loading shells…'
     : undefined)
   const fieldLoadingLabel = () => (props.state.loading()
-    ? 'Loading shells...'
+    ? 'Loading shells…'
     : undefined)
 
   return (
@@ -71,7 +71,7 @@ export const ShellSelector: Component<ShellSelectorProps> = (props) => {
             <RefreshButton
               onClick={() => void props.state.refresh()}
               loading={props.state.loading()}
-              title="Refresh shells"
+              title="Refresh Shells"
               data-testid="shell-selector-refresh"
             />
           )}
@@ -102,7 +102,7 @@ export const ShellSelector: Component<ShellSelectorProps> = (props) => {
           onChange={props.state.setShell}
           onRefresh={() => void props.state.refresh()}
           refreshing={props.state.loading()}
-          refreshTitle="Refresh shells"
+          refreshTitle="Refresh Shells"
           refreshTestId="shell-selector-refresh"
           data-testid="shell-select-menu"
           onClose={props.onClose}

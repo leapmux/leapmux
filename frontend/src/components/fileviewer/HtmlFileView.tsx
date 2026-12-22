@@ -205,7 +205,7 @@ export function HtmlFileView(props: {
           small
         />
         <Show when={openOffline()} keyed>
-          {open => <IconButton icon={Globe} size="lg" title="Open in offline Browser tab" onClick={open} />}
+          {open => <IconButton icon={Globe} size="lg" title="Open in Offline Browser Tab" onClick={open} />}
         </Show>
         <Show when={!eligible()}>
           <span role="status">{`HTML preview requires a complete file of ${formatBytes(MAX_ARTIFACT_MARKUP_BYTES)} or less.`}</span>

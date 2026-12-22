@@ -42,7 +42,7 @@ The line below the name tells you what is wrong:
 | --- | --- | --- |
 | **Worker offline** | The machine has no connection to the Hub | **Refresh Status** reads the state again |
 | **Connection interrupted** | The machine is online, but this window lost its connection to it | **Retry Connection** connects now |
-| **Reconnecting...** | The local Worker of this computer waits for its next attempt | **Reconnect** connects now |
+| **Reconnecting…** | The local Worker of this computer waits for its next attempt | **Reconnect** connects now |
 | **Local Worker failed** | The local Worker of this computer did not start | **Retry Local Worker** starts it again |
 | **SSH disconnected** or **Sign-in required** | LeapMux lost the SSH connection | See [Reconnect](/docs/machines/ssh-hosts/#reconnect) |
 | **Unknown host key** | The computer that runs `ssh` does not know the key of this SSH machine | **Verify Key** shows the key, so that you can [compare it](/docs/machines/ssh-hosts/#check-the-key-of-the-machine) |
@@ -101,23 +101,25 @@ This is rare. A Worker keeps its key, and a machine that you register again coun
 
 1. Copy the **SHA-256** value under **Announced**, and click **Reject**.
 2. Open a shell on the machine without LeapMux, for example with `ssh`.
-3. Print the key of the Worker. Use the last line if there are several. In PowerShell, write `Select-String` instead of `grep`:
+3. Show the state of the Worker:
 
    ```bash
-   leapmux daemon worker logs -n 0 | grep 'worker initialized'
+   leapmux daemon worker status
    ```
 
-4. Compare `key_sha256` in that line with the value that you copied.
+4. Compare the line `Key SHA-256` with the value that you copied.
 5. If the values are equal, open the menu of the machine in **Workers**, and choose **Verify Worker Key…**. In the dialog, click **Accept**, and click it again to confirm.
 6. If the values differ, do not accept the key. Tell the person who runs the Hub.
 
-On a machine that LeapMux connects to over SSH, this line is in a file:
+The command in step 3 is different for these machines:
 
-```bash
-grep 'worker initialized' ~/.local/state/leapmux/ssh-worker/hubs/*/worker.log
-```
+- **A computer with LeapMux Desktop in solo mode, or with `leapmux up`:** `leapmux daemon solo status`
+- **A Worker in a container:** `docker exec <container> leapmux daemon worker status`
+- **A machine that LeapMux connects to over SSH:** The value is `key_sha256` in the last line of this output:
 
-For a container, search the container logs. If the line is not there any more, restart the Worker, which writes a new one. This ends its agents and shells.
+  ```bash
+  grep 'worker initialized' ~/.local/state/leapmux/ssh-worker/hubs/*/worker.log
+  ```
 
 ### When a command refuses the key
 
@@ -137,7 +139,7 @@ leapmux daemon worker cross-worker-pins list
 leapmux daemon worker cross-worker-pins remove <worker-id>
 ```
 
-To see the keys that this app or browser trusts, open **Preferences → Advanced → Trusted worker keys**.
+To see the SHA-256 value of each key that this app or browser trusts, open **Preferences → Advanced → Trusted Worker keys**.
 
 ## Remove a machine
 

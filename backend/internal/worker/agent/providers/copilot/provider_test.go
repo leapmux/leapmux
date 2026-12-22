@@ -114,7 +114,21 @@ func TestCopilotPlanModePermissionModeStatesNoMode(t *testing.T) {
 	} {
 		assert.Empty(t, plugin.PlanModePermissionMode(kind), kind)
 	}
-	assert.Empty(t, plugin.PlanApprovalOptions(contracts.CopilotPermissionModeAllowAll))
+}
+
+// The plan prompt offers the presets that set a permission mode. Each choice sets that
+// mode, and Unchanged, which carries no mode, sets nothing. The Worker applies the
+// choice before the approval, because the exit leaves the permission mode alone.
+func TestCopilotPlanApprovalOptionsSetTheChosenPermissionMode(t *testing.T) {
+	t.Parallel()
+	plugin := copilotPlugin(t)
+	assert.True(t, plugin.PlanApprovalOptionsPrecedeExit())
+	assert.Empty(t, plugin.PlanApprovalOptions(""), "Unchanged keeps the permission mode of the session")
+	presets := Registration().PermissionPresets
+	require.Len(t, presets, 2, "the prompt offers Smart and Bypass")
+	for kind, preset := range presets {
+		assert.Equal(t, map[string]string(preset), plugin.PlanApprovalOptions(preset[agent.OptionIDPermissionMode]), kind)
+	}
 }
 
 func TestCopilotIsInterruptRecognizesTheNativeAbort(t *testing.T) {

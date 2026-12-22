@@ -71,14 +71,14 @@ export const SshAuthDialog: Component<SshAuthDialogProps> = (props) => {
 
   const title = createMemo(() => {
     if (isKeyPassphrase())
-      return 'Unlock SSH key'
+      return 'Unlock SSH Key'
     if (isSecurityKeyTouch())
       return 'Security key required'
     if (isHardwarePin())
       return 'Security key PIN required'
     return props.prompt.hostLabel
-      ? `Sign in to ${props.prompt.hostLabel}`
-      : 'Sign in via SSH'
+      ? `Sign In to ${props.prompt.hostLabel}`
+      : 'Sign In via SSH'
   })
 
   const primaryLabel = createMemo(() => {
@@ -130,7 +130,7 @@ export const SshAuthDialog: Component<SshAuthDialogProps> = (props) => {
     if (props.prompt.allowKeyringPersistence) {
       opts.push({
         key: SSH_CREDENTIAL_PERSISTENCE_OS_KEYRING,
-        label: props.prompt.keyringLabel.trim() || 'OS Keyring',
+        label: props.prompt.keyringLabel.trim() || 'OS keyring',
       })
     }
     return isPillOptions(opts)

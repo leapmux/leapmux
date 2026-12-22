@@ -29,7 +29,7 @@ test -n "$LEAPMUX_CONTROL_SOCK" && echo "in-leapmux-tab"
 | A data table, or a file to download | Publish the `.csv`, the `.tsv`, or any other file |
 | A capture of a page in a browser tab | `leapmux browser screenshot --publish`, or `leapmux browser report --publish` |
 
-Publish each plan and each standalone Markdown document that you write, also when you saved it as a file in the workspace.
+Publish each plan and each report that you write for the user, also when you saved it as a file in the workspace. Do not publish a file that is part of the project, such as a README or a docs page, unless the user asks.
 
 A source can hold at most 10 MiB. Before you write HTML, read [references/artifact-authoring.md](references/artifact-authoring.md) (or run `leapmux skill show leapmux-artifacts --reference artifact-authoring`). The preview supports only a part of HTML, CSS, and JavaScript.
 

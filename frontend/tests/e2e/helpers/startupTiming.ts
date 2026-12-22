@@ -146,7 +146,7 @@ export async function installStartupObservers(page: Page): Promise<void> {
       if (marks.loadingText !== null)
         return
       const text = document.body?.textContent ?? ''
-      if (text.includes('Loading LeapMux') || text.includes('Loading...'))
+      if (text.includes('Loading LeapMux') || text.includes('Loading…'))
         marks.loadingText = performance.now()
     }
 

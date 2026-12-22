@@ -1902,8 +1902,8 @@ describe('workspace row menu', () => {
       `click ${row} >> testid=workspace-row-menu-trigger`,
       `to.be.visible ${row} >> role=menuitem[name=Archive exact]`,
       `click ${row} >> role=menuitem[name=Archive exact]`,
-      'click page >> role=dialog[name=Archive workspace] >> role=button[name=Archive exact]',
-      'to.be.hidden page >> role=dialog[name=Archive workspace]',
+      'click page >> role=dialog[name=Archive Workspace] >> role=button[name=Archive exact]',
+      'to.be.hidden page >> role=dialog[name=Archive Workspace]',
       'to.be.visible page >> [data-testid="section-header-workspaces_archived"]:visible.first >> testid=workspace-item-ws-1',
     ])
   })
@@ -1915,8 +1915,8 @@ describe('workspace row menu', () => {
       `click ${row} >> testid=workspace-row-menu-trigger`,
       `to.be.visible ${row} >> role=menuitem[name=Delete exact]`,
       `click ${row} >> role=menuitem[name=Delete exact]`,
-      'click page >> role=dialog[name=Delete workspace] >> role=button[name=Delete exact]',
-      'click page >> role=dialog[name=Delete workspace] >> role=button[name=Confirm?]',
+      'click page >> role=dialog[name=Delete Workspace] >> role=button[name=Delete exact]',
+      'click page >> role=dialog[name=Delete Workspace] >> role=button[name=Confirm?]',
       `to.be.hidden ${row}`,
     ])
   })
@@ -1991,7 +1991,7 @@ function workspaceRowPage(state: { expanded: boolean, active: boolean, chevronWo
       }
     }) as Page['locator'],
     getByRole: ((role: string, options?: { name?: string }) => {
-      expect([role, options?.name]).toEqual(['button', 'Toggle workspaces'])
+      expect([role, options?.name]).toEqual(['button', 'Toggle Workspaces'])
       return {
         isVisible: async () => false,
       }
@@ -2324,7 +2324,7 @@ describe('openAppAs', () => {
 describe('elevationPrompt', () => {
   it('selects the step-up dialog by its name', () => {
     const { root } = fakeTree()
-    expect((elevationPrompt(root) as unknown as { path: string }).path).toBe('page >> role=dialog[name=Verify your identity]')
+    expect((elevationPrompt(root) as unknown as { path: string }).path).toBe('page >> role=dialog[name=Verify Your Identity]')
   })
 })
 
@@ -2387,7 +2387,7 @@ describe('expectDialogStaysOpen', () => {
 })
 
 describe('answerElevationPrompt', () => {
-  const prompt = 'page >> role=dialog[name=Verify your identity]'
+  const prompt = 'page >> role=dialog[name=Verify Your Identity]'
 
   it('requires the prompt, enters the password, submits, and returns the prompt', async () => {
     const { root, log } = fakeTree()

@@ -204,7 +204,7 @@ export async function typeComposerAndSend(page: Page, text: string): Promise<voi
 
 /**
  * Type `text` and send it to the agent's input queue with the queue chord: the
- * send key with Alt (Option) added, which queues while "Send and steer" is on,
+ * send key with Alt (Option) added, which queues while "Send and Steer" is on,
  * its default. The plain send key steers a message into a running turn
  * instead, so a scene that stacks queued rows during a turn sends this way.
  */
@@ -323,7 +323,7 @@ export async function resetLeftSidebarScroll(page: Page): Promise<void> {
 
 /** Enter `directory` in the folder picker that a launcher shows, and select it. */
 export async function selectLauncherFolder(launcher: Locator, directory: string): Promise<void> {
-  const path = launcher.getByPlaceholder('Enter path...')
+  const path = launcher.getByPlaceholder('Enter path…')
   await path.fill(directory)
   await path.press('Enter')
   await launcher.getByRole('button', { name: 'Use Folder', exact: true }).click()
@@ -432,9 +432,9 @@ export async function prepareActiveInputQueue(page: Page): Promise<Locator> {
     const tileClose = lastTile.locator('[data-testid="close-tile"]').first()
     if (await tileClose.isVisible().catch(() => false)) {
       await tileClose.click()
-      // A tile that still holds tabs opens the "Close tabs" dialog, whose
+      // A tile that still holds tabs opens the "Close Tabs" dialog, whose
       // confirm button states the number of tabs it closes.
-      const closeTabs = page.getByRole('dialog', { name: 'Close tabs' }).getByRole('button', { name: /^Close \d+ tabs?$/ })
+      const closeTabs = page.getByRole('dialog', { name: 'Close Tabs' }).getByRole('button', { name: /^Close \d+ tabs?$/ })
       if (await closeTabs.waitFor({ state: 'visible', timeout: 1_500 }).then(() => true, () => false))
         await closeTabs.click()
     }

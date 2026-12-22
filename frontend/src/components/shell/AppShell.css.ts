@@ -281,7 +281,12 @@ export const sheetOverlayOpen = style({
 // container — without it they pinned to the top.
 export const mobileTilePaneSlot = style([
   tileContent,
-  { minHeight: 0 },
+  {
+    minHeight: 0,
+    // The mobile layout has no `tile` around the content, so the content is its
+    // own stacking context here. See `tile` in `./Tile.css.ts`.
+    isolation: 'isolate',
+  },
 ])
 
 // --- End mobile layout styles ---

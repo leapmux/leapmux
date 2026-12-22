@@ -62,7 +62,7 @@ export const TabTunnelRows: Component<TabTunnelRowsProps> = (props) => {
       <Show when={stop.target()} keyed>
         {target => (
           <ConfirmDialog
-            title="Stop tunnel"
+            title="Stop Tunnel"
             danger
             busy={stop.busy()}
             confirmLabel="Stop"

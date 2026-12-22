@@ -73,7 +73,7 @@ describe('startAuthentication', () => {
 })
 
 /** What a person reads when a Begin response carries no challenge. */
-const MISSING_CHALLENGE_TEXT = 'The hub could not start the passkey prompt. Try again.'
+const MISSING_CHALLENGE_TEXT = 'The Hub could not start the passkey prompt. Try again.'
 
 /** A Begin response's challenge, as the hub sends it. */
 function challengeOf(sessionId: string, options: Record<string, unknown>): WebAuthnChallenge {

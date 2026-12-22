@@ -180,7 +180,7 @@ func TestRunAgentGet_PreflightsMissingWorkerBeforeDialing(t *testing.T) {
 	}, disp)
 
 	f := runControl(t, "agent", "get", id).requireFailure(t, cli.CodeNotFound)
-	assert.Contains(t, f.Message, "no such worker: worker-missing")
+	assert.Contains(t, f.Message, "no such Worker: worker-missing")
 	disp.mu.Lock()
 	defer disp.mu.Unlock()
 	assert.Empty(t, disp.agentRequests)

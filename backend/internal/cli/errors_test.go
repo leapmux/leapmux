@@ -117,7 +117,7 @@ func TestFromError(t *testing.T) {
 		}
 	})
 	t.Run("classifies a not-logged-in sentinel", func(t *testing.T) {
-		got := FromError(fmt.Errorf("%w to this hub", ErrNotLoggedIn))
+		got := FromError(fmt.Errorf("%w to this Hub", ErrNotLoggedIn))
 		assert.Equal(t, CodeNotLoggedIn, got.Code)
 		assert.NotEmpty(t, got.Hints)
 	})

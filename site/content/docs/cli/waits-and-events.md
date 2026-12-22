@@ -125,7 +125,11 @@ This command starts a dev server and ends when a line holds `Local:`. The server
 leapmux terminal run "$T" 'npm run dev' --wait --text 'Local:' --timeout 1m
 ```
 
-Choose a text that is not a part of your command, because the terminal shows the command also. `--regex` takes a pattern, such as `'^Local:'`.
+The wait looks only at the output that follows your command. It skips the text that the terminal showed before, and it skips the command line itself. You can therefore run the same command again, or end each command with the same marker, such as `echo DONE`. `--regex` takes a pattern, such as `'^Local:'`.
+
+If another program still runs in the terminal, its output counts too.
+
+To look also at the text that a terminal already shows, use `leapmux terminal wait "$T" --text 'Local:'`.
 
 ### Wait for the end of a program
 
@@ -219,7 +223,7 @@ The message shows no retry command when you used `--file`, `--attach`, `--output
 ### The wait ends at once
 
 - **`leapmux agent wait`:** An agent already matches. For example, it still waits for the answer to a question.
-- **`--text` of `leapmux terminal wait`:** The screen already shows the text. Clear the screen first, or wait for a text that only the new output holds.
+- **`--text` of `leapmux terminal wait`:** The screen already shows the text. To wait for the output of a new command only, start the command with [`leapmux terminal run --wait`](#wait-for-a-line-of-text).
 
 ## Related
 

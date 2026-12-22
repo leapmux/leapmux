@@ -198,7 +198,7 @@ describe('createAdminSettingsStore', () => {
  * Half of what GetSystemInfo answers IS hub settings, and the page fetches it
  * once at bootstrap. Without a refresh here every one of those flags stayed
  * at the value the page loaded with: an administrator who published the hub's
- * URL watched Add passkey stay disabled, on the screen that just accepted
+ * URL watched Add Passkey stay disabled, on the screen that just accepted
  * the change, with no way to know why.
  */
 // The hub's write and reset verbs answer one value per listed key. A reply

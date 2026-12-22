@@ -112,13 +112,24 @@ The service does not start again by itself after a crash. [Run as a Service](/do
 
 A sleeping computer pauses its agents and commands. They continue when the computer wakes. A turn can end with an error, because the connection to the model broke during the sleep. Then send your message again.
 
-LeapMux keeps the computer awake while an agent or a terminal writes something new, and for up to one minute after that. The computer can still sleep in these cases:
+LeapMux keeps the computer awake in these cases:
+
+- **An agent works:** during a turn, and while a subagent or a background command of the agent runs. A long build that prints nothing does not matter.
+- **A terminal is active:** while a program in it writes something, or while you type.
+
+About one minute after the last of this work, the computer can sleep again.
+
+The computer can still sleep in these cases:
 
 - You close the lid, or put the computer to sleep yourself.
-- An agent or a command writes nothing for a minute, for example during a long build.
-- The computer runs Linux without systemd.
+- An agent waits for your answer. While one subagent waits, the computer can also sleep between the messages of the other subagents.
+- A scheduled message or an automatic retry waits for its time.
+- No agent and no terminal wrote anything for two hours. A background command that never ends, such as a development server, therefore does not keep a laptop awake all night.
+- A command in a terminal writes nothing for a minute.
+- The computer runs Linux without systemd, or with the GNOME desktop. GNOME decides about sleep by itself.
+- A Windows laptop runs on battery. Many laptops then sleep soon after the time in the energy settings, although an agent works.
 
-For long work, change the energy settings of the computer, or run the agents on a machine that stays awake.
+If the work must continue in such a case, change the energy settings of the computer, or run the agents on a machine that stays awake.
 
 ## Agents on another machine
 

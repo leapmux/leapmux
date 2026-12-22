@@ -226,6 +226,7 @@ function mountReviewedDialog() {
   createRoot((dispose) => {
     disposeOperations = dispose
     ops = useTabOperations({
+      diffView: () => 'unified',
       openBrowserDraft: vi.fn(),
       view,
       metadata,
@@ -428,7 +429,7 @@ describe('AppShellDialogs reviewed worktree deletion', () => {
       expectNothingDestroyed(mounted.commit, mounted.handleAgentClose)
       // The refusal replaced the dialog, and the replacement inspected the checkout again.
       expect(vi.mocked(workerGit.inspectBranchDeletion)).toHaveBeenCalledTimes(2)
-      expect(screen.getByRole('dialog', { name: 'Delete worktree' })).toBeInTheDocument()
+      expect(screen.getByRole('dialog', { name: 'Delete Worktree' })).toBeInTheDocument()
       await waitFor(() => expect(screen.getByRole('button', { name: 'Delete Worktree' })).toBeEnabled())
       // A new selection alone destroys nothing. The user confirms the refreshed review first.
       expect(selectionProofs()).toEqual([
@@ -523,7 +524,7 @@ describe('AppShellDialogs reviewed worktree deletion', () => {
       expect(mockInspectTabsClose).not.toHaveBeenCalled()
       expect(selectionProofs()).toEqual([])
       expectNothingDestroyed(mounted.commit, mounted.handleAgentClose)
-      expect(screen.getByRole('dialog', { name: 'Delete worktree' })).toBeInTheDocument()
+      expect(screen.getByRole('dialog', { name: 'Delete Worktree' })).toBeInTheDocument()
     }
     finally {
       mounted.unmount()

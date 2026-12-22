@@ -246,11 +246,14 @@ test.describe('worktree close safety', () => {
     }
 
     await clickBranchMenuItem(page, linkedRow, 'Delete Worktree…')
-    const deleteDialog = page.getByRole('dialog', { name: 'Delete worktree', exact: true })
+    const deleteDialog = page.getByRole('dialog', { name: 'Delete Worktree', exact: true })
     await expect(deleteDialog.getByText('Open a tab in this checkout to push changes.')).toBeVisible()
     await expect(deleteDialog.getByRole('button', { name: 'Push', exact: true })).toHaveCount(0)
-    await deleteDialog.getByRole('button', { name: 'Delete Worktree', exact: true }).click()
-    await deleteDialog.getByRole('button', { name: 'Confirm?' }).click()
+    // No other branch and no remote holds the commit of the linked checkout.
+    await expect(deleteDialog.getByText(`Branch "${branch}" has 1 commit that no other branch, tag, or remote holds`, { exact: true })).toBeVisible()
+    await deleteDialog.getByRole('checkbox', { name: /^Force delete worktree/ }).check()
+    await deleteDialog.getByRole('button', { name: 'Force Delete Worktree', exact: true }).click()
+    await deleteDialog.getByRole('button', { name: 'Confirm Force Delete?' }).click()
     await waitForPathDeleted(worktree)
     await expect(linkedRow).toHaveCount(0)
     const missing = page.getByTestId('tab-tree-unavailable-pin').filter({ visible: true })

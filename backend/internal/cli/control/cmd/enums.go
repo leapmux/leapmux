@@ -6,6 +6,7 @@ import (
 	"google.golang.org/protobuf/reflect/protoreflect"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/util/agentlabels"
 )
 
@@ -82,6 +83,20 @@ func parseEnumToken(e protoreflect.Enum, token string) (protoreflect.EnumNumber,
 		}
 	}
 	return 0, false
+}
+
+// parseEnumFlag returns the value of the enum E that raw specifies for flag.
+// An empty or unknown raw is a usage error that lists every token of E.
+func parseEnumFlag[E interface {
+	~int32
+	protoreflect.Enum
+}](flag, raw string) (E, error) {
+	var zero E
+	n, ok := parseEnumToken(zero, raw)
+	if !ok {
+		return zero, cli.Usagef("--%s must be one of %s; got %q", flag, strings.Join(enumTokens(zero), ", "), raw)
+	}
+	return E(n), nil
 }
 
 func agentProviderName(p leapmuxv1.AgentProvider) string {

@@ -162,7 +162,10 @@ var KeyTrustedProxyRanges = settings.NewKey[TrustedRanges]("trusted_proxy_ranges
 	WithUI(settings.UIMeta{
 		Category: "network",
 		Title:    "Trusted reverse proxies",
-		Summary:  "transport peers whose Forwarded or X-Forwarded headers can identify the client",
+		// TrustedProxiesControl.tsx shows the same warning beside its Apply
+		// button.
+		Summary: "transport peers whose Forwarded or X-Forwarded headers can identify the client; " +
+			"while secure_cookies is off, everyone who uses LeapMux through a proxy that you add must sign in again, if that proxy reports HTTPS",
 		Fields: []settings.Field{{
 			Name: "", Label: "Trusted reverse proxies", Kind: settings.FieldCustom,
 			CustomID: "trustedProxies",

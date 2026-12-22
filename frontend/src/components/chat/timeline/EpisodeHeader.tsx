@@ -211,7 +211,7 @@ export function EpisodeHeader(props: EpisodeHeaderProps) {
             />
             <span class={styles.stepDivider} aria-hidden="true" />
             <NavPillButton
-              label="Previous prompt"
+              label="Previous Prompt"
               commandId="chat.previousPrompt"
               testId="chat-episode-header-previous-prompt"
               icon={ArrowUp}
@@ -221,8 +221,8 @@ export function EpisodeHeader(props: EpisodeHeaderProps) {
             <span class={styles.stepDivider} aria-hidden="true" />
             <NavPillButton
               label={nav().nextPromptJumpsToBottom?.()
-                ? 'Jump to bottom'
-                : 'Next prompt'}
+                ? 'Jump to Bottom'
+                : 'Next Prompt'}
               commandId="chat.nextPrompt"
               testId="chat-episode-header-next-prompt"
               icon={nav().nextPromptJumpsToBottom?.()

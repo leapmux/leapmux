@@ -115,7 +115,7 @@ func TestCLIConsent_ElevatedMarkerStopsTheLoopWithoutAdmitting(t *testing.T) {
 	// succeeded.
 	require.Equal(t, http.StatusForbidden, resp.StatusCode)
 	body := bodyOf(t, resp)
-	assert.Contains(t, body, "Verify your identity")
+	assert.Contains(t, body, "Verify Your Identity")
 	assert.NotContains(t, body, "/oauth/consent", "the marker must not render the consent form")
 }
 

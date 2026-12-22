@@ -42,7 +42,7 @@ func BrowserFlagSpecs(embedded bool) []BrowserFlagSpec {
 				KoanfKey: "browser_enabled",
 				Group:    group,
 				Kind:     BrowserFlagBool,
-				Usage:    "allow browser tabs on the embedded worker",
+				Usage:    "allow browser tabs on the embedded Worker",
 				Default:  DefaultBrowserEnabled,
 			},
 			{
@@ -50,7 +50,7 @@ func BrowserFlagSpecs(embedded bool) []BrowserFlagSpec {
 				KoanfKey: "browser_executable",
 				Group:    group,
 				Kind:     BrowserFlagString,
-				Usage:    "the browser that the embedded worker runs for browser tabs (default: the pinned Chrome for Testing)",
+				Usage:    "the browser that the embedded Worker runs for browser tabs (default: the pinned Chrome for Testing)",
 				Default:  "",
 			},
 			{
@@ -58,7 +58,7 @@ func BrowserFlagSpecs(embedded bool) []BrowserFlagSpec {
 				KoanfKey: "browser_download",
 				Group:    group,
 				Kind:     BrowserFlagBool,
-				Usage:    "let the embedded worker download the pinned Chrome for Testing when it is not in the LeapMux cache directory yet; a browser that you installed yourself does not count",
+				Usage:    "let the embedded Worker download the pinned Chrome for Testing when it is not in the LeapMux cache directory yet; a browser that you installed yourself does not count",
 				Default:  DefaultBrowserDownload,
 			},
 			{
@@ -66,7 +66,7 @@ func BrowserFlagSpecs(embedded bool) []BrowserFlagSpec {
 				KoanfKey: "browser_idle_timeout",
 				Group:    group,
 				Kind:     BrowserFlagDuration,
-				Usage:    "stop the embedded worker's browser when no browser tab is used for this long",
+				Usage:    "stop the embedded Worker's browser when no browser tab is used for this long",
 				Default:  DefaultBrowserIdleTimeout,
 			},
 			{
@@ -74,7 +74,7 @@ func BrowserFlagSpecs(embedded bool) []BrowserFlagSpec {
 				KoanfKey: "browser_max_sessions",
 				Group:    group,
 				Kind:     BrowserFlagInt,
-				Usage:    fmt.Sprintf("maximum browser tabs that run at once on the embedded worker (0 = %d)", DefaultBrowserMaxSessions),
+				Usage:    fmt.Sprintf("maximum browser tabs that run at once on the embedded Worker (0 = %d)", DefaultBrowserMaxSessions),
 				Default:  DefaultBrowserMaxSessions,
 			},
 			{
@@ -82,7 +82,7 @@ func BrowserFlagSpecs(embedded bool) []BrowserFlagSpec {
 				KoanfKey: "browser_no_sandbox",
 				Group:    group,
 				Kind:     BrowserFlagBool,
-				Usage:    "run the embedded worker's browser without its sandbox, which a container that runs as root needs; an exploit of a page then runs as this user",
+				Usage:    "run the embedded Worker's browser without its sandbox, which a container that runs as root needs; an exploit of a page then runs as this user",
 				Default:  DefaultBrowserNoSandbox,
 			},
 			{
@@ -90,7 +90,7 @@ func BrowserFlagSpecs(embedded bool) []BrowserFlagSpec {
 				KoanfKey: "browser_window",
 				Group:    group,
 				Kind:     BrowserFlagString,
-				Usage:    "give each page of the embedded worker's browser a window on this machine's display, hidden until the user opens it: auto, on, or off (auto is on)",
+				Usage:    "give each page of the embedded Worker's browser a window on this machine's display, hidden until the user opens it: auto, on, or off (auto is on)",
 				Default:  string(BrowserWindowAuto),
 			},
 		}

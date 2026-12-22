@@ -21,13 +21,15 @@ Each command must find the correct database. This depends on how the Hub runs:
 | `leapmux up`, or LeapMux Desktop in solo mode | `--data-dir ~/.local/share/leapmux/solo/hub` |
 | `leapmux daemon dev` | `--data-dir ~/.local/share/leapmux/dev/hub` |
 
-- **Without `--config`,** a command reads no config file and no `LEAPMUX_HUB_` variable. It also ignores the default file `~/.config/leapmux/hub/hub.yaml`. It opens `hub.db` and `encryption.key` in the data directory. This is correct when your config file sets only other options, such as `listen`.
-- **With `--config`,** a command reads the file and the `LEAPMUX_HUB_` variables, as the Hub does. This is the only way to reach a Hub on PostgreSQL, MySQL, or another database server.
+- **Without `--config`,** a command opens `hub.db` and `encryption.key` in the data directory. It stops when the default config file, such as `~/.config/leapmux/hub/hub.yaml`, or a `LEAPMUX_HUB_` variable selects another database, key file, or data directory. The message contains the exact command to run instead. A config file that sets only other options, such as `listen`, stops no command.
+- **With `--config`,** a command reads the file and the `LEAPMUX_HUB_` variables, as the Hub does. This is the only way to reach a Hub on PostgreSQL, MySQL, or another database server. For solo and dev mode, add `--data-dir` too, because the Hub has its files in `hub/`.
+
+A command does not know a config file in another place, or the storage flags that you gave to `leapmux daemon hub start`. Give it that file with `--config`, or write the flags into a config file first.
 
 {{< callout type="warning" >}}
 In solo and dev mode, the Hub keeps its files in the directory `hub/` inside the data directory.
 
-The directory above it, without `/hub`, is the wrong place. `create-admin` then creates a second, empty database there. Most other commands stop with `no encryption key file at ...`.
+The directory above it, without `/hub`, is the wrong place. A command stops there, and its message contains the exact command to run instead.
 {{< /callout >}}
 
 ## Create the first administrator
@@ -38,7 +40,7 @@ Do this on a new Hub before other people can reach it. Otherwise, the first pers
 leapmux recover create-admin alice
 ```
 
-The command asks for a password and prints `Created administrator "alice"`. It works before the first start of the Hub, and also while the Hub runs. Then sign in with this account in the browser.
+The command asks for a password, and prints `Created administrator "alice"` with the database that holds the account. It works before the first start of the Hub, and also while the Hub runs. Then sign in with this account in the browser.
 
 - In a script, give the password on standard input with `--password-stdin`. A password in `--password` is visible to other users of the machine.
 - The command refuses to run when an administrator exists. Create other accounts with [`leapmux admin user create`](/docs/self-hosting/admin-cli/#create-an-account).
@@ -83,6 +85,8 @@ leapmux recover reset-password solo --data-dir ~/.local/share/leapmux/solo/hub
 
 ## If something goes wrong
 
+- **`... selects the ..., but this command would use the ...`:** The Hub uses another database than this command. Run the command that the hint shows.
+- **`encryption key file ... is missing, but the database already contains encrypted data`:** `create-admin` never creates a new key for an existing database. [Restore the key file](/docs/troubleshooting/auth-and-data/#the-hub-does-not-start-after-a-restore).
 - **`no encryption key file at ...`:** The command looks in the wrong directory, or the Hub never started. Check the directory in [Select the Hub](#select-the-hub).
 - **`verify keyring`:** The key file does not belong to this database. See [The Hub does not start after a restore](/docs/troubleshooting/auth-and-data/#the-hub-does-not-start-after-a-restore).
 - **`an administrator already exists`:** Use `reset-password` for that administrator.

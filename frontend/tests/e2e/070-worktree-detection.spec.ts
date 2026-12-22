@@ -77,7 +77,7 @@ test.describe('Worktree Detection', () => {
     await expect(dialog.getByText(/uncommitted changes/i)).not.toBeVisible()
 
     await chooseGitMode(page, 'Switch to Branch')
-    await expect(dialog.getByText(/Switching branches may fail or discard changes/)).toBeVisible()
+    await expect(dialog.getByText(/They stay in the working copy when you switch the branch/)).toBeVisible()
     await chooseGitMode(page, 'Create New Branch')
     await expect(dialog.getByText(/Creating a new branch will include them/)).toBeVisible()
     await chooseGitMode(page, 'Create New Worktree')
@@ -85,7 +85,7 @@ test.describe('Worktree Detection', () => {
     await chooseGitMode(page, 'Use Current State')
     await expect(dialog.getByText(/uncommitted changes/i)).not.toBeVisible()
     await chooseGitMode(page, 'Switch to Branch')
-    await expect(dialog.getByText(/Switching branches may fail or discard changes/)).toBeVisible()
+    await expect(dialog.getByText(/They stay in the working copy when you switch the branch/)).toBeVisible()
 
     await closeDraftTab(page)
     await expect(dialog).not.toBeVisible()
@@ -177,19 +177,19 @@ test.describe('Worktree Detection', () => {
     await page.keyboard.press('Escape')
 
     // Default should be "Use current state" — branch name input should NOT be visible
-    await expect(page.getByText('Branch Name')).not.toBeVisible()
+    await expect(page.getByText('Branch name')).not.toBeVisible()
     await expect(page.getByText('Worktree path:')).not.toBeVisible()
 
     // Select "Create new branch" — sub-controls should appear (branch name + base, no worktree path)
     await chooseGitMode(page, 'Create New Branch')
     const dialog = page.locator('[data-testid="tab-launcher"]:visible')
-    await expect(dialog.getByText('Branch Name')).toBeVisible()
-    await expect(dialog.getByText('Base Branch')).toBeVisible()
+    await expect(dialog.getByText('Branch name')).toBeVisible()
+    await expect(dialog.getByText('Base branch')).toBeVisible()
     await expect(page.getByText('Worktree path:')).not.toBeVisible()
 
     // Select "Create new worktree" — sub-controls should appear
     await chooseGitMode(page, 'Create New Worktree')
-    await expect(dialog.getByText('Branch Name')).toBeVisible()
+    await expect(dialog.getByText('Branch name')).toBeVisible()
     await expect(page.getByText('Worktree path:')).toBeVisible()
 
     await closeDraftTab(page)
@@ -507,7 +507,7 @@ test.describe('git checkout metadata', () => {
     await expect(dialog.getByTestId('git-mode-trigger')).toContainText(label)
     await chooseGitMode(page, 'Create New Branch')
     await dialog.getByPlaceholder('feature-branch').fill('approved-from-head')
-    await expect(dialog.getByRole('button', { name: 'Branch', exact: true })).toHaveText('Select a branch...')
+    await expect(dialog.getByRole('button', { name: 'Branch', exact: true })).toHaveText('Select a branch…')
     const createdTitle = 'approved-create-from-head-terminal'
     await dialog.getByRole('textbox', { name: 'Title', exact: true }).fill(createdTitle)
     await dialog.locator('[data-testid="launch-agent"]:visible, [data-testid="launch-terminal"]:visible').click()

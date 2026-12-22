@@ -12,13 +12,15 @@ import { Dialog } from '~/components/common/Dialog'
 import { Icon } from '~/components/common/Icon'
 import { showWarnToast } from '~/components/common/Toast'
 import { BranchStatusInfo, hasPushableWork } from '~/components/workspace/BranchStatusInfo'
-import { PushBranchButton } from '~/components/workspace/PushBranchButton'
 import {
-  useWorktreeForceConfirmation,
-  WorktreeForceWarning,
+  contentForceReasons,
+  ForceDeleteWarning,
+  useForceDeleteConfirmation,
   worktreeRemovalBlockedReason,
+  worktreeRemovalCommitLoss,
   worktreeRemovalForceReasons,
-} from '~/components/workspace/WorktreeForceWarning'
+} from '~/components/workspace/ForceDeleteWarning'
+import { PushBranchButton } from '~/components/workspace/PushBranchButton'
 import { LastTabCloseTarget } from '~/generated/proto/leapmux/v1/git_pb'
 import { useWorkerHomeDir } from '~/hooks/useWorkerHomeDir'
 import { createLogger } from '~/lib/logger'
@@ -68,7 +70,7 @@ export interface LastTabConfirmState extends InspectLastTabCloseResponse {
    * This dialog supersedes the busy prompt -- one click must not answer two
    * dialogs -- so it has to carry the busy fact itself. Otherwise the one user
    * who most needs to hear that a process is still writing into the directory,
-   * the one about to pick "Delete worktree", is the one this path silences.
+   * the one about to pick "Delete Worktree", is the one this path silences.
    */
   busyReason?: TabBusyReason | null
   resolve: (choice: LastTabCloseChoice) => void
@@ -122,7 +124,10 @@ export const LastTabCloseDialog: Component<LastTabCloseDialogProps> = (props) =>
       : [],
   )
   const requiresForce = () => forceReasons().length > 0
-  const forceConfirm = useWorktreeForceConfirmation(() => props.state)
+  const commitLoss = () => (requiresForce()
+    ? worktreeRemovalCommitLoss(props.state.worktreeRemovalVerdict)
+    : undefined)
+  const forceConfirm = useForceDeleteConfirmation(() => props.state)
 
   // The directory the prompt is about. `worktreePath` carries it on the
   // worktree target; on the branch target the checkout IS the main repo, so
@@ -203,7 +208,7 @@ export const LastTabCloseDialog: Component<LastTabCloseDialogProps> = (props) =>
   }
 
   return (
-    <Dialog title="Close last tab" class={keepStyles.dialog} onClose={handleCancel} busy={pushPending()}>
+    <Dialog title="Close Last Tab" class={keepStyles.dialog} onClose={handleCancel} busy={pushPending()}>
       <section class={keepStyles.dialogBody}>
         {/* The lead sentence states WHICH KIND of checkout this is about and
             nothing else. The rows below name it and give its directory, so an
@@ -218,7 +223,8 @@ export const LastTabCloseDialog: Component<LastTabCloseDialogProps> = (props) =>
           </Show>
         </p>
         <BranchStatusInfo
-          uninspectedWorkingTree={requiresForce() || Boolean(props.state.errorHint)}
+          uninspectedWorkingTree={contentForceReasons(forceReasons(), commitLoss()).length > 0 || Boolean(props.state.errorHint)}
+          commitLoss={commitLoss()}
           branch={{
             isWorktree: isWorktree(),
             branchName: props.state.branchName,
@@ -249,7 +255,7 @@ export const LastTabCloseDialog: Component<LastTabCloseDialogProps> = (props) =>
         </Show>
         <Show when={isWorktree()}>
           <p data-testid="last-tab-delete-consequence">
-            Delete worktree removes this directory and its branch. Commits that no other branch or remote holds are lost.
+            Delete Worktree removes this directory and its branch.
           </p>
         </Show>
         {/* Why the Delete button below is unavailable. The worker's removal
@@ -265,8 +271,10 @@ export const LastTabCloseDialog: Component<LastTabCloseDialogProps> = (props) =>
             {removalBlockedReason()}
           </div>
         </Show>
-        <WorktreeForceWarning
+        <ForceDeleteWarning
+          isWorktree
           reasons={forceReasons()}
+          commitLoss={commitLoss()}
           checkbox={{
             id: forceConfirm.checkboxId,
             checked: forceConfirm.confirmed(),

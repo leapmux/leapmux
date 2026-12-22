@@ -109,7 +109,7 @@ describe('SshAuthDialogHost', () => {
 
     // Dismissing p-touch via ssh-auth:prompt-closed immediately advances to p-otp with no FIFO deadlock.
     closedHandler?.({ promptId: 'p-touch', reason: 'completed' })
-    expect(await screen.findByText('Sign in to prod-api')).toBeInTheDocument()
+    expect(await screen.findByText('Sign In to prod-api')).toBeInTheDocument()
     expect(screen.getByText('Remote server prompt: Verification code:')).toBeInTheDocument()
     expect(underlyingDialog).toHaveAttribute('inert')
     expect(screen.getByTestId('ssh-auth-dialog')).not.toHaveAttribute('inert')

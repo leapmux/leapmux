@@ -241,7 +241,7 @@ func TestLayoutBootstrap_LocalIPCFetchesTheSnapshot(t *testing.T) {
 	bs, err := layoutBootstrap(t.Context(), c, []string{"ws-1"})
 
 	require.NoError(t, err)
-	assert.True(t, proto.Equal(snapshot, bs.State.Raw), "the snapshot is the one the hub answered")
+	assert.True(t, proto.Equal(snapshot, bs.State.Raw), "the snapshot is the one the Hub answered")
 	assert.EqualValues(t, 4, bs.Rev)
 	assert.Equal(t, layoutClientID(), bs.ClientID)
 	requests := ipc.unaryRequests()
@@ -300,7 +300,7 @@ func TestLayoutBootstrap_RefusesAReplyWithNoSnapshot(t *testing.T) {
 
 			require.Error(t, err)
 			assert.Nil(t, bs)
-			assert.Contains(t, err.Error(), "the hub returned no snapshot")
+			assert.Contains(t, err.Error(), "the Hub returned no snapshot")
 		})
 	}
 }

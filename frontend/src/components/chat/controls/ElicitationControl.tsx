@@ -63,7 +63,7 @@ export const ElicitationContent: Component<ContentProps & { elicitation: Elicita
         when={props.elicitation.purpose === 'permission'}
         fallback={(
           <>
-            <div class={styles.controlBannerTitle}>{props.elicitation.title || 'Input Requested'}</div>
+            <div class={styles.controlBannerTitle}>{props.elicitation.title || 'Input requested'}</div>
             {description()}
             <ControlJson value={props.elicitation.arguments} hideEmpty />
           </>
@@ -74,7 +74,7 @@ export const ElicitationContent: Component<ContentProps & { elicitation: Elicita
           source={{
             // The generic title is the banner's own; any other replaces it.
             // Omitted when absent — `Show` reads it the same either way.
-            ...(props.elicitation.title === undefined || props.elicitation.title === 'Permission Required'
+            ...(props.elicitation.title === undefined || props.elicitation.title === 'Permission required'
               ? {}
               : { title: props.elicitation.title }),
             input: props.elicitation.arguments,

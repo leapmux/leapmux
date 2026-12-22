@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import { TabArtifactViewMode, TabDisplayMode, TabFileViewMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
+import { TabArtifactViewMode, TabDisplayMode, TabFileDiffBase, TabFileViewMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { flush } from '~/test-support/async'
 import { withTestLayoutBridge } from '~/test-support/layoutBridge'
 import { createCanonicalTabPublisher } from '~/test-support/tabPublication'
@@ -14,7 +14,7 @@ describe('createTabView', () => {
     hub.presentation(TabType.FILE, 'file', {
       displayMode: TabDisplayMode.SOURCE,
       fileViewMode: TabFileViewMode.UNIFIED_DIFF,
-      fileDiffBase: 'head-vs-staged',
+      fileDiffBase: TabFileDiffBase.HEAD_VS_STAGED,
     })
     await flush()
     expect(stores.view.getById(TabType.FILE, 'file')).toMatchObject({
@@ -41,7 +41,7 @@ describe('createTabView', () => {
     expect(stores.projection()?.renderedTabs[0]).not.toBe(display)
     expect(stores.view.getById(TabType.FILE, 'file')).toMatchObject({ fileViewMode: 'head' })
     const view = stores.projection()?.renderedTabs[0]
-    hub.presentation(TabType.FILE, 'file', { fileDiffBase: 'head-vs-working' })
+    hub.presentation(TabType.FILE, 'file', { fileDiffBase: TabFileDiffBase.HEAD_VS_WORKING })
     expect(stores.projection()?.renderedTabs[0]).not.toBe(view)
     expect(stores.view.getById(TabType.FILE, 'file')).toMatchObject({ fileDiffBase: 'head-vs-working' })
     await flush()
@@ -55,7 +55,7 @@ describe('createTabView', () => {
     hub.presentation(TabType.FILE, 'file', {
       displayMode: TabDisplayMode.RENDER,
       fileViewMode: TabFileViewMode.WORKING,
-      fileDiffBase: 'head-vs-working',
+      fileDiffBase: TabFileDiffBase.HEAD_VS_WORKING,
     })
     await flush()
     expect(stores.view.getById(TabType.FILE, 'file')).toMatchObject({
@@ -76,7 +76,7 @@ describe('createTabView', () => {
     hub.presentation(TabType.FILE, 'file', {
       displayMode: TabDisplayMode.RENDER,
       fileViewMode: TabFileViewMode.WORKING,
-      fileDiffBase: 'head-vs-working',
+      fileDiffBase: TabFileDiffBase.HEAD_VS_WORKING,
     })
     hub.presentation(TabType.ARTIFACT, 'art', { artifactViewMode: TabArtifactViewMode.PREVIEW })
     await flush()
@@ -120,7 +120,7 @@ describe('createTabView', () => {
     hub.presentation(TabType.FILE, 'file', {
       displayMode: TabDisplayMode.SPLIT,
       fileViewMode: TabFileViewMode.SPLIT_DIFF,
-      fileDiffBase: 'head-vs-staged',
+      fileDiffBase: TabFileDiffBase.HEAD_VS_STAGED,
     })
     await flush()
     expect(stores.view.getById(TabType.FILE, 'file')).toMatchObject({
@@ -138,7 +138,7 @@ describe('createTabView', () => {
     hub.presentation(type, 'other', {
       displayMode: TabDisplayMode.SPLIT,
       fileViewMode: TabFileViewMode.SPLIT_DIFF,
-      fileDiffBase: 'head-vs-staged',
+      fileDiffBase: TabFileDiffBase.HEAD_VS_STAGED,
     })
     await flush()
     const tab = stores.view.getById(type, 'other')

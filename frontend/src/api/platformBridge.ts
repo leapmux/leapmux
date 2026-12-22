@@ -6,6 +6,7 @@ import type { TrailingDebounced } from '~/lib/debounce'
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { createSignal } from 'solid-js'
 import { adoptDesktopSessionBinding, currentDesktopSessionBinding, isRetiredDesktopSessionBinding, resetDesktopSessionBindingsForTests, retireDesktopSessionBinding } from '~/api/desktopSessionBinding'
+import { decodeProxyResponse } from '~/api/proxyResponse'
 import { showWarnToastWithLoggedCause } from '~/components/common/Toast'
 import {
   LAUNCH_VISIBILITY_HIDDEN,
@@ -61,7 +62,6 @@ import {
   EndDesktopSessionRequestSchema,
   EndDesktopSessionResponseSchema,
   BrowserAuthKind as ProtoBrowserAuthKind,
-  ProxyHttpResponseSchema,
   RelayReadResponseSchema,
   TunnelBindFailureReason,
 } from '~/generated/proto/leapmux/desktop/v1/frame_pb'
@@ -234,36 +234,6 @@ export type BrowserAuthKind = 'sign-in' | 'step-up'
 export interface BrowserAuthStart {
   ceremonyId: string
   authorizeUrl: string
-}
-
-/**
- * One proxied HTTP round trip decoded from the generated protobuf response.
- */
-export interface ProxyHttpResponse {
-  sessionBinding?: string
-  status: number
-  headers: Record<string, string[]>
-  body: Uint8Array<ArrayBuffer>
-}
-
-/** Decode the generated ProxyHttpResponse carried by the raw Tauri reply. */
-export function decodeProxyResponse(bytes: ArrayBuffer | Uint8Array): ProxyHttpResponse {
-  const decoded = fromBinary(
-    ProxyHttpResponseSchema,
-    bytes instanceof Uint8Array
-      ? bytes
-      : new Uint8Array(bytes),
-  )
-  return {
-    status: decoded.status,
-    ...(decoded.sessionBinding && { sessionBinding: decoded.sessionBinding }),
-    headers: Object.fromEntries(
-      Object.entries(decoded.headers).map(([name, values]) => [name, values.values]),
-    ),
-    // ipcBytes always supplies an ArrayBuffer-backed view. protobuf-es keeps
-    // bytes fields as subarrays of that input.
-    body: decoded.body as Uint8Array<ArrayBuffer>,
-  }
 }
 
 /**
@@ -2015,7 +1985,7 @@ const DISABLED_LOCAL_WORKER_STATUS: LocalWorkerStatus = {
 
 const tunnelSession = createScopedSidecarSession<ListTunnelsResult, string>({
   isAvailable: () => isTauriApp(),
-  unavailableMessage: 'Desktop tunnels are unavailable in this runtime.',
+  unavailableMessage: 'Desktop tunnels are available only in LeapMux Desktop.',
   accountChangedMessage: 'The account changed. Open the tunnel action again.',
   resetRetryMessage: 'Retry the tunnel action to finish the desktop tunnel reset.',
   emptyListing: () => ({ tunnels: [], channelEpoch: '' }),
@@ -2040,7 +2010,7 @@ const localWorkerSession = createScopedSidecarSession<LocalWorkerStatus, number>
     const state = runtimeStateCache ?? await getRuntimeState()
     return state.capabilities.localWorker
   },
-  unavailableMessage: 'Desktop local Worker is unavailable in this runtime.',
+  unavailableMessage: 'The local Worker is available only in LeapMux Desktop.',
   accountChangedMessage: 'The account changed. Open the local Worker action again.',
   resetRetryMessage: 'Retry desktop cleanup to finish stopping the local Worker.',
   emptyListing: () => ({ ...DISABLED_LOCAL_WORKER_STATUS }),
@@ -2353,6 +2323,14 @@ export const platformBridge = {
   },
   async openNoticeWindow(): Promise<void> {
     await tauriInvoke('open_notice_window')
+  },
+  /** The path of the log file of this start of the app, or null when it could not write one. */
+  async getDesktopLogFile(): Promise<string | null> {
+    return tauriInvoke<string | null>('get_desktop_log_file')
+  },
+  /** Opens the folder of the log files in the file manager. */
+  async openDesktopLogFolder(): Promise<void> {
+    await tauriInvoke('open_desktop_log_folder')
   },
   async openFullDiskAccessSettings(): Promise<void> {
     await tauriInvoke('open_full_disk_access_settings')

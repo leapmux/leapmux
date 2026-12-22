@@ -17,6 +17,7 @@ import {
 import { gitModeStickyKey, readStickyGitMode } from '~/components/workspace/workspaceStartPoint'
 import { SectionType } from '~/generated/proto/leapmux/v1/section_pb'
 import { GIT_MODE_LABELS } from '~/hooks/useGitModeState'
+import { optionalProp } from '~/lib/optionalProp'
 import { basename } from '~/lib/paths'
 import { getShortcutHintsText } from '~/lib/shortcuts/display'
 import {
@@ -29,7 +30,7 @@ import { dangerMenuItem, menuSectionHeader } from '~/styles/shared.css'
 import { sectionTypeTestId } from './sectionUtils'
 
 /**
- * How many repositories the "New workspace in" group offers.
+ * How many repositories the "New Workspace in" group offers.
  *
  * A cap rather than the whole list: the group is a shortcut past the directory
  * picker, and a menu longer than the screen is not a shortcut. The launcher's
@@ -63,7 +64,7 @@ export interface WorkspaceSectionMenuProps {
    *
    * Deliberately not `getWorkspaceIds().length`: that is the filtered view, and
    * the two operations below act on the whole archive. Gating them on the view
-   * hid them while a filter matched nothing, and offered "Empty archive..." --
+   * hid them while a filter matched nothing, and offered "Empty Archive..." --
    * which cannot be undone -- while the user could see one row of fifty.
    */
   hasArchivedWorkspaces: () => boolean
@@ -129,26 +130,23 @@ export const WorkspaceSectionMenu: Component<WorkspaceSectionMenuProps> = (props
    * to IDs. Keep it live while the menu closes so the selected action
    * still sees the rows that the user saw.
    *
-   * It answers about the VISIBLE rows, which is what Collapse all and Expand
+   * It answers about the VISIBLE rows, which is what Collapse All and Expand
    * all act on. The archive operations below ask a different question, because
    * they act on the whole archive.
    */
   const hasWorkspaces = createMemo(() => props.getWorkspaceIds().length > 0)
 
-  // Hoisted so the spread narrows; `detail?: string` takes no undefined.
-  const newWorkspaceHint = getShortcutHintsText('app.newWorkspaceDialog')
-
   return (
     <DropdownMenu
       onToggle={setMenuOpen}
       data-testid={`sidebar-section-menu-${sectionTypeTestId(props.section.sectionType)}-popover`}
-      aria-label={`${props.section.name} actions`}
+      aria-label={`${props.section.name} Actions`}
       // `title` is a GETTER. The section name is live now, and reading it
       // eagerly would rebuild the options object -- and with it the trigger
       // element -- on every rename, taking any open popover with it.
       trigger={trigger => moreHorizontalTrigger({
         'data-testid': `sidebar-section-menu-${sectionTypeTestId(props.section.sectionType)}`,
-        get 'title'() { return `${props.section.name} actions` },
+        get 'title'() { return `${props.section.name} Actions` },
       })({
         get 'aria-expanded'() { return trigger['aria-expanded'] },
         'onPointerDown': trigger.onPointerDown,
@@ -168,9 +166,7 @@ export const WorkspaceSectionMenu: Component<WorkspaceSectionMenuProps> = (props
         >
           <DropdownMenuItemContent
             label="New Workspace…"
-            {...(newWorkspaceHint !== undefined
-              ? { detail: newWorkspaceHint }
-              : {})}
+            {...optionalProp('detail', getShortcutHintsText('app.newWorkspaceDialog'))}
           />
         </button>
 
@@ -178,8 +174,8 @@ export const WorkspaceSectionMenu: Component<WorkspaceSectionMenuProps> = (props
             repository to offer. An empty group header, or a separator over
             nothing, is a menu describing a list that is not there. */}
         <Show when={repos().length > 0}>
-          <div role="group" aria-label="New Workspace in">
-            <div class={menuSectionHeader} aria-hidden="true">New Workspace in</div>
+          <div role="group" aria-label="New Workspace In">
+            <div class={menuSectionHeader} aria-hidden="true">New Workspace In</div>
             <For each={repos()}>
               {repo => (
                 <button
@@ -230,7 +226,7 @@ export const WorkspaceSectionMenu: Component<WorkspaceSectionMenuProps> = (props
         data-testid="sidebar-sort-by"
         popoverTestId="sidebar-sort-by-popover"
       >
-        <div role="menu" aria-label="Sort workspaces">
+        <div role="menu" aria-label="Sort Workspaces">
           <div role="group" aria-label="Sort By">
             <div class={menuSectionHeader} aria-hidden="true">Sort By</div>
             <For each={WORKSPACE_SORT_KEYS}>

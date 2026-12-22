@@ -62,7 +62,7 @@ var kindSpecs = [...]kindSpec{
 		article:     "A",
 		isTab:       true,
 		namedForm:   titlePrefix + "<title>",
-		extraForms:  []string{`"title:<title>" or a bare case-insensitive title`},
+		extraForms:  []string{`"title:<title>" or a bare case-insensitive title`, `"parent" for the calling agent's parent`},
 		selfMeaning: "the tab that runs this command",
 		selfHost:    "tab",
 		listCommand: "leapmux tab list",
@@ -106,11 +106,11 @@ var kindSpecs = [...]kindSpec{
 		listCommand: "leapmux workspace list",
 	},
 	KindWorker: {
-		noun:        "worker",
+		noun:        "Worker",
 		article:     "A",
 		namedForm:   namePrefix + "<name>",
-		extraForms:  []string{`"name:<name>" or a bare case-insensitive worker name`, `"ssh:<target>" for an SSH host`},
-		selfMeaning: "the worker of the tab that runs this command",
+		extraForms:  []string{`"name:<name>" or a bare case-insensitive Worker name`, `"ssh:<target>" for an SSH host`},
+		selfMeaning: "the Worker of the tab that runs this command",
 		selfHost:    "tab",
 		listCommand: "leapmux worker list",
 	},
@@ -125,6 +125,10 @@ func (k Kind) spec() kindSpec {
 
 // String returns the noun that a message uses for the kind.
 func (k Kind) String() string { return k.spec().noun }
+
+// ArgName returns the name of the argument that selects an object of the kind,
+// such as "worker" in "<worker>". A message writes "Worker" (see String).
+func (k Kind) ArgName() string { return strings.ToLower(k.spec().noun) }
 
 // TabType returns the tab type that the kind requires, or UNSPECIFIED for a
 // kind that accepts every tab or is not a tab.
@@ -375,7 +379,7 @@ func Canonical(ctx context.Context, l Listing, kind Kind, input string) (Target,
 			return Target{}, cli.Usagef(`"ssh:" needs an SSH target after the colon`)
 		}
 		if l.ResolveSshWorker == nil {
-			return Target{}, cli.Newf(cli.CodeUnavailable, `"ssh:" worker resolution is unavailable`).
+			return Target{}, cli.Newf(cli.CodeUnavailable, `"ssh:" Worker resolution is unavailable`).
 				WithHint("pass --ssh <target> instead")
 		}
 		workerID, err := l.ResolveSshWorker(ctx, target)
@@ -384,7 +388,7 @@ func Canonical(ctx context.Context, l Listing, kind Kind, input string) (Target,
 		}
 		workerID = strings.TrimSpace(workerID)
 		if workerID == "" {
-			return Target{}, cli.Newf(cli.CodeNotFound, "no connected worker for SSH host %q", target)
+			return Target{}, cli.Newf(cli.CodeNotFound, "no connected Worker for SSH host %q", target)
 		}
 		return Target{ID: workerID}, nil
 	case len(input) < MinPrefixLength:
@@ -1122,7 +1126,7 @@ func (l Listing) byTitle(ctx context.Context, kind Kind, title string) (Target, 
 
 func (l Listing) byName(ctx context.Context, kind Kind, name string) (Target, error) {
 	if kind != KindWorker {
-		return Target{}, cli.Usagef(`"name:" selects a worker, not %s`, indefiniteArticle(kind.String()))
+		return Target{}, cli.Usagef(`"name:" selects a Worker, not %s`, indefiniteArticle(kind.String()))
 	}
 	if strings.TrimSpace(name) == "" {
 		return Target{}, cli.Usagef(`"name:" needs a name after the colon`)

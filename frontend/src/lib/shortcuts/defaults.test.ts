@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { canSatisfyWhen } from './context'
 import { CORE_KEYBINDINGS, WORKSPACE_KEYBINDINGS } from './defaults'
 
 const ALL_DEFAULTS = [
@@ -96,7 +97,7 @@ describe('default keybindings', () => {
   // `resolve` takes the first binding whose `when` holds, so the ORDER is the
   // contract: Select element must come first, or on Desktop the chord would
   // open the external app from inside a Browser tab's pane.
-  it('gives $mod+Shift+e to Select element in a Browser tab\'s pane, before the Desktop binding', () => {
+  it('gives $mod+Shift+e to Select Element in a Browser tab\'s pane, before the Desktop binding', () => {
     expect(WORKSPACE_KEYBINDINGS.filter(b => b.key === '$mod+Shift+e')).toEqual([
       { key: '$mod+Shift+e', command: 'browser.selectElement', when: 'browserPaneFocused && !dialogOpen' },
       { key: '$mod+Shift+e', command: 'app.openInExternalApp', when: '!dialogOpen && isDesktop' },
@@ -119,6 +120,30 @@ describe('default keybindings', () => {
       { key: '$mod+Shift+n', command: 'app.reopenClosedTab', when: '!dialogOpen' },
     ])
     expect(ALL_DEFAULTS.filter(b => b.command === 'app.undoDraftDiscard')).toEqual([])
+  })
+
+  // Option with a digit types a character on macOS, such as ¡ with ⌥1.
+  it('binds Alt with a digit on Windows and Linux only', () => {
+    const digits = ALL_DEFAULTS.filter(b => /^Alt\+\d$/.test(b.key))
+    expect(digits.map(b => b.key)).toEqual(Array.from({ length: 9 }, (_, i) => `Alt+${i + 1}`))
+    for (const { when } of digits) {
+      expect(canSatisfyWhen(when, { platform: 'mac' })).toBe(false)
+      expect(canSatisfyWhen(when, { platform: 'windows' })).toBe(true)
+      expect(canSatisfyWhen(when, { platform: 'linux' })).toBe(true)
+    }
+  })
+
+  // An override without a condition takes the condition of the first default of
+  // its command. The shortcut editor stores a default that stays as an override,
+  // so a later default without a condition would take one that is not its own.
+  it('gives a command no default without a condition after one with a condition', () => {
+    const firstWhen = new Map<string, string | undefined>()
+    for (const b of ALL_DEFAULTS) {
+      if (!firstWhen.has(b.command))
+        firstWhen.set(b.command, b.when)
+      if (b.when === undefined)
+        expect(firstWhen.get(b.command), `${b.key} of ${b.command}`).toBeUndefined()
+    }
   })
 
   it('binds no key twice in the same when-context', () => {

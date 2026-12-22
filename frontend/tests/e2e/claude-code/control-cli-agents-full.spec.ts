@@ -19,13 +19,16 @@ import { AgentProvider } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { claudeTest } from '../claude-fixtures'
 import { withCleanup } from '../helpers/cleanup'
 import { CLIError, mintCLITokenForAdmin, runCLI } from '../helpers/cli'
+import { compactionIndicator, expectCompactionNotice } from '../helpers/compaction'
+import { CLAUDE_SUMMARIZER_PATTERN, MANUAL_COMPACTION_MARKER, MANUAL_COMPACTION_SUMMARY, requestNativeCompaction, seedManualCompactionConversation } from '../helpers/manualCompaction'
 import { sendNativeAnswer } from '../helpers/nativeConversation'
-import { currentNativeAgent } from '../helpers/nativeScenario'
+import { currentNativeAgent, nativeScenarioModelContextText } from '../helpers/nativeScenario'
 import { askUserQuestionToolCall, bashToolCall, readToolCall, spawnSubagentToolCall, updateTodosToolCall } from '../helpers/providerToolCalls'
 import { createTestDirectory } from '../helpers/runDirectory'
 import { quotePosixShellArgument } from '../helpers/shellArguments'
+import { queuedInputRow } from '../helpers/steer'
 import { runToolImageTurn } from '../helpers/toolImages'
-import { chooseSettingsOption, tabById, waitForAgentIdle, waitForControlBanner, waitForSettingsIdle } from '../helpers/ui'
+import { assistantBubbles, chooseSettingsOption, tabById, waitForAgentIdle, waitForControlBanner, waitForSettingsIdle } from '../helpers/ui'
 
 claudeTest.describe('control CLI agents full coverage', () => {
   claudeTest('exercises discovery, lifecycle, todos, subagents, transcripts, fork, export, search, and image tabs', async ({
@@ -652,12 +655,13 @@ claudeTest.describe('control CLI agents full coverage', () => {
       await modelScript.releaseGateIfHeld(steerGate)
     })
 
-    // `agent queue preempt` during an active gated turn.
-    // Claude Code supports in-turn steering rather than preemption; confirm the
-    // real Worker refuses preemption with `conflict` and preserves the queued item.
+    // `agent queue preempt` during an active gated turn. Claude Code can take a
+    // steer, and the real Worker still interrupts its turn for a preemption. The
+    // preempted message goes ahead of the one that waited before it.
     const preemptGate = 'cli-queue-preempt-gate'
     const preemptStart = await modelScript.queue(
       { gate: preemptGate, text: 'Lead turn finishes.' },
+      { text: 'Preempting turn finishes.' },
       { text: 'Queued follow-up finishes.' },
     )
     await withCleanup(async () => {
@@ -668,6 +672,12 @@ claudeTest.describe('control CLI agents full coverage', () => {
         modelScript.prompt('Lead turn for preempt.'),
       ])
       await modelScript.waitForGate(preemptGate)
+      await runCLI(cli, [
+        'agent',
+        'send',
+        agentId,
+        modelScript.prompt('Wait for the lead turn.'),
+      ])
       const preemptItem = await runCLI(cli, [
         'agent',
         'send',
@@ -682,12 +692,71 @@ claudeTest.describe('control CLI agents full coverage', () => {
         'preempt',
         agentId,
         preemptItem.input_id,
-      ])).rejects.toMatchObject({ code: 'conflict' })
-      await modelScript.releaseGate(preemptGate)
-      await modelScript.waitForSteps(preemptStart + 2)
+      ])).resolves.toMatchObject({ input_id: preemptItem.input_id })
+      // The interrupt cancels the held request, so nothing releases its gate.
+      await modelScript.waitForSteps(preemptStart + 3)
       await waitForAgentIdle(page)
+      const preempting = nativeScenarioModelContextText(native, await modelScript.requestAt(preemptStart + 1))
+      expect(preempting).toContain('Preempt lead turn.')
+      expect(preempting).not.toContain('Wait for the lead turn.')
+      await expect(assistantBubbles(page).filter({ hasText: 'Lead turn finishes.' })).toHaveCount(0)
+      const afterPreempt = await runCLI(cli, ['agent', 'queue', 'list', agentId]) as { paused: boolean, items: unknown[] }
+      expect(afterPreempt).toMatchObject({ paused: false, items: [] })
     }, async () => {
       await modelScript.releaseGateIfHeld(preemptGate)
     })
+  })
+
+  claudeTest('a preemption waits for a compaction and then goes first', async ({ native, leapmuxServer }) => {
+    const agentId = (await currentNativeAgent(native)).id
+    const { page, modelScript } = native
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    const summaryGate = 'cli-preempt-compaction-gate'
+    const earlier = 'Read this after the other message.'
+    const preempting = 'Read this right after the compaction.'
+    await seedManualCompactionConversation(native)
+    await modelScript.rule({
+      name: 'cli-preempt-compaction-summary',
+      when: { user: CLAUDE_SUMMARIZER_PATTERN },
+      respond: { text: MANUAL_COMPACTION_SUMMARY, gate: summaryGate },
+    })
+    const start = await modelScript.queue({ text: 'The preempting turn is done.' }, { text: 'The earlier message is done.' })
+    await requestNativeCompaction(native, {
+      summaryGate,
+      onHeld: async () => {
+        await runCLI(cli, [
+          'agent',
+          'send',
+          agentId,
+          modelScript.prompt(earlier),
+        ])
+        await runCLI(cli, [
+          'agent',
+          'send',
+          agentId,
+          modelScript.prompt(preempting),
+          '--preempt',
+        ])
+        const queue = await runCLI(cli, ['agent', 'queue', 'list', agentId]) as {
+          items: Array<{ text: string, state: string, preempts_after_compaction?: boolean }>
+        }
+        const waiting = queue.items.filter(item => item.state === 'queued')
+        expect(waiting).toHaveLength(2)
+        expect(waiting[0]!.text).toContain(preempting)
+        expect(waiting[0]!.preempts_after_compaction).toBe(true)
+        expect(waiting[1]!.preempts_after_compaction).toBeUndefined()
+        await expect(queuedInputRow(page, preempting)).toContainText('Next, waiting for the compaction to end')
+        await expect(compactionIndicator(page)).toBeVisible()
+      },
+    })
+    await modelScript.waitForSteps(start + 2)
+    await waitForAgentIdle(page)
+    // The compaction completed, and the preempting message was the next one.
+    await expectCompactionNotice(page)
+    const next = nativeScenarioModelContextText(native, await modelScript.requestAt(start))
+    expect(next).toContain(MANUAL_COMPACTION_MARKER)
+    expect(next).toContain(preempting)
+    expect(next).not.toContain(earlier)
+    await expect(queuedInputRow(page, earlier)).toHaveCount(0)
   })
 })

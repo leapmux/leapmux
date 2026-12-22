@@ -267,6 +267,110 @@ describe('draftTabs', () => {
     expect(drafts.selected('tile-1')?.id).toBe(second.id)
   })
 
+  describe('location of a new draft', () => {
+    const tab = (id: string) => ({
+      id,
+      type: TabType.AGENT as const,
+      workspaceId: 'ws',
+      workerId: 'host',
+    })
+    const tabs = [
+      tab('a'),
+      tab('b'),
+    ]
+    const seed = (workingDir: string, workerId = 'host') => ({
+      workspaceId: 'ws',
+      tileId: 'tile',
+      mode: 'agent' as const,
+      exact: false,
+      workerId,
+      workingDir,
+    })
+
+    it('shows the untouched draft again for the same location', () => {
+      const drafts = createDraftTabStore()
+      const first = drafts.openDraft(seed('/a'), tabs, 'a')
+      expect(drafts.openDraft(seed('/a'), tabs, 'a')).toBe(first)
+      // The launcher of a tile without a folder fills in the remembered one.
+      const blank = drafts.openDraft(seed(''), tabs, 'a')
+      drafts.editForm(blank.id, 'agent', { workingDir: '/remembered' }, false)
+      expect(drafts.openDraft(seed(''), tabs, 'a').id).toBe(blank.id)
+      expect(drafts.openDraft(seed('/remembered'), tabs, 'a').id).toBe(blank.id)
+      expect(drafts.all()).toHaveLength(1)
+    })
+
+    it('moves an untouched draft to the location of another tab', () => {
+      const drafts = createDraftTabStore()
+      const first = drafts.openDraft(seed('/a'), tabs, 'a')
+      const second = drafts.openDraft(seed('/b'), tabs, 'b')
+      expect(second.forms.agent).toMatchObject({ workerId: 'host', workingDir: '/b' })
+      expect(drafts.get(first.id)).toBeUndefined()
+      expect(drafts.all()).toHaveLength(1)
+      expect(drafts.selected('tile')?.id).toBe(second.id)
+      expect(drafts.stripForTile('tile', tabs).map(item => item.kind)).toEqual(['crdt', 'draft', 'crdt'])
+    })
+
+    it.each([
+      [
+        'a prompt',
+        { prompt: 'Fix the bug' },
+      ],
+      [
+        'a folder',
+        { workingDir: '/picked', directoryChoice: 'selected' as const },
+      ],
+    ])('keeps a draft that has %s', (_name, patch) => {
+      const drafts = createDraftTabStore()
+      const first = drafts.openDraft(seed('/a'), tabs, 'a')
+      drafts.editForm(first.id, 'agent', patch)
+      const second = drafts.openDraft(seed('/b'), tabs, 'b')
+      expect(second.id).not.toBe(first.id)
+      expect(drafts.get(first.id)?.forms.agent).toMatchObject(patch)
+    })
+
+    it('keeps a draft whose Worker the user changed', () => {
+      const drafts = createDraftTabStore()
+      const first = drafts.openDraft(seed('/a'), tabs, 'a')
+      drafts.editForm(first.id, 'agent', {
+        workerId: 'server',
+        workingDir: '/srv',
+        stateByWorker: {
+          host: {
+            workingDir: '/a',
+            directoryChoice: 'suggested',
+            checkoutPinId: '',
+            initialGitMode: GitMode.Current,
+            scratch: false,
+            additionalDirs: [],
+            options: {},
+            startupOptions: {},
+            resume: '',
+          },
+        },
+      })
+      expect(drafts.openDraft(seed('/a'), tabs, 'a').id).not.toBe(first.id)
+      expect(drafts.get(first.id)?.forms.agent).toMatchObject({ workerId: 'server', workingDir: '/srv' })
+      // The tab bar passes the location that the shown draft has.
+      expect(drafts.openDraft(seed('/srv', 'server'), tabs, 'a').id).toBe(first.id)
+    })
+
+    it('leaves the draft of a menu alone', () => {
+      const drafts = createDraftTabStore()
+      const targeted = drafts.openDraft({
+        ...seed('/checkout'),
+        exact: true,
+      }, tabs, 'a')
+      const followed = drafts.openDraft(seed('/a'), tabs, 'a')
+      expect(followed.id).not.toBe(targeted.id)
+      expect(drafts.get(targeted.id)).toBe(targeted)
+      expect(drafts.openDraft({
+        ...seed('/other'),
+        exact: true,
+      }, tabs, 'a').id).not.toBe(followed.id)
+      expect(drafts.all()).toHaveLength(3)
+    })
+  })
+
   it('keeps sticky initialGitMode clean and marks dirty when Git mode diverges', () => {
     const drafts = createDraftTabStore()
     const d = drafts.openDraft({ workspaceId: 'ws', tileId: 'tile-1' })
@@ -290,7 +394,7 @@ describe('draftTabs', () => {
   it('derives dynamic draftTabLabel from prompt, browser URL, explicit folder, and pending phase', () => {
     const drafts = createDraftTabStore()
     const d = drafts.openDraft({ workspaceId: 'ws', tileId: 'tile-1' })
-    expect(draftTabLabel(d)).toBe('New tab')
+    expect(draftTabLabel(d)).toBe('New Tab')
 
     drafts.edit(d.id, { workingDir: '/Users/me/leapmux-api', directoryChoice: 'selected' })
     expect(draftTabLabel(d)).toBe('leapmux-api')
@@ -303,7 +407,7 @@ describe('draftTabs', () => {
     expect(draftTabLabel(d)).toBe('localhost:5173/docs')
 
     drafts.update(d.id, { phase: 'sending' })
-    expect(draftTabLabel(d)).toBe('Pending launch')
+    expect(draftTabLabel(d)).toBe('Pending Launch')
   })
 
   it('restores a closed draft at its prior placement and tracks unsaved attachments', () => {

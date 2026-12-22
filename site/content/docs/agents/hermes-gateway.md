@@ -27,7 +27,7 @@ LeapMux does not restart a gateway on Windows.
 
 1. Right-click a Hermes tab, or open the menu of the machine in the **Workers** section of the sidebar. Choose **Restart Hermes Gateway…**.
 2. Choose the machines. A Worker is a machine that runs your agents. **This Worker**, which is already selected, restarts the gateway of this machine only. **All Workers** also includes your other machines that have a connected Hermes tab.
-3. Read the number of profiles and the warnings. Open **View affected gateways** to see each profile, and to leave out a gateway of another machine.
+3. Read the number of profiles and the warnings. Open **View Affected Gateways** to see each profile, and to leave out a gateway of another machine.
 4. Click **Restart Gateway** within 60 seconds. After that time, click **Check Again** first.
 
 **Ready** means that a new gateway serves the same profiles. Check your other Hermes programs, and connect them again when they need it. LeapMux does not change the configuration of the service.

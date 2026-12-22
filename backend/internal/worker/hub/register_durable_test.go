@@ -540,25 +540,80 @@ func TestEnsureDurableRegistration_PendingRecovery(t *testing.T) {
 		assert.FileExists(t, cfg.PendingPath())
 	})
 
-	t.Run("RetainPendingOnRefusal keeps pending for operator inspection even on CodeUnauthenticated", func(t *testing.T) {
+	t.Run("a superseded pending record is only recovered, and its keys stay", func(t *testing.T) {
 		t.Parallel()
 		cfg := &workerconfig.Config{DataDir: t.TempDir()}
-		seedPendingRecord(t, cfg, "abcdef0123456789abcdef0123456789", "https://hub.example", "cli-k1", nil)
+		pending := seedPendingRecord(t, cfg, "abcdef0123456789abcdef0123456789", "https://hub.example", "old-k1", nil)
+
+		res, err := EnsureDurableRegistration(t.Context(), DurableRegistrationOptions{
+			Config:            cfg,
+			TargetHubURL:      "https://hub.example",
+			SupersedesPending: func(p *workerconfig.PendingRegistration) bool { return p.RegKey != "new-k2" },
+			AcquireKey: func(context.Context) (string, error) {
+				t.Fatal("AcquireKey must not be called when the Hub holds the earlier registration")
+				return "", nil
+			},
+			Register: func(_ context.Context, _ *hubtransport.Endpoint, opts RegistrationOptions) (*RegistrationResult, error) {
+				assert.True(t, opts.RecoverOnly)
+				assert.Equal(t, "old-k1", opts.RegistrationKey)
+				return &RegistrationResult{WorkerID: "wrk-old", AuthToken: "tok-old"}, nil
+			},
+		})
+		require.NoError(t, err)
+		assert.Equal(t, DurableOutcomeRecoveredPending, res.Outcome)
+		assert.True(t, res.UnusedSuppliedKey)
+		assert.Equal(t, pending.KeyMaterial, res.State.KeyMaterial)
+	})
+
+	t.Run("a superseded pending record that recovers nothing gives way to the new key", func(t *testing.T) {
+		t.Parallel()
+		cfg := &workerconfig.Config{DataDir: t.TempDir()}
+		seedPendingRecord(t, cfg, "abcdef0123456789abcdef0123456789", "https://hub.example", "old-k1", nil)
+
+		res, err := EnsureDurableRegistration(t.Context(), DurableRegistrationOptions{
+			Config:                  cfg,
+			TargetHubURL:            "https://hub.example",
+			SupersedesPending:       func(*workerconfig.PendingRegistration) bool { return true },
+			ReplacePendingOnRefusal: func(error) bool { return false },
+			AcquireKey:              func(context.Context) (string, error) { return "new-k2", nil },
+			Register: func(_ context.Context, _ *hubtransport.Endpoint, opts RegistrationOptions) (*RegistrationResult, error) {
+				if opts.RegistrationKey == "old-k1" {
+					assert.True(t, opts.RecoverOnly)
+					return nil, fmt.Errorf("%w: %w", ErrRegistrationRefused, connect.NewError(connect.CodeUnauthenticated, "unknown attempt"))
+				}
+				assert.False(t, opts.RecoverOnly, "the new attempt registers")
+				return &RegistrationResult{WorkerID: "wrk-new", AuthToken: "tok-new"}, nil
+			},
+		})
+		require.NoError(t, err)
+		assert.Equal(t, DurableOutcomeRegistered, res.Outcome)
+		assert.Equal(t, "wrk-new", res.State.WorkerID)
+		assert.NoFileExists(t, cfg.PendingPath())
+	})
+
+	t.Run("a superseded pending record stays when the refusal does not remove it", func(t *testing.T) {
+		t.Parallel()
+		cfg := &workerconfig.Config{DataDir: t.TempDir()}
+		seedPendingRecord(t, cfg, "abcdef0123456789abcdef0123456789", "https://hub.example", "old-k1", nil)
 
 		_, err := EnsureDurableRegistration(t.Context(), DurableRegistrationOptions{
 			Config:                 cfg,
 			TargetHubURL:           "https://hub.example",
-			RetainPendingOnRefusal: true,
+			SupersedesPending:      func(*workerconfig.PendingRegistration) bool { return true },
+			RemovePendingOnRefusal: func(err error) bool { return errors.Is(err, ErrNothingToRecover) },
 			AcquireKey: func(context.Context) (string, error) {
-				t.Fatal("AcquireKey must not be called when RetainPendingOnRefusal is true")
+				t.Fatal("AcquireKey must not be called while the Hub can hold the earlier registration")
 				return "", nil
 			},
 			Register: func(context.Context, *hubtransport.Endpoint, RegistrationOptions) (*RegistrationResult, error) {
-				return nil, fmt.Errorf("%w: %w", ErrRegistrationRefused, connect.NewError(connect.CodeUnauthenticated, "expired"))
+				return nil, fmt.Errorf("%w: %w", ErrRegistrationRefused, connect.NewError(connect.CodeUnauthenticated, "sign in first"))
 			},
 		})
 		require.ErrorIs(t, err, ErrRegistrationRefused)
-		assert.FileExists(t, cfg.PendingPath())
+		loaded, loadErr := cfg.LoadPendingRegistration()
+		require.NoError(t, loadErr)
+		require.NotNil(t, loaded)
+		assert.Equal(t, "old-k1", loaded.RegKey)
 	})
 
 	t.Run("obsolete pending removal failure prevents minting a replacement key", func(t *testing.T) {
@@ -741,21 +796,36 @@ func TestEnsureDurableRegistration_FreshRegistration(t *testing.T) {
 		assert.NoFileExists(t, cfg.PendingPath())
 	})
 
-	t.Run("RetainPendingOnRefusal keeps pending on fresh refusal", func(t *testing.T) {
+	t.Run("RemovePendingOnRefusal decides whether a fresh refusal keeps pending", func(t *testing.T) {
 		t.Parallel()
-		cfg := &workerconfig.Config{DataDir: t.TempDir()}
+		for name, tc := range map[string]struct {
+			refusal error
+			keeps   bool
+		}{
+			"the Hub holds nothing":        {nothingToRecoverError{refusal: connect.NewError(connect.CodeUnauthenticated, "invalid key")}, false},
+			"the refusal leaves this open": {connect.NewError(connect.CodeUnauthenticated, "sign in first"), true},
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				cfg := &workerconfig.Config{DataDir: t.TempDir()}
 
-		_, err := EnsureDurableRegistration(t.Context(), DurableRegistrationOptions{
-			Config:                 cfg,
-			TargetHubURL:           "https://hub.example",
-			RetainPendingOnRefusal: true,
-			AcquireKey:             func(context.Context) (string, error) { return "cli-bad-key", nil },
-			Register: func(context.Context, *hubtransport.Endpoint, RegistrationOptions) (*RegistrationResult, error) {
-				return nil, fmt.Errorf("%w: %w", ErrRegistrationRefused, connect.NewError(connect.CodeUnauthenticated, "invalid key"))
-			},
-		})
-		require.ErrorIs(t, err, ErrRegistrationRefused)
-		assert.FileExists(t, cfg.PendingPath())
+				_, err := EnsureDurableRegistration(t.Context(), DurableRegistrationOptions{
+					Config:                 cfg,
+					TargetHubURL:           "https://hub.example",
+					RemovePendingOnRefusal: func(err error) bool { return errors.Is(err, ErrNothingToRecover) },
+					AcquireKey:             func(context.Context) (string, error) { return "cli-bad-key", nil },
+					Register: func(context.Context, *hubtransport.Endpoint, RegistrationOptions) (*RegistrationResult, error) {
+						return nil, fmt.Errorf("%w: %w", ErrRegistrationRefused, tc.refusal)
+					},
+				})
+				require.ErrorIs(t, err, ErrRegistrationRefused)
+				if tc.keeps {
+					assert.FileExists(t, cfg.PendingPath())
+				} else {
+					assert.NoFileExists(t, cfg.PendingPath())
+				}
+			})
+		}
 	})
 
 	t.Run("transient error retains pending and does not notify OnRefusedKey", func(t *testing.T) {

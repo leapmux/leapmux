@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { TabDisplayMode, TabFileViewMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
-import { decodeDisplayMode, decodeFileDiffBase, decodeFileViewMode, encodeDisplayMode, encodeFileViewMode } from './tabPresentation'
+import { TabDisplayMode, TabFileDiffBase, TabFileViewMode } from '~/generated/proto/leapmux/v1/tab_creation_pb'
+import { decodeDisplayMode, decodeFileDiffBase, decodeFileViewMode, encodeDisplayMode, encodeFileDiffBase, encodeFileViewMode, initialFileModes, showsSameFileContent } from './tabPresentation'
 
 describe('tab presentation', () => {
   it.each([
@@ -50,20 +50,24 @@ describe('tab presentation', () => {
     expect(decodeFileViewMode(value)).toBeUndefined()
   })
 
-  it.each(['head-vs-working', 'head-vs-staged'] as const)('preserves diff base %s', (value) => {
-    expect(decodeFileDiffBase(value)).toBe(value)
+  it.each([
+    ['head-vs-working', 1],
+    ['head-vs-staged', 2],
+  ] as const)('round-trips diff base %s as %i', (base, value) => {
+    expect(encodeFileDiffBase(base)).toBe(value)
+    expect(decodeFileDiffBase(value)).toBe(base)
   })
 
   it.each([
-    ['absent', undefined],
-    ['empty', ''],
-    ['unknown', 'HEAD'],
-    ['whitespace', 'head-vs-working '],
-    [
-      'large',
-      'x'.repeat(10000),
-    ],
-  ])('ignores an unknown diff base %s', (_label, value) => {
+    undefined,
+    0,
+    -1,
+    3,
+    Number.MAX_SAFE_INTEGER,
+    1.5,
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+  ])('ignores an unknown diff base %s', (value) => {
     expect(decodeFileDiffBase(value)).toBeUndefined()
   })
 })
@@ -87,5 +91,70 @@ describe('presentation enum coverage', () => {
     const declared = Object.values(TabFileViewMode).filter(value => typeof value === 'number' && value !== 0)
     expect(new Set(mapped).size).toBe(mapped.length)
     expect(mapped.toSorted()).toEqual(declared.toSorted())
+  })
+
+  it('maps every nonzero diff base enum exactly once', () => {
+    const mapped = (['head-vs-working', 'head-vs-staged'] as const).map(encodeFileDiffBase)
+    const declared = Object.values(TabFileDiffBase).filter(value => typeof value === 'number' && value !== 0)
+    expect(new Set(mapped).size).toBe(mapped.length)
+    expect(mapped.toSorted()).toEqual(declared.toSorted())
+  })
+})
+
+describe('initialFileModes', () => {
+  it.each([
+    [
+      'changed',
+      'unified',
+      'unified-diff',
+      'head-vs-working',
+    ],
+    [
+      'changed',
+      'split',
+      'split-diff',
+      'head-vs-working',
+    ],
+    [
+      'unstaged',
+      'split',
+      'split-diff',
+      'head-vs-working',
+    ],
+    [
+      'staged',
+      'unified',
+      'unified-diff',
+      'head-vs-staged',
+    ],
+    [
+      'staged',
+      'split',
+      'split-diff',
+      'head-vs-staged',
+    ],
+  ] as const)('opens a %s file in the %s layout as %s', (openSource, diffView, fileViewMode, fileDiffBase) => {
+    expect(initialFileModes(openSource, diffView)).toEqual({ fileViewMode, fileDiffBase })
+  })
+
+  it.each([undefined, 'all'] as const)('opens a file from the source %s without a diff in each layout', (openSource) => {
+    expect(initialFileModes(openSource, 'unified')).toEqual({ fileViewMode: 'working' })
+    expect(initialFileModes(openSource, 'split')).toEqual({ fileViewMode: 'working' })
+  })
+})
+
+describe('showsSameFileContent', () => {
+  it('treats the two layouts of a diff as one content', () => {
+    expect(showsSameFileContent('unified-diff', 'split-diff')).toBe(true)
+    expect(showsSameFileContent('split-diff', 'split-diff')).toBe(true)
+    expect(showsSameFileContent('working', 'working')).toBe(true)
+  })
+
+  it.each([
+    ['working', 'unified-diff'],
+    ['split-diff', 'working'],
+    ['head', 'staged'],
+  ] as const)('keeps %s and %s apart', (left, right) => {
+    expect(showsSameFileContent(left, right)).toBe(false)
   })
 })

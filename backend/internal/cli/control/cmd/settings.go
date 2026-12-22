@@ -16,7 +16,7 @@ import (
 const settingKeyArgHelp = `A setting key, as "leapmux settings list" prints it.`
 
 func newSettingsCommand() *cobra.Command {
-	return cli.SetAliases(cli.Group("settings", "Read and change your account preferences on the hub",
+	return cli.SetAliases(cli.Group("settings", "Read and change your account preferences on the Hub",
 		cli.NewLeaf(cli.Leaf{
 			Use:     "list",
 			Aliases: []string{"ls"},

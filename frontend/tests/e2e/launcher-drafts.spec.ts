@@ -352,7 +352,7 @@ test('keeps separate edits through split, promotion, grid replacement and floati
   await expect(tiles(page).first().locator('[data-testid="launcher-editor"] .ProseMirror')).toHaveText(first)
   await page.getByTestId('close-grid').click()
   await page.getByRole('button', { name: 'Move Drafts to Surviving Tile' }).click()
-  await page.getByRole('dialog', { name: 'Close tabs' }).getByRole('button', { name: 'Move Tabs' }).click()
+  await page.getByRole('dialog', { name: 'Close Tabs' }).getByRole('button', { name: 'Move Tabs' }).click()
   await expect(tiles(page)).toHaveCount(1)
   await expect(tiles(page).first().locator('[data-testid="launcher-editor"] .ProseMirror')).toHaveText(first)
   await expect(tiles(page).first().getByTestId('tab')).toHaveAttribute('data-tab-id', authenticatedWorkspace.agentId)
@@ -546,7 +546,7 @@ test('delivers a pre-launch image attachment atomically with the initial message
   await expect(page.getByText('Image received in first turn.', { exact: true }).first()).toBeVisible()
 })
 
-test('launches tabs in background with Keep draft while keeping the draft open and reset', async ({ page, authenticatedWorkspace, leapmuxServer, modelScript }) => {
+test('launches tabs in background with Keep Draft while keeping the draft open and reset', async ({ page, authenticatedWorkspace, leapmuxServer, modelScript }) => {
   const { workspaceId } = authenticatedWorkspace
   const { hubUrl, adminToken, workerId } = leapmuxServer
   await waitForActiveTabContext(page)
@@ -555,7 +555,7 @@ test('launches tabs in background with Keep draft while keeping the draft open a
   await waitForWorker(page)
   await launcher.getByTestId('launcher-model-picker-trigger').click()
   await page.getByTestId(`agent-provider-option-${AgentProvider.CLAUDE_CODE}`).click()
-  const keepDraft = launcher.getByRole('checkbox', { name: 'Keep draft' })
+  const keepDraft = launcher.getByRole('checkbox', { name: 'Keep Draft' })
   await keepDraft.check()
   await expect(keepDraft).toBeChecked()
 

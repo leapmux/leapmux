@@ -2,7 +2,7 @@
 title: "Tiles and Floating Windows"
 description: "Put an agent, its diff, and a terminal side by side: split a tile, make a grid, float a tab above the others, and hide the sidebars."
 type: docs
-weight: 3
+weight: 4
 ---
 
 A tile is an area of the window with its own tab bar, and it shows one tab at a time. This page shows how to divide the window into several tiles, and how to float a tab above them, so that you see several tabs at once.
@@ -55,7 +55,7 @@ Click Move Tabs when you close a tile, and its tabs move to the tile beside it.
 {{< /tip-of-the-day >}}
 
 1. Click **Close Tile** at the right end of the tab bar. A grid has one **Close Grid** button, in its upper right cell. It closes the whole grid.
-2. If the tile has tabs, the **Close tabs** dialog opens. Choose what happens to them:
+2. If the tile has tabs, the **Close Tabs** dialog opens. Choose what happens to them:
    - **Move Tabs** keeps the tabs. They move to the tile beside it, or to the one tile that replaces the grid.
    - **Close N Tabs** closes the tabs. This stops their agents and shells.
 
@@ -115,6 +115,6 @@ Swipe right to open the left sidebar, and swipe left to open the right one. See 
 
 ## Related
 
-- [Tabs](/docs/workspace/tabs/): open, move, and close a tab.
+- [Tabs](/docs/workspace/tabs/): move, close, and reopen a tab.
 - [Terminals](/docs/workspace/terminals/#quake-terminal): show a shell above your tiles with one key.
 - [Layout commands](/docs/reference/commands/layout-and-windows/): split tiles and move windows from a script.

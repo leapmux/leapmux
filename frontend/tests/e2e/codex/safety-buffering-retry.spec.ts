@@ -233,7 +233,7 @@ for (const model of [FASTER_MODEL, 'a-model-with-a-long-unbroken-identifier-that
       expect(geometry.overflow).toBeLessThanOrEqual(1)
       expect(geometry.outside).toBe(false)
       expect(geometry.overlap).toBe(false)
-      await expect(banner.getByRole('link', { name: 'Learn more' })).toBeVisible()
+      await expect(banner.getByRole('link', { name: 'Learn More' })).toBeVisible()
       await visibleOnly(page.getByTestId('turn-retry-offer-retry')).click()
       const dialog = page.getByTestId('turn-retry-confirm-dialog')
       await expect(dialog).toBeVisible()

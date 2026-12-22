@@ -80,7 +80,7 @@ beforeEach(() => {
 describe('formatLocalWorkerStatus', () => {
   it('formats each status state for display', () => {
     expect(formatLocalWorkerStatus(null)).toEqual({
-      label: 'Checking status...',
+      label: 'Checking status…',
       tone: 'warning',
       spinning: true,
       statusToken: 'loading',
@@ -100,7 +100,7 @@ describe('formatLocalWorkerStatus', () => {
       errorMessage: '',
       instanceId: '',
       resetEpoch: 1,
-    }).label).toBe('Starting...')
+    }).label).toBe('Starting…')
     expect(formatLocalWorkerStatus({
       enabled: true,
       state: 'connected',
@@ -116,7 +116,7 @@ describe('formatLocalWorkerStatus', () => {
       errorMessage: '',
       instanceId: '',
       resetEpoch: 1,
-    }).label).toBe('Reconnecting...')
+    }).label).toBe('Reconnecting…')
     expect(formatLocalWorkerStatus({
       enabled: false,
       state: 'stopping',
@@ -124,7 +124,7 @@ describe('formatLocalWorkerStatus', () => {
       errorMessage: '',
       instanceId: '',
       resetEpoch: 1,
-    }).label).toBe('Stopping...')
+    }).label).toBe('Stopping…')
     expect(formatLocalWorkerStatus({
       enabled: true,
       state: 'error',

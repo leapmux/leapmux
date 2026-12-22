@@ -95,7 +95,7 @@ export interface SectionDefContext
 function AttentionToggle(props: { count: number, expanded: boolean, onChange: (visible: boolean) => void }) {
   const preferences = usePreferences()
   const muted = () => preferences.turnEndSound() === 'none' || preferences.turnEndSoundVolume() === 0
-  const action = () => props.expanded ? 'Hide updates' : 'Show updates'
+  const action = () => props.expanded ? 'Hide Updates' : 'Show Updates'
   const soundLabel = () => muted()
     ? ' · Sound muted'
     : ''
@@ -232,7 +232,7 @@ export function buildSectionDef(
             <IconButton
               icon={LocateFixed}
               size="md"
-              title={ctx.displayedTabKey ? 'Locate active tab' : 'Locate active workspace'}
+              title={ctx.displayedTabKey ? 'Locate Active Tab' : 'Locate Active Workspace'}
               data-testid="workspace-locate"
               onClick={locate}
             />
@@ -459,7 +459,7 @@ export function buildSectionDef(
                 icon={LocateFixed}
                 iconSize="sm"
                 size="md"
-                title="Locate active artifact"
+                title="Locate Active Artifact"
                 data-testid="sidebar-artifacts-locate"
                 onClick={(e) => {
                   e.stopPropagation()
@@ -474,7 +474,7 @@ export function buildSectionDef(
             icon={Maximize2}
             iconSize="sm"
             size="md"
-            title="Expand to tab"
+            title="Expand to Tab"
             data-testid="sidebar-artifacts-expand"
             state={!primaryWorkerId() || ctx.workspaceArchived === true
               ? IconButtonState.Disabled
@@ -490,7 +490,7 @@ export function buildSectionDef(
           <RefreshButton
             iconSize="sm"
             size="md"
-            title="Refresh artifacts"
+            title="Refresh Artifacts"
             data-testid="sidebar-artifacts-refresh"
             loading={ctx.artifactsSectionHandle?.()?.loading?.() ?? false}
             disabled={!primaryWorkerId()}
@@ -635,7 +635,7 @@ export function buildSectionDef(
             icon={Terminal}
             iconSize="sm"
             size="md"
-            title="Connect SSH host"
+            title="Connect SSH Host"
             data-testid="sidebar-connect-ssh"
             onClick={(e) => {
               e.stopPropagation()
@@ -647,7 +647,7 @@ export function buildSectionDef(
             icon={Plus}
             iconSize="sm"
             size="md"
-            title="Register worker"
+            title="Register Worker"
             data-testid="sidebar-register-worker"
             onClick={(e) => {
               e.stopPropagation()
@@ -719,7 +719,7 @@ export function buildSectionDef(
                 icon={Maximize2}
                 iconSize="sm"
                 size="md"
-                title="Open Usage tab"
+                title="Open Usage Tab"
                 data-testid="sidebar-open-usage-tab"
                 onClick={(e) => {
                   e.stopPropagation()

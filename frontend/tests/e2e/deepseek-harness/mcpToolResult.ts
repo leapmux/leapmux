@@ -188,7 +188,7 @@ async function proveMixedMcpRow(
   display: readonly DeepseekHarnessRenderedMcpBlock[],
   testInfo: Pick<TestInfo, 'attach'> | undefined,
 ): Promise<void> {
-  const images = bubble.locator('button[aria-label="Open image"]:visible img:visible')
+  const images = bubble.locator('button[aria-label="Open Image"]:visible img:visible')
   await expect(images).toHaveCount(expected.filter(block => block.type === 'image').length)
   // Compare the complete serialized occurrence list. A boolean keeps the large text out of the failure message.
   const expectedOrder = JSON.stringify(display)

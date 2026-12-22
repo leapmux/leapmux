@@ -45,7 +45,7 @@ test.describe('Grid layout', () => {
     await makeGrid(page, 2, 2)
 
     await page.locator('[data-testid="close-grid"]').click()
-    const closeTabs = page.getByRole('dialog', { name: 'Close tabs' })
+    const closeTabs = page.getByRole('dialog', { name: 'Close Tabs' })
     await expect(closeTabs).toBeVisible()
     await closeTabs.getByRole('button', { name: 'Move Tabs' }).click()
 
@@ -88,7 +88,7 @@ test.describe('Grid layout', () => {
     // No tab sits in the grid, so the close commits at once and opens no dialog.
     await page.locator('[data-testid="close-grid"]').click()
     await expect(page.locator('[data-testid="tile-grid"]')).toHaveCount(0)
-    await expect(page.getByRole('dialog', { name: 'Close tabs' })).toHaveCount(0)
+    await expect(page.getByRole('dialog', { name: 'Close Tabs' })).toHaveCount(0)
     await expect(tiles(page)).toHaveCount(1)
     await expectAgentTabCount(page, baseline)
   })

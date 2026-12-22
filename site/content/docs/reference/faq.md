@@ -101,7 +101,7 @@ The left sidebar lists each tab that waits for you, and `⇧⌘A` / `Ctrl+Shift+
 
 ### How do I remove old worktrees that fill my disk?
 
-In a LeapMux terminal, `leapmux worktree list` prints the worktrees of a repository, and `leapmux worktree remove <path>` deletes one together with its merged branch. The command refuses to delete work that you did not commit or merge. [Clean up old worktrees](/docs/workspace/close-and-delete-worktrees/#clean-up-old-worktrees) shows how to do it in the app.
+In a LeapMux terminal, `leapmux worktree list` prints the worktrees of a repository, and `leapmux worktree remove <path>` deletes one together with its branch. The command refuses to delete uncommitted changes, and commits that exist nowhere else. [Clean up old worktrees](/docs/workspace/close-and-delete-worktrees/#clean-up-old-worktrees) shows how to do it in the app.
 
 ## Other devices, machines, and people
 

@@ -53,11 +53,11 @@ export const LocalStopConfirmDialog: Component<LocalStopConfirmDialogProps> = (p
       case 'quit':
         return 'Quit LeapMux'
       case 'switch-mode':
-        return 'Switch mode'
+        return 'Switch Mode'
       case 'stop-worker':
-        return 'Stop local worker'
+        return 'Stop Local Worker'
       case 'logout':
-        return 'Sign out'
+        return 'Sign Out'
     }
   }
   const confirmLabel = () => {

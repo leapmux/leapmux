@@ -41,7 +41,7 @@ async function openMoreMenu(page: Page, tabId: string): Promise<void> {
   await browserPane(page, tabId).getByTestId('browser-more-menu-trigger').click()
 }
 
-/** Choose Open in system browser in the `⋯` menu of the Browser tab `tabId`. */
+/** Choose Open in System Browser in the `⋯` menu of the Browser tab `tabId`. */
 async function openInSystemBrowser(page: Page, tabId: string): Promise<void> {
   await openMoreMenu(page, tabId)
   await page.getByTestId('browser-open-in-system-browser').click()

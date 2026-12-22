@@ -67,7 +67,7 @@ test.describe('Preferences scope overrides', () => {
     await toggleRow.locator('input[role="switch"]').check()
 
     const stackRow = dialog.locator('[data-setting-id="appearance.monoFontStack"]')
-    const addFont = stackRow.getByRole('textbox', { name: 'Add monospace font' })
+    const addFont = stackRow.getByRole('textbox', { name: 'Add Monospace Font' })
     await addFont.fill('E2EMonoFont')
     await addFont.press('Enter')
     await expect(stackRow.getByText('E2EMonoFont')).toBeVisible()

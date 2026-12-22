@@ -421,10 +421,10 @@ describe('a pending request whose answer the Worker refuses', () => {
 })
 
 it.each([
-  { state: ControlResponseState.DELIVERED, action: 'Save Response', notice: 'The response action is complete. Save its transcript entry without repeating the action.' },
-  { state: ControlResponseState.UNCERTAIN, action: 'Check Status', notice: 'LeapMux cannot confirm response delivery. It will not send another response.' },
-  { state: ControlResponseState.PENDING, action: 'Check Status', notice: 'LeapMux has a saved response but no delivery receipt yet.' },
-  { state: ControlResponseState.UNSPECIFIED, action: 'Check Status', notice: 'Check the response state before sending an answer.' },
+  { state: ControlResponseState.DELIVERED, action: 'Save Answer', notice: 'The agent has your answer, but this chat does not show it yet. Click Save Answer to add it to the chat. LeapMux does not send the answer again.' },
+  { state: ControlResponseState.UNCERTAIN, action: 'Check Status', notice: 'LeapMux cannot confirm that the agent got your answer. It will not send another answer.' },
+  { state: ControlResponseState.PENDING, action: 'Check Status', notice: 'LeapMux saved your answer, but the agent has not confirmed it yet.' },
+  { state: ControlResponseState.UNSPECIFIED, action: 'Check Status', notice: 'Check the status before you send an answer.' },
 ])('uses a recording-only action for response state $state', async ({ state, action, notice }) => {
   const request: ControlRequest = {
     ...questionRequest(),
@@ -742,7 +742,7 @@ describe('ControlRequestBanner reactive request removal', () => {
       setRequest(planRequest())
     }).not.toThrow()
 
-    expect(screen.getByTestId('control-banner')).toHaveTextContent('Plan Ready for Review')
+    expect(screen.getByTestId('control-banner')).toHaveTextContent('Plan ready for review')
     expect(screen.queryByText('Which database?')).not.toBeInTheDocument()
   })
 
@@ -802,7 +802,7 @@ describe('a request whose payload LeapMux cannot read', () => {
     requestId: 'request-1',
   })
 
-  // A request with no fields reads as "Permission Required", and that sentence states
+  // A request with no fields reads as "Permission required", and that sentence states
   // what the agent asked for. Here nobody knows, so the banner says so instead.
   it.each([
     ['malformed', 'LeapMux cannot read this request. The agent sent bytes that are not JSON.'],
@@ -816,7 +816,7 @@ describe('a request whose payload LeapMux cannot read', () => {
       />
     ))
     expect(screen.getByRole('alert')).toHaveTextContent(notice)
-    expect(screen.queryByText('Permission Required')).not.toBeInTheDocument()
+    expect(screen.queryByText('Permission required')).not.toBeInTheDocument()
   })
 
   // Allow is the dangerous one: it grants something nobody can read. Deny is no better
@@ -969,12 +969,12 @@ describe('ControlRequestActions', () => {
     const state = renderActions(askRequest(questionsFor()))
     state.setResponsePending(true)
     expect(screen.queryByTestId('control-response-pending')).toBeNull()
-    expect(screen.getByTestId('control-submit-btn')).toHaveTextContent('Submitting...')
+    expect(screen.getByTestId('control-submit-btn')).toHaveTextContent('Submitting…')
   })
 })
 
 describe('0 ms submitting, foreign PENDING, and lazy truncated-payload copy', () => {
-  it('renders 0 ms Submitting response... notice and disabled Submitting... action bar on the originating client', async () => {
+  it('renders the sending notice at 0 ms and a disabled action bar on the originating client', async () => {
     let finish!: (completed: boolean) => void
     const inFlight = new Promise<boolean>((resolve) => {
       finish = resolve
@@ -1025,20 +1025,20 @@ describe('0 ms submitting, foreign PENDING, and lazy truncated-payload copy', ()
     fireEvent.click(screen.getByTestId('control-allow-btn'))
     const notice = screen.getByTestId('control-submitting-notice')
     expect(notice).toHaveAttribute('role', 'status')
-    expect(notice).toHaveTextContent('Submitting response...')
+    expect(notice).toHaveTextContent('Sending your answer…')
     expect(screen.queryByRole('alert')).toBeNull()
 
     const fieldset = screen.getByTestId('control-actions')
     expect(fieldset).toBeDisabled()
     expect(fieldset).toHaveAttribute('aria-busy', 'true')
-    expect(screen.getByTestId('control-response-pending')).toHaveTextContent('Submitting...')
+    expect(screen.getByTestId('control-response-pending')).toHaveTextContent('Sending your answer…')
 
     finish(true)
     setRequests([])
     await vi.waitFor(() => expect(screen.queryByTestId('control-banner')).toBeNull())
   })
 
-  it('renders foreign PENDING peer-answering notice and Waiting for peer... beside Check status without an error alert', async () => {
+  it('renders foreign PENDING peer-answering notice and Waiting for the other window or device… beside Check status without an error alert', async () => {
     const request = testControlRequest({
       agentId: 'a1',
       requestId: 'perm-foreign',
@@ -1071,11 +1071,11 @@ describe('0 ms submitting, foreign PENDING, and lazy truncated-payload copy', ()
 
     const notice = screen.getByTestId('control-peer-answering-notice')
     expect(notice).toHaveAttribute('role', 'status')
-    expect(notice).toHaveTextContent('Another client is answering this request...')
+    expect(notice).toHaveTextContent('Another window or device is answering this request…')
     expect(screen.queryByRole('alert')).toBeNull()
     expect(screen.queryByTestId('control-submitting-notice')).toBeNull()
 
-    expect(screen.getByTestId('control-peer-waiting')).toHaveTextContent('Waiting for peer...')
+    expect(screen.getByTestId('control-peer-waiting')).toHaveTextContent('Waiting for the other window or device…')
     const checkStatus = screen.getByTestId('control-recover-response')
     expect(checkStatus).toHaveTextContent('Check Status')
     expect(checkStatus).toBeEnabled()
@@ -1117,7 +1117,7 @@ describe('0 ms submitting, foreign PENDING, and lazy truncated-payload copy', ()
       </>
     ))
 
-    expect(screen.getByRole('status')).toHaveTextContent('LeapMux has a saved response but no delivery receipt yet.')
+    expect(screen.getByRole('status')).toHaveTextContent('LeapMux saved your answer, but the agent has not confirmed it yet.')
     expect(screen.queryByTestId('control-peer-answering-notice')).toBeNull()
     expect(screen.queryByTestId('control-peer-waiting')).toBeNull()
     expect(screen.getByTestId('control-recover-response')).toHaveTextContent('Check Status')

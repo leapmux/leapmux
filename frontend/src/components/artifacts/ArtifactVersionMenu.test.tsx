@@ -50,7 +50,7 @@ describe('ArtifactVersionMenu', () => {
         onRetry={vi.fn()}
       />
     ))
-    fireEvent.click(screen.getByRole('button', { name: 'View Revision 2' }))
+    fireEvent.click(screen.getByRole('button', { name: 'View Version 2' }))
     expect(onOpen).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       ref: expect.objectContaining({ artifactId: 'family', revisionId: 'newer' }),
       source: address.source,
@@ -98,7 +98,7 @@ describe('ArtifactVersionMenu', () => {
     ))
 
     fireEvent.click(screen.getByTestId('artifact-version-trigger'))
-    expect(screen.getByText('Revisions')).toBeInTheDocument()
+    expect(screen.getByText('Versions')).toBeInTheDocument()
     const v3 = screen.getByRole('menuitemradio', { name: /Version 3/ })
     expect(v3).toBeDisabled()
     expect(v3).toHaveAttribute('aria-checked', 'true')
@@ -213,7 +213,7 @@ describe('ArtifactVersionMenu', () => {
 
     fireEvent.click(screen.getByTestId('artifact-version-trigger'))
     expect(container.querySelector('[aria-busy="false"]')).not.toBeNull()
-    const loadMoreBtn = screen.getByRole('menuitem', { name: 'Earlier versions' })
+    const loadMoreBtn = screen.getByRole('menuitem', { name: 'Earlier Versions' })
     expect(loadMoreBtn).toBeEnabled()
     fireEvent.click(loadMoreBtn)
     expect(onLoadMore).toHaveBeenCalledOnce()
@@ -235,7 +235,7 @@ describe('ArtifactVersionMenu', () => {
     ))
     fireEvent.click(screen.getByTestId('artifact-version-trigger'))
     expect(loadingContainer.querySelector('[aria-busy="true"]')).not.toBeNull()
-    expect(screen.getByRole('menuitem', { name: 'Earlier versions' })).toBeDisabled()
+    expect(screen.getByRole('menuitem', { name: 'Earlier Versions' })).toBeDisabled()
   })
 
   it('renders error status and invokes onRetry when failed is true', () => {
@@ -254,7 +254,7 @@ describe('ArtifactVersionMenu', () => {
     ))
 
     fireEvent.click(screen.getByTestId('artifact-version-trigger'))
-    expect(screen.getByText('Revision history is unavailable.')).toBeInTheDocument()
+    expect(screen.getByText('The earlier versions are unavailable.')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('menuitem', { name: 'Retry' }))
     expect(onRetry).toHaveBeenCalledOnce()
   })

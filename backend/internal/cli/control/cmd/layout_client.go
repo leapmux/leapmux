@@ -153,7 +153,7 @@ func layoutBootstrap(ctx context.Context, c control.Peer, workspaceIDs []string)
 		return nil, err
 	}
 	if raw == nil {
-		return nil, errors.New("layout bootstrap: the hub returned no snapshot")
+		return nil, errors.New("layout bootstrap: the Hub returned no snapshot")
 	}
 	return &LayoutBootstrap{
 		State:    indexLayoutSnapshot(raw),

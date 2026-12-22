@@ -16,7 +16,7 @@ import * as styles from './PillGroup.css'
  */
 describe('pill group (PillGroup)', () => {
   const options = [
-    { key: null, label: 'Use account default' },
+    { key: null, label: 'Use Account Default' },
     { key: 'dark', label: 'Dark' },
     { key: 'light', label: 'Light' },
   ] as const
@@ -84,7 +84,7 @@ describe('pill group (PillGroup)', () => {
     renderGroup('dark')
     expect(screen.getByRole('radio', { name: 'Dark' })).toHaveAttribute('aria-checked', 'true')
     expect(screen.getByRole('radio', { name: 'Light' })).toHaveAttribute('aria-checked', 'false')
-    expect(screen.getByRole('radio', { name: 'Use account default' })).toHaveAttribute('aria-checked', 'false')
+    expect(screen.getByRole('radio', { name: 'Use Account Default' })).toHaveAttribute('aria-checked', 'false')
   })
 
   it('puts only the checked option in the tab order', () => {

@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { accountStorageKey, hydrateStorageAccount, KEY_KEY_PINS, readKeyPinState, setStorageAccount, setStorageAccountForTests, storageAccountId } from '~/lib/browserStorage'
 import { writeTrustRowForTests } from '~/lib/browserStorageDb'
+import { keyFingerprintHex } from '~/lib/fingerprint'
 import { deferred, settle } from '~/test-support/async'
 import { seedKeyPin, testKeyPinHex } from '~/test-support/keyPins'
 import { useTestStorage } from '~/test-support/persistentStorage'
@@ -122,6 +123,16 @@ describe('KeyPinsControl', () => {
     await waitForPinRows(['worker-b'])
   })
 
+  // The first contact with a Worker trusts the key that the Hub announced. This
+  // digest is what a person compares with the Worker itself.
+  it('shows the SHA-256 digest of each trusted key', async () => {
+    await seedPins()
+    render(() => <KeyPinsControl />)
+    await waitForPinRows(['worker-a', 'worker-b'])
+    expect(screen.getByTestId('key-pin-digest-worker-a')).toHaveTextContent(keyFingerprintHex(testKeyPinHex('aa')))
+    expect(screen.getByTestId('key-pin-digest-worker-b')).toHaveTextContent(keyFingerprintHex(testKeyPinHex('bb')))
+  })
+
   it('lets the armed Remove reach a screen reader', async () => {
     await seedPins()
     render(() => <KeyPinsControl />)
@@ -147,7 +158,7 @@ describe('KeyPinsControl', () => {
     })
     render(() => <KeyPinsControl />)
     const discard = await screen.findByTestId('key-pins-discard-corrupt')
-    expect(discard).toHaveTextContent('Discard Corrupt Pin Map')
+    expect(discard).toHaveTextContent('Discard Damaged Keys')
     fireEvent.click(discard)
     expect(discard).toHaveTextContent('Confirm?')
     fireEvent.click(discard)
@@ -179,14 +190,14 @@ describe('KeyPinsControl', () => {
     expect(removeAll).toHaveTextContent('Confirm?')
 
     fireEvent.click(removeAll)
-    await vi.waitFor(() => expect(screen.getByText(/No worker keys pinned/)).toBeTruthy())
+    await vi.waitFor(() => expect(screen.getByText(/trusts no Worker keys/)).toBeTruthy())
     expect(screen.queryByTestId('key-pins-remove-all')).toBeNull()
   })
 
   it('renders the empty state only after a read confirms that nothing is pinned', async () => {
     render(() => <KeyPinsControl />)
-    expect(screen.queryByText(/No worker keys pinned/)).toBeNull()
-    expect(await screen.findByText(/No worker keys pinned/)).toBeTruthy()
+    expect(screen.queryByText(/trusts no Worker keys/)).toBeNull()
+    expect(await screen.findByText(/trusts no Worker keys/)).toBeTruthy()
     expect(screen.queryByTestId('key-pins-remove-all')).toBeNull()
   })
 
@@ -219,7 +230,7 @@ describe('KeyPinsControl', () => {
     pinIo.failList = true
     render(() => <KeyPinsControl />)
     await screen.findByTestId('key-pins-read-error')
-    expect(screen.queryByText(/No worker keys pinned/)).toBeNull()
+    expect(screen.queryByText(/trusts no Worker keys/)).toBeNull()
 
     pinIo.failList = false
     fireEvent.click(screen.getByTestId('key-pins-retry'))
@@ -282,7 +293,7 @@ describe('KeyPinsControl', () => {
 
     // The pins belong to an account this document no longer holds.
     setStorageAccountForTests('another-account')
-    await vi.waitFor(() => expect(screen.getByText(/No worker keys pinned/)).toBeTruthy())
+    await vi.waitFor(() => expect(screen.getByText(/trusts no Worker keys/)).toBeTruthy())
     expect(screen.queryByTestId('key-pin-id-worker-a')).toBeNull()
   })
 

@@ -49,9 +49,9 @@ LeapMux has three places for administration. The app and `leapmux admin` need a 
 | Task | In the app | `leapmux admin` | `leapmux recover` |
 | --- | --- | --- | --- |
 | Change the settings of the Hub, such as sign-up, email, and limits | **Preferences → Administration** | `settings`, `captcha`, `rate-limit` | No |
-| See the listen addresses | Only in the mode `solo`: **Network access** | `network status` | No |
+| See the listen addresses | Only in the mode `solo`: **Network Access** | `network status` | No |
 | Set up sign-in providers | No | `idp` | No |
-| Manage apps for all users | **Hub-wide Apps** | `app` | No |
+| Manage apps for all users | **Hub-Wide Apps** | `app` | No |
 | Create, change, and delete accounts | No | `user` | `create-admin` for the first administrator, and `reset-password` |
 | End sessions and tokens of other people | No | `session`, `api-token`, `delegation-token` | No |
 | Manage Workers and registration keys | Your own, in the **Workers** section | `worker` for all users | No |

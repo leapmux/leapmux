@@ -431,7 +431,7 @@ func startSshRegKeyKeeper(ctx context.Context, c *control.HubClient, clock quart
 	}
 	key := strings.TrimSpace(resp.GetRegistrationKey())
 	if key == "" {
-		return nil, errors.New("hub returned an empty registration key")
+		return nil, errors.New("the Hub returned an empty registration key")
 	}
 	var expiresAt time.Time
 	if resp.GetExpiresAt() != nil {

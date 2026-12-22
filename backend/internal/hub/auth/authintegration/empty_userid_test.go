@@ -49,6 +49,7 @@ var zeroUserIDDenyFuncs = []string{
 	"RequireElevatableSession",
 	"RequireElevatableSessionOrControlCLI",
 	"RequireElevationForDurableAuthority",
+	"RequireOwnSessionAccess",
 }
 
 // TestZeroUserIDDenies exercises the deny-closed contract for every entry in
@@ -326,6 +327,14 @@ func TestZeroUserIDDenies(t *testing.T) {
 				solo := &auth.UserInfo{Solo: true}
 				require.NoError(t, auth.RequireElevationForDurableAuthority(solo, time.Now()),
 					"control: solo mode passes the durable-authority elevation gate")
+			case "RequireOwnSessionAccess":
+				// A nil UserInfo carries neither a session nor a control-CLI API credential.
+				err := auth.RequireOwnSessionAccess(nil)
+				require.Error(t, err, "a nil UserInfo must not see or end the sessions of an account")
+
+				sessionUser := &auth.UserInfo{Credential: auth.SessionCredential("s1")}
+				require.NoError(t, auth.RequireOwnSessionAccess(sessionUser),
+					"control: a session credential is admitted")
 			default:
 				t.Fatalf("zeroUserIDDenyFuncs lists %q but TestZeroUserIDDenies has no case for it", name)
 			}

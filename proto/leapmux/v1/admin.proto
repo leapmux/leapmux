@@ -589,10 +589,13 @@ message AdminWorker {
   string registered_by = 2;
   string owner_username = 3;
   bool owner_deleted = 4;
+  // The REGISTRATION: an active worker is registered, and it can be offline.
   WorkerStatus status = 5;
-  bool auto_registered = 6;
-  google.protobuf.Timestamp created_at = 7;
-  google.protobuf.Timestamp last_seen_at = 8;
+  // Whether the worker holds a connection to the hub right now.
+  bool online = 6;
+  bool auto_registered = 7;
+  google.protobuf.Timestamp created_at = 8;
+  google.protobuf.Timestamp last_seen_at = 9;
 }
 
 message AdminWorkerServiceListWorkersRequest {

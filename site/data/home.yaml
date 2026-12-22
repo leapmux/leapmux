@@ -18,35 +18,42 @@
 #   and fill these placeholders:
 #   - {agents} is the full count.
 #   - {named_agents} states the agents of `hero.named_agents` by their names in
-#     the matrix, separated by commas.
+#     the matrix without a final " CLI", separated by commas.
 #   - {more_agents} is the count without the agents of `hero.named_agents`.
 
 seo:
-  # The <title> of the home page and the title of its social preview are
-  # "LeapMux — " and `hero.headline` without its final period
-  # (layouts/_partials/page-title.html).
+  # The <title> of the home page and the title of its social preview come from
+  # `params.tagline` of hugo.yaml (layouts/_partials/page-title.html).
   # The screenshot on the social preview card (layouts/_partials/og-image.html):
   # an image pair under static/images/docs/. The card uses the dark one.
   card_screenshot: "hero-workspace"
 
 hero:
-  # The footer of every page and the <title> of this page state this sentence
-  # too (layouts/_partials/site-tagline.html), so it holds no placeholder.
-  headline: "Run a fleet of coding agents on machines you own."
+  # The slogan of the page. The image of its social preview states it too
+  # (layouts/_partials/og-image.html), so it holds no placeholder. "Mux" plays on
+  # the name LeapMux, and this line is the one exception to "Plain words only".
+  # The subtitle therefore says what the product is. The <title> of the page and
+  # the footer state the plain sentence of `params.tagline` in hugo.yaml instead.
+  headline: "Mux your agents, not your attention."
   # The agents that the subtitle states by name, by their IDs in the feature
   # matrix. {more_agents} counts the others.
   named_agents:
     - "claude-code"
     - "codex"
-  # Two short sentences.
-  subtitle: >-
-    {named_agents}, and {more_agents} more agents work side by side, and each one can
-    have its own Git worktree. You drive them from the desktop app or any browser, and
-    the traffic between you and your agents is end-to-end encrypted.
+    - "antigravity-cli"
+  # One sentence, with one phrase on each line. A narrow screen starts a new line
+  # at each phrase, and a wide one joins them. The last three phrases have a similar
+  # length and repeat "own", so keep that rhythm when you change one of them.
+  subtitle: |-
+    Run {named_agents}, and {more_agents} more coding agents
+    on your own machines,
+    in their own worktrees,
+    at your own pace.
   # The download buttons and the quick-start link come from
   # layouts/_partials/download-actions.html, as on every page that offers them.
   meta:
     - "macOS, Linux, Windows, and any browser"
+    - "End-to-end encrypted"
     - "Bring your own agent subscriptions"
     - "Source-available under FSL-1.1-ALv2"
   proof:
@@ -97,7 +104,7 @@ scenes:
   - key: "remote"
     label: "Remote machines"
     clip: "remote-workers-ssh"
-    alt: "Connect SSH host picks a Linux machine from the local SSH config and verifies its host-key fingerprint. LeapMux uploads itself to the machine and starts there, and a terminal on that machine runs uname and git status."
+    alt: "Connect SSH Host picks a Linux machine from the local SSH config and verifies its host-key fingerprint. LeapMux uploads itself to the machine and starts there, and a terminal on that machine runs uname and git status."
     caption: "Connect a Linux machine or a Mac over SSH without an installation: LeapMux uploads itself and starts there. A machine behind NAT connects out instead."
 
 differences:
@@ -192,7 +199,7 @@ differences:
         href: "/docs/agents/usage/"
       picture: "clip"
       clip: "usage-dashboard"
-      alt: "The Usage dashboard toggles Cache Read on the daily stacked token chart, switches to Limits to inspect rolling quota windows and credit balances, expands a session to view per-turn token buckets, and opens the frosted sidebar Usage Limits quick popover"
+      alt: "The Usage dashboard toggles Cache read on the daily stacked token chart, switches to Limits to inspect rolling quota windows and credit balances, expands a session to view per-turn token buckets, and opens the frosted sidebar Usage Limits quick popover"
 
 phone:
   title: "Answer your agents from your phone"

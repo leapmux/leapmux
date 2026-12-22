@@ -102,7 +102,7 @@ test.describe('control CLI files, git, and worktrees', () => {
       '--view-mode',
       'unified_diff',
       '--diff-base',
-      'head-vs-working',
+      'head_vs_working',
     ])
 
     await runCLI(cli, [
@@ -383,8 +383,8 @@ test.describe('control CLI files, git, and worktrees', () => {
     expect(wtInspect.path).toBe(wtCreated.path)
     expect(wtInspect.branch_name).toBe('feat/cli-wt')
 
-    // The branch has no commit of its own, so it is merged into HEAD, and the
-    // plain command deletes it with the worktree.
+    // The branch has no commit of its own, so its deletion loses nothing, and
+    // the plain command deletes it with the worktree.
     await runCLI(cli, [
       'worktree',
       'remove',

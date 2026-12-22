@@ -88,7 +88,7 @@ export const SettingsPanel: Component<SettingsPanelProps> = (props) => {
         <ElevationStatus />
       </Show>
       <Show when={props.restartGroup}>
-        <Alert variant="warning">Changes in this group apply after a hub restart.</Alert>
+        <Alert variant="warning">Changes in this group apply after a restart of the Hub.</Alert>
       </Show>
       <For each={props.rows}>
         {row => (

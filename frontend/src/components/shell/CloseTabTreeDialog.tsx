@@ -11,10 +11,12 @@ import { PillGroup } from '~/components/common/PillGroup'
 import { WorkingTreeIcon, workingTreeKindLabel } from '~/components/common/WorkingTree'
 import { BranchGitStatusLines } from '~/components/workspace/BranchStatusInfo'
 import {
-  WorktreeForceWarning,
+  contentForceReasons,
+  ForceDeleteWarning,
   worktreeRemovalBlockedReason,
+  worktreeRemovalCommitLoss,
   worktreeRemovalForceReasons,
-} from '~/components/workspace/WorktreeForceWarning'
+} from '~/components/workspace/ForceDeleteWarning'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { LastTabCloseTarget, TabCloseCheckoutDisposition } from '~/generated/proto/leapmux/v1/git_pb'
 import { formatErrorMessage } from '~/lib/errors'
@@ -48,13 +50,13 @@ interface CloseTabTreeDialogProps {
 }
 
 const choices = [
-  { key: 'keep', label: 'Keep worktree' },
+  { key: 'keep', label: 'Keep Worktree' },
   { key: 'delete', label: 'Delete Worktree' },
 ] as const
 
 const forceChoices = [
-  { key: 'keep', label: 'Keep worktree' },
-  { key: 'delete', label: 'Force delete' },
+  { key: 'keep', label: 'Keep Worktree' },
+  { key: 'delete', label: 'Force Delete' },
 ] as const
 
 interface CheckoutReviewCardProps {
@@ -88,7 +90,13 @@ const CheckoutReviewCard: Component<CheckoutReviewCardProps> = (props) => {
   const inUse = () => review().disposition === TabCloseCheckoutDisposition.STILL_IN_USE
   const forceReasons = () => worktreeRemovalForceReasons(review().worktreeRemovalVerdict)
   const requiresForce = () => worktree() && !inUse() && Boolean(review().removalSelectionId) && forceReasons().length > 0
+  const contentReasons = () => contentForceReasons(forceReasons(), worktreeRemovalCommitLoss(review().worktreeRemovalVerdict))
   const deleteSelected = () => Boolean(review().removalSelectionId) && props.selectedToken === review().removalSelectionId
+  // Keep deletes no commit, so the card states the loss only for a worktree
+  // that is set to Force delete.
+  const commitLoss = () => (deleteSelected()
+    ? worktreeRemovalCommitLoss(review().worktreeRemovalVerdict)
+    : undefined)
   const blocked = () => worktreeRemovalBlockedReason(review().worktreeRemovalVerdict) || review().errorHint || 'Worktree deletion is unavailable for this checkout.'
   const isHardBlocked = () => worktree() && !inUse() && !review().removalSelectionId
   const hardBlockReason = () => {
@@ -103,9 +111,9 @@ const CheckoutReviewCard: Component<CheckoutReviewCardProps> = (props) => {
   const deleteConsequenceNote = () => {
     if (!review().removalSelectionId)
       return undefined
-    if (requiresForce() && deleteSelected())
+    if (contentReasons().length > 0 && deleteSelected())
       return 'Force deleting removes this worktree, discards uncommitted or uninspected contents, and deletes its branch.'
-    return 'Deleting the worktree also deletes its branch. Commits that no other branch or remote holds are lost.'
+    return 'Deleting the worktree also deletes its branch.'
   }
   const activeChoices = () => (requiresForce()
     ? forceChoices
@@ -137,7 +145,8 @@ const CheckoutReviewCard: Component<CheckoutReviewCardProps> = (props) => {
         {state => (
           <BranchGitStatusLines
             gitState={state}
-            uninspectedWorkingTree={requiresForce()}
+            uninspectedWorkingTree={requiresForce() && contentReasons().length > 0}
+            commitLoss={commitLoss()}
           />
         )}
       </Show>
@@ -145,8 +154,12 @@ const CheckoutReviewCard: Component<CheckoutReviewCardProps> = (props) => {
         {reason => <p class={styles.note}>{reason()}</p>}
       </Show>
       <Show when={requiresForce()}>
-        <WorktreeForceWarning
-          reasons={forceReasons()}
+        <ForceDeleteWarning
+          isWorktree
+          reasons={commitLoss()
+            ? forceReasons()
+            : contentReasons()}
+          commitLoss={commitLoss()}
           heading="Requires force delete:"
         />
       </Show>
@@ -302,7 +315,7 @@ export const CloseTabTreeDialog: Component<CloseTabTreeDialogProps> = (props) =>
   }
 
   return (
-    <Dialog title="Close tabs" busy={pending()} onClose={() => !pending() && props.onCancel()}>
+    <Dialog title="Close Tabs" busy={pending()} onClose={() => !pending() && props.onCancel()}>
       <div class={styles.content}>
         <Show when={props.review.tabs.length > 0}>
           <section class={styles.sectionBlock}>

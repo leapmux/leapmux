@@ -41,6 +41,8 @@ type openCodeSessionRuntime struct {
 	location        openCodeLocation
 	selectedAgentID string
 	selectedModel   *openCodeModelRef
+	// permissions is the permission list of the session, as OpenCode last stated it.
+	permissions []openCodePermissionRule
 	// effortSelection is the effort that someone chose for this session: a
 	// variant option, agent.EffortAuto, or "" when nobody chose one. It stays
 	// apart from the variant that the session runs, because OpenCode reports only
@@ -78,7 +80,7 @@ func newOpenCodeSessionRuntime(ctx context.Context, rpc openCodeRPC, info openCo
 	return &openCodeSessionRuntime{
 		ctx: ctx, rpc: rpc, openCodeSessionServices: services,
 		id: info.ID, parentID: info.ParentID, location: info.Location,
-		selectedAgentID: info.Agent, selectedModel: copyOpenCodeModelRef(info.Model), catalog: catalog,
+		selectedAgentID: info.Agent, selectedModel: copyOpenCodeModelRef(info.Model), permissions: info.Permissions, catalog: catalog,
 	}, nil
 }
 
@@ -349,7 +351,14 @@ func (s *openCodeSessionRuntime) observeSessionInfo(info openCodeSessionInfo) er
 	}
 	s.selectedAgentID = info.Agent
 	s.selectedModel = copyOpenCodeModelRef(info.Model)
+	s.permissions = info.Permissions
 	s.location = info.Location
 	s.settingsVersion++
 	return nil
+}
+
+func (s *openCodeSessionRuntime) observePermissions(rules []openCodePermissionRule) {
+	s.mu.Lock()
+	s.permissions = rules
+	s.mu.Unlock()
 }

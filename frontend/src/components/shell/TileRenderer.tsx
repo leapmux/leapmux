@@ -490,7 +490,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
           : undefined
         if (viewer && opts.onRevealArtifactOrigin)
           opts.onRevealArtifactOrigin(viewer)
-        showWarnToast('The source message is unavailable. The saved revision is still here.')
+        showWarnToast('The source message is unavailable. The saved version is still here.')
       }
     }, () => {
       if (artifactOriginSeek() === seek)
@@ -1091,12 +1091,12 @@ export function createTileRenderer(opts: TileRendererOpts) {
       messageBySeq: seq => chatStore.getLoadedMessageBySeq(agentId, seq),
       fetchSpan: async (identity, signal) => {
         if (!workerId)
-          throw new Error('The worker is unavailable')
+          throw new Error('The Worker is unavailable')
         return (await workerAgent.getAgentSpanMessages(workerId, { agentId, ...identity }, { signal })).messages
       },
       fetchMessage: async (seq, signal) => {
         if (!workerId)
-          throw new Error('The worker is unavailable')
+          throw new Error('The Worker is unavailable')
         const response = await workerAgent.getAgentMessages(
           workerId,
           {
@@ -1194,8 +1194,8 @@ export function createTileRenderer(opts: TileRendererOpts) {
         activateTile(tileId)
         return termOps.handleOpenTerminalWithShell(shell)
       },
-      // An empty target: the tab bar acts on the tab the user is looking
-      // at, so both dialogs follow the current tab context.
+      // An empty target: the launcher starts in the folder of the active tab,
+      // as the direct starts above do. See `resolveLaunchContext`.
       onNewAgentAdvanced: () => {
         activateTile(tileId)
         openAgentDraft({})
@@ -1492,7 +1492,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
               })
               const requireWorkerId = (id: string | undefined): string => {
                 if (!id)
-                  throw new Error('The worker is unavailable')
+                  throw new Error('The Worker is unavailable')
                 return id
               }
               const messages = () => messageContext(agent()?.workerId ?? '', agentId)
@@ -2074,7 +2074,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                       <div class={styles.placeholder}>
                         {metadata.get(artifactTabId)?.hydrated
                           ? 'The saved artifact reference is unavailable.'
-                          : 'Loading revision…'}
+                          : 'Loading version…'}
                       </div>
                     )}
                   >

@@ -17,7 +17,7 @@ Below is an independent analysis from another council member (Member B):
 
 <short summary of the position of Member B, its most important code references, and its proposal>
 
-Respond concisely:
+Answer these questions:
 1. Which specific claims from Member B hold up against the code?
 2. Which claims are wrong, incomplete, or depend on an unverified assumption? Cite exact file paths and symbols.
 3. Does your recommendation change? If yes, state the exact new evidence that changed your mind. If no, state the decisive trade-off.

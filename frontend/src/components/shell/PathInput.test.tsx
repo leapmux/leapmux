@@ -25,7 +25,7 @@ function renderInput(props: {
 }
 
 function pathInput(): HTMLInputElement {
-  return screen.getByPlaceholderText('Enter path...') as HTMLInputElement
+  return screen.getByPlaceholderText('Enter path…') as HTMLInputElement
 }
 
 describe('pathInput on a Windows worker', () => {
@@ -261,7 +261,7 @@ describe('pathInput leading slot', () => {
   it('renders the slot immediately before the input inside the row', () => {
     renderWithSlot(<span data-testid="slot">C:\\</span>)
 
-    const input = screen.getByPlaceholderText('Enter path...')
+    const input = screen.getByPlaceholderText('Enter path…')
     const slot = screen.getByTestId('slot')
     // A DOM reorder that put the drive to the RIGHT of the input would still
     // look correct in a screenshot of a short path, so pin the order.
@@ -273,7 +273,7 @@ describe('pathInput leading slot', () => {
     renderWithSlot(undefined)
 
     expect(screen.queryByTestId('slot')).toBeNull()
-    expect(screen.getByPlaceholderText('Enter path...')).toBeInTheDocument()
+    expect(screen.getByPlaceholderText('Enter path…')).toBeInTheDocument()
   })
 
   /**
@@ -293,7 +293,7 @@ describe('pathInput leading slot', () => {
       />
     ))
 
-    const input = screen.getByPlaceholderText('Enter path...')
+    const input = screen.getByPlaceholderText('Enter path…')
     fireEvent.input(input, {
       target: { value: '/etc/hosts' },
     })

@@ -745,7 +745,7 @@ describe('FileViewer ref and diff reads', () => {
       await new Promise(resolve => setTimeout(resolve, 0))
 
       expect(unhandled).toEqual([])
-      expect(screen.queryByText('Loading...'), 'the mode switch ended the reads that the flag waited for').not.toBeInTheDocument()
+      expect(screen.queryByText('Loading…'), 'the mode switch ended the reads that the flag waited for').not.toBeInTheDocument()
     }
     finally {
       process.off('unhandledRejection', onUnhandled)
@@ -785,7 +785,7 @@ describe('FileViewer ref and diff reads', () => {
       await waitFor(() => expect(readGitFileImpl).toHaveBeenCalled())
       if (startMode !== 'split-diff')
         expect(readFileImpl).not.toHaveBeenCalled()
-      expect(screen.getByText('Loading...'), 'the git read holds the indicator').toBeInTheDocument()
+      expect(screen.getByText('Loading…'), 'the git read holds the indicator').toBeInTheDocument()
 
       setMode('working')
       await waitFor(() => expect(screen.getByTestId('text-view')).toBeInTheDocument())
@@ -794,7 +794,7 @@ describe('FileViewer ref and diff reads', () => {
     it('clears the loading indicator', async () => {
       await switchToWorkingBeforeTheReadAnswers()
 
-      expect(screen.queryByText('Loading...')).not.toBeInTheDocument()
+      expect(screen.queryByText('Loading…')).not.toBeInTheDocument()
     })
 
     // The restore effect returns while a read is pending, so a stuck flag
@@ -827,11 +827,11 @@ describe('FileViewer ref and diff reads', () => {
     await waitFor(() => expect(readGitFileImpl).toHaveBeenCalledTimes(2))
     head.resolve(gitRead('head text'))
     await new Promise(resolve => setTimeout(resolve, 0))
-    expect(screen.getByText('Loading...'), 'the late answer of the older run must not clear the flag').toBeInTheDocument()
+    expect(screen.getByText('Loading…'), 'the late answer of the older run must not clear the flag').toBeInTheDocument()
 
     staged.resolve(gitRead('staged text'))
     await waitFor(() => expect(screen.getByTestId('text-view')).toHaveAttribute('data-text', 'staged text'))
-    expect(screen.queryByText('Loading...')).not.toBeInTheDocument()
+    expect(screen.queryByText('Loading…')).not.toBeInTheDocument()
   })
 
   // A failed read is not a missing file: the pane states the failure.
@@ -856,7 +856,7 @@ describe('FileViewer ref and diff reads', () => {
 
     await waitFor(() => expect(screen.getByText('git is not installed')).toBeInTheDocument())
     expect(screen.queryByText('File does not exist at this ref')).not.toBeInTheDocument()
-    expect(screen.queryByText('Loading...')).not.toBeInTheDocument()
+    expect(screen.queryByText('Loading…')).not.toBeInTheDocument()
   })
 
   // Tab rehydration mounts the viewer with an empty path before the real one
@@ -869,7 +869,7 @@ describe('FileViewer ref and diff reads', () => {
     await new Promise(resolve => setTimeout(resolve, 0))
 
     expect(readGitFileImpl).not.toHaveBeenCalled()
-    expect(screen.getByText('Loading...')).toBeInTheDocument()
+    expect(screen.getByText('Loading…')).toBeInTheDocument()
 
     setPath('/repo/notes.txt')
 
@@ -981,7 +981,7 @@ describe('FileViewer truncated git versions', () => {
       />
     ))
     await waitFor(() => expect(readGitFileImpl).toHaveBeenCalledTimes(2))
-    await waitFor(() => expect(screen.queryByText('Loading...')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByText('Loading…')).not.toBeInTheDocument())
 
     expect(screen.queryByText(TRUNCATED)).not.toBeInTheDocument()
   })
@@ -1050,13 +1050,13 @@ describe('FileViewer diff mode', () => {
       maxLineEdits: VERSION_DIFF_MAX_EDITS,
     }))
 
-    expect(screen.getByText('Loading...')).toBeInTheDocument()
+    expect(screen.getByText('Loading…')).toBeInTheDocument()
     expect(composedTextContent(container)).not.toContain('added line')
 
     holdComputedDiffs(false)
 
     await waitFor(() => expect(composedTextContent(container)).toContain('added line'))
-    expect(screen.queryByText('Loading...')).not.toBeInTheDocument()
+    expect(screen.queryByText('Loading…')).not.toBeInTheDocument()
   })
 
   it('holds the ready diff during recomputation and skips unchanged or binary pairs', async () => {
@@ -1136,7 +1136,7 @@ describe('FileViewer diff mode', () => {
     ))
     await waitFor(() => expect(screen.getByText('Binary file blob.foo differs in the working copy.')).toBeInTheDocument())
     await waitFor(() => expect(readGitFileImpl).toHaveBeenCalled())
-    await waitFor(() => expect(screen.queryByText('Loading...')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByText('Loading…')).not.toBeInTheDocument())
 
     expect(requestedDiffInputs()).toEqual([])
   })
@@ -1158,7 +1158,7 @@ describe('FileViewer diff mode', () => {
       />
     ))
     await waitFor(() => expect(readGitFileImpl).toHaveBeenCalled())
-    await waitFor(() => expect(screen.queryByText('Loading...')).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByText('Loading…')).not.toBeInTheDocument())
 
     expect(screen.getByTestId('binary-diff-indicator')).toHaveTextContent('Binary file blob.foo differs in the working copy.')
     expect(screen.queryByText('git is not installed')).not.toBeInTheDocument()
@@ -1422,7 +1422,7 @@ describe('FileViewer equal versions', () => {
     ))
 
     await waitFor(() => expect(screen.getByText('The two versions have the same text.')).toBeInTheDocument())
-    expect(screen.queryByText('Loading...')).not.toBeInTheDocument()
+    expect(screen.queryByText('Loading…')).not.toBeInTheDocument()
   })
 
   it('states that two cut versions have the same text up to where the viewer stops reading', async () => {

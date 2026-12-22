@@ -28,7 +28,7 @@ import { DEFAULT_TERMINAL_COLS, DEFAULT_TERMINAL_ROWS } from '~/lib/terminal'
 import { draftTabLabel } from '~/stores/draftTabs.store'
 import { canParentTab } from '~/stores/tab.types'
 import { emitSetTabPresentation } from '~/stores/tabOps'
-import { encodeArtifactViewMode, encodeDisplayMode, encodeFileViewMode } from '~/stores/tabPresentation'
+import { encodeArtifactViewMode, encodeDisplayMode, encodeFileDiffBase, encodeFileViewMode } from '~/stores/tabPresentation'
 import { openSubagentTab } from './openSubagentTab'
 import { focusTile } from './tileLifecycle'
 import { normalizedFilePath, patchCommittedArtifactMetadata } from './usePayloadTabOpen'
@@ -493,7 +493,9 @@ export function useClosedTabReopen(opts: UseClosedTabReopenOpts) {
               }
             : {}),
           ...(item.fileDiffBase !== undefined
-            ? { fileDiffBase: item.fileDiffBase }
+            ? {
+                fileDiffBase: encodeFileDiffBase(item.fileDiffBase),
+              }
             : {}),
           ...(item.displayMode !== undefined
             ? {

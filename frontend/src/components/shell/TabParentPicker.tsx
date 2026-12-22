@@ -282,7 +282,7 @@ export const TabParentPicker: Component<{
                 type="button"
                 aria-label={props.draft.parent()
                   ? `Parent tab, ${tabDisplayLabel(props.draft.parent()!)}`
-                  : 'Choose parent tab'}
+                  : 'Choose Parent Tab'}
                 {...trigger}
                 class={fullWidthFieldTrigger}
                 disabled={props.disabled ?? false}

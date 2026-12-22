@@ -1,6 +1,6 @@
 ---
 title: "Fix Agent and Terminal Problems"
-description: "Fix an agent that is missing, does not start, or does not answer, a terminal that ended, a missing shell, and the \"no hub selected\" error in a tab."
+description: "Fix an agent that is missing, does not start, or does not answer, a terminal that ended, a missing shell, and the \"no Hub selected\" error in a tab."
 type: docs
 weight: 2
 ---
@@ -20,7 +20,7 @@ LeapMux lists an agent only when the login shell of the machine finds the comman
 1. In the launcher, look at the first button above the message box. It must show the machine where you installed the agent.
 2. Open a terminal tab on that machine, and run the command of the agent, for example `claude --version`.
 3. If the shell does not find the command, install the agent there. If the agent is installed, add its directory to `PATH` in your shell profile, such as `~/.zshrc` or `~/.bashrc`.
-4. In the launcher, open the menu for the agent and the model, and click **Refresh available providers**.
+4. In the launcher, open the menu for the agent and the model, and click **Refresh Available Agents**.
 
 The menu now lists the agent. `leapmux agent providers` prints the same list.
 
@@ -76,7 +76,8 @@ LeapMux starts each agent through your login shell. The agent therefore gets the
 Look above the composer. It shows one of these reasons:
 
 - **An approval prompt or a question is open.** The agent waits for your answer. The next message goes out after the turn ends.
-- **Queue paused because you interrupted the agent.** LeapMux pauses the queue after each interrupt. Click **Resume** to send the messages that wait. This line also appears when LeapMux restarted during a turn, although you interrupted nothing. The agent does not repeat that turn, so send a message such as "Continue where you stopped".
+- **Queue paused because the agent was interrupted.** You or another agent interrupted it, and LeapMux pauses the queue after each interrupt. Click **Resume** to send the messages that wait.
+- **Queue paused because LeapMux restarted while the agent worked.** The agent does not repeat the turn that the restart ended. Click **Resume**, and send a message such as "Continue where you stopped".
 - **Queue paused because the agent stopped.** Read the error in the chat, restart the agent, and click **Resume**.
 - **Queue paused because an input may not have reached the agent.** Read the last messages of the chat before you click **Retry**, because a retry can send the message twice.
 
@@ -109,12 +110,12 @@ LeapMux looks for `sh`, `bash`, `zsh`, `fish`, `nu`, `elvish`, `pwsh`, and `powe
 - **Another shell:** Set `LEAPMUX_DEFAULT_SHELL` to the name or the path of the shell in the environment of the process that runs LeapMux.
 - **Your own list:** Set `LEAPMUX_SHELLS` in the same environment. LeapMux then offers the shells of this list and your default shell. Separate the entries as in `PATH`.
 
-## `leapmux` says "no hub selected"
+## `leapmux` says "no Hub selected"
 
 The command prints this error:
 
 ```text
-error: not_logged_in: no hub selected
+error: not_logged_in: no Hub selected
 ```
 
 **In a tab of LeapMux**, the command gets its connection from two variables, `LEAPMUX_CONTROL_SOCK` and `LEAPMUX_CONTROL_TOKEN`. The error means that they are missing.

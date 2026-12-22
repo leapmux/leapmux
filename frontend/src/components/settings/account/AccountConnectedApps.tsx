@@ -315,7 +315,7 @@ export const AccountConnectedApps: Component = () => {
                           {token.installationName || 'Unnamed installation'}
                           <Show when={administersHub(token)}>
                             {' '}
-                            <span class="badge" data-variant="warning">hub administration</span>
+                            <span class="badge" data-variant="warning">Hub administration</span>
                           </Show>
                           {/*
                             This list deliberately does NOT render

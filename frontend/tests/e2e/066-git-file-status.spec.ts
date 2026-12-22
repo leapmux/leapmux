@@ -399,7 +399,7 @@ test.describe('Git File Status', () => {
     expect(boxesOverlap(toolbarBox!, saveBox!)).toBe(false)
     expect(boxesOverlap(toolbarBox!, actionsBox!)).toBe(false)
 
-    // Clicking Split must succeed without Save as artifact intercepting pointer events,
+    // Clicking Split must succeed without Save as Artifact intercepting pointer events,
     // and activate the Split mode button.
     const splitButton = toolbar.locator('[data-testid="diff-mode-split"]')
     await splitButton.click({ timeout: 5_000 })
@@ -769,7 +769,7 @@ test.describe('git diff layout switch', () => {
       '--view-mode',
       'unified_diff',
       '--diff-base',
-      'head-vs-working',
+      'head_vs_working',
     ]) as { id: string }
     const tab = tabById(page, id)
     await tab.click()
@@ -843,7 +843,7 @@ test.describe('git diff layout switch', () => {
         ? ['--diff-base', base]
         : []),
     ])
-    await mode('unified_diff', 'head-vs-staged')
+    await mode('unified_diff', 'head_vs_staged')
     await expect(shown('index')).toBeVisible()
     await checkComparison('Unified', 'Staged', 'original', 'index')
     await settleFrames(page)
@@ -854,7 +854,7 @@ test.describe('git diff layout switch', () => {
     await expect(shown('index')).toHaveCount(0)
     await checkComparison('Unified', 'Staged', 'original', 'second')
     await check(0)
-    await mode('split_diff', 'head-vs-staged')
+    await mode('split_diff', 'head_vs_staged')
     await checkComparison('Split', 'Staged', 'original', 'second')
     await settleFrames(page)
     await scrollViewer(page, 1200)
@@ -886,7 +886,7 @@ test.describe('git diff layout switch', () => {
     await mode('staged')
     stage('fourth')
     await expect(shown('fourth')).toBeVisible()
-    await mode('unified_diff', 'head-vs-working')
+    await mode('unified_diff', 'head_vs_working')
     await expect(shown('disk')).toBeVisible()
     writeFileSync(path, numberedLines('third'))
     await expect(content.getByTestId('equal-versions-notice')).toBeVisible()
@@ -900,7 +900,7 @@ test.describe('git diff layout switch', () => {
     await expect(shown('fourth')).toBeVisible()
     await mode('head')
     await expect(shown('third')).toBeVisible()
-    await mode('unified_diff', 'head-vs-working')
+    await mode('unified_diff', 'head_vs_working')
     await expect(content.locator('[data-file-diff]')).toBeVisible()
     mkdirSync(join(dir, 'nested'))
     writeFileSync(path, numberedLines('recreated'))

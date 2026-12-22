@@ -548,7 +548,7 @@ func TestDoctor_PostAuthChecksGetFreshDeadlinesAndRunConcurrently(t *testing.T) 
 		names = append(names, raw.(map[string]any)["name"].(string))
 	}
 	assert.Equal(t, []string{"devtools_leapmux", "devtools_lmx", "local-daemons", "openssh", "connection", "auth", "admin-network", "hub", "worker-pins", "workers"}, names)
-	assert.Equal(t, "0 pinned workers", doctorCheckByName(t, data, "worker-pins")["detail"])
+	assert.Equal(t, "0 pinned Workers", doctorCheckByName(t, data, "worker-pins")["detail"])
 
 	mu.Lock()
 	defer mu.Unlock()
@@ -572,7 +572,7 @@ func TestDoctor_InsideTabReportsDirectHubAuth(t *testing.T) {
 		assert.Equal(t, true, data["healthy"])
 		chk := doctorCheckByName(t, data, "direct_hub_auth")
 		assert.Equal(t, "info", chk["status"])
-		assert.Contains(t, chk["detail"], "no direct hub configured")
+		assert.Contains(t, chk["detail"], "no direct Hub configured")
 	})
 
 	t.Run("stored credential for configured default hub reports ok", func(t *testing.T) {
@@ -705,7 +705,7 @@ func TestDoctor_InsideTabReportsDirectHubAuth(t *testing.T) {
 		assert.Contains(t, chk["fix"], "leapmux auth login --hub "+hubURL)
 	})
 
-	t.Run("local IPC hub without stored credentials reports ok", func(t *testing.T) {
+	t.Run("local IPC Hub without stored credentials reports ok", func(t *testing.T) {
 		isolateCLIEnv(t)
 		const localHub = "unix:/tmp/leapmux-local-hub.sock"
 		require.NoError(t, control.SetDefaultHub(localHub))
@@ -983,5 +983,5 @@ func TestDoctorRenderText_SshWorkerUpdateHint(t *testing.T) {
 	require.NoError(t, report.RenderText(&out))
 	assert.Contains(t, out.String(), `run "leapmux ssh update devbox" to update and restart this SSH Worker`)
 	assert.Contains(t, out.String(), `run "leapmux ssh update 'GPU Box'" to update and restart this SSH Worker`)
-	assert.Contains(t, out.String(), `upgrade worker or CLI so versions match`)
+	assert.Contains(t, out.String(), `upgrade Worker or CLI so versions match`)
 }

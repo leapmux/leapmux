@@ -76,7 +76,7 @@ interface ConfirmButtonProps extends Omit<JSX.ButtonHTMLAttributes<HTMLButtonEle
  * The UNION is what stops `confirmTooltip` appearing on its own. That
  * combination leaves an icon-only button unnamed while it rests, and it gains a
  * name only on the first click. A resting fallback to `confirmTooltip` is no
- * answer either, because "Confirm delete?" is the WRONG name for a button that
+ * answer either, because "Confirm Delete?" is the WRONG name for a button that
  * has not armed yet -- so the type refuses the pair rather than picking between
  * two bad values at runtime.
  *

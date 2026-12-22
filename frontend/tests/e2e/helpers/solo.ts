@@ -44,8 +44,8 @@ export const soloServerFixtures: Fixtures<SoloServerFixtures> = {
 
 /** Fill both password fields of the setup form under `scope` with {@link SOLO_PASSWORD}. */
 export async function fillSoloPasswordSetup(scope: Page | Locator): Promise<void> {
-  await scope.getByLabel('New Password').fill(SOLO_PASSWORD)
-  await scope.getByLabel('Confirm Password').fill(SOLO_PASSWORD)
+  await scope.getByLabel('New password').fill(SOLO_PASSWORD)
+  await scope.getByLabel('Confirm password').fill(SOLO_PASSWORD)
 }
 
 /**

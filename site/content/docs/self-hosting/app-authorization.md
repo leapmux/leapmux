@@ -16,13 +16,13 @@ This page shows an administrator how to register an app for everybody on the Hub
 | Registration | Who can create it | Who can see and allow the app |
 | --- | --- | --- |
 | Private | Everybody, in **Preferences → Apps** | Only the person who registered it |
-| Hub-wide | Administrators, in **Preferences → Administration → Hub-wide Apps** | Everybody on the Hub |
+| Hub-wide | Administrators, in **Preferences → Administration → Hub-Wide Apps** | Everybody on the Hub |
 
 To another person, a private app does not exist. The Hub does not list it, and a link to it shows the same message as an unknown app.
 
 ## Register an app for everybody
 
-1. Open **Preferences → Administration → Hub-wide Apps**, and click **Register a Hub-Wide App**.
+1. Open **Preferences → Administration → Hub-Wide Apps**, and click **Register a Hub-Wide App**.
 2. Enter the name that people see when the app asks for access.
 3. Enter the redirect addresses, one on each line. The Hub sends people back only to these addresses. [OAuth API](/docs/reference/oauth-api/#redirect-addresses) has the rules.
 4. Choose the type. **Public** is for a program that people install. **Confidential** is for a server that can keep a secret.

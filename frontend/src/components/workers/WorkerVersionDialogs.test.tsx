@@ -97,7 +97,7 @@ describe('WorkerVersionMismatchDialog', () => {
     ))
     const dialog = screen.getByTestId('worker-version-mismatch-dialog')
     expect(await screen.findByRole('button', { name: 'Refresh & Restart…' })).toBeVisible()
-    expect(screen.getByRole('heading', { name: 'Newer than hub' })).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Newer than Hub' })).toBeVisible()
     expect(dialog).not.toHaveTextContent('Bring the gateway online')
     expect(screen.queryByTestId('version-mismatch-restart-cmd')).not.toBeInTheDocument()
     screen.getByTestId('review-ssh-refresh').click()
@@ -116,7 +116,7 @@ describe('WorkerVersionMismatchDialog', () => {
         onClose={vi.fn()}
       />
     ))
-    await screen.findByText(/has not advertised a refresh action/)
+    await screen.findByText(/cannot update this Worker from here/)
     expect(screen.queryByTestId('review-ssh-refresh')).toBeNull()
     expect(screen.getByTestId('version-mismatch-restart-cmd')).toHaveTextContent('leapmux ssh update devbox')
   })

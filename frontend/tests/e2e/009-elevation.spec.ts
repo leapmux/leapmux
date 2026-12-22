@@ -16,7 +16,7 @@
 import type { Locator } from '@playwright/test'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
-import { dropElevationViaAPI, elevateSessionViaAPI, listMyAPITokensViaAPI, signUpViaAPI } from './helpers/api'
+import { dropElevationViaAPI, elevateSessionViaAPI, hubRequest, listMyAPITokensViaAPI, loginViaAPI, signUpViaAPI } from './helpers/api'
 import { openPreferencesAs } from './helpers/preferences'
 import { answerElevationPrompt, elevationPrompt, openAccountSettings, openAppAs } from './helpers/ui'
 
@@ -36,8 +36,8 @@ async function freshAccount(hubUrl: string, prefix: string): Promise<string> {
 
 /** Ask the Account panel `prefs` to change the password to `password`. The caller asserts the outcome. */
 async function changePassword(prefs: Locator, password: string): Promise<void> {
-  await prefs.getByLabel('New Password').fill(password)
-  await prefs.getByLabel('Confirm Password').fill(password)
+  await prefs.getByLabel('New password').fill(password)
+  await prefs.getByLabel('Confirm password').fill(password)
   await prefs.getByRole('button', { name: 'Change Password' }).click()
 }
 
@@ -93,6 +93,38 @@ test.describe('session elevation', () => {
     await expect(elevationPrompt(page)).toHaveCount(0)
   })
 
+  // The owner of a lost laptop signs it out from another device. This only
+  // reduces access, so it asks for no factor either, and it must end the other
+  // session on the hub and not only its row on this page.
+  test('signs out another session without a prompt', async ({ page, leapmuxServer }) => {
+    const username = `elev-sessions-${Date.now()}`
+    const cookie = await signUpViaAPI(leapmuxServer.hubUrl, username, PASSWORD, 'Sessions User', `${username}@test.local`)
+    await dropElevationViaAPI(leapmuxServer.hubUrl, cookie)
+    const laptop = await loginViaAPI(leapmuxServer.hubUrl, username, PASSWORD)
+    const answers = async (session: string) =>
+      (await hubRequest(leapmuxServer.hubUrl, 'AuthService/GetCurrentUser', {}, { cookie: session })).status
+    expect(await answers(laptop)).toBe(200)
+
+    const prefs = await openPreferencesAs(page, cookie, 'account')
+    // The row mounts its editor when it comes into view.
+    await prefs.locator('[data-setting-id="account.sessions"]').scrollIntoViewIfNeeded()
+    const rows = prefs.getByTestId('account-sessions').locator('[data-testid^="account-session-"]')
+    await expect(rows).toHaveCount(2)
+    await expect(rows.first()).toContainText('This session')
+    await expect(rows.first().getByRole('button')).toHaveCount(0)
+
+    await rows.nth(1).getByRole('button', { name: 'Sign Out' }).click()
+    const dialog = page.getByRole('dialog', { name: 'Sign out this session?' })
+    await dialog.getByRole('button', { name: 'Sign Out' }).click()
+    await dialog.getByRole('button', { name: 'Confirm?' }).click()
+
+    await expect(dialog).toHaveCount(0)
+    await expect(rows).toHaveCount(1)
+    await expect(elevationPrompt(page)).toHaveCount(0)
+    expect(await answers(laptop)).toBe(401)
+    expect(await answers(cookie)).toBe(200)
+  })
+
   // The window is ONE window across every sensitive action, not one per
   // action type. Two different kinds of change, one immediately after the
   // other, is the case that proves it: a per-action secret would ask twice.
@@ -102,7 +134,7 @@ test.describe('session elevation', () => {
     await expect(page).toHaveURL(APP_HOME_URL_RE)
 
     const prefs = await openAccountSettings(page)
-    await prefs.getByLabel('New Email').fill('moved@test.local')
+    await prefs.getByLabel('New email').fill('moved@test.local')
     await prefs.getByRole('button', { name: 'Change Email' }).click()
 
     // Moving the account email requires elevation: it receives the account-recovery

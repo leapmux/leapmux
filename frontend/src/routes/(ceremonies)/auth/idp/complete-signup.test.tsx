@@ -120,10 +120,10 @@ describe('signup completion page (OAuthCompleteSignupPage)', () => {
     renderPage()
 
     await vi.waitFor(() => {
-      expect(screen.getByLabelText('Display Name')).toBeInTheDocument()
+      expect(screen.getByLabelText('Display name')).toBeInTheDocument()
     })
 
-    const displayNameInput = screen.getByLabelText('Display Name') as HTMLInputElement
+    const displayNameInput = screen.getByLabelText('Display name') as HTMLInputElement
     const emailInput = screen.getByLabelText('Email') as HTMLInputElement
     const usernameInput = screen.getByLabelText('Username') as HTMLInputElement
 

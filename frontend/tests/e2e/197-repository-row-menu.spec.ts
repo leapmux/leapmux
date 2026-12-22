@@ -23,7 +23,7 @@ import { createGitRepo, createWorkspaceWithWorktreeViaAPI } from './helpers/work
  * In the unified flat-place sidebar tree, every git checkout is a Depth-1
  * `CheckoutPlaceRow` carrying both branch mutations and the shared Repository
  * block (`Copy repository URL`, `Copy repository path`, and local-only items
- * hidden in browser sessions). Workspace-wide `Collapse all groups` /
+ * hidden in browser sessions). Workspace-wide `Collapse All groups` /
  * `Expand all groups` live on `WorkspaceContextMenu`.
  */
 
@@ -75,7 +75,7 @@ test.describe('checkout row repository menu and workspace group collapse', () =>
 
     // Local-only, and no Worker is local in a browser session.
     await expect(branchMenuItem(checkoutRow, 'Reveal in File Manager')).toHaveCount(0)
-    await expect(branchMenuItem(checkoutRow, 'Open in…')).toHaveCount(0)
+    await expect(branchMenuItem(checkoutRow, 'Open In…')).toHaveCount(0)
 
     // Close it, so the right-click below opens rather than dismisses.
     await page.keyboard.press('Escape')
@@ -91,7 +91,7 @@ test.describe('checkout row repository menu and workspace group collapse', () =>
     await expect(branchMenuItem(checkoutRow, 'Copy Repository Path')).toBeVisible()
   })
 
-  test('folds every place row via Collapse all groups and then disables itself', async ({
+  test('folds every place row via Collapse All groups and then disables itself', async ({
     page,
     leapmuxServer,
   }) => {

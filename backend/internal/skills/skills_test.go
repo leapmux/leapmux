@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/util/atomicfile"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -108,7 +109,7 @@ func verifyDirectoryMatchesCatalog(repoSkillsDir string) error {
 func TestBundledSkills_MatchRepoRoot(t *testing.T) {
 	// Ensure repo-root skills/ (used by `npx skills add leapmux/leapmux` and
 	// Hugo site) stays byte-for-byte identical to the generated embedded catalog.
-	repoSkills := filepath.Join("..", "..", "..", "skills")
+	repoSkills := testutil.RepoPath(t, "skills")
 	require.NoError(t, verifyDirectoryMatchesCatalog(repoSkills))
 
 	cat := Catalog()
@@ -259,6 +260,10 @@ func TestBundledSkills_ContractAndMetadata(t *testing.T) {
 
 		for _, match := range skillRelativeRefLink.FindAllString(s.Content(), -1) {
 			assert.True(t, fileSet[match], "skill %s refers to missing file %q", s.Name, match)
+		}
+		// An agent finds a reference only through its SKILL.md.
+		for _, name := range s.References {
+			assert.Contains(t, s.Content(), "references/"+name+".md", "skill %s has a reference that SKILL.md does not link", s.Name)
 		}
 	}
 }
@@ -1203,6 +1208,36 @@ func TestParseFrontmatter_BOMAndEOFAndUnknownFields(t *testing.T) {
 
 	_, err = parseFrontmatter([]byte("---\nname: demo\ndescription: hello\nunknown-key: nope\n---\n"))
 	require.Error(t, err, "unknown frontmatter field must be rejected")
+}
+
+// Body cuts at the first closing "---" line only, so a rule in the text stays.
+func TestSkillBody_DropsOnlyTheFrontMatter(t *testing.T) {
+	t.Parallel()
+
+	const header = "---\nname: demo\ndescription: hello\n---\n"
+	for _, tc := range []struct {
+		name, content, want string
+	}{
+		{name: "LF", content: header + "\n# Demo\n\nText.\n", want: "# Demo\n\nText.\n"},
+		{name: "CRLF", content: strings.ReplaceAll(header+"\n\n# Demo\n\nText.\n", "\n", "\r\n"), want: "# Demo\n\nText.\n"},
+		{name: "byte order mark", content: "\xef\xbb\xbf" + header + "# Demo\n", want: "# Demo\n"},
+		{name: "rule in the text", content: header + "\n# Demo\n\n---\n\nText.\n", want: "# Demo\n\n---\n\nText.\n"},
+		{name: "rule at the start of the text", content: header + "\n---\n\nText.\n", want: "---\n\nText.\n"},
+		{name: "indented code at the start of the text", content: header + "\n    code\n", want: "    code\n"},
+		{name: "no text", content: strings.TrimSuffix(header, "\n"), want: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			s := Skill{Files: []SkillFile{{RelPath: "SKILL.md", Content: tc.content}}}
+			assert.Equal(t, tc.want, s.Body())
+		})
+	}
+
+	for _, s := range Catalog() {
+		body := s.Body()
+		assert.True(t, strings.HasPrefix(body, "# "), "the text of skill %s starts with its title", s.Name)
+		assert.True(t, strings.HasSuffix(strings.ReplaceAll(s.Content(), "\r\n", "\n"), body), "the text of skill %s is the end of its SKILL.md", s.Name)
+	}
 }
 
 func TestApplyWorkerStateUpdate_PureUninstallAndCanonicalNamesAndPrevalidation(t *testing.T) {

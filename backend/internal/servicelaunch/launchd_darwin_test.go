@@ -4,10 +4,12 @@ package servicelaunch
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -469,71 +471,86 @@ func definitionPathOf(t *testing.T, m interface {
 
 func TestPreparedLaunchdStart(t *testing.T) {
 	t.Parallel()
-	for _, scenario := range []string{"boot", "login", "repair", "to login", "to boot"} {
-		t.Run(scenario, func(t *testing.T) {
-			t.Parallel()
-			m := newStubbedLaunchd()
-			spec := LaunchSpec(testSpec())
-			spec.DataDirectory = t.TempDir()
-			if scenario != "login" && scenario != "to login" {
-				spec.Startup = lifecycle.StartupBoot
-			}
-			spec = localUnixLaunchPaths(t, spec)
-			old := spec
-			if scenario == "to login" {
-				old.Startup = lifecycle.StartupBoot
-			}
-			if scenario == "to boot" {
-				old.Startup = lifecycle.StartupLogin
-			}
-			configure := scenario == "repair" || old.Startup != spec.Startup
-			var checks, runs [][]string
-			prompts := 0
-			m.sudo = func(_ context.Context, args []string) ([]byte, error) {
-				if args[0] == "-v" {
-					prompts++
+	for _, passwordFree := range []bool{false, true} {
+		for _, scenario := range []string{"boot", "login", "repair", "to login", "to boot"} {
+			t.Run(fmt.Sprintf("%s/password-free=%t", scenario, passwordFree), func(t *testing.T) {
+				t.Parallel()
+				m := newStubbedLaunchd()
+				spec := LaunchSpec(testSpec())
+				spec.DataDirectory = t.TempDir()
+				if scenario != "login" && scenario != "to login" {
+					spec.Startup = lifecycle.StartupBoot
+				}
+				spec = localUnixLaunchPaths(t, spec)
+				old := spec
+				if scenario == "to login" {
+					old.Startup = lifecycle.StartupBoot
+				}
+				if scenario == "to boot" {
+					old.Startup = lifecycle.StartupLogin
+				}
+				configure := scenario == "repair" || old.Startup != spec.Startup
+				var checks, runs [][]string
+				prompts, probes := 0, 0
+				m.sudo = func(_ context.Context, args []string) ([]byte, error) {
+					if args[0] == "-v" {
+						prompts++
+						return nil, nil
+					}
+					require.Equal(t, "-n", args[0])
+					if slices.Equal(args, passwordFreeProbe) {
+						probes++
+						if passwordFree {
+							return nil, nil
+						}
+						return []byte("sudo: a password is required"), errors.New("exit status 1")
+					}
+					if args[1] == "-l" {
+						require.Equal(t, "--", args[2])
+						checks = append(checks, args[3:])
+					} else {
+						require.Equal(t, "--", args[1])
+						runs = append(runs, args[2:])
+					}
 					return nil, nil
 				}
-				require.Equal(t, "-n", args[0])
-				if args[1] == "-l" {
-					require.Equal(t, "--", args[2])
-					checks = append(checks, args[3:])
-				} else {
-					require.Equal(t, "--", args[1])
-					runs = append(runs, args[2:])
+				path, err := m.definitionPath(spec)
+				require.NoError(t, err)
+				m.files[path] = m.definitionPlist(spec)
+				run := m.runLaunchctl
+				m.runLaunchctl = func(ctx context.Context, args []string, elevated bool) ([]byte, error) {
+					require.False(t, elevated)
+					if args[0] == "print" && args[1] == launchdDomain(spec) {
+						return nil, nil
+					}
+					return run(ctx, args, elevated)
 				}
-				return nil, nil
-			}
-			path, err := m.definitionPath(spec)
-			require.NoError(t, err)
-			m.files[path] = m.definitionPlist(spec)
-			run := m.runLaunchctl
-			m.runLaunchctl = func(ctx context.Context, args []string, elevated bool) ([]byte, error) {
-				require.False(t, elevated)
-				if args[0] == "print" && args[1] == launchdDomain(spec) {
-					return nil, nil
-				}
-				return run(ctx, args, elevated)
-			}
-			prepared, err := m.PrepareStart(t.Context(), StartPreparation{Previous: &old, Desired: spec, Configure: configure, Running: true})
-			require.NoError(t, err)
-			defer func() { require.NoError(t, prepared.Close()) }()
-			assert.Empty(t, runs)
-			if old.Startup != spec.Startup {
-				require.NoError(t, prepared.Remove(t.Context(), old))
-			}
-			if configure {
-				require.NoError(t, prepared.Install(t.Context(), spec))
-			}
-			require.NoError(t, prepared.Start(t.Context(), spec))
-			assert.Equal(t, checks, runs)
-			if scenario == "login" {
-				assert.Zero(t, prompts)
+				prepared, err := m.PrepareStart(t.Context(), StartPreparation{Previous: &old, Desired: spec, Configure: configure, Running: true})
+				require.NoError(t, err)
+				defer func() { require.NoError(t, prepared.Close()) }()
 				assert.Empty(t, runs)
-			} else {
-				assert.Equal(t, 1, prompts)
-				assert.NotEmpty(t, runs)
-			}
-		})
+				if old.Startup != spec.Startup {
+					require.NoError(t, prepared.Remove(t.Context(), old))
+				}
+				if configure {
+					require.NoError(t, prepared.Install(t.Context(), spec))
+				}
+				require.NoError(t, prepared.Start(t.Context(), spec))
+				assert.Equal(t, checks, runs)
+				if scenario == "login" {
+					assert.Zero(t, probes, "login startup needs no sudo")
+					assert.Zero(t, prompts)
+					assert.Empty(t, runs)
+				} else {
+					assert.Equal(t, 1, probes)
+					if passwordFree {
+						assert.Zero(t, prompts, "sudo needs no password, so nothing asks for one")
+					} else {
+						assert.Equal(t, 1, prompts)
+					}
+					assert.NotEmpty(t, runs)
+				}
+			})
+		}
 	}
 }

@@ -558,6 +558,33 @@ func TestAdminWorkerService_DeregisterOfABundledWorker(t *testing.T) {
 	})
 }
 
+// The status of a Worker is its REGISTRATION, so an offline Worker is "active"
+// too. The two reads therefore report the connection beside it, and both from
+// the registry: the stored row says nothing about it.
+func TestAdminWorkerService_ReportsWhichWorkersAreOnline(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	env := setupAdminWorkerTest(t)
+	ids := seedWorkersForOwner(t, env.st, userid.MustNew(env.userID), 2)
+	connected, offline := ids[0], ids[1]
+	env.presence.online[connected] = true
+
+	list, err := env.client.ListWorkers(authedReq(ctx, &leapmuxv1.AdminWorkerServiceListWorkersRequest{}, env.token))
+	require.NoError(t, err)
+	online := map[string]bool{}
+	for _, worker := range list.GetWorkers() {
+		assert.Equal(t, leapmuxv1.WorkerStatus_WORKER_STATUS_ACTIVE, worker.GetStatus())
+		online[worker.GetId()] = worker.GetOnline()
+	}
+	assert.Equal(t, map[string]bool{connected: true, offline: false}, online)
+
+	for workerID, want := range online {
+		got, err := env.client.GetWorker(authedReq(ctx, &leapmuxv1.AdminWorkerServiceGetWorkerRequest{Id: workerID}, env.token))
+		require.NoError(t, err)
+		assert.Equal(t, want, got.GetWorker().GetOnline(), "the two reads must agree")
+	}
+}
+
 // The bundled-Worker guard asks the registry whether a Worker is connected. A
 // missing registry must fail at construction: read as "every Worker is offline",
 // it would silently let an administrator stop a running bundled Worker.

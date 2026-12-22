@@ -453,7 +453,7 @@ function ChatOutlineContent(props: ChatOutlineContentProps) {
           <IconButton
             icon={X}
             size={props.sheet ? 'md' : 'sm'}
-            title="Close outline"
+            title="Close Outline"
             data-testid="chat-outline-close"
             onClick={() => props.onClose()}
           />
@@ -553,8 +553,8 @@ function ChatOutlineContent(props: ChatOutlineContentProps) {
                           data-testid="chat-outline-episode-toggle"
                           aria-expanded={epItem()?.row.expanded ?? false}
                           aria-label={epItem()?.row.expanded
-                            ? 'Collapse episode'
-                            : 'Expand episode'}
+                            ? 'Collapse Episode'
+                            : 'Expand Episode'}
                           disabled={(epItem()?.row.episode.entries.length ?? 0) === 0}
                           onClick={() => {
                             const firstSeq = epItem()?.row.episode.firstSeq

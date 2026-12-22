@@ -808,7 +808,7 @@ export const workspaceTip = style({
   },
 })
 
-/** Quiet single-row utility bar anchored at the bottom of the New tab view. */
+/** Quiet single-row utility bar anchored at the bottom of the New Tab view. */
 export const footer = style({
   width: '100%',
   minWidth: 0,

@@ -139,17 +139,19 @@ Then reload the open browser windows. In the **Workers** section, a mark shows e
 
 ### When the program has a new path
 
-The service remembers the full path of the program. A restart still uses that path, so it fails, or it starts the old version. This happens in two cases:
+The service remembers the full path of the program. With the install script and with Homebrew, this path stays the same, and a restart is enough. The path changes when you extract the new version into another directory.
 
-- You use Homebrew on Linux, because each version has its own directory.
-- You extracted the new version into another directory.
+`start`, `restart`, and `leapmux up` compare the saved program with the one that you run:
 
-Run these commands instead of `restart`. `enable` saves the new path:
+- **The saved program does not exist any more:** LeapMux says so, shows the changed service, and asks. Type `y`. The service then runs the program that you used for this command. A start at login or at boot cannot make this change, so run `restart` directly after the upgrade.
+- **The saved program still exists:** The service keeps it, so that a test version never takes over your service. LeapMux prints both paths, and the command that switches.
+
+To switch, stop the service, and run `enable` and `start` with the new program. For example, with the new version in `/opt/leapmux-new`:
 
 ```bash
 leapmux daemon hub stop
-leapmux daemon hub enable
-leapmux daemon hub start
+/opt/leapmux-new/leapmux daemon hub enable
+/opt/leapmux-new/leapmux daemon hub start
 ```
 
 ### Other machines

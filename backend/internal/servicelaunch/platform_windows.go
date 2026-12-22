@@ -11,6 +11,8 @@ import (
 // windowsAdapter dispatches between the task (login) and service
 // (boot) adapters by the specification's startup kind.
 type windowsAdapter struct {
+	anyLoginStartup
+
 	task    *windowsTaskManager
 	service *windowsServiceManager
 }

@@ -73,9 +73,10 @@ message CloseTabRequest {
   // Empty: the Worker reports no outcome.
   string close_id = 4;
   // REMOVE only: authorize `git worktree remove --force` when the checkout
-  // has forceable warnings (dirty files, initialized submodules, nested Git
-  // checkouts, or uninspected filters). Rejected unless worktree_action is
-  // REMOVE. Never overrides hard blocks such as `git worktree lock`.
+  // has forceable warnings (dirty files, commits that the deletion loses,
+  // initialized submodules, nested Git checkouts, or uninspected filters).
+  // Rejected unless worktree_action is REMOVE. Never overrides hard blocks
+  // such as `git worktree lock`.
   bool force_worktree_removal = 5;
   // REMOVE + force_worktree_removal only: force-removal reasons from the
   // InspectLastTabCloseResponse that the user reviewed. The Worker refuses
@@ -132,6 +133,10 @@ message TabCloseOutcome {
   // Set when worktree_removal is REMOVED and the Worker knew the branch that
   // the worktree had checked out.
   WorktreeBranchCleanup branch_cleanup = 8;
+  // Set when worktree_removal is REMOVED and the worktree had a detached HEAD:
+  // the full commit ID that HEAD pointed at. The command
+  // `git branch <name> <detached_head_commit>` keeps its commits.
+  string detached_head_commit = 9;
 }
 
 enum TabTeardownState {

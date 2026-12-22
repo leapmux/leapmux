@@ -186,7 +186,7 @@ describe('GoalActionsMenu', () => {
     const { getByRole } = render(() => (
       <GoalActionsMenu goal={surface()} />
     ))
-    expect(getByRole('button', { name: 'Goal actions' })).not.toBeNull()
+    expect(getByRole('button', { name: 'Goal Actions' })).not.toBeNull()
   })
 })
 

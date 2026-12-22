@@ -21,7 +21,7 @@ LeapMux has no stable release yet. A new version can change the calls on this pa
 
 1. In LeapMux, open **Preferences → Apps**, and click **Register an App**.
 2. Enter a name, such as `My first app`.
-3. In the field for redirect addresses, enter `http://127.0.0.1/callback`.
+3. In the field for redirect addresses, enter `http://127.0.0.1/callback`. Leave out the port: for `127.0.0.1` and `localhost`, LeapMux accepts every port, so your app can use a free one each time it starts. For every other host, the address must match exactly, with its port.
 4. Keep the type **Public**, and select the permissions `workspace:read` and `worker:read`.
 5. Click **Register**, and confirm your identity if LeapMux asks for it.
 
@@ -108,7 +108,7 @@ The Hub answers only the calls that it can handle itself. Agents, terminals, and
 | `worker:admin` | Registration keys, and the removal of a Worker | A new name, a restart, and machines over SSH |
 | `agent:*`, `artifact:*`, `browser:*`, `file:*`, `terminal:*` | Close a tab of this type, together with `workspace:write` and `worker:read` | Everything else |
 | `git:*`, `tunnel:open`, `worker:exec`, `worker:setup` | Nothing | Everything |
-| `admin:*` | Everything, except [five actions](/docs/security/authentication/#elevation-on-the-command-line) such as creating an account. The user must be an administrator, and most calls need [step-up](/docs/reference/oauth-api/#step-up). | |
+| `admin:*` | Everything, except [six actions](/docs/security/authentication/#elevation-on-the-command-line) such as creating an account. The user must be an administrator, and most calls need [step-up](/docs/reference/oauth-api/#step-up). | |
 
 LeapMux has no client library for the encrypted channel. For these calls, let your app start the [`leapmux` command](/docs/cli/cli-guide/) with the token of the person. Run this example in a shell outside LeapMux. The first line gives the app a folder for its own settings and its own sign-in:
 

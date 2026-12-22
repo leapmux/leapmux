@@ -47,7 +47,7 @@ func TestGrokWeeklyUsageLimit(t *testing.T) {
 			assert.False(t, retry.ResetAt.After(a.Clock().Now().Add(tc.delay)))
 			window := map[string]any{
 				"rate_limit_type": "seven_day", "status": "exceeded",
-				"label": "7-Day Rate Limit (estimated reset)", "resets_at": retry.ResetAt.Unix(),
+				"label": "7-day rate limit (estimated reset)", "resets_at": retry.ResetAt.Unix(),
 			}
 			assert.Equal(t, []any{map[string]any{
 				"mode": "replace", "values": map[string]any{"seven_day": window},

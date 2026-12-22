@@ -1,9 +1,10 @@
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
 import { create } from '@bufbuild/protobuf'
+import { Code } from '@connectrpc/connect'
 import { createRoot, createSignal } from 'solid-js'
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { workerTab, workerTerminal } from '~/api/workerRpc'
+import { workerFile, workerTab, workerTerminal } from '~/api/workerRpc'
 import { showWarnToast } from '~/components/common/Toast'
 import { useTerminalOperations } from '~/components/shell/useTerminalOperations'
 import { disposeTerminalInstance } from '~/components/terminal/TerminalView'
@@ -11,6 +12,7 @@ import { TabType, WorktreeAction } from '~/generated/proto/leapmux/v1/common_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { TabAttentionKind, TabAttentionStateSchema } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { handleTerminalBell } from '~/hooks/terminalEvents'
+import { ChannelError } from '~/lib/channelError'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
 import { deferred, flush, settle } from '~/test-support/async'
 import { addTestTab, installTestLayoutBridge } from '~/test-support/layoutBridge'
@@ -58,6 +60,11 @@ vi.mock('~/api/workerRpc', () => ({
   workerTab: {
     closeTab: vi.fn(),
   },
+  workerFile: {
+    statFile: vi.fn(async () => ({
+      info: { isDir: true },
+    })),
+  },
   // awaitTabCloseOutcome reads the identity signal of the open scope.
   channelManager: {
     captureOpenScope: () => ({
@@ -72,6 +79,7 @@ const openTerminalMock = workerTerminal.openTerminal as unknown as ReturnType<ty
 const closeTabMock = workerTab.closeTab as unknown as ReturnType<typeof vi.fn>
 const listAvailableShellsMock = workerTerminal.listAvailableShells as unknown as ReturnType<typeof vi.fn>
 const resizeTerminalMock = workerTerminal.resizeTerminal as unknown as ReturnType<typeof vi.fn>
+const statFileMock = workerFile.statFile as unknown as ReturnType<typeof vi.fn>
 const showWarnToastMock = showWarnToast as unknown as ReturnType<typeof vi.fn>
 
 /**
@@ -102,6 +110,7 @@ beforeEach(() => {
   sendInputMock.mockClear()
   restartTerminalMock.mockClear()
   openTerminalMock.mockClear()
+  statFileMock.mockClear()
   closeTabMock.mockClear()
   listAvailableShellsMock.mockClear()
   showWarnToastMock.mockClear()
@@ -369,7 +378,7 @@ describe('useTerminalOperations.handleopenterminal', () => {
     expect(view.all()).toHaveLength(0)
   })
 
-  it('opens configuration with the exact offline Worker directory and shell', async () => {
+  it('leaves the location of an offline active tab to the launcher and keeps the shell', async () => {
     const dialogOpen = vi.fn()
     const { ops } = setupForOpen({
       ctx: { workerId: 'offline', workingDir: '/saved/checkout' },
@@ -379,12 +388,46 @@ describe('useTerminalOperations.handleopenterminal', () => {
 
     await ops.handleOpenTerminalWithShell('fish')
 
-    expect(dialogOpen).toHaveBeenCalledExactlyOnceWith({
-      workerId: 'offline',
-      workingDir: '/saved/checkout',
-      shell: 'fish',
-    })
+    expect(dialogOpen).toHaveBeenCalledExactlyOnceWith({ shell: 'fish' })
     expect(openTerminalMock).not.toHaveBeenCalled()
+  })
+
+  it('opens configuration with the exact offline checkout that a menu gave, and the shell', async () => {
+    const dialogOpen = vi.fn()
+    const { ops } = setupForOpen({ dialogOpen, online: false })
+    const checkout = { workerId: 'offline', workingDir: '/saved/checkout' }
+
+    await ops.handleOpenTerminalWithShell('fish', checkout)
+
+    expect(dialogOpen).toHaveBeenCalledExactlyOnceWith({ ...checkout, shell: 'fish' })
+    expect(openTerminalMock).not.toHaveBeenCalled()
+  })
+
+  it('opens the launcher without an error and without a tab when the folder of the active tab is gone', async () => {
+    statFileMock.mockRejectedValueOnce(new ChannelError('rpc', 'file not found', { code: Code.NotFound }))
+    const dialogOpen = vi.fn()
+    const loadingFlips: boolean[] = []
+    const { ops, view } = setupForOpen({
+      ctx: { workerId: 'worker-1', workingDir: '/repo-worktrees/deleted' },
+      dialogOpen,
+      setNewShellLoading: v => loadingFlips.push(v),
+    })
+
+    await ops.handleOpenTerminalWithShell('fish')
+
+    expect(statFileMock).toHaveBeenCalledExactlyOnceWith('worker-1', { path: '/repo-worktrees/deleted' }, undefined)
+    expect(dialogOpen).toHaveBeenCalledExactlyOnceWith({ shell: 'fish' })
+    expect(openTerminalMock).not.toHaveBeenCalled()
+    expect(showWarnToastMock).not.toHaveBeenCalled()
+    expect(view.all()).toHaveLength(0)
+    expect(loadingFlips).toEqual([true, false])
+  })
+
+  it('does not check the folder that a menu gave', async () => {
+    const { ops } = setupForOpen()
+    await ops.handleOpenTerminalWithShell('fish', { workerId: 'worker-1', workingDir: '/repo' })
+    expect(statFileMock).not.toHaveBeenCalled()
+    expect(openTerminalMock).toHaveBeenCalledOnce()
   })
 
   it.each(['/saved/checkout', ''])('keeps the offline Worker, checkout "%s" and separate shell start directory', async (workingDir) => {
@@ -399,9 +442,7 @@ describe('useTerminalOperations.handleopenterminal', () => {
 
     expect(dialogOpen).toHaveBeenCalledExactlyOnceWith({
       workerId: 'offline',
-      ...(workingDir
-        ? { workingDir }
-        : {}),
+      workingDir,
       shellStartDir: '/saved/checkout/nested',
     })
     expect(openTerminalMock).not.toHaveBeenCalled()

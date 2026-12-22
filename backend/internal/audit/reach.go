@@ -35,7 +35,8 @@ const (
 	// reachAdminOnly: the procedure is an ADMIN one. The access interceptor
 	// admits it only for an account with IsAdmin (enforceAdmin denies every
 	// admin.proto procedure by prefix), and only for a credential that holds its
-	// admin scope (SCOPE_ADMIN_WORKERS for AdminWorkerService.DeregisterWorker).
+	// admin scope (SCOPE_ADMIN_WORKERS for AdminWorkerService.DeregisterWorker,
+	// SCOPE_ADMIN_READ for its two reads).
 	// Cross-tenant worker liveness is what that surface exists to report -- its
 	// listing already spans every owner -- so the bit is not an oracle for an
 	// ordinary user. Valid ONLY on an admin-only procedure: an owner-facing path
@@ -110,6 +111,12 @@ var workerReachSites = map[string]workerReachKind{
 	// procedure, so the liveness bit is one that surface exists to report; the
 	// refusal itself depends on that bit, which is the point.
 	"internal/hub/service.(*AdminWorkerService).DeregisterWorker": reachAdminOnly,
+	// The two admin reads publish the online bit beside each registration,
+	// because "active" there says only that a Worker is registered. Each id
+	// comes from the row that the same handler just read, and both procedures
+	// are admin-only: they already span every owner.
+	"internal/hub/service.(*AdminWorkerService).ListWorkers": reachAdminOnly,
+	"internal/hub/service.(*AdminWorkerService).GetWorker":   reachAdminOnly,
 	// The same guard on the owner's path: DeregisterWorker asks whether a row
 	// that Workers().GetOwned scoped to the caller is connected. An id that the
 	// caller does not own answers NotFound before the read, so the refusal

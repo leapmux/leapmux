@@ -731,7 +731,13 @@ func newBrowserCloseLeaf() *cobra.Command {
 The close runs as "leapmux tab close" does: the Worker checks the close first,
 then the Hub removes the tab, then the Worker closes the session and deletes
 its files. Without --tab, close selects the newest browser tab that your tab
-owns or is bound to. An agent may close a browser tab under agent control.`,
+owns or is bound to. An agent may close a browser tab under agent control.
+
+A browser tab can be the last tab of a worktree. The command then needs
+--worktree, as "leapmux tab close" does. --worktree discard deletes the worktree
+and its branch. The command refuses a branch with commits that no other local
+branch, no tag, and no remote-tracking ref holds, and a worktree with
+uncommitted changes. --force deletes both also in these cases.`,
 		Mutates:     true,
 		Destructive: true,
 		Examples: []cli.Example{

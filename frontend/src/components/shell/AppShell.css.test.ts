@@ -15,4 +15,9 @@ describe('AppShell.css', () => {
     expect(pane).toContain('padding: 0')
     expect(pane).toContain('animation: \'none\'')
   })
+
+  // The mobile layout renders the content without `tile` of `./Tile.css.ts`.
+  it('keeps the z-index of the content inside mobileTilePaneSlot', () => {
+    expect(extractStyleCallBlock(source, 'mobileTilePaneSlot')).toContain('isolation: \'isolate\'')
+  })
 })

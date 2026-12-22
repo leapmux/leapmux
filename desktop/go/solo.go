@@ -88,7 +88,8 @@ func (a *App) defaultStartSolo(ctx context.Context) (*soloRuntime, error) {
 	}
 
 	// Must happen after solo.Start(), which calls logging.Setup()
-	// and replaces the default slog handler.
+	// and replaces the default slog handler. That handler still writes to the
+	// log file: see solo.SetupLogging.
 	prevHandler := slog.Default().Handler()
 	logHandler := newWebviewHandler(prevHandler, a.EmitEvent)
 	slog.SetDefault(slog.New(logHandler))

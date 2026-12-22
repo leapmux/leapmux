@@ -1,5 +1,5 @@
 /**
- * The listen-address grammar the Network access panel edits, and the merge rule
+ * The listen-address grammar the Network Access panel edits, and the merge rule
  * it previews.
  *
  * The hub's `internal/hub/listenset` owns both and is the enforcement point.

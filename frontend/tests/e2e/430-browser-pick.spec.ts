@@ -34,7 +34,7 @@ test.describe('the element picker', () => {
     await expect(popover.getByTestId('browser-pick-element')).toContainText('button "Plain button"')
     await expect(popover.getByTestId('browser-pick-source'), 'a page with no framework states no source').toHaveCount(0)
     // No agent is chosen, and no agent works, so Send is the one button, and it waits for To.
-    await expect(popover.getByTestId('browser-pick-to-trigger')).toHaveText('To: Choose agent')
+    await expect(popover.getByTestId('browser-pick-to-trigger')).toHaveText('To: Choose Agent')
     await expect(popover.getByTestId('browser-pick-send')).toBeDisabled()
     await expect(popover.getByTestId('browser-pick-queue')).toHaveCount(0)
     await expect(popover.getByTestId('browser-pick-steer')).toHaveCount(0)

@@ -19,7 +19,7 @@ An account is private. Nobody else can open your workspaces, agents, or terminal
 
 A Hub is the server that connects your browsers with your machines.
 
-In solo mode, **Preferences → Account** shows only **Password**. The sections about email, passkeys, and recovery on this page apply to a Hub for a team. If you forget the password of the `solo` account, see [Recover Access](/docs/self-hosting/recover/).
+In solo mode, **Preferences → Account** shows only **Password** and **Sessions**. The sections about email, passkeys, and recovery on this page apply to a Hub for a team. If you forget the password of the `solo` account, see [Recover Access](/docs/self-hosting/recover/).
 
 ## Sign in
 
@@ -31,11 +31,11 @@ In solo mode, **Preferences → Account** shows only **Password**. The sections 
 
 In LeapMux Desktop, click **Sign In with Your Browser**. Your web browser opens for the sign-in, and then you return to the app.
 
-You stay signed in as long as you use LeapMux at least once in 7 days. The administrator of the Hub can change this time. To sign out, open the **Menu** button (☰) and choose **Log Out**.
+You stay signed in as long as you use LeapMux at least once in 7 days. The administrator of the Hub can change this time. To sign out, open the **Menu** button (☰) and choose **Log Out**. You can also [sign out another device](#sign-out-another-device).
 
 ### Create an account
 
-The link **Sign up** appears on the sign-in page only when the administrator allows it. Otherwise, ask the administrator for an account.
+The link **Sign Up** appears on the sign-in page only when the administrator allows it. Otherwise, ask the administrator for an account.
 
 - **Username:** 1 to 32 characters. Use `a` to `z`, `0` to `9`, and single hyphens between them. The names `solo` and `admin` are reserved.
 - **Password:** 8 to 128 characters. Spaces are allowed, so a sentence works well. Letters outside ASCII, such as `é`, are not allowed.
@@ -82,7 +82,24 @@ You can recover your account only through a confirmed address. **Preferences →
 
 1. In LeapMux Desktop, click **Open in Browser** below the address. In a web browser, continue with step 2.
 2. Click **Resend Code**. The Hub sends a code to the address.
-3. If you see **Enter the code**, click it. Then enter the code, and click **Verify**.
+3. If you see **Enter the Code**, click it. Then enter the code, and click **Verify**.
+
+## Sign out another device
+
+{{< tip-of-the-day >}}
+Did you forget to sign out on another computer? Open Preferences → Account → Sessions and click Sign Out there.
+{{< /tip-of-the-day >}}
+
+Open **Preferences → Account**. **Sessions** shows each browser and each LeapMux Desktop that is signed in to your account. For each one you see the last use, the sign-in, the end without further use, and the address from which it signed in. The mark **This session** shows the one that you use now.
+
+- **Sign Out** ends one session.
+- **Sign Out All Others** ends every session except your own. Your connected apps keep their access.
+
+After you confirm, the session ends immediately. LeapMux does not ask for your password here. Agents on your other machines keep running. On the command line, `leapmux auth sessions` shows the list, and `leapmux auth revoke-session <session>` ends one session.
+
+Somebody who has your password, or a passkey on that device, can sign in again. If a device was stolen, follow the steps in [End Access](/docs/security/end-access/).
+
+In solo mode, the list shows the browsers and phones that signed in over the network. LeapMux Desktop on the same computer is not in the list, because it needs no sign-in.
 
 ## Recover your account
 
@@ -145,7 +162,7 @@ Open **Preferences → Apps**. **Connected apps** shows each app, and below it t
 
 A dialog asks if you are sure, and then the access ends immediately. LeapMux does not ask for your password here. `leapmux auth credentials` shows the same list in a terminal.
 
-If you lost a device, this is not enough, because its browser stays signed in. [End Access](/docs/security/end-access/) has the steps for a stolen device.
+If you lost a device, this is not enough, because its browser [stays signed in](#sign-out-another-device). [End Access](/docs/security/end-access/) has the steps for a stolen device.
 
 ### Register your own app
 

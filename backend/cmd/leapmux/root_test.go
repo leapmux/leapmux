@@ -308,8 +308,8 @@ const rootHelpGolden = "LeapMux runs coding agents and terminals on your machine
 	"  usage         Inspect AI agent token usage, estimated costs, subscription quotas, and sessions\n" +
 	"\n" +
 	"Files & Git:\n" +
-	"  file          List, read, search, glob, and open files on a worker\n" +
-	"  git           Read and change the git state of a directory on a worker\n" +
+	"  file          List, read, search, glob, and open files on a Worker\n" +
+	"  git           Read and change the git state of a directory on a Worker\n" +
 	"  worktree      Compare, verify and manage Git worktrees on a Worker\n" +
 	"\n" +
 	"Layout & Windows:\n" +
@@ -320,23 +320,23 @@ const rootHelpGolden = "LeapMux runs coding agents and terminals on your machine
 	"Fleet & Auth:\n" +
 	"  whoami        Show the identity and tab context that this CLI acts as\n" +
 	"  doctor        Check local daemons, Hub connectivity, auth, pins, and online Workers\n" +
-	"  auth          Sign this CLI in to a hub, and manage its credentials\n" +
-	"  context       Show, set, or clear persistent default hub, worker, SSH host, workspace, and provider outside a tab\n" +
-	"  settings      Read and change your account preferences on the hub\n" +
-	"  worker        List workers, open shells, read what they report, and register new ones\n" +
+	"  auth          Sign this CLI in to a Hub, and manage its credentials\n" +
+	"  context       Show, set, or clear persistent default Hub, Worker, SSH host, workspace, and provider outside a tab\n" +
+	"  settings      Read and change your account preferences on the Hub\n" +
+	"  worker        List Workers, open shells, read what they report, and register new ones\n" +
 	"  ssh           Connect and manage machines over SSH, without a LeapMux installation on them\n" +
-	"  tunnel        Forward TCP ports or connect stdio to a host on a worker over E2EE\n" +
+	"  tunnel        Forward TCP ports or connect stdio to a host on a Worker over E2EE\n" +
 	"  setup         Set up CLI commands, shell completion, and Agent Skills\n" +
 	"\n" +
 	"Admin & Recovery:\n" +
-	"  admin         Administer the hub; needs an administrator's login (offline repair: \"leapmux recover\")\n" +
+	"  admin         Administer the Hub; needs an administrator's login (offline repair: \"leapmux recover\")\n" +
 	"  rpc           Call one procedure of the Hub or of a Worker with a request in protobuf JSON\n" +
 	"  recover       Repair a Hub without signing in (opens its database directly)\n" +
 	"\n" +
 	"Meta:\n" +
 	"  guide         Print the guide for an agent that drives LeapMux\n" +
 	"  skill         Inspect and install LeapMux agent skills locally or on a Worker\n" +
-	"  version       Print the version of this CLI, and of the hub and worker when connected\n" +
+	"  version       Print the version of this CLI, and of the Hub and the Worker when connected\n" +
 	"  commands      List commands; with --json, include arguments, flags and examples\n" +
 	"  completion    Print the shell completion script\n" +
 	"  help          Print the help of a command\n" +
@@ -350,7 +350,7 @@ const rootHelpGolden = "LeapMux runs coding agents and terminals on your machine
 	"      --color string       when to emit ANSI colors on TTY output (one of: auto, always, never; default: auto)\n" +
 	"      --fields string      comma-separated columns or fields to print\n" +
 	"      --format string      output format (one of: text, json, ndjson, tsv; default: text)\n" +
-	"      --hub string         hub URL (default: the socket of the tab, else $LEAPMUX_HUB, else the saved Hub, else the only stored credential, else a running local Hub)\n" +
+	"      --hub string         Hub URL (default: the socket of the tab, else $LEAPMUX_HUB, else the saved Hub, else the only stored credential, else a running local Hub)\n" +
 	"      --json               print the result as one JSON envelope per line\n" +
 	"      --no-header          omit the header row from table and TSV output\n" +
 	"  -q, --quiet              print only the ids of the result, one per line\n" +
@@ -364,14 +364,10 @@ const rootHelpGolden = "LeapMux runs coding agents and terminals on your machine
 	"release can make an ad-hoc prefix ambiguous, so scripts use full names or\n" +
 	"documented aliases (such as ag, term, ws, ls, rm, mv).\n"
 
-// cliReferenceUsagePath is the reference page that reproduces the top-level
-// help. The path is relative to this package's directory.
-const cliReferenceUsagePath = "../../../site/content/docs/reference/cli-reference.md"
-
 // TestRootHelp_MatchesTheReferenceDoc proves the reference page lists every
 // top-level command group, command, and global flag that the binary defines.
 func TestRootHelp_MatchesTheReferenceDoc(t *testing.T) {
-	page, err := os.ReadFile(cliReferenceUsagePath)
+	page, err := os.ReadFile(testutil.RepoPath(t, "site", "content", "docs", "reference", "cli-reference.md"))
 	require.NoError(t, err, "the reference page has to be readable from this package")
 
 	sectionStart := strings.Index(string(page), "## Top-level command groups and global flags\n")
@@ -657,9 +653,9 @@ func TestCommandsFlagValidationAndQuietRejection(t *testing.T) {
 }
 
 func TestCompletionListsGuideTopicIDsAndTitles(t *testing.T) {
-	completed := runTestCLI(t, "__complete", "guide", "tar")
+	completed := runTestCLI(t, "__complete", "guide", "sel")
 	require.Equal(t, cli.ExitOK, completed.code, completed.stderr)
-	assert.Equal(t, "targets\tHow a command finds its object\n:4\n", completed.stdout)
+	assert.Equal(t, "select-a-target\tSelect a target\n:4\n", completed.stdout)
 
 	completed = runTestCLI(t, "__complete", "guide", "--topics", "")
 	require.Equal(t, cli.ExitOK, completed.code, completed.stderr)
@@ -728,7 +724,7 @@ func TestCommandTree_KeepsTheRulesOfEveryLeaf(t *testing.T) {
 	t.Parallel()
 	var targets []string
 	for kind := resolve.KindTab; kind <= resolve.KindWorker; kind++ {
-		targets = append(targets, kind.String())
+		targets = append(targets, kind.ArgName())
 	}
 	require.Contains(t, targets, "worker", "the loop must reach the last kind")
 	clitest.CheckTree(t, newRootCommand(testCLIRunners(t)), clitest.TreeRules{
@@ -784,14 +780,6 @@ func TestRootCommandTree_Snapshot(t *testing.T) {
 }
 
 var updateGolden = flag.Bool("update-golden", false, "rewrite the reference pages of the docs site that the command tree generates")
-
-const (
-	// controlReferenceDir holds the generated per-group control command
-	// reference pages. The path is relative to this package's directory.
-	controlReferenceDir = "../../../site/content/docs/reference/commands"
-	// legacyControlReferencePath is the superseded single-page reference file.
-	legacyControlReferencePath = "../../../site/content/docs/reference/control-commands.md"
-)
 
 const controlReferenceBanner = `<!-- The command tree generates this page. Do not edit it by hand: change the command, then run
      go test ./cmd/leapmux -run TestControlReference_IsCurrent -update-golden
@@ -1180,6 +1168,10 @@ func TestControlReference_IsCurrent(t *testing.T) {
 		}
 	}
 
+	// The generated reference pages, one for each command group, and the single
+	// page that they replaced.
+	controlReferenceDir := testutil.RepoPath(t, "site", "content", "docs", "reference", "commands")
+	legacyControlReferencePath := testutil.RepoPath(t, "site", "content", "docs", "reference", "control-commands.md")
 	if *updateGolden {
 		require.NoError(t, os.MkdirAll(controlReferenceDir, 0o755))
 		entries, err := os.ReadDir(controlReferenceDir)

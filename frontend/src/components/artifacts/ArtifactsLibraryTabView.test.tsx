@@ -446,14 +446,14 @@ describe('ArtifactsLibraryTabView', () => {
         onOpenArtifact={vi.fn()}
       />
     ))
-    fireEvent.click(screen.getByRole('button', { name: 'Filter by worker' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Filter by Worker' }))
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'A' }))
     await screen.findByLabelText('Select A')
     disconnect(true)
     await screen.findByText('The selected Worker is offline.')
     expect(screen.queryByLabelText('Select A')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Filter by worker' }))
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'All workers' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Filter by Worker' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'All Workers' }))
     await screen.findByText('No online Worker is connected to this workspace.')
   })
 
@@ -578,7 +578,7 @@ describe('ArtifactsLibraryTabView', () => {
         const order = rows()
         const plan = row('dated')
         expect(plan).toBeTruthy()
-        expect(Boolean(screen.queryByRole('button', { name: 'Filter by worker' }))).toBe(multiple)
+        expect(Boolean(screen.queryByRole('button', { name: 'Filter by Worker' }))).toBe(multiple)
         expect(Boolean(screen.queryByRole('columnheader', { name: /Worker/u }))).toBe(!mobile && multiple)
         expect(Boolean(within(plan).queryByText(host))).toBe(multiple)
         if (multiple) {
@@ -756,19 +756,19 @@ describe('ArtifactsLibraryTabView', () => {
     rows = screen.getAllByRole('row').slice(1)
     expect(rows[0]).toHaveTextContent('Gamma Spec')
 
-    // Secondary row actions: Open, Open as child tab…, Back to message, Copy revision link, single-row Hide/Restore.
+    // Secondary row actions: Open, Open as Child Tab…, Back to Message, Copy Version Link, single-row Hide/Restore.
     fireEvent.click(screen.getByRole('button', { name: 'Alpha Plan' }))
     expect(onOpenArtifact).toHaveBeenCalledWith('worker-1', expect.anything(), 'Alpha Plan')
 
-    fireEvent.click(screen.getAllByRole('button', { name: 'Open as child tab…' })[0]!)
+    fireEvent.click(screen.getAllByRole('button', { name: 'Open as Child Tab…' })[0]!)
     expect(onOpenArtifactAsChild).toHaveBeenCalledOnce()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Back to message' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Message' }))
     expect(onRevealOrigin).toHaveBeenCalledWith('worker-1', 'agent-1', 7n, 'msg-a1')
 
-    fireEvent.click(screen.getAllByRole('button', { name: 'Copy revision link' })[0]!)
+    fireEvent.click(screen.getAllByRole('button', { name: 'Copy Version Link' })[0]!)
     await waitFor(() => expect(copySpy).toHaveBeenCalledOnce())
-    expect(infoSpy).toHaveBeenCalledWith('Revision link copied.')
+    expect(infoSpy).toHaveBeenCalledWith('Version link copied.')
 
     // Plain click selects 1, Cmd/Ctrl-click adds a second, Clear resets, Shift-click selects range (all 3 rows).
     fireEvent.click(rows[0]!)
@@ -801,7 +801,7 @@ describe('ArtifactsLibraryTabView', () => {
 
     // Refresh button triggers a fresh fetch.
     const countBeforeRefresh = listSpy.mock.calls.length
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh artifacts' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh Artifacts' }))
     await waitFor(() => expect(listSpy.mock.calls.length).toBeGreaterThan(countBeforeRefresh))
 
     // Search query and Kind dropdown menu forward exact ListArtifacts parameters.
@@ -821,8 +821,8 @@ describe('ArtifactsLibraryTabView', () => {
     })
     await screen.findByText('No artifacts match the current filter.')
 
-    // Switch scope to All on worker and toggle Show hidden.
-    fireEvent.click(screen.getByRole('radio', { name: 'All on worker' }))
+    // Switch scope to All on Worker and toggle Show hidden.
+    fireEvent.click(screen.getByRole('radio', { name: 'All on Worker' }))
     fireEvent.click(screen.getByRole('checkbox', { name: 'Show hidden' }))
     await waitFor(() => {
       const lastCall = listSpy.mock.calls.at(-1)?.[1]
@@ -862,7 +862,7 @@ describe('ArtifactsLibraryTabView', () => {
     await screen.findByRole('button', { name: 'Archived Doc' })
     expect(screen.queryByRole('button', { name: 'Hide Archived Doc' })).toBeNull()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Refresh artifacts' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh Artifacts' }))
     await waitFor(() => expect(listSpy).toHaveBeenCalledTimes(3))
     await screen.findByText(/No artifacts saved yet\./u)
   })
@@ -896,7 +896,7 @@ describe('ArtifactsLibraryTabView', () => {
 
     await screen.findByTestId('artifacts-library-mobile-list')
     expect(screen.queryByRole('table')).toBeNull()
-    expect(screen.getByRole('button', { name: 'Filter by worker' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Filter by Worker' })).toBeVisible()
 
     fireEvent.click(screen.getByRole('button', { name: 'Mobile Plan' }))
     expect(onOpenArtifact).toHaveBeenCalledOnce()

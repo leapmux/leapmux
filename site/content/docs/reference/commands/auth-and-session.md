@@ -13,11 +13,11 @@ The commands that contact a Hub also take the [flags of every command](/docs/ref
 
 ## `leapmux auth`
 
-Sign this CLI in to a hub, and manage its credentials.
+Sign this CLI in to a Hub, and manage its credentials.
 
 ### `leapmux auth login`
 
-Sign this CLI in to a hub through a browser, or save an API token.
+Sign this CLI in to a Hub through a browser, or save an API token.
 
 _Mutates state · Does not support `-q` / `--quiet`._
 
@@ -44,7 +44,7 @@ leapmux auth login --hub https://hub.example.com --with-token < token.txt
 
 ### `leapmux auth logout`
 
-Revoke this CLI's credential for a hub and delete it.
+Revoke this CLI's credential for a Hub and delete it.
 
 _Mutates state · Does not support `-q` / `--quiet`._
 
@@ -58,7 +58,7 @@ leapmux auth logout --hub https://hub.example.com
 
 ### `leapmux auth list`
 
-List the hubs that this machine holds a credential for.
+List the Hubs that this machine holds a credential for.
 
 _Aliases: `ls`._
 
@@ -72,7 +72,7 @@ leapmux auth list
 
 ### `leapmux auth use`
 
-Choose the hub that a command uses without `--hub`.
+Choose the Hub that a command uses without `--hub`.
 
 _Mutates state · Does not support `-q` / `--quiet`._
 
@@ -86,7 +86,7 @@ leapmux auth use https://hub.example.com
 
 ### `leapmux auth status`
 
-Show the user, the expiry and the permissions of the hub's credential.
+Show the user, the expiry and the permissions of the Hub's credential.
 
 _Does not support `-q` / `--quiet`._
 
@@ -100,7 +100,7 @@ leapmux auth status
 
 ### `leapmux auth credentials`
 
-List every credential that can reach your account on the hub.
+List every credential that can reach your account on the Hub.
 
 ```text
 leapmux auth credentials [flags]
@@ -110,9 +110,39 @@ leapmux auth credentials [flags]
 leapmux auth credentials
 ```
 
+### `leapmux auth sessions`
+
+List the browsers and desktop apps that are signed in to your account.
+
+```text
+leapmux auth sessions [flags]
+```
+
+```sh
+leapmux auth sessions
+```
+
+### `leapmux auth revoke-session`
+
+Sign out one browser or desktop app of your account, such as on a lost laptop.
+
+_Mutates state._
+
+```text
+leapmux auth revoke-session <session> [flags]
+```
+
+| Argument | Description |
+|---|---|
+| `<session>` | A session id or unique prefix, as `leapmux auth sessions` prints it. |
+
+```sh
+leapmux auth revoke-session 4f1aC2
+```
+
 ### `leapmux auth change-password`
 
-Change your account password on the hub (prompts securely when `--password` is omitted).
+Change your account password on the Hub (prompts securely when `--password` is omitted).
 
 _Mutates state._
 
@@ -131,7 +161,7 @@ leapmux auth change-password
 
 ## `leapmux context`
 
-Show, set, or clear persistent default hub, worker, SSH host, workspace, and provider outside a tab.
+Show, set, or clear persistent default Hub, Worker, SSH host, workspace, and provider outside a tab.
 
 Aliases: `ctx`.
 
@@ -151,9 +181,9 @@ leapmux context show
 
 ### `leapmux context use`
 
-Save persistent default hub, worker, SSH host, workspace, or provider in context.json.
+Save persistent default Hub, Worker, SSH host, workspace, or provider in context.json.
 
-Inside a LeapMux tab, hub, worker, and workspace come from the tab environment ($LEAPMUX_CONTROL_SOCK, $LEAPMUX_CONTROL_WORKER_ID, and the workspace derived from $LEAPMUX_CONTROL_TAB_ID), which supersede saved context.json defaults. The saved provider still serves as a fallback in terminal tabs where $LEAPMUX_CONTROL_AGENT_PROVIDER is unset.
+Inside a LeapMux tab, the Hub, the Worker, and the workspace come from the tab environment ($LEAPMUX_CONTROL_SOCK, $LEAPMUX_CONTROL_WORKER_ID, and the workspace derived from $LEAPMUX_CONTROL_TAB_ID), which supersede saved context.json defaults. The saved provider still serves as a fallback in terminal tabs where $LEAPMUX_CONTROL_AGENT_PROVIDER is unset.
 
 _Mutates state · Does not support `-q` / `--quiet`._
 
@@ -163,7 +193,7 @@ leapmux context use [flags]
 
 | Flag | Description |
 |---|---|
-| `--worker string` | default worker id or name |
+| `--worker string` | default Worker id or name |
 | `--workspace string` | default workspace id or title |
 | `--provider string` | default agent provider |
 
@@ -190,7 +220,7 @@ leapmux context clear [flags]
 ```sh
 leapmux context clear
 
-# Clear only the saved default worker.
+# Clear only the saved default Worker.
 leapmux context clear --field worker
 
 # Clear only the saved default SSH host.
@@ -199,7 +229,7 @@ leapmux context clear --field ssh
 
 ## `leapmux settings`
 
-Read and change your account preferences on the hub.
+Read and change your account preferences on the Hub.
 
 Aliases: `pref`, `prefs`.
 
@@ -306,7 +336,7 @@ leapmux doctor --json
 
 ## `leapmux guide`
 
-Print the guide for an agent that drives LeapMux.
+Print the guide for an agent that drives LeapMux. It is the text of the "leapmux" skill. A topic is one section of this text, or one reference file of the skill.
 
 ```text
 leapmux guide [topic] [flags]
@@ -323,7 +353,7 @@ leapmux guide [topic] [flags]
 ```sh
 leapmux guide
 leapmux guide --topics --json
-leapmux guide targets
+leapmux guide safety
 ```
 
 ## `leapmux commands`
@@ -357,7 +387,7 @@ leapmux commands --compact --json
 
 ## `leapmux version`
 
-Print the version of this CLI, and of the hub and worker when connected.
+Print the version of this CLI, and of the Hub and the Worker when connected.
 
 _Does not support `-q` / `--quiet`._
 
@@ -380,7 +410,7 @@ The command passes the request directly to the Hub or Worker. The receiving serv
 
 The procedures are the methods of the services in proto/leapmux/v1. A procedure of a Hub service runs on the Hub. A procedure of a Worker service needs `--worker`, the Worker that serves the call. A procedure that streams does not run here. `leapmux events` prints the events of agents and terminals, and `leapmux agent messages --follow` prints the messages of an agent.
 
-Inside a LeapMux tab, the socket of the tab relays these hub procedures alone:
+Inside a LeapMux tab, the socket of the tab relays these Hub procedures alone:
 
 - leapmux.v1.LayoutService/CloseArtifactViewer
 - leapmux.v1.LayoutService/ExecuteLayoutCommands
@@ -403,7 +433,7 @@ Inside a LeapMux tab, the socket of the tab relays these hub procedures alone:
 - leapmux.v1.WorkspaceService/ReadLayoutEvents
 - leapmux.v1.WorkspaceService/RenameWorkspace
 
-Pass `--hub` &lt;url&gt; to call another hub procedure with your own login.
+Pass `--hub` &lt;url&gt; to call another Hub procedure with your own login.
 
 _Mutates state · Does not support `-q` / `--quiet`._
 

@@ -103,9 +103,11 @@ func TestDeleteRemovedWorktreeBranch(t *testing.T) {
 			assert.Equal(t, branch, cleanup.GetBranchName())
 			if tc.deleted {
 				assert.Empty(t, cleanup.GetKeptReason())
+				assert.Equal(t, c1, cleanup.GetDeletedCommit(), "the commit restores the branch")
 				assert.False(t, localBranchExists(t, repo, "b"))
 				return
 			}
+			assert.Empty(t, cleanup.GetDeletedCommit(), "a kept branch needs no commit to restore it")
 			if tc.prefix {
 				assert.True(t, strings.HasPrefix(cleanup.GetKeptReason(), tc.kept), cleanup.GetKeptReason())
 			} else {
@@ -142,106 +144,6 @@ func TestRemoveWorktreeFromDiskRecordedRefusesAnUnreadableHead(t *testing.T) {
 	assert.False(t, row.DeletedAt.Valid, "a refused removal keeps the tracking row")
 }
 
-func TestBranchMergeTarget(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name string
-		// prepare returns the branch and its commit to check, in repo.
-		prepare func(t *testing.T, repo string) (branch, commit string)
-		target  string
-		merged  bool
-	}{
-		{
-			name: "a branch at HEAD with no upstream",
-			prepare: func(t *testing.T, repo string) (string, string) {
-				run(t, repo, "git", "branch", "at-head")
-				return "at-head", strings.TrimSpace(run(t, repo, "git", "rev-parse", "HEAD"))
-			},
-			target: "HEAD", merged: true,
-		},
-		{
-			name: "a branch ahead of HEAD with no upstream",
-			prepare: func(t *testing.T, repo string) (string, string) {
-				dir := filepath.Join(t.TempDir(), "ahead")
-				run(t, repo, "git", "worktree", "add", "-b", "ahead", dir)
-				run(t, dir, "git", "commit", "--allow-empty", "-m", "ahead")
-				return "ahead", strings.TrimSpace(run(t, dir, "git", "rev-parse", "HEAD"))
-			},
-			target: "HEAD", merged: false,
-		},
-		{
-			name: "a branch that its upstream holds",
-			prepare: func(t *testing.T, repo string) (string, string) {
-				remote := t.TempDir()
-				initBareRepo(t, remote)
-				run(t, repo, "git", "remote", "add", "origin", remote)
-				dir := filepath.Join(t.TempDir(), "pushed")
-				run(t, repo, "git", "worktree", "add", "-b", "pushed", dir)
-				run(t, dir, "git", "commit", "--allow-empty", "-m", "pushed")
-				run(t, dir, "git", "push", "-u", "origin", "pushed")
-				return "pushed", strings.TrimSpace(run(t, dir, "git", "rev-parse", "HEAD"))
-			},
-			target: "origin/pushed", merged: true,
-		},
-		{
-			name: "a branch ahead of its upstream",
-			prepare: func(t *testing.T, repo string) (string, string) {
-				remote := t.TempDir()
-				initBareRepo(t, remote)
-				run(t, repo, "git", "remote", "add", "origin", remote)
-				dir := filepath.Join(t.TempDir(), "unpushed")
-				run(t, repo, "git", "worktree", "add", "-b", "unpushed", dir)
-				run(t, dir, "git", "push", "-u", "origin", "unpushed")
-				run(t, dir, "git", "commit", "--allow-empty", "-m", "unpushed")
-				return "unpushed", strings.TrimSpace(run(t, dir, "git", "rev-parse", "HEAD"))
-			},
-			target: "origin/unpushed", merged: false,
-		},
-		{
-			name: "a configured upstream without its remote-tracking ref",
-			prepare: func(t *testing.T, repo string) (string, string) {
-				run(t, repo, "git", "branch", "unfetched")
-				run(t, repo, "git", "config", "branch.unfetched.remote", "origin")
-				run(t, repo, "git", "config", "branch.unfetched.merge", "refs/heads/unfetched")
-				return "unfetched", strings.TrimSpace(run(t, repo, "git", "rev-parse", "HEAD"))
-			},
-			target: "HEAD", merged: true,
-		},
-		{
-			name: "an unborn HEAD",
-			prepare: func(t *testing.T, repo string) (string, string) {
-				run(t, repo, "git", "branch", "kept")
-				commit := strings.TrimSpace(run(t, repo, "git", "rev-parse", "HEAD"))
-				run(t, repo, "git", "checkout", "--orphan", "empty")
-				return "kept", commit
-			},
-			target: "HEAD", merged: false,
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			repo := initRepo(t)
-			branch, commit := tc.prepare(t, repo)
-
-			target, merged, err := branchMergeTarget(t.Context(), gitutil.Repository{GitDir: filepath.Join(repo, ".git")}, branch, commit)
-
-			require.NoError(t, err)
-			assert.Equal(t, tc.target, target)
-			assert.Equal(t, tc.merged, merged)
-		})
-	}
-
-	t.Run("an unknown commit is an error", func(t *testing.T) {
-		t.Parallel()
-		repo := initRepo(t)
-		run(t, repo, "git", "branch", "known")
-
-		_, _, err := branchMergeTarget(t.Context(), gitutil.Repository{GitDir: filepath.Join(repo, ".git")}, "known", strings.Repeat("0", 40))
-
-		require.Error(t, err, "merge-base exits 128 for an unknown commit, which is no answer")
-	})
-}
-
 func TestReviewedHeadChange(t *testing.T) {
 	t.Parallel()
 	const (
@@ -256,10 +158,10 @@ func TestReviewedHeadChange(t *testing.T) {
 	}{
 		{name: "an unreadable HEAD", expected: reviewed, detail: "The Worker could not read HEAD to compare it with the reviewed commit."},
 		{name: "an unborn HEAD that stayed unborn", expected: "", info: &gitPathInfo{}},
-		{name: "an unborn HEAD that gained a commit", expected: "", info: &gitPathInfo{HeadSHA: later}, detail: "HEAD gained its first commit 2222222 after the Close last tab dialog read it."},
+		{name: "an unborn HEAD that gained a commit", expected: "", info: &gitPathInfo{HeadSHA: later}, detail: "HEAD gained its first commit 2222222 after the Close Last Tab dialog read it."},
 		{name: "the reviewed commit", expected: reviewed, info: &gitPathInfo{HeadSHA: reviewed}},
-		{name: "another commit", expected: reviewed, info: &gitPathInfo{HeadSHA: later}, detail: "HEAD moved from 1111111 to 2222222 after the Close last tab dialog read it."},
-		{name: "an unborn HEAD after the review", expected: reviewed, info: &gitPathInfo{}, detail: "HEAD moved from 1111111 to an unborn HEAD after the Close last tab dialog read it."},
+		{name: "another commit", expected: reviewed, info: &gitPathInfo{HeadSHA: later}, detail: "HEAD moved from 1111111 to 2222222 after the Close Last Tab dialog read it."},
+		{name: "an unborn HEAD after the review", expected: reviewed, info: &gitPathInfo{}, detail: "HEAD moved from 1111111 to an unborn HEAD after the Close Last Tab dialog read it."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -276,6 +178,6 @@ func TestReviewedHeadChange(t *testing.T) {
 
 	t.Run("a change with no case still reads as a change", func(t *testing.T) {
 		t.Parallel()
-		assert.Equal(t, "HEAD changed after the Close last tab dialog read it.", (&checkoutChangedAfterReviewError{}).Error())
+		assert.Equal(t, "HEAD changed after the Close Last Tab dialog read it.", (&checkoutChangedAfterReviewError{}).Error())
 	})
 }

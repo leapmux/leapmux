@@ -54,7 +54,7 @@ describe('PreferencesNav desktop', () => {
         compact={false}
       />
     ))
-    expect(screen.getByRole('tablist', { name: 'Preferences sections' })).toBeTruthy()
+    expect(screen.getByRole('tablist', { name: 'Preferences Sections' })).toBeTruthy()
     fireEvent.click(screen.getByTestId('preferences-nav-notifications'))
     expect(onSelect).toHaveBeenCalledWith('notifications')
   })
@@ -97,7 +97,7 @@ describe('PreferencesNav desktop', () => {
         compact={false}
       />
     ))
-    const nav = screen.getByRole('tablist', { name: 'Preferences sections' })
+    const nav = screen.getByRole('tablist', { name: 'Preferences Sections' })
     const rules = nav.querySelectorAll('hr')
     expect(rules.length).toBe(1)
     // The rule opens the admin half, so the header it precedes is the one
@@ -137,7 +137,7 @@ describe('PreferencesNav desktop', () => {
     ))
     // ADMINISTRATION leads the list here, so there is nothing to rule off
     // -- a rule above the first header would hang under the search box.
-    const nav = screen.getByRole('tablist', { name: 'Preferences sections' })
+    const nav = screen.getByRole('tablist', { name: 'Preferences Sections' })
     expect(nav.querySelectorAll('hr').length).toBe(0)
     expect(nav.firstElementChild?.textContent).toBe('Administration')
   })
@@ -192,7 +192,7 @@ describe('PreferencesNav compact', () => {
     ))
     fireEvent.click(screen.getByTestId('preferences-nav'))
 
-    const item = screen.getByRole('menuitemradio', { name: 'Developer tools' })
+    const item = screen.getByRole('menuitemradio', { name: 'Developer Tools' })
     expect(item).toHaveAccessibleDescription('Developer tools need attention')
     expect(item).toHaveAttribute('aria-checked', 'false')
   })

@@ -175,12 +175,19 @@ queue list --json" states the segment of each input as reorder_segment.`,
 			Short:   "Interrupt the running turn, and send a queued input next",
 			Mutates: true,
 			Long: `Interrupt the running turn of an agent, and send a queued input to it next.
+The work that the turn did not finish is lost. To send the input into the turn
+instead, run "leapmux agent queue steer".
 
-The Worker accepts this command only for an agent that cannot take a message
-during its turn. Nearly every agent can, and the command then fails with
-conflict. Send the input into the turn with "leapmux agent queue steer". Or
-stop the turn with "leapmux agent interrupt", and then run "leapmux agent queue
-resume", because an interrupt pauses the queue.`,
+While the agent compacts its context, this command does not interrupt the
+compaction. It says so on stderr, and the agent reads the input next, after the
+compaction. "leapmux agent queue list --json" states preempts_after_compaction
+on the input meanwhile. To cancel, remove or edit the input, or pause the
+queue. A later preemption with another input takes the place of this one.
+
+The command never goes through a pause. When the queue is paused, it fails with
+conflict: run "leapmux agent queue resume" first. "leapmux agent interrupt"
+interrupts the turn also, but it pauses the queue. A subagent does not accept a
+preemption.`,
 			Args: map[string]string{"input": queuedInputArgHelp + " When omitted, preempts with the first preemptable input. The input moves ahead of the other waiting inputs and dispatches next."},
 			Examples: []cli.Example{
 				{Command: "leapmux agent queue preempt 87a19d5f"},
@@ -237,9 +244,9 @@ resume", because an interrupt pauses the queue.`,
 reads no queued input until the queue resumes. New inputs still join the
 queue.
 
-LeapMux pauses a queue by itself too: when you interrupt the agent, when the
-agent stops, and when an input does not reach the agent. "agent queue list"
-states why a queue is paused.`,
+LeapMux pauses a queue by itself too: when somebody interrupts the agent, when
+the agent stops, when LeapMux restarts while the agent works, and when an input
+does not reach the agent. "agent queue list" states why a queue is paused.`,
 			Examples: []cli.Example{
 				{Command: "leapmux agent queue pause 87a19d5f"},
 			},
@@ -308,29 +315,33 @@ type queueItemRow struct {
 	Version        uint64 `json:"version,omitempty"`
 	CanSteer       bool   `json:"can_steer,omitempty"`
 	CanPreempt     bool   `json:"can_preempt,omitempty"`
-	EditRefusal    string `json:"edit_refusal,omitempty"`
-	CreatedAt      string `json:"created_at,omitempty"`
-	UpdatedAt      string `json:"updated_at,omitempty"`
+	// PreemptsAfterCompaction reports that a preemption of the input waits
+	// for the end of a compaction.
+	PreemptsAfterCompaction bool   `json:"preempts_after_compaction,omitempty"`
+	EditRefusal             string `json:"edit_refusal,omitempty"`
+	CreatedAt               string `json:"created_at,omitempty"`
+	UpdatedAt               string `json:"updated_at,omitempty"`
 }
 
 func queueItemRowOf(item *leapmuxv1.QueuedAgentInput) queueItemRow {
 	row := queueItemRow{
-		ID:             item.GetId(),
-		Kind:           enumToken(item.GetKind()),
-		Sender:         messageSenderOf(item.GetSender()),
-		State:          enumToken(item.GetState()),
-		ScheduledAt:    item.GetScheduledAt(),
-		Text:           item.GetText(),
-		Error:          item.GetError(),
-		Edited:         item.GetEditOwnerClientId() != "",
-		ReorderSegment: item.GetReorderSegment(),
-		Order:          item.GetOrder(),
-		Version:        item.GetVersion(),
-		CanSteer:       item.GetCanSteer(),
-		CanPreempt:     item.GetCanPreempt(),
-		EditRefusal:    item.GetEditRefusal(),
-		CreatedAt:      item.GetCreatedAt(),
-		UpdatedAt:      item.GetUpdatedAt(),
+		ID:                      item.GetId(),
+		Kind:                    enumToken(item.GetKind()),
+		Sender:                  messageSenderOf(item.GetSender()),
+		State:                   enumToken(item.GetState()),
+		ScheduledAt:             item.GetScheduledAt(),
+		Text:                    item.GetText(),
+		Error:                   item.GetError(),
+		Edited:                  item.GetEditOwnerClientId() != "",
+		ReorderSegment:          item.GetReorderSegment(),
+		Order:                   item.GetOrder(),
+		Version:                 item.GetVersion(),
+		CanSteer:                item.GetCanSteer(),
+		CanPreempt:              item.GetCanPreempt(),
+		PreemptsAfterCompaction: item.GetPreemptsAfterCompaction(),
+		EditRefusal:             item.GetEditRefusal(),
+		CreatedAt:               item.GetCreatedAt(),
+		UpdatedAt:               item.GetUpdatedAt(),
 	}
 	for _, a := range item.GetAttachments() {
 		row.Attachments = append(row.Attachments, queueAttachmentRow{Filename: a.GetFilename(), MimeType: a.GetMimeType(), Size: a.GetSize()})
@@ -354,7 +365,7 @@ type agentQueueView struct {
 	// resumes.
 	Paused bool `json:"paused"`
 	// PauseReason is why the queue is paused: a token of
-	// AgentInputQueuePauseReason, such as "manual" or "interrupted".
+	// AgentInputQueuePauseReason, such as "manual" or "worker_restarted".
 	PauseReason string `json:"pause_reason,omitempty"`
 	// ActiveTurn reports that a turn of the agent runs now. The first
 	// queued input waits for its end.
@@ -888,15 +899,22 @@ func runAgentQueuePreempt(inv *cli.Invocation) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		target, err := q.selectInput(inv, queue.GetItems(), (*leapmuxv1.QueuedAgentInput).GetCanPreempt,
+		// An input whose preemption already waits offers no second one, but it
+		// stays the default: the next input would take its place.
+		preemptable := func(item *leapmuxv1.QueuedAgentInput) bool {
+			return item.GetCanPreempt() || item.GetPreemptsAfterCompaction()
+		}
+		target, err := q.selectInput(inv, queue.GetItems(), preemptable,
 			cli.CodeConflict, fmt.Sprintf("agent %s has no preemptable queued input", q.agent.ID))
 		if err != nil {
 			return nil, err
 		}
+		var resp leapmuxv1.PreemptQueuedAgentInputResponse
 		if err := q.call(leapmuxv1connect.WorkerAgentInputServicePreemptQueuedAgentInputProcedure,
-			&leapmuxv1.PreemptQueuedAgentInputRequest{AgentId: q.agent.ID, InputId: target.GetId()}, nil); err != nil {
+			&leapmuxv1.PreemptQueuedAgentInputRequest{AgentId: q.agent.ID, InputId: target.GetId()}, &resp); err != nil {
 			return nil, err
 		}
+		noticeCompactionWait(printerNotice(inv), q.agent.ID, findQueuedInput(resp.GetSnapshot(), target.GetId()))
 		return agentResult{ID: q.agent.ID, InputID: target.GetId()}, nil
 	})
 }

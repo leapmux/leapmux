@@ -168,7 +168,7 @@ var eventKinds = []eventKind{
 	{kindNotificationCreated, sourceWorker, false, replayNone, "a Worker published a notification, such as one that leapmux notify sent"},
 	{kindNotificationCleared, sourceWorker, false, replayNone, "a notification was cleared on a Worker"},
 	{kindStreamReady, sourceStream, false, replayNone, "the stream watches every source of its scope"},
-	{kindStreamUnavailable, sourceStream, false, replayNone, "the hub, a Worker, or a Worker for one tab cannot deliver events; retrying says whether the stream tries again"},
+	{kindStreamUnavailable, sourceStream, false, replayNone, "the Hub, a Worker, or a Worker for one tab cannot deliver events; retrying says whether the stream tries again"},
 	{kindStreamGap, sourceStream, false, replayNone, "a source delivers again; events of the kinds in lost, between since and time, may be lost"},
 	{kindStreamHeartbeat, sourceStream, false, replayNone, "the stream runs; only --heartbeat prints it"},
 	{kindStreamRetired, sourceStream, false, replayNone, "the Worker finished the checkpointed tab's event history"},

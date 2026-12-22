@@ -1011,6 +1011,9 @@ export async function startDesktopSidecarFixture(
       case 'open_ssh_config':
         openSshConfigCount++
         return
+      case 'get_desktop_log_file':
+        // Only the desktop shell chooses a log file, and this fixture runs none.
+        return null
       case 'list_tunnels':
         return { tunnels: [], channelEpoch: 'epoch-1' }
       case 'reset_tunnels':

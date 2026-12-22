@@ -718,7 +718,7 @@ describe('opening a tool-result image', () => {
     // A button that does nothing would still take a tab stop.
     expect(container.querySelector('img')).not.toBeNull()
     expect(container.querySelector('button img')).toBeNull()
-    expect(container.querySelector('[aria-label="Open image"]')).toBeNull()
+    expect(container.querySelector('[aria-label="Open Image"]')).toBeNull()
   })
 
   it('reports the file path when the provider stated one, so the file itself opens', () => {

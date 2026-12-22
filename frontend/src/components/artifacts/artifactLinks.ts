@@ -214,9 +214,9 @@ export async function copyArtifactRevisionLink(
   const copied = await copyTextToClipboard(new URL(`/${hash}`, origin).href)
   if (options?.toast !== false) {
     if (copied)
-      showInfoToast('Revision link copied.')
+      showInfoToast('Version link copied.')
     else
-      showWarnToast('Could not copy the revision link.')
+      showWarnToast('Could not copy the version link.')
   }
   return copied
 }

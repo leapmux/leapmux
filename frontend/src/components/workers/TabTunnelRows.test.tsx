@@ -88,7 +88,7 @@ describe('TabTunnelRows', () => {
     renderRows([])
 
     expect(screen.queryByTestId('tab-tunnel-row')).not.toBeInTheDocument()
-    expect(screen.queryByText('Stop tunnel')).not.toBeInTheDocument()
+    expect(screen.queryByText('Stop Tunnel')).not.toBeInTheDocument()
   })
 
   it('asks before it stops a tunnel', () => {
@@ -96,7 +96,7 @@ describe('TabTunnelRows', () => {
 
     chooseStop(0)
 
-    expect(screen.getByText('Stop tunnel')).toBeInTheDocument()
+    expect(screen.getByText('Stop Tunnel')).toBeInTheDocument()
     expect(screen.getByRole('dialog')).toHaveTextContent('Stop the tunnel Label of s1 → 127.0.0.1:5432?')
     expect(screen.getByRole('dialog')).toHaveTextContent('The command that opened it ends.')
     expect(onStop).not.toHaveBeenCalled()
@@ -118,7 +118,7 @@ describe('TabTunnelRows', () => {
     chooseStop(0)
     confirmStop()
 
-    await vi.waitFor(() => expect(screen.queryByText('Stop tunnel')).not.toBeInTheDocument())
+    await vi.waitFor(() => expect(screen.queryByText('Stop Tunnel')).not.toBeInTheDocument())
     expect(screen.getAllByTestId('tab-tunnel-row')).toHaveLength(1)
   })
 
@@ -133,7 +133,7 @@ describe('TabTunnelRows', () => {
       expect(screen.getByTestId('tab-tunnel-stop-error')).toHaveTextContent('the worker is offline')
     })
     // Still there, so the reason is readable and the stop can be tried again.
-    expect(screen.getByText('Stop tunnel')).toBeInTheDocument()
+    expect(screen.getByText('Stop Tunnel')).toBeInTheDocument()
     expect(onStop).toHaveBeenCalledOnce()
   })
 
@@ -142,10 +142,10 @@ describe('TabTunnelRows', () => {
     const { onStop, setTunnels } = renderRows([first, second])
 
     chooseStop(0)
-    expect(screen.getByText('Stop tunnel')).toBeInTheDocument()
+    expect(screen.getByText('Stop Tunnel')).toBeInTheDocument()
     setTunnels([second])
 
-    await vi.waitFor(() => expect(screen.queryByText('Stop tunnel')).not.toBeInTheDocument())
+    await vi.waitFor(() => expect(screen.queryByText('Stop Tunnel')).not.toBeInTheDocument())
     expect(onStop).not.toHaveBeenCalled()
   })
 
@@ -153,10 +153,10 @@ describe('TabTunnelRows', () => {
     const { onStop } = renderRows([first])
 
     chooseStop(0)
-    expect(screen.getByText('Stop tunnel')).toBeInTheDocument()
+    expect(screen.getByText('Stop Tunnel')).toBeInTheDocument()
     authState.setUserId?.('user-2')
 
-    await vi.waitFor(() => expect(screen.queryByText('Stop tunnel')).not.toBeInTheDocument())
+    await vi.waitFor(() => expect(screen.queryByText('Stop Tunnel')).not.toBeInTheDocument())
     expect(onStop).not.toHaveBeenCalled()
   })
 
@@ -171,13 +171,13 @@ describe('TabTunnelRows', () => {
     confirmStop()
     await vi.waitFor(() => expect(onStop).toHaveBeenCalledOnce())
     authState.setUserId?.('user-2')
-    await vi.waitFor(() => expect(screen.queryByText('Stop tunnel')).not.toBeInTheDocument())
+    await vi.waitFor(() => expect(screen.queryByText('Stop Tunnel')).not.toBeInTheDocument())
 
     chooseStop(0)
     pending.reject(new Error('late failure'))
     await Promise.resolve()
 
-    expect(screen.getByText('Stop tunnel')).toBeInTheDocument()
+    expect(screen.getByText('Stop Tunnel')).toBeInTheDocument()
     expect(screen.queryByTestId('tab-tunnel-stop-error')).not.toBeInTheDocument()
   })
 
@@ -187,7 +187,7 @@ describe('TabTunnelRows', () => {
     chooseStop(0)
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
 
-    await vi.waitFor(() => expect(screen.queryByText('Stop tunnel')).not.toBeInTheDocument())
+    await vi.waitFor(() => expect(screen.queryByText('Stop Tunnel')).not.toBeInTheDocument())
     expect(onStop).not.toHaveBeenCalled()
     expect(screen.getAllByTestId('tab-tunnel-row')).toHaveLength(1)
   })
@@ -198,7 +198,7 @@ describe('TabTunnelRows', () => {
 
     chooseStop(0)
 
-    expect(screen.queryByText('Stop tunnel')).not.toBeInTheDocument()
+    expect(screen.queryByText('Stop Tunnel')).not.toBeInTheDocument()
     expect(onStop).not.toHaveBeenCalled()
   })
 
@@ -217,7 +217,7 @@ describe('TabTunnelRows', () => {
     await vi.waitFor(() => expect(spinner()).toBeInTheDocument())
     expect(screen.getByTestId('confirm-stop-tab-tunnel')).toBeDisabled()
     pending.resolve()
-    await vi.waitFor(() => expect(screen.queryByText('Stop tunnel')).not.toBeInTheDocument())
+    await vi.waitFor(() => expect(screen.queryByText('Stop Tunnel')).not.toBeInTheDocument())
   })
 
   it('removes the spinner when the stop fails', async () => {
@@ -244,7 +244,7 @@ describe('TabTunnelRows', () => {
     confirmStop()
     pending.resolve()
 
-    await vi.waitFor(() => expect(screen.queryByText('Stop tunnel')).not.toBeInTheDocument())
+    await vi.waitFor(() => expect(screen.queryByText('Stop Tunnel')).not.toBeInTheDocument())
     expect(onStop).toHaveBeenCalledOnce()
   })
 
@@ -259,7 +259,7 @@ describe('TabTunnelRows', () => {
     await vi.waitFor(() => expect(screen.getByTestId('tab-tunnel-stop-error')).toBeInTheDocument())
     confirmStop()
 
-    await vi.waitFor(() => expect(screen.queryByText('Stop tunnel')).not.toBeInTheDocument())
+    await vi.waitFor(() => expect(screen.queryByText('Stop Tunnel')).not.toBeInTheDocument())
     expect(screen.queryByTestId('tab-tunnel-stop-error')).not.toBeInTheDocument()
     expect(onStop).toHaveBeenCalledTimes(2)
     expect(onStop).toHaveBeenLastCalledWith(first)
@@ -275,6 +275,6 @@ describe('TabTunnelRows', () => {
     await vi.waitFor(() => {
       expect(screen.getByTestId('tab-tunnel-stop-error')).toHaveTextContent('Could not stop the tunnel. Try again.')
     })
-    expect(screen.getByText('Stop tunnel')).toBeInTheDocument()
+    expect(screen.getByText('Stop Tunnel')).toBeInTheDocument()
   })
 })

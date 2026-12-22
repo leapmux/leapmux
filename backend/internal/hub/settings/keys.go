@@ -288,7 +288,7 @@ func validatePublicURL(v string) error {
 		return fmt.Errorf("public url must be a scheme+host base URL like https://hub.example.com")
 	}
 	if u.Path != "" {
-		return fmt.Errorf("public url must not carry a path or trailing slash (the hub appends its own routes)")
+		return fmt.Errorf("public url must not carry a path or trailing slash (the Hub appends its own routes)")
 	}
 	if u.User != nil {
 		return fmt.Errorf("public url must not carry credentials")
@@ -513,7 +513,7 @@ var (
 				WithUI(UIMeta{
 			Category: "general",
 			Title:    "Secure cookies",
-			Summary:  "use __Host- prefixed cookies (behind TLS); changing it signs everyone out",
+			Summary:  "use __Host- prefixed cookies (behind TLS); turning it on signs out everyone whose cookie has no prefix, and turning it off signs out nobody",
 			Fields:   []Field{{Name: "", Label: "Secure cookies", Kind: FieldBool}},
 		})
 
@@ -603,7 +603,7 @@ var (
 				WithUI(UIMeta{
 			Category:    "network",
 			Title:       "Network access",
-			Summary:     "additional addresses this hub accepts connections on, beside the one --listen gives",
+			Summary:     "additional addresses this Hub accepts connections on, beside the one --listen gives",
 			HiddenInHub: true,
 			// A WHOLE-VALUE custom editor: one field, no name, so the client
 			// owns the document rather than one property of it. The addresses
@@ -633,7 +633,7 @@ var (
 					Min: ptrconv.Ptr[int64](1), Max: ptrconv.Ptr[int64](MaxTimeoutSeconds), Unit: "seconds"},
 				{Name: "agent_startup_seconds", Label: "Agent startup timeout", Kind: FieldInt,
 					Min: ptrconv.Ptr[int64](1), Max: ptrconv.Ptr[int64](MaxTimeoutSeconds), Unit: "seconds",
-					Help: "Applies to the worker that solo and dev run inside the hub. A standalone worker uses its --agent-startup-timeout flag."},
+					Help: "Applies to the Worker that solo and dev run inside the Hub. A standalone Worker uses its --agent-startup-timeout flag."},
 			},
 		})
 
@@ -643,14 +643,14 @@ var (
 			WithUI(UIMeta{
 			Category: "limits",
 			Title:    "Per-user caps",
-			Summary:  "per-user connection and worker caps (0 = unlimited)",
+			Summary:  "per-user connection and Worker caps (0 = unlimited)",
 			// Both rules are UNIONS -- 0, or at least the floor -- which Min
 			// cannot express, so Help states the part the control cannot.
 			Fields: []Field{
 				{Name: "max_connections_per_user", Label: "Max connections per user", Kind: FieldInt,
 					Help: "0 means unlimited; any other value must be at least 4.",
 					Min:  ptrconv.Ptr[int64](0), Unit: "count"},
-				{Name: "max_workers_per_user", Label: "Max workers per user", Kind: FieldInt,
+				{Name: "max_workers_per_user", Label: "Max Workers per user", Kind: FieldInt,
 					Help: "0 means unlimited.",
 					Min:  ptrconv.Ptr[int64](0), Unit: "count"},
 			},
@@ -684,7 +684,7 @@ var (
 				{Name: "relay_bytes", Label: "Queue budget - relay", Kind: FieldInt, Unit: "bytes",
 					Help: queueBudgetHelp,
 					Min:  ptrconv.Ptr[int64](0), Max: ptrconv.Ptr[int64](config.MaxQueueMemoryBudget)},
-				{Name: "worker_bytes", Label: "Queue budget - worker", Kind: FieldInt, Unit: "bytes",
+				{Name: "worker_bytes", Label: "Queue budget - Worker", Kind: FieldInt, Unit: "bytes",
 					Help: queueBudgetHelp,
 					Min:  ptrconv.Ptr[int64](0), Max: ptrconv.Ptr[int64](config.MaxQueueMemoryBudget)},
 				{Name: "userevents_bytes", Label: "Queue budget - user events", Kind: FieldInt, Unit: "bytes",

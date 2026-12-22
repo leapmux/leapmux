@@ -81,8 +81,8 @@ const wipCommitMessage = "WIP"
 // branchMutationTimeout and maps the result to an RPC response. On
 // success, `success` is sent back via sendProtoResponse. Anything
 // wrapping gitutil.ErrInvalidArgument (including gitutil.BranchNameError
-// via its Unwrap) becomes InvalidArgument. An expired review returns
-// FailedPrecondition. Other failures return Internal.
+// via its Unwrap) becomes InvalidArgument. An expired review and a deletion
+// that needs the force return FailedPrecondition. Other failures return Internal.
 //
 // `parent` MUST be a detached background ctx (typically bgCtx()), NOT
 // the inbound RPC ctx. A client disconnect mid-mutation would SIGKILL
@@ -99,7 +99,10 @@ func runBranchMutation(parent context.Context, sender channel.ResponseWriter, su
 
 func sendBranchMutationResult(sender channel.ResponseWriter, success proto.Message, err error) {
 	if err != nil {
-		if errors.Is(err, errBranchReviewChanged) || errors.Is(err, errCheckoutChanged) || errors.Is(err, errPinChanged) {
+		var lost *commitLossError
+		if errors.As(err, &lost) {
+			sendForceRequired(sender, err.Error())
+		} else if errors.Is(err, errBranchReviewChanged) || errors.Is(err, errBranchMoved) || errors.Is(err, errCheckoutChanged) || errors.Is(err, errPinChanged) {
 			sendFailedPrecondition(sender, err.Error())
 		} else if errors.Is(err, gitutil.ErrInvalidArgument) {
 			sendInvalidArgument(sender, err.Error())
@@ -1181,6 +1184,7 @@ func (svc *Service) inspectLastTabClose(ctx context.Context, tabType leapmuxv1.T
 			policy, policyErr = svc.evaluateWorktreeRemovalPolicyWithOptions(ctx, tabCtx.pathInfo, worktreeContainment{}, policyEvalOptions{
 				needStatusDetails:     true,
 				skipWorktreeLockCheck: true,
+				skipCommitLoss:        true,
 			})
 		} else {
 			policy, policyErr = svc.evaluateLiveWorktreeRemovalPolicy(ctx, tabCtx.pathInfo, policyEvalOptions{
@@ -1251,7 +1255,7 @@ func (svc *Service) inspectLastTabClose(ctx context.Context, tabType leapmuxv1.T
 			resp.WorktreeRemovalVerdict = worktreeRemovalBlockedVerdict(policy.hardBlock)
 			return resp, nil
 		}
-		resp.WorktreeRemovalVerdict = worktreeRemovalForceVerdict(formatWorktreeForceReasons(policy.forceReasons))
+		resp.WorktreeRemovalVerdict = worktreeRemovalForceVerdict(policy.forceReasons)
 		return resp, nil
 	}
 
@@ -1332,6 +1336,8 @@ func (svc *Service) inspectBranchDeletionWithPathInfo(ctx context.Context, dirPa
 		policyErr   error
 		branches    []*leapmuxv1.GitBranchEntry
 		branchesErr error
+		// branchLoss is what the in-place deletion of the current branch loses.
+		branchLoss *commitLoss
 	)
 	if discoveredInfo != nil {
 		info = discoveredInfo
@@ -1398,6 +1404,12 @@ func (svc *Service) inspectBranchDeletionWithPathInfo(ctx context.Context, dirPa
 		if err != nil {
 			return err
 		}
+		if info.BranchName != "" {
+			branchLoss, err = readCommitLoss(gctx, gitutil.Repository{GitDir: info.CommonDir}, info.BranchName, info.HeadSHA)
+			if err != nil {
+				return err
+			}
+		}
 		policy = p
 		snap = s
 		return nil
@@ -1442,12 +1454,14 @@ func (svc *Service) inspectBranchDeletionWithPathInfo(ctx context.Context, dirPa
 		if policy.hardBlock != "" {
 			resp.WorktreeRemovalVerdict = worktreeRemovalBlockedVerdict(policy.hardBlock)
 		} else {
-			resp.WorktreeRemovalVerdict = worktreeRemovalForceVerdict(formatWorktreeForceReasons(policy.forceReasons))
+			resp.WorktreeRemovalVerdict = worktreeRemovalForceVerdict(policy.forceReasons)
+			resp.CommitLoss = commitLossIn(policy.forceReasons).toProto()
 		}
 	} else {
 		resp.Branches = branches
 		if info.BranchName != "" {
 			resp.ReviewedTip = info.HeadSHA
+			resp.CommitLoss = branchLoss.toProto()
 		}
 		if policy.statusSkipped {
 			resp.ErrorHint = policy.firstUninspectedReason()
@@ -1821,99 +1835,149 @@ type gitOperationError struct {
 func (failure *gitOperationError) Error() string { return failure.message }
 func (failure *gitOperationError) Unwrap() error { return failure.cause }
 
-// deleteBranchInDir force-deletes branchToDelete in workingDir. When switchTo
-// is non-empty, it checks out switchTo first. When switchTo is empty and
-// workingDir is not currently on branchToDelete (including detached HEAD), it
-// deletes branchToDelete directly without changing HEAD. When switchTo is empty
-// and workingDir is currently on branchToDelete, it switches to a local fallback
-// branch (main, master, or the sole remaining local branch) before deleting.
+var (
+	errBranchReviewChanged = errors.New("the checked out branch or its tip changed after review")
+	errBranchMoved         = errors.New("the deletion stopped because the branch moved to another commit")
+)
+
+// branchDeletion is what deleteBranchInDirWithInfo did.
+type branchDeletion struct {
+	// switched means that the checkout completed. An error then describes the
+	// deletion alone.
+	switched bool
+	// deletedCommit is the commit of the deleted branch, or "" when the branch
+	// stays.
+	deletedCommit string
+}
+
+// deleteBranchInDirWithInfo deletes the requested branch in workingDir. When
+// switch_to_branch is non-empty, it checks out that branch first. When it is
+// empty and workingDir is not currently on the branch to delete (including
+// detached HEAD), it deletes the branch directly without changing HEAD. When it
+// is empty and workingDir is currently on the branch to delete, it switches to a
+// local fallback branch (main, master, or the sole remaining local branch)
+// before deleting.
+//
+// Without force, it refuses a deletion that loses commits with a
+// commitLossError, before the checkout.
 //
 // If checkout succeeds but deletion fails, it keeps the checkout and returns
-// the deletion error with the checkout result. Invalid arguments wrap gitutil.ErrInvalidArgument
-// so sendBranchMutationResult reports InvalidArgument.
+// the deletion error with the checkout result. Invalid arguments wrap
+// gitutil.ErrInvalidArgument so sendBranchMutationResult reports
+// InvalidArgument.
+//
+// The caller holds the index lock of the repository, and current is the
+// checkout that it read under that lock.
 //
 // `parent` is expected to be a generous outer ctx (e.g. 2*branchMutationTimeout)
 // rather than a single branchMutationTimeout-limited ctx: each phase
 // applies its own branchMutationTimeout, and sharing a single 30s budget
 // across checkout + delete would let a slow first phase starve the
 // second.
-func deleteBranchInDir(parent context.Context, workingDir, branchToDelete, switchTo string) error {
-	_, err := deleteBranchInDirWithInfo(parent, workingDir, nil, &leapmuxv1.DeleteBranchRequest{
-		BranchToDelete: branchToDelete,
-		SwitchToBranch: switchTo,
-	})
-	return err
-}
-
-var errBranchReviewChanged = errors.New("the checked out branch or its tip changed after review")
-
-// The boolean reports whether checkout completed before the deletion result.
-func deleteBranchInDirWithInfo(parent context.Context, workingDir string, current *gitPathInfo, request *leapmuxv1.DeleteBranchRequest) (bool, error) {
+func deleteBranchInDirWithInfo(parent context.Context, workingDir string, current *gitPathInfo, request *leapmuxv1.DeleteBranchRequest) (branchDeletion, error) {
 	branchToDelete := gitutil.TrimRefPadding(request.GetBranchToDelete())
 	switchTo := gitutil.TrimRefPadding(request.GetSwitchToBranch())
-	if request.ReviewedTip != nil && (current == nil || current.IsWorktree || current.BranchName != branchToDelete ||
+	if request.ReviewedTip != nil && (current.IsWorktree || current.BranchName != branchToDelete ||
 		current.HeadSHA == "" || current.HeadSHA != request.GetReviewedTip()) {
-		return false, errBranchReviewChanged
+		return branchDeletion{}, errBranchReviewChanged
 	}
 	if err := gitutil.ValidateBranchName(branchToDelete); err != nil {
-		return false, err
+		return branchDeletion{}, err
 	}
+	repository := gitutil.Repository{GitDir: current.CommonDir}
 
-	if switchTo == "" {
-		if current == nil {
-			probeCtx, cancel := context.WithTimeout(parent, gitReadTimeout)
-			info, err := queryGitPathInfo(probeCtx, workingDir)
-			cancel()
-			if err != nil {
-				return false, err
-			}
-			current = info
-		}
-		if current.BranchName != branchToDelete {
-			deleteCtx, cancelDelete := context.WithTimeout(parent, branchMutationTimeout)
-			defer cancelDelete()
-			return false, gitutil.DeleteBranch(deleteCtx, workingDir, branchToDelete)
-		}
+	var target *branchCheckout
+	if switchTo != "" || current.BranchName == branchToDelete {
 		probeCtx, cancel := context.WithTimeout(parent, gitReadTimeout)
-		chosen, err := pickDefaultSwitchBranch(probeCtx, gitutil.Repository{GitDir: current.CommonDir}, branchToDelete)
-		cancel()
-		if err != nil {
-			return false, err
+		defer cancel()
+		if switchTo == "" {
+			chosen, err := pickDefaultSwitchBranch(probeCtx, repository, branchToDelete)
+			if err != nil {
+				return branchDeletion{}, err
+			}
+			switchTo = localBranchPrefix + chosen
 		}
-		switchTo = localBranchPrefix + chosen
+		resolved, err := resolveBranchCheckout(probeCtx, workingDir, switchTo, branchToDelete)
+		if err != nil {
+			return branchDeletion{}, err
+		}
+		target = &resolved
 	}
-	probeCtx, cancelProbe := context.WithTimeout(parent, gitReadTimeout)
-	target, err := resolveBranchCheckout(probeCtx, workingDir, switchTo, branchToDelete)
-	cancelProbe()
+	tip, err := readDeletableTip(parent, repository, workingDir, branchToDelete, request.GetForce())
 	if err != nil {
-		return false, err
+		return branchDeletion{}, err
+	}
+	if request.ReviewedTip != nil && tip != request.GetReviewedTip() {
+		return branchDeletion{}, errBranchReviewChanged
 	}
 
-	checkoutCtx, cancelCheckout := context.WithTimeout(parent, branchMutationTimeout)
-	defer cancelCheckout()
-	if err := target.apply(checkoutCtx, workingDir); err != nil {
-		return false, err
+	var deletion branchDeletion
+	if target != nil {
+		checkoutCtx, cancelCheckout := context.WithTimeout(parent, branchMutationTimeout)
+		defer cancelCheckout()
+		if err := target.apply(checkoutCtx, workingDir); err != nil {
+			return branchDeletion{}, err
+		}
+		deletion.switched = true
 	}
 
 	deleteCtx, cancelDelete := context.WithTimeout(parent, branchMutationTimeout)
 	defer cancelDelete()
-	// A hook or another Git process can move the branch during checkout.
-	// Keep Git's own checked-out-branch protection when deleting it.
-	if request.ReviewedTip != nil {
-		tip, err := exactRefFields(deleteCtx, workingDir, "refs/heads/"+branchToDelete, "%(objectname)")
-		if err != nil {
-			return true, fmt.Errorf("checkout succeeded, but Git could not verify the reviewed tip. %w", err)
+	if err := deleteBranchAtTip(deleteCtx, workingDir, branchToDelete, tip); err != nil {
+		if deletion.switched {
+			// Keep the completed checkout. The branch to delete may differ from
+			// the previous checkout, so switching back to it could misdirect the user.
+			err = fmt.Errorf("checkout succeeded, but %w", err)
 		}
-		if tip != request.GetReviewedTip() {
-			return true, fmt.Errorf("checkout succeeded, but deletion stopped because %w", errBranchReviewChanged)
-		}
+		return deletion, err
 	}
-	if delErr := gitutil.DeleteBranch(deleteCtx, workingDir, branchToDelete); delErr != nil {
-		// Keep the completed checkout. The branch to delete may differ from
-		// the previous checkout, so switching back to it could misdirect the user.
-		return true, fmt.Errorf("checkout succeeded, but Git could not confirm deletion of branch %q. %w", branchToDelete, delErr)
+	deletion.deletedCommit = tip
+	return deletion, nil
+}
+
+// deleteBranchAtTip deletes branch while it still points at tip. A checkout
+// hook or another Git process can move the branch after readDeletableTip, and
+// no check covered the commits of the new tip.
+func deleteBranchAtTip(ctx context.Context, workingDir, branch, tip string) error {
+	now, err := exactRefFields(ctx, workingDir, localBranchPrefix+branch, "%(objectname)")
+	if err != nil {
+		return fmt.Errorf("the Worker could not verify the tip of branch %q. %w", branch, err)
 	}
-	return true, nil
+	if now != tip {
+		return errBranchMoved
+	}
+	// Keep Git's own checked-out-branch protection when deleting the branch.
+	if err := gitutil.DeleteBranch(ctx, workingDir, branch); err != nil {
+		// Git can fail after it deleted the ref, so the message gives the commit
+		// that restores the branch.
+		return fmt.Errorf("the Worker could not confirm the deletion of branch %q at commit %s. %w", branch, tip, err)
+	}
+	return nil
+}
+
+// readDeletableTip returns the commit that branch points at. Without force, it
+// refuses a branch whose deletion loses commits.
+func readDeletableTip(parent context.Context, repository gitutil.Repository, workingDir, branch string, force bool) (string, error) {
+	ctx, cancel := context.WithTimeout(parent, gitReadTimeout)
+	defer cancel()
+	tip, err := exactRefFields(ctx, workingDir, localBranchPrefix+branch, "%(objectname)")
+	if err != nil {
+		return "", fmt.Errorf("read the tip of branch %q: %w", branch, err)
+	}
+	if tip == "" {
+		return "", fmt.Errorf("local branch %q does not exist: %w", branch, gitutil.ErrInvalidArgument)
+	}
+	if force {
+		return tip, nil
+	}
+	loss, err := readCommitLoss(ctx, repository, branch, tip)
+	if err != nil {
+		return "", err
+	}
+	if loss != nil {
+		return "", &commitLossError{*loss}
+	}
+	return tip, nil
 }
 
 // pickDefaultSwitchBranch chooses a local fallback branch to check out before

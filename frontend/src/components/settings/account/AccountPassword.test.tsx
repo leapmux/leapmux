@@ -72,16 +72,16 @@ describe('AccountPassword', () => {
   // one that nothing verifies.
   it('asks for no current password', async () => {
     render(() => <AccountPassword />)
-    expect(await screen.findByLabelText('New Password')).toBeInTheDocument()
+    expect(await screen.findByLabelText('New password')).toBeInTheDocument()
     expect(screen.queryByLabelText('Current Password')).not.toBeInTheDocument()
   })
 
   it('changes the password once both fields agree', async () => {
     render(() => <AccountPassword />)
-    fireEvent.input(await screen.findByLabelText('New Password'), {
+    fireEvent.input(await screen.findByLabelText('New password'), {
       target: { value: 'newpass123' },
     })
-    fireEvent.input(screen.getByLabelText('Confirm Password'), {
+    fireEvent.input(screen.getByLabelText('Confirm password'), {
       target: { value: 'newpass123' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Change Password' }))
@@ -94,10 +94,10 @@ describe('AccountPassword', () => {
 
   it('refuses to submit while the two fields disagree', async () => {
     render(() => <AccountPassword />)
-    fireEvent.input(await screen.findByLabelText('New Password'), {
+    fireEvent.input(await screen.findByLabelText('New password'), {
       target: { value: 'newpass123' },
     })
-    fireEvent.input(screen.getByLabelText('Confirm Password'), {
+    fireEvent.input(screen.getByLabelText('Confirm password'), {
       target: { value: 'newpass124' },
     })
 
@@ -112,10 +112,10 @@ describe('AccountPassword', () => {
     render(() => <AccountPassword />)
     expect(await screen.findByRole('button', { name: 'Set Password' })).toBeInTheDocument()
 
-    fireEvent.input(screen.getByLabelText('New Password'), {
+    fireEvent.input(screen.getByLabelText('New password'), {
       target: { value: 'newpass123' },
     })
-    fireEvent.input(screen.getByLabelText('Confirm Password'), {
+    fireEvent.input(screen.getByLabelText('Confirm password'), {
       target: { value: 'newpass123' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Set Password' }))
@@ -129,11 +129,11 @@ describe('AccountPassword', () => {
     // The element is captured BEFORE typing: `PasswordFields` renders a live
     // strength readout inside the same <label>, so the label's accessible name
     // stops being exactly "New Password" as soon as the field is non-empty.
-    const password = await screen.findByLabelText('New Password')
+    const password = await screen.findByLabelText('New password')
     fireEvent.input(password, {
       target: { value: 'newpass123' },
     })
-    fireEvent.input(screen.getByLabelText('Confirm Password'), {
+    fireEvent.input(screen.getByLabelText('Confirm password'), {
       target: { value: 'newpass123' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Change Password' }))
@@ -144,25 +144,25 @@ describe('AccountPassword', () => {
 
   it('clears both fields after a successful change', async () => {
     render(() => <AccountPassword />)
-    fireEvent.input(await screen.findByLabelText('New Password'), {
+    fireEvent.input(await screen.findByLabelText('New password'), {
       target: { value: 'newpass123' },
     })
-    fireEvent.input(screen.getByLabelText('Confirm Password'), {
+    fireEvent.input(screen.getByLabelText('Confirm password'), {
       target: { value: 'newpass123' },
     })
     fireEvent.click(screen.getByRole('button', { name: 'Change Password' }))
 
     await screen.findByText('Password changed.')
-    expect(screen.getByLabelText('New Password')).toHaveValue('')
-    expect(screen.getByLabelText('Confirm Password')).toHaveValue('')
+    expect(screen.getByLabelText('New password')).toHaveValue('')
+    expect(screen.getByLabelText('Confirm password')).toHaveValue('')
   })
 
   /** Types a matching pair and submits, whatever the button is called. */
   async function submit(name: 'Set Password' | 'Change Password') {
-    fireEvent.input(await screen.findByLabelText('New Password'), {
+    fireEvent.input(await screen.findByLabelText('New password'), {
       target: { value: 'newpass123' },
     })
-    fireEvent.input(screen.getByLabelText('Confirm Password'), {
+    fireEvent.input(screen.getByLabelText('Confirm password'), {
       target: { value: 'newpass123' },
     })
     fireEvent.click(screen.getByRole('button', { name }))
@@ -170,7 +170,7 @@ describe('AccountPassword', () => {
 
   // The first password on a solo hub arms a rule that reaches every address,
   // and this is the one surface that can arm it from inside the app. The two
-  // others -- the setup gate and the Network access panel -- both say so.
+  // others -- the setup gate and the Network Access panel -- both say so.
   it('states what the first password does on a solo hub', async () => {
     setSystemInfoMock({ soloMode: true })
     mockUser.mockReturnValue(withoutPassword)
@@ -197,7 +197,7 @@ describe('AccountPassword', () => {
   })
 
   // This row sets the FIRST password on a solo hub, and the hub's own snapshot
-  // carries that fact for Administration → Network access. Leaving the
+  // carries that fact for Administration → Network Access. Leaving the
   // snapshot stale leaves that panel offering the field, and an Apply there
   // replaces the password this row just stored.
   it('re-reads the hub snapshot on a solo hub', async () => {

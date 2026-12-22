@@ -119,7 +119,7 @@ export interface DirectoryTreeProps {
    * Where to walk the tree open when NOTHING is selected.
    *
    * The picker opens on the filesystem root so a user can reach anywhere, and
-   * "New workspace" started from a directory opens with no selection at all.
+   * "New Workspace" started from a directory opens with no selection at all.
    * Without this the first thing that user sees is `/`, with their home
    * directory several clicks away. Ignored the moment `selectedPath` is
    * non-empty, so it never fights the user's own choice.
@@ -799,7 +799,7 @@ const TreeNode: Component<{
       </div>
       <Show when={loading()}>
         <div class={styles.loadingInline} style={{ 'padding-left': `${8 + (props.depth + 1) * 16}px` }}>
-          Loading...
+          Loading…
         </div>
       </Show>
       {/*
@@ -1710,7 +1710,7 @@ export const DirectoryTree: Component<DirectoryTreeProps> = (props) => {
               </div>
             </Match>
             <Match when={loading()}>
-              <div class={styles.loadingState}>Loading...</div>
+              <div class={styles.loadingState}>Loading…</div>
             </Match>
           </Switch>
         </div>

@@ -15,8 +15,8 @@ Read the **leapmux** skill first. It has the rules for targets, permissions, and
 
 | The user wants | Do this |
 |---|---|
-| A clean session with the same provider, model, and settings, the permission mode included | `leapmux agent fork self --fresh`, with a brief |
-| Another provider, or another Worker | `leapmux agent open`, with a brief |
+| A clean session with the same provider, model, and settings, the permission mode included, on your Worker or on another one | `leapmux agent fork self --fresh`, with a brief |
+| Another provider, on your Worker or on another one | `leapmux agent open`, with a brief |
 | A copy of the conversation | `leapmux agent fork <agent>` of an idle agent, with no brief |
 
 - **You cannot copy your own conversation while you work.** Your turn runs, so `leapmux agent fork self` without `--fresh` fails. The user or another tab can do it after your turn ends.
@@ -117,14 +117,17 @@ leapmux agent open --top-level \
 **Another Worker:** the other machine has its own copy of the repository, so your commits must reach it first. Push your branch only when the user authorized it. Then fetch it there, and start the new worktree from it. Replace `/srv/app` with the absolute path of the repository on that Worker, and `feat/parser` with your branch:
 
 ```sh
+leapmux agent providers --worker name:build-box
 leapmux worker exec name:build-box --dir /srv/app -- git fetch origin
-leapmux agent open --top-level \
+leapmux agent fork self --fresh --top-level \
   --worker name:build-box --dir /srv/app \
-  --provider codex --prefer-permissions smart \
   --worktree feat/next-phase --base origin/feat/parser \
   --title handoff-build \
   --file "$LEAPMUX_DIR/tmp/handoff-brief.md"
 ```
+
+- **Your provider is not in the list, or the user wants another one:** replace `agent fork self --fresh` with `agent open`, and add `--provider codex --prefer-permissions smart`.
+- **You run with the Bypass preset:** the fork copies it. Add `--permissions smart`, unless the user authorized Bypass on that Worker.
 
 **A copy of the conversation,** from another tab or a shell, when the source agent is idle:
 

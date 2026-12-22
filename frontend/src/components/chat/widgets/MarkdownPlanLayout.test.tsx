@@ -6,7 +6,7 @@ import { settleWorkerReplies } from '~/test-support/fakeWorker'
 describe('MarkdownPlanLayout', () => {
   it('renders the markdown body when planText is provided', async () => {
     const { container } = render(() => (
-      <MarkdownPlanLayout toolName="Plan" title="Proposed Plan" planText="# Step 1" />
+      <MarkdownPlanLayout toolName="Plan" title="Proposed plan" planText="# Step 1" />
     ))
     await settleWorkerReplies()
     expect(container.querySelector('hr')).toBeInTheDocument()
@@ -15,7 +15,7 @@ describe('MarkdownPlanLayout', () => {
 
   it('omits the markdown body and hr when planText is empty', () => {
     const { container } = render(() => (
-      <MarkdownPlanLayout toolName="Plan" title="Proposed Plan" planText="" />
+      <MarkdownPlanLayout toolName="Plan" title="Proposed plan" planText="" />
     ))
     expect(container.querySelector('hr')).not.toBeInTheDocument()
   })
@@ -32,7 +32,7 @@ describe('MarkdownPlanLayout', () => {
     const { container } = render(() => (
       <MarkdownPlanLayout
         toolName="Plan"
-        title="Proposed Plan"
+        title="Proposed plan"
         planText="hello"
         context={{ onReply }}
       />
@@ -51,7 +51,7 @@ describe('MarkdownPlanLayout', () => {
     const { container } = render(() => (
       <MarkdownPlanLayout
         toolName="Plan"
-        title="Proposed Plan"
+        title="Proposed plan"
         planText="hello"
         context={{ onReply, premeasureMode: true }}
       />

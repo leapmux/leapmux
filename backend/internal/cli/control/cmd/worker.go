@@ -23,11 +23,11 @@ const pinOpTimeout = 10 * time.Second
 
 func newWorkerCommand() *cobra.Command {
 	workerReadPolicy := commandSshPolicy{ambientWorker: true, temporary: temporarySshAllow}
-	return cli.SetAliases(cli.Group("worker", "List workers, open shells, read what they report, and register new ones",
+	return cli.SetAliases(cli.Group("worker", "List Workers, open shells, read what they report, and register new ones",
 		withSshPolicy(cli.NewLeaf(cli.Leaf{
 			Use:     "list",
 			Aliases: []string{"ls"},
-			Short:   "List your workers with their names",
+			Short:   "List your Workers with their names",
 			Examples: []cli.Example{
 				{Command: "leapmux worker list"},
 			},
@@ -35,7 +35,7 @@ func newWorkerCommand() *cobra.Command {
 		}), commandSshPolicy{temporary: temporarySshAllow}),
 		withSshPolicy(cli.NewLeaf(cli.Leaf{
 			Use:   "get [worker]",
-			Short: "Show what the hub knows about a worker (default: the worker of this tab)",
+			Short: "Show what the Hub knows about a Worker (default: the Worker of this tab)",
 			Examples: []cli.Example{
 				{Command: "leapmux worker get"},
 				{Command: "leapmux worker get name:build-box"},
@@ -45,7 +45,7 @@ func newWorkerCommand() *cobra.Command {
 		}), workerReadPolicy),
 		withSshPolicy(cli.NewLeaf(cli.Leaf{
 			Use:   "info [worker]",
-			Short: "Show what an online worker reports about itself: name, OS, home and build",
+			Short: "Show what an online Worker reports about itself: name, OS, home and build",
 			Examples: []cli.Example{
 				{Command: "leapmux worker info"},
 			},
@@ -54,7 +54,7 @@ func newWorkerCommand() *cobra.Command {
 		}), workerReadPolicy),
 		withSshPolicy(cli.NewLeaf(cli.Leaf{
 			Use:   "ping [worker]",
-			Short: "Measure end-to-end encrypted round-trip latency to an online worker",
+			Short: "Measure end-to-end encrypted round-trip latency to an online Worker",
 			Examples: []cli.Example{
 				{Command: "leapmux worker ping"},
 				{Command: "leapmux worker ping name:build-box"},
@@ -66,7 +66,7 @@ func newWorkerCommand() *cobra.Command {
 		newWorkerExecCommand(),
 		cli.NewLeaf(cli.Leaf{
 			Use:     "rename <worker> <name>",
-			Short:   "Rename a worker",
+			Short:   "Rename a Worker",
 			Mutates: true,
 			Examples: []cli.Example{
 				{Command: `leapmux worker rename self "Work Laptop"`},
@@ -79,7 +79,7 @@ func newWorkerCommand() *cobra.Command {
 		cli.NewLeaf(cli.Leaf{
 			Use:         "deregister <worker>",
 			Aliases:     []string{"rm"},
-			Short:       "Deregister one of your workers from the hub",
+			Short:       "Deregister one of your Workers from the Hub",
 			Mutates:     true,
 			Destructive: true,
 			Examples: []cli.Example{
@@ -88,11 +88,11 @@ func newWorkerCommand() *cobra.Command {
 			Complete: completeTargets,
 			Run:      runWorkerDeregister,
 		}),
-		cli.Group("key", "Create, extend, revoke, and email registration keys for new workers",
+		cli.Group("key", "Create, extend, revoke, and email registration keys for new Workers",
 			cli.NewLeaf(cli.Leaf{
 				Use:     "create",
 				Mutates: true,
-				Short:   "Create a registration key that a new worker uses once, within five minutes",
+				Short:   "Create a registration key that a new Worker uses once, within five minutes",
 				Long: `Create a registration key for a new Worker, and print it. The key works once,
 and it expires after five minutes. On the new machine, pass it to
 "leapmux daemon worker register".`,
@@ -133,7 +133,7 @@ key that expired: create a new one.`,
 				Use:              "email <key>",
 				Mutates:          true,
 				QuietUnsupported: true,
-				Short:            "Email worker registration instructions to your verified email address",
+				Short:            "Email Worker registration instructions to your verified email address",
 				Examples: []cli.Example{
 					{Command: "leapmux worker key email lmx_reg_..."},
 				},
@@ -143,11 +143,11 @@ key that expired: create a new one.`,
 				Run: runWorkerKeyEmail,
 			}),
 		),
-		cli.Group("pins", "Inspect and reset the worker keys that this machine trusts",
+		cli.Group("pins", "Inspect and reset the Worker keys that this machine trusts",
 			cli.NewLeaf(cli.Leaf{
 				Use:     "list",
 				Aliases: []string{"ls"},
-				Short:   "List the worker keys that this machine pinned for the hub",
+				Short:   "List the Worker keys that this machine pinned for the Hub",
 				Examples: []cli.Example{
 					{Command: "leapmux worker pins list"},
 				},
@@ -155,7 +155,7 @@ key that expired: create a new one.`,
 			}),
 			cli.NewLeaf(cli.Leaf{
 				Use:   "get <worker>",
-				Short: "Show the pinned key of one worker",
+				Short: "Show the pinned key of one Worker",
 				Args:  map[string]string{"worker": pinnedWorkerArgHelp},
 				Examples: []cli.Example{
 					{Command: "leapmux worker pins get 5f2c9a1d"},
@@ -166,12 +166,12 @@ key that expired: create a new one.`,
 			cli.NewLeaf(cli.Leaf{
 				Use:         "remove <worker>",
 				Aliases:     []string{"rm"},
-				Short:       "Forget a worker's pinned key, so the next connection pins it again",
+				Short:       "Forget a Worker's pinned key, so the next connection pins it again",
 				Args:        map[string]string{"worker": pinnedWorkerArgHelp},
 				Mutates:     true,
 				Destructive: true,
 				Examples: []cli.Example{
-					{Comment: "Forget the key of a worker that was reinstalled.", Command: "leapmux worker pins remove 5f2c9a1d"},
+					{Comment: "Forget the key of a Worker that was reinstalled.", Command: "leapmux worker pins remove 5f2c9a1d"},
 				},
 				Complete: completePinnedWorkers,
 				Run:      runWorkerPinsRemove,
@@ -685,7 +685,7 @@ func runWorkerRename(inv *cli.Invocation) (any, error) {
 	}
 	newName := validate.CleanName(inv.Arg("name"))
 	if newName == "" {
-		return nil, cli.Usagef("worker name cannot be empty")
+		return nil, cli.Usagef("Worker name cannot be empty")
 	}
 
 	// RenameWorker and UpdateSshHost require SCOPE_WORKER_ADMIN, and ssh:
@@ -759,7 +759,7 @@ func runWorkerRename(inv *cli.Invocation) (any, error) {
 
 	if online, known := onlineByID[workerID]; known {
 		if !online {
-			return nil, cli.Newf(cli.CodeWorkerOffline, "worker %s is offline", workerID)
+			return nil, cli.Newf(cli.CodeWorkerOffline, "Worker %s is offline", workerID)
 		}
 	} else if err := maybePreflightWorker(s.ctx, c, workerID); err != nil {
 		return nil, err
@@ -960,7 +960,7 @@ func runWorkerPinsList(inv *cli.Invocation) (any, error) {
 // pinnedWorkerArgHelp describes the <worker> argument of the pin commands.
 // A pin belongs to the local credential store, not to the hub, so these
 // commands match only the ids that the store holds.
-const pinnedWorkerArgHelp = `A worker id, a unique prefix of 4 or more characters of one, or "id:<id>", as "leapmux worker pins list" prints it.`
+const pinnedWorkerArgHelp = `A Worker id, a unique prefix of 4 or more characters of one, or "id:<id>", as "leapmux worker pins list" prints it.`
 
 // findPin returns the pin matching input by exact worker ID (any length) or
 // unique ID prefix of at least resolve.MinPrefixLength characters, with or
@@ -970,7 +970,7 @@ func findPin(ctx context.Context, pins *control.PinStore, input string) (control
 	if rest, ok := strings.CutPrefix(input, "id:"); ok {
 		input = strings.TrimSpace(rest)
 		if input == "" {
-			return control.PinListEntry{}, cli.Usagef(`"id:" needs a worker id after the colon`)
+			return control.PinListEntry{}, cli.Usagef(`"id:" needs a Worker id after the colon`)
 		}
 	}
 	entries, err := pins.List(ctx)
@@ -984,14 +984,14 @@ func findPin(ctx context.Context, pins *control.PinStore, input string) (control
 		return found, nil
 	}
 	if len(ambiguous) == 0 {
-		return control.PinListEntry{}, cli.Newf(cli.CodeNotFound, "no worker key is pinned for %q", input).
-			WithHint(`list pinned workers with "leapmux worker pins list"`)
+		return control.PinListEntry{}, cli.Newf(cli.CodeNotFound, "no Worker key is pinned for %q", input).
+			WithHint(`list pinned Workers with "leapmux worker pins list"`)
 	}
 	candidates := make([]cli.Candidate, 0, len(ambiguous))
 	for _, p := range ambiguous {
 		candidates = append(candidates, cli.Candidate{ID: p.WorkerID, Kind: "worker"})
 	}
-	e := cli.Newf(cli.CodeAmbiguousTarget, "%d pinned workers match %q", len(candidates), input)
+	e := cli.Newf(cli.CodeAmbiguousTarget, "%d pinned Workers match %q", len(candidates), input)
 	e.Candidates = candidates
 	return control.PinListEntry{}, e
 }
@@ -1001,7 +1001,7 @@ func findPinForRemoval(ctx context.Context, pins *control.PinStore, input string
 	if rest, ok := strings.CutPrefix(input, "id:"); ok {
 		input = strings.TrimSpace(rest)
 		if input == "" {
-			return "", cli.Usagef(`"id:" needs a worker id after the colon`)
+			return "", cli.Usagef(`"id:" needs a Worker id after the colon`)
 		}
 	}
 	ids, err := pins.RemovalCandidates(ctx)
@@ -1013,14 +1013,14 @@ func findPinForRemoval(ctx context.Context, pins *control.PinStore, input string
 		return found, nil
 	}
 	if len(ambiguous) == 0 {
-		return "", cli.Newf(cli.CodeNotFound, "no worker key is pinned for %q", input).
-			WithHint(`list pinned workers with "leapmux worker pins list"`)
+		return "", cli.Newf(cli.CodeNotFound, "no Worker key is pinned for %q", input).
+			WithHint(`list pinned Workers with "leapmux worker pins list"`)
 	}
 	candidates := make([]cli.Candidate, 0, len(ambiguous))
 	for _, id := range ambiguous {
 		candidates = append(candidates, cli.Candidate{ID: id, Kind: "worker"})
 	}
-	e := cli.Newf(cli.CodeAmbiguousTarget, "%d pinned workers match %q", len(candidates), input)
+	e := cli.Newf(cli.CodeAmbiguousTarget, "%d pinned Workers match %q", len(candidates), input)
 	e.Candidates = candidates
 	return "", e
 }

@@ -124,11 +124,11 @@ To give the user a report or a file, publish an [artifact](/docs/workspace/artif
 
 - **The shell does not find `leapmux`:** The machine runs the `.AppImage`, or your shell profile replaced the `PATH`. In the second case, run `"$LEAPMUX_CONTROL_CLI"`, which holds the full path of the command.
 - **Another `leapmux` runs first:** This is no problem. When your profile puts another version first on the `PATH`, that program passes the command on to the version of the tab. Set `LEAPMUX_NO_CONTROL_HANDOFF=1` to stop this.
-- **"no hub selected":** The command needs [your own sign-in](#what-a-tab-cannot-do).
+- **"no Hub selected":** The command needs [your own sign-in](#what-a-tab-cannot-do).
 - **"not allowed for delegation tokens":** The credentials of a tab do not permit this command. Run it in a shell outside LeapMux, or in the app.
 
 ## Related
 
 - [Wait for Agents, Terminals, and Events](/docs/cli/waits-and-events/): let a script or an agent wait for other agents.
 - [Let an Agent Use the Browser](/docs/cli/agent-browser/): open and check a page from a tab.
-- [Tabs](/docs/workspace/tabs/): parent and child tabs in the app.
+- [Open a Tab](/docs/workspace/open-a-tab/#open-a-child-tab): parent and child tabs in the app.

@@ -9,6 +9,7 @@ import {
   PublishedTabSchema,
   TabArtifactViewMode,
   TabDisplayMode,
+  TabFileDiffBase,
   TabFileViewMode,
 } from '~/generated/proto/leapmux/v1/tab_creation_pb'
 import { getLayoutBridge } from '~/lib/layout'
@@ -17,7 +18,7 @@ import { createRepoGitStore } from '~/stores/repoGit.store'
 export interface TabPresentationUpdate {
   displayMode?: TabDisplayMode
   fileViewMode?: TabFileViewMode
-  fileDiffBase?: string
+  fileDiffBase?: TabFileDiffBase
   artifactViewMode?: TabArtifactViewMode
   parentTabId?: string
   nativeRootAgentId?: string
@@ -68,7 +69,7 @@ export function createCanonicalTabPublisher(harness: TestLayoutBridgeHandle) {
       nativeRootAgentId: at.nativeRootAgentId ?? '',
       displayMode: preferences?.displayMode ?? TabDisplayMode.UNSPECIFIED,
       fileViewMode: preferences?.fileViewMode ?? TabFileViewMode.UNSPECIFIED,
-      fileDiffBase: preferences?.fileDiffBase ?? '',
+      fileDiffBase: preferences?.fileDiffBase ?? TabFileDiffBase.UNSPECIFIED,
       artifactViewMode: preferences?.artifactViewMode ?? TabArtifactViewMode.UNSPECIFIED,
     }
     harness.mutateConfirmed(state => ({

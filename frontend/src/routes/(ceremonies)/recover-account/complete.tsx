@@ -6,7 +6,7 @@ export const ceremonyConfig: CeremonyConfig = {
   // take the tokened address out of the tab's history and explain nothing,
   // so the screen explains the conflict and leaves the token unused.
   gate: 'explain',
-  title: 'Choose a new password',
+  title: 'Choose a New Password',
 }
 
 export default function RecoverAccountCompleteRoute() {

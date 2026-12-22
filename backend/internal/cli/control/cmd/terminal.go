@@ -33,7 +33,7 @@ func newTerminalCommand() *cobra.Command {
 			},
 			Flags: func(fs *pflag.FlagSet) {
 				fs.String("workspace", "", `list only the terminals of this workspace (an id, a prefix, "title:<title>" or "self")`)
-				fs.String("worker", "", `list only the terminals hosted by this worker (an id, a prefix, "name:<name>", "ssh:<target>", or "self")`)
+				fs.String("worker", "", `list only the terminals hosted by this Worker (an id, a prefix, "name:<name>", "ssh:<target>", or "self")`)
 				fs.String("state", "", "list only the terminals in this status")
 				cli.SetEnum(fs, "state", enumTokens(leapmuxv1.TerminalStatus(0))...)
 			},
@@ -62,17 +62,15 @@ func newTerminalCommand() *cobra.Command {
 			},
 			Flags: func(fs *pflag.FlagSet) {
 				fs.String("command", "", `evaluate this command in the original shell after startup ("-" reads stdin)`)
-				fs.String("shell", "", "shell to start (default: the worker's default shell)")
+				fs.String("shell", "", "shell to start (default: the Worker's default shell)")
 				fs.String("start-dir", "", "directory the shell starts in (default: --dir)")
-				fs.String("title", "", "tab title (default: the worker picks one)")
+				fs.String("title", "", "tab title (default: the Worker picks one)")
 				for _, name := range []string{"command", "shell", "start-dir", "title"} {
 					cli.SetFlagGroup(fs, name, "Terminal")
 				}
 				fs.Bool("wait", false, "wait after opening until --exit, --text, --regex, or --change holds")
-				addTerminalWaitConditionFlags(fs, false)
-				for _, name := range []string{"wait", "exit", "text", "regex", "change", "scrollback", "timeout"} {
-					cli.SetFlagGroup(fs, name, "Wait")
-				}
+				cli.SetFlagGroup(fs, "wait", "Wait")
+				terminalOpenWaitFlags.register(fs)
 				addWorkingDirFlag(fs, "working directory of the terminal")
 				cli.SetFlagGroup(fs, "dir", "Git & Directory")
 				addGitSetupFlags(fs)
@@ -115,7 +113,7 @@ func newTerminalCommand() *cobra.Command {
 			Examples: []cli.Example{
 				{Command: "leapmux terminal run 4cbb3f34 'make test'"},
 				{Comment: "Run the command line that stdin holds.", Command: "echo 'go test ./...' | leapmux terminal run 4cbb3f34 -"},
-				{Comment: "Run a command and wait for a sentinel line.", Command: "leapmux terminal run 4cbb3f34 'make test; echo DONE' --wait --regex '^DONE$' --timeout 10m"},
+				{Comment: "Run the tests, and wait for the line that the last command prints.", Command: "leapmux terminal run 4cbb3f34 'make test; echo DONE' --wait --regex '^DONE$' --timeout 10m"},
 			},
 			Flags: func(fs *pflag.FlagSet) {
 				fs.String("file", "", `read the command line from this file ("-" reads stdin)`)
@@ -124,10 +122,8 @@ func newTerminalCommand() *cobra.Command {
 					cli.SetFlagGroup(fs, name, "Command")
 				}
 				fs.Bool("wait", false, "wait after running until --exit, --text, --regex, or --change holds")
-				addTerminalWaitConditionFlags(fs, true)
-				for _, name := range []string{"wait", "exit", "text", "regex", "change", "after-offset", "scrollback", "timeout"} {
-					cli.SetFlagGroup(fs, name, "Wait")
-				}
+				cli.SetFlagGroup(fs, "wait", "Wait")
+				terminalRunWaitFlags.register(fs)
 				addTargetWorkspaceFlag(fs)
 				cli.SetFlagGroup(fs, "workspace", "Scope")
 			},
@@ -189,7 +185,7 @@ ends every program that runs in it, and starts a new one in the same tab.`,
 		}),
 		withSshPolicy(cli.NewLeaf(cli.Leaf{
 			Use:   "shells",
-			Short: "List the shells that a worker offers",
+			Short: "List the shells that a Worker offers",
 			Examples: []cli.Example{
 				{Command: "leapmux terminal shells"},
 			},
@@ -360,7 +356,7 @@ func terminalInfoOn(ctx context.Context, w workerCall, terminalID string) (*leap
 			return info, nil
 		}
 	}
-	return nil, cli.Newf(cli.CodeNotFound, "the worker has no terminal %s", terminalID)
+	return nil, cli.Newf(cli.CodeNotFound, "the Worker has no terminal %s", terminalID)
 }
 
 // terminalInfo reads the Worker's record of the terminal t.

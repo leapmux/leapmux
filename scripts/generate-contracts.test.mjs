@@ -4164,6 +4164,7 @@ describe('checkWorkerVocab / checkDesktop', () => {
     devEndpoint: 'A_X',
     binaryHash: 'B_Y',
     devFrontend: 'C_Z',
+    logFile: 'E_V',
     sshAskpassHelper: 'F_U',
     sshConfig: 'G_T',
   })

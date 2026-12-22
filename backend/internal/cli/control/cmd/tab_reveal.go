@@ -55,7 +55,7 @@ func runTabRevealFor(inv *cli.Invocation, kind resolve.Kind) (any, error) {
 		return nil, err
 	}
 	defer s.Close()
-	got, err := s.resolveTab(kind, inv.Arg(kind.String()), resolve.Need{WorkerID: true, Want: resolve.Wants{TabType: true, WorkspaceID: true}})
+	got, err := s.resolveTab(kind, inv.Arg(kind.ArgName()), resolve.Need{WorkerID: true, Want: resolve.Wants{TabType: true, WorkspaceID: true}})
 	if err != nil {
 		return nil, err
 	}

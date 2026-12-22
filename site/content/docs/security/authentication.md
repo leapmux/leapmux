@@ -34,7 +34,7 @@ LeapMux asks you to prove your identity again before a sensitive action, althoug
 
 One proof is valid for **{{< duration elevation-window >}}**. Each sensitive action extends the time, but never beyond {{< duration elevation-cap >}} after the proof. A sign-in with a password or a passkey counts as a proof for {{< duration fresh-authentication-window >}}.
 
-{{< screenshot src="preferences-admin" alt="The Network access page under Administration in Preferences. A notice at the top says that the session is verified until a given time, and it has an End Now button." caption="Click End Now when you leave a shared computer." >}}
+{{< screenshot src="preferences-admin" alt="The Network Access page under Administration in Preferences. A notice at the top says that the session is verified until a given time, and it has an End Now button." caption="Click End Now when you leave a shared computer." >}}
 
 ### What needs elevation
 
@@ -44,7 +44,7 @@ One proof is valid for **{{< duration elevation-window >}}**. Each sensitive act
 - Registering an app, editing it, vouching for it, and changing whether it can ask for elevation
 - The administration of the Hub, also reading it
 
-Some actions only take access away. They need no elevation, because you must be able to do them fast: **Revoke**, **Disconnect**, and **Retire** for an app, and **Deregister…** for a Worker.
+Some actions only take access away. They need no elevation, because you must be able to do them fast: **Revoke**, **Disconnect**, and **Retire** for an app, **Sign Out** for a session, and **Deregister…** for a Worker.
 
 ### How you prove your identity
 
@@ -67,13 +67,19 @@ A command never asks for your password in the terminal. When it needs elevation,
 - **A script has nobody who confirms.** A command that needs elevation fails at once when it runs without a terminal. Plan jobs so that they need no elevation.
 - **A tab in LeapMux never gets elevation.** The credential of an agent or a terminal cannot be elevated.
 
-Five administrator commands accept only a browser session or a sign-in with `leapmux auth login`, because they create or take over accounts: `admin user create`, `reset-password`, `grant-admin`, `revoke-admin`, and `update` with `--email` or `--email-verified`. The Hub refuses service tokens and other apps there, even with elevation.
+Six administrator commands accept only a browser session or a sign-in with `leapmux auth login`, because they create or take over accounts:
+
+- `admin user create`, `reset-password`, `grant-admin`, and `revoke-admin`
+- `admin user update` with `--email` or `--email-verified`
+- `admin api-token issue`, because a token for an account acts as its owner
+
+The Hub refuses service tokens and other apps there, even with elevation.
 
 ## What can act as you, and for how long
 
 | Credential | Who holds it | What it reaches | How long it lasts |
 | --- | --- | --- | --- |
-| Session | Your browser, or LeapMux Desktop | Everything in your account | 7 days without use |
+| Session | Your browser, or LeapMux Desktop. [**Sessions**](/docs/preferences/account/#sign-out-another-device) shows each one. | Everything in your account | 7 days without use |
 | App credential | The `leapmux` command after a sign-in, or a [connected app](/docs/preferences/account/#connected-apps) | The [permissions](/docs/self-hosting/app-authorization/) that you allowed | {{< duration refresh-token digits >}} without use, and at most {{< duration absolute-cap digits >}} |
 | Service token | A script. An administrator [issues it](/docs/self-hosting/admin-cli/#issue-a-token-for-a-script) | The permissions that the administrator chose | The time in `--ttl`, at most {{< duration absolute-cap digits >}}. A new password for the account ends it earlier. |
 | Delegation token | A Worker, for the `leapmux` command in its agent and terminal tabs | [All Workers and workspaces of the owner](/docs/security/trust-model/#what-an-agent-can-reach), without administration | {{< duration access-token digits >}}. The Worker renews it while one of these tabs is open. |
@@ -91,6 +97,7 @@ An app gets a part of your own rights. It never gets a right that you do not hav
 - Change your email address
 - Unlink a sign-in provider
 - End the access of another app
+- See your sessions, or end one. The `leapmux` command is the exception: after `leapmux auth login`, it can do both.
 
 An app with an `admin:` permission acts for an administrator, so it can do more on the Hub. For example, it can retire other apps, delete accounts, or remove a sign-in provider.
 

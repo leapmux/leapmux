@@ -37,7 +37,7 @@ describe('ShellSelector menu', () => {
     // hold it while the list is what has not arrived.
     renderShellSelector({ loading: true })
     expect(menuTrigger(MENU)).toBeDisabled()
-    expect(menuTriggerText(MENU)).toContain('Loading shells...')
+    expect(menuTriggerText(MENU)).toContain('Loading shells…')
   })
 
   it('shows the empty sentinel when not loading and no shells', () => {
@@ -144,7 +144,7 @@ describe('ShellSelector label row', () => {
       />
     ))
     expect(menuTriggerText(MENU)).toContain('/bin/zsh')
-    expect(menuTriggerText(MENU)).not.toContain('Loading shells...')
+    expect(menuTriggerText(MENU)).not.toContain('Loading shells…')
     expect(menuOptions(MENU)).toEqual(['/bin/zsh', '/bin/bash'])
   })
 })

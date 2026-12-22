@@ -56,7 +56,7 @@ test.describe('repository branch discovery', () => {
     if (!await choosePrimary.isVisible())
       await dialog.getByTestId('primary-directory').click()
     await choosePrimary.click()
-    await dialog.getByLabel('Refresh directory tree').click()
+    await dialog.getByLabel('Refresh Directory Tree').click()
     await page.keyboard.press('Escape')
     await retryUntilPass(async () => {
       expect(await menuOptionTexts(dialog, 'branch-select-menu'), 'the refreshed menu lists the new branch').toContain('new-after-open')

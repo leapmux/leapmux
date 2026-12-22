@@ -93,7 +93,7 @@ export const WorkerVersionMismatchDialog: Component<WorkerVersionMismatchDialogP
     if (isSshWorker() || !props.inspectLaunch)
       return ''
     switch (launch()?.launchKind) {
-      case Kind.DESKTOP: return 'This Worker runs inside Desktop. Update and restart Desktop.'
+      case Kind.DESKTOP: return 'This Worker is part of LeapMux Desktop. Update LeapMux Desktop, and start it again.'
       case Kind.CONTAINER: return 'Use the container manager to install the new image and recreate the Worker container.'
       case Kind.COMBINED: return 'Update and restart the combined instance on its host.'
       case Kind.FOREGROUND: return 'Install the matching build and rerun the original Worker command.'
@@ -109,7 +109,7 @@ export const WorkerVersionMismatchDialog: Component<WorkerVersionMismatchDialogP
   return (
     <Dialog
       title={orderBuilds(info(), getBackendBuildInfo()) === 'newer'
-        ? 'Newer than hub'
+        ? 'Newer than Hub'
         : 'Build mismatch'}
       data-testid="worker-version-mismatch-dialog"
       onClose={props.onClose}
@@ -144,7 +144,7 @@ export const WorkerVersionMismatchDialog: Component<WorkerVersionMismatchDialogP
                 </Show>
                 .
                 {props.onRefresh
-                  ? ' This Worker has not advertised a refresh action. Use the CLI to update it.'
+                  ? ' You cannot update this Worker from here. Use the CLI to update it.'
                   : ' Bring the gateway online to review the refresh options, or use the CLI.'}
               </p>
             </Show>
@@ -152,8 +152,8 @@ export const WorkerVersionMismatchDialog: Component<WorkerVersionMismatchDialogP
               class={workerStyles.mismatchCliRow}
               command={remediationCommand()}
               tooltip={isSshWorker()
-                ? 'Copy update command'
-                : 'Copy restart command'}
+                ? 'Copy Update Command'
+                : 'Copy Restart Command'}
               testId="version-mismatch-restart-cmd"
               copyTestId="version-mismatch-copy-cmd"
             />

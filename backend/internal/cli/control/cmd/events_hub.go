@@ -85,7 +85,7 @@ const hubReconnectTimerTag = "events-hub-reconnect"
 
 // errHubEndedFirst is the failure of a first session that ended before its
 // first event.
-var errHubEndedFirst = cli.Newf(cli.CodeUnavailable, "the hub ended the stream before its first event")
+var errHubEndedFirst = cli.Newf(cli.CodeUnavailable, "the Hub ended the stream before its first event")
 
 // runHubSource keeps a subscription to the hub's user events open until ctx
 // ends, and sends what it receives to out.

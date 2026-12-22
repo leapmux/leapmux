@@ -31,6 +31,12 @@ import * as listStyles from './credentialList.css'
 
 type ModalMode = 'add' | 'delete' | 'deactivate' | null
 
+/**
+ * What the removal of a passkey does not do. Somebody who removes the passkey
+ * of a lost laptop expects that this also signs the laptop out.
+ */
+const SESSIONS_OUTLIVE_PASSKEY = 'A browser that is already signed in stays signed in. You can sign it out under Sessions.'
+
 export const AccountPasskeys: Component = () => {
   const auth = useAuth()
   // Every mutation here is sensitive, and NONE of them checks that first: the
@@ -485,7 +491,7 @@ export const AccountPasskeys: Component = () => {
       </div>
 
       <Show when={modal() === 'add'}>
-        <Dialog title="Add passkey" onClose={closeModal} busy={working()}>
+        <Dialog title="Add Passkey" onClose={closeModal} busy={working()}>
           <div class="vstack gap-4">
             <label class={styles.fieldLabel}>
               Name
@@ -504,7 +510,7 @@ export const AccountPasskeys: Component = () => {
       </Show>
 
       <Show when={modal() === 'delete'}>
-        <Dialog title="Remove passkey" onClose={closeModal} busy={working()}>
+        <Dialog title="Remove Passkey" onClose={closeModal} busy={working()}>
           <div class="vstack gap-4">
             <Show when={deleteIsDeactivation()}>
               <div class={warningText}>
@@ -517,6 +523,13 @@ export const AccountPasskeys: Component = () => {
                 setConfirmPassword={setConfirmPassword}
                 labelClass={styles.fieldLabel}
               />
+            </Show>
+            {/*
+              Not beside the password fields above: a new password signs every
+              other browser out, so the sentence would be wrong there.
+            */}
+            <Show when={!deleteIsDeactivation()}>
+              <p>{SESSIONS_OUTLIVE_PASSKEY}</p>
             </Show>
             <StatusLine message={modalMessage()} />
             {/*
@@ -542,9 +555,12 @@ export const AccountPasskeys: Component = () => {
       </Show>
 
       <Show when={modal() === 'deactivate'}>
-        <Dialog title="Disable passkey sign-in" onClose={closeModal} busy={working()}>
+        <Dialog title="Disable Passkey Sign-In" onClose={closeModal} busy={working()}>
           <div class="vstack gap-4">
             <p>Removes all passkeys from your account.</p>
+            <Show when={passwordSet()}>
+              <p>{SESSIONS_OUTLIVE_PASSKEY}</p>
+            </Show>
             <Show when={!passwordSet()}>
               <PasswordFields
                 password={newPassword}

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs'
+import { readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
@@ -27,7 +27,7 @@ test('retries the confirmed workspace request while its first layout is delayed'
   const title = `Waiting ${randomUUID()}`
   await fillWorkspaceTitle(page, title)
   userEvents.hold()
-  const dialog = page.getByRole('dialog', { name: 'New workspace' })
+  const dialog = page.getByRole('dialog', { name: 'New Workspace' })
   await dialog.getByRole('button', { name: 'Create', exact: true }).click()
   await expect(dialog).toBeHidden()
   const created = async () => {
@@ -264,10 +264,11 @@ processTest('opens Agent and Terminal configuration from an offline tab without 
       await expect(tabById(page, agentId!)).toBeVisible()
       await expect(page.getByTestId('tab')).toHaveCount(1)
       if (mode === 'Agent')
-        await page.getByRole('button', { name: 'Close local draft' }).click()
+        await page.getByRole('button', { name: 'Close Local Draft' }).click()
     }
     await restartWorker(server)
-    await expectPrimaryDirectory(launcher, realpathSync(server.agentEnv.HOME!))
+    // The Worker of the active tab is online again, so the launcher starts in the folder of that tab.
+    await expectPrimaryDirectory(launcher, repo)
   }
   finally {
     await ensureWorkerOnline(server)

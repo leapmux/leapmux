@@ -1190,9 +1190,9 @@ export type ArtifactCatalogController = ReturnType<typeof createArtifactCatalogC
 export function catalogEntryOpenVerb(
   info: Pick<ReturnType<typeof catalogEntryInfo>, 'hasLatestOpen'>,
   workspaceArchived: boolean | undefined,
-): 'Focus open tab' | 'Preview' | 'Open' {
+): 'Focus Open Tab' | 'Preview' | 'Open' {
   if (info.hasLatestOpen)
-    return 'Focus open tab'
+    return 'Focus Open Tab'
   if (workspaceArchived)
     return 'Preview'
   return 'Open'
@@ -1338,7 +1338,7 @@ export async function hideCatalogArtifacts(
 
     const title = succeeded.length === 1
       ? `Hidden "${succeeded[0]!.title || 'Artifact'}"`
-      : `Hidden ${succeeded.length} artifacts`
+      : `Hidden ${succeeded.length} Artifacts`
     showNotificationToast({
       title,
       body: 'Hidden from the Artifacts Library. Existing chat links stay readable.',

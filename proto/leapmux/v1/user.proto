@@ -23,6 +23,10 @@ import "leapmux/v1/settings.proto";
 //     RevokeMyAPIToken).
 // The rule behind the line is ScopeNever in internal/hub/auth. See also
 // SCOPE_NEVER in scope.proto.
+//
+// The calls on the caller's own sessions (ListMySessions, RevokeMySession,
+// RevokeMyOtherSessions) hold a scope, because the built-in control CLI makes
+// them. The handlers refuse every other app.
 service UserService {
   option (leapmux.v1.host) = SERVICE_HOST_HUB;
   // Update the current user's profile (username and display name only).
@@ -170,6 +174,36 @@ service UserService {
   // token it revokes.
   rpc RevokeMyAPIToken(RevokeMyAPITokenRequest) returns (RevokeMyAPITokenResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_NEVER };
+  }
+  // The caller's own SESSIONS: which browsers and desktop apps are signed in
+  // to this account, and how to sign one out from another device.
+  //
+  // NONE requires an elevated session, by the rule of the connections above.
+  // Listing returns metadata only, and both endings only REDUCE access: the
+  // owner of a lost laptop must be able to sign it out at once.
+  //
+  // TWO kinds of caller reach them: a session of the account, and a
+  // credential of the built-in control CLI. The handlers refuse every other
+  // app and every service token, whatever its scopes are. The list holds IP
+  // addresses and computer names, which no consent screen mentions, and an
+  // app that ends sessions could sign its owner out again and again. Solo
+  // mode's local user reaches them too, to see the browsers that signed in
+  // over the network.
+  rpc ListMySessions(ListMySessionsRequest) returns (ListMySessionsResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_ACCOUNT_READ };
+  }
+  // Ends one session of the caller and closes its live connections. A client
+  // that ends its OWN session calls AuthService.Logout instead, which also
+  // clears the cookie.
+  rpc RevokeMySession(RevokeMySessionRequest) returns (RevokeMySessionResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_ACCOUNT_WRITE };
+  }
+  // Ends every session of the caller except the one that makes the call. A
+  // caller without a session keeps none. App credentials, service tokens and
+  // the tokens of running tabs stay: ChangePassword is the call that ends
+  // those too.
+  rpc RevokeMyOtherSessions(RevokeMyOtherSessionsRequest) returns (RevokeMyOtherSessionsResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_ACCOUNT_WRITE };
   }
 }
 
@@ -461,4 +495,51 @@ message DisconnectAppResponse {
   // it did rather than only that it succeeded. Zero means the account held
   // none, which is not an error: the caller's goal already holds.
   int64 revoked_credential_count = 1;
+}
+
+// MySession is one of the caller's own sessions: a browser or a desktop app
+// that is signed in. It carries metadata only -- the hash of the session
+// secret never leaves the store layer.
+message MySession {
+  string id = 1;
+  // The browser or the app in words, such as "Chrome on macOS" or "LeapMux
+  // Desktop on alice@laptop". The hub derives it from user_agent, so every
+  // client shows the same name. It is a claim of the client, not a proof.
+  string client_label = 2;
+  // The text that the client sent when it signed in.
+  string user_agent = 3;
+  // The address that signed in. The hub does not update it later.
+  string ip_address = 4;
+  google.protobuf.Timestamp created_at = 5;
+  google.protobuf.Timestamp last_active_at = 6;
+  // When the session ends if nobody uses it before. Each use moves it.
+  google.protobuf.Timestamp expires_at = 7;
+  // True for the session making THIS call. Always false for a caller that
+  // holds no session, such as the control CLI.
+  bool current = 8;
+}
+
+message ListMySessionsRequest {
+  PageRequest page = 1;
+  // Narrow to sessions whose id starts with this prefix (exact match when a full id).
+  string id_prefix = 2;
+}
+
+message ListMySessionsResponse {
+  repeated MySession sessions = 1;
+  PageResponse page = 2;
+}
+
+message RevokeMySessionRequest {
+  string id = 1;
+}
+
+message RevokeMySessionResponse {}
+
+message RevokeMyOtherSessionsRequest {}
+
+message RevokeMyOtherSessionsResponse {
+  // How many sessions ended. Zero means that the account had no other
+  // session, which is not an error: the caller's goal already holds.
+  int64 revoked_session_count = 1;
 }

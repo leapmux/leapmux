@@ -217,9 +217,9 @@ describe('BrowserBindMenu', () => {
     return props
   }
 
-  it('reads Choose agent with no agent chosen', () => {
+  it('reads Choose Agent with no agent chosen', () => {
     renderMenu()
-    expect(screen.getByTestId('bind-trigger')).toHaveTextContent('To: Choose agent')
+    expect(screen.getByTestId('bind-trigger')).toHaveTextContent('To: Choose Agent')
   })
 
   it('names the chosen agent', () => {
@@ -227,9 +227,9 @@ describe('BrowserBindMenu', () => {
     expect(screen.getByTestId('bind-trigger')).toHaveTextContent('To: Claude Code · fix-auth')
   })
 
-  it('reads Choose agent for a chosen agent that it does not list', () => {
+  it('reads Choose Agent for a chosen agent that it does not list', () => {
     renderMenu({ selectedAgentId: 'closed-agent' })
-    expect(screen.getByTestId('bind-trigger')).toHaveTextContent('To: Choose agent')
+    expect(screen.getByTestId('bind-trigger')).toHaveTextContent('To: Choose Agent')
   })
 
   it('lists the suggestions first with their reasons, then the agents by branch', () => {

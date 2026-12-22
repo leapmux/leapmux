@@ -1171,7 +1171,7 @@ describe('ChatView', () => {
       </PreferencesProvider>
     ))
     await reportChatViewportSize(view)
-    expect(view.getByTestId('compaction-indicator')).toHaveTextContent('Compacting context... (auto)')
+    expect(view.getByTestId('compaction-indicator')).toHaveTextContent('Compacting context… (auto)')
   })
 
   it('lays out the hidden premeasure copy at the exact width of the list, and keys the heights by that width', async () => {
@@ -2087,7 +2087,7 @@ describe('ChatView', () => {
         <ChatView messages={[]} pagination={{ hasOlderMessages: true, fetchingOlder: true }} />
       </PreferencesProvider>
     ))
-    const indicator = screen.getByText('Loading older messages...')
+    const indicator = screen.getByText('Loading older messages…')
     expect(indicator).toBeInTheDocument()
     // An IN-FLOW indicator inside the scroll container shifts the virtualized content
     // by its height when fetchingOlder toggles -- a shift the layout shift can't see
@@ -2122,12 +2122,12 @@ describe('ChatView', () => {
     // pre-fetch (not a stall), so the indicator must stay dark.
     top = 2000
     fireEvent.scroll(sc)
-    expect(screen.queryByText('Loading older messages...')).not.toBeInTheDocument()
+    expect(screen.queryByText('Loading older messages…')).not.toBeInTheDocument()
 
     // Clamped at the top edge with the same fetch in flight: now it is a genuine stall.
     top = 0
     fireEvent.scroll(sc)
-    expect(screen.getByText('Loading older messages...')).toBeInTheDocument()
+    expect(screen.getByText('Loading older messages…')).toBeInTheDocument()
   })
 
   it('shows the newer-loading indicator and hides the scroll-to-bottom button while stalled at the bottom', () => {
@@ -2136,7 +2136,7 @@ describe('ChatView', () => {
         <ChatView messages={[]} pagination={{ hasNewerMessages: true, fetchingNewer: true }} />
       </PreferencesProvider>
     ))
-    const indicator = screen.getByText('Loading newer messages...')
+    const indicator = screen.getByText('Loading newer messages…')
     expect(indicator).toBeInTheDocument()
     // The newer indicator takes the scroll-to-bottom button's bottom-center slot, so the
     // button is hidden for the duration of the stall (the only button in this render).
@@ -2153,7 +2153,7 @@ describe('ChatView', () => {
         <ChatView messages={[]} pagination={{ hasNewerMessages: true }} />
       </PreferencesProvider>
     ))
-    expect(screen.queryByText('Loading newer messages...')).not.toBeInTheDocument()
+    expect(screen.queryByText('Loading newer messages…')).not.toBeInTheDocument()
     expect(screen.getByRole('button')).toBeInTheDocument()
   })
 
@@ -2680,16 +2680,16 @@ describe('ChatView', () => {
 
       // Most first views measure within a few frames, so the indicator waits.
       vi.advanceTimersByTime(SKELETON_SHOW_DELAY_MS - 1)
-      expect(view.queryByText('Loading messages...')).toBeNull()
+      expect(view.queryByText('Loading messages…')).toBeNull()
       vi.advanceTimersByTime(1)
-      const indicator = view.queryByText('Loading messages...')
+      const indicator = view.queryByText('Loading messages…')
       expect(indicator).not.toBeNull()
       // An overlay beside the scroll container, so it never moves the rows.
       expect(scrollContainer.contains(indicator)).toBe(false)
 
       await measureHiddenCopies(view.container)
 
-      expect(view.queryByText('Loading messages...')).toBeNull()
+      expect(view.queryByText('Loading messages…')).toBeNull()
       expect(view.container.querySelectorAll('[data-chat-scroll-container] [data-seq]')).toHaveLength(3)
     }
     finally {
@@ -3210,9 +3210,9 @@ describe('ChatView', () => {
     ))
     const scroll = await stubChatViewport(view)
     try {
-      expect(view.queryByRole('button', { name: 'Scroll to bottom' })).toBeNull()
+      expect(view.queryByRole('button', { name: 'Scroll to Bottom' })).toBeNull()
       scroll.scrollTo(1000)
-      expect(await view.findByRole('button', { name: 'Scroll to bottom' })).toBeInTheDocument()
+      expect(await view.findByRole('button', { name: 'Scroll to Bottom' })).toBeInTheDocument()
     }
     finally {
       view.unmount()
@@ -3397,7 +3397,7 @@ describe('ChatView', () => {
     await Promise.resolve()
 
     expect(scrollTop).toBe(552)
-    expect(screen.queryByRole('button', { name: 'Scroll to bottom' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Scroll to Bottom' })).toBeNull()
 
     // A compaction indicator appearing at the tail also re-sticks to the bottom.
     scrollHeight = 1120
@@ -3405,7 +3405,7 @@ describe('ChatView', () => {
     await flushAnimationFrame()
     await Promise.resolve()
     await waitFor(() => expect(scrollTop).toBe(620))
-    expect(screen.queryByRole('button', { name: 'Scroll to bottom' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Scroll to Bottom' })).toBeNull()
 
     // Status chips (e.g. todos) appearing inside ThinkingIndicator also re-stick if they wrap.
     scrollHeight = 1160
@@ -3413,7 +3413,7 @@ describe('ChatView', () => {
     await flushAnimationFrame()
     await Promise.resolve()
     await waitFor(() => expect(scrollTop).toBe(660))
-    expect(screen.queryByRole('button', { name: 'Scroll to bottom' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Scroll to Bottom' })).toBeNull()
     view.unmount()
   })
 
@@ -5379,7 +5379,7 @@ describe('chat view virtualized with stubbed deps', () => {
       vi.useFakeTimers()
       const { queryByText } = render(() => <ChatView messages={fiveMessages()} />)
       admitRows()
-      const indicator = () => queryByText('Loading older messages...')
+      const indicator = () => queryByText('Loading older messages…')
 
       mockState.setAtStagedTopEdge!(true)
       vi.advanceTimersByTime(SKELETON_SHOW_DELAY_MS - 1)
@@ -5397,8 +5397,8 @@ describe('chat view virtualized with stubbed deps', () => {
         <ChatView messages={fiveMessages()} pagination={{ hasNewerMessages: true }} />
       ))
       admitRows()
-      const indicator = () => queryByText('Loading newer messages...')
-      const button = () => queryByRole('button', { name: 'Scroll to bottom' })
+      const indicator = () => queryByText('Loading newer messages…')
+      const button = () => queryByRole('button', { name: 'Scroll to Bottom' })
 
       mockState.setAtStagedBottomEdge!(true)
       vi.advanceTimersByTime(SKELETON_SHOW_DELAY_MS - 1)
@@ -6710,14 +6710,14 @@ describe('chat view virtualized with stubbed deps', () => {
       await flushScrollMetrics()
       expect(scrollStub.jumpToSeq).toHaveBeenLastCalledWith(5n, undefined)
       expect(nextBtn.disabled).toBe(false)
-      expect(nextBtn.getAttribute('aria-label')).toContain('Jump to bottom')
+      expect(nextBtn.getAttribute('aria-label')).toContain('Jump to Bottom')
 
       // Pressing the down step button again jumps to the bottom and disables once at bottom.
       fireEvent.click(nextBtn)
       await flushScrollMetrics()
       expect(scrollStub.scrollToBottom).toHaveBeenCalledTimes(1)
       expect(nextBtn.disabled).toBe(true)
-      expect(nextBtn.getAttribute('aria-label')).toContain('Next prompt')
+      expect(nextBtn.getAttribute('aria-label')).toContain('Next Prompt')
       expect(backBtn.disabled).toBe(false)
 
       // Stepping via the chat.nextPrompt keyboard API after the last prompt also jumps to bottom.

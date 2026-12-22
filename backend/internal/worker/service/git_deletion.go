@@ -125,8 +125,9 @@ func (svc *Service) handleDeleteBranch(_ context.Context, caller channel.Caller,
 		if req.GetCheckoutPinId() != "" && (current.IsWorktree || current.BranchName != req.GetBranchToDelete()) {
 			return errPinChanged
 		}
-		switched, deleteErr := deleteBranchInDirWithInfo(ctx, dir, current, req)
-		if !switched {
+		deletion, deleteErr := deleteBranchInDirWithInfo(ctx, dir, current, req)
+		result.DeletedCommit = deletion.deletedCommit
+		if !deletion.switched {
 			return deleteErr
 		}
 		// A hook can have changed HEAD. Read the attachment while this

@@ -228,7 +228,7 @@ func (c *Config) applyDurationDefaults() {
 // no usable keypair. Its message states only the fact: reregistrationAdvice is
 // the one source of the remedy.
 var ErrUnusableRegisteredKeypair = errors.New(
-	"the worker state is registered, but its keypair is missing or unusable")
+	"the Worker state is registered, but its keypair is missing or unusable")
 
 // KeyMaterial is the Worker's static key material as it is persisted: the three
 // PRIVATE halves, base64-encoded.
@@ -431,7 +431,7 @@ func (fd flagDef) register(fs *pflag.FlagSet) {
 func workerFlagDefs(getenv func(string) string) []flagDef {
 	defs := []flagDef{
 		{name: "config", group: "Common options", usage: "path to config file", value: accountpaths.ConfigFile(getenv, workerMode)},
-		{name: "name", koanfKey: "name", group: "Worker options", usage: "worker display name (default: hostname)", value: ""},
+		{name: "name", koanfKey: "name", group: "Worker options", usage: "Worker display name (default: hostname)", value: ""},
 		{name: "data-dir", koanfKey: "data_dir", group: "Worker options", usage: "data directory, which LEAPMUX_WORKER_DATA_DIR and data_dir of the config file also set; a relative path is relative to the directory of the config file", value: accountpaths.DataDir(getenv, workerMode)},
 		{name: "log-level", koanfKey: "log_level", group: "Worker options", usage: "log level (debug, info, warn, error)", value: defaultLogLevel},
 		{name: "encryption-mode", koanfKey: "encryption_mode", group: "Worker options", usage: "encryption mode (post-quantum)", value: DefaultEncryptionMode},
@@ -649,7 +649,7 @@ func ClearRegistration(files interface {
 		return fmt.Errorf("clear the pending registration: %w", err)
 	}
 	if err := files.ClearState(); err != nil {
-		return fmt.Errorf("clear the worker credentials: %w", err)
+		return fmt.Errorf("clear the Worker credentials: %w", err)
 	}
 	return nil
 }

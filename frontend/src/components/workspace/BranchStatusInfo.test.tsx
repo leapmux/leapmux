@@ -5,7 +5,7 @@ import { render, screen } from '@solidjs/testing-library'
 import { describe, expect, it } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { GitCommitComparisonBasis, GitCommitComparisonFailure, GitCommitComparisonSchema, GitPublicationSchema, GitPublicationState } from '~/generated/proto/leapmux/v1/git_pb'
-import { splitBranchGitFixture } from '~/test-support/gitBranchFixtures'
+import { makeCommitLoss, splitBranchGitFixture } from '~/test-support/gitBranchFixtures'
 import { BranchStatusInfo, countAffectedTabs, hasPushableWork } from './BranchStatusInfo'
 
 function gitState(overrides: BranchGitFixture = {}) {
@@ -88,6 +88,48 @@ describe('BranchStatusInfo', () => {
     ))
     expect(screen.getByText(/3 commits/)).toBeInTheDocument()
     expect(screen.getByText(/not pushed/)).toBeInTheDocument()
+  })
+
+  // The warning beside this block states how many commits the deletion loses. A
+  // second count, of the commits that are not pushed, reads as another loss.
+  it.each([
+    {
+      basis: 'the upstream',
+      state: gitState({ unpushedCommitCount: 3 }),
+      count: /not pushed/,
+    },
+    {
+      basis: 'the fetched origin branches',
+      state: gitState({ remoteBranchMissing: true, unpushedCommitCount: 3 }),
+      count: /absent from fetched origin branches/,
+    },
+    {
+      basis: 'nothing, without an origin',
+      state: gitState({
+        comparison: create(GitCommitComparisonSchema, {
+          basis: GitCommitComparisonBasis.FETCHED_ORIGIN,
+          result: { case: 'unavailable', value: GitCommitComparisonFailure.NO_ORIGIN },
+        }),
+      }),
+      count: /Commit comparison is unavailable/,
+    },
+  ])('leaves out the comparison with $basis when a warning counts the lost commits', ({ state, count }) => {
+    render(() => <BranchStatusInfo branch={branch({ gitState: state })} commitLoss={makeCommitLoss(2)} />)
+    expect(screen.queryByText(count)).toBeNull()
+    // The push destination stays, because it explains the Push button.
+    expect(screen.getByText(/push destination|Push targets/)).toBeInTheDocument()
+  })
+
+  it('keeps the commit count beside a loss that the Worker could not count', () => {
+    render(() => (
+      <BranchStatusInfo
+        branch={branch({
+          gitState: gitState({ unpushedCommitCount: 3 }),
+        })}
+        commitLoss={makeCommitLoss(0)}
+      />
+    ))
+    expect(screen.getByText(/3 commits/)).toHaveTextContent('3 commits not pushed.')
   })
 
   it('shows the missing upstream and the verified commit result separately', () => {

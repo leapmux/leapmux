@@ -124,7 +124,7 @@ func (s *session) resolveQuakeTerminal() (string, *leapmuxv1.TerminalInfo, error
 		return "", nil, err
 	}
 	if info == nil {
-		return "", nil, cli.Newf(cli.CodeNotFound, "no quake terminal is open for %s on worker %s", dir, cli.ShortID(workerID)).
+		return "", nil, cli.Newf(cli.CodeNotFound, "no quake terminal is open for %s on Worker %s", dir, cli.ShortID(workerID)).
 			WithHint(`start it with "leapmux terminal quake open --dir %s" or "leapmux terminal quake run <command>"`, dir)
 	}
 	return workerID, info, nil

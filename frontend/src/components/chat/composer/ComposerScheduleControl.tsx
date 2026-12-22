@@ -34,7 +34,7 @@ export interface ComposerScheduleControlProps {
  *
  * The trigger is a calendar/clock icon with a tooltip -- immediate mode is the
  * default and shows an empty field; a set schedule marks the trigger and
- * changes its accessible name to "Change scheduled send" so a screen reader
+ * changes its accessible name to "Change Scheduled Send" so a screen reader
  * hears the state, not just the action. The popover is a card, not a menu:
  * every click inside it edits the field, the arrow keys step the field
  * instead of moving between the buttons, and only its own buttons close it.
@@ -120,12 +120,12 @@ export const ComposerScheduleControl: Component<ComposerScheduleControlProps> = 
       onToggle={handleToggle}
       class={styles.schedulePopover}
       data-testid="schedule-send-popover"
-      aria-label="Schedule send"
+      aria-label="Schedule Send"
       trigger={triggerProps => (
         <Tooltip
           text={scheduled()
-            ? 'Change scheduled send'
-            : 'Schedule send'}
+            ? 'Change Scheduled Send'
+            : 'Schedule Send'}
           ariaLabel
         >
           <button

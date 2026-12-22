@@ -265,8 +265,8 @@ describe('ChatImageViewer', () => {
       naturalHeight: { value: 64 },
     })
     fireEvent.load(drawn)
-    fireEvent.click(container.querySelector('[aria-label="Actual size (100%)"]')!)
-    fireEvent.click(container.querySelector('[aria-label="Zoom in"]')!)
+    fireEvent.click(container.querySelector('[aria-label="Actual Size (100%)"]')!)
+    fireEvent.click(container.querySelector('[aria-label="Zoom In"]')!)
     await flushAnimationFrames()
     const transform = parseTransform(surface)
     expect(transform.scale).toBeCloseTo(1.25)

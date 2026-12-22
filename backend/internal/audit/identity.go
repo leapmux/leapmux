@@ -66,6 +66,9 @@ var identityComparisonSites = map[string]string{
 	// refusal with a message; the store statement carries the same predicate,
 	// so this is the second of two independent checks rather than the only one.
 	"internal/hub/service.assertAppOwner": "TestAssertAppOwner_ZeroCallerOwnsNothing",
+	// Decides whether a caller may end one session. Somebody else's session
+	// answers as an absent one does.
+	"internal/hub/service.(*UserService).RevokeMySession": "TestRevokeMySessionDeniesZeroCaller",
 	// Decides whether a caller may reuse an already-registered channel.
 	"internal/hub/service.userCanUseChannel": "TestUserCanUseChannelRequiresMatchingIdentity",
 	// Decides whether a delegation token may be minted for a worker. The id is

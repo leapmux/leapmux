@@ -55,7 +55,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
   },
   {
     id: 'devtools',
-    title: 'Developer tools',
+    title: 'Developer Tools',
     category: 'devtools',
     admin: false,
   },
@@ -107,16 +107,16 @@ export const NAV_GROUPS: readonly NavGroup[] = [
   },
   {
     id: 'admin-signup',
-    title: 'Sign-up & Access',
+    title: 'Sign-Up & Access',
     category: 'signup',
     admin: true,
   },
-  // Straight after Sign-up & Access because this section controls the hub's
+  // Straight after Sign-Up & Access because this section controls the hub's
   // network entry points. The solo listen-address row can be hidden while the
   // trusted reverse-proxy row keeps this section visible in every hub mode.
   {
     id: 'admin-network',
-    title: 'Network access',
+    title: 'Network Access',
     category: 'network',
     admin: true,
   },
@@ -132,13 +132,13 @@ export const NAV_GROUPS: readonly NavGroup[] = [
   // a browser row and a hub row, and group.admin picks which source a group
   // draws from.
   //
-  // TITLED "Hub-wide Apps" rather than "Apps": the user-level Apps section
+  // TITLED "Hub-Wide Apps" rather than "Apps": the user-level Apps section
   // beside it holds what this ACCOUNT registered and authorized, and the two
   // one-word titles read as the same list twice. The word the administration
   // side adds is WHO the registration reaches -- every account on the hub.
   {
     id: 'admin-apps',
-    title: 'Hub-wide Apps',
+    title: 'Hub-Wide Apps',
     category: 'apps',
     admin: true,
   },
@@ -176,11 +176,9 @@ export const NAV_GROUPS: readonly NavGroup[] = [
  * moves the default with it. Every entry point used to spell 'appearance'
  * out, which is how the list and the landing section came to disagree.
  *
- * A deployment that HIDES that section still lands somewhere: solo mode hides
- * every Account row, and the dialog resolves a requested id against the
- * visible groups (see `occupiedNavGroups`). Connected apps -- now an Apps row,
- * and the one solo keeps beside App registrations -- is why a solo hub still
- * shows the section at all: it authorizes apps like any other and its owner
- * must be able to disconnect one.
+ * A deployment that hides every row of a section still lands somewhere: the
+ * dialog resolves a requested id against the visible groups (see
+ * `occupiedNavGroups`). Solo mode keeps two Account rows, Password and
+ * Sessions, so its dialog opens on Account too.
  */
 export const DEFAULT_NAV_GROUP_ID: string = NAV_GROUPS[0]!.id

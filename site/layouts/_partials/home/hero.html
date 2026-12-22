@@ -1,8 +1,16 @@
 {{- /*
-  The hero of the landing page: what LeapMux is, the download action, one line
-  of proof, and the logos of the first agents of the matrix.
+  The hero of the landing page: the slogan, what LeapMux is, the download
+  action, one line of proof, and the logos of the first agents of the matrix.
+
+  The slogan is plain text here and in the image of the social preview
+  (og-image.html), so the build fails when it holds a placeholder.
 */ -}}
 {{- $hero := .home.hero -}}
+{{- if not $hero.headline -}}
+  {{- errorf "home/hero.html: data/home.yaml has no hero.headline" -}}
+{{- else if strings.Contains $hero.headline "{" -}}
+  {{- errorf "home/hero.html: hero.headline of data/home.yaml holds a placeholder, which nothing fills: %q" $hero.headline -}}
+{{- end -}}
 {{- $fill := dict "counts" .counts "page" .page -}}
 {{- $release := partial "release.html" .page -}}
 {{- $providers := partialCached "agent-providers.html" .page -}}
@@ -19,8 +27,13 @@
     <span class="lm-hero-status-detail">See the changelog</span>
     {{- end }}
   </a>
-  <h1 id="lm-hero-heading" class="lm-hero-title">{{ partialCached "site-tagline.html" "tagline" }}</h1>
-  <p class="lm-hero-subtitle">{{ partial "home/text.html" (merge $fill (dict "text" $hero.subtitle)) }}</p>
+  <h1 id="lm-hero-heading" class="lm-hero-title">{{ $hero.headline }}</h1>
+  <p class="lm-hero-subtitle">
+    {{- range $index, $phrase := split $hero.subtitle "\n" -}}
+      {{- if $index }} {{ end -}}
+      <span class="lm-hero-phrase">{{ partial "home/text.html" (merge $fill (dict "text" $phrase)) }}</span>
+    {{- end -}}
+  </p>
   {{ partial "download-actions.html" (dict "class" "lm-hero-download") }}
   <ul class="lm-hero-meta" role="list">
     {{- range $hero.meta }}
@@ -28,12 +41,14 @@
     {{- end }}
   </ul>
   {{- with $hero.proof }}
+  {{- /* The span is one unit, so that a narrow screen breaks the line after the name. */ -}}
   <p class="lm-hero-proof">
-    Built by <a href="{{ .href }}">{{ .name }}</a>, the creator of
+    Built by <a href="{{ .href }}">{{ .name }}</a>,
+    <span class="lm-hero-proof-projects">the creator of
     {{- range $index, $project := .projects -}}
       {{- if $index }} and{{ end }} <a href="{{ $project.href }}">{{ $project.name }}</a>
     {{- end -}}
-    .
+    .</span>
   </p>
   {{- end }}
   <div class="lm-hero-agents">

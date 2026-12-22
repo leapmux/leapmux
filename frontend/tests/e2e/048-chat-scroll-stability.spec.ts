@@ -88,6 +88,6 @@ test.describe('chat scroll stability', () => {
     const after = await readRowDistance(page, before!.seq)
     expect(after, `the row of seq ${before!.seq} stays mounted`).not.toBeNull()
     expect(Math.abs(after! - before!.distance), `the row of seq ${before!.seq} moves by at most 1px`).toBeLessThanOrEqual(1)
-    await expect(page.getByRole('button', { name: 'Scroll to bottom' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Scroll to Bottom' })).toBeVisible()
   })
 })

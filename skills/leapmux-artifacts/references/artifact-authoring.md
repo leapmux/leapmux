@@ -66,18 +66,43 @@ When the page needs `<canvas>`, WebGL, or another browser function that the list
 ### Elements
 
 - **Structure:** `article`, `section`, `header`, `footer`, `main`, `nav`, `aside`, `div`, `span`, `figure`, `figcaption`, headings, paragraphs, lists, tables, `blockquote`, `pre`, `code`, `kbd`, `time`, `output`, `progress`, `meter`, `details`, and `summary`.
-- **Controls:** `<button>`, `<input>` of the type `button`, `range`, `number`, `text`, `checkbox`, or `radio`, `<textarea>`, `<select>` with `<option>` and `<optgroup>`, `fieldset`, and `legend`.
+- **Text:** `strong`, `b`, `em`, `i`, `u`, `s`, `small`, `mark`, `sub`, `sup`, `abbr`, `cite`, `q`, `samp`, `var`, `br`, and `hr`.
+- **Controls:** `<label>`, `<button>`, `<input>` of the type `button`, `range`, `number`, `text`, `checkbox`, or `radio`, `<textarea>`, `<select>` with `<option>` and `<optgroup>`, `fieldset`, and `legend`.
 - **Links:** `<a href="...">` to an `http://` or `https://` URL, to a local file, or to an `#id` in the document.
 - **Images:** `<img>` with a `data:image/png;base64,...` source, or `jpeg`, `gif`, or `webp`. An animated image works.
 - **Inline SVG:** `svg`, `g`, `path`, `circle`, `ellipse`, `line`, `polyline`, `polygon`, `rect`, `text`, `tspan`, `title`, and `desc`.
-- **Attributes:** `class`, `id`, `data-*`, `role`, `hidden`, `disabled`, `readonly`, `selected`, and the ARIA attributes `aria-pressed`, `aria-expanded`, `aria-selected`, `aria-current`, `aria-hidden`, and `aria-label`. The `class` and the `data-*` attributes of `<body>` work, so `body.dark` and `body[data-theme="dark"]` select a theme.
+
+### Attributes
+
+Use only the attributes of this section. Almost every other one, such as `required`, `autocomplete`, `onclick`, or `xmlns` on an inline `<svg>`, stops every script of the page.
+
+| Element | Attributes |
+|---|---|
+| Every element, except `<html>` and `<body>` | `class`, `id`, `data-*`, `title`, `style`, `tabindex` (`0` or `-1`), and, outside SVG, `hidden` |
+| `<html>` | `lang` and `dir` |
+| `<body>` | `lang`, `dir`, `class`, and `data-*`, so `body.dark` and `body[data-theme="dark"]` select a theme |
+| Controls | `type`, `name`, `for`, `value`, `placeholder`, `min`, `max`, `step`, `maxlength`, `rows`, `cols`, `size`, `label`, `checked`, `selected`, `disabled`, and `readonly` |
+| `<progress>` and `<meter>` | `value`, `min`, `max`, `low`, `high`, and `optimum` |
+| `<details>` | `open` |
+| `<time>` | `datetime` |
+| `<td>` and `<th>` | `colspan`, `rowspan`, and `scope` |
+| `<a>` | `href`, `target="_blank"`, and `rel` with `noopener`, `noreferrer`, `nofollow`, or `external` |
+| `<img>` | `src`, `alt`, `width`, and `height` |
+| Inline SVG, position and shape | `viewBox`, `preserveAspectRatio`, `transform`, `d`, `points`, `x`, `y`, `x1`, `y1`, `x2`, `y2`, `cx`, `cy`, `r`, `rx`, `ry`, `width`, and `height` |
+| Inline SVG, paint | `fill`, `fill-opacity`, `fill-rule`, `clip-rule`, `opacity`, `stroke`, `stroke-width`, `stroke-opacity`, `stroke-linecap`, `stroke-linejoin`, `stroke-dasharray`, `stroke-dashoffset`, `vector-effect`, and `shape-rendering` |
+| Inline SVG, text | `text-anchor`, `dominant-baseline`, `text-rendering`, `font-family`, `font-size`, `font-style`, `font-weight`, and `letter-spacing` |
+
+Every element except `<html>` and `<body>` also takes these:
+
+- **ARIA:** `aria-label`, `aria-labelledby`, `aria-describedby`, `aria-controls`, `aria-live`, `aria-hidden`, `aria-checked`, `aria-pressed`, `aria-expanded`, `aria-selected`, `aria-current`, `aria-valuenow`, `aria-valuemin`, and `aria-valuemax`.
+- **`role`:** only `img`, `group`, `status`, `presentation`, `note`, `tablist`, `tab`, `tabpanel`, `region`, `list`, `listitem`, `menu`, `menuitem`, `alert`, `progressbar`, `toolbar`, `radiogroup`, and `radio`.
 
 ### CSS
 
 Use inline styles or a `<style>` element.
 
 - **Selectors:** `*`, tags, classes, and IDs, at most eight parts, with the combinators ` `, `>`, `+`, and `~`.
-- **State:** `:hover`, `:focus-visible`, `:active`, `:disabled`, `:checked`, `:placeholder-shown`, `:read-only`, `:indeterminate`, `:first-child`, `:last-child`, `:nth-child(...)`, `:nth-last-child(...)`, and one level of `:not(...)`, `:is(...)`, and `:where(...)`. Also `[data-*="..."]`, `[aria-*="..."]`, `[hidden]`, `[open]`, `[disabled]`, `[readonly]`, and `[selected]`.
+- **State:** `:hover`, `:focus-visible`, `:active`, `:disabled`, `:checked`, `:placeholder-shown`, `:read-only`, `:indeterminate`, `:first-child`, `:last-child`, `:nth-child(...)`, `:nth-last-child(...)`, and one level of `:not(...)`, `:is(...)`, and `:where(...)`. Also `[data-*="..."]`, `[role="..."]`, `[hidden]`, `[open]`, `[disabled]`, `[readonly]`, and `[selected]`. Of the ARIA attributes, a selector takes only `aria-hidden`, `aria-checked`, `aria-pressed`, `aria-expanded`, `aria-selected`, and `aria-current`.
 - **Variables:** define `--token` on `:root` or `:host`, and use `var(--token)`, with a fixed fallback if you want one. A variable cannot use another variable.
 - **Media queries:** `min-width`, `max-width`, ranges of `width` and `height`, `orientation`, `prefers-color-scheme`, `prefers-reduced-motion`, `prefers-contrast`, `hover`, and `pointer`.
 - **Layout:** `box-sizing`, `margin`, `padding`, `inset`, `flex`, and `grid`, with `repeat(auto-fit, minmax(...))`. Use tracks such as `minmax(0, 1fr) 12rem`, or a basis such as `flex: 1 1 min-content`. `z-index` works from -10 to 100.
@@ -122,7 +147,7 @@ Write classic `<script>` elements without a `src`.
 ### Messages of the preview
 
 - **Preview may look different:** the preview left out a style that it knows but does not support, such as `backdrop-filter: blur(4px)`. Scripts still run.
-- **Another message:** the preview found an unknown property, an external resource, or a value above a limit, and it does not run the scripts. Correct the file, and publish a revision.
+- **Another message:** the preview found an unsupported element, attribute, or selector, an unknown property, an external resource, or a value above a limit. One of them, such as `role="dialog"`, stops every script of the page. Correct the file, and publish a revision.
 
 ### Example
 

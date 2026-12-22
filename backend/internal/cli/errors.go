@@ -3,10 +3,10 @@
 // the resolution of an abbreviated command name.
 //
 // A command never prints its own failure. It returns an error, and the root
-// prints that error once, as text on stderr or as an envelope on stdout with
-// --json. One function, FromError, decides the code of every error, so no
-// call site can choose a code that disagrees with the code of the same cause
-// elsewhere.
+// prints that error once: as text on stderr, and with --json or --format
+// ndjson also as an envelope on stdout. One function, FromError, decides the
+// code of every error, so no call site can choose a code that disagrees with
+// the code of the same cause elsewhere.
 package cli
 
 import (

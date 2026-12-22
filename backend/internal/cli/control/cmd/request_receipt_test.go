@@ -353,9 +353,7 @@ func TestRetryCommandBuilders_IncludeAllSchemaWorkspaceAndTerminalWaitFlags(t *t
 	})
 
 	t.Run("terminal run includes change and after-offset", func(t *testing.T) {
-		inv := captureTestInvocation(t, "run <terminal> [command]", func(fs *pflag.FlagSet) {
-			addTerminalWaitConditionFlags(fs, true)
-		}, "tm-1", "make test", "--change", "--after-offset", "1024", "--timeout", "1m")
+		inv := captureTestInvocation(t, "run <terminal> [command]", terminalRunWaitFlags.register, "tm-1", "make test", "--change", "--after-offset", "1024", "--timeout", "1m")
 
 		got := buildTerminalRunRetryCmd(inv, "tm-1", "make test", true, "req-tm")
 		assert.Equal(t,

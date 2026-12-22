@@ -227,8 +227,24 @@ message BranchGitState {
   GitPublication publication = 10; // Absent when the Worker cannot offer Push.
 }
 
+// CommitLoss reports the commits that a deletion loses. The deletion of a
+// local branch, or of a worktree with a detached HEAD, loses each commit that
+// no other local branch, no tag, and no remote-tracking ref holds.
+message CommitLoss {
+  // One sentence for the user, without a final period.
+  string reason = 1;
+  // The number of lost commits, or 0 when the Worker could not count them. The
+  // deletion needs the force in both cases.
+  int32 commit_count = 2;
+}
+
 message WorktreeRemovalForceReasons {
+  // Every condition that needs the force, one sentence each. It includes
+  // commit_loss.reason.
   repeated string reasons = 1;
+  // Set when the removal loses commits. A close that keeps the worktree
+  // deletes nothing, so it must ignore commit_loss.reason.
+  CommitLoss commit_loss = 2;
 }
 
 // WorktreeRemovalVerdict states whether a linked worktree can be deleted
@@ -541,6 +557,9 @@ message InspectBranchDeletionResponse {
   string reviewed_tip = 10;
   // Plain inspection reports detached HEAD separately from branch_name.
   string detached_head_commit = 11;
+  // Set when the deletion loses commits, and so needs the force. For a linked
+  // worktree, it repeats the commit_loss of worktree_removal_verdict.
+  CommitLoss commit_loss = 12;
 }
 
 // InspectWorktreeRemoval checks a checkout before tabs close. With a removal
@@ -626,15 +645,23 @@ message CreateBranchResponse {}
 // remaining local branch) before deleting it, or returns InvalidArgument if none
 // can be chosen unambiguously. If checkout succeeds but deletion fails, the
 // Worker keeps the checkout and returns deletion_error in the result.
+//
+// Without force, the Worker refuses a deletion that loses commits (see
+// CommitLoss). It refuses before the checkout, with FailedPrecondition and
+// RPC_ERROR_REASON_FORCE_REQUIRED.
 message DeleteBranchRequest {
   string path = 1;
   string branch_to_delete = 2;
   string switch_to_branch = 3; // Optional selection as in CheckoutBranchRequest.branch.
-  // The dialog supplies the reviewed tip. Explicit CLI deletion uses the branch name alone.
+  // The dialog supplies the reviewed tip. Explicit CLI deletion uses the
+  // branch name alone. The Worker compares a present tip also with force.
   optional string reviewed_tip = 4;
   // A caller can query this operation after losing the reply.
   string operation_id = 5;
   string checkout_pin_id = 6;
+  // Delete the branch also when the deletion loses commits, or when the Worker
+  // cannot count them.
+  bool force = 7;
 }
 
 message DeleteBranchResponse {
@@ -642,6 +669,10 @@ message DeleteBranchResponse {
   string checked_out_branch = 1;
   // Nonempty only when checkout completed and deletion failed.
   string deletion_error = 2;
+  // The full commit ID that the deleted branch pointed at. The command
+  // `git branch <branch_to_delete> <deleted_commit>` restores the branch.
+  // Empty when deletion_error is set.
+  string deleted_commit = 3;
 }
 
 message GetBranchDeletionStatusRequest {
@@ -716,19 +747,23 @@ message CreateGitWorktreeResponse {
 
 message RemoveGitWorktreeRequest {
   string path = 1;
-  // Remove a worktree with modified or untracked files, and delete its
-  // branch even when the branch is not merged.
+  // Remove a worktree also when the removal loses modified files, untracked
+  // files, or commits (see CommitLoss). Without force, the Worker refuses such
+  // a removal with FailedPrecondition and RPC_ERROR_REASON_FORCE_REQUIRED.
   bool force = 2;
   // Keep the local branch that the worktree had checked out. Otherwise the
-  // Worker deletes it at the commit that the removal read. Without force, it
-  // refuses the removal when that commit is not merged into the branch's
-  // upstream, or into HEAD when the branch has no upstream.
+  // Worker deletes it at the commit that the removal read. A detached HEAD has
+  // no branch to keep, so its commits need the force also with keep_branch.
   bool keep_branch = 3;
 }
 
 message RemoveGitWorktreeResponse {
   // Set when the Worker tried to delete the branch.
   WorktreeBranchCleanup branch_cleanup = 1;
+  // Set when the removed worktree had a detached HEAD: the full commit ID that
+  // HEAD pointed at. The command `git branch <name> <detached_head_commit>`
+  // keeps its commits.
+  string detached_head_commit = 2;
 }
 
 // Removes a checkout that InspectBranchDeletion or InspectTabsClose reviewed,
@@ -741,9 +776,10 @@ message RemoveReviewedWorktreeRequest {
   // to a deadline, until none of them is live or still closing.
   repeated TabIdent closing_tabs = 3;
   // Authorize `git worktree remove --force` when the reviewed inspection
-  // reported forceable conditions (dirty files, initialized submodules,
-  // nested Git checkouts, or uninspected filters/sparse checkouts). Never
-  // overrides hard blocks such as `git worktree lock`.
+  // reported forceable conditions (dirty files, commits that the deletion
+  // loses, initialized submodules, nested Git checkouts, or uninspected
+  // filters/sparse checkouts). Never overrides hard blocks such as
+  // `git worktree lock`.
   bool force = 4;
 }
 

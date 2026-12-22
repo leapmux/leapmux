@@ -83,7 +83,7 @@ describe('ArtifactRevisionPicker', () => {
         saved={vi.fn()}
       />
     ))
-    fireEvent.click(await screen.findByRole('button', { name: 'Choose a base revision' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Choose a base version' }))
     const option = await screen.findByRole('menuitemradio', { name: /Report v1/ })
     publish(current => ({
       ...current,
@@ -158,14 +158,14 @@ describe('ArtifactRevisionPicker', () => {
       />
     ))
 
-    const trigger = await screen.findByRole('button', { name: 'Choose a base revision' })
+    const trigger = await screen.findByRole('button', { name: 'Choose a base version' })
     fireEvent.click(trigger)
     expect(await screen.findByRole('menuitemradio', { name: 'Report 2 v1 · message 2' })).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'Load More' }))
     expect(await screen.findByRole('menuitemradio', { name: 'The first report v1 · message 1' })).toBeVisible()
     expect(listSpy).toHaveBeenCalledTimes(2)
 
-    fireEvent.input(screen.getByRole('combobox', { name: 'Filter artifact revisions' }), {
+    fireEvent.input(screen.getByRole('combobox', { name: 'Filter versions' }), {
       target: { value: 'The first report' },
     })
     expect(await screen.findByRole('menuitemradio', { name: 'The first report v1 · message 1' })).toBeVisible()
@@ -239,10 +239,10 @@ describe('ArtifactRevisionPicker', () => {
       />
     ))
 
-    const trigger = await screen.findByRole('button', { name: 'Choose a base revision' })
+    const trigger = await screen.findByRole('button', { name: 'Choose a base version' })
     fireEvent.click(trigger)
-    expect(await screen.findByRole('menuitemradio', { name: 'Queue v1 · message 3 · revision first' })).toBeVisible()
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Queue v1 · message 3 · revision second' }))
+    expect(await screen.findByRole('menuitemradio', { name: 'Queue v1 · message 3 · version first' })).toBeVisible()
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'Queue v1 · message 3 · version second' }))
     expect(await screen.findByRole('button', { name: 'Queue v2 · message 4' })).toBeVisible()
     expect(history).toHaveBeenCalledExactlyOnceWith('worker', {
       address: expect.objectContaining({
@@ -256,7 +256,7 @@ describe('ArtifactRevisionPicker', () => {
       signal: expect.any(AbortSignal),
     })
 
-    fireEvent.click(screen.getByRole('button', { name: 'Save Revision' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save Version' }))
     await vi.waitFor(() => expect(saved).toHaveBeenCalledExactlyOnceWith(promoted))
     expect(link).toHaveBeenCalledExactlyOnceWith('worker', {
       base: expect.objectContaining({
@@ -327,7 +327,7 @@ describe('ArtifactRevisionPicker', () => {
       />
     ))
 
-    const trigger = await screen.findByRole('button', { name: 'Choose a base revision' })
+    const trigger = await screen.findByRole('button', { name: 'Choose a base version' })
     fireEvent.click(trigger)
     const radios = await screen.findAllByRole('menuitemradio')
     expect(radios[0]).toHaveAccessibleName('Spec Doc v3 (same file)')
@@ -335,7 +335,7 @@ describe('ArtifactRevisionPicker', () => {
 
     fireEvent.click(radios[0]!)
     await screen.findByRole('button', { name: 'Spec Doc v3 (same file)' })
-    fireEvent.click(screen.getByRole('button', { name: 'Save Revision' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save Version' }))
 
     await vi.waitFor(() => expect(onSelect).toHaveBeenCalledOnce())
     expect(onSelect.mock.calls[0]![0]).toMatchObject({
@@ -402,7 +402,7 @@ describe('ArtifactRevisionPicker', () => {
     ))
 
     // Page 1 had only a non-message library item, so choices() is empty yet Load more stays clickable!
-    await screen.findByText('No other message-backed artifacts of this kind are available to link.')
+    await screen.findByText('No other artifact of this kind that an agent made in a chat is available.')
     const loadMore = screen.getByRole('button', { name: 'Load More' })
     fireEvent.click(loadMore)
     await vi.waitFor(() => expect(listSpy).toHaveBeenCalledTimes(2))
@@ -468,11 +468,11 @@ describe('ArtifactRevisionPicker', () => {
         saved={vi.fn()}
       />
     ))
-    fireEvent.click(await screen.findByRole('button', { name: 'Choose a base revision' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Choose a base version' }))
     fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Plan v1' }))
     await screen.findByRole('button', { name: 'Plan v1' })
-    fireEvent.click(screen.getByRole('button', { name: 'Save Revision' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('Could not save the file as a revision.')
+    fireEvent.click(screen.getByRole('button', { name: 'Save Version' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not save the file as a version.')
   })
 
   it('keeps loaded choices matching formatted labels when server query omits synthetic version text', async () => {
@@ -513,10 +513,10 @@ describe('ArtifactRevisionPicker', () => {
       />
     ))
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Choose a base revision' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Choose a base version' }))
     expect(await screen.findByRole('menuitemradio', { name: 'CSV table v1 · message 2' })).toBeVisible()
 
-    fireEvent.input(screen.getByRole('combobox', { name: 'Filter artifact revisions' }), {
+    fireEvent.input(screen.getByRole('combobox', { name: 'Filter versions' }), {
       target: { value: 'CSV table v1' },
     })
     await vi.waitFor(() => {
@@ -581,10 +581,10 @@ describe('ArtifactRevisionPicker', () => {
       />
     ))
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Choose a base revision' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Choose a base version' }))
     expect(await screen.findByRole('menuitemradio', { name: 'Recent Plan v1' })).toBeVisible()
 
-    const searchbox = screen.getByRole('combobox', { name: 'Filter artifact revisions' })
+    const searchbox = screen.getByRole('combobox', { name: 'Filter versions' })
     fireEvent.input(searchbox, {
       target: { value: 'Archived Design' },
     })
@@ -629,7 +629,7 @@ describe('ArtifactRevisionPicker', () => {
           artifactKind: ArtifactKind.IMAGE,
           title: 'Settings',
           sourceKindLabel: 'Screenshot',
-          saveErrorMessage: 'Could not save the screenshot as a revision.',
+          saveErrorMessage: 'Could not save the screenshot as a version.',
           onSelect: vi.fn().mockRejectedValue(new Error('capture failed')),
         }}
         workerId="worker"
@@ -640,10 +640,10 @@ describe('ArtifactRevisionPicker', () => {
     ))
 
     expect(screen.getByText('Screenshot: Settings')).toBeInTheDocument()
-    fireEvent.click(await screen.findByRole('button', { name: 'Choose a base revision' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Choose a base version' }))
     fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Settings v1' }))
     await screen.findByRole('button', { name: 'Settings v1' })
-    fireEvent.click(screen.getByRole('button', { name: 'Save Revision' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('Could not save the screenshot as a revision.')
+    fireEvent.click(screen.getByRole('button', { name: 'Save Version' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not save the screenshot as a version.')
   })
 })

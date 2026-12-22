@@ -579,7 +579,7 @@ describe('ArtifactInline', () => {
     expect(request).toHaveBeenCalledOnce()
   })
 
-  it('exposes Open as child tab… on inline cards when openAsChild is provided and hides it when workspaceArchived', () => {
+  it('exposes Open as Child Tab… on inline cards when openAsChild is provided and hides it when workspaceArchived', () => {
     const open = vi.fn()
     const openAsChild = vi.fn()
     const { unmount } = render(() => (
@@ -605,7 +605,7 @@ describe('ArtifactInline', () => {
       />
     ))
 
-    fireEvent.click(screen.getByRole('button', { name: 'Open as child tab…' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Open as Child Tab…' }))
     expect(openAsChild).toHaveBeenCalledWith(expect.anything(), 'Interactive Report', 'preview')
     unmount()
 
@@ -632,7 +632,7 @@ describe('ArtifactInline', () => {
         }}
       />
     ))
-    expect(screen.queryByRole('button', { name: 'Open as child tab…' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Open as Child Tab…' })).toBeNull()
   })
 
   it('stamps browser origin attributes and renders the provenance chip in both live and measure modes', () => {

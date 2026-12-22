@@ -17,9 +17,9 @@ In the example, Claude Code wrote the change and Codex reviews it.
 ## In the app
 
 1. Select the tab of the agent that wrote the change. A new agent then starts in the same folder.
-2. Click **New agent** in the tab bar. Keep **Use Current State**, so that the reviewer sees the same files.
+2. Click **New Agent** in the tab bar. Keep **Use Current State**, so that the reviewer sees the same files.
 3. Select Codex below the message box.
-4. Click **More agent options** (**…**). In the list **Settings**, open **Permissions**, and select **Read Only**. Codex then asks you before it changes a file. For another agent, keep a mode that asks you.
+4. Click **More Agent Options** (**…**). In the list **Settings**, open **Permissions**, and select **Read Only**. Codex then asks you before it changes a file. For another agent, keep a mode that asks you.
 5. Type the task, and click **Send**:
 
    ```text

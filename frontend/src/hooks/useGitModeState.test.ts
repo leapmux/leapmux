@@ -618,12 +618,14 @@ describe('initialIntentForMode', () => {
 })
 
 describe('dirtyWarningCopy', () => {
-  it('explains the discard-or-fail risk for SwitchBranch', () => {
+  it('states that a switch keeps the changes, or that Git refuses it', () => {
     const copy = dirtyWarningCopy(GitMode.SwitchBranch)
     expect(copy).toMatch(/uncommitted changes/i)
-    // Only the switch warning mentions failure or discarded changes. The
-    // other warnings state whether the new branch or worktree includes the changes.
-    expect(copy).toMatch(/fail|discard/i)
+    // The Worker runs `git switch` without a force flag, so Git carries the
+    // changes over, or refuses the switch and changes nothing.
+    expect(copy).toMatch(/stay in the working copy/i)
+    expect(copy).toMatch(/Git refuses the switch/i)
+    expect(copy).not.toMatch(/discard/i)
   })
 
   it('says the new branch will inherit uncommitted changes for CreateBranch', () => {

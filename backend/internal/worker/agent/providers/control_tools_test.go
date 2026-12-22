@@ -98,3 +98,25 @@ func TestProvidersWithLocalPlanApprovalSettings(t *testing.T) {
 		assert.Empty(t, registry.Plugin(provider).PlanApprovalOptions(""), "provider %v has no local plan approval settings", provider)
 	}
 }
+
+// TestPlanApprovalOptionsPrecedeExitOnlyOutsideThePermissionModeOfPlan checks each
+// provider that takes the options of a plan approval before the approval. Its
+// permission mode must not hold plan mode, or the options would end plan mode while
+// the exit still waits.
+func TestPlanApprovalOptionsPrecedeExitOnlyOutsideThePermissionModeOfPlan(t *testing.T) {
+	t.Parallel()
+
+	registry := Registry()
+	var precede []leapmuxv1.AgentProvider
+	for _, provider := range registry.Providers() {
+		plugin := registry.Plugin(provider)
+		if !plugin.PlanApprovalOptionsPrecedeExit() {
+			continue
+		}
+		precede = append(precede, provider)
+		assert.Empty(t, plugin.PlanModePermissionMode(agent.PlanModeControlEnter), "%v enters plan mode through its permission mode", provider)
+		assert.Empty(t, plugin.PlanModePermissionMode(agent.PlanModeControlExit), "%v leaves plan mode through its permission mode", provider)
+	}
+	assert.Equal(t, []leapmuxv1.AgentProvider{leapmuxv1.AgentProvider_AGENT_PROVIDER_GITHUB_COPILOT}, precede)
+	assert.False(t, agent.ProviderDefaults{}.PlanApprovalOptionsPrecedeExit())
+}

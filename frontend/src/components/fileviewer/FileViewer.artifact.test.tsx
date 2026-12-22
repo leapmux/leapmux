@@ -135,7 +135,7 @@ describe('FileViewer artifact promotion', () => {
     expect(trigger).toBeEnabled()
     expect(trigger).toHaveAttribute('aria-label', 'Save as Artifact')
     fireEvent.click(trigger)
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Save as new artifact' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Save as New Artifact' }))
 
     await waitFor(() => expect(workerArtifact.publishArtifact).toHaveBeenCalledOnce())
     const [, req] = vi.mocked(workerArtifact.publishArtifact).mock.calls[0]!
@@ -211,7 +211,7 @@ describe('FileViewer artifact promotion', () => {
     expect(onOpenArtifact).toHaveBeenCalledOnce()
   })
 
-  it('opens ArtifactRevisionPicker on Add as version… and publishes with the chosen base', async () => {
+  it('opens ArtifactRevisionPicker on Add as Version… and publishes with the chosen base', async () => {
     const family = makeSummary('art-9', 'Spec Draft', 1n, '/repo/docs/notes.md')
     vi.mocked(workerArtifact.listArtifacts).mockResolvedValue(create(ListArtifactsResponseSchema, {
       artifacts: [family],
@@ -235,14 +235,14 @@ describe('FileViewer artifact promotion', () => {
 
     const trigger = await screen.findByTestId('file-save-artifact-trigger')
     fireEvent.click(trigger)
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Add as version…' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Add as Version…' }))
 
-    const pickerDropdown = await screen.findByRole('button', { name: 'Choose a base revision' })
+    const pickerDropdown = await screen.findByRole('button', { name: 'Choose a base version' })
     fireEvent.click(pickerDropdown)
     const option = await screen.findByRole('menuitemradio', { name: /Spec Draft v1 \(same file\)/u })
     fireEvent.click(option)
 
-    const saveBtn = await screen.findByRole('button', { name: 'Save Revision' })
+    const saveBtn = await screen.findByRole('button', { name: 'Save Version' })
     await waitFor(() => expect(saveBtn).toBeEnabled())
     fireEvent.click(saveBtn)
 
@@ -278,7 +278,7 @@ describe('FileViewer artifact promotion', () => {
     const trigger = await screen.findByTestId('file-save-artifact-trigger')
     await waitFor(() => expect(trigger).toBeEnabled())
     fireEvent.click(trigger)
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Save as new artifact' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Save as New Artifact' }))
 
     await waitFor(() => expect(readBlobSpy).toHaveBeenCalledWith(expect.objectContaining({
       maxBytes: MAX_ARTIFACT_SOURCE_BYTES,
@@ -310,12 +310,12 @@ describe('FileViewer artifact promotion', () => {
 
     const trigger = await screen.findByTestId('file-save-artifact-trigger')
     fireEvent.click(trigger)
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Save as new artifact' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Save as New Artifact' }))
 
     await waitFor(() => expect(showWarnToastMock).toHaveBeenCalledWith('Could not save artifact.', expect.any(Error)))
   })
 
-  it('disables Save as artifact in archived workspaces, diff mode, and files exceeding 10 MiB', async () => {
+  it('disables Save as Artifact in archived workspaces, diff mode, and files exceeding 10 MiB', async () => {
     const archivedRender = render(() => (
       <FileViewer
         workerId="w1"
@@ -395,7 +395,7 @@ describe('FileViewer artifact promotion', () => {
 
     const pdfTrigger = await pdfView.findByTestId('file-save-artifact-trigger')
     fireEvent.click(pdfTrigger)
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Save as new artifact' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Save as New Artifact' }))
     await waitFor(() => expect(workerArtifact.publishArtifact).toHaveBeenCalledOnce())
     const [, pdfReq] = vi.mocked(workerArtifact.publishArtifact).mock.calls[0]!
     expect(pdfReq.kind).toBe(ArtifactKind.PDF)
@@ -424,7 +424,7 @@ describe('FileViewer artifact promotion', () => {
     const stagedTrigger = await screen.findByTestId('file-save-artifact-trigger')
     await waitFor(() => expect(stagedTrigger).toBeEnabled())
     fireEvent.click(stagedTrigger)
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Save as new artifact' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Save as New Artifact' }))
 
     await waitFor(() => expect(showWarnToastMock).toHaveBeenCalledWith('Could not save artifact.', expect.any(Error)))
     readBlobSpy.mockRestore()
@@ -477,10 +477,10 @@ describe('FileViewer artifact promotion', () => {
 
     const trigger = await activeView.findByTestId('file-save-artifact-trigger')
     fireEvent.click(trigger)
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Add as version…' }))
-    fireEvent.click(await screen.findByRole('button', { name: 'Choose a base revision' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Add as Version…' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Choose a base version' }))
     fireEvent.click(await screen.findByRole('menuitemradio', { name: /Architecture Spec v2/u }))
-    const saveRevBtn = screen.getByRole('button', { name: 'Save Revision' })
+    const saveRevBtn = screen.getByRole('button', { name: 'Save Version' })
     await waitFor(() => expect(saveRevBtn).toBeEnabled())
     fireEvent.click(saveRevBtn)
 

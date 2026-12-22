@@ -64,7 +64,7 @@ export function passkeyErrorMessage(err: unknown, fallback: string): string | nu
  *
  * ONE text for each blocker, beside `passkeyErrorMessage`, because two
  * surfaces already say it and they must say the same thing: the account
- * panel disables Add passkey, and the step-up form explains a passkey-only
+ * panel disables Add Passkey, and the step-up form explains a passkey-only
  * account it cannot verify. Each sentence identifies the party that has to act,
  * because the three remedies go to three different people -- the reader
  * moves to a secure address, the reader changes browser, or an
@@ -76,12 +76,12 @@ export function passkeyBlockerMessage(blocker: PasskeyBlocker): string {
       return 'Passkeys work in your browser, not in this app.'
     case 'insecure-context':
       return 'A browser runs a passkey only on a secure page. '
-        + 'Open the hub over HTTPS, or at a localhost address.'
+        + 'Open the Hub over HTTPS, or at a localhost address.'
     case 'no-webauthn':
       return 'This browser does not support passkeys. Use a browser with WebAuthn support.'
     case 'origin-not-allowed':
-      return 'This hub does not run passkey ceremonies at this address. '
-        + 'Open the hub through its configured URL, or ask an administrator to publish '
+      return 'This Hub accepts no passkey at this address. '
+        + 'Open the Hub through its configured URL, or ask an administrator to publish '
         + 'the address you reach it by.'
   }
 }
@@ -139,7 +139,7 @@ export type WebAuthnCredentialInit = MessageInitShape<typeof WebAuthnCredentialS
  */
 function requireChallenge(challenge: WebAuthnChallenge | undefined): WebAuthnChallenge {
   if (!challenge)
-    throw new Error('The hub could not start the passkey prompt. Try again.')
+    throw new Error('The Hub could not start the passkey prompt. Try again.')
   return challenge
 }
 

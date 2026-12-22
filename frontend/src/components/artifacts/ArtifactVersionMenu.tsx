@@ -76,7 +76,7 @@ export function ArtifactVersionMenu(props: ArtifactVersionMenuProps) {
       <DropdownMenu
         as="div"
         structured
-        aria-label="Artifact versions"
+        aria-label="Artifact Versions"
         class={artifactVersionMenu}
         popoverRef={(el) => { popoverEl = el }}
         onBeforeToggle={(opening) => {
@@ -100,10 +100,10 @@ export function ArtifactVersionMenu(props: ArtifactVersionMenuProps) {
           </button>
         )}
       >
-        <DropdownMenuList role="menu" aria-label="Artifact versions" aria-busy={props.loading} class={artifactVersionList}>
+        <DropdownMenuList role="menu" aria-label="Artifact Versions" aria-busy={props.loading} class={artifactVersionList}>
           <Show when={everOpened()}>
             <Show when={props.versions.length > 0}>
-              <DropdownMenuSectionHeader>Revisions</DropdownMenuSectionHeader>
+              <DropdownMenuSectionHeader>Versions</DropdownMenuSectionHeader>
             </Show>
             <For each={props.versions}>
               {view => (
@@ -173,11 +173,11 @@ export function ArtifactVersionMenu(props: ArtifactVersionMenuProps) {
                 disabled={props.loading}
                 onClick={() => props.onLoadMore()}
               >
-                Earlier versions
+                Earlier Versions
               </button>
             </Show>
             <Show when={props.failed}>
-              <DropdownMenuEmpty role="status">Revision history is unavailable.</DropdownMenuEmpty>
+              <DropdownMenuEmpty role="status">The earlier versions are unavailable.</DropdownMenuEmpty>
               <button
                 type="button"
                 role="menuitem"
@@ -194,7 +194,7 @@ export function ArtifactVersionMenu(props: ArtifactVersionMenuProps) {
         : undefined}
       >
         {view => (
-          <button type="button" class={artifactVersionUpdateButton} onClick={() => open(view())}>{`View Revision ${view().revision?.ordinal}`}</button>
+          <button type="button" class={artifactVersionUpdateButton} onClick={() => open(view())}>{`View Version ${view().revision?.ordinal}`}</button>
         )}
       </Show>
     </div>

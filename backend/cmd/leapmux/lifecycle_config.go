@@ -374,7 +374,7 @@ func (f *lifecycleFlags) loadConfiguration(fs *pflag.FlagSet) (*lifecycleConfigu
 		}
 		configuration.checkStartup = func(directory *lifecycle.DirectoryLease) error {
 			if directory == nil || directory.Closed() || directory.Mode() != lifecycle.RoleWorker || directory.Path() != configuration.dataDirectory {
-				return fmt.Errorf("worker startup requires its held data directory lease")
+				return fmt.Errorf("the Worker startup requires its held data directory lease")
 			}
 			_, registrationErr := cfg.UsableRegistration()
 			return registrationErr

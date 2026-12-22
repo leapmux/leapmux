@@ -2618,8 +2618,8 @@
       },
       "opencode": {
         "support": "supported",
-        "userNote": "",
-        "detailNote": "",
+        "userNote": "OpenCode asks only when a permission rule says so, and it starts with no such rule for file changes and commands. Set **Permissions** to **Ask Before Changes** to be asked before each file change, command, and MCP tool call. Your deny rules and your rules for single files, commands, and tools still apply.",
+        "detailNote": "OpenCode decides each tool call with an ordered list of rules, and the last matching rule wins. The rules of the session come after the rules of the agent, which hold the global, the project, and the agent rules of the configuration (`configured` in packages/core/src/permission.ts and `matchLast` in packages/core/src/permission/policy.ts of OpenCode 2.6.4). So a session rule that asks for every edit also replaces an allow and a deny that the person wrote. Ask Before Changes therefore repeats every rule of the agent in the session, and it changes only a rule that allows every file change or every command into one that asks. An action that LeapMux does not know asks too, such as a tool of an MCP server.\n\nOpenCode copies the session rules of the parent into a new subagent (Session.create in packages/core/src/session.ts), so LeapMux gives each subagent the rules of its own agent. It does so again after a change of the option, of the primary agent, or of the configuration. The first model request of a subagent can still offer a tool that its agent denies, because OpenCode builds that request before the change arrives. OpenCode denies the call.\n\nChecked with a private OpenCode 2.6.4 server and a scripted model on 2026-12-22: a default agent writes a file without a request, Ask Before Changes asks before the same write in the same session, a deny rule and a `git status*` allow rule of the configuration keep their effect, a subagent whose agent denies edits stays denied, a new deny rule in the configuration file applies while the session runs, and a resumed and a forked session keep the choice.",
         "spec": "frontend/tests/e2e/opencode/permission-prompts.spec.ts",
         "audit": "source-verified",
         "testStatus": "passed",
@@ -3714,8 +3714,8 @@
       },
       "opencode": {
         "support": "supported",
-        "userNote": "The Bypass shortcut turns on Auto-approve, which approves each permission request once ([permissions page](https://opencode.ai/docs/permissions/)). Explicit deny rules still apply. A request that a policy of your OpenCode configuration leaves to a person still asks you, as OpenCode's own `--auto` option does.",
-        "detailNote": "OpenCode implements its `--auto` mode in its own clients: the `run` command and the terminal interface answer each permission request once, and a request that a rule denies never reaches them. `--auto` also leaves a request that OpenCode marks as required (`metadata.required` in packages/cli/src/run/noninteractive.ts of OpenCode 2.5.1). OpenCode marks a request required when a policy statement of any configuration document, such as `{\"action\":\"experimental.tool.auto\",\"resource\":\"external_directory:*\",\"effect\":\"deny\"}`, denies the automatic approval of its action (toolPolicy in packages/core/src/managed-policy.ts and evaluateInput in packages/core/src/permission.ts). The server has no such mode. LeapMux is the client here, so its Auto-approve option answers each native permission request with OpenCode's own `once` decision while the option is on, and approves a request that already waits when the option turns on. Like `--auto`, it leaves a required request unanswered, and the person answers it through the ordinary permission prompt. OpenCode asks no shell permission inside its project, so the browser cases remove a file beside the project, which asks the external_directory permission without Bypass.\n\nTested with OpenCode 2.5.1: all three cases of the complete spec passed in e2e-x0BsCF, including Bypass before and after reload, a pending request that Bypass approves during a turn, and a required request under Bypass that a person approves through the permission prompt.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/515.",
+        "userNote": "The Bypass shortcut sets **Permissions** to **Auto-approve**, which approves each permission request once ([permissions page](https://opencode.ai/docs/permissions/)). Explicit deny rules still apply. A request that a policy of your OpenCode configuration leaves to a person still asks you, as OpenCode's own `--auto` option does.",
+        "detailNote": "OpenCode implements its `--auto` mode in its own clients: the `run` command and the terminal interface answer each permission request once, and a request that a rule denies never reaches them. `--auto` also leaves a request that OpenCode marks as required (`metadata.required` in packages/cli/src/run/noninteractive.ts of OpenCode 2.5.1). OpenCode marks a request required when a policy statement of any configuration document, such as `{\"action\":\"experimental.tool.auto\",\"resource\":\"external_directory:*\",\"effect\":\"deny\"}`, denies the automatic approval of its action (toolPolicy in packages/core/src/managed-policy.ts and evaluateInput in packages/core/src/permission.ts). The server has no such mode. LeapMux is the client here, so the Auto-approve value of its Permissions option answers each native permission request with OpenCode's own `once` decision while it is selected, and approves a request that already waits when the reader selects it. Like `--auto`, it leaves a required request unanswered, and the person answers it through the ordinary permission prompt. OpenCode asks no shell permission inside its project, so the browser cases remove a file beside the project, which asks the external_directory permission without Bypass.\n\nTested with OpenCode 2.5.1: all three cases of the complete spec passed in e2e-x0BsCF, including Bypass before and after reload, a pending request that Bypass approves during a turn, and a required request under Bypass that a person approves through the permission prompt.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/515.",
         "spec": "frontend/tests/e2e/opencode/bypass-permissions-shortcut.spec.ts",
         "audit": "source-verified",
         "testStatus": "passed",
@@ -3896,15 +3896,15 @@
       "opencode": {
         "support": "supported",
         "userNote": "OpenCode uses patterns for directory permissions. Choose an additional directory whose path contains neither `*` nor `?`.",
-        "detailNote": "LeapMux records the external_directory allows it adds in session metadata. Replacement preserves other rules and gives independent rules precedence.",
+        "detailNote": "LeapMux puts the external_directory allows that it adds at the start of the permission list of the session, and one rule without an effect ends them. Replacement preserves the other rules of the session, which come later and so take precedence. A subagent gets the same allows.",
         "spec": "frontend/tests/e2e/opencode/agent-directories.spec.ts",
         "audit": "covered",
         "verified": true,
         "testStatus": "passed",
         "evidence": {
-          "version": "2.5.1",
-          "verifiedOn": "2026-12-19",
-          "mechanism": "external_directory rules with session metadata",
+          "version": "2.6.4",
+          "verifiedOn": "2026-12-22",
+          "mechanism": "external_directory rules at the start of the permission list of the session",
           "negative": "Refuse a native permission request for the previous directory after a fork and after removal.",
           "previousAudit": "Verified against opencode v2.4.6 and upstream source on 2026-12-13. LeapMux drives `opencode serve --stdio` (`POST /api/session` and `PATCH /api/session/:sessionID`), which accepts per-session `permissions` rulesets evaluated for `external_directory` file access (OpenCode's own ACP adapter implements `additionalDirectories` on top of this API via `{ action: \"external_directory\", resource: \"<dir>/*\", effect: \"allow\" }`). LeapMux currently sends only `Location.Directory`."
         }
@@ -5581,7 +5581,7 @@
       },
       "github-copilot": {
         "support": "supported",
-        "userNote": "While Copilot compacts its context, it takes no message into the running turn. The queue then shows **Preempt** instead of **Steer**.",
+        "userNote": "While Copilot compacts its context, it takes no message into the running turn. The queue then shows **Preempt** instead of **Steer**. A preempted message waits until the compaction ends.",
         "detailNote": "",
         "spec": "frontend/tests/e2e/github-copilot/steer-mid-turn.spec.ts",
         "audit": "source-verified",

@@ -22,13 +22,13 @@ import { createGitRepo } from './helpers/worktree'
  * real browser is what jsdom cannot answer: that the trigger renders while the
  * section is COLLAPSED (the archived section ships closed, and its menu is the
  * only route to the bulk operations), that a repository row really pre-fills
- * the dialog against a live worker, and that Collapse all touches one section's
+ * the dialog against a live worker, and that Collapse All touches one section's
  * rows and no other's.
  *
  * Fixed-label menu lookups use `exact`. The creation item accepts its shortcut
  * suffix through a label-prefix expression. Playwright matches an
  * accessible name by SUBSTRING otherwise, and this menu holds items whose names
- * contain one another ("Unarchive all" inside "Archive", "New workspace..."
+ * contain one another ("Unarchive all" inside "Archive", "New Workspace..."
  * beside a repository row).
  */
 
@@ -64,7 +64,7 @@ async function clickSectionMenuItem(page: Page, slug: string, itemName: string) 
 }
 
 test.describe('sidebar section menu', () => {
-  test('a repository row pre-fills the New workspace dialog', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+  test('a repository row pre-fills the New Workspace dialog', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
     const { hubUrl, adminToken, workerId } = leapmuxServer
     // A second agent in this repository's own checkout, so the section's tabs
     // carry a git toplevel the menu can offer.
@@ -85,7 +85,7 @@ test.describe('sidebar section menu', () => {
       await repoRow.click()
     }).toPass()
 
-    const confirmation = page.getByRole('dialog', { name: 'New workspace' })
+    const confirmation = page.getByRole('dialog', { name: 'New Workspace' })
     await expect(confirmation.getByLabel('Pin this checkout')).not.toBeChecked()
     await fillWorkspaceTitle(page, 'Repository seed')
     await submitNewWorkspaceDialog(page, 'Repository seed')
@@ -107,7 +107,7 @@ test.describe('sidebar section menu', () => {
       await openSectionMenu(page, 'workspaces_in_progress', repoRow)
       await repoRow.click()
     }).toPass()
-    const confirmation = page.getByRole('dialog', { name: 'New workspace' })
+    const confirmation = page.getByRole('dialog', { name: 'New Workspace' })
     await confirmation.getByLabel('Pin this checkout').check()
     await fillWorkspaceTitle(page, title)
     const matching = async () => (await listWorkspacesViaAPI(hubUrl, cookie)).filter(row => row.title === title)
@@ -166,7 +166,7 @@ test.describe('sidebar section menu', () => {
           await openSectionMenu(page, 'workspaces_in_progress', repoRow)
           await repoRow.click()
         }).toPass()
-        const dialog = page.getByRole('dialog', { name: 'New workspace' })
+        const dialog = page.getByRole('dialog', { name: 'New Workspace' })
         await dialog.getByLabel('Pin this checkout').check()
         await fillWorkspaceTitle(page, title)
         if (delay === 'projection')
@@ -244,7 +244,7 @@ test.describe('sidebar section menu', () => {
   // The filter box lives in the section BODY, and this menu opens while the
   // section is collapsed -- where a hidden input takes no focus and the
   // checkbox would report itself checked for a control nobody can see. The
-  // section def expands first, the same rule "Locate active tab"
+  // section def expands first, the same rule "Locate Active Tab"
   // follows. jsdom cannot show this: a collapsed body is `visibility: hidden`
   // inside a zero-height row, which only a real layout produces.
   test('Filter workspaces expands the section it belongs to', async ({ page, authenticatedWorkspace }) => {
@@ -283,7 +283,7 @@ test.describe('sidebar section menu', () => {
       }
     }, { times: 1 })
     await clickSectionMenuItem(page, 'workspaces_archived', 'Empty Archive…')
-    const dialog = page.getByRole('dialog', { name: 'Empty archive' })
+    const dialog = page.getByRole('dialog', { name: 'Empty Archive' })
     await dialog.getByRole('button', { name: 'Delete All', exact: true }).click()
     const response = page.waitForResponse(resp => resp.url().endsWith('.WorkspaceService/DeleteWorkspace'))
     await dialog.getByRole('button', { name: 'Confirm?', exact: true }).click()
@@ -304,7 +304,7 @@ test.describe('sidebar section menu', () => {
     await expect(reopened.getByRole('menuitem', { name: 'Unarchive All', exact: true })).toHaveCount(0)
   })
 
-  test('Collapse all collapses the rows of THAT section', async ({ page, authenticatedWorkspace }) => {
+  test('Collapse All collapses the rows of THAT section', async ({ page, authenticatedWorkspace }) => {
     const workspaceItem = workspaceRow(page, authenticatedWorkspace.workspaceId)
     // The active workspace auto-expands once it has a tab.
     await expect(workspaceItem).toHaveAttribute('data-expanded', 'true')
@@ -321,10 +321,10 @@ test.describe('sidebar section menu', () => {
   })
 
   // The isolation the header comment promises, which the single-section case
-  // above cannot show: "Collapse all" is a SET operation over one section's
+  // above cannot show: "Collapse All" is a SET operation over one section's
   // ids, and a regression to writing the whole set back would still pass a
   // test that owns every row on screen.
-  test('Collapse all leaves ANOTHER section\'s rows expanded', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
+  test('Collapse All leaves ANOTHER section\'s rows expanded', async ({ page, authenticatedWorkspace, leapmuxServer }) => {
     const { workspaceId: second } = await createWorkspaceWithAgentsViaAPI(leapmuxServer, 'second-ws', { workingDir: frontendRoot })
     await page.reload()
 
@@ -432,7 +432,7 @@ test('retries and reveals a workspace created from a collapsed filtered section'
     await fillWorkspaceTitle(page, title)
     const listBeforeCreation = await callHub<Record<string, unknown>>(hubUrl, 'WorkspaceService/ListWorkspaces', {}, { cookie, operation: 'read the workspace list before the creation' })
     userEvents.hold()
-    const dialog = page.getByRole('dialog', { name: 'New workspace' })
+    const dialog = page.getByRole('dialog', { name: 'New Workspace' })
     await dialog.locator('form').evaluate((form: HTMLFormElement) => {
       form.requestSubmit()
       form.requestSubmit()

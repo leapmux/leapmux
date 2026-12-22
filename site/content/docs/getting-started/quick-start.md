@@ -33,7 +33,7 @@ LeapMux Desktop opens with a start screen. Keep **Solo** selected there. Solo ru
 
    {{< install-command kind="homebrew-desktop" >}}
 
-2. Open **LeapMux Desktop**. The first time, the start screen also shows the card **Full Disk Access Required**. LeapMux needs this permission to read the folders in your home folder.
+2. Open **LeapMux Desktop**. The first time, the start screen also shows the card **Full Disk Access required**. LeapMux needs this permission to read the folders in your home folder.
 3. Click **Open System Settings**, and turn on **LeapMux Desktop** in the list. LeapMux then restarts by itself.
 4. Click **Connect**.
 {{< /tab >}}
@@ -68,27 +68,27 @@ LeapMux Desktop opens with a start screen. Keep **Solo** selected there. Solo ru
 
    If your terminal does not find `leapmux`, run `~/.local/bin/leapmux up`.
 
-3. The command asks when LeapMux starts automatically. Press Enter to start it when you log in.
+3. The command asks when LeapMux starts automatically. Press Enter to accept the suggested answer: when you log in, or, on a Linux server without a desktop, when the computer starts.
 4. At `Apply this configuration? [y/N]`, type `y`. If you only press Enter, LeapMux does not start. On Windows, LeapMux also asks for the password of your Windows account.
 5. When the command prints `Solo started.`, open `http://127.0.0.1:4327` in your browser.
 6. Enter a new password twice for the account `solo`, and click **Set Password**.
 
-On a Linux server without a desktop, type `2` in step 3. `sudo` can then ask for your password. Before step 5, run `ssh -L 4327:127.0.0.1:4327 <user>@<server>` on your own computer, and keep that terminal open. Then open the address in your own browser.
+On a server, `sudo` can ask for your password in step 4. Before step 5, run `ssh -L 4327:127.0.0.1:4327 <user>@<server>` on your own computer, and keep that terminal open. Then open the address in your own browser.
 {{< /tab >}}
 {{< /tabs >}}
 
-You now see the heading **Start a workspace** with a form below it. The docs call this form the launcher.
+You now see the heading **Start a Workspace** with a form below it. The docs call this form the launcher.
 
 ### Start the first agent
 
 In the form, keep **Agent** selected. The row above the message box says where the agent works. The row below it says which agent you use.
 
-{{< screenshot src="quick-start-launcher" alt="The form with the heading Start a workspace: the repository payments-api is selected, the branch button shows Create New Worktree, the branch name is explore, and the message box holds the message for the agent" caption="The form before you click **Send**." >}}
+{{< screenshot src="quick-start-launcher" alt="The form with the heading Start a Workspace: the repository payments-api is selected, the branch button shows Create New Worktree, the branch name is explore, and the message box holds the message for the agent" caption="The form before you click **Send**." >}}
 
 1. Click the folder button above the message box. It shows the name of your home folder.
 2. Click your home folder to open it, and go on to your repository. You can also type the path into the box above the list. Then click **Use Folder**. A branch button appears, such as `main · Use Current State`.
 3. Click the branch button, and select **Create New Worktree**.
-4. In **Branch Name**, replace the suggested name with `explore`.
+4. In **Branch name**, replace the suggested name with `explore`.
 5. Check the agent below the message box. To use another agent or model, click its name.
 6. Type this message, and click **Send**:
 
@@ -107,9 +107,9 @@ Two things can ask for your answer:
 
 ### Start the second agent
 
-1. On the tab bar above the chat, click **New agent** (the icon with the stars). The form opens again with the same repository.
+1. On the tab bar above the chat, click **New Agent** (the icon with the stars). The form opens again with the same repository.
 2. Click the branch button, and select **Create New Worktree**.
-3. In **Branch Name**, replace the suggested name with `readme-fix`.
+3. In **Branch name**, replace the suggested name with `readme-fix`.
 4. Type this message, and click **Send**:
 
    ```text
@@ -143,7 +143,7 @@ If you want a correction, click the tab of the agent to see the chat again, and 
    Commit your change with a clear message.
    ```
 
-2. When "Turn ended" shows again, close the tab of the README file, and then close the tab of the agent. The dialog **Close last tab** opens, because no other tab uses this worktree.
+2. When "Turn ended" shows again, close the tab of the README file, and then close the tab of the agent. The dialog **Close Last Tab** opens, because no other tab uses this worktree.
 3. If the dialog shows **Push**, click it to send the branch to `origin`. The dialog stays open.
 4. Click one of these buttons, and click it again to confirm:
    - **Close Anyway** keeps the folder and the branch on your disk.

@@ -105,7 +105,7 @@ func checkFlags(t TestingT, leaf *cobra.Command, rules TreeRules) {
 		if !assert.NotEmptyf(t, f.Usage, "%s --%s has no help", leaf.CommandPath(), f.Name) {
 			return
 		}
-		assert.Falsef(t, startsWithCapitalizedWord(f.Usage), "the help of %s --%s starts with a lowercase letter: %q", leaf.CommandPath(), f.Name, f.Usage)
+		assert.Falsef(t, startsWithCapitalizedWord(f.Usage), "the help of %s --%s must start with a lowercase letter: %q", leaf.CommandPath(), f.Name, f.Usage)
 		assert.Falsef(t, strings.HasSuffix(f.Usage, "."), "the help of %s --%s ends without a period: %q", leaf.CommandPath(), f.Name, f.Usage)
 		// Guard against hand-written "one of: ..." in flag help when cli.SetEnum
 		// was forgotten (SetEnum populates the enum annotation and drives shell
@@ -121,9 +121,13 @@ func checkFlags(t TestingT, leaf *cobra.Command, rules TreeRules) {
 
 // startsWithCapitalizedWord reports whether text starts with a word whose
 // first letter alone is upper case, such as "Path". An acronym such as "URL"
-// or "OAuth" keeps its own case, so it does not count.
+// or "OAuth" keeps its own case, so it does not count. Neither do "Hub" and
+// "Worker", which site/WRITING.md writes with a capital letter everywhere.
 func startsWithCapitalizedWord(text string) bool {
 	word, _, _ := strings.Cut(text, " ")
+	if name := strings.TrimRight(word, ":,"); name == "Hub" || name == "Worker" {
+		return false
+	}
 	runes := []rune(word)
 	if len(runes) == 0 || !unicode.IsUpper(runes[0]) {
 		return false

@@ -437,7 +437,7 @@ func TestCLIStepUp_TheActivationPageIdentifiesTheStoredCredential(t *testing.T) 
 
 	page := activationPage(t, env, grant.UserCode, env.elevatedAdminCookie(t))
 
-	assert.Contains(t, page, "Verify an app credential", "a step-up must not read as an issuance")
+	assert.Contains(t, page, "Verify an App Credential", "a step-up must not read as an issuance")
 	assert.Contains(t, page, storedName, "the page must identify the credential the hub recorded")
 	assert.Contains(t, page, "added "+row.CreatedAt.UTC().Format("2006-01-02")+" (UTC).",
 		"the device page must show the UTC date when the credential was added")
@@ -492,7 +492,7 @@ func TestCLIStepUp_TheIssuancePageNamesTheAppAndNotTheRequestersLabel(t *testing
 	require.Contains(t, grant, "user_code", "the device leg refused: %v", grant)
 
 	page := activationPage(t, env, grant["user_code"].(string), env.elevatedAdminCookie(t))
-	assert.Contains(t, page, "Authorize an app")
+	assert.Contains(t, page, "Authorize an App")
 	assert.Contains(t, page, oauthapp.ControlCLIName, "the page must name the app the code belongs to")
 	assert.NotContains(t, page, "MacBook", "the requester's own label must identify nothing here")
 

@@ -1,9 +1,12 @@
 # Writing the LeapMux documentation
 
 This guide holds the rules for the text of the documentation: the pages under
-`site/content/`, the text in `site/data/`, `site/static/agent-guide.md`, the
-output of `leapmux guide`, and the skills under `skills/`. Read it before you
-add or change a page. [README.md](README.md) explains how the site builds.
+`site/content/`, the text in `site/data/`, `site/static/agent-guide.md`, and the
+skills under `skills/`. `leapmux guide` prints the `leapmux` skill and has no
+text of its own. Read this guide before you add or change a page.
+[README.md](README.md) explains how the site builds, and
+[CONTRIBUTING.md](../CONTRIBUTING.md#documentation) states what to update with a
+change and which checks to run.
 
 ## Who reads the docs
 
@@ -48,6 +51,9 @@ move the fact.
 - **Put prerequisites before the first step**, as a list.
 - **Let the reader see success.** After a step that can fail, say what the
   reader sees when it worked.
+- **Explain a value that the reader can question.** When a command sets a
+  variable, or when two steps show a different address, folder, or port, say
+  why, and say whether the reader can leave it out.
 
 A guide gives the way through the app first and the commands second. Each code
 block runs after the blocks before it, without a file or a variable that the
@@ -70,6 +76,7 @@ shows each command that its reader types, and it links to the owner for the rest
 | Permission presets and prompts | `agents/permissions.md` |
 | The permission mode of a new agent, for each agent | `site/data/agent_notes.yaml` |
 | The Hermes gateway | `agents/hermes-gateway.md` |
+| The folder in which a new tab starts | `workspace/tabs.md` |
 | Git modes, commit and push from the app | `workspace/worktrees-and-branches.md` |
 | Worktree deletion, the dialog that closes the last tab | `workspace/close-and-delete-worktrees.md` |
 | Default shortcuts and send keys | `preferences/keyboard-shortcuts.md` |
@@ -89,6 +96,7 @@ shows each command that its reader types, and it links to the owner for the rest
 | Upgrade, backup, restore, and removal of a server | `self-hosting/upgrade-backup-remove.md` |
 | A changed Worker key, and key pins | `machines/workers.md` |
 | Setup of the `leapmux` command and the skills (developer tools) | `cli/developer-tools.md` |
+| What an agent must know to use the `leapmux` command | `skills/leapmux/`: `SKILL.md` for the rules that each use needs, and `references/` for the rest |
 | A difference of one agent | The feature matrix data (`frontend/tests/e2e/feature-matrix/checklist.json`), or `site/data/agent_notes.yaml` for a fact that belongs to no feature |
 
 Write a value that the build can supply with its shortcode, never by hand:
@@ -147,6 +155,8 @@ for the process that LeapMux Desktop starts.
 - **Copy a UI label from the app**, with its capital letters and its ellipsis:
   **Create New Worktree**, **Restart Agent…**. Write it in bold. The same test
   compares each bold label with the strings of `frontend/src`.
+  [CONTRIBUTING.md](../CONTRIBUTING.md#capitalization-and-ellipses) holds the
+  rule that the app follows.
 - **Write a menu path** as **Preferences → Desktop → Tray icon**.
 - **Write a shortcut** in the order of the app, first macOS and then the others:
   `⇧⌘E` / `Ctrl+Shift+E`.

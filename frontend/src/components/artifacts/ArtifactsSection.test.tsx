@@ -85,7 +85,7 @@ describe('ArtifactsSection', () => {
     expect(onOpenArtifact).toHaveBeenCalledOnce()
     expect(onOpenArtifact).toHaveBeenCalledWith('worker-1', expect.anything(), 'Design Spec')
 
-    // Row actions menu: Open, Open as child tab…, Back to message, Copy revision link, Download, and Hide.
+    // Row actions menu: Open, Open as Child Tab…, Back to Message, Copy Version Link, Download, and Hide.
     const actionsBtn = screen.getByRole('button', { name: 'Actions for Design Spec' })
     expect(actionsBtn.className).toContain(menuTrigger)
     expect(actionsBtn.closest(`.${sidebarActions}`)).not.toBeNull()
@@ -97,17 +97,17 @@ describe('ArtifactsSection', () => {
     expect(onOpenArtifact).toHaveBeenCalledTimes(2)
 
     fireEvent.click(screen.getByRole('button', { name: 'Actions for Design Spec' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Open as child tab…' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Open as Child Tab…' }))
     expect(onOpenArtifactAsChild).toHaveBeenCalledWith('worker-1', expect.anything(), 'Design Spec')
 
     fireEvent.click(screen.getByRole('button', { name: 'Actions for Design Spec' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Back to message' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Back to Message' }))
     expect(onRevealOrigin).toHaveBeenCalledWith('worker-1', 'ag-1', 4n, 'm-1')
 
     fireEvent.click(screen.getByRole('button', { name: 'Actions for Design Spec' }))
-    fireEvent.click(screen.getByRole('menuitem', { name: 'Copy revision link' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Copy Version Link' }))
     await waitFor(() => expect(copySpy).toHaveBeenCalledOnce())
-    expect(infoSpy).toHaveBeenCalledWith('Revision link copied.')
+    expect(infoSpy).toHaveBeenCalledWith('Version link copied.')
 
     fireEvent.click(screen.getByRole('button', { name: 'Actions for Design Spec' }))
     fireEvent.click(screen.getByRole('menuitem', { name: 'Hide' }))
@@ -192,10 +192,10 @@ describe('ArtifactsSection', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     await screen.findByRole('button', { name: /^First Diagram/u })
 
-    // Archived workspace omits Hide and Open as child tab… from the row actions menu.
+    // Archived workspace omits Hide and Open as Child Tab… from the row actions menu.
     fireEvent.click(screen.getByRole('button', { name: 'Actions for First Diagram' }))
     expect(screen.queryByRole('menuitem', { name: 'Hide' })).toBeNull()
-    expect(screen.queryByRole('menuitem', { name: 'Open as child tab…' })).toBeNull()
+    expect(screen.queryByRole('menuitem', { name: 'Open as Child Tab…' })).toBeNull()
     expect(screen.getByRole('menuitem', { name: 'Preview' })).toBeVisible()
     expect(screen.getByRole('menuitem', { name: 'Download' })).toBeVisible()
 
@@ -380,14 +380,14 @@ describe('ArtifactsSection', () => {
 
     await screen.findByText('No artifacts yet.')
     // Selecting a worker filter with zero results reports a filtered empty state.
-    fireEvent.click(screen.getByRole('button', { name: 'Filter by worker' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Filter by Worker' }))
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'Server' }))
     await screen.findByText('No matching artifacts.')
 
     // Locating a missing artifact already in All scope with clear filters forces a refresh
     // and clears pendingLocate once the refresh settles without finding the item.
-    fireEvent.click(screen.getByRole('button', { name: 'Filter by worker' }))
-    fireEvent.click(screen.getByRole('menuitemradio', { name: 'All workers' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Filter by Worker' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: 'All Workers' }))
     fireEvent.click(screen.getByRole('radio', { name: 'All' }))
     await waitFor(() => expect(listSpy.mock.calls.length).toBeGreaterThanOrEqual(3))
     const callsBeforeLocate = listSpy.mock.calls.length
@@ -512,7 +512,7 @@ describe('ArtifactsSection', () => {
       setStorageAccountForTests('sidebar-locate-b')
     }
     else if (change === 'filter') {
-      fireEvent.click(screen.getByRole('button', { name: 'Filter by worker' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Filter by Worker' }))
       fireEvent.click(screen.getByRole('menuitemradio', { name: 'B' }))
     }
     else {
@@ -901,7 +901,7 @@ describe('ArtifactsSection', () => {
       />
     ))
     await settle()
-    fireEvent.click(screen.getByRole('button', { name: 'Filter by worker' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Filter by Worker' }))
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'A' }))
     phase = 'retry-denial'
     list.mockClear()
@@ -959,7 +959,7 @@ describe('ArtifactsSection', () => {
         : []),
     ]
     render(() => <ArtifactsSection workers={workers()} workspaceId="ws" />)
-    fireEvent.click(screen.getByRole('button', { name: 'Filter by worker' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Filter by Worker' }))
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'A' }))
     fireEvent.click(await screen.findByText('Load More'))
     await screen.findByText('earlier')
@@ -967,7 +967,7 @@ describe('ArtifactsSection', () => {
     disconnect(true)
     include(false)
     await screen.findByText('The selected Worker is offline.')
-    expect(screen.getByRole('button', { name: 'Filter by worker' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Filter by Worker' })).toBeVisible()
     expect(list).not.toHaveBeenCalled()
     disconnect(false)
     await screen.findByText('earlier')

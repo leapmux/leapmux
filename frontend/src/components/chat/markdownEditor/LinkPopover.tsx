@@ -82,7 +82,7 @@ export const LinkPopover: Component<LinkPopoverProps> = (props) => {
       popoverRef={(el) => { popoverRef = el }}
       class={styles.linkPopover}
       data-testid="link-popover"
-      aria-label="Edit link"
+      aria-label="Edit Link"
       onToggle={(open) => {
         if (!open)
           props.setOpen(false)
@@ -113,7 +113,7 @@ export const LinkPopover: Component<LinkPopoverProps> = (props) => {
         <button type="submit" class="ghost small" data-testid="link-url-submit">
           Save
         </button>
-        <Tooltip text="Remove link, keeping the text" ariaLabel>
+        <Tooltip text="Remove Link, Keeping the Text" ariaLabel>
           <button
             type="button"
             class="ghost small"

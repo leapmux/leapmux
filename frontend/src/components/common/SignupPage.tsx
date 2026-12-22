@@ -64,7 +64,7 @@ export const SignupPage: Component = () => {
             title="Sign-up disabled"
             message="New account registration is not currently available."
             linkHref="/login"
-            linkText="Go to login"
+            linkText="Go to Login"
           />
         )}
       >
@@ -75,13 +75,13 @@ export const SignupPage: Component = () => {
               <div class={styles.verificationMessage}>
                 Check your email to verify your account.
                 <br />
-                <A href="/login" class={styles.inlineLink}>Back to login</A>
+                <A href="/login" class={styles.inlineLink}>Back to Login</A>
               </div>
             </Show>
             <Show when={!verificationSent()}>
               <SignupForm
                 submitLabel="Sign Up"
-                submittingLabel="Signing up..."
+                submittingLabel="Signing up…"
                 header={(
                   <Show when={oauthProviders().length > 0}>
                     <OAuthProviderList
@@ -96,7 +96,7 @@ export const SignupPage: Component = () => {
               <div class={styles.authFooter}>
                 Already have an account?
                 {' '}
-                <A href="/login">Sign in</A>
+                <A href="/login">Sign In</A>
               </div>
             </Show>
           </div>

@@ -33,7 +33,11 @@ describe('KeyPinMismatchDialog', () => {
 
   it('shows both full key bundles and their SHA-256 digests', () => {
     renderDialog(() => {})
-    expect(screen.getByTestId('key-pin-mismatch-dialog')).toHaveTextContent('Worker console')
+    // A Worker that runs as a service has no console, so the dialog must state
+    // the command that prints its digest.
+    expect(screen.getByTestId('key-pin-mismatch-dialog')).toHaveTextContent(
+      'Before you accept it, run leapmux daemon worker status on the machine of the Worker, and compare its line Key SHA-256 with the announced SHA-256 digest.',
+    )
     expect(screen.getByTestId('expected-public-key')).toHaveTextContent(expectedKey)
     expect(screen.getByTestId('actual-public-key')).toHaveTextContent(announcedKey)
     expect(screen.getByTestId('expected-fingerprint')).toHaveTextContent(keyFingerprintHex(expectedKey))

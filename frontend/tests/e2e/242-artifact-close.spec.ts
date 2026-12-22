@@ -155,7 +155,7 @@ for (const shape of ['tile', 'grid', 'floating window'] as const) {
     })
     await withCleanup(async () => {
       await close.click()
-      const confirm = page.getByRole('dialog', { name: 'Close tabs' })
+      const confirm = page.getByRole('dialog', { name: 'Close Tabs' })
       await confirm.getByRole('button', { name: 'Close 2 Tabs' }).click()
       await expectToastRecorded(page, 'The test refused this viewer close.')
       await expect(confirm).toHaveCount(0)

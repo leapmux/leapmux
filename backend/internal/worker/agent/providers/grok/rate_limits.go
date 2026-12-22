@@ -73,12 +73,12 @@ func (a *Agent) reportUsageLimit(err error) {
 		contracts.RateLimitFieldRateLimitType: contracts.RateLimitTypeSevenDay,
 		contracts.RateLimitFieldStatus:        contracts.RateLimitStatusExceeded,
 	}
-	label := "7-Day Rate Limit"
+	label := "7-day rate limit"
 	var resetsAt *time.Time
 	if delay := weeklyResetDelay(strings.TrimSpace(resetText)); delay > 0 {
 		reset := now.Add(delay)
 		resetsAt = &reset
-		label = "7-Day Rate Limit (estimated reset)"
+		label = "7-day rate limit (estimated reset)"
 		window[contracts.RateLimitFieldResetsAt] = reset.Unix()
 		window[contracts.RateLimitFieldLabel] = label
 		a.Sink().ScheduleUsageLimitRetry(reset, rpc.Data)

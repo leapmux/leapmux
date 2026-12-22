@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"log/slog"
+	"slices"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
@@ -51,6 +52,9 @@ type worktreeRemovalJournal interface {
 	// ReviewedForceReasons returns the force-removal reasons pinned by the user
 	// when authorizing ForceRemoval.
 	ReviewedForceReasons() []string
+	// AcceptsCommitLoss reports whether the force of this removal covers loss.
+	// The removal asks under the index lock, immediately before it deletes.
+	AcceptsCommitLoss(loss commitLoss) bool
 	Checkpoint() *worktreeRemovalCheckpoint
 	SaveIntent(context.Context, worktreeRemovalCheckpoint) error
 	SaveRemoved(context.Context, worktreeRemovalCheckpoint) error
@@ -64,6 +68,9 @@ type memoryWorktreeRemovalJournal struct {
 	expectedHeadCommit   *string
 	forceRemoval         bool
 	reviewedForceReasons []string
+	// acceptsAnyCommitLoss is for a removal that decides about lost commits
+	// without a review.
+	acceptsAnyCommitLoss bool
 }
 
 func (j *memoryWorktreeRemovalJournal) TargetIdentity() *worktreeRemovalIdentity { return j.identity }
@@ -78,6 +85,16 @@ func (j *memoryWorktreeRemovalJournal) ExpectedHeadCommit() (string, bool) {
 func (j *memoryWorktreeRemovalJournal) ForceRemoval() bool { return j.forceRemoval }
 
 func (j *memoryWorktreeRemovalJournal) ReviewedForceReasons() []string { return j.reviewedForceReasons }
+
+func (j *memoryWorktreeRemovalJournal) AcceptsCommitLoss(loss commitLoss) bool {
+	return j.acceptsAnyCommitLoss || reviewedForceCovers(j, loss)
+}
+
+// reviewedForceCovers reports whether the user authorized the force of journal
+// after a review that listed loss.
+func reviewedForceCovers(journal worktreeRemovalJournal, loss commitLoss) bool {
+	return journal.ForceRemoval() && slices.Contains(journal.ReviewedForceReasons(), loss.String())
+}
 
 func (j *memoryWorktreeRemovalJournal) Checkpoint() *worktreeRemovalCheckpoint { return j.checkpoint }
 func (j *memoryWorktreeRemovalJournal) SaveIntent(_ context.Context, checkpoint worktreeRemovalCheckpoint) error {

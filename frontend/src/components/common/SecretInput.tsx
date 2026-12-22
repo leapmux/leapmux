@@ -47,8 +47,8 @@ export const SecretInput: Component<SecretInputProps> = (props) => {
     props.onRevealedChange?.(next)
   }
   const toggleLabel = () => revealed()
-    ? 'Hide value'
-    : 'Show value'
+    ? 'Hide Value'
+    : 'Show Value'
   return (
     <span class={styles.row} style={props.style}>
       <input

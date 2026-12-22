@@ -23,7 +23,7 @@ Press [[cmd:app.openPreferences]] to open Preferences, then press `/` to search 
 ## Use one value everywhere, or another value on this device
 
 {{< tip-of-the-day >}}
-To give one device its own theme or font size, open the Account default menu beside the setting in Preferences and choose Override on this device.
+To give one device its own theme or font size, open the Account default menu beside the setting in Preferences and choose Override on This Device.
 {{< /tip-of-the-day >}}
 
 LeapMux stores most settings in one of two places. The tables below show the place in the column "Applies to".
@@ -36,7 +36,7 @@ The last two settings under [Usage](#usage) are different. LeapMux stores them o
 You can also give an account setting a different value on one device:
 
 1. Click **Account default** beside the setting.
-2. Choose **Override on this device**.
+2. Choose **Override on This Device**.
 3. Change the value.
 
 The setting now shows **Overridden on this device**. To use the value of your account again, click **Reset** below the setting.
@@ -60,7 +60,7 @@ The app, terminals, and code can each use a different color theme. Set all three
 | **Theme** | Account | **Default**, **System** | Sets the colors of the app, and whether the app is light, dark, or follows your system. |
 | **Terminal theme** | Account | **Default (Dimidium)**, **Dark** | Sets the colors of terminals. **Match UI** follows the theme of the app. |
 | **Syntax theme** | Account | **Match UI** | Sets the colors of code in chats, diffs, and files. |
-| **Diff view** | Account | **Unified** | Shows a diff in a chat as one column (**Unified**) or two columns (**Side by side**). A file tab always starts with one column. |
+| **Diff view** | Account | **Unified** | Shows a diff as one column (**Unified**) or two columns (**Side by side**), in a chat and in a file tab that you open. A file tab that is already open keeps its layout. |
 | **Custom UI fonts** | Account | Off | Uses your own fonts for the app. |
 | **UI font stack** | Account | Empty | Lists those fonts. It appears when **Custom UI fonts** is on. |
 | **Custom monospace fonts** | Account | Off | Uses your own fonts for terminals and code. |
@@ -115,17 +115,17 @@ The composer is the message box below a chat.
 
 You can also change these settings where you use them:
 
-- **Expand agent thoughts** and **Show hidden messages** are in the tab bar. Click the arrow beside the new-tab buttons (**More options**) and look under **Advanced**.
-- The other three are in the **+** menu of the composer. There, **Enter key behavior** is **Send with ⌘⏎** on macOS and **Send with Ctrl+⏎** on Windows and Linux, and **Composer status bar** is **Show status bar**.
+- **Expand Agent Thoughts** and **Show Hidden Messages** are in the tab bar. Click the arrow beside the new-tab buttons (**More Options**) and look under **Advanced**.
+- The other three are in the **+** menu of the composer. There, **Enter key behavior** is **Send with ⌘⏎** on macOS and **Send with Ctrl+⏎** on Windows and Linux, and **Composer status bar** is **Show Status Bar**.
 
-## Developer tools
+## Developer Tools
 
 This category installs two things on each of your machines:
 
 - **Terminal:** the `leapmux` command and shell completion, for your own terminals. The terminals in LeapMux have the command without this switch.
 - **Coding agents:** the [Agent Skills](/docs/cli/agent-skills/), which teach your agents to use LeapMux. They work in LeapMux tabs and in your own terminals.
 
-A dot beside **Developer tools** means that something on a machine needs a repair. Open the category to see it. [Set Up Developer Tools](/docs/cli/developer-tools/) explains the setup and the repairs.
+A dot beside **Developer Tools** means that something on a machine needs a repair. Open the category to see it. [Set Up Developer Tools](/docs/cli/developer-tools/) explains the setup and the repairs.
 
 ## Terminal
 
@@ -140,11 +140,11 @@ Set the font size and the background opacity for all terminals, including the Qu
 | **Quake terminal position** | Account | **Top** | Sets the edge from which the Quake terminal opens. |
 | **Quake terminal size** | Account | 65% | Sets how much of the middle area the Quake terminal covers, from 20% to 100%. |
 | **Quake terminal animation** | Account | 200 ms | Sets how long it takes to open or close, from 0 to 2000 ms. |
-| **Terminal renderer** | This device | **Auto** | Chooses how the app draws terminal text: **WebGL** or **Canvas**. |
+| **Terminal renderer** | This device | **Auto** | Chooses how the app draws terminal text: with the graphics processor (**WebGL**), or as text of the page (**DOM**). |
 
 The [Quake terminal](/docs/workspace/terminals/) is the shell that you open and close over any tab with ``⌃` `` / ``Ctrl+` ``. It opens without an animation when your system asks for reduced motion.
 
-**Auto** uses WebGL, except in LeapMux Desktop on Linux, where it uses Canvas.
+**Auto** uses WebGL, except in LeapMux Desktop on Linux, where it uses DOM. A change applies to a terminal when it opens, so reload the page to change the open terminals.
 
 ## Desktop
 
@@ -210,13 +210,13 @@ The prompts need OpenSSH 8.5 or newer. **Diagnostics** shows the version that Le
 In LeapMux Desktop, press [[cmd:app.openInExternalApp]] to open the folder of the current tab in your editor.
 {{< /tip-of-the-day >}}
 
-1. Click **Open In …** in the title bar.
+1. Click **Open In…** in the title bar.
 2. Choose an application. LeapMux opens the folder of the current tab in it, and remembers your choice as **Preferred application**.
 
 From now on, the button shows the name of that application. Click it, or press `⇧⌘E` / `Ctrl+Shift+E`, to open the folder of the current tab.
 
 - To use another application, click the arrow beside the button and choose one.
-- After you install an application, click **Refresh app list** in the same menu.
+- After you install an application, click **Refresh App List** in the same menu.
 - If you press the shortcut before you choose an application, LeapMux uses the first editor that it finds.
 - The field **Preferred application** takes an ID, such as `vscode`.
 
@@ -228,7 +228,7 @@ These settings control the **Usage** section of the sidebar and the Usage tab. [
 
 | Setting | Applies to | Default | What it does |
 | --- | --- | --- | --- |
-| **Sidebar usage strip** | This device | On | Shows the **Usage** section in the sidebar. |
+| **Usage section in the sidebar** | This device | On | Shows the **Usage** section in the sidebar. |
 | **Quota pace mode** | This device | **Workday (Mon–Fri)** | Compares your use of a limit with an even pace over weekdays, or over all days. |
 | **Redact account identifiers** | This device | Off | Hides emails, organizations, and folder names in the Usage views and exports. |
 | **Worker history retention & local CLI scanning** | One machine | 92 days, no scanning | Sets how long a machine keeps its usage history, and which agent histories it reads. |
@@ -252,10 +252,10 @@ This category changes the keys of the commands in LeapMux. See [Keyboard Shortcu
 | Setting | Applies to | Default | What it does |
 | --- | --- | --- | --- |
 | **Debug logging** | Account | Off | Writes detailed messages to the console of the browser or of LeapMux Desktop. |
-| **Trusted worker keys** | This device | Empty | Lists the machines whose keys this device trusts. |
+| **Trusted Worker keys** | This device | Empty | Lists the machines whose keys this device trusts, with the SHA-256 value of each key. |
 | **Reset all browser overrides** | This device | None | Removes your overrides on this device, and returns the settings of this browser or app to their defaults. |
 
-Remove a key from **Trusted worker keys** only when you know why it changed. See [Your Machines](/docs/machines/workers/).
+Remove a key from **Trusted Worker keys** only when you know why it changed. See [Your Machines](/docs/machines/workers/).
 
 **Reset Overrides** does not change these values:
 
@@ -273,7 +273,7 @@ The **Administration** categories change the Hub, which is the server part of Le
 
 Which category you need depends on your task:
 
-- To open LeapMux on your phone, you need only **Network access**. See [Use a Phone or Another Computer](/docs/machines/phone-and-other-devices/).
+- To open LeapMux on your phone, you need only **Network Access**. See [Use a Phone or Another Computer](/docs/machines/phone-and-other-devices/).
 - For all other categories, see [Configuration](/docs/self-hosting/configuration/).
 
 ## Change a setting from a script

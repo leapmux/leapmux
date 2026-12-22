@@ -2,7 +2,7 @@
 title: "Artifacts"
 description: "Keep a plan, diagram, report, table, or image that an agent made. Compare its versions, quote a part back to the agent, export it, or publish your own files."
 type: docs
-weight: 9
+weight: 10
 ---
 
 An **artifact** is a result that you keep, such as a plan, a diagram, a table, a report, or a screenshot. It opens in a tab of its own and keeps each version. You can find it again after a long chat, or after the file on disk changed.
@@ -21,7 +21,7 @@ Ask an agent to publish its plan as an artifact. Each change then adds a version
 
 2. A card with the title appears in the chat. Click **Open in Tab**. For an HTML page, click **Preview**.
 3. Read it, and ask the agent for a change.
-4. The agent publishes a new version. A button such as **View Revision 2** appears in the header of the tab. Click it to see the new version.
+4. The agent publishes a new version. A button such as **View Version 2** appears in the header of the tab. Click it to see the new version.
 
 {{< screenshot src="interactive-artifacts" alt="An artifact tab with a Mermaid diagram. The header has the title, the version menu, Preview and Source, a link back to the message, and icons to save, link, export, and download." caption="An artifact tab. The version menu beside the title lists each version." >}}
 
@@ -43,7 +43,7 @@ Click **Turn into Artifact** on the drawing to keep it. When a later reply holds
 
 ### Keep a file or a web page
 
-- **A file:** Open it from the **Files** section and click **Save as Artifact**. Choose **Save as new artifact**, or **Add as version…** to add it to an artifact that exists. If you saved the same file before, the menu also offers the next version directly. In a diff, click **Working** or **HEAD** first.
+- **A file:** Open it from the **Files** section and click **Save as Artifact**. Choose **Save as New Artifact**, or **Add as Version…** to add it to an artifact that exists. If you saved the same file before, the menu also offers the next version directly. In a diff, click **Working** or **HEAD** first.
 - **A web page:** In a [browser tab](/docs/workspace/browser/), choose a save action in the **More** (`⋯`) menu. A download, a frame of a recording, and an element that you picked have a save button too.
 
 ## Read and compare
@@ -87,21 +87,21 @@ A quote from a web page also tells the agent that the text is data from a page, 
 ## Export and link
 
 - **Send it to somebody:** Click **Export as HTML**. You get one file that opens in any web browser without a network connection. PDF files, HTML files, and other files have only a download button.
-- **Get the original file:** Click **Download original**, or **Download HTML source** for an HTML page.
+- **Get the original file:** Click **Download Original**, or **Download HTML Source** for an HTML page.
 - **Get a table for a document:** Click **Copy as Markdown** on a CSV or TSV table.
-- **Link to one version:** Click **Copy revision link**. The link opens only for your own account, so it is not a way to share. In LeapMux Desktop in solo mode, this button appears only after you add an address in **Preferences → Administration → Network access**.
+- **Link to one version:** Click **Copy Version Link**. The link opens only for your own account, so it is not a way to share. In LeapMux Desktop in solo mode, this button appears only after you add an address in **Preferences → Administration → Network Access**.
 
 On a phone, these actions are in the **More** (`⋯`) menu.
 
 ## Find an artifact again
 
 {{< tip-of-the-day >}}
-Click Expand to tab in the Artifacts section to sort all artifacts, select several of them, and hide the ones that you no longer need.
+Click Expand to Tab in the Artifacts section to sort all artifacts, select several of them, and hide the ones that you no longer need.
 {{< /tip-of-the-day >}}
 
 The **Artifacts** section of the right sidebar lists what you kept in this workspace. Choose **All** to see the artifacts of every workspace. You can search and filter by kind and by machine.
 
-Click **Expand to tab** to open the **Artifacts Library** with a table that you can sort. Select rows there to hide several artifacts at once.
+Click **Expand to Tab** to open the **Artifacts Library** with a table that you can sort. Select rows there to hide several artifacts at once.
 
 ### Hide and delete
 
@@ -115,7 +115,7 @@ LeapMux deletes old artifacts to free space. It never deletes one that a message
 ## HTML artifacts
 
 {{< tip-of-the-day >}}
-When an HTML preview looks wrong, choose Open in offline Browser tab. It shows the page in a real browser without a network connection.
+When an HTML preview looks wrong, choose Open in Offline Browser Tab. It shows the page in a real browser without a network connection.
 {{< /tip-of-the-day >}}
 
 An HTML artifact opens as a page without scripts. Click **Run Preview** to run its script, and **Stop Preview** to stop it. The script runs in isolation: it cannot reach the network, your files, or LeapMux.

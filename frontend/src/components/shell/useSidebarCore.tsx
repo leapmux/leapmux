@@ -139,7 +139,7 @@ export function useSidebarCore(props: SidebarCommonProps, side: Sidebar) {
    * global sort order.
    *
    * ONE memo for the whole sidebar, keyed by section id. Every consumer reads
-   * the same array per tick -- the rows, the header menu's Collapse all, its
+   * the same array per tick -- the rows, the header menu's Collapse All, its
    * repository list and its enabled state. Producing it per read instead cost a
    * fresh filter pass, a fresh sort and two array copies six to eight times per
    * section on every tick of a GLOBAL signal.

@@ -395,7 +395,7 @@ func (t *ChannelTransport) OpenWorkerPrivateEvents(parentCtx context.Context, re
 
 // errChannelClosed is the end reason of a subscription whose E2EE channel
 // closed under it: the hub dropped the relay, or the Worker went away.
-var errChannelClosed = errors.New("the channel to the worker closed")
+var errChannelClosed = errors.New("the channel to the Worker closed")
 
 // LocalIPCTransport runs a WatchEvents subscription via the per-agent
 // IPC server's StreamInner method. Used by worker-spawned CLI mode

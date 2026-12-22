@@ -421,7 +421,7 @@ describe('ChannelManager openChannel', () => {
     })
     try {
       const pingFailure = expect(brokenMgr.openChannel('w1')).rejects.toThrow(
-        `RPC call '${procedureOf(WorkerSystemService.method.ping)}' timed out`,
+        'The Worker did not answer within',
       )
       await h.settle()
       await brokenWs.waitForOpenListener()
@@ -808,7 +808,7 @@ describe('ChannelManager openChannel', () => {
       // The worker never answers the ping. The open must fail before it can
       // make the channel available to callers.
       expect(await failure).toMatchObject({
-        message: expect.stringContaining(`RPC call '${procedureOf(WorkerSystemService.method.ping)}' timed out`),
+        message: expect.stringContaining('The Worker did not answer within'),
       })
       expect(brokenMgr.hasOpenChannel('w1')).toBe(false)
     }

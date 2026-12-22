@@ -145,7 +145,7 @@ interface MenuStructure {
   /**
    * Frozen WITH the branch name, because it identifies the destructive item rather
    * than merely labelling it. A live kind under a held name lets "Delete
-   * branch..." become "Delete worktree..." beneath a pointer already aimed at
+   * branch..." become "Delete Worktree..." beneath a pointer already aimed at
    * it, which is the same hazard as a row sliding into that place — the user
    * now clicks an action that removes a directory after reading one that does
    * not. The other fields of the checkout (its directory, its diff badge) stay
@@ -312,7 +312,7 @@ export function ComposerPlusMenu(props: ComposerPlusMenuProps): JSX.Element {
       return props.disabledReason
     if (props.attachmentDisabledReason)
       return props.attachmentDisabledReason
-    return props.canAttach ? undefined : 'Attach is unavailable during a control request'
+    return props.canAttach ? undefined : 'Answer the agent before you attach a file.'
   }
 
   const permissionActionAvailable = (action: PermissionAction) => {
@@ -326,7 +326,7 @@ export function ComposerPlusMenu(props: ComposerPlusMenuProps): JSX.Element {
       // a pointer that is already aimed at one of them.
       onToggle={setOpen}
       trigger={triggerProps => (
-        <Tooltip text={props.settingsLoading ? 'Applying a settings change…' : 'Add, settings, and more'} ariaLabel>
+        <Tooltip text={props.settingsLoading ? 'Applying a settings change…' : 'Add, Settings, and More'} ariaLabel>
           <button
             class={styles.plusButton}
             data-testid="composer-plus-trigger"
@@ -351,7 +351,7 @@ export function ComposerPlusMenu(props: ComposerPlusMenuProps): JSX.Element {
         onClick={() => props.onAttachFile()}
       >
         <Icon icon={Paperclip} size="xs" />
-        Attach file…
+        Attach File…
       </DisabledReasonMenuItem>
 
       <Show when={hasMiddleSection()}><hr /></Show>
@@ -447,7 +447,7 @@ export function ComposerPlusMenu(props: ComposerPlusMenuProps): JSX.Element {
                 data-testid="composer-agent-info"
                 {...triggerProps}
               >
-                Agent info
+                Agent Info
                 <Icon icon={ChevronRight} size="xs" />
               </button>
             )}
@@ -514,14 +514,14 @@ export function ComposerPlusMenu(props: ComposerPlusMenuProps): JSX.Element {
 
       <DropdownMenuCheckableItem
         kind="checkbox"
-        label="Send and steer"
+        label="Send and Steer"
         checked={props.steerOnSend()}
         onSelect={() => props.onToggleSteerOnSend()}
       />
 
       <DropdownMenuCheckableItem
         kind="checkbox"
-        label="Show status bar"
+        label="Show Status Bar"
         checked={props.showStatusBar()}
         onSelect={() => props.onToggleStatusBar()}
       />

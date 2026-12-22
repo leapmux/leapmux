@@ -410,7 +410,7 @@ describe('TerminalLaunchFields quick focus and Enter submit', () => {
     await waitFor(() => expect(workerTrigger).toHaveFocus())
   })
 
-  it('passes { background: true } when Keep draft is checked, keeps the regenerated title clean, and matches Agent footer sizing', async () => {
+  it('passes { background: true } when Keep Draft is checked, keeps the regenerated title clean, and matches Agent footer sizing', async () => {
     const onCreate = vi.fn<(input: TerminalCreationSubmission, validate: () => string | undefined, opts?: { background?: boolean }) => Promise<boolean>>(async () => true)
     const launch = testLaunch('terminal', 'w-1', '/tmp')
     render(withPreferences(() => (
@@ -426,7 +426,7 @@ describe('TerminalLaunchFields quick focus and Enter submit', () => {
 
     const keepDraftLabel = screen.getByTestId('launcher-keep-draft')
     expect(keepDraftLabel.className).toContain(footerStyles.keepDraftToggle)
-    const keepDraftCheckbox = screen.getByRole('checkbox', { name: 'Keep draft' })
+    const keepDraftCheckbox = screen.getByRole('checkbox', { name: 'Keep Draft' })
     fireEvent.click(keepDraftCheckbox)
     expect(keepDraftCheckbox).toBeChecked()
     expect(onCreate).not.toHaveBeenCalled()

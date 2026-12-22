@@ -155,7 +155,7 @@ describe('channelRpc', () => {
     expect(ch.pendingRequests.has(1)).toBe(true)
     vi.advanceTimersByTime(50)
     await expect(p).rejects.toBeInstanceOf(ChannelError)
-    await expect(p).rejects.toThrow(`RPC call 'Slow' timed out after 0s (channel=ch-1)`)
+    await expect(p).rejects.toThrow('The Worker did not answer within 0 s.')
     expect(ch.pendingRequests.has(1)).toBe(false)
     expect(released()).toEqual([1])
   })
@@ -166,7 +166,7 @@ describe('channelRpc', () => {
     const { mux, released } = makeMux()
     const waiting = mux.call(ch, 'RemoveReviewedWorktree', new Uint8Array(), 'while-connected')
     const ordinary = mux.call(ch, 'Slow', new Uint8Array())
-    const timedOut = expect(ordinary).rejects.toThrow('timed out')
+    const timedOut = expect(ordinary).rejects.toThrow('did not answer')
     await vi.advanceTimersByTimeAsync(60_000)
     await timedOut
     expect(released()).toEqual([2])
@@ -266,7 +266,7 @@ describe('channelRpc', () => {
       result: { case: 'error', value: {} },
     }))
     mux.deliverResponse(ch, 1, fromBinary(InnerRpcResponseSchema, encoded))
-    await expect(p).rejects.toMatchObject({ source: 'rpc', code: 0, message: 'RPC error code 0' })
+    await expect(p).rejects.toMatchObject({ source: 'rpc', code: 0, message: 'The Worker reported the error 0.' })
     expect(notifyError).toHaveBeenCalledOnce()
     expect(ch.pendingRequests.has(1)).toBe(false)
   })
@@ -281,7 +281,7 @@ describe('channelRpc', () => {
         value: { code: 14 },
       },
     }))
-    await expect(p).rejects.toMatchObject({ source: 'rpc', code: 14, message: 'RPC error code 14' })
+    await expect(p).rejects.toMatchObject({ source: 'rpc', code: 14, message: 'The Worker reported the error 14.' })
   })
 
   it('ignores unknown correlation ids in deliverResponse', () => {
@@ -416,7 +416,7 @@ describe('channelRpc', () => {
       error: {},
     }) as InnerStreamMessage)
     expect(onError).toHaveBeenCalledOnce()
-    expect(onError.mock.calls[0]?.[0]).toMatchObject({ source: 'stream', code: 0, message: 'stream error code 0' })
+    expect(onError.mock.calls[0]?.[0]).toMatchObject({ source: 'stream', code: 0, message: 'The Worker ended the stream with the error 0.' })
     expect(onEnd).not.toHaveBeenCalled()
     expect(ch.streamListeners.has(3)).toBe(false)
   })
@@ -437,7 +437,7 @@ describe('channelRpc', () => {
         value: { code: 7 },
       },
     }) as InnerRpcResponse)
-    expect(onError.mock.calls[0]?.[0]).toMatchObject({ source: 'rpc', code: 7, message: 'RPC error code 7' })
+    expect(onError.mock.calls[0]?.[0]).toMatchObject({ source: 'rpc', code: 7, message: 'The Worker reported the error 7.' })
   })
 
   it('rejects pending and ends streams in drainChannel', () => {

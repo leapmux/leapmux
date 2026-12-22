@@ -117,7 +117,7 @@ func (w *terminalWorker) DispatchWith(ctx context.Context, _ channel.Caller, req
 			_ = rw.SendError(int32(codes.InvalidArgument), w.refuseInput)
 			return
 		}
-		writeProtoResponse(rw, &leapmuxv1.SendInputResponse{})
+		writeProtoResponse(rw, &leapmuxv1.SendInputResponse{ScreenOffset: w.info.GetScreenEndOffset()})
 	case leapmuxv1connect.WorkerTerminalServiceResizeTerminalProcedure:
 		var in leapmuxv1.ResizeTerminalRequest
 		if err := proto.Unmarshal(req.GetPayload(), &in); err != nil {
@@ -222,7 +222,7 @@ func TestRunTerminalShells_InsideWorkerSpawn(t *testing.T) {
 	assert.Equal(t, []string{leapmuxv1connect.WorkerTerminalServiceListAvailableShellsProcedure}, disp.called(),
 		"the command must reach the worker instead of dying on a denied hub round-trip")
 	// The preflight round-trip survives (it is the friendly
-	// "no such worker id" check for laptop users); only its failure
+	// "no such Worker id" check for laptop users); only its failure
 	// handling changed. The resolver must add none of its own.
 	assert.Equal(t, []string{leapmuxv1connect.WorkerManagementServiceGetWorkerProcedure}, hub.called(),
 		"no hub call may be made on the worker axis beyond the tolerated preflight")
@@ -243,7 +243,7 @@ func TestRunTerminalShells_PreflightStillRejectsUnknownWorker(t *testing.T) {
 	o := runControl(t, "terminal", "shells", "--worker", ghost)
 	require.Len(t, o.lines(), 1, "exactly one envelope: %s", o.Stdout)
 	f := o.requireFailure(t, "not_found")
-	assert.Equal(t, "no such worker: "+ghost, f.Message)
+	assert.Equal(t, "no such Worker: "+ghost, f.Message)
 	assert.Empty(t, disp.called(), "a rejected worker id must not reach the worker")
 }
 

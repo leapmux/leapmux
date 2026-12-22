@@ -71,6 +71,19 @@ export const BrowserLaunchFields: Component<BrowserLaunchFieldsProps> = (props) 
   const urlErrorId = `new-browser-tab-url-error-${launch.draft.id}`
   const hostWorkerId = () => form.workerId
   const networkWorkerId = () => form.networkWorkerId || form.workerId
+  const workersLoaded = () => props.workersLoaded?.() ?? registry?.loaded() ?? false
+  // The first host can come from the tab on screen. When that Worker is
+  // offline, start without a host, as the launcher of an empty tile does.
+  let checkedInheritedHost = false
+  createEffect(() => {
+    if (checkedInheritedHost || !workersLoaded())
+      return
+    checkedInheritedHost = true
+    const host = untrack(hostWorkerId)
+    const inherited = !launch.draft.origin.exact && host === launch.draft.origin.workerId
+    if (host && inherited && !untrack(props.workers).some(worker => worker.id === host))
+      edit({ workerId: '', workingDir: '' }, false)
+  })
   createEffect(() => {
     const online = props.workers()
     const first = online[0]
@@ -85,7 +98,6 @@ export const BrowserLaunchFields: Component<BrowserLaunchFieldsProps> = (props) 
       void workerInfoStore.fetchWorkerInfo(initial)
   })
 
-  const workersLoaded = () => props.workersLoaded?.() ?? registry?.loaded() ?? false
   const showSetup = createMemo(() => workersLoaded() && props.workers().length === 0)
   const allWorkers = () => [
     ...(props.allWorkers?.() ?? registry?.workers() ?? props.workers()),

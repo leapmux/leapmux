@@ -145,7 +145,7 @@ interface DesktopLayoutProps {
    * Wait for the Hub to project a real leaf before allowing a launch.
    */
   centerReady: boolean
-  /** No workspace selected at all — paints the welcome New tab launcher. */
+  /** No workspace selected at all — paints the welcome New Tab launcher. */
   centerNoWorkspace: boolean
   /** The watchdog fired and the bootstrap still has not delivered a workspace. */
   bootstrapTimedOut: boolean

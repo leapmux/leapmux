@@ -65,7 +65,11 @@ type sendInputReceiptEntry struct {
 	key  string
 	fp   [sha256.Size]byte
 	done chan struct{} // non-nil while an initial SendInput for this key is in flight
-	err  error         // outcome of the initial SendInput once done is closed
+	// screenOffset is the output offset just before the initial SendInput wrote
+	// its bytes. It holds a value once done is closed and err is nil. A replay
+	// returns it, because the output since then belongs to the request.
+	screenOffset int64
+	err          error // outcome of the initial SendInput once done is closed
 }
 
 type terminalSendInputReceipts struct {
@@ -88,25 +92,28 @@ var errSendInputPanicked = errors.New("terminal send input panicked")
 // lookupCompleted checks whether (terminalID, requestID) already has a
 // completed receipt. It returns ok=false when the key is absent or still in
 // flight so callers only short-circuit settled outcomes before WaitForStartup.
-func (c *terminalSendInputReceipts) lookupCompleted(terminalID, requestID string, fp [sha256.Size]byte) (sendInputReceiptOutcome, bool) {
+// A duplicate also returns the screen offset of the first request.
+func (c *terminalSendInputReceipts) lookupCompleted(terminalID, requestID string, fp [sha256.Size]byte) (outcome sendInputReceiptOutcome, screenOffset int64, ok bool) {
 	key := terminalID + "\x00" + requestID
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	prev, ok := c.entries[key]
-	if !ok || prev.done != nil {
-		return sendInputNew, false
+	prev, found := c.entries[key]
+	if !found || prev.done != nil {
+		return sendInputNew, 0, false
 	}
 	if prev.fp != fp {
-		return sendInputConflict, true
+		return sendInputConflict, 0, true
 	}
-	return sendInputDuplicate, true
+	return sendInputDuplicate, prev.screenOffset, true
 }
 
 // execute atomically deduplicates (terminalID, requestID), running fn at most
 // once per succeeded key. In-flight entries stay out of the completed FIFO so
 // they cannot be evicted while running, a deferred release prevents deadlocks
-// on panic, and concurrent retries observe ctx cancellation while waiting.
-func (c *terminalSendInputReceipts) execute(ctx context.Context, terminalID, requestID string, fp [sha256.Size]byte, fn func() error) (sendInputReceiptOutcome, error) {
+// on panic, and concurrent retries observe ctx cancellation while waiting. fn
+// returns the screen offset just before its write, and a duplicate receives
+// the offset of the request that ran.
+func (c *terminalSendInputReceipts) execute(ctx context.Context, terminalID, requestID string, fp [sha256.Size]byte, fn func() (int64, error)) (sendInputReceiptOutcome, int64, error) {
 	key := terminalID + "\x00" + requestID
 	for {
 		c.mu.Lock()
@@ -118,17 +125,19 @@ func (c *terminalSendInputReceipts) execute(ctx context.Context, terminalID, req
 			entry := &sendInputReceiptEntry{key: key, fp: fp, done: make(chan struct{})}
 			c.entries[key] = entry
 			c.mu.Unlock()
-			return sendInputNew, c.runAndFinish(entry, fn)
+			screenOffset, err := c.runAndFinish(entry, fn)
+			return sendInputNew, screenOffset, err
 		}
 		if prev.fp != fp {
 			c.mu.Unlock()
-			return sendInputConflict, nil
+			return sendInputConflict, 0, nil
 		}
 		done := prev.done
+		screenOffset := prev.screenOffset
 		onDuplicateWait := c.onDuplicateWait
 		c.mu.Unlock()
 		if done == nil {
-			return sendInputDuplicate, nil
+			return sendInputDuplicate, screenOffset, nil
 		}
 		if onDuplicateWait != nil {
 			onDuplicateWait()
@@ -136,16 +145,16 @@ func (c *terminalSendInputReceipts) execute(ctx context.Context, terminalID, req
 		select {
 		case <-done:
 			if prev.err == nil {
-				return sendInputDuplicate, nil
+				return sendInputDuplicate, prev.screenOffset, nil
 			}
 			// The prior attempt failed and removed itself; loop to retry cleanly.
 		case <-ctx.Done():
-			return sendInputDuplicate, ctx.Err()
+			return sendInputDuplicate, 0, ctx.Err()
 		}
 	}
 }
 
-func (c *terminalSendInputReceipts) runAndFinish(entry *sendInputReceiptEntry, fn func() error) (runErr error) {
+func (c *terminalSendInputReceipts) runAndFinish(entry *sendInputReceiptEntry, fn func() (int64, error)) (screenOffset int64, runErr error) {
 	completed := false
 	defer func() {
 		finalErr := runErr
@@ -154,6 +163,7 @@ func (c *terminalSendInputReceipts) runAndFinish(entry *sendInputReceiptEntry, f
 		}
 		c.mu.Lock()
 		entry.err = finalErr
+		entry.screenOffset = screenOffset
 		done := entry.done
 		entry.done = nil
 		if finalErr != nil {
@@ -176,9 +186,9 @@ func (c *terminalSendInputReceipts) runAndFinish(entry *sendInputReceiptEntry, f
 			close(done)
 		}
 	}()
-	runErr = fn()
+	screenOffset, runErr = fn()
 	completed = true
-	return runErr
+	return screenOffset, runErr
 }
 
 // pendingResizeWaitCap limits how long runTerminalStartup blocks waiting
@@ -461,11 +471,11 @@ func registerTerminalHandlers(d ownerOnlyRegistrar, svc *Service) {
 			var fp [sha256.Size]byte
 			if reqID != "" {
 				fp = terminalSendInputFingerprint(r)
-				if outcome, settled := svc.sendInputReceipts.lookupCompleted(terminalID, reqID, fp); settled {
+				if outcome, screenOffset, settled := svc.sendInputReceipts.lookupCompleted(terminalID, reqID, fp); settled {
 					if outcome == sendInputConflict {
 						sendFailedPrecondition(sender, fmt.Sprintf("request_id %q was already used for a different terminal input payload", reqID))
 					} else {
-						sendProtoResponse(sender, &leapmuxv1.SendInputResponse{})
+						sendProtoResponse(sender, &leapmuxv1.SendInputResponse{ScreenOffset: screenOffset})
 					}
 					return
 				}
@@ -493,17 +503,20 @@ func registerTerminalHandlers(d ownerOnlyRegistrar, svc *Service) {
 				return
 			}
 
-			deliver := func() error {
-				if svc.WakeLock != nil {
-					svc.WakeLock.RecordActivity()
-				}
+			deliver := func() (int64, error) {
+				svc.WakeLock.RecordActivity()
 				in := terminput.Input{Data: r.GetData(), Paste: r.GetPaste(), Keys: keys}
-				return svc.Terminals.SendInput(terminalID, in)
+				// Read the offset before the write: the terminal can print the echo
+				// and the output of the input before SendInput returns. A terminal
+				// that the Manager does not hold has no offset, and SendInput fails.
+				screenOffset, _ := svc.Terminals.ScreenEndOffset(terminalID)
+				return screenOffset, svc.Terminals.SendInput(terminalID, in)
 			}
 
+			var screenOffset int64
 			var sendErr error
 			if reqID != "" {
-				outcome, err := svc.sendInputReceipts.execute(ctx, terminalID, reqID, fp, deliver)
+				outcome, offset, err := svc.sendInputReceipts.execute(ctx, terminalID, reqID, fp, deliver)
 				switch outcome {
 				case sendInputConflict:
 					sendFailedPrecondition(sender, fmt.Sprintf("request_id %q was already used for a different terminal input payload", reqID))
@@ -521,13 +534,13 @@ func registerTerminalHandlers(d ownerOnlyRegistrar, svc *Service) {
 						}
 						return
 					}
-					sendProtoResponse(sender, &leapmuxv1.SendInputResponse{})
+					sendProtoResponse(sender, &leapmuxv1.SendInputResponse{ScreenOffset: offset})
 					return
 				case sendInputNew:
-					sendErr = err
+					screenOffset, sendErr = offset, err
 				}
 			} else {
-				sendErr = deliver()
+				screenOffset, sendErr = deliver()
 			}
 			if sendErr != nil {
 				if errors.Is(sendErr, terminal.ErrTerminalNotFound) || !svc.Terminals.IsRunning(terminalID) {
@@ -543,7 +556,7 @@ func registerTerminalHandlers(d ownerOnlyRegistrar, svc *Service) {
 				return
 			}
 
-			sendProtoResponse(sender, &leapmuxv1.SendInputResponse{})
+			sendProtoResponse(sender, &leapmuxv1.SendInputResponse{ScreenOffset: screenOffset})
 		})
 
 	// ResizeTerminal changes a terminal's dimensions.
@@ -1535,9 +1548,7 @@ func (svc *Service) makeTerminalOutputFn(terminalID string) terminal.OutputHandl
 			})
 		}
 		if len(output.Data) != 0 {
-			if svc.WakeLock != nil {
-				svc.WakeLock.RecordActivity()
-			}
+			svc.WakeLock.RecordActivity()
 			// A notification-only watcher receives no screen data.
 			svc.Watchers.BroadcastTerminalEvent(terminalID, &leapmuxv1.TerminalEvent{
 				TerminalId: terminalID,

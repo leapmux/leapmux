@@ -939,6 +939,30 @@ func (f *Flags) SelectDataDirectory(fs *pflag.FlagSet) (string, error) {
 	return internalconfig.SelectDataDirectory(k, configPath, f.defaultDataDir)
 }
 
+// SelectStorage resolves the settings that select the database and the key file
+// of an instance, without decoding its runtime settings. The result holds only
+// DataDir, EncryptionKeyPath, and Storage, so an invalid value of another
+// setting, such as listen, does not stop a caller that repairs the instance.
+func (f *Flags) SelectStorage(fs *pflag.FlagSet) (*Config, error) {
+	k, configPath, err := f.loadSources(fs)
+	if err != nil {
+		return nil, err
+	}
+	var selection struct {
+		DataDir           string        `koanf:"data_dir"`
+		EncryptionKeyPath string        `koanf:"encryption_key_path"`
+		Storage           StorageConfig `koanf:"storage"`
+	}
+	if err := internalconfig.Unmarshal(k, &selection); err != nil {
+		return nil, fmt.Errorf("unmarshal config: %w", err)
+	}
+	return &Config{
+		DataDir:           internalconfig.ResolveDataDir(selection.DataDir, configPath, f.defaultDataDir),
+		EncryptionKeyPath: selection.EncryptionKeyPath,
+		Storage:           selection.Storage,
+	}, nil
+}
+
 // SelectExtraString resolves one extra launch option without decoding the
 // unrelated Hub configuration.
 func (f *Flags) SelectExtraString(fs *pflag.FlagSet, key, fallback string) (string, error) {

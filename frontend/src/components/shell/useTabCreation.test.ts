@@ -26,6 +26,7 @@ import { installTestLayoutBridge, seedWorkspace } from '~/test-support/layoutBri
 import { createManualFrames } from '~/test-support/manualFrames'
 import { createCanonicalTabPublisher } from '~/test-support/tabPublication'
 import { createTestTabStores } from '~/test-support/tabStores'
+import { LaunchFolderGoneError } from './launchFolder'
 import { agentRequestKey, isDefinitiveTabCreationError, useTabCreation } from './useTabCreation'
 
 const mockOpenAgent = vi.fn()
@@ -242,6 +243,42 @@ describe('useTabCreation', () => {
     await settle()
     expect(mockOpenAgent).toHaveBeenCalledOnce()
     expect(s.repoGitStore.get(repoKey('worker', '/repo'))?.branch).toBe('original')
+  })
+
+  it('waits for beforeSend before it sends the request', async () => {
+    const s = setup()
+    const check = deferred<void>()
+    mockOpenAgent.mockImplementation((_worker, request: OpenAgentRequest) => Promise.resolve(s.agentReply(request, true)))
+    const opened = s.coordinator.openAgent({
+      ...s.origin,
+      beforeSend: () => check.promise,
+      request: s.request,
+    })
+    await settle()
+    expect(mockOpenAgent).not.toHaveBeenCalled()
+    check.resolve()
+    expect(await opened).toBe(true)
+    expect(mockOpenAgent).toHaveBeenCalledOnce()
+  })
+
+  it('ends a creation whose folder is gone, so that the next one starts anew', async () => {
+    const s = setup()
+    const gone = new LaunchFolderGoneError('/repo')
+    const onError = vi.fn()
+    const beforeSend = vi.fn(async () => {
+      throw gone
+    })
+    const input = {
+      ...s.origin,
+      onError,
+      beforeSend,
+      request: s.request,
+    }
+    expect(await s.coordinator.openAgent(input)).toBe(false)
+    expect(onError).toHaveBeenCalledExactlyOnceWith(gone)
+    expect(await s.coordinator.openAgent(input)).toBe(false)
+    expect(beforeSend).toHaveBeenCalledTimes(2)
+    expect(mockOpenAgent).not.toHaveBeenCalled()
   })
 
   it('forwards explicit tileId on openAgent and openTerminal and seeds shell metadata', async () => {

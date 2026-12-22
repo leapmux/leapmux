@@ -299,7 +299,7 @@ describe('BrowserDownloadsMenu', () => {
     expect(item('d3')).toBeEnabled()
   })
 
-  it('offers a sibling Save as artifact button that disables in-progress, oversized, and archived downloads', async () => {
+  it('offers a sibling Save as Artifact button that disables in-progress, oversized, and archived downloads', async () => {
     const onSaveAsArtifact = vi.fn(async () => {})
     const inProgress = download({
       downloadId: 'd2',

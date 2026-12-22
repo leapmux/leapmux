@@ -238,7 +238,7 @@ func TestAgentAdditionalDirectoriesAcrossLaunchLifecycle(t *testing.T) {
 					if err := tx.Commit(); err != nil {
 						return err
 					}
-					return errors.New("Worker stopped before acknowledging its commit")
+					return errors.New("the Worker stopped before acknowledging its commit")
 				}
 				req.InitialMessage = new("Keep this queued until the directories are available")
 				req.InitialMessageId = new("queued-directory-prompt")

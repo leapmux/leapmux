@@ -723,7 +723,7 @@ describe('BrowserRecordingPlayer', () => {
     expect(rpc.readBrowserRecording.mock.calls.length).toBe(reads)
   })
 
-  it('saves the currently displayed frame via Save frame as artifact unless archived', async () => {
+  it('saves the currently displayed frame via Save Frame as Artifact unless archived', async () => {
     const onSaveFrame = vi.fn(async () => {})
     const { unmount } = render(() => (
       <BrowserRecordingPlayer workerId="w-1" tabId="b1" recording={recording()} onSaveFrame={onSaveFrame} onClose={vi.fn()} />

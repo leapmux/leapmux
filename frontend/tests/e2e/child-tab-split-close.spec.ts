@@ -69,9 +69,9 @@ test('closes a split tile and its child in the sibling tile while migrating an i
   const sibling = page.locator(`[data-tile-id="${cssAttributeValue(siblingTile)}"]`)
   const local = await openLocalDraft(page, 'Keep text on the sibling during cascade close', sibling)
   await page.locator(`[data-tile-id="${cssAttributeValue(parentTile)}"]`).getByTestId('close-tile').click()
-  const review = page.getByRole('dialog', { name: 'Close tabs' })
+  const review = page.getByRole('dialog', { name: 'Close Tabs' })
   await expect(review.getByText('Split child', { exact: true })).toBeVisible()
-  await review.getByRole('button', { name: 'Close 2 tabs', exact: true }).click()
+  await review.getByRole('button', { name: 'Close 2 Tabs', exact: true }).click()
 
   await expect(tabById(page, parent.id)).toHaveCount(0)
   await expect(tabById(page, child.id)).toHaveCount(0)

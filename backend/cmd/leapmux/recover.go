@@ -33,8 +33,10 @@ func newRecoverCommand() *cobra.Command {
 Each command works on the database and the encryption key file of a Hub, solo or
 dev instance. It needs no running Hub, no network and no sign-in. Run it on the
 computer that holds these files. --data-dir selects the instance. --config reads
-the storage settings of a Hub on PostgreSQL or MySQL. While the Hub runs and an
-administrator can sign in, use "leapmux admin" instead.`
+the storage settings of a Hub on PostgreSQL or MySQL. Without --config, a command
+stops when the default config file of the instance selects another database or key
+file. While the Hub runs and an administrator can sign in, use "leapmux admin"
+instead.`
 	group.AddCommand(
 		newBootstrapCreateAdminCommand(),
 		newPasswordResetCommand(),
@@ -82,7 +84,7 @@ func recoverConfigLeaf(spec recoverSpec, run func(inv *cli.Invocation, cfg *conf
 				return nil, err
 			}
 		}
-		cfg, err := selection.load()
+		cfg, err := selection.load(inv)
 		if err != nil {
 			return nil, err
 		}
@@ -95,9 +97,12 @@ func recoverConfigLeaf(spec recoverSpec, run func(inv *cli.Invocation, cfg *conf
 // command.
 //
 // A recover command serves a Hub, a solo and a dev instance alike, and each
-// mode has a default configuration file of its own. So the command reads a
+// mode has a default configuration file of its own. So the command uses a
 // configuration file only when --config gives one: the default file of one
 // mode would select the wrong database for the data directory of another.
+// Without --config, it reads the default file of the selected instance only to
+// refuse a database that the instance does not use (see
+// refuseAnotherDefaultSelection).
 type recoverSelection struct {
 	configFile string
 	dataDir    string
@@ -105,20 +110,29 @@ type recoverSelection struct {
 
 func (r *recoverSelection) register(fs *pflag.FlagSet) {
 	fs.StringVar(&r.dataDir, "data-dir", "", "data directory of the Hub; for a solo or dev instance, this is the directory hub/ inside its data directory (default: the data_dir of --config, or "+config.DefaultHubDataDirHelp()+" without --config)")
-	fs.StringVar(&r.configFile, "config", "", "config file whose storage settings select the database, for a Hub on PostgreSQL or MySQL; without it, the command opens the SQLite database in --data-dir")
+	fs.StringVar(&r.configFile, "config", "", "config file whose storage settings select the database, for a Hub on PostgreSQL or MySQL; without it, the command opens the SQLite database in --data-dir, and stops when the default config file selects another one")
 }
 
 // load builds the configuration that the selection gives. With --config, it
 // reads that file and the LEAPMUX_HUB_ variables, as the Hub does, and
 // --data-dir still replaces the data directory of the file. Without --config,
-// it selects the SQLite database in the data directory.
-func (r *recoverSelection) load() (*config.Config, error) {
+// it selects the SQLite database in the data directory, and refuses this
+// selection when the default instance uses another one. With and without
+// --config, it refuses a data directory that is not the one of a Hub.
+func (r *recoverSelection) load(inv *cli.Invocation) (*config.Config, error) {
 	if r.configFile == "" {
 		dataDir := internalconfig.ExpandHome(r.dataDir)
 		if dataDir == "" {
 			dataDir = config.DefaultHubDataDir()
 		}
-		return &config.Config{DataDir: dataDir}, nil
+		cfg := &config.Config{DataDir: dataDir}
+		if err := r.refuseDirectoryOfAnotherMode(inv, cfg); err != nil {
+			return nil, err
+		}
+		if err := r.refuseAnotherDefaultSelection(inv, cfg); err != nil {
+			return nil, err
+		}
+		return cfg, nil
 	}
 	configFile := internalconfig.ExpandHome(r.configFile)
 	// The loader skips an absent file without a word, which is right for a
@@ -133,6 +147,9 @@ func (r *recoverSelection) load() (*config.Config, error) {
 	}
 	if r.dataDir != "" {
 		cfg.DataDir = internalconfig.ExpandHome(r.dataDir)
+	}
+	if err := r.refuseDirectoryOfAnotherMode(inv, cfg); err != nil {
+		return nil, err
 	}
 	return cfg, nil
 }
@@ -152,9 +169,10 @@ func loadExistingKeystore(keyPath string) (*keystore.Keystore, error) {
 	return ks, nil
 }
 
-// recoverStoreLeaf builds a recover command that loads or generates
-// encryption.key, opens and migrates the database (with built-in seeding), and
-// calls run. Use this solely for first-run bootstrap (`recover create-admin`).
+// recoverStoreLeaf builds a recover command that loads encryption.key, or
+// generates it for a database without encrypted data, opens and migrates the
+// database (with built-in seeding), and calls run. Use this solely for
+// first-run bootstrap (`recover create-admin`).
 func recoverStoreLeaf(spec recoverSpec, run func(inv *cli.Invocation, cfg *config.Config, st store.Store) (any, error)) *cobra.Command {
 	return recoverConfigLeaf(spec, func(inv *cli.Invocation, cfg *config.Config) (any, error) {
 		// The hub creates the data dir at startup; recover commands run
@@ -164,7 +182,7 @@ func recoverStoreLeaf(spec recoverSpec, run func(inv *cli.Invocation, cfg *confi
 		if err := cfg.Validate(); err != nil {
 			return nil, fmt.Errorf("validate config: %w", err)
 		}
-		ks, err := keystore.LoadOrGenerate(cfg.EncryptionKeyFilePath())
+		ks, err := storeopen.LoadOrInitKeystore(inv.Context, cfg)
 		if err != nil {
 			return nil, fmt.Errorf("load encryption keystore: %w", err)
 		}

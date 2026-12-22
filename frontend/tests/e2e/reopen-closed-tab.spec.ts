@@ -38,7 +38,7 @@ test.describe('Reopen Closed Tab', () => {
     await expect(fileTab).toHaveCount(1)
     await expect(fileUndoToast).toHaveCount(0)
 
-    // Right-click the open File tab in TabBar; Reopen closed tab is enabled and restores the Terminal tab.
+    // Right-click the open File tab in TabBar; Reopen Closed Tab is enabled and restores the Terminal tab.
     await fileTab.click({ button: 'right' })
     const openContextMenu = page.locator('menu[popover]:visible')
     const contextReopen = openContextMenu.getByTestId('tab-menu-reopen-closed')
@@ -50,13 +50,13 @@ test.describe('Reopen Closed Tab', () => {
     await typeInTerminal(page, 'echo REOPEN_SHELL_""OK')
     await waitForTerminalText(page, 'REOPEN_SHELL_OK')
 
-    // Right-click an open tab again; stack is now empty so Reopen closed tab is disabled.
+    // Right-click an open tab again; stack is now empty so Reopen Closed Tab is disabled.
     await visibleOnly(terminalTabs(page)).first().click({ button: 'right' })
     const emptyMenu = page.locator('menu[popover]:visible')
     await expect(emptyMenu.getByTestId('tab-menu-reopen-closed')).toBeDisabled()
   })
 
-  test('persists a closed Terminal tab across page reload and reopens it from the More options menu', async ({ page, authenticatedWorkspace }) => {
+  test('persists a closed Terminal tab across page reload and reopens it from the More Options menu', async ({ page, authenticatedWorkspace }) => {
     void authenticatedWorkspace
     await waitForActiveTabContext(page)
 
@@ -71,7 +71,7 @@ test.describe('Reopen Closed Tab', () => {
     await waitForActiveTabContext(page)
     await expect(terminalTabs(page)).toHaveCount(0)
 
-    // Open TabBar More options menu and click Reopen closed tab.
+    // Open TabBar More options menu and click Reopen Closed Tab.
     await page.locator('[data-testid="tab-more-menu"]:visible').first().click()
     const openMenu = page.locator('menu[popover]:visible')
     const reopenItem = openMenu.getByTestId('menu-reopen-closed-tab')

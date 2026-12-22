@@ -420,7 +420,7 @@ enum QueuedInputDispatch {
   QUEUED_INPUT_DISPATCH_UNSPECIFIED = 0; // Treated as NONE.
   QUEUED_INPUT_DISPATCH_NONE = 1;        // A queued input waits for the turn to end.
   QUEUED_INPUT_DISPATCH_STEER = 2;       // A steered input joins the running turn.
-  QUEUED_INPUT_DISPATCH_PREEMPT = 3;     // A preempting input cancels the running turn first.
+  QUEUED_INPUT_DISPATCH_PREEMPT = 3;     // A preempting input interrupts the running turn first.
 }
 
 message AgentInfo {
@@ -480,10 +480,11 @@ message AgentInfo {
   // Worker computes it from the live provider capability:
   //   - STEER when the running provider can add a queued input to an active
   //     regular turn.
-  //   - PREEMPT when it cannot steer but can interrupt, so a queued input is
-  //     sent by cancelling the active turn first.
+  //   - PREEMPT when a root agent cannot steer at this moment, so a queued input
+  //     goes out early only by interrupting the active turn first.
   //   - NONE otherwise, and always for an agent that does not run.
-  // The client offers Steer or Preempt from it.
+  // The client offers Steer or Preempt from it. PreemptQueuedAgentInput accepts
+  // an agent that can steer too, so STEER does not mean that it refuses.
   QueuedInputDispatch queued_input_dispatch = 19;
 
   // What the agent is doing, derived by the Worker from the provider's turn
@@ -735,6 +736,10 @@ enum AgentInputQueuePauseReason {
   AGENT_INPUT_QUEUE_PAUSE_REASON_STORE_FAULT = 6;
   // Input did not reach the provider. Replacing its process requires approval.
   AGENT_INPUT_QUEUE_PAUSE_REASON_PROCESS_RECOVERY = 7;
+  // The Worker restarted while the agent worked: a turn or a background task ran.
+  // It is not INTERRUPTED, because a Worker also restarts for an update, a crash,
+  // or a reboot, and nobody interrupted the agent.
+  AGENT_INPUT_QUEUE_PAUSE_REASON_WORKER_RESTARTED = 8;
 }
 
 message QueuedAgentInputAttachment {
@@ -766,10 +771,12 @@ message QueuedAgentInput {
   // through a pause.
   bool can_steer = 12;
   // Preemption's counterpart of can_steer: true when PreemptQueuedAgentInput
-  // accepts this item right now (queued, editable, an active turn to cancel,
-  // and the head or an item that a preemption can move to the head). The
-  // Worker computes it from the same predicate its preemption guard applies,
-  // for the same reason can_steer exists.
+  // would change this item right now (queued, not in an edit, an active turn or
+  // background work that holds it back, and the head or an item that a
+  // preemption can move to the head). The Worker computes it from the same
+  // predicate its preemption guard applies, for the same reason can_steer
+  // exists. It is false while preempts_after_compaction holds, because the
+  // preemption of this item is already on its way.
   bool can_preempt = 13;
   // Empty means immediate. Otherwise this is the canonical UTC send-not-before
   // timestamp. A timestamp at or before the Worker's current time is immediate.
@@ -798,6 +805,11 @@ message QueuedAgentInput {
   // milliseconds. A value holds for its snapshot only: a later refusal shows in
   // a later snapshot.
   bool dispatches_now = 18;
+  // True while a preemption for this item waits for the end of a context
+  // compaction. A preemption never interrupts a compaction. When the compaction
+  // ends, the Worker interrupts the turn that continues, and this item is the
+  // next one that the agent gets. At most one item of a queue carries it.
+  bool preempts_after_compaction = 19;
 }
 
 // One agent's input queue. The carrier identifies the agent: the request of an
@@ -980,12 +992,17 @@ message SteerQueuedAgentInputRequest {
 }
 message SteerQueuedAgentInputResponse { AgentInputQueueSnapshot snapshot = 1; }
 
-// PreemptQueuedAgentInput cancels the agent's active turn and leaves the specified
-// queued item to dispatch through the ordinary turn-end drain, so the message
-// is sent as soon as the cancelled turn reports its end. An item that waits
-// behind the head moves to the head first, by the rule of
-// MoveQueuedAgentInput, so it dispatches next. Offered for providers that
-// cannot steer (no mid-turn injection) but can interrupt.
+// PreemptQueuedAgentInput interrupts the agent's active turn and leaves the
+// specified queued item to dispatch through the ordinary turn-end drain, so the
+// message is sent as soon as the interrupted turn reports its end. An item that
+// waits behind the head moves to the head first, by the rule of
+// MoveQueuedAgentInput, so it dispatches next. Every running root agent accepts
+// it, also one that can steer.
+//
+// A preemption never interrupts a context compaction. While one runs, the item
+// moves to the head and carries preempts_after_compaction, and the Worker
+// interrupts the turn that continues after the compaction. A preemption for
+// another item replaces a preemption that waits.
 message PreemptQueuedAgentInputRequest {
   string agent_id = 1;
   string input_id = 2;
@@ -993,7 +1010,8 @@ message PreemptQueuedAgentInputRequest {
 message PreemptQueuedAgentInputResponse {
   AgentInputQueueSnapshot snapshot = 1;
   // The provider accepted an interrupt. The input can remain queued while the
-  // turn ends. Direct delivery of an idle input requests no interrupt.
+  // turn ends. Direct delivery of an idle input requests no interrupt, and
+  // neither does an item that waits for a compaction.
   bool interrupt_requested = 2;
 }
 
@@ -1005,8 +1023,9 @@ message PreemptQueuedAgentInputResponse {
 // - When login recovery blocks the queue, the Worker returns the current
 //   snapshot without resuming so the client can open the approval dialog.
 // - When an item can steer, the Worker steers the first such item.
-// - Otherwise, when an item can preempt, the Worker preempts for the first
-//   such item: it interrupts the active turn.
+// - Otherwise, when the agent cannot steer and an item can preempt, the Worker
+//   preempts for the first such item, as PreemptQueuedAgentInput does. It does
+//   nothing while a preemption already waits for a compaction.
 message AdvanceAgentInputQueueRequest {
   string agent_id = 1;
 }

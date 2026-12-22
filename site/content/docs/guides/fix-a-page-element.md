@@ -18,9 +18,9 @@ You see a button on your page that does not work, and you do not know which file
 When you send a page element to an agent, write only what is wrong. LeapMux adds the page, the source line, the styles, and the recent console errors.
 {{< /tip-of-the-day >}}
 
-1. Click **New terminal** in the tab bar, open the terminal in the folder of the project, and start the dev server. Note its port, for example `5173`.
-2. Click **New browser** in the tab bar, or press `⇧⌘B` / `Ctrl+Shift+B`. Type the port in **URL**, and click **Open**. Your page appears. The browser runs on the machine of your agent, so this also works for a remote machine.
-3. Click the **Select element** icon in the toolbar, or press `⇧⌘E` / `Ctrl+Shift+E`.
+1. Click **New Terminal** in the tab bar, open the terminal in the folder of the project, and start the dev server. Note its port, for example `5173`.
+2. Click **New Browser** in the tab bar, or press `⇧⌘B` / `Ctrl+Shift+B`. Type the port in **URL**, and click **Open**. Your page appears. The browser runs on the machine of your agent, so this also works for a remote machine.
+3. Click the **Select Element** icon in the toolbar, or press `⇧⌘E` / `Ctrl+Shift+E`.
 4. Click the element that is wrong. The **Element** box opens and shows its name, its source line, and a picture.
 5. Write what is wrong, for example:
 
@@ -62,9 +62,20 @@ leapmux browser picks --all --save-crops
 
 [Let an Agent Use the Browser](/docs/cli/agent-browser/) lists the commands that click, type, and check a page.
 
+## When the source line appears
+
+LeapMux reads the source file and line from the development build of the page:
+
+- **React and Svelte:** No setup is necessary.
+- **Vue:** LeapMux shows the file. To get the line too, add `vite-plugin-vue-inspector`.
+- **Solid:** Add `solid-devtools`.
+- **Any other page:** Put an attribute such as `data-source-loc="src/SaveBar.tsx:8"` on the element, or on an element around it.
+
+The file must be in the folder of the browser tab, and not in `node_modules`. The sign `≈` before the file means that the line can be out of date.
+
 ## If something goes wrong
 
-- **The box shows no source line:** The page is not a development build, or its framework needs a plug-in. [Browser Tabs](/docs/workspace/browser/) lists the frameworks. The agent can still find the element by its name and its HTML.
+- **The box shows no source line:** The page is not a development build, or its framework [needs a plug-in](#when-the-source-line-appears). The agent can still find the element by its name and its HTML.
 - **The page does not open:** Make sure that the dev server runs on the same machine as the browser. Leave **URL** empty, and click **Open** to see the servers on that machine.
 - **The page ignores your clicks:** An agent controls it. Click **Take Control**.
 

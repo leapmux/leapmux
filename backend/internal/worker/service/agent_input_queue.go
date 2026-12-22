@@ -574,20 +574,35 @@ func (a *agentInputQueueAdapter) SupportsSteering(agentID string) bool {
 }
 
 // CaptureInterrupt pins the process for preemption. A user stop would
-// pause the very queue that preemption needs to release.
+// pause the very queue that preemption needs to release, so this path does the
+// rest of the work of a stop only (see NoteAgentPreempted): the prompts of the
+// interrupted turn must not wait for an answer that no turn reads.
 func (a *agentInputQueueAdapter) CaptureInterrupt(agentID string) func() error {
 	target, err := a.svc.Agents.CaptureStopTarget(agentID)
 	return func() error {
 		if err != nil {
 			return fmt.Errorf("agent is not running: %w", err)
 		}
-		return target.Interrupt(agent.StopContext{})
+		stop := a.svc.Output.NoteAgentPreempted(agentID)
+		if err := target.Interrupt(stop.Context()); err != nil {
+			stop.Failed()
+			return err
+		}
+		stop.Delivered(target)
+		stop.SettleIdleRootStop()
+		return nil
 	}
 }
 
-// SupportsPreemption answers whether Preempt may be offered. It fetches the row
-// and delegates, exactly as SupportsSteering above does, so the rule itself
-// lives in one place: see agentSupportsPreemption.
+// CompactionRuns answers from what the provider published (see
+// OutputHandler.CompactionRuns), so no answer depends on the provider.
+func (a *agentInputQueueAdapter) CompactionRuns(agentID string) bool {
+	return a.svc.Output.CompactionRuns(agentID)
+}
+
+// SupportsPreemption answers whether the agent accepts a preemption. It fetches
+// the row and delegates, exactly as SupportsSteering above does, so the rule
+// itself lives in one place: see agentSupportsPreemption.
 func (a *agentInputQueueAdapter) SupportsPreemption(agentID string) bool {
 	dbAgent, err := a.svc.Queries.GetAgentByID(bgCtx(), agentID)
 	if err != nil {
@@ -613,32 +628,29 @@ func (svc *Service) agentSupportsSteering(dbAgent *db.Agent) bool {
 }
 
 // agentSupportsPreemption answers preemption's capability from a row the
-// caller already holds: a running ROOT provider that cannot steer. Steering
-// keeps its own control for the providers that have it; preemption is what
-// the rest get. Children are excluded until a provider pairing
-// is verified against the child-interrupt route. The HasAgent term keeps a
-// not-running provider from answering true through the negated steering
-// capability alone.
+// caller already holds: a running ROOT agent. Children are excluded until a
+// provider pairing is verified against the child-interrupt route.
 //
 // This is the ONE statement of the rule. The queue adapter's SupportsPreemption
-// fetches the row and calls it, rather than re-spelling the three terms.
+// fetches the row and calls it, rather than re-spelling the two terms.
 //
-// It tests the STEERING half alone, and the interrupt half needs no test: Interrupt
-// is a required method of the Agent interface, so a provider with no interrupt path
-// does not compile. Process carried a no-op default until this was written, and
-// a provider that inherited it would have answered the RPC with success, cancelled
-// nothing, and left the reader a Preempt button that did nothing.
+// It asks nothing about the provider. A preemption needs an interrupt, and
+// Interrupt is a required method of the Agent interface, so a provider with no
+// interrupt path does not compile. Whether the provider can steer decides only
+// which of the two actions the app offers: see queuedInputDispatch.
 func (svc *Service) agentSupportsPreemption(dbAgent *db.Agent) bool {
-	return !dbAgent.ParentAgentID.Valid && svc.Agents.HasAgent(dbAgent.ID) && !svc.agentSupportsSteering(dbAgent)
+	return !dbAgent.ParentAgentID.Valid && svc.Agents.HasAgent(dbAgent.ID)
 }
 
-// queuedInputDispatch is the ONE statement of how a queued input reaches the
-// agent while its turn runs: STEER when the running provider can steer, else
-// PREEMPT when it can be preempted, else NONE. An agent that does not run
-// answers NONE. AgentInfo and every full AgentStatusChange carry this value,
-// so the client reads one field whose three states exclude each other. It
-// never answers UNSPECIFIED, which a partial status change leaves for "no
-// update".
+// queuedInputDispatch is the ONE statement of the action that the app offers for
+// a queued input while the turn of the agent runs: STEER when the running
+// provider can steer, else PREEMPT when it can be preempted, else NONE. An agent
+// that does not run answers NONE. A steer loses no work, so the app offers
+// Preempt only in place of a Steer that the agent cannot take, although the
+// Worker accepts a preemption for both. AgentInfo and every full
+// AgentStatusChange carry this value, so the client reads one field whose three
+// states exclude each other. It never answers UNSPECIFIED, which a partial
+// status change leaves for "no update".
 func (svc *Service) queuedInputDispatch(dbAgent *db.Agent, running bool) leapmuxv1.QueuedInputDispatch {
 	switch {
 	case !running:
@@ -721,7 +733,8 @@ func queueSnapshotProto(snapshot inputqueue.Snapshot) *leapmuxv1.AgentInputQueue
 			Error: item.Error, EditOwnerClientId: item.EditOwner, Version: item.Version,
 			CanSteer: item.CanSteer, CanPreempt: item.CanPreempt, EditRefusal: item.EditRefusal,
 			DispatchesNow: item.DispatchesNow, ScheduledAt: queueScheduleProto(item.ScheduledAt), ReorderSegment: item.ReorderSegment,
-			CreatedAt: item.CreatedAt, UpdatedAt: item.UpdatedAt,
+			PreemptsAfterCompaction: item.PreemptsAfterCompaction,
+			CreatedAt:               item.CreatedAt, UpdatedAt: item.UpdatedAt,
 		}
 	}
 	return result
@@ -977,6 +990,7 @@ func sendQueueError(sender channel.ResponseWriter, err error) bool {
 		errors.Is(err, inputqueue.ErrSteeringState), errors.Is(err, inputqueue.ErrSteeringUnsupported),
 		errors.Is(err, inputqueue.ErrScheduled),
 		errors.Is(err, inputqueue.ErrPreemptionUnsupported), errors.Is(err, inputqueue.ErrPreemptionState),
+		errors.Is(err, inputqueue.ErrPreemptionInterrupt),
 		errors.Is(err, inputqueue.ErrScheduleOrder), errors.Is(err, inputqueue.ErrManagerStopped),
 		errors.Is(err, inputqueue.ErrAgentMessageEdit):
 		sendFailedPrecondition(sender, err.Error())

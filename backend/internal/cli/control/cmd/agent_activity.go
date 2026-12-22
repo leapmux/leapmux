@@ -114,7 +114,7 @@ const (
 
 // errActivityBootstrapTimeout is returned when a WatchWorkerPrivateEvents
 // session does not deliver WorkerBootstrapComplete within activityBootstrapTimeout.
-var errActivityBootstrapTimeout = cli.Newf(cli.CodeUnavailable, "the worker did not finish the activity bootstrap within %s", activityBootstrapTimeout)
+var errActivityBootstrapTimeout = cli.Newf(cli.CodeUnavailable, "the Worker did not finish the activity bootstrap within %s", activityBootstrapTimeout)
 
 // startActivityFeed watches the published activity of agentIDs on one Worker
 // until ctx ends or the returned stop function is called, and sends what it

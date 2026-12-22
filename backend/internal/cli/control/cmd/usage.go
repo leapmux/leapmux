@@ -460,7 +460,7 @@ func emitUsageWarnings(inv *cli.Invocation, warnings []usageWorkerWarning, queri
 		return
 	}
 	for _, w := range warnings {
-		_ = inv.Printer.Notice("worker %s skipped: %s", cli.ShortID(w.WorkerID), w.Reason)
+		_ = inv.Printer.Notice("Worker %s skipped: %s", cli.ShortID(w.WorkerID), w.Reason)
 	}
 	if queried == 0 && len(warnings) == 0 {
 		_ = inv.Printer.Notice("no online Workers available")

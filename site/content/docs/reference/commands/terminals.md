@@ -30,7 +30,7 @@ leapmux terminal list [flags]
 | Flag | Description |
 |---|---|
 | `--workspace string` | list only the terminals of this workspace (an id, a prefix, "title:&lt;title&gt;" or "self") |
-| `--worker string` | list only the terminals hosted by this worker (an id, a prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self") |
+| `--worker string` | list only the terminals hosted by this Worker (an id, a prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self") |
 | `--state string` | list only the terminals in this status (one of: starting, ready, startup_failed, exited) |
 
 ```sh
@@ -69,15 +69,16 @@ leapmux terminal open [flags]
 | Flag | Description |
 |---|---|
 | `--command string` | evaluate this command in the original shell after startup ("-" reads stdin) |
-| `--shell string` | shell to start (default: the worker's default shell) |
+| `--shell string` | shell to start (default: the Worker's default shell) |
 | `--start-dir string` | directory the shell starts in (default: `--dir`) |
-| `--title string` | tab title (default: the worker picks one) |
+| `--title string` | tab title (default: the Worker picks one) |
 
 **Wait**
 
 | Flag | Description |
 |---|---|
 | `--wait` | wait after opening until `--exit`, `--text`, `--regex`, or `--change` holds |
+| `--scrollback` | also search the retained scrollback from before the wait |
 
 **Git &amp; Directory**
 
@@ -106,7 +107,7 @@ leapmux terminal open [flags]
 | `--focus` | show the new tab in the open LeapMux windows (default: on in an interactive terminal, off in an agent tab, in CI, and in a script; $LEAPMUX_FOCUS_NEW overrides this) |
 | `--no-focus` | keep the new tab in the background |
 
-_Common: `--exit`, `--text`, `--regex`, `--change`, `--scrollback`, `--timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `--exit`, `--text`, `--regex`, `--change`, `--timeout`, `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 # Open a terminal beside this tab and keep its id.
@@ -171,6 +172,8 @@ The command line arrives as a paste, as `terminal send --paste` sends it. A line
 
 By default the command returns as soon as the input is written. Pass `--wait` with `--exit`, `--text`, `--regex`, or `--change` to wait until that condition holds, or read output later with "terminal read".
 
+`--text` and `--regex` look only at the output that follows the command line. The text that the terminal showed before does not count, and the command line does not count either, although the terminal shows it. You can therefore end each command with the same marker, such as "; echo DONE". When another program still runs in the terminal, its output counts too. The same applies to a program that draws an old text again, such as a full-screen program after a resize.
+
 _Mutates state._
 
 ```text
@@ -188,7 +191,7 @@ leapmux terminal run <terminal> [command] [flags]
 | `--wait` | wait after running until `--exit`, `--text`, `--regex`, or `--change` holds |
 | `--after-offset int` | with `--change`, return immediately if screen_end_offset already exceeds this byte offset |
 
-_Common: `<terminal>`, `--exit`, `--text`, `--regex`, `--change`, `--scrollback`, `--timeout`, `--workspace` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `<terminal>`, `--exit`, `--text`, `--regex`, `--change`, `--timeout`, `--workspace` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux terminal run 4cbb3f34 'make test'
@@ -196,7 +199,7 @@ leapmux terminal run 4cbb3f34 'make test'
 # Run the command line that stdin holds.
 echo 'go test ./...' | leapmux terminal run 4cbb3f34 -
 
-# Run a command and wait for a sentinel line.
+# Run the tests, and wait for the line that the last command prints.
 leapmux terminal run 4cbb3f34 'make test; echo DONE' --wait --regex '^DONE$' --timeout 10m
 ```
 
@@ -299,7 +302,7 @@ Wait until a terminal meets one condition, then print what met it:
 
 The CLI replays the output of the terminal through the emulator of "terminal read", so a line is the text that the terminal shows: an escape sequence, or a text that arrives in two parts, cannot break a match. The match is per line. A line that the terminal wraps at its width counts as one line, and it loses its trailing blanks, as "terminal read" prints it, so ^ and $ match at its ends. The command prints the line that matched. When several lines match at once, it prints the lowest one.
 
-The text that the screen shows when the wait begins counts, so a wait for a text that the terminal already shows ends at once. Each line that appears later counts too, even one that scrolls off the screen before the CLI reads it. The wait follows size changes and applies them in order after reconnect. Use `--scrollback` to include the retained history from before the wait. To wait for the output of a new command only, use the default screen scope and clear the screen first, or wait for a line that the command text does not show. In the second example, the echoed command line holds "echo DONE". The line of output matches '^DONE$'.
+The text that the screen shows when the wait begins counts, so a wait for a text that the terminal already shows ends at once. Each line that appears later counts too, even one that scrolls off the screen before the CLI reads it. The wait follows size changes and applies them in order after reconnect. Use `--scrollback` to include the retained history from before the wait. To wait for the output of a new command only, start the command with `terminal run --wait`, which skips the text from before the command.
 
 The command exits 0 when the condition holds. It exits 6 when the wait ended without it: `--timeout` passed, the shell ended before the terminal showed the text, or the shell failed to start. `--json` prints the status of the terminal in each case, and the exit code of the shell once it ended.
 
@@ -314,15 +317,13 @@ leapmux terminal wait <terminal> [flags]
 | Flag | Description |
 |---|---|
 | `--after-offset int` | with `--change`, return immediately if screen_end_offset already exceeds this byte offset |
+| `--scrollback` | also search the retained scrollback from before the wait |
 
-_Common: `<terminal>`, `--exit`, `--text`, `--regex`, `--change`, `--scrollback`, `--timeout`, `--workspace` (see [common arguments and flags](#common-arguments-and-flags))._
+_Common: `<terminal>`, `--exit`, `--text`, `--regex`, `--change`, `--timeout`, `--workspace` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 # Wait until the shell ends, and keep its exit code.
 CODE=$(leapmux terminal wait 4cbb3f34 --exit)
-
-# Run the tests, then wait for the line that the last command prints.
-leapmux terminal run 4cbb3f34 'make test; echo DONE' && leapmux terminal wait 4cbb3f34 --regex '^DONE$' --timeout 10m
 
 # Wait until a server reports that it listens, for 2 minutes at most.
 leapmux terminal wait 4cbb3f34 --text 'Listening on' --timeout 2m
@@ -376,7 +377,7 @@ leapmux terminal restart 4cbb3f34 --replace --command 'npm run dev'
 
 ### `leapmux terminal shells`
 
-List the shells that a worker offers.
+List the shells that a Worker offers.
 
 ```text
 leapmux terminal shells [flags]
@@ -549,7 +550,7 @@ The last tab of a worktree, or of a branch with work that exists nowhere else, n
 
 - keep: leave the files and the branch as they are. The close of a parent needs this value, and the close of several tabs takes no other one.
 - push: commit all changes as "WIP", and push the branch.
-- discard: delete the worktree and its branch, also when the commits of the branch are not merged and not pushed. The command refuses a worktree with uncommitted changes, an initialized submodule, a nested checkout, or a Git filter that the Worker could not inspect. `--force` deletes it also.
+- discard: delete the worktree and its branch. The command refuses a branch with commits that no other local branch, no tag, and no remote-tracking ref holds. It also refuses a worktree with uncommitted changes, an initialized submodule, a nested checkout, or a Git filter that the Worker could not inspect. `--force` deletes both also in these cases, and this work is lost. The result gives the commit ID that the branch had, and the command that restores the branch.
 
 `--layout-only` removes a tab whose Worker is deregistered, and detaches its direct children.
 
@@ -561,8 +562,8 @@ leapmux terminal close <terminal>... [flags]
 
 | Flag | Description |
 |---|---|
-| `--worktree string` | what happens to the checkout when this is its last tab; a close that also closes child tabs needs keep (one of: keep, push, discard) |
-| `--force` | with `--worktree` discard, also delete a worktree that the command would refuse, such as one with uncommitted changes |
+| `--worktree string` | what happens to the checkout when this is its last tab; a close that also closes child tabs needs keep; discard deletes the worktree and its branch (one of: keep, push, discard) |
+| `--force` | with `--worktree` discard, delete the worktree and its branch also when this loses uncommitted changes, or commits that no other ref holds |
 | `--layout-only` | remove one stale tab from the layout after its Worker is deregistered |
 | `--allow-busy` | close even if work is in progress or the Worker cannot verify the tab's activity |
 | `--allow-self` | close the tab even when it is this tab, which ends this command's own process |
@@ -631,11 +632,10 @@ Several commands on this page take these arguments and flags. The section of eac
 | `--text string` | wait until a line of the terminal holds this text |
 | `--regex string` | wait until a line of the terminal matches this regular expression, in RE2 syntax |
 | `--change` | wait until the visible screen text changes, and print the updated screen |
-| `--scrollback` | also search the retained scrollback from before the wait |
 | `--timeout duration` | stop waiting after this long, such as 90s or 10m; 0 waits without a limit (default: 0s) |
 
 **Placement**
 
 | Argument or flag | Description |
 |---|---|
-| `--worker string` | worker: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |
+| `--worker string` | Worker: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |

@@ -1208,7 +1208,13 @@ func (h *OutputHandler) nextSettleSeq(agentID string) uint64 {
 }
 
 func (h *OutputHandler) notifyActivityPublished(agentID string, decision activityPublishDecision) {
-	if decision.published && h.onActivityPublished != nil {
+	if !decision.published {
+		return
+	}
+	// The start of silent work stores no message, so this report is what takes
+	// the sleep lock. The end of the work restarts the idle period.
+	h.wakeLock.RecordActivity()
+	if h.onActivityPublished != nil {
 		h.onActivityPublished(agentID, decision)
 	}
 }

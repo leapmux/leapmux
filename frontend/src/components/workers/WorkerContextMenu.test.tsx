@@ -163,7 +163,7 @@ describe('WorkerContextMenu', () => {
     expect(onDevtools).toHaveBeenCalledOnce()
   })
 
-  it('separates Add tunnel from Worker info when onDevtools is omitted and separates Developer tools when no composer is mounted', async () => {
+  it('separates Add Tunnel from Worker info when onDevtools is omitted and separates Developer tools when no composer is mounted', async () => {
     const { isTunnelAvailable } = await import('~/api/platformBridge')
     vi.mocked(isTunnelAvailable).mockReturnValue(true)
 
@@ -484,7 +484,7 @@ describe('WorkerContextMenu', () => {
 
     it.each([
       ['offline', 'The SSH gateway is offline.'],
-      ['refused', 'The Hub relay connection is unavailable.'],
+      ['refused', 'The connection to the Hub is unavailable.'],
       ['unavailable', 'The SSH gateway is unavailable.'],
     ] as const)('disables only connection actions when the gateway is %s', (reason, description) => {
       const entry = makeSshHost(SshHostState.CONNECTED, 'second')
@@ -600,8 +600,8 @@ describe('WorkerContextMenu', () => {
       expect(menu).toBeVisible()
       expect(connect).toBeDisabled()
       expect(disconnect).toBeDisabled()
-      expect(connect).toHaveAccessibleDescription('The Hub relay connection is unavailable.')
-      expect(disconnect).toHaveAccessibleDescription('The Hub relay connection is unavailable.')
+      expect(connect).toHaveAccessibleDescription('The connection to the Hub is unavailable.')
+      expect(disconnect).toHaveAccessibleDescription('The connection to the Hub is unavailable.')
       connect.click()
       disconnect.click()
       expect(run).not.toHaveBeenCalled()
@@ -640,12 +640,12 @@ describe('WorkerContextMenu', () => {
       const menu = document.querySelector('menu')!
       expect(menu.querySelector('hr:first-child, hr + hr')).toBeNull()
       screen.getByText('Retry').click()
-      screen.getByText('Verify key').click()
+      screen.getByText('Verify Key').click()
       expect(run).toHaveBeenCalledOnce()
       expect(onVerifyKey).toHaveBeenCalledExactlyOnceWith(entry)
     })
 
-    it('renders Sign in via SSH when auth is required and restricts Forget saved password to local desktop gateways', () => {
+    it('renders Sign In via SSH when auth is required and restricts Forget saved password to local desktop gateways', () => {
       const authRequiredEntry = {
         gatewayWorkerId: 'gw-local',
         host: create(SshHostSchema, {
@@ -689,12 +689,12 @@ describe('WorkerContextMenu', () => {
         ))
         screen.getByRole('button').click()
 
-        expect(screen.getByText('Sign in via SSH')).toBeInTheDocument()
+        expect(screen.getByText('Sign In via SSH')).toBeInTheDocument()
         expect(screen.queryByText('Reconnect SSH')).not.toBeInTheDocument()
         const forgetBtn = screen.getByTestId('worker-menu-forget-ssh-password')
         expect(forgetBtn).toHaveTextContent('Forget Saved Password')
 
-        screen.getByText('Sign in via SSH').click()
+        screen.getByText('Sign In via SSH').click()
         forgetBtn.click()
         expect(onConnect).toHaveBeenCalledExactlyOnceWith(authRequiredEntry)
         expect(onForgetPassword).toHaveBeenCalledExactlyOnceWith(authRequiredEntry)
@@ -716,7 +716,7 @@ describe('WorkerContextMenu', () => {
           />
         ))
         screen.getByRole('button').click()
-        expect(screen.queryByText('Sign in via SSH')).not.toBeInTheDocument()
+        expect(screen.queryByText('Sign In via SSH')).not.toBeInTheDocument()
         expect(screen.getByTestId('worker-menu-forget-ssh-password')).toBeEnabled()
         screen.getByText('Reconnect SSH').click()
         expect(onConnect).toHaveBeenCalledTimes(2)
@@ -740,7 +740,7 @@ describe('WorkerContextMenu', () => {
         ))
         screen.getByRole('button').click()
         expect(screen.getByText('Reconnect SSH')).toBeInTheDocument()
-        expect(screen.queryByText('Sign in via SSH')).not.toBeInTheDocument()
+        expect(screen.queryByText('Sign In via SSH')).not.toBeInTheDocument()
         expect(screen.queryByTestId('worker-menu-forget-ssh-password')).not.toBeInTheDocument()
         remoteRender.unmount()
 
@@ -771,7 +771,7 @@ describe('WorkerContextMenu', () => {
         ))
         screen.getByRole('button').click()
         expect(screen.getByText('Reconnect SSH')).toBeInTheDocument()
-        expect(screen.queryByText('Sign in via SSH')).not.toBeInTheDocument()
+        expect(screen.queryByText('Sign In via SSH')).not.toBeInTheDocument()
         expect(screen.queryByTestId('worker-menu-forget-ssh-password')).not.toBeInTheDocument()
       }
       finally {
@@ -974,11 +974,11 @@ describe('WorkerContextMenu', () => {
       expect(stop).toHaveAccessibleDescription('This Worker shares a process with the Hub.')
 
       setAvailability({
-        restart: 'Restart Desktop to replace this Worker.',
+        restart: 'Restart LeapMux Desktop to replace this Worker.',
         stop: 'Stop this Worker on its own device.',
       })
       expect(screen.queryByRole('status')).toBeNull()
-      expect(restart).toHaveAccessibleDescription('Restart Desktop to replace this Worker.')
+      expect(restart).toHaveAccessibleDescription('Restart LeapMux Desktop to replace this Worker.')
       expect(stop).toHaveAccessibleDescription('Stop this Worker on its own device.')
 
       setAvailability({ restart: '', stop: '' })

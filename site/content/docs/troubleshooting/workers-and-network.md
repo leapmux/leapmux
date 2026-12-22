@@ -18,7 +18,7 @@ The Worker tries again by itself, at least every four minutes. Do not restart it
 1. **On your computer:** Click **Refresh Status** below the name of the machine. If you have the command line, run `leapmux worker list`. If the dot turns green, or the column `ONLINE` says `true`, the machine is fine.
 2. **At the machine:** Check that it is on, awake, and connected to the network.
 3. **On the machine:** Run `leapmux daemon worker status`, and read these lines:
-   - `Registration: Unregistered`: See [Worker is unregistered](#worker-is-unregistered).
+   - `Registration: Unregistered`: See [The Worker is unregistered](#the-worker-is-unregistered).
    - `Worker: Stopped` or `Worker: Failed`: Run `leapmux daemon worker start`.
    - `Hub:` shows a wrong address: [Register the Worker again](/docs/self-hosting/managing-workers/#move-a-worker-to-another-hub) with the correct one.
    - `Connection: Disconnected`: Read `Last error`, and continue with the next check.
@@ -60,9 +60,9 @@ If the Hub does not know the token any more, register the Worker again:
 3. **On the machine:** Delete `credentials.json` in the data directory, `~/.local/share/leapmux/worker` by default.
 4. [Register the machine](/docs/machines/outbound-worker/) with a new key.
 
-### Worker is unregistered
+### The Worker is unregistered
 
-`start` or `run` says "worker is unregistered". The machine has no registration in the data directory that the command uses.
+`start` or `run` says "the Worker is unregistered". The machine has no registration in the data directory that the command uses.
 
 - If you never registered the machine, [register it](/docs/machines/outbound-worker/).
 - If you used `--data-dir` or `--config` with `register`, pass the same flag now.
@@ -81,7 +81,7 @@ The Hub sees the machine, but your window lost its own connection to it. This ha
 
 ## LeapMux says "Worker public key changed"
 
-The machine shows another key than before. LeapMux sends nothing to it until you decide. Choose **Reject** first, and then [compare the keys](/docs/machines/workers/#when-the-key-of-a-machine-changed).
+The machine shows another key than before. LeapMux sends nothing to it until you decide. Choose **Reject** first. Then run `leapmux daemon worker status` on the machine, and [compare the keys](/docs/machines/workers/#when-the-key-of-a-machine-changed).
 
 ## I cannot register a Worker
 
@@ -146,7 +146,7 @@ On the server, look into the log of the Hub with `leapmux daemon hub logs`:
 
 The list of sessions shows one address for everybody, or a wrong password of one user blocks the others. The Hub does not trust your proxy yet.
 
-1. Add the address of the proxy in **Preferences → Administration → Network access → Trusted reverse proxies**. For a Hub in a container, this is [the gateway of the Docker network](/docs/self-hosting/reverse-proxy/#other-setups). If **Secure cookies** is off, everybody must sign in again after this change.
+1. Add the address of the proxy in **Preferences → Administration → Network Access → Trusted reverse proxies**. For a Hub in a container, this is [the gateway of the Docker network](/docs/self-hosting/reverse-proxy/#other-setups). If **Secure cookies** is off, everybody who uses LeapMux through this proxy must sign in again after this change.
 2. If nothing changes, check that the proxy sends no malformed `Forwarded` header. The Hub does not read `X-Forwarded-For` when `Forwarded` is there.
 
 ## Related

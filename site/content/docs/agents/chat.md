@@ -27,7 +27,7 @@ You can also send a message while the agent works. [Queue, Schedule, and Steer M
 
 Use one of these ways:
 
-- Open the **+** menu, and choose **Attach file…**.
+- Open the **+** menu, and choose **Attach File…**.
 - Paste an image or a file into the composer.
 - Drag files onto the chat.
 
@@ -91,13 +91,13 @@ Some agents accept messages in the tab of a subagent. For the others, the tab is
 
 ## Change the settings during a session
 
-{{< screenshot src="composer-plus-menu" alt="The open plus menu of the composer with Attach file, Model, Effort, Extended Thinking, Fast Mode, Output Style, Permission Mode, the branch, Agent info, Restart Agent, Smart permissions, Bypass permissions, and the switches Send with, Send and steer, and Show status bar" caption="The + menu holds every setting of the agent." >}}
+{{< screenshot src="composer-plus-menu" alt="The open plus menu of the composer with Attach File, Model, Effort, Extended Thinking, Fast Mode, Output Style, Permission Mode, the branch, Agent Info, Restart Agent, Smart permissions, Bypass permissions, and the switches Send with, Send and Steer, and Show Status Bar" caption="The + menu holds every setting of the agent." >}}
 
-The status bar below the composer shows the branch, the model, the effort, and the mode of the agent. Click one of them to change it. The **+** menu holds the same settings and all others, and it also works when **Show status bar** is off.
+The status bar below the composer shows the branch, the model, the effort, and the mode of the agent. Click one of them to change it. The **+** menu holds the same settings and all others, and it also works when **Show Status Bar** is off.
 
 Most changes apply at once. For a few settings, LeapMux restarts the program of the agent, and the conversation continues.
 
-**Agent info** in the **+** menu shows the session, how full the context is, and the rate limits that the agent reports.
+**Agent Info** in the **+** menu shows the session, how full the context is, and the rate limits that the agent reports.
 
 [Permissions and Approvals](/docs/agents/permissions/) explains the mode, **Smart permissions**, and **Bypass permissions**.
 

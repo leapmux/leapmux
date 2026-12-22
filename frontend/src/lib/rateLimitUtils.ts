@@ -9,9 +9,9 @@ const RATE_LIMIT_TYPE_LABELS: Record<string, string> = {
 }
 
 const RATE_LIMIT_POPOVER_LABELS: Record<string, string> = {
-  [RATE_LIMIT_TYPE.FiveHour]: '5-Hour Rate Limit',
-  [RATE_LIMIT_TYPE.SevenDay]: '7-Day Rate Limit',
-  [RATE_LIMIT_TYPE.OneMonth]: 'Monthly Rate Limit',
+  [RATE_LIMIT_TYPE.FiveHour]: '5-hour rate limit',
+  [RATE_LIMIT_TYPE.SevenDay]: '7-day rate limit',
+  [RATE_LIMIT_TYPE.OneMonth]: 'Monthly rate limit',
 }
 
 const RATE_LIMIT_STATUS_LABELS: Record<string, string> = {

@@ -18,6 +18,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/clitest"
 	"github.com/leapmux/leapmux/internal/skills"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
 var (
@@ -94,20 +95,19 @@ func TestBundledSkills_CommandsAndFlagsExistInTree(t *testing.T) {
 	}
 }
 
-// TestAgentGuides_CommandsAndFlagsExistInTree validates the bundled CLI agent
-// guide, the website's static agent guide, and the steps of each agent page of
-// the website against the live Cobra tree. The agent page is a Hugo template,
-// and its Markdown is the text of the page.
+// TestAgentGuides_CommandsAndFlagsExistInTree validates the website's static
+// agent guide and the steps of each agent page of the website against the live
+// Cobra tree. The agent page is a Hugo template, and its Markdown is the text
+// of the page. `leapmux guide` prints the leapmux skill, which
+// TestBundledSkills_CommandsAndFlagsExistInTree validates.
 func TestAgentGuides_CommandsAndFlagsExistInTree(t *testing.T) {
 	t.Parallel()
 	root := newRootCommand(testCLIRunners(t))
-	repoRoot := filepath.Join("..", "..", "..")
 	for _, rel := range []string{
-		filepath.Join("backend", "internal", "cli", "control", "cmd", "guide", "agent-guide.md"),
 		filepath.Join("site", "static", "agent-guide.md"),
 		filepath.Join("site", "layouts", "_partials", "agent-page-body.html"),
 	} {
-		raw, err := os.ReadFile(filepath.Join(repoRoot, rel))
+		raw, err := os.ReadFile(testutil.RepoPath(t, rel))
 		require.NoError(t, err, "read %s", rel)
 		validateMarkdownCommandDocs(t, root, filepath.ToSlash(rel), string(raw), true)
 	}
@@ -119,7 +119,7 @@ func TestAgentGuides_CommandsAndFlagsExistInTree(t *testing.T) {
 func TestSitePages_CommandsAndFlagsExistInTree(t *testing.T) {
 	t.Parallel()
 	root := newRootCommand(testCLIRunners(t))
-	site := filepath.Join("..", "..", "..", "site")
+	site := testutil.RepoPath(t, "site")
 	generated := filepath.Join(site, "content", "docs", "reference", "commands")
 	pages := 0
 	for _, dir := range []string{"content", "data"} {

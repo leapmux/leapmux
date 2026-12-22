@@ -208,9 +208,9 @@ export function UsageSessionsPane(props: UsageSessionsPaneProps): JSX.Element {
     <div data-testid="usage-sessions-pane">
       <div class={styles.sessionsToolbar}>
         <div>
-          <p class={styles.overline}>Sessions &amp; Turn Inspector · Click a session to expand turns &amp; subagents</p>
+          <p class={styles.overline}>Sessions · Click a session to see its turns and subagents</p>
           <span class={styles.sectionMeta}>
-            Deduplicated by native response/message ID · Subagents linked without double-counting
+            LeapMux counts each response once, also the responses of subagents
           </span>
         </div>
         <div class={styles.searchInputWrap}>
@@ -289,7 +289,7 @@ export function UsageSessionsPane(props: UsageSessionsPaneProps): JSX.Element {
                           when={item.session.isLiveTab}
                           fallback={<span class={styles.tag}>External</span>}
                         >
-                          <span class={`${styles.tag} ${styles.tagOk}`}>Live Tab</span>
+                          <span class={`${styles.tag} ${styles.tagOk}`}>Live tab</span>
                         </Show>
                         <Show when={item.session.overageTokens > 0n}>
                           <span
@@ -374,18 +374,18 @@ export function UsageSessionsPane(props: UsageSessionsPaneProps): JSX.Element {
                       <Show when={!turnsState()?.loading && !turnsState()?.error}>
                         <Show
                           when={orderedRows().length > 0}
-                          fallback={<span class={styles.sectionMeta}>No turn-level events stored for this session.</span>}
+                          fallback={<span class={styles.sectionMeta}>No turns are stored for this session.</span>}
                         >
                           <div class={styles.tableWrap}>
                             <table class={styles.dataTable}>
                               <thead>
                                 <tr>
-                                  <th class={styles.tableTh}>Turn / Source</th>
+                                  <th class={styles.tableTh}>Turn / source</th>
                                   <th class={styles.tableTh}>Model</th>
-                                  <th class={styles.tableThNum}>Uncached In</th>
-                                  <th class={styles.tableThNum}>Cache Read</th>
-                                  <th class={styles.tableThNum}>Cache Write</th>
-                                  <th class={styles.tableThNum}>Out / Rsn</th>
+                                  <th class={styles.tableThNum}>Uncached in</th>
+                                  <th class={styles.tableThNum}>Cache read</th>
+                                  <th class={styles.tableThNum}>Cache write</th>
+                                  <th class={styles.tableThNum}>Out / rsn</th>
                                   <th class={styles.tableThNum}>Cost</th>
                                   <th class={styles.tableTh}>Action</th>
                                 </tr>

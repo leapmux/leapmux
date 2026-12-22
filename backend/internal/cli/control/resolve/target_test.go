@@ -364,6 +364,14 @@ func TestKind_OutOfRangeFallsBackToDefaultSpec(t *testing.T) {
 
 // The hint of a short prefix offers the named form of the kind, and only a
 // form that the kind accepts: a tile has no title, and a worker has a name.
+// A message writes "Worker", and the argument of a command stays "<worker>".
+func TestKindSeparatesTheArgumentNameFromTheWordInAMessage(t *testing.T) {
+	assert.Equal(t, "Worker", resolve.KindWorker.String())
+	assert.Equal(t, "worker", resolve.KindWorker.ArgName())
+	assert.Equal(t, "agent", resolve.KindAgent.String())
+	assert.Equal(t, "agent", resolve.KindAgent.ArgName())
+}
+
 func TestCanonical_AShortPrefixHintsTheFormsOfItsKind(t *testing.T) {
 	f := sampleListing()
 	for _, tc := range []struct {
@@ -376,7 +384,7 @@ func TestCanonical_AShortPrefixHintsTheFormsOfItsKind(t *testing.T) {
 		{resolve.KindAgent, cli.CodeNotFound, cli.ExitNotFound, `use "self" for your own agent, or "title:<title>"`},
 		{resolve.KindTerminal, cli.CodeNotFound, cli.ExitNotFound, `use "self" for your own terminal, or "title:<title>"`},
 		{resolve.KindWorkspace, cli.CodeNotFound, cli.ExitNotFound, `use "self" for your own workspace, or "title:<title>"`},
-		{resolve.KindWorker, cli.CodeNotFound, cli.ExitNotFound, `use "self" for your own worker, or "name:<name>"`},
+		{resolve.KindWorker, cli.CodeNotFound, cli.ExitNotFound, `use "self" for your own Worker, or "name:<name>"`},
 		{resolve.KindTile, cli.CodeUsage, cli.ExitUsage, `use "self" for your own tile`},
 	} {
 		_, err := resolve.Canonical(context.Background(), f.listing(), tc.kind, "87")
@@ -415,7 +423,7 @@ func TestIsGeneratedID(t *testing.T) {
 // Kind.Help states exactly the forms that Canonical reads, for the help of a
 // target argument.
 func TestKind_HelpStatesTheFormsThatCanonicalReads(t *testing.T) {
-	assert.Equal(t, `A tab id, a unique prefix of 4 or more characters of one, "id:<id>" for an id or id prefix, "title:<title>" or a bare case-insensitive title, or "self" for the tab that runs this command.`,
+	assert.Equal(t, `A tab id, a unique prefix of 4 or more characters of one, "id:<id>" for an id or id prefix, "title:<title>" or a bare case-insensitive title, "parent" for the calling agent's parent, or "self" for the tab that runs this command.`,
 		resolve.KindTab.Help())
 	assert.Equal(t, `An agent id, a unique prefix of 4 or more characters of one, "id:<id>" for an id or id prefix, "title:<title>" or a bare case-insensitive title, "parent" for the calling agent's parent, or "self" for the agent tab that runs this command.`,
 		resolve.KindAgent.Help())
@@ -425,7 +433,7 @@ func TestKind_HelpStatesTheFormsThatCanonicalReads(t *testing.T) {
 		resolve.KindWorkspace.Help())
 	assert.Equal(t, `A tile id, a unique prefix of 4 or more characters of one, "id:<id>" for an id or id prefix, or "self" for the tile of the tab that runs this command.`,
 		resolve.KindTile.Help(), "a tile has no title, so its help offers none")
-	assert.Equal(t, `A worker id, a unique prefix of 4 or more characters of one, "id:<id>" for an id or id prefix, "name:<name>" or a bare case-insensitive worker name, "ssh:<target>" for an SSH host, or "self" for the worker of the tab that runs this command.`,
+	assert.Equal(t, `A Worker id, a unique prefix of 4 or more characters of one, "id:<id>" for an id or id prefix, "name:<name>" or a bare case-insensitive Worker name, "ssh:<target>" for an SSH host, or "self" for the Worker of the tab that runs this command.`,
 		resolve.KindWorker.Help())
 }
 

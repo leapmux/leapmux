@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"iter"
 	"regexp"
 	"strings"
 	"sync"
@@ -51,10 +52,8 @@ text that the terminal already shows ends at once. Each line that appears
 later counts too, even one that scrolls off the screen before the CLI reads
 it. The wait follows size changes and applies them in order after reconnect.
 Use --scrollback to include the retained history from before the wait.
-To wait for the output of a new command only, use the default screen scope
-and clear the screen first, or wait for a line that the command text does not
-show. In the second example, the echoed command line holds "echo DONE".
-The line of output matches '^DONE$'.
+To wait for the output of a new command only, start the command with
+"terminal run --wait", which skips the text from before the command.
 
 The command exits 0 when the condition holds. It exits 6 when the wait ended
 without it: --timeout passed, the shell ended before the terminal showed the
@@ -79,15 +78,11 @@ func newTerminalWaitLeaf() *cobra.Command {
 		Long:  terminalWaitLong,
 		Examples: []cli.Example{
 			{Comment: "Wait until the shell ends, and keep its exit code.", Command: "CODE=$(leapmux terminal wait 4cbb3f34 --exit)"},
-			{Comment: "Run the tests, then wait for the line that the last command prints.", Command: "leapmux terminal run 4cbb3f34 'make test; echo DONE' && leapmux terminal wait 4cbb3f34 --regex '^DONE$' --timeout 10m"},
 			{Comment: "Wait until a server reports that it listens, for 2 minutes at most.", Command: "leapmux terminal wait 4cbb3f34 --text 'Listening on' --timeout 2m"},
 			{Comment: "Look for a completed build in the terminal's retained output.", Command: "leapmux terminal wait 4cbb3f34 --text 'Build complete' --scrollback"},
 		},
 		Flags: func(fs *pflag.FlagSet) {
-			addTerminalWaitConditionFlags(fs, true)
-			for _, name := range terminalWaitFlagNames(true) {
-				cli.SetFlagGroup(fs, name, "Wait")
-			}
+			terminalWaitCommandFlags.register(fs)
 			addTargetWorkspaceFlag(fs)
 			cli.SetFlagGroup(fs, "workspace", "Scope")
 		},
@@ -96,42 +91,63 @@ func newTerminalWaitLeaf() *cobra.Command {
 	})
 }
 
-// terminalWaitFlagNames returns the wait condition flag names registered by
-// addTerminalWaitConditionFlags.
-func terminalWaitFlagNames(includeAfterOffset bool) []string {
-	if includeAfterOffset {
-		return []string{"exit", "text", "regex", "change", "after-offset", "scrollback", "timeout"}
-	}
-	return []string{"exit", "text", "regex", "change", "scrollback", "timeout"}
+// terminalWaitFlags selects the wait flags that not every command offers.
+type terminalWaitFlags struct {
+	// afterOffset is --after-offset. A new terminal has no earlier offset.
+	afterOffset bool
+	// scrollback is --scrollback. The wait of `terminal run` reads only what
+	// comes after the command line, so the earlier output has no use there.
+	scrollback bool
 }
 
-// addTerminalWaitConditionFlags registers --exit, --text, --regex, --change,
-// --scrollback, and --timeout, plus --after-offset when includeAfterOffset is
-// true.
-func addTerminalWaitConditionFlags(fs *pflag.FlagSet, includeAfterOffset bool) {
+var (
+	terminalWaitCommandFlags = terminalWaitFlags{afterOffset: true, scrollback: true}
+	terminalOpenWaitFlags    = terminalWaitFlags{scrollback: true}
+	terminalRunWaitFlags     = terminalWaitFlags{afterOffset: true}
+)
+
+// names returns the flags that register adds.
+func (f terminalWaitFlags) names() []string {
+	names := []string{"exit", "text", "regex", "change"}
+	if f.afterOffset {
+		names = append(names, "after-offset")
+	}
+	if f.scrollback {
+		names = append(names, "scrollback")
+	}
+	return append(names, "timeout")
+}
+
+// register adds the wait flags to fs, in the group "Wait".
+func (f terminalWaitFlags) register(fs *pflag.FlagSet) {
 	fs.Bool("exit", false, "wait until the shell of the terminal ends, and print its exit code")
 	fs.String("text", "", "wait until a line of the terminal holds this text")
 	fs.String("regex", "", "wait until a line of the terminal matches this regular expression, in RE2 syntax")
 	fs.Bool("change", false, "wait until the visible screen text changes, and print the updated screen")
-	if includeAfterOffset {
+	if f.afterOffset {
 		fs.Int64("after-offset", 0, "with --change, return immediately if screen_end_offset already exceeds this byte offset")
 	}
-	fs.Bool("scrollback", false, "also search the retained scrollback from before the wait")
+	if f.scrollback {
+		fs.Bool("scrollback", false, "also search the retained scrollback from before the wait")
+	}
 	fs.Duration("timeout", 0, "stop waiting after this long, such as 90s or 10m; 0 waits without a limit")
+	for _, name := range f.names() {
+		cli.SetFlagGroup(fs, name, "Wait")
+	}
 }
 
 // optionalTerminalWaitSpec parses --wait and its condition flags for commands
 // where waiting is optional (`terminal open`, `terminal run`).
-func optionalTerminalWaitSpec(inv *cli.Invocation, includeAfterOffset bool) (wait bool, spec terminalWaitSpec, err error) {
+func optionalTerminalWaitSpec(inv *cli.Invocation, flags terminalWaitFlags) (wait bool, spec terminalWaitSpec, err error) {
 	if !boolFlag(inv, "wait") {
-		for _, name := range terminalWaitFlagNames(includeAfterOffset) {
+		for _, name := range flags.names() {
 			if inv.Changed(name) {
 				return false, terminalWaitSpec{}, cli.Usagef("--%s needs --wait", name)
 			}
 		}
 		return false, terminalWaitSpec{}, nil
 	}
-	spec, err = terminalWaitSpecOf(inv)
+	spec, err = terminalWaitSpecOf(inv, flags)
 	if err != nil {
 		return false, terminalWaitSpec{}, err
 	}
@@ -171,9 +187,11 @@ type terminalWaitSpec struct {
 	hasAfterOffset bool
 	// afterOffset is the byte offset from a prior read/wait.
 	afterOffset int64
-	// match reports whether one line of the terminal meets --text or
-	// --regex.
-	match func(line string) bool
+	// match finds --text or --regex in one line of the terminal.
+	match lineMatcher
+	// run is the command line whose output alone counts for match. It is nil
+	// for a wait that also reads the screen as it is.
+	run *typedCommand
 	// scrollback includes existing history in the text search.
 	scrollback bool
 	// condition states the text of --text, --regex, or --change for a notice,
@@ -188,7 +206,7 @@ type terminalWaitSpec struct {
 
 // terminalWaitSpecOf reads the flags of `terminal wait`, and refuses a
 // command line that states no condition, or two, before anything is sent.
-func terminalWaitSpecOf(inv *cli.Invocation) (terminalWaitSpec, error) {
+func terminalWaitSpecOf(inv *cli.Invocation, flags terminalWaitFlags) (terminalWaitSpec, error) {
 	timeout, err := waitTimeoutFlag(inv)
 	if err != nil {
 		return terminalWaitSpec{}, err
@@ -199,7 +217,7 @@ func terminalWaitSpecOf(inv *cli.Invocation) (terminalWaitSpec, error) {
 	spec := terminalWaitSpec{
 		hasAfterOffset: inv.Changed("after-offset"),
 		timeout:        timeout,
-		scrollback:     boolFlag(inv, "scrollback"),
+		scrollback:     flags.scrollback && boolFlag(inv, "scrollback"),
 	}
 	if spec.hasAfterOffset {
 		v, err := inv.Command.Flags().GetInt64("after-offset")
@@ -253,9 +271,20 @@ func terminalWaitSpecOf(inv *cli.Invocation) (terminalWaitSpec, error) {
 	return spec, nil
 }
 
+// lineMatcher yields the start and the end of each match in one line.
+type lineMatcher func(line string) iter.Seq2[int, int]
+
+// matches reports whether the line holds a match.
+func (m lineMatcher) matches(line string) bool {
+	for range m(line) {
+		return true
+	}
+	return false
+}
+
 // textMatcher matches a line that holds text. A text with a line break
 // cannot match, because a match is per line.
-func textMatcher(text string) (func(string) bool, error) {
+func textMatcher(text string) (lineMatcher, error) {
 	if text == "" {
 		return nil, cli.Usagef("--text is empty")
 	}
@@ -263,13 +292,28 @@ func textMatcher(text string) (func(string) bool, error) {
 		return nil, cli.Usagef("--text holds a line break, but a match is per line").
 			WithHint("wait for one line of the text, or use --regex")
 	}
-	return func(line string) bool { return strings.Contains(line, text) }, nil
+	return func(line string) iter.Seq2[int, int] {
+		return func(yield func(int, int) bool) {
+			for from := 0; ; {
+				i := strings.Index(line[from:], text)
+				if i < 0 {
+					return
+				}
+				start := from + i
+				if !yield(start, start+len(text)) {
+					return
+				}
+				// The next match can overlap this one.
+				from = start + 1
+			}
+		}
+	}, nil
 }
 
 // regexMatcher matches a line that pattern matches. A pattern that matches
 // an empty line matches every line, so the wait would end at once whatever
 // the terminal shows.
-func regexMatcher(pattern string) (func(string) bool, error) {
+func regexMatcher(pattern string) (lineMatcher, error) {
 	if pattern == "" {
 		return nil, cli.Usagef("--regex is empty")
 	}
@@ -282,7 +326,15 @@ func regexMatcher(pattern string) (func(string) bool, error) {
 		return nil, cli.Usagef("--regex %q matches an empty line, so it matches every line at once", pattern).
 			WithHint("make the pattern need at least one character, such as '^DONE$'")
 	}
-	return re.MatchString, nil
+	return func(line string) iter.Seq2[int, int] {
+		return func(yield func(int, int) bool) {
+			for _, match := range re.FindAllStringIndex(line, -1) {
+				if !yield(match[0], match[1]) {
+					return
+				}
+			}
+		}
+	}, nil
 }
 
 // terminalStatusUnknown is the status of a terminal that the wait did not
@@ -448,7 +500,7 @@ func (w *terminalWaiter) shellEnded(code *int32) (terminalWaitOutcome, bool) {
 // command line. It prints the result whether the condition held or not, and
 // exits 6 when it did not.
 func runTerminalWait(inv *cli.Invocation) (any, error) {
-	spec, err := terminalWaitSpecOf(inv)
+	spec, err := terminalWaitSpecOf(inv, terminalWaitCommandFlags)
 	if err != nil {
 		return nil, err
 	}
@@ -487,7 +539,7 @@ func readTerminalInfo(ctx context.Context, call func(context.Context, string, pr
 			return info, nil
 		}
 	}
-	return nil, cli.Newf(cli.CodeNotFound, "the worker has no terminal %s", terminalID)
+	return nil, cli.Newf(cli.CodeNotFound, "the Worker has no terminal %s", terminalID)
 }
 
 func waitTerminalWithInfo(inv *cli.Invocation, s *session, t tabTarget, info *leapmuxv1.TerminalInfo, spec terminalWaitSpec) (any, error) {
@@ -806,7 +858,13 @@ func waitForScreen(s *session, t tabTarget, info *leapmuxv1.TerminalInfo, spec t
 		}
 		check = screenChangeCheck(em, w, initialLines)
 	case terminalWaitText:
-		watch, err := newScreenWatch(info, spec.match, spec.scrollback)
+		var watch *screenWatch
+		var err error
+		if spec.run != nil {
+			watch, err = newRunOutputWatch(info, spec.match, *spec.run)
+		} else {
+			watch, err = newScreenWatch(info, spec.match, spec.scrollback)
+		}
 		if err != nil {
 			return w.result, 0, err
 		}

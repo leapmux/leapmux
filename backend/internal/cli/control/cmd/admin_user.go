@@ -504,7 +504,7 @@ func newAdminSessionRevoke() *cobra.Command {
 func newAdminSessionRevokeUser() *cobra.Command {
 	return cli.NewLeaf(cli.Leaf{
 		Use:              "revoke-user <user>",
-		Short:            "Revoke every session of a user",
+		Short:            "End every session, API token, and delegation token of a user",
 		Mutates:          true,
 		Destructive:      true,
 		QuietUnsupported: true,

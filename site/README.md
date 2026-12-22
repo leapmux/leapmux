@@ -107,8 +107,10 @@ pre-release: old URLs are not kept working).
 
 ## The home page
 
-`content/_index.md` holds only the title, and `params.description` in
-`hugo.yaml` holds the description. Every other word of the page is in [`data/home.yaml`](data/home.yaml), `layouts/home.html` sets the
+`content/_index.md` holds only the title. In `hugo.yaml`, `params.description`
+holds the description, and `params.tagline` holds the plain sentence that the
+`<title>` of the page and the footer of every page show. Every other word of the
+page is in [`data/home.yaml`](data/home.yaml), `layouts/home.html` sets the
 order of the sections, and one partial under `layouts/_partials/home/` renders
 each section. The FAQ of the page and its `FAQPage` structured data come from
 the same list of that file.
@@ -150,12 +152,15 @@ words.
 - **Install commands.** `layouts/_partials/install-command.html` states each
   command once. Use the `install-command` shortcode in a page, and never write
   a Homebrew package name: it differs between a pre-release and a release.
+  Take the address of the site from `params.publicURL` in a command that the
+  reader copies. `absURL` gives the address of the local server in a preview.
 
 ## Release data
 
-The download buttons, the download page, the `brew` commands, and
-`/releases/<channel>.txt` (the index that `static/install.sh` reads) come from
-`data/release.json`. `scripts/site-release-manifest.mjs` writes that file from
+The download buttons, the download page, the `brew` commands, and the indexes
+that `static/install.sh` reads come from `data/release.json`. An index is
+`/releases/<channel>.txt` for the newest release of a channel, and
+`/releases/<tag>.txt` for each release that is still on GitHub. `scripts/site-release-manifest.mjs` writes that file from
 the newest GitHub releases before each build: `task site` runs it, and the
 workflow that publishes the site runs it with `--require`. Git ignores the file.
 

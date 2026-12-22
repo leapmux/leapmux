@@ -42,7 +42,7 @@ func runAuthLogin(inv *cli.Invocation) (any, error) {
 	}
 	if noHub := (*control.NoHubError)(nil); errors.As(err, &noHub) {
 		// The no-hub hint suggests a login, which is this command.
-		return nil, cli.Usagef("no hub selected").WithHint("pass --hub <url> to choose the hub to sign in to")
+		return nil, cli.Usagef("no Hub selected").WithHint("pass --hub <url> to choose the Hub to sign in to")
 	}
 	if err != nil {
 		return nil, err
@@ -95,7 +95,7 @@ func runAuthLogin(inv *cli.Invocation) (any, error) {
 			result.Warning = joinWarnings(result.Warning, msg)
 		}
 	case prevCorrupt:
-		msg := fmt.Sprintf("the previous credential file did not parse (%v); replaced it, and cannot revoke its old grant so %s if the hub still lists it", prevCorruptErr, disconnectInPreferences)
+		msg := fmt.Sprintf("the previous credential file did not parse (%v); replaced it, and cannot revoke its old grant so %s if the Hub still lists it", prevCorruptErr, disconnectInPreferences)
 		_ = inv.Printer.Notice("warning: %s", msg)
 		result.Warning = joinWarnings(result.Warning, msg)
 	}
@@ -148,8 +148,8 @@ func selectLogin(inv *cli.Invocation, hub string) (loginFlow, error) {
 		// deployments need no login at all, and a socket-reached multi-user
 		// hub has an http(s) origin derived from its settings. State the
 		// working alternative instead of failing mysteriously.
-		return nil, cli.Usagef("a unix: or npipe: hub URL gives the browser no hub origin to visit").
-			WithHint("pass --device-code to sign in through the hub's public origin")
+		return nil, cli.Usagef("a unix: or npipe: Hub URL gives the browser no Hub origin to visit").
+			WithHint("pass --device-code to sign in through the Hub's public origin")
 	}
 	return func(ctx context.Context, ep *hubtransport.Endpoint) (*loginResult, error) {
 		return runLocalRedirectLogin(ctx, inv.Printer, ep, hub, deviceName, scope)
@@ -222,7 +222,7 @@ func runDeviceCodeLogin(ctx context.Context, p *cli.Printer, ep *hubtransport.En
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return nil, cli.Newf(cli.CodeInternal, "the hub refused the device authorization: %s", resp.Status)
+		return nil, cli.Newf(cli.CodeInternal, "the Hub refused the device authorization: %s", resp.Status)
 	}
 	var auth control.DeviceGrant
 	if err := json.NewDecoder(resp.Body).Decode(&auth); err != nil {
@@ -294,7 +294,7 @@ func exchangeAuthorizationCode(ctx context.Context, ep *hubtransport.Endpoint, h
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return nil, cli.Newf(cli.CodeInternal, "the hub refused the authorization code: %s", resp.Status)
+		return nil, cli.Newf(cli.CodeInternal, "the Hub refused the authorization code: %s", resp.Status)
 	}
 	return persistTokenResponse(hubURL, resp.Body, form.Get("client_id"), requestedScope)
 }
@@ -423,20 +423,20 @@ func runTokenLogin(ctx context.Context, ep *hubtransport.Endpoint, hubURL, token
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusUnauthorized:
-		return nil, cli.Newf(cli.CodeNotLoggedIn, "the hub refused the token: %s", loopbackauth.ReadOAuthError(resp).Message()).
+		return nil, cli.Newf(cli.CodeNotLoggedIn, "the Hub refused the token: %s", loopbackauth.ReadOAuthError(resp).Message()).
 			WithHint("check that the token is complete, and that it has not expired and was not revoked")
 	case http.StatusBadRequest:
-		return nil, cli.Newf(cli.CodeInvalidArgument, "the hub cannot describe the token: %s", loopbackauth.ReadOAuthError(resp).Message()).
+		return nil, cli.Newf(cli.CodeInvalidArgument, "the Hub cannot describe the token: %s", loopbackauth.ReadOAuthError(resp).Message()).
 			WithHint("pass an API token, such as one that an administrator issued")
 	default:
-		return nil, cli.Newf(cli.CodeInternal, "the hub did not describe the token: %s", resp.Status)
+		return nil, cli.Newf(cli.CodeInternal, "the Hub did not describe the token: %s", resp.Status)
 	}
 	var described credentialDescription
 	if err := json.NewDecoder(resp.Body).Decode(&described); err != nil {
 		return nil, cli.Wrap(cli.CodeInternal, err, "read the description of the token")
 	}
 	if described.TokenID == "" || described.UserID == "" {
-		return nil, cli.Newf(cli.CodeInternal, "the hub described the token without its ID or its account")
+		return nil, cli.Newf(cli.CodeInternal, "the Hub described the token without its ID or its account")
 	}
 
 	creds := control.CredentialFile{

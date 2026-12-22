@@ -107,7 +107,7 @@ func submitLayoutRewrite(
 			return nil, nil, submitErr
 		}
 	}
-	return nil, nil, cli.Newf(cli.CodeConflict, "another client changed the layout during each of %d attempts (last hub error: %v)", layoutSetMaxAttempts, lastErr).
+	return nil, nil, cli.Newf(cli.CodeConflict, "another client changed the layout during each of %d attempts (last Hub error: %v)", layoutSetMaxAttempts, lastErr).
 		WithHint("run the same layout set again")
 }
 

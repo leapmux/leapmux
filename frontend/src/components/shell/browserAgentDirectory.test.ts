@@ -167,16 +167,15 @@ describe('createBrowserAgentDirectory', () => {
   it('leaves the target to the current tab context when the tab states none', async () => {
     const { deps, openAgent } = setup([])
     await createBrowserAgentDirectory(deps, () => ({ ...BROWSER, workerId: undefined, workingDir: undefined })).openAgentOnBranch()
-    expect(openAgent).toHaveBeenCalledExactlyOnceWith({})
+    expect(openAgent).toHaveBeenCalledExactlyOnceWith({ workerId: '', workingDir: '' })
   })
 
   // A Browser tab that runs on another Worker than its target has an empty
-  // directory. The target then omits the directory, so `handleOpenAgent`
-  // takes it from the current tab context.
+  // directory. The launcher then suggests the remembered folder of the Worker.
   it('states the Worker alone when the tab\'s working directory is empty', async () => {
     const { deps, openAgent } = setup([])
     await createBrowserAgentDirectory(deps, () => ({ ...BROWSER, workingDir: '' })).openAgentOnBranch()
-    expect(openAgent).toHaveBeenCalledExactlyOnceWith({ workerId: 'w-1' })
+    expect(openAgent).toHaveBeenCalledExactlyOnceWith({ workerId: 'w-1', workingDir: '' })
   })
 
   it('leaves the whole target open once the tab is gone', async () => {

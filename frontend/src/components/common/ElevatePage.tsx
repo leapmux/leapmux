@@ -136,7 +136,7 @@ export const ElevatePage: Component = () => {
       <Match when={branch() === 'prompt'}>
         <div class={centeredFull}>
           <div class={pageCard} data-testid="elevate-card">
-            <h1>Verify your identity</h1>
+            <h1>Verify Your Identity</h1>
             <p>
               This action needs a recent sign-in. Verify below, and the app
               returns you to your previous page.

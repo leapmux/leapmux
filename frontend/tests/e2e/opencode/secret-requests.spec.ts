@@ -142,7 +142,7 @@ opencodeTest.describe('OpenCode secret requests', () => {
     const menu = await openPlusMenu(page)
     await menu.getByTestId('composer-stored-secrets').click()
     const dialog = page.getByTestId('stored-secrets-dialog')
-    await expect(dialog.getByRole('heading', { name: 'Stored secrets', exact: true })).toBeVisible()
+    await expect(dialog.getByRole('heading', { name: 'Stored Secrets', exact: true })).toBeVisible()
     const row = dialog.getByTestId('stored-secret-row')
     await expect(row, 'the dialog lists the one secret of the store').toHaveCount(1)
     await expect(row).toHaveAttribute('data-secret-name', OPENCODE_SECRET_NAME)

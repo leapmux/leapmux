@@ -95,7 +95,7 @@ export const AccountLinkedProviders: Component = () => {
                 disabled={action.busy() === provider.id || elevationPrompting()}
               >
                 {action.busy() === provider.id
-                  ? 'Unlinking...'
+                  ? 'Unlinking…'
                   : 'Unlink'}
               </ConfirmButton>
             </div>

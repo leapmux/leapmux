@@ -23,15 +23,15 @@ func newAdminWorkerList() *cobra.Command {
 	return cli.NewLeaf(cli.Leaf{
 		Use:     "list",
 		Aliases: []string{"ls"},
-		Short:   "List the workers of every user",
+		Short:   "List the Workers of every user",
 		Examples: []cli.Example{
 			{Command: "leapmux admin worker list"},
-			{Comment: "Include the workers that are gone.", Command: "leapmux admin worker list --status all"},
+			{Comment: "Include the Workers that are gone.", Command: "leapmux admin worker list --status all"},
 		},
 		Flags: func(fs *pflag.FlagSet) {
 			page.bind(fs)
 			owner.bind(fs)
-			fs.StringVar(&status, "status", "active", "list the workers with this registration status; an active worker is registered, and it can be offline")
+			fs.StringVar(&status, "status", "active", "list the Workers with this registration status; an active Worker is registered, and it can be offline")
 			cli.SetEnum(fs, "status", statusChoices...)
 		},
 		Run: func(inv *cli.Invocation) (any, error) {
@@ -48,7 +48,7 @@ func newAdminWorkerList() *cobra.Command {
 			} else {
 				num, ok := parseEnumToken(leapmuxv1.WorkerStatus(0), status)
 				if !ok {
-					return nil, cli.Usagef("unknown worker status %q", status).
+					return nil, cli.Usagef("unknown Worker status %q", status).
 						WithHint("use %s", strings.Join(statusChoices, ", "))
 				}
 				statusEnum = leapmuxv1.WorkerStatus(num)
@@ -152,11 +152,14 @@ func resolveAdminIdPID(ctx context.Context, c *control.HubClient, raw string) (s
 // clears Username in that case, so the flag distinguishes deletion from
 // a worker without an owner.
 type adminWorkerRow struct {
-	ID             string `json:"id" table:"ID,short"`
-	RegisteredBy   string `json:"registered_by"`
-	Username       string `json:"username" table:"USERNAME"`
-	OwnerDeleted   bool   `json:"owner_deleted"`
+	ID           string `json:"id" table:"ID,short"`
+	RegisteredBy string `json:"registered_by"`
+	Username     string `json:"username" table:"USERNAME"`
+	OwnerDeleted bool   `json:"owner_deleted"`
+	// Status is the registration and Online is the connection: an active
+	// worker is registered, and it can be offline.
 	Status         string `json:"status" table:"STATUS,state"`
+	Online         bool   `json:"online" table:"ONLINE,state"`
 	AutoRegistered bool   `json:"auto_registered"`
 	CreatedAt      string `json:"created_at,omitempty"`
 	LastSeenAt     string `json:"last_seen_at,omitempty" table:"LAST SEEN,dim"`
@@ -171,6 +174,7 @@ func adminWorkerRowOf(w *leapmuxv1.AdminWorker) adminWorkerRow {
 		Username:       w.GetOwnerUsername(),
 		OwnerDeleted:   w.GetOwnerDeleted(),
 		Status:         enumToken(w.GetStatus()),
+		Online:         w.GetOnline(),
 		AutoRegistered: w.GetAutoRegistered(),
 		CreatedAt:      formatTime(w.GetCreatedAt()),
 		LastSeenAt:     formatTime(w.GetLastSeenAt()),
@@ -180,7 +184,7 @@ func adminWorkerRowOf(w *leapmuxv1.AdminWorker) adminWorkerRow {
 func newAdminWorkerGet() *cobra.Command {
 	return cli.NewLeaf(cli.Leaf{
 		Use:   "get <worker>",
-		Short: "Show a worker of any user",
+		Short: "Show a Worker of any user",
 		Examples: []cli.Example{
 			{Command: "leapmux admin worker get 5f2c9a1d"},
 		},
@@ -219,7 +223,7 @@ func (r adminDeregisterResult) QuietLines() []string { return []string{r.Deregis
 func newAdminWorkerDeregister() *cobra.Command {
 	return cli.NewLeaf(cli.Leaf{
 		Use:         "deregister <worker>",
-		Short:       "Deregister a worker of any user",
+		Short:       "Deregister a Worker of any user",
 		Mutates:     true,
 		Destructive: true,
 		Examples: []cli.Example{
@@ -253,7 +257,7 @@ func newAdminWorkerRegKeyList() *cobra.Command {
 	return cli.NewLeaf(cli.Leaf{
 		Use:     "list",
 		Aliases: []string{"ls"},
-		Short:   "List worker registration keys",
+		Short:   "List Worker registration keys",
 		Examples: []cli.Example{
 			{Command: "leapmux admin worker reg-key list"},
 		},
@@ -323,7 +327,7 @@ func adminRegistrationKeyRowOf(k *leapmuxv1.AdminRegistrationKey) adminRegistrat
 func newAdminWorkerRegKeyRevoke() *cobra.Command {
 	return newAdminRevokeLeaf(adminRevokeLeafConfig{
 		argName:  "reg-key",
-		short:    "Revoke a worker registration key",
+		short:    "Revoke a Worker registration key",
 		example:  "leapmux admin worker reg-key revoke 9Zt4Kp",
 		complete: completeAdminRegKeys,
 		resolve:  resolveAdminRegKeyID,

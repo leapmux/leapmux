@@ -98,7 +98,7 @@ const codexElicitationAcceptOnce = "once"
 
 // codexElicitationApprovalTitle is the title of an MCP tool approval whose
 // request states none.
-const codexElicitationApprovalTitle = "Permission Required"
+const codexElicitationApprovalTitle = "Permission required"
 
 // codexApprovalTitles gives the operation that each approval method asks
 // about. item/permissions/requestApproval is absent on purpose: it asks for a

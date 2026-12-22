@@ -53,8 +53,8 @@ test.describe('registration dialog CLI', () => {
         return response.url().endsWith('/leapmux.v1.WorkerManagementService/RevokeRegistrationKey')
           && response.request().postDataJSON()?.registrationKey === minted
       })
-      await page.getByRole('dialog', { name: 'Register worker' }).getByRole('button', { name: 'Close', exact: true }).click()
-      await expect(page.getByRole('dialog', { name: 'Register worker' })).toHaveCount(0)
+      await page.getByRole('dialog', { name: 'Register Worker' }).getByRole('button', { name: 'Close', exact: true }).click()
+      await expect(page.getByRole('dialog', { name: 'Register Worker' })).toHaveCount(0)
       release.resolve()
       expect((await revoked).ok()).toBe(true)
       registration = spawnTestProcess(getGlobalState().binaryPath, [
@@ -79,7 +79,7 @@ test.describe('registration dialog CLI', () => {
       output.capture(registration, 'revoked registration')
       // The Hub refused the credential of the call, the key: exit status 3, with the next step that fixes it.
       expect(await completion, output.since(0)).toEqual({ code: 3, signal: null })
-      expect(output.since(0)).toContain('generate a new registration key in the Register worker dialog of the Hub')
+      expect(output.since(0)).toContain('generate a new registration key in the Register Worker dialog of the Hub')
       expect(output.since(0)).not.toContain('auth login')
       expect(existsSync(join(directory, 'credentials.json'))).toBe(false)
       expect(existsSync(join(directory, 'worker.db'))).toBe(false)
@@ -178,7 +178,7 @@ test.describe('registration dialog CLI', () => {
       })
       expect(await waitForNewOnlineWorkerViaAPI(leapmuxServer.hubUrl, leapmuxServer.adminToken, previous)).toBe(workerId)
       // The title bar has a Close button too. It shows an icon and no text.
-      await page.getByRole('dialog', { name: 'Register worker' }).getByRole('button', { name: 'Close', exact: true }).filter({ hasText: 'Close' }).click()
+      await page.getByRole('dialog', { name: 'Register Worker' }).getByRole('button', { name: 'Close', exact: true }).filter({ hasText: 'Close' }).click()
       await expect(section.locator('[data-testid="worker-row"]:visible').filter({ hasText: 'copied-command-worker' }).first()).toBeVisible()
     }, async () => {
       await finishCleanup([
@@ -210,7 +210,7 @@ test.describe('registration dialog CLI', () => {
     await expect(page.getByTestId('start-command')).toHaveText('leapmux daemon worker start')
 
     // Registration and startup stay separate: the register command
-    // never starts the worker by itself.
+    // never starts the Worker by itself.
     await expect(command).not.toContainText(' start')
 
     // The shell pills switch the quoting.

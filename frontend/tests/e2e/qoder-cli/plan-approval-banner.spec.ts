@@ -74,7 +74,7 @@ qoderTest.describe('Qoder CLI plan approval', () => {
     await sendMessage(page, modelScript.prompt('Write the plan file, then present it for review.'))
 
     const banner = await waitForControlBanner(page)
-    await expect(banner).toContainText('Plan Ready for Review')
+    await expect(banner).toContainText('Plan ready for review')
     await expectQoderModeChip(page, 'Plan')
 
     // A typed reply rejects the plan with feedback, and the session stays in
@@ -105,7 +105,7 @@ qoderTest.describe('Qoder CLI plan approval', () => {
     })
     await sendMessage(page, modelScript.prompt('Revise the plan file and present it again.'))
     const banner2 = await waitForControlBanner(page)
-    await expect(banner2).toContainText('Plan Ready for Review')
+    await expect(banner2).toContainText('Plan ready for review')
     await answerPlanReview(page, 'approve')
     await expectNoControlBanner(page)
     await waitForAgentIdle(page)

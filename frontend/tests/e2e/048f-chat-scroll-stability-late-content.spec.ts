@@ -42,9 +42,9 @@ import { assistantBubbles, chatDistanceFromBottom, chatScrollContainer, chatScro
  * then the row is not in the list: the app does not know its height, and it guesses none. A long report takes the
  * longest to render, and a slow device takes longer still. So a reader can reach the end of the measured rows:
  *
- * - A reader who scrolls up stops at the last measured row, and the app shows "Loading older messages..." there. When
+ * - A reader who scrolls up stops at the last measured row, and the app shows "Loading older messages…" there. When
  *   the row above is measured, it joins the list above the view, and the rows in the view stay where they are.
- * - A chat whose last row is not measured shows "Loading messages..." in place of its first view. It shows the
+ * - A chat whose last row is not measured shows "Loading messages…" in place of its first view. It shows the
  *   complete view once, when that row is measured.
  * - A seek to a row waits until the rows that the view shows below that row are measured, and it lands then.
  * - A width change makes the app measure again every row that is not on screen. The view keeps its place, and the
@@ -108,10 +108,10 @@ const SCROLL_UP_PX = 1500
 const WATCH_FRAMES = 30
 
 /** What the app shows while the reader waits at the top of the list for rows that it still measures. */
-const LOADING_OLDER = 'Loading older messages...'
+const LOADING_OLDER = 'Loading older messages…'
 
 /** What the app shows in place of a first view whose rows it still measures. */
-const LOADING_FIRST_VIEW = 'Loading messages...'
+const LOADING_FIRST_VIEW = 'Loading messages…'
 
 /**
  * The tall rows by their height in views, with the number of paragraphs that gives that height at ROW_WIDTH. Each

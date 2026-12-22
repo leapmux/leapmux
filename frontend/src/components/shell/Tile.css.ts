@@ -12,6 +12,18 @@ export const tabBarFiller = style({
   minWidth: 0,
 })
 
+/**
+ * One tile, with its tab bar and its content.
+ *
+ * `isolation` makes the tile a stacking context, so a `z-index` inside it orders
+ * the parts of this tile only. Without it, the toolbar of a file (10) or the
+ * scroll rail of a chat (20) shows above the layers that cover all tiles: the
+ * Full View of the launcher (9) and the Quake terminal (10).
+ *
+ * An element that must show outside its tile enters the top layer of the
+ * browser instead, as the menus, the tooltips, and the toolbar of a text
+ * selection do.
+ */
 export const tile = style({
   display: 'flex',
   flexDirection: 'column',
@@ -19,6 +31,7 @@ export const tile = style({
   minHeight: 0,
   overflow: 'hidden',
   position: 'relative',
+  isolation: 'isolate',
 })
 
 export const tileFocused = style({})

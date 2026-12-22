@@ -829,7 +829,7 @@ func TestAgentOpenTabOverIPC_UnverifiedFullIDChecksWorkerAndValidatesInput(t *te
 		})
 
 		f := runControl(t, "agent", "open-tab", subagentID, "--workspace", "id:ws-1", "--worker", "worker-A").requireFailure(t, cli.CodeNotFound)
-		assert.Contains(t, f.Message, "no subagent "+subagentID+" exists on worker")
+		assert.Contains(t, f.Message, "no subagent "+subagentID+" exists on Worker")
 		assert.False(t, submitted)
 	})
 

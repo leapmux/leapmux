@@ -4,12 +4,7 @@
 // label on the screen, and the reader stops trusting the other labels. No person sees such a difference in a review, so
 // site-prose.test.mjs compares each bold label with the strings of frontend/src.
 
-import { readdirSync, readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
-import { join } from 'node:path'
-
-const require = createRequire(new URL('../frontend/package.json', import.meta.url))
-const ts = require('typescript')
+import { labelKey } from './ui-labels.mjs'
 
 const FENCE_RE = /^\s{0,3}(`{3,}|~{3,})/
 const CODE_SPAN_RE = /(`+)(?:(?!\1)[\s\S])+?\1/g
@@ -63,79 +58,19 @@ export function rejectedWordErrors(markdown, rel) {
   return errors
 }
 
-/** One spelling for the labels that differ only in letter case, in the ellipsis, or in the kind of apostrophe. */
-export function labelKey(label) {
-  return label
-    .replace(/\.{3}/g, '…')
-    .replace(/[‘’]/g, '\'')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .toLowerCase()
-    .replace(/\s*…$/, '')
-}
-
-/**
- * The strings that one source file can show: its string literals, its JSX text, and the fixed parts of its template
- * literals. The TypeScript parser reads the file, because an apostrophe or a backtick in a comment shifts the matches of
- * a regular expression, and the labels after it disappear.
- */
-export function visibleStrings(source) {
-  const strings = []
-  const add = (raw) => {
-    const text = raw.replace(/\s+/g, ' ').trim()
-    if (/^[A-Z+]/.test(text) && text.length <= 80)
-      strings.push(text)
-  }
-  const visit = (node) => {
-    if (ts.isStringLiteralLike(node) || ts.isJsxText(node))
-      add(node.text)
-    else if (ts.isTemplateHead(node))
-      add(node.text)
-    ts.forEachChild(node, visit)
-  }
-  visit(ts.createSourceFile('source.tsx', source, ts.ScriptTarget.Latest, false, ts.ScriptKind.TSX))
-  return strings
-}
-
-/** Collect the strings of the app below `dir`, by their key. Tests and generated files show nothing to a user. */
-export function collectUiLabels(dir) {
-  /** @type {Map<string, Set<string>>} */
-  const labels = new Map()
-  const walk = (current) => {
-    for (const entry of readdirSync(current, { withFileTypes: true })) {
-      const path = join(current, entry.name)
-      if (entry.isDirectory()) {
-        if (entry.name !== 'generated')
-          walk(path)
-        continue
-      }
-      if (!/\.tsx?$/.test(entry.name) || /\.(?:test|spec|css)\.tsx?$/.test(entry.name))
-        continue
-      for (const text of visibleStrings(readFileSync(path, 'utf8'))) {
-        const key = labelKey(text)
-        if (!labels.has(key))
-          labels.set(key, new Set())
-        labels.get(key).add(text)
-      }
-    }
-  }
-  walk(dir)
-  return labels
-}
-
 /**
  * The bold labels of one Markdown document that the app spells in another way. The app adds the ellipsis of some labels at
  * run time, so a label with the character "…" matches the same label without it. These phrases are not labels: a phrase
  * that the app shows in no spelling, a phrase that ends in a colon or a period (the lead-in of a list item), and a
  * phrase without a capital letter outside a menu path (an emphasized word).
  */
-export function uiLabelErrors(markdown, rel, labels, allowed = new Set()) {
+export function uiLabelErrors(markdown, rel, labels) {
   const text = blankMarkdownCode(markdown)
   const errors = []
   for (const match of text.matchAll(BOLD_RE)) {
     const parts = match[1].split('→').map(piece => piece.trim())
     for (const part of parts) {
-      if (!part || /[:.?!]$/.test(part.replace(/\.{3}$/, '')) || allowed.has(part))
+      if (!part || /[:.?!]$/.test(part.replace(/\.{3}$/, '')))
         continue
       if (parts.length === 1 && part === part.toLowerCase())
         continue

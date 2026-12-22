@@ -630,7 +630,7 @@ func recheckActingCredentialUnderLock(ctx context.Context, tx store.Store, p ste
 
 // recheckActingSessionUnderLock is the session branch of the re-check.
 //
-// This tolerates an ABSENT session row when the OWNER ended the session, and
+// This tolerates an ABSENT session row when its HOLDER signed out, and
 // that is the one case it does not refuse. Sessions().Delete does not
 // contend on the user-auth lock, so a plain sign-out in another tab can
 // remove the acting session in the middle of a change the user legitimately
@@ -644,15 +644,15 @@ func recheckActingCredentialUnderLock(ctx context.Context, tx store.Store, p ste
 // paths delete the row, so absence asks two further questions.
 // recheckCredentialEpochUnderLock runs first and refuses every revocation
 // that moves the account's credential epoch, whether or not the row
-// survives. What the epoch does NOT cover is an administrator taking away
-// this ONE session: that must not sign the user's other sessions out, so it
-// leaves the epoch where it is. The revocation event kind is the fact that
-// separates it, and this reads it -- an administrator's revoke writes
-// RevocationEventKindSessionRevoked, a sign-out writes
+// survives. What the epoch does NOT cover is a revoke of this ONE session, by
+// an administrator or by the owner on another device: that must not sign the
+// user's other sessions out, so it leaves the epoch where it is. The
+// revocation event kind is the fact that separates it, and this reads it -- a
+// revoke writes RevocationEventKindSessionRevoked, a sign-out writes
 // RevocationEventKindSession.
 //
 // Both reads run in the same transaction and neither one locks, so they
-// share one snapshot and cannot disagree: an administrator's DELETE is
+// share one snapshot and cannot disagree: a revoke's DELETE is
 // visible here only together with the event its own transaction inserted.
 //
 // A LAPSED window is different, and this refuses it. Nothing legitimate waits
@@ -738,11 +738,12 @@ func recheckActingAPITokenUnderLock(
 	return nil
 }
 
-// refuseIfSessionWasRevoked answers the absent-row case: it refuses an
-// administrator's revoke, and it tolerates the owner's own sign-out.
+// refuseIfSessionWasRevoked answers the absent-row case: it refuses a revoke
+// by an administrator or by the owner on another device, and it tolerates a
+// sign-out of the session itself.
 //
 // A read failure REFUSES. This runs only when the acting session already
-// disappeared, so the question it cannot answer is "did an administrator
+// disappeared, so the question it cannot answer is "did somebody
 // take this session away", and committing a step-up mutation on an
 // unanswered version of that question is the wrong direction to fail in.
 // The cost of the strict branch is one retry for a user who signed out in
@@ -773,8 +774,8 @@ func refuseIfSessionWasRevoked(ctx context.Context, tx store.Store, sessionID st
 // It must run before recheckActingSessionUnderLock, and it is the reason
 // that function may tolerate an absent row at all. Both a revocation and a
 // plain sign-out DELETE the acting session, so row presence cannot separate
-// them; the epoch can. Sessions().Delete alone -- Logout, and the admin's
-// per-session revoke -- leaves the epoch where it is, while every path that
+// them; the epoch can. The end of ONE session -- Logout, and a per-session
+// revoke -- leaves the epoch where it is, while every path that
 // means "this account's credentials are no longer trusted"
 // (RevokeCredentialsAfterRotation,
 // revokeOtherCredentialsPreservingActingCredential)

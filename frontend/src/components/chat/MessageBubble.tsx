@@ -748,7 +748,7 @@ export const MessageBubble: Component<MessageBubbleProps> = (props) => {
   const renderUnsupportedProvider = () => (
     <>
       <div style={{ color: 'var(--danger-text)' }}>
-        {`Unsupported agent provider: ${agentProviderLabel(props.message.agentProvider)} (${props.message.agentProvider}) -- cannot render this message.`}
+        {`LeapMux cannot show this message, because it does not know the agent: ${agentProviderLabel(props.message.agentProvider)} (${props.message.agentProvider}).`}
       </div>
       {rawJsonBlock()}
     </>

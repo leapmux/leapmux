@@ -76,8 +76,8 @@ function showsSupportState(rendered, support, states) {
 
 /**
  * Check the agents that the hero states by name (`data-agent-named`, the `{named_agents}` placeholder of
- * data/home.yaml): each one is a provider of the matrix, under its own label, and states no name twice. Returns
- * the errors and the number of named agents, which the count of the other agents leaves out.
+ * data/home.yaml): each one is a provider of the matrix, under its own label without a final " CLI", and states no
+ * name twice. Returns the errors and the number of named agents, which the count of the other agents leaves out.
  */
 function namedAgentErrors(document, providers) {
   const errors = []
@@ -86,10 +86,11 @@ function namedAgentErrors(document, providers) {
   for (const name of names) {
     const id = name.getAttribute('data-agent-named')
     const provider = providers.find(candidate => candidate.id === id)
+    const expected = provider?.label.replace(/ CLI$/, '')
     if (!provider)
       errors.push(`the hero names the agent "${id}", which is no provider of the matrix`)
-    else if (!sameText(name.textContent ?? '', provider.label))
-      errors.push(`the hero names the agent "${id}" as "${normalizeText(name.textContent ?? '')}", not "${provider.label}"`)
+    else if (!sameText(name.textContent ?? '', expected))
+      errors.push(`the hero names the agent "${id}" as "${normalizeText(name.textContent ?? '')}", not "${expected}"`)
     if (seen.has(id))
       errors.push(`the hero names the agent "${id}" twice`)
     seen.add(id)

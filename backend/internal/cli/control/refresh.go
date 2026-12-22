@@ -56,7 +56,7 @@ const (
 // revoked, reused, or past its absolute lifetime. doRefresh deletes the
 // stored file before this reaches a caller, so the next command reports
 // ErrNotLoggedIn, whose envelope states the remedy.
-var ErrCredentialRejected = errors.New("this hub credential is no longer valid")
+var ErrCredentialRejected = errors.New("this Hub credential is no longer valid")
 
 // ErrCredentialsNotSaved reports a rotation that the hub COMMITTED and this
 // process could not write to disk.
@@ -67,7 +67,7 @@ var ErrCredentialRejected = errors.New("this hub credential is no longer valid")
 // -- which the hub answers by revoking the row. So the CLI reports this, and
 // never swallows it. One command fails with the reason, and the operator can repair
 // the disk before the next login is lost.
-var ErrCredentialsNotSaved = errors.New("the hub rotated this credential and it could not be written to disk; the stored file is stale and a later command may revoke the credential")
+var ErrCredentialsNotSaved = errors.New("the Hub rotated this credential and it could not be written to disk; the stored file is stale and a later command may revoke the credential")
 
 // holdExit marks a rotation as work that the process must finish before it
 // ends. A test replaces it.
@@ -75,7 +75,7 @@ var holdExit = procutil.HoldExit
 
 // errProcessEnding reports a rotation that did not start, because the process
 // is ending and could not save its result.
-var errProcessEnding = errors.New("the hub credential was not renewed, because this process is ending")
+var errProcessEnding = errors.New("the Hub credential was not renewed, because this process is ending")
 
 // refreshFlight collapses concurrent refreshes of the SAME credential file.
 //

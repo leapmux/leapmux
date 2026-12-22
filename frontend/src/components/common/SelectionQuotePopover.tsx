@@ -474,6 +474,15 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
     onCleanup(() => document.removeEventListener('mousedown', handleDocumentMouseDown, true))
   })
 
+  // Show the new toolbar in the top layer. It has no box before that, so the frame of `showAt`
+  // measures it afterwards. The popover is `manual`, because this component decides when the toolbar
+  // goes away: an `auto` popover closes on each press outside it, also on the press that extends the
+  // selection, and it closes an open menu.
+  createEffect(() => {
+    if (visible() && popoverRef?.isConnected)
+      popoverRef.showPopover()
+  })
+
   // Keep the toolbar with what it acts on when the visual viewport changes, or when the page or any
   // element scrolls: the transcript scrolls inside an element, and the toolbar is fixed.
   createEffect(() => {
@@ -739,6 +748,7 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
       <Show when={visible()}>
         <div
           ref={popoverRef}
+          popover="manual"
           class={styles.popover}
           style={{
             top: `${position().top}px`,
@@ -748,6 +758,7 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
               : 'hidden',
           }}
           data-testid="quote-selection-popover"
+          data-selection-toolbar=""
           // A touch on the toolbar must leave the source text selected.
           data-no-tap-select
           data-selection-skip
