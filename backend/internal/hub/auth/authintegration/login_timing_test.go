@@ -1,6 +1,7 @@
 package authintegration_test
 
 import (
+	"context"
 	"runtime"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store"
 	hubtestutil "github.com/leapmux/leapmux/internal/hub/testutil"
 	"github.com/leapmux/leapmux/internal/util/id"
+	"github.com/leapmux/leapmux/internal/util/userid"
 )
 
 // allocatedBy returns how many bytes f allocated. The test that calls it must not run in
@@ -66,4 +68,50 @@ func TestLogin_AnUnknownUsernameTakesTheTimeOfAWrongPassword(t *testing.T) {
 		Username: "blank-id", PasswordHash: hash, FirstCredentialExempt: true,
 	}}}
 	refused(blankID, "blank-id", "correct-horse")
+}
+
+// signInCallsStore records the store calls that a sign-in makes before it has an answer.
+type signInCallsStore struct {
+	store.Store
+	calls *[]string
+}
+
+func (s signInCallsStore) Users() store.UserStore {
+	return signInCallsUsers{UserStore: s.Store.Users(), calls: s.calls}
+}
+
+func (s signInCallsStore) RunInUserAuthTransaction(ctx context.Context, userID userid.UserID, fn func(tx store.Store) error) error {
+	*s.calls = append(*s.calls, "transaction")
+	return s.Store.RunInUserAuthTransaction(ctx, userID, fn)
+}
+
+type signInCallsUsers struct {
+	store.UserStore
+	calls *[]string
+}
+
+func (u signInCallsUsers) GetByUsername(ctx context.Context, username string) (*store.User, error) {
+	*u.calls = append(*u.calls, "read")
+	return u.UserStore.GetByUsername(ctx, username)
+}
+
+// Each store call takes a round trip to a remote database, and a transaction on SQLite
+// waits for every other writer. So a refused sign-in must make the same calls for every
+// username, and must not take the writer lock.
+func TestLogin_EveryRefusedSignInMakesTheSameStoreCalls(t *testing.T) {
+	t.Parallel()
+	st := newTestStore(t)
+	hash, err := password.Hash("correct-horse")
+	require.NoError(t, err)
+	for username, stored := range map[string]string{"alice": hash, "passkey-only": password.PlaceholderHash} {
+		require.NoError(t, st.Users().Create(t.Context(), store.CreateUserParams{
+			ID: id.Generate(), Username: username, PasswordHash: stored, FirstCredentialExempt: stored == hash,
+		}))
+	}
+	for _, username := range []string{"alice", "passkey-only", "nobody"} {
+		var calls []string
+		_, _, err := auth.Login(t.Context(), signInCallsStore{Store: st, calls: &calls}, hubtestutil.TestSecretHasher(), username, "wrong-password", time.Hour)
+		require.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(err))
+		assert.Equal(t, []string{"read", "read"}, calls, username)
+	}
 }

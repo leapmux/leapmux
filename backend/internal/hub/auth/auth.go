@@ -365,37 +365,30 @@ func LoadSoloUser(ctx context.Context, st store.Store) (*UserInfo, error) {
 // a factor, so the session starts with a FreshAuthenticationWindow.
 func Login(ctx context.Context, st store.Store, hasher SecretHasher, username, password string, lifetime time.Duration) (CreatedSession, *store.User, error) {
 	var zero CreatedSession
-	user, err := st.Users().GetByUsername(ctx, username)
-	if err != nil && !errors.Is(err, store.ErrNotFound) {
-		// connect.NewError takes a string and serializes only that, so the
-		// wrapped cause is attached separately or errors.Is on the store
-		// error would stop matching.
-		cause := fmt.Errorf("query user: %w", err)
-		return zero, nil, connect.NewError(connect.CodeInternal, cause.Error()).WithCause(cause)
+	user, err := signInUser(ctx, st, username)
+	if err != nil {
+		return zero, nil, err
 	}
-
-	// Every sign-in verifies one password here, before any check refuses it.
-	// The hash takes almost all of the time of a sign-in, so the time does not
-	// tell a wrong password from an unknown username or from an account without
-	// a password. Verify refuses PlaceholderHash, and does the work of one hash
-	// for it.
+	// Every refused sign-in runs one hash and reads the account twice, and writes
+	// nothing. So neither its time nor its wait for a lock tells a wrong password
+	// from an unknown username or from an account without a password.
 	//
-	// The password is verified OUTSIDE the auth transaction. On the default
-	// SQLite backend RunInUserAuthTransaction promotes to a write
-	// transaction (LockUserAuthState), which serializes every other
-	// writer for as long as it is held; argon2 verification (~50-200ms) has
-	// no need of that lock. Inside the transaction we recompute the
-	// (expensive) hash only when the stored hash changed between this read
-	// and the locked re-read, so a password rotated at the transaction
-	// boundary is still verified against the committed hash -- preserving
-	// the ordering guarantee of verifying against the locked row.
-	hasPassword := err == nil && user.FirstCredentialExempt
-	prelockHash := pwdhash.PlaceholderHash
-	if hasPassword {
-		prelockHash = user.PasswordHash
+	// The hash runs outside a transaction. On SQLite, RunInUserAuthTransaction holds
+	// the one writer lock of the database, and a hash takes tens of milliseconds.
+	verifiedHash := signInHash(user)
+	match := passwordMatches(ctx, user, verifiedHash, password)
+	if !match {
+		// The password can change while the hash runs. The second read makes the new
+		// password work as soon as its change committed.
+		if user, err = signInUser(ctx, st, username); err != nil {
+			return zero, nil, err
+		}
+		if current := signInHash(user); current != verifiedHash {
+			verifiedHash = current
+			match = passwordMatches(ctx, user, verifiedHash, password)
+		}
 	}
-	matchPrelock, verifyErrPrelock := pwdhash.Verify(prelockHash, password)
-	if !hasPassword {
+	if !match {
 		return zero, nil, connect.Errorf(connect.CodeUnauthenticated, "invalid credentials")
 	}
 
@@ -422,23 +415,8 @@ func Login(ctx context.Context, st store.Store, hasher SecretHasher, username, p
 		if !lockedUser.FirstCredentialExempt {
 			return connect.Errorf(connect.CodeUnauthenticated, "invalid credentials")
 		}
-		match, verifyErr := matchPrelock, verifyErrPrelock
-		if lockedUser.PasswordHash != prelockHash {
-			// The hash changed under the lock (concurrent rotation), so the
-			// pre-lock result is stale: re-verify against the committed hash.
-			match, verifyErr = pwdhash.Verify(lockedUser.PasswordHash, password)
-		}
-		if verifyErr != nil {
-			// Malformed hashes (including PlaceholderHash) must not become
-			// CodeInternal — that distinguishes "exists without password".
-			// Log the parse cause server-side: a corrupted stored hash is
-			// otherwise indistinguishable from a wrong password, with no
-			// operator signal at all.
-			slog.WarnContext(ctx, "stored password hash failed to parse",
-				"user_id", user.ID, "err", verifyErr)
-			return connect.Errorf(connect.CodeUnauthenticated, "invalid credentials")
-		}
-		if !match {
+		// A password that changed after the check above must refuse the old one.
+		if lockedUser.PasswordHash != verifiedHash && !passwordMatches(ctx, lockedUser, lockedUser.PasswordHash, password) {
 			return connect.Errorf(connect.CodeUnauthenticated, "invalid credentials")
 		}
 		// Re-mint from the LOCKED row rather than reusing loginUID: the lock
@@ -472,6 +450,45 @@ func Login(ctx context.Context, st store.Store, hasher SecretHasher, username, p
 		return zero, nil, connect.NewError(connect.CodeInternal, err.Error()).WithCause(err)
 	}
 	return session, user, nil
+}
+
+// signInUser reads the account of a sign-in. It returns nil for an unknown username.
+func signInUser(ctx context.Context, st store.Store, username string) (*store.User, error) {
+	user, err := st.Users().GetByUsername(ctx, username)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		// connect.NewError takes a string and serializes only that, so the
+		// wrapped cause is attached separately or errors.Is on the store
+		// error would stop matching.
+		cause := fmt.Errorf("query user: %w", err)
+		return nil, connect.NewError(connect.CodeInternal, cause.Error()).WithCause(cause)
+	}
+	return user, nil
+}
+
+// signInHash is the hash that a sign-in to user verifies. An unknown username and an
+// account without a password get PlaceholderHash: Verify does the work of one hash for
+// it, and accepts no password.
+func signInHash(user *store.User) string {
+	if user == nil || !user.FirstCredentialExempt {
+		return pwdhash.PlaceholderHash
+	}
+	return user.PasswordHash
+}
+
+// passwordMatches verifies password against storedHash, a hash of user.
+//
+// A hash that Verify cannot read counts as a wrong password, because an internal error
+// would tell a stranger that the account exists. The log tells the operator, since a
+// damaged hash otherwise looks like a wrong password.
+func passwordMatches(ctx context.Context, user *store.User, storedHash, password string) bool {
+	match, err := pwdhash.Verify(storedHash, password)
+	if err != nil && storedHash != pwdhash.PlaceholderHash {
+		slog.WarnContext(ctx, "stored password hash failed to parse", "user_id", user.ID, "err", err)
+	}
+	return match
 }
 
 // SessionCreationOptions holds every decision required to create a session.
