@@ -1,4 +1,6 @@
 import type { JSX } from 'solid-js'
+import type { CurrentTabRevealOptions } from './revealCurrentTabOnLoad'
+import type { PendingReason } from './workspaceTabTree.model'
 import type { LayoutCommandOutcome } from '~/lib/layout'
 import type { CheckoutPinsStore } from '~/stores/checkoutPins.store'
 import type { Tab } from '~/stores/tab.types'
@@ -46,8 +48,15 @@ vi.mock('./WorkspaceContextMenu', () => ({
 
 vi.mock('./WorkspaceTabTree', () => ({
   RolledUpNotificationDot: () => null,
-  WorkspaceTabTree: () => null,
+  WorkspaceTabTree: (props: { activeTabKey: string | null }) => (
+    <Show when={props.activeTabKey}>
+      {key => <div data-tab-key={key()} aria-current="true" />}
+    </Show>
+  ),
 }))
+
+const revealOnLoad = vi.hoisted(() => vi.fn<(options: CurrentTabRevealOptions) => void>())
+vi.mock('./revealCurrentTabOnLoad', () => ({ revealCurrentTabOnLoad: revealOnLoad }))
 
 function noop() {}
 
@@ -60,6 +69,9 @@ interface RenderOptions {
   activeWorkspaceId?: () => string | null
   replaceOnAccountChange?: boolean
   getTabsForWorkspace?: (workspaceId: string) => Tab[]
+  displayedTabKey?: string
+  isSynced?: () => boolean
+  resolvePendingReason?: (workerId: string) => PendingReason
 }
 
 function renderContent(options: RenderOptions = {}) {
@@ -92,7 +104,11 @@ function renderContent(options: RenderOptions = {}) {
       onRenameCancel={noop}
       isWorkspaceLoading={options.isWorkspaceLoading ?? (() => false)}
       getTabsForWorkspace={getTabsForWorkspace}
-      displayedTabKey={null}
+      displayedTabKey={options.displayedTabKey ?? null}
+      isSynced={options.isSynced?.() ?? true}
+      {...(options.resolvePendingReason !== undefined
+        ? { resolvePendingReason: options.resolvePendingReason }
+        : {})}
       getTileOrderForWorkspace={() => []}
       onTabClick={noop}
       isLocalWorkerFn={() => false}
@@ -550,5 +566,100 @@ describe('WorkspaceSectionContent active workspace expansion', () => {
     })
 
     expect(expandedState('ws-1')).toBe('false')
+  })
+})
+
+describe('WorkspaceSectionContent current tab on load', () => {
+  beforeEach(() => {
+    resetBrowserStorageForTests()
+    setStorageAccountForTests('u-1')
+    resetExpandedWorkspacesForTests()
+    revealOnLoad.mockClear()
+  })
+
+  afterEach(() => {
+    resetExpandedWorkspacesForTests()
+  })
+
+  const options = () => revealOnLoad.mock.calls[0]![0]
+  const workerTab = (id: string, workspaceId: string, workingDir?: string): Tab => ({
+    ...agentTab(id, workspaceId),
+    workerId: `worker-of-${workspaceId}`,
+    ...(workingDir !== undefined
+      ? { workingDir }
+      : {}),
+  })
+
+  it('is loaded only when the Hub answered and no Worker of an expanded workspace still connects', () => {
+    const store = createTabStore({
+      'ws-1': [
+        workerTab('a-1', 'ws-1'),
+      ],
+      'ws-2': [
+        workerTab('a-2', 'ws-2'),
+      ],
+    })
+    const [synced, setSynced] = createSignal(false)
+    const [reasons, setReasons] = createSignal<Record<string, PendingReason>>({
+      'worker-of-ws-1': 'loading',
+      'worker-of-ws-2': 'loading',
+    })
+    renderContent({
+      workspaceIds: ['ws-1', 'ws-2'],
+      activeWorkspaceId: () => 'ws-1',
+      getTabsForWorkspace: store.getTabsForWorkspace,
+      isSynced: synced,
+      resolvePendingReason: workerId => reasons()[workerId] ?? 'offline',
+    })
+    expect(options().loaded()).toBe(false)
+    setSynced(true)
+    expect(options().loaded()).toBe(false)
+
+    // The folder of the tab arrives. ws-2 is collapsed, so its rows move nothing.
+    store.replace('ws-1', [
+      workerTab('a-1', 'ws-1', '/repo'),
+    ])
+    expect(options().loaded()).toBe(true)
+
+    setWorkspacesExpanded(['ws-2'], true)
+    expect(options().loaded()).toBe(false)
+    // An offline Worker sends nothing more, so the load must not wait for it.
+    setReasons(prev => ({ ...prev, 'worker-of-ws-2': 'offline' }))
+    expect(options().loaded()).toBe(true)
+    setSynced(false)
+    expect(options().loaded()).toBe(false)
+  })
+
+  it('is not loaded before a workspace is active', () => {
+    renderContent({
+      activeWorkspaceId: () => null,
+    })
+    expect(options().loaded()).toBe(false)
+    expect(options().currentRow()).toBeUndefined()
+  })
+
+  it('points at the row of the current tab, and at the workspace row when that row is hidden or absent', () => {
+    const [activeWorkspaceId, setActiveWorkspaceId] = createSignal<string | null>('ws-1')
+    renderContent({
+      workspaceIds: ['ws-1', 'ws-2'],
+      activeWorkspaceId,
+      displayedTabKey: 'tab-key',
+      getTabsForWorkspace: id => id === 'ws-1'
+        ? [
+            agentTab('a-1', id),
+          ]
+        : [],
+    })
+    expect(options().currentRow()).toHaveAttribute('data-tab-key', 'tab-key')
+
+    setWorkspacesExpanded(['ws-1'], false)
+    expect(options().currentRow()).toBe(screen.getByTestId('workspace-item-ws-1'))
+
+    setActiveWorkspaceId('ws-2')
+    expect(options().currentRow()).toBe(screen.getByTestId('workspace-item-ws-2'))
+
+    // Another section holds the active workspace.
+    setActiveWorkspaceId('ws-archived')
+    expect(options().currentRow()).toBeUndefined()
   })
 })

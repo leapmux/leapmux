@@ -81,6 +81,8 @@ export interface SectionDefContext
   Getterized<SidebarSectionWiringProps>,
   SidebarDerivedTabContextProps {
   wsOps: WorkspaceOperations
+  /** See `SidebarWorkspaceListProps.isSyncConnected`. */
+  isSyncConnected?: (() => boolean) | undefined
   getWorkspacesForGroup: (sectionId: string) => readonly Workspace[]
   /** Expand a collapsed section, so a revealed row has a box to scroll into. */
   expandSection?: (sectionId: string) => void
@@ -276,8 +278,10 @@ export function buildSectionDef(
               onDismiss={item => ctx.onDismissAttentionItem?.(item)}
             />
           ),
-      content: () => (
+      content: pane => (
         <WorkspaceSectionContent
+          scroller={pane?.scroller}
+          isSynced={ctx.isSyncConnected?.() ?? true}
           workspaces={ctx.getWorkspacesForGroup(sectionId)}
           sectionId={sectionId}
           sectionName={liveSection().name}

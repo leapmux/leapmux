@@ -4,6 +4,18 @@ import { onCleanup } from 'solid-js'
 // surrounding drawer and document still when revealing a sidebar row.
 const scrollOptions = { block: 'nearest', inline: 'nearest', container: 'nearest' } as const
 
+/** The expansions that still run above `row`, in its tree or in its section, and still move it. */
+export function expansionsAbove(row: HTMLElement): Promise<Animation>[] {
+  const transitions: Promise<Animation>[] = []
+  for (let el = row.parentElement; el; el = el.parentElement) {
+    for (const animation of el.getAnimations?.() ?? []) {
+      if ('transitionProperty' in animation && (animation.transitionProperty === 'grid-template-rows' || animation.transitionProperty === 'flex-basis'))
+        transitions.push(animation.finished)
+    }
+  }
+  return transitions
+}
+
 /**
  * Run inside a Solid effect. A new request cancels the previous one, even
  * when both point at the same row. Wait for expanding ancestors, since a
@@ -21,13 +33,7 @@ export function revealWorkspaceRow(
       handled?.()
       return
     }
-    const transitions: Promise<Animation>[] = []
-    for (let el = row.parentElement; el; el = el.parentElement) {
-      for (const animation of el.getAnimations?.() ?? []) {
-        if ('transitionProperty' in animation && (animation.transitionProperty === 'grid-template-rows' || animation.transitionProperty === 'flex-basis'))
-          transitions.push(animation.finished)
-      }
-    }
+    const transitions = expansionsAbove(row)
     if (transitions.length)
       await Promise.allSettled(transitions)
     if (cancelled)
