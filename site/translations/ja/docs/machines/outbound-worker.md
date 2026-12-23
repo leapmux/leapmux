@@ -3,7 +3,7 @@ title: "SSHで接続できないマシンを追加する"
 description: "ファイアウォールの内側にあるマシン、Windowsマシン、常時稼働のサーバーでエージェントを実行します。マシンをHubに登録し、そのマシンでLeapMuxを起動する方法を説明します。"
 type: docs
 weight: 5
-source_blob: c1d52c5e74be17fcff44f299e1847bb09c53ab59
+source_blob: 3448c4eb456f98429ae09064b1f22d2e04fba1d6
 ---
 
 オフィスのワークステーションやWindowsコンピューターなど、`ssh`で接続できないマシンを追加します。マシンにLeapMuxをインストールすると、マシン側からHubに接続します。マシンでポートを開く必要はありません。
@@ -71,7 +71,7 @@ Soloモードの場合は、`--hub`の後ろのアドレスを確認します。
 
 承認すると、コマンドは`Approved by`に続けて自分のユーザー名を出力し、その後に`Worker registered.`と出力します。別のユーザー名が出力された場合、そのWorkerの所有者は、すでにそのユーザーになっています。そのマシンで`leapmux daemon worker deregister`を実行してください。Workerは起動しないでください。
 
-コードは10分間有効です。Hubがメールを送信でき、ユーザーのメールアドレスが確認済みの場合は、新しいWorkerが登録されるたびに、メールでも通知されます。
+コードは{{< duration registration-code-ttl >}}間有効です。Hubがメールを送信でき、ユーザーのメールアドレスが確認済みの場合は、新しいWorkerが登録されるたびに、メールでも通知されます。
 
 ### マシンでLeapMuxを起動する {#start-leapmux-on-the-machine}
 
@@ -117,7 +117,7 @@ leapmux agent open --worker name:gpu-box --provider claude --dir /home/dev/my-pr
   --worktree fix-login --message "Find out why the login test fails, and fix it."
 ```
 
-ブラウザーを使わずに多数のマシンを準備する場合は、「[スクリプトから登録する](/docs/self-hosting/managing-workers/#register-from-a-script)」を参照してください。
+マシンごとの承認なしで多数のマシンを準備する場合は、「[スクリプトから登録する](/docs/self-hosting/managing-workers/#register-from-a-script)」を参照してください。
 
 ## 問題が起きた場合 {#if-something-goes-wrong}
 
@@ -128,8 +128,10 @@ leapmux agent open --worker name:gpu-box --provider claude --dir /home/dev/my-pr
 | 表示されるメッセージ | 原因 | 対処 |
 | --- | --- | --- |
 | 「no machine waits with this code」（ダイアログに表示） | コードの入力が間違っているか、有効期限が切れています。 | コードを確認するか、コマンドをもう一度実行します。 |
-| 「nobody approved the registration before its code expired」 | コードの有効期間は10分間です。 | コマンドをもう一度実行し、新しいコードを承認します。 |
-| 「registration key invalid or already consumed」 | 登録キーは、スクリプトだけで使うキーです。1回だけ使用でき、有効期間は5分間です。 | 新しいキーを作成し、そのキーを指定してコマンドを実行します。 |
+| 「A machine at an unknown address asked」（ダイアログに表示） | Hubがリバースプロキシの背後にあり、マシンのアドレスを読み取れません。 | リクエストの時刻が、自分でコマンドを実行した時刻と一致することを確認し、自分で実行したコマンドだけを承認します。管理者は、[プロキシのヘッダー](/docs/self-hosting/configuration/#how-the-hub-reads-the-headers)を修正できます。 |
+| 「This LeapMux Hub has no owner yet」 | Hubにまだ管理者がいないか、Soloモードでまだパスワードが設定されていません。管理者が作成されるか、パスワードが設定されるまで、Hubは、メッセージに記載されたアドレスでだけ応答します。 | メッセージに記載された操作のいずれかを行い、コマンドをもう一度実行します。 |
+| 「nobody approved the registration before its code expired」 | コードの有効期間は{{< duration registration-code-ttl >}}間です。 | コマンドをもう一度実行し、新しいコードを承認します。 |
+| 「registration key invalid or already consumed」 | 登録キーは、スクリプトだけで使うキーです。1回だけ使用でき、有効期間は{{< duration registration-key-ttl >}}間です。 | 新しいキーを作成し、そのキーを指定してコマンドを実行します。 |
 | 「a pending registration for Hub … exists」 | 以前に別のHubで行った登録が完了していません。 | その登録を破棄するには、メッセージに表示されたファイルを削除し、コマンドをもう一度実行します。その登録を完了するには、その別のHubのアドレスを指定してコマンドを実行します。 |
 | 「this worker is already registered」 | マシンはすでに登録されています。 | そのマシンでLeapMuxを起動するか、[もう一度登録します](/docs/self-hosting/managing-workers/#move-a-worker-to-another-hub)。 |
 | 「this account already has … workers registered」 | Hubの上限に達しました。 | [古いマシンを削除する](/docs/machines/workers/#remove-a-machine)か、[上限](/docs/self-hosting/configuration/#limits-for-each-user)を引き上げるように管理者に依頼します。 |

@@ -3,7 +3,7 @@ title: "加密與資料"
 description: "LeapMux 在 Hub、Worker 與瀏覽器中儲存哪些資料、加密哪些資料、如何保護金鑰檔案，以及如何輪替金鑰。"
 type: docs
 weight: 4
-source_blob: d0b64a2cb7a3a2b302358e2a74bea0b4f4764523
+source_blob: 49cf316ea479f411fe17f4a1c07f513b6dd3bd0f
 ---
 
 本頁列出 LeapMux 儲存在磁碟上的資料、說明各部分的保護方式，並介紹如何變更 Hub 的金鑰。如需資料經過 Hub 傳輸時的說明，請參閱[信任模型](/docs/security/trust-model/)。
@@ -69,12 +69,27 @@ Hub 會先使用 Argon2id 對密碼進行雜湊處理，再加密該雜湊值。
 
 | 資料 | 未使用時的保留時間 |
 | --- | --- |
-| 您檢視過的訊息與程式碼 | 7 天，或直到您登出為止 |
+| 您檢視過的訊息與程式碼 | 7 天，或直到您的工作階段結束或其他帳號登入為止 |
 | 您已撰寫但尚未傳送的訊息 | 7 天 |
-| 分頁標題、已關閉的分頁、Worker 的名稱、您開啟過的資料夾，以及用量數字 | 30 天 |
+| 分頁標題、已關閉的分頁、新分頁的草稿、Worker 的名稱、您開啟過的資料夾，以及用量數字 | 30 天 |
 | 您的 Worker 的金鑰，以及此瀏覽器的設定 | 1 年 |
 
-登出只會刪除您檢視過的訊息與程式碼。其他項目到期後，只有在您開啟 LeapMux 時，LeapMux 才會將其刪除。因此，如果您不再使用某個瀏覽器開啟 LeapMux，其中的項目就會保留更久。將共用電腦交給其他人之前，請先在瀏覽器中清除 Hub 的網站資料。若為 LeapMux Desktop，請刪除其視窗的資料夾，[移除](/docs/getting-started/installation/#remove)區段列出了這些資料夾。
+當您的工作階段結束或其他帳號登入時，LeapMux 會刪除您檢視過的訊息與程式碼。其他項目會保留到各自的保留時間過後。只有在 LeapMux 開啟時，LeapMux 才能刪除資料。因此，如果您不再使用某個瀏覽器開啟 LeapMux，其中的所有資料都會保留更久。
+
+### 登出時刪除資料 {#delete-the-data-when-you-log-out}
+
+當您選擇 **Log Out…** 時，LeapMux 會詢問如何處理仍然保留的資料。離開共用電腦之前，請勾選 **Also delete this data from this browser**。在 LeapMux Desktop 中，此核取方塊為 **Also delete this data from this app**。
+
+- **LeapMux 會刪除的資料：**\ 上表中您帳號的所有項目，但最後一列除外。刪除後，您無法找回未傳送的訊息。
+- **會保留的資料：**\ 您的 Worker 的金鑰（因為這些金鑰會保護您的下一次連線），以及此瀏覽器的設定。如果您釘選或取消釘選了 checkout，而 Hub 尚未確認，這項變更也會保留。其他帳號與其他 Hub 的資料不會改變。
+- **您瀏覽器的其他分頁：**\ 此瀏覽器中使用相同帳號的其他所有分頁也都會登出，並刪除各自的資料。
+- **如果刪除失敗：**\ LeapMux 仍會將您登出，並顯示訊息，說明資料仍然存在。
+
+如果勾選 **Don't ask again**，LeapMux 會將您的選擇套用至此裝置上之後的每次登出。若要變更，請開啟 **Preferences → Advanced → When you log out**。
+
+只有在您選擇登出時，LeapMux 才會詢問。如果工作階段過期，或您從其他裝置結束工作階段，LeapMux 只會刪除您檢視過的訊息與程式碼。
+
+若也要刪除金鑰與設定，請在瀏覽器中清除 Hub 的網站資料。若為 LeapMux Desktop，請刪除其視窗的資料夾，[移除](/docs/getting-started/installation/#remove)區段列出了這些資料夾。
 
 ## Hub 的金鑰檔案 {#the-key-file-of-the-hub}
 

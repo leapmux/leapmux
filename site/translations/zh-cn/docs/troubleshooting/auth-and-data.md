@@ -1,9 +1,9 @@
 ---
 title: "解决登录与数据问题"
-description: "解决密码被拒绝、缺少通行密钥选项、通过提供方登录失败、应用失去访问权限、工作空间丢失以及 Hub 无法启动等问题。"
+description: "解决密码被拒绝、通行密钥无法使用、通过提供方登录失败、应用失去访问权限、工作空间丢失以及 Hub 无法启动等问题。"
 type: docs
 weight: 4
-source_blob: 13cb0a1c061ff93c5673f15ce8abfb8051d226b8
+source_blob: 5ca8ee7767e476a3cafef69de459c8c124e8b665
 ---
 
 如果您无法登录、应用失去访问权限，或者数据缺失，请参阅本页。有些解决方法需要由 Hub 的管理员执行。管理员可以在任意电脑上运行 `leapmux admin` 命令，具体方法请参阅[管理运行中的 Hub](/docs/self-hosting/admin-cli/)。
@@ -58,7 +58,28 @@ source_blob: 13cb0a1c061ff93c5673f15ce8abfb8051d226b8
 | LeapMux Desktop 中缺少 **Passkey** | 桌面应用无法使用通行密钥。 | 点击 **Sign In with Your Browser**。 |
 | Solo 模式中缺少 **Passkey** | Solo 模式只有密码。 | 使用密码。 |
 
+## 浏览器没有显示我的通行密钥 {#my-browser-does-not-offer-my-passkey}
+
+点击 **Sign In with Passkey** 后，浏览器没有显示该 Hub 的任何通行密钥，或者没有显示您账户的通行密钥。
+
+- **通行密钥在另一台设备上。**\ 在浏览器的窗口中，选择另一台设备，例如手机或安全密钥。
+- **通行密钥是在这台设备或这个安全密钥上创建的。**\ 有些通行密钥只有在您输入用户名之后，浏览器才能找到，而 LeapMux 不会要求输入用户名。您的通行密钥可能就属于这一类。请[重新创建通行密钥](#create-a-passkey-again)。
+
+如果没有其他登录方式，请使用登录页面上的 **Can't sign in?**，或者请管理员重置您的密码。这两种方法都会删除您的所有通行密钥。
+
+### 重新创建通行密钥 {#create-a-passkey-again}
+
+1. 使用其他方式登录，例如使用密码。
+2. 打开 **Preferences → Account**。在 **Passkeys** 下，点击旧通行密钥旁边的 **Remove**。如果这是您唯一的通行密钥，并且您没有密码，LeapMux 会在此处要求您设置新密码。
+3. 点击 **Add Passkey**，然后按照浏览器的提示操作。
+
+如果跳过第 2 步，LeapMux 会显示“This device or security key already has a passkey for your account”（这台设备或安全密钥已有您账户的通行密钥）。
+
+如果 LeapMux 显示“This device or security key cannot create the passkey”（这台设备或安全密钥无法创建该通行密钥），则说明该设备无法存储通行密钥，或者不会要求提供 PIN、指纹或面容。请为安全密钥设置 PIN，或使用其他设备。
+
 ## 我的通行密钥无法再使用 {#my-passkey-does-not-work-any-more}
+
+如果消息为 `the Hub did not accept this passkey`，请先重试一次。选择通行密钥的时限为 5 分钟。如果该消息再次出现，则说明您的账户中已经没有该通行密钥。请在浏览器或设备的通行密钥管理器中将其删除，以免浏览器再次显示它。
 
 恢复账户以及由管理员重置密码，都会删除所有通行密钥。请使用新密码登录，并[重新添加通行密钥](/docs/preferences/account/#add-a-passkey)。
 

@@ -3,7 +3,7 @@ title: "账户与已连接的应用"
 description: "登录 LeapMux、添加通行密钥、更改密码或电子邮件地址、恢复无法登录的账户，以及控制哪些应用可以使用您的账户。"
 type: docs
 weight: 3
-source_blob: fd009a060a3b029e8b563df3e268c1e17d417169
+source_blob: d651b77842bc359c9bd80cabcec3f6d25232bbe4
 ---
 
 本页介绍如何登录、如何保护和恢复您的账户，以及如何控制可以使用该账户的应用。
@@ -24,15 +24,17 @@ Hub 是将您的浏览器与您的机器连接起来的服务器。
 
 ## 登录 {#sign-in}
 
-{{< screenshot src="login-page" alt="登录页面，其中有 Username 字段、Password 与 Passkey 选项、Password 字段和登录按钮" caption="Hub 的登录页面。" >}}
+{{< screenshot src="login-page" alt="登录页面，其中有 Password 与 Passkey 选项、Username 字段、Password 字段和登录按钮" caption="Hub 的登录页面。" >}}
 
 1. 打开您的 Hub 的地址。
-2. 输入用户名，然后选择 **Password** 或 **Passkey**。如果您的 Hub 支持 GitHub 或 Google 等登录提供方，也可以改用顶部的相应按钮。
-3. 点击 **Sign In** 或 **Sign In with Passkey**。
+2. 选择 **Password** 或 **Passkey**。如果您的 Hub 支持 GitHub 或 Google 等登录提供方，也可以改用顶部的相应按钮。
+3. 使用密码时，输入用户名和密码，然后点击 **Sign In**。使用通行密钥时，点击 **Sign In with Passkey**，然后在浏览器中选择通行密钥。这种方式不需要用户名，因为每个通行密钥只属于一个账户。
 
 在 LeapMux Desktop 中，点击 **Sign In with Your Browser**。网页浏览器会打开以供您登录，登录后您将返回应用。
 
-只要每 7 天至少使用一次 LeapMux，您就会保持登录状态。Hub 的管理员可以更改此时间。如需退出登录，请点击 **Menu** 按钮（☰），然后选择 **Log Out**。也可以[让其他设备退出登录](#sign-out-another-device)。
+只要每 7 天至少使用一次 LeapMux，您就会保持登录状态。Hub 的管理员可以更改此时间。您还可以[让其他设备退出登录](#sign-out-another-device)。
+
+如需退出登录，请点击 **Menu** 按钮（☰），然后选择 **Log Out…**。LeapMux 会询问是否同时[从此浏览器中删除您的数据](/docs/security/encryption-and-data/#delete-the-data-when-you-log-out)，这在共用的电脑上很有用。未发送的消息只存在于此浏览器中，因此删除数据后，这些消息就会丢失。
 
 ### 创建账户 {#create-an-account}
 
@@ -51,6 +53,8 @@ Hub 是将您的浏览器与您的机器连接起来的服务器。
 2. 在 **Passkeys** 下，点击 **Add Passkey**。
 3. 为通行密钥指定一个名称，例如 `Work laptop`，然后点击 **Continue**。
 4. 按照浏览器的提示操作。新的通行密钥随后会显示在列表中。
+
+登录时，浏览器会在每个通行密钥旁边显示用户名。如果浏览器没有显示您的通行密钥，请参阅[浏览器没有显示我的通行密钥](/docs/troubleshooting/auth-and-data/#my-browser-does-not-offer-my-passkey)。
 
 通行密钥只能在网页浏览器中使用，并且仅当 Hub 的地址使用域名和 HTTPS 时才能使用。`https://192.168.1.20` 这样的地址无法使用通行密钥，而 `http://localhost` 可以。在 LeapMux Desktop 中，点击 **Open in Browser** 可在浏览器中继续操作。
 
@@ -136,7 +140,7 @@ Hub 是将您的浏览器与您的机器连接起来的服务器。
 
 ### 撤销应用的访问权限 {#end-the-access-of-an-app}
 
-打开 **Preferences → Apps**。**Connected apps** 显示每个应用，并在其下方显示运行该应用的机器。对于每台机器，可以看到权限和上次使用时间。
+打开 **Preferences → Apps**。**Connected apps** 显示每个应用，并在其下方显示运行该应用的机器。对于每台机器，可以看到名称、权限、上次使用时间，以及您添加该机器的日期。`leapmux` 命令以操作系统作为机器的名称，除非您在运行 `leapmux auth login` 时使用了 `--device-name`。如果两台机器的名称相同，可以根据日期加以区分。
 
 - **Revoke** 撤销来自一台机器的访问权限。该应用在您的其他机器上仍可继续使用。
 - **Disconnect** 撤销该应用来自所有机器的访问权限。

@@ -3,7 +3,7 @@ title: "Browser auf einem Worker"
 description: "Bereiten Sie einen Worker für Browser-Tabs vor: welcher Browser läuft, was jede Plattform benötigt, was Seiten erreichen und welche Limits Sie setzen können."
 type: docs
 weight: 8
-source_blob: 616333dc36531f21eec024953b5b758f31a4fbc4
+source_blob: d2c9fab9d16812c8bbd180203bfb0f8f3ded9ce9
 ---
 
 Ein [Browser-Tab](/docs/workspace/browser/) benötigt einen Browser auf seinem Worker. Der Worker lädt einen Browser herunter, wenn jemand den ersten Browser-Tab öffnet. Unter macOS und unter Windows (x64) müssen Sie deshalb nichts tun. Unter Linux benötigt der Browser außerdem Systembibliotheken, und ein Container benötigt ein Image mit einem Browser. Diese Seite zeigt, wie Sie einen solchen Rechner vorbereiten, was eine Seite erreichen kann und wie Sie Limits festlegen.
@@ -106,7 +106,7 @@ Der Proxy, nicht der Worker, löst jeden Namen in eine Adresse auf. Der Worker k
 
 ### Das Netzwerk eines anderen Workers {#the-network-of-another-worker}
 
-Ein Benutzer kann den Browser auf einem Worker ausführen und die Verbindungen des Browsers von einem anderen Worker desselben Benutzers aus aufbauen. Der andere Worker wendet dann die Regeln dieses Abschnitts an. Er benötigt keinen Browser, und `--browser-enabled=false` auf dem anderen Worker verhindert diese Verwendung nicht.
+Ein Benutzer kann den Browser auf einem Worker ausführen und die Verbindungen des Browsers von einem anderen Worker desselben Benutzers aus aufbauen. Der andere Worker wendet dann die Regeln dieses Abschnitts an. Er benötigt keinen Browser, und `--browser-enabled=false` auf dem anderen Worker verhindert diese Verwendung nicht. Um dies zu verhindern, [deaktivieren Sie den Zugriff Ihrer anderen Worker](/docs/self-hosting/managing-workers/#refuse-your-other-workers) auf dem betreffenden Worker.
 
 ## Was ein Browser verbraucht {#what-a-browser-uses}
 

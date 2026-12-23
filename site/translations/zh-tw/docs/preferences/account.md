@@ -3,7 +3,7 @@ title: "帳號與已連結的應用程式"
 description: "登入 LeapMux、新增密碼金鑰、變更密碼或電子郵件地址、復原無法登入的帳號，以及控制哪些應用程式可以使用您的帳號。"
 type: docs
 weight: 3
-source_blob: fd009a060a3b029e8b563df3e268c1e17d417169
+source_blob: d651b77842bc359c9bd80cabcec3f6d25232bbe4
 ---
 
 本頁說明如何登入、如何保護與復原您的帳號，以及如何控制可以使用該帳號的應用程式。
@@ -24,15 +24,17 @@ Hub 是連接您的瀏覽器與機器的伺服器。
 
 ## 登入 {#sign-in}
 
-{{< screenshot src="login-page" alt="登入頁面，其中有 Username 欄位、Password 與 Passkey 的選項、Password 欄位，以及登入按鈕" caption="Hub 的登入頁面。" >}}
+{{< screenshot src="login-page" alt="登入頁面，其中有 Password 與 Passkey 的選項、Username 欄位、Password 欄位，以及登入按鈕" caption="Hub 的登入頁面。" >}}
 
 1. 開啟您的 Hub 位址。
-2. 輸入使用者名稱，然後選擇 **Password** 或 **Passkey**。如果您的 Hub 支援 GitHub 或 Google 等登入提供者，您也可以改用頂端的對應按鈕。
-3. 按一下 **Sign In**，或 **Sign In with Passkey**。
+2. 選擇 **Password** 或 **Passkey**。如果您的 Hub 支援 GitHub 或 Google 等登入提供者，您也可以改用頂端的對應按鈕。
+3. 使用密碼時，輸入使用者名稱與密碼，然後按一下 **Sign In**。使用密碼金鑰時，按一下 **Sign In with Passkey**，然後在瀏覽器中選取密碼金鑰。此方式不需要使用者名稱，因為每個密碼金鑰只屬於一個帳號。
 
 在 LeapMux Desktop 中，按一下 **Sign In with Your Browser**。網頁瀏覽器會開啟以供登入，完成後您會返回應用程式。
 
-只要您每 7 天至少使用 LeapMux 一次，就會保持登入狀態。Hub 的管理員可以變更這段時間。若要登出，請按一下 **Menu** 按鈕（☰），然後選取 **Log Out**。您也可以[登出其他裝置](#sign-out-another-device)。
+只要您每 7 天至少使用 LeapMux 一次，就會保持登入狀態。Hub 的管理員可以變更這段時間。您也可以[登出其他裝置](#sign-out-another-device)。
+
+若要登出，請按一下 **Menu** 按鈕（☰），然後選取 **Log Out…**。LeapMux 會詢問是否也要[從此瀏覽器刪除您的資料](/docs/security/encryption-and-data/#delete-the-data-when-you-log-out)，這在使用共用電腦時很實用。未傳送的訊息只存在於此瀏覽器中，因此刪除資料時會一併遺失。
 
 ### 建立帳號 {#create-an-account}
 
@@ -51,6 +53,8 @@ Hub 是連接您的瀏覽器與機器的伺服器。
 2. 在 **Passkeys** 下方，按一下 **Add Passkey**。
 3. 為密碼金鑰命名，例如 `Work laptop`，然後按一下 **Continue**。
 4. 依照瀏覽器的步驟操作。新的密碼金鑰隨後會出現在清單中。
+
+登入時，瀏覽器會在每個密碼金鑰旁顯示使用者名稱。如果沒有顯示您的密碼金鑰，請參閱[瀏覽器沒有顯示密碼金鑰](/docs/troubleshooting/auth-and-data/#my-browser-does-not-offer-my-passkey)。
 
 密碼金鑰只能在網頁瀏覽器中使用，而且只有在 Hub 的位址使用主機名稱與 HTTPS 時才能使用。`https://192.168.1.20` 之類的位址無法使用密碼金鑰，`http://localhost` 則可以。在 LeapMux Desktop 中，按一下 **Open in Browser**，即可在瀏覽器中繼續操作。
 
@@ -136,7 +140,7 @@ Hub 是連接您的瀏覽器與機器的伺服器。
 
 ### 終止應用程式的存取權 {#end-the-access-of-an-app}
 
-開啟 **Preferences → Apps**。**Connected apps** 會顯示每個應用程式，並在其下方顯示執行該應用程式的機器。您可以看到每台機器的權限與上次使用時間。
+開啟 **Preferences → Apps**。**Connected apps** 會顯示每個應用程式，並在其下方顯示執行該應用程式的機器。您可以看到每台機器的名稱、權限、上次使用時間，以及您新增該機器的日期。除非您執行 `leapmux auth login` 時使用了 `--device-name`，否則 `leapmux` 命令會以作業系統作為名稱。如果兩台機器的名稱相同，您可以依日期區分。
 
 - **Revoke** 會終止該應用程式在一台機器上的存取權。該應用程式在您的其他機器上會繼續運作。
 - **Disconnect** 會終止該應用程式在所有機器上的存取權。

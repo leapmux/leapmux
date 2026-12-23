@@ -4,7 +4,7 @@ description: "LeapMux Preferences 對話方塊中的所有設定：各項設定�
 type: docs
 weight: 1
 llms_full: false
-source_blob: 116c611f8d908b02721aa6221509fb2ef260d6f4
+source_blob: 9de4d970fa02231c70d88a243724dd506e5db282
 ---
 
 **Preferences** 對話方塊包含 LeapMux 的所有個人設定。本頁先說明如何變更設定，再列出每項設定及其預設值。
@@ -138,6 +138,7 @@ composer 是聊天下方的訊息輸入框。
 | **Start at login** | 帳號 | 關閉 | 在您登入電腦時啟動 LeapMux。 |
 | **Window at login** | 帳號 | **Show the window** | 在上述啟動時顯示或隱藏視窗。如果沒有圖示，隱藏的視窗會以最小化狀態啟動。**Start at login** 啟用時才會顯示。 |
 | **Run local Worker on this device** | 此裝置 | 關閉 | 在您使用遠端 Hub 時，於這台電腦上執行代理程式與終端機。只會在 Distributed 模式中顯示。 |
+| **Let agents on your other machines use this computer** | 此裝置 | 開啟 | 允許您其他機器上的代理程式與終端機使用這台電腦的本機 Worker。只會在 Distributed 模式中顯示。 |
 | **Interactive SSH authentication** | 此裝置 | 開啟 | 允許 LeapMux 要求輸入密碼片語（passphrase）與密碼，以及使用安全金鑰。 |
 
 {{< callout type="warning" >}}
@@ -149,12 +150,14 @@ composer 是聊天下方的訊息輸入框。
 Worker 是在機器上執行代理程式與終端機的程式。在 Distributed 模式中，LeapMux Desktop 會連線到另一台機器上的 Hub，本身不會執行任何代理程式。若也要使用這台電腦：
 
 1. 開啟 **Preferences → Desktop**。
-2. 啟用 **Run local Worker on this device**。
+2. 啟用 **Run local Worker on this device**。LeapMux 可能會先要求您[證明身分](/docs/security/authentication/#why-leapmux-asks-for-your-password-again)。
 3. 在 macOS 上，如果 LeapMux 要求「完全取用磁碟」（Full Disk Access）權限，請按一下 **Open Settings** 並授予權限。LeapMux 需要此權限才能讀取受保護的資料夾。然後結束 LeapMux Desktop，再重新開啟。
 
 開關旁的狀態會顯示 Worker 是否已連線。這台電腦隨後會出現在側邊欄的 **Workers** 區段中。
 
 當您停用此開關、登出 LeapMux、切換模式或結束 LeapMux Desktop 時，本機 Worker 就會停止。如果代理程式或終端機仍在工作，LeapMux 會先詢問您。Worker 選單中的 **Stop Worker…** 也會停用此開關。
+
+本機 Worker 執行期間，您其他機器上的代理程式與終端機也可以使用這台電腦，並在這台電腦上讀取您的檔案、開啟終端機與啟動代理程式。若要拒絕，請停用 **Let agents on your other machines use this computer**。變更會立即生效，而這台電腦上的代理程式會繼續執行。您也可以在啟用本機 Worker 之前變更此設定。若要了解此設定不會阻止哪些情況，請參閱[拒絕來自您其他 Worker 的存取](/docs/self-hosting/managing-workers/#refuse-your-other-workers)。
 
 ### 選擇 LeapMux 讓 SSH 金鑰保持解鎖的時間 {#choose-how-long-leapmux-keeps-an-ssh-key-unlocked}
 
@@ -224,8 +227,11 @@ LeapMux 要求輸入密碼片語或密碼的對話方塊需要 OpenSSH 8.5 或�
 | 設定 | 適用範圍 | 預設值 | 作用 |
 | --- | --- | --- | --- |
 | **Debug logging** | 帳號 | 關閉 | 將詳細訊息寫入瀏覽器或 LeapMux Desktop 的主控台。 |
+| **When you log out** | 此裝置 | **Ask** | 在您登出時，保留或刪除您的帳號在此裝置上的資料，例如未傳送的訊息與已關閉的分頁，或每次都詢問您。 |
 | **Trusted Worker keys** | 此裝置 | 空白 | 列出金鑰受此裝置信任的機器，以及每個金鑰的 SHA-256 值。 |
 | **Reset all browser overrides** | 此裝置 | 無 | 移除您在此裝置上的覆寫，並將此瀏覽器或應用程式的設定恢復為預設值。 |
+
+**When you log out** 只會在您需要登入的環境中顯示，因此不會在 Solo 模式的 LeapMux Desktop 中顯示。**Log Out** 對話方塊中的核取方塊 **Don't ask again** 也會變更此設定。若要了解 LeapMux 會刪除與保留哪些資料，請參閱[加密與資料](/docs/security/encryption-and-data/#delete-the-data-when-you-log-out)。
 
 只有在您知道金鑰變更的原因時，才可以從 **Trusted Worker keys** 移除金鑰。請參閱[您的機器（Worker）](/docs/machines/workers/)。
 
@@ -233,7 +239,7 @@ LeapMux 要求輸入密碼片語或密碼的對話方塊需要 OpenSSH 8.5 或�
 
 - 您帳號的值
 - 您信任的金鑰
-- LeapMux Desktop 中的 **Run local Worker on this device** 與 **Interactive SSH authentication**
+- LeapMux Desktop 中的 **Run local Worker on this device**、**Let agents on your other machines use this computer** 與 **Interactive SSH authentication**
 - LeapMux 儲存在您機器上的值
 
 ## 管理（Administration） {#administration}

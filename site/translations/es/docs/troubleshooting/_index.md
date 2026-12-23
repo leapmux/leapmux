@@ -5,7 +5,7 @@ type: docs
 weight: 10
 sidebar:
   open: false
-source_blob: a2ab11541a6c07b2cd6727aa12dca42da0e046b4
+source_blob: a0a31205841ebda7516c5f203a6ea4da27534525
 ---
 
 Busque en una de las tablas lo que ve y haga la comprobación que aparece al lado. Después, haga clic en el síntoma para abrir su solución. Ninguna comprobación modifica su instalación.
@@ -126,6 +126,7 @@ Encontrará todas las soluciones en [Resolver problemas de inicio de sesión y d
 | [LeapMux le pide que cree el primer administrador](/docs/troubleshooting/auth-and-data/#leapmux-asks-me-to-create-the-first-administrator) | ¿El Hub es nuevo? Si no lo es, se inició con un directorio de datos vacío. | El servidor |
 | [La página de inicio de sesión no tiene el enlace **Sign Up**](/docs/troubleshooting/auth-and-data/#i-cannot-create-an-account) | `leapmux admin settings get signup_enabled` | El equipo de un administrador |
 | [No puede usar una llave de acceso](/docs/troubleshooting/auth-and-data/#the-passkey-option-is-missing-or-disabled) | ¿La dirección del Hub usa HTTPS y tiene un nombre en lugar de una dirección IP? | La aplicación |
+| [Su navegador no ofrece su llave de acceso](/docs/troubleshooting/auth-and-data/#my-browser-does-not-offer-my-passkey) | ¿La llave de acceso está en este dispositivo o en otro? | El navegador |
 | [Falla un proveedor de inicio de sesión o falta su botón](/docs/troubleshooting/auth-and-data/#a-sign-in-with-github-google-or-another-provider-fails) | `leapmux admin idp list` | El equipo de un administrador |
 | [Un comando o una aplicación devuelve `permission_denied`](/docs/troubleshooting/auth-and-data/#an-app-or-a-command-has-no-permission) | `leapmux auth status` | El equipo que ejecuta el comando |
 | [Una aplicación devuelve `invalid_grant`](/docs/troubleshooting/auth-and-data/#an-app-lost-its-access-invalid_grant) | `leapmux auth credentials` | Cualquier equipo con la sesión iniciada |

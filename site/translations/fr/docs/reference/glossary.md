@@ -3,7 +3,7 @@ title: "Glossaire"
 description: "La signification des termes de LeapMux et de sa documentation, d’agent à worktree. Chaque entrée contient une courte définition et un lien vers la page dédiée."
 type: docs
 weight: 6
-source_blob: e1c5ba97ebfab649a3575e3bf5c59cb38a317999
+source_blob: 77f9ed231bc83ac904b4d28508e979b18006b475
 ---
 
 Cette page définit les termes employés dans LeapMux et dans sa documentation. Chaque entrée renvoie à la page qui donne les détails.
@@ -202,7 +202,7 @@ Un shell que vous ouvrez et fermez par-dessus n’importe quel onglet avec ``⌃
 
 ### Registration key (clé d’enregistrement) {#registration-key}
 
-Une clé qui permet à une seule machine de rejoindre un Hub sans approbation dans le navigateur. Elle est destinée aux scripts. Elle ne fonctionne qu’une fois et reste valable cinq minutes. Consultez la section [Enregistrer un Worker à l’aide d’un script](/docs/self-hosting/managing-workers/#register-from-a-script).
+Une clé qui permet à une seule machine de rejoindre un Hub sans approbation dans le navigateur. Elle est destinée aux scripts. Elle ne fonctionne qu’une fois et reste valable {{< duration registration-key-ttl >}}. Consultez la section [Enregistrer un Worker à l’aide d’un script](/docs/self-hosting/managing-workers/#register-from-a-script).
 
 ## S {#s}
 

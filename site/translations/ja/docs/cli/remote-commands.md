@@ -3,7 +3,7 @@ title: "別のマシンでコマンドを実行する"
 description: "別のマシンでプログラムを実行して出力と終了コードを受け取ったり、マシンとの間でファイルをコピーしたり、SSHでしか接続できないマシンを使ったりする方法を説明します。"
 type: docs
 weight: 4
-source_blob: 7cefaf68f49eb4918fb84ace088f17611a16ea9a
+source_blob: 28696a6fc78fa525952bae2e3ff9bd9c487f8e2e
 ---
 
 1つのシェルから、自分のどのマシンでもプログラムを実行できます。このページのコマンドは、アプリと同じ暗号化された接続を使います。そのため、相手のマシンでポートを開く必要も、ログインする必要もありません。エージェントを実行するマシンは、Workerと呼ばれます。
@@ -85,6 +85,7 @@ leapmux file list /srv/app --ssh gpu-box
 - `--worker`を指定できるコマンドには、`--worker ssh:gpu-box`も指定できます。
 - すべてのコマンドでそのマシンを使うには、`LEAPMUX_SSH=gpu-box`を設定するか、`leapmux context use --ssh gpu-box`を実行します。コマンドに`--worker`を指定すると、そちらが優先されます。
 - スクリプトでは、不明なホスト鍵についてSSHがユーザーに質問できません。鍵を確認し、`leapmux ssh trust gpu-box`で一度だけ保存してください。`--yes`を付けると、このコマンドは質問しません。
+- Hubへのサインインが必要な場合は、マシンへの初回の接続時に、LeapMuxが[本人確認](/docs/security/authentication/#why-leapmux-asks-for-your-password-again)を求めることがあります。スクリプトでは本人確認を行えないため、スクリプトを実行する前に、そのマシンに一度接続しておいてください。
 
 ### SSH接続を開始する場所 {#where-the-ssh-connection-starts}
 

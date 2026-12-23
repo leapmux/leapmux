@@ -3,7 +3,7 @@ title: "在另一台机器上运行命令"
 description: "在另一台机器上运行程序并获取其输出和退出码，在本机与该机器之间复制文件，以及使用只能通过 SSH 访问的机器。"
 type: docs
 weight: 4
-source_blob: 7cefaf68f49eb4918fb84ace088f17611a16ea9a
+source_blob: 28696a6fc78fa525952bae2e3ff9bd9c487f8e2e
 ---
 
 只需一个 shell，就可以在您的每台机器上运行程序。本页的命令使用与应用相同的加密连接，因此无需在另一台机器上开放端口，也无需登录该机器。为您运行智能体的机器称为 Worker。
@@ -85,6 +85,7 @@ leapmux file list /srv/app --ssh gpu-box
 - 接受 `--worker` 的命令也接受 `--worker ssh:gpu-box`。
 - 如需在每条命令中都使用该机器，请设置 `LEAPMUX_SSH=gpu-box`，或运行 `leapmux context use --ssh gpu-box`。命令中的 `--worker` 优先。
 - 在脚本中遇到未知的主机密钥时，SSH 无法询问您是否信任它。请检查密钥，然后保存一次：`leapmux ssh trust gpu-box`。使用 `--yes` 时，命令不会询问。
+- 如果您的 Hub 需要登录，首次连接某台机器时，LeapMux 可能会要求您[验证身份](/docs/security/authentication/#why-leapmux-asks-for-your-password-again)。脚本无法完成这项验证，因此请在运行脚本之前先连接一次该机器。
 
 ### SSH 连接的发起位置 {#where-the-ssh-connection-starts}
 

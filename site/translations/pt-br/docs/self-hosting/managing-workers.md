@@ -3,7 +3,7 @@ title: "Gerenciar Workers"
 description: "Registre um Worker do LeapMux com um script, proteja os arquivos dele, mova-o ou remova-o, controle as conexões SSH e liste todos os Workers como administrador."
 type: docs
 weight: 7
-source_blob: 7e1ae8673b4f1453547ef88712f722ced32f69ba
+source_blob: 12c2033342d92483b1d4afa184905679553f7ab0
 ---
 
 Esta página se destina a quem opera um Hub ou prepara máquinas com um script. Ela explica como registrar uma máquina a partir de um script, quais arquivos um Worker mantém, como mover ou remover um Worker e o que um administrador pode ver.
@@ -30,7 +30,7 @@ ssh -t build-box leapmux daemon worker start --startup=boot --yes
 ```
 
 - **O primeiro comando** pede que você comprove a sua identidade no navegador, se você não tiver feito isso recentemente. Antes de deixar um script rodar sem você, rode `leapmux worker key create` uma vez e comprove a sua identidade. A comprovação é válida por {{< duration elevation-window >}}; por isso, um script que roda depois desse prazo precisa de uma nova comprovação. Consulte [elevação](/docs/security/authentication/#why-leapmux-asks-for-your-password-again).
-- **A chave** funciona uma única vez e é válida por cinco minutos. `--registration-key-stdin` a lê da entrada padrão; assim, ela não aparece nem na lista de processos nem no histórico do shell. Nenhuma opção recebe a chave diretamente.
+- **A chave** funciona uma única vez e é válida por {{< duration registration-key-ttl >}}. `--registration-key-stdin` a lê da entrada padrão; assim, ela não aparece nem na lista de processos nem no histórico do shell. Nenhuma opção recebe a chave diretamente.
 - **O último comando** instala o serviço e o inicia. `--yes` confirma a instalação do serviço. No macOS e no Linux, o `sudo` ainda pode solicitar uma senha, e `ssh -t` permite que você a digite.
 - **Se o `ssh` não encontrar o `leapmux`** na máquina, escreva o caminho completo do programa.
 
@@ -118,7 +118,14 @@ leapmux daemon worker start --accept-worker-calls=false
 
 Você também pode incluir `accept_worker_calls: false` no arquivo de configuração do Worker ou, para [o Worker de `solo`](/docs/self-hosting/configuration-reference/#the-worker-of-solo-and-dev), em `solo.yaml`.
 
-Com isso, esse Worker recusa todos os comandos que um agente ou um terminal em outro Worker envia a ele, inclusive um túnel. Você ainda pode usá-lo no aplicativo e com o comando `leapmux` fora do LeapMux. Os agentes nesse Worker ainda podem usar os seus outros Workers. Para impedir isso também, desative a opção nesses outros Workers.
+No caso do Worker que o LeapMux Desktop [roda no seu computador para um Hub remoto](/docs/preferences/settings/#run-agents-on-this-computer-while-you-use-a-remote-hub), desative **Preferences → Desktop → Let agents on your other machines use this computer**. O LeapMux aplica essa alteração sem uma reinicialização; portanto, os agentes no seu computador continuam em execução. Quando você desativa a opção, o LeapMux encerra imediatamente os túneis e as conexões que os seus outros Workers mantêm abertos.
+
+Com a opção desativada, esse Worker recusa todos os comandos e todos os túneis de um agente ou de um terminal em outro Worker. Ele também não permite [o uso da própria rede](/docs/workspace/browser/#use-the-network-of-another-machine) por uma aba de navegador em outro Worker, mesmo quando foi você quem abriu a aba. A opção não impede o seguinte:
+
+- **O seu próprio uso:** Você ainda pode usar esse Worker no aplicativo e com o comando `leapmux` fora do LeapMux.
+- **Um programa que usa o seu próprio login:** Esse Worker não consegue distinguir esse programa de você. Portanto, não rode `leapmux auth login` em uma máquina cujos agentes não devem ter acesso a esse Worker.
+- **O fechamento de uma aba:** É o Hub que fecha as abas; por isso, um agente ou um terminal em outro Worker ainda pode fechar uma aba desse Worker. Nesse caso, o agente ou o shell dessa aba é encerrado.
+- **O sentido inverso:** Os agentes nesse Worker ainda podem usar os seus outros Workers. Para impedir isso também, desative a opção nesses outros Workers.
 
 Um Worker que o LeapMux iniciou por SSH não tem essa opção.
 

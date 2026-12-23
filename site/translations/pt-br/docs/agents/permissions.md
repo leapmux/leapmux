@@ -3,7 +3,7 @@ title: "Permissões e aprovações"
 description: "Saiba o que um novo agente faz sem perguntar, ajuste a frequência das perguntas e responda às solicitações de aprovação, às perguntas e aos planos."
 type: docs
 weight: 4
-source_blob: 7d2c00c26ba68adc84618e8cc82523efbaf78d5a
+source_blob: 3536a5bd307bd47c6cc02806ec262ecab296c17d
 ---
 
 Um agente pergunta a você antes de fazer algo que o modo de permissão dele não permite. Esta página explica o que um novo agente faz sem perguntar, como mudar isso e como responder ao agente.
@@ -122,7 +122,7 @@ leapmux agent approve <agent>
 leapmux agent deny <agent> --message "Run the unit tests only"
 ```
 
-Um agente não pode aprovar as próprias solicitações nem alterar as próprias permissões. Um terminal ou um agente que ele abriu também não pode fazer isso por ele. Para perguntas e segredos, use [`leapmux agent answer`](/docs/reference/commands/agents/#leapmux-agent-answer). O comando solicita um segredo sem mostrar o que você digita e recusa um segredo incluído na própria linha de comando.
+Um agente não pode aprovar as próprias solicitações nem alterar as próprias permissões. Um terminal ou um agente que ele abriu também não pode fazer isso por ele. No entanto, um agente pode fazer as duas coisas por outro agente que não o tenha aberto. Ele também pode abrir um agente com permissões mais amplas do que as próprias, e a página [Modelo de confiança](/docs/security/trust-model/#what-an-agent-can-reach) explica como recusar isso. Para perguntas e segredos, use [`leapmux agent answer`](/docs/reference/commands/agents/#leapmux-agent-answer). O comando solicita um segredo sem mostrar o que você digita e recusa um segredo incluído na própria linha de comando.
 
 ## Se algo der errado {#if-something-goes-wrong}
 

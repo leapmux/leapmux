@@ -3,7 +3,7 @@ title: "Añadir una máquina sin acceso SSH"
 description: "Ejecute agentes en una máquina detrás de un firewall, en Windows o en un servidor siempre encendido: registre la máquina en su Hub e inicie LeapMux en ella."
 type: docs
 weight: 5
-source_blob: c1d52c5e74be17fcff44f299e1847bb09c53ab59
+source_blob: 3448c4eb456f98429ae09064b1f22d2e04fba1d6
 ---
 
 Añada una máquina a la que no pueda acceder con `ssh`, por ejemplo, una estación de trabajo de la oficina o un equipo con Windows. Usted instala LeapMux en la máquina, y la máquina se conecta por sí misma a su Hub. No necesita abrir ningún puerto en ella.
@@ -71,7 +71,7 @@ Apruebe un comando solo si lo ha ejecutado usted mismo. Nunca apruebe un código
 
 A continuación, el comando muestra `Approved by` seguido de su nombre de usuario, y `Worker registered.` Si muestra otro nombre de usuario, el Worker pertenece ahora a esa persona. Ejecute `leapmux daemon worker deregister` en la máquina y no inicie el Worker.
 
-El código es válido durante diez minutos. Cuando el Hub puede enviar correo electrónico y su dirección está verificada, también le escribe para informarle de cada Worker nuevo.
+El código es válido durante {{< duration registration-code-ttl >}}. Cuando el Hub puede enviar correo electrónico y su dirección está verificada, también le escribe para informarle de cada Worker nuevo.
 
 ### Iniciar LeapMux en la máquina {#start-leapmux-on-the-machine}
 
@@ -117,7 +117,7 @@ leapmux agent open --worker name:gpu-box --provider claude --dir /home/dev/my-pr
   --worktree fix-login --message "Find out why the login test fails, and fix it."
 ```
 
-Para preparar muchas máquinas sin un navegador, consulte [Registrar un Worker desde un script](/docs/self-hosting/managing-workers/#register-from-a-script).
+Para preparar muchas máquinas sin tener que aprobar cada una, consulte [Registrar un Worker desde un script](/docs/self-hosting/managing-workers/#register-from-a-script).
 
 ## Si algo sale mal {#if-something-goes-wrong}
 
@@ -128,8 +128,10 @@ Si el primer comando se detuvo antes de mostrar un resultado, por ejemplo, despu
 | El mensaje dice | Causa | Qué hacer |
 | --- | --- | --- |
 | “no machine waits with this code” (en el cuadro de diálogo) | El código tiene un error de escritura o ha caducado. | Compruebe el código o vuelva a ejecutar el comando. |
-| “nobody approved the registration before its code expired” | El código es válido durante diez minutos. | Vuelva a ejecutar el comando y apruebe el código nuevo. |
-| “registration key invalid or already consumed” | Una clave de registro, que usan solo los scripts, funciona una sola vez y es válida durante cinco minutos. | Cree una clave nueva y ejecute el comando con ella. |
+| “A machine at an unknown address asked” (en el cuadro de diálogo) | El Hub está detrás de un proxy inverso y no puede leer la dirección de la máquina. | Compruebe que la hora de la solicitud coincide con la hora en que usted ejecutó el comando, y apruebe un comando solo si lo ha ejecutado usted mismo. El administrador puede corregir [los encabezados del proxy](/docs/self-hosting/configuration/#how-the-hub-reads-the-headers). |
+| “This LeapMux Hub has no owner yet” | El Hub todavía no tiene ningún administrador o, en modo Solo, ninguna contraseña. Mientras sea así, responde solo en las direcciones que enumera el mensaje. | Realice una de las acciones que enumera el mensaje y vuelva a ejecutar el comando. |
+| “nobody approved the registration before its code expired” | El código es válido durante {{< duration registration-code-ttl >}}. | Vuelva a ejecutar el comando y apruebe el código nuevo. |
+| “registration key invalid or already consumed” | Una clave de registro, que usan solo los scripts, funciona una sola vez y es válida durante {{< duration registration-key-ttl >}}. | Cree una clave nueva y ejecute el comando con ella. |
 | “a pending registration for Hub … exists” | Un intento anterior con otro Hub no se completó. | Para descartarlo, elimine el archivo que indica el mensaje y vuelva a ejecutar el comando. Para completarlo, ejecute el comando con la dirección del otro Hub. |
 | “this worker is already registered” | La máquina ya tiene un registro. | Inicie LeapMux en ella o [vuelva a registrarla](/docs/self-hosting/managing-workers/#move-a-worker-to-another-hub). |
 | “this account already has … workers registered” | Alcanzó el límite de su Hub. | [Elimine una máquina antigua](/docs/machines/workers/#remove-a-machine) o pida al administrador que aumente [el límite](/docs/self-hosting/configuration/#limits-for-each-user). |

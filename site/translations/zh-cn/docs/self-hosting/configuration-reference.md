@@ -4,7 +4,7 @@ description: "LeapMux Hub 和 Worker 的所有配置键、标志和环境变量�
 type: docs
 weight: 14
 llms_full: false
-source_blob: 05df69e4d387738f165fcb030cc7d8ba036a1146
+source_blob: 32cbcf13e2917c4901584c193d977ec40a9d2dfc
 ---
 
 本页列出 LeapMux Hub 和 Worker 的所有选项，以及各选项的默认值和限制。如需了解在哪里设置选项，以及哪个值生效，请参阅[配置](/docs/self-hosting/configuration/)。
@@ -65,9 +65,9 @@ leapmux admin settings set limits '{"max_connections_per_user": 64}'
 | 设置键 | 值 | 默认值 | 规则 |
 | --- | --- | --- | --- |
 | `public_url` | 字符串 | *（空）* | 用户打开的地址，例如 `https://hub.example.com`。只包含协议、主机和端口，不带路径，末尾也不带斜杠。 |
-| `secure_cookies` | 布尔值 | `false` | 对所有地址使用 `__Host-` Cookie。浏览器仅通过 HTTPS 接受这类 Cookie。当 `public_url` 以 `https://` 开头，且有人打开该地址时，Hub 也会使用这类 Cookie。 |
+| `secure_cookies` | 布尔值 | `false` | 对所有地址使用 `__Host-` Cookie。浏览器仅通过 HTTPS 接受这类 Cookie。 |
 | `trusted_proxy_ranges` | 字符串列表 | `[]` | 最多 32 个条目。请参阅[受信任的反向代理](/docs/self-hosting/configuration/#trusted-reverse-proxies)。 |
-| `trusted_proxy_header` | 字符串 | `x-forwarded` | 您的代理写入的标头：`x-forwarded` 表示 `X-Forwarded-For` 和 `X-Forwarded-Proto`，`forwarded` 表示 `Forwarded`。Hub 会忽略另一种标头。 |
+| `trusted_proxy_header` | 字符串 | `x-forwarded` | `x-forwarded` 或 `forwarded`。请参阅 [Hub 如何读取标头](/docs/self-hosting/configuration/#how-the-hub-reads-the-headers)。 |
 | `extra_listen_addresses` | `{"addresses": [...]}` | *（空）* | 仅限 `solo`。最多 8 个带端口的地址，例如 `192.168.1.20:4327`，或用 `*:4327` 表示所有网络接口。不能使用主机名。 |
 | `signup_enabled` | 布尔值 | `false`，但在 `dev` 中为 `true` | 允许所有能够访问 Hub 的人创建账户。 |
 | `session_duration_seconds` | 整数 | `604800`（7 天） | 登录状态在闲置达到此时长后失效。取值范围为 `300` 到 `315360000`（10 年）。 |
@@ -78,8 +78,8 @@ leapmux admin settings set limits '{"max_connections_per_user": 64}'
   - 启用 `secure_cookies`。这会影响所有地址。
   - 向 `trusted_proxy_ranges` 添加条目。如果该代理报告 `https`，这会影响通过该代理使用 LeapMux 的所有用户。
 - **撤销其中任意一项更改时，**\ 所有用户都会保持登录状态。
-- **未设置 `public_url` 时：**\ Hub 使用 `listen` 中的第一个 TCP 地址生成链接。对于 `:4327`、`0.0.0.0:4327` 和 `[::]:4327`，主机为 `localhost`。当 `secure_cookies` 为 `true`，或受信任的代理报告该请求使用 `https` 时，协议为 `https`。
-- **在 `solo` 中：**\ 没有 `signup_enabled`、`smtp`、`mail_limits`、`captcha.*`、`rate_limit.captcha`、`rate_limit.elevation` 和 `rate_limit.email_change` 这些设置，因为该模式只有一个账户，也没有电子邮件功能。
+- **未设置 `public_url` 时：**\ Hub 使用 `listen` 中的第一个 TCP 地址生成链接。对于 `:4327`、`0.0.0.0:4327` 和 `[::]:4327`，主机为 `localhost`。当 `secure_cookies` 为 `true`，或受信任的代理报告该请求使用 `https` 时，协议为 `https`。但 `leapmux` 命令输出的用于登录、[权限提升](/docs/security/authentication/#elevation-on-the-command-line)或注册新 Worker 的地址例外：其中的主机就是该命令访问 Hub 时使用的主机。
+- **在 `solo` 中：**\ 没有 `signup_enabled`、`smtp`、`mail_limits`、`captcha.*`、`rate_limit.captcha`、`rate_limit.elevation`、`rate_limit.email_change` 和 `rate_limit.worker_approval` 这些设置，因为该模式只有一个账户，也没有电子邮件功能。
 
 ### 电子邮件设置 {#email-settings}
 
@@ -131,8 +131,9 @@ leapmux admin settings set limits '{"max_connections_per_user": 64}'
 
 只有当 [Hub 的日志](/docs/self-hosting/services/#check-status-and-logs)显示有必要时，才应更改这些值：
 
-- **出现大量包含 `reason=pool_pressure` 的行：**\ 连接数量超出了内存的承受能力。请提高该类连接对应的值。
-- **出现大量包含 `shed a channel that held the most queued bytes` 的行：**\ 某个程序产生输出的速度超过了客户端的读取速度，例如终端正在打印一个大文件。增加内存只能短暂缓解。
+- **出现大量包含 `"reason":"pool_pressure"` 的行：**\ 连接数量超出了内存的承受能力。如果消息以 `channel relay` 开头，请提高 `relay_bytes`；如果以 `worker connect stream` 开头，请提高 `worker_bytes`。
+- **出现大量包含 `userevents: shared queue memory is full` 或 `"limit":"bytes"` 的行：**\ 用于实时更新的内存太小。请提高 `userevents_bytes`。
+- **出现大量包含 `"reason":"over_budget"` 或 `"limit":"frames"` 的行：**\ 客户端读取数据的速度低于数据到达的速度，例如终端正在打印一个大文件时。增加内存只能短暂缓解。
 
 ```bash
 leapmux admin settings set queue_budget '{"relay_bytes": 1073741824}'
@@ -148,7 +149,7 @@ leapmux daemon hub restart
 | 设置键 | 计数内容 | 计数对象 | 默认值 |
 | --- | --- | --- | --- |
 | `rate_limit.login_anonymous` | 使用错误密码的登录 | 客户端地址 | 15 分钟内 10 次 |
-| `rate_limit.captcha` | 失败的人机验证 | 客户端地址 | 15 分钟内 20 次 |
+| `rate_limit.captcha` | 被 reCAPTCHA v3 或 Turnstile 拒绝的人机验证 | 客户端地址 | 15 分钟内 20 次 |
 | `rate_limit.elevation` | 进行敏感操作前验证身份时失败的尝试 | 用户 | 15 分钟内 5 次 |
 | `rate_limit.email_change` | 会向新地址发送电子邮件的请求 | 用户 | 15 分钟内 6 次 |
 | `rate_limit.oauth_anonymous` | 未登录时向 OAuth 端点发送的请求 | 客户端地址 | 10 分钟内 600 次 |
@@ -181,7 +182,7 @@ leapmux daemon hub restart
 | `captcha.turnstile` | `secret_key` | *（空）* | 机密信息 |
 
 - **ALTCHA** 是 LeapMux 的一部分，不会与任何其他服务器通信。它要求页面使用 HTTPS。因此，只有当 `public_url` 是其他机器可以访问的 HTTPS 地址，或者 `public_url` 为空且 `secure_cookies` 为 `true` 时，Hub 才会使用它。在其他所有情况下，Hub 会接受未经人机验证的登录，并在日志中写入一条警告。
-- **reCAPTCHA v3 和 Turnstile** 需要先设置站点密钥（site key）和机密密钥（secret），然后才能选择。对于每次尝试，Hub 都会向 Google 或 Cloudflare 查询。同一地址的人机验证失败 20 次后，Hub 会直接拒绝后续尝试，不再查询，因此脚本无法耗尽您在这些服务上的配额。可以通过 `rate_limit.captcha` 更改此限制。
+- **reCAPTCHA v3 和 Turnstile** 需要先设置站点密钥（site key）和机密密钥（secret），然后才能选择。对于每次尝试，Hub 都会向 Google 或 Cloudflare 查询。如果所选的服务在 15 分钟内拒绝了来自同一地址的 20 次人机验证，那么在这 15 分钟结束之前，Hub 会直接拒绝来自该地址的所有后续尝试（包括人机验证正确的尝试），不再查询。因此，脚本无法耗尽您在这些服务上的配额。可以通过 `rate_limit.captcha` 更改此限制。
 
 ## Worker 配置 {#worker-configuration}
 
@@ -225,7 +226,7 @@ Hub 的地址不是选项，而是由 `leapmux daemon worker register` 保存。
 | `api_timeout` | `--api-timeout` | `10s` | Hub 设置 `timeouts` | 等待智能体响应单个请求的最长时间。`0` 表示使用默认值。 |
 | `agent_startup_concurrency` | `--agent-startup-concurrency` | `0` | 是 | Worker 重启后同时启动的智能体数量。`0` 表示 4；如果 CPU 数量小于 4，则表示 CPU 数量。 |
 | `max_message_size` | `--max-message-size` | `0` | Hub 设置 `max_message_size_bytes` | 单条消息的最大字节数，取值范围为 `65511` 到 `67108864`。`0` 表示 16 MiB。以 Hub 和 Worker 中较小的值为准。 |
-| `max_incomplete_chunked` | `--max-incomplete-chunked` | `0` | 是 | 一个通道可以同时分段接收的大型消息数量。`0` 表示 4。Hub 每次只发送一条，因此无需更改。 |
+| `max_incomplete_chunked` | `--max-incomplete-chunked` | `0` | 是 | 一个通道可以同时分段接收的大型消息数量。`0` 表示 4。LeapMux 每次只发送一条，因此无需更改。 |
 
 ### Worker 的 SQLite 选项 {#worker-sqlite-options}
 

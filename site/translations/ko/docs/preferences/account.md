@@ -3,7 +3,7 @@ title: "계정과 연결된 앱"
 description: "LeapMux에 로그인하고, 패스키를 추가하고, 비밀번호나 이메일을 바꾸고, 잃어버린 계정을 복구하고, 계정을 사용할 수 있는 앱을 관리하는 방법을 설명합니다."
 type: docs
 weight: 3
-source_blob: fd009a060a3b029e8b563df3e268c1e17d417169
+source_blob: d651b77842bc359c9bd80cabcec3f6d25232bbe4
 ---
 
 이 페이지에서는 로그인하는 방법, 계정을 보호하고 복구하는 방법, 계정을 사용할 수 있는 앱을 관리하는 방법을 설명합니다.
@@ -24,15 +24,17 @@ Solo 모드에서는 **Preferences → Account**에 **Password**와 **Sessions**
 
 ## 로그인하기 {#sign-in}
 
-{{< screenshot src="login-page" alt="로그인 페이지. Username 필드, Password와 Passkey 중 하나를 고르는 선택 항목, Password 필드, 로그인 버튼이 있습니다." caption="Hub의 로그인 페이지입니다." >}}
+{{< screenshot src="login-page" alt="로그인 페이지. Password와 Passkey 중 하나를 고르는 선택 항목, Username 필드, Password 필드, 로그인 버튼이 있습니다." caption="Hub의 로그인 페이지입니다." >}}
 
 1. Hub의 주소를 여세요.
-2. 사용자 이름을 입력하고 **Password** 또는 **Passkey**를 선택하세요. Hub가 GitHub나 Google 같은 제공자를 지원하면, 대신 위쪽에 있는 제공자의 버튼을 사용할 수 있습니다.
-3. **Sign In** 또는 **Sign In with Passkey**를 클릭하세요.
+2. **Password** 또는 **Passkey**를 선택하세요. Hub가 GitHub나 Google 같은 제공자를 지원하면, 대신 위쪽에 있는 제공자의 버튼을 사용할 수 있습니다.
+3. 비밀번호로 로그인하려면 사용자 이름과 비밀번호를 입력하고 **Sign In**을 클릭하세요. 패스키로 로그인하려면 **Sign In with Passkey**를 클릭하고 브라우저에서 패스키를 선택하세요. 패스키마다 계정이 하나씩 정해져 있으므로, 이때는 사용자 이름이 필요 없습니다.
 
 LeapMux Desktop에서는 **Sign In with Your Browser**를 클릭하세요. 로그인할 수 있도록 웹 브라우저가 열리고, 로그인한 뒤에는 앱으로 돌아갑니다.
 
-7일에 한 번 이상 LeapMux를 사용하면 로그인 상태가 계속 유지됩니다. 이 기간은 Hub의 관리자가 바꿀 수 있습니다. 로그아웃하려면 **Menu** 버튼(☰)을 클릭하고 **Log Out**을 선택하세요. [다른 기기를 로그아웃할](#sign-out-another-device) 수도 있습니다.
+7일에 한 번 이상 LeapMux를 사용하면 로그인 상태가 계속 유지됩니다. 이 기간은 Hub의 관리자가 바꿀 수 있습니다. [다른 기기를 로그아웃할](#sign-out-another-device) 수도 있습니다.
+
+로그아웃하려면 **Menu** 버튼(☰)을 클릭하고 **Log Out…**\ 을 선택하세요. 그러면 LeapMux가 [이 브라우저에 있는 내 데이터도 삭제할지](/docs/security/encryption-and-data/#delete-the-data-when-you-log-out) 묻습니다. 공용 컴퓨터를 쓸 때 유용한 기능입니다. 보내지 않은 메시지는 이 브라우저에만 있으므로, 데이터를 삭제하면 함께 사라집니다.
 
 ### 계정 만들기 {#create-an-account}
 
@@ -51,6 +53,8 @@ Hub가 이메일을 보낼 수 있으면 6자로 된 코드를 보냅니다. 코
 2. **Passkeys** 아래에서 **Add Passkey**를 클릭하세요.
 3. 패스키에 `Work laptop` 같은 이름을 붙이고 **Continue**를 클릭하세요.
 4. 브라우저의 안내를 따르세요. 그러면 새 패스키가 목록에 나타납니다.
+
+로그인할 때 브라우저는 각 패스키 옆에 사용자 이름을 표시합니다. 사용하려는 패스키가 보이지 않으면 [브라우저에 패스키가 나타나지 않을 때](/docs/troubleshooting/auth-and-data/#my-browser-does-not-offer-my-passkey)를 참고하세요.
 
 패스키는 웹 브라우저에서만, 그리고 Hub의 주소가 호스트 이름으로 되어 있고 HTTPS를 사용할 때만 작동합니다. `https://192.168.1.20` 같은 주소에서는 패스키를 사용할 수 없습니다. `http://localhost`에서는 사용할 수 있습니다. LeapMux Desktop에서는 **Open in Browser**를 클릭해 브라우저에서 계속하세요.
 
@@ -136,7 +140,7 @@ Solo 모드에서는 네트워크를 통해 로그인한 브라우저와 휴대�
 
 ### 앱의 접근 권한 회수하기 {#end-the-access-of-an-app}
 
-**Preferences → Apps**를 여세요. **Connected apps**에는 각 앱이 표시되고, 그 아래에 앱이 실행되는 컴퓨터가 표시됩니다. 컴퓨터마다 권한과 마지막으로 사용한 시각을 볼 수 있습니다.
+**Preferences → Apps**를 여세요. **Connected apps**에는 각 앱이 표시되고, 그 아래에 앱이 실행되는 컴퓨터가 표시됩니다. 컴퓨터마다 이름, 권한, 마지막으로 사용한 시각, 추가한 날짜를 볼 수 있습니다. `leapmux auth login`을 실행할 때 `--device-name`을 지정하지 않았다면, `leapmux` 명령은 운영체제의 이름을 컴퓨터의 이름으로 사용합니다. 이름이 같은 컴퓨터가 두 대 있으면 날짜로 구분할 수 있습니다.
 
 - **Revoke**는 컴퓨터 한 대에서 앱의 접근 권한을 회수합니다. 앱은 다른 컴퓨터에서 계속 작동합니다.
 - **Disconnect**는 모든 컴퓨터에서 앱의 접근 권한을 회수합니다.

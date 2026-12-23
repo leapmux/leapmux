@@ -3,7 +3,7 @@ title: "Autorisations et approbations"
 description: "Découvrez ce qu’un nouvel agent fait sans votre accord, réglez la fréquence de ses demandes et répondez à ses demandes d’approbation, questions et plans."
 type: docs
 weight: 4
-source_blob: 7d2c00c26ba68adc84618e8cc82523efbaf78d5a
+source_blob: 3536a5bd307bd47c6cc02806ec262ecab296c17d
 ---
 
 Un agent vous demande votre accord avant d’effectuer une action que son mode d’autorisation ne permet pas. Cette page explique ce qu’un nouvel agent fait sans demander votre accord, comment changer ce comportement et comment répondre à l’agent.
@@ -122,7 +122,7 @@ leapmux agent approve <agent>
 leapmux agent deny <agent> --message "Run the unit tests only"
 ```
 
-Un agent ne peut ni approuver ses propres demandes ni modifier ses propres autorisations. Un terminal ou un agent qu’il a ouvert ne peut pas non plus le faire à sa place. Pour les questions et pour les secrets, utilisez [`leapmux agent answer`](/docs/reference/commands/agents/#leapmux-agent-answer). Cette commande demande un secret au moyen d’une saisie masquée, et elle refuse un secret écrit dans la commande.
+Un agent ne peut ni approuver ses propres demandes ni modifier ses propres autorisations. Un terminal ou un agent qu’il a ouvert ne peut pas non plus le faire à sa place. En revanche, un agent peut faire l’un et l’autre pour un autre agent, sauf pour celui qui l’a ouvert. Un agent peut aussi en ouvrir un autre avec des autorisations plus étendues que les siennes, et la page [Modèle de confiance](/docs/security/trust-model/#what-an-agent-can-reach) explique comment refuser cette ouverture. Pour les questions et pour les secrets, utilisez [`leapmux agent answer`](/docs/reference/commands/agents/#leapmux-agent-answer). Cette commande demande un secret au moyen d’une saisie masquée, et elle refuse un secret écrit dans la commande.
 
 ## En cas de problème {#if-something-goes-wrong}
 

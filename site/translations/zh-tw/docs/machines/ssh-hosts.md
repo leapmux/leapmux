@@ -3,7 +3,7 @@ title: "透過 SSH 新增機器"
 description: "在可以透過 ssh 連線的 Linux 或 Mac 機器上執行代理程式與終端機。LeapMux 會將自己的程式複製到該機器，因此不需要事先安裝任何軟體。"
 type: docs
 weight: 3
-source_blob: 3d6f0bbff6c80e1d7b5a1aa1c14a383a2b165c6f
+source_blob: aa22f85eaf15d80f1d17beb862806f385d878ee0
 ---
 
 連接可透過 `ssh` 連線的機器，即可在該機器上執行代理程式與終端機。您不需要事先在該機器上安裝 LeapMux，因為 LeapMux 會將自己的程式複製到該機器。
@@ -43,7 +43,7 @@ LeapMux 會使用您自己電腦上的 `ssh` 命令、`~/.ssh/config` 檔案與 
 
 ### 連線 {#connect}
 
-按一下 **Save & Connect**。LeapMux 會將自己的程式複製到該機器並啟動。該機器會顯示在 **Workers** 中，並帶有綠色圓點與 **SSH** 徽章。
+按一下 **Save & Connect**。LeapMux 可能會先要求您[證明身分](/docs/security/authentication/#why-leapmux-asks-for-your-password-again)。接著，LeapMux 會將自己的程式複製到該機器並啟動。該機器會顯示在 **Workers** 中，並帶有綠色圓點與 **SSH** 徽章。
 
 ### 在該機器上開啟代理程式 {#open-an-agent-there}
 

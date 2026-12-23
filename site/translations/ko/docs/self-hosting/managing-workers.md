@@ -3,7 +3,7 @@ title: "Worker 관리하기"
 description: "스크립트로 LeapMux Worker를 등록하고, 파일을 보호하고, Worker를 옮기거나 제거하고, SSH 연결을 제어하고, 관리자로서 모든 Worker를 확인하는 방법입니다."
 type: docs
 weight: 7
-source_blob: 7e1ae8673b4f1453547ef88712f722ced32f69ba
+source_blob: 12c2033342d92483b1d4afa184905679553f7ab0
 ---
 
 이 페이지는 Hub를 운영하거나 스크립트로 컴퓨터를 준비하는 사람을 위한 내용입니다. 스크립트로 컴퓨터를 등록하는 방법, Worker가 보관하는 파일, Worker를 옮기거나 제거하는 방법, 관리자가 볼 수 있는 것을 설명합니다.
@@ -30,7 +30,7 @@ ssh -t build-box leapmux daemon worker start --startup=boot --yes
 ```
 
 - **첫 번째 명령**은 최근에 본인 확인을 하지 않았으면 브라우저에서 본인 확인을 요청합니다. 스크립트를 무인으로 실행하려면, 그 전에 `leapmux worker key create`를 한 번 실행하고 본인 확인을 마치세요. 본인 확인은 {{< duration elevation-window >}} 동안 유효하므로, 그보다 나중에 실행되는 스크립트에는 새 본인 확인이 필요합니다. [권한 상승](/docs/security/authentication/#why-leapmux-asks-for-your-password-again)을 참고하세요.
-- **키**는 한 번만 쓸 수 있고 5분 동안 유효합니다. `--registration-key-stdin`은 키를 표준 입력에서 읽으므로, 키가 프로세스 목록이나 셸 기록에 나타나지 않습니다. 키 자체를 값으로 받는 플래그는 없습니다.
+- **키**는 한 번만 쓸 수 있고 {{< duration registration-key-ttl >}} 동안 유효합니다. `--registration-key-stdin`은 키를 표준 입력에서 읽으므로, 키가 프로세스 목록이나 셸 기록에 나타나지 않습니다. 키 자체를 값으로 받는 플래그는 없습니다.
 - **마지막 명령**은 서비스를 설치하고 시작합니다. `--yes`는 서비스 설치에 동의한다는 뜻입니다. macOS와 Linux에서는 그래도 `sudo`가 비밀번호를 물을 수 있으며, `ssh -t`를 쓰면 비밀번호를 입력할 수 있습니다.
 - **`ssh`가 등록할 컴퓨터에서 `leapmux`를 찾지 못하면** 프로그램의 전체 경로를 쓰세요.
 
@@ -118,7 +118,14 @@ leapmux daemon worker start --accept-worker-calls=false
 
 Worker의 설정 파일에 `accept_worker_calls: false`를 넣어도 됩니다. [`solo`의 Worker](/docs/self-hosting/configuration-reference/#the-worker-of-solo-and-dev)라면 `solo.yaml`에 넣으세요.
 
-그러면 이 Worker는 다른 Worker의 에이전트나 터미널이 보내는 모든 명령을 거부합니다. 터널도 거부합니다. 앱에서는 이 Worker를 계속 사용할 수 있으며, LeapMux 밖에서 실행하는 `leapmux` 명령으로도 사용할 수 있습니다. 하지만 이 Worker의 에이전트는 여전히 내 다른 Worker를 사용할 수 있습니다. 이 접근도 막으려면 그 Worker에서도 이 옵션을 끄세요.
+LeapMux Desktop이 [원격 Hub를 사용하는 동안 내 컴퓨터에서 실행하는 Worker](/docs/preferences/settings/#run-agents-on-this-computer-while-you-use-a-remote-hub)라면 **Preferences → Desktop → Let agents on your other machines use this computer**를 끄세요. 이 변경은 다시 시작하지 않아도 적용되므로, 내 컴퓨터의 에이전트는 계속 실행됩니다. 이 설정을 끄면 LeapMux는 내 다른 Worker가 열어 둔 터널과 연결을 즉시 끊습니다.
+
+이 옵션이 꺼져 있으면, 이 Worker는 다른 Worker의 에이전트나 터미널에서 오는 모든 명령과 터널을 거부합니다. 다른 Worker의 브라우저 탭이 [이 Worker의 네트워크를 사용하는 것](/docs/workspace/browser/#use-the-network-of-another-machine)도 거부하며, 사용자가 직접 연 탭도 마찬가지입니다. 다음은 이 옵션으로 막을 수 없습니다.
+
+- **사용자 본인의 접근:** 앱에서는 이 Worker를 계속 사용할 수 있으며, LeapMux 밖에서 실행하는 `leapmux` 명령으로도 사용할 수 있습니다.
+- **내 로그인 정보를 사용하는 프로그램:** 이 Worker는 그런 프로그램을 사용자 본인과 구별할 수 없습니다. 따라서 이 Worker에 접근하면 안 되는 에이전트가 있는 컴퓨터에서는 `leapmux auth login`을 실행하지 마세요.
+- **탭 닫기:** 탭은 Hub가 닫으므로, 다른 Worker의 에이전트나 터미널이 여전히 이 Worker의 탭을 닫을 수 있습니다. 그러면 그 탭의 에이전트나 셸이 종료됩니다.
+- **반대 방향의 접근:** 이 Worker의 에이전트는 여전히 내 다른 Worker를 사용할 수 있습니다. 이 접근도 막으려면 그 Worker에서도 이 옵션을 끄세요.
 
 LeapMux가 SSH로 시작한 Worker에는 이 옵션이 없습니다.
 

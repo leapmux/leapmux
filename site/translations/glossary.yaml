@@ -741,8 +741,8 @@ terms:
       es: ["una pull request", "la pull request"]
   - en: main checkout
     means: "The directory that `git clone` made. A linked worktree belongs to it."
-    ko: "메인 checkout"
-    ja: "メインのcheckout"
+    ko: "메인 체크아웃"
+    ja: "メインのチェックアウト"
     zh-cn: "主 checkout"
     zh-tw: "主要 checkout"
     es: "checkout principal"

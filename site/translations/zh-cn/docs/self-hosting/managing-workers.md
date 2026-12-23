@@ -3,7 +3,7 @@ title: "管理 Worker"
 description: "通过脚本注册 LeapMux Worker，保护其文件，迁移或移除 Worker，控制其 SSH 连接，并以管理员身份列出所有 Worker。"
 type: docs
 weight: 7
-source_blob: 7e1ae8673b4f1453547ef88712f722ced32f69ba
+source_blob: 12c2033342d92483b1d4afa184905679553f7ab0
 ---
 
 本页面向负责运行 Hub 或通过脚本准备机器的人员。本页说明如何通过脚本注册机器、Worker 保存哪些文件、如何迁移或移除 Worker，以及管理员能够看到哪些内容。
@@ -30,7 +30,7 @@ ssh -t build-box leapmux daemon worker start --startup=boot --yes
 ```
 
 - **第一条命令**会要求您在浏览器中验证身份，除非您最近已经验证过。在无人值守的情况下运行脚本之前，请先运行一次 `leapmux worker key create`，并验证身份。身份验证的有效期为 {{< duration elevation-window >}}，因此，在有效期过后运行的脚本需要您重新验证身份。请参阅[权限提升](/docs/security/authentication/#why-leapmux-asks-for-your-password-again)。
-- **密钥**只能使用一次，有效期为 5 分钟。`--registration-key-stdin` 从标准输入读取密钥，因此密钥既不会出现在进程列表中，也不会出现在 shell 的历史记录中。没有任何标志可以直接接收密钥本身。
+- **密钥**只能使用一次，有效期为 {{< duration registration-key-ttl >}}。`--registration-key-stdin` 从标准输入读取密钥，因此密钥既不会出现在进程列表中，也不会出现在 shell 的历史记录中。没有任何标志可以直接接收密钥本身。
 - **最后一条命令**会安装服务并将其启动。`--yes` 用于确认安装服务。在 macOS 和 Linux 上，`sudo` 仍可能要求输入密码，`ssh -t` 使您能够输入密码。
 - **如果 `ssh` 在机器上找不到 `leapmux`，**\ 请改用该程序的完整路径。
 
@@ -118,7 +118,14 @@ leapmux daemon worker start --accept-worker-calls=false
 
 也可以将 `accept_worker_calls: false` 写入该 Worker 的配置文件；对于 [`solo` 的 Worker](/docs/self-hosting/configuration-reference/#the-worker-of-solo-and-dev)，则写入 `solo.yaml`。
 
-此后，该 Worker 会拒绝其他 Worker 上的智能体或终端向它发送的所有命令，包括隧道请求。您仍然可以在应用中使用它，也可以在 LeapMux 之外通过 `leapmux` 命令使用它。该 Worker 上的智能体仍然可以使用您的其他 Worker。如果也要禁止这种访问，请在那些 Worker 上关闭该选项。
+如果是[使用远程 Hub 时由 LeapMux Desktop 在您的电脑上运行的 Worker](/docs/preferences/settings/#run-agents-on-this-computer-while-you-use-a-remote-hub)，请关闭 **Preferences → Desktop → Let agents on your other machines use this computer**。LeapMux 无需重启即可应用此更改，因此您电脑上的智能体会继续运行。关闭该设置后，LeapMux 会立即终止您的其他 Worker 已打开的隧道和连接。
+
+关闭此选项后，此 Worker 会拒绝其他 Worker 上的智能体或终端向它发送的所有命令，包括隧道请求。如果另一个 Worker 上的浏览器标签页[使用此 Worker 的网络](/docs/workspace/browser/#use-the-network-of-another-machine)，此 Worker 也会拒绝，即使该标签页是您自己打开的。此选项不会阻止以下情况：
+
+- **您自己的使用：**\ 您仍然可以在应用中使用此 Worker，也可以在 LeapMux 之外通过 `leapmux` 命令使用它。
+- **使用您自己的登录信息的程序：**\ 此 Worker 无法区分这类程序和您本人。因此，如果某台机器上的智能体不得访问此 Worker，请勿在那台机器上运行 `leapmux auth login`。
+- **关闭标签页：**\ 标签页由 Hub 关闭，因此另一个 Worker 上的智能体或终端仍然可以关闭此 Worker 的标签页。该标签页中的智能体或 shell 随即结束。
+- **反方向的访问：**\ 此 Worker 上的智能体仍然可以使用您的其他 Worker。如果也要禁止这种访问，请在那些 Worker 上关闭此选项。
 
 LeapMux 通过 SSH 启动的 Worker 没有此选项。
 

@@ -3,7 +3,7 @@ title: "리버스 프록시"
 description: "Caddy, nginx, Traefik, HAProxy, Apache로 LeapMux Hub에 HTTPS 주소를 만드는 방법입니다. 테스트를 마친 설정 파일, Hub 설정, 확인 방법을 제공합니다."
 type: docs
 weight: 6
-source_blob: d4f3b0af6f74dd4ca8804d3452fdca2ec8a4b301
+source_blob: 56609361bec54441496fe0d9041f360f2ce87078
 ---
 
 Hub는 HTTPS를 직접 제공하지 않습니다. Hub 앞에 리버스 프록시를 두면 사용자와 Worker가 `https://hub.example.com`에 연결합니다. 이 페이지에는 다섯 가지 프록시에서 테스트를 마친 설정 파일이 있습니다.
@@ -128,7 +128,7 @@ leapmux admin settings set secure_cookies true
 leapmux admin settings set trusted_proxy_ranges '["127.0.0.1", "::1"]'
 ```
 
-이 페이지의 파일을 쓰면 프록시가 `X-Forwarded-For`를 보내며, Hub는 기본적으로 이 헤더를 읽습니다. `Forwarded`를 보내는 프록시라면 [Hub가 헤더를 읽는 방법](/docs/self-hosting/configuration/#how-the-hub-reads-the-headers)을 참고하세요.
+이 페이지의 파일을 쓰면 프록시가 `X-Forwarded-For`를 보내며, Hub는 기본적으로 이 헤더를 읽습니다. 프록시가 `Forwarded`를 보낸다면, 신뢰하는 프록시를 추가하기 전에 그 헤더를 선택하세요. [Hub가 헤더를 읽는 방법](/docs/self-hosting/configuration/#how-the-hub-reads-the-headers)을 참고하세요.
 
 ### HTTPS와 HTTP/2 확인하기 {#verify-https-and-http2}
 

@@ -3,7 +3,7 @@ title: "Authentification et élévation de privilèges"
 description: "Qui peut se connecter à un Hub LeapMux, pourquoi il redemande votre mot de passe, quels identifiants peuvent agir en votre nom et leur durée de validité."
 type: docs
 weight: 2
-source_blob: ed0d13f0c2c9b78f5f7a4da2c714688e8867c295
+source_blob: ce5344b0bbc3ae739ffee8ee7ce032637bff592f
 ---
 
 Cette page répond à trois questions : qui peut se connecter, pourquoi LeapMux vous redemande parfois votre mot de passe, et ce qui peut agir en votre nom, et pendant combien de temps.
@@ -42,7 +42,7 @@ Une preuve est valable pendant **{{< duration elevation-window >}}**. Chaque act
 - Modifier ou définir un mot de passe, modifier l’adresse e-mail et dissocier un fournisseur d’identité
 - Ajouter, renommer et supprimer une clé d’accès
 - Autoriser une application à utiliser votre compte
-- Enregistrer un Worker : approuver son code ou créer une clé d’enregistrement
+- Enregistrer un Worker : approuver son code, créer une clé d’enregistrement, connecter une machine SSH pour la première fois ou activer **Run local Worker on this device**
 - Enregistrer une application, la modifier, s’en porter garant et choisir si elle peut demander une élévation
 - Administrer le Hub, y compris en simple lecture
 
@@ -93,8 +93,8 @@ Certains secrets n’ont qu’une courte durée de vie :
 
 - **Le code d’autorisation** d’une application fonctionne pendant {{< duration authorization-code-ttl >}}.
 - **Un code d’appareil** fonctionne pendant {{< duration device-code-ttl >}}.
-- **Le code d’un nouveau Worker** fonctionne pendant dix minutes. Il ne donne aucun accès tant que vous ne l’avez pas approuvé.
-- **La clé d’enregistrement** d’un Worker fonctionne pendant cinq minutes.
+- **Le code d’un nouveau Worker** fonctionne pendant {{< duration registration-code-ttl >}}. Il ne donne aucun accès tant que vous ne l’avez pas approuvé.
+- **La clé d’enregistrement** d’un Worker fonctionne pendant {{< duration registration-key-ttl >}}.
 
 ### Ce qu’une application ne peut jamais faire {#what-an-app-can-never-do}
 
@@ -114,8 +114,9 @@ Lorsque le Hub peut envoyer des e-mails et que votre adresse est vérifiée, il 
 
 ## Protection contre les attaques par force brute {#protection-against-guessing}
 
-- **Limitation de débit :** le Hub limite les mots de passe erronés, les échecs de captcha, les échecs de preuve d’identité, les modifications de l’adresse e-mail, les codes erronés saisis pour un nouveau Worker et les requêtes sans authentification. Certaines limites s’appliquent par adresse IP. Derrière un proxy inverse, définissez `trusted_proxy_ranges`. Sinon, le Hub voit une seule adresse pour tous les utilisateurs, et les mots de passe erronés d’une seule personne peuvent bloquer l’accès de tous.
-- **Noms d’utilisateur et adresses e-mail :** une authentification prend le même temps lorsque le nom d’utilisateur n’existe pas. Lorsque le Hub peut envoyer des e-mails, une inscription avec une adresse déjà associée à un compte obtient la même réponse qu’avec une nouvelle adresse, et le Hub écrit au propriétaire de l’adresse. Une inscription indique toutefois si un nom d’utilisateur est déjà pris.
+- **Limitation de débit :** le Hub limite les mots de passe erronés, les captchas refusés par reCAPTCHA v3 ou Turnstile, les échecs de preuve d’identité, les modifications de l’adresse e-mail, les codes erronés saisis pour un nouveau Worker et les requêtes sans authentification. Certaines limites s’appliquent par adresse IP. En IPv6, une limite compte chaque réseau /64 comme une seule adresse. Derrière un proxy inverse, définissez `trusted_proxy_ranges`. Sinon, le Hub voit une seule adresse pour tous les utilisateurs, et les mots de passe erronés d’une seule personne peuvent bloquer l’accès de tous.
+- **Noms d’utilisateur et adresses e-mail :** une authentification refusée prend le même temps, que le nom d’utilisateur existe ou non. Lorsque le Hub peut envoyer des e-mails, une inscription avec une adresse déjà associée à un compte obtient la même réponse qu’avec une nouvelle adresse, et le Hub écrit au propriétaire de l’adresse. Une inscription indique toutefois si un nom d’utilisateur est déjà pris.
+- **Clés d’accès :** une authentification par clé d’accès ne demande aucun nom d’utilisateur : un tiers ne peut donc pas s’en servir pour découvrir quels comptes possèdent une clé d’accès. Le Hub refuse avec le même message une clé d’accès inconnue, une clé d’accès supprimée et la clé d’accès d’un compte supprimé. Son journal en indique la raison.
 - **Captcha :** un captcha protège l’authentification, l’inscription et la récupération de compte. Le captcha intégré nécessite HTTPS : définissez donc `public_url` sur l’adresse HTTPS. Sans ce paramètre, le Hub accepte une authentification sans captcha et écrit un avertissement dans son journal.
 
 La page [Référence de configuration](/docs/self-hosting/configuration-reference/#rate-limits) indique les valeurs et les règles exactes.

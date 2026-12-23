@@ -3,7 +3,7 @@ title: "管理 Worker"
 description: "透過指令碼註冊 LeapMux Worker、保護其檔案、移動或移除 Worker、控制 SSH 連線，並以管理員身分列出所有 Worker。"
 type: docs
 weight: 7
-source_blob: 7e1ae8673b4f1453547ef88712f722ced32f69ba
+source_blob: 12c2033342d92483b1d4afa184905679553f7ab0
 ---
 
 本頁適用於執行 Hub 的人，或透過指令碼準備機器的人。內容說明如何透過指令碼註冊機器、Worker 會保存哪些檔案、如何移動或移除 Worker，以及管理員看得到哪些內容。
@@ -30,7 +30,7 @@ ssh -t build-box leapmux daemon worker start --startup=boot --yes
 ```
 
 - **第一個命令**會要求您在瀏覽器中證明身分，除非您最近已經證明過。如果指令碼要在您不在場時執行，請事先執行一次 `leapmux worker key create`，並證明您的身分。每次證明身分的有效期間為 {{< duration elevation-window >}}，因此如果指令碼在此之後才執行，您必須再次證明身分。請參閱[權限提升](/docs/security/authentication/#why-leapmux-asks-for-your-password-again)。
-- **金鑰**只能使用一次，有效期間為 5 分鐘。`--registration-key-stdin` 會從標準輸入讀取金鑰，因此金鑰不會出現在處理程序清單中，也不會出現在 shell 的歷程記錄中。沒有任何旗標可以直接指定金鑰本身。
+- **金鑰**只能使用一次，有效期間為 {{< duration registration-key-ttl >}}。`--registration-key-stdin` 會從標準輸入讀取金鑰，因此金鑰不會出現在處理程序清單中，也不會出現在 shell 的歷程記錄中。沒有任何旗標可以直接指定金鑰本身。
 - **最後一個命令**會安裝並啟動服務。`--yes` 表示同意安裝服務。在 macOS 與 Linux 上，`sudo` 仍可能要求輸入密碼，而 `ssh -t` 可讓您輸入密碼。
 - **如果 `ssh` 找不到**機器上的 `leapmux`，請指定程式的完整路徑。
 
@@ -118,7 +118,14 @@ leapmux daemon worker start --accept-worker-calls=false
 
 您也可以在 Worker 的設定檔中加入 `accept_worker_calls: false`。若為 [`solo` 的 Worker](/docs/self-hosting/configuration-reference/#the-worker-of-solo-and-dev)，請將此設定加入 `solo.yaml`。
 
-此後，這個 Worker 會拒絕其他 Worker 上的代理程式或終端機所傳來的所有命令，也會拒絕通道。您仍然可以在應用程式中使用這個 Worker，也可以在 LeapMux 以外透過 `leapmux` 命令使用。這個 Worker 上的代理程式仍然可以使用您的其他 Worker。若也要防止這種情況，請在其他 Worker 上停用此選項。
+若為 LeapMux Desktop [在您的電腦上為遠端 Hub 執行的 Worker](/docs/preferences/settings/#run-agents-on-this-computer-while-you-use-a-remote-hub)，請停用 **Preferences → Desktop → Let agents on your other machines use this computer**。LeapMux 不需要重新啟動即可套用此變更，因此您電腦上的代理程式會繼續執行。停用時，LeapMux 會立即終止您其他 Worker 已開啟的通道與連線。
+
+停用此選項後，這個 Worker 會拒絕其他 Worker 上的代理程式或終端機所傳來的所有命令，也會拒絕來自這些代理程式或終端機的所有通道。如果其他 Worker 上的瀏覽器分頁[使用這個 Worker 的網路](/docs/workspace/browser/#use-the-network-of-another-machine)，這個 Worker 也會拒絕，即使該分頁是由您自己開啟的也一樣。此選項不會阻止下列情況：
+
+- **您自己的使用：**\ 您仍然可以在應用程式中使用這個 Worker，也可以在 LeapMux 以外透過 `leapmux` 命令使用。
+- **使用您自己登入資訊的程式：**\ 這個 Worker 無法分辨這類程式與您本人。因此，如果某台機器上的代理程式不得存取這個 Worker，請勿在該機器上執行 `leapmux auth login`。
+- **關閉分頁：**\ 分頁由 Hub 關閉，因此其他 Worker 上的代理程式或終端機仍然可以關閉這個 Worker 的分頁。該分頁中的代理程式或 shell 隨後就會結束。
+- **相反的方向：**\ 這個 Worker 上的代理程式仍然可以使用您的其他 Worker。若也要防止這種情況，請在其他 Worker 上停用此選項。
 
 LeapMux 透過 SSH 啟動的 Worker 沒有此選項。
 

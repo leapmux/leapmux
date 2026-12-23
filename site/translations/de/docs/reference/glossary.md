@@ -3,7 +3,7 @@ title: "Glossar"
 description: "Was die Begriffe in LeapMux und seiner Dokumentation bedeuten, von Agent bis Worktree. Jeder Eintrag enthält eine kurze Definition und einen Link."
 type: docs
 weight: 6
-source_blob: e1c5ba97ebfab649a3575e3bf5c59cb38a317999
+source_blob: 77f9ed231bc83ac904b4d28508e979b18006b475
 ---
 
 Diese Seite definiert die Begriffe, die LeapMux und seine Dokumentation verwenden. Jeder Eintrag verweist auf die Seite mit den Einzelheiten.
@@ -202,7 +202,7 @@ Eine Shell, die Sie mit ``⌃` `` / ``Ctrl+` `` über jedem Tab öffnen und schl
 
 ### Registration key (Registrierungsschlüssel) {#registration-key}
 
-Ein Schlüssel, mit dem ein Rechner einem Hub ohne Genehmigung im Browser beitreten kann. Er ist für Skripte vorgesehen. Er funktioniert ein einziges Mal und ist fünf Minuten lang gültig. Siehe [Per Skript registrieren](/docs/self-hosting/managing-workers/#register-from-a-script).
+Ein Schlüssel, mit dem ein Rechner einem Hub ohne Genehmigung im Browser beitreten kann. Er ist für Skripte vorgesehen. Er funktioniert ein einziges Mal und ist {{< duration registration-key-ttl >}} lang gültig. Siehe [Per Skript registrieren](/docs/self-hosting/managing-workers/#register-from-a-script).
 
 ## S {#s}
 

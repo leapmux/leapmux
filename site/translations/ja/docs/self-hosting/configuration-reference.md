@@ -4,7 +4,7 @@ description: "LeapMuxのHubとWorkerのすべてのキー、フラグ、環境�
 type: docs
 weight: 14
 llms_full: false
-source_blob: 05df69e4d387738f165fcb030cc7d8ba036a1146
+source_blob: 32cbcf13e2917c4901584c193d977ec40a9d2dfc
 ---
 
 このページには、LeapMuxのHubとWorkerのすべてのオプションを、デフォルト値と指定できる範囲とともに掲載しています。オプションを指定する場所と、どの値が優先されるかについては、「[設定](/docs/self-hosting/configuration/)」で説明しています。
@@ -65,9 +65,9 @@ leapmux admin settings set limits '{"max_connections_per_user": 64}'
 | 設定キー | 値 | デフォルト | 規則 |
 | --- | --- | --- | --- |
 | `public_url` | 文字列 | *（空）* | `https://hub.example.com`など、ユーザーが開くアドレスです。スキーム、ホスト、ポートだけを指定します。パスや末尾のスラッシュは付けません。 |
-| `secure_cookies` | ブール値 | `false` | すべてのアドレスで、`__Host-`で始まるCookieを使用します。ブラウザーは、このCookieをHTTPSでだけ受け入れます。この設定が無効の場合でも、`public_url`が`https://`で始まり、誰かがそのアドレスを開いた場合、HubはこのCookieを使用します。 |
+| `secure_cookies` | ブール値 | `false` | すべてのアドレスで、`__Host-`で始まるCookieを使用します。ブラウザーは、このCookieをHTTPSでだけ受け入れます。 |
 | `trusted_proxy_ranges` | 文字列のリスト | `[]` | 最大32個です。「[信頼済みリバースプロキシ](/docs/self-hosting/configuration/#trusted-reverse-proxies)」を参照してください。 |
-| `trusted_proxy_header` | 文字列 | `x-forwarded` | プロキシが書き込むヘッダーです。`X-Forwarded-For`と`X-Forwarded-Proto`の場合は`x-forwarded`、`Forwarded`の場合は`forwarded`を指定します。Hubは、もう一方のヘッダーを無視します。 |
+| `trusted_proxy_header` | 文字列 | `x-forwarded` | `x-forwarded`または`forwarded`を指定します。「[Hubがヘッダーを読み取る方法](/docs/self-hosting/configuration/#how-the-hub-reads-the-headers)」を参照してください。 |
 | `extra_listen_addresses` | `{"addresses": [...]}` | *（空）* | `solo`だけで使用します。`192.168.1.20:4327`のようなポート付きのアドレス、またはすべてのインターフェイスを表す`*:4327`を、最大8個指定できます。ホスト名は指定できません。 |
 | `signup_enabled` | ブール値 | `false`。`dev`では`true` | Hubに接続できるすべての人に、アカウントの作成を許可します。 |
 | `session_duration_seconds` | 整数 | `604800`（7日間） | この時間使用しないと、自動的にサインアウトされます。`300`から`315360000`（10年）までの値を指定します。 |
@@ -78,8 +78,8 @@ leapmux admin settings set limits '{"max_connections_per_user": 64}'
   - `secure_cookies`を有効にします。対象は、すべてのアドレスです。
   - `trusted_proxy_ranges`に項目を追加します。対象は、そのプロキシを経由してLeapMuxを使うすべての人です。ただし、プロキシが`https`と報告する場合に限ります。
 - **これらの変更のいずれかを元に戻す場合:** 全員のサインインが維持されます。
-- **`public_url`を設定していない場合:** Hubは、`listen`にある最初のTCPアドレスからリンクを作成します。`:4327`、`0.0.0.0:4327`、`[::]:4327`の場合、ホストは`localhost`になります。`secure_cookies`が`true`の場合、または信頼済みプロキシがそのリクエストを`https`と報告した場合、スキームは`https`になります。
-- **`solo`の場合:** `signup_enabled`、`smtp`、`mail_limits`、`captcha.*`、`rate_limit.captcha`、`rate_limit.elevation`、`rate_limit.email_change`の各設定はありません。アカウントが1つだけで、メールも使わないためです。
+- **`public_url`を設定していない場合:** Hubは、`listen`にある最初のTCPアドレスからリンクを作成します。`:4327`、`0.0.0.0:4327`、`[::]:4327`の場合、ホストは`localhost`になります。`secure_cookies`が`true`の場合、または信頼済みプロキシがそのリクエストを`https`と報告した場合、スキームは`https`になります。ただし、サインイン、[権限の昇格](/docs/security/authentication/#elevation-on-the-command-line)、または新しいWorkerの登録のために`leapmux`コマンドが出力するアドレスは例外です。これらのアドレスのホストは、そのコマンドがHubへの接続に使用したホストになります。
+- **`solo`の場合:** `signup_enabled`、`smtp`、`mail_limits`、`captcha.*`、`rate_limit.captcha`、`rate_limit.elevation`、`rate_limit.email_change`、`rate_limit.worker_approval`の各設定はありません。アカウントが1つだけで、メールも使わないためです。
 
 ### メールの設定 {#email-settings}
 
@@ -131,8 +131,9 @@ leapmux admin settings set limits '{"max_connections_per_user": 64}'
 
 値を変更するのは、[Hubのログ](/docs/self-hosting/services/#check-status-and-logs)から必要だと判断できる場合だけにしてください。
 
-- **`reason=pool_pressure`を含む行が多い場合:** メモリに対して接続が多すぎます。その種類の接続に対応する値を大きくしてください。
-- **`shed a channel that held the most queued bytes`を含む行が多い場合:** 大きなファイルを表示するターミナルなど、クライアントが読み取れる速度を超えて出力するプログラムがあります。メモリを増やしても、効果は長く続きません。
+- **`"reason":"pool_pressure"`を含む行が多い場合:** メモリに対して接続が多すぎます。メッセージが`channel relay`で始まる場合は`relay_bytes`、`worker connect stream`で始まる場合は`worker_bytes`の値を大きくしてください。
+- **`userevents: shared queue memory is full`または`"limit":"bytes"`を含む行が多い場合:** リアルタイム更新用のメモリが不足しています。`userevents_bytes`の値を大きくしてください。
+- **`"reason":"over_budget"`または`"limit":"frames"`を含む行が多い場合:** クライアントの読み取りが、データの届く速度に追いついていません。ターミナルが大きなファイルを表示しているときなどに起こります。メモリを増やしても、効果は長く続きません。
 
 ```bash
 leapmux admin settings set queue_budget '{"relay_bytes": 1073741824}'
@@ -148,7 +149,7 @@ leapmux daemon hub restart
 | 設定キー | 数える対象 | 集計の単位 | デフォルト |
 | --- | --- | --- | --- |
 | `rate_limit.login_anonymous` | 誤ったパスワードによるサインイン | クライアントのアドレス | 15分間に10回 |
-| `rate_limit.captcha` | CAPTCHAの失敗 | クライアントのアドレス | 15分間に20回 |
+| `rate_limit.captcha` | reCAPTCHA v3またはTurnstileが拒否したCAPTCHA | クライアントのアドレス | 15分間に20回 |
 | `rate_limit.elevation` | 機密性の高い変更の前に行う本人確認の失敗 | ユーザー | 15分間に5回 |
 | `rate_limit.email_change` | 新しいアドレスにメールを送信するリクエスト | ユーザー | 15分間に6回 |
 | `rate_limit.oauth_anonymous` | サインインなしで行うOAuthエンドポイントへのリクエスト | クライアントのアドレス | 10分間に600回 |
@@ -181,7 +182,7 @@ CAPTCHAは、サインイン、サインアップ、アカウントの回復を�
 | `captcha.turnstile` | `secret_key` | *（空）* | シークレットです。 |
 
 - **ALTCHA**はLeapMuxに組み込まれており、ほかのサーバーには接続しません。使用するには、HTTPSのページが必要です。そのためHubがALTCHAを使用するのは、`public_url`がほかのマシンから接続できるHTTPSアドレスの場合と、`public_url`が空で`secure_cookies`が`true`の場合に限ります。それ以外の場合、HubはCAPTCHAなしでサインインを受け入れ、ログに警告を書き込みます。
-- **reCAPTCHA v3とTurnstile**は、サイトキーとシークレットを設定するまで選択できません。Hubは、試行のたびにGoogleまたはCloudflareへ問い合わせます。1つのアドレスからCAPTCHAに20回失敗すると、Hubはそれ以降の試行を、問い合わせずに拒否します。これは、スクリプトがこれらのサービスのクォータを使い切れないようにするためです。この上限は、`rate_limit.captcha`で変更できます。
+- **reCAPTCHA v3とTurnstile**は、サイトキーとシークレットを設定するまで選択できません。Hubは、試行のたびにGoogleまたはCloudflareへ問い合わせます。選択したサービスが、1つのアドレスからのCAPTCHAを15分間に20回拒否すると、Hubは、その15分が終わるまで、そのアドレスからのそれ以降の試行を、問い合わせずにすべて拒否します。正しい試行も例外ではありません。そのため、スクリプトがそのサービスのクォータを使い切ることはできません。この上限は、`rate_limit.captcha`で変更できます。
 
 ## Workerの設定項目 {#worker-configuration}
 
@@ -225,7 +226,7 @@ Hubのアドレスはオプションではありません。`leapmux daemon work
 | `api_timeout` | `--api-timeout` | `10s` | Hubの設定`timeouts` | 1回のリクエストに対するエージェントの応答を待つ最長時間です。`0`はデフォルト値を意味します。 |
 | `agent_startup_concurrency` | `--agent-startup-concurrency` | `0` | 可 | Workerの再起動後に、同時に起動するエージェントの数です。`0`は4を意味します。ただし、CPUの数が4より少ない場合はCPUの数になります。 |
 | `max_message_size` | `--max-message-size` | `0` | Hubの設定`max_message_size_bytes` | メッセージの最大サイズ（バイト単位）です。`65511`から`67108864`までの値を指定します。`0`は16 MiBを意味します。HubとWorkerの値のうち、小さいほうが適用されます。 |
-| `max_incomplete_chunked` | `--max-incomplete-chunked` | `0` | 可 | 1つのチャネルが、分割された大きなメッセージを同時に受信できる数です。`0`は4を意味します。Hubは一度に1つしか送信しないため、変更する必要はありません。 |
+| `max_incomplete_chunked` | `--max-incomplete-chunked` | `0` | 可 | 1つのチャネルが、分割された大きなメッセージを同時に受信できる数です。`0`は4を意味します。LeapMuxは一度に1つしか送信しないため、変更する必要はありません。 |
 
 ### WorkerのSQLiteのオプション {#worker-sqlite-options}
 

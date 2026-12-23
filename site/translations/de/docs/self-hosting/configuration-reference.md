@@ -4,7 +4,7 @@ description: "Alle Schlüssel, Befehlszeilenoptionen und Umgebungsvariablen von 
 type: docs
 weight: 14
 llms_full: false
-source_blob: 05df69e4d387738f165fcb030cc7d8ba036a1146
+source_blob: 32cbcf13e2917c4901584c193d977ec40a9d2dfc
 ---
 
 Diese Seite führt jede Option des LeapMux-Hubs und des Workers mit ihrem Standardwert und ihren Grenzwerten auf. Die Seite [Konfiguration](/docs/self-hosting/configuration/) erklärt, wo Sie eine Option festlegen und welcher Wert gilt.
@@ -65,9 +65,9 @@ Jede Änderung wird sofort wirksam, außer einer Änderung von `max_message_size
 | Schlüssel der Einstellung | Wert | Standardwert | Regeln |
 | --- | --- | --- | --- |
 | `public_url` | String | *(leer)* | Die Adresse, die Personen öffnen, zum Beispiel `https://hub.example.com`. Nur Schema, Host und Port, ohne Pfad und ohne Schrägstrich am Ende. |
-| `secure_cookies` | Boolean | `false` | Verwendet `__Host-`-Cookies für jede Adresse. Ein Browser akzeptiert sie nur über HTTPS. Der Hub verwendet sie auch, wenn `public_url` mit `https://` beginnt und jemand diese Adresse öffnet. |
+| `secure_cookies` | Boolean | `false` | Verwendet `__Host-`-Cookies für jede Adresse. Ein Browser akzeptiert sie nur über HTTPS. |
 | `trusted_proxy_ranges` | Liste von Strings | `[]` | Höchstens 32 Einträge. Siehe [Vertrauenswürdige Reverse-Proxys](/docs/self-hosting/configuration/#trusted-reverse-proxies). |
-| `trusted_proxy_header` | String | `x-forwarded` | Der Header, den Ihre Proxys schreiben: `x-forwarded` steht für `X-Forwarded-For` und `X-Forwarded-Proto`, `forwarded` steht für `Forwarded`. Den jeweils anderen ignoriert der Hub. |
+| `trusted_proxy_header` | String | `x-forwarded` | `x-forwarded` oder `forwarded`. Siehe [Wie der Hub die Header liest](/docs/self-hosting/configuration/#how-the-hub-reads-the-headers). |
 | `extra_listen_addresses` | `{"addresses": [...]}` | *(leer)* | Nur in `solo`. Höchstens 8 Adressen mit einem Port, zum Beispiel `192.168.1.20:4327`, oder `*:4327` für alle Schnittstellen. Keine Hostnamen. |
 | `signup_enabled` | Boolean | `false`, aber `true` in `dev` | Erlaubt jedem, der den Hub erreicht, ein Konto zu erstellen. |
 | `session_duration_seconds` | Integer | `604800` (7 Tage) | Eine Anmeldung endet nach dieser Zeit ohne Nutzung. Von `300` bis `315360000` (10 Jahre). |
@@ -78,8 +78,8 @@ Jede Änderung wird sofort wirksam, außer einer Änderung von `max_message_size
   - Sie aktivieren `secure_cookies`. Dies gilt für jede Adresse.
   - Sie fügen einen Eintrag zu `trusted_proxy_ranges` hinzu. Dies gilt für alle, die LeapMux über diesen Proxy verwenden, falls der Proxy `https` meldet.
 - **Wenn Sie eine dieser Änderungen rückgängig machen,** bleiben alle angemeldet.
-- **Ohne `public_url`:** Der Hub bildet seine Links aus der ersten TCP-Adresse in `listen`. Bei `:4327`, `0.0.0.0:4327` und `[::]:4327` ist der Host `localhost`. Das Schema ist `https`, wenn `secure_cookies` auf `true` steht oder wenn ein vertrauenswürdiger Proxy für die Anfrage `https` meldet.
-- **In `solo`:** Die Einstellungen `signup_enabled`, `smtp`, `mail_limits`, `captcha.*`, `rate_limit.captcha`, `rate_limit.elevation` und `rate_limit.email_change` gibt es nicht, weil es nur ein Konto und keine E-Mails gibt.
+- **Ohne `public_url`:** Der Hub bildet seine Links aus der ersten TCP-Adresse in `listen`. Bei `:4327`, `0.0.0.0:4327` und `[::]:4327` ist der Host `localhost`. Das Schema ist `https`, wenn `secure_cookies` auf `true` steht oder wenn ein vertrauenswürdiger Proxy für die Anfrage `https` meldet. Eine Ausnahme sind die Adressen, die ein `leapmux`-Befehl für eine Anmeldung, eine [erhöhte Berechtigung](/docs/security/authentication/#elevation-on-the-command-line) oder einen neuen Worker ausgibt: In ihnen steht der Host, über den der Befehl den Hub erreicht hat.
+- **In `solo`:** Die Einstellungen `signup_enabled`, `smtp`, `mail_limits`, `captcha.*`, `rate_limit.captcha`, `rate_limit.elevation`, `rate_limit.email_change` und `rate_limit.worker_approval` gibt es nicht, weil es nur ein Konto und keine E-Mails gibt.
 
 ### E-Mail-Einstellungen {#email-settings}
 
@@ -131,8 +131,9 @@ Jeder Anteil beträgt höchstens 8 GiB. Als verfügbaren Arbeitsspeicher nimmt d
 
 Ändern Sie einen Wert nur, wenn das [Log des Hubs](/docs/self-hosting/services/#check-status-and-logs) Ihnen einen Grund dafür gibt:
 
-- **Viele Zeilen mit `reason=pool_pressure`:** Es gibt zu viele Verbindungen für den Arbeitsspeicher. Erhöhen Sie den Wert für diese Art von Verbindung.
-- **Viele Zeilen mit `shed a channel that held the most queued bytes`:** Ein Programm erzeugt Ausgaben schneller, als ein Client sie lesen kann, zum Beispiel ein Terminal, das eine große Datei ausgibt. Mehr Arbeitsspeicher hilft dann nicht lange.
+- **Viele Zeilen mit `"reason":"pool_pressure"`:** Es gibt zu viele Verbindungen für den Arbeitsspeicher. Erhöhen Sie `relay_bytes`, wenn die Meldung mit `channel relay` beginnt, und `worker_bytes`, wenn sie mit `worker connect stream` beginnt.
+- **Viele Zeilen mit `userevents: shared queue memory is full` oder `"limit":"bytes"`:** Der Arbeitsspeicher für Live-Aktualisierungen ist zu klein. Erhöhen Sie `userevents_bytes`.
+- **Viele Zeilen mit `"reason":"over_budget"` oder `"limit":"frames"`:** Ein Client liest langsamer, als seine Daten eintreffen, zum Beispiel während ein Terminal eine große Datei ausgibt. Mehr Arbeitsspeicher hilft dann nicht lange.
 
 ```bash
 leapmux admin settings set queue_budget '{"relay_bytes": 1073741824}'
@@ -148,7 +149,7 @@ Bei einem Konto mit sehr vielen Workspaces und Tabs kann der Zustand zu groß se
 | Schlüssel der Einstellung | Was gezählt wird | Gezählt pro | Standardwert |
 | --- | --- | --- | --- |
 | `rate_limit.login_anonymous` | Anmeldungen mit einem falschen Passwort | Client-Adresse | 10 in 15 Minuten |
-| `rate_limit.captcha` | Fehlgeschlagene Captchas | Client-Adresse | 20 in 15 Minuten |
+| `rate_limit.captcha` | Captchas, die reCAPTCHA v3 oder Turnstile ablehnt | Client-Adresse | 20 in 15 Minuten |
 | `rate_limit.elevation` | Fehlgeschlagene Versuche, vor einer sicherheitsrelevanten Änderung die eigene Identität nachzuweisen | Benutzer | 5 in 15 Minuten |
 | `rate_limit.email_change` | Anfragen, die eine E-Mail an eine neue Adresse senden | Benutzer | 6 in 15 Minuten |
 | `rate_limit.oauth_anonymous` | Anfragen an die OAuth-Endpunkte ohne Anmeldung | Client-Adresse | 600 in 10 Minuten |
@@ -181,7 +182,7 @@ Ein Captcha schützt die Anmeldung, die Registrierung und die Wiederherstellung 
 | `captcha.turnstile` | `secret_key` | *(leer)* | Ein Secret. |
 
 - **ALTCHA** ist Teil von LeapMux und kontaktiert keinen anderen Server. Es benötigt eine Seite mit HTTPS. Der Hub verwendet es deshalb nur, wenn `public_url` eine HTTPS-Adresse ist, die andere Rechner erreichen können, oder wenn `public_url` leer ist und `secure_cookies` auf `true` steht. In jedem anderen Fall akzeptiert der Hub eine Anmeldung ohne Captcha und schreibt eine Warnung in sein Log.
-- **reCAPTCHA v3 und Turnstile** benötigen einen Site-Key und ein Secret, bevor Sie sie auswählen können. Der Hub fragt bei jedem Versuch Google oder Cloudflare. Nach 20 fehlgeschlagenen Captchas von einer Adresse lehnt er weitere Versuche ab, ohne einen dieser Anbieter zu fragen, damit ein Skript Ihr Kontingent dort nicht aufbrauchen kann. `rate_limit.captcha` ändert dieses Limit.
+- **reCAPTCHA v3 und Turnstile** benötigen einen Site-Key und ein Secret, bevor Sie sie auswählen können. Der Hub fragt bei jedem Versuch Google oder Cloudflare. Wenn der ausgewählte Dienst innerhalb von 15 Minuten 20 Captchas von einer Adresse ablehnt, lehnt der Hub bis zum Ende der 15 Minuten jeden weiteren Versuch von dieser Adresse ab, auch einen richtigen. Den Dienst fragt er dabei nicht. Ein Skript kann Ihr Kontingent dort also nicht aufbrauchen. `rate_limit.captcha` ändert dieses Limit.
 
 ## Worker-Konfiguration {#worker-configuration}
 
@@ -225,7 +226,7 @@ Diese Optionen steuern den Browser der Browser-Tabs. Die Seite [Browser auf eine
 | `api_timeout` | `--api-timeout` | `10s` | Hub-Einstellung `timeouts` | Die längste Wartezeit auf die Antwort eines Agents auf eine einzelne Anfrage. `0` steht für den Standardwert. |
 | `agent_startup_concurrency` | `--agent-startup-concurrency` | `0` | Ja | Wie viele Agents nach einem Neustart des Workers gleichzeitig starten. `0` steht für 4 oder die Anzahl der CPUs, wenn diese niedriger ist. |
 | `max_message_size` | `--max-message-size` | `0` | Hub-Einstellung `max_message_size_bytes` | Die größte Nachricht in Bytes, von `65511` bis `67108864`. `0` steht für 16 MiB. Es gilt der niedrigere Wert von Hub und Worker. |
-| `max_incomplete_chunked` | `--max-incomplete-chunked` | `0` | Ja | Wie viele große Nachrichten ein Kanal gleichzeitig in Teilen empfangen kann. `0` steht für 4. Der Hub sendet immer nur eine auf einmal, Sie müssen den Wert also nicht ändern. |
+| `max_incomplete_chunked` | `--max-incomplete-chunked` | `0` | Ja | Wie viele große Nachrichten ein Kanal gleichzeitig in Teilen empfangen kann. `0` steht für 4. LeapMux sendet immer nur eine auf einmal, Sie müssen den Wert also nicht ändern. |
 
 ### SQLite-Optionen des Workers {#worker-sqlite-options}
 

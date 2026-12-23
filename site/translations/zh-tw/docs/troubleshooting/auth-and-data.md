@@ -1,9 +1,9 @@
 ---
 title: "解決登入與資料問題"
-description: "解決密碼遭拒、缺少密碼金鑰選項、使用提供者登入失敗、應用程式失去存取權、工作空間消失，以及 Hub 無法啟動等問題。"
+description: "解決密碼遭拒、密碼金鑰無法使用、使用提供者登入失敗、應用程式失去存取權、工作空間消失，以及 Hub 無法啟動等問題。"
 type: docs
 weight: 4
-source_blob: 13cb0a1c061ff93c5673f15ce8abfb8051d226b8
+source_blob: 5ca8ee7767e476a3cafef69de459c8c124e8b665
 ---
 
 如果您無法登入、應用程式失去存取權，或資料消失，請參閱本頁。部分解決方法需要由 Hub 的管理員執行。管理員可以在任何電腦上執行 `leapmux admin` 命令，操作方式請參閱[管理執行中的 Hub](/docs/self-hosting/admin-cli/)。
@@ -58,7 +58,28 @@ source_blob: 13cb0a1c061ff93c5673f15ce8abfb8051d226b8
 | LeapMux Desktop 中沒有 **Passkey** | 桌面應用程式無法使用密碼金鑰。 | 按一下 **Sign In with Your Browser**。 |
 | Solo 模式中沒有 **Passkey** | Solo 模式只有密碼。 | 使用密碼。 |
 
+## 瀏覽器沒有顯示密碼金鑰 {#my-browser-does-not-offer-my-passkey}
+
+您按一下 **Sign In with Passkey** 後，瀏覽器沒有顯示此 Hub 的任何密碼金鑰，或沒有顯示您帳號的密碼金鑰。
+
+- **密碼金鑰在其他裝置上。**\ 在瀏覽器的視窗中選取其他裝置，例如您的手機或安全金鑰。
+- **密碼金鑰是在這部裝置或這個安全金鑰上建立的。**\ 可能需要先輸入使用者名稱，瀏覽器才能找到該密碼金鑰，但 LeapMux 不會要求輸入使用者名稱。請[重新建立密碼金鑰](#create-a-passkey-again)。
+
+如果您沒有其他登入方式，請使用登入頁面上的 **Can't sign in?**，或請管理員重設您的密碼。這兩種做法都會刪除您的密碼金鑰。
+
+### 重新建立密碼金鑰 {#create-a-passkey-again}
+
+1. 以其他方式登入，例如使用密碼。
+2. 開啟 **Preferences → Account**。在 **Passkeys** 下方，按一下舊密碼金鑰旁的 **Remove**。如果這是您唯一的密碼金鑰，而且您沒有密碼，LeapMux 會在此時要求您設定新密碼。
+3. 按一下 **Add Passkey**，並依照瀏覽器的步驟操作。
+
+如果略過步驟 2，LeapMux 會顯示「This device or security key already has a passkey for your account」（此裝置或安全金鑰已有您帳號的密碼金鑰）。
+
+如果 LeapMux 顯示「This device or security key cannot create the passkey」（此裝置或安全金鑰無法建立密碼金鑰），表示該裝置無法儲存密碼金鑰，或不會要求輸入 PIN，也不會要求驗證指紋或臉部。請為安全金鑰設定 PIN，或使用其他裝置。
+
 ## 密碼金鑰不再有效 {#my-passkey-does-not-work-any-more}
+
+如果訊息是 `the Hub did not accept this passkey`，請先再試一次。您有 5 分鐘可以選取密碼金鑰。如果再次出現此訊息，表示您的帳號已經沒有這個密碼金鑰。請在瀏覽器或裝置的密碼金鑰管理工具中刪除該密碼金鑰，瀏覽器就不會再顯示。
 
 復原帳號，以及由管理員重設密碼，都會刪除所有密碼金鑰。請以新密碼登入，然後[重新新增密碼金鑰](/docs/preferences/account/#add-a-passkey)。
 

@@ -3,7 +3,7 @@ title: "SSHでマシンを追加する"
 description: "sshで接続できるLinuxマシンまたはMacで、エージェントとターミナルを実行します。LeapMuxのプログラムは自動的にそのマシンにコピーされるため、事前に何もインストールする必要はありません。"
 type: docs
 weight: 3
-source_blob: 3d6f0bbff6c80e1d7b5a1aa1c14a383a2b165c6f
+source_blob: aa22f85eaf15d80f1d17beb862806f385d878ee0
 ---
 
 `ssh`で接続できるマシンを追加し、そのマシンでエージェントとターミナルを実行します。LeapMuxのプログラムは自動的にマシンにコピーされるため、事前にLeapMuxをインストールする必要はありません。
@@ -43,7 +43,7 @@ LeapMuxは、ユーザーのコンピューターの`ssh`コマンド、`~/.ssh/
 
 ### 接続する {#connect}
 
-**Save & Connect**をクリックします。LeapMuxは、自身のプログラムをマシンにコピーして起動します。マシンは、緑色の点と**SSH**バッジが付いて**Workers**に表示されます。
+**Save & Connect**をクリックします。LeapMuxが、先に[本人確認](/docs/security/authentication/#why-leapmux-asks-for-your-password-again)を求めることがあります。その後、LeapMuxは、自身のプログラムをマシンにコピーして起動します。マシンは、緑色の点と**SSH**バッジが付いて**Workers**に表示されます。
 
 ### 新しいマシンでエージェントを起動する {#open-an-agent-there}
 

@@ -3,7 +3,7 @@ title: "Konfiguration"
 description: "Legen Sie die Optionen eines LeapMux-Hubs oder -Workers fest, sehen Sie, welcher Wert gilt, und wählen Sie Adressen, Proxys, Datenbank und Limits."
 type: docs
 weight: 5
-source_blob: 615fc562a87f64c619dd71651143f54dc96d32a5
+source_blob: ebdfaef4a5c4bb3fd8e8aa4fdc4f912f0ec41645
 ---
 
 Diese Anleitung zeigt, wo Sie eine Option eines Hubs oder eines Workers festlegen und welcher Wert gilt, wenn Sie sie zweimal festlegen. Danach hilft sie Ihnen, die Adressen, die Datenbank und die Limits eines Hubs zu wählen. Die [Konfigurationsreferenz](/docs/self-hosting/configuration-reference/) führt jede Option auf.
@@ -149,6 +149,8 @@ Im Modus `solo` können Sie Adressen in der App ohne Neustart hinzufügen. Siehe
 
 Hinter einem Reverse-Proxy kommt jede Verbindung vom Proxy. Der Proxy teilt dem Hub die tatsächliche Adresse des Benutzers in einem Header mit. Einen solchen Header kann jeder Client senden. Der Hub ignoriert ihn deshalb, bis Sie angeben, welchen Proxys er vertrauen soll.
 
+Wenn Ihr Proxy den Header `Forwarded` und nicht `X-Forwarded-For` schreibt, [wählen Sie diesen Header aus](#how-the-hub-reads-the-headers), bevor Sie den Proxy hinzufügen. Andernfalls liest der Hub einen Header `X-Forwarded-For`, den der Client geschrieben hat, und ein Client kann seine Adresse selbst bestimmen.
+
 Fügen Sie die Adresse des Proxys unter **Preferences → Administration → Network Access → Trusted reverse proxies** oder mit einem Befehl hinzu:
 
 ```bash
@@ -177,7 +179,7 @@ Die Adressbereiche der beiden Anbieter sind Teil von LeapMux. LeapMux lädt kein
 ### Wie der Hub die Header liest {#how-the-hub-reads-the-headers}
 
 - Der Hub liest nur den Header, den `trusted_proxy_header` auswählt. Der Standard ist `X-Forwarded-For` zusammen mit `X-Forwarded-Proto`. Diese Header schreiben die meisten Proxys.
-- Wenn Ihr Proxy stattdessen `Forwarded` schreibt, wählen Sie diesen Header unter **Preferences → Administration → Network Access → Header of the trusted proxies** oder mit `leapmux admin settings set trusted_proxy_header forwarded` aus. Ihr Proxy muss diesen Header ersetzen. Andernfalls kann ein Client seine Adresse selbst bestimmen.
+- Wenn Ihr Proxy stattdessen `Forwarded` schreibt, wählen Sie diesen Header unter **Preferences → Administration → Network Access → Header of the trusted proxies** oder mit `leapmux admin settings set trusted_proxy_header forwarded` aus. Tun Sie dies, bevor Sie die Adresse des Proxys hinzufügen. Ihr Proxy muss diesen Header ersetzen. Andernfalls kann ein Client seine Adresse selbst bestimmen.
 - Der Hub liest die Liste der Adressen von rechts nach links und nimmt die erste Adresse, der Sie nicht vertrauen.
 - Wenn der Header fehlerhaft ist oder wenn Sie jeder Adresse darin vertrauen, kennt der Hub die Adresse des Benutzers nicht. Er versucht es nie mit dem anderen Header.
 

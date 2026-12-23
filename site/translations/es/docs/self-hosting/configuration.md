@@ -3,7 +3,7 @@ title: "Configuración"
 description: "Defina las opciones de un Hub o un Worker, vea qué valor prevalece y elija direcciones de escucha, proxies de confianza, base de datos y límites."
 type: docs
 weight: 5
-source_blob: 615fc562a87f64c619dd71651143f54dc96d32a5
+source_blob: ebdfaef4a5c4bb3fd8e8aa4fdc4f912f0ec41645
 ---
 
 Esta guía muestra dónde se define una opción de un Hub o de un Worker, y qué valor prevalece cuando se define dos veces. Después, le ayuda a elegir las direcciones, la base de datos y los límites de un Hub. La página [Referencia de configuración](/docs/self-hosting/configuration-reference/) enumera todas las opciones.
@@ -149,6 +149,8 @@ En `solo`, puede añadir direcciones en la aplicación sin reiniciar. Consulte [
 
 Detrás de un proxy inverso, todas las conexiones llegan desde el proxy. El proxy comunica al Hub la dirección real del usuario en un encabezado. Cualquier cliente puede enviar un encabezado así, por lo que el Hub lo ignora hasta que usted indique en qué proxies confiar.
 
+Si su proxy escribe el encabezado `Forwarded` y no `X-Forwarded-For`, [seleccione ese encabezado](#how-the-hub-reads-the-headers) antes de añadir el proxy. De lo contrario, el Hub lee un `X-Forwarded-For` escrito por el cliente, y un cliente puede elegir su propia dirección.
+
 Añada la dirección del proxy en **Preferences → Administration → Network Access → Trusted reverse proxies**, o con un comando:
 
 ```bash
@@ -177,7 +179,7 @@ Los rangos de direcciones de los dos proveedores forman parte de LeapMux. LeapMu
 ### Cómo lee el Hub los encabezados {#how-the-hub-reads-the-headers}
 
 - El Hub lee solo el encabezado que selecciona `trusted_proxy_header`. El valor predeterminado es `X-Forwarded-For` junto con `X-Forwarded-Proto`, los encabezados que escribe la mayoría de los proxies.
-- Si su proxy escribe `Forwarded` en su lugar, selecciónelo en **Preferences → Administration → Network Access → Header of the trusted proxies** o con `leapmux admin settings set trusted_proxy_header forwarded`. Su proxy debe reemplazar este encabezado. De lo contrario, un cliente puede elegir su propia dirección.
+- Si su proxy escribe `Forwarded` en su lugar, selecciónelo en **Preferences → Administration → Network Access → Header of the trusted proxies** o con `leapmux admin settings set trusted_proxy_header forwarded`. Hágalo antes de añadir la dirección del proxy. Su proxy debe reemplazar este encabezado. De lo contrario, un cliente puede elegir su propia dirección.
 - El Hub lee la lista de direcciones de derecha a izquierda y toma la primera dirección que no sea de confianza.
 - Si el encabezado tiene un formato incorrecto, o si todas sus direcciones son de confianza, el Hub no conoce la dirección del usuario. Nunca prueba con el otro encabezado.
 

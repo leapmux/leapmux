@@ -3,7 +3,7 @@ title: "설정"
 description: "LeapMux Hub와 Worker의 옵션을 설정하는 방법과 우선 적용되는 값을 설명하고, 수신 주소, 신뢰하는 프록시, 데이터베이스, 한도를 고르는 방법을 안내합니다."
 type: docs
 weight: 5
-source_blob: 615fc562a87f64c619dd71651143f54dc96d32a5
+source_blob: ebdfaef4a5c4bb3fd8e8aa4fdc4f912f0ec41645
 ---
 
 이 가이드에서는 Hub나 Worker의 옵션을 어디에서 설정하는지, 그리고 같은 옵션을 두 번 설정했을 때 어떤 값이 적용되는지 설명합니다. 이어서 Hub의 주소, 데이터베이스, 한도를 고르는 방법을 안내합니다. 모든 옵션의 목록은 [설정 참조](/docs/self-hosting/configuration-reference/)에 있습니다.
@@ -149,6 +149,8 @@ listen:
 
 리버스 프록시 뒤에서는 모든 연결이 프록시에서 옵니다. 프록시는 사용자의 실제 주소를 헤더로 Hub에 알려 줍니다. 이런 헤더는 어떤 클라이언트나 보낼 수 있으므로, 어떤 프록시를 신뢰할지 지정하기 전에는 Hub가 헤더를 무시합니다.
 
+프록시가 `X-Forwarded-For`가 아니라 `Forwarded` 헤더를 보낸다면, 프록시를 추가하기 전에 [그 헤더를 선택하세요](#how-the-hub-reads-the-headers). 그렇지 않으면 Hub는 클라이언트가 직접 써서 보낸 `X-Forwarded-For`를 읽게 되고, 클라이언트는 자신의 주소를 마음대로 정할 수 있습니다.
+
 **Preferences → Administration → Network Access → Trusted reverse proxies**에서 프록시의 주소를 추가하거나, 다음 명령을 사용하세요.
 
 ```bash
@@ -177,7 +179,7 @@ leapmux admin settings set trusted_proxy_ranges '["127.0.0.1", "::1"]'
 ### Hub가 헤더를 읽는 방법 {#how-the-hub-reads-the-headers}
 
 - Hub는 `trusted_proxy_header`로 선택한 헤더만 읽습니다. 기본값은 `X-Forwarded-For`와 `X-Forwarded-Proto`이며, 대부분의 프록시가 이 두 헤더를 보냅니다.
-- 프록시가 이 두 헤더 대신 `Forwarded`를 보낸다면, **Preferences → Administration → Network Access → Header of the trusted proxies**에서 이 헤더를 선택하거나 `leapmux admin settings set trusted_proxy_header forwarded`를 실행하세요. 프록시는 클라이언트가 보낸 이 헤더를 반드시 자신의 값으로 교체해야 합니다. 그렇지 않으면 클라이언트가 자신의 주소를 마음대로 정할 수 있습니다.
+- 프록시가 이 두 헤더 대신 `Forwarded`를 보낸다면, **Preferences → Administration → Network Access → Header of the trusted proxies**에서 이 헤더를 선택하거나 `leapmux admin settings set trusted_proxy_header forwarded`를 실행하세요. 프록시의 주소를 추가하기 전에 먼저 이 설정을 바꾸세요. 프록시는 클라이언트가 보낸 이 헤더를 반드시 자신의 값으로 교체해야 합니다. 그렇지 않으면 클라이언트가 자신의 주소를 마음대로 정할 수 있습니다.
 - 주소 목록을 오른쪽에서 왼쪽으로 읽으면서, 신뢰하지 않는 첫 번째 주소를 사용합니다.
 - 헤더의 형식이 잘못되었거나 헤더에 있는 모든 주소를 신뢰하는 경우, Hub는 사용자의 주소를 알 수 없습니다. 이때도 다른 헤더를 읽는 경우는 없습니다.
 

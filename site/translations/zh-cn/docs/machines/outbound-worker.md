@@ -3,7 +3,7 @@ title: "添加无法通过 SSH 访问的机器"
 description: "在防火墙后面的机器、Windows 机器或始终开机的服务器上运行智能体：在您的 Hub 中注册该机器，并在该机器上启动 LeapMux。"
 type: docs
 weight: 5
-source_blob: c1d52c5e74be17fcff44f299e1847bb09c53ab59
+source_blob: 3448c4eb456f98429ae09064b1f22d2e04fba1d6
 ---
 
 本页介绍如何添加无法通过 `ssh` 访问的机器，例如办公室的工作站或 Windows 电脑。您需要在该机器上安装 LeapMux，随后该机器会主动连接到您的 Hub。该机器上无需开放任何端口。
@@ -71,7 +71,7 @@ leapmux daemon worker register --hub 'https://hub.example.com' --name 'gpu-box'
 
 命令随后会输出 `Approved by` 和您的用户名，以及 `Worker registered.`。如果显示的是其他用户名，则该 Worker 现在归对方所有。请在该机器上运行 `leapmux daemon worker deregister`，并且不要启动该 Worker。
 
-验证码的有效期为 10 分钟。如果 Hub 能够发送电子邮件，且您的地址已通过验证，每当有新的 Worker 注册时，它还会向您发送邮件。
+验证码的有效期为 {{< duration registration-code-ttl >}}。如果 Hub 能够发送电子邮件，且您的地址已通过验证，每当有新的 Worker 注册时，它还会向您发送邮件。
 
 ### 在机器上启动 LeapMux {#start-leapmux-on-the-machine}
 
@@ -117,7 +117,7 @@ leapmux agent open --worker name:gpu-box --provider claude --dir /home/dev/my-pr
   --worktree fix-login --message "Find out why the login test fails, and fix it."
 ```
 
-如需在不使用浏览器的情况下准备多台机器，请参阅[通过脚本注册](/docs/self-hosting/managing-workers/#register-from-a-script)。
+准备多台机器时，如果不想逐台批准，请参阅[通过脚本注册](/docs/self-hosting/managing-workers/#register-from-a-script)。
 
 ## 如果出现问题 {#if-something-goes-wrong}
 
@@ -128,8 +128,10 @@ leapmux agent open --worker name:gpu-box --provider claude --dir /home/dev/my-pr
 | 消息内容 | 原因 | 处理方法 |
 | --- | --- | --- |
 | “no machine waits with this code”（在对话框中） | 验证码输入有误，或已过期。 | 检查验证码，或再次运行命令。 |
-| “nobody approved the registration before its code expired” | 验证码的有效期为 10 分钟。 | 再次运行命令，并使用新的验证码批准注册。 |
-| “registration key invalid or already consumed” | 注册密钥仅供脚本使用，只能使用一次，有效期为 5 分钟。 | 创建新的注册密钥，并使用该密钥运行命令。 |
+| “A machine at an unknown address asked”（在对话框中） | Hub 位于反向代理之后，无法读取该机器的地址。 | 确认请求时间与您运行命令的时间一致。只有当命令由您本人运行时，才能批准注册。管理员可以修正[代理的标头](/docs/self-hosting/configuration/#how-the-hub-reads-the-headers)。 |
+| “This LeapMux Hub has no owner yet” | Hub 还没有管理员，或者在 Solo 模式下还没有设置密码。在创建管理员或设置密码之前，Hub 只在消息中列出的地址上作出响应。 | 执行消息中列出的任意一项操作，然后再次运行命令。 |
+| “nobody approved the registration before its code expired” | 验证码的有效期为 {{< duration registration-code-ttl >}}。 | 再次运行命令，并使用新的验证码批准注册。 |
+| “registration key invalid or already consumed” | 注册密钥仅供脚本使用，只能使用一次，有效期为 {{< duration registration-key-ttl >}}。 | 创建新的注册密钥，并使用该密钥运行命令。 |
 | “a pending registration for Hub … exists” | 之前向另一个 Hub 注册的尝试没有完成。 | 如需放弃该次注册，请删除消息中显示的文件，然后再次运行命令。如需完成该次注册，请使用另一个 Hub 的地址运行命令。 |
 | “this worker is already registered” | 该机器已有注册信息。 | 在该机器上启动 LeapMux，或[重新注册](/docs/self-hosting/managing-workers/#move-a-worker-to-another-hub)。 |
 | “this account already has … workers registered” | 您已达到 Hub 允许的 Worker 数量上限。 | [移除旧机器](/docs/machines/workers/#remove-a-machine)，或请管理员提高[该限制](/docs/self-hosting/configuration/#limits-for-each-user)。 |

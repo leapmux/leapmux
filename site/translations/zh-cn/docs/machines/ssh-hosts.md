@@ -3,7 +3,7 @@ title: "通过 SSH 添加机器"
 description: "在可以通过 ssh 访问的 Linux 或 Mac 机器上运行智能体和终端。LeapMux 会将自身复制到该机器，因此无需事先在机器上安装任何软件。"
 type: docs
 weight: 3
-source_blob: 3d6f0bbff6c80e1d7b5a1aa1c14a383a2b165c6f
+source_blob: aa22f85eaf15d80f1d17beb862806f385d878ee0
 ---
 
 连接可以通过 `ssh` 访问的机器，并在其上运行智能体和终端。无需事先在该机器上安装 LeapMux，因为 LeapMux 会将自身复制到该机器。
@@ -43,7 +43,7 @@ LeapMux 使用您自己电脑上的 `ssh` 命令、`~/.ssh/config` 文件和 SSH
 
 ### 连接 {#connect}
 
-点击 **Save & Connect**。LeapMux 会将其程序复制到该机器并启动。该机器随后会出现在 **Workers** 中，并带有绿点和 **SSH** 徽标。
+点击 **Save & Connect**。LeapMux 可能会先要求您[验证身份](/docs/security/authentication/#why-leapmux-asks-for-your-password-again)。然后，LeapMux 会将其程序复制到该机器并启动。该机器随后会出现在 **Workers** 中，并带有绿点和 **SSH** 徽标。
 
 ### 在该机器上打开智能体 {#open-an-agent-there}
 

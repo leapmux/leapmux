@@ -5,7 +5,7 @@ type: docs
 weight: 10
 sidebar:
   open: false
-source_blob: a2ab11541a6c07b2cd6727aa12dca42da0e046b4
+source_blob: a0a31205841ebda7516c5f203a6ea4da27534525
 ---
 
 이 페이지의 표에서 지금 겪는 증상을 찾아 옆에 적힌 대로 확인하세요. 그다음 증상을 클릭하면 해결 방법이 열립니다. 어떤 확인을 실행해도 구성은 바뀌지 않습니다.
@@ -126,6 +126,7 @@ SSH로 추가한 컴퓨터라면 두 번째와 세 번째 확인 대신, 로그�
 | [LeapMux가 첫 관리자를 만들라고 요청함](/docs/troubleshooting/auth-and-data/#leapmux-asks-me-to-create-the-first-administrator) | 새로 설치한 Hub인지 확인하세요. 새 Hub가 아니라면 빈 데이터 디렉터리로 시작된 것입니다. | 서버 |
 | [로그인 페이지에 **Sign Up** 링크가 없음](/docs/troubleshooting/auth-and-data/#i-cannot-create-an-account) | `leapmux admin settings get signup_enabled` | 관리자의 컴퓨터 |
 | [패스키를 사용할 수 없음](/docs/troubleshooting/auth-and-data/#the-passkey-option-is-missing-or-disabled) | Hub의 주소가 HTTPS를 사용하는지, 그리고 IP 주소가 아니라 호스트 이름으로 되어 있는지 확인하세요. | 앱 |
+| [브라우저에 패스키가 나타나지 않음](/docs/troubleshooting/auth-and-data/#my-browser-does-not-offer-my-passkey) | 패스키가 이 기기에 있는지, 아니면 다른 기기에 있는지 확인하세요. | 브라우저 |
 | [로그인 제공자로 로그인할 수 없거나, 제공자의 버튼이 없음](/docs/troubleshooting/auth-and-data/#a-sign-in-with-github-google-or-another-provider-fails) | `leapmux admin idp list` | 관리자의 컴퓨터 |
 | [명령이나 앱에서 `permission_denied` 오류가 발생함](/docs/troubleshooting/auth-and-data/#an-app-or-a-command-has-no-permission) | `leapmux auth status` | 명령을 실행하는 컴퓨터 |
 | [앱에서 `invalid_grant` 오류가 발생함](/docs/troubleshooting/auth-and-data/#an-app-lost-its-access-invalid_grant) | `leapmux auth credentials` | 로그인한 컴퓨터 중 하나 |

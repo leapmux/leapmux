@@ -3,7 +3,7 @@ title: "术语表"
 description: "从 agent 到 worktree，说明 LeapMux 及其文档中各个术语的含义。每个条目都有简短的定义，并链接到详细说明该术语的页面。"
 type: docs
 weight: 6
-source_blob: e1c5ba97ebfab649a3575e3bf5c59cb38a317999
+source_blob: 77f9ed231bc83ac904b4d28508e979b18006b475
 ---
 
 本页定义 LeapMux 及其文档中使用的术语。每个条目都链接到包含详细信息的页面。
@@ -202,7 +202,7 @@ LeapMux 的命令行。您在应用中执行的操作，都可以用它在 shell
 
 ### Registration key（注册密钥） {#registration-key}
 
-使一台机器无需在浏览器中批准即可加入 Hub 的密钥。它供脚本使用。它只能使用一次，有效期为 5 分钟。请参阅[通过脚本注册](/docs/self-hosting/managing-workers/#register-from-a-script)。
+使一台机器无需在浏览器中批准即可加入 Hub 的密钥。它供脚本使用。它只能使用一次，有效期为 {{< duration registration-key-ttl >}}。请参阅[通过脚本注册](/docs/self-hosting/managing-workers/#register-from-a-script)。
 
 ## S {#s}
 

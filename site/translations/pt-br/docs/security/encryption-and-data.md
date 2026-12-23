@@ -3,7 +3,7 @@ title: "Criptografia e dados"
 description: "Quais dados o LeapMux armazena no Hub, em um Worker e no navegador, o que ele criptografa, como proteger o arquivo de chaves e como rotacionar as chaves."
 type: docs
 weight: 4
-source_blob: d0b64a2cb7a3a2b302358e2a74bea0b4f4764523
+source_blob: 49cf316ea479f411fe17f4a1c07f513b6dd3bd0f
 ---
 
 Esta página lista os dados que o LeapMux armazena em disco, informa como cada parte é protegida e mostra como trocar as chaves de um Hub. Para os dados em trânsito pelo Hub, consulte [Modelo de confiança](/docs/security/trust-model/).
@@ -69,12 +69,27 @@ O seu navegador e o LeapMux Desktop mantêm dados para que o aplicativo abra rap
 
 | Dados | Por quanto tempo são mantidos sem uso |
 | --- | --- |
-| Mensagens e código que você visualizou | 7 dias ou até você fazer logout |
+| Mensagens e código que você visualizou | 7 dias, ou até que a sua sessão termine ou outra conta faça login |
 | Mensagens que você escreveu, mas não enviou | 7 dias |
-| Títulos das abas, abas fechadas, nomes dos Workers, pastas que você abriu e números de uso | 30 dias |
+| Títulos das abas, abas fechadas, rascunhos de novas abas, nomes dos Workers, pastas que você abriu e números de uso | 30 dias |
 | As chaves dos seus Workers e as configurações deste navegador | 1 ano |
 
-Fazer logout exclui somente as mensagens e o código que você visualizou. O LeapMux exclui as outras entradas depois que o prazo delas expira, mas somente quando você abre o LeapMux. Portanto, em um navegador que você nunca mais abre, elas permanecem por mais tempo. Antes de entregar um computador compartilhado a outra pessoa, limpe os dados do site do Hub no navegador. No caso do LeapMux Desktop, exclua as pastas da janela dele, que a seção [Remover](/docs/getting-started/installation/#remove) lista.
+Quando a sua sessão termina ou outra conta faz login, o LeapMux exclui as mensagens e o código que você visualizou. As outras entradas permanecem até o fim do prazo delas. O LeapMux pode excluir dados somente enquanto está aberto. Portanto, em um navegador em que você nunca mais abre o LeapMux, tudo permanece por mais tempo.
+
+### Excluir os dados ao fazer logout {#delete-the-data-when-you-log-out}
+
+Quando você escolhe **Log Out…**, o LeapMux pergunta o que deve acontecer com os dados que permanecem. Antes de deixar um computador compartilhado, marque **Also delete this data from this browser**. No LeapMux Desktop, a caixa de seleção é **Also delete this data from this app**.
+
+- **O que o LeapMux exclui:** todas as entradas da sua conta na tabela, exceto as da última linha. Não é possível recuperar uma mensagem não enviada.
+- **O que permanece:** as chaves dos seus Workers, porque elas protegem a sua próxima conexão, e as configurações deste navegador. Se você fixou ou desafixou um checkout e o Hub ainda não confirmou essa alteração, ela também permanece. Os dados de outras contas e de outros Hubs não mudam.
+- **As suas outras abas do navegador:** Todas as outras abas deste navegador com a mesma conta também fazem logout e excluem os dados delas.
+- **Se a exclusão falhar:** O LeapMux faz logout da sua conta mesmo assim, e uma mensagem informa que os dados continuam armazenados.
+
+Com **Don't ask again**, o LeapMux aplica a sua escolha a todos os logouts posteriores neste dispositivo. Para mudá-la, abra **Preferences → Advanced → When you log out**.
+
+O LeapMux pergunta somente quando você opta por fazer logout. Quando uma sessão expira ou quando você a encerra a partir de outro dispositivo, o LeapMux exclui somente as mensagens e o código que você visualizou.
+
+Para excluir também as chaves e as configurações, limpe os dados do site do Hub no navegador. No caso do LeapMux Desktop, exclua as pastas da janela dele, que a seção [Remover](/docs/getting-started/installation/#remove) lista.
 
 ## O arquivo de chaves do Hub {#the-key-file-of-the-hub}
 

@@ -3,7 +3,7 @@ title: "Workerを管理する"
 description: "スクリプトからのLeapMux Workerの登録、ファイルの保護、Workerの移動または削除、SSH接続の制御、管理者によるすべてのWorkerの一覧表示について説明します。"
 type: docs
 weight: 7
-source_blob: 7e1ae8673b4f1453547ef88712f722ced32f69ba
+source_blob: 12c2033342d92483b1d4afa184905679553f7ab0
 ---
 
 このページは、Hubを運用する人や、スクリプトでマシンを準備する人を対象としています。スクリプトからマシンを登録する方法、Workerが保持するファイル、Workerを移動または削除する方法、管理者が確認できる内容を説明します。
@@ -30,7 +30,7 @@ ssh -t build-box leapmux daemon worker start --startup=boot --yes
 ```
 
 - **最初のコマンド:** しばらく本人確認をしていない場合は、ブラウザーでの本人確認を求めます。自分が立ち会わずにスクリプトを実行する場合は、先に`leapmux worker key create`を一度実行し、本人確認を済ませてください。1回の本人確認は{{< duration elevation-window >}}有効です。それより後にスクリプトを実行する場合は、もう一度本人確認が必要です。[権限の昇格](/docs/security/authentication/#why-leapmux-asks-for-your-password-again)を参照してください。
-- **キー:** 1回だけ使用でき、有効期間は5分間です。`--registration-key-stdin`は標準入力からキーを読み取るため、キーがプロセスの一覧やシェルの履歴に残ることはありません。キー自体を値として受け取るフラグはありません。
+- **キー:** 1回だけ使用でき、有効期間は{{< duration registration-key-ttl >}}間です。`--registration-key-stdin`は標準入力からキーを読み取るため、キーがプロセスの一覧やシェルの履歴に残ることはありません。キー自体を値として受け取るフラグはありません。
 - **最後のコマンド:** サービスをインストールして起動します。`--yes`は、サービスのインストールを承認します。このフラグを指定しても、macOSとLinuxでは`sudo`がパスワードを求める場合があります。`ssh -t`を使うと、パスワードを入力できます。
 - **`ssh`がマシン上の`leapmux`を見つけられない場合:** プログラムの絶対パスを指定してください。
 
@@ -118,7 +118,14 @@ leapmux daemon worker start --accept-worker-calls=false
 
 Workerの設定ファイルに`accept_worker_calls: false`を追加することもできます。[`solo`のWorker](/docs/self-hosting/configuration-reference/#the-worker-of-solo-and-dev)の場合は、`solo.yaml`に追加してください。
 
-これにより、このWorkerは、ほかのWorkerにあるエージェントやターミナルから送られるコマンドを、トンネルも含めてすべて拒否します。アプリと、LeapMuxの外で実行する`leapmux`コマンドでは、引き続きこのWorkerを使えます。このWorkerのエージェントも、引き続きほかのWorkerを使えます。それも防ぐには、ほかのWorkerでこのオプションをオフにしてください。
+リモートのHubを使っている間に[LeapMux Desktopがユーザーのコンピューターで実行するWorker](/docs/preferences/settings/#run-agents-on-this-computer-while-you-use-a-remote-hub)の場合は、**Preferences → Desktop → Let agents on your other machines use this computer**をオフにしてください。LeapMuxはこの変更を再起動せずに適用するため、そのコンピューターのエージェントは動作し続けます。オフにすると、LeapMuxは、ほかのWorkerが開いているトンネルと接続をすぐに終了します。
+
+このオプションがオフの場合、Workerは、ほかのWorkerにあるエージェントやターミナルからのコマンドとトンネルをすべて拒否します。また、ほかのWorkerのブラウザータブが[このWorkerのネットワークを使う](/docs/workspace/browser/#use-the-network-of-another-machine)ことも拒否します。ユーザーが自分で開いたタブも例外ではありません。このオプションでは、次のことは防げません。
+
+- **ユーザー自身による使用:** アプリと、LeapMuxの外で実行する`leapmux`コマンドでは、引き続きこのWorkerを使えます。
+- **ユーザー自身のサインインを使うプログラム:** このWorkerは、こうしたプログラムをユーザー本人と区別できません。そのため、このWorkerにアクセスさせてはならないエージェントがあるマシンでは、`leapmux auth login`を実行しないでください。
+- **タブを閉じる操作:** タブを閉じるのはHubです。そのため、ほかのWorkerにあるエージェントやターミナルは、引き続きこのWorkerのタブを閉じられます。閉じると、そのタブのエージェントまたはシェルは終了します。
+- **逆方向のアクセス:** このWorkerのエージェントは、引き続きほかのWorkerを使えます。それも防ぐには、ほかのWorkerでこのオプションをオフにしてください。
 
 LeapMuxがSSHで起動したWorkerには、このオプションはありません。
 

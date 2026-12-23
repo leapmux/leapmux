@@ -5,7 +5,7 @@ type: docs
 weight: 10
 sidebar:
   open: false
-source_blob: a2ab11541a6c07b2cd6727aa12dca42da0e046b4
+source_blob: a0a31205841ebda7516c5f203a6ea4da27534525
 ---
 
 Repérez dans l’un des tableaux ce que vous voyez à l’écran, puis effectuez la vérification indiquée à côté. Cliquez ensuite sur le symptôme pour ouvrir sa solution. Aucune vérification ne modifie votre installation.
@@ -126,6 +126,7 @@ La page [Résoudre les problèmes d’authentification et de données](/docs/tro
 | [LeapMux vous demande de créer le premier administrateur](/docs/troubleshooting/auth-and-data/#leapmux-asks-me-to-create-the-first-administrator) | Le Hub est-il nouveau ? Si ce n’est pas le cas, il a démarré avec un répertoire de données vide. | Le serveur |
 | [La page d’authentification ne comporte pas de lien **Sign Up**](/docs/troubleshooting/auth-and-data/#i-cannot-create-an-account) | `leapmux admin settings get signup_enabled` | L’ordinateur d’un administrateur |
 | [Vous ne pouvez pas utiliser de clé d’accès](/docs/troubleshooting/auth-and-data/#the-passkey-option-is-missing-or-disabled) | L’adresse du Hub utilise-t-elle HTTPS, et comporte-t-elle un nom au lieu d’une adresse IP ? | L’application |
+| [Votre navigateur ne propose pas votre clé d’accès](/docs/troubleshooting/auth-and-data/#my-browser-does-not-offer-my-passkey) | La clé d’accès se trouve-t-elle sur cet appareil ou sur un autre ? | Le navigateur |
 | [L’authentification auprès d’un fournisseur d’identité échoue, ou son bouton est absent](/docs/troubleshooting/auth-and-data/#a-sign-in-with-github-google-or-another-provider-fails) | `leapmux admin idp list` | L’ordinateur d’un administrateur |
 | [Une commande ou une application signale `permission_denied`](/docs/troubleshooting/auth-and-data/#an-app-or-a-command-has-no-permission) | `leapmux auth status` | L’ordinateur qui exécute la commande |
 | [Une application signale `invalid_grant`](/docs/troubleshooting/auth-and-data/#an-app-lost-its-access-invalid_grant) | `leapmux auth credentials` | Tout ordinateur connecté à votre compte |

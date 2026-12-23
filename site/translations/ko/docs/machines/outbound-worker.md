@@ -3,7 +3,7 @@ title: "SSH로 접속할 수 없는 컴퓨터 추가하기"
 description: "방화벽 뒤의 컴퓨터, Windows 컴퓨터, 항상 켜져 있는 서버에서 에이전트를 실행하기 위해, 컴퓨터를 Hub에 등록하고 그곳에서 LeapMux를 시작하는 방법을 설명합니다."
 type: docs
 weight: 5
-source_blob: c1d52c5e74be17fcff44f299e1847bb09c53ab59
+source_blob: 3448c4eb456f98429ae09064b1f22d2e04fba1d6
 ---
 
 사무실의 워크스테이션이나 Windows 컴퓨터처럼 `ssh`로 접속할 수 없는 컴퓨터를 추가하는 방법입니다. 그 컴퓨터에 LeapMux를 설치하면 컴퓨터가 스스로 Hub에 연결합니다. 그 컴퓨터에 포트를 열 필요가 없습니다.
@@ -71,7 +71,7 @@ Solo 모드에서는 `--hub` 뒤의 주소를 확인하세요. 주소에 `127.0.
 
 승인하면 명령이 `Approved by`와 내 사용자 이름을 출력하고, 이어서 `Worker registered.`를 출력합니다. 다른 사용자 이름이 표시되면 이제 그 사람이 Worker의 소유자입니다. 새 컴퓨터에서 `leapmux daemon worker deregister`를 실행하고, Worker를 시작하지 마세요.
 
-코드는 10분 동안 유효합니다. Hub가 이메일을 보낼 수 있고 사용자의 이메일 주소가 인증된 상태라면, 새 Worker가 등록될 때마다 이메일로도 알려 줍니다.
+코드는 {{< duration registration-code-ttl >}} 동안 유효합니다. Hub가 이메일을 보낼 수 있고 사용자의 이메일 주소가 인증된 상태라면, 새 Worker가 등록될 때마다 이메일로도 알려 줍니다.
 
 ### 컴퓨터에서 LeapMux 시작하기 {#start-leapmux-on-the-machine}
 
@@ -117,7 +117,7 @@ leapmux agent open --worker name:gpu-box --provider claude --dir /home/dev/my-pr
   --worktree fix-login --message "Find out why the login test fails, and fix it."
 ```
 
-브라우저 없이 여러 컴퓨터를 준비하려면 [스크립트로 등록하기](/docs/self-hosting/managing-workers/#register-from-a-script)를 참고하세요.
+컴퓨터마다 승인하는 과정 없이 여러 대를 준비하려면 [스크립트로 등록하기](/docs/self-hosting/managing-workers/#register-from-a-script)를 참고하세요.
 
 ## 문제가 생기면 {#if-something-goes-wrong}
 
@@ -128,8 +128,10 @@ leapmux agent open --worker name:gpu-box --provider claude --dir /home/dev/my-pr
 | 메시지 | 원인 | 조치 |
 | --- | --- | --- |
 | "no machine waits with this code"(대화 상자에 표시) | 코드에 오타가 있거나, 코드가 만료되었습니다. | 코드를 확인하거나 명령을 다시 실행하세요. |
-| "nobody approved the registration before its code expired" | 코드는 10분 동안만 유효합니다. | 명령을 다시 실행하고 새 코드를 승인하세요. |
-| "registration key invalid or already consumed" | 등록 키는 스크립트에서만 쓰는 키로, 한 번만 쓸 수 있고 5분 동안 유효합니다. | 새 키를 만들고 그 키로 명령을 실행하세요. |
+| "A machine at an unknown address asked"(대화 상자에 표시) | Hub가 리버스 프록시 뒤에 있어서 컴퓨터의 주소를 확인하지 못합니다. | 요청 시각이 명령을 실행한 시각과 맞는지 확인하고, 직접 실행한 명령만 승인하세요. [프록시의 헤더 설정](/docs/self-hosting/configuration/#how-the-hub-reads-the-headers)은 관리자가 바로잡을 수 있습니다. |
+| "This LeapMux Hub has no owner yet" | Hub에 아직 관리자가 없거나, Solo 모드에서 비밀번호를 아직 설정하지 않았습니다. 관리자를 만들거나 비밀번호를 설정할 때까지 Hub는 메시지에 나온 주소에서만 응답합니다. | 메시지에 나온 방법 중 하나를 따른 다음 명령을 다시 실행하세요. |
+| "nobody approved the registration before its code expired" | 코드는 {{< duration registration-code-ttl >}} 동안만 유효합니다. | 명령을 다시 실행하고 새 코드를 승인하세요. |
+| "registration key invalid or already consumed" | 등록 키는 스크립트에서만 쓰는 키로, 한 번만 쓸 수 있고 {{< duration registration-key-ttl >}} 동안 유효합니다. | 새 키를 만들고 그 키로 명령을 실행하세요. |
 | "a pending registration for Hub … exists" | 이전에 다른 Hub에 등록하려던 시도가 끝나지 않았습니다. | 그 등록을 취소하려면 메시지에 나온 파일을 삭제하고 명령을 다시 실행하세요. 마무리하려면 그 Hub의 주소로 명령을 실행하세요. |
 | "this worker is already registered" | 컴퓨터가 이미 등록되어 있습니다. | 그 컴퓨터에서 LeapMux를 시작하거나 [다시 등록하세요](/docs/self-hosting/managing-workers/#move-a-worker-to-another-hub). |
 | "this account already has … workers registered" | Hub의 한도에 도달했습니다. | [오래된 컴퓨터를 제거](/docs/machines/workers/#remove-a-machine)하거나 관리자에게 [한도](/docs/self-hosting/configuration/#limits-for-each-user)를 올려 달라고 요청하세요. |

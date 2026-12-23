@@ -3,7 +3,7 @@ title: "Proxy inverso"
 description: "Dé a su Hub de LeapMux una dirección HTTPS con Caddy, nginx, Traefik, HAProxy o Apache: archivos probados, ajustes del Hub y comprobaciones."
 type: docs
 weight: 6
-source_blob: d4f3b0af6f74dd4ca8804d3452fdca2ec8a4b301
+source_blob: 56609361bec54441496fe0d9041f360f2ce87078
 ---
 
 El Hub no ofrece HTTPS por sí mismo. Coloque un proxy inverso delante de él, y los usuarios y los Workers se conectarán a `https://hub.example.com`. Esta página contiene archivos de configuración probados para cinco proxies.
@@ -128,7 +128,7 @@ leapmux admin settings set secure_cookies true
 leapmux admin settings set trusted_proxy_ranges '["127.0.0.1", "::1"]'
 ```
 
-Los archivos de esta página escriben `X-Forwarded-For`, que el Hub lee de forma predeterminada. Para un proxy que escribe `Forwarded`, consulte [Cómo lee el Hub los encabezados](/docs/self-hosting/configuration/#how-the-hub-reads-the-headers).
+Los archivos de esta página escriben `X-Forwarded-For`, que el Hub lee de forma predeterminada. Si su proxy escribe `Forwarded`, seleccione ese encabezado antes de añadir los proxies de confianza. Consulte [Cómo lee el Hub los encabezados](/docs/self-hosting/configuration/#how-the-hub-reads-the-headers).
 
 ### Comprobar HTTPS y HTTP/2 {#verify-https-and-http2}
 

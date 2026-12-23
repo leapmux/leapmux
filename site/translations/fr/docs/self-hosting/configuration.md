@@ -3,7 +3,7 @@ title: "Configuration"
 description: "Définissez les options d’un Hub ou d’un Worker LeapMux : priorité des valeurs, adresses d’écoute, proxys de confiance, base de données et limites."
 type: docs
 weight: 5
-source_blob: 615fc562a87f64c619dd71651143f54dc96d32a5
+source_blob: ebdfaef4a5c4bb3fd8e8aa4fdc4f912f0ec41645
 ---
 
 Ce guide indique où définir une option d’un Hub ou d’un Worker, et quelle valeur l’emporte lorsque vous la définissez à deux endroits. Il vous aide ensuite à choisir les adresses, la base de données et les limites d’un Hub. La page [Référence de configuration](/docs/self-hosting/configuration-reference/) répertorie toutes les options.
@@ -149,6 +149,8 @@ En mode `solo`, vous pouvez ajouter des adresses dans l’application sans redé
 
 Derrière un proxy inverse, toutes les connexions proviennent du proxy. Celui-ci indique au Hub l’adresse réelle de l’utilisateur dans un en-tête. N’importe quel client peut envoyer un tel en-tête : le Hub l’ignore donc tant que vous n’avez pas indiqué les proxys auxquels il doit faire confiance.
 
+Si votre proxy définit l’en-tête `Forwarded` au lieu de `X-Forwarded-For`, [sélectionnez cet en-tête](#how-the-hub-reads-the-headers) avant d’ajouter le proxy. Sinon, le Hub lit un en-tête `X-Forwarded-For` que le client a défini, et un client peut choisir sa propre adresse.
+
 Ajoutez l’adresse du proxy dans **Preferences → Administration → Network Access → Trusted reverse proxies**, ou au moyen d’une commande :
 
 ```bash
@@ -177,7 +179,7 @@ Les plages d’adresses des deux fournisseurs font partie de LeapMux. LeapMux n�
 ### Comment le Hub lit les en-têtes {#how-the-hub-reads-the-headers}
 
 - Le Hub ne lit que l’en-tête que `trusted_proxy_header` sélectionne. Par défaut, il lit `X-Forwarded-For` et `X-Forwarded-Proto`, que la plupart des proxys définissent.
-- Si votre proxy définit plutôt `Forwarded`, sélectionnez cet en-tête dans **Preferences → Administration → Network Access → Header of the trusted proxies**, ou avec `leapmux admin settings set trusted_proxy_header forwarded`. Votre proxy doit remplacer cet en-tête. Sinon, un client peut choisir sa propre adresse.
+- Si votre proxy définit plutôt `Forwarded`, sélectionnez cet en-tête dans **Preferences → Administration → Network Access → Header of the trusted proxies**, ou avec `leapmux admin settings set trusted_proxy_header forwarded`. Faites-le avant d’ajouter l’adresse du proxy. Votre proxy doit remplacer cet en-tête. Sinon, un client peut choisir sa propre adresse.
 - Le Hub lit la liste des adresses de droite à gauche, et retient la première adresse à laquelle vous ne faites pas confiance.
 - Si l’en-tête est mal formé, ou si vous faites confiance à toutes les adresses qu’il contient, le Hub ne connaît pas l’adresse de l’utilisateur. Il n’essaie jamais l’autre en-tête.
 

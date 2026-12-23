@@ -3,7 +3,7 @@ title: "Cifrado y datos"
 description: "Qué datos almacena LeapMux en el Hub, en un Worker y en el navegador, cuáles cifra, cómo proteger el archivo de claves y cómo rotar las claves."
 type: docs
 weight: 4
-source_blob: d0b64a2cb7a3a2b302358e2a74bea0b4f4764523
+source_blob: 49cf316ea479f411fe17f4a1c07f513b6dd3bd0f
 ---
 
 Esta página enumera los datos que LeapMux almacena en disco, indica cómo se protege cada parte y muestra cómo cambiar las claves de un Hub. Para los datos en tránsito por el Hub, consulte [Modelo de confianza](/docs/security/trust-model/).
@@ -69,12 +69,27 @@ Su navegador web y LeapMux Desktop conservan datos para que la aplicación se ab
 
 | Datos | Cuánto tiempo se conservan sin uso |
 | --- | --- |
-| Los mensajes y el código que ha visto | 7 días, o hasta que cierre la sesión |
+| Los mensajes y el código que ha visto | 7 días, o hasta que termine su sesión u otra cuenta inicie sesión |
 | Los mensajes que escribió pero no envió | 7 días |
-| Títulos de pestañas, pestañas cerradas, nombres de Workers, carpetas que abrió y cifras de uso | 30 días |
+| Títulos de pestañas, pestañas cerradas, borradores de pestañas nuevas, nombres de Workers, carpetas que abrió y cifras de uso | 30 días |
 | Las claves de sus Workers y los ajustes de este navegador | 1 año |
 
-Al cerrar la sesión, se eliminan solo los mensajes y el código que ha visto. LeapMux elimina las demás entradas una vez transcurrido su plazo, pero solo cuando usted abre LeapMux. Por lo tanto, en un navegador que nunca vuelve a abrir, esas entradas permanecen más tiempo. Antes de entregar un equipo compartido a otra persona, borre en el navegador los datos del sitio del Hub. En el caso de LeapMux Desktop, elimine las carpetas de su ventana, que se enumeran en [Desinstalar](/docs/getting-started/installation/#remove).
+Cuando termina su sesión u otra cuenta inicia sesión, LeapMux elimina los mensajes y el código que ha visto. Las demás entradas se conservan hasta que transcurra su plazo. LeapMux puede eliminar datos solo mientras está abierto. Por lo tanto, en un navegador en el que nunca vuelva a abrir LeapMux, todo permanece más tiempo.
+
+### Eliminar los datos al cerrar sesión {#delete-the-data-when-you-log-out}
+
+Cuando usted selecciona **Log Out…**, LeapMux le pregunta qué hacer con los datos que se conservan. Marque **Also delete this data from this browser** antes de dejar un equipo compartido. En LeapMux Desktop, la casilla es **Also delete this data from this app**.
+
+- **Qué elimina LeapMux:** todas las entradas de su cuenta que figuran en la tabla, excepto la última fila. No puede recuperar un mensaje no enviado.
+- **Qué se conserva:** las claves de sus Workers, porque protegen su próxima conexión, y los ajustes de este navegador. Si ancló o desancló un checkout y el Hub todavía no ha confirmado esa acción, el cambio también se conserva. Los datos de otras cuentas y de otros Hubs no cambian.
+- **Sus otras pestañas del navegador:** en todas las demás pestañas de este navegador con la misma cuenta, también se cierra la sesión y se eliminan los datos.
+- **Si falla la eliminación:** LeapMux cierra la sesión de todos modos, y un mensaje indica que los datos siguen ahí.
+
+Con **Don't ask again**, LeapMux aplica su elección a todos los cierres de sesión posteriores en este dispositivo. Para cambiarla, abra **Preferences → Advanced → When you log out**.
+
+LeapMux pregunta solo cuando usted decide cerrar la sesión. Cuando una sesión caduca, o cuando usted la termina desde otro dispositivo, se eliminan solo los mensajes y el código que ha visto.
+
+Para eliminar también las claves y los ajustes, borre en el navegador los datos del sitio del Hub. En el caso de LeapMux Desktop, elimine las carpetas de su ventana, que se enumeran en [Desinstalar](/docs/getting-started/installation/#remove).
 
 ## El archivo de claves del Hub {#the-key-file-of-the-hub}
 

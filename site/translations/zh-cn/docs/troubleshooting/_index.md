@@ -5,7 +5,7 @@ type: docs
 weight: 10
 sidebar:
   open: false
-source_blob: a2ab11541a6c07b2cd6727aa12dca42da0e046b4
+source_blob: a0a31205841ebda7516c5f203a6ea4da27534525
 ---
 
 在下面的表格中找到您看到的现象，并执行旁边列出的检查。然后点击该现象，打开对应的解决方法。这些检查都不会更改您的部署。
@@ -126,6 +126,7 @@ LeapMux 由三个部分组成，它们可以分别在三台不同的电脑上运
 | [LeapMux 要求创建首个管理员](/docs/troubleshooting/auth-and-data/#leapmux-asks-me-to-create-the-first-administrator) | 这是新的 Hub 吗？如果不是，则说明 Hub 启动时使用了空的数据目录。 | 服务器 |
 | [登录页面没有 **Sign Up** 链接](/docs/troubleshooting/auth-and-data/#i-cannot-create-an-account) | `leapmux admin settings get signup_enabled` | 管理员的电脑 |
 | [无法使用通行密钥](/docs/troubleshooting/auth-and-data/#the-passkey-option-is-missing-or-disabled) | Hub 的地址是否使用 HTTPS，并且使用主机名而不是 IP 地址？ | 应用 |
+| [浏览器没有显示您的通行密钥](/docs/troubleshooting/auth-and-data/#my-browser-does-not-offer-my-passkey) | 通行密钥是在这台设备上，还是在另一台设备上？ | 浏览器 |
 | [通过登录提供方登录失败，或者缺少其按钮](/docs/troubleshooting/auth-and-data/#a-sign-in-with-github-google-or-another-provider-fails) | `leapmux admin idp list` | 管理员的电脑 |
 | [命令或应用报告 `permission_denied`](/docs/troubleshooting/auth-and-data/#an-app-or-a-command-has-no-permission) | `leapmux auth status` | 运行该命令的电脑 |
 | [应用报告 `invalid_grant`](/docs/troubleshooting/auth-and-data/#an-app-lost-its-access-invalid_grant) | `leapmux auth credentials` | 任意一台已登录的电脑 |

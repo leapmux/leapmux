@@ -3,7 +3,7 @@ title: "Anmeldung und erhöhte Berechtigung"
 description: "Wer sich an einem LeapMux-Hub anmelden kann, warum er erneut nach Ihrem Passwort fragt, welche Zugangsdaten in Ihrem Namen handeln und wie lange sie gelten."
 type: docs
 weight: 2
-source_blob: ed0d13f0c2c9b78f5f7a4da2c714688e8867c295
+source_blob: ce5344b0bbc3ae739ffee8ee7ce032637bff592f
 ---
 
 Diese Seite beantwortet drei Fragen: Wer kann sich anmelden? Warum fragt LeapMux manchmal erneut nach Ihrem Passwort? Und was kann in Ihrem Namen handeln, und wie lange?
@@ -42,7 +42,7 @@ Ein Nachweis gilt **{{< duration elevation-window >}}** lang. Jede sicherheitsre
 - Ein Passwort ändern oder festlegen, die E-Mail-Adresse ändern und die Verknüpfung mit einem Anmeldeanbieter aufheben
 - Einen Passkey hinzufügen, umbenennen und entfernen
 - Einer App erlauben, Ihr Konto zu verwenden
-- Einen Worker registrieren: seinen Code genehmigen oder einen Registrierungsschlüssel erstellen
+- Einen Worker registrieren: seinen Code genehmigen, einen Registrierungsschlüssel erstellen, einen SSH-Rechner zum ersten Mal verbinden oder **Run local Worker on this device** einschalten
 - Eine App registrieren, sie bearbeiten, für sie bürgen und ändern, ob sie eine erhöhte Berechtigung anfordern kann
 - Die Verwaltung des Hubs, auch der reine Lesezugriff darauf
 
@@ -93,8 +93,8 @@ Einige Secrets gelten nur kurze Zeit:
 
 - **Der Autorisierungscode** einer App gilt {{< duration authorization-code-ttl >}} lang.
 - **Ein Gerätecode** gilt {{< duration device-code-ttl >}} lang.
-- **Der Code eines neuen Workers** gilt zehn Minuten lang. Er gewährt keinen Zugriff, bevor Sie ihn genehmigen.
-- **Der Registrierungsschlüssel** eines Workers gilt fünf Minuten lang.
+- **Der Code eines neuen Workers** gilt {{< duration registration-code-ttl >}} lang. Er gewährt keinen Zugriff, bevor Sie ihn genehmigen.
+- **Der Registrierungsschlüssel** eines Workers gilt {{< duration registration-key-ttl >}} lang.
 
 ### Was eine App nie tun kann {#what-an-app-can-never-do}
 
@@ -114,8 +114,9 @@ Wenn der Hub E-Mails senden kann und Ihre Adresse bestätigt ist, schreibt er Ih
 
 ## Schutz vor Rateversuchen {#protection-against-guessing}
 
-- **Ratenlimits:** Der Hub begrenzt falsche Passwörter, fehlgeschlagene Captchas, fehlgeschlagene Identitätsnachweise, Änderungen der E-Mail-Adresse, falsche Codes neuer Worker und Anfragen ohne Anmeldung. Einige Limits gelten pro IP-Adresse. Legen Sie hinter einem Reverse-Proxy `trusted_proxy_ranges` fest. Andernfalls sieht der Hub für alle Benutzer dieselbe Adresse, und die falschen Passwörter einer einzigen Person können alle aussperren.
-- **Benutzernamen und E-Mail-Adressen:** Eine Anmeldung dauert bei einem Benutzernamen, den es nicht gibt, genauso lange wie bei einem vorhandenen. Wenn der Hub E-Mails senden kann, führt eine Registrierung mit einer Adresse, die bereits zu einem Konto gehört, zur selben Antwort wie eine mit einer neuen Adresse, und der Hub schreibt dem Inhaber der Adresse eine E-Mail. Ob ein Benutzername vergeben ist, zeigt die Registrierung weiterhin an.
+- **Ratenlimits:** Der Hub begrenzt falsche Passwörter, von reCAPTCHA v3 oder Turnstile abgelehnte Captchas, fehlgeschlagene Identitätsnachweise, Änderungen der E-Mail-Adresse, falsche Codes neuer Worker und Anfragen ohne Anmeldung. Einige Limits gelten pro IP-Adresse. Bei IPv6 zählt ein Limit jedes /64-Netzwerk als eine Adresse. Legen Sie hinter einem Reverse-Proxy `trusted_proxy_ranges` fest. Andernfalls sieht der Hub für alle Benutzer dieselbe Adresse, und die falschen Passwörter einer einzigen Person können alle aussperren.
+- **Benutzernamen und E-Mail-Adressen:** Eine abgelehnte Anmeldung dauert bei einem Benutzernamen, den es nicht gibt, genauso lange wie bei einem vorhandenen. Wenn der Hub E-Mails senden kann, führt eine Registrierung mit einer Adresse, die bereits zu einem Konto gehört, zur selben Antwort wie eine mit einer neuen Adresse, und der Hub schreibt dem Inhaber der Adresse eine E-Mail. Ob ein Benutzername vergeben ist, zeigt die Registrierung weiterhin an.
+- **Passkeys:** Eine Anmeldung mit einem Passkey fragt nicht nach einem Benutzernamen. Eine fremde Person kann damit also nicht herausfinden, welche Konten einen Passkey haben. Der Hub lehnt einen unbekannten Passkey, einen entfernten Passkey und den Passkey eines gelöschten Kontos mit derselben Meldung ab. Der Grund steht im Log des Hubs.
 - **Captcha:** Ein Captcha schützt die Anmeldung, die Registrierung und die Kontowiederherstellung. Das eingebaute Captcha benötigt HTTPS. Setzen Sie `public_url` daher auf die HTTPS-Adresse. Andernfalls akzeptiert der Hub eine Anmeldung ohne Captcha und schreibt eine Warnung in sein Log.
 
 Die Werte und die genauen Regeln finden Sie in der [Konfigurationsreferenz](/docs/self-hosting/configuration-reference/#rate-limits).

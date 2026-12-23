@@ -3,7 +3,7 @@ title: "Ejecutar comandos en otra máquina"
 description: "Ejecute un programa en otra máquina y obtenga su salida y su código de salida, copie archivos en ambos sentidos y use una máquina accesible solo por SSH."
 type: docs
 weight: 4
-source_blob: 7cefaf68f49eb4918fb84ace088f17611a16ea9a
+source_blob: 28696a6fc78fa525952bae2e3ff9bd9c487f8e2e
 ---
 
 Puede ejecutar un programa en cada una de sus máquinas desde un solo shell. Los comandos de esta página no necesitan ningún puerto abierto ni un inicio de sesión en la otra máquina, porque usan la misma conexión cifrada que la aplicación. Una máquina que ejecuta agentes por usted se llama Worker.
@@ -85,6 +85,7 @@ La primera vez, LeapMux copia su propio programa en la máquina. La página [Añ
 - Un comando que acepta `--worker` también acepta `--worker ssh:gpu-box`.
 - Para usar la máquina en cada comando, defina `LEAPMUX_SSH=gpu-box` o ejecute `leapmux context use --ssh gpu-box`. Si el comando incluye `--worker`, esta opción tiene prioridad.
 - En un script, SSH no puede preguntarle por una clave de host desconocida. Compruebe la clave y guárdela una vez: `leapmux ssh trust gpu-box`. Con `--yes`, el comando no pregunta.
+- Si su Hub requiere iniciar sesión, es posible que LeapMux le pida que [demuestre su identidad](/docs/security/authentication/#why-leapmux-asks-for-your-password-again) en la primera conexión de una máquina. Un script no puede hacerlo por usted, así que conecte la máquina una vez antes de ejecutar el script.
 
 ### Dónde se inicia la conexión SSH {#where-the-ssh-connection-starts}
 

@@ -3,7 +3,7 @@ title: "Compte et applications connectées"
 description: "Connectez-vous à LeapMux, ajoutez une clé d’accès, changez de mot de passe ou d’adresse e-mail, récupérez un compte et contrôlez l’accès des applications."
 type: docs
 weight: 3
-source_blob: fd009a060a3b029e8b563df3e268c1e17d417169
+source_blob: d651b77842bc359c9bd80cabcec3f6d25232bbe4
 ---
 
 Cette page explique comment vous connecter, comment protéger et récupérer votre compte, et comment contrôler les applications qui peuvent l’utiliser.
@@ -24,15 +24,17 @@ En mode Solo, **Preferences → Account** affiche uniquement **Password** et **S
 
 ## Se connecter {#sign-in}
 
-{{< screenshot src="login-page" alt="La page d’authentification avec le champ Username, le choix entre Password et Passkey, le champ Password et le bouton d’authentification" caption="La page d’authentification d’un Hub." >}}
+{{< screenshot src="login-page" alt="La page d’authentification avec le choix entre Password et Passkey, le champ Username, le champ Password et le bouton d’authentification" caption="La page d’authentification d’un Hub." >}}
 
 1. Ouvrez l’adresse de votre Hub.
-2. Saisissez votre nom d’utilisateur et choisissez **Password** ou **Passkey**. Lorsque votre Hub propose un fournisseur, comme GitHub ou Google, vous pouvez plutôt utiliser son bouton en haut de la page.
-3. Cliquez sur **Sign In** ou sur **Sign In with Passkey**.
+2. Choisissez **Password** ou **Passkey**. Lorsque votre Hub propose un fournisseur, comme GitHub ou Google, vous pouvez plutôt utiliser son bouton en haut de la page.
+3. Avec un mot de passe, saisissez votre nom d’utilisateur et votre mot de passe, puis cliquez sur **Sign In**. Avec une clé d’accès, cliquez sur **Sign In with Passkey**, puis choisissez la clé d’accès dans votre navigateur. Vous n’avez alors pas besoin de nom d’utilisateur, car une clé d’accès appartient à un seul compte.
 
 Dans LeapMux Desktop, cliquez sur **Sign In with Your Browser**. Votre navigateur web s’ouvre pour l’authentification, puis vous revenez à l’application.
 
-Vous restez connecté tant que vous utilisez LeapMux au moins une fois tous les 7 jours. L’administrateur du Hub peut modifier cette durée. Pour vous déconnecter, cliquez sur le bouton **Menu** (☰) et choisissez **Log Out**. Vous pouvez aussi [déconnecter un autre appareil](#sign-out-another-device).
+Vous restez connecté tant que vous utilisez LeapMux au moins une fois tous les 7 jours. L’administrateur du Hub peut modifier cette durée. Vous pouvez aussi [déconnecter un autre appareil](#sign-out-another-device).
+
+Pour vous déconnecter, cliquez sur le bouton **Menu** (☰) et choisissez **Log Out…**. LeapMux vous demande s’il doit aussi [supprimer vos données de ce navigateur](/docs/security/encryption-and-data/#delete-the-data-when-you-log-out), ce qui est utile sur un ordinateur partagé. Un message non envoyé n’existe que dans ce navigateur : la suppression entraîne donc sa perte.
 
 ### Créer un compte {#create-an-account}
 
@@ -51,6 +53,8 @@ Une clé d’accès vous permet de vous connecter avec votre empreinte digitale,
 2. Sous **Passkeys**, cliquez sur **Add Passkey**.
 3. Donnez un nom à la clé d’accès, comme `Work laptop`, puis cliquez sur **Continue**.
 4. Suivez les instructions de votre navigateur. La nouvelle clé d’accès apparaît ensuite dans la liste.
+
+Lorsque vous vous connectez, votre navigateur affiche le nom d’utilisateur à côté de chaque clé d’accès. S’il ne propose pas votre clé d’accès, consultez la section [Mon navigateur ne propose pas ma clé d’accès](/docs/troubleshooting/auth-and-data/#my-browser-does-not-offer-my-passkey).
 
 Les clés d’accès fonctionnent uniquement dans un navigateur web, et uniquement lorsque l’adresse du Hub comporte un nom d’hôte et utilise HTTPS. Une adresse comme `https://192.168.1.20` ne permet pas d’utiliser des clés d’accès. `http://localhost` le permet. Dans LeapMux Desktop, cliquez sur **Open in Browser** pour continuer dans votre navigateur.
 
@@ -136,7 +140,7 @@ Lorsque votre adresse e-mail est confirmée, le Hub vous envoie un e-mail chaque
 
 ### Mettre fin à l’accès d’une application {#end-the-access-of-an-app}
 
-Ouvrez **Preferences → Apps**. **Connected apps** affiche chaque application et, en dessous, les machines sur lesquelles elle s’exécute. Pour chaque machine, vous voyez les autorisations et la dernière utilisation.
+Ouvrez **Preferences → Apps**. **Connected apps** affiche chaque application et, en dessous, les machines sur lesquelles elle s’exécute. Pour chaque machine, vous voyez un nom, les autorisations, la dernière utilisation et la date à laquelle vous l’avez ajoutée. La commande `leapmux` utilise comme nom celui du système d’exploitation, sauf si vous avez exécuté `leapmux auth login` avec `--device-name`. Lorsque deux machines portent le même nom, les dates permettent de les distinguer.
 
 - **Revoke** met fin à l’accès depuis une seule machine. L’application continue de fonctionner sur vos autres machines.
 - **Disconnect** met fin à l’accès de l’application depuis toutes les machines.

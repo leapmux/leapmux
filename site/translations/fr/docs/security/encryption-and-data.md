@@ -3,7 +3,7 @@ title: "Chiffrement et données"
 description: "Les données stockées sur le Hub, sur un Worker et dans le navigateur, ce que LeapMux chiffre, la protection du fichier de clés et le renouvellement des clés."
 type: docs
 weight: 4
-source_blob: d0b64a2cb7a3a2b302358e2a74bea0b4f4764523
+source_blob: 49cf316ea479f411fe17f4a1c07f513b6dd3bd0f
 ---
 
 Cette page répertorie les données que LeapMux stocke sur un disque, indique comment chaque élément est protégé et montre comment changer les clés d’un Hub. Pour les données qui transitent par le Hub, consultez la page [Modèle de confiance](/docs/security/trust-model/).
@@ -69,12 +69,27 @@ Votre navigateur web et LeapMux Desktop conservent des données afin que l’app
 
 | Données | Durée de conservation sans utilisation |
 | --- | --- |
-| Messages et code que vous avez consultés | 7 jours, ou jusqu’à ce que vous vous déconnectiez de votre compte |
+| Messages et code que vous avez consultés | 7 jours, ou jusqu’à ce que votre session prenne fin ou qu’un autre compte se connecte |
 | Messages que vous avez rédigés sans les envoyer | 7 jours |
-| Titres des onglets, onglets fermés, noms des Workers, dossiers que vous avez ouverts et chiffres d’utilisation | 30 jours |
+| Titres des onglets, onglets fermés, brouillons de nouveaux onglets, noms des Workers, dossiers que vous avez ouverts et chiffres d’utilisation | 30 jours |
 | Clés de vos Workers et paramètres de ce navigateur | 1 an |
 
-Lorsque vous vous déconnectez de votre compte, LeapMux supprime uniquement les messages et le code que vous avez consultés. Il supprime les autres entrées une fois leur durée de conservation écoulée, mais uniquement lorsque vous ouvrez LeapMux. Dans un navigateur que vous n’ouvrez plus jamais, elles sont donc conservées plus longtemps. Avant de confier un ordinateur partagé à une autre personne, effacez les données de site du Hub dans le navigateur. Pour LeapMux Desktop, supprimez les dossiers de sa fenêtre, que répertorie la section [Désinstaller](/docs/getting-started/installation/#remove).
+Lorsque votre session prend fin ou qu’un autre compte se connecte, LeapMux supprime les messages et le code que vous avez consultés. Les autres entrées restent en place jusqu’à la fin de leur durée de conservation. LeapMux ne peut supprimer des données que lorsqu’il est ouvert. Dans un navigateur où vous n’ouvrez plus jamais LeapMux, toutes les données sont donc conservées plus longtemps.
+
+### Supprimer les données à la déconnexion de votre compte {#delete-the-data-when-you-log-out}
+
+Lorsque vous choisissez **Log Out…**, LeapMux vous demande ce qu’il doit faire des données restantes. Cochez **Also delete this data from this browser** avant de quitter un ordinateur partagé. Dans LeapMux Desktop, la case à cocher est **Also delete this data from this app**.
+
+- **Ce que LeapMux supprime :** toutes les données de votre compte qui figurent dans le tableau, sauf celles de la dernière ligne. Vous ne pouvez pas récupérer un message non envoyé.
+- **Ce qui est conservé :** les clés de vos Workers, car elles protègent votre prochaine connexion, et les paramètres de ce navigateur. Si vous avez épinglé ou désépinglé un checkout et que le Hub n’a pas encore confirmé cette modification, elle est aussi conservée. Les données des autres comptes et des autres Hubs ne changent pas.
+- **Les autres onglets de votre navigateur :** tous les autres onglets de ce navigateur ouverts avec le même compte se déconnectent et suppriment leurs données eux aussi.
+- **Si la suppression échoue :** LeapMux vous déconnecte tout de même, et un message indique que les données sont toujours présentes.
+
+Avec **Don't ask again**, LeapMux applique votre choix à toutes les déconnexions suivantes sur cet appareil. Pour modifier ce choix, ouvrez **Preferences → Advanced → When you log out**.
+
+LeapMux vous pose la question uniquement lorsque vous choisissez de vous déconnecter. Lorsqu’une session expire, ou que vous y mettez fin depuis un autre appareil, LeapMux supprime uniquement les messages et le code que vous avez consultés.
+
+Pour supprimer aussi les clés et les paramètres, effacez les données de site du Hub dans le navigateur. Pour LeapMux Desktop, supprimez les dossiers de sa fenêtre, que répertorie la section [Désinstaller](/docs/getting-started/installation/#remove).
 
 ## Le fichier de clés du Hub {#the-key-file-of-the-hub}
 

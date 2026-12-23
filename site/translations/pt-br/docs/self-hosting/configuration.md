@@ -3,7 +3,7 @@ title: "Configuração"
 description: "Defina as opções de um Hub ou Worker do LeapMux, saiba qual valor prevalece e escolha endereços de escuta, proxies confiáveis, banco de dados e limites."
 type: docs
 weight: 5
-source_blob: 615fc562a87f64c619dd71651143f54dc96d32a5
+source_blob: ebdfaef4a5c4bb3fd8e8aa4fdc4f912f0ec41645
 ---
 
 Este guia mostra onde definir uma opção de um Hub ou de um Worker e qual valor prevalece quando você a define duas vezes. Depois, ele ajuda você a escolher os endereços, o banco de dados e os limites de um Hub. A página [Referência de configuração](/docs/self-hosting/configuration-reference/) lista todas as opções.
@@ -149,6 +149,8 @@ No modo `solo`, você pode adicionar endereços no aplicativo sem reiniciar. Con
 
 Atrás de um proxy reverso, todas as conexões vêm do proxy. O proxy informa ao Hub o endereço real do usuário em um cabeçalho. Qualquer cliente pode enviar um cabeçalho desse tipo; por isso, o Hub o ignora até que você indique em quais proxies confiar.
 
+Se o seu proxy definir o cabeçalho `Forwarded`, e não `X-Forwarded-For`, [selecione esse cabeçalho](#how-the-hub-reads-the-headers) antes de adicionar o proxy. Caso contrário, o Hub lê um `X-Forwarded-For` definido pelo cliente, e um cliente pode escolher o próprio endereço.
+
 Adicione o endereço do proxy em **Preferences → Administration → Network Access → Trusted reverse proxies** ou com um comando:
 
 ```bash
@@ -177,7 +179,7 @@ Os intervalos de endereços dos dois provedores fazem parte do LeapMux. O LeapMu
 ### Como o Hub lê os cabeçalhos {#how-the-hub-reads-the-headers}
 
 - O Hub lê somente o cabeçalho que `trusted_proxy_header` seleciona. O padrão é `X-Forwarded-For` junto com `X-Forwarded-Proto`, que a maioria dos proxies define.
-- Se o seu proxy definir `Forwarded` em vez desses cabeçalhos, selecione esse cabeçalho em **Preferences → Administration → Network Access → Header of the trusted proxies** ou com `leapmux admin settings set trusted_proxy_header forwarded`. O seu proxy precisa substituir esse cabeçalho. Caso contrário, um cliente pode escolher o próprio endereço.
+- Se o seu proxy definir `Forwarded` em vez desses cabeçalhos, selecione esse cabeçalho em **Preferences → Administration → Network Access → Header of the trusted proxies** ou com `leapmux admin settings set trusted_proxy_header forwarded`. Faça isso antes de adicionar o endereço do proxy. O seu proxy precisa substituir esse cabeçalho. Caso contrário, um cliente pode escolher o próprio endereço.
 - O Hub lê a lista de endereços da direita para a esquerda e usa o primeiro endereço em que você não confia.
 - Se o cabeçalho estiver malformado ou se você confiar em todos os endereços dele, o Hub não saberá o endereço do usuário. Ele nunca tenta usar o outro cabeçalho.
 

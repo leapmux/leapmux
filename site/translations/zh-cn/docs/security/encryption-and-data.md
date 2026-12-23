@@ -3,7 +3,7 @@ title: "加密与数据"
 description: "LeapMux 在 Hub、Worker 和浏览器中存储哪些数据、加密其中的哪些内容，以及如何保护密钥文件和轮换密钥。"
 type: docs
 weight: 4
-source_blob: d0b64a2cb7a3a2b302358e2a74bea0b4f4764523
+source_blob: 49cf316ea479f411fe17f4a1c07f513b6dd3bd0f
 ---
 
 本页列出 LeapMux 存储在磁盘上的数据，说明各部分的保护方式，并介绍如何更改 Hub 的密钥。有关经由 Hub 传输的数据，请参阅[信任模型](/docs/security/trust-model/)。
@@ -69,12 +69,27 @@ Hub 先使用 Argon2id 对密码进行哈希处理，然后再加密得到的哈
 
 | 数据 | 未使用时的保留时长 |
 | --- | --- |
-| 您查看过的消息和代码 | 7 天，或直到您退出登录 |
+| 您查看过的消息和代码 | 7 天，或直到您的会话结束或有其他账户登录 |
 | 您编写但未发送的消息 | 7 天 |
-| 标签页标题、已关闭的标签页、Worker 名称、您打开过的文件夹，以及用量数据 | 30 天 |
+| 标签页标题、已关闭的标签页、新标签页的草稿、Worker 名称、您打开过的文件夹，以及用量数据 | 30 天 |
 | 您的 Worker 的密钥，以及此浏览器的设置 | 1 年 |
 
-退出登录只会删除您查看过的消息和代码。其他条目到期后，只有当您打开 LeapMux 时，LeapMux 才会将其删除。因此，如果您不再使用某个浏览器打开 LeapMux，其中的这些条目就会保留更长时间。将共用的电脑交给他人之前，请在浏览器中清除 Hub 的网站数据。对于 LeapMux Desktop，请删除其窗口用于保存数据的文件夹。这些文件夹的列表请参阅[卸载](/docs/getting-started/installation/#remove)。
+当您的会话结束或有其他账户登录时，LeapMux 会删除您查看过的消息和代码。其他条目会一直保留到期满。只有在 LeapMux 处于打开状态时，它才能删除数据。因此，如果您不再使用某个浏览器打开 LeapMux，其中的所有数据都会保留更长时间。
+
+### 退出登录时删除数据 {#delete-the-data-when-you-log-out}
+
+选择 **Log Out…** 时，LeapMux 会询问如何处理仍然保留的数据。离开共用的电脑之前，请选中 **Also delete this data from this browser**。在 LeapMux Desktop 中，该复选框为 **Also delete this data from this app**。
+
+- **LeapMux 删除的内容：**\ 上表中属于您账户的所有条目，最后一行除外。未发送的消息删除后无法找回。
+- **保留的内容：**\ 您的 Worker 的密钥（因为它们会保护您的下一次连接），以及此浏览器的设置。如果您固定了某个 checkout 或取消了固定，而 Hub 尚未确认该操作，这项更改也会保留。其他账户和其他 Hub 的数据保持不变。
+- **浏览器中的其他标签页：**\ 在此浏览器中，登录了同一账户的所有其他标签页也会退出登录，并删除各自的数据。
+- **删除失败时：**\ LeapMux 仍会让您退出登录，并显示一条消息，说明数据仍然存在。
+
+如果选中 **Don't ask again**，LeapMux 会将您的选择应用于此设备上以后的每次退出登录。如需更改，请打开 **Preferences → Advanced → When you log out**。
+
+只有当您主动退出登录时，LeapMux 才会询问。如果会话过期，或者您从另一台设备结束了会话，则只会删除您查看过的消息和代码。
+
+如需同时删除密钥和设置，请在浏览器中清除 Hub 的网站数据。对于 LeapMux Desktop，请删除其窗口用于保存数据的文件夹。这些文件夹的列表请参阅[卸载](/docs/getting-started/installation/#remove)。
 
 ## Hub 的密钥文件 {#the-key-file-of-the-hub}
 

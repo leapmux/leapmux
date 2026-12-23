@@ -3,7 +3,7 @@ title: "Worker 上的瀏覽器支援"
 description: "為瀏覽器分頁準備機器：Worker 執行哪個瀏覽器、各平台與容器需要什麼、頁面可以存取哪些項目，以及您可以設定的限制。"
 type: docs
 weight: 8
-source_blob: 616333dc36531f21eec024953b5b758f31a4fbc4
+source_blob: d2c9fab9d16812c8bbd180203bfb0f8f3ded9ce9
 ---
 
 [瀏覽器分頁](/docs/workspace/browser/)需要 Worker 上有瀏覽器。當有人開啟第一個瀏覽器分頁時，Worker 會下載瀏覽器，因此在 macOS 與 Windows（x64）上，您不需要進行任何準備。在 Linux 上，瀏覽器還需要系統程式庫，而容器則需要含有瀏覽器的映像檔。本頁說明如何準備這類機器、頁面可以存取哪些項目，以及如何設定限制。
@@ -106,7 +106,7 @@ Worker 絕不會執行在機器上找到的 Chrome、Chromium 或 Edge。Chrome 
 
 ### 其他 Worker 的網路 {#the-network-of-another-worker}
 
-使用者可以在一個 Worker 上執行瀏覽器，並讓瀏覽器的連線經由同一位使用者的另一個 Worker 送出。此時，由另一個 Worker 套用本區段的規則。另一個 Worker 不需要瀏覽器，而在該 Worker 上設定 `--browser-enabled=false` 也不會阻止這種用法。
+使用者可以在一個 Worker 上執行瀏覽器，並讓瀏覽器的連線經由同一位使用者的另一個 Worker 送出。此時，由另一個 Worker 套用本區段的規則。另一個 Worker 不需要瀏覽器，而在該 Worker 上設定 `--browser-enabled=false` 也不會阻止這種用法。若要阻止，請在該 Worker 上[停用來自您其他 Worker 的存取](/docs/self-hosting/managing-workers/#refuse-your-other-workers)。
 
 ## 瀏覽器使用的資源 {#what-a-browser-uses}
 

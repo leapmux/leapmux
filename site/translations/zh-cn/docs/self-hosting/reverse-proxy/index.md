@@ -3,7 +3,7 @@ title: "反向代理"
 description: "使用 Caddy、nginx、Traefik、HAProxy 或 Apache 为 LeapMux Hub 提供 HTTPS 地址：经过测试的配置文件、Hub 设置和检查方法。"
 type: docs
 weight: 6
-source_blob: d4f3b0af6f74dd4ca8804d3452fdca2ec8a4b301
+source_blob: 56609361bec54441496fe0d9041f360f2ce87078
 ---
 
 Hub 本身不提供 HTTPS。请在其前面部署反向代理，用户和 Worker 将连接到 `https://hub.example.com`。本页为五种代理提供经过测试的配置文件。
@@ -128,7 +128,7 @@ leapmux admin settings set secure_cookies true
 leapmux admin settings set trusted_proxy_ranges '["127.0.0.1", "::1"]'
 ```
 
-本页中的配置文件会写入 `X-Forwarded-For`，Hub 默认读取该标头。对于写入 `Forwarded` 的代理，请参阅 [Hub 如何读取标头](/docs/self-hosting/configuration/#how-the-hub-reads-the-headers)。
+本页中的配置文件会写入 `X-Forwarded-For`，Hub 默认读取该标头。如果您的代理写入 `Forwarded`，请先选择该标头，再添加受信任的代理。请参阅 [Hub 如何读取标头](/docs/self-hosting/configuration/#how-the-hub-reads-the-headers)。
 
 ### 验证 HTTPS 和 HTTP/2 {#verify-https-and-http2}
 

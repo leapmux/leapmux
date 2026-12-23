@@ -3,7 +3,7 @@ title: "Inicio de sesión y elevación de privilegios"
 description: "Quién puede iniciar sesión en un Hub de LeapMux, por qué vuelve a pedirle la contraseña, qué credenciales pueden actuar en su nombre y cuánto dura cada una."
 type: docs
 weight: 2
-source_blob: ed0d13f0c2c9b78f5f7a4da2c714688e8867c295
+source_blob: ce5344b0bbc3ae739ffee8ee7ce032637bff592f
 ---
 
 Esta página responde a tres preguntas: quién puede iniciar sesión, por qué LeapMux vuelve a pedirle la contraseña en ocasiones, y qué puede actuar en su nombre y durante cuánto tiempo.
@@ -42,7 +42,7 @@ Una verificación es válida durante **{{< duration elevation-window >}}**. Cada
 - Cambiar o establecer una contraseña, cambiar la dirección de correo electrónico y desvincular un proveedor de inicio de sesión
 - Añadir una llave de acceso, cambiarle el nombre y eliminarla
 - Permitir que una aplicación use su cuenta
-- Registrar un Worker: aprobar su código o crear una clave de registro
+- Registrar un Worker: aprobar su código, crear una clave de registro, conectar una máquina SSH por primera vez o activar **Run local Worker on this device**
 - Registrar una aplicación, editarla, avalarla y cambiar si puede solicitar la elevación
 - La administración del Hub, incluso solo para consultarla
 
@@ -93,8 +93,8 @@ Algunos secretos son válidos solo durante poco tiempo:
 
 - **El código de autorización** de una aplicación funciona durante {{< duration authorization-code-ttl >}}.
 - **Un código de dispositivo** funciona durante {{< duration device-code-ttl >}}.
-- **El código de un Worker nuevo** funciona durante diez minutos. No da ningún acceso hasta que usted lo apruebe.
-- **La clave de registro** de un Worker funciona durante cinco minutos.
+- **El código de un Worker nuevo** funciona durante {{< duration registration-code-ttl >}}. No da ningún acceso hasta que usted lo apruebe.
+- **La clave de registro** de un Worker funciona durante {{< duration registration-key-ttl >}}.
 
 ### Qué no puede hacer nunca una aplicación {#what-an-app-can-never-do}
 
@@ -114,8 +114,9 @@ Cuando el Hub puede enviar correo electrónico y su dirección está verificada,
 
 ## Protección contra los intentos de adivinar credenciales {#protection-against-guessing}
 
-- **Límites de frecuencia:** El Hub limita las contraseñas incorrectas, los captchas fallidos, las verificaciones de identidad fallidas, los cambios de la dirección de correo electrónico, los códigos incorrectos de Workers nuevos y las solicitudes sin inicio de sesión. Algunos límites se aplican por dirección IP. Detrás de un proxy inverso, configure `trusted_proxy_ranges`. De lo contrario, el Hub ve una sola dirección para todos los usuarios, y las contraseñas incorrectas de una persona pueden bloquear el acceso de todos.
-- **Nombres de usuario y direcciones de correo electrónico:** El inicio de sesión tarda lo mismo cuando el nombre de usuario no existe. Cuando el Hub puede enviar correo electrónico, el registro de un usuario con una dirección que ya tiene una cuenta da la misma respuesta que con una dirección nueva, y el Hub escribe al propietario de la dirección. Sin embargo, el registro de usuarios sí indica si un nombre de usuario ya está en uso.
+- **Límites de frecuencia:** El Hub limita las contraseñas incorrectas, los captchas rechazados por reCAPTCHA v3 o Turnstile, las verificaciones de identidad fallidas, los cambios de la dirección de correo electrónico, los códigos incorrectos de Workers nuevos y las solicitudes sin inicio de sesión. Algunos límites se aplican por dirección IP. En IPv6, un límite cuenta cada red /64 como una sola dirección. Detrás de un proxy inverso, configure `trusted_proxy_ranges`. De lo contrario, el Hub ve una sola dirección para todos los usuarios, y las contraseñas incorrectas de una persona pueden bloquear el acceso de todos.
+- **Nombres de usuario y direcciones de correo electrónico:** Un inicio de sesión rechazado tarda lo mismo, exista o no el nombre de usuario. Cuando el Hub puede enviar correo electrónico, el registro de un usuario con una dirección que ya tiene una cuenta da la misma respuesta que con una dirección nueva, y el Hub escribe al propietario de la dirección. Sin embargo, el registro de usuarios sí indica si un nombre de usuario ya está en uso.
+- **Llaves de acceso:** Un inicio de sesión con una llave de acceso no pide ningún nombre de usuario, por lo que un desconocido no puede usarlo para averiguar qué cuentas tienen una llave de acceso. El Hub rechaza con el mismo mensaje una llave de acceso desconocida, una llave de acceso eliminada y la llave de acceso de una cuenta eliminada. El motivo figura en el log del Hub.
 - **Captcha:** Un captcha protege el inicio de sesión, el registro de usuarios y la recuperación de cuentas. El captcha integrado necesita HTTPS, así que establezca `public_url` en la dirección HTTPS. Sin ese ajuste, el Hub acepta un inicio de sesión sin captcha y escribe una advertencia en su log.
 
 La página [Referencia de configuración](/docs/self-hosting/configuration-reference/#rate-limits) contiene los valores y las reglas exactas.

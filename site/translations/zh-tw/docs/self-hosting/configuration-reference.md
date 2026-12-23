@@ -4,7 +4,7 @@ description: "LeapMux Hub 與 Worker 的所有設定鍵、旗標與環境變數�
 type: docs
 weight: 14
 llms_full: false
-source_blob: 05df69e4d387738f165fcb030cc7d8ba036a1146
+source_blob: 32cbcf13e2917c4901584c193d977ec40a9d2dfc
 ---
 
 本頁列出 LeapMux Hub 與 Worker 的所有選項，以及各選項的預設值與限制。若要了解在何處設定選項以及哪個值優先，請參閱[設定](/docs/self-hosting/configuration/)。
@@ -65,9 +65,9 @@ leapmux admin settings set limits '{"max_connections_per_user": 64}'
 | 設定鍵 | 值 | 預設值 | 規則 |
 | --- | --- | --- | --- |
 | `public_url` | 字串 | *（空白）* | 使用者開啟的位址，例如 `https://hub.example.com`。只能包含通訊協定（scheme）、主機與連接埠，不得包含路徑，結尾也不得有斜線。 |
-| `secure_cookies` | 布林值 | `false` | 對所有位址使用 `__Host-` cookie。瀏覽器只有在透過 HTTPS 連線時，才會接受這類 cookie。如果 `public_url` 以 `https://` 開頭，且有人開啟該位址，Hub 也會使用這類 cookie。 |
+| `secure_cookies` | 布林值 | `false` | 對所有位址使用 `__Host-` cookie。瀏覽器只有在透過 HTTPS 連線時，才會接受這類 cookie。 |
 | `trusted_proxy_ranges` | 字串清單 | `[]` | 最多 32 個項目。請參閱[受信任的代理伺服器](/docs/self-hosting/configuration/#trusted-reverse-proxies)。 |
-| `trusted_proxy_header` | 字串 | `x-forwarded` | 您的代理伺服器寫入的標頭：`x-forwarded` 表示 `X-Forwarded-For` 與 `X-Forwarded-Proto`，`forwarded` 表示 `Forwarded`。Hub 會忽略另一種標頭。 |
+| `trusted_proxy_header` | 字串 | `x-forwarded` | `x-forwarded` 或 `forwarded`。如需說明，請參閱 [Hub 如何讀取標頭](/docs/self-hosting/configuration/#how-the-hub-reads-the-headers)。 |
 | `extra_listen_addresses` | `{"addresses": [...]}` | *（空白）* | 僅限 `solo`。最多 8 個包含連接埠的位址，例如 `192.168.1.20:4327`，或以 `*:4327` 表示所有網路介面。不得使用主機名稱。 |
 | `signup_enabled` | 布林值 | `false`，但在 `dev` 中為 `true` | 允許所有能連線至 Hub 的人建立帳號。 |
 | `session_duration_seconds` | 整數 | `604800`（7 天） | 登入後，如果超過這段時間未使用，工作階段就會失效。範圍為 `300` 至 `315360000`（10 年）。 |
@@ -78,8 +78,8 @@ leapmux admin settings set limits '{"max_connections_per_user": 64}'
   - 您啟用 `secure_cookies`。此變更會影響所有位址。
   - 您在 `trusted_proxy_ranges` 中新增項目。如果該代理伺服器回報 `https`，此變更會影響所有透過該代理伺服器使用 LeapMux 的人。
 - **復原上述任何一項變更時，**\ 所有人都會保持登入。
-- **未設定 `public_url` 時：**\ Hub 會使用 `listen` 中的第一個 TCP 位址建立連結。對於 `:4327`、`0.0.0.0:4327` 與 `[::]:4327`，主機為 `localhost`。如果 `secure_cookies` 為 `true`，或受信任的代理伺服器回報該請求使用 `https`，通訊協定即為 `https`。
-- **在 `solo` 中：**\ `signup_enabled`、`smtp`、`mail_limits`、`captcha.*`、`rate_limit.captcha`、`rate_limit.elevation` 與 `rate_limit.email_change` 這些設定並不存在，因為只有一個帳號，也沒有電子郵件。
+- **未設定 `public_url` 時：**\ Hub 會使用 `listen` 中的第一個 TCP 位址建立連結。對於 `:4327`、`0.0.0.0:4327` 與 `[::]:4327`，主機為 `localhost`。如果 `secure_cookies` 為 `true`，或受信任的代理伺服器回報該請求使用 `https`，通訊協定即為 `https`。例外的是 `leapmux` 命令為登入、[權限提升](/docs/security/authentication/#elevation-on-the-command-line)或新的 Worker 所顯示的位址：這些位址的主機，就是該命令連線至 Hub 時使用的主機。
+- **在 `solo` 中：**\ `signup_enabled`、`smtp`、`mail_limits`、`captcha.*`、`rate_limit.captcha`、`rate_limit.elevation`、`rate_limit.email_change` 與 `rate_limit.worker_approval` 這些設定並不存在，因為只有一個帳號，也沒有電子郵件。
 
 ### 電子郵件設定 {#email-settings}
 
@@ -131,8 +131,9 @@ leapmux admin settings set limits '{"max_connections_per_user": 64}'
 
 只有在 [Hub 的記錄檔](/docs/self-hosting/services/#check-status-and-logs)顯示有必要時，才變更這些值：
 
-- **有許多行包含 `reason=pool_pressure`：**\ 以現有的記憶體而言，連線數過多。請提高該種連線的值。
-- **有許多行包含 `shed a channel that held the most queued bytes`：**\ 程式產生輸出的速度超過用戶端能夠讀取的速度，例如終端機輸出大型檔案時。增加記憶體只能暫時改善。
+- **有許多行包含 `"reason":"pool_pressure"`：**\ 以現有的記憶體而言，連線數過多。如果訊息以 `channel relay` 開頭，請提高 `relay_bytes`。如果訊息以 `worker connect stream` 開頭，請提高 `worker_bytes`。
+- **有許多行包含 `userevents: shared queue memory is full` 或 `"limit":"bytes"`：**\ 即時更新可用的記憶體過少。請提高 `userevents_bytes`。
+- **有許多行包含 `"reason":"over_budget"` 或 `"limit":"frames"`：**\ 用戶端讀取資料的速度，比資料送達的速度慢，例如終端機輸出大型檔案時。增加記憶體只能暫時改善。
 
 ```bash
 leapmux admin settings set queue_budget '{"relay_bytes": 1073741824}'
@@ -148,7 +149,7 @@ leapmux daemon hub restart
 | 設定鍵 | 計算的項目 | 計算單位 | 預設值 |
 | --- | --- | --- | --- |
 | `rate_limit.login_anonymous` | 以錯誤密碼嘗試登入的次數 | 用戶端位址 | 15 分鐘內 10 次 |
-| `rate_limit.captcha` | 人機驗證失敗的次數 | 用戶端位址 | 15 分鐘內 20 次 |
+| `rate_limit.captcha` | reCAPTCHA v3 或 Turnstile 拒絕人機驗證的次數 | 用戶端位址 | 15 分鐘內 20 次 |
 | `rate_limit.elevation` | 在敏感變更前證明身分失敗的次數 | 使用者 | 15 分鐘內 5 次 |
 | `rate_limit.email_change` | 會傳送電子郵件至新地址的請求 | 使用者 | 15 分鐘內 6 次 |
 | `rate_limit.oauth_anonymous` | 未登入時對 OAuth 端點的請求 | 用戶端位址 | 10 分鐘內 600 次 |
@@ -181,7 +182,7 @@ leapmux daemon hub restart
 | `captcha.turnstile` | `secret_key` | *（空白）* | 機密資訊。 |
 
 - **ALTCHA** 是 LeapMux 的一部分，不會連線至任何其他伺服器，但需要使用 HTTPS 的頁面。因此，只有在 `public_url` 是其他機器可以連線的 HTTPS 位址，或 `public_url` 為空白且 `secure_cookies` 為 `true` 時，Hub 才會使用 ALTCHA。在其他所有情況下，Hub 會接受沒有人機驗證的登入，並在記錄檔中寫入警告。
-- **reCAPTCHA v3 與 Turnstile** 需要先設定網站金鑰（site key）與密鑰（secret key），才能選取。Hub 會向 Google 或 Cloudflare 驗證每次嘗試。同一個位址的人機驗證失敗 20 次後，Hub 會直接拒絕後續的嘗試，不再向這些服務驗證，因此指令碼無法用盡您在這些服務的配額。`rate_limit.captcha` 可以變更此限制。
+- **reCAPTCHA v3 與 Turnstile** 需要先設定網站金鑰（site key）與密鑰（secret key），才能選取。Hub 會向 Google 或 Cloudflare 驗證每次嘗試。如果選取的服務在 15 分鐘內拒絕了來自同一個位址的 20 次人機驗證，在這 15 分鐘結束之前，Hub 會直接拒絕該位址後續的所有嘗試，包括正確的嘗試，不再向該服務驗證。因此，指令碼無法用盡您在該服務的配額。`rate_limit.captcha` 可以變更此限制。
 
 ## Worker 設定選項 {#worker-configuration}
 
@@ -225,7 +226,7 @@ Hub 的位址不是選項，而是由 `leapmux daemon worker register` 儲存。
 | `api_timeout` | `--api-timeout` | `10s` | Hub 設定 `timeouts` | 等待代理程式回應單一請求的最長時間。`0` 表示預設值。 |
 | `agent_startup_concurrency` | `--agent-startup-concurrency` | `0` | 可用 | Worker 重新啟動後，同時啟動的代理程式數量。`0` 表示 4；如果 CPU 數量少於 4，則為 CPU 數量。 |
 | `max_message_size` | `--max-message-size` | `0` | Hub 設定 `max_message_size_bytes` | 訊息的大小上限，以位元組為單位，範圍為 `65511` 至 `67108864`。`0` 表示 16 MiB。以 Hub 與 Worker 兩者中較低的值為準。 |
-| `max_incomplete_chunked` | `--max-incomplete-chunked` | `0` | 可用 | 單一加密連線可以同時分段接收的大型訊息數量。`0` 表示 4。Hub 一次只會傳送一則，因此您不需要變更此值。 |
+| `max_incomplete_chunked` | `--max-incomplete-chunked` | `0` | 可用 | 單一加密連線可以同時分段接收的大型訊息數量。`0` 表示 4。LeapMux 一次只會傳送一則，因此您不需要變更此值。 |
 
 ### Worker 的 SQLite 選項 {#worker-sqlite-options}
 

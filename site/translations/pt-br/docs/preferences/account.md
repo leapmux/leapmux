@@ -3,7 +3,7 @@ title: "Conta e aplicativos conectados"
 description: "Faça login no LeapMux, adicione uma chave de acesso, mude a senha ou o e-mail, recupere a sua conta e controle quais aplicativos podem usá-la."
 type: docs
 weight: 3
-source_blob: fd009a060a3b029e8b563df3e268c1e17d417169
+source_blob: d651b77842bc359c9bd80cabcec3f6d25232bbe4
 ---
 
 Esta página mostra como fazer login, como proteger e recuperar a sua conta e como controlar os aplicativos que podem usá-la.
@@ -24,15 +24,17 @@ No modo Solo, **Preferences → Account** mostra somente **Password** e **Sessio
 
 ## Fazer login {#sign-in}
 
-{{< screenshot src="login-page" alt="Página de login com o campo Username, a escolha entre Password e Passkey, o campo Password e o botão de login" caption="A página de login de um Hub." >}}
+{{< screenshot src="login-page" alt="Página de login com a escolha entre Password e Passkey, o campo Username, o campo Password e o botão de login" caption="A página de login de um Hub." >}}
 
 1. Abra o endereço do seu Hub.
-2. Digite o seu nome de usuário e escolha **Password** ou **Passkey**. Quando o seu Hub oferece um provedor, como o GitHub ou o Google, você pode usar o botão dele na parte superior em vez disso.
-3. Clique em **Sign In** ou em **Sign In with Passkey**.
+2. Escolha **Password** ou **Passkey**. Quando o seu Hub oferece um provedor, como o GitHub ou o Google, você pode usar o botão dele na parte superior em vez disso.
+3. Com uma senha, digite o seu nome de usuário e a sua senha e clique em **Sign In**. Com uma chave de acesso, clique em **Sign In with Passkey** e escolha a chave de acesso no seu navegador. Nesse caso, você não precisa de um nome de usuário, porque uma chave de acesso pertence a uma única conta.
 
 No LeapMux Desktop, clique em **Sign In with Your Browser**. O seu navegador da web é aberto para o login, e depois você volta ao aplicativo.
 
-O seu login permanece ativo enquanto você usar o LeapMux pelo menos uma vez a cada 7 dias. O administrador do Hub pode mudar esse período. Para fazer logout, clique no botão **Menu** (☰) e escolha **Log Out**. Você também pode [encerrar a sessão de outro dispositivo](#sign-out-another-device).
+O seu login permanece ativo enquanto você usar o LeapMux pelo menos uma vez a cada 7 dias. O administrador do Hub pode mudar esse período. Você também pode [encerrar a sessão de outro dispositivo](#sign-out-another-device).
+
+Para fazer logout, clique no botão **Menu** (☰) e escolha **Log Out…**. O LeapMux pergunta se deve também [excluir os seus dados deste navegador](/docs/security/encryption-and-data/#delete-the-data-when-you-log-out), o que é útil em um computador compartilhado. Uma mensagem não enviada existe somente neste navegador; portanto, ela se perde com a exclusão.
 
 ### Criar uma conta {#create-an-account}
 
@@ -51,6 +53,8 @@ Uma chave de acesso permite que você faça login com a sua impressão digital, 
 2. Em **Passkeys**, clique em **Add Passkey**.
 3. Dê um nome à chave de acesso, como `Work laptop`, e clique em **Continue**.
 4. Siga as etapas do seu navegador. Depois disso, a nova chave de acesso aparece na lista.
+
+Quando você faz login, o seu navegador mostra o nome de usuário ao lado de cada chave de acesso. Se ele não oferecer a sua chave de acesso, consulte [Meu navegador não oferece a minha chave de acesso](/docs/troubleshooting/auth-and-data/#my-browser-does-not-offer-my-passkey).
 
 As chaves de acesso funcionam somente em um navegador da web, e somente quando o endereço do Hub tem um nome e usa HTTPS. Um endereço como `https://192.168.1.20` não pode usar chaves de acesso. `http://localhost` pode. No LeapMux Desktop, clique em **Open in Browser** para continuar no seu navegador.
 
@@ -136,7 +140,7 @@ Quando o seu endereço de e-mail está confirmado, o Hub envia um e-mail a você
 
 ### Encerrar o acesso de um aplicativo {#end-the-access-of-an-app}
 
-Abra **Preferences → Apps**. **Connected apps** mostra cada aplicativo e, abaixo dele, as máquinas em que ele roda. Para cada máquina, você vê as permissões e o último uso.
+Abra **Preferences → Apps**. **Connected apps** mostra cada aplicativo e, abaixo dele, as máquinas em que ele roda. Para cada máquina, você vê um nome, as permissões, o último uso e a data em que você a adicionou. O comando `leapmux` usa o sistema operacional como nome, a menos que você tenha rodado `leapmux auth login` com `--device-name`. Quando duas máquinas têm o mesmo nome, as datas permitem distingui-las.
 
 - **Revoke** encerra o acesso a partir de uma máquina. O aplicativo continua funcionando nas suas outras máquinas.
 - **Disconnect** encerra o acesso do aplicativo a partir de todas as máquinas.

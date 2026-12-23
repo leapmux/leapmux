@@ -3,7 +3,7 @@ title: "Administrar los Workers"
 description: "Registre un Worker desde un script, proteja sus archivos, trasládelo o elimínelo, controle sus conexiones SSH y consulte todos los Workers como administrador."
 type: docs
 weight: 7
-source_blob: 7e1ae8673b4f1453547ef88712f722ced32f69ba
+source_blob: 12c2033342d92483b1d4afa184905679553f7ab0
 ---
 
 Esta página está dirigida a la persona que administra un Hub o que prepara máquinas con un script. Explica cómo registrar una máquina desde un script, qué archivos guarda un Worker, cómo trasladar o eliminar un Worker y qué puede ver un administrador.
@@ -30,7 +30,7 @@ ssh -t build-box leapmux daemon worker start --startup=boot --yes
 ```
 
 - **El primer comando** le pide que demuestre su identidad en el navegador si no lo ha hecho recientemente. Antes de que un script se ejecute sin usted, ejecute una vez `leapmux worker key create` y demuestre su identidad. La verificación es válida durante {{< duration elevation-window >}}, así que un script que se ejecute más tarde necesita una nueva. Consulte la sección sobre la [elevación de privilegios](/docs/security/authentication/#why-leapmux-asks-for-your-password-again).
-- **La clave** funciona una sola vez y es válida durante cinco minutos. `--registration-key-stdin` la lee de la entrada estándar, por lo que no aparece ni en la lista de procesos ni en el historial del shell. Ninguna opción admite la propia clave como valor.
+- **La clave** funciona una sola vez y es válida durante {{< duration registration-key-ttl >}}. `--registration-key-stdin` la lee de la entrada estándar, por lo que no aparece ni en la lista de procesos ni en el historial del shell. Ninguna opción admite la propia clave como valor.
 - **El último comando** instala el servicio y lo inicia. `--yes` confirma la instalación del servicio. En macOS y Linux, `sudo` puede solicitar una contraseña de todos modos, y `ssh -t` le permite escribirla.
 - **Si `ssh` no encuentra `leapmux`** en la máquina, escriba la ruta completa del programa.
 
@@ -118,7 +118,14 @@ leapmux daemon worker start --accept-worker-calls=false
 
 También puede escribir `accept_worker_calls: false` en el archivo de configuración del Worker, o en `solo.yaml` para [el Worker de `solo`](/docs/self-hosting/configuration-reference/#the-worker-of-solo-and-dev).
 
-A partir de entonces, este Worker rechaza todos los comandos que le envíe un agente o una terminal de otro Worker, incluidos los túneles. Usted puede seguir usándolo en la aplicación y con el comando `leapmux` fuera de LeapMux. Los agentes de este Worker pueden seguir usando los demás Workers de su cuenta. Para impedir también esto, desactive la opción en esos Workers.
+Para el Worker que LeapMux Desktop [ejecuta en su equipo para un Hub remoto](/docs/preferences/settings/#run-agents-on-this-computer-while-you-use-a-remote-hub), desactive **Preferences → Desktop → Let agents on your other machines use this computer**. LeapMux aplica este cambio sin reiniciar, por lo que los agentes de su equipo siguen en ejecución. Cuando usted desactiva el ajuste, LeapMux cierra de inmediato los túneles y las conexiones que sus otros Workers tienen abiertos.
+
+Con la opción desactivada, el Worker rechaza todos los comandos y todos los túneles de un agente o una terminal de otro Worker. También rechaza una pestaña de navegador de otro Worker que [use la red de este](/docs/workspace/browser/#use-the-network-of-another-machine), aunque la pestaña la haya abierto usted mismo. La opción no impide lo siguiente:
+
+- **Su propio uso:** Usted puede seguir usando este Worker en la aplicación y con el comando `leapmux` fuera de LeapMux.
+- **Un programa que usa el inicio de sesión de usted:** Este Worker no puede distinguir entre un programa así y usted. Por lo tanto, no ejecute `leapmux auth login` en una máquina cuyos agentes no deban acceder a este Worker.
+- **El cierre de una pestaña:** Es el Hub el que cierra las pestañas, por lo que un agente o una terminal de otro Worker puede cerrar de todos modos una pestaña de este Worker. En ese caso, termina el agente o el shell de esa pestaña.
+- **El sentido inverso:** Los agentes de este Worker pueden seguir usando los demás Workers de su cuenta. Para impedir también esto, desactive la opción en esos Workers.
 
 Un Worker que LeapMux inició por SSH no tiene esta opción.
 

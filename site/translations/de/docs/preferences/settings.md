@@ -4,7 +4,7 @@ description: "Jede Einstellung im Dialog Preferences von LeapMux: was sie bewirk
 type: docs
 weight: 1
 llms_full: false
-source_blob: 116c611f8d908b02721aa6221509fb2ef260d6f4
+source_blob: 9de4d970fa02231c70d88a243724dd506e5db282
 ---
 
 Der Dialog **Preferences** enthält jede persönliche Einstellung von LeapMux. Diese Seite erklärt, wie Sie eine Einstellung ändern, und führt danach jede Einstellung mit ihrem Standardwert auf.
@@ -138,6 +138,7 @@ Diese Kategorie erscheint nur in LeapMux Desktop.
 | **Start at login** | Konto | Aus | Startet LeapMux, wenn Sie sich am Computer anmelden. |
 | **Window at login** | Konto | **Show the window** | Zeigt das Fenster bei diesem Start oder blendet es aus. Ohne das Symbol startet ein ausgeblendetes Fenster minimiert. Erscheint, wenn **Start at login** eingeschaltet ist. |
 | **Run local Worker on this device** | Dieses Gerät | Aus | Führt Agents und Terminals auf diesem Computer aus, während Sie einen Remote-Hub verwenden. Erscheint nur im Distributed-Modus. |
+| **Let agents on your other machines use this computer** | Dieses Gerät | Ein | Erlaubt den Agents und Terminals auf Ihren anderen Rechnern, den lokalen Worker dieses Computers zu verwenden. Erscheint nur im Distributed-Modus. |
 | **Interactive SSH authentication** | Dieses Gerät | Ein | Erlaubt LeapMux, nach Passphrasen, Passwörtern und Sicherheitsschlüsseln zu fragen. |
 
 {{< callout type="warning" >}}
@@ -149,12 +150,14 @@ Solange das Symbol ausgeschaltet ist, beenden Sie LeapMux, wenn Sie das Fenster 
 Ein Worker ist das Programm, das Ihre Agents und Terminals auf einem Rechner ausführt. Im Distributed-Modus verbindet sich LeapMux Desktop mit einem Hub auf einem anderen Rechner und führt selbst keine Agents aus. So verwenden Sie auch diesen Computer:
 
 1. Öffnen Sie **Preferences → Desktop**.
-2. Schalten Sie **Run local Worker on this device** ein.
+2. Schalten Sie **Run local Worker on this device** ein. LeapMux kann Sie vorher auffordern, [Ihre Identität nachzuweisen](/docs/security/authentication/#why-leapmux-asks-for-your-password-again).
 3. Klicken Sie unter macOS auf **Open Settings**, wenn LeapMux um Festplattenvollzugriff (Full Disk Access) bittet, und gewähren Sie ihn. LeapMux benötigt ihn, um geschützte Ordner zu lesen. Beenden Sie dann LeapMux Desktop und öffnen Sie es wieder.
 
 Der Status neben dem Schalter zeigt an, wenn der Worker verbunden ist. Dieser Computer erscheint dann im Abschnitt **Workers** der Seitenleiste.
 
 Der lokale Worker stoppt, wenn Sie den Schalter ausschalten, sich von LeapMux abmelden, den Modus wechseln oder LeapMux Desktop beenden. LeapMux fragt vorher nach, wenn ein Agent oder ein Terminal noch arbeitet. Auch **Stop Worker…** im Menü des Workers schaltet den Schalter aus.
+
+Solange der lokale Worker läuft, können auch die Agents und Terminals auf Ihren anderen Rechnern diesen Computer verwenden. Diese Agents und Terminals können hier Ihre Dateien lesen, Terminals öffnen und Agents starten. Um ihnen dies zu verweigern, schalten Sie **Let agents on your other machines use this computer** aus. Die Änderung wird sofort wirksam, und die Agents auf diesem Computer laufen weiter. Sie können diese Einstellung auch ändern, bevor Sie den lokalen Worker einschalten. Der Abschnitt [Zugriffe von Ihren anderen Workern ablehnen](/docs/self-hosting/managing-workers/#refuse-your-other-workers) führt auf, was die Einstellung nicht verhindert.
 
 ### Festlegen, wie lange LeapMux einen SSH-Schlüssel entsperrt lässt {#choose-how-long-leapmux-keeps-an-ssh-key-unlocked}
 
@@ -224,8 +227,11 @@ In dieser Kategorie ändern Sie die Tastenkürzel der Befehle in LeapMux. Die St
 | Einstellung | Gilt für | Standardwert | Wirkung |
 | --- | --- | --- | --- |
 | **Debug logging** | Konto | Aus | Schreibt ausführliche Meldungen in die Konsole des Browsers oder von LeapMux Desktop. |
+| **When you log out** | Dieses Gerät | **Ask** | Behält oder löscht beim Abmelden die Daten Ihres Kontos auf diesem Gerät, zum Beispiel nicht gesendete Nachrichten und geschlossene Tabs, oder fragt Sie jedes Mal. |
 | **Trusted Worker keys** | Dieses Gerät | Leer | Führt die Rechner auf, deren Schlüsseln dieses Gerät vertraut, mit dem SHA-256-Wert jedes Schlüssels. |
 | **Reset all browser overrides** | Dieses Gerät | Keiner | Entfernt Ihre abweichenden Werte auf diesem Gerät und setzt die Einstellungen dieses Browsers oder dieser App auf ihre Standardwerte zurück. |
+
+**When you log out** erscheint nur dort, wo Sie sich anmelden, also nicht in LeapMux Desktop im Solo-Modus. Auch das Kontrollkästchen **Don't ask again** im Dialog **Log Out** ändert diese Einstellung. Die Seite [Verschlüsselung und Daten](/docs/security/encryption-and-data/#delete-the-data-when-you-log-out) führt auf, was LeapMux löscht und was erhalten bleibt.
 
 Entfernen Sie einen Schlüssel nur dann aus **Trusted Worker keys**, wenn Sie wissen, warum er sich geändert hat. Siehe [Ihre Rechner (Worker)](/docs/machines/workers/).
 
@@ -233,7 +239,7 @@ Entfernen Sie einen Schlüssel nur dann aus **Trusted Worker keys**, wenn Sie wi
 
 - Die Werte Ihres Kontos
 - Ihre vertrauenswürdigen Schlüssel
-- **Run local Worker on this device** und **Interactive SSH authentication** in LeapMux Desktop
+- **Run local Worker on this device**, **Let agents on your other machines use this computer** und **Interactive SSH authentication** in LeapMux Desktop
 - Die Werte, die LeapMux auf Ihren Rechnern speichert
 
 ## Verwaltung (Administration) {#administration}

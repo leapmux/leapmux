@@ -3,7 +3,7 @@ title: "Einen Rechner ohne SSH-Zugang hinzufügen"
 description: "Führen Sie Agents hinter einer Firewall, unter Windows oder auf einem ständig laufenden Server aus: Rechner beim Hub registrieren und LeapMux dort starten."
 type: docs
 weight: 5
-source_blob: c1d52c5e74be17fcff44f299e1847bb09c53ab59
+source_blob: 3448c4eb456f98429ae09064b1f22d2e04fba1d6
 ---
 
 Fügen Sie einen Rechner hinzu, den Sie nicht mit `ssh` erreichen können, zum Beispiel eine Workstation im Büro oder einen Windows-Computer. Sie installieren LeapMux auf dem Rechner, und der Rechner verbindet sich von selbst mit Ihrem Hub. Sie müssen dort keinen Port öffnen.
@@ -71,7 +71,7 @@ Genehmigen Sie nur einen Befehl, den Sie selbst ausgeführt haben. Genehmigen Si
 
 Danach gibt der Befehl `Approved by` mit Ihrem Benutzernamen und `Worker registered.` aus. Wenn dort ein anderer Benutzername steht, gehört der Worker jetzt dieser Person. Führen Sie dann `leapmux daemon worker deregister` auf dem Rechner aus und starten Sie den Worker nicht.
 
-Der Code ist zehn Minuten lang gültig. Wenn der Hub E-Mails senden kann und Ihre Adresse bestätigt ist, informiert er Sie außerdem per E-Mail über jeden neuen Worker.
+Der Code ist {{< duration registration-code-ttl >}} lang gültig. Wenn der Hub E-Mails senden kann und Ihre Adresse bestätigt ist, informiert er Sie außerdem per E-Mail über jeden neuen Worker.
 
 ### LeapMux auf dem Rechner starten {#start-leapmux-on-the-machine}
 
@@ -117,7 +117,7 @@ leapmux agent open --worker name:gpu-box --provider claude --dir /home/dev/my-pr
   --worktree fix-login --message "Find out why the login test fails, and fix it."
 ```
 
-Wie Sie viele Rechner ohne Browser vorbereiten, zeigt der Abschnitt [Per Skript registrieren](/docs/self-hosting/managing-workers/#register-from-a-script).
+Wie Sie viele Rechner vorbereiten, ohne jeden einzeln zu genehmigen, zeigt der Abschnitt [Per Skript registrieren](/docs/self-hosting/managing-workers/#register-from-a-script).
 
 ## Wenn etwas nicht funktioniert {#if-something-goes-wrong}
 
@@ -128,8 +128,10 @@ Wenn der erste Befehl gestoppt wurde, bevor er ein Ergebnis ausgegeben hat, zum 
 | Die Meldung lautet | Ursache | Was zu tun ist |
 | --- | --- | --- |
 | „no machine waits with this code“ (im Dialog) | Der Code enthält einen Tippfehler oder ist abgelaufen. | Prüfen Sie den Code oder führen Sie den Befehl erneut aus. |
-| „nobody approved the registration before its code expired“ | Der Code ist zehn Minuten lang gültig. | Führen Sie den Befehl erneut aus und genehmigen Sie den neuen Code. |
-| „registration key invalid or already consumed“ | Ein Registrierungsschlüssel, den nur ein Skript verwendet, funktioniert nur einmal und ist fünf Minuten lang gültig. | Erstellen Sie einen neuen Schlüssel und führen Sie den Befehl damit aus. |
+| „A machine at an unknown address asked“ (im Dialog) | Der Hub befindet sich hinter einem Reverse-Proxy und kann die Adresse des Rechners nicht ermitteln. | Prüfen Sie, ob die Anfrage zum Zeitpunkt Ihres Befehls eingegangen ist, und genehmigen Sie nur einen Befehl, den Sie selbst ausgeführt haben. Der Administrator kann [die Header des Proxys](/docs/self-hosting/configuration/#how-the-hub-reads-the-headers) korrigieren. |
+| „This LeapMux Hub has no owner yet“ | Der Hub hat noch keinen Administrator oder im Solo-Modus noch kein Passwort. Solange das so ist, antwortet er nur unter den Adressen, die in der Meldung stehen. | Nutzen Sie eine der Möglichkeiten, die in der Meldung stehen, und führen Sie den Befehl erneut aus. |
+| „nobody approved the registration before its code expired“ | Der Code ist {{< duration registration-code-ttl >}} lang gültig. | Führen Sie den Befehl erneut aus und genehmigen Sie den neuen Code. |
+| „registration key invalid or already consumed“ | Ein Registrierungsschlüssel, den nur ein Skript verwendet, funktioniert nur einmal und ist {{< duration registration-key-ttl >}} lang gültig. | Erstellen Sie einen neuen Schlüssel und führen Sie den Befehl damit aus. |
 | „a pending registration for Hub … exists“ | Ein früherer Versuch mit einem anderen Hub wurde nicht abgeschlossen. | Um ihn zu verwerfen, löschen Sie die Datei, die in der Meldung steht, und führen Sie den Befehl erneut aus. Um ihn abzuschließen, führen Sie den Befehl mit der Adresse des anderen Hubs aus. |
 | „this worker is already registered“ | Für den Rechner gibt es bereits eine Registrierung. | Starten Sie LeapMux dort oder [registrieren Sie ihn erneut](/docs/self-hosting/managing-workers/#move-a-worker-to-another-hub). |
 | „this account already has … workers registered“ | Sie haben das Limit Ihres Hubs erreicht. | [Entfernen Sie einen alten Rechner](/docs/machines/workers/#remove-a-machine) oder bitten Sie den Administrator, [das Limit](/docs/self-hosting/configuration/#limits-for-each-user) zu erhöhen. |

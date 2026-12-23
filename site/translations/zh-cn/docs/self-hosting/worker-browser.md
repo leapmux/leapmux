@@ -3,7 +3,7 @@ title: "Worker 上的浏览器支持"
 description: "为使用浏览器标签页准备机器：Worker 运行哪个浏览器、各平台和容器需要什么、页面可以访问什么，以及可以设置的限制。"
 type: docs
 weight: 8
-source_blob: 616333dc36531f21eec024953b5b758f31a4fbc4
+source_blob: d2c9fab9d16812c8bbd180203bfb0f8f3ded9ce9
 ---
 
 [浏览器标签页](/docs/workspace/browser/)需要其 Worker 上有浏览器。当有人打开第一个浏览器标签页时，Worker 会下载浏览器，因此在 macOS 和 Windows（x64）上无需执行任何操作。在 Linux 上，浏览器还需要系统库，而容器需要包含浏览器的镜像。本页介绍如何准备这样的机器、页面可以访问什么，以及如何设置限制。
@@ -106,7 +106,7 @@ Worker 能够访问的内容，页面都能访问，因为每个连接都从 Wor
 
 ### 另一个 Worker 的网络 {#the-network-of-another-worker}
 
-用户可以在一个 Worker 上运行浏览器，并从该用户的另一个 Worker 发起浏览器的连接。此时，由另一个 Worker 应用本节中的规则。它不需要浏览器，并且在其上设置 `--browser-enabled=false` 不会阻止这种用法。
+用户可以在一个 Worker 上运行浏览器，并从该用户的另一个 Worker 发起浏览器的连接。此时，由另一个 Worker 应用本节中的规则。它不需要浏览器，并且在其上设置 `--browser-enabled=false` 不会阻止这种用法。如需阻止，请在该 Worker 上[关闭您的其他 Worker 的访问权限](/docs/self-hosting/managing-workers/#refuse-your-other-workers)。
 
 ## 浏览器占用的资源 {#what-a-browser-uses}
 

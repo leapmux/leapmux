@@ -3,7 +3,7 @@ title: "リバースプロキシ"
 description: "Caddy、nginx、Traefik、HAProxy、Apacheのいずれかで、LeapMux HubにHTTPSアドレスを設定する方法です。テスト済みの設定ファイル、Hubの設定、確認方法を紹介します。"
 type: docs
 weight: 6
-source_blob: d4f3b0af6f74dd4ca8804d3452fdca2ec8a4b301
+source_blob: 56609361bec54441496fe0d9041f360f2ce87078
 ---
 
 Hub自体は、HTTPSに対応していません。Hubの前段にリバースプロキシを置き、ユーザーとWorkerが`https://hub.example.com`に接続するようにします。このページでは、5種類のプロキシ用に、テスト済みの設定ファイルを紹介します。
@@ -128,7 +128,7 @@ leapmux admin settings set secure_cookies true
 leapmux admin settings set trusted_proxy_ranges '["127.0.0.1", "::1"]'
 ```
 
-このページの設定ファイルは`X-Forwarded-For`を書き込みます。Hubは、デフォルトでこのヘッダーを読み取ります。`Forwarded`を書き込むプロキシの場合は、「[Hubがヘッダーを読み取る方法](/docs/self-hosting/configuration/#how-the-hub-reads-the-headers)」を参照してください。
+このページの設定ファイルは`X-Forwarded-For`を書き込みます。Hubは、デフォルトでこのヘッダーを読み取ります。プロキシが`Forwarded`を書き込む場合は、信頼済みプロキシを追加する前に、そのヘッダーを選択してください。「[Hubがヘッダーを読み取る方法](/docs/self-hosting/configuration/#how-the-hub-reads-the-headers)」を参照してください。
 
 ### HTTPSとHTTP/2を確認する {#verify-https-and-http2}
 

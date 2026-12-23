@@ -3,7 +3,7 @@ title: "設定"
 description: "LeapMux HubまたはWorkerのオプションの設定方法と、優先される値を説明します。待ち受けアドレス、信頼済みプロキシ、データベース、上限の選び方も扱います。"
 type: docs
 weight: 5
-source_blob: 615fc562a87f64c619dd71651143f54dc96d32a5
+source_blob: ebdfaef4a5c4bb3fd8e8aa4fdc4f912f0ec41645
 ---
 
 このガイドでは、HubまたはWorkerのオプションを設定する場所と、同じオプションを2か所で設定した場合に優先される値を説明します。続いて、Hubのアドレス、データベース、上限の選び方を説明します。すべてのオプションの一覧は、「[設定リファレンス](/docs/self-hosting/configuration-reference/)」にあります。
@@ -149,6 +149,8 @@ listen:
 
 リバースプロキシの背後では、すべての接続がプロキシから届きます。プロキシは、ユーザーの実際のアドレスをヘッダーでHubに伝えます。このようなヘッダーはどのクライアントでも送信できるため、信頼済みプロキシを指定するまで、Hubはヘッダーを無視します。
 
+プロキシが`X-Forwarded-For`ではなく`Forwarded`ヘッダーを書き込む場合は、プロキシを追加する前に、[そのヘッダーを選択](#how-the-hub-reads-the-headers)してください。先に選択しないと、Hubはクライアントが書き込んだ`X-Forwarded-For`を読み取るため、クライアントが自分のアドレスを自由に決められてしまいます。
+
 プロキシのアドレスを、**Preferences → Administration → Network Access → Trusted reverse proxies**で追加するか、次のコマンドで追加します。
 
 ```bash
@@ -177,7 +179,7 @@ leapmux admin settings set trusted_proxy_ranges '["127.0.0.1", "::1"]'
 ### Hubがヘッダーを読み取る方法 {#how-the-hub-reads-the-headers}
 
 - Hubは、`trusted_proxy_header`で選択したヘッダーだけを読み取ります。デフォルトは、`X-Forwarded-For`と`X-Forwarded-Proto`の組み合わせで、ほとんどのプロキシがこの2つを書き込みます。
-- プロキシが代わりに`Forwarded`を書き込む場合は、**Preferences → Administration → Network Access → Header of the trusted proxies**で選択するか、`leapmux admin settings set trusted_proxy_header forwarded`を実行してください。プロキシは、このヘッダーを必ず置き換える必要があります。そうしないと、クライアントが自分のアドレスを自由に決められてしまいます。
+- プロキシが代わりに`Forwarded`を書き込む場合は、**Preferences → Administration → Network Access → Header of the trusted proxies**で選択するか、`leapmux admin settings set trusted_proxy_header forwarded`を実行してください。この操作は、プロキシのアドレスを追加する前に行ってください。プロキシは、このヘッダーを必ず置き換える必要があります。そうしないと、クライアントが自分のアドレスを自由に決められてしまいます。
 - アドレスの一覧は右から左へ読み取り、信頼していない最初のアドレスを使います。
 - ヘッダーの形式が正しくない場合や、ヘッダー内のすべてのアドレスを信頼している場合、Hubはユーザーのアドレスを特定できません。その場合に、もう一方のヘッダーを試すことはありません。
 
