@@ -1233,6 +1233,7 @@ describe('createBrowserRows visibility', () => {
       systemPermissions: true,
       localSolo: !localWorker,
       sshInteractiveAuth: true,
+      seeThroughWindow: false,
     })
     try {
       const prefs = prefsWith({})
