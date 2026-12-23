@@ -17,7 +17,7 @@ Paste a screenshot or drag files into the composer, and send with [[key:$mod+Ent
 
 The composer is the message box below the chat. Type your message, and press `⌘Enter` / `Ctrl+Enter` or click **Send**. The agent starts a turn: the work from your message to its last reply.
 
-- The composer formats Markdown while you type, such as `**bold**`, lists, and code blocks. `Enter` starts a new line.
+- The composer formats Markdown while you type, such as `**bold**`, lists, and code blocks. `Enter` starts a new line. Commands and code, such as `cp ~/a ~/b` or `*.ts`, stay as you type them, and the agent receives exactly these characters.
 - To send with `Enter` alone, open the **+** menu of the composer and turn off **Send with ⌘⏎** (**Send with Ctrl+⏎** on Windows and Linux). [Keyboard Shortcuts](/docs/preferences/keyboard-shortcuts/) lists all keys of the composer.
 - A message that starts with `/` runs a command of the agent. Two commands work in every agent: `/clear` starts a new session in the same tab with an empty context, and `/compact` asks the agent to summarize the conversation to free context. The chat keeps the earlier messages.
 

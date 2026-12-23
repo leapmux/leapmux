@@ -5,7 +5,7 @@ import type { CodeLangHandlers } from '~/lib/editor/codeLangPlugin'
 import type { Draft, DraftMetadataRecord } from '~/lib/editor/draftPersistence'
 import type { PluginRefs } from '~/lib/editor/keyboardPlugins'
 import type { LinkClickHandlers } from '~/lib/editor/linkPlugin'
-import { defaultValueCtx, Editor, editorViewCtx, editorViewOptionsCtx, rootCtx } from '@milkdown/core'
+import { defaultValueCtx, Editor, editorViewOptionsCtx, remarkStringifyOptionsCtx, rootCtx } from '@milkdown/core'
 import { clipboard } from '@milkdown/plugin-clipboard'
 import { history } from '@milkdown/plugin-history'
 import { listener, listenerCtx } from '@milkdown/plugin-listener'
@@ -18,32 +18,39 @@ import {
   insertHrInputRule as milkdownInsertHrInputRule,
   strongInputRule as milkdownStrongInputRule,
 } from '@milkdown/preset-commonmark'
-import { gfm, strikethroughInputRule as milkdownStrikethroughInputRule } from '@milkdown/preset-gfm'
+import { gfm, strikethroughInputRule as milkdownStrikethroughInputRule, remarkGFMPlugin } from '@milkdown/preset-gfm'
 import { Plugin, PluginKey } from '@milkdown/prose/state'
-import { $prose } from '@milkdown/utils'
+import { $prose, $remark } from '@milkdown/utils'
 import { trailingDebounce } from '~/lib/debounce'
 import { createCodeHighlightPlugin } from '~/lib/editor/codeHighlightPlugin'
 import { createAutoDetectLanguageExtractor, createCodeLangPlugin } from '~/lib/editor/codeLangPlugin'
+import { createCodeSpanCaretPlugin } from '~/lib/editor/codeSpanCaretPlugin'
 import { createCodeTokenCache } from '~/lib/editor/codeTokenCache'
+import { exportMarkdown } from '~/lib/editor/documentMarkdown'
 import { saveDraft } from '~/lib/editor/draftPersistence'
 import { createLinkBoundaryPlugin, createListItemEnterPlugin, createMarkdownPastePlugin, createSelectionWrapPlugin } from '~/lib/editor/inputPlugins'
-import { createBulletListAfterHardBreakInputRule, createCodeBlockInputRule, createEmphasisStarInputRule, createEmphasisUnderscoreInputRule, createHrInputRule, createInlineCodeInputRule, createLinkInputRule, createOrderedListAfterHardBreakInputRule, createStrikethroughInputRule, createStrongInputRule } from '~/lib/editor/inputRules'
+import { createCodeBlockInputRule, createHeadingAfterHardBreakInputRule, createHrInputRule, createInlineCodeInputRules, createLinkInputRules, createListAfterHardBreakInputRules, createOrderedListWithParenthesisInputRule, createQuoteAfterHardBreakInputRule, createStrikethroughInputRules, createStrongInputRules } from '~/lib/editor/inputRules'
 import {
-  createBlockquoteBackspacePlugin,
+  createBlockBackspacePlugin,
+  createBlockEscapePlugin,
   createCodeBlockBackspacePlugin,
   createCodeBlockEnterPlugin,
-  createCodeBlockEscapePlugin,
   createCodeSpanEscapePlugin,
+  createFormatResetPlugin,
   createListDeleteFixPlugin,
   createPlaceholderPlugin,
   createSelectAllPlugin,
   createSendOnEnterPlugin,
   createSuppressTextSubstitutionPlugin,
   createTabKeyPlugin,
+  createTypedCodeLanguagePlugin,
+  createUndoFormatPlugin,
+  makeInlineCodeInclusive,
 } from '~/lib/editor/keyboardPlugins'
 import { createLinkClickPlugin, createLinkShortcutPlugin } from '~/lib/editor/linkPlugin'
+import { readAsTypedPlugin } from '~/lib/editor/readAsTyped'
 import { tokenizeUncached } from '~/lib/highlightWorkerClient'
-import { serializeEditorDocument } from './documentMarkdown'
+import { remarkCjkFormats, STRIKETHROUGH_OPTIONS } from '~/lib/remarkCjkFormats'
 import { readDraftFromEditor } from './draftManagement'
 
 /**
@@ -123,6 +130,9 @@ export function computeDocStats(doc: Node): DocStats {
  */
 const editorCodeTokens = createCodeTokenCache()
 
+/** Makes the composer read a format as the chat does (see `createMarkdownParser`). */
+const cjkFormatsPlugin = $remark('cjkFormats', () => remarkCjkFormats)
+
 /** Options for building the Milkdown editor. */
 export interface EditorSetupOptions {
   /** The DOM element to mount the editor into. */
@@ -131,7 +141,7 @@ export interface EditorSetupOptions {
   initialContent: string
   /** Mutable-ref accessors used by keyboard/placeholder plugins. */
   pluginRefs: PluginRefs
-  /** Called when Shift+Tab is pressed in a plain paragraph. */
+  /** Called when Shift+Tab is pressed. An editor without a plan mode returns nothing. */
   getOnTogglePlanMode: () => (() => void) | undefined
   /** Code-language popover state setters + getters (getters enable toggle-on-reclick). */
   codeLangHandlers: CodeLangHandlers
@@ -196,13 +206,14 @@ export function buildEditor(opts: EditorSetupOptions): Promise<Editor> {
   const placeholderPlugin = createPlaceholderPlugin(opts.pluginRefs)
   const selectAllPlugin = createSelectAllPlugin()
   const sendPlugin = createSendOnEnterPlugin(opts.pluginRefs)
-  const blockquoteBackspacePlugin = createBlockquoteBackspacePlugin()
-  const tabKeyPlugin = createTabKeyPlugin({
-    onShiftTabInParagraph: () => opts.getOnTogglePlanMode()?.(),
-  })
+  const blockBackspacePlugin = createBlockBackspacePlugin()
+  const tabKeyPlugin = createTabKeyPlugin(opts)
+  const typedCodeLanguagePlugin = createTypedCodeLanguagePlugin()
+  const formatResetPlugin = createFormatResetPlugin()
+  const undoFormatPlugin = createUndoFormatPlugin()
   const codeBlockBackspacePlugin = createCodeBlockBackspacePlugin()
   const codeBlockEnterPlugin = createCodeBlockEnterPlugin()
-  const codeBlockEscapePlugin = createCodeBlockEscapePlugin()
+  const blockEscapePlugin = createBlockEscapePlugin()
   const suppressTextSubstitutionPlugin = createSuppressTextSubstitutionPlugin()
   const listItemEnterPlugin = createListItemEnterPlugin(opts.pluginRefs)
   const codeLangPlugin = createCodeLangPlugin(opts.codeLangHandlers)
@@ -210,6 +221,7 @@ export function buildEditor(opts: EditorSetupOptions): Promise<Editor> {
   const linkShortcutPlugin = createLinkShortcutPlugin(opts.linkClickHandlers)
   const listDeleteFixPlugin = createListDeleteFixPlugin()
   const codeSpanEscapePlugin = createCodeSpanEscapePlugin()
+  const codeSpanCaretPlugin = createCodeSpanCaretPlugin()
   const markdownPastePlugin = createMarkdownPastePlugin()
   const linkBoundaryPlugin = createLinkBoundaryPlugin()
   const selectionWrapPlugin = createSelectionWrapPlugin()
@@ -241,16 +253,16 @@ export function buildEditor(opts: EditorSetupOptions): Promise<Editor> {
         }),
       }))
     : undefined
-  const linkInputRule = createLinkInputRule()
+  const linkInputRules = createLinkInputRules()
   const codeBlockInputRule = createCodeBlockInputRule()
   const hrInputRule = createHrInputRule()
-  const bulletListAfterHardBreakRule = createBulletListAfterHardBreakInputRule()
-  const orderedListAfterHardBreakRule = createOrderedListAfterHardBreakInputRule()
-  const strongInputRule = createStrongInputRule()
-  const emphasisStarInputRule = createEmphasisStarInputRule()
-  const emphasisUnderscoreInputRule = createEmphasisUnderscoreInputRule()
-  const inlineCodeInputRule = createInlineCodeInputRule()
-  const strikethroughInputRule = createStrikethroughInputRule()
+  const listAfterHardBreakRules = createListAfterHardBreakInputRules()
+  const headingAfterHardBreakRule = createHeadingAfterHardBreakInputRule()
+  const quoteAfterHardBreakRule = createQuoteAfterHardBreakInputRule()
+  const orderedListWithParenthesisRule = createOrderedListWithParenthesisInputRule()
+  const strongInputRules = createStrongInputRules()
+  const inlineCodeInputRules = createInlineCodeInputRules()
+  const strikethroughInputRules = createStrikethroughInputRules()
 
   // Code blocks tokenize in the highlight worker; see createCodeHighlightPlugin.
   const codeHighlightPlugin = $prose(() => createCodeHighlightPlugin({
@@ -263,6 +275,22 @@ export function buildEditor(opts: EditorSetupOptions): Promise<Editor> {
     .config((ctx: Ctx) => {
       ctx.set(rootCtx, opts.editorRoot)
       ctx.set(defaultValueCtx, opts.initialContent)
+      makeInlineCodeInclusive(ctx)
+      ctx.set(remarkGFMPlugin.options.key, STRIKETHROUGH_OPTIONS)
+      ctx.update(remarkStringifyOptionsCtx, options => ({
+        ...options,
+        // A list keeps the marker that the user typed. This one is for a list that
+        // nobody typed.
+        bullet: '-' as const,
+        handlers: {
+          ...options.handlers,
+          // The user can type a divider only as `---`. In a list, `- ---` would be a
+          // divider and not an item, so the serializer would change the list to `*`.
+          thematicBreak: (_node, parent) => parent?.type === 'listItem'
+            ? '***'
+            : '---',
+        },
+      }))
       ctx.update(editorViewOptionsCtx, prev => ({
         ...prev,
         attributes: {
@@ -310,10 +338,8 @@ export function buildEditor(opts: EditorSetupOptions): Promise<Editor> {
         saveDraft(draftKey, draft.content, draft.cursor, opts.getDraftMetadataRecords?.(draftKey))
         opts.onDraftSaved?.()
       }, 500)
-      ctx.get(listenerCtx).markdownUpdated((context, raw) => {
-        if (typeof raw !== 'string')
-          return
-        opts.onDocument(serializeEditorDocument(context.get(editorViewCtx).state.doc, () => raw))
+      ctx.get(listenerCtx).markdownUpdated((context) => {
+        opts.onDocument(exportMarkdown(context))
         if (opts.getDocumentDraftKey()) {
           opts.draftSaveDebounce.current?.()
         }
@@ -325,7 +351,10 @@ export function buildEditor(opts: EditorSetupOptions): Promise<Editor> {
       })
     })
     .use(selectAllPlugin)
+    .use(undoFormatPlugin)
     .use(selectionWrapPlugin)
+    // Before the table plugin of the GFM preset, which also handles the arrow keys.
+    .use(blockEscapePlugin)
     .use(commonmark.filter(p =>
       p !== milkdownInsertHrInputRule
       && p !== milkdownCreateCodeBlockInputRule
@@ -335,6 +364,10 @@ export function buildEditor(opts: EditorSetupOptions): Promise<Editor> {
       && p !== milkdownInlineCodeInputRule,
     ))
     .use(gfm.filter(p => p !== milkdownStrikethroughInputRule))
+    // Behind the presets, whose rules it extends.
+    .use(cjkFormatsPlugin)
+    // Behind the presets, whose own plugins read the tags first.
+    .use(readAsTypedPlugin)
     .use(history)
     .use(markdownPastePlugin)
     .use(clipboard)
@@ -344,27 +377,29 @@ export function buildEditor(opts: EditorSetupOptions): Promise<Editor> {
     .use(listItemEnterPlugin)
     .use(listDeleteFixPlugin)
     .use(tabKeyPlugin)
-    .use(codeBlockEscapePlugin)
     .use(codeSpanEscapePlugin)
+    .use(codeSpanCaretPlugin)
+    .use(typedCodeLanguagePlugin)
     .use(sendPlugin)
     .use(codeBlockEnterPlugin)
     .use(codeBlockBackspacePlugin)
-    .use(blockquoteBackspacePlugin)
+    .use(blockBackspacePlugin)
+    .use(formatResetPlugin)
     .use(suppressTextSubstitutionPlugin)
     .use(codeLangPlugin)
     .use(linkClickPlugin)
     .use(linkShortcutPlugin)
     .use(linkBoundaryPlugin)
-    .use(linkInputRule)
+    .use(linkInputRules)
     .use(hrInputRule)
-    .use(bulletListAfterHardBreakRule)
-    .use(orderedListAfterHardBreakRule)
+    .use(listAfterHardBreakRules)
+    .use(headingAfterHardBreakRule)
+    .use(quoteAfterHardBreakRule)
+    .use(orderedListWithParenthesisRule)
     .use(codeBlockInputRule)
-    .use(strongInputRule)
-    .use(emphasisStarInputRule)
-    .use(emphasisUnderscoreInputRule)
-    .use(inlineCodeInputRule)
-    .use(strikethroughInputRule)
+    .use(strongInputRules)
+    .use(inlineCodeInputRules)
+    .use(strikethroughInputRules)
 
   if (createDocTransactionPlugin)
     editor.use(createDocTransactionPlugin)

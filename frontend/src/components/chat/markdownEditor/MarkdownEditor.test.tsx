@@ -1138,7 +1138,7 @@ describe('MarkdownEditor surface', () => {
    * Milkdown's `markdownUpdated` listener never fires for `defaultValueCtx`, so
    * without this emit a host with `onMarkdownChange` learns nothing until the
    * reader types. The value is the round trip, not the prop: the goal dialog
-   * measures it against the worker's byte cap, and the escaped form is what a
+   * measures it against the worker's byte cap, and the round trip is what a
    * send would actually submit.
    */
   it('reports the serialized document for an initialMarkdown seed', async () => {
@@ -1147,14 +1147,14 @@ describe('MarkdownEditor surface', () => {
       <PreferencesProvider>
         <MarkdownEditor
           surface="goal"
-          initialMarkdown="Stop when 2 * 3 = 6"
+          initialMarkdown={'1. a\n1. b'}
           onSend={() => {}}
           onMarkdownChange={md => seen.push(md)}
         />
       </PreferencesProvider>
     ))
     await waitFor(() => expect(seen.length).toBeGreaterThan(0))
-    expect(seen.at(-1)?.trim()).toBe('Stop when 2 \\* 3 = 6')
+    expect(seen.at(-1)?.trim()).toBe('1. a\n2. b')
   })
 
   /**
@@ -1192,7 +1192,7 @@ describe('MarkdownEditor surface', () => {
    */
   it('reports the serialized document for a loaded draft, not the stored string', async () => {
     const KEY = 'draft-round-trip'
-    await saveDraft(KEY, 'Stop when 2 * 3 = 6', -1)
+    await saveDraft(KEY, '1. a\n1. b', -1)
     const seen: string[] = []
     render(() => (
       <PreferencesProvider>
@@ -1205,16 +1205,15 @@ describe('MarkdownEditor surface', () => {
       </PreferencesProvider>
     ))
     await waitFor(() => expect(seen.length).toBeGreaterThan(0))
-    expect(seen.at(-1)?.trim()).toBe('Stop when 2 \\* 3 = 6')
+    expect(seen.at(-1)?.trim()).toBe('1. a\n2. b')
   })
 
   /**
    * A programmatic `set` reports what the DOCUMENT holds, not the string it was
    * handed.
    *
-   * The round trip through ProseMirror is not the identity: it escapes a bare
-   * `*` so the text cannot be re-read as emphasis. A host that mirrors this
-   * report -- the goal dialog measures it against the worker's byte cap --
+   * The round trip through ProseMirror is not the identity: it renumbers an
+   * ordered list. A host that mirrors this report -- the goal dialog measures it against the worker's byte cap --
    * otherwise holds a string that differs from the one a send would submit, and
    * corrects itself a debounce later with no keystroke.
    */
@@ -1234,8 +1233,8 @@ describe('MarkdownEditor surface', () => {
       </PreferencesProvider>
     ))
     await waitFor(() => expect(setContent).toBeTypeOf('function'))
-    setContent?.('Stop when 2 * 3 = 6')
-    await waitFor(() => expect(seen.at(-1)?.trim()).toBe('Stop when 2 \\* 3 = 6'))
+    setContent?.('1. a\n1. b')
+    await waitFor(() => expect(seen.at(-1)?.trim()).toBe('1. a\n2. b'))
   })
 
   /**

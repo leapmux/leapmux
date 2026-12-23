@@ -39,6 +39,7 @@ import {
 import { markdownSourceFallbackHtml } from './markdownSourceFallback'
 import { BLOCKED_IMAGE_LABEL_CLASS, rehypeBlockRemoteImages } from './rehypeBlockRemoteImages'
 import { isCodeFenceClosed, splitCarouselSlides } from './remarkCarousel'
+import { remarkCjkFormats } from './remarkCjkFormats'
 import { remarkDetails } from './remarkDetails'
 import { remarkSafeHtml } from './remarkSafeHtml'
 import { mergeLineTokens, toCachedTokens } from './tokenLines'
@@ -125,6 +126,7 @@ const hastFragmentStringifier = unified().use(rehypeStringify)
 
 const artifactMarkdownStringifier = unified()
   .use(remarkGfm, { tableCellPadding: false, tablePipeAlign: false })
+  .use(remarkCjkFormats)
   .use(remarkStringify, { fences: true })
 
 function stringifyHastNodes(nodes: readonly RootContent[]): string {

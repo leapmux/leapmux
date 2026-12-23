@@ -29,6 +29,7 @@
 import type { Content, Html, Root as MdastRoot, PhrasingContent, ThematicBreak } from 'mdast'
 import type { Position } from 'unist'
 import { createMarkdownParser } from './markdownParse'
+import { BLOCK_PAIRED_TAGS, INLINE_PAIRED_TAGS, INLINE_VOID_TAGS } from './safeHtmlTags'
 
 const MAX_SAFE_HTML_DEPTH = 16
 const MAX_TABLE_SPAN = 100
@@ -40,68 +41,7 @@ const HAS_LT_RE = /</
 /** Singleton parser reused for inner Markdown inside matched HTML blocks. */
 const safeHtmlMarkdownParser = createMarkdownParser()
 
-const INLINE_VOID_TAGS = new Set(['br', 'wbr', 'img'])
-
-const INLINE_PAIRED_TAGS = new Set([
-  'b',
-  'strong',
-  'i',
-  'em',
-  'u',
-  's',
-  'del',
-  'ins',
-  'mark',
-  'sub',
-  'sup',
-  'small',
-  'kbd',
-  'code',
-  'samp',
-  'var',
-  'q',
-  'cite',
-  'dfn',
-  'span',
-  'bdi',
-  'bdo',
-  'ruby',
-  'rt',
-  'rp',
-  'a',
-])
-
 const RUBY_CHILD_TAGS = new Set(['rt', 'rp'])
-
-const BLOCK_PAIRED_TAGS = new Set([
-  'div',
-  'center',
-  'p',
-  'h1',
-  'h2',
-  'h3',
-  'h4',
-  'h5',
-  'h6',
-  'blockquote',
-  'ul',
-  'ol',
-  'li',
-  'dl',
-  'dt',
-  'dd',
-  'figure',
-  'figcaption',
-  'pre',
-  'table',
-  'caption',
-  'thead',
-  'tbody',
-  'tfoot',
-  'tr',
-  'th',
-  'td',
-])
 
 /** Block tags that flatten parsed children directly into phrasing (never nested `<p>`). */
 const PHRASING_ONLY_BLOCKS = new Set([

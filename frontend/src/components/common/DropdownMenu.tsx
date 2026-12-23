@@ -898,8 +898,20 @@ export function DropdownMenu(props: DropdownMenuProps) {
   }
   let unsubscribeViewport: (() => void) | undefined
 
+  // A transition elsewhere on the page can move the anchor without a resize or a
+  // scroll, as the composer does when it expands. No event reports such a move, so
+  // the menu reads the position again when the transition stops. A transition inside
+  // the menu moves no anchor.
+  const repositionAfterExternalTransition = (e: Event) => {
+    if (e.target instanceof Node && popoverEl?.contains(e.target))
+      return
+    scheduleRelayout(false)
+  }
+
   function detachOpenListeners() {
     window.removeEventListener('scroll', repositionOnExternalScroll, true)
+    window.removeEventListener('transitionend', repositionAfterExternalTransition, true)
+    window.removeEventListener('transitioncancel', repositionAfterExternalTransition, true)
     unsubscribeViewport?.()
     unsubscribeViewport = undefined
     resizeObserver?.disconnect()
@@ -911,6 +923,8 @@ export function DropdownMenu(props: DropdownMenuProps) {
   function attachOpenListeners() {
     detachOpenListeners()
     window.addEventListener('scroll', repositionOnExternalScroll, true)
+    window.addEventListener('transitionend', repositionAfterExternalTransition, true)
+    window.addEventListener('transitioncancel', repositionAfterExternalTransition, true)
     unsubscribeViewport = subscribeVisualViewport(handleViewportChange)
 
     // Re-anchor whenever the popover, its trigger, or its enclosing container

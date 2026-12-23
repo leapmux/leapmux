@@ -213,7 +213,7 @@ In a terminal on macOS, press [[cmd:terminal.lineStart]] and [[cmd:terminal.line
 ### Text editing in the composer
 
 {{< tip-of-the-day >}}
-The composer formats Markdown while you type. Press [[key:$mod+e]] for inline code, and `Tab` to indent a list item.
+The composer formats Markdown while you type. Press [[key:$mod+e]] for inline code, and `Tab` to indent a list item. When a format appears and you do not want it, press `Backspace` to get your characters back.
 {{< /tip-of-the-day >}}
 
 You cannot change these keys.
@@ -221,11 +221,16 @@ You cannot change these keys.
 | Where the cursor is | Key | What it does |
 | --- | --- | --- |
 | Any text | `⌘E` / `Ctrl+E` | Turns inline code on or off. |
-| A list item, a quote, or a code block | `Tab`, `Shift+Tab` | Adds or removes one level of indentation. |
-| A heading | `Tab`, `Shift+Tab` | Makes the heading one level smaller or larger. |
-| A normal paragraph | `Tab` | Turns the paragraph into a heading. |
-| A normal paragraph | `Shift+Tab` | Turns plan mode on or off, when the agent supports it. |
-| The start of a quote | `Backspace` | Removes the quote and keeps the text. |
+| The edge of inline code | `←`, `→` | Moves the cursor into or out of the code. The position of the cursor shows on which side you type. |
+| Any text | `Shift+Tab` | Turns plan mode on or off, when the agent supports it. |
+| The end of a format that you just typed, such as bold text or a link | `Backspace`, or `⌘Z` / `Ctrl+Z` | Brings back the characters that you typed. |
+| A list item, a quote, or a code block | `Tab` | Adds one level of indentation. |
+| The start of a list item or a quote | `Backspace` | Removes one level of indentation. |
+| A heading | `Tab` | Makes the heading one level smaller. |
+| The start of a heading | `Backspace` | Makes the heading one level larger. A level 1 heading becomes a normal paragraph. |
+| A table | `Tab` | Goes to the next cell. In the last cell, it adds a row. |
+| An empty list item | `Enter` | Moves the item out of the list by one level. In the middle of a list, this splits the list. |
+| The first or last line of a code block, or the first or last row of a table | `↑`, `↓` | Moves the cursor to the text above or below. When no line for text is there, it adds one, which goes away if you leave it empty. |
 | An empty code block | `Backspace` | Turns the block into a normal paragraph. |
 
 ## Change a shortcut

@@ -28,9 +28,8 @@ export interface LinkPopoverProps {
  * Edit or remove the URL of the link the user clicked.
  *
  * This is the only surface that can unmake a link. Editing a link's visible text
- * does NOT clear its href — the mark is inclusive, so ProseMirror re-applies it
- * even across a delete-and-retype — which means without this popover a corrected
- * label silently ships the original URL to the agent.
+ * does NOT clear its href, which means without this popover a corrected label
+ * silently ships the original URL to the agent.
  */
 export const LinkPopover: Component<LinkPopoverProps> = (props) => {
   const [href, setHref] = createSignal('')

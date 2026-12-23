@@ -1606,3 +1606,37 @@ describe('allowlisted safe HTML rendering in both processors', () => {
     }
   })
 })
+
+describe('formats beside a letter of a script without spaces in both processors', () => {
+  it('closes a format between a sign and the letter', async () => {
+    const md = '**굵게(bold)**은 *강조(x)*는 ~~취소(x)~~는 **「引用」**です'
+    for (const [name, render] of await processors()) {
+      expect(render(md), name).toContain('<strong>굵게(bold)</strong>은 <em>강조(x)</em>는 <del>취소(x)</del>는 <strong>「引用」</strong>です')
+    }
+  })
+
+  it('strikes a text through only between double tildes', async () => {
+    for (const [name, render] of await processors()) {
+      const html = render('3~5분, 약 10~15분 걸린다 ~~취소~~')
+      expect(html, name).toContain('3~5분, 약 10~15분 걸린다 <del>취소</del>')
+    }
+  })
+
+  it('writes the letter as it is in the preview of a table', () => {
+    const { document } = renderPlainOrSource('> | a |\n> | - |\n> | **굵게(bold)**은 ~~취소(x)~~는 |', { artifactBlocks: true })
+    if (document.kind !== 'rich')
+      throw new Error('The reviewable table is missing.')
+    const table = document.segments
+      .flatMap(segment => segment.kind === 'html'
+        ? Object.values(segment.nestedSlots ?? {})
+        : [segment])
+      .find(slot => slot.kind === 'table')
+    expect(table?.artifact?.markdownPreview).toContain('|**굵게(bold)**은 ~~취소(x)~~는|')
+  })
+
+  it('closes no format between a sign and a Latin letter', async () => {
+    for (const [name, render] of await processors()) {
+      expect(render('**a)**b'), name).toContain('**a)**b')
+    }
+  })
+})
