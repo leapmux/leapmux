@@ -194,6 +194,9 @@ type serverOptions struct {
 	// mailSender, when set, replaces the Hub's sender, so a test can hold a
 	// send open and observe what the shutdown joins.
 	mailSender mail.Sender
+	// turnstileEndpoint, when set, replaces the address of Cloudflare, so a test
+	// can count the requests of the captcha check and never leaves the machine.
+	turnstileEndpoint string
 }
 
 // WithFrontendHandler overrides the default frontend handler.
@@ -208,6 +211,14 @@ func WithFrontendHandler(h http.Handler) ServerOption {
 func withMailSender(sender mail.Sender) ServerOption {
 	return func(o *serverOptions) {
 		o.mailSender = sender
+	}
+}
+
+// withTurnstileEndpoint sends the captcha checks of Turnstile to endpoint for a test.
+// It is unexported on purpose: production asks Cloudflare.
+func withTurnstileEndpoint(endpoint string) ServerOption {
+	return func(o *serverOptions) {
+		o.turnstileEndpoint = endpoint
 	}
 }
 
@@ -523,7 +534,11 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 	// Bot-protection managers, shared between the interceptor chain and the
 	// auth service so issuance and enforcement cannot disagree.
 	rateLimitMgr := ratelimit.NewManager(setMgr)
-	captchaMgr := captcha.NewManager(st, setMgr, cfg.SoloMode, captcha.WithVerificationLimit(rateLimitMgr.ReserveCaptcha))
+	captchaOptions := []captcha.Option{captcha.WithVerificationLimit(rateLimitMgr.ReserveCaptcha)}
+	if so.turnstileEndpoint != "" {
+		captchaOptions = append(captchaOptions, captcha.WithTurnstileEndpoint(so.turnstileEndpoint))
+	}
+	captchaMgr := captcha.NewManager(st, setMgr, cfg.SoloMode, captchaOptions...)
 
 	// Provision the default captcha row at startup so the request path
 	// never writes: a first Login on a fresh install must not depend on a
