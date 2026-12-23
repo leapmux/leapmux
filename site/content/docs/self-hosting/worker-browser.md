@@ -105,7 +105,7 @@ The proxy, not the Worker, looks up the address of each name. The Worker cannot 
 
 ### The network of another Worker
 
-A user can run the browser on one Worker and send its connections from another Worker of the same user. The other Worker then applies the rules of this section. It needs no browser, and `--browser-enabled=false` on it does not prevent this use.
+A user can run the browser on one Worker and send its connections from another Worker of the same user. The other Worker then applies the rules of this section. It needs no browser, and `--browser-enabled=false` on it does not prevent this use. To prevent it, [turn off the access of your other Workers](/docs/self-hosting/managing-workers/#refuse-your-other-workers) on that Worker.
 
 ## What a browser uses
 

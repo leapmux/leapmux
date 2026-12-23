@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"connectrpc.com/connect/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
@@ -797,6 +798,7 @@ func TestBrowserErrorCode(t *testing.T) {
 		{&browser.LimitError{Message: "x"}, codes.FailedPrecondition},
 		{&browser.UnavailableError{Reason: "x"}, codes.Unavailable},
 		{&browser.RouteError{NetworkWorkerID: "worker-2", Cause: os.ErrDeadlineExceeded}, codes.Unavailable},
+		{&browser.RouteError{NetworkWorkerID: "worker-2", Cause: connect.NewError(connect.CodePermissionDenied, "refused")}, codes.PermissionDenied},
 		{&browser.ForbiddenError{Message: "x"}, codes.PermissionDenied},
 		{&browser.ActionError{Message: "x"}, codes.Aborted},
 		// A wrapped error keeps its code.

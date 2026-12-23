@@ -7,6 +7,8 @@ import (
 	"net"
 	"sync"
 
+	"connectrpc.com/connect/v2"
+
 	"github.com/leapmux/leapmux/internal/util/userid"
 )
 
@@ -37,15 +39,25 @@ type OpenRouteFunc func(ctx context.Context, userID userid.UserID, networkWorker
 const MsgNoRoutes = "this Worker cannot reach other Workers"
 
 // RouteError is a route that did not open: the network Worker is offline, or
-// the Hub refused the channel to it. A session whose open fails with it
-// reports SUSPENDED, so its next use opens the route again, and a call fails
-// with Unavailable.
+// that Worker or the Hub refused the channel (see Refused). A session whose
+// open fails with it reports SUSPENDED, so its next use opens the route again.
+// A call fails with PermissionDenied after a refusal, and with Unavailable
+// otherwise.
 type RouteError struct {
 	NetworkWorkerID string
 	Cause           error
 }
 
+// Refused reports whether the network Worker or the Hub answered and refused the
+// route. A network Worker whose option accept_worker_calls is off refuses each one.
+func (e *RouteError) Refused() bool {
+	return connect.CodeOf(e.Cause) == connect.CodePermissionDenied
+}
+
 func (e *RouteError) Error() string {
+	if e.Refused() {
+		return fmt.Sprintf("the network Worker %s refused the connection: %v", e.NetworkWorkerID, e.Cause)
+	}
 	return fmt.Sprintf("the network Worker %s is offline or unreachable: %v", e.NetworkWorkerID, e.Cause)
 }
 

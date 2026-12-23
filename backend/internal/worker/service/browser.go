@@ -340,7 +340,7 @@ func browserErrorCode(err error) codes.Code {
 	switch {
 	case errors.As(err, &argument), errors.As(err, &artifactInput), errors.Is(err, browser.ErrURLNotAllowed):
 		return codes.InvalidArgument
-	case errors.As(err, &forbidden):
+	case errors.As(err, &forbidden), errors.As(err, &route) && route.Refused():
 		return codes.PermissionDenied
 	case errors.As(err, &notFound), errors.Is(err, browser.ErrStaleRef), errors.Is(err, browser.ErrUnknownRef):
 		return codes.NotFound
