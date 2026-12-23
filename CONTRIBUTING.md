@@ -450,6 +450,7 @@ One configuration covers the repository:
 | [`frontend/oxlint/shared.ts`](frontend/oxlint/shared.ts) | The rules that every file obeys, and the reason for each rejected rule |
 | [`frontend/oxlint/webApp.ts`](frontend/oxlint/webApp.ts) | The overrides for the web app and its tests |
 | [`frontend/oxlint/leapmuxPlugin.ts`](frontend/oxlint/leapmuxPlugin.ts) | The rules of this project, such as the ban on a DOM `title` |
+| [`frontend/oxlint/jsdocPlugin.ts`](frontend/oxlint/jsdocPlugin.ts) | The loader for three rules of `eslint-plugin-jsdoc`, whose own entry requires `eslint` |
 | [`frontend/oxlint/chatPipelinePlugin.ts`](frontend/oxlint/chatPipelinePlugin.ts) | The rules of the [chat render pipeline](#three-layer-chat-render-pipeline), which read types |
 
 Rules for working with the linter:

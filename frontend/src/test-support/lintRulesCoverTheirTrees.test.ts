@@ -109,6 +109,27 @@ const LINE_START_WHITESPACE_SAMPLES: LintSample[] = [
   { label: '^\\s* inside a leading non-capturing group', file: 'tests/e2e/auditProbe.spec.ts', source: 'void /^(?:\\s*[-+*]\\s|\\d)/m' },
 ]
 
+/** A tag that describes another parameter than the function has. */
+const STALE_PARAM_TAG_SAMPLES: LintSample[] = [
+  { label: 'a @param tag for a renamed parameter in src', file: 'src/lib/auditProbe.ts', source: '/** @param before text */\nexport function probe(after: string) { return after }' },
+  { label: 'a @param tag for a renamed parameter in a component', file: 'src/components/auditProbe.tsx', source: '/** @param before text */\nexport function probe(after: string) { return after }' },
+  { label: 'a @param tag for a renamed parameter in an E2E helper', file: 'tests/e2e/helpers/auditProbe.ts', source: '/** @param before text */\nexport function probe(after: string) { return after }' },
+  { label: 'two @param tags in the wrong order', file: 'src/lib/auditProbe.ts', source: '/**\n * @param b text\n * @param a text\n */\nexport const probe = (a: string, b: string) => a + b' },
+  { label: 'a @param tag for a property that the function does not read', file: 'src/lib/auditProbe.ts', source: '/**\n * @param input text\n * @param input.before text\n */\nexport const probe = ({ after }: { after: string }) => after' },
+]
+
+const STALE_RETURNS_TAG_SAMPLES: LintSample[] = [
+  { label: 'a @returns tag on a function that returns nothing', file: 'src/lib/auditProbe.ts', source: '/** @returns the text */\nexport function probe(value: string) { void value }' },
+]
+
+const STALE_YIELDS_TAG_SAMPLES: LintSample[] = [
+  { label: 'a @yields tag on a generator that yields nothing', file: 'src/lib/auditProbe.ts', source: '/** @yields the text */\nexport function* probe(value: string) { void value }' },
+]
+
+const TAG_NAME_SAMPLES: LintSample[] = [
+  { label: 'a misspelled @param tag', file: 'src/lib/auditProbe.ts', source: '/** @parm value text */\nexport function probe(value: string) { return value }' },
+]
+
 const ALLOWED_ARCHITECTURE_SAMPLES: LintSample[] = [
   // A line-start pattern that cannot cross a line terminator, or that has no `m` flag,
   // so that `^` matches at the start of the text alone.
@@ -214,7 +235,7 @@ const REGISTRATION_SAMPLES: LintSample[] = [
 ]
 
 /** The rules that the probes break. A probe can break another rule also, such as one about its layout. */
-const PROBED_PLUGINS = ['chat-pipeline', 'leapmux']
+const PROBED_PLUGINS = ['chat-pipeline', 'leapmux', 'jsdoc', 'jsdoc-js']
 
 /** What the linter reported for the probes. */
 interface Inspection {
@@ -390,6 +411,10 @@ const REJECTED: Array<{ rule: string, samples: LintSample[] }> = [
   { rule: 'leapmux/no-bare-expect', samples: BARE_EXPECT_SAMPLES },
   { rule: 'leapmux/no-handmade-working-dir', samples: WORKING_DIR_BRAND_SAMPLES },
   { rule: 'leapmux/no-line-start-whitespace-run', samples: LINE_START_WHITESPACE_SAMPLES },
+  { rule: 'jsdoc-js/check-param-names', samples: STALE_PARAM_TAG_SAMPLES },
+  { rule: 'jsdoc-js/require-returns-check', samples: STALE_RETURNS_TAG_SAMPLES },
+  { rule: 'jsdoc-js/require-yields-check', samples: STALE_YIELDS_TAG_SAMPLES },
+  { rule: 'jsdoc/check-tag-names', samples: TAG_NAME_SAMPLES },
   { rule: 'chat-pipeline/layer-imports', samples: RESTRICTED_IMPORT_SAMPLES },
   { rule: 'chat-pipeline/no-forbidden-assertion', samples: RESTRICTED_ASSERTION_SAMPLES },
   { rule: 'chat-pipeline/no-provider-decision', samples: [...PROVIDER_DECISION_SAMPLES, ...WIRE_TOKEN_SAMPLES, ...CONTRACT_TABLE_SAMPLES] },

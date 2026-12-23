@@ -38,12 +38,13 @@ export const JS_PLUGINS: NonNullable<OxlintConfig['jsPlugins']> = [
   { name: 'perfectionist', specifier: packagePath('eslint-plugin-perfectionist') },
   { name: 'regexp', specifier: packagePath('eslint-plugin-regexp') },
   { name: 'solid', specifier: packagePath('eslint-plugin-solid') },
+  localPlugin('jsdoc-js', 'jsdocPlugin.ts'),
   localPlugin('leapmux', 'leapmuxPlugin.ts'),
   localPlugin('chat-pipeline', 'chatPipelinePlugin.ts'),
 ]
 
 /** The plugins that oxlint implements itself. */
-export const PLUGINS: NonNullable<OxlintConfig['plugins']> = ['typescript', 'unicorn', 'oxc', 'import', 'node', 'promise']
+export const PLUGINS: NonNullable<OxlintConfig['plugins']> = ['typescript', 'unicorn', 'oxc', 'import', 'jsdoc', 'node', 'promise']
 
 /** Global names that exist in one runtime only, or that a reader cannot trace to an import. */
 export const AMBIENT_GLOBALS = [
@@ -125,6 +126,8 @@ const REJECTED_RULES: OxlintConfig['rules'] = {
   // `import type {} from './registry'` loads a module augmentation and nothing else.
   'import/no-empty-named-blocks': 'off',
   'unicorn/require-module-specifiers': 'off',
+  // No rule asks for a tag. A sentence describes what a generator yields.
+  'jsdoc/require-yields': 'off',
   // TypeScript resolves every import and reports a missing export itself.
   'import/default': 'off',
   'import/namespace': 'off',
@@ -354,6 +357,36 @@ const REGEX_RULES: OxlintConfig['rules'] = Object.fromEntries([
   'strict',
 ].map(rule => [`regexp/${rule}`, 'error']))
 
+/**
+ * The rules of `eslint-plugin-jsdoc` that `./jsdocPlugin.ts` loads, each with the text of the
+ * tag that it checks. oxlint does not implement these rules itself.
+ *
+ * Do not add `check-alignment`, `check-types`, `multiline-blocks` or `no-multi-asterisks`.
+ * Each one visits every node of a file, and the four add about five seconds to a lint of 18.
+ */
+export const JSDOC_PLUGIN_RULES = {
+  'check-param-names': '@param',
+  'require-returns-check': '@return',
+  'require-yields-check': '@yield',
+}
+
+/**
+ * Mistakes inside a JSDoc comment. No compiler compares a tag with the code, so a tag survives
+ * a rename of the parameter that it describes, and the reader then trusts a sentence about
+ * nothing. The `correctness` category turns on more rules of the `jsdoc` plugin.
+ *
+ * No rule asks for a comment. A comment with one `@param` needs one for each parameter.
+ */
+const JSDOC_RULES: OxlintConfig['rules'] = {
+  'jsdoc/check-access': 'error',
+  // Reports a misspelled tag, such as `@parm`, which every other rule skips.
+  'jsdoc/check-tag-names': ['error', { definedTags: ['vitest-environment'] }],
+  'jsdoc/empty-tags': 'error',
+  'jsdoc/require-param-name': 'error',
+  'jsdoc/require-returns-description': 'error',
+  ...Object.fromEntries(Object.keys(JSDOC_PLUGIN_RULES).map(rule => [`jsdoc-js/${rule}`, 'error'])),
+}
+
 /** The rules of this repository that hold for every file. `./leapmuxPlugin.ts` gives the reasons. */
 const LEAPMUX_RULES: OxlintConfig['rules'] = {
   'leapmux/no-dom-title': 'error',
@@ -367,6 +400,7 @@ export const SHARED_RULES: NonNullable<OxlintConfig['rules']> = {
   ...TYPED_RULES,
   ...IDIOM_RULES,
   ...REGEX_RULES,
+  ...JSDOC_RULES,
   ...LEAPMUX_RULES,
   ...FORMAT_RULES,
 }

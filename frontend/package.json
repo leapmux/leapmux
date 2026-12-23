@@ -92,6 +92,7 @@
     "ajv": "^8.20.0",
     "ds-store": "^0.1.6",
     "eslint-plugin-antfu": "^3.3.2",
+    "eslint-plugin-jsdoc": "^65.8.5",
     "eslint-plugin-perfectionist": "^5.14.0",
     "eslint-plugin-regexp": "^3.3.3",
     "eslint-plugin-solid": "^0.20.1",
@@ -129,6 +130,13 @@
       }
     },
     "eslint-plugin-antfu": {
+      "peerDependenciesMeta": {
+        "eslint": {
+          "optional": true
+        }
+      }
+    },
+    "eslint-plugin-jsdoc": {
       "peerDependenciesMeta": {
         "eslint": {
           "optional": true
