@@ -17,6 +17,13 @@ import { useSectionToggle } from './useSectionToggle'
 // Types
 // ---------------------------------------------------------------------------
 
+/** What a section body can learn about the pane that holds it. */
+export interface SectionContentContext {
+  visible: Accessor<boolean>
+  /** The box that scrolls the body, once it is mounted. */
+  scroller: Accessor<HTMLElement | undefined>
+}
+
 export interface SidebarSectionDef {
   id: string
   title: string
@@ -42,7 +49,7 @@ export interface SidebarSectionDef {
    * the returned JSX persists for the lifetime of the section.  Reactive props
    * inside the JSX still update fine-grainedly via SolidJS getters.
    */
-  content: (ctx?: { visible: Accessor<boolean> }) => JSX.Element
+  content: (ctx?: SectionContentContext) => JSX.Element
   /** Content that stays below the header while the section body scrolls. */
   pinnedContent?: () => JSX.Element
   /** Whether section can be collapsed/expanded. Default: true. */
@@ -264,11 +271,11 @@ export const CollapsibleSidebar: Component<CollapsibleSidebarProps> = (props) =>
             // Content is rendered once per section mount. Reactive props inside
             // the returned JSX update fine-grainedly via SolidJS prop getters.
             const renderedPinnedContent = section().pinnedContent?.()
-            const renderedContent = section().content({ visible: sectionVisible })
+            const [contentEl, setContentEl] = createSignal<HTMLDivElement>()
+            const renderedContent = section().content({ visible: sectionVisible, scroller: contentEl })
             // Rendered once per section mount, for the same reason as the
             // content above: a header action holds a popover trigger, and a
             // node rebuilt under an open popover takes the popover with it.
-            const [contentEl, setContentEl] = createSignal<HTMLDivElement>()
             const renderedHeaderActions = section().headerActions?.({ open: sectionOpen })
 
             const isStatic = () => section().collapsible === false

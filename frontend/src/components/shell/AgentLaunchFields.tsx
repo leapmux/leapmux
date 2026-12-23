@@ -372,7 +372,7 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
     disposed = true
   })
 
-  const refreshProvidersAndCatalog = async () => {
+  const refreshProvidersAndSelectedCatalog = async () => {
     await picker.onRefresh()
     if (disposed)
       return
@@ -384,7 +384,7 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
   const refreshAll = async () => {
     const tasks: Promise<unknown>[] = [
       refreshCommon(),
-      refreshProvidersAndCatalog(),
+      refreshProvidersAndSelectedCatalog(),
     ]
     if (refreshSessions)
       tasks.push(refreshSessions())
@@ -642,7 +642,10 @@ export const AgentLaunchFields: Component<AgentLaunchFieldsProps> = (props) => {
                   catalogs: providerSelection.allProviderCatalogs,
                   availableProviders: () => picker.availableProviders,
                   loading: () => picker.loading,
-                  onRefresh: picker.onRefresh,
+                  // The menu of a fork offers one provider, so it needs only that catalog.
+                  onRefresh: () => void (props.forkHeader
+                    ? refreshProvidersAndSelectedCatalog()
+                    : picker.onRefreshWithCatalogs()),
                   refreshingProvider: picker.refreshingProvider,
                   onRefreshProviderCatalog: provider => void picker.onRefreshProviderCatalog(provider),
                   disabled: Boolean(props.forkHeader),

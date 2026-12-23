@@ -3,7 +3,7 @@ title: "Resolver problemas de agentes e terminais"
 description: "Resolva problemas com um agente que não aparece, não inicia ou não responde, um terminal encerrado, um shell ausente e o erro “no Hub selected” em uma aba."
 type: docs
 weight: 2
-source_blob: 11b5f4a79ac75f5e98ce81cbf4c5e7b29c38f381
+source_blob: c7aab02172a5e3f30f54ad649f223091b6506648
 ---
 
 Esta página ajuda quando um agente ou um terminal não inicia, não responde ou não se comporta como no seu próprio shell. Faça cada verificação na máquina que roda o agente. A maneira mais rápida é usar uma aba de terminal do LeapMux nessa máquina, exceto quando uma etapa pedir o seu próprio terminal.
@@ -17,7 +17,7 @@ O LeapMux lista um agente somente quando o shell de login da máquina encontra o
 1. No launcher, observe o primeiro botão acima da caixa de mensagem. Ele deve mostrar a máquina em que você instalou o agente.
 2. Abra uma aba de terminal nessa máquina e rode o comando do agente, por exemplo, `claude --version`.
 3. Se o shell não encontrar o comando, instale o agente nessa máquina. Se o agente já estiver instalado, adicione o diretório dele ao `PATH` no perfil do seu shell, como `~/.zshrc` ou `~/.bashrc`.
-4. No launcher, abra o menu do agente e do modelo e clique em **Refresh Available Agents**.
+4. No launcher, abra o menu do agente e do modelo e clique em **Refresh Agents and Models**.
 
 Agora o menu lista o agente. O comando `leapmux agent providers` mostra a mesma lista.
 

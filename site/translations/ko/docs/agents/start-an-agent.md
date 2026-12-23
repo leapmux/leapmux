@@ -3,7 +3,7 @@ title: "에이전트 시작하기"
 description: "LeapMux에서 코딩 에이전트를 시작하는 방법을 설명합니다. 폴더, Git 워크트리, 모델, 권한을 선택하고 첫 메시지를 보냅니다. 여러 에이전트를 한꺼번에 시작할 수도 있습니다."
 type: docs
 weight: 1
-source_blob: 71db181bf4a7312747ea6aef1cceb04bfd5f8d43
+source_blob: dc6a85b86c30fff8a9d7c418e4dbfbf5b8995584
 ---
 
 원하는 폴더에서 코딩 에이전트를 시작하세요. 첫 메시지는 함께 보내도 되고, 보내지 않아도 됩니다.
@@ -32,7 +32,7 @@ source_blob: 71db181bf4a7312747ea6aef1cceb04bfd5f8d43
 
 5단계의 목록에 원하는 에이전트가 없으면, 그 컴퓨터에 에이전트의 프로그램을 설치하고 목록의 검색란 옆에 있는 새로 고침 버튼을 클릭하세요. 에이전트가 표시되지 않는 다른 원인은 [에이전트와 터미널 문제 해결하기](/docs/troubleshooting/agents-and-terminals/)에서 설명합니다.
 
-{{< screenshot src="launcher-model-picker" alt="런처의 메시지 입력란 아래에서 연 목록. Search agent or model 검색란과 그 옆의 새로 고침 버튼, 에이전트마다 하나씩 있는 행이 보입니다. Claude Code 행이 펼쳐져 모델 다섯 개가 표시되고, 선택된 Sonnet에 체크 표시가 있습니다." caption="검색란 옆의 버튼을 클릭하면 컴퓨터에서 에이전트를 다시 찾습니다." >}}
+{{< screenshot src="launcher-model-picker" alt="런처의 메시지 입력란 아래에서 연 목록. Search agent or model 검색란과 그 옆의 새로 고침 버튼, 에이전트마다 하나씩 있는 행이 보입니다. Claude Code 행이 펼쳐져 모델 다섯 개가 표시되고, 선택된 Sonnet에 체크 표시가 있습니다." caption="검색란 옆의 버튼을 클릭하면 컴퓨터에서 에이전트를 다시 찾고, 각 에이전트에서 현재 사용할 수 있는 모델 목록도 새로 불러옵니다." >}}
 
 3단계에서 폴더 트리 위의 눈 아이콘은 숨김 파일을 표시하고, 집 아이콘은 홈 폴더를 엽니다. Windows에서는 경로 옆의 메뉴에서 드라이브를 선택합니다.
 

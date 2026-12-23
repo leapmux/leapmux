@@ -3,7 +3,7 @@ title: "Resolver problemas do LeapMux Desktop"
 description: "Resolva problemas do LeapMux Desktop: Connect desativado, erro na tela inicial, agentes que param quando você fecha a janela ou comando leapmux ausente."
 type: docs
 weight: 1
-source_blob: b6d6922dac027fc29bc51ac95d711f6007d1ceb6
+source_blob: e490a87677136d3e6bd3c98f762eb9d063c691e3
 ---
 
 Esta página ajuda quando o LeapMux Desktop não inicia, não se conecta ou encerra seus agentes. Faça todas as verificações no computador que apresenta o problema.
@@ -84,7 +84,7 @@ Enquanto o ícone não aparece, fechar a janela encerra o LeapMux Desktop.
 
 O launcher é o formulário que abre uma aba. O LeapMux Desktop não instala agentes. Ele encontra os agentes que funcionam no seu próprio shell neste computador. No Windows, esse shell é o PowerShell; por isso, o LeapMux não encontra um agente que você instalou apenas no WSL.
 
-Abra uma aba de terminal no LeapMux e inicie o seu agente nela, por exemplo, com `claude`. Se isso funcionar, clique em **Refresh Available Agents** no menu do agente, no launcher. Se o shell não encontrar o comando, consulte [Resolver problemas de agentes e terminais](/docs/troubleshooting/agents-and-terminals/).
+Abra uma aba de terminal no LeapMux e inicie o seu agente nela, por exemplo, com `claude`. Se isso funcionar, clique em **Refresh Agents and Models** no menu do agente, no launcher. Se o shell não encontrar o comando, consulte [Resolver problemas de agentes e terminais](/docs/troubleshooting/agents-and-terminals/).
 
 ## Um terminal informa que o `leapmux` não foi encontrado {#a-terminal-says-that-leapmux-is-not-found}
 

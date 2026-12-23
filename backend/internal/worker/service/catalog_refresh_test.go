@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/channel"
+	"github.com/leapmux/leapmux/internal/worker/config"
 )
 
 func TestRefreshProviderOptionCatalog_ProbesPersistsAndUpdatesListAvailableProviders(t *testing.T) {
@@ -362,4 +364,108 @@ func TestRefreshProviderOptionCatalog_StopAllMapsToUnavailable(t *testing.T) {
 	require.Len(t, w.errors, 1)
 	assert.Equal(t, int32(codes.Unavailable), w.errors[0].code)
 	assert.Contains(t, w.errors[0].message, "shutting down")
+}
+
+// refreshCatalog dispatches one refresh and returns what the handler sent.
+func refreshCatalog(t *testing.T, ctx context.Context, dispatcher testRPCDispatcher, provider leapmuxv1.AgentProvider) *testResponseWriter {
+	t.Helper()
+	payload, err := proto.Marshal(&leapmuxv1.RefreshProviderOptionCatalogRequest{Provider: provider})
+	require.NoError(t, err)
+	w := newTestWriter()
+	dispatchTestRequest(dispatcher, ctx, channel.LocalAgentCaller(userid.MustNew("user-1")), &leapmuxv1.InnerRpcRequest{
+		Method:  leapmuxv1connect.WorkerAgentServiceRefreshProviderOptionCatalogProcedure,
+		Payload: payload,
+	}, w)
+	return w
+}
+
+func TestRefreshProviderOptionCatalog_MapsTimeoutAndCanceledRequest(t *testing.T) {
+	t.Parallel()
+
+	const provider = leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX
+	reg, ok := testRegistry.Registration(provider)
+	require.True(t, ok)
+	started := make(chan struct{}, 2)
+	reg.ProbeCatalog = func(ctx context.Context, _ agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+		started <- struct{}{}
+		<-ctx.Done()
+		// A provider often reports the closed pipe, and not the timeout behind it.
+		return nil, errors.New("the process closed its output")
+	}
+	svc, dispatcher, _ := setupTestService(t, withRegistry(agenttest.MustNewRegistry(reg)))
+
+	svc.AgentStartupTimeout = 20 * time.Millisecond
+	timedOut := refreshCatalog(t, t.Context(), dispatcher, provider)
+	require.Len(t, timedOut.errors, 1)
+	assert.Equal(t, int32(codes.DeadlineExceeded), timedOut.errors[0].code)
+	assert.Contains(t, timedOut.errors[0].message, "timed out")
+	<-started
+
+	svc.AgentStartupTimeout = time.Hour
+	ctx, cancel := context.WithCancel(t.Context())
+	go func() {
+		<-started
+		cancel()
+	}()
+	canceled := refreshCatalog(t, ctx, dispatcher, provider)
+	require.Len(t, canceled.errors, 1)
+	assert.Equal(t, int32(codes.Canceled), canceled.errors[0].code)
+}
+
+func TestRefreshProviderOptionCatalog_WaitForOtherProbesDoesNotTimeOut(t *testing.T) {
+	t.Parallel()
+
+	const provider = leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX
+	others := []leapmuxv1.AgentProvider{
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_PI,
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE,
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE,
+	}
+	limit := config.ResolveStartupConcurrency(0)
+	require.GreaterOrEqual(t, len(others), limit, "the other probes must take every permit")
+
+	release := make(chan struct{})
+	holding := make(chan struct{}, limit)
+	regs := make([]agent.Registration, 0, limit+1)
+	for _, other := range others[:limit] {
+		reg, ok := testRegistry.Registration(other)
+		require.True(t, ok)
+		reg.ProbeCatalog = func(context.Context, agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+			holding <- struct{}{}
+			<-release
+			return nil, nil
+		}
+		regs = append(regs, reg)
+	}
+	reg, ok := testRegistry.Registration(provider)
+	require.True(t, ok)
+	reg.ProbeCatalog = func(context.Context, agent.Options) ([]*leapmuxv1.AvailableOptionGroup, error) {
+		return nil, nil
+	}
+	svc, dispatcher, _ := setupTestService(t, withRegistry(agenttest.MustNewRegistry(append(regs, reg)...)))
+
+	var wg sync.WaitGroup
+	for _, other := range others[:limit] {
+		wg.Go(func() {
+			_, err := svc.Agents.ProbeProviderOptionCatalog(t.Context(), other, agent.Options{StartupTimeout: time.Hour})
+			assert.NoError(t, err)
+		})
+	}
+	for range limit {
+		<-holding
+	}
+
+	const timeout = 20 * time.Millisecond
+	svc.AgentStartupTimeout = timeout
+	go func() {
+		assert.Eventually(t, func() bool { return svc.Agents.CatalogProbeWaitersForTest(provider) == 1 }, 10*time.Second, time.Millisecond)
+		// The request now waits for a permit. Hold it for longer than the timeout.
+		time.Sleep(5 * timeout)
+		close(release)
+	}()
+	w := refreshCatalog(t, t.Context(), dispatcher, provider)
+	wg.Wait()
+	assert.Empty(t, w.errors)
+	assert.Len(t, w.responses, 1)
 }

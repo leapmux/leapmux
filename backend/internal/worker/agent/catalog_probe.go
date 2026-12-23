@@ -36,6 +36,11 @@ type catalogProbeCall struct {
 // mode catalog without registering a live tab or leaving a persistent session
 // behind. Concurrent calls for the same provider share one in-flight probe;
 // the probe cancels only when every waiter has canceled or StopAll runs.
+//
+// Probes of different providers run together up to the capacity of
+// catalogProbeSlots, and the rest wait for a permit. The startup timeout of
+// opts starts when the probe gets its permit, so a caller must not put its own
+// timeout around this call: that timeout would also count the wait.
 func (m *Manager) ProbeProviderOptionCatalog(
 	ctx context.Context,
 	provider leapmuxv1.AgentProvider,
@@ -68,7 +73,7 @@ func (m *Manager) ProbeProviderOptionCatalog(
 		call.waiters++
 		m.mu.Unlock()
 	} else {
-		probeCtx, probeCancel := context.WithTimeout(context.Background(), opts.EffectiveStartupTimeout())
+		probeCtx, probeCancel := context.WithCancel(context.Background())
 		call = &catalogProbeCall{
 			done:    make(chan struct{}),
 			cancel:  probeCancel,
@@ -90,6 +95,12 @@ func (m *Manager) ProbeProviderOptionCatalog(
 				close(call.done)
 				m.catalogProbeWG.Done()
 			}()
+			release, err := acquireSlot(probeCtx, m.catalogProbeSlots)
+			if err != nil {
+				call.err = err
+				return
+			}
+			defer release()
 			call.groups, call.err = runCatalogProbe(probeCtx, reg, opts, agentDirs)
 		}()
 	}
@@ -132,6 +143,8 @@ func runCatalogProbe(
 	opts Options,
 	agentDirs *agentdir.Dirs,
 ) ([]*leapmuxv1.AvailableOptionGroup, error) {
+	ctx, cancel := context.WithTimeout(ctx, opts.EffectiveStartupTimeout())
+	defer cancel()
 	if opts.WorkingDir == "" {
 		tempDir, err := os.MkdirTemp("", "leapmux-catalog-probe-*")
 		if err != nil {
@@ -153,7 +166,13 @@ func runCatalogProbe(
 		opts.Options = make(optionmap.Map)
 	}
 
-	return reg.ProbeCatalog(ctx, opts)
+	groups, err := reg.ProbeCatalog(ctx, opts)
+	// A provider can report the end of its process or a closed pipe instead of
+	// the timeout that caused it. Keep the timeout visible to errors.Is.
+	if err != nil && errors.Is(ctx.Err(), context.DeadlineExceeded) && !errors.Is(err, context.DeadlineExceeded) {
+		err = fmt.Errorf("%w: %w", context.DeadlineExceeded, err)
+	}
+	return groups, err
 }
 
 func cloneCatalogProbeGroups(groups []*leapmuxv1.AvailableOptionGroup) []*leapmuxv1.AvailableOptionGroup {

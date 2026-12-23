@@ -3,7 +3,7 @@ title: "启动智能体"
 description: "在 LeapMux 中启动编程智能体：选择文件夹、Git worktree、模型和权限，然后发送第一条消息。也可以一次启动多个智能体。"
 type: docs
 weight: 1
-source_blob: 71db181bf4a7312747ea6aef1cceb04bfd5f8d43
+source_blob: dc6a85b86c30fff8a9d7c418e4dbfbf5b8995584
 ---
 
 在您选择的文件夹中启动编程智能体，可以附带第一条消息，也可以不附带。
@@ -32,7 +32,7 @@ source_blob: 71db181bf4a7312747ea6aef1cceb04bfd5f8d43
 
 如果第 5 步的列表中没有您的智能体，请在该机器上安装其程序，然后点击列表搜索框旁边的刷新按钮。[解决智能体与终端问题](/docs/troubleshooting/agents-and-terminals/)说明了智能体不显示的其他原因。
 
-{{< screenshot src="launcher-model-picker" alt="启动器的消息输入框下方打开的列表。其中有 Search agent or model 字段，旁边是刷新按钮，每个智能体占一行。Claude Code 行已展开并显示五个模型，对勾表示已选中 Sonnet。" caption="搜索框旁边的按钮会重新查找机器上的智能体。" >}}
+{{< screenshot src="launcher-model-picker" alt="启动器的消息输入框下方打开的列表。其中有 Search agent or model 字段，旁边是刷新按钮，每个智能体占一行。Claude Code 行已展开并显示五个模型，对勾表示已选中 Sonnet。" caption="搜索框旁边的按钮会重新查找机器上的智能体，并向每个智能体查询当前可用的模型。" >}}
 
 在第 3 步中，目录树上方的眼睛图标显示隐藏文件，房屋图标打开您的主目录。在 Windows 上，路径旁边的菜单用于选择驱动器。
 

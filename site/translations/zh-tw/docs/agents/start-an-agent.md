@@ -3,7 +3,7 @@ title: "啟動代理程式"
 description: "在 LeapMux 中啟動程式開發代理程式：選擇資料夾、Git worktree、模型與權限，然後傳送第一則訊息，或一次啟動多個代理程式。"
 type: docs
 weight: 1
-source_blob: 71db181bf4a7312747ea6aef1cceb04bfd5f8d43
+source_blob: dc6a85b86c30fff8a9d7c418e4dbfbf5b8995584
 ---
 
 在您選擇的資料夾中啟動程式開發代理程式，可以附上第一則訊息，也可以不附。
@@ -32,7 +32,7 @@ source_blob: 71db181bf4a7312747ea6aef1cceb04bfd5f8d43
 
 如果步驟 5 的清單中沒有您的代理程式，請在該機器上安裝其程式，然後按一下清單搜尋欄位旁的重新整理按鈕。若要了解其他可能使代理程式未列出的原因，請參閱[解決代理程式與終端機問題](/docs/troubleshooting/agents-and-terminals/)。
 
-{{< screenshot src="launcher-model-picker" alt="啟動器訊息輸入框下方已開啟的清單。其中有 Search agent or model 欄位，旁邊是重新整理按鈕，每個代理程式各占一列。Claude Code 的列已展開並顯示 5 個模型，勾號表示已選取 Sonnet。" caption="搜尋欄位旁的按鈕會重新尋找機器上的代理程式。" >}}
+{{< screenshot src="launcher-model-picker" alt="啟動器訊息輸入框下方已開啟的清單。其中有 Search agent or model 欄位，旁邊是重新整理按鈕，每個代理程式各占一列。Claude Code 的列已展開並顯示 5 個模型，勾號表示已選取 Sonnet。" caption="搜尋欄位旁的按鈕會重新尋找機器上的代理程式，並向每個代理程式查詢目前可用的模型。" >}}
 
 在步驟 3 中，樹狀目錄上方的眼睛圖示會顯示隱藏檔案，房子圖示則會開啟您的家目錄。在 Windows 上，可以使用路徑旁的選單選取磁碟機。
 

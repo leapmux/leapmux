@@ -238,6 +238,7 @@ export function useSidebarCore(props: SidebarCommonProps, side: Sidebar) {
     get onRenameWorker() { return props.onRenameWorker },
     get onOpenVersionMismatch() { return props.onOpenVersionMismatch },
     get resolvePendingReason() { return props.resolvePendingReason },
+    isSyncConnected: props.isSyncConnected,
     get pendingActions() { return props.pendingActions },
     onRegisterWorker: props.onRegisterWorker,
     workerReconnect: props.workerReconnect,

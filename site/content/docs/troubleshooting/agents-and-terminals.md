@@ -20,7 +20,7 @@ LeapMux lists an agent only when the login shell of the machine finds the comman
 1. In the launcher, look at the first button above the message box. It must show the machine where you installed the agent.
 2. Open a terminal tab on that machine, and run the command of the agent, for example `claude --version`.
 3. If the shell does not find the command, install the agent there. If the agent is installed, add its directory to `PATH` in your shell profile, such as `~/.zshrc` or `~/.bashrc`.
-4. In the launcher, open the menu for the agent and the model, and click **Refresh Available Agents**.
+4. In the launcher, open the menu for the agent and the model, and click **Refresh Agents and Models**.
 
 The menu now lists the agent. `leapmux agent providers` prints the same list.
 

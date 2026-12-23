@@ -1,4 +1,4 @@
-import type { Component } from 'solid-js'
+import type { Accessor, Component } from 'solid-js'
 import type { BranchRefActions } from './branchActions'
 import type { WorkspaceStartActions } from './workspaceStartActions'
 import type { PendingPlaceActions } from './WorkspaceTabTree'
@@ -12,7 +12,7 @@ import type { Tab, TabItemOps } from '~/stores/tab.types'
 import { createDroppable, SortableProvider } from '@thisbeyond/solid-dnd'
 import Check from 'lucide-solid/icons/check'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
-import { createEffect, createMemo, For, on, Show, useContext } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, on, onCleanup, Show, useContext } from 'solid-js'
 import { DragHandle } from '~/components/common/DragHandle'
 import { createContextMenuAnchor } from '~/components/common/DropdownMenu'
 import { Spinner } from '~/components/common/Spinner'
@@ -26,6 +26,7 @@ import { DiffStatsBadge, LabelWithDiffStats } from '../tree/gitStatusUtils'
 import * as shared from '../tree/sharedTree.css'
 import { sidebarActions } from '../tree/sidebarActions.css'
 import { isWorkspaceExpanded, setWorkspacesExpanded, toggleWorkspaceExpanded } from './expandedWorkspaces'
+import { revealCurrentTabOnLoad } from './revealCurrentTabOnLoad'
 import { revealWorkspaceRow } from './revealWorkspaceRow'
 import { WorkspaceContextMenu } from './WorkspaceContextMenu'
 import * as styles from './workspaceList.css'
@@ -37,7 +38,7 @@ import {
   toggleSectionFilter,
 } from './workspaceListState'
 import { isTreeArrow, RolledUpNotificationDot, WorkspaceTabTree } from './WorkspaceTabTree'
-import { sumDiffStatsFromTabs } from './workspaceTabTree.model'
+import { isPendingCandidateTab, sumDiffStatsFromTabs } from './workspaceTabTree.model'
 
 /** solid-dnd directives are callable but typed as objects; this wraps the unsafe cast. */
 function applyDirective(directive: { ref: unknown }, el: HTMLElement) {
@@ -101,6 +102,10 @@ export interface WorkspaceSectionContentProps {
   /** Branch-menu callbacks, unbound. Each branch row binds them to its own ref. */
   branchActions?: BranchRefActions
   repoGitStore: ReturnType<typeof createRepoGitStore>
+  /** The box that scrolls this section. Without it, a page load does not scroll to the current tab. */
+  scroller?: Accessor<HTMLElement | undefined> | undefined
+  /** Whether the tabs and the layout come from the Hub, and not only from the local checkpoint. */
+  isSynced?: boolean
 }
 
 export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = (props) => {
@@ -152,6 +157,35 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
       setWorkspacesExpanded([activeId], true)
   })
 
+  const [listEl, setListEl] = createSignal<HTMLElement>()
+  const workspaceRows = new Map<string, Accessor<HTMLElement | undefined>>()
+  // A Worker that still connects has not reported the folders of its tabs, so
+  // these rows can still move to another group. An offline Worker reports none.
+  const rowsLoading = (id: string) =>
+    props.getTabsForWorkspace(id).some(tab => tab.workerId
+      && isPendingCandidateTab(tab)
+      && props.resolvePendingReason?.(tab.workerId) === 'loading')
+    || pins?.forWorkspace(id).some(pin => pin.state === 'loading')
+  revealCurrentTabOnLoad({
+    scroller: () => props.scroller?.(),
+    list: listEl,
+    currentRow: () => {
+      const id = props.activeWorkspaceId
+      const row = id
+        ? workspaceRows.get(id)?.()
+        : undefined
+      if (!id || !row || !isWorkspaceExpanded(id))
+        return row
+      // A collapsed group hides its tabs, and its own row then contains the current one.
+      return row.nextElementSibling?.querySelector<HTMLElement>('[data-tab-key][aria-current="true"], [data-contains-current]')
+        ?? row
+    },
+    currentTabKey: () => props.displayedTabKey,
+    loaded: () => (props.isSynced ?? true)
+      && props.activeWorkspaceId !== null
+      && !props.workspaces.some(w => isWorkspaceExpanded(w.id) && rowsLoading(w.id)),
+  })
+
   const workspaceIds = () => props.workspaces.map(w => w.id)
 
   const workspaceById = createMemo(() => {
@@ -186,7 +220,10 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
       : []}
     >
       <div
-        ref={droppable}
+        ref={(el) => {
+          setListEl(el)
+          droppable(el)
+        }}
         class={styles.sectionItems}
         classList={{
           [styles.sectionHeaderDropTarget]: droppable.isActiveDroppable,
@@ -255,6 +292,8 @@ export const WorkspaceSectionContent: Component<WorkspaceSectionContentProps> = 
 
               // The row element, for the right-click / long-press menu below.
               const [rowEl, setRowEl] = createContextMenuAnchor()
+              workspaceRows.set(id, rowEl)
+              onCleanup(() => workspaceRows.delete(id))
               const expandable = () => hasChildren(id)
               const expanded = () => expandable() && isWorkspaceExpanded(id)
               createEffect(on(() => props.tabItemOps?.sidebarFocusRequest, (request) => {

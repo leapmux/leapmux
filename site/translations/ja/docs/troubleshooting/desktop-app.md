@@ -3,7 +3,7 @@ title: "LeapMux Desktopの問題を解決する"
 description: "Connectが無効のままになる、スタート画面にエラーが表示される、ウィンドウを閉じるとエージェントが停止する、leapmuxコマンドがない場合の対処方法を説明します。"
 type: docs
 weight: 1
-source_blob: b6d6922dac027fc29bc51ac95d711f6007d1ceb6
+source_blob: e490a87677136d3e6bd3c98f762eb9d063c691e3
 ---
 
 このページでは、LeapMux Desktopが起動しない場合、接続できない場合、エージェントが停止してしまう場合の対処方法を説明します。すべての確認は、問題が起きているコンピューターで行います。
@@ -84,7 +84,7 @@ LeapMux Desktopは、起動すると前回の選択先に接続します。選�
 
 ランチャーは、タブを開くためのフォームです。LeapMux Desktopは、エージェントをインストールしません。このコンピューターで、ユーザーのシェルから実行できるエージェントを見つけます。Windowsでは、このシェルはPowerShellです。そのため、WSLにだけインストールしたエージェントは見つかりません。
 
-LeapMuxでターミナルタブを開き、`claude`などのコマンドで、そこからエージェントを起動してください。起動できた場合は、ランチャーのエージェントメニューで**Refresh Available Agents**をクリックしてください。シェルがコマンドを見つけられない場合は、「[エージェントとターミナルの問題を解決する](/docs/troubleshooting/agents-and-terminals/)」を参照してください。
+LeapMuxでターミナルタブを開き、`claude`などのコマンドで、そこからエージェントを起動してください。起動できた場合は、ランチャーのエージェントメニューで**Refresh Agents and Models**をクリックしてください。シェルがコマンドを見つけられない場合は、「[エージェントとターミナルの問題を解決する](/docs/troubleshooting/agents-and-terminals/)」を参照してください。
 
 ## ターミナルに`leapmux`が見つからないと表示される {#a-terminal-says-that-leapmux-is-not-found}
 

@@ -3,7 +3,7 @@ title: "Démarrer un agent"
 description: "Démarrez un ou plusieurs agents dans LeapMux : choisissez le dossier, le worktree Git, le modèle et les autorisations, puis envoyez le premier message."
 type: docs
 weight: 1
-source_blob: 71db181bf4a7312747ea6aef1cceb04bfd5f8d43
+source_blob: dc6a85b86c30fff8a9d7c418e4dbfbf5b8995584
 ---
 
 Démarrez un agent de programmation dans le dossier de votre choix, avec ou sans premier message.
@@ -32,7 +32,7 @@ Le lanceur devient une discussion. Votre message s’affiche, et l’agent comme
 
 Si la liste de l’étape 5 ne contient pas votre agent, installez son programme sur cette machine et cliquez sur le bouton d’actualisation à côté du champ de recherche de la liste. La page [Résoudre les problèmes d’agents et de terminaux](/docs/troubleshooting/agents-and-terminals/) explique les autres raisons pour lesquelles un agent peut être masqué.
 
-{{< screenshot src="launcher-model-picker" alt="La liste ouverte sous la zone de saisie du lanceur. Elle contient le champ Search agent or model, avec un bouton d’actualisation à côté, et une ligne pour chaque agent. La ligne de Claude Code est ouverte et affiche cinq modèles, et une coche indique que Sonnet est sélectionné." caption="Le bouton à côté du champ de recherche relance la détection des agents sur la machine." >}}
+{{< screenshot src="launcher-model-picker" alt="La liste ouverte sous la zone de saisie du lanceur. Elle contient le champ Search agent or model, avec un bouton d’actualisation à côté, et une ligne pour chaque agent. La ligne de Claude Code est ouverte et affiche cinq modèles, et une coche indique que Sonnet est sélectionné." caption="Le bouton à côté du champ de recherche relance la détection des agents sur la machine et demande à chaque agent quels modèles il propose actuellement." >}}
 
 À l’étape 3, l’icône en forme d’œil au-dessus de l’arborescence des dossiers affiche les fichiers cachés, et l’icône en forme de maison ouvre votre dossier personnel. Sous Windows, un menu à côté du chemin permet de sélectionner le lecteur.
 
