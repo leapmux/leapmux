@@ -1576,8 +1576,9 @@ func (a *Agent) extractAndBroadcastUsage(env *messageEnvelope, msgType string) {
 	snapshot := a.getOrCreateUsageSnapshot()
 	snapshot.reseedWindow(model, contextWindow)
 
-	if msgType == claudeMsgTypeAssistant && env.Message.Usage != nil {
-		u := env.Message.Usage
+	// Claude Code answers a local command, such as /config, with a message of its own that states zero for each count. A
+	// request to a model always has input, so such a message is no reading, and the last one stays valid.
+	if u := env.Message.Usage; msgType == claudeMsgTypeAssistant && u != nil && u.InputTokens+u.CacheCreationInputTokens+u.CacheReadInputTokens > 0 {
 		snapshot.mu.Lock()
 		snapshot.InputTokens = u.InputTokens
 		snapshot.OutputTokens = u.OutputTokens

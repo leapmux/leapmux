@@ -137,3 +137,18 @@ func TestAutoCompactPublishesNothingAfterTheAgentStops(t *testing.T) {
 	r.refreshAutoCompact()
 	assert.Empty(t, r.published(t))
 }
+
+// Claude Code answers a local command, such as /autocompact, with a message of its own that states zero for each count.
+func TestHandleOutput_ALocalCommandKeepsTheContextReading(t *testing.T) {
+	t.Parallel()
+	recorded := &outputTestSink{}
+	a := newTestAgent(agent.NewProviderServices(recorded))
+	a.HandleOutput([]byte(`{"type":"assistant","message":{"role":"assistant","model":"claude-opus-5-6","content":[{"type":"text","text":"hello"}],"usage":{"input_tokens":12000,"output_tokens":40}}}`))
+	a.HandleOutput([]byte(claudeResultFinished))
+	a.HandleOutput([]byte(`{"type":"assistant","message":{"role":"assistant","model":"<synthetic>","content":[{"type":"text","text":"Set the auto-compact window."}],"usage":{"input_tokens":0,"output_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}}`))
+	a.HandleOutput([]byte(claudeResultFinished))
+	reading, ok := recorded.LastSessionInfo()[contracts.SessionInfoKeyContextUsage].(map[string]interface{})
+	require.True(t, ok)
+	assert.Equal(t, int64(12_000), reading[contracts.ContextUsageFieldInputTokens])
+	assert.Equal(t, int64(12_000), a.contextUsage.InputTokens)
+}
