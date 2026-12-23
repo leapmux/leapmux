@@ -28,6 +28,7 @@ The Worker tries again by itself, at least every four minutes. Do not restart it
 | The log says | Cause | What to do |
 | --- | --- | --- |
 | `connection refused`, `no such host`, or a timeout | The machine does not reach the Hub. | Do check 4. If the Hub listens on `127.0.0.1` only, other machines need its [proxy address](/docs/self-hosting/reverse-proxy/). |
+| `no such host` or a timeout, on Linux, and the address of the Hub ends in `.local` | On Linux, the `leapmux` command finds names in `/etc/hosts` and in DNS only. Most networks announce a `.local` name in another way. | Add the IP address and the name of the Hub to `/etc/hosts` on the machine, for example `192.168.1.20 nas.local`. |
 | `x509: certificate …` | The machine does not trust the certificate of the Hub. | Use a public certificate, or add your own authority to the system of the machine. |
 | `HTTP 401` or `HTTP 403` | The Hub does not know the Worker, or a proxy refuses it. | See [HTTP 401 or HTTP 403](#http-401-or-http-403). |
 | `HTTP 426 Upgrade Required` | The proxy does not forward WebSocket connections. | Forward them below `/ws/`. See [Reverse Proxy](/docs/self-hosting/reverse-proxy/#what-the-proxy-must-do). |

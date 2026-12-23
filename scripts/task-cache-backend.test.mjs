@@ -1,7 +1,7 @@
 import { cpSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'bun:test'
-import { createTaskCacheFixtures, hostPlatform, productionTaskfile, root, run, write } from './task-cache-test-support.mjs'
+import { createTaskCacheFixtures, hostPlatform, platformTemplates, productionTaskfile, root, run, runWithEnv, write } from './task-cache-test-support.mjs'
 
 const { fixture, cleanup } = createTaskCacheFixtures()
 afterEach(cleanup)
@@ -117,6 +117,32 @@ writeFileSync('../leapmux', 'docker')
 `)
     run(dir, 'build-backend-docker')
     expect(JSON.parse(readFileSync(join(dir, 'backend/observed.json'), 'utf8'))).toEqual({ CGO_ENABLED: '0', GOOS: 'linux', GOARCH: 'amd64' })
+  })
+
+  // The environment turns cgo on, so the Linux recipe must override it. The
+  // other systems have no glibc, and their recipes leave the choice alone.
+  it.each([
+    ['linux', '0'],
+    ['darwin', '1'],
+    ['windows', '1'],
+  ])('builds the CLI for %s with CGO_ENABLED=%s', (os, expected) => {
+    const platform = { ...hostPlatform, os }
+    const dir = fixture(platform)
+    const file = join(dir, 'Taskfile.yaml')
+    const config = Bun.YAML.parse(readFileSync(file, 'utf8'))
+    const command = platformTemplates(productionTaskfile, platform).tasks['build-backend'].cmds.find(cmd => typeof cmd === 'string' && cmd.includes('go build'))
+    const task = config.tasks['build-backend']
+    task.cmds = task.cmds.map(cmd => cmd === 'bun fixture.mjs build-backend'
+      ? command.replace('go build', 'bun record-cgo.mjs')
+      : cmd)
+    writeFileSync(file, Bun.YAML.stringify(config))
+    write(dir, 'backend/record-cgo.mjs', `
+import { writeFileSync } from 'node:fs'
+writeFileSync('observed-cgo', process.env.CGO_ENABLED ?? '')
+writeFileSync(process.argv[process.argv.indexOf('-o') + 1], 'cli')
+`)
+    runWithEnv(dir, { CGO_ENABLED: '1' }, 'build-backend')
+    expect(readFileSync(join(dir, 'backend/observed-cgo'), 'utf8')).toBe(expected)
   })
 
   it('passes build metadata as data through build-backend', () => {

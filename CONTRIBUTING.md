@@ -369,7 +369,7 @@ task build-desktop-dev  # Fast unbundled debug desktop build for local iteration
 task run-desktop-dev    # Launch the unbundled debug desktop build
 ```
 
-`task build-backend` writes the `leapmux` binary to the repository root. Tauri writes bundles under `desktop/rust/target/` and copies final artifacts to the repository root:
+`task build-backend` writes the `leapmux` binary to the repository root. On Linux, the binary is static (`CGO_ENABLED=0`), so it runs on distributions that are older than the build host. The desktop app still needs a glibc that is as new as the one of the build host. Tauri writes bundles under `desktop/rust/target/` and copies final artifacts to the repository root:
 
 - macOS: `.dmg`
 - Linux: `.AppImage` and `.deb`

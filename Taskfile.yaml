@@ -991,7 +991,10 @@ tasks:
     status: *artifact_status
     cmds:
       - *forget_artifacts
-      - cd backend && go build -ldflags {{.VERSION_LDFLAGS | shellQuote}} -o ../leapmux{{if eq OS "windows"}}.exe{{end}} ./cmd/leapmux
+      # On Linux, cgo links the binary against the glibc of the build host, and an older distribution then refuses to start it.
+      # CGO_ENABLED=0 makes the binary static, so it runs on each distribution, also on one with musl.
+      # The binary then resolves host names through /etc/hosts and DNS only, so it finds no mDNS (.local) name.
+      - cd backend && {{if eq OS "linux"}}CGO_ENABLED=0 {{end}}go build -ldflags {{.VERSION_LDFLAGS | shellQuote}} -o ../leapmux{{if eq OS "windows"}}.exe{{end}} ./cmd/leapmux
       - '{{if ne OS "windows"}}ln -sf leapmux lmx{{end}}'
       - *record_artifacts
 
@@ -2220,6 +2223,9 @@ tasks:
         # linuxdeploy runs patchelf on every ELF in the AppDir.
         # For a non-PIE Go binary on aarch64, that step can remove .note.go.buildid.
         # Then ldd exits with status 1 and no diagnostic, which makes linuxdeploy fail.
+        #
+        # The sidecar keeps cgo on Linux, unlike the CLI of build-backend. It runs only beside the Tauri app, which needs
+        # the glibc of the build host in any case. Without cgo, the sidecar would lose mDNS (.local) names for no gain.
         cd desktop/go && go build {{if eq OS "linux"}}-buildmode=pie {{end}}-ldflags {{.SIDECAR_LDFLAGS | shellQuote}} -o "${BIN}" .
       - *record_artifacts
 
