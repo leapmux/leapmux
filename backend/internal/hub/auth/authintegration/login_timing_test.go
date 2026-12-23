@@ -49,12 +49,21 @@ func TestLogin_AnUnknownUsernameTakesTheTimeOfAWrongPassword(t *testing.T) {
 	create("passkey-only", password.PlaceholderHash, false)
 	create("no-hash", password.PlaceholderHash, true)
 
-	for _, username := range []string{"alice", "nobody", "passkey-only", "no-hash"} {
+	refused := func(st store.Store, username, enteredPassword string) {
 		allocated := allocatedBy(func() {
-			_, _, err := auth.Login(t.Context(), st, hubtestutil.TestSecretHasher(), username, "wrong-password", time.Hour)
+			_, _, err := auth.Login(t.Context(), st, hubtestutil.TestSecretHasher(), username, enteredPassword, time.Hour)
 			require.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(err))
 			require.ErrorContains(t, err, "invalid credentials")
 		})
 		assert.InDelta(t, 1, allocated/oneHash, 0.2, "the number of hashes for %s", username)
 	}
+	for _, username := range []string{"alice", "nobody", "passkey-only", "no-hash"} {
+		refused(st, username, "wrong-password")
+	}
+	// The store never writes such a row. A sign-in to it is refused also with the correct
+	// password.
+	blankID := blankIDUserStore{Store: st, users: blankIDUsers{UserStore: st.Users(), row: &store.User{
+		Username: "blank-id", PasswordHash: hash, FirstCredentialExempt: true,
+	}}}
+	refused(blankID, "blank-id", "correct-horse")
 }

@@ -366,11 +366,7 @@ func LoadSoloUser(ctx context.Context, st store.Store) (*UserInfo, error) {
 func Login(ctx context.Context, st store.Store, hasher SecretHasher, username, password string, lifetime time.Duration) (CreatedSession, *store.User, error) {
 	var zero CreatedSession
 	user, err := st.Users().GetByUsername(ctx, username)
-	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			pwdhash.VerifyAbsent(password)
-			return zero, nil, connect.Errorf(connect.CodeUnauthenticated, "invalid credentials")
-		}
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
 		// connect.NewError takes a string and serializes only that, so the
 		// wrapped cause is attached separately or errors.Is on the store
 		// error would stop matching.
@@ -378,24 +374,13 @@ func Login(ctx context.Context, st store.Store, hasher SecretHasher, username, p
 		return zero, nil, connect.NewError(connect.CodeInternal, cause.Error()).WithCause(cause)
 	}
 
-	// Mint once, here, from the row we just read. Everything below -- the auth
-	// transaction's lock target and the session it creates -- takes the typed
-	// id, so a blank users.id is refused before any of it rather than panicking
-	// mid-transaction on the credential path.
-	loginUID, mintOK := userid.New(user.ID)
-	if !mintOK {
-		return zero, nil, connect.Errorf(connect.CodeUnauthenticated, "invalid credentials")
-	}
-
-	// Passkey-only / OAuth-only accounts store PlaceholderHash. Verify would
-	// return a parse error mapped to CodeInternal and leak that the username
-	// exists without a password. Treat "no password" like a wrong password.
-	if !user.FirstCredentialExempt {
-		pwdhash.VerifyAbsent(password)
-		return zero, nil, connect.Errorf(connect.CodeUnauthenticated, "invalid credentials")
-	}
-
-	// Verify the password OUTSIDE the auth transaction. On the default
+	// Every sign-in verifies one password here, before any check refuses it.
+	// The hash takes almost all of the time of a sign-in, so the time does not
+	// tell a wrong password from an unknown username or from an account without
+	// a password. Verify refuses PlaceholderHash, and does the work of one hash
+	// for it.
+	//
+	// The password is verified OUTSIDE the auth transaction. On the default
 	// SQLite backend RunInUserAuthTransaction promotes to a write
 	// transaction (LockUserAuthState), which serializes every other
 	// writer for as long as it is held; argon2 verification (~50-200ms) has
@@ -404,12 +389,23 @@ func Login(ctx context.Context, st store.Store, hasher SecretHasher, username, p
 	// and the locked re-read, so a password rotated at the transaction
 	// boundary is still verified against the committed hash -- preserving
 	// the ordering guarantee of verifying against the locked row.
-	matchPrelock, verifyErrPrelock := pwdhash.Verify(user.PasswordHash, password)
-	if verifyErrPrelock != nil {
-		// Verify refused the format of the hash before it did any work.
-		pwdhash.VerifyAbsent(password)
+	hasPassword := err == nil && user.FirstCredentialExempt
+	prelockHash := pwdhash.PlaceholderHash
+	if hasPassword {
+		prelockHash = user.PasswordHash
 	}
-	prelockHash := user.PasswordHash
+	matchPrelock, verifyErrPrelock := pwdhash.Verify(prelockHash, password)
+	if !hasPassword {
+		return zero, nil, connect.Errorf(connect.CodeUnauthenticated, "invalid credentials")
+	}
+
+	// Mint once, here, from the row we just read. The auth transaction's lock
+	// target takes the typed id, so a blank users.id is refused before the
+	// transaction rather than panicking inside it on the credential path.
+	loginUID, mintOK := userid.New(user.ID)
+	if !mintOK {
+		return zero, nil, connect.Errorf(connect.CodeUnauthenticated, "invalid credentials")
+	}
 
 	var session CreatedSession
 	err = st.RunInUserAuthTransaction(ctx, loginUID, func(tx store.Store) error {
