@@ -127,7 +127,7 @@ leapmux admin settings set secure_cookies true
 leapmux admin settings set trusted_proxy_ranges '["127.0.0.1", "::1"]'
 ```
 
-The files on this page write `X-Forwarded-For`, which the Hub reads by default. For a proxy that writes `Forwarded`, see [How the Hub reads the headers](/docs/self-hosting/configuration/#how-the-hub-reads-the-headers).
+The files on this page write `X-Forwarded-For`, which the Hub reads by default. If your proxy writes `Forwarded`, select that header before you add the trusted proxies. See [How the Hub reads the headers](/docs/self-hosting/configuration/#how-the-hub-reads-the-headers).
 
 ### Verify HTTPS and HTTP/2
 

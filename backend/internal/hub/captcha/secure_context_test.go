@@ -93,7 +93,7 @@ func TestIsSecureContextHost(t *testing.T) {
 
 	for _, host := range []string{
 		"localhost", "LOCALHOST", "localhost.", "app.localhost", "app.localhost.",
-		"127.0.0.1", "127.0.0.2", "127.255.255.254", "::1", "[::1]",
+		"127.0.0.1", "127.0.0.1.", "127.0.0.2", "127.255.255.254", "::1", "[::1]",
 		"::ffff:127.0.0.1",
 	} {
 		assert.Truef(t, isSecureContextHost(host), "%q is potentially trustworthy", host)
@@ -124,7 +124,7 @@ func TestPublishedAtLoopback(t *testing.T) {
 
 	for _, raw := range []string{
 		"http://localhost", "http://localhost:4327", "https://localhost:4327",
-		"http://127.0.0.1:4327", "http://127.0.0.2:4327", "http://[::1]:4327",
+		"http://127.0.0.1:4327", "https://127.0.0.1.:4327", "http://127.0.0.2:4327", "http://[::1]:4327",
 		"http://app.localhost:5173", "HTTP://LOCALHOST:4327",
 	} {
 		assert.Truef(t, loopbackRaw(raw), "%q publishes this machine only", raw)

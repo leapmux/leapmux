@@ -148,6 +148,8 @@ In `solo`, you can add addresses in the app without a restart. See [Use a Phone 
 
 Behind a reverse proxy, every connection comes from the proxy. The proxy tells the Hub the real address of the user in a header. Any client can send such a header, so the Hub ignores it until you say which proxies to trust.
 
+If your proxy writes the header `Forwarded` and not `X-Forwarded-For`, [select that header](#how-the-hub-reads-the-headers) before you add the proxy. Otherwise the Hub reads an `X-Forwarded-For` that the client wrote, and a client can choose its own address.
+
 Add the address of the proxy in **Preferences → Administration → Network Access → Trusted reverse proxies**, or with a command:
 
 ```bash
@@ -176,7 +178,7 @@ The address ranges of the two providers are part of LeapMux. LeapMux does not do
 ### How the Hub reads the headers
 
 - The Hub reads only the header that `trusted_proxy_header` selects. The default is `X-Forwarded-For` together with `X-Forwarded-Proto`, which most proxies write.
-- If your proxy writes `Forwarded` instead, select it in **Preferences → Administration → Network Access → Header of the trusted proxies**, or with `leapmux admin settings set trusted_proxy_header forwarded`. Your proxy must replace this header. Otherwise a client can choose its own address.
+- If your proxy writes `Forwarded` instead, select it in **Preferences → Administration → Network Access → Header of the trusted proxies**, or with `leapmux admin settings set trusted_proxy_header forwarded`. Do this before you add the address of the proxy. Your proxy must replace this header. Otherwise a client can choose its own address.
 - The Hub reads the list of addresses from right to left and takes the first address that you do not trust.
 - If the header is malformed, or if you trust every address in it, the Hub does not know the address of the user. It never tries the other header.
 
