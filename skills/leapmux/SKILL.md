@@ -192,7 +192,7 @@ Use your own shell for work on your own machine, and a terminal tab for a progra
 
 ## 11. Write Markdown That LeapMux Renders
 
-LeapMux renders GitHub-flavored Markdown wherever it shows text that you write: tables, task lists, footnotes, and code blocks with syntax highlighting. The forms below work on each of these surfaces. Only the start of a relative link differs:
+LeapMux renders GitHub-flavored Markdown and the forms below wherever it shows text that you write. The start of a relative link depends on the surface:
 
 | Surface | A relative link starts at |
 | --- | --- |
@@ -200,7 +200,9 @@ LeapMux renders GitHub-flavored Markdown wherever it shows text that you write: 
 | A Markdown file (`.md`, `.markdown`, `.mdx`) in the file viewer | The directory of the file |
 | A Markdown artifact | The working directory of the agent that published it |
 
-To publish a plan, a report, a mockup, an image, or a file as an artifact, use the **leapmux-artifacts** skill.
+Write an absolute path in text that moves between the chat, a file, and an artifact. Keep a relative path in a file that people also read on GitHub: from `docs/design.md`, write `[src/auth.ts:42](../src/auth.ts#L42)`.
+
+To publish an artifact, use the **leapmux-artifacts** skill.
 
 ### Link files, lines, and images
 
@@ -214,11 +216,10 @@ LeapMux opens a link to a local path in its file viewer. A path in plain text or
 | `[README.md#install](README.md#install)` | Opens the Markdown file at that heading. |
 | `[docs/](docs/)` | Shows the directory in the Files tree. |
 | `![Login screen](out/login.png)` | Shows the image. A click opens the file. |
+| `<img src="out/login.png" alt="Login screen" width="480">` | Shows the image at that width, in whole pixels from 1 to 4096. |
 
-- **Lines:** Write `#L42` or `#L42-L50`.
-- **Paths:** An absolute path, `~/`, and `file:///` also work. Write a path that holds a space in `<...>`: `[My notes.md](<docs/My notes.md>)`.
-- **No variables:** Write the absolute path, never `$LEAPMUX_DIR/...`.
-- **Other Workers:** A path opens only on your own Worker. Do not link a path on the Worker of another agent.
+- **Paths:** An absolute path, `~/`, and `file:///` also work. Never write a variable, such as `$LEAPMUX_DIR`. Write a path that holds a space in `<...>`: `[My notes.md](<docs/My notes.md>)`.
+- **Other Workers:** A path opens only on your own Worker. Do not link a path on another one.
 - **Images:** LeapMux blocks every remote image (`![...](https://...)`), because it would send a request that the user did not ask for. Save the image to disk, and link the local path.
 - **External links:** A plain `https://` URL opens in one click. LeapMux asks the user to confirm a link whose text differs from its address, and an `http://` link to another machine. It shows every other scheme, such as `mailto:`, as plain text.
 
@@ -266,5 +267,4 @@ worker,30,240
 
 ### In a Markdown file
 
-- A relative link starts at the directory of the file, in LeapMux and on GitHub. From `docs/design.md`, write `[src/auth.ts:42](../src/auth.ts#L42)`.
-- GitHub and most editors show a `carousel` block as code. Neither LeapMux nor GitHub shows a `csv` block in a file as a table. Do not use these two blocks in a file that people read outside LeapMux.
+GitHub and most editors show a `carousel` block as code. Neither LeapMux nor GitHub shows a `csv` block in a file as a table. Do not use these two blocks in a file that people read outside LeapMux.

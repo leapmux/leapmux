@@ -12,7 +12,7 @@ leapmux browser click e5
 leapmux browser wait --text "Saved"
 ```
 
-- **Refs:** A ref such as `e5` belongs to the present page. When a command says that a ref is stale or unknown (exit code 4), run `leapmux browser snapshot -i` again. An element can also be `css=<selector>`, or a point `<x>,<y>` in CSS pixels.
+- **Refs:** A ref such as `e5` belongs to the present page. When a command says that a ref is stale or unknown (exit code 4), run `leapmux browser snapshot -i` again. A command that acts on an element, such as `click` or `fill`, also takes `css=<selector>`, or a point `<x>,<y>` in CSS pixels. `screenshot`, `get`, `is`, and `snapshot --ref` take only a ref.
 - **Large pages:** A full snapshot costs many tokens. `leapmux browser find "Sign in"` prints only the matching refs, and `leapmux browser snapshot --ref e12 --depth 3` prints one part of the page.
 - **Errors:** Each action prints the console errors and the failed requests that it caused. `leapmux browser console` and `leapmux browser network --failed` print the ones that you did not read yet.
 - **Dialogs:** When a JavaScript dialog blocks the page, answer it with `leapmux browser dialog accept` or `leapmux browser dialog dismiss`.
@@ -24,12 +24,30 @@ leapmux browser wait --text "Saved"
 
 ## Take a screenshot or publish a report
 
-`leapmux browser screenshot` saves a PNG under `.leapmux/tmp/browser/` and prints its path. Read that file with your image tool. To check a narrow layout, set the size first:
+`leapmux browser screenshot` saves a PNG under `.leapmux/tmp/browser/` and prints its path. Read that file with your image tool.
 
 ```sh
-leapmux browser viewport 390x844 --scale 2
+leapmux browser screenshot                   # the visible part of the page
+leapmux browser screenshot e5                # one element
+leapmux browser screenshot --full-page       # the whole page, also the part below the visible one
+```
+
+To crop the image to one element, give its ref. `--full-page` and `--viewports` do not take a ref.
+
+- **Containers:** A container, such as a form or a dialog, has a ref only when it has a role and a label. In a page that you write, use `<section aria-label="Login form">`. `leapmux browser find "Login form" --role region -q` then prints its ref.
+- **Margin:** The image ends at the edge of the element. For a margin, choose a container with padding around the part that you want to show.
+- **Scrollbar:** When the page has a vertical scrollbar, the crop can be some pixels off. Set a viewport that is taller than the page.
+
+### Choose the size
+
+Decide from the context which layouts the user needs to see: the desktop layout, the phone layout, or both. Set the size before you take the screenshot. Each side can have 200 to 3840 CSS pixels:
+
+```sh
+leapmux browser viewport 390x844 --scale 2   # a phone, with two image pixels for each CSS pixel
 leapmux browser screenshot
 ```
+
+### Publish an image or a report
 
 Publish only what the user needs to see:
 
@@ -39,7 +57,26 @@ leapmux browser screenshot --viewports 1440x900,390x844 --publish --json  # one 
 leapmux browser report --publish --json                                   # console, network, activity, and an image
 ```
 
+The two sizes are only an example. Give `--viewports` the sizes that matter to the change.
+
 `leapmux browser screenshot --revise <artifact>` adds a new version to an image that you published.
+
+### Capture a local HTML file
+
+`leapmux browser open` takes only an `http` or `https` URL, or `about:blank`. It refuses `file://`. Serve the directory of the file with a static server. The address `127.0.0.1` keeps the files on your machine:
+
+```sh
+python3 -m http.server 8321 --bind 127.0.0.1 --directory "$LEAPMUX_DIR/tmp/mockup" >"$LEAPMUX_DIR/tmp/mockup-server.log" 2>&1 &
+echo $! >"$LEAPMUX_DIR/tmp/mockup-server.pid"
+leapmux browser open --new http://127.0.0.1:8321/login.html   # prints the ID of the new tab
+```
+
+Any other static server works too. When the log says that the address is already in use, choose another port. After the last screenshot, close the tab and stop the server:
+
+```sh
+leapmux browser close --tab <tab>
+kill "$(cat "$LEAPMUX_DIR/tmp/mockup-server.pid")"
+```
 
 ## Choose the browser tab
 

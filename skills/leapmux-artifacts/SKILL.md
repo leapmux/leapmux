@@ -24,7 +24,8 @@ test -n "$LEAPMUX_CONTROL_SOCK" && echo "in-leapmux-tab"
 |---|---|
 | A diagram, a table, or a comparison inside the reply | Write it in the reply as Markdown: a `mermaid`, `carousel`, or `csv` block, or a table. The user can turn it into an artifact. The **leapmux** skill has each form. |
 | A plan, a design document, or a report | Write a `.md` file, and publish it |
-| A UI mockup, an animation, an interactive chart, or a report with its own layout | Write one self-contained `.html` file, and publish it |
+| A UI mockup | Write one self-contained `.html` file, publish it, and show a screenshot of it. See [section 3](#3-make-a-ui-mockup). |
+| An animation, an interactive chart, or a report with its own layout | Write one self-contained `.html` file, and publish it |
 | A screenshot, an image, an SVG, or a PDF | Publish the file |
 | A data table, or a file to download | Publish the `.csv`, the `.tsv`, or any other file |
 | A capture of a page in a browser tab | `leapmux browser screenshot --publish`, or `leapmux browser report --publish` |
@@ -33,21 +34,34 @@ Publish each plan and each report that you write for the user, also when you sav
 
 A source can hold at most 10 MiB. Before you write HTML, read [references/artifact-authoring.md](references/artifact-authoring.md) (or run `leapmux skill show leapmux-artifacts --reference artifact-authoring`). The preview supports only a part of HTML, CSS, and JavaScript.
 
-## 3. Publish
+## 3. Make a UI mockup
+
+1. **Find the design language of the project first.** Read its design docs, its theme and token files, its shared components, and the views next to the change. Reuse the token values and the look of the existing components. When the project has no design language, use a plain style.
+2. **Show the changed elements with enough of their surroundings to find them.** Leave out large parts that do not matter to the change.
+3. **Choose the layout from the context.** Decide whether the user needs the desktop layout, the phone layout, or both. The exact size does not matter.
+4. **Take a screenshot, and crop it to the mockup with a small margin.** A large empty area makes the mockup small and hard to review.
+5. **Look at the screenshot.** Correct what is clipped, overlapping, or unreadable, and take the screenshot again.
+6. **Show the screenshot in the reply or the plan, together with the HTML.** Put a before-and-after pair, or several options, in a `carousel` block.
+
+When the design changes, update the HTML and the screenshot together.
+
+Read [UI mockups](references/artifact-authoring.md#ui-mockups) for the details of these steps, and run `leapmux guide browser` for the screenshot commands.
+
+## 4. Publish
 
 ```sh
 leapmux artifact publish docs/plan.md --summary 'Rollout in three phases' --json
 leapmux artifact publish "$LEAPMUX_DIR/tmp/login.png" --title 'Login screen' --json
 ```
 
-- **Title:** a Markdown or an HTML document supplies its own title. Pass `--title` for an image, a PDF, or another file, or the card shows the file name.
+- **Title:** the first heading of a Markdown document is its title. Pass `--title` for an HTML page, an image, a PDF, or another file, or the card shows the file name.
 - **Kind:** the extension of the file decides. Pass `--kind` when it does not, and always with `--input -`, which reads from a pipe.
 - **Scratch files:** write a source that the user does not need in the workspace under `$LEAPMUX_DIR/tmp/`, after `mkdir -p "${LEAPMUX_DIR:?}/tmp"`.
 - **Links:** link files and lines as in a reply, such as `[src/auth.ts:42](src/auth.ts#L42)`. A relative path starts at your working directory.
 
 Keep the `artifactId` of the receipt. Tell the user that the artifact exists only after the receipt arrives. When the command fails, put the useful content into the reply, and state the error.
 
-## 4. Revise
+## 5. Revise
 
 When you change something that you published, publish a new version of it, not a new artifact. The user can then compare the versions in one tab:
 
@@ -56,12 +70,12 @@ leapmux artifact revise "$ARTIFACT_ID" "$LEAPMUX_DIR/tmp/login-after.png" \
   --title 'Login screen' --summary 'After the spacing fix' --json
 ```
 
-- `revise` keeps the kind, but not the title and the summary. Pass `--title` again for an image or a file.
+- `revise` keeps the kind, but not the title and the summary. Pass `--title` again, except for a Markdown document.
 - `leapmux browser screenshot --revise "$ARTIFACT_ID" --json` captures the page again as the next version.
 - You can add a version only to an artifact that you published. For the artifact of another agent or terminal, the command creates a new artifact. Use the `artifactId` of the new receipt from then on.
 - Without `--base-revision`, the command appends to the newest version. Pass `--base-revision <revisionId>` when it must fail after somebody else published a version. You do not need the `--source-*` flags, because the command finds the artifact in the library.
 
-## 5. Find, read, and hide
+## 6. Find, read, and hide
 
 ```sh
 leapmux artifact list --kind markdown,svg --query design --json
