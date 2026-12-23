@@ -329,6 +329,31 @@ test.describe('code language label', () => {
     await expect(popover).toBeHidden()
   })
 
+  test('the popover follows the label that moves after the popover stops', async ({ page, authenticatedWorkspace }) => {
+    void authenticatedWorkspace
+    // The composer expands for the code block and moves the label. Slow that down, so
+    // that the popover finishes its own opening transition first, as under load.
+    await page.addStyleTag({
+      content: '[data-testid="composer-box"] :not(ot-dropdown, ot-dropdown *) { transition-duration: 1s !important; }',
+    })
+    const editor = await focusComposer(page)
+    await page.keyboard.type('```')
+    const langLabel = editor.locator('.code-lang-label')
+    // `click()` waits until the label stops, so it would open the popover too late.
+    await langLabel.dispatchEvent('click')
+    const popover = page.locator('[data-testid="code-lang-popover"]')
+    await expect(popover).toBeVisible()
+
+    await page.evaluate(() => Promise.allSettled(document.getAnimations()
+      .filter(animation => animation instanceof CSSTransition)
+      .map(animation => animation.finished)))
+    const labelBox = await stableBox(langLabel)
+    await expect.poll(async () => {
+      const popBox = await stableBox(popover)
+      return Math.abs(popBox.y + popBox.height - labelBox.y)
+    }, 'the distance between the popover and the label').toBeLessThanOrEqual(8)
+  })
+
   test('re-clicking the language label closes the popover instead of reopening it', async ({ page, authenticatedWorkspace }) => {
     const editor = await focusComposer(page)
     await page.keyboard.type('```')

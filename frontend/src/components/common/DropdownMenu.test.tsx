@@ -1507,6 +1507,54 @@ describe('DropdownMenu visualViewport repositioning', () => {
     }, 0))
   })
 
+  describe('after a transition moves the anchor', () => {
+    /** An open menu whose trigger moved up by 40px, with no resize and no scroll. */
+    async function setupMovedAnchor() {
+      const menu = setupViewportMenu({ manualFrames: true })
+      await fireEvent.click(menu.trigger)
+      menu.frames!.runFrames()
+      expect(menu.popover.style.top).toBe('560px')
+      stubRect(menu.trigger, {
+        top: 720,
+        bottom: 744,
+        left: 40,
+        width: 120,
+        height: 24,
+      })
+      return menu
+    }
+
+    it.each(['transitionend', 'transitioncancel'])('repositions once for several %s events in one frame', async (type) => {
+      const { frames, popover } = await setupMovedAnchor()
+      document.body.dispatchEvent(new Event(type, { bubbles: true }))
+      document.body.dispatchEvent(new Event(type, { bubbles: true }))
+      expect(frames!.pendingFrames()).toBe(1)
+      frames!.runFrames()
+      expect(popover.style.top).toBe('520px')
+    })
+
+    it('ignores a transition inside the menu', async () => {
+      const { frames } = await setupMovedAnchor()
+      screen.getByRole('menuitem').dispatchEvent(new Event('transitionend', { bubbles: true }))
+      expect(frames!.pendingFrames()).toBe(0)
+    })
+
+    it('stops listening when the menu closes', async () => {
+      const { frames, popover } = await setupMovedAnchor()
+      popover.hidePopover()
+      document.body.dispatchEvent(new Event('transitionend', { bubbles: true }))
+      expect(frames!.pendingFrames()).toBe(0)
+      expect(popover.style.top).toBe('560px')
+    })
+
+    it('stops listening when the menu unmounts', async () => {
+      const { frames, unmount } = await setupMovedAnchor()
+      unmount()
+      document.body.dispatchEvent(new Event('transitionend', { bubbles: true }))
+      expect(frames!.pendingFrames()).toBe(0)
+    })
+  })
+
   it('runs a single relayout pass when ResizeObserver and visualViewport resize fire in the same frame', async () => {
     const { vv, frames, trigger, popover } = setupViewportMenu({ manualFrames: true })
 
