@@ -490,7 +490,7 @@ func (p *Page) hideScrollbars(ctx context.Context) (show func(), err error) {
 		defer cancel()
 		err := p.setScrollbarsHidden(showCtx, p.call, false)
 		if errors.Is(err, errDialogOpen) {
-			// Chromium runs the command when the dialog closes.
+			// Chromium runs the commands when the dialog closes.
 			go func() { _ = p.setScrollbarsHidden(p.ctx, p.callDirect, false) }()
 		} else if err != nil {
 			slog.Debug("browser: show the scrollbars again", "page_id", p.id, "error", err)
@@ -505,18 +505,39 @@ func (p *Page) hideScrollbars(ctx context.Context) (show func(), err error) {
 }
 
 // setScrollbarsHidden hides or shows the scrollbars of the page and of its
-// elements through call. It applies the page's metrics override again with
-// another scrollbar type: overlay scrollbars take no space, and Chromium lays
-// the page out again for each change of the type.
+// elements through call.
 //
-// Emulation.setScrollbarsHidden cannot replace the type. It changes a setting
-// of the page but causes no layout, so the page keeps its present scrollbars
-// until something else lays it out. A capture beyond the viewport changes the
-// same setting and also causes no layout when it changes the setting back.
+// Hiding needs both Chromium settings. Overlay scrollbars take no layout
+// space, including the scrollbars of overflow elements, but a scrolled overlay
+// still paints. Emulation.setScrollbarsHidden stops that paint, and it must
+// run before the overlay layout: the other order leaves the overlay visible.
+//
+// Showing cannot stop at the same metrics with another scrollbar type.
+// Page.captureScreenshot with captureBeyondViewport leaves Chromium's
+// hide_scrollbars preference set, and reapplying an unchanged size does not
+// lay the page out again, even when scrollbarType is default or classic.
+// Clearing the metrics override drops that preference only when the restored
+// size differs from the browser's own view; at the view's own size the
+// scrollbar stays gone. A one-pixel width change forces the layout that
+// brings the classic scrollbar back, including at that size.
 func (p *Page) setScrollbarsHidden(ctx context.Context, call func(ctx context.Context, method string, params, result any) error, hidden bool) error {
-	params := p.currentMetricsOverride()
 	if hidden {
+		if err := call(ctx, emulation.CommandSetScrollbarsHidden, &emulation.SetScrollbarsHiddenParams{Hidden: true}, nil); err != nil {
+			return err
+		}
+		params := p.currentMetricsOverride()
 		params.ScrollbarType = emulation.SetDeviceMetricsOverrideScrollbarTypeOverlay
+		return call(ctx, emulation.CommandSetDeviceMetricsOverride, params, nil)
+	}
+	if err := call(ctx, emulation.CommandSetScrollbarsHidden, &emulation.SetScrollbarsHiddenParams{Hidden: false}, nil); err != nil {
+		return err
+	}
+	params := p.currentMetricsOverride()
+	params.ScrollbarType = emulation.SetDeviceMetricsOverrideScrollbarTypeDefault
+	nudged := *params
+	nudged.Width++
+	if err := call(ctx, emulation.CommandSetDeviceMetricsOverride, &nudged, nil); err != nil {
+		return err
 	}
 	return call(ctx, emulation.CommandSetDeviceMetricsOverride, params, nil)
 }

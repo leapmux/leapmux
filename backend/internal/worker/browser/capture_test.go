@@ -748,12 +748,17 @@ func TestScreenshotPausesScreencastAroundCapture(t *testing.T) {
 // px. Like Chromium, it has two ways to hide the scrollbar:
 //   - A change of the scrollbar type of Emulation.setDeviceMetricsOverride
 //     lays the page out again. An override without a change does not.
-//   - A capture beyond the viewport lays the page out without the scrollbar,
-//     and does not lay it out again afterwards.
+//   - A capture beyond the viewport lays the page out without the scrollbar.
+//     After that capture, restoring the type without a size change leaves the
+//     scrollbar hidden. A one-pixel width change lays the page out again.
 type scrollbarPage struct {
 	mu            sync.Mutex
 	overlay       bool // the scrollbar type of the last metrics override
 	laidOutHidden bool // whether the present layout has no scrollbar
+	stuckHidden   bool // a capture beyond the viewport left the scrollbar hidden
+	width         int64
+	height        int64
+	scale         float64
 	shots         []capturedShot
 	hideErr       error // the answer to a hide, which still takes effect
 	captureErr    error
@@ -772,8 +777,16 @@ func hookScrollbarPage(t *testing.T, f *sessionFixture) *scrollbarPage {
 		overlay := params.ScrollbarType == emulation.SetDeviceMetricsOverrideScrollbarTypeOverlay
 		sp.mu.Lock()
 		defer sp.mu.Unlock()
-		if overlay != sp.overlay {
-			sp.overlay, sp.laidOutHidden = overlay, overlay
+		sizeChanged := sp.width != 0 && (params.Width != sp.width || params.Height != sp.height || params.DeviceScaleFactor != sp.scale)
+		sp.width, sp.height, sp.scale = params.Width, params.Height, params.DeviceScaleFactor
+		if overlay != sp.overlay || sizeChanged {
+			sp.overlay = overlay
+			if sizeChanged || !sp.stuckHidden {
+				sp.laidOutHidden = overlay
+				if sizeChanged {
+					sp.stuckHidden = false
+				}
+			}
 		}
 		if overlay {
 			return nil, sp.hideErr
@@ -788,6 +801,7 @@ func hookScrollbarPage(t *testing.T, f *sessionFixture) *scrollbarPage {
 		sp.mu.Lock()
 		if shot.CaptureBeyondViewport {
 			sp.laidOutHidden = true
+			sp.stuckHidden = true
 		}
 		sp.shots = append(sp.shots, shot)
 		onCapture, err := sp.onCapture, sp.captureErr
@@ -907,6 +921,7 @@ func TestScreenshotBeyondTheViewportMeasuresThePageWithoutScrollbars(t *testing.
 func TestScreenshotBeyondTheViewportKeepsTheMetricsOfThePage(t *testing.T) {
 	t.Parallel()
 	const overlay = emulation.SetDeviceMetricsOverrideScrollbarTypeOverlay
+	const restored = emulation.SetDeviceMetricsOverrideScrollbarTypeDefault
 	metrics := func(width, height int64, scale float64, scrollbar emulation.SetDeviceMetricsOverrideScrollbarType) emulation.SetDeviceMetricsOverrideParams {
 		return emulation.SetDeviceMetricsOverrideParams{Width: width, Height: height, DeviceScaleFactor: scale, ScrollbarType: scrollbar}
 	}
@@ -927,8 +942,8 @@ func TestScreenshotBeyondTheViewportKeepsTheMetricsOfThePage(t *testing.T) {
 		fullPage(t, s)
 		fullPage(t, s)
 		assert.Equal(t, []emulation.SetDeviceMetricsOverrideParams{
-			metrics(900, 600, 2, overlay), metrics(900, 600, 2, ""),
-			metrics(900, 600, 2, overlay), metrics(900, 600, 2, ""),
+			metrics(900, 600, 2, overlay), metrics(901, 600, 2, restored), metrics(900, 600, 2, restored),
+			metrics(900, 600, 2, overlay), metrics(901, 600, 2, restored), metrics(900, 600, 2, restored),
 		}, metricsOverrides(t, f)[before:], "the overlay type of one screenshot does not stay for the next one")
 		assert.True(t, sp.shownAgain())
 	})
@@ -946,8 +961,8 @@ func TestScreenshotBeyondTheViewportKeepsTheMetricsOfThePage(t *testing.T) {
 		})
 		require.NoError(t, err)
 		assert.Equal(t, []emulation.SetDeviceMetricsOverrideParams{
-			metrics(700, 500, 1, ""), metrics(700, 500, 1, overlay), metrics(700, 500, 1, ""),
-			metrics(390, 844, 3, ""), metrics(390, 844, 3, overlay), metrics(390, 844, 3, ""),
+			metrics(700, 500, 1, ""), metrics(700, 500, 1, overlay), metrics(701, 500, 1, restored), metrics(700, 500, 1, restored),
+			metrics(390, 844, 3, ""), metrics(390, 844, 3, overlay), metrics(391, 844, 3, restored), metrics(390, 844, 3, restored),
 			metrics(defaultViewportWidth, defaultViewportHeight, 1, ""),
 		}, metricsOverrides(t, f)[before:])
 		assert.True(t, sp.shownAgain())

@@ -256,7 +256,8 @@ func TestOwnerFilterRefusalHonoured(t *testing.T) {
 
 func TestIsIdentityComparison_KeysOnTheImportedIdentifier(t *testing.T) {
 	// CredentialIdentity.Matches answers "same credential", not "same user".
-	// Counting it would demand table entries for sites that decide no ownership.
+	// version.Identity.Matches answers "same source build". Counting either
+	// would demand table entries for sites that decide no ownership.
 	for src, want := range map[string]bool{
 		`package p
 func f() { _ = userID.Matches(row.UserID) }`: true,
@@ -264,6 +265,8 @@ func f() { _ = userID.Matches(row.UserID) }`: true,
 func f() { _ = auth.IsOwner(ws, userID) }`: true,
 		`package p
 func f() { _ = channelAuth.Credential.Matches(user.Credential) }`: false,
+		`package p
+func f() { _ = response.Data.BuildIdentity.Matches(version.CurrentIdentity()) }`: false,
 		`package p
 func f() { _ = strings.Contains(a, b) }`: false,
 		// IsOwner reached through a package this file did not import as "auth"

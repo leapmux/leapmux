@@ -983,11 +983,13 @@ var identityCompareMethods = map[string]bool{"Matches": true, "MatchesUser": tru
 //
 // CredentialIdentity also has a Matches method answering a different question
 // (is this the same CREDENTIAL), so it is excluded by its receiver's trailing
-// selector. That is a heuristic rather than a type check -- resolving receivers
-// would need go/types and a full package load -- so the caller also asserts the
-// scan matched something, which turns a silently-broken heuristic into a
-// failure. The heuristic errs toward over-matching: an unrelated `.Matches`
-// costs one reviewed table entry, whereas under-matching is a silent hole.
+// selector. version.Identity.Matches answers whether two binaries share a
+// source build, so BuildIdentity is excluded the same way. That is a heuristic
+// rather than a type check -- resolving receivers would need go/types and a
+// full package load -- so the caller also asserts the scan matched something,
+// which turns a silently-broken heuristic into a failure. The heuristic errs
+// toward over-matching: an unrelated `.Matches` costs one reviewed table
+// entry, whereas under-matching is a silent hole.
 func isIdentityComparison(authAlias string, inAuthPkg bool, ref symbolRef) bool {
 	// Inside package auth itself IsOwner is unqualified; elsewhere it is
 	// reached through whatever identifier the file imported auth as.
@@ -1001,7 +1003,7 @@ func isIdentityComparison(authAlias string, inAuthPkg bool, ref symbolRef) bool 
 	if !identityCompareMethods[sel.Sel.Name] {
 		return false
 	}
-	if recv, ok := sel.X.(*ast.SelectorExpr); ok && recv.Sel.Name == "Credential" {
+	if recv, ok := sel.X.(*ast.SelectorExpr); ok && (recv.Sel.Name == "Credential" || recv.Sel.Name == "BuildIdentity") {
 		return false
 	}
 	return true
