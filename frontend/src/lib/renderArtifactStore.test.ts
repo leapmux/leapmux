@@ -166,7 +166,7 @@ describe('renderArtifactStore', () => {
         throw new Error('UnknownError')
       })
       try {
-        await expect(setArtifactOwner(bob)).resolves.toBeUndefined()
+        await expect(setArtifactOwner(bob)).resolves.toBe(false)
       }
       finally {
         clear.mockRestore()
@@ -291,7 +291,7 @@ describe('renderArtifactStore', () => {
     vi.stubGlobal('indexedDB', undefined)
     _resetArtifactStoreForTest()
     expect(isArtifactStoreAvailable()).toBe(false)
-    await expect(setArtifactOwner(alice)).resolves.toBeUndefined()
+    await expect(setArtifactOwner(alice)).resolves.toBe(true)
     await expect(putArtifact(ns, 's', 'v')).resolves.toBeUndefined()
     await expect(getArtifact(ns, 's')).resolves.toBeUndefined()
     await expect(sweepArtifacts()).resolves.toBe(0)

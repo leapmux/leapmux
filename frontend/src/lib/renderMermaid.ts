@@ -1,5 +1,6 @@
 import type { MermaidRenderResult } from '~/lib/mermaidProtocol'
 import type { WorkerDemand } from '~/lib/workerDemand'
+import { onAccountDataDeleted } from '~/lib/browserStorage'
 import {
   _registerDiagramFontResetHookForTests,
   diagramFonts,
@@ -92,6 +93,9 @@ onDiagramFontChange(() => {
   fontVersion.bump()
   mermaidVersion.bump()
 })
+
+// The keys hold text of the account.
+onAccountDataDeleted(clearRenderState)
 
 _registerDiagramFontResetHookForTests(clearRenderState)
 

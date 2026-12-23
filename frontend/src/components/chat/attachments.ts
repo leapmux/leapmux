@@ -4,6 +4,7 @@ import type { AttachmentCapabilities } from './providers/registry'
 import type { AttachmentKind } from '~/generated/contracts/attachment-media'
 import { MAX_AGENT_INPUT_ATTACHMENTS_PER_ITEM, MAX_AGENT_INPUT_ITEM_BYTES } from '~/generated/contracts/agent-input'
 import { ATTACHMENT_MEDIA_AUDIO_MIME, ATTACHMENT_MEDIA_DOCUMENT_MIME, ATTACHMENT_MEDIA_IMAGE_MIME, ATTACHMENT_MEDIA_KIND } from '~/generated/contracts/attachment-media'
+import { onAccountDataDeleted } from '~/lib/browserStorage'
 import { randomUUID } from '~/lib/idGenerator'
 import { extname } from '~/lib/paths'
 import { queueEditDraftKeyPrefix } from './composer/draftIdentity'
@@ -445,6 +446,13 @@ export async function collectDroppedAttachmentFiles(
 
 const attachmentCache = new Map<string, FileAttachment[]>()
 const pastedImageCounters = new Map<string, number>()
+
+// The files belong to unsent messages of the account. They stay in memory when a
+// session expires, so the user finds them after the next sign-in.
+onAccountDataDeleted(() => {
+  attachmentCache.clear()
+  pastedImageCounters.clear()
+})
 
 export function getAttachments(agentId: string): FileAttachment[] {
   return attachmentCache.get(agentId) ?? []

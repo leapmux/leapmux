@@ -157,14 +157,17 @@ export async function readKvPrefix(prefix: string): Promise<KvRow[]> {
  * Read exact `keys` and every row matching any of `prefixes` in one readonly
  * IndexedDB transaction. Used by startup sync hydration to avoid opening one
  * transaction per prefix family.
+ *
+ * Null when the database cannot answer, which is not the same as no rows: the
+ * hydration must not read a failed read as an account that never deleted its data.
  */
 export async function readKvKeysAndPrefixes(
   keys: readonly string[],
   prefixes: readonly string[],
-): Promise<KvRow[]> {
+): Promise<KvRow[] | null> {
   if (keys.length === 0 && prefixes.length === 0)
     return []
-  return readOrEmpty(db => db.transaction('r', db[TABLE], async () => {
+  return readOrEmpty<KvRow[] | null>(db => db.transaction('r', db[TABLE], async () => {
     const [exact, ...families] = await Promise.all([
       keys.length > 0
         ? db[TABLE].bulkGet([...keys])
@@ -179,7 +182,7 @@ export async function readKvKeysAndPrefixes(
     for (const family of families)
       rows.push(...family)
     return rows
-  }), [])
+  }), null)
 }
 
 /** One row, or undefined. */
@@ -204,6 +207,8 @@ export interface KvRowTransaction {
   get: (key: string) => Promise<KvRow | undefined>
   put: (row: KvRow) => Promise<void>
   delete: (key: string) => Promise<void>
+  /** The keys that start with `prefix`. It reads no value. */
+  keysWithPrefix: (prefix: string) => Promise<string[]>
 }
 
 /**
@@ -279,6 +284,7 @@ async function updateTransaction<T>(
           signal?.throwIfAborted()
           await db[TABLE].delete(key)
         },
+        keysWithPrefix: prefix => db[TABLE].where('k').startsWith(prefix).primaryKeys(),
       }
       const result = await body(tx)
       signal?.throwIfAborted()
@@ -293,6 +299,56 @@ async function updateTransaction<T>(
     if (abort)
       signal?.removeEventListener('abort', abort)
   }
+}
+
+// ---------------------------------------------------------------------------
+// The write fence
+// ---------------------------------------------------------------------------
+
+/**
+ * What stops a write whose rows somebody deleted for good in the meantime, also
+ * when another tab deleted them and this tab does not know it yet.
+ *
+ * The gateway identifies, for each written key, a MARKER row. The deletion puts
+ * that row in its own transaction, and a batch commits nothing while the marker
+ * of one of its keys exists. IndexedDB runs the read-write transactions over one
+ * table one after the other, across all tabs. So a batch before the deletion
+ * loses its rows to it, and a batch after it finds the marker.
+ */
+export interface KvWriteFence {
+  /** The marker that refuses a write of `key`, or null when nothing refuses it. */
+  readonly markerFor: (key: string) => string | null
+  /** A batch found `marker`, so none of its writes landed. */
+  readonly onRefused: (marker: string) => void
+}
+
+let writeFence: KvWriteFence | null = null
+
+/** Install the one fence. The gateway does this when it loads. */
+export function setKvWriteFence(fence: KvWriteFence): void {
+  writeFence = fence
+}
+
+class FencedWriteError extends Error {
+  readonly marker: string
+  constructor(marker: string) {
+    super(`the row "${marker}" refuses these writes`)
+    this.name = 'FencedWriteError'
+    this.marker = marker
+  }
+}
+
+/** The markers that can refuse this batch. A deletion needs none: it brings nothing back. */
+function fenceMarkersFor(batch: Map<string, PendingOp>): Set<string> {
+  const markers = new Set<string>()
+  for (const [key, op] of batch) {
+    const marker = op.kind === 'delete'
+      ? null
+      : writeFence?.markerFor(key) ?? null
+    if (marker !== null)
+      markers.add(marker)
+  }
+  return markers
 }
 
 // ---------------------------------------------------------------------------
@@ -406,6 +462,20 @@ let writeEpoch = 0
 function settleOp(op: PendingOp, ok: boolean): void {
   for (const settle of op.settles)
     settle(ok)
+}
+
+/**
+ * Forget the queued writes of the keys that `matches` accepts. Their durability
+ * settles false. A batch that already started keeps its writes; await
+ * `flushKvWrites` for those.
+ */
+export function dropPendingKvWrites(matches: (key: string) => boolean): void {
+  for (const [key, op] of pending) {
+    if (!matches(key))
+      continue
+    pending.delete(key)
+    settleOp(op, false)
+  }
 }
 
 /**
@@ -642,6 +712,7 @@ function runFlush(preOpenedTx?: IDBTransaction): Promise<void> {
 
   async function executeBatch(): Promise<void> {
     let result: BatchResult | undefined
+    let refusedBy: string | undefined
     try {
       let batchPromise = hotPromise
       try {
@@ -667,9 +738,14 @@ function runFlush(preOpenedTx?: IDBTransaction): Promise<void> {
       }
       catch (err) {
         if (generation === resetGeneration) {
-          reportWriteFailure([
-            ...batch.keys(),
-          ], err)
+          if (err instanceof FencedWriteError) {
+            refusedBy = err.marker
+          }
+          else {
+            reportWriteFailure([
+              ...batch.keys(),
+            ], err)
+          }
         }
       }
       await previousSettlement
@@ -697,6 +773,9 @@ function runFlush(preOpenedTx?: IDBTransaction): Promise<void> {
           log.warn('browser storage broadcast publish failed', err)
         }
       }
+      // After the settling, so the gateway sees no operation of this batch in flight.
+      if (refusedBy !== undefined)
+        writeFence?.onRefused(refusedBy)
     }
     finally {
       resolveSettlement()
@@ -758,6 +837,19 @@ function applyBatchOnTransaction(tx: IDBTransaction, batch: Map<string, PendingO
     let hasAsyncRead = false
     try {
       const store = tx.objectStore(TABLE)
+      // The fence, stated so that it needs no callback: `add` fails when the marker
+      // exists, and a request that fails aborts its transaction. When the marker
+      // does not exist, the delete removes the row that `add` just made. A `get` and
+      // a decision in its callback cannot do this. The batch of a page that unloads
+      // commits before any callback runs (see `commit` below), and a batch that
+      // waited for one would lose the last edits of the page.
+      for (const marker of fenceMarkersFor(batch)) {
+        const req = store.add({ k: marker, v: null, e: 0 } satisfies KvRow)
+        req.onerror = () => fail(req.error?.name === 'ConstraintError'
+          ? new FencedWriteError(marker)
+          : req.error ?? new Error('IndexedDB add failed'))
+        store.delete(marker)
+      }
       for (const op of batch.values()) {
         if (op.kind === 'delete') {
           const req = store.delete(op.key)

@@ -155,7 +155,14 @@ const STORES = {
   [OWNER_STORE_NAME]: 'k',
 }
 
-const connection = createIdbConnection<ArtifactDb>(DB_NAME, STORES)
+/**
+ * Deadline for opening the store (milliseconds). A browser can leave an open
+ * pending for ever, and a sign-out that deletes the data of the account must then
+ * report that the text is still here.
+ */
+const OPEN_TIMEOUT_MS = 5_000
+
+const connection = createIdbConnection<ArtifactDb>(DB_NAME, STORES, { openTimeoutMs: OPEN_TIMEOUT_MS })
 
 const openDb = connection.open
 
@@ -167,15 +174,16 @@ async function isOwner(db: ArtifactDb, account: StorageAccount): Promise<boolean
 /**
  * Give the store to `account`, or to nobody. A new owner deletes every artifact,
  * because each one holds the text of the previous owner. The same owner keeps
- * them all, so a reload is a warm start.
+ * them all, so a reload is a warm start. Resolves false when the database did not
+ * confirm it, and never rejects.
  *
  * Call it for every answer about the identity, "nobody" included. A session can
  * end while no page is open, and then the first answer of the next load is the
  * only sign of it.
  */
-export async function setArtifactOwner(account: StorageAccount | null): Promise<void> {
+export async function setArtifactOwner(account: StorageAccount | null): Promise<boolean> {
   if (!isArtifactStoreAvailable())
-    return
+    return true
   try {
     const db = await openDb()
     await db.transaction('rw', db.artifacts, db.owner, async () => {
@@ -188,10 +196,12 @@ export async function setArtifactOwner(account: StorageAccount | null): Promise<
       else
         await db.owner.put({ k: OWNER_KEY, account })
     })
+    return true
   }
   catch {
     // Nothing changed: the previous owner keeps the store, and no other account can
     // read or write it. The next answer about the identity tries again.
+    return false
   }
 }
 

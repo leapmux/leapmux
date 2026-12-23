@@ -1,4 +1,5 @@
 import { createRenderEffect } from 'solid-js'
+import { onAccountDataDeleted } from './browserStorage'
 import { lruSet } from './mapLru'
 
 // ---------------------------------------------------------------------------
@@ -29,6 +30,9 @@ const FRAGMENT_CACHE_MAX = 256
 const FRAGMENT_CACHE_MAX_HTML_LENGTH = 256 * 1024
 
 const cache = new Map<string, HTMLTemplateElement>()
+
+// The entries hold text of the account.
+onAccountDataDeleted(() => cache.clear())
 
 /** Visible for testing. */
 export function _resetFragmentCache(): void {
