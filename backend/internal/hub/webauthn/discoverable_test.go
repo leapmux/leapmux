@@ -291,3 +291,27 @@ func TestFinishLogin_ReportsAStoreFailureAsItself(t *testing.T) {
 	assert.NotErrorIs(t, err, ErrAssertionRejected)
 	assert.NotErrorIs(t, err, ErrCeremonyInvalid)
 }
+
+// A stranger can start sign-ins without a limit where no captcha protects them. This must
+// stop neither the sign-in of somebody else, nor a ceremony of a signed-in person.
+func TestAFloodOfSignInsStopsNobody(t *testing.T) {
+	t.Parallel()
+	svc, st, _ := newMigratedWebAuthnService(t)
+	userID := seedUser(t, st)
+	key := registerPasskey(t, svc, st, userID)
+	elevationID, elevationOptions, err := svc.BeginElevation(t.Context(), userID, testRP.Origin)
+	require.NoError(t, err)
+
+	for range maxAnonymousSessions + 1 {
+		_, _, _ = svc.BeginLogin(testRP.Origin)
+	}
+
+	_, err = svc.FinishElevation(t.Context(), userID, elevationID, key.answer(t, elevationOptions))
+	assert.NoError(t, err, "the flood must not end a ceremony of a signed-in person")
+	_, _, err = svc.BeginElevation(t.Context(), userID, testRP.Origin)
+	assert.NoError(t, err, "the flood must not stop a new ceremony of a signed-in person")
+	loginID, loginOptions, err := svc.BeginLogin(testRP.Origin)
+	require.NoError(t, err, "the flood must not stop a sign-in")
+	_, _, err = svc.FinishLogin(t.Context(), loginID, key.answer(t, loginOptions))
+	assert.NoError(t, err)
+}

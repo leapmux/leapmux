@@ -2,7 +2,6 @@ package webauthn
 
 import (
 	"bytes"
-	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -16,13 +15,18 @@ import (
 	"github.com/leapmux/leapmux/internal/util/userid"
 )
 
-// maxWebAuthnSessions caps the in-memory ceremony store so anonymous
-// BeginSignUp traffic cannot exhaust Hub memory.
-const maxWebAuthnSessions = 4096
+// maxAnonymousSessions limits the open ceremonies of callers without an account:
+// the sign-ins and the sign-ups. A newer one replaces the oldest one.
+//
+// Each Begin of such a caller stores a ceremony, so the traffic of a stranger must
+// not exhaust the memory of the hub. The store never refuses a ceremony instead,
+// because a stranger could then fill it once in every CeremonyTTL and stop every
+// passkey sign-in. To end the ceremony of somebody else, a stranger must start this
+// many while that person answers the prompt of the browser.
+const maxAnonymousSessions = 16384
 
-var errWebAuthnSessionCapacity = errors.New("the WebAuthn ceremony session store is at capacity")
-
-// CeremonySession holds one in-flight WebAuthn ceremony in memory.
+// CeremonySession holds one in-flight WebAuthn ceremony in memory. UserID is zero
+// exactly for the anonymous kinds.
 type CeremonySession struct {
 	ID                 string
 	Kind               Kind
@@ -40,38 +44,34 @@ type userKindKey struct {
 	kind   Kind
 }
 
-// SessionStore holds in-flight WebAuthn ceremonies in memory, replacing any
-// prior per-user ceremony of the same kind atomically on Create.
+// SessionStore holds in-flight WebAuthn ceremonies in memory.
+//
+// Neither class of ceremonies can take the place of the other one:
+//
+//   - An account has at most one ceremony of each kind. Create replaces the prior one.
+//   - The anonymous ceremonies share maxAnonymousSessions places.
 type SessionStore struct {
-	mu           sync.Mutex
-	byID         map[string]*CeremonySession
-	byUserKind   map[userKindKey]*CeremonySession
-	maxEntries   int
-	minExpiresAt time.Time
-	now          func() time.Time
+	mu         sync.Mutex
+	byID       map[string]*CeremonySession
+	byUserKind map[userKindKey]*CeremonySession
+	// anonymous is a ring of the IDs of the newest anonymous ceremonies, also of the
+	// ones that ended since. oldest is the place of the next ID once the ring is full.
+	anonymous    []string
+	oldest       int
+	maxAnonymous int
 }
 
-// NewSessionStore returns an empty SessionStore with the default capacity cap.
+// NewSessionStore returns an empty SessionStore.
 func NewSessionStore() *SessionStore {
 	return &SessionStore{
-		byID:       make(map[string]*CeremonySession),
-		byUserKind: make(map[userKindKey]*CeremonySession),
-		maxEntries: maxWebAuthnSessions,
-		now:        time.Now,
+		byID:         make(map[string]*CeremonySession),
+		byUserKind:   make(map[userKindKey]*CeremonySession),
+		maxAnonymous: maxAnonymousSessions,
 	}
 }
 
-func (s *SessionStore) currentTime() time.Time {
-	if s.now != nil {
-		return s.now().UTC()
-	}
-	return time.Now().UTC()
-}
-
-// Create stores one ceremony session. When !sess.UserID.IsZero() &&
-// sess.Kind != KindSignup, any prior open ceremony for the same (user, kind)
-// is atomically replaced so repeated Begin calls cannot accumulate entries.
-// KindSignup ceremonies allow concurrent anonymous entries.
+// Create stores one ceremony session. It atomically replaces the prior ceremony of the
+// same account and kind, or the oldest anonymous ceremony when all places are taken.
 func (s *SessionStore) Create(sess CeremonySession) error {
 	if sess.ID == "" {
 		return fmt.Errorf("webauthn ceremony id is required: %w", store.ErrInvalidArgument)
@@ -82,15 +82,13 @@ func (s *SessionStore) Create(sess CeremonySession) error {
 	if sess.SessionData == nil {
 		return fmt.Errorf("webauthn session data is required: %w", store.ErrInvalidArgument)
 	}
+	if sess.Kind.anonymous() != sess.UserID.IsZero() {
+		return fmt.Errorf("a webauthn %s ceremony has a user exactly when it is not anonymous: %w", sess.Kind, store.ErrInvalidArgument)
+	}
 
-	now := s.currentTime()
 	stored := cloneCeremonySession(&sess)
 	stored.ExpiresAt = stored.ExpiresAt.UTC()
-	if stored.CreatedAt.IsZero() {
-		stored.CreatedAt = now
-	} else {
-		stored.CreatedAt = stored.CreatedAt.UTC()
-	}
+	stored.CreatedAt = stored.CreatedAt.UTC()
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -98,36 +96,33 @@ func (s *SessionStore) Create(sess CeremonySession) error {
 	if _, exists := s.byID[stored.ID]; exists {
 		return store.ErrConflict
 	}
-
-	perUser := !stored.UserID.IsZero() && stored.Kind != KindSignup
-	var uk userKindKey
-	var previous *CeremonySession
-	if perUser {
-		uk = userKindKey{userID: stored.UserID.String(), kind: stored.Kind}
-		previous = s.byUserKind[uk]
-	}
-
-	if previous == nil && len(s.byID) >= s.maxEntries {
-		if s.minExpiresAt.IsZero() || s.minExpiresAt.Before(now) {
-			s.evictExpiredLocked(now)
+	if stored.Kind.anonymous() {
+		s.takeAnonymousPlaceLocked(stored.ID)
+	} else {
+		key := stored.userKindKey()
+		if previous := s.byUserKind[key]; previous != nil {
+			delete(s.byID, previous.ID)
 		}
-		if len(s.byID) >= s.maxEntries {
-			return errWebAuthnSessionCapacity
-		}
+		s.byUserKind[key] = stored
 	}
-
-	if previous != nil {
-		delete(s.byID, previous.ID)
-	}
-	wasEmpty := len(s.byID) == 0
 	s.byID[stored.ID] = stored
-	if wasEmpty || (!s.minExpiresAt.IsZero() && stored.ExpiresAt.Before(s.minExpiresAt)) {
-		s.minExpiresAt = stored.ExpiresAt
-	}
-	if perUser {
-		s.byUserKind[uk] = stored
-	}
 	return nil
+}
+
+// takeAnonymousPlaceLocked records id as the newest anonymous ceremony, and ends the
+// oldest one when its place is needed.
+func (s *SessionStore) takeAnonymousPlaceLocked(id string) {
+	if len(s.anonymous) < s.maxAnonymous {
+		s.anonymous = append(s.anonymous, id)
+		return
+	}
+	delete(s.byID, s.anonymous[s.oldest])
+	s.anonymous[s.oldest] = id
+	s.oldest = (s.oldest + 1) % len(s.anonymous)
+}
+
+func (sess *CeremonySession) userKindKey() userKindKey {
+	return userKindKey{userID: sess.UserID.String(), kind: sess.Kind}
 }
 
 // Get returns a defensive copy of the stored ceremony session without
@@ -194,36 +189,24 @@ func (s *SessionStore) DeleteByUserBeforeGeneration(userID userid.UserID, userAu
 func (s *SessionStore) DeleteExpired(now time.Time) int64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.evictExpiredLocked(now.UTC())
-}
 
-func (s *SessionStore) evictExpiredLocked(now time.Time) int64 {
 	var deleted int64
-	var minRem time.Time
 	for _, sess := range s.byID {
 		if sess.ExpiresAt.Before(now) {
 			s.deleteLocked(sess)
 			deleted++
-			continue
-		}
-		if minRem.IsZero() || sess.ExpiresAt.Before(minRem) {
-			minRem = sess.ExpiresAt
 		}
 	}
-	s.minExpiresAt = minRem
 	return deleted
 }
 
 func (s *SessionStore) deleteLocked(sess *CeremonySession) {
 	delete(s.byID, sess.ID)
-	if !sess.UserID.IsZero() && sess.Kind != KindSignup {
-		uk := userKindKey{userID: sess.UserID.String(), kind: sess.Kind}
-		if s.byUserKind[uk] == sess {
-			delete(s.byUserKind, uk)
-		}
+	if sess.Kind.anonymous() {
+		return
 	}
-	if len(s.byID) == 0 {
-		s.minExpiresAt = time.Time{}
+	if key := sess.userKindKey(); s.byUserKind[key] == sess {
+		delete(s.byUserKind, key)
 	}
 }
 

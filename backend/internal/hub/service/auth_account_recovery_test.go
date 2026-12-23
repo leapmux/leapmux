@@ -326,7 +326,7 @@ func TestCompleteAccountRecoveryPassword_Success_WipesPasskeysAndSessions(t *tes
 	now := time.Now().UTC()
 	require.NoError(t, sessions.Create(hubwebauthn.CeremonySession{
 		ID:                 ceremonyID,
-		Kind:               hubwebauthn.KindLogin,
+		Kind:               hubwebauthn.KindElevation,
 		UserID:             uid,
 		UserAuthGeneration: 0,
 		SessionData:        &gowebauthn.SessionData{Challenge: "dummy-ceremony"},

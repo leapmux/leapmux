@@ -3811,7 +3811,7 @@ func TestUserRevokedObserver_EvictsOlderGenerationCeremoniesAndSparesNewer(t *te
 
 	require.NoError(t, env.webauthnSessions.Create(hubwebauthn.CeremonySession{
 		ID:                 "wa-gen-1",
-		Kind:               hubwebauthn.KindLogin,
+		Kind:               hubwebauthn.KindRegister,
 		UserID:             uid,
 		UserAuthGeneration: 1,
 		SessionData:        &gowebauthn.SessionData{Challenge: "c1"},
