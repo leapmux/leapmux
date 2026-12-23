@@ -181,7 +181,7 @@ A captcha protects sign-in, sign-up, and account recovery against scripts. Chang
 | `captcha.turnstile` | `secret_key` | *(empty)* | A secret. |
 
 - **ALTCHA** is part of LeapMux and contacts no other server. It needs a page with HTTPS. The Hub therefore uses it only when `public_url` is an HTTPS address that other machines can reach, or when `public_url` is empty and `secure_cookies` is `true`. In every other case, the Hub accepts a sign-in without a captcha and writes a warning to its log.
-- **reCAPTCHA v3 and Turnstile** need a site key and a secret before you can select them. The Hub asks Google or Cloudflare about each attempt. When they refuse 20 captchas from one address within 15 minutes, the Hub refuses every further attempt from that address without asking, also a correct one, until the 15 minutes end. So a script cannot use up your quota there. `rate_limit.captcha` changes this limit.
+- **reCAPTCHA v3 and Turnstile** need a site key and a secret before you can select them. The Hub asks Google or Cloudflare about each attempt. When the selected service refuses 20 captchas from one address within 15 minutes, the Hub refuses every further attempt from that address without asking, also a correct one, until the 15 minutes end. So a script cannot use up your quota there. `rate_limit.captcha` changes this limit.
 
 ## Worker configuration
 

@@ -258,7 +258,7 @@ This category changes the keys of the commands in LeapMux. See [Keyboard Shortcu
 | Setting | Applies to | Default | What it does |
 | --- | --- | --- | --- |
 | **Debug logging** | Account | Off | Writes detailed messages to the console of the browser or of LeapMux Desktop. |
-| **When you log out** | This device | **Ask** | Asks, keeps, or deletes your unsent messages, closed tabs, titles, and usage numbers when you log out. |
+| **When you log out** | This device | **Ask** | Keeps or deletes the data of your account on this device when you log out, such as unsent messages and closed tabs, or asks you each time. |
 | **Trusted Worker keys** | This device | Empty | Lists the machines whose keys this device trusts, with the SHA-256 value of each key. |
 | **Reset all browser overrides** | This device | None | Removes your overrides on this device, and returns the settings of this browser or app to their defaults. |
 

@@ -33,7 +33,7 @@ The credential of the tabs allows less than your own sign-in:
 - **Your account:** `leapmux settings`, `leapmux auth`, `leapmux worker rename`, `leapmux worker deregister`, `leapmux worker key`, and `leapmux worker email-instructions` do not use the credential of the tabs. They work where LeapMux runs in solo mode. On another machine, they need `leapmux auth login` there. After that, the agents on the machine can use this sign-in too.
 - **Another Hub:** `leapmux browser`, `leapmux artifact publish`, and `leapmux artifact revise` refuse `--hub`, because they act for this tab. Other commands with `--hub` use your own sign-in.
 - **SSH machines:** Only `leapmux ssh list` and `leapmux ssh get` work. A command with `--ssh` can use the machines that are connected already.
-- **Its own permissions:** An agent cannot answer its own questions and approval prompts. It can change its own model and effort, but not its permissions. It cannot send itself a slash command, except `/clear` and `/compact`. A terminal or an agent that it opened cannot do any of this for it either. It can do all of this for another agent that did not open it.
+- **Its own permissions:** An agent cannot answer its own questions and approval prompts. It can change its own model and effort, but not its permissions. It cannot send itself a slash command, except `/clear` and `/compact`. A terminal or an agent that it opened cannot do any of this for it either. An agent can do all of this for another agent that did not open it.
 - **Itself:** A tab closes or restarts itself only with `--allow-self`.
 
 [Trust Model](/docs/security/trust-model/) explains what this credential can reach.

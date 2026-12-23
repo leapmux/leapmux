@@ -69,8 +69,8 @@ Your web browser and LeapMux Desktop keep data so that the app opens fast. This 
 | Data | How long it stays without use |
 | --- | --- |
 | Messages and code that you viewed | 7 days, or until your session ends or another account signs in |
-| Messages that you wrote but did not send | 7 days |
-| Titles of tabs, closed tabs, names of Workers, folders that you opened, and usage numbers | 30 days |
+| Unsent messages | 7 days |
+| Titles of tabs, closed tabs, drafts of new tabs, names of Workers, folders that you opened, and usage numbers | 30 days |
 | The keys of your Workers, and the settings of this browser | 1 year |
 
 When your session ends or another account signs in, LeapMux deletes the messages and the code that you viewed. The other entries stay until their time has passed. LeapMux can delete data only while it is open. In a browser in which you never open LeapMux again, everything therefore stays longer.
@@ -80,8 +80,8 @@ When your session ends or another account signs in, LeapMux deletes the messages
 When you choose **Log Out…**, LeapMux asks what happens to the data that stays. Turn on **Also delete this data from this browser** before you leave a shared computer. In LeapMux Desktop, the checkbox is **Also delete this data from this app**.
 
 - **What LeapMux deletes:** every entry of your account in the table, except the last row. You cannot get an unsent message back.
-- **What stays:** the keys of your Workers, because they protect your next connection, and the settings of this browser. A change to your pinned checkouts that the Hub did not confirm stays too. The data of other accounts and of other Hubs does not change.
-- **Your other tabs:** every open tab of the same account in this browser signs out and deletes its data too.
+- **What stays:** the keys of your Workers, because they protect your next connection, and the settings of this browser. If you pinned or unpinned a checkout and the Hub did not confirm it yet, that change stays too. The data of other accounts and of other Hubs does not change.
+- **Your other browser tabs:** every other tab of this browser with the same account signs out and deletes its data too.
 - **If the deletion fails:** LeapMux signs you out all the same, and a message says that the data is still there.
 
 With **Don't ask again**, LeapMux applies your choice to every later sign-out on this device. To change it, open **Preferences → Advanced → When you log out**.

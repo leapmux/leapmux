@@ -119,7 +119,7 @@ You can also put `accept_worker_calls: false` into the config file of the Worker
 
 For the Worker that LeapMux Desktop [runs on your computer for a remote Hub](/docs/preferences/settings/#run-agents-on-this-computer-while-you-use-a-remote-hub), turn off **Preferences → Desktop → Let agents on your other machines use this computer**. LeapMux applies this change without a restart, so the agents on your computer keep running. When you turn it off, LeapMux immediately ends the tunnels and connections that your other Workers have open.
 
-This Worker then refuses every command and every tunnel from an agent or a terminal on another Worker. It also refuses a browser tab on another Worker that [uses the network of this one](/docs/workspace/browser/#use-the-network-of-another-machine), even when you opened the tab yourself. The option does not prevent the following:
+With the option off, the Worker refuses every command and every tunnel from an agent or a terminal on another Worker. It also refuses a browser tab on another Worker that [uses the network of this one](/docs/workspace/browser/#use-the-network-of-another-machine), even when you opened the tab yourself. The option does not prevent the following:
 
 - **Your own use:** You can still use this Worker in the app, and with the `leapmux` command outside LeapMux.
 - **A program that uses your own sign-in:** This Worker cannot tell such a program from you. So do not run `leapmux auth login` on a machine whose agents must stay away from this Worker.

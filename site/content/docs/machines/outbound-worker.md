@@ -127,8 +127,8 @@ If the first command stopped before it printed a result, for example after `Ctrl
 | The message says | Cause | What to do |
 | --- | --- | --- |
 | "no machine waits with this code" (in the dialog) | The code has a typing error, or it expired. | Check the code, or run the command again. |
-| "A machine at an unknown address asked" (in the dialog) | The Hub is behind a reverse proxy, and it cannot read the address of the machine. | Compare the time, and approve only a command that you ran yourself. The administrator can correct [the headers of the proxy](/docs/self-hosting/configuration/#how-the-hub-reads-the-headers). |
-| "This LeapMux Hub has no owner yet" | The Hub has no administrator yet, or no password in solo mode. Until then, it answers only at some addresses. | Do one of the steps in the message, and run the command again. |
+| "A machine at an unknown address asked" (in the dialog) | The Hub is behind a reverse proxy, and it cannot read the address of the machine. | Check that the request came at the time of your command, and approve only a command that you ran yourself. The administrator can correct [the headers of the proxy](/docs/self-hosting/configuration/#how-the-hub-reads-the-headers). |
+| "This LeapMux Hub has no owner yet" | The Hub has no administrator yet, or no password in solo mode. Until it has one, it answers only at the addresses that the message lists. | Do one of the things that the message lists, and run the command again. |
 | "nobody approved the registration before its code expired" | The code is valid for {{< duration registration-code-ttl >}}. | Run the command again, and approve the new code. |
 | "registration key invalid or already consumed" | A registration key, which only a script uses, works once and for {{< duration registration-key-ttl >}}. | Create a new key, and run the command with it. |
 | "a pending registration for Hub … exists" | An earlier attempt with another Hub did not finish. | To forget it, delete the file that the message shows, and run the command again. To finish it, run the command with the address of the other Hub. |
