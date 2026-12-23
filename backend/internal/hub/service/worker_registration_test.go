@@ -181,7 +181,7 @@ func regKeyEnvFromStore(t *testing.T, st store.Store, cfg *config.Config, seed r
 		effects = options.deregisterEffects(notif, broadcaster)
 	}
 	notices := service.NewCredentialNotices(mailer, mail.Renderer{})
-	approvals := service.NewRegistrationApprovals(clock, service.NewRegistrationApprovalURL(set, func() string { return "http://listen.test" }))
+	approvals := service.NewRegistrationApprovals(clock, service.NewRegistrationApprovalURL(set, func() string { return "listen.test:4327" }))
 	connectorApprovals := approvals
 	if options.withoutApprovals {
 		connectorApprovals = nil

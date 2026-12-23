@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/internal/hub/auth"
+	"github.com/leapmux/leapmux/internal/hub/peer"
 	"github.com/leapmux/leapmux/internal/hub/requestsource"
 	"github.com/leapmux/leapmux/internal/hub/settings"
 	"github.com/leapmux/leapmux/internal/hub/settingsregistry"
@@ -190,7 +191,7 @@ func TestNewRegistrationApprovalURL(t *testing.T) {
 	t.Parallel()
 	set := settingsregistry.NewManager(hubtestutil.OpenTestStore(t))
 	require.NoError(t, set.Load(t.Context()))
-	address := NewRegistrationApprovalURL(set, func() string { return "http://localhost:4327" })
+	address := NewRegistrationApprovalURL(set, func() string { return ":4327" })
 
 	// The machine reached this address, so its user can probably open it too.
 	var fromTCP string
@@ -206,9 +207,16 @@ func TestNewRegistrationApprovalURL(t *testing.T) {
 	assert.Equal(t, "http://localhost:4327/?registerWorker=ABC-234", address(t.Context(), "ABC-234"),
 		"a request with no host, over the local socket, gets the listen address")
 
-	noListener := NewRegistrationApprovalURL(set, func() string { return "http://" })
+	noListener := NewRegistrationApprovalURL(set, func() string { return "" })
 	assert.Empty(t, noListener(t.Context(), "ABC-234"), "a Hub without a network address has no link to offer")
 
-	require.NoError(t, settings.KeyPublicURL.Set(t.Context(), set, "https://hub.example.com"))
-	assert.Equal(t, "https://hub.example.com/?registerWorker=ABC-234", address(t.Context(), "ABC-234"))
+	// A browser refuses the Secure cookie at an http:// address, so nobody could sign
+	// in there. The proxy in front of this Hub is not a trusted one.
+	require.NoError(t, settings.KeySecureCookies.Set(t.Context(), set, true))
+	assert.Equal(t, "https://hub.example.com/?registerWorker=ABC-234",
+		address(peer.WithRequestHost(t.Context(), "hub.example.com"), "ABC-234"))
+
+	require.NoError(t, settings.KeyPublicURL.Set(t.Context(), set, "https://public.example.com"))
+	assert.Equal(t, "https://public.example.com/?registerWorker=ABC-234",
+		address(peer.WithRequestHost(t.Context(), "hub.example.com"), "ABC-234"))
 }

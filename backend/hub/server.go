@@ -725,7 +725,7 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 	if err != nil {
 		return nil, acquired.close(err)
 	}
-	registrationApprovals := service.NewRegistrationApprovals(hubClock, service.NewRegistrationApprovalURL(setMgr, hubBaseURL))
+	registrationApprovals := service.NewRegistrationApprovals(hubClock, service.NewRegistrationApprovalURL(setMgr, listenReports.PrimaryListenAddr))
 	connectorSvc := service.NewWorkerConnectorService(service.WorkerConnectorServiceDeps{
 		HubAuthorityID:    hubAuthorityID,
 		Hasher:            hasher,

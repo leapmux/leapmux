@@ -11,7 +11,6 @@ import (
 	"github.com/coder/quartz"
 
 	"github.com/leapmux/leapmux/internal/hub/auth"
-	"github.com/leapmux/leapmux/internal/hub/peer"
 	"github.com/leapmux/leapmux/internal/hub/settings"
 	"github.com/leapmux/leapmux/internal/util/verifycode"
 )
@@ -87,25 +86,15 @@ func NewRegistrationApprovals(clock quartz.Clock, url func(ctx context.Context, 
 const registerWorkerParam = "registerWorker"
 
 // NewRegistrationApprovalURL returns the address function of NewRegistrationApprovals.
+// The user opens the address in a browser on any machine, so settings.BrowserURLFor
+// selects its host. listenAddr returns the TCP address of the Hub, as
+// listenReporter.PrimaryListenAddr does.
 //
-// The user opens the address in a browser on any machine. So the public URL comes first,
-// then the address that the machine itself used, and the listen address last: it can
-// be `localhost`, which leads to the Hub only on its own computer.
-//
-// It returns an empty string for a Hub without a network listener, such as the one of
-// LeapMux Desktop. The user then enters the code in the app.
-func NewRegistrationApprovalURL(set *settings.Manager, hubURL func() string) func(ctx context.Context, userCode string) string {
+// The function returns an empty string for a Hub without a network listener, such as
+// the one of LeapMux Desktop. The user then enters the code in the app.
+func NewRegistrationApprovalURL(set *settings.Manager, listenAddr func() string) func(ctx context.Context, userCode string) string {
 	return func(ctx context.Context, userCode string) string {
-		base := settings.KeyPublicURL.Of(set.Snapshot(ctx))
-		if host := peer.RequestHost(ctx); base == "" && host != "" && !peer.IsLocalIPC(ctx) {
-			base = "http://" + host
-			if peer.IsHTTPS(ctx) {
-				base = "https://" + host
-			}
-		}
-		if base == "" {
-			base = hubURL()
-		}
+		base := settings.BrowserURLFor(ctx, set.Snapshot(ctx), listenAddr())
 		if parsed, err := url.Parse(base); err != nil || parsed.Host == "" {
 			return ""
 		}

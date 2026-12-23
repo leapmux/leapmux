@@ -851,11 +851,30 @@ func BaseURLFor(ctx context.Context, s *Snapshot, listen string) string {
 	if u := KeyPublicURL.Of(s); u != "" {
 		return u
 	}
-	scheme := "http"
-	if SecureCookiesFor(ctx, s) {
-		scheme = "https"
+	return schemeFor(ctx, s) + "://" + browserHostForListen(listen)
+}
+
+// BrowserURLFor is BaseURLFor for an address that a person opens in a browser on any
+// machine. The address of the request comes before the listen address, which can be
+// `localhost` and then leads to the Hub only on its own computer.
+//
+// The CLIENT chooses the host of its request, so pass the result to that client only.
+// Never put it into an email, or into an answer to somebody else.
+func BrowserURLFor(ctx context.Context, s *Snapshot, listen string) string {
+	host := peer.RequestHost(ctx)
+	if KeyPublicURL.Of(s) != "" || host == "" || peer.IsLocalIPC(ctx) {
+		return BaseURLFor(ctx, s, listen)
 	}
-	return scheme + "://" + browserHostForListen(listen)
+	return schemeFor(ctx, s) + "://" + host
+}
+
+// schemeFor is the scheme of an address at which the cookies of this request work: a
+// browser refuses a Secure cookie at an http:// address.
+func schemeFor(ctx context.Context, s *Snapshot) string {
+	if SecureCookiesFor(ctx, s) {
+		return "https"
+	}
+	return "http"
 }
 
 // browserHostForListen is the authority a browser reaches this hub at,
