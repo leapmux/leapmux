@@ -163,7 +163,7 @@ describe('startPairRebalanceDrag', () => {
     dispatchPointerMove({ x: 200 })
     dispatchPointerUp({ x: 200 })
     expect(setDragRatios).toHaveBeenLastCalledWith(null)
-    expect(setDragRatios.mock.calls.filter(c => Array.isArray(c[0])).length).toBe(1)
+    expect(setDragRatios.mock.calls.filter(c => Array.isArray(c[0]))).toHaveLength(1)
     // Teardown is idempotent.
     teardown!()
     expect(onDone).toHaveBeenCalledTimes(1)

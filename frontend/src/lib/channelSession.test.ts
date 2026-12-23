@@ -887,8 +887,8 @@ describe('ChannelSession post-quantum rekey', () => {
     const pending = session.ensureRekeyed(ch)
     await yieldToEventLoop()
     const { id, request } = requestFrom(frames)
-    expect(request.mlkemStaticCt.length).toBe(1568)
-    expect(request.mlkemEphemeralPub.length).toBe(1568)
+    expect(request.mlkemStaticCt).toHaveLength(1568)
+    expect(request.mlkemEphemeralPub).toHaveLength(1568)
     const material = ch.rekeyMaterial!
     const offer = material.pq!
     expect(request.mlkemStaticCt).toEqual(offer.staticCipherText)

@@ -1123,7 +1123,7 @@ describe('messageBubble rawJson', () => {
     const envelope = await copyRawJson()
     const content = envelope.content as { old_seqs: number[], messages: unknown[] }
     expect(content.old_seqs).toEqual([5, 8])
-    expect(content.messages.length).toBe(2)
+    expect(content.messages).toHaveLength(2)
   })
 
   it('renders the raw JSON block without crashing when span_lines is malformed', async () => {

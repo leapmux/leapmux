@@ -390,12 +390,12 @@ for (const c of SAVE_FN_CASES) {
       }))
 
       const done = c.fn('w1', '/repo/big.bin')
-      await vi.waitFor(() => expect(writeReleases.length).toBe(1))
+      await vi.waitFor(() => expect(writeReleases).toHaveLength(1))
       expect(readFileImpl.mock.calls.length).toBeGreaterThan(1)
       writeReleases[0]?.()
-      await vi.waitFor(() => expect(writeReleases.length).toBe(2))
+      await vi.waitFor(() => expect(writeReleases).toHaveLength(2))
       writeReleases[1]?.()
-      await vi.waitFor(() => expect(writeReleases.length).toBe(3))
+      await vi.waitFor(() => expect(writeReleases).toHaveLength(3))
       writeReleases[2]?.()
       await done
       expect(fileSaveCommitImpl).toHaveBeenCalledWith(c.id)

@@ -210,7 +210,7 @@ describe('RecaptchaV3Field', () => {
     expect(onPayload).toHaveBeenLastCalledWith(null)
     const callsAfterUnmount = execute.mock.calls.length
     vi.advanceTimersByTime(110_000)
-    expect(execute.mock.calls.length).toBe(callsAfterUnmount)
+    expect(execute).toHaveBeenCalledTimes(callsAfterUnmount)
   })
 
   // The action is a MOUNT-TIME constant here; CaptchaField's keyed Show is
@@ -231,7 +231,7 @@ describe('RecaptchaV3Field', () => {
 
     setAction('passkey_login')
     await Promise.resolve()
-    expect(execute.mock.calls.length).toBe(callsAfterMount)
+    expect(execute).toHaveBeenCalledTimes(callsAfterMount)
     expect(execute).not.toHaveBeenCalledWith('site-key', { action: 'passkey_login' })
   })
 

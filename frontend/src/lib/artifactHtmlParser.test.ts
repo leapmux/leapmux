@@ -1296,7 +1296,7 @@ describe('parseArtifactHtml', () => {
     const prettyDoc = parseArtifactHtml(`<div>\n  <table>\n    <tbody>\n${prettyRows}\n    </tbody>\n  </table>\n</div>`)
     expect(prettyDoc.diagnostics).toEqual([])
     // 1 div + 1 table + 1 tbody + 400 * (tr + td + #text) = 1203 (well under 2000).
-    expect(prettyDoc.nodes.length).toBe(1203)
+    expect(prettyDoc.nodes).toHaveLength(1203)
 
     // Inline spaces between sibling inline elements and whitespace inside `<pre>`, `<code>`, `<textarea>`, `<text>`, and `<tspan>` stay intact,
     // while formatting whitespace directly under `<svg>` and `<g>` is dropped.

@@ -6,7 +6,7 @@ describe('channelFraming', () => {
   it('round-trips a payload through frameBytes and unframeBytes', () => {
     const payload = new Uint8Array([1, 2, 3, 4, 5])
     const framed = frameBytes(payload)
-    expect(framed.length).toBe(9)
+    expect(framed).toHaveLength(9)
     const result = unframeBytes(framed)
     expect(result.ok).toBe(true)
     if (result.ok)
@@ -37,7 +37,7 @@ describe('channelFraming', () => {
     const result = unframeBytes(framed)
     expect(result.ok).toBe(true)
     if (result.ok)
-      expect(result.payload.length).toBe(0)
+      expect(result.payload).toHaveLength(0)
   })
 })
 

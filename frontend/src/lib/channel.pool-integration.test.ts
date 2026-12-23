@@ -156,7 +156,7 @@ describe('ChannelManager getOrOpenChannel', () => {
     const sentBefore = h.mockWs.sent.length
     const second = await h.mgr.getOrOpenChannel('w1')
     expect(second).toBe(ch1)
-    expect(h.mockWs.sent.length).toBe(sentBefore)
+    expect(h.mockWs.sent).toHaveLength(sentBefore)
   })
 
   it('still initiates soft-nonce rekey while reject backoff is active', async () => {
@@ -173,7 +173,7 @@ describe('ChannelManager getOrOpenChannel', () => {
     const sentBefore = h.mockWs.sent.length
     const reusePromise = h.mgr.getOrOpenChannel('w1')
     await h.settle()
-    expect(h.mockWs.sent.length).toBe(sentBefore + 1)
+    expect(h.mockWs.sent).toHaveLength(sentBefore + 1)
     soft = false
     await h.simulateRekeyAck()
     expect(await reusePromise).toBe(ch1)
@@ -270,9 +270,9 @@ describe('ChannelManager getOrOpenChannel', () => {
     await h.settle()
     // Only the RekeyRequest is on the wire: the update waits in the session
     // worker. simulateRekeyAck fails unless that last frame is a RekeyRequest.
-    expect(h.mockWs.sent.length).toBe(sentBefore + 1)
+    expect(h.mockWs.sent).toHaveLength(sentBefore + 1)
     await h.simulateRekeyAck()
-    expect(h.mockWs.sent.length).toBe(sentBefore + 2)
+    expect(h.mockWs.sent).toHaveLength(sentBefore + 2)
     const sentMsg = decodeWireMessage(h.mockWs.sent.at(-1)!)
     expect(Number(sentMsg.correlationId)).toBe(handle.requestId)
     const update = fromBinary(InnerMessageSchema, openFrame(pair.responder.receive, sentMsg).chunk)

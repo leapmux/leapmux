@@ -284,7 +284,7 @@ describe('TerminalView', () => {
     await Promise.resolve()
 
     expect(paneFor('term-1'), 'the container is the SAME DOM node').toBe(before)
-    expect(mockCreateTerminalInstance.mock.calls.length, 'and no xterm was re-created').toBe(createCalls)
+    expect(mockCreateTerminalInstance, 'and no xterm was re-created').toHaveBeenCalledTimes(createCalls)
   })
 
   it('hands the link prompt to a cached instance on every mount', async () => {
@@ -913,7 +913,7 @@ describe('TerminalView', () => {
       await waitFor(() => {
         // ONE app-lifetime subscription, not one per tile. Two mounted views
         // used to install two listeners for a question with one answer.
-        expect(colorSchemeHandlers().length).toBe(1)
+        expect(colorSchemeHandlers()).toHaveLength(1)
         expect(getTerminalInstance('themed-A')).toBe(instanceA)
         expect(getTerminalInstance('themed-B')).toBe(instanceB)
       })

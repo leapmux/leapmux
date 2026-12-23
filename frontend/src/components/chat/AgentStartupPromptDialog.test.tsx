@@ -212,7 +212,7 @@ describe('AgentStartupPromptDialog', () => {
     expect(onRespond).toHaveBeenCalledWith(false)
     // Failed dismiss keeps the same <dialog> mounted without calling showModal
     // again, and clears data-closing so the dialog stays visible and interactive.
-    expect((HTMLDialogElement.prototype.showModal as ReturnType<typeof vi.fn>).mock.calls.length).toBe(initialShowCount)
+    expect(HTMLDialogElement.prototype.showModal as ReturnType<typeof vi.fn>).toHaveBeenCalledTimes(initialShowCount)
     expect(screen.getByTestId('agent-startup-prompt-dialog')).toBe(dialog)
     expect(dialog).not.toHaveAttribute('data-closing')
     const proceedBtn = screen.getByTestId('agent-startup-prompt-proceed')

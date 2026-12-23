@@ -391,7 +391,7 @@ describe('useLayoutRuntime', () => {
       }))
       await flushMicrotasks()
       expect(runtime.retryablePinEdits()).toEqual([])
-      expect(executeLayoutCommands.mock.calls.length).toBe(callsBefore)
+      expect(executeLayoutCommands).toHaveBeenCalledTimes(callsBefore)
 
       dispose()
     })
@@ -633,7 +633,7 @@ describe('useLayoutRuntime', () => {
       const firstRetry = runtime.retryPinEdit('idem-dedup-1')
       const secondRetry = runtime.retryPinEdit('idem-dedup-1')
       expect(firstRetry).toBe(secondRetry)
-      expect(executeLayoutCommands.mock.calls.length).toBe(callsBeforeDedup + 1)
+      expect(executeLayoutCommands).toHaveBeenCalledTimes(callsBeforeDedup + 1)
 
       const dedupReq = executeLayoutCommands.mock.calls.at(-1)![0]!
       resolveManual(create(ExecuteLayoutCommandsResponseSchema, {

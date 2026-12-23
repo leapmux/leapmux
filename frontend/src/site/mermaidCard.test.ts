@@ -362,7 +362,7 @@ describe('site mermaidCard controller', () => {
       const exportedSvg = await dlSpy.blobs[i]!.text()
       expect(dlSpy.clicked[i]!.download).toBe('diagram.svg')
       expect(exportedSvg).toContain('<svg')
-      expect((exportedSvg.match(/xmlns="http:\/\/www\.w3\.org\/2000\/svg"/g) ?? []).length).toBe(1)
+      expect((exportedSvg.match(/xmlns="http:\/\/www\.w3\.org\/2000\/svg"/g) ?? [])).toHaveLength(1)
       expect(exportedSvg).toContain('<rect ')
       expect(exportedSvg).not.toContain('var(--pele-')
     }

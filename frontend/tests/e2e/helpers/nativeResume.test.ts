@@ -172,7 +172,7 @@ function pickerAssertions(value: { pickerProbe: unknown }, message?: string) {
     },
     toHaveCount: async (expected: number) => {
       expect(kind, message).toBe('rows')
-      expect(dialogState.rows.length, message).toBe(expected)
+      expect(dialogState.rows, message).toHaveLength(expected)
     },
     toHaveText: async (expected: string | RegExp) => {
       const text = row()?.text ?? ''
@@ -351,7 +351,7 @@ describe('nativeResumeTexts', () => {
       expect(value).toContain(built.marker)
       for (const [other, otherValue] of values.entries()) {
         if (other !== index)
-          expect(value.includes(otherValue)).toBe(false)
+          expect(value).not.toContain(otherValue)
       }
     }
   })
@@ -879,7 +879,7 @@ describe('openSoleSessionRow', () => {
       sessionOption('other'),
     ]
     // The row count fails: the two pinned rows and two sessions, where the menu may hold one session.
-    await expect(openSoleSessionRow(newAgentDialog())).rejects.toThrow('expected 4 to be 3')
+    await expect(openSoleSessionRow(newAgentDialog())).rejects.toThrow('to have a length of 3 but got 4')
   })
 
   it('refuses a menu whose first row is not the row that starts a new session', async () => {
@@ -1015,7 +1015,7 @@ describe('reopenFromSessionPicker', () => {
       workingDir: unitWorkingDir('/project'),
       sessionId: 'stored',
       list: 'sole-session',
-    })).rejects.toThrow('expected 4 to be 3')
+    })).rejects.toThrow('to have a length of 3 but got 4')
     expect(dialogState.events).not.toContain('click:Open Without Sending')
   })
 })

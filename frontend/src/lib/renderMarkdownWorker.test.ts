@@ -441,7 +441,7 @@ describe('requestMarkdownDocument cache size', () => {
       await renderToCache(body, plainRenderedMarkdown(`<p>${body}</p>`))
 
     const kept = bodies.filter(body => getCachedMarkdownDocument(body) !== undefined)
-    expect(kept.length).toBe(_getMarkdownCacheSize())
+    expect(kept).toHaveLength(_getMarkdownCacheSize())
     expect(kept.length).toBeLessThan(bodies.length)
     expect(kept).toEqual(bodies.slice(bodies.length - kept.length))
   })

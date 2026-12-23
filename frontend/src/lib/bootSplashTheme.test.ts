@@ -228,7 +228,7 @@ describe('bootThemeScript', () => {
     runBootScript(true)
 
     const withMedia = document.querySelectorAll('meta[name="theme-color"][media]')
-    expect(withMedia.length).toBe(2)
+    expect(withMedia).toHaveLength(2)
     expect(withMedia[0]!.getAttribute('content')).toBe(bootSplashLight.background)
     expect(withMedia[1]!.getAttribute('content')).toBe(bootSplashDark.background)
     const fallback = document.querySelector('meta[name="theme-color"]:not([media])')

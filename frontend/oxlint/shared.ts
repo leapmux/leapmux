@@ -205,6 +205,7 @@ const TYPED_RULES: OxlintConfig['rules'] = {
 const SYNTAX_RULES: OxlintConfig['rules'] = {
   // Comparison and control flow.
   'eslint/eqeqeq': ['error', 'always', { null: 'ignore' }],
+  'eslint/accessor-pairs': 'error',
   'eslint/array-callback-return': 'error',
   'eslint/default-case-last': 'error',
   'eslint/no-constructor-return': 'error',
@@ -244,6 +245,7 @@ const SYNTAX_RULES: OxlintConfig['rules'] = {
   'typescript/no-unsafe-function-type': 'error',
   'typescript/no-empty-object-type': ['error', { allowInterfaces: 'always' }],
   'typescript/no-import-type-side-effects': 'error',
+  'typescript/no-mixed-enums': 'error',
   'typescript/prefer-literal-enum-member': 'error',
   'typescript/ban-ts-comment': ['error', { 'ts-expect-error': 'allow-with-description' }],
   // A `const enum` disappears at compile time, and Vite compiles one file at a time.
@@ -253,6 +255,8 @@ const SYNTAX_RULES: OxlintConfig['rules'] = {
   'import/no-cycle': ['error', { ignoreTypes: true }],
   'import/no-duplicates': 'error',
   'import/no-mutable-exports': 'error',
+  // No compiler reads the plain JavaScript, so a wrong name there fails only when the script runs.
+  'import/named': 'error',
   'import/no-named-default': 'error',
   'antfu/import-dedupe': 'error',
   'antfu/no-import-dist': 'error',
@@ -302,16 +306,22 @@ const IDIOM_RULES: OxlintConfig['rules'] = {
   }],
   'typescript/consistent-type-definitions': ['error', 'interface'],
   'typescript/method-signature-style': ['error', 'property'],
+  'typescript/prefer-find': 'error',
   'typescript/prefer-function-type': 'error',
   'unicorn/consistent-empty-array-spread': 'error',
   'unicorn/escape-case': 'error',
+  'unicorn/no-length-as-slice-end': 'error',
+  'unicorn/no-unnecessary-slice-end': 'error',
   'unicorn/number-literal-case': 'error',
+  'unicorn/prefer-array-flat': 'error',
   'unicorn/prefer-array-some': 'error',
+  'unicorn/prefer-classlist-toggle': 'error',
   'unicorn/prefer-date-now': 'error',
   'unicorn/prefer-dom-node-text-content': 'error',
   'unicorn/prefer-includes': 'error',
   'unicorn/prefer-keyboard-event-key': 'error',
   'unicorn/prefer-node-protocol': 'error',
+  'unicorn/prefer-optional-catch-binding': 'error',
   'unicorn/prefer-number-properties': ['error', { checkInfinity: false, checkNaN: false }],
   'unicorn/prefer-regexp-test': 'error',
 }
@@ -382,6 +392,8 @@ const JSDOC_RULES: OxlintConfig['rules'] = {
   // Reports a misspelled tag, such as `@parm`, which every other rule skips.
   'jsdoc/check-tag-names': ['error', { definedTags: ['vitest-environment'] }],
   'jsdoc/empty-tags': 'error',
+  // Reports `/* @param`, which has one star, so every other JSDoc rule skips it.
+  'jsdoc/no-bad-blocks': 'error',
   'jsdoc/require-param-name': 'error',
   'jsdoc/require-returns-description': 'error',
   ...Object.fromEntries(Object.keys(JSDOC_PLUGIN_RULES).map(rule => [`jsdoc-js/${rule}`, 'error'])),
@@ -434,6 +446,15 @@ export const TEST_RULES: NonNullable<OxlintOverride['rules']> = {
   'vitest/no-test-return-statement': 'error',
   'vitest/no-unneeded-async-expect-function': 'error',
   'vitest/prefer-hooks-in-order': 'error',
+  // A specific matcher prints the value that failed. `expect(list.length).toBe(3)` prints
+  // two numbers, and `expect(list).toHaveLength(3)` prints the list. After `--fix`, put back
+  // the message of `expect(value, message)`, because the fix deletes it.
+  'vitest/no-alias-methods': 'error',
+  'vitest/prefer-equality-matcher': 'error',
+  'vitest/prefer-to-be': 'error',
+  'vitest/prefer-to-contain': 'error',
+  'vitest/prefer-to-have-been-called-times': 'error',
+  'vitest/prefer-to-have-length': 'error',
   'vitest/consistent-test-it': ['error', { fn: 'it', withinDescribe: 'it' }],
   // `it` continues the sentence of its title. A `describe` gives the SYMBOL under test, so
   // it keeps the capitals: `describe('DirectoryTree')`.
@@ -444,6 +465,9 @@ export const TEST_RULES: NonNullable<OxlintOverride['rules']> = {
   // purpose. `no-floating-promises` reports a lost assertion, and `leapmux/no-bare-expect`
   // reports an `expect` without a matcher.
   'vitest/valid-expect': 'off',
+  // Reports `expect(next > previous)` for two strings, such as the ranks of `lexorank`, and
+  // `toBeGreaterThan` accepts numbers only.
+  'vitest/prefer-comparison-matcher': 'off',
   'vitest/valid-title': ['error', { ignoreTypeOfDescribeName: true, ignoreTypeOfTestName: true }],
   // Reports `expect.objectContaining` and an assertion inside a helper callback.
   'vitest/no-conditional-expect': 'off',

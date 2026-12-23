@@ -146,7 +146,7 @@ describe('pierreWorkerPool', () => {
       variant: { id: 'nord-light', polarity: 'light' },
     })
     await settleWorkerReplies()
-    expect(requests.length).toBe(countAfterReset)
+    expect(requests).toHaveLength(countAfterReset)
 
     const second = getPierreWorkerPool()!
     expect(second).not.toBe(first)

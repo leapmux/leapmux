@@ -694,7 +694,7 @@ describe('BrowserRecordingPlayer', () => {
     const reads = rpc.readBrowserRecording.mock.calls.length
     const drawn = bitmaps.length
     await advance(5_000)
-    expect(rpc.readBrowserRecording.mock.calls.length).toBe(reads)
+    expect(rpc.readBrowserRecording).toHaveBeenCalledTimes(reads)
     expect(bitmaps).toHaveLength(drawn)
   })
 
@@ -720,7 +720,7 @@ describe('BrowserRecordingPlayer', () => {
     await advance(1_000)
     expect(screen.getByTestId('browser-recording-toggle')).toHaveAccessibleName('Play')
     expect(screen.getByTestId('browser-recording-time')).toHaveTextContent('00:00 / 00:00')
-    expect(rpc.readBrowserRecording.mock.calls.length).toBe(reads)
+    expect(rpc.readBrowserRecording).toHaveBeenCalledTimes(reads)
   })
 
   it('saves the currently displayed frame via Save Frame as Artifact unless archived', async () => {

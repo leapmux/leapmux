@@ -141,7 +141,7 @@ describe('search result display', () => {
       const { container } = render(() => (
         <SearchResultBody kind={kind} source={source({ empty: false, fallbackContent: marker })} />
       ))
-      expect(container.getElementsByClassName(toolResultPrompt).length).toBe(0)
+      expect(container.getElementsByClassName(toolResultPrompt)).toHaveLength(0)
       expect(container.getElementsByClassName(toolResultContentPre)[0]?.textContent).toBe(marker)
     })
 

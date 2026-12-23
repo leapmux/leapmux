@@ -1119,7 +1119,7 @@ describe('reviewable Markdown blocks', () => {
     const document = renderPlainOrSource(`\`\`\`csv\n${source}\n\`\`\``, { artifactBlocks: true }).document
     expect(document.kind).toBe('html')
     if (document.kind === 'html')
-      expect(document.html.includes(diagnostic)).toBe(true)
+      expect(document.html).toContain(diagnostic)
   })
 
   it('uses parsed fence content in a quote and leaves incomplete fences in code view', () => {

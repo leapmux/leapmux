@@ -38,7 +38,7 @@ describe('AttachmentStrip', () => {
       <AttachmentStrip attachments={attachments} onRemove={() => {}} />
     ))
     const pills = container.querySelectorAll('[data-testid="attachment-pill"]')
-    expect(pills.length).toBe(2)
+    expect(pills).toHaveLength(2)
   })
 
   it('shows correct filenames in pills', () => {
@@ -156,6 +156,6 @@ describe('AttachmentStrip', () => {
     expect(strip).toBeInTheDocument()
     // The strip element should exist and have the wheel handler attached
     // (we can't easily test scrollLeft changes in jsdom, but we verify the element exists)
-    expect(strip!.children.length).toBe(3)
+    expect(strip!.children).toHaveLength(3)
   })
 })

@@ -509,7 +509,7 @@ describe('DirectoryTree sorting', () => {
       'banana.md',
       'apple.ts',
     ])
-    expect(listDirectory.mock.calls.length).toBe(callsAfterLoad)
+    expect(listDirectory).toHaveBeenCalledTimes(callsAfterLoad)
     // Reordering moves the existing rows; it must not dispose and rebuild them,
     // which would tear an open three-dot menu out of the DOM.
     expect(rowFor('alpha')).toBe(alphaRow)
@@ -1198,7 +1198,7 @@ describe('DirectoryTree chain loading', () => {
     // known and nothing is fetched again.
     renderTree({ rootPath: '/', revealPath: '/home/alice' })
     await waitFor(() => expect(rowFor('alice')).toBeTruthy())
-    expect(listDirectory.mock.calls.length).toBe(afterFirst)
+    expect(listDirectory).toHaveBeenCalledTimes(afterFirst)
   })
 
   it('re-reveals in one round trip when the target moves to another branch', async () => {
@@ -1232,7 +1232,7 @@ describe('DirectoryTree chain loading', () => {
 
     setSelected('/opt/tools')
     await waitFor(() => expect(rowFor('tools')).toBeTruthy())
-    expect(listDirectory.mock.calls.length).toBe(afterFirst + 1)
+    expect(listDirectory).toHaveBeenCalledTimes(afterFirst + 1)
     expect(listDirectory.mock.calls.at(-1)?.[1]).toMatchObject({ path: '/opt/tools', fromRoot: '/' })
   })
 
@@ -1459,7 +1459,7 @@ describe('DirectoryTree chain loading', () => {
     setSelected('')
     setSelected('/home/notes.txt')
     await waitFor(() => expect(rowFor('notes.txt')).toBeTruthy())
-    expect(listDirectory.mock.calls.length).toBe(afterFirst)
+    expect(listDirectory).toHaveBeenCalledTimes(afterFirst)
   })
 })
 
@@ -2053,7 +2053,7 @@ describe('DirectoryTree failure handling', () => {
     for (let i = 0; i < 5; i++)
       await new Promise(resolve => setTimeout(resolve, 0))
 
-    expect(listDirectory.mock.calls.length).toBe(afterClick)
+    expect(listDirectory).toHaveBeenCalledTimes(afterClick)
   })
 
   // Refresh is the user's own "try again", so it must re-arm a node the
@@ -2168,7 +2168,7 @@ describe('DirectoryTree win32 separators', () => {
     await waitFor(() => expect(rowFor('alice')).toBeTruthy())
     await settle()
 
-    expect(listDirectory.mock.calls.length).toBe(afterFirst)
+    expect(listDirectory).toHaveBeenCalledTimes(afterFirst)
   })
 })
 
@@ -2897,7 +2897,7 @@ describe('DirectoryTree closed directories and persistence', () => {
 
     fireEvent.click(rowFor('src')!)
     await waitFor(() => expect(rowFor('lib')).toBeTruthy())
-    expect(listDirectory.mock.calls.length).toBe(requests)
+    expect(listDirectory).toHaveBeenCalledTimes(requests)
   })
 
   it('writes its session listing cache in an idle period and persists expanded paths immediately', async () => {

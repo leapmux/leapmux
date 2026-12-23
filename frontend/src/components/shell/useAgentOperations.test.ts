@@ -1588,7 +1588,7 @@ describe('useAgentOperations', () => {
           expect(clearAgent).toHaveBeenCalledWith('a-late')
           expect(releaseAgentComposerActionState).toHaveBeenCalledWith('a-late')
           // The client published nothing: the view leaves through the Hub event alone.
-          expect(harness.submittedCommands.length).toBe(commands)
+          expect(harness.submittedCommands).toHaveLength(commands)
           if (first === 'reply') {
             expect(view.getAgentTab('a-late')).toBeDefined()
             sweep()
@@ -1629,7 +1629,7 @@ describe('useAgentOperations', () => {
 
           expect(view.getAgentTab('a-late')).toBeDefined()
           expect(chatStore.forgetAgent).not.toHaveBeenCalledWith('a-late')
-          expect(harness.submittedCommands.length).toBe(commands)
+          expect(harness.submittedCommands).toHaveLength(commands)
         }
         finally {
           dispose()
@@ -1665,7 +1665,7 @@ describe('useAgentOperations', () => {
           expect(mockShowWarnToast).toHaveBeenCalledWith('Failed to close agent', err)
           expect(view.getAgentTab('a-late')).toBeDefined()
           expect(chatStore.forgetAgent).not.toHaveBeenCalledWith('a-late')
-          expect(harness.submittedCommands.length).toBe(commands)
+          expect(harness.submittedCommands).toHaveLength(commands)
         }
         finally {
           dispose()
@@ -1708,7 +1708,7 @@ describe('useAgentOperations', () => {
 
           expect(chatStore.forgetAgent).not.toHaveBeenCalledWith('a-late')
           expect(releaseAgentComposerActionState).not.toHaveBeenCalledWith('a-late')
-          expect(harness.submittedCommands.length).toBe(commands)
+          expect(harness.submittedCommands).toHaveLength(commands)
         }
         finally {
           other?.dispose()

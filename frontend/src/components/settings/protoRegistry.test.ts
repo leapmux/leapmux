@@ -824,7 +824,7 @@ describe('buildProtoRows', () => {
   it('gives every browser descriptor a non-admin nav group', () => {
     const nonAdmin = new Set(NAV_GROUPS.filter(g => !g.admin).map(g => g.category))
     const rows = createBrowserRows(makeFakePrefs() as unknown as PreferencesState, accountWireDescriptors())
-    expect(rows.length).toBe(browserSettings.length)
+    expect(rows).toHaveLength(browserSettings.length)
     for (const { descriptor: d } of rows)
       expect(nonAdmin.has(d.category), `browser row "${d.id}" sits in admin-only "${d.category}"`).toBe(true)
   })

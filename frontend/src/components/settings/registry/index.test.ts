@@ -142,7 +142,7 @@ describe('browserSettings registry', () => {
 
   it('places every rendered row in a category the navigation knows', () => {
     const descriptors = descriptorsOf(makeFakePrefs() as unknown as PreferencesState)
-    expect(descriptors.length).toBe(browserSettings.length)
+    expect(descriptors).toHaveLength(browserSettings.length)
     for (const d of descriptors)
       expect(CATEGORY_IDS.has(d.category), `row "${d.id}" sits in "${d.category}"`).toBe(true)
   })

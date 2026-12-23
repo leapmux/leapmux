@@ -1458,7 +1458,7 @@ describe('MarkdownEditor surface', () => {
 
     // No report from the disposed editor: the reset never ran.
     expect(cleared).not.toHaveBeenCalled()
-    expect(seen.length).toBe(before)
+    expect(seen).toHaveLength(before)
     expect(await loadDraft(KEY)).toEqual({ content: '', cursor: -1 })
   })
 })

@@ -70,10 +70,10 @@ describe('setupGate is the single source of the first-run redirect', () => {
   it('is mounted around the router outlet', () => {
     const source = stripCommentLines(readFileSync(join(frontendRoot, ROUTER_ROOT_FILE), 'utf8'))
     expect(
-      source.includes(MOUNT),
+      source,
       `${ROUTER_ROOT_FILE} must wrap the router outlet in ${MOUNT}. Without it a hub `
       + 'with no account serves every credential page as a form that cannot succeed, '
       + 'and no unit test says a word.',
-    ).toBe(true)
+    ).toContain(MOUNT)
   })
 })

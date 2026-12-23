@@ -145,7 +145,7 @@ describe('claude Read tool_result rendering', () => {
       getMessageUiState: () => true,
     })
     const alerts = container.querySelectorAll('[role="alert"]')
-    expect(alerts.length).toBe(2)
+    expect(alerts).toHaveLength(2)
     // The length check above pins both indices; `?.` is the type-level guard alone.
     // Leading system-reminder -> default info (no data-variant), title-cased label.
     expect(alerts[0]?.hasAttribute('data-variant')).toBe(false)

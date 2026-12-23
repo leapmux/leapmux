@@ -320,7 +320,7 @@ describe('createArtifactDiscovery', () => {
         for (const message of unrelated)
           queue.offer(worker, message)
         await vi.waitFor(() => expect(queue.state(worker, unrelated.at(-1)!)?.status).toBe('complete'))
-        expect(displayedUpdate.mock.calls).toHaveLength(1)
+        expect(displayedUpdate).toHaveBeenCalledTimes(1)
       }
       finally {
         dispose()

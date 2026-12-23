@@ -35,7 +35,7 @@ describe('compassPhysics', () => {
     const sim = createCompassSimulation(s => states.push({ ...s }))
     sim.start()
 
-    expect(states.length).toBe(1)
+    expect(states).toHaveLength(1)
     // `?.` is the type-level guard alone; isFinite fails just as hard on an absent state.
     expect(Number.isFinite(states[0]?.angle)).toBe(true)
 
@@ -64,7 +64,7 @@ describe('compassPhysics', () => {
     const countAfterStop = states.length
     advanceTime(500)
 
-    expect(states.length).toBe(countAfterStop)
+    expect(states).toHaveLength(countAfterStop)
   })
 
   it('should not start twice', () => {
@@ -85,7 +85,7 @@ describe('compassPhysics', () => {
     doubleSim.stop()
 
     expect(singleStates.length).toBeGreaterThan(1)
-    expect(doubleStates.length).toBe(singleStates.length)
+    expect(doubleStates).toHaveLength(singleStates.length)
   })
 
   it('should produce angular motion (angle changes over time)', () => {

@@ -95,7 +95,7 @@ describe('tabOps', () => {
         const seq = emitRemoveTab(TabType.AGENT, 'a1')
 
         expect(seq).toBeGreaterThan(0)
-        expect(harness.submittedCommands.length).toBe(before + 1)
+        expect(harness.submittedCommands).toHaveLength(before + 1)
         const cmd = lastCommand(harness)
         expect(cmd?.kind.case).toBe('closeTabs')
         if (cmd?.kind.case === 'closeTabs')
@@ -121,7 +121,7 @@ describe('tabOps', () => {
         const seq = emitRemoveTabs(TabType.AGENT, ['a1', 'a2', 'a3'])
 
         expect(seq).toBeGreaterThan(0)
-        expect(harness.submittedCommands.length).toBe(before + 1)
+        expect(harness.submittedCommands).toHaveLength(before + 1)
         const cmd = lastCommand(harness)
         expect(cmd?.kind.case).toBe('closeTabs')
         if (cmd?.kind.case === 'closeTabs')
@@ -142,7 +142,7 @@ describe('tabOps', () => {
         const before = harness.submittedCommands.length
 
         expect(emitRemoveTabs(TabType.AGENT, [])).toBe(0)
-        expect(harness.submittedCommands.length).toBe(before)
+        expect(harness.submittedCommands).toHaveLength(before)
       })
     })
   })
@@ -225,7 +225,7 @@ describe('tabOps', () => {
 
         emitSetTabPosition(TabType.AGENT, 'a1', 'V')
 
-        expect(harness.submittedCommands.length).toBe(before + 1)
+        expect(harness.submittedCommands).toHaveLength(before + 1)
         expect(lastCommand(harness)?.kind.case).toBe('reorderTabs')
         expect(lastReorderPosition(harness)).toBe('V')
       })
@@ -375,7 +375,7 @@ describe('tabOps', () => {
 
         emitMoveTabToTile(TabType.AGENT, 'a1', 'leaf-2')
 
-        expect(harness.submittedCommands.length).toBe(before + 1)
+        expect(harness.submittedCommands).toHaveLength(before + 1)
         const cmd = lastCommand(harness)
         expect(cmd?.kind.case).toBe('moveTab')
         if (cmd?.kind.case === 'moveTab') {
@@ -396,7 +396,7 @@ describe('tabOps', () => {
         const before = harness.submittedCommands.length
 
         expect(emitMoveTabToTile(TabType.AGENT, 'a1', harness.rootTileId)).toBe(0)
-        expect(harness.submittedCommands.length).toBe(before)
+        expect(harness.submittedCommands).toHaveLength(before)
       })
     })
   })
@@ -429,7 +429,7 @@ describe('tabOps', () => {
         seedLeafChild(harness, 'leaf-dst')
         const before = harness.submittedCommands.length
         expect(emitMergeTabsIntoTile([], [], 'leaf-dst')).toBe(0)
-        expect(harness.submittedCommands.length).toBe(before)
+        expect(harness.submittedCommands).toHaveLength(before)
       })
     })
   })
@@ -441,7 +441,7 @@ describe('tabOps', () => {
 
         emitMoveTabToWorkspace(TabType.AGENT, 'a1', 'tile-W2', 'M')
 
-        expect(harness.submittedCommands.length).toBe(before + 1)
+        expect(harness.submittedCommands).toHaveLength(before + 1)
         const cmd = lastCommand(harness)
         expect(cmd?.kind.case).toBe('moveTab')
         if (cmd?.kind.case === 'moveTab') {
@@ -482,7 +482,7 @@ describe('tabOps', () => {
         )
 
         expect(seq).toBeGreaterThan(0)
-        expect(harness.submittedCommands.length).toBe(before + 1)
+        expect(harness.submittedCommands).toHaveLength(before + 1)
         expect(lastCommand(harness)?.kind.case).toBe('reorderTabs')
         const moved = lastReorderPosition(harness)
         expect(moved > 'f', `expected a position after 'f', got ${moved}`).toBe(true)
@@ -558,7 +558,7 @@ describe('tabOps', () => {
         const before = harness.submittedCommands.length
         const key = tabKey({ type: TabType.AGENT, id: 'a1' })
         expect(emitReorderTabs(tabs, key, key)).toBe(0)
-        expect(harness.submittedCommands.length).toBe(before)
+        expect(harness.submittedCommands).toHaveLength(before)
       })
     })
 
@@ -569,7 +569,7 @@ describe('tabOps', () => {
         ]
         const before = harness.submittedCommands.length
         expect(emitReorderTabs(tabs, tabKey({ type: TabType.AGENT, id: 'a1' }), 'ghost')).toBe(0)
-        expect(harness.submittedCommands.length).toBe(before)
+        expect(harness.submittedCommands).toHaveLength(before)
       })
     })
   })

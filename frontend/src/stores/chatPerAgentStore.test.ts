@@ -58,7 +58,7 @@ describe('createPerAgentStore', () => {
       const store = createPerAgentStore<Record<string, number>>({})
       store.set('a', { x: 1 })
       store.clear('a')
-      expect(store.byAgent.a).not.toBeUndefined()
+      expect(store.byAgent.a).toBeDefined()
       store.remove('a')
       expect(store.byAgent.a).toBeUndefined()
       dispose()

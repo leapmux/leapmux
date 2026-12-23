@@ -44,7 +44,7 @@ describe('highlightsEngine', () => {
 
     const lines = tokenizeLines('const x = 1', 'typescript', THEMES)
     expect(lines).not.toBeNull()
-    expect(lines!.length).toBe(1)
+    expect(lines!).toHaveLength(1)
     const styles = lines![0]!.map(t => t.htmlStyle).filter(Boolean)
     expect(styles.some(s => s?.['--hls-light'] && s?.['--hls-dark'])).toBe(true)
   })

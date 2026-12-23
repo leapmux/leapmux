@@ -229,7 +229,7 @@ describe('UserMenuItems', () => {
     expect(prompter).toHaveBeenCalledOnce()
     expect(resolveSwitchModeConfirmation).toHaveBeenCalledExactlyOnceWith(10, false)
     expect(switchMode).not.toHaveBeenCalled()
-    expect(document.body.children.length).toBe(childCountBefore)
+    expect(document.body.children).toHaveLength(childCountBefore)
     expect(document.querySelector('[style*="2147483647"]')).toBeNull()
   })
 

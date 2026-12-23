@@ -166,7 +166,7 @@ describe('ChatOutline', () => {
 
     fireEvent.click(getAllByTestId('chat-outline-episode-toggle')[1]!)
     const entries = getAllByTestId('chat-outline-entry')
-    expect(entries.length).toBe(3)
+    expect(entries).toHaveLength(3)
     expect(entries.map(el => el.dataset.seq)).toEqual(['20', '14', '12'])
     // Expanding an episode keeps the prompt counter steady instead of counting nested entries.
     expect(getByText('2 prompts')).toBeTruthy()

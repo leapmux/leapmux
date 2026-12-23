@@ -120,7 +120,7 @@ describe('commandOutputIsCollapsible', () => {
   // normalize step just produced from being sliced back off.
   it('counts the lines a carriage-return run normalizes into', () => {
     const progress = Array.from({ length: PROGRESS_MAX_ROWS + 4 }, (_, i) => `step ${i}`).join('\r')
-    expect(progress.includes('\n')).toBe(false)
+    expect(progress).not.toContain('\n')
     expect(commandOutputIsCollapsible({ output: progress })).toBe(false)
     expect(commandCollapseThreshold(true)).toBe(PROGRESS_MAX_ROWS)
   })

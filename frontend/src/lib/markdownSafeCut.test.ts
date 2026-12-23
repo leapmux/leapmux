@@ -59,7 +59,7 @@ describe('markdownSafeCut', () => {
       const text = `${'x'.repeat(60)} [label](https://example.com/very/long/path) end`
       const out = markdownSafeCut(text, 80)
       expect(out).toBe(`${'x'.repeat(60)}${PREVIEW_ELLIPSIS}`)
-      expect(out.includes('[')).toBe(false)
+      expect(out).not.toContain('[')
     })
 
     it('keeps a complete emphasis/strong/inline-code construct before the limit', () => {
