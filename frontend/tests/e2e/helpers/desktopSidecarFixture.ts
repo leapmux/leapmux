@@ -784,6 +784,9 @@ export async function startDesktopSidecarFixture(
           localStatus = undefined
           return { resetEpoch: epoch }
         }
+        // The shell answers a refused request with this object; see SetLocalWorkerEnabledOutcome.
+        if (resp.result.case === 'setLocalWorkerEnabled' && resp.result.value.elevationRequired)
+          return { elevationRequired: true }
         return localWorkerStatusFromProto(resp.result.value.status)
       }
       case 'proxy_http': {

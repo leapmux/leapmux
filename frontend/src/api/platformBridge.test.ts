@@ -27,6 +27,7 @@ import {
 } from '~/generated/proto/leapmux/desktop/v1/frame_pb'
 import { SetDevtoolsRequestSchema, SetDevtoolsResponseSchema, SetupCliCommandState, SetupNoteSeverity } from '~/generated/proto/leapmux/v1/setup_pb'
 import { storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
+import { setElevationPrompter } from '~/lib/elevationPrompt'
 import { deferred, settle } from '~/test-support/async'
 import { captureLoggerOutput } from '~/test-support/loggerCapture'
 import { DESKTOP_SESSION_HEADER, desktopFetch, desktopHub, desktopSetup, getCapabilities, localWorkerId, localWorkerStatus, observeWindowMode, openExternalUrl, parseDesktopBehaviorRefusals, parseLaunchVisibility, parseQuitConfirmEvent, parseRelayClosePayload, platformBridge, readClipboardImage, resetDesktopBridgeStateForTests, resetPlatformRuntimeState, restoreWindowGeometry, windowExitFullscreen, windowSetTitle } from './platformBridge'
@@ -3188,6 +3189,75 @@ describe('desktop local worker', () => {
     finally {
       disposeScope()
     }
+  })
+
+  // The app outside the webview registers the Worker, so the transport never sees the
+  // refusal of the Hub.
+  describe('when the Hub needs a proven factor', () => {
+    const refused = { elevationRequired: true }
+    const started = makeStatus({ enabled: true, state: 'starting', instanceId: 'run-1' })
+
+    async function enableWith(answers: object[], prove: (switchAccount: () => void) => boolean) {
+      let requests = 0
+      mockIPC((cmd) => {
+        if (cmd === 'get_runtime_state')
+          return distributedRuntimeState
+        if (cmd === 'get_local_worker_status')
+          return makeStatus()
+        if (cmd === 'set_local_worker_enabled')
+          return answers[requests++]
+        return undefined
+      })
+      const scope = makeScope('user-a')
+      let current = scope
+      const prompt = vi.fn(async () => prove(() => {
+        current = makeScope('user-b')
+      }))
+      setElevationPrompter(prompt)
+      const disposeScope = platformBridge.setWorkerTrustScope(() => current)
+      try {
+        const result = await platformBridge.setLocalWorkerEnabled(scope, true).then(
+          status => ({ status }),
+          (err: Error) => ({ error: err.message }),
+        )
+        return { ...result, prompts: prompt.mock.calls.length, requests }
+      }
+      finally {
+        disposeScope()
+        setElevationPrompter(null)
+      }
+    }
+
+    it('asks for the factor and repeats the request', async () => {
+      expect(await enableWith([refused, started], () => true)).toEqual({ status: started, prompts: 1, requests: 2 })
+    })
+
+    it('explains the refusal after the user dismissed the prompt', async () => {
+      expect(await enableWith([refused], () => false)).toEqual({
+        error: 'Verify your identity to use this computer as a Worker.',
+        prompts: 1,
+        requests: 1,
+      })
+    })
+
+    it('asks only once', async () => {
+      expect(await enableWith([refused, refused], () => true)).toEqual({
+        error: 'Verify your identity to use this computer as a Worker.',
+        prompts: 1,
+        requests: 2,
+      })
+    })
+
+    it('sends no second request for an account that signed out while the prompt was open', async () => {
+      const result = await enableWith([refused, started], (switchAccount) => {
+        switchAccount()
+        return true
+      })
+      expect(result).toMatchObject({
+        error: expect.stringContaining('The account changed'),
+        requests: 1,
+      })
+    })
   })
 
   it('updates reactive localWorkerId and localWorkerStatus on getRuntimeState and status events', async () => {

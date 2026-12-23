@@ -12,7 +12,7 @@ import { createWorkerReconnect } from './createWorkerReconnect'
 
 const native = vi.hoisted(() => ({
   wakeLocalWorkerReconnect: vi.fn(),
-  reconcileLocalWorker: vi.fn(),
+  setLocalWorkerEnabled: vi.fn(),
   localWorkerStatus: vi.fn(),
 }))
 const fatal = vi.hoisted(() => vi.fn())
@@ -399,7 +399,7 @@ describe('createWorkerReconnect', () => {
     s.dispose()
   })
 
-  it.each(['disabled', 'replaced'] as const)('does not wake from a late reconcile reply after the local Worker is %s', async (change) => {
+  it.each(['disabled', 'replaced'] as const)('does not wake from a late start reply after the local Worker is %s', async (change) => {
     const s = mount()
     const c = s.controller
     s.setStatus({
@@ -409,12 +409,12 @@ describe('createWorkerReconnect', () => {
       instanceId: '',
     })
     const reply = deferred<LocalWorkerStatus>()
-    native.reconcileLocalWorker.mockReturnValueOnce(reply.promise)
-    const reconcile = c.localAction()!
-    expect(reconcile.inlineLabel).toBe('Retry Local Worker')
-    expect(reconcile.menuLabel).toBe('Retry Local Worker')
-    const reconciling = reconcile.run()
-    expect(native.reconcileLocalWorker).toHaveBeenCalledExactlyOnceWith(s.scope())
+    native.setLocalWorkerEnabled.mockReturnValueOnce(reply.promise)
+    const start = c.localAction()!
+    expect(start.inlineLabel).toBe('Retry Local Worker')
+    expect(start.menuLabel).toBe('Retry Local Worker')
+    const starting = start.run()
+    expect(native.setLocalWorkerEnabled).toHaveBeenCalledExactlyOnceWith(s.scope(), true)
 
     const accepted = change === 'disabled'
       ? {
@@ -427,7 +427,7 @@ describe('createWorkerReconnect', () => {
       : { ...local, instanceId: 'replacement' }
     s.setStatus(accepted)
     reply.resolve(local)
-    await reconciling
+    await starting
     expect(native.wakeLocalWorkerReconnect).not.toHaveBeenCalled()
     expect(s.wake).not.toHaveBeenCalled()
     expect(c.localAction()).toBeUndefined()
@@ -538,8 +538,11 @@ describe('createWorkerReconnect', () => {
       workerId: '',
       instanceId: '',
     })
+    // The user dismissed the step-up prompt: the toast says why nothing started.
+    native.setLocalWorkerEnabled.mockRejectedValueOnce(new Error('Verify your identity to use this computer as a Worker.'))
     await c.localAction()!.run()
-    expect(native.reconcileLocalWorker).toHaveBeenCalledExactlyOnceWith(s.scope())
+    expect(native.setLocalWorkerEnabled).toHaveBeenCalledExactlyOnceWith(s.scope(), true)
+    expect(warn).toHaveBeenLastCalledWith('Verify your identity to use this computer as a Worker.')
     s.enable(false)
     expect(c.localAction()).toBeUndefined()
     s.dispose()

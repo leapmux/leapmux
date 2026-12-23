@@ -43,6 +43,10 @@ const (
 // computer. Only the webview can ask for one.
 var errElevationRequired = errors.New("the Hub needs a recently proven factor")
 
+// elevationRequiredText is the status of a local Worker that the Hub refused with
+// errElevationRequired. The user reads it, so it says what to do.
+const elevationRequiredText = "Verify your identity to use this computer as a Worker."
+
 type localWorkerPreference struct {
 	HubURL  string `json:"hub_url"`
 	UserID  string `json:"user_id"`
@@ -995,21 +999,26 @@ func (m *DesktopLocalWorkerManager) runStartOrReconcile(
 	managedCfg := m.buildManagedWorkerConfig(op.dataDir, proxy, snapshotClient, entry)
 	inst, startErr := m.startManaged(op.ctx, managedCfg)
 	if startErr != nil {
+		needsFactor := errors.Is(startErr, errElevationRequired)
 		m.stateMu.Lock()
-		if m.currentEpoch == op.epoch && m.activeInstance == nil {
+		current := m.currentEpoch == op.epoch
+		if current && m.activeInstance == nil {
 			m.state = desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_ERROR
 			m.workerID = ""
 			m.errorMessage = startErr.Error()
+			if needsFactor {
+				m.errorMessage = elevationRequiredText
+			}
 			m.statusHubOrigin = op.hubOrigin
 			m.statusUserID = op.userID
 			m.enqueueStatusLocked(m.statusSnapshotLocked())
 		}
-		refused := m.statusSnapshotLocked()
 		m.stateMu.Unlock()
 		m.flushStatuses()
-		if errors.Is(startErr, errElevationRequired) {
-			refused.ElevationRequired = true
-			return refused, nil
+		if needsFactor && !current {
+			// The refusal belongs to the session that ended. The webview must not open the
+			// step-up prompt of the next session for it.
+			return nil, errors.New("local worker session was reset")
 		}
 		return nil, startErr
 	}

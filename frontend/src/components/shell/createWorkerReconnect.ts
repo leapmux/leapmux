@@ -30,7 +30,7 @@ interface WorkerReconnectOptions {
 }
 
 export interface WorkerRetryAction {
-  kind: 'ssh' | 'wake' | 'reconcile' | 'refresh' | 'streams'
+  kind: 'ssh' | 'wake' | 'start' | 'refresh' | 'streams'
   inlineLabel?: string
   menuLabel: string
   statusText?: string
@@ -66,7 +66,7 @@ type Decision = Omit<WorkerRetryAction, 'busy' | 'run' | 'kind'> & {
 } & (
   | { kind: 'ssh', entry: ManagedSshHost }
   | { kind: 'wake', epoch: number, instanceId: string }
-  | { kind: 'reconcile', epoch: number }
+  | { kind: 'start', epoch: number }
   | { kind: 'streams' | 'refresh' }
 )
 
@@ -165,7 +165,7 @@ export function createWorkerReconnect(opts: WorkerReconnectOptions): WorkerRecon
       return
     if (st.state === 'error') {
       return {
-        kind: 'reconcile',
+        kind: 'start',
         workerId: '',
         key: 'device:error',
         epoch: st.resetEpoch,
@@ -254,8 +254,10 @@ export function createWorkerReconnect(opts: WorkerReconnectOptions): WorkerRecon
       if (kind === 'wake') {
         await platformBridge.wakeLocalWorkerReconnect(scope, workerId, target.instanceId)
       }
-      else if (kind === 'reconcile') {
-        await platformBridge.reconcileLocalWorker(scope)
+      else if (kind === 'start') {
+        // Not `reconcileLocalWorker`: a click is a request of the user, so it can open the
+        // step-up prompt that the Hub demands before it registers this computer.
+        await platformBridge.setLocalWorkerEnabled(scope, true)
       }
       else {
         const error = await refresh

@@ -2887,10 +2887,10 @@ func TestReviewedDisableResetOrdering(t *testing.T) {
 	}
 }
 
-// The webview opens the step-up prompt only for its own requests. So a refusal of the
-// request that this app sends must reach it as data, and the second request must work.
-func TestDesktopLocalWorker_ReportsThatTheHubNeedsAProvenFactor(t *testing.T) {
-	t.Parallel()
+// refusedDesktopFixture is a Distributed app whose Hub refuses to create a registration
+// key, and whose local Worker needs one to start.
+func refusedDesktopFixture(t *testing.T) (*App, *fakeLocalWorkerHubHandler, *desktoppb.SetLocalWorkerEnabledRequest) {
+	t.Helper()
 	app := NewApp("")
 	t.Cleanup(func() { require.NoError(t, app.Shutdown()) })
 	m := app.localWorker
@@ -2903,34 +2903,71 @@ func TestDesktopLocalWorker_ReportsThatTheHubNeedsAProvenFactor(t *testing.T) {
 		}
 		return newFakeManagedWorker("wrk", busywork.Snapshot{}), nil
 	}
-	ctx := t.Context()
-	listed, err := m.GetStatus(proxy, "usr")
-	require.NoError(t, err)
-	enable := func() (*desktoppb.LocalWorkerStatus, error) {
-		return m.SetLocalWorkerEnabled(ctx, ctx, ctx, proxy, "usr", listed.GetResetEpoch(), true)
-	}
-
-	refusal := connect.NewError(connect.CodeFailedPrecondition, "this action needs a recent sign-in")
 	fakeHub.onCreateKey = func(ctx context.Context, _ string) error {
 		info, ok := connect.CallInfoForServerContext(ctx)
 		require.True(t, ok)
 		info.ResponseHeader().Set(contracts.ElevationRequiredHeader, "1")
-		return refusal
+		return connect.NewError(connect.CodeFailedPrecondition, "this action needs a recent sign-in")
 	}
-	status, err := enable()
+	listed, err := m.GetStatus(proxy, "usr")
 	require.NoError(t, err)
-	assert.True(t, status.GetElevationRequired())
-	assert.Equal(t, desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_ERROR, status.GetState())
+	return app, fakeHub, &desktoppb.SetLocalWorkerEnabledRequest{ExpectedUserId: "usr", ResetEpoch: listed.GetResetEpoch(), Enabled: true}
+}
+
+// The webview opens the step-up prompt only for its own requests. So a refusal of the
+// request that this app sends must reach it as data, and the second request must work.
+func TestDesktopLocalWorker_ReportsThatTheHubNeedsAProvenFactor(t *testing.T) {
+	t.Parallel()
+	app, fakeHub, req := refusedDesktopFixture(t)
+	var statuses []*desktoppb.LocalWorkerStatus
+	app.localWorker.onStatus = func(status *desktoppb.LocalWorkerStatus) { statuses = append(statuses, status) }
+
+	resp, err := app.SetLocalWorkerEnabled(t.Context(), req)
+	require.NoError(t, err)
+	assert.True(t, resp.GetElevationRequired())
+	assert.Nil(t, resp.GetStatus())
+	// Preferences shows this text while the prompt is open.
+	require.NotEmpty(t, statuses)
+	last := statuses[len(statuses)-1]
+	assert.Equal(t, desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_ERROR, last.GetState())
+	assert.Equal(t, elevationRequiredText, last.GetErrorMessage())
+
+	// The start of the app opens no prompt, so its request fails like for any other reason.
+	_, err = app.ReconcileLocalWorker(t.Context(), &desktoppb.ReconcileLocalWorkerRequest{ExpectedUserId: req.ExpectedUserId, ResetEpoch: req.ResetEpoch})
+	require.ErrorIs(t, err, errElevationRequired)
 
 	// Another refusal stays an error: a prompt cannot help.
-	fakeHub.onCreateKey = func(context.Context, string) error { return refusal }
-	_, err = enable()
+	fakeHub.onCreateKey = func(context.Context, string) error {
+		return connect.NewError(connect.CodeFailedPrecondition, "this action needs a recent sign-in")
+	}
+	_, err = app.SetLocalWorkerEnabled(t.Context(), req)
 	require.ErrorContains(t, err, "needs a recent sign-in")
 	require.NotErrorIs(t, err, errElevationRequired)
 
 	fakeHub.onCreateKey = nil
-	status, err = enable()
+	resp, err = app.SetLocalWorkerEnabled(t.Context(), req)
 	require.NoError(t, err)
-	assert.False(t, status.GetElevationRequired())
-	assert.NotEmpty(t, status.GetInstanceId())
+	assert.False(t, resp.GetElevationRequired())
+	assert.NotEmpty(t, resp.GetStatus().GetInstanceId())
+}
+
+// A refusal that arrives after a reset belongs to the session that ended. The webview must
+// not open the step-up prompt of the next session for it.
+func TestDesktopLocalWorker_ARefusalAfterAResetAsksForNoFactor(t *testing.T) {
+	t.Parallel()
+	app, _, req := refusedDesktopFixture(t)
+	m := app.localWorker
+	reset := make(chan error, 1)
+	m.startManaged = func(ctx context.Context, _ worker.ManagedConfig) (managedWorkerHandle, error) {
+		go func() {
+			_, err := m.ResetLocalWorker(req.ResetEpoch)
+			reset <- err
+		}()
+		<-ctx.Done() // The reset retires the session of this start.
+		return nil, fmt.Errorf("mint registration key: %w", errElevationRequired)
+	}
+	resp, err := app.SetLocalWorkerEnabled(t.Context(), req)
+	require.ErrorContains(t, err, "local worker session was reset")
+	assert.Nil(t, resp)
+	require.NoError(t, <-reset)
 }

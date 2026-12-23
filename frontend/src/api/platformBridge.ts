@@ -68,6 +68,7 @@ import {
 import * as setup from '~/generated/proto/leapmux/v1/setup_pb'
 import { arrayBufferToBase64 } from '~/lib/base64'
 import { trailingDebounce } from '~/lib/debounce'
+import { promptForElevation } from '~/lib/elevationPrompt'
 import { formatErrorMessage } from '~/lib/errors'
 import { createLogger } from '~/lib/logger'
 import { currentWorkerTrustScope, setWorkerTrustScopeReader } from '~/lib/workerTrustScope'
@@ -302,11 +303,6 @@ export interface LocalWorkerStatus {
   workerId: string
   errorMessage: string
   resetEpoch: number
-  /**
-   * The Hub refused this request until the user proves a factor. Only the answer to the
-   * refused request holds it.
-   */
-  elevationRequired?: true
 }
 
 const SSH_SIGN_IN_ACTION_VALUES = [
@@ -745,9 +741,6 @@ function parseLocalWorkerStatus(raw: unknown): LocalWorkerStatus | null {
     errorMessage: asString(record.errorMessage),
     resetEpoch: record.resetEpoch,
     instanceId: record.instanceId,
-    ...(record.elevationRequired === true
-      ? { elevationRequired: true }
-      : {}),
   }
 }
 
@@ -2051,6 +2044,13 @@ export interface ReviewedLocalWorkerStop {
   stopReview: { workerId: string, instanceId: string, reviewId: string }
 }
 
+/** The Hub registers this computer as a Worker only after the user proves a factor. */
+class LocalWorkerElevationRequiredError extends Error {
+  constructor() {
+    super('Verify your identity to use this computer as a Worker.')
+  }
+}
+
 type LocalWorkerMutation
   = | { command: 'set_local_worker_enabled', enabled: boolean, target?: never }
     | { command: 'set_local_worker_enabled', target: ReviewedLocalWorkerStop, enabled?: never }
@@ -2118,6 +2118,8 @@ async function mutateLocalWorker(
         ? { enabled: false, stopReview: target.stopReview }
         : args),
     })
+    if (command === 'set_local_worker_enabled' && asRecord(raw)?.elevationRequired === true)
+      throw new LocalWorkerElevationRequiredError()
     const parsed = parseLocalWorkerStatus(raw)
     if (!parsed)
       throw new Error('Could not read the desktop local Worker session. Try again.')
@@ -2479,8 +2481,23 @@ export const platformBridge = {
   stopReviewedLocalWorker(scope: WorkerTrustScope, target: ReviewedLocalWorkerStop): Promise<LocalWorkerStatus> {
     return mutateLocalWorker(scope, { command: 'set_local_worker_enabled', target })
   },
-  setLocalWorkerEnabled(scope: WorkerTrustScope, enabled: boolean): Promise<LocalWorkerStatus> {
-    return mutateLocalWorker(scope, { command: 'set_local_worker_enabled', enabled })
+  /**
+   * Turn the local Worker on or off.
+   *
+   * The app outside the webview registers the Worker, so `elevationInterceptor` never sees
+   * the refusal of the Hub. This applies its rule: open the step-up prompt, then send the
+   * refused request again, once.
+   */
+  async setLocalWorkerEnabled(scope: WorkerTrustScope, enabled: boolean): Promise<LocalWorkerStatus> {
+    const request = () => mutateLocalWorker(scope, { command: 'set_local_worker_enabled', enabled })
+    try {
+      return await request()
+    }
+    catch (err) {
+      if (!(err instanceof LocalWorkerElevationRequiredError) || !await promptForElevation())
+        throw err
+      return request()
+    }
   },
   reconcileLocalWorker(scope: WorkerTrustScope): Promise<LocalWorkerStatus> {
     return mutateLocalWorker(scope, { command: 'reconcile_local_worker' })

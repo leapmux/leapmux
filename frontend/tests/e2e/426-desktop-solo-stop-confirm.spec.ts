@@ -970,7 +970,7 @@ test.describe('desktop Distributed local worker', () => {
     }
   })
 
-  test('wakes the displayed local Worker from both sidebar controls and reconciles a failed run', async ({ page, emptyWorkspace, leapmuxServer }, testInfo) => {
+  test('wakes the displayed local Worker from both sidebar controls and starts a failed run again', async ({ page, emptyWorkspace, leapmuxServer }, testInfo) => {
     const expectedUserId = await getUserId(leapmuxServer.hubUrl, leapmuxServer.adminToken)
     await loginViaToken(page, leapmuxServer.adminToken)
     await addDistributedDesktopMockInitScript(page, {})
@@ -1016,14 +1016,14 @@ test.describe('desktop Distributed local worker', () => {
       instanceId: '',
     }
     await emitDistributedLocalWorkerStatus(page, failed)
-    const reconcile = section.getByRole('button', { name: /Retry Local Worker/ })
-    await expect(reconcile).toHaveCount(1)
-    await reconcile.click()
-    await expect.poll(async () => (await readDistributedHarnessState(page)).reconcileCalls).toBe(before.reconcileCalls + 1)
+    const start = section.getByRole('button', { name: /Retry Local Worker/ })
+    await expect(start).toHaveCount(1)
+    await start.click()
+    await expect.poll(async () => (await readDistributedHarnessState(page)).setEnabledCalls).toEqual([true])
     await emitDistributedLocalWorkerStatus(page, { ...failed, enabled: false, state: 'disabled' })
-    await expect(reconcile).toHaveCount(0)
+    await expect(start).toHaveCount(0)
     await expect(section.getByTestId('sidebar-register-worker')).toBeFocused()
-    expect((await readDistributedHarnessState(page)).setEnabledCalls).toEqual([])
+    expect((await readDistributedHarnessState(page)).reconcileCalls).toBe(before.reconcileCalls)
   })
 
   test('toggles local Worker in Preferences Desktop, shows FDA prompt, and confirms stop when busy', async ({ page, emptyWorkspace, leapmuxServer }) => {

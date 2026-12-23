@@ -400,7 +400,19 @@ struct LocalWorkerStatusResponse {
     worker_id: String,
     error_message: String,
     reset_epoch: u64,
-    elevation_required: bool,
+}
+
+/// The answer to a request that turns the local Worker on or off: its new status, or the
+/// refusal of the Hub until the user proves a factor. No other request has the second
+/// answer, so the status does not hold it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+enum SetLocalWorkerEnabledOutcome {
+    Status(LocalWorkerStatusResponse),
+    #[serde(rename_all = "camelCase")]
+    ElevationRequired {
+        elevation_required: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -706,7 +718,7 @@ impl SidecarSession {
         reset_epoch: u64,
         enabled: bool,
         stop_review: Option<LocalWorkerStopReviewInput>,
-    ) -> Result<LocalWorkerStatusResponse, String> {
+    ) -> Result<SetLocalWorkerEnabledOutcome, String> {
         let stop_review = stop_review
             .map(|review| review.validate(enabled, reset_epoch))
             .transpose()?;
@@ -722,8 +734,14 @@ impl SidecarSession {
             .await?,
         )?;
         match resp.result {
+            Some(proto::response::Result::SetLocalWorkerEnabled(r)) if r.elevation_required => {
+                Ok(SetLocalWorkerEnabledOutcome::ElevationRequired {
+                    elevation_required: true,
+                })
+            }
             Some(proto::response::Result::SetLocalWorkerEnabled(r)) => {
                 local_worker_status_response(r.status, "set_local_worker_enabled")
+                    .map(SetLocalWorkerEnabledOutcome::Status)
             }
             _ => Err("unexpected response for set_local_worker_enabled".to_string()),
         }
@@ -1131,7 +1149,6 @@ fn local_worker_status_from_proto(status: &proto::LocalWorkerStatus) -> LocalWor
         worker_id: status.worker_id.clone(),
         error_message: status.error_message.clone(),
         reset_epoch: status.reset_epoch,
-        elevation_required: status.elevation_required,
     }
 }
 
@@ -2276,7 +2293,7 @@ async fn set_local_worker_enabled(
     reset_epoch: u64,
     enabled: bool,
     stop_review: Option<LocalWorkerStopReviewInput>,
-) -> Result<LocalWorkerStatusResponse, String> {
+) -> Result<SetLocalWorkerEnabledOutcome, String> {
     shell
         .session
         .set_local_worker_enabled(expected_user_id, reset_epoch, enabled, stop_review)
@@ -4859,7 +4876,6 @@ mod tests {
                     String::new()
                 },
                 reset_epoch: 7,
-                elevation_required: proto_state == proto::LocalWorkerState::Error,
             };
             apply_local_worker_status(&state, &status);
             let guard = state.lock().unwrap();
@@ -4880,7 +4896,6 @@ mod tests {
             assert_eq!(payload.reset_epoch, 7);
             let json = serde_json::to_value(payload).unwrap();
             assert_eq!(json["instanceId"], status.instance_id);
-            assert_eq!(json["elevationRequired"], status.elevation_required);
         }
     }
 
@@ -4895,7 +4910,6 @@ mod tests {
             worker_id: String::new(),
             error_message: String::new(),
             reset_epoch: 2,
-            elevation_required: false,
         };
         assert!(apply_local_worker_status(&state, &epoch2_disabled));
 
@@ -4907,7 +4921,6 @@ mod tests {
             worker_id: "wrk-stale-1".to_string(),
             error_message: String::new(),
             reset_epoch: 1,
-            elevation_required: false,
         };
         assert!(!apply_local_worker_status(&state, &stale_epoch1_connected));
         {
@@ -4931,7 +4944,6 @@ mod tests {
             worker_id: "wrk-epoch-2".to_string(),
             error_message: String::new(),
             reset_epoch: 2,
-            elevation_required: false,
         };
         assert!(apply_local_worker_status(&state, &epoch2_connected));
         {
@@ -4949,7 +4961,6 @@ mod tests {
             worker_id: String::new(),
             error_message: String::new(),
             reset_epoch: 3,
-            elevation_required: false,
         };
         assert!(apply_local_worker_status(&state, &epoch3_disabled));
 
@@ -4960,7 +4971,6 @@ mod tests {
             worker_id: "wrk-stale-0".to_string(),
             error_message: String::new(),
             reset_epoch: 0,
-            elevation_required: false,
         };
         assert!(!apply_local_worker_status(&state, &stale_epoch0_starting));
         {
@@ -5029,6 +5039,52 @@ mod tests {
         assert_eq!(guard.review_id, "review");
     }
 
+    fn status_of(outcome: SetLocalWorkerEnabledOutcome) -> LocalWorkerStatusResponse {
+        match outcome {
+            SetLocalWorkerEnabledOutcome::Status(status) => status,
+            refused => panic!("expected a status, got {refused:?}"),
+        }
+    }
+
+    // The webview reads exactly this object, and opens its step-up prompt for it.
+    #[test]
+    fn set_local_worker_enabled_reports_that_the_hub_needs_a_proven_factor() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("current-thread runtime");
+        runtime.block_on(async {
+            let (session, mut writer_rx) = distributed_sidecar_session(false, "");
+            let mut fut = std::pin::pin!(session.set_local_worker_enabled(
+                "usr-1".to_string(),
+                1,
+                true,
+                None
+            ));
+            let initial =
+                std::future::poll_fn(|cx| std::task::Poll::Ready(fut.as_mut().poll(cx))).await;
+            assert!(initial.is_pending());
+            resolve_test_request(
+                &session,
+                &mut writer_rx,
+                proto::Response {
+                    id: 0,
+                    error: String::new(),
+                    result: Some(proto::response::Result::SetLocalWorkerEnabled(
+                        proto::SetLocalWorkerEnabledResponse {
+                            status: None,
+                            elevation_required: true,
+                        },
+                    )),
+                },
+            );
+            let outcome = fut.await.expect("a refusal is an answer, not an error");
+            assert_eq!(
+                serde_json::to_value(outcome).unwrap(),
+                json!({ "elevationRequired": true })
+            );
+        });
+    }
+
     // Reproduces the stale-response race between async local Worker commands
     // and wire-ordered LocalWorkerStatusChangedEvent frames. The sidecar reader
     // thread resolves the command's oneshot from Frame 1 and synchronously
@@ -5048,7 +5104,6 @@ mod tests {
             worker_id: "wrk-live".to_string(),
             error_message: String::new(),
             reset_epoch: 1,
-            elevation_required: false,
         };
         let newer_disabled = proto::LocalWorkerStatus {
             instance_id: String::new(),
@@ -5057,7 +5112,6 @@ mod tests {
             worker_id: String::new(),
             error_message: String::new(),
             reset_epoch: 2,
-            elevation_required: false,
         };
 
         let reviewed_instance = "82b4c19a-11ac-42fb-b484-de26a1a45a56";
@@ -5076,25 +5130,23 @@ mod tests {
                         "get_local_worker_status" => {
                             session.get_local_worker_status("usr-1".to_string()).await
                         }
-                        "set_local_worker_enabled" => {
-                            session
-                                .set_local_worker_enabled("usr-1".to_string(), 1, true, None)
-                                .await
-                        }
-                        "set_local_worker_enabled_guarded" => {
-                            session
-                                .set_local_worker_enabled(
-                                    "usr-1".into(),
-                                    1,
-                                    false,
-                                    Some(LocalWorkerStopReviewInput {
-                                        worker_id: "wrk-live".into(),
-                                        instance_id: reviewed_instance.into(),
-                                        review_id: review_id.into(),
-                                    }),
-                                )
-                                .await
-                        }
+                        "set_local_worker_enabled" => session
+                            .set_local_worker_enabled("usr-1".to_string(), 1, true, None)
+                            .await
+                            .map(status_of),
+                        "set_local_worker_enabled_guarded" => session
+                            .set_local_worker_enabled(
+                                "usr-1".into(),
+                                1,
+                                false,
+                                Some(LocalWorkerStopReviewInput {
+                                    worker_id: "wrk-live".into(),
+                                    instance_id: reviewed_instance.into(),
+                                    review_id: review_id.into(),
+                                }),
+                            )
+                            .await
+                            .map(status_of),
                         "reconcile_local_worker" => {
                             session.reconcile_local_worker("usr-1".to_string(), 1).await
                         }
@@ -5133,6 +5185,7 @@ mod tests {
                         proto::response::Result::SetLocalWorkerEnabled(
                             proto::SetLocalWorkerEnabledResponse {
                                 status: Some(stale_connected.clone()),
+                                elevation_required: false,
                             },
                         )
                     }
@@ -5267,7 +5320,7 @@ mod tests {
                                 }
                                 "set_local_worker_enabled" => {
                                     proto::response::Result::SetLocalWorkerEnabled(
-                                        proto::SetLocalWorkerEnabledResponse { status: None },
+                                        proto::SetLocalWorkerEnabledResponse::default(),
                                     )
                                 }
                                 "wake_local_worker_reconnect" => {
@@ -5312,11 +5365,10 @@ mod tests {
                             "get_local_worker_status" => {
                                 session.get_local_worker_status("usr-1".to_string()).await
                             }
-                            "set_local_worker_enabled" => {
-                                session
-                                    .set_local_worker_enabled("usr-1".to_string(), 1, false, None)
-                                    .await
-                            }
+                            "set_local_worker_enabled" => session
+                                .set_local_worker_enabled("usr-1".to_string(), 1, false, None)
+                                .await
+                                .map(status_of),
                             "reconcile_local_worker" => {
                                 session.reconcile_local_worker("usr-1".to_string(), 1).await
                             }

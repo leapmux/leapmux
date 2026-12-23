@@ -1207,6 +1207,9 @@ func (a *App) SetLocalWorkerEnabled(ctx context.Context, req *desktoppb.SetLocal
 			req.GetEnabled(),
 		)
 	}
+	if errors.Is(err, errElevationRequired) {
+		return &desktoppb.SetLocalWorkerEnabledResponse{ElevationRequired: true}, nil
+	}
 	if err != nil {
 		return nil, err
 	}
