@@ -13,6 +13,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/mail"
 	"github.com/leapmux/leapmux/internal/hub/sections"
 	"github.com/leapmux/leapmux/internal/hub/store"
+	"github.com/leapmux/leapmux/internal/hub/usernames"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/util/verifycode"
@@ -276,6 +277,17 @@ func CheckUsernameAvailable(ctx context.Context, st store.Store, username string
 	}
 	if taken {
 		return &FieldTakenError{Field: "username", Value: username}
+	}
+	return nil
+}
+
+// refuseReservedUsername refuses a name that nobody may claim by themselves, in a
+// sign-up or in a rename. mayTakeAdmin admits `admin`: for the first administrator at
+// setup, and for an administrator who takes a new name.
+// usernames.IsReservedForSignup states the rules and their reasons.
+func refuseReservedUsername(username string, mayTakeAdmin bool) error {
+	if usernames.IsReservedForSignup(username, mayTakeAdmin) {
+		return connect.Errorf(connect.CodeInvalidArgument, "%q is a reserved username", username)
 	}
 	return nil
 }

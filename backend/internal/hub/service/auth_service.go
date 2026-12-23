@@ -487,12 +487,6 @@ func (s *AuthService) SignUp(ctx context.Context, req *leapmuxv1.SignUpRequest) 
 	if err != nil {
 		return nil, wrappedConnectError(connect.CodeInvalidArgument, err)
 	}
-	// This check rejects `solo` in every mode, and `admin` only outside setup
-	// mode.
-	// usernames.IsReservedForSignup states both rules and their reasons.
-	if usernames.IsReservedForSignup(username, isSetupMode) {
-		return nil, connect.Errorf(connect.CodeInvalidArgument, "%q is a reserved username", username)
-	}
 	displayName, err := validate.SanitizeDisplayName(req.GetDisplayName(), username)
 	if err != nil {
 		return nil, wrappedConnectError(connect.CodeInvalidArgument, fmt.Errorf("display name: %w", err))
@@ -502,8 +496,8 @@ func (s *AuthService) SignUp(ctx context.Context, req *leapmuxv1.SignUpRequest) 
 		return nil, wrappedConnectError(connect.CodeInvalidArgument, err)
 	}
 
-	if err := CheckUsernameAvailable(ctx, s.store, username); err != nil {
-		return nil, AvailabilityConnectError(err)
+	if err := s.validateSignupUsername(ctx, username, isSetupMode); err != nil {
+		return nil, err
 	}
 	if err := s.validateSignupEmail(ctx, req.GetEmail()); err != nil {
 		return nil, err
@@ -930,13 +924,13 @@ func mapSignupCommitError(err error) error {
 }
 
 // validateSignupUsername enforces the username rules (reserved names plus
-// availability) shared by the OAuth completion and both passkey sign-up
-// halves. `setupMode` says whether this sign-up creates the hub's first
-// account, which is what decides if `admin` is claimable; see
-// usernames.IsReservedForSignup.
+// availability) shared by every sign-up flavor: the password sign-up, the OAuth
+// completion, and both passkey sign-up halves. `setupMode` says whether this
+// sign-up creates the hub's first account, which is what decides if `admin` is
+// claimable; see usernames.IsReservedForSignup.
 func (s *AuthService) validateSignupUsername(ctx context.Context, username string, setupMode bool) error {
-	if usernames.IsReservedForSignup(username, setupMode) {
-		return connect.Errorf(connect.CodeInvalidArgument, "%q is a reserved username", username)
+	if err := refuseReservedUsername(username, setupMode); err != nil {
+		return err
 	}
 	if err := CheckUsernameAvailable(ctx, s.store, username); err != nil {
 		return AvailabilityConnectError(err)
