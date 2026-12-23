@@ -697,6 +697,43 @@ test.describe('Terminal', () => {
       expect(text).toContain(line)
   })
 
+  // The first line of the prompt takes two rows in the narrow window. The shell moves up by these rows when it redraws
+  // the prompt, so it erases output when the terminal joined them before that, and leaves a part of the prompt when the
+  // terminal split them before that.
+  test('keeps the output and one prompt when a two-line prompt starts or stops to wrap', async ({ page, authenticatedWorkspace }) => {
+    void authenticatedWorkspace
+    const narrow = { width: 900, height: 700 }
+    await page.setViewportSize(narrow)
+    await openTerminalViaUI(page)
+    await waitForTerminalReady(page)
+    // The shell knows its width, so the line is 13 characters too long for this window.
+    await typeInTerminal(page, `PS1="PROMPT_START$(printf 'x%.0s' $(seq $((COLUMNS - 9))))PROMPT_END"$'\\n> '`)
+    const output = Array.from({ length: 8 }, (_, i) => `KEPT_${i + 1}_LINE`)
+    await typeInTerminal(page, 'clear; for i in 1 2 3 4 5 6 7 8; do echo KEPT_"$i"_LINE; done')
+    /** The text from the first line of the output on. The helper joins the rows, so a wrapped line reads as one. */
+    const textFromOutput = async () => {
+      const text = await getTerminalText(page)
+      return text.slice(text.indexOf(output[0]!))
+    }
+    const outputAndPrompt = (typed: string) => new RegExp(`^${output.join('')}PROMPT_STARTx+PROMPT_END> ?${typed}$`)
+    await expect.poll(textFromOutput).toMatch(outputAndPrompt(''))
+
+    const screenWidth = async () => (await activeXterm(page).locator('.xterm-screen').boundingBox())!.width
+    const narrowWidth = await screenWidth()
+    await page.setViewportSize({ width: 1600, height: 700 })
+    await expect.poll(screenWidth, 'the terminal takes the wide size').toBeGreaterThan(narrowWidth * 1.2)
+    // The shell echoes this after it redrew the prompt.
+    await page.keyboard.type('WIDE')
+    await waitForTerminalText(page, '> WIDE')
+    expect(await textFromOutput()).toMatch(outputAndPrompt('WIDE'))
+
+    await page.setViewportSize(narrow)
+    await expect.poll(screenWidth, 'the terminal takes the narrow size again').toBeLessThanOrEqual(narrowWidth)
+    await page.keyboard.type('NARROW')
+    await waitForTerminalText(page, '> WIDENARROW')
+    expect(await textFromOutput()).toMatch(outputAndPrompt('WIDENARROW'))
+  })
+
   test('switching back into a hidden terminal keeps prior content without a blank frame', async ({ page, authenticatedWorkspace }) => {
     void authenticatedWorkspace
     await openTerminalViaUI(page)

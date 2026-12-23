@@ -1,6 +1,7 @@
 import type { TerminalInstance } from '~/lib/terminal'
 import { describe, expect, it, vi } from 'vitest'
 import { applyTerminalData } from '~/lib/terminal'
+import { createTerminalResizer } from '~/lib/terminalResizer'
 
 // A bare minimum stub that exercises the two xterm.Terminal methods
 // applyTerminalData touches (write, reset), records the call order, and
@@ -9,14 +10,15 @@ import { applyTerminalData } from '~/lib/terminal'
 // about is "reset before write on snapshot, write only on incremental".
 function makeStubInstance(): TerminalInstance & { _log: string[] } {
   const log: string[] = []
+  const terminal = {
+    reset: vi.fn(() => { log.push('reset') }),
+    write: vi.fn((data: Uint8Array, cb?: () => void) => {
+      log.push(`write:${new TextDecoder().decode(data)}`)
+      cb?.()
+    }),
+  } as any
   return {
-    terminal: {
-      reset: vi.fn(() => { log.push('reset') }),
-      write: vi.fn((data: Uint8Array, cb?: () => void) => {
-        log.push(`write:${new TextDecoder().decode(data)}`)
-        cb?.()
-      }),
-    } as any,
+    terminal,
     fitAddon: {
       fit: vi.fn(),
     } as any,
@@ -24,7 +26,7 @@ function makeStubInstance(): TerminalInstance & { _log: string[] } {
       serialize: vi.fn(() => ''),
     } as any,
     replaying: false,
-    paceResize: vi.fn(),
+    resizer: createTerminalResizer(terminal),
     webglAllowed: false,
     fontsReady: Promise.resolve(),
     // webglAddon stays absent (reads undefined), matching an instance without one.
@@ -49,6 +51,30 @@ describe('applyTerminalData', () => {
     expect(inst._log).toEqual(['write:', 'reset', 'write:snap'])
   })
 
+  it('passes only live output through the resizer, with its geometry', () => {
+    // Replayed output was written for an older size, so it cannot be the answer of the shell to a new one.
+    const inst = makeStubInstance()
+    const write = vi.spyOn(inst.resizer, 'write')
+    const delta = {
+      kind: 'delta',
+      endOffset: 5,
+      currentOffset: 0,
+      geometry: 'screen:2',
+    } as const
+    applyTerminalData(inst, {
+      ...delta,
+      data: new TextEncoder().encode('older'),
+      replayed: true,
+    })
+    expect(write).not.toHaveBeenCalled()
+    applyTerminalData(inst, {
+      ...delta,
+      data: new TextEncoder().encode('newer'),
+      replayed: false,
+    })
+    expect(write).toHaveBeenCalledExactlyOnceWith(new TextEncoder().encode('newer'), 'screen:2', expect.any(Function))
+  })
+
   it('kind=delta: writes without resetting (incremental catch-up)', () => {
     const inst = makeStubInstance()
     applyTerminalData(inst, {
@@ -57,6 +83,7 @@ describe('applyTerminalData', () => {
       endOffset: 5,
       currentOffset: 0,
       replayed: false,
+      geometry: 'screen:1',
     })
 
     expect(inst._log).toEqual(['write:delta'])
@@ -75,6 +102,7 @@ describe('applyTerminalData', () => {
       endOffset: 3,
       currentOffset: 0,
       replayed: false,
+      geometry: 'screen:1',
     })
     applyTerminalData(inst, {
       kind: 'snapshot',
@@ -98,6 +126,7 @@ describe('applyTerminalData', () => {
       endOffset: 1,
       currentOffset: 0,
       replayed: false,
+      geometry: 'screen:1',
     })).toBe(1)
     expect(applyTerminalData(inst, {
       kind: 'delta',
@@ -105,6 +134,7 @@ describe('applyTerminalData', () => {
       endOffset: 3,
       currentOffset: 1,
       replayed: false,
+      geometry: 'screen:1',
     })).toBe(3)
   })
 
@@ -129,6 +159,7 @@ describe('applyTerminalData', () => {
       endOffset: 50,
       currentOffset: 100,
       replayed: false,
+      geometry: 'screen:1',
     })).toBe(100)
   })
 
@@ -152,13 +183,23 @@ describe('applyTerminalData', () => {
     ],
     [
       'a replayed delta',
-      { kind: 'delta', currentOffset: 0, replayed: true },
+      {
+        kind: 'delta',
+        currentOffset: 0,
+        replayed: true,
+        geometry: 'screen:1',
+      },
       true,
     ],
     // The program that printed a query in live output still waits for the reply.
     [
       'a live delta',
-      { kind: 'delta', currentOffset: 0, replayed: false },
+      {
+        kind: 'delta',
+        currentOffset: 0,
+        replayed: false,
+        geometry: 'screen:1',
+      },
       false,
     ],
   ] as const)('marks the instance as replaying while xterm parses %s: %s', (_name, payload, want) => {
@@ -203,6 +244,7 @@ describe('applyTerminalData', () => {
       endOffset: 5,
       currentOffset: 0,
       replayed: false,
+      geometry: 'screen:1',
       onParsed,
     })
     expect(onParsed).toHaveBeenCalledTimes(1)

@@ -52,6 +52,8 @@ export interface PendingTerminalDataFrame {
   endOffset: bigint
   /** Whether the frame is a catch-up frame, which replays earlier output. */
   replayComplete: boolean
+  /** Identifies the size that the PTY had when the Worker read the output. A catch-up frame has none. */
+  geometry: string
 }
 
 /** Describe a received frame to `applyTerminalData`. */
@@ -75,6 +77,7 @@ function terminalDataPayload(
         endOffset,
         currentOffset,
         replayed: frame.replayComplete,
+        geometry: frame.geometry,
         onParsed,
       }
 }
@@ -606,12 +609,13 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
 
     switch (termEvent.event.case) {
       case 'data': {
-        const { data, isSnapshot, endOffset, replayComplete } = termEvent.event.value
+        const { data, isSnapshot, endOffset, replayComplete, screenEpoch, geometryRevision } = termEvent.event.value
         const frame = {
           data,
           isSnapshot,
           endOffset,
           replayComplete,
+          geometry: `${screenEpoch}:${geometryRevision}`,
         }
         // Discard a frame of a terminal that left the view, because no instance can mount to read it.
         if (!view.getTerminalTab(terminalId))

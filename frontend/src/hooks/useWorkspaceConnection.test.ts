@@ -1750,18 +1750,21 @@ describe('enqueuePendingTerminalData', () => {
       isSnapshot: false,
       endOffset: 1n,
       replayComplete: false,
+      geometry: 'screen:1',
     })
     enqueuePendingTerminalData(pending, 't1', {
       data: new Uint8Array([2]),
       isSnapshot: false,
       endOffset: 2n,
       replayComplete: false,
+      geometry: 'screen:1',
     })
     enqueuePendingTerminalData(pending, 't1', {
       data: new Uint8Array([9]),
       isSnapshot: true,
       endOffset: 9n,
       replayComplete: true,
+      geometry: 'screen:1',
     })
     expect(pending.get('t1')).toHaveLength(1)
     expect(pending.get('t1')![0]?.endOffset).toBe(9n)
@@ -1777,6 +1780,7 @@ describe('enqueuePendingTerminalData', () => {
         isSnapshot: false,
         endOffset: BigInt(i),
         replayComplete: false,
+        geometry: 'screen:1',
       }) || evicted
     }
     expect(pending.get('t1')).toHaveLength(MAX_PENDING_TERMINAL_FRAMES)
@@ -1796,6 +1800,7 @@ describe('enqueuePendingTerminalData', () => {
         isSnapshot: false,
         endOffset: BigInt(i),
         replayComplete: false,
+        geometry: 'screen:1',
       })).toBe(false)
     }
   })

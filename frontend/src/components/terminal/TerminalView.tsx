@@ -1,6 +1,7 @@
 import type { ITheme } from '@xterm/xterm'
 import type { Component } from 'solid-js'
 import type { TerminalInstance } from '~/lib/terminal'
+import type { SentSize } from '~/lib/terminalResizer'
 import type { TerminalTab } from '~/stores/tab.types'
 import { createEffect, createMemo, For, Match, on, onCleanup, onMount, Show, Switch } from 'solid-js'
 import { StartupErrorBody, StartupSpinner } from '~/components/common/StartupPanel'
@@ -52,8 +53,8 @@ interface TerminalViewProps {
    */
   getLastOffset?: (id: string) => number | undefined
   onInput: (id: string, data: Uint8Array) => void
-  /** Send a size to the PTY. The promise settles when the Worker confirms it; see `~/lib/terminalResizePacer`. */
-  onResize: (id: string, cols: number, rows: number) => void | Promise<void>
+  /** Send a size to the PTY. The promise settles when the Worker confirms it; see `~/lib/terminalResizer`. */
+  onResize: (id: string, cols: number, rows: number) => Promise<void>
   /** Called once the terminal has painted any non-whitespace content. */
   onContentReady: (id: string) => void
   /**
@@ -410,8 +411,8 @@ interface TerminalContainerProps {
   exited: boolean
   startupMessage?: string
   onInput: (id: string, data: Uint8Array) => void
-  /** Send a size to the PTY. The promise settles when the Worker confirms it; see `~/lib/terminalResizePacer`. */
-  onResize: (id: string, cols: number, rows: number) => void | Promise<void>
+  /** Send a size to the PTY. The promise settles when the Worker confirms it; see `~/lib/terminalResizer`. */
+  onResize: (id: string, cols: number, rows: number) => Promise<void>
   onContentReady: (id: string) => void
   presenceActive: boolean
   presenceEpoch: number
@@ -430,31 +431,39 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
   }
 
   /**
-   * Fit the terminal and, if this client regained presence since the last
-   * report for this terminal, unconditionally report the fitted dimensions to
-   * the Worker even when local cols/rows did not change.
-   *
-   * Return the confirmation of the report, or nothing when the PTY keeps its
-   * size.
+   * Send the size that fits this container to the Worker, and return it. If this
+   * client regained presence since the last report for this terminal, send it
+   * even when the terminal has that size already. Return nothing when the PTY
+   * keeps its size.
    */
-  const fitAndReportResize = (instance: TerminalInstance): void | Promise<void> => {
-    // A paced resize can run after the terminal left the screen. The next
-    // container that shows it asks for its own.
+  const sendFittedSize = (instance: TerminalInstance): SentSize | undefined => {
+    // A size that waited can be sent after the terminal left the screen. The
+    // next container that shows it asks for its own.
     if (!isOnScreen(instance))
-      return
+      return undefined
 
-    const { cols, rows } = instance.terminal
     refreshTerminalFontMetrics(instance.terminal)
-    instance.fitAddon.fit()
+    // The renderer can have no cell size yet. Then there is nothing to fit to.
+    const size = instance.fitAddon.proposeDimensions()
+    if (!size || Number.isNaN(size.cols) || Number.isNaN(size.rows))
+      return undefined
+    const { cols, rows } = size
     // When another client holds user presence, keep the local xterm fitted to
     // this viewport without overwriting the active client's PTY dimensions.
-    if (!props.presenceActive)
-      return
+    if (!props.presenceActive) {
+      instance.terminal.resize(cols, rows)
+      return undefined
+    }
     const needsPresenceSync = syncedPresenceEpoch.get(props.terminalId) !== props.presenceEpoch
     syncedPresenceEpoch.set(props.terminalId, props.presenceEpoch)
     // A redundant resize can send SIGWINCH and redraw the prompt during snapshot restore.
-    if (needsPresenceSync || instance.terminal.cols !== cols || instance.terminal.rows !== rows)
-      return props.onResize(props.terminalId, instance.terminal.cols, instance.terminal.rows)
+    if (!needsPresenceSync && instance.terminal.cols === cols && instance.terminal.rows === rows)
+      return undefined
+    return {
+      cols,
+      rows,
+      confirmed: props.onResize(props.terminalId, cols, rows),
+    }
   }
 
   /**
@@ -464,8 +473,8 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
   const syncTerminalSize = (instance: TerminalInstance) => {
     if (!isOnScreen(instance))
       return false
-    // eslint-disable-next-line solid/reactivity -- a resize that waited must fit to the props of the moment when it runs.
-    instance.paceResize(() => fitAndReportResize(instance))
+    // eslint-disable-next-line solid/reactivity -- a size that waited must fit to the props of the moment when it is sent.
+    instance.resizer.resize(() => sendFittedSize(instance))
     return true
   }
 
@@ -475,7 +484,7 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
 
     const id = props.terminalId
     // On a single-client cold mount (epoch 0 while active), avoid forcing a
-    // redundant ResizeTerminal when fit() matches the initial hydrated size.
+    // redundant ResizeTerminal when the fitted size matches the initial hydrated size.
     if (props.presenceActive && props.presenceEpoch === 0 && !syncedPresenceEpoch.has(id))
       syncedPresenceEpoch.set(id, 0)
     let fresh = false

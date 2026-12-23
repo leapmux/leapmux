@@ -12,7 +12,7 @@ import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { KEY_BROWSER_PREFS, localStorageClearForTests, localStorageSet } from '~/lib/browserStorage'
 import { cancelSoftKeyboardTransfer, hasPendingSoftKeyboardTransfer, primeSoftKeyboardForFocusTransfer } from '~/lib/softKeyboard'
 import { attachWebgl, detachWebgl, terminalThemeFor } from '~/lib/terminal'
-import { createTerminalResizePacer } from '~/lib/terminalResizePacer'
+import { createTerminalResizer } from '~/lib/terminalResizer'
 import { applyTheme, DEFAULT_THEME_VALUE } from '~/lib/themeStore'
 import { webglPool } from '~/lib/webglTerminalPool'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
@@ -145,25 +145,28 @@ function makeMockTerminalInstance(): TerminalInstance {
     options: {},
     buffer: {
       active: {
+        type: 'normal',
         length: 0,
         getLine: () => null,
       },
     },
     cols: 80,
     rows: 24,
+    resize: vi.fn((cols: number, rows: number) => Object.assign(terminal, { cols, rows })),
     dispose: vi.fn(),
   } as any
 
   return {
     terminal,
     fitAddon: {
-      fit: vi.fn(),
+      // The container fits the size that the terminal has, until a test changes it.
+      proposeDimensions: vi.fn(() => ({ cols: terminal.cols, rows: terminal.rows })),
     } as any,
     serializeAddon: {
       serialize: vi.fn(),
     } as any,
     replaying: false,
-    paceResize: createTerminalResizePacer(),
+    resizer: createTerminalResizer(terminal),
     // WebGL-ineligible so the shared pool never tries to attach a real context
     // to this mock during the on-screen effect; the acquire/release wiring is
     // still exercised and spyable.
@@ -1660,7 +1663,7 @@ describe('TerminalView font resize and ownership', () => {
     screen: new Uint8Array(),
   })
 
-  it('refits after renderer changes without a host resize', () => {
+  it('refits after renderer changes without a host resize', async () => {
     const frames = createManualFrames()
     vi.stubGlobal('requestAnimationFrame', frames.requestFrame)
     vi.stubGlobal('cancelAnimationFrame', frames.cancelFrame)
@@ -1670,11 +1673,10 @@ describe('TerminalView font resize and ownership', () => {
       vi.unstubAllGlobals()
     })
     mockCreateTerminalInstance.mockReturnValue(instance)
-    vi.mocked(instance.fitAddon.fit).mockImplementation(() => {
-      Object.assign(instance.terminal, {
-        cols: instance.webglAddon ? 88 : 80,
-      })
-    })
+    vi.mocked(instance.fitAddon.proposeDimensions).mockImplementation(() => ({
+      cols: instance.webglAddon ? 88 : 80,
+      rows: 24,
+    }))
     const report = vi.fn()
     render(() => (
       <PreferencesProvider>
@@ -1693,6 +1695,9 @@ describe('TerminalView font resize and ownership', () => {
       </PreferencesProvider>
     ))
     frames.runFrames()
+    // The pool asks for the fonts first. Let it pass over this terminal, so that only this test attaches a context.
+    await instance.fontsReady
+    await Promise.resolve()
     instance.webglAllowed = true
     expect(attachWebgl(instance, () => {})).toBe(true)
     frames.runFrames()
@@ -1700,10 +1705,11 @@ describe('TerminalView font resize and ownership', () => {
     detachWebgl(instance)
     frames.runFrames()
 
-    expect(report.mock.calls).toEqual([
+    // The second size waits until the shell had time to answer the first one.
+    await waitFor(() => expect(report.mock.calls).toEqual([
       ['renderer-fit', 88, 24],
       ['renderer-fit', 80, 24],
-    ])
+    ]))
   })
 
   it('waits for the browser document to become visible before reporting a font resize', () => {
@@ -1717,10 +1723,10 @@ describe('TerminalView font resize and ownership', () => {
     })
     const instance = makeMockTerminalInstance()
     mockCreateTerminalInstance.mockReturnValue(instance)
-    vi.mocked(instance.fitAddon.fit).mockImplementation(() => {
-      if (instance.terminal.options.fontSize === 19.25)
-        Object.assign(instance.terminal, { cols: 70, rows: 20 })
-    })
+    vi.mocked(instance.fitAddon.proposeDimensions).mockImplementation(() => (
+      instance.terminal.options.fontSize === 19.25
+        ? { cols: 70, rows: 20 }
+        : { cols: 80, rows: 24 }))
     const report = vi.fn()
     let changeSize: ((size: number) => void) | undefined
     function View() {
@@ -1766,9 +1772,7 @@ describe('TerminalView font resize and ownership', () => {
     const instance = makeMockTerminalInstance()
     mockCreateTerminalInstance.mockReturnValue(instance)
     let containerCols = 80
-    vi.mocked(instance.fitAddon.fit).mockImplementation(() => {
-      Object.assign(instance.terminal, { cols: containerCols })
-    })
+    vi.mocked(instance.fitAddon.proposeDimensions).mockImplementation(() => ({ cols: containerCols, rows: 24 }))
     const confirms: Array<() => void> = []
     const report = vi.fn((_id: string, _cols: number, _rows: number) => new Promise<void>(resolve => confirms.push(resolve)))
     render(() => (
@@ -1793,19 +1797,24 @@ describe('TerminalView font resize and ownership', () => {
     }
     for (const cols of [60, 50, 40])
       resizeContainer(cols)
-    // xterm keeps the size that the shell answers now.
-    expect(instance.terminal.cols).toBe(60)
+    // The shell knows only 80 columns, so xterm keeps them until the shell answers.
+    expect(instance.terminal.cols).toBe(80)
     expect(report.mock.calls).toEqual([
       ['paced', 60, 24],
     ])
 
     confirms.shift()!()
-    await vi.advanceTimersByTimeAsync(100)
-    expect(instance.terminal.cols).toBe(40)
+    await vi.advanceTimersByTimeAsync(50)
+    expect(instance.terminal.cols).toBe(60)
     expect(report.mock.calls).toEqual([
       ['paced', 60, 24],
       ['paced', 40, 24],
     ])
+
+    confirms.shift()!()
+    await vi.advanceTimersByTimeAsync(50)
+    expect(instance.terminal.cols).toBe(40)
+    expect(report).toHaveBeenCalledTimes(2)
   })
 
   it('drops a waiting size when the terminal leaves the screen, and fits it again when it returns', async () => {
@@ -1816,9 +1825,7 @@ describe('TerminalView font resize and ownership', () => {
     const instance = makeMockTerminalInstance()
     mockCreateTerminalInstance.mockReturnValue(instance)
     let containerCols = 80
-    vi.mocked(instance.fitAddon.fit).mockImplementation(() => {
-      Object.assign(instance.terminal, { cols: containerCols })
-    })
+    vi.mocked(instance.fitAddon.proposeDimensions).mockImplementation(() => ({ cols: containerCols, rows: 24 }))
     const report = vi.fn((_id: string, _cols: number, _rows: number) => Promise.resolve())
     const [visible, setVisible] = createSignal(true)
     render(() => (
@@ -1932,12 +1939,12 @@ describe('TerminalView focus while a tab is being renamed', () => {
     })
     const [editing, setEditing] = createSignal(false)
     const instance = untrack(() => renderWith(editing))
-    const fitsBeforeFrame = vi.mocked(instance.fitAddon.fit).mock.calls.length
+    const fitsBeforeFrame = vi.mocked(instance.fitAddon.proposeDimensions).mock.calls.length
 
     setEditing(true)
     frames.runFrames()
 
-    expect(instance.fitAddon.fit).toHaveBeenCalledTimes(fitsBeforeFrame + 1)
+    expect(instance.fitAddon.proposeDimensions).toHaveBeenCalledTimes(fitsBeforeFrame + 1)
     expect(instance.terminal.focus).not.toHaveBeenCalled()
   })
 
@@ -2142,7 +2149,7 @@ describe('TerminalView soft-keyboard focus handoff', () => {
     expect(document.activeElement === textarea).toBe(readyOnMount)
     ready = true
     frames.runFrames()
-    expect(instance.fitAddon.fit).toHaveBeenCalled()
+    expect(instance.fitAddon.proposeDimensions).toHaveBeenCalled()
     expect(textarea).toHaveFocus()
     expect(instance.terminal.focus).toHaveBeenCalledTimes(readyOnMount ? 1 : 2)
   })
@@ -2353,8 +2360,7 @@ describe('TerminalView presence-based resize', () => {
 
     const instance = makeMockTerminalInstance()
     setMockDims(instance, 120, 40)
-    // fit() leaves cols/rows unchanged (desktop window size never changed while mobile viewed the tab).
-    instance.fitAddon.fit = vi.fn()
+    // The container still fits that size: the desktop window never changed while mobile viewed the tab.
     mockCreateTerminalInstance.mockReturnValue(instance)
 
     const [presenceActive, setPresenceActive] = createSignal(true)
@@ -2413,7 +2419,6 @@ describe('TerminalView presence-based resize', () => {
 
     const instance = makeMockTerminalInstance()
     setMockDims(instance, 110, 35)
-    instance.fitAddon.fit = vi.fn()
     mockCreateTerminalInstance.mockReturnValue(instance)
 
     const [activeId, setActiveId] = createSignal<string | null>(null)
@@ -2471,9 +2476,7 @@ describe('TerminalView presence-based resize', () => {
 
     const instance = makeMockTerminalInstance()
     setMockDims(instance, 80, 24)
-    instance.fitAddon.fit = vi.fn(() => {
-      setMockDims(instance, 120, 40)
-    })
+    vi.mocked(instance.fitAddon.proposeDimensions).mockReturnValue({ cols: 120, rows: 40 })
     mockCreateTerminalInstance.mockReturnValue(instance)
 
     const [presenceActive, setPresenceActive] = createSignal(false)

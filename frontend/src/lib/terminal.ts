@@ -1,7 +1,7 @@
 import type { ITheme } from '@xterm/xterm'
 import type { BrowserPreferences, TerminalRendererPreference } from './browserPreferences'
 import type { TerminalImeHandle } from './terminalIme'
-import type { Resize } from './terminalResizePacer'
+import type { TerminalResizer } from './terminalResizer'
 import type { UntrustedLinkConfirm } from './untrustedLinks'
 import type {
   ResolvedThemeMode,
@@ -27,7 +27,7 @@ import { createLogger } from './logger'
 import { sleep } from './sleep'
 import { matchWebglCellBackground } from './terminalCellBackground'
 import { readTerminalLinkLabel } from './terminalLinkLabel'
-import { createTerminalResizePacer } from './terminalResizePacer'
+import { createTerminalResizer } from './terminalResizer'
 import { DEFAULT_TERMINAL_THEME_VALUE, DEFAULT_THEME_VALUE, parseTerminalThemeValue, parseThemeValue } from './themeStore'
 import { activateUntrustedLink } from './untrustedLinks'
 
@@ -136,10 +136,11 @@ export interface TerminalInstance {
    */
   setConfirmLink: (confirm: UntrustedLinkConfirm) => void
   /**
-   * Run a resize now, or after the shell answered the one before. The instance
-   * owns it, because a resize can still be on its way when a view remounts.
+   * Moves the terminal to a new size together with its shell. Live output passes
+   * through it too. The instance owns it, because a size can still be on its way
+   * when a view remounts.
    */
-  paceResize: (resize: Resize) => void
+  resizer: TerminalResizer
   /** Send raw input data to the PTY backing this terminal. */
   sendInput?: (data: Uint8Array) => void
   /**
@@ -406,7 +407,7 @@ export function resolveTerminalTheme(
  */
 export type TerminalDataPayload
   = | { kind: 'snapshot', data: Uint8Array, endOffset: number, onParsed?: () => void }
-    | { kind: 'delta', data: Uint8Array, endOffset: number, currentOffset: number, replayed: boolean, onParsed?: () => void }
+    | { kind: 'delta', data: Uint8Array, endOffset: number, currentOffset: number, replayed: boolean, geometry: string, onParsed?: () => void }
 
 /**
  * Apply a TerminalData event (or an initial snapshot from ListTerminals)
@@ -449,7 +450,7 @@ export function applyTerminalData(instance: TerminalInstance, payload: TerminalD
     })
     return payload.endOffset
   }
-  const { data, endOffset, currentOffset, replayed, onParsed } = payload
+  const { data, endOffset, currentOffset, replayed, geometry, onParsed } = payload
   const deltaStart = endOffset - data.byteLength
   const unrendered = currentOffset > deltaStart
     ? data.subarray(currentOffset - deltaStart)
@@ -466,7 +467,7 @@ export function applyTerminalData(instance: TerminalInstance, payload: TerminalD
   if (replayed)
     writeReplay(instance, unrendered, undefined, parsed)
   else
-    instance.terminal.write(unrendered, parsed)
+    instance.resizer.write(unrendered, geometry, parsed)
   return cursor
 }
 
@@ -676,7 +677,7 @@ export function createTerminalInstance(
     fitAddon,
     serializeAddon,
     replaying: false,
-    paceResize: createTerminalResizePacer(),
+    resizer: createTerminalResizer(terminal),
     webglAllowed,
     fontsReady,
     setConfirmLink(confirm) {
@@ -686,6 +687,7 @@ export function createTerminalInstance(
       fontLoadTokens.delete(terminal)
       pendingFontMeasurements.delete(terminal)
       geometryListeners.delete(terminal)
+      instance.resizer.dispose()
       terminal.dispose()
     },
   }
