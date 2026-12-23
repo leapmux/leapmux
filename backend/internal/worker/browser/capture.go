@@ -490,7 +490,7 @@ func (p *Page) hideScrollbars(ctx context.Context) (show func(), err error) {
 		defer cancel()
 		err := p.setScrollbarsHidden(showCtx, p.call, false)
 		if errors.Is(err, errDialogOpen) {
-			// Chromium runs the command when the dialog closes.
+			// Chromium runs the commands when the dialog closes.
 			go func() { _ = p.setScrollbarsHidden(p.ctx, p.callDirect, false) }()
 		} else if err != nil {
 			slog.Debug("browser: show the scrollbars again", "page_id", p.id, "error", err)
@@ -505,20 +505,38 @@ func (p *Page) hideScrollbars(ctx context.Context) (show func(), err error) {
 }
 
 // setScrollbarsHidden hides or shows the scrollbars of the page and of its
-// elements through call. It applies the page's metrics override again with
-// another scrollbar type: overlay scrollbars take no space, and Chromium lays
-// the page out again for each change of the type.
+// elements through call.
 //
-// Emulation.setScrollbarsHidden cannot replace the type. It changes a setting
-// of the page but causes no layout, so the page keeps its present scrollbars
-// until something else lays it out. A capture beyond the viewport changes the
-// same setting and also causes no layout when it changes the setting back.
+// Emulation.setScrollbarsHidden changes a setting but causes no layout, so the
+// page keeps its present scrollbars until something lays it out. A change of
+// the scrollbar type of the metrics override lays out each scroller that
+// overflows or has a scrollbar. That is enough to hide the scrollbars.
+//
+// It is not enough to show them. A capture beyond the viewport lays the page
+// out as a whole document. The page itself then counts as a scroller that does
+// not overflow, and Chromium does not correct that after the capture. So the
+// page also needs a view of another size, and a layout at that size: Chromium
+// can combine two size changes without a layout between them.
 func (p *Page) setScrollbarsHidden(ctx context.Context, call func(ctx context.Context, method string, params, result any) error, hidden bool) error {
-	params := p.currentMetricsOverride()
+	err := call(ctx, emulation.CommandSetScrollbarsHidden, &emulation.SetScrollbarsHiddenParams{Hidden: hidden}, nil)
+	override := p.currentMetricsOverride()
 	if hidden {
-		params.ScrollbarType = emulation.SetDeviceMetricsOverrideScrollbarTypeOverlay
+		if err != nil {
+			return err
+		}
+		override.ScrollbarType = emulation.SetDeviceMetricsOverrideScrollbarTypeOverlay
+		return call(ctx, emulation.CommandSetDeviceMetricsOverride, override, nil)
 	}
-	return call(ctx, emulation.CommandSetDeviceMetricsOverride, params, nil)
+	override.Height++
+	// Send each command also after an error, so that a failed one leaves the
+	// page neither the overlay type nor the other height.
+	return errors.Join(
+		err,
+		call(ctx, emulation.CommandSetDeviceMetricsOverride, override, nil),
+		// Chromium lays the page out to answer this command.
+		call(ctx, cdppage.CommandGetLayoutMetrics, nil, nil),
+		call(ctx, emulation.CommandSetDeviceMetricsOverride, p.currentMetricsOverride(), nil),
+	)
 }
 
 // measureClip is the region of a screenshot in document coordinates, in the

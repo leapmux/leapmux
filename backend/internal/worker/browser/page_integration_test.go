@@ -204,10 +204,9 @@ body{margin:0;background:#fff}
 	}
 }
 
-// Chromium lays a page out again when the size of its view changes, but the
-// scrollbars must not depend on that. With a viewport of the size that the
-// browser gives the view without an override, no step of the restore changes
-// the size.
+// The scrollbars return also when the viewport has the size that the browser
+// gives the view without an override. Clearing the override changes no size
+// then, so it causes no layout that could show them.
 func TestScreenshotOfARealPageWithTheBrowsersOwnViewSizeKeepsTheScrollbar(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t)

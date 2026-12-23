@@ -270,7 +270,7 @@ func TestIdentity_Normalized(t *testing.T) {
 	assert.Equal(t, "feature/a", invalidTime.Branch)
 }
 
-func TestIdentity_Matches(t *testing.T) {
+func TestIdentity_SameSource(t *testing.T) {
 	t.Parallel()
 	base := Identity{
 		Version:    "0.0.1-dev",
@@ -381,8 +381,8 @@ func TestIdentity_Matches(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tc.want, tc.left.Matches(tc.right))
-			assert.Equal(t, tc.want, tc.right.Matches(tc.left))
+			assert.Equal(t, tc.want, tc.left.SameSource(tc.right))
+			assert.Equal(t, tc.want, tc.right.SameSource(tc.left))
 		})
 	}
 }

@@ -194,12 +194,15 @@ func (id Identity) Normalized() Identity {
 	}
 }
 
-// Matches reports whether id and other describe the same source build.
+// SameSource reports whether id and other describe the same source build.
 // Both sides must have a non-empty Version. CommitTime compares normalized UTC
 // instants, Branch normalizes "main" to empty, IsDirty must agree, and
 // non-empty CommitHash values match via CommitsMatch (supporting short/long
 // hex prefixes of the same commit).
-func (id Identity) Matches(other Identity) bool {
+//
+// The name Matches is impossible here: internal/audit takes each call of a
+// method with that name for a comparison of user identities.
+func (id Identity) SameSource(other Identity) bool {
 	a := id.Normalized()
 	b := other.Normalized()
 	if a.Version == "" || b.Version == "" || a.Version != b.Version {

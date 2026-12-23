@@ -89,8 +89,8 @@ type Page struct {
 	// dialog blocked this page; applied asynchronously when the dialog closes.
 	pendingViewport *leapmuxv1.BrowserViewport
 	// metricsOverride is the last Emulation.setDeviceMetricsOverride of this
-	// page. A screenshot beyond the viewport applies it again with another
-	// scrollbar type, which this value never holds.
+	// page. A screenshot beyond the viewport changes the scrollbar type and the
+	// height for a moment, and this value never holds those changes.
 	metricsOverride *emulation.SetDeviceMetricsOverrideParams
 	console         *ring[*leapmuxv1.BrowserConsoleEntry]
 	network         *ring[*networkEntry]
