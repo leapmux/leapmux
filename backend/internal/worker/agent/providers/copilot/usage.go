@@ -23,6 +23,7 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/regularfile"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -1004,7 +1005,7 @@ func scanCopilotEventsFile(
 		}
 	}
 
-	file, err := os.Open(eventsPath)
+	file, _, err := regularfile.Open(eventsPath)
 	if err != nil {
 		return nil, err
 	}

@@ -23,6 +23,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/util/regularfile"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
@@ -3652,7 +3653,7 @@ func isStandardMainWorktreeConfig(commonDir string) bool {
 	if err != nil || !st.Mode().IsRegular() || st.Size() > 64<<10 {
 		return false
 	}
-	data, err := os.ReadFile(configPath) // #nosec G304 -- fixed <commonDir>/config path
+	data, err := regularfile.Read(configPath, 64<<10)
 	if err != nil {
 		return false
 	}

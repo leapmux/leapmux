@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/leapmux/leapmux/internal/util/regularfile"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/sessionstore"
 )
 
@@ -119,18 +120,11 @@ func (reader *piGoalSessionReader) read(ctx context.Context, path, workingDir, s
 			*reader = piGoalSessionReader{}
 		}
 	}()
-	file, err := os.Open(path)
+	file, info, err := regularfile.Open(path)
 	if err != nil {
 		return session, err
 	}
 	defer func() { err = errors.Join(err, file.Close()) }()
-	info, err := file.Stat()
-	if err != nil {
-		return session, err
-	}
-	if !info.Mode().IsRegular() {
-		return session, fmt.Errorf("the Pi session is not a regular file")
-	}
 	reuse := reader.path == path && reader.workingDir == workingDir && reader.sessionID == sessionID && reader.info != nil &&
 		os.SameFile(reader.info, info) && info.Size() >= reader.info.Size() &&
 		(info.Size() > reader.info.Size() || info.ModTime().Equal(reader.info.ModTime()))
@@ -243,18 +237,11 @@ func (reader *piGoalFileReader) read(ctx context.Context, workingDir, goalID str
 // load returns the cached entry for one goal file, and re-reads and re-parses the
 // file when the cache does not match what is on disk now.
 func (reader *piGoalFileReader) load(directory, name string) (entry piGoalFileEntry, err error) {
-	file, err := os.Open(filepath.Join(directory, name))
+	file, info, err := regularfile.Open(filepath.Join(directory, name))
 	if err != nil {
 		return piGoalFileEntry{}, err
 	}
 	defer func() { err = errors.Join(err, file.Close()) }()
-	info, err := file.Stat()
-	if err != nil {
-		return piGoalFileEntry{}, err
-	}
-	if !info.Mode().IsRegular() {
-		return piGoalFileEntry{}, fmt.Errorf("a Pi goal file is not a regular file")
-	}
 	if cached, found := reader.files[name]; found && cached.info != nil && os.SameFile(cached.info, info) &&
 		cached.info.Size() == info.Size() && cached.info.ModTime().Equal(info.ModTime()) {
 		return cached, nil

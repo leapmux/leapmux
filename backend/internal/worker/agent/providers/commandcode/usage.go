@@ -21,6 +21,7 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/regularfile"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
@@ -325,7 +326,7 @@ func readCommandCodeAuth(home string) (commandCodeAuthFile, bool) {
 	if home == "" {
 		return commandCodeAuthFile{}, false
 	}
-	raw, err := os.ReadFile(filepath.Join(home, ".commandcode", "auth.json"))
+	raw, err := regularfile.Read(filepath.Join(home, ".commandcode", "auth.json"), regularfile.ConfigLimit)
 	if err != nil {
 		return commandCodeAuthFile{}, false
 	}
@@ -1138,7 +1139,7 @@ func scanCommandCodeFile(
 		}
 	}
 
-	f, err := os.Open(path)
+	f, _, err := regularfile.Open(path)
 	if err != nil {
 		return agent.UsageScanCursor{}, false, err
 	}

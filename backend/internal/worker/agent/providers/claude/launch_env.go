@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 
+	"github.com/leapmux/leapmux/internal/util/regularfile"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
 )
 
@@ -79,7 +80,7 @@ func detectThirdPartyProvider(homeDir, workingDir string) bool {
 // mergeSettingsEnv reads a Claude Code settings JSON file and merges its "env"
 // entries into dst. Later calls override earlier values for the same key.
 func mergeSettingsEnv(dst map[string]string, path string) {
-	data, err := os.ReadFile(path)
+	data, err := regularfile.Read(path, regularfile.ConfigLimit)
 	if err != nil {
 		return // File doesn't exist or unreadable — skip silently.
 	}

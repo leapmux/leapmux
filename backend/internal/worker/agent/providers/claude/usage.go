@@ -19,6 +19,7 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/regularfile"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
@@ -968,7 +969,7 @@ func scanClaudeTranscriptFile(
 
 	offset := resolveClaudeResumeOffset(target.path, size, guardHash, prev, hasPrev)
 
-	f, err := os.Open(target.path)
+	f, _, err := regularfile.Open(target.path)
 	if err != nil {
 		return agent.UsageScanCursor{}, false, claudeSessionMeta{}, nil
 	}
@@ -1192,7 +1193,7 @@ func resolveClaudeResumeOffset(path string, size int64, guardHash string, prev a
 }
 
 func loadClaudeParentHeadMetadata(parentPath string) (claudeSessionMeta, *agent.UsageAccountInfo) {
-	pf, err := os.Open(parentPath)
+	pf, _, err := regularfile.Open(parentPath)
 	if err != nil {
 		return claudeSessionMeta{}, nil
 	}

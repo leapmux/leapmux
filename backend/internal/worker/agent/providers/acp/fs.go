@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	"github.com/leapmux/leapmux/internal/util/regularfile"
+	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
@@ -110,7 +112,7 @@ func fsReadTextFile(path string, line, limit *uint32) (string, error) {
 	if path == "" {
 		return "", errFSPathRequired
 	}
-	file, err := os.Open(path)
+	file, _, err := regularfile.Open(path)
 	if err != nil {
 		return "", err
 	}
@@ -151,17 +153,16 @@ func selectLines(source io.Reader, line, limit *uint32) (string, error) {
 			break
 		}
 	}
+	// The agent can write the text back, so a longer text is an error and never a shortened text.
+	maximum := agent.LiveMaxMessageSize()
+	reader = bufio.NewReader(io.LimitReader(reader, int64(maximum)+1))
 	var content strings.Builder
-	if limit == nil {
-		_, err := reader.WriteTo(&content)
-		if err != nil {
-			return "", err
-		}
-		return content.String(), nil
-	}
-	for range *limit {
+	for n := uint32(0); limit == nil || n < *limit; n++ {
 		text, err := reader.ReadString('\n')
 		content.WriteString(text)
+		if content.Len() > maximum {
+			return "", fmt.Errorf("the requested text is longer than %d bytes; read it in parts with line and limit", maximum)
+		}
 		if errors.Is(err, io.EOF) {
 			break
 		}
@@ -177,5 +178,5 @@ func fsWriteTextFile(path, content string) error {
 	if path == "" {
 		return errFSPathRequired
 	}
-	return os.WriteFile(path, []byte(content), 0o644)
+	return regularfile.Write(path, []byte(content), 0o644)
 }

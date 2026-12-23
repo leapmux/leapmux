@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/leapmux/leapmux/internal/util/regularfile"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/sessionstore"
 )
@@ -73,7 +74,7 @@ func zcodeImageOutputFileRoot(q agent.StoredSessionQuery) (string, error) {
 // The image URI route reads only its existing storage-directory setting.
 // The native command owns complete config validation and database path selection.
 func zcodeConfigStorageDirectory(path string) string {
-	data, err := os.ReadFile(path)
+	data, err := regularfile.Read(path, regularfile.ConfigLimit)
 	if err != nil {
 		return ""
 	}

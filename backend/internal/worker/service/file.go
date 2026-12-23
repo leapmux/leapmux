@@ -23,6 +23,7 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/util/regularfile"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/util/pathutil"
 	"github.com/leapmux/leapmux/util/validate"
@@ -149,17 +150,17 @@ func registerFileHandlers(d ownerOnlyRegistrar, svc *Service) {
 			sendInvalidArgument(sender, "invalid file preview prefix length")
 			return
 		}
-		f, info, err := openRegularFile(filePath)
-		if errors.Is(err, errNotRegularFile) {
-			sendInvalidArgument(sender, err.Error())
+		f, info, err := regularfile.Open(filePath)
+		if errors.Is(err, regularfile.ErrDirectory) {
+			sendInvalidArgument(sender, "path is a directory")
+			return
+		}
+		if errors.Is(err, regularfile.ErrNotRegular) {
+			sendInvalidArgument(sender, regularfile.ErrNotRegular.Error())
 			return
 		}
 		if err != nil {
 			sendReadFileError(sender, "failed to open file", err)
-			return
-		}
-		if info.IsDir() {
-			sendInvalidArgument(sender, "path is a directory")
 			return
 		}
 		defer func() { _ = f.Close() }()
@@ -226,7 +227,7 @@ func registerFileHandlers(d ownerOnlyRegistrar, svc *Service) {
 		}
 
 		if r.GetRequireRegularFile() && !info.Mode().IsRegular() {
-			sendInvalidArgument(sender, errNotRegularFile.Error())
+			sendInvalidArgument(sender, regularfile.ErrNotRegular.Error())
 			return
 		}
 		sendProtoResponse(sender, &leapmuxv1.StatFileResponse{

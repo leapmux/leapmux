@@ -116,6 +116,25 @@ func TestFileSearchAndGlob(t *testing.T) {
 	assert.ElementsMatch(t, []string{"pkg/main.go", "pkg/sub/helper.go"}, gresp.GetPaths())
 }
 
+// The search skips a file above the limit, and it searches a file of exactly the limit.
+func TestFileSearchSkipsAFileAboveTheLimit(t *testing.T) {
+	t.Parallel()
+	_, d, _ := setupTestService(t)
+	root := t.TempDir()
+	line := "needle\n"
+	content := line + strings.Repeat("a", maxSearchableFileBytes-len(line))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "limit.txt"), []byte(content), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "longer.txt"), []byte(content+"a"), 0o644))
+
+	w := &testResponseWriter{}
+	dispatch(d, leapmuxv1connect.WorkerFileServiceSearchFilesProcedure, &leapmuxv1.SearchFilesRequest{Path: root, Pattern: "needle"}, w)
+	require.Empty(t, w.errors)
+	var response leapmuxv1.SearchFilesResponse
+	require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &response))
+	require.Len(t, response.GetMatches(), 1)
+	assert.Contains(t, response.GetMatches()[0].GetPath(), "limit.txt")
+}
+
 func TestGitOps_DiffLogCommitAndWorktree(t *testing.T) {
 	t.Parallel()
 	_, d, _ := setupTestService(t)

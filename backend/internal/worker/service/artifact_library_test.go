@@ -146,26 +146,31 @@ func TestArtifactLibraryDirectSourcePathAndSecurity(t *testing.T) {
 	require.Len(t, pathConflict.errors, 1)
 	assert.EqualValues(t, codes.AlreadyExists, pathConflict.errors[0].code)
 
-	// Relative path, traversal, directory, missing file, unreadable file, oversize file, and FIFO fail cleanly.
+	// Relative path, traversal, directory, missing file, unreadable file, oversize file, empty file, and FIFO fail cleanly.
 	oversizePath := filepath.Join(dir, "oversize.bin")
 	require.NoError(t, os.WriteFile(oversizePath, make([]byte, contracts.MaxArtifactSourceBytes+1), 0o600))
+	emptyPath := filepath.Join(dir, "empty.md")
+	require.NoError(t, os.WriteFile(emptyPath, nil, 0o600))
 
 	for _, tc := range []struct {
-		name string
-		path string
-		code codes.Code
+		name    string
+		path    string
+		code    codes.Code
+		message string
 	}{
-		{"relative", "relative/plan.md", codes.InvalidArgument},
-		{"traversal", dir + "/../plan.md", codes.InvalidArgument},
-		{"directory", dir, codes.InvalidArgument},
-		{"missing", filepath.Join(dir, "missing.md"), codes.NotFound},
-		{"oversize", oversizePath, codes.InvalidArgument},
+		{"relative", "relative/plan.md", codes.InvalidArgument, "valid absolute path"},
+		{"traversal", dir + "/../plan.md", codes.InvalidArgument, "valid absolute path"},
+		{"directory", dir, codes.InvalidArgument, "must be a regular file"},
+		{"missing", filepath.Join(dir, "missing.md"), codes.NotFound, ""},
+		{"oversize", oversizePath, codes.InvalidArgument, fmt.Sprintf("exceeds the size limit of %d bytes", contracts.MaxArtifactSourceBytes)},
+		{"empty", emptyPath, codes.InvalidArgument, "is empty"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			res := callArtifactRPC(t, dispatcher, direct, leapmuxv1connect.WorkerArtifactServicePublishArtifactProcedure,
 				&leapmuxv1.PublishArtifactRequest{RequestId: "bad-" + tc.name, SourcePath: tc.path}, nil)
 			require.Len(t, res.errors, 1)
 			assert.EqualValues(t, tc.code, res.errors[0].code)
+			assert.Contains(t, res.errors[0].message, tc.message)
 		})
 	}
 

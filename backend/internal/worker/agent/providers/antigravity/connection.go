@@ -5,13 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
-	"os"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/leapmux/leapmux/internal/util/regularfile"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
@@ -92,8 +93,18 @@ func (a *Agent) discoverLSPort(ctx context.Context, timeout time.Duration, secre
 	}
 }
 
+// readLog reads the log of the CLI, which has no maximum length.
+func readLog(path string) ([]byte, error) {
+	file, _, err := regularfile.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = file.Close() }()
+	return io.ReadAll(file)
+}
+
 func (a *Agent) liveLSEndpoint(ctx context.Context, secret string) (*providerkit.HTTPEndpoint, error) {
-	content, err := os.ReadFile(a.logPath)
+	content, err := readLog(a.logPath)
 	if err != nil {
 		return nil, err
 	}
@@ -126,7 +137,7 @@ func (a *Agent) liveLSEndpoint(ctx context.Context, secret string) (*providerkit
 }
 
 func lastLogLines(path string, limit int) string {
-	content, err := os.ReadFile(path)
+	content, err := readLog(path)
 	if err != nil {
 		return ""
 	}

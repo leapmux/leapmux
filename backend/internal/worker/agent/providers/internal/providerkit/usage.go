@@ -6,10 +6,11 @@ import (
 	"encoding/json"
 	"io"
 	"math"
-	"os"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/leapmux/leapmux/internal/util/regularfile"
 )
 
 const fileGuardHashBytes = 4096
@@ -78,7 +79,7 @@ func FileGuardHash(path string) (string, error) {
 // min(maxBytes, 4096) leading bytes of path. When maxBytes <= 0, it hashes up
 // to 4096 bytes.
 func FileGuardHashPrefix(path string, maxBytes int64) (string, error) {
-	f, err := os.Open(path)
+	f, _, err := regularfile.Open(path)
 	if err != nil {
 		return "", err
 	}

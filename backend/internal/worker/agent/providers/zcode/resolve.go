@@ -19,6 +19,7 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/regularfile"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/sessionstore"
@@ -370,16 +371,12 @@ func zcodeDirEntryIsDir(parentDir string, entry os.DirEntry) bool {
 // readZCodeBuiltinRevisionAndModTime opens path once and returns its validated
 // revision and modification time from the same file descriptor.
 func readZCodeBuiltinRevisionAndModTime(path string) (int64, time.Time, bool) {
-	f, err := os.Open(path)
+	f, info, err := regularfile.Open(path)
 	if err != nil {
 		return 0, time.Time{}, false
 	}
 	defer func() { _ = f.Close() }()
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		return 0, time.Time{}, false
-	}
-	data, err := io.ReadAll(f)
+	data, err := regularfile.ReadAll(f, regularfile.ConfigLimit)
 	if err != nil {
 		return 0, time.Time{}, false
 	}
@@ -557,7 +554,7 @@ const zcodeAsarHeaderMaxBytes = 64 << 20
 // the header itself. File data starts after the second pickle, and the header states
 // the offset of each file in that data.
 func readZCodeAsarPackageVersion(archive string, size int64) (string, error) {
-	f, err := os.Open(archive)
+	f, _, err := regularfile.Open(archive)
 	if err != nil {
 		return "", err
 	}

@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	"github.com/leapmux/leapmux/internal/util/regularfile"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
@@ -133,7 +134,7 @@ func readAutoPermissionSettings(path string) (*autoPermissionSettings, error) {
 		Permissions    autoPermissionSettings `json:"permissions"`
 		ToolPermission string                 `json:"toolPermission"`
 	}{}
-	contents, err := os.ReadFile(path)
+	contents, err := regularfile.Read(path, regularfile.ConfigLimit)
 	switch {
 	case err == nil:
 		if err := json.Unmarshal(contents, &settings); err != nil {

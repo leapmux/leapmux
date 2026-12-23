@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 
@@ -151,6 +152,42 @@ func TestACPFSReadReturnsTheRequestedLines(t *testing.T) {
 		assert.Equal(t, -32602, response.Error.Code)
 		assert.Equal(t, "Invalid params: line 5 is past the end of the file, which has 4 lines", response.Error.Message)
 	})
+}
+
+// The agent can write back every text that it reads, so a text above the limit is an error
+// that says how to read it, and never a shortened text. A part of the same file stays
+// readable.
+func TestACPFSReadLimitsTheReturnedText(t *testing.T) {
+	t.Parallel()
+	maximum := agent.LiveMaxMessageSize()
+	path := filepath.Join(t.TempDir(), "long.txt")
+	require.NoError(t, os.WriteFile(path, []byte("one\ntwo\nthree\n"), 0o600))
+	require.NoError(t, os.Truncate(path, int64(maximum)))
+	text, err := fsReadTextFile(path, nil, nil)
+	require.NoError(t, err, "a file of exactly the limit")
+	assert.Len(t, text, maximum)
+
+	for _, size := range []int64{int64(maximum) + 1, 2 * int64(maximum)} {
+		require.NoError(t, os.Truncate(path, size))
+		response := requestACPFSWireResponse(t, acpMethodFSReadTextFile, `1`, acpFSReadTextFileParams{SessionID: "session-1", Path: path})
+		assert.Empty(t, response.Result)
+		require.NotNil(t, response.Error)
+		assert.Equal(t, fmt.Sprintf("fs/read_text_file: the requested text is longer than %d bytes; read it in parts with line and limit", maximum), response.Error.Message)
+
+		line, limit := uint32(2), uint32(2)
+		text, err = fsReadTextFile(path, &line, &limit)
+		require.NoError(t, err)
+		assert.Equal(t, "two\nthree\n", text)
+
+		// The last line of the file alone is longer than the limit.
+		line = 4
+		_, err = fsReadTextFile(path, &line, &limit)
+		if size > int64(maximum)+int64(len("one\ntwo\nthree\n")) {
+			assert.ErrorContains(t, err, "longer than")
+		} else {
+			assert.NoError(t, err)
+		}
+	}
 }
 
 func TestACPFSWireRejectsInvalidParameters(t *testing.T) {

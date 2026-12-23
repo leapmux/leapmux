@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -12,11 +11,10 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/util/id"
+	"github.com/leapmux/leapmux/internal/util/regularfile"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
-
-const antigravityMaxPlanBytes = 1 << 20
 
 type antigravityControlKind uint8
 
@@ -783,28 +781,5 @@ func (a *Agent) readPlanFile(cascadeID, path string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("the plan path is outside brain/%s: %w", cascadeID, err)
 	}
-	file, err := os.Open(resolved)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = file.Close() }()
-	info, err := file.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if info.Size() > antigravityMaxPlanBytes {
-		return nil, fmt.Errorf("the plan exceeds %d bytes", antigravityMaxPlanBytes)
-	}
-	return readPlanContent(file)
-}
-
-func readPlanContent(file *os.File) ([]byte, error) {
-	content, err := io.ReadAll(io.LimitReader(file, antigravityMaxPlanBytes+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(content) > antigravityMaxPlanBytes {
-		return nil, fmt.Errorf("the plan exceeds %d bytes", antigravityMaxPlanBytes)
-	}
-	return content, nil
+	return regularfile.Read(resolved, providerkit.PlanReadLimit)
 }

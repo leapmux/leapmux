@@ -19,6 +19,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/util/regularfile"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/util/pathutil"
 	"github.com/leapmux/leapmux/util/validate"
@@ -176,15 +177,14 @@ func (svc *Service) handleSearchFiles(parentCtx context.Context, _ channel.Calle
 		if globMatcher != nil && !globMatcher(relPath) && (globHasSlash || !globMatcher(baseName)) {
 			return nil
 		}
-		fi, err := os.Stat(filePath)
-		if err != nil || fi.IsDir() || fi.Size() > maxSearchableFileBytes || !fi.Mode().IsRegular() {
-			return nil
-		}
-		f, fi, err := openRegularFile(filePath)
-		if err != nil || fi.IsDir() {
+		f, fi, err := regularfile.Open(filePath)
+		if err != nil {
 			return nil
 		}
 		defer func() { _ = f.Close() }()
+		if fi.Size() > maxSearchableFileBytes {
+			return nil
+		}
 
 		reader.Reset(f)
 		probe, peekErr := reader.Peek(512)

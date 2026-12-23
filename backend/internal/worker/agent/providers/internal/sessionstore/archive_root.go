@@ -1,6 +1,10 @@
 package sessionstore
 
-import "os"
+import (
+	"os"
+
+	"github.com/leapmux/leapmux/internal/util/regularfile"
+)
 
 // ArchiveRoot keeps a directory open while an archive reader checks its path.
 // OpenChild preserves this interface so tests can inject a change at any depth.
@@ -12,6 +16,12 @@ type ArchiveRoot interface {
 }
 
 type osArchiveRoot struct{ *os.Root }
+
+// Open opens a regular file, and never waits for a writer of a FIFO.
+func (r osArchiveRoot) Open(name string) (*os.File, error) {
+	file, _, err := regularfile.OpenIn(r.Root, name)
+	return file, err
+}
 
 func (r osArchiveRoot) OpenChild(name string) (ArchiveRoot, error) {
 	child, err := r.OpenRoot(name)

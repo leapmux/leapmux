@@ -17,6 +17,7 @@ import (
 
 	pb "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/envutil"
+	"github.com/leapmux/leapmux/internal/util/regularfile"
 	"github.com/leapmux/leapmux/internal/worker/gitutil"
 	"github.com/leapmux/leapmux/util/pathutil"
 	"github.com/leapmux/leapmux/util/procutil"
@@ -88,7 +89,7 @@ func (g *gitSpace) init(ctx context.Context) error {
 	// Preserve captured bytes even when the repository requests CRLF conversion.
 	var attributes []byte
 	if g.objects != "" {
-		attributes, err = os.ReadFile(filepath.Join(filepath.Dir(g.objects), "info", "attributes"))
+		attributes, err = regularfile.Read(filepath.Join(filepath.Dir(g.objects), "info", "attributes"), regularfile.ConfigLimit)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}

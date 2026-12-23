@@ -20,6 +20,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/tabcreation"
+	"github.com/leapmux/leapmux/internal/util/regularfile"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/artifact"
 	"github.com/leapmux/leapmux/internal/worker/browser"
@@ -709,16 +710,15 @@ func checkUploadPath(root *os.Root, path string) (checkedUpload, error) {
 // copyUpload opens the source relative to the caller's directory handle and
 // copies only the regular file that the service checked.
 func copyUpload(root *os.Root, source checkedUpload, target string, remainingBatchBytes int64) (int64, error) {
-	in, err := root.OpenFile(source.relativePath, agentUploadReadFlags, 0)
+	in, opened, err := regularfile.OpenIn(root, source.relativePath)
+	if errors.Is(err, regularfile.ErrNotRegular) {
+		return 0, &browser.RefusedError{Message: fmt.Sprintf("%s changed while it was uploaded", source.displayPath)}
+	}
 	if err != nil {
 		return 0, &browser.RefusedError{Message: fmt.Sprintf("%s cannot be read: %v", source.displayPath, err)}
 	}
 	defer func() { _ = in.Close() }()
-	opened, err := in.Stat()
-	if err != nil {
-		return 0, err
-	}
-	if !opened.Mode().IsRegular() || !os.SameFile(opened, source.info) {
+	if !os.SameFile(opened, source.info) {
 		return 0, &browser.RefusedError{Message: fmt.Sprintf("%s changed while it was uploaded", source.displayPath)}
 	}
 	if opened.Size() > maxAgentUploadBytes {

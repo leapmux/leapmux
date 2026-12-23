@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/internal/util/msgcodec"
+	"github.com/leapmux/leapmux/internal/util/regularfile"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 )
 
@@ -44,7 +45,7 @@ func TestReadPlanFileLimitsItsLength(t *testing.T) {
 	assert.Len(t, plan, PlanReadLimit)
 	require.NoError(t, os.WriteFile(path, []byte(strings.Repeat("a", PlanReadLimit+1)), 0o600))
 	_, err = ReadPlanFile(path)
-	assert.ErrorContains(t, err, "too long")
+	assert.ErrorIs(t, err, regularfile.ErrTooLarge)
 }
 
 func TestReadPlanFileRefusesWhatIsNoPlanFile(t *testing.T) {

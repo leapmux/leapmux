@@ -20,6 +20,7 @@ import (
 	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/regularfile"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -1293,7 +1294,7 @@ func scanOMPTranscriptFile(
 		subagentRole = cmp.Or(headerRole, sf.subagentRole)
 	}
 
-	f, err := os.Open(sf.path)
+	f, _, err := regularfile.Open(sf.path)
 	if err != nil {
 		return agent.UsageScanCursor{}, false, sessionID, nil
 	}

@@ -15,6 +15,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/envprobe"
 	"github.com/leapmux/leapmux/internal/util/envutil"
+	"github.com/leapmux/leapmux/internal/util/regularfile"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
@@ -370,7 +371,7 @@ func privateBuiltinConfig(ctx context.Context, dirs *agentdir.Dirs, bundle strin
 	if dirs == nil {
 		return nil, "", errors.New("ZCode needs a private directory for the bundled provider configuration")
 	}
-	data, err := os.ReadFile(bundle)
+	data, err := regularfile.Read(bundle, regularfile.ConfigLimit)
 	if err != nil {
 		return nil, "", err
 	}

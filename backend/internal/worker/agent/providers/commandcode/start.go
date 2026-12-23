@@ -16,6 +16,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/envutil"
 	"github.com/leapmux/leapmux/internal/util/id"
+	"github.com/leapmux/leapmux/internal/util/regularfile"
 	"github.com/leapmux/leapmux/internal/util/shellenv"
 	"github.com/leapmux/leapmux/internal/util/shellwrap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -69,7 +70,7 @@ func resolveLocalOnly(home string, getenv func(string) string) bool {
 	case "staging":
 		configFile = "config.staging.json"
 	}
-	raw, err := os.ReadFile(filepath.Join(home, ".commandcode", configFile))
+	raw, err := regularfile.Read(filepath.Join(home, ".commandcode", configFile), regularfile.ConfigLimit)
 	if err != nil {
 		return false
 	}

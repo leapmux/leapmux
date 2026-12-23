@@ -10,7 +10,6 @@ import (
 	"io"
 	"log/slog"
 	"math"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -20,6 +19,7 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/msgcodec"
+	"github.com/leapmux/leapmux/internal/util/regularfile"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 	"github.com/leapmux/leapmux/util/pathutil"
@@ -654,8 +654,10 @@ func (a *Agent) processAssistantBlocks(env *messageEnvelope, spans agent.SpanSer
 					if block.Name == "Write" && input.Content != "" {
 						planContentStr = input.Content
 					} else {
-						data, readErr := os.ReadFile(filePath)
-						if readErr == nil && len(data) > 0 {
+						data, readErr := regularfile.Read(filePath, providerkit.PlanReadLimit)
+						if readErr != nil {
+							slog.Warn("claude plan file not readable", "agent_id", a.AgentID(), "error", readErr)
+						} else if len(data) > 0 {
 							if block.Name == "Edit" {
 								planContentStr = strings.Replace(string(data), input.OldString, input.NewString, 1)
 							} else {
