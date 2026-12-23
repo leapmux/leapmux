@@ -2129,6 +2129,7 @@ describe('getCapabilities', () => {
       systemPermissions: false,
       localSolo: false,
       sshInteractiveAuth: false,
+      seeThroughWindow: false,
     })
   })
 })
@@ -3791,6 +3792,7 @@ describe('sidecar log listener resilience', () => {
             systemPermissions: true,
             localSolo: true,
             sshInteractiveAuth: true,
+            seeThroughWindow: false,
           },
         }
       }
@@ -3835,6 +3837,7 @@ describe('sidecar log listener resilience', () => {
             systemPermissions: true,
             localSolo: true,
             sshInteractiveAuth: true,
+            seeThroughWindow: false,
           },
         }
       }

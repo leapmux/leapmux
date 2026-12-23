@@ -22,9 +22,11 @@ import {
   SETTING_KEY_STEER_ON_SEND,
   SETTING_KEY_TERMINAL_BACKGROUND_OPACITY,
   SETTING_KEY_TERMINAL_FONT_SIZE,
+  SETTING_KEY_TERMINAL_SEE_THROUGH,
 } from '~/generated/contracts/user-settings'
 import { DEVTOOLS_HELP } from '~/lib/devtoolsRepair'
 import { createLogger } from '~/lib/logger'
+import { canSeeThroughWindow } from '~/lib/seeThroughWindow'
 import { formatShortcut } from '~/lib/shortcuts/display'
 import { isMac } from '~/lib/shortcuts/platform'
 import { isDesktopApp, isSoloMode } from '~/lib/systemInfo'
@@ -530,6 +532,27 @@ export const browserSettings: BrowserSettingDecl[] = [
     scope: 'dual',
     sentinel: 'nullable',
     bind: prefs => dualScalar(prefs.dual.terminalBackgroundOpacity),
+  },
+  {
+    id: 'terminal.seeThrough',
+    protoKey: SETTING_KEY_TERMINAL_SEE_THROUGH,
+    label: 'See-through terminals',
+    help: 'Show the windows and the desktop picture behind LeapMux through the background of terminal tabs. Set how much shows with Terminal background opacity.',
+    keywords: [
+      'terminal',
+      'transparency',
+      'transparent',
+      'translucent',
+      'glass',
+      'desktop',
+      'wallpaper',
+      'opacity',
+      'background',
+    ],
+    scope: 'dual',
+    sentinel: 'nullable',
+    hidden: () => !canSeeThroughWindow(),
+    bind: prefs => dualScalar(prefs.dual.terminalSeeThrough),
   },
   // The quake rows declare no `category` and no `control`: the hub's descriptor
   // supplies both, and dualScalar's clearOverride supplies the reset. Only what

@@ -10,11 +10,13 @@ import {
   SETTING_KEY_STEER_ON_SEND,
   SETTING_KEY_TERMINAL_BACKGROUND_OPACITY,
   SETTING_KEY_TERMINAL_FONT_SIZE,
+  SETTING_KEY_TERMINAL_SEE_THROUGH,
   SETTING_SHOW_COMPOSER_STATUS_BAR_DEFAULT,
   SETTING_SHOW_HIDDEN_MESSAGES_DEFAULT,
   SETTING_STEER_ON_SEND_DEFAULT,
   SETTING_TERMINAL_BACKGROUND_OPACITY_DEFAULT,
   SETTING_TERMINAL_FONT_SIZE_DEFAULT,
+  SETTING_TERMINAL_SEE_THROUGH_DEFAULT,
 } from '~/generated/contracts/user-settings'
 
 /**
@@ -58,6 +60,7 @@ export function makeFakePrefs() {
       turnEndSoundVolume: fakeDual('turn_end_sound_volume', 100),
       terminalFontSize: fakeDual(SETTING_KEY_TERMINAL_FONT_SIZE, SETTING_TERMINAL_FONT_SIZE_DEFAULT),
       terminalBackgroundOpacity: fakeDual(SETTING_KEY_TERMINAL_BACKGROUND_OPACITY, SETTING_TERMINAL_BACKGROUND_OPACITY_DEFAULT),
+      terminalSeeThrough: fakeDual(SETTING_KEY_TERMINAL_SEE_THROUGH, SETTING_TERMINAL_SEE_THROUGH_DEFAULT),
       quakeOrientation: fakeDual('quake_orientation', 'top'),
       quakeSizePercent: fakeDual('quake_size_percent', 65),
       quakeAnimationMs: fakeDual('quake_animation_ms', 200),

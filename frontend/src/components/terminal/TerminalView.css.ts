@@ -20,13 +20,15 @@ export const container = style({
   overflow: 'hidden',
   // Every terminal paints its configured background and opacity here while
   // xterm leaves its own canvas transparent (`allowTransparency: true` and a
-  // background with zero alpha), so text stays fully opaque:
+  // background with zero alpha), so text stays fully opaque. So does a cell in
+  // an explicit color, except the terminal's own background color; see
+  // `~/lib/terminalCellBackground`.
   // - In a floating window or Quake panel, the surface behind this container is
   //   transparent and whatever sits underneath shows through.
-  // - In a non-floating tile, `Tile`'s `.tileContent` paints the app's opaque
-  //   `--background` directly underneath, so nothing behind the tile shows
-  //   through while the blended background color matches floating and Quake
-  //   terminals over the app background.
+  // - In a non-floating tile, the desktop behind LeapMux Desktop shows through
+  //   while see-through terminals are on. Otherwise `Tile`'s `.tileContent`
+  //   paints the app's opaque `--background` directly underneath, so nothing
+  //   behind the tile shows through.
   backgroundColor: 'color-mix(in srgb, var(--terminal-background) var(--terminal-opacity), transparent)',
 })
 

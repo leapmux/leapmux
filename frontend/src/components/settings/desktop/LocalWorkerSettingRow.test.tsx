@@ -17,6 +17,7 @@ const DISTRIBUTED_CAPS: PlatformCapabilities = {
   systemPermissions: true,
   localSolo: false,
   sshInteractiveAuth: true,
+  seeThroughWindow: false,
 }
 
 const mockCaps = vi.hoisted(() => ({
@@ -29,6 +30,7 @@ const mockCaps = vi.hoisted(() => ({
     systemPermissions: true,
     localSolo: false,
     sshInteractiveAuth: true,
+    seeThroughWindow: false,
   } as PlatformCapabilities,
 }))
 

@@ -24,6 +24,7 @@ import { FONT_LOAD_MAX_RETRIES, fontLoadRetryDelayMs, fontVariantAvailable, font
 import { DEFAULT_MONO_FONT_FAMILY } from './fontStack'
 import { createLogger } from './logger'
 import { sleep } from './sleep'
+import { matchWebglCellBackground } from './terminalCellBackground'
 import { readTerminalLinkLabel } from './terminalLinkLabel'
 import { DEFAULT_TERMINAL_THEME_VALUE, DEFAULT_THEME_VALUE, parseTerminalThemeValue, parseThemeValue } from './themeStore'
 import { activateUntrustedLink } from './untrustedLinks'
@@ -786,6 +787,7 @@ export function attachWebgl(instance: TerminalInstance, onContextLoss: () => voi
   try {
     const addon = new WebglAddon()
     instance.terminal.loadAddon(addon)
+    matchWebglCellBackground(addon)
     addon.onContextLoss(() => {
       if (instance.webglAddon !== addon)
         return

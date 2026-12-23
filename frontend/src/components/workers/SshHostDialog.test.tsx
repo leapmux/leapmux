@@ -1177,6 +1177,7 @@ describe('SshHostDialog', () => {
       systemPermissions: true,
       localSolo: false,
       sshInteractiveAuth: true,
+      seeThroughWindow: false,
     })
     const statusSpy = vi.spyOn(platformBridgeModule.platformBridge, 'localWorkerStatus').mockReturnValue({
       enabled: false,
@@ -1266,6 +1267,7 @@ describe('SshHostDialog', () => {
       systemPermissions: true,
       localSolo: false,
       sshInteractiveAuth: true,
+      seeThroughWindow: false,
     })
     const statusState = { get: localStatus }
     const statusSpy = vi.spyOn(platformBridgeModule.platformBridge, 'localWorkerStatus').mockImplementation(() => statusState.get())
@@ -1770,6 +1772,7 @@ describe('SshHostDialog', () => {
       systemPermissions: true,
       localSolo: true,
       sshInteractiveAuth: true,
+      seeThroughWindow: false,
     }
 
     const LOCAL_SOLO_WORKERS = [

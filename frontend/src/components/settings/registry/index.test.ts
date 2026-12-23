@@ -1147,6 +1147,17 @@ describe('createBrowserRows visibility', () => {
       expect(visible(prefs, id), id).toBe(true)
   })
 
+  it.each([true, false])('shows terminal.seeThrough only where the window can show what is behind it: %s', (seeThroughWindow) => {
+    const web = platformBridgeModule.getCapabilities()
+    const capsSpy = vi.spyOn(platformBridgeModule, 'getCapabilities').mockReturnValue({ ...web, seeThroughWindow })
+    try {
+      expect(visible(prefsWith({}), 'terminal.seeThrough')).toBe(seeThroughWindow)
+    }
+    finally {
+      capsSpy.mockRestore()
+    }
+  })
+
   it('hides desktop.sshAuth when capabilities.sshInteractiveAuth is false even inside the desktop app', () => {
     const capsSpy = vi.spyOn(platformBridgeModule, 'getCapabilities').mockReturnValue({
       mode: 'tauri-desktop-distributed',
@@ -1157,6 +1168,7 @@ describe('createBrowserRows visibility', () => {
       systemPermissions: true,
       localSolo: false,
       sshInteractiveAuth: false,
+      seeThroughWindow: false,
     })
     try {
       const prefs = prefsWith({})
@@ -1172,6 +1184,7 @@ describe('createBrowserRows visibility', () => {
         systemPermissions: true,
         localSolo: true,
         sshInteractiveAuth: true,
+        seeThroughWindow: false,
       })
       expect(visible(prefs, 'desktop.sshAuth')).toBe(true)
     }

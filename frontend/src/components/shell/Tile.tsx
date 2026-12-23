@@ -36,8 +36,9 @@ interface TileProps {
    */
   pop?: TilePopAction | undefined
   /**
-   * Leave the tile content slot transparent so a translucent terminal tab in a
-   * floating window reveals the workspace behind it.
+   * Leave the tile content slot transparent, so a translucent terminal tab
+   * reveals what is behind the tile: the workspace behind a floating window, or
+   * the desktop behind the window of LeapMux Desktop.
    */
   transparentContent?: boolean
 }

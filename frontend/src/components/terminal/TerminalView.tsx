@@ -14,6 +14,7 @@ import { createRafResizeObserver } from '~/lib/resizeObserver'
 import { isMac } from '~/lib/shortcuts/platform'
 import { claimSoftKeyboardTransfer, hasPendingSoftKeyboardTransfer } from '~/lib/softKeyboard'
 import { applyTerminalData, bufferHasVisibleContent, createTerminalInstance, onTerminalGeometryChange, onTerminalInput, refreshTerminalFont, refreshTerminalFontMetrics, resolveTerminalTheme, resolveTerminalThemeMode, serializeXtermBuffer, shouldTerminalHandleKeyEvent } from '~/lib/terminal'
+import { matchDomCellBackground } from '~/lib/terminalCellBackground'
 import { attachTerminalIme } from '~/lib/terminalIme'
 import { themeStore } from '~/lib/themeStore'
 import { webglPool } from '~/lib/webglTerminalPool'
@@ -499,10 +500,13 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
     // Re-parent the existing element ourselves when we know the instance
     // was already opened (any layout edit that changes a tile's identity
     // in the layout tree will remount its TerminalContainer below).
-    if (instance.terminal.element && instance.terminal.element.parentElement !== ref)
+    if (instance.terminal.element && instance.terminal.element.parentElement !== ref) {
       ref.appendChild(instance.terminal.element)
-    else
+    }
+    else {
       instance.terminal.open(ref)
+      matchDomCellBackground(instance.terminal)
+    }
 
     if (fresh) {
       // Every input path is wired ONCE, on the mount that created the

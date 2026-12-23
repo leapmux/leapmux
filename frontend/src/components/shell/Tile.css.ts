@@ -46,9 +46,9 @@ export const tileContent = style({
   flex: 1,
   overflow: 'hidden',
   // Opaque app background for every non-terminal tab (including inside
-  // floating windows) and behind non-floating terminal tabs so terminal
-  // background opacity blends consistently against `--background` without
-  // revealing anything behind the tile.
+  // floating windows), and behind a non-floating terminal tab whose window
+  // cannot show what is behind it, or whose user turned see-through terminals
+  // off. The terminal background opacity then blends against `--background`.
   backgroundColor: 'var(--background)',
   // Positioning context for `tilePane` (in AppShell.css). Tile content
   // panes (agent / terminal / file) absolutely fill this container so
@@ -58,9 +58,10 @@ export const tileContent = style({
 })
 
 /**
- * Applied to `tileContent` when a floating-window tile shows a terminal tab,
- * letting the terminal container's configured background opacity reveal the
- * workspace underneath.
+ * Applied to `tileContent` when the tile shows a terminal tab and something is
+ * behind it to show: the workspace behind a floating window, or the desktop
+ * behind a see-through window (`~/lib/seeThroughWindow`). The configured
+ * background opacity of the terminal container then reveals it.
  */
 export const tileContentTransparent = style({
   backgroundColor: 'transparent',

@@ -13,6 +13,7 @@ function backendOptions(localWorkerId = ''): DesktopTunnelBackendOptions {
     workerKeysHexLength: WORKER_KEYS_HEX_LENGTH,
     tunnelsChangedEvent: TUNNELS_CHANGED,
     ephemeralPortBase: MOCK_EPHEMERAL_PORT_BASE,
+    seeThroughWindow: false,
   }
 }
 

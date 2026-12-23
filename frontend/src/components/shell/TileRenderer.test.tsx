@@ -24,6 +24,7 @@ import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { clearDraft, saveDraft } from '~/lib/editor/draftPersistence'
 import { createImperativeRef } from '~/lib/imperativeRef'
 import { getLayoutBridge, planTabClose, setLayoutBridge } from '~/lib/layout'
+import { SEE_THROUGH_ATTRIBUTE } from '~/lib/seeThroughWindow'
 import { createAgentActivityStore } from '~/stores/agentActivity.store'
 import { createAgentInputQueueStore } from '~/stores/agentInputQueue.store'
 import { createAgentSessionStore } from '~/stores/agentSession.store'
@@ -78,6 +79,12 @@ vi.mock('~/components/common/Toast', async (importOriginal) => {
   }
 })
 
+/** Whether the user has see-through terminals on, and whether the window can show them. */
+const seeThrough = vi.hoisted(() => ({
+  preference: (): boolean => true,
+  window: false,
+}))
+
 vi.mock('~/context/PreferencesContext', () => ({
   usePreferences: () => ({
     expandAgentThoughts: () => true,
@@ -98,7 +105,13 @@ vi.mock('~/context/PreferencesContext', () => ({
     setShowComposerStatusBar: () => {},
     steerOnSend: () => true,
     setSteerOnSend: () => {},
+    terminalSeeThrough: () => seeThrough.preference(),
   }),
+}))
+
+vi.mock('~/lib/seeThroughWindow', async importOriginal => ({
+  ...await importOriginal<typeof import('~/lib/seeThroughWindow')>(),
+  canSeeThroughWindow: () => seeThrough.window,
 }))
 
 /** The props of the chat view that mounted last, so a test can call what the renderer handed it. */
@@ -602,6 +615,8 @@ afterEach(() => {
   })
   setupCleanups.splice(0).forEach(dispose => dispose())
   setLayoutBridge(null)
+  seeThrough.preference = () => true
+  seeThrough.window = false
   fileViewerState.props = undefined
   artifactViewState.props = undefined
   // The composer test seeds this draft, and a draft outlives the render.
@@ -1213,6 +1228,73 @@ describe('TileRenderer browser panes', () => {
       isActiveWorkspaceArchived: () => true,
     })
     expect(await screen.findByTestId('browser-pane-stub')).toHaveAttribute('data-archived', 'true')
+  })
+})
+
+describe('TileRenderer see-through terminals', () => {
+  const contentIsTransparent = (tileId: string) => document
+    .querySelector(`[data-tile-id="${tileId}"] [data-tile-content]`)!
+    .hasAttribute('data-transparent-content')
+  const pageIsOpen = () => document.documentElement.hasAttribute(SEE_THROUGH_ATTRIBUTE)
+
+  it('shows what is behind the window through a terminal in the main area, and not through an agent', () => {
+    seeThrough.window = true
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    s.addAgent('a1', tileId)
+    s.addTerminal('t1', tileId)
+    const { unmount } = renderRenderer(s, tileId)
+    expect(contentIsTransparent(tileId)).toBe(true)
+    expect(pageIsOpen()).toBe(true)
+
+    s.selection.setActiveById(TabType.AGENT, 'a1')
+    expect(contentIsTransparent(tileId)).toBe(false)
+    expect(pageIsOpen()).toBe(false)
+
+    s.selection.setActiveById(TabType.TERMINAL, 't1')
+    expect(pageIsOpen()).toBe(true)
+    // A screen without tiles, such as a sign-in page, relies on the page background.
+    unmount()
+    expect(pageIsOpen()).toBe(false)
+  })
+
+  it('follows the setting while the terminal stays on screen', () => {
+    seeThrough.window = true
+    const [preference, setPreference] = createSignal(true)
+    seeThrough.preference = preference
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    s.addTerminal('t1', tileId)
+    renderRenderer(s, tileId)
+    expect(pageIsOpen()).toBe(true)
+
+    setPreference(false)
+    expect(contentIsTransparent(tileId)).toBe(false)
+    expect(pageIsOpen()).toBe(false)
+
+    setPreference(true)
+    expect(contentIsTransparent(tileId)).toBe(true)
+    expect(pageIsOpen()).toBe(true)
+  })
+
+  it('keeps the tile opaque when the window cannot show what is behind it', () => {
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    s.addTerminal('t1', tileId)
+    renderRenderer(s, tileId)
+    expect(contentIsTransparent(tileId)).toBe(false)
+    expect(pageIsOpen()).toBe(false)
+  })
+
+  it.each([true, false])('shows the workspace through a floating terminal, with the page closed (setting: %s)', (on) => {
+    seeThrough.window = true
+    seeThrough.preference = () => on
+    const s = createSetup()
+    const { tileId } = s.floatingWindowStore.addWindow()!
+    s.addTerminal('t1', tileId)
+    renderRenderer(s, tileId)
+    expect(contentIsTransparent(tileId)).toBe(true)
+    expect(pageIsOpen()).toBe(false)
   })
 })
 

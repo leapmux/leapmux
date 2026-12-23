@@ -1251,6 +1251,7 @@ describe('createSshConnectController', () => {
       systemPermissions: true,
       localSolo: true,
       sshInteractiveAuth: true,
+      seeThroughWindow: false,
     })
     const localWorker = create(WorkerSchema, { id: 'gw-solo', online: true, autoRegistered: true })
     const remoteWorker = create(WorkerSchema, { id: 'gw-remote', online: true, autoRegistered: false })
@@ -1325,6 +1326,7 @@ describe('createSshConnectController', () => {
         systemPermissions: false,
         localSolo: false,
         sshInteractiveAuth: false,
+        seeThroughWindow: false,
       })
       const browserHost = makeHost({ id: 'h-browser', state: SshHostState.DISCONNECTED, generation: 1n })
       mockConnectSshHost.mockImplementationOnce(async () => commitHost('gw-solo', makeHost({

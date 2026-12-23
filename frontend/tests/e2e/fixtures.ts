@@ -63,6 +63,7 @@ const ISOLATED_CONTEXT_SPECS = new Set([
   '006-passkey.spec.ts',
   '007-account-recovery.spec.ts',
   '027-tunnel-ui.spec.ts',
+  '077-see-through-terminals.spec.ts',
   '080-turn-end-sound-preferences.spec.ts',
   '161-watch-stream-continuity.spec.ts',
   '426-desktop-solo-stop-confirm.spec.ts',

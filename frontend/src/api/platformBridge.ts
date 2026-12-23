@@ -84,6 +84,8 @@ export interface PlatformCapabilities {
   systemPermissions: boolean
   localSolo: boolean
   sshInteractiveAuth: boolean
+  /** Whether the window shows what is behind it where the page paints nothing. */
+  seeThroughWindow: boolean
 }
 
 /**
@@ -810,6 +812,7 @@ function caps(mode: PlatformMode, overrides: Partial<Omit<PlatformCapabilities, 
     systemPermissions: false,
     localSolo: false,
     sshInteractiveAuth: false,
+    seeThroughWindow: false,
     ...overrides,
   }
 }

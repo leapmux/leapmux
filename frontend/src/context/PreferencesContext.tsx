@@ -40,6 +40,7 @@ import {
   SETTING_KEY_SYNTAX_THEME,
   SETTING_KEY_TERMINAL_BACKGROUND_OPACITY,
   SETTING_KEY_TERMINAL_FONT_SIZE,
+  SETTING_KEY_TERMINAL_SEE_THROUGH,
   SETTING_KEY_TERMINAL_THEME,
   SETTING_KEY_THEME,
   SETTING_KEY_TRAY_ENABLED,
@@ -66,6 +67,7 @@ import {
   SETTING_TERMINAL_FONT_SIZE_DEFAULT,
   SETTING_TERMINAL_FONT_SIZE_MAX,
   SETTING_TERMINAL_FONT_SIZE_MIN,
+  SETTING_TERMINAL_SEE_THROUGH_DEFAULT,
   SETTING_TURN_END_SOUND_VOLUME_MAX,
   SETTING_TURN_END_SOUND_VOLUME_MIN,
 } from '~/generated/contracts/user-settings'
@@ -153,6 +155,11 @@ export interface PreferencesState {
   quakeAnimationMs: () => number
   /** Resolved terminal background opacity (0.05-1). */
   terminalBackgroundOpacity: () => number
+  /**
+   * Resolved preference for showing what is behind the window through terminal
+   * tabs (desktop app only). See `~/lib/seeThroughWindow`.
+   */
+  terminalSeeThrough: () => boolean
   /** Resolved debug logging preference. */
   debugLogging: () => boolean
   /** Resolved "show a tray / menu-bar icon" preference (desktop app only). */
@@ -250,6 +257,7 @@ export interface PreferencesState {
     turnEndSoundVolume: DualPreference<number>
     terminalFontSize: DualPreference<number>
     terminalBackgroundOpacity: DualPreference<number>
+    terminalSeeThrough: DualPreference<boolean>
     quakeOrientation: DualPreference<QuakeOrientation>
     quakeSizePercent: DualPreference<number>
     quakeAnimationMs: DualPreference<number>
@@ -1232,6 +1240,12 @@ export const PreferencesProvider: ParentComponent = (props) => {
       fallback: SETTING_TERMINAL_BACKGROUND_OPACITY_DEFAULT,
       parse: numberInRange(SETTING_TERMINAL_BACKGROUND_OPACITY_MIN, SETTING_TERMINAL_BACKGROUND_OPACITY_MAX),
     }),
+    terminalSeeThrough: createDualSetting<boolean>({
+      protoKey: SETTING_KEY_TERMINAL_SEE_THROUGH,
+      browserPrefKey: 'terminalSeeThrough',
+      fallback: SETTING_TERMINAL_SEE_THROUGH_DEFAULT,
+      parse: parseBoolean,
+    }),
     debugLogging: createDualSetting<boolean>({
       protoKey: SETTING_KEY_DEBUG_LOGGING,
       browserPrefKey: 'debugLogging',
@@ -1509,6 +1523,7 @@ export const PreferencesProvider: ParentComponent = (props) => {
       quakeSizePercent: dualSettings.quakeSizePercent.resolved,
       quakeAnimationMs: dualSettings.quakeAnimationMs.resolved,
       terminalBackgroundOpacity: dualSettings.terminalBackgroundOpacity.resolved,
+      terminalSeeThrough: dualSettings.terminalSeeThrough.resolved,
       debugLogging: dualSettings.debugLogging.resolved,
       trayEnabled: dualSettings.trayEnabled.resolved,
       trayOnClose: dualSettings.trayOnClose.resolved,
