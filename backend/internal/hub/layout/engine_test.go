@@ -1638,6 +1638,40 @@ func (f *layoutFixture) beginInventory(t *testing.T) *layout.WorkerTabInventoryS
 	return snapshot
 }
 
+type nudgeRecorder struct{ workers []string }
+
+func (r *nudgeRecorder) NudgeReconcile(workerID string) { r.workers = append(r.workers, workerID) }
+
+// The user closes a tab at the Hub first and on its Worker second. When the second call
+// fails, only the nudge tells the Worker before its hourly pass, and the agent keeps
+// running until then.
+func TestEngine_AClosedTabNudgesItsWorker(t *testing.T) {
+	t.Parallel()
+	nudges := &nudgeRecorder{}
+	f := newLayoutFixtureAt(t, ":memory:", nil, layout.WithReconcileNudger(nudges))
+	_, first := f.publishReceiptTab(t, f.worker1, "first")
+	_, second := f.publishReceiptTab(t, f.worker1, "second")
+	_, elsewhere := f.publishReceiptTab(t, f.worker2, "elsewhere")
+	require.Empty(t, nudges.workers, "precondition: an open tab needs no nudge")
+
+	closeTabs := func(clientSeq uint64, tabs ...*leapmuxv1.TabIdent) *leapmuxv1.LayoutCommandResult {
+		response, err := f.engine.ExecuteCommands(t.Context(), layout.ExecuteInput{
+			Owner: f.owner, PrincipalID: f.owner.String(),
+			Commands: []*leapmuxv1.LayoutCommandEnvelope{env(clientSeq, "close-"+tabs[0].GetTabId(), &leapmuxv1.LayoutCommand{
+				Kind: &leapmuxv1.LayoutCommand_CloseTabs{CloseTabs: &leapmuxv1.CloseTabsCommand{Tabs: tabs}},
+			})},
+		})
+		require.NoError(t, err)
+		return response.GetResults()[0]
+	}
+	require.NotNil(t, closeTabs(1, first, second).GetCommitted())
+	assert.Equal(t, []string{f.worker1}, nudges.workers, "one nudge for each Worker of the closed tabs")
+
+	require.NotNil(t, closeTabs(1, first, second).GetCommitted(), "precondition: the receipt answers the repeated command")
+	require.NotNil(t, closeTabs(2, &leapmuxv1.TabIdent{TabType: elsewhere.GetTabType(), TabId: "missing"}))
+	assert.Len(t, nudges.workers, 1, "a command that closes nothing sends no nudge")
+}
+
 // The receipt of a closed tab is the only retirement proof of its Worker, and it
 // answers a repeated publication. It stays until a complete inventory states
 // that the Worker neither hosts the tab nor still closes it.

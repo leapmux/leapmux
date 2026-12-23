@@ -32,8 +32,8 @@ type AuthChecker interface {
 	CanUseWorker(ctx context.Context, tx store.Store, workerID, principalID string) (bool, error)
 }
 
-// ReconcileNudger wakes a connected Worker's orphan reconciler after an
-// artifact viewer or tab close.
+// ReconcileNudger wakes a connected Worker's orphan reconciler after a layout
+// command closed one of its tabs.
 type ReconcileNudger interface {
 	NudgeReconcile(workerID string)
 }
@@ -508,9 +508,11 @@ func (e *Engine) ExecuteCommands(ctx context.Context, input ExecuteInput) (*leap
 						},
 					}
 					batchFacts = append(batchFacts, outcome.facts...)
-					for _, p := range outcome.closedArtifactPlacements {
-						if p.GetWorkerId() != "" {
-							workerNudgeSet[p.GetWorkerId()] = struct{}{}
+					// The call that closes a tab on its Worker can fail. The Worker then
+					// learns about the close from its reconciler only.
+					for _, t := range outcome.closedTabs {
+						if t.WorkerID != "" {
+							workerNudgeSet[t.WorkerID] = struct{}{}
 						}
 					}
 					for _, t := range outcome.lostWorkerClosedTabs {

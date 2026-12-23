@@ -56,7 +56,7 @@ type Client struct {
 	OnConnectionState func(connected bool, err error)
 
 	// OnReconcileNudge is called when the Hub asks this worker to run its
-	// orphan reconciler now, because a CRDT batch tombstoned a tab this worker
+	// orphan reconciler now, because the Hub closed or moved a tab this worker
 	// hosts. The notification is unsolicited.
 	OnReconcileNudge func()
 

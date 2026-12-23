@@ -722,11 +722,11 @@ func startBackgroundLoops(p Params, svc *service.Service, reconcileNow *triggerR
 		reconciler.Trigger()
 	}
 
-	// The Hub also nudges mid-session, when a CRDT batch tombstones a tab this
-	// worker hosts. Without it the reconciler was the only route for a close
-	// whose E2EE RPC failed, or one performed CRDT-only by a peer client or
-	// `leapmux control tab close` -- and it only ran hourly, so the agent
-	// subprocess kept running (and burning tokens) until the next tick.
+	// The Hub also nudges mid-session, when a layout command or the deletion of a
+	// workspace closes a tab this worker hosts. A close whose E2EE RPC failed
+	// reaches this worker through the reconciler only, which otherwise runs
+	// hourly. The agent subprocess would keep running (and burning tokens) until
+	// the next tick.
 	p.Client.OnReconcileNudge = func() {
 		reconciler.Trigger()
 		triggerArtifactViewerProofs()
