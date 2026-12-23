@@ -1,0 +1,6 @@
+{
+  "name": "litellm",
+  "license": "MIT",
+  "url": "https://github.com/BerriAI/litellm",
+  "description": "The `generate-model-catalog` task merges the MIT-licensed model data of LiteLLM into the model catalog. LeapMux embeds the prices from it as `backend/internal/worker/usage/generated/pricing_catalog.json`."
+}

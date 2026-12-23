@@ -27,6 +27,7 @@ This guide covers building, developing, testing, and maintaining LeapMux from so
 - [Daily Workflows](#daily-workflows)
   - [Running Task Pipelines](#running-task-pipelines)
   - [Code Generation & Preparation](#code-generation--preparation)
+  - [Model Catalog](#model-catalog)
   - [Building & Cleaning](#building--cleaning)
   - [Linting](#linting)
   - [Documentation Site](#documentation-site)
@@ -341,6 +342,7 @@ task generate-proto      # Protocol Buffer code (Go and TypeScript) from proto/l
 task generate-contracts  # Go/TS/Rust constants from contracts/*.json
 task generate-sqlc       # Type-safe SQL code from backend/internal/hub/store/*/db/queries/ and backend/internal/worker/db/queries/
 task generate-spinners   # Download spinner verb JSON files from awesome-claude-spinners
+task generate-model-catalog  # Merge the model data of five projects (see Model Catalog)
 ```
 
 Task caches generator checksums and skips unchanged inputs; run `task --force generate` to force regeneration.
@@ -357,6 +359,21 @@ task prepare-desktop   # Generate proto/contracts, build frontend, prepare backe
 Build targets invoke their required preparation targets automatically, so `task build` needs no separate `task prepare`.
 
 **Git hygiene:** Never commit generated files. `generated/` outputs (proto stubs, contracts, sqlc, embedded frontend) are gitignored; keep them excluded when staging.
+
+### Model Catalog
+
+`task generate-model-catalog` merges the model data of LiteLLM, models.dev, Catwalk, genai-prices, and Portkey Models. It writes two files to `backend/internal/worker/usage/generated/`:
+
+- `model_catalog.json` holds everything that the sources know about each model of each provider: unified fields, and the original records under `sources`. [`scripts/model-catalog.schema.json`](scripts/model-catalog.schema.json) describes it. No code reads it yet.
+- `pricing_catalog.json` holds the prices only. The Worker embeds it for the cost estimates of the Usage View.
+
+The sources vote on each price. A price with more than half of the votes wins. Otherwise the first source of `tieBreakOrder` decides. Edit [`scripts/model-catalog-rules.json`](scripts/model-catalog-rules.json) in these cases:
+
+- **A price is wrong, although most sources agree.** Read the price on the page of the provider, and add it to `verifiedPrices` with the address of the page. Add `until` when the provider announces an end, such as for an introductory price. The vote decides again after that day.
+- **A source uses another name for a provider.** Add the pair to `providerAliases`. Compare the model IDs and the prices of both lists first: the same name can mean another service.
+- **An agent reports a model name that no source lists.** Add it to `aliases`. A family name, such as `opus`, belongs in `familyAliases`, which follows the newest model.
+
+The downloads stay in `~/.cache/leapmux-model-catalog`, and CI downloads them once a week. Run `task refresh-model-catalog` to download them again.
 
 ### Building & Cleaning
 

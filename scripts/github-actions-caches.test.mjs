@@ -2148,7 +2148,7 @@ if [ "$1" = timeout ]; then exit "$APT_FETCH_STATUS"; fi
     const steps = setupSteps()
     const tauri = steps.find(step => step.id === 'tauri-restore')
     const spinners = steps.find(step => step.id === 'spinners-restore')
-    const pricing = steps.find(step => step.id === 'pricing-catalog-restore')
+    const pricing = steps.find(step => step.id === 'model-catalog-restore')
     expect(tauri.with.writer).toBe('true')
     expect(tauri.with['restore-keys']).toBeUndefined()
     expect(spinners.with.writer).toBe('true')
@@ -2187,8 +2187,8 @@ if [ "$1" = timeout ]; then exit "$APT_FETCH_STATUS"; fi
         })
         expect(pricingSave, `${file}:${jobName}`).toBeDefined()
         expect(pricingSave.with).toEqual({
-          kind: 'pricing-catalog',
-          key: expression('steps.setup.outputs.pricing-catalog-cache-key'),
+          kind: 'model-catalog',
+          key: expression('steps.setup.outputs.model-catalog-cache-key'),
         })
       }
     }
@@ -2209,10 +2209,10 @@ if [ "$1" = timeout ]; then exit "$APT_FETCH_STATUS"; fi
     expect(spinners.with.kind).toBe('spinners')
     expect(spinners.with.key).toBe(expression('steps.tool-keys.outputs.spinners'))
     expect(rootActivePath('spinners', 'spinners', { RUNNER_OS: 'Linux', HOME: '/home/fixture' }, '/work')).toBe('/home/fixture/.cache/awesome-claude-spinners/spinners')
-    const pricing = setupSteps().find(step => step.id === 'pricing-catalog-restore')
-    expect(pricing.with.kind).toBe('pricing-catalog')
-    expect(pricing.with.key).toBe(expression('steps.tool-keys.outputs[\'pricing-catalog\']'))
-    expect(rootActivePath('pricing-catalog', 'sources', { RUNNER_OS: 'Linux', HOME: '/home/fixture' }, '/work')).toBe('/home/fixture/.cache/leapmux-pricing-catalog/sources')
+    const pricing = setupSteps().find(step => step.id === 'model-catalog-restore')
+    expect(pricing.with.kind).toBe('model-catalog')
+    expect(pricing.with.key).toBe(expression('steps.tool-keys.outputs[\'model-catalog\']'))
+    expect(rootActivePath('model-catalog', 'sources', { RUNNER_OS: 'Linux', HOME: '/home/fixture' }, '/work')).toBe('/home/fixture/.cache/leapmux-model-catalog/sources')
   })
 
   it('restores and saves the compiled Renovate RE2 engine around the extraction', () => {
@@ -2533,7 +2533,7 @@ describe('cache workflow execution', () => {
           'homebrew': 'homebrew-downloads',
           'tauri': 'tauri-tools',
           'spinners': 'spinners',
-          'pricing-catalog': 'pricing-catalog',
+          'model-catalog': 'model-catalog',
         },
       ],
       [

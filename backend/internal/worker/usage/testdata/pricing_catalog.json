@@ -1,6 +1,6 @@
 {
   "version": "2026-12-21",
-  "source": "litellm-snapshot",
+  "source": "test-fixture",
   "updatedAt": "2026-12-21T00:00:00Z",
   "models": {
     "claude-opus-4-6": {

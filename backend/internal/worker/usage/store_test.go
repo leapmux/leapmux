@@ -25,7 +25,7 @@ func openTestUsageStore(t *testing.T, clock quartz.Clock) (*Store, *sql.DB) {
 	t.Cleanup(func() { assert.NoError(t, sqlDB.Close()) })
 	require.NoError(t, workerdb.Migrate(t.Context(), sqlDB))
 
-	pricing, err := NewPricingResolverFromJSON(embeddedBaselinePricingCatalogJSON)
+	pricing, err := NewPricingResolverFromJSON(testPricingCatalogJSON)
 	require.NoError(t, err)
 	st, err := NewStore(sqlDB, pricing, clock)
 	require.NoError(t, err)

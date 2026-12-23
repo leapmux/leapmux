@@ -177,13 +177,13 @@ jobs:
           key: ${{ steps.setup.outputs.spinner-cache-key }}
 
       - name: Save the pricing catalog source snapshot
-        # Backend preparation ran `task generate-pricing-catalog`, so the
+        # Backend preparation ran `task generate-model-catalog`, so the
         # cached upstream pricing payload is complete.
-        if: steps.setup.outputs.pricing-catalog-save-required == 'true'
+        if: steps.setup.outputs.model-catalog-save-required == 'true'
         uses: ./.github/actions/save-cache-snapshot
         with:
-          kind: pricing-catalog
-          key: ${{ steps.setup.outputs.pricing-catalog-cache-key }}
+          kind: model-catalog
+          key: ${{ steps.setup.outputs.model-catalog-cache-key }}
 
       - name: Diagnose linuxdeploy (on failure)
         # Tauri discards linuxdeploy output on failure and reports only "failed to run linuxdeploy".
@@ -401,13 +401,13 @@ jobs:
           key: ${{ steps.setup.outputs.spinner-cache-key }}
 
       - name: Save the pricing catalog source snapshot
-        # Backend preparation ran `task generate-pricing-catalog`, so the
+        # Backend preparation ran `task generate-model-catalog`, so the
         # cached upstream pricing payload is complete.
-        if: steps.setup.outputs.pricing-catalog-save-required == 'true'
+        if: steps.setup.outputs.model-catalog-save-required == 'true'
         uses: ./.github/actions/save-cache-snapshot
         with:
-          kind: pricing-catalog
-          key: ${{ steps.setup.outputs.pricing-catalog-cache-key }}
+          kind: model-catalog
+          key: ${{ steps.setup.outputs.model-catalog-cache-key }}
 
       - name: Save the Go build outputs snapshot
         # The job completed all required validation, so the trimmed build
@@ -558,13 +558,13 @@ jobs:
           key: ${{ steps.setup.outputs.spinner-cache-key }}
 
       - name: Save the pricing catalog source snapshot
-        # Backend preparation ran `task generate-pricing-catalog`, so the
+        # Backend preparation ran `task generate-model-catalog`, so the
         # cached upstream pricing payload is complete.
-        if: steps.setup.outputs.pricing-catalog-save-required == 'true'
+        if: steps.setup.outputs.model-catalog-save-required == 'true'
         uses: ./.github/actions/save-cache-snapshot
         with:
-          kind: pricing-catalog
-          key: ${{ steps.setup.outputs.pricing-catalog-cache-key }}
+          kind: model-catalog
+          key: ${{ steps.setup.outputs.model-catalog-cache-key }}
 
       - name: Save the Go build outputs snapshot
         # The job completed all required validation, so the trimmed build

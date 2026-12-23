@@ -1,6 +1,7 @@
 package usage
 
 import (
+	_ "embed"
 	"math"
 	"testing"
 
@@ -8,6 +9,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// testPricingCatalogJSON holds fixed prices, so a change of an upstream price breaks no test.
+//
+//go:embed testdata/pricing_catalog.json
+var testPricingCatalogJSON []byte
 
 func TestDefaultPricingResolverLoadsGeneratedCatalog(t *testing.T) {
 	t.Parallel()
@@ -25,7 +31,9 @@ func TestDefaultPricingResolverLoadsGeneratedCatalog(t *testing.T) {
 		"claude-opus-4-6",
 		"claude-sonnet-4-6",
 		"gpt-5",
-		"gpt-5.4-codex",
+		// The name that Claude Code uses for its newest Opus, and the spelling of GitHub Copilot.
+		"opus",
+		"claude-opus-4.6",
 		"gemini-2.5-pro",
 		"deepseek-chat",
 	} {
@@ -43,7 +51,7 @@ func TestDefaultPricingResolverLoadsGeneratedCatalog(t *testing.T) {
 func TestPricingResolverCatalogAndNormalization(t *testing.T) {
 	t.Parallel()
 
-	resolver, err := NewPricingResolverFromJSON(embeddedBaselinePricingCatalogJSON)
+	resolver, err := NewPricingResolverFromJSON(testPricingCatalogJSON)
 	require.NoError(t, err)
 	assert.NotEmpty(t, resolver.Version())
 
@@ -92,7 +100,7 @@ func TestPricingResolverCatalogAndNormalization(t *testing.T) {
 func TestPricingResolverOverridesCyclesAndEdgeCases(t *testing.T) {
 	t.Parallel()
 
-	resolver, err := NewPricingResolverFromJSON(embeddedBaselinePricingCatalogJSON)
+	resolver, err := NewPricingResolverFromJSON(testPricingCatalogJSON)
 	require.NoError(t, err)
 
 	overrides := map[string]PriceOverride{
@@ -163,7 +171,7 @@ func TestPricingResolverOverridesCyclesAndEdgeCases(t *testing.T) {
 func TestPricingResolverRegressionOverflowAndUniformAliasHops(t *testing.T) {
 	t.Parallel()
 
-	resolver, err := NewPricingResolverFromJSON(embeddedBaselinePricingCatalogJSON)
+	resolver, err := NewPricingResolverFromJSON(testPricingCatalogJSON)
 	require.NoError(t, err)
 
 	// TRAPS-1: ValidateAliasCycle with empty/nil map must not panic and must detect self-cycles.

@@ -837,19 +837,23 @@ pre {
 <li><a href="#awesome-claude-spinners-mit">awesome-claude-spinners (MIT)</a></li>
 <li><a href="#ayu-theme-palette-mit">ayu (theme palette) (MIT)</a></li>
 <li><a href="#catppuccin-theme-palette-mit">Catppuccin (theme palette) (MIT)</a></li>
+<li><a href="#catwalk-mit">catwalk (MIT)</a></li>
 <li><a href="#dimidium-terminal-palette-zlib">Dimidium (terminal palette) (Zlib)</a></li>
 <li><a href="#everforest-theme-palette-mit">Everforest (theme palette) (MIT)</a></li>
+<li><a href="#genai-prices-mit">genai-prices (MIT)</a></li>
 <li><a href="#gruvbox-theme-palette-mit">gruvbox (theme palette) (MIT)</a></li>
 <li><a href="#hack-330-mit-and-bitstream-vera">Hack 3.3.0 (MIT AND Bitstream-Vera)</a></li>
 <li><a href="#inter-41-ofl-11">Inter 4.1 (OFL-1.1)</a></li>
 <li><a href="#iterm2-color-schemes-terminal-palettes-mit">iTerm2-Color-Schemes (terminal palettes) (MIT)</a></li>
 <li><a href="#litellm-mit">litellm (MIT)</a></li>
+<li><a href="#modelsdev-mit">models.dev (MIT)</a></li>
 <li><a href="#nord-theme-palette-mit">Nord (theme palette) (MIT)</a></li>
 <li><a href="#nord-light-for-vs-code-light-syntax-themes-mit">Nord Light for VS Code (light syntax themes) (MIT)</a></li>
 <li><a href="#noto-sans-cjk-2004-ofl-11">Noto Sans CJK 2.004 (OFL-1.1)</a></li>
 <li><a href="#oh-my-pi-brand-mark-mit">Oh My Pi brand mark (MIT)</a></li>
 <li><a href="#one-theme-palette-mit">One (theme palette) (MIT)</a></li>
 <li><a href="#pi-mono-brand-mark-mit">pi-mono brand mark (MIT)</a></li>
+<li><a href="#portkey-models-mit">Portkey Models (MIT)</a></li>
 <li><a href="#primer-theme-palette-mit">Primer (theme palette) (MIT)</a></li>
 <li><a href="#ros-pine-theme-palette-mit">Rosé Pine (theme palette) (MIT)</a></li>
 <li><a href="#simple-icons-embedded-brand-marks-cc0-10">simple-icons embedded brand marks (CC0-1.0)</a></li>
@@ -96479,6 +96483,31 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 </code></pre>
+<h3 id="catwalk-mit">catwalk (MIT)</h3>
+<p>Source: <a href="https://github.com/charmbracelet/catwalk">https://github.com/charmbracelet/catwalk</a></p>
+<p>The <code>generate-model-catalog</code> task merges the MIT-licensed model data of catwalk into the model catalog. LeapMux embeds the prices from it as <code>backend/internal/worker/usage/generated/pricing_catalog.json</code>.</p>
+<pre><code>MIT License
+
+Copyright (c) 2025 Charmbracelet, Inc
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+</code></pre>
 <h3 id="dimidium-terminal-palette-zlib">Dimidium (terminal palette) (Zlib)</h3>
 <p>Source: <a href="https://github.com/dofuuz/dimidium">https://github.com/dofuuz/dimidium</a></p>
 <p>The sixteen ANSI colours of the Default theme's terminal, in <code>frontend/src/styles/themes/default.ts</code>, are Dimidium's. Dimidium is terminal-only and ships no UI theme; the terminal's background, foreground, cursor and selection come from LeapMux's own Default palette.</p>
@@ -96506,6 +96535,31 @@ freely, subject to the following restrictions:
 <pre><code>MIT License
 
 Copyright (c) 2019 sainnhe
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+</code></pre>
+<h3 id="genai-prices-mit">genai-prices (MIT)</h3>
+<p>Source: <a href="https://github.com/pydantic/genai-prices">https://github.com/pydantic/genai-prices</a></p>
+<p>The <code>generate-model-catalog</code> task merges the MIT-licensed model data of genai-prices into the model catalog. LeapMux embeds the prices from it as <code>backend/internal/worker/usage/generated/pricing_catalog.json</code>.</p>
+<pre><code>The MIT License (MIT)
+
+Copyright (c) Pydantic Services Inc. 2025 to present
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -96731,10 +96785,35 @@ The copyright/license for each individual theme belongs to the author of that th
 </code></pre>
 <h3 id="litellm-mit">litellm (MIT)</h3>
 <p>Source: <a href="https://github.com/BerriAI/litellm">https://github.com/BerriAI/litellm</a></p>
-<p>The offline model pricing catalog at <code>backend/internal/worker/usage/generated/pricing_catalog.json</code> merges model token prices from LiteLLM's MIT-licensed <code>model_prices_and_context_window.json</code> during the <code>generate-pricing-catalog</code> task.</p>
+<p>The <code>generate-model-catalog</code> task merges the MIT-licensed model data of LiteLLM into the model catalog. LeapMux embeds the prices from it as <code>backend/internal/worker/usage/generated/pricing_catalog.json</code>.</p>
 <pre><code>MIT License
 
 Copyright (c) 2023 Berri AI
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+</code></pre>
+<h3 id="modelsdev-mit">models.dev (MIT)</h3>
+<p>Source: <a href="https://github.com/anomalyco/models.dev">https://github.com/anomalyco/models.dev</a></p>
+<p>The <code>generate-model-catalog</code> task merges the MIT-licensed model data of models.dev into the model catalog. LeapMux embeds the prices from it as <code>backend/internal/worker/usage/generated/pricing_catalog.json</code>.</p>
+<pre><code>MIT License
+
+Copyright (c) 2025 models.dev
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -96963,6 +97042,31 @@ is the official pi-mono brand mark provided by the project's author.</p>
 <pre><code>MIT License
 
 Copyright (c) 2025 Mario Zechner
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+</code></pre>
+<h3 id="portkey-models-mit">Portkey Models (MIT)</h3>
+<p>Source: <a href="https://github.com/Portkey-AI/models">https://github.com/Portkey-AI/models</a></p>
+<p>The <code>generate-model-catalog</code> task merges the MIT-licensed model data of Portkey Models into the model catalog. LeapMux embeds the prices from it as <code>backend/internal/worker/usage/generated/pricing_catalog.json</code>.</p>
+<pre><code>MIT License
+
+Copyright (c) 2025 Portkey.ai
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

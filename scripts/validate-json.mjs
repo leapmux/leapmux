@@ -19,13 +19,15 @@ export const RULES = [
   { include: 'contracts/*.json' },
   // Both language suites use these conformance fixtures.
   { include: 'testdata/*.json' },
-  // Backend packages keep their local test fixtures beside their tests.
-  { include: 'backend/**/testdata/*.json' },
-  // Curated baseline for the embedded offline model pricing catalog.
+  // The test fixture of the pricing resolver has the format of the embedded pricing catalog.
   {
-    include: 'backend/internal/worker/usage/pricing_catalog_baseline.json',
+    include: 'backend/internal/worker/usage/testdata/pricing_catalog.json',
     schema: 'backend/internal/worker/usage/pricing_catalog.schema.json',
   },
+  // Backend packages keep their local test fixtures beside their tests.
+  { include: 'backend/**/testdata/*.json' },
+  // A person edits the rules of the model catalog.
+  { include: 'scripts/model-catalog-rules.json' },
   // The published provider matrix and its feature definitions are E2E data.
   { include: 'frontend/tests/e2e/feature-matrix/*.json' },
   // Vendored Zed-format syntax themes share one schema.

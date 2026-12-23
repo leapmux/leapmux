@@ -4,6 +4,7 @@ import { dirname, join, resolve } from 'node:path'
 import process from 'node:process'
 import { expect } from 'bun:test'
 import { ALL_ICON_FILES, ICO_FILE, TRAY_ICON_FILES } from '../desktop/rust/scripts/icon-set.mjs'
+import { CATALOG_SOURCES } from './model-catalog-sources.mjs'
 
 export const root = resolve(import.meta.dirname, '..')
 export const scratch = join(root, '.tmp')
@@ -188,7 +189,7 @@ export function createTaskCacheFixtures() {
       NODE_ENV: '',
       FRONTEND_INSTALL_IGNORE_SCRIPTS: '',
       SPINNERS_CACHE_DIR: join(dir, 'spinner-cache'),
-      PRICING_CACHE_DIR: join(dir, 'pricing-cache'),
+      MODEL_CATALOG_CACHE_DIR: join(dir, 'model-catalog-cache'),
     }
     delete config.dotenv
     const outputs = {
@@ -206,8 +207,11 @@ export function createTaskCacheFixtures() {
       ],
       'fetch-spinners': ['spinner-cache/spinners/default.json'],
       'generate-spinners': ['frontend/src/spinners/default.json'],
-      'fetch-pricing-catalog': ['pricing-cache/sources/litellm_model_prices.json'],
-      'generate-pricing-catalog': ['backend/internal/worker/usage/generated/pricing_catalog.json'],
+      'fetch-model-catalog': [
+        ...CATALOG_SOURCES.map(({ file }) => file),
+        'metadata.json',
+      ].map(file => `model-catalog-cache/sources/${file}`),
+      'generate-model-catalog': ['backend/internal/worker/usage/generated/model_catalog.json', 'backend/internal/worker/usage/generated/pricing_catalog.json'],
       'generate-tips': ['frontend/src/generated/tips/tips.ts'],
       'generate-frontend-icons': [
         'frontend/public/icons/leapmux-icon.ico',
@@ -326,7 +330,9 @@ for (const path of outputs[task] ?? []) {
 `)
     // Keep the helper at the same relative location as the production task.
     mkdirSync(join(dir, 'scripts'), { recursive: true })
-    cpSync(join(root, 'scripts/task-state.mjs'), join(dir, 'scripts/task-state.mjs'))
+    // The task that fetches the model catalog asks its own script whether the cache is complete.
+    for (const script of ['task-state.mjs', 'fetch-model-catalog.mjs', 'model-catalog-sources.mjs'])
+      cpSync(join(root, 'scripts', script), join(dir, 'scripts', script))
     for (const path of [
       'proto/leapmux/v1/agent.proto',
       'proto/leapmux/v1/scope.proto',
@@ -352,7 +358,7 @@ for (const path of outputs[task] ?? []) {
       'skills/leapmux/SKILL.md',
       'backend/internal/hub/store/sqlite/db/migrations/001.sql',
       'backend/internal/worker/db/migrations/001.sql',
-      'backend/internal/worker/usage/pricing_catalog_baseline.json',
+      'scripts/model-catalog-rules.json',
     ])
       write(dir, path)
     return dir

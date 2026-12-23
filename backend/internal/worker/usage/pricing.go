@@ -18,9 +18,6 @@ import (
 //go:embed generated/pricing_catalog.json
 var embeddedPricingCatalogJSON []byte
 
-//go:embed pricing_catalog_baseline.json
-var embeddedBaselinePricingCatalogJSON []byte
-
 const (
 	tokensPerMillion = 1_000_000
 	maxAliasHopDepth = 4
@@ -72,7 +69,8 @@ type PriceOverride struct {
 	Rates        ModelRates
 }
 
-// PricingCatalog mirrors pricing_catalog_baseline.json and generated/pricing_catalog.json.
+// PricingCatalog mirrors generated/pricing_catalog.json, which
+// scripts/generate-model-catalog.mjs derives from the model catalog.
 type PricingCatalog struct {
 	Version   string                `json:"version"`
 	Source    string                `json:"source"`

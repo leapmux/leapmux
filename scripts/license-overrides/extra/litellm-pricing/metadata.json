@@ -1,6 +1,0 @@
-{
-  "name": "litellm",
-  "license": "MIT",
-  "url": "https://github.com/BerriAI/litellm",
-  "description": "The offline model pricing catalog at `backend/internal/worker/usage/generated/pricing_catalog.json` merges model token prices from LiteLLM's MIT-licensed `model_prices_and_context_window.json` during the `generate-pricing-catalog` task."
-}
