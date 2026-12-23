@@ -217,6 +217,37 @@ describe('createWorkerLifecycle', () => {
     controller.reset()
   })
 
+  it.each([
+    { name: 'opened while the Worker reconnected', lostWhileOpen: false },
+    { name: 'was open when the Worker went away', lostWhileOpen: true },
+  ])('checks again when the Worker comes back, for a menu that $name', async ({ lostWhileOpen }) => {
+    const { controller, setOnline, target } = fixture()
+    const row = controller.row('target', () => null)!
+    setOnline(lostWhileOpen)
+    row.observe(true)
+    await vi.advanceTimersByTimeAsync(0)
+    if (lostWhileOpen) {
+      expect(row.availability().restart).toBe('')
+      target.abort()
+      setOnline(false)
+      await vi.advanceTimersByTimeAsync(0)
+    }
+    expect(row.availability().restart).toBe('This Worker is offline. Check its status on the host.')
+
+    setOnline(true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(row.availability()).toEqual({ restart: '', stop: '' })
+
+    // A closed menu shows no answer, so it asks for none.
+    row.observe(false)
+    rpc.getWorkerSystemInfo.mockClear()
+    setOnline(false)
+    setOnline(true)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(rpc.getWorkerSystemInfo).not.toHaveBeenCalled()
+    controller.reset()
+  })
+
   it('skips transfer and review when SSH advertises only installed restart', async () => {
     const { controller, actions } = fixture(Kind.SSH)
     actions.splice(0, actions.length, Action.RESTART)

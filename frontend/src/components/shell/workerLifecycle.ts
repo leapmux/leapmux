@@ -14,7 +14,7 @@ import type { WorkerTrustScope } from '~/lib/workerTrustScope'
 import type { Tab } from '~/stores/tab.types'
 import { clone, create, equals } from '@bufbuild/protobuf'
 import { Code } from '@connectrpc/connect'
-import { createComputed, createRoot, createSignal } from 'solid-js'
+import { createComputed, createMemo, createRoot, createSignal, on } from 'solid-js'
 import { getCapabilities, platformBridge } from '~/api/platformBridge'
 import { workerSshHost, workerSystem } from '~/api/workerRpc'
 import { showInfoToast, showWarnToast } from '~/components/common/Toast'
@@ -334,6 +334,7 @@ export function createWorkerLifecycle(deps: Dependencies) {
   const [hint, setHint] = createSignal<{ id: string, scope: WorkerTrustScope, target?: WorkerLifecycleTarget, reason?: string, keyWorkerId?: string }>()
   const [operations, setOperations] = createSignal<ReadonlyMap<string, ReviewedSelection>>(new Map())
   let observation: AbortController | undefined
+  let stopObserving: (() => void) | undefined
   let notifications = new AbortController()
   const owned = (id: string, scope: WorkerTrustScope) => !scope.signal.aborted && !!scope.userId && deps.account() === scope
     && deps.workers().some(w => w.id === id && w.registeredBy === scope.userId)
@@ -476,13 +477,45 @@ export function createWorkerLifecycle(deps: Dependencies) {
     return lifecycleAvailability(h.target.info, !!h.target.desktop)
   }
 
+  /** What `resolve` reads about the connection of a Worker, and of its gateway for an SSH Worker. */
+  function connectionOf(id: string): string {
+    return JSON.stringify([
+      deps.online(id),
+      ...linked(id).map(({ gatewayWorkerId, host }) => [
+        deps.online(gatewayWorkerId),
+        host.status?.state,
+        String(host.status?.generation),
+      ]),
+    ])
+  }
+
+  /**
+   * Checks the actions of a Worker while its menu is open, and again on each change of
+   * the connection. A menu can open while the Worker reconnects, so the first answer can
+   * be out of date a moment later.
+   */
   function observe(id: string, visible: boolean) {
     if (!visible && hint()?.id !== id)
       return
-    observation?.abort()
-    setHint(undefined)
+    endObservation()
     if (!visible)
       return
+    stopObserving = createRoot((dispose) => {
+      const connection = createMemo(() => connectionOf(id))
+      createComputed(on(connection, () => checkAvailability(id)))
+      return dispose
+    })
+  }
+
+  function endObservation() {
+    stopObserving?.()
+    stopObserving = undefined
+    observation?.abort()
+    setHint(undefined)
+  }
+
+  function checkAvailability(id: string) {
+    observation?.abort()
     const scope = deps.account()
     const ctrl = new AbortController()
     observation = ctrl
@@ -1014,8 +1047,7 @@ export function createWorkerLifecycle(deps: Dependencies) {
   }
 
   function reset() {
-    observation?.abort()
-    setHint(undefined)
+    endObservation()
     const s = result()?.selection
     if (s)
       void abandon(s)
