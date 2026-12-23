@@ -54,8 +54,6 @@ func TestProcessWorkerMessage_RoutingFailureClosesChannelAndChunkState(t *testin
 	mu.Lock()
 	defer mu.Unlock()
 	assert.Equal(t, "channel", sent[0].GetChannelClose().GetChannelId())
-	require.ErrorContains(t, channels.ChunkTracker.Track("channel", "w2fe", leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_LAST, 32),
-		"no chunk started", "the close of the channel must remove the previous chunked message")
 }
 
 func TestProcessWorkerMessage_WorkerCloseRetiresTheBoundChannel(t *testing.T) {

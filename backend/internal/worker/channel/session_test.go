@@ -2266,8 +2266,8 @@ func TestChannelSenderSmallResponseOvertakesMultiChunk(t *testing.T) {
 	assert.Equal(t, []uint64{1, 2, 1}, order[:3], "the small response must land between the big message's chunks")
 }
 
-// Two concurrent multi-chunk sends must never overlap their MORE runs: the
-// Hub's chunk tracker admits at most one in-flight chunked sequence.
+// Two concurrent multi-chunk sends must never overlap their MORE runs: the Hub
+// cannot tell two chunked messages apart, so it counts their chunks as one message.
 func TestChannelSenderConcurrentMultiChunkNeverOverlapMORERuns(t *testing.T) {
 	t.Parallel()
 

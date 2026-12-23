@@ -11,7 +11,7 @@ package channelwire
 // a lock; the worker caps tombstones separately, reaps on the final chunk,
 // and runs single-goroutine with no registry. Read those types before changing this
 // one: the struct is shared, but the machines around it encode each receiver's own
-// trust model. (The Hub's channelmgr.chunkTracker tracks only an estimated size --
+// trust model. (The Hub's channelmgr.chunkBudget counts only an estimated size --
 // it never decrypts -- so it does not use this type.)
 type ChunkBuffer struct {
 	Parts [][]byte

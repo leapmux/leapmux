@@ -1084,19 +1084,18 @@ func TestOpenChannel_AdoptsWorkerLoweredMaxMessageSize(t *testing.T) {
 		more = leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_MORE
 		last = leapmuxv1.ChannelMessageFlags_CHANNEL_MESSAGE_FLAGS_LAST
 	)
-	const dir = "fe2w"
 	const piece = 40_000
 
 	trackAccum := func(target int, final leapmuxv1.ChannelMessageFlags) error {
 		total := 0
 		for total+piece < target {
-			if err := env.channels.ChunkTracker.Track(channelID, dir, more, chunkCiphertext(piece)); err != nil {
+			if err := env.channels.AdmitFrame(channelID, channelmgr.FrontendToWorker, more, chunkCiphertext(piece)); err != nil {
 				return err
 			}
 			total += piece
 		}
 		remain := target - total
-		return env.channels.ChunkTracker.Track(channelID, dir, final, chunkCiphertext(remain))
+		return env.channels.AdmitFrame(channelID, channelmgr.FrontendToWorker, final, chunkCiphertext(remain))
 	}
 
 	require.NoError(t, trackAccum(lowered+1, last),

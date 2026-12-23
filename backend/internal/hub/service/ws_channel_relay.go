@@ -297,7 +297,7 @@ func (h *ChannelRelayHandler) relayFrontendMessageToWorker(info channelmgr.Chann
 		"ciphertext_len", len(msg.GetCiphertext()),
 	)
 
-	if err := h.channelMgr.ChunkTracker.Track(channelID, "fe2w", msg.GetFlags(), len(msg.GetCiphertext())); err != nil {
+	if err := h.channelMgr.AdmitFrame(channelID, channelmgr.FrontendToWorker, msg.GetFlags(), len(msg.GetCiphertext())); err != nil {
 		slog.Warn("channel relay: chunk validation failed",
 			"channel_id", channelID,
 			"error", err,

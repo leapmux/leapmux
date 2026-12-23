@@ -907,6 +907,15 @@ func TestRelayFrontendMessageToWorker(t *testing.T) {
 	msg := func(channelID string) *leapmuxv1.ChannelMessage {
 		return &leapmuxv1.ChannelMessage{ChannelId: channelID, Ciphertext: []byte("ct")}
 	}
+	// The read loop relays a frame inside an operation of its channel.
+	withChannels := func(t *testing.T, workerID string, channelIDs ...string) *channelmgr.Manager {
+		t.Helper()
+		channels := channelmgr.New(0)
+		for _, channelID := range channelIDs {
+			require.True(t, channels.RegisterForWorkerConn(channelID, workerID, 0, "user", channelmgr.AuthInfo{}, nil))
+		}
+		return channels
+	}
 
 	t.Run("empty worker id is a no-op", func(t *testing.T) {
 		h := &ChannelRelayHandler{workerMgr: workermgr.New(workermgr.DenyAllReach()), channelMgr: channelmgr.New(0)}
@@ -915,7 +924,7 @@ func TestRelayFrontendMessageToWorker(t *testing.T) {
 	})
 
 	t.Run("offline worker is terminal", func(t *testing.T) {
-		h := &ChannelRelayHandler{workerMgr: workermgr.New(workermgr.DenyAllReach()), channelMgr: channelmgr.New(0)}
+		h := &ChannelRelayHandler{workerMgr: workermgr.New(workermgr.DenyAllReach()), channelMgr: withChannels(t, "gone", "ch")}
 		err := h.relayFrontendMessageToWorker(
 			channelmgr.ChannelInfo{ChannelID: "ch", WorkerID: "gone"}, msg("ch"))
 		require.ErrorIs(t, err, errTerminalChannelRelay)
@@ -932,7 +941,7 @@ func TestRelayFrontendMessageToWorker(t *testing.T) {
 			return nil
 		})
 		_, _ = wm.Register(conn)
-		h := &ChannelRelayHandler{workerMgr: wm, channelMgr: channelmgr.New(0)}
+		h := &ChannelRelayHandler{workerMgr: wm, channelMgr: withChannels(t, "w1", "ch", "other")}
 		err := h.relayFrontendMessageToWorker(
 			channelmgr.ChannelInfo{ChannelID: "ch", WorkerID: "w1"}, msg("ch"))
 		require.NoError(t, err)
@@ -961,7 +970,7 @@ func TestRelayFrontendMessageToWorker(t *testing.T) {
 		})
 		t.Cleanup(conn.Fence)
 		_, _ = wm.Register(conn)
-		h := &ChannelRelayHandler{workerMgr: wm, channelMgr: channelmgr.New(0)}
+		h := &ChannelRelayHandler{workerMgr: wm, channelMgr: withChannels(t, "w1", "ch", "other")}
 
 		var err error
 		for i := uint64(1); err == nil && i < 2000; i++ {
