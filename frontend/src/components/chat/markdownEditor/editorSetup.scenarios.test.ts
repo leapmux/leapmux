@@ -41,6 +41,16 @@ describe('composer: a loaded text', () => {
     expect(composer.draft()).toBe(markdown)
   })
 
+  it.each([
+    '3~5분, 약 10~15분 걸린다',
+    '-v ~/a:~/b',
+    '~word~ x',
+  ])('takes a single tilde for a character in %s', async (text) => {
+    const composer = await makeComposer(text)
+    expect(composer.outline()).toBe(`p(${text})`)
+    expect(composer.sent()).toBe(text)
+  })
+
   it('keeps the signs of an italic text beside a letter', async () => {
     const composer = await makeComposer('*강조(x)*는 _강조_ 다')
     expect(composer.outline()).toBe('p(i(강조(x))는 i(강조) 다)')

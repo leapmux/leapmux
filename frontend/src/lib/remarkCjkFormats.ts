@@ -5,6 +5,15 @@ import { cjkFriendlyAttention } from 'mdast-util-to-markdown-cjk-friendly/phrasi
 import { cjkFriendlyExtension } from 'micromark-extension-cjk-friendly'
 import { gfmStrikethroughCjkFriendly } from 'micromark-extension-cjk-friendly-gfm-strikethrough'
 
+/**
+ * Only `~~` strikes a text through. GFM also lets a single `~` do it, but people write that
+ * one for a range and for a home directory: `3~5분, 약 10~15분` and `-v ~/a:~/b`.
+ *
+ * Give it to `remarkGfm` too. Where the rule below declines a `~`, the parser asks the one
+ * of `remarkGfm`.
+ */
+export const STRIKETHROUGH_OPTIONS = { singleTilde: false } as const
+
 /** Writes nothing. Each handler of the library first turns the rules on, and it has no call for that alone. */
 const turnRulesOn = cjkFriendlyAttention(Object.assign((() => '') as Handle, {
   attention: defaultHandlers.strong.attention,
@@ -26,7 +35,7 @@ const turnRulesOn = cjkFriendlyAttention(Object.assign((() => '') as Handle, {
 export function remarkCjkFormats(this: Processor): void {
   const data = this.data()
   const parsers = data.micromarkExtensions ??= []
-  parsers.push(cjkFriendlyExtension(), gfmStrikethroughCjkFriendly())
+  parsers.push(cjkFriendlyExtension(), gfmStrikethroughCjkFriendly(STRIKETHROUGH_OPTIONS))
   const serializers = data.toMarkdownExtensions ??= []
   const writeRoot = findRootHandler(serializers) ?? defaultHandlers.root
   serializers.push({

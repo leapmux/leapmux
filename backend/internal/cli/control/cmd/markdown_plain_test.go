@@ -35,6 +35,10 @@ func TestMarkdownPlainText(t *testing.T) {
 	for name, tc := range map[string]struct{ markdown, want string }{
 		"empty":                         {"", ""},
 		"styles":                        {"Use **bold**, *italic*, ~~gone~~ and `code`.", "Use bold, italic, gone and code."},
+		"single tildes":                 {"3~5분, 약 10~15분 in ~/a:~/b and ~word~, not ~~gone~~", "3~5분, 약 10~15분 in ~/a:~/b and ~word~, not gone"},
+		"two tildes, then one":          {"~~a~ b", "~~a~ b"},
+		"one tilde, then two":           {"~a~~ b", "~a~~ b"},
+		"three tildes":                  {"a ~~~b~~~", "a ~~~b~~~"},
 		"escapes and entities":          {`a &amp; b \&amp; c &#x41; \\ \*`, `a & b &amp; c A \ *`},
 		"soft and hard line breaks":     {"one\ntwo\\\nthree  \nfour", "one\ntwo\nthree\nfour"},
 		"a heading and a rule":          {"# Title\n\nText\n\n---\n\nMore", "Title\n\nText\n\n----\n\nMore"},

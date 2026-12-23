@@ -1615,6 +1615,13 @@ describe('formats beside a letter of a script without spaces in both processors'
     }
   })
 
+  it('strikes a text through only between double tildes', async () => {
+    for (const [name, render] of await processors()) {
+      const html = render('3~5분, 약 10~15분 걸린다 ~~취소~~')
+      expect(html, name).toContain('3~5분, 약 10~15분 걸린다 <del>취소</del>')
+    }
+  })
+
   it('writes the letter as it is in the preview of a table', () => {
     const { document } = renderPlainOrSource('> | a |\n> | - |\n> | **굵게(bold)**은 ~~취소(x)~~는 |', { artifactBlocks: true })
     if (document.kind !== 'rich')

@@ -59,6 +59,25 @@ test.describe('Composer sending', () => {
     await expect(answer).not.toContainText('**')
   })
 
+  test('shows single tildes in the message and in the answer', async ({ page, authenticatedWorkspace, modelScript }) => {
+    void authenticatedWorkspace
+    await focusComposer(page)
+    const line = 'mount ~/a:~/b, 3~5분, 약 10~15분'
+    await page.keyboard.type(modelScript.prompt('Read this:'))
+    await page.keyboard.press('Enter')
+    await page.keyboard.type(line)
+    const step = await modelScript.queue({ text: 'It takes 20~30분, 약 40~50분, not ~~60분~~.' })
+    await page.keyboard.press(`${PLATFORM_MOD}+Enter`)
+    const { body } = await modelScript.requestAt(step)
+    expect(JSON.stringify(body)).toContain(inJson(line))
+
+    const message = userBubbles(page).filter({ hasText: 'Read this:' })
+    await expect(message).toContainText(line)
+    const answer = assistantBubbles(page).filter({ hasText: 'It takes' })
+    await expect(answer).toContainText('20~30분, 약 40~50분, not 60분.')
+    await expect(answer.locator('del')).toHaveText('60분')
+  })
+
   test('sends lists, line breaks, and code blocks in the typed form', async ({ page, authenticatedWorkspace, modelScript }) => {
     void authenticatedWorkspace
     await focusComposer(page)

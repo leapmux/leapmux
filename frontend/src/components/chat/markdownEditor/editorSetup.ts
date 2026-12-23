@@ -18,7 +18,7 @@ import {
   insertHrInputRule as milkdownInsertHrInputRule,
   strongInputRule as milkdownStrongInputRule,
 } from '@milkdown/preset-commonmark'
-import { gfm, strikethroughInputRule as milkdownStrikethroughInputRule } from '@milkdown/preset-gfm'
+import { gfm, strikethroughInputRule as milkdownStrikethroughInputRule, remarkGFMPlugin } from '@milkdown/preset-gfm'
 import { Plugin, PluginKey } from '@milkdown/prose/state'
 import { $prose, $remark } from '@milkdown/utils'
 import { trailingDebounce } from '~/lib/debounce'
@@ -50,7 +50,7 @@ import {
 import { createLinkClickPlugin, createLinkShortcutPlugin } from '~/lib/editor/linkPlugin'
 import { readAsTypedPlugin } from '~/lib/editor/readAsTyped'
 import { tokenizeUncached } from '~/lib/highlightWorkerClient'
-import { remarkCjkFormats } from '~/lib/remarkCjkFormats'
+import { remarkCjkFormats, STRIKETHROUGH_OPTIONS } from '~/lib/remarkCjkFormats'
 import { readDraftFromEditor } from './draftManagement'
 
 /**
@@ -276,6 +276,7 @@ export function buildEditor(opts: EditorSetupOptions): Promise<Editor> {
       ctx.set(rootCtx, opts.editorRoot)
       ctx.set(defaultValueCtx, opts.initialContent)
       makeInlineCodeInclusive(ctx)
+      ctx.set(remarkGFMPlugin.options.key, STRIKETHROUGH_OPTIONS)
       ctx.update(remarkStringifyOptionsCtx, options => ({
         ...options,
         // A list keeps the marker that the user typed. This one is for a list that

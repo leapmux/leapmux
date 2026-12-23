@@ -65,10 +65,24 @@ describe('createMarkdownParser', () => {
     ['가 ** 나 ** 다', '가 ** 나 ** 다'],
     ['snake_case_이름_x', 'snake_case_이름_x'],
     ['cp ~/가(1) ~/나', 'cp ~/가(1) ~/나'],
+    ['~~gone~~ b', 's(gone) b'],
     // An escape and code.
     ['\\*\\*굵게(bold)\\*\\*은', '**굵게(bold)**은'],
     ['`**굵게(bold)**은`', '**굵게(bold)**은'],
   ])('reads other text as standard Markdown does: %s', (markdown, outline) => {
     expect(read(markdown)).toBe(outline)
+  })
+
+  it.each([
+    '3~5분, 약 10~15분 걸린다',
+    '10~20명이고 30~40명',
+    'takes ~5 to ~6 minutes',
+    '-v ~/a:~/b',
+    '~word~ b',
+    '~강조(x)~는',
+    '~~a~ b',
+    '~a~~ b',
+  ])('takes a single tilde for a character: %s', (markdown) => {
+    expect(read(markdown)).toBe(markdown)
   })
 })

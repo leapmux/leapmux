@@ -1,7 +1,7 @@
 import remarkGfm from 'remark-gfm'
 import remarkParse from 'remark-parse'
 import { unified } from 'unified'
-import { remarkCjkFormats } from './remarkCjkFormats'
+import { remarkCjkFormats, STRIKETHROUGH_OPTIONS } from './remarkCjkFormats'
 
 /**
  * The Markdown parser that the render pipeline and every other reader of Markdown share.
@@ -12,6 +12,6 @@ import { remarkCjkFormats } from './remarkCjkFormats'
 export function createMarkdownParser() {
   return unified()
     .use(remarkParse)
-    .use(remarkGfm)
+    .use(remarkGfm, STRIKETHROUGH_OPTIONS)
     .use(remarkCjkFormats)
 }

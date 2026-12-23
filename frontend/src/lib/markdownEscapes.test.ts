@@ -105,6 +105,7 @@ describe('dropNeedlessEscapes', () => {
   it.each([
     ['arr\\[0] and Vec\\<T>', 'arr[0] and Vec<T>'],
     ['cp \\~/a \\~/b', 'cp ~/a ~/b'],
+    ['\\~a~ and 3\\~5, 10\\~15', '~a~ and 3~5, 10~15'],
     ['src/\\*\\*/\\*.ts', 'src/**/*.ts'],
     ['a \\* b', 'a * b'],
     ['http\\://a.b/c', 'http://a.b/c'],
@@ -115,7 +116,7 @@ describe('dropNeedlessEscapes', () => {
   it.each([
     ['literal stars', '\\*literal stars*'],
     ['a literal underscore pair', '\\_a_'],
-    ['a literal strikethrough', '\\~a~'],
+    ['a literal strikethrough', '\\~~a~~'],
     ['an image', '\\![a](b)'],
     ['a backslash', 'a\\\\(b'],
   ])('keeps the escape of %s, because nobody typed it', (_name, markdown) => {

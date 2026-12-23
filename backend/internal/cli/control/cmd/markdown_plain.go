@@ -12,8 +12,10 @@ import (
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
 	extensionast "github.com/yuin/goldmark/extension/ast"
+	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/renderer/html"
 	"github.com/yuin/goldmark/text"
+	"github.com/yuin/goldmark/util"
 )
 
 // markdownMIMEType is the media type that the JSON form states for a field
@@ -21,8 +23,30 @@ import (
 const markdownMIMEType = "text/markdown"
 
 // markdownParser reads Markdown as the browser does: CommonMark, with the
-// tables and the strikethrough of GFM.
-var markdownParser = goldmark.New(goldmark.WithExtensions(extension.Table, extension.Strikethrough)).Parser()
+// tables of GFM and the strikethrough of doubleTildeParser. One rule differs:
+// the browser also closes `**` between a sign and a Chinese, Japanese, or
+// Korean letter, and this parser leaves those asterisks in the text.
+var markdownParser = goldmark.New(
+	goldmark.WithExtensions(extension.Table),
+	goldmark.WithParserOptions(parser.WithInlineParsers(
+		// The priority that extension.Strikethrough has.
+		util.Prioritized(doubleTildeParser{extension.NewStrikethroughParser()}, 500),
+	)),
+).Parser()
+
+// doubleTildeParser strikes a text through only between "~~". GFM also lets a
+// single "~" do it, and the plain text then loses the character: "3~5, 10~15"
+// becomes "35, 1015", and "~/a:~/b" becomes "/a:/b".
+type doubleTildeParser struct {
+	parser.InlineParser
+}
+
+func (p doubleTildeParser) Parse(parent ast.Node, block text.Reader, pc parser.Context) ast.Node {
+	if line, _ := block.PeekLine(); !bytes.HasPrefix(line, []byte("~~")) {
+		return nil
+	}
+	return p.InlineParser.Parse(parent, block, pc)
+}
 
 // markdownPlainText renders Markdown as plain text for a terminal:
 //

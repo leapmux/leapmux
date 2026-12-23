@@ -159,24 +159,23 @@ function problemWith(composer: TestComposer, text: string): string | undefined {
   return lost && `the chat loses ${lost} in ${sent}`
 }
 
+/** `texts` in groups of 500, so that each test stays far from the time limit on a busy machine. */
+function inGroups(name: string, texts: string[]): [name: string, texts: string[]][] {
+  const size = 500
+  return Array.from({
+    length: Math.ceil(texts.length / size),
+  }, (_, index) => [
+    `${name}, group ${index + 1}`,
+    texts.slice(index * size, (index + 1) * size),
+  ])
+}
+
 describe('overlapping pairs in the composer', () => {
   it.each([
-    [
-      'every sequence of up to three parts',
-      sequences(3),
-    ],
-    [
-      'a sample of the sequences of five parts',
-      sampledSequences(2500, 5),
-    ],
-    [
-      'a sample of the sequences of eight parts',
-      sampledSequences(2500, 8),
-    ],
-    [
-      'a sample of the sequences of six Korean parts',
-      sampledSequences(2500, 6, KOREAN_PARTS),
-    ],
+    ...inGroups('every sequence of up to three parts', sequences(3)),
+    ...inGroups('a sample of the sequences of five parts', sampledSequences(2500, 5)),
+    ...inGroups('a sample of the sequences of eight parts', sampledSequences(2500, 8)),
+    ...inGroups('a sample of the sequences of six Korean parts', sampledSequences(2500, 6, KOREAN_PARTS)),
   ])('agrees with Markdown for %s', async (_name, texts) => {
     const composer = await makeComposer()
     const problems = texts.filter(text => !UNDECIDABLE.test(text)).flatMap((text) => {
