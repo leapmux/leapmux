@@ -19,6 +19,7 @@ const SOLO_CAPS: PlatformCapabilities = {
   systemPermissions: true,
   localSolo: true,
   sshInteractiveAuth: true,
+  seeThroughWindow: false,
 }
 
 const mockCaps = vi.hoisted(() => ({
@@ -31,6 +32,7 @@ const mockCaps = vi.hoisted(() => ({
     systemPermissions: true,
     localSolo: true,
     sshInteractiveAuth: true,
+    seeThroughWindow: false,
   } as PlatformCapabilities,
 }))
 
@@ -100,6 +102,7 @@ describe('SshAuthSettingRow', () => {
       ...SOLO_CAPS,
       mode: 'web',
       sshInteractiveAuth: false,
+      seeThroughWindow: false,
       localSolo: false,
     }
     const { container } = render(() => <SshAuthSettingRow />)

@@ -48,8 +48,7 @@ func TestScreenReplayCanResumeSeveralResizesAtOneByteOffset(t *testing.T) {
 	buffer.WriteAndDeliver(owner, []byte("d"), func(output Output) {
 		assert.Equal(t, "d", string(output.Data))
 		assert.Equal(t, int64(4), output.EndOffset)
-		assert.Equal(t, initial.Timeline.Base.Epoch, output.ScreenEpoch)
-		assert.Equal(t, uint64(3), output.GeometryRevision)
+		assert.Equal(t, observed[1], output.Geometry)
 	})
 }
 

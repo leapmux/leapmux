@@ -1963,6 +1963,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
       systemPermissions: true,
       localSolo: false,
       sshInteractiveAuth: true,
+      seeThroughWindow: false,
     })
     const [status, setStatus] = createSignal<ReturnType<typeof platformBridge.localWorkerStatus>>({
       enabled: true,
@@ -2105,6 +2106,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
       systemPermissions: true,
       localSolo: true,
       sshInteractiveAuth: true,
+      seeThroughWindow: false,
     })
 
     try {
@@ -2161,6 +2163,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
         systemPermissions: false,
         localSolo: false,
         sshInteractiveAuth: false,
+        seeThroughWindow: false,
       })
       render(() => (
         <TunnelProvider store={tunnelStore}>
@@ -2200,6 +2203,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
         systemPermissions: false,
         localSolo: false,
         sshInteractiveAuth: false,
+        seeThroughWindow: false,
       }))
     }
   })
@@ -2216,6 +2220,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
       systemPermissions: true,
       localSolo: true,
       sshInteractiveAuth: true,
+      seeThroughWindow: false,
     })
 
     const localGateway = create(WorkerSchema, { id: 'gw-local', online: true, autoRegistered: true })
@@ -2298,6 +2303,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
         systemPermissions: false,
         localSolo: false,
         sshInteractiveAuth: false,
+        seeThroughWindow: false,
       }))
     }
   })

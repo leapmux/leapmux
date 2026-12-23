@@ -149,6 +149,7 @@ async function addSoloDesktopMockInitScript(page: Page, initialBusyWork: LocalBu
               systemPermissions: true,
               localSolo: true,
               sshInteractiveAuth: true,
+              seeThroughWindow: false,
             },
           })
         case 'get_ssh_auth_settings':
@@ -650,6 +651,7 @@ async function addDistributedDesktopMockInitScript(
               systemPermissions: true,
               localSolo: false,
               sshInteractiveAuth: true,
+              seeThroughWindow: false,
             },
           })
         case 'get_ssh_auth_settings':

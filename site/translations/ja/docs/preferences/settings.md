@@ -4,7 +4,7 @@ description: "LeapMuxのPreferencesダイアログにあるすべての設定に
 type: docs
 weight: 1
 llms_full: false
-source_blob: 8d8dc86280a8fc5692f3d0acdbe23289fb7d603a
+source_blob: 116c611f8d908b02721aa6221509fb2ef260d6f4
 ---
 
 LeapMuxの個人用の設定は、すべて**Preferences**ダイアログにあります。このページでは、設定を変更する方法を説明し、続いて、各設定とそのデフォルト値を示します。
@@ -114,10 +114,13 @@ LeapMuxは、一覧のフォントのうち、デバイスにある最初のフ�
 | --- | --- | --- | --- |
 | **Terminal font size** | アカウント | 14 px | すべてのターミナルの文字サイズを、6～100 pxの範囲で設定します。 |
 | **Terminal background opacity** | アカウント | 0.9 | 背景の不透明度を、0.05～1の範囲で設定します。文字は不透明のままです。 |
+| **See-through terminals** | アカウント | オン | LeapMuxの背後にあるウィンドウと壁紙が、ターミナルのタブに透けて見えるようにします。LeapMux Desktop専用です。 |
 | **Quake terminal position** | アカウント | **Top** | Quakeターミナルをどの端から開くかを設定します。 |
 | **Quake terminal size** | アカウント | 65% | Quakeターミナルが中央の領域を覆う割合を、20%～100%の範囲で設定します。 |
 | **Quake terminal animation** | アカウント | 200 ms | 開閉にかかる時間を、0～2000 msの範囲で設定します。 |
 | **Terminal renderer** | このデバイス | **Auto** | アプリがターミナルの文字を描画する方法を選択します。GPUを使用する方法（**WebGL**）と、ページのテキストとして描画する方法（**DOM**）があります。 |
+
+**See-through terminals**がオンの場合、ターミナルのタブの背後がどの程度透けて見えるかは、**Terminal background opacity**で決まります。値を下げるほど背後がよく見え、1にすると背景が不透明になります。ステータスラインや差分の背景色など、プログラムが文字に付けた背景色は、不透明のままです。Webブラウザーはウィンドウの背後にあるものを表示できないため、この設定はLeapMux Desktopだけに表示されます。Linuxでは、Waylandを使用している場合に表示されます。X11では、LeapMux Desktopの起動時にコンポジターが動作している場合に限り表示されます。コンポジターは、複数のウィンドウを1つの画面に合成するプログラムです。
 
 [Quakeターミナル](/docs/workspace/terminals/)は、``⌃` `` / ``Ctrl+` ``で、どのタブの上でも開閉できるシェルです。システムで視覚効果を減らすように設定している場合は、アニメーションなしで開きます。
 

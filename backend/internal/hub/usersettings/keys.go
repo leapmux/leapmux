@@ -642,6 +642,18 @@ var (
 			}},
 		})
 
+	// Only LeapMux Desktop shows a control for this key, because a web page
+	// cannot show what is behind the browser window. It is an account key and
+	// not a device one, so a user who dislikes the effect turns it off once.
+	KeyTerminalSeeThrough = settings.NewKey[bool](contracts.SettingKeyTerminalSeeThrough).
+				WithDefault(contracts.SettingTerminalSeeThroughDefault).
+				WithUI(settings.UIMeta{
+			Category: "terminal",
+			Title:    "See-through terminals",
+			Summary:  "show what is behind the LeapMux window through the background of terminal tabs",
+			Fields:   []settings.Field{{Name: "", Kind: settings.FieldBool}},
+		})
+
 	// --- Quake terminal ---
 	//
 	// The quake panel is the shell that slides over the centre area for one
@@ -845,6 +857,7 @@ func descriptors() []settings.Descriptor {
 		KeyTurnEndSoundVolume,
 		KeyTerminalFontSize,
 		KeyTerminalBackgroundOpacity,
+		KeyTerminalSeeThrough,
 		KeyQuakeOrientation,
 		KeyQuakeSizePercent,
 		KeyQuakeAnimationMs,

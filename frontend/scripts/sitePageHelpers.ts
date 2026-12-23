@@ -384,9 +384,23 @@ export async function openQuakeTerminal(page: Page): Promise<Locator> {
  * The prompt of a demo shell: the repository, a label in parentheses, and an arrow. A new shell
  * shows the prompt of the developer who runs the generator, with the user name and the host name
  * of that machine, so every picture of a shell sets this prompt first.
+ *
+ * `%{…%}` tells zsh that a color code takes no space. Without it, zsh counts a prompt that is twice
+ * as wide. In a narrow tile it then takes the prompt for two lines, and each redraw erases a line of
+ * the output above it.
  */
-export function demoPromptCommand(label: string): string {
-  return `export PS1=$'\\e[36mpayments-api\\e[0m \\e[35m(${label})\\e[0m \\e[32m❯\\e[0m '`
+export function demoPromptCommand(label?: string): string {
+  const colored = (code: number, text: string) => `%{\\e[${code}m%}${text}%{\\e[0m%}`
+  const parts = [
+    colored(36, 'payments-api'),
+    ...(label
+      ? [
+          colored(35, `(${label})`),
+        ]
+      : []),
+    colored(32, '❯'),
+  ]
+  return `export PS1=$'${parts.join(' ')} '`
 }
 
 /**

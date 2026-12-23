@@ -52,6 +52,7 @@ mod desktop_log;
 mod login_item;
 mod quit_guard;
 mod relay_queue;
+mod see_through;
 mod session_lock;
 mod shutdown;
 mod ssh_auth;
@@ -376,6 +377,7 @@ struct PlatformCapabilities {
     system_permissions: bool,
     local_solo: bool,
     ssh_interactive_auth: bool,
+    see_through_window: bool,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -1314,6 +1316,10 @@ fn busy_work_from_response(response: Result<proto::Response, String>) -> quit_gu
 // No transport field on `PlatformCapabilities`: every desktop mode reaches
 // the Hub through the shell's proxy, so the webview derives the transport
 // from the platform it runs on instead of reading a reported value.
+/// The capabilities that follow from the mode and the connection.
+///
+/// `see_through_window` is a fact of the window, so `get_runtime_state` asks the
+/// window for it.
 fn capabilities_for(state: &ShellState) -> PlatformCapabilities {
     match state.shell_mode {
         ShellMode::Solo | ShellMode::Launcher => PlatformCapabilities {
@@ -1325,6 +1331,7 @@ fn capabilities_for(state: &ShellState) -> PlatformCapabilities {
             system_permissions: true,
             local_solo: true,
             ssh_interactive_auth: state.shell_mode == ShellMode::Solo,
+            see_through_window: false,
         },
         ShellMode::Distributed => PlatformCapabilities {
             mode: PlatformMode::TauriDesktopDistributed,
@@ -1335,6 +1342,7 @@ fn capabilities_for(state: &ShellState) -> PlatformCapabilities {
             system_permissions: true,
             local_solo: false,
             ssh_interactive_auth: state.connected,
+            see_through_window: false,
         },
     }
 }
@@ -1424,8 +1432,13 @@ fn sidecar_binary_name() -> String {
 // --- Tauri commands ---
 
 #[tauri::command]
-fn get_runtime_state(shell: State<'_, Arc<DesktopShell>>) -> RuntimeState {
-    shell.runtime_state()
+fn get_runtime_state(
+    window: tauri::WebviewWindow,
+    shell: State<'_, Arc<DesktopShell>>,
+) -> RuntimeState {
+    let mut state = shell.runtime_state();
+    state.capabilities.see_through_window = see_through::supported(&window);
+    state
 }
 
 #[tauri::command]
@@ -4814,6 +4827,7 @@ mod tests {
         assert_eq!(val["localWorkerId"], json!("wrk-local-1"));
         assert_eq!(val["capabilities"]["localWorker"], json!(true));
         assert_eq!(val["capabilities"]["sshInteractiveAuth"], json!(true));
+        assert_eq!(val["capabilities"]["seeThroughWindow"], json!(false));
     }
 
     #[test]

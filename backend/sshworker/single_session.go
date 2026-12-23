@@ -215,8 +215,14 @@ _deadline=""
 _transfer=""
 stop_child() {
   if [ -n "$1" ]; then
-    # SIGTERM can report success while a child blocked opening a FIFO or
-    # reading a pipe keeps running, and wait then stalls the session.
+    # SIGTERM can report success while a child blocked in read or a FIFO open
+    # keeps running, and wait then stalls until the session deadline.
+    # Stop direct descendants first so a deadline timer is not left behind.
+    ps -A -o pid= -o ppid= 2>/dev/null | while read -r _pid _ppid; do
+      if [ "$_ppid" = "$1" ]; then
+        kill -KILL "$_pid" 2>/dev/null || :
+      fi
+    done
     kill -KILL "$1" 2>/dev/null || :
     # bash 3.2 can hang in wait after the child is already gone. Reap only
     # while the PID still exists, including as a zombie.
@@ -257,7 +263,7 @@ file_identity() {
 }
 watch_input() {
   # The gateway waits for our reply. EOF or any input before then cancels.
-  # A stop signal ends the watcher so join_input_watcher can reap it.
+  # A stop signal exits the watcher. EOF or unexpected input cancels the session.
   (
     trap 'exit 0' HUP INT TERM
     IFS= read -r _unexpected <&3 || :

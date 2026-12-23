@@ -146,6 +146,17 @@
     ]
   },
   {
+    "key": "terminal_see_through",
+    "category": "terminal",
+    "title": "See-through terminals",
+    "fields": [
+      {
+        "name": "",
+        "kind": "bool"
+      }
+    ]
+  },
+  {
     "key": "quake_orientation",
     "category": "terminal",
     "title": "Quake terminal position",

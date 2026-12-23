@@ -1,11 +1,15 @@
-//! Tests that pin that the shell -- not Tauri -- creates the `main` window.
+//! Tests that pin what `tauri.conf.json` says about the `main` window: the shell
+//! -- not Tauri -- creates it, and it is transparent.
 //!
 //! `tauri.conf.json` sets `"create": false` on it, so `setup` builds it with
 //! `WebviewWindowBuilder::from_config`, which is where `on_new_window` is
 //! refused. A Tauri-created window would skip that refusal, and nothing at
 //! compile time would notice.
 
-use tauri::utils::{acl::capability::Capability, config::Config};
+use tauri::utils::{
+    acl::capability::Capability,
+    config::{Config, WindowConfig},
+};
 
 const BASE_CONFIG: &str = include_str!("../tauri.conf.json");
 
@@ -21,23 +25,34 @@ const PLATFORM_CONFIGS: [(&str, &str); 2] = [
     ),
 ];
 
-#[test]
-fn the_main_window_sets_create_false() {
+fn main_window_config() -> WindowConfig {
     let config: Config =
         serde_json::from_str(BASE_CONFIG).expect("tauri.conf.json must parse as a Tauri config");
-    let window = config
+    config
         .app
         .windows
-        .iter()
+        .into_iter()
         .find(|window| window.label == crate::MAIN_WINDOW_LABEL)
         .unwrap_or_else(|| {
             panic!(
                 "tauri.conf.json must declare the {} window",
                 crate::MAIN_WINDOW_LABEL
             )
-        });
+        })
+}
+
+// A window takes its transparency when the operating system creates it, so no
+// later call can repair a lost `transparent`. See-through terminals would then
+// show the color of an empty window.
+#[test]
+fn the_main_window_is_transparent() {
+    assert!(main_window_config().transparent);
+}
+
+#[test]
+fn the_main_window_sets_create_false() {
     assert!(
-        !window.create,
+        !main_window_config().create,
         "the main window must set \"create\": false: setup builds it through \
          WebviewWindowBuilder::from_config, where new windows are refused. A \
          window Tauri creates from the config skips that refusal."

@@ -27,6 +27,7 @@ const LOCAL_CAPS: platformBridgeModule.PlatformCapabilities = {
   systemPermissions: true,
   localSolo: true,
   sshInteractiveAuth: true,
+  seeThroughWindow: false,
 }
 
 function makeDiagnostics(overrides: Partial<SshAuthDiagnostics> = {}): platformBridgeModule.SshAuthSettingsState {

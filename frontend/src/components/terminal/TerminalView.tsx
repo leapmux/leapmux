@@ -1,6 +1,7 @@
 import type { ITheme } from '@xterm/xterm'
 import type { Component } from 'solid-js'
 import type { TerminalInstance } from '~/lib/terminal'
+import type { SentSize } from '~/lib/terminalResizer'
 import type { TerminalTab } from '~/stores/tab.types'
 import { createEffect, createMemo, For, Match, on, onCleanup, onMount, Show, Switch } from 'solid-js'
 import { StartupErrorBody, StartupSpinner } from '~/components/common/StartupPanel'
@@ -13,7 +14,8 @@ import { createLogger } from '~/lib/logger'
 import { createRafResizeObserver } from '~/lib/resizeObserver'
 import { isMac } from '~/lib/shortcuts/platform'
 import { claimSoftKeyboardTransfer, hasPendingSoftKeyboardTransfer } from '~/lib/softKeyboard'
-import { applyTerminalData, bufferHasVisibleContent, createTerminalInstance, onTerminalGeometryChange, refreshTerminalFont, refreshTerminalFontMetrics, resolveTerminalTheme, resolveTerminalThemeMode, serializeXtermBuffer, shouldTerminalHandleKeyEvent } from '~/lib/terminal'
+import { applyTerminalData, bufferHasVisibleContent, createTerminalInstance, onTerminalGeometryChange, onTerminalInput, refreshTerminalFont, refreshTerminalFontMetrics, resolveTerminalTheme, resolveTerminalThemeMode, serializeXtermBuffer, shouldTerminalHandleKeyEvent } from '~/lib/terminal'
+import { matchDomCellBackground } from '~/lib/terminalCellBackground'
 import { attachTerminalIme } from '~/lib/terminalIme'
 import { themeStore } from '~/lib/themeStore'
 import { webglPool } from '~/lib/webglTerminalPool'
@@ -51,7 +53,8 @@ interface TerminalViewProps {
    */
   getLastOffset?: (id: string) => number | undefined
   onInput: (id: string, data: Uint8Array) => void
-  onResize: (id: string, cols: number, rows: number) => void
+  /** Send a size to the PTY. The promise settles when the Worker confirms it; see `~/lib/terminalResizer`. */
+  onResize: (id: string, cols: number, rows: number) => Promise<void>
   /** Called once the terminal has painted any non-whitespace content. */
   onContentReady: (id: string) => void
   /**
@@ -408,7 +411,8 @@ interface TerminalContainerProps {
   exited: boolean
   startupMessage?: string
   onInput: (id: string, data: Uint8Array) => void
-  onResize: (id: string, cols: number, rows: number) => void
+  /** Send a size to the PTY. The promise settles when the Worker confirms it; see `~/lib/terminalResizer`. */
+  onResize: (id: string, cols: number, rows: number) => Promise<void>
   onContentReady: (id: string) => void
   presenceActive: boolean
   presenceEpoch: number
@@ -418,42 +422,60 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
   const confirmLink = useUntrustedLinkConfirm()
   let ref: HTMLDivElement | undefined
 
-  const fitAndReportResize = (instance: TerminalInstance, opts?: { forceReport?: boolean }) => {
+  /** Whether this container shows the terminal, so that its size is the size of the terminal. */
+  const isOnScreen = (instance: TerminalInstance) => {
     const host = ref
-    if (host === undefined || !host.isConnected
-      || instances.get(props.terminalId) !== instance || instance.terminal.element?.parentElement !== host
-      || !props.active || !props.visible || host.ownerDocument.visibilityState === 'hidden') {
-      return false
-    }
-
-    const { cols, rows } = instance.terminal
-    refreshTerminalFontMetrics(instance.terminal)
-    instance.fitAddon.fit()
-    // When another client holds user presence, keep the local xterm fitted to
-    // this viewport without overwriting the active client's PTY dimensions.
-    if (!props.presenceActive) {
-      return true
-    }
-    // A redundant resize can send SIGWINCH and redraw the prompt during snapshot restore.
-    if (opts?.forceReport || instance.terminal.cols !== cols || instance.terminal.rows !== rows) {
-      props.onResize(props.terminalId, instance.terminal.cols, instance.terminal.rows)
-    }
-    return true
+    return host !== undefined && host.isConnected
+      && instances.get(props.terminalId) === instance && instance.terminal.element?.parentElement === host
+      && props.active && props.visible && host.ownerDocument.visibilityState !== 'hidden'
   }
 
   /**
-   * Fit the terminal and, if this client regained presence since the last
-   * report for this terminal, unconditionally report the fitted dimensions to
-   * the Worker even when local cols/rows did not change.
+   * Send the size that fits this container to the Worker, and return it. If this
+   * client regained presence since the last report for this terminal, send it
+   * even when the terminal has that size already. Return nothing when the PTY
+   * keeps its size.
+   */
+  const sendFittedSize = (instance: TerminalInstance): SentSize | undefined => {
+    // A size that waited can be sent after the terminal left the screen. The
+    // next container that shows it asks for its own.
+    if (!isOnScreen(instance))
+      return undefined
+
+    refreshTerminalFontMetrics(instance.terminal)
+    // The renderer can have no cell size yet. Then there is nothing to fit to.
+    const size = instance.fitAddon.proposeDimensions()
+    if (!size || Number.isNaN(size.cols) || Number.isNaN(size.rows))
+      return undefined
+    const { cols, rows } = size
+    // When another client holds user presence, keep the local xterm fitted to
+    // this viewport without overwriting the active client's PTY dimensions.
+    if (!props.presenceActive) {
+      instance.terminal.resize(cols, rows)
+      return undefined
+    }
+    const needsPresenceSync = syncedPresenceEpoch.get(props.terminalId) !== props.presenceEpoch
+    syncedPresenceEpoch.set(props.terminalId, props.presenceEpoch)
+    // A redundant resize can send SIGWINCH and redraw the prompt during snapshot restore.
+    if (!needsPresenceSync && instance.terminal.cols === cols && instance.terminal.rows === rows)
+      return undefined
+    return {
+      cols,
+      rows,
+      confirmed: props.onResize(props.terminalId, cols, rows),
+    }
+  }
+
+  /**
+   * Bring the terminal to the size of this container, now or after the shell
+   * answered the previous size. Return whether the terminal is on screen.
    */
   const syncTerminalSize = (instance: TerminalInstance) => {
-    const active = props.presenceActive
-    const epoch = props.presenceEpoch
-    const needsPresenceSync = active && syncedPresenceEpoch.get(props.terminalId) !== epoch
-    const fitted = fitAndReportResize(instance, { forceReport: needsPresenceSync })
-    if (fitted && active)
-      syncedPresenceEpoch.set(props.terminalId, epoch)
-    return fitted
+    if (!isOnScreen(instance))
+      return false
+    // eslint-disable-next-line solid/reactivity -- a size that waited must fit to the props of the moment when it is sent.
+    instance.resizer.resize(() => sendFittedSize(instance))
+    return true
   }
 
   onMount(() => {
@@ -462,7 +484,7 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
 
     const id = props.terminalId
     // On a single-client cold mount (epoch 0 while active), avoid forcing a
-    // redundant ResizeTerminal when fit() matches the initial hydrated size.
+    // redundant ResizeTerminal when the fitted size matches the initial hydrated size.
     if (props.presenceActive && props.presenceEpoch === 0 && !syncedPresenceEpoch.has(id))
       syncedPresenceEpoch.set(id, 0)
     let fresh = false
@@ -499,27 +521,28 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
     // Re-parent the existing element ourselves when we know the instance
     // was already opened (any layout edit that changes a tile's identity
     // in the layout tree will remount its TerminalContainer below).
-    if (instance.terminal.element && instance.terminal.element.parentElement !== ref)
+    if (instance.terminal.element && instance.terminal.element.parentElement !== ref) {
       ref.appendChild(instance.terminal.element)
-    else
+    }
+    else {
       instance.terminal.open(ref)
+      matchDomCellBackground(instance.terminal)
+    }
 
     if (fresh) {
       // Every input path is wired ONCE, on the mount that created the
       // instance, and each closure captures the instance directly — the
-      // instance owns its gate state (suppressInput, ime), so the module
-      // map is never a routing hop for events that belong to one instance,
-      // and a re-mount cannot mint a dead parallel gate.
+      // instance owns its input state (replaying, ime), so the module map is
+      // never a routing hop for events that belong to one instance, and a
+      // re-mount cannot mint a dead parallel path.
       const inst = instance
       const onInput = props.onInput
-      // The one gate every input path passes through — xterm's onData, the IME
-      // layer, and the programmatic `sendInput` field below — so none of them
-      // can drift apart on whether snapshot replay is in flight. A shortcut or
-      // e2e hook that writes mid-replay must be suppressed exactly like a
-      // keystroke, or its bytes interleave with the replayed snapshot.
+      // The one function every input path passes through — xterm's own data,
+      // the IME layer, and the programmatic `sendInput` field below — so the
+      // input log records each of them. It drops nothing: only xterm can
+      // answer replayed output, and `onTerminalInput` drops those replies
+      // before they reach it.
       const send = (data: Uint8Array) => {
-        if (inst.suppressInput)
-          return
         const prev = inputLogs.get(id) ?? ''
         inputLogs.set(id, (prev + utf8Decoder.decode(data)).slice(-INPUT_LOG_LIMIT))
         onInput(id, data)
@@ -527,7 +550,7 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
       const emit = (data: string) => send(utf8Encoder.encode(data))
 
       // Programmatic writes (keyboard shortcuts via writeToFocusedTerminal,
-      // the e2e input hook) route through the same gate as keystrokes.
+      // the e2e input hook) take the same path as keystrokes.
       inst.sendInput = send
 
       // Attached on every platform: the IME rules, clipboard/OS shortcut
@@ -538,7 +561,7 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
       inst.terminal.attachCustomKeyEventHandler((e: KeyboardEvent) =>
         shouldTerminalHandleKeyEvent(e, inst, isMac()))
 
-      inst.terminal.onData(emit)
+      onTerminalInput(inst, emit)
 
       // Take over composed input, which xterm mishandles badly enough that CJK
       // is unusable on WebKit (see ~/lib/terminalIme). Attached after open()
@@ -783,9 +806,9 @@ export const TerminalView: Component<TerminalViewProps> = (props) => {
   // and seeding another.
   // The opaque palette supplies `--terminal-background` for the container's
   // `color-mix`, while xterm itself always receives the transparent-background
-  // variant (`#00000000`) so the container owns the configured opacity without
-  // fading terminal text. `terminalThemeFor` memoizes both, so the second
-  // resolve costs a map lookup.
+  // variant (the same RGB at zero alpha) so the container owns the configured
+  // opacity without fading terminal text. `terminalThemeFor` memoizes both, so
+  // the second resolve costs a map lookup.
   const terminalTheme = createMemo(() => resolveTerminalTheme(
     preferences.terminalTheme(),
     preferences.theme(),

@@ -7,6 +7,7 @@ import type {
   WatchEventsRequest,
   WatchEventsResponse,
 } from '~/generated/proto/leapmux/v1/watch_pb'
+import type { PendingTerminalDataFrame } from '~/hooks/useWorkspaceConnection'
 import type { AgentTab, FileTab, Tab, TerminalTab } from '~/stores/tab.types'
 import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { createRoot } from 'solid-js'
@@ -1743,28 +1744,34 @@ describe('reconcileLaggingTails', () => {
 // The separate replay-ownership cases exercise the dispatcher through registered transport listeners.
 describe('enqueuePendingTerminalData', () => {
   it('buffers deltas and lets a snapshot clear prior frames', () => {
-    const pending = new Map<string, Array<{ data: Uint8Array, isSnapshot: boolean, endOffset: bigint }>>()
+    const pending = new Map<string, PendingTerminalDataFrame[]>()
     enqueuePendingTerminalData(pending, 't1', {
       data: new Uint8Array([1]),
       isSnapshot: false,
       endOffset: 1n,
+      replayComplete: false,
+      ptySize: { cols: 80, rows: 24 },
     })
     enqueuePendingTerminalData(pending, 't1', {
       data: new Uint8Array([2]),
       isSnapshot: false,
       endOffset: 2n,
+      replayComplete: false,
+      ptySize: { cols: 80, rows: 24 },
     })
     enqueuePendingTerminalData(pending, 't1', {
       data: new Uint8Array([9]),
       isSnapshot: true,
       endOffset: 9n,
+      replayComplete: true,
+      ptySize: { cols: 80, rows: 24 },
     })
     expect(pending.get('t1')).toHaveLength(1)
     expect(pending.get('t1')![0]?.endOffset).toBe(9n)
   })
 
   it('caps the queue so a never-mounting terminal cannot grow it without bound', () => {
-    const pending = new Map<string, Array<{ data: Uint8Array, isSnapshot: boolean, endOffset: bigint }>>()
+    const pending = new Map<string, PendingTerminalDataFrame[]>()
     // Exceed the frame limit. Retain only the newest MAX_PENDING_TERMINAL_FRAMES frames.
     let evicted = false
     for (let i = 0; i < MAX_PENDING_TERMINAL_FRAMES + 50; i++) {
@@ -1772,6 +1779,8 @@ describe('enqueuePendingTerminalData', () => {
         data: new Uint8Array([i]),
         isSnapshot: false,
         endOffset: BigInt(i),
+        replayComplete: false,
+        ptySize: { cols: 80, rows: 24 },
       }) || evicted
     }
     expect(pending.get('t1')).toHaveLength(MAX_PENDING_TERMINAL_FRAMES)
@@ -1784,12 +1793,14 @@ describe('enqueuePendingTerminalData', () => {
   })
 
   it('reports no eviction while the queue stays under the cap', () => {
-    const pending = new Map<string, Array<{ data: Uint8Array, isSnapshot: boolean, endOffset: bigint }>>()
+    const pending = new Map<string, PendingTerminalDataFrame[]>()
     for (let i = 0; i < 3; i++) {
       expect(enqueuePendingTerminalData(pending, 't1', {
         data: new Uint8Array([i]),
         isSnapshot: false,
         endOffset: BigInt(i),
+        replayComplete: false,
+        ptySize: { cols: 80, rows: 24 },
       })).toBe(false)
     }
   })

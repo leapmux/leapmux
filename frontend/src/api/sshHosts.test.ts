@@ -115,6 +115,7 @@ function mockDesktopSshAuthBridge() {
     systemPermissions: true,
     localSolo: true,
     sshInteractiveAuth: true,
+    seeThroughWindow: false,
   })
   let grantSeq = 0
   const beginSpy = vi.spyOn(platformBridgeModule.platformBridge, 'beginSshSignIn').mockImplementation(async () => ({
@@ -1602,6 +1603,7 @@ describe('sshHosts gateway-Worker API', () => {
       systemPermissions: true,
       localSolo: true,
       sshInteractiveAuth: true,
+      seeThroughWindow: false,
     })
     let grantSeq = 0
     const beginSpy = vi.spyOn(platformBridgeModule.platformBridge, 'beginSshSignIn').mockImplementation(async () => ({
@@ -1717,6 +1719,7 @@ describe('sshHosts gateway-Worker API', () => {
         systemPermissions: false,
         localSolo: false,
         sshInteractiveAuth: false,
+        seeThroughWindow: false,
       })
       mocks.workerTest.mockResolvedValueOnce({
         result: create(SshTestResultSchema, { reachable: true }),

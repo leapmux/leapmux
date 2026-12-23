@@ -4,7 +4,7 @@ description: "Jede Einstellung im Dialog Preferences von LeapMux: was sie bewirk
 type: docs
 weight: 1
 llms_full: false
-source_blob: 8d8dc86280a8fc5692f3d0acdbe23289fb7d603a
+source_blob: 116c611f8d908b02721aa6221509fb2ef260d6f4
 ---
 
 Der Dialog **Preferences** enthält jede persönliche Einstellung von LeapMux. Diese Seite erklärt, wie Sie eine Einstellung ändern, und führt danach jede Einstellung mit ihrem Standardwert auf.
@@ -114,10 +114,13 @@ Ein Punkt neben **Developer Tools** bedeutet, dass auf einem Rechner etwas repar
 | --- | --- | --- | --- |
 | **Terminal font size** | Konto | 14 px | Legt die Textgröße aller Terminals fest, von 6 bis 100 px. |
 | **Terminal background opacity** | Konto | 0,9 | Legt fest, wie stark der Hintergrund deckt, von 0,05 bis 1. Der Text bleibt deckend. |
+| **See-through terminals** | Konto | Ein | Lässt die Fenster und das Hintergrundbild hinter LeapMux durch Terminal-Tabs durchscheinen. Nur in LeapMux Desktop. |
 | **Quake terminal position** | Konto | **Top** | Legt den Rand fest, von dem aus sich das Quake-Terminal öffnet. |
 | **Quake terminal size** | Konto | 65 % | Legt fest, wie viel des mittleren Bereichs das Quake-Terminal bedeckt, von 20 % bis 100 %. |
 | **Quake terminal animation** | Konto | 200 ms | Legt fest, wie lange das Öffnen oder Schließen dauert, von 0 bis 2000 ms. |
 | **Terminal renderer** | Dieses Gerät | **Auto** | Legt fest, wie die App den Text von Terminals darstellt: mit dem Grafikprozessor (**WebGL**) oder als Text der Seite (**DOM**). |
+
+Wenn **See-through terminals** eingeschaltet ist, legt **Terminal background opacity** fest, wie viel Sie durch einen Terminal-Tab hindurch sehen. Verringern Sie den Wert, um mehr zu sehen, oder setzen Sie ihn auf 1, damit der Hintergrund deckend ist. Die Hintergrundfarben, die ein Programm seinem Text gibt, zum Beispiel in einer Statuszeile oder einem Diff, bleiben deckend. Ein Webbrowser kann nicht anzeigen, was sich hinter seinem Fenster befindet. Deshalb erscheint die Einstellung nur in LeapMux Desktop. Unter Linux erscheint sie mit Wayland. Mit X11 erscheint sie nur, wenn beim Start von LeapMux Desktop ein Compositor läuft. Ein Compositor ist das Programm, das die Fenster zu einem Bild zusammensetzt.
 
 Das [Quake-Terminal](/docs/workspace/terminals/) ist die Shell, die Sie mit ``⌃` `` / ``Ctrl+` `` über einem beliebigen Tab öffnen und schließen. Es öffnet sich ohne Animation, wenn in Ihrem System reduzierte Bewegung aktiviert ist.
 

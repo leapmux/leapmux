@@ -1490,6 +1490,7 @@ zeroGatewayTest.describe('SSH hosts (zero gateways)', () => {
                 systemPermissions: true,
                 localSolo: false,
                 sshInteractiveAuth: true,
+                seeThroughWindow: false,
               },
             })
           case 'get_startup_info':
