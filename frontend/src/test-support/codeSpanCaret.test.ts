@@ -1,8 +1,9 @@
+import type { CaretScenario } from './codeSpanCaret'
 import { describe, expect, it } from 'vitest'
-import { applyCaretStep, canMoveCaret, describeCaretSteps, turnAtEachStop, typeAtEachStop, typeOnTheWay, visibleLine } from './codeSpanCaret'
+import { applyCaretStep, ARROW_KEYS, canMoveCaret, describeCaretSteps, touchedCharacter, turnAtEachStop, typeAtEachStop, typeOnTheWay, visibleLine } from './codeSpanCaret'
 
 /** The line at the end of the scenario. */
-function finalLine({ content, steps }: ReturnType<typeof typeAtEachStop>[number]): string {
+function finalLine({ content, steps }: CaretScenario): string {
   return steps.reduce(applyCaretStep, `${content}^`)
 }
 
@@ -41,9 +42,25 @@ describe('visibleLine', () => {
   })
 })
 
+describe('touchedCharacter', () => {
+  it.each([
+    ['a^|b|c', 'before'],
+    ['a|^b|c', 'after'],
+    ['a|b^|c', 'before'],
+    ['a|b|^c', 'after'],
+    ['a|b|^', 'after'],
+    ['|^b|c', null],
+    ['a|b^b|c', null],
+    ['a|b|c^', null],
+    ['^a|b|', null],
+  ] as const)('answers for %s', (line, expected) => {
+    expect(touchedCharacter(line)).toBe(expected)
+  })
+})
+
 describe('caret scenarios', () => {
   it('reaches each stop of a line from both ends', () => {
-    const lines = typeAtEachStop('XY').filter(({ content }) => content === 'a|bc|').map(finalLine)
+    const lines = ARROW_KEYS.flatMap(key => typeAtEachStop('XY', key)).filter(({ content }) => content === 'a|bc|').map(finalLine)
     const stops = [
       'a|bc|XY^',
       'a|bcXY^|',
@@ -58,8 +75,19 @@ describe('caret scenarios', () => {
     ])
   })
 
+  it('leaves each step that it skips to another scenario', () => {
+    const scenarios = ARROW_KEYS.flatMap(key => typeAtEachStop('XY', key)).filter(({ content }) => content === 'a|bc|')
+    const reached = (count: number) => (scenario: CaretScenario) => JSON.stringify(scenario.steps.slice(0, count))
+    for (const scenario of scenarios) {
+      for (let count = 1; count <= scenario.checkedSteps; count++) {
+        const owner = scenarios.find(other => other.checkedSteps === count - 1 && reached(count)(other) === reached(count)(scenario))
+        expect(owner, `step ${count} of ${describeCaretSteps(scenario, scenario.steps.length)}`).toBeDefined()
+      }
+    }
+  })
+
   it('returns to the same stop after a turn', () => {
-    const turned = turnAtEachStop('XY').filter(({ content }) => content === '|a|').map(finalLine)
+    const turned = ARROW_KEYS.flatMap(key => turnAtEachStop('XY', key)).filter(({ content }) => content === '|a|').map(finalLine)
     expect(turned).toEqual(['|aXY^|', '|XY^a|', '|aXY^|', '|a|XY^'])
   })
 
@@ -69,17 +97,15 @@ describe('caret scenarios', () => {
   })
 
   it('lists the steps up to a count', () => {
-    const scenario = {
+    const scenario: CaretScenario = {
       content: 'a|b|',
       steps: [
         { press: 'ArrowLeft' },
         { type: 'X' },
         { type: 'Y' },
       ],
-    } as const
-    expect(describeCaretSteps({
-      ...scenario,
-      steps: [...scenario.steps],
-    }, 2)).toBe('a|b|^ ArrowLeft "X"')
+      checkedSteps: 0,
+    }
+    expect(describeCaretSteps(scenario, 2)).toBe('a|b|^ ArrowLeft "X"')
   })
 })

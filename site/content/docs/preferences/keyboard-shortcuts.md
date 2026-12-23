@@ -221,6 +221,7 @@ You cannot change these keys.
 | Where the cursor is | Key | What it does |
 | --- | --- | --- |
 | Any text | `⌘E` / `Ctrl+E` | Turns inline code on or off. |
+| The edge of inline code | `←`, `→` | Moves the cursor into or out of the code. The position of the cursor shows on which side you type. |
 | A list item, a quote, or a code block | `Tab`, `Shift+Tab` | Adds or removes one level of indentation. |
 | A heading | `Tab`, `Shift+Tab` | Makes the heading one level smaller or larger. |
 | A normal paragraph | `Tab` | Turns the paragraph into a heading. |

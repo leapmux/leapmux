@@ -17,7 +17,9 @@
  */
 export type CaretLine = string
 
-export type ArrowKey = 'ArrowLeft' | 'ArrowRight'
+export const ARROW_KEYS = ['ArrowLeft', 'ArrowRight'] as const
+
+export type ArrowKey = typeof ARROW_KEYS[number]
 
 export type CaretStep = { press: ArrowKey } | { type: string }
 
@@ -25,6 +27,11 @@ export interface CaretScenario {
   /** The line at the start, without the caret, which is at the end. */
   content: string
   steps: CaretStep[]
+  /**
+   * How many of the first steps another scenario of `typeAtEachStop` already checks, one
+   * stop at a time. A slow runner does these steps without a comparison after each one.
+   */
+  checkedSteps: number
 }
 
 /** What an editor shows of a line. The side of a boundary on which the caret is does not show. */
@@ -57,6 +64,20 @@ export function visibleLine(line: CaretLine): VisibleLine {
     content: line.replace('^', ''),
     beforeCaret: line.slice(0, line.indexOf('^')).replaceAll('|', ''),
   }
+}
+
+/**
+ * The character that the caret must touch at a boundary, to show on which side it is.
+ * Null where the caret has only one stop: between two characters of one kind, and at
+ * the start of a line that starts with a span.
+ */
+export function touchedCharacter(line: CaretLine): 'before' | 'after' | null {
+  const caret = line.indexOf('^')
+  if (line[caret + 1] === '|')
+    return 'before'
+  return caret > 1 && line[caret - 1] === '|'
+    ? 'after'
+    : null
 }
 
 /** The steps of a scenario up to `count`, for the message of a failed comparison. */
@@ -93,34 +114,39 @@ function pressToEnd(line: CaretLine, key: ArrowKey): CaretStep[] {
   return steps
 }
 
-/** Each content, with the steps that reach each stop from the end and from the start of the line. */
-function arrivals(): CaretScenario[] {
+/**
+ * Each content, with the steps that reach each stop with `key`: from the end of the line
+ * with ArrowLeft, or from its start with ArrowRight.
+ */
+function arrivals(key: ArrowKey): CaretScenario[] {
   return CONTENTS.flatMap((content) => {
     const toStart = pressToEnd(`${content}^`, 'ArrowLeft')
-    const back = toStart.map((): CaretStep => ({ press: 'ArrowRight' }))
-    return [
-      ...Array.from({ length: toStart.length + 1 }, (_, count) => ({
+    if (key === 'ArrowLeft') {
+      return Array.from({ length: toStart.length + 1 }, (_, count) => ({
         content,
         steps: toStart.slice(0, count),
-      })),
-      ...back.map((_, index) => ({
-        content,
-        steps: [
-          ...toStart,
-          ...back.slice(0, index + 1),
-        ],
-      })),
-    ]
+        checkedSteps: Math.max(count - 1, 0),
+      }))
+    }
+    const back = toStart.map((): CaretStep => ({ press: key }))
+    return back.map((_, index) => ({
+      content,
+      steps: [
+        ...toStart,
+        ...back.slice(0, index + 1),
+      ],
+      checkedSteps: toStart.length + index,
+    }))
   })
 }
 
 /**
- * Type `text` at each stop. Several characters show more than one, because the first
+ * Type `text` at each stop that `key` reaches. Several characters show more than one, because the first
  * character can change the marks that the next one gets.
  */
-export function typeAtEachStop(text: string): CaretScenario[] {
-  return arrivals().map(({ content, steps }) => ({
-    content,
+export function typeAtEachStop(text: string, key: ArrowKey): CaretScenario[] {
+  return arrivals(key).map(({ steps, ...arrival }) => ({
+    ...arrival,
     steps: [
       ...steps,
       { type: text },
@@ -128,9 +154,9 @@ export function typeAtEachStop(text: string): CaretScenario[] {
   }))
 }
 
-/** Turn around at each stop: go one stop back and return, and then type. */
-export function turnAtEachStop(text: string): CaretScenario[] {
-  return arrivals().flatMap(({ content, steps }) => {
+/** Turn around at each stop that `key` reaches: go one stop back and return, and then type. */
+export function turnAtEachStop(text: string, key: ArrowKey): CaretScenario[] {
+  return arrivals(key).flatMap(({ steps, ...arrival }) => {
     const last = steps.at(-1)
     if (!last || !('press' in last))
       return []
@@ -139,7 +165,7 @@ export function turnAtEachStop(text: string): CaretScenario[] {
       : 'ArrowLeft'
     return [
       {
-        content,
+        ...arrival,
         steps: [
           ...steps,
           { press: opposite },
@@ -167,7 +193,7 @@ export function typeOnTheWay(text: string): CaretScenario[] {
       add({ type: text }, ...afterTyping)
       while (canMoveCaret(line, key))
         add({ press: key }, { type: text }, ...afterTyping)
-      return { content, steps }
+      return { content, steps, checkedSteps: start.length }
     }
     return [
       walk([], 'ArrowLeft', Array.from(text, () => ({ press: 'ArrowLeft' }))),

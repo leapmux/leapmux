@@ -5,7 +5,8 @@ import { Editor as EditorImpl, editorViewCtx, rootCtx } from '@milkdown/core'
 import { commonmark } from '@milkdown/preset-commonmark'
 import { TextSelection } from '@milkdown/prose/state'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { applyCaretStep, describeCaretSteps, turnAtEachStop, typeAtEachStop, typeOnTheWay, visibleLine } from '~/test-support/codeSpanCaret'
+import { applyCaretStep, ARROW_KEYS, describeCaretSteps, touchedCharacter, turnAtEachStop, typeAtEachStop, typeOnTheWay, visibleLine } from '~/test-support/codeSpanCaret'
+import { touchedCharacterAtCodeSpan } from './codeSpanCaretPlugin'
 import { createCodeSpanEscapePlugin, makeInlineCodeInclusive } from './keyboardPlugins'
 
 /**
@@ -102,7 +103,9 @@ function runScenario(scenario: CaretScenario): void {
   scenario.steps.forEach((step, index) => {
     perform(step)
     line = applyCaretStep(line, step)
-    expect(readLine(), `${describeCaretSteps(scenario, index + 1)} gives ${line}`).toEqual(visibleLine(line))
+    const message = `${describeCaretSteps(scenario, index + 1)} gives ${line}`
+    expect(readLine(), message).toEqual(visibleLine(line))
+    expect(touchedCharacterAtCodeSpan(view.state), message).toBe(touchedCharacter(line))
   })
 }
 
@@ -116,11 +119,11 @@ function titled(scenarios: CaretScenario[]): [string, CaretScenario][] {
 
 describe('createCodeSpanEscapePlugin', () => {
   describe('types several characters at each stop', () => {
-    it.each(titled(typeAtEachStop('XYZ')))('follows %s', (_title, scenario) => runScenario(scenario))
+    it.each(titled(ARROW_KEYS.flatMap(key => typeAtEachStop('XYZ', key))))('follows %s', (_title, scenario) => runScenario(scenario))
   })
 
   describe('turns around at each stop', () => {
-    it.each(titled(turnAtEachStop('XY')))('follows %s', (_title, scenario) => runScenario(scenario))
+    it.each(titled(ARROW_KEYS.flatMap(key => turnAtEachStop('XY', key))))('follows %s', (_title, scenario) => runScenario(scenario))
   })
 
   describe('types at each stop on the way', () => {

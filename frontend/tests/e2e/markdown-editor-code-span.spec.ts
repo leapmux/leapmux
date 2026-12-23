@@ -1,4 +1,4 @@
-import { turnAtEachStop, typeAtEachStop } from '../../src/test-support/codeSpanCaret'
+import { ARROW_KEYS, turnAtEachStop, typeAtEachStop } from '../../src/test-support/codeSpanCaret'
 import { test } from './fixtures'
 import { runScenarios } from './helpers/codeSpanCaret'
 
@@ -15,13 +15,15 @@ import { runScenarios } from './helpers/codeSpanCaret'
  */
 
 test.describe('Composer code span caret', () => {
-  test('types several characters at each stop', async ({ page, authenticatedWorkspace }) => {
-    void authenticatedWorkspace
-    await runScenarios(page, typeAtEachStop('XYZ'))
-  })
+  for (const key of ARROW_KEYS) {
+    test(`types several characters at each stop that ${key} reaches`, async ({ page, authenticatedWorkspace }) => {
+      void authenticatedWorkspace
+      await runScenarios(page, typeAtEachStop('XYZ', key))
+    })
 
-  test('turns around at each stop', async ({ page, authenticatedWorkspace }) => {
-    void authenticatedWorkspace
-    await runScenarios(page, turnAtEachStop('XY'))
-  })
+    test(`turns around at each stop that ${key} reaches`, async ({ page, authenticatedWorkspace }) => {
+      void authenticatedWorkspace
+      await runScenarios(page, turnAtEachStop('XY', key))
+    })
+  }
 })

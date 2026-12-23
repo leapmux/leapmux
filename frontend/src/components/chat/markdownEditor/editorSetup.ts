@@ -24,6 +24,7 @@ import { $prose } from '@milkdown/utils'
 import { trailingDebounce } from '~/lib/debounce'
 import { createCodeHighlightPlugin } from '~/lib/editor/codeHighlightPlugin'
 import { createAutoDetectLanguageExtractor, createCodeLangPlugin } from '~/lib/editor/codeLangPlugin'
+import { createCodeSpanCaretPlugin } from '~/lib/editor/codeSpanCaretPlugin'
 import { createCodeTokenCache } from '~/lib/editor/codeTokenCache'
 import { saveDraft } from '~/lib/editor/draftPersistence'
 import { createLinkBoundaryPlugin, createListItemEnterPlugin, createMarkdownPastePlugin, createSelectionWrapPlugin } from '~/lib/editor/inputPlugins'
@@ -211,6 +212,7 @@ export function buildEditor(opts: EditorSetupOptions): Promise<Editor> {
   const linkShortcutPlugin = createLinkShortcutPlugin(opts.linkClickHandlers)
   const listDeleteFixPlugin = createListDeleteFixPlugin()
   const codeSpanEscapePlugin = createCodeSpanEscapePlugin()
+  const codeSpanCaretPlugin = createCodeSpanCaretPlugin()
   const markdownPastePlugin = createMarkdownPastePlugin()
   const linkBoundaryPlugin = createLinkBoundaryPlugin()
   const selectionWrapPlugin = createSelectionWrapPlugin()
@@ -348,6 +350,7 @@ export function buildEditor(opts: EditorSetupOptions): Promise<Editor> {
     .use(tabKeyPlugin)
     .use(codeBlockEscapePlugin)
     .use(codeSpanEscapePlugin)
+    .use(codeSpanCaretPlugin)
     .use(sendPlugin)
     .use(codeBlockEnterPlugin)
     .use(codeBlockBackspacePlugin)

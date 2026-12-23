@@ -1,5 +1,6 @@
 import type { CaretLine } from '../../src/test-support/codeSpanCaret'
-import { typeAtEachStop, typeOnTheWay } from '../../src/test-support/codeSpanCaret'
+import { expect } from '@playwright/test'
+import { ARROW_KEYS, typeAtEachStop, typeOnTheWay } from '../../src/test-support/codeSpanCaret'
 import { test } from './fixtures'
 import { expectLine, runScenarios, startLine } from './helpers/codeSpanCaret'
 import { composeText } from './helpers/ime'
@@ -11,22 +12,26 @@ import { focusComposer, PLATFORM_MOD } from './helpers/ui'
  */
 
 test.describe('Composer code span input', () => {
-  test('types at each stop on the way through a line', async ({ page, authenticatedWorkspace }) => {
-    void authenticatedWorkspace
-    await runScenarios(page, ['X', 'XYZ', ' X '].flatMap(typeOnTheWay))
-  })
-
-  test('composes several syllables at each stop', async ({ page, authenticatedWorkspace }) => {
-    void authenticatedWorkspace
-    const cdp = await page.context().newCDPSession(page)
-    await runScenarios(page, typeAtEachStop('한글'), async (text) => {
-      for (const syllable of text) {
-        await composeText(cdp, 'ㅎ', 'whole-text')
-        await composeText(cdp, syllable, 'whole-text')
-        await cdp.send('Input.insertText', { text: syllable })
-      }
+  for (const text of ['X', 'XYZ', ' X ']) {
+    test(`types "${text}" at each stop on the way through a line`, async ({ page, authenticatedWorkspace }) => {
+      void authenticatedWorkspace
+      await runScenarios(page, typeOnTheWay(text))
     })
-  })
+  }
+
+  for (const key of ARROW_KEYS) {
+    test(`composes several syllables at each stop that ${key} reaches`, async ({ page, authenticatedWorkspace }) => {
+      void authenticatedWorkspace
+      const cdp = await page.context().newCDPSession(page)
+      await runScenarios(page, typeAtEachStop('한글', key), async (text) => {
+        for (const syllable of text) {
+          await composeText(cdp, 'ㅎ', 'whole-text')
+          await composeText(cdp, syllable, 'whole-text')
+          await cdp.send('Input.insertText', { text: syllable })
+        }
+      })
+    })
+  }
 
   test('leaves a span when a deletion removes its last character', async ({ page, authenticatedWorkspace }) => {
     void authenticatedWorkspace
@@ -76,6 +81,41 @@ test.describe('Composer code span input', () => {
       await page.keyboard.type('XYZ')
       await expectLine(editor, line, `${content}^ ${keys.join(' ')} "XYZ"`)
     }
+  })
+
+  test('draws no caret during a composition or without the focus', async ({ page, authenticatedWorkspace }) => {
+    void authenticatedWorkspace
+    const cdp = await page.context().newCDPSession(page)
+    const editor = await focusComposer(page)
+    const drawnCaret = editor.locator('xpath=following-sibling::*[contains(@class, "code-span-caret")]')
+    await startLine(page, editor, 'a|b|c')
+    await page.keyboard.press('ArrowLeft')
+    await expectLine(editor, 'a|b|^c', 'ArrowLeft')
+    await expect(drawnCaret).toBeVisible()
+
+    await composeText(cdp, 'ㅎ', 'whole-text')
+    await expect(drawnCaret).toBeHidden()
+    await cdp.send('Input.insertText', { text: '하' })
+    await page.keyboard.press('ArrowLeft')
+    await expectLine(editor, 'a|b|^하c', 'the composed syllable, then ArrowLeft')
+    await expect(drawnCaret).toBeVisible()
+
+    await editor.evaluate(root => (root as HTMLElement).blur())
+    await expect(drawnCaret).toBeHidden()
+    await editor.evaluate(root => (root as HTMLElement).focus())
+    await expect(drawnCaret).toBeVisible()
+  })
+
+  test('keeps the drawn caret at the text when the line wraps', async ({ page, authenticatedWorkspace }) => {
+    void authenticatedWorkspace
+    const editor = await focusComposer(page)
+    const words = 'several words before the span '
+    await startLine(page, editor, `${words}|code|`)
+    const lineHeight = await editor.locator('p').evaluate(paragraph => paragraph.getBoundingClientRect().height)
+    await page.addStyleTag({ content: '[data-testid="agent-editor-panel"] { max-width: 260px; }' })
+    await expect.poll(() => editor.locator('p').evaluate(paragraph => paragraph.getBoundingClientRect().height), 'the line wraps')
+      .toBeGreaterThan(lineHeight)
+    await expectLine(editor, `${words}|code|^`, 'a narrow composer')
   })
 
   test('starts and removes a span with the shortcut', async ({ page, authenticatedWorkspace }) => {
