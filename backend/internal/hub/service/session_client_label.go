@@ -46,7 +46,7 @@ var userAgentSystems = []userAgentToken{
 // cannot compare, and this list is what somebody reads to find the laptop that
 // they lost.
 //
-// An app gives its own name ("LeapMux Desktop on alice@laptop"), so a text
+// An app gives its own name ("LeapMux Desktop on macOS"), so a text
 // that is not a browser's stays as it is. So does a browser's text that this
 // table does not know: a raw text is more useful than a wrong name.
 func sessionClientLabel(userAgent string) string {

@@ -285,6 +285,43 @@ describe('AccountConnectedApps', () => {
     expect(screen.getByText('Credential revoked.')).toBeInTheDocument()
   })
 
+  // Two machines of one system have the same label, so the date of the sign-in
+  // is what tells their rows apart, before and after the first use.
+  it('tells two installations with the same label apart by the date of the sign-in', async () => {
+    const mac = {
+      ...laptop,
+      installationName: 'macOS',
+      lastUsedAt: timestampFromDate(new Date('2026-03-01T00:00:00Z')),
+    }
+    const created = {
+      'tok-1': new Date('2026-01-01T00:00:00Z'),
+      'tok-2': new Date('2026-02-01T00:00:00Z'),
+    }
+    mockList.mockResolvedValue({
+      tokens: Object.entries(created).map(([id, date]) => ({
+        ...mac,
+        id,
+        createdAt: timestampFromDate(date),
+      })),
+    })
+    render(() => <AccountConnectedApps />)
+
+    for (const [id, date] of Object.entries(created)) {
+      const added = `Added ${date.toLocaleString()}`
+      const row = await screen.findByTestId(`app-credential-${id}`)
+      expect(row).toHaveTextContent('macOS')
+      expect(row).toHaveTextContent('Last used')
+      expect(row).toHaveTextContent(added)
+
+      fireEvent.click(within(row).getByRole('button', { name: 'Revoke' }))
+      const dialog = await screen.findByRole('dialog', { name: 'Revoke this credential?' })
+      expect(dialog).toHaveTextContent('LeapMux control CLI on macOS')
+      expect(dialog).toHaveTextContent(added)
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+      await vi.waitFor(() => expect(dialog).not.toBeInTheDocument())
+    }
+  })
+
   // The app block disappears when its LAST installation goes, because the
   // grouping is derived from the credential list rather than stored beside it.
   it('drops the app when its last installation is revoked', async () => {

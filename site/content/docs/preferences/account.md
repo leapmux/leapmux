@@ -155,7 +155,7 @@ When your email address is confirmed, the Hub sends you an email each time an ap
 Do you not use an app any more? Open Preferences → Apps and click Disconnect. Its access ends immediately on every machine.
 {{< /tip-of-the-day >}}
 
-Open **Preferences → Apps**. **Connected apps** shows each app, and below it the machines where the app runs. For each machine you see the permissions and the last use.
+Open **Preferences → Apps**. **Connected apps** shows each app, and below it the machines where the app runs. For each machine you see a name, the permissions, the last use, and the date when you added it. The `leapmux` command uses the operating system as the name, unless you ran `leapmux auth login` with `--device-name`. When two machines have the same name, the dates tell them apart.
 
 - **Revoke** ends the access from one machine. The app keeps working on your other machines.
 - **Disconnect** ends the access of the app from every machine.

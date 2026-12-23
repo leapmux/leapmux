@@ -43,8 +43,8 @@ interface ConnectedApp {
  * - **Revoke** ends ONE installation, which is how a single laptop is signed
  *   out while the rest keep working.
  *
- * Under each app is one row per installation: which machine, and exactly what
- * the account granted it. The permission list is the point -- it is what a
+ * Under each app is one row per installation: its label, its dates, and exactly
+ * what the account granted it. The permission list is the point -- it is what a
  * person reads to decide, and a count would answer a question nobody asked.
  *
  * Neither listing nor either ending requires an elevated session. Listing
@@ -177,7 +177,8 @@ export const AccountConnectedApps: Component = () => {
     const parts: string[] = []
     if (token.lastUsedAt)
       parts.push(`Last used ${timestampDate(token.lastUsedAt).toLocaleString()}`)
-    else if (token.createdAt)
+    // Beside the last use and not instead of it, because two machines can share one label.
+    if (token.createdAt)
       parts.push(`Added ${timestampDate(token.createdAt).toLocaleString()}`)
     if (token.refreshExpiresAt)
       parts.push(`Signs in again ${timestampDate(token.refreshExpiresAt).toLocaleDateString()}`)
@@ -306,11 +307,13 @@ export const AccountConnectedApps: Component = () => {
                       <div class={styles.credentialInfo}>
                         <span class={styles.credentialName}>
                           {/*
-                            The INSTALLATION names this row. One app holds one
+                            The label of the INSTALLATION. One app holds one
                             credential per machine, so the app name above
                             cannot tell two rows apart -- which is the whole
                             reason a per-installation ending exists beside the
-                            app-level one.
+                            app-level one. The label is often only the operating
+                            system, which two machines can share, so the dates
+                            in the line below tell those rows apart.
                           */}
                           {token.installationName || 'Unnamed installation'}
                           <Show when={administersHub(token)}>
@@ -427,6 +430,8 @@ export const AccountConnectedApps: Component = () => {
               {' '}
               to end all of them.
             </p>
+            {/* The dates of the row, because two machines can share one label. */}
+            <p class={styles.credentialMeta}>{describe(token())}</p>
             {/* See the list row above on why this does not render `current`. */}
           </ConfirmDialog>
         )}
