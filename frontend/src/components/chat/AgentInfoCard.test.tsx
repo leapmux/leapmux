@@ -632,6 +632,43 @@ describe('agent info card context row', () => {
     expect(screen.getByText('40% of the context window')).toBeInTheDocument()
   })
 
+  it.each([
+    {
+      title: 'the count and the stated percentage, and no default window, when the window is unknown',
+      provider: AgentProvider.QODER,
+      contextUsage: { usagePercent: 9.375 },
+      text: '12.0k tokens (9% of the context window)',
+    },
+    {
+      title: 'the window beside the stated percentage when the reading gives it',
+      provider: AgentProvider.QODER,
+      contextUsage: { usagePercent: 9.375, contextWindow: 128_000 },
+      text: '12.0k / 128.0k (9%)',
+    },
+    {
+      title: 'the headroom beside a stated percentage of an unknown window',
+      provider: AgentProvider.CLAUDE_CODE,
+      contextUsage: { usagePercent: 40 },
+      text: '12.0k tokens (48% of the context window with 16.5% headroom)',
+    },
+  ])('states $title', ({ provider, contextUsage, text }) => {
+    render(() => (
+      <InfoCardContent
+        agent={agent(provider, 'sid')}
+        agentSessionInfo={{
+          contextUsage: {
+            inputTokens: 12_000,
+            cacheCreationInputTokens: 0,
+            cacheReadInputTokens: 0,
+            outputTokens: 40,
+            ...contextUsage,
+          },
+        }}
+      />
+    ))
+    expect(screen.getByText(text)).toBeInTheDocument()
+  })
+
   it('states the headroom in the row of a token count', () => {
     render(() => (
       <InfoCardContent

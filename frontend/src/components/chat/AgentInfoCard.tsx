@@ -18,7 +18,7 @@ import * as styles from './ChatView.css'
 import { pluginFor } from './providers/registry'
 import { formatTokenCount } from './rendererUtils'
 import { OPTION_ID_MODEL, optionGroup, selectedModelContextWindow } from './settingsGroups'
-import { computePercentage, contextBufferPct, contextSize, isPercentOnlyUsage, resolveContextWindow } from './widgets/ContextUsageGrid'
+import { computePercentage, contextBufferPct, contextSize, resolveContextWindow, statedContextWindow } from './widgets/ContextUsageGrid'
 
 export interface AgentInfoCardProps {
   // These three arrive as reactive getters that resolve through to undefined
@@ -341,7 +341,6 @@ export function useAgentInfoCard(props: AgentInfoCardProps) {
         {(usage) => {
           const currentModel = optionGroup(agent()?.optionGroups, OPTION_ID_MODEL)?.currentValue || ''
           const modelCtxWindow = selectedModelContextWindow(agent()?.optionGroups, currentModel) || undefined
-          const ctxWindow = resolveContextWindow(usage, modelCtxWindow)
           const total = contextSize(usage)
           const pct = computePercentage(usage, modelCtxWindow, agent()?.agentProvider)
           const bufferPct = contextBufferPct(agent()?.agentProvider)
@@ -353,16 +352,20 @@ export function useAgentInfoCard(props: AgentInfoCardProps) {
           const percentSuffix = pct != null
             ? ` (${Math.round(pct)}%${headroom})`
             : ''
+          const contextText = () => {
+            if (usage.usagePercent === undefined || (total > 0 && statedContextWindow(usage, modelCtxWindow) !== undefined))
+              return `${formatTokenCount(total)} / ${formatTokenCount(resolveContextWindow(usage, modelCtxWindow))}${percentSuffix}`
+            // The provider states the fill, but no token count or no window. The default window would contradict the
+            // stated percentage, so the row omits the window.
+            const share = `${Math.round(pct ?? 0)}% of the context window${headroom}`
+            return total > 0
+              ? `${formatTokenCount(total)} tokens (${share})`
+              : share
+          }
           return (
             <div class={styles.infoRow}>
               <span class={styles.infoLabel}>Context</span>
-              <span class={styles.infoValueText}>
-                {/* A provider that reports the fill alone states no token count to
-                    show, so the row states the percentage by itself. */}
-                {isPercentOnlyUsage(usage)
-                  ? `${Math.round(pct ?? 0)}% of the context window${headroom}`
-                  : `${formatTokenCount(total)} / ${formatTokenCount(ctxWindow)}${percentSuffix}`}
-              </span>
+              <span class={styles.infoValueText}>{contextText()}</span>
             </div>
           )
         }}

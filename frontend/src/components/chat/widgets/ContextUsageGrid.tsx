@@ -22,13 +22,18 @@ export function contextBufferPct(agentProvider?: AgentProvider): number {
   return pluginFor(agentProvider)?.session?.contextBufferPct ?? 0
 }
 
-/** Resolve the effective context window from usage data, model metadata, or the default. */
-export function resolveContextWindow(usage: ContextUsageInfo, modelContextWindow?: number): number {
+/** The context window that the usage data or the model metadata states, or undefined when neither states one. */
+export function statedContextWindow(usage: ContextUsageInfo, modelContextWindow?: number): number | undefined {
   if (usage.contextWindow && usage.contextWindow > 0)
     return usage.contextWindow
   if (modelContextWindow && modelContextWindow > 0)
     return modelContextWindow
-  return DEFAULT_CONTEXT_WINDOW
+  return undefined
+}
+
+/** Resolve the effective context window from usage data, model metadata, or the default. */
+export function resolveContextWindow(usage: ContextUsageInfo, modelContextWindow?: number): number {
+  return statedContextWindow(usage, modelContextWindow) ?? DEFAULT_CONTEXT_WINDOW
 }
 
 /** Total context size. Prefer an authoritative provider-reported total when present. */
@@ -39,22 +44,12 @@ export function contextSize(usage: ContextUsageInfo): number {
 }
 
 /**
- * Whether a reading states the fill alone: a percentage and no token count.
- *
- * The one test for that case, so the grid and the info card cannot disagree about
- * which half of a reading to draw.
- */
-export function isPercentOnlyUsage(usage: ContextUsageInfo): boolean {
-  return usage.usagePercent !== undefined && contextSize(usage) <= 0
-}
-
-/**
- * Compute context usage percentage from structured token data.
+ * Compute the context usage percentage of a reading.
  * Accounts for the autocompact buffer: usable capacity = contextWindow * (1 - buffer%).
- * Uses the context window from usage data, then modelContextWindow, then DEFAULT_CONTEXT_WINDOW.
  *
- * A reading with no token count and a percentage of the whole window scales that
- * percentage to the usable capacity the same way.
+ * A percentage that the provider states wins, because the provider knows the window that it measures against. It is a
+ * share of the whole window, so it scales to the usable capacity. Otherwise the token count gives the percentage, with
+ * the context window from usage data, then modelContextWindow, then DEFAULT_CONTEXT_WINDOW.
  */
 export function computePercentage(usage: ContextUsageInfo | undefined, modelContextWindow?: number, agentProvider?: AgentProvider): number | null {
   if (!usage)
@@ -62,8 +57,8 @@ export function computePercentage(usage: ContextUsageInfo | undefined, modelCont
   const usableShare = 1 - contextBufferPct(agentProvider) / 100
   if (usableShare <= 0)
     return null
-  if (isPercentOnlyUsage(usage))
-    return Math.min(100, Math.max(0, (usage.usagePercent ?? 0) / usableShare))
+  if (usage.usagePercent !== undefined)
+    return Math.min(100, Math.max(0, usage.usagePercent / usableShare))
   const total = contextSize(usage)
   if (total <= 0)
     return null

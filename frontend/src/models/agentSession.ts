@@ -18,8 +18,8 @@ export interface ContextUsageInfo {
   contextTokens?: number
   contextWindow?: number
   /**
-   * The fill of the context window in percent, for a provider that reports the fill
-   * and no token count. A reading that states tokens wins over it.
+   * The fill of the context window in percent, for a provider that reports the fill.
+   * It wins over the share that the token count gives.
    */
   usagePercent?: number
 }

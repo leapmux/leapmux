@@ -1123,6 +1123,17 @@ describe('UsageTabView', () => {
           activeTurn: true,
         }),
         create(UsageBurningTabSchema, {
+          agentId: 'agent-qoder-ctx',
+          title: 'Reported Percent Tab',
+          agentProvider: AgentProvider.QODER,
+          tokensPerMin: 20_000n,
+          contextTokens: 12_040n,
+          contextPercent: 9.375,
+          cacheHitPercent: 0,
+          sessionWindowTokens: 12_040n,
+          activeTurn: true,
+        }),
+        create(UsageBurningTabSchema, {
           agentId: 'agent-unknown-ctx',
           title: 'Unknown Window Tab',
           agentProvider: AgentProvider.CODEX,
@@ -1162,10 +1173,12 @@ describe('UsageTabView', () => {
     })
 
     // ALTITUDE-6: Limits pane applies Claude's 16.5% autocompact buffer (100k / (200k * 0.835) = 60%)
+    // prefers a reported percent to a share of the default window (12,040 / 200k = 6%),
     // and omits Context altogether when no context tokens or percent exist.
     fireEvent.click(screen.getByRole('radio', { name: 'Limits' }))
     await waitFor(() => {
       expect(screen.getByTestId('usage-burning-row-agent-claude-ctx').textContent).toContain('Context 60%')
+      expect(screen.getByTestId('usage-burning-row-agent-qoder-ctx').textContent).toContain('Context 9%')
       expect(screen.getByTestId('usage-burning-row-agent-unknown-ctx').textContent).not.toContain('Context')
     })
   })
