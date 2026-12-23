@@ -21,16 +21,18 @@ import (
 // test can replace the native service manager, the foreground run, the
 // Worker's registration files and the version.
 type cliRunners struct {
-	modes   modeDependencies
-	version func() string
+	modes         modeDependencies
+	version       func() string
+	buildIdentity func() version.Identity
 }
 
 // defaultCLIRunners returns the runners of the shipped binary. A test starts
 // from it and replaces one field, so no field it leaves alone is nil.
 func defaultCLIRunners() cliRunners {
 	return cliRunners{
-		modes:   defaultModeDependencies(),
-		version: version.Format,
+		modes:         defaultModeDependencies(),
+		version:       version.Format,
+		buildIdentity: version.CurrentIdentity,
 	}
 }
 

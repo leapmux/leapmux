@@ -34,6 +34,11 @@ var BuildTime string
 // outside any named ref.
 var Branch string
 
+// IsDirty reports whether the binary was built from a modified Git working
+// tree. applyVCSBuildInfo sets it from Go's vcs.modified build setting, and
+// Identity.Normalized also treats a "-dirty" suffix on CommitHash as dirty.
+var IsDirty bool
+
 func init() {
 	if info, ok := debug.ReadBuildInfo(); ok {
 		applyVCSBuildInfo(info)
@@ -54,6 +59,9 @@ func applyVCSBuildInfo(info *debug.BuildInfo) {
 		case "vcs.modified":
 			modified = strings.TrimSpace(setting.Value)
 		}
+	}
+	if modified == "true" {
+		IsDirty = true
 	}
 	if strings.TrimSpace(CommitHash) == "" && revision != "" {
 		if len(revision) > vcsShortHashLen {
@@ -138,4 +146,122 @@ func FormatLocalTimestamp(iso string) string {
 		zone = local.Format("-07:00")
 	}
 	return local.Format("Mon, 1/2/2006, 3:04:05 PM") + " " + zone
+}
+
+// Identity holds the source-level build identity of a LeapMux binary.
+// Unlike Format, it excludes BuildTime so two binaries compiled from the same
+// source tree (such as the Desktop sidecar and the bundled CLI) match even
+// when compiled at different times.
+type Identity struct {
+	Version    string `json:"version"`
+	CommitHash string `json:"commit_hash,omitempty"`
+	CommitTime string `json:"commit_time,omitempty"`
+	Branch     string `json:"branch,omitempty"`
+	IsDirty    bool   `json:"is_dirty"`
+}
+
+// CurrentIdentity returns the normalized source-level build identity of this
+// running binary.
+func CurrentIdentity() Identity {
+	return IdentityFor(BuildInfoProto(), IsDirty)
+}
+
+// IdentityFor derives a normalized source-level build identity from a BuildInfo
+// message and an explicit dirty flag.
+func IdentityFor(b *leapmuxv1.BuildInfo, isDirty bool) Identity {
+	return Identity{
+		Version:    b.GetVersion(),
+		CommitHash: b.GetCommitHash(),
+		CommitTime: b.GetCommitTime(),
+		Branch:     b.GetBranch(),
+		IsDirty:    isDirty,
+	}.Normalized()
+}
+
+// Normalized returns a copy of id with canonicalized fields:
+//   - Version trimmed and stripped of any leading "v".
+//   - CommitHash lowercased and stripped of any "-dirty" suffix (folded into IsDirty).
+//   - CommitTime normalized to RFC 3339 UTC when parseable.
+//   - Branch trimmed, with "main" normalized to empty to match detached/local builds.
+func (id Identity) Normalized() Identity {
+	hash, hashDirty := splitCommitDirty(id.CommitHash)
+	return Identity{
+		Version:    NormalizeVersion(id.Version),
+		CommitHash: hash,
+		CommitTime: normalizeCommitTime(id.CommitTime),
+		Branch:     normalizeBranch(id.Branch),
+		IsDirty:    id.IsDirty || hashDirty,
+	}
+}
+
+// Matches reports whether id and other describe the same source build.
+// Both sides must have a non-empty Version. CommitTime compares normalized UTC
+// instants, Branch normalizes "main" to empty, IsDirty must agree, and
+// non-empty CommitHash values match via CommitsMatch (supporting short/long
+// hex prefixes of the same commit).
+func (id Identity) Matches(other Identity) bool {
+	a := id.Normalized()
+	b := other.Normalized()
+	if a.Version == "" || b.Version == "" || a.Version != b.Version {
+		return false
+	}
+	if a.IsDirty != b.IsDirty {
+		return false
+	}
+	if a.Branch != b.Branch {
+		return false
+	}
+	if a.CommitTime != b.CommitTime {
+		return false
+	}
+	if a.CommitHash == "" && b.CommitHash == "" {
+		return true
+	}
+	return CommitsMatch(a.CommitHash, b.CommitHash)
+}
+
+// String returns an unambiguous single-line representation of the normalized
+// identity for persistence (such as devtools state.LastVersion).
+func (id Identity) String() string {
+	n := id.Normalized()
+	dirty := "false"
+	if n.IsDirty {
+		dirty = "true"
+	}
+	return "version=" + escapeIdentityField(n.Version) +
+		"; commit=" + escapeIdentityField(n.CommitHash) +
+		"; commit_time=" + escapeIdentityField(n.CommitTime) +
+		"; branch=" + escapeIdentityField(n.Branch) +
+		"; dirty=" + dirty
+}
+
+func normalizeCommitTime(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	t, err := time.Parse(time.RFC3339Nano, trimmed)
+	if err != nil {
+		return trimmed
+	}
+	return t.UTC().Format(time.RFC3339Nano)
+}
+
+func normalizeBranch(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "main" {
+		return ""
+	}
+	return trimmed
+}
+
+var identityFieldEscaper = strings.NewReplacer(
+	"%", "%25",
+	";", "%3B",
+	"\r", "%0D",
+	"\n", "%0A",
+)
+
+func escapeIdentityField(s string) string {
+	return identityFieldEscaper.Replace(s)
 }

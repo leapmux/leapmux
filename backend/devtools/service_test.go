@@ -15,6 +15,7 @@ import (
 	"github.com/leapmux/leapmux/internal/skills"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/util/atomicfile"
+	"github.com/leapmux/leapmux/util/version"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -451,7 +452,7 @@ func TestSet_TerminalResult(t *testing.T) {
 		return ""
 	}
 	on := true
-	testutil.WriteCompletionGenerator(t, h.cfg.Generator, "other-build", "new")
+	testutil.WriteCompletionGenerator(t, h.cfg.Generator, version.Identity{Version: "other-build"}, "new")
 	res, err := h.Set(t.Context(), &pb.SetDevtoolsRequest{Terminal: &on})
 	require.NoError(t, err)
 	assert.False(t, res.TerminalConfigured)

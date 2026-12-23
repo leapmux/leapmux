@@ -1,11 +1,11 @@
 package devtools
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -24,8 +24,11 @@ func TestCompletionUsesOnlyTheSuppliedVersionMatchedCLI(t *testing.T) {
 	dir := t.TempDir()
 	cli := filepath.Join(dir, "leapmux")
 	log := filepath.Join(dir, "calls")
-	message := `{"data":{"build_identity":` + strconv.Quote(version.Format()) + `,"script":"zsh"}}`
-	testutil.WriteExecutable(t, cli, "#!/bin/sh\nprintf '%s\\n' \"$*\" >> "+shellquote.POSIX.Quote(log)+"\nprintf '%s\\n' "+shellquote.POSIX.Quote(message)+"\n")
+	payload, err := json.Marshal(map[string]map[string]any{
+		"data": {"build_identity": version.CurrentIdentity(), "script": "zsh"},
+	})
+	require.NoError(t, err)
+	testutil.WriteExecutable(t, cli, "#!/bin/sh\nprintf '%s\\n' \"$*\" >> "+shellquote.POSIX.Quote(log)+"\nprintf '%s\\n' "+shellquote.POSIX.Quote(string(payload))+"\n")
 	got, err := completionScript(t.Context(), cli, leapmuxv1.SetupShell_SETUP_SHELL_ZSH)
 	require.NoError(t, err)
 	assert.Equal(t, "zsh", string(got))
@@ -34,7 +37,7 @@ func TestCompletionUsesOnlyTheSuppliedVersionMatchedCLI(t *testing.T) {
 	assert.Equal(t, "completion zsh --json\n", string(calls))
 	_, err = completionScript(t.Context(), "leapmux", leapmuxv1.SetupShell_SETUP_SHELL_ZSH)
 	require.ErrorContains(t, err, "trusted completion generator")
-	testutil.WriteCompletionGenerator(t, cli, "another-build", "completion script")
+	testutil.WriteCompletionGenerator(t, cli, version.Identity{Version: "another-build"}, "completion script")
 	_, err = completionScript(t.Context(), cli, leapmuxv1.SetupShell_SETUP_SHELL_ZSH)
 	require.ErrorContains(t, err, "different build identities")
 	h, a := setupShellTestHost(t, []string{"/bin/zsh"})
@@ -88,7 +91,7 @@ func TestSet_GeneratorOnlyFailureLeavesTerminalOff(t *testing.T) {
 	t.Parallel()
 	h, a := setupShellTestHost(t, []string{"zsh"})
 	h.cfg.CommandSource = ""
-	testutil.WriteCompletionGenerator(t, h.cfg.Generator, "another-build", "completion script")
+	testutil.WriteCompletionGenerator(t, h.cfg.Generator, version.Identity{Version: "another-build"}, "completion script")
 	on := true
 	result, err := h.Set(t.Context(), &leapmuxv1.SetDevtoolsRequest{Terminal: &on})
 	require.NoError(t, err)
@@ -103,4 +106,102 @@ func TestSet_GeneratorOnlyFailureLeavesTerminalOff(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, state.TerminalEnabled)
 	assert.False(t, state.SuggestionClaimed)
+}
+
+func TestCompletionMatchesSameSourceBuiltAtDifferentTimes(t *testing.T) {
+	savedValue, savedHash, savedCommitTime, savedBuildTime, savedBranch, savedDirty :=
+		version.Value, version.CommitHash, version.CommitTime, version.BuildTime, version.Branch, version.IsDirty
+	defer func() {
+		version.Value, version.CommitHash, version.CommitTime, version.BuildTime, version.Branch, version.IsDirty =
+			savedValue, savedHash, savedCommitTime, savedBuildTime, savedBranch, savedDirty
+	}()
+
+	version.Value = "0.0.1-dev"
+	version.CommitHash = "73fa65655"
+	version.CommitTime = "2026-12-23T16:20:45Z"
+	version.Branch = "main"
+	version.IsDirty = false
+	version.BuildTime = "2026-12-23T16:32:19Z"
+
+	cli := filepath.Join(t.TempDir(), commandFilename("leapmux"))
+	testutil.WriteCompletionGenerator(t, cli, version.CurrentIdentity(), "#compdef leapmux\n")
+
+	// Simulate the Desktop sidecar compiled 11 seconds later from the same commit.
+	version.BuildTime = "2026-12-23T16:32:30Z"
+	got, err := completionScript(t.Context(), cli, leapmuxv1.SetupShell_SETUP_SHELL_ZSH)
+	require.NoError(t, err)
+	assert.Equal(t, "#compdef leapmux\n", string(got))
+
+	// Equivalent CommitTime offset and shorter CommitHash prefix still match.
+	testutil.WriteCompletionGenerator(t, cli, version.Identity{
+		Version:    "0.0.1-dev",
+		CommitHash: "73fa656",
+		CommitTime: "2026-12-24T01:20:45+09:00",
+		Branch:     "",
+		IsDirty:    false,
+	}, "#compdef leapmux\n")
+	got, err = completionScript(t.Context(), cli, leapmuxv1.SetupShell_SETUP_SHELL_ZSH)
+	require.NoError(t, err)
+	assert.Equal(t, "#compdef leapmux\n", string(got))
+
+	// Mismatches on any source identity field (or an empty identity) are rejected.
+	for _, tc := range []struct {
+		name string
+		id   version.Identity
+	}{
+		{name: "empty identity", id: version.Identity{}},
+		{name: "different version", id: version.Identity{Version: "0.0.2-dev", CommitHash: "73fa65655", CommitTime: "2026-12-23T16:20:45Z"}},
+		{name: "different commit hash", id: version.Identity{Version: "0.0.1-dev", CommitHash: "abcdef123", CommitTime: "2026-12-23T16:20:45Z"}},
+		{name: "different commit time", id: version.Identity{Version: "0.0.1-dev", CommitHash: "73fa65655", CommitTime: "2026-12-23T16:20:46Z"}},
+		{name: "different branch", id: version.Identity{Version: "0.0.1-dev", CommitHash: "73fa65655", CommitTime: "2026-12-23T16:20:45Z", Branch: "feature/x"}},
+		{name: "different dirty state", id: version.Identity{Version: "0.0.1-dev", CommitHash: "73fa65655", CommitTime: "2026-12-23T16:20:45Z", IsDirty: true}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testutil.WriteCompletionGenerator(t, cli, tc.id, "#compdef leapmux\n")
+			_, err := completionScript(t.Context(), cli, leapmuxv1.SetupShell_SETUP_SHELL_ZSH)
+			require.ErrorIs(t, err, errGeneratorVersion)
+		})
+	}
+
+	t.Run("non-object build_identity returns invalid response error", func(t *testing.T) {
+		testutil.WriteCompletionGenerator(t, cli, "0.0.1-dev", "#compdef leapmux\n")
+		_, err := completionScript(t.Context(), cli, leapmuxv1.SetupShell_SETUP_SHELL_ZSH)
+		require.ErrorContains(t, err, "invalid completion response")
+	})
+}
+
+func TestRefreshOnStartupSkipsGeneratorWhenOnlyBuildTimeDiffers(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix zsh fixture")
+	}
+	savedValue, savedHash, savedCommitTime, savedBuildTime, savedBranch, savedDirty :=
+		version.Value, version.CommitHash, version.CommitTime, version.BuildTime, version.Branch, version.IsDirty
+	defer func() {
+		version.Value, version.CommitHash, version.CommitTime, version.BuildTime, version.Branch, version.IsDirty =
+			savedValue, savedHash, savedCommitTime, savedBuildTime, savedBranch, savedDirty
+	}()
+
+	version.Value = "0.0.1-dev"
+	version.CommitHash = "73fa65655"
+	version.CommitTime = "2026-12-23T16:20:45Z"
+	version.Branch = "main"
+	version.IsDirty = false
+	version.BuildTime = "2026-12-23T16:32:19Z"
+
+	h, a := setupShellTestHost(t, []string{"/bin/zsh"})
+	on := true
+	res, err := h.Set(t.Context(), &leapmuxv1.SetDevtoolsRequest{Terminal: &on})
+	require.NoError(t, err)
+	require.Empty(t, res.ApplyError)
+	require.Empty(t, res.Warnings)
+
+	// Replace the generator with one that fails if invoked, then simulate a
+	// second binary from the same source compiled at a different BuildTime.
+	testutil.WriteExecutable(t, h.cfg.Generator, "#!/bin/sh\nexit 1\n")
+	version.BuildTime = "2026-12-23T16:32:30Z"
+	require.NoError(t, h.RefreshOnStartup(t.Context()))
+
+	state, err := readAccountState(a)
+	require.NoError(t, err)
+	assert.Equal(t, version.CurrentIdentity().String(), state.LastVersion)
 }

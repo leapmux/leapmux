@@ -22,7 +22,7 @@ func newBashSetupFixture(t *testing.T) setupCLIFixture {
 	t.Helper()
 	f := newSetupFixture(t)
 	f.config.Generator = filepath.Join(f.home, "completion-generator")
-	testutil.WriteCompletionGenerator(t, f.config.Generator, version.Format(), bashSetupFixtureScript)
+	testutil.WriteCompletionGenerator(t, f.config.Generator, version.CurrentIdentity(), bashSetupFixtureScript)
 	f.config.Shells = func() shelldiscovery.Inventory {
 		return shelldiscovery.Inventory{Paths: []string{"/bin/bash"}, Default: "/bin/bash"}
 	}
