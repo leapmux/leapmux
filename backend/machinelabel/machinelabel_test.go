@@ -9,10 +9,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestLabelFor(t *testing.T) {
+func TestOSName(t *testing.T) {
 	t.Parallel()
 	for goos, want := range map[string]string{"darwin": "macOS", "windows": "Windows", "linux": "Linux", "freebsd": "freebsd"} {
-		assert.Equal(t, want, labelFor(goos))
+		assert.Equal(t, want, OSName(goos))
 	}
 }
 
