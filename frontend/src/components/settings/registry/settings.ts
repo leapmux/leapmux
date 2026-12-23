@@ -994,7 +994,7 @@ export const browserSettings: BrowserSettingDecl[] = [
     id: 'advanced.dataAtLogOut',
     category: 'advanced',
     label: 'When you log out',
-    help: 'What LeapMux does with your unsent messages, closed tabs, titles, and usage numbers on this device.',
+    help: 'What LeapMux does with the data of your account on this device, such as unsent messages and closed tabs.',
     keywords: [
       'log out',
       'sign out',
