@@ -671,7 +671,9 @@ func (a *Agent) endTurnWithTeardown(state *cascadeState, completion agent.Messag
 			return err
 		}
 	}
-	if nativeIdle && state.parent == nil && !wakeupPending && !a.IsDiscardingOutput() && a.cascadeCurrent(state) {
+	// Open background work does not defer the settlement: this turn is over, and
+	// no later frame repeats its failure. A wakeup turn settles its own result.
+	if nativeIdle && state.parent == nil && !a.IsDiscardingOutput() && a.cascadeCurrent(state) {
 		a.settleUsageRetry(completion, turnModelID, heldErrorStep)
 	}
 	a.finishInputReplies(state, nativeIdle, completion)
