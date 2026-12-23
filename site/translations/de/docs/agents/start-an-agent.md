@@ -3,7 +3,7 @@ title: "Einen Agent starten"
 description: "Starten Sie einen oder gleich mehrere Coding-Agents in LeapMux: Wählen Sie Ordner, Git-Worktree, Modell und Berechtigungen und senden Sie die erste Nachricht."
 type: docs
 weight: 1
-source_blob: 71db181bf4a7312747ea6aef1cceb04bfd5f8d43
+source_blob: dc6a85b86c30fff8a9d7c418e4dbfbf5b8995584
 ---
 
 Starten Sie einen Coding-Agent in einem Ordner Ihrer Wahl, mit oder ohne erste Nachricht.
@@ -32,7 +32,7 @@ Aus dem Launcher wird ein Chat. Sie sehen Ihre Nachricht, und der Agent beginnt 
 
 Wenn die Liste in Schritt 5 Ihren Agent nicht enthält, installieren Sie sein Programm auf diesem Rechner und klicken Sie neben dem Suchfeld der Liste auf die Schaltfläche zum Aktualisieren. Die Seite [Probleme mit Agents und Terminals beheben](/docs/troubleshooting/agents-and-terminals/) erklärt, warum ein Agent sonst noch fehlen kann.
 
-{{< screenshot src="launcher-model-picker" alt="Die geöffnete Liste unter dem Nachrichtenfeld des Launchers. Sie hat das Feld Search agent or model mit einer Schaltfläche zum Aktualisieren daneben und eine Zeile für jeden Agent. Die Zeile von Claude Code ist aufgeklappt und zeigt fünf Modelle, und ein Häkchen zeigt, dass Sonnet ausgewählt ist." caption="Die Schaltfläche neben dem Suchfeld sucht noch einmal nach den Agents auf dem Rechner." >}}
+{{< screenshot src="launcher-model-picker" alt="Die geöffnete Liste unter dem Nachrichtenfeld des Launchers. Sie hat das Feld Search agent or model mit einer Schaltfläche zum Aktualisieren daneben und eine Zeile für jeden Agent. Die Zeile von Claude Code ist aufgeklappt und zeigt fünf Modelle, und ein Häkchen zeigt, dass Sonnet ausgewählt ist." caption="Die Schaltfläche neben dem Suchfeld sucht noch einmal nach den Agents auf dem Rechner und fragt jeden Agent, welche Modelle er derzeit anbietet." >}}
 
 In Schritt 3 blendet das Auge über dem Verzeichnisbaum versteckte Dateien ein, und das Haus öffnet Ihr Home-Verzeichnis. Unter Windows wählen Sie das Laufwerk in einem Menü neben dem Pfad aus.
 

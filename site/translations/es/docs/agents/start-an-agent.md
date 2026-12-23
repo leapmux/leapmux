@@ -3,7 +3,7 @@ title: "Iniciar un agente"
 description: "Inicie un agente en LeapMux: elija su carpeta, su worktree de Git, su modelo y sus permisos, y envíe el primer mensaje. También puede iniciar varios a la vez."
 type: docs
 weight: 1
-source_blob: 71db181bf4a7312747ea6aef1cceb04bfd5f8d43
+source_blob: dc6a85b86c30fff8a9d7c418e4dbfbf5b8995584
 ---
 
 Inicie un agente de programación en la carpeta que elija, con o sin un primer mensaje.
@@ -32,7 +32,7 @@ El lanzador se convierte en un chat. Verá su mensaje, y el agente empezará a t
 
 Si la lista del paso 5 no contiene su agente, instale el programa del agente en esa máquina y haga clic en el botón de actualizar situado junto al campo de búsqueda de la lista. La página [Resolver problemas de agentes y terminales](/docs/troubleshooting/agents-and-terminals/) explica qué otras causas pueden ocultar un agente.
 
-{{< screenshot src="launcher-model-picker" alt="La lista abierta debajo del campo de mensaje del lanzador. Tiene el campo Search agent or model, con un botón de actualizar al lado, y una fila para cada agente. La fila de Claude Code está abierta y muestra cinco modelos, y una marca de verificación indica que Sonnet está seleccionado." caption="El botón situado junto al campo de búsqueda vuelve a buscar los agentes en la máquina." >}}
+{{< screenshot src="launcher-model-picker" alt="La lista abierta debajo del campo de mensaje del lanzador. Tiene el campo Search agent or model, con un botón de actualizar al lado, y una fila para cada agente. La fila de Claude Code está abierta y muestra cinco modelos, y una marca de verificación indica que Sonnet está seleccionado." caption="El botón situado junto al campo de búsqueda vuelve a buscar los agentes en la máquina y consulta a cada agente qué modelos ofrece actualmente." >}}
 
 En el paso 3, el icono del ojo situado encima del árbol de carpetas muestra los archivos ocultos, y el de la casa abre su carpeta personal. En Windows, un menú situado junto a la ruta selecciona la unidad.
 

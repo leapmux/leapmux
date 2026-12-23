@@ -35,7 +35,7 @@ The launcher becomes a chat. You see your message, and the agent starts to work.
 
 If the list in step 5 does not hold your agent, install its program on that machine and click the refresh button beside the search field of the list. [Fix Agent and Terminal Problems](/docs/troubleshooting/agents-and-terminals/) explains what else can hide an agent.
 
-{{< screenshot src="launcher-model-picker" alt="The open list below the message box of the launcher. It has the field Search agent or model with a refresh button beside it, and one row for each agent. The row of Claude Code is open and shows five models, and a check mark shows that Sonnet is selected." caption="The button beside the search field looks for the agents on the machine again, and asks each agent for its current models." >}}
+{{< screenshot src="launcher-model-picker" alt="The open list below the message box of the launcher. It has the field Search agent or model with a refresh button beside it, and one row for each agent. The row of Claude Code is open and shows five models, and a check mark shows that Sonnet is selected." caption="The button beside the search field looks for the agents on the machine again, and asks each agent which models it offers now." >}}
 
 In step 3, the eye above the folder tree shows hidden files, and the house opens your home folder. On Windows, a menu beside the path selects the drive.
 
