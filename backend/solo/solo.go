@@ -30,6 +30,7 @@ import (
 	noiseutil "github.com/leapmux/leapmux/internal/noise"
 	"github.com/leapmux/leapmux/internal/worker/browser"
 	workerconfig "github.com/leapmux/leapmux/internal/worker/config"
+	"github.com/leapmux/leapmux/internal/worker/modelcatalog"
 	"github.com/leapmux/leapmux/internal/workerkeys"
 	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/locallisten"
@@ -1046,6 +1047,7 @@ func start(ctx context.Context, cfg Config, d deps, prepared *PreparedConfig, ro
 			hubCfg:           hubCfg,
 			encryptionMode:   prepared.encryptionMode,
 			browserSettings:  prepared.browserSettings,
+			modelCatalog:     prepared.modelCatalog,
 			listenURL:        listenURL,
 			controlCLI:       cfg.ControlCLI,
 			sshAuthBroker:    cfg.SshAuthBroker,
@@ -1217,6 +1219,7 @@ type workerBringUp struct {
 	hubCfg          *hubconfig.Config
 	encryptionMode  leapmuxv1.EncryptionMode
 	browserSettings browser.Settings
+	modelCatalog    modelcatalog.Settings
 	listenURL       string
 	// controlCLI is Config.ControlCLI, which worker.Run receives unchanged.
 	controlCLI      string
@@ -1324,6 +1327,7 @@ func bringUpLocalWorker(ctx context.Context, p workerBringUp) error {
 			EncryptionMode:          p.encryptionMode,
 			UseLoginShell:           p.hubCfg.ExtraBool("use_login_shell", true),
 			Browser:                 browserSettings,
+			ModelCatalog:            p.modelCatalog,
 			SshEnabled:              true,
 			RefuseWorkerCalls:       !p.hubCfg.ExtraBool("accept_worker_calls", true),
 			SshAuthBroker:           p.sshAuthBroker,
@@ -1697,25 +1701,39 @@ func defaultExtraFlags() []hubconfig.ExtraFlagDef {
 		hubconfig.IntExtraFlag("max-incomplete-chunked", "max_incomplete_chunked", "Timeout and limit options", fmt.Sprintf("maximum in-flight chunked sequences per channel for the embedded Worker (0 = %d)", contracts.DefaultMaxIncompleteChunked), 0),
 		hubconfig.IntExtraFlag("agent-startup-concurrency", "agent_startup_concurrency", "Timeout and limit options", fmt.Sprintf("how many agents the embedded Worker brings back at once after a restart (0 = %d, or the CPU count when that is lower)", workerconfig.DefaultMaxStartupConcurrency), 0),
 	}
-	for _, spec := range workerconfig.BrowserFlagSpecs(true) {
-		flags = append(flags, browserExtraFlagDef(spec))
+	for _, spec := range workerconfig.SharedFlagSpecs(true) {
+		flags = append(flags, sharedExtraFlagDef(spec))
 	}
 	return flags
 }
 
-func browserExtraFlagDef(spec workerconfig.BrowserFlagSpec) hubconfig.ExtraFlagDef {
+func sharedExtraFlagDef(spec workerconfig.FlagSpec) hubconfig.ExtraFlagDef {
 	switch spec.Kind {
-	case workerconfig.BrowserFlagBool:
+	case workerconfig.FlagBool:
 		return hubconfig.BoolExtraFlag(spec.Name, spec.KoanfKey, spec.Group, spec.Usage, spec.Default.(bool))
-	case workerconfig.BrowserFlagString:
+	case workerconfig.FlagString:
 		return hubconfig.StringExtraFlag(spec.Name, spec.KoanfKey, spec.Group, spec.Usage, spec.Default.(string))
-	case workerconfig.BrowserFlagInt:
+	case workerconfig.FlagInt:
 		return hubconfig.IntExtraFlag(spec.Name, spec.KoanfKey, spec.Group, spec.Usage, spec.Default.(int))
-	case workerconfig.BrowserFlagDuration:
+	case workerconfig.FlagDuration:
 		return hubconfig.DurationExtraFlag(spec.Name, spec.KoanfKey, spec.Group, spec.Usage, spec.Default.(time.Duration))
 	default:
-		panic(fmt.Sprintf("solo: unsupported browser flag kind %d for %q", spec.Kind, spec.Name))
+		panic(fmt.Sprintf("solo: unsupported flag kind %d for %q", spec.Kind, spec.Name))
 	}
+}
+
+// modelCatalogSettingsFromExtras reads the embedded Worker's model catalog flags
+// from the Hub's extras.
+func modelCatalogSettingsFromExtras(cfg *hubconfig.Config) (modelcatalog.Settings, error) {
+	defaults := modelcatalog.DefaultSettings()
+	settings := modelcatalog.Settings{
+		Refresh: cfg.ExtraBool("model_catalog_refresh", defaults.Refresh),
+		URL:     cfg.ExtraString("model_catalog_url", defaults.URL),
+	}
+	if err := settings.Validate(); err != nil {
+		return modelcatalog.Settings{}, fmt.Errorf("%w (LEAPMUX_HUB_MODEL_CATALOG_URL, --model-catalog-url)", err)
+	}
+	return settings, nil
 }
 
 // browserSettingsFromExtras reads the embedded Worker's browser flags from

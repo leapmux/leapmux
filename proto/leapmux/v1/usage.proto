@@ -350,7 +350,6 @@ message UsagePriceOverride {
 message ListUsagePriceOverridesRequest {}
 message ListUsagePriceOverridesResponse {
   repeated UsagePriceOverride overrides = 1;
-  string catalog_version = 2;
 }
 
 message SetUsagePriceOverrideRequest {

@@ -99,6 +99,8 @@ function makeMockRpc() {
     refreshUsageQuotas: vi.fn(),
     listUsagePriceOverrides: vi.fn(),
     setUsagePriceOverride: vi.fn(),
+    getModelCatalog: vi.fn(),
+    refreshModelCatalog: vi.fn(),
     getUsageConfig: vi.fn(),
     updateUsageConfig: vi.fn(),
   }
@@ -354,8 +356,9 @@ function setupHarness(opts?: {
           }),
         ]
       : [],
-    catalogVersion: '2026-12',
   }))
+  // The dialog works without the price list. UsagePriceOverrideDialog.test.tsx covers the list.
+  rpc.getModelCatalog.mockRejectedValue(new Error('no price list'))
 
   rpc.setUsagePriceOverride.mockResolvedValue(create(SetUsagePriceOverrideResponseSchema, {
     overrides: [],
@@ -932,7 +935,7 @@ describe('UsageTabView', () => {
     expect(downloadUsageBlobMock.mock.calls[1]?.[1]).toBe('usage-2026-12-21.json')
   })
 
-  it('rejects empty model patterns and negative rates in the price override dialog without sending RPCs', async () => {
+  it('rejects an empty model and negative rates in the price override dialog without sending RPCs', async () => {
     const { rpc, store, workers } = setupHarness()
 
     render(withPreferences(() => (
@@ -954,7 +957,7 @@ describe('UsageTabView', () => {
     })
     fireEvent.click(screen.getByTestId('usage-override-save-btn'))
 
-    expect(screen.getByRole('alert').textContent).toContain('Model pattern is required.')
+    expect(screen.getByRole('alert').textContent).toContain('Model is required.')
     expect(rpc.setUsagePriceOverride).not.toHaveBeenCalled()
 
     fireEvent.input(patternInput, {

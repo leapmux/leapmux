@@ -3,7 +3,7 @@ title: "Uso e limites"
 description: "Veja quanto resta das assinaturas dos seus agentes, quantos tokens eles usaram e o custo a preços de API em todas as suas máquinas, tudo em uma só visualização."
 type: docs
 weight: 7
-source_blob: 9a3bd1e1a5febda9857f8889c1c7344cf448caf8
+source_blob: e9186d6e1f3df5ee107e70ffb4e2727962902e4e
 ---
 
 A visualização **Usage** responde a duas perguntas: quanto resta dos limites das suas assinaturas e quantos tokens os seus agentes usaram. Ela abrange todos os agentes em todas as máquinas conectadas ao LeapMux.
@@ -79,9 +79,11 @@ O custo é uma estimativa a preços de API. **Ele não é a fatura da sua assina
 
 1. O custo que o agente informa.
 2. O seu próprio preço para o modelo.
-3. A lista de preços no LeapMux. Ela faz parte de cada versão, portanto o LeapMux não faz nenhuma solicitação de rede para obtê-la.
+3. A lista de preços do LeapMux. Ela informa o preço em vigor no dia do turno.
 
 Um modelo sem preço mostra **Plan quota**. Para adicionar um preço, clique em **Set Price** ao lado do modelo na tabela **Breakdown**.
+
+Cada máquina baixa uma vez por dia a lista de preços mais recente de leapmux.dev. Para baixá-la agora, clique em **Set Price** e depois em **Check for New Prices**. Você pode [desativar o download](/docs/self-hosting/configuration-reference/#model-catalog-options). Nesse caso, a máquina usa os preços incluídos na versão do LeapMux instalada nela.
 
 ## Ocultar nomes e exportar os dados {#hide-names-and-export-the-data}
 

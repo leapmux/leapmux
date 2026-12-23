@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,6 +27,7 @@ import (
 	"github.com/leapmux/leapmux/hubtransport"
 	"github.com/leapmux/leapmux/internal/rpcaccess"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
+	"github.com/leapmux/leapmux/internal/worker/modelcatalog"
 
 	"github.com/leapmux/leapmux/internal/util/optionids"
 	"github.com/leapmux/leapmux/internal/util/sqltime"
@@ -108,7 +110,9 @@ type Service struct {
 	Watchers   *WatcherManager // Fan-out manager for event broadcasting
 	Output     *OutputHandler  // Agent output NDJSON processor
 	InputQueue *inputqueue.Manager
-	Usage      *usage.Engine
+	// ModelCatalog supplies the prices and the context windows of the models.
+	ModelCatalog *modelcatalog.Service
+	Usage        *usage.Engine
 
 	// RemoteIPC supplies per-agent local-IPC servers for the
 	// `leapmux control` CLI. Nil disables remote control (env vars are
@@ -821,6 +825,9 @@ type Config struct {
 	// BrowserEnabled is --browser-enabled: false refuses every browser tab
 	// and every WorkerBrowserService call.
 	BrowserEnabled bool
+	// ModelCatalogSettings decides whether and from where the Worker downloads
+	// the model catalog. The zero value never downloads.
+	ModelCatalogSettings modelcatalog.Settings
 	// HubBridgeDial, when non-nil, takes precedence over HubEndpoint as the SSH
 	// bridge proxy upstream so Solo Workers never dial local IPC.
 	HubBridgeDial func(context.Context) (net.Conn, error)
@@ -907,15 +914,20 @@ func New(cfg Config) *Service {
 	sshAutoConnectCtx, sshAutoConnectCancel := context.WithCancel(context.Background())
 	setupContext, cancelSetup := context.WithCancel(context.Background())
 	svc := &Service{development: development.New(cfg.DataDir, cfg.HomeDir, cfg.Clock), setupContext: setupContext, cancelSetup: cancelSetup, setupStartupDone: make(chan struct{}),
-		Config:                  cfg,
-		displayName:             cfg.Name,
-		Queries:                 queries,
-		Watchers:                watchers,
-		Output:                  output,
-		AgentStartup:            newAgentStartupRegistry(cfg.Clock),
-		TerminalStartup:         newTerminalStartupRegistry(cfg.Clock),
-		QuakeTerminals:          NewQuakeTerminalStore(),
-		PrivateEvents:           NewPrivateEventsBus(),
+		Config:          cfg,
+		displayName:     cfg.Name,
+		Queries:         queries,
+		Watchers:        watchers,
+		Output:          output,
+		AgentStartup:    newAgentStartupRegistry(cfg.Clock),
+		TerminalStartup: newTerminalStartupRegistry(cfg.Clock),
+		QuakeTerminals:  NewQuakeTerminalStore(),
+		PrivateEvents:   NewPrivateEventsBus(),
+		ModelCatalog: modelcatalog.NewService(modelcatalog.Config{
+			Settings: cfg.ModelCatalogSettings,
+			Dir:      filepath.Join(cfg.DataDir, "model-catalog"),
+			Clock:    cfg.Clock,
+		}),
 		sshAutoConnectCtx:       sshAutoConnectCtx,
 		sshAutoConnectCancel:    sshAutoConnectCancel,
 		lastBellAt:              make(map[string]time.Time),
@@ -2234,6 +2246,7 @@ func registerAllWithGuards(d *channel.Dispatcher, svc *Service) map[string]metho
 	registerCloseTabHandler(ownerOnly, svc)
 	registerWorkerPrivateCommandHandlers(ownerOnly, svc)
 	registerUsageHandlers(ownerOnly, svc)
+	registerModelCatalogHandlers(ownerOnly, svc)
 	registerCleanupHandlers(ownerOnly, svc)
 	registerSysInfoHandlers(ownerOnly, svc)
 	registerSshHostHandlers(ownerOnly, svc)

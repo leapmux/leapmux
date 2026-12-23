@@ -16,7 +16,7 @@ func TestConfigReferenceListsEveryWorkerOption(t *testing.T) {
 	t.Parallel()
 	type option struct{ flag, fallback string }
 	documented := map[string]option{}
-	for _, heading := range []string{"### Worker options", "### Browser options", "### Timeout and limit options", "### Worker SQLite options"} {
+	for _, heading := range []string{"### Worker options", "### Model catalog options", "### Browser options", "### Timeout and limit options", "### Worker SQLite options"} {
 		for _, row := range testutil.ConfigReferenceTable(t, heading, "Config key", "CLI flag", "Default") {
 			key := testutil.FirstCodeSpan(row["Config key"])
 			documented[key] = option{testutil.FirstCodeSpan(row["CLI flag"]), testutil.FirstCodeSpan(row["Default"])}

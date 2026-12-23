@@ -39,7 +39,8 @@ export function contextSize(usage: ContextUsageInfo): number {
  *
  * - The token count at which the provider compacts the context by itself, so 100% is the moment of the compaction.
  * - The percentage that the provider reports. The provider knows the window that it measures against.
- * - The context window: the one that the provider states, then modelContextWindow, then DEFAULT_CONTEXT_WINDOW.
+ * - The context window: the one that the provider states, then modelContextWindow, then DEFAULT_CONTEXT_WINDOW. The
+ *   agent states modelContextWindow for the selected model, or the Worker takes it from the model catalog.
  *
  * `extractContextUsage` in the Worker applies the same order for the Usage View.
  */

@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it } from 'bun:test'
 import { cacheKey, rootActivePath, rootPayloadPath } from './cache-policy.mjs'
 import { activateCacheSnapshot, prepareCacheSnapshot } from './cache-snapshot.mjs'
 import { fetchModelCatalog } from './fetch-model-catalog.mjs'
+import { readCatalog } from './generate-model-catalog.mjs'
 import { writeUpstream } from './model-catalog-test-support.mjs'
 import { createTaskCacheFixtures, platforms, productionTaskfile, root, run, scratch, write } from './task-cache-test-support.mjs'
 import { gitRepository, writeFiles } from './test-support.mjs'
@@ -128,7 +129,7 @@ describe('spinner source generation', () => {
 })
 
 describe('model catalog source generation', () => {
-  const PRICING_CATALOG = 'backend/internal/worker/usage/generated/pricing_catalog.json'
+  const CATALOG = 'backend/internal/worker/modelcatalog/generated/model_catalog.json.gz'
 
   function catalogFixture() {
     mkdirSync(scratch, { recursive: true })
@@ -164,6 +165,7 @@ describe('model catalog source generation', () => {
       'fetch-model-catalog.mjs',
       'generate-model-catalog.mjs',
       'model-catalog.mjs',
+      'model-catalog-prices.mjs',
       'model-catalog-sources.mjs',
       'model-catalog-rules.json',
     ])
@@ -178,7 +180,7 @@ describe('model catalog source generation', () => {
       key,
       payload: rootPayloadPath('model-catalog', 'sources', env, dir),
       generate: () => spawnSync('task', ['generate-model-catalog'], { cwd: dir, env, encoding: 'utf8' }),
-      inputPrice: () => JSON.parse(readFileSync(join(dir, PRICING_CATALOG), 'utf8')).models['claude-opus-5-6'].inputUsdPerMtokMicros,
+      inputPrice: () => readCatalog(readFileSync(join(dir, CATALOG))).models['anthropic/claude-opus-5-6'].prices[0].usdPerMtok.input,
     }
   }
 
@@ -197,8 +199,7 @@ describe('model catalog source generation', () => {
       writeFiles(dir, { [join(active, 'litellm.json')]: '' })
     const result = generate()
     expect(result.status, result.stdout + result.stderr).toBe(0)
-    expect(inputPrice()).toBe(4_000_000)
-    expect(existsSync(join(dir, 'backend/internal/worker/usage/generated/model_catalog.json'))).toBe(true)
+    expect(inputPrice()).toBe(4)
     const prepared = await prepareCacheSnapshot({
       kind: 'model-catalog',
       key,
@@ -223,7 +224,7 @@ describe('model catalog source generation', () => {
     rmSync(upstream, { recursive: true })
     const result = generate()
     expect(result.status, result.stdout + result.stderr).toBe(0)
-    expect(inputPrice()).toBe(4_000_000)
+    expect(inputPrice()).toBe(4)
   })
 
   it('preserves generated files when downloading one of the missing sources fails', async () => {
@@ -236,11 +237,11 @@ describe('model catalog source generation', () => {
       env,
     })
     rmSync(join(upstream, 'catwalk.json'))
-    write(dir, PRICING_CATALOG, 'previous output')
+    write(dir, CATALOG, 'previous output')
     const result = generate()
     expect(result.status).not.toBe(0)
     expect(result.stdout + result.stderr).toContain('Catwalk')
-    expect(readFileSync(join(dir, PRICING_CATALOG), 'utf8')).toBe('previous output')
+    expect(readFileSync(join(dir, CATALOG), 'utf8')).toBe('previous output')
   })
 })
 

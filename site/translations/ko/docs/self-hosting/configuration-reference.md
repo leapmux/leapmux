@@ -4,7 +4,7 @@ description: "LeapMux Hub와 Worker의 모든 키, 플래그, 환경 변수, 모
 type: docs
 weight: 14
 llms_full: false
-source_blob: 32cbcf13e2917c4901584c193d977ec40a9d2dfc
+source_blob: d510095b6b923295e4e4063c699d8128710789a1
 ---
 
 이 페이지에는 LeapMux Hub와 Worker의 모든 옵션이 기본값, 허용 범위와 함께 나와 있습니다. 옵션을 설정하는 위치와 우선 적용되는 값은 [설정](/docs/self-hosting/configuration/)에서 설명합니다.
@@ -203,6 +203,15 @@ Hub의 주소는 옵션이 아닙니다. `leapmux daemon worker register`가 이
 | `encryption_mode` | `--encryption-mode` | `post-quantum` | 예 | [종단간 암호화](/docs/security/cryptography/)의 모드입니다. 모드는 하나뿐입니다. |
 
 `register --name`을 실행하거나 앱에서 이름을 바꾸면 이름이 저장됩니다. 그 뒤로 Worker는 `name`, `--name`, `LEAPMUX_WORKER_NAME`을 무시합니다.
+
+### 모델 카탈로그 옵션 {#model-catalog-options}
+
+모델 카탈로그에는 모델별 가격과 컨텍스트 윈도우 크기가 나와 있습니다. LeapMux는 이 카탈로그로 [비용을 추정](/docs/agents/usage/#understand-the-cost)하고 컨텍스트가 얼마나 찼는지 표시합니다.
+
+| 설정 파일 키 | CLI 플래그 | 기본값 | solo와 dev에서 | 의미 |
+| --- | --- | --- | --- | --- |
+| `model_catalog_refresh` | `--model-catalog-refresh` | `true` | 예 | 하루에 한 번 최신 카탈로그를 다운로드합니다. `false`로 설정하면 Worker는 설치된 LeapMux 버전에 포함된 카탈로그를 사용합니다. |
+| `model_catalog_url` | `--model-catalog-url` | `https://leapmux.dev/models/model-catalog.json.gz` | 예 | 카탈로그의 주소입니다. 직접 운영하는 서버에 둔 사본의 주소를 쓸 수도 있습니다. |
 
 ### 브라우저 옵션 {#browser-options}
 

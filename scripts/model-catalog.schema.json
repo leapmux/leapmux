@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "model-catalog.schema.json",
   "title": "LeapMux model catalog",
-  "description": "The build merges this file from several upstream sources. Each provider and each model keeps the original records of its sources.",
+  "description": "The build merges this catalog from several upstream sources. leapmux.dev publishes it once with the original records of the sources, and once without them. A program embeds and downloads the second one.",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -11,7 +11,8 @@
     "updatedAt",
     "sources",
     "providers",
-    "models"
+    "models",
+    "names"
   ],
   "properties": {
     "schemaVersion": {
@@ -252,10 +253,7 @@
           "sources": {
             "$ref": "#/$defs/records"
           }
-        },
-        "required": [
-          "sources"
-        ]
+        }
       }
     },
     "models": {
@@ -436,74 +434,84 @@
               }
             }
           },
-          "pricing": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-              "usdPerMtok": {
-                "allOf": [
-                  {
-                    "$ref": "#/$defs/rates"
-                  }
-                ],
-                "required": [
-                  "input",
-                  "output"
-                ],
-                "type": "object"
-              },
-              "basis": {
-                "description": "How the price was chosen: one source only, all sources, more than half of them, the tie-break order, or a person.",
-                "enum": [
-                  "single",
-                  "unanimous",
-                  "majority",
-                  "tieBreak",
-                  "verified"
-                ]
-              },
-              "from": {
-                "description": "The sources that state the chosen price, or the page of a verified price.",
-                "type": "array",
-                "minItems": 1,
-                "items": {
+          "prices": {
+            "description": "The prices over time, the oldest first. Each one lasts until the next one starts.",
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "from": {
+                  "description": "The first day of the price, in UTC. The first period has none.",
                   "type": "string",
-                  "minLength": 1
-                }
-              },
-              "tiers": {
-                "type": "array",
-                "items": {
-                  "type": "object",
-                  "additionalProperties": false,
-                  "properties": {
-                    "aboveInputTokens": {
-                      "type": "number",
-                      "exclusiveMinimum": 0
-                    },
-                    "usdPerMtok": {
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}$"
+                },
+                "usdPerMtok": {
+                  "allOf": [
+                    {
                       "$ref": "#/$defs/rates"
                     }
-                  },
+                  ],
                   "required": [
-                    "aboveInputTokens",
-                    "usdPerMtok"
+                    "input",
+                    "output"
+                  ],
+                  "type": "object"
+                },
+                "basis": {
+                  "description": "How the price was chosen: one source only, all sources, more than half of them, the tie-break order, or a person.",
+                  "enum": [
+                    "single",
+                    "unanimous",
+                    "majority",
+                    "tieBreak",
+                    "verified"
                   ]
+                },
+                "sources": {
+                  "description": "The sources that state the chosen price, or the page of a verified price.",
+                  "type": "array",
+                  "minItems": 1,
+                  "items": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "tiers": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "aboveInputTokens": {
+                        "type": "number",
+                        "exclusiveMinimum": 0
+                      },
+                      "usdPerMtok": {
+                        "$ref": "#/$defs/rates"
+                      }
+                    },
+                    "required": [
+                      "aboveInputTokens",
+                      "usdPerMtok"
+                    ]
+                  }
+                },
+                "modes": {
+                  "description": "The prices of other service levels, such as batch, flex, priority, and fast.",
+                  "type": "object",
+                  "additionalProperties": {
+                    "$ref": "#/$defs/rates"
+                  }
                 }
               },
-              "modes": {
-                "description": "The prices of other service levels, such as batch, flex, priority, and fast.",
-                "type": "object",
-                "additionalProperties": {
-                  "$ref": "#/$defs/rates"
-                }
-              }
-            },
-            "required": [
-              "usdPerMtok",
-              "basis",
-              "from"
-            ]
+              "required": [
+                "usdPerMtok",
+                "basis",
+                "sources"
+              ]
+            }
           },
           "sources": {
             "$ref": "#/$defs/records"
@@ -511,9 +519,16 @@
         },
         "required": [
           "provider",
-          "id",
-          "sources"
+          "id"
         ]
+      }
+    },
+    "names": {
+      "description": "Another name of a model, such as the ID alone or the key of LiteLLM, and the key of the model.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "minLength": 1
       }
     }
   },

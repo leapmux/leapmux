@@ -1,3 +1,4 @@
+import type { ModelContextWindow } from './settingsGroups'
 import type { AgentInfo, AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { AutoCompactInfo, ContextUsageInfo } from '~/models/agentSession'
 import type { AgentSessionInfo } from '~/stores/agentSession.store'
@@ -76,13 +77,17 @@ function CopyButton(props: { getText: () => string | undefined, title: string, t
 }
 
 /** The Context row of the card: the token count, what it is measured against, and the percentage. */
-function contextRowText(usage: ContextUsageInfo, modelContextWindow: number | undefined, autoCompact: AutoCompactInfo | undefined): string {
+function contextRowText(usage: ContextUsageInfo, modelWindow: ModelContextWindow | undefined, autoCompact: AutoCompactInfo | undefined): string {
+  const modelContextWindow = modelWindow?.tokens
   const total = contextSize(usage)
   const pct = computePercentage(usage, modelContextWindow, autoCompact)
-  const windowIsStated = statedContextWindow(usage, modelContextWindow, autoCompact) !== undefined
+  const agentWindow = modelWindow?.estimated
+    ? undefined
+    : modelContextWindow
+  const windowIsStated = statedContextWindow(usage, agentWindow, autoCompact) !== undefined
   if (usage.usagePercent !== undefined && (total <= 0 || !windowIsStated)) {
-    // The provider states the fill, but no token count or no window. The default window would contradict the stated
-    // percentage, so the row omits the window.
+    // The provider states the fill, but no token count or no window. The default window and the one of the model catalog
+    // can contradict the stated percentage, so the row omits the window.
     const share = `${Math.round(pct ?? 0)}% of the context window`
     return total > 0
       ? `${formatTokenCount(total)} tokens (${share})`
@@ -367,8 +372,7 @@ export function useAgentInfoCard(props: AgentInfoCardProps) {
           // reading, so the row reads the threshold and the model where Solid tracks them.
           const contextText = () => {
             const currentModel = optionGroup(agent()?.optionGroups, OPTION_ID_MODEL)?.currentValue || ''
-            const modelContextWindow = selectedModelContextWindow(agent()?.optionGroups, currentModel) || undefined
-            return contextRowText(usage, modelContextWindow, sessionInfo()?.autoCompact)
+            return contextRowText(usage, selectedModelContextWindow(agent()?.optionGroups, currentModel), sessionInfo()?.autoCompact)
           }
           return (
             <div class={styles.infoRow}>

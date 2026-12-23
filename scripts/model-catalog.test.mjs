@@ -1,11 +1,14 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it } from 'bun:test'
 import { fetchModelCatalog, hasEverySource, joinPortkeyArchive } from './fetch-model-catalog.mjs'
-import { generateModelCatalogFiles, serializeCatalog } from './generate-model-catalog.mjs'
+import { generateModelCatalog, readCatalog } from './generate-model-catalog.mjs'
+import { choosePricing, priceOn, pricePeriods } from './model-catalog-prices.mjs'
 import { CATALOG_SOURCES } from './model-catalog-sources.mjs'
 import { fixtureSources, writeUpstream } from './model-catalog-test-support.mjs'
-import { choosePricing, derivePricingCatalog, mergeModelCatalog, otherVersionSpelling, pricingStatistics } from './model-catalog.mjs'
+import { mergeModelCatalog, pricingStatistics, withoutRecords } from './model-catalog.mjs'
+import { PUBLISHED_CATALOG_URL, publishModelCatalog } from './publish-model-catalog.mjs'
 import { buildAjv } from './validate-json.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -35,11 +38,12 @@ const METADATA = {
     { url: `https://example.com/${id}`, sha256: id },
   ])),
 }
-function merge({ sources = fixtureSources(), fetchedAt = METADATA.fetchedAt, rules = RULES } = {}) {
+function merge({ sources = fixtureSources(), fetchedAt = METADATA.fetchedAt, rules = RULES, previous } = {}) {
   return mergeModelCatalog({
     sources,
     metadata: { ...METADATA, fetchedAt },
     rules,
+    previous,
   })
 }
 function rates(input, output, more = {}) {
@@ -114,11 +118,11 @@ describe('the vote on a price', () => {
       'single',
       ['litellm'],
     ],
-  ])('lets %s decide', (_, prices, input, basis, from) => {
+  ])('lets %s decide', (_, prices, input, basis, sources) => {
     expect(choosePricing(ballots(prices))).toMatchObject({
       usdPerMtok: { input },
       basis,
-      from,
+      sources,
     })
   })
 
@@ -159,7 +163,7 @@ describe('the vote on a price', () => {
       .toEqual({
         usdPerMtok: { input: 0.75, output: 3.75 },
         basis: 'verified',
-        from: ['https://example.com/pricing'],
+        sources: ['https://example.com/pricing'],
       })
   })
 
@@ -181,7 +185,7 @@ describe('the merged catalog', () => {
       'genaiPrices',
     ])
     expect(Object.keys(models['google/gemini-3.8-flash'].sources)).toEqual(['modelsDev', 'litellm', 'catwalk'])
-    expect(models['azure/gpt-5.6-terra'].pricing.basis).toBe('unanimous')
+    expect(models['azure/gpt-5.6-terra'].prices[0].basis).toBe('unanimous')
   })
 
   it('unifies what each source knows', () => {
@@ -202,31 +206,33 @@ describe('the merged catalog', () => {
         defaultLevel: 'high',
         budgetTokens: { min: 1024 },
       },
-      pricing: {
-        usdPerMtok: {
-          input: 4,
-          output: 20,
-          cacheRead: 0.2,
-          cacheWrite: 5,
-          cacheWrite1h: 8,
-        },
-        basis: 'majority',
-        from: [
-          'modelsDev',
-          'litellm',
-          'catwalk',
-          'portkey',
-        ],
-        tiers: [
-          {
-            aboveInputTokens: 200_000,
-            usdPerMtok: { input: 8, output: 30 },
+      prices: [
+        {
+          usdPerMtok: {
+            input: 4,
+            output: 20,
+            cacheRead: 0.2,
+            cacheWrite: 5,
+            cacheWrite1h: 8,
           },
-        ],
-        modes: {
-          fast: { input: 24, output: 120 },
+          basis: 'majority',
+          sources: [
+            'modelsDev',
+            'litellm',
+            'catwalk',
+            'portkey',
+          ],
+          tiers: [
+            {
+              aboveInputTokens: 200_000,
+              usdPerMtok: { input: 8, output: 30 },
+            },
+          ],
+          modes: {
+            fast: { input: 24, output: 120 },
+          },
         },
-      },
+      ],
     })
   })
 
@@ -269,12 +275,13 @@ describe('the merged catalog', () => {
   })
 
   it('uses a verified price until its last day, and the vote after it', () => {
-    const price = fetchedAt => merge({ fetchedAt }).models['google/gemini-3.8-flash'].pricing
-    expect(price('2026-12-31T23:59:59Z')).toMatchObject({
+    const { prices } = merge().models['google/gemini-3.8-flash']
+    expect(priceOn(prices, '2026-12-31')).toMatchObject({
       usdPerMtok: { input: 0.75, output: 3.75 },
       basis: 'verified',
     })
-    expect(price('2027-01-01T00:00:00Z')).toMatchObject({
+    expect(priceOn(prices, '2027-01-01')).toMatchObject({
+      from: '2027-01-01',
       usdPerMtok: { input: 1.5, output: 7.5 },
       basis: 'majority',
     })
@@ -282,7 +289,7 @@ describe('the merged catalog', () => {
 
   it('gives no price to a model that every source lists as free', () => {
     const model = merge().models['free-host/open-model']
-    expect(model.pricing).toBeUndefined()
+    expect(model.prices).toBeUndefined()
     expect(model.sources.modelsDev[0].record.cost).toEqual({ input: 0, output: 0 })
   })
 
@@ -297,7 +304,7 @@ describe('the merged catalog', () => {
     }
     const model = merge({ sources }).models['azure/gpt-5.6-terra']
     expect(model.sources.litellm).toHaveLength(2)
-    expect(model.pricing.from).toEqual(['modelsDev', 'litellm'])
+    expect(model.prices[0].sources).toEqual(['modelsDev', 'litellm'])
   })
 
   it('refuses a source without data', () => {
@@ -328,73 +335,267 @@ describe('the merged catalog', () => {
   })
 })
 
-describe('the embedded pricing catalog', () => {
-  it('lists a model under its provider, its LiteLLM keys, and the ID that the vendor uses', () => {
-    const { pricing } = derivePricingCatalog(merge(), RULES)
-    const opus = {
-      inputUsdPerMtokMicros: 4_000_000,
-      cacheReadUsdPerMtokMicros: 200_000,
-      cacheWriteUsdPerMtokMicros: 5_000_000,
-      outputUsdPerMtokMicros: 20_000_000,
-      reasoningUsdPerMtokMicros: 20_000_000,
+describe('the prices over time', () => {
+  const voted = (input, output = 10, more = {}) => ({
+    ...rates(input, output, more),
+    basis: 'majority',
+    sources: ['modelsDev'],
+  })
+  const verified = (input, limits) => ({
+    usdPerMtok: { input, output: 10 },
+    source: 'https://example.com/pricing',
+    ...limits,
+  })
+  /** The start and the input rate of each period. */
+  const outline = periods => periods.map(({ from, usdPerMtok }) => [from, usdPerMtok.input])
+
+  it('has one period without a start on the first day', () => {
+    expect(pricePeriods({
+      voted: voted(1),
+      today: '2026-12-23',
+    })).toEqual([
+      voted(1),
+    ])
+  })
+
+  it('has no period without a price', () => {
+    expect(pricePeriods({ voted: undefined, today: '2026-12-23' })).toEqual([])
+  })
+
+  it('starts a period on the day of a change only', () => {
+    let history
+    const days = [
+      ['2026-12-23', 1],
+      ['2026-12-24', 1],
+      ['2026-12-25', 2],
+      ['2026-12-26', 2],
+      ['2026-12-27', 1],
+    ]
+    for (const [today, input] of days) {
+      history = pricePeriods({
+        voted: voted(input),
+        history,
+        today,
+      })
     }
-    expect(pricing.models['anthropic/claude-opus-5-6']).toEqual(opus)
-    expect(pricing.models['claude-opus-5-6']).toEqual(opus)
-    expect(pricing.models['azure_ai/gpt-5.6-terra']).toEqual(pricing.models['azure/gpt-5.6-terra'])
-    // Azure sells the model of another vendor, so the ID alone has no price here.
-    expect(pricing.models['gpt-5.6-terra']).toBeUndefined()
+    expect(outline(history)).toEqual([
+      [undefined, 1],
+      ['2026-12-25', 2],
+      ['2026-12-27', 1],
+    ])
   })
 
-  it('prefers the vendor to a reseller for the ID alone', () => {
-    // LiteLLM uses the bare key for Vertex AI.
-    const rules = { ...RULES, verifiedPrices: [] }
-    const { pricing } = derivePricingCatalog(merge({ rules }), rules)
-    expect(pricing.models['google-vertex/gemini-3.8-flash'].inputUsdPerMtokMicros).toBe(900_000)
-    expect(pricing.models['gemini-3.8-flash'].inputUsdPerMtokMicros).toBe(1_500_000)
+  it('replaces the period of an earlier run on the same day', () => {
+    const history = [
+      voted(1),
+      {
+        from: '2026-12-25',
+        ...voted(9),
+      },
+    ]
+    expect(outline(pricePeriods({
+      voted: voted(2),
+      history,
+      today: '2026-12-25',
+    }))).toEqual([
+      [undefined, 1],
+      ['2026-12-25', 2],
+    ])
+    expect(outline(pricePeriods({
+      voted: voted(1),
+      history,
+      today: '2026-12-25',
+    }))).toEqual([
+      [undefined, 1],
+    ])
   })
 
-  it('uses the input and the output rate for a rate that no source states', () => {
-    const { pricing } = derivePricingCatalog(merge(), RULES)
-    expect(pricing.models['claude-opus-4-6']).toEqual({
-      inputUsdPerMtokMicros: 5_000_000,
-      cacheReadUsdPerMtokMicros: 5_000_000,
-      cacheWriteUsdPerMtokMicros: 5_000_000,
-      outputUsdPerMtokMicros: 25_000_000,
-      reasoningUsdPerMtokMicros: 25_000_000,
+  it('takes a new rate of a known price without a new period', () => {
+    const periods = pricePeriods({
+      voted: voted(1, 10, { cacheRead: 0.1 }),
+      history: [
+        voted(1),
+      ],
+      today: '2026-12-25',
     })
+    expect(periods).toEqual([
+      voted(1, 10, { cacheRead: 0.1 }),
+    ])
   })
 
-  it('points a family name at the newest released model', () => {
-    const { pricing } = derivePricingCatalog(merge(), RULES)
-    expect(pricing.aliases.opus).toBe('claude-opus-5-6')
+  it('keeps the last price of a model that no source prices today', () => {
+    expect(outline(pricePeriods({
+      voted: undefined,
+      history: [
+        voted(1),
+      ],
+      today: '2026-12-25',
+    }))).toEqual([
+      [undefined, 1],
+    ])
   })
 
-  it('adds the other spelling of a version', () => {
-    expect(derivePricingCatalog(merge(), RULES).pricing.aliases).toMatchObject({ 'claude-opus-5.6': 'claude-opus-5-6', 'gemini-3-8-flash': 'gemini-3.8-flash' })
+  it('starts the history of a model at its first price', () => {
+    // A model can be listed before it has a price.
+    expect(outline(pricePeriods({
+      voted: voted(3),
+      history: [],
+      today: '2026-12-25',
+    }))).toEqual([
+      [undefined, 3],
+    ])
   })
 
-  it('leaves out an alias whose target has no price, and reports it', () => {
-    const { pricing, skippedAliases } = derivePricingCatalog(merge(), RULES)
-    expect(skippedAliases).toContain('deepseek-r1')
-    expect(skippedAliases).toContain('haiku')
-    expect(pricing.aliases['deepseek-r1']).toBeUndefined()
+  it.each([
+    [
+      'before its last day',
+      { until: '2026-12-31' },
+      [
+        [undefined, 5],
+        ['2027-01-01', 1],
+      ],
+    ],
+    [
+      'from its first day',
+      { from: '2027-01-01' },
+      [
+        [undefined, 1],
+        ['2027-01-01', 5],
+      ],
+    ],
+    [
+      'between both days',
+      { from: '2026-12-30', until: '2027-02-28' },
+      [
+        [undefined, 1],
+        ['2026-12-30', 5],
+        ['2027-03-01', 1],
+      ],
+    ],
+    [
+      'on every day',
+      {},
+      [
+        [undefined, 5],
+      ],
+    ],
+  ])('uses a verified price %s', (_, limits, expected) => {
+    const input = {
+      voted: voted(1),
+      verified: [
+        verified(5, limits),
+      ],
+      today: '2026-12-23',
+    }
+    const periods = pricePeriods(input)
+    expect(outline(periods)).toEqual(expected)
+    // The next run states the same prices, also when the announced day is in its history.
+    expect(outline(pricePeriods({ ...input, history: periods, today: '2026-12-24' }))).toEqual(expected)
+  })
+
+  it('keeps the start of the vote after a verified price ended', () => {
+    const entry = verified(5, { until: '2026-12-31' })
+    let history
+    for (const today of [
+      '2026-12-23',
+      '2026-12-31',
+      '2027-01-01',
+      '2027-01-05',
+    ]) {
+      history = pricePeriods({
+        voted: voted(1),
+        history,
+        verified: [entry],
+        today,
+      })
+    }
+    expect(outline(history)).toEqual([
+      [undefined, 5],
+      ['2027-01-01', 1],
+    ])
+  })
+
+  it('gives the price of a day', () => {
+    const periods = [
+      {
+        from: '2026-12-25',
+        ...voted(1),
+      },
+      {
+        from: '2027-01-01',
+        ...voted(2),
+      },
+    ]
+    expect(priceOn(periods, '2026-12-24')).toBeUndefined()
+    expect(priceOn(periods, '2026-12-25').usdPerMtok.input).toBe(1)
+    expect(priceOn(periods, '2026-12-31').usdPerMtok.input).toBe(1)
+    expect(priceOn(periods, '2027-01-01').usdPerMtok.input).toBe(2)
+    expect(priceOn(undefined, '2027-01-01')).toBeUndefined()
   })
 })
 
-describe('the other spelling of a version', () => {
-  it.each([
-    ['claude-opus-4-6', 'claude-opus-4.6'],
-    ['claude-opus-4.6', 'claude-opus-4-6'],
-    ['claude-3-5-haiku', 'claude-3.5-haiku'],
-    ['claude-opus-4-5-20251101', undefined],
-    ['gpt-5.6-terra', 'gpt-5-6-terra'],
-    ['gpt-5', undefined],
-    ['claude-opus-4-20250514', undefined],
-    ['gpt-4o-2024-05-13', undefined],
-    ['gpt-4-0613', undefined],
-    ['model-1.2.3', undefined],
-  ])('changes %s to %s', (id, other) => {
-    expect(otherVersionSpelling(id)).toBe(other)
+describe('the catalog of the next day', () => {
+  const next = (sources, previous = withoutRecords(merge())) => merge({ sources, fetchedAt: '2026-12-24T11:00:00Z', previous })
+
+  it('keeps the price of the days before a change', () => {
+    const sources = fixtureSources()
+    sources.modelsDev.azure.models['gpt-5.6-terra'].cost = { input: 1, output: 6 }
+    sources.litellm['azure_ai/gpt-5.6-terra'].input_cost_per_token = 1e-6
+    sources.litellm['azure_ai/gpt-5.6-terra'].output_cost_per_token = 6e-6
+    const { prices } = next(sources).models['azure/gpt-5.6-terra']
+    expect(prices.map(({ from, usdPerMtok }) => [from, usdPerMtok.input])).toEqual([
+      [undefined, 2],
+      ['2026-12-24', 1],
+    ])
+  })
+
+  it('keeps a model and its names after every source dropped it', () => {
+    const sources = fixtureSources()
+    delete sources.modelsDev.azure
+    delete sources.litellm['azure_ai/gpt-5.6-terra']
+    const { models, names } = next(sources)
+    expect(models['azure/gpt-5.6-terra']).toEqual(withoutRecords(merge()).models['azure/gpt-5.6-terra'])
+    expect(names['azure_ai/gpt-5.6-terra']).toBe('azure/gpt-5.6-terra')
+  })
+
+  it('changes nothing else when the sources did not change', () => {
+    const previous = withoutRecords(merge())
+    const { version: _version, updatedAt: _updatedAt, ...rest } = withoutRecords(next(fixtureSources(), previous))
+    expect(previous).toMatchObject(rest)
+  })
+})
+
+describe('the names of the models', () => {
+  it('list a model under its LiteLLM keys and the ID that the vendor uses', () => {
+    const { names } = merge()
+    expect(names['claude-opus-5-6']).toBe('anthropic/claude-opus-5-6')
+    expect(names['gemini/gemini-3.8-flash']).toBe('google/gemini-3.8-flash')
+    expect(names['azure_ai/gpt-5.6-terra']).toBe('azure/gpt-5.6-terra')
+    // Azure sells the model of another vendor, so the ID alone has no model here.
+    expect(names['gpt-5.6-terra']).toBeUndefined()
+  })
+
+  it('prefer the vendor to a reseller for the ID alone', () => {
+    // LiteLLM uses the bare key for Vertex AI.
+    expect(merge().names['gemini-3.8-flash']).toBe('google/gemini-3.8-flash')
+  })
+
+  it('point a family at its newest released model', () => {
+    expect(merge().names.opus).toBe('anthropic/claude-opus-5-6')
+  })
+
+  it('leave out a name of the rules whose model no source lists', () => {
+    const { names } = merge()
+    expect(names['deepseek-r1']).toBeUndefined()
+    expect(names.haiku).toBeUndefined()
+  })
+
+  it('never hide a model, and always have one', () => {
+    const { names, models } = merge()
+    for (const [name, key] of Object.entries(names)) {
+      expect(models[name]).toBeUndefined()
+      expect(models[key]).toBeDefined()
+    }
   })
 })
 
@@ -404,8 +605,8 @@ describe('the committed rules', () => {
   })
 
   it('give each verified price an end that its check precedes', () => {
-    for (const { until, checkedAt } of RULES.verifiedPrices)
-      expect(until === undefined || until >= checkedAt).toBe(true)
+    for (const { from, until, checkedAt } of RULES.verifiedPrices)
+      expect(until === undefined || (until >= checkedAt && (from === undefined || from <= until))).toBe(true)
   })
 })
 
@@ -420,23 +621,25 @@ describe('the scripts', () => {
       now,
     })
     expect(fetched.map(({ name }) => name)).toEqual(CATALOG_SOURCES.map(({ name }) => name))
-    const generate = name => generateModelCatalogFiles({
+    const generate = name => generateModelCatalog({
       sources: outDir,
       rules: RULES_PATH,
-      catalog: join(root, name, 'catalog.json'),
-      pricing: join(root, name, 'pricing.json'),
+      out: join(root, name, 'catalog.json.gz'),
+      full: join(root, name, 'full.json.gz'),
     })
     const { version } = generate('a')
     generate('b')
     expect(version).toMatch(/^2026-12-23-[0-9a-f]{12}$/)
-    for (const [file, schema] of [
-      ['catalog.json', 'scripts/model-catalog.schema.json'],
-      ['pricing.json', 'backend/internal/worker/usage/pricing_catalog.schema.json'],
-    ]) {
-      expect(readFileSync(join(root, 'a', file), 'utf8')).toBe(readFileSync(join(root, 'b', file), 'utf8'))
-      const validate = buildAjv().compile(json(join(ROOT, schema)))
-      expect(validate(json(join(root, 'a', file))) || validate.errors).toBe(true)
+    const validate = buildAjv().compile(json(join(ROOT, 'scripts/model-catalog.schema.json')))
+    for (const file of ['catalog.json.gz', 'full.json.gz']) {
+      const bytes = readFileSync(join(root, 'a', file))
+      expect(bytes.equals(readFileSync(join(root, 'b', file)))).toBe(true)
+      expect(validate(readCatalog(bytes)) || validate.errors).toBe(true)
     }
+    const read = file => readCatalog(readFileSync(join(root, 'a', file)))
+    expect(read('full.json.gz').models['anthropic/claude-opus-5-6'].sources.catwalk).toHaveLength(1)
+    expect(read('catalog.json.gz')).toEqual(withoutRecords(read('full.json.gz')))
+    expect(read('catalog.json.gz').models['anthropic/claude-opus-5-6'].sources).toBeUndefined()
   })
 
   it('reports every source that failed, and writes nothing', async () => {
@@ -486,15 +689,109 @@ describe('the scripts', () => {
       },
     })
   })
+})
 
-  it('writes each model on its own line', () => {
-    expect(serializeCatalog({
-      version: '1',
-      models: {
-        a: { b: 1 },
-        c: {},
-      },
-      aliases: {},
-    })).toBe('{\n  "version": "1",\n  "models": {\n    "a": {"b":1},\n    "c": {}\n  },\n  "aliases": {}\n}\n')
+describe('the published catalog', () => {
+  const CATALOG = 'model-catalog.json.gz'
+  const FULL = 'model-catalog-full.json.gz'
+
+  /** Publish one day after the other. Each day reads the files of the day before, as the site serves them. */
+  function site() {
+    const root = scratch()
+    const warnings = []
+    const sourcesUrl = writeUpstream(join(root, 'upstream'))
+    return {
+      root,
+      warnings,
+      upstream: join(root, 'upstream'),
+      publish: (day, last) => publishModelCatalog({
+        outDir: join(root, day),
+        publishedUrl: pathToFileURL(join(root, last)).href,
+        sourcesUrl,
+        now: () => new Date(`${day}T06:00:00Z`),
+        warn: message => warnings.push(message),
+      }),
+      read: (day, file = CATALOG) => readCatalog(readFileSync(join(root, day, file))),
+      bytes: (day, file) => readFileSync(join(root, day, file)),
+    }
+  }
+
+  it('starts a history when the site has no catalog', async () => {
+    const { publish, read, warnings } = site()
+    expect(await publish('2026-12-23', 'nothing')).toContain('8 models, 6 with a price')
+    expect(warnings).toHaveLength(1)
+    expect(warnings[0]).toContain('has no catalog yet')
+    expect(read('2026-12-23').updatedAt).toBe('2026-12-23T06:00:00Z')
+    expect(read('2026-12-23', FULL).models['anthropic/claude-opus-5-6'].sources).toBeDefined()
+  })
+
+  it('continues the history of the published catalog', async () => {
+    const { publish, read, warnings, upstream } = site()
+    await publish('2026-12-23', 'nothing')
+    const sources = fixtureSources()
+    sources.modelsDev.anthropic.models['claude-opus-4-6'].cost = { input: 4, output: 25 }
+    writeUpstream(upstream, sources)
+    await publish('2026-12-24', '2026-12-23')
+    expect(warnings).toHaveLength(1)
+    expect(read('2026-12-24').models['anthropic/claude-opus-4-6'].prices.map(({ from, usdPerMtok }) => [from, usdPerMtok.input])).toEqual([
+      [undefined, 5],
+      ['2026-12-24', 4],
+    ])
+  })
+
+  it('publishes the last files again when a source fails', async () => {
+    const { publish, bytes, warnings, upstream } = site()
+    await publish('2026-12-23', 'nothing')
+    rmSync(join(upstream, 'catwalk.json'))
+    expect(await publish('2026-12-24', '2026-12-23')).toContain('the last catalog again')
+    expect(warnings[1]).toContain('Catwalk')
+    for (const file of [CATALOG, FULL])
+      expect(bytes('2026-12-24', file).equals(bytes('2026-12-23', file))).toBe(true)
+  })
+
+  it('fails when a source fails and nothing is published yet', async () => {
+    const { publish, upstream } = site()
+    rmSync(join(upstream, 'catwalk.json'))
+    await expect(publish('2026-12-23', 'nothing')).rejects.toThrow('Catwalk')
+  })
+
+  it('fails rather than lose the history of a catalog that it cannot read', async () => {
+    const { publish, root } = site()
+    mkdirSync(join(root, 'broken'))
+    writeFileSync(join(root, 'broken', CATALOG), '<html>')
+    await expect(publish('2026-12-23', 'broken')).rejects.toThrow()
+    expect(() => readFileSync(join(root, '2026-12-23', CATALOG))).toThrow()
+  })
+})
+
+describe('the daily run of the site workflow', () => {
+  const workflow = Bun.YAML.parse(readFileSync(join(ROOT, '.github/workflows/publish-site.yaml'), 'utf8'))
+
+  it('starts once a day', () => {
+    expect(workflow.on.schedule).toHaveLength(1)
+    expect(workflow.on.schedule[0].cron).toMatch(/^\d+ \d+ \* \* \*$/)
+  })
+
+  it('writes the catalog after the build of the site and before the deployment', () => {
+    // The build removes the files that it did not write, and the deployment replaces the whole site.
+    const step = part => workflow.jobs.publish.steps.findIndex(({ run }) => run?.includes(part))
+    expect(step('task site')).toBeGreaterThan(-1)
+    expect(step('task publish-model-catalog')).toBeGreaterThan(step('task site'))
+    expect(step('wrangler deploy')).toBeGreaterThan(step('task publish-model-catalog'))
+  })
+
+  it('starts also when a file of the catalog changes', () => {
+    const files = readdirSync(join(ROOT, 'scripts'))
+      .filter(name => /(?:^|-)model-catalog(?:-[a-z]+)?\.(?:mjs|json)$/.test(name) && !name.includes('test-support'))
+    expect(files).toContain('publish-model-catalog.mjs')
+    expect(workflow.on.push.paths).toEqual(expect.arrayContaining(files.map(name => `scripts/${name}`)))
+  })
+
+  it('publishes the files at the address that the Worker downloads', () => {
+    const taskfile = Bun.YAML.parse(readFileSync(join(ROOT, 'Taskfile.yaml'), 'utf8'))
+    expect(taskfile.tasks['publish-model-catalog'].cmds.join()).toContain('--out-dir site/public/models')
+    const service = readFileSync(join(ROOT, 'backend/internal/worker/modelcatalog/service.go'), 'utf8')
+    expect(service).toContain(`DefaultURL = "${PUBLISHED_CATALOG_URL}/model-catalog.json.gz"`)
+    expect(PUBLISHED_CATALOG_URL).toBe('https://leapmux.dev/models')
   })
 })

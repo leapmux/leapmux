@@ -19,11 +19,6 @@ export const RULES = [
   { include: 'contracts/*.json' },
   // Both language suites use these conformance fixtures.
   { include: 'testdata/*.json' },
-  // The test fixture of the pricing resolver has the format of the embedded pricing catalog.
-  {
-    include: 'backend/internal/worker/usage/testdata/pricing_catalog.json',
-    schema: 'backend/internal/worker/usage/pricing_catalog.schema.json',
-  },
   // Backend packages keep their local test fixtures beside their tests.
   { include: 'backend/**/testdata/*.json' },
   // A person edits the rules of the model catalog.

@@ -179,6 +179,12 @@ describe('hubSpawnEnv', () => {
     expect(env.LEAPMUX_WORKER_BROWSER_WINDOW).toBe('off')
   })
 
+  it('keeps every spawned hub and worker from downloading the model catalog', () => {
+    const env = hubSpawnEnv()
+    expect(env.LEAPMUX_HUB_MODEL_CATALOG_REFRESH).toBe('false')
+    expect(env.LEAPMUX_WORKER_MODEL_CATALOG_REFRESH).toBe('false')
+  })
+
   it('lets a caller choose the browser window setting', () => {
     expect(hubSpawnEnv({ LEAPMUX_HUB_BROWSER_WINDOW: 'on' }).LEAPMUX_HUB_BROWSER_WINDOW).toBe('on')
     expect(hubSpawnEnv({ LEAPMUX_WORKER_BROWSER_WINDOW: 'on' }).LEAPMUX_WORKER_BROWSER_WINDOW).toBe('on')

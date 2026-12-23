@@ -3,7 +3,7 @@ title: "Nutzung und Limits"
 description: "Sehen Sie für alle Rechner, wie viel von Ihren Agent-Abonnements übrig ist, wie viele Tokens Ihre Agents verbraucht haben und was das zu API-Preisen kostet."
 type: docs
 weight: 7
-source_blob: 9a3bd1e1a5febda9857f8889c1c7344cf448caf8
+source_blob: e9186d6e1f3df5ee107e70ffb4e2727962902e4e
 ---
 
 Die Ansicht **Usage** beantwortet zwei Fragen: wie viel von den Limits Ihrer Abonnements übrig ist und wie viele Tokens Ihre Agents verbraucht haben. Sie umfasst jeden Agent auf jedem Rechner, der mit LeapMux verbunden ist.
@@ -79,9 +79,11 @@ Die Kosten sind eine Schätzung zu API-Preisen. **Diese Schätzung ist nicht die
 
 1. Die Kosten, die der Agent meldet.
 2. Ihr eigener Preis für das Modell.
-3. Die Preisliste in LeapMux. Sie ist Teil jeder Version, deshalb sendet LeapMux dafür keine Netzwerkanfrage.
+3. Die Preisliste von LeapMux. Sie enthält den Preis, der am Tag des Durchgangs galt.
 
 Ein Modell ohne Preis zeigt **Plan quota**. Um einen Preis hinzuzufügen, klicken Sie in der Tabelle **Breakdown** neben dem Modell auf **Set Price**.
+
+Jeder Rechner lädt einmal am Tag die neueste Preisliste von leapmux.dev herunter. Um sie sofort herunterzuladen, klicken Sie auf **Set Price** und dann auf **Check for New Prices**. Sie können [den Download ausschalten](/docs/self-hosting/configuration-reference/#model-catalog-options). Der Rechner verwendet dann die Preise, die mit seiner Version von LeapMux geliefert wurden.
 
 ## Namen ausblenden und die Daten exportieren {#hide-names-and-export-the-data}
 

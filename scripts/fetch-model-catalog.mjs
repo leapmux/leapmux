@@ -45,7 +45,8 @@ function parseArgs(argv) {
   return options
 }
 
-async function download(url) {
+/** Download a file, with a few attempts. The error of an HTTP response has its status. */
+export async function downloadBytes(url) {
   if (url.startsWith('file://'))
     return readFileSync(fileURLToPath(url))
   let lastError
@@ -57,7 +58,7 @@ async function download(url) {
       })
       if (response.ok)
         return new Uint8Array(await response.arrayBuffer())
-      lastError = new Error(`HTTP ${response.status} ${response.statusText} from ${url}`)
+      lastError = Object.assign(new Error(`HTTP ${response.status} ${response.statusText} from ${url}`), { status: response.status })
       if (response.status !== 429 && response.status < 500)
         break
     }
@@ -88,7 +89,7 @@ async function fetchSource(source, baseUrl, date) {
   const url = baseUrl
     ? `${baseUrl.replace(/\/$/, '')}/${source.file}`
     : source.url
-  const bytes = await download(url)
+  const bytes = await downloadBytes(url)
   const text = source.archive && !baseUrl
     ? await joinPortkeyArchive(bytes)
     : new TextDecoder().decode(bytes)

@@ -36,6 +36,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/browser"
 	workerconfig "github.com/leapmux/leapmux/internal/worker/config"
 	workerhub "github.com/leapmux/leapmux/internal/worker/hub"
+	"github.com/leapmux/leapmux/internal/worker/modelcatalog"
 	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/locallisten"
 	"github.com/leapmux/leapmux/locallisten/locallistentest"
@@ -381,6 +382,31 @@ func TestDefaultExtraFlagsCarryWorkerScopedKnobs(t *testing.T) {
 		"max-message-size is a first-class hub flag forwarded into worker.RunConfig, not an Extra")
 }
 
+// The embedded Worker takes the model catalog options from the Hub's extras.
+func TestModelCatalogExtrasReachTheEmbeddedWorker(t *testing.T) {
+	load := func(t *testing.T, args ...string) *hubconfig.Config {
+		t.Helper()
+		opts, _ := soloLoadOptions(Config{})
+		opts.DefaultConfigFile = filepath.Join(t.TempDir(), "nonexistent.yaml")
+		cfg, err := hubconfig.LoadWithOptions(args, opts)
+		require.NoError(t, err)
+		return cfg
+	}
+
+	settings, err := modelCatalogSettingsFromExtras(load(t))
+	require.NoError(t, err)
+	assert.Equal(t, modelcatalog.DefaultSettings(), settings)
+
+	_, err = modelCatalogSettingsFromExtras(load(t, "--model-catalog-url", "catalog.json.gz"))
+	require.ErrorContains(t, err, "LEAPMUX_HUB_MODEL_CATALOG_URL")
+
+	t.Setenv("LEAPMUX_HUB_MODEL_CATALOG_REFRESH", "false")
+	t.Setenv("LEAPMUX_HUB_MODEL_CATALOG_URL", "https://mirror.example/catalog.json.gz")
+	settings, err = modelCatalogSettingsFromExtras(load(t))
+	require.NoError(t, err)
+	assert.Equal(t, modelcatalog.Settings{URL: "https://mirror.example/catalog.json.gz"}, settings)
+}
+
 // TestBrowserExtrasReachTheEmbeddedWorker covers the browser extras: the
 // embedded Worker's browser.Settings keep their defaults (a Settings that Go
 // code builds field by field would disable browser tabs), and each extra
@@ -472,9 +498,9 @@ func TestBrowserExtrasReachTheEmbeddedWorker(t *testing.T) {
 		assert.Contains(t, err.Error(), "LEAPMUX_HUB_BROWSER_WINDOW")
 	})
 
-	t.Run("browser flag metadata and defaults match between worker and solo", func(t *testing.T) {
-		standalone := workerconfig.BrowserFlagSpecs(false)
-		embedded := workerconfig.BrowserFlagSpecs(true)
+	t.Run("shared flag metadata and defaults match between worker and solo", func(t *testing.T) {
+		standalone := workerconfig.SharedFlagSpecs(false)
+		embedded := workerconfig.SharedFlagSpecs(true)
 		require.Len(t, embedded, len(standalone))
 
 		defaults := browser.DefaultSettings()
@@ -486,6 +512,9 @@ func TestBrowserExtrasReachTheEmbeddedWorker(t *testing.T) {
 			"browser-max-sessions": defaults.MaxSessions,
 			"browser-no-sandbox":   defaults.NoSandbox,
 			"browser-window":       string(workerconfig.BrowserWindowAuto),
+
+			"model-catalog-refresh": true,
+			"model-catalog-url":     modelcatalog.DefaultURL,
 		}
 
 		workerFS := pflag.NewFlagSet("worker", pflag.ContinueOnError)
@@ -509,7 +538,7 @@ func TestBrowserExtrasReachTheEmbeddedWorker(t *testing.T) {
 			assert.Equal(t, wf.Value.Type(), sf.Value.Type(), "type mismatch on --%s", standalone[i].Name)
 			wantWorkerUsage := standalone[i].Usage
 			wantSoloUsage := embedded[i].Usage
-			if standalone[i].Kind == workerconfig.BrowserFlagDuration {
+			if standalone[i].Kind == workerconfig.FlagDuration {
 				wantWorkerUsage += ", " + internalconfig.FlagExample
 				wantSoloUsage += ", " + internalconfig.FlagExample
 			}
@@ -608,6 +637,7 @@ func TestSoloStart_EmbeddedWorkerGetsTheBrowserSettings(t *testing.T) {
 	}()
 	select {
 	case rc := <-initialized:
+		assert.Equal(t, modelcatalog.DefaultSettings(), rc.ModelCatalog)
 		assert.True(t, rc.Browser.Enabled)
 		assert.Equal(t, "/usr/bin/chromium", rc.Browser.Executable)
 		assert.True(t, rc.Browser.Download)

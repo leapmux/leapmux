@@ -39,6 +39,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/crossworker"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/hub"
+	"github.com/leapmux/leapmux/internal/worker/modelcatalog"
 	"github.com/leapmux/leapmux/internal/worker/service"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
 	"github.com/leapmux/leapmux/internal/worker/usage"
@@ -118,7 +119,10 @@ type Params struct {
 	SshAuthBroker     sshworker.InteractiveAuthBroker
 	// Browser holds the browser flags; Wire builds the browser manager from
 	// them.
-	Browser       browser.Settings
+	Browser browser.Settings
+	// ModelCatalog decides whether and from where the Worker downloads the model
+	// catalog. The zero value never downloads.
+	ModelCatalog  modelcatalog.Settings
 	HubBridgeDial func(context.Context) (net.Conn, error)
 	DirectHubURL  func(context.Context) string
 	WakeLock      *wakelock.ActivityTracker
@@ -349,20 +353,21 @@ func Wire(p Params) *Wiring {
 		SetupAccount:       p.SetupAccount,
 		SetupCommandSource: devtools.StableWorkerCLI(p.ControlCLI, p.DataDir),
 
-		HubEndpoint:         p.Client.Endpoint(),
-		EncryptionMode:      encryptionModeString(p.EncryptionMode),
-		SeedRegisteredBy:    p.SeedRegisteredBy,
-		AgentStartupTimeout: p.AgentStartupTimeout,
-		APITimeout:          p.APITimeout,
-		UseLoginShell:       p.UseLoginShell,
-		SshEnabled:          p.SshEnabled,
-		SshAuthBroker:       p.SshAuthBroker,
-		BrowserEnabled:      p.Browser.Enabled,
-		HubBridgeDial:       p.HubBridgeDial,
-		DirectHubURL:        p.DirectHubURL,
-		WakeLock:            p.WakeLock,
-		MaxMessageSize:      p.MaxMessageSize,
-		ShutdownDeadline:    p.ShutdownDeadline,
+		HubEndpoint:          p.Client.Endpoint(),
+		EncryptionMode:       encryptionModeString(p.EncryptionMode),
+		SeedRegisteredBy:     p.SeedRegisteredBy,
+		AgentStartupTimeout:  p.AgentStartupTimeout,
+		APITimeout:           p.APITimeout,
+		UseLoginShell:        p.UseLoginShell,
+		SshEnabled:           p.SshEnabled,
+		SshAuthBroker:        p.SshAuthBroker,
+		BrowserEnabled:       p.Browser.Enabled,
+		ModelCatalogSettings: p.ModelCatalog,
+		HubBridgeDial:        p.HubBridgeDial,
+		DirectHubURL:         p.DirectHubURL,
+		WakeLock:             p.WakeLock,
+		MaxMessageSize:       p.MaxMessageSize,
+		ShutdownDeadline:     p.ShutdownDeadline,
 	})
 	svc.EnableSemanticEvents()
 	// The delegation store reports a refused tab to the orphan reconciler,
@@ -380,8 +385,12 @@ func Wire(p Params) *Wiring {
 	egress := browser.NewEgressDialer(httpproxy.FromEnvironment().ProxyFunc())
 	svc.BrowserEgress = egress
 	svc.SetBrowserManager(newBrowserManager(p, svc, egress, siblings.client))
+	agents.SetContextWindowLookup(func(provider leapmuxv1.AgentProvider, model string) int64 {
+		return svc.ModelCatalog.Catalog().ContextWindow(agents.Registry().ModelCatalogProvider(provider), model)
+	})
 	usageEngine, err := usage.NewEngine(usage.EngineConfig{
 		SQLDB:             p.DB,
+		Catalog:           svc.ModelCatalog,
 		Registry:          agents.Registry(),
 		Clock:             p.Client.Clock(),
 		HomeDir:           p.HomeDir,
@@ -679,6 +688,7 @@ func startBackgroundLoops(p Params, svc *service.Service, reconcileNow *triggerR
 		service.StartCleanupLoop(periodicCtx, svc.DB, svc.InputQueue, svc.Clock),
 		svc.StartOrphanSweepLoop(periodicCtx),
 		svc.StartUsagePruneLoop(periodicCtx),
+		svc.ModelCatalog.Start(periodicCtx),
 		artifactViewerProofsDone,
 	}
 

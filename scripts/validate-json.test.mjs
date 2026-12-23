@@ -48,7 +48,6 @@ describe('discoverJsonFiles', () => {
       'testdata/noise_rekey_vectors.json',
       'testdata/saved_decision_corpus.json',
       'backend/internal/hub/usersettings/testdata/account_schema.json',
-      'backend/internal/worker/usage/testdata/pricing_catalog.json',
       'scripts/model-catalog-rules.json',
       'frontend/src/lib/syntaxThemes/nord-light.json',
       'frontend/tests/e2e/feature-matrix/features.json',

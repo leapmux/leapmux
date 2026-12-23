@@ -15,7 +15,8 @@
     "xiaomi",
     "cohere",
     "stepfun",
-    "inception"
+    "inception",
+    "cognition"
   ],
   "providerAliases": {
     "litellm": {

@@ -18,6 +18,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/browser"
 	workerconfig "github.com/leapmux/leapmux/internal/worker/config"
 	"github.com/leapmux/leapmux/internal/worker/hub"
+	"github.com/leapmux/leapmux/internal/worker/modelcatalog"
 	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/sshworker"
 	"github.com/leapmux/leapmux/util/drain"
@@ -287,6 +288,7 @@ func startManaged(ctx context.Context, cfg ManagedConfig, deps managedDeps) (*Ma
 		OnWorkerCallsHandler: func(set func(refuse bool)) { inst.setRefuseCalls.Store(&set) },
 		SshAuthBroker:        cfg.SshAuthBroker,
 		Browser:              browserSettings,
+		ModelCatalog:         modelcatalog.DefaultSettings(),
 		ControlCLI:           cfg.ControlCLI,
 		ShutdownDeadline:     shutdownDeadline,
 		Drained:              func() {},

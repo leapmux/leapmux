@@ -4,7 +4,7 @@ description: "Alle Schlüssel, Befehlszeilenoptionen und Umgebungsvariablen von 
 type: docs
 weight: 14
 llms_full: false
-source_blob: 32cbcf13e2917c4901584c193d977ec40a9d2dfc
+source_blob: d510095b6b923295e4e4063c699d8128710789a1
 ---
 
 Diese Seite führt jede Option des LeapMux-Hubs und des Workers mit ihrem Standardwert und ihren Grenzwerten auf. Die Seite [Konfiguration](/docs/self-hosting/configuration/) erklärt, wo Sie eine Option festlegen und welcher Wert gilt.
@@ -203,6 +203,15 @@ Die Adresse des Hubs ist keine Option. `leapmux daemon worker register` speicher
 | `encryption_mode` | `--encryption-mode` | `post-quantum` | Ja | Der Modus der [Ende-zu-Ende-Verschlüsselung](/docs/security/cryptography/). Es gibt nur einen Modus. |
 
 `register --name` und das Umbenennen in der App speichern einen Namen. Danach ignoriert der Worker `name`, `--name` und `LEAPMUX_WORKER_NAME`.
+
+### Optionen für den Modellkatalog {#model-catalog-options}
+
+Der Modellkatalog enthält die Preise und die Kontextfenster der Modelle. LeapMux [schätzt damit die Kosten](/docs/agents/usage/#understand-the-cost) und zeigt, wie voll ein Kontext ist.
+
+| Konfigurationsschlüssel | Befehlszeilenoption | Standardwert | In solo und dev | Bedeutung |
+| --- | --- | --- | --- | --- |
+| `model_catalog_refresh` | `--model-catalog-refresh` | `true` | Ja | Lädt einmal am Tag den neuesten Katalog herunter. Mit `false` verwendet der Worker den Katalog, der mit seiner Version von LeapMux geliefert wurde. |
+| `model_catalog_url` | `--model-catalog-url` | `https://leapmux.dev/models/model-catalog.json.gz` | Ja | Die Adresse des Katalogs, zum Beispiel die einer Kopie auf Ihrem eigenen Server. |
 
 ### Browseroptionen {#browser-options}
 

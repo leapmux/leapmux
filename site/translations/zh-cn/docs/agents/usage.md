@@ -3,7 +3,7 @@ title: "用量与限额"
 description: "在一个视图中查看您所有机器上的用量：智能体订阅还剩多少限额、智能体使用了多少 token，以及按 API 价格计算的费用。"
 type: docs
 weight: 7
-source_blob: 9a3bd1e1a5febda9857f8889c1c7344cf448caf8
+source_blob: e9186d6e1f3df5ee107e70ffb4e2727962902e4e
 ---
 
 **Usage** 视图回答两个问题：您的订阅限额还剩多少，以及您的智能体使用了多少 token。它涵盖连接到 LeapMux 的每台机器上的每个智能体。
@@ -79,9 +79,11 @@ LeapMux 对这些文件只读取，不更改。如需更改您的答案，请打
 
 1. 智能体报告的费用
 2. 您为该模型设置的价格
-3. LeapMux 中的价格表。它包含在每个版本中，因此 LeapMux 不会为此发出网络请求。
+3. LeapMux 的价格表。它给出该轮次当天有效的价格。
 
 没有价格的模型会显示 **Plan quota**。如需添加价格，请在 **Breakdown** 表中点击该模型旁边的 **Set Price**。
+
+每台机器每天从 leapmux.dev 下载一次最新的价格表。如需立即下载，请点击 **Set Price**，然后点击 **Check for New Prices**。您可以[关闭此下载功能](/docs/self-hosting/configuration-reference/#model-catalog-options)。关闭后，机器会使用其 LeapMux 版本自带的价格。
 
 ## 隐藏名称和导出数据 {#hide-names-and-export-the-data}
 

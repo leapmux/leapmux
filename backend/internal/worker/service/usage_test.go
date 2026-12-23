@@ -27,6 +27,7 @@ func setupUsageTestService(t *testing.T) (*Service, testRPCDispatcher) {
 	svc, dispatcher, _ := setupTestService(t)
 	eng, err := usage.NewEngine(usage.EngineConfig{
 		SQLDB:             svc.DB,
+		Catalog:           svc.ModelCatalog,
 		Registry:          svc.Agents.Registry(),
 		Clock:             svc.Clock,
 		HomeDir:           t.TempDir(),
@@ -101,6 +102,10 @@ func TestUsageRPCs_ValidationAuthAndLifecycle(t *testing.T) {
 			proc: leapmuxv1connect.WorkerPrivateServiceRefreshUsageQuotasProcedure,
 			req:  &leapmuxv1.RefreshUsageQuotasRequest{},
 		},
+		{
+			proc: leapmuxv1connect.WorkerPrivateServiceRefreshModelCatalogProcedure,
+			req:  &leapmuxv1.RefreshModelCatalogRequest{},
+		},
 	} {
 		w := newTestWriter()
 		dispatchWithCaller(dispatcher, localIPC, tc.proc, tc.req, w)
@@ -125,6 +130,7 @@ func TestUsageRPCs_ValidationAuthAndLifecycle(t *testing.T) {
 	}{
 		{leapmuxv1connect.WorkerPrivateServiceQueryUsageOverviewProcedure, &leapmuxv1.QueryUsageOverviewRequest{}},
 		{leapmuxv1connect.WorkerPrivateServiceQueryUsageSessionsProcedure, &leapmuxv1.QueryUsageSessionsRequest{}},
+		{leapmuxv1connect.WorkerPrivateServiceGetModelCatalogProcedure, &leapmuxv1.GetModelCatalogRequest{}},
 		{
 			leapmuxv1connect.WorkerPrivateServiceQueryUsageSessionTurnsProcedure,
 			&leapmuxv1.QueryUsageSessionTurnsRequest{
@@ -361,7 +367,6 @@ func TestUsageRPCs_ValidationAuthAndLifecycle(t *testing.T) {
 	require.Len(t, wListOv.responses, 1)
 	var listOvResp leapmuxv1.ListUsagePriceOverridesResponse
 	require.NoError(t, proto.Unmarshal(wListOv.responses[0].GetPayload(), &listOvResp))
-	assert.NotEmpty(t, listOvResp.CatalogVersion)
 	require.Len(t, listOvResp.Overrides, 2)
 
 	// GetUsageConfig & UpdateUsageConfig work.

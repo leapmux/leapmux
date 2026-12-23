@@ -98524,7 +98524,7 @@ SOFTWARE.
 
 Source: <https://github.com/charmbracelet/catwalk>
 
-The `generate-model-catalog` task merges the MIT-licensed model data of catwalk into the model catalog. LeapMux embeds the prices from it as `backend/internal/worker/usage/generated/pricing_catalog.json`.
+The `generate-model-catalog` task merges the MIT-licensed model data of catwalk into the model catalog. LeapMux embeds the result as `backend/internal/worker/modelcatalog/generated/model_catalog.json.gz`, and leapmux.dev publishes it.
 
 ```
 MIT License
@@ -98610,7 +98610,7 @@ SOFTWARE.
 
 Source: <https://github.com/pydantic/genai-prices>
 
-The `generate-model-catalog` task merges the MIT-licensed model data of genai-prices into the model catalog. LeapMux embeds the prices from it as `backend/internal/worker/usage/generated/pricing_catalog.json`.
+The `generate-model-catalog` task merges the MIT-licensed model data of genai-prices into the model catalog. LeapMux embeds the result as `backend/internal/worker/modelcatalog/generated/model_catalog.json.gz`, and leapmux.dev publishes it.
 
 ```
 The MIT License (MIT)
@@ -98864,7 +98864,7 @@ The copyright/license for each individual theme belongs to the author of that th
 
 Source: <https://github.com/BerriAI/litellm>
 
-The `generate-model-catalog` task merges the MIT-licensed model data of LiteLLM into the model catalog. LeapMux embeds the prices from it as `backend/internal/worker/usage/generated/pricing_catalog.json`.
+The `generate-model-catalog` task merges the MIT-licensed model data of LiteLLM into the model catalog. LeapMux embeds the result as `backend/internal/worker/modelcatalog/generated/model_catalog.json.gz`, and leapmux.dev publishes it.
 
 ```
 MIT License
@@ -98894,7 +98894,7 @@ SOFTWARE.
 
 Source: <https://github.com/anomalyco/models.dev>
 
-The `generate-model-catalog` task merges the MIT-licensed model data of models.dev into the model catalog. LeapMux embeds the prices from it as `backend/internal/worker/usage/generated/pricing_catalog.json`.
+The `generate-model-catalog` task merges the MIT-licensed model data of models.dev into the model catalog. LeapMux embeds the result as `backend/internal/worker/modelcatalog/generated/model_catalog.json.gz`, and leapmux.dev publishes it.
 
 ```
 MIT License
@@ -99182,7 +99182,7 @@ SOFTWARE.
 
 Source: <https://github.com/Portkey-AI/models>
 
-The `generate-model-catalog` task merges the MIT-licensed model data of Portkey Models into the model catalog. LeapMux embeds the prices from it as `backend/internal/worker/usage/generated/pricing_catalog.json`.
+The `generate-model-catalog` task merges the MIT-licensed model data of Portkey Models into the model catalog. LeapMux embeds the result as `backend/internal/worker/modelcatalog/generated/model_catalog.json.gz`, and leapmux.dev publishes it.
 
 ```
 MIT License

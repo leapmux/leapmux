@@ -13,6 +13,7 @@ import {
   optionGroupDefaultValue,
   optionSideEffectText,
   resolvedCurrent,
+  selectedModelContextWindow,
   unsetEffortLabel,
   valueValidForGroup,
 } from './settingsGroups'
@@ -165,6 +166,29 @@ function effortGroup(effortIds: string[], defaultValue = 'auto'): AvailableOptio
 const effortGroups = [
   effortGroup(['auto', 'max', 'high', 'medium', 'low']),
 ]
+
+describe('selectedModelContextWindow', () => {
+  const groups = [
+    create(AvailableOptionGroupSchema, {
+      id: 'model',
+      options: [
+        { id: 'stated', contextWindow: 200_000n },
+        { id: 'listed', contextWindow: 1_000_000n, contextWindowEstimated: true },
+        { id: 'unknown' },
+      ],
+    }),
+  ]
+
+  it('gives the window of the model, and whether the agent stated it', () => {
+    expect(selectedModelContextWindow(groups, 'stated')).toEqual({ tokens: 200_000, estimated: false })
+    expect(selectedModelContextWindow(groups, 'listed')).toEqual({ tokens: 1_000_000, estimated: true })
+  })
+
+  it.each(['unknown', 'absent', ''])('gives nothing for the model "%s"', (model) => {
+    expect(selectedModelContextWindow(groups, model)).toBeUndefined()
+    expect(selectedModelContextWindow(undefined, model)).toBeUndefined()
+  })
+})
 
 describe('valueValidForGroup', () => {
   it('returns true when the effort is one of the group tiers', () => {

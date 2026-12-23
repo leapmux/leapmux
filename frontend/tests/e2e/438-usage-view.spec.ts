@@ -312,6 +312,12 @@ test('covers Usage tab, sidebar strip, quick popover, launcher badge, operationa
     const overrideDialog = page.getByTestId('usage-price-override-dialog')
     await expect(overrideDialog).toBeVisible()
     await overrideDialog.getByTestId('usage-override-pattern-input').fill(customPattern)
+    // The Workers of the tests never download the catalog, so the price comes from the build, and the dialog offers no check.
+    await overrideDialog.getByTestId('usage-override-alias-input').fill('claude-opus-4-6')
+    await expect(overrideDialog.getByTestId('usage-override-alias-price')).toContainText('Claude Opus 4.6: $')
+    await expect(overrideDialog.getByTestId('usage-price-list')).toBeVisible()
+    await expect(overrideDialog.getByTestId('usage-check-prices-btn')).toHaveCount(0)
+    await overrideDialog.getByTestId('usage-override-alias-input').fill('')
     await overrideDialog.getByTestId('usage-override-input-rate').fill('4.5')
     await overrideDialog.getByTestId('usage-override-output-rate').fill('12')
     await overrideDialog.getByTestId('usage-override-save-btn').click()

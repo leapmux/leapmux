@@ -4,7 +4,7 @@ description: "LeapMux Hub 與 Worker 的所有設定鍵、旗標與環境變數�
 type: docs
 weight: 14
 llms_full: false
-source_blob: 32cbcf13e2917c4901584c193d977ec40a9d2dfc
+source_blob: d510095b6b923295e4e4063c699d8128710789a1
 ---
 
 本頁列出 LeapMux Hub 與 Worker 的所有選項，以及各選項的預設值與限制。若要了解在何處設定選項以及哪個值優先，請參閱[設定](/docs/self-hosting/configuration/)。
@@ -203,6 +203,15 @@ Hub 的位址不是選項，而是由 `leapmux daemon worker register` 儲存。
 | `encryption_mode` | `--encryption-mode` | `post-quantum` | 可用 | [端對端加密](/docs/security/cryptography/)的模式。只有一種模式。 |
 
 `register --name` 與在應用程式中重新命名都會儲存名稱。之後，Worker 會忽略 `name`、`--name` 與 `LEAPMUX_WORKER_NAME`。
+
+### 模型目錄選項 {#model-catalog-options}
+
+模型目錄列出各個模型的價格與脈絡視窗。LeapMux 會用它來[估算費用](/docs/agents/usage/#understand-the-cost)，並顯示脈絡的使用比例。
+
+| 設定鍵 | CLI 旗標 | 預設值 | 在 solo 與 dev 中 | 說明 |
+| --- | --- | --- | --- | --- |
+| `model_catalog_refresh` | `--model-catalog-refresh` | `true` | 可用 | 每天下載一次最新的模型目錄。設為 `false` 時，Worker 會使用其 LeapMux 版本內附的模型目錄。 |
+| `model_catalog_url` | `--model-catalog-url` | `https://leapmux.dev/models/model-catalog.json.gz` | 可用 | 模型目錄的位址，例如您自己伺服器上副本的位址。 |
 
 ### 瀏覽器選項 {#browser-options}
 

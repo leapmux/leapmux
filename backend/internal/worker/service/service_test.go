@@ -34,6 +34,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	workerdb "github.com/leapmux/leapmux/internal/worker/db"
 	"github.com/leapmux/leapmux/internal/worker/inputqueue"
+	"github.com/leapmux/leapmux/internal/worker/modelcatalog"
 	"github.com/leapmux/leapmux/internal/worker/terminal"
 	"github.com/leapmux/leapmux/internal/worker/wakelock"
 	"github.com/leapmux/leapmux/lifecycle"
@@ -470,6 +471,7 @@ func TestNew_CarriesEveryConfigField(t *testing.T) {
 		SshEnabled:            true,
 		SshAuthBroker:         newRecordingServiceAuthBroker(),
 		BrowserEnabled:        true,
+		ModelCatalogSettings:  modelcatalog.DefaultSettings(),
 		HubBridgeDial:         func(context.Context) (net.Conn, error) { return nil, nil },
 		DirectHubURL:          func(context.Context) string { return "https://hub.example.test" },
 		SeedRegisteredBy:      "user-1",

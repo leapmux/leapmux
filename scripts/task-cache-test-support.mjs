@@ -211,7 +211,7 @@ export function createTaskCacheFixtures() {
         ...CATALOG_SOURCES.map(({ file }) => file),
         'metadata.json',
       ].map(file => `model-catalog-cache/sources/${file}`),
-      'generate-model-catalog': ['backend/internal/worker/usage/generated/model_catalog.json', 'backend/internal/worker/usage/generated/pricing_catalog.json'],
+      'generate-model-catalog': ['backend/internal/worker/modelcatalog/generated/model_catalog.json.gz'],
       'generate-tips': ['frontend/src/generated/tips/tips.ts'],
       'generate-frontend-icons': [
         'frontend/public/icons/leapmux-icon.ico',

@@ -511,6 +511,12 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServiceUpdateUsageConfigProcedure, leapmuxv1connect.WorkerPrivateServiceUpdateUsageConfigProcedure, func() proto.Message {
 			return &leapmuxv1.UpdateUsageConfigRequest{}
 		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServiceGetModelCatalogProcedure, leapmuxv1connect.WorkerPrivateServiceGetModelCatalogProcedure, func() proto.Message {
+			return &leapmuxv1.GetModelCatalogRequest{}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServiceRefreshModelCatalogProcedure, leapmuxv1connect.WorkerPrivateServiceRefreshModelCatalogProcedure, func() proto.Message {
+			return &leapmuxv1.RefreshModelCatalogRequest{}
+		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure, leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure, func() proto.Message {
 			return &leapmuxv1.RegisterTabPayloadRequest{Creation: &leapmuxv1.TabCreation{TabId: "tab-1"}, Payload: fileTabPayload("/tmp/x", "")}
 		}},

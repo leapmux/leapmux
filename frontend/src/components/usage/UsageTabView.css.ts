@@ -1237,6 +1237,14 @@ export const dialogGrid = style({
   gap: 'var(--space-2)',
 })
 
+export const priceListRow = style({
+  display: 'flex',
+  flexWrap: 'wrap',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  gap: 'var(--space-2)',
+})
+
 export const dialogFooter = style({
   display: 'flex',
   alignItems: 'center',

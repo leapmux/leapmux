@@ -1,4 +1,4 @@
-// Merge the upstream sources into one model catalog, and derive the embedded pricing catalog from it.
+// Merge the upstream sources into one model catalog.
 //
 // The catalog has one entry for each model of each provider, because the same model costs a different amount at another
 // provider. The provider IDs are those of models.dev, which lists the most providers. model-catalog-rules.json maps the
@@ -8,16 +8,8 @@
 // agreed, the exact ID joined 3,119 models. A rule that treats "4.6" as "4-6" joined no more, and one that drops a
 // release date joined models with different prices, such as gpt-4o and gpt-4o-2024-05-13.
 
-import { CATALOG_SOURCES, compact } from './model-catalog-sources.mjs'
-
-/** The rates of the embedded pricing catalog, each with the rate that stands in for an unknown one. */
-const EMBEDDED_RATES = {
-  inputUsdPerMtokMicros: ['input'],
-  cacheReadUsdPerMtokMicros: ['cacheRead', 'input'],
-  cacheWriteUsdPerMtokMicros: ['cacheWrite', 'input'],
-  outputUsdPerMtokMicros: ['output'],
-  reasoningUsdPerMtokMicros: ['reasoning', 'output'],
-}
+import { choosePricing, priceOn, pricePeriods } from './model-catalog-prices.mjs'
+import { CATALOG_SOURCES } from './model-catalog-sources.mjs'
 
 function compareText(a, b) {
   return a < b
@@ -29,80 +21,6 @@ function compareText(a, b) {
 
 function sorted(object) {
   return Object.fromEntries(Object.entries(object).sort(([a], [b]) => compareText(a, b)))
-}
-
-/**
- * Choose one value from the values of several sources.
- *
- * More than half of the sources decide. Otherwise the source that comes first in the tie-break order decides.
- */
-function vote(ballots) {
-  const groups = new Map()
-  for (const { source, value } of ballots) {
-    groups.set(value, [
-      ...groups.get(value) ?? [],
-      source,
-    ])
-  }
-  const winner = [...groups].find(([, sources]) => sources.length > ballots.length / 2)
-  if (winner) {
-    const basis = ballots.length === 1
-      ? 'single'
-      : groups.size === 1
-        ? 'unanimous'
-        : 'majority'
-    return { value: winner[0], sources: winner[1], basis }
-  }
-  const { value } = ballots[0]
-  return {
-    value,
-    sources: groups.get(value),
-    basis: 'tieBreak',
-  }
-}
-
-/**
- * Choose the price of one model.
- *
- * The sources vote on the input and the output rate together, so the result is a price that somebody charges. Only the
- * sources with that price vote on each other rate.
- *
- * @param {Array<{source: string, pricing: object | null}>} candidates in the tie-break order
- * @param {object} [verified] a price that a person checked on the page of the provider; it wins over every vote
- */
-export function choosePricing(candidates, verified) {
-  if (verified) {
-    return {
-      usdPerMtok: verified.usdPerMtok,
-      basis: 'verified',
-      from: [verified.source],
-    }
-  }
-  const priced = candidates.filter(candidate => candidate.pricing)
-  if (priced.length === 0)
-    return undefined
-  const pair = ({ usdPerMtok }) => `${usdPerMtok.input}/${usdPerMtok.output}`
-  const { sources, basis } = vote(priced.map(({ source, pricing }) => ({
-    source,
-    value: pair(pricing),
-  })))
-  const winners = priced.filter(({ source }) => sources.includes(source))
-  const usdPerMtok = {}
-  for (const rate of new Set(winners.flatMap(({ pricing }) => Object.keys(pricing.usdPerMtok)))) {
-    usdPerMtok[rate] = vote(winners
-      .filter(({ pricing }) => pricing.usdPerMtok[rate] !== undefined)
-      .map(({ source, pricing }) => ({ source, value: pricing.usdPerMtok[rate] }))).value
-  }
-  const first = field => winners.find(({ pricing }) => pricing[field])?.pricing[field]
-  return {
-    usdPerMtok,
-    basis,
-    from: sources,
-    ...compact({
-      tiers: first('tiers'),
-      modes: first('modes'),
-    }),
-  }
 }
 
 /** Join the fields of several records. The first record that states a value decides it. */
@@ -119,29 +37,8 @@ function mergeFields(fields) {
   return merged
 }
 
-function activeVerifiedPrices(rules, date) {
-  const prices = new Map()
-  for (const entry of rules.verifiedPrices) {
-    if (entry.until && entry.until < date)
-      continue
-    for (const provider of entry.providers) {
-      for (const model of entry.models)
-        prices.set(`${provider}/${model}`, entry)
-    }
-  }
-  return prices
-}
-
-/**
- * Merge the parsed sources into the model catalog.
- *
- * @param {object} input
- * @param {Record<string, unknown>} input.sources the parsed file of each source, by source ID
- * @param {object} input.metadata when and from where each file was downloaded
- * @param {object} input.rules model-catalog-rules.json
- */
-export function mergeModelCatalog({ sources, metadata, rules }) {
-  const date = metadata.fetchedAt.slice(0, 10)
+/** Read every source, and collect the records of each provider and of each model under one key. */
+function collectRecords(sources, rules, date) {
   const providers = {}
   const models = {}
   // Read the sources in the tie-break order, so each list below is in that order also.
@@ -177,10 +74,111 @@ export function mergeModelCatalog({ sources, metadata, rules }) {
       ;(entry.sources[sourceId] ??= []).push({ key, record })
     }
   }
-  const verified = activeVerifiedPrices(rules, date)
+  return { providers, models }
+}
+
+function verifiedPricesByModel(rules) {
+  const prices = new Map()
+  for (const entry of rules.verifiedPrices) {
+    for (const key of entry.providers.flatMap(provider => entry.models.map(model => `${provider}/${model}`))) {
+      prices.set(key, [
+        ...prices.get(key) ?? [],
+        entry,
+      ])
+    }
+  }
+  return prices
+}
+
+/** The key of the newest priced model of a family, such as Claude Opus 5.6 for "anthropic/claude-opus". */
+function newestOfFamily(models, family) {
+  const [provider, name] = family.split('/')
+  return Object.entries(models)
+    .filter(([, model]) => model.provider === provider && model.family === name && model.prices && model.releaseDate && !model.status)
+    .sort(([a, x], [b, y]) => compareText(y.releaseDate, x.releaseDate) || compareText(a, b))[0]?.[0]
+}
+
+/**
+ * The other names of the models: each name, and the key of its model.
+ *
+ * An agent that calls the vendor itself reports the ID alone, so a model of a first-party provider has that name. The
+ * others are the keys of LiteLLM and the names in the rules. An agent can also report a spelling that no source has, such
+ * as gpt-5-6-terra-medium. The Worker matches those (backend/internal/worker/modelcatalog/match.go).
+ */
+function modelNames(models, rules, previous) {
+  const names = {}
+  const add = (name, key) => {
+    if (name !== undefined && key !== undefined && !models[name])
+      names[name] ??= key
+  }
+  const firstParty = new Map()
+  for (const provider of rules.firstPartyProviders) {
+    for (const [key, model] of Object.entries(models)) {
+      const id = model.id.toLowerCase()
+      if (model.provider === provider && !firstParty.has(id))
+        firstParty.set(id, key)
+    }
+  }
+  // The vendor comes before a bare LiteLLM key, which can belong to a reseller such as Vertex AI.
+  for (const [id, key] of firstParty)
+    add(id, key)
+  for (const [key, model] of Object.entries(models)) {
+    for (const record of model.sources?.litellm ?? [])
+      add(record.key.toLowerCase(), key)
+  }
+  for (const [name, family] of Object.entries(rules.familyAliases))
+    add(name, newestOfFamily(models, family))
+  for (const [name, id] of Object.entries(rules.aliases))
+    add(name, firstParty.get(id))
+  for (const [name, key] of Object.entries(previous?.names ?? {})) {
+    if (models[key])
+      add(name, key)
+  }
+  return sorted(names)
+}
+
+/**
+ * Merge the parsed sources into the model catalog.
+ *
+ * @param {object} input
+ * @param {Record<string, unknown>} input.sources the parsed file of each source, by source ID
+ * @param {object} input.metadata when and from where each file was downloaded
+ * @param {object} input.rules model-catalog-rules.json
+ * @param {object} [input.previous] the last published catalog, for the prices of earlier days
+ */
+export function mergeModelCatalog({ sources, metadata, rules, previous }) {
+  const today = metadata.fetchedAt.slice(0, 10)
+  const collected = collectRecords(sources, rules, today)
+  const verified = verifiedPricesByModel(rules)
+  // The sources drop old models at any time. The last entry of such a model stays, because its usage still has a price.
+  const models = { ...previous?.models }
+  for (const [key, { provider, id, fields, candidates, sources: records }] of Object.entries(collected.models)) {
+    const prices = pricePeriods({
+      voted: choosePricing(candidates),
+      history: previous?.models[key]?.prices,
+      verified: verified.get(key),
+      today,
+    })
+    models[key] = {
+      provider,
+      id,
+      ...mergeFields(fields),
+      ...prices.length > 0
+        ? { prices }
+        : {},
+      sources: records,
+    }
+  }
+  const providers = Object.entries(collected.providers).map(([id, entry]) => [
+    id,
+    {
+      ...mergeFields(entry.fields),
+      sources: entry.sources,
+    },
+  ])
   return {
     schemaVersion: 1,
-    version: `${date}-${metadata.digest.slice(0, 12)}`,
+    version: `${today}-${metadata.digest.slice(0, 12)}`,
     updatedAt: metadata.fetchedAt,
     sources: Object.fromEntries(CATALOG_SOURCES.map(({ id, name, homepage, license }) => [
       id,
@@ -191,122 +189,25 @@ export function mergeModelCatalog({ sources, metadata, rules }) {
         ...metadata.sources[id],
       },
     ])),
-    providers: sorted(Object.fromEntries(Object.entries(providers).map(([id, entry]) => [
-      id,
-      {
-        ...mergeFields(entry.fields),
-        sources: entry.sources,
-      },
-    ]))),
-    models: sorted(Object.fromEntries(Object.entries(models).map(([key, { provider, id, fields, candidates, sources: records }]) => [
-      key,
-      {
-        provider,
-        id,
-        ...mergeFields(fields),
-        ...compact({
-          pricing: choosePricing(candidates, verified.get(key)),
-        }),
-        sources: records,
-      },
-    ]))),
+    providers: sorted(Object.fromEntries(providers)),
+    models: sorted(models),
+    names: modelNames(models, rules, previous),
   }
 }
 
-function embeddedRates(usdPerMtok) {
-  return Object.fromEntries(Object.entries(EMBEDDED_RATES).map(([field, rates]) => [
-    field,
-    Math.round(usdPerMtok[rates.find(rate => usdPerMtok[rate] !== undefined)] * 1e6),
-  ]))
-}
-
-/**
- * The other spelling of the version in a model ID: "claude-opus-4-6" for "claude-opus-4.6", and the reverse. GitHub
- * Copilot and other agents report a spelling that the vendor does not use.
- */
-export function otherVersionSpelling(id) {
-  const other = /(?<![\d.])\d{1,2}\.\d{1,2}(?![\d.])/.test(id)
-    ? id.replace(/(?<![\d.])(\d{1,2})\.(\d{1,2})(?![\d.])/, '$1-$2')
-    : id.replace(/(?<=[a-z]-)(\d{1,2})-(\d{1,2})(?![\d-]*\d{4})(?=-|$)/, '$1.$2')
-  return other === id
-    ? undefined
-    : other
-}
-
-/** The newest priced model of a family, such as Claude Opus 5.6 for "anthropic/claude-opus". */
-function newestOfFamily(catalog, family) {
-  const [provider, name] = family.split('/')
-  return Object.values(catalog.models)
-    .filter(model => model.provider === provider && model.family === name && model.pricing && model.releaseDate && !model.status)
-    .sort((a, b) => compareText(b.releaseDate, a.releaseDate) || compareText(a.id, b.id))[0]
-}
-
-/**
- * Derive the pricing catalog that the Worker embeds.
- *
- * It lists each priced model under "<provider>/<id>" and under its keys in LiteLLM. An agent that calls the vendor
- * itself reports the ID alone, so a model of a first-party provider also has that key.
- *
- * An alias whose target has no price is left out and reported in `skippedAliases`. The upstream sources drop old models
- * at any time, and that must not stop a build.
- */
-export function derivePricingCatalog(catalog, rules) {
-  const models = {}
-  const priced = Object.entries(catalog.models).filter(([, model]) => model.pricing)
-  for (const [key, model] of priced) {
-    const rates = embeddedRates(model.pricing.usdPerMtok)
-    models[key] = rates
-    for (const record of model.sources.litellm ?? [])
-      models[record.key.toLowerCase()] ??= rates
-  }
-  const firstParty = new Map()
-  for (const provider of rules.firstPartyProviders) {
-    for (const [, model] of priced.filter(([, entry]) => entry.provider === provider)) {
-      const id = model.id.toLowerCase()
-      if (!firstParty.has(id))
-        firstParty.set(id, embeddedRates(model.pricing.usdPerMtok))
-    }
-  }
-  // The price of the vendor wins over a bare LiteLLM key, which can belong to a reseller such as Vertex AI.
-  for (const [id, rates] of firstParty)
-    models[id] = rates
-
-  const aliases = {}
-  for (const id of firstParty.keys()) {
-    const other = otherVersionSpelling(id)
-    if (other && !models[other])
-      aliases[other] = id
-  }
-  const curated = {
-    ...rules.aliases,
-    ...Object.fromEntries(Object.entries(rules.familyAliases).map(([alias, family]) => [
-      alias,
-      newestOfFamily(catalog, family)?.id.toLowerCase(),
-    ])),
-  }
-  const skippedAliases = []
-  for (const [alias, target] of Object.entries(curated)) {
-    if (models[alias])
-      continue
-    if (target && models[target])
-      aliases[alias] = target
-    else
-      skippedAliases.push(alias)
-  }
+/** The catalog that LeapMux uses. The original records of the sources make up most of the size, and nothing reads them. */
+export function withoutRecords(catalog) {
+  const strip = entries => Object.fromEntries(Object.entries(entries).map(([key, { sources: _, ...entry }]) => [key, entry]))
   return {
-    pricing: {
-      version: catalog.version,
-      source: rules.tieBreakOrder.join('+'),
-      updatedAt: catalog.updatedAt,
-      models: sorted(models),
-      aliases: sorted(aliases),
-    },
-    skippedAliases,
+    ...catalog,
+    providers: strip(catalog.providers),
+    models: strip(catalog.models),
   }
 }
 
-/** Count how the prices were chosen, for the log of the build. */
+/** Count how the prices of a day were chosen, for the log of the build. */
 export function pricingStatistics(catalog) {
+  const today = catalog.updatedAt.slice(0, 10)
   const statistics = {
     models: 0,
     priced: 0,
@@ -316,11 +217,12 @@ export function pricingStatistics(catalog) {
     tieBreak: 0,
     verified: 0,
   }
-  for (const { pricing } of Object.values(catalog.models)) {
+  for (const { prices } of Object.values(catalog.models)) {
     statistics.models++
-    if (pricing) {
+    const price = priceOn(prices, today)
+    if (price) {
       statistics.priced++
-      statistics[pricing.basis]++
+      statistics[price.basis]++
     }
   }
   return statistics

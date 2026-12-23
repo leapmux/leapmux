@@ -1154,6 +1154,7 @@ export function UsageTabView(props: UsageTabViewProps): JSX.Element {
             workers={allWorkers()}
             store={store()}
             onSaved={() => setRefreshVersion(v => v + 1)}
+            onPricesUpdated={() => setRefreshVersion(v => v + 1)}
             onClose={() => setPriceOverrideModal(null)}
           />
         )}

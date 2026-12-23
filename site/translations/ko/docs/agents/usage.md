@@ -3,7 +3,7 @@ title: "사용량과 한도"
 description: "에이전트 구독 한도가 얼마나 남았는지, 에이전트가 토큰을 얼마나 사용했는지, API 가격으로 비용이 얼마인지 모든 컴퓨터에 걸쳐 한 화면에서 확인하는 방법을 설명합니다."
 type: docs
 weight: 7
-source_blob: 9a3bd1e1a5febda9857f8889c1c7344cf448caf8
+source_blob: e9186d6e1f3df5ee107e70ffb4e2727962902e4e
 ---
 
 **Usage** 화면에서는 두 가지를 확인할 수 있습니다. 구독 한도가 얼마나 남았는지, 그리고 에이전트가 토큰을 얼마나 사용했는지 보여 줍니다. LeapMux에 연결된 모든 컴퓨터의 모든 에이전트가 포함됩니다.
@@ -79,9 +79,11 @@ LeapMux는 이 파일을 읽기만 합니다. 답을 바꾸려면 **Preferences 
 
 1. 에이전트가 보고하는 비용입니다.
 2. 모델에 대해 직접 정한 가격입니다.
-3. LeapMux에 들어 있는 가격표입니다. 가격표는 각 릴리스에 포함되므로, LeapMux는 이를 위해 네트워크 요청을 보내지 않습니다.
+3. LeapMux의 가격표입니다. 턴을 실행한 날에 적용되던 가격을 사용합니다.
 
 가격이 없는 모델에는 **Plan quota**가 표시됩니다. 가격을 추가하려면 **Breakdown** 표에서 모델 옆의 **Set Price**를 클릭하세요.
+
+각 컴퓨터는 하루에 한 번 leapmux.dev에서 최신 가격표를 다운로드합니다. 지금 바로 다운로드하려면 **Set Price**를 클릭한 다음 **Check for New Prices**를 클릭하세요. [다운로드 기능을 끌 수도 있습니다](/docs/self-hosting/configuration-reference/#model-catalog-options). 그러면 컴퓨터에 설치된 LeapMux 버전에 포함된 가격을 사용합니다.
 
 ## 이름 숨기기와 데이터 내보내기 {#hide-names-and-export-the-data}
 

@@ -105,6 +105,7 @@ describe('parseConfigReferenceMarkdown', () => {
     const workerSection = data.sections.find(section => section.id === 'worker-configuration')
     expect(workerSection.groups.map(group => group.id)).toEqual([
       'worker-options',
+      'model-catalog-options',
       'browser-options',
       'timeout-and-limit-options',
       'worker-sqlite-options',

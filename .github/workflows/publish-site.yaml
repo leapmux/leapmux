@@ -11,6 +11,10 @@ name: Publish site
 # again would then link to deleted files. A caller passes `secrets: inherit`, because a
 # secret of an environment does not reach a `workflow_call` target without it.
 
+# The site also publishes the model catalog, from which each Worker of a user reads the prices
+# of the models. The daily run keeps it current. A deployment replaces every file of the site,
+# so every run writes the catalog, whatever started it.
+
 # The cloudflare-publish environment supplies these secrets:
 # - CLOUDFLARE_API_TOKEN with the Workers Scripts: Edit permission.
 # - CLOUDFLARE_ACCOUNT_ID for the Cloudflare account.
@@ -63,6 +67,13 @@ on:
       - "scripts/matrix-markdown.mjs"
       - "scripts/verify-site*.mjs"
       - "scripts/built-site.mjs"
+      - "scripts/publish-model-catalog.mjs"
+      - "scripts/generate-model-catalog.mjs"
+      - "scripts/fetch-model-catalog.mjs"
+      - "scripts/model-catalog.mjs"
+      - "scripts/model-catalog-prices.mjs"
+      - "scripts/model-catalog-sources.mjs"
+      - "scripts/model-catalog-rules.json"
       - "scripts/download-cli-tools.mjs"
       - "scripts/cli-tools.sha256"
       - "Taskfile.yaml"
@@ -70,6 +81,9 @@ on:
       - ".github/actions/load-versions/action.yaml"
       - ".github/actions/setup-cli-tools/action.yaml"
       - ".github/workflows/publish-site.yaml"
+  schedule:
+    # Shortly after midnight in UTC, because an announced price starts at the start of a UTC day.
+    - cron: "23 0 * * *"
   workflow_call:
   workflow_dispatch:
 
@@ -195,6 +209,11 @@ jobs:
           SITE_REQUIRE_RELEASE_MANIFEST: 'true'
           FRONTEND_INSTALL_IGNORE_SCRIPTS: 'true'
         run: task site
+
+      - name: Write the model catalog into the site
+        # After task site, whose Hugo build removes every file that it did not write. When a
+        # source of the catalog does not answer, the task writes the published files again.
+        run: task publish-model-catalog
 
       - name: Save the site build outputs snapshot
         # Saved before the deploy step receives the Cloudflare token, so a

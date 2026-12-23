@@ -774,7 +774,7 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
     get workerName() { return workerInfoStore.getName(props.agent?.workerId ?? '') },
   })
   const modelContextWindow = createMemo(() =>
-    selectedModelContextWindow(props.agent?.optionGroups, currentModel()) || undefined,
+    selectedModelContextWindow(props.agent?.optionGroups, currentModel())?.tokens,
   )
   const activeDraftKey = createMemo(() => {
     if (!props.agentId)

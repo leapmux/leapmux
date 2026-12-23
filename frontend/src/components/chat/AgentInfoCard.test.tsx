@@ -1,10 +1,11 @@
 import type { AgentInfo } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { AgentSessionInfo } from '~/stores/agentSession.store'
 import type { RepoGitView } from '~/stores/repoGit'
+import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, within } from '@solidjs/testing-library'
 import { createStore } from 'solid-js/store'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentProvider, AvailableOptionGroupSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { formatAgentSessionIdForDisplay, useAgentInfoCard } from './AgentInfoCard'
 
 // Side-effect imports: register the Claude and Pi plugins so the session-id
@@ -635,6 +636,59 @@ describe('agent info card context row', () => {
             cacheCreationInputTokens: 0,
             cacheReadInputTokens: 0,
             outputTokens: 40,
+            ...contextUsage,
+          },
+        }}
+      />
+    ))
+    expect(screen.getByText(text)).toBeInTheDocument()
+  })
+
+  it.each([
+    {
+      title: 'the window of the model catalog when the agent states no window and no percentage',
+      estimated: true,
+      contextUsage: {},
+      text: '12.0k / 48.0k (25%)',
+    },
+    {
+      title: 'no window of the model catalog beside a stated percentage, which it can contradict',
+      estimated: true,
+      contextUsage: { usagePercent: 9.375 },
+      text: '12.0k tokens (9% of the context window)',
+    },
+    {
+      title: 'the window that the agent states for the model beside a stated percentage',
+      estimated: false,
+      contextUsage: { usagePercent: 9.375 },
+      text: '12.0k / 48.0k (9%)',
+    },
+    {
+      title: 'the window of the session, and not the one of the model catalog',
+      estimated: true,
+      contextUsage: { contextWindow: 96_000 },
+      text: '12.0k / 96.0k (13%)',
+    },
+  ])('states $title', ({ estimated, contextUsage, text }) => {
+    render(() => (
+      <InfoCardContent
+        agent={{
+          ...agent(AgentProvider.DEVIN, 'sid'),
+          optionGroups: [
+            create(AvailableOptionGroupSchema, {
+              id: 'model',
+              currentValue: 'some-model',
+              options: [
+                { id: 'some-model', contextWindow: 48_000n, contextWindowEstimated: estimated },
+              ],
+            }),
+          ],
+        }}
+        agentSessionInfo={{
+          contextUsage: {
+            inputTokens: 12_000,
+            cacheCreationInputTokens: 0,
+            cacheReadInputTokens: 0,
             ...contextUsage,
           },
         }}

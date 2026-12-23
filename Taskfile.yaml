@@ -527,18 +527,18 @@ tasks:
         -- bun scripts/fetch-model-catalog.mjs --out-dir {STAGING}/sources
 
   generate-model-catalog:
-    desc: Generate the model catalog and the embedded pricing catalog from the cached sources
+    desc: Generate the compressed model catalog that the Worker embeds, from the cached sources
     deps: [fetch-model-catalog]
     vars:
       OUTPUTS: &outputs_generate_model_catalog
-        - backend/internal/worker/usage/generated/model_catalog.json
-        - backend/internal/worker/usage/generated/pricing_catalog.json
+        - backend/internal/worker/modelcatalog/generated/model_catalog.json.gz
     sources:
       - versions.env
       - scripts/task-state.mjs
       - scripts/sync-generated.mjs
       - scripts/generate-model-catalog.mjs
       - scripts/model-catalog.mjs
+      - scripts/model-catalog-prices.mjs
       - scripts/model-catalog-sources.mjs
       - scripts/model-catalog-rules.json
       - "{{.MODEL_CATALOG_CACHE_DIR}}/sources/**/*"
@@ -546,24 +546,28 @@ tasks:
     status: *artifact_status
     cmds:
       - *forget_artifacts
-      # Publish both catalogs through scripts/sync-generated.mjs.
+      # Publish the catalog through scripts/sync-generated.mjs.
       # Identical bytes retain their modification times, keeping Go build caches warm.
       # Quote MODEL_CATALOG_CACHE_DIR because Windows paths contain backslashes that Task's POSIX shell would otherwise remove.
       - >-
         bun scripts/sync-generated.mjs
-        --out catalog backend/internal/worker/usage/generated
+        --out catalog backend/internal/worker/modelcatalog/generated
         -- bun scripts/generate-model-catalog.mjs
         --sources "{{.MODEL_CATALOG_CACHE_DIR}}/sources"
         --rules scripts/model-catalog-rules.json
-        --catalog {STAGING}/catalog/model_catalog.json
-        --pricing {STAGING}/catalog/pricing_catalog.json
+        --out {STAGING}/catalog/model_catalog.json.gz
       - *record_artifacts
 
   refresh-model-catalog:
-    desc: Download the sources of the model catalog again and regenerate the catalogs
+    desc: Download the sources of the model catalog again and regenerate the catalog
     cmds:
       - *fetch_model_catalog
       - task: generate-model-catalog
+
+  publish-model-catalog:
+    desc: Write the model catalog that leapmux.dev publishes into the built site (run after `task site`)
+    cmds:
+      - bun scripts/publish-model-catalog.mjs --out-dir site/public/models
 
   # --- Preparation ---
 
@@ -938,7 +942,7 @@ tasks:
       - backend/internal/hub/store/*/db/migrations/*.sql
       - backend/internal/worker/db/migrations/*.sql
       - backend/internal/skills/generated/catalog/files/**/*
-      - backend/internal/worker/usage/generated/pricing_catalog.json
+      - backend/internal/worker/modelcatalog/generated/model_catalog.json.gz
       - proto/**/*
       - buf.gen.yaml
       - buf.yaml
@@ -979,7 +983,7 @@ tasks:
       - backend/internal/worker/db/migrations/*.sql
       - backend/internal/hub/generated/frontend/public/**/*
       - backend/internal/skills/generated/catalog/files/**/*
-      - backend/internal/worker/usage/generated/pricing_catalog.json
+      - backend/internal/worker/modelcatalog/generated/model_catalog.json.gz
       - proto/**/*
       - buf.gen.yaml
       - buf.yaml
@@ -1023,7 +1027,7 @@ tasks:
       - backend/internal/worker/db/migrations/*.sql
       - backend/internal/hub/generated/frontend/public/**/*
       - backend/internal/skills/generated/catalog/files/**/*
-      - backend/internal/worker/usage/generated/pricing_catalog.json
+      - backend/internal/worker/modelcatalog/generated/model_catalog.json.gz
       - backend/go.mod
       - backend/go.sum
       - backend/**/*.{go,s,S,c,cc,cpp,cxx,h,hpp,f,F,f90,syso}
@@ -1144,7 +1148,7 @@ tasks:
       - frontend/.output/**/*
       - backend/internal/hub/generated/frontend/public/**/*
       - backend/internal/skills/generated/catalog/files/**/*
-      - backend/internal/worker/usage/generated/pricing_catalog.json
+      - backend/internal/worker/modelcatalog/generated/model_catalog.json.gz
       - leapmux
     vars:
       GO_CONTEXT:
@@ -1284,7 +1288,7 @@ tasks:
       - frontend/.output/**/*
       - backend/internal/hub/generated/frontend/public/**/*
       - backend/internal/skills/generated/catalog/files/**/*
-      - backend/internal/worker/usage/generated/pricing_catalog.json
+      - backend/internal/worker/modelcatalog/generated/model_catalog.json.gz
       - leapmux
     vars:
       GO_CONTEXT:
@@ -1400,7 +1404,7 @@ tasks:
       - frontend/.output/**/*
       - backend/internal/hub/generated/frontend/public/**/*
       - backend/internal/skills/generated/catalog/files/**/*
-      - backend/internal/worker/usage/generated/pricing_catalog.json
+      - backend/internal/worker/modelcatalog/generated/model_catalog.json.gz
       - leapmux.exe
     vars:
       GO_CONTEXT:
@@ -1960,7 +1964,7 @@ tasks:
       - backend/internal/hub/store/*/db/migrations/*.sql
       - backend/internal/worker/db/migrations/*.sql
       - backend/internal/skills/generated/catalog/files/**/*
-      - backend/internal/worker/usage/generated/pricing_catalog.json
+      - backend/internal/worker/modelcatalog/generated/model_catalog.json.gz
       - .golangci.yml
       - backend/go.mod
       - backend/go.sum
@@ -2000,7 +2004,7 @@ tasks:
       - backend/internal/hub/store/*/db/migrations/*.sql
       - backend/internal/worker/db/migrations/*.sql
       - backend/internal/skills/generated/catalog/files/**/*
-      - backend/internal/worker/usage/generated/pricing_catalog.json
+      - backend/internal/worker/modelcatalog/generated/model_catalog.json.gz
       - backend/go.mod
       - backend/go.sum
       - backend/**/*.go
@@ -2047,7 +2051,7 @@ tasks:
       - backend/internal/worker/db/migrations/*.sql
       - backend/internal/hub/generated/frontend/public/**/*
       - backend/internal/skills/generated/catalog/files/**/*
-      - backend/internal/worker/usage/generated/pricing_catalog.json
+      - backend/internal/worker/modelcatalog/generated/model_catalog.json.gz
       - .golangci.yml
       - desktop/**/*.go
       - exclude: desktop/go/bin/**/*
@@ -2096,7 +2100,7 @@ tasks:
       - backend/internal/hub/store/*/db/migrations/*.sql
       - backend/internal/worker/db/migrations/*.sql
       - backend/internal/skills/generated/catalog/files/**/*
-      - backend/internal/worker/usage/generated/pricing_catalog.json
+      - backend/internal/worker/modelcatalog/generated/model_catalog.json.gz
       - desktop/**/*.go
       - exclude: desktop/go/bin/**/*
     vars:
@@ -2193,7 +2197,7 @@ tasks:
       - backend/internal/worker/db/migrations/*.sql
       - backend/internal/hub/generated/frontend/public/**/*
       - backend/internal/skills/generated/catalog/files/**/*
-      - backend/internal/worker/usage/generated/pricing_catalog.json
+      - backend/internal/worker/modelcatalog/generated/model_catalog.json.gz
       - backend/go.mod
       - backend/go.sum
       - backend/**/*.{go,s,S,c,cc,cpp,cxx,h,hpp,f,F,f90,syso}

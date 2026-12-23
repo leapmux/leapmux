@@ -21,7 +21,7 @@ func TestLiveTrackerBurnWindowCrashCloseDecayAndStopLatch(t *testing.T) {
 
 	var mu sync.Mutex
 	var snapshots []*leapmuxv1.UsageLiveActivityLevel
-	tracker := NewLiveTracker(clock, func(level *leapmuxv1.UsageLiveActivityLevel) {
+	tracker := NewLiveTracker(clock, nil, func(level *leapmuxv1.UsageLiveActivityLevel) {
 		mu.Lock()
 		snapshots = append(snapshots, level)
 		mu.Unlock()
@@ -117,4 +117,38 @@ func TestLiveTrackerBurnWindowCrashCloseDecayAndStopLatch(t *testing.T) {
 	tracker.OnTurnStateChanged("agent-a", true, &metaA)
 	tracker.OnUsageRecorded("agent-a", agent.UsageRecord{UncachedInputTokens: 5000}, metaA)
 	assert.Empty(t, tracker.Snapshot().BurningTabs)
+}
+
+// The model catalog supplies the window only when the agent states neither a window nor a percentage.
+func TestLiveTrackerContextWindowOfTheCatalog(t *testing.T) {
+	t.Parallel()
+
+	percent := 9.0
+	for name, tc := range map[string]struct {
+		reading     ContextUsageReading
+		model       string
+		wantWindow  int64
+		wantPercent *float64
+	}{
+		"no window and no percentage": {ContextUsageReading{ContextTokens: 12_000}, "known", 48_000, new(25.0)},
+		"an unknown model":            {ContextUsageReading{ContextTokens: 12_000}, "unknown", 0, nil},
+		"a percentage of the agent":   {ContextUsageReading{ContextTokens: 12_000, ContextPercent: &percent}, "known", 0, &percent},
+		"a window of the agent":       {ContextUsageReading{ContextTokens: 12_000, ContextWindow: 96_000}, "known", 96_000, nil},
+	} {
+		tracker := NewLiveTracker(testutil.NewQuartzMock(t), func(provider leapmuxv1.AgentProvider, model string) int64 {
+			assert.Equal(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN, provider)
+			if model == "known" {
+				return 48_000
+			}
+			return 0
+		}, nil)
+		meta := LiveAgentMeta{AgentID: "agent", Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_DEVIN, ModelID: tc.model}
+		tracker.OnTurnStateChanged("agent", true, &meta)
+		tracker.OnContextUsage("agent", tc.reading, &meta)
+		tabs := tracker.Snapshot().BurningTabs
+		tracker.Stop()
+		require.Len(t, tabs, 1, name)
+		assert.Equal(t, tc.wantWindow, tabs[0].ContextWindow, name)
+		assert.Equal(t, tc.wantPercent, tabs[0].ContextPercent, name)
+	}
 }

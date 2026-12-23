@@ -82,9 +82,11 @@ The cost is an estimate at API prices. **It is not the bill of your subscription
 
 1. The cost that the agent reports.
 2. Your own price for the model.
-3. The price list in LeapMux. It is part of each release, so LeapMux makes no network request for it.
+3. The price list of LeapMux. It gives the price that applied on the day of the turn.
 
 A model without a price shows **Plan quota**. To add a price, click **Set Price** beside the model in the **Breakdown** table.
+
+Each machine downloads the newest price list from leapmux.dev once a day. To download it now, click **Set Price**, and then **Check for New Prices**. You can [turn the download off](/docs/self-hosting/configuration-reference/#model-catalog-options). The machine then uses the prices that came with its version of LeapMux.
 
 ## Hide names, and export the data
 

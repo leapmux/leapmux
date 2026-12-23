@@ -15,7 +15,7 @@ import (
 func TestConfigReferenceStatesTheOptionsOfTheEmbeddedWorker(t *testing.T) {
 	t.Parallel()
 	documented := map[string]bool{}
-	for _, heading := range []string{"### Worker options", "### Browser options", "### Timeout and limit options", "### Worker SQLite options"} {
+	for _, heading := range []string{"### Worker options", "### Model catalog options", "### Browser options", "### Timeout and limit options", "### Worker SQLite options"} {
 		for _, row := range testutil.ConfigReferenceTable(t, heading, "CLI flag", "In solo and dev") {
 			if strings.HasPrefix(row["In solo and dev"], "Yes") {
 				documented[testutil.FirstCodeSpan(row["CLI flag"])] = true

@@ -203,6 +203,15 @@ The address of the Hub is not an option. `leapmux daemon worker register` saves 
 
 `register --name` and a rename in the app save a name. The Worker then ignores `name`, `--name`, and `LEAPMUX_WORKER_NAME`.
 
+### Model catalog options
+
+The model catalog lists the prices and the context windows of the models. LeapMux uses it to [estimate costs](/docs/agents/usage/#understand-the-cost) and to show how full a context is.
+
+| Config key | CLI flag | Default | In solo and dev | Meaning |
+| --- | --- | --- | --- | --- |
+| `model_catalog_refresh` | `--model-catalog-refresh` | `true` | Yes | Downloads the newest catalog once a day. With `false`, the Worker uses the catalog that came with its version of LeapMux. |
+| `model_catalog_url` | `--model-catalog-url` | `https://leapmux.dev/models/model-catalog.json.gz` | Yes | The address of the catalog, such as a copy on your own server. |
+
 ### Browser options
 
 These options control the browser of the browser tabs. [Browser Support on a Worker](/docs/self-hosting/worker-browser/) explains them.

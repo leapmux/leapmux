@@ -29,6 +29,7 @@ import (
 	workerdb "github.com/leapmux/leapmux/internal/worker/db"
 	workerdbqueries "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/hub"
+	"github.com/leapmux/leapmux/internal/worker/modelcatalog"
 	"github.com/leapmux/leapmux/internal/worker/service"
 	"github.com/leapmux/leapmux/internal/worker/wakelock"
 	"github.com/leapmux/leapmux/internal/workerkeys"
@@ -91,6 +92,9 @@ type RunConfig struct {
 	// Browser holds the browser flags. Start from browser.DefaultSettings:
 	// the zero value disables browser tabs.
 	Browser browser.Settings
+	// ModelCatalog decides whether and from where the Worker downloads the model
+	// catalog.
+	ModelCatalog modelcatalog.Settings
 	// HubBridgeDial, when non-nil, dials the Hub's non-IPC bridge listener for
 	// SSH bridge proxying (used by Solo mode so local Workers never tunnel SSH
 	// over peer.IsLocalIPC == true).
@@ -385,6 +389,7 @@ func run(ctx context.Context, cfg RunConfig, cleanup runCleanup) (result error) 
 		RefuseWorkerCalls:       cfg.RefuseWorkerCalls,
 		SshAuthBroker:           cfg.SshAuthBroker,
 		Browser:                 cfg.Browser,
+		ModelCatalog:            cfg.ModelCatalog,
 		HubBridgeDial:           cfg.HubBridgeDial,
 		DirectHubURL:            cfg.DirectHubURL,
 		WakeLock:                wakeLockTracker,

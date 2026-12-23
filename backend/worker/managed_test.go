@@ -20,6 +20,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/browser"
 	workerconfig "github.com/leapmux/leapmux/internal/worker/config"
 	"github.com/leapmux/leapmux/internal/worker/hub"
+	"github.com/leapmux/leapmux/internal/worker/modelcatalog"
 	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/worker/busywork"
 )
@@ -130,6 +131,7 @@ func TestStartManaged_FirstRegistrationAndWarmRestart(t *testing.T) {
 	inst.WakeReconnect()
 	require.Len(t, wake, 1)
 	<-wake
+	assert.Equal(t, modelcatalog.DefaultSettings(), capturedRunCfg.ModelCatalog)
 	assert.True(t, capturedRunCfg.Browser.Enabled, "the Desktop's local Worker allows browser tabs")
 	assert.True(t, capturedRunCfg.Browser.Window, "the Desktop's local Worker runs on the user's machine, so its browser has windows")
 	wantBrowser := browser.DefaultSettings()
