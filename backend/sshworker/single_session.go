@@ -224,7 +224,11 @@ stop_child() {
       fi
     done
     kill -KILL "$1" 2>/dev/null || :
-    wait "$1" 2>/dev/null || :
+    # bash 3.2 can hang in wait after the child is already gone. Reap only
+    # while the PID still exists, including as a zombie.
+    if kill -0 "$1" 2>/dev/null; then
+      wait "$1" 2>/dev/null || :
+    fi
   fi
 }
 finish_session() {
