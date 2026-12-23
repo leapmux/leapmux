@@ -1277,6 +1277,37 @@ func (a *App) WakeLocalWorkerReconnect(ctx context.Context, req *desktoppb.WakeL
 	return &desktoppb.WakeLocalWorkerReconnectResponse{Status: status}, nil
 }
 
+// SetLocalWorkerRefuseCalls stores whether the Distributed local Worker refuses the
+// agents and terminals on the user's other Workers, and applies it without a restart.
+func (a *App) SetLocalWorkerRefuseCalls(ctx context.Context, req *desktoppb.SetLocalWorkerRefuseCallsRequest) (*desktoppb.SetLocalWorkerRefuseCallsResponse, error) {
+	done, err := a.beginOperation()
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	mgr, err := a.ensureLocalWorkerManager()
+	if err != nil {
+		return nil, err
+	}
+	connection, err := a.snapshotDistributedConnection()
+	if err != nil {
+		return nil, err
+	}
+	status, err := mgr.SetRefuseWorkerCalls(
+		ctx,
+		connection.ctx,
+		a.ctx,
+		connection.proxy,
+		req.GetExpectedUserId(),
+		req.GetResetEpoch(),
+		req.GetRefuseWorkerCalls(),
+	)
+	if err != nil {
+		return nil, err
+	}
+	return &desktoppb.SetLocalWorkerRefuseCallsResponse{Status: status}, nil
+}
+
 // ResetLocalWorker retires the requested epoch and stops any active Distributed
 // local Worker without acquiring opMu or checking Hub session cookies.
 func (a *App) ResetLocalWorker(req *desktoppb.ResetLocalWorkerRequest) (*desktoppb.ResetLocalWorkerResponse, error) {

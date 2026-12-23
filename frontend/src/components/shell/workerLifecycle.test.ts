@@ -690,6 +690,7 @@ describe('createWorkerLifecycle', () => {
       state: 'connected',
       instanceId: 'old',
       resetEpoch: 2,
+      refuseWorkerCalls: false,
       errorMessage: '',
     }
     vi.spyOn(desktop, 'getCapabilities').mockReturnValue({

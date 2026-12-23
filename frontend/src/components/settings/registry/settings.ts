@@ -661,6 +661,27 @@ export const browserSettings: BrowserSettingDecl[] = [
     bind: () => CUSTOM_EDITOR_OWNS_ITS_VALUE,
   },
   {
+    id: 'desktop.localWorkerCalls',
+    category: 'desktop',
+    label: 'Let agents on your other machines use this computer',
+    help: 'While this is on, the agents and terminals on your other Workers can read files, open terminals, and start agents on this computer. Turn it off to refuse them. You can still use this computer in the app, and the agents on it keep running.',
+    // The refusal that an agent on another machine sees has the name of the
+    // Worker option, so a search for that name must find this row.
+    keywords: [
+      'accept_worker_calls',
+      'local worker',
+      'other workers',
+      'remote',
+      'access',
+      'security',
+    ],
+    scope: 'browser',
+    control: { kind: 'custom', id: 'desktopLocalWorkerCalls' },
+    sentinel: 'default-on',
+    hidden: () => !getCapabilities().localWorker,
+    bind: () => CUSTOM_EDITOR_OWNS_ITS_VALUE,
+  },
+  {
     id: 'desktop.sshAuth',
     category: 'desktop',
     label: 'Interactive SSH authentication',

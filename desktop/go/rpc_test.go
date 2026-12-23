@@ -1751,8 +1751,22 @@ func TestRPCSessionLocalWorkerRoundTrip(t *testing.T) {
 	assert.Equal(t, instanceID, events[0].GetLocalWorkerStatusChanged().GetStatus().GetInstanceId())
 	assert.EqualValues(t, 1, handle.wakeCount.Load())
 
-	// Guarded disable must verify the same connected instance over the RPC.
+	// SetLocalWorkerRefuseCalls reaches the same running instance and stops nothing.
 	report(worker.ConnectionState{Connected: true})
+	session.dispatch(t.Context(), &desktoppb.Request{Id: 110, Method: &desktoppb.Request_SetLocalWorkerRefuseCalls{
+		SetLocalWorkerRefuseCalls: &desktoppb.SetLocalWorkerRefuseCallsRequest{ExpectedUserId: "usr-rpc-1", ResetEpoch: epoch, RefuseWorkerCalls: true},
+	}}, nil)
+	resp, events = readResponse(110)
+	require.Empty(t, resp.GetError())
+	refusing := resp.GetSetLocalWorkerRefuseCalls().GetStatus()
+	assert.True(t, refusing.GetRefuseWorkerCalls())
+	assert.Equal(t, instanceID, refusing.GetInstanceId())
+	require.NotEmpty(t, events)
+	assert.True(t, events[len(events)-1].GetLocalWorkerStatusChanged().GetStatus().GetRefuseWorkerCalls())
+	assert.Equal(t, []bool{true}, handle.appliedRefusals())
+	assert.Zero(t, handle.stopCalled.Load())
+
+	// Guarded disable must verify the same connected instance over the RPC.
 	session.dispatch(t.Context(), &desktoppb.Request{Id: 109, Method: &desktoppb.Request_SetLocalWorkerEnabled{
 		SetLocalWorkerEnabled: &desktoppb.SetLocalWorkerEnabledRequest{ExpectedUserId: "usr-rpc-1", ResetEpoch: epoch, StopReview: &desktoppb.LocalWorkerStopReview{WorkerId: "wrk-rpc-1", InstanceId: instanceID, ReviewId: "review"}},
 	}}, nil)

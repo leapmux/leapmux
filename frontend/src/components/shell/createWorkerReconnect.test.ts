@@ -49,6 +49,7 @@ const local: LocalWorkerStatus = {
   instanceId: 'run',
   state: 'reconnecting',
   resetEpoch: 1,
+  refuseWorkerCalls: false,
   errorMessage: '',
 }
 function account(): WorkerTrustScope {

@@ -98,13 +98,20 @@ export interface LocalWorkerController {
   /** Full enable/disable toggle used by Preferences (guards disable with busy-work confirmation). */
   setEnabled: (nextEnabled: boolean) => Promise<boolean>
   stopReviewed: (target: ReviewedLocalWorkerStop) => Promise<boolean>
+  /**
+   * Whether the agents and terminals on the user's other Workers can use the local
+   * Worker. True, the default, until the first status arrives.
+   */
+  acceptsWorkerCalls: Accessor<boolean>
+  /** Stores the choice. A running local Worker applies it without a restart. */
+  setAcceptsWorkerCalls: (accept: boolean) => Promise<boolean>
 }
 
 /**
  * Shared state machine for Desktop Distributed mode's opt-in local Worker.
  *
- * Used by `LocalWorkerSettingRow` (Preferences -> Desktop), `WorkerSetupPanel`
- * (zero-Worker onboarding), and `LocalWorkerOffer` (Desktop RegisterWorkerDialog)
+ * Used by `LocalWorkerSettingRow` and `LocalWorkerCallsSettingRow` (Preferences -> Desktop),
+ * `WorkerSetupPanel` (zero-Worker onboarding), and `LocalWorkerOffer` (Desktop RegisterWorkerDialog)
  * so opt-in fencing, error sequencing, and busy-work confirmation live in one place.
  */
 export function createLocalWorkerController(options: LocalWorkerControllerOptions): LocalWorkerController {
@@ -153,7 +160,11 @@ export function createLocalWorkerController(options: LocalWorkerControllerOption
   const enabled = () => status()?.enabled === true
   const statusInfo = createMemo(() => formatLocalWorkerStatus(status()))
 
-  async function mutate(nextEnabled: boolean, target?: ReviewedLocalWorkerStop): Promise<boolean> {
+  /**
+   * Runs one change of the local Worker, unless another one runs. `action` returns false
+   * when the user canceled it. `failure` is the message for an error without a text.
+   */
+  async function change(action: (scope: WorkerTrustScope) => Promise<boolean>, failure: string): Promise<boolean> {
     if (disposed || !available() || pending())
       return false
     const scope = options.scope()
@@ -162,27 +173,11 @@ export function createLocalWorkerController(options: LocalWorkerControllerOption
     setPending(true)
     setError(null)
     try {
-      if (!nextEnabled && !target) {
-        const confirmed = await requestStopLocalWorkerConfirm()
-        if (!confirmed || disposed || scope.signal.aborted)
-          return false
-      }
-      if (target) {
-        await platformBridge.stopReviewedLocalWorker(scope, target)
-      }
-      else {
-        await platformBridge.setLocalWorkerEnabled(scope, nextEnabled)
-      }
-      return !disposed && !scope.signal.aborted
+      return await action(scope) && !disposed && !scope.signal.aborted
     }
     catch (err) {
       if (!disposed && !scope.signal.aborted) {
-        setError(formatErrorMessage(
-          err,
-          nextEnabled
-            ? 'Could not start the local Worker.'
-            : 'Could not stop the local Worker.',
-        ))
+        setError(formatErrorMessage(err, failure))
       }
       return false
     }
@@ -192,6 +187,18 @@ export function createLocalWorkerController(options: LocalWorkerControllerOption
     }
   }
 
+  const setEnabled = (nextEnabled: boolean) => change(async (scope) => {
+    if (!nextEnabled) {
+      const confirmed = await requestStopLocalWorkerConfirm()
+      if (!confirmed || disposed || scope.signal.aborted)
+        return false
+    }
+    await platformBridge.setLocalWorkerEnabled(scope, nextEnabled)
+    return true
+  }, nextEnabled
+    ? 'Could not start the local Worker.'
+    : 'Could not stop the local Worker.')
+
   return {
     available,
     status,
@@ -199,8 +206,16 @@ export function createLocalWorkerController(options: LocalWorkerControllerOption
     pending,
     error,
     statusInfo,
-    enable: () => mutate(true),
-    setEnabled: enabled => mutate(enabled),
-    stopReviewed: target => mutate(false, target),
+    enable: () => setEnabled(true),
+    setEnabled,
+    stopReviewed: target => change(async (scope) => {
+      await platformBridge.stopReviewedLocalWorker(scope, target)
+      return true
+    }, 'Could not stop the local Worker.'),
+    acceptsWorkerCalls: () => status()?.refuseWorkerCalls !== true,
+    setAcceptsWorkerCalls: accept => change(async (scope) => {
+      await platformBridge.setLocalWorkerRefuseCalls(scope, !accept)
+      return true
+    }, 'Could not change this setting.'),
   }
 }

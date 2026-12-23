@@ -2654,6 +2654,7 @@ describe('desktop local worker', () => {
       instanceId: overrides.workerId
         ? `run-${overrides.workerId}`
         : '',
+      refuseWorkerCalls: false,
       ...overrides,
     }
   }
@@ -2708,10 +2709,12 @@ describe('desktop local worker', () => {
         workerId: '',
         errorMessage: '',
         resetEpoch: 0,
+        refuseWorkerCalls: false,
         instanceId: '',
       })
       await expect(platformBridge.wakeLocalWorkerReconnect(scope, 'wrk-live', 'run-1')).rejects.toThrow(/only in LeapMux Desktop/)
       await expect(platformBridge.setLocalWorkerEnabled(scope, true)).rejects.toThrow(/only in LeapMux Desktop/)
+      await expect(platformBridge.setLocalWorkerRefuseCalls(scope, true)).rejects.toThrow(/only in LeapMux Desktop/)
       await expect(platformBridge.reconcileLocalWorker(scope)).rejects.toThrow(/only in LeapMux Desktop/)
       expect(invoked.filter(cmd => !cmd.startsWith('plugin:event|'))).toEqual(['get_runtime_state'])
 
@@ -2869,6 +2872,7 @@ describe('desktop local worker', () => {
         ['resetEpoch', -1, invalidSession],
         ['resetEpoch', 1.5, invalidSession],
         ['resetEpoch', Number.MAX_SAFE_INTEGER + 1, invalidSession],
+        ['refuseWorkerCalls', undefined, invalidSession],
       ] as const) {
         listing = {
           ...live(),
@@ -3185,6 +3189,38 @@ describe('desktop local worker', () => {
       })
       expect(localWorkerId()).toBe('')
       expect(localWorkerStatus()).toBeNull()
+    }
+    finally {
+      disposeScope()
+    }
+  })
+
+  it('sends the choice about the other Workers, shows the answer, and follows later events', async () => {
+    const requests: unknown[] = []
+    const running = makeStatus({ enabled: true, state: 'connected', workerId: 'wrk-1' })
+    mockIPC((cmd, args) => {
+      if (cmd === 'get_runtime_state')
+        return distributedRuntimeState
+      if (cmd === 'get_local_worker_status')
+        return running
+      if (cmd === 'set_local_worker_refuse_calls') {
+        requests.push(args)
+        return { ...running, refuseWorkerCalls: (args as { refuseWorkerCalls: boolean }).refuseWorkerCalls }
+      }
+      return undefined
+    }, { shouldMockEvents: true })
+    const scope = makeScope('user-a')
+    const disposeScope = platformBridge.setWorkerTrustScope(() => scope)
+    try {
+      expect((await platformBridge.getLocalWorkerStatus(scope)).refuseWorkerCalls).toBe(false)
+      const refusing = { ...running, refuseWorkerCalls: true }
+      expect(await platformBridge.setLocalWorkerRefuseCalls(scope, true)).toEqual(refusing)
+      expect(localWorkerStatus()).toEqual(refusing)
+      expect(requests).toEqual([
+        { expectedUserId: 'user-a', resetEpoch: 1, refuseWorkerCalls: true },
+      ])
+      await emit(TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED, running)
+      expect(localWorkerStatus()).toEqual(running)
     }
     finally {
       disposeScope()

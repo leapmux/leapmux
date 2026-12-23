@@ -303,6 +303,11 @@ export interface LocalWorkerStatus {
   workerId: string
   errorMessage: string
   resetEpoch: number
+  /**
+   * Whether the local Worker refuses the agents and terminals on the user's other
+   * Workers: the rule that a running local Worker applies, or else the stored choice.
+   */
+  refuseWorkerCalls: boolean
 }
 
 const SSH_SIGN_IN_ACTION_VALUES = [
@@ -732,6 +737,8 @@ function parseLocalWorkerStatus(raw: unknown): LocalWorkerStatus | null {
     return null
   if (typeof record.enabled !== 'boolean' || typeof record.instanceId !== 'string' || !isLocalWorkerState(record.state))
     return null
+  if (typeof record.refuseWorkerCalls !== 'boolean')
+    return null
   if (typeof record.resetEpoch !== 'number' || !Number.isSafeInteger(record.resetEpoch) || record.resetEpoch < 1)
     return null
   return {
@@ -741,6 +748,7 @@ function parseLocalWorkerStatus(raw: unknown): LocalWorkerStatus | null {
     errorMessage: asString(record.errorMessage),
     resetEpoch: record.resetEpoch,
     instanceId: record.instanceId,
+    refuseWorkerCalls: record.refuseWorkerCalls,
   }
 }
 
@@ -796,8 +804,8 @@ export function localWorkerId(
 /**
  * Reactive status of Desktop Distributed mode's local Worker, or `null` before
  * the first status read or event arrives (and after a reset). Updated on
- * `getLocalWorkerStatus`, `setLocalWorkerEnabled`, `reconcileLocalWorker`, `wakeLocalWorkerReconnect`, and
- * every `EVENT_LOCAL_WORKER_STATUS_CHANGED` event.
+ * `getLocalWorkerStatus`, `setLocalWorkerEnabled`, `setLocalWorkerRefuseCalls`, `reconcileLocalWorker`,
+ * `wakeLocalWorkerReconnect`, and every `EVENT_LOCAL_WORKER_STATUS_CHANGED` event.
  */
 export function localWorkerStatus(): LocalWorkerStatus | null {
   return localWorkerStatusSignal()
@@ -1985,6 +1993,7 @@ const DISABLED_LOCAL_WORKER_STATUS: LocalWorkerStatus = {
   workerId: '',
   errorMessage: '',
   resetEpoch: 0,
+  refuseWorkerCalls: false,
 }
 
 const tunnelSession = createScopedSidecarSession<ListTunnelsResult, string>({
@@ -2054,6 +2063,7 @@ class LocalWorkerElevationRequiredError extends Error {
 type LocalWorkerMutation
   = | { command: 'set_local_worker_enabled', enabled: boolean, target?: never }
     | { command: 'set_local_worker_enabled', target: ReviewedLocalWorkerStop, enabled?: never }
+    | { command: 'set_local_worker_refuse_calls', refuseWorkerCalls: boolean }
     | { command: 'reconcile_local_worker' }
     | { command: 'wake_local_worker_reconnect', workerId: string, instanceId: string }
 
@@ -2498,6 +2508,14 @@ export const platformBridge = {
         throw err
       return request()
     }
+  },
+  /**
+   * Store whether the local Worker refuses the agents and terminals on the user's other
+   * Workers. A running local Worker applies the change without a restart, and the Hub
+   * takes no part in it, so this needs neither a confirmation nor a step-up.
+   */
+  setLocalWorkerRefuseCalls(scope: WorkerTrustScope, refuseWorkerCalls: boolean): Promise<LocalWorkerStatus> {
+    return mutateLocalWorker(scope, { command: 'set_local_worker_refuse_calls', refuseWorkerCalls })
   },
   reconcileLocalWorker(scope: WorkerTrustScope): Promise<LocalWorkerStatus> {
     return mutateLocalWorker(scope, { command: 'reconcile_local_worker' })

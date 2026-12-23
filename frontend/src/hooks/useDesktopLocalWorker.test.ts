@@ -77,6 +77,7 @@ beforeEach(() => {
     errorMessage: '',
     instanceId: '',
     resetEpoch: 0,
+    refuseWorkerCalls: false,
   } satisfies LocalWorkerStatus)
 })
 
@@ -119,6 +120,7 @@ describe('useDesktopLocalWorker', () => {
         errorMessage: '',
         instanceId: 'run-1',
         resetEpoch: 1,
+        refuseWorkerCalls: false,
       } satisfies LocalWorkerStatus)
       setUser({ id: 'u-1' })
       setScope(adoptedScope)

@@ -82,6 +82,7 @@ export function installDesktopTunnelBackend(options: DesktopTunnelBackendOptions
     instanceId,
     errorMessage: '',
     resetEpoch: localWorkerEpoch,
+    refuseWorkerCalls: false,
   })
   const harness: DesktopTunnelHarness = {
     creates: [],

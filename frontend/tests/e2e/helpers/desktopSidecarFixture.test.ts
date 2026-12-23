@@ -110,9 +110,15 @@ describe('localWorkerMutation', () => {
       instanceId: 'i',
       workerId: 'w',
       resetEpoch: 3n,
+      refuseWorkerCalls: true,
       enabled: true,
     })
-    expect(localWorkerStatusFromProto(status)).toMatchObject({ state: 'connected', instanceId: 'i', resetEpoch: 3 })
+    expect(localWorkerStatusFromProto(status)).toMatchObject({
+      state: 'connected',
+      instanceId: 'i',
+      resetEpoch: 3,
+      refuseWorkerCalls: true,
+    })
     status.resetEpoch = 1n << 60n
     expect(() => localWorkerStatusFromProto(status)).toThrow('Invalid local Worker epoch')
   })

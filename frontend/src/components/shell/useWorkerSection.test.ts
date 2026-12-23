@@ -1905,6 +1905,7 @@ describe('useWorkerSection', () => {
         workerId: 'w1',
         instanceId: 'run',
         resetEpoch: 1,
+        refuseWorkerCalls: false,
         errorMessage: '',
       }
       setMockLocalWorkerStatus(connected)
@@ -1994,6 +1995,7 @@ describe('useWorkerSection', () => {
         errorMessage: '',
         instanceId: 'run-1',
         resetEpoch: 1,
+        refuseWorkerCalls: false,
       })
       await flush()
       expect(mockListWorkers).toHaveBeenCalledTimes(2)

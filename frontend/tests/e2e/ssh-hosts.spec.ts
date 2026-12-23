@@ -1468,6 +1468,7 @@ zeroGatewayTest.describe('SSH hosts (zero gateways)', () => {
         errorMessage: '',
         instanceId: '',
         resetEpoch: 1,
+        refuseWorkerCalls: false,
       }
       const harness = { setEnabledCalls: [] as boolean[] }
       win.__desktopZeroWorkerHarness = harness
@@ -1525,6 +1526,7 @@ zeroGatewayTest.describe('SSH hosts (zero gateways)', () => {
                   errorMessage: '',
                   instanceId: '',
                   resetEpoch: 1,
+                  refuseWorkerCalls: false,
                 }
               : {
                   enabled: false,
@@ -1533,6 +1535,7 @@ zeroGatewayTest.describe('SSH hosts (zero gateways)', () => {
                   errorMessage: '',
                   instanceId: '',
                   resetEpoch: 1,
+                  refuseWorkerCalls: false,
                 }
             win.__TAURI_INTERNALS__.emitEvent(localWorkerEvent, { ...status })
             return Promise.resolve({ ...status })

@@ -1186,6 +1186,7 @@ describe('SshHostDialog', () => {
       errorMessage: '',
       instanceId: '',
       resetEpoch: 1,
+      refuseWorkerCalls: false,
     })
     const getStatusSpy = vi.spyOn(platformBridgeModule.platformBridge, 'getLocalWorkerStatus').mockResolvedValue({
       enabled: false,
@@ -1194,6 +1195,7 @@ describe('SshHostDialog', () => {
       errorMessage: '',
       instanceId: '',
       resetEpoch: 1,
+      refuseWorkerCalls: false,
     })
     const openPrefsSpy = vi.spyOn(userMenuState, 'openPreferences').mockImplementation(() => {})
 
@@ -1256,6 +1258,7 @@ describe('SshHostDialog', () => {
       errorMessage: '',
       instanceId: '',
       resetEpoch: 1,
+      refuseWorkerCalls: false,
     })
     const [gateways, setGateways] = createSignal<SshGatewayWorker[]>([])
     const capsSpy = vi.spyOn(platformBridgeModule, 'getCapabilities').mockReturnValue({
@@ -1280,6 +1283,7 @@ describe('SshHostDialog', () => {
         errorMessage: '',
         instanceId: '',
         resetEpoch: 1,
+        refuseWorkerCalls: false,
       }
       setLocalStatus(next)
       return next

@@ -157,7 +157,7 @@ describe('browserSettings registry', () => {
     const customRows = browserSettings.filter(
       decl => decl.protoKey === undefined && decl.control.kind === 'custom',
     )
-    expect(customRows).toHaveLength(14)
+    expect(customRows).toHaveLength(15)
     expect(customRows.filter(d => d.scope === 'destination').map(d => d.id).toSorted()).toEqual(['devtools.setup'])
     for (const decl of customRows)
       expect(decl.bind(prefs), `row "${decl.id}"`).toBe(CUSTOM_EDITOR_OWNS_ITS_VALUE)
@@ -1187,6 +1187,28 @@ describe('createBrowserRows visibility', () => {
         seeThroughWindow: false,
       })
       expect(visible(prefs, 'desktop.sshAuth')).toBe(true)
+    }
+    finally {
+      capsSpy.mockRestore()
+    }
+  })
+
+  // Solo mode runs no separate local Worker, so neither row can do anything there.
+  it.each([false, true])('shows both rows of the local Worker only where the app has one (%s)', (localWorker) => {
+    const capsSpy = vi.spyOn(platformBridgeModule, 'getCapabilities').mockReturnValue({
+      mode: localWorker ? 'tauri-desktop-distributed' : 'tauri-desktop-solo',
+      tunnels: true,
+      localWorker,
+      appControl: true,
+      windowControl: true,
+      systemPermissions: true,
+      localSolo: !localWorker,
+      sshInteractiveAuth: true,
+    })
+    try {
+      const prefs = prefsWith({})
+      expect(visible(prefs, 'desktop.localWorker')).toBe(localWorker)
+      expect(visible(prefs, 'desktop.localWorkerCalls')).toBe(localWorker)
     }
     finally {
       capsSpy.mockRestore()

@@ -56,6 +56,7 @@ function mount(kind: Kind, verb: 'stop' | 'restart', phase: WorkerLifecycleView[
               workerId: 'target',
               enabled: true,
               resetEpoch: 1,
+              refuseWorkerCalls: false,
               instanceId: 'local',
               state: 'connected' as const,
               errorMessage: '',

@@ -8,6 +8,7 @@ import { AccountPassword } from '../account/AccountPassword'
 import { AccountProfile } from '../account/AccountProfile'
 import { AccountSessions } from '../account/AccountSessions'
 import { AppRegistrations } from '../account/AppRegistrations'
+import { LocalWorkerCallsSettingRow } from '../desktop/LocalWorkerCallsSettingRow'
 import { LocalWorkerSettingRow } from '../desktop/LocalWorkerSettingRow'
 import { SshAuthSettingRow } from '../desktop/SshAuthSettingRow'
 import { DevtoolsControl } from '../devtools/DevtoolsControl'
@@ -117,6 +118,8 @@ export const CUSTOM_EDITORS: Record<CustomEditorId, CustomEditorComponent> = {
   devtools: DevtoolsControl,
   /** Opt-in local Worker toggle and status row for Desktop Distributed mode. */
   desktopLocalWorker: LocalWorkerSettingRow,
+  /** Whether the agents on the user's other Workers can use the local Worker. */
+  desktopLocalWorkerCalls: LocalWorkerCallsSettingRow,
   /** Device-local interactive SSH authentication settings and diagnostics. */
   desktopSshAuth: SshAuthSettingRow,
   /** Per-Worker Usage history retention and per-provider local CLI scan opt-in. */

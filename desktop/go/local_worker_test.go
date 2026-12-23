@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -49,6 +50,8 @@ type fakeManagedWorker struct {
 	stopCalled        atomic.Int32
 	waitCalled        atomic.Int32
 	inspectHits       atomic.Int32
+	refusalsMu        sync.Mutex
+	refusals          []bool
 }
 
 func newFakeManagedWorker(workerID string, busy busywork.Snapshot) *fakeManagedWorker {
@@ -60,6 +63,19 @@ func newFakeManagedWorker(workerID string, busy busywork.Snapshot) *fakeManagedW
 }
 
 func (f *fakeManagedWorker) WakeReconnect() { f.wakeCount.Add(1) }
+
+func (f *fakeManagedWorker) SetRefuseWorkerCalls(refuse bool) {
+	f.refusalsMu.Lock()
+	defer f.refusalsMu.Unlock()
+	f.refusals = append(f.refusals, refuse)
+}
+
+// appliedRefusals returns each value that SetRefuseWorkerCalls received, in order.
+func (f *fakeManagedWorker) appliedRefusals() []bool {
+	f.refusalsMu.Lock()
+	defer f.refusalsMu.Unlock()
+	return slices.Clone(f.refusals)
+}
 
 func (f *fakeManagedWorker) WorkerID() string { return f.workerID }
 
@@ -2748,7 +2764,7 @@ func TestReviewedDisableGuards(t *testing.T) {
 			var writes, locks atomic.Int32
 			m := app.localWorker
 			m.lockSshCredentials = func() { locks.Add(1) }
-			m.saveDisabled = func(dir string, pref localWorkerPreference) error {
+			m.savePreference = func(dir string, pref localWorkerPreference) error {
 				writes.Add(1)
 				current, err := m.GetStatus(proxy, "usr")
 				assert.NoError(t, err)
@@ -2834,7 +2850,7 @@ func TestReviewedDisableResetOrdering(t *testing.T) {
 					handle.beforeWaitReturns = pause
 				}
 				commitWon := phase == "after preference commit decision"
-				manager.saveDisabled = func(dir string, pref localWorkerPreference) error {
+				manager.savePreference = func(dir string, pref localWorkerPreference) error {
 					if commitWon {
 						pause()
 					}
