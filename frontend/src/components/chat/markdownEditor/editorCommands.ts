@@ -83,9 +83,9 @@ export function applyLinkHref(
 /**
  * Strip the link mark from a run, leaving its text.
  *
- * `removeStoredMark` matters as much as the range: the link mark is inclusive,
- * so without it the mark stays in the stored set and the next character the user
- * types re-applies the URL they just removed.
+ * `removeStoredMark` matters as much as the range: a link that stays in the
+ * stored set applies the URL that the user just removed to the next character
+ * that they type.
  */
 export function removeLinkRange(
   editor: Editor | undefined,

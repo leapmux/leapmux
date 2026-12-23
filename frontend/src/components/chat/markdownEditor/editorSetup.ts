@@ -40,6 +40,7 @@ import {
   createSendOnEnterPlugin,
   createSuppressTextSubstitutionPlugin,
   createTabKeyPlugin,
+  makeInlineCodeInclusive,
 } from '~/lib/editor/keyboardPlugins'
 import { createLinkClickPlugin, createLinkShortcutPlugin } from '~/lib/editor/linkPlugin'
 import { tokenizeUncached } from '~/lib/highlightWorkerClient'
@@ -263,6 +264,7 @@ export function buildEditor(opts: EditorSetupOptions): Promise<Editor> {
     .config((ctx: Ctx) => {
       ctx.set(rootCtx, opts.editorRoot)
       ctx.set(defaultValueCtx, opts.initialContent)
+      makeInlineCodeInclusive(ctx)
       ctx.update(editorViewOptionsCtx, prev => ({
         ...prev,
         attributes: {

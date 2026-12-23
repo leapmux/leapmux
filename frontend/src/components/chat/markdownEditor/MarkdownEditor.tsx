@@ -377,7 +377,7 @@ export const MarkdownEditor: Component<MarkdownEditorProps> = (props) => {
 
   // Link edit popover state. Clicking a link opens it; it is the only way to
   // change or remove a URL, because editing a link's visible text keeps the old
-  // href (the mark is inclusive, so it survives a delete-and-retype too).
+  // href.
   const [linkPopoverOpen, setLinkPopoverOpen] = createSignal(false)
   const [linkRange, setLinkRange] = createSignal<LinkRange | null>(null)
   // Mirror callback/flag props used from DOM-event handlers into plain refs so

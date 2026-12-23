@@ -306,11 +306,11 @@ export function createListItemEnterPlugin(refs: Pick<PluginRefs, 'getEnterMode'>
 /**
  * Prevent typing at the end of a link from extending the link mark.
  *
- * Milkdown's link mark is inclusive by default (ProseMirror default),
- * so typing at the trailing edge of a link extends the mark to cover
- * the new text. This plugin uses appendTransaction to detect when the
- * cursor is at the right boundary of a link and removes the link from
- * stored marks, so subsequent typing is not linked.
+ * Milkdown's link mark is not inclusive, so text typed at the trailing edge
+ * of a link is plain unless the link is in the stored marks. This plugin uses
+ * appendTransaction to detect when the cursor is at the right boundary of a
+ * link and removes the link from the stored marks, so subsequent typing is
+ * not linked.
  */
 export function createLinkBoundaryPlugin() {
   return $prose(() => {

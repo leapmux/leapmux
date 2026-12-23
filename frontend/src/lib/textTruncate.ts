@@ -12,6 +12,7 @@
 // names keep the `preview` prefix.
 // ---------------------------------------------------------------------------
 
+import { graphemes } from './graphemes'
 import { markdownSafeCut } from './markdownSafeCut'
 
 /** Longest preview kept; longer content is truncated with an ellipsis. */
@@ -27,73 +28,6 @@ const MAX_PREVIEW_LEN = 200
 // normal content short of a closer the parser needs; it only bounds the
 // pathological run.
 const MAX_PREVIEW_SCAN = MAX_PREVIEW_LEN * 20
-
-interface GraphemeSegment {
-  segment: string
-}
-
-interface GraphemeSegmenter {
-  segment: (input: string) => Iterable<GraphemeSegment>
-}
-
-interface GraphemeSegmenterConstructor {
-  new (
-    locales?: string | string[],
-    options?: { granularity: 'grapheme' },
-  ): GraphemeSegmenter
-}
-
-// A single grapheme segmenter reused across previews: constructing an Intl.Segmenter is not
-// free, and `segment()` is stateless per call, so one instance serves every truncatePreview.
-// `undefined` = not yet resolved; `null` = the runtime has no Intl.Segmenter (SSR / older
-// engines), where we fall back to code-unit iteration.
-let graphemeSegmenter: GraphemeSegmenter | null | undefined
-
-function resolveGraphemeSegmenter(): GraphemeSegmenter | null {
-  if (graphemeSegmenter !== undefined)
-    return graphemeSegmenter
-  const Segmenter = (Intl as typeof Intl & { Segmenter?: GraphemeSegmenterConstructor }).Segmenter
-  graphemeSegmenter = Segmenter
-    ? new Segmenter(undefined, { granularity: 'grapheme' })
-    : null
-  return graphemeSegmenter
-}
-
-/**
- * Test-only: override the memoized grapheme segmenter. Pass `null` to exercise the
- * code-point fallback path (the runtime has no Intl.Segmenter), or `undefined` to clear the
- * override so the next call re-resolves the real one.
- */
-export function __setGraphemeSegmenterForTest(value: GraphemeSegmenter | null | undefined): void {
-  graphemeSegmenter = value
-}
-
-function* previewSegments(text: string): Iterable<string> {
-  const segmenter = resolveGraphemeSegmenter()
-  if (segmenter) {
-    for (const part of segmenter.segment(text))
-      yield part.segment
-    return
-  }
-  // Fallback (no Intl.Segmenter -- SSR / older engines): iterate code points, but emit a
-  // '\r\n' pair as ONE segment so a CRLF line ending matches the Segmenter's single grapheme.
-  // Without this, the '\r' and the '\n' each hit truncatePreview's newline branch and one CRLF
-  // double-counts into a paragraph break, diverging from the Segmenter path. Kept lazy (a
-  // one-code-point lookahead) so truncatePreview's scan-cap break still bounds the iteration.
-  const it = text[Symbol.iterator]()
-  let cur = it.next()
-  while (!cur.done) {
-    const ch = cur.value
-    cur = it.next()
-    if (ch === '\r' && !cur.done && cur.value === '\n') {
-      yield '\r\n'
-      cur = it.next()
-    }
-    else {
-      yield ch
-    }
-  }
-}
 
 /**
  * Tidy a message body into a bounded snippet for the tooltip. Mid-line horizontal
@@ -115,7 +49,7 @@ export function truncatePreview(text: string | null | undefined): string | null 
   let scanCapHit = false
   let scanned = 0
 
-  for (const ch of previewSegments(text)) {
+  for (const ch of graphemes(text)) {
     // Stop after MAX_PREVIEW_SCAN graphemes: the sole loop bound (see constant
     // comment). Both segmenter paths are generators, so breaking stops pulling,
     // structurally bounding the work.

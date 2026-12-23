@@ -1,7 +1,8 @@
 import type { Root } from 'mdast'
 import { describe, expect, it } from 'vitest'
+import { __setGraphemeSegmenterForTest } from './graphemes'
 import { createMarkdownParser } from './markdownParse'
-import { __setGraphemeSegmenterForTest, truncatePreview } from './textTruncate'
+import { truncatePreview } from './textTruncate'
 
 const reparser = createMarkdownParser()
 
@@ -36,6 +37,7 @@ describe('truncate preview', () => {
     let pulled = 0
     __setGraphemeSegmenterForTest({
       segment: (input: string) => ({
+        containing: () => undefined,
         * [Symbol.iterator]() {
           for (const ch of input) {
             pulled++

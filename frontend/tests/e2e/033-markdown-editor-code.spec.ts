@@ -303,8 +303,10 @@ test.describe('code language label', () => {
     // `margin: auto` recenter the popover and clip its bottom / leave a dead area.
     const popover = page.locator('[data-testid="code-lang-popover"]')
     await expect(popover).toBeVisible()
-    const labelBox = (await langLabel.boundingBox())!
-    const popBox = (await popover.boundingBox())!
+    // Both still move here: the composer expands for the code block, and the popover
+    // grows while it opens.
+    const labelBox = await stableBox(langLabel)
+    const popBox = await stableBox(popover)
     const viewport = page.viewportSize()!
     const anchoredBelow = Math.abs(popBox.y - (labelBox.y + labelBox.height)) <= 24
     const anchoredAbove = Math.abs((popBox.y + popBox.height) - labelBox.y) <= 24

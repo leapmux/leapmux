@@ -1,8 +1,11 @@
+import type { Ctx } from '@milkdown/ctx'
+import { inlineCodeSchema } from '@milkdown/preset-commonmark'
 import { lift, wrapIn } from '@milkdown/prose/commands'
 import { liftListItem, sinkListItem } from '@milkdown/prose/schema-list'
 import { Plugin, PluginKey, Selection, TextSelection } from '@milkdown/prose/state'
 import { Decoration, DecorationSet } from '@milkdown/prose/view'
 import { $prose } from '@milkdown/utils'
+import { lastGrapheme } from '~/lib/graphemes'
 
 const CODE_FENCE_RE = /^```\w*$/
 const HR_DASHES_RE = /^---$/
@@ -529,11 +532,27 @@ function findCodeMarkRange(
 }
 
 /**
+ * Make the `inlineCode` mark of Milkdown inclusive: text that the user types at the
+ * end of a code span stays in the span. Call this in the configuration of each editor
+ * that uses `createCodeSpanEscapePlugin`.
+ *
+ * Milkdown declares the mark with `inclusive: false`. The caret then cannot stay inside
+ * a span at its end. The plugin can only store the mark, and ProseMirror drops a stored
+ * mark after one typed character, so the second character lands outside the span.
+ */
+export function makeInlineCodeInclusive(ctx: Ctx): void {
+  ctx.update(inlineCodeSchema.key, schema => ctx => ({
+    ...schema(ctx),
+    inclusive: true,
+  }))
+}
+
+/**
  * Handle ArrowRight/ArrowLeft at inlineCode mark boundaries so the user
  * can move in and out of code spans predictably.
  *
- * ProseMirror's inlineCode mark is "inclusive" (default), meaning at the
- * right boundary of a code span, `$from.marks()` includes the code mark.
+ * The inlineCode mark is inclusive (see `makeInlineCodeInclusive`), meaning at
+ * the right boundary of a code span, `$from.marks()` includes the code mark.
  * This makes it impossible for the user to type plain text right after a
  * code span without explicitly exiting it.
  *
@@ -554,8 +573,8 @@ function findCodeMarkRange(
  *   plain text.
  *
  * Also handles:
- * - Backspace/Delete: When the last character of a code span is deleted,
- *   automatically clear the inlineCode stored mark so the cursor exits code mode.
+ * - A deletion that leaves no code beside the cursor: clear the inlineCode stored
+ *   mark, so the cursor exits code mode together with the last code character.
  * - Mod-e: Toggle inlineCode mark with empty selection (add/remove stored mark).
  *
  * State tracking:
@@ -580,47 +599,24 @@ export function createCodeSpanEscapePlugin() {
           return value
         },
       },
+      // ProseMirror stores the marks of the text that a deletion removes, so the next
+      // text would be code although no code is left to show it. A composition can
+      // delete its text and insert it again, so it keeps the mark.
+      appendTransaction: (transactions, _oldState, newState) => {
+        const codeMarkType = newState.schema.marks.inlineCode
+        if (!codeMarkType || !newState.storedMarks || !codeMarkType.isInSet(newState.storedMarks))
+          return null
+        if (!transactions.some(tr => tr.docChanged) || transactions.some(tr => tr.getMeta('composition') !== undefined))
+          return null
+        const { nodeBefore, nodeAfter } = newState.selection.$from
+        if ([nodeBefore, nodeAfter].some(node => node && codeMarkType.isInSet(node.marks)))
+          return null
+        return newState.tr.removeStoredMark(codeMarkType)
+      },
       props: {
         handleKeyDown: (view, event) => {
           const { state } = view
           const { $from, empty } = state.selection
-
-          // --- Backspace/Delete: clear code mark when deleting last char ---
-          const isBackspaceOrDelete = (event.key === 'Backspace' || event.key === 'Delete')
-            && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey
-            && empty
-          if (isBackspaceOrDelete) {
-            const codeMarkType = state.schema.marks.inlineCode
-            if (!codeMarkType)
-              return false
-
-            // Cursor must have the inlineCode mark
-            const marks = state.storedMarks ?? $from.marks()
-            if (!marks.some(m => m.type === codeMarkType))
-              return false
-
-            const range = findCodeMarkRange(state, $from.pos, codeMarkType)
-            if (!range)
-              return false
-
-            // Only intercept when exactly 1 character remains in the code span
-            if (range.to - range.from !== 1)
-              return false
-
-            // For Backspace, cursor must be at the right end of the range
-            // For Delete, cursor must be at the left end of the range
-            if (event.key === 'Backspace' && $from.pos !== range.to)
-              return false
-            if (event.key === 'Delete' && $from.pos !== range.from)
-              return false
-
-            event.preventDefault()
-            const tr = state.tr.delete(range.from, range.to)
-            tr.removeStoredMark(codeMarkType)
-            tr.setMeta(pluginKey, null)
-            view.dispatch(tr)
-            return true
-          }
 
           // --- Mod-e: toggle inlineCode with empty selection ---
           const isModE = event.key === 'e'
@@ -676,6 +672,23 @@ export function createCodeSpanEscapePlugin() {
 
           const pluginState = pluginKey.getState(state)
 
+          // Helper: put the caret at a stop of a boundary. This sets the selection also
+          // when the position stays the same, as each caret movement does. Otherwise
+          // Backspace still undoes the input rule that created the code span.
+          const stopAt = (stopPos: number, side: 'inside' | 'outside') => {
+            event.preventDefault()
+            const tr = state.tr.setSelection(TextSelection.create(state.doc, stopPos))
+            if (side === 'inside')
+              tr.addStoredMark(codeMarkType.create())
+            else
+              tr.removeStoredMark(codeMarkType)
+            tr.setMeta(pluginKey, side === 'outside'
+              ? side
+              : null)
+            view.dispatch(tr)
+            return true
+          }
+
           // Helper: check if a position is a code/plain right boundary
           // (nodeBefore has inlineCode, nodeAfter doesn't)
           const isCodeRightBoundary = (checkPos: number) => {
@@ -722,14 +735,8 @@ export function createCodeSpanEscapePlugin() {
             if (pluginState === 'outside') {
               // At the left boundary "outside": toggle back to inside code
               const na = $pos.nodeAfter
-              if (na && na.marks.some(m => m.type === codeMarkType)) {
-                event.preventDefault()
-                const tr = state.tr
-                tr.addStoredMark(codeMarkType.create())
-                tr.setMeta(pluginKey, null)
-                view.dispatch(tr)
-                return true
-              }
+              if (na && na.marks.some(m => m.type === codeMarkType))
+                return stopAt(pos, 'inside')
               // At the right boundary "outside": clear state, let default proceed
               const tr = state.tr.setMeta(pluginKey, null)
               view.dispatch(tr)
@@ -741,14 +748,8 @@ export function createCodeSpanEscapePlugin() {
             const isAtLeftBoundaryFromPlain = isCodeLeftBoundary(pos)
               && !$from.marks().some(m => m.type === codeMarkType)
               && !state.storedMarks?.some(m => m.type === codeMarkType)
-            if (isAtLeftBoundaryFromPlain) {
-              event.preventDefault()
-              const tr = state.tr
-              tr.addStoredMark(codeMarkType.create())
-              tr.setMeta(pluginKey, null)
-              view.dispatch(tr)
-              return true
-            }
+            if (isAtLeftBoundaryFromPlain)
+              return stopAt(pos, 'inside')
 
             // Check if cursor currently has the inlineCode mark
             const codeMark = $from.marks().find(m => m.type === codeMarkType)
@@ -762,70 +763,45 @@ export function createCodeSpanEscapePlugin() {
               return false
 
             // Exit the code mark — stay at the same position, remove stored mark
-            event.preventDefault()
-            const tr = state.tr.setSelection(TextSelection.create(state.doc, pos))
-            tr.removeStoredMark(codeMarkType)
-            tr.setMeta(pluginKey, 'outside')
-            view.dispatch(tr)
-            return true
+            return stopAt(pos, 'outside')
           }
 
           // === ArrowLeft ===
 
           // If effectively "outside" at the right boundary, toggle to
           // inside code at the same position (no cursor movement).
-          if (effectivelyOutside && isCodeRightBoundary(pos)) {
-            event.preventDefault()
-            const tr = state.tr
-            tr.addStoredMark(codeMarkType.create())
-            tr.setMeta(pluginKey, null)
-            view.dispatch(tr)
-            return true
-          }
+          if (effectivelyOutside && isCodeRightBoundary(pos))
+            return stopAt(pos, 'inside')
 
           // If at the left boundary of a code span and explicitly inside
           // code (storedMarks includes inlineCode), toggle to outside code
           // so the next ArrowLeft moves into plain text.
           // Only fires when storedMarks was explicitly set (e.g., by the
-          // pos-1 left boundary handler or ArrowRight inside toggle),
+          // left boundary handler below or ArrowRight inside toggle),
           // preventing false triggers after typing at the boundary.
           const isInsideAtLeftBoundary = pluginState !== 'outside'
             && isCodeLeftBoundary(pos)
             && state.storedMarks !== null
             && state.storedMarks.some(m => m.type === codeMarkType)
-          if (isInsideAtLeftBoundary) {
-            event.preventDefault()
-            const tr = state.tr.setSelection(TextSelection.create(state.doc, pos))
-            tr.removeStoredMark(codeMarkType)
-            tr.setMeta(pluginKey, 'outside')
-            view.dispatch(tr)
-            return true
-          }
+          if (isInsideAtLeftBoundary)
+            return stopAt(pos, 'outside')
+
+          // Where the browser moves the caret: over one grapheme, which can take
+          // several positions, as an emoji does. A node that is not text takes one.
+          const leftPos = pos - (lastGrapheme($pos.nodeBefore?.text ?? '').length || 1)
 
           // Moving left from inside code toward the left boundary:
-          // if pos-1 is a left boundary and cursor currently has inlineCode,
+          // if leftPos is a left boundary and cursor currently has inlineCode,
           // move there and explicitly set stored marks to stay in code.
-          const isMovingToLeftBoundary = isCodeLeftBoundary(pos - 1)
+          const isMovingToLeftBoundary = isCodeLeftBoundary(leftPos)
             && $from.marks().some(m => m.type === codeMarkType)
-          if (isMovingToLeftBoundary) {
-            event.preventDefault()
-            const tr = state.tr.setSelection(TextSelection.create(state.doc, pos - 1))
-            tr.addStoredMark(codeMarkType.create())
-            tr.setMeta(pluginKey, null)
-            view.dispatch(tr)
-            return true
-          }
+          if (isMovingToLeftBoundary)
+            return stopAt(leftPos, 'inside')
 
-          // If pos-1 is a right boundary (ArrowLeft would land there from
+          // If leftPos is a right boundary (ArrowLeft would land there from
           // plain text), move there and set "outside" mode in one step.
-          if (isCodeRightBoundary(pos - 1)) {
-            event.preventDefault()
-            const tr = state.tr.setSelection(TextSelection.create(state.doc, pos - 1))
-            tr.removeStoredMark(codeMarkType)
-            tr.setMeta(pluginKey, 'outside')
-            view.dispatch(tr)
-            return true
-          }
+          if (isCodeRightBoundary(leftPos))
+            return stopAt(leftPos, 'outside')
 
           return false
         },
