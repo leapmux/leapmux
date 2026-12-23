@@ -3,7 +3,7 @@ title: "讓代理程式使用瀏覽器"
 description: "使用 leapmux browser 命令，讓代理程式或指令碼開啟頁面、以文字讀取內容、按一下元素、輸入文字、檢查結果，並請您登入。"
 type: docs
 weight: 6
-source_blob: ab508db810f5268612c248e8c4f919a3fc11b66c
+source_blob: 1961c22a3c82732410178b87a2ab7b6f3a0aa159
 ---
 
 透過 `leapmux browser`，代理程式或指令碼可以開啟網頁、讀取內容、操作頁面，並檢查結果。頁面會顯示在[瀏覽器分頁](/docs/workspace/browser/)中，使用者可以觀看。主要用途是讓代理程式檢查自己的工作：代理程式修改頁面後開啟該頁面，確認是否正常運作。
@@ -65,7 +65,7 @@ Start the dev server and open the settings page in a LeapMux browser tab. Change
 
 ref 在所屬的頁面或框架前往其他位址之前都有效。之後，使用舊 ref 的命令會以 `4` 結束。此時請重新擷取快照。
 
-除了 ref 之外，您也可以指定 CSS 選取器（例如 `css=.save-bar`），或可見頁面上的一個座標點（例如 `120,340`）。
+操作元素的命令（例如 `click` 或 `fill`）也接受 CSS 選取器（例如 `css=.save-bar`），或可見頁面上的一個座標點（例如 `120,340`）。`screenshot`、`get`、`is` 與 `snapshot --ref` 命令只接受 ref。
 
 ## 只讀取需要的內容 {#read-only-what-you-need}
 

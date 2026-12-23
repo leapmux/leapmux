@@ -68,7 +68,7 @@ Run these commands from an agent tab or a terminal tab in LeapMux. Replace `5173
 
 A ref is valid until its page or frame goes to another address. After that, a command with the old ref exits with `4`. Take a new snapshot.
 
-In place of a ref, you can give a CSS selector, such as `css=.save-bar`, or a point of the visible page, such as `120,340`.
+A command that acts on an element, such as `click` or `fill`, also takes a CSS selector, such as `css=.save-bar`, or a point of the visible page, such as `120,340`. The commands `screenshot`, `get`, `is`, and `snapshot --ref` take only a ref.
 
 ## Read only what you need
 

@@ -1,54 +1,70 @@
+import type { Node, Slice } from '@milkdown/prose/model'
+import type { EditorState } from '@milkdown/prose/state'
 import type { PluginRefs } from './keyboardPlugins'
 
 import { parserCtx, schemaCtx, serializerCtx } from '@milkdown/core'
 import { DOMParser, DOMSerializer } from '@milkdown/prose/model'
-import { Plugin, PluginKey, TextSelection } from '@milkdown/prose/state'
+import { Plugin, PluginKey, Selection, TextSelection } from '@milkdown/prose/state'
 import { $prose } from '@milkdown/utils'
 import { afterLineIndent } from '~/lib/regexp'
+import { exportEditorDocument } from './documentMarkdown'
+import { liftListItemAtCaret } from './listCommands'
 
-/** Bracket pair map: opening -> closing, closing -> opening (for wrap detection). */
-const BRACKET_PAIRS: Record<string, string> = {
-  '(': ')',
-  ')': '(',
-  '[': ']',
-  ']': '[',
-  '{': '}',
-  '}': '{',
-}
+/** The bracket pairs that wrap a selection. Either bracket of a pair wraps it. */
+const BRACKET_PAIRS = [
+  ['(', ')'],
+  ['[', ']'],
+  ['{', '}'],
+] as const
 
 /** Characters that toggle marks when typed with a selection (outside code_block). */
-const MARK_TOGGLE_CHARS: Record<string, string> = {
-  '`': 'inlineCode',
-  '*': 'strong',
-  '_': 'emphasis',
-  '~': 'strike_through',
-}
+const MARK_TOGGLE_CHARS = new Map([
+  ['`', 'inlineCode'],
+  ['*', 'strong'],
+  ['_', 'emphasis'],
+  ['~', 'strike_through'],
+])
+
+/** Holds true while the selection is one that an input method made. */
+const selectionWrapKey = new PluginKey<boolean>('selection-wrap')
 
 /**
  * When text is selected and the user types a bracket or mark-toggle character,
  * wrap the selection with brackets or toggle the corresponding mark.
+ *
+ * The plugin leaves a selection of an input method (IME) alone. An input method
+ * can select the text that it composes, as the Korean one of macOS does. The user
+ * did not select that text, and the next character belongs after it.
  */
 export function createSelectionWrapPlugin() {
   return $prose(() => {
-    return new Plugin({
-      key: new PluginKey('selection-wrap'),
+    return new Plugin<boolean>({
+      key: selectionWrapKey,
+      // Neither `view.composing` nor the range that `handleTextInput` receives can
+      // replace this state:
+      //   - The composition is over when the character that ends it arrives, but
+      //     the editor state still selects the composed text.
+      //   - The range equals the selection when the input method offers the
+      //     character as a candidate for the text that it composes.
+      state: {
+        init: () => false,
+        // ProseMirror sets `composition` on each transaction of a composition. A
+        // transaction that sets no selection does not change who made it.
+        apply: (tr, composed) => tr.getMeta('composition') !== undefined || (composed && !tr.selectionSet),
+      },
       props: {
         handleTextInput(view, _from, _to, text) {
           const { state } = view
           const { from, to, empty } = state.selection
-          if (empty)
+          if (empty || selectionWrapKey.getState(state))
             return false
 
           const inCodeBlock = state.selection.$from.parent.type.name === 'code_block'
 
           // Bracket wrapping — works everywhere including code blocks
-          if (BRACKET_PAIRS[text]) {
-            const open = text === ')' || text === ']' || text === '}'
-              ? BRACKET_PAIRS[text]
-              : text
-            const close = BRACKET_PAIRS[open]
-            if (close === undefined)
-              return false
+          const bracketPair = BRACKET_PAIRS.find(([open, close]) => text === open || text === close)
+          if (bracketPair) {
+            const [open, close] = bracketPair
             // Insert close bracket first (higher pos) to avoid mapping issues
             const tr = state.tr
             tr.insertText(close, to)
@@ -60,7 +76,7 @@ export function createSelectionWrapPlugin() {
           }
 
           // Mark toggles — do NOT work inside code blocks
-          const markName = MARK_TOGGLE_CHARS[text]
+          const markName = MARK_TOGGLE_CHARS.get(text)
           if (markName && !inCodeBlock) {
             const markType = state.schema.marks[markName]
             if (!markType)
@@ -145,6 +161,31 @@ function stripCodeDelimiters(text: string): string {
 }
 
 /**
+ * The text that a copy of the selection puts on the clipboard, as Markdown.
+ *
+ * A part of one block goes without the markup of the block: a word of a heading has no
+ * `#`, and a line of a code block has no fence. A part of one code span is the code.
+ */
+function copiedText(slice: Slice, state: EditorState, serialize: (document: Node) => string): string {
+  const { selection, schema } = state
+  const { $from, $to } = selection
+  const isWholeDocument = selection.from <= Selection.atStart(state.doc).from && selection.to >= Selection.atEnd(state.doc).to
+  if (selection instanceof TextSelection && $from.sameParent($to) && !isWholeDocument) {
+    const text = state.doc.textBetween(selection.from, selection.to, '\n', '\n')
+    const content = $from.parent.slice($from.parentOffset, $to.parentOffset).content
+    const isCode = $from.parent.type.spec.code
+      || (content.childCount === 1 && content.firstChild?.marks.some(mark => mark.type.spec.code))
+    return isCode
+      ? text
+      : exportEditorDocument(schema.topNodeType.create(null, schema.nodes.paragraph!.create(null, content)), serialize).trimEnd()
+  }
+  const document = schema.topNodeType.createAndFill(undefined, slice.content)
+  return document
+    ? exportEditorDocument(document, serialize).trimEnd()
+    : ''
+}
+
+/**
  * Override paste to always parse plain text as markdown.
  * Milkdown's clipboard plugin only uses its markdown parser when
  * `text/html` is empty, but many apps put HTML in the clipboard
@@ -162,13 +203,8 @@ export function createMarkdownPastePlugin() {
         // (bold, italic, etc.) are preserved as markdown in text/plain.
         // Milkdown's built-in serializer treats single text nodes as "pure
         // text" even when they have marks, stripping formatting.
-        clipboardTextSerializer: (slice) => {
-          const serializer = ctx.get(serializerCtx)
-          const doc = schema.topNodeType.createAndFill(undefined, slice.content)
-          if (!doc)
-            return ''
-          return serializer(doc)
-        },
+        clipboardTextSerializer: (slice, view) =>
+          copiedText(slice, view.state, ctx.get(serializerCtx)),
         handlePaste: (view, event) => {
           const { clipboardData } = event
           if (!clipboardData)
@@ -226,9 +262,13 @@ export function createMarkdownPastePlugin() {
 }
 
 /**
- * Intercept Enter in empty trailing paragraphs of list items to create
- * a new list item rather than exiting the list (default ProseMirror
- * liftEmptyBlock behaviour).
+ * Handle Enter in the empty paragraphs of a list item, unless Enter sends the message.
+ *
+ * - The item is empty at the caret: take it out of the list by one level. ProseMirror
+ *   does this only for some places in the list. In the middle of a nested list, it makes
+ *   a paragraph in the outer item, and above a nested list, it adds an empty item.
+ * - The last paragraph of an item is empty: start a new item. ProseMirror would leave
+ *   the list instead (`liftEmptyBlock`).
  */
 export function createListItemEnterPlugin(refs: Pick<PluginRefs, 'getEnterMode'>) {
   return $prose(() => {
@@ -262,6 +302,9 @@ export function createListItemEnterPlugin(refs: Pick<PluginRefs, 'getEnterMode'>
           const listItem = $from.node(listItemDepth)
           const childIndex = $from.index(listItemDepth)
 
+          if (childIndex === 0 && listItemDepth === $from.depth - 1)
+            return liftListItemAtCaret(state, view.dispatch)
+
           // Only act on the last child paragraph that isn't the first child
           if (childIndex === 0 || childIndex !== listItem.childCount - 1)
             return false
@@ -294,11 +337,11 @@ export function createListItemEnterPlugin(refs: Pick<PluginRefs, 'getEnterMode'>
 /**
  * Prevent typing at the end of a link from extending the link mark.
  *
- * Milkdown's link mark is inclusive by default (ProseMirror default),
- * so typing at the trailing edge of a link extends the mark to cover
- * the new text. This plugin uses appendTransaction to detect when the
- * cursor is at the right boundary of a link and removes the link from
- * stored marks, so subsequent typing is not linked.
+ * Milkdown's link mark is not inclusive, so text typed at the trailing edge
+ * of a link is plain unless the link is in the stored marks. This plugin uses
+ * appendTransaction to detect when the cursor is at the right boundary of a
+ * link and removes the link from the stored marks, so subsequent typing is
+ * not linked.
  */
 export function createLinkBoundaryPlugin() {
   return $prose(() => {

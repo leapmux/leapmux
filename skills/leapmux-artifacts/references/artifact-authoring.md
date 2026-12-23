@@ -1,6 +1,6 @@
 # Publish an artifact
 
-This reference holds the details of the `leapmux-artifacts` skill: each kind of source, the HTML that the preview supports, and its limits. `leapmux artifact <command> --help` prints every flag.
+This reference holds the details of the `leapmux-artifacts` skill: each kind of source, UI mockups, the HTML that the preview supports, and its limits. `leapmux artifact <command> --help` prints every flag.
 
 ## Kinds of sources
 
@@ -18,7 +18,7 @@ leapmux artifact publish --kind binary --input - --file-name results.zip \
 | Source | What it must hold |
 |---|---|
 | Every kind | At most 10 MiB (10,485,760 bytes) |
-| Markdown | UTF-8 text. The first heading becomes the title. |
+| Markdown | UTF-8 text. A `# ` heading at the start becomes the title. |
 | SVG | Well-formed UTF-8 XML with one root element, `<svg xmlns="http://www.w3.org/2000/svg">` |
 | PDF | A `%PDF-` header in the first 1,024 bytes |
 | CSV and TSV | A header row, and the same number of fields in each row. At most 2,000 data rows, 128 columns, and 20,000 cells. |
@@ -36,7 +36,7 @@ leapmux browser downloads --save <id> --publish
 leapmux browser picks --publish-crop <id>
 ```
 
-These publish an image, a report with several screen sizes, a report with the console and the network, a file that the page downloaded, and the image of an element that the user picked.
+These publish an image, a report with the screen sizes that you give, a report with the console and the network, a file that the page downloaded, and the image of an element that the user picked.
 
 ## Links and images inside a document
 
@@ -44,6 +44,57 @@ A Markdown artifact, and an `<a href="...">` of an HTML artifact, take the links
 
 - A relative path starts at the working directory of the agent that published the artifact. In an archived workspace, it starts at the home directory of the Worker's user. Write absolute paths in a document that must keep its links.
 - `![Login screen](out/login.png)` shows an image only while the file exists on the Worker. Publish an image that must stay as an artifact of its own.
+
+## UI mockups
+
+A mockup has two files: the HTML, and a screenshot of it. The user sees the screenshot in the reply or the plan without opening anything, and opens the HTML to try it.
+
+### Write the HTML
+
+Put the mockup into one container with a label and padding. The label gives the container a ref, which the crop needs, and the padding becomes the margin of the image:
+
+```html
+<style>
+  .mockup { width: fit-content; max-width: 100%; box-sizing: border-box; padding: 24px; }
+</style>
+<section class="mockup" aria-label="Mockup of the login form">
+  ...
+</section>
+```
+
+- Copy the token values of the project, such as its colors, its spacing, and its fonts, into the file. The preview loads no external style sheet.
+- Use a neighboring element, such as the toolbar above a new button, to show the place of the change.
+- Give a dialog `role="group"`, because `role="dialog"` stops every script of the page in the preview.
+- Use realistic text. A long name or a long message shows a layout problem that a short one hides.
+
+### Take the screenshot
+
+[Browser commands](../../leapmux/references/browser.md#take-a-screenshot-or-publish-a-report) (`leapmux guide browser`) shows how to open a local HTML file, set the size, and crop the image to the container. Two choices matter for a mockup:
+
+- **Sharp text:** Set the viewport with `--scale 2`. The image then has twice as many pixels as the mockup, so show it with the width of the mockup in CSS pixels.
+- **A new file for each version:** Give a name with `--out`, such as `login-v2.png`. LeapMux can show the old picture of an overwritten file until the user reloads the app. After that, the earlier replies show the new picture.
+
+### Show it
+
+Publish the HTML with a `--title`, and put the screenshot into the reply. In a plan, link the HTML file next to the screenshot. Write absolute paths, because the text of a plan can appear in the chat, in a file, and in an artifact.
+
+Put a before-and-after pair, or several options, in a carousel, with the same width for each image:
+
+````markdown
+```carousel
+### Before
+
+<img src="/home/ada/app/.leapmux/tmp/mockup/login-before.png" alt="Login form without a hint" width="408">
+
+<!-- slide -->
+
+### After
+
+<img src="/home/ada/app/.leapmux/tmp/mockup/login-after.png" alt="Login form with a hint below the password" width="408">
+```
+````
+
+When the design changes, publish the HTML with `leapmux artifact revise`, take a new screenshot, and show the new image. In a plan, replace the image and the link also.
 
 ## HTML previews
 

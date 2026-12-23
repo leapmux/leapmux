@@ -4,7 +4,7 @@ description: "Les raccourcis de LeapMux pour macOS, Windows et Linux, ceux que l
 type: docs
 weight: 2
 llms_full: false
-source_blob: 0917cef796f3d6d2e5d6997c627295eb400fa31f
+source_blob: 13437fa780b297a198219b80723246be3756f94d
 ---
 
 Cette page répertorie les raccourcis clavier de LeapMux et explique comment les modifier. Dans LeapMux, un bouton ou un élément de menu affiche aussi son raccourci actuel.
@@ -194,11 +194,16 @@ Vous ne pouvez pas modifier ces raccourcis.
 | Position du curseur | Raccourci | Effet |
 | --- | --- | --- |
 | N’importe quel texte | `⌘E` / `Ctrl+E` | Active ou désactive le format de code en ligne. |
-| Un élément de liste, une citation ou un bloc de code | `Tab`, `Shift+Tab` | Ajoute ou supprime un niveau de retrait. |
-| Un titre | `Tab`, `Shift+Tab` | Rend le titre plus petit ou plus grand d’un niveau. |
-| Un paragraphe normal | `Tab` | Transforme le paragraphe en titre. |
-| Un paragraphe normal | `Shift+Tab` | Active ou désactive le mode Plan, lorsque l’agent le prend en charge. |
-| Le début d’une citation | `Backspace` | Supprime la mise en forme de citation et conserve le texte. |
+| Le bord d’un passage de code en ligne | `←`, `→` | Fait entrer le curseur dans le code ou l’en fait sortir. La position du curseur indique de quel côté vous écrivez. |
+| N’importe quel texte | `Shift+Tab` | Active ou désactive le mode Plan, lorsque l’agent le prend en charge. |
+| La fin d’une mise en forme que vous venez de saisir, comme du texte en gras ou un lien | `Backspace`, ou `⌘Z` / `Ctrl+Z` | Rétablit les caractères que vous avez saisis. |
+| Un élément de liste, une citation ou un bloc de code | `Tab` | Ajoute un niveau de retrait. |
+| Le début d’un élément de liste ou d’une citation | `Backspace` | Supprime un niveau de retrait. |
+| Un titre | `Tab` | Rend le titre plus petit d’un niveau. |
+| Le début d’un titre | `Backspace` | Rend le titre plus grand d’un niveau. Un titre de niveau 1 devient un paragraphe normal. |
+| Un tableau | `Tab` | Passe à la cellule suivante. Dans la dernière cellule, la touche ajoute une ligne. |
+| Un élément de liste vide | `Enter` | Déplace l’élément d’un niveau vers l’extérieur de la liste. Au milieu d’une liste, cela divise la liste en deux. |
+| La première ou la dernière ligne d’un bloc de code ou d’un tableau | `↑`, `↓` | Déplace le curseur vers le texte situé au-dessus ou au-dessous. S’il n’y a pas de ligne où saisir du texte à cet endroit, la touche en ajoute une, qui disparaît si vous la laissez vide. |
 | Un bloc de code vide | `Backspace` | Transforme le bloc en paragraphe normal. |
 
 ## Modifier un raccourci {#change-a-shortcut}

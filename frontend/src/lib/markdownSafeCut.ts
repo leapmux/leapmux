@@ -617,7 +617,7 @@ class MarkdownCutter {
     }
 
     // strong / emphasis / delete: the closer read verbatim from source at the
-    // construct's end (so `**` vs `__`, `*` vs `_`, `~`/`~~` stay accurate).
+    // construct's end (so `**` vs `__` and `*` vs `_` stay accurate).
     const children = childrenOf(node)
     if (children.length > 0) {
       const contentStart = children[0]!.position?.start?.offset

@@ -1,8 +1,18 @@
+import type { Ctx } from '@milkdown/ctx'
+import type { ResolvedPos } from '@milkdown/prose/model'
+import type { EditorView } from '@milkdown/prose/view'
+import { inlineCodeSchema } from '@milkdown/preset-commonmark'
 import { lift, wrapIn } from '@milkdown/prose/commands'
-import { liftListItem, sinkListItem } from '@milkdown/prose/schema-list'
-import { Plugin, PluginKey, Selection, TextSelection } from '@milkdown/prose/state'
+import { undoInputRule } from '@milkdown/prose/inputrules'
+import { sinkListItem } from '@milkdown/prose/schema-list'
+import { AllSelection, Plugin, PluginKey, Selection, TextSelection } from '@milkdown/prose/state'
+import { addRowAfter, goToNextCell, isInTable } from '@milkdown/prose/tables'
 import { Decoration, DecorationSet } from '@milkdown/prose/view'
 import { $prose } from '@milkdown/utils'
+import { resolveBundledLang } from '~/lib/bundledLanguage'
+import { firstGrapheme, lastGrapheme } from '~/lib/graphemes'
+import { typedCodeBlockKey } from './inputRules'
+import { joinParagraphToListAbove, liftListItemAtCaret } from './listCommands'
 
 const CODE_FENCE_RE = /^```\w*$/
 const HR_DASHES_RE = /^---$/
@@ -111,11 +121,24 @@ function chordOf(event: KeyboardEvent): SendChord {
     : 'primary'
 }
 
-/** Handles Backspace at the start of a blockquote to lift content out, or converts empty code_block to paragraph. */
-export function createBlockquoteBackspacePlugin() {
+/** The depth of the table that holds `$pos`, or -1. */
+function tableDepth($pos: ResolvedPos): number {
+  for (let depth = $pos.depth; depth > 0; depth--) {
+    if ($pos.node(depth).type.name === 'table')
+      return depth
+  }
+  return -1
+}
+
+/**
+ * Handles Backspace at the start of a block, which takes the block out of its structure
+ * by one level: a list item, a quote, an empty code block, an empty table, or a divider.
+ * Shift+Tab does not do this, because it switches the plan mode.
+ */
+export function createBlockBackspacePlugin() {
   return $prose(() => {
     return new Plugin({
-      key: new PluginKey('blockquote-backspace'),
+      key: new PluginKey('block-backspace'),
       props: {
         handleKeyDown: (view, event) => {
           if (event.key !== 'Backspace')
@@ -159,6 +182,22 @@ export function createBlockquoteBackspacePlugin() {
               }
             }
           }
+          // An empty table, from its first cell. A selection of all cells clears only text.
+          const table = tableDepth($from)
+          if (table >= 0) {
+            if ($from.node(table).textContent !== '' || $from.pos !== Selection.findFrom(state.doc.resolve($from.start(table)), 1, true)?.from)
+              return false
+            const paragraph = state.schema.nodes.paragraph!.create()
+            const tr = state.tr.replaceWith($from.before(table), $from.after(table), paragraph)
+            view.dispatch(tr.setSelection(TextSelection.create(tr.doc, $from.before(table) + 1)).scrollIntoView())
+            return true
+          }
+          if ($from.node(-1).type.name === 'list_item') {
+            // A later paragraph of the item joins the one above, as in any other text.
+            return $from.index(-1) === 0 && liftListItemAtCaret(state, view.dispatch)
+          }
+          if (joinParagraphToListAbove(state, view.dispatch))
+            return true
           // Walk up to find a blockquote ancestor
           for (let d = $from.depth; d >= 1; d--) {
             if ($from.node(d).type.name === 'blockquote') {
@@ -173,10 +212,16 @@ export function createBlockquoteBackspacePlugin() {
 }
 
 /**
- * Unified Tab / Shift+Tab handler.
- * Context priority: code_block > list_item > blockquote > heading > paragraph
+ * Handles Tab and Shift+Tab.
+ *
+ * Shift+Tab always switches the plan mode, wherever the caret is, as in the terminal
+ * agents. Backspace at the start of a block de-indents. An editor without a plan mode,
+ * such as the one of a goal, leaves Shift+Tab to Milkdown and the browser.
+ *
+ * Tab goes to the next cell, or indents: code_block > list_item > blockquote > heading. In
+ * a plain paragraph it has nothing to indent, so the browser moves the focus.
  */
-export function createTabKeyPlugin(refs: { onShiftTabInParagraph: () => void }) {
+export function createTabKeyPlugin(refs: { getOnTogglePlanMode: () => (() => void) | undefined }) {
   return $prose(() => {
     return new Plugin({
       key: new PluginKey('tab-key'),
@@ -185,120 +230,60 @@ export function createTabKeyPlugin(refs: { onShiftTabInParagraph: () => void }) 
           if (event.key !== 'Tab' || event.metaKey || event.ctrlKey || event.altKey)
             return false
 
+          if (event.shiftKey) {
+            const togglePlanMode = refs.getOnTogglePlanMode()
+            if (!togglePlanMode)
+              return false
+            event.preventDefault()
+            togglePlanMode()
+            return true
+          }
+
           const { state } = view
           const { $from } = state.selection
-          const isShift = event.shiftKey
           const tabWidth = 2
 
-          // 1. Code block (immediate parent)
+          // 1. Table: the next cell, in a new row after the last one
+          if (isInTable(state)) {
+            event.preventDefault()
+            if (!goToNextCell(1)(state, view.dispatch)) {
+              addRowAfter(state, view.dispatch)
+              goToNextCell(1)(view.state, view.dispatch)
+            }
+            return true
+          }
+
+          // 2. Code block (immediate parent)
           if ($from.parent.type.name === 'code_block') {
             event.preventDefault()
             const offset = $from.parentOffset
-            const text = $from.parent.textContent
-            const lineStart = text.lastIndexOf('\n', offset - 1) + 1
-            const cursorColumn = offset - lineStart
-            const blockStart = $from.start($from.depth)
-
-            if (!isShift) {
-              // Insert spaces to reach next tab stop
-              const spacesToInsert = tabWidth - (cursorColumn % tabWidth)
-              const tr = state.tr.insertText(' '.repeat(spacesToInsert), state.selection.from)
-              view.dispatch(tr)
-            }
-            else {
-              // Remove leading spaces to snap to previous tab stop
-              let leadingSpaces = 0
-              for (let i = lineStart; i < text.length && text[i] === ' '; i++) {
-                leadingSpaces++
-              }
-              if (leadingSpaces > 0) {
-                const prevStop = leadingSpaces - (leadingSpaces % tabWidth || tabWidth)
-                const spacesToRemove = leadingSpaces - prevStop
-                if (spacesToRemove > 0) {
-                  const deleteFrom = blockStart + lineStart
-                  const deleteTo = deleteFrom + spacesToRemove
-                  const tr = state.tr.delete(deleteFrom, deleteTo)
-                  view.dispatch(tr)
-                }
-              }
-            }
+            const lineStart = $from.parent.textContent.lastIndexOf('\n', offset - 1) + 1
+            // Insert spaces to reach next tab stop
+            const spacesToInsert = tabWidth - ((offset - lineStart) % tabWidth)
+            view.dispatch(state.tr.insertText(' '.repeat(spacesToInsert), state.selection.from))
             return true
           }
 
-          // 2. List item (nearest ancestor)
-          let listItemDepth = -1
-          for (let d = $from.depth; d >= 1; d--) {
-            if ($from.node(d).type.name === 'list_item') {
-              listItemDepth = d
-              break
-            }
-          }
-          if (listItemDepth >= 0) {
+          // 3. List item (nearest ancestor), then blockquote (nearest ancestor)
+          for (const name of ['list_item', 'blockquote']) {
+            const type = state.schema.nodes[name]
+            const isInside = Array.from({ length: $from.depth }, (_, index) => $from.node(index + 1).type).includes(type!)
+            if (!type || !isInside)
+              continue
             event.preventDefault()
-            const listItemType = state.schema.nodes.list_item
-            if (!listItemType)
-              return true
-            if (!isShift) {
-              sinkListItem(listItemType)(state, view.dispatch)
-            }
-            else {
-              liftListItem(listItemType)(state, view.dispatch)
-            }
+            const indent = name === 'list_item'
+              ? sinkListItem(type)
+              : wrapIn(type)
+            indent(state, view.dispatch)
             return true
-          }
-
-          // 3. Blockquote (nearest ancestor)
-          for (let d = $from.depth; d >= 1; d--) {
-            if ($from.node(d).type.name === 'blockquote') {
-              event.preventDefault()
-              if (!isShift) {
-                const blockquoteType = state.schema.nodes.blockquote
-                if (!blockquoteType)
-                  return true
-                wrapIn(blockquoteType)(state, view.dispatch)
-              }
-              else {
-                lift(state, view.dispatch)
-              }
-              return true
-            }
           }
 
           // 4. Heading (immediate parent)
           if ($from.parent.type.name === 'heading') {
             event.preventDefault()
             const level = $from.parent.attrs.level as number
-            const pos = $from.before($from.depth)
-            if (!isShift) {
-              if (level < 6) {
-                const tr = state.tr.setNodeMarkup(pos, undefined, { ...$from.parent.attrs, level: level + 1 })
-                view.dispatch(tr)
-              }
-            }
-            else {
-              if (level > 1) {
-                const tr = state.tr.setNodeMarkup(pos, undefined, { ...$from.parent.attrs, level: level - 1 })
-                view.dispatch(tr)
-              }
-              else {
-                const tr = state.tr.setNodeMarkup(pos, state.schema.nodes.paragraph)
-                view.dispatch(tr)
-              }
-            }
-            return true
-          }
-
-          // 5. Plain paragraph — Tab converts to H1, Shift+Tab toggles plan mode
-          if ($from.parent.type.name === 'paragraph') {
-            event.preventDefault()
-            if (!isShift) {
-              const pos = $from.before($from.depth)
-              const tr = state.tr.setNodeMarkup(pos, state.schema.nodes.heading, { level: 1 })
-              view.dispatch(tr)
-            }
-            else {
-              refs.onShiftTabInParagraph()
-            }
+            if (level < 6)
+              view.dispatch(state.tr.setNodeMarkup($from.before(), undefined, { ...$from.parent.attrs, level: level + 1 }))
             return true
           }
 
@@ -354,47 +339,162 @@ export function createCodeBlockBackspacePlugin() {
   })
 }
 
+/** The blocks beside which no key can start a line of text. */
+const BLOCKS_WITHOUT_LINE_BESIDE = new Set(['code_block', 'hr', 'table'])
+
+/** The depth of the code block or the table that the caret leaves in `direction`, or -1. */
+function blockToLeave(view: EditorView, direction: 'up' | 'down'): number {
+  const { $from, empty } = view.state.selection
+  if (!empty)
+    return -1
+  if ($from.parent.type.name === 'code_block') {
+    const text = $from.parent.textContent
+    const beyond = direction === 'up'
+      ? text.slice(0, $from.parentOffset)
+      : text.slice($from.parentOffset)
+    return beyond.includes('\n')
+      ? -1
+      : $from.depth
+  }
+  const depth = tableDepth($from)
+  if (depth < 0)
+    return -1
+  const lastRow = direction === 'up'
+    ? 0
+    : $from.node(depth).childCount - 1
+  return $from.index(depth) === lastRow && view.endOfTextblock(direction)
+    ? depth
+    : -1
+}
+
 /**
- * When the cursor is on the last line of a code_block that is the last
- * child of its parent, Down-arrow inserts an empty paragraph sibling
- * so the user can escape the code block.
+ * When the cursor is on the outer line of a code block or in the outer row of a table, and
+ * no text can go beyond it, the arrow key inserts an empty paragraph there so the user can
+ * escape the block. That is so at the edge of the parent, and next to a block of
+ * BLOCKS_WITHOUT_LINE_BESIDE.
+ *
+ * The state holds the position of that paragraph. The paragraph goes away again when the
+ * cursor leaves it empty, because the agent would receive it as a `<br />`, and a user
+ * who only moves through the blocks did not ask for a line. Enter in it makes a second
+ * paragraph, which stays.
  */
-export function createCodeBlockEscapePlugin() {
+export function createBlockEscapePlugin() {
+  const pluginKey = new PluginKey<number | null>('block-escape')
+
   return $prose(() => {
-    return new Plugin({
-      key: new PluginKey('code-block-escape'),
+    return new Plugin<number | null>({
+      key: pluginKey,
+      state: {
+        init: () => null,
+        apply: (tr, insertedPos) => {
+          const meta = tr.getMeta(pluginKey) as number | null | undefined
+          if (meta !== undefined || insertedPos === null)
+            return meta ?? null
+          const { pos, deleted } = tr.mapping.mapResult(insertedPos)
+          return deleted
+            ? null
+            : pos
+        },
+      },
+      appendTransaction: (_transactions, _oldState, state) => {
+        const insertedPos = pluginKey.getState(state) ?? null
+        if (insertedPos === null)
+          return null
+        const paragraph = state.doc.nodeAt(insertedPos)
+        const end = insertedPos + (paragraph?.nodeSize ?? 0)
+        // A selection of the whole document also covers the line, so it stays.
+        if (state.selection.from < end && state.selection.to > insertedPos)
+          return null
+        const tr = state.tr.setMeta(pluginKey, null)
+        // The insertion is not in the history either, so there is nothing to undo.
+        return paragraph?.type === state.schema.nodes.paragraph && paragraph?.content.size === 0
+          ? tr.delete(insertedPos, end).setMeta('addToHistory', false)
+          : tr
+      },
       props: {
         handleKeyDown: (view, event) => {
-          if (event.key !== 'ArrowDown')
+          if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp')
             return false
           if (event.shiftKey || event.metaKey || event.ctrlKey || event.altKey)
             return false
+          const isUp = event.key === 'ArrowUp'
+          const depth = blockToLeave(view, isUp
+            ? 'up'
+            : 'down')
+          if (depth < 0)
+            return false
 
           const { state } = view
-          const { $from, empty } = state.selection
-          if (!empty || $from.parent.type.name !== 'code_block')
+          const { $from } = state.selection
+          const parent = $from.node(depth - 1)
+          const index = $from.index(depth - 1)
+          const neighbor = parent.maybeChild(isUp
+            ? index - 1
+            : index + 1)
+          if (neighbor && !BLOCKS_WITHOUT_LINE_BESIDE.has(neighbor.type.name))
             return false
 
-          // Cursor must be on the last line (no newline after cursor)
-          const textAfter = $from.parent.textContent.slice($from.parentOffset)
-          if (textAfter.includes('\n'))
-            return false
-
-          // Code block must be the last child of its parent
-          const parentDepth = $from.depth - 1
-          const parent = $from.node(parentDepth)
-          if ($from.index(parentDepth) !== parent.childCount - 1)
-            return false
-
+          const paragraph = state.schema.nodes.paragraph!.create()
+          const insertedPos = isUp
+            ? $from.before(depth)
+            : $from.after(depth)
           event.preventDefault()
-          const afterCodeBlock = $from.after($from.depth)
-          const paragraphType = state.schema.nodes.paragraph
-          if (!paragraphType)
-            return true
-          const para = paragraphType.create()
-          const tr = state.tr.insert(afterCodeBlock, para)
-          tr.setSelection(TextSelection.create(tr.doc, afterCodeBlock + 1)).scrollIntoView()
+          const tr = state.tr.insert(insertedPos, paragraph)
+          tr.setSelection(TextSelection.create(tr.doc, insertedPos + 1)).scrollIntoView()
+          tr.setMeta(pluginKey, insertedPos).setMeta('addToHistory', false)
           view.dispatch(tr)
+          return true
+        },
+      },
+    })
+  })
+}
+
+/**
+ * Reads the first line of a code block as its language when the user typed the block as
+ * in Markdown: three backticks, a language such as `js`, and Enter. The backticks alone
+ * already create the block, so the language arrives as code.
+ *
+ * It only applies to the block that the backticks just created, and only to a language
+ * that the highlighter knows. Any other first line is code. It runs also while Enter
+ * sends the message, as the plugin of that key expects for a code fence.
+ */
+export function createTypedCodeLanguagePlugin() {
+  return $prose(() => {
+    return new Plugin<number | null>({
+      key: typedCodeBlockKey,
+      state: {
+        init: () => null,
+        apply: (tr, blockPos, _oldState, newState) => {
+          const typed = tr.getMeta(typedCodeBlockKey) as number | null | undefined
+          if (typed !== undefined || blockPos === null)
+            return typed ?? null
+          const { pos, deleted } = tr.mapping.mapResult(blockPos, -1)
+          const { $from } = newState.selection
+          // The caret left the block, or the block has a second line.
+          return deleted || $from.parent.type.name !== 'code_block' || $from.before() !== pos || $from.parent.textContent.includes('\n')
+            ? null
+            : pos
+        },
+      },
+      props: {
+        handleKeyDown: (view, event) => {
+          if (event.key !== 'Enter' || event.shiftKey || event.metaKey || event.ctrlKey || event.altKey || view.composing)
+            return false
+          const { state } = view
+          const blockPos = typedCodeBlockKey.getState(state) ?? null
+          const { $from, empty } = state.selection
+          if (blockPos === null || !empty || $from.parentOffset !== $from.parent.content.size)
+            return false
+          const language = $from.parent.textContent.trim()
+          if (language === '' || resolveBundledLang(language) === undefined)
+            return false
+          event.preventDefault()
+          view.dispatch(state.tr
+            .delete($from.start(), $from.end())
+            .setNodeAttribute(blockPos, 'language', language)
+            .setMeta(typedCodeBlockKey, null)
+            .scrollIntoView())
           return true
         },
       },
@@ -460,7 +560,9 @@ export function createListDeleteFixPlugin() {
           // If there's text content ahead, perform a normal forward delete
           if ($from.parent.content.size > 0) {
             event.preventDefault()
-            const tr = state.tr.delete($from.pos, $from.pos + 1)
+            // An image or a hard break takes one position, a character can take several.
+            const length = firstGrapheme($from.nodeAfter?.text ?? '').length || 1
+            const tr = state.tr.delete($from.pos, $from.pos + length)
             view.dispatch(tr)
             return true
           }
@@ -470,6 +572,31 @@ export function createListDeleteFixPlugin() {
       },
     })
   })
+}
+
+/**
+ * Turns a format off when a deletion removes its last text. ProseMirror stores the marks
+ * of the deleted text, so the next text would be bold or code although nothing is left to
+ * show it. A mark stays while the text beside the caret has it.
+ *
+ * A composition can delete its text and insert it again, so it keeps the marks.
+ */
+export function createFormatResetPlugin() {
+  return $prose(() => new Plugin({
+    key: new PluginKey('format-reset'),
+    appendTransaction: (transactions, _oldState, { storedMarks, selection, tr }) => {
+      if (!storedMarks?.length || !transactions.some(transaction => transaction.docChanged))
+        return null
+      if (transactions.some(transaction => transaction.getMeta('composition') !== undefined))
+        return null
+      const { nodeBefore, nodeAfter } = selection.$from
+      const kept = storedMarks.filter(({ type }) =>
+        [nodeBefore, nodeAfter].some(node => node && type.isInSet(node.marks)))
+      return kept.length === storedMarks.length
+        ? null
+        : tr.setStoredMarks(kept)
+    },
+  }))
 }
 
 /**
@@ -529,11 +656,27 @@ function findCodeMarkRange(
 }
 
 /**
+ * Make the `inlineCode` mark of Milkdown inclusive: text that the user types at the
+ * end of a code span stays in the span. Call this in the configuration of each editor
+ * that uses `createCodeSpanEscapePlugin`.
+ *
+ * Milkdown declares the mark with `inclusive: false`. The caret then cannot stay inside
+ * a span at its end. The plugin can only store the mark, and ProseMirror drops a stored
+ * mark after one typed character, so the second character lands outside the span.
+ */
+export function makeInlineCodeInclusive(ctx: Ctx): void {
+  ctx.update(inlineCodeSchema.key, schema => ctx => ({
+    ...schema(ctx),
+    inclusive: true,
+  }))
+}
+
+/**
  * Handle ArrowRight/ArrowLeft at inlineCode mark boundaries so the user
  * can move in and out of code spans predictably.
  *
- * ProseMirror's inlineCode mark is "inclusive" (default), meaning at the
- * right boundary of a code span, `$from.marks()` includes the code mark.
+ * The inlineCode mark is inclusive (see `makeInlineCodeInclusive`), meaning at
+ * the right boundary of a code span, `$from.marks()` includes the code mark.
  * This makes it impossible for the user to type plain text right after a
  * code span without explicitly exiting it.
  *
@@ -554,8 +697,6 @@ function findCodeMarkRange(
  *   plain text.
  *
  * Also handles:
- * - Backspace/Delete: When the last character of a code span is deleted,
- *   automatically clear the inlineCode stored mark so the cursor exits code mode.
  * - Mod-e: Toggle inlineCode mark with empty selection (add/remove stored mark).
  *
  * State tracking:
@@ -584,43 +725,6 @@ export function createCodeSpanEscapePlugin() {
         handleKeyDown: (view, event) => {
           const { state } = view
           const { $from, empty } = state.selection
-
-          // --- Backspace/Delete: clear code mark when deleting last char ---
-          const isBackspaceOrDelete = (event.key === 'Backspace' || event.key === 'Delete')
-            && !event.shiftKey && !event.metaKey && !event.ctrlKey && !event.altKey
-            && empty
-          if (isBackspaceOrDelete) {
-            const codeMarkType = state.schema.marks.inlineCode
-            if (!codeMarkType)
-              return false
-
-            // Cursor must have the inlineCode mark
-            const marks = state.storedMarks ?? $from.marks()
-            if (!marks.some(m => m.type === codeMarkType))
-              return false
-
-            const range = findCodeMarkRange(state, $from.pos, codeMarkType)
-            if (!range)
-              return false
-
-            // Only intercept when exactly 1 character remains in the code span
-            if (range.to - range.from !== 1)
-              return false
-
-            // For Backspace, cursor must be at the right end of the range
-            // For Delete, cursor must be at the left end of the range
-            if (event.key === 'Backspace' && $from.pos !== range.to)
-              return false
-            if (event.key === 'Delete' && $from.pos !== range.from)
-              return false
-
-            event.preventDefault()
-            const tr = state.tr.delete(range.from, range.to)
-            tr.removeStoredMark(codeMarkType)
-            tr.setMeta(pluginKey, null)
-            view.dispatch(tr)
-            return true
-          }
 
           // --- Mod-e: toggle inlineCode with empty selection ---
           const isModE = event.key === 'e'
@@ -676,6 +780,23 @@ export function createCodeSpanEscapePlugin() {
 
           const pluginState = pluginKey.getState(state)
 
+          // Helper: put the caret at a stop of a boundary. This sets the selection also
+          // when the position stays the same, as each caret movement does. Otherwise
+          // Backspace still undoes the input rule that created the code span.
+          const stopAt = (stopPos: number, side: 'inside' | 'outside') => {
+            event.preventDefault()
+            const tr = state.tr.setSelection(TextSelection.create(state.doc, stopPos))
+            if (side === 'inside')
+              tr.addStoredMark(codeMarkType.create())
+            else
+              tr.removeStoredMark(codeMarkType)
+            tr.setMeta(pluginKey, side === 'outside'
+              ? side
+              : null)
+            view.dispatch(tr)
+            return true
+          }
+
           // Helper: check if a position is a code/plain right boundary
           // (nodeBefore has inlineCode, nodeAfter doesn't)
           const isCodeRightBoundary = (checkPos: number) => {
@@ -722,14 +843,8 @@ export function createCodeSpanEscapePlugin() {
             if (pluginState === 'outside') {
               // At the left boundary "outside": toggle back to inside code
               const na = $pos.nodeAfter
-              if (na && na.marks.some(m => m.type === codeMarkType)) {
-                event.preventDefault()
-                const tr = state.tr
-                tr.addStoredMark(codeMarkType.create())
-                tr.setMeta(pluginKey, null)
-                view.dispatch(tr)
-                return true
-              }
+              if (na && na.marks.some(m => m.type === codeMarkType))
+                return stopAt(pos, 'inside')
               // At the right boundary "outside": clear state, let default proceed
               const tr = state.tr.setMeta(pluginKey, null)
               view.dispatch(tr)
@@ -741,14 +856,8 @@ export function createCodeSpanEscapePlugin() {
             const isAtLeftBoundaryFromPlain = isCodeLeftBoundary(pos)
               && !$from.marks().some(m => m.type === codeMarkType)
               && !state.storedMarks?.some(m => m.type === codeMarkType)
-            if (isAtLeftBoundaryFromPlain) {
-              event.preventDefault()
-              const tr = state.tr
-              tr.addStoredMark(codeMarkType.create())
-              tr.setMeta(pluginKey, null)
-              view.dispatch(tr)
-              return true
-            }
+            if (isAtLeftBoundaryFromPlain)
+              return stopAt(pos, 'inside')
 
             // Check if cursor currently has the inlineCode mark
             const codeMark = $from.marks().find(m => m.type === codeMarkType)
@@ -762,70 +871,45 @@ export function createCodeSpanEscapePlugin() {
               return false
 
             // Exit the code mark — stay at the same position, remove stored mark
-            event.preventDefault()
-            const tr = state.tr.setSelection(TextSelection.create(state.doc, pos))
-            tr.removeStoredMark(codeMarkType)
-            tr.setMeta(pluginKey, 'outside')
-            view.dispatch(tr)
-            return true
+            return stopAt(pos, 'outside')
           }
 
           // === ArrowLeft ===
 
           // If effectively "outside" at the right boundary, toggle to
           // inside code at the same position (no cursor movement).
-          if (effectivelyOutside && isCodeRightBoundary(pos)) {
-            event.preventDefault()
-            const tr = state.tr
-            tr.addStoredMark(codeMarkType.create())
-            tr.setMeta(pluginKey, null)
-            view.dispatch(tr)
-            return true
-          }
+          if (effectivelyOutside && isCodeRightBoundary(pos))
+            return stopAt(pos, 'inside')
 
           // If at the left boundary of a code span and explicitly inside
           // code (storedMarks includes inlineCode), toggle to outside code
           // so the next ArrowLeft moves into plain text.
           // Only fires when storedMarks was explicitly set (e.g., by the
-          // pos-1 left boundary handler or ArrowRight inside toggle),
+          // left boundary handler below or ArrowRight inside toggle),
           // preventing false triggers after typing at the boundary.
           const isInsideAtLeftBoundary = pluginState !== 'outside'
             && isCodeLeftBoundary(pos)
             && state.storedMarks !== null
             && state.storedMarks.some(m => m.type === codeMarkType)
-          if (isInsideAtLeftBoundary) {
-            event.preventDefault()
-            const tr = state.tr.setSelection(TextSelection.create(state.doc, pos))
-            tr.removeStoredMark(codeMarkType)
-            tr.setMeta(pluginKey, 'outside')
-            view.dispatch(tr)
-            return true
-          }
+          if (isInsideAtLeftBoundary)
+            return stopAt(pos, 'outside')
+
+          // Where the browser moves the caret: over one grapheme, which can take
+          // several positions, as an emoji does. A node that is not text takes one.
+          const leftPos = pos - (lastGrapheme($pos.nodeBefore?.text ?? '').length || 1)
 
           // Moving left from inside code toward the left boundary:
-          // if pos-1 is a left boundary and cursor currently has inlineCode,
+          // if leftPos is a left boundary and cursor currently has inlineCode,
           // move there and explicitly set stored marks to stay in code.
-          const isMovingToLeftBoundary = isCodeLeftBoundary(pos - 1)
+          const isMovingToLeftBoundary = isCodeLeftBoundary(leftPos)
             && $from.marks().some(m => m.type === codeMarkType)
-          if (isMovingToLeftBoundary) {
-            event.preventDefault()
-            const tr = state.tr.setSelection(TextSelection.create(state.doc, pos - 1))
-            tr.addStoredMark(codeMarkType.create())
-            tr.setMeta(pluginKey, null)
-            view.dispatch(tr)
-            return true
-          }
+          if (isMovingToLeftBoundary)
+            return stopAt(leftPos, 'inside')
 
-          // If pos-1 is a right boundary (ArrowLeft would land there from
+          // If leftPos is a right boundary (ArrowLeft would land there from
           // plain text), move there and set "outside" mode in one step.
-          if (isCodeRightBoundary(pos - 1)) {
-            event.preventDefault()
-            const tr = state.tr.setSelection(TextSelection.create(state.doc, pos - 1))
-            tr.removeStoredMark(codeMarkType)
-            tr.setMeta(pluginKey, 'outside')
-            view.dispatch(tr)
-            return true
-          }
+          if (isCodeRightBoundary(leftPos))
+            return stopAt(leftPos, 'outside')
 
           return false
         },
@@ -862,6 +946,27 @@ export function createCodeBlockEnterPlugin() {
 }
 
 /**
+ * Makes Cmd/Ctrl+Z right after an automatic format take back the format alone, as
+ * Backspace does. The history joins the format with the typing before it, so its undo
+ * would remove the whole text.
+ */
+export function createUndoFormatPlugin() {
+  return $prose(() => {
+    return new Plugin({
+      key: new PluginKey('undo-format'),
+      props: {
+        handleKeyDown: (view, event) => {
+          if (event.key !== 'z' || !(event.metaKey || event.ctrlKey) || event.shiftKey || event.altKey || !undoInputRule(view.state, view.dispatch))
+            return false
+          event.preventDefault()
+          return true
+        },
+      },
+    })
+  })
+}
+
+/**
  * Override Cmd/Ctrl+A so the resulting selection is a TextSelection spanning
  * the entire document, instead of ProseMirror's default AllSelection.
  *
@@ -890,9 +995,12 @@ export function createSelectAllPlugin() {
           if (fromPos === toPos)
             return false
           event.preventDefault()
-          view.dispatch(
-            state.tr.setSelection(TextSelection.create(state.doc, fromPos, toPos)),
-          )
+          // The table plugin cuts a TextSelection that crosses cells down to one cell, so
+          // a deletion would not reach the table.
+          const crossesTable = [fromPos, toPos].some(pos => tableDepth(state.doc.resolve(pos)) >= 0)
+          view.dispatch(state.tr.setSelection(crossesTable
+            ? new AllSelection(state.doc)
+            : TextSelection.create(state.doc, fromPos, toPos)))
           return true
         },
       },

@@ -118,7 +118,7 @@ func addArtifactPublicationFlags(fs *pflag.FlagSet) {
 	cli.SetEnum(fs, "kind", artifactKindTokens()...)
 	fs.String("input", "", "path of the source, or \"-\" to read from standard input")
 	fs.String("request-id", "", "an id of your choice that makes a retry safe: a second run with the same id and the same content publishes nothing new")
-	fs.String("title", "", "title of the artifact (default: the title of a Markdown or HTML document, or else the file name)")
+	fs.String("title", "", "title of the artifact (default: the \"# \" heading that a Markdown document starts with, or else the file name)")
 	fs.String("summary", "", "short description of the artifact")
 	fs.String("file-name", "", "file name that a download of the artifact suggests")
 	fs.String("media-type", "", "media type of the source bytes")

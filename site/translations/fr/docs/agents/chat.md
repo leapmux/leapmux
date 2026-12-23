@@ -3,7 +3,7 @@ title: "Discuter avec un agent"
 description: "Envoyez des messages et des fichiers à un agent, arrêtez son tour, lisez ses appels d’outils et ses diffs, suivez ses objectifs et changez son modèle."
 type: docs
 weight: 2
-source_blob: 53a9f39d194e3c5067791fe44b4529aee0b11dbf
+source_blob: 835f530f07a065c0965707201579176dea8e8bcb
 ---
 
 Cette page explique comment envoyer des messages et des fichiers à un agent, comment l’arrêter, comment lire son travail et comment modifier ses paramètres.
@@ -14,7 +14,7 @@ Cette page explique comment envoyer des messages et des fichiers à un agent, co
 
 Le composer est la zone de saisie des messages, située sous la discussion. Saisissez votre message, puis appuyez sur `⌘Enter` / `Ctrl+Enter` ou cliquez sur **Send**. L’agent commence un tour : le travail compris entre votre message et sa dernière réponse.
 
-- Le composer met en forme le Markdown pendant la saisie, comme `**bold**`, les listes et les blocs de code. `Enter` commence une nouvelle ligne.
+- Le composer met en forme le Markdown pendant la saisie, comme `**bold**`, les listes et les blocs de code. `Enter` commence une nouvelle ligne. Les commandes et le code, comme `cp ~/a ~/b` ou `*.ts`, restent tels que vous les saisissez, et l’agent reçoit exactement ces caractères.
 - Pour envoyer un message avec `Enter` seul, ouvrez le menu **+** du composer et désactivez **Send with ⌘⏎** (**Send with Ctrl+⏎** sous Windows et Linux). La page [Raccourcis clavier](/docs/preferences/keyboard-shortcuts/) répertorie tous les raccourcis du composer.
 - Un message qui commence par `/` exécute une commande de l’agent. Deux commandes fonctionnent avec tous les agents : `/clear` démarre une nouvelle session dans le même onglet avec un contexte vide, et `/compact` demande à l’agent de résumer la conversation pour libérer du contexte. La discussion conserve les messages précédents.
 

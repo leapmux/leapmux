@@ -3,7 +3,7 @@ title: "Artefactos"
 description: "Conserve un plan, diagrama, informe, tabla o imagen de un agente. Compare versiones, cite una parte al agente, expórtelo o publique sus propios archivos."
 type: docs
 weight: 10
-source_blob: 2199c775fa55c42b677277b086b71ce579f2f03e
+source_blob: 8cd3f5fa2df68ae03c3921736236f7a29e447997
 ---
 
 Un **artefacto** es un resultado que usted conserva, como un plan, un diagrama, una tabla, un informe o una captura de pantalla. Se abre en su propia pestaña y conserva cada versión. Puede volver a encontrarlo después de un chat largo o después de que cambie el archivo en el disco.
@@ -111,7 +111,7 @@ La referencia de la skill [Publicar un artefacto](/skills/leapmux-artifacts/refe
 
 Un agente usa estos comandos durante su turno, y usted puede usarlos en una pestaña de terminal. No funcionan en la terminal Quake.
 
-1. Publique un archivo. LeapMux determina el tipo a partir del nombre del archivo. El título de un archivo Markdown es su primer encabezado.
+1. Publique un archivo. LeapMux determina el tipo a partir del nombre del archivo. Si un archivo Markdown empieza con un encabezado `# `, ese encabezado es el título del artefacto.
 
    ```sh
    leapmux artifact publish plan.md --json
@@ -133,7 +133,7 @@ Un agente usa estos comandos durante su turno, y usted puede usarlos en una pest
 
 Tres reglas resultan útiles en un script:
 
-- **Título:** Una imagen o un archivo binario no contiene ningún título. Indique uno con `--title`, también para cada versión nueva.
+- **Título:** Una página HTML, una imagen o un archivo binario no proporciona ningún título. Indique uno con `--title`, también para cada versión nueva. Si no lo indica, el título es el nombre del archivo.
 - **Autor:** Solo el agente o la terminal que publicó un artefacto puede añadirle una versión. Cuando otro agente u otra terminal ejecuta `revise`, LeapMux crea un artefacto nuevo con la versión 1.
 - **Dos autores:** Incluya `--base-revision` con el `revisionId` de la última respuesta. Así, el comando falla si alguien más publicó una versión posterior a la suya.
 

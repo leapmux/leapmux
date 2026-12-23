@@ -3,7 +3,7 @@ title: "Permitir que um agente use o navegador"
 description: "Com os comandos leapmux browser, um agente ou script abre uma página, lê o texto, clica, digita, verifica o resultado e pede que você faça login."
 type: docs
 weight: 6
-source_blob: ab508db810f5268612c248e8c4f919a3fc11b66c
+source_blob: 1961c22a3c82732410178b87a2ab7b6f3a0aa159
 ---
 
 Com `leapmux browser`, um agente ou um script abre uma página da web, lê o conteúdo, interage com ela e verifica o resultado. A página aparece em uma [aba de navegador](/docs/workspace/browser/), que o usuário pode acompanhar. O uso principal é a verificação do trabalho do próprio agente: ele altera uma página, abre essa página e vê se ela funciona.
@@ -65,7 +65,7 @@ Rode estes comandos em uma aba de agente ou em uma aba de terminal no LeapMux. S
 
 Uma ref é válida até que a página ou o frame dela vá para outro endereço. Depois disso, um comando com a ref antiga termina com `4`. Obtenha um novo snapshot.
 
-Em vez de uma ref, você pode informar um seletor CSS, como `css=.save-bar`, ou um ponto da parte visível da página, como `120,340`.
+Um comando que interage com um elemento, como `click` ou `fill`, também aceita um seletor CSS, como `css=.save-bar`, ou um ponto da parte visível da página, como `120,340`. Os comandos `screenshot`, `get`, `is` e `snapshot --ref` aceitam somente uma ref.
 
 ## Ler apenas o necessário {#read-only-what-you-need}
 

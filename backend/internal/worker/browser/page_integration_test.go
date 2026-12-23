@@ -8,7 +8,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
+	"github.com/chromedp/cdproto/runtime"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -113,4 +115,126 @@ func TestScreenshotOfAnElementFarDownARealPage(t *testing.T) {
 	assert.Equal(t, int32(40), shot.GetHeight())
 	img := requireRedPNG(t, shot.GetImage())
 	assert.Equal(t, image.Rect(0, 0, 120, 40), img.Bounds())
+}
+
+// Chromium hides the scrollbars when it captures beyond the viewport, which
+// makes the page wider. A screenshot of a page with a vertical scrollbar must
+// still show each element where the clip expects it.
+func TestScreenshotOfARealPageWithAScrollbarIsNotShifted(t *testing.T) {
+	t.Parallel()
+	requireScreenshotsFitTheScrollbar(t, newHarness(t))
+}
+
+func requireScreenshotsFitTheScrollbar(t *testing.T, h *harness) {
+	t.Helper()
+	srv := servePages(t, map[string]string{"/": `<!doctype html><title>Scrollbar</title><style>
+body{margin:0;background:#fff}
+.box{margin:0 100px 0 auto;background:#f00}
+#edge{position:absolute;top:0;right:0;width:50px;height:100%;background:#f00}
+#page{position:relative}</style>
+<div id="page">
+<div id="edge"></div>
+<div style="height:100px"></div>
+<div class="box" role="img" aria-label="Visible box" style="width:120px;height:40px"></div>
+<div style="height:1500px"></div>
+<div class="box" role="img" aria-label="Distant box" style="width:120px;height:40px"></div>
+<div style="height:1500px"></div>
+<div class="box" role="img" aria-label="Tall box" style="width:120px;height:1400px"></div>
+<div style="height:100px"></div>
+</div>`})
+	s := h.open("tab-real-scrollbar-shot", srv.URL+"/")
+	waitState(t, s, "the page", func(st *leapmuxv1.BrowserState) bool {
+		page := activePage(st)
+		return page != nil && page.GetTitle() == "Scrollbar"
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), integrationTimeout)
+	defer cancel()
+	scrollbar := func() string {
+		return evalJSONOn(t, ctx, s, "innerWidth - document.documentElement.clientWidth")
+	}
+	before := scrollbar()
+	require.NotEqual(t, "0", before, "the page has a vertical scrollbar that takes space")
+
+	for _, tc := range []struct {
+		name          string
+		width, height int32
+	}{
+		{"Visible box", 120, 40},
+		{"Distant box", 120, 40},
+		{"Tall box", 120, 1400},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			found, _, err := s.Find(ctx, "", &leapmuxv1.BrowserFindQuery{Text: tc.name})
+			require.NoError(t, err)
+			require.Len(t, found.GetElements(), 1)
+			shot, _, err := s.Screenshot(ctx, "", &leapmuxv1.BrowserScreenshotQuery{Ref: found.GetElements()[0].GetRef()}, Actor{User: true})
+			require.NoError(t, err)
+			assert.Equal(t, tc.width, shot.GetWidth())
+			assert.Equal(t, tc.height, shot.GetHeight())
+			requireRedPNG(t, shot.GetImage())
+			assert.Equal(t, before, scrollbar(), "the page has its scrollbar again")
+		})
+	}
+
+	// The red column takes the last 50 px of the page, so it ends at the
+	// right edge of the image, and its left edge is 50 px before that.
+	for name, query := range map[string]*leapmuxv1.BrowserScreenshotQuery{
+		"viewport":  {},
+		"full page": {FullPage: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			shot, _, err := s.Screenshot(ctx, "", query, Actor{User: true})
+			require.NoError(t, err)
+			img, err := png.Decode(bytes.NewReader(shot.GetImage()))
+			require.NoError(t, err)
+			b := img.Bounds()
+			red := 0
+			for x := b.Max.X - 1; x >= b.Min.X; x-- {
+				if r, g, _, _ := img.At(x, b.Min.Y+20).RGBA(); r>>8 <= 200 || g>>8 >= 60 {
+					break
+				}
+				red++
+			}
+			assert.Equal(t, 50, red, "the image %v holds the whole column", b)
+			assert.Equal(t, before, scrollbar(), "the page has its scrollbar again")
+		})
+	}
+}
+
+// A dialog that opens while the scrollbars are hidden blocks the restore. The
+// restore does not wait for it, and Chromium shows the scrollbars when the
+// dialog closes.
+func TestHiddenScrollbarsOfARealPageReturnAfterADialog(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	srv := servePages(t, map[string]string{"/": `<!doctype html><title>Dialog</title><body style="margin:0"><div style="height:3000px"></div>`})
+	s := h.open("tab-real-scrollbar-dialog", srv.URL+"/")
+	waitState(t, s, "the page", func(st *leapmuxv1.BrowserState) bool {
+		page := activePage(st)
+		return page != nil && page.GetTitle() == "Dialog"
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), integrationTimeout)
+	defer cancel()
+	p := pageOf(t, s, "")
+	scrollbar := func() string {
+		return evalJSONOn(t, ctx, s, "innerWidth - document.documentElement.clientWidth")
+	}
+	before := scrollbar()
+	require.NotEqual(t, "0", before, "the page has a vertical scrollbar that takes space")
+
+	resume, err := p.pauseScreencastForCrop(ctx)
+	require.NoError(t, err)
+	show, err := p.hideScrollbars(ctx)
+	require.NoError(t, err)
+	assert.Equal(t, "0", scrollbar(), "the scrollbar is hidden")
+	require.NoError(t, p.call(ctx, runtime.CommandEvaluate, &runtime.EvaluateParams{Expression: "void setTimeout(() => alert('Hello'), 50)"}, nil))
+	waitState(t, s, "the dialog", func(st *leapmuxv1.BrowserState) bool { return st.GetDialog() != nil })
+	started := time.Now()
+	show()
+	resume()
+	assert.Less(t, time.Since(started), pageCallTimeout, "the restore does not wait for the dialog")
+
+	_, err = s.Act(ctx, Actor{User: true}, &leapmuxv1.ActOnBrowserRequest{Action: &leapmuxv1.ActOnBrowserRequest_Dialog{Dialog: &leapmuxv1.BrowserDialogAnswer{Accept: true}}}, ActionOptions{})
+	require.NoError(t, err)
+	eventually(t, "the page has its scrollbar again", func() bool { return scrollbar() == before })
 }

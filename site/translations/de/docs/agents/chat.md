@@ -3,7 +3,7 @@ title: "Mit einem Agent chatten"
 description: "Einem Coding-Agent Nachrichten und Dateien senden, ihn stoppen, Tool-Aufrufe und Diffs lesen, Ziele und Subagents verfolgen und Modell oder Denkaufwand ändern."
 type: docs
 weight: 2
-source_blob: 53a9f39d194e3c5067791fe44b4529aee0b11dbf
+source_blob: 835f530f07a065c0965707201579176dea8e8bcb
 ---
 
 Diese Seite zeigt, wie Sie einem Agent Nachrichten und Dateien senden, wie Sie ihn stoppen, wie Sie seine Arbeit verfolgen und wie Sie seine Einstellungen ändern.
@@ -14,7 +14,7 @@ Diese Seite zeigt, wie Sie einem Agent Nachrichten und Dateien senden, wie Sie i
 
 Der Composer ist das Nachrichtenfeld unter dem Chat. Geben Sie Ihre Nachricht ein und drücken Sie `⌘Enter` / `Ctrl+Enter` oder klicken Sie auf **Send**. Der Agent beginnt einen Durchgang, also die Arbeit von Ihrer Nachricht bis zu seiner letzten Antwort.
 
-- Der Composer formatiert Markdown während der Eingabe, zum Beispiel `**bold**`, Listen und Codeblöcke. `Enter` beginnt eine neue Zeile.
+- Der Composer formatiert Markdown während der Eingabe, zum Beispiel `**bold**`, Listen und Codeblöcke. `Enter` beginnt eine neue Zeile. Befehle und Code, zum Beispiel `cp ~/a ~/b` oder `*.ts`, bleiben so, wie Sie sie eingeben, und der Agent erhält genau diese Zeichen.
 - Wenn Sie mit `Enter` allein senden möchten, öffnen Sie das Menü **+** des Composers und schalten Sie **Send with ⌘⏎** aus (**Send with Ctrl+⏎** unter Windows und Linux). Die Seite [Tastenkürzel](/docs/preferences/keyboard-shortcuts/) führt alle Tastenkombinationen des Composers auf.
 - Eine Nachricht, die mit `/` beginnt, führt einen Befehl des Agents aus. Zwei Befehle funktionieren bei jedem Agent: `/clear` startet im selben Tab eine neue Sitzung mit leerem Kontext, und `/compact` weist den Agent an, die Unterhaltung zusammenzufassen, um Kontext freizugeben. Die früheren Nachrichten bleiben im Chat erhalten.
 

@@ -3,7 +3,7 @@ title: "エージェントにブラウザーを使わせる"
 description: "leapmux browserコマンドを使うと、エージェントやスクリプトがページを開き、テキストとして読み取り、クリックや入力を行い、結果を確認し、ユーザーにサインインを依頼できます。"
 type: docs
 weight: 6
-source_blob: ab508db810f5268612c248e8c4f919a3fc11b66c
+source_blob: 1961c22a3c82732410178b87a2ab7b6f3a0aa159
 ---
 
 `leapmux browser`を使うと、エージェントやスクリプトがWebページを開き、読み取り、操作し、結果を確認できます。ページは[ブラウザータブ](/docs/workspace/browser/)に表示され、ユーザーはその様子を見られます。主な用途は、エージェントが自身の作業結果を確認することです。エージェントはページを変更し、そのページを開いて、正しく動作するかどうかを確かめます。
@@ -65,7 +65,7 @@ Start the dev server and open the settings page in a LeapMux browser tab. Change
 
 refは、そのページまたはフレームが別のアドレスに移動するまで有効です。移動した後に古いrefを使ったコマンドは、`4`で終了します。その場合は、新しいスナップショットを取得してください。
 
-refの代わりに、`css=.save-bar`のようなCSSセレクターや、`120,340`のような表示中のページ上の座標も指定できます。
+`click`や`fill`のように要素を操作するコマンドでは、`css=.save-bar`のようなCSSセレクターや、`120,340`のような表示中のページ上の座標も指定できます。`screenshot`、`get`、`is`、`snapshot --ref`の各コマンドで指定できるのは、refだけです。
 
 ## 必要な部分だけを読み取る {#read-only-what-you-need}
 

@@ -126,6 +126,10 @@ export default defineConfig({
       '@milkdown/prose/view',
       '@milkdown/utils',
       // Remark / Rehype / Unified markdown pipeline
+      'mdast-util-to-markdown',
+      'mdast-util-to-markdown-cjk-friendly/phrasing',
+      'micromark-extension-cjk-friendly',
+      'micromark-extension-cjk-friendly-gfm-strikethrough',
       'parse5',
       'rehype-stringify',
       'remark-gfm',

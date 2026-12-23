@@ -244,9 +244,8 @@ export function createLinkShortcutPlugin(handlers: LinkClickHandlers) {
  *
  * This is the ONLY way to change or remove a link's URL. The markdown input rule
  * creates links, but nothing else can unmake one: editing the visible text in
- * place keeps the old href (the link mark is inclusive, so ProseMirror's
- * `marksAcross` re-applies it even across a delete-and-retype), so a corrected
- * label would silently ship the wrong URL to the agent.
+ * place keeps the old href, so a corrected label would silently ship the wrong
+ * URL to the agent.
  *
  * The click is NOT consumed — returning false lets ProseMirror place the caret
  * as usual, so clicking a link still behaves like clicking text.

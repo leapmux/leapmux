@@ -1,4 +1,4 @@
-import { globalStyle, style } from '@vanilla-extract/css'
+import { globalStyle, keyframes, style } from '@vanilla-extract/css'
 import { compactControlHeight } from '~/components/common/CompactControl.css'
 import { codeBlockCode, codeBlockPre } from '~/styles/codeBlock'
 import { popoverBase } from '~/styles/popover.css'
@@ -313,6 +313,8 @@ globalStyle(`${container}[data-expanded][data-footer] ${editorSeparator}`, {
 // focuses it. `flex: 1 0 auto` grows to fill shorter wrappers without shrinking
 // below content height when `editorWrapper` scrolls.
 globalStyle(`${editorWrapper} > .milkdown`, {
+  // The origin of the caret that createCodeSpanCaretPlugin draws.
+  position: 'relative',
   display: 'flex',
   flexDirection: 'column',
   flex: '1 0 auto',
@@ -381,6 +383,37 @@ globalStyle(`${container}[data-input-hidden] ${editorRow}`, {
   flex: 'none',
   minHeight: 'calc(var(--editor-actions-h, var(--editor-btn-h)) + var(--space-1) * 2)',
   paddingBottom: 0,
+})
+
+// The caret at the boundary of an inline code span (see createCodeSpanCaretPlugin). It
+// replaces the native caret, so it shows only while the editor has the focus. A border
+// and not a background, because forced colors keep the color of a border.
+const caretBlink = keyframes({
+  '0%, 50%': { opacity: 1 },
+  '50.01%, 100%': { opacity: 0 },
+})
+globalStyle(`${editorWrapper} .code-span-caret`, {
+  'display': 'none',
+  'position': 'absolute',
+  'borderLeft': '1px solid currentColor',
+  'pointerEvents': 'none',
+  '@media': {
+    '(prefers-reduced-motion: no-preference)': {
+      animation: `${caretBlink} 1s infinite`,
+    },
+  },
+  // Only WebKit knows this font. Its native caret is two pixels wide.
+  '@supports': {
+    '(font: -apple-system-body)': {
+      borderLeftWidth: '2px',
+    },
+  },
+})
+globalStyle(`${editorWrapper} > .milkdown[data-code-span-caret] > .ProseMirror-focused`, {
+  caretColor: 'transparent',
+})
+globalStyle(`${editorWrapper} > .milkdown[data-code-span-caret] > .ProseMirror-focused ~ .code-span-caret`, {
+  display: 'block',
 })
 
 // Code blocks: move scroll to <code> so the language label stays fixed.

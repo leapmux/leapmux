@@ -165,9 +165,9 @@ describe('markdownSafeCut', () => {
         .toBe(`**a *b c${PREVIEW_ELLIPSIS}***`)
     })
 
-    it('closes ~~ and single-~ delete markers from the source', () => {
+    it('closes ~~, and takes a single ~ for a character', () => {
       expect(markdownSafeCut('~~strike text~~', 8)).toBe(`~~strike${PREVIEW_ELLIPSIS}~~`)
-      expect(markdownSafeCut('~strike text~', 8)).toBe(`~strike ${PREVIEW_ELLIPSIS}~`)
+      expect(markdownSafeCut('~plain text~', 9)).toBe(`~plain te${PREVIEW_ELLIPSIS}`)
     })
 
     it('closes multi-backtick inline code with a matching run', () => {

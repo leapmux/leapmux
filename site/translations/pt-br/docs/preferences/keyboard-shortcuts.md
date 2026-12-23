@@ -4,7 +4,7 @@ description: "Os atalhos do LeapMux para macOS, Windows e Linux, as teclas que u
 type: docs
 weight: 2
 llms_full: false
-source_blob: 0917cef796f3d6d2e5d6997c627295eb400fa31f
+source_blob: 13437fa780b297a198219b80723246be3756f94d
 ---
 
 Esta página lista os atalhos de teclado do LeapMux e mostra como mudá-los. No LeapMux, um botão ou um item de menu também mostra o atalho atual.
@@ -194,11 +194,16 @@ Você não pode mudar estas teclas.
 | Onde está o cursor | Tecla | O que faz |
 | --- | --- | --- |
 | Qualquer texto | `⌘E` / `Ctrl+E` | Ativa ou desativa o formato de código em linha. |
-| Um item de lista, uma citação ou um bloco de código | `Tab`, `Shift+Tab` | Adiciona ou remove um nível de recuo. |
-| Um título | `Tab`, `Shift+Tab` | Diminui ou aumenta o título em um nível. |
-| Um parágrafo normal | `Tab` | Transforma o parágrafo em um título. |
-| Um parágrafo normal | `Shift+Tab` | Ativa ou desativa o modo Plan, quando o agente é compatível com ele. |
-| O início de uma citação | `Backspace` | Remove a citação e mantém o texto. |
+| A borda do código em linha | `←`, `→` | Move o cursor para dentro ou para fora do código. A posição do cursor mostra de que lado você digita. |
+| Qualquer texto | `Shift+Tab` | Ativa ou desativa o modo Plan, quando o agente é compatível com ele. |
+| O fim de um formato que você acabou de digitar, como texto em negrito ou um link | `Backspace`, ou `⌘Z` / `Ctrl+Z` | Recupera os caracteres que você digitou. |
+| Um item de lista, uma citação ou um bloco de código | `Tab` | Adiciona um nível de recuo. |
+| O início de um item de lista ou de uma citação | `Backspace` | Remove um nível de recuo. |
+| Um título | `Tab` | Diminui o título em um nível. |
+| O início de um título | `Backspace` | Aumenta o título em um nível. Um título de nível 1 se transforma em um parágrafo normal. |
+| Uma tabela | `Tab` | Vai para a próxima célula. Na última célula, adiciona uma linha. |
+| Um item de lista vazio | `Enter` | Move o item um nível para fora da lista. No meio de uma lista, isso divide a lista em duas. |
+| A primeira ou a última linha de um bloco de código ou de uma tabela | `↑`, `↓` | Move o cursor para o texto acima ou abaixo. Se não houver uma linha para texto ali, adiciona uma, que desaparece se você a deixar vazia. |
 | Um bloco de código vazio | `Backspace` | Transforma o bloco em um parágrafo normal. |
 
 ## Mudar um atalho {#change-a-shortcut}

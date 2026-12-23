@@ -4,7 +4,7 @@ description: "Los atajos de LeapMux para macOS, Windows y Linux, las teclas que 
 type: docs
 weight: 2
 llms_full: false
-source_blob: 0917cef796f3d6d2e5d6997c627295eb400fa31f
+source_blob: 13437fa780b297a198219b80723246be3756f94d
 ---
 
 Esta página enumera los atajos de teclado de LeapMux y explica cómo cambiarlos. Un botón o un elemento de menú de LeapMux también muestra su atajo actual.
@@ -194,11 +194,16 @@ No puede cambiar estas teclas.
 | Dónde está el cursor | Tecla | Qué hace |
 | --- | --- | --- |
 | Cualquier texto | `⌘E` / `Ctrl+E` | Activa o desactiva el formato de código en línea. |
-| Un elemento de lista, una cita o un bloque de código | `Tab`, `Shift+Tab` | Añade o quita un nivel de sangría. |
-| Un encabezado | `Tab`, `Shift+Tab` | Reduce o aumenta el tamaño del encabezado en un nivel. |
-| Un párrafo normal | `Tab` | Convierte el párrafo en un encabezado. |
-| Un párrafo normal | `Shift+Tab` | Activa o desactiva el modo Plan, cuando el agente lo admite. |
-| El principio de una cita | `Backspace` | Quita la cita y conserva el texto. |
+| El borde del código en línea | `←`, `→` | Mueve el cursor hacia dentro o hacia fuera del código. La posición del cursor indica en qué lado escribe usted. |
+| Cualquier texto | `Shift+Tab` | Activa o desactiva el modo Plan, cuando el agente lo admite. |
+| El final de un formato que acaba de escribir, como texto en negrita o un enlace | `Backspace`, o `⌘Z` / `Ctrl+Z` | Recupera los caracteres que usted escribió. |
+| Un elemento de lista, una cita o un bloque de código | `Tab` | Añade un nivel de sangría. |
+| El principio de un elemento de lista o de una cita | `Backspace` | Quita un nivel de sangría. |
+| Un encabezado | `Tab` | Reduce el tamaño del encabezado en un nivel. |
+| El principio de un encabezado | `Backspace` | Aumenta el tamaño del encabezado en un nivel. Un encabezado de nivel 1 se convierte en un párrafo normal. |
+| Una tabla | `Tab` | Pasa a la celda siguiente. En la última celda, añade una fila. |
+| Un elemento de lista vacío | `Enter` | Saca el elemento un nivel fuera de la lista. En medio de una lista, esto la divide en dos. |
+| La primera o la última línea de un bloque de código, o la primera o la última fila de una tabla | `↑`, `↓` | Mueve el cursor al texto de arriba o de abajo. Si allí no hay ninguna línea para texto, añade una, que desaparece si usted la deja vacía. |
 | Un bloque de código vacío | `Backspace` | Convierte el bloque en un párrafo normal. |
 
 ## Cambiar un atajo {#change-a-shortcut}

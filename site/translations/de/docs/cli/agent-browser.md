@@ -3,7 +3,7 @@ title: "Den Browser einem Agent überlassen"
 description: "Mit leapmux browser öffnet ein Agent oder ein Skript eine Seite, liest sie als Text, klickt, gibt Text ein, prüft das Ergebnis und bittet Sie um die Anmeldung."
 type: docs
 weight: 6
-source_blob: ab508db810f5268612c248e8c4f919a3fc11b66c
+source_blob: 1961c22a3c82732410178b87a2ab7b6f3a0aa159
 ---
 
 Mit `leapmux browser` öffnet, liest und bedient ein Agent oder ein Skript eine Webseite und prüft das Ergebnis. Die Seite erscheint in einem [Browser-Tab](/docs/workspace/browser/), den der Benutzer beobachten kann. Vor allem prüft ein Agent damit seine eigene Arbeit: Er ändert eine Seite, öffnet sie und sieht, ob sie funktioniert.
@@ -65,7 +65,7 @@ Führen Sie diese Befehle in einem Agent-Tab oder einem Terminal-Tab in LeapMux 
 
 Eine Ref ist gültig, bis ihre Seite oder ihr Frame zu einer anderen Adresse wechselt. Danach endet ein Befehl, der die alte Ref verwendet, mit Exit-Code `4`. Erstellen Sie dann einen neuen Snapshot.
 
-Statt einer Ref können Sie einen CSS-Selektor angeben, zum Beispiel `css=.save-bar`, oder einen Punkt im sichtbaren Bereich der Seite, zum Beispiel `120,340`.
+Ein Befehl, der ein Element bedient, zum Beispiel `click` oder `fill`, akzeptiert auch einen CSS-Selektor, zum Beispiel `css=.save-bar`, oder einen Punkt im sichtbaren Bereich der Seite, zum Beispiel `120,340`. Die Befehle `screenshot`, `get`, `is` und `snapshot --ref` akzeptieren nur eine Ref.
 
 ## Nur das Nötige lesen {#read-only-what-you-need}
 

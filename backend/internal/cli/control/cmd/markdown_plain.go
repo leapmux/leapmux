@@ -8,12 +8,15 @@ import (
 	"strings"
 
 	"github.com/rivo/uniseg"
+	cjkfriendly "github.com/tats-u/goldmark-cjk-friendly/v2"
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
 	extensionast "github.com/yuin/goldmark/extension/ast"
+	"github.com/yuin/goldmark/parser"
 	"github.com/yuin/goldmark/renderer/html"
 	"github.com/yuin/goldmark/text"
+	"github.com/yuin/goldmark/util"
 )
 
 // markdownMIMEType is the media type that the JSON form states for a field
@@ -21,8 +24,31 @@ import (
 const markdownMIMEType = "text/markdown"
 
 // markdownParser reads Markdown as the browser does: CommonMark, with the
-// tables and the strikethrough of GFM.
-var markdownParser = goldmark.New(goldmark.WithExtensions(extension.Table, extension.Strikethrough)).Parser()
+// tables of GFM and the strikethrough of doubleTildeParser. The cjkfriendly
+// parsers also close a format between a sign and a Chinese, Japanese, or
+// Korean letter, as in "**굵게(bold)**은". CommonMark expects a space there, and
+// these scripts write none. See remarkCjkFormats.ts for the browser.
+var markdownParser = goldmark.New(
+	goldmark.WithExtensions(extension.Table, cjkfriendly.CJKFriendlyEmphasis),
+	goldmark.WithParserOptions(parser.WithInlineParsers(
+		// The priority that extension.Strikethrough has.
+		util.Prioritized(doubleTildeParser{cjkfriendly.NewCJKFriendlyStrikethroughParser()}, 500),
+	)),
+).Parser()
+
+// doubleTildeParser strikes a text through only between "~~". GFM also lets a
+// single "~" do it, and the plain text then loses the character: "3~5, 10~15"
+// becomes "35, 1015", and "~/a:~/b" becomes "/a:/b".
+type doubleTildeParser struct {
+	parser.InlineParser
+}
+
+func (p doubleTildeParser) Parse(parent ast.Node, block text.Reader, pc parser.Context) ast.Node {
+	if line, _ := block.PeekLine(); !bytes.HasPrefix(line, []byte("~~")) {
+		return nil
+	}
+	return p.InlineParser.Parse(parent, block, pc)
+}
 
 // markdownPlainText renders Markdown as plain text for a terminal:
 //

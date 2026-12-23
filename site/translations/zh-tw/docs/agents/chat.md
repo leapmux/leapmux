@@ -3,7 +3,7 @@ title: "與代理程式聊天"
 description: "向程式開發代理程式傳送訊息與檔案、停止回合、檢視工具呼叫與差異、追蹤目標與子代理程式，以及變更模型或推理強度。"
 type: docs
 weight: 2
-source_blob: 53a9f39d194e3c5067791fe44b4529aee0b11dbf
+source_blob: 835f530f07a065c0965707201579176dea8e8bcb
 ---
 
 本頁說明如何向代理程式傳送訊息與檔案、如何停止代理程式、如何檢視其工作內容，以及如何變更其設定。
@@ -14,7 +14,7 @@ source_blob: 53a9f39d194e3c5067791fe44b4529aee0b11dbf
 
 composer 是聊天下方的訊息輸入框。輸入訊息，然後按 `⌘Enter` / `Ctrl+Enter`，或按一下 **Send**。代理程式隨即開始一個回合，也就是從您的訊息到代理程式最後一則回覆之間的工作。
 
-- composer 會在您輸入時套用 Markdown 格式，例如 `**bold**`、清單與程式碼區塊。按 `Enter` 會換行。
+- composer 會在您輸入時套用 Markdown 格式，例如 `**bold**`、清單與程式碼區塊。按 `Enter` 會換行。`cp ~/a ~/b` 或 `*.ts` 等命令與程式碼會維持您輸入時的原樣，代理程式收到的字元也完全相同。
 - 若要只按 `Enter` 就傳送訊息，請開啟 composer 的 **+** 選單，然後停用 **Send with ⌘⏎**（在 Windows 與 Linux 上為 **Send with Ctrl+⏎**）。[鍵盤快速鍵](/docs/preferences/keyboard-shortcuts/)列出 composer 的所有按鍵。
 - 以 `/` 開頭的訊息會執行代理程式的命令。有兩個命令適用於所有代理程式：`/clear` 會在同一個分頁中開始脈絡為空的新工作階段，`/compact` 則會要求代理程式摘要對話內容，以釋出脈絡空間。聊天會保留先前的訊息。
 
