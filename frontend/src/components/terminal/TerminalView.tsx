@@ -165,8 +165,7 @@ export function disposeTerminalInstance(id: string, opts?: { captureScreen?: boo
   instances.delete(id)
   screenApplied.delete(id)
   syncedPresenceEpoch.delete(id)
-  if (import.meta.env.LEAPMUX_TEST_HOOKS)
-    forgetTerminalInput(id)
+  forgetTerminalInput(id)
 }
 
 export function getTerminalInstance(id: string): TerminalInstance | undefined {
@@ -270,12 +269,11 @@ if (import.meta.hot) {
   })
 }
 
-if (import.meta.env.LEAPMUX_TEST_HOOKS) {
-  installTerminalTestHooks({
-    instance: id => instances.get(id),
-    activeId: () => lastActiveTerminalId,
-  })
-}
+// This does nothing in a release build (see terminalTestHooks.ts).
+installTerminalTestHooks({
+  instance: id => instances.get(id),
+  activeId: () => lastActiveTerminalId,
+})
 
 /**
  * Per-terminal container. The xterm Terminal is constructed once per id
@@ -444,8 +442,7 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
       // answer replayed output, and `onTerminalInput` drops those replies
       // before they reach it.
       const send = (data: Uint8Array) => {
-        if (import.meta.env.LEAPMUX_TEST_HOOKS)
-          recordTerminalInput(id, data)
+        recordTerminalInput(id, data)
         onInput(id, data)
       }
       const emit = (data: string) => send(utf8Encoder.encode(data))

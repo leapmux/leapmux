@@ -1,11 +1,11 @@
-import { readdirSync } from 'node:fs'
+import type { Rolldown } from 'vite'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { resolveConfig } from 'vite'
+import { build, resolveConfig } from 'vite'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const frontend = fileURLToPath(new URL('..', import.meta.url))
-const HOOKS_MODULE = 'terminalTestHooks'
+const HOOKS_CONSTANT = 'import.meta.env.LEAPMUX_TEST_HOOKS'
 
 async function testHooksConstant(): Promise<unknown> {
   const config = await resolveConfig({
@@ -13,7 +13,36 @@ async function testHooksConstant(): Promise<unknown> {
     configFile: join(frontend, 'vite.config.ts'),
     logLevel: 'silent',
   }, 'build')
-  return JSON.parse(String(config.define?.['import.meta.env.LEAPMUX_TEST_HOOKS']))
+  return JSON.parse(String(config.define?.[HOOKS_CONSTANT]))
+}
+
+/**
+ * The bundle of the module that holds the terminal hooks. Library mode keeps each export of
+ * the module, so the bundle holds the code that any caller of any export would get.
+ */
+async function bundleOfTerminalHooks(constant: boolean): Promise<string> {
+  const output = await build({
+    root: frontend,
+    configFile: false,
+    logLevel: 'silent',
+    define: {
+      [HOOKS_CONSTANT]: JSON.stringify(constant),
+    },
+    build: {
+      write: false,
+      minify: true,
+      lib: {
+        entry: join(frontend, 'src/components/terminal/terminalTestHooks.ts'),
+        formats: ['es'],
+      },
+      rolldownOptions: { external: /^~\// },
+    },
+  }) as Rolldown.RolldownOutput[]
+  return output.flatMap(({ output: files }) => files)
+    .map(file => (file.type === 'chunk'
+      ? file.code
+      : ''))
+    .join('\n')
 }
 
 describe('the test hooks', () => {
@@ -40,20 +69,24 @@ describe('the test hooks', () => {
       ci: '',
       hooks: false,
     },
-  ])('are $hooks in $name', async ({ compress, ci, hooks }) => {
+  ])('sets the constant to $hooks in $name', async ({ compress, ci, hooks }) => {
     vi.stubEnv('LEAPMUX_COMPRESS_ASSETS', compress)
     vi.stubEnv('CI', ci)
     expect(await testHooksConstant()).toBe(hooks)
   })
 
-  it('have a module that only the terminal view imports', () => {
-    // Another importer could use the module outside the constant, and a release
-    // build would then hold it.
-    const importers = import.meta.glob<string>('../src/**/*.{ts,tsx}', { query: '?raw', import: 'default', eager: true })
-    const files = Object.entries(importers)
-      .filter(([path, text]) => !path.includes('.test.') && text.includes(`/${HOOKS_MODULE}'`))
-      .map(([path]) => path)
-    expect(files).toEqual(['../src/components/terminal/TerminalView.tsx'])
-    expect(readdirSync(join(frontend, 'src/components/terminal'))).toContain(`${HOOKS_MODULE}.ts`)
+  it('leaves every hook out of a bundle without the constant', async () => {
+    const bundle = await bundleOfTerminalHooks(false)
+    expect(bundle).toContain('installTerminalTestHooks')
+    // Each hook is a property of `window` with a name that starts with two underscores.
+    expect(bundle).not.toContain('__')
+    // The log of the typed input. Every export uses it, so one that kept its code keeps it.
+    expect(bundle).not.toContain('new Map')
+  })
+
+  it('keeps the hooks in a bundle with the constant', async () => {
+    const bundle = await bundleOfTerminalHooks(true)
+    expect(bundle).toContain('__sendActiveTerminalInput')
+    expect(bundle).toContain('new Map')
   })
 })

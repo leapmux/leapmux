@@ -4,10 +4,11 @@ import { webglPool } from '~/lib/webglTerminalPool'
 // The E2E suite and the scripts that record the web site read a terminal through
 // these hooks, because the WebGL renderer leaves no text in the DOM.
 //
-// A release build leaves this module out. Vite replaces
+// A release build leaves the hooks out. Vite replaces
 // `import.meta.env.LEAPMUX_TEST_HOOKS` with a constant (see vite.config.ts), and
-// every use of this module is behind it. So a script in the page of a release
-// cannot read what the user typed in a terminal, and cannot type there.
+// each export of this module returns at once without it, so a caller needs no
+// condition of its own. A script in the page of a release therefore cannot read
+// what the user typed in a terminal, and cannot type there.
 
 const utf8Encoder = new TextEncoder()
 const utf8Decoder = new TextDecoder()
@@ -21,12 +22,16 @@ const inputLogs = new Map<string, string>()
 
 /** Record input that the gate of terminal `id` forwarded. */
 export function recordTerminalInput(id: string, data: Uint8Array): void {
+  if (!import.meta.env.LEAPMUX_TEST_HOOKS)
+    return
   const previous = inputLogs.get(id) ?? ''
   inputLogs.set(id, (previous + utf8Decoder.decode(data)).slice(-INPUT_LOG_LIMIT))
 }
 
 /** Forget the input of terminal `id`, whose instance ends. */
 export function forgetTerminalInput(id: string): void {
+  if (!import.meta.env.LEAPMUX_TEST_HOOKS)
+    return
   inputLogs.delete(id)
 }
 
@@ -51,6 +56,8 @@ function bufferText(instance: TerminalInstance | undefined): string {
 
 /** Install the hooks on `window`. */
 export function installTerminalTestHooks(terminals: TerminalTestAccess): void {
+  if (!import.meta.env.LEAPMUX_TEST_HOOKS)
+    return
   if (typeof window === 'undefined')
     return
   const hooks = window as unknown as Record<string, unknown>

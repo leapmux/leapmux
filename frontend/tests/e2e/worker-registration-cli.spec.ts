@@ -27,15 +27,10 @@ function exitOf(process: ChildProcess): Promise<Exit> {
 
 /** Wait until the registration command printed its code, and return the code and the link. */
 async function printedApproval(output: ReturnType<typeof createServerOutput>): Promise<{ code: string, link: URL }> {
-  const read = () => ({
-    link: /https?:\S+registerWorker=\S+/.exec(output.since(0))?.[0],
-    code: /Code: (\S+)/.exec(output.since(0))?.[1],
-  })
-  await expect(() => expect(read(), output.since(0)).toEqual({
-    link: expect.any(String),
-    code: expect.any(String),
-  })).toPass({ timeout: 30_000 })
-  const { link, code } = read()
+  // The space after the code makes sure that the whole code arrived.
+  const prompt = /(https?:\S+registerWorker=\S+)\s[\s\S]*?Code: (\S+)\s/
+  await expect.poll(() => output.since(0), 'the registration command prints a link and a code').toMatch(prompt)
+  const [, link, code] = prompt.exec(output.since(0))!
   return {
     link: new URL(link!),
     code: code!,
