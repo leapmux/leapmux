@@ -1108,6 +1108,41 @@ describe('lazy WebGL renderer', () => {
     instance.dispose()
   })
 
+  it('installs the cell background rule in each WebGL renderer that it attaches', async () => {
+    // jsdom has no WebGL, so a double stands in for the addon and its renderer.
+    const matched: unknown[] = []
+    vi.resetModules()
+    vi.doMock('@xterm/addon-webgl', () => ({
+      WebglAddon: class {
+        activate() {}
+        dispose() {}
+        onContextLoss() {}
+      },
+    }))
+    vi.doMock('./terminalCellBackground', () => ({
+      matchWebglCellBackground: (addon: unknown) => matched.push(addon),
+    }))
+    try {
+      const storage = await import('./browserStorage')
+      storage.setStorageAccountForTests(TEST_USER_ID)
+      storage.localStorageSet(KEY_BROWSER_PREFS, { terminalRenderer: 'webgl' })
+      const fresh = await import('./terminal')
+      const instance = fresh.createTerminalInstance()
+      expect(fresh.attachWebgl(instance, () => {})).toBe(true)
+      expect(matched).toEqual([instance.webglAddon])
+      fresh.detachWebgl(instance)
+      expect(fresh.attachWebgl(instance, () => {})).toBe(true)
+      expect(matched).toHaveLength(2)
+      expect(matched[1]).toBe(instance.webglAddon)
+      instance.dispose()
+    }
+    finally {
+      vi.doUnmock('@xterm/addon-webgl')
+      vi.doUnmock('./terminalCellBackground')
+      vi.resetModules()
+    }
+  })
+
   it('keeps font readiness on a size-only change and reloads a new family', () => {
     const load = vi.fn(() => Promise.resolve([]))
     stubDocumentFonts({ load })

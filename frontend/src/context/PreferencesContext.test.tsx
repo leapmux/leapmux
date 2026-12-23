@@ -430,6 +430,19 @@ describe('PreferencesContext — revealAfterDownload (default-on)', () => {
     expect('terminalSeeThrough' in loadBrowserPrefs()).toBe(false)
   })
 
+  it('turns see-through terminals off for the account, and lets a device turn them on', async () => {
+    listUserSettings.mockResolvedValue({
+      descriptors: [],
+      values: [
+        settingValue('terminal_see_through', 'false', true),
+      ],
+    })
+    const ctx = captureContext()
+    await waitFor(() => expect(ctx.get().terminalSeeThrough()).toBe(false))
+    ctx.get().dual.terminalSeeThrough.setBrowser(true)
+    expect(ctx.get().terminalSeeThrough()).toBe(true)
+  })
+
   it('hydrates a stored `false` override for showComposerStatusBar from storage', () => {
     localStorageSet(KEY_BROWSER_PREFS, { showComposerStatusBar: false })
     const ctx = captureContext()

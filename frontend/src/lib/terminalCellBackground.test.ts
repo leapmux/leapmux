@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import type { WebglAddon } from '@xterm/addon-webgl'
+import type { ITheme, Terminal } from '@xterm/xterm'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest'
@@ -22,9 +23,16 @@ afterEach(() => {
 const channelsOf = (hex: string) => hex.slice(1).match(/../g)!.map(channel => Number.parseInt(channel, 16))
 
 describe('matchDomCellBackground', () => {
-  /** Write `text`, and return the computed background of the cell run that shows `label`. */
-  async function backgroundOf(theme: ReturnType<typeof terminalThemeFor>, sgr: string) {
-    const instance = createTerminalInstance({ theme })
+  const opaqueBackground = terminalThemeFor('default', 'dark').background
+  const theme = terminalThemeFor('default', 'dark', undefined, true)
+  const [red, green, blue] = channelsOf(opaqueBackground) as [number, number, number]
+  const ownColor = `48;2;${red};${green};${blue}`
+  const seeThrough = `rgba(${red}, ${green}, ${blue}, 0)`
+  const solid = `rgb(${red}, ${green}, ${blue})`
+
+  /** Open a terminal in the DOM renderer, and read the computed background of the cells that show `CELL`. */
+  function openedTerminal(initialTheme: ITheme) {
+    const instance = createTerminalInstance({ theme: initialTheme })
     const container = document.createElement('div')
     document.body.appendChild(container)
     onTestFinished(() => {
@@ -33,28 +41,35 @@ describe('matchDomCellBackground', () => {
     })
     instance.terminal.open(container)
     matchDomCellBackground(instance.terminal)
-    await new Promise<void>(resolve => instance.terminal.write(`\x1B[${sgr}mCELL\x1B[0m`, resolve))
-    // jsdom lays nothing out, so xterm schedules no frame. Render the row as
-    // its frame does.
-    ;(instance.terminal as any)._core._renderService._renderer.value.renderRows(0, 0)
-    const cell = [
-      ...container.querySelectorAll('.xterm-rows span'),
-    ].find(span => span.textContent === 'CELL')
-    if (!cell)
-      throw new Error('The row shows no cell.')
-    return getComputedStyle(cell).backgroundColor
+    return {
+      terminal: instance.terminal,
+      write: (data: string) => new Promise<void>(resolve => instance.terminal.write(data, resolve)),
+      cellBackground: () => {
+        // jsdom lays nothing out, so xterm schedules no frame. Render the row
+        // as its frame does.
+        ;(instance.terminal as any)._core._renderService._renderer.value.renderRows(0, 0)
+        const cell = [
+          ...container.querySelectorAll('.xterm-rows span'),
+        ].find(span => span.textContent === 'CELL')
+        if (!cell)
+          throw new Error('The row shows no cell.')
+        return getComputedStyle(cell).backgroundColor
+      },
+    }
   }
 
-  const theme = terminalThemeFor('default', 'dark', undefined, true)
-  const [red, green, blue] = channelsOf(terminalThemeFor('default', 'dark').background) as [number, number, number]
+  async function backgroundOf(initialTheme: ITheme, sgr: string) {
+    const { write, cellBackground } = openedTerminal(initialTheme)
+    await write(`\x1B[${sgr}mCELL\x1B[0m`)
+    return cellBackground()
+  }
 
   it('leaves a cell in the terminal\'s own 24-bit color as see-through as the background', async () => {
-    expect(await backgroundOf(theme, `48;2;${red};${green};${blue}`)).toBe(`rgba(${red}, ${green}, ${blue}, 0)`)
+    expect(await backgroundOf(theme, ownColor)).toBe(seeThrough)
   })
 
   it('leaves a cell in a palette color that equals the background see-through', async () => {
-    const matching = { ...theme, blue: terminalThemeFor('default', 'dark').background }
-    expect(await backgroundOf(matching, '44')).toBe(`rgba(${red}, ${green}, ${blue}, 0)`)
+    expect(await backgroundOf({ ...theme, blue: opaqueBackground }, '44')).toBe(seeThrough)
   })
 
   it.each([
@@ -65,7 +80,35 @@ describe('matchDomCellBackground', () => {
   })
 
   it('keeps the cell opaque on an opaque background', async () => {
-    expect(await backgroundOf(terminalThemeFor('default', 'dark'), `48;2;${red};${green};${blue}`)).toBe(`rgb(${red}, ${green}, ${blue})`)
+    expect(await backgroundOf(terminalThemeFor('default', 'dark'), ownColor)).toBe(solid)
+  })
+
+  it.each([
+    ['24-bit', ownColor],
+    ['palette', '44'],
+  ])('paints a %s cell in the old background color solid after a theme change', async (_name, sgr) => {
+    const { terminal, write, cellBackground } = openedTerminal({ ...theme, blue: opaqueBackground })
+    await write(`\x1B[${sgr}mCELL\x1B[0m`)
+    expect(cellBackground()).toBe(seeThrough)
+
+    terminal.options.theme = {
+      ...terminalThemeFor('default', 'light', undefined, true),
+      blue: opaqueBackground,
+    }
+    expect(cellBackground()).toBe(solid)
+  })
+
+  it('compares with the background that a program set', async () => {
+    const { write, cellBackground } = openedTerminal(theme)
+    await write(`\x1B[${ownColor}mCELL\x1B[0m\x1B]11;#123456\x1B\\`)
+    expect(cellBackground()).toBe(solid)
+    // OSC 111 restores the background of the theme.
+    await write('\x1B]111\x1B\\')
+    expect(cellBackground()).toBe(seeThrough)
+  })
+
+  it('changes nothing when the renderer has another shape', () => {
+    expect(() => matchDomCellBackground({} as Terminal)).not.toThrow()
   })
 })
 

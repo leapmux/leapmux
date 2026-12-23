@@ -50,6 +50,12 @@ vi.mock('~/lib/terminal', async () => {
   }
 })
 
+const mockMatchDomCellBackground = vi.fn()
+vi.mock('~/lib/terminalCellBackground', async importOriginal => ({
+  ...await importOriginal<typeof import('~/lib/terminalCellBackground')>(),
+  matchDomCellBackground: (terminal: unknown) => mockMatchDomCellBackground(terminal),
+}))
+
 const {
   TerminalView,
   addTerminalInstanceReadyListener,
@@ -1317,6 +1323,23 @@ describe('TerminalView IME wiring', () => {
       throw new Error('no custom key handler was attached')
     return handler
   }
+
+  it('installs the cell background rule once, after it opens the terminal', async () => {
+    mockMatchDomCellBackground.mockClear()
+    const instance = makeMockTerminalInstance()
+    let openedBefore = false
+    mockMatchDomCellBackground.mockImplementation(() => {
+      openedBefore = instance.terminal.element !== undefined
+    })
+    await mount('term-cell-background', vi.fn(), instance)
+    expect(mockMatchDomCellBackground.mock.calls).toEqual([
+      [instance.terminal],
+    ])
+    // xterm builds the renderer that takes the rule inside `open()`.
+    expect(openedBefore).toBe(true)
+
+    disposeTerminalInstance('term-cell-background')
+  })
 
   it('attaches the key handler and the IME layer on every platform', async () => {
     // jsdom is not macOS. Before the IME work this handler was attached only on

@@ -1277,6 +1277,55 @@ describe('TileRenderer see-through terminals', () => {
     expect(pageIsOpen()).toBe(true)
   })
 
+  it('closes the page while a draft covers the terminal', () => {
+    seeThrough.window = true
+    const s = createSetup()
+    const tileId = s.layoutStore.focusedTileId()!
+    const drafts = createDraftTabStore()
+    s.layoutStore.drafts = drafts
+    s.addTerminal('t1', tileId)
+    renderRenderer(s, tileId, {
+      launcher: fakeLauncher(drafts),
+    })
+    expect(pageIsOpen()).toBe(true)
+
+    drafts.openDraft({ workspaceId: s.workspaceId, tileId })
+    expect(contentIsTransparent(tileId)).toBe(false)
+    expect(pageIsOpen()).toBe(false)
+
+    drafts.selectReal(tileId)
+    expect(contentIsTransparent(tileId)).toBe(true)
+    expect(pageIsOpen()).toBe(true)
+  })
+
+  it('keeps the page open until the last of two terminal tiles shows something else', () => {
+    seeThrough.window = true
+    const s = createSetup()
+    const right = s.layoutStore.splitTile(s.layoutStore.focusedTileId(), 'horizontal')!
+    const left = s.layoutStore.owner().findHeirTile(right)!
+    s.addAgent('a1', left)
+    s.addTerminal('t1', left)
+    s.addAgent('a2', right)
+    s.addTerminal('t2', right)
+    renderRenderer(s, left, {
+      extraTileIds: [right],
+    })
+    expect([
+      contentIsTransparent(left),
+      contentIsTransparent(right),
+    ]).toEqual([true, true])
+
+    s.selection.setActiveById(TabType.AGENT, 'a1')
+    expect([
+      contentIsTransparent(left),
+      contentIsTransparent(right),
+    ]).toEqual([false, true])
+    expect(pageIsOpen()).toBe(true)
+
+    s.selection.setActiveById(TabType.AGENT, 'a2')
+    expect(pageIsOpen()).toBe(false)
+  })
+
   it('keeps the tile opaque when the window cannot show what is behind it', () => {
     const s = createSetup()
     const tileId = s.layoutStore.focusedTileId()!

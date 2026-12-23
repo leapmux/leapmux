@@ -407,3 +407,9 @@ func TestDesktopBoolKeysDefaultOff(t *testing.T) {
 	assert.Equal(t, false, KeyTrayEnabled.Default())
 	assert.Equal(t, false, KeyStartOnLogin.Default())
 }
+
+// TestTerminalSeeThroughDefaultsOn pins a product decision as well: the effect
+// is on until the user turns it off, on every operating system.
+func TestTerminalSeeThroughDefaultsOn(t *testing.T) {
+	assert.Equal(t, true, KeyTerminalSeeThrough.Default())
+}
