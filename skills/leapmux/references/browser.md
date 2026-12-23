@@ -36,7 +36,6 @@ To crop the image to one element, give its ref. `--full-page` and `--viewports` 
 
 - **Containers:** A container, such as a form or a dialog, has a ref only when it has a role and a label. In a page that you write, use `<section aria-label="Login form">`. `leapmux browser find "Login form" --role region -q` then prints its ref.
 - **Margin:** The image ends at the edge of the element. For a margin, choose a container with padding around the part that you want to show.
-- **Scrollbar:** When the page has a vertical scrollbar, the crop can be some pixels off. Set a viewport that is taller than the page.
 
 ### Choose the size
 

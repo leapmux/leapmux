@@ -18,7 +18,7 @@ leapmux artifact publish --kind binary --input - --file-name results.zip \
 | Source | What it must hold |
 |---|---|
 | Every kind | At most 10 MiB (10,485,760 bytes) |
-| Markdown | UTF-8 text. The first heading becomes the title. |
+| Markdown | UTF-8 text. A `# ` heading at the start becomes the title. |
 | SVG | Well-formed UTF-8 XML with one root element, `<svg xmlns="http://www.w3.org/2000/svg">` |
 | PDF | A `%PDF-` header in the first 1,024 bytes |
 | CSV and TSV | A header row, and the same number of fields in each row. At most 2,000 data rows, 128 columns, and 20,000 cells. |

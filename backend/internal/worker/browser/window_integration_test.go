@@ -165,3 +165,10 @@ func TestWindowPresentsTheFirstStaticFrame(t *testing.T) {
 		}
 	}
 }
+
+func TestScreenshotOfAWindowedPageWithAScrollbarIsNotShifted(t *testing.T) {
+	if os.Getenv(windowTestVariable) != "1" || runtime.GOOS != "darwin" {
+		t.Skip("a minimized Chromium window on macOS requires the window test option")
+	}
+	requireScreenshotsFitTheScrollbar(t, newHarness(t, func(cfg *ManagerConfig) { cfg.Window = true }))
+}

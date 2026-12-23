@@ -10,6 +10,7 @@ import (
 	// The decoders read a screenshot's size.
 	_ "image/jpeg"
 	_ "image/png"
+	"log/slog"
 	"math"
 
 	"github.com/chromedp/cdproto/emulation"
@@ -69,8 +70,8 @@ type captureClipOptions struct {
 	pauseMode        screencastPauseMode
 	fullPage         bool
 	// withinViewport omits CaptureBeyondViewport so Chromium keeps the current
-	// scrollbars and position:fixed layout intact when cropping an already
-	// visible element (e.g. element picker preview crops).
+	// scrollbars and position:fixed layout intact when the clip lies inside the
+	// visible viewport.
 	withinViewport bool
 }
 
@@ -242,9 +243,38 @@ func (s *Session) screenshotWithOptions(ctx context.Context, pageID string, q *l
 		return nil, target, err
 	}
 	target = s.targetInfo(p)
-	clip, err := p.screenshotClip(ctx, q, actor)
+	var e *element
+	if ref := q.GetRef(); ref != "" {
+		if e, err = p.resolveRef(ctx, ref); err != nil {
+			return nil, target, err
+		}
+		defer e.release(ctx)
+	}
+	clip, withinViewport, err := p.screenshotClip(ctx, q, e, actor)
 	if err != nil {
 		return nil, target, err
+	}
+	if !withinViewport {
+		// CaptureBeyondViewport hides the scrollbars, which lays the page out
+		// again. Hide them before the clip is measured, so that the clip and
+		// the image have the same layout. The paused screencast keeps the
+		// change from the viewers, and its lock keeps two captures apart.
+		if pauseMode == capturePauseScreencast {
+			resume, pauseErr := p.pauseScreencastForCrop(ctx)
+			if pauseErr != nil {
+				return nil, target, fmt.Errorf("capture the screenshot: %w", pauseErr)
+			}
+			defer resume()
+			pauseMode = captureScreencastAlreadyPaused
+		}
+		showScrollbars, hideErr := p.hideScrollbars(ctx)
+		if hideErr != nil {
+			return nil, target, fmt.Errorf("hide the scrollbars: %w", hideErr)
+		}
+		defer showScrollbars()
+		if clip, _, err = p.measureClip(ctx, q, e); err != nil {
+			return nil, target, err
+		}
 	}
 	data, config, err := p.captureClip(ctx, captureClipOptions{
 		clip:             clip,
@@ -259,6 +289,7 @@ func (s *Session) screenshotWithOptions(ctx context.Context, pageID string, q *l
 		decodeDimensions: true,
 		pauseMode:        pauseMode,
 		fullPage:         q.GetFullPage(),
+		withinViewport:   withinViewport,
 	})
 	if err != nil {
 		var actionErr *ActionError
@@ -417,7 +448,7 @@ func (s *Session) CaptureViewportMatrixImages(
 // captureWindowFrame captures the same visible region the user sees, limited
 // to the requested screencast dimensions.
 func (p *Page) captureWindowFrame(ctx context.Context, maxWidth, maxHeight int64) (*leapmuxv1.BrowserFrame, error) {
-	clip, err := p.screenshotClip(ctx, &leapmuxv1.BrowserScreenshotQuery{}, Actor{User: true})
+	clip, withinViewport, err := p.measureClip(ctx, &leapmuxv1.BrowserScreenshotQuery{}, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -433,6 +464,7 @@ func (p *Page) captureWindowFrame(ctx context.Context, maxWidth, maxHeight int64
 		maxAttempts:      1,
 		decodeDimensions: true,
 		pauseMode:        captureDuringScreencast,
+		withinViewport:   withinViewport,
 	})
 	if err != nil {
 		if errors.Is(err, errCaptureScaleExhausted) {
@@ -446,82 +478,107 @@ func (p *Page) captureWindowFrame(ctx context.Context, maxWidth, maxHeight int64
 	}, nil
 }
 
-// screenshotClip is the region of a screenshot in document coordinates.
-func (p *Page) screenshotClip(ctx context.Context, q *leapmuxv1.BrowserScreenshotQuery, actor Actor) (*cdppage.Viewport, error) {
+// hideScrollbars hides the scrollbars of the page until the returned function
+// runs. The caller must defer that function, and must hold castMu
+// (pauseScreencastForCrop) until it returns.
+func (p *Page) hideScrollbars(ctx context.Context) (show func(), err error) {
+	show = func() {
+		showCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), pageCallTimeout)
+		defer cancel()
+		err := setScrollbarsHidden(showCtx, p.call, false)
+		if errors.Is(err, errDialogOpen) {
+			// Chromium runs the commands when the dialog closes.
+			go func() { _ = setScrollbarsHidden(p.ctx, p.callDirect, false) }()
+		} else if err != nil {
+			slog.Debug("browser: show the scrollbars again", "page_id", p.id, "error", err)
+		}
+	}
+	if err := setScrollbarsHidden(ctx, p.call, true); err != nil {
+		// Chromium can run a command whose answer the caller did not wait for.
+		show()
+		return nil, err
+	}
+	return show, nil
+}
+
+// setScrollbarsHidden hides or shows the scrollbars through call, and lays the
+// page out again. Emulation.setScrollbarsHidden alone changes no layout:
+// Chromium applies it with the next capture beyond the viewport.
+func setScrollbarsHidden(ctx context.Context, call func(ctx context.Context, method string, params, result any) error, hidden bool) error {
+	if err := call(ctx, emulation.CommandSetScrollbarsHidden, &emulation.SetScrollbarsHiddenParams{Hidden: hidden}, nil); err != nil {
+		return err
+	}
+	return call(ctx, cdppage.CommandCaptureScreenshot, &cdppage.CaptureScreenshotParams{
+		Format:                cdppage.CaptureScreenshotFormatJpeg,
+		Quality:               ptrconv.Ptr(int64(1)),
+		Clip:                  &cdppage.Viewport{Width: 1, Height: 1, Scale: 1},
+		CaptureBeyondViewport: ptrconv.Ptr(true),
+	}, nil)
+}
+
+// measureClip is the region of a screenshot in document coordinates, in the
+// present layout of the page: the element e, the full page, or the viewport.
+// withinViewport reports whether the whole region lies inside the visible viewport.
+func (p *Page) measureClip(ctx context.Context, q *leapmuxv1.BrowserScreenshotQuery, e *element) (clip *cdppage.Viewport, withinViewport bool, err error) {
 	var metrics cdppage.GetLayoutMetricsResult
 	if err := p.call(ctx, cdppage.CommandGetLayoutMetrics, nil, &metrics); err != nil {
-		return nil, fmt.Errorf("read the page's size: %w", err)
+		return nil, false, fmt.Errorf("read the page's size: %w", err)
 	}
 	visual := metrics.CSSVisualViewport
 	if visual == nil {
-		return nil, fmt.Errorf("the page reports no viewport")
+		return nil, false, fmt.Errorf("the page reports no viewport")
 	}
 	switch {
 	case q.GetFullPage():
 		size := metrics.CSSContentSize
 		if size == nil || size.Width < 1 || size.Height < 1 {
-			return nil, &ActionError{Message: "the page has no content to capture"}
+			return nil, false, &ActionError{Message: "the page has no content to capture"}
 		}
-		return &cdppage.Viewport{Width: size.Width, Height: size.Height, Scale: 1}, nil
-	case q.GetRef() != "":
-		e, err := p.resolveRef(ctx, q.GetRef())
+		return &cdppage.Viewport{Width: size.Width, Height: size.Height, Scale: 1}, size.Width <= visual.ClientWidth && size.Height <= visual.ClientHeight, nil
+	case e != nil:
+		box, err := e.box(ctx)
+		if cdpErrorIs(err, "Could not compute content quads.") {
+			return nil, false, &ActionError{Message: "the element is not rendered: it has no layout box"}
+		}
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
-		defer e.release(ctx)
-		if !actor.User {
-			box, err := e.box(ctx)
-			if cdpErrorIs(err, "Could not compute content quads.") {
-				return nil, &ActionError{Message: "the element is not rendered: it has no layout box"}
-			}
-			if err != nil {
-				return nil, err
-			}
-			if box == nil {
-				return nil, &ActionError{Message: "the element has no size to capture"}
-			}
-			if box.GetX() >= 0 && box.GetY() >= 0 && box.GetX()+box.GetWidth() <= visual.ClientWidth && box.GetY()+box.GetHeight() <= visual.ClientHeight {
-				return &cdppage.Viewport{X: box.GetX() + visual.PageX, Y: box.GetY() + visual.PageY, Width: box.GetWidth(), Height: box.GetHeight(), Scale: 1}, nil
-			}
+		if box == nil {
+			return nil, false, &ActionError{Message: "the element has no size to capture"}
 		}
-		var clip *cdppage.Viewport
-		err = p.s.withActionLock(ctx, actor, actor.User, func(actx context.Context) error {
-			if err := e.scrollIntoView(actx); err != nil {
-				return err
-			}
-			// The page may have scrolled: read the viewport's offset again.
-			var postMetrics cdppage.GetLayoutMetricsResult
-			if err := p.call(actx, cdppage.CommandGetLayoutMetrics, nil, &postMetrics); err != nil {
-				return fmt.Errorf("read the page's size: %w", err)
-			}
-			if postMetrics.CSSVisualViewport == nil {
-				return fmt.Errorf("the page reports no viewport")
-			}
-			visual = postMetrics.CSSVisualViewport
-			box, err := e.box(actx)
-			if cdpErrorIs(err, "Could not compute content quads.") {
-				return &ActionError{Message: "the element is not rendered: it has no layout box"}
-			}
-			if err != nil {
-				return err
-			}
-			if box == nil {
-				return &ActionError{Message: "the element has no size to capture"}
-			}
-			clip = &cdppage.Viewport{X: box.GetX() + visual.PageX, Y: box.GetY() + visual.PageY, Width: box.GetWidth(), Height: box.GetHeight(), Scale: 1}
-			return nil
-		})
-		if err != nil {
-			if !actor.User {
-				var refused *RefusedError
-				if errors.As(err, &refused) && refused.Message == msgUserControls {
-					return nil, &RefusedError{Message: "cannot scroll the page to capture an element while the user controls the browser"}
-				}
-			}
-			return nil, err
-		}
-		return clip, nil
+		withinViewport = box.GetX() >= 0 && box.GetY() >= 0 && box.GetX()+box.GetWidth() <= visual.ClientWidth && box.GetY()+box.GetHeight() <= visual.ClientHeight
+		return &cdppage.Viewport{X: box.GetX() + visual.PageX, Y: box.GetY() + visual.PageY, Width: box.GetWidth(), Height: box.GetHeight(), Scale: 1}, withinViewport, nil
 	default:
-		return &cdppage.Viewport{X: visual.PageX, Y: visual.PageY, Width: visual.ClientWidth, Height: visual.ClientHeight, Scale: 1}, nil
+		return &cdppage.Viewport{X: visual.PageX, Y: visual.PageY, Width: visual.ClientWidth, Height: visual.ClientHeight, Scale: 1}, true, nil
 	}
+}
+
+// screenshotClip is measureClip after it scrolled the element e into view. An
+// agent's screenshot of an element that lies inside the viewport does not
+// scroll, so it also works while the user controls the browser.
+func (p *Page) screenshotClip(ctx context.Context, q *leapmuxv1.BrowserScreenshotQuery, e *element, actor Actor) (clip *cdppage.Viewport, withinViewport bool, err error) {
+	if e == nil || !actor.User {
+		clip, withinViewport, err = p.measureClip(ctx, q, e)
+		if err != nil || withinViewport || e == nil {
+			return clip, withinViewport, err
+		}
+	}
+	err = p.s.withActionLock(ctx, actor, actor.User, func(actx context.Context) (err error) {
+		if err := e.scrollIntoView(actx); err != nil {
+			return err
+		}
+		// The page may have scrolled: read the box and the viewport's offset again.
+		clip, withinViewport, err = p.measureClip(actx, q, e)
+		return err
+	})
+	if err != nil {
+		if !actor.User {
+			var refused *RefusedError
+			if errors.As(err, &refused) && refused.Message == msgUserControls {
+				return nil, false, &RefusedError{Message: "cannot scroll the page to capture an element while the user controls the browser"}
+			}
+		}
+		return nil, false, err
+	}
+	return clip, withinViewport, nil
 }

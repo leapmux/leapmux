@@ -3,7 +3,7 @@ title: "让智能体使用浏览器"
 description: "使用 leapmux browser 命令，让智能体或脚本打开页面、以文本形式读取内容、点击、输入、确认结果，并在需要时请您登录。"
 type: docs
 weight: 6
-source_blob: ab508db810f5268612c248e8c4f919a3fc11b66c
+source_blob: 1961c22a3c82732410178b87a2ab7b6f3a0aa159
 ---
 
 借助 `leapmux browser`，智能体或脚本可以打开网页、读取内容、进行操作并确认结果。页面显示在[浏览器标签页](/docs/workspace/browser/)中，用户可以观看操作过程。它的主要用途是让智能体检查自己的工作成果：智能体修改页面，打开页面，然后确认页面是否正常工作。
@@ -65,7 +65,7 @@ Start the dev server and open the settings page in a LeapMux browser tab. Change
 
 在所属页面或框架转到其他地址之前，ref 一直有效。此后，使用旧 ref 的命令会以退出码 `4` 退出。这时需要重新获取快照。
 
-除了 ref，还可以指定 CSS 选择器（例如 `css=.save-bar`），或可见页面中的一个坐标点（例如 `120,340`）。
+对元素执行操作的命令（例如 `click` 或 `fill`）还接受 CSS 选择器（例如 `css=.save-bar`），或可见页面中的一个坐标点（例如 `120,340`）。`screenshot`、`get`、`is` 和 `snapshot --ref` 命令只接受 ref。
 
 ## 只读取需要的内容 {#read-only-what-you-need}
 

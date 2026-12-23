@@ -54,7 +54,7 @@ leapmux artifact publish docs/plan.md --summary 'Rollout in three phases' --json
 leapmux artifact publish "$LEAPMUX_DIR/tmp/login.png" --title 'Login screen' --json
 ```
 
-- **Title:** the first heading of a Markdown document is its title. Pass `--title` for an HTML page, an image, a PDF, or another file, or the card shows the file name.
+- **Title:** a Markdown document that starts with a `# ` heading has it as its title. Pass `--title` for every other document, such as an HTML page, an image, or a PDF, or the card shows the file name.
 - **Kind:** the extension of the file decides. Pass `--kind` when it does not, and always with `--input -`, which reads from a pipe.
 - **Scratch files:** write a source that the user does not need in the workspace under `$LEAPMUX_DIR/tmp/`, after `mkdir -p "${LEAPMUX_DIR:?}/tmp"`.
 - **Links:** link files and lines as in a reply, such as `[src/auth.ts:42](src/auth.ts#L42)`. A relative path starts at your working directory.
@@ -70,7 +70,7 @@ leapmux artifact revise "$ARTIFACT_ID" "$LEAPMUX_DIR/tmp/login-after.png" \
   --title 'Login screen' --summary 'After the spacing fix' --json
 ```
 
-- `revise` keeps the kind, but not the title and the summary. Pass `--title` again, except for a Markdown document.
+- `revise` keeps the kind, but not the title and the summary. Pass `--title` again when the document does not supply it.
 - `leapmux browser screenshot --revise "$ARTIFACT_ID" --json` captures the page again as the next version.
 - You can add a version only to an artifact that you published. For the artifact of another agent or terminal, the command creates a new artifact. Use the `artifactId` of the new receipt from then on.
 - Without `--base-revision`, the command appends to the newest version. Pass `--base-revision <revisionId>` when it must fail after somebody else published a version. You do not need the `--source-*` flags, because the command finds the artifact in the library.
