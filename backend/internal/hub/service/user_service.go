@@ -249,7 +249,7 @@ func (s *UserService) RequestEmailChange(ctx context.Context, req *leapmuxv1.Req
 			if err := CheckEmailAvailable(ctx, tx, newEmail, user.ID); err != nil {
 				return AvailabilityConnectError(err)
 			}
-			if err := SetEmailAndClearCompeting(ctx, tx, user.ID, newEmail, false); err != nil {
+			if err := tx.Users().UpdateEmail(ctx, store.UpdateUserEmailParams{ID: user.ID, Email: newEmail}); err != nil {
 				return userConflictError(err, "", newEmail)
 			}
 			return nil

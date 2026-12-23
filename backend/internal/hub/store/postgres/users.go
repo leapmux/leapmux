@@ -421,7 +421,7 @@ func (s *userStore) UpdatePassword(ctx context.Context, p store.UpdateUserPasswo
 // a user_info cache-invalidation event iff a cached field (email/email_verified)
 // actually changed. Stays on the soft path even when email_verified drops
 // true→false: this is also the self-service email-change path
-// (RequestEmailChange → SetEmailAndClearCompeting), and fencing would log the
+// (RequestEmailChange), and fencing would log the
 // user out for changing their own address. The pure un-verify
 // (UpdateEmailVerified false) is the canonical gate flip and does fence. A
 // missing id is a no-op with no event.
@@ -533,13 +533,6 @@ func (s *userStore) PromotePendingEmail(ctx context.Context, id string) error {
 
 func (s *userStore) ClearPendingEmail(ctx context.Context, id string) error {
 	return mapErr(s.conn.q.ClearPendingEmail(ctx, id))
-}
-
-func (s *userStore) ClearCompetingPendingEmails(ctx context.Context, p store.ClearCompetingPendingEmailsParams) error {
-	return mapErr(s.conn.q.ClearCompetingPendingEmails(ctx, gendb.ClearCompetingPendingEmailsParams{
-		PendingEmail: store.NormalizeEmail(p.PendingEmail),
-		ID:           p.ExcludeID,
-	}))
 }
 
 func (s *userStore) LockInitialSetup(ctx context.Context) (bool, error) {

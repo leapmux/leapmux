@@ -98,9 +98,8 @@ func (p createUserTxParams) clock() time.Time {
 //
 // Every atomic account-row invariant belongs HERE, not in one caller. A rule
 // that a caller applies is a rule the next flavor omits: the admin
-// pending-email promotion and the competing-pending-email clear both lived
-// in CreateUser, and the OAuth and passkey sign-ups that call this routine
-// directly went past both.
+// pending-email promotion lived in CreateUser, and the OAuth and passkey
+// sign-ups that call this routine directly went past it.
 func createUserInTx(ctx context.Context, st store.Store, opt createUserTxParams) (*store.User, string, error) {
 	// An admin never waits behind a pending verification row: the address
 	// moves to the email column instead, which is what /setup already does
@@ -180,10 +179,6 @@ func createUserInTx(ctx context.Context, st store.Store, opt createUserTxParams)
 				return fmt.Errorf("set pending email: %w", err)
 			}
 		}
-		// The account claimed this address, so no other user may keep it as
-		// a pending verification target. Inside the transaction, so the
-		// claim and the clear commit together.
-		ClearCompetingPendingEmails(ctx, tx, opt.email, userID)
 		u, err := tx.Users().GetByID(ctx, userID)
 		if err != nil {
 			return err
@@ -206,8 +201,8 @@ func createUserInTx(ctx context.Context, st store.Store, opt createUserTxParams)
 // missing for pre-existing users (idempotently under
 // idx_workspace_sections_user_default_type), staying a pure read once present.
 func CreateUser(ctx context.Context, st store.Store, p CreateUserParams) (*store.User, error) {
-	// The admin pending-email promotion and the competing-pending-email
-	// clear both live in createUserInTx, so every sign-up flavor gets them.
+	// The admin pending-email promotion lives in createUserInTx, so every sign-up
+	// flavor gets it.
 	user, _, err := createUserInTx(ctx, st, createUserTxParams{
 		username:              p.Username,
 		displayName:           p.DisplayName,
@@ -223,21 +218,6 @@ func CreateUser(ctx context.Context, st store.Store, p CreateUserParams) (*store
 	return user, nil
 }
 
-// SetEmailAndClearCompeting updates a user's email and clears competing
-// pending_email entries from other users. Use this instead of calling
-// UpdateUserEmail + ClearCompetingPendingEmails separately.
-func SetEmailAndClearCompeting(ctx context.Context, st store.Store, userID, email string, verified bool) error {
-	if err := st.Users().UpdateEmail(ctx, store.UpdateUserEmailParams{
-		ID:            userID,
-		Email:         email,
-		EmailVerified: verified,
-	}); err != nil {
-		return err
-	}
-	ClearCompetingPendingEmails(ctx, st, email, userID)
-	return nil
-}
-
 // CheckEmailAvailable checks that no other user has the given email in their
 // email column. An empty email always passes. Use excludeUserID to skip the
 // current user (for email changes).
@@ -247,9 +227,8 @@ func SetEmailAndClearCompeting(ctx context.Context, st store.Store, userID, emai
 // it is theirs: a refusal would tell them that somebody with this address has an
 // account. mintPendingEmailVerification states the rule for such an address.
 //
-// Multiple users may have the same pending_email concurrently. When a user
-// promotes their pending_email, promotePendingEmail clears competing
-// pending_email entries.
+// Multiple users may have the same pending_email concurrently, and each one keeps
+// it when another user promotes it: see promotePendingEmail.
 func CheckEmailAvailable(ctx context.Context, st store.Store, email, excludeUserID string) error {
 	if email == "" {
 		return nil
@@ -405,9 +384,9 @@ func verifyPendingEmailToken(ctx context.Context, st store.Store, userID, submit
 }
 
 // promotePendingEmail moves pending_email to email with email_verified=true.
-// It checks that no other user claimed the verified email, then clears
-// any other users' pending_email with the same value so they do not attempt
-// to verify a now-taken address.
+// It checks that no other user claimed the verified email. Another account can keep
+// the same pending address: a clear would tell its owner that the address now has an
+// account.
 func promotePendingEmail(ctx context.Context, st store.Store, userID, email string) error {
 	if err := CheckEmailAvailable(ctx, st, email, userID); err != nil {
 		return fmt.Errorf("email was claimed by another user: %w", err)
@@ -415,21 +394,7 @@ func promotePendingEmail(ctx context.Context, st store.Store, userID, email stri
 	if err := st.Users().PromotePendingEmail(ctx, userID); err != nil {
 		return fmt.Errorf("promote pending email: %w", err)
 	}
-	ClearCompetingPendingEmails(ctx, st, email, userID)
 	return nil
-}
-
-// ClearCompetingPendingEmails clears pending_email from all other users who
-// have the same value. Call this whenever an email address is claimed — either
-// by promotion or by direct assignment to the email column.
-func ClearCompetingPendingEmails(ctx context.Context, st store.Store, email, ownerUserID string) {
-	if email == "" {
-		return
-	}
-	_ = st.Users().ClearCompetingPendingEmails(ctx, store.ClearCompetingPendingEmailsParams{
-		PendingEmail: email,
-		ExcludeID:    ownerUserID,
-	})
 }
 
 // issuePendingEmailVerification stores a fresh pending_email row and

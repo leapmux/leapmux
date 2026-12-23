@@ -536,7 +536,7 @@ func (s *AdminUserService) UpdateUser(ctx context.Context, req *leapmuxv1.Update
 			// the fence and leave every token of a now-unverified account
 			// live: the exact bug the two separate blocks exist to prevent.
 			// resolveEmailVerified decides the value; this call never does.
-			if err := SetEmailAndClearCompeting(ctx, tx, user.ID, msg.GetEmail(), user.EmailVerified); err != nil {
+			if err := tx.Users().UpdateEmail(ctx, store.UpdateUserEmailParams{ID: user.ID, Email: msg.GetEmail(), EmailVerified: user.EmailVerified}); err != nil {
 				return userConflictError(err, "", msg.GetEmail())
 			}
 		}

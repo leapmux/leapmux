@@ -38,7 +38,6 @@ import (
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 	"github.com/leapmux/leapmux/internal/util/userid"
-	"github.com/leapmux/leapmux/internal/util/verifycode"
 )
 
 // authTestSeed configures the settings manager before the server fields
@@ -971,6 +970,38 @@ func TestSignUp_VerificationRequired_DoesNotRevealATakenEmail(t *testing.T) {
 	}
 }
 
+// When the owner of an address confirms it, somebody else who waits for a code at the
+// same address must not notice.
+func TestSignUp_VerificationRequired_DoesNotRevealThatAnAddressGotAnOwner(t *testing.T) {
+	t.Parallel()
+	f := newPendingAddressFixture(t)
+
+	// run signs up an account and then makes the calls that show its pending address. When
+	// owned is true, the owner of the address signs up and confirms it before these calls.
+	run := func(username, email string, owned bool) []pendingAddressAnswer {
+		_, token := f.signUp(t, username, email)
+		if owned {
+			_, ownerToken := f.signUp(t, username+"-owner", email)
+			owner, err := f.store.Users().GetByUsername(t.Context(), username+"-owner")
+			require.NoError(t, err)
+			_, err = f.user.VerifyEmail(authedReq(t.Context(), &leapmuxv1.VerifyEmailRequest{VerificationToken: owner.PendingEmailToken}, ownerToken))
+			require.NoError(t, err)
+		}
+		current, err := f.auth.GetCurrentUser(authedReq(t.Context(), &leapmuxv1.GetCurrentUserRequest{}, token))
+		require.NoError(t, err)
+		assert.Equal(t, email, current.GetSessionReport().GetUser().GetPendingEmail(), username)
+		_, verifyErr := f.user.VerifyEmail(authedReq(t.Context(), &leapmuxv1.VerifyEmailRequest{VerificationToken: "ABC-DEF"}, token))
+		f.endCooldown(t, username)
+		resent, resendErr := f.user.ResendVerificationEmail(authedReq(t.Context(), &leapmuxv1.ResendVerificationEmailRequest{}, token))
+		return []pendingAddressAnswer{answerOf(nil, verifyErr), answerOf(resent.GetEmailVerification(), resendErr)}
+	}
+
+	free, owned := run("first", "free@example.com", false), run("second", "later@example.com", true)
+	assert.Equal(t, free, owned, "each call must give the same answer for both addresses")
+	assert.Equal(t, connect.CodeNotFound, free[0].code, "a wrong code")
+	assert.True(t, free[1].sent, "a resend after the cooldown")
+}
+
 // assertNoticeOfTakenAddress checks that message tells the owner of an address about
 // their account, and offers nothing that confirms the address for another account.
 func assertNoticeOfTakenAddress(t *testing.T, message mail.Message) {
@@ -978,114 +1009,6 @@ func assertNoticeOfTakenAddress(t *testing.T, message mail.Message) {
 	assert.Contains(t, message.Subject, "You already have an account")
 	assert.NotContains(t, message.Body, "verify-email")
 	assert.NotContains(t, message.Body, "code")
-}
-
-func TestPromotePendingEmail_ClearsCompetingPendingEmails(t *testing.T) {
-	t.Parallel()
-
-	_, st, _ := setupAuthTestServer(t, testConfig(), enableSignup)
-	ctx := context.Background()
-
-	// Create two users, both with pending_email = "shared@example.com".
-	for _, username := range []string{"user-a", "user-b"} {
-		hash, err := password.Hash("testpass")
-		require.NoError(t, err)
-		userID := id.Generate()
-		err = st.Users().Create(ctx, store.CreateUserParams{
-			ID:                    userID,
-			Username:              username,
-			PasswordHash:          hash,
-			DisplayName:           username,
-			Email:                 "",
-			FirstCredentialExempt: true,
-			IsAdmin:               false,
-		})
-		require.NoError(t, err)
-		_, err = st.Users().SetPendingEmail(ctx, store.SetPendingEmailParams{
-			PendingEmail:            "shared@example.com",
-			PendingEmailUnblockedAt: time.Now().Add(-5 * time.Minute).UTC(),
-			PendingEmailToken:       verifycode.Generate(),
-			PendingEmailExpiresAt:   ptrTime(time.Now().Add(24 * time.Hour).UTC()),
-			ID:                      userID,
-			Now:                     time.Now().UTC(),
-		})
-		require.NoError(t, err)
-	}
-
-	// Verify both have pending_email set.
-	userA, err := st.Users().GetByUsername(ctx, "user-a")
-	require.NoError(t, err)
-	assert.Equal(t, "shared@example.com", userA.PendingEmail)
-	userB, err := st.Users().GetByUsername(ctx, "user-b")
-	require.NoError(t, err)
-	assert.Equal(t, "shared@example.com", userB.PendingEmail)
-
-	// User A promotes — this should also clear user B's pending_email.
-	err = st.Users().PromotePendingEmail(ctx, userA.ID)
-	require.NoError(t, err)
-	err = st.Users().ClearCompetingPendingEmails(ctx, store.ClearCompetingPendingEmailsParams{
-		PendingEmail: "shared@example.com",
-		ExcludeID:    userA.ID,
-	})
-	require.NoError(t, err)
-
-	// User A now has verified email.
-	userA, err = st.Users().GetByUsername(ctx, "user-a")
-	require.NoError(t, err)
-	assert.Equal(t, "shared@example.com", userA.Email)
-	assert.True(t, userA.EmailVerified)
-	assert.Empty(t, userA.PendingEmail)
-
-	// User B's pending_email should be cleared.
-	userB, err = st.Users().GetByUsername(ctx, "user-b")
-	require.NoError(t, err)
-	assert.Empty(t, userB.PendingEmail)
-	assert.Empty(t, userB.Email)
-}
-
-func TestSignUp_DirectEmail_ClearsCompetingPendingEmails(t *testing.T) {
-	t.Parallel()
-
-	client, st, _ := setupAuthTestServer(t, testConfig(), enableSignup)
-	ctx := context.Background()
-
-	// User A sets pending_email = "race@example.com" (unverified).
-	hash, err := password.Hash("testpass")
-	require.NoError(t, err)
-	userAID := id.Generate()
-	err = st.Users().Create(ctx, store.CreateUserParams{
-		ID:                    userAID,
-		Username:              "racer",
-		PasswordHash:          hash,
-		DisplayName:           "Racer",
-		Email:                 "",
-		FirstCredentialExempt: true,
-		IsAdmin:               false,
-	})
-	require.NoError(t, err)
-	_, err = st.Users().SetPendingEmail(ctx, store.SetPendingEmailParams{
-		PendingEmail:            "race@example.com",
-		PendingEmailUnblockedAt: time.Now().Add(-5 * time.Minute).UTC(),
-		PendingEmailToken:       verifycode.Generate(),
-		PendingEmailExpiresAt:   ptrTime(time.Now().Add(24 * time.Hour).UTC()),
-		ID:                      userAID,
-		Now:                     time.Now().UTC(),
-	})
-	require.NoError(t, err)
-
-	// User B signs up with email = "race@example.com" directly (verification off).
-	_, err = client.SignUp(ctx, &leapmuxv1.SignUpRequest{
-		Username:    "winner",
-		Password:    "pass1234",
-		DisplayName: "Winner",
-		Email:       "race@example.com",
-	})
-	require.NoError(t, err)
-
-	// User A's pending_email should be cleared.
-	userA, err := st.Users().GetByUsername(ctx, "racer")
-	require.NoError(t, err)
-	assert.Empty(t, userA.PendingEmail, "competing pending_email should be cleared when another user claims the email directly")
 }
 
 func TestSignUp_EmptyEmail_AllowedMultiple(t *testing.T) {
