@@ -24,6 +24,7 @@ function makeStubInstance(): TerminalInstance & { _log: string[] } {
       serialize: vi.fn(() => ''),
     } as any,
     replaying: false,
+    paceResize: vi.fn(),
     webglAllowed: false,
     fontsReady: Promise.resolve(),
     // webglAddon stays absent (reads undefined), matching an instance without one.

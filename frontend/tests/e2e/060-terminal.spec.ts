@@ -665,6 +665,38 @@ test.describe('Terminal', () => {
     }
   })
 
+  // A shell redraws a command that wraps for each new size, and it erases output when the terminal already has another
+  // size by then. Several panels that change at once do that.
+  test('keeps the output above a half-typed command when the window changes its size fast', async ({ page, authenticatedWorkspace }) => {
+    void authenticatedWorkspace
+    await openTerminalViaUI(page)
+    await waitForTerminalReady(page)
+    const kept = Array.from({ length: 8 }, (_, i) => `KEPT_${i + 1}_LINE`)
+    await typeInTerminal(page, 'clear; for i in 1 2 3 4 5 6 7 8; do echo KEPT_"$i"_LINE; done')
+    await waitForTerminalText(page, kept.at(-1)!)
+    const half = `echo ${'half-typed-'.repeat(8)}`
+    await page.keyboard.type(half, { delay: 0 })
+    await waitForTerminalText(page, half)
+
+    const original = page.viewportSize()!
+    for (const width of [
+      820,
+      1240,
+      860,
+      1180,
+      900,
+      original.width,
+    ])
+      await page.setViewportSize({ width, height: original.height })
+
+    // The shell echoes this only after it answered every size.
+    await page.keyboard.type('ANSWERED', { delay: 0 })
+    await waitForTerminalText(page, `${half}ANSWERED`)
+    const text = await getTerminalText(page)
+    for (const line of kept)
+      expect(text).toContain(line)
+  })
+
   test('switching back into a hidden terminal keeps prior content without a blank frame', async ({ page, authenticatedWorkspace }) => {
     void authenticatedWorkspace
     await openTerminalViaUI(page)

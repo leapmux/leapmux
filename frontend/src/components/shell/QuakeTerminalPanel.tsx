@@ -27,7 +27,7 @@ export interface QuakeTerminalPanelProps {
   /** Hide the panel of one directory. Wired to the store's `close`. */
   onClose: (key: QuakeKey) => void
   onInput: (terminalId: string, data: Uint8Array) => void
-  onResize: (terminalId: string, cols: number, rows: number) => void
+  onResize: (terminalId: string, cols: number, rows: number) => void | Promise<void>
   onContentReady: (terminalId: string) => void
   /** Whether a tab rename is open anywhere; see TerminalViewProps.tabEditing. */
   tabEditing?: () => boolean

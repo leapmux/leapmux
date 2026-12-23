@@ -1,6 +1,7 @@
 import type { ITheme } from '@xterm/xterm'
 import type { BrowserPreferences, TerminalRendererPreference } from './browserPreferences'
 import type { TerminalImeHandle } from './terminalIme'
+import type { Resize } from './terminalResizePacer'
 import type { UntrustedLinkConfirm } from './untrustedLinks'
 import type {
   ResolvedThemeMode,
@@ -26,6 +27,7 @@ import { createLogger } from './logger'
 import { sleep } from './sleep'
 import { matchWebglCellBackground } from './terminalCellBackground'
 import { readTerminalLinkLabel } from './terminalLinkLabel'
+import { createTerminalResizePacer } from './terminalResizePacer'
 import { DEFAULT_TERMINAL_THEME_VALUE, DEFAULT_THEME_VALUE, parseTerminalThemeValue, parseThemeValue } from './themeStore'
 import { activateUntrustedLink } from './untrustedLinks'
 
@@ -133,6 +135,11 @@ export interface TerminalInstance {
    * mount is the only one that can supply a live one.
    */
   setConfirmLink: (confirm: UntrustedLinkConfirm) => void
+  /**
+   * Run a resize now, or after the shell answered the one before. The instance
+   * owns it, because a resize can still be on its way when a view remounts.
+   */
+  paceResize: (resize: Resize) => void
   /** Send raw input data to the PTY backing this terminal. */
   sendInput?: (data: Uint8Array) => void
   /**
@@ -669,6 +676,7 @@ export function createTerminalInstance(
     fitAddon,
     serializeAddon,
     replaying: false,
+    paceResize: createTerminalResizePacer(),
     webglAllowed,
     fontsReady,
     setConfirmLink(confirm) {

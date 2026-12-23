@@ -12,6 +12,7 @@ import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { KEY_BROWSER_PREFS, localStorageClearForTests, localStorageSet } from '~/lib/browserStorage'
 import { cancelSoftKeyboardTransfer, hasPendingSoftKeyboardTransfer, primeSoftKeyboardForFocusTransfer } from '~/lib/softKeyboard'
 import { attachWebgl, detachWebgl, terminalThemeFor } from '~/lib/terminal'
+import { createTerminalResizePacer } from '~/lib/terminalResizePacer'
 import { applyTheme, DEFAULT_THEME_VALUE } from '~/lib/themeStore'
 import { webglPool } from '~/lib/webglTerminalPool'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
@@ -162,6 +163,7 @@ function makeMockTerminalInstance(): TerminalInstance {
       serialize: vi.fn(),
     } as any,
     replaying: false,
+    paceResize: createTerminalResizePacer(),
     // WebGL-ineligible so the shared pool never tries to attach a real context
     // to this mock during the on-screen effect; the acquire/release wiring is
     // still exercised and spyable.
@@ -1754,6 +1756,106 @@ describe('TerminalView font resize and ownership', () => {
     frames.runFrames()
 
     expect(report).toHaveBeenCalledExactlyOnceWith('document-visibility', 70, 20)
+  })
+
+  it('holds the next size until the shell answered the previous one, and skips the sizes in between', async () => {
+    vi.useFakeTimers()
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
+    const instance = makeMockTerminalInstance()
+    mockCreateTerminalInstance.mockReturnValue(instance)
+    let containerCols = 80
+    vi.mocked(instance.fitAddon.fit).mockImplementation(() => {
+      Object.assign(instance.terminal, { cols: containerCols })
+    })
+    const confirms: Array<() => void> = []
+    const report = vi.fn((_id: string, _cols: number, _rows: number) => new Promise<void>(resolve => confirms.push(resolve)))
+    render(() => (
+      <PreferencesProvider>
+        <TerminalView
+          isWorkerStreamOnline={() => true}
+          terminals={[
+            tab('paced'),
+          ]}
+          activeTerminalId="paced"
+          visible
+          tileFocused={false}
+          onInput={vi.fn()}
+          onResize={report}
+          onContentReady={vi.fn()}
+        />
+      </PreferencesProvider>
+    ))
+    const resizeContainer = (cols: number) => {
+      containerCols = cols
+      document.dispatchEvent(new Event('visibilitychange'))
+    }
+    for (const cols of [60, 50, 40])
+      resizeContainer(cols)
+    // xterm keeps the size that the shell answers now.
+    expect(instance.terminal.cols).toBe(60)
+    expect(report.mock.calls).toEqual([
+      ['paced', 60, 24],
+    ])
+
+    confirms.shift()!()
+    await vi.advanceTimersByTimeAsync(100)
+    expect(instance.terminal.cols).toBe(40)
+    expect(report.mock.calls).toEqual([
+      ['paced', 60, 24],
+      ['paced', 40, 24],
+    ])
+  })
+
+  it('drops a waiting size when the terminal leaves the screen, and fits it again when it returns', async () => {
+    vi.useFakeTimers()
+    onTestFinished(() => {
+      vi.useRealTimers()
+    })
+    const instance = makeMockTerminalInstance()
+    mockCreateTerminalInstance.mockReturnValue(instance)
+    let containerCols = 80
+    vi.mocked(instance.fitAddon.fit).mockImplementation(() => {
+      Object.assign(instance.terminal, { cols: containerCols })
+    })
+    const report = vi.fn((_id: string, _cols: number, _rows: number) => Promise.resolve())
+    const [visible, setVisible] = createSignal(true)
+    render(() => (
+      <PreferencesProvider>
+        <TerminalView
+          isWorkerStreamOnline={() => true}
+          terminals={[
+            tab('leaves'),
+          ]}
+          activeTerminalId="leaves"
+          visible={visible()}
+          tileFocused={false}
+          onInput={vi.fn()}
+          onResize={report}
+          onContentReady={vi.fn()}
+        />
+      </PreferencesProvider>
+    ))
+    await vi.advanceTimersByTimeAsync(100)
+    report.mockClear()
+    for (const cols of [60, 50]) {
+      containerCols = cols
+      document.dispatchEvent(new Event('visibilitychange'))
+    }
+    setVisible(false)
+    await vi.advanceTimersByTimeAsync(1000)
+    // A hidden container can have any size, so the terminal keeps the last one.
+    expect(report.mock.calls).toEqual([
+      ['leaves', 60, 24],
+    ])
+
+    setVisible(true)
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(report.mock.calls).toEqual([
+      ['leaves', 60, 24],
+      ['leaves', 50, 24],
+    ])
   })
 
   it('releases a detached terminal while another tab keeps the view mounted', async () => {

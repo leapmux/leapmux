@@ -52,7 +52,8 @@ interface TerminalViewProps {
    */
   getLastOffset?: (id: string) => number | undefined
   onInput: (id: string, data: Uint8Array) => void
-  onResize: (id: string, cols: number, rows: number) => void
+  /** Send a size to the PTY. The promise settles when the Worker confirms it; see `~/lib/terminalResizePacer`. */
+  onResize: (id: string, cols: number, rows: number) => void | Promise<void>
   /** Called once the terminal has painted any non-whitespace content. */
   onContentReady: (id: string) => void
   /**
@@ -409,7 +410,8 @@ interface TerminalContainerProps {
   exited: boolean
   startupMessage?: string
   onInput: (id: string, data: Uint8Array) => void
-  onResize: (id: string, cols: number, rows: number) => void
+  /** Send a size to the PTY. The promise settles when the Worker confirms it; see `~/lib/terminalResizePacer`. */
+  onResize: (id: string, cols: number, rows: number) => void | Promise<void>
   onContentReady: (id: string) => void
   presenceActive: boolean
   presenceEpoch: number
@@ -419,42 +421,52 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
   const confirmLink = useUntrustedLinkConfirm()
   let ref: HTMLDivElement | undefined
 
-  const fitAndReportResize = (instance: TerminalInstance, opts?: { forceReport?: boolean }) => {
+  /** Whether this container shows the terminal, so that its size is the size of the terminal. */
+  const isOnScreen = (instance: TerminalInstance) => {
     const host = ref
-    if (host === undefined || !host.isConnected
-      || instances.get(props.terminalId) !== instance || instance.terminal.element?.parentElement !== host
-      || !props.active || !props.visible || host.ownerDocument.visibilityState === 'hidden') {
-      return false
-    }
-
-    const { cols, rows } = instance.terminal
-    refreshTerminalFontMetrics(instance.terminal)
-    instance.fitAddon.fit()
-    // When another client holds user presence, keep the local xterm fitted to
-    // this viewport without overwriting the active client's PTY dimensions.
-    if (!props.presenceActive) {
-      return true
-    }
-    // A redundant resize can send SIGWINCH and redraw the prompt during snapshot restore.
-    if (opts?.forceReport || instance.terminal.cols !== cols || instance.terminal.rows !== rows) {
-      props.onResize(props.terminalId, instance.terminal.cols, instance.terminal.rows)
-    }
-    return true
+    return host !== undefined && host.isConnected
+      && instances.get(props.terminalId) === instance && instance.terminal.element?.parentElement === host
+      && props.active && props.visible && host.ownerDocument.visibilityState !== 'hidden'
   }
 
   /**
    * Fit the terminal and, if this client regained presence since the last
    * report for this terminal, unconditionally report the fitted dimensions to
    * the Worker even when local cols/rows did not change.
+   *
+   * Return the confirmation of the report, or nothing when the PTY keeps its
+   * size.
+   */
+  const fitAndReportResize = (instance: TerminalInstance): void | Promise<void> => {
+    // A paced resize can run after the terminal left the screen. The next
+    // container that shows it asks for its own.
+    if (!isOnScreen(instance))
+      return
+
+    const { cols, rows } = instance.terminal
+    refreshTerminalFontMetrics(instance.terminal)
+    instance.fitAddon.fit()
+    // When another client holds user presence, keep the local xterm fitted to
+    // this viewport without overwriting the active client's PTY dimensions.
+    if (!props.presenceActive)
+      return
+    const needsPresenceSync = syncedPresenceEpoch.get(props.terminalId) !== props.presenceEpoch
+    syncedPresenceEpoch.set(props.terminalId, props.presenceEpoch)
+    // A redundant resize can send SIGWINCH and redraw the prompt during snapshot restore.
+    if (needsPresenceSync || instance.terminal.cols !== cols || instance.terminal.rows !== rows)
+      return props.onResize(props.terminalId, instance.terminal.cols, instance.terminal.rows)
+  }
+
+  /**
+   * Bring the terminal to the size of this container, now or after the shell
+   * answered the previous size. Return whether the terminal is on screen.
    */
   const syncTerminalSize = (instance: TerminalInstance) => {
-    const active = props.presenceActive
-    const epoch = props.presenceEpoch
-    const needsPresenceSync = active && syncedPresenceEpoch.get(props.terminalId) !== epoch
-    const fitted = fitAndReportResize(instance, { forceReport: needsPresenceSync })
-    if (fitted && active)
-      syncedPresenceEpoch.set(props.terminalId, epoch)
-    return fitted
+    if (!isOnScreen(instance))
+      return false
+    // eslint-disable-next-line solid/reactivity -- a resize that waited must fit to the props of the moment when it runs.
+    instance.paceResize(() => fitAndReportResize(instance))
+    return true
   }
 
   onMount(() => {

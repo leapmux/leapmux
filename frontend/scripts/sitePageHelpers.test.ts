@@ -1,5 +1,6 @@
+import { execFileSync } from 'node:child_process'
 import { describe, expect, it, vi } from 'vitest'
-import { clickHoveredAction } from './sitePageHelpers'
+import { clickHoveredAction, demoPromptCommand } from './sitePageHelpers'
 
 describe('clickHoveredAction', () => {
   it('hovers once and clicks once with a bounded attempt timeout when the row stays hovered', async () => {
@@ -87,5 +88,26 @@ describe('clickHoveredAction', () => {
     await expect(
       clickHoveredAction(failingRow, trigger, { timeoutMs: 500, attemptTimeoutMs: 100, pollMs: 1 }),
     ).rejects.toThrow(hoverFailure)
+  })
+})
+
+describe('demoPromptCommand', () => {
+  it.each([
+    ['with a label', 'retry-jitter', 'payments-api (retry-jitter) ❯ '],
+    ['without a label', undefined, 'payments-api ❯ '],
+  ])('marks every color code as taking no space, %s', (_name, label, visible) => {
+    const command = demoPromptCommand(label)
+    const value = /^export PS1=\$'(.*)'$/.exec(command)?.[1]
+    // zsh counts everything outside `%{…%}` as visible.
+    expect(value?.replace(/%\{.*?%\}/g, '')).toBe(visible)
+    expect(value).toContain('%{\\e[36m%}payments-api%{\\e[0m%}')
+  })
+
+  it.skipIf(process.platform === 'win32')('is a valid shell command', () => {
+    expect(() => execFileSync('/bin/bash', [
+      '-n',
+      '-c',
+      demoPromptCommand('main'),
+    ])).not.toThrow()
   })
 })
